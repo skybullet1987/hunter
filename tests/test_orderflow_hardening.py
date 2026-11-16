@@ -2070,10 +2070,13 @@ def test_bond2_live_bridge_soc1_fee_exact_bridge_and_default_maker_anchor_quaran
     assert r_sp3_intra["executed"] is True, f"Fee-exact <=24h SP3 live bridge failed: {r_sp3_intra}"
     h_def.active_positions.clear()
 
+# ==============================================================================
+# STDLIB UNITTEST WRAPPER
+# ==============================================================================
+import unittest
+import sys
+from tests.unittest_fixture_bridge import wrap_module_tests
+wrap_module_tests(sys.modules[__name__])
 
-
-
-
-
-
-
+if __name__ == "__main__":
+    unittest.main()

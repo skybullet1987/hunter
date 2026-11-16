@@ -1409,6 +1409,7 @@ def test_kaizen4_empty_ask_book_and_sched_idle_ladder_no_thrash(tmp_path, monkey
     h.executor._sync_session.get = _fake_get
     h._spawn_ladder_prewarm = lambda toks: None
     h._startup_prewarmed_logged = True
+    h._is_riskless_only_mode = lambda: False
     asyncio.run(h._prewarm_next_candle_markets())
     reg = getattr(h, "_active_warmed_token_expiries", {})
     assert "BTC_15_NEAR_U" in reg and "BTC_15_NEAR_D" in reg
@@ -1844,14 +1845,13 @@ def test_maker_ttl_quiet_upgrades_1_to_4(tmp_path, monkeypatch):
     assert len(p3a_posts) == 1
     assert r_race is not None and r_race.success is True and r_race.price == 0.70
 
+# ==============================================================================
+# STDLIB UNITTEST WRAPPER
+# ==============================================================================
+import unittest
+import sys
+from tests.unittest_fixture_bridge import wrap_module_tests
+wrap_module_tests(sys.modules[__name__])
 
-
-
-
-
-
-
-
-
-
-
+if __name__ == "__main__":
+    unittest.main()

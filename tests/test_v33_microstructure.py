@@ -818,5 +818,13 @@ def test_forensic_code_review_fixes(tmp_path):
     assert not edge["veto"]
     assert edge["e_score"] >= 60.0
 
+# ==============================================================================
+# STDLIB UNITTEST WRAPPER
+# ==============================================================================
+import unittest
+import sys
+from tests.unittest_fixture_bridge import wrap_module_tests
+wrap_module_tests(sys.modules[__name__])
 
-
+if __name__ == "__main__":
+    unittest.main()

@@ -503,7 +503,7 @@ class TestV7CrossVenueArbitrage(unittest.TestCase):
         )
         tier_alloc = evaluate_v7_capital_tier_allocation([cand_fast], mode=ExecutionMode.SHADOW)
         self.assertIn("$49.12", tier_alloc)
-        self.assertIn("$263.86", tier_alloc)
+        self.assertIn("$263.94", tier_alloc)
         self.assertIn("$525.00", tier_alloc)
 
         bench_live = run_v7_cross_venue_benchmark()

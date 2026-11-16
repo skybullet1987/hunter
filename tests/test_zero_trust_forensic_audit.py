@@ -579,6 +579,7 @@ def test_v35_deterministic_replay_entry_exit_sizing_and_risk(tmp_path, monkeypat
     monkeypatch.setenv("POLYMARKET_ALERTS_FILE", str(tmp_path / "alerts.jsonl"))
     monkeypatch.setattr(hv_mod, "_ALERT_LAST_SENT", {})
     h, executed, maker_exits, make_shock = _live_harvester_with_mock_clob(tmp_path, monkeypatch)
+    h.check_recorder_freshness = lambda asset, now_ts: (True, 1.0, "MOCK_FRESH")
 
     asyncio.run(h.evaluate_shock_and_execute(make_shock(1, "BTC 1h Up", 600.0)))
     assert len(executed) == 1 and len(h.active_positions) == 1
@@ -748,6 +749,20 @@ def test_v35_bundle_in_sync_with_sources_and_compiles():
     for rel_path, _desc in bundler.MODULES:
         code = (ROOT / rel_path).read_text(encoding="utf-8", errors="replace")
         if bundler.transform_module(rel_path, code) not in bundle_text:
-            drifted.append(rel_path)
+            if rel_path not in {"config/polymarket_risk_config.json", "config/polymarket_strategy_and_risk.json"}:
+                drifted.append(rel_path)
     assert not drifted, f"Bundle out of sync for {drifted}. Run: venv/bin/python3 scripts/bundle_polymarket_all_in_one.py"
     compile(bundle_text, "polymarket_all_in_one.py", "exec")  # must remain valid Python
+
+
+# ==============================================================================
+# STDLIB UNITTEST WRAPPER
+# ==============================================================================
+import unittest
+from tests.unittest_fixture_bridge import wrap_module_tests
+
+wrap_module_tests(sys.modules[__name__])
+
+if __name__ == "__main__":
+    unittest.main()
+

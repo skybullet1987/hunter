@@ -917,3 +917,13 @@ def test_pre_split_quarantine_v2_ctf_adapter_hot_reload_and_crossed_books(tmp_pa
     assert seq_res == "0xtx_2"
     assert len(sent_raw) == 2 and sent_raw[0].startswith("0x095ea7b3") and sent_raw[1].startswith("0x72ce4275")
 
+# ==============================================================================
+# STDLIB UNITTEST WRAPPER
+# ==============================================================================
+import unittest
+import sys
+from tests.unittest_fixture_bridge import wrap_module_tests
+wrap_module_tests(sys.modules[__name__])
+
+if __name__ == "__main__":
+    unittest.main()

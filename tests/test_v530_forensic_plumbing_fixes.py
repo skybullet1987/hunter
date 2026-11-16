@@ -683,6 +683,9 @@ def test_p0_11_feed_ipc_lag_quiet_book_refresh_and_pinned_short_circuit(tmp_path
             return False
         async def json(self):
             return [{"asset_id": tok_up, "bids": [{"price": "0.63", "size": "120"}], "asks": [{"price": "0.64", "size": "150"}]}]
+        async def read(self):
+            import json as _j
+            return _j.dumps([{"asset_id": tok_up, "bids": [{"price": "0.63", "size": "120"}], "asks": [{"price": "0.64", "size": "150"}]}]).encode("utf-8")
 
     class _FakeSess:
         def post(self, *_a, **_kw):
@@ -771,4 +774,13 @@ def test_p0_11_feed_ipc_lag_quiet_book_refresh_and_pinned_short_circuit(tmp_path
     emitted = [json.loads(x) for x in forensic_out.read_text(encoding="utf-8").splitlines() if x.strip()]
     assert any(r["shock_id"] == "SOL_1H_999_QUIET" and r["speed_verdict"] == "ALREADY_PRICED_IN" for r in emitted)
 
+# ==============================================================================
+# STDLIB UNITTEST WRAPPER
+# ==============================================================================
+import unittest
+import sys
+from tests.unittest_fixture_bridge import wrap_module_tests
+wrap_module_tests(sys.modules[__name__])
 
+if __name__ == "__main__":
+    unittest.main()

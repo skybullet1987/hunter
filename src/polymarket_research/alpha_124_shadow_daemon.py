@@ -14907,7 +14907,7 @@ class Alpha124ShadowDaemon:
                 },
             )
             q_str = str(m.get("question") or f"Market {mid}")
-            close_est = max(now + 120.0, float(ver["expiration_ts"]))
+            close_est = max(now + (900.0 if float(ver.get("rem_challenge_sec") or 0.0) <= 0.0 else 120.0), float(ver["expiration_ts"]))
             bond_extra = {
                 "market_id": mid,
                 "condition_id": str(m.get("conditionId") or ""),
@@ -15044,7 +15044,7 @@ class Alpha124ShadowDaemon:
                 and not _zero_supply_ghost_b1
                 and 0.940 <= win_bid <= _b1_max_mkr
                 and lose_bid <= 0.008
-                and _b1_rem_s > 120.0
+                and _b1_rem_s >= 120.0 - 1e-6
             ):
                 bk_w_mkr = dict(bk_w)
                 bk_w_mkr["_s2_meta"] = {**(bk_w.get("_s2_meta") or {}), "leg_a_fee_rate": _b1_fr, "leg_a_fee_exponent": _b1_fe}

@@ -10,12 +10,19 @@ this module is a 100% no-op for those packages.
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import math
+import os
 from pathlib import Path
 import sys
 import types
 from typing import Any, Optional
+
+if os.path.isdir(sys.executable):
+    _cand_exe = os.path.join(os.path.dirname(sys.executable), "python.exe")
+    if os.path.exists(_cand_exe):
+        sys.executable = _cand_exe
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
@@ -23,9 +30,24 @@ if str(REPO_ROOT) not in sys.path:
 SRC_DIR = REPO_ROOT / "src"
 if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
+TESTS_DIR = REPO_ROOT / "tests"
+if str(TESTS_DIR) not in sys.path:
+    sys.path.insert(0, str(TESTS_DIR))
 
 
 def _install_optional_stdlib_test_shims() -> None:
+    # 0. importlib.metadata version shim for py_clob_client_v2
+    try:
+        import importlib.metadata
+        _orig_version = importlib.metadata.version
+        def _pinned_version(package_name: str) -> str:
+            if package_name == "py_clob_client_v2":
+                return "1.2.0"
+            return _orig_version(package_name)
+        importlib.metadata.version = _pinned_version  # type: ignore[assignment]
+    except Exception:
+        pass
+
     # 1. dotenv
     try:
         __import__("dotenv")
@@ -68,22 +90,89 @@ def _install_optional_stdlib_test_shims() -> None:
             (),
             {"__init__": lambda self, *_a, **_kw: None, "close": lambda self: None},
         )
-        m_httpx.AsyncClient = type(  # type: ignore[attr-defined]
-            "AsyncClient",
-            (),
-            {"__init__": lambda self, *_a, **_kw: None, "aclose": lambda self: None},
-        )
-        m_httpx.Response = type(  # type: ignore[attr-defined]
-            "Response",
-            (),
-            {"__init__": lambda self, status_code=200, **_kw: setattr(self, "status_code", status_code)},
-        )
+        class _RequestUrl(str):
+            pass
+
+        class _Headers(dict):
+            def __init__(self, init_dict: Any = None) -> None:
+                super().__init__()
+                if init_dict:
+                    for k, v in dict(init_dict).items():
+                        super().__setitem__(str(k).lower(), v)
+
+            def get(self, k: Any, default: Any = None) -> Any:
+                return super().get(str(k).lower(), default)
+
+            def __getitem__(self, k: Any) -> Any:
+                return super().__getitem__(str(k).lower())
+
+            def __setitem__(self, k: Any, v: Any) -> None:
+                super().__setitem__(str(k).lower(), v)
+
+            def __contains__(self, k: Any) -> bool:
+                return super().__contains__(str(k).lower())
+
+        class _AsyncClient:
+            def __init__(self, *_a: Any, **_kw: Any) -> None:
+                self.is_closed = False
+                self.transport = _kw.get("transport")
+
+            async def aclose(self) -> None:
+                self.is_closed = True
+
+            async def post(self, url: Any, *a: Any, **kw: Any) -> Any:
+                if self.transport is not None and callable(self.transport):
+                    body = kw.get("content", b"")
+                    req = types.SimpleNamespace(
+                        url=_RequestUrl(url),
+                        headers=_Headers(kw.get("headers", {})),
+                        content=body,
+                        read=lambda: body,
+                    )
+                    res = self.transport(req)
+                    if asyncio.iscoroutine(res):
+                        return await res
+                    return res
+                return m_httpx.Response(status_code=200)
+
+            async def get(self, url: Any, *a: Any, **kw: Any) -> Any:
+                if self.transport is not None and callable(self.transport):
+                    req = types.SimpleNamespace(
+                        url=_RequestUrl(url),
+                        headers=kw.get("headers", {}),
+                        content=b"",
+                        read=lambda: b"",
+                    )
+                    res = self.transport(req)
+                    if asyncio.iscoroutine(res):
+                        return await res
+                    return res
+                return m_httpx.Response(status_code=200)
+
+        m_httpx.AsyncClient = _AsyncClient  # type: ignore[attr-defined]
+
+        class _Response:
+            def __init__(self, status_code: int = 200, json: Any = None, json_data: Any = None, text: str = "", content: bytes = b"", **_kw: Any) -> None:
+                self.status_code = status_code
+                self._json_data = json if json is not None else (json_data or {})
+                self.text = text or (str(json) if json is not None else "{}")
+                self.content = content or self.text.encode("utf-8")
+
+            def json(self) -> Any:
+                return self._json_data
+
+            def raise_for_status(self) -> None:
+                if self.status_code >= 400:
+                    raise Exception(f"HTTP {self.status_code}")
+
+        m_httpx.Response = _Response  # type: ignore[attr-defined]
         m_httpx.Limits = lambda *_a, **kw: kw  # type: ignore[attr-defined]
         m_httpx.Timeout = lambda *_a, **kw: kw  # type: ignore[attr-defined]
         m_httpx.HTTPTransport = lambda *_a, **kw: kw  # type: ignore[attr-defined]
         m_httpx.AsyncHTTPTransport = lambda *_a, **kw: kw  # type: ignore[attr-defined]
         m_httpx.MockTransport = lambda handler=None, **kw: handler  # type: ignore[attr-defined]
         m_httpx.HTTPError = Exception  # type: ignore[attr-defined]
+        m_httpx.RequestError = Exception  # type: ignore[attr-defined]
         m_httpx.ConnectError = ConnectionError  # type: ignore[attr-defined]
         m_httpx.ConnectTimeout = TimeoutError  # type: ignore[attr-defined]
         m_httpx.PoolTimeout = TimeoutError  # type: ignore[attr-defined]
@@ -98,6 +187,14 @@ def _install_optional_stdlib_test_shims() -> None:
             m_aio.TCPConnector = lambda **kw: kw  # type: ignore[attr-defined]
         if getattr(m_aio, "ClientSession", None) is object:
             m_aio.ClientSession = lambda *_a, **_kw: types.SimpleNamespace(close=lambda: None)  # type: ignore[attr-defined]
+        if not hasattr(m_aio, "web"):
+            m_aio.web = types.SimpleNamespace(  # type: ignore[attr-defined]
+                Application=type("Application", (), {"__init__": lambda self, *a, **kw: None, "router": types.SimpleNamespace(add_get=lambda *a, **kw: None, add_post=lambda *a, **kw: None)}),
+                Response=type("Response", (), {"__init__": lambda self, *a, **kw: None}),
+                json_response=lambda data, **kw: types.SimpleNamespace(data=data),
+                AppRunner=type("AppRunner", (), {"__init__": lambda self, *a, **kw: None, "setup": lambda self: None, "cleanup": lambda self: None}),
+                TCPSite=type("TCPSite", (), {"__init__": lambda self, *a, **kw: None, "start": lambda self: None, "stop": lambda self: None}),
+            )
     except ModuleNotFoundError:
         m_aio = types.ModuleType("aiohttp")
         m_aio.ClientSession = lambda *_a, **_kw: types.SimpleNamespace(close=lambda: None)  # type: ignore[attr-defined]
@@ -105,75 +202,193 @@ def _install_optional_stdlib_test_shims() -> None:
         m_aio.ClientWSTimeout = lambda **kw: kw  # type: ignore[attr-defined]
         m_aio.TCPConnector = lambda **kw: kw  # type: ignore[attr-defined]
         m_aio.WSMsgType = types.SimpleNamespace(TEXT=1, BINARY=2, CLOSED=8, CLOSING=9, ERROR=256)  # type: ignore[attr-defined]
+        m_aio.web = types.SimpleNamespace(  # type: ignore[attr-defined]
+            Application=type("Application", (), {"__init__": lambda self, *a, **kw: None, "router": types.SimpleNamespace(add_get=lambda *a, **kw: None, add_post=lambda *a, **kw: None)}),
+            Response=type("Response", (), {"__init__": lambda self, *a, **kw: None}),
+            json_response=lambda data, **kw: types.SimpleNamespace(data=data),
+            AppRunner=type("AppRunner", (), {"__init__": lambda self, *a, **kw: None, "setup": lambda self: None, "cleanup": lambda self: None}),
+            TCPSite=type("TCPSite", (), {"__init__": lambda self, *a, **kw: None, "start": lambda self: None, "stop": lambda self: None}),
+        )
         sys.modules["aiohttp"] = m_aio
+
+    # 5a2. websockets
+    try:
+        __import__("websockets")
+    except ModuleNotFoundError:
+        m_ws = types.ModuleType("websockets")
+        m_ws.connect = lambda *a, **kw: None  # type: ignore[attr-defined]
+        m_ws.exceptions = types.SimpleNamespace(ConnectionClosed=Exception, WebSocketException=Exception)  # type: ignore[attr-defined]
+        sys.modules["websockets"] = m_ws
+
+    # 5b. eth_account & eth_utils
+    try:
+        __import__("eth_account")
+    except ModuleNotFoundError:
+        m_eth_acc = types.ModuleType("eth_account")
+        m_eth_acc_msg = types.ModuleType("eth_account.messages")
+        class _FakeAccount:
+            address = "0x9703b71686219d34869e8fb89a93263f9e0d50a5"
+
+            @classmethod
+            def from_key(cls, key: Any) -> Any:
+                return cls()
+
+            @staticmethod
+            def sign_message(signable: Any, private_key: Any = None) -> Any:
+                return types.SimpleNamespace(signature=types.SimpleNamespace(hex=lambda: "0x" + "aa" * 65))
+        m_eth_acc.Account = _FakeAccount  # type: ignore[attr-defined]
+        m_eth_acc_msg.encode_typed_data = lambda *a, **kw: b"\x00" * 32  # type: ignore[attr-defined]
+        sys.modules["eth_account"] = m_eth_acc
+        sys.modules["eth_account.messages"] = m_eth_acc_msg
+
+    try:
+        __import__("eth_utils")
+    except ModuleNotFoundError:
+        m_eth_u = types.ModuleType("eth_utils")
+        m_eth_u.to_checksum_address = lambda a: str(a)  # type: ignore[attr-defined]
+        m_eth_u.to_hex = lambda val: hex(val) if isinstance(val, int) else str(val)  # type: ignore[attr-defined]
+        m_eth_u.encode_hex = lambda val: str(val)  # type: ignore[attr-defined]
+        m_eth_u.to_bytes = lambda hexstr=None, text=None, primitive=None: (  # type: ignore[attr-defined]
+            bytes.fromhex(hexstr.replace("0x", "")) if hexstr is not None else (
+                text.encode("utf-8") if text is not None else bytes(primitive or b"")
+            )
+        )
+        m_eth_u.to_text = lambda primitive=None, hexstr=None, text=None: text or str(primitive)  # type: ignore[attr-defined]
+        m_eth_u.is_address = lambda val: isinstance(val, str) and val.startswith("0x") and len(val) == 42  # type: ignore[attr-defined]
+
+        _KECCAK_RC = (
+            0x0000000000000001, 0x0000000000008082, 0x800000000000808A, 0x8000000080008000,
+            0x000000000000808B, 0x0000000080000001, 0x8000000080008081, 0x8000000000008009,
+            0x000000000000008A, 0x0000000000000088, 0x0000000080008009, 0x000000008000000A,
+            0x000000008000808B, 0x800000000000008B, 0x8000000000008089, 0x8000000000008003,
+            0x8000000000008002, 0x8000000000000080, 0x000000000000800A, 0x800000008000000A,
+            0x8000000080008081, 0x8000000000008080, 0x0000000080000001, 0x8000000080008008,
+        )
+        _KECCAK_ROT = (
+            (0, 36, 3, 41, 18),
+            (1, 44, 10, 45, 2),
+            (62, 6, 43, 15, 61),
+            (28, 55, 25, 21, 56),
+            (27, 20, 39, 8, 14),
+        )
+        _MASK64 = 0xFFFFFFFFFFFFFFFF
+
+        def _py_keccak(data_bytes: bytes) -> bytes:
+            data = bytearray(data_bytes)
+            rate = 136
+            data.append(0x01)
+            while len(data) % rate != 0:
+                data.append(0x00)
+            data[-1] ^= 0x80
+            state = [[0] * 5 for _ in range(5)]
+            for off in range(0, len(data), rate):
+                blk = data[off : off + rate]
+                for i in range(17):
+                    lane = int.from_bytes(blk[i * 8 : (i + 1) * 8], "little")
+                    state[i % 5][i // 5] ^= lane
+                for rc in _KECCAK_RC:
+                    c = [state[x][0] ^ state[x][1] ^ state[x][2] ^ state[x][3] ^ state[x][4] for x in range(5)]
+                    d = [c[(x - 1) % 5] ^ (((c[(x + 1) % 5] << 1) | (c[(x + 1) % 5] >> 63)) & _MASK64) for x in range(5)]
+                    for x in range(5):
+                        for y in range(5):
+                            state[x][y] ^= d[x]
+                    b = [[0] * 5 for _ in range(5)]
+                    for x in range(5):
+                        for y in range(5):
+                            r = _KECCAK_ROT[x][y]
+                            v = state[x][y]
+                            b[y][(2 * x + 3 * y) % 5] = ((v << r) | (v >> (64 - r))) & _MASK64 if r else v
+                    for x in range(5):
+                        for y in range(5):
+                            state[x][y] = b[x][y] ^ ((~b[(x + 1) % 5][y]) & b[(x + 2) % 5][y])
+                    state[0][0] ^= rc
+            out = bytearray()
+            for i in range(4):
+                out.extend(state[i % 5][i // 5].to_bytes(8, "little"))
+            return bytes(out)
+
+        class _HexBytes(bytes):
+            def hex(self, *a: Any, **kw: Any) -> str:
+                return super().hex(*a, **kw)
+
+        def _keccak(primitive: Any = None, text: Optional[str] = None, hexstr: Optional[str] = None) -> _HexBytes:
+            if text is not None:
+                b = text.encode("utf-8")
+            elif hexstr is not None:
+                b = bytes.fromhex(hexstr.replace("0x", ""))
+            elif isinstance(primitive, (bytes, bytearray)):
+                b = bytes(primitive)
+            else:
+                b = b""
+            return _HexBytes(_py_keccak(b))
+
+        m_eth_u.keccak = _keccak  # type: ignore[attr-defined]
+        sys.modules["eth_utils"] = m_eth_u
+
+    # 5c. web3
+    try:
+        __import__("web3")
+    except ModuleNotFoundError:
+        m_web3 = types.ModuleType("web3")
+        try:
+            import eth_utils
+            _w3_keccak = eth_utils.keccak
+        except Exception:
+            _w3_keccak = lambda text=None, primitive=None, hexstr=None: b"\x00" * 32  # type: ignore[assignment]
+
+        def _fake_encode_abi(fn_name: str, args: Any = None) -> str:
+            res = "0x12345678"
+            if args:
+                for arg in args:
+                    if isinstance(arg, str) and arg.startswith("0x"):
+                        res += arg[2:].lower().rjust(64, "0")
+                    elif isinstance(arg, (bytes, bytearray)):
+                        res += arg.hex().rjust(64, "0")
+                    elif isinstance(arg, int):
+                        res += f"{(arg & ((1 << 256) - 1)):064x}"
+                    elif isinstance(arg, (list, tuple)):
+                        for sub in arg:
+                            if isinstance(sub, int):
+                                res += f"{(sub & ((1 << 256) - 1)):064x}"
+                            elif isinstance(sub, str) and sub.startswith("0x"):
+                                res += sub[2:].lower().rjust(64, "0")
+                            elif isinstance(sub, (bytes, bytearray)):
+                                res += sub.hex().rjust(64, "0")
+            return res
+
+        class _Web3Eth:
+            def __init__(self) -> None:
+                self.account = types.SimpleNamespace(from_key=lambda _pk: types.SimpleNamespace(address="0x" + "22" * 20))
+                self.contract = lambda address=None, abi=None: types.SimpleNamespace(
+                    functions=types.SimpleNamespace(
+                        balanceOf=lambda _a: types.SimpleNamespace(call=lambda: 0),
+                        allowance=lambda _o, _s: types.SimpleNamespace(call=lambda: 0),
+                    ),
+                    encode_abi=_fake_encode_abi,
+                    encodeABI=lambda fn_name=None, args=None: _fake_encode_abi(fn_name or "", args),
+                )
+                self.get_balance = lambda _a: 0
+                self.get_transaction_count = lambda _a: 0
+                self.block_number = 50000000
+                self.estimate_gas = lambda _tx: 100000
+                self.wait_for_transaction_receipt = lambda _tx, **_kw: {"status": 1}
+
+        class _Web3:
+            HTTPProvider = lambda url, **_kw: None
+            to_checksum_address = staticmethod(lambda a: str(a))
+            keccak = staticmethod(_w3_keccak)
+
+            def __init__(self, *args: Any, **kwargs: Any) -> None:
+                self.eth = _Web3Eth()
+
+        m_web3.Web3 = _Web3  # type: ignore[attr-defined]
+        sys.modules["web3"] = m_web3
 
     # 6. pytest decorator & helper shim
     try:
         __import__("pytest")
     except ModuleNotFoundError:
-        m_pt = types.ModuleType("pytest")
-
-        def _fixture(*args: Any, **_kwargs: Any) -> Any:
-            if len(args) == 1 and callable(args[0]):
-                return args[0]
-            return lambda fn: fn
-
-        class _MarkGen:
-            def __getattr__(self, _name: str) -> Any:
-                def _dec(*args: Any, **_kwargs: Any) -> Any:
-                    if len(args) == 1 and callable(args[0]):
-                        return args[0]
-                    return lambda fn: fn
-
-                return _dec
-
-        @contextlib.contextmanager
-        def _raises(exc_type: Any, match: Optional[str] = None) -> Any:
-            info = types.SimpleNamespace(value=None)
-            try:
-                yield info
-            except exc_type as exc:
-                info.value = exc
-                if match is not None:
-                    import re
-
-                    if not re.search(match, str(exc)):
-                        raise AssertionError(f"Regex {match!r} did not match {str(exc)!r}") from exc
-            else:
-                raise AssertionError(f"DID NOT RAISE {exc_type}")
-
-        class _Approx:
-            def __init__(self, expected: float, rel: float = 1e-6, abs_tol: float = 1e-12) -> None:
-                self.expected = float(expected)
-                self.rel = float(rel)
-                self.abs_tol = float(abs_tol)
-
-            def __eq__(self, actual: object) -> bool:
-                try:
-                    return math.isclose(float(actual), self.expected, rel_tol=self.rel, abs_tol=self.abs_tol)  # type: ignore[arg-type]
-                except Exception:
-                    return False
-
-        def _skip(msg: str = "", **_kwargs: Any) -> Any:
-            import unittest
-
-            raise unittest.SkipTest(msg)
-
-        def _importorskip(modname: str, minversion: Any = None, reason: Optional[str] = None) -> Any:
-            import unittest
-
-            try:
-                return __import__(modname, fromlist=["*"])
-            except ImportError as exc:
-                raise unittest.SkipTest(reason or f"could not import {modname!r}: {exc}") from exc
-
-        m_pt.fixture = _fixture  # type: ignore[attr-defined]
-        m_pt.mark = _MarkGen()  # type: ignore[attr-defined]
-        m_pt.raises = _raises  # type: ignore[attr-defined]
-        m_pt.approx = lambda val, rel=1e-6, abs=1e-12: _Approx(val, rel=rel, abs_tol=abs)  # type: ignore[attr-defined]
-        m_pt.skip = _skip  # type: ignore[attr-defined]
-        m_pt.importorskip = _importorskip  # type: ignore[attr-defined]
-        m_pt.fail = lambda msg="": (_ for _ in ()).throw(AssertionError(msg))  # type: ignore[attr-defined]
+        import tests.pytest as m_pt
         sys.modules["pytest"] = m_pt
 
     # 7. numpy / pandas lightweight import shims for stdlib discovery
@@ -201,6 +416,56 @@ def _install_optional_stdlib_test_shims() -> None:
     # 8. Trigger polymarket_live_executor import so py_clob_client_v2 fallback types are registered
     try:
         import src.polymarket_research.polymarket_live_executor  # noqa: F401
+        import py_clob_client_v2
+
+        class _ClobClient:
+            def __init__(self, *a: Any, **kw: Any) -> None:
+                pass
+
+            def create_api_key(self, *a: Any, **kw: Any) -> Any:
+                return {"key": "k", "secret": "s", "passphrase": "p"}
+
+            def derive_api_key(self, *a: Any, **kw: Any) -> Any:
+                return {"key": "k", "secret": "s", "passphrase": "p"}
+
+            def set_api_creds(self, *a: Any, **kw: Any) -> Any:
+                pass
+
+            def get_order_book(self, *a: Any, **kw: Any) -> Any:
+                return {"bids": [], "asks": []}
+
+            def get_orders(self, *a: Any, **kw: Any) -> Any:
+                return []
+
+            def get_trades(self, *a: Any, **kw: Any) -> Any:
+                return []
+
+            def get_market_trades_events(self, *a: Any, **kw: Any) -> Any:
+                return []
+
+            def get_price(self, *a: Any, **kw: Any) -> Any:
+                return 0.50
+
+            def get_midpoint(self, *a: Any, **kw: Any) -> Any:
+                return 0.50
+
+            def get_spread(self, *a: Any, **kw: Any) -> Any:
+                return 0.01
+
+        py_clob_client_v2.ClobClient = _ClobClient
+        if not hasattr(py_clob_client_v2, "client"):
+            m_cl_sub = types.ModuleType("py_clob_client_v2.client")
+            m_cl_sub.ClobClient = _ClobClient
+            m_cl_sub._is_v2_order = lambda *a, **kw: True
+            m_cl_sub.order_to_json_v2 = lambda *a, **kw: {}
+            py_clob_client_v2.client = m_cl_sub
+            sys.modules["py_clob_client_v2.client"] = m_cl_sub
+        else:
+            py_clob_client_v2.client.ClobClient = _ClobClient
+            if not hasattr(py_clob_client_v2.client, "_is_v2_order"):
+                py_clob_client_v2.client._is_v2_order = lambda *a, **kw: True
+            if not hasattr(py_clob_client_v2.client, "order_to_json_v2"):
+                py_clob_client_v2.client.order_to_json_v2 = lambda *a, **kw: {}
     except Exception:
         pass
 

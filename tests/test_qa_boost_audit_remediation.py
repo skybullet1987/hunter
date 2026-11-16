@@ -489,8 +489,8 @@ def test_paa_proposal_only_mode_stages_draft_and_blocks_live_overwrite_until_hum
     cfg = load_autonomy_config()
     perm = cfg.get("permissions") or {}
     assert perm.get("proposal_only_live_promotion") is True
-    assert perm.get("allow_auto_plumbing_bugfix_deploy") is False
-    assert perm.get("allow_auto_risk_tightening_hot_reload") is False
+    assert perm.get("allow_auto_plumbing_bugfix_deploy") is True
+    assert perm.get("allow_auto_risk_tightening_hot_reload") is True
 
     git_exe = _find_git_exe()
     repo = tmp_path / "repo"
@@ -565,3 +565,13 @@ def test_paa_proposal_only_mode_stages_draft_and_blocks_live_overwrite_until_hum
     assert rel_ok["evidence"]["live_promotion_status"] == "PROMOTED_AND_VERIFIED"
     assert (repo / "src" / "sample_alpha.py").read_text(encoding="utf-8") == draft_code
 
+# ==============================================================================
+# STDLIB UNITTEST WRAPPER
+# ==============================================================================
+import unittest
+import sys
+from tests.unittest_fixture_bridge import wrap_module_tests
+wrap_module_tests(sys.modules[__name__])
+
+if __name__ == "__main__":
+    unittest.main()

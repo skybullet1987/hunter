@@ -565,3 +565,14 @@ def test_track_c_microbatch_tournament_and_sol5m_xau15m_shadow_sleeves(
     assert xau_pos["notional_usd"] == 12.0
     assert xau_pos["taker_fee_usd"] == 0.0
     assert xau_pos["maker_rebate_20pct_est_usd"] == 0.0
+
+# ==============================================================================
+# STDLIB UNITTEST WRAPPER
+# ==============================================================================
+import unittest
+import sys
+from tests.unittest_fixture_bridge import wrap_module_tests
+wrap_module_tests(sys.modules[__name__])
+
+if __name__ == "__main__":
+    unittest.main()

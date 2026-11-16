@@ -1167,3 +1167,14 @@ def test_clob_5_share_minimum_per_tranche_rule(tmp_path, monkeypatch):
     assert len(maker_orders) == 1
     assert maker_orders[0]["size"] == 10.0
     assert maker_orders[0]["price"] == 0.79  # entry + 0.14 = 0.65 + 0.14 = 0.79
+
+# ==============================================================================
+# STDLIB UNITTEST WRAPPER
+# ==============================================================================
+import unittest
+import sys
+from tests.unittest_fixture_bridge import wrap_module_tests
+wrap_module_tests(sys.modules[__name__])
+
+if __name__ == "__main__":
+    unittest.main()

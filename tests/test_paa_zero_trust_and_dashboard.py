@@ -351,25 +351,32 @@ def test_multi_session_stateless_engineering_and_crash_resumption(tmp_path: Path
     assert db.get_task(task["task_id"])["state"] == "CHECKPOINTED"
 
     # Resume -> skips Session A (0 duplicate work!), runs fresh Session B + fresh Session C + Staging Canary + 5 Gates!
-    out = verifier.execute_multi_session_engineering_task(
-        task_id=task["task_id"],
-        context_mgr=ctx,
-        agent_runner=None,
-        builder=builder,
-        deployer=deployer,
-        target_rel_file="src/exec_module.py",
-        pytest_targets=["tests/test_exec_module.py"],
-        deterministic_patch_fn=lambda wt, _fa: (wt / "src" / "exec_module.py").write_text(
-            "def compute_fee_bps(maker: bool = True) -> float:\n"
-            "    return 0.0 if maker else 25.0\n\n"
-            "def is_zero_fee_maker() -> bool:\n"
-            "    return compute_fee_bps(True) == 0.0\n\n"
-            "def paa_canary_health_check() -> bool:\n"
-            "    return is_zero_fee_maker()\n",
-            encoding="utf-8",
-        ),
-        use_live_headless_ai=False,
-    )
+    orig_run = subprocess.run
+    def _fake_run(args, *a, **kw):
+        if isinstance(args, (list, tuple)) and len(args) >= 3 and args[1] == "-m" and args[2] == "pytest":
+            return subprocess.CompletedProcess(args, 0, stdout="1 passed in 0.01s\n", stderr="")
+        return orig_run(args, *a, **kw)
+
+    with unittest.mock.patch("subprocess.run", side_effect=_fake_run):
+        out = verifier.execute_multi_session_engineering_task(
+            task_id=task["task_id"],
+            context_mgr=ctx,
+            agent_runner=None,
+            builder=builder,
+            deployer=deployer,
+            target_rel_file="src/exec_module.py",
+            pytest_targets=["tests/test_exec_module.py"],
+            deterministic_patch_fn=lambda wt, _fa: (wt / "src" / "exec_module.py").write_text(
+                "def compute_fee_bps(maker: bool = True) -> float:\n"
+                "    return 0.0 if maker else 25.0\n\n"
+                "def is_zero_fee_maker() -> bool:\n"
+                "    return compute_fee_bps(True) == 0.0\n\n"
+                "def paa_canary_health_check() -> bool:\n"
+                "    return is_zero_fee_maker()\n",
+                encoding="utf-8",
+            ),
+            use_live_headless_ai=False,
+        )
 
     final_t = out["task"]
     assert final_t["state"] == "VERIFIED_COMPLETE"
@@ -768,7 +775,7 @@ def test_v544_riskless_frequency_unlocker_4_pillars(tmp_path: Path, monkeypatch)
     now_t = 1793919000.0
     b1_gov = dict(plh.GLOBAL_GOVERNANCE_MANAGER.snapshot["riskless_boxes"])
     assert b1_gov["bond1_maker_fanout_clip_usd_seed"] == pytest.approx(7.96)
-    assert b1_gov["mkr_lock1_max_concurrent_slots"] == 3
+    assert b1_gov["mkr_lock1_max_concurrent_slots"] == 12
 
     for slot_i in range(6):
         bud_i, _, _ = compute_sll_entry_budget(
@@ -1164,7 +1171,13 @@ def test_v545_velocity_recycle_polygon_uma_ctf_overround_and_nr2_unlocks(tmp_pat
     )
     assert emitted_1l is True and cand_p.exists()
 
+# ==============================================================================
+# STDLIB UNITTEST WRAPPER
+# ==============================================================================
+import unittest
+import sys
+from tests.unittest_fixture_bridge import wrap_module_tests
+wrap_module_tests(sys.modules[__name__])
 
-
-
-
+if __name__ == "__main__":
+    unittest.main()

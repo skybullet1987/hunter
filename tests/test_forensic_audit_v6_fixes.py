@@ -1265,7 +1265,13 @@ def test_paa_phase2_bond1_repeg_prekickoff_ladder_and_reward_cap(monkeypatch, tm
     assert unwinds[0][2] == pytest.approx(0.52)  # best_b ($0.55) - 0.03 sweep buffer
     assert tid_sc not in h2.active_positions
 
+# ==============================================================================
+# STDLIB UNITTEST WRAPPER
+# ==============================================================================
+import unittest
+import sys
+from tests.unittest_fixture_bridge import wrap_module_tests
+wrap_module_tests(sys.modules[__name__])
 
-
-
-
+if __name__ == "__main__":
+    unittest.main()

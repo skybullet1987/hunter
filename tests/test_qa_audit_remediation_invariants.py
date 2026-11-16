@@ -1503,3 +1503,13 @@ def test_cross_venue_sqlite_covering_index_prune_ws_close_safety_and_sigterm_pre
 
         assert asyncio.run(_win_probe()) < 1.5
 
+# ==============================================================================
+# STDLIB UNITTEST WRAPPER
+# ==============================================================================
+import unittest
+import sys
+from tests.unittest_fixture_bridge import wrap_module_tests
+wrap_module_tests(sys.modules[__name__])
+
+if __name__ == "__main__":
+    unittest.main()

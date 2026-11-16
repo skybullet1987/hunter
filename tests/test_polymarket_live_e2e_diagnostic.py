@@ -14,6 +14,12 @@ import json
 import os
 import sys
 from pathlib import Path
+
+# HARD SAFETY GATE: Never execute real-money / live network tests during normal discovery
+if os.getenv("POLYMARKET_LIVE_TEST") != "1":
+    import pytest
+    pytest.skip("Skipping live diagnostic test. Set POLYMARKET_LIVE_TEST=1 to enable.", allow_module_level=True)
+
 import requests
 
 PIPELINE_ROOT = Path("/home/skybullet1987/quant_pipeline")

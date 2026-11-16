@@ -458,3 +458,13 @@ def test_v395_sleeve1_deep_research_bugfixes(tmp_path: Path, monkeypatch: pytest
         }
     ) is False
 
+# ==============================================================================
+# STDLIB UNITTEST WRAPPER
+# ==============================================================================
+import unittest
+import sys
+from tests.unittest_fixture_bridge import wrap_module_tests
+wrap_module_tests(sys.modules[__name__])
+
+if __name__ == "__main__":
+    unittest.main()

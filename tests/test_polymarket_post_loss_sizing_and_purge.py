@@ -179,3 +179,14 @@ def test_dynamic_sizing_no_ghost_equity():
 
     # 25% of 169.05 is exactly 42.26
     assert dynamic_ticket_cap == 42.26  # NOT $56.37 or $57.12
+
+# ==============================================================================
+# STDLIB UNITTEST WRAPPER
+# ==============================================================================
+import unittest
+import sys
+from tests.unittest_fixture_bridge import wrap_module_tests
+wrap_module_tests(sys.modules[__name__])
+
+if __name__ == "__main__":
+    unittest.main()

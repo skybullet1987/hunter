@@ -906,5 +906,13 @@ def test_collateral_sync_ignores_pre_indexer_spike_and_flushes_ram_only_update(t
     assert harvester._last_known_collateral == pytest.approx(3.53)
     assert json.loads(state_path.read_text(encoding="utf-8"))["live_bankroll"] == pytest.approx(3.53)
 
+# ==============================================================================
+# STDLIB UNITTEST WRAPPER
+# ==============================================================================
+import unittest
+import sys
+from tests.unittest_fixture_bridge import wrap_module_tests
+wrap_module_tests(sys.modules[__name__])
 
-
+if __name__ == "__main__":
+    unittest.main()

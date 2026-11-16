@@ -923,6 +923,13 @@ def test_depthguard_ceiling_aggregation_and_dynamic_downsizing():
     assert passed is False
     assert adj_ticket == 0.0
 
+# ==============================================================================
+# STDLIB UNITTEST WRAPPER
+# ==============================================================================
+import unittest
+import sys
+from tests.unittest_fixture_bridge import wrap_module_tests
+wrap_module_tests(sys.modules[__name__])
 
-
-
+if __name__ == "__main__":
+    unittest.main()

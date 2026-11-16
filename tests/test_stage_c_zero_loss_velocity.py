@@ -426,7 +426,7 @@ class TestStageCZeroLossVelocity(unittest.TestCase):
         self.assertFalse(bool(rb["enable_two_leg_maker_anchor_boxes"]))
         self.assertFalse(bool(rb["enable_d1_rebate_maker_canary"]))
         self.assertTrue(bool(rb["enable_single_leg_maker_bond1"]))
-        self.assertTrue(bool(rb["enable_ungraduated_v3_math_live"]))
+        self.assertFalse(bool(rb["enable_ungraduated_v3_math_live"]))
         self.assertTrue(bool(rb["enable_clinched_dead_leg_split_sell"]))
         self.assertFalse(bool(rb["enable_cross_condition_complement_merge"]))
         self.assertFalse(bool(rb["enable_s2_twap_lock_live"]))
@@ -594,7 +594,7 @@ class TestStageCZeroLossVelocity(unittest.TestCase):
         for non_riskless_cand in (
             {"box_type": "DOMINANCE", "sleeve_source": "SOC2_SCORE_TOTAL_BTTS_LATTICE"},
             {"box_type": "DOMINANCE", "sleeve_source": "CM_B3_PYTH_BARRIER_BOX"},
-            {"box_type": "DOMINANCE", "sleeve_source": "CAL1_DEADLINE_SURVIVAL_AND_SCALAR_LADDER_BOX"},
+            {"box_type": "DOMINANCE", "sleeve_source": "CAL1_DEADLINE_SURVIVAL_AND_SCALAR_LADDER_BOX", "t_early_ts": 2000.0, "t_late_ts": 1000.0},
             {"box_type": "DOMINANCE_MAKER_ANCHOR", "sleeve_source": "D1_MAKER_ANCHOR_BOX"},
             {"box_type": "COMPLETE_SET", "sleeve_source": "C1_BINARY_COMPLETE_SET", "leg_a_condition_id": "0x11", "leg_b_condition_id": "0x22"},
             {"box_type": "DOMINANCE", "sleeve_source": "D1_SAME_ORACLE_DOMINANCE_BOX", "k_low": 96000.0, "k_high": 95000.0},

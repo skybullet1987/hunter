@@ -389,3 +389,13 @@ def test_v36_trap_11_bid_depth_downscaler_source():
     assert "max_bid_supported_usd = math.floor(max_bid_supported_shares * first_ask * 100.0) / 100.0" in src
     assert "effective_notional = max_bid_supported_usd" in src
 
+# ==============================================================================
+# STDLIB UNITTEST WRAPPER
+# ==============================================================================
+import unittest
+import sys
+from tests.unittest_fixture_bridge import wrap_module_tests
+wrap_module_tests(sys.modules[__name__])
+
+if __name__ == "__main__":
+    unittest.main()

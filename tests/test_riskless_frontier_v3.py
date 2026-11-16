@@ -491,6 +491,7 @@ def test_frontier_v3_strict_grad8_auto_promotion_producer_and_consumer(tmp_path,
     monkeypatch.setattr(a124, "D1_LIVE_CANDIDATES_FILE", cand_file)
     monkeypatch.setattr(hv_mod, "DATA_DIR", mirror_dir)
     monkeypatch.setattr(hv_mod, "STATE_FILE", mirror_dir / "harvester_state.json")
+    monkeypatch.setitem(a124.GLOBAL_GOVERNANCE_MANAGER.snapshot.setdefault("directional", {}), "riskless_only_mode", False)
 
     now_t = time.time()
     d = a124.Alpha124ShadowDaemon(single_scan=True)
@@ -638,3 +639,13 @@ def test_frontier_v3_strict_grad8_auto_promotion_producer_and_consumer(tmp_path,
     assert rej_9["executed"] is False
     assert rej_9["reason"] == "SLEEVE_NOT_YET_8_OF_8_GRADUATED:SP4_SUBPERIOD_CLINCH_AND_PROP_EXPANSION"
 
+# ==============================================================================
+# STDLIB UNITTEST WRAPPER
+# ==============================================================================
+import unittest
+import sys
+from tests.unittest_fixture_bridge import wrap_module_tests
+wrap_module_tests(sys.modules[__name__])
+
+if __name__ == "__main__":
+    unittest.main()

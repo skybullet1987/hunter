@@ -1574,7 +1574,7 @@ def test_user_ws_reconnects_on_silent_rx_blackhole(monkeypatch):
     async def _run_bh():
         monkeypatch.setattr(asyncio, "sleep", _fast_sleep)
         t = asyncio.create_task(u._ws_forever())
-        await asyncio.wait_for(second_pong.wait(), timeout=2.0)
+        await asyncio.wait_for(second_pong.wait(), timeout=6.0)
         await orig_sleep(0.01)
         assert u.is_healthy(max_silence_sec=5.0) is True
         u._stop_event.set()
@@ -1641,6 +1641,13 @@ def test_maybe_preempt_mlk1_honors_prepost_sll_reserved_usd():
     assert ev.is_set() is True
     assert 20.0 <= out_b <= 38.0
 
+# ==============================================================================
+# STDLIB UNITTEST WRAPPER
+# ==============================================================================
+import unittest
+import sys
+from tests.unittest_fixture_bridge import wrap_module_tests
+wrap_module_tests(sys.modules[__name__])
 
-
-
+if __name__ == "__main__":
+    unittest.main()

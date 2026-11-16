@@ -1255,3 +1255,13 @@ def test_v540_option_b_z90_px82_taker_only_routing(tmp_path, monkeypatch):
     asyncio.run(h.evaluate_shock_and_execute(_mk_shock("OPTB_FAK_MISS", "9806", "1h", 600.0, 0.30, 0.0050, 0.80, "6")))
     assert len(taker_calls) == 4 and len(maker_calls) == 1
 
+# ==============================================================================
+# STDLIB UNITTEST WRAPPER
+# ==============================================================================
+import unittest
+import sys
+from tests.unittest_fixture_bridge import wrap_module_tests
+wrap_module_tests(sys.modules[__name__])
+
+if __name__ == "__main__":
+    unittest.main()

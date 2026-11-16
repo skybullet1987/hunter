@@ -4073,3 +4073,12 @@ if __name__ == "__main__":
     test_barrier_and_svi_monotonicity()
     test_exact_twap_lock_engine_math_and_whipsaw_guard()
     print("ALL ALPHA-124 ORACLE & PRICING UNIT TESTS PASSED!")
+
+# ==============================================================================
+# STDLIB UNITTEST WRAPPER
+# ==============================================================================
+import unittest
+import sys
+from tests.unittest_fixture_bridge import wrap_module_tests
+wrap_module_tests(sys.modules[__name__])
+

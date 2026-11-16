@@ -761,6 +761,8 @@ def test_gatling_high_vol_machine_gun_s2_live_panel_a_panel_b_xau_d1_and_bundles
     h.executor.get_token_tick_size = lambda _tok, price_hint=None: 0.001 if (price_hint or 0.0) >= 0.96 else 0.01
     h.executor.prewarm_token_market_cache = lambda **kw: None
     h.executor.invalidate_collateral_cache = lambda: None
+    from src.polymarket_research.holistic_strategy_governance import GLOBAL_GOVERNANCE_MANAGER
+    monkeypatch.setitem(GLOBAL_GOVERNANCE_MANAGER.snapshot.get("riskless_boxes", {}), "s2_max_candle_nav_pct", 1.0)
 
     wtok, ltok = "7" * 28, "8" * 28
     h.executor.get_market_book = lambda tid: (
@@ -1018,6 +1020,7 @@ def test_s2_rtds_rolling_twap_and_ctf_overround_partial_unwind_registration() ->
             "no_bid": 0.54,
             "max_fillable_shares": 10.0,
             "expiry_ts": now_t + 3600.0,
+            "atomic_split_sell_rollback_verified": True,
         },
         dedupe_k="CTF_PU_1",
         retry_cd={},
@@ -2310,3 +2313,14 @@ def test_adversarial_qa_invalid_matched_shm_basis_weather_tz_hko_and_mixed_d1(tm
         "HTM_EARLY_998_PROFIT_RECYCLE", 0.998, max_wait_sec=0.2, poll_interval_sec=0.1,
     )
     assert res_inv_del["outcome_unknown"] is True
+
+# ==============================================================================
+# STDLIB UNITTEST WRAPPER
+# ==============================================================================
+import unittest
+import sys
+from tests.unittest_fixture_bridge import wrap_module_tests
+wrap_module_tests(sys.modules[__name__])
+
+if __name__ == "__main__":
+    unittest.main()

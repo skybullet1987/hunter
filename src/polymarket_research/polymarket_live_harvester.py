@@ -2708,6 +2708,7 @@ class PolymarketLiveHarvester:
         now_utc = datetime.now(timezone.utc)
         use_async_http = (
             "_sync_session" not in getattr(self.executor, "__dict__", {})
+            and "_sync_session_override" not in getattr(self.executor, "__dict__", {})
             and hasattr(self.executor, "get_async_client")
         )
         async_cli = self.executor.get_async_client() if use_async_http else None

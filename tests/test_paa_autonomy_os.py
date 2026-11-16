@@ -559,3 +559,14 @@ def test_budget_caps_and_master_stop(tmp_path: Path) -> None:
     (data_dir / "paa" / "PAA_MASTER_STOP").write_text('{"stopped": true}', encoding="utf-8")
     out = director.run_cycle()
     assert out["status"] == "PAUSED_BY_MASTER_STOP"
+
+# ==============================================================================
+# STDLIB UNITTEST WRAPPER
+# ==============================================================================
+import unittest
+import sys
+from tests.unittest_fixture_bridge import wrap_module_tests
+wrap_module_tests(sys.modules[__name__])
+
+if __name__ == "__main__":
+    unittest.main()

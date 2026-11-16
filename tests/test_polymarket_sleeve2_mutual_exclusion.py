@@ -190,3 +190,14 @@ def test_sleeve2_settle_market(clean_trader):
     assert trade["won"] is True
     assert trade["exit_reason"] == "EXP304_315_HOLD_TO_MATURITY_SETTLEMENT"
     assert trade["net_pnl_usd"] > 0
+
+# ==============================================================================
+# STDLIB UNITTEST WRAPPER
+# ==============================================================================
+import unittest
+import sys
+from tests.unittest_fixture_bridge import wrap_module_tests
+wrap_module_tests(sys.modules[__name__])
+
+if __name__ == "__main__":
+    unittest.main()

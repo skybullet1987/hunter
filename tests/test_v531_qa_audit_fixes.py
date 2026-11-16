@@ -1095,6 +1095,8 @@ def test_v531_polybolt_v2_chainlink_stream_and_recorder_fast_tick(tmp_path, monk
     """
     import websockets
     from aiohttp import web
+    if getattr(web, "__file__", None) is None:
+        pytest.skip("aiohttp not installed in minimal stdlib interpreter")
     import src.polymarket_research.polymarket_ws_streams as pws
     import src.polymarket_research.polymarket_terminal_recorder as ptr
 
@@ -1637,6 +1639,7 @@ def test_v531_ws_tick_precedence_over_stale_rest_book_and_ladder_eviction(tmp_pa
 
     ex2 = PolymarketLiveExecutor(dry_run=True)
     ex2.update_ws_tick_size(tok, 0.01)
+    ex2._boundary_tick_recheck_ts.pop(tok, None)
     sdk_calls = []
     ex2.client = type("_TickSdk", (), {"get_tick_size": lambda self, tid: (sdk_calls.append(tid), "0.001")[1]})()
     assert ex2.get_token_tick_size(tok, price_hint=0.965) == pytest.approx(0.001)
@@ -1689,6 +1692,8 @@ def test_v531_harvester_dispute_guard_and_polybolt_mid_session_401_failover(tmp_
 
     # 2. PolyBolt V2 mid-session 401 -> immediate RTDS failover (unscaled decimal) -> credential refresh -> PolyBolt V2 recovery
     async def _run_failover_and_cred_refresh():
+        if getattr(web, "__file__", None) is None:
+            return
         pb_auths = []
         rtds_hits = []
         t0_ms = int(time.time() * 1000)
@@ -1794,3 +1799,13 @@ def test_v531_harvester_dispute_guard_and_polybolt_mid_session_401_failover(tmp_
 
     asyncio.run(_run_failover_and_cred_refresh())
 
+# ==============================================================================
+# STDLIB UNITTEST WRAPPER
+# ==============================================================================
+import unittest
+import sys
+from tests.unittest_fixture_bridge import wrap_module_tests
+wrap_module_tests(sys.modules[__name__])
+
+if __name__ == "__main__":
+    unittest.main()

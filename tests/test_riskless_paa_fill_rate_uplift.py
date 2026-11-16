@@ -525,3 +525,14 @@ def test_command_center_sleeve_status_truthfulness_under_pure_riskless(tmp_path:
 
     assert by_sleeve["MKR_REWARD_LOCKED_CARRY"]["desc"].startswith(("PAUSED —", "GATED ("))
     assert by_sleeve["MKR_REWARD_LOCKED_CARRY"]["is_active_riskless"] is False
+
+# ==============================================================================
+# STDLIB UNITTEST WRAPPER
+# ==============================================================================
+import unittest
+import sys
+from tests.unittest_fixture_bridge import wrap_module_tests
+wrap_module_tests(sys.modules[__name__])
+
+if __name__ == "__main__":
+    unittest.main()

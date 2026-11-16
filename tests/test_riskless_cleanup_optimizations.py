@@ -229,3 +229,14 @@ def test_governance_riskless_only_and_systemd_lean_flags() -> None:
             assert not any("apex-perp.service" in cmd for cmd in checked_cmds)
             assert op_rl["all_core_units_active"] is True
             assert inc_rl == []
+
+# ==============================================================================
+# STDLIB UNITTEST WRAPPER
+# ==============================================================================
+import unittest
+import sys
+from tests.unittest_fixture_bridge import wrap_module_tests
+wrap_module_tests(sys.modules[__name__])
+
+if __name__ == "__main__":
+    unittest.main()

@@ -606,9 +606,9 @@ class TestV560FillRateAndProfitGrowth(unittest.TestCase):
                                 "realized_pnl_t1000_usd": 45.0,
                                 "legging_adjusted_pnl_t1000_usd": 40.0,
                             },
-                            "W_PRUNE1_DEAD_NO_BOND": {"closed": 0, "losses": 0, "win_rate_pct": 100.0, "realized_pnl_t1000_usd": 0.0},
-                            "SP2_NBA_ENDGAME_LOCK": {"closed": 0, "losses": 0, "win_rate_pct": 100.0, "realized_pnl_t1000_usd": 0.0},
-                            "TW1_COUNTING_TRUNCATION_AND_BOX": {"closed": 0, "losses": 0, "win_rate_pct": 100.0, "realized_pnl_t1000_usd": 0.0},
+                            "W_PRUNE1_DEAD_NO_BOND": {"closed": 8, "losses": 0, "win_rate_pct": 100.0, "realized_pnl_t1000_usd": 10.0},
+                            "SP2_NBA_ENDGAME_LOCK": {"closed": 8, "losses": 0, "win_rate_pct": 100.0, "realized_pnl_t1000_usd": 10.0},
+                            "TW1_COUNTING_TRUNCATION_AND_BOX": {"closed": 8, "losses": 0, "win_rate_pct": 100.0, "realized_pnl_t1000_usd": 10.0},
                         },
                         "by_d1_asset": {},
                     }
@@ -776,7 +776,7 @@ class TestV560FillRateAndProfitGrowth(unittest.TestCase):
                                 "legging_adjusted_pnl_t1000_usd": 40.0,
                             },
                             "MKR_LOCK1_POST_CLINCH_REBATE_SWEEPER": {"closed": 0, "losses": 0, "win_rate_pct": 100.0, "realized_pnl_t1000_usd": 0.0},
-                            "MKR_REWARD_LOCKED_CARRY": {"closed": 0, "losses": 0, "win_rate_pct": 100.0, "realized_pnl_t1000_usd": 0.0},
+                            "MKR_REWARD_LOCKED_CARRY": {"closed": 8, "losses": 0, "win_rate_pct": 100.0, "realized_pnl_t1000_usd": 10.0},
                         },
                         "by_d1_asset": {},
                     }

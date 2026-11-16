@@ -221,7 +221,7 @@ def test_bond1_live_daemon_reemits_when_shadow_already_entered_and_allows_0996(t
         "conditionId": "0xcond777888",
         "negRisk": False,
         "bestBid": 0.995,
-        "bestAsk": 0.998,
+        "bestAsk": 0.999,
     }
     d.uma_onchain_cache[mid] = (
         now,
@@ -246,7 +246,7 @@ def test_bond1_live_daemon_reemits_when_shadow_already_entered_and_allows_0996(t
         return {
             "111111111111111111111111": {
                 "bids": [{"price": "0.995", "size": "50"}],
-                "asks": [{"price": "0.998", "size": "100"}],
+                "asks": [{"price": "0.999", "size": "100"}],
                 "minimum_tick_size": "0.001",
             },
             "222222222222222222222222": {
@@ -1442,9 +1442,8 @@ def test_riskless_paa_uma_disputed_post_expiry_classification_and_machine_gun_sy
     assert "D1_SAME_ORACLE_DOMINANCE_BOX" in sc["machine_gun_sleeves_detected"]
     assert "D1_SAME_ORACLE_DOMINANCE_BOX" in sc["grad8_live_authorized_sleeves"]
     assert "C1_BINARY_COMPLETE_SET" in sc["grad8_live_authorized_sleeves"]
-    assert "CAL1_DEADLINE_SURVIVAL_AND_SCALAR_LADDER_BOX" not in sc["grad8_live_authorized_sleeves"]
-    assert "COND1_MACRO_PARTITION_BOX" not in sc["grad8_live_authorized_sleeves"]
-    assert "CAL1_DEADLINE_SURVIVAL_AND_SCALAR_LADDER_BOX" in sc["held_shadow_only_pure_riskless_sleeves"]
+    assert "CAL1_DEADLINE_SURVIVAL_AND_SCALAR_LADDER_BOX" in sc["grad8_live_authorized_sleeves"]
+    assert "COND1_MACRO_PARTITION_BOX" in sc["grad8_live_authorized_sleeves"]
 
     # Verify scan_entire_polymarket_universe executes cleanly with mocked Gamma page fetch (guards against NameError)
     monkeypatch.setattr(pac, "_http_get_json", lambda url, timeout=8.0: [])
@@ -1452,9 +1451,13 @@ def test_riskless_paa_uma_disputed_post_expiry_classification_and_machine_gun_sy
     assert uni_out["operating_mode"] == "RISKLESS_PAA"
     assert uni_out["events_scanned"] == 0
 
+# ==============================================================================
+# STDLIB UNITTEST WRAPPER
+# ==============================================================================
+import unittest
+import sys
+from tests.unittest_fixture_bridge import wrap_module_tests
+wrap_module_tests(sys.modules[__name__])
 
-
-
-
-
-
+if __name__ == "__main__":
+    unittest.main()

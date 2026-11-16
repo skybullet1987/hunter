@@ -547,6 +547,7 @@ def test_ctf_overround_failed_merge_and_residual_supervision(
             "no_bid": 0.54,
             "max_fillable_shares": 10.0,
             "expiry_ts": now_t + 3600.0,
+            "atomic_split_sell_rollback_verified": True,
         },
         dedupe_k="DK_FM_1",
         retry_cd={},
@@ -621,6 +622,7 @@ def test_ctf_overround_failed_merge_and_residual_supervision(
             "no_bid": 0.54,
             "max_fillable_shares": 10.0,
             "expiry_ts": now_t + 3600.0,
+            "atomic_split_sell_rollback_verified": True,
         },
         dedupe_k="DK_PF_1",
         retry_cd={},
@@ -1138,3 +1140,13 @@ def test_upgrade7_seed_tier_structural_box_slot_carveout_unclamps_cal1() -> None
     )
     assert b_cal1_second < 5.0
 
+# ==============================================================================
+# STDLIB UNITTEST WRAPPER
+# ==============================================================================
+import unittest
+import sys
+from tests.unittest_fixture_bridge import wrap_module_tests
+wrap_module_tests(sys.modules[__name__])
+
+if __name__ == "__main__":
+    unittest.main()
