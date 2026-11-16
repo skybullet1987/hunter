@@ -110,6 +110,8 @@ PURE_RISKLESS_DOMINANCE_AND_MERGE_SLEEVES = frozenset(
         "NR_M1_DEAD_SEED_OVERROUND",
         "SP3_SPORTS_CORRIDOR_DOMINANCE_BOX",
         "SP4_SUBPERIOD_CLINCH_AND_PROP_EXPANSION",
+        "CAL1_DEADLINE_SURVIVAL_AND_SCALAR_LADDER_BOX",
+        "COND1_MACRO_PARTITION_BOX",
     }
 )
 
@@ -358,6 +360,7 @@ def is_verified_full_throttle_2leg_box(candidate_box: Mapping[str, Any]) -> bool
         "C1_BINARY_COMPLETE_SET",
         "D1_SAME_ORACLE_DOMINANCE_BOX",
         "CAL1_DEADLINE_SURVIVAL_AND_SCALAR_LADDER_BOX",
+        "COND1_MACRO_PARTITION_BOX",
     }:
         partner_tok = str(
             candidate_box.get("partner_held_token_id")
@@ -760,6 +763,7 @@ def check_strict_pure_riskless_candidate_gate(
             "ZEROFEE1_C1_COMPLETE_SET",
             "D1_SAME_ORACLE_DOMINANCE_BOX",
             "CAL1_DEADLINE_SURVIVAL_AND_SCALAR_LADDER_BOX",
+            "COND1_MACRO_PARTITION_BOX",
         }
     )
     _ft_sleeve_ok = (
@@ -929,7 +933,15 @@ def check_strict_pure_riskless_candidate_gate(
         "V7_CALENDAR_MONOTONE_BOX",
         "COND1_MACRO_PARTITION_BOX",
     }:
-        if btype not in {"MACRO_DOMINANCE", "LADDER_MONO", "BARRIER_MONO", "COMPLETE_SET"}:
+        if btype not in {
+            "MACRO_DOMINANCE",
+            "LADDER_MONO",
+            "BARRIER_MONO",
+            "COMPLETE_SET",
+            "DOMINANCE",
+            "DOMINANCE_BOX",
+            "C1_BINARY_COMPLETE_SET",
+        }:
             return f"PURE_RISKLESS_BOX_TYPE_NOT_ALLOWLISTED:{btype or 'UNKNOWN'}"
         fr_a_z = _sf(candidate_box.get("leg_a_fee_rate"), 0.0)
         fr_b_z = _sf(candidate_box.get("leg_b_fee_rate"), fr_a_z)
@@ -992,9 +1004,20 @@ def check_strict_pure_riskless_candidate_gate(
         "LP_2A_COVER_FLOOR_COMPLETE_SET",
         "SP1_NBA_ZERO_FEE_BOX",
         "SP4_SUBPERIOD_CLINCH_AND_PROP_EXPANSION",
+        "CAL1_DEADLINE_SURVIVAL_AND_SCALAR_LADDER_BOX",
+        "COND1_MACRO_PARTITION_BOX",
     }:
         return f"PURE_RISKLESS_SLEEVE_NOT_ALLOWLISTED:{sl_src or 'UNKNOWN'}"
-    if btype not in {"DOMINANCE", "DOMINANCE_BOX", "COMPLETE_SET", "C1_BINARY_COMPLETE_SET", "NBA_DOMINANCE"}:
+    if btype not in {
+        "DOMINANCE",
+        "DOMINANCE_BOX",
+        "COMPLETE_SET",
+        "C1_BINARY_COMPLETE_SET",
+        "NBA_DOMINANCE",
+        "MACRO_DOMINANCE",
+        "LADDER_MONO",
+        "BARRIER_MONO",
+    }:
         return f"PURE_RISKLESS_BOX_TYPE_NOT_ALLOWLISTED:{btype or 'UNKNOWN'}"
 
     # 3. Structural invariants per allowlisted box class

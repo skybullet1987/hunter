@@ -103,6 +103,14 @@ FIXED_MONTHLY_VM_COST_USD: float = 24.67
 FIXED_DAILY_VM_COST_USD: float = round(24.67 / 30.0, 6)       # $0.822333/day
 FIXED_HOURLY_VM_COST_USD: float = round(24.67 / 720.0, 6)     # $0.034264/hr
 
+# Authoritative SCALE Tier Reconciled Ground Truth (Post-Deposit & KMIA Settlement 2026-11-16)
+RECONCILED_SCALE_LIQUID_PUSD_USD: float = 263.941518
+RECONCILED_SCALE_MARK_TO_BID_NAV_USD: float = 263.941518
+RECONCILED_SCALE_BOOK_EQUITY_USD: float = 263.941518
+RECONCILED_SCALE_MAX_EVENT_CAP_USD: float = 39.591228  # 15.0% of $263.941518
+RECONCILED_SCALE_RUIN_FLOOR_USD: float = 30.0
+RECONCILED_SCALE_DIRECTIONAL_RUIN_FLOOR_USD: float = 42.0
+
 
 def _sf(val: Any, default: float = 0.0) -> float:
     if val in (None, ""):
@@ -3653,13 +3661,13 @@ def assess_v7_extended_venue_restrictions(
 def evaluate_v7_capital_tier_allocation(
     candidates: Sequence[PortfolioCandidateSpec],
     *,
-    tiers_usd: Sequence[float] = (49.12, 150.0, 263.86, 525.0),
+    tiers_usd: Sequence[float] = (49.12, 150.0, 263.94, 525.0),
     mode: ExecutionMode = ExecutionMode.SHADOW,
     jurisdiction: str = "CA-ON",
 ) -> Dict[str, Any]:
     """
     Evaluates `DynamicMarginalCapitalAllocator` across historical seed (`$49.12`),
-    milestone M3.2 (`$150`), live SCALE (`$263.86`), and multi-venue (`$525+`) tiers
+    milestone M3.2 (`$150`), live SCALE (`$263.94`), and multi-venue (`$525+`) tiers
     under strict `15%` CWCE concentration caps (`max_cluster_nav_pct=0.15`).
     """
     allocator = DynamicMarginalCapitalAllocator(max_cluster_nav_pct=0.15)
