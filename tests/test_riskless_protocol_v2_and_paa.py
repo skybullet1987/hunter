@@ -1457,9 +1457,9 @@ def test_gatling_burst_v56_shm_step_hold_s2_and_carry_recycle(tmp_path):
     from src.polymarket_research.riskless_machine_gun_engine import PreSplitInventoryGun
     import src.polymarket_research.riskless_machine_gun_engine as rmg_mod
 
-    # 1. load_risk_config() preserves enable_ungraduated_v3_math_live from config/polymarket_risk_config.json
+    # 1. load_risk_config() preserves enable_ungraduated_v3_math_live (harmonized false) from config/polymarket_risk_config.json
     rcfg = load_risk_config()
-    assert rcfg.get("enable_ungraduated_v3_math_live") is True
+    assert rcfg.get("enable_ungraduated_v3_math_live") is False
 
     # 2. Step-hold 1Hz S2 integrator on sparse 6-tick Chainlink window + auto-direction Taker ($0.65) & Maker ($0.996 -> 0.997 cap)
     end_ts = 1793805000.0
