@@ -188,7 +188,7 @@ The Dominus financial baseline reflects zero simulated shadow assumptions; only 
 - **Retired Directional Track Record:** `30 Wins / 11 Losses` (`-$73.3385` Net P&L).
   - All directional sleeves (`SLEEVE_1_CORE_302`, `SLEEVE_1_SUBHOURLY_15M`) remain permanently disabled.
 - **Cumulative Financial Equation:**
-  $$\text{Realized P&L } (-\$55.4104) + \text{External Net Deposits } (+\$236.82) = \mathbf{\$263.94 \text{ Liquid Cash}}$$
+  $$\text{Initial Seed Bankroll } (\sim\$82.53) + \text{External Net Deposits } (+\$236.82) + \text{Realized P\&L } (-\$55.4104) = \mathbf{\$263.94 \text{ Liquid Cash}}$$
 
 ---
 

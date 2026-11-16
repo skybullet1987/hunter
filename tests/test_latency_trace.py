@@ -1757,13 +1757,19 @@ def test_maker_ttl_quiet_upgrades_1_to_4(tmp_path, monkeypatch):
 
     async def _run_b1_repeg():
         t_rp = asyncio.create_task(h.maybe_execute_graduated_single_leg_maker_lock(_cand("7006", "WRP", "LRP", 0.991)))
-        await asyncio.sleep(0.03)
+        for _ in range(50):
+            if len(posted_b1) >= 1:
+                break
+            await asyncio.sleep(0.01)
         assert len(posted_b1) == 1 and posted_b1[0]["price"] == 0.991
         # Competitor steps ahead to 0.992 while ask is 1.000 -> should cancel & schedule repost @ 0.993
         books["WRP"] = {"asks": [{"price": "1.000", "size": "200"}], "bids": [{"price": "0.992", "size": "50"}]}
         out_rp = await t_rp
         assert out_rp["reason"] == "BOND1_OUTBID_REPEGGED" and out_rp["repeg_px"] == 0.993
-        await asyncio.sleep(0.26)
+        for _ in range(50):
+            if len(posted_b1) >= 2:
+                break
+            await asyncio.sleep(0.01)
         assert len(posted_b1) >= 2 and posted_b1[1]["price"] == 0.993
         for tk in list(getattr(h, "_maker_anchor_bg_tasks", set())):
             await tk
