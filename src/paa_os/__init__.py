@@ -12,8 +12,9 @@ Persistent, zero-trust, self-operating autonomous infrastructure for Profit Abov
   - `builder_and_deployer`: Isolated Git worktree builder, automated QA & versioned release/rollback controller
   - `monitor`: Two-tier independent operations watchdog & PID-1/user supervisor
   - `director`: Persistent PAA Autonomous Director (B1-B8 decision policy & Zero-Trust verification orchestration)
+  - `profit_orchestrator`: Permanent Dominus Profit Maximization Orchestrator, `ops/autonomy/` state & 24/7 Optimization Supervisor
 """
 
 from __future__ import annotations
 
-__version__ = "2.0.0"
+__version__ = "2.1.0"

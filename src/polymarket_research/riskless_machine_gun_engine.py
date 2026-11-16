@@ -1288,6 +1288,8 @@ def attempt_onchain_split_position(
         return {"success": False, "error": "MISSING_CREDENTIALS_FOR_SPLIT", "reason": "MISSING_CREDENTIALS_FOR_SPLIT", "tx_hash": None}
     if sig_type == 3 and not b_key:
         return {"success": False, "error": "MISSING_BUILDER_CREDENTIALS_FOR_SPLIT", "reason": "MISSING_CREDENTIALS_FOR_SPLIT", "tx_hash": None}
+    if callable(getattr(executor, "should_defer_relayer_v2_op", None)) and executor.should_defer_relayer_v2_op(f"split:{condition_id.lower()}")[0]:
+        return {"success": False, "error": "SPLIT_RELAYER_DEFERRED", "reason": "SPLIT_RELAYER_DEFERRED", "tx_hash": None}
     try:
         from web3 import Web3
 
@@ -1489,6 +1491,7 @@ def build_nr3_atomic_mint_all_yes_calls(
     shares: float,
     *,
     adapter_address: str = NEG_RISK_ADAPTER_V2,
+    collateral: Optional[str] = None,
 ) -> List[Tuple[str, str]]:
     """
     Constructs the exact 3-call atomic NegRisk `NR3` synthetic all-YES mint batch:
@@ -1503,8 +1506,9 @@ def build_nr3_atomic_mint_all_yes_calls(
 
     if int(q_idx_0) == int(q_idx_1) or min(int(q_idx_0), int(q_idx_1)) < 0:
         raise ValueError("NR3 requires two distinct non-negative question indices")
-    _, cd_split_0 = encode_ctf_merge_or_split_calldata(cond_0, shares, is_split=True, neg_risk=True)
-    _, cd_split_1 = encode_ctf_merge_or_split_calldata(cond_1, shares, is_split=True, neg_risk=True)
+    split_col = collateral or USDC_E_ADDRESS
+    _, cd_split_0 = encode_ctf_merge_or_split_calldata(cond_0, shares, collateral=split_col, is_split=True, neg_risk=True)
+    _, cd_split_1 = encode_ctf_merge_or_split_calldata(cond_1, shares, collateral=split_col, is_split=True, neg_risk=True)
     conv_call = PolymarketLiveExecutor.encode_negrisk_convert_positions_call(
         neg_risk_market_id, [int(q_idx_0), int(q_idx_1)], shares, adapter_address=adapter_address
     )
@@ -1691,6 +1695,8 @@ def execute_nr3_synthetic_all_yes_overround(
     pk = (os.getenv("POLYGON_PRIVATE_KEY") or getattr(executor, "private_key", "") or "").strip()
     if sig_type not in (0, 1, 2, 3) or not pk or not getattr(executor, "funder_address", None):
         return {"success": False, "error": "MISSING_NR3_CREDENTIALS", "legged_out": False, "outcome_unknown": False}
+    if callable(getattr(executor, "should_defer_relayer_v2_op", None)) and executor.should_defer_relayer_v2_op(f"nr3:{neg_risk_market_id.lower()}")[0]:
+        return {"success": False, "error": "NR3_RELAYER_DEFERRED", "legged_out": False, "outcome_unknown": False}
 
     try:
         from web3 import Web3
@@ -1722,7 +1728,7 @@ def execute_nr3_synthetic_all_yes_overround(
                 if not op_ok:
                     prefix_calls.append((Web3.to_checksum_address(CTF_ADDRESS), _encode_erc1155_set_approval_for_all(chosen_adapter, True)))
                 core_calls = build_nr3_atomic_mint_all_yes_calls(
-                    neg_risk_market_id, split_cond_0, split_cond_1, split_q_idx_0, split_q_idx_1, sh_int, adapter_address=chosen_adapter
+                    neg_risk_market_id, split_cond_0, split_cond_1, split_q_idx_0, split_q_idx_1, sh_int, adapter_address=chosen_adapter, collateral=chosen_col
                 )
                 tx_h = executor._dispatch_funder_calls(
                     w3, Web3, pk, sig_type, funder_cs, signer_cs, prefix_calls + core_calls, f"nr3:{neg_risk_market_id.lower()}"

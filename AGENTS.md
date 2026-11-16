@@ -120,6 +120,7 @@ Real on-chain state strictly governs all accounting; never confuse simulated sha
    - Review 168h uncontaminated Stage G certification data; evaluate atomic multi-leg bundles (`NegRiskAdapter.convertPositions`).
    - Evaluate `CA-ON`-legal regulated venues (`ForecastEx / IBKR Canada` + `STX Ontario` executed from `CA-ON`).
    - Corporate offshore KYB outlays remain deferred until `>= $10,000` NAV (`R-31`).
-3. **Continuous 6-Hour Autonomous Optimization Cycle (Requirement R11):**
-   - Persistent Antigravity background optimization cycles running every 6 hours (`six_hour_eval_interval_sec: 21600`).
-   - Automated opportunity detection, latency benchmarking, and candidate regression testing.
+3. **Continuous 6-Hour Autonomous Optimization Cycle & Canonical `ops/autonomy/` State (Requirement R11 / `D-012`):**
+   - Canonical persistent mission state lives in [`ops/autonomy/`](file:///C:/Users/Anton/source/repos/Dominus/ops/autonomy/AUTONOMY_CHARTER.md) (`AUTONOMY_CHARTER.md`, `ORCHESTRATION_STATE.md`, `IMPROVEMENT_BACKLOG.md`, `DECISION_LEDGER.md`, `PERFORMANCE_BASELINE.md`, `CYCLE_HISTORY.md`, `AGENT_REGISTRY.md`, `POLICY_CHANGE_LEDGER.md`, `BLOCKERS_AND_DEPENDENCIES.md`).
+   - Managed by [`profit_orchestrator.py`](file:///C:/Users/Anton/source/repos/Dominus/src/paa_os/profit_orchestrator.py) (`DominusProfitOrchestrator`, `DominusOptimizationSupervisor`, `AtomicMissionLock`) and CLI entrypoints `python scripts/paa_cli.py autonomy-cycle [--sync-remote]` / `autonomy-status`.
+   - Scheduled every 6 hours via Antigravity Automation (`CRON_TZ=America/Toronto 0 */6 * * *`, `pro` model) + 24/7 deterministic `kraken-finland` PAA timers (`six_hour_eval_interval_sec: 21600`), guided by [`.agents/skills/dominus-profit-orchestrator/SKILL.md`](file:///C:/Users/Anton/source/repos/Dominus/.agents/skills/dominus-profit-orchestrator/SKILL.md).

@@ -36,7 +36,9 @@ logging.basicConfig(
 logger = logging.getLogger("CTFRedemption")
 
 CTF_CONTRACT = "0x4D97DCd97eC945f40cF65F87097ACe5EA0476045"
+CTF_ADAPTER_V2 = "0xAdA100Db00Ca00073811820692005400218FcE1f"
 NEG_RISK_ADAPTER = "0xd91E80cF2E7be2e162c6513ceD06f1dD0dA35296"
+NEG_RISK_ADAPTER_V2 = "0xadA2005600Dec949baf300f4C6120000bDB6eAab"
 PUSD_ADDRESS = "0xC011a7E12a19f7B1f670d46F03B03f3342E82DFB"
 USDC_ADDRESS = "0x2791Bca1f2de4661ED88A30C99A7a9449Aa84174"
 POLYGON_RPCS = [
@@ -104,7 +106,8 @@ def encode_ctf_merge_or_split_calldata(
         raise ValueError("amount_shares must be > 0")
     cond_hex = condition_id.lower().replace("0x", "").rjust(64, "0")
     amt_hex = hex(raw_amt)[2:].rjust(64, "0")
-    if neg_risk:
+    is_pusd = str(collateral or "").strip().lower() == PUSD_ADDRESS.lower()
+    if neg_risk and not is_pusd:
         sel = "0xa3d7da1d" if eff_split else "0xb10c5c17"
         return NEG_RISK_ADAPTER, f"{sel}{cond_hex}{amt_hex}"
     sel = "0x72ce4275" if eff_split else "0x9e7212ad"
@@ -114,7 +117,8 @@ def encode_ctf_merge_or_split_calldata(
     arr_len = hex(2)[2:].rjust(64, "0")
     idx_1 = hex(1)[2:].rjust(64, "0")
     idx_2 = hex(2)[2:].rjust(64, "0")
-    return CTF_CONTRACT, f"{sel}{col_hex}{zero_b32}{cond_hex}{arr_offset}{amt_hex}{arr_len}{idx_1}{idx_2}"
+    tgt = NEG_RISK_ADAPTER_V2 if (neg_risk and is_pusd) else (CTF_ADAPTER_V2 if (is_pusd and eff_split) else CTF_CONTRACT)
+    return tgt, f"{sel}{col_hex}{zero_b32}{cond_hex}{arr_offset}{amt_hex}{arr_len}{idx_1}{idx_2}"
 
 
 def inspect_mergeable_complete_set(

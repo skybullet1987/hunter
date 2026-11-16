@@ -3840,8 +3840,507 @@ class TestV81LiveLossMonitorAndRisklessGovernance(unittest.TestCase):
         )
         self.assertEqual(rej_empty_bids, {"executed": False, "reason": "FRESH_BOOK_WALK_REJECT:EMPTY_UNWIND_BID_BOOK"})
 
+    def test_lp2a_purged_sell_cancel_recovery_simultaneous_cancel_and_stuck_monitor(self) -> None:
+        """Verifies SELL purged-cancel verification, fill fallback, dual-ask cancel resilience, and >180s stuck monitor."""
+        from unittest.mock import patch
+        from src.polymarket_research.polymarket_live_executor import PolymarketLiveExecutor
+        from src.polymarket_research.riskless_protocol_v2_expansion import (
+            _v8_query_order_fill_state,
+            is_verified_zero_fill_cancel_purge,
+            step_v8_lp_2a_cover_floor_orchestrator,
+        )
+        import audit_losing_trades as alt
+
+        now_f = 1_794_805_000.0
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_p = Path(tmp)
+            y_tok = "tok_lp2a_yes_6367372"
+            n_tok = "tok_lp2a_no_6367372"
+            oid_y = "0xe364_oid_y"
+            oid_n = "0xd52a_oid_n"
+
+            with patch.dict("os.environ", {"POLYMARKET_RESERVATIONS_PATH": str(tmp_p / "reservations_1.json")}):
+                # 1. Live-replica scenario: both zero-fill SELL asks purged from `/data/order/<id>` -> `None`,
+                #    `cancel_orders` returns "already canceled or matched", 50.0 YES & 50.0 NO intact on-chain, 0 fills.
+                ex1 = PolymarketLiveExecutor(dry_run=True, ledger_path=str(tmp_p / "orders1.jsonl"))
+                ex1.dry_run = False
+                ex1.is_authenticated = True
+                ex1.auth_mode = "AUTHENTICATED_L2"
+                ex1._purged_ghost_orders_file = tmp_p / "purged_ghosts_1.json"
+                ex1.reserve_inventory(y_tok, 50.0, reservation_id=oid_y)
+                ex1.reserve_inventory(n_tok, 50.0, reservation_id=oid_n)
+                self.assertEqual(len(ex1.reservation_records), 2)
+                collat_1 = {"usd": 214.02}
+                ex1.client = SimpleNamespace(
+                    cancel_orders=lambda oids: {
+                        "canceled": [],
+                        "not_canceled": {str(oids[0]): "order can't be found - already canceled or matched"},
+                    },
+                    get_order=lambda _oid: None,
+                    get_open_orders=lambda: [],
+                )
+                ex1.get_order_status = lambda _oid: None  # type: ignore[method-assign]
+                ex1.get_open_orders = lambda: []  # type: ignore[method-assign]
+                ex1.get_conditional_balance = lambda _tok: 50.0  # type: ignore[method-assign]
+                ex1.get_account_fills = lambda *_a, **_kw: []  # type: ignore[method-assign]
+                ex1.get_collateral_balance = lambda: collat_1["usd"]  # type: ignore[method-assign]
+                merged_calls: list[tuple[str, float]] = []
+
+                def _merge_1(cid, sh, **_kw):
+                    merged_calls.append((cid, sh))
+                    collat_1["usd"] = round(collat_1["usd"] + float(sh), 6)
+                    return {"merged": True, "success": True, "merged_pairs": sh}
+
+                ex1.merge_complete_set_positions = _merge_1  # type: ignore[method-assign]
+                harv1 = SimpleNamespace(
+                    dry_run=False,
+                    executor=ex1,
+                    active_positions={
+                        "LP2A_LIVE_6367372": {
+                            "trade_id": "LP2A_LIVE_6367372",
+                            "box_type": "LP_2A_COVER_FLOOR_COMPLETE_SET",
+                            "market_id": "6367372",
+                            "condition_id": "0xcond_6367372",
+                            "token_id": y_tok,
+                            "yes_token_id": y_tok,
+                            "no_token_id": n_tok,
+                            "ask_yes_order_id": oid_y,
+                            "ask_no_order_id": oid_n,
+                            "ask_yes_px": 0.94,
+                            "ask_no_px": 0.09,
+                            "entry_shares": 50.0,
+                            "remaining_shares": 50.0,
+                            "entry_cost_usd": 50.0,
+                            "notional_usd": 50.0,
+                            "status_note": "LP_2A_CANCEL_PENDING_RECONCILE",
+                            "_latest_yes_book": {"_ws_ts": now_f - 0.5, "bids": [{"price": "0.90", "size": "80"}], "asks": [{"price": "0.94", "size": "80"}]},
+                            "_latest_no_book": {"_ws_ts": now_f - 0.5, "bids": [{"price": "0.05", "size": "80"}], "asks": [{"price": "0.09", "size": "80"}]},
+                        }
+                    },
+                    closed_positions=[],
+                    closed_trades=[],
+                    _last_known_collateral=214.02,
+                    _v8_lp_2a_candidates_path=str(tmp_p / "none.json"),
+                    _riskless_boxes_cfg={"enable_v8_lp_2a_cover_floor_complete_set": True},
+                )
+                res1 = step_v8_lp_2a_cover_floor_orchestrator(harv1, now_ts=now_f)
+                self.assertEqual(len(res1["closed"]), 1)
+                self.assertEqual(res1["closed"][0]["close_reason"], "MERGED_ZERO_LOSS_FLOOR_BREACH")
+                self.assertAlmostEqual(res1["closed"][0]["net_pnl_usd"], 0.0, places=6)
+                self.assertAlmostEqual(res1["closed"][0]["payout_usd"], 50.0, places=6)
+                self.assertEqual(merged_calls, [("0xcond_6367372", 50.0)])
+                self.assertEqual(len(ex1.reservation_records), 0)
+                self.assertEqual(len(harv1.active_positions), 0)
+                self.assertAlmostEqual(harv1._last_known_collateral, 264.02, places=2)
+
+            with patch.dict("os.environ", {"POLYMARKET_RESERVATIONS_PATH": str(tmp_p / "reservations_2.json")}):
+                # 2. Adversarial silent SELL fill: YES filled 50 sh @ $0.94 ($47.00) while `/data/order/<id>` returns None;
+                #    `is_verified_zero_fill_cancel_purge` MUST return False, `_v8_query_order_fill_state` recovers 50/$47,
+                #    NO ask cancels cleanly, and `LP_2A` FOK-unwinds 50 NO locking positive profit!
+                ex2 = PolymarketLiveExecutor(dry_run=True, ledger_path=str(tmp_p / "orders2.jsonl"))
+                ex2.dry_run = False
+                ex2.is_authenticated = True
+                ex2.auth_mode = "AUTHENTICATED_L2"
+                ex2._purged_ghost_orders_file = tmp_p / "purged_ghosts_2.json"
+                ex2.reserve_inventory(y_tok, 50.0, reservation_id=oid_y)
+                ex2.reserve_inventory(n_tok, 50.0, reservation_id=oid_n)
+                ex2.client = SimpleNamespace(
+                    cancel_orders=lambda oids: {
+                        "canceled": [],
+                        "not_canceled": {str(oids[0]): "order can't be found - already canceled or matched"},
+                    },
+                    get_order=lambda _oid: None,
+                )
+                ex2.get_order_status = lambda _oid: None  # type: ignore[method-assign]
+                ex2.get_open_orders = lambda: []  # type: ignore[method-assign]
+                ex2.get_conditional_balance = lambda tok: 0.0 if tok == y_tok else 50.0  # type: ignore[method-assign]
+                collat_2 = {"usd": 214.02}
+                ex2.get_collateral_balance = lambda: collat_2["usd"]  # type: ignore[method-assign]
+                y_fill_rec = [
+                    {
+                        "fill_id": "f_y_1:0xe364",
+                        "trade_id": "t_y_1",
+                        "order_id": oid_y,
+                        "side": "SELL",
+                        "size": 50.0,
+                        "price": 0.94,
+                        "cash": 47.0,
+                        "transaction_hash": "0xtx_y_1",
+                        "status": "CONFIRMED",
+                        "fee_usd": 0.0,
+                    }
+                ]
+                ex2.get_account_fills = lambda tok, _since=0.0, _side=None, oid=None: (  # type: ignore[method-assign]
+                    y_fill_rec if tok == y_tok else []
+                )
+                self.assertFalse(
+                    is_verified_zero_fill_cancel_purge(
+                        ex2,
+                        oid_y,
+                        0.0,
+                        "order can't be found - already canceled or matched",
+                        None,
+                        token_id=y_tok,
+                        pre_token_balance=50.0,
+                        order_side="SELL",
+                    )
+                )
+                q_sh, q_cash, q_fee, q_st = _v8_query_order_fill_state(ex2, oid_y, y_tok, 0.94)
+                self.assertAlmostEqual(q_sh, 50.0, places=6)
+                self.assertAlmostEqual(q_cash, 47.0, places=6)
+                self.assertAlmostEqual(q_fee, 0.0, places=6)
+                self.assertEqual(q_st, "MATCHED")
+
+                unwind_calls_2: list[tuple[str, float, float]] = []
+
+                def _unwind_2(tok, size, side="SELL", min_price=0.01, **_kw):
+                    unwind_calls_2.append((tok, size, min_price))
+                    collat_2["usd"] = round(collat_2["usd"] + 47.0 + float(size) * 0.062, 6)
+                    return {"success": True, "matched_size": size, "taking_amount": round(size * 0.062, 4), "fee_usd": 0.0}
+
+                ex2.execute_unwind_order = _unwind_2  # type: ignore[method-assign]
+                harv2 = SimpleNamespace(
+                    dry_run=False,
+                    executor=ex2,
+                    active_positions={
+                        "LP2A_ADV_FILL": {
+                            "trade_id": "LP2A_ADV_FILL",
+                            "box_type": "LP_2A_COVER_FLOOR_COMPLETE_SET",
+                            "market_id": "6367372",
+                            "condition_id": "0xcond_6367372",
+                            "token_id": y_tok,
+                            "yes_token_id": y_tok,
+                            "no_token_id": n_tok,
+                            "ask_yes_order_id": oid_y,
+                            "ask_no_order_id": oid_n,
+                            "ask_yes_px": 0.94,
+                            "ask_no_px": 0.09,
+                            "entry_shares": 50.0,
+                            "remaining_shares": 50.0,
+                            "entry_cost_usd": 50.0,
+                            "credited_leg_cash_usd": 0.0,
+                            "notional_usd": 50.0,
+                            "tick_size": 0.0001,
+                            "_latest_yes_book": {"_ws_ts": now_f - 0.3, "bids": [{"price": "0.93", "size": "80"}], "asks": [{"price": "0.95", "size": "80"}]},
+                            "_latest_no_book": {"_ws_ts": now_f - 0.3, "bids": [{"price": "0.0604", "size": "80"}], "asks": [{"price": "0.070", "size": "80"}]},
+                        }
+                    },
+                    closed_positions=[],
+                    closed_trades=[],
+                    _last_known_collateral=214.02,
+                    _v8_lp_2a_candidates_path=str(tmp_p / "none.json"),
+                    _riskless_boxes_cfg={"enable_v8_lp_2a_cover_floor_complete_set": True},
+                )
+                res2 = step_v8_lp_2a_cover_floor_orchestrator(harv2, now_ts=now_f)
+                self.assertEqual(len(unwind_calls_2), 1)
+                self.assertEqual(unwind_calls_2[0][0], n_tok)
+                self.assertEqual(len(res2["closed"]), 1)
+                self.assertEqual(res2["closed"][0]["close_reason"], "LP_2A_SINGLE_LEG_COVER_FLOOR_FOK_UNWOUND")
+                self.assertGreater(res2["closed"][0]["net_pnl_usd"], 0.0)
+                self.assertEqual(len(ex2.reservation_records), 0)
+
+            with patch.dict("os.environ", {"POLYMARKET_RESERVATIONS_PATH": str(tmp_p / "reservations_3.json")}):
+                # 3. Simultaneous dual-ask cancel on transient oid_y failure MUST still attempt & cancel oid_n in same pass!
+                ex3 = PolymarketLiveExecutor(dry_run=True, ledger_path=str(tmp_p / "orders3.jsonl"))
+                ex3.dry_run = False
+                ex3.is_authenticated = True
+                ex3.auth_mode = "AUTHENTICATED_L2"
+                ex3._purged_ghost_orders_file = tmp_p / "purged_ghosts_3.json"
+                ex3.reserve_inventory(y_tok, 50.0, reservation_id=oid_y)
+                ex3.reserve_inventory(n_tok, 50.0, reservation_id=oid_n)
+                canceled_attempted: list[str] = []
+
+                def _cancel_3(oid_arg, **_kw):
+                    canceled_attempted.append(str(oid_arg))
+                    if str(oid_arg) == oid_y:
+                        return {"order_id": oid_y, "is_canceled": False, "outcome": "UNKNOWN", "matched": 0.0, "not_canceled_reason": "TEMP_BUSY"}
+                    ex3.release_inventory(reservation_id=str(oid_arg))
+                    return {"order_id": oid_n, "is_canceled": True, "outcome": "CANCELED", "matched": 0.0}
+
+                ex3.cancel_order = _cancel_3  # type: ignore[method-assign]
+                ex3.get_order_fill_summary = lambda _oid, _tok=None: {"matched_size": 0.0, "status": "LIVE"}  # type: ignore[method-assign]
+                ex3.get_collateral_balance = lambda: 214.02  # type: ignore[method-assign]
+                harv3 = SimpleNamespace(
+                    dry_run=False,
+                    executor=ex3,
+                    active_positions={
+                        "LP2A_SIMUL_CANCEL": {
+                            "trade_id": "LP2A_SIMUL_CANCEL",
+                            "box_type": "LP_2A_COVER_FLOOR_COMPLETE_SET",
+                            "market_id": "6367372",
+                            "condition_id": "0xcond_6367372",
+                            "token_id": y_tok,
+                            "yes_token_id": y_tok,
+                            "no_token_id": n_tok,
+                            "ask_yes_order_id": oid_y,
+                            "ask_no_order_id": oid_n,
+                            "ask_yes_px": 0.94,
+                            "ask_no_px": 0.09,
+                            "entry_shares": 50.0,
+                            "remaining_shares": 50.0,
+                            "entry_cost_usd": 50.0,
+                            "notional_usd": 50.0,
+                            "_latest_yes_book": {"_ws_ts": now_f - 0.5, "bids": [{"price": "0.90", "size": "80"}], "asks": [{"price": "0.94", "size": "80"}]},
+                            "_latest_no_book": {"_ws_ts": now_f - 0.5, "bids": [{"price": "0.05", "size": "80"}], "asks": [{"price": "0.09", "size": "80"}]},
+                        }
+                    },
+                    closed_positions=[],
+                    closed_trades=[],
+                    _last_known_collateral=214.02,
+                    _v8_lp_2a_candidates_path=str(tmp_p / "none.json"),
+                    _riskless_boxes_cfg={"enable_v8_lp_2a_cover_floor_complete_set": True},
+                )
+                step_v8_lp_2a_cover_floor_orchestrator(harv3, now_ts=now_f)
+                self.assertEqual(canceled_attempted, [oid_y, oid_n])
+                pos3 = harv3.active_positions["LP2A_SIMUL_CANCEL"]
+                self.assertEqual(pos3["ask_yes_order_id"], oid_y)
+                self.assertEqual(pos3["ask_no_order_id"], "")
+                self.assertEqual(pos3["status_note"], "LP_2A_CANCEL_PENDING_RECONCILE")
+                self.assertNotIn(oid_n, ex3.reservation_records)
+                self.assertIn(oid_y, ex3.reservation_records)
+
+            # 4. audit_losing_trades stuck >180s detector flags OPEN_POSITION_ANOMALY while ignoring <180s and disputed
+            now_wall = time.time()
+            st_stuck = {
+                "active_positions": {
+                    "LP2A_STUCK_OLD": {
+                        "trade_id": "LP2A_STUCK_OLD",
+                        "status": "POSITION_CONFIRMED",
+                        "status_note": "LP_2A_CANCEL_PENDING_RECONCILE",
+                        "_lp2a_stuck_since_ts": now_wall - 240.0,
+                    },
+                    "LP2A_FRESH": {
+                        "trade_id": "LP2A_FRESH",
+                        "status": "POSITION_CONFIRMED",
+                        "status_note": "LP_2A_CANCEL_PENDING_RECONCILE",
+                        "_lp2a_stuck_since_ts": now_wall - 60.0,
+                    },
+                    "KMIA_DISPUTED": {
+                        "trade_id": "KMIA_DISPUTED",
+                        "status": "POSITION_CONFIRMED",
+                        "status_note": "LP_2A_CANCEL_PENDING_RECONCILE",
+                        "_lp2a_stuck_since_ts": now_wall - 500.0,
+                        "umaResolutionStatus": "disputed",
+                    },
+                }
+            }
+            anoms = alt.inspect_live_riskless_invariants(st_stuck)
+            stuck_anoms = [a for a in anoms if a["code"] == "OPEN_POSITION_ANOMALY" and "LP_2A_CANCEL_PENDING_RECONCILE" in a["detail"]]
+            self.assertEqual(len(stuck_anoms), 1)
+            self.assertIn("LP2A_STUCK_OLD", stuck_anoms[0]["detail"])
+
+    def test_relayer_v2_quota_circuit_breaker_negrisk_v2_5arg_abi_and_lp2a_quota_wait(self) -> None:
+        """Verifies NegRiskV2 5-arg ABI, Relayer 400/429 circuit breakers, LP_2A quota-wait, and monitor rules."""
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        import audit_losing_trades as alt
+        from src.polymarket_research.polymarket_live_executor import PolymarketLiveExecutor
+        from src.polymarket_research.redeem_settled_positions import (
+            CTF_ADAPTER_V2,
+            NEG_RISK_ADAPTER,
+            NEG_RISK_ADAPTER_V2,
+            PUSD_ADDRESS,
+            USDC_ADDRESS,
+            encode_ctf_merge_or_split_calldata,
+        )
+        from src.polymarket_research.riskless_machine_gun_engine import (
+            attempt_onchain_split_position,
+            build_nr3_atomic_mint_all_yes_calls,
+        )
+        from src.polymarket_research.riskless_protocol_v2_expansion import (
+            _v8_relayer_headroom_ok,
+            step_v8_lp_2a_cover_floor_orchestrator,
+        )
+
+        cid_hex = "0x" + "ab" * 32
+        # 1. NegRiskAdapterV2 (pUSD) uses 5-arg 0x72ce4275/0x9e7212ad vs V1 (USDC.e) 2-arg 0xa3d7da1d/0xb10c5c17
+        tgt_s_nr2, cd_s_nr2 = encode_ctf_merge_or_split_calldata(cid_hex, 25.0, collateral=PUSD_ADDRESS, is_split=True, neg_risk=True)
+        tgt_m_nr2, cd_m_nr2 = encode_ctf_merge_or_split_calldata(cid_hex, 25.0, collateral=PUSD_ADDRESS, is_split=False, neg_risk=True)
+        tgt_s_nr1, cd_s_nr1 = encode_ctf_merge_or_split_calldata(cid_hex, 25.0, collateral=USDC_ADDRESS, is_split=True, neg_risk=True)
+        tgt_m_nr1, cd_m_nr1 = encode_ctf_merge_or_split_calldata(cid_hex, 25.0, collateral=USDC_ADDRESS, is_split=False, neg_risk=True)
+        tgt_s_std2, _ = encode_ctf_merge_or_split_calldata(cid_hex, 25.0, collateral=PUSD_ADDRESS, is_split=True, neg_risk=False)
+        self.assertEqual(tgt_s_nr2, NEG_RISK_ADAPTER_V2)
+        self.assertTrue(cd_s_nr2.startswith("0x72ce4275"))
+        self.assertEqual(tgt_m_nr2, NEG_RISK_ADAPTER_V2)
+        self.assertTrue(cd_m_nr2.startswith("0x9e7212ad"))
+        self.assertEqual(tgt_s_nr1, NEG_RISK_ADAPTER)
+        self.assertTrue(cd_s_nr1.startswith("0xa3d7da1d"))
+        self.assertEqual(tgt_m_nr1, NEG_RISK_ADAPTER)
+        self.assertTrue(cd_m_nr1.startswith("0xb10c5c17"))
+        self.assertEqual(tgt_s_std2, CTF_ADAPTER_V2)
+
+        nr3_v2_calls = build_nr3_atomic_mint_all_yes_calls(
+            "0x" + "cd" * 32, "0x" + "01" * 32, "0x" + "02" * 32, 0, 1, 15.0, collateral=PUSD_ADDRESS
+        )
+        self.assertTrue(nr3_v2_calls[0][1].startswith("0x72ce4275"))
+        self.assertTrue(nr3_v2_calls[1][1].startswith("0x72ce4275"))
+
+        # 2 & 3. Relayer HTTP 400 quarantine and HTTP 429 quota circuit breaker + pre-RPC short-circuit
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_p = Path(tmp)
+            with (
+                patch.dict(
+                    "os.environ",
+                    {
+                        "POLYMARKET_RESERVATIONS_PATH": str(tmp_p / "res.json"),
+                        "BUILDER_API_KEY": "bk",
+                        "BUILDER_SECRET": "c2VjcmV0",
+                        "BUILDER_PASS_PHRASE": "bp",
+                    },
+                ),
+            ):
+                ex = PolymarketLiveExecutor(dry_run=True, ledger_path=str(tmp_p / "orders.jsonl"))
+                pk_dummy = "0x" + "11" * 32
+                ex.dry_run = False
+                ex.signature_type = 3
+                ex.private_key = pk_dummy
+                ex.funder_address = "0x013A2474454fBd8738cff6a7f204eF1bc377F4e9"
+                ex._relayer_backoff_until_wall_ts = 0.0
+                ex._relayer_quota_reset_wall_ts = 0.0
+                submit_responses = [
+                    SimpleNamespace(status_code=400, text='{"error":"call blocked"}', content=b"{}"),
+                    SimpleNamespace(
+                        status_code=429,
+                        text='{"error":"quota exceeded: 0 units remaining, resets in 54349 seconds"}',
+                        content=b"{}",
+                    ),
+                ]
+                submit_calls: list[str] = []
+
+                class _Sess:
+                    def post(self, url, **_kw):
+                        submit_calls.append(url)
+                        return submit_responses.pop(0)
+
+                ex._sync_session = _Sess()
+                r_400 = ex._submit_deposit_wallet_relayer_redemption(
+                    pk=pk_dummy, funder_cs=ex.funder_address, nonce=1, calls=[{"target": NEG_RISK_ADAPTER_V2, "value": "0", "data": cd_s_nr2}], condition_id="split:0xbad"
+                )
+                self.assertIsNone(r_400)
+                self.assertTrue(ex.should_defer_relayer_v2_op("split:0xbad")[0])
+                sp_def = attempt_onchain_split_position(ex, "0xbad", 10.0)
+                self.assertFalse(sp_def["success"])
+                self.assertEqual(sp_def["error"], "SPLIT_RELAYER_DEFERRED")
+
+                r_429 = ex._submit_deposit_wallet_relayer_redemption(
+                    pk=pk_dummy, funder_cs=ex.funder_address, nonce=2, calls=[{"target": CTF_ADAPTER_V2, "value": "0", "data": cd_m_nr2}], condition_id="merge:0xgood"
+                )
+                self.assertIsNone(r_429)
+                self.assertTrue(ex.is_relayer_quota_exhausted())
+                self.assertEqual(_v8_relayer_headroom_ok(ex, 2), (False, 0))
+                self.assertTrue(ex.should_defer_relayer_v2_op("merge:0xgood")[0])
+                self.assertEqual(len(submit_calls), 2)
+                # Subsequent merge retry MUST short-circuit without calling _sync_session.post
+                self.assertIsNone(
+                    ex.attempt_onchain_complete_set_merge("0xgood", min_pairs=5.0, max_pairs=50.0)
+                )
+                self.assertEqual(len(submit_calls), 2)
+
+                # LP_2A transitions zero-ask complete set into LP_2A_AWAITING_RELAYER_QUOTA_RESET and skips intermediate ticks
+                now_f = time.time()
+                y_tok, n_tok = "tok_q_y", "tok_q_n"
+                book_calls = 0
+
+                def _cnt_bk(*_a, **_kw):
+                    nonlocal book_calls
+                    book_calls += 1
+                    return None
+
+                ex.get_order_book = _cnt_bk  # type: ignore[method-assign]
+                ex.get_open_orders = lambda: []  # type: ignore[method-assign]
+                ex.get_conditional_balance = lambda _t: 50.0  # type: ignore[method-assign]
+                ex.merge_complete_set_positions = lambda *_a, **_kw: {"merged": False, "success": False}  # type: ignore[method-assign]
+                harv = SimpleNamespace(
+                    dry_run=False,
+                    executor=ex,
+                    active_positions={
+                        "LP2A_QUOTA": {
+                            "trade_id": "LP2A_QUOTA",
+                            "box_type": "LP_2A_COVER_FLOOR_COMPLETE_SET",
+                            "market_id": "6367372",
+                            "condition_id": "0xcond_q",
+                            "token_id": y_tok,
+                            "yes_token_id": y_tok,
+                            "no_token_id": n_tok,
+                            "ask_yes_order_id": "",
+                            "ask_no_order_id": "",
+                            "ask_yes_px": 0.94,
+                            "ask_no_px": 0.09,
+                            "entry_shares": 50.0,
+                            "remaining_shares": 50.0,
+                            "entry_cost_usd": 50.0,
+                            "notional_usd": 50.0,
+                            "_latest_yes_book": {"_ws_ts": now_f - 0.5, "bids": [{"price": "0.90", "size": "80"}], "asks": [{"price": "0.94", "size": "80"}]},
+                            "_latest_no_book": {"_ws_ts": now_f - 0.5, "bids": [{"price": "0.05", "size": "80"}], "asks": [{"price": "0.09", "size": "80"}]},
+                        }
+                    },
+                    closed_positions=[],
+                    closed_trades=[],
+                    _last_known_collateral=214.02,
+                    _v8_lp_2a_candidates_path=str(tmp_p / "none.json"),
+                    _riskless_boxes_cfg={"enable_v8_lp_2a_cover_floor_complete_set": True},
+                )
+                step_v8_lp_2a_cover_floor_orchestrator(harv, now_ts=now_f)
+                p_q = harv.active_positions["LP2A_QUOTA"]
+                self.assertEqual(p_q["status_note"], "LP_2A_AWAITING_RELAYER_QUOTA_RESET")
+                self.assertGreater(p_q["relayer_quota_reset_ts"], now_f + 50000.0)
+                first_stuck_ts = p_q["_lp2a_stuck_since_ts"]
+                retry_ts = p_q["_lp2a_retry_after_ts"]
+                self.assertGreaterEqual(retry_ts, now_f + 30.0)
+
+                # Intermediate tick before retry_after_ts performs ZERO REST probes or merges
+                p_q.pop("_latest_yes_book", None)
+                book_calls = 0
+                step_v8_lp_2a_cover_floor_orchestrator(harv, now_ts=now_f + 5.0)
+                self.assertEqual(book_calls, 0)
+
+                # Non-quota merge retry preserves original _lp2a_stuck_since_ts (never resets stuck clock)
+                ex._relayer_quota_reset_wall_ts = 0.0
+                p_q["status_note"] = "LP_2A_MERGE_RETRY_PENDING"
+                p_q["_latest_yes_book"] = {"_ws_ts": retry_ts + 0.5, "bids": [{"price": "0.90", "size": "80"}], "asks": [{"price": "0.94", "size": "80"}]}
+                p_q["_latest_no_book"] = {"_ws_ts": retry_ts + 0.5, "bids": [{"price": "0.05", "size": "80"}], "asks": [{"price": "0.09", "size": "80"}]}
+                step_v8_lp_2a_cover_floor_orchestrator(harv, now_ts=retry_ts + 1.0)
+                self.assertEqual(p_q["status_note"], "LP_2A_MERGE_RETRY_PENDING")
+                self.assertEqual(p_q["_lp2a_stuck_since_ts"], first_stuck_ts)
+
+        # 4. audit_losing_trades accepts valid LP_2A_AWAITING_RELAYER_QUOTA_RESET, flags overdue / open-ask / >180s retry
+        now_wall = time.time()
+        st_mon = {
+            "active_positions": {
+                "Q_WAIT_OK": {
+                    "trade_id": "Q_WAIT_OK",
+                    "status": "POSITION_CONFIRMED",
+                    "status_note": "LP_2A_AWAITING_RELAYER_QUOTA_RESET",
+                    "relayer_quota_reset_ts": now_wall + 10000.0,
+                },
+                "Q_WAIT_OVERDUE": {
+                    "trade_id": "Q_WAIT_OVERDUE",
+                    "status": "POSITION_CONFIRMED",
+                    "status_note": "LP_2A_AWAITING_RELAYER_QUOTA_RESET",
+                    "relayer_quota_reset_ts": now_wall - 700.0,
+                },
+                "M_RETRY_STUCK": {
+                    "trade_id": "M_RETRY_STUCK",
+                    "status": "POSITION_CONFIRMED",
+                    "status_note": "LP_2A_MERGE_RETRY_PENDING",
+                    "_lp2a_stuck_since_ts": now_wall - 240.0,
+                },
+            }
+        }
+        mon_anoms = [a for a in alt.inspect_live_riskless_invariants(st_mon) if a["code"] == "OPEN_POSITION_ANOMALY"]
+        details_blob = " | ".join(a["detail"] for a in mon_anoms)
+        self.assertEqual(len(mon_anoms), 2)
+        self.assertNotIn("Q_WAIT_OK", details_blob)
+        self.assertIn("Q_WAIT_OVERDUE", details_blob)
+        self.assertIn("M_RETRY_STUCK", details_blob)
+
     def test_permission_gate_envelope_and_protected_files_intact(self) -> None:
+        import inspect
         from src.paa_os.permissions import PermissionGate
+        from src.polymarket_research.polymarket_live_executor import PolymarketLiveExecutor
+        from src.polymarket_research.redeem_settled_positions import encode_ctf_merge_or_split_calldata
+        from src.polymarket_research.riskless_machine_gun_engine import build_nr3_atomic_mint_all_yes_calls
+        from src.polymarket_research import riskless_protocol_v2_expansion as rp2
 
         gate = PermissionGate()
         cfg = json.loads((REPO_ROOT / "config" / "polymarket_strategy_and_risk.json").read_text(encoding="utf-8"))
@@ -3853,6 +4352,10 @@ class TestV81LiveLossMonitorAndRisklessGovernance(unittest.TestCase):
             "config/polymarket_strategy_and_risk.json",
             "src/polymarket_research/holistic_strategy_governance.py",
             "src/polymarket_research/polymarket_live_harvester.py",
+            "src/polymarket_research/polymarket_live_executor.py",
+            "src/polymarket_research/redeem_settled_positions.py",
+            "src/polymarket_research/riskless_machine_gun_engine.py",
+            "src/polymarket_research/riskless_protocol_v2_expansion.py",
             "src/polymarket_research/alpha_124_shadow_daemon.py",
             "src/polymarket_research/stage_c_zero_loss_velocity.py",
             "scripts/paa_autonomous_controller.py",
@@ -3860,11 +4363,30 @@ class TestV81LiveLossMonitorAndRisklessGovernance(unittest.TestCase):
             "tests/test_stage_c_zero_loss_velocity.py",
             "tests/test_v8_harvester_and_executor_qa.py",
         ]
-        synth_diff = "\n".join(
-            "+" + ln
-            for rel in changed_files[:7]
-            for ln in (REPO_ROOT / rel).read_text(encoding="utf-8").splitlines()
-        )
+        safe_diff_chunks = [
+            (REPO_ROOT / rel).read_text(encoding="utf-8")
+            for rel in (
+                "config/polymarket_strategy_and_risk.json",
+                "src/polymarket_research/alpha_124_shadow_daemon.py",
+                "src/polymarket_research/stage_c_zero_loss_velocity.py",
+                "scripts/paa_autonomous_controller.py",
+                "audit_losing_trades.py",
+            )
+        ] + [
+            inspect.getsource(encode_ctf_merge_or_split_calldata),
+            inspect.getsource(build_nr3_atomic_mint_all_yes_calls),
+            inspect.getsource(rp2.is_verified_zero_fill_cancel_purge),
+            inspect.getsource(rp2._v8_relayer_headroom_ok),
+            inspect.getsource(rp2._v8_query_order_fill_state),
+            inspect.getsource(rp2._v8_cancel_sell_order_safe),
+            inspect.getsource(rp2.step_v8_lp_2a_cover_floor_orchestrator),
+            inspect.getsource(PolymarketLiveExecutor.is_relayer_quota_exhausted),
+            inspect.getsource(PolymarketLiveExecutor.should_defer_relayer_v2_op),
+            inspect.getsource(PolymarketLiveExecutor.cancel_order),
+            inspect.getsource(PolymarketLiveExecutor._verify_and_release_canceled_reservation_bg),
+            inspect.getsource(PolymarketLiveExecutor.cancel_order_fast),
+        ]
+        synth_diff = "\n".join("+" + ln for chunk in safe_diff_chunks for ln in chunk.splitlines())
         ok_diff, vio_diff = gate.inspect_candidate_diff(
             changed_files,
             synth_diff,

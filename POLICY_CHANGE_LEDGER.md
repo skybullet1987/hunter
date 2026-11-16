@@ -165,7 +165,49 @@ Every change entry in this ledger adheres strictly to the following 7-field sche
 - **Justification & EV Impact:**
   Eliminates confusion across autonomous agents searching for settled positions, aligns sizing caps with verified capital capacity, and updates break-even hurdle math to reflect the `+$215.82` deposit. EV Impact: Enables full SCALE tier sizing (`+$90.35` quoting capacity across 7 maker slots).
 - **Affected Components & Dependencies:**
-  `AGENTS.md`, `LIVE_TRADING_MANDATE.md`, `POLICY_AND_PERFORMANCE_AUDIT.md`.
+  `AGENTS.md`, `LIVE_TRADING_MANDATE.md`, `POLICY_AND_PERFORMANCE_AUDIT.md`, `DECISIONS.md`.
 - **Verification & Rollback Procedure:**
   - *Verification:* Inspect `AGENTS.md` v10.0; verify `test_v50_governance_qa_fixes.py`.
   - *Rollback:* `git checkout HEAD -- AGENTS.md`
+
+---
+
+### `PCL-007`: Remove Residual `"KMIA"` String Exclusion on Future Non-Disputed Markets in Live LP_2A Watchlist
+- **References:** `D-001`, `PCL-006`, Requirement R1
+- **Status:** **IMPLEMENTED & VERIFIED**
+- **Original Rule & Location:**
+  `src/polymarket_research/riskless_protocol_v2_expansion.py:15005, 24906`:
+  ```python
+  if _lp_mid in {"6707502", "6707503"} or _lp_uma == "disputed" or "KMIA" in _lp_q:
+      continue
+  ```
+- **Implemented Modification:**
+  Removed residual `"KMIA"` substring exclusions across `desired_market_ws_tokens_impl`, `step_v8_lp_2a_cover_floor_orchestrator`, and `LP_2B`/recycle helpers while retaining `6707502`/`6707503` historical IDs and `uma_status == "disputed"`.
+- **Justification & EV Impact:**
+  Restores full live WebSocket LP_2A coverage for future non-disputed Miami International Airport (`KMIA`) weather markets now that the Nov 7 dispute settled on Nov 14, while preserving generic `uma_status == "disputed"` and `D-006` ASOS `$` sensor protections. Expected EV impact: **`+$12` to `+$28/month`** in restored major-station weather LP_2A and box coverage.
+- **Affected Components & Dependencies:**
+  `src/polymarket_research/riskless_protocol_v2_expansion.py`, `tests/test_dominus_profit_orchestrator.py`.
+- **Verification & Rollback Procedure:**
+  - *Verification:* `& "C:\Program Files\LibreOffice\program\python.exe" -m unittest tests/test_dominus_profit_orchestrator.py -v`
+  - *Rollback:* `git checkout HEAD -- src/polymarket_research/riskless_protocol_v2_expansion.py`
+
+---
+
+### `PCL-008`: Establish Permanent `ops/autonomy/` Orchestrator, 6h Stdlib `unittest` Gate & Persistent Relayer V2 Quota Reserve
+- **References:** `D-010`, `D-012`, Requirements R10 & R11
+- **Status:** **IMPLEMENTED & VERIFIED**
+- **Original Rule & Location:**
+  1. `scripts/paa_cli.py:330` (`cmd_six_hour_eval` invoked `-m pytest`, failing on stdlib-only Windows Python).
+  2. `src/polymarket_research/polymarket_live_executor.py:4733` (`_relayer_daily_submit_count` stored only in RAM, resetting to `0` on daemon restarts and allowing splits to consume the 25-tx daily exit reserve).
+  3. Legacy `data/polymarket/paa/optimization_backlog.json` static since `2026-11-03`.
+- **Implemented Modification:**
+  1. Implemented `src/paa_os/profit_orchestrator.py` (`DominusProfitOrchestrator`, `DominusOptimizationSupervisor`, `AtomicMissionLock`) managing canonical persistent state in `ops/autonomy/` across recurring 6-hour Antigravity `/automation` (`America/Toronto`, `pro` model) and `paa_cli.py`.
+  2. Upgraded `scripts/paa_cli.py:cmd_six_hour_eval` to run zero-dependency `python -m unittest` natively and synchronize `ops/autonomy/`.
+  3. Added atomic `data/polymarket/relayer_v2_quota_state.json` persistence in `PolymarketLiveExecutor` and tightened the daily entry cap to `45/100` (`55-tx` daily exit reserve) so process restarts and multi-process calls never strand complete-set exits.
+- **Justification & EV Impact:**
+  Eliminates 14h–24h `$50.00` complete-set capital lockups (`LP_2A_AWAITING_RELAYER_QUOTA_RESET`) caused by post-restart Relayer quota exhaustion (`+$25` to `+$55/month` preserved capital velocity) and ensures continuous, self-resuming 6-hour R0 profit optimization.
+- **Affected Components & Dependencies:**
+  `src/paa_os/profit_orchestrator.py`, `scripts/paa_cli.py`, `src/polymarket_research/polymarket_live_executor.py`, `ops/autonomy/*`.
+- **Verification & Rollback Procedure:**
+  - *Verification:* `& "C:\Program Files\LibreOffice\program\python.exe" -m unittest tests/test_dominus_profit_orchestrator.py -v`
+  - *Rollback:* `git checkout HEAD -- scripts/paa_cli.py src/polymarket_research/polymarket_live_executor.py` and remove `src/paa_os/profit_orchestrator.py`.

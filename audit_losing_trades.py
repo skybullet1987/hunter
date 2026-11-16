@@ -310,9 +310,22 @@ def fetch_kraken_live_state() -> Dict[str, Any]:
         "ssh", "-n", "-o", "ConnectTimeout=5", "kraken-finland",
         f'/home/skybullet1987/quant_pipeline/venv/bin/python -c "{remote_py}"',
     ]
-    res = subprocess.run(cmd, capture_output=True, text=True, timeout=12.0)
-    if res.returncode != 0 and not res.stdout.strip():
-        raise RuntimeError(res.stderr.strip() or "SSH to kraken-finland failed")
+    res: Optional[subprocess.CompletedProcess[str]] = None
+    for _att in range(2):
+        try:
+            res = subprocess.run(cmd, capture_output=True, text=True, timeout=15.0)
+            if res.returncode == 0 or res.stdout.strip():
+                break
+            if _att == 0:
+                time.sleep(1.0)
+                continue
+            raise RuntimeError(res.stderr.strip() or "SSH to kraken-finland failed")
+        except subprocess.TimeoutExpired:
+            if _att == 0:
+                time.sleep(1.0)
+                continue
+            raise
+    assert res is not None
     payload = json.loads(res.stdout.strip())
     return {
         "service_status": str(payload.get("service_status") or "unknown"),
@@ -516,6 +529,30 @@ def inspect_live_riskless_invariants(
                 "detail": f"Active position {pid} belongs to quarantined/disabled sleeve {pslv}",
                 "suggested_classification": "PLUMBING_0_PARAM",
             })
+        snote = str(pos.get("status_note") or "").strip().upper()
+        if snote in {"LP_2A_CANCEL_PENDING_RECONCILE", "LP_2A_MERGE_RETRY_PENDING", "LP_2A_REDEMPTION_PENDING"}:
+            stuck_ts = _parse_ts(pos.get("_lp2a_stuck_since_ts")) or _parse_ts(
+                pos.get("entry_ts") or pos.get("opened_at_ts") or pos.get("entry_time_utc")
+            )
+            if stuck_ts > 0.0:
+                stuck_age_s = time.time() - stuck_ts
+                if stuck_age_s > 180.0:
+                    anomalies.append({
+                        "code": "OPEN_POSITION_ANOMALY",
+                        "severity": "CRITICAL",
+                        "detail": f"Open position {pid} stuck in {snote} for {stuck_age_s:.0f}s (>180s)",
+                        "suggested_classification": "PLUMBING_0_PARAM",
+                    })
+        elif snote == "LP_2A_AWAITING_RELAYER_QUOTA_RESET":
+            has_open_asks = bool(str(pos.get("ask_yes_order_id") or "").strip() or str(pos.get("ask_no_order_id") or "").strip())
+            q_rst = _parse_ts(pos.get("relayer_quota_reset_ts"))
+            if has_open_asks or q_rst <= 0.0 or (time.time() - q_rst) > 600.0:
+                anomalies.append({
+                    "code": "OPEN_POSITION_ANOMALY",
+                    "severity": "CRITICAL",
+                    "detail": f"Open position {pid} invalid or overdue in {snote} (asks={has_open_asks}, q_rst={q_rst:.0f})",
+                    "suggested_classification": "PLUMBING_0_PARAM",
+                })
 
     for iid, iv in pend_intents.items():
         if not isinstance(iv, dict):

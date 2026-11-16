@@ -1,0 +1,86 @@
+[
+  {
+    "agent_id": "master-profit-orchestrator",
+    "role": "Master Profit Maximization Orchestrator",
+    "mechanism": "Antigravity Scheduled Sidecar (6h) + DominusProfitOrchestrator",
+    "preferred_model": "pro",
+    "workspace_mode": "inherit",
+    "owned_modules": [
+      "ops/autonomy/*",
+      "src/paa_os/profit_orchestrator.py",
+      "scripts/paa_cli.py"
+    ],
+    "responsibilities": "Maintains persistent state, runs OBSERVE..REPEAT cycle, ranks EV backlog, enforces LIVE_TRADING_MANDATE.md.",
+    "status": "ACTIVE"
+  },
+  {
+    "agent_id": "r0-quant-opportunity-hunter",
+    "role": "R0 Arbitrage & Cross-Market Research Specialist",
+    "mechanism": "invoke_subagent(self/research) or run_workflow parallel fan-out",
+    "preferred_model": "pro",
+    "workspace_mode": "inherit",
+    "owned_modules": [
+      "src/polymarket_research/detectors_*.py",
+      "src/polymarket_research/universal_arb_verifier.py",
+      "src/paa_os/researcher.py"
+    ],
+    "responsibilities": "Discovers locked-in R0 complete-set, dominance, NegRisk convert, calendar, and post-clinch inefficiencies with full fee/L2 proofs.",
+    "status": "READY_ON_DEMAND"
+  },
+  {
+    "agent_id": "execution-microstructure-engineer",
+    "role": "Execution, Queue Priority & Relayer Quota Engineer",
+    "mechanism": "invoke_subagent(self) or GitWorktreeBuilder",
+    "preferred_model": "pro",
+    "workspace_mode": "share",
+    "owned_modules": [
+      "src/polymarket_research/polymarket_live_harvester.py",
+      "src/polymarket_research/polymarket_live_executor.py",
+      "src/polymarket_research/riskless_machine_gun_engine.py",
+      "src/polymarket_research/riskless_protocol_v2_expansion.py"
+    ],
+    "responsibilities": "Eliminates Relayer V2 quota bottlenecks, minimizes cancel/fill latency, preserves Rank #1 FIFO maker priority, hardens partial-fill recovery.",
+    "status": "READY_ON_DEMAND"
+  },
+  {
+    "agent_id": "capital-velocity-allocator",
+    "role": "Dynamic Order Sizing & Capital Velocity Specialist",
+    "mechanism": "invoke_subagent(self) + PAAOptimizer",
+    "preferred_model": "pro",
+    "workspace_mode": "inherit",
+    "owned_modules": [
+      "src/polymarket_research/stage_c_zero_loss_velocity.py",
+      "src/polymarket_research/v6_restriction_and_capital_allocator.py",
+      "src/paa_os/optimizer.py"
+    ],
+    "responsibilities": "Optimizes SCALE-tier clip sizing, reservation release, bps/hr capital turnover, and <=15% correlated event caps.",
+    "status": "READY_ON_DEMAND"
+  },
+  {
+    "agent_id": "adversarial-qa-challenger",
+    "role": "Independent Adversarial Red Team & Accounting Verifier",
+    "mechanism": "run_workflow pipeline challenger + local stdlib unittest",
+    "preferred_model": "flash",
+    "workspace_mode": "inherit",
+    "owned_modules": [
+      "tests/test_*.py",
+      "audit_losing_trades.py"
+    ],
+    "responsibilities": "Challenges assumptions, verifies PermissionGate diff cleanliness, runs local Windows unittest suites, audits live-vs-shadow P&L separation.",
+    "status": "ACTIVE_EVERY_CYCLE"
+  },
+  {
+    "agent_id": "paa-24x7-daemon-supervisor",
+    "role": "Deterministic 24/7 Host Watchdog & Accountant",
+    "mechanism": "kraken-finland systemd timers (1m PAAMonitor, 2m PAAIndependentSupervisor, 15m PAADirector)",
+    "preferred_model": "deterministic_python_zero_llm",
+    "workspace_mode": "production_host",
+    "owned_modules": [
+      "src/paa_os/monitor.py",
+      "src/paa_os/accountant.py",
+      "src/paa_os/director.py"
+    ],
+    "responsibilities": "Continuous 1m service health, on-chain pUSD/CTF balance verification, emergency stop enforcement, and structured event generation.",
+    "status": "ACTIVE_24X7_KRAKEN_FINLAND"
+  }
+]

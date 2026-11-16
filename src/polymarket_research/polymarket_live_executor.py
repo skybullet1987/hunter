@@ -4704,10 +4704,114 @@ class PolymarketLiveExecutor:
             cursor = end + 1
         return self.parse_payout_redemption_logs(raw_logs, condition_id)
 
+    def _resolve_relayer_quota_state_path(self) -> Optional[Path]:
+        explicit_p = getattr(self, "_relayer_quota_state_path", None)
+        if explicit_p:
+            return Path(explicit_p)
+        if getattr(self, "dry_run", False) or getattr(self, "auth_mode", "") != "LIVE_READY":
+            return None
+        return Path(__file__).resolve().parents[2] / "data" / "polymarket" / "relayer_v2_quota_state.json"
+
+    def _sync_relayer_quota_from_disk(self, now_s: float) -> None:
+        q_path = self._resolve_relayer_quota_state_path()
+        if q_path is None or not q_path.exists():
+            return
+        try:
+            doc = json.loads(q_path.read_text(encoding="utf-8"))
+            if not isinstance(doc, dict):
+                return
+            utc_day = time.strftime("%Y-%m-%d", time.gmtime(now_s))
+            disk_day = str(doc.get("utc_day") or "")
+            if disk_day == utc_day:
+                disk_cnt = int(doc.get("daily_submit_count") or 0)
+                if getattr(self, "_relayer_daily_utc_day", "") != utc_day:
+                    self._relayer_daily_utc_day = utc_day
+                    self._relayer_daily_submit_count = disk_cnt
+                elif disk_cnt > int(getattr(self, "_relayer_daily_submit_count", 0) or 0):
+                    self._relayer_daily_submit_count = disk_cnt
+            disk_rst = float(doc.get("quota_reset_wall_ts") or 0.0)
+            if disk_rst > now_s and disk_rst > float(getattr(self, "_relayer_quota_reset_wall_ts", 0.0) or 0.0):
+                self._relayer_quota_reset_wall_ts = disk_rst
+        except Exception:
+            pass
+
+    def _persist_relayer_quota_to_disk(self, now_s: float) -> None:
+        q_path = self._resolve_relayer_quota_state_path()
+        if q_path is None:
+            return
+        tmp_p: Optional[Path] = None
+        try:
+            q_path.parent.mkdir(parents=True, exist_ok=True)
+            utc_day = getattr(self, "_relayer_daily_utc_day", "") or time.strftime("%Y-%m-%d", time.gmtime(now_s))
+            payload = {
+                "utc_day": utc_day,
+                "daily_submit_count": int(getattr(self, "_relayer_daily_submit_count", 0) or 0),
+                "quota_reset_wall_ts": float(getattr(self, "_relayer_quota_reset_wall_ts", 0.0) or 0.0),
+                "updated_at_ts": round(now_s, 3),
+            }
+            tmp_p = q_path.with_name(f".{q_path.name}.{os.getpid()}.{secrets.token_hex(4)}.tmp")
+            with open(tmp_p, "w", encoding="utf-8", newline="\n") as fh:
+                fh.write(json.dumps(payload, separators=(",", ":")) + "\n")
+            os.replace(tmp_p, q_path)
+        except Exception:
+            if tmp_p is not None and tmp_p.exists():
+                try:
+                    tmp_p.unlink()
+                except OSError:
+                    pass
+
+    def is_relayer_quota_exhausted(self, now_ts: Optional[float] = None) -> bool:
+        """True while Relayer V2 daily Builder quota is exhausted awaiting reset."""
+        now_s = float(time.time() if now_ts is None else now_ts)
+        self._sync_relayer_quota_from_disk(now_s)
+        return float(getattr(self, "_relayer_quota_reset_wall_ts", 0.0) or 0.0) > now_s
+
+    def should_defer_relayer_v2_op(
+        self,
+        op_tag: str = "",
+        *,
+        consume_probe: bool = False,
+        now_ts: Optional[float] = None,
+    ) -> Tuple[bool, float, str]:
+        """Circuit breaker deferring Relayer V2 /submit & pre-RPC calls during 429/4xx cooldown or low quota."""
+        raw_st = getattr(self, "signature_type", None)
+        sig_type = 1 if raw_st is None else int(raw_st)
+        if self.dry_run or sig_type != 3:
+            return False, 0.0, "OK"
+        now_s = float(time.time() if now_ts is None else now_ts)
+        self._sync_relayer_quota_from_disk(now_s)
+        cd_map = getattr(self, "_relayer_redemption_cooldown", None) or {}
+        op_key = str(op_tag or "")
+        if op_key and float(cd_map.get(op_key, 0.0) or 0.0) > now_s:
+            return True, float(cd_map[op_key]) - now_s, "OP_COOLDOWN"
+        backoff_ts = float(getattr(self, "_relayer_backoff_until_wall_ts", 0.0) or 0.0)
+        if backoff_ts > now_s:
+            return True, backoff_ts - now_s, "HTTP_429_BACKOFF"
+        utc_day = time.strftime("%Y-%m-%d", time.gmtime(now_s))
+        if getattr(self, "_relayer_daily_utc_day", "") != utc_day:
+            self._relayer_daily_utc_day = utc_day
+            self._relayer_daily_submit_count = 0
+            self._persist_relayer_quota_to_disk(now_s)
+        is_entry = op_key.startswith(("split:", "nr3:"))
+        q_rst = float(getattr(self, "_relayer_quota_reset_wall_ts", 0.0) or 0.0)
+        entry_cap = int(getattr(self, "_relayer_daily_entry_cap", 45) or 45)
+        if is_entry:
+            if q_rst > now_s:
+                return True, q_rst - now_s, "RELAYER_QUOTA_EXHAUSTED"
+            if int(getattr(self, "_relayer_daily_submit_count", 0) or 0) >= entry_cap:
+                return True, 300.0, "DAILY_EXIT_RESERVE_GUARD"
+        elif q_rst > now_s:
+            nxt_p = float(getattr(self, "_relayer_next_probe_wall_ts", 0.0) or 0.0)
+            if now_s < nxt_p:
+                return True, nxt_p - now_s, "RELAYER_QUOTA_PROBE_WAIT"
+            if consume_probe:
+                self._relayer_next_probe_wall_ts = min(q_rst + 2.0, now_s + 300.0)
+        return False, 0.0, "OK"
+
     def _submit_deposit_wallet_relayer_redemption(
         self, *, pk: str, funder_cs: str, nonce: int, calls: List[Dict[str, str]], condition_id: str,
     ) -> Optional[str]:
-        """Submits gasless DepositWallet (sig_type=3) redemption batch via Relayer V2 with wire-byte HMAC & receipt verification."""
+        """Submits gasless DepositWallet (sig_type=3) batch via Relayer V2 with wire-byte HMAC & 429/4xx circuit breaker."""
         b_key = (os.getenv("POLY_BUILDER_API_KEY") or os.getenv("BUILDER_API_KEY") or "").strip()
         b_sec = (os.getenv("POLY_BUILDER_SECRET") or os.getenv("BUILDER_SECRET") or "").strip()
         b_pass = (os.getenv("POLY_BUILDER_PASSPHRASE") or os.getenv("BUILDER_PASS_PHRASE") or "").strip()
@@ -4718,7 +4822,7 @@ class PolymarketLiveExecutor:
         if cooldown_map is None:
             self._relayer_redemption_cooldown = cooldown_map = {}
         now_s = time.time()
-        if (not is_recycle_op) and float(cooldown_map.get(condition_id, 0.0)) > now_s:
+        if self.should_defer_relayer_v2_op(condition_id, consume_probe=True, now_ts=now_s)[0]:
             return None
         rate_gov = getattr(self, "_relayer_rate_limiter", None)
         if rate_gov is None:
@@ -4744,14 +4848,40 @@ class PolymarketLiveExecutor:
             api_key=b_key, secret=b_sec, passphrase=b_pass, method="POST", request_path="/submit", body=body_json,
         )
         headers["Content-Type"] = "application/json"
+        self._relayer_daily_submit_count = int(getattr(self, "_relayer_daily_submit_count", 0) or 0) + 1
+        self._persist_relayer_quota_to_disk(now_s)
         session = getattr(self, "_sync_session", requests)
         resp = session.post(f"{relayer_base}/submit", headers=headers, data=body_json.encode("utf-8"), timeout=8.0)
         if resp.status_code != 200:
-            logger.warning(f"[REDEMPTION] Relayer V2 submit HTTP {resp.status_code}: {resp.text[:200]}")
+            r_txt = str(resp.text or "")
+            r_low = r_txt.lower()
+            if int(resp.status_code) == 429:
+                if "quota exceeded" in r_low or "0 units remaining" in r_low:
+                    m_rs = re.search(r"resets in\s+(\d+)\s*seconds", r_low)
+                    rst_s = max(60.0, float(m_rs.group(1)) if m_rs else 3600.0)
+                    self._relayer_quota_reset_wall_ts = now_s + rst_s
+                    self._relayer_next_probe_wall_ts = now_s + min(rst_s + 2.0, 300.0)
+                    self._persist_relayer_quota_to_disk(now_s)
+                    w_iv = 300.0
+                else:
+                    self._relayer_backoff_until_wall_ts = max(
+                        float(getattr(self, "_relayer_backoff_until_wall_ts", 0.0) or 0.0), now_s + 60.0
+                    )
+                    w_iv = 60.0
+                if (now_s - float(getattr(self, "_last_relayer_429_warn_ts", 0.0) or 0.0)) >= w_iv:
+                    self._last_relayer_429_warn_ts = now_s
+                    logger.warning(f"[REDEMPTION] Relayer V2 submit HTTP 429: {r_txt[:200]}")
+            else:
+                if 400 <= int(resp.status_code) < 500 and condition_id:
+                    cooldown_map[condition_id] = now_s + 900.0
+                logger.warning(f"[REDEMPTION] Relayer V2 submit HTTP {resp.status_code}: {r_txt[:200]}")
             return None
         body = resp.json() if resp.content else {}
         if body.get("state") in ("STATE_FAILED", "STATE_INVALID"):
             return None
+        self._relayer_quota_reset_wall_ts = 0.0
+        self._relayer_backoff_until_wall_ts = 0.0
+        self._persist_relayer_quota_to_disk(now_s)
         if not is_recycle_op:
             cooldown_map[condition_id] = now_s + 30.0
         tx_hash = body.get("transactionHash")
@@ -4788,6 +4918,8 @@ class PolymarketLiveExecutor:
         raw_sig_type = getattr(self, "signature_type", None)
         sig_type = 1 if raw_sig_type is None else int(raw_sig_type)
         if self.dry_run or not condition_id or sig_type not in (0, 1, 2, 3):
+            return None
+        if self.should_defer_relayer_v2_op(condition_id)[0]:
             return None
         b_key = (os.getenv("POLY_BUILDER_API_KEY") or os.getenv("BUILDER_API_KEY") or "").strip()
         if sig_type == 3 and not b_key:
@@ -4976,6 +5108,8 @@ class PolymarketLiveExecutor:
         sig_type = 1 if raw_sig_type is None else int(raw_sig_type)
         if self.dry_run:
             return {"wrapped": False, "dry_run": True, "amount_usd": 0.0, "tx_hash": None}
+        if self.should_defer_relayer_v2_op("wrap_pusd")[0]:
+            return {"wrapped": False, "amount_usd": 0.0, "tx_hash": None, "reason": "RELAYER_DEFERRED"}
         pk = (os.getenv("POLYGON_PRIVATE_KEY") or self.private_key or "").strip()
         if sig_type not in (0, 1, 2, 3) or not pk or not self.funder_address:
             return {"wrapped": False, "amount_usd": 0.0, "tx_hash": None, "reason": "UNCONFIGURED"}
@@ -5146,6 +5280,9 @@ class PolymarketLiveExecutor:
         sig_type = 1 if raw_sig_type is None else int(raw_sig_type)
         if self.dry_run or not condition_id or sig_type not in (0, 1, 2, 3):
             return None
+        merge_tag = f"merge:{condition_id.lower()}"
+        if self.should_defer_relayer_v2_op(merge_tag)[0]:
+            return None
         b_key = (os.getenv("POLY_BUILDER_API_KEY") or os.getenv("BUILDER_API_KEY") or "").strip()
         if sig_type == 3 and not b_key:
             return None
@@ -5184,6 +5321,7 @@ class PolymarketLiveExecutor:
             merge_targets: List[Tuple[str, str]] = []
             merged_raw = 0
             used_v1_usdce = False
+            pusd_cs = Web3.to_checksum_address(self.PUSD_ADDRESS)
             if neg_risk is not False:
                 try:
                     wcol_cs = Web3.to_checksum_address(self.NEG_RISK_WRAPPED_COLLATERAL)
@@ -5198,13 +5336,14 @@ class PolymarketLiveExecutor:
                         nr_tgt = nr_v2_cs if appr_nr_v2 else nr_cs
                         if not appr_nr_v2:
                             used_v1_usdce = True
-                        nr_hex = nr_contract.encode_abi("mergePositions", args=[cond_bytes, m_nr]) if hasattr(nr_contract, "encode_abi") else nr_contract.encodeABI(fn_name="mergePositions", args=[cond_bytes, m_nr])
+                            nr_hex = nr_contract.encode_abi("mergePositions", args=[cond_bytes, m_nr]) if hasattr(nr_contract, "encode_abi") else nr_contract.encodeABI(fn_name="mergePositions", args=[cond_bytes, m_nr])
+                        else:
+                            nr_hex = ctf.encode_abi("mergePositions", args=[pusd_cs, b"\x00" * 32, cond_bytes, [1, 2], m_nr]) if hasattr(ctf, "encode_abi") else ctf.encodeABI(fn_name="mergePositions", args=[pusd_cs, b"\x00" * 32, cond_bytes, [1, 2], m_nr])
                         merge_targets.append((nr_tgt, nr_hex))
                         merged_raw += m_nr
                 except Exception:
                     pass
             if neg_risk is not True and not merge_targets:
-                pusd_cs = Web3.to_checksum_address(self.PUSD_ADDRESS)
                 v2_ctf_cs = Web3.to_checksum_address(self.CTF_ADAPTER_V2_ADDRESS)
                 for col_hex in (self.PUSD_ADDRESS, self.USDC_E_ADDRESS):
                     try:
@@ -5229,7 +5368,7 @@ class PolymarketLiveExecutor:
                         continue
             if not merge_targets or merged_raw < min_raw:
                 return None
-            tx_h = self._dispatch_funder_calls(w3, Web3, pk, sig_type, funder_cs, signer_cs, merge_targets, condition_id)
+            tx_h = self._dispatch_funder_calls(w3, Web3, pk, sig_type, funder_cs, signer_cs, merge_targets, merge_tag)
             if tx_h:
                 self.invalidate_collateral_cache()
                 # Only report success once the merge is mined with status=1; callers close both legs on success.
@@ -5263,6 +5402,8 @@ class PolymarketLiveExecutor:
         raw_sig_type = getattr(self, "signature_type", None)
         sig_type = 1 if raw_sig_type is None else int(raw_sig_type)
         if self.dry_run or not merge_specs or sig_type not in (0, 1, 2, 3):
+            return None
+        if self.should_defer_relayer_v2_op("batch_merge:precheck")[0]:
             return None
         b_key = (os.getenv("POLY_BUILDER_API_KEY") or os.getenv("BUILDER_API_KEY") or "").strip()
         if sig_type == 3 and not b_key:
@@ -5333,7 +5474,9 @@ class PolymarketLiveExecutor:
                             nr_tgt = nr_v2_cs if appr_nr_v2 else nr_cs
                             if not appr_nr_v2:
                                 used_v1_usdce = True
-                            nr_hex = nr_contract.encode_abi("mergePositions", args=[cond_bytes, m_nr]) if hasattr(nr_contract, "encode_abi") else nr_contract.encodeABI(fn_name="mergePositions", args=[cond_bytes, m_nr])
+                                nr_hex = nr_contract.encode_abi("mergePositions", args=[cond_bytes, m_nr]) if hasattr(nr_contract, "encode_abi") else nr_contract.encodeABI(fn_name="mergePositions", args=[cond_bytes, m_nr])
+                            else:
+                                nr_hex = ctf.encode_abi("mergePositions", args=[pusd_cs, b"\x00" * 32, cond_bytes, [1, 2], m_nr]) if hasattr(ctf, "encode_abi") else ctf.encodeABI(fn_name="mergePositions", args=[pusd_cs, b"\x00" * 32, cond_bytes, [1, 2], m_nr])
                             batch_calls.append((nr_tgt, nr_hex))
                             merged_by_key[s_key] = round(m_nr / 1e6, 6)
                             consumed_by_cond[cid.lower()] = already_used + m_nr
@@ -5446,6 +5589,8 @@ class PolymarketLiveExecutor:
                 "call": call,
             }
         sig_type = 1 if getattr(self, "signature_type", None) is None else int(self.signature_type)
+        if self.should_defer_relayer_v2_op(f"nrconv:{market_id.lower()}")[0]:
+            return {"success": False, "tx_hash": None, "error": "RELAYER_DEFERRED", "call": call}
         b_key = (os.getenv("POLY_BUILDER_API_KEY") or os.getenv("BUILDER_API_KEY") or "").strip()
         if sig_type == 3 and not b_key:
             return {"success": False, "tx_hash": None, "error": "MISSING_BUILDER_API_KEY_FOR_RELAYER_V2", "call": call}
@@ -11632,6 +11777,7 @@ class PolymarketLiveExecutor:
         token_id: Optional[str] = None,
         pre_token_balance: Optional[float] = None,
         market_closed: bool = False,
+        order_side: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
         Cancels an active order by ID and releases its reserved inventory only upon terminal cancellation proof (Round 11 P1-09).
@@ -11740,9 +11886,13 @@ class PolymarketLiveExecutor:
                 )
             else:
                 from src.polymarket_research.riskless_protocol_v2_expansion import is_verified_zero_fill_cancel_purge
+                eff_nc_reason = not_canceled_reason or (
+                    "already canceled or matched" if (is_in_canceled_list and order_info is None) else None
+                )
                 if is_verified_zero_fill_cancel_purge(
-                    self, str(order_id), matched, not_canceled_reason, order_info,
+                    self, str(order_id), matched, eff_nc_reason, order_info,
                     token_id=token_id, pre_token_balance=pre_token_balance, market_closed=market_closed,
+                    order_side=order_side,
                 ):
                     self.release_inventory(reservation_id=order_id)
                     logger.info(f"[PM-EXEC] Order {order_id} purged zero-fill verified CANCELED ({not_canceled_reason}).")
@@ -11777,6 +11927,7 @@ class PolymarketLiveExecutor:
         token_id: Optional[str] = None,
         pre_token_balance: Optional[float] = None,
         market_closed: bool = False,
+        order_side: Optional[str] = None,
     ) -> bool:
         """
         Asynchronous Phase-2 reservation release verifier for `cancel_order_fast` (Round 11 P1-09 invariant):
@@ -11808,9 +11959,12 @@ class PolymarketLiveExecutor:
                     self.release_inventory(reservation_id=oid)
                     return True
             from src.polymarket_research.riskless_protocol_v2_expansion import is_verified_zero_fill_cancel_purge
+            info_bg = self.get_order_status(oid)
+            eff_nc_bg = "already canceled or matched" if info_bg is None else None
             if is_verified_zero_fill_cancel_purge(
-                self, oid, 0.0, None, self.get_order_status(oid),
+                self, oid, 0.0, eff_nc_bg, info_bg,
                 token_id=token_id, pre_token_balance=pre_token_balance, market_closed=market_closed,
+                order_side=order_side,
             ):
                 self.release_inventory(reservation_id=oid)
                 return True
@@ -11827,6 +11981,7 @@ class PolymarketLiveExecutor:
         market_closed: bool = False,
         ws_confirm_timeout_sec: float = 0.035,
         defer_unconfirmed_proof: bool = True,
+        order_side: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
         v5.9.0 Two-Phase Single-RTT Fast Cancel (`~64 ms` RTT on Finland vs `132-282 ms` legacy):
@@ -11844,7 +11999,8 @@ class PolymarketLiveExecutor:
             or getattr(self.client, "_mock_children", None) is not None
         ):
             return self.cancel_order(
-                order_id, token_id=token_id, pre_token_balance=pre_token_balance, market_closed=market_closed
+                order_id, token_id=token_id, pre_token_balance=pre_token_balance, market_closed=market_closed,
+                order_side=order_side,
             )
 
         cancel_exc_err: Optional[str] = None
@@ -11937,6 +12093,7 @@ class PolymarketLiveExecutor:
                         token_id=token_id,
                         pre_token_balance=pre_token_balance,
                         market_closed=market_closed,
+                        order_side=order_side,
                     )
                 return CancelOrderResult(
                     res, order_id=str(order_id), outcome="CANCELED", is_canceled=True,
@@ -11972,9 +12129,13 @@ class PolymarketLiveExecutor:
                     canceled=[order_id], read_replica_stale_live=bool(is_in_canceled_list and status == "LIVE"),
                 )
             from src.polymarket_research.riskless_protocol_v2_expansion import is_verified_zero_fill_cancel_purge
+            eff_nc_reason_fast = not_canceled_reason or (
+                "already canceled or matched" if (is_in_canceled_list and order_info is None) else None
+            )
             if is_verified_zero_fill_cancel_purge(
-                self, str(order_id), matched, not_canceled_reason, order_info,
+                self, str(order_id), matched, eff_nc_reason_fast, order_info,
                 token_id=token_id, pre_token_balance=pre_token_balance, market_closed=market_closed,
+                order_side=order_side,
             ):
                 self.release_inventory(reservation_id=order_id)
                 return CancelOrderResult(

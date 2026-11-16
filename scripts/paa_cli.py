@@ -274,6 +274,7 @@ def _run_swapless_six_hour_smoke_check(targets: List[str]) -> Tuple[bool, str]:
             "src/paa_os/director.py",
             "src/paa_os/monitor.py",
             "src/paa_os/permissions.py",
+            "src/paa_os/profit_orchestrator.py",
         ]
         seen: set[str] = set()
         for rel in smoke_py:
@@ -313,6 +314,7 @@ def cmd_six_hour_eval(args: argparse.Namespace) -> int:
         "tests/test_paa_autonomy_os.py",
         "tests/test_paa_zero_trust_and_dashboard.py",
         "tests/test_paa_profit_and_accounting_upgrades.py",
+        "tests/test_dominus_profit_orchestrator.py",
         "tests/test_riskless_machine_gun.py",
         "tests/test_riskless_protocol_v2_and_paa.py",
     ]
@@ -323,11 +325,19 @@ def cmd_six_hour_eval(args: argparse.Namespace) -> int:
         qa_ok, qa_tail = _run_swapless_six_hour_smoke_check(existing_targets)
         qa_mode = "SWAPLESS_SMOKE_CHECK"
     else:
+        import importlib.util
+
         py_exe = str(PIPELINE_ROOT / "venv" / "bin" / "python") if (PIPELINE_ROOT / "venv" / "bin" / "python").exists() else sys.executable
         env_qa = build_isolated_worker_env(role="SIX_HOUR_QA_AUDIT", autonomy_cfg=director.cfg)
         env_qa["PYTHONPATH"] = str(PIPELINE_ROOT)
+        has_pytest = (py_exe == sys.executable and importlib.util.find_spec("pytest") is not None)
+        qa_cmd = (
+            [py_exe, "-m", "pytest", *existing_targets, "-q"]
+            if has_pytest
+            else [py_exe, "-m", "unittest", *existing_targets]
+        )
         pt = subprocess.run(
-            [py_exe, "-m", "pytest", *existing_targets, "-q"],
+            qa_cmd,
             cwd=str(PIPELINE_ROOT),
             env=env_qa,
             capture_output=True,
@@ -336,7 +346,7 @@ def cmd_six_hour_eval(args: argparse.Namespace) -> int:
         )
         qa_ok = pt.returncode == 0
         qa_tail = (pt.stdout + "\n" + pt.stderr).strip()[-500:]
-        qa_mode = "FULL_PYTEST"
+        qa_mode = "FULL_PYTEST" if has_pytest else "FULL_STDLIB_UNITTEST"
     qa_ms = round((time.perf_counter() - t0) * 1000.0, 1)
     if qa_ok:
         baseline_ptr = director.deployer.ensure_baseline_staging_release(refresh_if_baseline=True)
@@ -354,6 +364,20 @@ def cmd_six_hour_eval(args: argparse.Namespace) -> int:
         )
         director.monitor.trigger_director_event_wakeup("SIX_HOUR_QA_REGRESSION")
 
+    from src.paa_os.profit_orchestrator import ConcurrentOrchestratorLockError, DominusProfitOrchestrator
+
+    autonomy_sync: Dict[str, Any] = {}
+    try:
+        autonomy_sync = DominusProfitOrchestrator(
+            PIPELINE_ROOT, db=director.db, autonomy_cfg=director.cfg
+        ).run_cycle(
+            sync_remote=False,
+            cycle_note=f"Automated 6-hour evaluation ({qa_mode}, qa_ok={qa_ok}).",
+            verification_summary={"qa_passed": qa_ok, "qa_mode": qa_mode, "qa_duration_ms": qa_ms},
+        )
+    except ConcurrentOrchestratorLockError as lock_exc:
+        autonomy_sync = {"status": "SKIPPED_CONCURRENT_LOCK", "reason": str(lock_exc)}
+
     summary = {
         "evaluated_at_utc": utc_now_iso(),
         "research": res,
@@ -363,6 +387,7 @@ def cmd_six_hour_eval(args: argparse.Namespace) -> int:
         "qa_duration_ms": qa_ms,
         "qa_output_tail": qa_tail,
         "active_staging_pointer": baseline_ptr,
+        "autonomy_orchestration": autonomy_sync.get("cycle") or autonomy_sync,
     }
     _atomic_write_json(director.paa_dir / "six_hour_evaluation_summary.json", summary)
     director.db.record_heartbeat("paa_6h_eval", status="OK" if qa_ok else "QA_FAILED", details={"qa_passed": qa_ok, "qa_ms": qa_ms})
@@ -1032,7 +1057,38 @@ def build_parser() -> argparse.ArgumentParser:
     p_app.add_argument("--reason", default="Explicit owner CLI action", help="Audit log reason")
     p_app.set_defaults(func=cmd_approvals)
 
+    p_aut = sub.add_parser("autonomy-cycle", help="Run lock-protected Dominus Profit Orchestrator & Supervisor cycle (ops/autonomy/)")
+    p_aut.add_argument("--sync-remote", action="store_true", help="Read-only SSH snapshot from kraken-finland before ranking")
+    p_aut.add_argument("--note", default="", help="Cycle summary note")
+    p_aut.set_defaults(func=cmd_autonomy_cycle)
+
+    p_ast = sub.add_parser("autonomy-status", help="Inspect ops/autonomy/ persistent mission state, lock & top EV backlog")
+    p_ast.set_defaults(func=cmd_autonomy_status)
+
     return p
+
+
+def cmd_autonomy_cycle(args: argparse.Namespace) -> int:
+    _ensure_systemd_user_env()
+    from src.paa_os.profit_orchestrator import ConcurrentOrchestratorLockError, DominusProfitOrchestrator
+
+    orch = DominusProfitOrchestrator(PIPELINE_ROOT)
+    try:
+        out = orch.run_cycle(sync_remote=bool(args.sync_remote), cycle_note=str(args.note or ""))
+        print(json.dumps(out, indent=2, default=str))
+        return 0
+    except ConcurrentOrchestratorLockError as exc:
+        print(json.dumps({"status": "LOCKED_CONCURRENT_RUN_SKIPPED", "reason": str(exc)}, indent=2))
+        return 3
+
+
+def cmd_autonomy_status(args: argparse.Namespace) -> int:
+    _ensure_systemd_user_env()
+    from src.paa_os.profit_orchestrator import DominusProfitOrchestrator
+
+    orch = DominusProfitOrchestrator(PIPELINE_ROOT)
+    print(json.dumps(orch.get_status(), indent=2, default=str))
+    return 0
 
 
 def main() -> int:

@@ -1,18 +1,18 @@
 """
 POLYMARKET COMPLETE UNIFIED SYSTEM CODEBASE (ALL-IN-ONE BUNDLE)
-Generated: 2026-11-16 07:57:29 UTC | Repo: C:/Users/Anton/source/repos/Dominus
+Generated: 2026-11-16 11:47:04 UTC | Repo: C:/Users/Anton/source/repos/Dominus
 TABLE OF CONTENTS (Exact 1-Based Line Ranges):
   - [config/polymarket_risk_config.json] (L18-21 | 1,832B) :: Centralized Risk & Sizing Limits (Backward-Compatible Floor/Caps)
   - [config/polymarket_strategy_and_risk.json] (L22-25 | 11,512B) :: v5.0 Unified Hot-Reloadable Strategy, Routing & Dual-Budget Config
   - [systemd/polymarket-live-harvester.service] (L26-56 | 2,042B) :: Graceful systemd Production Unit (Restart=on-failure, --max-tte 2400.0)
   - [src/polymarket_research/holistic_strategy_governance.py] (L57-273 | 55,371B) :: v5.0 HotReloadConfigManager, ev_terminal_twap_t5 Exit Supervisor & Velocity/Kelly Engine
   - [src/polymarket_research/polymarket_live_harvester.py] (L274-4754 | 836,173B) :: v5.0 Live Harvester Engine, Dual-Budget Risk & Unified Exit Supervisor
-  - [src/polymarket_research/polymarket_live_executor.py] (L4755-8457 | 657,942B) :: Polymarket CLOB L2 Client, Priority EIP-712 Signing & pUSD/CTF Adapter
-  - [src/polymarket_research/polymarket_terminal_recorder.py] (L8458-9720 | 218,968B) :: Sub-ms Binance/Coinbase/Chainlink-TWAP Shock Detection & CLOB L2 SHM Recorder
-  - [src/polymarket_research/deribit_svi_surface.py] (L9721-9888 | 24,417B) :: Deribit SVI Options Volatility Surface & Breeden-Litzenberger Engine
-  - [src/polymarket_research/check_polymarket_balance.py] (L9889-9922 | 3,757B) :: Polygon pUSD + USDC.e Collateral Balance Checker
-  - [src/polymarket_research/redeem_settled_positions.py] (L9923-10025 | 15,024B) :: CTF Settled Position Redemption Engine
-  - [audit_losing_trades.py] (L10026-10272 | 45,900B) :: Autonomous Post-Trade Forensic Auditor & Daemon Health Verifier
+  - [src/polymarket_research/polymarket_live_executor.py] (L4755-8526 | 666,915B) :: Polymarket CLOB L2 Client, Priority EIP-712 Signing & pUSD/CTF Adapter
+  - [src/polymarket_research/polymarket_terminal_recorder.py] (L8527-9789 | 218,968B) :: Sub-ms Binance/Coinbase/Chainlink-TWAP Shock Detection & CLOB L2 SHM Recorder
+  - [src/polymarket_research/deribit_svi_surface.py] (L9790-9957 | 24,417B) :: Deribit SVI Options Volatility Surface & Breeden-Litzenberger Engine
+  - [src/polymarket_research/check_polymarket_balance.py] (L9958-9991 | 3,757B) :: Polygon pUSD + USDC.e Collateral Balance Checker
+  - [src/polymarket_research/redeem_settled_positions.py] (L9992-10094 | 15,359B) :: CTF Settled Position Redemption Engine
+  - [audit_losing_trades.py] (L10095-10358 | 47,801B) :: Autonomous Post-Trade Forensic Auditor & Daemon Health Verifier
 """
 from __future__ import annotations
 # [01/11] config/polymarket_risk_config.json
@@ -6351,47 +6351,108 @@ class PolymarketLiveExecutor:
     if Z0(i,list)and i:b.extend(i)
    c=p+1
   return a.parse_payout_redemption_logs(b,condition_id)
+ def _resolve_relayer_quota_state_path(b):
+  a=Z1(b,"_relayer_quota_state_path",None)
+  if a:return Path(a)
+  if Z1(b,"dry_run",False)or Z1(b,"auth_mode","")!="LIVE_READY":return None
+  return Path(__file__).resolve().parents[2]/"data"/"polymarket"/"relayer_v2_quota_state.json"
+ def _sync_relayer_quota_from_disk(c,now_s):
+  e=c._resolve_relayer_quota_state_path()
+  if e is None or not e.exists():return
+  try:
+   g=json.loads(e.read_text(encoding="utf-8"))
+   if not Z0(g,dict):return
+   d=time.strftime("%Y-%m-%d",time.gmtime(now_s));f=str(g.get("utc_day")or"")
+   if f==d:
+    a=int(g.get("daily_submit_count")or 0)
+    if Z1(c,"_relayer_daily_utc_day","")!=d:c._relayer_daily_utc_day=d;c._relayer_daily_submit_count=a
+    elif a>int(Z1(c,"_relayer_daily_submit_count",0)or 0):c._relayer_daily_submit_count=a
+   b=float(g.get("quota_reset_wall_ts")or.0)
+   if b>now_s and b>float(Z1(c,"_relayer_quota_reset_wall_ts",.0)or.0):c._relayer_quota_reset_wall_ts=b
+  except Z5:pass
+ def _persist_relayer_quota_to_disk(c,now_s):
+  a=c._resolve_relayer_quota_state_path()
+  if a is None:return
+  b=None
+  try:
+   a.parent.mkdir(parents=True,exist_ok=True);e=Z1(c,"_relayer_daily_utc_day","")or time.strftime("%Y-%m-%d",time.gmtime(now_s));d={"utc_day":e,"daily_submit_count":int(Z1(c,"_relayer_daily_submit_count",0)or 0),"quota_reset_wall_ts":float(Z1(c,"_relayer_quota_reset_wall_ts",.0)or.0),"updated_at_ts":round(now_s,3)};b=a.with_name(f".{a.name}.{os.getpid()}.{secrets.token_hex(4)}.tmp")
+   with open(b,"w",encoding="utf-8",newline="\n")as f:f.write(json.dumps(d,separators=(",",":"))+"\n")
+   os.replace(b,a)
+  except Z5:
+   if b is not None and b.exists():
+    try:b.unlink()
+    except OSError:pass
+ def is_relayer_quota_exhausted(b,now_ts=None):a=float(time.time()if now_ts is None else now_ts);b._sync_relayer_quota_from_disk(a);return float(Z1(b,"_relayer_quota_reset_wall_ts",.0)or.0)>a
+ def should_defer_relayer_v2_op(b,op_tag="",*,consume_probe=False,now_ts=None):
+  i=Z1(b,"signature_type",None);k=1 if i is None else int(i)
+  if b.dry_run or k!=3:return False,.0,"OK"
+  a=float(time.time()if now_ts is None else now_ts);b._sync_relayer_quota_from_disk(a);h=Z1(b,"_relayer_redemption_cooldown",None)or{};d=str(op_tag or"")
+  if d and float(h.get(d,.0)or.0)>a:return True,float(h[d])-a,"OP_COOLDOWN"
+  c=float(Z1(b,"_relayer_backoff_until_wall_ts",.0)or.0)
+  if c>a:return True,c-a,"HTTP_429_BACKOFF"
+  f=time.strftime("%Y-%m-%d",time.gmtime(a))
+  if Z1(b,"_relayer_daily_utc_day","")!=f:b._relayer_daily_utc_day=f;b._relayer_daily_submit_count=0;b._persist_relayer_quota_to_disk(a)
+  j=d.startswith(("split:","nr3:"));e=float(Z1(b,"_relayer_quota_reset_wall_ts",.0)or.0);g=int(Z1(b,"_relayer_daily_entry_cap",45)or 45)
+  if j:
+   if e>a:return True,e-a,"RELAYER_QUOTA_EXHAUSTED"
+   if int(Z1(b,"_relayer_daily_submit_count",0)or 0)>=g:return True,3e2,"DAILY_EXIT_RESERVE_GUARD"
+  elif e>a:
+   l=float(Z1(b,"_relayer_next_probe_wall_ts",.0)or.0)
+   if a<l:return True,l-a,"RELAYER_QUOTA_PROBE_WAIT"
+   if consume_probe:b._relayer_next_probe_wall_ts=min(e+2.,a+3e2)
+  return False,.0,"OK"
  def _submit_deposit_wallet_relayer_redemption(a,*,pk,funder_cs,nonce,calls,condition_id):
   u=(os.getenv("POLY_BUILDER_API_KEY")or os.getenv("BUILDER_API_KEY")or"").strip();t=(os.getenv("POLY_BUILDER_SECRET")or os.getenv("BUILDER_SECRET")or"").strip();q=(os.getenv("POLY_BUILDER_PASSPHRASE")or os.getenv("BUILDER_PASS_PHRASE")or"").strip()
   if not(u and t and q):return None
   e=str(condition_id or"").startswith(("nrconv:","nr3:","split:","merge:","batch_merge:","wrap:","wrap_pusd"));b=Z1(a,"_relayer_redemption_cooldown",None)
   if b is None:a._relayer_redemption_cooldown=b={}
-  s=time.time()
-  if(not e)and float(b.get(condition_id,.0))>s:return None
+  y=time.time()
+  if a.should_defer_relayer_v2_op(condition_id,consume_probe=True,now_ts=y)[0]:return None
   c=Z1(a,"_relayer_rate_limiter",None)
   if c is None:c=RelayerRateLimiter(max_per_min=24,window_sec=60.);a._relayer_rate_limiter=c
   if(not e)and c.recent_count()>=max(1,int(c.max_per_min)-1):logger.warning(f"[RELAYER-GOVERNOR] Deferring passive Relayer V2 /submit for {condition_id}: reserving slot {c.max_per_min}/min for post-fill recycle ops.");return None
-  i,l=c.allow_and_record()
-  if not i:logger.warning(f"[RELAYER-GOVERNOR] Deferring Relayer V2 /submit for {condition_id}: 24/min safety cap reached (retry in {l:.2f}s).");return None
-  h=os.getenv("POLY_RELAYER_URL",a.RELAYER_V2_URL).rstrip("/");k=a.build_deposit_wallet_relayer_batch(private_key=pk,wallet_address=funder_cs,nonce=nonce,deadline=int(s)+300,calls=calls,chain_id=a.CHAIN_ID);j=json.dumps(k,separators=(",",":"));o=a.build_relayer_builder_headers(api_key=u,secret=t,passphrase=q,method="POST",request_path="/submit",body=j);o["Content-Type"]="application/json";n=Z1(a,"_sync_session",requests);w=n.post(f"{h}/submit",headers=o,data=j.encode("utf-8"),timeout=8.)
-  if w.status_code!=200:logger.warning(f"[REDEMPTION] Relayer V2 submit HTTP {w.status_code}: {w.text[:200]}");return None
-  v=w.json()if w.content else{}
-  if v.get("state")in("STATE_FAILED","STATE_INVALID"):return None
-  if not e:b[condition_id]=s+30.
-  d=v.get("transactionHash");r=v.get("transactionID")
-  if not d and r:
+  i,m=c.allow_and_record()
+  if not i:logger.warning(f"[RELAYER-GOVERNOR] Deferring Relayer V2 /submit for {condition_id}: 24/min safety cap reached (retry in {m:.2f}s).");return None
+  h=os.getenv("POLY_RELAYER_URL",a.RELAYER_V2_URL).rstrip("/");l=a.build_deposit_wallet_relayer_batch(private_key=pk,wallet_address=funder_cs,nonce=nonce,deadline=int(y)+300,calls=calls,chain_id=a.CHAIN_ID);j=json.dumps(l,separators=(",",":"));p=a.build_relayer_builder_headers(api_key=u,secret=t,passphrase=q,method="POST",request_path="/submit",body=j);p["Content-Type"]="application/json";a._relayer_daily_submit_count=int(Z1(a,"_relayer_daily_submit_count",0)or 0)+1;a._persist_relayer_quota_to_disk(y);o=Z1(a,"_sync_session",requests);B=o.post(f"{h}/submit",headers=p,data=j.encode("utf-8"),timeout=8.)
+  if B.status_code!=200:
+   x=str(B.text or"");w=x.lower()
+   if int(B.status_code)==429:
+    if"quota exceeded"in w or"0 units remaining"in w:A=re.search(r"resets in\s+(\d+)\s*seconds",w);v=max(60.,float(A.group(1))if A else 3600.);a._relayer_quota_reset_wall_ts=y+v;a._relayer_next_probe_wall_ts=y+min(v+2.,3e2);a._persist_relayer_quota_to_disk(y);k=3e2
+    else:a._relayer_backoff_until_wall_ts=max(float(Z1(a,"_relayer_backoff_until_wall_ts",.0)or.0),y+60.);k=60.
+    if(y-float(Z1(a,"_last_relayer_429_warn_ts",.0)or.0))>=k:a._last_relayer_429_warn_ts=y;logger.warning(f"[REDEMPTION] Relayer V2 submit HTTP 429: {x[:200]}")
+   else:
+    if 400<=int(B.status_code)<500 and condition_id:b[condition_id]=y+9e2
+    logger.warning(f"[REDEMPTION] Relayer V2 submit HTTP {B.status_code}: {x[:200]}")
+   return None
+  z=B.json()if B.content else{}
+  if z.get("state")in("STATE_FAILED","STATE_INVALID"):return None
+  a._relayer_quota_reset_wall_ts=.0;a._relayer_backoff_until_wall_ts=.0;a._persist_relayer_quota_to_disk(y)
+  if not e:b[condition_id]=y+30.
+  d=z.get("transactionHash");s=z.get("transactionID")
+  if not d and s:
    for _ in range(3):
-    time.sleep(1.5);x=n.get(f"{h}/transaction",params={"id":r},timeout=5.)
-    if x.status_code==200:
-     p=x.json()
-     if Z0(p,list)and p:
-      if p[0].get("state")in("STATE_FAILED","STATE_INVALID"):return None
-      d=p[0].get("transactionHash")
+    time.sleep(1.5);C=o.get(f"{h}/transaction",params={"id":s},timeout=5.)
+    if C.status_code==200:
+     r=C.json()
+     if Z0(r,list)and r:
+      if r[0].get("state")in("STATE_FAILED","STATE_INVALID"):return None
+      d=r[0].get("transactionHash")
       if d:break
   if d:
    g=d if str(d).startswith("0x")else f"0x{d}"
    for f in range(3):
-    m=a._rpc("eth_getTransactionReceipt",[g])
-    if Z0(m,dict)and m.get("status")is not None:
-     if str(m.get("status","")).lower()not in{"0x1","1"}:return None
+    n=a._rpc("eth_getTransactionReceipt",[g])
+    if Z0(n,dict)and n.get("status")is not None:
+     if str(n.get("status","")).lower()not in{"0x1","1"}:return None
      if not e:b[condition_id]=time.time()+180.
      break
-    if f<2 and n is requests:time.sleep(1.2)
+    if f<2 and o is requests:time.sleep(1.2)
    return g
   return None
  def attempt_onchain_redemption(a,condition_id,*,neg_risk=None):
   m=Z1(a,"signature_type",None);u=1 if m is None else int(m)
   if a.dry_run or not condition_id or u not in(0,1,2,3):return None
+  if a.should_defer_relayer_v2_op(condition_id)[0]:return None
   J=(os.getenv("POLY_BUILDER_API_KEY")or os.getenv("BUILDER_API_KEY")or"").strip()
   if u==3 and not J:
    a._funder_is_gnosis_safe=False;t=time.time()
@@ -6459,6 +6520,7 @@ class PolymarketLiveExecutor:
  def wrap_idle_usdce_to_pusd(a,min_usd=1.):
   d=Z1(a,"signature_type",None);k=1 if d is None else int(d)
   if a.dry_run:return{"wrapped":False,"dry_run":True,"amount_usd":.0,"tx_hash":None}
+  if a.should_defer_relayer_v2_op("wrap_pusd")[0]:return{"wrapped":False,"amount_usd":.0,"tx_hash":None,"reason":"RELAYER_DEFERRED"}
   v=(os.getenv("POLYGON_PRIVATE_KEY")or a.private_key or"").strip()
   if k not in(0,1,2,3)or not v or not a.funder_address:return{"wrapped":False,"amount_usd":.0,"tx_hash":None,"reason":"UNCONFIGURED"}
   r=(os.getenv("POLY_BUILDER_API_KEY")or os.getenv("BUILDER_API_KEY")or"").strip()
@@ -6513,100 +6575,105 @@ class PolymarketLiveExecutor:
   if sig_type==1:p=[{"inputs":[{"components":[{"name":"typeCode","type":"uint8"},{"name":"to","type":"address"},{"name":"value","type":"uint256"},{"name":"data","type":"bytes"}],"name":"calls","type":"tuple[]"}],"name":"proxy","outputs":[{"name":"returnValues","type":"bytes[]"}],"stateMutability":"payable","type":"function"}];q=w3.eth.contract(address=Web3.to_checksum_address(i.POLY_PROXY_FACTORY),abi=p);a=[(1,s,0,bytes.fromhex(h[2:]if h.startswith("0x")else h))for s,h in call_targets];q.functions.proxy(a).call({"from":signer_cs});tx=q.functions.proxy(a).build_transaction({"from":signer_cs,"nonce":w3.eth.get_transaction_count(signer_cs,"pending"),"gas":320000,"gasPrice":w3.eth.gas_price,"chainId":137});raw_h=w3.eth.send_raw_transaction(w3.eth.account.sign_transaction(tx,private_key=pk).raw_transaction).hex();return raw_h if str(raw_h).startswith("0x")else f"0x{raw_h}"
   return d(lambda t,h:(w3.eth.call({"from":funder_cs,"to":t,"data":h}),{"from":funder_cs,"to":t,"value":0,"data":h,"nonce":w3.eth.get_transaction_count(funder_cs,"pending"),"gas":250000,"gasPrice":w3.eth.gas_price,"chainId":137})[1])
  def attempt_onchain_complete_set_merge(a,condition_id,*,min_pairs=5.,max_pairs=None,neg_risk=None):
-  j=Z1(a,"signature_type",None);s=1 if j is None else int(j)
-  if a.dry_run or not condition_id or s not in(0,1,2,3):return None
-  J=(os.getenv("POLY_BUILDER_API_KEY")or os.getenv("BUILDER_API_KEY")or"").strip()
-  if s==3 and not J:return None
-  if s==2 and Z1(a,"_funder_is_gnosis_safe",None)is False:return None
+  k=Z1(a,"signature_type",None);u=1 if k is None else int(k)
+  if a.dry_run or not condition_id or u not in(0,1,2,3):return None
+  r=f"merge:{condition_id.lower()}"
+  if a.should_defer_relayer_v2_op(r)[0]:return None
+  K=(os.getenv("POLY_BUILDER_API_KEY")or os.getenv("BUILDER_API_KEY")or"").strip()
+  if u==3 and not K:return None
+  if u==2 and Z1(a,"_funder_is_gnosis_safe",None)is False:return None
   P=(os.getenv("POLYGON_PRIVATE_KEY")or a.private_key or"").strip()
   if not P or not a.funder_address:return None
   try:
-   from web3 import Web3;from src.polymarket_research.riskless_machine_gun_engine import get_fast_polygon_web3 as d;O=d(timeout=5.);p=Web3.to_checksum_address(a.funder_address);o=Web3.to_checksum_address(O.eth.account.from_key(P).address)
-   if s in(0,1,2):
-    i=p if s==0 else o
-    if O.eth.get_balance(i)<int(.05*1e18):return None
-   m=bytes.fromhex(condition_id.lower().replace("0x","").rjust(64,"0"));z=max(1,int(math.floor(float(min_pairs)*1e6)));y=max(z,int(math.floor(float(max_pairs)*1e6)))if max_pairs else None;x=[{"inputs":[{"name":"collateralToken","type":"address"},{"name":"parentCollectionId","type":"bytes32"},{"name":"conditionId","type":"bytes32"},{"name":"partition","type":"uint256[]"},{"name":"amount","type":"uint256"}],"name":"mergePositions","outputs":[],"stateMutability":"nonpayable","type":"function"},{"inputs":[{"name":"parentCollectionId","type":"bytes32"},{"name":"conditionId","type":"bytes32"},{"name":"indexSet","type":"uint256"}],"name":"getCollectionId","outputs":[{"name":"","type":"bytes32"}],"stateMutability":"view","type":"function"},{"inputs":[{"name":"collateralToken","type":"address"},{"name":"collectionId","type":"bytes32"}],"name":"getPositionId","outputs":[{"name":"","type":"uint256"}],"stateMutability":"pure","type":"function"},{"inputs":[{"name":"owner","type":"address"},{"name":"id","type":"uint256"}],"name":"balanceOf","outputs":[{"name":"","type":"uint256"}],"stateMutability":"view","type":"function"},{"inputs":[{"name":"account","type":"address"},{"name":"operator","type":"address"}],"name":"isApprovedForAll","outputs":[{"name":"","type":"bool"}],"stateMutability":"view","type":"function"}];E=[{"inputs":[{"name":"_conditionId","type":"bytes32"},{"name":"_amount","type":"uint256"}],"name":"mergePositions","outputs":[],"stateMutability":"nonpayable","type":"function"}];D=Web3.to_checksum_address(a.CTF_ADDRESS);M=O.eth.contract(address=D,abi=x);I=Web3.to_checksum_address(a.NEG_RISK_ADAPTER_ADDRESS);r=Web3.to_checksum_address(a.NEG_RISK_ADAPTER_V2_ADDRESS);k=O.eth.contract(address=I,abi=E);g=[];c=0;b=False
+   from web3 import Web3;from src.polymarket_research.riskless_machine_gun_engine import get_fast_polygon_web3 as d;Q=d(timeout=5.);q=Web3.to_checksum_address(a.funder_address);p=Web3.to_checksum_address(Q.eth.account.from_key(P).address)
+   if u in(0,1,2):
+    j=q if u==0 else p
+    if Q.eth.get_balance(j)<int(.05*1e18):return None
+   n=bytes.fromhex(condition_id.lower().replace("0x","").rjust(64,"0"));B=max(1,int(math.floor(float(min_pairs)*1e6)));A=max(B,int(math.floor(float(max_pairs)*1e6)))if max_pairs else None;z=[{"inputs":[{"name":"collateralToken","type":"address"},{"name":"parentCollectionId","type":"bytes32"},{"name":"conditionId","type":"bytes32"},{"name":"partition","type":"uint256[]"},{"name":"amount","type":"uint256"}],"name":"mergePositions","outputs":[],"stateMutability":"nonpayable","type":"function"},{"inputs":[{"name":"parentCollectionId","type":"bytes32"},{"name":"conditionId","type":"bytes32"},{"name":"indexSet","type":"uint256"}],"name":"getCollectionId","outputs":[{"name":"","type":"bytes32"}],"stateMutability":"view","type":"function"},{"inputs":[{"name":"collateralToken","type":"address"},{"name":"collectionId","type":"bytes32"}],"name":"getPositionId","outputs":[{"name":"","type":"uint256"}],"stateMutability":"pure","type":"function"},{"inputs":[{"name":"owner","type":"address"},{"name":"id","type":"uint256"}],"name":"balanceOf","outputs":[{"name":"","type":"uint256"}],"stateMutability":"view","type":"function"},{"inputs":[{"name":"account","type":"address"},{"name":"operator","type":"address"}],"name":"isApprovedForAll","outputs":[{"name":"","type":"bool"}],"stateMutability":"view","type":"function"}];F=[{"inputs":[{"name":"_conditionId","type":"bytes32"},{"name":"_amount","type":"uint256"}],"name":"mergePositions","outputs":[],"stateMutability":"nonpayable","type":"function"}];E=Web3.to_checksum_address(a.CTF_ADDRESS);N=Q.eth.contract(address=E,abi=z);J=Web3.to_checksum_address(a.NEG_RISK_ADAPTER_ADDRESS);t=Web3.to_checksum_address(a.NEG_RISK_ADAPTER_V2_ADDRESS);l=Q.eth.contract(address=J,abi=F);g=[];c=0;b=False;y=Web3.to_checksum_address(a.PUSD_ADDRESS)
    if neg_risk is not False:
     try:
-     w=Web3.to_checksum_address(a.NEG_RISK_WRAPPED_COLLATERAL);l=int(M.functions.balanceOf(p,M.functions.getPositionId(w,M.functions.getCollectionId(b"\x00"*32,m,1).call()).call()).call());q=int(M.functions.balanceOf(p,M.functions.getPositionId(w,M.functions.getCollectionId(b"\x00"*32,m,2).call()).call()).call());L=min(l,q)if y is None else min(l,q,y)
-     if L>=z:
-      e=bool(M.functions.isApprovedForAll(p,r).call())
-      if not e and s==3:g.append((D,f"0xa22cb465{r[2:].lower().rjust(64,'0')}{'1'.rjust(64,'0')}"));e=True
-      C=r if e else I
-      if not e:b=True
-      B=k.encode_abi("mergePositions",args=[m,L])if Z2(k,"encode_abi")else k.encodeABI(fn_name="mergePositions",args=[m,L]);g.append((C,B));c+=L
+     x=Web3.to_checksum_address(a.NEG_RISK_WRAPPED_COLLATERAL);m=int(N.functions.balanceOf(q,N.functions.getPositionId(x,N.functions.getCollectionId(b"\x00"*32,n,1).call()).call()).call());s=int(N.functions.balanceOf(q,N.functions.getPositionId(x,N.functions.getCollectionId(b"\x00"*32,n,2).call()).call()).call());M=min(m,s)if A is None else min(m,s,A)
+     if M>=B:
+      e=bool(N.functions.isApprovedForAll(q,t).call())
+      if not e and u==3:g.append((E,f"0xa22cb465{t[2:].lower().rjust(64,'0')}{'1'.rjust(64,'0')}"));e=True
+      D=t if e else J
+      if not e:b=True;i=l.encode_abi("mergePositions",args=[n,M])if Z2(l,"encode_abi")else l.encodeABI(fn_name="mergePositions",args=[n,M])
+      else:i=N.encode_abi("mergePositions",args=[y,b"\x00"*32,n,[1,2],M])if Z2(N,"encode_abi")else N.encodeABI(fn_name="mergePositions",args=[y,b"\x00"*32,n,[1,2],M])
+      g.append((D,i));c+=M
     except Z5:pass
    if neg_risk is not True and not g:
-    v=Web3.to_checksum_address(a.PUSD_ADDRESS);n=Web3.to_checksum_address(a.CTF_ADAPTER_V2_ADDRESS)
-    for u in(a.PUSD_ADDRESS,a.USDC_E_ADDRESS):
+    o=Web3.to_checksum_address(a.CTF_ADAPTER_V2_ADDRESS)
+    for w in(a.PUSD_ADDRESS,a.USDC_E_ADDRESS):
      try:
-      A=Web3.to_checksum_address(u);l=int(M.functions.balanceOf(p,M.functions.getPositionId(A,M.functions.getCollectionId(b"\x00"*32,m,1).call()).call()).call());q=int(M.functions.balanceOf(p,M.functions.getPositionId(A,M.functions.getCollectionId(b"\x00"*32,m,2).call()).call()).call());H=min(l,q)if y is None else min(l,q,y)
-      if H>=z:
-       f=A!=v and bool(M.functions.isApprovedForAll(p,n).call())
-       if A!=v and not f and s==3:g.append((D,f"0xa22cb465{n[2:].lower().rjust(64,'0')}{'1'.rjust(64,'0')}"));f=True
-       G=v if f else A;F=n if f else D
-       if G!=v:b=True
-       t=M.encode_abi("mergePositions",args=[G,b"\x00"*32,m,[1,2],H])if Z2(M,"encode_abi")else M.encodeABI(fn_name="mergePositions",args=[G,b"\x00"*32,m,[1,2],H]);g.append((F,t));c+=H;break
+      C=Web3.to_checksum_address(w);m=int(N.functions.balanceOf(q,N.functions.getPositionId(C,N.functions.getCollectionId(b"\x00"*32,n,1).call()).call()).call());s=int(N.functions.balanceOf(q,N.functions.getPositionId(C,N.functions.getCollectionId(b"\x00"*32,n,2).call()).call()).call());I=min(m,s)if A is None else min(m,s,A)
+      if I>=B:
+       f=C!=y and bool(N.functions.isApprovedForAll(q,o).call())
+       if C!=y and not f and u==3:g.append((E,f"0xa22cb465{o[2:].lower().rjust(64,'0')}{'1'.rjust(64,'0')}"));f=True
+       H=y if f else C;G=o if f else E
+       if H!=y:b=True
+       v=N.encode_abi("mergePositions",args=[H,b"\x00"*32,n,[1,2],I])if Z2(N,"encode_abi")else N.encodeABI(fn_name="mergePositions",args=[H,b"\x00"*32,n,[1,2],I]);g.append((G,v));c+=I;break
      except Z5:continue
-   if not g or c<z:return None
-   K=a._dispatch_funder_calls(O,Web3,P,s,p,o,g,condition_id)
-   if K:
+   if not g or c<B:return None
+   L=a._dispatch_funder_calls(Q,Web3,P,u,q,p,g,r)
+   if L:
     a.invalidate_collateral_cache()
     try:
-     N=O.eth.wait_for_transaction_receipt(K,timeout=60,poll_latency=1.5)
-     if int(N.get("status",0))!=1:logger.warning(f"[MERGE] mergePositions tx {K} reverted for {condition_id}; legs remain open.");return None
-    except Z5 as h:logger.warning(f"[MERGE] mergePositions tx {K} unconfirmed for {condition_id} ({h}); legs remain open.");return None
+     O=Q.eth.wait_for_transaction_receipt(L,timeout=60,poll_latency=1.5)
+     if int(O.get("status",0))!=1:logger.warning(f"[MERGE] mergePositions tx {L} reverted for {condition_id}; legs remain open.");return None
+    except Z5 as h:logger.warning(f"[MERGE] mergePositions tx {L} unconfirmed for {condition_id} ({h}); legs remain open.");return None
     if b:a.wrap_idle_usdce_to_pusd(min_usd=.5)
-    a.sync_clob_collateral_allowance();return K,round(c/1e6,6)
+    a.sync_clob_collateral_allowance();return L,round(c/1e6,6)
    return None
   except Z5:return None
  def attempt_onchain_batch_complete_set_merges(a,merge_specs):
-  n=Z1(a,"signature_type",None);x=1 if n is None else int(n)
-  if a.dry_run or not merge_specs or x not in(0,1,2,3):return None
+  o=Z1(a,"signature_type",None);y=1 if o is None else int(o)
+  if a.dry_run or not merge_specs or y not in(0,1,2,3):return None
+  if a.should_defer_relayer_v2_op("batch_merge:precheck")[0]:return None
   S=(os.getenv("POLY_BUILDER_API_KEY")or os.getenv("BUILDER_API_KEY")or"").strip()
-  if x==3 and not S:return None
-  if x==2 and Z1(a,"_funder_is_gnosis_safe",None)is False:return None
+  if y==3 and not S:return None
+  if y==2 and Z1(a,"_funder_is_gnosis_safe",None)is False:return None
   pk=(os.getenv("POLYGON_PRIVATE_KEY")or a.private_key or"").strip()
   if not pk or not a.funder_address:return None
   try:
-   from web3 import Web3;from src.polymarket_research.riskless_machine_gun_engine import get_fast_polygon_web3 as f;Z=f(timeout=5.);u=Web3.to_checksum_address(a.funder_address);t=Web3.to_checksum_address(Z.eth.account.from_key(pk).address)
-   if x in(0,1,2):
-    m=u if x==0 else t
-    if Z.eth.get_balance(m)<int(.05*1e18):return None
-   F=[{"inputs":[{"name":"collateralToken","type":"address"},{"name":"parentCollectionId","type":"bytes32"},{"name":"conditionId","type":"bytes32"},{"name":"partition","type":"uint256[]"},{"name":"amount","type":"uint256"}],"name":"mergePositions","outputs":[],"stateMutability":"nonpayable","type":"function"},{"inputs":[{"name":"parentCollectionId","type":"bytes32"},{"name":"conditionId","type":"bytes32"},{"name":"indexSet","type":"uint256"}],"name":"getCollectionId","outputs":[{"name":"","type":"bytes32"}],"stateMutability":"view","type":"function"},{"inputs":[{"name":"collateralToken","type":"address"},{"name":"collectionId","type":"bytes32"}],"name":"getPositionId","outputs":[{"name":"","type":"uint256"}],"stateMutability":"pure","type":"function"},{"inputs":[{"name":"owner","type":"address"},{"name":"id","type":"uint256"}],"name":"balanceOf","outputs":[{"name":"","type":"uint256"}],"stateMutability":"view","type":"function"},{"inputs":[{"name":"account","type":"address"},{"name":"operator","type":"address"}],"name":"isApprovedForAll","outputs":[{"name":"","type":"bool"}],"stateMutability":"view","type":"function"}];L=[{"inputs":[{"name":"_conditionId","type":"bytes32"},{"name":"_amount","type":"uint256"}],"name":"mergePositions","outputs":[],"stateMutability":"nonpayable","type":"function"}];K=Web3.to_checksum_address(a.CTF_ADDRESS);X=Z.eth.contract(address=K,abi=F);R=Web3.to_checksum_address(a.NEG_RISK_ADAPTER_ADDRESS);w=Web3.to_checksum_address(a.NEG_RISK_ADAPTER_V2_ADDRESS);p=Z.eth.contract(address=R,abi=L);E=Web3.to_checksum_address(a.PUSD_ADDRESS);s=Web3.to_checksum_address(a.CTF_ADAPTER_V2_ADDRESS);D=Web3.to_checksum_address(a.NEG_RISK_WRAPPED_COLLATERAL);o=[];j={};d=False;b=False;c=False;h={}
+   from web3 import Web3;from src.polymarket_research.riskless_machine_gun_engine import get_fast_polygon_web3 as f;Z=f(timeout=5.);v=Web3.to_checksum_address(a.funder_address);u=Web3.to_checksum_address(Z.eth.account.from_key(pk).address)
+   if y in(0,1,2):
+    n=v if y==0 else u
+    if Z.eth.get_balance(n)<int(.05*1e18):return None
+   G=[{"inputs":[{"name":"collateralToken","type":"address"},{"name":"parentCollectionId","type":"bytes32"},{"name":"conditionId","type":"bytes32"},{"name":"partition","type":"uint256[]"},{"name":"amount","type":"uint256"}],"name":"mergePositions","outputs":[],"stateMutability":"nonpayable","type":"function"},{"inputs":[{"name":"parentCollectionId","type":"bytes32"},{"name":"conditionId","type":"bytes32"},{"name":"indexSet","type":"uint256"}],"name":"getCollectionId","outputs":[{"name":"","type":"bytes32"}],"stateMutability":"view","type":"function"},{"inputs":[{"name":"collateralToken","type":"address"},{"name":"collectionId","type":"bytes32"}],"name":"getPositionId","outputs":[{"name":"","type":"uint256"}],"stateMutability":"pure","type":"function"},{"inputs":[{"name":"owner","type":"address"},{"name":"id","type":"uint256"}],"name":"balanceOf","outputs":[{"name":"","type":"uint256"}],"stateMutability":"view","type":"function"},{"inputs":[{"name":"account","type":"address"},{"name":"operator","type":"address"}],"name":"isApprovedForAll","outputs":[{"name":"","type":"bool"}],"stateMutability":"view","type":"function"}];L=[{"inputs":[{"name":"_conditionId","type":"bytes32"},{"name":"_amount","type":"uint256"}],"name":"mergePositions","outputs":[],"stateMutability":"nonpayable","type":"function"}];K=Web3.to_checksum_address(a.CTF_ADDRESS);X=Z.eth.contract(address=K,abi=G);R=Web3.to_checksum_address(a.NEG_RISK_ADAPTER_ADDRESS);x=Web3.to_checksum_address(a.NEG_RISK_ADAPTER_V2_ADDRESS);q=Z.eth.contract(address=R,abi=L);F=Web3.to_checksum_address(a.PUSD_ADDRESS);t=Web3.to_checksum_address(a.CTF_ADAPTER_V2_ADDRESS);E=Web3.to_checksum_address(a.NEG_RISK_WRAPPED_COLLATERAL);p=[];j={};d=False;b=False;c=False;h={}
    for V in merge_specs[:8]:
     W=str(V.get("condition_id")or"").strip();Q=str(V.get("key")or W)
     if not W:continue
-    r=bytes.fromhex(W.lower().replace("0x","").rjust(64,"0"));C=max(1,int(math.floor(float(V.get("min_pairs")or 1.)*1e6)));P=V.get("max_pairs");B=max(C,int(math.floor(float(P)*1e6)))if P else None;A=V.get("neg_risk");l=h.get(W.lower(),0);e=False
-    if A is not False:
+    s=bytes.fromhex(W.lower().replace("0x","").rjust(64,"0"));D=max(1,int(math.floor(float(V.get("min_pairs")or 1.)*1e6)));P=V.get("max_pairs");C=max(D,int(math.floor(float(P)*1e6)))if P else None;B=V.get("neg_risk");m=h.get(W.lower(),0);e=False
+    if B is not False:
      try:
-      q=max(0,int(X.functions.balanceOf(u,X.functions.getPositionId(D,X.functions.getCollectionId(b"\x00"*32,r,1).call()).call()).call())-l);v=max(0,int(X.functions.balanceOf(u,X.functions.getPositionId(D,X.functions.getCollectionId(b"\x00"*32,r,2).call()).call()).call())-l);U=min(q,v)if B is None else min(q,v,B)
-      if U>=C:
-       g=b or bool(X.functions.isApprovedForAll(u,w).call())
-       if not g and x==3:o.append((K,f"0xa22cb465{w[2:].lower().rjust(64,'0')}{'1'.rjust(64,'0')}"));g=True;b=True
-       J=w if g else R
-       if not g:c=True
-       I=p.encode_abi("mergePositions",args=[r,U])if Z2(p,"encode_abi")else p.encodeABI(fn_name="mergePositions",args=[r,U]);o.append((J,I));j[Q]=round(U/1e6,6);h[W.lower()]=l+U;e=True
+      r=max(0,int(X.functions.balanceOf(v,X.functions.getPositionId(E,X.functions.getCollectionId(b"\x00"*32,s,1).call()).call()).call())-m);w=max(0,int(X.functions.balanceOf(v,X.functions.getPositionId(E,X.functions.getCollectionId(b"\x00"*32,s,2).call()).call()).call())-m);U=min(r,w)if C is None else min(r,w,C)
+      if U>=D:
+       g=b or bool(X.functions.isApprovedForAll(v,x).call())
+       if not g and y==3:p.append((K,f"0xa22cb465{x[2:].lower().rjust(64,'0')}{'1'.rjust(64,'0')}"));g=True;b=True
+       J=x if g else R
+       if not g:c=True;l=q.encode_abi("mergePositions",args=[s,U])if Z2(q,"encode_abi")else q.encodeABI(fn_name="mergePositions",args=[s,U])
+       else:l=X.encode_abi("mergePositions",args=[F,b"\x00"*32,s,[1,2],U])if Z2(X,"encode_abi")else X.encodeABI(fn_name="mergePositions",args=[F,b"\x00"*32,s,[1,2],U])
+       p.append((J,l));j[Q]=round(U/1e6,6);h[W.lower()]=m+U;e=True
      except Z5:pass
-    if A is not True and not e:
-     for z in(a.PUSD_ADDRESS,a.USDC_E_ADDRESS):
+    if B is not True and not e:
+     for A in(a.PUSD_ADDRESS,a.USDC_E_ADDRESS):
       try:
-       H=Web3.to_checksum_address(z);q=max(0,int(X.functions.balanceOf(u,X.functions.getPositionId(H,X.functions.getCollectionId(b"\x00"*32,r,1).call()).call()).call())-l);v=max(0,int(X.functions.balanceOf(u,X.functions.getPositionId(H,X.functions.getCollectionId(b"\x00"*32,r,2).call()).call()).call())-l);O=min(q,v)if B is None else min(q,v,B)
-       if O>=C:
-        i=H!=E and(d or bool(X.functions.isApprovedForAll(u,s).call()))
-        if H!=E and not i and x==3:o.append((K,f"0xa22cb465{s[2:].lower().rjust(64,'0')}{'1'.rjust(64,'0')}"));i=True;d=True
-        N=E if i else H;M=s if i else K
-        if N!=E:c=True
-        y=X.encode_abi("mergePositions",args=[N,b"\x00"*32,r,[1,2],O])if Z2(X,"encode_abi")else X.encodeABI(fn_name="mergePositions",args=[N,b"\x00"*32,r,[1,2],O]);o.append((M,y));j[Q]=round(O/1e6,6);h[W.lower()]=l+O;break
+       I=Web3.to_checksum_address(A);r=max(0,int(X.functions.balanceOf(v,X.functions.getPositionId(I,X.functions.getCollectionId(b"\x00"*32,s,1).call()).call()).call())-m);w=max(0,int(X.functions.balanceOf(v,X.functions.getPositionId(I,X.functions.getCollectionId(b"\x00"*32,s,2).call()).call()).call())-m);O=min(r,w)if C is None else min(r,w,C)
+       if O>=D:
+        i=I!=F and(d or bool(X.functions.isApprovedForAll(v,t).call()))
+        if I!=F and not i and y==3:p.append((K,f"0xa22cb465{t[2:].lower().rjust(64,'0')}{'1'.rjust(64,'0')}"));i=True;d=True
+        N=F if i else I;M=t if i else K
+        if N!=F:c=True
+        z=X.encode_abi("mergePositions",args=[N,b"\x00"*32,s,[1,2],O])if Z2(X,"encode_abi")else X.encodeABI(fn_name="mergePositions",args=[N,b"\x00"*32,s,[1,2],O]);p.append((M,z));j[Q]=round(O/1e6,6);h[W.lower()]=m+O;break
       except Z5:continue
-   if not o or not j:return None
-   G=f"batch_merge:{len(j)}:{next(iter(j))[:18]}";T=a._dispatch_funder_calls(Z,Web3,pk,x,u,t,o,G)
+   if not p or not j:return None
+   H=f"batch_merge:{len(j)}:{next(iter(j))[:18]}";T=a._dispatch_funder_calls(Z,Web3,pk,y,v,u,p,H)
    if not T:return None
    a.invalidate_collateral_cache()
    try:
     Y=Z.eth.wait_for_transaction_receipt(T,timeout=60,poll_latency=1.5)
-    if int(Y.get("status",0))!=1:logger.warning(f"[BATCH-MERGE] tx {T} reverted ({G}); legs remain open.");return None
-   except Z5 as k:logger.warning(f"[BATCH-MERGE] tx {T} unconfirmed ({G}: {k}); legs remain open.");return None
+    if int(Y.get("status",0))!=1:logger.warning(f"[BATCH-MERGE] tx {T} reverted ({H}); legs remain open.");return None
+   except Z5 as k:logger.warning(f"[BATCH-MERGE] tx {T} unconfirmed ({H}: {k}); legs remain open.");return None
    if c:a.wrap_idle_usdce_to_pusd(min_usd=.5)
    a.sync_clob_collateral_allowance();return T,j
   except Z5:return None
@@ -6624,7 +6691,9 @@ class PolymarketLiveExecutor:
  def attempt_negrisk_convert_positions(a,market_id,question_indices,shares,*,prefer_v2_pusd_adapter=True):
   d=a.NEG_RISK_ADAPTER_V2_ADDRESS if prefer_v2_pusd_adapter else a.NEG_RISK_ADAPTER_ADDRESS;g=a.encode_negrisk_convert_positions_call(market_id,question_indices,shares,adapter_address=d)
   if a.dry_run:return{"success":True,"dry_run":True,"tx_hash":f"0xdry_nr_conv_{int(time.time())}","adapter_used":g["target"],"call":g}
-  h=1 if Z1(a,"signature_type",None)is None else int(a.signature_type);l=(os.getenv("POLY_BUILDER_API_KEY")or os.getenv("BUILDER_API_KEY")or"").strip()
+  h=1 if Z1(a,"signature_type",None)is None else int(a.signature_type)
+  if a.should_defer_relayer_v2_op(f"nrconv:{market_id.lower()}")[0]:return{"success":False,"tx_hash":None,"error":"RELAYER_DEFERRED","call":g}
+  l=(os.getenv("POLY_BUILDER_API_KEY")or os.getenv("BUILDER_API_KEY")or"").strip()
   if h==3 and not l:return{"success":False,"tx_hash":None,"error":"MISSING_BUILDER_API_KEY_FOR_RELAYER_V2","call":g}
   p=(os.getenv("POLYGON_PRIVATE_KEY")or a.private_key or"").strip()
   if h not in(0,1,2,3)or not p or not a.funder_address:return{"success":False,"tx_hash":None,"error":"MISSING_CREDENTIALS_OR_UNSUPPORTED_SIG_TYPE","call":g}
@@ -8065,104 +8134,104 @@ class PolymarketLiveExecutor:
     return i
    except Z5:pass
   m=_get_hot_io_pool();k={oid:m.submit(a.cancel_order,oid)for oid in b};return{oid:f.result(timeout=6.)for oid,f in k.items()}
- def cancel_order(l,order_id,*,token_id=None,pre_token_balance=None,market_closed=False):
+ def cancel_order(l,order_id,*,token_id=None,pre_token_balance=None,market_closed=False,order_side=None):
   if l.dry_run and(l.client is None or not l.is_authenticated):l.release_inventory(reservation_id=order_id);return CancelOrderResult({"canceled":[order_id]},order_id=str(order_id),outcome="CANCELED",is_canceled=True,canceled=[order_id],matched=.0)
-  b=None;r={}
+  d=None;s={}
   try:
    if l.client:
-    for u,t in enumerate((.0,.18,.4)):
-     if t>.0 and not l.dry_run:time.sleep(t)
-     try:r=l.client.cancel_orders([order_id])or{};b=None;break
-     except Z5 as D:
-      b=str(D);z=b.lower();q=any(k in z for k in("425","order manager not ready","too early","500","502","503","504","cancel request failed","temporarily","timeout"))
-      if not q or u>=2:break
-      logger.warning(f"[PM-EXEC] Transient CLOB cancel error on {order_id} (attempt {u+1}/3): {b}")
-   m=(r or{}).get("canceled");h=(r or{}).get("not_canceled");a=b
+    for v,u in enumerate((.0,.18,.4)):
+     if u>.0 and not l.dry_run:time.sleep(u)
+     try:s=l.client.cancel_orders([order_id])or{};d=None;break
+     except Z5 as E:
+      d=str(E);A=d.lower();r=any(k in A for k in("425","order manager not ready","too early","500","502","503","504","cancel request failed","temporarily","timeout"))
+      if not r or v>=2:break
+      logger.warning(f"[PM-EXEC] Transient CLOB cancel error on {order_id} (attempt {v+1}/3): {d}")
+   m=(s or{}).get("canceled");h=(s or{}).get("not_canceled");a=d
    if Z0(h,dict):
-    for B,C in h.items():
-     if str(B)==str(order_id):a=str(C or"NOT_CANCELED");break
+    for C,D in h.items():
+     if str(C)==str(order_id):a=str(D or"NOT_CANCELED");break
    elif Z0(h,(list,tuple,set))and str(order_id)in{str(x)for x in h}:a="NOT_CANCELED"
-   c=bool(a is None and Z0(m,list)and str(order_id)in[str(x)for x in m]);d=l.get_order_status(order_id)
-   if c and d is None and not l.dry_run:time.sleep(.12);d=l.get_order_status(order_id)
-   A=Z1(l,"_user_ws_cache",None);o=A.get_order_snapshot(order_id,max_age_sec=8.)if(A is not None and A.is_healthy())else None;i=str((d or{}).get("status","")).upper();f=float((d or{}).get("size_matched",.0)or.0);g=float((d or{}).get("original_size",.0)or.0)
+   b=bool(a is None and Z0(m,list)and str(order_id)in[str(x)for x in m]);c=l.get_order_status(order_id)
+   if b and c is None and not l.dry_run:time.sleep(.12);c=l.get_order_status(order_id)
+   B=Z1(l,"_user_ws_cache",None);o=B.get_order_snapshot(order_id,max_age_sec=8.)if(B is not None and B.is_healthy())else None;i=str((c or{}).get("status","")).upper();f=float((c or{}).get("size_matched",.0)or.0);g=float((c or{}).get("original_size",.0)or.0)
    if Z0(o,dict):
-    y=float(o.get("size_matched",.0)or.0)
-    if y>f:f=y
+    z=float(o.get("size_matched",.0)or.0)
+    if z>f:f=z
     if g<=.0:g=float(o.get("original_size",.0)or.0)
-    s=str(o.get("status","")).upper();w=g<=.0 or f>=g-1e-4
-    if not i or(i=="LIVE"and(s in{"CANCELED","CANCELLED"}or(s=="INVALID"and f<=1e-6)or(s in{"MATCHED","FILLED"}and w))):i=s
-   v=str((d or{}).get("order_type")or(d or{}).get("type")or"").upper()
-   if(i in{"MATCHED","FILLED"}and(g<=.0 or f>=g-1e-4 or v in{"FAK","FOK"}))or(g>.0 and f>=g-1e-4):j="FILLED";logger.warning(f"[PM-EXEC] Order {order_id} cancellation returned FILLED/MATCHED (matched={f:.2f}). " "Retaining reservation until caller reconciles filled quantity.");return CancelOrderResult(r or{},order_id=str(order_id),outcome=j,is_canceled=False,matched=f,not_canceled_reason=a,raw=r)
-   elif i.startswith("CANCEL")or i in{"EXPIRED","REJECTED"}or(i=="INVALID"and f<=1e-6)or(c and(l.dry_run or d is not None)):
-    p=bool(c and i=="LIVE")
+    t=str(o.get("status","")).upper();y=g<=.0 or f>=g-1e-4
+    if not i or(i=="LIVE"and(t in{"CANCELED","CANCELLED"}or(t=="INVALID"and f<=1e-6)or(t in{"MATCHED","FILLED"}and y))):i=t
+   w=str((c or{}).get("order_type")or(c or{}).get("type")or"").upper()
+   if(i in{"MATCHED","FILLED"}and(g<=.0 or f>=g-1e-4 or w in{"FAK","FOK"}))or(g>.0 and f>=g-1e-4):j="FILLED";logger.warning(f"[PM-EXEC] Order {order_id} cancellation returned FILLED/MATCHED (matched={f:.2f}). " "Retaining reservation until caller reconciles filled quantity.");return CancelOrderResult(s or{},order_id=str(order_id),outcome=j,is_canceled=False,matched=f,not_canceled_reason=a,raw=s)
+   elif i.startswith("CANCEL")or i in{"EXPIRED","REJECTED"}or(i=="INVALID"and f<=1e-6)or(b and(l.dry_run or c is not None)):
+    p=bool(b and i=="LIVE")
     if f>.0 and g>.0 and f<g:j="PARTIALLY_FILLED_CANCELED"
     else:j="CANCELED"
-    l.release_inventory(reservation_id=order_id);logger.info(f"[PM-EXEC] Order {order_id} verified canceled ({j}). Released reservation.");return CancelOrderResult(r if c else{"canceled":[order_id]},order_id=str(order_id),outcome=j,is_canceled=True,matched=f,not_canceled_reason=a,raw=r,canceled=[order_id],read_replica_stale_live=p)
+    l.release_inventory(reservation_id=order_id);logger.info(f"[PM-EXEC] Order {order_id} verified canceled ({j}). Released reservation.");return CancelOrderResult(s if b else{"canceled":[order_id]},order_id=str(order_id),outcome=j,is_canceled=True,matched=f,not_canceled_reason=a,raw=s,canceled=[order_id],read_replica_stale_live=p)
    else:
-    from src.polymarket_research.riskless_protocol_v2_expansion import is_verified_zero_fill_cancel_purge as n
-    if n(l,str(order_id),f,a,d,token_id=token_id,pre_token_balance=pre_token_balance,market_closed=market_closed):l.release_inventory(reservation_id=order_id);logger.info(f"[PM-EXEC] Order {order_id} purged zero-fill verified CANCELED ({a}).");return CancelOrderResult({"canceled":[order_id]},order_id=str(order_id),outcome="CANCELED",is_canceled=True,matched=.0,not_canceled_reason=a,raw=r,canceled=[order_id],read_replica_stale_live=(i=="LIVE"))
-    j="UNKNOWN";logger.warning(f"[PM-EXEC] Order {order_id} cancellation could NOT be verified terminally (status={i}, not_canceled={a}). Retaining inventory reservation fail-closed.");return CancelOrderResult(r or{},order_id=str(order_id),outcome=j,is_canceled=False,matched=f,not_canceled_reason=a,raw=r,error=b)
+    from src.polymarket_research.riskless_protocol_v2_expansion import is_verified_zero_fill_cancel_purge as n;q=a or("already canceled or matched"if(b and c is None)else None)
+    if n(l,str(order_id),f,q,c,token_id=token_id,pre_token_balance=pre_token_balance,market_closed=market_closed,order_side=order_side):l.release_inventory(reservation_id=order_id);logger.info(f"[PM-EXEC] Order {order_id} purged zero-fill verified CANCELED ({a}).");return CancelOrderResult({"canceled":[order_id]},order_id=str(order_id),outcome="CANCELED",is_canceled=True,matched=.0,not_canceled_reason=a,raw=s,canceled=[order_id],read_replica_stale_live=(i=="LIVE"))
+    j="UNKNOWN";logger.warning(f"[PM-EXEC] Order {order_id} cancellation could NOT be verified terminally (status={i}, not_canceled={a}). Retaining inventory reservation fail-closed.");return CancelOrderResult(s or{},order_id=str(order_id),outcome=j,is_canceled=False,matched=f,not_canceled_reason=a,raw=s,error=d)
   except Z5 as e:logger.error(f"Failed to cancel order {order_id}: {e}");return CancelOrderResult({},order_id=str(order_id),outcome="UNKNOWN",is_canceled=False,error=str(e))
- def _verify_and_release_canceled_reservation_bg(b,order_id,*,token_id=None,pre_token_balance=None,market_closed=False):
-  d=str(order_id)
+ def _verify_and_release_canceled_reservation_bg(b,order_id,*,token_id=None,pre_token_balance=None,market_closed=False,order_side=None):
+  e=str(order_id)
   try:
-   h=Z1(b,"_user_ws_cache",None)
-   if h is not None and h.is_healthy()and Z2(h,"wait_for_order_terminal_sync"):
-    f=h.wait_for_order_terminal_sync(d,timeout_sec=.25)
-    if Z0(f,dict):
-     e=str(f.get("status")or"").upper();k=float(f.get("size_matched",.0)or.0)
-     if e in{"MATCHED","FILLED"}or k>1e-6:return False
-     if e in{"CANCELED","CANCELLED"}or(e=="INVALID"and k<=1e-6):b.release_inventory(reservation_id=d);return True
+   j=Z1(b,"_user_ws_cache",None)
+   if j is not None and j.is_healthy()and Z2(j,"wait_for_order_terminal_sync"):
+    h=j.wait_for_order_terminal_sync(e,timeout_sec=.25)
+    if Z0(h,dict):
+     g=str(h.get("status")or"").upper();m=float(h.get("size_matched",.0)or.0)
+     if g in{"MATCHED","FILLED"}or m>1e-6:return False
+     if g in{"CANCELED","CANCELLED"}or(g=="INVALID"and m<=1e-6):b.release_inventory(reservation_id=e);return True
    for c in(.0,.12,.25):
     if c>.0 and not b.dry_run:time.sleep(c)
-    i=b.get_order_status(d);l=str((i or{}).get("status")or"").upper();j=float((i or{}).get("size_matched",.0)or.0)
-    if l in{"MATCHED","FILLED"}or j>1e-6:return False
-    if l.startswith("CANCEL")or l in{"EXPIRED","REJECTED"}or(l=="INVALID"and j<=1e-6):b.release_inventory(reservation_id=d);return True
-   from src.polymarket_research.riskless_protocol_v2_expansion import is_verified_zero_fill_cancel_purge as a
-   if a(b,d,.0,None,b.get_order_status(d),token_id=token_id,pre_token_balance=pre_token_balance,market_closed=market_closed):b.release_inventory(reservation_id=d);return True
-  except Z5 as g:logger.warning(f"[PM-EXEC] Background cancel proof check failed for {d}: {g}")
+    k=b.get_order_status(e);n=str((k or{}).get("status")or"").upper();l=float((k or{}).get("size_matched",.0)or.0)
+    if n in{"MATCHED","FILLED"}or l>1e-6:return False
+    if n.startswith("CANCEL")or n in{"EXPIRED","REJECTED"}or(n=="INVALID"and l<=1e-6):b.release_inventory(reservation_id=e);return True
+   from src.polymarket_research.riskless_protocol_v2_expansion import is_verified_zero_fill_cancel_purge as a;d=b.get_order_status(e);f="already canceled or matched"if d is None else None
+   if a(b,e,.0,f,d,token_id=token_id,pre_token_balance=pre_token_balance,market_closed=market_closed,order_side=order_side):b.release_inventory(reservation_id=e);return True
+  except Z5 as i:logger.warning(f"[PM-EXEC] Background cancel proof check failed for {e}: {i}")
   return False
- def cancel_order_fast(f,order_id,*,token_id=None,pre_token_balance=None,market_closed=False,ws_confirm_timeout_sec=.035,defer_unconfirmed_proof=True):
+ def cancel_order_fast(f,order_id,*,token_id=None,pre_token_balance=None,market_closed=False,ws_confirm_timeout_sec=.035,defer_unconfirmed_proof=True,order_side=None):
   if f.dry_run and(f.client is None or not f.is_authenticated):f.release_inventory(reservation_id=order_id);return CancelOrderResult({"canceled":[order_id]},order_id=str(order_id),outcome="CANCELED",is_canceled=True,canceled=[order_id],matched=.0)
-  if(f.client is None or"get_order_status"in f.__dict__ or Z1(f.client,"_mock_children",None)is not None):return f.cancel_order(order_id,token_id=token_id,pre_token_balance=pre_token_balance,market_closed=market_closed)
+  if(f.client is None or"get_order_status"in f.__dict__ or Z1(f.client,"_mock_children",None)is not None):return f.cancel_order(order_id,token_id=token_id,pre_token_balance=pre_token_balance,market_closed=market_closed,order_side=order_side)
   d=None;m={}
   try:
-   for D,u in enumerate((.0,.12,.25)):
-    if u>.0 and not f.dry_run:time.sleep(u)
+   for E,v in enumerate((.0,.12,.25)):
+    if v>.0 and not f.dry_run:time.sleep(v)
     try:m=f.client.cancel_orders([order_id])or{};d=None;break
-    except Z5 as I:
-     d=str(I);E=d.lower();s=any(k in E for k in("425","order manager not ready","too early","500","502","503","504","cancel request failed","temporarily","timeout"))
-     if not s or D>=2:break
+    except Z5 as J:
+     d=str(J);F=d.lower();t=any(k in F for k in("425","order manager not ready","too early","500","502","503","504","cancel request failed","temporarily","timeout"))
+     if not t or E>=2:break
    n=(m or{}).get("canceled");j=(m or{}).get("not_canceled");a=d
    if Z0(j,dict):
-    for G,H in j.items():
-     if str(G)==str(order_id):a=str(H or"NOT_CANCELED");break
+    for H,I in j.items():
+     if str(H)==str(order_id):a=str(I or"NOT_CANCELED");break
    elif Z0(j,(list,tuple,set))and str(order_id)in{str(x)for x in j}:a="NOT_CANCELED"
-   b=bool(a is None and Z0(n,list)and str(order_id)in[str(x)for x in n]);y=Z1(f,"_user_ws_cache",None);o=bool(y is not None and Z2(y,"is_healthy")and y.is_healthy());h=(y.wait_for_order_terminal_sync(order_id,timeout_sec=ws_confirm_timeout_sec)if(o and Z2(y,"wait_for_order_terminal_sync"))else(y.get_order_snapshot(order_id,max_age_sec=8.)if o else None))
+   b=bool(a is None and Z0(n,list)and str(order_id)in[str(x)for x in n]);z=Z1(f,"_user_ws_cache",None);o=bool(z is not None and Z2(z,"is_healthy")and z.is_healthy());h=(z.wait_for_order_terminal_sync(order_id,timeout_sec=ws_confirm_timeout_sec)if(o and Z2(z,"wait_for_order_terminal_sync"))else(z.get_order_snapshot(order_id,max_age_sec=8.)if o else None))
    if Z0(h,dict):
-    w=str(h.get("status")or"").upper();r=float(h.get("size_matched",.0)or.0);l=float(h.get("original_size",.0)or.0);C=l<=.0 or r>=l-1e-4
-    if(w in{"MATCHED","FILLED"}and C)or(l>.0 and r>=l-1e-4):return CancelOrderResult(m or{},order_id=str(order_id),outcome="FILLED",is_canceled=False,matched=r,not_canceled_reason=a,raw=m)
-    if w in{"CANCELED","CANCELLED"}or(w=="INVALID"and r<=1e-6):
-     if r<=1e-6:f.release_inventory(reservation_id=order_id);return CancelOrderResult(m if b else{"canceled":[order_id]},order_id=str(order_id),outcome="CANCELED",is_canceled=True,matched=.0,not_canceled_reason=a,raw=m,canceled=[order_id],read_replica_stale_live=False)
-     if str(order_id)not in f.reservation_records and l>.0 and r<l:return CancelOrderResult(m if b else{"canceled":[order_id]},order_id=str(order_id),outcome="PARTIALLY_FILLED_CANCELED",is_canceled=True,matched=r,not_canceled_reason=a,raw=m,canceled=[order_id],read_replica_stale_live=False)
-   t=float((h or{}).get("size_matched",.0)or.0)if Z0(h,dict)else.0;v=str((h or{}).get("status")or"").upper()if Z0(h,dict)else""
-   if(b and o and defer_unconfirmed_proof and t<=1e-6 and v not in{"MATCHED","FILLED"}):
-    z=str(order_id)in f.reservation_records
-    if z:
-     F=Z1(f,"_reservations_lock",None)or _CLOB_HTTP_LOCK
-     with F:
+    y=str(h.get("status")or"").upper();s=float(h.get("size_matched",.0)or.0);l=float(h.get("original_size",.0)or.0);D=l<=.0 or s>=l-1e-4
+    if(y in{"MATCHED","FILLED"}and D)or(l>.0 and s>=l-1e-4):return CancelOrderResult(m or{},order_id=str(order_id),outcome="FILLED",is_canceled=False,matched=s,not_canceled_reason=a,raw=m)
+    if y in{"CANCELED","CANCELLED"}or(y=="INVALID"and s<=1e-6):
+     if s<=1e-6:f.release_inventory(reservation_id=order_id);return CancelOrderResult(m if b else{"canceled":[order_id]},order_id=str(order_id),outcome="CANCELED",is_canceled=True,matched=.0,not_canceled_reason=a,raw=m,canceled=[order_id],read_replica_stale_live=False)
+     if str(order_id)not in f.reservation_records and l>.0 and s<l:return CancelOrderResult(m if b else{"canceled":[order_id]},order_id=str(order_id),outcome="PARTIALLY_FILLED_CANCELED",is_canceled=True,matched=s,not_canceled_reason=a,raw=m,canceled=[order_id],read_replica_stale_live=False)
+   u=float((h or{}).get("size_matched",.0)or.0)if Z0(h,dict)else.0;w=str((h or{}).get("status")or"").upper()if Z0(h,dict)else""
+   if(b and o and defer_unconfirmed_proof and u<=1e-6 and w not in{"MATCHED","FILLED"}):
+    A=str(order_id)in f.reservation_records
+    if A:
+     G=Z1(f,"_reservations_lock",None)or _CLOB_HTTP_LOCK
+     with G:
       if str(order_id)in f.reservation_records:f.reservation_records[str(order_id)]["status"]="PENDING_CANCEL_PROOF"
-     _get_bg_io_pool().submit(f._verify_and_release_canceled_reservation_bg,str(order_id),token_id=token_id,pre_token_balance=pre_token_balance,market_closed=market_closed)
+     _get_bg_io_pool().submit(f._verify_and_release_canceled_reservation_bg,str(order_id),token_id=token_id,pre_token_balance=pre_token_balance,market_closed=market_closed,order_side=order_side)
     return CancelOrderResult(m,order_id=str(order_id),outcome="CANCELED",is_canceled=True,matched=.0,not_canceled_reason=None,raw=m,canceled=[order_id],read_replica_stale_live=False)
    c=f.get_order_status(order_id)
    if b and c is None and not f.dry_run:time.sleep(.12);c=f.get_order_status(order_id)
-   p=str((c or{}).get("status","")).upper();i=max(t,float((c or{}).get("size_matched",.0)or.0));g=float((c or{}).get("original_size",.0)or.0)
+   p=str((c or{}).get("status","")).upper();i=max(u,float((c or{}).get("size_matched",.0)or.0));g=float((c or{}).get("original_size",.0)or.0)
    if g<=.0 and Z0(h,dict):g=float(h.get("original_size",.0)or.0)
-   A=str((c or{}).get("order_type")or(c or{}).get("type")or"").upper()
-   if(p in{"MATCHED","FILLED"}and(g<=.0 or i>=g-1e-4 or A in{"FAK","FOK"}))or(g>.0 and i>=g-1e-4):return CancelOrderResult(m or{},order_id=str(order_id),outcome="FILLED",is_canceled=False,matched=i,not_canceled_reason=a,raw=m)
-   if p.startswith("CANCEL")or p in{"EXPIRED","REJECTED"}or(p=="INVALID"and i<=1e-6)or(b and(f.dry_run or c is not None)):B="PARTIALLY_FILLED_CANCELED"if(i>.0 and g>.0 and i<g)else"CANCELED";f.release_inventory(reservation_id=order_id);return CancelOrderResult(m if b else{"canceled":[order_id]},order_id=str(order_id),outcome=B,is_canceled=True,matched=i,not_canceled_reason=a,raw=m,canceled=[order_id],read_replica_stale_live=bool(b and p=="LIVE"))
-   from src.polymarket_research.riskless_protocol_v2_expansion import is_verified_zero_fill_cancel_purge as q
-   if q(f,str(order_id),i,a,c,token_id=token_id,pre_token_balance=pre_token_balance,market_closed=market_closed):f.release_inventory(reservation_id=order_id);return CancelOrderResult({"canceled":[order_id]},order_id=str(order_id),outcome="CANCELED",is_canceled=True,matched=.0,not_canceled_reason=a,raw=m,canceled=[order_id],read_replica_stale_live=(p=="LIVE"))
+   B=str((c or{}).get("order_type")or(c or{}).get("type")or"").upper()
+   if(p in{"MATCHED","FILLED"}and(g<=.0 or i>=g-1e-4 or B in{"FAK","FOK"}))or(g>.0 and i>=g-1e-4):return CancelOrderResult(m or{},order_id=str(order_id),outcome="FILLED",is_canceled=False,matched=i,not_canceled_reason=a,raw=m)
+   if p.startswith("CANCEL")or p in{"EXPIRED","REJECTED"}or(p=="INVALID"and i<=1e-6)or(b and(f.dry_run or c is not None)):C="PARTIALLY_FILLED_CANCELED"if(i>.0 and g>.0 and i<g)else"CANCELED";f.release_inventory(reservation_id=order_id);return CancelOrderResult(m if b else{"canceled":[order_id]},order_id=str(order_id),outcome=C,is_canceled=True,matched=i,not_canceled_reason=a,raw=m,canceled=[order_id],read_replica_stale_live=bool(b and p=="LIVE"))
+   from src.polymarket_research.riskless_protocol_v2_expansion import is_verified_zero_fill_cancel_purge as r;q=a or("already canceled or matched"if(b and c is None)else None)
+   if r(f,str(order_id),i,q,c,token_id=token_id,pre_token_balance=pre_token_balance,market_closed=market_closed,order_side=order_side):f.release_inventory(reservation_id=order_id);return CancelOrderResult({"canceled":[order_id]},order_id=str(order_id),outcome="CANCELED",is_canceled=True,matched=.0,not_canceled_reason=a,raw=m,canceled=[order_id],read_replica_stale_live=(p=="LIVE"))
    return CancelOrderResult(m or{},order_id=str(order_id),outcome="UNKNOWN",is_canceled=False,matched=i,not_canceled_reason=a,raw=m,error=d)
   except Z5 as e:logger.error(f"Failed fast cancel on order {order_id}: {e}");return CancelOrderResult({},order_id=str(order_id),outcome="UNKNOWN",is_canceled=False,error=str(e))
  async def cancel_orders_batch_async(d,order_ids,*,ws_confirm_timeout_sec=.015,defer_unconfirmed_proof=True,token_ids_by_oid=None):
@@ -9923,7 +9992,7 @@ if __name__=="__main__":check_balance()
 # [10/11] src/polymarket_research/redeem_settled_positions.py
 import json;import logging;import math;import os;import sys;from pathlib import Path;import requests;from dotenv import load_dotenv;PIPELINE_ROOT=Path(__file__).resolve().parent.parent.parent
 if str(PIPELINE_ROOT)not in sys.path:sys.path.insert(0,str(PIPELINE_ROOT))
-load_dotenv(PIPELINE_ROOT/".env");logging.basicConfig(level=logging.INFO,format="[%(asctime)s UTC] [%(levelname)s] [CTF-REDEMPTION] %(message)s");logger=logging.getLogger("CTFRedemption");CTF_CONTRACT="0x4D97DCd97eC945f40cF65F87097ACe5EA0476045";NEG_RISK_ADAPTER="0xd91E80cF2E7be2e162c6513ceD06f1dD0dA35296";PUSD_ADDRESS="0xC011a7E12a19f7B1f670d46F03B03f3342E82DFB";USDC_ADDRESS="0x2791Bca1f2de4661ED88A30C99A7a9449Aa84174";POLYGON_RPCS=[os.getenv("POLYGON_RPC_URL","https://polygon-bor-rpc.publicnode.com"),"https://polygon-rpc.com","https://1rpc.io/matic"];DATA_DIR=PIPELINE_ROOT/"data/polymarket";STATE_FILE=DATA_DIR/"live_harvester_state.json"
+load_dotenv(PIPELINE_ROOT/".env");logging.basicConfig(level=logging.INFO,format="[%(asctime)s UTC] [%(levelname)s] [CTF-REDEMPTION] %(message)s");logger=logging.getLogger("CTFRedemption");CTF_CONTRACT="0x4D97DCd97eC945f40cF65F87097ACe5EA0476045";CTF_ADAPTER_V2="0xAdA100Db00Ca00073811820692005400218FcE1f";NEG_RISK_ADAPTER="0xd91E80cF2E7be2e162c6513ceD06f1dD0dA35296";NEG_RISK_ADAPTER_V2="0xadA2005600Dec949baf300f4C6120000bDB6eAab";PUSD_ADDRESS="0xC011a7E12a19f7B1f670d46F03B03f3342E82DFB";USDC_ADDRESS="0x2791Bca1f2de4661ED88A30C99A7a9449Aa84174";POLYGON_RPCS=[os.getenv("POLYGON_RPC_URL","https://polygon-bor-rpc.publicnode.com"),"https://polygon-rpc.com","https://1rpc.io/matic"];DATA_DIR=PIPELINE_ROOT/"data/polymarket";STATE_FILE=DATA_DIR/"live_harvester_state.json"
 def get_token_balance_onchain(funder_address,token_id):
  try:
   c=funder_address.lower().replace("0x","").zfill(64);i=int(token_id,16)if str(token_id).startswith("0x")else int(token_id);h=hex(i)[2:].zfill(64);g=f"0x00fdd58e{c}{h}";k={"jsonrpc":"2.0","method":"eth_call","params":[{"to":CTF_CONTRACT,"data":g},"latest"],"id":1};a=None
@@ -9936,11 +10005,11 @@ def get_token_balance_onchain(funder_address,token_id):
   raise RuntimeError(f"All Polygon RPCs failed: {a}")
  except Exception as e:logger.error(f"Error querying on-chain balance for {token_id}: {e}");return None
 def encode_ctf_merge_or_split_calldata(condition_id,amount_shares,collateral=USDC_ADDRESS,is_split=False,neg_risk=False,is_merge=None):
- a=(not bool(is_merge))if is_merge is not None else bool(is_split);e=int(math.floor(max(.0,float(amount_shares))*1000000+1e-6))
- if e<=0:raise ValueError("amount_shares must be > 0")
- b=condition_id.lower().replace("0x","").rjust(64,"0");d=hex(e)[2:].rjust(64,"0")
- if neg_risk:k="0xa3d7da1d"if a else"0xb10c5c17";return NEG_RISK_ADAPTER,f"{k}{b}{d}"
- k="0x72ce4275"if a else"0x9e7212ad";h=collateral.lower().replace("0x","").rjust(64,"0");f="0"*64;c=hex(5*32)[2:].rjust(64,"0");g=hex(2)[2:].rjust(64,"0");i=hex(1)[2:].rjust(64,"0");j=hex(2)[2:].rjust(64,"0");return CTF_CONTRACT,f"{k}{h}{f}{b}{c}{d}{g}{i}{j}"
+ a=(not bool(is_merge))if is_merge is not None else bool(is_split);f=int(math.floor(max(.0,float(amount_shares))*1000000+1e-6))
+ if f<=0:raise ValueError("amount_shares must be > 0")
+ c=condition_id.lower().replace("0x","").rjust(64,"0");e=hex(f)[2:].rjust(64,"0");b=str(collateral or"").strip().lower()==PUSD_ADDRESS.lower()
+ if neg_risk and not b:l="0xa3d7da1d"if a else"0xb10c5c17";return NEG_RISK_ADAPTER,f"{l}{c}{e}"
+ l="0x72ce4275"if a else"0x9e7212ad";i=collateral.lower().replace("0x","").rjust(64,"0");g="0"*64;d=hex(5*32)[2:].rjust(64,"0");h=hex(2)[2:].rjust(64,"0");j=hex(1)[2:].rjust(64,"0");k=hex(2)[2:].rjust(64,"0");m=NEG_RISK_ADAPTER_V2 if(neg_risk and b)else(CTF_ADAPTER_V2 if(b and a)else CTF_CONTRACT);return m,f"{l}{i}{g}{c}{d}{e}{h}{j}{k}"
 def inspect_mergeable_complete_set(funder_or_condition_id,yes_token_or_shares,no_token_or_shares,neg_risk=None):
  if neg_risk is not None or isinstance(yes_token_or_shares,(int,float)):
   a=round(max(.0,min(float(yes_token_or_shares or.0),float(no_token_or_shares or.0))),6)
@@ -10099,78 +10168,95 @@ def classify_losing_trade_forensics(rec):
  return{"suggested_classification":"EXPECTED_VARIANCE_NO_CHANGE","rationale":"Variance; threshold edits need PARAM_WFO_REQUIRED."}
 def fetch_kraken_live_state():
  a=Path("/home/skybullet1987/quant_pipeline");c=a/"data"/"polymarket"/"live_harvester_state.json"
- if os.name!="nt"and c.exists():g=subprocess.run(["systemctl","--user","is-active","polymarket-live-harvester.service"],capture_output=True,text=True,timeout=5.);d=(g.stdout or"").strip().splitlines();e=d[0].strip()if d else"unknown";h=a/"data"/"polymarket"/"paa"/"ACCOUNTING_SAFEGUARD_ACTIVE.json";return{"service_status":e,"state":json.loads(c.read_text(encoding="utf-8")),"ledger":_read_optional_json(a/"data"/"polymarket"/"paa"/"authoritative_financial_ledger.json"),"safeguard_active":h.exists(),"safeguard":_read_optional_json(h),"strategy_cfg":_read_optional_json(a/"config"/"polymarket_strategy_and_risk.json")}
- f=("import json, pathlib, subprocess; r = pathlib.Path('/home/skybullet1987/quant_pipeline'); svc = subprocess.run(['systemctl', '--user', 'is-active', 'polymarket-live-harvester.service'], capture_output=True, text=True).stdout.strip().splitlines(); rd = lambda p: json.loads(p.read_text(encoding='utf-8')) if p.exists() else None; sg_p = r / 'data/polymarket/paa/ACCOUNTING_SAFEGUARD_ACTIVE.json'; print(json.dumps({'service_status': (svc[0].strip() if svc else 'unknown'), 'state': json.loads((r / 'data/polymarket/live_harvester_state.json').read_text(encoding='utf-8')), 'ledger': rd(r / 'data/polymarket/paa/authoritative_financial_ledger.json'), 'safeguard_active': sg_p.exists(), 'safeguard': rd(sg_p), 'strategy_cfg': rd(r / 'config/polymarket_strategy_and_risk.json')}))");i=["ssh","-n","-o","ConnectTimeout=5","kraken-finland",f'/home/skybullet1987/quant_pipeline/venv/bin/python -c "{f}"'];g=subprocess.run(i,capture_output=True,text=True,timeout=12.)
- if g.returncode!=0 and not g.stdout.strip():raise RuntimeError(g.stderr.strip()or"SSH to kraken-finland failed")
- b=json.loads(g.stdout.strip());return{"service_status":str(b.get("service_status")or"unknown"),"state":b.get("state")or{},"ledger":b.get("ledger"),"safeguard_active":bool(b.get("safeguard_active",False)),"safeguard":b.get("safeguard"),"strategy_cfg":b.get("strategy_cfg")}
+ if os.name!="nt"and c.exists():f=subprocess.run(["systemctl","--user","is-active","polymarket-live-harvester.service"],capture_output=True,text=True,timeout=5.);d=(f.stdout or"").strip().splitlines();e=d[0].strip()if d else"unknown";i=a/"data"/"polymarket"/"paa"/"ACCOUNTING_SAFEGUARD_ACTIVE.json";return{"service_status":e,"state":json.loads(c.read_text(encoding="utf-8")),"ledger":_read_optional_json(a/"data"/"polymarket"/"paa"/"authoritative_financial_ledger.json"),"safeguard_active":i.exists(),"safeguard":_read_optional_json(i),"strategy_cfg":_read_optional_json(a/"config"/"polymarket_strategy_and_risk.json")}
+ g=("import json, pathlib, subprocess; r = pathlib.Path('/home/skybullet1987/quant_pipeline'); svc = subprocess.run(['systemctl', '--user', 'is-active', 'polymarket-live-harvester.service'], capture_output=True, text=True).stdout.strip().splitlines(); rd = lambda p: json.loads(p.read_text(encoding='utf-8')) if p.exists() else None; sg_p = r / 'data/polymarket/paa/ACCOUNTING_SAFEGUARD_ACTIVE.json'; print(json.dumps({'service_status': (svc[0].strip() if svc else 'unknown'), 'state': json.loads((r / 'data/polymarket/live_harvester_state.json').read_text(encoding='utf-8')), 'ledger': rd(r / 'data/polymarket/paa/authoritative_financial_ledger.json'), 'safeguard_active': sg_p.exists(), 'safeguard': rd(sg_p), 'strategy_cfg': rd(r / 'config/polymarket_strategy_and_risk.json')}))");j=["ssh","-n","-o","ConnectTimeout=5","kraken-finland",f'/home/skybullet1987/quant_pipeline/venv/bin/python -c "{g}"'];f=None
+ for h in range(2):
+  try:
+   f=subprocess.run(j,capture_output=True,text=True,timeout=15.)
+   if f.returncode==0 or f.stdout.strip():break
+   if h==0:time.sleep(1.);continue
+   raise RuntimeError(f.stderr.strip()or"SSH to kraken-finland failed")
+  except subprocess.TimeoutExpired:
+   if h==0:time.sleep(1.);continue
+   raise
+ assert f is not None;b=json.loads(f.stdout.strip());return{"service_status":str(b.get("service_status")or"unknown"),"state":b.get("state")or{},"ledger":b.get("ledger"),"safeguard_active":bool(b.get("safeguard_active",False)),"safeguard":b.get("safeguard"),"strategy_cfg":b.get("strategy_cfg")}
 def inspect_live_riskless_invariants(state,*,strategy_cfg=None,ledger_data=None,safeguard_active=False,safeguard_payload=None):
  a=[]
  if not Z0(state,dict):return a
- L=state.get("risk_state")or{}
- if bool(state.get("risk_halt",False)or L.get("halted",False)):a.append({"code":"RISK_HALT_ACTIVE","severity":"CRITICAL","detail":f"Live harvester risk_halt active: {L.get('halt_reason')or'unspecified'}","suggested_classification":"PLUMBING_0_PARAM"})
- if bool(safeguard_active)or bool((ledger_data or{}).get("safeguard_engaged")):N=(safeguard_payload or{}).get("reason")or(ledger_data or{}).get("safeguard_reason")or"ACCOUNTING_SAFEGUARD_ACTIVE";a.append({"code":"ACCOUNTING_SAFEGUARD_ACTIVE","severity":"CRITICAL","detail":f"PAA Accountant safeguard engaged: {N}","suggested_classification":"PLUMBING_0_PARAM"})
- j=state.get("active_positions")if Z0(state.get("active_positions"),dict)else{};y=state.get("pending_entry_intents")if Z0(state.get("pending_entry_intents"),dict)else{};n={str(c.get("trade_id")or""):c for c in(state.get("closed_positions")or[])if Z0(c,dict)and str(c.get("trade_id")or"")}
+ P=state.get("risk_state")or{}
+ if bool(state.get("risk_halt",False)or P.get("halted",False)):a.append({"code":"RISK_HALT_ACTIVE","severity":"CRITICAL","detail":f"Live harvester risk_halt active: {P.get('halt_reason')or'unspecified'}","suggested_classification":"PLUMBING_0_PARAM"})
+ if bool(safeguard_active)or bool((ledger_data or{}).get("safeguard_engaged")):R=(safeguard_payload or{}).get("reason")or(ledger_data or{}).get("safeguard_reason")or"ACCOUNTING_SAFEGUARD_ACTIVE";a.append({"code":"ACCOUNTING_SAFEGUARD_ACTIVE","severity":"CRITICAL","detail":f"PAA Accountant safeguard engaged: {R}","suggested_classification":"PLUMBING_0_PARAM"})
+ j=state.get("active_positions")if Z0(state.get("active_positions"),dict)else{};A=state.get("pending_entry_intents")if Z0(state.get("pending_entry_intents"),dict)else{};n={str(c.get("trade_id")or""):c for c in(state.get("closed_positions")or[])if Z0(c,dict)and str(c.get("trade_id")or"")}
  if Z0(ledger_data,dict):
   if ledger_data.get("discrepancy_vs_harvester_cash_usd")is not None:
-   Z=abs(float(ledger_data["discrepancy_vs_harvester_cash_usd"]or.0))
-   if Z>1.5:a.append({"code":"WALLET_CASH_DISCREPANCY","severity":"CRITICAL","detail":f"Wallet vs harvester cash drift ${Z:.2f} > $1.50","suggested_classification":"PLUMBING_0_PARAM"})
+   af=abs(float(ledger_data["discrepancy_vs_harvester_cash_usd"]or.0))
+   if af>1.5:a.append({"code":"WALLET_CASH_DISCREPANCY","severity":"CRITICAL","detail":f"Wallet vs harvester cash drift ${af:.2f} > $1.50","suggested_classification":"PLUMBING_0_PARAM"})
   elif ledger_data.get("free_cash_pusd")is not None and state.get("live_bankroll")is not None:
    g=[float(ledger_data["free_cash_pusd"]or.0)]
    if ledger_data.get("free_cash_pusd_only")is not None:g.append(float(ledger_data["free_cash_pusd_only"]or.0))
    if Z0(ledger_data.get("open_positions"),list):
     i=_parse_ts(ledger_data.get("reconciled_at_utc")or ledger_data.get("timestamp"));h={str(op.get("trade_id")or""):op for op in ledger_data["open_positions"]if Z0(op,dict)and str(op.get("trade_id")or"")};d=.0
-    for O,ak in h.items():
-     if O not in j and O in n:
-      t=n[O];T=max(_parse_ts(t.get(k))for k in("exit_ts","closed_at_ts","settled_at_utc"))
-      if i<=.0 or T>=i-5.:I=t.get("payout_usd");d+=float(I if I is not None else(t.get("realized_exit_cash")or.0))
+    for T,ap in h.items():
+     if T not in j and T in n:
+      w=n[T];Y=max(_parse_ts(w.get(k))for k in("exit_ts","closed_at_ts","settled_at_utc"))
+      if i<=.0 or Y>=i-5.:K=w.get("payout_usd");d+=float(K if K is not None else(w.get("realized_exit_cash")or.0))
     b=.0
-    for O,z in j.items():
-     if Z0(z,dict)and O not in h:
-      B=_parse_ts(z.get("entry_ts")or z.get("opened_at_ts")or z.get("entry_time_utc"))
-      if i<=.0 or B>=i-5.:b+=float(z.get("notional_usd")or z.get("entry_cost_usd")or z.get("box_total_cost_usd")or.0)
+    for T,B in j.items():
+     if Z0(B,dict)and T not in h:
+      E=_parse_ts(B.get("entry_ts")or B.get("opened_at_ts")or B.get("entry_time_utc"))
+      if i<=.0 or E>=i-5.:b+=float(B.get("notional_usd")or B.get("entry_cost_usd")or B.get("box_total_cost_usd")or.0)
     e=.0
     if i>.0:
-     for O,t in n.items():
-      if O not in h:
-       B=_parse_ts(t.get("entry_ts")or t.get("opened_at_ts")or t.get("entry_time_utc"))
-       if B>=i-2.:e+=float(t.get("net_pnl_usd")or.0)
+     for T,w in n.items():
+      if T not in h:
+       E=_parse_ts(w.get("entry_ts")or w.get("opened_at_ts")or w.get("entry_time_utc"))
+       if E>=i-2.:e+=float(w.get("net_pnl_usd")or.0)
     m=d-b+e
     if abs(m)>1e-6:g.extend([oc+m for oc in list(g)])
-   M=float(state.get("live_bankroll")or.0);W=state.get("pre_split_inventory_state")if Z0(state.get("pre_split_inventory_state"),dict)else{};u=M+(float(W.get("realized_cash_usd")or.0)if W.get("active")else.0);D=[v for v in y.values()if Z0(v,dict)];o=sum(float(v.get("inflight_usd")or v.get("notional_usd")or.0)for v in D);q=sum(float(v.get("matched_notional_usd")or.0)for v in D);C=[u]
-   if o>.0 or q>.0:C.extend([max(.0,u-q),max(.0,u-o),max(.0,u-q-o)])
-   J=min(abs(oc-cc)for oc in g for cc in C);F=any(Z0(p,dict)and(str(p.get("status")or"").upper()in _SETTLING_LEDGER_STATUSES or str(p.get("exit_order_status")or"").upper()in _SETTLING_LEDGER_STATUSES)for p in j.values())
-   if J>1.5 and not F:a.append({"code":"WALLET_CASH_DISCREPANCY","severity":"CRITICAL","detail":f"On-chain pUSD vs harvester cash unaccounted drift ${J:.2f} > $1.50","suggested_classification":"PLUMBING_0_PARAM"})
-  s=int(ledger_data.get("untracked_positions_count")or 0)
-  if s>0:a.append({"code":"UNTRACKED_OR_SHORTFALL_ONCHAIN_POSITIONS","severity":"CRITICAL","detail":f"{s} untracked on-chain position(s) in authoritative ledger","suggested_classification":"PLUMBING_0_PARAM"})
-  E={}
-  for X,op in enumerate(ledger_data.get("open_positions")or[]):
+   Q=float(state.get("live_bankroll")or.0);ab=state.get("pre_split_inventory_state")if Z0(state.get("pre_split_inventory_state"),dict)else{};y=Q+(float(ab.get("realized_cash_usd")or.0)if ab.get("active")else.0);G=[v for v in A.values()if Z0(v,dict)];o=sum(float(v.get("inflight_usd")or v.get("notional_usd")or.0)for v in G);q=sum(float(v.get("matched_notional_usd")or.0)for v in G);F=[y]
+   if o>.0 or q>.0:F.extend([max(.0,y-q),max(.0,y-o),max(.0,y-q-o)])
+   L=min(abs(oc-cc)for oc in g for cc in F);I=any(Z0(p,dict)and(str(p.get("status")or"").upper()in _SETTLING_LEDGER_STATUSES or str(p.get("exit_order_status")or"").upper()in _SETTLING_LEDGER_STATUSES)for p in j.values())
+   if L>1.5 and not I:a.append({"code":"WALLET_CASH_DISCREPANCY","severity":"CRITICAL","detail":f"On-chain pUSD vs harvester cash unaccounted drift ${L:.2f} > $1.50","suggested_classification":"PLUMBING_0_PARAM"})
+  u=int(ledger_data.get("untracked_positions_count")or 0)
+  if u>0:a.append({"code":"UNTRACKED_OR_SHORTFALL_ONCHAIN_POSITIONS","severity":"CRITICAL","detail":f"{u} untracked on-chain position(s) in authoritative ledger","suggested_classification":"PLUMBING_0_PARAM"})
+  H={}
+  for ac,op in enumerate(ledger_data.get("open_positions")or[]):
    if not Z0(op,dict):continue
    r=str(op.get("trade_id")or"")
    if r and r not in j and r in n:continue
-   A=j.get(r)if Z0(j.get(r),dict)else{}
-   if _is_disputed_uma(op)or _is_disputed_uma(A):continue
-   tk=str(op.get("token_id")or"").strip()or f"__op__:{r or X}";ad=str(op.get("status")or A.get("status")or"").upper();P=str(op.get("exit_order_status")or A.get("exit_order_status")or"").upper();V=bool(op.get("_pre_redeemed_onchain")or A.get("_pre_redeemed_onchain")or P=="AWAITING_REDEMPTION");w=E.setdefault(tk,{"tids":[],"led":.0,"pre":.0,"chain":op.get("shares_onchain"),"settling":False});w["tids"].append(r);ab=float(op.get("shares_ledger")or.0);w["led"]+=ab
-   if V:w["pre"]+=ab
-   if ad in _SETTLING_LEDGER_STATUSES or P in _SETTLING_LEDGER_STATUSES:w["settling"]=True
-   if w["chain"]is None and op.get("shares_onchain")is not None:w["chain"]=op.get("shares_onchain")
-  for tk,w in E.items():
-   if w["chain"]is not None and not w["settling"]:
-    Q=float(w["chain"]or.0);U=max(.0,w["led"]-w["pre"])if Q<=.75 else w["led"];H=min(w["led"]-Q,U-Q)
-    if H>.75:a.append({"code":"UNTRACKED_OR_SHORTFALL_ONCHAIN_POSITIONS","severity":"CRITICAL","detail":f"On-chain share shortfall on {tk} ({'+'.join(w['tids'])}): ledger={w['led']:.2f} vs onchain={Q:.2f}","suggested_classification":"PLUMBING_0_PARAM"})
+   D=j.get(r)if Z0(j.get(r),dict)else{}
+   if _is_disputed_uma(op)or _is_disputed_uma(D):continue
+   tk=str(op.get("token_id")or"").strip()or f"__op__:{r or ac}";aj=str(op.get("status")or D.get("status")or"").upper();U=str(op.get("exit_order_status")or D.get("exit_order_status")or"").upper();aa=bool(op.get("_pre_redeemed_onchain")or D.get("_pre_redeemed_onchain")or U=="AWAITING_REDEMPTION");z=H.setdefault(tk,{"tids":[],"led":.0,"pre":.0,"chain":op.get("shares_onchain"),"settling":False});z["tids"].append(r);ah=float(op.get("shares_ledger")or.0);z["led"]+=ah
+   if aa:z["pre"]+=ah
+   if aj in _SETTLING_LEDGER_STATUSES or U in _SETTLING_LEDGER_STATUSES:z["settling"]=True
+   if z["chain"]is None and op.get("shares_onchain")is not None:z["chain"]=op.get("shares_onchain")
+  for tk,z in H.items():
+   if z["chain"]is not None and not z["settling"]:
+    V=float(z["chain"]or.0);Z=max(.0,z["led"]-z["pre"])if V<=.75 else z["led"];J=min(z["led"]-V,Z-V)
+    if J>.75:a.append({"code":"UNTRACKED_OR_SHORTFALL_ONCHAIN_POSITIONS","severity":"CRITICAL","detail":f"On-chain share shortfall on {tk} ({'+'.join(z['tids'])}): ledger={z['led']:.2f} vs onchain={V:.2f}","suggested_classification":"PLUMBING_0_PARAM"})
  rb=(strategy_cfg.get("riskless_boxes")or{})if Z0(strategy_cfg,dict)else{};f=set(ALWAYS_QUARANTINED_LIVE_SLEEVES)|{str(x).strip().upper()for x in(rb.get("paused_riskless_sleeves")or[])if str(x).strip()}
  if not bool(rb.get("enable_s2_twap_lock_live",False)):f.add("S2_RTDS_EXACT_TWAP_INTEGRATOR")
  if not bool(rb.get("enable_v8_ws_flash_split_overround",False)):f.update({"WS_FLASH_SPLIT_OVERROUND","V8_FLASH_SPLIT_OVERROUND"})
  l={"W_PRUNE1_DEAD_NO_BOND"}if not bool(rb.get("enable_wprune1_weather_maker_live",False))else set()
- for af,G in j.items():
-  if not Z0(G,dict)or _is_disputed_uma(G):continue
-  ag=str(G.get("status")or"").upper();aa=str(G.get("exit_order_status")or"").upper();K=G.get("worst_case_pnl_usd")
-  if(ag in _RISK_ANOMALY_STATUSES or aa in _RISK_ANOMALY_STATUSES or bool(G.get("unhedged_residual"))or(K is not None and float(K)<-.01)):a.append({"code":"OPEN_POSITION_ANOMALY","severity":"CRITICAL","detail":f"Open position {af} violates pure-riskless invariant (status={ag}, eos={aa}, worst_case_pnl={K}, unhedged={G.get('unhedged_residual')})","suggested_classification":"PLUMBING_0_PARAM"})
-  S=str(G.get("sleeve")or G.get("sleeve_source")or"").strip().upper();ac=str(G.get("entry_mode")or G.get("box_type")or"").upper()
-  if S and(S in f or(S in l and"MAKER"in ac)):a.append({"code":"QUARANTINED_LIVE_SLEEVE_ACTIVE","severity":"HIGH","detail":f"Active position {af} belongs to quarantined/disabled sleeve {S}","suggested_classification":"PLUMBING_0_PARAM"})
- for ai,iv in y.items():
+ for ae,s in j.items():
+  if not Z0(s,dict)or _is_disputed_uma(s):continue
+  al=str(s.get("status")or"").upper();ag=str(s.get("exit_order_status")or"").upper();N=s.get("worst_case_pnl_usd")
+  if(al in _RISK_ANOMALY_STATUSES or ag in _RISK_ANOMALY_STATUSES or bool(s.get("unhedged_residual"))or(N is not None and float(N)<-.01)):a.append({"code":"OPEN_POSITION_ANOMALY","severity":"CRITICAL","detail":f"Open position {ae} violates pure-riskless invariant (status={al}, eos={ag}, worst_case_pnl={N}, unhedged={s.get('unhedged_residual')})","suggested_classification":"PLUMBING_0_PARAM"})
+  X=str(s.get("sleeve")or s.get("sleeve_source")or"").strip().upper();ai=str(s.get("entry_mode")or s.get("box_type")or"").upper()
+  if X and(X in f or(X in l and"MAKER"in ai)):a.append({"code":"QUARANTINED_LIVE_SLEEVE_ACTIVE","severity":"HIGH","detail":f"Active position {ae} belongs to quarantined/disabled sleeve {X}","suggested_classification":"PLUMBING_0_PARAM"})
+  O=str(s.get("status_note")or"").strip().upper()
+  if O in{"LP_2A_CANCEL_PENDING_RECONCILE","LP_2A_MERGE_RETRY_PENDING","LP_2A_REDEMPTION_PENDING"}:
+   M=_parse_ts(s.get("_lp2a_stuck_since_ts"))or _parse_ts(s.get("entry_ts")or s.get("opened_at_ts")or s.get("entry_time_utc"))
+   if M>.0:
+    C=time.time()-M
+    if C>180.:a.append({"code":"OPEN_POSITION_ANOMALY","severity":"CRITICAL","detail":f"Open position {ae} stuck in {O} for {C:.0f}s (>180s)","suggested_classification":"PLUMBING_0_PARAM"})
+  elif O=="LP_2A_AWAITING_RELAYER_QUOTA_RESET":
+   t=bool(str(s.get("ask_yes_order_id")or"").strip()or str(s.get("ask_no_order_id")or"").strip());S=_parse_ts(s.get("relayer_quota_reset_ts"))
+   if t or S<=.0 or(time.time()-S)>6e2:a.append({"code":"OPEN_POSITION_ANOMALY","severity":"CRITICAL","detail":f"Open position {ae} invalid or overdue in {O} (asks={t}, q_rst={S:.0f})","suggested_classification":"PLUMBING_0_PARAM"})
+ for an,iv in A.items():
   if not Z0(iv,dict):continue
-  R=str(iv.get("sleeve")or iv.get("sleeve_source")or"").strip().upper();Y=bool(iv.get("live_maker_anchor_inflight",True))or"MAKER"in str(iv.get("entry_mode")or iv.get("box_type")or"").upper()
-  if R and(R in f or(R in l and Y)):a.append({"code":"QUARANTINED_LIVE_SLEEVE_ACTIVE","severity":"HIGH","detail":f"Pending intent {ai} belongs to quarantined/disabled sleeve {R}","suggested_classification":"PLUMBING_0_PARAM"})
+  W=str(iv.get("sleeve")or iv.get("sleeve_source")or"").strip().upper();ad=bool(iv.get("live_maker_anchor_inflight",True))or"MAKER"in str(iv.get("entry_mode")or iv.get("box_type")or"").upper()
+  if W and(W in f or(W in l and ad)):a.append({"code":"QUARANTINED_LIVE_SLEEVE_ACTIVE","severity":"HIGH","detail":f"Pending intent {an} belongs to quarantined/disabled sleeve {W}","suggested_classification":"PLUMBING_0_PARAM"})
  return a
 def scan_trades(remote_override=None):
  try:j=remote_override if remote_override is not None else fetch_kraken_live_state();m=j["service_status"];y=j["state"];A=y.get("risk_state")or{};q=bool(y.get("risk_halt",False)or A.get("halted",False));w=(m=="active")and(not q)and(y.get("status")=="RUNNING");h=list(y.get("closed_positions",[]));g=inspect_live_riskless_invariants(y,strategy_cfg=j.get("strategy_cfg"),ledger_data=j.get("ledger"),safeguard_active=bool(j.get("safeguard_active",False)),safeguard_payload=j.get("safeguard"))

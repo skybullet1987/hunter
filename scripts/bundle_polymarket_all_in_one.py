@@ -888,6 +888,27 @@ def transform_module(rel_path: str, code: str) -> str:
                 continue
             gen_idx = 0
             ren_map: dict[str, bytes] = {}
+            if fn_has_forb:
+                _PINNED_FORB_VARS: dict[str, dict[str, str | None]] = {
+                    "__init__": {"self": "a"},
+                    "_initialize_client": {"self": "a"},
+                    "_submit_deposit_wallet_relayer_redemption": {"self": "a", "b_key": "u", "b_sec": "t", "b_pass": "q"},
+                    "attempt_onchain_redemption": {"self": "a", "pk": "Q"},
+                    "wrap_idle_usdce_to_pusd": {"self": "a", "pk": "v"},
+                    "attempt_onchain_complete_set_merge": {"self": "a", "pk": "P"},
+                    "attempt_onchain_batch_complete_set_merges": {"self": "a", "pk": None},
+                    "attempt_negrisk_convert_positions": {"self": "a", "pk": "p"},
+                    "_get_hmac_secret": {"pk": "f"},
+                }
+                fn_pins = _PINNED_FORB_VARS.get(fn_nd.name)
+                if fn_pins:
+                    for old_p, short_p in fn_pins.items():
+                        if short_p is None:
+                            sorted_old_nms = [x for x in sorted_old_nms if x != old_p]
+                        elif old_p in stored and short_p not in used_all:
+                            used_all.add(short_p)
+                            ren_map[old_p] = short_p.encode("ascii")
+                            sorted_old_nms = [x for x in sorted_old_nms if x != old_p]
             for old_nm in sorted_old_nms:
                 while gen_idx < len(pool_use):
                     short_nm = pool_use[gen_idx]

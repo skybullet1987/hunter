@@ -1156,8 +1156,6 @@ def _try_v8_0999_open_carry_instant_recycle(
             mid in {"6707502", "6707503"}
             or mid in excl
             or ust == "disputed"
-            or "KMIA" in pk.upper()
-            or "KMIA" in str(pos.get("asset") or "").upper()
         ):
             continue
         tok = str(pos.get("token_id") or "").strip()
@@ -13470,13 +13468,15 @@ def is_verified_zero_fill_cancel_purge(
     token_id: Optional[str] = None,
     pre_token_balance: Optional[float] = None,
     market_closed: bool = False,
+    order_side: Optional[str] = None,
 ) -> bool:
     """
     Returns True ONLY when CLOB `cancel_order` returned a `not_canceled` purge message
     (`"already canceled or matched"` / `"market is closed"`) with `size_matched == 0` AND
-    verified zero account fills for `order_id` AND zero ERC-1155 balance delta (when
-    `pre_token_balance` is provided or market is still open). Stays fail-closed (`False`)
-    if balance delta > 0, fills exist, or a required probe returns None.
+    verified zero account fills for `order_id` AND consistent on-chain ERC-1155 inventory
+    (`BUY`: zero delta above `pre_token_balance`; `SELL`: unsold shares `>= expected_min`
+    still present in wallet). Stays fail-closed (`False`) if fills exist, inventory moved,
+    or a required probe returns None / non-numeric.
     """
     nc_low = str(not_canceled_reason or "").lower()
     if (
@@ -13485,8 +13485,48 @@ def is_verified_zero_fill_cancel_purge(
         or ("already canceled or matched" not in nc_low and "market is closed" not in nc_low)
     ):
         return False
+    res_map = getattr(executor, "reservation_records", None)
+    res_rec = res_map.get(str(order_id)) if isinstance(res_map, Mapping) else None
+    explicit_side = str(order_side or "").strip().upper()
+    info_side = str((order_info or {}).get("side") or "").strip().upper()
+    side_eff = (
+        explicit_side
+        if explicit_side in {"BUY", "SELL"}
+        else (info_side if info_side in {"BUY", "SELL"} else ("SELL" if isinstance(res_rec, Mapping) else "BUY"))
+    )
     is_mkt_closed = bool(market_closed or "market is closed" in nc_low)
-    tok_c = str(token_id or (order_info or {}).get("asset_id") or (order_info or {}).get("token_id") or "").strip()
+    tok_c = str(
+        token_id
+        or (order_info or {}).get("asset_id")
+        or (order_info or {}).get("token_id")
+        or ((res_rec or {}).get("token_id") if isinstance(res_rec, Mapping) else "")
+        or ""
+    ).strip()
+    if side_eff == "SELL":
+        if is_mkt_closed:
+            if tok_c and hasattr(executor, "get_account_fills"):
+                fills_mc_s = executor.get_account_fills(tok_c, 0.0, "SELL", str(order_id))
+                if not isinstance(fills_mc_s, list) or len(fills_mc_s) > 0:
+                    return False
+            record_purged_ghost_order(executor, order_id)
+            return True
+        if not tok_c or not hasattr(executor, "get_conditional_balance") or not hasattr(executor, "get_account_fills"):
+            return False
+        min_unsold_b = (
+            float(pre_token_balance)
+            if pre_token_balance is not None
+            else (_sf(res_rec.get("size"), 0.0) if isinstance(res_rec, Mapping) else 0.0)
+        )
+        if min_unsold_b <= 0.0:
+            return False
+        cur_b_s = executor.get_conditional_balance(tok_c)
+        if not isinstance(cur_b_s, (int, float)) or isinstance(cur_b_s, bool) or float(cur_b_s) < min_unsold_b - 0.01:
+            return False
+        fills_s = executor.get_account_fills(tok_c, 0.0, "SELL", str(order_id))
+        if isinstance(fills_s, list) and len(fills_s) == 0:
+            record_purged_ghost_order(executor, order_id)
+            return True
+        return False
     if is_mkt_closed:
         if tok_c and hasattr(executor, "get_account_fills"):
             fills_mc = executor.get_account_fills(tok_c, 0.0, "BUY", str(order_id))
@@ -13494,7 +13534,12 @@ def is_verified_zero_fill_cancel_purge(
                 return False
         if tok_c and pre_token_balance is not None and hasattr(executor, "get_conditional_balance"):
             cur_mc = executor.get_conditional_balance(tok_c)
-            if cur_mc is None or (float(cur_mc) - float(pre_token_balance)) > 1e-6:
+            if (
+                cur_mc is None
+                or not isinstance(cur_mc, (int, float))
+                or isinstance(cur_mc, bool)
+                or (float(cur_mc) - float(pre_token_balance)) > 1e-6
+            ):
                 return False
         record_purged_ghost_order(executor, order_id)
         return True
@@ -13502,7 +13547,12 @@ def is_verified_zero_fill_cancel_purge(
         return False
     cur_b = executor.get_conditional_balance(tok_c)
     base_b = float(pre_token_balance) if pre_token_balance is not None else 0.0
-    if cur_b is None or (float(cur_b) - base_b) > 1e-6:
+    if (
+        cur_b is None
+        or not isinstance(cur_b, (int, float))
+        or isinstance(cur_b, bool)
+        or (float(cur_b) - base_b) > 1e-6
+    ):
         return False
     fills_chk = executor.get_account_fills(tok_c, 0.0, "BUY", str(order_id)) if hasattr(executor, "get_account_fills") else []
     if fills_chk is not None and len(fills_chk) == 0:
@@ -14949,8 +14999,7 @@ def desired_market_ws_tokens_impl(harvester: Any, now_ts: Optional[float] = None
                         if isinstance(_lp_r, Mapping):
                             _lp_mid = str(_lp_r.get("market_id") or "").strip()
                             _lp_uma = str(_lp_r.get("uma_status") or _lp_r.get("umaResolutionStatus") or "").strip().lower()
-                            _lp_q = str(_lp_r.get("slug") or _lp_r.get("question") or "").upper()
-                            if _lp_mid in {"6707502", "6707503"} or _lp_uma == "disputed" or "KMIA" in _lp_q:
+                            if _lp_mid in {"6707502", "6707503"} or _lp_uma == "disputed":
                                 continue
                             for _tk_lp in (_lp_r.get("yes_token_id") or _lp_r.get("token_yes"), _lp_r.get("no_token_id") or _lp_r.get("token_no")):
                                 _s_lp = str(_tk_lp or "").strip()
@@ -20738,8 +20787,7 @@ async def _hv__maybe_recycle_disputed_htm_lock(self, tid: str, pos: Dict[str, An
         or pos.get("status") == "UNRESOLVED_SETTLEMENT"
         or position_is_settlement_receivable(pos)
         or not bool(pos.get("inventory_reconciled", False))
-        or "KMIA" in str(pos.get("asset") or "").upper()
-        or "KMIA" in str(tid or "").upper()
+        or str(pos.get("market_id") or "").strip() in {"6707502", "6707503"}
     ):
         return False
     if (now_ts - float(pos.get("_last_disputed_recycle_ts", 0.0) or 0.0)) < 60.0:
@@ -23661,6 +23709,9 @@ def _v8_sync_harvester_collateral(harvester: Any, ex: Any, *, delta_dry_run: flo
 
 
 def _v8_relayer_headroom_ok(ex: Any, req_slots: int) -> Tuple[bool, int]:
+    if ex is not None and callable(getattr(ex, "should_defer_relayer_v2_op", None)):
+        if ex.should_defer_relayer_v2_op("split:headroom_probe")[0]:
+            return False, 0
     rate_gov = getattr(ex, "_relayer_rate_limiter", None) if ex is not None else None
     if rate_gov is None or not callable(getattr(rate_gov, "recent_count", None)):
         return True, 24
@@ -23696,7 +23747,48 @@ def _v8_query_order_fill_state(ex: Any, order_id: str, token_id: str, fallback_p
                 return m_sh, g_cash, fee_u, st_s
         except Exception:
             pass
+    if token_id and callable(getattr(ex, "get_account_fills", None)):
+        try:
+            fills_fb = ex.get_account_fills(str(token_id), 0.0, "SELL", str(order_id))
+            if isinstance(fills_fb, list) and len(fills_fb) > 0:
+                m_sh = 0.0
+                g_cash = 0.0
+                fee_u = 0.0
+                for _f_fb in fills_fb:
+                    if not isinstance(_f_fb, Mapping):
+                        continue
+                    _f_sz = _sf(_f_fb.get("size", _f_fb.get("matched_amount")), 0.0)
+                    _f_px = _sf(_f_fb.get("price"), fallback_px)
+                    _f_c = _sf(_f_fb.get("cash", _f_fb.get("gross_cash")), _f_sz * _f_px)
+                    m_sh += _f_sz
+                    g_cash += _f_c
+                    fee_u += _sf(_f_fb.get("fee_usd", _f_fb.get("fee")), 0.0)
+                if m_sh > 0.0:
+                    return m_sh, g_cash, fee_u, "MATCHED"
+        except Exception:
+            pass
     return 0.0, 0.0, 0.0, ""
+
+
+def _v8_cancel_sell_order_safe(
+    ex: Any,
+    order_id: str,
+    token_id: str,
+    expected_unsold_shares: Optional[float] = None,
+) -> Any:
+    """Cancels a resting SELL ask with SELL-purge verification context, falling back cleanly for legacy test stubs."""
+    try:
+        return ex.cancel_order(
+            order_id,
+            token_id=token_id,
+            pre_token_balance=expected_unsold_shares,
+            order_side="SELL",
+        )
+    except TypeError:
+        try:
+            return ex.cancel_order(order_id, token_id=token_id)
+        except TypeError:
+            return ex.cancel_order(order_id)
 
 
 def manage_v8_lp_2b_post_clinch_tail_lock(
@@ -23775,7 +23867,7 @@ def manage_v8_lp_2b_post_clinch_tail_lock(
         mid = str(pos.get("market_id") or "").strip()
         uma_st = str(pos.get("umaResolutionStatus") or pos.get("uma_resolution_status") or "").strip()
         ok_s, _ = check_v8_market_safety_guard(market_ids=(mid,), uma_statuses=(uma_st,), trade_ids=(str(tid),))
-        if not ok_s or "KMIA" in str(pos.get("asset") or "").upper() or "KMIA" in str(tid).upper():
+        if not ok_s:
             skipped_cnt += 1
             continue
 
@@ -23916,7 +24008,7 @@ def manage_v8_lp_2b_post_clinch_tail_lock(
             if not callable(getattr(ex, "cancel_order", None)):
                 skipped_cnt += 1
                 continue
-            c_res = ex.cancel_order(cur_oid, token_id=tok_id)
+            c_res = _v8_cancel_sell_order_safe(ex, cur_oid, tok_id, rem_sh)
             if not isinstance(c_res, Mapping) or not bool(c_res.get("is_canceled")) or _sf(c_res.get("matched"), 0.0) > 0.01:
                 skipped_cnt += 1
                 continue
@@ -24379,6 +24471,14 @@ def step_v8_lp_2a_cover_floor_orchestrator(
         is_disputed = (uma_st == "disputed")
         if mid in {"6707502", "6707503"}:
             continue  # D-001 absolute non-interference
+        if (
+            not bool(getattr(harvester, "dry_run", False))
+            and not oid_y
+            and not oid_n
+            and str(pos.get("status_note") or "") in {"LP_2A_AWAITING_RELAYER_QUOTA_RESET", "LP_2A_MERGE_RETRY_PENDING"}
+            and now_f < _sf(pos.get("_lp2a_retry_after_ts"), 0.0)
+        ):
+            continue
 
         # Clean resolved-market settlement / redemption recovery so `LP_2A_EXCESS_HOLDING_FOR_BREAKEVEN`
         # never hangs once UMA resolves (strictly skipped on disputed/KMIA markets per D-001).
@@ -24393,7 +24493,7 @@ def step_v8_lp_2a_cover_floor_orchestrator(
                     win_out = ""
             if win_out in {"YES", "NO"}:
                 if oid_y:
-                    cy_r = ex.cancel_order(oid_y, token_id=y_tok)
+                    cy_r = _v8_cancel_sell_order_safe(ex, oid_y, y_tok, rem_y_sh)
                     cy_rm = max(m_y, _sf((cy_r or {}).get("matched"), 0.0))
                     if cy_rm > m_y + 1e-6:
                         m_y = cy_rm
@@ -24404,7 +24504,7 @@ def step_v8_lp_2a_cover_floor_orchestrator(
                     pos["ask_yes_order_id"] = ""
                     oid_y = ""
                 if oid_n:
-                    cn_r = ex.cancel_order(oid_n, token_id=n_tok)
+                    cn_r = _v8_cancel_sell_order_safe(ex, oid_n, n_tok, rem_n_sh)
                     cn_rm = max(m_n, _sf((cn_r or {}).get("matched"), 0.0))
                     if cn_rm > m_n + 1e-6:
                         m_n = cn_rm
@@ -24492,39 +24592,77 @@ def step_v8_lp_2a_cover_floor_orchestrator(
 
         # Unified exit handler for Branches (b), (c), max-TTE cap, AND partial retail fills (`0.01 < m < q_sh - 0.05`):
         if cur_floor_ps < exit_floor_ps or ws_stale or is_disputed or not enabled or missing_resting_ask or tte_over_cap:
+            if (
+                not bool(getattr(harvester, "dry_run", False))
+                and int(pos.get("_lp2a_stuck_attempts") or 0) >= 2
+                and now_f < _sf(pos.get("_lp2a_retry_after_ts"), 0.0)
+            ):
+                continue
+
+            def _confirm_purged_lp2a_cancel(
+                c_res_chk: Any,
+                oid_chk: str,
+                tok_chk: str,
+                expected_rem_chk: float,
+            ) -> bool:
+                if isinstance(c_res_chk, Mapping) and bool(c_res_chk.get("is_canceled")):
+                    return True
+                nc_r_chk = str((c_res_chk or {}).get("not_canceled_reason") or "").lower() if isinstance(c_res_chk, Mapping) else ""
+                if "already canceled or matched" not in nc_r_chk and "market is closed" not in nc_r_chk:
+                    return False
+                if not callable(getattr(ex, "get_open_orders", None)) or not callable(getattr(ex, "get_conditional_balance", None)):
+                    return False
+                try:
+                    oo_chk = ex.get_open_orders()
+                    if not isinstance(oo_chk, list):
+                        return False
+                    open_set_chk = {
+                        str(o.get("id") or o.get("orderID") or "").strip()
+                        for o in oo_chk
+                        if isinstance(o, Mapping)
+                    }
+                    if str(oid_chk) in open_set_chk:
+                        return False
+                    cb_chk = ex.get_conditional_balance(tok_chk)
+                    if not isinstance(cb_chk, (int, float)) or isinstance(cb_chk, bool):
+                        return False
+                    return abs(float(cb_chk) - max(0.0, float(expected_rem_chk))) <= 0.05
+                except Exception:
+                    return False
+
+            cancel_y_pending = False
+            cancel_n_pending = False
             if oid_y:
-                cy = ex.cancel_order(oid_y, token_id=y_tok)
-                cy_m = max(m_y, _sf((cy or {}).get("matched"), 0.0))
+                cy = _v8_cancel_sell_order_safe(ex, oid_y, y_tok, rem_y_sh)
+                cy_m = max(m_y, _sf((cy or {}).get("matched"), 0.0)) if isinstance(cy, Mapping) else m_y
                 if cy_m > m_y + 1e-6:
                     m_y = cy_m
                     pos["filled_yes_shares"] = round(m_y, 6)
                     pos["filled_yes_cash_usd"] = round(max(pos["filled_yes_cash_usd"], m_y * a_yes), 6)
-                if not bool((cy or {}).get("is_canceled")) and (m_y + already_merged_sh) < q_sh - 0.05:
-                    pos["status_note"] = "LP_2A_CANCEL_PENDING_RECONCILE"
-                    _sync_open_lp2a_position_accounting()
-                    _v8_save_harvester_state_safe(harvester)
-                    continue
-                if callable(getattr(ex, "release_inventory", None)):
-                    ex.release_inventory(reservation_id=oid_y)
-                pos["ask_yes_order_id"] = ""
-                oid_y = ""
+                exp_rem_y_chk = max(0.0, q_sh - m_y - already_merged_sh)
+                if not _confirm_purged_lp2a_cancel(cy, oid_y, y_tok, exp_rem_y_chk) and (m_y + already_merged_sh) < q_sh - 0.05:
+                    cancel_y_pending = True
+                else:
+                    if callable(getattr(ex, "release_inventory", None)):
+                        ex.release_inventory(reservation_id=oid_y)
+                    pos["ask_yes_order_id"] = ""
+                    oid_y = ""
 
             if oid_n:
-                cn = ex.cancel_order(oid_n, token_id=n_tok)
-                cn_m = max(m_n, _sf((cn or {}).get("matched"), 0.0))
+                cn = _v8_cancel_sell_order_safe(ex, oid_n, n_tok, rem_n_sh)
+                cn_m = max(m_n, _sf((cn or {}).get("matched"), 0.0)) if isinstance(cn, Mapping) else m_n
                 if cn_m > m_n + 1e-6:
                     m_n = cn_m
                     pos["filled_no_shares"] = round(m_n, 6)
                     pos["filled_no_cash_usd"] = round(max(pos["filled_no_cash_usd"], m_n * a_no), 6)
-                if not bool((cn or {}).get("is_canceled")) and (m_n + already_merged_sh) < q_sh - 0.05:
-                    pos["status_note"] = "LP_2A_CANCEL_PENDING_RECONCILE"
-                    _sync_open_lp2a_position_accounting()
-                    _v8_save_harvester_state_safe(harvester)
-                    continue
-                if callable(getattr(ex, "release_inventory", None)):
-                    ex.release_inventory(reservation_id=oid_n)
-                pos["ask_no_order_id"] = ""
-                oid_n = ""
+                exp_rem_n_chk = max(0.0, q_sh - m_n - already_merged_sh)
+                if not _confirm_purged_lp2a_cancel(cn, oid_n, n_tok, exp_rem_n_chk) and (m_n + already_merged_sh) < q_sh - 0.05:
+                    cancel_n_pending = True
+                else:
+                    if callable(getattr(ex, "release_inventory", None)):
+                        ex.release_inventory(reservation_id=oid_n)
+                    pos["ask_no_order_id"] = ""
+                    oid_n = ""
 
             if (m_y + already_merged_sh) >= q_sh - 0.05 and (m_n + already_merged_sh) >= q_sh - 0.05:
                 tot_pay_cancel = pos["filled_yes_cash_usd"] + pos["filled_no_cash_usd"] + merged_cash_usd
@@ -24535,6 +24673,18 @@ def step_v8_lp_2a_cover_floor_orchestrator(
                     close_reason="LP_2A_BOTH_ASKS_FILLED_DURING_CANCEL", res_reason="SETTLED",
                 )
                 continue
+
+            if cancel_y_pending or cancel_n_pending:
+                pos["status_note"] = "LP_2A_CANCEL_PENDING_RECONCILE"
+                pos.setdefault("_lp2a_stuck_since_ts", now_f)
+                pos["_lp2a_stuck_attempts"] = int(pos.get("_lp2a_stuck_attempts") or 0) + 1
+                pos["_lp2a_retry_after_ts"] = now_f + 3.0
+                _sync_open_lp2a_position_accounting()
+                _v8_save_harvester_state_safe(harvester)
+                continue
+
+            if str(pos.get("status_note") or "") == "LP_2A_CANCEL_PENDING_RECONCILE":
+                pos["status_note"] = ""
 
             rem_y_sh, rem_n_sh = _sync_open_lp2a_position_accounting()
             paired_rem = math.floor(min(rem_y_sh, rem_n_sh) * 100.0) / 100.0
@@ -24547,11 +24697,50 @@ def step_v8_lp_2a_cover_floor_orchestrator(
                     merged_cash_usd = round(merged_cash_usd + paired_rem, 6)
                     pos["merged_pair_shares"] = already_merged_sh
                     pos["merged_pair_cash_usd"] = merged_cash_usd
+                    if str(pos.get("status_note") or "") in {"LP_2A_MERGE_RETRY_PENDING", "LP_2A_AWAITING_RELAYER_QUOTA_RESET"}:
+                        pos["status_note"] = ""
+                    pos.pop("_lp2a_stuck_since_ts", None)
+                    pos.pop("_lp2a_stuck_attempts", None)
+                    pos.pop("_lp2a_retry_after_ts", None)
+                    pos.pop("relayer_quota_reset_ts", None)
                     rem_y_sh, rem_n_sh = _sync_open_lp2a_position_accounting()
                 else:
-                    pos["status_note"] = "LP_2A_MERGE_RETRY_PENDING"
+                    quota_exh = bool(
+                        callable(getattr(ex, "is_relayer_quota_exhausted", None))
+                        and ex.is_relayer_quota_exhausted(now_f)
+                    )
+                    if (
+                        quota_exh
+                        and not oid_y
+                        and not oid_n
+                        and abs(paired_rem - rem_y_sh) <= 0.05
+                        and abs(paired_rem - rem_n_sh) <= 0.05
+                    ):
+                        q_rst = _sf(getattr(ex, "_relayer_quota_reset_wall_ts", 0.0), 0.0)
+                        pos["status_note"] = "LP_2A_AWAITING_RELAYER_QUOTA_RESET"
+                        pos["relayer_quota_reset_ts"] = q_rst
+                        pos.setdefault("_lp2a_stuck_since_ts", now_f)
+                        pos["_lp2a_stuck_attempts"] = int(pos.get("_lp2a_stuck_attempts") or 0) + 1
+                        pos["_lp2a_retry_after_ts"] = (
+                            min(now_f + 300.0, max(now_f + 30.0, q_rst + 2.0))
+                            if q_rst > now_f
+                            else (now_f + 60.0)
+                        )
+                    else:
+                        pos["status_note"] = "LP_2A_MERGE_RETRY_PENDING"
+                        pos.setdefault("_lp2a_stuck_since_ts", now_f)
+                        att_m = int(pos.get("_lp2a_stuck_attempts") or 0) + 1
+                        pos["_lp2a_stuck_attempts"] = att_m
+                        pos["_lp2a_retry_after_ts"] = now_f + min(60.0, 3.0 * (2 ** min(4, att_m - 1)))
                     _v8_save_harvester_state_safe(harvester)
                     continue
+            else:
+                if str(pos.get("status_note") or "") in {"LP_2A_MERGE_RETRY_PENDING", "LP_2A_AWAITING_RELAYER_QUOTA_RESET"}:
+                    pos["status_note"] = ""
+                pos.pop("_lp2a_stuck_since_ts", None)
+                pos.pop("_lp2a_stuck_attempts", None)
+                pos.pop("_lp2a_retry_after_ts", None)
+                pos.pop("relayer_quota_reset_ts", None)
 
             if rem_y_sh <= 0.05 and rem_n_sh <= 0.05:
                 tot_pay_m = round(pos["filled_yes_cash_usd"] + pos["filled_no_cash_usd"] + merged_cash_usd, 6)
@@ -24694,6 +24883,7 @@ def step_v8_lp_2a_cover_floor_orchestrator(
 
     ledger = sync_harvester_capital_reservation_ledger(harvester, now_ts=now_f)
     rest_probes_used = 0
+    split_cd_map = harvester.__dict__.setdefault("_lp2a_split_fail_cooldown", {})
 
     for cand in cands_raw:
         if not isinstance(cand, Mapping):
@@ -24710,14 +24900,13 @@ def step_v8_lp_2a_cover_floor_orchestrator(
         ok_s, _ = check_v8_market_safety_guard(market_ids=(mid,), uma_statuses=(uma_st,))
         if (
             not ok_s
-            or "KMIA" in str(cand.get("slug") or cand.get("question") or "").upper()
             or mode_c != "LP_2A_COVER_FLOOR_COMPLETE_SET"
             or (opp_cls and opp_cls not in {"CLASS_A", "CLASS_B"})
             or not mid or not cid or not y_tok or not n_tok or y_tok == n_tok
         ):
             continue
         reentry_cd = getattr(harvester, "_v8_lp_2a_reentry_cd", None) or {}
-        if _sf(reentry_cd.get(mid), 0.0) > now_f or is_market_busy_for_scaling(harvester, mid):
+        if _sf(reentry_cd.get(mid), 0.0) > now_f or _sf(split_cd_map.get(cid), 0.0) > now_f or is_market_busy_for_scaling(harvester, mid):
             continue
         raw_end_c = cand.get("end_ts")
         if max_tte_sec > 0.0:
@@ -24791,6 +24980,7 @@ def step_v8_lp_2a_cover_floor_orchestrator(
             cid, float(q_int), neg_risk=neg_r_cand, up_token_id=y_tok, down_token_id=n_tok
         )
         if not isinstance(sp_res, Mapping) or not bool(sp_res.get("success")):
+            split_cd_map[cid] = now_f + 900.0
             release_harvester_candidate_reservation(harvester, res_id, reason="CANCELLED", now_ts=now_f)
             continue
         for _cb_obj in (ex, harvester):
@@ -24824,7 +25014,7 @@ def step_v8_lp_2a_cover_floor_orchestrator(
                 if isinstance(pn_res, Mapping) and bool(pn_res.get("outcome_unknown")):
                     entry_post_unk = True
                 else:
-                    cy_rb = ex.cancel_order(oid_y_new, token_id=y_tok)
+                    cy_rb = _v8_cancel_sell_order_safe(ex, oid_y_new, y_tok, float(q_int))
                     matched_y_rb = _sf((cy_rb or {}).get("matched"), 0.0) if isinstance(cy_rb, Mapping) else 0.0
                     if isinstance(cy_rb, Mapping) and bool(cy_rb.get("is_canceled")):
                         if callable(getattr(ex, "release_inventory", None)):

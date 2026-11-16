@@ -39,4 +39,10 @@ backups/
 !config/polymarket_risk_config.json
 !config/polymarket_strategy_and_risk.json
 !config/paa_autonomy_config.json
+!ops/autonomy/state/agent_registry.json
+!ops/autonomy/state/backlog.json
+!ops/autonomy/state/cycle_history.json
+!ops/autonomy/state/decisions.json
+!ops/autonomy/state/orchestration_state.json
+!ops/autonomy/state/performance_baseline.json
 .venv/
