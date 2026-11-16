@@ -1,0 +1,12 @@
+[Unit]
+Description=PAA 15-Minute Autonomous Director Timer
+
+[Timer]
+OnStartupSec=90s
+OnCalendar=*-*-* *:00/15:45
+AccuracySec=15s
+Persistent=true
+Unit=polymarket-paa-director.service
+
+[Install]
+WantedBy=timers.target

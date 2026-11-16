@@ -1,0 +1,12 @@
+[Unit]
+Description=PAA 1-Hour Strategy Analysis & Optimization Timer
+
+[Timer]
+OnStartupSec=5min
+OnCalendar=*-*-* *:07:00
+AccuracySec=30s
+Persistent=true
+Unit=polymarket-paa-hourly-opt.service
+
+[Install]
+WantedBy=timers.target

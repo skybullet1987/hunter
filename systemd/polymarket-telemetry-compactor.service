@@ -1,0 +1,18 @@
+[Unit]
+Description=Polymarket & Alpha-124 Inode-Safe Hot/Cold Telemetry Compactor
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/home/skybullet1987/quant_pipeline
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=MALLOC_ARENA_MAX=2
+ExecStart=/home/skybullet1987/quant_pipeline/venv/bin/python3 scripts/polymarket_telemetry_compactor.py
+Nice=19
+CPUWeight=20
+IOWeight=20
+MemoryMax=256M
+MemorySwapMax=0
+OOMScoreAdjust=500
+StandardOutput=append:/home/skybullet1987/quant_pipeline/data/polymarket/compactor.log
+StandardError=append:/home/skybullet1987/quant_pipeline/data/polymarket/compactor.log

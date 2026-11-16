@@ -1,0 +1,25 @@
+[Unit]
+Description=Polymarket EXP-316 Daily/Weekly Crypto Strike Convergence Shadow Engine (Isolated --no-live-triggers)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/home/skybullet1987/quant_pipeline
+Environment=PYTHONUNBUFFERED=1
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=MALLOC_ARENA_MAX=2
+Environment=PM_DISABLE_EXP316_LIVE_EMIT=1
+MemoryHigh=120M
+MemoryMax=160M
+MemorySwapMax=0
+OOMScoreAdjust=500
+CPUWeight=100
+IOWeight=100
+Nice=15
+ExecStart=/home/skybullet1987/quant_pipeline/venv/bin/python src/polymarket_research/exp316_macro_strike_shadow.py --daemon --no-live-triggers
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target

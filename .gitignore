@@ -1,0 +1,42 @@
+# Build Artifacts & Logs
+# Data marts & local scratchpads
+# Environment Secrets
+# Model Binaries & Data
+# Python environments & caches
+# Reports
+# Security & Credentials
+*.csv
+*.html
+*.json
+*.key
+*.log
+*.parquet
+*.pdf
+*.pem
+*.pkl
+*.pyc
+.env
+.env.*
+.pytest_cache/
+__pycache__/
+data/*.parquet
+data/
+*.jsonl
+*.npy
+*.pid
+catboost_info/
+mlruns/
+scratch/
+crypto_features/logs/
+production_models/
+target/
+venv/
+*.lock
+*.db
+*.cbm
+backups/
+*.bak*
+!config/polymarket_risk_config.json
+!config/polymarket_strategy_and_risk.json
+!config/paa_autonomy_config.json
+.venv/

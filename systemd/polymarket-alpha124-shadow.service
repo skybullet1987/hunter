@@ -1,0 +1,33 @@
+[Unit]
+Description=Polymarket Alpha-124 Unified Shadow Engine (#1 Weather + #2 Barrier + #4 Multi-Strike SVI + #7 Same-Oracle Dominance Boxes)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/home/skybullet1987/quant_pipeline
+Environment=PYTHONUNBUFFERED=1
+Environment=MALLOC_ARENA_MAX=2
+Environment=MALLOC_MMAP_THRESHOLD_=65536
+Environment=MALLOC_TRIM_THRESHOLD_=65536
+Environment=PM_DISABLE_SHADOW_M4_CATCHUP=1
+Environment=PM_DISABLE_SHADOW_W2_TAKER=1
+Environment=PM_UNQUARANTINE_S2_TWAP_LOCK=1
+# 2-vCPU host: keep below the live harvester + BTC/ETH recorders (1000) so shadow scans never starve
+# the latency-critical live path (CPU starvation caused recorder WS ping timeouts / slow-consumer drops).
+CPUWeight=50
+IOWeight=200
+Nice=10
+OOMScoreAdjust=500
+MemoryHigh=950M
+MemoryMax=1100M
+MemorySwapMax=0
+ExecStart=/home/skybullet1987/quant_pipeline/venv/bin/python src/polymarket_research/alpha_124_shadow_daemon.py --riskless-bridge-only
+Restart=always
+RestartSec=10
+KillSignal=SIGTERM
+KillMode=process
+TimeoutStopSec=15s
+
+[Install]
+WantedBy=default.target

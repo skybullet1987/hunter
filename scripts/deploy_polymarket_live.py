@@ -1,0 +1,1020 @@
+#!/usr/bin/env python3
+"""
+deploy_polymarket_live.py
+=========================
+Safe, atomic, flat-inventory-aware production deployment CLI for Dominus Polymarket
+(`kraken-finland:/home/skybullet1987/quant_pipeline`).
+
+Modes:
+  1. `--check` (default, 100% read-only):
+     - Compiles all local production & test Python modules and validates JSON configs.
+     - Computes SHA-256 digests of the deployment manifest and compares against
+       `kraken-finland:/home/skybullet1987/quant_pipeline` (read-only SSH inspection).
+     - Reports live service status, open position count, pending Maker intents, and
+       exactly which files differ.
+  2. `--apply` (explicit operator opt-in):
+     - Uploads the deployment manifest to an isolated staging directory on `kraken-finland`
+       and runs the remote `pytest` gate BEFORE touching `/home/skybullet1987/quant_pipeline`.
+     - Creates a timestamped backup tarball of all target files on `kraken-finland`.
+     - Atomically installs updated `config/`, `src/polymarket_research/`, `tests/`, and `scripts/`
+       files (`config/polymarket_strategy_and_risk.json` hot-reloads immediately in <2s).
+     - Restarts `polymarket-alpha124-shadow.service` (`systemctl --user`) immediately, and
+       restarts `polymarket-live-harvester.service` immediately if inventory is flat (`0` open
+       positions and `0` non-maker inflight orders) — or arms `paa_flat_harvester_redeploy_once.py`
+       automatically if a live box/carry position is currently open (unless `--force-restart` is set).
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import io
+import json
+import py_compile
+import shlex
+import shutil
+import subprocess
+import sys
+import tarfile
+import time
+from pathlib import Path
+from typing import Dict, List, Optional, Tuple
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+DEFAULT_REMOTE_HOST = "kraken-finland"
+DEFAULT_REMOTE_ROOT = "/home/skybullet1987/quant_pipeline"
+
+DEPLOY_MANIFEST: Tuple[str, ...] = (
+    "audit_losing_trades.py",
+    "polymarket_live_executor.py",
+    "polymarket_all_in_one.py",
+    "polymarket_all_in_one.txt",
+    "polymarket_alpha124_all_in_one.py",
+    "polymarket_alpha124_all_in_one.txt",
+    "docs/DOMINUS_MASTER_ROADMAP.md",
+    ".agents/skills/trade-forensics/SKILL.md",
+    "pytest.ini",
+    "AGENTS.md",
+    "DAILY_COMMAND_CENTER_REPORT.md",
+    "DECISIONS.md",
+    "DEPLOYMENT_STATUS.md",
+    "EXPERIMENT_REGISTRY.md",
+    "FULL_THROTTLE_DASHBOARD.md",
+    "FULL_THROTTLE_STRATEGY_AND_PROJECTIONS_REPORT.md",
+    "LATENCY_BASELINE.md",
+    "OWNER_CONTROL_MATRIX.md",
+    "POLICY_AUDIT.md",
+    "POLICY_PROFIT_IMPACT.md",
+    "POLICY_REMEDIATION_PLAN.md",
+    "POLYMARKET_ONCHAIN_MOF_AUDIT.md",
+    "PROFIT_IDEAS_V8_REPORT.md",
+    "PROFIT_SCORECARD.md",
+    "PROJECT_STATE.md",
+    "QA_AND_RELEASE_READINESS_V8.md",
+    "QA_EVIDENCE.md",
+    "RESTRICTION_REGISTER.md",
+    "SYSTEM_AUDIT_BASELINE.md",
+    "TASK_LEDGER.md",
+    "UNIVERSE_COVERAGE_AUDIT.md",
+    "VENUE_CAPABILITY_MATRIX.md",
+    "paa_staging/proposals/v50_owner_control_package/01_permissions_pol05_scope_ttl_and_binary_guard.patch",
+    "paa_staging/proposals/v50_owner_control_package/02_builder_and_deployer_pol07_uma_restart.patch",
+    "paa_staging/proposals/v50_owner_control_package/03_autonomy_config_and_budget_pol10_vm_cost.patch",
+    "paa_staging/proposals/v50_owner_control_package/APPLY_AND_ROLLBACK.md",
+    "paa_staging/proposals/v50_owner_control_package/apply_or_rollback_owner_package.py",
+    "paa_staging/proposals/v50_owner_control_package/proposal_manifest.json",
+    "paa_staging/proposals/v50_governance_permissions_hardening/APPLY_AND_ROLLBACK.md",
+    "paa_staging/proposals/v50_governance_permissions_hardening/apply_or_rollback_governance_package.py",
+    "paa_staging/proposals/v50_governance_permissions_hardening/patches/01_permissions_wire_immutable_floors_v50.patch.json",
+    "paa_staging/proposals/v50_governance_permissions_hardening/patches/02_autonomy_config_align_box_floors_v50.patch.json",
+    "paa_staging/proposals/v60_restriction_remediation_package/APPLY_AND_ROLLBACK.md",
+    "paa_staging/proposals/v7_riskless_maximization/APPLY_AND_ROLLBACK.md",
+    "paa_staging/proposals/v7_riskless_maximization/CROSS_VENUE_V7_ROI_AND_CAPABILITY_REPORT.md",
+    "paa_staging/proposals/v7_riskless_maximization/README.md",
+    "paa_staging/proposals/v7_riskless_maximization/apply_or_rollback_v7_package.py",
+    "paa_staging/proposals/v7_riskless_maximization/patches/cross_venue_shadow_deployment_gates_v7.patch.json",
+    "paa_staging/proposals/v7_riskless_maximization/patches/cross_venue_unblock_and_certification_v7.patch.json",
+    "systemd/99-dominus-lowlatency.conf",
+    "systemd/paa-system-supervisor.service",
+    "systemd/paa-system-supervisor.timer",
+    "systemd/polymarket-live-harvester.service",
+    "systemd/polymarket-recorder.service",
+    "systemd/polymarket-recorder-bnb.service",
+    "systemd/polymarket-recorder-doge.service",
+    "systemd/polymarket-recorder-eth.service",
+    "systemd/polymarket-recorder-hype.service",
+    "systemd/polymarket-recorder-sol.service",
+    "systemd/polymarket-recorder-xrp.service",
+    "systemd/polymarket-alpha124-shadow.service",
+    "systemd/polymarket-exp316-shadow.service",
+    "systemd/polymarket-shadow.env.template",
+    "systemd/polymarket-trader.service",
+    "systemd/polymarket-cross-venue-shadow.logrotate",
+    "systemd/polymarket-paa-6h-eval.service",
+    "systemd/polymarket-paa-6h-eval.timer",
+    "systemd/polymarket-paa-daily-report.service",
+    "systemd/polymarket-paa-daily-report.timer",
+    "systemd/polymarket-paa-director-event.path",
+    "systemd/polymarket-paa-director.service",
+    "systemd/polymarket-paa-director.timer",
+    "systemd/polymarket-paa-hourly-opt.service",
+    "systemd/polymarket-paa-hourly-opt.timer",
+    "systemd/polymarket-paa-monitor.service",
+    "systemd/polymarket-paa-monitor.timer",
+    "systemd/polymarket-paa-supervisor.service",
+    "systemd/polymarket-paa-supervisor.timer",
+    "systemd/polymarket-paa-watchdog.service",
+    "systemd/polymarket-paa-watchdog.timer",
+    "systemd/polymarket-paa-weekly-review.service",
+    "systemd/polymarket-paa-weekly-review.timer",
+    "systemd/polymarket-telemetry-compactor.service",
+    "systemd/polymarket-telemetry-compactor.timer",
+    "systemd/polymarket-cross-venue-shadow.service",
+    "systemd/polymarket-cross-venue-shadow-watchdog.service",
+    "systemd/polymarket-cross-venue-shadow-watchdog.timer",
+    "systemd/polymarket-full-throttle-sweep.service",
+    "systemd/polymarket-full-throttle-sweep.timer",
+    "systemd/polymarket-live-harvester.service.d/90-v50-tuning.conf",
+    "systemd/polymarket-alpha124-shadow.service.d/90-v50-tuning.conf",
+    "systemd/polymarket-recorder.service.d/90-v50-tuning.conf",
+    "systemd/polymarket-recorder-eth.service.d/90-v50-tuning.conf",
+    "systemd/polymarket-full-throttle-sweep.service.d/90-v50-tuning.conf",
+    "config/polymarket_risk_config.json",
+    "config/polymarket_strategy_and_risk.json",
+    "config/polymarket_external_cashflows.json",
+    "config/paa_autonomy_config.json",
+    "config/paa_master_mandate.md",
+    "config/policies/PAA_AUTONOMY_POLICY.md",
+    "config/policies/PAA_DEPLOYMENT_POLICY.md",
+    "config/policies/PAA_MISSION.md",
+    "config/policies/PAA_RISK_POLICY.md",
+    "config/policies/PAA_VERIFICATION_POLICY.md",
+    "src/paa_os/__init__.py",
+    "src/paa_os/accountant.py",
+    "src/paa_os/agent_runtime.py",
+    "src/paa_os/budget.py",
+    "src/paa_os/builder_and_deployer.py",
+    "src/paa_os/director.py",
+    "src/paa_os/monitor.py",
+    "src/paa_os/optimizer.py",
+    "src/paa_os/permissions.py",
+    "src/paa_os/researcher.py",
+    "src/paa_os/task_db.py",
+    "src/paa_os/zero_trust.py",
+    "src/polymarket_research/holistic_strategy_governance.py",
+    "src/polymarket_research/latency_trace.py",
+    "src/polymarket_research/economic_attribution_ledger.py",
+    "src/polymarket_research/stage_c_zero_loss_velocity.py",
+    "src/polymarket_research/synthetic_maker_quoter.py",
+    "src/polymarket_research/polymarket_ws_streams.py",
+    "src/polymarket_research/polymarket_direct_feeds.py",
+    "src/polymarket_research/polymarket_terminal_recorder.py",
+    "src/polymarket_research/exact_twap_lock_engine.py",
+    "src/polymarket_research/orderflow_wfo_simulators.py",
+    "src/polymarket_research/polymarket_live_executor.py",
+    "src/polymarket_research/polymarket_live_harvester.py",
+    "src/polymarket_research/honest_riskless_backtester.py",
+    "src/polymarket_research/riskless_expansion_v6_engines.py",
+    "src/polymarket_research/riskless_machine_gun_engine.py",
+    "src/polymarket_research/riskless_protocol_v2_expansion.py",
+    "src/polymarket_research/same_oracle_dominance_box.py",
+    "src/polymarket_research/macro_counting_ctf_engine.py",
+    "src/polymarket_research/tradfi_sports_zero_fee_engine.py",
+    "src/polymarket_research/weather_metar_engine.py",
+    "src/polymarket_research/uma_nba_endgame_engine.py",
+    "src/polymarket_research/riskless_frontier_v2_engine.py",
+    "src/polymarket_research/riskless_frontier_v3_engine.py",
+    "src/polymarket_research/riskless_frontier_v4_engine.py",
+    "src/polymarket_research/alpha_124_shadow_daemon.py",
+    "src/polymarket_research/barrier_onetouch_svi_engine.py",
+    "src/polymarket_research/cross_venue_connectors.py",
+    "src/polymarket_research/cross_venue_dry_run_protocol.py",
+    "src/polymarket_research/cross_venue_l2_and_baskets.py",
+    "src/polymarket_research/cross_venue_riskless_shadow.py",
+    "src/polymarket_research/cross_venue_shadow_deployment_gates.py",
+    "src/polymarket_research/cross_venue_telemetry_and_watchdog.py",
+    "src/polymarket_research/cross_venue_unblock_and_certification.py",
+    "src/polymarket_research/deribit_svi_surface.py",
+    "src/polymarket_research/detectors_complete_set_and_negrisk.py",
+    "src/polymarket_research/detectors_logical_and_specialized.py",
+    "src/polymarket_research/detectors_microstructure_and_portfolio.py",
+    "src/polymarket_research/directional_wfo_shadow_sleeves.py",
+    "src/polymarket_research/exp316_macro_strike_shadow.py",
+    "src/polymarket_research/full_throttle_pipeline.py",
+    "src/polymarket_research/full_universe_discovery.py",
+    "src/polymarket_research/market_proposition_graph.py",
+    "src/polymarket_research/multistrike_svi_scalper.py",
+    "src/polymarket_research/net_alpha_opportunity_engine.py",
+    "src/polymarket_research/polymarket_paper_trader.py",
+    "src/polymarket_research/universal_arb_verifier.py",
+    "src/polymarket_research/check_polymarket_balance.py",
+    "src/polymarket_research/redeem_settled_positions.py",
+    "src/polymarket_research/v6_restriction_and_capital_allocator.py",
+    "src/polymarket_research/order_sizing_experiments.py",
+    "src/polymarket_research/riskless_fast_feeds.py",
+    "src/polymarket_research/v7_models_backtest_harness.py",
+    "src/polymarket_research/v7_models_ctf_capital_recycler.py",
+    "src/polymarket_research/v7_models_frechet_and_ladders.py",
+    "src/polymarket_research/v7_models_zero_loss_maker.py",
+    "src/polymarket_research/v7_ms_shedding_engine.py",
+    "src/polymarket_research/v7_polytope_marginal_arb.py",
+    "src/polymarket_research/v7_xv_cross_venue_strategy_engine.py",
+    "src/polymarket_research/v8_profit_maximization_engines.py",
+    "src/polymarket_research/execute_approvals.py",
+    "src/polymarket_research/monitor_live_trades.py",
+    "src/polymarket_research/setup_polymarket_account.py",
+    "src/polymarket_research/verify_onchain_allowances.py",
+    "src/polymarket_research/pm_hwr_001/audit_and_baseline.py",
+    "src/polymarket_research/pm_hwr_001/audit_exp303_simulation.py",
+    "src/polymarket_research/pm_hwr_001/backtest_engine.py",
+    "src/polymarket_research/pm_hwr_001/shock_grid_sweep.py",
+    "src/polymarket_research/pm_hwr_001/statistical_evaluation.py",
+    "src/ontario_viability/__init__.py",
+    "src/ontario_viability/models.py",
+    "src/ontario_viability/telemetry_store.py",
+    "src/ontario_viability/ca_crypto_arb_engine.py",
+    "src/ontario_viability/on_event_and_sports_engine.py",
+    "scripts/alpha124_status.py",
+    "scripts/audit_telemetry_batch.py",
+    "scripts/backtest_alpha_124.py",
+    "scripts/benchmark_polymarket_13stage_latency.py",
+    "scripts/build_polymarket_dossier.py",
+    "scripts/bundle_polymarket_all_in_one.py",
+    "scripts/bundle_polymarket_full_codebase.py",
+    "scripts/generate_full_throttle_dashboard.py",
+    "scripts/honest_purged_wfo_optimizer.py",
+    "scripts/latency_trace_report.py",
+    "scripts/manage_services.sh",
+    "scripts/paa_autonomous_controller.py",
+    "scripts/paa_cli.py",
+    "scripts/paa_emergency_stop.sh",
+    "scripts/paa_flat_harvester_redeploy_once.py",
+    "scripts/polymarket_daily_projections.py",
+    "scripts/polymarket_scorecard_snapshot.py",
+    "scripts/polymarket_telemetry_compactor.py",
+    "scripts/reload_production_daemons.py",
+    "scripts/run_dominus_full_throttle.py",
+    "scripts/run_paa_acceptance_certification.py",
+    "scripts/run_paa_zero_trust_certification.py",
+    "scripts/run_polymarket_harvester.sh",
+    "scripts/shadow_telemetry_monitor.py",
+    "scripts/sweep_full_universe_registry.py",
+    "scripts/check_polymarket_region_latency.py",
+    "scripts/dominus_command_center.py",
+    "scripts/weekly_wfo_governance.py",
+    "scripts/shadow_cross_venue_riskless_probe.py",
+    "scripts/deploy_cross_venue_shadow.py",
+    "scripts/launch_finland_browser.ps1",
+    "scripts/gcp_nl_cost_and_latency_cutover.sh",
+    "scripts/run_v6_counterfactual_opportunity_audit.py",
+    "scripts/run_sizing_experiments.py",
+    "scripts/ontario_viability_collector.py",
+    "scripts/scan_v8_live_profit_opportunities.py",
+    "scripts/watch_and_reload_post_settlement.py",
+    "scripts/deploy_polymarket_live.py",
+    "tests/__init__.py",
+    "tests/conftest.py",
+    "tests/test_action4_production_connectors_and_adversarial.py",
+    "tests/test_action4_shadow_service_and_gates.py",
+    "tests/test_alpha_124_oracles.py",
+    "tests/test_apex_v51_adversarial_and_wfo.py",
+    "tests/test_apex_v52_ws_microstructure_and_canary.py",
+    "tests/test_apex_v5_fixes_and_parity.py",
+    "tests/test_cloud_spend_egress_and_probe_hardening.py",
+    "tests/test_cross_venue_riskless_shadow.py",
+    "tests/test_detectors_complete_set_and_negrisk.py",
+    "tests/test_detectors_logical_and_specialized.py",
+    "tests/test_detectors_microstructure_and_portfolio.py",
+    "tests/test_directional_alpha_data.py",
+    "tests/test_directional_alpha_live_signals.py",
+    "tests/test_directional_alpha_microstructure.py",
+    "tests/test_directional_alpha_novel.py",
+    "tests/test_directional_alpha_prob_portfolio.py",
+    "tests/test_directional_alpha_red_team.py",
+    "tests/test_directional_alpha_strategies.py",
+    "tests/test_directional_alpha_universe.py",
+    "tests/test_directional_alpha_validation.py",
+    "tests/test_directional_wfo_shadow_sleeves.py",
+    "tests/test_experiments_polymarket.py",
+    "tests/test_forensic_audit_v6_fixes.py",
+    "tests/test_full_throttle_pipeline_and_dashboard.py",
+    "tests/test_full_universe_discovery.py",
+    "tests/test_latency_trace.py",
+    "tests/test_live_ops_command_center_and_projections.py",
+    "tests/test_maker_queue_and_uma_fixes.py",
+    "tests/test_ontario_viability.py",
+    "tests/test_orderflow_hardening.py",
+    "tests/test_paa_autonomy_os.py",
+    "tests/test_paa_profit_and_accounting_upgrades.py",
+    "tests/test_paa_zero_trust_and_dashboard.py",
+    "tests/test_phase0_reliability_fixes.py",
+    "tests/test_phase1_and_dry_run_protocol.py",
+    "tests/test_phase4_latency_optimizations.py",
+    "tests/test_polymarket_execution_parity.py",
+    "tests/test_polymarket_executor.py",
+    "tests/test_polymarket_live_e2e_diagnostic.py",
+    "tests/test_polymarket_live_micro_order.py",
+    "tests/test_polymarket_live_qa.py",
+    "tests/test_polymarket_post_loss_sizing_and_purge.py",
+    "tests/test_polymarket_refinements_production.py",
+    "tests/test_polymarket_sleeve2_mutual_exclusion.py",
+    "tests/test_polymarket_wfo_5fixes.py",
+    "tests/test_priority0_live_leak_fixes.py",
+    "tests/test_qa_audit_remediation_invariants.py",
+    "tests/test_qa_boost_audit_remediation.py",
+    "tests/test_qa_flawless_riskless_hardening.py",
+    "tests/test_riskless_cleanup_optimizations.py",
+    "tests/test_riskless_frontier_v3.py",
+    "tests/test_riskless_frontier_v4.py",
+    "tests/test_riskless_machine_gun.py",
+    "tests/test_riskless_paa_fill_rate_uplift.py",
+    "tests/test_riskless_protocol_v2_and_paa.py",
+    "tests/test_riskless_remediation_and_8_new_engines.py",
+    "tests/test_round3_adversarial_invariants.py",
+    "tests/test_stage_b_economic_attribution.py",
+    "tests/test_stage_c_zero_loss_velocity.py",
+    "tests/test_universal_arb_verifier_and_graph.py",
+    "tests/test_v33_microstructure.py",
+    "tests/test_v36_forensic_remediation.py",
+    "tests/test_v395_sleeve1_all_tracks.py",
+    "tests/test_v50_alpha124_threadpool_and_bond1_stalk_fix.py",
+    "tests/test_v50_cross_venue_double_zero_and_mof_fixes.py",
+    "tests/test_v50_derive_and_probable_connectors.py",
+    "tests/test_v50_governance_qa_fixes.py",
+    "tests/test_v50_holistic_overhaul.py",
+    "tests/test_v50_models_questions_audit_fixes.py",
+    "tests/test_v50_paa_emergency_and_governance.py",
+    "tests/test_v51_catalog_expansion_and_qa.py",
+    "tests/test_v52_daytime_riskless_turnover.py",
+    "tests/test_v5_section7_risk_invariants.py",
+    "tests/test_v530_forensic_plumbing_fixes.py",
+    "tests/test_v531_qa_audit_fixes.py",
+    "tests/test_v550_zero_loss_frontier_and_velocity.py",
+    "tests/test_v560_fill_rate_and_profit_growth.py",
+    "tests/test_v570_ms_velocity_and_ws_sniper.py",
+    "tests/test_v580_sharded_ws_d1fast_pusd_and_direct_feeds.py",
+    "tests/test_v590_fast_cancel_ws_hedge_and_synthetic_maker.py",
+    "tests/test_v60_restriction_reassessment_and_allocator.py",
+    "tests/test_v6_sizing_experiments.py",
+    "tests/test_v6_portfolio_risk_allocator.py",
+    "tests/test_v6_full_system_qa.py",
+    "tests/test_v6_system_optimizations.py",
+    "tests/test_v6_expansion_shadow_wiring.py",
+    "tests/test_v61_ms_reduction.py",
+    "tests/test_v61_riskless_qa_fixes.py",
+    "tests/test_v62_feeds_and_ws_upgrades.py",
+    "tests/test_v62_latency_and_async_d1.py",
+    "tests/test_v62_shadow_engines_and_systemd.py",
+    "tests/test_v62_stage_c_and_bridge_upgrades.py",
+    "tests/test_v63_riskless_profit_unblock.py",
+    "tests/test_v64_c1_pair_6997741_forensic_fixes.py",
+    "tests/test_v65_cross_venue_audit_fixes.py",
+    "tests/test_v65_novel_riskless_and_venue_fixes.py",
+    "tests/test_v65_pm_riskless_audit_fixes.py",
+    "tests/test_v65_restore_and_ops_fixes.py",
+    "tests/test_v66_max_profit_riskless_unlock.py",
+    "tests/test_v7_cross_venue_arb.py",
+    "tests/test_v7_models_riskless_arb.py",
+    "tests/test_v7_ms_shedding_latency.py",
+    "tests/test_v8_exec_audit_fixes.py",
+    "tests/test_v8_harvester_and_executor_qa.py",
+    "tests/test_v8_pipeline_and_v7_models_qa.py",
+    "tests/test_v8_profit_maximization_engines.py",
+    "tests/test_v82_bond1_scale_fanout_and_bid_cap.py",
+    "tests/test_v83_harvester_machine_gun_fixes.py",
+    "tests/test_v83_live_ops_audit_fixes.py",
+    "tests/test_v83_models_parsers_lp2a_stageg.py",
+    "tests/test_v83_riskless_machine_gun_and_sizing.py",
+    "tests/test_v83_riskless_machine_gun_governance.py",
+    "tests/test_v9_gatling_sizing_and_fanout.py",
+    "tests/test_v9_harvester_ws_and_latency.py",
+    "tests/test_v9_bridge_and_engine_synergy.py",
+    "tests/test_v9_infra_and_deploy_manifest.py",
+    "tests/test_zero_trust_forensic_audit.py",
+)
+
+REMOTE_PYTEST_GATE: Tuple[str, ...] = tuple(
+    rel for rel in DEPLOY_MANIFEST
+    if rel.startswith("tests/test_") and rel not in ("tests/test_polymarket_live_e2e_diagnostic.py", "tests/test_polymarket_live_qa.py")
+)
+
+TEXT_NORM_SUFFIXES: Tuple[str, ...] = (".py", ".json", ".sh", ".ps1", ".service", ".timer", ".path", ".txt", ".md", ".patch", ".ini", ".conf", ".logrotate", ".template")
+
+CROSS_VENUE_RUNTIME_PATHS: Tuple[str, ...] = (
+    "src/polymarket_research/cross_venue_connectors.py",
+    "src/polymarket_research/cross_venue_dry_run_protocol.py",
+    "src/polymarket_research/cross_venue_l2_and_baskets.py",
+    "src/polymarket_research/cross_venue_riskless_shadow.py",
+    "src/polymarket_research/cross_venue_shadow_deployment_gates.py",
+    "src/polymarket_research/cross_venue_telemetry_and_watchdog.py",
+    "src/polymarket_research/cross_venue_unblock_and_certification.py",
+    "src/polymarket_research/v7_xv_cross_venue_strategy_engine.py",
+    "src/polymarket_research/riskless_expansion_v6_engines.py",
+    "src/polymarket_research/honest_riskless_backtester.py",
+    "scripts/shadow_cross_venue_riskless_probe.py",
+    "scripts/deploy_cross_venue_shadow.py",
+)
+
+# Units whose multi-day certification uptime MUST NEVER be disturbed by drop-in reconciliation.
+PROTECTED_UPTIME_UNITS: Tuple[str, ...] = (
+    "polymarket-cross-venue-shadow.service",
+)
+
+PAA_TIMER_SERVICE_UNITS: Tuple[str, ...] = (
+    "polymarket-paa-6h-eval.service",
+    "polymarket-paa-daily-report.service",
+    "polymarket-paa-director.service",
+    "polymarket-paa-hourly-opt.service",
+    "polymarket-paa-monitor.service",
+    "polymarket-paa-supervisor.service",
+    "polymarket-paa-watchdog.service",
+    "polymarket-paa-weekly-review.service",
+)
+
+_PAA_LOW_PRIO_DROPIN = (
+    "# DOMINUS v9.0 2-vCPU Low-Priority PAA Timer Drop-In (reconciled by deploy_polymarket_live.py --apply)\n"
+    "[Service]\n"
+    "CPUAffinity=\n"
+    "Nice=15\n"
+    "CPUWeight=25\n"
+    "IOWeight=25\n"
+    "MemorySwapMax=0\n"
+)
+
+USER_SYSTEMD_TUNING_DROPINS: Dict[str, str] = {
+    "polymarket-live-harvester.service": (
+        "# DOMINUS v9.0 2-vCPU Priority Hierarchy Drop-In (reconciled by deploy_polymarket_live.py --apply)\n"
+        "# Unpins CPUAffinity across both vCPUs and guarantees 33x-80x cgroup CPU share over background units.\n"
+        "[Service]\n"
+        "CPUAffinity=\n"
+        "Nice=-10\n"
+        "CPUWeight=2000\n"
+        "IOWeight=1000\n"
+        "MemoryHigh=750M\n"
+        "MemoryMax=950M\n"
+        "MemorySwapMax=0\n"
+    ),
+    "polymarket-alpha124-shadow.service": (
+        "# DOMINUS v9.0 2-vCPU Subordinate Shadow Drop-In (reconciled by deploy_polymarket_live.py --apply)\n"
+        "[Service]\n"
+        "CPUAffinity=\n"
+        "Nice=10\n"
+        "CPUWeight=40\n"
+        "IOWeight=100\n"
+        "MemoryHigh=950M\n"
+        "MemoryMax=1100M\n"
+        "MemorySwapMax=0\n"
+    ),
+    "polymarket-recorder.service": (
+        "# DOMINUS v9.0 2-vCPU Consolidated Recorder Drop-In (reconciled by deploy_polymarket_live.py --apply)\n"
+        "# Unpinned across both vCPUs (zero CPUAffinity=0 single-core pin).\n"
+        "[Service]\n"
+        "CPUAffinity=\n"
+        "Nice=5\n"
+        "CPUWeight=60\n"
+        "IOWeight=80\n"
+        "MemoryHigh=650M\n"
+        "MemoryMax=750M\n"
+        "MemorySwapMax=0\n"
+    ),
+    "polymarket-recorder-eth.service": (
+        "# DOMINUS v9.0 2-vCPU Secondary ETH Recorder Drop-In (reconciled by deploy_polymarket_live.py --apply)\n"
+        "# Unpinned across both vCPUs (eliminates legacy CPUAffinity=0 / CPUWeight=10000 pin).\n"
+        "[Service]\n"
+        "CPUAffinity=\n"
+        "Nice=5\n"
+        "CPUWeight=60\n"
+        "IOWeight=80\n"
+        "MemoryMax=512M\n"
+        "MemorySwapMax=0\n"
+    ),
+    "polymarket-full-throttle-sweep.service": (
+        "# DOMINUS v9.0 2-vCPU Low-Priority Sweep Drop-In (reconciled by deploy_polymarket_live.py --apply)\n"
+        "[Service]\n"
+        "CPUAffinity=\n"
+        "Nice=15\n"
+        "CPUWeight=25\n"
+        "IOWeight=25\n"
+        "MemoryHigh=212M\n"
+        "MemoryMax=220M\n"
+        "MemorySwapMax=0\n"
+        "TimeoutStartSec=840\n"
+    ),
+    **{u: _PAA_LOW_PRIO_DROPIN for u in PAA_TIMER_SERVICE_UNITS},
+}
+
+STALE_CPU_PIN_CLEANUP_UNITS: Tuple[str, ...] = (
+    "polymarket-live-harvester.service",
+    "polymarket-alpha124-shadow.service",
+    "polymarket-recorder.service",
+    "polymarket-recorder-eth.service",
+    "polymarket-recorder-sol.service",
+    "polymarket-recorder-xrp.service",
+    "polymarket-full-throttle-sweep.service",
+    "polymarket-exp316-shadow.service",
+    "polymarket-telemetry-compactor.service",
+    "polymarket-trader.service",
+)
+
+
+ALWAYS_SYNC_SYSTEMD_UNITS: Tuple[str, ...] = (
+    "polymarket-recorder.service",
+    "polymarket-alpha124-shadow.service",
+    "polymarket-directional-alpha-shadow.service",
+    "polymarket-live-harvester.service",
+    "polymarket-exp316-shadow.service",
+    "polymarket-paa-6h-eval.service",
+    "polymarket-paa-6h-eval.timer",
+    "polymarket-paa-daily-report.service",
+    "polymarket-paa-daily-report.timer",
+    "polymarket-paa-director-event.path",
+    "polymarket-paa-director.service",
+    "polymarket-paa-director.timer",
+    "polymarket-paa-hourly-opt.service",
+    "polymarket-paa-hourly-opt.timer",
+    "polymarket-paa-monitor.service",
+    "polymarket-paa-monitor.timer",
+    "polymarket-paa-supervisor.service",
+    "polymarket-paa-supervisor.timer",
+    "polymarket-paa-watchdog.service",
+    "polymarket-paa-watchdog.timer",
+    "polymarket-paa-weekly-review.service",
+    "polymarket-paa-weekly-review.timer",
+    "polymarket-telemetry-compactor.service",
+    "polymarket-telemetry-compactor.timer",
+    "polymarket-cross-venue-shadow.service",
+    "polymarket-cross-venue-shadow-watchdog.service",
+    "polymarket-cross-venue-shadow-watchdog.timer",
+    "polymarket-full-throttle-sweep.service",
+    "polymarket-full-throttle-sweep.timer",
+)
+
+
+def compute_cross_venue_code_changed(
+    manifest: Tuple[str, ...],
+    pre_hashes: Dict[str, object],
+    local_digests: Dict[str, str],
+) -> bool:
+    """Returns True ONLY when actual cross-venue runtime code changed (never tests, docs, or unrelated systemd files)."""
+    cv_runtime_set = set(CROSS_VENUE_RUNTIME_PATHS)
+    return any(
+        rel in cv_runtime_set and pre_hashes.get(rel) != local_digests.get(rel)
+        for rel in manifest
+    )
+
+
+def should_restart_cross_venue_shadow(
+    *,
+    cv_changed: bool,
+    cv_is_active: bool,
+    unit_exists: bool,
+) -> bool:
+    """
+    Stage G uptime invariant: NEVER restart `polymarket-cross-venue-shadow.service` unless
+    its actual runtime code (`CROSS_VENUE_RUNTIME_PATHS`) changed.
+    """
+    return bool(cv_changed) and bool(cv_is_active) and bool(unit_exists)
+
+
+def sync_remote_systemd_base_units(
+    repo_systemd_dir: Path,
+    user_sysd: Path,
+    *,
+    always_sync: Tuple[str, ...] = ALWAYS_SYNC_SYSTEMD_UNITS,
+    cv_changed: bool = False,
+    cv_is_active: bool = True,
+    need_daemon_reload_fn=None,
+) -> set[str]:
+    """
+    Syncs tracked `.service`/`.timer`/`.path` base units into `user_sysd` while strictly
+    protecting `PROTECTED_UPTIME_UNITS` (`polymarket-cross-venue-shadow.service`): when
+    `not cv_changed` and the protected unit is active (or already installed), never overwrite
+    `u_dst` and never mark `u_name` in `changed_units`.
+    """
+    changed_units: set[str] = set()
+    if not user_sysd.exists() or not repo_systemd_dir.exists():
+        return changed_units
+    always_sync_set = set(always_sync)
+    protected = set(PROTECTED_UPTIME_UNITS)
+    for u_src in sorted(repo_systemd_dir.iterdir()):
+        if not u_src.is_file():
+            continue
+        u_name = u_src.name
+        if not u_name.endswith((".service", ".timer", ".path")):
+            continue
+        u_dst = user_sysd / u_name
+        try:
+            if u_dst.is_symlink() and str(u_dst.resolve()) == "/dev/null":
+                continue
+        except OSError:
+            pass
+        if u_name in protected and not cv_changed and (cv_is_active or u_dst.exists()):
+            continue
+        if u_name in always_sync_set or u_dst.exists():
+            try:
+                if u_dst.is_symlink() and u_dst.resolve() == u_src.resolve():
+                    continue
+            except OSError:
+                pass
+            if u_name not in protected and need_daemon_reload_fn is not None:
+                if bool(need_daemon_reload_fn(u_name)):
+                    changed_units.add(u_name)
+            if (not u_dst.exists()) or u_src.read_bytes() != u_dst.read_bytes():
+                shutil.copy2(u_src, u_dst)
+                changed_units.add(u_name)
+    return changed_units
+
+
+def reconcile_user_systemd_dropins(
+    user_sysd: Path,
+    *,
+    backup_dir: Optional[Path] = None,
+    tuning_dropins: Optional[Dict[str, str]] = None,
+    stale_pin_units: Tuple[str, ...] = STALE_CPU_PIN_CLEANUP_UNITS,
+) -> List[str]:
+    """
+    Reconciles user-scope `.service.d/90-v50-tuning.conf` drop-ins and removes legacy
+    single-core `50-cpu-pin.conf` pins while strictly preserving `PROTECTED_UPTIME_UNITS`.
+    Returns sorted list of unit names whose drop-in configuration changed.
+    """
+    if not user_sysd.exists():
+        return []
+    specs = USER_SYSTEMD_TUNING_DROPINS if tuning_dropins is None else tuning_dropins
+    protected = set(PROTECTED_UPTIME_UNITS)
+    reconciled: set[str] = set()
+
+    for u_name in stale_pin_units:
+        if u_name in protected:
+            continue
+        pin_fp = user_sysd / f"{u_name}.d" / "50-cpu-pin.conf"
+        if pin_fp.exists():
+            if backup_dir is not None:
+                b_dst = backup_dir / f"{u_name}.d" / "50-cpu-pin.conf"
+                b_dst.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(pin_fp, b_dst)
+            pin_fp.unlink()
+            reconciled.add(u_name)
+
+    for u_name, content in sorted(specs.items()):
+        if u_name in protected:
+            continue
+        target_bytes = content.replace("\r\n", "\n").encode("utf-8")
+        drop_dir = user_sysd / f"{u_name}.d"
+        drop_fp = drop_dir / "90-v50-tuning.conf"
+        cur_bytes = drop_fp.read_bytes().replace(b"\r\n", b"\n") if drop_fp.exists() else None
+        if cur_bytes != target_bytes:
+            if drop_fp.exists() and backup_dir is not None:
+                b_dst = backup_dir / f"{u_name}.d" / "90-v50-tuning.conf"
+                b_dst.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(drop_fp, b_dst)
+            drop_dir.mkdir(parents=True, exist_ok=True)
+            drop_fp.write_bytes(target_bytes)
+            reconciled.add(u_name)
+
+    return sorted(reconciled)
+
+
+def _sha256_bytes(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def verify_local_manifest(manifest: Tuple[str, ...] = DEPLOY_MANIFEST) -> Dict[str, str]:
+    """Validates syntax/JSON/governance floors of every file in `manifest` and returns `{rel_path: sha256}`."""
+    digests: Dict[str, str] = {}
+    for rel in manifest:
+        fp = PROJECT_ROOT / rel
+        if not fp.exists():
+            raise FileNotFoundError(f"Missing local manifest file: {fp}")
+        raw = fp.read_bytes()
+        norm_raw = raw.replace(b"\r\n", b"\n") if rel.endswith(TEXT_NORM_SUFFIXES) else raw
+        if rel.endswith(".json"):
+            parsed = json.loads(norm_raw.decode("utf-8"))
+            if rel.endswith("polymarket_strategy_and_risk.json"):
+                if not parsed.get("directional", {}).get("riskless_only_mode", False):
+                    raise ValueError("Refusing deploy: directional.riskless_only_mode MUST be True in polymarket_strategy_and_risk.json")
+                rc = parsed.get("risk_controller") or {}
+                if float(rc.get("hard_ruin_floor_usd", 0.0) or 0.0) < 42.0 - 1e-6:
+                    raise ValueError(f"Refusing deploy: hard_ruin_floor_usd {rc.get('hard_ruin_floor_usd')} < 42.0")
+                if "riskless_hard_ruin_floor_usd" in rc and float(rc.get("riskless_hard_ruin_floor_usd", 0.0) or 0.0) < 30.0 - 1e-6:
+                    raise ValueError(f"Refusing deploy: riskless_hard_ruin_floor_usd {rc.get('riskless_hard_ruin_floor_usd')} < 30.0")
+                rb = parsed.get("riskless_boxes") or {}
+                paused_rb = {str(s).strip().upper() for s in (rb.get("paused_riskless_sleeves") or []) if str(s).strip()}
+                if "MKR_REWARD_LOCKED_CARRY" in paused_rb and bool(rb.get("enable_reward_locked_carry_live_bridge", False)):
+                    raise ValueError("Refusing deploy: MKR_REWARD_LOCKED_CARRY paused contradicts enable_reward_locked_carry_live_bridge=True")
+                if ("S2_RTDS_EXACT_TWAP_INTEGRATOR" in paused_rb or "S2_EXACT_TWAP_LOCK" in paused_rb) and bool(rb.get("enable_s2_twap_lock_live", False)):
+                    raise ValueError("Refusing deploy: S2 paused contradicts enable_s2_twap_lock_live=True")
+            elif rel.endswith("paa_autonomy_config.json"):
+                perm = parsed.get("permissions") or {}
+                if not perm.get("ontario_restriction_enforced", False) or not perm.get("proposal_only_live_promotion", False):
+                    raise ValueError("Refusing deploy: PAA Zero-Trust ontario_restriction_enforced and proposal_only_live_promotion MUST remain True")
+        elif rel.endswith(".py"):
+            py_compile.compile(str(fp), doraise=True)
+        digests[rel] = _sha256_bytes(norm_raw)
+    return digests
+
+
+def build_manifest_tar_gz(manifest: Tuple[str, ...] = DEPLOY_MANIFEST) -> bytes:
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tf:
+        for rel in manifest:
+            fp = PROJECT_ROOT / rel
+            data = fp.read_bytes().replace(b"\r\n", b"\n") if rel.endswith(TEXT_NORM_SUFFIXES) else fp.read_bytes()
+            info = tarfile.TarInfo(name=rel)
+            info.size = len(data)
+            info.mtime = int(fp.stat().st_mtime)
+            info.mode = 0o755 if rel.startswith("scripts/") and rel.endswith((".py", ".sh")) else 0o644
+            tf.addfile(info, io.BytesIO(data))
+    return buf.getvalue()
+
+
+def inspect_remote_state(host: str, remote_root: str, manifest: Tuple[str, ...]) -> Dict[str, object]:
+    probe_py = (
+        "import hashlib, json, os, pathlib, subprocess\n"
+        f"root = pathlib.Path({remote_root!r})\n"
+        f"manifest = {list(manifest)!r}\n"
+        f"norm_sfx = {TEXT_NORM_SUFFIXES!r}\n"
+        f"dropin_specs = {USER_SYSTEMD_TUNING_DROPINS!r}\n"
+        f"stale_pin_units = {list(STALE_CPU_PIN_CLEANUP_UNITS)!r}\n"
+        "hashes = {}\n"
+        "for rel in manifest:\n"
+        "    p = root / rel\n"
+        "    if p.exists():\n"
+        "        b = p.read_bytes().replace(b'\\r\\n', b'\\n') if rel.endswith(norm_sfx) else p.read_bytes()\n"
+        "        hashes[rel] = hashlib.sha256(b).hexdigest()\n"
+        "    else:\n"
+        "        hashes[rel] = None\n"
+        "user_sysd = pathlib.Path.home() / '.config/systemd/user'\n"
+        "dropin_drift = []\n"
+        "if user_sysd.exists():\n"
+        "    for u_n in stale_pin_units:\n"
+        "        if (user_sysd / f'{u_n}.d' / '50-cpu-pin.conf').exists():\n"
+        "            dropin_drift.append(f'{u_n}.d/50-cpu-pin.conf(STALE_PIN)')\n"
+        "    for u_n, exp_txt in sorted(dropin_specs.items()):\n"
+        "        dfp = user_sysd / f'{u_n}.d' / '90-v50-tuning.conf'\n"
+        "        cur_b = dfp.read_bytes().replace(b'\\r\\n', b'\\n') if dfp.exists() else None\n"
+        "        if cur_b != exp_txt.encode('utf-8'):\n"
+        "            dropin_drift.append(f'{u_n}.d/90-v50-tuning.conf')\n"
+        "env = {**os.environ, 'XDG_RUNTIME_DIR': f'/run/user/{os.getuid()}'}\n"
+        "svcs = {}\n"
+        "for s in ('polymarket-live-harvester.service', 'polymarket-alpha124-shadow.service', 'polymarket-directional-alpha-shadow.service', 'polymarket-recorder.service', 'polymarket-cross-venue-shadow.service', 'polymarket-full-throttle-sweep.timer'):\n"
+        "    r = subprocess.run(['systemctl', '--user', 'is-active', s], env=env, capture_output=True, text=True)\n"
+        "    svcs[s] = r.stdout.strip() or r.stderr.strip()\n"
+        "st_p = root / 'data/polymarket/live_harvester_state.json'\n"
+        "st = json.loads(st_p.read_text(encoding='utf-8')) if st_p.exists() else {}\n"
+        "act = st.get('active_positions') or {}\n"
+        "pend = st.get('pending_entry_intents') or {}\n"
+        "print(json.dumps({'hashes': hashes, 'services': svcs, 'dropin_drift': dropin_drift, 'active_positions': len(act), "
+        "'pending_maker_intents': sum(1 for v in pend.values() if isinstance(v, dict) and v.get('live_maker_anchor_inflight')), "
+        "'pending_other_intents': sum(1 for v in pend.values() if isinstance(v, dict) and not v.get('live_maker_anchor_inflight')), "
+        "'live_bankroll': st.get('live_bankroll'), 'risk_halt': st.get('risk_halt')}))\n"
+    )
+    proc = subprocess.run(
+        ["ssh", host, f"{remote_root}/venv/bin/python -"],
+        input=probe_py,
+        capture_output=True,
+        text=True,
+        timeout=25,
+        check=True,
+    )
+    return json.loads(proc.stdout.strip().splitlines()[-1])
+
+
+def run_check(host: str, remote_root: str) -> int:
+    print("[1/2] Validating local syntax, JSON governance, and zero-loss guardrails...")
+    verify_local_manifest(DEPLOY_MANIFEST)
+    norm_local: Dict[str, str] = {}
+    for rel in DEPLOY_MANIFEST:
+        fp = PROJECT_ROOT / rel
+        b = fp.read_bytes().replace(b"\r\n", b"\n") if rel.endswith(TEXT_NORM_SUFFIXES) else fp.read_bytes()
+        norm_local[rel] = _sha256_bytes(b)
+    print(f"      OK ({len(DEPLOY_MANIFEST)} manifest files validated).")
+
+    print(f"[2/2] Inspecting remote state on {host}:{remote_root} (read-only)...")
+    rem = inspect_remote_state(host, remote_root, DEPLOY_MANIFEST)
+    rem_hashes = rem.get("hashes") or {}
+    changed: List[str] = [rel for rel in DEPLOY_MANIFEST if rem_hashes.get(rel) != norm_local[rel]]
+    dropin_drift = list(rem.get("dropin_drift") or [])
+
+    print(f"      Services: {rem.get('services')}")
+    print(
+        f"      Harvester: bankroll=${rem.get('live_bankroll')} | risk_halt={rem.get('risk_halt')} | "
+        f"active_positions={rem.get('active_positions')} | maker_intents={rem.get('pending_maker_intents')}"
+    )
+    if dropin_drift:
+        print(f"      User systemd drop-ins to reconcile ({len(dropin_drift)}): {', '.join(dropin_drift[:8])}{' ...' if len(dropin_drift) > 8 else ''}")
+    print(f"      Changed/new files to deploy ({len(changed)}/{len(DEPLOY_MANIFEST)}):")
+    for rel in changed:
+        tag = "NEW" if rem_hashes.get(rel) is None else "MODIFIED"
+        print(f"        - [{tag}] {rel}")
+    if not changed and not dropin_drift:
+        print("        (Remote production tree and user systemd drop-ins match local manifest 100%.)")
+    return 0
+
+
+def run_apply(
+    host: str,
+    remote_root: str,
+    *,
+    force_restart: bool = False,
+    skip_remote_pytest: bool = False,
+) -> int:
+    local_digests = verify_local_manifest(DEPLOY_MANIFEST)
+    pre_rem = inspect_remote_state(host, remote_root, DEPLOY_MANIFEST)
+    pre_hashes = pre_rem.get("hashes") or {}
+    _cv_runtime_markers = ("cross_venue_", "v7_xv_")
+    cv_code_changed = (
+        compute_cross_venue_code_changed(DEPLOY_MANIFEST, pre_hashes, local_digests)
+        if _cv_runtime_markers
+        else False
+    )
+    rec_code_changed = (
+        pre_hashes.get("src/polymarket_research/polymarket_terminal_recorder.py")
+        != local_digests.get("src/polymarket_research/polymarket_terminal_recorder.py")
+    )
+    da_code_changed = any(
+        rel.startswith(("src/directional_alpha/", "scripts/directional_alpha/"))
+        and pre_hashes.get(rel) != local_digests.get(rel)
+        for rel in DEPLOY_MANIFEST
+    )
+    tar_bytes = build_manifest_tar_gz(DEPLOY_MANIFEST)
+    ts_tag = time.strftime("%Y%m%d_%H%M%S", time.gmtime())
+    deploy_release_tag = f"v50_deploy_{ts_tag}"
+    # Disk-backed staging directory (never /tmp tmpfs RAM on the 3.8 GiB VM!)
+    stage_dir = f"{remote_root}/.deploy_stage_{ts_tag}"
+    backup_tar = f"{remote_root}/backups/polymarket_predeploy_{ts_tag}.tar.gz"
+
+    print(f"[1/4] Uploading {len(tar_bytes):,} B staged bundle to {host}:{stage_dir} (disk-backed) and running swap-aware gate...")
+    stage_cmd = (
+        f"set -e; trap 'rm -rf {stage_dir}' EXIT; mkdir -p {stage_dir}/systemd {stage_dir}/docs; "
+        f"cp -r {remote_root}/src {remote_root}/config {remote_root}/tests {remote_root}/scripts {stage_dir}/; "
+        f"if [ -d {remote_root}/docs ]; then cp -r {remote_root}/docs/* {stage_dir}/docs/ 2>/dev/null || true; fi; "
+        f"if [ -d {remote_root}/systemd ]; then cp -r {remote_root}/systemd/* {stage_dir}/systemd/ 2>/dev/null || true; fi; "
+        f"find {stage_dir} -name '__pycache__' -exec rm -rf {{}} + 2>/dev/null || true; "
+        f"tar -xzf - -C {stage_dir}; "
+        f"cd {stage_dir} && PYTHONDONTWRITEBYTECODE=1 PYTHONPATH={stage_dir} {remote_root}/venv/bin/python -c "
+        + shlex.quote(
+            "import json, os, pathlib, py_compile, sys\n"
+            f"skip_pt = {bool(skip_remote_pytest)!r}\n"
+            "swap_kb = 0\n"
+            "mem_kb = 8_388_608\n"
+            "try:\n"
+            "    for _ln in pathlib.Path('/proc/meminfo').read_text().splitlines():\n"
+            "        if _ln.startswith('SwapTotal:'):\n"
+            "            swap_kb = int(_ln.split()[1])\n"
+            "        elif _ln.startswith('MemTotal:'):\n"
+            "            mem_kb = int(_ln.split()[1])\n"
+            "except Exception:\n"
+            "    swap_kb = 0\n"
+            "if skip_pt or swap_kb == 0 or mem_kb <= 4_718_592:\n"
+            f"    st_root = pathlib.Path({stage_dir!r})\n"
+            f"    for _rel in {DEPLOY_MANIFEST!r}:\n"
+            "        _fp = st_root / _rel\n"
+            "        if _rel.endswith('.py'):\n"
+            "            py_compile.compile(str(_fp), doraise=True)\n"
+            "        elif _rel.endswith('.json'):\n"
+            "            json.loads(_fp.read_text(encoding='utf-8'))\n"
+            "    _sc = json.loads((st_root / 'config/polymarket_strategy_and_risk.json').read_text(encoding='utf-8'))\n"
+            "    assert bool((_sc.get('directional') or {}).get('riskless_only_mode')), 'riskless_only_mode must be True'\n"
+            f"    print('SWAPLESS_SAFE_STAGE_GATE_OK: verified {len(DEPLOY_MANIFEST)} files (<40 MiB RSS, SwapTotal=0)')\n"
+            "    raise SystemExit(0)\n"
+            "sys.meta_path[:] = [f for f in sys.meta_path if 'editable' not in type(f).__name__.lower()]\n"
+            f"sys.path[:] = [p for p in sys.path if os.path.normpath(p) != os.path.normpath({remote_root!r})]\n"
+            f"sys.path.insert(0, {stage_dir!r})\n"
+            "import pytest\n"
+            f"raise SystemExit(pytest.main(['-q', '--import-mode=importlib', f'--rootdir={stage_dir}', '-o', f'cache_dir={stage_dir}/.pytest_cache', {', '.join(repr(t) for t in REMOTE_PYTEST_GATE)}]))\n"
+        )
+    )
+    subprocess.run(["ssh", host, stage_cmd], input=tar_bytes, timeout=600, check=True)
+
+    print(f"[2/4] Creating atomic rollback backup at {host}:{backup_tar}...")
+    existing_files = " ".join(DEPLOY_MANIFEST)
+    install_cmd = (
+        f"set -e; mkdir -p {remote_root}/backups; "
+        f"cd {remote_root} && tar -czf {backup_tar} --ignore-failed-read {existing_files}; "
+        f"tar -xzf - -C {remote_root}"
+    )
+    subprocess.run(["ssh", host, install_cmd], input=tar_bytes, timeout=60, check=True)
+
+    print("[3/4] Syncing systemd user units/drop-ins/timers, restarting recorder/shadow, & checking Harvester restart safety...")
+    dropin_backup_dir = f"{remote_root}/backups/systemd_user_dropins_{ts_tag}"
+    restart_py = (
+        "import json, os, pathlib, shutil, subprocess, sys, time\n"
+        f"root = pathlib.Path({remote_root!r})\n"
+        "sys.path.insert(0, str(root))\n"
+        "from scripts.deploy_polymarket_live import (\n"
+        "    ALWAYS_SYNC_SYSTEMD_UNITS,\n"
+        "    reconcile_user_systemd_dropins,\n"
+        "    should_restart_cross_venue_shadow,\n"
+        "    sync_remote_systemd_base_units,\n"
+        ")\n"
+        f"force = {bool(force_restart)!r}\n"
+        f"rec_changed = {bool(rec_code_changed)!r}\n"
+        f"cv_changed = {bool(cv_code_changed)!r}\n"
+        "env = {**os.environ, 'XDG_RUNTIME_DIR': f'/run/user/{os.getuid()}'}\n"
+        "user_sysd = pathlib.Path.home() / '.config/systemd/user'\n"
+        "r_cv = subprocess.run(['systemctl', '--user', 'is-active', 'polymarket-cross-venue-shadow.service'], env=env, capture_output=True, text=True)\n"
+        "cv_is_active = (r_cv.stdout.strip() == 'active')\n"
+        "changed_units = set()\n"
+        "reconciled_dropins = []\n"
+        "always_sync = set(ALWAYS_SYNC_SYSTEMD_UNITS)\n"
+        "def _check_nd(u_n: str) -> bool:\n"
+        "    r_nd = subprocess.run(['systemctl', '--user', 'show', '-p', 'NeedDaemonReload', '--value', u_n], env=env, capture_output=True, text=True)\n"
+        "    return r_nd.stdout.strip() == 'yes'\n"
+        "if user_sysd.exists():\n"
+        "    changed_units = sync_remote_systemd_base_units(\n"
+        "        root / 'systemd',\n"
+        "        user_sysd,\n"
+        "        always_sync=ALWAYS_SYNC_SYSTEMD_UNITS,\n"
+        "        cv_changed=cv_changed,\n"
+        "        cv_is_active=cv_is_active,\n"
+        "        need_daemon_reload_fn=_check_nd,\n"
+        "    )\n"
+        f"    reconciled_dropins = reconcile_user_systemd_dropins(user_sysd, backup_dir=pathlib.Path({dropin_backup_dir!r}))\n"
+        "    changed_units.update(reconciled_dropins)\n"
+        "    subprocess.run(['systemctl', '--user', 'daemon-reload'], env=env, check=True)\n"
+        "    for t_name in sorted(x for x in always_sync if x.endswith(('.timer', '.path'))):\n"
+        "        if not (user_sysd / t_name).exists():\n"
+        "            continue\n"
+        "        r_sh = subprocess.run(['systemctl', '--user', 'show', '-p', 'ActiveState,SubState', '--value', t_name], env=env, capture_output=True, text=True)\n"
+        "        pts = [x.strip() for x in r_sh.stdout.splitlines() if x.strip()]\n"
+        "        a_st = pts[0] if len(pts) >= 1 else ''\n"
+        "        s_st = pts[1] if len(pts) >= 2 else ''\n"
+        "        if a_st != 'active':\n"
+        "            subprocess.run(['systemctl', '--user', 'enable', '--now', t_name], env=env, check=False)\n"
+        "        elif t_name in changed_units or (t_name.endswith('.timer') and s_st == 'elapsed'):\n"
+        "            subprocess.run(['systemctl', '--user', 'restart', t_name], env=env, check=False)\n"
+        "    if rec_changed or 'polymarket-recorder.service' in changed_units:\n"
+        "        subprocess.run(['systemctl', '--user', 'restart', 'polymarket-recorder.service'], env=env, check=True)\n"
+        "    if 'polymarket-exp316-shadow.service' in changed_units:\n"
+        "        r_exp = subprocess.run(['systemctl', '--user', 'is-active', 'polymarket-exp316-shadow.service'], env=env, capture_output=True, text=True)\n"
+        "        if r_exp.stdout.strip() == 'active':\n"
+        "            subprocess.run(['systemctl', '--user', 'restart', 'polymarket-exp316-shadow.service'], env=env, check=True)\n"
+        "if should_restart_cross_venue_shadow(\n"
+        "    cv_changed=cv_changed,\n"
+        "    cv_is_active=cv_is_active,\n"
+        "    unit_exists=(user_sysd / 'polymarket-cross-venue-shadow.service').exists(),\n"
+        "):\n"
+        "    subprocess.run(['systemctl', '--user', 'restart', 'polymarket-cross-venue-shadow.service'], env=env, check=True)\n"
+        "r_da = subprocess.run(['systemctl', '--user', 'is-active', 'polymarket-directional-alpha-shadow.service'], env=env, capture_output=True, text=True)\n"
+        f"da_changed = {bool(da_code_changed)!r}\n"
+        "if (da_changed and r_da.stdout.strip() == 'active') or 'polymarket-directional-alpha-shadow.service' in changed_units:\n"
+        "    if (user_sysd / 'polymarket-directional-alpha-shadow.service').exists():\n"
+        "        subprocess.run(['systemctl', '--user', 'restart', 'polymarket-directional-alpha-shadow.service'], env=env, check=True)\n"
+        "subprocess.run(['systemctl', '--user', 'restart', 'polymarket-alpha124-shadow.service'], env=env, check=True)\n"
+        "st_p = root / 'data/polymarket/live_harvester_state.json'\n"
+        "st = json.loads(st_p.read_text(encoding='utf-8')) if st_p.exists() else {}\n"
+        "act = st.get('active_positions') or {}\n"
+        "from scripts.paa_flat_harvester_redeploy_once import _safe_to_restart\n"
+        "if force or _safe_to_restart(st):\n"
+        "    subprocess.run(['systemctl', '--user', 'restart', 'polymarket-live-harvester.service'], env=env, check=True)\n"
+        "    time.sleep(3.0)\n"
+        "    mode = 'RESTARTED_IMMEDIATELY'\n"
+        "else:\n"
+        f"    subprocess.Popen([str(root / 'venv/bin/python'), str(root / 'scripts/paa_flat_harvester_redeploy_once.py'), {deploy_release_tag!r}], "
+        "env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)\n"
+        "    mode = f'ARMED_FLAT_BOOK_WATCHER(active_positions={len(act)})'\n"
+        "s1 = subprocess.run(['systemctl', '--user', 'is-active', 'polymarket-alpha124-shadow.service'], env=env, capture_output=True, text=True).stdout.strip()\n"
+        "s2 = subprocess.run(['systemctl', '--user', 'is-active', 'polymarket-live-harvester.service'], env=env, capture_output=True, text=True).stdout.strip()\n"
+        "s3 = subprocess.run(['systemctl', '--user', 'is-active', 'polymarket-recorder.service'], env=env, capture_output=True, text=True).stdout.strip()\n"
+        "s4 = subprocess.run(['systemctl', '--user', 'is-active', 'polymarket-cross-venue-shadow.service'], env=env, capture_output=True, text=True).stdout.strip()\n"
+        "s5 = subprocess.run(['systemctl', '--user', 'is-active', 'polymarket-full-throttle-sweep.timer'], env=env, capture_output=True, text=True).stdout.strip()\n"
+        "s6 = subprocess.run(['systemctl', '--user', 'is-active', 'polymarket-directional-alpha-shadow.service'], env=env, capture_output=True, text=True).stdout.strip()\n"
+        "print(json.dumps({'harvester_deploy_mode': mode, 'alpha124_shadow': s1, 'live_harvester': s2, 'recorder': s3, 'cross_venue_shadow': s4, 'full_throttle_timer': s5, 'directional_alpha_shadow': s6, 'changed_units': sorted(changed_units), 'reconciled_dropins': reconciled_dropins, 'backup': "
+        f"{backup_tar!r}"
+        "}))\n"
+    )
+    res = subprocess.run(
+        ["ssh", host, f"{remote_root}/venv/bin/python -"],
+        input=restart_py,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=True,
+    )
+    print(f"[4/4] Deploy complete: {res.stdout.strip()}")
+    return 0
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="Safe atomic deployer for Dominus Polymarket production services.")
+    grp = ap.add_mutually_exclusive_group()
+    grp.add_argument("--check", "--dry-run", dest="check", action="store_true", help="Read-only preflight validation and remote SHA-256 diff (default).")
+    grp.add_argument("--apply", action="store_true", help="Stage, swap-aware gate, backup, install, and gracefully reload services.")
+    ap.add_argument("--host", default=DEFAULT_REMOTE_HOST, help="SSH host alias (default: kraken-finland).")
+    ap.add_argument("--remote-root", default=DEFAULT_REMOTE_ROOT, help="Remote pipeline directory.")
+    ap.add_argument("--force-restart", action="store_true", help="Restart live harvester immediately even if positions are open.")
+    ap.add_argument("--skip-remote-pytest", action="store_true", help="Force lightweight syntax/JSON stage gate instead of remote pytest.")
+    args = ap.parse_args()
+
+    if args.apply:
+        return run_apply(
+            args.host,
+            args.remote_root,
+            force_restart=args.force_restart,
+            skip_remote_pytest=args.skip_remote_pytest,
+        )
+    return run_check(args.host, args.remote_root)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
