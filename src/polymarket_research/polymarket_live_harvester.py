@@ -6416,6 +6416,7 @@ class PolymarketLiveHarvester:
                 "CAL1_DEADLINE_SURVIVAL_AND_SCALAR_LADDER_BOX",
                 "LP1_NFL_EXACT_MARGIN_AND_ML_SPREAD_BOX",
                 "CRY_INC1_SAME_ORACLE_BINANCE_INCLUSION",
+                "FED1_CENTRAL_BANK_LP_BOX",
             }
             _grad_ok, own_grad, _grad_rsn = evaluate_d1_and_r0_box_graduation_gate(
                 self,
@@ -7789,7 +7790,11 @@ class PolymarketLiveHarvester:
             _partner_tok_mkr = str(
                 candidate_box.get("partner_held_token_id")
                 or candidate_box.get("leg_b_token_id")
-                or (opp_a if sleeve_src == "C1_BINARY_COMPLETE_SET" else "")
+                or (
+                    opp_a
+                    if sleeve_src in {"C1_BINARY_COMPLETE_SET", "MKR_REWARD_COMPLETE_SET_SHIELD"}
+                    else ""
+                )
                 or ""
             ).strip()
             _held_partner_mkr_sh, _partner_cost_ps_mkr, _inv_leg_cap_mkr = 0.0, 0.0, 0.998

@@ -212,7 +212,7 @@ class TestV82Bond1ScaleFanoutAndBidCap(unittest.TestCase):
             now_ts=now_u,
             cap_usd=80.0,
         )
-        self.assertAlmostEqual(s2_bud, round(collat_u * 0.12, 2), places=2)
+        self.assertAlmostEqual(s2_bud, round(collat_u * float(rb["s2_max_candle_nav_pct"]), 2), places=2)
 
     def test_sll_maker_bg_task_ceiling_allows_12_plus_concurrent_slots(self) -> None:
         GLOBAL_GOVERNANCE_MANAGER.maybe_reload(force=True)

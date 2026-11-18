@@ -410,9 +410,10 @@ class TestLiveStrategyConfigGovernanceAlignment(unittest.TestCase):
         self.assertTrue((strat.get("directional") or {}).get("riskless_only_mode"))
         self.assertIn("MKR_REWARD_LOCKED_CARRY", paused)
         self.assertFalse(rb.get("enable_reward_locked_carry_live_bridge", True))
-        self.assertIn("S2_RTDS_EXACT_TWAP_INTEGRATOR", paused)
-        self.assertIn("S2_EXACT_TWAP_LOCK", paused)
-        self.assertFalse(rb.get("enable_s2_twap_lock_live", True))
+        self.assertNotIn("S2_RTDS_EXACT_TWAP_INTEGRATOR", paused)
+        self.assertNotIn("S2_EXACT_TWAP_LOCK", paused)
+        self.assertTrue(rb.get("enable_s2_twap_lock_live", False))
+        self.assertLessEqual(float(rb.get("s2_max_candle_nav_pct", 1.0)), 0.05)
         self.assertGreaterEqual(float((strat.get("risk_controller") or {}).get("hard_ruin_floor_usd", 0.0)), 42.0)
 
         gate = PermissionGate()
@@ -546,6 +547,9 @@ class TestStagedGovernancePermissionsHardening(unittest.TestCase):
 
                 # 5. Paused-vs-live contradiction caught even when baseline & candidate match
                 contra = json.loads(json.dumps(live_strat))
+                contra["riskless_boxes"]["paused_riskless_sleeves"] = list(
+                    dict.fromkeys([*(contra["riskless_boxes"].get("paused_riskless_sleeves") or []), "S2_EXACT_TWAP_LOCK"])
+                )
                 contra["riskless_boxes"]["enable_s2_twap_lock_live"] = True
                 ok, viol = gate.inspect_config_envelope(contra, contra)
                 self.assertFalse(ok)
@@ -665,6 +669,9 @@ class TestDeployManifestAndBundleInvariants(unittest.TestCase):
                     dpl.verify_local_manifest(("config/polymarket_strategy_and_risk.json",))
 
             bad_s2 = json.loads(json.dumps(base_strat))
+            bad_s2["riskless_boxes"]["paused_riskless_sleeves"] = list(
+                dict.fromkeys([*(bad_s2["riskless_boxes"].get("paused_riskless_sleeves") or []), "S2_EXACT_TWAP_LOCK"])
+            )
             bad_s2["riskless_boxes"]["enable_s2_twap_lock_live"] = True
             (cfg_dir / "polymarket_strategy_and_risk.json").write_text(json.dumps(bad_s2), encoding="utf-8")
             with mock.patch.object(dpl, "PROJECT_ROOT", tmp_root):

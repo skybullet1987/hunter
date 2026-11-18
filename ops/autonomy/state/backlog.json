@@ -1,24 +1,5 @@
 [
   {
-    "item_id": "OPT-014",
-    "title": "Multi-Slate NegRisk NR_M1 Cross-Event Partition Sweeper & Sub-Minute Maker FIFO Queue Re-Peg Optimizer ($271->$500 SCALE Tier)",
-    "strategy_regime": "R0",
-    "category": "R0_OPPORTUNITY_DISCOVERY",
-    "status": "READY",
-    "assigned_agent": "r0-quant-opportunity-hunter",
-    "priority_score": 1.494,
-    "expected_net_ev_usd_per_day": 1.12,
-    "evidence_quality": 0.9,
-    "execution_feasibility": 0.88,
-    "capital_efficiency": 1.28,
-    "implementation_risk": 0.14,
-    "live_mandate_eligible": true,
-    "governance_verdict": "APPROVED_FOR_BACKLOG",
-    "created_at_utc": "2026-11-18T14:18:55.440105+00:00",
-    "updated_at_utc": "2026-11-18T14:18:55.440105+00:00",
-    "checkpoint_notes": ""
-  },
-  {
     "item_id": "OPT-006",
     "title": "Stage G 168h Cross-Venue Read-Only Shadow Completion & Ontario-Compliant Venue Fee/Slippage Audit (ForecastEx / STX)",
     "strategy_regime": "R1",
@@ -54,6 +35,25 @@
     "governance_verdict": "APPROVED_FOR_BACKLOG",
     "created_at_utc": "2026-11-18T18:24:31.790058+00:00",
     "updated_at_utc": "2026-11-18T18:24:31.790058+00:00",
+    "checkpoint_notes": ""
+  },
+  {
+    "item_id": "OPT-017",
+    "title": "Owner-Authorized Multi-Sleeve R0 & <=5% NAV Guarded R1 Fleet Activation (S2 TWAP Lock, SP1/SP3/SP4/N1/FED1/LP1 2-Leg Boxes, Multi-Slate NR_M1/NR2 Convert, SP2 Endgame, B2 Barrier NO & Hedged MKR_REWARD_COMPLETE_SET_SHIELD \u2014 PCL-018)",
+    "strategy_regime": "R0",
+    "category": "R0_OPPORTUNITY_DISCOVERY",
+    "status": "VERIFIED_COMPLETE",
+    "assigned_agent": "r0-quant-opportunity-hunter",
+    "priority_score": 5.3078,
+    "expected_net_ev_usd_per_day": 2.85,
+    "evidence_quality": 0.97,
+    "execution_feasibility": 0.96,
+    "capital_efficiency": 1.44,
+    "implementation_risk": 0.08,
+    "live_mandate_eligible": true,
+    "governance_verdict": "APPROVED_FOR_BACKLOG",
+    "created_at_utc": "2026-11-18T20:37:37.481196+00:00",
+    "updated_at_utc": "2026-11-18T20:37:37.481196+00:00",
     "checkpoint_notes": ""
   },
   {
@@ -187,6 +187,25 @@
     "governance_verdict": "APPROVED_FOR_BACKLOG",
     "created_at_utc": "2026-11-18T03:26:05.421199+00:00",
     "updated_at_utc": "2026-11-18T14:18:55.440105+00:00",
+    "checkpoint_notes": ""
+  },
+  {
+    "item_id": "OPT-014",
+    "title": "Multi-Slate NegRisk NR_M1 Cross-Event Partition Sweeper & Sub-Minute Maker FIFO Queue Re-Peg Optimizer ($271->$500 SCALE Tier)",
+    "strategy_regime": "R0",
+    "category": "R0_OPPORTUNITY_DISCOVERY",
+    "status": "VERIFIED_COMPLETE",
+    "assigned_agent": "r0-quant-opportunity-hunter",
+    "priority_score": 1.494,
+    "expected_net_ev_usd_per_day": 1.12,
+    "evidence_quality": 0.9,
+    "execution_feasibility": 0.88,
+    "capital_efficiency": 1.28,
+    "implementation_risk": 0.14,
+    "live_mandate_eligible": true,
+    "governance_verdict": "APPROVED_FOR_BACKLOG",
+    "created_at_utc": "2026-11-18T14:18:55.440105+00:00",
+    "updated_at_utc": "2026-11-18T20:37:37.481196+00:00",
     "checkpoint_notes": ""
   },
   {

@@ -3174,7 +3174,8 @@ class TestV81LiveLossMonitorAndRisklessGovernance(unittest.TestCase):
         _, snap = mgr.maybe_reload(force=True)
         rb = snap["riskless_boxes"]
         self.assertIs(rb["enable_wprune1_weather_maker_live"], False)
-        self.assertIs(rb["enable_s2_twap_lock_live"], False)
+        self.assertIs(rb["enable_s2_twap_lock_live"], True)
+        self.assertLessEqual(float(rb["s2_max_candle_nav_pct"]), 0.05)
         self.assertIs(rb["enable_v8_ws_flash_split_overround"], False)
         self.assertIsInstance(rb["enable_live_synth_split_router"], bool)
         self.assertIsInstance(rb["enable_v8_lp_2a_cover_floor_complete_set"], bool)
@@ -3195,16 +3196,30 @@ class TestV81LiveLossMonitorAndRisklessGovernance(unittest.TestCase):
             client = object()
 
         live_harv = SimpleNamespace(dry_run=False, executor=_UnmockedExec(), active_positions={}, closed_positions=[])
-        veto_s2_taker = check_strict_pure_riskless_candidate_gate(
+        veto_unanchored_s2 = check_strict_pure_riskless_candidate_gate(
             live_harv,
             {"box_type": "SINGLE_LEG_LOCK", "sleeve_source": "S2_RTDS_EXACT_TWAP_INTEGRATOR", "p_model": 1.0},
             rb,
             is_maker=False,
         )
+        self.assertIn("PURE_RISKLESS_S2_UNANCHORED_TWAP_BLOCKED", str(veto_unanchored_s2))
+
+        snap_s2_off = json.loads(json.dumps(snap))
+        snap_s2_off["riskless_boxes"]["enable_s2_twap_lock_live"] = False
+        snap_s2_off["riskless_boxes"]["paused_riskless_sleeves"] = list(
+            dict.fromkeys([*(snap_s2_off["riskless_boxes"].get("paused_riskless_sleeves") or []), "S2_RTDS_EXACT_TWAP_INTEGRATOR"])
+        )
+        rb_off = snap_s2_off["riskless_boxes"]
+        veto_s2_taker = check_strict_pure_riskless_candidate_gate(
+            live_harv,
+            {"box_type": "SINGLE_LEG_LOCK", "sleeve_source": "S2_RTDS_EXACT_TWAP_INTEGRATOR", "p_model": 1.0},
+            rb_off,
+            is_maker=False,
+        )
         veto_s2_maker = check_strict_pure_riskless_candidate_gate(
             live_harv,
             {"box_type": "SINGLE_LEG_MAKER_LOCK", "sleeve_source": "S2_RTDS_EXACT_TWAP_INTEGRATOR", "p_model": 1.0},
-            rb,
+            rb_off,
             is_maker=True,
         )
         self.assertIn("PURE_RISKLESS_S2_TWAP_LIVE_DISABLED", str(veto_s2_taker))
@@ -3307,7 +3322,7 @@ class TestV81LiveLossMonitorAndRisklessGovernance(unittest.TestCase):
                     "INT_S2": {"market_id": "M_S2", "sleeve_source": "S2_RTDS_EXACT_TWAP_INTEGRATOR", "live_maker_anchor_inflight": True},
                     "INT_B1": {"market_id": "M_B1", "sleeve_source": "BOND1_UMA_RESOLUTION_CARRY", "live_maker_anchor_inflight": True},
                 }
-                with mock.patch.object(GLOBAL_GOVERNANCE_MANAGER, "maybe_reload", return_value=(True, snap)):
+                with mock.patch.object(GLOBAL_GOVERNANCE_MANAGER, "maybe_reload", return_value=(True, snap_s2_off)):
                     reloaded = asyncio.run(hv._apply_governance_hot_reload(time.time()))
                 self.assertTrue(reloaded)
                 self.assertEqual(len(preempted), 1)
@@ -3409,6 +3424,7 @@ class TestV81LiveLossMonitorAndRisklessGovernance(unittest.TestCase):
                             "closed_positions": [],
                             "pending_entry_intents": {
                                 "I_WP": {"sleeve_source": "W_PRUNE1_DEAD_NO_BOND", "live_maker_anchor_inflight": True},
+                                "I_GAS": {"sleeve_source": "GAS1_AAA_GASOLINE_LOCK", "live_maker_anchor_inflight": True},
                                 "I_S2": {"sleeve_source": "S2_RTDS_EXACT_TWAP_INTEGRATOR", "live_maker_anchor_inflight": True},
                             },
                         },

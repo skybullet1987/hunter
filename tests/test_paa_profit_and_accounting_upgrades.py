@@ -914,9 +914,9 @@ def test_strict_riskless_only_mode_and_paused_fee_sports_sleeves(tmp_path, monke
     assert "SOC2_EXACT_SCORE_2D_LATTICE" in snap["riskless_boxes"]["paused_riskless_sleeves"]
     assert "SOC1_THREE_WAY_REGULATION_SYNTHETIC_BOX" in snap["riskless_boxes"]["paused_riskless_sleeves"]
     assert "SOC1_THREE_WAY_REGULATION_BOX" in snap["riskless_boxes"]["paused_riskless_sleeves"]
-    assert "S2_RTDS_EXACT_TWAP_INTEGRATOR" in snap["riskless_boxes"]["paused_riskless_sleeves"]
-    assert "S2_EXACT_TWAP_LOCK" in snap["riskless_boxes"]["paused_riskless_sleeves"]
-    assert snap["riskless_boxes"].get("enable_s2_twap_lock_live") is False
+    assert "MKR_REWARD_LOCKED_CARRY" in snap["riskless_boxes"]["paused_riskless_sleeves"]
+    assert snap["riskless_boxes"].get("enable_s2_twap_lock_live") is True
+    assert float(snap["riskless_boxes"].get("s2_max_candle_nav_pct", 1.0)) <= 0.05
 
     h = plh.PolymarketLiveHarvester(dry_run=True, max_price_ceiling=0.81, max_tte=2400.0, allowed_assets={"BTC", "ETH", "SOL"})
     h.dry_run = False
@@ -956,13 +956,13 @@ def test_strict_riskless_only_mode_and_paused_fee_sports_sleeves(tmp_path, monke
     assert len(cand_lines) == 1
     assert json.loads(cand_lines[0])["reason_blocked"] == "RISKLESS_ONLY_MODE_SHADOW"
 
-    # Paused fee-sports & S2 sleeves (SOC2, SOC1, S2) are deterministically blocked in live mode
+    # Paused fee-sports & unhedged sleeves (SOC2, SOC1, MKR_REWARD_LOCKED_CARRY, CM_B3) are deterministically blocked in live mode
     for sl_paused in (
         "SOC2_EXACT_SCORE_2D_LATTICE",
         "SOC1_THREE_WAY_REGULATION_SYNTHETIC_BOX",
         "SOC1_THREE_WAY_REGULATION_BOX",
-        "S2_RTDS_EXACT_TWAP_INTEGRATOR",
-        "S2_EXACT_TWAP_LOCK",
+        "MKR_REWARD_LOCKED_CARRY",
+        "CM_B3_PYTH_BARRIER_BOX",
     ):
         res_b = h.maybe_execute_graduated_d1_box({
             "box_id": f"TEST_{sl_paused}", "box_type": "SPORTS_CORRIDOR",

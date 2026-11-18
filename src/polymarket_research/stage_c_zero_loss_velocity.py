@@ -108,10 +108,18 @@ PURE_RISKLESS_DOMINANCE_AND_MERGE_SLEEVES = frozenset(
         "ZEROFEE1_C1_COMPLETE_SET",
         "NR2_CONVERT_NO_SUBSET_ARB",
         "NR_M1_DEAD_SEED_OVERROUND",
+        "SP1_NBA_ZERO_FEE_BOX",
         "SP3_SPORTS_CORRIDOR_DOMINANCE_BOX",
         "SP4_SUBPERIOD_CLINCH_AND_PROP_EXPANSION",
         "CAL1_DEADLINE_SURVIVAL_AND_SCALAR_LADDER_BOX",
         "COND1_MACRO_PARTITION_BOX",
+        "N1_NEGRISK_CROSS_BOX",
+        "FED1_CENTRAL_BANK_LP_BOX",
+        "LP1_CROSS_MARKET_PARTITION_IMPLICATION_BOX",
+        "AFF1_FROZEN_SUBPERIOD_COLLAPSE",
+        "TW1_COUNTING_TRUNCATION_AND_BOX",
+        "XV_SUBSET_NO_2LEG_BOX",
+        "MKR_REWARD_COMPLETE_SET_SHIELD",
     }
 )
 
@@ -228,6 +236,7 @@ BRIDGE_CERTIFIED_ADDITIONAL_2LEG_SLEEVES = frozenset(
         "ZEROFEE1_C1_COMPLETE_SET",
         "V7_CALENDAR_MONOTONE_BOX",
         "LP_2A_COVER_FLOOR_COMPLETE_SET",
+        "MKR_REWARD_COMPLETE_SET_SHIELD",
     }
 )
 
@@ -358,6 +367,7 @@ def is_verified_full_throttle_2leg_box(candidate_box: Mapping[str, Any]) -> bool
         return False
     if btype in {"SINGLE_LEG_LOCK", "SINGLE_LEG_MAKER_LOCK"} and sl_src in {
         "C1_BINARY_COMPLETE_SET",
+        "MKR_REWARD_COMPLETE_SET_SHIELD",
         "D1_SAME_ORACLE_DOMINANCE_BOX",
         "CAL1_DEADLINE_SURVIVAL_AND_SCALAR_LADDER_BOX",
         "COND1_MACRO_PARTITION_BOX",
@@ -365,7 +375,11 @@ def is_verified_full_throttle_2leg_box(candidate_box: Mapping[str, Any]) -> bool
         partner_tok = str(
             candidate_box.get("partner_held_token_id")
             or candidate_box.get("leg_b_token_id")
-            or (candidate_box.get("leg_a_opp_token_id") if sl_src == "C1_BINARY_COMPLETE_SET" else "")
+            or (
+                candidate_box.get("leg_a_opp_token_id")
+                if sl_src in {"C1_BINARY_COMPLETE_SET", "MKR_REWARD_COMPLETE_SET_SHIELD"}
+                else ""
+            )
             or ""
         ).strip()
         inv_m = candidate_box.get("verified_wallet_inventory")
@@ -373,7 +387,7 @@ def is_verified_full_throttle_2leg_box(candidate_box: Mapping[str, Any]) -> bool
             (isinstance(inv_m, Mapping) and _sf(inv_m.get(partner_tok), 0.0) > 0.0)
             or bool(candidate_box.get("inventory_backed_completion"))
             or bool(candidate_box.get("partner_held_token_id"))
-            or sl_src == "C1_BINARY_COMPLETE_SET"
+            or sl_src in {"C1_BINARY_COMPLETE_SET", "MKR_REWARD_COMPLETE_SET_SHIELD"}
         )
         t_e_1l = _sf(candidate_box.get("t_early_ts", candidate_box.get("leg_a_deadline_ts")), 0.0)
         t_l_1l = _sf(candidate_box.get("t_late_ts", candidate_box.get("leg_b_deadline_ts")), 0.0)
@@ -384,7 +398,12 @@ def is_verified_full_throttle_2leg_box(candidate_box: Mapping[str, Any]) -> bool
         ):
             return False
         return bool(tok_a and partner_tok and tok_a != partner_tok and has_inv_hint)
-    if sl_src in {"C1_BINARY_COMPLETE_SET", "ZEROFEE1_C1_COMPLETE_SET", "LP_2A_COVER_FLOOR_COMPLETE_SET"} or btype in {
+    if sl_src in {
+        "C1_BINARY_COMPLETE_SET",
+        "ZEROFEE1_C1_COMPLETE_SET",
+        "LP_2A_COVER_FLOOR_COMPLETE_SET",
+        "MKR_REWARD_COMPLETE_SET_SHIELD",
+    } or btype in {
         "COMPLETE_SET",
         "C1_BINARY_COMPLETE_SET",
     }:
@@ -761,6 +780,7 @@ def check_strict_pure_riskless_candidate_gate(
         and sl_src in {
             "C1_BINARY_COMPLETE_SET",
             "ZEROFEE1_C1_COMPLETE_SET",
+            "MKR_REWARD_COMPLETE_SET_SHIELD",
             "D1_SAME_ORACLE_DOMINANCE_BOX",
             "CAL1_DEADLINE_SURVIVAL_AND_SCALAR_LADDER_BOX",
             "COND1_MACRO_PARTITION_BOX",
@@ -801,7 +821,11 @@ def check_strict_pure_riskless_candidate_gate(
             opp_tid_c1 = str(
                 candidate_box.get("partner_held_token_id")
                 or candidate_box.get("leg_b_token_id")
-                or (candidate_box.get("leg_a_opp_token_id") if sl_src == "C1_BINARY_COMPLETE_SET" else "")
+                or (
+                    candidate_box.get("leg_a_opp_token_id")
+                    if sl_src in {"C1_BINARY_COMPLETE_SET", "MKR_REWARD_COMPLETE_SET_SHIELD"}
+                    else ""
+                )
                 or ""
             ).strip()
             req_sh_c1 = max(1e-6, _sf(candidate_box.get("net_paired_shares", candidate_box.get("min_order_shares", candidate_box.get("shares"))), 1.0))
@@ -872,7 +896,14 @@ def check_strict_pure_riskless_candidate_gate(
         )
         if (cm == "NR2_PURE_CASH_CONVERT" or pure_free_tail) and sl_src in {"", "NR2_CONVERT_NO_SUBSET_ARB", "NR2_2LEG_CONVERT_NO_SUBSET_ARB"} and len(no_legs) == 2:
             return None
-        if cm == "NR_M1_DEAD_SEED_OVERROUND" and sl_src in {"", "NR_M1_DEAD_SEED_OVERROUND"} and len(no_legs) == 1:
+        if (
+            cm == "NR_M1_DEAD_SEED_OVERROUND"
+            and len(no_legs) == 1
+            and (
+                sl_src in {"", "NR_M1_DEAD_SEED_OVERROUND", "TW1_COUNTING_TRUNCATION_AND_BOX"}
+                or bool(candidate_box.get("nr_m1_zero_loss_verified")) is True
+            )
+        ):
             return None
         if (
             cm == "NR3_SYNTHETIC_ALL_YES_OVERROUND"
@@ -910,6 +941,27 @@ def check_strict_pure_riskless_candidate_gate(
             ):
                 return f"PURE_RISKLESS_S2_UNANCHORED_TWAP_BLOCKED:{sl_src}:p={p_s2:.4f}:rem={rem_s2:.1f}:n={n_lk_s2}:w={w_lk_s2:.2f}"
             return None
+        if sl_src == "MKR_REWARD_COMPLETE_SET_SHIELD":
+            if not bool(rb_cfg.get("enable_mkr_reward_complete_set_shield", True)):
+                return "PURE_RISKLESS_REWARD_SHIELD_DISABLED"
+            p_rw = _sf(candidate_box.get("p_model"), 0.0)
+            fr_rw = _sf(candidate_box.get("leg_a_fee_rate", candidate_box.get("fee_rate")), 0.0)
+            if (
+                p_rw >= 0.9995
+                and fr_rw <= 1e-9
+                and not bool(candidate_box.get("dispute_risk", False))
+                and (
+                    candidate_box.get("uma_proposed_verified") is True
+                    or candidate_box.get("deterministic_clinch_verified") is True
+                )
+            ):
+                return None
+            return f"PURE_RISKLESS_UNHEDGED_REWARD_SHIELD_BLOCKED:p={p_rw:.4f}"
+        if sl_src == "SP4_SUBPERIOD_CLINCH_AND_PROP_EXPANSION":
+            p_sp4 = _sf(candidate_box.get("p_model"), 0.0)
+            if candidate_box.get("deterministic_clinch_verified") is True and p_sp4 >= 0.9999:
+                return None
+            return f"PURE_RISKLESS_SP4_SINGLE_LEG_REQUIRES_VERIFIED_FINAL_CLINCH:{p_sp4:.4f}"
         if sl_src in POST_CLINCH_SINGLE_LEG_SLEEVES:
             p_mod = _sf(candidate_box.get("p_model"), 0.0)
             if (
@@ -1003,9 +1055,16 @@ def check_strict_pure_riskless_candidate_gate(
         "ZEROFEE1_C1_COMPLETE_SET",
         "LP_2A_COVER_FLOOR_COMPLETE_SET",
         "SP1_NBA_ZERO_FEE_BOX",
+        "SP3_SPORTS_CORRIDOR_DOMINANCE_BOX",
         "SP4_SUBPERIOD_CLINCH_AND_PROP_EXPANSION",
         "CAL1_DEADLINE_SURVIVAL_AND_SCALAR_LADDER_BOX",
         "COND1_MACRO_PARTITION_BOX",
+        "N1_NEGRISK_CROSS_BOX",
+        "FED1_CENTRAL_BANK_LP_BOX",
+        "LP1_CROSS_MARKET_PARTITION_IMPLICATION_BOX",
+        "AFF1_FROZEN_SUBPERIOD_COLLAPSE",
+        "TW1_COUNTING_TRUNCATION_AND_BOX",
+        "XV_SUBSET_NO_2LEG_BOX",
     }:
         return f"PURE_RISKLESS_SLEEVE_NOT_ALLOWLISTED:{sl_src or 'UNKNOWN'}"
     if btype not in {
@@ -1014,9 +1073,13 @@ def check_strict_pure_riskless_candidate_gate(
         "COMPLETE_SET",
         "C1_BINARY_COMPLETE_SET",
         "NBA_DOMINANCE",
+        "SPORTS_CORRIDOR",
         "MACRO_DOMINANCE",
         "LADDER_MONO",
         "BARRIER_MONO",
+        "NEGRISK_2LEG",
+        "COUNTING_DOMINANCE",
+        "EXACT_EQUIVALENCE",
     }:
         return f"PURE_RISKLESS_BOX_TYPE_NOT_ALLOWLISTED:{btype or 'UNKNOWN'}"
 
@@ -1025,7 +1088,12 @@ def check_strict_pure_riskless_candidate_gate(
     mid_b = str(candidate_box.get("leg_b_market_id") or "").strip()
     tok_a = str(candidate_box.get("leg_a_token_id") or "").strip()
     tok_b = str(candidate_box.get("leg_b_token_id") or "").strip()
-    if sl_src in {"C1_BINARY_COMPLETE_SET", "ZEROFEE1_C1_COMPLETE_SET", "LP_2A_COVER_FLOOR_COMPLETE_SET"} or btype in {
+    if sl_src in {
+        "C1_BINARY_COMPLETE_SET",
+        "ZEROFEE1_C1_COMPLETE_SET",
+        "LP_2A_COVER_FLOOR_COMPLETE_SET",
+        "MKR_REWARD_COMPLETE_SET_SHIELD",
+    } or btype in {
         "COMPLETE_SET",
         "C1_BINARY_COMPLETE_SET",
     }:
@@ -1034,19 +1102,26 @@ def check_strict_pure_riskless_candidate_gate(
         if (cid_a and cid_b and cid_a != cid_b) or (mid_a and mid_b and mid_a != mid_b) or (tok_a and tok_b and tok_a == tok_b):
             return "PURE_RISKLESS_C1_CONDITION_MISMATCH"
     else:
+        if (mid_a and mid_b and mid_a == mid_b) or (tok_a and tok_b and tok_a == tok_b):
+            return "PURE_RISKLESS_DUPLICATE_TOKEN_LEGS"
         k_lo = _sf(candidate_box.get("k_low", candidate_box.get("leg_a_strike")), 0.0)
         k_hi = _sf(candidate_box.get("k_high", candidate_box.get("leg_b_strike")), 0.0)
         if sl_src == "SP1_NBA_ZERO_FEE_BOX" or btype == "NBA_DOMINANCE":
-            if sl_src != "SP1_NBA_ZERO_FEE_BOX" or btype != "NBA_DOMINANCE":
+            if btype != "NBA_DOMINANCE" or sl_src not in {
+                "SP1_NBA_ZERO_FEE_BOX",
+                "AFF1_FROZEN_SUBPERIOD_COLLAPSE",
+                "SP4_SUBPERIOD_CLINCH_AND_PROP_EXPANSION",
+            }:
                 return f"PURE_RISKLESS_BOX_TYPE_NOT_ALLOWLISTED:{sl_src}:{btype}"
             fr_nba = max(_sf(candidate_box.get("leg_a_fee_rate"), 0.0), _sf(candidate_box.get("leg_b_fee_rate"), 0.0))
             if fr_nba > 1e-9:
                 return f"PURE_RISKLESS_SP1_REQUIRES_ZERO_FEE:{fr_nba:.4f}"
-            if (mid_a and mid_b and mid_a == mid_b) or (tok_a and tok_b and tok_a == tok_b):
-                return "PURE_RISKLESS_DUPLICATE_TOKEN_LEGS"
             if _sf(candidate_box.get("box_cost_net"), 0.0) >= 1.0:
                 return "PURE_RISKLESS_NONPOSITIVE_BOX_EDGE"
-        if sl_src == "SP4_SUBPERIOD_CLINCH_AND_PROP_EXPANSION":
+        if btype == "SPORTS_CORRIDOR":
+            if _sf(candidate_box.get("middle_width_pts"), 0.0) < -1e-9:
+                return "PURE_RISKLESS_NEGATIVE_SPORTS_CORRIDOR"
+        elif sl_src == "SP4_SUBPERIOD_CLINCH_AND_PROP_EXPANSION":
             # Require explicit .5-hook strict corridor L < U so ties/stat adjustments never double-zero
             if k_hi <= k_lo + 1e-9 or abs((k_lo * 2.0) - round(k_lo * 2.0)) > 1e-6 or abs(k_lo - round(k_lo)) < 1e-6:
                 return f"PURE_RISKLESS_SP4_REQUIRES_HALF_HOOK_CORRIDOR:{k_lo}:{k_hi}"
@@ -2203,6 +2278,18 @@ STANDING_MANDATE_R0_BOX_SLEEVES: frozenset[str] = frozenset(
         "FT_DUP1_EXACT_CROSS_EVENT_BOX",
         "FT_STRIKE1_VERIFIED_DOMINANCE_BOX",
         "TAIL_BOUNDARY_001_ARB",
+        "TW1_COUNTING_TRUNCATION_AND_BOX",
+        "XV_SUBSET_NO_2LEG_BOX",
+        "MKR_REWARD_COMPLETE_SET_SHIELD",
+    }
+)
+
+GUARDED_R1_CANARY_SLEEVES: frozenset[str] = frozenset(
+    {
+        "S2_EXACT_TWAP_LOCK",
+        "S2_RTDS_EXACT_TWAP_INTEGRATOR",
+        "SP2_NBA_ENDGAME_LOCK",
+        "B2_BARRIER_NO_LOCK",
     }
 )
 
@@ -2210,6 +2297,7 @@ INVENTORY_BACKED_MAKER_R0_SLEEVES: frozenset[str] = frozenset(
     {
         "C1_BINARY_COMPLETE_SET",
         "ZEROFEE1_C1_COMPLETE_SET",
+        "MKR_REWARD_COMPLETE_SET_SHIELD",
         "D1_SAME_ORACLE_DOMINANCE_BOX",
         "CAL1_DEADLINE_SURVIVAL_AND_SCALAR_LADDER_BOX",
         "COND1_MACRO_PARTITION_BOX",
@@ -2265,6 +2353,8 @@ def evaluate_sll_maker_r0_graduation_gate(
     lv_c, lv_w, lv_l, lv_pnl = harvester._live_sleeve_graduation_stats(sl_u)
     if lv_l > 0:
         return False, False, f"SINGLE_LEG_MAKER_NOT_GRADUATED:{sl_u}"
+    if sl_u in GUARDED_R1_CANARY_SLEEVES and int(sl_rec_s.get("losses", 0) or 0) > 0:
+        return False, False, f"R1_AUTO_DISARMED_ON_LOSS:{sl_u}"
 
     lv_grad8 = lv_l == 0 and lv_c >= 8 and lv_w == lv_c and lv_pnl > 0.0
     lv_no_loss_3 = lv_l == 0 and lv_c >= 3 and lv_w == lv_c and lv_pnl > 0.0
@@ -2340,6 +2430,36 @@ def evaluate_sll_maker_r0_graduation_gate(
             and (enforce_paused_mkr or no_l_s)
         ):
             return True, True, ""
+        if (not dry_run or enforce_paused_mkr) and no_l_s:
+            if (
+                sl_u == "MKR_REWARD_COMPLETE_SET_SHIELD"
+                and bool(rb_mkr_gov.get("enable_mkr_reward_complete_set_shield", True))
+                and p_mod >= 0.9995
+                and (
+                    candidate_box.get("uma_proposed_verified") is True
+                    or candidate_box.get("deterministic_clinch_verified") is True
+                )
+            ):
+                return True, True, ""
+            if sl_u == "SP2_NBA_ENDGAME_LOCK" and p_mod >= 0.9992:
+                return True, True, ""
+            if sl_u == "B2_BARRIER_NO_LOCK" and p_mod >= 0.9992:
+                _exp_b2_m = _sf(candidate_box.get("expiry_ts"), 0.0)
+                _rem_b2_m = _sf(candidate_box.get("rem_sec"), (_exp_b2_m - time.time()) if _exp_b2_m > 0.0 else 0.0)
+                if 0.0 < _rem_b2_m <= 1200.0:
+                    return True, True, ""
+            if (
+                sl_u in {"S2_EXACT_TWAP_LOCK", "S2_RTDS_EXACT_TWAP_INTEGRATOR"}
+                and bool(rb_mkr_gov.get("enable_s2_twap_lock_live", False))
+                and p_mod >= 0.9990
+            ):
+                return True, True, ""
+            if (
+                sl_u == "SP4_SUBPERIOD_CLINCH_AND_PROP_EXPANSION"
+                and p_mod >= 0.9999
+                and candidate_box.get("deterministic_clinch_verified") is True
+            ):
+                return True, True, ""
 
     d1_s_ok = _shadow_grad8_ok(by_sl_map.get("D1_SAME_ORACLE_DOMINANCE_BOX") or {})
     own_mkr_grad = bool(
@@ -2470,7 +2590,17 @@ def evaluate_d1_and_r0_box_graduation_gate(
         and sl_up not in paused_set
     )
     lv_c, lv_w, lv_l, lv_pnl = harvester._live_sleeve_graduation_stats(sl_u)
+    sl_rec_top = by_sl_map.get(sl_u) or {}
+    if sl_u in GUARDED_R1_CANARY_SLEEVES and (lv_l > 0 or int(sl_rec_top.get("losses", 0) or 0) > 0):
+        return False, False, f"R1_AUTO_DISARMED_ON_LOSS:{sl_u}"
     mandate_r0_ok = bool(standing_r0_live and sl_u in STANDING_MANDATE_R0_BOX_SLEEVES and lv_l == 0 and lv_pnl >= 0.0)
+    r1_canary_mandate_ok = bool(
+        standing_r0_live
+        and sl_u in GUARDED_R1_CANARY_SLEEVES
+        and lv_l == 0
+        and lv_pnl >= 0.0
+        and int(sl_rec_top.get("losses", 0) or 0) == 0
+    )
 
     if box_type == "DOMINANCE":
         d1_core_ok = mandate_r0_ok or _shadow_grad8_ok(by_sl_map.get("D1_SAME_ORACLE_DOMINANCE_BOX") or {})
@@ -2494,6 +2624,7 @@ def evaluate_d1_and_r0_box_graduation_gate(
         "CAL1_DEADLINE_SURVIVAL_AND_SCALAR_LADDER_BOX",
         "LP1_NFL_EXACT_MARGIN_AND_ML_SPREAD_BOX",
         "CRY_INC1_SAME_ORACLE_BINANCE_INCLUSION",
+        "FED1_CENTRAL_BANK_LP_BOX",
     }
     v3_mkr_clinch = {"MKR_LOCK1_POST_CLINCH_REBATE_SWEEPER", "MKR_REWARD_LOCKED_CARRY"}
     v3_g8 = (
@@ -2598,14 +2729,15 @@ def evaluate_d1_and_r0_box_graduation_gate(
     )
     is_2l_ok = box_type in two_leg_types and sl_u != "NR_CONV_NO_BASKET_ARB" and (sl_u != "COND1_MACRO_PARTITION_BOX" or cond1_short_ok)
 
-    # Under Standing R0 Live Mandate, verified 2-leg boxes (`<= max_box_cost`) & MOOV2/post-clinch locks pass without shadow Grad-8!
+    # Under Standing R0 Live Mandate, verified 2-leg boxes (`<= max_box_cost`) & MOOV2/post-clinch/guarded-R1 locks pass without shadow Grad-8!
+    _sh_zero_loss = int(sl_rec.get("losses", 0) or 0) == 0
     mandate_box_pass = bool(
-        mandate_r0_ok
-        and prob_sll_ok
+        prob_sll_ok
         and (
-            (is_2l_ok and c_net <= (zf1_cap if zf_c1_merge_ok else (0.9925 if zero_fee_box else 0.990)))
+            (mandate_r0_ok and is_2l_ok and c_net <= (zf1_cap if zf_c1_merge_ok else (0.9925 if zero_fee_box else 0.990)))
             or (
-                box_type == "SINGLE_LEG_LOCK"
+                mandate_r0_ok
+                and box_type == "SINGLE_LEG_LOCK"
                 and sl_u
                 in {
                     "BOND1_UMA_RESOLUTION_CARRY",
@@ -2614,6 +2746,24 @@ def evaluate_d1_and_r0_box_graduation_gate(
                     "BOND3_MULTISOURCE_DEAD_SPLIT",
                     "C1_BINARY_COMPLETE_SET",
                 }
+            )
+            or (
+                mandate_r0_ok
+                and box_type == "SINGLE_LEG_LOCK"
+                and _sh_zero_loss
+                and sl_u == "SP4_SUBPERIOD_CLINCH_AND_PROP_EXPANSION"
+                and pm_raw_sll >= 0.9999
+                and candidate_box.get("deterministic_clinch_verified") is True
+                and c_net <= 0.995
+            )
+            or (
+                r1_canary_mandate_ok
+                and box_type == "SINGLE_LEG_LOCK"
+                and _sh_zero_loss
+                and (
+                    (sl_u == "SP2_NBA_ENDGAME_LOCK" and pm_raw_sll >= 0.9992 and c_net <= 0.990)
+                    or (sl_u == "B2_BARRIER_NO_LOCK" and pm_raw_sll >= 0.9992 and 0.0 < cand_rem_zf <= 1200.0 and c_net <= 0.993)
+                )
             )
         )
     )
@@ -2736,7 +2886,7 @@ def evaluate_d1_and_r0_box_graduation_gate(
         and no_loss
         and float(candidate_box.get("p_model") or 0.0) >= 0.9985
         and c_net <= 0.9972
-        and d1_g8
+        and (d1_g8 or (standing_r0_live and int(sl_rec.get("losses", 0) or 0) == 0))
     )
     ft_certified_bridge = bool(
         ft_cert_2l

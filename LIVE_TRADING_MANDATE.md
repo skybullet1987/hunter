@@ -141,17 +141,25 @@ Dominus categorizes all strategies into three distinct operational regimes with 
   10. `V8_LP_2B_POST_CLINCH_TAIL_LOCK` — Post-clinch tail lock with zero directional exposure.
   11. `CAL1_DEADLINE_SURVIVAL_AND_SCALAR_LADDER_BOX` — Calendar monotonicity survival box (`T_early <= T_late`).
   12. `COND1_MACRO_PARTITION_BOX` — Macro binary partition box across disjoint exhaustive outcomes.
+  13. `FED1_CENTRAL_BANK_LP_BOX` & `LP1_CROSS_MARKET_PARTITION_IMPLICATION_BOX` — 2-leg central-bank & cross-market bitmask implication dominance boxes (`cost <= $0.990`).
+  14. `N1_NEGRISK_CROSS_BOX` & `XV_SUBSET_NO_2LEG_BOX` — 2-leg mutually-exclusive NegRisk dominance & cross-market boxes (`cost <= $0.988–$0.992`).
+  15. `SP1_NBA_ZERO_FEE_BOX`, `SP3_SPORTS_CORRIDOR_DOMINANCE_BOX` (pre-game only), `SP4_SUBPERIOD_CLINCH_AND_PROP_EXPANSION` (`.5`-hook 2-leg corridors & finalized `p == 1.0` subperiod locks), `AFF1_FROZEN_SUBPERIOD_COLLAPSE`, & `TW1_COUNTING_TRUNCATION_AND_BOX` — Certified 2-leg sports/counting dominance & frozen-subperiod locks.
+  16. `MKR_REWARD_COMPLETE_SET_SHIELD` — 100% hedged inventory-backed complete-set & verified `0%`-fee UMA-proposed liquidity reward shield (`$0.00` unhedged directional inventory; midbook `MKR_REWARD_LOCKED_CARRY` remains strictly paused).
 - **Execution Safeguards:**
   - Zero unhedged residual exposure permitted at any time.
-  - Maximum pair cost `<= $0.990` (`$0.9925` for short-TTE).
+  - Maximum pair cost `<= $0.990` (`$0.9925` for short-TTE / `0%`-fee boxes).
   - Sequential `>= 3`-leg CLOB bundles quarantined below `$500` NAV unless atomic on-chain (`NegRiskAdapter.convertPositions` / `splitPosition`) or wallet-inventory-backed.
   - Physical weather snipes require verified dual-source consensus (`weather_metar_engine.py`).
 
-### 5.2 Regime R1 — Near-Riskless / Strongly Hedged (Residual Risk Review Required)
-- **Definition:** Economically hedged strategies with quantifiable, strictly bounded residual risk (e.g., small basis risk, execution delay, or oracle divergence risk).
-- **Authorization Status:** **PAUSED IN LIVE PRODUCTION.** Live execution is permitted only after comprehensive, documented residual risk analysis and explicit parameter scheduling in this Mandate.
-- **Current Candidate Sleeves:** `S2_RTDS_EXACT_TWAP_INTEGRATOR` (TWAP lockup), `CM_B3_PYTH_BARRIER_BOX` (Pyth barrier carry), `W1_SOLAR_PEAK_LOCK` / `W_PRUNE1_DEAD_NO_BOND` (single-leg weather carry).
-- **Mandatory R1 Safeguards When Activated:** Maximum allocation `<= 5.0%` of NAV; automated hard stop-loss and unwind triggers active; dual-oracle consensus verification.
+### 5.2 Regime R1 — Near-Riskless / Ultra-Late Locked Sleeves (`PCL-018` Owner-Authorized Schedule)
+- **Definition:** Economically hedged or ultra-late oracle-locked strategies with quantifiable, strictly bounded residual risk (`p_model >= 0.9990–0.9992`, `0` post-epoch losses).
+- **Authorization Status:** **OWNER-AUTHORIZED LIVE CANARY (`PCL-018`) FOR THREE UNDEFEATED ULTRA-LATE LOCKS; ALL OTHER R1 SLEEVES REMAIN PAUSED.**
+- **Authorized Live R1 Sleeves (`<= 5.0%` NAV Cap & Instant `0`-Loss Auto-Disarm):**
+  1. `S2_RTDS_EXACT_TWAP_INTEGRATOR` & `S2_EXACT_TWAP_LOCK` (`82W / 0L` combined): `3.8s <= rem_sec <= 25.0s` of 60s Chainlink/RTDS TWAP window (`>= 58%` TWAP locked, REST-verified strike, `p_model >= 0.9990`, `<2.5sigma` adverse-move auto-cancel, `s2_max_candle_nav_pct = 0.05` = `~$13.62` max clip).
+  2. `SP2_NBA_ENDGAME_LOCK` (`10W / 0L` combined): Official NBA score-feed verified endgame lock (`p_model >= 0.9992`, `opp_bid <= $0.025`, automatic score-invalidation quote cancel, `sp2_canary_clip_cap_usd = $12.50` / `<= 5.0%` NAV).
+  3. `B2_BARRIER_NO_LOCK` (`9W / 0L` shadow): Final `<= 20m` (`60s <= TTE <= 1200s`) untouched barrier `NO` lock (`p_model >= 0.9992`, `opp_bid <= $0.020`, `b2_canary_clip_cap_usd = $10.00` / `<= 5.0%` NAV).
+- **Paused R1 Candidate Sleeves (Shadow Only):** `CM_B3_PYTH_BARRIER_BOX`, `W1_SOLAR_PEAK_LOCK`, `W_PRUNE1_DEAD_NO_BOND` (`1W/3L` historical single-source proxy), `MKR_REWARD_LOCKED_CARRY` (midbook unhedged).
+- **Mandatory R1 Safeguards When Activated:** Maximum allocation `<= 5.0%` of NAV (`r1_max_nav_pct = 0.05`); automated real-time adverse-move cancelation and instant live auto-disarm on `losses > 0`; verified authoritative oracle/score consensus.
 
 ### 5.3 Regime R2 — Directional & Statistical Alpha (Strictly Blocked in Live Production)
 - **Definition:** Probabilistic directional trading based on statistical signals, orderflow imbalance (OFI), or predictive ML models.

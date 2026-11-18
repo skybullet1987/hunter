@@ -735,12 +735,13 @@ class TestLiveGateInvariance(unittest.TestCase):
         cfg = json.loads((REPO_ROOT / "config" / "polymarket_strategy_and_risk.json").read_text(encoding="utf-8"))
         self.assertTrue(cfg["directional"]["riskless_only_mode"])
         rb = cfg["riskless_boxes"]
-        self.assertFalse(rb["enable_s2_twap_lock_live"])
+        self.assertTrue(rb["enable_s2_twap_lock_live"])
+        self.assertLessEqual(float(rb["s2_max_candle_nav_pct"]), 0.05)
         self.assertFalse(rb["enable_ungraduated_v3_math_live"])
         self.assertFalse(rb["enable_pre_split_overround_gun"])
         self.assertFalse(rb["enable_two_leg_maker_anchor_boxes"])
-        self.assertIn("S2_EXACT_TWAP_LOCK", rb["paused_riskless_sleeves"])
-        self.assertIn("S2_RTDS_EXACT_TWAP_INTEGRATOR", rb["paused_riskless_sleeves"])
+        self.assertNotIn("S2_EXACT_TWAP_LOCK", rb["paused_riskless_sleeves"])
+        self.assertNotIn("S2_RTDS_EXACT_TWAP_INTEGRATOR", rb["paused_riskless_sleeves"])
         self.assertIn("B4_TOUCHED_BARRIER_WICK_LOCK", rb["paused_riskless_sleeves"])
         self.assertIn("CM_B3_PYTH_BARRIER_BOX", rb["paused_riskless_sleeves"])
 

@@ -305,7 +305,7 @@ class TestV66MaxProfitRisklessUnlock(unittest.IsolatedAsyncioTestCase):
         v_early = check_strict_pure_riskless_candidate_gate(hv, s2_early, rb, is_maker=False)
         self.assertTrue(str(v_early).startswith("PURE_RISKLESS_S2_UNANCHORED_TWAP_BLOCKED:"), v_early)
 
-        # S2 per-candle budget cap: max($6.00, 12% NAV) -> $6.00 at $48 NAV, $28.80 at $240 NAV
+        # S2 per-candle budget cap: max($6.00, 5% NAV per LIVE_TRADING_MANDATE Section 5.2) -> $6.00 at $48 NAV, $12.00 at $240 NAV
         hv_cap = MagicMock()
         hv_cap.dry_run = False
         hv_cap.enforce_gatling_sizing = True
@@ -319,7 +319,7 @@ class TestV66MaxProfitRisklessUnlock(unittest.IsolatedAsyncioTestCase):
         b_240 = maybe_cap_gatling_budget_sync(
             hv_cap, 50.0, 240.0, 0.0, "SINGLE_LEG_LOCK", "S2_EXACT_TWAP_LOCK", True, rb, override_legacy_cap=True
         )
-        self.assertAlmostEqual(b_240, 28.80, places=2)
+        self.assertAlmostEqual(b_240, round(240.0 * float(rb["s2_max_candle_nav_pct"]), 2), places=2)
 
     def test_05_sp3_corridor_b2_ultralate_bond3_and_r02_zero_loss_unlocks(self) -> None:
         from src.polymarket_research.alpha_124_shadow_daemon import Alpha124ShadowDaemon
@@ -595,7 +595,7 @@ class TestV66MaxProfitRisklessUnlock(unittest.IsolatedAsyncioTestCase):
         self.assertAlmostEqual(min(mlk_260_raw, rem_260), 12.87, places=2)
         self.assertAlmostEqual(min(mlk_260_active, rem_260), 32.00, places=2)
 
-        # 4) S2_EXACT_TWAP_LOCK scales to 12% ($31.20 at $260) on BOTH Taker AND Maker (ungraduated)!
+        # 4) S2_EXACT_TWAP_LOCK scales to <=5% NAV ($13.00 at $260) on BOTH Taker AND Maker (ungraduated)!
         s2_tkr_260 = compute_sll_and_carry_gatling_budget(
             hv_260, 60.0, 260.0, 0.0, "SINGLE_LEG_LOCK", "S2_EXACT_TWAP_LOCK", False, rb,
             cap_usd=60.0, rem_tte_sec=15.0,
@@ -604,8 +604,8 @@ class TestV66MaxProfitRisklessUnlock(unittest.IsolatedAsyncioTestCase):
             hv_260, 60.0, 260.0, 0.0, "SINGLE_LEG_MAKER_LOCK", "S2_EXACT_TWAP_LOCK", False, rb,
             cap_usd=60.0, rem_tte_sec=15.0,
         )
-        self.assertAlmostEqual(s2_tkr_260, 31.20, places=2)
-        self.assertAlmostEqual(s2_mkr_260, 31.20, places=2)
+        self.assertAlmostEqual(s2_tkr_260, round(260.0 * float(rb["s2_max_candle_nav_pct"]), 2), places=2)
+        self.assertAlmostEqual(s2_mkr_260, round(260.0 * float(rb["s2_max_candle_nav_pct"]), 2), places=2)
 
         # 5) Structural 2-leg boxes (SP3, CAL1, AFF1, N1) scale to >= $39.00 at $260 and support >=2 full $39 boxes + 3rd $20.80 box ($98.80 pool)!
         sp3_260_1 = compute_sll_and_carry_gatling_budget(

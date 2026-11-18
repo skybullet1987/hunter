@@ -352,5 +352,69 @@
     "unresolved_tasks_preserved_count": 2,
     "next_top_priority": "OPT-014",
     "note": "Automated OBSERVE..REPEAT profit optimization cycle completed."
+  },
+  {
+    "cycle_id": "CYCLE-0012",
+    "cycle_number": 12,
+    "completed_at_utc": "2026-11-18T20:37:37.490933+00:00",
+    "duration_sec": 1.93,
+    "git_head": "d4f9ce4",
+    "stages_completed": [
+      "OBSERVE",
+      "DISCOVER",
+      "RESEARCH",
+      "PRIORITIZE",
+      "IMPLEMENT",
+      "CHALLENGE",
+      "VERIFY",
+      "MEASURE",
+      "REPEAT"
+    ],
+    "reclaimed_stale_lock": false,
+    "telemetry_source": "remote_kraken_finland",
+    "equity_usd": 272.371997,
+    "equity_delta_vs_baseline_usd": 8.348469,
+    "realized_pnl_delta_vs_baseline_usd": 8.3485,
+    "new_supervisor_events": 0,
+    "promoted_backlog_items": [],
+    "implemented_changes": [],
+    "verification": {
+      "permission_gate_clean": true
+    },
+    "unresolved_tasks_preserved_count": 1,
+    "next_top_priority": "OPT-006",
+    "note": "CYCLE-0012 (v10.4 / PCL-018): Activate Owner-authorized R0 and <=5% NAV guarded R1 sleeves (S2 TWAP Lock, SP1/SP3/SP4/N1/FED1/LP1 2-leg boxes, multi-slate NR_M1/NR2 convert, SP2 Endgame, B2 Barrier NO, and hedged MKR_REWARD_COMPLETE_SET_SHIELD)"
+  },
+  {
+    "cycle_id": "CYCLE-0013",
+    "cycle_number": 13,
+    "completed_at_utc": "2026-11-18T20:58:22.315246+00:00",
+    "duration_sec": 0.05,
+    "git_head": "d4f9ce4",
+    "stages_completed": [
+      "OBSERVE",
+      "DISCOVER",
+      "RESEARCH",
+      "PRIORITIZE",
+      "IMPLEMENT",
+      "CHALLENGE",
+      "VERIFY",
+      "MEASURE",
+      "REPEAT"
+    ],
+    "reclaimed_stale_lock": false,
+    "telemetry_source": "remote_kraken_finland",
+    "equity_usd": 272.371997,
+    "equity_delta_vs_baseline_usd": 8.348469,
+    "realized_pnl_delta_vs_baseline_usd": 8.3485,
+    "new_supervisor_events": 0,
+    "promoted_backlog_items": [],
+    "implemented_changes": [],
+    "verification": {
+      "permission_gate_clean": true
+    },
+    "unresolved_tasks_preserved_count": 1,
+    "next_top_priority": "OPT-006",
+    "note": "CYCLE-0012 (v10.4 / PCL-018 Challenger Remediation): Enforce unconditional R1 auto-disarm on shadow/live loss, MKR_REWARD_COMPLETE_SET_SHIELD opp-token fallback, 7d FED1 Harvester TTE, and 5% S2 reserve alignment"
   }
 ]

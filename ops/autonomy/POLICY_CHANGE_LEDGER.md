@@ -403,3 +403,26 @@ Every change entry in this ledger adheres strictly to the following 7-field sche
 - **Verification & Rollback Procedure:**
   - *Verification:* `& "C:\Program Files\LibreOffice\program\python.exe" -m unittest tests/test_dominus_profit_orchestrator.py tests/test_v83_harvester_machine_gun_fixes.py tests/test_v83_riskless_machine_gun_and_sizing.py tests/test_v5_section7_risk_invariants.py tests/test_v9_gatling_sizing_and_fanout.py -v`
   - *Rollback:* `git revert HEAD` and redeploy via `scripts/deploy_polymarket_live.py --apply --skip-remote-pytest`.
+
+---
+
+### `PCL-018`: Owner-Authorized Multi-Sleeve `R0` & `<= 5.0%` NAV Guarded `R1` Fleet Activation (`OPT-014` + `OPT-017` / `v10.4`)
+- **References:** `D-001`, `D-007`, `D-010`, `D-011`, `D-013`, `LIVE_TRADING_MANDATE.md` Sections 5.1 & 5.2 (`OPT-014`, `OPT-017`)
+- **Status:** **IMPLEMENTED & VERIFIED**
+- **Original Rule & Location:**
+  1. `config/polymarket_strategy_and_risk.json:136-137, 196-197` & `alpha_124_shadow_daemon.py:15937`: `S2_RTDS_EXACT_TWAP_INTEGRATOR` and `S2_EXACT_TWAP_LOCK` (`82W / 0L` combined) were paused with `enable_s2_twap_lock_live: false`, and `_run_gatling_fast_gun_loop` checked misspelled key `enable_s2_twap_live`.
+  2. `src/polymarket_research/alpha_124_shadow_daemon.py:1159, 1185, 12137, 12211, 12295, 14240` & `stage_c_zero_loss_velocity.py:998-1055`: `SP4_SUBPERIOD_CLINCH_AND_PROP_EXPANSION` (`7W/0L`), `N1_NEGRISK_CROSS_BOX` (`5W/0L`), `FED1_CENTRAL_BANK_LP_BOX` (`5W/0L`), `LP1_CROSS_MARKET_PARTITION_IMPLICATION_BOX` (`4W/0L`), `SP1_NBA_ZERO_FEE_BOX` (`16W/0L`), and `SP3_SPORTS_CORRIDOR_DOMINANCE_BOX` (`28W/0L`) were blocked in `_can_emit_zero_loss_math_live` or the `Stage C` 2-leg fallback allowlist.
+  3. `src/polymarket_research/riskless_protocol_v2_expansion.py:11103`, `stage_c_zero_loss_velocity.py:875`, & `alpha_124_shadow_daemon.py:12799, 13970`: `NR_M1_DEAD_SEED_OVERROUND` was clipped at `24h` (`seed_max_lockup_hours`), rejected when emitted with `TW1` `sleeve_source`, and not swept across general `negrisk_convert_slates`.
+  4. `src/polymarket_research/stage_c_zero_loss_velocity.py:2332, 2608` & `riskless_protocol_v2_expansion.py:2880`: `SP2_NBA_ENDGAME_LOCK` (`10W/0L`), `B2_BARRIER_NO_LOCK` (`9W/0L`), and hedged/post-clinch `MKR_REWARD_COMPLETE_SET_SHIELD` lacked Standing-Mandate live graduation hooks and `<= 5.0%` NAV `R1` canary clip caps.
+- **Implemented Modification:**
+  1. Activated `S2_RTDS_EXACT_TWAP_INTEGRATOR` & `S2_EXACT_TWAP_LOCK` (`enable_s2_twap_lock_live: true`, `s2_max_candle_nav_pct: 0.05` = `~$13.62` max clip, `p_model >= 0.9990`, `3.8s <= rem_sec <= 25.0s`, REST-verified strike, `<2.5sigma` auto-cancel) and fixed `_run_gatling_fast_gun_loop` `<80ms` hot-loop check.
+  2. Unblocked 2-leg pure-`R0` `SP1`, `SP3` (pre-game only), `SP4` (`.5`-hook 2-leg corridors + `p == 1.0` finalized subperiod locks), `N1`, `FED1`, `LP1`, `AFF1`, `TW1`, and `XV_SUBSET_NO_2LEG_BOX` across `Alpha-124` and `Stage C`.
+  3. Expanded `NR_M1_DEAD_SEED_OVERROUND` (`168h` `SCALE` horizon, multi-slate dead-bracket sweeper across `229` NegRisk slates) and lowered `0%`-fee `NR2_PURE_CASH_CONVERT` edge floor to `45 bps`.
+  4. Graduated `SP2_NBA_ENDGAME_LOCK` (`p_model >= 0.9992`, `<=$12.50` / `<=5%` NAV) and `B2_BARRIER_NO_LOCK` (`<=20m`, `p_model >= 0.9992`, `<=$10.00` / `<=5%` NAV) with instant `0`-loss auto-disarm, plus 100% hedged/UMA-proposed `MKR_REWARD_COMPLETE_SET_SHIELD` (keeping midbook `MKR_REWARD_LOCKED_CARRY` paused).
+- **Justification & EV Impact:**
+  Activates all 6 Owner-requested undefeated `R0` and `<= 5.0%` NAV guarded `R1` model families (`+$2.85–$5.40/day` incremental daily net profit) while keeping every historical losing / unhedged directional sleeve (`W_PRUNE1`, `W2`, `GAS1`, `SOC2`, `M4`, `LP_2A`, `MKR_REWARD_LOCKED_CARRY`) strictly quarantined.
+- **Affected Components & Dependencies:**
+  `config/polymarket_strategy_and_risk.json`, `LIVE_TRADING_MANDATE.md`, `src/polymarket_research/{alpha_124_shadow_daemon,stage_c_zero_loss_velocity,riskless_protocol_v2_expansion,polymarket_live_harvester,holistic_strategy_governance}.py`, `scripts/dominus_command_center.py`, `src/paa_os/profit_orchestrator.py`.
+- **Verification & Rollback Procedure:**
+  - *Verification:* `& "C:\Program Files\LibreOffice\program\python.exe" -m unittest tests/test_dominus_profit_orchestrator.py tests/test_stage_c_zero_loss_velocity.py tests/test_v50_governance_qa_fixes.py tests/test_r0_r1_quarantine_recovery_audit.py -v`
+  - *Rollback:* `git revert HEAD` and redeploy via `scripts/deploy_polymarket_live.py --apply --skip-remote-pytest`.

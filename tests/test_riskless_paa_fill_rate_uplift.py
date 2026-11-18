@@ -508,14 +508,16 @@ def test_command_center_sleeve_status_truthfulness_under_pure_riskless(tmp_path:
         "BOND1_UMA_RESOLUTION_CARRY",
         "BOND2_MOOV2_WHITELIST_FINAL_HOUR_CARRY",
         "LP1_CROSS_MARKET_PARTITION_IMPLICATION_BOX",
-        "SP4_INGAME_MILESTONE_IRREVERSIBLE_LOCK",
+        "SP4_SUBPERIOD_CLINCH_AND_PROP_EXPANSION",
+        "S2_RTDS_EXACT_TWAP_INTEGRATOR",
         "ZEROFEE1_C1_COMPLETE_SET",
     ):
         assert by_sleeve[active_sl]["desc"].startswith("LIVE ACTIVE —"), f"{active_sl} should show LIVE ACTIVE: {by_sleeve[active_sl]}"
         assert by_sleeve[active_sl]["is_active_riskless"] is True
 
     for blocked_sl in (
-        "S2_RTDS_EXACT_TWAP_INTEGRATOR",
+        "SP4_INGAME_MILESTONE_IRREVERSIBLE_LOCK",
+        "GAS1_AAA_GASOLINE_LOCK",
         "CM_B3_PYTH_BARRIER_BOX",
         "SOC1_THREE_WAY_REGULATION_SYNTHETIC_BOX",
         "PRE_SPLIT_OVERROUND_MACHINE_GUN",

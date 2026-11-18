@@ -2877,11 +2877,22 @@ def maybe_cap_gatling_budget_sync(
         reserve_usd=float(reserve_u),
         max_exposure_usd=float(getattr(harvester, "max_exposure", 100.0)),
     )
-    if str(sleeve_src or "").strip().upper() in {"S2_EXACT_TWAP_LOCK", "S2_RTDS_EXACT_TWAP_INTEGRATOR"}:
+    _sl_cap_u = str(sleeve_src or "").strip().upper()
+    _tot_eq_cap = float(collat_f) + float(cur_exp)
+    if _sl_cap_u in {"S2_EXACT_TWAP_LOCK", "S2_RTDS_EXACT_TWAP_INTEGRATOR"}:
         s2_nav_pct = float(rb.get("s2_max_candle_nav_pct", 1.0) or 1.0)
         if 0.0 < s2_nav_pct < 1.0:
-            s2_nav_cap = max(6.00, round((float(collat_f) + float(cur_exp)) * s2_nav_pct, 2))
+            s2_nav_cap = max(6.00, round(_tot_eq_cap * s2_nav_pct, 2))
             g_clip = min(g_clip, s2_nav_cap)
+    elif _sl_cap_u in {"SP2_NBA_ENDGAME_LOCK", "B2_BARRIER_NO_LOCK"}:
+        r1_nav_pct = min(0.05, max(0.01, float(rb.get("r1_max_nav_pct", 0.05) or 0.05)))
+        r1_abs_cap = float(
+            rb.get("sp2_canary_clip_cap_usd", 12.50)
+            if _sl_cap_u == "SP2_NBA_ENDGAME_LOCK"
+            else rb.get("b2_canary_clip_cap_usd", 10.00)
+        )
+        r1_eff_cap = max(5.50, min(r1_abs_cap, round(_tot_eq_cap * r1_nav_pct, 2)))
+        g_clip = min(g_clip, r1_eff_cap)
     return g_clip if override_legacy_cap else min(float(budget), g_clip)
 
 
@@ -3723,9 +3734,18 @@ def check_per_event_concentration_cap(
             mset.add(m0)
 
     _partner_complete_tok = (
-        str(cand.get("partner_held_token_id") or (cand.get("leg_a_opp_token_id") if sl_src == "C1_BINARY_COMPLETE_SET" else "") or "").strip()
+        str(
+            cand.get("partner_held_token_id")
+            or (cand.get("leg_a_opp_token_id") if sl_src in {"C1_BINARY_COMPLETE_SET", "MKR_REWARD_COMPLETE_SET_SHIELD"} else "")
+            or ""
+        ).strip()
         if btype in {"SINGLE_LEG_LOCK", "SINGLE_LEG_MAKER_LOCK"}
-        and sl_src in {"C1_BINARY_COMPLETE_SET", "D1_SAME_ORACLE_DOMINANCE_BOX", "CAL1_DEADLINE_SURVIVAL_AND_SCALAR_LADDER_BOX"}
+        and sl_src in {
+            "C1_BINARY_COMPLETE_SET",
+            "MKR_REWARD_COMPLETE_SET_SHIELD",
+            "D1_SAME_ORACLE_DOMINANCE_BOX",
+            "CAL1_DEADLINE_SURVIVAL_AND_SCALAR_LADDER_BOX",
+        }
         and (bool(cand.get("full_throttle_bridge")) or cand.get("rule_verified") is True or bool(cand.get("_inventory_backed_maker")))
         else ""
     )
@@ -3990,6 +4010,8 @@ def cap_bond1_maker_for_gatling_reserve(
         scale_res_max = max(5.0, float(rb.get("gatling_scale_fast_gun_reserve_max_usd", 22.0) or 22.0))
         scale_res_pct = max(0.01, float(rb.get("gatling_scale_fast_gun_reserve_nav_pct", 0.085) or 0.085))
         gatling_reserve_usd = min(scale_res_max, round(total_b1_nav * scale_res_pct, 2))
+        if 0.0 < s2_candle_pct_cfg <= 0.06:
+            gatling_reserve_usd = min(gatling_reserve_usd, max(6.00, round(total_b1_nav * s2_candle_pct_cfg, 2)))
     else:
         base_reserve = max(20.0, float(rb.get("gatling_fast_gun_reserve_usd", 20.0) or 20.0))
         gatling_reserve_usd = max(base_reserve, round(total_b1_nav * 0.28, 2))
@@ -11100,8 +11122,11 @@ def emit_negrisk_convert_cand_impl(
     )
     if _is_m1_emit:
         from src.polymarket_research.holistic_strategy_governance import GLOBAL_GOVERNANCE_MANAGER
+        _rb_m1_cfg = GLOBAL_GOVERNANCE_MANAGER.snapshot.get("riskless_boxes") or {}
         _m1_max_hrs = float(
-            GLOBAL_GOVERNANCE_MANAGER.snapshot.get("riskless_boxes", {}).get("seed_max_lockup_hours", 24.0) or 24.0
+            _rb_m1_cfg.get("scale_max_lockup_hours", 168.0)
+            if bool(_rb_m1_cfg.get("enable_nr_m1_dead_seed_fanout", False))
+            else (_rb_m1_cfg.get("seed_max_lockup_hours", 24.0) or 24.0)
         )
         if rem_sec > _m1_max_hrs * 3600.0 + 1e-6:
             return False
@@ -11263,7 +11288,11 @@ def emit_single_leg_maker_lock_cand_impl(
         _has_vol24 and _vol24_u < 25.0 and (not _has_tot_vol or _tot_vol_u < 50.0)
     )
     _valid_ask_sh = sum(float(a.get("size", 0.0) or 0.0) for a in _valid_ask_rows)
-    _min_zero_ask_vol_u = 50.0 if str(sleeve_source) in UMA_EXEMPT_EXPIRY_SLEEVES else 350.0
+    _min_zero_ask_vol_u = (
+        50.0
+        if (str(sleeve_source) in UMA_EXEMPT_EXPIRY_SLEEVES or str(sleeve_source) == "MKR_REWARD_COMPLETE_SET_SHIELD")
+        else 350.0
+    )
     if (
         not is_mock_emit
         and not is_s2_mkr
@@ -11314,6 +11343,7 @@ def emit_single_leg_maker_lock_cand_impl(
             "MKR_LOCK1_POST_CLINCH_REBATE_SWEEPER",
             "BOND1_UMA_RESOLUTION_CARRY",
             "BOND2_MOOV2_WHITELIST_FINAL_HOUR_CARRY",
+            "MKR_REWARD_COMPLETE_SET_SHIELD",
         }
         and float(p_model) >= 0.999
         and 0.0 < rem_sec <= 10800.0
@@ -12522,6 +12552,19 @@ def compute_sll_entry_budget(
     open_mid_u = open_market_notional_usd(harvester, [mid_a])
     if open_mid_u > 0.0:
         budget = min(budget, max(0.0, compute_d1_per_market_notional_cap(harvester) - open_mid_u))
+    _sl_sll_u = str(sleeve_src or "").strip().upper()
+    if _sl_sll_u in {"S2_EXACT_TWAP_LOCK", "S2_RTDS_EXACT_TWAP_INTEGRATOR"}:
+        _s2_pct_sll = float(b1_gov.get("s2_max_candle_nav_pct", 1.0) or 1.0)
+        if 0.0 < _s2_pct_sll < 1.0:
+            budget = min(budget, max(6.00, round((collat_f + cur_open_u) * _s2_pct_sll, 2)))
+    elif _sl_sll_u in {"SP2_NBA_ENDGAME_LOCK", "B2_BARRIER_NO_LOCK"}:
+        _r1_pct_sll = min(0.05, max(0.01, float(b1_gov.get("r1_max_nav_pct", 0.05) or 0.05)))
+        _r1_abs_sll = float(
+            b1_gov.get("sp2_canary_clip_cap_usd", 12.50)
+            if _sl_sll_u == "SP2_NBA_ENDGAME_LOCK"
+            else b1_gov.get("b2_canary_clip_cap_usd", 10.00)
+        )
+        budget = min(budget, max(5.50, min(_r1_abs_sll, round((collat_f + cur_open_u) * _r1_pct_sll, 2))))
     if is_mlk1 and not dry_run:
         _tot_mlk_eq = collat_f + cur_open_u
         _d007_pct_m = min(0.15, max(0.01, float(b1_gov.get("max_correlated_oracle_event_nav_pct", 0.15) or 0.15)))
@@ -17477,11 +17520,21 @@ def _hv__finish_single_leg_lock(
             cand["leg_a_opp_token_id"] = opp_a
     _gov_rb_1l = GLOBAL_GOVERNANCE_MANAGER.snapshot.get("riskless_boxes", {})
     _is_inv_comp_1l = bool(
-        sleeve_src in {"C1_BINARY_COMPLETE_SET", "D1_SAME_ORACLE_DOMINANCE_BOX", "CAL1_DEADLINE_SURVIVAL_AND_SCALAR_LADDER_BOX"}
+        sleeve_src in {
+            "C1_BINARY_COMPLETE_SET",
+            "MKR_REWARD_COMPLETE_SET_SHIELD",
+            "D1_SAME_ORACLE_DOMINANCE_BOX",
+            "CAL1_DEADLINE_SURVIVAL_AND_SCALAR_LADDER_BOX",
+        }
         and bool(_gov_rb_1l.get("enable_inventory_backed_maker_completion", True))
         and (bool(cand.get("full_throttle_bridge")) or cand.get("rule_verified") is True)
     )
-    _partner_tok_1l = str(cand.get("partner_held_token_id") or cand.get("leg_b_token_id") or (opp_a if sleeve_src == "C1_BINARY_COMPLETE_SET" else "") or "").strip()
+    _partner_tok_1l = str(
+        cand.get("partner_held_token_id")
+        or cand.get("leg_b_token_id")
+        or (opp_a if sleeve_src in {"C1_BINARY_COMPLETE_SET", "MKR_REWARD_COMPLETE_SET_SHIELD"} else "")
+        or ""
+    ).strip()
     _held_partner_sh, _partner_cost_ps_1l, _inv_leg_cap_1l = 0.0, 0.0, 0.995
     if _is_inv_comp_1l:
         if not _partner_tok_1l or _partner_tok_1l == tok_a:
@@ -21479,6 +21532,7 @@ async def _hv__maybe_recycle_disputed_htm_lock(self, tid: str, pos: Dict[str, An
         or position_is_settlement_receivable(pos)
         or not bool(pos.get("inventory_reconciled", False))
         or str(pos.get("market_id") or "").strip() in {"6707502", "6707503"}
+        or str(pos.get("trade_id") or "").startswith("WS_SNIPE_Miami_KMIA_")
     ):
         return False
     if (now_ts - float(pos.get("_last_disputed_recycle_ts", 0.0) or 0.0)) < 60.0:

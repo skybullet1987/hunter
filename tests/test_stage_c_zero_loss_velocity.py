@@ -420,7 +420,8 @@ class TestStageCZeroLossVelocity(unittest.TestCase):
         self.assertTrue(bool(cfg["directional"]["riskless_only_mode"]))
         rb = cfg["riskless_boxes"]
         self.assertTrue(bool(rb["strict_pure_riskless_mode"]))
-        self.assertFalse(bool(rb["enable_s2_twap_lock_live"]))
+        self.assertTrue(bool(rb["enable_s2_twap_lock_live"]))
+        self.assertLessEqual(float(rb["s2_max_candle_nav_pct"]), 0.05)
         self.assertFalse(bool(rb["enable_nr3_synthetic_overround"]))
         self.assertFalse(bool(rb["enable_pre_split_overround_gun"]))
         self.assertFalse(bool(rb["enable_two_leg_maker_anchor_boxes"]))
@@ -429,7 +430,6 @@ class TestStageCZeroLossVelocity(unittest.TestCase):
         self.assertFalse(bool(rb["enable_ungraduated_v3_math_live"]))
         self.assertTrue(bool(rb["enable_clinched_dead_leg_split_sell"]))
         self.assertFalse(bool(rb["enable_cross_condition_complement_merge"]))
-        self.assertFalse(bool(rb["enable_s2_twap_lock_live"]))
 
         paused = set(rb["paused_riskless_sleeves"])
         for must_pause in (
@@ -443,8 +443,6 @@ class TestStageCZeroLossVelocity(unittest.TestCase):
             "MKR_REWARD_LOCKED_CARRY",
             "SOC2_EXACT_SCORE_2D_LATTICE",
             "CM_B3_PYTH_BARRIER_BOX",
-            "S2_EXACT_TWAP_LOCK",
-            "S2_RTDS_EXACT_TWAP_INTEGRATOR",
         ):
             self.assertIn(must_pause, paused)
         for row2_unpaused in (
@@ -457,6 +455,8 @@ class TestStageCZeroLossVelocity(unittest.TestCase):
             "SP4_SUBPERIOD_CLINCH_AND_PROP_EXPANSION",
             "NR_M1_DEAD_SEED_OVERROUND",
             "SP3_SPORTS_CORRIDOR_DOMINANCE_BOX",
+            "S2_EXACT_TWAP_LOCK",
+            "S2_RTDS_EXACT_TWAP_INTEGRATOR",
         ):
             self.assertNotIn(row2_unpaused, paused)
 

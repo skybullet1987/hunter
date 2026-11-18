@@ -83,7 +83,6 @@ class TestV83RisklessMachineGunGovernance(unittest.TestCase):
             "enable_pre_split_overround_gun",
             "enable_two_leg_maker_anchor_boxes",
             "allow_nr0_multileg_dynamic_unpause",
-            "enable_s2_twap_lock_live",
             "enable_d1_rebate_maker_canary",
             "enable_nr3_synthetic_overround",
             "enable_cross_condition_complement_merge",
@@ -91,6 +90,8 @@ class TestV83RisklessMachineGunGovernance(unittest.TestCase):
             "enable_wprune1_weather_maker_live",
         ):
             self.assertIs(rb[false_flag], False, false_flag)
+        self.assertIs(rb["enable_s2_twap_lock_live"], True)
+        self.assertTrue(0.01 <= float(rb["s2_max_candle_nav_pct"]) <= 0.05)
 
         self.assertTrue(5.0 <= float(rb["bond1_maker_fanout_clip_usd_seed"]) <= 25.0)
         self.assertIsInstance(rb["bond1_maker_scale_fanout_enabled"], bool)

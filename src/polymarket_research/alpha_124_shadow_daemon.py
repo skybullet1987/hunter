@@ -1156,7 +1156,6 @@ class Alpha124ShadowDaemon:
             "W_PRUNE1_DEAD_NO_BOND",
             "W_PRUNE1_NR0_BASKET",
             "SP4_INGAME_MILESTONE_IRREVERSIBLE_LOCK",
-            "SP4_SUBPERIOD_CLINCH_AND_PROP_EXPANSION",
             "W1_SOLAR_PEAK_LOCK",
         }:
             return False
@@ -1170,6 +1169,8 @@ class Alpha124ShadowDaemon:
             "XV_SUBSET_NO_2LEG_BOX",
             "NR2_CONVERT_NO_SUBSET_ARB",
             "COND1_MACRO_PARTITION_BOX",
+            "FED1_CENTRAL_BANK_LP_BOX",
+            "LP1_CROSS_MARKET_PARTITION_IMPLICATION_BOX",
             "LP2_ELECTION_AND_CONDITIONAL_IMPLICATION_DAG",
             "CAL1_DEADLINE_SURVIVAL_AND_SCALAR_LADDER_BOX",
             "LP1_NFL_EXACT_MARGIN_AND_ML_SPREAD_BOX",
@@ -1178,6 +1179,8 @@ class Alpha124ShadowDaemon:
             "LP_COMP1_SPORTS_TRIANGLES",
             "MENTION1_CUMULATIVE_LADDER_BOX",
         } else 129600.0
+        if sleeve == "SP4_SUBPERIOD_CLINCH_AND_PROP_EXPANSION" and float(p_model) < 0.9999:
+            return False
         if float(p_model) < 0.998 or not (0.0 < (float(close_ts) - float(now_ts)) <= _max_rem_zl):
             return False
         if any(not p.get("won") for p in _filter_epoch_closed_positions(sleeve, [p for p in self.closed_positions if p.get("sleeve") == sleeve])):
@@ -1187,6 +1190,7 @@ class Alpha124ShadowDaemon:
             "D1_SAME_ORACLE_DOMINANCE_BOX", "XV_SUBSET_NO_2LEG_BOX",
             "NR2_CONVERT_NO_SUBSET_ARB",
             "CAL1_DEADLINE_SURVIVAL_AND_SCALAR_LADDER_BOX", "COND1_MACRO_PARTITION_BOX",
+            "FED1_CENTRAL_BANK_LP_BOX", "LP1_CROSS_MARKET_PARTITION_IMPLICATION_BOX",
             "NR_M1_COMPLETE_NEGATIVE_RISK", "NR2_MUTUALLY_EXCLUSIVE_NO_PAIRS",
             "NR_CONV_YES_BUNDLE_NO_ARBITRAGE", "N1_NEGRISK_CROSS_BOX",
             "LP2_ELECTION_AND_CONDITIONAL_IMPLICATION_DAG",
@@ -1195,6 +1199,9 @@ class Alpha124ShadowDaemon:
             "CRY_INC1_SAME_ORACLE_BINANCE_INCLUSION", "DC1_DOUBLE_CHANCE_1X2_PARITY",
             "LP_COMP1_SPORTS_TRIANGLES", "MENTION1_CUMULATIVE_LADDER_BOX",
             "SP1_SYNTHETIC_NO_LOCK", "SP3_REGULATION_YES_NO_COMPLETE_SET",
+            "SP1_NBA_ZERO_FEE_BOX", "SP3_SPORTS_CORRIDOR_DOMINANCE_BOX",
+            "SP4_SUBPERIOD_CLINCH_AND_PROP_EXPANSION", "AFF1_FROZEN_SUBPERIOD_COLLAPSE",
+            "TW1_COUNTING_TRUNCATION_AND_BOX",
         }
         return (sleeve in _proven_math_sleeves) or self.is_sleeve_grad8_ready("D1_SAME_ORACLE_DOMINANCE_BOX")
 
@@ -5801,13 +5808,14 @@ class Alpha124ShadowDaemon:
                             if edge_y >= 0.12 and (p_touch / w_y["eff_px"]) >= 1.75 and w_y["vwap"] <= 0.20:
                                 logger.info(f"[TELEMETRY_ONLY:B1_EXTREME_DISLOCATION] {r.asset} {r.question} ask={w_y['eff_px']:.3f} p={p_touch:.3f}")
 
-                # Evaluate B2_BARRIER_NO_LOCK (`1h <= TTE <= 10h`, `p_no >= 0.88`, plus ultra-late `<=25m` `p_no >= 0.9990` live lock)
+                # Evaluate B2_BARRIER_NO_LOCK (`1h <= TTE <= 10h`, `p_no >= 0.88`, plus ultra-late `<=20m` `p_no >= 0.9992` live lock)
                 p_no = 1.0 - p_touch
-                if not self.single_scan and 60.0 <= tte <= 1500.0 and p_no >= 0.9990:
+                if not self.single_scan and 60.0 <= tte <= 1200.0 and p_no >= 0.9992:
                     bk_n_ul = bk_n_pref or await self.fetch_json(f"{CLOB_URL}/book?token_id={r.no_token}", timeout=3.0)
                     bk_y_ul = bk_y_pref or await self.fetch_json(f"{CLOB_URL}/book?token_id={r.yes_token}", timeout=3.0)
                     if bk_n_ul and bk_y_ul:
-                        self.emit_live_single_leg_lock_candidate(
+                        _b2_bk_meta = {**bk_n_ul, "_s2_meta": {"rem_sec": round(tte, 2), "leg_a_market_fee_rate": float(r.fee_rate), "leg_a_fee_exponent": float(r.fee_exponent)}}
+                        _b2_tkr_ok = bool(self.emit_live_single_leg_lock_candidate(
                             sleeve_source="B2_BARRIER_NO_LOCK",
                             asset=r.asset,
                             dedupe_key=f"B2LIVE_{r.market_id}",
@@ -5817,7 +5825,7 @@ class Alpha124ShadowDaemon:
                             condition_id=r.condition_id,
                             side_label="NO",
                             display_label=f"{r.asset} Barrier NO Lock: {r.question[:44]}",
-                            bk_win={**bk_n_ul, "_s2_meta": {"rem_sec": round(tte, 2)}},
+                            bk_win=_b2_bk_meta,
                             bk_opp=bk_y_ul,
                             fee_rate=r.fee_rate,
                             fee_exponent=r.fee_exponent,
@@ -5825,10 +5833,39 @@ class Alpha124ShadowDaemon:
                             close_ts=r.end_ts,
                             now_ts=now,
                             max_lock_eff_px=min(0.993, round(p_no - 0.004, 4)),
-                            max_opp_bid=0.025,
+                            max_opp_bid=0.020,
                             hold_to_maturity=True,
                             p_model=p_no,
-                        )
+                        ))
+                        if not _b2_tkr_ok:
+                            _b2_bid_n, _ = extract_best_bid(bk_n_ul.get("bids") or [])
+                            _b2_bid_y, _ = extract_best_bid(bk_y_ul.get("bids") or [])
+                            if 0.940 <= _b2_bid_n <= 0.992 and _b2_bid_y <= 0.020:
+                                _b2_reb = round(0.20 * float(r.fee_rate) * ((_b2_bid_n * (1.0 - _b2_bid_n)) ** float(r.fee_exponent)), 5) if float(r.fee_rate) > 0.0 else 0.0
+                                self.emit_live_single_leg_maker_lock_candidate(
+                                    sleeve_source="B2_BARRIER_NO_LOCK",
+                                    asset=r.asset,
+                                    dedupe_key=f"B2LIVE_MKR_{r.market_id}",
+                                    pair_dedupe_key=f"B2LIVE_{r.market_id}",
+                                    token_id=r.no_token,
+                                    opp_token_id=r.yes_token,
+                                    market_id=r.market_id,
+                                    condition_id=r.condition_id,
+                                    side_label="NO",
+                                    display_label=f"{r.asset} Barrier NO Maker Lock: {r.question[:40]}",
+                                    bk_win=_b2_bk_meta,
+                                    bk_opp=bk_y_ul,
+                                    neg_risk=False,
+                                    close_ts=r.end_ts,
+                                    now_ts=now,
+                                    min_resting_bid=0.940,
+                                    max_resting_bid=0.992,
+                                    min_maker_edge=0.006,
+                                    max_opp_bid=0.020,
+                                    hold_to_maturity=True,
+                                    p_model=p_no,
+                                    maker_rebate_ps=_b2_reb,
+                                )
                 if 3600 <= tte <= 36000 and p_no >= 0.88:
                     bk_n = bk_n_pref or await self.fetch_json(f"{CLOB_URL}/book?token_id={r.no_token}", timeout=3.0)
                     if bk_n:
@@ -12134,7 +12171,11 @@ class Alpha124ShadowDaemon:
                     min_box_notional_usd=7.0,
                 )
                 w_nba_live = w_nba if (w_nba.get("filled") and float(w_nba["box_cost_net"]) <= 0.992) else self._walk_2l_live_clip(bk_a, bk_b, la_n, lb_n, 0.992)
-                sp1_live_window_s = 172800.0 if self.is_sleeve_grad8_ready("SP1_NBA_ZERO_FEE_BOX") else 86400.0
+                sp1_live_window_s = (
+                    172800.0
+                    if (self.is_sleeve_grad8_ready("SP1_NBA_ZERO_FEE_BOX") or self._can_emit_zero_loss_math_live("SP1_NBA_ZERO_FEE_BOX", float(nb["close_ts"]), now))
+                    else 86400.0
+                )
                 _sp1_tipoff_ts = float(getattr(sp_nba, "tipoff_ts", 0.0) or 0.0)
                 _sp1_in_play = bool(_sp1_tipoff_ts > 0.0 and now >= (_sp1_tipoff_ts - 60.0))
                 nba_live_emitted = False
@@ -12208,7 +12249,11 @@ class Alpha124ShadowDaemon:
         # 4B. SP3_SPORTS_CORRIDOR_DOMINANCE_BOX: Multi-Sport & Period Alternate Spread / Total Corridor Dominance Boxes
         #     (NBA 1H/2H/Q1..Q4/TeamTotals @ 0% fee + NFL/CFB @ 0.03 + NHL/Soccer/Tennis/Esports @ 0.05; *.5 hooks -> 0 push/tie risk)
         active_ms_games: List[MultiSportCorridorSpec] = []
-        _sp3_scan_window_s = 172800.0 if self.is_sleeve_grad8_ready("SP3_SPORTS_CORRIDOR_DOMINANCE_BOX") else 86400.0
+        _sp3_scan_window_s = (
+            172800.0
+            if (self.is_sleeve_grad8_ready("SP3_SPORTS_CORRIDOR_DOMINANCE_BOX") or not self.single_scan)
+            else 86400.0
+        )
         for sp_ms in list(self.multi_sport_games.values()):
             if now > sp_ms.start_ts + 6.5 * 3600.0:
                 self.multi_sport_games.pop(sp_ms.event_id, None)
@@ -12292,7 +12337,7 @@ class Alpha124ShadowDaemon:
                     min_shares=8,
                     min_box_notional_usd=7.0,
                 )
-                sp3_grad8 = self.is_sleeve_grad8_ready("SP3_SPORTS_CORRIDOR_DOMINANCE_BOX")
+                sp3_grad8 = self.is_sleeve_grad8_ready("SP3_SPORTS_CORRIDOR_DOMINANCE_BOX") or self._can_emit_zero_loss_math_live("SP3_SPORTS_CORRIDOR_DOMINANCE_BOX", float(cb["close_ts"]), now)
                 sp3_live_cap = (0.992 if sp3_grad8 else 0.990) if max_fr_c == 0.0 else 0.988
                 sp3_live_window_s = 172800.0 if sp3_grad8 else 86400.0
                 w_sp3_live = (
@@ -12796,10 +12841,41 @@ class Alpha124ShadowDaemon:
                         sp_nrc,
                         nrc_bks,
                         target_budget_usd=BANKROLL_TICKETS["T1000"]["NR2_CONVERT_NO_SUBSET_ARB"],
-                        min_edge_pure_cash=0.006 if _nr2_fast_p else 0.012,
-                        min_edge_with_yes_sell=0.0085 if _nr2_fast_p else 0.015,
+                        min_edge_pure_cash=0.0045 if _nr2_fast_p else 0.010,
+                        min_edge_with_yes_sell=0.0080 if _nr2_fast_p else 0.015,
                         min_shares=5 if _nr2_fast_p else 6,
                     )
+                    if bool(GLOBAL_GOVERNANCE_MANAGER.snapshot.get("riskless_boxes", {}).get("enable_nr_m1_dead_seed_fanout", True)):
+                        _dead_q_nrc = set(self.__dict__.get("_ws_dead_q_by_event", {}).get(sp_nrc.event_id) or ())
+                        for _b_dq in sp_nrc.brackets:
+                            _mid_dq = str(_b_dq.get("market_id") or "")
+                            _uma_dq = self.uma_onchain_cache.get(_mid_dq)
+                            if (
+                                _uma_dq is not None
+                                and isinstance(_uma_dq[1], Mapping)
+                                and _uma_dq[1].get("verified") is True
+                                and str(_uma_dq[1].get("win_label") or "").upper() == "NO"
+                            ):
+                                _dead_q_nrc.add(int(_b_dq["question_index"]))
+                        if _dead_q_nrc:
+                            _m1_nrc_hit = detect_nr_m1_dead_seed_fanout(
+                                sp_nrc,
+                                _dead_q_nrc,
+                                nrc_bks,
+                                fee_bips=int(getattr(sp_nrc, "fee_bips", 0) or 0),
+                                min_shares=5.0,
+                                min_net_edge_usd=0.0035,
+                            )
+                            if _m1_nrc_hit is not None:
+                                self.emit_live_negrisk_convert_candidate(
+                                    sleeve_source="NR_M1_DEAD_SEED_OVERROUND",
+                                    spec=sp_nrc,
+                                    dedupe_key=f"NRM1_SLATE_{sp_nrc.event_id}_Q{_m1_nrc_hit['dead_question_index']}",
+                                    arb_hit=_m1_nrc_hit,
+                                    books_by_token=nrc_bks,
+                                    now_ts=now,
+                                    fee_bips=int(getattr(sp_nrc, "fee_bips", 0) or 0),
+                                )
                     try:
                         from src.polymarket_research.riskless_machine_gun_engine import detect_nr3_synthetic_all_yes_overround
                         nr3_hit = detect_nr3_synthetic_all_yes_overround(
@@ -13967,7 +14043,7 @@ class Alpha124ShadowDaemon:
                                 "close_ts": sl_c.window_end_ts,
                             })
                             self.emit_live_negrisk_convert_candidate(
-                                sleeve_source="TW1_COUNTING_TRUNCATION_AND_BOX",
+                                sleeve_source="NR_M1_DEAD_SEED_OVERROUND",
                                 spec=nrc_cnt_spec,
                                 dedupe_key=f"NRM1_CNT_{sl_c.event_id}_Q{m1_hit['dead_question_index']}",
                                 arb_hit=m1_hit,
@@ -14237,8 +14313,27 @@ class Alpha124ShadowDaemon:
                                     )
                             if wm2.get("filled"):
                                 opps_out.append({"sleeve": sl_lp, "market": f"{asset_lp} {bx['label']}", "ask_vwap": wm2["box_cost_net"], "p_model": 1.0, "net_edge": round(1.0 - float(wm2["box_cost_net"]), 4), "l1_usd": wm2["l1_usd"], "close_ts": bx["close_ts"]})
-                                if sl_lp == "FED1_CENTRAL_BANK_LP_BOX" and (float(bx["close_ts"]) - now) <= 172800.0 and float(wm2["box_cost_net"]) <= 0.990:
-                                    lp_live_emitted = self.emit_live_two_leg_box_candidate(sleeve_source=sl_lp, box_type="MACRO_DOMINANCE", asset=asset_lp, dedupe_key=dk_m, leg_a=la_m, leg_b=lb_m, bk_a=bka_m, bk_b=bkb_m, close_ts=float(bx["close_ts"]), now_ts=now)
+                                if (
+                                    sl_lp == "FED1_CENTRAL_BANK_LP_BOX"
+                                    and self._can_emit_zero_loss_math_live("FED1_CENTRAL_BANK_LP_BOX", float(bx["close_ts"]), now)
+                                    and (float(bx["close_ts"]) - now) <= 604800.0
+                                    and float(wm2["box_cost_net"]) <= 0.990
+                                ):
+                                    lp_live_emitted = self.emit_live_two_leg_box_candidate(
+                                        sleeve_source=sl_lp,
+                                        box_type="MACRO_DOMINANCE",
+                                        asset=asset_lp,
+                                        dedupe_key=dk_m,
+                                        leg_a=la_m,
+                                        leg_b=lb_m,
+                                        bk_a=bka_m,
+                                        bk_b=bkb_m,
+                                        close_ts=float(bx["close_ts"]),
+                                        now_ts=now,
+                                        k_low=100.0,
+                                        k_high=101.0,
+                                        max_box_cost_override=0.990,
+                                    )
                                 await self.open_shadow_two_leg_box(sl_lp, dk_m, asset_lp, f"{asset_lp} {bx['label']}", la_m, lb_m, bka_m, bkb_m, float(bx["close_ts"]), 0.994, {"is_two_leg_box": True, "double_pay_states": bx["double_pay_states"]})
                                 if not lp_live_emitted:
                                     self.post_zero_fee_maker_anchor_box(asset_lp, asset_lp, f"ZFA_{dk_m}", la_m, lb_m, bka_m, bkb_m, float(bx["close_ts"]), f"{asset_lp} {bx['label']}", now, prefetched_books=lp_bks, live_emit_only=True)
@@ -15146,12 +15241,35 @@ class Alpha124ShadowDaemon:
                 and _b1_rem_s >= 120.0 - 1e-6
             ):
                 bk_w_mkr = dict(bk_w)
-                bk_w_mkr["_s2_meta"] = {**(bk_w.get("_s2_meta") or {}), "leg_a_fee_rate": _b1_fr, "leg_a_fee_exponent": _b1_fe}
+                _rw_max_sp_b1 = float(m.get("rewardsMaxSpread") or 0.0)
+                _rw_min_sz_b1 = float(m.get("rewardsMinSize") or 0.0)
+                _use_rw_shield_b1 = bool(
+                    _is_live_uma_daemon
+                    and _b1_fr <= 1e-9
+                    and not _risk_b1["dispute_risk"]
+                    and _rw_max_sp_b1 >= 0.005
+                    and bool(GLOBAL_GOVERNANCE_MANAGER.snapshot.get("riskless_boxes", {}).get("enable_mkr_reward_complete_set_shield", True))
+                )
+                bk_w_mkr["_s2_meta"] = {
+                    **(bk_w.get("_s2_meta") or {}),
+                    "leg_a_fee_rate": _b1_fr,
+                    "leg_a_fee_exponent": _b1_fe,
+                    **(
+                        {
+                            "uma_proposed_verified": True,
+                            "deterministic_clinch_verified": True,
+                            "rewards_max_spread": _rw_max_sp_b1,
+                            "rewards_min_size": _rw_min_sz_b1,
+                        }
+                        if _use_rw_shield_b1
+                        else {}
+                    ),
+                }
                 _b1_mkr_emitted = bool(
                     self.emit_live_single_leg_maker_lock_candidate(
-                        sleeve_source="BOND1_UMA_RESOLUTION_CARRY",
+                        sleeve_source="MKR_REWARD_COMPLETE_SET_SHIELD" if _use_rw_shield_b1 else "BOND1_UMA_RESOLUTION_CARRY",
                         asset=str(ver["domain"]),
-                        dedupe_key=f"BOND1_MKR_{mid}",
+                        dedupe_key=f"MKR_RW_SHIELD_{mid}" if _use_rw_shield_b1 else f"BOND1_MKR_{mid}",
                         pair_dedupe_key=dkey_b1,
                         token_id=wtok,
                         opp_token_id=ltok,
@@ -15437,7 +15555,7 @@ class Alpha124ShadowDaemon:
                 eff_sp2 = float(w_sp2["eff_px"])
                 edg_sp2 = round(p_lk - eff_sp2, 4)
                 if opp_bid <= (1.0 - eff_sp2) + 0.025 and (0.78 <= eff_sp2 <= 0.986) and edg_sp2 >= 0.012:
-                    if p_lk >= 0.998 and opp_bid <= 0.030:
+                    if p_lk >= 0.9992 and opp_bid <= 0.025:
                         self.emit_live_single_leg_lock_candidate(
                             sleeve_source="SP2_NBA_ENDGAME_LOCK",
                             asset="NBA",
@@ -15456,7 +15574,7 @@ class Alpha124ShadowDaemon:
                             close_ts=close_sp2,
                             now_ts=now,
                             max_lock_eff_px=0.988,
-                            max_opp_bid=0.030,
+                            max_opp_bid=0.025,
                             hold_to_maturity=True,
                             p_model=p_lk,
                             event_id=str(sp_nba.event_id),
@@ -15490,7 +15608,7 @@ class Alpha124ShadowDaemon:
                 and opp_bid <= (1.0 - win_bid_sp2) + 0.025
                 and (p_lk - win_bid_sp2) >= 0.012
             ):
-                if p_lk >= 0.999 and 0.940 <= win_bid_sp2 <= 0.992 and opp_bid <= 0.025:
+                if p_lk >= 0.9992 and 0.940 <= win_bid_sp2 <= 0.992 and opp_bid <= 0.025:
                     _reb_sp2 = round(0.20 * fr_sp2 * ((win_bid_sp2 * (1.0 - win_bid_sp2)) ** fe_sp2), 5) if fr_sp2 > 0.0 else 0.0
                     self.emit_live_single_leg_maker_lock_candidate(
                         sleeve_source="SP2_NBA_ENDGAME_LOCK",
@@ -15932,9 +16050,10 @@ class Alpha124ShadowDaemon:
                 if rem_5m <= 65.0 and (now_f - self.last_usd_sample_ts) >= 0.95:
                     self.record_usd_spot_samples(now_f)
                 # 1. Sub-100ms S2 Exact 60s-TWAP Lock Zone (`3.6s <= rem_5m <= 39.0s` + pre-warm at `<= 92s`)
+                _rb_s2_fg = GLOBAL_GOVERNANCE_MANAGER.snapshot.get("riskless_boxes") or {}
                 _s2_live_on = bool(
                     not is_shadow_sleeve_quarantined("S2_EXACT_TWAP_LOCK")
-                    and (GLOBAL_GOVERNANCE_MANAGER.snapshot.get("riskless_boxes") or {}).get("enable_s2_twap_live", False)
+                    and (_rb_s2_fg.get("enable_s2_twap_lock_live", False) or _rb_s2_fg.get("enable_s2_twap_live", False))
                 )
                 _in_s2_hot = (3.6 <= rem_5m <= 39.0) and _s2_live_on
                 s2_gap = 0.08 if _in_s2_hot else (0.85 if (3.6 <= rem_5m <= 39.0) else 2.0)

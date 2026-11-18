@@ -1099,6 +1099,19 @@ class DominusProfitOrchestrator:
                 worst_case_outcome_net_usd=0.0,
                 has_unhedged_exposure=False,
             ),
+            CandidateEconomics(
+                candidate_id="OPT-017",
+                title="Owner-Authorized Multi-Sleeve R0 & <=5% NAV Guarded R1 Fleet Activation (S2 TWAP Lock, SP1/SP3/SP4/N1/FED1/LP1 2-Leg Boxes, Multi-Slate NR_M1/NR2 Convert, SP2 Endgame, B2 Barrier NO & Hedged MKR_REWARD_COMPLETE_SET_SHIELD — PCL-018)",
+                strategy_regime="R0",
+                category="R0_OPPORTUNITY_DISCOVERY",
+                expected_incremental_net_profit_usd_per_day=2.85,
+                evidence_quality=0.97,
+                execution_feasibility=0.96,
+                capital_efficiency=1.44,
+                implementation_risk=0.08,
+                worst_case_outcome_net_usd=0.0,
+                has_unhedged_exposure=False,
+            ),
         ]
         items: List[Dict[str, Any]] = []
         now_iso = utc_now_iso()
@@ -1119,6 +1132,7 @@ class DominusProfitOrchestrator:
             "OPT-014": "r0-quant-opportunity-hunter",
             "OPT-015": "execution-microstructure-engineer",
             "OPT-016": "execution-microstructure-engineer",
+            "OPT-017": "r0-quant-opportunity-hunter",
         }
         status_map = {
             "OPT-001": "VERIFIED_COMPLETE",
@@ -1134,9 +1148,10 @@ class DominusProfitOrchestrator:
             "OPT-011": "VERIFIED_COMPLETE",
             "OPT-012": "VERIFIED_COMPLETE",
             "OPT-013": "VERIFIED_COMPLETE",
-            "OPT-014": "READY",
+            "OPT-014": "VERIFIED_COMPLETE",
             "OPT-015": "VERIFIED_COMPLETE",
             "OPT-016": "VERIFIED_COMPLETE",
+            "OPT-017": "VERIFIED_COMPLETE",
         }
         notes_map = {
             "OPT-006": "Passive 168h Stage G background data collection strictly untouched (polymarket-cross-venue-shadow.service never restarted; >91h/168h certified, 0 Double-Zero incidents).",

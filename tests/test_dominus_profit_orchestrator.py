@@ -1572,11 +1572,9 @@ class TestDominusProfitOrchestrator(unittest.TestCase):
             )
             orch_m = DominusProfitOrchestrator(REPO_ROOT, autonomy_dir=aut_dir, data_dir=td_p / "data")
             merged_bl = {it["item_id"]: it for it in orch_m.load_backlog()}
-            for done_id in ("OPT-007", "OPT-009", "OPT-010", "OPT-011", "OPT-012", "OPT-013"):
+            for done_id in ("OPT-007", "OPT-009", "OPT-010", "OPT-011", "OPT-012", "OPT-013", "OPT-014", "OPT-017"):
                 self.assertIn(done_id, merged_bl)
                 self.assertEqual(merged_bl[done_id]["status"], "VERIFIED_COMPLETE")
-            self.assertIn("OPT-014", merged_bl)
-            self.assertEqual(merged_bl["OPT-014"]["status"], "READY")
 
             # 4. P4B: _select_tokens_for_book_poll injects open-position + binary-complement tokens into Tier (i)
             eng = FullThrottlePipeline(PipelineConfig(output_dir=td_p / "ft_out", max_book_tokens_fast_cycle=20))
@@ -1945,6 +1943,233 @@ class TestDominusProfitOrchestrator(unittest.TestCase):
         nav_reconciled = compute_reconciled_concentration_nav_usd(hv_nav, now_ts=now)
         self.assertAlmostEqual(nav_reconciled, 247.44 + round(24.0 * 0.981, 4), places=2)
         self.assertGreater(nav_reconciled, 253.0)
+
+    def test_22_v10_4_pcl018_r0_and_guarded_r1_multi_sleeve_activation(self) -> None:
+        """PCL-018 / OPT-014 + OPT-017: Verifies all 6 Owner-authorized R0 and <=5% NAV guarded R1 sleeves & strict safety blocks."""
+        from types import SimpleNamespace
+        from src.polymarket_research.alpha_124_shadow_daemon import Alpha124ShadowDaemon
+        from src.polymarket_research.riskless_protocol_v2_expansion import maybe_cap_gatling_budget_sync
+        from src.polymarket_research.stage_c_zero_loss_velocity import (
+            check_strict_pure_riskless_candidate_gate,
+            evaluate_d1_and_r0_box_graduation_gate,
+            evaluate_sll_maker_r0_graduation_gate,
+        )
+
+        cfg = json.loads((REPO_ROOT / "config" / "polymarket_strategy_and_risk.json").read_text(encoding="utf-8"))
+        rb = cfg["riskless_boxes"]
+        self.assertTrue(rb["enable_s2_twap_lock_live"])
+        self.assertLessEqual(float(rb["s2_max_candle_nav_pct"]), 0.05)
+        self.assertIn("MKR_REWARD_LOCKED_CARRY", rb["paused_riskless_sleeves"])
+        self.assertNotIn("S2_EXACT_TWAP_LOCK", rb["paused_riskless_sleeves"])
+        self.assertNotIn("S2_RTDS_EXACT_TWAP_INTEGRATOR", rb["paused_riskless_sleeves"])
+
+        now = time.time()
+        live_hv = SimpleNamespace(
+            dry_run=False,
+            enforce_pure_riskless_mode=True,
+            enforce_standing_r0_mandate=True,
+            enforce_gatling_sizing=True,
+            max_exposure=272.0,
+            _live_sleeve_graduation_stats=lambda _sl: (0, 0, 0, 0.0),
+            _is_v5_unleashed_active=lambda: True,
+        )
+
+        # 1. Anchored S2 (rem<=25s, twap_locked_weight>=0.58, p>=0.9992) passes, while unanchored S2 is blocked
+        self.assertIsNone(
+            check_strict_pure_riskless_candidate_gate(
+                live_hv,
+                {
+                    "box_type": "SINGLE_LEG_LOCK",
+                    "sleeve_source": "S2_RTDS_EXACT_TWAP_INTEGRATOR",
+                    "p_model": 0.9994,
+                    "rem_sec": 12.0,
+                    "s2_n_locked": 48,
+                    "twap_locked_weight": 0.80,
+                },
+                rb,
+            )
+        )
+        self.assertIsNotNone(
+            check_strict_pure_riskless_candidate_gate(
+                live_hv,
+                {"box_type": "SINGLE_LEG_LOCK", "sleeve_source": "S2_EXACT_TWAP_LOCK", "p_model": 0.9995, "rem_sec": 35.0},
+                rb,
+            )
+        )
+
+        # 2. Pure-R0 2-leg N1, FED1, LP1, SP3 (pre-game), and NR_M1 (TW1 source) pass; in-play SP3 is blocked!
+        for ok_2l in (
+            {"box_type": "NEGRISK_2LEG", "sleeve_source": "N1_NEGRISK_CROSS_BOX", "leg_a_market_id": "m1", "leg_b_market_id": "m2", "leg_a_token_id": "t1", "leg_b_token_id": "t2", "k_low": 90000.0, "k_high": 91000.0},
+            {"box_type": "MACRO_DOMINANCE", "sleeve_source": "FED1_CENTRAL_BANK_LP_BOX", "leg_a_market_id": "m3", "leg_b_market_id": "m4", "leg_a_token_id": "t3", "leg_b_token_id": "t4", "k_low": 100.0, "k_high": 101.0},
+            {"box_type": "EXACT_EQUIVALENCE", "sleeve_source": "LP1_CROSS_MARKET_PARTITION_IMPLICATION_BOX", "leg_a_market_id": "m5", "leg_b_market_id": "m6", "leg_a_token_id": "t5", "leg_b_token_id": "t6"},
+            {"box_type": "SPORTS_CORRIDOR", "sleeve_source": "SP3_SPORTS_CORRIDOR_DOMINANCE_BOX", "leg_a_market_id": "m7", "leg_b_market_id": "m8", "leg_a_token_id": "t7", "leg_b_token_id": "t8", "middle_width_pts": 1.0, "game_start_ts": now + 3600.0},
+            {"box_type": "NEGRISK_CONVERT", "sleeve_source": "TW1_COUNTING_TRUNCATION_AND_BOX", "convert_mode": "NR_M1_DEAD_SEED_OVERROUND", "nr_m1_zero_loss_verified": True, "no_legs": [{"token_id": "t9"}]},
+        ):
+            self.assertIsNone(check_strict_pure_riskless_candidate_gate(live_hv, ok_2l, rb), f"Expected clean pass for {ok_2l}")
+
+        self.assertIsNotNone(
+            check_strict_pure_riskless_candidate_gate(
+                live_hv,
+                {"box_type": "SPORTS_CORRIDOR", "sleeve_source": "SP3_SPORTS_CORRIDOR_DOMINANCE_BOX", "leg_a_market_id": "m7", "leg_b_market_id": "m8", "leg_a_token_id": "t7", "leg_b_token_id": "t8", "in_play": True},
+                rb,
+            )
+        )
+
+        # 3. Hedged / UMA-proposed MKR_REWARD_COMPLETE_SET_SHIELD passes; unhedged midbook is blocked!
+        self.assertIsNone(
+            check_strict_pure_riskless_candidate_gate(
+                live_hv,
+                {"box_type": "SINGLE_LEG_MAKER_LOCK", "sleeve_source": "MKR_REWARD_COMPLETE_SET_SHIELD", "p_model": 1.0, "uma_proposed_verified": True, "leg_a_fee_rate": 0.0},
+                rb,
+                is_maker=True,
+            )
+        )
+        self.assertIsNotNone(
+            check_strict_pure_riskless_candidate_gate(
+                live_hv,
+                {"box_type": "SINGLE_LEG_MAKER_LOCK", "sleeve_source": "MKR_REWARD_COMPLETE_SET_SHIELD", "p_model": 0.52, "leg_a_fee_rate": 0.0},
+                rb,
+                is_maker=True,
+            )
+        )
+
+        # 4. Guarded R1 graduation & <=5% NAV canary sizing caps + instant auto-disarm on any loss!
+        for sl_r1, cap_max in (("S2_RTDS_EXACT_TWAP_INTEGRATOR", 13.62), ("SP2_NBA_ENDGAME_LOCK", 12.50), ("B2_BARRIER_NO_LOCK", 10.00)):
+            clip_u = maybe_cap_gatling_budget_sync(live_hv, 40.0, 250.0, 22.37, "SINGLE_LEG_LOCK", sl_r1, True, rb)
+            self.assertLessEqual(clip_u, cap_max + 0.01, f"{sl_r1} exceeded 5% NAV / canary cap: {clip_u}")
+
+        ok_sp2, _, _ = evaluate_d1_and_r0_box_graduation_gate(
+            live_hv,
+            {"box_type": "SINGLE_LEG_LOCK", "p_model": 0.9995, "expiry_ts": now + 900.0, "box_cost_net": 0.985},
+            box_type="SINGLE_LEG_LOCK",
+            sleeve_src="SP2_NBA_ENDGAME_LOCK",
+            cand_asset="NBA",
+            zero_fee_box=True,
+            zf_c1_merge_ok=False,
+            zf1_cap=0.995,
+            ft_cert_2l=False,
+            by_sl_map={"SP2_NBA_ENDGAME_LOCK": {"closed": 5, "losses": 0}},
+            by_da_map={},
+            exp_d1=set(),
+            rb_gov_m=rb,
+            rcfg_b1={},
+            enforce_paused_rb=True,
+            riskless_only_mode=True,
+            now_ts=now,
+        )
+        self.assertTrue(ok_sp2)
+
+        ok_b2_loss, _, rsn_b2_loss = evaluate_sll_maker_r0_graduation_gate(
+            live_hv,
+            {"p_model": 0.9995, "rem_sec": 600.0},
+            "B2_BARRIER_NO_LOCK",
+            {"B2_BARRIER_NO_LOCK": {"closed": 9, "losses": 1}},
+            rb,
+            {},
+            enforce_paused_mkr=True,
+            riskless_only_mode=True,
+        )
+        self.assertFalse(ok_b2_loss, "Any shadow/live loss must immediately auto-disarm R1 graduation!")
+        self.assertIn("R1_AUTO_DISARMED_ON_LOSS", rsn_b2_loss)
+
+        # Even if live stats have 10W/0L (`lv_grad8=True`) and D1 is 8W/0L, shadow losses>=1 MUST immediately disarm all 4 R1 sleeves!
+        live_hv_lv10 = SimpleNamespace(
+            dry_run=False,
+            enforce_pure_riskless_mode=True,
+            enforce_standing_r0_mandate=True,
+            enforce_gatling_sizing=True,
+            max_exposure=272.0,
+            _live_sleeve_graduation_stats=lambda _sl: (10, 10, 0, 12.5),
+            _is_v5_unleashed_active=lambda: True,
+        )
+        for r1_sl in ("S2_EXACT_TWAP_LOCK", "S2_RTDS_EXACT_TWAP_INTEGRATOR", "SP2_NBA_ENDGAME_LOCK", "B2_BARRIER_NO_LOCK"):
+            sh_map_loss = {
+                "D1_SAME_ORACLE_DOMINANCE_BOX": {"closed": 12, "losses": 0, "win_rate_pct": 100.0, "realized_pnl_t1000_usd": 50.0},
+                r1_sl: {"closed": 10, "losses": 1, "win_rate_pct": 90.0, "realized_pnl_t1000_usd": 25.0},
+            }
+            ok_tkr_dis, _, rsn_tkr_dis = evaluate_d1_and_r0_box_graduation_gate(
+                live_hv_lv10,
+                {"box_type": "SINGLE_LEG_LOCK", "p_model": 0.9995, "expiry_ts": now + 15.0, "box_cost_net": 0.985},
+                box_type="SINGLE_LEG_LOCK",
+                sleeve_src=r1_sl,
+                cand_asset="BTC",
+                zero_fee_box=True,
+                zf_c1_merge_ok=False,
+                zf1_cap=0.995,
+                ft_cert_2l=False,
+                by_sl_map=sh_map_loss,
+                by_da_map={},
+                exp_d1=set(),
+                rb_gov_m=rb,
+                rcfg_b1={},
+                enforce_paused_rb=True,
+                riskless_only_mode=True,
+                now_ts=now,
+            )
+            self.assertFalse(ok_tkr_dis, f"Taker {r1_sl} failed to disarm on shadow loss!")
+            self.assertIn("R1_AUTO_DISARMED_ON_LOSS", rsn_tkr_dis)
+            ok_mkr_dis, _, rsn_mkr_dis = evaluate_sll_maker_r0_graduation_gate(
+                live_hv_lv10,
+                {"p_model": 0.9995, "rem_sec": 15.0, "expiry_ts": now + 15.0},
+                r1_sl,
+                sh_map_loss,
+                rb,
+                {},
+                enforce_paused_mkr=True,
+                riskless_only_mode=True,
+            )
+            self.assertFalse(ok_mkr_dis, f"Maker {r1_sl} failed to disarm on shadow loss!")
+            self.assertIn("R1_AUTO_DISARMED_ON_LOSS", rsn_mkr_dis)
+
+        # Inventory-backed MKR_REWARD_COMPLETE_SET_SHIELD with `leg_a_opp_token_id` (no `partner_held_token_id`) resolves cleanly!
+        hv_inv = SimpleNamespace(
+            dry_run=False,
+            enforce_pure_riskless_mode=True,
+            executor=SimpleNamespace(get_onchain_erc1155_balance=lambda tk: 10.0 if tk == "tok_opp_held" else 0.0),
+            active_positions={
+                "P_HELD": {
+                    "status": "POSITION_CONFIRMED",
+                    "token_id": "tok_opp_held",
+                    "market_id": "m_rw_1",
+                    "remaining_shares": 10.0,
+                    "entry_shares": 10.0,
+                    "notional_usd": 4.80,
+                }
+            },
+            pending_entry_intents={},
+            _last_known_collateral=250.0,
+        )
+        self.assertIsNone(
+            check_strict_pure_riskless_candidate_gate(
+                hv_inv,
+                {
+                    "box_type": "SINGLE_LEG_MAKER_LOCK",
+                    "sleeve_source": "MKR_REWARD_COMPLETE_SET_SHIELD",
+                    "rule_verified": True,
+                    "min_state_net_payoff_usd": 0.10,
+                    "leg_count": 1,
+                    "shares": 10.0,
+                    "anchor_bid_px": 0.50,
+                    "box_cost_net": 0.98,
+                    "leg_a_market_id": "m_rw_1",
+                    "leg_a_token_id": "tok_buy_yes",
+                    "leg_a_opp_token_id": "tok_opp_held",
+                    "verified_wallet_inventory": {"tok_opp_held": 10.0},
+                },
+                rb,
+                is_maker=True,
+            )
+        )
+
+        # 5. Alpha-124 _can_emit_zero_loss_math_live unblocks FED1 & SP4 (p>=0.9999) while keeping GAS1 & W_PRUNE1 blocked!
+        d_a124 = Alpha124ShadowDaemon.__new__(Alpha124ShadowDaemon)
+        d_a124.single_scan = False
+        d_a124.closed_positions = []
+        self.assertTrue(d_a124._can_emit_zero_loss_math_live("FED1_CENTRAL_BANK_LP_BOX", now + 86400.0, now, p_model=1.0))
+        self.assertTrue(d_a124._can_emit_zero_loss_math_live("SP4_SUBPERIOD_CLINCH_AND_PROP_EXPANSION", now + 3600.0, now, p_model=1.0))
+        self.assertFalse(d_a124._can_emit_zero_loss_math_live("SP4_SUBPERIOD_CLINCH_AND_PROP_EXPANSION", now + 3600.0, now, p_model=0.9995))
+        self.assertFalse(d_a124._can_emit_zero_loss_math_live("GAS1_AAA_GASOLINE_LOCK", now + 3600.0, now, p_model=1.0))
+        self.assertFalse(d_a124._can_emit_zero_loss_math_live("W_PRUNE1_DEAD_NO_BOND", now + 3600.0, now, p_model=1.0))
 
 
 if __name__ == "__main__":
