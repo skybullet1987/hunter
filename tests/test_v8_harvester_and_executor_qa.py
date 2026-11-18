@@ -4969,6 +4969,63 @@ class TestV81LiveLossMonitorAndRisklessGovernance(unittest.TestCase):
         ex._handle_relayer_v2_http_failure(400, '{"error":"invalid calldata"}', op_tag, ex._relayer_redemption_cooldown, now_s)
         self.assertAlmostEqual(ex._relayer_redemption_cooldown[op_tag], now_s + 900.0, places=3)
 
+    def test_probe_onchain_ctf_resolution_outcome_distinguishes_auto_redeemed_win_vs_loss(self) -> None:
+        from src.polymarket_research import riskless_protocol_v2_expansion as rp2
+
+        ex = PolymarketLiveExecutor(dry_run=True)
+        hv = PolymarketLiveHarvester.__new__(PolymarketLiveHarvester)
+        hv.executor = ex
+
+        class _Call:
+            def __init__(self, val: object) -> None:
+                self._val = val
+
+            def call(self) -> object:
+                return self._val
+
+        class _Fns:
+            def __init__(self, nums: tuple[int, int]) -> None:
+                self._nums = nums
+
+            def payoutDenominator(self, _cb: bytes) -> _Call:
+                return _Call(1)
+
+            def payoutNumerators(self, _cb: bytes, idx: int) -> _Call:
+                return _Call(self._nums[idx])
+
+            def getCollectionId(self, _p: bytes, _cb: bytes, idx_set: int) -> _Call:
+                return _Call(bytes([idx_set]) * 32)
+
+            def getPositionId(self, _col: str, col_id: bytes) -> _Call:
+                return _Call(111111 if col_id[0] == 1 else 222222)
+
+        class _Ctf:
+            def __init__(self, nums: tuple[int, int]) -> None:
+                self.functions = _Fns(nums)
+
+        class _Eth:
+            def __init__(self, nums: tuple[int, int]) -> None:
+                self._nums = nums
+
+            def contract(self, **_kw: object) -> _Ctf:
+                return _Ctf(self._nums)
+
+        class _W3:
+            def __init__(self, nums: tuple[int, int]) -> None:
+                self.eth = _Eth(nums)
+
+        pos = {
+            "market_id": "7111695",
+            "condition_id": "0x" + "ab" * 32,
+            "token_id": "111111",
+            "target_token": "UP",
+            "umaResolutionStatus": "proposed",
+        }
+        self.assertEqual(rp2.probe_onchain_ctf_resolution_outcome(hv, pos, w3_override=_W3((1, 0))), ("UP", True))
+        self.assertEqual(rp2.probe_onchain_ctf_resolution_outcome(hv, pos, w3_override=_W3((0, 1))), ("DOWN", False))
+        pos_disputed = dict(pos, umaResolutionStatus="disputed")
+        self.assertIsNone(rp2.probe_onchain_ctf_resolution_outcome(hv, pos_disputed, w3_override=_W3((1, 0))))
+
 
 if __name__ == "__main__":
     unittest.main()

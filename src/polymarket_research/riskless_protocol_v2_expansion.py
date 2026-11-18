@@ -27318,3 +27318,82 @@ def verify_and_release_canceled_reservation_bg_impl(
     return False
 
 
+def probe_onchain_ctf_resolution_outcome(
+    harvester: Any,
+    pos: Mapping[str, Any],
+    *,
+    w3_override: Any = None,
+) -> Optional[Tuple[str, bool]]:
+    """
+    Zero-lag Polygon CTF resolution probe for confirmed active positions whose on-chain ERC-1155
+    balance dropped to `0` (`auto-redeemed` on-chain while Gamma REST API lags by `60-180s`).
+    Returns `(winning_outcome_label, target_token_won)` ONLY when `payoutDenominator > 0` and
+    `token_id` matches indexSet `1` or `2` with binary `[1, 0]` / `[0, 1]` numerators (`0` free params).
+    Strictly skips `umaResolutionStatus == "disputed"` and historical `KMIA` markets (`D-001`).
+    """
+    if not isinstance(pos, Mapping):
+        return None
+    mid = str(pos.get("market_id") or "").strip()
+    uma_st = str(pos.get("umaResolutionStatus") or pos.get("uma_resolution_status") or "").strip().lower()
+    if mid in {"6707502", "6707503"} or uma_st == "disputed":
+        return None
+    cid = str(pos.get("condition_id") or "").strip()
+    tok_s = str(pos.get("token_id") or "").strip()
+    if not cid.startswith("0x") or not tok_s.isdigit():
+        return None
+    ex = getattr(harvester, "executor", None)
+    if ex is None:
+        return None
+    try:
+        from web3 import Web3
+        from src.polymarket_research.riskless_machine_gun_engine import get_fast_polygon_web3
+
+        w3 = w3_override if w3_override is not None else get_fast_polygon_web3(timeout=4.0)
+        cond_bytes = bytes.fromhex(cid.lower().replace("0x", "").rjust(64, "0"))
+        ctf_abi = [
+            {"inputs": [{"name": "conditionId", "type": "bytes32"}], "name": "payoutDenominator", "outputs": [{"name": "", "type": "uint256"}], "stateMutability": "view", "type": "function"},
+            {"inputs": [{"name": "conditionId", "type": "bytes32"}, {"name": "index", "type": "uint256"}], "name": "payoutNumerators", "outputs": [{"name": "", "type": "uint256"}], "stateMutability": "view", "type": "function"},
+            {"inputs": [{"name": "parentCollectionId", "type": "bytes32"}, {"name": "conditionId", "type": "bytes32"}, {"name": "indexSet", "type": "uint256"}], "name": "getCollectionId", "outputs": [{"name": "", "type": "bytes32"}], "stateMutability": "view", "type": "function"},
+            {"inputs": [{"name": "collateralToken", "type": "address"}, {"name": "collectionId", "type": "bytes32"}], "name": "getPositionId", "outputs": [{"name": "", "type": "uint256"}], "stateMutability": "pure", "type": "function"},
+        ]
+        ctf = w3.eth.contract(address=Web3.to_checksum_address(ex.CTF_ADDRESS), abi=ctf_abi)
+        den = int(ctf.functions.payoutDenominator(cond_bytes).call())
+        if den <= 0:
+            return None
+        n0 = int(ctf.functions.payoutNumerators(cond_bytes, 0).call())
+        n1 = int(ctf.functions.payoutNumerators(cond_bytes, 1).call())
+        if not ((n0 == den and n1 == 0) or (n0 == 0 and n1 == den)):
+            return None
+        tok_int = int(tok_s)
+        matched_idx: Optional[int] = None
+        col_cands = [
+            getattr(ex, "PUSD_ADDRESS", ""),
+            getattr(ex, "USDC_E_ADDRESS", ""),
+            getattr(ex, "NEG_RISK_WRAPPED_COLLATERAL", ""),
+        ]
+        c0 = ctf.functions.getCollectionId(b"\x00" * 32, cond_bytes, 1).call()
+        c1 = ctf.functions.getCollectionId(b"\x00" * 32, cond_bytes, 2).call()
+        for col_hex in col_cands:
+            if not col_hex:
+                continue
+            col_cs = Web3.to_checksum_address(col_hex)
+            if int(ctf.functions.getPositionId(col_cs, c0).call()) == tok_int:
+                matched_idx = 0
+                break
+            if int(ctf.functions.getPositionId(col_cs, c1).call()) == tok_int:
+                matched_idx = 1
+                break
+        if matched_idx is None:
+            return None
+        tgt_lbl = str(pos.get("target_token") or "YES").strip()
+        opp_map = {"UP": "DOWN", "DOWN": "UP", "YES": "NO", "NO": "YES"}
+        opp_lbl = opp_map.get(tgt_lbl.upper(), f"NOT_{tgt_lbl}")
+        my_num = n0 if matched_idx == 0 else n1
+        if my_num == den:
+            return (tgt_lbl, True)
+        return (opp_lbl, False)
+    except Exception:
+        return None
+
+
+

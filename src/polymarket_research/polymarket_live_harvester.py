@@ -11285,6 +11285,14 @@ class PolymarketLiveHarvester:
                         if bal_p is not None and src_p == self.ONCHAIN_SOURCE and float(bal_p) <= 0.0001:
                             pos["_last_gamma_res_poll"] = 0.0
                             pos["_zero_bal_gamma_urgent"] = True
+                            from src.polymarket_research.riskless_protocol_v2_expansion import probe_onchain_ctf_resolution_outcome
+                            _oc_res = await asyncio.to_thread(probe_onchain_ctf_resolution_outcome, self, pos)
+                            if isinstance(_oc_res, tuple) and len(_oc_res) == 2 and _oc_res[0]:
+                                if _oc_res[1]:
+                                    pos["_pre_redeemed_onchain"] = True
+                                await self.save_state_async()
+                                await self._apply_market_resolution(tid, pos, str(_oc_res[0]))
+                                continue
 
                     # Phase A: entry finality + maker exit via the single shared gate (P0-02 / P0-04)
                     eff_cancel_win = 5.0 if pos.get("sleeve") == "SLEEVE_4_BOUNDARY_SNIPE" else self.tte_cancel_window
