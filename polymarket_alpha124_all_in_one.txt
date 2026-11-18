@@ -1,7 +1,7 @@
 """
 ========================================================================================
 DOMINUS POLYMARKET ALPHA-124 EXPANSION + PROJECTIONS + TESTS (<1 MB AST-INVARIANT COMPANION BUNDLE)
-Generated: 2026-11-18 15:20:16 UTC
+Generated: 2026-11-18 18:24:29 UTC
 Pairs with polymarket_all_in_one.txt (<1 MB) for tools enforcing a 1 MB per-file upload cap
 Repository: C:/Users/Anton/source/repos/Dominus
 ========================================================================================
@@ -22,7 +22,7 @@ TABLE OF CONTENTS (Exact 1-Based Line Ranges & Raw Module Sizes):
   [13] src/polymarket_research/riskless_frontier_v2_engine.py (Lines 3,451 - 3,924 | 90,303 B) :: Riskless Frontier v2 Engine (NR2 Subset Convert + Free Tail, SP4 NBA Props, BOND2 Whitelisted MOOv2, SOC1 3-Way Soccer, LP1 Implication Matrix, API1 BO3 Esports)
   [14] src/polymarket_research/riskless_frontier_v3_engine.py (Lines 3,925 - 4,602 | 113,133 B) :: Riskless Frontier v3 Engine (NFL Exact Margin/Spread, Subperiod Clinch, Deadline Ladder, Tennis Retirement-Safe Corridor, Multi-Sport Post-Review Clinch)
   [15] src/polymarket_research/riskless_frontier_v4_engine.py (Lines 4,603 - 5,226 | 126,900 B) :: Riskless Frontier v4 Evergreen Engine (AFF1 Subperiod Collapse, SOC2 83-State Lattice, NFL_PRP1 Locks, SUM1 Frechet Triangles, CRY_INC1 Binance Inclusion, MKR_LOCK1)
-  [16] src/polymarket_research/alpha_124_shadow_daemon.py (Lines 5,227 - 9,386 | 898,971 B) :: Unified Multi-Vertical Shadow Daemon (Crypto, Weather METAR/HKO, Pyth Commodities/Metals/Equities, Sports, UMA Bonds, Frontier v2/v3/v4)
+  [16] src/polymarket_research/alpha_124_shadow_daemon.py (Lines 5,227 - 9,387 | 899,511 B) :: Unified Multi-Vertical Shadow Daemon (Crypto, Weather METAR/HKO, Pyth Commodities/Metals/Equities, Sports, UMA Bonds, Frontier v2/v3/v4)
 """
 
 from __future__ import annotations
@@ -9234,20 +9234,21 @@ class Alpha124ShadowDaemon:
      I=await e.fetch_books_batch([v,w],timeout=2.5);S,T=I.get(v),I.get(w)
      if S and T:from src.polymarket_research.riskless_protocol_v2_expansion import guard_and_emit_v6_two_leg_box as o;o(e,sleeve_source=H,box_type=P,asset=p,dedupe_key=f"LIVE_{y}",leg_a={"token_id":v,"opp_token_id":z,"label":str(l.get("side")or"YES"),"side":str(l.get("side")or"YES"),"market_id":Q,"condition_id":t,"fee_rate":float(l.get("fee_rate")or.0),"fee_exponent":float(l.get("fee_exponent")or 1.),"neg_risk":N,"end_ts":c},leg_b={"token_id":w,"opp_token_id":A,"label":str(m.get("side")or"NO"),"side":str(m.get("side")or"NO"),"market_id":R,"condition_id":q,"fee_rate":float(m.get("fee_rate")or.0),"fee_exponent":float(m.get("fee_exponent")or 1.),"neg_risk":D,"end_ts":c},bk_a=S,bk_b=T,close_ts=c,now_ts=j,same_m=bool(k))
    except Z5:pass
- async def _run_gatling_fast_gun_loop(g):
+ async def _run_gatling_fast_gun_loop(f):
   b=.0;c=.0
   while True:
    try:
-    a=time.time();h=math.ceil(a/3e2)*3e2-a
-    if h<=65. and(a-g.last_usd_sample_ts)>=.95:g.record_usd_spot_samples(a)
-    d=3.6<=h<=39.;j=.08 if d else 1.5
-    if(3.6<=h<=92.)and(a-c)>=j:c=a;f=[];await g.scan_exact_twap_locks(f,now_ts=a)
-    if g.is_in_same_oracle_overlap_window(a)and(a-b)>=.3:
-     i=g.__dict__.setdefault("_d1_fast_scan_lock",asyncio.Lock())
-     if not i.locked():
+    a=time.time();e=math.ceil(a/3e2)*3e2-a
+    if e<=65. and(a-f.last_usd_sample_ts)>=.95:f.record_usd_spot_samples(a)
+    j=bool(not is_shadow_sleeve_quarantined("S2_EXACT_TWAP_LOCK")and(GLOBAL_GOVERNANCE_MANAGER.snapshot.get("riskless_boxes")or{}).get("enable_s2_twap_live",False));d=(3.6<=e<=39.)and j;l=.08 if d else(.85 if(3.6<=e<=39.)else 2.)
+    if(3.6<=e<=92.)and(a-c)>=l:c=a;h=[];await f.scan_exact_twap_locks(h,now_ts=a)
+    i=(time.monotonic()-float(f.__dict__.get("_last_main_loop_subscan_mono")or.0))>=.75
+    if i and f.is_in_same_oracle_overlap_window(a)and(a-b)>=.35:
+     k=f.__dict__.setdefault("_d1_fast_scan_lock",asyncio.Lock())
+     if not k.locked():
       b=a
-      async with i:e=[];await g.scan_same_oracle_dominance_boxes(e,now_ts=a)
-    await asyncio.sleep(.06 if d else.2)
+      async with k:g=[];await f.scan_same_oracle_dominance_boxes(g,now_ts=a)
+    await asyncio.sleep(.06 if d else.3)
    except asyncio.CancelledError:break
    except Z5:await asyncio.sleep(.5)
  async def _run_bg_nba_endgame(b):
@@ -9345,7 +9346,7 @@ class Alpha124ShadowDaemon:
      if o:a._ws_d1_wakeup.clear()
      g=a._ws_nr_wakeup.is_set()
      if g:a._ws_nr_wakeup.clear()
-     K=.12 if o else.5
+     a.__dict__["_last_main_loop_subscan_mono"]=time.monotonic();K=.12 if o else 1.2
      if a.is_in_same_oracle_overlap_window(d)and(d-b)>=K:
       b=d;h=[];await a.scan_same_oracle_dominance_boxes(h,now_ts=d)
       if h:l=h

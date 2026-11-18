@@ -1371,7 +1371,7 @@ class TestDominusProfitOrchestrator(unittest.TestCase):
             hydrate_dormant_ws_near_arb_pairs_impl(harv_ws, now_ts=now, path=rescan_p)
             self.assertIn("tok_nr_n1", harv_ws._nr_ws_watch_tokens)
             self.assertIn("tok_nr_n2", harv_ws._nr_ws_watch_tokens)
-            desired = desired_market_ws_tokens_impl(harv_ws)
+            desired = desired_market_ws_tokens_impl(harv_ws, now_ts=now)
             self.assertIn("tok_nr_n1", desired)
             self.assertIn("tok_recent_nr_yes", desired)
 
@@ -1850,6 +1850,101 @@ class TestDominusProfitOrchestrator(unittest.TestCase):
             # 0.01 Gamma tick preserved -> bids 0.9900 (NOT 0.9910 HTTP 400)!
             self.assertAlmostEqual(float(ft_rows[0]["leg_a_limit_price"]), 0.99, places=4)
             self.assertAlmostEqual(float(ft_rows[0]["leg_a_tick_size"]), 0.01, places=4)
+
+    def test_21_v10_3_1_pcl017_repeg_poisoning_idle_hold_htm_best_bid_and_recorder_drain(self) -> None:
+        import asyncio
+        from types import SimpleNamespace
+        from src.polymarket_research.riskless_protocol_v2_expansion import (
+            compute_reconciled_concentration_nav_usd,
+            compute_sll_maker_keep_and_renew,
+            maybe_manage_passive_htm_early_maker_recycle,
+            sync_sll_ample_idle_cash_hold,
+        )
+
+        now = round(time.time(), 1)
+        c_mono = time.monotonic()
+
+        # 1. Defaulted sll_dead_book_max_hold_sec (_defaulted_dead_book_hold=True) does NOT kill ample-idle-cash hold,
+        #    while explicit caller override (_defaulted_dead_book_hold absent) still disables it cleanly!
+        hv_live = SimpleNamespace(
+            dry_run=False,
+            _last_known_collateral=247.44,
+            pending_entry_intents={"I1": {"reserved_usd": 11.90}, "I2": {"reserved_usd": 13.73}},
+        )
+        cand_live: dict = {"sleeve_source": "BOND1_UMA_RESOLUTION_CARRY", "p_model": 1.0}
+        rcfg_defaulted = {"sll_dead_book_max_hold_sec": 20.0, "_defaulted_dead_book_hold": True}
+        self.assertTrue(sync_sll_ample_idle_cash_hold(hv_live, cand_live, 247.44, rcfg_defaulted, {}, False, False))
+        self.assertFalse(cand_live.get("_explicit_dead_book_hold", True))
+
+        cand_explicit_cfg: dict = {"sleeve_source": "BOND1_UMA_RESOLUTION_CARRY", "p_model": 1.0}
+        self.assertFalse(sync_sll_ample_idle_cash_hold(hv_live, cand_explicit_cfg, 247.44, {"sll_dead_book_max_hold_sec": 20.0}, {}, False, False))
+        self.assertTrue(cand_explicit_cfg.get("_explicit_dead_book_hold", False))
+
+        # 2. Repegged FIFO #1 order after 7.0s elapsed holds >= 1800s (NOT 13.0s MAKER TTL QUIET self-cancel!) when fifo_rank1=True!
+        keep_rp, dl_rp, _ = compute_sll_maker_keep_and_renew(
+            "BOND2_MOOV2_WHITELIST_FINAL_HOUR_CARRY",
+            uws_ok=True,
+            exp_ts=now + 3600.0,
+            now_ts=now,
+            created_mono=c_mono,
+            now_mono=c_mono + 2.0,
+            posted_px=0.997,
+            cur_best_bid=0.997,
+            rcfg=rcfg_defaulted,
+            first_post_elapsed_s=7.0,
+            has_active_asks=True,
+            matched_notional_usd=0.0,
+            fifo_rank1=True,
+        )
+        self.assertGreaterEqual(keep_rp, 1790.0)
+        self.assertGreaterEqual(dl_rp - c_mono, 115.0)
+
+        # 3. HTM passive maker recycle persists pos["best_bid"] so >4h proposed BOND1 lock keeps SCALE NAV ($270.98 >= $253)
+        #    while zero-bid disputed position still values at $0.00!
+        pos_prop = {
+            "status": "POSITION_CONFIRMED",
+            "hold_to_maturity_lock": True,
+            "is_single_leg_lock": True,
+            "is_dominance_box": False,
+            "inventory_reconciled": True,
+            "sleeve": "BOND1_UMA_RESOLUTION_CARRY",
+            "token_id": "tok_6980316",
+            "entry_price": 0.995,
+            "notional_usd": 23.83,
+            "remaining_shares": 24.0,
+            "candle_expiry_ts": now - 14600.0,
+            "entry_ts": now - 14600.0,
+            "umaResolutionStatus": "proposed",
+            "_last_htm_mkr_post_ts": now,
+        }
+        pos_disp = {
+            **pos_prop,
+            "token_id": "tok_disp",
+            "umaResolutionStatus": "disputed",
+        }
+        hv_nav = SimpleNamespace(
+            dry_run=False,
+            executor=SimpleNamespace(),
+            _last_known_collateral=247.44,
+            active_positions={"P_PROP": pos_prop, "P_DISP": pos_disp},
+            pending_entry_intents={},
+            save_state=lambda: None,
+        )
+        asyncio.run(
+            maybe_manage_passive_htm_early_maker_recycle(
+                hv_nav, "P_PROP", pos_prop, {"bids": [{"price": "0.981", "size": "50.0"}], "asks": [{"price": "0.998", "size": "24.0"}]}, now
+            )
+        )
+        asyncio.run(
+            maybe_manage_passive_htm_early_maker_recycle(
+                hv_nav, "P_DISP", pos_disp, {"bids": [], "asks": []}, now
+            )
+        )
+        self.assertAlmostEqual(pos_prop["best_bid"], 0.981, places=4)
+        self.assertAlmostEqual(pos_disp["best_bid"], 0.0, places=4)
+        nav_reconciled = compute_reconciled_concentration_nav_usd(hv_nav, now_ts=now)
+        self.assertAlmostEqual(nav_reconciled, 247.44 + round(24.0 * 0.981, 4), places=2)
+        self.assertGreater(nav_reconciled, 253.0)
 
 
 if __name__ == "__main__":

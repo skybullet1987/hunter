@@ -1,7 +1,7 @@
 # DOMINUS — Authoritative Performance Baseline & Live-vs-Shadow Ledger (`PERFORMANCE_BASELINE.md`)
 
 **Baseline Established UTC:** `2026-11-16T11:13:13.991170+00:00` (Git `419d152`)  
-**Latest Measurement UTC:** `2026-11-18T15:20:18.410533+00:00` (`remote_kraken_finland`)
+**Latest Measurement UTC:** `2026-11-18T18:24:31.752658+00:00` (`remote_kraken_finland`)
 
 > [!IMPORTANT]
 > Simulated and shadow benchmarks (`is_real_money = False`) are strictly segregated from realized on-chain `pUSD` performance and may NEVER be reported as realized profit.

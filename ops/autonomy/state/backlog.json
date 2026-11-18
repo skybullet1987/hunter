@@ -38,6 +38,25 @@
     "checkpoint_notes": "Stage G at 90.88h / 168.0h (54.1%, 99.93% uptime, 0 Double-Zero incidents; ETA 2026-11-21T08:09Z). ForecastEx public feed verified (600 active markets); live order routing remains gated on 168h + Owner CA-ON onboarding."
   },
   {
+    "item_id": "OPT-016",
+    "title": "Eliminate 13s-20s Maker self-cancel & repeg poisoning, Recorder TCP backpressure stalls, and HTM best_bid SCALE tier drop (PCL-017)",
+    "strategy_regime": "R0",
+    "category": "EXECUTION_LATENCY",
+    "status": "VERIFIED_COMPLETE",
+    "assigned_agent": "execution-microstructure-engineer",
+    "priority_score": 6.2075,
+    "expected_net_ev_usd_per_day": 3.15,
+    "evidence_quality": 0.98,
+    "execution_feasibility": 0.98,
+    "capital_efficiency": 1.45,
+    "implementation_risk": 0.06,
+    "live_mandate_eligible": true,
+    "governance_verdict": "APPROVED_FOR_BACKLOG",
+    "created_at_utc": "2026-11-18T18:24:31.790058+00:00",
+    "updated_at_utc": "2026-11-18T18:24:31.790058+00:00",
+    "checkpoint_notes": ""
+  },
+  {
     "item_id": "OPT-002",
     "title": "Promote Synced v10.0 R0 Bundle (CAL1/COND1 Allowlist + Persistent 45/100 Relayer Quota Guard + Full KMIA Unblock) to kraken-finland",
     "strategy_regime": "R0",

@@ -382,3 +382,24 @@ Every change entry in this ledger adheres strictly to the following 7-field sche
 - **Verification & Rollback Procedure:**
   - *Verification:* `& "C:\Program Files\LibreOffice\program\python.exe" -m unittest tests/test_dominus_profit_orchestrator.py tests/test_v8_harvester_and_executor_qa.py tests/test_v83_harvester_machine_gun_fixes.py tests/test_v9_gatling_sizing_and_fanout.py tests/test_v50_alpha124_threadpool_and_bond1_stalk_fix.py tests/test_v52_daytime_riskless_turnover.py -v`
   - *Rollback:* `git revert HEAD` and redeploy via `scripts/deploy_polymarket_live.py --apply --skip-remote-pytest`.
+
+---
+
+### `PCL-017`: Eliminate `13s–20s` Maker Self-Cancel & Repeg Poisoning, `STALE_RECORDER_FEED` TCP Backpressure & `HOLD_TO_MATURITY` `SCALE` Tier Drop (`OPT-016` / `v10.3.1`)
+- **References:** `D-001`, `D-007`, `D-010`, `D-011`, `D-013`, `PCL-016`, `LIVE_TRADING_MANDATE.md` Sections 3 & 4 (`OPT-016`)
+- **Status:** **IMPLEMENTED & VERIFIED**
+- **Original Rule & Location:**
+  1. `src/polymarket_research/polymarket_live_harvester.py:8882, 8895, 9142, 9324` & `riskless_protocol_v2_expansion.py:26624`: Harvester unconditionally called `_rcfg_sll.setdefault("sll_dead_book_max_hold_sec", 20.0)` before `sync_sll_ample_idle_cash_hold`, which checked `"sll_dead_book_max_hold_sec" in rcfg_sll` and returned `False` (`100%` dead code in production even with `$221.81` = `80%` idle cash and `20/22` empty slots). Worse, outbid polls wrote `"_dead_book_max_hold_sec": 20.0` into `candidate_box`, which `_repost_outbid_bond1` copied into child repeg tasks without passing `fifo_rank1=True` to `compute_sll_maker_keep_and_renew`, causing `41` of `43` real CLOB Maker orders (`15:57–17:13 UTC`) to self-cancel in `13.0–20.4s` (`[MAKER TTL QUIET]` / `dead_book_zero_asks_fast_rotate`).
+  2. `src/polymarket_research/polymarket_terminal_recorder.py:2405, 2425, 2453, 2466, 2486, 2525` & `alpha_124_shadow_daemon.py:15935, 16216`: In `--riskless-bus-only` mode, Recorder drained `max_batch=64` frames and slept `60ms` on 20 unbatched Binance `@trade`/`@aggTrade` sockets (`ping_timeout=10`), overflowing `max_queue=512` every `~50s` (`STALE_RECORDER_FEED: BTC/ETH/SOL silent for 63s > 15s. New entries blocked`) under `Load: 4.95` CPU contention from duplicate `alpha_124` non-WS sub-scans.
+  3. `src/polymarket_research/riskless_protocol_v2_expansion.py:5040` & `polymarket_live_harvester.py:11761`: `maybe_manage_htm_passive_maker_recycle` computed live `best_b` (`$0.981` on `#6980316`) without persisting `pos["best_bid"]`, causing `compute_reconciled_concentration_nav_usd` to value `>4h` undisputed `proposed` `BOND1` positions at `$0.00` (`$247.44 < $250`) and demoting `equity_tier` from `SCALE` to `HYPER_GROWTH`.
+- **Implemented Modification:**
+  1. Marked defaulted `_rcfg_sll["_defaulted_dead_book_hold"] = True`, preserved `_orig_explicit_dead_hold`, stripped transient poll-mutated keys on `_repost_outbid_bond1` child repegs, and wired `fifo_rank1` into `compute_sll_maker_keep_and_renew` so un-outbid FIFO `#1` and ample-idle-cash `0%`-fee Maker quotes hold `1,800s–7,200s` (`15–22` concurrent working quotes instead of `2/22`), while preserving explicit unit-test overrides and `$350+` buried-wall shedding.
+  2. Upgraded `polymarket_terminal_recorder.py` `--riskless-bus-only` to `max_batch=512`, `ping_timeout=25`, and zero-sleep backlog draining (`len(frames) >= 64 -> sleep(0)`), and eliminated redundant non-WS double-scanning in `alpha_124_shadow_daemon.py` while keeping `<120ms` WS event-driven `D1` scans intact.
+  3. Persisted `pos["best_bid"]` from verified live books in `maybe_manage_htm_passive_maker_recycle` and position supervision (`$0.981` undisputed `BOND1` keeps `SCALE` NAV at `$270.98`; `0`-bid disputed positions remain `$0.00` per `D-001`).
+- **Justification & EV Impact:**
+  Converts `80%` idle cash (`$221.81` with `41/43` `13–20s` self-cancels) into `15–22` sticky FIFO `#1` `0%`-fee Maker traps across clinched/imminent events, eliminates `STALE_RECORDER_FEED` crypto entry freezes, and locks in `SCALE`-tier clip geometry (`+$2.90–$4.80/day` restored live `R0` capture).
+- **Affected Components & Dependencies:**
+  `src/polymarket_research/{polymarket_live_harvester,riskless_protocol_v2_expansion,polymarket_terminal_recorder,alpha_124_shadow_daemon}.py`, `polymarket_all_in_one.py`, `tests/test_dominus_profit_orchestrator.py`.
+- **Verification & Rollback Procedure:**
+  - *Verification:* `& "C:\Program Files\LibreOffice\program\python.exe" -m unittest tests/test_dominus_profit_orchestrator.py tests/test_v83_harvester_machine_gun_fixes.py tests/test_v83_riskless_machine_gun_and_sizing.py tests/test_v5_section7_risk_invariants.py tests/test_v9_gatling_sizing_and_fanout.py -v`
+  - *Rollback:* `git revert HEAD` and redeploy via `scripts/deploy_polymarket_live.py --apply --skip-remote-pytest`.

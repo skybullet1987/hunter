@@ -2402,7 +2402,7 @@ class PolymarketDualFeed1HRecorder:
         while self.running:
             try:
                 logger.info(f"Connecting to Binance Spot @trade ({self.binance_spot_ws})...")
-                async with websockets.connect(self.binance_spot_ws, ping_interval=20, ping_timeout=10, max_queue=512, compression=None) as ws:
+                async with websockets.connect(self.binance_spot_ws, ping_interval=20, ping_timeout=25, max_queue=512, compression=None) as ws:
                     _enable_ws_nodelay(ws)
                     logger.info(f"[+] Subscribed to Binance Spot @trade stream ({self.binance_symbol}).")
                     burst_frames = 0
@@ -2422,7 +2422,8 @@ class PolymarketDualFeed1HRecorder:
                             continue
                         if not self.running:
                             break
-                        frames = await _drain_ws_frames(ws, first_str, max_batch=64)
+                        _spot_max_b = 512 if self.riskless_bus_only else 64
+                        frames = await _drain_ws_frames(ws, first_str, max_batch=_spot_max_b)
                         recv_mono_ns = time.monotonic_ns()
                         now_s = time.time()
                         big_frame_usd = 0.25 * float(self.shock_threshold_usd)
@@ -2450,8 +2451,11 @@ class PolymarketDualFeed1HRecorder:
                         self._maybe_write_fast_tick()
                         burst_frames += 1
                         if self.riskless_bus_only:
-                            rem_5m_s = 300.0 - (now_s % 300.0)
-                            await asyncio.sleep(0.025 if (0.0 < rem_5m_s <= 75.0) else 0.060)
+                            if len(frames) >= 64:
+                                await asyncio.sleep(0)
+                            else:
+                                rem_5m_s = 300.0 - (now_s % 300.0)
+                                await asyncio.sleep(0.025 if (0.0 < rem_5m_s <= 75.0) else 0.050)
                         elif (burst_frames & 31) == 0:
                             await asyncio.sleep(0)
             except Exception as e:
@@ -2463,7 +2467,7 @@ class PolymarketDualFeed1HRecorder:
         while self.running:
             try:
                 logger.info(f"Connecting to Binance Futures @trade ({self.binance_futures_ws})...")
-                async with websockets.connect(self.binance_futures_ws, ping_interval=20, ping_timeout=10, max_queue=512, compression=None) as ws:
+                async with websockets.connect(self.binance_futures_ws, ping_interval=20, ping_timeout=25, max_queue=512, compression=None) as ws:
                     _enable_ws_nodelay(ws)
                     logger.info(f"[+] Subscribed to Binance Futures @trade stream ({self.binance_symbol} unbatched /ws).")
                     burst_frames = 0
@@ -2483,7 +2487,8 @@ class PolymarketDualFeed1HRecorder:
                             continue
                         if not self.running:
                             break
-                        frames = await _drain_ws_frames(ws, first_str, max_batch=64)
+                        _fut_max_b = 512 if self.riskless_bus_only else 64
+                        frames = await _drain_ws_frames(ws, first_str, max_batch=_fut_max_b)
                         recv_mono_ns = time.monotonic_ns()
                         now_f = time.time()
                         big_frame_usd = 0.25 * float(self.shock_threshold_usd)
@@ -2522,8 +2527,11 @@ class PolymarketDualFeed1HRecorder:
                         self._maybe_write_fast_tick()
                         burst_frames += 1
                         if self.riskless_bus_only:
-                            rem_5m_f = 300.0 - (now_f % 300.0)
-                            await asyncio.sleep(0.025 if (0.0 < rem_5m_f <= 75.0) else 0.060)
+                            if len(frames) >= 64:
+                                await asyncio.sleep(0)
+                            else:
+                                rem_5m_f = 300.0 - (now_f % 300.0)
+                                await asyncio.sleep(0.025 if (0.0 < rem_5m_f <= 75.0) else 0.050)
                         elif (burst_frames & 31) == 0:
                             await asyncio.sleep(0)
             except Exception as e:

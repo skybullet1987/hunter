@@ -820,8 +820,8 @@ class TestDaemonAndHarvesterIntegration(unittest.TestCase):
             if stubbed_aiohttp:
                 sys.modules.pop("aiohttp", None)
 
-        # 3. Verify `polymarket_live_harvester.py` contains all 6 Frontier v4 sleeves in `_v3_g8`
-        harv_src = (PROJECT_ROOT / "src" / "polymarket_research" / "polymarket_live_harvester.py").read_text(encoding="utf-8")
+        # 3. Verify Harvester + Stage C graduation gate contain all 6 Frontier v4 sleeves
+        harv_src = (PROJECT_ROOT / "src" / "polymarket_research" / "polymarket_live_harvester.py").read_text(encoding="utf-8") + "\n" + (PROJECT_ROOT / "src" / "polymarket_research" / "stage_c_zero_loss_velocity.py").read_text(encoding="utf-8")
         for sl in FRONTIER_V4_GRAD8_SLEEVES:
             self.assertIn(f'"{sl}"', harv_src)
 

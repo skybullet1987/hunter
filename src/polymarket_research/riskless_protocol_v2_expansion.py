@@ -5038,6 +5038,8 @@ async def maybe_manage_passive_htm_early_maker_recycle(
         ),
         default=0.0,
     )
+    if isinstance(book, Mapping) and "bids" in book:
+        pos["best_bid"] = round(float(best_b), 4)
     bid_998_sh = sum(
         float(b["size"] if isinstance(b, Mapping) else b[1])
         for b in raw_bids
@@ -26621,10 +26623,13 @@ def sync_sll_ample_idle_cash_hold(
     """Marks `_ample_idle_cash_hold` on live SLL candidates when free cash >= max($45, 25% collat) and >= 2 open maker slots remain."""
     if not isinstance(candidate_box, dict):
         return False
-    if explicit_dead_hold or "sll_dead_book_max_hold_sec" in (rcfg_sll or {}):
+    cfg_m = rcfg_sll or {}
+    explicit_rcfg_hold = ("sll_dead_book_max_hold_sec" in cfg_m) and not bool(cfg_m.get("_defaulted_dead_book_hold"))
+    if explicit_dead_hold or explicit_rcfg_hold:
         candidate_box["_explicit_dead_book_hold"] = True
         candidate_box["_ample_idle_cash_hold"] = False
         return False
+    candidate_box["_explicit_dead_book_hold"] = False
     if (
         is_s2_mkr
         or bool(getattr(harvester, "dry_run", True))

@@ -15932,21 +15932,26 @@ class Alpha124ShadowDaemon:
                 if rem_5m <= 65.0 and (now_f - self.last_usd_sample_ts) >= 0.95:
                     self.record_usd_spot_samples(now_f)
                 # 1. Sub-100ms S2 Exact 60s-TWAP Lock Zone (`3.6s <= rem_5m <= 39.0s` + pre-warm at `<= 92s`)
-                _in_s2_hot = 3.6 <= rem_5m <= 39.0
-                s2_gap = 0.08 if _in_s2_hot else 1.5
+                _s2_live_on = bool(
+                    not is_shadow_sleeve_quarantined("S2_EXACT_TWAP_LOCK")
+                    and (GLOBAL_GOVERNANCE_MANAGER.snapshot.get("riskless_boxes") or {}).get("enable_s2_twap_live", False)
+                )
+                _in_s2_hot = (3.6 <= rem_5m <= 39.0) and _s2_live_on
+                s2_gap = 0.08 if _in_s2_hot else (0.85 if (3.6 <= rem_5m <= 39.0) else 2.0)
                 if (3.6 <= rem_5m <= 92.0) and (now_f - last_s2_fast) >= s2_gap:
                     last_s2_fast = now_f
                     s2_fast_opps: List[Dict[str, Any]] = []
                     await self.scan_exact_twap_locks(s2_fast_opps, now_ts=now_f)
-                # 2. Sub-250ms D1 Same-Oracle Dominance overlap scan (never blocked by outer Gamma sweep!)
-                if self.is_in_same_oracle_overlap_window(now_f) and (now_f - last_d1_fast) >= 0.30:
+                # 2. Sub-250ms D1 Same-Oracle Dominance overlap scan when outer Gamma/state cycle is busy (>0.75s)
+                _outer_busy = (time.monotonic() - float(self.__dict__.get("_last_main_loop_subscan_mono") or 0.0)) >= 0.75
+                if _outer_busy and self.is_in_same_oracle_overlap_window(now_f) and (now_f - last_d1_fast) >= 0.35:
                     d1_lock = self.__dict__.setdefault("_d1_fast_scan_lock", asyncio.Lock())
                     if not d1_lock.locked():
                         last_d1_fast = now_f
                         async with d1_lock:
                             d1_fast_opps: List[Dict[str, Any]] = []
                             await self.scan_same_oracle_dominance_boxes(d1_fast_opps, now_ts=now_f)
-                await asyncio.sleep(0.06 if _in_s2_hot else 0.20)
+                await asyncio.sleep(0.06 if _in_s2_hot else 0.30)
             except asyncio.CancelledError:
                 break
             except Exception as exc:
@@ -16212,8 +16217,9 @@ class Alpha124ShadowDaemon:
                     nr_ws_triggered = self._ws_nr_wakeup.is_set()
                     if nr_ws_triggered:
                         self._ws_nr_wakeup.clear()
-                    # Event-driven (<=120ms on CLOB WS delta, 500ms fallback) D1 overlap box scan without state-file churn
-                    min_d1_gap = 0.12 if ws_triggered else 0.50
+                    # Event-driven (<=120ms on CLOB WS delta, 1.2s fallback) D1 overlap box scan without state-file churn
+                    self.__dict__["_last_main_loop_subscan_mono"] = time.monotonic()
+                    min_d1_gap = 0.12 if ws_triggered else 1.20
                     if self.is_in_same_oracle_overlap_window(now_s) and (now_s - last_fast_d1_subscan) >= min_d1_gap:
                         last_fast_d1_subscan = now_s
                         d1_sub_opps: List[Dict[str, Any]] = []

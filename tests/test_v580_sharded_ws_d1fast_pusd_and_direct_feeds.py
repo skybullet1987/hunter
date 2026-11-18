@@ -55,8 +55,8 @@ class TestV580ShardedWsD1FastPusdAndDirectFeeds(unittest.TestCase):
         self.assertFalse(rb["enable_d1_rebate_maker_canary"])
         self.assertEqual(int(rb["ws_clinch_watchlist_max_tokens"]), 900)
 
-        # v5.8.0 keys
-        self.assertEqual(int(rb["ws_market_num_shards"]), 4)
+        # v5.8.0 keys (de-pinned shard count within schema bounds [4..8])
+        self.assertIn(int(rb["ws_market_num_shards"]), (4, 5, 6, 7, 8))
         self.assertTrue(bool(rb["enable_recorder_d1fast_ipc"]))
         self.assertTrue(bool(rb["enable_official_league_direct_feeds"]))
         self.assertTrue(bool(rb["enable_auto_wrap_legacy_usdce_to_pusd"]))

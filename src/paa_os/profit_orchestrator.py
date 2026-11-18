@@ -1086,6 +1086,19 @@ class DominusProfitOrchestrator:
                 worst_case_outcome_net_usd=0.0,
                 has_unhedged_exposure=False,
             ),
+            CandidateEconomics(
+                candidate_id="OPT-016",
+                title="Eliminate 13s-20s Maker self-cancel & repeg poisoning, Recorder TCP backpressure stalls, and HTM best_bid SCALE tier drop (PCL-017)",
+                strategy_regime="R0",
+                category="EXECUTION_LATENCY",
+                expected_incremental_net_profit_usd_per_day=3.15,
+                evidence_quality=0.98,
+                execution_feasibility=0.98,
+                capital_efficiency=1.45,
+                implementation_risk=0.06,
+                worst_case_outcome_net_usd=0.0,
+                has_unhedged_exposure=False,
+            ),
         ]
         items: List[Dict[str, Any]] = []
         now_iso = utc_now_iso()
@@ -1105,6 +1118,7 @@ class DominusProfitOrchestrator:
             "OPT-013": "r0-quant-opportunity-hunter",
             "OPT-014": "r0-quant-opportunity-hunter",
             "OPT-015": "execution-microstructure-engineer",
+            "OPT-016": "execution-microstructure-engineer",
         }
         status_map = {
             "OPT-001": "VERIFIED_COMPLETE",
@@ -1122,6 +1136,7 @@ class DominusProfitOrchestrator:
             "OPT-013": "VERIFIED_COMPLETE",
             "OPT-014": "READY",
             "OPT-015": "VERIFIED_COMPLETE",
+            "OPT-016": "VERIFIED_COMPLETE",
         }
         notes_map = {
             "OPT-006": "Passive 168h Stage G background data collection strictly untouched (polymarket-cross-venue-shadow.service never restarted; >91h/168h certified, 0 Double-Zero incidents).",

@@ -8876,15 +8876,25 @@ class PolymarketLiveHarvester:
                 first_post_ts = _orig_post_ts
                 _fp_el = max(0.0, time.time() - first_post_ts) if "_bond1_first_post_ts" in candidate_box else 0.0
                 _b1_poll_s = 0.35 if _is_s2_mkr else (float(_rcfg_sll.get("bond1_book_poll_sec", 4.0) or 4.0))
+                _orig_rcfg_has_dead_hold = isinstance(_rcfg_sll, dict) and ("sll_dead_book_max_hold_sec" in _rcfg_sll)
                 _rcfg_sll = dict(_rcfg_sll or {})
-                _explicit_dead_hold = isinstance(candidate_box, dict) and ("_dead_book_max_hold_sec" in candidate_box)
+                if isinstance(candidate_box, dict) and "_orig_explicit_dead_hold" in candidate_box:
+                    _explicit_dead_hold = bool(candidate_box["_orig_explicit_dead_hold"])
+                else:
+                    _explicit_dead_hold = isinstance(candidate_box, dict) and ("_dead_book_max_hold_sec" in candidate_box)
+                    if isinstance(candidate_box, dict):
+                        candidate_box["_orig_explicit_dead_hold"] = _explicit_dead_hold
                 if not _is_s2_mkr and not _is_inv_comp_mkr and sleeve_src != "MKR_REWARD_LOCKED_CARRY" and not candidate_box.get("holding_rewards_enabled"):
+                    if not _orig_rcfg_has_dead_hold and "sll_dead_book_max_hold_sec" not in _rcfg_sll:
+                        _rcfg_sll["_defaulted_dead_book_hold"] = True
                     _rcfg_sll.setdefault("sll_dead_book_max_hold_sec", float(_b1_gov.get("sll_dead_book_max_hold_sec", 20.0) or 20.0))
                 _rcfg_sll.setdefault("sll_sticky_rank1_active_min_hold_sec", float(_b1_gov.get("sll_sticky_rank1_active_min_hold_sec", 120.0) or 120.0))
                 _min_ask_live_init = float(_rcfg_sll.get("sll_dead_book_min_ask_usd", _b1_gov.get("sll_dead_book_min_ask_usd", 2.0)) or 2.0)
                 _last_has_active_asks: Optional[bool] = (
                     bool(float(_cand_ask_d or 0.0) >= _min_ask_live_init) if _cand_ask_d is not None else None
                 )
+                from src.polymarket_research.riskless_protocol_v2_expansion import sync_sll_ample_idle_cash_hold as _sync_sll_idle_init
+                _init_ample_sll_h = _sync_sll_idle_init(self, candidate_box, collat, _rcfg_sll, _b1_gov, _explicit_dead_hold, _is_s2_mkr)
                 _init_fifo_r1 = bool(
                     not _is_s2_mkr
                     and not _explicit_dead_hold
@@ -8902,9 +8912,10 @@ class PolymarketLiveHarvester:
                     cur_best_bid=(posted_px if _init_fifo_r1 else None),
                     rcfg=_rcfg_sll,
                     first_post_elapsed_s=_fp_el,
-                    has_active_asks=(True if _init_fifo_r1 else _last_has_active_asks),
+                    has_active_asks=(True if (_init_fifo_r1 or _init_ample_sll_h) else _last_has_active_asks),
                     matched_notional_usd=0.0,
                     volume_24h_usd=_eff_cand_vol,
+                    fifo_rank1=(True if (_init_fifo_r1 or _init_ample_sll_h) else None),
                 )
                 last_opp_chk = t_sll_0
                 last_ws_chk = 0.0
@@ -9195,9 +9206,10 @@ class PolymarketLiveHarvester:
                                     now_ts=time.time(), created_mono=t_sll_0, now_mono=time.monotonic(),
                                     deadline_mono=deadline, posted_px=posted_px, cur_best_bid=(posted_px if _renew_fifo_r1 else last_top_bid_px),
                                     buried_since_mono=buried_since_mono, rcfg=_rcfg_sll, first_post_elapsed_s=_fp_el,
-                                    has_active_asks=(True if _renew_fifo_r1 else _last_has_active_asks),
+                                    has_active_asks=(True if (_renew_fifo_r1 or bool(candidate_box.get("_ample_idle_cash_hold"))) else _last_has_active_asks),
                                     matched_notional_usd=float((self.pending_entry_intents.get(intent_id) or {}).get("matched_notional_usd") or 0.0),
                                     volume_24h_usd=_eff_cand_vol,
+                                    fifo_rank1=(True if (_renew_fifo_r1 or bool(candidate_box.get("_ample_idle_cash_hold"))) else None),
                                 )
                         _poll_iv_s = 1.5 if (_repost_n_in > 0 and last_fill_poll == t_sll_0 and (deadline - t_sll_0) >= 60.0) else 15.0
                         if hasattr(self.executor, "get_order_fill_summary") and (time.monotonic() - last_fill_poll) >= _poll_iv_s:
@@ -9230,9 +9242,10 @@ class PolymarketLiveHarvester:
                                     now_ts=time.time(), created_mono=t_sll_0, now_mono=time.monotonic(),
                                     deadline_mono=deadline, posted_px=posted_px, cur_best_bid=(posted_px if _poll_fifo_r1 else last_top_bid_px),
                                     buried_since_mono=buried_since_mono, rcfg=_rcfg_sll, first_post_elapsed_s=_fp_el,
-                                    has_active_asks=(True if _poll_fifo_r1 else _last_has_active_asks),
+                                    has_active_asks=(True if (_poll_fifo_r1 or bool(candidate_box.get("_ample_idle_cash_hold"))) else _last_has_active_asks),
                                     matched_notional_usd=float((self.pending_entry_intents.get(intent_id) or {}).get("matched_notional_usd") or 0.0),
                                     volume_24h_usd=_eff_cand_vol,
+                                    fifo_rank1=(True if (_poll_fifo_r1 or bool(candidate_box.get("_ample_idle_cash_hold"))) else None),
                                 )
                 except BaseException as _mon_exc:
                     logger.warning(f"[BOND1 MONITOR INTERRUPTED] {box_id}: {_mon_exc}; reconciling/canceling {maker_oid} before releasing intent.")
@@ -9320,9 +9333,15 @@ class PolymarketLiveHarvester:
                             _custom_bk_rp = self._has_custom_get_market_book()
                             _rp_w = mkt_ws_s.get_book(tok_a, max_age_sec=0.85) if (mkt_ws_s is not None and not _custom_bk_rp) else None
                             _rp_o = mkt_ws_s.get_book(opp_a, max_age_sec=0.85) if (mkt_ws_s is not None and not _custom_bk_rp) else None
+                            _rp_base = dict(candidate_box)
+                            for _trans_k in ("_posted_mono", "_whale_q_since_mono", "_dry_skip_renew", "_matched_notional_usd"):
+                                _rp_base.pop(_trans_k, None)
+                            if not _explicit_dead_hold:
+                                _rp_base.pop("_dead_book_max_hold_sec", None)
+                                _rp_base.pop("_explicit_dead_book_hold", None)
                             self._spawn_live_maker_anchor_box_task(
                                 {
-                                    **candidate_box,
+                                    **_rp_base,
                                     "expiry_ts": _next_exp_rp,
                                     "anchor_bid_px": _rp_px_target,
                                     "box_cost_net": _rp_px_target,
@@ -9333,6 +9352,7 @@ class PolymarketLiveHarvester:
                                     "_bond1_repost_count": _repost_n_in + 1,
                                     "_bond1_first_post_ts": first_post_ts,
                                     "_repeg_zero_fill": bool(is_canc_s),
+                                    "_fifo_rank1_verified": True,
                                 }
                             )
 
@@ -11759,7 +11779,10 @@ class PolymarketLiveHarvester:
                         # Restores Purged-WFO selected ratchet_arm=0.16 (max(0.84, entry_px + 0.16)) so +16c..+20c winning peaks
                         # (e.g. $0.89-$0.92) never round-trip into -$13.50/-$15.24 terminal wipeouts (100% Holdout WR, 0 wipeouts).
                         if best_b > 0:
+                            pos["best_bid"] = round(float(best_b), 4)
                             pos["max_seen_bid"] = max(float(pos.get("max_seen_bid", 0.0) or 0.0), best_b)
+                        elif isinstance(book, dict) and "bids" in book:
+                            pos["best_bid"] = 0.0
                         max_seen_bid = float(pos.get("max_seen_bid", 0.0) or 0.0)
 
                         trailing_ratchet_triggered = False
