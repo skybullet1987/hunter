@@ -4495,6 +4495,11 @@ if _proj_p.exists() and _proj_p.stat().st_size <= 4 * 1024 * 1024:
                         "p50_equity": round(float(_hd.get("p50_equity", 0.0) or 0.0), 2),
                         "p75_equity": round(float(_hd.get("p75_equity", 0.0) or 0.0), 2),
                         "p50_daily_pnl": round(float(_hd.get("p50_daily_pnl", 0.0) or 0.0), 2),
+                        "p25_daily_trades": round(float(_hd.get("p25_daily_trades", 0.0) or 0.0), 1),
+                        "p50_daily_trades": round(float(_hd.get("p50_daily_trades", 0.0) or 0.0), 1),
+                        "p75_daily_trades": round(float(_hd.get("p75_daily_trades", 0.0) or 0.0), 1),
+                        "p50_cum_trades": int(_hd.get("p50_cum_trades", 0) or 0),
+                        "p50_daily_notional_usd": round(float(_hd.get("p50_daily_notional_usd", 0.0) or 0.0), 2),
                         "p50_net_profit": round(float(_hd.get("p50_net_profit", 0.0) or 0.0), 2),
                         "vm_cost_cum_usd": round(float(_hd.get("vm_cost_cum_usd", 0.0) or 0.0), 2),
                         "p25_net_after_vm_usd": round(float(_hd.get("p25_net_after_vm_usd", 0.0) or 0.0), 2) if _hd.get("p25_net_after_vm_usd") is not None else None,
@@ -4515,6 +4520,9 @@ if _proj_p.exists() and _proj_p.stat().st_size <= 4 * 1024 * 1024:
                     "p25_daily_usd": round(float(_d1_row.get("p25_daily_pnl_usd", 0.0) or 0.0), 2),
                     "p50_daily_usd": round(float(_d1_row.get("p50_daily_pnl_usd", 0.0) or 0.0), 2),
                     "p75_daily_usd": round(float(_d1_row.get("p75_daily_pnl_usd", 0.0) or 0.0), 2),
+                    "p25_daily_trades": round(float(_d1_row.get("p25_daily_trades", 0.0) or 0.0), 1),
+                    "p50_daily_trades": round(float(_d1_row.get("p50_daily_trades", 0.0) or 0.0), 1),
+                    "p75_daily_trades": round(float(_d1_row.get("p75_daily_trades", 0.0) or 0.0), 1),
                 },
                 "horizons": _horizons_clean,
                 "milestones": {
@@ -5208,8 +5216,8 @@ HTML_PAGE = """<!DOCTYPE html>
             <th>Date (UTC)</th>
             <th>P25 Conservative</th>
             <th>P50 Base (Finland VM)</th>
-            <th>P50 Daily Velocity</th>
-            <th>P75 Upside (CA-ON Legal XV)</th>
+            <th>P50 Trades &amp; Daily PnL</th>
+            <th>P75 Active Slate (Finland + XV)</th>
           </tr>
         </thead>
         <tbody id="proj_horizon_rows"></tbody>
@@ -5738,12 +5746,13 @@ function renderNavTriadAndFullThrottle(d) {
       const r = hz[k];
       const netAfterVm = (r.p50_net_after_vm_usd !== null && r.p50_net_after_vm_usd !== undefined) ? Number(r.p50_net_after_vm_usd) : Number(r.p50_net_profit || 0);
       const vmSub = Number(r.vm_cost_cum_usd || 0) > 0 ? `, net post-VM ${netAfterVm >= 0 ? '+' : ''}$${netAfterVm.toFixed(2)}` : '';
+      const trdSub = Number(r.p50_daily_trades || 0) > 0 ? ` &bull; <span class="sub">${Number(r.p50_daily_trades).toFixed(1)} trd/d (${r.p50_cum_trades || 0} cum)</span>` : '';
       return `<tr>
         <td><b>${esc(lbl)}</b></td>
         <td class="sub">${esc(r.date_utc)}</td>
         <td>$${Number(r.p25_equity || 0).toFixed(2)}</td>
         <td class="cyan"><b>$${Number(r.p50_equity || 0).toFixed(2)}</b> <span class="sub">(+$${Number(r.p50_net_profit || 0).toFixed(2)}${vmSub})</span></td>
-        <td class="pos">+$${Number(r.p50_daily_pnl || 0).toFixed(2)}/d</td>
+        <td class="pos">+$${Number(r.p50_daily_pnl || 0).toFixed(2)}/d${trdSub}</td>
         <td class="pos"><b>$${Number(r.p75_equity || 0).toFixed(2)}</b></td>
       </tr>`;
     }).join('') || '<tr><td colspan="6" class="sub">No live_daily_projections.json horizons loaded.</td></tr>';
@@ -7651,12 +7660,13 @@ def format_cli_summary(d: Dict[str, Any]) -> str:
         _d1r_cli = proj.get("day1_rates") or {}
         _ceil_d1_cli = ((proj.get("unconstrained_capacity_ceiling_usd") or {}).get("horizons") or {}).get("day_1") or {}
         if _w7_cli or _d1r_cli:
+            _trd_s = f" (~{float(_d1r_cli.get('p50_daily_trades', 0.0) or 0.0):.1f} trd/d P50)" if _d1r_cli.get("p50_daily_trades") else ""
             _p(
                 f" Empirical vs Calib : Trailing 7d={float(_w7_cli.get('avg_daily_pnl_usd', 0.0) or 0.0):+.2f}/d "
                 f"(24h={float(_w24_cli.get('realized_pnl_usd', 0.0) or 0.0):+.2f}) | "
                 f"Calib Day1 P25/P50/P75={float(_d1r_cli.get('p25_daily_usd', 0.0) or 0.0):+.2f}/"
                 f"{float(_d1r_cli.get('p50_daily_usd', 0.0) or 0.0):+.2f}/"
-                f"{float(_d1r_cli.get('p75_daily_usd', 0.0) or 0.0):+.2f} USD/d "
+                f"{float(_d1r_cli.get('p75_daily_usd', 0.0) or 0.0):+.2f} USD/d{_trd_s} "
                 f"(Mode={_cal_cli.get('calibrated_mode', 'calibrated')}"
                 + (f", Ceiling P50={float(_ceil_d1_cli.get('p50_daily_pnl', 0.0) or 0.0):+.2f}/d" if _ceil_d1_cli.get("p50_daily_pnl") is not None else "")
                 + ")"

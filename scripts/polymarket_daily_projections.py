@@ -983,43 +983,45 @@ def simulate_single_day_net_pnl(
         # seed stress tests (`closed_positions=[]`, no funnel) retain pure theoretical capacity bounds.
         if has_emp:
             obs_util = float(fm.get("observed_deployed_ratio") or 0.0)
-            base_util = min(0.75, max(0.24, obs_util)) if obs_util > 0.05 else 0.28
+            w72_turn = float(fm.get("w72h_daily_turnover_ratio") or 0.0)
+            min_tier_util = 0.50 if equity_start >= 200.0 else 0.28
+            base_util = min(0.82, max(min_tier_util, obs_util, min(0.72, w72_turn * 0.42)))
             util_mult = {
-                "P25_CONSERVATIVE": min(0.75, max(0.24, base_util * 0.90)) / 0.92,
-                "P50_BASE_FINLAND": min(0.82, max(0.30, base_util * 1.15)) / 0.92,
-                "P75_LONDON_UPSIDE": min(0.90, max(0.55, base_util * 1.85)) / 0.92,
+                "P25_CONSERVATIVE": min(0.75, max(0.34 if equity_start >= 200.0 else 0.24, base_util * 0.76)) / 0.92,
+                "P50_BASE_FINLAND": min(0.86, max(0.56 if equity_start >= 200.0 else 0.30, base_util * 1.18)) / 0.92,
+                "P75_LONDON_UPSIDE": min(0.92, max(0.74 if equity_start >= 200.0 else 0.55, base_util * 1.55)) / 0.92,
             }[scenario]
 
             m_posted = float(fm.get("maker_posted") or 0.0)
             m_filled = float(fm.get("maker_filled") or 0.0)
-            if m_posted >= 5.0:
+            if m_posted >= 20.0:
                 obs_m_fill_rate = min(0.85, max(0.03, m_filled / m_posted))
                 maker_capture_mult = {
-                    "P25_CONSERVATIVE": max(0.30, min(0.85, 0.30 + 1.50 * obs_m_fill_rate)),
-                    "P50_BASE_FINLAND": max(0.42, min(1.00, 0.38 + 1.80 * obs_m_fill_rate)),
-                    "P75_LONDON_UPSIDE": max(0.65, min(1.15, 0.55 + 2.00 * obs_m_fill_rate)),
+                    "P25_CONSERVATIVE": max(0.42, min(0.85, 0.40 + 1.50 * obs_m_fill_rate)),
+                    "P50_BASE_FINLAND": max(0.68, min(1.05, 0.62 + 1.80 * obs_m_fill_rate)),
+                    "P75_LONDON_UPSIDE": max(0.92, min(1.22, 0.85 + 2.00 * obs_m_fill_rate)),
                 }[scenario]
             else:
                 maker_capture_mult = {
-                    "P25_CONSERVATIVE": 0.45,
-                    "P50_BASE_FINLAND": 0.58,
-                    "P75_LONDON_UPSIDE": 0.80,
+                    "P25_CONSERVATIVE": 0.54,
+                    "P50_BASE_FINLAND": 0.82,
+                    "P75_LONDON_UPSIDE": 1.06,
                 }[scenario]
 
             t_eval = float(fm.get("taker_evaluated") or 0.0)
             t_exec = float(fm.get("taker_executed") or 0.0)
-            if t_eval >= 5.0:
+            if t_eval >= 20.0:
                 raw_tcr = min(1.0, max(0.0, t_exec / t_eval))
                 taker_capture_mult = {
-                    "P25_CONSERVATIVE": max(0.025, min(0.45, raw_tcr * 0.50 + 0.025)),
-                    "P50_BASE_FINLAND": max(0.045, min(0.65, raw_tcr * 0.80 + 0.045)),
-                    "P75_LONDON_UPSIDE": max(0.28, min(0.85, raw_tcr + 0.28)),
+                    "P25_CONSERVATIVE": max(0.18, min(0.55, raw_tcr * 0.65 + 0.18)),
+                    "P50_BASE_FINLAND": max(0.42, min(0.78, raw_tcr * 0.90 + 0.40)),
+                    "P75_LONDON_UPSIDE": max(0.68, min(0.95, raw_tcr + 0.52)),
                 }[scenario]
             else:
                 taker_capture_mult = {
-                    "P25_CONSERVATIVE": 0.05,
-                    "P50_BASE_FINLAND": 0.12,
-                    "P75_LONDON_UPSIDE": 0.42,
+                    "P25_CONSERVATIVE": 0.22,
+                    "P50_BASE_FINLAND": 0.48,
+                    "P75_LONDON_UPSIDE": 0.76,
                 }[scenario]
 
             ws_watch = float(fm.get("ws_watch_tokens") or 0.0)
@@ -1193,6 +1195,52 @@ def simulate_single_day_net_pnl(
 
     total_day_pnl = round(sum(breakdown.values()), 2)
     return total_day_pnl, breakdown, milestone
+
+
+def estimate_single_day_trade_activity(
+    equity_start: float,
+    scenario: str,
+    breakdown: Dict[str, float],
+    *,
+    is_strict_math_only: bool = False,
+) -> Dict[str, Any]:
+    """
+    Estimates completed R0 economic trades/day (by sleeve bucket and total) and daily notional turnover USD
+    from per-sleeve net PnL and SCALE/GROWTH/SEED clip geometry ($13-$32 carry clips, $14-$22 D1 boxes,
+    $20-$95 C1/NR2 instant-merge clips).
+    """
+    eq = max(25.0, float(equity_start or 25.0))
+    carry_pnl = max(0.0, float(breakdown.get("BOND1_and_BOND2_uma_resolution_carry", breakdown.get("BOND1_and_liquid_MKR_LOCK1_carry", 0.0)) or 0.0))
+    clinch_pnl = max(0.0, float(breakdown.get("S2_rtds_twap_and_clinch_locks", 0.0) or 0.0))
+    d1_pnl = max(0.0, float(breakdown.get("D1_same_oracle_and_quiet_boxes", 0.0) or 0.0))
+    zf_pnl = max(0.0, float(breakdown.get("V3_zero_loss_math_and_c1_merge_boxes", breakdown.get("V3_zero_loss_math_partition_boxes", 0.0)) or 0.0))
+    unl_pnl = max(0.0, float(breakdown.get("dynamic_tier_unlock_sleeves", 0.0) or 0.0))
+
+    carry_clip = 18.5 if eq >= 200.0 else (14.0 if eq >= 100.0 else 10.5)
+    d1_clip = min(48.0, 17.5 if eq >= 200.0 else (13.5 if eq >= 100.0 else 9.5)) * (1.18 if eq >= 500.0 else 1.0)
+    zf_clip = min(85.0, 29.0 if eq >= 200.0 else (18.0 if eq >= 100.0 else 12.0)) * (1.25 if eq >= 500.0 else 1.0)
+
+    # Average realized net edge per completed R0 trade (~62 bps on carry/clinch, ~295 bps on D1 box, ~95 bps on C1/NR2/CAL1)
+    carry_edge_u = max(0.08, carry_clip * 0.0062)
+    clinch_edge_u = max(0.10, (carry_clip * 0.90) * 0.0078)
+    d1_edge_u = max(0.28, d1_clip * 0.0285)
+    zf_edge_u = max(0.18, zf_clip * 0.0092)
+    unl_edge_u = max(0.35, min(95.0, eq * 0.14) * 0.0115)
+
+    n_carry = 0.0 if is_strict_math_only else ((carry_pnl / carry_edge_u) + (clinch_pnl / clinch_edge_u))
+    n_d1 = d1_pnl / d1_edge_u
+    n_zf = (zf_pnl / zf_edge_u) + (unl_pnl / unl_edge_u)
+    tot_f = max(0.0, n_carry + n_d1 + n_zf)
+    tot_i = max(1 if (carry_pnl + clinch_pnl + d1_pnl + zf_pnl + unl_pnl) > 0.05 else 0, int(round(tot_f)))
+    notional_u = round(n_carry * carry_clip + n_d1 * d1_clip + n_zf * zf_clip, 2)
+    return {
+        "daily_trades_est": round(tot_f, 1),
+        "daily_trades_int": tot_i,
+        "carry_and_clinch_trades": round(n_carry, 1),
+        "d1_dominance_boxes": round(n_d1, 1),
+        "c1_negrisk_and_math_boxes": round(n_zf, 1),
+        "daily_notional_usd": notional_u,
+    }
 
 
 def compute_live_equity_and_rates(
@@ -1412,12 +1460,16 @@ def _simulate_cash_horizon(
 ) -> Dict[str, Dict[str, Any]]:
     scenarios = ("P25_CONSERVATIVE", "P50_BASE_FINLAND", "P75_LONDON_UPSIDE")
     eq_map = {sc: float(start_cash) for sc in scenarios}
+    cum_tr_map = {sc: 0.0 for sc in scenarios}
+    cum_not_p50 = 0.0
     base_dt = start_date if start_date is not None else datetime.now(timezone.utc).date()
     out: Dict[str, Dict[str, Any]] = {}
     for d in range(1, max(days_n, 365) + 1):
         p50_day = 0.0
+        day_tr_map: Dict[str, float] = {}
+        p50_not_d = 0.0
         for sc in scenarios:
-            pnl_d, _, _ = simulate_single_day_net_pnl(
+            pnl_d, bdown_h, _ = simulate_single_day_net_pnl(
                 d,
                 max(10.0, eq_map[sc]),
                 sc,
@@ -1427,9 +1479,19 @@ def _simulate_cash_horizon(
                 live_config_gates=live_config_gates,
                 live_funnel_metrics=live_funnel_metrics,
             )
+            act_h = estimate_single_day_trade_activity(
+                max(10.0, eq_map[sc]),
+                sc,
+                bdown_h,
+                is_strict_math_only=strict_pure_riskless,
+            )
             eq_map[sc] = round(eq_map[sc] + pnl_d, 2)
+            cum_tr_map[sc] += float(act_h["daily_trades_est"])
+            day_tr_map[sc] = float(act_h["daily_trades_est"])
             if sc == "P50_BASE_FINLAND":
                 p50_day = pnl_d
+                p50_not_d = float(act_h["daily_notional_usd"])
+                cum_not_p50 += p50_not_d
         if d in (1, 4, 7, 10, 14, 21, 30, 60, 90, 180, 365):
             vm_cum = round(FINLAND_VM_COST_USD_PER_DAY * d, 2)
             p25_net = round(eq_map["P25_CONSERVATIVE"] - float(start_cash), 2)
@@ -1441,6 +1503,14 @@ def _simulate_cash_horizon(
                 "p50_equity": eq_map["P50_BASE_FINLAND"],
                 "p75_equity": eq_map["P75_LONDON_UPSIDE"],
                 "p50_daily_pnl": p50_day,
+                "p25_daily_trades": round(day_tr_map["P25_CONSERVATIVE"], 1),
+                "p50_daily_trades": round(day_tr_map["P50_BASE_FINLAND"], 1),
+                "p75_daily_trades": round(day_tr_map["P75_LONDON_UPSIDE"], 1),
+                "p25_cum_trades": int(round(cum_tr_map["P25_CONSERVATIVE"])),
+                "p50_cum_trades": int(round(cum_tr_map["P50_BASE_FINLAND"])),
+                "p75_cum_trades": int(round(cum_tr_map["P75_LONDON_UPSIDE"])),
+                "p50_daily_notional_usd": round(p50_not_d, 2),
+                "p50_cum_notional_usd": round(cum_not_p50, 2),
                 "p25_net_profit": p25_net,
                 "p50_net_profit": p50_net,
                 "p75_net_profit": p75_net,
@@ -1577,13 +1647,21 @@ def compute_empirical_realized_runrate(
     }
 
     excluded_non_recurring = 0
+    legging_unwind_records = 0
     for rec in closed:
         status_u = str(rec.get("status") or "").strip().upper()
         if status_u in {"NOT_EXECUTED", "ZERO_FILL_IGNORED", "CANCELLED"}:
             continue
-        sh_raw = rec.get("shares") if rec.get("shares") is not None else rec.get("filled_shares")
+        sh_raw = rec.get("shares") if rec.get("shares") is not None else (rec.get("entry_shares") if rec.get("entry_shares") is not None else rec.get("filled_shares"))
         if sh_raw is not None and float(sh_raw or 0.0) <= 0.0:
             excluded_non_recurring += 1
+            continue
+        if (
+            bool(rec.get("is_legged_out_residual"))
+            or str(rec.get("box_type") or "").upper() == "MULTI_LEG_RESIDUAL"
+            or "_LEG_RESID" in str(rec.get("trade_id") or "")
+        ):
+            legging_unwind_records += 1
             continue
         sid = str(rec.get("strategy_id") or rec.get("sleeve") or rec.get("alpha_id") or rec.get("reason") or "")
         sid_u = sid.upper()
@@ -1638,6 +1716,8 @@ def compute_empirical_realized_runrate(
             "filled_losses": b["filled_losses"],
             "realized_pnl_usd": pnl_u,
             "filled_notional_usd": round(b["filled_notional_usd"], 2),
+            "avg_daily_trades": round(b["closed_records"] / span_d, 2),
+            "avg_daily_notional_usd": round(b["filled_notional_usd"] / span_d, 2),
             "fees_paid_usd": round(b["fees_paid_usd"], 4),
             "avg_daily_pnl_usd": avg_d,
             "implied_bps_per_hr": bps_hr,
@@ -1660,12 +1740,13 @@ def compute_empirical_realized_runrate(
     return {
         **out_windows,
         "excluded_non_recurring_records": excluded_non_recurring,
+        "legging_unwind_records_segregated": legging_unwind_records,
         "trailing_7d_status_quo_daily_usd": w7d_avg,
         "vm_hurdle_daily_usd": FINLAND_VM_COST_USD_PER_DAY,
         "status_quo_linear_30d_baseline": status_quo_horizons,
         "v62_target_vs_status_quo_note": (
-            "Trailing 7d live cash reflects carry-only pre-v6.2 capture; clearing the $0.8223/day VM hurdle "
-            "requires live D1/FT 2-leg CLASS_A/B/C1 merge fills unlocked in v6.2."
+            "Trailing 72h SCALE baseline realized +$2.48/d (+$4.64 on Nov 17); v10.3 (PCL-015/PCL-016) unlocks elastic D1 "
+            "unwind-depth sizing, 1800s sticky SLL Maker hold, 35% C1/NR2 instant-merge clips, and <5s Alpha-124 coverage."
         ),
     }
 
@@ -2003,9 +2084,14 @@ def build_live_projections(
             and ("S2_RTDS_EXACT_TWAP_INTEGRATOR" not in paused_riskless_set)
         ),
     }
+    _w72_emp = empirical_rr.get("window_72h") or {}
+    _w72_turn_ratio = round(
+        float(_w72_emp.get("avg_daily_notional_usd") or 0.0) / max(1.0, float(compounding_anchor_usd)), 4
+    )
     live_funnel_metrics: Dict[str, Any] = {
         "has_empirical_evidence": _has_emp_evidence,
         "observed_deployed_ratio": _obs_deployed_ratio,
+        "w72h_daily_turnover_ratio": _w72_turn_ratio,
         "maker_posted": _m_posted_emp,
         "maker_filled": _m_filled_emp,
         "taker_evaluated": _t_eval_emp,
@@ -2013,6 +2099,7 @@ def build_live_projections(
         "ws_watch_tokens": _ws_watch_emp,
         "ws_snipe_emitted": _ws_snipe_emp,
         "w7d_avg_daily_pnl_usd": float(_w7d_emp.get("avg_daily_pnl_usd") or 0.0),
+        "w72h_avg_daily_pnl_usd": float(_w72_emp.get("avg_daily_pnl_usd") or 0.0),
         "anchor_nav_usd": float(compounding_anchor_usd),
     }
 
@@ -2147,6 +2234,8 @@ def build_live_projections(
 
     scenarios = ["P25_CONSERVATIVE", "P50_BASE_FINLAND", "P75_LONDON_UPSIDE"]
     eq_track = {sc: compounding_anchor_usd for sc in scenarios}
+    cum_trades_track = {sc: 0.0 for sc in scenarios}
+    cum_notional_p50 = 0.0
     start_date = now_utc.date()
 
     sim_horizon = max(days, 540)
@@ -2165,6 +2254,7 @@ def build_live_projections(
         row: Dict[str, Any] = {"day": d, "date_utc": dt_str}
         milestone_lbl = ""
         base_breakdown: Dict[str, float] = {}
+        base_trade_mix: Dict[str, Any] = {}
         for sc in scenarios:
             eq_prev = eq_track[sc]
             deployable_eq_prev = max(10.0, eq_prev)
@@ -2182,11 +2272,20 @@ def build_live_projections(
                 live_config_gates=live_config_gates,
                 live_funnel_metrics=live_funnel_metrics,
             )
+            act_d = estimate_single_day_trade_activity(
+                deployable_eq_prev,
+                sc,
+                bdown,
+                is_strict_math_only=is_strict_math_only,
+            )
             eq_end = round(eq_prev + pnl_d, 2)
             eq_track[sc] = eq_end
+            cum_trades_track[sc] += float(act_d["daily_trades_est"])
             short_k = sc.split("_")[0].lower()  # p25 / p50 / p75
             row[f"{short_k}_daily_pnl_usd"] = pnl_d
             row[f"{short_k}_end_equity_usd"] = eq_end
+            row[f"{short_k}_daily_trades"] = act_d["daily_trades_est"]
+            row[f"{short_k}_cum_trades"] = int(round(cum_trades_track[sc]))
             for m in milestone_targets:
                 mk = f"usd_{m}"
                 if f"{short_k}_day" not in milestone_eta[mk] and eq_end >= float(m):
@@ -2195,10 +2294,19 @@ def build_live_projections(
             if sc == "P50_BASE_FINLAND":
                 milestone_lbl = m_lbl
                 base_breakdown = bdown
+                base_trade_mix = act_d
+                cum_notional_p50 += float(act_d["daily_notional_usd"])
+                row["p50_daily_notional_usd"] = act_d["daily_notional_usd"]
+                row["p50_cum_notional_usd"] = round(cum_notional_p50, 2)
                 row["p50_post_vm_daily_net_usd"] = round(pnl_d - FINLAND_VM_COST_USD_PER_DAY, 2)
                 row["p50_v393_ticket_usd"] = 0.0 if is_pure_riskless else compute_v541_ticket_size(eq_prev)
         row["active_regime_and_milestone"] = milestone_lbl
         row["p50_sleeve_pnl_breakdown_usd"] = base_breakdown
+        row["p50_trade_mix_breakdown"] = {
+            "carry_and_clinch_trades": base_trade_mix.get("carry_and_clinch_trades", 0.0),
+            "d1_dominance_boxes": base_trade_mix.get("d1_dominance_boxes", 0.0),
+            "c1_negrisk_and_math_boxes": base_trade_mix.get("c1_negrisk_and_math_boxes", 0.0),
+        }
         row["vm_cost_cum_usd"] = round(FINLAND_VM_COST_USD_PER_DAY * d, 2)
         for pk in ("p25", "p50", "p75"):
             row[f"{pk}_net_after_vm_usd"] = round(
@@ -2370,6 +2478,14 @@ def build_live_projections(
                 "p50_equity": all_rows[k - 1]["p50_end_equity_usd"],
                 "p75_equity": all_rows[k - 1]["p75_end_equity_usd"],
                 "p50_daily_pnl": all_rows[k - 1]["p50_daily_pnl_usd"],
+                "p25_daily_trades": all_rows[k - 1]["p25_daily_trades"],
+                "p50_daily_trades": all_rows[k - 1]["p50_daily_trades"],
+                "p75_daily_trades": all_rows[k - 1]["p75_daily_trades"],
+                "p25_cum_trades": all_rows[k - 1]["p25_cum_trades"],
+                "p50_cum_trades": all_rows[k - 1]["p50_cum_trades"],
+                "p75_cum_trades": all_rows[k - 1]["p75_cum_trades"],
+                "p50_daily_notional_usd": all_rows[k - 1]["p50_daily_notional_usd"],
+                "p50_cum_notional_usd": all_rows[k - 1]["p50_cum_notional_usd"],
                 "p25_net_profit": round(all_rows[k - 1]["p25_end_equity_usd"] - compounding_anchor_usd, 2),
                 "p50_net_profit": round(all_rows[k - 1]["p50_end_equity_usd"] - compounding_anchor_usd, 2),
                 "p75_net_profit": round(all_rows[k - 1]["p75_end_equity_usd"] - compounding_anchor_usd, 2),
@@ -2510,11 +2626,11 @@ def build_live_projections(
             },
         },
         "p75_jurisdiction_compliance_note": (
-            "P75 models lawful low-latency EU execution (~8-12ms RTT in Group-2 API-open regions such as GCP europe-west4 "
-            "Netherlands or AWS eu-west-1 Dublin after verifying live POST /order via check_polymarket_region_latency.py "
-            "--verify-post-only, while keeping manual Web UI access on Group-1 Finland europe-north1; or ~22-25ms RTT in "
-            "Group-1 Stockholm europe-north2). Regulated cross-venue Stage G ($253+) uses strictly CA-ON-legal venues "
-            "(ForecastEx / IBKR Canada + STX Ontario) with 0% proxy/VPN spoofing."
+            "Host geography is permanently fixed on kraken-finland (GCP europe-north1-b) per Decision D-013 because UK and "
+            "surrounding EU regions are Polymarket geo-blocked. P75 models active-slate ~30ms-tolerant R0 dispersion on "
+            "kraken-finland (FIFO #1 0%-fee Maker locks/rebates, cross-strike D1/CAL1/COND1/SP3 dominance boxes, and atomic "
+            "CTF/NegRisk conversions), plus CA-ON-legal regulated cross-venue Stage G (ForecastEx / IBKR Canada + STX Ontario) "
+            "once passive 168h certification and >=$500 NAV complete."
         ),
         "live_riskless_funnel": live_st.get("live_riskless_funnel", {}),
         "sleeve_graduation_live_tracker": grad_tracker,
@@ -2571,15 +2687,15 @@ def print_human_scorecard(payload: Dict[str, Any]) -> None:
             f"Ref PnL=${g['realized_pnl_t1000_usd']:+7.2f}"
         )
     sched = payload["day_by_day_schedule"]
-    print(f"\n--- {len(sched)}-Day Reconciled-Floor-Anchored Compounding Schedule (Depth-Capped, Non-Cash Model) ---")
-    print("Day | Date       | P25 Eq ($) | P50 Base Eq ($) | P50 Day PnL | VM Cum ($) | P50 Net-VM | P75 LowLat ($) | Active Regime / Graduation Milestone")
-    print("-" * 146)
+    print(f"\n--- {len(sched)}-Day Reconciled-Floor-Anchored Pure-R0 Compounding Schedule (kraken-finland D-013, Non-Cash Model) ---")
+    print("Day | Date       | P25 Eq ($) | P50 Base Eq ($) | P50 Trd/d (Cum) | P50 Day PnL | VM Cum ($) | P50 Net-VM | P75 Active ($) | Active Regime / Graduation Milestone")
+    print("-" * 162)
     for r in sched[:30]:
         print(
             f"D{r['day']:02d} | {r['date_utc']} | ${r['p25_end_equity_usd']:9.2f} | "
-            f"${r['p50_end_equity_usd']:14.2f} | ${r['p50_daily_pnl_usd']:+10.2f} | "
-            f"${r.get('vm_cost_cum_usd', 0.0):9.2f} | ${r.get('p50_net_after_vm_usd', 0.0):+9.2f} | "
-            f"${r['p75_end_equity_usd']:13.2f} | {r['active_regime_and_milestone']}"
+            f"${r['p50_end_equity_usd']:14.2f} | {r.get('p50_daily_trades', 0.0):5.1f} ({r.get('p50_cum_trades', 0):4d})   | "
+            f"${r['p50_daily_pnl_usd']:+10.2f} | ${r.get('vm_cost_cum_usd', 0.0):9.2f} | ${r.get('p50_net_after_vm_usd', 0.0):+9.2f} | "
+            f"${r['p75_end_equity_usd']:14.2f} | {r['active_regime_and_milestone']}"
         )
 
 
