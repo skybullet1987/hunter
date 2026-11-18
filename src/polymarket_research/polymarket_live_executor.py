@@ -4812,6 +4812,38 @@ class PolymarketLiveExecutor:
                 self._relayer_next_probe_wall_ts = min(q_rst + 2.0, now_s + 300.0)
         return False, 0.0, "OK"
 
+    def _handle_relayer_v2_http_failure(
+        self, status_code: int, resp_text: str, condition_id: str, cooldown_map: Dict[str, float], now_s: float
+    ) -> None:
+        r_txt = str(resp_text or "")
+        r_low = r_txt.lower()
+        code_i = int(status_code)
+        if code_i == 429:
+            if "quota exceeded" in r_low or "0 units remaining" in r_low:
+                m_rs = re.search(r"resets in\s+(\d+)\s*seconds", r_low)
+                rst_s = max(60.0, float(m_rs.group(1)) if m_rs else 3600.0)
+                self._relayer_quota_reset_wall_ts = now_s + rst_s
+                self._relayer_next_probe_wall_ts = now_s + min(rst_s + 2.0, 300.0)
+                self._persist_relayer_quota_to_disk(now_s)
+                w_iv = 300.0
+            else:
+                self._relayer_backoff_until_wall_ts = max(
+                    float(getattr(self, "_relayer_backoff_until_wall_ts", 0.0) or 0.0), now_s + 60.0
+                )
+                w_iv = 60.0
+            if (now_s - float(getattr(self, "_last_relayer_429_warn_ts", 0.0) or 0.0)) >= w_iv:
+                self._last_relayer_429_warn_ts = now_s
+                logger.warning(f"[REDEMPTION] Relayer V2 submit HTTP 429: {r_txt[:200]}")
+        elif "wallet busy" in r_low or "active action" in r_low or code_i == 409:
+            self._relayer_backoff_until_wall_ts = max(
+                float(getattr(self, "_relayer_backoff_until_wall_ts", 0.0) or 0.0), now_s + 4.0
+            )
+            logger.warning(f"[REDEMPTION] Relayer V2 wallet busy ({code_i}); retry in 4s: {r_txt[:160]}")
+        else:
+            if 400 <= code_i < 500 and condition_id:
+                cooldown_map[condition_id] = now_s + 900.0
+            logger.warning(f"[REDEMPTION] Relayer V2 submit HTTP {code_i}: {r_txt[:200]}")
+
     def _submit_deposit_wallet_relayer_redemption(
         self, *, pk: str, funder_cs: str, nonce: int, calls: List[Dict[str, str]], condition_id: str,
     ) -> Optional[str]:
@@ -4852,37 +4884,15 @@ class PolymarketLiveExecutor:
             api_key=b_key, secret=b_sec, passphrase=b_pass, method="POST", request_path="/submit", body=body_json,
         )
         headers["Content-Type"] = "application/json"
-        self._relayer_daily_submit_count = int(getattr(self, "_relayer_daily_submit_count", 0) or 0) + 1
-        self._persist_relayer_quota_to_disk(now_s)
         session = getattr(self, "_sync_session", requests)
         resp = session.post(f"{relayer_base}/submit", headers=headers, data=body_json.encode("utf-8"), timeout=8.0)
         if resp.status_code != 200:
-            r_txt = str(resp.text or "")
-            r_low = r_txt.lower()
-            if int(resp.status_code) == 429:
-                if "quota exceeded" in r_low or "0 units remaining" in r_low:
-                    m_rs = re.search(r"resets in\s+(\d+)\s*seconds", r_low)
-                    rst_s = max(60.0, float(m_rs.group(1)) if m_rs else 3600.0)
-                    self._relayer_quota_reset_wall_ts = now_s + rst_s
-                    self._relayer_next_probe_wall_ts = now_s + min(rst_s + 2.0, 300.0)
-                    self._persist_relayer_quota_to_disk(now_s)
-                    w_iv = 300.0
-                else:
-                    self._relayer_backoff_until_wall_ts = max(
-                        float(getattr(self, "_relayer_backoff_until_wall_ts", 0.0) or 0.0), now_s + 60.0
-                    )
-                    w_iv = 60.0
-                if (now_s - float(getattr(self, "_last_relayer_429_warn_ts", 0.0) or 0.0)) >= w_iv:
-                    self._last_relayer_429_warn_ts = now_s
-                    logger.warning(f"[REDEMPTION] Relayer V2 submit HTTP 429: {r_txt[:200]}")
-            else:
-                if 400 <= int(resp.status_code) < 500 and condition_id:
-                    cooldown_map[condition_id] = now_s + 900.0
-                logger.warning(f"[REDEMPTION] Relayer V2 submit HTTP {resp.status_code}: {r_txt[:200]}")
+            self._handle_relayer_v2_http_failure(resp.status_code, resp.text, condition_id, cooldown_map, now_s)
             return None
         body = resp.json() if resp.content else {}
         if body.get("state") in ("STATE_FAILED", "STATE_INVALID"):
             return None
+        self._relayer_daily_submit_count = int(getattr(self, "_relayer_daily_submit_count", 0) or 0) + 1
         self._relayer_quota_reset_wall_ts = 0.0
         self._relayer_backoff_until_wall_ts = 0.0
         self._persist_relayer_quota_to_disk(now_s)

@@ -1,18 +1,18 @@
 """
 POLYMARKET COMPLETE UNIFIED SYSTEM CODEBASE (ALL-IN-ONE BUNDLE)
-Generated: 2026-11-18 04:20:34 UTC | Repo: C:/Users/Anton/source/repos/Dominus
+Generated: 2026-11-18 04:32:16 UTC | Repo: C:/Users/Anton/source/repos/Dominus
 TABLE OF CONTENTS (Exact 1-Based Line Ranges):
   - [config/polymarket_risk_config.json] (L18-21 | 1,832B) :: Centralized Risk & Sizing Limits (Backward-Compatible Floor/Caps)
   - [config/polymarket_strategy_and_risk.json] (L22-25 | 11,513B) :: v5.0 Unified Hot-Reloadable Strategy, Routing & Dual-Budget Config
   - [systemd/polymarket-live-harvester.service] (L26-56 | 2,042B) :: Graceful systemd Production Unit (Restart=on-failure, --max-tte 2400.0)
   - [src/polymarket_research/holistic_strategy_governance.py] (L57-273 | 55,371B) :: v5.0 HotReloadConfigManager, ev_terminal_twap_t5 Exit Supervisor & Velocity/Kelly Engine
   - [src/polymarket_research/polymarket_live_harvester.py] (L274-4749 | 837,339B) :: v5.0 Live Harvester Engine, Dual-Budget Risk & Unified Exit Supervisor
-  - [src/polymarket_research/polymarket_live_executor.py] (L4750-8511 | 664,964B) :: Polymarket CLOB L2 Client, Priority EIP-712 Signing & pUSD/CTF Adapter
-  - [src/polymarket_research/polymarket_terminal_recorder.py] (L8512-9774 | 218,968B) :: Sub-ms Binance/Coinbase/Chainlink-TWAP Shock Detection & CLOB L2 SHM Recorder
-  - [src/polymarket_research/deribit_svi_surface.py] (L9775-9942 | 24,417B) :: Deribit SVI Options Volatility Surface & Breeden-Litzenberger Engine
-  - [src/polymarket_research/check_polymarket_balance.py] (L9943-9976 | 3,757B) :: Polygon pUSD + USDC.e Collateral Balance Checker
-  - [src/polymarket_research/redeem_settled_positions.py] (L9977-10079 | 15,359B) :: CTF Settled Position Redemption Engine
-  - [audit_losing_trades.py] (L10080-10343 | 47,919B) :: Autonomous Post-Trade Forensic Auditor & Daemon Health Verifier
+  - [src/polymarket_research/polymarket_live_executor.py] (L4750-8512 | 665,454B) :: Polymarket CLOB L2 Client, Priority EIP-712 Signing & pUSD/CTF Adapter
+  - [src/polymarket_research/polymarket_terminal_recorder.py] (L8513-9775 | 218,968B) :: Sub-ms Binance/Coinbase/Chainlink-TWAP Shock Detection & CLOB L2 SHM Recorder
+  - [src/polymarket_research/deribit_svi_surface.py] (L9776-9943 | 24,417B) :: Deribit SVI Options Volatility Surface & Breeden-Litzenberger Engine
+  - [src/polymarket_research/check_polymarket_balance.py] (L9944-9977 | 3,757B) :: Polygon pUSD + USDC.e Collateral Balance Checker
+  - [src/polymarket_research/redeem_settled_positions.py] (L9978-10080 | 15,359B) :: CTF Settled Position Redemption Engine
+  - [audit_losing_trades.py] (L10081-10344 | 47,919B) :: Autonomous Post-Trade Forensic Auditor & Daemon Health Verifier
 """
 from __future__ import annotations
 # [01/11] config/polymarket_risk_config.json
@@ -6397,52 +6397,53 @@ class PolymarketLiveExecutor:
    if a<l:return True,l-a,"RELAYER_QUOTA_PROBE_WAIT"
    if consume_probe:b._relayer_next_probe_wall_ts=min(e+2.,a+3e2)
   return False,.0,"OK"
+ def _handle_relayer_v2_http_failure(b,status_code,resp_text,condition_id,cooldown_map,now_s):
+  d=str(resp_text or"");c=d.lower();a=int(status_code)
+  if a==429:
+   if"quota exceeded"in c or"0 units remaining"in c:f=re.search(r"resets in\s+(\d+)\s*seconds",c);e=max(60.,float(f.group(1))if f else 3600.);b._relayer_quota_reset_wall_ts=now_s+e;b._relayer_next_probe_wall_ts=now_s+min(e+2.,3e2);b._persist_relayer_quota_to_disk(now_s);g=3e2
+   else:b._relayer_backoff_until_wall_ts=max(float(Z1(b,"_relayer_backoff_until_wall_ts",.0)or.0),now_s+60.);g=60.
+   if(now_s-float(Z1(b,"_last_relayer_429_warn_ts",.0)or.0))>=g:b._last_relayer_429_warn_ts=now_s;logger.warning(f"[REDEMPTION] Relayer V2 submit HTTP 429: {d[:200]}")
+  elif"wallet busy"in c or"active action"in c or a==409:b._relayer_backoff_until_wall_ts=max(float(Z1(b,"_relayer_backoff_until_wall_ts",.0)or.0),now_s+4.);logger.warning(f"[REDEMPTION] Relayer V2 wallet busy ({a}); retry in 4s: {d[:160]}")
+  else:
+   if 400<=a<500 and condition_id:cooldown_map[condition_id]=now_s+9e2
+   logger.warning(f"[REDEMPTION] Relayer V2 submit HTTP {a}: {d[:200]}")
  def _submit_deposit_wallet_relayer_redemption(a,*,pk,funder_cs,nonce,calls,condition_id):
   u=(os.getenv("POLY_BUILDER_API_KEY")or os.getenv("BUILDER_API_KEY")or"").strip();t=(os.getenv("POLY_BUILDER_SECRET")or os.getenv("BUILDER_SECRET")or"").strip();q=(os.getenv("POLY_BUILDER_PASSPHRASE")or os.getenv("BUILDER_PASS_PHRASE")or"").strip()
   if not(u and t and q):return None
   e=str(condition_id or"").startswith(("nrconv:","nr3:","split:","merge:","batch_merge:","wrap:","wrap_pusd"));b=Z1(a,"_relayer_redemption_cooldown",None)
   if b is None:a._relayer_redemption_cooldown=b={}
-  y=time.time()
-  if a.should_defer_relayer_v2_op(condition_id,consume_probe=True,now_ts=y)[0]:return None
+  s=time.time()
+  if a.should_defer_relayer_v2_op(condition_id,consume_probe=True,now_ts=s)[0]:return None
   c=Z1(a,"_relayer_rate_limiter",None)
   if c is None:c=RelayerRateLimiter(max_per_min=24,window_sec=60.);a._relayer_rate_limiter=c
   if(not e)and c.recent_count()>=max(1,int(c.max_per_min)-1):logger.warning(f"[RELAYER-GOVERNOR] Deferring passive Relayer V2 /submit for {condition_id}: reserving slot {c.max_per_min}/min for post-fill recycle ops.");return None
-  i,m=c.allow_and_record()
-  if not i:logger.warning(f"[RELAYER-GOVERNOR] Deferring Relayer V2 /submit for {condition_id}: 24/min safety cap reached (retry in {m:.2f}s).");return None
-  h=os.getenv("POLY_RELAYER_URL",a.RELAYER_V2_URL).rstrip("/");l=a.build_deposit_wallet_relayer_batch(private_key=pk,wallet_address=funder_cs,nonce=nonce,deadline=int(y)+300,calls=calls,chain_id=a.CHAIN_ID);j=json.dumps(l,separators=(",",":"));p=a.build_relayer_builder_headers(api_key=u,secret=t,passphrase=q,method="POST",request_path="/submit",body=j);p["Content-Type"]="application/json";a._relayer_daily_submit_count=int(Z1(a,"_relayer_daily_submit_count",0)or 0)+1;a._persist_relayer_quota_to_disk(y);o=Z1(a,"_sync_session",requests);B=o.post(f"{h}/submit",headers=p,data=j.encode("utf-8"),timeout=8.)
-  if B.status_code!=200:
-   x=str(B.text or"");w=x.lower()
-   if int(B.status_code)==429:
-    if"quota exceeded"in w or"0 units remaining"in w:A=re.search(r"resets in\s+(\d+)\s*seconds",w);v=max(60.,float(A.group(1))if A else 3600.);a._relayer_quota_reset_wall_ts=y+v;a._relayer_next_probe_wall_ts=y+min(v+2.,3e2);a._persist_relayer_quota_to_disk(y);k=3e2
-    else:a._relayer_backoff_until_wall_ts=max(float(Z1(a,"_relayer_backoff_until_wall_ts",.0)or.0),y+60.);k=60.
-    if(y-float(Z1(a,"_last_relayer_429_warn_ts",.0)or.0))>=k:a._last_relayer_429_warn_ts=y;logger.warning(f"[REDEMPTION] Relayer V2 submit HTTP 429: {x[:200]}")
-   else:
-    if 400<=int(B.status_code)<500 and condition_id:b[condition_id]=y+9e2
-    logger.warning(f"[REDEMPTION] Relayer V2 submit HTTP {B.status_code}: {x[:200]}")
-   return None
-  z=B.json()if B.content else{}
-  if z.get("state")in("STATE_FAILED","STATE_INVALID"):return None
-  a._relayer_quota_reset_wall_ts=.0;a._relayer_backoff_until_wall_ts=.0;a._persist_relayer_quota_to_disk(y)
-  if not e:b[condition_id]=y+30.
-  d=z.get("transactionHash");s=z.get("transactionID")
-  if not d and s:
+  i,l=c.allow_and_record()
+  if not i:logger.warning(f"[RELAYER-GOVERNOR] Deferring Relayer V2 /submit for {condition_id}: 24/min safety cap reached (retry in {l:.2f}s).");return None
+  h=os.getenv("POLY_RELAYER_URL",a.RELAYER_V2_URL).rstrip("/");k=a.build_deposit_wallet_relayer_batch(private_key=pk,wallet_address=funder_cs,nonce=nonce,deadline=int(s)+300,calls=calls,chain_id=a.CHAIN_ID);j=json.dumps(k,separators=(",",":"));o=a.build_relayer_builder_headers(api_key=u,secret=t,passphrase=q,method="POST",request_path="/submit",body=j);o["Content-Type"]="application/json";n=Z1(a,"_sync_session",requests);w=n.post(f"{h}/submit",headers=o,data=j.encode("utf-8"),timeout=8.)
+  if w.status_code!=200:a._handle_relayer_v2_http_failure(w.status_code,w.text,condition_id,b,s);return None
+  v=w.json()if w.content else{}
+  if v.get("state")in("STATE_FAILED","STATE_INVALID"):return None
+  a._relayer_daily_submit_count=int(Z1(a,"_relayer_daily_submit_count",0)or 0)+1;a._relayer_quota_reset_wall_ts=.0;a._relayer_backoff_until_wall_ts=.0;a._persist_relayer_quota_to_disk(s)
+  if not e:b[condition_id]=s+30.
+  d=v.get("transactionHash");r=v.get("transactionID")
+  if not d and r:
    for _ in range(3):
-    time.sleep(1.5);C=o.get(f"{h}/transaction",params={"id":s},timeout=5.)
-    if C.status_code==200:
-     r=C.json()
-     if Z0(r,list)and r:
-      if r[0].get("state")in("STATE_FAILED","STATE_INVALID"):return None
-      d=r[0].get("transactionHash")
+    time.sleep(1.5);x=n.get(f"{h}/transaction",params={"id":r},timeout=5.)
+    if x.status_code==200:
+     p=x.json()
+     if Z0(p,list)and p:
+      if p[0].get("state")in("STATE_FAILED","STATE_INVALID"):return None
+      d=p[0].get("transactionHash")
       if d:break
   if d:
    g=d if str(d).startswith("0x")else f"0x{d}"
    for f in range(3):
-    n=a._rpc("eth_getTransactionReceipt",[g])
-    if Z0(n,dict)and n.get("status")is not None:
-     if str(n.get("status","")).lower()not in{"0x1","1"}:return None
+    m=a._rpc("eth_getTransactionReceipt",[g])
+    if Z0(m,dict)and m.get("status")is not None:
+     if str(m.get("status","")).lower()not in{"0x1","1"}:return None
      if not e:b[condition_id]=time.time()+180.
      break
-    if f<2 and o is requests:time.sleep(1.2)
+    if f<2 and n is requests:time.sleep(1.2)
    return g
   return None
  def attempt_onchain_redemption(a,condition_id,*,neg_risk=None):

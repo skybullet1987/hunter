@@ -4800,6 +4800,7 @@ class TestV81LiveLossMonitorAndRisklessGovernance(unittest.TestCase):
             inspect.getsource(PolymarketLiveExecutor._resolve_relayer_quota_state_path),
             inspect.getsource(PolymarketLiveExecutor.is_relayer_quota_exhausted),
             inspect.getsource(PolymarketLiveExecutor.should_defer_relayer_v2_op),
+            inspect.getsource(PolymarketLiveExecutor._handle_relayer_v2_http_failure),
             inspect.getsource(PolymarketLiveExecutor._unwind_atomic_box_leg_sync),
             inspect.getsource(PolymarketLiveExecutor.cancel_order),
             inspect.getsource(PolymarketLiveExecutor._verify_and_release_canceled_reservation_bg),
@@ -4927,6 +4928,35 @@ class TestV81LiveLossMonitorAndRisklessGovernance(unittest.TestCase):
         self.assertAlmostEqual(clip2_phantom["average_exit_price"], 0.999, places=3)
         self.assertAlmostEqual(clip2_phantom["net_pnl_usd"], 0.078, places=2)
         self.assertTrue(clip2_phantom["won"])
+
+    def test_relayer_v2_wallet_busy_http_400_sets_short_backoff_not_900s_cooldown(self) -> None:
+        ex = PolymarketLiveExecutor(dry_run=True)
+        ex.dry_run = False
+        ex.signature_type = 3
+        ex._relayer_daily_submit_count = 5
+        ex._relayer_redemption_cooldown = {}
+        ex._relayer_backoff_until_wall_ts = 0.0
+        ex._persist_relayer_quota_to_disk = lambda _t=None: None
+        ex._sync_relayer_quota_from_disk = lambda _t=None: None
+
+        now_s = 1794975482.0
+        op_tag = "merge:0xdcb431c45911812e13749c7e71f376c97abf70b02f619b6c24558819fecf5766"
+        ex._handle_relayer_v2_http_failure(
+            400,
+            '{"error":"wallet busy: active action exists"}',
+            op_tag,
+            ex._relayer_redemption_cooldown,
+            now_s,
+        )
+        self.assertNotIn(op_tag, ex._relayer_redemption_cooldown)
+        self.assertEqual(ex._relayer_daily_submit_count, 5)
+        self.assertAlmostEqual(ex._relayer_backoff_until_wall_ts, now_s + 4.0, places=3)
+        self.assertTrue(ex.should_defer_relayer_v2_op(op_tag, now_ts=now_s + 2.0)[0])
+        self.assertFalse(ex.should_defer_relayer_v2_op(op_tag, now_ts=now_s + 4.5)[0])
+
+        # Non-busy malformed 400 still applies 900s op cooldown.
+        ex._handle_relayer_v2_http_failure(400, '{"error":"invalid calldata"}', op_tag, ex._relayer_redemption_cooldown, now_s)
+        self.assertAlmostEqual(ex._relayer_redemption_cooldown[op_tag], now_s + 900.0, places=3)
 
 
 if __name__ == "__main__":
