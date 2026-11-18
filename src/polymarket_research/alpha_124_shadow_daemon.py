@@ -6845,8 +6845,8 @@ class Alpha124ShadowDaemon:
         """
         True during:
           - the final 5m sub-window of every 15m candle (`:10-:15`, `:25-:30`, `:40-:45`, `:55-:00`), OR
-          - the final 15m overlap window of every 4h ET candle (`00/04/08/12/16/20 ET`),
-        where active `4h`/`15m`/`5m` Chainlink 60s-TWAP markets share the exact same terminal timestamp!
+          - the final 15m overlap window of every 1h/4h candle (+ 60s pre-overlap metal discovery lead),
+        where active `4h`/`1h`/`15m`/`5m` same-oracle markets share the exact same terminal timestamp!
         """
         from src.polymarket_research.riskless_protocol_v2_expansion import compute_min_4h_boundary_rem_sec
 
@@ -6854,7 +6854,7 @@ class Alpha124ShadowDaemon:
         rem_sec = target_end_ts - now_ts
         rem_1h = (math.ceil(now_ts / 3600.0) * 3600.0) - now_ts
         rem_4h = compute_min_4h_boundary_rem_sec(now_ts)
-        return (8.0 <= rem_sec <= 305.0) or (8.0 <= rem_1h <= 905.0) or (8.0 <= rem_4h <= 905.0)
+        return (8.0 <= rem_sec <= 305.0) or (8.0 <= rem_1h <= 965.0) or (8.0 <= rem_4h <= 905.0)
 
     async def discover_dominance_pairs(self, now_ts: Optional[float] = None) -> None:
         now = float(now_ts if now_ts is not None else time.time())
@@ -6875,10 +6875,13 @@ class Alpha124ShadowDaemon:
 
         target_end_ts = int(math.ceil(now / 900.0) * 900)
         rem_sec = float(target_end_ts) - now
+        next_hour_end_ts = int(math.ceil(now / 3600.0) * 3600)
+        rem_1h_disc = float(next_hour_end_ts) - now
         is_mocked_disc = self.single_scan or ("fetch_json" in self.__dict__)
         is_hourly_overlap = (target_end_ts % 3600) == 0 and (5.0 <= rem_sec <= 905.0)
+        is_metal_pre_overlap = 5.0 <= rem_1h_disc <= 965.0
         max_disc_rem = 305.0 if is_mocked_disc else 335.0
-        if not (5.0 <= rem_sec <= max_disc_rem) and not (is_hourly_overlap and not is_mocked_disc):
+        if not (5.0 <= rem_sec <= max_disc_rem) and not ((is_hourly_overlap or is_metal_pre_overlap) and not is_mocked_disc):
             return
 
         now_iso = datetime.fromtimestamp(now - 5.0, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -6926,8 +6929,8 @@ class Alpha124ShadowDaemon:
             if m15_match and m5_match and verify_same_oracle_pair(m15_match, m5_match):
                 self.dominance_pairs[pair_key] = (m15_match, m5_match)
 
-        async def _discover_metal_pair(metal: str) -> None:
-            pair_key = f"{metal}_1h15m_{target_end_ts}"
+        async def _discover_metal_pair(metal: str, metal_end_ts: int) -> None:
+            pair_key = f"{metal}_1h15m_{metal_end_ts}"
             if pair_key in self.dominance_pairs:
                 return
             slugs_m = METAL_DOMINANCE_SERIES_SLUGS[metal]
@@ -6940,13 +6943,13 @@ class Alpha124ShadowDaemon:
             if isinstance(ev1h_raw, list):
                 for ev in ev1h_raw:
                     sp1h = parse_metal_forex_candle_event(ev, metal, "1h")
-                    if sp1h and abs(sp1h.end_ts - target_end_ts) <= 2.0:
+                    if sp1h and abs(sp1h.end_ts - metal_end_ts) <= 2.0:
                         m1h_m = sp1h
                         break
             if isinstance(ev15_raw, list):
                 for ev in ev15_raw:
                     sp15 = parse_metal_forex_candle_event(ev, metal, "15m")
-                    if sp15 and abs(sp15.end_ts - target_end_ts) <= 2.0:
+                    if sp15 and abs(sp15.end_ts - metal_end_ts) <= 2.0:
                         m15_m = sp15
                         break
             if m1h_m and m15_m and verify_same_oracle_pair(m1h_m, m15_m):
@@ -6955,8 +6958,9 @@ class Alpha124ShadowDaemon:
         tasks = []
         if 5.0 <= rem_sec <= max_disc_rem:
             tasks.extend(_discover_asset_pair(a) for a in DOMINANCE_ASSETS)
-        if is_hourly_overlap and (not is_mocked_disc or os.getenv("PM_FORCE_METAL_D1_TEST") == "1"):
-            tasks.extend(_discover_metal_pair(m) for m in METAL_DOMINANCE_ASSETS)
+        if (is_hourly_overlap or is_metal_pre_overlap) and (not is_mocked_disc or os.getenv("PM_FORCE_METAL_D1_TEST") == "1"):
+            metal_end_ts = target_end_ts if is_hourly_overlap else next_hour_end_ts
+            tasks.extend(_discover_metal_pair(m, metal_end_ts) for m in METAL_DOMINANCE_ASSETS)
         if tasks:
             await asyncio.gather(*tasks)
 
@@ -6986,7 +6990,7 @@ class Alpha124ShadowDaemon:
             if not is_mocked and now_t < spec.start_ts + 4.0:
                 return None
             last_fail_m = float(self._strike_fail_backoff_ts.get(c_key, 0.0) or 0.0)
-            if not is_mocked and (now_t - last_fail_m) < 2.5:
+            if not is_mocked and (now_t - last_fail_m) < 0.75:
                 return None
             m_url = build_prev_15m_gamma_event_url(spec)
             m_val = parse_authoritative_open_price(await self.fetch_json(m_url, timeout=3.0), request_url=m_url)
@@ -7612,6 +7616,23 @@ class Alpha124ShadowDaemon:
             return None
         return now_ts, float(close_ts - now_ts), def_p
 
+    def _resolve_d1_live_clip_budget_usd(self, asset: str, *, is_4h_mixed: bool = False) -> float:
+        """
+        OPT-008: Dynamic SCALE-tier D1 live clip sizer bounded by D-007's 15% reconciled NAV cap
+        and per-asset depth caps (`EMPIRICAL_BOX_ASSET_CAPS_USD`), replacing static $24.00/$13.50 clips.
+        """
+        nav_usd = max(10.0, float(self._resolve_gatling_starting_nav_usd(default_nav_usd=160.0)))
+        rb_cfg = GLOBAL_GOVERNANCE_MANAGER.snapshot.get("riskless_boxes", {}) or {}
+        corr_pct = min(0.15, max(0.01, float(rb_cfg.get("max_correlated_oracle_event_nav_pct", 0.15) or 0.15)))
+        d007_cap = round(nav_usd * corr_pct, 2)
+        base_d1 = float(rb_cfg.get("gatling_base_clip_d1_usd", 22.0) or 22.0)
+        concave_exp = min(0.90, max(0.35, float(rb_cfg.get("gatling_concave_exp", 0.65) or 0.65)))
+        scale_clip = round(base_d1 * ((nav_usd / 60.92) ** concave_exp), 2)
+        if is_4h_mixed:
+            scale_clip = round(scale_clip * 0.60, 2)
+        asset_cap = float(EMPIRICAL_BOX_ASSET_CAPS_USD.get(str(asset or "").strip().upper(), 22.0))
+        return round(max(5.0, min(scale_clip, d007_cap, asset_cap)), 2)
+
     def _walk_d1_live_clip_with_fallback(
         self, bk_a: Dict[str, Any], bk_b: Dict[str, Any], leg_a: Dict[str, Any], leg_b: Dict[str, Any],
         *, primary_budget_usd: float, max_box_cost_net: float, is_4h_mixed: bool,
@@ -7619,7 +7640,11 @@ class Alpha124ShadowDaemon:
         asks_a, asks_b = bk_a.get("asks") or [], bk_b.get("asks") or []
         fr_a, fr_b = float(leg_a["fee_rate"]), float(leg_b["fee_rate"])
         fe_a, fe_b = float(leg_a["fee_exponent"]), float(leg_b["fee_exponent"])
-        for b_try in (float(primary_budget_usd), 10.00, 7.25):
+        budgets = [float(primary_budget_usd)]
+        if float(primary_budget_usd) > 22.0:
+            budgets.append(20.00)
+        budgets.extend((10.00, 7.25))
+        for b_try in budgets:
             w = walk_equal_shares_dominance_box(
                 asks_a, asks_b, b_try, fr_a, fr_b,
                 fee_exponent_a=fe_a, fee_exponent_b=fe_b,
@@ -9121,7 +9146,7 @@ class Alpha124ShadowDaemon:
         in_disc_win = (
             self.is_in_same_oracle_overlap_window(now)
             if (self.single_scan or "fetch_json" in self.__dict__)
-            else ((5.0 <= rem_to_15m <= 330.0) or (5.0 <= rem_to_1h <= 905.0))
+            else ((5.0 <= rem_to_15m <= 330.0) or (5.0 <= rem_to_1h <= 965.0))
         )
         if in_disc_win and (now - self.last_dominance_discovery_ts) >= disc_interval:
             self.last_dominance_discovery_ts = now
@@ -9184,7 +9209,7 @@ class Alpha124ShadowDaemon:
                         walk_emit_cap = max(live_emit_cap, 0.989) if quiet_grad else live_emit_cap
                         w_live = self._walk_d1_live_clip_with_fallback(
                             bk_a, bk_b, leg_a, leg_b,
-                            primary_budget_usd=24.00,
+                            primary_budget_usd=self._resolve_d1_live_clip_budget_usd(m15.asset, is_4h_mixed=False),
                             max_box_cost_net=walk_emit_cap,
                             is_4h_mixed=False,
                         )
@@ -9283,6 +9308,8 @@ class Alpha124ShadowDaemon:
             return False
         if (now_ts - float(self._last_any_shock_ts_by_asset.get(asset, 0.0) or 0.0)) < 4.0:
             return False
+        from src.polymarket_research.riskless_protocol_v2_expansion import is_depth_verified_quiet_book
+
         bid_a, _ = extract_best_bid(bk_a.get("bids") or [])
         bid_b, _ = extract_best_bid(bk_b.get("bids") or [])
         best_a = float((w_scan.get("leg_a_walk") or {}).get("best_ask") or 1.0)
@@ -9292,6 +9319,9 @@ class Alpha124ShadowDaemon:
         if (best_a - bid_a) > 0.041 or (best_b - bid_b) > 0.041:
             return False
         req_sh = float(w_scan.get("shares") or 12.0)
+        chk_sh = max(5.0, float(w_scan.get("net_paired_shares") or req_sh))
+        if not (is_depth_verified_quiet_book(bk_a, min_shares=chk_sh, max_spread=0.041) and is_depth_verified_quiet_book(bk_b, min_shares=chk_sh, max_spread=0.041)):
+            return False
         avail_min = min(float(w_scan.get("avail_a_shares") or 0.0), float(w_scan.get("avail_b_shares") or 0.0))
         return avail_min >= 1.5 * req_sh
 
@@ -9478,7 +9508,7 @@ class Alpha124ShadowDaemon:
                 walk_4h_cap = max(live_4h_cap, 0.989) if quiet_4h_grad else live_4h_cap
                 w_live_4h = self._walk_d1_live_clip_with_fallback(
                     bk_a, bk_b, leg_a, leg_b,
-                    primary_budget_usd=13.50,
+                    primary_budget_usd=self._resolve_d1_live_clip_budget_usd(m4.asset, is_4h_mixed=True),
                     max_box_cost_net=walk_4h_cap,
                     is_4h_mixed=True,
                 )
@@ -15862,6 +15892,11 @@ class Alpha124ShadowDaemon:
         except Exception as exc:
             logger.warning(f"Background NBA endgame scan notice: {exc}")
 
+    @staticmethod
+    def _tradfi_sports_scan_cadence_sec(now_ts: float = 0.0) -> float:
+        """Fast 5.0s background scan cadence for CAL1/COND1/TradFi & Sports zero-fee boxes."""
+        return 5.0
+
     async def _run_bg_tradfi_sports(self) -> None:
         ts_opps: List[Dict[str, Any]] = []
         try:
@@ -16030,7 +16065,7 @@ class Alpha124ShadowDaemon:
                         self.last_uma_bond_scan_ts = t0
                         self._bg_uma_task = asyncio.create_task(self._run_bg_uma_bonds())
 
-                    tradfi_cadence = 8.0 if (self.has_live_sports_window(t0) or self.pending_zero_fee_maker_anchors) else 20.0
+                    tradfi_cadence = self._tradfi_sports_scan_cadence_sec(t0)
                     if (t0 - self.last_tradfi_sports_scan_ts) >= tradfi_cadence and (
                         self._bg_tradfi_task is None or self._bg_tradfi_task.done()
                     ):

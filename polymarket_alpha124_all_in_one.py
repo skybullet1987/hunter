@@ -1,7 +1,7 @@
 """
 ========================================================================================
 DOMINUS POLYMARKET ALPHA-124 EXPANSION + PROJECTIONS + TESTS (<1 MB AST-INVARIANT COMPANION BUNDLE)
-Generated: 2026-11-16 11:48:06 UTC
+Generated: 2026-11-18 04:21:35 UTC
 Pairs with polymarket_all_in_one.txt (<1 MB) for tools enforcing a 1 MB per-file upload cap
 Repository: C:/Users/Anton/source/repos/Dominus
 ========================================================================================
@@ -22,7 +22,7 @@ TABLE OF CONTENTS (Exact 1-Based Line Ranges & Raw Module Sizes):
   [13] src/polymarket_research/riskless_frontier_v2_engine.py (Lines 3,451 - 3,924 | 90,303 B) :: Riskless Frontier v2 Engine (NR2 Subset Convert + Free Tail, SP4 NBA Props, BOND2 Whitelisted MOOv2, SOC1 3-Way Soccer, LP1 Implication Matrix, API1 BO3 Esports)
   [14] src/polymarket_research/riskless_frontier_v3_engine.py (Lines 3,925 - 4,598 | 111,873 B) :: Riskless Frontier v3 Engine (NFL Exact Margin/Spread, Subperiod Clinch, Deadline Ladder, Tennis Retirement-Safe Corridor, Multi-Sport Post-Review Clinch)
   [15] src/polymarket_research/riskless_frontier_v4_engine.py (Lines 4,599 - 5,222 | 126,900 B) :: Riskless Frontier v4 Evergreen Engine (AFF1 Subperiod Collapse, SOC2 83-State Lattice, NFL_PRP1 Locks, SUM1 Frechet Triangles, CRY_INC1 Binance Inclusion, MKR_LOCK1)
-  [16] src/polymarket_research/alpha_124_shadow_daemon.py (Lines 5,223 - 9,365 | 892,232 B) :: Unified Multi-Vertical Shadow Daemon (Crypto, Weather METAR/HKO, Pyth Commodities/Metals/Equities, Sports, UMA Bonds, Frontier v2/v3/v4)
+  [16] src/polymarket_research/alpha_124_shadow_daemon.py (Lines 5,223 - 9,375 | 894,536 B) :: Unified Multi-Vertical Shadow Daemon (Crypto, Weather METAR/HKO, Pyth Commodities/Metals/Equities, Sports, UMA Bonds, Frontier v2/v3/v4)
 """
 
 from __future__ import annotations
@@ -7146,66 +7146,66 @@ class Alpha124ShadowDaemon:
   finally:e._release_inflight_keys(v)
  scan_daily_updown_locks=_bind_a124_method(_a124_scan_daily_updown_locks,"scan_daily_updown_locks")
  @staticmethod
- def is_in_same_oracle_overlap_window(now_ts):from src.polymarket_research.riskless_protocol_v2_expansion import compute_min_4h_boundary_rem_sec as a;b=math.ceil(now_ts/9e2)*9e2;c=b-now_ts;d=math.ceil(now_ts/3600.)*3600.-now_ts;e=a(now_ts);return(8.<=c<=305.)or(8.<=d<=905.)or(8.<=e<=905.)
- async def discover_dominance_pairs(d,now_ts=None):
-  o=float(now_ts if now_ts is not None else time.time())
-  for s,(q,_)in list(d.dominance_pairs.items()):
-   if q.end_ts<o-6e2:d.dominance_pairs.pop(s,None)
-  for l,(j,_)in list(d.chainlink_open_cache.items()):
-   if j<o-6e2:d.chainlink_open_cache.pop(l,None)
-  p=d.__dict__.get("_strike_source")or{}
-  for l,(j,_)in list(p.items()):
-   if j<o-6e2:p.pop(l,None)
-  for l,r in list(d._strike_fail_backoff_ts.items()):
-   if float(r or.0)<o-7200.:d._strike_fail_backoff_ts.pop(l,None)
-  b=int(math.ceil(o/9e2)*900);k=float(b)-o;c=d.single_scan or("fetch_json"in d.__dict__);e=(b%3600)==0 and(5.<=k<=905.);h=305. if c else 335.
-  if not(5.<=k<=h)and not(e and not c):return
-  i=datetime.fromtimestamp(o-5.,tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-  async def f(asset):
-   w=f"{asset}_{b}"
-   if w in d.dominance_pairs:return
-   B=DOMINANCE_SERIES_SLUGS[asset];v,y=await asyncio.gather(d._fetch_series(B["15m"],3,4.,i),d._fetch_series(B["5m"],3,4.,i));a=None;m=None
-   if Z0(v,list):
-    for F in v:
-     C=parse_twap_candle_event(F,asset,"15m")
-     if C and abs(C.end_ts-b)<=2.:a=C;break
+ def is_in_same_oracle_overlap_window(now_ts):from src.polymarket_research.riskless_protocol_v2_expansion import compute_min_4h_boundary_rem_sec as a;b=math.ceil(now_ts/9e2)*9e2;c=b-now_ts;d=math.ceil(now_ts/3600.)*3600.-now_ts;e=a(now_ts);return(8.<=c<=305.)or(8.<=d<=965.)or(8.<=e<=905.)
+ async def discover_dominance_pairs(e,now_ts=None):
+  r=float(now_ts if now_ts is not None else time.time())
+  for v,(t,_)in list(e.dominance_pairs.items()):
+   if t.end_ts<r-6e2:e.dominance_pairs.pop(v,None)
+  for o,(l,_)in list(e.chainlink_open_cache.items()):
+   if l<r-6e2:e.chainlink_open_cache.pop(o,None)
+  s=e.__dict__.get("_strike_source")or{}
+  for o,(l,_)in list(s.items()):
+   if l<r-6e2:s.pop(o,None)
+  for o,u in list(e._strike_fail_backoff_ts.items()):
+   if float(u or.0)<r-7200.:e._strike_fail_backoff_ts.pop(o,None)
+  b=int(math.ceil(r/9e2)*900);n=float(b)-r;g=int(math.ceil(r/3600.)*3600);p=float(g)-r;c=e.single_scan or("fetch_json"in e.__dict__);d=(b%3600)==0 and(5.<=n<=905.);f=5.<=p<=965.;j=305. if c else 335.
+  if not(5.<=n<=j)and not((d or f)and not c):return
+  k=datetime.fromtimestamp(r-5.,tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+  async def h(asset):
+   z=f"{asset}_{b}"
+   if z in e.dominance_pairs:return
+   E=DOMINANCE_SERIES_SLUGS[asset];y,B=await asyncio.gather(e._fetch_series(E["15m"],3,4.,k),e._fetch_series(E["5m"],3,4.,k));a=None;m=None
    if Z0(y,list):
-    for F in y:
-     E=parse_twap_candle_event(F,asset,"5m")
-     if E and abs(E.end_ts-b)<=2.:m=E;break
+    for I in y:
+     F=parse_twap_candle_event(I,asset,"15m")
+     if F and abs(F.end_ts-b)<=2.:a=F;break
+   if Z0(B,list):
+    for I in B:
+     H=parse_twap_candle_event(I,asset,"5m")
+     if H and abs(H.end_ts-b)<=2.:m=H;break
    if(a is None or m is None)and not c:
     if a is None:
-     A=build_deterministic_updown_event_slug(asset,"15m",b)
-     if A:
-      t=await d.fetch_json(f"{GAMMA_URL}/events?slug={A}",timeout=3.5)
-      if Z0(t,list)and t:
-       x=parse_twap_candle_event(t[0],asset,"15m")
-       if x and abs(x.end_ts-b)<=2.:a=x
-    if m is None:
-     D=build_deterministic_updown_event_slug(asset,"5m",b)
+     D=build_deterministic_updown_event_slug(asset,"15m",b)
      if D:
-      u=await d.fetch_json(f"{GAMMA_URL}/events?slug={D}",timeout=3.5)
-      if Z0(u,list)and u:
-       z=parse_twap_candle_event(u[0],asset,"5m")
-       if z and abs(z.end_ts-b)<=2.:m=z
-   if a and m and verify_same_oracle_pair(a,m):d.dominance_pairs[w]=(a,m)
-  async def g(metal):
-   t=f"{metal}_1h15m_{b}"
-   if t in d.dominance_pairs:return
-   w=METAL_DOMINANCE_SERIES_SLUGS[metal];m,a=await asyncio.gather(d._fetch_series(w["1h"],3,4.,i),d._fetch_series(w["15m"],3,4.,i));v=None;u=None
+      w=await e.fetch_json(f"{GAMMA_URL}/events?slug={D}",timeout=3.5)
+      if Z0(w,list)and w:
+       A=parse_twap_candle_event(w[0],asset,"15m")
+       if A and abs(A.end_ts-b)<=2.:a=A
+    if m is None:
+     G=build_deterministic_updown_event_slug(asset,"5m",b)
+     if G:
+      x=await e.fetch_json(f"{GAMMA_URL}/events?slug={G}",timeout=3.5)
+      if Z0(x,list)and x:
+       C=parse_twap_candle_event(x[0],asset,"5m")
+       if C and abs(C.end_ts-b)<=2.:m=C
+   if a and m and verify_same_oracle_pair(a,m):e.dominance_pairs[z]=(a,m)
+  async def i(metal,metal_end_ts):
+   w=f"{metal}_1h15m_{metal_end_ts}"
+   if w in e.dominance_pairs:return
+   z=METAL_DOMINANCE_SERIES_SLUGS[metal];m,a=await asyncio.gather(e._fetch_series(z["1h"],3,4.,k),e._fetch_series(z["15m"],3,4.,k));y=None;x=None
    if Z0(m,list):
-    for z in m:
-     y=parse_metal_forex_candle_event(z,metal,"1h")
-     if y and abs(y.end_ts-b)<=2.:v=y;break
+    for C in m:
+     B=parse_metal_forex_candle_event(C,metal,"1h")
+     if B and abs(B.end_ts-metal_end_ts)<=2.:y=B;break
    if Z0(a,list):
-    for z in a:
-     x=parse_metal_forex_candle_event(z,metal,"15m")
-     if x and abs(x.end_ts-b)<=2.:u=x;break
-   if v and u and verify_same_oracle_pair(v,u):d.dominance_pairs[t]=(v,u)
-  n=[]
-  if 5.<=k<=h:n.extend(f(a)for a in DOMINANCE_ASSETS)
-  if e and(not c or os.getenv("PM_FORCE_METAL_D1_TEST")=="1"):n.extend(g(m)for m in METAL_DOMINANCE_ASSETS)
-  if n:await asyncio.gather(*n)
+    for C in a:
+     A=parse_metal_forex_candle_event(C,metal,"15m")
+     if A and abs(A.end_ts-metal_end_ts)<=2.:x=A;break
+   if y and x and verify_same_oracle_pair(y,x):e.dominance_pairs[w]=(y,x)
+  q=[]
+  if 5.<=n<=j:q.extend(h(a)for a in DOMINANCE_ASSETS)
+  if(d or f)and(not c or os.getenv("PM_FORCE_METAL_D1_TEST")=="1"):metal_end_ts=b if d else g;q.extend(i(m,metal_end_ts)for m in METAL_DOMINANCE_ASSETS)
+  if q:await asyncio.gather(*q)
  def _strike_is_rest_verified(self,spec):b=f"{spec.asset}_{spec.horizon}_{int(spec.start_ts)}";a=(self.__dict__.get("_strike_source")or{}).get(b);return bool(a is None or a[1]=="REST_VERIFIED")
  async def get_authoritative_open_strike(d,spec):
   c=f"{spec.asset}_{spec.horizon}_{int(spec.start_ts)}";g=d.__dict__.setdefault("_strike_source",{});w=d.chainlink_open_cache.get(c)
@@ -7214,7 +7214,7 @@ class Alpha124ShadowDaemon:
   if spec.asset in METAL_DOMINANCE_ASSETS and int(spec.twap_lookback_sec)==0:
    if not a and e<spec.start_ts+4.:return None
    s=float(d._strike_fail_backoff_ts.get(c,.0)or.0)
-   if not a and(e-s)<2.5:return None
+   if not a and(e-s)<.75:return None
    A=build_prev_15m_gamma_event_url(spec);v=parse_authoritative_open_price(await d.fetch_json(A,timeout=3.),request_url=A)
    if v is not None:d.chainlink_open_cache[c]=(spec.end_ts,v);g[c]=(spec.end_ts,"REST_VERIFIED");return v
    if not a:d._strike_fail_backoff_ts[c]=time.time()
@@ -7369,11 +7369,17 @@ class Alpha124ShadowDaemon:
   elif min_rem>=25. and float(close_ts-now_ts)<min_rem:return None
   if(now_ts-float(b._last_d1_live_emit_ts.get(key,.0)or.0))<cooldown:return None
   return now_ts,float(close_ts-now_ts),a
+ def _resolve_d1_live_clip_budget_usd(self,asset,*,is_4h_mixed=False):
+  d=max(10.,float(self._resolve_gatling_starting_nav_usd(default_nav_usd=160.)));c=GLOBAL_GOVERNANCE_MANAGER.snapshot.get("riskless_boxes",{})or{};f=min(.15,max(.01,float(c.get("max_correlated_oracle_event_nav_pct",.15)or.15)));g=round(d*f,2);h=float(c.get("gatling_base_clip_d1_usd",22.)or 22.);b=min(.9,max(.35,float(c.get("gatling_concave_exp",.65)or.65)));a=round(h*((d/60.92)**b),2)
+  if is_4h_mixed:a=round(a*.6,2)
+  e=float(EMPIRICAL_BOX_ASSET_CAPS_USD.get(str(asset or"").strip().upper(),22.));return round(max(5.,min(a,g,e)),2)
  def _walk_d1_live_clip_with_fallback(self,bk_a,bk_b,leg_a,leg_b,*,primary_budget_usd,max_box_cost_net,is_4h_mixed):
-  a,b=bk_a.get("asks")or[],bk_b.get("asks")or[];c,d=float(leg_a["fee_rate"]),float(leg_b["fee_rate"]);f,g=float(leg_a["fee_exponent"]),float(leg_b["fee_exponent"])
-  for e in(float(primary_budget_usd),10.,7.25):
-   w=walk_equal_shares_dominance_box(a,b,e,c,d,fee_exponent_a=f,fee_exponent_b=g,max_box_cost_net=max_box_cost_net,min_shares=5,min_box_notional_usd=4.85,min_box_cost_net=.86)
-   if w.get("filled")and float(compute_d1_legging_drag_haircut(shares=float(w["shares"]),box_cost_net=float(w["box_cost_net"]),avail_a_shares=float(w["avail_a_shares"]),avail_b_shares=float(w["avail_b_shares"]),px_a=float(w["leg_a_walk"]["worst_px"]),px_b=float(w["leg_b_walk"]["worst_px"]),fee_rate_a=c,fee_rate_b=d,is_4h_mixed=is_4h_mixed).get("legging_adjusted_net_ev_per_pair")or.0)>.0:return w
+  b,c=bk_a.get("asks")or[],bk_b.get("asks")or[];d,e=float(leg_a["fee_rate"]),float(leg_b["fee_rate"]);g,h=float(leg_a["fee_exponent"]),float(leg_b["fee_exponent"]);a=[float(primary_budget_usd)]
+  if float(primary_budget_usd)>22.:a.append(20.)
+  a.extend((10.,7.25))
+  for f in a:
+   w=walk_equal_shares_dominance_box(b,c,f,d,e,fee_exponent_a=g,fee_exponent_b=h,max_box_cost_net=max_box_cost_net,min_shares=5,min_box_notional_usd=4.85,min_box_cost_net=.86)
+   if w.get("filled")and float(compute_d1_legging_drag_haircut(shares=float(w["shares"]),box_cost_net=float(w["box_cost_net"]),avail_a_shares=float(w["avail_a_shares"]),avail_b_shares=float(w["avail_b_shares"]),px_a=float(w["leg_a_walk"]["worst_px"]),px_b=float(w["leg_b_walk"]["worst_px"]),fee_rate_a=d,fee_rate_b=e,is_4h_mixed=is_4h_mixed).get("legging_adjusted_net_ev_per_pair")or.0)>.0:return w
   return{"filled":False}
  def emit_live_d1_box_candidate(h,m15,m5,dom_info,w_live,now_ts,*,is_quiet_book=False,sleeve_source="D1_SAME_ORACLE_DOMINANCE_BOX"):
   l=f"{m15.asset}_{m15.market_id}_{m5.market_id}";t=h._live_emit_preflight(l,m5.end_ts,now_ts,min_rem=16.,cooldown=10.)
@@ -7596,57 +7602,59 @@ class Alpha124ShadowDaemon:
     e.pending_zero_fee_maker_anchors.pop(i,None)
     if l:M[i]=J+12.
     else:M.pop(i,None);e.last_tradfi_sports_scan_ts=min(float(e.last_tradfi_sports_scan_ts),J-16.)
- async def scan_same_oracle_dominance_boxes(b,opps_out,now_ts=None):
+ async def scan_same_oracle_dominance_boxes(a,opps_out,now_ts=None):
   y=float(now_ts if now_ts is not None else time.time())
-  if b.pending_maker_anchors:await b.manage_pending_maker_anchors(y)
-  m=int(math.ceil(y/9e2)*900);u=sum(1 for k in b.dominance_pairs if str(k).endswith(f"_{m}"));B=7. if u<len(DOMINANCE_ASSETS)else 12.;M=float(m)-y;N=math.ceil(y/3600.)*3600.-y;K=(b.is_in_same_oracle_overlap_window(y)if(b.single_scan or"fetch_json"in b.__dict__)else((5.<=M<=330.)or(5.<=N<=905.)))
-  if K and(y-b.last_dominance_discovery_ts)>=B:b.last_dominance_discovery_ts=y;await b.discover_dominance_pairs(y)
-  if now_ts is None:b.record_usd_spot_samples(time.time())
-  t=[(m15,m5)for m15,m5 in list(b.dominance_pairs.values())if(10.<=(m5.end_ts-y)<=(9e2 if m5.horizon=="15m"else 3e2))and(y>=m5.start_ts+1.)]
+  if a.pending_maker_anchors:await a.manage_pending_maker_anchors(y)
+  m=int(math.ceil(y/9e2)*900);u=sum(1 for k in a.dominance_pairs if str(k).endswith(f"_{m}"));B=7. if u<len(DOMINANCE_ASSETS)else 12.;M=float(m)-y;N=math.ceil(y/3600.)*3600.-y;K=(a.is_in_same_oracle_overlap_window(y)if(a.single_scan or"fetch_json"in a.__dict__)else((5.<=M<=330.)or(5.<=N<=965.)))
+  if K and(y-a.last_dominance_discovery_ts)>=B:a.last_dominance_discovery_ts=y;await a.discover_dominance_pairs(y)
+  if now_ts is None:a.record_usd_spot_samples(time.time())
+  t=[(m15,m5)for m15,m5 in list(a.dominance_pairs.values())if(10.<=(m5.end_ts-y)<=(9e2 if m5.horizon=="15m"else 3e2))and(y>=m5.start_ts+1.)]
   if t:
    async def C(m15,m5):
-    r,T=await asyncio.gather(b.get_authoritative_open_strike(m15),b.get_authoritative_open_strike(m5))
+    r,T=await asyncio.gather(a.get_authoritative_open_strike(m15),a.get_authoritative_open_strike(m5))
     if r is None or T is None:return None
     k=float(MIN_CORRIDOR_BPS_BY_ASSET.get(m15.asset,3.));U=determine_dominance_legs(m15,r,m5,T,min_corridor_bps=k);return(m15,m5,U)if U is not None else None
    h=[r for r in await asyncio.gather(*(C(m15,m5)for m15,m5 in t))if r is not None]
    if h:
     w=[]
     for _,_,di in h:R,S=di["leg_a"],di["leg_b"];w.extend([str(R["token_id"]),str(S["token_id"]),str(R.get("opp_token_id")or""),str(S.get("opp_token_id")or"")])
-    i=await b.fetch_books_batch(w,timeout=3.)
+    i=await a.fetch_books_batch(w,timeout=3.)
     for m15,m5,c in h:
      P=m5.end_ts-y;o,p=c["leg_a"],c["leg_b"];q=i.get(str(o["token_id"]));s=i.get(str(p["token_id"]))
      if not q or not s:continue
-     a=None;e=float(now_ts)if now_ts is not None else time.time();O=f"{m15.horizon}_{m5.horizon}";b._record_d1_corridor_telemetry(O,m15,m5,c,q,s,e);J=m5.end_ts-e;l=b._strike_is_rest_verified(m15)and b._strike_is_rest_verified(m5);j=False;E=898. if m5.horizon=="15m"else 298.
+     b=None;e=float(now_ts)if now_ts is not None else time.time();O=f"{m15.horizon}_{m5.horizon}";a._record_d1_corridor_telemetry(O,m15,m5,c,q,s,e);J=m5.end_ts-e;l=a._strike_is_rest_verified(m15)and a._strike_is_rest_verified(m5);j=False;E=898. if m5.horizon=="15m"else 298.
      if l and 16.<=J<=E:
-      Q=max(float(o["fee_rate"]),float(p["fee_rate"]))==.0;g=b._d1_live_max_box_cost(zero_fee=Q,rem_tte_sec=J);x=b.is_sleeve_grad8_ready("D1_QUIET_BOOK_BOX");n=max(g,.989)if x else g;z=b._walk_d1_live_clip_with_fallback(q,s,o,p,primary_budget_usd=24.,max_box_cost_net=n,is_4h_mixed=False)
+      Q=max(float(o["fee_rate"]),float(p["fee_rate"]))==.0;g=a._d1_live_max_box_cost(zero_fee=Q,rem_tte_sec=J);x=a.is_sleeve_grad8_ready("D1_QUIET_BOOK_BOX");n=max(g,.989)if x else g;z=a._walk_d1_live_clip_with_fallback(q,s,o,p,primary_budget_usd=a._resolve_d1_live_clip_budget_usd(m15.asset,is_4h_mixed=False),max_box_cost_net=n,is_4h_mixed=False)
       if z.get("filled"):
-       f=b._passes_quiet_book_filter(m15.asset,q,s,z,e);D=n if(f and x)else g
+       f=a._passes_quiet_book_filter(m15.asset,q,s,z,e);D=n if(f and x)else g
        if float(z["box_cost_net"])<=D:
-        a=await b._passes_complement_anti_box_check(o,p,prefetched_books=i)
-        if not a:continue
-        j=b.emit_live_d1_box_candidate(m15,m5,c,z,e,is_quiet_book=f,sleeve_source="D1_QUIET_BOOK_BOX"if f else"D1_SAME_ORACLE_DOMINANCE_BOX")
+        b=await a._passes_complement_anti_box_check(o,p,prefetched_books=i)
+        if not b:continue
+        j=a.emit_live_d1_box_candidate(m15,m5,c,z,e,is_quiet_book=f,sleeve_source="D1_QUIET_BOOK_BOX"if f else"D1_SAME_ORACLE_DOMINANCE_BOX")
      A=walk_equal_shares_dominance_box(q.get("asks")or[],s.get("asks")or[],target_budget_usd=BANKROLL_TICKETS["T1000"]["D1_SAME_ORACLE_DOMINANCE_BOX"],fee_rate_a=float(o["fee_rate"]),fee_rate_b=float(p["fee_rate"]),fee_exponent_a=float(o["fee_exponent"]),fee_exponent_b=float(p["fee_exponent"]),max_box_cost_net=1.032,min_shares=8,min_box_notional_usd=7.5,min_box_cost_net=.86 if l else.9);d=False
      if A.get("filled"):
       v=float(A["box_cost_net"]);L=round(1.-v,4)
       if v<=1.005:opps_out.append({"sleeve":"D1_SAME_ORACLE_DOMINANCE_BOX","market":f"{m15.asset} {c['regime']} (TTE={P:.0f}s, {c['corridor_bps']:.1f}bps)","ask_vwap":round(v,4),"p_model":1.,"net_edge":L,"l1_usd":A["l1_usd"]})
       if v<=.995:
-       if a is None:a=await b._passes_complement_anti_box_check(o,p,prefetched_books=i)
-       if not a:continue
-       d=True;await b.open_shadow_dominance_box(m15.asset,m15,m5,c,prefetched_books=(q,s))
-       if b._passes_quiet_book_filter(m15.asset,q,s,A,e):await b.open_shadow_dominance_box(m15.asset,m15,m5,c,prefetched_books=(q,s),sleeve_override="D1_QUIET_BOOK_BOX",max_box_cost_override=.992)
+       if b is None:b=await a._passes_complement_anti_box_check(o,p,prefetched_books=i)
+       if not b:continue
+       d=True;await a.open_shadow_dominance_box(m15.asset,m15,m5,c,prefetched_books=(q,s))
+       if a._passes_quiet_book_filter(m15.asset,q,s,A,e):await a.open_shadow_dominance_box(m15.asset,m15,m5,c,prefetched_books=(q,s),sleeve_override="D1_QUIET_BOOK_BOX",max_box_cost_override=.992)
      if not d or not j:
-      F,_=b._best_ask_sz(q);G,_=b._best_ask_sz(s);H,_=extract_best_bid(q.get("bids")or[]);I,_=extract_best_bid(s.get("bids")or[])
+      F,_=a._best_ask_sz(q);G,_=a._best_ask_sz(s);H,_=extract_best_bid(q.get("bids")or[]);I,_=extract_best_bid(s.get("bids")or[])
       if(F+G)<=1.02 or(H>.0 and I>.0 and min(H+G,F+I)<=1.005):
-       if a is None:a=await b._passes_complement_anti_box_check(o,p,prefetched_books=i)
-       if a:b.post_maker_anchor_candidate(m15,m5,c,q,s,e,live_emit_only=bool(d))
-  await b._scan_4h_dominance_boxes(opps_out,now_ts)
- def _passes_quiet_book_filter(g,asset,bk_a,bk_b,w_scan,now_ts):
-  if abs(g.get_return_bps(asset,5.))>4.5:return False
-  if(now_ts-float(g._last_any_shock_ts_by_asset.get(asset,.0)or.0))<4.:return False
-  b,_=extract_best_bid(bk_a.get("bids")or[]);c,_=extract_best_bid(bk_b.get("bids")or[]);d=float((w_scan.get("leg_a_walk")or{}).get("best_ask")or 1.);e=float((w_scan.get("leg_b_walk")or{}).get("best_ask")or 1.)
-  if b<=.0 or c<=.0:return False
-  if(d-b)>.041 or(e-c)>.041:return False
-  f=float(w_scan.get("shares")or 12.);a=min(float(w_scan.get("avail_a_shares")or.0),float(w_scan.get("avail_b_shares")or.0));return a>=1.5*f
+       if b is None:b=await a._passes_complement_anti_box_check(o,p,prefetched_books=i)
+       if b:a.post_maker_anchor_candidate(m15,m5,c,q,s,e,live_emit_only=bool(d))
+  await a._scan_4h_dominance_boxes(opps_out,now_ts)
+ def _passes_quiet_book_filter(i,asset,bk_a,bk_b,w_scan,now_ts):
+  if abs(i.get_return_bps(asset,5.))>4.5:return False
+  if(now_ts-float(i._last_any_shock_ts_by_asset.get(asset,.0)or.0))<4.:return False
+  from src.polymarket_research.riskless_protocol_v2_expansion import is_depth_verified_quiet_book as a;e,_=extract_best_bid(bk_a.get("bids")or[]);f,_=extract_best_bid(bk_b.get("bids")or[]);g=float((w_scan.get("leg_a_walk")or{}).get("best_ask")or 1.);h=float((w_scan.get("leg_b_walk")or{}).get("best_ask")or 1.)
+  if e<=.0 or f<=.0:return False
+  if(g-e)>.041 or(h-f)>.041:return False
+  d=float(w_scan.get("shares")or 12.);c=max(5.,float(w_scan.get("net_paired_shares")or d))
+  if not(a(bk_a,min_shares=c,max_spread=.041)and a(bk_b,min_shares=c,max_spread=.041)):return False
+  b=min(float(w_scan.get("avail_a_shares")or.0),float(w_scan.get("avail_b_shares")or.0));return b>=1.5*d
  async def discover_4h_dominance_pairs(b,now_ts):
   for j,(i,_)in list(b.dominance_4h_pairs.items()):
    if i.end_ts<now_ts-6e2:b.dominance_4h_pairs.pop(j,None)
@@ -7716,44 +7724,44 @@ class Alpha124ShadowDaemon:
     if o is not None:b.dominance_4h_pairs[P]=(n,o)
   await asyncio.gather(*(c(m)for m in DOMINANCE_ASSETS))
  async def _scan_4h_dominance_boxes(a,opps_out,now_ts=None):
-  from src.polymarket_research.riskless_protocol_v2_expansion import compute_min_4h_boundary_rem_sec as u;h=float(now_ts if now_ts is not None else time.time());N=u(h);v=12. if(8.<=N<=905.)else 180.
-  if N>=8. and(h-a.last_4h_discovery_ts)>=v:a.last_4h_discovery_ts=h;await a.discover_4h_dominance_pairs(h)
-  for _,(P,b)in list(a.dominance_4h_pairs.items()):
+  from src.polymarket_research.riskless_protocol_v2_expansion import compute_min_4h_boundary_rem_sec as u;h=float(now_ts if now_ts is not None else time.time());O=u(h);v=12. if(8.<=O<=905.)else 180.
+  if O>=8. and(h-a.last_4h_discovery_ts)>=v:a.last_4h_discovery_ts=h;await a.discover_4h_dominance_pairs(h)
+  for _,(N,b)in list(a.dominance_4h_pairs.items()):
    L=b.end_ts-h;K=895. if b.horizon=="15m"else 298.
    if not(10.<=L<=K)or h<b.start_ts+1.:continue
-   U,V=await asyncio.gather(a.get_authoritative_open_strike(P),a.get_authoritative_open_strike(b))
+   U,V=await asyncio.gather(a.get_authoritative_open_strike(N),a.get_authoritative_open_strike(b))
    if U is None or V is None:continue
-   G=float(MIN_CORRIDOR_BPS_BY_ASSET.get(P.asset,3.));e=determine_dominance_legs(P,U,b,V,min_corridor_bps=G)
+   G=float(MIN_CORRIDOR_BPS_BY_ASSET.get(N.asset,3.));e=determine_dominance_legs(N,U,b,V,min_corridor_bps=G)
    if e is None:continue
    j,k=e["leg_a"],e["leg_b"];z=await a.fetch_books_batch([str(j["token_id"]),str(k["token_id"]),str(j.get("opp_token_id")or""),str(k.get("opp_token_id")or"")],timeout=3.);p=z.get(str(j["token_id"]));q=z.get(str(k["token_id"]))
    if not p or not q:continue
-   c=None;d=float(now_ts)if now_ts is not None else time.time();a._record_d1_corridor_telemetry(f"4h_{b.horizon}",P,b,e,p,q,d)
+   c=None;d=float(now_ts)if now_ts is not None else time.time();a._record_d1_corridor_telemetry(f"4h_{b.horizon}",N,b,e,p,q,d)
    if now_ts is None:a.record_usd_spot_samples(d)
-   w=b.end_ts-d;f=a._strike_is_rest_verified(P)and a._strike_is_rest_verified(b);i=False
+   w=b.end_ts-d;f=a._strike_is_rest_verified(N)and a._strike_is_rest_verified(b);i=False
    if f and 18.<=w<=K:
-    S=max(float(j["fee_rate"]),float(k["fee_rate"]))==.0;n=a._d1_live_max_box_cost(zero_fee=S,rem_tte_sec=w);r=a.is_sleeve_grad8_ready("D1_QUIET_BOOK_BOX");x=max(n,.989)if r else n;o=a._walk_d1_live_clip_with_fallback(p,q,j,k,primary_budget_usd=13.5,max_box_cost_net=x,is_4h_mixed=True)
+    S=max(float(j["fee_rate"]),float(k["fee_rate"]))==.0;n=a._d1_live_max_box_cost(zero_fee=S,rem_tte_sec=w);r=a.is_sleeve_grad8_ready("D1_QUIET_BOOK_BOX");x=max(n,.989)if r else n;o=a._walk_d1_live_clip_with_fallback(p,q,j,k,primary_budget_usd=a._resolve_d1_live_clip_budget_usd(N.asset,is_4h_mixed=True),max_box_cost_net=x,is_4h_mixed=True)
     if o.get("filled"):
-     m=a._passes_quiet_book_filter(P.asset,p,q,o,d);J=x if(m and r)else n
+     m=a._passes_quiet_book_filter(N.asset,p,q,o,d);J=x if(m and r)else n
      if float(o["box_cost_net"])<=J:
       c=await a._passes_complement_anti_box_check(j,k,prefetched_books=z)
       if not c:continue
-      i=a.emit_live_d1_box_candidate(P,b,e,o,d,is_quiet_book=m,sleeve_source="D1_QUIET_BOOK_BOX"if m else"D1_4H_DOMINANCE_BOX")
+      i=a.emit_live_d1_box_candidate(N,b,e,o,d,is_quiet_book=m,sleeve_source="D1_QUIET_BOOK_BOX"if m else"D1_4H_DOMINANCE_BOX")
    s=walk_equal_shares_dominance_box(p.get("asks")or[],q.get("asks")or[],target_budget_usd=BANKROLL_TICKETS["T1000"]["D1_4H_DOMINANCE_BOX"],fee_rate_a=float(j["fee_rate"]),fee_rate_b=float(k["fee_rate"]),fee_exponent_a=float(j["fee_exponent"]),fee_exponent_b=float(k["fee_exponent"]),max_box_cost_net=1.032,min_shares=8,min_box_notional_usd=7.5,min_box_cost_net=.86 if f else.9)
    if not s.get("filled"):s=walk_equal_shares_dominance_box(p.get("asks")or[],q.get("asks")or[],target_budget_usd=BANKROLL_TICKETS["T100"]["D1_4H_DOMINANCE_BOX"],fee_rate_a=float(j["fee_rate"]),fee_rate_b=float(k["fee_rate"]),fee_exponent_a=float(j["fee_exponent"]),fee_exponent_b=float(k["fee_exponent"]),max_box_cost_net=1.032,min_shares=8,min_box_notional_usd=7.5,min_box_cost_net=.86 if f else.9)
    g=False
    if s.get("filled"):
     y=float(s["box_cost_net"])
-    if y<=1.005:opps_out.append({"sleeve":"D1_4H_DOMINANCE_BOX","market":f"{P.asset} {e['regime']} (TTE={L:.0f}s, {e['corridor_bps']:.1f}bps)","ask_vwap":round(y,4),"p_model":1.,"net_edge":round(1.-y,4),"l1_usd":s["l1_usd"]})
+    if y<=1.005:opps_out.append({"sleeve":"D1_4H_DOMINANCE_BOX","market":f"{N.asset} {e['regime']} (TTE={L:.0f}s, {e['corridor_bps']:.1f}bps)","ask_vwap":round(y,4),"p_model":1.,"net_edge":round(1.-y,4),"l1_usd":s["l1_usd"]})
     if y<=.995:
      if c is None:c=await a._passes_complement_anti_box_check(j,k,prefetched_books=z)
      if not c:continue
-     g=True;await a.open_shadow_dominance_box(P.asset,P,b,e,prefetched_books=(p,q),sleeve_override="D1_4H_DOMINANCE_BOX",max_box_cost_override=.995)
-     if a._passes_quiet_book_filter(P.asset,p,q,s,d):await a.open_shadow_dominance_box(P.asset,P,b,e,prefetched_books=(p,q),sleeve_override="D1_QUIET_BOOK_BOX",max_box_cost_override=.992)
+     g=True;await a.open_shadow_dominance_box(N.asset,N,b,e,prefetched_books=(p,q),sleeve_override="D1_4H_DOMINANCE_BOX",max_box_cost_override=.995)
+     if a._passes_quiet_book_filter(N.asset,p,q,s,d):await a.open_shadow_dominance_box(N.asset,N,b,e,prefetched_books=(p,q),sleeve_override="D1_QUIET_BOOK_BOX",max_box_cost_override=.992)
    if not g or not i:
     B,_=a._best_ask_sz(p);C,_=a._best_ask_sz(q);D,_=extract_best_bid(p.get("bids")or[]);E,_=extract_best_bid(q.get("bids")or[])
     if(B+C)<=1.02 or(D>.0 and E>.0 and min(D+C,B+E)<=1.005):
      if c is None:c=await a._passes_complement_anti_box_check(j,k,prefetched_books=z)
-     if c:a.post_maker_anchor_candidate(P,b,e,p,q,d,live_emit_only=bool(g))
+     if c:a.post_maker_anchor_candidate(N,b,e,p,q,d,live_emit_only=bool(g))
   for _,l in list(a.s4h_candles.items()):
    I=l.end_ts-h
    if not(180.<=I<=9e2)or h<l.start_ts+3600.:continue
@@ -7769,9 +7777,9 @@ class Alpha124ShadowDaemon:
    if not X:continue
    w4=walk_l2_book_asks(X.get("asks")or[],BANKROLL_TICKETS["T1000"]["S4H_CHAINLINK_CONVERGENCE"],fee_rate=l.fee_rate,min_l1_usd=18.)
    if not w4.get("filled"):continue
-   O=float(w4["eff_px"]);Q=T-O
-   if.62<=O<=.89 and Q>=.03:opps_out.append({"sleeve":"S4H_CHAINLINK_CONVERGENCE","market":f"{l.asset} 4h {t} (TTE={I/60:.1f}m, z={Z:.2f})","ask_vwap":O,"p_model":round(T,4),"net_edge":round(Q,4),"l1_usd":w4["l1_usd"],"close_ts":l.end_ts})
-   if.62<=O<=.89 and Q>=.045:await a.open_shadow_position(sleeve="S4H_CHAINLINK_CONVERGENCE",dedupe_key=f"S4H_{l.asset}_{l.market_id}",asset_or_city=l.asset,title=f"{l.title} [4h Chainlink Convergence]",side_label=t,token_id=W,fee_rate=l.fee_rate,p_model=T,close_ts=l.end_ts,extra={"market_id":l.market_id,"condition_id":l.condition_id,"horizon":"4h","start_iso":l.start_iso,"end_iso":l.end_iso,"open_price":A,"z_sigma":Z},tp_target_px=.96,prefetched_book=X)
+   P=float(w4["eff_px"]);Q=T-P
+   if.62<=P<=.89 and Q>=.03:opps_out.append({"sleeve":"S4H_CHAINLINK_CONVERGENCE","market":f"{l.asset} 4h {t} (TTE={I/60:.1f}m, z={Z:.2f})","ask_vwap":P,"p_model":round(T,4),"net_edge":round(Q,4),"l1_usd":w4["l1_usd"],"close_ts":l.end_ts})
+   if.62<=P<=.89 and Q>=.045:await a.open_shadow_position(sleeve="S4H_CHAINLINK_CONVERGENCE",dedupe_key=f"S4H_{l.asset}_{l.market_id}",asset_or_city=l.asset,title=f"{l.title} [4h Chainlink Convergence]",side_label=t,token_id=W,fee_rate=l.fee_rate,p_model=T,close_ts=l.end_ts,extra={"market_id":l.market_id,"condition_id":l.condition_id,"horizon":"4h","start_iso":l.start_iso,"end_iso":l.end_iso,"open_price":A,"z_sigma":Z},tp_target_px=.96,prefetched_book=X)
  def poll_fresh_shock_triggers(a,now_ts=None,max_age_sec=4.5):
   if not SHOCK_TRIGGER_FILE.exists():return[]
   k=float(now_ts if now_ts is not None else time.time());j=[]
@@ -9234,6 +9242,8 @@ class Alpha124ShadowDaemon:
  async def _run_bg_nba_endgame(b):
   try:a=[];await b.scan_nba_endgame_locks(a);b.cached_nba_endgame_opps=a
   except Z5 as c:logger.warning(f"Background NBA endgame scan notice: {c}")
+ @staticmethod
+ def _tradfi_sports_scan_cadence_sec(now_ts=.0):return 5.
  async def _run_bg_tradfi_sports(b):
   a=[]
   try:await b.scan_tradfi_and_sports_markets(a)
@@ -9304,7 +9314,7 @@ class Alpha124ShadowDaemon:
      if(v-a.last_crypto_mid_scan_ts)>=18. and(a._bg_mid_task is None or a._bg_mid_task.done()):a.last_crypto_mid_scan_ts=v;a._bg_mid_task=asyncio.create_task(a._run_bg_mid_crypto())
      a.__dict__["_uma_bg_loop_active"]=True
      if(v-float(Z1(a,"last_uma_bond_scan_ts",.0)or.0))>=18. and(a._bg_uma_task is None or a._bg_uma_task.done()):a.last_uma_bond_scan_ts=v;a._bg_uma_task=asyncio.create_task(a._run_bg_uma_bonds())
-     z=8. if(a.has_live_sports_window(v)or a.pending_zero_fee_maker_anchors)else 20.
+     z=a._tradfi_sports_scan_cadence_sec(v)
      if(v-a.last_tradfi_sports_scan_ts)>=z and(a._bg_tradfi_task is None or a._bg_tradfi_task.done()):a.last_tradfi_sports_scan_ts=v;a._bg_tradfi_task=asyncio.create_task(a._run_bg_tradfi_sports())
      k=int((v//60)%60);f=(k>=49 or k<=6 or 19<=k<=35);s=12. if(f and a.weather_events)else 60.
      if(v-a.last_weather_scan_ts)>=s and(a._bg_weather_task is None or a._bg_weather_task.done()):a.last_weather_scan_ts=v;a._bg_weather_task=asyncio.create_task(a._run_bg_weather())

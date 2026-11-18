@@ -4236,7 +4236,7 @@ class PolymarketLiveExecutor:
                 reported = float(raw_t) if raw_t not in (None, "") else None
             except (TypeError, ValueError):
                 reported = None
-            if reported is not None and math.isfinite(reported) and reported >= 0.0:
+            if reported is not None and math.isfinite(reported) and (reported > 0.0 if matched > 1e-6 else reported >= 0.0):
                 cash = round(reported, 6)
                 cash_from_reported_taking = True
                 if status in {"CONFIRMED", "MINED"} and tx_hashes:
@@ -4281,7 +4281,7 @@ class PolymarketLiveExecutor:
                 if onchain_bal is not None and onchain_bal <= max(0.0, orig_size - matched) + 0.01:
                     is_settled = True
                     terminal = True
-                    if cash is None:
+                    if cash is None or (matched > 1e-6 and float(cash) <= 0.0):
                         cash = round(matched * limit_px, 6)
                     estimated = not (cash_from_authoritative_fills or cash_from_reported_taking or order_type_str == "GTC")
                 else:
@@ -4310,7 +4310,7 @@ class PolymarketLiveExecutor:
             if onchain_bal is not None and onchain_bal <= max(0.0, orig_size - matched) + 0.01:
                 is_settled = True
                 terminal = True
-                if cash is None:
+                if cash is None or (matched > 1e-6 and float(cash) <= 0.0):
                     cash = round(matched * limit_px, 6)
                 # Only certify limit_px * matched as final cash on resting GTC maker exits (fill_px == limit_px);
                 # aggressive FAK/FOK orders keep cash_is_estimated=True unless cash came from fills or takingAmount.
@@ -4321,6 +4321,10 @@ class PolymarketLiveExecutor:
         else:
             terminal = False
             estimated = True
+
+        if matched > 1e-6 and (cash is None or float(cash) <= 0.0):
+            estimated = True
+            terminal = False
 
         return {
             "order_id": str(order_id),
@@ -4708,7 +4712,7 @@ class PolymarketLiveExecutor:
         explicit_p = getattr(self, "_relayer_quota_state_path", None)
         if explicit_p:
             return Path(explicit_p)
-        if getattr(self, "dry_run", False) or getattr(self, "auth_mode", "") != "LIVE_READY":
+        if getattr(self, "dry_run", False) or getattr(self, "auth_mode", "") not in ("AUTHENTICATED_L2", "LIVE", "LIVE_READY") or not getattr(self, "private_key", ""):
             return None
         return Path(__file__).resolve().parents[2] / "data" / "polymarket" / "relayer_v2_quota_state.json"
 
@@ -5078,6 +5082,13 @@ class PolymarketLiveExecutor:
         except Exception as e:
             logger.debug(f"On-chain redemption skipped for {condition_id}: {e}")
             return None
+
+    def attempt_onchain_batch_redemptions(
+        self, redeem_specs: List[Dict[str, Any]]
+    ) -> Optional[Tuple[str, List[str]]]:
+        """OPT-001 Multi-Condition Atomic Redemption Batcher (`batch_redeem:{count}:{first_cond}`)."""
+        from src.polymarket_research.riskless_machine_gun_engine import attempt_onchain_batch_redemptions_impl
+        return attempt_onchain_batch_redemptions_impl(self, redeem_specs)
 
     def get_idle_usdce_balance(self) -> Optional[float]:
         """Read-only Polygon ERC-20 `USDC.e` balance check on `funder_address` (prevents false ruin halts prior to pUSD wrap)."""
@@ -5909,19 +5920,7 @@ class PolymarketLiveExecutor:
         min_opp_depth_mult: Optional[float] = None,
         max_notional_usd: Optional[float] = None,
     ) -> Dict[str, Any]:
-        """
-        Hook B (`SYNTH_SPLIT_ROUTER` Live Execution & Race/Quota Guard):
-          1. Evaluates `evaluate_binary_synth_acquisition_route` (`SYNTH_SPLIT_SELL` vs `DIRECT_ASK`)
-             and logs exact live synthetic-route savings telemetry (`[V8-SYNTH-TELEMETRY]`).
-          2. Gates unsplit on-chain `splitPosition` behind `enable_live_synth_split_router`,
-             UNLESS pre-split complete-set inventory (`>= Q` of both `YES` & `NO`) is already held in wallet!
-          3. Enforces Relayer V2 `24/min` quota headroom (`>= 6` free slots) AND `opp_bid_depth >= 2.0 * Q`
-             BEFORE calling `splitPosition` so `2-4s` Polygon confirmation never races thin bids.
-          4. Guards the Polygon `2-4s` `splitPosition` confirmation window by verifying ERC-1155 balance
-             visibility AND re-verifying live `opp_book` bid depth post-split; if complementary bids were
-             raced during Polygon confirmation OR if strict FOK `SELL opp` kills on the wire, immediately
-             merges `Q YES + Q NO -> $1.00 * Q pUSD` via `merge_complete_set_positions` (`$0.00` loss!).
-        """
+        """Hook B synthetic split+sell acquisition with quota headroom, opp-depth, and merge recovery."""
         from dataclasses import asdict as _asdict
         from src.polymarket_research.detectors_microstructure_and_portfolio import FeeScheduleSpec
         from src.polymarket_research.v8_profit_maximization_engines import (
@@ -10079,19 +10078,37 @@ class PolymarketLiveExecutor:
     def _unwind_atomic_box_leg_sync(
         self, ctx: Dict[str, Any], tok_u: str, lbl_u: str, m_u: float, px_u: float, nr_u: bool, oid_u: Optional[str], raw_u: Any
     ) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+        def _defer_pending_settle() -> Tuple[Dict[str, Any], Dict[str, Any]]:
+            uw_def: Dict[str, Any] = {
+                "success": False,
+                "matched_size": 0.0,
+                "outcome_unknown": False,
+                "error": "DEFERRED_TO_ASYNC_SUPERVISOR_PENDING_SETTLEMENT",
+            }
+            return uw_def, {
+                "token_id": tok_u, "label": lbl_u, "price": px_u,
+                "matched_shares": float(m_u), "unwound_shares": 0.0,
+                "residual_shares": round(float(m_u), 4), "orderID": oid_u,
+                "raw": raw_u, "unwind_outcome_unknown": False, "unwind_result": uw_def,
+            }
+
         pre_u = ctx["pre_bal_map"].get(str(tok_u), 0.0)
         avail_u: Optional[float] = None
         is_live_auth_u = getattr(self, "auth_mode", "") in ("LIVE", "AUTHENTICATED_L2")
         if is_live_auth_u:
             deadline_u = time.monotonic() + 5.0
+            none_tries = 0
             while time.monotonic() < deadline_u:
                 try:
                     avail_u = self.get_unreserved_conditional_balance(tok_u)
                 except Exception:
                     avail_u = None
-                    break
                 if avail_u is None:
-                    break
+                    none_tries += 1
+                    if none_tries >= 2:
+                        break
+                    time.sleep(0.25)
+                    continue
                 settled_delta = max(0.0, float(avail_u) - pre_u) if pre_u > 0.0 else float(avail_u)
                 if settled_delta >= float(m_u) - 0.05:
                     break
@@ -10101,18 +10118,7 @@ class PolymarketLiveExecutor:
             settled_ready = max(0.0, float(avail_u) - pre_u) if pre_u > 0.0 else float(avail_u)
             settled_ready = min(float(avail_u), settled_ready)
         if is_live_auth_u and avail_u is not None and settled_ready < 0.05:
-            uw_res: Dict[str, Any] = {
-                "success": False,
-                "matched_size": 0.0,
-                "outcome_unknown": False,
-                "error": "DEFERRED_TO_ASYNC_SUPERVISOR_PENDING_SETTLEMENT",
-            }
-            return uw_res, {
-                "token_id": tok_u, "label": lbl_u, "price": px_u,
-                "matched_shares": float(m_u), "unwound_shares": 0.0,
-                "residual_shares": round(float(m_u), 4), "orderID": oid_u,
-                "raw": raw_u, "unwind_outcome_unknown": False, "unwind_result": uw_res,
-            }
+            return _defer_pending_settle()
         req_1 = (math.floor(min(float(m_u), settled_ready) * 100.0 + 1e-9) / 100.0) if (is_live_auth_u and avail_u is not None and settled_ready < float(m_u) - 0.05) else float(m_u)
         _gb_frac = float((getattr(self, "risk_config", None) or RISK_CONFIG).get("d1_max_giveback_frac", 0.25))
         stage1_drop = max(0.01, min(0.03, round(_gb_frac * max(0.02, 1.0 - ctx["worst_box_cost_net"]), 2)))
@@ -10125,6 +10131,8 @@ class PolymarketLiveExecutor:
             if (isinstance(uw_res, dict) and (uw_res.get("success") or uw_res.get("partial")) and not uw_unk)
             else 0.0
         )
+        if is_live_auth_u and unwound_sh <= 0.0 and not uw_unk and "not enough balance" in str((uw_res or {}).get("error") or "").lower():
+            return _defer_pending_settle()
         tot_taking = float((uw_res or {}).get("taking_amount") or (uw_res or {}).get("notional_usd") or 0.0) if unwound_sh > 0.0 else 0.0
         tot_fee = float((uw_res or {}).get("fee_usd") or 0.0) if unwound_sh > 0.0 else 0.0
         rem_u = round(max(0.0, float(m_u) - unwound_sh), 4)
@@ -11929,48 +11937,10 @@ class PolymarketLiveExecutor:
         market_closed: bool = False,
         order_side: Optional[str] = None,
     ) -> bool:
-        """
-        Asynchronous Phase-2 reservation release verifier for `cancel_order_fast` (Round 11 P1-09 invariant):
-        Retains conditional-token reservation locked until `/ws/user` or `get_order_status` proves terminal
-        zero-fill cancellation; NEVER releases on `FILLED` / `MATCHED`.
-        """
-        oid = str(order_id)
-        try:
-            uws = getattr(self, "_user_ws_cache", None)
-            if uws is not None and uws.is_healthy() and hasattr(uws, "wait_for_order_terminal_sync"):
-                ws_s = uws.wait_for_order_terminal_sync(oid, timeout_sec=0.25)
-                if isinstance(ws_s, dict):
-                    ws_st = str(ws_s.get("status") or "").upper()
-                    ws_m = float(ws_s.get("size_matched", 0.0) or 0.0)
-                    if ws_st in {"MATCHED", "FILLED"} or ws_m > 1e-6:
-                        return False
-                    if ws_st in {"CANCELED", "CANCELLED"} or (ws_st == "INVALID" and ws_m <= 1e-6):
-                        self.release_inventory(reservation_id=oid)
-                        return True
-            for _wait_s in (0.0, 0.12, 0.25):
-                if _wait_s > 0.0 and not self.dry_run:
-                    time.sleep(_wait_s)
-                info = self.get_order_status(oid)
-                st = str((info or {}).get("status") or "").upper()
-                m_sz = float((info or {}).get("size_matched", 0.0) or 0.0)
-                if st in {"MATCHED", "FILLED"} or m_sz > 1e-6:
-                    return False
-                if st.startswith("CANCEL") or st in {"EXPIRED", "REJECTED"} or (st == "INVALID" and m_sz <= 1e-6):
-                    self.release_inventory(reservation_id=oid)
-                    return True
-            from src.polymarket_research.riskless_protocol_v2_expansion import is_verified_zero_fill_cancel_purge
-            info_bg = self.get_order_status(oid)
-            eff_nc_bg = "already canceled or matched" if info_bg is None else None
-            if is_verified_zero_fill_cancel_purge(
-                self, oid, 0.0, eff_nc_bg, info_bg,
-                token_id=token_id, pre_token_balance=pre_token_balance, market_closed=market_closed,
-                order_side=order_side,
-            ):
-                self.release_inventory(reservation_id=oid)
-                return True
-        except Exception as exc_bg:
-            logger.warning(f"[PM-EXEC] Background cancel proof check failed for {oid}: {exc_bg}")
-        return False
+        from src.polymarket_research.riskless_protocol_v2_expansion import verify_and_release_canceled_reservation_bg_impl
+        return verify_and_release_canceled_reservation_bg_impl(
+            self, order_id, token_id=token_id, pre_token_balance=pre_token_balance, market_closed=market_closed, order_side=order_side
+        )
 
     def cancel_order_fast(
         self,

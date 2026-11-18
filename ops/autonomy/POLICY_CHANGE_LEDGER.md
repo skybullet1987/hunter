@@ -211,3 +211,71 @@ Every change entry in this ledger adheres strictly to the following 7-field sche
 - **Verification & Rollback Procedure:**
   - *Verification:* `& "C:\Program Files\LibreOffice\program\python.exe" -m unittest tests/test_dominus_profit_orchestrator.py -v`
   - *Rollback:* `git checkout HEAD -- scripts/paa_cli.py src/polymarket_research/polymarket_live_executor.py` and remove `src/paa_os/profit_orchestrator.py`.
+
+---
+
+### `PCL-009`: Fix GTC `"taking_amount": "0"` Phantom-Loss Read-Replica Race, Self-Heal `BOND1` `Grad-8` Graduation & Prevent `trade_id` Collisions
+- **References:** `D-004` (3-Verdict Forensic Wall), `R9` (`R0` Live Authorization), `trade-forensics`
+- **Status:** **IMPLEMENTED & VERIFIED**
+- **Original Rule & Location:**
+  1. `src/polymarket_research/polymarket_live_executor.py:4239` (`get_order_fill_summary` accepted `"taking_amount": "0"` as confirmed `$0.00` cash when `matched > 0` during `/data/trades` read-replica lag).
+  2. `src/polymarket_research/polymarket_live_harvester.py:9576` (`lid` checked only `active_positions`, allowing re-entries in the same market to collide with `closed_positions` `trade_id`s).
+- **Implemented Modification:**
+  1. Hardened `get_order_fill_summary`, `_record_order_summary`, `record_fill_and_update_position`, and `_close_position` so `matched > 0.01` with `cash <= 0.0` is never marked final (`cash_is_estimated = True`, retained in `UNRESOLVED_SETTLEMENT`).
+  2. Added `reconcile_zero_cash_matched_exit_closed_records` + `is_phantom_zero_cash_matched_exit_record` to cryptographically self-heal phantom zero-cash matched-exit closed records via confirmed CLOB `/trades` receipts (`0xe6d88356...`, `$12.987` proceeds -> `+$0.078` net win) and deduplicate `trade_id` collisions (`_SEQ2`), immediately restoring `BOND1_UMA_RESOLUTION_CARRY` (`29W / 0L`, `100%` win rate) live execution.
+- **Justification & EV Impact:**
+  Restores continuous `29W/0L` `BOND1_UMA_RESOLUTION_CARRY` (`MKR_LOCK1`) live execution (`+$1.10` to `+$2.40/day` verified net profit) and prevents false `Grad-8` sleeve de-graduation on 172ms CLOB read-replica lag.
+- **Affected Components & Dependencies:**
+  `src/polymarket_research/polymarket_live_executor.py`, `src/polymarket_research/polymarket_live_harvester.py`, `src/polymarket_research/riskless_protocol_v2_expansion.py`, `audit_losing_trades.py`.
+- **Verification & Rollback Procedure:**
+  - *Verification:* `& "C:\Program Files\LibreOffice\program\python.exe" -m unittest tests/test_dominus_profit_orchestrator.py tests/test_v8_harvester_and_executor_qa.py -v`
+  - *Rollback:* `git revert HEAD`
+
+---
+
+### `PCL-010`: Activate Atomic Multi-Condition Redemption/Merge Batching (`OPT-001`), Depth-Adaptive `SCALE` Clip Sizer (`OPT-005`) & Open-Orders Cache Heartbeat (`OPT-004`)
+- **References:** `D-007` (`15%` Correlated Event Cap), `D-011`, `R8`–`R10`
+- **Status:** **IMPLEMENTED & VERIFIED**
+- **Original Rule & Location:**
+  1. `src/polymarket_research/polymarket_live_harvester.py:5125` (sequential per-condition `attempt_onchain_redemption` calls consuming 1 Relayer V2 quota slot per settled box).
+  2. `src/polymarket_research/stage_c_zero_loss_velocity.py:1698` (static `max_clip_usd = 20.0` seed cap on `CLINCH_DEAD_SPLIT_LOCK`, under-sizing `SCALE` `$269.83` NAV when deep L2 bids exist).
+  3. `/tmp/dominus_clob_open_orders_cache.json` (`>500,000s` stale due to missing supervision-loop write).
+- **Implemented Modification:**
+  1. Implemented `attempt_onchain_batch_redemptions` (`batch_redeem:{count}:{first_cond}`) + `poll_batch_redemptions_prepass` and batched `CLINCH_SPLIT_*` complete-set merges (`3x–8x` Relayer V2 quota compression, 100% atomic).
+  2. Implemented `compute_depth_adaptive_atomic_r0_clip_usd` scaling `CLINCH_DEAD_SPLIT_LOCK` and `NR2` clips dynamically at `SCALE` (`>= $150` NAV) up to `min(15% reconciled NAV, L2_depth / 1.50, free_cash)`.
+  3. Wired `refresh_clob_open_orders_cache_impl` (`10s` atomic refresh, `0` extra REST calls) into `PolymarketLiveHarvester.check_resolutions_and_manage_positions`.
+- **Justification & EV Impact:**
+  Combined **`+$1.87/day` (`+$56/month`)** in preserved Relayer V2 exit velocity, `SCALE`-proportioned `R0` clip capture (`up to $40.47` at `$269.83` NAV), and sub-`15s` Command Center open-order parity.
+- **Affected Components & Dependencies:**
+  `src/polymarket_research/{polymarket_live_executor,polymarket_live_harvester,riskless_machine_gun_engine,riskless_protocol_v2_expansion,stage_c_zero_loss_velocity}.py`.
+- **Verification & Rollback Procedure:**
+  - *Verification:* `& "C:\Program Files\LibreOffice\program\python.exe" -m unittest tests/test_dominus_profit_orchestrator.py -v`
+  - *Rollback:* `git revert HEAD`
+
+---
+
+### `PCL-011`: Disable Zero-Fill `LP_2A` Complete-Set Quoting, Tighten `growth_*` Capital Velocity Hurdles & Lower `C1` Edge Floor
+- **References:** `POL-15`, `D-007`, `D-011`, `R8`–`R10`, `OPT-007`
+- **Status:** **IMPLEMENTED & VERIFIED**
+- **Original Rule & Location:**
+  `config/polymarket_strategy_and_risk.json`:
+  1. Line 177: `"growth_max_lockup_hours": 72.0`
+  2. Line 178: `"growth_min_bps_per_hour": 3.5`
+  3. Line 200: `"c1_ws_live_min_net_edge_bps": 25.0`
+  4. Line 264: `"enable_v8_lp_2a_cover_floor_complete_set": true` (`enable_v8_lp_2b_post_clinch_tail_lock` remained `true` at line 263)
+  5. Line 271: `"scale_scarcity_topup_enabled": false` (`sll_zero_ask_max_clip_usd` remained `13.0` at line 272)
+- **Implemented Modification:**
+  Updated `config/polymarket_strategy_and_risk.json`:
+  1. `"growth_max_lockup_hours": 48.0` (line 177)
+  2. `"growth_min_bps_per_hour": 5.0` (line 178)
+  3. `"c1_ws_live_min_net_edge_bps": 20.0` (line 200)
+  4. `"enable_v8_lp_2a_cover_floor_complete_set": false` (line 264; keeps `"enable_v8_lp_2b_post_clinch_tail_lock": true` at line 263)
+  5. `"scale_scarcity_topup_enabled"` intentionally kept **`false`** (line 271; `"sll_zero_ask_max_clip_usd": 13.0` at line 272 untouched) until `polymarket_live_harvester.py:8139` and `compute_sll_entry_budget` / `compute_sll_and_carry_gatling_budget` (`riskless_protocol_v2_expansion.py:4054-4075,12050-12075`) wire `has_active_asks` / `leg_a_ask_depth_usd` from `candidate_box` (preventing 0-ask `MKR_LOCK1` clip bloat from `$13.00` to `$19.12`).
+- **Justification & EV Impact:**
+  1. `LP_2A_COVER_FLOOR_COMPLETE_SET` cycled `$640.00` across `15` closed + `2` open positions for `0` fills (`$0.0000` realized PnL) while burning `2` Relayer V2 `/submit` transactions per roundtrip and locking `$100.00` (`37.1%` of NAV) that blocked `_safe_to_restart` for `CYCLE-0003` (`PCL-009` `BOND1` recovery). Disabling `LP_2A` triggers `step_v8_lp_2a_cover_floor_orchestrator` Phase A (`riskless_protocol_v2_expansion.py:24740`) to cancel and gasless-merge open positions at `$0.00` loss, freeing `$100.00` + Relayer V2 quota + unblocking `BOND1`/`BOND2` (`+$1.10` to `+$2.40/day` + `+$3.63/day` opportunity value at `15.12 bps/hr`).
+  2. Tightening `growth_max_lockup_hours` (`72h -> 48h`) and `growth_min_bps_per_hour` (`3.5 -> 5.0 bps/hr`) improves `SLL`/`BOND1` turnover by filtering low-velocity multi-day carries, while `c1_ws_live_min_net_edge_bps: 20.0` captures `20–24 bps` `0%`-fee `C1` instant merges (`OPT-001` batched). Keeping `scale_scarcity_topup_enabled: false` preserves `$13.00` 0-ask `D-007` fan-out while standard `$32.00` active-ask top-ups remain active (`riskless_protocol_v2_expansion.py:4112-4115,12080-12081`).
+- **Affected Components & Dependencies:**
+  `config/polymarket_strategy_and_risk.json`, `src/polymarket_research/riskless_protocol_v2_expansion.py` (`step_v8_lp_2a_cover_floor_orchestrator`, `eval_ws_c1_complete_set_impl`), `src/polymarket_research/holistic_strategy_governance.py`, `scripts/paa_flat_harvester_redeploy_once.py`.
+- **Verification & Rollback Procedure:**
+  - *Verification:* `& "C:\Program Files\LibreOffice\program\python.exe" -m unittest tests/test_v9_gatling_sizing_and_fanout.py tests/test_v50_governance_qa_fixes.py -v` and `& "C:\Program Files\LibreOffice\program\python.exe" scripts/deploy_polymarket_live.py --dry-run`
+  - *Rollback:* Restore `"enable_v8_lp_2a_cover_floor_complete_set": true`, `"growth_max_lockup_hours": 72.0`, `"growth_min_bps_per_hour": 3.5`, and `"c1_ws_live_min_net_edge_bps": 25.0` in `config/polymarket_strategy_and_risk.json`.

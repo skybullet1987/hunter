@@ -216,27 +216,34 @@ class TestV9HarvesterWsAndLatency(unittest.IsolatedAsyncioTestCase):
             )
             self.assertTrue(ok_clinch)
 
-            desired = h._desired_market_ws_tokens(now_ts=now_ts)
-            self.assertIn("tok_lp2a_yes_7029738", desired)
-            self.assertIn("tok_lp2a_no_7029738", desired)
-            self.assertIn("tok_cal1_leg_a", desired)
-            self.assertIn("tok_cal1_leg_b", desired)
-            self.assertIn("tok_clinch_watch_1", desired)
-            self.assertIn("tok_clinch_opp_1", desired)
-            self.assertNotIn("tok_kmia_forbidden_yes", desired)
-            self.assertNotIn("tok_kmia_forbidden_no", desired)
+            from src.polymarket_research.holistic_strategy_governance import GLOBAL_GOVERNANCE_MANAGER
 
-            # Embedded fresh yes_book seeded into WS tracker and tick/fee caches prewarmed
-            self.assertEqual(h.executor._tick_size_cache.get("tok_lp2a_yes_7029738"), 0.01)
-            self.assertEqual(h.executor._fee_cache.get("tok_lp2a_yes_7029738"), (0.0, 1.0))
-            self.assertIsNotNone(h._pos_market_ws.get_book("tok_lp2a_yes_7029738", max_age_sec=3.0))
+            h._riskless_boxes_cfg = {"enable_v8_lp_2a_cover_floor_complete_set": True}
+            with mock.patch.dict(
+                GLOBAL_GOVERNANCE_MANAGER.snapshot["riskless_boxes"],
+                {"enable_v8_lp_2a_cover_floor_complete_set": True},
+            ):
+                desired = h._desired_market_ws_tokens(now_ts=now_ts)
+                self.assertIn("tok_lp2a_yes_7029738", desired)
+                self.assertIn("tok_lp2a_no_7029738", desired)
+                self.assertIn("tok_cal1_leg_a", desired)
+                self.assertIn("tok_cal1_leg_b", desired)
+                self.assertIn("tok_clinch_watch_1", desired)
+                self.assertIn("tok_clinch_opp_1", desired)
+                self.assertNotIn("tok_kmia_forbidden_yes", desired)
+                self.assertNotIn("tok_kmia_forbidden_no", desired)
 
-            # Hidden Blocker #6: Empty FAST_CYCLE write must NOT drop LKG LP_2A WS subscriptions!
-            time.sleep(0.01)
-            h._lp2a_ws_candidates_path.write_text(json.dumps({"candidates": []}), encoding="utf-8")
-            desired_after_empty = h._desired_market_ws_tokens(now_ts=now_ts + 5.0)
-            self.assertIn("tok_lp2a_yes_7029738", desired_after_empty)
-            self.assertIn("tok_lp2a_no_7029738", desired_after_empty)
+                # Embedded fresh yes_book seeded into WS tracker and tick/fee caches prewarmed
+                self.assertEqual(h.executor._tick_size_cache.get("tok_lp2a_yes_7029738"), 0.01)
+                self.assertEqual(h.executor._fee_cache.get("tok_lp2a_yes_7029738"), (0.0, 1.0))
+                self.assertIsNotNone(h._pos_market_ws.get_book("tok_lp2a_yes_7029738", max_age_sec=3.0))
+
+                # Hidden Blocker #6: Empty FAST_CYCLE write must NOT drop LKG LP_2A WS subscriptions!
+                time.sleep(0.01)
+                h._lp2a_ws_candidates_path.write_text(json.dumps({"candidates": []}), encoding="utf-8")
+                desired_after_empty = h._desired_market_ws_tokens(now_ts=now_ts + 5.0)
+                self.assertIn("tok_lp2a_yes_7029738", desired_after_empty)
+                self.assertIn("tok_lp2a_no_7029738", desired_after_empty)
 
     async def test_async_bootstrap_clinch_ws_sync_and_mkr_lock1_snipe_bridge(self) -> None:
         """Pillar 1 & 2(c): Bootstraps CLINCH_WATCHLIST_REG win+opp books via POST /books and bridges MKR_LOCK1 snipes."""

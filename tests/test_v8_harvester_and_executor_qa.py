@@ -1516,7 +1516,7 @@ class TestV8HarvesterAndExecutorQA(unittest.TestCase):
             "synth_split_min_opp_depth_mult": 2.0,
             "synth_split_confirm_timeout_sec": 4.5,
             "enable_v8_lp_2b_post_clinch_tail_lock": True,
-            "enable_v8_lp_2a_cover_floor_complete_set": True,
+            "enable_v8_lp_2a_cover_floor_complete_set": False,
             "v8_lp_2a_max_concurrent_slots": 2,
             "v8_lp_2a_max_nav_pct": 0.22,
             "v8_lp_2a_min_unwind_floor_per_share": 0.0012,
@@ -1764,6 +1764,7 @@ class TestV8HarvesterAndExecutorQA(unittest.TestCase):
                 closed_trades=[],
                 _last_known_collateral=264.05,
                 _v8_lp_2a_candidates_path=str(cand_file),
+                _riskless_boxes_cfg={"enable_v8_lp_2a_cover_floor_complete_set": True},
             )
             r_enter = step_v8_lp_2a_cover_floor_orchestrator(harv, now_ts=now_ts)
             self.assertIsNotNone(r_enter["entered"])
@@ -1825,6 +1826,7 @@ class TestV8HarvesterAndExecutorQA(unittest.TestCase):
                 closed_trades=[],
                 _last_known_collateral=244.05,
                 _v8_lp_2a_candidates_path=str(Path(tmp) / "none.json"),
+                _riskless_boxes_cfg={"enable_v8_lp_2a_cover_floor_complete_set": True},
             )
             ledger = sync_harvester_capital_reservation_ledger(harv, now_ts=now_ts)
             ledger.reserve_order(
@@ -1945,6 +1947,7 @@ class TestV8HarvesterAndExecutorQA(unittest.TestCase):
                 closed_trades=[],
                 _last_known_collateral=244.05,
                 _v8_lp_2a_candidates_path=str(Path(tmp) / "none.json"),
+                _riskless_boxes_cfg={"enable_v8_lp_2a_cover_floor_complete_set": True},
             )
             # Step 1: YES ask filled ($10.20), NO cover floor intact (+$0.005/sh >= +$0.0005) -> keeps resting & syncs bankroll + token_id!
             rc_hold = step_v8_lp_2a_cover_floor_orchestrator(harv, now_ts=now_ts)
@@ -2183,6 +2186,7 @@ class TestV8HarvesterAndExecutorQA(unittest.TestCase):
                 closed_trades=[],
                 _last_known_collateral=244.05,
                 _v8_lp_2a_candidates_path=str(Path(tmp) / "none.json"),
+                _riskless_boxes_cfg={"enable_v8_lp_2a_cover_floor_complete_set": True},
             )
             r_t1 = step_v8_lp_2a_cover_floor_orchestrator(harv_p, now_ts=now_ts)
             self.assertEqual(len(r_t1["closed"]), 0)
@@ -2254,6 +2258,7 @@ class TestV8HarvesterAndExecutorQA(unittest.TestCase):
                 closed_trades=[],
                 _last_known_collateral=264.05,
                 _v8_lp_2a_candidates_path=str(cand_rb),
+                _riskless_boxes_cfg={"enable_v8_lp_2a_cover_floor_complete_set": True},
             )
             r_rb1 = step_v8_lp_2a_cover_floor_orchestrator(harv_rb, now_ts=now_ts)
             self.assertIsNotNone(r_rb1["entered"])
@@ -2599,7 +2604,7 @@ class TestV8HarvesterAndExecutorQA(unittest.TestCase):
         live_rb_cfg = json.loads((REPO_ROOT / "config/polymarket_strategy_and_risk.json").read_text(encoding="utf-8"))["riskless_boxes"]
         self.assertFalse(live_rb_cfg["enable_v8_ws_flash_split_overround"])
         self.assertTrue(live_rb_cfg["enable_live_synth_split_router"])
-        self.assertTrue(live_rb_cfg["enable_v8_lp_2a_cover_floor_complete_set"])
+        self.assertFalse(live_rb_cfg["enable_v8_lp_2a_cover_floor_complete_set"])
         self.assertTrue(live_rb_cfg["enable_v8_lp_2b_post_clinch_tail_lock"])
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -3161,7 +3166,7 @@ class TestV81LiveLossMonitorAndRisklessGovernance(unittest.TestCase):
         self.assertIs(rb["enable_s2_twap_lock_live"], False)
         self.assertIs(rb["enable_v8_ws_flash_split_overround"], False)
         self.assertIs(rb["enable_live_synth_split_router"], True)
-        self.assertIs(rb["enable_v8_lp_2a_cover_floor_complete_set"], True)
+        self.assertIs(rb["enable_v8_lp_2a_cover_floor_complete_set"], False)
         self.assertIs(rb["enable_v8_lp_2b_post_clinch_tail_lock"], True)
         self.assertTrue(set(DEFAULT_HOLISTIC_CONFIG["riskless_boxes"]).issubset(set(rb)))
         self.assertGreaterEqual(len(rb), 74)
@@ -4334,6 +4339,413 @@ class TestV81LiveLossMonitorAndRisklessGovernance(unittest.TestCase):
         self.assertIn("Q_WAIT_OVERDUE", details_blob)
         self.assertIn("M_RETRY_STUCK", details_blob)
 
+    def test_d1_xag_legged_out_forensic_regression_parallel_poison_and_unwind_depth(self) -> None:
+        """
+        Regression for `D1_LIVE_XAG_1794830400_64128_LEG_RESID`:
+          1. `evaluate_d1_box_synth_split_upgrade` checks Relayer V2 quota headroom, per-leg `savings_bps >= 12.0`,
+             and `opp_bid_depth >= 2.0 * shares`, preserving `use_parallel_d1 = True` (`parallel_dispatch=True`).
+          2. `_fallback_direct` in `_call_atomic_box_sync` restores `_direct_use_parallel_d1`.
+          3. `is_depth_verified_quiet_book` and `_passes_quiet_book_filter` reject 1-share dust top-of-book bids
+             over an L2 vacuum (`0.37` x `1.0`, `0.32` x `15.0` vs ask `0.41`), and real-CLOB cross-market walk
+             rejects with `FRESH_BOOK_WALK_REJECT:INSUFFICIENT_UNWIND_BID_DEPTH` (preserving `EMPTY_UNWIND_BID_BOOK`).
+          4. Candle `DOMINANCE_BOX` (`D1_QUIET_BOOK_BOX`) maps to `DOMINANCE` (enforcing corridor invariant),
+             while `FT_DUP1_EXACT_CROSS_EVENT_BOX` preserves `MACRO_DOMINANCE`.
+          5. `_unwind_atomic_box_leg_sync` on `avail_u=None` + `not enough balance` defers cleanly in 1 Stage-1 call.
+        """
+        from src.polymarket_research import alpha_124_shadow_daemon as a124_mod
+        from src.polymarket_research import stage_c_zero_loss_velocity as sc_mod
+        from src.polymarket_research.riskless_protocol_v2_expansion import (
+            evaluate_d1_box_synth_split_upgrade,
+            is_depth_verified_quiet_book,
+            verify_cross_market_2leg_unwind_bid_depth,
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_p = Path(tmp)
+            hv = PolymarketLiveHarvester(dry_run=True)
+            hv.state_file = tmp_p / "hv_xag.json"
+            hv.dry_run = False
+            hv.holistic_v5_live_mode = True
+            hv._startup_reconciled = True
+            hv.live_bankroll = 214.02
+            hv._last_known_collateral = 214.02
+            hv._effective_sizing_equity_usd = lambda eq, _t: (float(eq), {})
+            hv._wallet_token_balance = lambda _t: (0.0, True)
+            hv.save_state = lambda: None
+            hv.executor.dry_run = False
+            hv.executor.auth_mode = "LIVE"
+            hv.executor.is_authenticated = True
+            hv.executor.signature_type = 3
+            hv.executor._relayer_quota_state_path = tmp_p / "rq.json"
+            hv.executor.client = SimpleNamespace(_mock_children=None)
+            hv.executor.get_collateral_balance = lambda: 214.02
+            hv.executor._resolve_live_synth_router_enabled = lambda _=None: True
+            hv.executor._has_pre_split_complete_set_inventory = lambda *_a: False
+            hv.executor.prewarm_token_market_cache = lambda **_kw: None
+            hv.executor.invalidate_collateral_cache = lambda: None
+
+            tok_a, opp_a = "70641281" * 3, "70641282" * 3
+            tok_b, opp_b = "70638011" * 3, "70638012" * 3
+            now_ts = time.time()
+            cand_xag = {
+                "box_id": "D1_LIVE_XAG_TEST_1",
+                "dedupe_key": "dk_xag_test_1",
+                "box_type": "DOMINANCE_BOX",
+                "sleeve_source": "D1_QUIET_BOOK_BOX",
+                "asset": "XAG",
+                "corridor_bps": 10.0,
+                "is_quiet_book": True,
+                "ts_unix": now_ts,
+                "expiry_ts": now_ts + 500.0,
+                "max_box_cost_net": 0.989,
+                "box_cost_net": 0.981,
+                "shares": 10.0,
+                "leg_a_token_id": tok_a,
+                "leg_a_opp_token_id": opp_a,
+                "leg_a_market_id": "7064128",
+                "leg_a_condition_id": "0x" + "aa" * 32,
+                "leg_a_side": "UP",
+                "leg_a_label": "15M_UP",
+                "leg_a_strike": 47.79,
+                "leg_a_limit_price": 0.53,
+                "leg_a_fee_rate": 0.07,
+                "leg_a_fee_exponent": 1.0,
+                "leg_a_neg_risk": False,
+                "leg_b_token_id": tok_b,
+                "leg_b_opp_token_id": opp_b,
+                "leg_b_market_id": "7063801",
+                "leg_b_condition_id": "0x" + "bb" * 32,
+                "leg_b_side": "DOWN",
+                "leg_b_label": "1H_DOWN",
+                "leg_b_strike": 47.84,
+                "leg_b_limit_price": 0.41,
+                "leg_b_fee_rate": 0.07,
+                "leg_b_fee_exponent": 1.0,
+                "leg_b_neg_risk": False,
+            }
+            s1_stub = {
+                "candidate_box": cand_xag,
+                "box_type": "DOMINANCE",
+                "sleeve_src": "D1_QUIET_BOOK_BOX",
+                "cand_asset": "XAG",
+                "tok_a": tok_a,
+                "tok_b": tok_b,
+                "lbl_a": "15M_UP",
+                "lbl_b": "1H_DOWN",
+                "m_a": "7064128",
+                "m_b": "7063801",
+                "px_a_lim": 0.53,
+                "px_b_lim": 0.41,
+                "sh_req": 9.3,
+                "sh_a_gross": 10.0,
+                "sh_b_gross": 10.0,
+                "cap_net": 0.985,
+                "fresh_box_net": 0.975,
+                "avail_a": 80.0,
+                "avail_b": 15.0,
+                "fr_a": 0.07,
+                "fr_b": 0.07,
+                "fe_a": 1.0,
+                "fe_b": 1.0,
+                "ipc_age_ms": 1.0,
+                "is_live_ctf_box": True,
+                "now_ts": now_ts,
+                "dedupe_k": "dk_xag_test_1",
+                "own_grad": True,
+                "zero_fee_box": False,
+                "_ft_cert_2l": False,
+                "_v3_7d": False,
+                "_zf1_cap": 0.9985,
+                "_zf_c1_merge_ok": False,
+            }
+            s2_stub = {
+                "s1": s1_stub,
+                "need_books": True,
+                "need_sep_opp": True,
+                "opp_a": opp_a,
+                "opp_b": opp_b,
+                "target_budget": 10.0,
+                "rem_tte_s": 500.0,
+            }
+
+            # 1a. Healthy bids + exhausted Relayer V2 quota => MUST return None and preserve parallel_dispatch=True!
+            bk_a_deep = {"bids": [{"price": "0.50", "size": "30"}], "asks": [{"price": "0.53", "size": "80"}]}
+            bk_b_deep = {"bids": [{"price": "0.38", "size": "30"}], "asks": [{"price": "0.41", "size": "15"}]}
+            bk_oa_good = {"bids": [{"price": "0.48", "size": "50"}], "asks": [{"price": "0.52", "size": "50"}]}
+            bk_ob_flat = {"bids": [{"price": "0.55", "size": "50"}], "asks": [{"price": "0.59", "size": "50"}]}
+            hv.executor._relayer_quota_reset_wall_ts = now_ts + 3600.0
+            s3_par = hv._d1_step3_walk_and_call(s2_stub, bk_a_deep, bk_b_deep, bk_oa_good, bk_ob_flat, 0.0, 0.0, 0.5, time.perf_counter_ns())
+            self.assertTrue(s3_par.get("_s3_ok"), s3_par)
+            self.assertIsNone(s3_par.get("_synth_route_plan"))
+            self.assertTrue(s3_par["use_parallel_d1"])
+            self.assertTrue(s3_par["box_call_kw"]["parallel_dispatch"])
+
+            # 1b. Healthy Relayer quota + sub-hurdle savings (<12 bps, ~9.96 bps on opp_a @ 0.471) => MUST return None!
+            hv.executor._relayer_quota_reset_wall_ts = 0.0
+            (tmp_p / "rq.json").unlink(missing_ok=True)
+            bk_oa_sub = {"bids": [{"price": "0.471", "size": "50"}], "asks": [{"price": "0.52", "size": "50"}]}
+            self.assertIsNone(
+                evaluate_d1_box_synth_split_upgrade(
+                    hv, s1=s1_stub, s2=s2_stub, bk_a=bk_a_deep, bk_b=bk_b_deep,
+                    bk_oa=bk_oa_sub, bk_ob=bk_ob_flat, live_walk_cap=0.985, direct_filled=True,
+                )
+            )
+            # 1c. Healthy Relayer quota + >12 bps savings + thin opp_a depth (< 2.0 * shares) => MUST return None!
+            bk_oa_thin = {"bids": [{"price": "0.485", "size": "6"}], "asks": [{"price": "0.52", "size": "50"}]}
+            self.assertIsNone(
+                evaluate_d1_box_synth_split_upgrade(
+                    hv, s1=s1_stub, s2=s2_stub, bk_a=bk_a_deep, bk_b=bk_b_deep,
+                    bk_oa=bk_oa_thin, bk_ob=bk_ob_flat, live_walk_cap=0.985, direct_filled=True,
+                )
+            )
+
+            # 2. _fallback_direct in _call_atomic_box_sync restores _direct_use_parallel_d1=True even if runtime aborts
+            fb_calls = []
+            hv.executor.execute_v8_binary_synth_acquisition = lambda **_kw: {
+                "executed_synth": False, "route_decision": "DIRECT_ASK", "must_abort_direct_fallback": False,
+            }
+            hv.executor.execute_atomic_dominance_box = lambda **kw: (
+                fb_calls.append(dict(kw))
+                or {
+                    "success": True, "shares": kw["shares"],
+                    "leg_1": {"token_id": tok_a, "label": "15M_UP", "price": 0.54, "matched_shares": kw["shares"], "raw": {"makingAmount": 5.0}},
+                    "leg_2": {"token_id": tok_b, "label": "1H_DOWN", "price": 0.41, "matched_shares": kw["shares"], "raw": {"makingAmount": 4.0}},
+                }
+            )
+            synth_pl_mock = evaluate_d1_box_synth_split_upgrade(
+                hv, s1=s1_stub, s2=s2_stub, bk_a=bk_a_deep, bk_b=bk_b_deep,
+                bk_oa=bk_oa_good, bk_ob=bk_ob_flat, live_walk_cap=0.985, direct_filled=True,
+            )
+            self.assertIsNotNone(synth_pl_mock)
+            s3_fb_test = dict(s3_par)
+            s3_fb_test["_synth_route_plan"] = synth_pl_mock
+            s3_fb_test["use_parallel_d1"] = False
+            s3_fb_test["_direct_use_parallel_d1"] = True
+            s3_fb_test["box_call_kw"] = {**s3_par["box_call_kw"], "parallel_dispatch": False}
+            hv._call_atomic_box_sync(s3_fb_test)
+            self.assertEqual(len(fb_calls), 1)
+            self.assertTrue(fb_calls[0]["parallel_dispatch"])
+
+            # 3. 1-share dust bid (`0.37` x `1.0`) masking `$0.32` vacuum fails quiet-book & unwind bid-depth gates
+            bk_b_dust = {
+                "bids": [{"price": "0.37", "size": "1.0"}, {"price": "0.32", "size": "15.0"}],
+                "asks": [{"price": "0.41", "size": "15.0"}],
+            }
+            self.assertFalse(is_depth_verified_quiet_book(bk_b_dust, min_shares=9.3, max_spread=0.041))
+            d_shadow = a124_mod.Alpha124ShadowDaemon(single_scan=True)
+            d_shadow.get_return_bps = lambda *_a: 0.0
+            d_shadow._last_any_shock_ts_by_asset = {}
+            w_stub = {
+                "shares": 9, "net_paired_shares": 9.3, "avail_a_shares": 80.0, "avail_b_shares": 15.0,
+                "leg_a_walk": {"best_ask": 0.53}, "leg_b_walk": {"best_ask": 0.41},
+            }
+            self.assertFalse(d_shadow._passes_quiet_book_filter("XAG", bk_a_deep, bk_b_dust, w_stub, now_ts))
+            rej_vacuum = hv._d1_step3_walk_and_call(s2_stub, bk_a_deep, bk_b_dust, bk_oa_good, bk_ob_flat, 0.0, 0.0, 0.5, time.perf_counter_ns())
+            self.assertEqual(rej_vacuum, {"executed": False, "reason": "FRESH_BOOK_WALK_REJECT:INSUFFICIENT_UNWIND_BID_DEPTH"})
+            self.assertEqual(
+                verify_cross_market_2leg_unwind_bid_depth(bk_a_deep, {"bids": [], "asks": [{"price": "0.41", "size": "15"}]}, 9.3, 0.54, 0.41),
+                "FRESH_BOOK_WALK_REJECT:EMPTY_UNWIND_BID_BOOK",
+            )
+
+            # 4. Candle DOMINANCE_BOX (`D1_QUIET_BOOK_BOX`) maps to DOMINANCE (corridor check) vs FT_DUP1 -> MACRO_DOMINANCE
+            hv.executor.get_market_book = lambda tid: {
+                tok_a: bk_a_deep, tok_b: bk_b_deep, opp_a: bk_oa_good, opp_b: bk_ob_flat,
+            }[tid]
+            hv.executor.get_market_books_batch = lambda toks: {
+                t: {tok_a: bk_a_deep, tok_b: bk_b_deep, opp_a: bk_oa_good, opp_b: bk_ob_flat}[t] for t in toks
+            }
+            grad_xag = (
+                {
+                    "D1_QUIET_BOOK_BOX": {"closed": 12, "win_rate_pct": 100.0, "realized_pnl_t1000_usd": 5.0},
+                    "FT_DUP1_EXACT_CROSS_EVENT_BOX": {"closed": 12, "win_rate_pct": 100.0, "realized_pnl_t1000_usd": 5.0},
+                },
+                {},
+                None,
+            )
+            with mock.patch.object(sc_mod, "load_alpha124_graduation_maps_with_lkg_cache", return_value=grad_xag):
+                res_dom = hv.maybe_execute_graduated_d1_box({**cand_xag, "corridor_bps": 2.0})
+            self.assertFalse(res_dom["executed"])
+            self.assertIn("CORRIDOR_TOO_NARROW_OR_MISSING", res_dom["reason"])
+
+            ft_macro_cand = {
+                "box_id": "FT_DUP1_MAP_CHK",
+                "dedupe_key": "dk_ft_dup1_chk",
+                "box_type": "DOMINANCE_BOX",
+                "sleeve_source": "FT_DUP1_EXACT_CROSS_EVENT_BOX",
+                "opportunity_class": "CLASS_B",
+                "rule_verified": True,
+                "min_state_net_payoff_usd": 0.20,
+                "leg_count": 2,
+                "asset": "MACRO",
+                "ts_unix": now_ts,
+                "expiry_ts": now_ts + 7200.0,
+                "shares": 10.0,
+                "box_cost_net": 0.95,
+                "max_box_cost_net": 0.992,
+                "leg_a_token_id": tok_a, "leg_a_opp_token_id": opp_a, "leg_a_market_id": "7064128",
+                "leg_a_condition_id": "0x" + "aa" * 32, "leg_a_side": "YES", "leg_a_limit_price": 0.54,
+                "leg_a_fee_rate": 0.0, "leg_a_neg_risk": False,
+                "leg_b_token_id": tok_b, "leg_b_opp_token_id": opp_b, "leg_b_market_id": "7063801",
+                "leg_b_condition_id": "0x" + "bb" * 32, "leg_b_side": "NO", "leg_b_limit_price": 0.41,
+                "leg_b_fee_rate": 0.0, "leg_b_neg_risk": False,
+            }
+            s1_ft = hv._d1_step1_gate_and_preempt(ft_macro_cand, concurrent_ok=True)
+            self.assertTrue(s1_ft.get("_s1_ok"), s1_ft)
+            self.assertEqual(s1_ft["box_type"], "MACRO_DOMINANCE")
+            hv._d1_release_inflight_slot(s1_ft["slot_info"])
+
+            # 5. Pre-settlement `not enough balance` unwind defers cleanly after Stage-1 without Stage-2 400 spam
+            uw_calls = []
+            hv.executor.get_unreserved_conditional_balance = lambda _t: None
+            hv.executor.execute_unwind_order = lambda *_a, **_kw: (
+                uw_calls.append(dict(_kw))
+                or {"success": False, "outcome_unknown": False, "error": "PolyApiException[status_code=400, error_message={'error': 'not enough balance / allowance'}]"}
+            )
+            uw_res, resid_rec = hv.executor._unwind_atomic_box_leg_sync(
+                {"pre_bal_map": {tok_b: 0.0}, "worst_box_cost_net": 0.98},
+                tok_b, "1H_DOWN", 9.3, 0.41, False, "0xfbd6", {},
+            )
+            self.assertEqual(len(uw_calls), 1)
+            self.assertEqual(uw_res["error"], "DEFERRED_TO_ASYNC_SUPERVISOR_PENDING_SETTLEMENT")
+            self.assertEqual(resid_rec["unwound_shares"], 0.0)
+            self.assertAlmostEqual(resid_rec["residual_shares"], 9.3, places=4)
+
+    def test_d1_xau_v2_gross_share_and_pusd_fee_htm_reconciliation_prevents_safeguard(self) -> None:
+        """
+        Regression for `D1_LIVE_XAU_1794837600_69051` `ACCOUNTING_SAFEGUARD_ACTIVE`:
+          1. Protocol V2 settles 100% of gross BUY shares on-chain (`12.25` L1, `13.00` L2) and charges
+             fees in `pUSD` cash (`$0.1372` L1, `$0.0745` L2).
+          2. `reconcile_v2_settled_gross_shares_and_cash_fee` upgrades `entry_shares`, `remaining_shares`,
+             `entry_fee_asset="USDC"`, `fee_usd`, `box_total_cost_usd`, and `box_cost_net` across BOTH
+             `MATCHED_PENDING_SETTLEMENT` and already-`POSITION_CONFIRMED` / `AWAITING_REDEMPTION` HTM legs,
+             while skipping `D-001` KMIA / disputed positions.
+          3. `PAAAccountant.verify_accounting_integrity` returns `(True, 0.0, [])` with zero `CTF_SHARE_DISCREPANCY`.
+        """
+        from src.paa_os.accountant import PAAAccountant
+        from src.paa_os.budget import BudgetManager
+        from src.paa_os.task_db import PAATaskDB
+        from src.polymarket_research.polymarket_live_harvester import ExecutionStatus
+        from src.polymarket_research.riskless_protocol_v2_expansion import (
+            reconcile_v2_settled_gross_shares_and_cash_fee,
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_p = Path(tmp)
+            hv = PolymarketLiveHarvester(dry_run=True)
+            hv.state_file = tmp_p / "hv_xau_v2.json"
+            hv.dry_run = False
+            hv.live_bankroll = 201.83
+            hv._last_known_collateral = 201.83
+            hv._last_entry_debit_window = None
+            hv.executor.invalidate_collateral_cache = lambda: None
+            tok_l1 = "67732031704027065837152210449830025821975835582755270826653283957623199772032"
+            tok_l2 = "101261217914566875638189824840542609418458160803977512262768516307138287260095"
+            pos_l1 = {
+                "trade_id": "D1_LIVE_XAU_1794837600_69051_L1",
+                "box_id": "D1_LIVE_XAU_1794837600_69051",
+                "is_dominance_box": True,
+                "hold_to_maturity_lock": True,
+                "asset": "XAU",
+                "token_id": tok_l1,
+                "status": ExecutionStatus.MATCHED_PENDING_SETTLEMENT,
+                "exit_order_status": "DETERMINISTIC_TERMINAL_HOLD",
+                "entry_shares": 12.07,
+                "gross_entry_shares": 12.25,
+                "remaining_shares": 12.07,
+                "remaining_exit_shares": 12.07,
+                "exit_order_size": 12.07,
+                "filled_exit_shares": 0.0,
+                "notional_usd": 9.80,
+                "entry_price": 0.8119,
+                "fee_usd": 0.0,
+                "entry_fee_cash_usd": 0.0,
+                "entry_fee_asset": "SHARES",
+                "fee_rate_applied": 0.07,
+                "fee_exponent_applied": 1.0,
+                "pre_token_balance": 0.0,
+                "inventory_reconciled": False,
+            }
+            pos_l2 = {
+                "trade_id": "D1_LIVE_XAU_1794837600_69051_L2",
+                "box_id": "D1_LIVE_XAU_1794837600_69051",
+                "is_dominance_box": True,
+                "hold_to_maturity_lock": True,
+                "asset": "XAU",
+                "token_id": tok_l2,
+                "status": ExecutionStatus.POSITION_CONFIRMED,
+                "exit_order_status": "DETERMINISTIC_TERMINAL_HOLD",
+                "entry_shares": 12.17,
+                "gross_entry_shares": 13.00,
+                "remaining_shares": 12.17,
+                "remaining_exit_shares": 12.17,
+                "exit_order_size": 12.17,
+                "filled_exit_shares": 0.0,
+                "notional_usd": 1.17,
+                "entry_price": 0.0961,
+                "fee_usd": 0.0,
+                "entry_fee_cash_usd": 0.0,
+                "entry_fee_asset": "SHARES",
+                "fee_rate_applied": 0.07,
+                "fee_exponent_applied": 1.0,
+                "pre_token_balance": 0.0,
+                "inventory_reconciled": True,
+            }
+            kmia_pos = {
+                "trade_id": "KMIA_LIVE_6707502",
+                "asset": "KMIA",
+                "token_id": "kmia_tok",
+                "status": ExecutionStatus.POSITION_CONFIRMED,
+                "entry_shares": 10.0,
+                "gross_entry_shares": 11.0,
+                "entry_fee_asset": "SHARES",
+                "fee_usd": 0.0,
+                "umaResolutionStatus": "disputed",
+            }
+            hv.active_positions = {
+                pos_l1["trade_id"]: pos_l1,
+                pos_l2["trade_id"]: pos_l2,
+                kmia_pos["trade_id"]: kmia_pos,
+            }
+            bals = {tok_l1: (12.25, hv.ONCHAIN_SOURCE), tok_l2: (13.00, hv.ONCHAIN_SOURCE), "kmia_tok": (11.0, hv.ONCHAIN_SOURCE)}
+            hv._wallet_token_balance = lambda t: bals[t]
+
+            self.assertFalse(reconcile_v2_settled_gross_shares_and_cash_fee(hv, kmia_pos, confirm_status=ExecutionStatus.POSITION_CONFIRMED))
+            self.assertTrue(reconcile_v2_settled_gross_shares_and_cash_fee(hv, pos_l1, confirm_status=ExecutionStatus.POSITION_CONFIRMED))
+            self.assertTrue(reconcile_v2_settled_gross_shares_and_cash_fee(hv, pos_l2, confirm_status=ExecutionStatus.POSITION_CONFIRMED))
+
+            self.assertEqual(pos_l1["status"], ExecutionStatus.POSITION_CONFIRMED)
+            self.assertTrue(pos_l1["inventory_reconciled"])
+            self.assertAlmostEqual(pos_l1["entry_shares"], 12.25, places=4)
+            self.assertEqual(pos_l1["entry_fee_asset"], "USDC")
+            self.assertAlmostEqual(pos_l1["fee_usd"], 0.1372, places=4)
+            self.assertAlmostEqual(pos_l1["entry_price"], 0.80, places=4)
+
+            self.assertAlmostEqual(pos_l2["entry_shares"], 13.00, places=4)
+            self.assertAlmostEqual(pos_l2["remaining_shares"], 13.00, places=4)
+            self.assertEqual(pos_l2["entry_fee_asset"], "USDC")
+            self.assertAlmostEqual(pos_l2["fee_usd"], 0.0745, places=4)
+            self.assertAlmostEqual(pos_l2["entry_price"], 0.09, places=4)
+            self.assertAlmostEqual(pos_l2["box_total_cost_usd"], 11.1817, places=4)
+            self.assertAlmostEqual(pos_l2["box_cost_net"], round(11.1817 / 12.25, 5), places=5)
+
+            db = PAATaskDB(tmp_p / "paa.db")
+            budget = BudgetManager(db)
+            acct = PAAAccountant(db, budget, data_dir=tmp_p)
+            ledger_ok = {
+                "free_cash_pusd": 201.83,
+                "free_cash_pusd_only": 201.83,
+                "open_positions": [
+                    {"trade_id": pos_l1["trade_id"], "token_id": tok_l1, "status": "POSITION_CONFIRMED", "shares_ledger": pos_l1["entry_shares"], "shares_onchain": 12.25, "best_bid": 0.73},
+                    {"trade_id": pos_l2["trade_id"], "token_id": tok_l2, "status": "POSITION_CONFIRMED", "shares_ledger": pos_l2["entry_shares"], "shares_onchain": 13.00, "best_bid": 0.06},
+                ],
+            }
+            ok_acct, disc_usd, anomalies = acct.verify_accounting_integrity(
+                ledger_ok, state_override={"live_bankroll": 201.83, "active_positions": {pos_l1["trade_id"]: pos_l1, pos_l2["trade_id"]: pos_l2}}
+            )
+            self.assertTrue(ok_acct, anomalies)
+            self.assertEqual(disc_usd, 0.0)
+            self.assertEqual(anomalies, [])
+
     def test_permission_gate_envelope_and_protected_files_intact(self) -> None:
         import inspect
         from src.paa_os.permissions import PermissionGate
@@ -4380,11 +4792,25 @@ class TestV81LiveLossMonitorAndRisklessGovernance(unittest.TestCase):
             inspect.getsource(rp2._v8_query_order_fill_state),
             inspect.getsource(rp2._v8_cancel_sell_order_safe),
             inspect.getsource(rp2.step_v8_lp_2a_cover_floor_orchestrator),
+            inspect.getsource(rp2.is_depth_verified_quiet_book),
+            inspect.getsource(rp2.verify_cross_market_2leg_unwind_bid_depth),
+            inspect.getsource(rp2.evaluate_d1_box_synth_split_upgrade),
+            inspect.getsource(rp2.reconcile_v2_settled_gross_shares_and_cash_fee),
+            inspect.getsource(rp2.reconcile_zero_cash_matched_exit_closed_records),
+            inspect.getsource(PolymarketLiveExecutor._resolve_relayer_quota_state_path),
             inspect.getsource(PolymarketLiveExecutor.is_relayer_quota_exhausted),
             inspect.getsource(PolymarketLiveExecutor.should_defer_relayer_v2_op),
+            inspect.getsource(PolymarketLiveExecutor._unwind_atomic_box_leg_sync),
             inspect.getsource(PolymarketLiveExecutor.cancel_order),
             inspect.getsource(PolymarketLiveExecutor._verify_and_release_canceled_reservation_bg),
             inspect.getsource(PolymarketLiveExecutor.cancel_order_fast),
+            inspect.getsource(PolymarketLiveHarvester._d1_step1_gate_and_preempt),
+            inspect.getsource(PolymarketLiveHarvester._d1_step3_walk_and_call),
+            inspect.getsource(PolymarketLiveHarvester._call_atomic_box_sync),
+            inspect.getsource(PolymarketLiveHarvester._record_order_summary),
+            inspect.getsource(PolymarketLiveHarvester.record_fill_and_update_position),
+            inspect.getsource(PolymarketLiveHarvester.reconcile_with_exchange),
+            inspect.getsource(PolymarketLiveHarvester.check_resolutions_and_manage_positions),
         ]
         synth_diff = "\n".join("+" + ln for chunk in safe_diff_chunks for ln in chunk.splitlines())
         ok_diff, vio_diff = gate.inspect_candidate_diff(
@@ -4394,6 +4820,113 @@ class TestV81LiveLossMonitorAndRisklessGovernance(unittest.TestCase):
             candidate_cfg=cfg,
         )
         self.assertTrue(ok_diff, vio_diff)
+
+    def test_unresolved_settlement_invalid_evicted_zero_match_race_preserves_estimate_and_heals(self) -> None:
+        from src.polymarket_research import riskless_protocol_v2_expansion as rp2
+
+        hv = PolymarketLiveHarvester.__new__(PolymarketLiveHarvester)
+        hv.dry_run = False
+        hv.active_positions = {}
+        hv.closed_positions = []
+        hv.save_state = lambda: None
+        hv._exit_taker_fee_rate = lambda _p: 0.0
+
+        oid = "0x6aba8576771daf0c035b493531126b230eea6581d84bdc88157cd500e9344f4a"
+        tok = "60272914436030960182550621845757602046391307627949083607366352190030001345326"
+        pos = {
+            "trade_id": "MKR_LOCK1_LIVE_SPORTS_TOTALS_1794950990_98534",
+            "box_id": "MKR_LOCK1_LIVE_SPORTS_TOTALS_1794950990_98534",
+            "market_id": "7098534",
+            "token_id": tok,
+            "is_single_leg_lock": True,
+            "entry_shares": 13.0,
+            "remaining_shares": 13.0,
+            "notional_usd": 12.909,
+            "fee_usd": 0.0,
+            "target_exit_price": 1.0,
+            "exit_order_id": oid,
+            "exit_order_size": 13.0,
+        }
+        # Step 1: Initial matched GTC recycle fill before Polygon mines tx (`estimated_cash=12.987`).
+        hv.record_fill_and_update_position(pos, oid, 13.0, 12.987, 0.0, cash_is_estimated=True)
+        pos["exit_cash_estimated"] = True
+        self.assertAlmostEqual(pos["estimated_exit_cash"], 12.987, places=4)
+        self.assertEqual(pos["confirmed_realized_cash"], 0.0)
+
+        # Step 2: 147 ms later CLOB evicts filled order (`status="INVALID", matched=0.0, cash=None, cash_is_estimated=False`).
+        evicted_summary = {
+            "order_id": oid,
+            "matched": 0.0,
+            "cash": None,
+            "cash_is_estimated": False,
+            "is_canceled": True,
+        }
+        booked = hv._record_order_summary(pos, evicted_summary, fallback_px=0.999, taker=False)
+        self.assertFalse(booked)
+        self.assertTrue(pos["order_records"][oid]["cash_is_estimated"])
+        self.assertAlmostEqual(pos["order_records"][oid]["estimated_cash"], 12.987, places=4)
+        self.assertAlmostEqual(pos["estimated_exit_cash"], 12.987, places=4)
+
+        # Defense-in-depth: direct call with matched_shares=0.0, taking_cash=0.0, cash_is_estimated=False also preserves estimate.
+        hv.record_fill_and_update_position(pos, oid, 0.0, 0.0, 0.0, cash_is_estimated=False)
+        self.assertTrue(pos["order_records"][oid]["cash_is_estimated"])
+        self.assertAlmostEqual(pos["estimated_exit_cash"], 12.987, places=4)
+
+        # Step 3: Self-heal of historical closed record + duplicate trade_id disambiguation (`_SEQ2`).
+        clip1 = {
+            "trade_id": "MKR_LOCK1_LIVE_SPORTS_TOTALS_1794950990_98534",
+            "box_id": "MKR_LOCK1_LIVE_SPORTS_TOTALS_1794950990_98534",
+            "is_single_leg_lock": True,
+            "notional_usd": 12.909,
+            "filled_exit_shares": 12.9814,
+            "payout_usd": 12.9684,
+            "net_pnl_usd": 0.06,
+            "won": True,
+        }
+        clip2_phantom = {
+            "trade_id": "MKR_LOCK1_LIVE_SPORTS_TOTALS_1794950990_98534",
+            "box_id": "MKR_LOCK1_LIVE_SPORTS_TOTALS_1794950990_98534",
+            "token_id": tok,
+            "is_single_leg_lock": True,
+            "close_reason": "HTM_PASSIVE_MAKER_RECYCLE_FILLED",
+            "status": "FILLED",
+            "notional_usd": 12.909,
+            "fee_usd": 0.0,
+            "filled_exit_shares": 13.0,
+            "payout_usd": 0.0,
+            "confirmed_realized_cash": 0.0,
+            "realized_exit_cash": 0.0,
+            "average_exit_price": 0.0,
+            "net_pnl_usd": -12.91,
+            "won": False,
+            "order_records": {
+                oid: {"size": 13.0, "matched": 13.0, "cash": 0.0, "confirmed_cash": 0.0, "estimated_cash": 0.0, "fee": 0.0, "cash_is_estimated": False}
+            },
+        }
+        hv.closed_positions = [clip1, clip2_phantom]
+
+        class _StubEx:
+            def get_account_fills(self, token_id: str, side: str = "SELL", order_id: str = "") -> list:
+                return [{
+                    "fill_id": f"4c8652b2:{order_id}",
+                    "trade_id": "4c8652b2-0626-4f2a-a1f0-9f8966e7842f",
+                    "order_id": order_id,
+                    "side": "SELL",
+                    "size": 13.0,
+                    "price": 0.999,
+                    "cash": 12.987,
+                    "status": "CONFIRMED",
+                    "transaction_hash": "0xe6d8835688213b45d59bdcec18538b8445d5fec5b0324c3d66663d19a24b95ce",
+                }]
+
+        hv.executor = _StubEx()
+        repaired = rp2.reconcile_zero_cash_matched_exit_closed_records(hv, now_ts=1794972000.0)
+        self.assertGreaterEqual(repaired, 2)
+        self.assertEqual(clip2_phantom["trade_id"], "MKR_LOCK1_LIVE_SPORTS_TOTALS_1794950990_98534_SEQ2")
+        self.assertAlmostEqual(clip2_phantom["payout_usd"], 12.987, places=3)
+        self.assertAlmostEqual(clip2_phantom["average_exit_price"], 0.999, places=3)
+        self.assertAlmostEqual(clip2_phantom["net_pnl_usd"], 0.078, places=2)
+        self.assertTrue(clip2_phantom["won"])
 
 
 if __name__ == "__main__":

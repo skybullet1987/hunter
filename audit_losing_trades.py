@@ -629,7 +629,8 @@ def scan_trades(remote_override: Optional[Dict[str, Any]] = None) -> Dict[str, A
                 continue
 
             bk = str(rec.get("box_id") or "").strip()
-            is_box_group = bool(bk) and (bool(rec.get("is_dominance_box")) or len(closed_by_box.get(bk, ())) > 1)
+            is_pure_sll = bool(rec.get("is_single_leg_lock") and not rec.get("is_dominance_box"))
+            is_box_group = bool(bk) and not is_pure_sll and (bool(rec.get("is_dominance_box")) or len(closed_by_box.get(bk, ())) > 1)
             if is_box_group and bk in active_box_ids:
                 # Partner leg of the same box is still active / settling; wait for full box resolution
                 continue

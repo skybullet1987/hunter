@@ -6852,6 +6852,7 @@ class PeerModuleBridge:
         holdings: Optional[Mapping[str, InventoryHolding]] = None,
         reconciled_nav_usd: float = DEFAULT_LIVE_RECONCILED_NAV_USD,
         available_liquid_pusd: float = DEFAULT_LIVE_RECONCILED_NAV_USD,
+        existing_positions: Optional[Sequence[Mapping[str, Any]]] = (),
         now_ts: float,
         run_full_mechanism_census: bool = True,
     ) -> Tuple[List[PipelineOpportunityRecord], Dict[str, Any]]:
@@ -6862,6 +6863,7 @@ class PeerModuleBridge:
         suite = mod.MicrostructureAndPortfolioSuite(
             available_liquid_pusd=available_liquid_pusd,
             reconciled_nav_usd=reconciled_nav_usd,
+            existing_positions=existing_positions,
         )
         # Pass full unmodified `ev` dicts (never stripping sibling child markets!) whenever any child market has a book or UMA status
         events_with_books: List[Mapping[str, Any]] = []
@@ -9587,6 +9589,8 @@ class FullThrottlePipeline:
         records: List[PipelineOpportunityRecord],
         typed_books: Mapping[str, InstrumentOrderBook],
         micro_opt_dict: Mapping[str, Any],
+        *,
+        portfolio_state: Optional[Mapping[str, Any]] = None,
     ) -> Dict[str, Any]:
         """
         Applies simultaneous Dollar-Hour (`bps/hr`) portfolio ranking across all competing `A..N`
@@ -9595,15 +9599,30 @@ class FullThrottlePipeline:
           2. Shared L2 order-book depth (`(token_id, side)` never double-counted across candidates!),
           3. `D-007` `<= 15%` reconciled NAV concentration cap per canonical event/station key,
           4. `D-007` `< $500` NAV quarantine on `>= 3` sequential non-atomic CLOB legs,
-          5. `D-001` absolute freeze on `KMIA` (`6707503`, `6707502`, `WXSTATION:KMIA`).
+          5. `D-001` historical ID guard (`6707503`, `6707502`) + dynamic open-position station concentration.
         """
         avail_cash = max(0.0, float(self.config.available_liquid_pusd) * 0.95)  # 5% settlement gas/haircut buffer
         event_cap_usd = round(float(self.config.reconciled_nav_usd) * 0.15, 6)
         used_event_usd: Dict[str, float] = defaultdict(float)
-        # Pre-seed frozen KMIA exposure (`$50.51`) so `WXSTATION:KMIA` / `6707503` / `6707502` are hard-capped
-        used_event_usd["WXSTATION:KMIA"] = 50.51
         used_event_usd["MKT:6707503"] = 34.19
         used_event_usd["MKT:6707502"] = 16.32
+        active_pos_map = (portfolio_state or {}).get("active_positions") if isinstance(portfolio_state, Mapping) else None
+        if isinstance(active_pos_map, Mapping):
+            for _pid, _p in active_pos_map.items():
+                if not isinstance(_p, Mapping):
+                    continue
+                try:
+                    _p_not = max(0.0, float(_p.get("notional_usd") or 0.0))
+                except (TypeError, ValueError):
+                    _p_not = 0.0
+                if _p_not <= 0.0:
+                    continue
+                _p_mid = str(_p.get("market_id") or "").strip()
+                if _p_mid and _p_mid not in {"6707503", "6707502"}:
+                    used_event_usd[f"MKT:{_p_mid}"] += _p_not
+                _p_blob = f"{_pid} {_p.get('trade_id') or ''} {_p.get('asset') or ''} {_p_mid}".upper()
+                if "KMIA" in _p_blob or _p_mid in {"6707503", "6707502"}:
+                    used_event_usd["WXSTATION:KMIA"] += _p_not
 
         rem_ask_rungs: Dict[str, List[List[float]]] = {
             tid: [[float(lv.price), float(lv.size)] for lv in bk.asks if float(lv.size) > 0.0]
@@ -10017,6 +10036,15 @@ class FullThrottlePipeline:
             now_ts=eval_now_ts,
             max_candidates_per_family=self.config.max_candidates_per_family,
         )
+        _live_open_pos_seq = tuple(
+            v
+            for v in (
+                (eff_port_state.get("active_positions") or eff_port_state.get("open_positions") or {}).values()
+                if isinstance(eff_port_state, Mapping)
+                else ()
+            )
+            if isinstance(v, Mapping)
+        )
         recs_k_to_n, meta_k_to_n = self.peer_bridge.run_microstructure_and_portfolio(
             events,
             raw_books,
@@ -10027,6 +10055,7 @@ class FullThrottlePipeline:
             holdings=holdings_map,
             reconciled_nav_usd=float(self.config.reconciled_nav_usd),
             available_liquid_pusd=float(self.config.available_liquid_pusd),
+            existing_positions=_live_open_pos_seq,
             now_ts=eval_now_ts,
             run_full_mechanism_census=(cycle_type in (OperatingCycleType.DISCOVERY_CYCLE, OperatingCycleType.RESEARCH_CYCLE)),
         )
@@ -10214,6 +10243,7 @@ class FullThrottlePipeline:
             all_records,
             typed_books,
             self.last_micro_portfolio_extras.get("portfolio_optimization_live_48_70", {}),
+            portfolio_state=eff_port_state,
         )
         stage_timings_ms["RANK"] = round((time.perf_counter() - s0) * 1000.0, 2)
 

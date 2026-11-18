@@ -529,7 +529,7 @@ def is_d001_frozen_position(pos: Mapping[str, Any], *, now_ts: Optional[float] =
         return True, f"D001_FROZEN_KMIA_MARKET_ID:{mid}"
     for key in ("trade_id", "box_id", "event_id", "event_group_key", "dedupe_key"):
         val_u = str(pos.get(key) or "").strip().upper()
-        if "KMIA" in val_u or any(sub in val_u for sub in FROZEN_DISPUTED_TRADE_SUBSTRINGS):
+        if any(sub in val_u for sub in FROZEN_DISPUTED_TRADE_SUBSTRINGS):
             return True, f"D001_FROZEN_KMIA_IDENTIFIER:{key}"
     if bool(pos.get("is_frozen_disputed")):
         return True, "D001_EXPLICIT_FROZEN_FLAG"

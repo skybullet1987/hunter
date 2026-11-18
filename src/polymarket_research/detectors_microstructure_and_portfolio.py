@@ -2663,7 +2663,7 @@ class PortfolioArbitrageOptimizer:
             d001_blk_p = bool(
                 "D001" in " ".join(disq_p)
                 or is_d001_frozen_kmia_entity(raw)
-                or any("KMIA" in k or "6707503" in k or "6707502" in k for k in ckeys_p)
+                or any("6707503" in k or "6707502" in k for k in ckeys_p)
             )
             min_pay_p = _sf(getattr(raw, "min_state_net_payoff_usd", 0.0), 0.0)
             exp_pay_p = _sf(getattr(raw, "expected_net_payoff_usd", min_pay_p), min_pay_p)
@@ -2801,7 +2801,7 @@ class PortfolioArbitrageOptimizer:
             books_by_token=books_by_token,
             fallback_cid=cid,
         )
-        if any("KMIA" in k or "6707503" in k or "6707502" in k for k in ckeys):
+        if any("6707503" in k or "6707502" in k for k in ckeys):
             d001_blk = True
 
         consumed_raw = _get_field(raw, "consumed_book_sides", default=None)
@@ -3337,7 +3337,7 @@ class PortfolioArbitrageOptimizer:
 
         # Post-optimization mathematical self-audit assertions
         kmia_untouched = all(
-            not any("KMIA" in k or "6707503" in k or "6707502" in k for k in s.canonical_event_keys)
+            not any("6707503" in k or "6707502" in k for k in s.canonical_event_keys)
             for s in slices
         )
         new_by_evt: Dict[str, float] = defaultdict(float)
@@ -3387,7 +3387,7 @@ class PortfolioArbitrageOptimizer:
             opt = cls(
                 available_liquid_pusd=float(b),
                 reconciled_nav_usd=(AUTHORITATIVE_RECONCILED_FLOOR_NAV_USD if is_live_ref else float(b)),
-                existing_positions=(AUTHORITATIVE_FROZEN_KMIA_POSITIONS if is_live_ref else ()),
+                existing_positions=(),
             )
             res = opt.optimize_portfolio(candidates, books_by_token=books_by_token, budget_label=lbl)
             curve[lbl] = res.to_dict()
@@ -4179,6 +4179,7 @@ class MicrostructureAndPortfolioSuite:
         *,
         available_liquid_pusd: float = AUTHORITATIVE_LIVE_CASH_PUSD,
         reconciled_nav_usd: float = AUTHORITATIVE_RECONCILED_FLOOR_NAV_USD,
+        existing_positions: Optional[Sequence[Mapping[str, Any]]] = (),
     ) -> None:
         self.available_liquid_pusd = float(available_liquid_pusd)
         self.reconciled_nav_usd = float(reconciled_nav_usd)
@@ -4189,6 +4190,7 @@ class MicrostructureAndPortfolioSuite:
         self.optimizer = PortfolioArbitrageOptimizer(
             available_liquid_pusd=self.available_liquid_pusd,
             reconciled_nav_usd=self.reconciled_nav_usd,
+            existing_positions=existing_positions,
         )
 
     def run_all(

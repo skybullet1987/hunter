@@ -1298,7 +1298,7 @@ def _is_standalone_recyclable_carry(pos: Mapping[str, Any]) -> bool:
         return False
     if str(pos.get("umaResolutionStatus") or pos.get("uma_resolution_status") or "").strip().lower() == "disputed":
         return False
-    if "KMIA" in str(pos.get("asset") or "").upper() or "KMIA" in str(pos.get("trade_id") or "").upper():
+    if str(pos.get("market_id") or "").strip() in DISPUTED_KMIA_MARKET_IDS:
         return False
     rem_sh = _sf(pos.get("remaining_shares", pos.get("entry_shares", 0.0)))
     if int(math.floor(rem_sh + 1e-9)) < 5:
@@ -1687,6 +1687,34 @@ def recycle_open_zero_loss_carry_for_fast_arb(
     }
 
 
+def compute_depth_adaptive_atomic_r0_clip_usd(
+    *,
+    budget_usd: float,
+    avail_depth_usd: float,
+    reconciled_nav_usd: float = 0.0,
+    base_clip_usd: float = 20.0,
+    depth_safety_mult: float = 1.50,
+    max_event_nav_pct: float = 0.15,
+) -> float:
+    """
+    OPT-005 Depth-Adaptive R0 Clip Sizer (`CLINCH_DEAD_SPLIT_LOCK` & `NR2`):
+    Scales atomic R0 clips dynamically at `SCALE` tier (`reconciled_nav_usd >= $150`) up to:
+      `min(budget_usd, max_event_nav_pct * reconciled_nav_usd, avail_depth_usd / depth_safety_mult)`
+    while preserving legacy `base_clip_usd` (`$20.00`) when `reconciled_nav_usd <= 0.0`.
+    """
+    b_u = max(0.0, _sf(budget_usd, 0.0))
+    d_u = max(0.0, _sf(avail_depth_usd, 0.0))
+    nav_u = max(0.0, _sf(reconciled_nav_usd, 0.0))
+    base_u = max(5.0, _sf(base_clip_usd, 20.0))
+    mult_u = max(1.0, _sf(depth_safety_mult, 1.50))
+    if nav_u <= 0.0:
+        return min(b_u, base_u)
+    nav_pct_cap = round(nav_u * max(0.01, min(0.15, float(max_event_nav_pct))), 4)
+    evt_cap_u = nav_pct_cap if nav_u >= 150.0 else min(base_u, nav_pct_cap)
+    depth_cap_u = d_u / mult_u
+    return round(max(0.0, min(b_u, evt_cap_u, depth_cap_u)), 4)
+
+
 def evaluate_clinched_dead_leg_split_arb(
     candidate: Mapping[str, Any],
     bk_dead: Optional[Mapping[str, Any]],
@@ -1698,6 +1726,7 @@ def evaluate_clinched_dead_leg_split_arb(
     max_clip_usd: float = 20.0,
     max_hold_sec: float = 21600.0,
     executor: Any = None,
+    reconciled_nav_usd: float = 0.0,
 ) -> Optional[Dict[str, Any]]:
     """
     Evaluates whether a `100%` mathematically clinched (`p_model >= 0.9999`) `0%`-fee binary market
@@ -1738,7 +1767,18 @@ def evaluate_clinched_dead_leg_split_arb(
         return None
 
     avail_dead_sh = sum(sz for px, sz in bids_d if px >= min_sell_px - 1e-9)
-    max_q = int(math.floor(min(float(max_clip_usd), max(0.0, float(budget_usd)), avail_dead_sh)))
+    eff_clip_usd = (
+        compute_depth_adaptive_atomic_r0_clip_usd(
+            budget_usd=float(budget_usd),
+            avail_depth_usd=avail_dead_sh,
+            reconciled_nav_usd=float(reconciled_nav_usd),
+            base_clip_usd=float(max_clip_usd),
+            depth_safety_mult=1.50,
+        )
+        if float(reconciled_nav_usd or 0.0) > 0.0
+        else min(float(max_clip_usd), max(0.0, float(budget_usd)))
+    )
+    max_q = int(math.floor(min(eff_clip_usd, max(0.0, float(budget_usd)), avail_dead_sh)))
     if max_q < 5:
         return None
 

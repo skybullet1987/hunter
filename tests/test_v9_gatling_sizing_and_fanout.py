@@ -453,6 +453,24 @@ class TestV9GatlingSizingAndFanout(unittest.TestCase):
         self.assertGreater(clip_active_ask, 20.0)
         self.assertLessEqual(clip_active_ask, 32.0)
 
+        clip_scarcity_topup = compute_sll_and_carry_gatling_budget(
+            harv_res,
+            nav,
+            nav,
+            0.0,
+            "SINGLE_LEG_MAKER_LOCK",
+            "BOND1_UMA_RESOLUTION_CARRY",
+            True,
+            rb_force_scarcity,
+            rem_tte_sec=3600.0,
+            now_ts=now_ts,
+            active_passing_event_count=5,
+            has_active_asks=True,
+            ask_depth_usd=60.0,
+        )
+        self.assertGreater(clip_scarcity_topup, 20.0)
+        self.assertLessEqual(clip_scarcity_topup, d007_cap)
+
         # 3. Simulate 3 distinct clinched sub-markets in the SAME NFL game (`moneyline`, `spread`, `total`) via `compute_sll_entry_budget`:
         harv = SimpleNamespace(
             dry_run=False,
@@ -560,7 +578,13 @@ class TestV9GatlingSizingAndFanout(unittest.TestCase):
         self.assertEqual(int(rb["max_concurrent_intents_per_event"]), 3)
         self.assertEqual(int(rb["max_concurrent_boxes_per_event"]), 4)
         self.assertAlmostEqual(float(rb["bond1_free_cash_pct_scale"]), 0.92, places=4)
+        self.assertIs(rb["enable_v8_lp_2a_cover_floor_complete_set"], False)
+        self.assertIs(rb["enable_v8_lp_2b_post_clinch_tail_lock"], True)
         self.assertIs(rb["scale_scarcity_topup_enabled"], False)
+        self.assertAlmostEqual(float(rb["sll_zero_ask_max_clip_usd"]), 13.0, places=4)
+        self.assertAlmostEqual(float(rb["growth_max_lockup_hours"]), 48.0, places=4)
+        self.assertAlmostEqual(float(rb["growth_min_bps_per_hour"]), 5.0, places=4)
+        self.assertAlmostEqual(float(rb["c1_ws_live_min_net_edge_bps"]), 20.0, places=4)
         self.assertIs(rb["sll_preserve_fifo_rank1_on_zero_ask"], True)
         self.assertTrue(set(DEFAULT_HOLISTIC_CONFIG["riskless_boxes"]).issubset(set(self.rb_cfg)))
 
@@ -708,6 +732,7 @@ class TestV9GatlingSizingAndFanout(unittest.TestCase):
             }
             ex.get_market_book = lambda tid: rest_books[str(tid)]
 
+            rb_lp2a_on = {**self.rb_cfg, "enable_v8_lp_2a_cover_floor_complete_set": True}
             harv = SimpleNamespace(
                 dry_run=True,
                 executor=ex,
@@ -725,32 +750,36 @@ class TestV9GatlingSizingAndFanout(unittest.TestCase):
                 _last_known_collateral=75.0,  # $188.94 deployed + $75.00 cash = $263.94 NAV; $75 - $22 reserve = $53 deployable!
                 _v8_lp_2a_candidates_path=str(cand_p),
                 get_reconciled_equity_usd=lambda: 263.94,
-                _riskless_boxes_cfg=dict(self.rb_cfg),
+                _riskless_boxes_cfg=rb_lp2a_on,
             )
 
-            # Verify WS token pre-subscription includes `v8_lp_cover_floor_candidates.json` tokens (excluding KMIA 6707503):
-            ws_toks = desired_market_ws_tokens_impl(harv)
-            self.assertIn("9201011", ws_toks)
-            self.assertIn("9201022", ws_toks)
-            self.assertNotIn("67075031", ws_toks)
+            with mock.patch.dict(
+                GLOBAL_GOVERNANCE_MANAGER.snapshot["riskless_boxes"],
+                {"enable_v8_lp_2a_cover_floor_complete_set": True},
+            ):
+                # Verify WS token pre-subscription includes `v8_lp_cover_floor_candidates.json` tokens (excluding KMIA 6707503):
+                ws_toks = desired_market_ws_tokens_impl(harv)
+                self.assertIn("9201011", ws_toks)
+                self.assertIn("9201022", ws_toks)
+                self.assertNotIn("67075031", ws_toks)
 
-            # Step 1: Enters Slot #1 (`920101`) via fresh REST fallback despite 19.0s stale WS book, and seeds `_pos_market_ws`!
-            r1 = step_v8_lp_2a_cover_floor_orchestrator(harv, now_ts=now_f)
-            self.assertIsNotNone(r1["entered"], f"Expected Slot #1 entry via REST fallback, got {r1}")
-            self.assertEqual(r1["entered"]["market_id"], "920101")
-            self.assertEqual(r1["active_slots"], 1)
-            self.assertIn("9201011", seeded_ws)
+                # Step 1: Enters Slot #1 (`920101`) via fresh REST fallback despite 19.0s stale WS book, and seeds `_pos_market_ws`!
+                r1 = step_v8_lp_2a_cover_floor_orchestrator(harv, now_ts=now_f)
+                self.assertIsNotNone(r1["entered"], f"Expected Slot #1 entry via REST fallback, got {r1}")
+                self.assertEqual(r1["entered"]["market_id"], "920101")
+                self.assertEqual(r1["active_slots"], 1)
+                self.assertIn("9201011", seeded_ws)
 
-            # Step 2: Enters Slot #2 (`920102`) on cold WS shard (`$50.00 - $22.00 = $28.00 >= $25.00` slot)!
-            r2 = step_v8_lp_2a_cover_floor_orchestrator(harv, now_ts=now_f + 0.5)
-            self.assertIsNotNone(r2["entered"], f"Expected Slot #2 entry, got {r2}")
-            self.assertEqual(r2["entered"]["market_id"], "920102")
-            self.assertEqual(r2["active_slots"], 2)
+                # Step 2: Enters Slot #2 (`920102`) on cold WS shard (`$50.00 - $22.00 = $28.00 >= $25.00` slot)!
+                r2 = step_v8_lp_2a_cover_floor_orchestrator(harv, now_ts=now_f + 0.5)
+                self.assertIsNotNone(r2["entered"], f"Expected Slot #2 entry, got {r2}")
+                self.assertEqual(r2["entered"]["market_id"], "920102")
+                self.assertEqual(r2["active_slots"], 2)
 
-            # Step 3: 2/2 slots full -> blocks Candidate #3 cleanly!
-            r3 = step_v8_lp_2a_cover_floor_orchestrator(harv, now_ts=now_f + 1.0)
-            self.assertIsNone(r3["entered"])
-            self.assertEqual(r3["active_slots"], 2)
+                # Step 3: 2/2 slots full -> blocks Candidate #3 cleanly!
+                r3 = step_v8_lp_2a_cover_floor_orchestrator(harv, now_ts=now_f + 1.0)
+                self.assertIsNone(r3["entered"])
+                self.assertEqual(r3["active_slots"], 2)
 
             # Explicit stale REST book (`_rest_fetched_ts = now_f - 6.0 > 3.0s`) MUST be rejected:
             stale_rest_harv = SimpleNamespace(

@@ -174,8 +174,8 @@
     "seed_min_bps_per_hour": 7.5,
     "recovery_max_lockup_hours": 48.0,
     "recovery_min_bps_per_hour": 5.0,
-    "growth_max_lockup_hours": 72.0,
-    "growth_min_bps_per_hour": 3.5,
+    "growth_max_lockup_hours": 48.0,
+    "growth_min_bps_per_hour": 5.0,
     "scale_max_lockup_hours": 168.0,
     "scale_min_bps_per_hour": 3.5,
     "enable_pre_split_overround_gun": false,
@@ -197,7 +197,7 @@
     "s2_max_candle_nav_pct": 0.12,
     "c1_parallel_fok_max_box_cost_net": 0.991,
     "c1_parallel_fok_min_depth_mult": 1.35,
-    "c1_ws_live_min_net_edge_bps": 25.0,
+    "c1_ws_live_min_net_edge_bps": 20.0,
     "live_sleeve_reset_entry_ts": {
       "W_PRUNE1_DEAD_NO_BOND": 1794120000.0,
       "ZEROFEE1_C1_COMPLETE_SET": 1794695000.0
@@ -261,7 +261,7 @@
     "synth_split_min_opp_depth_mult": 2.0,
     "synth_split_confirm_timeout_sec": 4.5,
     "enable_v8_lp_2b_post_clinch_tail_lock": true,
-    "enable_v8_lp_2a_cover_floor_complete_set": true,
+    "enable_v8_lp_2a_cover_floor_complete_set": false,
     "v8_lp_2a_max_concurrent_slots": 2,
     "v8_lp_2a_max_nav_pct": 0.22,
     "v8_lp_2a_min_unwind_floor_per_share": 0.0012,

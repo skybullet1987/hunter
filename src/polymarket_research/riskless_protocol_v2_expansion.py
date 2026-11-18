@@ -4042,20 +4042,31 @@ def compute_sll_and_carry_gatling_budget(
                 _slow_pct = 0.92 if live_real_ex else 0.38
             slow_cap_rem = max(0.0, round(max(20.0, nav_tot * _slow_pct) - slow_used, 2))
             capped = min(capped, slow_cap_rem)
+        _cand_has_asks_u = (
+            candidate_box.get("has_active_asks")
+            if isinstance(candidate_box, Mapping) and isinstance(candidate_box.get("has_active_asks"), bool)
+            else None
+        )
+        _eff_has_asks_param = has_active_asks if has_active_asks is not None else _cand_has_asks_u
+        _raw_cand_depth_u = (
+            candidate_box.get("ask_depth_usd")
+            if isinstance(candidate_box, Mapping) and candidate_box.get("ask_depth_usd") is not None
+            else (
+                candidate_box.get("leg_a_ask_depth_usd")
+                if isinstance(candidate_box, Mapping) and candidate_box.get("leg_a_ask_depth_usd") is not None
+                else None
+            )
+        )
         _cand_ask_u = (
             float(ask_depth_usd)
             if ask_depth_usd is not None
-            else (
-                float(candidate_box.get("ask_depth_usd") or 0.0)
-                if isinstance(candidate_box, Mapping) and candidate_box.get("ask_depth_usd") is not None
-                else None
-            )
+            else (float(_raw_cand_depth_u or 0.0) if _raw_cand_depth_u is not None else None)
         )
         _raw_harv_ask_f = getattr(harvester, "_cur_sll_has_active_asks", None)
         _harv_ask_flag = _raw_harv_ask_f if isinstance(_raw_harv_ask_f, bool) else None
         _eff_has_asks = (
-            bool(has_active_asks)
-            if has_active_asks is not None
+            bool(_eff_has_asks_param)
+            if _eff_has_asks_param is not None
             else (
                 bool(_cand_ask_u >= 2.0)
                 if _cand_ask_u is not None
@@ -4063,11 +4074,11 @@ def compute_sll_and_carry_gatling_budget(
             )
         )
         _is_zero_ask_book = bool(
-            has_active_asks is False
+            _eff_has_asks_param is False
             or (_cand_ask_u is not None and _cand_ask_u < 2.0)
             or (_harv_ask_flag is False)
             or (
-                has_active_asks is None
+                _eff_has_asks_param is None
                 and _cand_ask_u is None
                 and _harv_ask_flag is None
                 and not bool(rb.get("scale_scarcity_topup_enabled", False))
@@ -12047,28 +12058,39 @@ def compute_sll_entry_budget(
         _tot_mlk_eq = collat_f + cur_open_u
         _d007_pct_m = min(0.15, max(0.01, float(b1_gov.get("max_correlated_oracle_event_nav_pct", 0.15) or 0.15)))
         _d007_cap_m = round(_tot_mlk_eq * _d007_pct_m, 2)
+        _cand_has_asks_m = (
+            candidate_box.get("has_active_asks")
+            if isinstance(candidate_box, Mapping) and isinstance(candidate_box.get("has_active_asks"), bool)
+            else None
+        )
+        _eff_has_asks_m = has_active_asks if has_active_asks is not None else _cand_has_asks_m
+        _raw_cand_depth_m = (
+            candidate_box.get("ask_depth_usd")
+            if isinstance(candidate_box, Mapping) and candidate_box.get("ask_depth_usd") is not None
+            else (
+                candidate_box.get("leg_a_ask_depth_usd")
+                if isinstance(candidate_box, Mapping) and candidate_box.get("leg_a_ask_depth_usd") is not None
+                else None
+            )
+        )
         _cand_ask_m = (
             float(ask_depth_usd)
             if ask_depth_usd is not None
-            else (
-                float(candidate_box.get("ask_depth_usd") or 0.0)
-                if isinstance(candidate_box, Mapping) and candidate_box.get("ask_depth_usd") is not None
-                else None
-            )
+            else (float(_raw_cand_depth_m or 0.0) if _raw_cand_depth_m is not None else None)
         )
         _raw_harv_ask_m = getattr(harvester, "_cur_sll_has_active_asks", None)
         _harv_ask_m = _raw_harv_ask_m if isinstance(_raw_harv_ask_m, bool) else None
         _eff_asks_m = (
-            bool(has_active_asks)
-            if has_active_asks is not None
+            bool(_eff_has_asks_m)
+            if _eff_has_asks_m is not None
             else (bool(_cand_ask_m >= 2.0) if _cand_ask_m is not None else bool(_harv_ask_m is True))
         )
         _is_zero_ask_m = bool(
-            has_active_asks is False
+            _eff_has_asks_m is False
             or (_cand_ask_m is not None and _cand_ask_m < 2.0)
             or (_harv_ask_m is False)
             or (
-                has_active_asks is None
+                _eff_has_asks_m is None
                 and _cand_ask_m is None
                 and _harv_ask_m is None
                 and not bool(b1_gov.get("scale_scarcity_topup_enabled", False))
@@ -13810,6 +13832,12 @@ async def reconcile_resolution_fills_and_pre_redeem(
             f"(bal={bal}, src={src}). Deferring resolution closeout until Polygon RPC responds."
         )
         return ("DEFERRED", 0.0)
+    if (
+        bal is not None
+        and src == harvester.ONCHAIN_SOURCE
+        and reconcile_v2_settled_gross_shares_and_cash_fee(harvester, pos, float(bal), src)
+    ):
+        book_rem_shares = float(pos.get("remaining_shares", pos.get("entry_shares", book_rem_shares)) or 0.0)
     rem_shares = min(book_rem_shares, bal) if (bal is not None and src == harvester.ONCHAIN_SOURCE) else book_rem_shares
     if rem_shares < 0.02:
         if float(pos.get("confirmed_realized_cash", pos.get("realized_exit_cash", 0.0)) or 0.0) <= 0.0 and token_id:
@@ -14839,6 +14867,10 @@ def spawn_fast_c1_complete_set_merge_reconcile(
                             bal_l, src_l = await asyncio.to_thread(harvester._wallet_token_balance, tok_l)
                             pre_l = max(0.0, float(p_leg.get("pre_token_balance", 0.0) or 0.0))
                             need_l = max(0.0, float(p_leg.get("entry_shares", 0.0) or 0.0))
+                            if reconcile_v2_settled_gross_shares_and_cash_fee(
+                                harvester, p_leg, bal_l, src_l, confirm_status="POSITION_CONFIRMED"
+                            ):
+                                continue
                             if (
                                 bal_l is not None
                                 and src_l in {onchain_src, "CLOB_BALANCE_API"}
@@ -15592,22 +15624,41 @@ async def maybe_merge_live_complete_sets_impl(self: Any, now_ts: float, exec_sta
             if ent["any_exit_canceled"]:
                 await _aio.to_thread(self.save_state)
 
-    # Step B: Retry deferred unmerged dead-leg pairs on CLINCH_SPLIT_* positions (never double-debits collateral!)
+    # Step B: Retry deferred unmerged dead-leg pairs on CLINCH_SPLIT_* positions (OPT-001 batched when >=2!)
+    sp_ready: List[Tuple[str, Dict[str, Any], float, float]] = []
     for sp_tid, sp_pos, unm_q in clinch_split_unmerged:
         cd_k = f"SP_{sp_tid}"
         if (now_ts - float(merge_cd.get(cd_k, 0.0) or 0.0)) < 2.5:
             continue
-        merge_cd[cd_k] = now_ts
         rem_w_cur = float(sp_pos.get("remaining_shares", 0.0) or 0.0)
         m_pairs = float(math.floor(min(unm_q, rem_w_cur) + 1e-9))
-        if m_pairs < 5.0:
-            continue
+        if m_pairs >= 5.0 and str(sp_pos.get("condition_id") or "").startswith("0x"):
+            merge_cd[cd_k] = now_ts
+            sp_ready.append((sp_tid, sp_pos, unm_q, m_pairs))
+
+    sp_batch_map: Dict[str, Tuple[str, float]] = {}
+    if len(sp_ready) >= 2 and callable(batch_fn):
+        sp_specs = [
+            {"key": st_id, "condition_id": str(sp_p.get("condition_id") or ""), "min_pairs": mp_v, "max_pairs": mp_v, "neg_risk": sp_p.get("neg_risk")}
+            for st_id, sp_p, _, mp_v in sp_ready
+        ]
+        sp_b_out = await _aio.to_thread(batch_fn, sp_specs)
+        if isinstance(sp_b_out, tuple) and len(sp_b_out) == 2 and sp_b_out[0] and isinstance(sp_b_out[1], dict):
+            for k_sp, prs_v in sp_b_out[1].items():
+                if float(prs_v) >= 4.99:
+                    sp_batch_map[str(k_sp)] = (str(sp_b_out[0]), float(prs_v))
+
+    for sp_tid, sp_pos, unm_q, m_pairs in sp_ready:
+        cd_k = f"SP_{sp_tid}"
+        rem_w_cur = float(sp_pos.get("remaining_shares", 0.0) or 0.0)
         sp_cid = str(sp_pos.get("condition_id") or "")
-        m_sp = await _aio.to_thread(
-            lambda _c=sp_cid, _p=m_pairs, _nr=sp_pos.get("neg_risk"): self.executor.attempt_onchain_complete_set_merge(
-                _c, min_pairs=_p, max_pairs=_p, neg_risk=_nr
+        m_sp = sp_batch_map.get(sp_tid)
+        if m_sp is None and not sp_batch_map:
+            m_sp = await _aio.to_thread(
+                lambda _c=sp_cid, _p=m_pairs, _nr=sp_pos.get("neg_risk"): self.executor.attempt_onchain_complete_set_merge(
+                    _c, min_pairs=_p, max_pairs=_p, neg_risk=_nr
+                )
             )
-        )
         if isinstance(m_sp, tuple) and len(m_sp) == 2 and m_sp[0] and float(m_sp[1]) >= 4.99:
             tx_sp, prs_sp = str(m_sp[0]), float(m_sp[1])
             merge_fail_cnt.pop(cd_k, None)
@@ -22533,6 +22584,118 @@ def _hv__d1_step2_budget_and_bal_prep(
     }
 
 
+def reconcile_v2_settled_gross_shares_and_cash_fee(
+    harvester: Any,
+    pos: Dict[str, Any],
+    wallet_bal: Optional[float] = None,
+    wallet_src: Optional[str] = None,
+    confirm_status: Any = None,
+) -> bool:
+    """
+    Reconciles Polymarket Protocol V2 100%-gross ERC-1155 share settlement + pUSD cash fees
+    for hold-to-maturity / D1 positions (preserving D-001 KMIA/disputed isolation).
+    """
+    if getattr(harvester, "dry_run", True) or not isinstance(pos, dict):
+        return False
+    uma_st = str(pos.get("umaResolutionStatus") or pos.get("uma_resolution_status") or "").strip().lower()
+    if (
+        str(pos.get("market_id") or "").strip() in {"6707502", "6707503"}
+        or uma_st == "disputed"
+    ):
+        return False
+    token_id = str(pos.get("token_id") or "").strip()
+    if not token_id:
+        return False
+    if wallet_bal is None:
+        wallet_bal, wallet_src = harvester._wallet_token_balance(token_id)
+    valid_srcs = {getattr(harvester, "ONCHAIN_SOURCE", "POLYGON_ONCHAIN_ERC1155"), "CLOB_BALANCE_API"}
+    if wallet_bal is None or wallet_src not in valid_srcs:
+        return False
+
+    pre_b = max(0.0, _sf(pos.get("pre_token_balance"), 0.0))
+    d_sh = float(wallet_bal) - pre_b
+    exp_sh = _sf(pos.get("entry_shares"), 0.0)
+    gross_sh = _sf(pos.get("gross_entry_shares"), exp_sh)
+    filled_ex = _sf(pos.get("filled_exit_shares"), 0.0)
+    fr = _sf(pos.get("fee_rate_applied"), 0.0)
+    fe = _sf(pos.get("fee_exponent_applied"), 1.0)
+
+    if (
+        filled_ex <= 0.0
+        and str(pos.get("entry_fee_asset") or "").upper() == "SHARES"
+        and _sf(pos.get("fee_usd"), 0.0) == 0.0
+        and gross_sh > max(0.0, exp_sh) + 0.015
+        and d_sh >= gross_sh - 0.02
+    ):
+        net_v2 = float(Decimal(str(min(d_sh, gross_sh))).quantize(Decimal("0.01"), rounding=ROUND_FLOOR))
+        if net_v2 <= 0.0:
+            return False
+        notional = _sf(pos.get("notional_usd"), 0.0)
+        raw_px = (notional / net_v2) if notional > 0.0 else 0.0
+        v2_fee_u = round(net_v2 * fr * ((raw_px * (1.0 - raw_px)) ** fe), 4) if (fr > 0.0 and 0.0 < raw_px < 1.0) else 0.0
+        pos["entry_shares"] = net_v2
+        pos["remaining_shares"] = net_v2
+        pos["remaining_exit_shares"] = net_v2
+        pos["exit_order_size"] = net_v2
+        if notional > 0.0:
+            pos["entry_price"] = round(notional / net_v2, 4)
+            pos["remaining_cost_basis"] = notional
+        pos["entry_fee_asset"] = "USDC"
+        pos["fee_usd"] = v2_fee_u
+        pos["entry_fee_cash_usd"] = v2_fee_u
+        pos["inventory_reconciled"] = True
+        pos.setdefault("entry_inventory_source", wallet_src)
+        if confirm_status is not None and str(pos.get("status") or "") == "MATCHED_PENDING_SETTLEMENT":
+            pos["status"] = confirm_status
+        if str(pos.get("exit_order_status") or "").upper() == "AWAITING_REDEMPTION" or _sf(pos.get("winning_shares_held"), 0.0) > 0.0:
+            pos["winning_shares_held"] = net_v2
+            pos["expected_terminal_payout_usd"] = round(net_v2, 4)
+            pos["redemption_receivable_usd"] = round(net_v2, 4)
+        box_id = str(pos.get("box_id") or "").strip()
+        if pos.get("is_dominance_box") and box_id:
+            act_map = getattr(harvester, "active_positions", None) or {}
+            box_legs = [p for p in act_map.values() if isinstance(p, dict) and str(p.get("box_id") or "").strip() == box_id]
+            if box_legs:
+                tot_cost = sum(
+                    _sf(p.get("notional_usd"), 0.0)
+                    + (_sf(p.get("fee_usd"), 0.0) if str(p.get("entry_fee_asset") or "").upper() != "SHARES" else 0.0)
+                    for p in box_legs
+                )
+                paired_sh = max(1.0, min(_sf(p.get("entry_shares"), 0.0) for p in box_legs))
+                box_unit = round(tot_cost / paired_sh, 5)
+                tot_r = round(tot_cost, 4)
+                for p in box_legs:
+                    p["box_total_cost_usd"] = tot_r
+                    p["box_cost_net"] = box_unit
+        if v2_fee_u > 0.0 and not pos.get("_v2_fee_collat_debited"):
+            pos["_v2_fee_collat_debited"] = True
+            _ew = getattr(harvester, "_last_entry_debit_window", None)
+            if isinstance(_ew, tuple) and len(_ew) >= 2 and (time.time() - float(_ew[0] or 0.0)) <= 20.0:
+                _lk = getattr(harvester, "_last_known_collateral", None)
+                if isinstance(_lk, (int, float)) and not isinstance(_lk, bool):
+                    harvester._last_known_collateral = max(0.0, float(_lk) - v2_fee_u)
+            ex_h = getattr(harvester, "executor", None)
+            if ex_h is not None and callable(getattr(ex_h, "invalidate_collateral_cache", None)):
+                ex_h.invalidate_collateral_cache()
+            harvester._pending_collateral_refresh = True
+        return True
+
+    if confirm_status is not None and str(pos.get("status") or "") == "MATCHED_PENDING_SETTLEMENT":
+        if d_sh >= max(0.01, exp_sh - 0.05):
+            pos["status"] = confirm_status
+            pos["inventory_reconciled"] = True
+            pos.setdefault("entry_inventory_source", wallet_src)
+            return True
+        if fr > 0.0 and d_sh >= max(0.01, exp_sh * (1.0 - fr * 0.30) - 0.05):
+            pos["entry_shares"] = pos["remaining_shares"] = pos["remaining_exit_shares"] = round(d_sh, 4)
+            pos["entry_fee_asset"], pos["entry_fee_cash_usd"] = "SHARES", 0.0
+            pos["status"] = confirm_status
+            pos["inventory_reconciled"] = True
+            pos.setdefault("entry_inventory_source", wallet_src)
+            return True
+    return False
+
+
 def _hv__attempt_maker_exit_post_impl(self, tid: str, pos: Dict[str, Any]) -> bool:
     """
     The ONLY path that submits a new maker exit (startup recovery and live supervision).
@@ -24346,6 +24509,11 @@ def step_v8_lp_2a_cover_floor_orchestrator(
         fe_p = _sf(pos.get("fee_exponent"), 1.0)
         neg_r = bool(pos.get("neg_risk", False))
         f_spec = FeeScheduleSpec(fee_type="lp2a", fees_enabled=(fr_p > 0.0), rate=fr_p, exponent=fe_p)
+        pos_q_rst = _sf(pos.get("relayer_quota_reset_ts"), 0.0)
+        if str(pos.get("status_note") or "") == "LP_2A_AWAITING_RELAYER_QUOTA_RESET" and pos_q_rst > now_f and ex is not None and _sf(getattr(ex, "_relayer_quota_reset_wall_ts", 0.0), 0.0) < pos_q_rst:
+            ex._relayer_quota_reset_wall_ts = pos_q_rst
+            if callable(getattr(ex, "_persist_relayer_quota_to_disk", None)):
+                ex._persist_relayer_quota_to_disk(now_f)
 
         # Reconcile ambiguous post/unwind status via open orders & fill summary before placing new orders
         if bool(pos.get("post_outcome_unknown")) or str(pos.get("exit_order_status") or "").upper() == "UNWIND_EXECUTION_OUTCOME_UNKNOWN":
@@ -25740,6 +25908,77 @@ def guard_and_emit_v6_two_leg_box(
     )
 
 
+def _parse_l2_price_size_levels(raw_levels: Any, *, descending: bool) -> List[Tuple[float, float]]:
+    parsed: List[Tuple[float, float]] = []
+    for lv in raw_levels or ():
+        try:
+            if isinstance(lv, Mapping):
+                px = float(lv.get("price", 0.0) or 0.0)
+                sz = float(lv.get("size", 0.0) or 0.0)
+            else:
+                px = float(lv[0] or 0.0)
+                sz = float(lv[1] or 0.0)
+            if math.isfinite(px) and math.isfinite(sz) and px > 0.0 and sz > 0.0:
+                parsed.append((px, sz))
+        except (TypeError, ValueError, AttributeError, IndexError):
+            continue
+    parsed.sort(key=lambda x: x[0], reverse=descending)
+    return parsed
+
+
+def is_depth_verified_quiet_book(bk_d: Any, min_shares: float = 5.0, max_spread: float = 0.041) -> bool:
+    """Requires both L2 ask and bid depth >= `min_shares` with walked worst ask-bid spread <= `max_spread`."""
+    if not isinstance(bk_d, Mapping):
+        return False
+    asks = _parse_l2_price_size_levels(bk_d.get("asks"), descending=False)
+    bids = _parse_l2_price_size_levels(bk_d.get("bids"), descending=True)
+    if not asks or not bids:
+        return False
+    req = max(1.0, float(min_shares or 5.0))
+    cum_a = 0.0
+    worst_a = 0.0
+    for px_a, sz_a in asks:
+        cum_a += sz_a
+        worst_a = px_a
+        if cum_a + 1e-6 >= req:
+            break
+    if cum_a + 1e-6 < req:
+        return False
+    cum_b = 0.0
+    worst_b = 0.0
+    for px_b, sz_b in bids:
+        cum_b += sz_b
+        worst_b = px_b
+        if cum_b + 1e-6 >= req:
+            break
+    if cum_b + 1e-6 < req or worst_b <= 0.0:
+        return False
+    return bool((worst_a - worst_b) <= float(max_spread) + 1e-9)
+
+
+def verify_cross_market_2leg_unwind_bid_depth(
+    bk_a: Any,
+    bk_b: Any,
+    sh_req: float,
+    px_a_lim: float,
+    px_b_lim: float,
+) -> Optional[str]:
+    """Ensures both cross-market legs have >= `sh_req` executable L2 bids above the Stage-2 unwind floor."""
+    bids_a = _parse_l2_price_size_levels(bk_a.get("bids"), descending=True) if (isinstance(bk_a, Mapping) and "bids" in bk_a) else None
+    bids_b = _parse_l2_price_size_levels(bk_b.get("bids"), descending=True) if (isinstance(bk_b, Mapping) and "bids" in bk_b) else None
+    if (bids_a is not None and not bids_a) or (bids_b is not None and not bids_b):
+        return "FRESH_BOOK_WALK_REJECT:EMPTY_UNWIND_BID_BOOK"
+    req_sh = max(5.0, float(sh_req or 5.0))
+    for bids_lv, px_lim in ((bids_a, px_a_lim), (bids_b, px_b_lim)):
+        if bids_lv is None:
+            continue
+        s2_floor = max(0.01, math.floor((max(0.01, float(px_lim or 0.01)) * 0.85) * 100.0 + 1e-9) / 100.0)
+        exec_sh = sum(bs for bp, bs in bids_lv if bp >= s2_floor - 1e-9)
+        if exec_sh + 1e-6 < req_sh:
+            return "FRESH_BOOK_WALK_REJECT:INSUFFICIENT_UNWIND_BID_DEPTH"
+    return None
+
+
 def evaluate_d1_box_synth_split_upgrade(
     harvester: Any,
     *,
@@ -25777,6 +26016,7 @@ def evaluate_d1_box_synth_split_upgrade(
     from src.polymarket_research.detectors_microstructure_and_portfolio import FeeScheduleSpec
     from src.polymarket_research.v8_profit_maximization_engines import (
         check_v8_market_safety_guard,
+        compute_net_sell_proceeds_per_share,
         normalize_l2_book,
         upgrade_two_leg_box_with_synth_routing,
     )
@@ -25818,7 +26058,16 @@ def evaluate_d1_box_synth_split_upgrade(
 
     rc = ex._resolve_v8_synth_cfg() if hasattr(ex, "_resolve_v8_synth_cfg") else {}
     min_sav_bps = _sf(rc.get("synth_split_min_savings_bps"), 12.0)
+    min_opp_depth_mult = max(1.0, _sf(rc.get("synth_split_min_opp_depth_mult"), 2.0))
+    req_rl = max(2, int(_sf(rc.get("synth_split_min_relayer_quota_headroom"), 6)))
     live_flag = bool(ex._resolve_live_synth_router_enabled(None)) if hasattr(ex, "_resolve_live_synth_router_enabled") else False
+    collat_checked = False
+    avail_collat_val: Optional[float] = None
+    need_collat_chk = bool(
+        (not getattr(ex, "dry_run", True))
+        or ("get_collateral_balance" in getattr(ex, "__dict__", {}))
+        or (getattr(ex, "_collateral_cache", (None, 0.0))[0] is not None)
+    )
 
     min_edge_ps = max(0.001, 1.0 - float(live_walk_cap))
     rem_h = max(0.05, _sf(s2.get("rem_tte_s"), 900.0) / 3600.0)
@@ -25861,10 +26110,57 @@ def evaluate_d1_box_synth_split_upgrade(
             continue
         if direct_filled and pl.route_savings_bps < min_sav_bps:
             continue
+        # Match execute_v8_binary_synth_acquisition per-leg hurdle so sub-hurdle legs do not poison parallel direct routing.
+        leg_hurdle_ok = True
+        for uses_lg, lg_rt in ((uses_a, pl.leg_a_route), (uses_b, pl.leg_b_route)):
+            if not uses_lg:
+                continue
+            otm_direct_blocked = bool(lg_rt.direct_unit_cost is None and lg_rt.synth_split_unit_cost is not None)
+            if not otm_direct_blocked and float(lg_rt.savings_bps) < min_sav_bps - 1e-9:
+                leg_hurdle_ok = False
+                break
+        if not leg_hurdle_ok:
+            continue
         pre_a = bool(ex._has_pre_split_complete_set_inventory(tok_a, opp_a, int(pl.shares))) if (uses_a and hasattr(ex, "_has_pre_split_complete_set_inventory")) else True
         pre_b = bool(ex._has_pre_split_complete_set_inventory(tok_b, opp_b, int(pl.shares))) if (uses_b and hasattr(ex, "_has_pre_split_complete_set_inventory")) else True
         if not live_flag and (not pre_a or not pre_b):
             continue
+        unsplit_legs = []
+        if uses_a and not pre_a:
+            unsplit_legs.append((pl.leg_a_route, norm_oa, fr_a, fe_a))
+        if uses_b and not pre_b:
+            unsplit_legs.append((pl.leg_b_route, norm_ob, fr_b, fe_b))
+        if unsplit_legs:
+            if not _v8_relayer_headroom_ok(ex, max(req_rl, len(unsplit_legs)))[0]:
+                continue
+            if need_collat_chk and callable(getattr(ex, "get_collateral_balance", None)):
+                if not collat_checked:
+                    try:
+                        avail_collat_val = ex.get_collateral_balance()
+                    except Exception:
+                        avail_collat_val = None
+                    collat_checked = True
+                if avail_collat_val is None or float(avail_collat_val) < float(pl.shares) * len(unsplit_legs) - 1e-6:
+                    continue
+            opp_depth_ok = True
+            req_opp_depth = round(min_opp_depth_mult * float(pl.shares), 6)
+            for lg_rt, n_opp, fr_l, fe_l in unsplit_legs:
+                max_unit_h = (
+                    float(lg_rt.direct_unit_cost) - (min_sav_bps / 10_000.0)
+                    if lg_rt.direct_unit_cost is not None
+                    else (1.0 - max(0.01, float(lg_rt.opp_worst_bid_px or 0.01)))
+                )
+                qual_opp_depth = sum(
+                    float(sz_b)
+                    for px_b, sz_b in n_opp.bids
+                    if px_b >= float(lg_rt.opp_worst_bid_px or 0.01) - 1e-9
+                    or (1.0 - compute_net_sell_proceeds_per_share(px_b, fee_rate=fr_l, fee_exponent=fe_l)[0]) <= max_unit_h + 1e-9
+                )
+                if qual_opp_depth + 1e-6 < req_opp_depth:
+                    opp_depth_ok = False
+                    break
+            if not opp_depth_ok:
+                continue
         chosen_plan = pl
         break
 
@@ -26085,4 +26381,331 @@ def execute_d1_box_with_synth_split_router(
         "leg_2": filled_records[2],
         "synth_router_upgraded": True,
     }
+
+
+def is_phantom_zero_cash_matched_exit_record(pos: Mapping[str, Any]) -> bool:
+    """
+    True when a closed position recorded `filled_exit_shares > 0.01` on a non-loss maker/CLOB exit
+    but settled with `payout_usd <= 0.0` due to Polymarket CLOB V2's `"taking_amount": "0"` placeholder
+    during `/data/trades` read-replica indexing lag.
+    """
+    if not isinstance(pos, Mapping):
+        return False
+    cr = str(pos.get("close_reason") or "").upper()
+    if "MARKET_RESOLVED_LOSS" in cr or "EXPIRED_OUT_OF_MONEY" in cr or str(pos.get("status") or "").upper() == "NOT_EXECUTED":
+        return False
+    filled_ex = _sf(pos.get("filled_exit_shares"), 0.0)
+    payout_u = _sf(pos.get("payout_usd", pos.get("confirmed_realized_cash", pos.get("realized_exit_cash"))), 0.0)
+    if filled_ex <= 0.01 or payout_u > 0.005:
+        return False
+    ord_recs = pos.get("order_records")
+    if isinstance(ord_recs, Mapping) and ord_recs:
+        return any(
+            isinstance(r, Mapping) and _sf(r.get("matched"), 0.0) > 0.01 and _sf(r.get("confirmed_cash", r.get("cash")), 0.0) <= 0.005
+            for r in ord_recs.values()
+        )
+    return "MAKER" in cr or "RECYCLE" in cr
+
+
+def reconcile_zero_cash_matched_exit_closed_records(
+    harvester: Any,
+    *,
+    now_ts: Optional[float] = None,
+) -> int:
+    """
+    Self-healing deterministic reconciler for closed records affected by the Polymarket V2
+    GTC `"taking_amount": "0"` read-replica lag (`0` free parameters):
+      1. Deduplicates any exact `trade_id` collisions in `harvester.closed_positions` (`_SEQ{n}`).
+      2. Queries authoritative `executor.get_account_fills(token_id, order_id=oid)` for any
+         `is_phantom_zero_cash_matched_exit_record(pos)`; once confirmed `MINED`/`CONFIRMED`
+         with `transaction_hash` and `cash > 0`, repairs `order_records`, `payout_usd`,
+         `net_pnl_usd`, and `won = (net_pnl > 0)`, invalidates `_live_sleeve_grad_cache`,
+         and persists `live_harvester_state.json`.
+    """
+    closed_list = getattr(harvester, "closed_positions", None)
+    if not isinstance(closed_list, list) or not closed_list:
+        return 0
+    now_f = float(now_ts if now_ts is not None else time.time())
+    last_chk = _sf(getattr(harvester, "_last_phantom_zero_closed_reconcile_ts", 0.0), 0.0)
+    if (now_f - last_chk) < 30.0:
+        return 0
+    harvester._last_phantom_zero_closed_reconcile_ts = now_f
+
+    st_lock = getattr(harvester, "_state_save_lock", None) or getattr(harvester, "_GLOBAL_STATE_SAVE_LOCK", None)
+
+    def _dedupe_colliding_tids() -> int:
+        deduped = 0
+        seen_tids: Dict[str, int] = {}
+        for c_pos in closed_list:
+            if not isinstance(c_pos, dict):
+                continue
+            raw_tid = str(c_pos.get("trade_id") or "").strip()
+            if not raw_tid:
+                continue
+            cnt = seen_tids.get(raw_tid, 0) + 1
+            seen_tids[raw_tid] = cnt
+            if cnt >= 2:
+                new_tid = f"{raw_tid}_SEQ{cnt}"
+                while new_tid in seen_tids:
+                    cnt += 1
+                    new_tid = f"{raw_tid}_SEQ{cnt}"
+                seen_tids[new_tid] = 1
+                c_pos["original_colliding_trade_id"] = raw_tid
+                c_pos["trade_id"] = new_tid
+                if str(c_pos.get("box_id") or "") == raw_tid and not c_pos.get("is_dominance_box"):
+                    c_pos["box_id"] = new_tid
+                deduped += 1
+        return deduped
+
+    if st_lock is not None:
+        with st_lock:
+            mutated = _dedupe_colliding_tids()
+    else:
+        mutated = _dedupe_colliding_tids()
+
+    ex = getattr(harvester, "executor", None)
+    if ex is None or getattr(harvester, "dry_run", True) or not callable(getattr(ex, "get_account_fills", None)):
+        if mutated > 0:
+            if st_lock is not None:
+                with st_lock:
+                    harvester.__dict__.pop("_live_sleeve_grad_cache", None)
+                    _v8_save_harvester_state_safe(harvester)
+            else:
+                harvester.__dict__.pop("_live_sleeve_grad_cache", None)
+                _v8_save_harvester_state_safe(harvester)
+        return mutated
+
+    # Fetch authoritative exchange fills outside `st_lock`, then apply full-fill mutations atomically under `st_lock`
+    candidates_snap = [c_pos for c_pos in closed_list[-120:] if isinstance(c_pos, dict) and is_phantom_zero_cash_matched_exit_record(c_pos)]
+    verified_patches: List[Tuple[Dict[str, Any], Dict[str, Tuple[float, float, List[str], List[str]]]]] = []
+    for c_pos in candidates_snap:
+        tok = str(c_pos.get("token_id") or "").strip()
+        ord_recs = c_pos.get("order_records")
+        if not tok or not isinstance(ord_recs, dict):
+            continue
+        oid_updates: Dict[str, Tuple[float, float, List[str], List[str]]] = {}
+        all_oids_settled = True
+        for oid, rec in list(ord_recs.items()):
+            if not isinstance(rec, dict) or _sf(rec.get("matched"), 0.0) <= 0.01 or _sf(rec.get("confirmed_cash"), 0.0) > 0.005:
+                continue
+            req_matched = _sf(rec.get("matched"), 0.0)
+            try:
+                fills = ex.get_account_fills(tok, side="SELL", order_id=str(oid)) or []
+            except TypeError:
+                fills = ex.get_account_fills(tok, order_id=str(oid)) or []
+            except Exception:
+                fills = []
+            if any(isinstance(f, Mapping) and str(f.get("status") or "").upper() in {"RETRYING", "FAILED"} for f in fills):
+                all_oids_settled = False
+                break
+            settled_fills = [
+                f for f in fills
+                if isinstance(f, Mapping)
+                and str(f.get("status") or "").upper() in {"CONFIRMED", "MINED"}
+                and bool(f.get("transaction_hash"))
+                and _sf(f.get("cash"), 0.0) > 0.0
+            ]
+            f_sh = round(sum(_sf(f.get("size"), 0.0) for f in settled_fills), 6)
+            f_cash = round(sum(_sf(f.get("cash"), 0.0) for f in settled_fills), 6)
+            if not settled_fills or f_sh < req_matched - 0.011 or f_cash <= 0.0:
+                all_oids_settled = False
+                break
+            oid_updates[str(oid)] = (
+                f_sh,
+                f_cash,
+                [str(f["fill_id"]) for f in settled_fills if f.get("fill_id")],
+                [str(f["trade_id"]) for f in settled_fills if f.get("trade_id")],
+            )
+        if all_oids_settled and oid_updates:
+            verified_patches.append((c_pos, oid_updates))
+
+    def _apply_verified_patches() -> int:
+        applied = 0
+        for c_pos, oid_updates in verified_patches:
+            ord_recs = c_pos.get("order_records")
+            if not isinstance(ord_recs, dict):
+                continue
+            for oid_s, (f_sh, f_cash, fids, tids) in oid_updates.items():
+                rec = ord_recs.get(oid_s)
+                if not isinstance(rec, dict):
+                    continue
+                rec["matched"] = max(_sf(rec.get("matched"), 0.0), f_sh)
+                rec["cash"] = f_cash
+                rec["confirmed_cash"] = f_cash
+                rec["estimated_cash"] = 0.0
+                rec["cash_is_estimated"] = False
+                c_pos["exit_fill_ids"] = sorted(set(c_pos.get("exit_fill_ids") or []) | set(fids))
+                c_pos["exit_trade_ids"] = sorted(set(c_pos.get("exit_trade_ids") or []) | set(tids))
+            tot_sh = round(sum(_sf(r.get("matched"), 0.0) for r in ord_recs.values() if isinstance(r, Mapping)), 6)
+            tot_cash = round(sum(_sf(r.get("confirmed_cash", r.get("cash")), 0.0) for r in ord_recs.values() if isinstance(r, Mapping) and not r.get("cash_is_estimated")), 6)
+            tot_fee = round(sum(_sf(r.get("fee"), 0.0) for r in ord_recs.values() if isinstance(r, Mapping)), 6)
+            cost_u = _sf(c_pos.get("notional_usd"), 0.0) + (
+                _sf(c_pos.get("fee_usd"), 0.0) if str(c_pos.get("entry_fee_asset") or "").upper() != "SHARES" else 0.0
+            )
+            net_pnl = (
+                harvester.calculate_realized_cash_pnl(c_pos, tot_cash, tot_fee)
+                if callable(getattr(harvester, "calculate_realized_cash_pnl", None))
+                else round(tot_cash - tot_fee - cost_u, 4)
+            )
+            c_pos["filled_exit_shares"] = tot_sh
+            c_pos["realized_exit_cash"] = round(tot_cash, 4)
+            c_pos["gross_exit_cash"] = round(tot_cash, 4)
+            c_pos["confirmed_realized_cash"] = round(tot_cash, 4)
+            c_pos["estimated_exit_cash"] = 0.0
+            c_pos["exit_cash_estimated"] = False
+            c_pos["average_exit_price"] = round(tot_cash / max(tot_sh, 1e-6), 4)
+            c_pos["payout_usd"] = round(tot_cash, 4)
+            c_pos["net_pnl_usd"] = round(net_pnl, 4)
+            c_pos["won"] = bool(net_pnl > 0.0)
+            c_pos.pop("forensic_classification_hint", None)
+            c_pos["self_healed_from_authoritative_fills_utc"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now_f))
+            applied += 1
+        return applied
+
+    if st_lock is not None:
+        with st_lock:
+            mutated += _apply_verified_patches()
+            if mutated > 0:
+                harvester.__dict__.pop("_live_sleeve_grad_cache", None)
+                _v8_save_harvester_state_safe(harvester)
+    else:
+        mutated += _apply_verified_patches()
+        if mutated > 0:
+            harvester.__dict__.pop("_live_sleeve_grad_cache", None)
+            _v8_save_harvester_state_safe(harvester)
+    return mutated
+
+
+def refresh_clob_open_orders_cache_impl(
+    harvester: Any,
+    open_orders: Any,
+    *,
+    now_ts: Optional[float] = None,
+    min_interval_sec: float = 10.0,
+) -> bool:
+    """
+    OPT-004 Real-Time Open-Orders Cache Heartbeat:
+    Atomically refreshes `/tmp/dominus_clob_open_orders_cache.json` (or `harvester._clob_open_orders_cache_path`)
+    every `10.0s` from the supervision loop's already-fetched `open_orders` list (`0` extra REST calls),
+    keeping `dominus_command_center.py` (`<= 15.0s` freshness threshold) in `clob_cache_fresh` parity 24/7.
+    """
+    import uuid as _uuid
+
+    if not isinstance(open_orders, list):
+        return False
+    explicit_p = getattr(harvester, "_clob_open_orders_cache_path", None)
+    if explicit_p is None and (getattr(harvester, "dry_run", True) or os.name == "nt"):
+        return False
+    now_f = float(now_ts if now_ts is not None else time.time())
+    last_w = _sf(getattr(harvester, "_last_clob_open_orders_cache_write_ts", 0.0), 0.0)
+    if (now_f - last_w) < float(min_interval_sec):
+        return False
+    cache_p = Path(explicit_p) if explicit_p is not None else Path("/tmp/dominus_clob_open_orders_cache.json")
+    tmp_p = cache_p.with_name(f".{cache_p.name}.{os.getpid()}.{_uuid.uuid4().hex[:8]}.tmp")
+    try:
+        cache_p.parent.mkdir(parents=True, exist_ok=True)
+        with open(tmp_p, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(json.dumps(open_orders, separators=(",", ":"), default=str) + "\n")
+        os.replace(tmp_p, cache_p)
+        harvester._last_clob_open_orders_cache_write_ts = now_f
+        return True
+    except Exception:
+        try:
+            if tmp_p.exists():
+                tmp_p.unlink()
+        except OSError:
+            pass
+        return False
+
+
+def poll_batch_redemptions_prepass(
+    harvester: Any,
+    submitted_tx_by_cond: Dict[str, str],
+    now_ts: float,
+) -> int:
+    """
+    OPT-001 Pre-pass for `poll_onchain_redemptions`:
+    Collects `>= 2` mature winning conditions ready for on-chain redemption and dispatches them
+    in a single Relayer V2 `/submit` batch (`attempt_onchain_batch_redemptions`).
+    """
+    ex = getattr(harvester, "executor", None)
+    batch_fn = getattr(ex, "attempt_onchain_batch_redemptions", None) if ex is not None else None
+    if getattr(harvester, "dry_run", True) or not callable(batch_fn):
+        return 0
+    specs: List[Dict[str, Any]] = []
+    seen_c: set[str] = set()
+    for pos in (getattr(harvester, "active_positions", None) or {}).values():
+        if not isinstance(pos, Mapping):
+            continue
+        if str(pos.get("exit_order_status") or "").upper() != "AWAITING_REDEMPTION" and _sf(pos.get("winning_shares_held"), 0.0) <= 0.01:
+            continue
+        cid = str(pos.get("condition_id") or "").strip()
+        cid_low = cid.lower()
+        if not cid or cid_low in submitted_tx_by_cond or cid in submitted_tx_by_cond or cid_low in seen_c:
+            continue
+        prev_tx = pos.get("pending_redemption_tx_hash")
+        prev_ts = _sf(pos.get("pending_redemption_submitted_ts"), 0.0)
+        if prev_tx and (float(now_ts) - prev_ts) < 60.0:
+            continue
+        seen_c.add(cid_low)
+        specs.append({"condition_id": cid, "neg_risk": pos.get("neg_risk") if "neg_risk" in pos else None})
+    if len(specs) < 2:
+        return 0
+    res = batch_fn(specs)
+    if isinstance(res, tuple) and len(res) == 2 and res[0] and isinstance(res[1], list):
+        tx_s = str(res[0])
+        for c_done in res[1]:
+            submitted_tx_by_cond[str(c_done).lower()] = tx_s
+            submitted_tx_by_cond[str(c_done)] = tx_s
+        return len(res[1])
+    return 0
+
+
+def verify_and_release_canceled_reservation_bg_impl(
+    executor: Any,
+    order_id: str,
+    *,
+    token_id: Optional[str] = None,
+    pre_token_balance: Optional[float] = None,
+    market_closed: bool = False,
+    order_side: Optional[str] = None,
+) -> bool:
+    """Asynchronous Phase-2 reservation release verifier for `cancel_order_fast` (Round 11 P1-09 invariant)."""
+    oid = str(order_id)
+    try:
+        uws = getattr(executor, "_user_ws_cache", None)
+        if uws is not None and uws.is_healthy() and hasattr(uws, "wait_for_order_terminal_sync"):
+            ws_s = uws.wait_for_order_terminal_sync(oid, timeout_sec=0.25)
+            if isinstance(ws_s, dict):
+                ws_st = str(ws_s.get("status") or "").upper()
+                ws_m = float(ws_s.get("size_matched", 0.0) or 0.0)
+                if ws_st in {"MATCHED", "FILLED"} or ws_m > 1e-6:
+                    return False
+                if ws_st in {"CANCELED", "CANCELLED"} or (ws_st == "INVALID" and ws_m <= 1e-6):
+                    executor.release_inventory(reservation_id=oid)
+                    return True
+        for _wait_s in (0.0, 0.12, 0.25):
+            if _wait_s > 0.0 and not executor.dry_run:
+                time.sleep(_wait_s)
+            info = executor.get_order_status(oid)
+            st = str((info or {}).get("status") or "").upper()
+            m_sz = float((info or {}).get("size_matched", 0.0) or 0.0)
+            if st in {"MATCHED", "FILLED"} or m_sz > 1e-6:
+                return False
+            if st.startswith("CANCEL") or st in {"EXPIRED", "REJECTED"} or (st == "INVALID" and m_sz <= 1e-6):
+                executor.release_inventory(reservation_id=oid)
+                return True
+        info_bg = executor.get_order_status(oid)
+        eff_nc_bg = "already canceled or matched" if info_bg is None else None
+        if is_verified_zero_fill_cancel_purge(
+            executor, oid, 0.0, eff_nc_bg, info_bg,
+            token_id=token_id, pre_token_balance=pre_token_balance, market_closed=market_closed,
+            order_side=order_side,
+        ):
+            executor.release_inventory(reservation_id=oid)
+            return True
+    except Exception as exc_bg:
+        logger.warning(f"[PM-EXEC] Background cancel proof check failed for {oid}: {exc_bg}")
+    return False
+
 

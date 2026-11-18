@@ -2915,7 +2915,21 @@ def finish_nr2_subset_convert_arb(
         avail_yes_bids.append(sum(x["size"] for x in bids_y_pre[:3]))
 
     est_sum_px = max(0.50, sum(asks_i[0]["price"] for _, asks_i in best_asks))
-    avail_caps = [min(avail_per_leg) / 1.15, budget / est_sum_px]
+    from src.polymarket_research.stage_c_zero_loss_velocity import compute_depth_adaptive_atomic_r0_clip_usd
+    from src.polymarket_research.riskless_protocol_v2_expansion import compute_reconciled_concentration_nav_usd
+
+    _rec_nav_nr2 = compute_reconciled_concentration_nav_usd(harvester, now_ts=now_ts)
+    _depth_usd_nr2 = min(avail_per_leg) * est_sum_px
+    if avail_yes_bids:
+        _depth_usd_nr2 = min(_depth_usd_nr2, min(avail_yes_bids) * est_sum_px)
+    _eff_budget_nr2 = compute_depth_adaptive_atomic_r0_clip_usd(
+        budget_usd=budget,
+        avail_depth_usd=_depth_usd_nr2,
+        reconciled_nav_usd=_rec_nav_nr2,
+        base_clip_usd=20.0,
+        depth_safety_mult=1.50,
+    ) if _rec_nav_nr2 >= 150.0 else float(budget)
+    avail_caps = [min(avail_per_leg) / 1.15, _eff_budget_nr2 / est_sum_px]
     if avail_yes_bids:
         avail_caps.append(min(avail_yes_bids) / 1.15)
     sh_int = int(math.floor(min(avail_caps)))
@@ -3183,3 +3197,189 @@ def finish_nr2_subset_convert_arb(
                 harvester.active_positions[l_tid] = pos_no
         harvester.save_state()
     return {"executed": True, "result": c_res, "leg_trade_ids": []}
+
+
+def attempt_onchain_batch_redemptions_impl(
+    executor: Any,
+    redeem_specs: List[Dict[str, Any]],
+) -> Optional[Tuple[str, List[str]]]:
+    """
+    OPT-001 Multi-Condition Atomic Redemption Batcher:
+    Packs up to 8 settled `redeemPositions` calls (+ 1 inline `USDC.e -> pUSD` wrap when needed)
+    into a SINGLE Relayer V2 / Proxy transaction (`batch_redeem:{count}:{first_cond}`), consuming
+    1 daily Builder Relayer quota slot instead of N (`3x-8x` quota compression, 100% R0 atomic).
+    Each item in `redeem_specs`: `{"condition_id": str, "neg_risk": Optional[bool]}`.
+    Returns `(tx_hash, redeemed_condition_ids)` strictly after dispatch/receipt verification.
+    """
+    raw_sig_type = getattr(executor, "signature_type", None)
+    sig_type = 1 if raw_sig_type is None else int(raw_sig_type)
+    if getattr(executor, "dry_run", True) or not redeem_specs or len(redeem_specs) < 2 or sig_type not in (0, 1, 2, 3):
+        return None
+    if executor.should_defer_relayer_v2_op("batch_redeem:precheck")[0]:
+        return None
+    b_key = (os.getenv("POLY_BUILDER_API_KEY") or os.getenv("BUILDER_API_KEY") or "").strip()
+    if sig_type == 3 and not b_key:
+        return None
+    if sig_type == 2 and getattr(executor, "_funder_is_gnosis_safe", None) is False:
+        return None
+    pk_local = str(getattr(executor, "private_key", "") or "").strip()
+    funder_raw = str(getattr(executor, "funder_address", "") or "").strip()
+    if not pk_local or not funder_raw:
+        return None
+    try:
+        from web3 import Web3
+
+        w3 = get_fast_polygon_web3(timeout=5.0)
+        funder_cs = Web3.to_checksum_address(funder_raw)
+        signer_cs = Web3.to_checksum_address(w3.eth.account.from_key(pk_local).address)
+        if sig_type in (0, 1, 2):
+            gas_payer_cs = funder_cs if sig_type == 0 else signer_cs
+            if w3.eth.get_balance(gas_payer_cs) < int(0.05 * 1e18):
+                return None
+
+        ctf_abi = [
+            {"inputs": [{"name": "collateralToken", "type": "address"}, {"name": "parentCollectionId", "type": "bytes32"}, {"name": "conditionId", "type": "bytes32"}, {"name": "indexSets", "type": "uint256[]"}], "name": "redeemPositions", "outputs": [], "stateMutability": "nonpayable", "type": "function"},
+            {"inputs": [{"name": "parentCollectionId", "type": "bytes32"}, {"name": "conditionId", "type": "bytes32"}, {"name": "indexSet", "type": "uint256"}], "name": "getCollectionId", "outputs": [{"name": "", "type": "bytes32"}], "stateMutability": "view", "type": "function"},
+            {"inputs": [{"name": "collateralToken", "type": "address"}, {"name": "collectionId", "type": "bytes32"}], "name": "getPositionId", "outputs": [{"name": "", "type": "uint256"}], "stateMutability": "pure", "type": "function"},
+            {"inputs": [{"name": "owner", "type": "address"}, {"name": "id", "type": "uint256"}], "name": "balanceOf", "outputs": [{"name": "", "type": "uint256"}], "stateMutability": "view", "type": "function"},
+            {"inputs": [{"name": "conditionId", "type": "bytes32"}], "name": "payoutDenominator", "outputs": [{"name": "", "type": "uint256"}], "stateMutability": "view", "type": "function"},
+            {"inputs": [{"name": "conditionId", "type": "bytes32"}, {"name": "index", "type": "uint256"}], "name": "payoutNumerators", "outputs": [{"name": "", "type": "uint256"}], "stateMutability": "view", "type": "function"},
+        ]
+        nr_abi = [
+            {"inputs": [{"name": "_conditionId", "type": "bytes32"}, {"name": "_amounts", "type": "uint256[]"}], "name": "redeemPositions", "outputs": [], "stateMutability": "nonpayable", "type": "function"},
+        ]
+        ctf_cs = Web3.to_checksum_address(executor.CTF_ADDRESS)
+        ctf = w3.eth.contract(address=ctf_cs, abi=ctf_abi)
+        nr_cs = Web3.to_checksum_address(executor.NEG_RISK_ADAPTER_ADDRESS)
+        nr_contract = w3.eth.contract(address=nr_cs, abi=nr_abi)
+        wcol_cs = Web3.to_checksum_address(executor.NEG_RISK_WRAPPED_COLLATERAL)
+
+        batch_targets: List[Tuple[str, str]] = []
+        redeemed_cids: List[str] = []
+        seen_cids: set[str] = set()
+        expected_usdce_delta_raw = 0
+        needs_post_wrap = False
+
+        for spec in redeem_specs[:8]:
+            cid = str(spec.get("condition_id") or "").strip()
+            if not cid or cid.lower() in seen_cids:
+                continue
+            if executor.should_defer_relayer_v2_op(cid)[0]:
+                continue
+            seen_cids.add(cid.lower())
+            nr_flag = spec.get("neg_risk")
+            cond_bytes = bytes.fromhex(cid.lower().replace("0x", "").rjust(64, "0"))
+            try:
+                payout_den = int(ctf.functions.payoutDenominator(cond_bytes).call())
+                if payout_den <= 0:
+                    continue
+                n0 = int(ctf.functions.payoutNumerators(cond_bytes, 0).call())
+                n1 = int(ctf.functions.payoutNumerators(cond_bytes, 1).call())
+                payout_nums = (n0, n1) if (0 <= n0 <= payout_den and 0 <= n1 <= payout_den and (n0 + n1) <= payout_den) else None
+            except Exception:
+                continue
+
+            cond_added = False
+            if nr_flag is not False:
+                try:
+                    b_yes = int(ctf.functions.balanceOf(funder_cs, ctf.functions.getPositionId(wcol_cs, ctf.functions.getCollectionId(b"\x00" * 32, cond_bytes, 1).call()).call()).call())
+                    b_no = int(ctf.functions.balanceOf(funder_cs, ctf.functions.getPositionId(wcol_cs, ctf.functions.getCollectionId(b"\x00" * 32, cond_bytes, 2).call()).call()).call())
+                    if b_yes > 0 or b_no > 0:
+                        nr_hex = (
+                            nr_contract.encode_abi("redeemPositions", args=[cond_bytes, [b_yes, b_no]])
+                            if hasattr(nr_contract, "encode_abi")
+                            else nr_contract.encodeABI(fn_name="redeemPositions", args=[cond_bytes, [b_yes, b_no]])
+                        )
+                        batch_targets.append((nr_cs, nr_hex))
+                        cond_added = True
+                        needs_post_wrap = True
+                        if payout_nums is not None and payout_den > 0:
+                            expected_usdce_delta_raw += (b_yes * payout_nums[0]) // payout_den + (b_no * payout_nums[1]) // payout_den
+                except Exception:
+                    pass
+
+            if nr_flag is not True:
+                for col_hex in (executor.PUSD_ADDRESS, executor.USDC_E_ADDRESS):
+                    try:
+                        col_cs = Web3.to_checksum_address(col_hex)
+                        b_idx = [
+                            int(ctf.functions.balanceOf(funder_cs, ctf.functions.getPositionId(col_cs, ctf.functions.getCollectionId(b"\x00" * 32, cond_bytes, idx).call()).call()).call())
+                            for idx in (1, 2)
+                        ]
+                        if b_idx[0] > 0 or b_idx[1] > 0:
+                            ctf_hex = (
+                                ctf.encode_abi("redeemPositions", args=[col_cs, b"\x00" * 32, cond_bytes, [1, 2]])
+                                if hasattr(ctf, "encode_abi")
+                                else ctf.encodeABI(fn_name="redeemPositions", args=[col_cs, b"\x00" * 32, cond_bytes, [1, 2]])
+                            )
+                            batch_targets.append((ctf_cs, ctf_hex))
+                            cond_added = True
+                            if col_cs.lower() == executor.USDC_E_ADDRESS.lower():
+                                needs_post_wrap = True
+                                if payout_nums is not None and payout_den > 0:
+                                    expected_usdce_delta_raw += (b_idx[0] * payout_nums[0]) // payout_den + (b_idx[1] * payout_nums[1]) // payout_den
+                    except Exception:
+                        continue
+
+            if cond_added:
+                redeemed_cids.append(cid)
+
+        if len(redeemed_cids) < 2 or not batch_targets:
+            return None
+
+        batch_tag = f"batch_redeem:{len(redeemed_cids)}:{redeemed_cids[0][:14].lower()}"
+        wrapped_inline = False
+        tx_h: Optional[str] = None
+        if sig_type in (1, 3) and expected_usdce_delta_raw > 0:
+            try:
+                erc20_abi = [
+                    {"inputs": [{"name": "a", "type": "address"}], "name": "balanceOf", "outputs": [{"name": "", "type": "uint256"}], "stateMutability": "view", "type": "function"},
+                    {"inputs": [{"name": "o", "type": "address"}, {"name": "s", "type": "address"}], "name": "allowance", "outputs": [{"name": "", "type": "uint256"}], "stateMutability": "view", "type": "function"},
+                ]
+                usdce_c = w3.eth.contract(address=Web3.to_checksum_address(executor.USDC_E_ADDRESS), abi=erc20_abi)
+                pre_usdce_raw = max(0, int(usdce_c.functions.balanceOf(funder_cs).call()))
+                alw_raw = max(0, int(usdce_c.functions.allowance(funder_cs, Web3.to_checksum_address(executor.PUSD_WRAPPER_ADDRESS)).call()))
+                wrap_calls = executor.encode_pusd_wrap_calls(
+                    funder_address=funder_cs,
+                    amount_raw=pre_usdce_raw + expected_usdce_delta_raw,
+                    current_allowance_raw=alw_raw,
+                )
+                if wrap_calls:
+                    tx_h = executor._dispatch_funder_calls(
+                        w3, Web3, pk_local, sig_type, funder_cs, signer_cs, batch_targets + wrap_calls, batch_tag
+                    )
+                    if tx_h:
+                        wrapped_inline = True
+            except Exception:
+                tx_h = None
+
+        if not tx_h:
+            tx_h = executor._dispatch_funder_calls(
+                w3, Web3, pk_local, sig_type, funder_cs, signer_cs, batch_targets, batch_tag
+            )
+        if not tx_h:
+            return None
+
+        wait_fn = getattr(w3.eth, "wait_for_transaction_receipt", None)
+        mined_ok = False
+        if callable(wait_fn):
+            try:
+                rc = wait_fn(tx_h, timeout=30, poll_latency=1.2)
+                if isinstance(rc, dict) and rc.get("status") is not None:
+                    if int(rc.get("status", 0)) != 1:
+                        return None
+                    mined_ok = True
+            except Exception:
+                pass
+        cd_map = executor.__dict__.setdefault("_relayer_redemption_cooldown", {})
+        now_cd = time.time()
+        for r_cid in redeemed_cids:
+            cd_map[str(r_cid).lower()] = now_cd + 180.0
+        if mined_ok and needs_post_wrap and not wrapped_inline:
+            executor.wrap_idle_usdce_to_pusd(min_usd=0.50)
+        executor.sync_clob_collateral_allowance()
+        return tx_h, redeemed_cids
+    except Exception as exc_br:
+        logger.debug(f"Batch on-chain redemption skipped: {exc_br}")
+        return None
+
