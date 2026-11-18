@@ -120,6 +120,7 @@ AUTHORITATIVE_RECONCILED_FLOOR_NAV_USD: float = 48.695132
 AUTHORITATIVE_MARK_TO_BID_NAV_USD: float = 48.834132
 AUTHORITATIVE_FROZEN_KMIA_COST_USD: float = 50.510000
 AUTHORITATIVE_BOOK_EQUITY_FORBIDDEN_FOR_SIZING_USD: float = 99.205132
+CURRENT_SCALE_RECONCILED_NAV_USD: float = 263.941518
 
 MONTHLY_INFRA_COST_USD: float = 24.67
 DAILY_INFRA_COST_USD: float = round(MONTHLY_INFRA_COST_USD / 30.0, 6)       # $0.822333 / day
@@ -127,6 +128,12 @@ HOURLY_INFRA_COST_USD: float = round(MONTHLY_INFRA_COST_USD / 720.0, 6)     # $0
 LIVE_INFRA_HURDLE_BPS_PER_HR: float = round(
     (HOURLY_INFRA_COST_USD / AUTHORITATIVE_LIVE_CASH_PUSD) * 10_000.0, 4
 )  # +7.0364 bps/hr on $48.70 liquid cash
+
+
+def compute_infra_hurdle_bps_per_hr(nav_usd: float = CURRENT_SCALE_RECONCILED_NAV_USD) -> float:
+    """Returns portfolio-wide infrastructure breakeven hurdle in bps/hr for any reconciled NAV."""
+    nav = max(1e-6, float(nav_usd))
+    return round((HOURLY_INFRA_COST_USD / nav) * 10_000.0, 4)
 
 DEFAULT_D007_EVENT_CONCENTRATION_PCT: float = 0.15
 DEFAULT_UMA_STANDARD_LIVENESS_SEC: float = 7200.0       # 2.0h standard UMA OO V2 / MOOV2 liveness

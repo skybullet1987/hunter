@@ -37,9 +37,9 @@
 - **Decision:** Any routine/SPECI METAR carrying the FMH-1 trailing `$` maintenance indicator sets `has_maintenance_indicator=True` and blocks intraday `is_solar_lock` and `W_PRUNE1_DEAD_NO_BOND` snipes; stations without verified `T`-group tenth-degree remarks require a conservative `±0.55°C` rounding interval.
 - **Code Enforcement:** [weather_metar_engine.py](file:///C:/Users/Anton/source/repos/Dominus/src/polymarket_research/weather_metar_engine.py).
 
-### `D-007` — Unified Correlated-Event Concentration Cap (`15%` NAV) & `< $500` Multi-Leg Quarantine
-- **Status:** `ENFORCED` (`SCALE` Tier: `<= $39.60` per correlated event at `$264.02` reconciled equity)
-- **Decision:** Canonical event grouping keys weather events by `WXSTATION:{icao}`, crypto by `CRYPTO:{asset}`, and oracle questions by canonical `condition_id`, enforcing a strict **`<= 15.0%` reconciled NAV cap** across all sleeves combined. Sequential `>= 3`-leg non-atomic CLOB taker bundles remain quarantined below `$500` NAV unless atomic on-chain (`NegRiskAdapter`) or wallet-inventory-backed.
+### `D-007` — Correlated-Event Carry Cap (`15%` NAV), Instant-Merge `R0` Decoupling (`35%` NAV) & `< $500` Multi-Leg Quarantine
+- **Status:** `UPDATED IN v10.1` (`2026-11-18 UTC`: `<= 15%` = `~$40.48` on carry/held exposure; `<= 35%` = `~$94.45` on zero-oracle-wait instant merges at `$269.85` NAV)
+- **Decision:** Canonical event grouping keys weather events by `WXSTATION:{icao}`, crypto by `CRYPTO:{asset}`, and oracle questions by canonical `condition_id`, enforcing a strict **`<= 15.0%` reconciled NAV cap** across all `BOND1`, `BOND2`, `MKR_LOCK1`, weather, and held-to-resolution carry sleeves combined. Zero-oracle-wait instant-merge `0%`-fee `C1` (`mergePositions`) and pure-cash atomic `NegRiskAdapter` conversions (`NR2_PURE_CASH_CONVERT`, `NR2_SUBSET_LIQUID_YES_CONVERT`, `NR_M1_DEAD_SEED_OVERROUND`), which recycle `pUSD` cash immediately on-chain (`<5s`, `$0.00` open UMA carry), scale up to `instant_merge_r0_max_nav_pct = 0.35` (`35%` NAV, subject to `>= 1.50x` L2 depth and `max(4% NAV, $20.00)` free cash reserve). Sequential `>= 3`-leg non-atomic CLOB taker bundles remain quarantined below `$500` NAV unless atomic on-chain (`NegRiskAdapter`) or wallet-inventory-backed.
 
 ### `D-008` — Ontario (`CA-ON`) Jurisdiction Gate & Factual Venue Separation
 - **Status:** `ENFORCED` (`Stage G` 6-venue read-only shadow certification active)
@@ -63,3 +63,9 @@
   1. Establishes [`ops/autonomy/`](file:///C:/Users/Anton/source/repos/Dominus/ops/autonomy/AUTONOMY_CHARTER.md) and [`profit_orchestrator.py`](file:///C:/Users/Anton/source/repos/Dominus/src/paa_os/profit_orchestrator.py) as the canonical persistent orchestration and 24/7 supervision state bridge across recurring 6-hour Antigravity `/automation` cycles (`America/Toronto`, `pro` model) and `src/paa_os/` (`PAADirector`, `PAAMonitor`, `PAAIndependentSupervisor`).
   2. Enforces dual mutual exclusion (`AtomicMissionLock` + SQLite `execution_locks`), SHA-256 structured event deduplication, quantitative EV-per-risk backlog ranking, and stateless resume across session boundaries.
   3. Persists Polymarket Relayer V2 Builder daily submission counts and 429 reset timestamps atomically in `data/polymarket/relayer_v2_quota_state.json` with a `45/100` daily entry cap so daemon restarts and multi-process redemptions never erase the daily `55-tx` exit reserve guard.
+
+### `D-013` — Permanent `kraken-finland` (`europe-north1-b`) Geography & Passive `168h` `Stage G` Non-Interference
+- **Status:** `LOCKED OPERATIONAL INVARIANT` (`2026-11-18 UTC`)
+- **Decision:**
+  1. **Fixed Host Geography:** Production execution permanently resides on `kraken-finland` (`europe-north1-b`, Finland) because UK (`eu-west-2`) and surrounding EU jurisdictions are Polymarket geo-blocked. Autonomous agents and orchestrator cycles must NEVER propose migrating to UK/geo-blocked EU regions (`evaluate_candidate_economics` rejects geo-blocked migration items) and must optimize specifically for `~30ms`-tolerant single-venue Polymarket `R0` edges (FIFO `#1` `0%`-fee Maker locks/rebates, `D1`/`CAL1`/`COND1`/`SP3` dominance boxes, and atomic CTF/NegRisk conversions).
+  2. **Passive `Stage G` Data Collection:** `polymarket-cross-venue-shadow.service` (`Stage G` / `ForecastEx` / `STX`) operates strictly in uninterrupted `168h` passive background telemetry collection; deployments and optimization cycles must NEVER touch or restart `polymarket-cross-venue-shadow.service`.

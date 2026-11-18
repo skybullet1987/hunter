@@ -90,11 +90,11 @@ To prevent unauthorized risk expansion while maximizing legitimate capital deplo
 - **Unencumbered Cash Reserve Floor:** Minimum **`4.0%` liquid cash reserve** (`~$10.56` at `$263.94`) must remain completely unencumbered to ensure liquidity for atomic merges, unwinds, and transaction processing.
 - **Gatling Fast-Gun Reserve:** Dedicated **`$20.00` to `$22.00` reserve** (`gatling_fast_gun_reserve_usd: 20.0`, `gatling_scale_fast_gun_reserve_max_usd: 22.0`) earmarked for high-conviction, low-latency R0 arbitrage opportunities.
 
-### 4.3 Correlated-Event Concentration Limits
-- **Maximum Single-Event Concentration:** **`15.0%` of reconciled NAV** across all active trading sleeves combined (`max_correlated_oracle_event_nav_pct = 0.15`).
-- **Current Hard Concentration Ceiling:** **`$39.59` per correlated event** at `$263.94` NAV (updated from historical seed-tier `$7.11`).
+### 4.3 Correlated-Event Concentration Limits & Instant-Merge `R0` Decoupling
+- **Maximum Correlated Carry / Held-to-Resolution Concentration:** **`15.0%` of reconciled NAV** across all `BOND1`, `BOND2`, `MKR_LOCK1`, weather, and held-to-resolution sleeves combined (`max_correlated_oracle_event_nav_pct = 0.15`, `~$40.48` at `$269.85` NAV).
+- **Zero-Oracle-Wait Instant-Merge `R0` Utilization (`PCL-013`):** Non-weather instant-merge `0%`-fee `C1` (`mergePositions`) and pure-cash atomic `NegRiskAdapter` conversions (`NR2_PURE_CASH_CONVERT`, `NR2_SUBSET_LIQUID_YES_CONVERT`, `NR_M1_DEAD_SEED_OVERROUND`), which settle back to `pUSD` cash on-chain in `<5s` with zero UMA oracle lockup, may utilize up to **`35.0%` of reconciled NAV** (`instant_merge_r0_max_nav_pct = 0.35`, `~$94.45` at `$269.85` NAV, strictly within the `1.0x` spot-collateralized envelope, `>= 1.50x` L2 depth cushion, and `max(4% NAV, $20.00)` free cash reserve).
 - **Canonical Event Grouping Keys:**
-  - Weather stations: Grouped by `WXSTATION:{icao}` across all dates and measurement bands.
+  - Weather stations: Grouped by `WXSTATION:{icao}` across all dates and measurement bands (`<= 15.0%` NAV always).
   - Crypto markets: Grouped by `CRYPTO:{asset}` (e.g., `CRYPTO:BTC`, `CRYPTO:ETH`).
   - Oracle questions: Grouped by canonical Polymarket `condition_id` / question hash.
 
@@ -104,7 +104,7 @@ Under the active `SCALE` equity tier, order sizing is governed by mathematically
 | Sleeve / Order Type | Sizing Parameter | SCALE Limit (USD) | Execution Rules & Safeguards |
 | :--- | :--- | :--- | :--- |
 | **Dominance Box (D1)** | `gatling_base_clip_d1_usd` | **`$22.00`** | Pairs must satisfy `cost <= $0.990` (`$0.9925` for short-TTE <= 180s). |
-| **Core Box (C1 Complete Set)** | `gatling_base_clip_core_usd` | **`$20.00`** | Binary complete sets; parallel FOK `cost <= $0.991`; gasless Relayer merge. |
+| **Core Box (C1 Complete Set)** | `gatling_base_clip_core_usd` | **`$42.00`** | `0%`-fee single-condition binary complete sets (`<= 35%` NAV instant-merge); parallel FOK `cost <= $0.991`; gasless Relayer merge. |
 | **Bridge Box Arbitrage** | `gatling_base_clip_bridge_usd` | **`$18.50`** | Bridged 0-fee sweeper; minimum net edge `15.0 bps`. |
 | **Single-Leg Maker Anchor (SLL)** | `sll_zero_ask_max_clip_usd` | **`$13.00`** | Zero-ask sub-markets; sticky FIFO Rank #1 hold; min hold 120s–900s. |
 | **Active-Ask SLL Top-Up** | `sll_active_ask_max_topup_usd` | **`$32.00`** | Maximum cumulative maker size on confirmed active-ask sub-markets. |
@@ -227,7 +227,7 @@ In strict accordance with Requirement R8 ("If any mandate parameter is missing, 
 
 - **Standing Live Trading Authorization:** **ACTIVE FOR VALIDATED R0 SLEEVES.**
 - **Approved Capital Ceiling:** **`$263.94` pUSD.**
-- **Maximum Correlated-Event Exposure:** **`$39.59` (15% reconciled NAV).**
+- **Maximum Correlated-Event Carry Exposure:** **`~$40.48` (`15%` reconciled NAV; `35%` NAV = `~$94.45` strictly for non-weather `0%`-fee instant-merge `C1` & pure-cash atomic `NegRiskAdapter` conversions).**
 - **Maximum Leverage:** **`1.0x` (Strictly spot collateralized).**
 - **Primary Venue:** **Polymarket on Polygon PoS (`chain_id=137`).**
 - **Directional Alpha Sleeves:** **100% Locked in Shadow Research.**

@@ -1,9 +1,9 @@
-# DOMINUS v9.0 — Live Operations & Daily Command Center Report
+# DOMINUS v10.1 — Live Operations & Daily Command Center Report
 
-- **Report Generated (UTC):** `2026-11-16 00:47 UTC` (`2026-11-15 19:47 EST` | Command Center `--once --json` Probe: `2026-11-16 00:38:01 UTC` / `19:38:01 EST`)
-- **Command Center Probe:** [dominus_command_center.py](file:///C:/Users/Anton/source/repos/Dominus/scripts/dominus_command_center.py) (`ProbeRSS = 19.27 MiB` anon / `35.10 MiB` `VmRSS` — well below `< 40 MiB` `D-010` host safety ceiling)
-- **Production Host (`kraken-finland`):** Physical RAM `3,907 MiB` (`1,791 MiB` idle `MemAvailable`, `1,127–1,209 MiB` during 329k-market sweep; `Swap: 0 / 4,095 MiB` used; **`MemorySwapMax=0`** & `0` `50-cpu-pin.conf` single-core pins across all core & auxiliary/PAA `--user` units)
-- **Operating Mode & Jurisdiction:** `RISKLESS_PAA` (`directional.riskless_only_mode = true`, `proposal_only_live_promotion = true`, Jurisdiction Gate = `CA-ON`, Equity Tier = `SCALE`)
+- **Report Generated (UTC):** `2026-11-18 05:25 UTC` (`2026-11-18 00:25 EST` | Command Center v10.1 Zero-Phantom-Loss Overhaul `PCL-012`..`PCL-014`)
+- **Command Center Probe:** [dominus_command_center.py](file:///C:/Users/Anton/source/repos/Dominus/scripts/dominus_command_center.py) (`ProbeRSS < 22 MiB` anon — well below `< 40 MiB` `D-010` host safety ceiling; `$0.00` wallet cash discrepancy, `ENTRY_NOT_EXECUTED_VERIFIED` zero-fill stubs excluded, `38W / 0L = 100.0%` completed `R0` boxes/locks separated from `legging_unwind_count`, epoch-reconciled `hwm_usd`, `lp_2a_max_slots = 0`, `max_concurrent_positions = 26`, `instant_merge_r0_cap_35pct_usd = $94.45`)
+- **Production Host (`kraken-finland`, Fixed Permanently Per `D-013`):** `europe-north1-b` (UK/`eu-west-2` & surrounding EU geo-blocked); Physical RAM `3,907 MiB` (`MemorySwapMax=0`, `0` single-core pins; `polymarket-cross-venue-shadow.service` strictly untouched in `168h` passive `Stage G` collection)
+- **Operating Mode & Jurisdiction:** `RISKLESS_PAA` (`directional.riskless_only_mode = true`, `standing_r0_mandate_graduation_enabled = true`, `enable_inventory_backed_maker_completion = true`, `enable_v10_bounded_floor_maker_completion = false` [R1 shadow-only], Jurisdiction Gate = `CA-ON`, Equity Tier = `SCALE`)
 
 ---
 
@@ -22,7 +22,7 @@
 - **Active v9.0 Capital Deployment (`PID 1046237`, `0` Open Inventory / `0` Active `KMIA` Disputes):**
   - Within `18` minutes of the `00:19:50Z` v9.0 rollout, active quoting expanded `2.34x` from `1` slot (`$38.65`, `14.6%`) to **`7` live CLOB FIFO Rank #1 Maker slots (`$90.35` quoting = `34.2%` utilization; `$173.59` free cash)** generating **`+$0.64` resting redeem edge** at **`44.17 bps/hr` live** (**`15.12 bps/hr` portfolio-wide — `11.6x` the `+1.30 bps/hr` VM breakeven hurdle**).
   - **Empirical Proof of `Reason #1` & `Reason #4` Fixes in Live CLOB Orders:** Resting 0-ask post-clinch quotes on `Mavericks vs. Celtics` (`1H O/U 105.5`, `1H O/U 103.5`, etc.) size at **`$12.88–$12.90` (`<= $13.00` clip cap — `3` sub-markets per game within the `$39.59` `15%` event cap)** and hold FIFO `#1` cleanly (`age_sec = 889s` — zero `20.0s` 0-ask cancel-repost churn!).
-  - **Dynamic `SCALE` Tier & Fan-Out Caps:** `fast_gun_reserve_usd = $20.00` (`gatling_fast_gun_reserve_cap_usd = $22.00`), `maker_pool_cap_usd = $243.94` (`92.4%`), `per_event_cap_15pct_usd = $39.59`, `sll_maker_max_slots = 22`, `mkr_lock1_max_slots = 12`, `lp_2a_max_slots = 2` (`lp_2a_active_slots = 0`, `lp_2a_candidates_count = 13`), `max_total_slots = 26`, `target_quoting_fanout_slots = 22`, `ws_watch_tokens = 572` across 6-shard WS.
+  - **Dynamic `SCALE` Tier & Fan-Out Caps:** `fast_gun_reserve_usd = $20.00` (`gatling_fast_gun_reserve_cap_usd = $22.00`), `maker_pool_cap_usd = $243.94` (`92.4%`), `per_event_cap_15pct_usd = $39.59`, `instant_merge_r0_cap_35pct_usd = $94.45`, `sll_maker_max_slots = 22`, `mkr_lock1_max_slots = 12`, `lp_2a_max_slots = 0` (`lp_2a_active_slots = 0`, `lp_2a_candidates_count = 13`), `max_total_slots = 26`, `target_quoting_fanout_slots = 22`, `ws_watch_tokens = 572` across 6-shard WS.
 
 ---
 

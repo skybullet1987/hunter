@@ -243,12 +243,12 @@ class TestV66MaxProfitRisklessUnlock(unittest.IsolatedAsyncioTestCase):
         )
         self.assertIsNone(thin_cand)
 
-        # 1b) 18-share book with only 20 bps edge (0.499 + 0.499 = 0.9980 > 0.9910) -> MUST also be rejected!
+        # 1b) 18-share book with only 15 bps edge (0.4995 + 0.4990 = 0.9985 < c1_ws_live_min_net_edge_bps) -> MUST also be rejected!
         tight_cand = eval_ws_c1_complete_set_impl(
             hv,
             "tok_y",
-            bk_tok={"asks": [{"price": "0.499", "size": "18"}], "bids": [{"price": "0.501", "size": "20"}]},
-            bk_other={"asks": [{"price": "0.499", "size": "18"}], "bids": [{"price": "0.501", "size": "20"}]},
+            bk_tok={"asks": [{"price": "0.4995", "size": "18"}], "bids": [{"price": "0.501", "size": "20"}]},
+            bk_other={"asks": [{"price": "0.4990", "size": "18"}], "bids": [{"price": "0.501", "size": "20"}]},
             now_ts=1795000002.0,
         )
         self.assertIsNone(tight_cand)

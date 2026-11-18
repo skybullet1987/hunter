@@ -296,6 +296,11 @@ DEFAULT_HOLISTIC_CONFIG: Dict[str, Any] = {
         "carry_recycle_max_victim_bps_hr": 60.0,
         "carry_recycle_min_velocity_mult": 2.5,
         "carry_recycle_min_bps_hr_delta": 75.0,
+        "standing_r0_mandate_graduation_enabled": True,
+        "instant_merge_r0_max_nav_pct": 0.35,
+        "enable_v10_bounded_floor_maker_completion": False,
+        "v10_bounded_floor_maker_min_edge_bps": 12.0,
+        "dormant_ws_rescan_max_tokens": 1200,
     },
     "shadow_governance": {
         "enable_btc_5m_sniper_shadow": False,
@@ -464,6 +469,12 @@ def _deep_merge_validated(defaults: Dict[str, Any], raw: Dict[str, Any]) -> Dict
         raise ValueError("riskless_boxes.carry_recycle_min_velocity_mult must be in [1.25, 10.0]")
     if not (10.0 <= float(b_cfg.get("carry_recycle_min_bps_hr_delta", 75.0)) <= 300.0):
         raise ValueError("riskless_boxes.carry_recycle_min_bps_hr_delta must be in [10.0, 300.0]")
+    if not (0.15 <= float(b_cfg.get("instant_merge_r0_max_nav_pct", 0.35)) <= 0.45):
+        raise ValueError("riskless_boxes.instant_merge_r0_max_nav_pct must be in [0.15, 0.45]")
+    if not (5.0 <= float(b_cfg.get("v10_bounded_floor_maker_min_edge_bps", 12.0)) <= 100.0):
+        raise ValueError("riskless_boxes.v10_bounded_floor_maker_min_edge_bps must be in [5.0, 100.0]")
+    if not (64 <= int(b_cfg.get("dormant_ws_rescan_max_tokens", 1200)) <= 2400):
+        raise ValueError("riskless_boxes.dormant_ws_rescan_max_tokens must be in [64, 2400]")
     return out
 
 

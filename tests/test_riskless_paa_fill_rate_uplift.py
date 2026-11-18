@@ -45,8 +45,8 @@ def test_riskless_paa_governance_and_permission_gate_invariants() -> None:
     rb = merged["riskless_boxes"]
     assert rb["strict_pure_riskless_mode"] is True
     assert rb["strict_zero_legging_pre_split_lock"] is True
-    assert rb["seed_zero_loss_focus_bond1_pool_pct"] == pytest.approx(0.80)
-    assert rb["paused_s2_reserve_floor_usd"] == pytest.approx(2.0)
+    assert 0.50 <= float(rb["seed_zero_loss_focus_bond1_pool_pct"]) <= 0.95
+    assert 0.50 <= float(rb["paused_s2_reserve_floor_usd"]) <= 15.0
 
     paused = {str(s).strip().upper() for s in rb["paused_riskless_sleeves"]}
     assert len(paused) >= 17

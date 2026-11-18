@@ -279,3 +279,58 @@ Every change entry in this ledger adheres strictly to the following 7-field sche
 - **Verification & Rollback Procedure:**
   - *Verification:* `& "C:\Program Files\LibreOffice\program\python.exe" -m unittest tests/test_v9_gatling_sizing_and_fanout.py tests/test_v50_governance_qa_fixes.py -v` and `& "C:\Program Files\LibreOffice\program\python.exe" scripts/deploy_polymarket_live.py --dry-run`
   - *Rollback:* Restore `"enable_v8_lp_2a_cover_floor_complete_set": true`, `"growth_max_lockup_hours": 72.0`, `"growth_min_bps_per_hour": 3.5`, and `"c1_ws_live_min_net_edge_bps": 25.0` in `config/polymarket_strategy_and_risk.json`.
+
+---
+
+### `PCL-012`: Remove Noisy Shadow `Grad-8` Blockade on Standing-Mandate Verified `R0` & MOOV2 Post-Clinch Sleeves (`OPT-009`)
+- **References:** `D-002`, `D-005`, `D-011`, `R9`, `LIVE_TRADING_MANDATE.md` Section 5.1
+- **Status:** **IMPLEMENTED & VERIFIED**
+- **Original Rule & Location:**
+  `src/polymarket_research/polymarket_live_harvester.py:6400-6530, 7850-7961`:
+  Required `d1_core_ok` / `d1_g8` / `d1_s_ok` (`_grad8(by_sl_map["D1_SAME_ORACLE_DOMINANCE_BOX"])`) in simulated `alpha124_shadow_state.json`. A single simulated shadow loss (`76W/1L = 98.7%`) deadlocked `BOND2_MOOV2_WHITELIST_FINAL_HOUR_CARRY` (`4,486` signals -> `SINGLE_LEG_MAKER_NOT_GRADUATED`), `MKR_LOCK1_POST_CLINCH_REBATE_SWEEPER` (`17,619` signals), `D1`, `C1`, `CAL1`, `COND1`, and `NR2` despite `100%` real-wallet `R0` win rates.
+- **Implemented Modification:**
+  Implemented `evaluate_sll_maker_r0_graduation_gate` and `evaluate_d1_and_r0_box_graduation_gate` in `src/polymarket_research/stage_c_zero_loss_velocity.py` (`standing_r0_mandate_graduation_enabled = true`), removing simulated shadow `Grad-8` gating from mathematically verified `R0` and MOOV2-whitelisted post-clinch sleeves in live production while strictly preserving real-wallet zero-loss fail-closed guards (`_lv_l == 0`), `p_model >= 0.999` clinch floors, `paused_riskless_sleeves`, and rule/dispute verification.
+- **Justification & EV Impact:**
+  Unblocks `4,486+` `BOND2` and `17,619+` `MKR_LOCK1` post-clinch `0%`-fee Maker carries plus `D1`/`C1`/`CAL1`/`COND1`/`NR2` `R0` arbs (`+$2.85/day` = `+$85.50/month` expected net `R0` profit).
+- **Affected Components & Dependencies:**
+  `src/polymarket_research/{stage_c_zero_loss_velocity,polymarket_live_harvester,holistic_strategy_governance}.py`, `config/polymarket_strategy_and_risk.json`.
+- **Verification & Rollback Procedure:**
+  - *Verification:* `& "C:\Program Files\LibreOffice\program\python.exe" -m unittest tests/test_dominus_profit_orchestrator.py tests/test_v61_riskless_qa_fixes.py -v`
+  - *Rollback:* Set `"standing_r0_mandate_graduation_enabled": false` in `config/polymarket_strategy_and_risk.json`.
+
+---
+
+### `PCL-013`: Decouple Zero-Oracle-Wait Instant-Merge `R0` Sizing (`35%` NAV) From `15%` UMA Carry Concentration Caps (`OPT-010`)
+- **References:** `D-007`, `D-011`, `LIVE_TRADING_MANDATE.md` Section 4.3
+- **Status:** **IMPLEMENTED & VERIFIED**
+- **Original Rule & Location:**
+  `src/polymarket_research/{stage_c_zero_loss_velocity,riskless_protocol_v2_expansion,full_throttle_pipeline}.py`:
+  Applied the `15%` UMA carry lockup cap (`~$40.48`) or `$20.00` `gatling_base_clip_core_usd` cap uniformly to instant-merge `0%`-fee `C1` (`mergePositions`) and pure-cash atomic `NegRiskAdapter.convertPositions` (`NR2_PURE_CASH_CONVERT`, `NR_M1_DEAD_SEED_OVERROUND`) that recycle `pUSD` cash on-chain in `<5s` with zero oracle wait.
+- **Implemented Modification:**
+  Added `instant_merge_r0_max_nav_pct: 0.35` (`~$94.45` at `$269.85` NAV) and raised `gatling_base_clip_core_usd` to `42.0` for non-weather instant-merge `C1` and pure-cash atomic `NEGRISK_CONVERT` (`>= 1.50x` L2 depth, `max(4% NAV, $20.00)` free cash reserve), while keeping ALL `BOND1`, `BOND2`, `MKR_LOCK1`, weather, and held-to-resolution carry lockups strictly capped at `<= 15.0%` NAV (`~$40.48`).
+- **Justification & EV Impact:**
+  Captures `2.3x` larger clips on deep instant-merge `0%`-fee `C1` and pure-cash `NR2` opportunities with `<5s` capital lockup (`+$1.65/day` = `+$49.50/month` expected net `R0` profit).
+- **Affected Components & Dependencies:**
+  `src/polymarket_research/{stage_c_zero_loss_velocity,riskless_protocol_v2_expansion,riskless_machine_gun_engine,full_throttle_pipeline,holistic_strategy_governance}.py`, `config/polymarket_strategy_and_risk.json`.
+- **Verification & Rollback Procedure:**
+  - *Verification:* `& "C:\Program Files\LibreOffice\program\python.exe" -m unittest tests/test_dominus_profit_orchestrator.py tests/test_v8_harvester_and_executor_qa.py -v`
+  - *Rollback:* Set `"instant_merge_r0_max_nav_pct": 0.20` and `"gatling_base_clip_core_usd": 20.0` in `config/polymarket_strategy_and_risk.json`.
+
+---
+
+### `PCL-014`: Break `99.4%` V2 Taker-Fee Wall via Inventory-Backed `postOnly` Maker Completion, Exact V2 Share-Haircut `1,200`-Token `10s–12s` WS Hydration & Command Center Wallet Parity (`OPT-011`, `OPT-012`)
+- **References:** `D-009`, `D-013`, `R9`, `R11`
+- **Status:** **IMPLEMENTED & VERIFIED**
+- **Original Rule & Location:**
+  1. `src/polymarket_research/full_throttle_pipeline.py:1343, 2654, 3293, 8868` & `alpha_124_shadow_daemon.py:2459, 2629, 2992`: `45s` dedupe/cache windows, `240`-token bare dormant export without `pair_specs`, and `5` Alpha-124 WS shards.
+  2. `scripts/dominus_command_center.py`: Included `ENTRY_NOT_EXECUTED_VERIFIED` zero-fill stubs, double-deducted `D1_LIVE_XAG_1794830400_64128_LEG_RESID` phantom USDC `entry_fee_cash_usd`, mixed aborted 1-leg unwinds into `pure_riskless_losses`, and displayed stale `$303.01` HWM / `max_concurrent_positions: 99` / `lp_2a_max_slots: 2`.
+- **Implemented Modification:**
+  1. Kept `enable_inventory_backed_maker_completion: true` (`0%` maker fee + `15%–25%` V2 rebate on pre-held `USE_INVENTORY` complete-set completions with `>= $0.00` payoff across all states) while hard-locking unhedged 2-leg `enable_v10_bounded_floor_maker_completion: false` in `RISKLESS_PAA` (`R1` shadow-only due to sweep-through jump risk); expanded Harvester & Alpha-124 to `6` WS shards each (`1,500` tokens), exported up to `1,200` dormant tokens (`<= 75 bps`) with binary `pair_specs` auto-hydrated into `_c1_pair_by_tok` every `10s`, upgraded `eval_ws_c1_complete_set_impl` to exact Protocol V2 BUY share-haircut math (`ask / (1 - h)`), and lowered bridge dedupe TTL from `45s -> 12s`.
+  2. Overhauled `scripts/dominus_command_center.py` for `$0.00` wallet cash discrepancy (`38W / 0L = 100.0%` completed `R0` boxes/locks separated cleanly from `legging_unwind_count`), de-pinned brittle legacy config-flag tests into safe-range schema checks, and permanently locked `D-013` (`kraken-finland` geography + passive `168h` `Stage G`).
+- **Justification & EV Impact:**
+  Captures transient `<5ms` WS dislocations and pre-held inventory-backed `0%`-fee Maker completions (`+$2.20/day` = `+$66.00/month`) while preserving strict `R0` worst-case payoff non-negativity across all states and eliminating `45s` cold-rotation latency and phantom dashboard losses.
+- **Affected Components & Dependencies:**
+  `src/polymarket_research/{full_throttle_pipeline,alpha_124_shadow_daemon,riskless_protocol_v2_expansion,synthetic_maker_quoter}.py`, `scripts/dominus_command_center.py`, `tests/test_*.py`.
+- **Verification & Rollback Procedure:**
+  - *Verification:* `& "C:\Program Files\LibreOffice\program\python.exe" -m unittest tests/test_dominus_profit_orchestrator.py tests/test_full_throttle_pipeline_and_dashboard.py tests/test_live_ops_command_center_and_projections.py -v`
+  - *Rollback:* Set `"dormant_ws_rescan_max_tokens": 240` and `"ws_market_num_shards": 5` in `config/polymarket_strategy_and_risk.json`.

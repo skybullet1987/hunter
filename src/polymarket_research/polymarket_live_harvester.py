@@ -6352,15 +6352,10 @@ class PolymarketLiveHarvester:
                 else:
                     return {"executed": False, "reason": _a124_err_d1 or "NO_ALPHA124_STATE"}
 
-            def _grad8(rec: Dict[str, Any]) -> bool:
-                raw_p = rec.get("realized_pnl_t1000_usd", rec.get("realized_pnl_usd", 0.0))
-                adj_pnl = rec.get("legging_adjusted_pnl_t1000_usd", raw_p)
-                return bool(
-                    int(rec.get("closed", 0) or 0) >= 8
-                    and float(rec.get("win_rate_pct", 0.0) or 0.0) >= 100.0
-                    and float(raw_p or 0.0) > 0.0
-                    and float(adj_pnl or 0.0) > 0.0
-                )
+            from src.polymarket_research.stage_c_zero_loss_velocity import (
+                _shadow_grad8_ok as _grad8,
+                evaluate_d1_and_r0_box_graduation_gate,
+            )
 
             _c_legs_fr = candidate_box.get("legs") or candidate_box.get("no_legs") or []
             _peek_fee_fn = getattr(self.executor, "peek_cached_fee_params", None)
@@ -6415,116 +6410,34 @@ class PolymarketLiveHarvester:
                 and bool(_rb_gov_m.get("enable_c1_gasless_batch_merge", True))
                 and (_merge_wallet_ok or (float(candidate_box.get("expiry_ts") or 0.0) - now_ts) <= 86400.0)
             )
-            own_grad = True
-            own_asset_grad = True
-            from src.polymarket_research.riskless_protocol_v2_expansion import PROTOCOL_V2_MATH_SLEEVES
-            _v3_7d = {"LP2_ELECTION_AND_CONDITIONAL_IMPLICATION_DAG", "CAL1_DEADLINE_SURVIVAL_AND_SCALAR_LADDER_BOX", "LP1_NFL_EXACT_MARGIN_AND_ML_SPREAD_BOX", "CRY_INC1_SAME_ORACLE_BINANCE_INCLUSION"}
-            _v3_mkr_clinch = {"MKR_LOCK1_POST_CLINCH_REBATE_SWEEPER", "MKR_REWARD_LOCKED_CARRY"}
-            _v3_g8 = _v3_7d | PROTOCOL_V2_MATH_SLEEVES | _v3_mkr_clinch | {"SP4_SUBPERIOD_CLINCH_AND_PROP_EXPANSION", "CL1_MULTISPORT_POST_REVIEW_SCORE_CLINCH", "TEN1_TENNIS_RETIREMENT_SAFE_SET_CORRIDOR", "AFF1_FROZEN_SUBPERIOD_COLLAPSE", "SOC2_EXACT_SCORE_2D_LATTICE", "NFL_PRP1_MILESTONE_AND_MAX_LOCKS", "SUM1_FRECHET_SUM_TRIANGLES", "B3_BARRIER_MONO_BOX", "D2_12PM_BINANCE_BOX", "GAS1_AAA_GASOLINE_LOCK", "API1_ESPORTS_BO3_MAP1_HANDICAP_LOCK", "W1_SOLAR_PEAK_LOCK", "W1_LOW_TROUGH_LOCK", "SP2_NBA_ENDGAME_LOCK", "U1_DAILY_UPDOWN_LOCK", "CM_B2_PYTH_SESSION_NO_LOCK", "CM_U1_PYTH_CLOSE_LOCK", "B2_BARRIER_NO_LOCK", "BOND3_MULTISOURCE_DEAD_SPLIT", "TAIL_BOUNDARY_001_ARB", "YIELD_STACKED_CARRY_BOX"}
-            if box_type == "DOMINANCE":
-                d1_core_ok = _grad8(by_sl_map.get("D1_SAME_ORACLE_DOMINANCE_BOX") or {})
-                d1_quiet_ok = sleeve_src == "D1_QUIET_BOOK_BOX" and _grad8(by_sl_map.get("D1_QUIET_BOOK_BOX") or {})
-                if not (d1_core_ok or d1_quiet_ok or _ft_cert_2l):
-                    return {"executed": False, "reason": "D1_NOT_YET_8_OF_8_GRADUATED"}
-                if cand_asset in exp_d1:
-                    da_rec = by_da_map.get(cand_asset) or {}
-                    own_asset_grad = _grad8(da_rec)
-                    exp_bridge_ok = bool((getattr(self, "risk_config", None) or RISK_CONFIG).get("enable_exp_d1_bridge", True)) and int(da_rec.get("losses", 0) or 0) == 0 and float(da_rec.get("legging_adjusted_pnl_t1000_usd", 0.0) or 0.0) >= 0.0
-                    if not (own_asset_grad or exp_bridge_ok or _ft_cert_2l):
-                        return {"executed": False, "reason": f"EXPANSION_ASSET_NOT_YET_8_OF_8_GRADUATED:{cand_asset}"}
-            else:
-                sl_rec = by_sl_map.get(sleeve_src) or {}
-                b1_rec_inh = by_sl_map.get("BOND1_UMA_RESOLUTION_CARRY") or {}
-                _lv_c, _lv_w, _lv_l, _lv_pnl = self._live_sleeve_graduation_stats(sleeve_src)
-                _lv_grad8 = (_lv_l == 0 and _lv_c >= 8 and _lv_w == _lv_c and _lv_pnl > 0.0)
-                _lv_no_loss_proven = (_lv_l == 0 and _lv_c >= 3 and _lv_w == _lv_c and _lv_pnl > 0.0)
-                _b1_lv_c, _b1_lv_w, _b1_lv_l, _b1_lv_pnl = (
-                    self._live_sleeve_graduation_stats("BOND1_UMA_RESOLUTION_CARRY")
-                    if sleeve_src == "UMA_READY1_LIVENESS_PRIORITY"
-                    else (0, 0, 0, 0.0)
-                )
-                _b1_lv_grad8 = (_b1_lv_l == 0 and _b1_lv_c >= 8 and _b1_lv_w == _b1_lv_c and _b1_lv_pnl > 0.0)
-                no_loss = (_lv_l == 0) and (
-                    (
-                        int(sl_rec.get("losses", 0) or 0) == 0
-                        and (sleeve_src != "UMA_READY1_LIVENESS_PRIORITY" or int(b1_rec_inh.get("losses", 0) or 0) == 0 or _b1_lv_grad8)
-                    )
-                    or _lv_grad8
-                    or (sleeve_src == "UMA_READY1_LIVENESS_PRIORITY" and _b1_lv_grad8)
-                    or (_lv_no_loss_proven and sleeve_src in {"BOND1_UMA_RESOLUTION_CARRY", "BOND2_MOOV2_WHITELIST_FINAL_HOUR_CARRY", "MKR_LOCK1_POST_CLINCH_REBATE_SWEEPER"})
-                )
-                d1_g8 = _grad8(by_sl_map.get("D1_SAME_ORACLE_DOMINANCE_BOX") or {})
-                _prob_sll_sleeves = {"W1_SOLAR_PEAK_LOCK", "W1_LOW_TROUGH_LOCK", "W_SOLAR1_POST_2351_LOCK", "SP2_NBA_ENDGAME_LOCK", "U1_DAILY_UPDOWN_LOCK", "CM_B2_PYTH_SESSION_NO_LOCK", "CM_U1_PYTH_CLOSE_LOCK", "B2_BARRIER_NO_LOCK"}
-                _ro_sll = bool(GLOBAL_GOVERNANCE_MANAGER.snapshot.get("directional", {}).get("riskless_only_mode", False)) and not self.dry_run
-                _pm_raw_sll = float(candidate_box.get("p_model") or 0.0)
-                _prob_sll_ok = not (_ro_sll and box_type == "SINGLE_LEG_LOCK" and sleeve_src in _prob_sll_sleeves) or _pm_raw_sll >= 0.999
-                own_grad = (
-                    (_grad8(sl_rec) or _lv_grad8 or (sleeve_src == "UMA_READY1_LIVENESS_PRIORITY" and (_grad8(b1_rec_inh) or _b1_lv_grad8)))
-                    and no_loss
-                    and _prob_sll_ok
-                )
-                cand_rem_zf = float(candidate_box.get("expiry_ts") or 0.0) - now_ts
-                c_net = float(candidate_box.get("box_cost_net") or 1.0)
-                _2l_t = {"COMPLETE_SET", "BARRIER_MONO", "NEGRISK_2LEG", "NBA_DOMINANCE", "SPORTS_CORRIDOR", "MACRO_DOMINANCE", "COUNTING_DOMINANCE", "LADDER_MONO", "CROSS_BASIS_DOMINANCE", "EXACT_EQUIVALENCE"}
-                cond1_short_ok = sleeve_src == "COND1_MACRO_PARTITION_BOX" and (
-                    (own_grad and 0.0 < cand_rem_zf <= 172800.0 and c_net <= 0.992)
-                    or (own_grad and 0.0 < cand_rem_zf <= 604800.0 and c_net <= 0.990)
-                    or (0.0 < cand_rem_zf <= 108000.0 and c_net <= 0.985)
-                    or _ft_cert_2l
-                )
-                fee_2l_ok = no_loss and (
-                    (sleeve_src == "C1_BINARY_COMPLETE_SET" and bool(candidate_box.get("recorder_fast_ipc")) and c_net <= 0.989 and 0.0 < cand_rem_zf <= 86400.0)
-                    or (
-                        c_net <= 0.988
-                        and (
-                            (sleeve_src == "SOC1_THREE_WAY_REGULATION_SYNTHETIC_BOX" and 0.0 < cand_rem_zf <= 21600.0)
-                            or (sleeve_src in {"SP3_SPORTS_CORRIDOR_DOMINANCE_BOX", "M3_LADDER_MONO_BOX"} and 0.0 < cand_rem_zf <= 86400.0)
-                        )
-                    )
-                )
-                _2l_ok = box_type in _2l_t and sleeve_src != "NR_CONV_NO_BASKET_ARB" and (sleeve_src != "COND1_MACRO_PARTITION_BOX" or cond1_short_ok)
-                d1_zf_bridge = _2l_ok and (zero_fee_box or fee_2l_ok) and sleeve_src not in _v3_g8 and d1_g8
-                _v3_max_rem = 604800.0 if sleeve_src in _v3_7d else 129600.0
-                _v2_sp_ok = (box_type in {"CTF_OVERROUND", "MULTI_LEG_BUNDLE"} or _zf_c1_merge_ok) and bool(_rb_gov_m.get("enable_graduated_d1_box", True))
-                _v3_cfg_ok = bool(_rb_gov_m.get("enable_ungraduated_v3_math_live", False)) if _enforce_paused_rb else (bool(_rcfg_b1.get("enable_ungraduated_v3_math_live", False)) or bool(_rb_gov_m.get("enable_ungraduated_v3_math_live", False)))
-                _v3_en = (_v3_cfg_ok or _v2_sp_ok) and (not _enforce_paused_rb or sleeve_src.upper() not in {str(x).upper() for x in (_rb_gov_m.get("paused_riskless_sleeves") or [])})
-                _pm_cand = float(candidate_box.get("p_model") or (0.0 if (sleeve_src in _v3_mkr_clinch or (_ro_sll and sleeve_src in _prob_sll_sleeves)) else 0.998))
-                _sll_hi_tte_lim = 54000.0 if sleeve_src == "W_PRUNE1_DEAD_NO_BOND" else 14400.0
-                _sll_c_cap = 0.9975 if (zero_fee_box and cand_rem_zf <= 28800.0) else ((0.995 if _pm_cand >= 0.9999 else 0.994) if (_pm_cand >= 0.999 and cand_rem_zf <= _sll_hi_tte_lim) else 0.992)
-                v3_math_ok = _v3_en and not self.dry_run and self._is_v5_unleashed_active() and no_loss and d1_g8 and _prob_sll_ok and (box_type == "CTF_OVERROUND" or (_zf_c1_merge_ok and cand_rem_zf > 25.0) or 0.0 < cand_rem_zf <= _v3_max_rem) and ((_2l_ok and c_net <= (_zf1_cap if _zf_c1_merge_ok else (0.992 if zero_fee_box else 0.989))) or (box_type in {"CTF_OVERROUND", "MULTI_LEG_BUNDLE"} and c_net <= 0.9955) or (box_type == "SINGLE_LEG_LOCK" and (sleeve_src in _v3_g8 or sleeve_src.startswith("SP4_")) and _pm_cand >= (0.999 if (sleeve_src in _v3_mkr_clinch or (_ro_sll and sleeve_src in _prob_sll_sleeves)) else 0.998) and c_net <= _sll_c_cap))
-                _nr_mode = str(candidate_box.get("convert_mode") or "")
-                nr2_pure_cash_bridge = box_type == "NEGRISK_CONVERT" and bool(_rcfg_b1.get("enable_nr2_pure_cash_bridge", True)) and (
-                    (_nr_mode in {"NR2_PURE_CASH_CONVERT", "NR2_SUBSET_LIQUID_YES_CONVERT", "NR2_SUBSET_CONVERT_FREE_TAIL", "NR4_FULL_SWEEP", "NR5_NEGATIVE_COST_FREEROLL"} and 2 <= len(candidate_box.get("no_legs") or []) <= 15)
-                    or (_nr_mode == "NR3_SYNTHETIC_ALL_YES_OVERROUND" and bool(GLOBAL_GOVERNANCE_MANAGER.snapshot.get("riskless_boxes", {}).get("enable_nr3_synthetic_overround", True)) and 2 <= len(candidate_box.get("yes_sell_legs") or []) <= 15)
-                    or (
-                        _nr_mode == "NR_M1_DEAD_SEED_OVERROUND"
-                        and bool(candidate_box.get("nr_m1_zero_loss_verified")) is True
-                        and bool(GLOBAL_GOVERNANCE_MANAGER.snapshot.get("riskless_boxes", {}).get("enable_nr_m1_dead_seed_fanout", True))
-                        and len(candidate_box.get("no_legs") or []) == 1
-                    )
-                ) and no_loss and (d1_g8 or _ft_cert_2l)
-                _b1_br_rec = b1_rec_inh if (sleeve_src == "UMA_READY1_LIVENESS_PRIORITY" and int(sl_rec.get("closed", 0) or 0) == 0) else sl_rec
-                bond1_live_bridge = box_type == "SINGLE_LEG_LOCK" and sleeve_src in {"BOND1_UMA_RESOLUTION_CARRY", "BOND2_MOOV2_WHITELIST_FINAL_HOUR_CARRY", "UMA_READY1_LIVENESS_PRIORITY", "BOND3_MULTISOURCE_DEAD_SPLIT"} and bool(_rcfg_b1.get("enable_bond1_live_bridge", True)) and no_loss and float(_b1_br_rec.get("realized_pnl_t1000_usd", 0.0) or 0.0) >= 0.0 and (int(_b1_br_rec.get("closed", 0) or 0) == 0 or float(_b1_br_rec.get("win_rate_pct", 100.0) or 0.0) >= 100.0) and d1_g8
-                mkr_lock1_snipe_bridge = bool(
-                    box_type == "SINGLE_LEG_LOCK"
-                    and sleeve_src == "MKR_LOCK1_POST_CLINCH_REBATE_SWEEPER"
-                    and not self.dry_run
-                    and self._is_v5_unleashed_active()
-                    and no_loss
-                    and d1_g8
-                    and _pm_cand >= (0.999 if _ro_sll else 0.998)
-                    and c_net <= _sll_c_cap
-                    and (not _enforce_paused_rb or sleeve_src.upper() not in {str(x).upper() for x in (_rb_gov_m.get("paused_riskless_sleeves") or [])})
-                )
-                s2_live_bridge = box_type == "SINGLE_LEG_LOCK" and sleeve_src in {"S2_EXACT_TWAP_LOCK", "S2_RTDS_EXACT_TWAP_INTEGRATOR"} and (bool(GLOBAL_GOVERNANCE_MANAGER.snapshot.get("riskless_boxes", {}).get("enable_s2_twap_lock_live", True)) or not _enforce_paused_rb) and not self.dry_run and no_loss and float(candidate_box.get("p_model") or 0.0) >= 0.9985 and c_net <= 0.9972 and d1_g8
-                ft_certified_bridge = bool(
-                    _ft_cert_2l
-                    and no_loss
-                    and bool(_rb_gov_m.get("enable_graduated_d1_box", True))
-                    and (not _enforce_paused_rb or sleeve_src.upper() not in {str(x).upper() for x in (_rb_gov_m.get("paused_riskless_sleeves") or [])})
-                )
-                if not (own_grad or d1_zf_bridge or v3_math_ok or nr2_pure_cash_bridge or bond1_live_bridge or mkr_lock1_snipe_bridge or s2_live_bridge or ft_certified_bridge):
-                    return {"executed": False, "reason": f"SLEEVE_NOT_YET_8_OF_8_GRADUATED:{sleeve_src}"}
+            own_asset_grad = _grad8(by_da_map.get(cand_asset) or {}) if cand_asset in exp_d1 else True
+            _v3_7d = {
+                "LP2_ELECTION_AND_CONDITIONAL_IMPLICATION_DAG",
+                "CAL1_DEADLINE_SURVIVAL_AND_SCALAR_LADDER_BOX",
+                "LP1_NFL_EXACT_MARGIN_AND_ML_SPREAD_BOX",
+                "CRY_INC1_SAME_ORACLE_BINANCE_INCLUSION",
+            }
+            _grad_ok, own_grad, _grad_rsn = evaluate_d1_and_r0_box_graduation_gate(
+                self,
+                candidate_box,
+                box_type=box_type,
+                sleeve_src=sleeve_src,
+                cand_asset=cand_asset,
+                zero_fee_box=zero_fee_box,
+                zf_c1_merge_ok=_zf_c1_merge_ok,
+                zf1_cap=_zf1_cap,
+                ft_cert_2l=_ft_cert_2l,
+                by_sl_map=by_sl_map,
+                by_da_map=by_da_map,
+                exp_d1=exp_d1,
+                rb_gov_m=_rb_gov_m,
+                rcfg_b1=_rcfg_b1,
+                enforce_paused_rb=_enforce_paused_rb,
+                riskless_only_mode=bool(GLOBAL_GOVERNANCE_MANAGER.snapshot.get("directional", {}).get("riskless_only_mode", False)),
+                now_ts=now_ts,
+            )
+            if not _grad_ok:
+                return {"executed": False, "reason": _grad_rsn}
         except Exception as exc:
             return {"executed": False, "reason": f"STATE_READ_ERROR:{exc}"}
 
@@ -7844,14 +7757,11 @@ class PolymarketLiveHarvester:
             if _a124_err_s is not None or by_sl_map is None:
                 return {"executed": False, "reason": _a124_err_s or "ALPHA124_STATE_MISSING_OR_STALE"}
 
-            def _grad8_s(rec: Dict[str, Any]) -> bool:
-                adj_p = rec.get("legging_adjusted_pnl_t1000_usd", rec.get("realized_pnl_t1000_usd", 0.0))
-                return bool(
-                    int(rec.get("closed", 0) or 0) >= 8
-                    and float(rec.get("win_rate_pct", 0.0) or 0.0) >= 100.0
-                    and float(rec.get("realized_pnl_t1000_usd", 0.0) or 0.0) > 0.0
-                    and float(adj_p or 0.0) > 0.0
-                )
+            from src.polymarket_research.stage_c_zero_loss_velocity import (
+                INVENTORY_BACKED_MAKER_R0_SLEEVES,
+                check_strict_pure_riskless_candidate_gate,
+                evaluate_sll_maker_r0_graduation_gate,
+            )
 
             _is_mlk1 = sleeve_src == "MKR_LOCK1_POST_CLINCH_REBATE_SWEEPER"
             _is_rw_carry = sleeve_src == "MKR_REWARD_LOCKED_CARRY"
@@ -7859,7 +7769,7 @@ class PolymarketLiveHarvester:
             _is_wp_mkr = sleeve_src in {"W_PRUNE1_DEAD_NO_BOND", "UMA_READY1_LIVENESS_PRIORITY"}
             _rb_mkr_gov = GLOBAL_GOVERNANCE_MANAGER.snapshot.get("riskless_boxes", {})
             _is_inv_comp_mkr = bool(
-                sleeve_src in {"C1_BINARY_COMPLETE_SET", "D1_SAME_ORACLE_DOMINANCE_BOX", "CAL1_DEADLINE_SURVIVAL_AND_SCALAR_LADDER_BOX"}
+                sleeve_src in INVENTORY_BACKED_MAKER_R0_SLEEVES
                 and bool(_rb_mkr_gov.get("enable_inventory_backed_maker_completion", True))
                 and (bool(candidate_box.get("full_throttle_bridge")) or candidate_box.get("rule_verified") is True)
             )
@@ -7902,63 +7812,24 @@ class PolymarketLiveHarvester:
                 and _rb_mkr_gov.get("enable_wprune1_weather_maker_live") is False
             ):
                 return {"executed": False, "reason": "WPRUNE1_WEATHER_MAKER_DISABLED"}
-            from src.polymarket_research.stage_c_zero_loss_velocity import check_strict_pure_riskless_candidate_gate
             _pure_mkr_veto = check_strict_pure_riskless_candidate_gate(
                 self, candidate_box, _rb_mkr_gov, is_maker=True
             )
             if _pure_mkr_veto is not None:
                 return {"executed": False, "reason": _pure_mkr_veto}
-            sl_rec_s = by_sl_map.get(sleeve_src) or {}
-            b1_rec_s = by_sl_map.get("BOND1_UMA_RESOLUTION_CARRY") or {}
-            _lv_c_s, _lv_w_s, _lv_l_s, _lv_pnl_s = self._live_sleeve_graduation_stats(sleeve_src)
-            _lv_grad8_s = (_lv_l_s == 0 and _lv_c_s >= 8 and _lv_w_s == _lv_c_s and _lv_pnl_s > 0.0)
-            _lv_no_loss_s = (_lv_l_s == 0 and _lv_c_s >= 3 and _lv_w_s == _lv_c_s and _lv_pnl_s > 0.0)
-            _b1_lv_c_s, _b1_lv_w_s, _b1_lv_l_s, _b1_lv_pnl_s = (
-                self._live_sleeve_graduation_stats("BOND1_UMA_RESOLUTION_CARRY")
-                if sleeve_src == "UMA_READY1_LIVENESS_PRIORITY"
-                else (0, 0, 0, 0.0)
+            _sll_grad_ok, own_mkr_grad, _sll_grad_rsn = evaluate_sll_maker_r0_graduation_gate(
+                self,
+                candidate_box,
+                sleeve_src,
+                by_sl_map,
+                _rb_mkr_gov,
+                _rcfg_sll,
+                is_inv_comp_mkr=_is_inv_comp_mkr,
+                enforce_paused_mkr=_enforce_paused_mkr,
+                riskless_only_mode=bool(GLOBAL_GOVERNANCE_MANAGER.snapshot.get("directional", {}).get("riskless_only_mode", False)),
             )
-            _b1_lv_grad8_s = (_b1_lv_l_s == 0 and _b1_lv_c_s >= 8 and _b1_lv_w_s == _b1_lv_c_s and _b1_lv_pnl_s > 0.0)
-            no_l_s = (_lv_l_s == 0) and (
-                (
-                    int(sl_rec_s.get("losses", 0) or 0) == 0
-                    and (sleeve_src != "UMA_READY1_LIVENESS_PRIORITY" or int(b1_rec_s.get("losses", 0) or 0) == 0 or _b1_lv_grad8_s)
-                )
-                or _lv_grad8_s
-                or (sleeve_src == "UMA_READY1_LIVENESS_PRIORITY" and _b1_lv_grad8_s)
-                or (_lv_no_loss_s and sleeve_src in {"BOND1_UMA_RESOLUTION_CARRY", "BOND2_MOOV2_WHITELIST_FINAL_HOUR_CARRY", "MKR_LOCK1_POST_CLINCH_REBATE_SWEEPER"})
-            )
-            d1_s_ok = _grad8_s(by_sl_map.get("D1_SAME_ORACLE_DOMINANCE_BOX") or {})
-            _prob_mkr_sleeves = {"W1_SOLAR_PEAK_LOCK", "W1_LOW_TROUGH_LOCK", "W_SOLAR1_POST_2351_LOCK", "SP2_NBA_ENDGAME_LOCK", "U1_DAILY_UPDOWN_LOCK", "CM_B2_PYTH_SESSION_NO_LOCK", "CM_U1_PYTH_CLOSE_LOCK", "B2_BARRIER_NO_LOCK"}
-            _ro_mkr = bool(GLOBAL_GOVERNANCE_MANAGER.snapshot.get("directional", {}).get("riskless_only_mode", False)) and not self.dry_run
-            _prob_mkr_ok = not (_ro_mkr and sleeve_src in _prob_mkr_sleeves) or float(candidate_box.get("p_model") or 0.0) >= 0.999
-            own_mkr_grad = (
-                (_grad8_s(sl_rec_s) or _lv_grad8_s or (sleeve_src == "UMA_READY1_LIVENESS_PRIORITY" and (_grad8_s(b1_rec_s) or _b1_lv_grad8_s)))
-                and no_l_s
-                and _prob_mkr_ok
-            )
-            _v3_mkr_cfg_ok = bool(_rb_mkr_gov.get("enable_ungraduated_v3_math_live", False)) if _enforce_paused_mkr else bool(_rcfg_sll.get("enable_ungraduated_v3_math_live", False) or _rb_mkr_gov.get("enable_ungraduated_v3_math_live", False))
-            _v3_mkr_det = (
-                _v3_mkr_cfg_ok
-                and (not _enforce_paused_mkr or sleeve_src.upper() not in _paused_mkr_set)
-                and (sleeve_src in PROTOCOL_V2_MATH_SLEEVES or sleeve_src.startswith("SP4_") or sleeve_src in {"SP2_NBA_ENDGAME_LOCK", "CL1_MULTISPORT_POST_REVIEW_SCORE_CLINCH", "API1_ESPORTS_BO3_MAP1_HANDICAP_LOCK", "B4_TOUCHED_BARRIER_WICK_LOCK", "GAS1_AAA_GASOLINE_LOCK", "W1_SOLAR_PEAK_LOCK", "W1_LOW_TROUGH_LOCK", "TEN1_TENNIS_RETIREMENT_SAFE_SET_CORRIDOR", "AFF1_FROZEN_SUBPERIOD_COLLAPSE", "NFL_PRP1_MILESTONE_AND_MAX_LOCKS", "U1_DAILY_UPDOWN_LOCK", "CM_B2_PYTH_SESSION_NO_LOCK", "CM_U1_PYTH_CLOSE_LOCK", "B2_BARRIER_NO_LOCK", "BOND3_MULTISOURCE_DEAD_SPLIT"})
-            )
-            bond1_mkr_bridge = bool(
-                (no_l_s and _is_inv_comp_mkr)
-                or (
-                    no_l_s
-                    and d1_s_ok
-                    and (
-                        (sleeve_src in {"BOND1_UMA_RESOLUTION_CARRY", "BOND2_MOOV2_WHITELIST_FINAL_HOUR_CARRY", "UMA_READY1_LIVENESS_PRIORITY", "BOND3_MULTISOURCE_DEAD_SPLIT"} and _rcfg_sll.get("enable_bond1_live_bridge", True) and float(sl_rec_s.get("realized_pnl_t1000_usd", 0.0) or 0.0) >= 0.0 and (int(sl_rec_s.get("closed", 0) or 0) == 0 or float(sl_rec_s.get("win_rate_pct", 100.0) or 0.0) >= 100.0))
-                        or (not self.dry_run and self._is_v5_unleashed_active() and _is_mlk1 and float(candidate_box.get("p_model") or 0.0) >= (0.999 if _ro_mkr else 0.998))
-                        or (not self.dry_run and _is_rw_carry and float(candidate_box.get("p_model") or 0.0) >= 0.999 and (bool(_rb_mkr_gov.get("enable_reward_locked_carry_live_bridge", True)) or not _enforce_paused_mkr))
-                        or (not self.dry_run and _is_s2_mkr and float(candidate_box.get("p_model") or 0.0) >= 0.9985 and (bool(_rb_mkr_gov.get("enable_s2_twap_lock_live", True)) or not _enforce_paused_mkr))
-                        or (not self.dry_run and self._is_v5_unleashed_active() and (_is_wp_mkr or _v3_mkr_det) and float(candidate_box.get("p_model") or 0.0) >= 0.999)
-                    )
-                )
-            )
-            if not (own_mkr_grad or bond1_mkr_bridge):
-                return {"executed": False, "reason": f"SINGLE_LEG_MAKER_NOT_GRADUATED:{sleeve_src}"}
+            if not _sll_grad_ok:
+                return {"executed": False, "reason": _sll_grad_rsn}
             if _is_rw_carry:
                 from src.polymarket_research.riskless_protocol_v2_expansion import is_disputed_or_frozen_uma_position as _is_df_rw
                 _eq_rw_est = float(getattr(self, "_last_known_collateral", None) or 0.0) + sum(
@@ -10216,7 +10087,9 @@ class PolymarketLiveHarvester:
                 _rcfg_mkr_p.get("enable_single_leg_maker_bond1", True)
                 and _gov_rb_p.get("enable_single_leg_maker_bond1", True)
             )
-            _allow_rebate_mg = bool(_gov_rb_p.get("enable_d1_rebate_maker_canary", False))
+            _ro_mkr_p = bool(GLOBAL_GOVERNANCE_MANAGER.snapshot.get("directional", {}).get("riskless_only_mode", False))
+            _allow_rebate_mg = bool(_gov_rb_p.get("enable_d1_rebate_maker_canary", False)) and not _ro_mkr_p
+            _allow_v10_bf_mkr = bool(_gov_rb_p.get("enable_v10_bounded_floor_maker_completion", False)) and not _ro_mkr_p
             from src.polymarket_research.riskless_protocol_v2_expansion import (
                 check_per_event_concentration_cap,
                 compute_dynamic_riskless_tier_caps,
@@ -10271,7 +10144,8 @@ class PolymarketLiveHarvester:
             for emit_id, cand in mkr_cands:
                 _is_sll_c = str(cand.get("box_type") or "").strip().upper() == "SINGLE_LEG_MAKER_LOCK"
                 _is_rmg_c = str(cand.get("sleeve_source") or "").strip() == "D1_REBATE_MACHINE_GUN"
-                if not (_allow_1leg_bond1 if _is_sll_c else (_allow_rebate_mg if _is_rmg_c else _allow_2leg_mkr)):
+                _is_bf_c = bool(cand.get("bounded_cover_floor_verified") is True and _allow_v10_bf_mkr)
+                if not (_allow_1leg_bond1 if _is_sll_c else (_allow_rebate_mg if _is_rmg_c else (_is_bf_c or _allow_2leg_mkr))):
                     self._record_ft_candidate_funnel(cand, stage="MAKER_REJECTED", reason="MAKER_LANE_DISABLED", is_maker=True)
                     self._record_seen_d1_emit_id(emit_id)
                     continue

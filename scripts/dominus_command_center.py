@@ -415,12 +415,17 @@ lh_path = root / "data/polymarket/live_harvester_state.json"
 if lh_path.exists():
     s = json.loads(lh_path.read_text())
     def _is_phantom_unexecuted(c: dict) -> bool:
-        if str(c.get("status") or "").upper() == "NOT_EXECUTED":
-            return True
+        _st_u = str(c.get("status") or "").upper()
+        _rs_u = str(c.get("close_reason") or "").upper()
+        if _st_u == "NOT_EXECUTED" or _rs_u in {"ENTRY_NOT_EXECUTED_VERIFIED", "CANCELLED_ZERO_FILL", "ORDER_EXPIRED_UNFILLED"}:
+            if float(c.get("notional_usd", 0.0) or 0.0) <= 1e-6 and abs(float(c.get("net_pnl_usd", 0.0) or 0.0)) <= 1e-6:
+                return True
+            if _st_u == "NOT_EXECUTED":
+                return True
         if (
             str(c.get("exit_order_status") or "").upper() == "ENTRY_OUTCOME_UNKNOWN"
             and not bool(c.get("inventory_reconciled", True))
-            and str(c.get("close_reason") or "").upper() == "MARKET_RESOLVED_NO_INVENTORY"
+            and _rs_u == "MARKET_RESOLVED_NO_INVENTORY"
         ):
             return True
         return False
@@ -962,6 +967,7 @@ if lh_path.exists():
     )
     _ONCHAIN_WALLET_RECON = {
         "LIVE_6399804_1793391806_DOWN": {"pnl": -18.63, "notional": 18.63, "entry_px": 0.81},
+        "D1_LIVE_XAG_1794830400_64128_LEG_RESID": {"pnl": -0.92, "notional": 8.85, "entry_px": 0.59},
     }
     def _reconcile_closed_leg(c: dict) -> tuple[float, float, bool, dict]:
         raw = round(float(c.get("net_pnl_usd", 0.0) or 0.0), 2)
@@ -978,6 +984,25 @@ if lh_path.exists():
         _res_w = str(c.get("resolved_winning_outcome") or "").strip().upper()
         _ent_sh = float(c.get("entry_shares", 0.0) or 0.0)
         _fill_ex_sh = float(c.get("filled_exit_shares", 0.0) or 0.0)
+        _rsn_rec = str(c.get("close_reason") or "").strip().upper()
+        _avg_ex_px = float(c.get("average_exit_price") or c.get("exit_price") or 0.0)
+        if (
+            _fill_ex_sh > 0.01
+            and _avg_ex_px > 0.0
+            and float(c.get("payout_usd", 0.0) or 0.0) <= 0.0
+            and float(c.get("realized_exit_cash", 0.0) or 0.0) <= 0.0
+            and ("MATCHED" in _rsn_rec or "FILLED" in _rsn_rec)
+        ):
+            _pay_m = round(_fill_ex_sh * _avg_ex_px, 4)
+            _fee_m = float(c.get("fee_usd", 0.0) or 0.0) + float(c.get("realized_exit_fee", 0.0) or 0.0)
+            wallet_pnl = round(_pay_m - float(c.get("notional_usd", 0.0) or 0.0) - _fee_m, 2)
+            cn["payout_usd"] = _pay_m
+            cn["realized_exit_cash"] = _pay_m
+            cn["net_pnl_usd"] = wallet_pnl
+            cn["realized_pnl_usd"] = wallet_pnl
+            cn["won"] = wallet_pnl > 0.0
+            cn["wallet_reconciled"] = True
+            return wallet_pnl, raw, True, cn
         if (
             str(c.get("close_reason") or "") == "MARKET_RESOLVED_NO_INVENTORY"
             and bool(c.get("inventory_reconciled", False))
@@ -1059,6 +1084,8 @@ if lh_path.exists():
     wins_wallet = 0
     losses_wallet = 0
     pure_rl_w, pure_rl_l, pure_rl_flat, pure_rl_pnl = 0, 0, 0, 0.0
+    legging_unwind_cnt, legging_unwind_pnl = 0, 0.0
+    quarantined_unwind_cnt, quarantined_unwind_pnl = 0, 0.0
     pure_rl_curve = [0.0]
     post_lock_cut = "2026-11-04T02:05:00"
     post_lock_w, post_lock_l, post_lock_pnl = 0, 0, 0.0
@@ -1072,6 +1099,15 @@ if lh_path.exists():
     for g in grouped_closed:
         wp = round(float(g.get("net_pnl_usd", g.get("realized_pnl_usd", 0.0)) or 0.0), 2)
         rsn_g = str(g.get("close_reason") or "").upper()
+        tid_g_u = str(g.get("trade_id") or "").upper()
+        is_leg_unwind = bool(
+            g.get("is_legged_out_residual")
+            or str(g.get("box_type") or "").upper() == "MULTI_LEG_RESIDUAL"
+            or "_LEG_RESID" in tid_g_u
+            or "_LEG_INLINE_UNWIND" in tid_g_u
+            or "LEGGED_OUT" in rsn_g
+            or "PARTIAL_LEG_UNWOUND" in rsn_g
+        )
         is_flat = abs(wp) <= 1e-6 and (bool(g.get("won")) or "MERGED" in rsn_g)
         is_w = (not is_flat) and (wp > 0 or bool(g.get("won")))
         is_l = (not is_flat) and (wp < -0.01)
@@ -1082,15 +1118,22 @@ if lh_path.exists():
         sl = str(g.get("sleeve") or "UNKNOWN")
         is_pure_rl = _is_pure_riskless_sleeve(sl)
         if is_pure_rl:
-            if is_flat:
-                pure_rl_flat += 1
-            elif is_w:
-                pure_rl_w += 1
-            elif is_l:
-                pure_rl_l += 1
-            pure_rl_pnl = round(pure_rl_pnl + wp, 2)
-            if not is_flat:
-                pure_rl_curve.append(pure_rl_pnl)
+            if is_leg_unwind:
+                legging_unwind_cnt += 1
+                legging_unwind_pnl = round(legging_unwind_pnl + wp, 2)
+            else:
+                if is_flat:
+                    pure_rl_flat += 1
+                elif is_w:
+                    pure_rl_w += 1
+                elif is_l:
+                    pure_rl_l += 1
+                pure_rl_pnl = round(pure_rl_pnl + wp, 2)
+                if not is_flat:
+                    pure_rl_curve.append(pure_rl_pnl)
+        elif is_leg_unwind or is_l:
+            quarantined_unwind_cnt += 1
+            quarantined_unwind_pnl = round(quarantined_unwind_pnl + wp, 2)
         rec_s = strat_stats.setdefault(sl, {"sleeve": sl, "open": 0, "flat_merges": 0, "today_w": 0, "today_l": 0, "today_pnl": 0.0, "v51_w": 0, "v51_l": 0, "v51_pnl": 0.0, "epoch_w": 0, "epoch_l": 0, "epoch_pnl": 0.0})
         if is_flat:
             rec_s["flat_merges"] += 1
@@ -1864,7 +1907,8 @@ if lh_path.exists():
     _is_scale_nav = bool(_guaranteed_redeem_equity_usd >= 200.0)
     _sll_mkr_max_slots = int(_raw_rl_fn.get("sll_maker_max_slots") or _bcfg.get("sll_maker_max_concurrent_slots") or (22 if _is_scale_nav else 14))
     _mkr_lock1_max_slots = int(_raw_rl_fn.get("mkr_lock1_max_slots") or _bcfg.get("mkr_lock1_max_concurrent_slots") or (12 if _is_scale_nav else 3))
-    _lp_2a_max_slots = int(_raw_rl_fn.get("lp_2a_max_slots") or _bcfg.get("v8_lp_2a_max_concurrent_slots") or 2)
+    _lp_2a_live_en = bool(_bcfg.get("enable_v8_lp_2a_cover_floor_complete_set", False)) and ("LP_2A_COVER_FLOOR_COMPLETE_SET" not in _PAUSED_RB_SET)
+    _lp_2a_max_slots = int(_raw_rl_fn.get("lp_2a_max_slots") or _bcfg.get("v8_lp_2a_max_concurrent_slots") or 2) if _lp_2a_live_en else 0
     _max_total_slots_cfg = int(_scfg_tiers.get("max_total_slots") or (26 if _is_scale_nav else 18))
     _target_fanout_slots = (
         int(_raw_rl_fn.get("target_quoting_fanout_slots") or min(_max_total_slots_cfg, max(18, _sll_mkr_max_slots)))
@@ -1939,8 +1983,11 @@ if lh_path.exists():
     _harvester_funnel["mkr_lock1_max_slots"] = _mkr_lock1_max_slots
     _harvester_funnel["max_total_slots"] = _max_total_slots_cfg
     _harvester_funnel["target_quoting_fanout_slots"] = _target_fanout_slots
+    _im_r0_pct_cc = float(_bcfg.get("instant_merge_r0_max_nav_pct", 0.35) or 0.35)
+    _im_r0_cap_usd = round(_guaranteed_redeem_equity_usd * _im_r0_pct_cc, 2)
     _harvester_funnel["dynamic_tier_caps"] = {
         "max_event_cap_15pct_usd": round(_guaranteed_redeem_equity_usd * 0.15, 2),
+        "instant_merge_r0_cap_35pct_usd": _im_r0_cap_usd,
         "maker_pool_cap_usd": _mkr_pool_cap_usd,
         "maker_pool_pct": round(100.0 * _mkr_pool_frac, 1),
         "fast_gun_reserve_usd": _fg_res_usd,
@@ -1952,7 +1999,7 @@ if lh_path.exists():
         "target_quoting_fanout_slots": _target_fanout_slots,
         "s2_twap_live_enabled": _s2_live_en_d and ("S2_EXACT_TWAP_LOCK" not in _PAUSED_RB_SET) and ("S2_RTDS_EXACT_TWAP_INTEGRATOR" not in _PAUSED_RB_SET),
         "pre_split_gun_live_enabled": _ps_en,
-        "lp_2a_live_enabled": bool(_bcfg.get("enable_v8_lp_2a_cover_floor_complete_set", False)) and ("LP_2A_COVER_FLOOR_COMPLETE_SET" not in _PAUSED_RB_SET),
+        "lp_2a_live_enabled": _lp_2a_live_en,
     }
     _rcfg_d = strat_cfg.get("risk_controller") or {}
     _rl_ruin_floor_d = round(float(_rcfg_d.get("riskless_hard_ruin_floor_usd") or _rcfg_d.get("hard_ruin_floor_usd") or 35.0), 2)
@@ -2008,6 +2055,7 @@ if lh_path.exists():
         "maker_pool_cap_usd": _mkr_pool_cap_usd,
         "fast_gun_reserve_usd": _fg_res_usd,
         "per_event_cap_15pct_usd": round(_guaranteed_redeem_equity_usd * 0.15, 2),
+        "instant_merge_r0_cap_35pct_usd": _im_r0_cap_usd,
         "riskless_ruin_floor_usd": _rl_ruin_floor_d,
         "sll_maker_max_slots": _sll_mkr_max_slots,
         "mkr_lock1_max_slots": _mkr_lock1_max_slots,
@@ -2017,10 +2065,15 @@ if lh_path.exists():
         "lp_2a_scan_age_sec": _lp_2a_scan_age_sec,
         "max_total_slots": _max_total_slots_cfg,
         "target_quoting_fanout_slots": _target_fanout_slots,
-        "hwm_usd": round(float(s.get("high_water_mark_equity", 0.0) or 0.0), 2),
+        "hwm_usd": (
+            round(max([_reconciled_undisputed_equity_usd, *equity_curve]), 2)
+            if _cc_epoch is not None
+            else round(max(_reconciled_undisputed_equity_usd, float(s.get("high_water_mark_equity", 0.0) or 0.0)), 2)
+        ),
+        "legacy_hwm_usd": round(float(s.get("high_water_mark_equity", 0.0) or 0.0), 2),
         "tier": s.get("current_equity_tier") or s.get("equity_tier"),
-        "max_concurrent_positions": int(s.get("max_total_portfolio_slots") or s.get("max_concurrent_positions") or 99),
-        "unlimited_slots": bool(s.get("unlimited_slots", False)) or int(s.get("max_concurrent_positions") or 0) >= 50 or int(s.get("max_total_portfolio_slots") or 0) >= 50,
+        "max_concurrent_positions": _max_total_slots_cfg,
+        "unlimited_slots": bool(_max_total_slots_cfg >= 50),
         "max_exposure_usd": round(float(s.get("max_exposure", 0.0) or 0.0), 2),
         "risk_halt": bool(s.get("risk_halt", False) or _rk_st.get("halted", False)),
         "halt_reasons": s.get("global_halt_reasons") or ([_rk_st.get("halt_reason")] if _rk_st.get("halt_reason") else []),
@@ -2030,6 +2083,10 @@ if lh_path.exists():
         "pure_riskless_flat_merges": pure_rl_flat,
         "pure_riskless_wr_pct": round(100.0 * pure_rl_w / _pure_tot, 1) if _pure_tot > 0 else 100.0,
         "pure_riskless_pnl_usd": pure_rl_pnl,
+        "legging_unwind_count": legging_unwind_cnt,
+        "legging_unwind_pnl_usd": legging_unwind_pnl,
+        "quarantined_unwind_count": quarantined_unwind_cnt,
+        "quarantined_unwind_pnl_usd": quarantined_unwind_pnl,
         "pure_riskless_curve": pure_rl_curve,
         "post_lock_wins": post_lock_w,
         "post_lock_losses": post_lock_l,

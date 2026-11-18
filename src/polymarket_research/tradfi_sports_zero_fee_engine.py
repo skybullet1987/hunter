@@ -384,8 +384,9 @@ def is_same_continuous_session(now_ts: float, end_ts: float, session_class: str 
         dt_e = datetime.fromtimestamp(end_ts, tz=NY_TZ)
         if dt_n.weekday() >= 5 or dt_n.date() != dt_e.date():
             return False
-        mins_n = dt_n.hour * 60 + dt_n.minute
-        return (9 * 60 + 30) <= mins_n < (16 * 60)
+        mins_n = dt_n.hour * 60 + dt_n.minute + (dt_n.second + dt_n.microsecond / 1e6) / 60.0
+        mins_e = dt_e.hour * 60 + dt_e.minute + (dt_e.second + dt_e.microsecond / 1e6) / 60.0
+        return (9 * 60 + 30) <= mins_n < (16 * 60) and mins_n < mins_e <= (16 * 60)
     wall_h = (end_ts - now_ts) / 3600.0
     return wall_h <= 4.0 and eff_h >= 0.98 * wall_h
 

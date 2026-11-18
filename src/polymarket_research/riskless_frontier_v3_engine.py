@@ -2099,10 +2099,39 @@ def parse_tennis_retirement_safe_event(ev: Dict[str, Any], now_ts: Optional[floa
     mkts = ev.get("markets") or []
     if not (slug.startswith(("atp-", "wta-")) or any(str(m.get("sportsMarketType") or "").startswith("tennis_") for m in mkts)):
         return None
-    # Strictly veto BO5 matches
+    # Strictly veto BO5 matches (including Grand Slam Men's Singles even when Set 4/5 markets are omitted)
+    tag_txt = " ".join(
+        str(t.get("slug") or t.get("label") or t) if isinstance(t, dict) else str(t)
+        for t in (ev.get("tags") or [])
+    )
+    ev_blob = " ".join([
+        slug,
+        str(ev.get("title") or "").lower(),
+        str(ev.get("seriesSlug") or "").lower(),
+        str(ev.get("category") or "").lower(),
+        str(ev.get("description") or "").lower(),
+        tag_txt.lower(),
+    ])
+    if re.search(r"\b(?:best[\s-]*of[\s-]*(?:5|five)|bo5|5[\s-]*sets|five[\s-]*sets)\b", ev_blob):
+        return None
+    is_grand_slam = bool(
+        re.search(
+            r"\b(?:wimbledon|roland[\s-]*garros|french[\s-]*open|us[\s-]*open|australian[\s-]*open|grand[\s-]*slam)\b",
+            ev_blob,
+        )
+    )
+    is_bo3_subdivision = bool(
+        re.search(
+            r"\b(?:wta|women|women'?s|womens|ladies|ladies'?|doubles|mixed|junior|boys|girls|wheelchair|qualifying|qualifiers)\b",
+            ev_blob,
+        )
+    )
+    if is_grand_slam and not is_bo3_subdivision:
+        return None
     for m in mkts:
         q_chk = str(m.get("groupItemTitle") or m.get("question") or "").lower()
-        if re.search(r"\bset\s+[45]\b", q_chk):
+        d_chk = str(m.get("description") or "").lower()
+        if re.search(r"\bset\s+[45]\b", q_chk) or re.search(r"\b(?:best[\s-]*of[\s-]*(?:5|five)|bo5|5[\s-]*sets|five[\s-]*sets)\b", f"{q_chk} {d_chk}"):
             return None
         if str(m.get("sportsMarketType") or "").lower() == "tennis_set_totals" and m.get("line") is not None and float(m.get("line")) > 3.0:
             return None

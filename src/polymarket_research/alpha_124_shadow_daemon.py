@@ -401,6 +401,7 @@ LOCKED_MAKER_SLEEVES = frozenset({
     "SP2_NBA_ENDGAME_LOCK",
     "SP4_INGAME_MILESTONE_IRREVERSIBLE_LOCK",
     "MKR_LOCK1_POST_CLINCH_REBATE_SWEEPER",
+    "S2_RTDS_EXACT_TWAP_INTEGRATOR",
 })
 DEPTH_CAPPED_TAKER_SLEEVES = LOCKED_MAKER_SLEEVES | frozenset({
     "CM_B2_PYTH_SESSION_NO_LOCK",
@@ -414,6 +415,9 @@ DEPTH_CAPPED_TAKER_SLEEVES = LOCKED_MAKER_SLEEVES | frozenset({
     "AFF1_FROZEN_SUBPERIOD_COLLAPSE",
     "SOC2_EXACT_SCORE_2D_LATTICE",
     "NFL_PRP1_MILESTONE_AND_MAX_LOCKS",
+    "S2_RTDS_EXACT_TWAP_INTEGRATOR",
+    "W_PRUNE1_DEAD_NO_BOND",
+    "W_SOLAR1_POST_2351_LOCK",
 })
 
 try:
@@ -425,6 +429,8 @@ CRYPTO_FEE_RATE = 0.072
 
 # Proven negative-EV / redundant shadow sleeves quarantined in production (`PM_QUARANTINE_LOSING_SLEEVES=1`)
 # Documented in `docs/POLYMARKET_EXPERIMENT_GRAVEYARD_AND_LEDGER.md`.
+# Note: `S2_EXACT_TWAP_LOCK` was remediated via RTDS Chainlink 60s-TWAP integration (`STRATEGY_EPOCH_MIN_TS`)
+# and returned to default shadow tracking (while remaining paused in live `config/polymarket_strategy_and_risk.json`).
 QUARANTINED_SHADOW_SLEEVES = frozenset({
     "M4_SHOCK_STRIKE_CATCHUP",
     "W2_ENSEMBLE_VALUE",
@@ -434,7 +440,6 @@ QUARANTINED_SHADOW_SLEEVES = frozenset({
     "P1_PREOPEN_MAKER_STRADDLE",
     "B1_CONVEX_TAIL_YES",
     "B4_TOUCHED_BARRIER_WICK_LOCK",
-    "S2_EXACT_TWAP_LOCK",
     "S5M_CHAINLINK_SNIPER",
     "ZERO_FEE_MAKER_ANCHOR_BOX",
 })
@@ -732,6 +737,11 @@ for _v2_sl in (
     "ESP_BO5_POLYTOPE",
     "CANCEL_ASYM_BOX",
     "POLYTOPE_2LEG",
+    "CAL1_RB_N5_CUMULATIVE_BOX",
+    "W_PRUNE1_DEAD_NO_BOND",
+    "W_SOLAR1_POST_2351_LOCK",
+    "C1_SPLIT_AND_SELL_OVERROUND",
+    "NR_M1_DEAD_SEED_OVERROUND",
 ):
     BANKROLL_TICKETS["T100"].setdefault(_v2_sl, 20.0)
     BANKROLL_TICKETS["T1000"].setdefault(_v2_sl, 110.0)
@@ -2194,8 +2204,13 @@ class Alpha124ShadowDaemon:
                     self._append_ledger({"event": "SHADOW_MAKER_CANCEL", "reason": "SLEEVE_QUARANTINED", **m_q})
         if is_shadow_sleeve_quarantined("P1_PREOPEN_MAKER_STRADDLE"):
             self.pending_preopen_straddles.clear()
-        if is_shadow_sleeve_quarantined("ZERO_FEE_MAKER_ANCHOR_BOX"):
-            self.pending_zero_fee_maker_anchors.clear()
+        for _dk_zf, _st_zf in list(self.pending_zero_fee_maker_anchors.items()):
+            if not isinstance(_st_zf, dict):
+                self.pending_zero_fee_maker_anchors.pop(_dk_zf, None)
+                continue
+            _sl_zf = str(_st_zf.get("sleeve") or "ZF_INTRADAY_MAKER_BOX")
+            if is_shadow_sleeve_quarantined(_sl_zf):
+                self.pending_zero_fee_maker_anchors.pop(_dk_zf, None)
         import gc as _gc
         _gc.collect()
         self._release_unused_heap_memory()
@@ -2445,7 +2460,7 @@ class Alpha124ShadowDaemon:
         return changed
 
     def _load_dormant_priority_ws_tokens(
-        self, now_ts: float, max_bps: float = 50.0, max_tokens: int = 800
+        self, now_ts: float, max_bps: float = 75.0, max_tokens: int = 1200
     ) -> List[str]:
         """Pins top `<= max_bps` dormant near-arb token IDs from `dormant_opportunities.json` onto WS shards."""
         explicit_p = self.__dict__.get("_dormant_opps_path")
@@ -2456,7 +2471,7 @@ class Alpha124ShadowDaemon:
         else:
             dorm_p = PROJECT_ROOT / "data" / "full_throttle" / "pipeline" / "dormant_opportunities.json"
         cached = self.__dict__.get("_dormant_ws_cache")
-        if isinstance(cached, tuple) and len(cached) == 3 and (now_ts - float(cached[0])) < 45.0:
+        if isinstance(cached, tuple) and len(cached) == 3 and (now_ts - float(cached[0])) < 10.0:
             return list(cached[2][:max_tokens])
         try:
             if not dorm_p.is_file():
@@ -2595,8 +2610,8 @@ class Alpha124ShadowDaemon:
             if float(zf_m.get("end_ts") or (now_ts + 86400.0)) > now_ts + 60.0:
                 _add_tok(zf_m.get("yes_token_id"), is_nr=True)
                 _add_tok(zf_m.get("no_token_id"), is_nr=True)
-        _dorm_toks = self._load_dormant_priority_ws_tokens(now_ts, max_bps=50.0, max_tokens=max_cap)
-        for d_tk in _dorm_toks[:400]:
+        _dorm_toks = self._load_dormant_priority_ws_tokens(now_ts, max_bps=75.0, max_tokens=max_cap)
+        for d_tk in _dorm_toks[:650]:
             _add_tok(d_tk, is_nr=True)
 
         # Priority 3: Active Sports Corridors (`SP1`/`SP2`/`SP4`) within 6h of close
@@ -2609,13 +2624,13 @@ class Alpha124ShadowDaemon:
                     if isinstance(sp_r, dict):
                         _add_tok(sp_r.get("yes_token"))
                         _add_tok(sp_r.get("no_token"))
-        for d_tk_tail in _dorm_toks[400:]:
+        for d_tk_tail in _dorm_toks[650:]:
             if not _add_tok(d_tk_tail, is_nr=True):
                 break
         self._ws_nr_priority_tokens = nr_prio
         return out
 
-    def _partition_ws_shards(self, now_ts: float, max_shards: int = 5, per_shard: int = 250) -> List[List[str]]:
+    def _partition_ws_shards(self, now_ts: float, max_shards: int = 6, per_shard: int = 250) -> List[List[str]]:
         desired = self._desired_d1_ws_tokens(now_ts, max_cap=max_shards * per_shard)
         return [desired[i * per_shard : (i + 1) * per_shard] for i in range(max_shards)]
 
@@ -2975,10 +2990,10 @@ class Alpha124ShadowDaemon:
                         emit_c1_split_sell_overround_from_scan(self, _sr_z, _ov_z, now_ts)
 
     async def _run_clob_d1_ws_loop(self) -> None:
-        """Maintains a 5-shard (`1,250`-token) Polymarket CLOB Market WebSocket L2 book matrix."""
+        """Maintains a 6-shard (`1,500`-token) Polymarket CLOB Market WebSocket L2 book matrix."""
         if self.single_scan:
             return
-        await asyncio.gather(*(self._run_single_clob_ws_shard(idx) for idx in range(5)))
+        await asyncio.gather(*(self._run_single_clob_ws_shard(idx) for idx in range(6)))
 
     def _is_ws_book_live_on_healthy_shard(
         self,
@@ -4114,10 +4129,11 @@ class Alpha124ShadowDaemon:
             best_bid, _ = extract_best_bid(bids_raw)
 
             min_l1 = 15.0 if sleeve in (
-                "S2_EXACT_TWAP_LOCK", "S5M_CHAINLINK_SNIPER", "S4H_CHAINLINK_CONVERGENCE",
+                "S2_EXACT_TWAP_LOCK", "S2_RTDS_EXACT_TWAP_INTEGRATOR", "S5M_CHAINLINK_SNIPER", "S4H_CHAINLINK_CONVERGENCE",
                 "B4_TOUCHED_BARRIER_WICK_LOCK", "CM_B2_PYTH_SESSION_NO_LOCK", "CM_U1_PYTH_CLOSE_LOCK",
                 "TW1_COUNTING_TRUNCATION_AND_BOX", "GAS1_AAA_GASOLINE_LOCK", "CM_SHOCK_PYTH_CATALYST",
-                "W1_LOW_TROUGH_LOCK", "BOND1_UMA_RESOLUTION_CARRY", "BOND2_MOOV2_WHITELIST_FINAL_HOUR_CARRY",
+                "W1_LOW_TROUGH_LOCK", "W_PRUNE1_DEAD_NO_BOND", "W_SOLAR1_POST_2351_LOCK",
+                "BOND1_UMA_RESOLUTION_CARRY", "BOND2_MOOV2_WHITELIST_FINAL_HOUR_CARRY",
                 "SP4_INGAME_MILESTONE_IRREVERSIBLE_LOCK", "API1_ESPORTS_BO3_MAP1_HANDICAP_LOCK",
                 "SP4_SUBPERIOD_CLINCH_AND_PROP_EXPANSION", "CL1_MULTISPORT_POST_REVIEW_SCORE_CLINCH",
                 "AFF1_FROZEN_SUBPERIOD_COLLAPSE", "SOC2_EXACT_SCORE_2D_LATTICE",
@@ -4125,6 +4141,8 @@ class Alpha124ShadowDaemon:
             ) else 20.0
             if sleeve in ("BOND1_UMA_RESOLUTION_CARRY", "BOND2_MOOV2_WHITELIST_FINAL_HOUR_CARRY"):
                 max_ask_cap = 0.9956
+            elif sleeve in ("S2_RTDS_EXACT_TWAP_INTEGRATOR", "W_PRUNE1_DEAD_NO_BOND", "W_SOLAR1_POST_2351_LOCK"):
+                max_ask_cap = 0.9975
             elif sleeve in ("B4_TOUCHED_BARRIER_WICK_LOCK", "TW1_COUNTING_TRUNCATION_AND_BOX", "GAS1_AAA_GASOLINE_LOCK"):
                 max_ask_cap = 0.990
             elif sleeve in (
@@ -4169,6 +4187,9 @@ class Alpha124ShadowDaemon:
                 "S4H_CHAINLINK_CONVERGENCE": 0.042,
                 "U1_DAILY_UPDOWN_LOCK": 0.040,
                 "S2_EXACT_TWAP_LOCK": 0.030,
+                "S2_RTDS_EXACT_TWAP_INTEGRATOR": 0.0025,
+                "W_PRUNE1_DEAD_NO_BOND": 0.0020,
+                "W_SOLAR1_POST_2351_LOCK": 0.0035,
                 "B4_TOUCHED_BARRIER_WICK_LOCK": 0.012,
                 "TW1_COUNTING_TRUNCATION_AND_BOX": 0.010,
                 "GAS1_AAA_GASOLINE_LOCK": 0.015,
@@ -4315,6 +4336,8 @@ class Alpha124ShadowDaemon:
                     min_bid_req, min_rb, max_rb, min_edge = 0.940, 0.940, 0.995, 0.005
                 elif sleeve == "MKR_LOCK1_POST_CLINCH_REBATE_SWEEPER":
                     min_bid_req, min_rb, max_rb, min_edge = 0.850, 0.900, 0.993, 0.0045
+                elif sleeve == "S2_RTDS_EXACT_TWAP_INTEGRATOR":
+                    min_bid_req, min_rb, max_rb, min_edge = 0.500, 0.500, 0.997, 0.0025
                 elif sleeve in ("SP2_NBA_ENDGAME_LOCK", "SP4_INGAME_MILESTONE_IRREVERSIBLE_LOCK"):
                     min_bid_req, min_rb, max_rb, min_edge = 0.700, 0.720, 0.985, 0.012
                 elif sleeve == "W1_LOW_TROUGH_LOCK":
@@ -4476,6 +4499,9 @@ class Alpha124ShadowDaemon:
             elif sleeve in ("W1_SOLAR_PEAK_LOCK", "W1_LOW_TROUGH_LOCK"):
                 min_tte_cancel = 600.0
                 max_age_cancel = float(ttl_ov) if ttl_ov is not None else 3600.0
+            elif sleeve == "S2_RTDS_EXACT_TWAP_INTEGRATOR":
+                min_tte_cancel = 2.0
+                max_age_cancel = float(ttl_ov) if ttl_ov is not None else 15.0
             else:
                 min_tte_cancel = 600.0 if is_reward_carry else (900.0 if ttl_ov is not None else (3600.0 if is_weather_maker else 7200.0))
                 max_age_cancel = float(ttl_ov) if ttl_ov is not None else (7200.0 if is_reward_carry else (2700.0 if is_weather_maker else 1800.0))
@@ -4581,6 +4607,8 @@ class Alpha124ShadowDaemon:
                             adverse_cancel_reason = "CONVECTIVE_COLD_POOL"
                         elif (p_fair_now - resting_bid) < 0.045:
                             adverse_cancel_reason = "ADVERSE_METAR_OR_EDGE_DECAY"
+            elif sleeve == "S2_RTDS_EXACT_TWAP_INTEGRATOR":
+                p_fair_now = float(m_ord.get("p_model_at_post") or 0.9995)
             else:
                 spot_now = self.spots.get(asset, 0.0)
                 spot_post = float(m_ord.get("spot_at_post") or 0.0)
@@ -8952,6 +8980,7 @@ class Alpha124ShadowDaemon:
         pair_est, anc_is_a, bid_px, hdg_px, q_front_win = zf_cands[0]
         if not live_emit_only:
             self.pending_zero_fee_maker_anchors[d_key] = {
+                "sleeve": "ZF_INTRADAY_MAKER_BOX",
                 "source_tag": source_tag,
                 "dedupe_key": d_key,
                 "asset": asset,
@@ -13858,6 +13887,19 @@ class Alpha124ShadowDaemon:
                                 close_ts=float(sl_c.window_end_ts),
                                 now_ts=now,
                             )
+                            await self.open_shadow_two_leg_box(
+                                "TW1_COUNTING_TRUNCATION_AND_BOX",
+                                f"NR0_PRUNED2_{sl_c.event_id}",
+                                sl_c.handle.upper(),
+                                f"{sl_c.handle} Pruned 2-Leg YES (floor>={v_floor})",
+                                p_legs[0],
+                                p_legs[1],
+                                cnt_bks.get(p_legs[0]["token_id"]) or {},
+                                cnt_bks.get(p_legs[1]["token_id"]) or {},
+                                float(sl_c.window_end_ts),
+                                0.990,
+                                {"is_two_leg_box": True, "verified_floor": v_floor, "pruned_exhaustive": True},
+                            )
                         elif 3 <= len(p_legs) <= 12:
                             self.emit_live_special_v2_box_candidate(
                                 box_type="MULTI_LEG_BUNDLE",
@@ -13877,6 +13919,18 @@ class Alpha124ShadowDaemon:
                                     "neg_risk": True,
                                     "includes_unbounded_top_cap": True,
                                 },
+                            )
+                            await self.open_shadow_multi_leg_bundle(
+                                "TW1_COUNTING_TRUNCATION_AND_BOX",
+                                f"NR0_PRUNED_{sl_c.event_id}",
+                                sl_c.handle.upper(),
+                                f"{sl_c.handle} Pruned {len(p_legs)}-Leg YES (floor>={v_floor})",
+                                p_legs,
+                                cnt_bks,
+                                float(sl_c.window_end_ts),
+                                1.0,
+                                0.990,
+                                {"neg_risk": True, "verified_floor": v_floor, "pruned_exhaustive": True},
                             )
                 nrc_cnt_spec = self.negrisk_convert_slates.get(sl_c.event_id)
                 if (
@@ -13920,6 +13974,21 @@ class Alpha124ShadowDaemon:
                                 books_by_token=cnt_bks,
                                 now_ts=now,
                                 fee_bips=int(getattr(nrc_cnt_spec, "fee_bips", 0) or 0),
+                            )
+                            from src.polymarket_research.riskless_protocol_v2_expansion import record_shadow_instant_negrisk_convert
+                            record_shadow_instant_negrisk_convert(
+                                self,
+                                sleeve="TW1_COUNTING_TRUNCATION_AND_BOX",
+                                dedupe_key=f"NRM1_CNT_{sl_c.event_id}_Q{m1_hit['dead_question_index']}",
+                                asset=sl_c.handle.upper(),
+                                title=f"{sl_c.handle} NR_M1 Dead-NO Fanout (Q{m1_hit['dead_question_index']})",
+                                token_id=str((m1_hit.get("no_legs") or [{}])[0].get("token_id") or ""),
+                                shares=float(m1_hit.get("shares") or 5.0),
+                                cost_per_share=float(m1_hit["ask_eff_per_share"]),
+                                net_edge_per_share=float(m1_hit["net_edge_per_share"]),
+                                close_ts=float(sl_c.window_end_ts),
+                                now_ts=now,
+                                extra={"mode": "NR_M1_DEAD_SEED_OVERROUND", "dead_question_index": m1_hit["dead_question_index"]},
                             )
                 for dbr in (dead_brs if bool(_rbox_gov_cnt.get("enable_xtrack1_6handle_dead_no", True)) else ()):
                     bk_dno = cnt_bks.get(dbr.no_token)

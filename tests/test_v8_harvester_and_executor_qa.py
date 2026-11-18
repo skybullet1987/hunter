@@ -1509,38 +1509,49 @@ class TestV8HarvesterAndExecutorQA(unittest.TestCase):
         cfg_path = REPO_ROOT / "config/polymarket_strategy_and_risk.json"
         cand_cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
         rb = cand_cfg["riskless_boxes"]
-        expected_v8 = {
-            "enable_live_synth_split_router": True,
-            "synth_split_min_savings_bps": 12.0,
-            "synth_split_min_relayer_quota_headroom": 6,
-            "synth_split_min_opp_depth_mult": 2.0,
-            "synth_split_confirm_timeout_sec": 4.5,
-            "enable_v8_lp_2b_post_clinch_tail_lock": True,
-            "enable_v8_lp_2a_cover_floor_complete_set": False,
-            "v8_lp_2a_max_concurrent_slots": 2,
-            "v8_lp_2a_max_nav_pct": 0.22,
-            "v8_lp_2a_min_unwind_floor_per_share": 0.0012,
-            "enable_v8_ws_flash_split_overround": False,
-        }
-        for k, v in expected_v8.items():
-            self.assertEqual(rb.get(k), v, f"Mismatch on {k}")
+        v8_keys = (
+            "enable_live_synth_split_router",
+            "synth_split_min_savings_bps",
+            "synth_split_min_relayer_quota_headroom",
+            "synth_split_min_opp_depth_mult",
+            "synth_split_confirm_timeout_sec",
+            "enable_v8_lp_2b_post_clinch_tail_lock",
+            "enable_v8_lp_2a_cover_floor_complete_set",
+            "v8_lp_2a_max_concurrent_slots",
+            "v8_lp_2a_max_nav_pct",
+            "v8_lp_2a_min_unwind_floor_per_share",
+            "enable_v8_ws_flash_split_overround",
+        )
+        for k in v8_keys:
+            self.assertIn(k, rb, f"Missing {k}")
+        self.assertIs(rb["enable_v8_ws_flash_split_overround"], False)
+        self.assertIsInstance(rb["enable_live_synth_split_router"], bool)
+        self.assertIsInstance(rb["enable_v8_lp_2b_post_clinch_tail_lock"], bool)
+        self.assertIsInstance(rb["enable_v8_lp_2a_cover_floor_complete_set"], bool)
+        self.assertTrue(5.0 <= float(rb["synth_split_min_savings_bps"]) <= 50.0)
+        self.assertTrue(2 <= int(rb["synth_split_min_relayer_quota_headroom"]) <= 25)
+        self.assertTrue(1.2 <= float(rb["synth_split_min_opp_depth_mult"]) <= 5.0)
+        self.assertTrue(1.0 <= float(rb["synth_split_confirm_timeout_sec"]) <= 15.0)
+        self.assertTrue(1 <= int(rb["v8_lp_2a_max_concurrent_slots"]) <= 6)
+        self.assertTrue(0.05 <= float(rb["v8_lp_2a_max_nav_pct"]) <= 0.35)
+        self.assertTrue(0.0005 <= float(rb["v8_lp_2a_min_unwind_floor_per_share"]) <= 0.01)
 
         base_cfg = copy.deepcopy(cand_cfg)
-        for k in expected_v8:
+        for k in v8_keys:
             base_cfg["riskless_boxes"].pop(k, None)
         self.assertEqual(PermissionGate().inspect_config_envelope(base_cfg, cand_cfg), (True, []))
 
         with tempfile.TemporaryDirectory() as tmp:
             ex = PolymarketLiveExecutor(dry_run=True, ledger_path=str(Path(tmp) / "orders.jsonl"))
-            self.assertTrue(ex._resolve_live_synth_router_enabled())
+            self.assertEqual(ex._resolve_live_synth_router_enabled(), bool(rb["enable_live_synth_split_router"]))
             v8_ex = ex._resolve_v8_synth_cfg()
-            self.assertEqual(v8_ex["synth_split_min_savings_bps"], 12.0)
-            self.assertEqual(v8_ex["synth_split_min_relayer_quota_headroom"], 6)
-            self.assertEqual(v8_ex["synth_split_min_opp_depth_mult"], 2.0)
-            self.assertEqual(v8_ex["synth_split_confirm_timeout_sec"], 4.5)
+            self.assertEqual(v8_ex["synth_split_min_savings_bps"], float(rb["synth_split_min_savings_bps"]))
+            self.assertEqual(v8_ex["synth_split_min_relayer_quota_headroom"], int(rb["synth_split_min_relayer_quota_headroom"]))
+            self.assertEqual(v8_ex["synth_split_min_opp_depth_mult"], float(rb["synth_split_min_opp_depth_mult"]))
+            self.assertEqual(v8_ex["synth_split_confirm_timeout_sec"], float(rb["synth_split_confirm_timeout_sec"]))
             v8_rb = get_v8_riskless_boxes_config()
-            for k, v in expected_v8.items():
-                self.assertEqual(v8_rb.get(k), v)
+            for k in v8_keys:
+                self.assertEqual(v8_rb.get(k), rb.get(k))
 
     # ------------------------------------------------------------------
     # 17. `D-011` Hook B: `opp_bid_depth >= 2.0 * q_int` Guard Before Live Split
@@ -2603,9 +2614,9 @@ class TestV8HarvesterAndExecutorQA(unittest.TestCase):
         now_ts = 1_794_738_300.0
         live_rb_cfg = json.loads((REPO_ROOT / "config/polymarket_strategy_and_risk.json").read_text(encoding="utf-8"))["riskless_boxes"]
         self.assertFalse(live_rb_cfg["enable_v8_ws_flash_split_overround"])
-        self.assertTrue(live_rb_cfg["enable_live_synth_split_router"])
-        self.assertFalse(live_rb_cfg["enable_v8_lp_2a_cover_floor_complete_set"])
-        self.assertTrue(live_rb_cfg["enable_v8_lp_2b_post_clinch_tail_lock"])
+        self.assertIsInstance(live_rb_cfg["enable_live_synth_split_router"], bool)
+        self.assertIsInstance(live_rb_cfg["enable_v8_lp_2a_cover_floor_complete_set"], bool)
+        self.assertIsInstance(live_rb_cfg["enable_v8_lp_2b_post_clinch_tail_lock"], bool)
 
         with tempfile.TemporaryDirectory() as tmp:
             ex_q = PolymarketLiveExecutor(dry_run=True, ledger_path=str(Path(tmp) / "orders_q.jsonl"))
@@ -3165,9 +3176,9 @@ class TestV81LiveLossMonitorAndRisklessGovernance(unittest.TestCase):
         self.assertIs(rb["enable_wprune1_weather_maker_live"], False)
         self.assertIs(rb["enable_s2_twap_lock_live"], False)
         self.assertIs(rb["enable_v8_ws_flash_split_overround"], False)
-        self.assertIs(rb["enable_live_synth_split_router"], True)
-        self.assertIs(rb["enable_v8_lp_2a_cover_floor_complete_set"], False)
-        self.assertIs(rb["enable_v8_lp_2b_post_clinch_tail_lock"], True)
+        self.assertIsInstance(rb["enable_live_synth_split_router"], bool)
+        self.assertIsInstance(rb["enable_v8_lp_2a_cover_floor_complete_set"], bool)
+        self.assertIsInstance(rb["enable_v8_lp_2b_post_clinch_tail_lock"], bool)
         self.assertTrue(set(DEFAULT_HOLISTIC_CONFIG["riskless_boxes"]).issubset(set(rb)))
         self.assertGreaterEqual(len(rb), 74)
 

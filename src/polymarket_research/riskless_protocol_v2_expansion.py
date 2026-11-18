@@ -33,6 +33,7 @@ Unbundled zero-directional-risk expansion module implementing:
 from __future__ import annotations
 
 import asyncio
+import inspect
 import json
 import logging
 import math
@@ -2396,6 +2397,102 @@ def evaluate_s2_rtds_exact_twap_integrator(
     }
 
 
+def _schedule_shadow_coro_if_supported(coro_or_val: Any) -> None:
+    """Schedules an awaitable shadow call when inside a running loop without breaking sync unit-test mocks."""
+    if not inspect.isawaitable(coro_or_val):
+        return
+    try:
+        loop = asyncio.get_running_loop()
+        loop.create_task(coro_or_val)
+    except RuntimeError:
+        if hasattr(coro_or_val, "close"):
+            coro_or_val.close()
+
+
+def record_shadow_instant_negrisk_convert(
+    daemon: Any,
+    *,
+    sleeve: str,
+    dedupe_key: str,
+    asset: str,
+    title: str,
+    token_id: str,
+    shares: float,
+    cost_per_share: float,
+    net_edge_per_share: float,
+    close_ts: float,
+    now_ts: float,
+    extra: Optional[Dict[str, Any]] = None,
+) -> bool:
+    """
+    Records an instant closed-partition NegRisk convert/fanout shadow trade (`NR4`, `NR5`, `NR_M1`)
+    into `daemon.closed_positions` and `_append_ledger` when the daemon supports shadow tracking.
+    """
+    if daemon is None or not hasattr(daemon, "closed_positions") or not hasattr(daemon, "entered_keys"):
+        return False
+    if dedupe_key in daemon.entered_keys:
+        return False
+    try:
+        from src.polymarket_research.alpha_124_shadow_daemon import BANKROLL_TICKETS, is_shadow_sleeve_quarantined
+
+        if is_shadow_sleeve_quarantined(sleeve):
+            return False
+    except Exception:
+        BANKROLL_TICKETS = {"T100": {}, "T1000": {}, "T5000": {}}
+    sh_base = max(5.0, float(shares or 5.0))
+    c_ps = max(0.01, float(cost_per_share or 0.5))
+    edge_ps = float(net_edge_per_share or 0.0)
+    tier_fills: Dict[str, Dict[str, Any]] = {}
+    tier_pnls: Dict[str, float] = {}
+    for t_name in ("T100", "T1000", "T5000"):
+        bud = float((BANKROLL_TICKETS.get(t_name) or {}).get(sleeve, 100.0 if t_name == "T1000" else (20.0 if t_name == "T100" else 350.0)))
+        sh_t = max(5.0, min(sh_base, math.floor(bud / c_ps)))
+        tier_fills[t_name] = {
+            "filled": True,
+            "vwap": round(c_ps, 4),
+            "eff_px": round(c_ps, 4),
+            "spent_usd": round(sh_t * c_ps, 2),
+            "fee_usd": 0.0,
+            "shares": sh_t,
+            "l1_usd": round(sh_base * c_ps, 2),
+        }
+        tier_pnls[t_name] = round(sh_t * edge_ps, 2)
+    pos_id = f"{sleeve}_{int(now_ts)}_{dedupe_key[-10:]}"
+    iso_now = datetime.fromtimestamp(float(now_ts), tz=timezone.utc).isoformat()
+    pos = {
+        "position_id": pos_id,
+        "dedupe_key": dedupe_key,
+        "sleeve": sleeve,
+        "asset_or_city": asset,
+        "title": title,
+        "side": str((extra or {}).get("mode") or "NR_CONVERT"),
+        "token_id": token_id or dedupe_key,
+        "fee_rate": 0.0,
+        "entry_ts": float(now_ts),
+        "entry_utc": iso_now,
+        "close_ts": float(close_ts),
+        "closed_ts": float(now_ts),
+        "closed_utc": iso_now,
+        "p_model_entry": 1.0,
+        "entry_eff_px_t1000": round(c_ps, 6),
+        "entry_vwap_t1000": round(c_ps, 6),
+        "realized_edge_t1000": round(edge_ps, 6),
+        "net_payout_per_share": round(c_ps + edge_ps, 6),
+        "tier_fills": tier_fills,
+        "tier_pnls_usd": tier_pnls,
+        "legging_adjusted_tier_pnls_usd": dict(tier_pnls),
+        "won": tier_pnls.get("T1000", 0.0) > 0.0,
+        "extra": dict(extra or {}),
+        "status": "INSTANT_NEGRISK_CONVERT_SHADOW",
+    }
+    daemon.entered_keys.add(dedupe_key)
+    daemon.closed_positions.append(pos)
+    if hasattr(daemon, "_append_ledger"):
+        daemon._append_ledger({"event": "SHADOW_ENTRY", **pos})
+        daemon._append_ledger({"event": "SHADOW_CLOSE", **pos})
+    return True
+
+
 def maybe_emit_s2_live_locks(
     daemon: Any,
     *,
@@ -2472,28 +2569,62 @@ def maybe_emit_s2_live_locks(
                 "s2_n_locked": int(s2_rt["n_locked_ticks"]),
                 "twap_locked_weight": twap_locked_wt,
             }
-            if daemon.emit_live_single_leg_lock_candidate(
-                sleeve_source="S2_RTDS_EXACT_TWAP_INTEGRATOR",
-                asset=spec.asset,
-                dedupe_key=f"S2LIVE_{spec.asset}_{spec.horizon}_{spec.market_id}",
-                token_id=tok,
-                opp_token_id=opp_tok,
-                market_id=spec.market_id,
-                condition_id=spec.condition_id,
-                side_label=win_side,
-                display_label=f"{spec.asset} {spec.horizon} {win_side} TWAP Lock (TTE={rem_sec:.1f}s, z={s2_rt['z_score']:.1f})",
-                bk_win=bk_s2_t,
-                bk_opp=bk_opp,
-                fee_rate=spec.fee_rate,
-                fee_exponent=spec.fee_exponent,
-                neg_risk=spec.neg_risk,
-                close_ts=spec.end_ts,
-                now_ts=eval_now,
-                max_lock_eff_px=max_eff_s2,
-                max_opp_bid=max_opp_s2,
-                hold_to_maturity=True,
-                p_model=p_rt,
-            ):
+            try:
+                from src.polymarket_research.alpha_124_shadow_daemon import is_shadow_sleeve_quarantined as _is_sh_q_s2
+            except Exception:
+                _is_sh_q_s2 = lambda _s: False
+            emit_tkr_ok = False
+            if callable(getattr(daemon, "emit_live_single_leg_lock_candidate", None)):
+                emit_tkr_ok = bool(
+                    daemon.emit_live_single_leg_lock_candidate(
+                        sleeve_source="S2_RTDS_EXACT_TWAP_INTEGRATOR",
+                        asset=spec.asset,
+                        dedupe_key=f"S2LIVE_{spec.asset}_{spec.horizon}_{spec.market_id}",
+                        token_id=tok,
+                        opp_token_id=opp_tok,
+                        market_id=spec.market_id,
+                        condition_id=spec.condition_id,
+                        side_label=win_side,
+                        display_label=f"{spec.asset} {spec.horizon} {win_side} TWAP Lock (TTE={rem_sec:.1f}s, z={s2_rt['z_score']:.1f})",
+                        bk_win=bk_s2_t,
+                        bk_opp=bk_opp,
+                        fee_rate=spec.fee_rate,
+                        fee_exponent=spec.fee_exponent,
+                        neg_risk=spec.neg_risk,
+                        close_ts=spec.end_ts,
+                        now_ts=eval_now,
+                        max_lock_eff_px=max_eff_s2,
+                        max_opp_bid=max_opp_s2,
+                        hold_to_maturity=True,
+                        p_model=p_rt,
+                    )
+                )
+            shadow_tkr_ok = False
+            if callable(getattr(daemon, "open_shadow_position", None)) and not _is_sh_q_s2("S2_RTDS_EXACT_TWAP_INTEGRATOR"):
+                _schedule_shadow_coro_if_supported(
+                    daemon.open_shadow_position(
+                        sleeve="S2_RTDS_EXACT_TWAP_INTEGRATOR",
+                        dedupe_key=f"S2RTDS_{spec.asset}_{spec.horizon}_{spec.market_id}",
+                        asset_or_city=spec.asset,
+                        title=f"{getattr(spec, 'title', spec.asset)} [{spec.horizon} RTDS TWAP Lock]",
+                        side_label=win_side,
+                        token_id=tok,
+                        fee_rate=float(spec.fee_rate),
+                        p_model=p_rt,
+                        close_ts=float(spec.end_ts),
+                        extra={
+                            "market_id": spec.market_id,
+                            "condition_id": spec.condition_id,
+                            "horizon": spec.horizon,
+                            "fee_exponent": float(getattr(spec, "fee_exponent", 1.0) or 1.0),
+                            "z_score": float(s2_rt["z_score"]),
+                            "n_locked_ticks": int(s2_rt["n_locked_ticks"]),
+                        },
+                        prefetched_book=bk,
+                    )
+                )
+                shadow_tkr_ok = True
+            if emit_tkr_ok or shadow_tkr_ok:
                 (logger_obj or logger).info(
                     f"🔫 [GATLING S2 TAKER LOCK] {spec.asset} {spec.horizon} {win_side} | TTE={rem_sec:.1f}s | "
                     f"req_crash={s2_rt['req_adverse_avg_move_bps']:.0f}bps | z={s2_rt['z_score']:.2f} | net=${s2_rt['net_cost_per_share']:.4f}"
@@ -2504,7 +2635,13 @@ def maybe_emit_s2_live_locks(
     is_s2_tier1 = ast_s2_u in {"BTC", "ETH", "SOL", "XRP"}
     is_s2_tier3 = ast_s2_u in {"ZEC", "HYPE", "DOGE", "BNB"}
     max_s2_mkr_rem = 16.0 if is_s2_tier3 else (25.0 if is_s2_tier1 else 22.0)
-    if 5.0 <= rem_sec <= max_s2_mkr_rem and hasattr(daemon, "emit_live_single_leg_maker_lock_candidate"):
+    try:
+        from src.polymarket_research.alpha_124_shadow_daemon import is_shadow_sleeve_quarantined as _is_sh_q_s2_m
+    except Exception:
+        _is_sh_q_s2_m = lambda _s: False
+    _has_s2_mkr_live = callable(getattr(daemon, "emit_live_single_leg_maker_lock_candidate", None))
+    _has_s2_mkr_shadow = callable(getattr(daemon, "post_shadow_maker_entry", None)) and not _is_sh_q_s2_m("S2_RTDS_EXACT_TWAP_INTEGRATOR")
+    if 5.0 <= rem_sec <= max_s2_mkr_rem and (_has_s2_mkr_live or _has_s2_mkr_shadow):
         bids_w = sorted(
             [(float(b["price"]), float(b["size"])) for b in (bk.get("bids") or []) if float(b.get("price", 0)) > 0 and float(b.get("size", 0)) > 0],
             key=lambda r: -r[0],
@@ -2559,30 +2696,59 @@ def maybe_emit_s2_live_locks(
                     "leg_a_market_fee_rate": float(spec.fee_rate),
                     "leg_a_fee_exponent": float(spec.fee_exponent),
                 }
-                if daemon.emit_live_single_leg_maker_lock_candidate(
-                    sleeve_source="S2_RTDS_EXACT_TWAP_INTEGRATOR",
-                    asset=spec.asset,
-                    dedupe_key=f"S2MKR_{spec.asset}_{spec.horizon}_{spec.market_id}",
-                    pair_dedupe_key=f"S2LIVE_{spec.asset}_{spec.horizon}_{spec.market_id}",
-                    token_id=tok,
-                    opp_token_id=opp_tok,
-                    market_id=spec.market_id,
-                    condition_id=spec.condition_id,
-                    side_label=win_side,
-                    display_label=f"{spec.asset} {spec.horizon} {win_side} TWAP Maker Lock (TTE={rem_sec:.1f}s)",
-                    bk_win=bk_s2_m,
-                    bk_opp=bk_opp_eff,
-                    neg_risk=bool(spec.neg_risk),
-                    close_ts=spec.end_ts,
-                    now_ts=eval_now,
-                    min_resting_bid=0.500 if win_bid < 0.800 else 0.800,
-                    max_resting_bid=max_rb_s2,
-                    min_maker_edge=min_ed_s2,
-                    max_opp_bid=max(0.080, round(1.015 - win_bid, 3)),
-                    hold_to_maturity=True,
-                    p_model=p_mk,
-                    maker_rebate_ps=reb_ps,
-                ):
+                emit_mkr_ok = False
+                if _has_s2_mkr_live:
+                    emit_mkr_ok = bool(
+                        daemon.emit_live_single_leg_maker_lock_candidate(
+                            sleeve_source="S2_RTDS_EXACT_TWAP_INTEGRATOR",
+                            asset=spec.asset,
+                            dedupe_key=f"S2MKR_{spec.asset}_{spec.horizon}_{spec.market_id}",
+                            pair_dedupe_key=f"S2LIVE_{spec.asset}_{spec.horizon}_{spec.market_id}",
+                            token_id=tok,
+                            opp_token_id=opp_tok,
+                            market_id=spec.market_id,
+                            condition_id=spec.condition_id,
+                            side_label=win_side,
+                            display_label=f"{spec.asset} {spec.horizon} {win_side} TWAP Maker Lock (TTE={rem_sec:.1f}s)",
+                            bk_win=bk_s2_m,
+                            bk_opp=bk_opp_eff,
+                            neg_risk=bool(spec.neg_risk),
+                            close_ts=spec.end_ts,
+                            now_ts=eval_now,
+                            min_resting_bid=0.500 if win_bid < 0.800 else 0.800,
+                            max_resting_bid=max_rb_s2,
+                            min_maker_edge=min_ed_s2,
+                            max_opp_bid=max(0.080, round(1.015 - win_bid, 3)),
+                            hold_to_maturity=True,
+                            p_model=p_mk,
+                            maker_rebate_ps=reb_ps,
+                        )
+                    )
+                shadow_mkr_ok = False
+                if _has_s2_mkr_shadow:
+                    _schedule_shadow_coro_if_supported(
+                        daemon.post_shadow_maker_entry(
+                            "S2_RTDS_EXACT_TWAP_INTEGRATOR",
+                            f"S2RTDSMKR_{spec.asset}_{spec.horizon}_{spec.market_id}",
+                            spec.asset,
+                            f"{getattr(spec, 'title', spec.asset)} [{spec.horizon} RTDS TWAP Maker]",
+                            win_side,
+                            tok,
+                            p_mk,
+                            float(spec.end_ts),
+                            {
+                                "market_id": spec.market_id,
+                                "condition_id": spec.condition_id,
+                                "opp_token_id": opp_tok,
+                                "resting_bid_override": win_bid,
+                                "maker_rebate_ps": reb_ps,
+                            },
+                            prefetched_book=bk,
+                            ttl_override_sec=15.0,
+                        )
+                    )
+                    shadow_mkr_ok = True
+                if emit_mkr_ok or shadow_mkr_ok:
                     (logger_obj or logger).info(
                         f"🔫 [GATLING S2 MAKER LOCK] {spec.asset} {spec.horizon} {win_side} | TTE={rem_sec:.1f}s | "
                         f"bid=${win_bid:.3f} | req_crash={s2_mk['req_adverse_avg_move_bps']:.0f}bps | z={s2_mk['z_score']:.2f}"
@@ -3501,10 +3667,44 @@ def check_per_event_concentration_cap(
     caps = compute_dynamic_riskless_tier_caps(reconciled_nav, rb_cfg)
     max_slots = int(caps.get("max_concurrent_intents_per_event", 1) or 1)
     max_evt_usd = float(caps.get("max_event_notional_usd", 25.0) or 25.0)
-    is_weather_or_non_box_oracle = bool(
-        has_wx_key or btype not in {"DOMINANCE", "DOMINANCE_BOX", "COMPLETE_SET", "C1_BINARY_COMPLETE_SET"}
+    _cm_conc = str(cand.get("convert_mode") or "").strip().upper()
+    _sl_conc = str(cand.get("sleeve_source") or "").strip().upper()
+    _c_fr_conc = max(
+        float(cand.get("fee_rate") or 0.0),
+        float(cand.get("leg_a_fee_rate") or 0.0),
+        float(cand.get("leg_b_fee_rate") or 0.0),
     )
-    if is_weather_or_non_box_oracle:
+    _ca_conc = str(cand.get("leg_a_condition_id") or "").strip()
+    _cb_conc = str(cand.get("leg_b_condition_id") or "").strip()
+    _ma_conc = str(cand.get("leg_a_market_id") or "").strip()
+    _mb_conc = str(cand.get("leg_b_market_id") or "").strip()
+    _c1_same_cond_ok = (
+        _c_fr_conc <= 1e-9
+        and (not _ca_conc or not _cb_conc or _ca_conc == _cb_conc)
+        and (not _ma_conc or not _mb_conc or _ma_conc == _mb_conc)
+        and (
+            _sl_conc == "ZEROFEE1_C1_COMPLETE_SET"
+            or (bool(_ca_conc) and _ca_conc == (_cb_conc or _ca_conc))
+            or (bool(_ma_conc) and _ma_conc == (_mb_conc or _ma_conc))
+        )
+    )
+    _is_instant_merge_r0 = bool(
+        not has_wx_key
+        and (
+            (btype in {"COMPLETE_SET", "C1_BINARY_COMPLETE_SET"} and _c1_same_cond_ok)
+            or (
+                btype == "NEGRISK_CONVERT"
+                and _cm_conc in {"NR2_PURE_CASH_CONVERT", "NR2_SUBSET_LIQUID_YES_CONVERT", "NR_M1_DEAD_SEED_OVERROUND"}
+            )
+        )
+    )
+    is_weather_or_non_box_oracle = bool(
+        has_wx_key or (not _is_instant_merge_r0 and btype not in {"DOMINANCE", "DOMINANCE_BOX"})
+    )
+    if _is_instant_merge_r0 and float(rb_cfg.get("max_event_notional_usd", 0.0) or 0.0) <= 0.0 and reconciled_nav >= 150.0:
+        im_pct = min(0.45, max(0.20, float(rb_cfg.get("instant_merge_r0_max_nav_pct", 0.35) or 0.35)))
+        max_evt_usd = max(max_evt_usd, round(reconciled_nav * im_pct, 2))
+    elif is_weather_or_non_box_oracle:
         corr_pct = min(0.15, max(0.01, float(rb_cfg.get("max_correlated_oracle_event_nav_pct", 0.15) or 0.15)))
         corr_cap_usd = round(reconciled_nav * corr_pct, 4)
         if float(rb_cfg.get("max_event_notional_usd", 0.0) or 0.0) > 0.0:
@@ -3906,6 +4106,7 @@ def compute_sll_and_carry_gatling_budget(
     )
     _struct_box_allow = {
         "C1_BINARY_COMPLETE_SET",
+        "ZEROFEE1_C1_COMPLETE_SET",
         "C1_SPLIT_AND_SELL_OVERROUND",
         "CAL1_DEADLINE_SURVIVAL_AND_SCALAR_LADDER_BOX",
         "COND1_MACRO_PARTITION_BOX",
@@ -3929,11 +4130,33 @@ def compute_sll_and_carry_gatling_budget(
         "D1_QUIET_BOOK_BOX",
         "TAIL_BOUNDARY_001_ARB",
     }
+    _cand_sb = candidate_box if isinstance(candidate_box, Mapping) else {}
+    _cand_sb_wx = any(str(k).upper().startswith("WXSTATION:") for k in extract_canonical_event_keys(_cand_sb)) if _cand_sb else False
+    _cand_sb_fr = max(
+        float(_cand_sb.get("fee_rate") or 0.0),
+        float(_cand_sb.get("leg_a_fee_rate") or 0.0),
+        float(_cand_sb.get("leg_b_fee_rate") or 0.0),
+    ) if _cand_sb else 0.0
+    _ca_sb = str(_cand_sb.get("leg_a_condition_id") or "").strip() if _cand_sb else ""
+    _cb_sb = str(_cand_sb.get("leg_b_condition_id") or "").strip() if _cand_sb else ""
+    _ma_sb = str(_cand_sb.get("leg_a_market_id") or "").strip() if _cand_sb else ""
+    _mb_sb = str(_cand_sb.get("leg_b_market_id") or "").strip() if _cand_sb else ""
+    _is_instant_merge_c1 = bool(
+        not _cand_sb_wx
+        and _cand_sb_fr <= 1e-9
+        and (not _ca_sb or not _cb_sb or _ca_sb == _cb_sb)
+        and (not _ma_sb or not _mb_sb or _ma_sb == _mb_sb)
+        and bt_u in {"COMPLETE_SET", "C1_BINARY_COMPLETE_SET"}
+        and (
+            sl_u == "ZEROFEE1_C1_COMPLETE_SET"
+            or (sl_u == "C1_BINARY_COMPLETE_SET" and ((bool(_ca_sb) and _ca_sb == _cb_sb) or (bool(_ma_sb) and _ma_sb == _mb_sb)))
+        )
+    )
     if (
         not is_fast_gun_tier
         and bt_u not in {"SINGLE_LEG_MAKER_LOCK", "SINGLE_LEG_LOCK", "DOMINANCE"}
         and (own_grad or sl_u in _struct_box_allow)
-        and 0.0 < rem_f <= 129600.0
+        and (0.0 < rem_f <= 129600.0 or (_is_instant_merge_c1 and rem_f > 25.0))
     ):
         act_pos_sb = getattr(harvester, "active_positions", None) or {}
         struct_used = sum(
@@ -3945,10 +4168,15 @@ def compute_sll_and_carry_gatling_budget(
             and str(p.get("box_type") or "").upper() not in {"SINGLE_LEG_MAKER_LOCK", "SINGLE_LEG_LOCK", "DOMINANCE"}
         )
         nav_sb = max(10.0, float(collat_f) + float(cur_exp))
-        struct_slot_pct = 0.38 if nav_sb >= 150.0 else 0.22
+        im_nav_pct = min(0.45, max(0.20, float(rb.get("instant_merge_r0_max_nav_pct", 0.35) or 0.35)))
+        struct_slot_pct = (
+            max(0.38, im_nav_pct)
+            if (_is_instant_merge_c1 and nav_sb >= 150.0)
+            else (0.38 if nav_sb >= 150.0 else 0.22)
+        )
         struct_slot_cap = max(12.0, round(nav_sb * struct_slot_pct, 2))
         if struct_used + 4.50 <= struct_slot_cap:
-            s2_floor_u = min(10.50, round(nav_sb * 0.14, 2))
+            s2_floor_u = max(20.0, round(nav_sb * 0.04, 2)) if (_is_instant_merge_c1 and nav_sb >= 150.0) else min(10.50, round(nav_sb * 0.14, 2))
             return maybe_cap_gatling_budget_sync(
                 harvester,
                 legacy_budget,
@@ -8839,6 +9067,8 @@ def emit_c1_split_sell_overround_from_scan(
             "net_edge": float(ov_hit["net_edge_per_share"]),
             "l1_usd": round(max_sh, 2),
         })
+    if not callable(getattr(daemon, "emit_live_special_v2_box_candidate", None)):
+        return False
     return bool(
         daemon.emit_live_special_v2_box_candidate(
             box_type="CTF_OVERROUND",
@@ -8973,21 +9203,38 @@ async def run_protocol_v2_daemon_scan(
                                 "net_edge": hit_eq["net_edge_per_share"],
                                 "l1_usd": round(hit_eq["max_fillable_shares"] * hit_eq["cost_per_share"], 2),
                             })
-                            daemon.emit_live_two_leg_box_candidate(
-                                box_type="BARRIER_MONO",
-                                sleeve_source="EQ1_PYTH_EQUITY_DOMINANCE_BOX",
-                                asset=tkr,
-                                dedupe_key=f"EQ1_{r_a['market_id']}_{r_b['market_id']}",
-                                leg_a={**la_e, "opp_token_id": r_a["no_token_id"] if la_e["token_id"] == r_a["yes_token_id"] else r_a["yes_token_id"], "market_id": r_a["market_id"], "condition_id": r_a["condition_id"], "fee_rate": r_a["fee_rate"], "fee_exponent": r_a["fee_exponent"]},
-                                leg_b={**lb_e, "opp_token_id": r_b["no_token_id"] if lb_e["token_id"] == r_b["yes_token_id"] else r_b["yes_token_id"], "market_id": r_b["market_id"], "condition_id": r_b["condition_id"], "fee_rate": r_b["fee_rate"], "fee_exponent": r_b["fee_exponent"]},
-                                bk_a=bk_ea,
-                                bk_b=bk_eb,
-                                close_ts=float(min(r_a["end_ts"], r_b["end_ts"])),
-                                now_ts=now,
-                                max_box_cost_override=0.990,
-                                k_low=k_lo_e,
-                                k_high=k_hi_e,
-                            )
+                            if callable(getattr(daemon, "emit_live_two_leg_box_candidate", None)):
+                                daemon.emit_live_two_leg_box_candidate(
+                                    box_type="BARRIER_MONO",
+                                    sleeve_source="EQ1_PYTH_EQUITY_DOMINANCE_BOX",
+                                    asset=tkr,
+                                    dedupe_key=f"EQ1_{r_a['market_id']}_{r_b['market_id']}",
+                                    leg_a={**la_e, "opp_token_id": r_a["no_token_id"] if la_e["token_id"] == r_a["yes_token_id"] else r_a["yes_token_id"], "market_id": r_a["market_id"], "condition_id": r_a["condition_id"], "fee_rate": r_a["fee_rate"], "fee_exponent": r_a["fee_exponent"]},
+                                    leg_b={**lb_e, "opp_token_id": r_b["no_token_id"] if lb_e["token_id"] == r_b["yes_token_id"] else r_b["yes_token_id"], "market_id": r_b["market_id"], "condition_id": r_b["condition_id"], "fee_rate": r_b["fee_rate"], "fee_exponent": r_b["fee_exponent"]},
+                                    bk_a=bk_ea,
+                                    bk_b=bk_eb,
+                                    close_ts=float(min(r_a["end_ts"], r_b["end_ts"])),
+                                    now_ts=now,
+                                    max_box_cost_override=0.990,
+                                    k_low=k_lo_e,
+                                    k_high=k_hi_e,
+                                )
+                            if callable(getattr(daemon, "open_shadow_two_leg_box", None)):
+                                _res_eq1 = daemon.open_shadow_two_leg_box(
+                                    "EQ1_PYTH_EQUITY_DOMINANCE_BOX",
+                                    f"EQ1_{r_a['market_id']}_{r_b['market_id']}",
+                                    tkr,
+                                    f"{tkr} EQ1 {k_lo_e} vs {k_hi_e}",
+                                    {**la_e, "market_id": r_a["market_id"], "condition_id": r_a["condition_id"], "fee_rate": r_a["fee_rate"], "fee_exponent": r_a["fee_exponent"]},
+                                    {**lb_e, "market_id": r_b["market_id"], "condition_id": r_b["condition_id"], "fee_rate": r_b["fee_rate"], "fee_exponent": r_b["fee_exponent"]},
+                                    bk_ea,
+                                    bk_eb,
+                                    float(min(r_a["end_ts"], r_b["end_ts"])),
+                                    0.990,
+                                    {"is_two_leg_box": True, "k_low": k_lo_e, "k_high": k_hi_e},
+                                )
+                                if inspect.isawaitable(_res_eq1):
+                                    await _res_eq1
     except Exception as exc_eq1:
         logger.debug(f"Protocol V2 EQ1 scan notice: {exc_eq1}")
 
@@ -9048,21 +9295,38 @@ async def run_protocol_v2_daemon_scan(
                             "net_edge": b1_hit["net_edge_per_share"],
                             "l1_usd": round(min(sz_t, sz_n) * b1_hit["cost_per_share"], 2),
                         })
-                        daemon.emit_live_two_leg_box_candidate(
-                            box_type="BARRIER_MONO",
-                            sleeve_source="B1_INTRADAY_ONETOUCH_NOON_BOX",
-                            asset=br.asset,
-                            dedupe_key=f"B1NOON_{br.market_id}_{sr.market_id}",
-                            leg_a={"token_id": br.yes_token, "opp_token_id": br.no_token, "label": "TOUCH_YES", "side": "YES", "market_id": br.market_id, "condition_id": br.condition_id, "strike": br.strike, "fee_rate": getattr(br, "fee_rate", 0.0), "fee_exponent": float(getattr(br, "fee_exponent", 1.0) or 1.0), "end_ts": br.end_ts},
-                            leg_b={"token_id": sr.no_token, "opp_token_id": sr.yes_token, "label": "NOON_OPP", "side": "NO", "market_id": sr.market_id, "condition_id": sr.condition_id, "strike": sr.strike, "fee_rate": getattr(sr, "fee_rate", 0.0), "fee_exponent": float(getattr(sr, "fee_exponent", 1.0) or 1.0), "end_ts": sr.end_ts},
-                            bk_a=bk_by,
-                            bk_b=bk_sn,
-                            close_ts=float(min(br.end_ts, sr.end_ts)),
-                            now_ts=now,
-                            max_box_cost_override=0.990,
-                            k_low=float(br.strike),
-                            k_high=float(br.strike),
-                        )
+                        if callable(getattr(daemon, "emit_live_two_leg_box_candidate", None)):
+                            daemon.emit_live_two_leg_box_candidate(
+                                box_type="BARRIER_MONO",
+                                sleeve_source="B1_INTRADAY_ONETOUCH_NOON_BOX",
+                                asset=br.asset,
+                                dedupe_key=f"B1NOON_{br.market_id}_{sr.market_id}",
+                                leg_a={"token_id": br.yes_token, "opp_token_id": br.no_token, "label": "TOUCH_YES", "side": "YES", "market_id": br.market_id, "condition_id": br.condition_id, "strike": br.strike, "fee_rate": getattr(br, "fee_rate", 0.0), "fee_exponent": float(getattr(br, "fee_exponent", 1.0) or 1.0), "end_ts": br.end_ts},
+                                leg_b={"token_id": sr.no_token, "opp_token_id": sr.yes_token, "label": "NOON_OPP", "side": "NO", "market_id": sr.market_id, "condition_id": sr.condition_id, "strike": sr.strike, "fee_rate": getattr(sr, "fee_rate", 0.0), "fee_exponent": float(getattr(sr, "fee_exponent", 1.0) or 1.0), "end_ts": sr.end_ts},
+                                bk_a=bk_by,
+                                bk_b=bk_sn,
+                                close_ts=float(min(br.end_ts, sr.end_ts)),
+                                now_ts=now,
+                                max_box_cost_override=0.990,
+                                k_low=float(br.strike),
+                                k_high=float(br.strike),
+                            )
+                        if callable(getattr(daemon, "open_shadow_two_leg_box", None)):
+                            _res_b1 = daemon.open_shadow_two_leg_box(
+                                "B1_INTRADAY_ONETOUCH_NOON_BOX",
+                                f"B1NOON_{br.market_id}_{sr.market_id}",
+                                br.asset,
+                                f"{br.asset} B1 Touch/Noon {br.strike}",
+                                {"token_id": br.yes_token, "opp_token_id": br.no_token, "label": "TOUCH_YES", "side": "YES", "market_id": br.market_id, "condition_id": br.condition_id, "strike": br.strike, "fee_rate": getattr(br, "fee_rate", 0.0), "fee_exponent": float(getattr(br, "fee_exponent", 1.0) or 1.0)},
+                                {"token_id": sr.no_token, "opp_token_id": sr.yes_token, "label": "NOON_OPP", "side": "NO", "market_id": sr.market_id, "condition_id": sr.condition_id, "strike": sr.strike, "fee_rate": getattr(sr, "fee_rate", 0.0), "fee_exponent": float(getattr(sr, "fee_exponent", 1.0) or 1.0)},
+                                bk_by,
+                                bk_sn,
+                                float(min(br.end_ts, sr.end_ts)),
+                                0.990,
+                                {"is_two_leg_box": True, "strike": float(br.strike)},
+                            )
+                            if inspect.isawaitable(_res_b1):
+                                await _res_b1
     except Exception as exc_b1:
         logger.debug(f"Protocol V2 B1 scan notice: {exc_b1}")
 
@@ -9205,6 +9469,20 @@ async def run_protocol_v2_daemon_scan(
                                 now_ts=now,
                                 fee_bips=nr_fee_bips,
                             )
+                        record_shadow_instant_negrisk_convert(
+                            daemon,
+                            sleeve=sl_nr,
+                            dedupe_key=f"{sl_nr[:3]}_{sp_nrc.event_id}_{nr_hit['index_set_bitmask']}",
+                            asset="NEGRISK",
+                            title=f"{sp_nrc.title[:42]} [{sl_nr}]",
+                            token_id="|".join(str(x["token_id"]) for x in (nr_hit.get("s_no_legs") or []) if x.get("token_id")),
+                            shares=sh_nr,
+                            cost_per_share=max(0.05, 1.0 - float(nr_hit["net_edge_per_share"])),
+                            net_edge_per_share=float(nr_hit["net_edge_per_share"]),
+                            close_ts=float(sp_nrc.end_ts),
+                            now_ts=now,
+                            extra={"mode": nr_hit.get("convert_mode"), "index_set_bitmask": nr_hit["index_set_bitmask"]},
+                        )
     except Exception as exc_nr:
         logger.debug(f"Protocol V2 NR4/NR5 scan notice: {exc_nr}")
 
@@ -9283,21 +9561,38 @@ async def run_protocol_v2_daemon_scan(
                             "net_edge": hit_m["net_edge_per_share"],
                             "l1_usd": 20.0,
                         })
-                        daemon.emit_live_two_leg_box_candidate(
-                            box_type="COUNTING_DOMINANCE",
-                            sleeve_source="MENTION1_CUMULATIVE_LADDER_BOX",
-                            asset="MENTION",
-                            dedupe_key=f"MENTION1_{ra['market_id']}_{rb['market_id']}",
-                            leg_a={"token_id": ra["yes_token_id"], "opp_token_id": ra["no_token_id"], "label": f"GE_{ra['min_count']}", "side": "YES", "market_id": ra["market_id"], "condition_id": ra["condition_id"], "strike": float(ra["min_count"]), "fee_rate": ra["fee_rate"], "fee_exponent": ra["fee_exponent"], "end_ts": ra["end_ts"]},
-                            leg_b={"token_id": rb["no_token_id"], "opp_token_id": rb["yes_token_id"], "label": f"LT_{rb['min_count']}", "side": "NO", "market_id": rb["market_id"], "condition_id": rb["condition_id"], "strike": float(rb["min_count"]), "fee_rate": rb["fee_rate"], "fee_exponent": rb["fee_exponent"], "end_ts": rb["end_ts"]},
-                            bk_a=ra["bk_yes"],
-                            bk_b=rb["bk_no"],
-                            close_ts=float(min(ra["end_ts"], rb["end_ts"])),
-                            now_ts=now,
-                            max_box_cost_override=0.990,
-                            k_low=float(ra["min_count"]),
-                            k_high=float(rb["min_count"]),
-                        )
+                        if callable(getattr(daemon, "emit_live_two_leg_box_candidate", None)):
+                            daemon.emit_live_two_leg_box_candidate(
+                                box_type="COUNTING_DOMINANCE",
+                                sleeve_source="MENTION1_CUMULATIVE_LADDER_BOX",
+                                asset="MENTION",
+                                dedupe_key=f"MENTION1_{ra['market_id']}_{rb['market_id']}",
+                                leg_a={"token_id": ra["yes_token_id"], "opp_token_id": ra["no_token_id"], "label": f"GE_{ra['min_count']}", "side": "YES", "market_id": ra["market_id"], "condition_id": ra["condition_id"], "strike": float(ra["min_count"]), "fee_rate": ra["fee_rate"], "fee_exponent": ra["fee_exponent"], "end_ts": ra["end_ts"]},
+                                leg_b={"token_id": rb["no_token_id"], "opp_token_id": rb["yes_token_id"], "label": f"LT_{rb['min_count']}", "side": "NO", "market_id": rb["market_id"], "condition_id": rb["condition_id"], "strike": float(rb["min_count"]), "fee_rate": rb["fee_rate"], "fee_exponent": rb["fee_exponent"], "end_ts": rb["end_ts"]},
+                                bk_a=ra["bk_yes"],
+                                bk_b=rb["bk_no"],
+                                close_ts=float(min(ra["end_ts"], rb["end_ts"])),
+                                now_ts=now,
+                                max_box_cost_override=0.990,
+                                k_low=float(ra["min_count"]),
+                                k_high=float(rb["min_count"]),
+                            )
+                        if callable(getattr(daemon, "open_shadow_two_leg_box", None)):
+                            _res_m1b = daemon.open_shadow_two_leg_box(
+                                "MENTION1_CUMULATIVE_LADDER_BOX",
+                                f"MENTION1_{ra['market_id']}_{rb['market_id']}",
+                                "MENTION",
+                                f"MENTION1 {wk[-24:]} ({hit_m['count_low']}+ vs <{hit_m['count_high']})",
+                                {"token_id": ra["yes_token_id"], "opp_token_id": ra["no_token_id"], "label": f"GE_{ra['min_count']}", "side": "YES", "market_id": ra["market_id"], "condition_id": ra["condition_id"], "strike": float(ra["min_count"]), "fee_rate": ra["fee_rate"], "fee_exponent": ra["fee_exponent"]},
+                                {"token_id": rb["no_token_id"], "opp_token_id": rb["yes_token_id"], "label": f"LT_{rb['min_count']}", "side": "NO", "market_id": rb["market_id"], "condition_id": rb["condition_id"], "strike": float(rb["min_count"]), "fee_rate": rb["fee_rate"], "fee_exponent": rb["fee_exponent"]},
+                                ra["bk_yes"],
+                                rb["bk_no"],
+                                float(min(ra["end_ts"], rb["end_ts"])),
+                                0.990,
+                                {"is_two_leg_box": True, "count_low": hit_m["count_low"], "count_high": hit_m["count_high"]},
+                            )
+                            if inspect.isawaitable(_res_m1b):
+                                await _res_m1b
     except Exception as exc_m1:
         logger.debug(f"Protocol V2 MENTION1 scan notice: {exc_m1}")
 
@@ -9371,6 +9666,23 @@ async def run_protocol_v2_daemon_scan(
                             now_ts=now,
                             max_box_cost_override=0.992,
                         )
+                    if callable(getattr(daemon, "open_shadow_two_leg_box", None)):
+                        ea_n5, lb_n5 = n5_hit["early_leg"], n5_hit["late_leg"]
+                        _res_n5 = daemon.open_shadow_two_leg_box(
+                            "CAL1_RB_N5_CUMULATIVE_BOX",
+                            f"RBN5_CAL1_{ea_n5['market_id']}_{lb_n5['market_id']}",
+                            str(n5_hit.get("asset") or "CAL1"),
+                            f"RB-N5 CAL1 {str(n5_hit.get('title') or '')[:38]}",
+                            {"token_id": ea_n5["yes_token_id"], "opp_token_id": ea_n5["no_token_id"], "label": f"CUM_EARLY_{int(ea_n5['end_ts'])}", "side": "YES", "market_id": ea_n5["market_id"], "condition_id": ea_n5["condition_id"], "fee_rate": ea_n5["fee_rate"], "fee_exponent": ea_n5["fee_exponent"]},
+                            {"token_id": lb_n5["no_token_id"], "opp_token_id": lb_n5["yes_token_id"], "label": f"CUM_LATE_{int(lb_n5['end_ts'])}", "side": "NO", "market_id": lb_n5["market_id"], "condition_id": lb_n5["condition_id"], "fee_rate": lb_n5["fee_rate"], "fee_exponent": lb_n5["fee_exponent"]},
+                            n5_hit["bk_early_yes"],
+                            n5_hit["bk_late_no"],
+                            float(ea_n5["end_ts"]),
+                            0.992,
+                            {"is_two_leg_box": True, "rb_n5_cumulative": True},
+                        )
+                        if inspect.isawaitable(_res_n5):
+                            await _res_n5
     except Exception as exc_n5:
         logger.debug(f"Protocol V2 RB-N5 cumulative CAL1 notice: {exc_n5}")
 
@@ -9458,6 +9770,26 @@ async def run_protocol_v2_daemon_scan(
                                     "game_start_ts": kickoff_ts,
                                 },
                             )
+                        if callable(getattr(daemon, "open_shadow_multi_leg_bundle", None)):
+                            _dc1_legs = [
+                                {"token_id": tr_p.home_leg["yes_token"], "market_id": tr_p.home_leg["market_id"], "condition_id": tr_p.home_leg.get("condition_id", ""), "label": "HOME_YES", "side": "YES", "fee_rate": fr_h3, "fee_exponent": fe_h3},
+                                {"token_id": tr_p.draw_leg["yes_token"], "market_id": tr_p.draw_leg["market_id"], "condition_id": tr_p.draw_leg.get("condition_id", ""), "label": "DRAW_YES", "side": "YES", "fee_rate": fr_d3, "fee_exponent": fe_d3},
+                                {"token_id": tr_p.away_leg["yes_token"], "market_id": tr_p.away_leg["market_id"], "condition_id": tr_p.away_leg.get("condition_id", ""), "label": "AWAY_YES", "side": "YES", "fee_rate": fr_a3, "fee_exponent": fe_a3},
+                            ]
+                            _res_dc1 = daemon.open_shadow_multi_leg_bundle(
+                                "DC1_DOUBLE_CHANCE_1X2_PARITY",
+                                f"DC1_3W_{tr_p.game_id}",
+                                "SOCCER",
+                                f"{tr_p.title[:36]} [1X2_3WAY]",
+                                _dc1_legs,
+                                pm_bks,
+                                float(tr_p.end_ts),
+                                1.0,
+                                0.992,
+                                {"neg_risk": True, "game_start_ts": kickoff_ts},
+                            )
+                            if inspect.isawaitable(_res_dc1):
+                                await _res_dc1
                 btts_l = getattr(tr_p, "btts_leg", None)
                 tot_15 = next((tl for tl in (getattr(tr_p, "totals", None) or []) if abs(float(tl.get("line", 0.0)) - 1.5) <= 1e-6), None)
                 if isinstance(btts_l, dict) and isinstance(tot_15, dict):
@@ -9505,43 +9837,76 @@ async def run_protocol_v2_daemon_scan(
                                 mb_lp, cb_lp, ob_lp, sb_lp, nrb_lp, frb_lp, feb_lp = tok_meta_lp.get(tb_lp, ("", "", "", "YES", False, 0.0, 1.0))
                                 bka_lp, bkb_lp = pm_bks.get(ta_lp), pm_bks.get(tb_lp)
                                 if ma_lp and mb_lp and ma_lp != mb_lp and bka_lp and bkb_lp:
-                                    daemon.emit_live_two_leg_box_candidate(
-                                        box_type="SPORTS_CORRIDOR",
-                                        sleeve_source="LP_COMP1_SPORTS_TRIANGLES",
-                                        asset="SOCCER",
-                                        dedupe_key=f"LPCOMP1_{tr_p.game_id}_{tri_h['triangle_id']}",
-                                        leg_a={"token_id": ta_lp, "opp_token_id": oa_lp, "label": t_legs[0].get("role", "LEG_A"), "side": sa_lp, "market_id": ma_lp, "condition_id": ca_lp, "fee_rate": fra_lp, "fee_exponent": fea_lp, "neg_risk": nra_lp, "end_ts": tr_p.end_ts},
-                                        leg_b={"token_id": tb_lp, "opp_token_id": ob_lp, "label": t_legs[1].get("role", "LEG_B"), "side": sb_lp, "market_id": mb_lp, "condition_id": cb_lp, "fee_rate": frb_lp, "fee_exponent": feb_lp, "neg_risk": nrb_lp, "end_ts": tr_p.end_ts},
-                                        bk_a=bka_lp,
-                                        bk_b=bkb_lp,
-                                        close_ts=float(tr_p.end_ts),
-                                        now_ts=now,
-                                        max_box_cost_override=0.990,
-                                        extra_fields={"game_start_ts": kickoff_ts, "game_phase": "PREGAME"},
-                                    )
-                            elif len(t_legs) >= 3 and hasattr(daemon, "emit_live_special_v2_box_candidate"):
+                                    if callable(getattr(daemon, "emit_live_two_leg_box_candidate", None)):
+                                        daemon.emit_live_two_leg_box_candidate(
+                                            box_type="SPORTS_CORRIDOR",
+                                            sleeve_source="LP_COMP1_SPORTS_TRIANGLES",
+                                            asset="SOCCER",
+                                            dedupe_key=f"LPCOMP1_{tr_p.game_id}_{tri_h['triangle_id']}",
+                                            leg_a={"token_id": ta_lp, "opp_token_id": oa_lp, "label": t_legs[0].get("role", "LEG_A"), "side": sa_lp, "market_id": ma_lp, "condition_id": ca_lp, "fee_rate": fra_lp, "fee_exponent": fea_lp, "neg_risk": nra_lp, "end_ts": tr_p.end_ts},
+                                            leg_b={"token_id": tb_lp, "opp_token_id": ob_lp, "label": t_legs[1].get("role", "LEG_B"), "side": sb_lp, "market_id": mb_lp, "condition_id": cb_lp, "fee_rate": frb_lp, "fee_exponent": feb_lp, "neg_risk": nrb_lp, "end_ts": tr_p.end_ts},
+                                            bk_a=bka_lp,
+                                            bk_b=bkb_lp,
+                                            close_ts=float(tr_p.end_ts),
+                                            now_ts=now,
+                                            max_box_cost_override=0.990,
+                                            extra_fields={"game_start_ts": kickoff_ts, "game_phase": "PREGAME"},
+                                        )
+                                    if callable(getattr(daemon, "open_shadow_two_leg_box", None)):
+                                        _res_lp2 = daemon.open_shadow_two_leg_box(
+                                            "LP_COMP1_SPORTS_TRIANGLES",
+                                            f"LPCOMP1_{tr_p.game_id}_{tri_h['triangle_id']}",
+                                            "SOCCER",
+                                            f"{tr_p.title[:36]} [{tri_h['triangle_id']}]",
+                                            {"token_id": ta_lp, "opp_token_id": oa_lp, "label": t_legs[0].get("role", "LEG_A"), "side": sa_lp, "market_id": ma_lp, "condition_id": ca_lp, "fee_rate": fra_lp, "fee_exponent": fea_lp},
+                                            {"token_id": tb_lp, "opp_token_id": ob_lp, "label": t_legs[1].get("role", "LEG_B"), "side": sb_lp, "market_id": mb_lp, "condition_id": cb_lp, "fee_rate": frb_lp, "fee_exponent": feb_lp},
+                                            bka_lp,
+                                            bkb_lp,
+                                            float(tr_p.end_ts),
+                                            0.990,
+                                            {"is_two_leg_box": True, "triangle_id": tri_h["triangle_id"], "game_start_ts": kickoff_ts},
+                                        )
+                                        if inspect.isawaitable(_res_lp2):
+                                            await _res_lp2
+                            elif len(t_legs) >= 3:
                                 enr_legs = []
                                 for lg_t in t_legs:
                                     tk_t = str(lg_t.get("token_id") or "")
                                     mt_t, ct_t, _, _, nrt_t, frt_t, fet_t = tok_meta_lp.get(tk_t, ("", "", "", "YES", False, 0.0, 1.0))
                                     enr_legs.append({**lg_t, "market_id": mt_t, "condition_id": ct_t, "neg_risk": nrt_t, "fee_rate": frt_t, "fee_exponent": fet_t})
                                 if len({x["market_id"] for x in enr_legs if x["market_id"]}) == len(enr_legs):
-                                    daemon.emit_live_special_v2_box_candidate(
-                                        box_type="MULTI_LEG_BUNDLE",
-                                        sleeve_source="LP_COMP1_SPORTS_TRIANGLES",
-                                        asset="SOCCER",
-                                        dedupe_key=f"LPCOMP1_{tr_p.game_id}_{tri_h['triangle_id']}",
-                                        close_ts=float(tr_p.end_ts),
-                                        now_ts=now,
-                                        payload={
-                                            "legs": enr_legs,
-                                            "box_cost_net": tri_h["cost_per_share"],
-                                            "max_box_cost_net": 0.990,
-                                            "max_fillable_shares": tri_h["max_fillable_shares"],
-                                            "neg_risk": False,
-                                            "game_start_ts": kickoff_ts,
-                                        },
-                                    )
+                                    if callable(getattr(daemon, "emit_live_special_v2_box_candidate", None)):
+                                        daemon.emit_live_special_v2_box_candidate(
+                                            box_type="MULTI_LEG_BUNDLE",
+                                            sleeve_source="LP_COMP1_SPORTS_TRIANGLES",
+                                            asset="SOCCER",
+                                            dedupe_key=f"LPCOMP1_{tr_p.game_id}_{tri_h['triangle_id']}",
+                                            close_ts=float(tr_p.end_ts),
+                                            now_ts=now,
+                                            payload={
+                                                "legs": enr_legs,
+                                                "box_cost_net": tri_h["cost_per_share"],
+                                                "max_box_cost_net": 0.990,
+                                                "max_fillable_shares": tri_h["max_fillable_shares"],
+                                                "neg_risk": False,
+                                                "game_start_ts": kickoff_ts,
+                                            },
+                                        )
+                                    if callable(getattr(daemon, "open_shadow_multi_leg_bundle", None)):
+                                        _res_lpm = daemon.open_shadow_multi_leg_bundle(
+                                            "LP_COMP1_SPORTS_TRIANGLES",
+                                            f"LPCOMP1_{tr_p.game_id}_{tri_h['triangle_id']}",
+                                            "SOCCER",
+                                            f"{tr_p.title[:36]} [{tri_h['triangle_id']}]",
+                                            enr_legs,
+                                            pm_bks,
+                                            float(tr_p.end_ts),
+                                            1.0,
+                                            0.990,
+                                            {"triangle_id": tri_h["triangle_id"], "game_start_ts": kickoff_ts},
+                                        )
+                                        if inspect.isawaitable(_res_lpm):
+                                            await _res_lpm
     except Exception as exc_soc:
         logger.debug(f"Protocol V2 Soccer DC1/LP_COMP1 scan notice: {exc_soc}")
 
@@ -9695,7 +10060,6 @@ async def run_protocol_v2_daemon_scan(
                     if (
                         nrc_w_spec is not None
                         and getattr(nrc_w_spec, "is_closed_convert_safe", False)
-                        and hasattr(daemon, "emit_live_negrisk_convert_candidate")
                         and bool(GLOBAL_GOVERNANCE_MANAGER.snapshot.get("riskless_boxes", {}).get("enable_nr_m1_dead_seed_fanout", True))
                     ):
                         dead_w_mids = {
@@ -9731,14 +10095,29 @@ async def run_protocol_v2_daemon_scan(
                                     "net_edge": m1_w_hit["net_edge_per_share"],
                                     "l1_usd": round(float(m1_w_hit["shares"]) * float(m1_w_hit["ask_eff_per_share"]), 2),
                                 })
-                                daemon.emit_live_negrisk_convert_candidate(
-                                    sleeve_source="W_PRUNE1_DEAD_NO_BOND",
-                                    spec=nrc_w_spec,
+                                if callable(getattr(daemon, "emit_live_negrisk_convert_candidate", None)):
+                                    daemon.emit_live_negrisk_convert_candidate(
+                                        sleeve_source="W_PRUNE1_DEAD_NO_BOND",
+                                        spec=nrc_w_spec,
+                                        dedupe_key=f"NRM1_WPRUNE_{sp_w.event_id}_Q{m1_w_hit['dead_question_index']}",
+                                        arb_hit=m1_w_hit,
+                                        books_by_token=w_bks,
+                                        now_ts=now,
+                                        fee_bips=int(getattr(nrc_w_spec, "fee_bips", 0) or 0),
+                                    )
+                                record_shadow_instant_negrisk_convert(
+                                    daemon,
+                                    sleeve="W_PRUNE1_DEAD_NO_BOND",
                                     dedupe_key=f"NRM1_WPRUNE_{sp_w.event_id}_Q{m1_w_hit['dead_question_index']}",
-                                    arb_hit=m1_w_hit,
-                                    books_by_token=w_bks,
+                                    asset=sp_w.icao,
+                                    title=f"{sp_w.city} ({sp_w.icao}) NR_M1 Dead-NO Fanout (Q{m1_w_hit['dead_question_index']})",
+                                    token_id=str((m1_w_hit.get("no_legs") or [{}])[0].get("token_id") or ""),
+                                    shares=float(m1_w_hit.get("shares") or 5.0),
+                                    cost_per_share=float(m1_w_hit["ask_eff_per_share"]),
+                                    net_edge_per_share=float(m1_w_hit["net_edge_per_share"]),
+                                    close_ts=end_w,
                                     now_ts=now,
-                                    fee_bips=int(getattr(nrc_w_spec, "fee_bips", 0) or 0),
+                                    extra={"mode": "NR_M1_DEAD_SEED_OVERROUND", "dead_question_index": m1_w_hit["dead_question_index"]},
                                 )
                     taker_cids: set = set()
                     for hw in hits_w:
@@ -9781,28 +10160,51 @@ async def run_protocol_v2_daemon_scan(
                                 )
                                 _wx_s2m["dual_source_wu_metar_verified"] = _wx_dual_ok
                                 _bk_wx_win = {**dict(_bk_wx_win), "_s2_meta": _wx_s2m}
-                            daemon.emit_live_single_leg_lock_candidate(
-                                sleeve_source=sl_w,
-                                asset=sp_w.icao,
-                                dedupe_key=f"{sl_w[:8]}_{b_sp.market_id}",
-                                token_id=b_sp.no_token if is_no_w else b_sp.yes_token,
-                                opp_token_id=b_sp.yes_token if is_no_w else b_sp.no_token,
-                                market_id=b_sp.market_id,
-                                condition_id=b_sp.condition_id,
-                                side_label="NO" if is_no_w else "YES",
-                                display_label=f"{sp_w.city} {b_sp.label} {'DEAD_NO' if is_no_w else 'SOLAR_YES'}",
-                                bk_win=_bk_wx_win,
-                                bk_opp=by_w2 if is_no_w else bn_w2,
-                                fee_rate=float(getattr(b_sp, "fee_rate", 0.0) or 0.0),
-                                fee_exponent=1.0,
-                                neg_risk=bool(b_sp.neg_risk if b_sp.neg_risk is not None else True),
-                                close_ts=end_w,
-                                now_ts=now,
-                                max_lock_eff_px=0.9975 if is_no_w else 0.9960,
-                                max_opp_bid=0.008,
-                                hold_to_maturity=True,
-                                p_model=float(hw["p_model"]),
-                            )
+                            if callable(getattr(daemon, "emit_live_single_leg_lock_candidate", None)):
+                                daemon.emit_live_single_leg_lock_candidate(
+                                    sleeve_source=sl_w,
+                                    asset=sp_w.icao,
+                                    dedupe_key=f"{sl_w[:8]}_{b_sp.market_id}",
+                                    token_id=b_sp.no_token if is_no_w else b_sp.yes_token,
+                                    opp_token_id=b_sp.yes_token if is_no_w else b_sp.no_token,
+                                    market_id=b_sp.market_id,
+                                    condition_id=b_sp.condition_id,
+                                    side_label="NO" if is_no_w else "YES",
+                                    display_label=f"{sp_w.city} {b_sp.label} {'DEAD_NO' if is_no_w else 'SOLAR_YES'}",
+                                    bk_win=_bk_wx_win,
+                                    bk_opp=by_w2 if is_no_w else bn_w2,
+                                    fee_rate=float(getattr(b_sp, "fee_rate", 0.0) or 0.0),
+                                    fee_exponent=1.0,
+                                    neg_risk=bool(b_sp.neg_risk if b_sp.neg_risk is not None else True),
+                                    close_ts=end_w,
+                                    now_ts=now,
+                                    max_lock_eff_px=0.9975 if is_no_w else 0.9960,
+                                    max_opp_bid=0.008,
+                                    hold_to_maturity=True,
+                                    p_model=float(hw["p_model"]),
+                                )
+                            if callable(getattr(daemon, "open_shadow_position", None)):
+                                _res_wx = daemon.open_shadow_position(
+                                    sleeve=sl_w,
+                                    dedupe_key=f"{sl_w[:8]}_{b_sp.market_id}",
+                                    asset_or_city=f"{sp_w.city}_{sp_w.icao}",
+                                    title=f"{getattr(sp_w, 'title', None) or f'{sp_w.city} ({sp_w.icao})'} [{b_sp.label}]",
+                                    side_label="NO" if is_no_w else "YES",
+                                    token_id=b_sp.no_token if is_no_w else b_sp.yes_token,
+                                    fee_rate=float(getattr(b_sp, "fee_rate", 0.0) or 0.0),
+                                    p_model=float(hw["p_model"]),
+                                    close_ts=end_w,
+                                    extra={
+                                        "event_id": str(sp_w.event_id),
+                                        "market_id": b_sp.market_id,
+                                        "condition_id": b_sp.condition_id,
+                                        "opp_token_id": b_sp.yes_token if is_no_w else b_sp.no_token,
+                                        "dual_source_wu_metar_verified": _wx_dual_ok,
+                                    },
+                                    prefetched_book=_bk_wx_win,
+                                )
+                                if inspect.isawaitable(_res_wx):
+                                    await _res_wx
                         elif sl_w == "W_PRUNE1_NR0_BASKET" and len(hw.get("legs") or []) >= 2 and (end_w - now) <= 7200.0:
                             enr_w_legs = []
                             for lg_w in hw["legs"]:
@@ -9819,38 +10221,71 @@ async def run_protocol_v2_daemon_scan(
                                     "net_edge": hw["net_edge_per_share"],
                                     "l1_usd": round(hw["max_fillable_shares"] * hw["cost_per_share"], 2),
                                 })
-                                if len(enr_w_legs) == 2 and hasattr(daemon, "emit_live_two_leg_box_candidate"):
+                                if len(enr_w_legs) == 2:
                                     la_w, lb_w = enr_w_legs[0], enr_w_legs[1]
-                                    daemon.emit_live_two_leg_box_candidate(
-                                        box_type="NEGRISK_2LEG",
-                                        sleeve_source=sl_w,
-                                        asset=sp_w.icao,
-                                        dedupe_key=f"WPRUNE_2L_{sp_w.event_id}",
-                                        leg_a={"token_id": la_w["token_id"], "opp_token_id": la_w["opp_token_id"], "label": la_w["label"], "side": "YES", "market_id": la_w["market_id"], "condition_id": la_w["condition_id"], "fee_rate": la_w["fee_rate"], "fee_exponent": 1.0, "neg_risk": True, "end_ts": end_w, "event_id": str(sp_w.event_id)},
-                                        leg_b={"token_id": lb_w["token_id"], "opp_token_id": lb_w["opp_token_id"], "label": lb_w["label"], "side": "YES", "market_id": lb_w["market_id"], "condition_id": lb_w["condition_id"], "fee_rate": lb_w["fee_rate"], "fee_exponent": 1.0, "neg_risk": True, "end_ts": end_w, "event_id": str(sp_w.event_id)},
-                                        bk_a=la_w["bk_yes"],
-                                        bk_b=lb_w["bk_yes"],
-                                        close_ts=end_w,
-                                        now_ts=now,
-                                        max_box_cost_override=0.992,
-                                    )
-                                elif len(enr_w_legs) >= 3 and hasattr(daemon, "emit_live_special_v2_box_candidate"):
-                                    daemon.emit_live_special_v2_box_candidate(
-                                        box_type="MULTI_LEG_BUNDLE",
-                                        sleeve_source=sl_w,
-                                        asset=sp_w.icao,
-                                        dedupe_key=f"WPRUNE_BSK_{sp_w.event_id}",
-                                        close_ts=end_w,
-                                        now_ts=now,
-                                        payload={
-                                            "event_id": str(sp_w.event_id),
-                                            "legs": [{k: v for k, v in x.items() if k != "bk_yes"} for x in enr_w_legs],
-                                            "box_cost_net": hw["cost_per_share"],
-                                            "max_box_cost_net": 0.992,
-                                            "max_fillable_shares": hw["max_fillable_shares"],
-                                            "neg_risk": True,
-                                        },
-                                    )
+                                    if callable(getattr(daemon, "emit_live_two_leg_box_candidate", None)):
+                                        daemon.emit_live_two_leg_box_candidate(
+                                            box_type="NEGRISK_2LEG",
+                                            sleeve_source=sl_w,
+                                            asset=sp_w.icao,
+                                            dedupe_key=f"WPRUNE_2L_{sp_w.event_id}",
+                                            leg_a={"token_id": la_w["token_id"], "opp_token_id": la_w["opp_token_id"], "label": la_w["label"], "side": "YES", "market_id": la_w["market_id"], "condition_id": la_w["condition_id"], "fee_rate": la_w["fee_rate"], "fee_exponent": 1.0, "neg_risk": True, "end_ts": end_w, "event_id": str(sp_w.event_id)},
+                                            leg_b={"token_id": lb_w["token_id"], "opp_token_id": lb_w["opp_token_id"], "label": lb_w["label"], "side": "YES", "market_id": lb_w["market_id"], "condition_id": lb_w["condition_id"], "fee_rate": lb_w["fee_rate"], "fee_exponent": 1.0, "neg_risk": True, "end_ts": end_w, "event_id": str(sp_w.event_id)},
+                                            bk_a=la_w["bk_yes"],
+                                            bk_b=lb_w["bk_yes"],
+                                            close_ts=end_w,
+                                            now_ts=now,
+                                            max_box_cost_override=0.992,
+                                        )
+                                    if callable(getattr(daemon, "open_shadow_two_leg_box", None)):
+                                        _res_wp2 = daemon.open_shadow_two_leg_box(
+                                            sl_w,
+                                            f"WPRUNE_2L_{sp_w.event_id}",
+                                            sp_w.icao,
+                                            f"{sp_w.city} ({sp_w.icao}) Pruned 2-Leg Basket",
+                                            {"token_id": la_w["token_id"], "opp_token_id": la_w["opp_token_id"], "label": la_w["label"], "side": "YES", "market_id": la_w["market_id"], "condition_id": la_w["condition_id"], "fee_rate": la_w["fee_rate"], "fee_exponent": 1.0},
+                                            {"token_id": lb_w["token_id"], "opp_token_id": lb_w["opp_token_id"], "label": lb_w["label"], "side": "YES", "market_id": lb_w["market_id"], "condition_id": lb_w["condition_id"], "fee_rate": lb_w["fee_rate"], "fee_exponent": 1.0},
+                                            la_w["bk_yes"],
+                                            lb_w["bk_yes"],
+                                            end_w,
+                                            0.992,
+                                            {"is_two_leg_box": True, "event_id": str(sp_w.event_id)},
+                                        )
+                                        if inspect.isawaitable(_res_wp2):
+                                            await _res_wp2
+                                elif len(enr_w_legs) >= 3:
+                                    if callable(getattr(daemon, "emit_live_special_v2_box_candidate", None)):
+                                        daemon.emit_live_special_v2_box_candidate(
+                                            box_type="MULTI_LEG_BUNDLE",
+                                            sleeve_source=sl_w,
+                                            asset=sp_w.icao,
+                                            dedupe_key=f"WPRUNE_BSK_{sp_w.event_id}",
+                                            close_ts=end_w,
+                                            now_ts=now,
+                                            payload={
+                                                "event_id": str(sp_w.event_id),
+                                                "legs": [{k: v for k, v in x.items() if k != "bk_yes"} for x in enr_w_legs],
+                                                "box_cost_net": hw["cost_per_share"],
+                                                "max_box_cost_net": 0.992,
+                                                "max_fillable_shares": hw["max_fillable_shares"],
+                                                "neg_risk": True,
+                                            },
+                                        )
+                                    if callable(getattr(daemon, "open_shadow_multi_leg_bundle", None)):
+                                        _res_wpm = daemon.open_shadow_multi_leg_bundle(
+                                            sl_w,
+                                            f"WPRUNE_BSK_{sp_w.event_id}",
+                                            sp_w.icao,
+                                            f"{sp_w.city} ({sp_w.icao}) Pruned {len(enr_w_legs)}-Leg Basket",
+                                            [{k: v for k, v in x.items() if k != "bk_yes"} for x in enr_w_legs],
+                                            w_bks,
+                                            end_w,
+                                            1.0,
+                                            0.992,
+                                            {"neg_risk": True, "event_id": str(sp_w.event_id)},
+                                        )
+                                        if inspect.isawaitable(_res_wpm):
+                                            await _res_wpm
                     # Post 0%-maker-fee bids (`<= $0.9975`, +25% V2 Weather maker rebate) on METAR-dead `NO` brackets when `TTE <= 240m`!
                     _wp_v2_mkr_ok = (
                         (GLOBAL_GOVERNANCE_MANAGER.snapshot.get("riskless_boxes") or {}).get(
@@ -10001,7 +10436,7 @@ async def run_protocol_v2_daemon_scan(
                     )
                 )
                 cur_idx = int(daemon.__dict__.get("_c1_rot_cursor", 0) or 0) % max(1, len(rest_need))
-                batch_m = (rest_need[cur_idx : cur_idx + 48] + rest_need[: max(0, cur_idx + 48 - len(rest_need))])[:48]
+                batch_m = (rest_need[cur_idx : cur_idx + 48] + rest_need[: max(0, cur_idx + 48 - len(rest_need))])[: min(48, len(rest_need))]
                 daemon.__dict__["_c1_rot_cursor"] = (cur_idx + 48) % max(1, len(rest_need))
                 rot_toks = [t for m_x in batch_m for t in (m_x["yes_token_id"], m_x["no_token_id"])]
                 rot_bks = await daemon.fetch_books_batch(rot_toks, timeout=2.2)
@@ -10035,6 +10470,22 @@ async def run_protocol_v2_daemon_scan(
                         continue
                     if ov_hit.get("sleeve") == "CTF_OVERROUND_MINT_SELL" and not src_r["neg_risk"]:
                         emit_c1_split_sell_overround_from_scan(daemon, src_r, ov_hit, now, opps_out=opps_out)
+                        if callable(getattr(daemon, "execute_ctf_overround_mint_sell", None)):
+                            _res_ctf = daemon.execute_ctf_overround_mint_sell(
+                                dedupe_key=f"CTFOVR_{src_r['market_id']}_{int(now // 15)}",
+                                asset=str(src_r["asset"]),
+                                title=f"{src_r['asset']} Binary Overround",
+                                legs_bids_spec=[
+                                    {"bids": (src_r["bk_yes"] or {}).get("bids") or [], "fee_rate": src_r["fee_rate"], "fee_exponent": src_r["fee_exponent"]},
+                                    {"bids": (src_r["bk_no"] or {}).get("bids") or [], "fee_rate": src_r["fee_rate"], "fee_exponent": src_r["fee_exponent"]},
+                                ],
+                                close_ts=float(src_r["end_ts"]),
+                                min_net_proceeds_per_set=1.0045,
+                                opps_out=opps_out,
+                                extra={"market_id": src_r["market_id"], "condition_id": src_r["condition_id"]},
+                            )
+                            if inspect.isawaitable(_res_ctf):
+                                await _res_ctf
                     elif ov_hit.get("sleeve") == "C1_BINARY_COMPLETE_SET":
                         is_zf_mergeable = (not bool(src_r["neg_risk"])) and float(src_r["fee_rate"] or 0.0) <= 1e-9
                         _c1_fee_merge_cap = _zf1_max_cost if (is_zf_mergeable and _en_zf1) else (0.9975 if (not bool(src_r["neg_risk"]) and _en_zf1) else 0.992)
@@ -10048,19 +10499,36 @@ async def run_protocol_v2_daemon_scan(
                             "net_edge": float(ov_hit["net_edge_per_share"]),
                             "l1_usd": round(float(ov_hit["max_fillable_shares"]) * float(ov_hit["cost_per_share"]), 2),
                         })
-                        daemon.emit_live_two_leg_box_candidate(
-                            box_type="COMPLETE_SET",
-                            sleeve_source="C1_BINARY_COMPLETE_SET",
-                            asset=src_r["asset"],
-                            dedupe_key=f"C1V2_{src_r['market_id']}",
-                            leg_a={"token_id": src_r["yes_token_id"], "opp_token_id": src_r["no_token_id"], "label": "YES", "side": "YES", "market_id": src_r["market_id"], "condition_id": src_r["condition_id"], "fee_rate": src_r["fee_rate"], "fee_exponent": src_r["fee_exponent"], "neg_risk": src_r["neg_risk"], "end_ts": src_r["end_ts"]},
-                            leg_b={"token_id": src_r["no_token_id"], "opp_token_id": src_r["yes_token_id"], "label": "NO", "side": "NO", "market_id": src_r["market_id"], "condition_id": src_r["condition_id"], "fee_rate": src_r["fee_rate"], "fee_exponent": src_r["fee_exponent"], "neg_risk": src_r["neg_risk"], "end_ts": src_r["end_ts"]},
-                            bk_a=src_r["bk_yes"],
-                            bk_b=src_r["bk_no"],
-                            close_ts=src_r["end_ts"],
-                            now_ts=now,
-                            max_box_cost_override=_c1_fee_merge_cap,
-                        )
+                        if callable(getattr(daemon, "emit_live_two_leg_box_candidate", None)):
+                            daemon.emit_live_two_leg_box_candidate(
+                                box_type="COMPLETE_SET",
+                                sleeve_source="C1_BINARY_COMPLETE_SET",
+                                asset=src_r["asset"],
+                                dedupe_key=f"C1V2_{src_r['market_id']}",
+                                leg_a={"token_id": src_r["yes_token_id"], "opp_token_id": src_r["no_token_id"], "label": "YES", "side": "YES", "market_id": src_r["market_id"], "condition_id": src_r["condition_id"], "fee_rate": src_r["fee_rate"], "fee_exponent": src_r["fee_exponent"], "neg_risk": src_r["neg_risk"], "end_ts": src_r["end_ts"]},
+                                leg_b={"token_id": src_r["no_token_id"], "opp_token_id": src_r["yes_token_id"], "label": "NO", "side": "NO", "market_id": src_r["market_id"], "condition_id": src_r["condition_id"], "fee_rate": src_r["fee_rate"], "fee_exponent": src_r["fee_exponent"], "neg_risk": src_r["neg_risk"], "end_ts": src_r["end_ts"]},
+                                bk_a=src_r["bk_yes"],
+                                bk_b=src_r["bk_no"],
+                                close_ts=src_r["end_ts"],
+                                now_ts=now,
+                                max_box_cost_override=_c1_fee_merge_cap,
+                            )
+                        if callable(getattr(daemon, "open_shadow_two_leg_box", None)):
+                            _res_c1v2 = daemon.open_shadow_two_leg_box(
+                                "C1_BINARY_COMPLETE_SET",
+                                f"C1V2_{src_r['market_id']}",
+                                src_r["asset"],
+                                f"{src_r['asset']} Binary Complete Set",
+                                {"token_id": src_r["yes_token_id"], "opp_token_id": src_r["no_token_id"], "label": "YES", "side": "YES", "market_id": src_r["market_id"], "condition_id": src_r["condition_id"], "fee_rate": src_r["fee_rate"], "fee_exponent": src_r["fee_exponent"]},
+                                {"token_id": src_r["no_token_id"], "opp_token_id": src_r["yes_token_id"], "label": "NO", "side": "NO", "market_id": src_r["market_id"], "condition_id": src_r["condition_id"], "fee_rate": src_r["fee_rate"], "fee_exponent": src_r["fee_exponent"]},
+                                src_r["bk_yes"],
+                                src_r["bk_no"],
+                                float(src_r["end_ts"]),
+                                _c1_fee_merge_cap,
+                                {"is_complete_set": True, "market_id": src_r["market_id"], "condition_id": src_r["condition_id"]},
+                            )
+                            if inspect.isawaitable(_res_c1v2):
+                                await _res_c1v2
     except Exception as exc_c1:
         logger.debug(f"Protocol V2 C1/CTF_OVERROUND scan notice: {exc_c1}")
 
@@ -14939,6 +15407,95 @@ def compute_min_4h_boundary_rem_sec(now_ts: float) -> float:
     return rem
 
 
+def hydrate_dormant_ws_near_arb_pairs_impl(
+    harvester: Any,
+    *,
+    rb_gov: Optional[Mapping[str, Any]] = None,
+    now_ts: Optional[float] = None,
+    path: Optional[Any] = None,
+) -> int:
+    """
+    Hydrates binary `pair_specs` exported by `DormantOpportunityStore.export_fast_rescan_tokens`
+    directly into `harvester._c1_pair_by_tok` (with 10s mtime cache), enabling `<5ms` event-driven
+    WS execution on up to 600 dormant near-arb binary pairs (`1,200` tokens) without cold rotation wait.
+    """
+    if harvester is None:
+        return 0
+    now_f = float(time.time() if now_ts is None else now_ts)
+    rb = rb_gov or {}
+    max_age_sec = float(rb.get("dormant_fast_rescan_max_age_sec", 1800.0) or 1800.0)
+    max_toks = max(64, min(2400, int(rb.get("dormant_ws_rescan_max_tokens", 1200) or 1200)))
+    max_pairs = max(32, max_toks // 2)
+    rescan_p = Path(
+        path
+        if path is not None
+        else (
+            getattr(harvester, "dormant_fast_rescan_path", None)
+            or (Path(__file__).resolve().parents[2] / "data/polymarket/dormant_fast_rescan_tokens.json")
+        )
+    )
+    if not rescan_p.exists():
+        return 0
+    try:
+        st_m = float(rescan_p.stat().st_mtime)
+    except Exception:
+        return 0
+    cache = harvester.__dict__.get("_dormant_pair_specs_cache")
+    if isinstance(cache, tuple) and len(cache) == 3 and cache[0] == str(rescan_p) and cache[1] == st_m and (now_f - float(cache[2])) < 10.0:
+        return 0
+    harvester.__dict__["_dormant_pair_specs_cache"] = (str(rescan_p), st_m, now_f)
+    try:
+        doc = json.loads(rescan_p.read_text(encoding="utf-8"))
+    except Exception:
+        return 0
+    if not isinstance(doc, Mapping):
+        return 0
+    exp_ts_doc = float(doc.get("updated_at_unix") or doc.get("exported_at_ts") or 0.0)
+    if exp_ts_doc > 0.0 and (now_f - exp_ts_doc) > max_age_sec:
+        return 0
+    raw_specs = doc.get("pair_specs")
+    if not isinstance(raw_specs, list) or not raw_specs:
+        return 0
+    p_map = harvester.__dict__.setdefault("_c1_pair_by_tok", {})
+    if len(p_map) > 1200:
+        for k_drop in [k for k, v in p_map.items() if float(v.get("expiry_ts") or 0.0) <= now_f + 5.0]:
+            p_map.pop(k_drop, None)
+    added = 0
+    for sp in raw_specs[:max_pairs]:
+        if not isinstance(sp, Mapping):
+            continue
+        tok_a = str(sp.get("yes_token_id") or sp.get("tok_a") or "").strip()
+        tok_b = str(sp.get("no_token_id") or sp.get("tok_b") or "").strip()
+        mid = str(sp.get("market_id") or "").strip()
+        cid = str(sp.get("condition_id") or "").strip()
+        exp_ts = float(sp.get("expiry_ts") or 0.0)
+        if not tok_a or not tok_b or tok_a == tok_b or not mid or not cid or (exp_ts > 0.0 and exp_ts <= now_f + 15.0):
+            continue
+        if tok_a in p_map and tok_b in p_map:
+            continue
+        pair_rec = {
+            "tok_a": tok_a,
+            "tok_b": tok_b,
+            "market_id": mid,
+            "condition_id": cid,
+            "event_id": str(sp.get("event_id") or ""),
+            "asset": str(sp.get("asset") or "C1"),
+            "expiry_ts": exp_ts if exp_ts > 0.0 else (now_f + 86400.0),
+            "neg_risk": bool(sp.get("neg_risk", False)),
+            "label_a": str(sp.get("label_a") or "YES")[:48],
+            "label_b": str(sp.get("label_b") or "NO")[:48],
+            "side_a": str(sp.get("side_a") or "YES"),
+            "side_b": str(sp.get("side_b") or "NO"),
+            "fee_rate": max(0.0, float(sp.get("fee_rate") or 0.0)),
+            "fee_exponent": max(0.5, float(sp.get("fee_exponent") or 1.0)),
+            "pair_dedupe_key": str(sp.get("pair_dedupe_key") or f"C1_PAIR_{mid}"),
+        }
+        p_map[tok_a] = pair_rec
+        p_map[tok_b] = pair_rec
+        added += 1
+    return added
+
+
 def desired_market_ws_tokens_impl(harvester: Any, now_ts: Optional[float] = None) -> List[str]:
     import threading as _thr
     from src.polymarket_research.holistic_strategy_governance import GLOBAL_GOVERNANCE_MANAGER
@@ -14998,9 +15555,11 @@ def desired_market_ws_tokens_impl(harvester: Any, now_ts: Optional[float] = None
 
             _rescan_path = getattr(harvester, "dormant_fast_rescan_path", None)
             _rescan_age = float(rb_gov.get("dormant_fast_rescan_max_age_sec", 1800.0) or 1800.0)
-            for _tk_rs in load_dormant_fast_rescan_tokens(max_age_sec=_rescan_age, path=_rescan_path, now_ts=now_f):
+            _max_dorm_ws = max(64, min(2400, int(rb_gov.get("dormant_ws_rescan_max_tokens", 1200) or 1200)))
+            for _tk_rs in load_dormant_fast_rescan_tokens(max_age_sec=_rescan_age, path=_rescan_path, now_ts=now_f)[:_max_dorm_ws]:
                 if _tk_rs:
                     toks.append(_tk_rs)
+            hydrate_dormant_ws_near_arb_pairs_impl(harvester, rb_gov=rb_gov, now_ts=now_f, path=_rescan_path)
         except Exception:
             pass
     for _c1_tk in list(harvester.__dict__.get("_c1_pair_by_tok", {}).keys()):
@@ -17485,7 +18044,9 @@ def _hv__finish_negrisk_convert_arb(
             max(0.0, max(float(self.max_exposure), collat_f * 0.55) - cur_exp),
         )
     from src.polymarket_research.riskless_protocol_v2_expansion import maybe_cap_gatling_budget_sync
-    budget = maybe_cap_gatling_budget_sync(self, budget, collat_f, cur_exp, "NEGRISK_CONVERT", sleeve_src, own_grad, GLOBAL_GOVERNANCE_MANAGER.snapshot.get("riskless_boxes"), cap_usd=float(_rcfg.get("d1_box_max_budget_usd", 250.0)), reserve_u=0.50, override_legacy_cap=True)
+    _nr_nav_tot = max(10.0, float(collat_f) + float(cur_exp))
+    _nr_res_u = max(20.0, round(_nr_nav_tot * 0.04, 2)) if _nr_nav_tot >= 150.0 else min(12.0, round(_nr_nav_tot * 0.14, 2))
+    budget = maybe_cap_gatling_budget_sync(self, budget, collat_f, cur_exp, "NEGRISK_CONVERT", sleeve_src, own_grad, GLOBAL_GOVERNANCE_MANAGER.snapshot.get("riskless_boxes"), cap_usd=float(_rcfg.get("d1_box_max_budget_usd", 250.0)), reserve_u=_nr_res_u, override_legacy_cap=True)
     budget = min(budget, float(_evt_rem_nr))
     if budget < 4.50:
         return {"executed": False, "reason": "INSUFFICIENT_BOX_COLLATERAL_HEADROOM"}
@@ -17677,17 +18238,38 @@ async def _hv_maybe_execute_graduated_maker_anchor_box(self, candidate_box: Dict
     _brk_halted, _brk_why = _unwind_brk.is_halted(_sl_chk_ma)
     if _brk_halted:
         return {"executed": False, "reason": "MAKER_ANCHOR_UNWIND_BREAKER_TRIPPED"}
+    _ro_ma_strict = bool(GLOBAL_GOVERNANCE_MANAGER.snapshot.get("directional", {}).get("riskless_only_mode", False)) and not self.dry_run
+    _paused_ma_set = {str(x).upper() for x in (_gov_rb_full.get("paused_riskless_sleeves") or [])}
+    _is_v10_bf_mkr = bool(
+        not _ro_ma_strict
+        and candidate_box.get("bounded_cover_floor_verified") is True
+        and _sl_chk_ma.upper() not in _paused_ma_set
+    )
     if self._is_v5_live_strict() and not _explicit_rcfg_ma:
-        _perm_ok, _perm_why = is_maker_anchor_live_permitted(_sl_chk_ma, _gov_rb_ma, unwind_breaker=_unwind_brk)
+        _perm_ok, _perm_why = is_maker_anchor_live_permitted(
+            _sl_chk_ma,
+            _gov_rb_ma,
+            unwind_breaker=_unwind_brk,
+            bounded_cover_floor_verified=_is_v10_bf_mkr,
+            riskless_only_mode=_ro_ma_strict,
+        )
         if not _perm_ok:
             return {
                 "executed": False,
                 "reason": "MAKER_ANCHOR_BOX_DISABLED" if _perm_why == "MAKER_ANCHOR_DISABLED_BY_RISKLESS_PAA" else _perm_why,
             }
     _is_rebate_mg = _sl_chk_ma == "D1_REBATE_MACHINE_GUN"
-    _allow_ma_gov = bool(_gov_rb_ma.get("enable_d1_rebate_maker_canary", False)) if _is_rebate_mg else bool(_gov_rb_ma.get("enable_two_leg_maker_anchor_boxes", True))
+    _allow_ma_gov = (
+        (bool(_gov_rb_ma.get("enable_d1_rebate_maker_canary", False)) and not _ro_ma_strict)
+        if _is_rebate_mg
+        else (
+            bool(_gov_rb_ma.get("enable_v10_bounded_floor_maker_completion", False))
+            if _is_v10_bf_mkr
+            else bool(_gov_rb_ma.get("enable_two_leg_maker_anchor_boxes", True))
+        )
+    )
     if (
-        (not _is_rebate_mg and not bool(_rcfg_ma.get("enable_live_maker_anchor_boxes", True)))
+        (not _is_rebate_mg and not _is_v10_bf_mkr and not bool(_rcfg_ma.get("enable_live_maker_anchor_boxes", True)))
         or not _allow_ma_gov
         or os.environ.get("PM_DISABLE_LIVE_MAKER_ANCHOR_BOX", "0") == "1"
     ):
@@ -17722,7 +18304,10 @@ async def _hv_maybe_execute_graduated_maker_anchor_box(self, candidate_box: Dict
     fr_b = float(candidate_box["leg_b_fee_rate"]) if candidate_box.get("leg_b_fee_rate") is not None else 0.07
     fe_a = float(candidate_box.get("leg_a_fee_exponent", 1.0) or 1.0)
     fe_b = float(candidate_box.get("leg_b_fee_exponent", 1.0) or 1.0)
-    _allow_same_mid_c1_ma = bool(box_type == "ZERO_FEE_MAKER_ANCHOR" and sleeve_src == "C1_BINARY_COMPLETE_SET")
+    _allow_same_mid_c1_ma = bool(
+        box_type == "ZERO_FEE_MAKER_ANCHOR"
+        and sleeve_src in {"C1_BINARY_COMPLETE_SET", "ZEROFEE1_C1_COMPLETE_SET"}
+    )
     if not tok_a or not tok_b or tok_a == tok_b or not mid_a or not mid_b or (mid_a == mid_b and not _allow_same_mid_c1_ma):
         return {"executed": False, "reason": "INVALID_BOX_INVARIANTS"}
     if box_type == "DOMINANCE_MAKER_ANCHOR":
@@ -17735,7 +18320,7 @@ async def _hv_maybe_execute_graduated_maker_anchor_box(self, candidate_box: Dict
         k_b = float(candidate_box.get("leg_b_strike") or 0.0)
         if str(candidate_box.get("leg_a_side") or "").upper() != "UP" or str(candidate_box.get("leg_b_side") or "").upper() != "DOWN" or not (0.0 < k_a < k_b):
             return {"executed": False, "reason": "INVALID_BOX_INVARIANTS"}
-    elif max(fr_a, fr_b) > 0.0:
+    elif max(fr_a, fr_b) > 0.0 and not _is_v10_bf_mkr:
         return {"executed": False, "reason": "NON_ZERO_FEE_ON_ZF_MAKER_ANCHOR"}
 
     inflight_mkr = self.__dict__.setdefault("_inflight_maker_anchor_keys", set())
@@ -17792,11 +18377,20 @@ async def _hv_maybe_execute_graduated_maker_anchor_box(self, candidate_box: Dict
                 and int(da_rec_m.get("losses", 0) or 0) == 0
                 and float(da_rec_m.get("legging_adjusted_pnl_t1000_usd", 0.0) or 0.0) >= 0.0
             )
+        _bf_live_ok = bool(
+            _is_v10_bf_mkr
+            and not _ro_ma_strict
+            and bool(_gov_rb_full.get("enable_v10_bounded_floor_maker_completion", False))
+            and self._live_sleeve_graduation_stats(sleeve_src)[2] == 0
+        )
         d1_maker_bridge = bool(
-            RISK_CONFIG.get("enable_graduated_d1_box", True)
-            and sl_no_loss_m
-            and (box_type == "ZERO_FEE_MAKER_ANCHOR" or exp_mkr_ok)
-            and _grad8_m(by_sl_map.get("D1_SAME_ORACLE_DOMINANCE_BOX") or {})
+            _bf_live_ok
+            or (
+                RISK_CONFIG.get("enable_graduated_d1_box", True)
+                and sl_no_loss_m
+                and (box_type == "ZERO_FEE_MAKER_ANCHOR" or exp_mkr_ok)
+                and _grad8_m(by_sl_map.get("D1_SAME_ORACLE_DOMINANCE_BOX") or {})
+            )
         )
         if not (own_mkr_grad or d1_maker_bridge):
             return {"executed": False, "reason": f"MAKER_ANCHOR_NOT_YET_8_OF_8_GRADUATED:{sleeve_src}"}
@@ -21718,12 +22312,22 @@ def eval_ws_c1_complete_set_impl(
     ask_b, sz_b = _best_ask(bk_b)
     if ask_a <= 0.0 or ask_b <= 0.0:
         return None
-    sh = min(sz_a, sz_b)
-    if sh < 5.0 or min(ask_a, ask_b) * sh < 1.0:
-        return None
     min_edge_bps = float(rb_gov.get("zerofee1_min_net_edge_bps", 12.0) or 12.0)
     cap = min(0.9990, 1.0 - max(0.0010, min_edge_bps / 10000.0))
-    cost_sum = ask_a + ask_b
+    pair_fr = max(0.0, float(pair.get("fee_rate") or 0.0))
+    pair_fe = max(0.5, float(pair.get("fee_exponent") or 1.0))
+    fee_ps_a = (pair_fr * ((ask_a * (1.0 - ask_a)) ** pair_fe)) if pair_fr > 0.0 else 0.0
+    fee_ps_b = (pair_fr * ((ask_b * (1.0 - ask_b)) ** pair_fe)) if pair_fr > 0.0 else 0.0
+    h_a = min(0.49, max(0.0, fee_ps_a / max(ask_a, 1e-9))) if pair_fr > 0.0 else 0.0
+    h_b = min(0.49, max(0.0, fee_ps_b / max(ask_b, 1e-9))) if pair_fr > 0.0 else 0.0
+    cost_sum = (ask_a / (1.0 - h_a)) + (ask_b / (1.0 - h_b))
+    net_sh = min(sz_a * (1.0 - h_a), sz_b * (1.0 - h_b))
+    sh = int(math.floor(net_sh + 1e-9))
+    gross_a = round(sh / (1.0 - h_a), 4) if h_a > 0.0 else float(sh)
+    gross_b = round(sh / (1.0 - h_b), 4) if h_b > 0.0 else float(sh)
+    if sh < 5 or min(ask_a * gross_a, ask_b * gross_b) < 1.0:
+        return None
+    sl_ws_c1 = "C1_BINARY_COMPLETE_SET" if pair_fr > 0.0 else "ZEROFEE1_C1_COMPLETE_SET"
     if is_unmocked_live_harvester(harvester):
         _raw_mult = float(rb_gov.get("c1_parallel_fok_min_depth_mult", 2.0) or 2.0)
         live_min_depth = max(5.0, 5.0 * _raw_mult)
@@ -21753,11 +22357,11 @@ def eval_ws_c1_complete_set_impl(
     collat_nav = float(harvester.get_reconciled_equity_usd()) if hasattr(harvester, "get_reconciled_equity_usd") else float(getattr(harvester, "live_bankroll", 48.0) or 48.0)
     vel_ok, _ = passes_capital_velocity_hurdle(
         box_type="C1_BINARY_COMPLETE_SET",
-        sleeve_src="ZEROFEE1_C1_COMPLETE_SET",
+        sleeve_src=sl_ws_c1,
         collat_usd=collat_nav,
         rem_tte_sec=rem_s,
         box_cost_net=cost_sum,
-        merge_wallet_ok=True,
+        merge_wallet_ok=bool(pair_fr <= 1e-9),
         cfg=rb_gov,
     )
     if not vel_ok:
@@ -21765,28 +22369,29 @@ def eval_ws_c1_complete_set_impl(
     cd_map[mid] = now_f + 2.0
     leg_a = {
         "token_id": tok_a, "market_id": mid, "condition_id": pair["condition_id"],
-        "side": pair["side_a"], "label": pair["label_a"], "fee_rate": 0.0,
-        "fee_exponent": 1.0, "neg_risk": pair["neg_risk"],
+        "side": pair["side_a"], "label": pair["label_a"], "fee_rate": pair_fr,
+        "fee_exponent": pair_fe, "neg_risk": pair["neg_risk"],
     }
     leg_b = {
         "token_id": tok_b, "market_id": mid, "condition_id": pair["condition_id"],
-        "side": pair["side_b"], "label": pair["label_b"], "fee_rate": 0.0,
-        "fee_exponent": 1.0, "neg_risk": pair["neg_risk"],
+        "side": pair["side_b"], "label": pair["label_b"], "fee_rate": pair_fr,
+        "fee_exponent": pair_fe, "neg_risk": pair["neg_risk"],
     }
     return {
         "ts_unix": now_f, "dedupe_key": dk, "pair_dedupe_key": pdk, "box_id": pdk,
-        "box_type": "C1_BINARY_COMPLETE_SET", "sleeve_source": "ZEROFEE1_C1_COMPLETE_SET",
+        "box_type": "C1_BINARY_COMPLETE_SET", "sleeve_source": sl_ws_c1,
         "asset": pair["asset"], "event_id": pair["event_id"], "expiry_ts": exp_ts,
         "max_box_cost_net": round(cap, 6), "box_cost_net": round(cost_sum, 6),
         "shares": int(sh), "net_paired_shares": int(sh),
+        "leg_a_gross_shares": gross_a, "leg_b_gross_shares": gross_b,
         "expected_edge_bps": round(net_edge_bps, 2), "ws_triggered": True,
         "legs": [leg_a, leg_b],
         "leg_a_token_id": tok_a, "leg_a_market_id": mid, "leg_a_condition_id": pair["condition_id"],
-        "leg_a_side": pair["side_a"], "leg_a_label": pair["label_a"], "leg_a_fee_rate": 0.0,
-        "leg_a_limit_price": ask_a, "leg_a_avail_shares": sz_a, "leg_a_fee_exponent": 1.0, "leg_a_neg_risk": pair["neg_risk"],
+        "leg_a_side": pair["side_a"], "leg_a_label": pair["label_a"], "leg_a_fee_rate": pair_fr,
+        "leg_a_limit_price": ask_a, "leg_a_avail_shares": sz_a, "leg_a_fee_exponent": pair_fe, "leg_a_neg_risk": pair["neg_risk"],
         "leg_b_token_id": tok_b, "leg_b_market_id": mid, "leg_b_condition_id": pair["condition_id"],
-        "leg_b_side": pair["side_b"], "leg_b_label": pair["label_b"], "leg_b_fee_rate": 0.0,
-        "leg_b_limit_price": ask_b, "leg_b_avail_shares": sz_b, "leg_b_fee_exponent": 1.0, "leg_b_neg_risk": pair["neg_risk"],
+        "leg_b_side": pair["side_b"], "leg_b_label": pair["label_b"], "leg_b_fee_rate": pair_fr,
+        "leg_b_limit_price": ask_b, "leg_b_avail_shares": sz_b, "leg_b_fee_exponent": pair_fe, "leg_b_neg_risk": pair["neg_risk"],
     }
 
 
@@ -22449,6 +23054,9 @@ def _hv__d1_step2_budget_and_bal_prep(
                 asset_cap = min(asset_cap, _tier_single_box_cap)
             if cand_asset in exp_d1 and not own_asset_grad:
                 asset_cap = min(asset_cap, 20.0)
+            if _zf_c1_merge_ok and _merge_wallet_ok and _tot_eq_box >= 150.0:
+                _im_c1_pct = min(0.45, max(0.20, float(_gov_rb_d1r.get("instant_merge_r0_max_nav_pct", 0.35) or 0.35)))
+                asset_cap = max(asset_cap, min(_tier_single_box_cap, round(_tot_eq_box * _im_c1_pct, 2)))
             port_headroom = max(0.0, max(float(self.max_exposure), _tot_eq_box * 0.96) - cur_open_exp)
             bridged_zf_cap = min(float(_v5_box_prof["bridged_zero_fee_cap_usd"]), _tier_single_box_cap)
             if box_type != "DOMINANCE" and not own_grad:
@@ -22490,6 +23098,7 @@ def _hv__d1_step2_budget_and_bal_prep(
             GLOBAL_GOVERNANCE_MANAGER.snapshot.get("riskless_boxes"),
             rem_tte_sec=rem_tte_s, now_ts=now_ts,
             cap_usd=min(float(RISK_CONFIG.get("d1_box_max_budget_usd", 250.0)), asset_cap if box_type == "DOMINANCE" else 250.0),
+            candidate_box=candidate_box,
         )
         existing_pair_u = max(
             open_market_notional_usd(self, [m_a]) if m_a else 0.0,

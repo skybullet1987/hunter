@@ -191,7 +191,7 @@
     "gatling_fast_gun_reserve_usd": 20.0,
     "gatling_concave_exp": 0.65,
     "gatling_base_clip_d1_usd": 22.0,
-    "gatling_base_clip_core_usd": 20.0,
+    "gatling_base_clip_core_usd": 42.0,
     "gatling_base_clip_bridge_usd": 18.5,
     "enable_s2_twap_lock_live": false,
     "s2_max_candle_nav_pct": 0.12,
@@ -200,7 +200,8 @@
     "c1_ws_live_min_net_edge_bps": 20.0,
     "live_sleeve_reset_entry_ts": {
       "W_PRUNE1_DEAD_NO_BOND": 1794120000.0,
-      "ZEROFEE1_C1_COMPLETE_SET": 1794695000.0
+      "ZEROFEE1_C1_COMPLETE_SET": 1794695000.0,
+      "D1_QUIET_BOOK_BOX": 1794831000.0
     },
     "enable_ungraduated_v3_math_live": false,
     "enable_c1_gasless_batch_merge": true,
@@ -226,7 +227,7 @@
     "enable_event_slot_diversification": true,
     "reward_dynamic_unlock_equity_usd": 125.0,
     "pre_split_dynamic_unlock_equity_usd": 140.0,
-    "ws_market_num_shards": 4,
+    "ws_market_num_shards": 6,
     "enable_recorder_d1fast_ipc": true,
     "enable_official_league_direct_feeds": true,
     "enable_auto_wrap_legacy_usdce_to_pusd": true,
@@ -285,7 +286,12 @@
     "carry_recycle_min_challenger_edge_bps": 80.0,
     "carry_recycle_max_victim_bps_hr": 60.0,
     "carry_recycle_min_velocity_mult": 2.5,
-    "carry_recycle_min_bps_hr_delta": 75.0
+    "carry_recycle_min_bps_hr_delta": 75.0,
+    "standing_r0_mandate_graduation_enabled": true,
+    "instant_merge_r0_max_nav_pct": 0.35,
+    "enable_v10_bounded_floor_maker_completion": false,
+    "v10_bounded_floor_maker_min_edge_bps": 12.0,
+    "dormant_ws_rescan_max_tokens": 1200
   },
   "shadow_governance": {
     "enable_btc_5m_sniper_shadow": false,

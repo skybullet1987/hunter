@@ -2702,8 +2702,14 @@ class TestV560FillRateAndProfitGrowth(unittest.TestCase):
                     seen_batch_lens.append(len(toks))
                     return {t: wp_books[t] for t in toks if t in wp_books}
 
+                from src.polymarket_research.holistic_strategy_governance import GLOBAL_GOVERNANCE_MANAGER
+
                 d_wp.fetch_books_batch = _mock_wp_books
-                asyncio.run(run_protocol_v2_daemon_scan(d_wp, [], now_ts=now_w_ts))
+                with mock.patch.dict(
+                    GLOBAL_GOVERNANCE_MANAGER.snapshot["riskless_boxes"],
+                    {"enable_wprune1_weather_maker_live": True},
+                ):
+                    asyncio.run(run_protocol_v2_daemon_scan(d_wp, [], now_ts=now_w_ts))
                 self.assertIn(250, seen_batch_lens)
                 wp_rows = [json.loads(ln) for ln in wp_cand_p.read_text(encoding="utf-8").splitlines() if ln.strip()]
                 wp_hit = [r for r in wp_rows if r.get("leg_a_token_id") == target_no_tok]

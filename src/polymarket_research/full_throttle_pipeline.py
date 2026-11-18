@@ -1340,15 +1340,21 @@ class DormantOpportunityStore:
         self,
         out_path: Optional[Path] = None,
         *,
-        max_tokens: int = 240,
-        max_gap_bps: float = 50.0,
+        max_tokens: int = 1200,
+        max_gap_bps: float = 75.0,
+        typed_books: Optional[Mapping[str, Any]] = None,
+        market_meta_by_id: Optional[Mapping[str, Mapping[str, Any]]] = None,
         now_ts: Optional[float] = None,
     ) -> List[str]:
-        """Exports near-arb (`<= max_gap_bps`) `DORMANT` token IDs for high-frequency Bridge/WS re-scans (`D-001`-clean)."""
+        """Exports near-arb (`<= max_gap_bps`) `DORMANT` token IDs + binary `pair_specs` for `<5ms` WS re-scans."""
         now_f = float(time.time() if now_ts is None else now_ts)
         target_path = Path(out_path) if out_path is not None else Path("data/polymarket/dormant_fast_rescan_tokens.json")
         out_tokens: List[str] = []
+        pair_specs: List[Dict[str, Any]] = []
         seen: Set[str] = set()
+        seen_pair_mids: Set[str] = set()
+        bks_map = typed_books or {}
+        meta_map = market_meta_by_id or {}
         for ent in sorted(
             self.entries.values(),
             key=lambda e: (
@@ -1366,8 +1372,53 @@ class DormantOpportunityStore:
             title_cid_up = f"{ent.title_summary} {ent.candidate_id}".upper()
             if any(sub.upper() in title_cid_up for sub in FROZEN_DISPUTED_TRADE_SUBSTRINGS):
                 continue
-            for tid in ent.instrument_ids:
-                tid_s = str(tid or "").strip()
+            ent_tids = [str(t or "").strip() for t in ent.instrument_ids if str(t or "").strip()]
+            if len(ent_tids) == 2 and len(ent.market_ids) == 1 and len(pair_specs) < max(1, int(max_tokens) // 2):
+                mid_p = str(ent.market_ids[0] or "").strip()
+                if mid_p and mid_p not in seen_pair_mids:
+                    bk0_p = bks_map.get(ent_tids[0])
+                    bk1_p = bks_map.get(ent_tids[1])
+                    mm_p = meta_map.get(mid_p) or {}
+                    cid_p = str(
+                        (getattr(bk0_p, "condition_id", "") if bk0_p is not None else "")
+                        or mm_p.get("conditionId")
+                        or mm_p.get("condition_id")
+                        or ""
+                    ).strip()
+                    if cid_p:
+                        fr_bps_p = max(
+                            float(getattr(bk0_p, "fee_rate_bps", 0.0) if bk0_p is not None else 0.0),
+                            float(getattr(bk1_p, "fee_rate_bps", 0.0) if bk1_p is not None else 0.0),
+                        )
+                        fe_p = float(getattr(bk0_p, "fee_exponent", 1.0) if bk0_p is not None else 1.0)
+                        exp_p = 0.0
+                        end_s = str(mm_p.get("endDate") or "").strip()
+                        if end_s:
+                            try:
+                                exp_p = datetime.fromisoformat(end_s.replace("Z", "+00:00")).timestamp()
+                            except Exception:
+                                exp_p = 0.0
+                        seen_pair_mids.add(mid_p)
+                        pair_specs.append(
+                            {
+                                "market_id": mid_p,
+                                "condition_id": cid_p,
+                                "event_id": str(ent.event_ids[0]) if getattr(ent, "event_ids", None) else str(mm_p.get("event_id") or ""),
+                                "yes_token_id": ent_tids[0],
+                                "no_token_id": ent_tids[1],
+                                "label_a": str(getattr(bk0_p, "outcome_label", "YES") if bk0_p is not None else "YES")[:48],
+                                "label_b": str(getattr(bk1_p, "outcome_label", "NO") if bk1_p is not None else "NO")[:48],
+                                "side_a": "YES",
+                                "side_b": "NO",
+                                "fee_rate": round(fr_bps_p / 10_000.0, 6),
+                                "fee_exponent": fe_p,
+                                "neg_risk": bool(mm_p.get("negRisk") or (getattr(bk0_p, "neg_risk", False) if bk0_p is not None else False)),
+                                "expiry_ts": round(exp_p, 3) if exp_p > 0.0 else 0.0,
+                                "gap_bps": round(float(ent.gap_to_breakeven_bps), 2),
+                                "pair_dedupe_key": f"C1_PAIR_{mid_p}",
+                            }
+                        )
+            for tid_s in ent_tids:
                 if tid_s and tid_s not in seen:
                     seen.add(tid_s)
                     out_tokens.append(tid_s)
@@ -1379,9 +1430,12 @@ class DormantOpportunityStore:
             target_path,
             {
                 "updated_at_unix": round(now_f, 3),
+                "exported_at_ts": round(now_f, 3),
                 "max_gap_bps": float(max_gap_bps),
                 "token_count": len(out_tokens),
                 "token_ids": out_tokens,
+                "pair_spec_count": len(pair_specs),
+                "pair_specs": pair_specs,
             },
         )
         return out_tokens
@@ -2624,7 +2678,6 @@ INSTANT_MERGEABLE_BRIDGE_SLEEVES: FrozenSet[str] = frozenset(
         "ZEROFEE1_C1_COMPLETE_SET",
         "C1_SPLIT_AND_SELL_OVERROUND",
         "V8_FLASH_SPLIT_OVERROUND",
-        "NR2_2LEG_CONVERT_NO_SUBSET_ARB",
     }
 )
 
@@ -2651,10 +2704,12 @@ class HarvesterCandidateBridge:
         *,
         candidates_jsonl_path: Path,
         dedupe_state_path: Path,
-        dedupe_ttl_sec: float = 45.0,
+        dedupe_ttl_sec: float = 12.0,
         min_velocity_bps_per_hr: float = 7.5,
         live_harvester_state_path: Path = Path("data/polymarket/live_harvester_state.json"),
         utilization_aware_velocity_hurdle: bool = False,
+        enable_bounded_floor_maker_bridge: bool = False,
+        bounded_floor_maker_min_edge_bps: float = 12.0,
     ) -> None:
         self.candidates_jsonl_path = Path(candidates_jsonl_path)
         self.dedupe_state_path = Path(dedupe_state_path)
@@ -2662,6 +2717,8 @@ class HarvesterCandidateBridge:
         self.min_velocity_bps_per_hr = max(0.0, float(min_velocity_bps_per_hr))
         self.live_harvester_state_path = Path(live_harvester_state_path)
         self.utilization_aware_velocity_hurdle = bool(utilization_aware_velocity_hurdle)
+        self.enable_bounded_floor_maker_bridge = bool(enable_bounded_floor_maker_bridge)
+        self.bounded_floor_maker_min_edge_bps = max(5.0, float(bounded_floor_maker_min_edge_bps))
         self._dedupe_cache: Dict[str, Dict[str, Any]] = {}
         self.total_emitted: int = 0
         self.total_dedupe_suppressed: int = 0
@@ -3238,6 +3295,7 @@ class HarvesterCandidateBridge:
             eff_nav_usd, utilization_frac=utilization_frac
         )
         nav_15pct_cap_usd = round(eff_nav_usd * 0.15, 6)
+        instant_merge_cap_usd = round(eff_nav_usd * (0.35 if eff_nav_usd >= 150.0 else 0.15), 6)
         mkt_tok_index = self._build_market_token_index(books, mkt_meta, events)
 
         emitted_payloads: List[Dict[str, Any]] = []
@@ -3290,7 +3348,63 @@ class HarvesterCandidateBridge:
                     or "L1B_RESTING" in rec.sub_type.upper()
                 )
             )
-            is_maker_bridge_ok = is_l1_inv_maker
+            is_l1a_bf_maker = False
+            bf_anc_is_a = True
+            bf_anc_px = 0.0
+            bf_hdg_px = 0.0
+            bf_safe_max_shares = 0
+            if (
+                self.enable_bounded_floor_maker_bridge
+                and len(clob_legs) == 2
+                and not has_inv_leg
+                and sum(1 for lg in clob_legs if bool(getattr(lg, "is_maker", False))) == 1
+                and all(
+                    (lg.action_type.value if isinstance(lg.action_type, ActionType) else str(lg.action_type)) == "BUY_CLOB"
+                    for lg in clob_legs
+                )
+            ):
+                anc_idx = 0 if bool(getattr(clob_legs[0], "is_maker", False)) else 1
+                hdg_idx = 1 - anc_idx
+                bk_anc = books.get(str(clob_legs[anc_idx].instrument_id))
+                bk_hdg = books.get(str(clob_legs[hdg_idx].instrument_id))
+                if (
+                    bk_anc is not None
+                    and bk_hdg is not None
+                    and str(bk_anc.market_id)
+                    and str(bk_anc.market_id) == str(bk_hdg.market_id)
+                    and bk_anc.bids
+                    and bk_anc.asks
+                    and bk_hdg.asks
+                ):
+                    q_px = float(getattr(clob_legs[anc_idx], "maker_price", 0.0) or 0.0)
+                    b0_px = float(bk_anc.bids[0].price)
+                    a0_px = float(bk_anc.asks[0].price)
+                    tk_a = float(bk_anc.tick_size or 0.01)
+                    if q_px <= 0.0:
+                        q_px = b0_px
+                    h_px = float(bk_hdg.asks[0].price)
+                    h_fr = max(0.0, float(bk_hdg.fee_rate_bps or 0.0) / 10_000.0)
+                    h_fe = max(0.5, float(bk_hdg.fee_exponent or 1.0))
+                    h_fee_ps = (h_fr * ((h_px * (1.0 - h_px)) ** h_fe)) if h_fr > 0.0 else 0.0
+                    h_unit_net = h_px / max(0.50, 1.0 - (h_fee_ps / max(h_px, 1e-9))) if h_fr > 0.0 else h_px
+                    cov_sh = sum(float(lv.size) for lv in bk_anc.bids if float(lv.price) >= q_px - tk_a - 1e-9)
+                    hdg_sh = sum(float(lv.size) for lv in bk_hdg.asks if float(lv.price) <= h_px + 1e-9)
+                    min_req_sh = max(5.0, float(bk_anc.min_order_size or 5.0), float(bk_hdg.min_order_size or 5.0))
+                    safe_sh_cap = int(math.floor(min(cov_sh / 2.0, hdg_sh / 2.5) + 1e-9))
+                    min_bf_edge = self.bounded_floor_maker_min_edge_bps / 10_000.0
+                    if (
+                        0.02 <= q_px < a0_px - 1e-9
+                        and (a0_px - b0_px) <= (2.0 * tk_a + 1e-9)
+                        and b0_px >= q_px - tk_a - 1e-9
+                        and safe_sh_cap >= int(math.ceil(min_req_sh - 1e-9))
+                        and (q_px + h_unit_net) <= (1.0 - min_bf_edge + 1e-9)
+                    ):
+                        is_l1a_bf_maker = True
+                        bf_anc_is_a = (anc_idx == 0)
+                        bf_anc_px = round(q_px, 4)
+                        bf_hdg_px = round(h_px, 4)
+                        bf_safe_max_shares = safe_sh_cap
+            is_maker_bridge_ok = is_l1_inv_maker or is_l1a_bf_maker
             if not is_maker_bridge_ok and (
                 not rec.is_mathematically_proven_arb or rec.opportunity_class not in ("CLASS_A", "CLASS_B")
             ):
@@ -3338,16 +3452,38 @@ class HarvesterCandidateBridge:
                 continue
             box_type, sleeve_source = mapped
 
-            if (
-                rec.capital_efficiency_bps_per_hr < eff_min_vel_bps_hr
-                and sleeve_source not in INSTANT_MERGEABLE_BRIDGE_SLEEVES
-            ):
-                skipped_reasons["BELOW_VELOCITY_HURDLE_7_5_BPS_HR"] += 1
-                continue
-
             leg_books_pre = [books.get(str(lg.instrument_id)) for lg in clob_legs]
             if any(bk is None for bk in leg_books_pre):
                 skipped_reasons["MISSING_LIVE_L2_BOOK"] += 1
+                continue
+
+            distinct_clob_mids = {
+                str(getattr(lg, "market_id", "") or (books[str(lg.instrument_id)].market_id if str(lg.instrument_id) in books else ""))
+                for lg in clob_legs
+            }
+            _has_wx_bridge = any(
+                "WXSTATION" in str(ev).upper()
+                for ev in (getattr(rec, "event_ids", None) or ())
+            ) or any(
+                str((mkt_meta.get(m_id) or {}).get("category") or "").strip().upper() == "WEATHER"
+                or bool((mkt_meta.get(m_id) or {}).get("station_icao") or (mkt_meta.get(m_id) or {}).get("icao"))
+                for m_id in distinct_clob_mids
+                if m_id
+            )
+            is_instant_merge_bridge = bool(
+                sleeve_source in INSTANT_MERGEABLE_BRIDGE_SLEEVES
+                and not _has_wx_bridge
+                and not is_l1_inv_maker
+                and not is_l1a_bf_maker
+                and len({m for m in distinct_clob_mids if m}) == 1
+                and all(float(getattr(bk, "fee_rate_bps", 0.0) or 0.0) <= 1e-9 for bk in leg_books_pre if bk is not None)
+            )
+
+            if (
+                rec.capital_efficiency_bps_per_hr < eff_min_vel_bps_hr
+                and not is_instant_merge_bridge
+            ):
+                skipped_reasons["BELOW_VELOCITY_HURDLE_7_5_BPS_HR"] += 1
                 continue
 
             # Resolve binary complement `opp_token_id`s upfront so JIT `/books` polls ALL leg + complement books!
@@ -3356,11 +3492,6 @@ class HarvesterCandidateBridge:
                 tid_c = str(lg.instrument_id)
                 bk_c = books[tid_c]
                 opp_by_leg_tid[tid_c] = self._resolve_opp_token_id(tid_c, str(bk_c.market_id), mkt_tok_index)
-
-            distinct_clob_mids = {
-                str(getattr(lg, "market_id", "") or (books[str(lg.instrument_id)].market_id if str(lg.instrument_id) in books else ""))
-                for lg in clob_legs
-            }
             need_sep_opp = (
                 len(clob_legs) == 2
                 and box_type not in ("COMPLETE_SET", "CTF_OVERROUND", "NEGRISK_CONVERT")
@@ -3376,6 +3507,8 @@ class HarvesterCandidateBridge:
             # Compute initial unit cost & scale shares to enforce `D-007` `<= 15%` reconciled NAV cap!
             opt_q = float(rec.optimal_executable_quantity)
             net_edge_ps = float(rec.net_executable_edge_per_unit)
+            if is_l1a_bf_maker and net_edge_ps <= 0.0:
+                net_edge_ps = max(0.0, float(rec.min_state_net_payoff_usd) / max(1e-9, opt_q))
             min_state_payoff_raw = float(rec.min_state_net_payoff_usd)
             unit_cap = float(rec.capital_required_usd) / max(1e-9, opt_q)
             if unit_cap <= 0.0:
@@ -3385,8 +3518,13 @@ class HarvesterCandidateBridge:
                 max(float(bk.min_order_size) for bk in leg_books_pre if bk is not None),
                 DEFAULT_MIN_ORDER_SHARES,
             )
-            max_nav_shares = math.floor((nav_15pct_cap_usd / max(0.01, unit_cap)) + 1e-9)
-            target_shares = int(math.floor(min(opt_q, float(max_nav_shares)) + 1e-9))
+            eff_cap_usd = (
+                instant_merge_cap_usd
+                if is_instant_merge_bridge
+                else nav_15pct_cap_usd
+            )
+            max_nav_shares = math.floor((eff_cap_usd / max(0.01, unit_cap)) + 1e-9)
+            target_shares = int(math.floor(min(opt_q, float(max_nav_shares), float(bf_safe_max_shares) if is_l1a_bf_maker else opt_q) + 1e-9))
             # Align integer target_shares to Polymarket 2-decimal USDC makerAmount lot step on sub-cent BUY legs
             fok_buy_lot_step = 1
             if rec.proof is not None and rec.proof.leg_executions:
@@ -3604,8 +3742,13 @@ class HarvesterCandidateBridge:
                                 **{**old_le.__dict__, "worst_limit_price": wpx}
                             )
 
-                # Recompute `D-007` `<=15%` NAV share clip against fresh JIT unit cost
-                max_nav_shares = math.floor((nav_15pct_cap_usd / max(0.01, unit_cap)) + 1e-9)
+                # Recompute `D-007` `<=15%` (or `<=35%` instant-merge) NAV share clip against fresh JIT unit cost
+                eff_cap_usd = (
+                    instant_merge_cap_usd
+                    if is_instant_merge_bridge
+                    else nav_15pct_cap_usd
+                )
+                max_nav_shares = math.floor((eff_cap_usd / max(0.01, unit_cap)) + 1e-9)
                 target_shares = int(math.floor(min(opt_q, float(max_nav_shares)) + 1e-9))
                 if target_shares < int(math.ceil(min_lot - 1e-9)):
                     self.total_jit_rejected += 1
@@ -4052,6 +4195,18 @@ class HarvesterCandidateBridge:
                     corr_bps_v = None
                 cand_dict = {
                     **base_common,
+                    **(
+                        {
+                            "box_type": "ZERO_FEE_MAKER_ANCHOR",
+                            "sleeve_source": "C1_BINARY_COMPLETE_SET",
+                            "bounded_cover_floor_verified": True,
+                            "anchor_is_a": bf_anc_is_a,
+                            "anchor_bid_px": bf_anc_px,
+                            "hedge_limit_px": bf_hdg_px,
+                        }
+                        if is_l1a_bf_maker
+                        else {}
+                    ),
                     "regime": f"{box_type}_{rec.family_code}",
                     "pair_horizons": box_type.lower(),
                     "is_quiet_book": True,
@@ -8857,7 +9012,7 @@ class PipelineConfig:
     shadow_reference_budget_usd: float = 100.0
     max_book_tokens_discovery: int = 1500
     max_book_tokens_fast_cycle: int = 950
-    cold_layer_rotation_tokens: int = 300
+    cold_layer_rotation_tokens: int = 450
     max_gamma_pages: int = 950
     max_candidates_per_family: int = 300
     max_ledger_rows: int = 5000
@@ -8865,7 +9020,7 @@ class PipelineConfig:
     emit_harvester_candidates: bool = False
     # Family L maker+FOK live bridge removed: strictly shadow-only in HedgedMakerShadowQuoter
     harvester_candidates_path: Path = field(default_factory=lambda: Path("data/polymarket/d1_live_box_candidates.jsonl"))
-    harvester_candidate_dedupe_ttl_sec: float = 45.0
+    harvester_candidate_dedupe_ttl_sec: float = 12.0
     harvester_min_velocity_bps_per_hr: float = 7.5
     fast_rescan_tokens_path: Optional[Path] = None
     v8_lp_cover_floor_candidates_path: Optional[Path] = None
@@ -8899,12 +9054,26 @@ class FullThrottlePipeline:
         self.dormant_store = DormantOpportunityStore(self.dormant_path)
         self.forward_tracker = ForwardShadowValidationTracker()
         self.hedged_maker_quoter = HedgedMakerShadowQuoter()
+        _bf_mkr_en = False
+        _bf_mkr_bps = 12.0
+        if self.config.emit_harvester_candidates:
+            try:
+                from src.polymarket_research.holistic_strategy_governance import GLOBAL_GOVERNANCE_MANAGER
+
+                _rb_ft_cfg = GLOBAL_GOVERNANCE_MANAGER.snapshot.get("riskless_boxes", {})
+                _ro_ft_cfg = bool(GLOBAL_GOVERNANCE_MANAGER.snapshot.get("directional", {}).get("riskless_only_mode", True))
+                _bf_mkr_en = bool(_rb_ft_cfg.get("enable_v10_bounded_floor_maker_completion", False)) and not _ro_ft_cfg
+                _bf_mkr_bps = float(_rb_ft_cfg.get("v10_bounded_floor_maker_min_edge_bps", 12.0) or 12.0)
+            except Exception:
+                _bf_mkr_en = False
         self.harvester_bridge = HarvesterCandidateBridge(
             candidates_jsonl_path=self.config.harvester_candidates_path,
             dedupe_state_path=self.output_dir / "harvester_bridge_dedupe.json",
             dedupe_ttl_sec=self.config.harvester_candidate_dedupe_ttl_sec,
             min_velocity_bps_per_hr=self.config.harvester_min_velocity_bps_per_hr,
             utilization_aware_velocity_hurdle=True,
+            enable_bounded_floor_maker_bridge=_bf_mkr_en,
+            bounded_floor_maker_min_edge_bps=_bf_mkr_bps,
         )
         self.last_harvester_bridge_report: Dict[str, Any] = {
             "enabled": bool(self.config.emit_harvester_candidates),
@@ -10260,7 +10429,12 @@ class FullThrottlePipeline:
                 rescan_out = Path(self.config.harvester_candidates_path).parent / "dormant_fast_rescan_tokens.json"
             else:
                 rescan_out = self.output_dir / "dormant_fast_rescan_tokens.json"
-            self.dormant_store.export_fast_rescan_tokens(rescan_out, now_ts=eval_now_ts)
+            self.dormant_store.export_fast_rescan_tokens(
+                rescan_out,
+                typed_books=typed_books,
+                market_meta_by_id=self.cached_market_by_id,
+                now_ts=eval_now_ts,
+            )
         stage_timings_ms["MONITOR"] = round((time.perf_counter() - s0) * 1000.0, 2)
 
         # -------------------------------------------------------------------

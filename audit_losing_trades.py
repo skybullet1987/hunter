@@ -443,6 +443,7 @@ def inspect_live_riskless_invariants(
                 isinstance(p, dict) and (
                     str(p.get("status") or "").upper() in _SETTLING_LEDGER_STATUSES
                     or str(p.get("exit_order_status") or "").upper() in _SETTLING_LEDGER_STATUSES
+                    or bool(p.get("_pre_redeemed_onchain"))
                 )
                 for p in act_pos.values()
             )

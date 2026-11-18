@@ -2922,12 +2922,21 @@ def finish_nr2_subset_convert_arb(
     _depth_usd_nr2 = min(avail_per_leg) * est_sum_px
     if avail_yes_bids:
         _depth_usd_nr2 = min(_depth_usd_nr2, min(avail_yes_bids) * est_sum_px)
+    from src.polymarket_research.holistic_strategy_governance import GLOBAL_GOVERNANCE_MANAGER
+    _rb_nr2_gov = GLOBAL_GOVERNANCE_MANAGER.snapshot.get("riskless_boxes", {})
+    _is_pure_cash_nr2 = str(cand.get("convert_mode") or "NR2_PURE_CASH_CONVERT").strip().upper() in {
+        "NR2_PURE_CASH_CONVERT",
+        "NR2_SUBSET_LIQUID_YES_CONVERT",
+        "NR_M1_DEAD_SEED_OVERROUND",
+    }
     _eff_budget_nr2 = compute_depth_adaptive_atomic_r0_clip_usd(
         budget_usd=budget,
         avail_depth_usd=_depth_usd_nr2,
         reconciled_nav_usd=_rec_nav_nr2,
         base_clip_usd=20.0,
-        depth_safety_mult=1.50,
+        depth_safety_mult=1.15,
+        is_instant_merge_r0=_is_pure_cash_nr2,
+        instant_merge_nav_pct=float(_rb_nr2_gov.get("instant_merge_r0_max_nav_pct", 0.35) or 0.35),
     ) if _rec_nav_nr2 >= 150.0 else float(budget)
     avail_caps = [min(avail_per_leg) / 1.15, _eff_budget_nr2 / est_sum_px]
     if avail_yes_bids:

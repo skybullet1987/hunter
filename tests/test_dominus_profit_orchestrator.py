@@ -872,6 +872,413 @@ class TestDominusProfitOrchestrator(unittest.TestCase):
         self.assertEqual([s.candidate_id for s in opt_res.allocated_slices], ["CLEAN_KMIA_C1_9998887"])
         self.assertGreater(opt_res.total_allocated_capital_usd, 9.0)
 
+    def test_14_standing_r0_graduation_unblocks_bond2_and_mkr_lock1_despite_shadow_d1_loss(self) -> None:
+        from types import SimpleNamespace
+        from src.polymarket_research.stage_c_zero_loss_velocity import (
+            evaluate_d1_and_r0_box_graduation_gate,
+            evaluate_sll_maker_r0_graduation_gate,
+        )
+
+        # Reproduces exact kraken-finland deadlock: D1_SAME_ORACLE_DOMINANCE_BOX has 1 simulated shadow loss (76W/1L)
+        shadow_by_sl = {
+            "D1_SAME_ORACLE_DOMINANCE_BOX": {
+                "closed": 77,
+                "wins": 76,
+                "losses": 1,
+                "win_rate_pct": 98.7,
+                "realized_pnl_t1000_usd": 338.32,
+                "legging_adjusted_pnl_t1000_usd": 338.32,
+            },
+            "BOND2_MOOV2_WHITELIST_FINAL_HOUR_CARRY": {
+                "closed": 4,
+                "wins": 4,
+                "losses": 0,
+                "win_rate_pct": 100.0,
+                "realized_pnl_t1000_usd": 8.40,
+            },
+            "MKR_LOCK1_POST_CLINCH_REBATE_SWEEPER": {
+                "closed": 5,
+                "wins": 5,
+                "losses": 0,
+                "win_rate_pct": 100.0,
+                "realized_pnl_t1000_usd": 11.20,
+            },
+        }
+        hv_live = SimpleNamespace(
+            dry_run=False,
+            enforce_standing_r0_mandate=True,
+            _live_sleeve_graduation_stats=lambda _sl: (0, 0, 0, 0.0),
+            _is_v5_unleashed_active=lambda: True,
+        )
+        rb_gov = {"standing_r0_mandate_graduation_enabled": True, "paused_riskless_sleeves": ["SOC2_EXACT_SCORE_2D_LATTICE"]}
+        rcfg = {"enable_bond1_live_bridge": True}
+
+        # 1. BOND2 Maker passes despite D1 shadow loss & closed=4 (<8)
+        ok_b2, own_b2, rsn_b2 = evaluate_sll_maker_r0_graduation_gate(
+            hv_live,
+            {"p_model": 0.9995},
+            "BOND2_MOOV2_WHITELIST_FINAL_HOUR_CARRY",
+            shadow_by_sl,
+            rb_gov,
+            rcfg,
+            enforce_paused_mkr=True,
+        )
+        self.assertTrue(ok_b2, rsn_b2)
+        self.assertTrue(own_b2)
+
+        # 2. MKR_LOCK1 passes at p_model >= 0.999, but fails closed at p_model = 0.995 (< 0.999)
+        ok_mlk, _, _ = evaluate_sll_maker_r0_graduation_gate(
+            hv_live,
+            {"p_model": 0.9992},
+            "MKR_LOCK1_POST_CLINCH_REBATE_SWEEPER",
+            shadow_by_sl,
+            rb_gov,
+            rcfg,
+            enforce_paused_mkr=True,
+        )
+        self.assertTrue(ok_mlk)
+        ok_mlk_low, _, rsn_mlk_low = evaluate_sll_maker_r0_graduation_gate(
+            hv_live,
+            {"p_model": 0.995},
+            "MKR_LOCK1_POST_CLINCH_REBATE_SWEEPER",
+            shadow_by_sl,
+            rb_gov,
+            rcfg,
+            enforce_paused_mkr=True,
+        )
+        self.assertFalse(ok_mlk_low)
+        self.assertIn("SINGLE_LEG_MAKER_NOT_GRADUATED", rsn_mlk_low)
+        ok_lp2b_low, _, _ = evaluate_sll_maker_r0_graduation_gate(
+            hv_live,
+            {"p_model": 0.995},
+            "V8_LP_2B_POST_CLINCH_TAIL_LOCK",
+            shadow_by_sl,
+            rb_gov,
+            rcfg,
+            enforce_paused_mkr=True,
+        )
+        self.assertFalse(ok_lp2b_low)
+
+        # 3. Real wallet loss (_lv_l > 0) ALWAYS fails closed immediately!
+        hv_loss = SimpleNamespace(
+            dry_run=False,
+            enforce_standing_r0_mandate=True,
+            _live_sleeve_graduation_stats=lambda _sl: (5, 4, 1, -9.50),
+            _is_v5_unleashed_active=lambda: True,
+        )
+        ok_loss, _, _ = evaluate_sll_maker_r0_graduation_gate(
+            hv_loss,
+            {"p_model": 0.9999},
+            "BOND2_MOOV2_WHITELIST_FINAL_HOUR_CARRY",
+            shadow_by_sl,
+            rb_gov,
+            rcfg,
+            enforce_paused_mkr=True,
+        )
+        self.assertFalse(ok_loss)
+
+        # 4. Live D1 & 0%-fee C1 boxes pass despite simulated D1 shadow loss, while losing exp_d1 (DOGE) still fails closed!
+        ok_d1, own_d1, rsn_d1 = evaluate_d1_and_r0_box_graduation_gate(
+            hv_live,
+            {"box_cost_net": 0.985, "expiry_ts": time.time() + 600.0},
+            box_type="DOMINANCE",
+            sleeve_src="D1_SAME_ORACLE_DOMINANCE_BOX",
+            cand_asset="BTC",
+            zero_fee_box=False,
+            zf_c1_merge_ok=False,
+            zf1_cap=0.9985,
+            ft_cert_2l=False,
+            by_sl_map=shadow_by_sl,
+            by_da_map={},
+            exp_d1=set(),
+            rb_gov_m=rb_gov,
+            rcfg_b1=rcfg,
+            enforce_paused_rb=True,
+            riskless_only_mode=True,
+            now_ts=time.time(),
+        )
+        self.assertTrue(ok_d1, rsn_d1)
+        self.assertTrue(own_d1)
+        ok_doge, _, rsn_doge = evaluate_d1_and_r0_box_graduation_gate(
+            hv_live,
+            {"box_cost_net": 0.985, "expiry_ts": time.time() + 600.0},
+            box_type="DOMINANCE",
+            sleeve_src="D1_SAME_ORACLE_DOMINANCE_BOX",
+            cand_asset="DOGE",
+            zero_fee_box=False,
+            zf_c1_merge_ok=False,
+            zf1_cap=0.9985,
+            ft_cert_2l=False,
+            by_sl_map=shadow_by_sl,
+            by_da_map={"DOGE": {"closed": 1, "losses": 1, "legging_adjusted_pnl_t1000_usd": -2.0}},
+            exp_d1={"DOGE", "HYPE"},
+            rb_gov_m=rb_gov,
+            rcfg_b1=rcfg,
+            enforce_paused_rb=True,
+            riskless_only_mode=True,
+            now_ts=time.time(),
+        )
+        self.assertFalse(ok_doge)
+        self.assertIn("EXPANSION_ASSET_NOT_YET_8_OF_8_GRADUATED:DOGE", rsn_doge)
+
+    def test_15_instant_merge_r0_sizing_decoupled_35pct_while_bond_carry_stays_15pct(self) -> None:
+        from types import SimpleNamespace
+        from src.polymarket_research.riskless_protocol_v2_expansion import check_per_event_concentration_cap
+        from src.polymarket_research.stage_c_zero_loss_velocity import compute_depth_adaptive_atomic_r0_clip_usd
+
+        # Depth-adaptive atomic R0 clip: carry/hold stays <= 15% ($40.48), instant-merge scales up to 35% ($94.45) when depth >= 1.5x
+        carry_clip = compute_depth_adaptive_atomic_r0_clip_usd(
+            budget_usd=120.0,
+            avail_depth_usd=300.0,
+            reconciled_nav_usd=269.85,
+            is_instant_merge_r0=False,
+        )
+        instant_clip = compute_depth_adaptive_atomic_r0_clip_usd(
+            budget_usd=120.0,
+            avail_depth_usd=300.0,
+            reconciled_nav_usd=269.85,
+            is_instant_merge_r0=True,
+            instant_merge_nav_pct=0.35,
+        )
+        self.assertAlmostEqual(carry_clip, 40.48, places=2)
+        self.assertAlmostEqual(instant_clip, 94.45, places=2)
+
+        # Event concentration cap: BOND2 carry stays at ~15% ($40.48), while instant-merge C1 & pure-cash NR2 get 35% ($94.45)
+        harv = SimpleNamespace(
+            dry_run=False,
+            enforce_event_concentration_cap=True,
+            _last_known_collateral=269.85,
+            active_positions={},
+            pending_entry_intents={},
+            executor=None,
+        )
+        _, _, rem_b2, _ = check_per_event_concentration_cap(
+            harv,
+            {"event_id": "EVT_NBA_1", "market_id": "8801", "box_type": "SINGLE_LEG_MAKER_LOCK", "sleeve_source": "BOND2_MOOV2_WHITELIST_FINAL_HOUR_CARRY"},
+            market_ids=["8801"],
+            now_ts=1_795_000_000.0,
+        )
+        _, _, rem_c1, _ = check_per_event_concentration_cap(
+            harv,
+            {"event_id": "EVT_C1_1", "market_id": "8802", "box_type": "COMPLETE_SET", "sleeve_source": "ZEROFEE1_C1_COMPLETE_SET"},
+            market_ids=["8802"],
+            now_ts=1_795_000_000.0,
+        )
+        _, _, rem_nr2, _ = check_per_event_concentration_cap(
+            harv,
+            {"event_id": "EVT_NR2_1", "market_id": "8803", "box_type": "NEGRISK_CONVERT", "convert_mode": "NR2_PURE_CASH_CONVERT"},
+            market_ids=["8803"],
+            now_ts=1_795_000_000.0,
+        )
+        self.assertLessEqual(rem_b2, 40.50)
+        self.assertAlmostEqual(rem_c1, 94.45, places=2)
+        self.assertAlmostEqual(rem_nr2, 94.45, places=2)
+        # Fee-bearing C1 and cross-condition partitions must NOT get 35% instant-merge cap!
+        _, _, rem_c1_fee, _ = check_per_event_concentration_cap(
+            harv,
+            {"event_id": "EVT_C1_FEE", "market_id": "8804", "box_type": "COMPLETE_SET", "sleeve_source": "C1_BINARY_COMPLETE_SET", "leg_a_fee_rate": 0.07, "leg_a_condition_id": "0x11", "leg_b_condition_id": "0x11"},
+            market_ids=["8804"],
+            now_ts=1_795_000_000.0,
+        )
+        _, _, rem_c1_xcond, _ = check_per_event_concentration_cap(
+            harv,
+            {"event_id": "EVT_C1_XCOND", "box_type": "COMPLETE_SET", "sleeve_source": "ZEROFEE1_C1_COMPLETE_SET", "leg_a_condition_id": "0x11", "leg_b_condition_id": "0x22"},
+            market_ids=["8805", "8806"],
+            now_ts=1_795_000_000.0,
+        )
+        self.assertLessEqual(rem_c1_fee, 40.50)
+        self.assertLessEqual(rem_c1_xcond, 40.50)
+
+    def test_16_v10_inventory_backed_v2_maker_bridge_and_exact_v2_ws_pair_hydration(self) -> None:
+        from types import SimpleNamespace
+        from src.polymarket_research.full_throttle_pipeline import (
+            ActionLeg,
+            ActionType,
+            CandidateStructure,
+            DormantOpportunityEntry,
+            DormantOpportunityStore,
+            HarvesterCandidateBridge,
+            InstrumentOrderBook,
+            InventoryHolding,
+            StateSpaceBuilder,
+            UniversalArbVerifier,
+            VerificationConfig,
+            coerce_to_pipeline_record,
+        )
+        from src.polymarket_research.riskless_protocol_v2_expansion import (
+            eval_ws_c1_complete_set_impl,
+            hydrate_dormant_ws_near_arb_pairs_impl,
+        )
+        from src.polymarket_research.synthetic_maker_quoter import is_maker_anchor_live_permitted
+
+        now = 1_795_000_000.0
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            # Part A: DormantOpportunityStore exports <=75bps near-arbs with pair_specs & hydrates Harvester _c1_pair_by_tok
+            bks = {
+                "tok_y": InstrumentOrderBook.from_raw(
+                    "tok_y",
+                    {"bids": [{"price": "0.48", "size": "60"}], "asks": [{"price": "0.49", "size": "60"}]},
+                    market_id="m_v2",
+                    condition_id="0x" + "ab" * 32,
+                    outcome_label="YES",
+                    fee_rate_bps=700.0,
+                    fee_exponent=1.0,
+                    tick_size=0.01,
+                    min_order_size=5.0,
+                    enable_order_book=True,
+                    book_timestamp_sec=now,
+                ),
+                "tok_n": InstrumentOrderBook.from_raw(
+                    "tok_n",
+                    {"bids": [{"price": "0.49", "size": "60"}], "asks": [{"price": "0.50", "size": "60"}]},
+                    market_id="m_v2",
+                    condition_id="0x" + "ab" * 32,
+                    outcome_label="NO",
+                    fee_rate_bps=700.0,
+                    fee_exponent=1.0,
+                    tick_size=0.01,
+                    min_order_size=5.0,
+                    enable_order_book=True,
+                    book_timestamp_sec=now,
+                ),
+            }
+            d_store = DormantOpportunityStore(td_p / "dormant.json")
+            d_store.entries["DORM_V2_1"] = DormantOpportunityEntry.from_dict(
+                {
+                    "candidate_id": "DORM_V2_1",
+                    "family_code": "A",
+                    "sub_type": "C1_COMPLETE_SET",
+                    "title_summary": "BTC V2 Fee Wall Pair",
+                    "market_ids": ["m_v2"],
+                    "event_ids": ["ev_v2"],
+                    "instrument_ids": ["tok_y", "tok_n"],
+                    "status": "DORMANT",
+                    "dormant_reason": "TAKER_FEE_DRAG",
+                    "gap_to_breakeven_bps": 22.0,
+                    "first_stored_ts": now - 30.0,
+                    "last_checked_ts": now,
+                }
+            )
+            rescan_p = td_p / "dormant_fast_rescan_tokens.json"
+            toks_out = d_store.export_fast_rescan_tokens(
+                rescan_p,
+                typed_books=bks,
+                market_meta_by_id={"m_v2": {"conditionId": "0x" + "ab" * 32, "endDate": "2026-12-01T00:00:00Z"}},
+                now_ts=now,
+            )
+            self.assertEqual(toks_out, ["tok_y", "tok_n"])
+            harv_ws = SimpleNamespace(dormant_fast_rescan_path=rescan_p, dry_run=True, live_bankroll=269.85, active_positions={}, pending_entry_intents={})
+            added = hydrate_dormant_ws_near_arb_pairs_impl(harv_ws, now_ts=now, path=rescan_p)
+            self.assertEqual(added, 1)
+            self.assertIn("tok_y", harv_ws._c1_pair_by_tok)
+            self.assertAlmostEqual(harv_ws._c1_pair_by_tok["tok_y"]["fee_rate"], 0.07, places=4)
+
+            # Part B: Exact V2 share-haircut math in eval_ws_c1_complete_set_impl rejects false linear-fee arbs & computes net/gross shares!
+            harv_ws._c1_pair_by_tok["tok_y"]["fee_rate"] = 0.072
+            harv_ws._c1_pair_by_tok["tok_y"]["expiry_ts"] = now + 1800.0
+            ws_false = eval_ws_c1_complete_set_impl(
+                harv_ws,
+                "tok_y",
+                bk_tok={"asks": [{"price": "0.481", "size": "40"}]},
+                bk_other={"asks": [{"price": "0.481", "size": "40"}]},
+                now_ts=now,
+            )
+            self.assertIsNone(ws_false, "Exact V2 share-haircut cost 0.99930 > 0.9985 cap must reject!")
+            ws_true = eval_ws_c1_complete_set_impl(
+                harv_ws,
+                "tok_y",
+                bk_tok={"asks": [{"price": "0.470", "size": "40"}]},
+                bk_other={"asks": [{"price": "0.470", "size": "40"}]},
+                now_ts=now + 5.0,
+            )
+            self.assertIsNotNone(ws_true)
+            self.assertLess(ws_true["shares"], 40)
+            self.assertGreater(ws_true["leg_a_gross_shares"], float(ws_true["shares"]))
+
+            # Part C: True R0 pre-held inventory-backed postOnly Maker completion (USE_INVENTORY + BUY_CLOB is_maker=True) bridges cleanly on V2 market,
+            # while unhedged 2-leg bounded_cover_floor_verified fails closed under riskless_only_mode=True!
+            perm_bf, _ = is_maker_anchor_live_permitted(
+                "C1_BINARY_COMPLETE_SET",
+                {"enable_v10_bounded_floor_maker_completion": True},
+                bounded_cover_floor_verified=True,
+                riskless_only_mode=True,
+            )
+            self.assertFalse(perm_bf)
+
+            struct_inv = CandidateStructure(
+                candidate_id="L1B_RESTING_V2_1",
+                family="L",
+                legs=(
+                    ActionLeg(action_type=ActionType.USE_INVENTORY, instrument_id="tok_y", market_id="m_v2", label="YES"),
+                    ActionLeg(action_type=ActionType.BUY_CLOB, instrument_id="tok_n", market_id="m_v2", label="NO", is_maker=True, maker_price=0.49),
+                    ActionLeg(action_type=ActionType.CTF_MERGE, related_instrument_ids=("tok_y", "tok_n"), market_id="m_v2"),
+                ),
+                states=StateSpaceBuilder.binary_complete_set_states("tok_y", "tok_n"),
+                expected_lockup_hours=0.25,
+                worst_case_lockup_hours=0.25,
+                rule_verified=True,
+            )
+            holdings_v2 = {
+                "tok_y": InventoryHolding(
+                    instrument_id="tok_y",
+                    shares=30.0,
+                    market_id="m_v2",
+                    condition_id="0x" + "ab" * 32,
+                    cost_basis_per_share=0.49,
+                    mark_bid_per_share=0.48,
+                )
+            }
+            ver = UniversalArbVerifier(VerificationConfig(max_budget_usd=100.0, reconciled_nav_usd=269.85, now_ts=now))
+            rec_inv = coerce_to_pipeline_record(
+                {"candidate_id": "L1B_RESTING_V2_1", "family": "L", "sub_type": "L1B_RESTING_MAKER_COMPLETION", "structure": struct_inv},
+                verifier=ver,
+                books=bks,
+                holdings=holdings_v2,
+            )
+            cand_out_p = td_p / "cands.jsonl"
+            hb_inv = HarvesterCandidateBridge(
+                candidates_jsonl_path=cand_out_p,
+                dedupe_state_path=td_p / "dedupe.json",
+            )
+            em_inv = hb_inv.emit_verified_candidates(
+                [rec_inv],
+                bks,
+                market_meta_by_id={"m_v2": {"conditionId": "0x" + "ab" * 32, "endDate": "2026-11-18T12:00:00Z"}},
+                fallback_reconciled_nav_usd=269.85,
+                now_ts=now,
+            )
+            self.assertEqual(em_inv["candidates_emitted_this_cycle"], 1)
+            emitted_row = json.loads(cand_out_p.read_text(encoding="utf-8").strip())
+            self.assertEqual(emitted_row["box_type"], "SINGLE_LEG_MAKER_LOCK")
+
+    def test_17_permanent_finland_geography_and_passive_stage_g_constraints_enforced(self) -> None:
+        # 1. Geo-blocked UK / EU migration proposals are deterministically rejected
+        ok_uk, rsn_uk, _ = evaluate_candidate_economics(
+            CandidateEconomics(
+                candidate_id="BAD-GEO-1",
+                title="Migrate live harvester from kraken-finland to eu-west-2 London VM for 1ms latency",
+                strategy_regime="INFRA",
+                category="LATENCY",
+                expected_incremental_net_profit_usd_per_day=5.0,
+            )
+        )
+        self.assertFalse(ok_uk)
+        self.assertIn("REJECTED_FORBIDDEN_GEOBLOCKED_REGION_MIGRATION", rsn_uk)
+
+        # 2. Restarting/modifying polymarket-cross-venue-shadow.service during 168h Stage G is rejected
+        ok_xv, rsn_xv, _ = evaluate_candidate_economics(
+            CandidateEconomics(
+                candidate_id="BAD-XV-1",
+                title="Restart polymarket-cross-venue-shadow.service to tweak polling interval",
+                strategy_regime="INFRA",
+                category="CROSS_VENUE",
+                expected_incremental_net_profit_usd_per_day=1.0,
+            )
+        )
+        self.assertFalse(ok_xv)
+        self.assertIn("REJECTED_STAGE_G_CROSS_VENUE_INTERFERENCE", rsn_xv)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -2,6 +2,7 @@
 
 | Cycle | Completed UTC | Git HEAD | Telemetry Source | Equity (Delta) | New Events | Next Priority | Summary |
 | :--- | :--- | :--- | :--- | :---: | :---: | :--- | :--- |
+| `CYCLE-0008` | `2026-11-18T06:44:42.773235+00:00` | `cedea1d` | `remote_kraken_finland` | `$273.14` (`+9.1178`) | `0` | `OPT-007` | CYCLE-0008: Challenger-CLEAN v10.1 single-venue Polymarket R0 unlocks (PCL-012 BOND2/MKR_LOCK1/D1/C1/CAL1/COND1/NR2 Grad-8 unblock, PCL-013 35% instant-merge C1/NR2 decoupling vs 15% carry cap + max(4% NAV,) reserve, PCL-014 inventory-backed Maker completion + exact V2 share-haircut 1200-token 10s-12s WS hydration + 6-shard WS, Command Center zero-phantom-loss parity, D-013 permanent Finland geography + passive Stage G lock) |
 | `CYCLE-0007` | `2026-11-18T04:34:21.044572+00:00` | `0a8b2c5` | `remote_kraken_finland` | `$269.83` (`+5.8051`) | `0` | `OPT-007` | Automated OBSERVE..REPEAT profit optimization cycle completed. |
 | `CYCLE-0006` | `2026-11-18T04:21:38.385012+00:00` | `f78a519` | `remote_kraken_finland` | `$269.83` (`+5.8051`) | `0` | `OPT-007` | Automated OBSERVE..REPEAT profit optimization cycle completed. |
 | `CYCLE-0005` | `2026-11-18T04:19:41.292680+00:00` | `f78a519` | `remote_kraken_finland` | `$269.83` (`+5.8051`) | `0` | `OPT-007` | Automated OBSERVE..REPEAT profit optimization cycle completed. |

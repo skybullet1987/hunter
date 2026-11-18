@@ -524,11 +524,14 @@ def is_maker_anchor_live_permitted(
     riskless_boxes_cfg: Optional[Mapping[str, Any]],
     *,
     unwind_breaker: Optional[MakerAnchorUnwindBreaker] = None,
+    bounded_cover_floor_verified: bool = False,
+    riskless_only_mode: bool = True,
 ) -> Tuple[bool, str]:
     """
     Enforces `RISKLESS_PAA` live governance on 2-leg Maker-Anchor execution:
       1. Blocks any sleeve in `paused_riskless_sleeves` (`SP3`, `SOC1`, `SOC2`, etc.).
-      2. Enforces `enable_d1_rebate_maker_canary` / `enable_two_leg_maker_anchor_boxes`.
+      2. Unhedged 2-leg `bounded_cover_floor_verified` (`R1` jump exposure) is hard-blocked whenever
+         `riskless_only_mode == True` (`LIVE_TRADING_MANDATE.md` §5.1 / §5.2).
       3. Enforces Stage D `$0.50` cumulative unwind-bleed circuit breaker.
     """
     sl = str(sleeve_source or "D1_MAKER_ANCHOR_BOX").strip().upper()
@@ -539,7 +542,12 @@ def is_maker_anchor_live_permitted(
         return False, f"PAUSED_RISKLESS_SLEEVE:{sl}"
 
     is_rebate_mg = sl == "D1_REBATE_MACHINE_GUN"
-    enabled = bool(rb.get("enable_d1_rebate_maker_canary", False)) if is_rebate_mg else bool(rb.get("enable_two_leg_maker_anchor_boxes", False))
+    if is_rebate_mg:
+        enabled = bool(rb.get("enable_d1_rebate_maker_canary", False)) and not bool(riskless_only_mode)
+    elif bounded_cover_floor_verified:
+        enabled = bool(rb.get("enable_v10_bounded_floor_maker_completion", False)) and not bool(riskless_only_mode)
+    else:
+        enabled = bool(rb.get("enable_two_leg_maker_anchor_boxes", False))
     if not enabled:
         return False, "MAKER_ANCHOR_DISABLED_BY_RISKLESS_PAA"
 
