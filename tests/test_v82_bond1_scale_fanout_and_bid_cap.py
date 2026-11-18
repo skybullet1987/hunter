@@ -355,7 +355,15 @@ class TestV82Bond1ScaleFanoutAndBidCap(unittest.TestCase):
             self.assertAlmostEqual(posted_orders[0]["price"], 0.996, places=4)
             self.assertAlmostEqual(posted_orders[0]["max_price_ceiling"], 0.996, places=4)
             sh_posted = int(round(posted_orders[0]["notional_usd"] / posted_orders[0]["price"]))
-            self.assertEqual(sh_posted, 13)
+            self.assertEqual(sh_posted, 32)  # Active-ask book ($50 depth) tops up to $32.00 Mandate ceiling
+
+            # Zero-ask book (`ask_depth_usd=0.0`) still strictly caps at $13.00 (13 shares)!
+            cand_zero_ask = dict(cand_clamp, box_id="B1_ZASK", dedupe_key="DK_ZASK", event_id="ev_zask", leg_a_market_id="m_zask", ask_depth_usd=0.0)
+            with mock.patch("src.polymarket_research.polymarket_live_harvester.DATA_DIR", tmp_p):
+                asyncio.run(hv.maybe_execute_graduated_single_leg_maker_lock(cand_zero_ask))
+            self.assertEqual(len(posted_orders), 2)
+            self.assertEqual(int(round(posted_orders[1]["notional_usd"] / posted_orders[1]["price"])), 13)
+            posted_orders.pop()
 
             # Case B: Book top bid is 0.997 -> rejected with BOND1_OUTBID_ABOVE_CAP:0.9970>0.9960!
             ws_high = mock.MagicMock()

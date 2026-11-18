@@ -1279,6 +1279,323 @@ class TestDominusProfitOrchestrator(unittest.TestCase):
         self.assertFalse(ok_xv)
         self.assertIn("REJECTED_STAGE_G_CROSS_VENUE_INTERFERENCE", rsn_xv)
 
+    def test_18_p1_p5_negrisk_ws_presub_fifo_rebate_ranking_and_elastic_c1_depth(self) -> None:
+        from types import SimpleNamespace
+        from src.polymarket_research.full_throttle_pipeline import (
+            DormantOpportunityEntry,
+            DormantOpportunityStore,
+            InstrumentOrderBook,
+        )
+        from src.polymarket_research.polymarket_live_harvester import PolymarketLiveHarvester
+        from src.polymarket_research.riskless_protocol_v2_expansion import (
+            desired_market_ws_tokens_impl,
+            enforce_elastic_c1_live_depth_walk,
+            hydrate_dormant_ws_near_arb_pairs_impl,
+            score_live_candidate_velocity_ev,
+        )
+
+        now = 1_795_020_000.0
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            # 1. P1 + P5: Dormant export ranks 0%-fee <=35bps pairs ahead of wider V2 pairs AND exports multi-market negrisk_specs
+            bks = {
+                "tok_v2_y": InstrumentOrderBook.from_raw(
+                    "tok_v2_y", {"bids": [{"price": "0.47", "size": "40"}], "asks": [{"price": "0.49", "size": "40"}]},
+                    market_id="m_v2_wide", condition_id="0x" + "11" * 32, outcome_label="YES", fee_rate_bps=700.0, book_timestamp_sec=now,
+                ),
+                "tok_v2_n": InstrumentOrderBook.from_raw(
+                    "tok_v2_n", {"bids": [{"price": "0.48", "size": "40"}], "asks": [{"price": "0.50", "size": "40"}]},
+                    market_id="m_v2_wide", condition_id="0x" + "11" * 32, outcome_label="NO", fee_rate_bps=700.0, book_timestamp_sec=now,
+                ),
+                "tok_zf_y": InstrumentOrderBook.from_raw(
+                    "tok_zf_y", {"bids": [{"price": "0.49", "size": "40"}], "asks": [{"price": "0.50", "size": "40"}]},
+                    market_id="m_zf_tight", condition_id="0x" + "22" * 32, outcome_label="YES", fee_rate_bps=0.0, book_timestamp_sec=now,
+                ),
+                "tok_zf_n": InstrumentOrderBook.from_raw(
+                    "tok_zf_n", {"bids": [{"price": "0.49", "size": "40"}], "asks": [{"price": "0.501", "size": "40"}]},
+                    market_id="m_zf_tight", condition_id="0x" + "22" * 32, outcome_label="NO", fee_rate_bps=0.0, book_timestamp_sec=now,
+                ),
+                "tok_nr_n1": InstrumentOrderBook.from_raw(
+                    "tok_nr_n1", {"bids": [{"price": "0.48", "size": "50"}], "asks": [{"price": "0.49", "size": "50"}]},
+                    market_id="m_nr_1", condition_id="0x" + "31" * 32, outcome_label="NO", fee_rate_bps=0.0, book_timestamp_sec=now,
+                ),
+                "tok_nr_n2": InstrumentOrderBook.from_raw(
+                    "tok_nr_n2", {"bids": [{"price": "0.49", "size": "50"}], "asks": [{"price": "0.50", "size": "50"}]},
+                    market_id="m_nr_2", condition_id="0x" + "32" * 32, outcome_label="NO", fee_rate_bps=0.0, book_timestamp_sec=now,
+                ),
+            }
+            d_store = DormantOpportunityStore(td_p / "dormant_p1.json")
+            d_store.entries["D_V2_WIDE"] = DormantOpportunityEntry.from_dict({
+                "candidate_id": "D_V2_WIDE", "family_code": "A", "sub_type": "C1_COMPLETE_SET", "title_summary": "Wide V2",
+                "market_ids": ["m_v2_wide"], "event_ids": ["ev1"], "instrument_ids": ["tok_v2_y", "tok_v2_n"],
+                "status": "DORMANT", "dormant_reason": "TAKER_FEE_DRAG", "gap_to_breakeven_bps": 45.0,
+                "first_stored_ts": now - 20.0, "last_checked_ts": now,
+            })
+            d_store.entries["D_ZF_TIGHT"] = DormantOpportunityEntry.from_dict({
+                "candidate_id": "D_ZF_TIGHT", "family_code": "A", "sub_type": "C1_COMPLETE_SET", "title_summary": "Tight 0% Fee",
+                "market_ids": ["m_zf_tight"], "event_ids": ["ev2"], "instrument_ids": ["tok_zf_y", "tok_zf_n"],
+                "status": "DORMANT", "dormant_reason": "NEAR_ARB", "gap_to_breakeven_bps": 10.0,
+                "first_stored_ts": now - 20.0, "last_checked_ts": now,
+            })
+            d_store.entries["D_NR2_MULTI"] = DormantOpportunityEntry.from_dict({
+                "candidate_id": "D_NR2_MULTI", "family_code": "C", "sub_type": "NR2_PURE_CASH_CONVERT", "title_summary": "NegRisk 2-Market",
+                "market_ids": ["m_nr_1", "m_nr_2"], "event_ids": ["ev_nr"], "instrument_ids": ["tok_nr_n1", "tok_nr_n2"],
+                "status": "DORMANT", "dormant_reason": "NEAR_ARB", "gap_to_breakeven_bps": 12.0,
+                "first_stored_ts": now - 20.0, "last_checked_ts": now,
+            })
+            rescan_p = td_p / "dormant_fast_rescan_tokens.json"
+            toks = d_store.export_fast_rescan_tokens(
+                rescan_p,
+                typed_books=bks,
+                market_meta_by_id={
+                    "m_v2_wide": {"conditionId": "0x" + "11" * 32, "endDate": "2026-12-01T00:00:00Z"},
+                    "m_zf_tight": {"conditionId": "0x" + "22" * 32, "endDate": "2026-12-01T00:00:00Z"},
+                    "m_nr_1": {"conditionId": "0x" + "31" * 32, "negRiskMarketID": "0x" + "99" * 32, "endDate": "2026-12-01T00:00:00Z"},
+                    "m_nr_2": {"conditionId": "0x" + "32" * 32, "negRiskMarketID": "0x" + "99" * 32, "endDate": "2026-12-01T00:00:00Z"},
+                },
+                now_ts=now,
+            )
+            self.assertEqual(toks[:2], ["tok_zf_y", "tok_zf_n"], "0%-fee tight <=35bps pair must rank #1!")
+            payload_doc = json.loads(rescan_p.read_text(encoding="utf-8"))
+            self.assertEqual(len(payload_doc.get("negrisk_specs") or []), 1)
+
+            harv_ws = SimpleNamespace(
+                dormant_fast_rescan_path=rescan_p,
+                dry_run=True,
+                live_bankroll=271.27,
+                active_positions={},
+                pending_entry_intents={},
+                _active_maker_orders={},
+                _recent_candidate_ws_tokens={"tok_recent_nr_yes": now + 120.0},
+            )
+            hydrate_dormant_ws_near_arb_pairs_impl(harv_ws, now_ts=now, path=rescan_p)
+            self.assertIn("tok_nr_n1", harv_ws._nr_ws_watch_tokens)
+            self.assertIn("tok_nr_n2", harv_ws._nr_ws_watch_tokens)
+            desired = desired_market_ws_tokens_impl(harv_ws)
+            self.assertIn("tok_nr_n1", desired)
+            self.assertIn("tok_recent_nr_yes", desired)
+
+            # 2. P1: _record_candidate_ws_and_prewarm extracts NR_M1 dead_seed_legs + surviving_yes_legs + liquid_yes_sells
+            hv = PolymarketLiveHarvester(dry_run=True)
+            prewarmed: list[str] = []
+            hv._pos_market_ws = SimpleNamespace(subscribe_tokens_immediate=lambda ts: prewarmed.extend(ts))
+            hv._record_candidate_ws_and_prewarm({
+                "box_type": "NEGRISK_CONVERT",
+                "dead_seed_legs": [{"no_token": "nr_dead_no_1"}, {"no_token": "nr_dead_no_2"}],
+                "surviving_yes_legs": [{"yes_token": "nr_surv_yes_1"}],
+                "liquid_yes_sells": [{"yes_token": "nr_liq_yes_2"}],
+            }, now)
+            for expected_tok in ("nr_dead_no_1", "nr_dead_no_2", "nr_surv_yes_1", "nr_liq_yes_2"):
+                self.assertIn(expected_tok, hv._recent_candidate_ws_tokens)
+                self.assertIn(expected_tok, prewarmed)
+
+            # 3. P1: FIFO Rank #1 + V2 maker rebate scores strictly higher than non-FIFO / zero-rebate equivalent
+            base_mkr = {
+                "box_type": "SINGLE_LEG_MAKER_LOCK",
+                "sleeve_source": "BOND2_MOOV2_WHITELIST_FINAL_HOUR_CARRY",
+                "anchor_bid_px": 0.992,
+                "p_model": 1.0,
+                "expiry_ts": now + 1800.0,
+            }
+            sc_deep_no_reb = score_live_candidate_velocity_ev({**base_mkr, "queue_ahead_usd": 45.0, "maker_rebate_ps": 0.0}, True, now)
+            sc_fifo1_reb = score_live_candidate_velocity_ev(
+                {**base_mkr, "queue_ahead_usd": 0.0, "fifo_rank1": True, "maker_rebate_ps": 0.0005}, True, now
+            )
+            self.assertGreater(sc_fifo1_reb, sc_deep_no_reb * 1.35)
+
+            # 4. P5: enforce_elastic_c1_live_depth_walk honors 1.35x floor -> 20 shares on 30-share 0%-fee C1 book (instead of 10 at 2.0x)
+            bk_30 = {"asks": [{"price": "0.49", "size": "30.0"}], "bids": [{"price": "0.48", "size": "30.0"}]}
+            c1_walk = enforce_elastic_c1_live_depth_walk(
+                avail_a=30.0,
+                avail_b=30.0,
+                bk_a=bk_30,
+                bk_b=bk_30,
+                target_budget=25.0,
+                fr_a=0.0,
+                fr_b=0.0,
+                fe_a=1.0,
+                fe_b=1.0,
+                cap_net=0.995,
+                px_a_lim=0.49,
+                px_b_lim=0.49,
+                sh_req=25.0,
+                sh_a_gross=25.0,
+                sh_b_gross=25.0,
+                fresh_box_net=0.98,
+                is_real_clob_d1=True,
+            )
+            self.assertTrue(c1_walk["ok"])
+            self.assertEqual(int(c1_walk["sh_req"]), 22)  # floor(30 / 1.35) = 22 shares (vs 15 at legacy 2.0x)
+
+    def test_19_p2_p3_p4_sll_scarcity_wiring_nr2_bridge_and_backlog_seed_merge(self) -> None:
+        from types import SimpleNamespace
+        from src.polymarket_research.full_throttle_pipeline import (
+            ActionLeg,
+            ActionType,
+            CandidateStructure,
+            FullThrottlePipeline,
+            HarvesterCandidateBridge,
+            InstrumentOrderBook,
+            OperatingCycleType,
+            PipelineConfig,
+            UniversalArbVerifier,
+            VerificationConfig,
+            coerce_to_pipeline_record,
+        )
+        from src.polymarket_research.universal_arb_verifier import StateSpec
+        from src.polymarket_research.holistic_strategy_governance import GLOBAL_GOVERNANCE_MANAGER
+        from src.polymarket_research.riskless_protocol_v2_expansion import compute_sll_entry_budget
+
+        now = 1_795_020_000.0
+        rb = dict(GLOBAL_GOVERNANCE_MANAGER.snapshot.get("riskless_boxes", {}) or {})
+        self.assertTrue(bool(rb.get("scale_scarcity_topup_enabled")))
+
+        # 1. P2: Active-ask SLL scarcity top-up reaches $32.00 Mandate ceiling, while 0-ask / unverified fails closed at $13.00
+        hv_scale = SimpleNamespace(
+            dry_run=False,
+            executor=SimpleNamespace(dry_run=False, client=object()),
+            enforce_gatling_sizing=True,
+            enforce_gatling_fast_gun_reserve=True,
+            enforce_bond1_smart_queue=False,
+            _is_v5_unleashed_active=lambda: True,
+            _current_equity_tier="SCALE",
+            max_exposure=271.27,
+            active_positions={},
+            pending_entry_intents={},
+            _prepost_sll_reserved_usd={},
+        )
+        gsn = {"riskless_boxes": rb, "directional": {"riskless_only_mode": True}}
+        bud_zask, _, _ = compute_sll_entry_budget(
+            hv_scale, "BOND2_MOOV2_WHITELIST_FINAL_HOUR_CARRY", "m_zask", 271.27, True, True, rb, {}, gsn, 1800.0, now,
+            active_passing_event_count=2, has_active_asks=False, ask_depth_usd=0.0,
+        )
+        bud_unver, _, _ = compute_sll_entry_budget(
+            hv_scale, "MKR_LOCK1_POST_CLINCH_REBATE_SWEEPER", "m_unv", 271.27, True, True, rb, {}, gsn, 1800.0, now,
+            active_passing_event_count=2,
+        )
+        bud_active, _, _ = compute_sll_entry_budget(
+            hv_scale, "BOND2_MOOV2_WHITELIST_FINAL_HOUR_CARRY", "m_act", 271.27, True, True, rb, {}, gsn, 1800.0, now,
+            active_passing_event_count=2, has_active_asks=True, ask_depth_usd=80.0,
+        )
+        self.assertLessEqual(bud_zask, 13.00)
+        self.assertLessEqual(bud_unver, 13.00)
+        self.assertAlmostEqual(bud_active, 32.00, places=2)
+
+        # 2. P3: Pure-cash NEGRISK_CONVERT bridges up to 35% NAV (~$94.94 at $271.27), while NEGRISK_2LEG stays <= 15% NAV (~$40.69)
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            bks_nr = {
+                "nr_no_a": InstrumentOrderBook.from_raw(
+                    "nr_no_a", {"bids": [{"price": "0.48", "size": "150"}], "asks": [{"price": "0.49", "size": "150"}]},
+                    market_id="mnr_a", condition_id="0x" + "a1" * 32, outcome_label="NO", fee_rate_bps=0.0, book_timestamp_sec=now,
+                ),
+                "nr_no_b": InstrumentOrderBook.from_raw(
+                    "nr_no_b", {"bids": [{"price": "0.48", "size": "150"}], "asks": [{"price": "0.49", "size": "150"}]},
+                    market_id="mnr_b", condition_id="0x" + "b2" * 32, outcome_label="NO", fee_rate_bps=0.0, book_timestamp_sec=now,
+                ),
+            }
+            states_nr = (
+                StateSpec(state_id="S_A", instrument_payouts={"nr_no_b": 1.0}, probability=0.33, description="A wins"),
+                StateSpec(state_id="S_B", instrument_payouts={"nr_no_a": 1.0}, probability=0.33, description="B wins"),
+                StateSpec(state_id="S_C", instrument_payouts={"nr_no_a": 1.0, "nr_no_b": 1.0, "nr_yes_c": 1.0}, probability=0.34, description="C wins"),
+            )
+            struct_conv = CandidateStructure(
+                candidate_id="NR2_PURE_CASH_1",
+                family="C",
+                legs=(
+                    ActionLeg(action_type=ActionType.BUY_CLOB, instrument_id="nr_no_a", market_id="mnr_a", label="NO"),
+                    ActionLeg(action_type=ActionType.BUY_CLOB, instrument_id="nr_no_b", market_id="mnr_b", label="NO"),
+                    ActionLeg(
+                        action_type=ActionType.NEGRISK_CONVERT,
+                        burned_no_instrument_ids=("nr_no_a", "nr_no_b"),
+                        minted_yes_instrument_ids=("nr_yes_c",),
+                        market_id="mnr_a",
+                    ),
+                ),
+                states=states_nr,
+                expected_lockup_hours=0.02,
+                worst_case_lockup_hours=0.05,
+                rule_verified=True,
+                is_exhaustive_partition=True,
+                is_mutually_exclusive=True,
+            )
+            struct_hold = CandidateStructure(
+                candidate_id="NR_2LEG_HOLD_1",
+                family="C",
+                legs=(
+                    ActionLeg(action_type=ActionType.BUY_CLOB, instrument_id="nr_no_a", market_id="mnr_a", label="NO"),
+                    ActionLeg(action_type=ActionType.BUY_CLOB, instrument_id="nr_no_b", market_id="mnr_b", label="NO"),
+                ),
+                states=states_nr,
+                expected_lockup_hours=2.0,
+                worst_case_lockup_hours=4.0,
+                rule_verified=True,
+            )
+            ver_nr = UniversalArbVerifier(VerificationConfig(max_budget_usd=120.0, reconciled_nav_usd=271.27, now_ts=now))
+            rec_conv = coerce_to_pipeline_record(
+                {"candidate_id": "NR2_PURE_CASH_1", "family": "C", "sub_type": "NR2_PURE_CASH_CONVERT", "structure": struct_conv},
+                verifier=ver_nr, books=bks_nr,
+            )
+            rec_hold = coerce_to_pipeline_record(
+                {"candidate_id": "NR_2LEG_HOLD_1", "family": "C", "sub_type": "XV_SUBSET_NO_2LEG_BOX", "structure": struct_hold},
+                verifier=ver_nr, books=bks_nr,
+            )
+            nr_meta = {
+                "mnr_a": {"conditionId": "0x" + "a1" * 32, "negRisk": True, "negRiskMarketID": "0x" + "cc" * 32, "questionIndex": 0, "endDate": "2026-12-01T00:00:00Z"},
+                "mnr_b": {"conditionId": "0x" + "b2" * 32, "negRisk": True, "negRiskMarketID": "0x" + "cc" * 32, "questionIndex": 1, "endDate": "2026-12-01T00:00:00Z"},
+            }
+            import inspect
+            cand_nr_p = td_p / "nr_cands.jsonl"
+            hb_nr = HarvesterCandidateBridge(
+                candidates_jsonl_path=cand_nr_p,
+                dedupe_state_path=td_p / "nr_ded.json",
+                live_harvester_state_path=td_p / "empty_hv_state.json",
+            )
+            self.assertEqual(inspect.signature(hb_nr.emit_verified_candidates).parameters["max_maker_locks_per_cycle"].default, 10)
+            hb_nr.emit_verified_candidates([rec_conv, rec_hold], bks_nr, market_meta_by_id=nr_meta, fallback_reconciled_nav_usd=271.27, now_ts=now)
+            rows_nr = [json.loads(ln) for ln in cand_nr_p.read_text(encoding="utf-8").splitlines() if ln.strip()]
+            by_bt = {r["box_type"]: r for r in rows_nr}
+            self.assertIn("NEGRISK_CONVERT", by_bt)
+            self.assertIn("NEGRISK_2LEG", by_bt)
+            self.assertGreater(by_bt["NEGRISK_CONVERT"]["shares"], 80)  # 35% NAV (~$94.94 / 0.98 = 96 sh)
+            self.assertLessEqual(by_bt["NEGRISK_2LEG"]["shares"], 42)   # 15% NAV (~$40.69 / 0.98 = 41 sh)
+
+            # 3. P4A: DominusProfitOrchestrator.load_backlog() merges OPT-009..OPT-014 seeds into pre-existing stale backlog.json
+            aut_dir = td_p / "ops" / "autonomy"
+            st_dir = aut_dir / "state"
+            st_dir.mkdir(parents=True, exist_ok=True)
+            (st_dir / "backlog.json").write_text(
+                json.dumps([
+                    {"item_id": "OPT-007", "title": "Old OPT-007", "category": "SIZING", "strategy_regime": "R0", "status": "READY"},
+                ]),
+                encoding="utf-8",
+            )
+            orch_m = DominusProfitOrchestrator(REPO_ROOT, autonomy_dir=aut_dir, data_dir=td_p / "data")
+            merged_bl = {it["item_id"]: it for it in orch_m.load_backlog()}
+            for done_id in ("OPT-007", "OPT-009", "OPT-010", "OPT-011", "OPT-012", "OPT-013"):
+                self.assertIn(done_id, merged_bl)
+                self.assertEqual(merged_bl[done_id]["status"], "VERIFIED_COMPLETE")
+            self.assertIn("OPT-014", merged_bl)
+            self.assertEqual(merged_bl["OPT-014"]["status"], "READY")
+
+            # 4. P4B: _select_tokens_for_book_poll injects open-position + binary-complement tokens into Tier (i)
+            eng = FullThrottlePipeline(PipelineConfig(output_dir=td_p / "ft_out", max_book_tokens_fast_cycle=20))
+            polled, poll_stats = eng._select_tokens_for_book_poll(
+                events=[{
+                    "id": "ev_open",
+                    "markets": [{"id": "m_open_1", "clobTokenIds": '["tok_open_yes","tok_open_no_comp"]', "volume24hr": 10.0}],
+                }],
+                cycle_type=OperatingCycleType.FAST_CYCLE,
+                now_ts=now,
+                portfolio_state={
+                    "active_positions": {
+                        "POS_OPEN_1": {"token_id": "tok_open_yes", "market_id": "m_open_1", "notional_usd": 12.0}
+                    }
+                },
+            )
+            self.assertEqual(polled[:2], ["tok_open_yes", "tok_open_no_comp"])
+            self.assertTrue(isinstance(poll_stats, dict) and sum(poll_stats.values()) >= 2)
+
 
 if __name__ == "__main__":
     unittest.main()

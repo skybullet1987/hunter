@@ -95,6 +95,44 @@ _MONTH_TO_NUM: dict[str, str] = {
     "SEP": "09", "OCT": "10", "NOV": "11", "DEC": "12",
 }
 
+_STX_MEX_RULES: frozenset[str] = frozenset({
+    "home_winner",
+    "away_winner",
+    "draw",
+    "home_winner_regulation_3way",
+    "away_winner_regulation_3way",
+    "draw_regulation_3way",
+    "superbowl_champion",
+    "stanley_cup_champion",
+    "finals_winner",
+    "race_winner",
+})
+_STX_3WAY_RULES: frozenset[str] = frozenset({
+    "home_winner_regulation_3way",
+    "away_winner_regulation_3way",
+    "draw_regulation_3way",
+})
+_STX_FUTURES_RULES: frozenset[str] = frozenset({
+    "superbowl_champion",
+    "stanley_cup_champion",
+    "finals_winner",
+    "race_winner",
+})
+_STX_DEFAULT_MAX_PAGES: int = 150
+_STX_WS_MAX_PENDING_TOPICS: int = 1500
+
+
+def _first_not_none(*values: Any) -> Any:
+    for val in values:
+        if val is not None:
+            return val
+    return None
+
+
+def _normalize_team_slug(label: str) -> str:
+    cleaned = re.sub(r"\s*[+-]?\d+(?:\.\d+)?\s*$", "", str(label or "").strip())
+    return re.sub(r"[^a-z0-9]+", "", cleaned.lower())
+
 
 def _dumps_json(obj: Any) -> str:
     if _orjson is not None:
@@ -679,8 +717,6 @@ def build_stx_get_headers(
     ts_ms: int | None = None,
 ) -> tuple[dict[str, str], str]:
     """Builds read-only GET headers for STX Ontario across Ed25519, HMAC, Apps Bearer, or Single-Token modes."""
-    from cryptography.hazmat.primitives import serialization
-
     apps_tok = (env_cfg.get("STX_APPS_DATA_TOKEN") or "").strip()
     key_id = (env_cfg.get("STX_API_KEY_ID") or "").strip()
     secret_raw = (env_cfg.get("STX_SECRET_KEY") or "").strip()
@@ -693,6 +729,8 @@ def build_stx_get_headers(
         priv = None
 
     if priv is not None:
+        from cryptography.hazmat.primitives import serialization
+
         eff_id = key_id or apps_tok
         if not eff_id or _parse_ed25519_candidate(eff_id, strict_structured_only=True) is not None:
             eff_id = (
@@ -1014,6 +1052,7 @@ class OntarioEventAndSportsEngine:
 
         self._stx_joined_topics: set[str] = set()
         self._stx_pending_topics: set[str] = set()
+        self._stx_3way_groups: set[str] = set()
         self._stx_ref: int = 1
         self._ibkr_last_tickle: float = 0.0
         self._fx_portal_cache: tuple[float, list[EventMarketBook], set[str], int] | None = None
@@ -1239,9 +1278,16 @@ class OntarioEventAndSportsEngine:
             self.stx_books.pop(mid, None)
             return None
 
-        in_play = status in ("IN_PLAY", "LIVE") or bool(raw.get("in_play") or raw.get("is_live") or raw.get("game_live"))
+        in_play = (
+            status in ("IN_PLAY", "LIVE")
+            or str(raw.get("event_status") or "").strip().lower() in ("live", "in_play", "inplay")
+            or bool(raw.get("in_play") or raw.get("is_live") or raw.get("game_live"))
+        )
         title = str(raw.get("title") or raw.get("name") or raw.get("symbol") or mid).strip()
         rules = str(raw.get("rules") or raw.get("market_type") or raw.get("type") or "").strip().lower()
+        group_title = str(raw.get("group_title") or "").strip()
+        position = str(raw.get("position") or "").strip()
+        grouping_id = str(raw.get("grouping_id") or "").strip()
 
         ev_key = str(raw.get("event_id") or raw.get("fixture_id") or raw.get("game_id") or "").strip()
         if not ev_key and "-" in mid and mid.upper().startswith("STX"):
@@ -1256,7 +1302,7 @@ class OntarioEventAndSportsEngine:
 
         if outcomes and len(outcomes) >= 3:
             last_book: EventMarketBook | None = None
-            grp_tag = str(raw.get("mutually_exclusive_group") or f"STX_MEX::{mid}")
+            grp_tag = str(raw.get("mutually_exclusive_group") or (f"STX_GRP::{grouping_id}" if grouping_id else "") or f"STX_MEX::{mid}")
             for idx_o, out_item in enumerate(outcomes):
                 if not isinstance(out_item, Mapping):
                     continue
@@ -1271,8 +1317,8 @@ class OntarioEventAndSportsEngine:
                         "status": status,
                         "in_play": in_play,
                         "mutually_exclusive_group": grp_tag,
-                        "yes_asks": out_item.get("asks", out_item.get("yes_asks")),
-                        "yes_bids": out_item.get("bids", out_item.get("yes_bids")),
+                        "yes_asks": _first_not_none(out_item.get("asks"), out_item.get("offers"), out_item.get("yes_asks")),
+                        "yes_bids": _first_not_none(out_item.get("bids"), out_item.get("yes_bids")),
                         "timestamp_ms": raw.get("timestamp_ms") or raw.get("updated_ts_ms") or now_ms,
                     },
                     ts_ms=now_ms,
@@ -1282,17 +1328,39 @@ class OntarioEventAndSportsEngine:
         out_0 = outcomes[0] if (outcomes and len(outcomes) >= 1 and isinstance(outcomes[0], Mapping)) else None
         out_1 = outcomes[1] if (outcomes and len(outcomes) >= 2 and isinstance(outcomes[1], Mapping)) else None
 
-        y_asks = _norm_price_levels(
-            raw.get("yes_asks", raw.get("asks", raw.get("team_a_asks", ob.get("o", out_0.get("asks") if out_0 else None)))),
-            desc=False,
+        raw_y_asks = _first_not_none(
+            raw.get("yes_asks"),
+            raw.get("asks"),
+            raw.get("offers"),
+            raw.get("team_a_asks"),
+            ob.get("o"),
+            ob.get("offers"),
+            ob.get("asks"),
+            out_0.get("asks") if out_0 else None,
+            out_0.get("offers") if out_0 else None,
         )
-        y_bids = _norm_price_levels(
-            raw.get("yes_bids", raw.get("bids", raw.get("team_a_bids", ob.get("b", out_0.get("bids") if out_0 else None)))),
-            desc=True,
+        raw_y_bids = _first_not_none(
+            raw.get("yes_bids"),
+            raw.get("bids"),
+            raw.get("team_a_bids"),
+            ob.get("b"),
+            ob.get("bids"),
+            out_0.get("bids") if out_0 else None,
         )
+        y_asks = _norm_price_levels(raw_y_asks, desc=False)
+        y_bids = _norm_price_levels(raw_y_bids, desc=True)
 
-        explicit_no_asks = raw.get("no_asks", raw.get("team_b_asks", out_1.get("asks") if out_1 else None))
-        explicit_no_bids = raw.get("no_bids", raw.get("team_b_bids", out_1.get("bids") if out_1 else None))
+        explicit_no_asks = _first_not_none(
+            raw.get("no_asks"),
+            raw.get("team_b_asks"),
+            out_1.get("asks") if out_1 else None,
+            out_1.get("offers") if out_1 else None,
+        )
+        explicit_no_bids = _first_not_none(
+            raw.get("no_bids"),
+            raw.get("team_b_bids"),
+            out_1.get("bids") if out_1 else None,
+        )
         has_explicit_two_sided = explicit_no_asks is not None
         if explicit_no_asks is not None:
             n_asks = _norm_price_levels(explicit_no_asks, desc=False)
@@ -1310,48 +1378,107 @@ class OntarioEventAndSportsEngine:
                 reverse=True,
             )[:10]
 
-        kind = "BINARY"
+        kind = str(raw.get("market_kind") or "BINARY").strip().upper()
+        if kind not in ("BINARY", "TOTAL_OVER", "TOTAL_UNDER", "SPREAD", "MONEYLINE"):
+            kind = "BINARY"
+
         line_val: float | None = None
-        if raw.get("line") is not None or raw.get("handicap") is not None or raw.get("total") is not None:
+        raw_line_cand = _first_not_none(raw.get("line"), raw.get("handicap"), raw.get("total"))
+        if raw_line_cand is not None:
             try:
-                line_val = float(raw.get("line") if raw.get("line") is not None else (raw.get("handicap") if raw.get("handicap") is not None else raw.get("total")))
+                line_val = float(raw_line_cand)
             except (TypeError, ValueError):
                 line_val = None
+        if line_val is None and raw.get("specifier") is not None:
+            spec_str = str(raw["specifier"]).strip()
+            if re.fullmatch(r"[+-]?\d+(?:\.\d+)?", spec_str):
+                try:
+                    line_val = float(spec_str)
+                except ValueError:
+                    line_val = None
 
-        low_text = f"{rules} {title}".lower()
+        low_text = f"{rules} {title} {group_title} {position}".lower()
         m_over = re.search(r"\bover\s*([0-9]+(?:\.[0-9]+)?)", low_text)
         m_under = re.search(r"\bunder\s*([0-9]+(?:\.[0-9]+)?)", low_text)
-        m_sp = re.search(r"([+-][0-9]+(?:\.[0-9]+)?)", title)
+        m_ou = re.search(r"\bOU\s*([0-9]+(?:\.[0-9]+)?)", title, re.IGNORECASE)
+        m_sp = re.search(r"([+-][0-9]+(?:\.[0-9]+)?)", f"{position} {title}")
 
-        team_key = re.sub(r"[^a-z0-9]+", "", str(raw.get("team") or raw.get("team_a") or raw.get("home_team") or "").lower())
-        opp_key = re.sub(r"[^a-z0-9]+", "", str(raw.get("team_b") or raw.get("away_team") or "").lower())
+        team_key = _normalize_team_slug(str(raw.get("team") or raw.get("team_a") or raw.get("home_team") or ""))
+        opp_key = _normalize_team_slug(str(raw.get("team_b") or raw.get("away_team") or ""))
 
-        if m_over or ("total" in rules and str(raw.get("side") or "").lower() != "under") or (
-            out_0 and "over" in str(out_0.get("name") or "").lower()
+        if not team_key and rules in (
+            "spread",
+            "home_winner",
+            "away_winner",
+            "home_winner_regulation_3way",
+            "away_winner_regulation_3way",
         ):
-            kind = "TOTAL_OVER"
-            if line_val is None and m_over:
-                line_val = float(m_over.group(1))
-            elif line_val is None and out_0:
-                m_o0 = re.search(r"([0-9]+(?:\.[0-9]+)?)", str(out_0.get("name") or ""))
-                if m_o0:
-                    line_val = float(m_o0.group(1))
-        elif m_under or ("total" in rules and str(raw.get("side") or "").lower() == "under"):
-            kind = "TOTAL_UNDER"
-            if line_val is None and m_under:
-                line_val = float(m_under.group(1))
-        elif "spread" in low_text or "handicap" in low_text or (m_sp and ("over" not in low_text and "under" not in low_text)):
+            team_key = _normalize_team_slug(position) or _normalize_team_slug(group_title)
+
+        participants = raw.get("participants")
+        if team_key and not opp_key and isinstance(participants, Sequence) and not isinstance(participants, (str, bytes)):
+            for part in participants:
+                if not isinstance(part, Mapping):
+                    continue
+                cand_slugs = {
+                    _normalize_team_slug(str(part.get("name") or "")),
+                    _normalize_team_slug(str(part.get("short_name") or "")),
+                    _normalize_team_slug(str(part.get("abbreviation") or "")),
+                }
+                cand_slugs.discard("")
+                if cand_slugs and team_key not in cand_slugs:
+                    opp_key = _normalize_team_slug(str(part.get("name") or part.get("short_name") or ""))
+                    if opp_key:
+                        break
+
+        is_ou_rule = (rules == "over_under") or ("total" in rules)
+        is_under_side = (
+            bool(m_under)
+            or str(raw.get("side") or "").strip().lower() == "under"
+            or group_title.lower().startswith("under")
+            or kind == "TOTAL_UNDER"
+        )
+        if kind in ("TOTAL_OVER", "TOTAL_UNDER") or m_over or m_under or is_ou_rule:
+            if is_under_side and not (m_over and not m_under and not is_ou_rule):
+                kind = "TOTAL_UNDER"
+                if line_val is None and m_under:
+                    line_val = float(m_under.group(1))
+            else:
+                kind = "TOTAL_OVER"
+                if line_val is None and m_over:
+                    line_val = float(m_over.group(1))
+                elif line_val is None and m_ou:
+                    line_val = float(m_ou.group(1))
+                elif line_val is None and out_0:
+                    m_o0 = re.search(r"([0-9]+(?:\.[0-9]+)?)", str(out_0.get("name") or ""))
+                    if m_o0:
+                        line_val = float(m_o0.group(1))
+        elif kind == "SPREAD" or rules == "spread" or "spread" in low_text or "handicap" in low_text or (
+            m_sp and "over" not in low_text and "under" not in low_text and rules not in ("player_stat_line", "event_stat_line")
+        ):
             kind = "SPREAD"
             if line_val is None and m_sp:
                 line_val = float(m_sp.group(1))
             if not team_key:
-                prefix = re.split(r"[+-][0-9]", title)[0]
-                team_key = re.sub(r"[^a-z0-9]+", "", prefix.lower()) or "side_a"
-        elif "moneyline" in low_text or "winner" in low_text:
+                prefix = re.split(r"[+-][0-9]", position or title)[0]
+                team_key = _normalize_team_slug(prefix) or "side_a"
+        elif kind == "MONEYLINE" or rules in (
+            "home_winner",
+            "away_winner",
+            "draw",
+            "home_winner_regulation_3way",
+            "away_winner_regulation_3way",
+            "draw_regulation_3way",
+        ) or (("moneyline" in low_text or "winner" in low_text) and rules not in _STX_FUTURES_RULES):
             kind = "MONEYLINE"
-            line_val = 0.0
+            if line_val is None:
+                line_val = 0.0
 
         mex_grp = str(raw.get("mutually_exclusive_group") or "").strip()
+        if not mex_grp and grouping_id and rules in _STX_MEX_RULES:
+            mex_grp = f"STX_GRP::{grouping_id}"
+        if mex_grp and rules in _STX_3WAY_RULES:
+            self._stx_3way_groups.add(mex_grp)
         hydrated = bool(y_asks or n_asks or y_bids or n_bids)
         book = EventMarketBook(
             venue="STX_ON",
@@ -1401,15 +1528,14 @@ class OntarioEventAndSportsEngine:
         if topic in ("markets", "ticker", "trades"):
             mid = str(body.get("market_id") or body.get("id") or body.get("symbol") or "").strip()
             if mid:
-                self._stx_pending_topics.add(f"orderbook:{mid}")
-                self._stx_pending_topics.add(f"market:{mid}")
+                if (len(self._stx_joined_topics) + len(self._stx_pending_topics)) < _STX_WS_MAX_PENDING_TOPICS:
+                    self._stx_pending_topics.add(f"market:{mid}")
                 if event == "market_created":
                     self.ingest_stx_market(body, ts_ms=now_ms)
             elif topic == "markets" and event == "market_updated":
                 for k_id in body.keys():
                     ks = str(k_id or "").strip()
-                    if len(ks) >= 8:
-                        self._stx_pending_topics.add(f"orderbook:{ks}")
+                    if len(ks) >= 8 and (len(self._stx_joined_topics) + len(self._stx_pending_topics)) < _STX_WS_MAX_PENDING_TOPICS:
                         self._stx_pending_topics.add(f"market:{ks}")
             return
 
@@ -1426,7 +1552,13 @@ class OntarioEventAndSportsEngine:
                 if cur is not None:
                     b_map = {lvl.price: lvl.size for lvl in cur.yes_bids}
                     a_map = {lvl.price: lvl.size for lvl in cur.yes_asks}
-                    for side_key, side_map in (("b", b_map), ("bids", b_map), ("o", a_map), ("asks", a_map)):
+                    for side_key, side_map in (
+                        ("b", b_map),
+                        ("bids", b_map),
+                        ("o", a_map),
+                        ("asks", a_map),
+                        ("offers", a_map),
+                    ):
                         deltas = body.get(side_key)
                         if isinstance(deltas, Sequence) and not isinstance(deltas, (str, bytes)):
                             for d in deltas:
@@ -1449,6 +1581,13 @@ class OntarioEventAndSportsEngine:
                             "title": cur.title,
                             "status": cur.status,
                             "in_play": cur.in_play,
+                            "market_kind": cur.market_kind,
+                            "line": cur.line_value,
+                            "team": cur.team_key,
+                            "team_b": cur.opponent_key,
+                            "mutually_exclusive_group": cur.mutually_exclusive_group,
+                            "outcome_label": cur.outcome_label,
+                            "expiration_time": cur.end_ts,
                             "yes_bids": [[p, q] for p, q in b_map.items()],
                             "yes_asks": [[p, q] for p, q in a_map.items()],
                         },
@@ -1458,6 +1597,45 @@ class OntarioEventAndSportsEngine:
                     merged = dict(body)
                     merged.setdefault("id", target_id)
                     self.ingest_stx_market(merged, ts_ms=now_ms)
+
+    async def _fetch_stx_markets_paginated(
+        self,
+        session: Any,
+        *,
+        base_path: str = "/api/v1/markets?limit=200",
+        max_pages: int = _STX_DEFAULT_MAX_PAGES,
+        timeout_sec: float = 8.0,
+    ) -> tuple[int, list[Mapping[str, Any]], float, str]:
+        """Fetches all STX market pages following cursor pagination without unbounded loops."""
+        all_rows: list[Mapping[str, Any]] = []
+        cursor = ""
+        seen_cursors: set[str] = set()
+        last_status = 0
+        last_ms = 0.0
+        last_tag = "KEYLESS"
+
+        for _ in range(max(1, int(max_pages))):
+            sep = "&" if "?" in base_path else "?"
+            path = f"{base_path}{sep}cursor={urllib.parse.quote(cursor, safe='')}" if cursor else base_path
+            hdrs, auth_tag = build_stx_get_headers(path, self.env_cfg)
+            last_tag = auth_tag
+            st, data, ms = await self._http_get_json(
+                session, f"{STX_API_BASE_URL}{path}", headers=hdrs, timeout_sec=timeout_sec
+            )
+            last_status = st or last_status
+            last_ms = ms
+            if st != 200 or not isinstance(data, (Mapping, list)):
+                break
+            cand = (data.get("markets") or data.get("data")) if isinstance(data, Mapping) else data
+            if not isinstance(cand, list) or not cand:
+                break
+            all_rows.extend(r for r in cand if isinstance(r, Mapping))
+            next_cursor = str(data.get("cursor") or "").strip() if isinstance(data, Mapping) else ""
+            if not next_cursor or next_cursor in seen_cursors:
+                break
+            seen_cursors.add(next_cursor)
+            cursor = next_cursor
+        return (last_status, all_rows, last_ms, last_tag)
 
     async def _poll_stx_rest_and_probe_ws(self, session: Any, *, probe_ws_briefly: bool = False) -> int:
         apps_token = (self.env_cfg.get("STX_APPS_DATA_TOKEN") or "").strip()
@@ -1476,30 +1654,11 @@ class OntarioEventAndSportsEngine:
         auth_tag = "KEYLESS"
 
         if apps_token:
-            for url in (STX_APPS_DATA_URL, f"{STX_API_BASE_URL}/api/v1/markets"):
-                st, data, ms = await self._http_get_json(
-                    session,
-                    url,
-                    headers={"Authorization": f"Bearer {apps_token}", "X-API-Key": apps_token},
-                    timeout_sec=7.0,
-                )
-                last_http_status = st or last_http_status
-                self._venue_latencies_ms["STX_ON"] = round(ms, 2)
-                if st == 200 and isinstance(data, (Mapping, list)):
-                    cand = (data.get("markets") or data.get("data")) if isinstance(data, Mapping) else data
-                    if isinstance(cand, list):
-                        rows = [r for r in cand if isinstance(r, Mapping)]
-                        auth_ok = True
-                        self._venue_modes["STX_ON"] = "LIVE_APPS_TOKEN"
-                        break
-                elif st in (401, 403):
-                    last_err = f"STX rejected STX_APPS_DATA_TOKEN (HTTP {st})"
-
-        if not auth_ok and (has_active_creds or only_keyfile_generated):
-            path = "/api/v1/markets"
-            hdrs, auth_tag = build_stx_get_headers(path, self.env_cfg)
             st, data, ms = await self._http_get_json(
-                session, f"{STX_API_BASE_URL}{path}", headers=hdrs, timeout_sec=7.0
+                session,
+                STX_APPS_DATA_URL,
+                headers={"Authorization": f"Bearer {apps_token}", "X-API-Key": apps_token},
+                timeout_sec=7.0,
             )
             last_http_status = st or last_http_status
             self._venue_latencies_ms["STX_ON"] = round(ms, 2)
@@ -1508,7 +1667,29 @@ class OntarioEventAndSportsEngine:
                 if isinstance(cand, list):
                     rows = [r for r in cand if isinstance(r, Mapping)]
                     auth_ok = True
-                    self._venue_modes["STX_ON"] = "LIVE_ED25519" if auth_tag == "ED25519_SIGNED" else "LIVE_API_KEY"
+                    self._venue_modes["STX_ON"] = "LIVE_APPS_TOKEN"
+            elif st in (401, 403):
+                last_err = f"STX rejected STX_APPS_DATA_TOKEN (HTTP {st})"
+
+            if not auth_ok:
+                st_p, p_rows, ms_p, _ = await self._fetch_stx_markets_paginated(session)
+                last_http_status = st_p or last_http_status
+                self._venue_latencies_ms["STX_ON"] = round(ms_p, 2)
+                if st_p == 200 and p_rows:
+                    rows = p_rows
+                    auth_ok = True
+                    self._venue_modes["STX_ON"] = "LIVE_APPS_TOKEN"
+                elif st_p in (401, 403):
+                    last_err = f"STX rejected STX_APPS_DATA_TOKEN (HTTP {st_p})"
+
+        if not auth_ok and (has_active_creds or only_keyfile_generated):
+            st, p_rows, ms, auth_tag = await self._fetch_stx_markets_paginated(session)
+            last_http_status = st or last_http_status
+            self._venue_latencies_ms["STX_ON"] = round(ms, 2)
+            if st == 200:
+                rows = p_rows
+                auth_ok = True
+                self._venue_modes["STX_ON"] = "LIVE_ED25519" if auth_tag == "ED25519_SIGNED" else "LIVE_API_KEY"
             elif (key_id or secret_key) and not apps_token:
                 # Single-token fallback: also probe apps.on.stxapp.ca in case user pasted an apps data token
                 tok_val = key_id or secret_key
@@ -1564,8 +1745,10 @@ class OntarioEventAndSportsEngine:
                 )
 
         if rows:
-            self._stx_total_discovered = len(rows)
+            self._stx_total_discovered = max(self._stx_total_discovered, len(rows))
             sem = asyncio.Semaphore(10)
+            priority_topics: list[str] = []
+            secondary_topics: list[str] = []
 
             async def _hydrate_one(r: Mapping[str, Any]) -> None:
                 st_val = str(r.get("status") or "OPEN").upper()
@@ -1573,7 +1756,10 @@ class OntarioEventAndSportsEngine:
                     return
                 mid_r = str(r.get("market_id") or r.get("id") or r.get("symbol") or "").strip()
                 merged = dict(r)
-                if mid_r and not isinstance(r.get("ob"), Mapping) and auth_ok:
+                has_embedded_book = isinstance(r.get("ob"), Mapping) or any(
+                    k in r for k in ("bids", "offers", "asks", "yes_asks", "yes_bids")
+                )
+                if mid_r and not has_embedded_book and auth_ok:
                     ob_path = f"/api/v1/markets/{urllib.parse.quote(mid_r)}/orderbook"
                     ob_hdrs, _ = build_stx_get_headers(ob_path, self.env_cfg)
                     async with sem:
@@ -1584,10 +1770,17 @@ class OntarioEventAndSportsEngine:
                         merged.update(odata)
                 b = self.ingest_stx_market(merged)
                 if b is not None:
-                    self._stx_pending_topics.add(f"orderbook:{b.market_id}")
-                    self._stx_pending_topics.add(f"market:{b.market_id}")
+                    topic = f"market:{b.market_id}"
+                    if topic not in self._stx_joined_topics:
+                        if b.hydrated or b.mutually_exclusive_group or b.market_kind != "BINARY":
+                            priority_topics.append(topic)
+                        else:
+                            secondary_topics.append(topic)
 
             await asyncio.gather(*(_hydrate_one(r) for r in rows))
+            budget = max(0, _STX_WS_MAX_PENDING_TOPICS - len(self._stx_joined_topics))
+            for t in (priority_topics + secondary_topics)[:budget]:
+                self._stx_pending_topics.add(t)
 
         if probe_ws_briefly and _websockets is not None:
             ws_hdrs, _ = build_stx_get_headers("/socket/websocket", self.env_cfg)
@@ -1605,7 +1798,7 @@ class OntarioEventAndSportsEngine:
                     join_payload: dict[str, str] = {}
                     if key_id or apps_token or secret_key:
                         join_payload["token"] = apps_token or key_id or secret_key
-                    for topic in sorted(self._stx_pending_topics):
+                    for topic in sorted(self._stx_pending_topics)[:200]:
                         r_id = self._next_stx_ref()
                         await ws.send(_dumps_json(["1", r_id, topic, "phx_join", join_payload]))
                     await ws.send(_dumps_json(["null", self._next_stx_ref(), "phoenix", "heartbeat", {}]))
@@ -2322,6 +2515,12 @@ class OntarioEventAndSportsEngine:
         stx_hydrated = [b for b in self.stx_books.values() if b.hydrated]
         by_stx_mex: dict[str, list[EventMarketBook]] = {}
         by_stx_ev: dict[str, list[EventMarketBook]] = {}
+        total_stx_mex_counts: dict[str, int] = {}
+        for all_b in self.stx_books.values():
+            if all_b.mutually_exclusive_group:
+                total_stx_mex_counts[all_b.mutually_exclusive_group] = (
+                    total_stx_mex_counts.get(all_b.mutually_exclusive_group, 0) + 1
+                )
         for b in stx_hydrated:
             by_stx_ev.setdefault(b.event_key, []).append(b)
             if b.mutually_exclusive_group:
@@ -2371,13 +2570,17 @@ class OntarioEventAndSportsEngine:
                             books=[b, b],
                             sides=["YES", "NO"],
                             exec_depth=sol_m["executable_depth_notional"],
+                            extra_meta={"execution_mode": "PASSIVE_MAKER_TAKER_0PCT"},
                             record_to_store=record_to_store,
                         )
                         if sig_m is not None:
                             emitted.append(sig_m)
 
         for grp_id, grp_books in by_stx_mex.items():
-            if len(grp_books) >= 2 and all(gb.yes_asks for gb in grp_books):
+            min_outcomes = 3 if grp_id in self._stx_3way_groups else 2
+            if len(grp_books) < min_outcomes or len(grp_books) != total_stx_mex_counts.get(grp_id, 0):
+                continue
+            if all(gb.yes_asks for gb in grp_books):
                 for clip in CLIP_SIZES:
                     sol = solve_stx_equalized_bundle([gb.yes_asks for gb in grp_books], clip)
                     if sol is not None:
@@ -2950,7 +3153,7 @@ class OntarioEventAndSportsEngine:
                     await self._poll_forecastex_and_ibkr(session)
                     last_fx_poll = time.monotonic()
 
-                if env_changed or last_stx_rest == 0.0 or (now_m - last_stx_rest) >= 30.0:
+                if env_changed or last_stx_rest == 0.0 or (now_m - last_stx_rest) >= 90.0:
                     await self._poll_stx_rest_and_probe_ws(session, probe_ws_briefly=False)
                     last_stx_rest = time.monotonic()
 

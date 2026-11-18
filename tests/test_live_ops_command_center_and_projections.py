@@ -686,6 +686,105 @@ class TestLiveOpsCommandCenterAuditFixes(unittest.TestCase):
             self.assertAlmostEqual(m_rows["STAGE_G_CROSS_VENUE"]["realistic_shadow"]["shadow_net_pnl_usd"], 14.25, places=2)
             self.assertAlmostEqual(payload["v6_expansion"]["cross_venue_shadow"]["certified_live_hours"], 56.95, places=2)
 
+    def test_07_rectifiable_and_recovered_shadow_models_visibility_and_local_mode(self) -> None:
+        self.assertNotIn(b"\r\n", (REPO_ROOT / "scripts/dominus_command_center.py").read_bytes())
+        for html_tok in (
+            'id="a124_flt_rectifiable"',
+            'id="a124_flt_quarantined"',
+            "RECOVERED SHDW",
+            "RECTIFIABLE",
+            "is_shadow_quarantined",
+            "is_rectifiable",
+        ):
+            self.assertIn(html_tok, dcc.HTML_PAGE)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            for rel in ("config", "data/polymarket/paa", "data/alpha124"):
+                (tmp / rel).mkdir(parents=True, exist_ok=True)
+            (tmp / "config/polymarket_strategy_and_risk.json").write_text(
+                (REPO_ROOT / "config/polymarket_strategy_and_risk.json").read_text(encoding="utf-8"),
+                encoding="utf-8",
+            )
+            (tmp / "data/polymarket/live_harvester_state.json").write_text(
+                json.dumps({"live_bankroll": 263.94, "total_account_equity": 263.94, "active_positions": {}, "closed_positions": []}),
+                encoding="utf-8",
+            )
+            (tmp / "data/polymarket/paa/strategy_inventory_and_scorecard.json").write_text(
+                json.dumps({
+                    "strategies": {
+                        "CM_B3_PYTH_BARRIER_BOX": {"deployment_tier": "SHADOW_ACCUMULATING_5_OF_8", "shadow_wins": 5, "shadow_losses": 0},
+                        "ZF_INTRADAY_MAKER_BOX": {"deployment_tier": "SHADOW_QUARANTINED_HAS_LOSS", "shadow_wins": 1, "shadow_losses": 2},
+                    }
+                }),
+                encoding="utf-8",
+            )
+            (tmp / "data/alpha124/alpha124_shadow_state.json").write_text(
+                json.dumps({
+                    "cycle_count": 7,
+                    "by_sleeve": {
+                        "S2_EXACT_TWAP_LOCK": {"open": 0, "closed": 2, "wins": 2, "losses": 0, "realized_pnl_t1000_usd": 14.5, "quarantined": False},
+                        "S2_RTDS_EXACT_TWAP_INTEGRATOR": {"open": 1, "closed": 1, "wins": 1, "losses": 0, "realized_pnl_t1000_usd": 6.2, "quarantined": False},
+                        "ZF_INTRADAY_MAKER_BOX": {"open": 0, "closed": 0, "wins": 0, "losses": 0, "realized_pnl_t1000_usd": 0.0, "quarantined": False},
+                        "EQ1_PYTH_EQUITY_DOMINANCE_BOX": {"open": 0, "closed": 1, "wins": 1, "losses": 0, "realized_pnl_t1000_usd": 4.0, "quarantined": False},
+                        "ZERO_FEE_MAKER_ANCHOR_BOX": {"open": 0, "closed": 2, "wins": 0, "losses": 2, "realized_pnl_t1000_usd": -12.0, "quarantined": True},
+                    },
+                }),
+                encoding="utf-8",
+            )
+            cache = dcc.SnapshotCache(host="kraken-finland", start_bg=False, local_root=str(tmp))
+            snap = cache.get(force=True)
+            self.assertNotIn("error", snap)
+            a124 = snap["alpha124"]
+            self.assertGreater(a124["rectifiable_count"], 10)
+            self.assertGreater(a124["recovered_shadow_count"], 5)
+            self.assertGreater(a124["shadow_quarantined_count"], 5)
+            by_slv = {r["sleeve"]: r for r in a124["sleeves"]}
+            for recov_k in (
+                "S2_EXACT_TWAP_LOCK",
+                "S2_RTDS_EXACT_TWAP_INTEGRATOR",
+                "ZF_INTRADAY_MAKER_BOX",
+                "FAMILY_L_MAKER_FOK_ENVELOPE",
+                "V8_FLASH_SPLIT_OVERROUND",
+                "LP_2A_COVER_FLOOR_COMPLETE_SET",
+                "EQ1_PYTH_EQUITY_DOMINANCE_BOX",
+                "DC1_DOUBLE_CHANCE_1X2_PARITY",
+                "W_SOLAR1_POST_2351_LOCK",
+                "CM_B3_PYTH_BARRIER_BOX",
+            ):
+                self.assertIn(recov_k, by_slv)
+                self.assertTrue(by_slv[recov_k]["is_shadow_active"], recov_k)
+                self.assertFalse(by_slv[recov_k]["is_shadow_quarantined"], recov_k)
+                self.assertTrue(by_slv[recov_k]["is_rectifiable"], recov_k)
+                self.assertTrue(by_slv[recov_k]["rectification_gate"], recov_k)
+            self.assertEqual(by_slv["CM_B3_PYTH_BARRIER_BOX"]["scorecard_wins"], 5)
+            self.assertEqual(by_slv["ZF_INTRADAY_MAKER_BOX"]["scorecard_wins"], 1)
+            self.assertEqual(by_slv["ZF_INTRADAY_MAKER_BOX"]["scorecard_losses"], 2)
+            self.assertTrue(by_slv["ZF_INTRADAY_MAKER_BOX"]["is_live_paused"])
+            for quar_k in (
+                "ZERO_FEE_MAKER_ANCHOR_BOX",
+                "P1_PREOPEN_MAKER_STRADDLE",
+                "B1_CONVEX_TAIL_YES",
+                "W2_ENSEMBLE_VALUE",
+                "M4_SHOCK_STRIKE_CATCHUP",
+                "D1_MAKER_ANCHOR_BOX",
+            ):
+                self.assertIn(quar_k, by_slv)
+                self.assertTrue(by_slv[quar_k]["is_shadow_quarantined"], quar_k)
+                self.assertFalse(by_slv[quar_k]["is_shadow_active"], quar_k)
+                self.assertFalse(by_slv[quar_k]["is_rectifiable"], quar_k)
+                self.assertEqual(by_slv[quar_k]["tier_tag"], "QUARANTINED", quar_k)
+
+            m_rows = {r["strategy_key"]: r for r in snap["strategy_comparison_matrix"]["rows"]}
+            for mk in ("S2_TWAP_RTDS", "PROTOCOL_V2_MATH", "WEATHER_PRUNE_SOLAR", "SPORTS_PARITY_BOX", "BARRIER_PYTH_LOCKS"):
+                self.assertIn(mk, m_rows)
+            self.assertEqual(m_rows["S2_TWAP_RTDS"]["realistic_shadow"]["shadow_wins"], 3)
+            self.assertEqual(m_rows["S2_TWAP_RTDS"]["real_trading"]["realized_wallet_pnl_usd"], 0.0)
+            cli_txt = dcc.format_cli_summary(snap)
+            self.assertIn("Rectifiable:", cli_txt)
+            self.assertIn("S2_EXACT_TWAP_LOCK", cli_txt)
+            self.assertIn("[RTDS OK -> 8/8]", cli_txt)
+
 
 if __name__ == "__main__":
     unittest.main()

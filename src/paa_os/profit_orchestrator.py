@@ -1049,10 +1049,23 @@ class DominusProfitOrchestrator:
             ),
             CandidateEconomics(
                 candidate_id="OPT-013",
-                title="30ms-Tolerant NegRisk NR_M1 Dead-Seed Overround WS Pre-Subscription & FIFO #1 Maker Rebate Queue Ranking on kraken-finland",
+                title="30ms-Tolerant NegRisk NR_M1/NR2 WS Pre-Subscription, Multi-Market Dormant Specs, SLL Scarcity Wiring & FIFO #1 Maker Rebate Queue Ranking on kraken-finland",
                 strategy_regime="R0",
                 category="R0_OPPORTUNITY_DISCOVERY",
-                expected_incremental_net_profit_usd_per_day=1.18,
+                expected_incremental_net_profit_usd_per_day=1.85,
+                evidence_quality=0.95,
+                execution_feasibility=0.94,
+                capital_efficiency=1.34,
+                implementation_risk=0.12,
+                worst_case_outcome_net_usd=0.0,
+                has_unhedged_exposure=False,
+            ),
+            CandidateEconomics(
+                candidate_id="OPT-014",
+                title="Multi-Slate NegRisk NR_M1 Cross-Event Partition Sweeper & Sub-Minute Maker FIFO Queue Re-Peg Optimizer ($271->$500 SCALE Tier)",
+                strategy_regime="R0",
+                category="R0_OPPORTUNITY_DISCOVERY",
+                expected_incremental_net_profit_usd_per_day=1.12,
                 evidence_quality=0.90,
                 execution_feasibility=0.88,
                 capital_efficiency=1.28,
@@ -1077,6 +1090,7 @@ class DominusProfitOrchestrator:
             "OPT-011": "execution-microstructure-engineer",
             "OPT-012": "adversarial-qa-challenger",
             "OPT-013": "r0-quant-opportunity-hunter",
+            "OPT-014": "r0-quant-opportunity-hunter",
         }
         status_map = {
             "OPT-001": "VERIFIED_COMPLETE",
@@ -1091,7 +1105,8 @@ class DominusProfitOrchestrator:
             "OPT-010": "VERIFIED_COMPLETE",
             "OPT-011": "VERIFIED_COMPLETE",
             "OPT-012": "VERIFIED_COMPLETE",
-            "OPT-013": "READY",
+            "OPT-013": "VERIFIED_COMPLETE",
+            "OPT-014": "READY",
         }
         notes_map = {
             "OPT-006": "Passive 168h Stage G background data collection strictly untouched (polymarket-cross-venue-shadow.service never restarted; >91h/168h certified, 0 Double-Zero incidents).",
@@ -1132,9 +1147,42 @@ class DominusProfitOrchestrator:
     def load_backlog(self) -> List[Dict[str, Any]]:
         bl_path = self.state_dir / "backlog.json"
         raw = _read_json_safe(bl_path, None)
-        if isinstance(raw, list) and raw:
-            return raw
         seeded = self.seed_evidence_backed_backlog()
+        if isinstance(raw, list) and raw:
+            by_id: Dict[str, Dict[str, Any]] = {
+                str(x.get("item_id")): dict(x) for x in raw if isinstance(x, Mapping) and x.get("item_id")
+            }
+            mutated = False
+            for s in seeded:
+                sid = str(s.get("item_id") or "")
+                if not sid:
+                    continue
+                cur = by_id.get(sid)
+                if cur is None:
+                    by_id[sid] = dict(s)
+                    mutated = True
+                else:
+                    s_st = str(s.get("status") or "")
+                    c_st = str(cur.get("status") or "")
+                    if s_st == "VERIFIED_COMPLETE" and c_st != "VERIFIED_COMPLETE":
+                        cur["status"] = "VERIFIED_COMPLETE"
+                        cur["updated_at_utc"] = utc_now_iso()
+                        mutated = True
+                    if cur.get("title") != s.get("title") or cur.get("priority_score") != s.get("priority_score"):
+                        cur["title"] = s["title"]
+                        cur["priority_score"] = s["priority_score"]
+                        cur["expected_net_ev_usd_per_day"] = s["expected_net_ev_usd_per_day"]
+                        mutated = True
+            merged = list(by_id.values())
+            merged.sort(
+                key=lambda x: (
+                    0 if str(x.get("status")) in {"IN_PROGRESS", "CHECKPOINTED", "READY", "READY_AWAITING_OWNER_DEPLOY_AUTH"} else 1,
+                    -float(x.get("priority_score") or 0.0),
+                )
+            )
+            if mutated:
+                _atomic_write_json_lf(bl_path, merged)
+            return merged
         _atomic_write_json_lf(bl_path, seeded)
         return seeded
 
@@ -1199,7 +1247,7 @@ class DominusProfitOrchestrator:
                 continue
             ev_day = _sf(item.get("expected_net_ev_usd_per_day"), 0.25)
             prio = "P1" if float(item.get("priority_score") or 0.0) >= 0.80 else "P2"
-            _, created = self.db.enqueue_task(
+            enq_res = self.db.enqueue_task(
                 category="PROFIT_ORCHESTRATION",
                 priority_label=prio,
                 expected_net_ev_usd_per_day=ev_day,
@@ -1210,6 +1258,7 @@ class DominusProfitOrchestrator:
                 required_permission_class=PermissionClass.AUTOMATICALLY_PERMITTED.value,
                 next_action=f"DISPATCH_TO_{str(item.get('assigned_agent') or 'ORCHESTRATOR').upper()}",
             )
+            created = bool(enq_res[1]) if isinstance(enq_res, (tuple, list)) and len(enq_res) >= 2 else False
             if created:
                 enqueued += 1
 
@@ -1272,6 +1321,34 @@ class DominusProfitOrchestrator:
         return baseline
 
     def _current_git_sha(self) -> str:
+        try:
+            git_dir = self.repo_root / ".git"
+            if git_dir.is_file():
+                txt = git_dir.read_text(encoding="utf-8", errors="ignore").strip()
+                if txt.lower().startswith("gitdir:"):
+                    git_dir = (self.repo_root / txt.split(":", 1)[1].strip()).resolve()
+            head_f = git_dir / "HEAD"
+            if head_f.is_file():
+                head_txt = head_f.read_text(encoding="utf-8", errors="ignore").strip()
+                if head_txt.startswith("ref:"):
+                    ref_rel = head_txt.split(":", 1)[1].strip()
+                    ref_f = git_dir / ref_rel
+                    if ref_f.is_file():
+                        sha = ref_f.read_text(encoding="utf-8", errors="ignore").strip()
+                        if len(sha) >= 7:
+                            return sha[:7]
+                    packed_f = git_dir / "packed-refs"
+                    if packed_f.is_file():
+                        for ln in packed_f.read_text(encoding="utf-8", errors="ignore").splitlines():
+                            s = ln.strip()
+                            if s and not s.startswith(("#", "^")):
+                                parts = s.split()
+                                if len(parts) >= 2 and parts[1] == ref_rel and len(parts[0]) >= 7:
+                                    return parts[0][:7]
+                elif len(head_txt) >= 7:
+                    return head_txt[:7]
+        except Exception:
+            pass
         git_candidates = [
             r"C:\Program Files\Microsoft Visual Studio\18\Community\Common7\IDE\CommonExtensions\Microsoft\TeamFoundation\Team Explorer\Git\cmd\git.exe",
             "git",

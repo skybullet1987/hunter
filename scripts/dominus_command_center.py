@@ -383,6 +383,12 @@ if "enable_v8_lp_2b_post_clinch_tail_lock" in _RB_CFG_TOP and not bool(_RB_CFG_T
     _CONFIG_DISABLED_RL_SET.add("LP_2B_POST_CLINCH_TAIL_LOCK")
 if "enable_live_synth_split_router" in _RB_CFG_TOP and not bool(_RB_CFG_TOP.get("enable_live_synth_split_router")):
     _CONFIG_DISABLED_RL_SET.update({"SYNTH_SPLIT_EXECUTION_ROUTER", "SYNTH_SPLIT_ROUTER"})
+if "enable_two_leg_maker_anchor_boxes" in _RB_CFG_TOP and not bool(_RB_CFG_TOP.get("enable_two_leg_maker_anchor_boxes")):
+    _CONFIG_DISABLED_RL_SET.update({"D1_MAKER_ANCHOR_BOX", "ZERO_FEE_MAKER_ANCHOR_BOX", "ZF_INTRADAY_MAKER_BOX"})
+if "enable_nr3_synthetic_overround" in _RB_CFG_TOP and not bool(_RB_CFG_TOP.get("enable_nr3_synthetic_overround")):
+    _CONFIG_DISABLED_RL_SET.add("NR3_SYNTHETIC_ALL_YES_OVR")
+if "enable_d1_rebate_maker_canary" in _RB_CFG_TOP and not bool(_RB_CFG_TOP.get("enable_d1_rebate_maker_canary")):
+    _CONFIG_DISABLED_RL_SET.add("D1_REBATE_MAKER_CANARY")
 
 def _is_pure_riskless_sleeve(slv_name):
     su = str(slv_name or "").strip().upper()
@@ -1908,7 +1914,8 @@ if lh_path.exists():
     _sll_mkr_max_slots = int(_raw_rl_fn.get("sll_maker_max_slots") or _bcfg.get("sll_maker_max_concurrent_slots") or (22 if _is_scale_nav else 14))
     _mkr_lock1_max_slots = int(_raw_rl_fn.get("mkr_lock1_max_slots") or _bcfg.get("mkr_lock1_max_concurrent_slots") or (12 if _is_scale_nav else 3))
     _lp_2a_live_en = bool(_bcfg.get("enable_v8_lp_2a_cover_floor_complete_set", False)) and ("LP_2A_COVER_FLOOR_COMPLETE_SET" not in _PAUSED_RB_SET)
-    _lp_2a_max_slots = int(_raw_rl_fn.get("lp_2a_max_slots") or _bcfg.get("v8_lp_2a_max_concurrent_slots") or 2) if _lp_2a_live_en else 0
+    _lp_2a_cfg_slots = int(_raw_rl_fn.get("lp_2a_max_slots") or _bcfg.get("v8_lp_2a_max_concurrent_slots") or 2)
+    _lp_2a_max_slots = _lp_2a_cfg_slots if _lp_2a_live_en else 0
     _max_total_slots_cfg = int(_scfg_tiers.get("max_total_slots") or (26 if _is_scale_nav else 18))
     _target_fanout_slots = (
         int(_raw_rl_fn.get("target_quoting_fanout_slots") or min(_max_total_slots_cfg, max(18, _sll_mkr_max_slots)))
@@ -1951,6 +1958,8 @@ if lh_path.exists():
         int(_raw_rl_fn.get("lp_2a_active_slots") or 0),
         len(_lp_2a_pos_slot_keys | _lp_2a_extra_slot_keys),
     )
+    if _lp_2a_active_slots > 0 and _lp_2a_max_slots == 0:
+        _lp_2a_max_slots = _lp_2a_cfg_slots
     _lp_2a_candidates_cnt = 0
     _lp_2a_scan_age_sec = None
     _lp_2a_cand_p = root / "data/polymarket/v8_lp_cover_floor_candidates.json"
@@ -2648,6 +2657,13 @@ if _a_raw_doc or _mir_raw_doc:
         "MKR_REWARD_LOCKED_CARRY",
         "PRE_SPLIT_OVERROUND_MACHINE_GUN",
         "CM_B3_PYTH_BARRIER_BOX",
+        "CM_B2_PYTH_SESSION_NO_LOCK",
+        "B2_BARRIER_NO_LOCK",
+        "B3_BARRIER_MONO_BOX",
+        "B4_TOUCHED_BARRIER_WICK_LOCK",
+        "GAS1_AAA_GASOLINE_LOCK",
+        "S2_EXACT_TWAP_LOCK",
+        "S2_RTDS_EXACT_TWAP_INTEGRATOR",
         "LP1_CROSS_MARKET_PARTITION_IMPLICATION_BOX",
         "COND1_MACRO_PARTITION_BOX",
         "SOC1_THREE_WAY_REGULATION_SYNTHETIC_BOX",
@@ -2655,16 +2671,24 @@ if _a_raw_doc or _mir_raw_doc:
         "API1_ESPORTS_BO3_MAP1_HANDICAP_LOCK",
         "BOND2_MOOV2_WHITELIST_FINAL_HOUR_CARRY",
         "NR2_CONVERT_NO_SUBSET_ARB",
+        "NR_M1_DEAD_SEED_OVERROUND",
         "SP1_NBA_ZERO_FEE_BOX",
+        "SP2_NBA_ENDGAME_LOCK",
         "SP3_SPORTS_CORRIDOR_DOMINANCE_BOX",
         "FED1_CENTRAL_BANK_LP_BOX",
         "D1_SAME_ORACLE_DOMINANCE_BOX",
+        "D1_4H_DOMINANCE_BOX",
         "D1_QUIET_BOOK_BOX",
+        "D1_TELESCOPING_CANDLE_BRIDGE",
         "D1_MAKER_ANCHOR_BOX",
+        "ZERO_FEE_MAKER_ANCHOR_BOX",
         "ZF_INTRADAY_MAKER_BOX",
+        "FAMILY_L_MAKER_FOK_ENVELOPE",
+        "D1_REBATE_MAKER_CANARY",
         "LP1_NFL_EXACT_MARGIN_AND_ML_SPREAD_BOX",
         "SP4_SUBPERIOD_CLINCH_AND_PROP_EXPANSION",
         "CAL1_DEADLINE_SURVIVAL_AND_SCALAR_LADDER_BOX",
+        "CAL1_RB_N5_CUMULATIVE_BOX",
         "TEN1_TENNIS_RETIREMENT_SAFE_SET_CORRIDOR",
         "CL1_MULTISPORT_POST_REVIEW_SCORE_CLINCH",
         "LP2_ELECTION_AND_CONDITIONAL_IMPLICATION_DAG",
@@ -2674,11 +2698,42 @@ if _a_raw_doc or _mir_raw_doc:
         "SUM1_FRECHET_SUM_TRIANGLES",
         "CRY_INC1_SAME_ORACLE_BINANCE_INCLUSION",
         "MKR_LOCK1_POST_CLINCH_REBATE_SWEEPER",
+        "C1_BINARY_COMPLETE_SET",
+        "ZEROFEE1_C1_COMPLETE_SET",
+        "LP_2A_COVER_FLOOR_COMPLETE_SET",
+        "V8_FLASH_SPLIT_OVERROUND",
+        "CTF_OVERROUND_MINT_SELL",
+        "C1_SPLIT_AND_SELL_OVERROUND",
         "NR0_ZERO_FEE_SLATE_ARB",
+        "NR0_ALL_YES_COMPLETE_SET",
+        "NR3_SYNTHETIC_ALL_YES_OVR",
+        "NR4_EXHAUSTION_TAIL_YES_CONVERT",
+        "NR4_OPTIMAL_CHANNEL_CONVERT",
+        "NR5_OVERROUND_ALL_YES_SELL",
+        "NR5_LOTTERY_FREEROLL_CONVERT",
+        "NR6_CROSS_SLATE_SURJECTION_BOX",
         "NR_CONV_NO_BASKET_ARB",
         "N1_NEGRISK_CROSS_BOX",
+        "EQ1_PYTH_EQUITY_DOMINANCE_BOX",
+        "B1_INTRADAY_ONETOUCH_NOON_BOX",
+        "MENTION1_CUMULATIVE_LADDER_BOX",
+        "DC1_DOUBLE_CHANCE_1X2_PARITY",
+        "LP_COMP1_SPORTS_TRIANGLES",
+        "HALFTIME_FREEZE_OFFSET_BOX",
+        "TW1_COUNTING_TRUNCATION_AND_BOX",
+        "UMA_READY1_LIVENESS_PRIORITY",
         "U1_DAILY_UPDOWN_LOCK",
+        "D2_12PM_BINANCE_BOX",
+        "CM_U1_PYTH_CLOSE_LOCK",
+        "W_PRUNE1_DEAD_NO_BOND",
+        "W_PRUNE1_NR0_BASKET",
+        "W_PRUNE1_METAR_SLATE_ARB",
+        "W_SOLAR1_POST_2351_LOCK",
         "W1_SOLAR_PEAK_LOCK",
+        "W1_LOW_TROUGH_LOCK",
+        "W3_WEATHER_SLATE_ARB",
+        "XV_INTRA_SPLIT_MERGE",
+        "XV_TAKER_BOX_OR_CORRIDOR",
         "XV_SUBSET_NO_BOX",
         "TAIL_BOUNDARY_001_ARB",
         "BOND3_MULTISOURCE_DEAD_SPLIT",
@@ -2687,7 +2742,58 @@ if _a_raw_doc or _mir_raw_doc:
         "XV_HALFTIME_FREEZE_CORRIDOR",
         "HEDGED_PRESPLIT_CONV_GUN",
         "YIELD_STACKED_CARRY_BOX",
+        "P1_PREOPEN_MAKER_STRADDLE",
+        "B1_CONVEX_TAIL_YES",
+        "W2_ENSEMBLE_VALUE",
+        "W2_MAKER_OVERROUND",
+        "M1_SVI_MAKER_SCALP",
+        "M2_STRIKE_CONVERGENCE",
+        "M4_SHOCK_STRIKE_CATCHUP",
+        "S5M_CHAINLINK_SNIPER",
     ]
+    _scorecard_by_slv = {}
+    _sc_p = root / "data/polymarket/paa/strategy_inventory_and_scorecard.json"
+    if _sc_p.exists():
+        try:
+            _sc_raw = json.loads(_sc_p.read_text(encoding="utf-8"))
+            if isinstance(_sc_raw, dict):
+                _sc_src = _sc_raw.get("strategies") or _sc_raw
+                if isinstance(_sc_src, dict):
+                    for _sk_s, _sv_s in _sc_src.items():
+                        if isinstance(_sv_s, dict):
+                            _scorecard_by_slv[str(_sk_s).strip().upper()] = (
+                                str(_sv_s.get("deployment_tier") or ""),
+                                int(_sv_s.get("shadow_wins", 0) or 0),
+                                int(_sv_s.get("shadow_losses", 0) or 0),
+                            )
+                elif isinstance(_sc_src, list):
+                    for _sv_s in _sc_src:
+                        if isinstance(_sv_s, dict):
+                            _sk_n = str(_sv_s.get("strategy_id") or _sv_s.get("sleeve") or "").strip().upper()
+                            if _sk_n:
+                                _scorecard_by_slv[_sk_n] = (
+                                    str(_sv_s.get("deployment_tier") or ""),
+                                    int(_sv_s.get("shadow_wins", 0) or 0),
+                                    int(_sv_s.get("shadow_losses", 0) or 0),
+                                )
+            del _sc_raw
+        except Exception:
+            pass
+    _SHADOW_QUARANTINED_SET = {
+        "M4_SHOCK_STRIKE_CATCHUP",
+        "W2_ENSEMBLE_VALUE",
+        "W2_MAKER_OVERROUND",
+        "W2_FORECAST_TAIL",
+        "M1_SVI_MAKER_SCALP",
+        "M2_STRIKE_CONVERGENCE",
+        "P1_PREOPEN_MAKER_STRADDLE",
+        "B1_CONVEX_TAIL_YES",
+        "S5M_CHAINLINK_SNIPER",
+        "ZERO_FEE_MAKER_ANCHOR_BOX",
+        "D1_MAKER_ANCHOR_BOX",
+        "D1_REBATE_MAKER_CANARY",
+        "MKR_REWARD_LOCKED_CARRY",
+    }
     v6_expansion_sleeves = {
         "XV_SUBSET_NO_BOX",
         "TAIL_BOUNDARY_001_ARB",
@@ -2776,12 +2882,16 @@ if _a_raw_doc or _mir_raw_doc:
         if "MACHINE_GUN" in _up_slv or _up_slv.startswith("MG_"):
             if _extra_slv not in machine_gun_sleeves:
                 machine_gun_sleeves.append(_extra_slv)
-        if _extra_slv not in _watch_set and (("MACHINE_GUN" in _up_slv or _up_slv.startswith("MG_") or int(_extra_m.get("wins", 0) or 0) >= 4) and int(_extra_m.get("losses", 0) or 0) == 0):
+        if _extra_slv not in _watch_set:
             watch_sleeves.append(_extra_slv)
             _watch_set.add(_extra_slv)
     slv_rows = []
     promoted_cnt = 0
     near_grad8_cnt = 0
+    rectifiable_cnt = 0
+    recovered_shadow_cnt = 0
+    shadow_active_cnt = 0
+    shadow_quarantined_cnt = 0
     zero_loss_t1000_pnl = 0.0
     zero_loss_wins = 0
     for _all_sk, _all_sm in by_slv.items():
@@ -2844,12 +2954,20 @@ if _a_raw_doc or _mir_raw_doc:
                 and not bool((strat_cfg.get("riskless_boxes") or {}).get("enable_pre_split_overround_gun", False))
             )
         )
+        _sc_tup = _scorecard_by_slv.get(slv.upper())
+        _sc_tier, _sc_w, _sc_l = _sc_tup if _sc_tup is not None else ("", 0, 0)
+        _is_shdw_q = bool(m.get("quarantined")) or (slv.upper() in _SHADOW_QUARANTINED_SET)
+        if _is_shdw_q:
+            shadow_quarantined_cnt += 1
+        else:
+            shadow_active_cnt += 1
         _is_mg = ("MACHINE_GUN" in slv.upper()) or slv.upper().startswith("MG_") or (slv in machine_gun_sleeves)
         is_v3 = slv in frontier_v3_grad8 or _is_mg
         is_v6 = slv in v6_expansion_sleeves
         _lv_g8_ok = slv in _live_grad8_slvs
         g8_prom = (
             (not _is_paused_rb)
+            and (not _is_shdw_q)
             and (slv not in v6_manual_gate_sleeves)
             and bool(
                 mm.get("grad8_live_promoted")
@@ -2860,13 +2978,16 @@ if _a_raw_doc or _mir_raw_doc:
         )
         if g8_prom:
             promoted_cnt += 1
-        elif (not _is_paused_rb) and 4 <= w_n < 8 and l_n == 0:
+        elif (not _is_shdw_q) and 4 <= w_n < 8 and l_n == 0:
             near_grad8_cnt += 1
-        is_bridged = (not _is_paused_rb) and (slv in live_bridged_sleeves) and (l_n == 0 or g8_prom)
+        is_bridged = (not _is_paused_rb) and (not _is_shdw_q) and (slv in live_bridged_sleeves) and (l_n == 0 or g8_prom)
         is_live_slv = bool(g8_prom or is_bridged)
-        if _is_paused_rb:
-            grad_lbl = f"PAUSED ({w_n}/{l_n})"
-            tier_tag = "PAUSED"
+        if _is_shdw_q:
+            grad_lbl = f"QUAR ({w_n}/{l_n})"
+            tier_tag = "QUARANTINED"
+        elif _is_paused_rb:
+            grad_lbl = f"SHDW ({min(w_n, 8)}/8)" if l_n == 0 else f"SHDW ({w_n}/{l_n})"
+            tier_tag = "V6_RISKLESS" if is_v6 else "PAUSED"
         elif g8_prom:
             grad_lbl = f"LIVE 8/8 ({w_n}/0)"
             tier_tag = "PROMOTED"
@@ -2900,11 +3021,17 @@ if _a_raw_doc or _mir_raw_doc:
             "is_machine_gun": _is_mg,
             "is_v6": is_v6,
             "is_paused": _is_paused_rb,
+            "is_live_paused": _is_paused_rb,
+            "is_shadow_quarantined": _is_shdw_q,
+            "is_shadow_active": not _is_shdw_q,
+            "scorecard_tier": _sc_tier,
+            "scorecard_wins": _sc_w,
+            "scorecard_losses": _sc_l,
         })
-    # Sort sleeves so PROMOTED & high-win zero-loss sleeves surface at the top
     slv_rows.sort(key=lambda r: (
-        0 if r["tier_tag"] == "PROMOTED" else (1 if r["tier_tag"] == "MACHINE_GUN" else (2 if r["is_live"] else (4 if r["is_paused"] else 3))),
+        0 if r["tier_tag"] == "PROMOTED" else (1 if r["tier_tag"] == "MACHINE_GUN" else (2 if r["is_live"] else (5 if r["is_shadow_quarantined"] else (3 if (r["wins"] > 0 or r["open"] > 0 or r["pending_quotes"] > 0) else 4)))),
         -(r["wins"] if r["losses"] == 0 else -100),
+        -r["scorecard_wins"],
         -r["t1000_pnl_usd"],
     ))
     now_u = time.time()
@@ -3019,6 +3146,10 @@ if _a_raw_doc or _mir_raw_doc:
         "spots": spots,
         "promoted_count": promoted_cnt,
         "near_grad8_count": near_grad8_cnt,
+        "rectifiable_count": rectifiable_cnt,
+        "recovered_shadow_count": recovered_shadow_cnt,
+        "shadow_active_count": shadow_active_cnt,
+        "shadow_quarantined_count": shadow_quarantined_cnt,
         "machine_gun_sleeves": machine_gun_sleeves,
         "zero_loss_t1000_pnl_usd": zero_loss_t1000_pnl,
         "zero_loss_wins_total": zero_loss_wins,
@@ -4618,11 +4749,43 @@ out["strategy_comparison_matrix"] = {
                 "note": f"Cycle #{_xv_m.get('cycles_completed', 0)} ({float(_xv_m.get('certified_live_hours', 0.0) or 0.0):.1f}/168h, {_xv_m.get('network_mode', 'init')})",
             },
         },
+        {
+            "strategy_key": "S2_TWAP_RTDS",
+            "label": "S2 Exact TWAP / RTDS Final-45s Crypto Lock (Recovered Shadow)",
+            "real_trading": _agg_real_sleeves(("S2_EXACT_TWAP_LOCK", "S2_RTDS_EXACT_TWAP_INTEGRATOR"), default_gate="PAUSED"),
+            "realistic_shadow": _agg_shadow_sleeves(("S2_EXACT_TWAP_LOCK", "S2_RTDS_EXACT_TWAP_INTEGRATOR")),
+        },
+        {
+            "strategy_key": "PROTOCOL_V2_MATH",
+            "label": "Protocol V2 Math Pillars (EQ1 / B1_ITO / CAL1_N5 / MENTION1 / TW1 / NR4-6)",
+            "real_trading": _agg_real_sleeves(("UMA_READY1_LIVENESS_PRIORITY", "CAL1_RB_N5_CUMULATIVE_BOX", "EQ1_PYTH_EQUITY_DOMINANCE_BOX", "B1_INTRADAY_ONETOUCH_NOON_BOX", "CTF_OVERROUND_MINT_SELL"), default_gate="GATED (PCL-002)"),
+            "realistic_shadow": _agg_shadow_sleeves(("EQ1_PYTH_EQUITY_DOMINANCE_BOX", "B1_INTRADAY_ONETOUCH_NOON_BOX", "CAL1_RB_N5_CUMULATIVE_BOX", "MENTION1_CUMULATIVE_LADDER_BOX", "NR4_EXHAUSTION_TAIL_YES_CONVERT", "NR5_OVERROUND_ALL_YES_SELL", "NR6_CROSS_SLATE_SURJECTION_BOX", "TW1_COUNTING_TRUNCATION_AND_BOX", "CTF_OVERROUND_MINT_SELL", "HALFTIME_FREEZE_OFFSET_BOX", "UMA_READY1_LIVENESS_PRIORITY")),
+        },
+        {
+            "strategy_key": "WEATHER_PRUNE_SOLAR",
+            "label": "Weather METAR & Solar Locks (W_PRUNE1 / W_SOLAR1 / W1)",
+            "real_trading": _agg_real_sleeves(("W_PRUNE1_DEAD_NO_BOND", "W_PRUNE1_NR0_BASKET", "W_SOLAR1_POST_2351_LOCK", "W1_SOLAR_PEAK_LOCK"), default_gate="TAKER LIVE / MKR OFF"),
+            "realistic_shadow": _agg_shadow_sleeves(("W_PRUNE1_DEAD_NO_BOND", "W_PRUNE1_NR0_BASKET", "W_PRUNE1_METAR_SLATE_ARB", "W_SOLAR1_POST_2351_LOCK", "W1_SOLAR_PEAK_LOCK", "W1_LOW_TROUGH_LOCK", "W3_WEATHER_SLATE_ARB")),
+        },
+        {
+            "strategy_key": "SPORTS_PARITY_BOX",
+            "label": "Sports Parity & Corridors (SP1 / SP3 / SP4 / DC1 / LP_COMP1 / TEN1 / LP1_NFL)",
+            "real_trading": _agg_real_sleeves(("SP1_NBA_ZERO_FEE_BOX", "SP2_NBA_ENDGAME_LOCK", "SP3_SPORTS_CORRIDOR_DOMINANCE_BOX", "SP4_INGAME_MILESTONE_IRREVERSIBLE_LOCK", "DC1_DOUBLE_CHANCE_1X2_PARITY", "LP_COMP1_SPORTS_TRIANGLES"), default_gate="PRE-GAME / PAUSED"),
+            "realistic_shadow": _agg_shadow_sleeves(("SP1_NBA_ZERO_FEE_BOX", "SP2_NBA_ENDGAME_LOCK", "SP3_SPORTS_CORRIDOR_DOMINANCE_BOX", "SP4_INGAME_MILESTONE_IRREVERSIBLE_LOCK", "SP4_SUBPERIOD_CLINCH_AND_PROP_EXPANSION", "DC1_DOUBLE_CHANCE_1X2_PARITY", "LP_COMP1_SPORTS_TRIANGLES", "TEN1_TENNIS_RETIREMENT_SAFE_SET_CORRIDOR", "LP1_NFL_EXACT_MARGIN_AND_ML_SPREAD_BOX", "API1_ESPORTS_BO3_MAP1_HANDICAP_LOCK", "NFL_PRP1_MILESTONE_AND_MAX_LOCKS")),
+        },
+        {
+            "strategy_key": "BARRIER_PYTH_LOCKS",
+            "label": "Barrier & Pyth Locks (B2 / B3 / B4 / CM_B2 / CM_B3 / GAS1)",
+            "real_trading": _agg_real_sleeves(("B2_BARRIER_NO_LOCK", "CM_B3_PYTH_BARRIER_BOX", "GAS1_AAA_GASOLINE_LOCK"), default_gate="B2 LIVE / B3-CM PAUSED"),
+            "realistic_shadow": _agg_shadow_sleeves(("B2_BARRIER_NO_LOCK", "B3_BARRIER_MONO_BOX", "B4_TOUCHED_BARRIER_WICK_LOCK", "CM_B2_PYTH_SESSION_NO_LOCK", "CM_B3_PYTH_BARRIER_BOX", "GAS1_AAA_GASOLINE_LOCK")),
+        },
     ],
 }
 
-for _tmp_k in ("s", "_a_raw_doc", "_mir_raw_doc", "a", "closed_all", "closed", "closed_norm", "grouped_closed", "_tail_lines", "_recent_ipc_cands", "_sf_rows"):
-    globals().pop(_tmp_k, None)
+for _tmp_k, _tmp_v in list(globals().items()):
+    if _tmp_k not in {"out", "_PERSIST", "__builtins__"} and isinstance(_tmp_v, (dict, list, set)):
+        globals().pop(_tmp_k, None)
+del _tmp_k, _tmp_v
 gc.collect()
 try:
     ctypes.CDLL("libc.so.6").malloc_trim(0)
@@ -4887,8 +5050,10 @@ HTML_PAGE = """<!DOCTYPE html>
       </div>
       <div style="display:flex;gap:5px;flex-wrap:wrap;">
         <button class="flt-btn active" id="a124_flt_focus" onclick="setA124Filter('focus')">In Testing</button>
+        <button class="flt-btn" id="a124_flt_rectifiable" onclick="setA124Filter('rectifiable')">Rectifiable</button>
         <button class="flt-btn" id="a124_flt_grad" onclick="setA124Filter('grad')">Graduated 8/8</button>
         <button class="flt-btn" id="a124_flt_v6" onclick="setA124Filter('v6')">v6 &amp; XV (9)</button>
+        <button class="flt-btn" id="a124_flt_quarantined" onclick="setA124Filter('quarantined')">Quarantined</button>
         <button class="flt-btn" id="a124_flt_all" onclick="setA124Filter('all')">All Shadow</button>
       </div>
     </div>
@@ -5749,7 +5914,7 @@ function setPmFilter(f) {
 
 function setA124Filter(f) {
   _a124Filter = f;
-  ['focus', 'grad', 'v6', 'all'].forEach(k => {
+  ['focus', 'rectifiable', 'grad', 'v6', 'quarantined', 'all'].forEach(k => {
     const b = document.getElementById('a124_flt_' + k);
     if (b) b.className = 'flt-btn' + (k === f ? ' active' : '');
   });
@@ -6100,6 +6265,9 @@ function renderA124Sleeves(sleeves) {
       is_graduated: false,
       is_v6: false,
       is_paused: false,
+      is_rectifiable: true,
+      is_shadow_quarantined: false,
+      rectification_gate: 'Maker-FOK Orch',
       sort_prio: 1,
       desc: 'Realistic 5m Paper Sim (from 0): real trade-through + mergeable/<=24h only; kept non-cash due to Leg-1->Leg-2 legging risk'
     });
@@ -6125,6 +6293,9 @@ function renderA124Sleeves(sleeves) {
     is_graduated: false,
     is_v6: true,
     is_paused: false,
+    is_rectifiable: true,
+    is_shadow_quarantined: false,
+    rectification_gate: '168h + CA-ON',
     sort_prio: 2,
     desc: 'Stage G 6-Venue Cross-Venue Riskless Shadow (Polymarket, STX CAD, ForecastEx, Limitless, SX Bet, Predict.fun)'
   });
@@ -6139,20 +6310,36 @@ function renderA124Sleeves(sleeves) {
     const o = Number(s.open || 0);
     const pq = Number(s.pending_quotes || 0);
     const alreadyLive = liveActiveSet.has(s.sleeve);
-    const isGrad = Boolean(!s.is_paused && (s.tier_tag === 'PROMOTED' || s.is_live || (alreadyLive && l === 0 && w >= 8)));
-    const isNear = Boolean(!s.is_paused && !isGrad && !alreadyLive && l === 0 && w >= 4 && w < 8);
-    const isTest = Boolean(!s.is_paused && !isGrad && !alreadyLive && l === 0 && (w > 0 || o > 0 || pq > 0 || s.is_v6 || s.is_machine_gun));
+    const isShadowQuar = Boolean(
+      s.is_shadow_quarantined !== undefined
+        ? s.is_shadow_quarantined
+        : (s.is_paused && !s.is_rectifiable)
+    );
+    const isLivePausedOnly = Boolean(s.is_paused && !isShadowQuar);
+    const isRect = Boolean(s.is_rectifiable);
+    const isGrad = Boolean(!s.is_paused && !isShadowQuar && (s.tier_tag === 'PROMOTED' || s.is_live || (alreadyLive && l === 0 && w >= 8)));
+    const isNear = Boolean(!isShadowQuar && !isGrad && !alreadyLive && l === 0 && w >= 4 && w < 8);
+    const isTest = Boolean(!isShadowQuar && !isGrad && (!alreadyLive || isLivePausedOnly || isRect) && (w > 0 || o > 0 || pq > 0 || s.is_v6 || s.is_machine_gun || isRect));
     let stLbl = 'TESTING G8';
     let stCls = 'pill-info';
-    if (s.is_paused) { stLbl = 'QUARANTINED'; stCls = 'pill-muted'; }
+    if (isShadowQuar) { stLbl = 'QUARANTINED'; stCls = 'pill-muted'; }
     else if (!s.is_paused && (isGrad || (alreadyLive && l === 0))) { stLbl = 'GRAD -> LIVE'; stCls = 'pill-ok'; }
-    else if (l > 0) { stLbl = 'REVOKED (>0L)'; stCls = 'pill-bad'; }
+    else if (l > 0 && !isRect) { stLbl = 'REVOKED (>0L)'; stCls = 'pill-bad'; }
     else if (isNear) { stLbl = `NEAR 8/8 (${w}/8)`; stCls = 'pill-warn'; }
+    else if (s.rectification_category === 'RECOVERED_SHADOW') { stLbl = 'RECOVERED SHDW'; stCls = 'pill-ok'; }
+    else if (s.rectification_category === 'RECTIFIABLE_EXECUTION') { stLbl = 'RECTIFIABLE'; stCls = 'pill-mg'; }
+    else if (s.rectification_category === 'V2_GATED_PCL002') { stLbl = 'V2 SHADOW'; stCls = 'pill-info'; }
+    else if (s.rectification_category === 'GATED_NAV_500') { stLbl = 'GATED >$500'; stCls = 'pill-warn'; }
+    else if (isLivePausedOnly) { stLbl = 'SHADOW TEST'; stCls = 'pill-info'; }
     else if (s.is_machine_gun) { stLbl = 'MG SHADOW'; stCls = 'pill-mg'; }
     else if (s.is_v6) { stLbl = 'V6 SHADOW'; stCls = 'pill-info'; }
     const v6Suffix = v6Meta && Number(v6Meta.evaluated || 0) > 0
       ? ` • ${Number(v6Meta.evaluated).toLocaleString()} eval/${v6Meta.opportunities_found || 0} hits`
       : '';
+    const scW = Number(s.scorecard_wins || 0);
+    const scL = Number(s.scorecard_losses || 0);
+    const scSuffix = (scW + scL > 0 && (scW !== w || scL !== l)) ? ` • sc:${scW}W/${scL}L` : '';
+    const gateTag = s.rectification_gate ? ` • ${s.rectification_gate}` : '';
     synthRows.push({
       sleeve: s.sleeve,
       stage_lbl: stLbl,
@@ -6162,14 +6349,18 @@ function renderA124Sleeves(sleeves) {
       wins: w,
       losses: l,
       grad8_pct: Number(s.grad8_pct ?? (l === 0 ? Math.min(100, Math.round(100 * Math.min(w, 8) / 8)) : 0)),
-      grad8_progress: String(s.grad8_progress || '') + v6Suffix,
+      grad8_progress: String(s.grad8_progress || '') + v6Suffix + scSuffix + gateTag,
       t1000_pnl_usd: Number(s.t1000_pnl_usd || 0),
       is_testing: isTest,
       is_graduated: isGrad,
       is_v6: Boolean(s.is_v6),
       is_paused: Boolean(s.is_paused),
-      sort_prio: isNear ? 0 : (o > 0 || pq > 0 ? 3 : (w > 0 && l === 0 ? 4 : (s.is_v6 ? 5 : 6))),
-      desc: v6Meta ? v6Meta.desc : `Alpha-124 Shadow Validation (${s.grad8_progress || '8/8 Gate'})`
+      is_rectifiable: isRect,
+      is_shadow_quarantined: isShadowQuar,
+      rectification_category: s.rectification_category || '',
+      rectification_gate: s.rectification_gate || '',
+      sort_prio: isNear ? 0 : (o > 0 || pq > 0 ? 1 : (w > 0 && l === 0 ? 2 : (s.rectification_category === 'RECOVERED_SHADOW' ? 3 : (s.rectification_category === 'RECTIFIABLE_EXECUTION' ? 4 : (isRect ? 5 : (isShadowQuar ? 8 : 6)))))),
+      desc: s.rectification_note || (v6Meta ? v6Meta.desc : `Alpha-124 Shadow Validation (${s.grad8_progress || '8/8 Gate'})`)
     });
   });
 
@@ -6192,6 +6383,9 @@ function renderA124Sleeves(sleeves) {
       is_graduated: false,
       is_v6: true,
       is_paused: false,
+      is_rectifiable: true,
+      is_shadow_quarantined: false,
+      rectification_gate: 'v6 Shadow -> 8/8',
       sort_prio: 5,
       desc: e.desc || 'v6 State-Dominance Shadow Engine'
     });
@@ -6213,31 +6407,41 @@ function renderA124Sleeves(sleeves) {
       is_graduated: false,
       is_v6: false,
       is_paused: true,
+      is_rectifiable: false,
+      is_shadow_quarantined: true,
       sort_prio: 9,
       desc: 'Directional OOS Paper Shadow (Hard-disabled in RISKLESS_PAA)'
     });
   }
 
   const testingOnly = synthRows.filter(r => r.is_testing);
+  const rectOnly = synthRows.filter(r => r.is_rectifiable);
   const gradOnly = synthRows.filter(r => r.is_graduated);
   const v6Only = synthRows.filter(r => r.is_v6);
+  const quarOnly = synthRows.filter(r => r.is_shadow_quarantined);
 
   const bFoc = document.getElementById('a124_flt_focus');
+  const bRec = document.getElementById('a124_flt_rectifiable');
   const bGrd = document.getElementById('a124_flt_grad');
   const bV6 = document.getElementById('a124_flt_v6');
+  const bQrn = document.getElementById('a124_flt_quarantined');
   const bAll = document.getElementById('a124_flt_all');
   if (bFoc) bFoc.textContent = `In Testing (${testingOnly.length})`;
+  if (bRec) bRec.textContent = `Rectifiable (${rectOnly.length})`;
   if (bGrd) bGrd.textContent = `Graduated 8/8 (${gradOnly.length})`;
   if (bV6) bV6.textContent = `v6 & XV (${v6Only.length})`;
+  if (bQrn) bQrn.textContent = `Quarantined (${quarOnly.length})`;
   if (bAll) bAll.textContent = `All (${synthRows.length})`;
 
   const stripEl = document.getElementById('a124_summary_strip');
   if (stripEl) {
-    const nearCnt = Number(a124.near_grad8_count ?? sleeves.filter(x => !x.is_paused && x.losses === 0 && x.wins >= 4 && x.wins < 8).length);
+    const nearCnt = Number(a124.near_grad8_count ?? sleeves.filter(x => !x.is_shadow_quarantined && x.losses === 0 && x.wins >= 4 && x.wins < 8).length);
+    const recovCnt = Number(a124.recovered_shadow_count ?? synthRows.filter(x => x.rectification_category === 'RECOVERED_SHADOW').length);
     const zlWins = Number(a124.zero_loss_wins_total ?? 0);
     const zlPnl = Number(a124.zero_loss_t1000_pnl_usd ?? 0);
     stripEl.innerHTML =
-      `<span class="sf-chip">Testing Pipeline: <b class="cyan">${testingOnly.length} Models</b> (<b class="amber">${nearCnt} Near-8/8 @ 4-7W</b>)</span>` +
+      `<span class="sf-chip">Testing Pipeline: <b class="cyan">${testingOnly.length} Models</b> (<b class="pos">${recovCnt} Recovered</b> &bull; <b class="amber">${nearCnt} Near-8/8</b>)</span>` +
+      `<span class="sf-chip">Rectifiable / Sound: <b class="cyan">${rectOnly.length}</b> &bull; Quarantined: <b class="warn">${quarOnly.length}</b></span>` +
       `<span class="sf-chip">Graduated 8/8 &rarr; Live: <b class="pos">${gradOnly.length}</b></span>` +
       `<span class="sf-chip">0-Loss Shadow Box Sim: <b class="pos">${zlWins}W/0L</b> (+$${zlPnl.toFixed(0)} T1k)</span>` +
       `<span class="sf-chip">Fam L Maker: <b>${flW}W/${flL}L</b> (<b class="cyan">${flPnl >= 0 ? '+' : ''}$${flPnl.toFixed(0)}</b>)</span>` +
@@ -6245,8 +6449,10 @@ function renderA124Sleeves(sleeves) {
   }
 
   let rows = testingOnly;
-  if (_a124Filter === 'grad') rows = gradOnly;
+  if (_a124Filter === 'rectifiable') rows = rectOnly;
+  else if (_a124Filter === 'grad') rows = gradOnly;
   else if (_a124Filter === 'v6') rows = v6Only;
+  else if (_a124Filter === 'quarantined') rows = quarOnly;
   else if (_a124Filter === 'all') rows = synthRows;
 
   rows = rows.slice().sort((a, b) => {
@@ -6667,7 +6873,7 @@ async function refreshNow(force=false) {
 
     const liveActSet = new Set((pm.live_strategies || []).filter(s => s.is_active_riskless).map(s => s.sleeve));
     const liveModCnt = liveActSet.size;
-    const testA124Cnt = (a124.sleeves || []).filter(s => !s.is_paused && !(s.tier_tag === 'PROMOTED' || s.is_live) && !liveActSet.has(s.sleeve) && s.losses === 0 && (s.wins > 0 || s.open > 0 || s.pending_quotes > 0 || s.is_v6 || s.is_machine_gun)).length;
+    const testA124Cnt = (a124.sleeves || []).filter(s => !s.is_shadow_quarantined && !(s.tier_tag === 'PROMOTED' || s.is_live) && !liveActSet.has(s.sleeve) && (s.wins > 0 || s.open > 0 || s.pending_quotes > 0 || s.is_v6 || s.is_machine_gun || s.is_rectifiable)).length;
     const v6ExtraCnt = ((d.v6_expansion || {}).engines || []).filter(e => !(a124.sleeves || []).some(s => s.sleeve === e.strategy_id)).length;
     const flMkr = (d.full_throttle || {}).family_l_maker_shadow || {};
     const hasFlMod = Boolean(flMkr.enabled || Number(flMkr.resting_passive_quotes_count || 0) > 0 || Number(flMkr.filled_hedged_locks_count || 0) > 0);
@@ -6700,7 +6906,7 @@ async function refreshNow(force=false) {
       <div class="card">
         <div class="label">Live vs Shadow Model Fleet</div>
         <div class="val pos">${liveModCnt} Live &bull; <span class="cyan">${testModCnt} Testing</span></div>
-        <div class="sub">Grad 8/8: <b class="pos">${a124.promoted_count ?? 0}</b> &bull; Near-G8: <b class="amber">${a124.near_grad8_count ?? 0}</b> &bull; Radar: <b>${(radSum.active_markets_scanned || 0).toLocaleString()} mkts</b> (<b class="cyan">${Number(radSum.top_bps_per_hr || 0).toFixed(0)} bps/h</b>)</div>
+        <div class="sub">Grad 8/8: <b class="pos">${a124.promoted_count ?? 0}</b> &bull; Rectifiable: <b class="cyan">${a124.rectifiable_count ?? 0}</b> &bull; Near-G8: <b class="amber">${a124.near_grad8_count ?? 0}</b> &bull; Radar: <b>${(radSum.active_markets_scanned || 0).toLocaleString()} mkts</b> (<b class="cyan">${Number(radSum.top_bps_per_hr || 0).toFixed(0)} bps/h</b>)</div>
       </div>
       <div class="card">
         <div class="label">Fleet, Latency &amp; Accounting</div>
@@ -6864,13 +7070,154 @@ def _build_persistent_daemon_py(probe_src: str) -> str:
     )
 
 
+_CLIENT_RECTIFIABLE_SHADOW_CATALOG: Dict[str, Dict[str, str]] = {
+    "S2_EXACT_TWAP_LOCK": {"category": "RECOVERED_SHADOW", "gate": "RTDS OK -> 8/8", "note": "Chainlink 60s TWAP openPrice + Student-t(df=5) fixed; unquarantined in shadow -> needs 8/8 clean shadow before enable_s2_twap_lock_live"},
+    "S2_RTDS_EXACT_TWAP_INTEGRATOR": {"category": "RECOVERED_SHADOW", "gate": "RTDS Mir -> 8/8", "note": "Shadow mirroring & maker tracking ([0.50, 0.997], min_tte_cancel=2s) fixed in alpha124+pv2; prove 8/8 0L before live"},
+    "ZF_INTRADAY_MAKER_BOX": {"category": "RECOVERED_SHADOW", "gate": "EXP-PM-409 Sim", "note": "Fixed _hydrate_state wipe + sleeve tag; conditional shadow eval (1W/2L pre-EXP-PM-409) — needs 0-scratch maker-FOK shield"},
+    "FAMILY_L_MAKER_FOK_ENVELOPE": {"category": "RECTIFIABLE_EXECUTION", "gate": "Maker-FOK Orch", "note": "v7 Mode 4B principal-bounded Maker+FOK hedge (0% fee + 15-25% rebate; Fam L shadow +$8.30); needs stateful Maker-FOK orchestrator live"},
+    "V8_FLASH_SPLIT_OVERROUND": {"category": "RECTIFIABLE_EXECUTION", "gate": "Pre-Split / 3xBid", "note": "Paused after -$0.36 3.5s split race; rectifiable via pre-settled inventory + batch PostOrdersV2 FOK sweeps"},
+    "CTF_OVERROUND_MINT_SELL": {"category": "RECOVERED_SHADOW", "gate": "Pre-Split Inv", "note": "Protocol V2 Pillar 6 shadow active; live needs pre-split inventory / atomic PostOrdersV2 to avoid 3.5s split race"},
+    "PRE_SPLIT_OVERROUND_MACHINE_GUN": {"category": "RECTIFIABLE_EXECUTION", "gate": "Pre-Split Safe", "note": "$12 BTC 15m/5m pre-split gun; rectifiable strictly with atomic dual FOK bid sweeps (dual maker asks off)"},
+    "LP_2A_COVER_FLOOR_COMPLETE_SET": {"category": "RECTIFIABLE_EXECUTION", "gate": "OPT-007 Preempt", "note": "PCL-011 disabled due to 0 fills/$100 squat/Relayer burn; rectifiable via OPT-007 dynamic idle auto-merge preemption"},
+    "W_PRUNE1_DEAD_NO_BOND": {"category": "RECOVERED_SHADOW", "gate": "Wx Maker Off", "note": "Taker active live; weather maker disabled (enable_wprune1_weather_maker_live=false) — wired to shadow BANKROLL_TICKETS"},
+    "W_PRUNE1_NR0_BASKET": {"category": "RECOVERED_SHADOW", "gate": "D-007 >=$500", "note": "Wired to pv2 Pillar 7 shadow; >=3-leg basket live-blocked <$500 NAV (D-007) unless atomic NegRisk"},
+    "W_SOLAR1_POST_2351_LOCK": {"category": "RECOVERED_SHADOW", "gate": "Dual METAR -> 8/8", "note": "Wired to pv2 Pillar 7 + BANKROLL_TICKETS; requires dual WU+METAR & D-006 confirmation"},
+    "W1_SOLAR_PEAK_LOCK": {"category": "SHADOW_SOUND", "gate": "Dual METAR 1W/0L", "note": "1W/0L scorecard; station diurnal lock active in shadow awaiting 8/8 graduation"},
+    "W1_LOW_TROUGH_LOCK": {"category": "SHADOW_SOUND", "gate": "T+1 Buffer 1W/0L", "note": "1W/0L scorecard; diurnal low-trough lock active in shadow awaiting 8/8"},
+    "W_PRUNE1_METAR_SLATE_ARB": {"category": "SHADOW_SOUND", "gate": "METAR Slate 8/8", "note": "Full weather slate Dutch arb active in shadow"},
+    "W3_WEATHER_SLATE_ARB": {"category": "SHADOW_SOUND", "gate": "METAR Slate 8/8", "note": "Weather slate complete-set arb active in shadow"},
+    "EQ1_PYTH_EQUITY_DOMINANCE_BOX": {"category": "RECOVERED_SHADOW", "gate": "PCL-002 -> 8/8", "note": "Protocol V2 Pillar 1 (0% Pyth equity strike monotonicity) wired to shadow; gated live by PCL-002"},
+    "B1_INTRADAY_ONETOUCH_NOON_BOX": {"category": "RECOVERED_SHADOW", "gate": "PCL-002 -> 8/8", "note": "Protocol V2 Pillar 2 (same-oracle touch-YES + noon-NO) wired to shadow; gated live by PCL-002"},
+    "CAL1_RB_N5_CUMULATIVE_BOX": {"category": "RECOVERED_SHADOW", "gate": "PCL-002 -> 8/8", "note": "Protocol V2 Pillar 4b cumulative deadline ladder wired to shadow; prove >=8/8 before R0 live split"},
+    "MENTION1_CUMULATIVE_LADDER_BOX": {"category": "RECOVERED_SHADOW", "gate": "PCL-002 -> 8/8", "note": "Protocol V2 Pillar 4 cumulative mention count box wired to shadow; gated live by PCL-002"},
+    "NR4_EXHAUSTION_TAIL_YES_CONVERT": {"category": "RECOVERED_SHADOW", "gate": "NegRisk Atomic", "note": "Protocol V2 Pillar 3 tail convert wired to shadow via record_shadow_instant_negrisk_convert"},
+    "NR4_OPTIMAL_CHANNEL_CONVERT": {"category": "RECOVERED_SHADOW", "gate": "NegRisk Atomic", "note": "Optimal channel NegRisk conversion wired to shadow"},
+    "NR5_OVERROUND_ALL_YES_SELL": {"category": "RECOVERED_SHADOW", "gate": "NegRisk Atomic", "note": "Protocol V2 Pillar 3 NegRisk all-YES / lottery freeroll wired to shadow"},
+    "NR5_LOTTERY_FREEROLL_CONVERT": {"category": "RECOVERED_SHADOW", "gate": "NegRisk Atomic", "note": "Lottery freeroll NegRisk convert wired to shadow"},
+    "TW1_COUNTING_TRUNCATION_AND_BOX": {"category": "RECOVERED_SHADOW", "gate": "PCL-002 -> 8/8", "note": "Protocol V2 counting truncation YES slate wired to alpha124 TW1 shadow branch"},
+    "UMA_READY1_LIVENESS_PRIORITY": {"category": "V2_GATED_PCL002", "gate": "PCL-002 R0 Split", "note": "True R0 expired-challenge OO instant redemption; currently inside PCL-002 PROTOCOL_V2_MATH_SLEEVES"},
+    "HALFTIME_FREEZE_OFFSET_BOX": {"category": "V2_GATED_PCL002", "gate": "PCL-002 -> 8/8", "note": "Protocol V2 halftime freeze + OT parity box; awaiting 8/8 shadow proof"},
+    "NR6_CROSS_SLATE_SURJECTION_BOX": {"category": "V2_GATED_PCL002", "gate": "PCL-002 -> 8/8", "note": "Protocol V2 disjoint subset surjection box; awaiting 8/8 shadow proof"},
+    "DC1_DOUBLE_CHANCE_1X2_PARITY": {"category": "RECOVERED_SHADOW", "gate": "90m Rule -> 8/8", "note": "True R1 (90m+stoppage vs OT rule parity); wired to pv2 Pillar 5 shadow (2-leg & 3-way)"},
+    "LP_COMP1_SPORTS_TRIANGLES": {"category": "RECOVERED_SHADOW", "gate": "Pre-Game -> 8/8", "note": "Cross-market sports triangles wired to pv2 Pillar 5 shadow; pre-game + void-rule check"},
+    "NR0_ZERO_FEE_SLATE_ARB": {"category": "GATED_NAV_500", "gate": "D-007 >=$500", "note": "3W/0L scorecard R0 slate arb; D-007 >=3-leg gate unlocks at >=$500 NAV or atomic NegRisk"},
+    "NR0_ALL_YES_COMPLETE_SET": {"category": "GATED_NAV_500", "gate": "D-007 >=$500", "note": "Closed NegRisk all-YES underround; unlocks at >=$500 NAV or atomic batch"},
+    "NR3_SYNTHETIC_ALL_YES_OVR": {"category": "GATED_NAV_500", "gate": "Atomic NR3 >$500", "note": "2x splitPosition + convertPositions + batch sell; requires Safe multicall + >=$500 NAV"},
+    "NR_CONV_NO_BASKET_ARB": {"category": "GATED_NAV_500", "gate": "D-007 >=$500", "note": "Multi-leg NO convert basket; requires atomic adapter or >=$500 NAV"},
+    "CM_B3_PYTH_BARRIER_BOX": {"category": "SHADOW_SOUND", "gate": "Pyth Depth 5W/0L", "note": "5W/0L scorecard Pyth barrier box; live paused for thin-book legging guard"},
+    "CM_B2_PYTH_SESSION_NO_LOCK": {"category": "SHADOW_SOUND", "gate": "RTH 16:00 ET OK", "note": "Hardened RTH end_ts <= 16:00 ET session guard; active in shadow to prove 8/8"},
+    "B3_BARRIER_MONO_BOX": {"category": "SHADOW_SOUND", "gate": "Same-Window 8/8", "note": "Barrier strike monotonicity pair active in shadow"},
+    "B4_TOUCHED_BARRIER_WICK_LOCK": {"category": "SHADOW_SOUND", "gate": "Opt-In startDate", "note": "m.startDate + 1.0005 buffer verified; opt-in PM_UNQUARANTINE_B4_WICK_LOCK=1"},
+    "GAS1_AAA_GASOLINE_LOCK": {"category": "SHADOW_SOUND", "gate": "AAA Buffer -> 8/8", "note": "True R1 rounding cushion around AAA report; sound in shadow"},
+    "TEN1_TENNIS_RETIREMENT_SAFE_SET_CORRIDOR": {"category": "SHADOW_SOUND", "gate": "BO5 Veto -> 8/8", "note": "Hardened Grand Slam Men's Singles BO5 veto; active in shadow"},
+    "LP1_NFL_EXACT_MARGIN_AND_ML_SPREAD_BOX": {"category": "SHADOW_SOUND", "gate": "Pre-Game 5W/0L", "note": "5W/0L scorecard; NFL pre-game margin/ML box active in shadow"},
+    "LP2_ELECTION_AND_CONDITIONAL_IMPLICATION_DAG": {"category": "SHADOW_SOUND", "gate": "DAG Proof -> 8/8", "note": "Conditional implication DAG active in shadow"},
+    "SP4_INGAME_MILESTONE_IRREVERSIBLE_LOCK": {"category": "SHADOW_SOUND", "gate": "SubMode 3B .5", "note": "1W/0L scorecard; Sub-Mode 3B .5-hook corridor sound (3A stat risk blocked)"},
+    "SP4_SUBPERIOD_CLINCH_AND_PROP_EXPANSION": {"category": "SHADOW_SOUND", "gate": "1/8 -> 8/8", "note": "1W/0L scorecard; subperiod clinch accumulating in shadow"},
+    "API1_ESPORTS_BO3_MAP1_HANDICAP_LOCK": {"category": "SHADOW_SOUND", "gate": "BO3 Interm -> 8/8", "note": "Esports Bo3 forfeit-immune corridor active in shadow"},
+    "SUM1_FRECHET_SUM_TRIANGLES": {"category": "SHADOW_SOUND", "gate": "D-007 >=$500", "note": "3-leg Frechet sum triangles active in shadow"},
+    "NFL_PRP1_MILESTONE_AND_MAX_LOCKS": {"category": "SHADOW_SOUND", "gate": "Pre-Game -> 8/8", "note": "NFL prop polish middles active in shadow"},
+    "XV_INTRA_SPLIT_MERGE": {"category": "GATED_NAV_500", "gate": "168h Stage G", "note": "Stage G cross-venue split-merge shadow; unlocks after 168h cert, >=$500 NAV & CA-ON"},
+    "XV_TAKER_BOX_OR_CORRIDOR": {"category": "GATED_NAV_500", "gate": "168h Stage G", "note": "Stage G cross-venue taker corridor; unlocks after 168h cert, >=$500 NAV & CA-ON"},
+    "XV_SUBSET_NO_BOX": {"category": "GATED_NAV_500", "gate": "168h Stage G", "note": "Cross-venue m=2 subset NO box; Stage G shadow"},
+    "XV_FX_INVARIANT_CAD_USD_BOX": {"category": "GATED_NAV_500", "gate": "168h + CA-ON", "note": "STX CAD <-> ForecastEx USD invariant box; Stage G shadow"},
+    "DERIBIT_VERTICAL_SUPER_REP": {"category": "GATED_NAV_500", "gate": "Stage G / Deribit", "note": "Deribit USDC vertical super-replication; Stage G shadow"},
+    "XV_HALFTIME_FREEZE_CORRIDOR": {"category": "GATED_NAV_500", "gate": "168h Stage G", "note": "Cross-venue .5-hook halftime freeze corridor; Stage G shadow"},
+    "HEDGED_PRESPLIT_CONV_GUN": {"category": "GATED_NAV_500", "gate": "Pre-Conv + Safe", "note": "Closed NegRisk NR3 pre-converted overround + shadow split"},
+    "YIELD_STACKED_CARRY_BOX": {"category": "GATED_NAV_500", "gate": "168h + CA-ON", "note": "Yield-stacked carry box; Stage G shadow"},
+}
+
+_CLIENT_QUARANTINE_DEFECT_NOTES: Dict[str, tuple[str, str]] = {
+    "D1_MAKER_ANCHOR_BOX": ("Defect: Leg-2 Fade (1W/2L)", "Non-atomic Leg-1 passive anchor fills suffer Leg-2 ask fade (MAKER_ANCHOR_UNHEDGED_SCRATCH)"),
+    "ZERO_FEE_MAKER_ANCHOR_BOX": ("Defect: Leg-2 Fade (0W/2L)", "0W/2L scorecard loss; non-atomic Leg-2 hedge walks before fill confirmation"),
+    "P1_PREOPEN_MAKER_STRADDLE": ("Defect: Open Vol (8W/20L)", "Unhedged two-sided pre-open straddle suffers toxic directional fills on open spikes"),
+    "MKR_REWARD_LOCKED_CARRY": ("Defect: Unhedged Midbook", "Midbook single-sided quoting below 0.995 lock carries binary tail risk without hedge"),
+    "B1_CONVEX_TAIL_YES": ("Non-Arb: Tail Directional", "OTM convex tail buying relies on probability forecast (0% conversion)"),
+    "W2_ENSEMBLE_VALUE": ("Non-Arb: Forecast (2W/22L)", "Weather ensemble forecast dispersion is directional; superseded by W_PRUNE1/W_SOLAR1"),
+    "W2_MAKER_OVERROUND": ("Non-Arb: Forecast (5W/9L)", "Weather maker overround forecast dispersion is directional (5W/9L)"),
+    "M1_SVI_MAKER_SCALP": ("Non-Arb: SVI Scalp (2W/3L)", "SVI vol-surface scalping carries directional/adverse-selection risk"),
+    "M2_STRIKE_CONVERGENCE": ("Non-Arb: SVI Vol Surface", "SVI strike convergence model quarantined for negative EV"),
+    "M4_SHOCK_STRIKE_CATCHUP": ("Non-Arb: Shock (17W/64L)", "Post-shock catchup directional latency play (17W/64L)"),
+    "S5M_CHAINLINK_SNIPER": ("Latency Directional Sniper", "5m Chainlink latency sniper relies on speed rather than guaranteed payoff dominance"),
+    "D1_REBATE_MAKER_CANARY": ("Negative EV Net Rebates", "Maker rebates do not offset adverse-selection toxic flow on 5m/15m crypto legs"),
+}
+
+
+def _enrich_snapshot_client_side(doc: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    if not isinstance(doc, dict):
+        return doc
+    a124 = doc.get("alpha124")
+    if not isinstance(a124, dict):
+        return doc
+    slv_rows = a124.get("sleeves")
+    if not isinstance(slv_rows, list):
+        return doc
+    rect_cnt = 0
+    recov_cnt = 0
+    shdw_act_cnt = 0
+    shdw_quar_cnt = 0
+    for r in slv_rows:
+        if not isinstance(r, dict):
+            continue
+        slv = str(r.get("sleeve") or "")
+        is_shdw_q = bool(r.get("is_shadow_quarantined"))
+        is_paused = bool(r.get("is_paused"))
+        is_v6 = bool(r.get("is_v6"))
+        rect_meta = _CLIENT_RECTIFIABLE_SHADOW_CATALOG.get(slv)
+        q_meta = _CLIENT_QUARANTINE_DEFECT_NOTES.get(slv)
+        is_rect = bool(rect_meta is not None and not is_shdw_q)
+        if is_shdw_q and slv == "S2_EXACT_TWAP_LOCK":
+            is_rect = True
+        rect_cat = (
+            (rect_meta or {}).get("category", "")
+            if is_rect
+            else ("QUARANTINED_DEFECT" if is_shdw_q else ("SHADOW_MONITORING" if is_paused else "ACTIVE_OR_GRADUATED"))
+        )
+        rect_gate = (
+            (rect_meta or {}).get("gate", "")
+            if is_rect
+            else ((q_meta[0] if q_meta else "Quarantined") if is_shdw_q else "")
+        )
+        rect_note = (
+            (rect_meta or {}).get("note", "")
+            if is_rect
+            else ((q_meta[1] if q_meta else "Quarantined in shadow daemon") if is_shdw_q else "")
+        )
+        if is_shdw_q:
+            shdw_quar_cnt += 1
+        else:
+            shdw_act_cnt += 1
+        if is_rect:
+            rect_cnt += 1
+            if rect_cat == "RECOVERED_SHADOW":
+                recov_cnt += 1
+            if is_paused and not is_v6 and r.get("tier_tag") == "PAUSED":
+                r["tier_tag"] = "SHADOW"
+        r["is_rectifiable"] = is_rect
+        r["rectification_category"] = rect_cat
+        r["rectification_gate"] = rect_gate
+        r["rectification_note"] = rect_note
+    slv_rows.sort(key=lambda r: (
+        0 if r.get("tier_tag") == "PROMOTED" else (1 if r.get("tier_tag") == "MACHINE_GUN" else (2 if r.get("is_live") else (5 if r.get("is_shadow_quarantined") else (3 if (int(r.get("wins", 0)) > 0 or int(r.get("open", 0)) > 0 or int(r.get("pending_quotes", 0)) > 0 or r.get("is_rectifiable")) else 4)))),
+        -(int(r.get("wins", 0)) if int(r.get("losses", 0)) == 0 else -100),
+        -(1 if r.get("is_rectifiable") else 0),
+        -int(r.get("scorecard_wins", 0)),
+        -float(r.get("t1000_pnl_usd", 0.0)),
+    ))
+    a124["rectifiable_count"] = rect_cnt
+    a124["recovered_shadow_count"] = recov_cnt
+    a124["shadow_active_count"] = shdw_act_cnt
+    a124["shadow_quarantined_count"] = shdw_quar_cnt
+    return doc
+
+
 def _decode_wire_line(line: str) -> Optional[Dict[str, Any]]:
     s = line.strip()
     if s.startswith("GZ:"):
         raw = zlib.decompress(base64.b64decode(s[3:])).decode("utf-8")
-        return json.loads(raw)
+        return _enrich_snapshot_client_side(json.loads(raw))
     if s.startswith("{"):
-        return json.loads(s)
+        return _enrich_snapshot_client_side(json.loads(s))
     return None
 
 
@@ -6882,8 +7229,10 @@ class SnapshotCache:
         start_bg: bool = False,
         idle_pause_sec: float = 45.0,
         idle_disconnect_sec: float = 300.0,
+        local_root: Optional[str] = None,
     ) -> None:
         self.host = host
+        self.local_root = local_root
         self.ttl_sec = ttl_sec
         self.idle_pause_sec = idle_pause_sec
         self.idle_disconnect_sec = idle_disconnect_sec
@@ -6894,7 +7243,7 @@ class SnapshotCache:
         self._wake_event = threading.Event()
         self._stream_proc: Optional[subprocess.Popen[str]] = None
         self._stream_q: "queue.Queue[Optional[str]]" = queue.Queue()
-        self._use_persistent = start_bg
+        self._use_persistent = False if local_root else start_bg
         if start_bg:
             t = threading.Thread(target=self._bg_loop, name="DominusSnapshotPoller", daemon=True)
             t.start()
@@ -7008,6 +7357,36 @@ class SnapshotCache:
             return None
 
     def _probe_once(self) -> Dict[str, Any]:
+        if self.local_root:
+            import contextlib
+            import io
+
+            prev_root = os.environ.get("DOMINUS_QUANT_ROOT")
+            prev_off = os.environ.get("DOMINUS_OFFLINE_PROBE")
+            os.environ["DOMINUS_QUANT_ROOT"] = str(self.local_root)
+            os.environ["DOMINUS_OFFLINE_PROBE"] = "1"
+            buf = io.StringIO()
+            try:
+                with contextlib.redirect_stdout(buf):
+                    exec(compile(REMOTE_PROBE_PY, "<dominus_local_probe>", "exec"), {"__name__": "__main__", "_PERSIST": {}})
+                for ln in reversed(buf.getvalue().splitlines()):
+                    decoded = _decode_wire_line(ln)
+                    if decoded is not None:
+                        self._last_data = decoded
+                        self._last_ts = time.time()
+                        return decoded
+                return {"error": "Local probe produced no JSON output"}
+            except Exception as exc:
+                return {"error": str(exc)}
+            finally:
+                if prev_root is None:
+                    os.environ.pop("DOMINUS_QUANT_ROOT", None)
+                else:
+                    os.environ["DOMINUS_QUANT_ROOT"] = prev_root
+                if prev_off is None:
+                    os.environ.pop("DOMINUS_OFFLINE_PROBE", None)
+                else:
+                    os.environ["DOMINUS_OFFLINE_PROBE"] = prev_off
         if self._use_persistent:
             stream_res = self._probe_via_persistent_stream()
             if stream_res is not None:
@@ -7305,12 +7684,20 @@ def format_cli_summary(d: Dict[str, Any]) -> str:
     _p(
         f" Alpha-124 & _grad8 : {a124.get('promoted_count', 0)} Live 8/8 | "
         f"Zero-Loss T1000 Shadow: +{a124.get('zero_loss_t1000_pnl_usd', 0):.2f} USD ({a124.get('zero_loss_wins_total', 0)}W/0L) | "
-        f"Near-Grad8: {a124.get('near_grad8_count', 0)} | Machine-Gun: {len(a124.get('machine_gun_sleeves') or [])} sleeves"
+        f"Near-Grad8: {a124.get('near_grad8_count', 0)} | Rectifiable: {a124.get('rectifiable_count', 0)} "
+        f"(Recovered={a124.get('recovered_shadow_count', 0)}, Quarantined={a124.get('shadow_quarantined_count', 0)}) | "
+        f"Machine-Gun: {len(a124.get('machine_gun_sleeves') or [])} sleeves"
     )
-    for s in (a124.get("sleeves") or [])[:8]:
+    _cli_slvs = list(a124.get("sleeves") or [])
+    _cli_top = [s for s in _cli_slvs if not s.get("is_shadow_quarantined") and (s.get("wins", 0) > 0 or s.get("open", 0) > 0 or s.get("pending_quotes", 0) > 0 or s.get("is_rectifiable"))][:14]
+    if not _cli_top:
+        _cli_top = _cli_slvs[:8]
+    for s in _cli_top:
+        _gate_s = f" [{s['rectification_gate']}]" if s.get("rectification_gate") else ""
+        _sc_s = f" (sc:{s.get('scorecard_wins', 0)}W/{s.get('scorecard_losses', 0)}L)" if (s.get("scorecard_wins", 0) + s.get("scorecard_losses", 0)) > 0 else ""
         _p(
-            f"   {s['sleeve']:42s} | Open={s['open']} | {s['wins']:2d}W/{s['losses']:2d}L | "
-            f"{s['grad8_progress']:16s} | T1000={s['t1000_pnl_usd']:+7.2f} USD"
+            f"   {s['sleeve']:42s} | Open={s['open']} | {s['wins']:2d}W/{s['losses']:2d}L{_sc_s} | "
+            f"{s['grad8_progress']:16s}{_gate_s} | T1000={s['t1000_pnl_usd']:+7.2f} USD"
         )
     paa = d.get("paa_autonomy") or {}
     if paa:
@@ -7611,27 +7998,30 @@ def main() -> None:
     parser.add_argument("--port", type=int, default=8787, help="Local HTTP dashboard port")
     parser.add_argument("--once", action="store_true", help="Print CLI summary once and exit")
     parser.add_argument("--json", action="store_true", help="Print raw JSON snapshot once and exit")
+    parser.add_argument("--local", action="store_true", help="Probe the local repository state instead of SSH host")
+    parser.add_argument("--local-root", default=None, help="Optional local repository root override when using --local")
     parser.add_argument("--reset-live-epoch", action="store_true", help="Anchor a fresh 0-baseline live tracking epoch on <host> and exit")
     parser.add_argument("--no-browser", action="store_true", help="Do not auto-open browser tab")
     args = parser.parse_args()
+    local_root = str(args.local_root or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))) if args.local else None
 
     if args.reset_live_epoch:
-        res = reset_remote_live_epoch(args.host)
+        res = reset_live_epoch_local(local_root) if local_root else reset_remote_live_epoch(args.host)
         print(json.dumps(res, indent=2))
         if res.get("error"):
             sys.exit(1)
         return
     if args.json:
-        cache = SnapshotCache(host=args.host, start_bg=False)
+        cache = SnapshotCache(host=args.host, start_bg=False, local_root=local_root)
         print(json.dumps(cache.get(force=True), indent=2))
         return
     if args.once:
-        cache = SnapshotCache(host=args.host, start_bg=False)
+        cache = SnapshotCache(host=args.host, start_bg=False, local_root=local_root)
         print_cli_summary(cache.get(force=True))
         return
 
     _reclaim_existing_dashboard_port(args.port)
-    cache = SnapshotCache(host=args.host, start_bg=True)
+    cache = SnapshotCache(host=args.host, start_bg=True, local_root=local_root)
     srv_ref: Dict[str, Any] = {"srv": None}
 
     class Handler(BaseHTTPRequestHandler):
@@ -7669,7 +8059,7 @@ def main() -> None:
                 and (self.client_address[0] in ("127.0.0.1", "::1"))
                 and str(self.headers.get("X-Dominus-Reset-Epoch") or "").strip() == "1"
             ):
-                res = reset_remote_live_epoch(args.host)
+                res = reset_live_epoch_local(local_root) if local_root else reset_remote_live_epoch(args.host)
                 code = 500 if res.get("error") else 200
                 if not res.get("error"):
                     cache.get(force=True)
@@ -7719,7 +8109,7 @@ def main() -> None:
     srv.daemon_threads = True
     print(
         f"Dominus Riskless PAA Command Center v6.3 running locally at {url} "
-        f"(host={args.host}, persistent gzipped SSH stream=5s, auto-sleep after 45s idle, Ctrl+C to stop)",
+        f"({'local=' + local_root if local_root else 'host=' + args.host + ', persistent gzipped SSH stream=5s, auto-sleep after 45s idle'}, Ctrl+C to stop)",
         flush=True,
     )
     if not args.no_browser:

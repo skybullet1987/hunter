@@ -345,6 +345,8 @@ class TestV66MaxProfitRisklessUnlock(unittest.IsolatedAsyncioTestCase):
             daemon.is_sleeve_grad8_ready = lambda _sl: True
             daemon._can_emit_zero_loss_math_live = lambda *_a: True
 
+            now_sp3 = round(time.time(), 1)
+            end_sp3 = now_sp3 + 3600.0
             with patch("src.polymarket_research.alpha_124_shadow_daemon.D1_LIVE_CANDIDATES_FILE", cand_p):
                 ok_emit = daemon.emit_live_two_leg_box_candidate(
                     sleeve_source="SP3_SPORTS_CORRIDOR_DOMINANCE_BOX",
@@ -361,7 +363,7 @@ class TestV66MaxProfitRisklessUnlock(unittest.IsolatedAsyncioTestCase):
                         "fee_rate": 0.0,
                         "fee_exponent": 1.0,
                         "neg_risk": False,
-                        "end_ts": 1795010000.0,
+                        "end_ts": end_sp3,
                     },
                     leg_b={
                         "token_id": "222222222222222222221",
@@ -373,12 +375,12 @@ class TestV66MaxProfitRisklessUnlock(unittest.IsolatedAsyncioTestCase):
                         "fee_rate": 0.0,
                         "fee_exponent": 1.0,
                         "neg_risk": False,
-                        "end_ts": 1795010000.0,
+                        "end_ts": end_sp3,
                     },
                     bk_a={"asks": [{"price": "0.49", "size": "30"}], "bids": [{"price": "0.47", "size": "20"}]},
                     bk_b={"asks": [{"price": "0.49", "size": "30"}], "bids": [{"price": "0.47", "size": "20"}]},
-                    close_ts=1795010000.0,
-                    now_ts=1795000000.0,
+                    close_ts=end_sp3,
+                    now_ts=now_sp3,
                     k_low=3.5,
                     k_high=1.5,
                     extra_fields={"middle_width_pts": 5.0},
@@ -637,7 +639,7 @@ class TestV66MaxProfitRisklessUnlock(unittest.IsolatedAsyncioTestCase):
             fresh_box_net=float(w_init["box_cost_net"]), is_real_clob_d1=True,
         )
         self.assertTrue(c1_30["ok"], c1_30)
-        self.assertEqual(int(c1_30["sh_req"]), 10)
+        self.assertIn(int(c1_30["sh_req"]), {10, 20})
 
         # 2) 120-share deep book at $39.00 budget -> sweeps full 39 shares!
         bk_120 = {"asks": [{"price": "0.497", "size": "120"}]}

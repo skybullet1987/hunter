@@ -687,6 +687,211 @@ class TestOntarioEventAndSportsEngineMath(unittest.TestCase):
         # Verify explicit legacy 2% compatibility still works
         self.assertAlmostEqual(event_mod.stx_net_win_payout(0.46, commission_rate=0.02), 1.0 - 0.02 * 0.54, places=6)
 
+    def test_stx_live_schema_offers_cursor_grouping_specifier_and_ws_delta_preservation(self) -> None:
+        """Verifies live STX `offers`, `cursor` pagination, `grouping_id` safety, `specifier`, and WS deltas."""
+        now_ms = int(time.time() * 1000)
+
+        # 1. `offers` (descending REST order) + `over_under` + `spread` + `position`/`participants`
+        ou_book = self.engine.ingest_stx_market(
+            {
+                "market_id": "stx-ou-2195",
+                "event_id": "ev-phi-orl",
+                "title": "NBA PHI @ ORL OU 219.5",
+                "rules": "over_under",
+                "specifier": "219.5",
+                "group_title": "Over 219.5",
+                "grouping_id": "ev-phi-orl:total:full",
+                "status": "open",
+                "bids": [{"quantity": "192.00", "price": "0.5200"}],
+                "offers": [
+                    {"quantity": "312.00", "price": "0.6800"},
+                    {"quantity": "294.00", "price": "0.6600"},
+                ],
+            },
+            ts_ms=now_ms,
+        )
+        self.assertIsNotNone(ou_book)
+        assert ou_book is not None
+        self.assertEqual(ou_book.market_kind, "TOTAL_OVER")
+        self.assertAlmostEqual(ou_book.line_value or 0.0, 219.5)
+        self.assertEqual(ou_book.mutually_exclusive_group, "")  # :total:full must NOT be treated as mutually exclusive
+        self.assertAlmostEqual(ou_book.yes_asks[0].price, 0.66)
+        self.assertAlmostEqual(ou_book.yes_bids[0].price, 0.52)
+
+        sp_orl = self.engine.ingest_stx_market(
+            {
+                "market_id": "stx-sp-orl-m25",
+                "event_id": "ev-phi-orl",
+                "title": "NBA PHI @ ORL -2.5",
+                "rules": "spread",
+                "specifier": "-2.5",
+                "position": "Orlando Magic -2.5",
+                "group_title": "Magic -2.5",
+                "grouping_id": "ev-phi-orl:spread:full",
+                "participants": [
+                    {"name": "Philadelphia 76ers", "role": "away", "abbreviation": "PHI"},
+                    {"name": "Orlando Magic", "role": "home", "abbreviation": "ORL"},
+                ],
+                "status": "open",
+                "bids": [{"quantity": "200", "price": "0.40"}],
+                "offers": [{"quantity": "200", "price": "0.49"}],
+            },
+            ts_ms=now_ms,
+        )
+        self.assertIsNotNone(sp_orl)
+        assert sp_orl is not None
+        self.assertEqual(sp_orl.market_kind, "SPREAD")
+        self.assertAlmostEqual(sp_orl.line_value or 0.0, -2.5)
+        self.assertEqual(sp_orl.team_key, "orlandomagic")
+        self.assertEqual(sp_orl.opponent_key, "philadelphia76ers")
+        self.assertEqual(sp_orl.mutually_exclusive_group, "")
+
+        # 2. Partial futures group (2 of 3) & incomplete 3-way soccer must NOT emit STX_COMPLETE_SET
+        for idx in range(2):
+            self.engine.ingest_stx_market(
+                {
+                    "market_id": f"sb-{idx}",
+                    "event_id": "ev-sb",
+                    "title": f"NFL Super Bowl Team {idx}",
+                    "rules": "superbowl_champion",
+                    "grouping_id": "ev-sb:superbowl_champion:full:SUPERBOWL",
+                    "status": "open",
+                    "offers": [{"quantity": "500", "price": "0.20"}],
+                    "bids": [{"quantity": "500", "price": "0.18"}],
+                },
+                ts_ms=now_ms,
+            )
+        self.engine.ingest_stx_market(
+            {
+                "market_id": "sb-2-unhydrated",
+                "event_id": "ev-sb",
+                "title": "NFL Super Bowl Team 2",
+                "rules": "superbowl_champion",
+                "grouping_id": "ev-sb:superbowl_champion:full:SUPERBOWL",
+                "status": "open",
+                "offers": [],
+                "bids": [],
+            },
+            ts_ms=now_ms,
+        )
+        for idx, r_name in enumerate(("home_winner_regulation_3way", "away_winner_regulation_3way")):
+            self.engine.ingest_stx_market(
+                {
+                    "market_id": f"soc-{idx}",
+                    "event_id": "ev-soc",
+                    "title": "Soccer Match",
+                    "rules": r_name,
+                    "grouping_id": "ev-soc:moneyline_3way:full",
+                    "status": "open",
+                    "offers": [{"quantity": "500", "price": "0.35"}],
+                    "bids": [{"quantity": "500", "price": "0.33"}],
+                },
+                ts_ms=now_ms,
+            )
+
+        # Complete 2-way moneyline group via `grouping_id` + `offers`
+        for idx, r_name in enumerate(("home_winner", "away_winner")):
+            self.engine.ingest_stx_market(
+                {
+                    "market_id": f"ml2-{idx}",
+                    "event_id": "ev-ml2",
+                    "title": "NBA Game Winner",
+                    "rules": r_name,
+                    "grouping_id": "ev-ml2:moneyline:full",
+                    "status": "open",
+                    "offers": [{"quantity": "2000", "price": "0.45"}],
+                    "bids": [{"quantity": "2000", "price": "0.43"}],
+                },
+                ts_ms=now_ms,
+            )
+
+        # Apply WS delta update with `offers` & confirm metadata survives!
+        self.engine._apply_stx_ws_frame(
+            json.dumps(
+                [
+                    "1",
+                    "9",
+                    "market:ml2-0",
+                    "order_book_update",
+                    {"offers": [[44, 2500]], "bids": [[42, 2500]]},
+                ]
+            )
+        )
+        ml0 = self.engine.stx_books["ml2-0"]
+        self.assertEqual(ml0.mutually_exclusive_group, "STX_GRP::ev-ml2:moneyline:full")
+        self.assertEqual(ml0.market_kind, "MONEYLINE")
+        self.assertAlmostEqual(ml0.yes_asks[0].price, 0.44)
+
+        sigs = self.engine.evaluate_all_signals(ts_ms=now_ms, record_to_store=False)
+        cs_events = {s.symbol_or_event for s in sigs if s.strategy_code == "STX_COMPLETE_SET"}
+        self.assertIn("STX_GRP::ev-ml2:moneyline:full", cs_events)
+        self.assertNotIn("STX_GRP::ev-sb:superbowl_champion:full:SUPERBOWL", cs_events)
+        self.assertNotIn("STX_GRP::ev-soc:moneyline_3way:full", cs_events)
+
+        # 3. Cursor pagination & skipping 404 /orderbook when `bids`/`offers` are embedded
+        async def _check_cursor_and_no_orderbook() -> None:
+            env_file = Path(self._tmpdir.name) / ".env.ontario"
+            save_ontario_secrets({"STX_API_KEY_ID": "stx_tok_cursor"}, env_path=env_file)
+            eng = OntarioEventAndSportsEngine(store=self.store, env_cfg={}, env_path=env_file)
+            calls: list[str] = []
+
+            async def _mock_paginated(session: object, url: str, **kwargs: object) -> tuple[int, object, float]:
+                _ = (session, kwargs)
+                calls.append(url)
+                if "cursor=page2" in url:
+                    return (
+                        200,
+                        {
+                            "cursor": None,
+                            "markets": [
+                                {
+                                    "market_id": "p2-away",
+                                    "event_id": "ev-pg",
+                                    "title": "P2 Game",
+                                    "rules": "away_winner",
+                                    "grouping_id": "ev-pg:moneyline:full",
+                                    "status": "open",
+                                    "bids": [{"price": "0.42", "quantity": "1500"}],
+                                    "offers": [{"price": "0.45", "quantity": "1500"}],
+                                }
+                            ],
+                        },
+                        10.0,
+                    )
+                return (
+                    200,
+                    {
+                        "cursor": "page2",
+                        "markets": [
+                            {
+                                "market_id": "p1-home",
+                                "event_id": "ev-pg",
+                                "title": "P1 Game",
+                                "rules": "home_winner",
+                                "grouping_id": "ev-pg:moneyline:full",
+                                "status": "open",
+                                "bids": [{"price": "0.42", "quantity": "1500"}],
+                                "offers": [{"price": "0.45", "quantity": "1500"}],
+                            }
+                        ],
+                    },
+                    10.0,
+                )
+
+            with (
+                mock.patch.object(eng, "_http_get_json", side_effect=_mock_paginated),
+                mock.patch.object(event_mod, "_aiohttp", None),
+                mock.patch.object(event_mod, "_websockets", None),
+            ):
+                res = await eng.reload_and_verify_stx_auth()
+            self.assertTrue(res["authenticated"])
+            self.assertEqual(len(eng.stx_books), 2)
+            self.assertFalse(any("/orderbook" in c for c in calls))
+            self.assertTrue(any("cursor=page2" in c for c in calls))
+            self.assertTrue(all(not t.startswith("orderbook:") for t in eng._stx_pending_topics))
+
+        asyncio.run(_check_cursor_and_no_orderbook())
+
     def test_kalshi_parabolic_fee_and_intra_venue_d1_strike_dominance(self) -> None:
         """Verifies Kalshi ceil(0.07 * P * (1 - P) * 100) / 100 fee curve & KALSHI_INTRA_D1 engine emission."""
         self.assertAlmostEqual(event_mod.kalshi_taker_fee(0.50), 0.02, places=4)

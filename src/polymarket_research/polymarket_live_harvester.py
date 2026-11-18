@@ -8006,11 +8006,19 @@ class PolymarketLiveHarvester:
                 if _sll_b_code is not None
                 else ()
             )
-            _sll_b_kw = {"active_passing_event_count": _act_pass_evts} if "active_passing_event_count" in _sll_b_params else {}
+            _cand_ask_d_pre = candidate_box.get("ask_depth_usd", candidate_box.get("leg_a_ask_depth_usd")) if isinstance(candidate_box, dict) else None
+            _cand_has_asks_pre = (
+                bool(candidate_box["has_active_asks"])
+                if isinstance(candidate_box, dict) and isinstance(candidate_box.get("has_active_asks"), bool)
+                else bool(_cand_ask_d_pre is not None and float(_cand_ask_d_pre or 0.0) >= 2.0)
+            )
+            _sll_b_kw: Dict[str, Any] = {}
+            for _sk_n, _sk_v in (("active_passing_event_count", _act_pass_evts), ("has_active_asks", _cand_has_asks_pre), ("ask_depth_usd", _cand_ask_d_pre), ("candidate_box", candidate_box)):
+                if _sk_n in _sll_b_params:
+                    _sll_b_kw[_sk_n] = _sk_v
             budget, _open_mid_u, _ = compute_sll_entry_budget(
                 self, sleeve_src, mid_a, collat, own_mkr_grad, _enforce_b1_v53, _b1_gov, _rcfg_sll, _gsn_s, exp_ts - now_ts, now_ts, **_sll_b_kw
             )
-            _cand_ask_d_pre = candidate_box.get("ask_depth_usd") if isinstance(candidate_box, dict) else None
             if (
                 "active_passing_event_count" not in _sll_b_params
                 and bool(_rcfg_sll.get("scale_scarcity_topup_enabled", _b1_gov.get("scale_scarcity_topup_enabled", True)))
@@ -8021,6 +8029,7 @@ class PolymarketLiveHarvester:
                 and 0 < _act_pass_evts <= int(_b1_gov.get("scale_scarcity_max_passing_events", 5) or 5)
             ):
                 _scarc_cap_u = min(
+                    float(_b1_gov.get("sll_active_ask_max_topup_usd", 32.0) or 32.0),
                     float(_b1_gov.get("scale_scarcity_max_slot_usd", 36.0) or 36.0),
                     float(collat) * float(_b1_gov.get("max_correlated_oracle_event_nav_pct", 0.15) or 0.15),
                 )
@@ -9690,12 +9699,12 @@ class PolymarketLiveHarvester:
             tv = str(cand.get(k_t) or "").strip()
             if tv:
                 toks_c.append(tv)
-        for arr_k in ("legs", "no_legs", "yes_sell_legs"):
+        for arr_k in ("legs", "no_legs", "s_no_legs", "dead_seed_legs", "yes_sell_legs", "liquid_yes_sells", "surviving_yes_legs"):
             arr_v = cand.get(arr_k)
             if isinstance(arr_v, (list, tuple)):
                 for lg in arr_v:
                     if isinstance(lg, dict):
-                        for lk in ("token_id", "opp_token_id", "no_token_id", "yes_token_id"):
+                        for lk in ("token_id", "opp_token_id", "no_token_id", "yes_token_id", "yes_token", "no_token"):
                             ltv = str(lg.get(lk) or "").strip()
                             if ltv:
                                 toks_c.append(ltv)
@@ -9712,6 +9721,11 @@ class PolymarketLiveHarvester:
             while len(rec_map) > 256:
                 rec_map.pop(next(iter(rec_map)), None)
         mkt_ws = getattr(self, "_pos_market_ws", None)
+        if mkt_ws is not None and hasattr(mkt_ws, "subscribe_tokens_immediate"):
+            try:
+                mkt_ws.subscribe_tokens_immediate(toks_c)
+            except Exception:
+                pass
         ws_bks = cand.get("ws_books")
         if mkt_ws is not None and isinstance(ws_bks, dict) and hasattr(mkt_ws, "seed_book"):
             wb_ts = float(cand.get("ws_books_ts") or cand.get("ts_unix") or 0.0)

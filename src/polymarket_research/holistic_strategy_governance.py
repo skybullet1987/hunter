@@ -278,7 +278,7 @@ DEFAULT_HOLISTIC_CONFIG: Dict[str, Any] = {
         "v8_lp_2a_max_tte_days": 14.0,
         "v8_lp_2a_rest_book_max_age_sec": 3.0,
         "enable_v8_ws_flash_split_overround": False,
-        "scale_scarcity_topup_enabled": False,
+        "scale_scarcity_topup_enabled": True,
         "sll_zero_ask_max_clip_usd": 13.0,
         "sll_active_ask_max_topup_usd": 32.0,
         "gatling_scale_fast_gun_reserve_max_usd": 22.0,

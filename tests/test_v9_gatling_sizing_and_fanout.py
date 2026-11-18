@@ -806,7 +806,7 @@ class TestV9GatlingSizingAndFanout(unittest.TestCase):
 
     def test_06_clinched_ws_book_snipe_fak_sweep_and_stage_c_bridge_sleeves(self) -> None:
         """Reason #2 & Hidden Blocker #7: Sub-cap clinched WS asks fire FAK sweeps; Stage C admits certified 2-leg bridge boxes."""
-        now_ts = 1_795_000_000.0
+        now_ts = round(time.time(), 1)
         opp_books = {
             "8801002": {"bids": [{"price": "0.001", "size": "100"}], "asks": [{"price": "0.004", "size": "100"}]},
         }

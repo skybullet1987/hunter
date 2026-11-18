@@ -299,7 +299,7 @@ class TestV83RisklessMachineGunAndSizing(unittest.TestCase):
             _prepost_sll_reserved_usd={},
         )
 
-        # active_passing_event_count=None keeps ~$19.12 fanout (test_v82 backwards compatibility)
+        # Unverified / 0-ask book fails closed at sll_zero_ask_max_clip_usd = $13.00
         bud_none, _, _ = compute_sll_entry_budget(
             hv_263,
             "BOND1_UMA_RESOLUTION_CARRY",
@@ -314,9 +314,9 @@ class TestV83RisklessMachineGunAndSizing(unittest.TestCase):
             now_u,
             active_passing_event_count=None,
         )
-        self.assertAlmostEqual(bud_none, 19.12, delta=0.10)
+        self.assertAlmostEqual(bud_none, 13.00, delta=0.05)
 
-        # Scarcity top-up when only 7, 5, or 3 passing events exist scales safely up to D-007 15% NAV ($39.59)!
+        # Verified active-ask scarcity top-up (7, 5, 3 passing events) scales up to Mandate $32.00 ceiling (<= D-007 15% NAV $39.59)!
         bud_7, _, _ = compute_sll_entry_budget(
             hv_263,
             "BOND1_UMA_RESOLUTION_CARRY",
@@ -330,6 +330,8 @@ class TestV83RisklessMachineGunAndSizing(unittest.TestCase):
             7200.0,
             now_u,
             active_passing_event_count=7,
+            has_active_asks=True,
+            ask_depth_usd=27.15,
         )
         self.assertAlmostEqual(bud_7, 27.15, delta=0.10)
 
@@ -346,8 +348,10 @@ class TestV83RisklessMachineGunAndSizing(unittest.TestCase):
             7200.0,
             now_u,
             active_passing_event_count=5,
+            has_active_asks=True,
+            ask_depth_usd=60.0,
         )
-        self.assertAlmostEqual(bud_5, 38.01, delta=0.10)
+        self.assertAlmostEqual(bud_5, 32.00, delta=0.10)
         self.assertLessEqual(bud_5, round(263.94 * 0.15, 2))
 
         bud_3, _, _ = compute_sll_entry_budget(
@@ -363,8 +367,11 @@ class TestV83RisklessMachineGunAndSizing(unittest.TestCase):
             7200.0,
             now_u,
             active_passing_event_count=3,
+            has_active_asks=True,
+            ask_depth_usd=60.0,
         )
-        self.assertAlmostEqual(bud_3, round(263.94 * 0.15, 2), places=2)
+        self.assertAlmostEqual(bud_3, 32.00, places=2)
+        self.assertLessEqual(bud_3, round(263.94 * 0.15, 2))
 
         # Seed < $150 still preserves 48% slow carry cap even when bond1_slow_carry_pool_pct=0.85 is in config
         hv_seed = copy.copy(hv_263)

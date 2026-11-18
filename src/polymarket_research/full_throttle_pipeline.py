@@ -1351,18 +1351,29 @@ class DormantOpportunityStore:
         target_path = Path(out_path) if out_path is not None else Path("data/polymarket/dormant_fast_rescan_tokens.json")
         out_tokens: List[str] = []
         pair_specs: List[Dict[str, Any]] = []
+        negrisk_specs: List[Dict[str, Any]] = []
         seen: Set[str] = set()
         seen_pair_mids: Set[str] = set()
+        seen_nr_keys: Set[str] = set()
         bks_map = typed_books or {}
         meta_map = market_meta_by_id or {}
-        for ent in sorted(
-            self.entries.values(),
-            key=lambda e: (
-                1 if str(getattr(e, "dormant_reason", "") or "") == "ZERO_OR_SHALLOW_L2_DEPTH" else 0,
-                e.gap_to_breakeven_bps,
-                e.candidate_id,
-            ),
-        ):
+
+        def _dorm_sort_key(e: DormantOpportunityEntry) -> Tuple[int, int, float, str]:
+            is_shallow = 1 if str(getattr(e, "dormant_reason", "") or "") == "ZERO_OR_SHALLOW_L2_DEPTH" else 0
+            e_tids = [str(t or "").strip() for t in e.instrument_ids if str(t or "").strip()]
+            is_zf_tight = 0
+            if float(e.gap_to_breakeven_bps) <= 35.0 and e_tids:
+                all_zf = all(
+                    float(getattr(bks_map.get(tid), "fee_rate_bps", 0.0) or 0.0) <= 1e-9
+                    for tid in e_tids
+                    if bks_map.get(tid) is not None
+                )
+                has_bk = any(bks_map.get(tid) is not None for tid in e_tids)
+                if has_bk and all_zf:
+                    is_zf_tight = -1
+            return (is_shallow, is_zf_tight, float(e.gap_to_breakeven_bps), str(e.candidate_id))
+
+        for ent in sorted(self.entries.values(), key=_dorm_sort_key):
             if ent.status != "DORMANT" or self._is_speculative_mm_entry(ent):
                 continue
             if float(ent.gap_to_breakeven_bps) > float(max_gap_bps) + 1e-9:
@@ -1418,6 +1429,42 @@ class DormantOpportunityStore:
                                 "pair_dedupe_key": f"C1_PAIR_{mid_p}",
                             }
                         )
+            elif (
+                2 <= len(ent_tids) <= 8
+                and (len(ent.market_ids) >= 2 or str(getattr(ent, "family_code", "") or "") in {"B", "C"})
+                and len(negrisk_specs) < 150
+            ):
+                nr_mids = [str(m or "").strip() for m in ent.market_ids if str(m or "").strip()]
+                nr_key = "_".join(sorted(nr_mids)) or str(ent.candidate_id)
+                if nr_mids and nr_key not in seen_nr_keys:
+                    nr_metas = [meta_map.get(m) or {} for m in nr_mids]
+                    if not any(str(mm.get("umaResolutionStatus") or "").strip().lower() == "disputed" for mm in nr_metas):
+                        is_nr_ent = str(getattr(ent, "family_code", "") or "") in {"B", "C"} or any(
+                            bool(mm.get("negRisk") or mm.get("negRiskMarketID")) for mm in nr_metas
+                        ) or any(bool(getattr(bks_map.get(t), "neg_risk", False)) for t in ent_tids if bks_map.get(t) is not None)
+                        if is_nr_ent:
+                            exp_nr = 0.0
+                            for mm in nr_metas:
+                                end_nr_s = str(mm.get("endDate") or "").strip()
+                                if end_nr_s:
+                                    try:
+                                        exp_nr = datetime.fromisoformat(end_nr_s.replace("Z", "+00:00")).timestamp()
+                                        break
+                                    except Exception:
+                                        pass
+                            seen_nr_keys.add(nr_key)
+                            negrisk_specs.append(
+                                {
+                                    "candidate_id": str(ent.candidate_id),
+                                    "family_code": str(getattr(ent, "family_code", "") or ""),
+                                    "sub_type": str(getattr(ent, "sub_type", "") or ""),
+                                    "event_id": str(ent.event_ids[0]) if getattr(ent, "event_ids", None) else "",
+                                    "market_ids": nr_mids,
+                                    "token_ids": ent_tids,
+                                    "expiry_ts": round(exp_nr, 3) if exp_nr > 0.0 else 0.0,
+                                    "gap_bps": round(float(ent.gap_to_breakeven_bps), 2),
+                                }
+                            )
             for tid_s in ent_tids:
                 if tid_s and tid_s not in seen:
                     seen.add(tid_s)
@@ -1436,6 +1483,8 @@ class DormantOpportunityStore:
                 "token_ids": out_tokens,
                 "pair_spec_count": len(pair_specs),
                 "pair_specs": pair_specs,
+                "negrisk_spec_count": len(negrisk_specs),
+                "negrisk_specs": negrisk_specs,
             },
         )
         return out_tokens
@@ -2678,6 +2727,8 @@ INSTANT_MERGEABLE_BRIDGE_SLEEVES: FrozenSet[str] = frozenset(
         "ZEROFEE1_C1_COMPLETE_SET",
         "C1_SPLIT_AND_SELL_OVERROUND",
         "V8_FLASH_SPLIT_OVERROUND",
+        "NR2_PURE_CASH_CONVERT",
+        "NR_M1_DEAD_SEED_OVERROUND",
     }
 )
 
@@ -3282,7 +3333,7 @@ class HarvesterCandidateBridge:
         ] = None,
         verifier: Optional[UniversalArbVerifier] = None,
         enable_passive_maker_bridge: bool = True,
-        max_maker_locks_per_cycle: int = 3,
+        max_maker_locks_per_cycle: int = 10,
         fallback_reconciled_nav_usd: float = DEFAULT_LIVE_RECONCILED_NAV_USD,
         utilization_frac: Optional[float] = None,
         now_ts: Optional[float] = None,
@@ -3470,13 +3521,20 @@ class HarvesterCandidateBridge:
                 for m_id in distinct_clob_mids
                 if m_id
             )
-            is_instant_merge_bridge = bool(
+            _is_c1_im_bridge = bool(
                 sleeve_source in INSTANT_MERGEABLE_BRIDGE_SLEEVES
-                and not _has_wx_bridge
-                and not is_l1_inv_maker
-                and not is_l1a_bf_maker
                 and len({m for m in distinct_clob_mids if m}) == 1
                 and all(float(getattr(bk, "fee_rate_bps", 0.0) or 0.0) <= 1e-9 for bk in leg_books_pre if bk is not None)
+            )
+            _is_nr_pure_cash_bridge = bool(
+                box_type == "NEGRISK_CONVERT"
+                and len({m for m in distinct_clob_mids if m}) >= 2
+            )
+            is_instant_merge_bridge = bool(
+                not _has_wx_bridge
+                and not is_l1_inv_maker
+                and not is_l1a_bf_maker
+                and (_is_c1_im_bridge or _is_nr_pure_cash_bridge)
             )
 
             if (
@@ -7743,7 +7801,7 @@ class PeerModuleBridge:
             v8_descs: List[Any] = []
             mkt_raw_by_id: Dict[str, Mapping[str, Any]] = {}
             tok_pair_by_mid: Dict[str, Tuple[str, str]] = {}
-            if len(raw_mkts) <= 32:
+            if len(raw_mkts) <= 64:
                 for m in raw_mkts:
                     if m.get("closed") or m.get("archived") or m.get("active") is False or m.get("enableOrderBook") is False:
                         continue
@@ -9410,6 +9468,7 @@ class FullThrottlePipeline:
         *,
         cycle_type: OperatingCycleType,
         now_ts: float,
+        portfolio_state: Optional[Mapping[str, Any]] = None,
     ) -> Tuple[List[str], Dict[str, int]]:
         """
         Strict 4-Tier Priority `/books` Scheduler (`Wave 3` Section 5.1b):
@@ -9437,12 +9496,42 @@ class FullThrottlePipeline:
         for tkt in self.forward_tracker.pending_tickets.values():
             pending_val_tokens.extend(tkt.instrument_ids)
 
+        inv_pair_tokens: List[str] = []
+        try:
+            _ps_sel = portfolio_state if portfolio_state is not None else self._default_authoritative_portfolio_state()
+            _act_sel = (_ps_sel or {}).get("active_positions") if isinstance(_ps_sel, Mapping) else None
+            if isinstance(_act_sel, Mapping) and _act_sel:
+                _open_mids_sel: Set[str] = set()
+                for _ap_v in _act_sel.values():
+                    if not isinstance(_ap_v, Mapping):
+                        continue
+                    _ap_mid = str(_ap_v.get("market_id") or "").strip()
+                    _ap_uma = str(_ap_v.get("umaResolutionStatus") or "").strip().lower()
+                    if _ap_mid in FROZEN_DISPUTED_MARKET_IDS or _ap_uma == "disputed":
+                        continue
+                    for _tk_ap in (_ap_v.get("token_id"), _ap_v.get("opp_token_id"), _ap_v.get("yes_token_id"), _ap_v.get("no_token_id")):
+                        _s_ap = str(_tk_ap or "").strip()
+                        if _s_ap and _s_ap not in inv_pair_tokens and len(inv_pair_tokens) < 64:
+                            inv_pair_tokens.append(_s_ap)
+                    if _ap_mid:
+                        _open_mids_sel.add(_ap_mid)
+                if _open_mids_sel and len(inv_pair_tokens) < 64:
+                    for _ev_ap in events:
+                        for _m_ap in _ev_ap.get("markets") or ():
+                            if isinstance(_m_ap, Mapping) and str(_m_ap.get("id") or _m_ap.get("market_id") or "").strip() in _open_mids_sel:
+                                for _ct_ap in _parse_json_list_safe(_m_ap.get("clobTokenIds")):
+                                    _cs_ap = str(_ct_ap or "").strip()
+                                    if _cs_ap and _cs_ap not in inv_pair_tokens and len(inv_pair_tokens) < 64:
+                                        inv_pair_tokens.append(_cs_ap)
+        except Exception:
+            pass
+
         if cycle_type == OperatingCycleType.DISCOVERY_CYCLE or not self.hot_priority_tokens:
             sel_now_f = float(time.time() if now_ts is None else now_ts)
             # Tier (i): 100% of `OFFICIAL_CONTRACTUAL` & `VERIFIED_MATHEMATICAL` cross-market graph edges + `D..I` pairs
             graph_edge_tokens = self._collect_graph_cross_market_edge_tokens(max_tokens=max(900, int(max_budget * 0.45)))
             d_to_i_map = self.peer_bridge.collect_priority_tokens_d_to_i(
-                events, now_ts=now_ts, max_tokens_per_family=max(260, max_budget // 7)
+                events, now_ts=now_ts, max_tokens_per_family=max(360, max_budget // 5)
             )
             mkt_pair_by_tok: Dict[str, Tuple[str, str]] = {}
             uma_fast_ranked: List[Tuple[Tuple[int, int, float, float], str, str]] = []
@@ -9675,13 +9764,13 @@ class FullThrottlePipeline:
                 dict.fromkeys([*self._cached_tier1_and_tier2_tokens, *self._cached_tier4_and_liq_tokens])
             )
 
-        tier1_and_2 = getattr(self, "_cached_tier1_and_tier2_tokens", self.hot_priority_tokens[: max_budget // 2])
-        uma_fast_pool = getattr(self, "_cached_uma_fast_tokens", [])
+        tier1_and_2 = list(dict.fromkeys([*inv_pair_tokens, *getattr(self, "_cached_tier1_and_tier2_tokens", self.hot_priority_tokens[: max_budget // 2])]))
+        uma_fast_pool = list(dict.fromkeys([*inv_pair_tokens, *getattr(self, "_cached_uma_fast_tokens", [])]))
         lp2a_pool = getattr(self, "_cached_lp2a_tokens", [])
         zipped_t1_pool = getattr(self, "_cached_zipped_tier1_tokens", [])
         uma_other_pool = getattr(self, "_cached_uma_other_tokens", [])
         tier4_and_liq = getattr(self, "_cached_tier4_and_liq_tokens", self.hot_priority_tokens[max_budget // 2 :])
-        tier3_dynamic = list(dict.fromkeys([*dormant_50bps, *pending_val_tokens, *maker_watch, *dormant_wider]))
+        tier3_dynamic = list(dict.fromkeys([*inv_pair_tokens, *dormant_50bps, *pending_val_tokens, *maker_watch, *dormant_wider]))
 
         # Layer A Cold-Universe Rotation Slice (ensures cold/long-tail markets are continuously rotated, never dropped!)
         cold_budget = min(self.config.cold_layer_rotation_tokens, max(100, max_budget // 6))
@@ -9773,8 +9862,6 @@ class FullThrottlePipeline:
         avail_cash = max(0.0, float(self.config.available_liquid_pusd) * 0.95)  # 5% settlement gas/haircut buffer
         event_cap_usd = round(float(self.config.reconciled_nav_usd) * 0.15, 6)
         used_event_usd: Dict[str, float] = defaultdict(float)
-        used_event_usd["MKT:6707503"] = 34.19
-        used_event_usd["MKT:6707502"] = 16.32
         active_pos_map = (portfolio_state or {}).get("active_positions") if isinstance(portfolio_state, Mapping) else None
         if isinstance(active_pos_map, Mapping):
             for _pid, _p in active_pos_map.items():
@@ -10025,7 +10112,7 @@ class FullThrottlePipeline:
             graph_built_pre_poll = True
 
         tokens_to_poll, poll_plan = self._select_tokens_for_book_poll(
-            events, cycle_type=cycle_type, now_ts=eval_now_ts
+            events, cycle_type=cycle_type, now_ts=eval_now_ts, portfolio_state=portfolio_state
         )
         if synthetic_raw_books is not None:
             raw_books = {str(k): dict(v) for k, v in synthetic_raw_books.items()}
@@ -10483,7 +10570,7 @@ class FullThrottlePipeline:
                 events=events,
                 jit_book_fetcher=(self.rest_client.fetch_jit_bridge_books if _use_live_jit else None),
                 verifier=verifier,
-                max_maker_locks_per_cycle=12,
+                max_maker_locks_per_cycle=14,
                 fallback_reconciled_nav_usd=self.config.reconciled_nav_usd,
                 now_ts=(None if _use_live_jit else eval_now_ts),
             )

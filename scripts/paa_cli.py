@@ -368,8 +368,15 @@ def cmd_six_hour_eval(args: argparse.Namespace) -> int:
 
     autonomy_sync: Dict[str, Any] = {}
     try:
+        dir_paa_p = Path(director.paa_dir).resolve()
+        pipe_root_p = PIPELINE_ROOT.resolve()
+        is_isolated_paa = not dir_paa_p.is_relative_to(pipe_root_p)
+        orch_kw: Dict[str, Any] = {"db": director.db, "autonomy_cfg": director.cfg}
+        if is_isolated_paa:
+            orch_kw["autonomy_dir"] = dir_paa_p / "autonomy"
+            orch_kw["data_dir"] = dir_paa_p
         autonomy_sync = DominusProfitOrchestrator(
-            PIPELINE_ROOT, db=director.db, autonomy_cfg=director.cfg
+            PIPELINE_ROOT, **orch_kw
         ).run_cycle(
             sync_remote=False,
             cycle_note=f"Automated 6-hour evaluation ({qa_mode}, qa_ok={qa_ok}).",

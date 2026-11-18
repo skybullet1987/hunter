@@ -4305,12 +4305,7 @@ def compute_sll_and_carry_gatling_budget(
             _eff_has_asks_param is False
             or (_cand_ask_u is not None and _cand_ask_u < 2.0)
             or (_harv_ask_flag is False)
-            or (
-                _eff_has_asks_param is None
-                and _cand_ask_u is None
-                and _harv_ask_flag is None
-                and not bool(rb.get("scale_scarcity_topup_enabled", False))
-            )
+            or not _eff_has_asks
         )
         fanout_seed_u = (
             float(rb.get("reward_harvester_cap_usd_seed") or 0.0)
@@ -4332,8 +4327,10 @@ def compute_sll_and_carry_gatling_budget(
             _eff_evt_n = active_passing_event_count
             if _eff_evt_n is None and hasattr(harvester, "_active_passing_sll_event_count"):
                 _eff_evt_n = getattr(harvester, "_active_passing_sll_event_count", None)
+            _active_topup_max = max(15.0, float(rb.get("sll_active_ask_max_topup_usd", 32.0) or 32.0))
             if (
                 not _is_zero_ask_book
+                and _eff_has_asks
                 and bool(rb.get("scale_scarcity_topup_enabled", False))
                 and _tot_eq_f >= 150.0
                 and sl_u != "MKR_REWARD_LOCKED_CARRY"
@@ -4347,9 +4344,9 @@ def compute_sll_and_carry_gatling_budget(
                         0.0, _tot_eq_f - (0.0 if post_vel_preempt else max(20.0, round(_tot_eq_f * 0.28, 2)))
                     )
                     _scarcity_clip = round(max(fanout_seed_u, _deployable_nav_sll / float(_n_evts)), 2)
-                    fanout_seed_u = min(_d007_cap, max(fanout_seed_u, _scarcity_clip))
+                    _depth_bound_u = round(_cand_ask_u, 2) if (_cand_ask_u is not None and _cand_ask_u >= 12.0) else _active_topup_max
+                    fanout_seed_u = min(_d007_cap, _active_topup_max, max(fanout_seed_u, min(_scarcity_clip, max(20.0, _depth_bound_u))))
             elif _eff_has_asks and _tot_eq_f >= 150.0 and sl_u != "MKR_REWARD_LOCKED_CARRY":
-                _active_topup_max = max(15.0, float(rb.get("sll_active_ask_max_topup_usd", 32.0) or 32.0))
                 _depth_tgt = round(_cand_ask_u, 2) if (_cand_ask_u is not None and _cand_ask_u >= 12.0) else _active_topup_max
                 fanout_seed_u = min(_d007_cap, _active_topup_max, max(fanout_seed_u, _depth_tgt))
             capped = min(capped, fanout_seed_u)
@@ -4411,11 +4408,7 @@ def compute_sll_and_carry_gatling_budget(
         _is_zero_ask_fast = bool(
             has_active_asks is False
             or (_cand_ask_fast is not None and _cand_ask_fast < 2.0)
-            or (
-                has_active_asks is None
-                and _cand_ask_fast is None
-                and not bool(rb.get("scale_scarcity_topup_enabled", False))
-            )
+            or (has_active_asks is not True and (_cand_ask_fast is None or _cand_ask_fast < 2.0))
         )
         if _tot_eq_fast >= 150.0 and sl_u != "MKR_REWARD_LOCKED_CARRY" and _is_zero_ask_fast:
             _d007_pct_fast = min(0.15, max(0.01, float(rb.get("max_correlated_oracle_event_nav_pct", 0.15) or 0.15)))
@@ -12557,12 +12550,7 @@ def compute_sll_entry_budget(
             _eff_has_asks_m is False
             or (_cand_ask_m is not None and _cand_ask_m < 2.0)
             or (_harv_ask_m is False)
-            or (
-                _eff_has_asks_m is None
-                and _cand_ask_m is None
-                and _harv_ask_m is None
-                and not bool(b1_gov.get("scale_scarcity_topup_enabled", False))
-            )
+            or not _eff_asks_m
         )
         if _tot_mlk_eq >= 150.0 and _is_zero_ask_m and round(0.33 * _d007_cap_m, 2) >= 5.50:
             _zero_ask_m_cfg = float(b1_gov.get("sll_zero_ask_max_clip_usd", 13.0) if "sll_zero_ask_max_clip_usd" in b1_gov else 13.0)
@@ -15164,7 +15152,10 @@ def score_live_candidate_velocity_ev(
             fp *= 0.35
     elif "queue_ahead_usd" in c and c.get("queue_ahead_usd") is not None:
         q_u = max(0.0, float(c.get("queue_ahead_usd") or 0.0))
-        fp = 0.82 if q_u <= 5.0 else (0.68 if q_u <= 50.0 else (0.48 if q_u <= 125.0 else (0.28 if q_u <= 225.0 else 0.14)))
+        _is_fifo_r1 = q_u <= 0.50 or bool(c.get("fifo_rank1") or c.get("improved_tick"))
+        fp = 0.88 if _is_fifo_r1 else (0.82 if q_u <= 5.0 else (0.68 if q_u <= 50.0 else (0.48 if q_u <= 125.0 else (0.28 if q_u <= 225.0 else 0.14))))
+        if q_u <= 5.0 and reb_ps > 0.0:
+            fp = min(0.96, fp * 1.15)
         if "ask_depth_usd" in c:
             _ask_d_u = max(0.0, float(c.get("ask_depth_usd") or 0.0))
             _vol_24_v = c.get("volume_24h_usd", c.get("volume24hr"))
@@ -15453,13 +15444,32 @@ def hydrate_dormant_ws_near_arb_pairs_impl(
     exp_ts_doc = float(doc.get("updated_at_unix") or doc.get("exported_at_ts") or 0.0)
     if exp_ts_doc > 0.0 and (now_f - exp_ts_doc) > max_age_sec:
         return 0
-    raw_specs = doc.get("pair_specs")
-    if not isinstance(raw_specs, list) or not raw_specs:
+    raw_specs = doc.get("pair_specs") if isinstance(doc.get("pair_specs"), list) else []
+    raw_nr_specs = doc.get("negrisk_specs") if isinstance(doc.get("negrisk_specs"), list) else []
+    if not raw_specs and not raw_nr_specs:
         return 0
     p_map = harvester.__dict__.setdefault("_c1_pair_by_tok", {})
     if len(p_map) > 1200:
         for k_drop in [k for k, v in p_map.items() if float(v.get("expiry_ts") or 0.0) <= now_f + 5.0]:
             p_map.pop(k_drop, None)
+    nr_watch = harvester.__dict__.setdefault("_nr_ws_watch_tokens", {})
+    if len(nr_watch) > 400:
+        for k_nr in [k for k, exp_t in list(nr_watch.items()) if float(exp_t or 0.0) <= now_f + 5.0]:
+            nr_watch.pop(k_nr, None)
+    for nr_sp in raw_nr_specs[:150]:
+        if not isinstance(nr_sp, Mapping):
+            continue
+        nr_mids = [str(m or "").strip() for m in (nr_sp.get("market_ids") or ()) if str(m or "").strip()]
+        if any(m in {"6707502", "6707503"} for m in nr_mids) or str(nr_sp.get("uma_status") or "").strip().lower() == "disputed":
+            continue
+        nr_exp = float(nr_sp.get("expiry_ts") or 0.0)
+        if nr_exp > 0.0 and nr_exp <= now_f + 15.0:
+            continue
+        nr_until = min(now_f + 900.0, nr_exp) if nr_exp > 0.0 else (now_f + 900.0)
+        for tk_nr in (nr_sp.get("token_ids") or ()):
+            s_tk_nr = str(tk_nr or "").strip()
+            if s_tk_nr and len(nr_watch) < 360:
+                nr_watch[s_tk_nr] = nr_until
     added = 0
     for sp in raw_specs[:max_pairs]:
         if not isinstance(sp, Mapping):
@@ -15549,6 +15559,9 @@ def desired_market_ws_tokens_impl(harvester: Any, now_ts: Optional[float] = None
                 toks.append(tk_d)
         except Exception:
             pass
+    for _cand_tk, _cand_exp in list((getattr(harvester, "_recent_candidate_ws_tokens", None) or {}).items()):
+        if _cand_tk and float(_cand_exp or 0.0) > now_f:
+            toks.append(str(_cand_tk))
     if bool(rb_gov.get("enable_dormant_fast_rescan_ws", True)):
         try:
             from src.polymarket_research.full_throttle_pipeline import load_dormant_fast_rescan_tokens
@@ -15556,10 +15569,13 @@ def desired_market_ws_tokens_impl(harvester: Any, now_ts: Optional[float] = None
             _rescan_path = getattr(harvester, "dormant_fast_rescan_path", None)
             _rescan_age = float(rb_gov.get("dormant_fast_rescan_max_age_sec", 1800.0) or 1800.0)
             _max_dorm_ws = max(64, min(2400, int(rb_gov.get("dormant_ws_rescan_max_tokens", 1200) or 1200)))
+            hydrate_dormant_ws_near_arb_pairs_impl(harvester, rb_gov=rb_gov, now_ts=now_f, path=_rescan_path)
+            for _nr_tk, _nr_exp in list((harvester.__dict__.get("_nr_ws_watch_tokens") or {}).items()):
+                if _nr_tk and float(_nr_exp or 0.0) > now_f:
+                    toks.append(str(_nr_tk))
             for _tk_rs in load_dormant_fast_rescan_tokens(max_age_sec=_rescan_age, path=_rescan_path, now_ts=now_f)[:_max_dorm_ws]:
                 if _tk_rs:
                     toks.append(_tk_rs)
-            hydrate_dormant_ws_near_arb_pairs_impl(harvester, rb_gov=rb_gov, now_ts=now_f, path=_rescan_path)
         except Exception:
             pass
     for _c1_tk in list(harvester.__dict__.get("_c1_pair_by_tok", {}).keys()):
@@ -22100,7 +22116,7 @@ def enforce_elastic_c1_live_depth_walk(
     from src.polymarket_research.same_oracle_dominance_box import walk_equal_shares_dominance_box
 
     rb_c1 = GLOBAL_GOVERNANCE_MANAGER.snapshot.get("riskless_boxes", {}) or {}
-    c1_mult = max(2.0, float(rb_c1.get("c1_parallel_fok_min_depth_mult", 3.0) or 3.0))
+    c1_mult = max(1.25, float(rb_c1.get("c1_parallel_fok_min_depth_mult", 1.35) or 1.35))
     avail_min = min(float(avail_a), float(avail_b)) if (avail_a is not None and avail_b is not None) else 0.0
     net_cap = 0.995 if avail_min >= 25.0 else float(rb_c1.get("c1_parallel_fok_max_box_cost_net", 0.991) or 0.991)
     if avail_min + 1e-6 < 15.0 or fresh_box_net > net_cap + 1e-6:
