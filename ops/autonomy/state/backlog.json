@@ -76,6 +76,25 @@
     "checkpoint_notes": ""
   },
   {
+    "item_id": "OPT-015",
+    "title": "Pure-R0 Fill-Frequency & Book-Presence Upgrade (Elastic D1 Unwind-Depth Down-Snapping, 0.01-Tick/Ample-Cash SLL Queue Persistence, Authorized Re-Peg Stalk Exemption & Integer oo_state UMA Fast-Seasoning)",
+    "strategy_regime": "R0",
+    "category": "EXECUTION_LATENCY",
+    "status": "VERIFIED_COMPLETE",
+    "assigned_agent": "execution-microstructure-engineer",
+    "priority_score": 4.8668,
+    "expected_net_ev_usd_per_day": 2.65,
+    "evidence_quality": 0.97,
+    "execution_feasibility": 0.96,
+    "capital_efficiency": 1.42,
+    "implementation_risk": 0.08,
+    "live_mandate_eligible": true,
+    "governance_verdict": "APPROVED_FOR_BACKLOG",
+    "created_at_utc": "2026-11-18T15:20:20.944880+00:00",
+    "updated_at_utc": "2026-11-18T15:20:20.944880+00:00",
+    "checkpoint_notes": ""
+  },
+  {
     "item_id": "OPT-011",
     "title": "Break 99.4% V2 Taker-Fee Wall via Inventory-Backed postOnly Maker Completion + Exact V2 Haircut 1,200-Token 10s-12s WS Pair Hydration",
     "strategy_regime": "R0",

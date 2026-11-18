@@ -1,7 +1,7 @@
 # DOMINUS — Authoritative Performance Baseline & Live-vs-Shadow Ledger (`PERFORMANCE_BASELINE.md`)
 
 **Baseline Established UTC:** `2026-11-16T11:13:13.991170+00:00` (Git `419d152`)  
-**Latest Measurement UTC:** `2026-11-18T14:37:47.923835+00:00` (`remote_kraken_finland`)
+**Latest Measurement UTC:** `2026-11-18T15:20:18.410533+00:00` (`remote_kraken_finland`)
 
 > [!IMPORTANT]
 > Simulated and shadow benchmarks (`is_real_money = False`) are strictly segregated from realized on-chain `pUSD` performance and may NEVER be reported as realized profit.
@@ -27,5 +27,5 @@
 
 | Shadow Suite | Baseline Simulated Metric | Latest Simulated Metric | Live Promotion Status |
 | :--- | :---: | :---: | :--- |
-| **`alpha124` Zero-Loss `T1000` Shadow** | `$1529.88` (`282W`) | `$1675.99` (`309W`) | `Grad-8` (`8/8`, `0L`) feeder only |
+| **`alpha124` Zero-Loss `T1000` Shadow** | `$1529.88` (`282W`) | `$1682.67` (`310W`) | `Grad-8` (`8/8`, `0L`) feeder only |
 | **Paper OOS Validation Benchmark** | `$2057.23` | `$2057.23` | Non-cash research benchmark |

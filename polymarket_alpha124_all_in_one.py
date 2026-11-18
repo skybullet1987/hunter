@@ -1,7 +1,7 @@
 """
 ========================================================================================
 DOMINUS POLYMARKET ALPHA-124 EXPANSION + PROJECTIONS + TESTS (<1 MB AST-INVARIANT COMPANION BUNDLE)
-Generated: 2026-11-18 14:39:38 UTC
+Generated: 2026-11-18 15:20:16 UTC
 Pairs with polymarket_all_in_one.txt (<1 MB) for tools enforcing a 1 MB per-file upload cap
 Repository: C:/Users/Anton/source/repos/Dominus
 ========================================================================================
@@ -8977,7 +8977,7 @@ class Alpha124ShadowDaemon:
    del f
   a=await H
   if a:
-   g=sorted([m_id for m_id in a if m_id not in h],key=lambda P:-((1e6 if(.9<=float(a[P].get("bestBid")or.0)<=.9985 or.002<=float(a[P].get("bestAsk")or 1.)<=.1)else.0)+float(a[P].get("volume24hr")or.0)))
+   g=sorted([m_id for m_id in a if m_id not in h],key=lambda P:-((1e6 if(.9<=float(a[P].get("bestBid")or.0)<=.9985 or.001<=float(a[P].get("bestAsk")or 1.)<=.1)else.0)+float(a[P].get("volume24hr")or.0)))
    for m_id in g:h[m_id]=c(a[m_id])if Z0(a[m_id],dict)else a[m_id]
    if g and"fetch_json"not in e.__dict__:
     C=g[:160];z=[C[i:i+40]for i in range(0,len(C),40)];D=await asyncio.gather(*(e.fetch_json(f"{GAMMA_URL}/markets?limit=50&"+"&".join(f"id={x}"for x in ch),timeout=4.5)for ch in z),return_exceptions=True)
@@ -9015,7 +9015,7 @@ class Alpha124ShadowDaemon:
        if aw and aw in c.nba_boxscore_cache:R=c.nba_boxscore_cache[aw][1];break
      ap,_=(verify_uma_against_nba_live(m,int(ver["win_index"]),c.live_nba_board,player_stats=R)if R else verify_uma_against_nba_live(m,int(ver["win_index"]),c.live_nba_board))
      if ap:e.append((mid,m,ver))
-   else:aa=(1e6 if(.9<=aF<=.9985 or.002<=az<=.1 or.9<=az<=.9985)else.0)+float(m.get("volume24hr")or.0);o.append((aa,mid,m))
+   else:aa=(1e6 if(.9<=aF<=.9985 or.001<=az<=.1 or.9<=az<=.9985)else.0)+float(m.get("volume24hr")or.0);o.append((aa,mid,m))
   if o:
    o.sort(key=lambda x:-x[0]);aD=asyncio.Semaphore(3)
    async def Z(mid_u,m_u):

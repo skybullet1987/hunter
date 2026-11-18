@@ -4422,7 +4422,7 @@ class HarvesterCandidateBridge:
                     )
                     raw_gm_tk = float(m.get("orderPriceMinTickSize") or 0.0)
                     _has_any_vol_u = any(
-                        k_v in m and m.get(k_v) is not None for k_v in ("volume24hr", "volumeNum", "volume")
+                        k_v in m for k_v in ("volume24hr", "volumeNum", "volume")
                     )
                     _vol24_ft = float(m.get("volume24hr") or 0.0)
                     _vol_total_ft = float(m.get("volumeNum") or m.get("volume") or 0.0)
@@ -4485,9 +4485,17 @@ class HarvesterCandidateBridge:
                             skipped_reasons["BOND1_GHOST_LOW_VOL_NO_ASKS"] += 1
                             continue
                         raw_bk_tk = float(win_bk.tick_size or 0.0)
+                        _has_subcent_ft = any(
+                            abs(round(float(lv.price) * 100.0) - float(lv.price) * 100.0) > 1e-6 and float(lv.price) >= 0.95
+                            for lv in ((win_bk.bids or ()) + (win_bk.asks or ()))
+                        )
                         if 0.0001 <= raw_bk_tk < 0.01:
                             tk_u = raw_bk_tk
                         elif 0.0001 <= raw_gm_tk < 0.01:
+                            tk_u = raw_gm_tk
+                        elif _has_subcent_ft:
+                            tk_u = 0.001
+                        elif raw_gm_tk >= 0.01 - 1e-9:
                             tk_u = raw_gm_tk
                         elif 0.0001 <= raw_bk_tk <= 0.01:
                             tk_u = raw_bk_tk

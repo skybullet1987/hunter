@@ -3655,9 +3655,13 @@ def check_per_event_concentration_cap(
         return True, "", 9999.0, evt_k
     now_f = float(time.time() if now_ts is None else now_ts)
     stalk_map = getattr(harvester, "_sll_event_stalk_until", None) or {}
-    for ck in cand_keys:
-        if float(stalk_map.get(ck, 0.0) or 0.0) > now_f:
-            return False, "EVENT_STALKER_COOLDOWN", 0.0, evt_k
+    _in_flight_repeg_n = int(cand.get("_bond1_repost_count") or 0)
+    _max_repeg_allow = max(1, int(cand.get("_max_outbid_repegs") or 2))
+    _exempt_inflight_repeg = bool(0 < _in_flight_repeg_n <= _max_repeg_allow)
+    if not _exempt_inflight_repeg:
+        for ck in cand_keys:
+            if float(stalk_map.get(ck, 0.0) or 0.0) > now_f:
+                return False, "EVENT_STALKER_COOLDOWN", 0.0, evt_k
 
     act_pos = getattr(harvester, "active_positions", None) or {}
     pend_int = getattr(harvester, "pending_entry_intents", None) or {}
@@ -6374,7 +6378,7 @@ def passes_uma_bond_dispute_guard(
     if (
         age_sec >= 600.0
         and isinstance(ver, Mapping)
-        and str(ver.get("oo_state") or "PROPOSED_UNDISPUTED") == "PROPOSED_UNDISPUTED"
+        and str(ver.get("oo_state") or "PROPOSED_UNDISPUTED") in ("PROPOSED_UNDISPUTED", "2", "3")
         and (allow_pre_book_fast_season or bool(ver.get("allow_pre_book_fast_season")) or bool(ver.get("dual_book_consensus_confirmed")))
         and _bond1_boilerplate_fast_season_eligible(market, risk)
     ):
@@ -11257,6 +11261,7 @@ def emit_single_leg_maker_lock_cand_impl(
         _has_vol24 and _vol24_u < 25.0 and (not _has_tot_vol or _tot_vol_u < 50.0)
     )
     _valid_ask_sh = sum(float(a.get("size", 0.0) or 0.0) for a in _valid_ask_rows)
+    _min_zero_ask_vol_u = 50.0 if str(sleeve_source) in UMA_EXEMPT_EXPIRY_SLEEVES else 350.0
     if (
         not is_mock_emit
         and not is_s2_mkr
@@ -11264,7 +11269,7 @@ def emit_single_leg_maker_lock_cand_impl(
         and (not valid_asks or (_zero_supply_ghost and _valid_ask_sh < 5.0))
         and (
             _zero_supply_ghost
-            or (l1_bid_usd < 75.0 and (_has_vol24 or _has_tot_vol) and _eff_mkt_vol_u < 350.0)
+            or (l1_bid_usd < 75.0 and (_has_vol24 or _has_tot_vol) and _eff_mkt_vol_u < _min_zero_ask_vol_u)
         )
     ):
         return False
@@ -13518,11 +13523,34 @@ def eval_sll_live_book_poll(
                 )
             )
             _max_r1_ahead_u = float(candidate_box.get("_dead_book_max_ahead_usd") or 15.0) if isinstance(candidate_box, Mapping) else 15.0
-            _at_fifo_r1_poll = bool(_preserve_r1_poll and ahead_q <= _max_r1_ahead_u)
+            _explicit_db_hold_set = bool(
+                isinstance(candidate_box, Mapping)
+                and (
+                    candidate_box.get("_explicit_dead_book_hold") is True
+                    or (candidate_box.get("_dead_book_max_hold_sec") is not None and candidate_box.get("_ample_idle_cash_hold") is not True)
+                )
+            )
+            _top_01_ceiling_poll = bool(
+                not is_s2_mkr
+                and not _explicit_db_hold_set
+                and tk_wf >= 0.01 - 1e-9
+                and posted_px >= 0.99 - 1e-6
+                and ahead_q <= max(25.0, float(b1_q_cap))
+            )
+            _ample_idle_hold_poll = bool(
+                not is_s2_mkr
+                and not _explicit_db_hold_set
+                and isinstance(candidate_box, Mapping)
+                and candidate_box.get("_ample_idle_cash_hold") is True
+                and ahead_q <= max(25.0, float(b1_q_cap))
+            )
+            _at_fifo_r1_poll = bool((_preserve_r1_poll and ahead_q <= _max_r1_ahead_u) or _top_01_ceiling_poll or _ample_idle_hold_poll)
             _zero_ask_book_poll = bool(not asks_wc or sum(px * sz for px, sz in asks_wc) < 2.0)
             if isinstance(candidate_box, dict) and not is_s2_mkr and _sl_poll_u != "MKR_REWARD_LOCKED_CARRY":
                 if _at_fifo_r1_poll or not _zero_ask_book_poll:
                     candidate_box["_dry_skip_renew"] = False
+                    if _top_01_ceiling_poll or _ample_idle_hold_poll:
+                        candidate_box.pop("_dead_book_max_hold_sec", None)
                 elif _zero_ask_book_poll:
                     candidate_box["_dry_skip_renew"] = True
                     if candidate_box.get("_dead_book_max_hold_sec") is None:
@@ -26579,6 +26607,91 @@ def is_depth_verified_quiet_book(bk_d: Any, min_shares: float = 5.0, max_spread:
     if cum_b + 1e-6 < req or worst_b <= 0.0:
         return False
     return bool((worst_a - worst_b) <= float(max_spread) + 1e-9)
+
+
+def sync_sll_ample_idle_cash_hold(
+    harvester: Any,
+    candidate_box: Any,
+    collat: Optional[float],
+    rcfg_sll: Mapping[str, Any],
+    b1_gov: Mapping[str, Any],
+    explicit_dead_hold: bool,
+    is_s2_mkr: bool,
+) -> bool:
+    """Marks `_ample_idle_cash_hold` on live SLL candidates when free cash >= max($45, 25% collat) and >= 2 open maker slots remain."""
+    if not isinstance(candidate_box, dict):
+        return False
+    if explicit_dead_hold or "sll_dead_book_max_hold_sec" in (rcfg_sll or {}):
+        candidate_box["_explicit_dead_book_hold"] = True
+        candidate_box["_ample_idle_cash_hold"] = False
+        return False
+    if (
+        is_s2_mkr
+        or bool(getattr(harvester, "dry_run", True))
+        or getattr(harvester, "_test_maker_keep_sec", None) is not None
+    ):
+        candidate_box["_ample_idle_cash_hold"] = False
+        return False
+    collat_f = max(0.0, float(collat if collat is not None else (getattr(harvester, "_last_known_collateral", 0.0) or 0.0)))
+    pend_map = getattr(harvester, "pending_entry_intents", None) or {}
+    reserved_u = pending_intents_cash_reserved_usd(pend_map)
+    free_u = collat_f - reserved_u
+    max_slots = max(4, int((rcfg_sll or {}).get("sll_maker_max_concurrent_slots", (b1_gov or {}).get("sll_maker_max_concurrent_slots", 14)) or 14))
+    ample_ok = bool(free_u >= max(45.0, collat_f * 0.25) and len(pend_map) <= max(2, max_slots - 2))
+    candidate_box["_ample_idle_cash_hold"] = ample_ok
+    return ample_ok
+
+
+def trim_d1_walk_to_unwind_bid_depth(
+    bk_a: Any,
+    bk_b: Any,
+    w_fresh: Mapping[str, Any],
+    *,
+    target_budget: float,
+    fr_a: float,
+    fr_b: float,
+    fe_a: float,
+    fe_b: float,
+    live_walk_cap: float,
+) -> Dict[str, Any]:
+    """Elastically trims cross-market 2-leg `w_fresh` down to executable Stage-2 unwind bid depth (`>= 5` shares) instead of hard-rejecting."""
+    out = dict(w_fresh)
+    bids_a = _parse_l2_price_size_levels(bk_a.get("bids"), descending=True) if (isinstance(bk_a, Mapping) and "bids" in bk_a) else None
+    bids_b = _parse_l2_price_size_levels(bk_b.get("bids"), descending=True) if (isinstance(bk_b, Mapping) and "bids" in bk_b) else None
+    if (bids_a is not None and not bids_a) or (bids_b is not None and not bids_b):
+        return out
+    px_a_lim = float((out.get("leg_a_walk") or {}).get("worst_px") or 0.0)
+    px_b_lim = float((out.get("leg_b_walk") or {}).get("worst_px") or 0.0)
+    sh_req = float(out.get("net_paired_shares") or out.get("shares") or 0.0)
+    cap_uw = sh_req
+    for bids_lv, px_lim in ((bids_a, px_a_lim), (bids_b, px_b_lim)):
+        if bids_lv is None:
+            continue
+        s2_floor = max(0.01, math.floor((max(0.01, float(px_lim or 0.01)) * 0.85) * 100.0 + 1e-9) / 100.0)
+        exec_sh = sum(bs for bp, bs in bids_lv if bp >= s2_floor - 1e-9)
+        cap_uw = min(cap_uw, exec_sh)
+    cap_int = int(math.floor(cap_uw + 1e-9))
+    if cap_int < 5 or cap_uw >= sh_req - 1e-6:
+        return out
+    from src.polymarket_research.same_oracle_dominance_box import walk_equal_shares_dominance_box
+
+    ref_unit = max(0.10, float(out.get("l1_box_cost_net") or out.get("eff_px") or out.get("box_cost_net") or 0.95))
+    w_uw = walk_equal_shares_dominance_box(
+        (bk_a.get("asks") if isinstance(bk_a, Mapping) else None) or [],
+        (bk_b.get("asks") if isinstance(bk_b, Mapping) else None) or [],
+        target_budget_usd=min(float(target_budget), (cap_int + 0.25) * ref_unit),
+        fee_rate_a=fr_a,
+        fee_rate_b=fr_b,
+        fee_exponent_a=fe_a,
+        fee_exponent_b=fe_b,
+        max_box_cost_net=live_walk_cap,
+        min_shares=5,
+        min_box_notional_usd=4.50,
+        min_box_cost_net=0.860,
+    )
+    if w_uw.get("filled") and float(w_uw.get("net_paired_shares") or w_uw.get("shares") or 0.0) <= cap_uw + 1e-6:
+        return dict(w_uw)
+    return out
 
 
 def verify_cross_market_2leg_unwind_bid_depth(

@@ -1,6 +1,6 @@
 # DOMINUS — Prioritized Continuous Improvement Backlog (`IMPROVEMENT_BACKLOG.md`)
 
-**Last Ranked UTC:** `2026-11-18T14:37:49.765610+00:00`  
+**Last Ranked UTC:** `2026-11-18T15:20:20.959958+00:00`  
 **Ranking Formula:** `(Expected Net Profit $/day * Evidence * Feasibility * Capital Efficiency * Regime Weight) / (1 + Risk)`  
 **Governance Rule:** Rejects trade-count churn without positive net economics; enforces strict `R0 > R1 > R2` honesty.
 
@@ -12,13 +12,14 @@
 | 2 | `OPT-006` | `R1` | `CHECKPOINTED` | **0.2044** | `+$0.45/d` | `r0-quant-opportunity-hunter` | Stage G 168h Cross-Venue Read-Only Shadow Completion & Ontario-Compliant Venue Fee/Slippage Audit (ForecastEx / STX) |
 | 3 | `OPT-002` | `R0` | `VERIFIED_COMPLETE` | **5.1677** | `+$3.07/d` | `master-profit-orchestrator` | Promote Synced v10.0 R0 Bundle (CAL1/COND1 Allowlist + Persistent 45/100 Relayer Quota Guard + Full KMIA Unblock) to kraken-finland |
 | 4 | `OPT-009` | `R0` | `VERIFIED_COMPLETE` | **5.0457** | `+$2.85/d` | `execution-microstructure-engineer` | Remove Noisy Shadow Grad-8 Blockade on Verified R0 & MOOV2 Post-Clinch Sleeves (BOND2, MKR_LOCK1, D1, C1, CAL1, COND1, NR2) |
-| 5 | `OPT-011` | `R0` | `VERIFIED_COMPLETE` | **3.1799** | `+$2.20/d` | `execution-microstructure-engineer` | Break 99.4% V2 Taker-Fee Wall via Inventory-Backed postOnly Maker Completion + Exact V2 Haircut 1,200-Token 10s-12s WS Pair Hydration |
-| 6 | `OPT-013` | `R0` | `VERIFIED_COMPLETE` | **2.9648** | `+$1.85/d` | `r0-quant-opportunity-hunter` | 30ms-Tolerant NegRisk NR_M1/NR2 WS Pre-Subscription, Multi-Market Dormant Specs, SLL Scarcity Wiring & FIFO #1 Maker Rebate Queue Ranking on kraken-finland |
-| 7 | `OPT-010` | `R0` | `VERIFIED_COMPLETE` | **2.8022** | `+$1.65/d` | `capital-velocity-allocator` | Decouple Zero-Oracle-Wait Instant-Merge C1 & Atomic Pure-Cash NegRisk R0 Sizing (35% NAV = ~$94.45) From 15% UMA Carry Caps |
-| 8 | `OPT-007` | `R0` | `VERIFIED_COMPLETE` | **2.0057** | `+$1.35/d` | `capital-velocity-allocator` | Dynamic LP_2A Zero-Fill Opportunity-Cost Preemption (Auto-Merge Idle Zero-Fill Pools When High-Velocity D1/BOND1 Demand Spikes) |
-| 9 | `OPT-008` | `R0` | `VERIFIED_COMPLETE` | **1.2455** | `+$0.92/d` | `r0-quant-opportunity-hunter` | Precious-Metals (XAG/XAU) & Multi-Horizon Crypto D1 Same-Oracle Dominance Corridor Fast-Scan Expansion |
-| 10 | `OPT-001` | `R0` | `VERIFIED_COMPLETE` | **1.2219** | `+$0.85/d` | `execution-microstructure-engineer` | Batch Multi-Condition Complete-Set Merges & Settled Redemptions into Single Relayer V2 /submit Calls (3x-8x Quota Compression) |
-| 11 | `OPT-003` | `R0` | `VERIFIED_COMPLETE` | **0.9126** | `+$0.62/d` | `capital-velocity-allocator` | Persistent Relayer V2 Daily Entry Quota Governor (45/100 Cap Preserving 55-tx Exit Reserve Across Daemon Restarts) |
-| 12 | `OPT-005` | `R0` | `VERIFIED_COMPLETE` | **0.8690** | `+$0.74/d` | `capital-velocity-allocator` | Atomic NegRisk 2-Leg Instant-Convert (NR2) & Post-Clinch Dead-Leg Split (CLINCH_DEAD_SPLIT_LOCK) Depth-Adaptive Clip Sizer |
-| 13 | `OPT-012` | `INFRA` | `VERIFIED_COMPLETE` | **0.4376** | `+$0.40/d` | `adversarial-qa-challenger` | Command Center Zero-Phantom-Loss Wallet Reconciliation & Legacy Brittle Config-Test De-Pinning |
-| 14 | `OPT-004` | `INFRA` | `VERIFIED_COMPLETE` | **0.2422** | `+$0.28/d` | `paa-24x7-daemon-supervisor` | Refresh Stale /tmp/dominus_clob_open_orders_cache.json Heartbeat Path for Command Center Real-Time Order Parity |
+| 5 | `OPT-015` | `R0` | `VERIFIED_COMPLETE` | **4.8668** | `+$2.65/d` | `execution-microstructure-engineer` | Pure-R0 Fill-Frequency & Book-Presence Upgrade (Elastic D1 Unwind-Depth Down-Snapping, 0.01-Tick/Ample-Cash SLL Queue Persistence, Authorized Re-Peg Stalk Exemption & Integer oo_state UMA Fast-Seasoning) |
+| 6 | `OPT-011` | `R0` | `VERIFIED_COMPLETE` | **3.1799** | `+$2.20/d` | `execution-microstructure-engineer` | Break 99.4% V2 Taker-Fee Wall via Inventory-Backed postOnly Maker Completion + Exact V2 Haircut 1,200-Token 10s-12s WS Pair Hydration |
+| 7 | `OPT-013` | `R0` | `VERIFIED_COMPLETE` | **2.9648** | `+$1.85/d` | `r0-quant-opportunity-hunter` | 30ms-Tolerant NegRisk NR_M1/NR2 WS Pre-Subscription, Multi-Market Dormant Specs, SLL Scarcity Wiring & FIFO #1 Maker Rebate Queue Ranking on kraken-finland |
+| 8 | `OPT-010` | `R0` | `VERIFIED_COMPLETE` | **2.8022** | `+$1.65/d` | `capital-velocity-allocator` | Decouple Zero-Oracle-Wait Instant-Merge C1 & Atomic Pure-Cash NegRisk R0 Sizing (35% NAV = ~$94.45) From 15% UMA Carry Caps |
+| 9 | `OPT-007` | `R0` | `VERIFIED_COMPLETE` | **2.0057** | `+$1.35/d` | `capital-velocity-allocator` | Dynamic LP_2A Zero-Fill Opportunity-Cost Preemption (Auto-Merge Idle Zero-Fill Pools When High-Velocity D1/BOND1 Demand Spikes) |
+| 10 | `OPT-008` | `R0` | `VERIFIED_COMPLETE` | **1.2455** | `+$0.92/d` | `r0-quant-opportunity-hunter` | Precious-Metals (XAG/XAU) & Multi-Horizon Crypto D1 Same-Oracle Dominance Corridor Fast-Scan Expansion |
+| 11 | `OPT-001` | `R0` | `VERIFIED_COMPLETE` | **1.2219** | `+$0.85/d` | `execution-microstructure-engineer` | Batch Multi-Condition Complete-Set Merges & Settled Redemptions into Single Relayer V2 /submit Calls (3x-8x Quota Compression) |
+| 12 | `OPT-003` | `R0` | `VERIFIED_COMPLETE` | **0.9126** | `+$0.62/d` | `capital-velocity-allocator` | Persistent Relayer V2 Daily Entry Quota Governor (45/100 Cap Preserving 55-tx Exit Reserve Across Daemon Restarts) |
+| 13 | `OPT-005` | `R0` | `VERIFIED_COMPLETE` | **0.8690** | `+$0.74/d` | `capital-velocity-allocator` | Atomic NegRisk 2-Leg Instant-Convert (NR2) & Post-Clinch Dead-Leg Split (CLINCH_DEAD_SPLIT_LOCK) Depth-Adaptive Clip Sizer |
+| 14 | `OPT-012` | `INFRA` | `VERIFIED_COMPLETE` | **0.4376** | `+$0.40/d` | `adversarial-qa-challenger` | Command Center Zero-Phantom-Loss Wallet Reconciliation & Legacy Brittle Config-Test De-Pinning |
+| 15 | `OPT-004` | `INFRA` | `VERIFIED_COMPLETE` | **0.2422** | `+$0.28/d` | `paa-24x7-daemon-supervisor` | Refresh Stale /tmp/dominus_clob_open_orders_cache.json Heartbeat Path for Command Center Real-Time Order Parity |

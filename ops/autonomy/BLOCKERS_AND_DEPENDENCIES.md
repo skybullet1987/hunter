@@ -1,6 +1,6 @@
 # DOMINUS — Factual Blockers, Dependencies & Authorization Gates (`BLOCKERS_AND_DEPENDENCIES.md`)
 
-**Last Verified UTC:** `2026-11-18T14:37:49.765610+00:00`
+**Last Verified UTC:** `2026-11-18T15:20:20.959958+00:00`
 
 ---
 
@@ -18,4 +18,4 @@
 - **Factual State:** All 8 user-level PAA systemd timers (`polymarket-paa-monitor.timer`, `polymarket-paa-supervisor.timer`, `polymarket-paa-director.timer`, `polymarket-paa-6h-eval.timer`, etc.) are **`active`**, whereas `/etc/systemd/system/paa-system-supervisor.timer` (optional root PID-1 fallback) is currently `inactive` (`sudo systemctl enable --now paa-system-supervisor.timer` if root-level dual supervision is desired).
 
 ## 4. Secondary Venues (`ForecastEx`, `STX Ontario`, `Limitless`, `Predict.fun`, `SX Bet`)
-- **Factual State:** Read-only `Stage G` shadow telemetry active (**`97.09h / 168.0h`** accumulated, `99.93%` uptime, `0` Double-Zero incidents, ETA `2026-11-21T08:09Z`); live trading remains `CROSS_VENUE_LIVE_EXECUTION_ENABLED = false` pending `168h` completion, verified `CA-ON` account onboarding, and explicit Owner venue authorization.
+- **Factual State:** Read-only `Stage G` shadow telemetry active (**`97.41h / 168.0h`** accumulated, `99.93%` uptime, `0` Double-Zero incidents, ETA `2026-11-21T08:09Z`); live trading remains `CROSS_VENUE_LIVE_EXECUTION_ENABLED = false` pending `168h` completion, verified `CA-ON` account onboarding, and explicit Owner venue authorization.

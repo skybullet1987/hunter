@@ -1596,6 +1596,261 @@ class TestDominusProfitOrchestrator(unittest.TestCase):
             self.assertEqual(polled[:2], ["tok_open_yes", "tok_open_no_comp"])
             self.assertTrue(isinstance(poll_stats, dict) and sum(poll_stats.values()) >= 2)
 
+    def test_20_v10_3_pcl016_d1_elastic_unwind_trim_sll_queue_hold_stalk_repeg_and_uma_oo_state(self) -> None:
+        from types import SimpleNamespace
+        from unittest import mock
+        from src.polymarket_research.full_throttle_pipeline import HarvesterCandidateBridge, InstrumentOrderBook
+        from src.polymarket_research.riskless_protocol_v2_expansion import (
+            check_per_event_concentration_cap,
+            emit_single_leg_maker_lock_cand_impl,
+            eval_sll_live_book_poll,
+            passes_uma_bond_dispute_guard,
+            prepare_sll_stalk_guard,
+            sync_sll_ample_idle_cash_hold,
+            trim_d1_walk_to_unwind_bid_depth,
+            verify_cross_market_2leg_unwind_bid_depth,
+        )
+        from src.polymarket_research.same_oracle_dominance_box import walk_equal_shares_dominance_box
+
+        now = round(time.time(), 1)
+
+        # 1. Elastic D1 unwind-bid-depth down-snapping: $22 SCALE walk (23 sh) trims to 11 sh on XAU 11-sh unwind book instead of rejecting!
+        bk_a_xau = {
+            "bids": [{"price": "0.46", "size": "30.0"}],
+            "asks": [{"price": "0.47", "size": "30.0"}],
+        }
+        bk_b_xau = {
+            "bids": [{"price": "0.45", "size": "11.5"}, {"price": "0.30", "size": "40.0"}],
+            "asks": [{"price": "0.47", "size": "30.0"}],
+        }
+        w_raw = walk_equal_shares_dominance_box(
+            bk_a_xau["asks"], bk_b_xau["asks"], target_budget_usd=22.0,
+            fee_rate_a=0.0, fee_rate_b=0.0, max_box_cost_net=0.985,
+        )
+        self.assertGreater(w_raw["shares"], 20)
+        self.assertEqual(
+            verify_cross_market_2leg_unwind_bid_depth(bk_a_xau, bk_b_xau, w_raw["shares"], 0.47, 0.47),
+            "FRESH_BOOK_WALK_REJECT:INSUFFICIENT_UNWIND_BID_DEPTH",
+        )
+        w_trimmed = trim_d1_walk_to_unwind_bid_depth(
+            bk_a_xau, bk_b_xau, w_raw, target_budget=22.0,
+            fr_a=0.0, fr_b=0.0, fe_a=1.0, fe_b=1.0, live_walk_cap=0.985,
+        )
+        self.assertEqual(w_trimmed["shares"], 11)
+        self.assertIsNone(
+            verify_cross_market_2leg_unwind_bid_depth(bk_a_xau, bk_b_xau, w_trimmed["shares"], 0.47, 0.47)
+        )
+        # Dust 2-share (<5 sh) unwind bid still rejects cleanly!
+        bk_b_dust = {"bids": [{"price": "0.45", "size": "2.0"}], "asks": [{"price": "0.47", "size": "30.0"}]}
+        w_dust = trim_d1_walk_to_unwind_bid_depth(
+            bk_a_xau, bk_b_dust, w_raw, target_budget=22.0,
+            fr_a=0.0, fr_b=0.0, fe_a=1.0, fe_b=1.0, live_walk_cap=0.985,
+        )
+        self.assertEqual(
+            verify_cross_market_2leg_unwind_bid_depth(bk_a_xau, bk_b_dust, w_dust["shares"], 0.47, 0.47),
+            "FRESH_BOOK_WALK_REJECT:INSUFFICIENT_UNWIND_BID_DEPTH",
+        )
+
+        # 2. 0.01-tick $0.99 ceiling AND ample idle cash hold resting 0%-fee BOND1 trap past 20s without self-canceling!
+        c_mono = time.monotonic()
+        cand_01 = {
+            "sleeve_source": "BOND1_UMA_RESOLUTION_CARRY",
+            "p_model": 1.0,
+            "posted_shares": 13.0,
+            "_posted_mono": c_mono - 45.0,
+            "_matched_notional_usd": 0.0,
+        }
+        act_01, _, _, msg_01 = eval_sll_live_book_poll(
+            {"bids": [{"price": "0.001", "size": "50"}], "asks": []},
+            {"bids": [{"price": "0.99", "size": "80.0"}], "asks": [], "minimum_tick_size": "0.01"},
+            cand_01, 0.99, 0.94, 0.996, 0.008, 0.01, True, False, 0, 350.0, 15.0, now + 3600.0, None, collat_usd=271.27,
+        )
+        self.assertEqual(act_01, "OK", msg_01)
+        self.assertFalse(cand_01.get("_dry_skip_renew", True))
+
+        hv_idle = SimpleNamespace(dry_run=False, _last_known_collateral=247.44, pending_entry_intents={"I1": {"reserved_usd": 12.90}})
+        cand_idle: dict = {"sleeve_source": "BOND1_UMA_RESOLUTION_CARRY", "p_model": 1.0, "posted_shares": 13.0, "_posted_mono": c_mono - 45.0}
+        self.assertTrue(sync_sll_ample_idle_cash_hold(hv_idle, cand_idle, 247.44, {}, {}, False, False))
+        act_idle, _, _, _ = eval_sll_live_book_poll(
+            {"bids": [{"price": "0.001", "size": "50"}], "asks": []},
+            {"bids": [{"price": "0.994", "size": "70.0"}], "asks": [], "minimum_tick_size": "0.001"},
+            cand_idle, 0.994, 0.94, 0.996, 0.008, 0.001, True, False, 0, 350.0, 15.0, now + 3600.0, None, collat_usd=271.27,
+        )
+        self.assertEqual(act_idle, "OK")
+        self.assertFalse(cand_idle.get("_dry_skip_renew", True))
+
+        # 3. Authorized in-flight bluff-call re-peg (_bond1_repost_count=2 <= _max_outbid_repegs=2) is NOT self-vetoed by EVENT_STALKER_COOLDOWN,
+        # while a fresh sibling market (_bond1_repost_count=0) on the same event IS still blocked!
+        hv_stalk = SimpleNamespace(
+            dry_run=False,
+            enforce_event_concentration_cap=True,
+            _last_known_collateral=247.44,
+            active_positions={},
+            pending_entry_intents={},
+            _sll_stalk_strikes={},
+            _sll_event_stalk_until={},
+        )
+        cand_repeg = {
+            "sleeve_source": "BOND1_UMA_RESOLUTION_CARRY",
+            "expiry_ts": now + 1800.0,
+            "p_model": 1.0,
+            "min_maker_edge": 0.0020,
+            "event_id": "evt_7120462",
+            "leg_a_market_id": "7120462",
+        }
+        prepare_sll_stalk_guard(hv_stalk, "DK_7120462", cand_repeg, 1, 1.2, 3, 15.0, now, is_outbid_now=True, buried_since_mono=None)
+        self.assertEqual(cand_repeg["_max_outbid_repegs"], 2)
+        cand_repeg_step2 = {**cand_repeg, "_bond1_repost_count": 2}
+        ok_repeg, rsn_repeg, _, _ = check_per_event_concentration_cap(hv_stalk, cand_repeg_step2, market_ids=["7120462"], now_ts=now + 0.1, enforce_override=True)
+        self.assertTrue(ok_repeg, f"Authorized in-flight repeg must pass, got {rsn_repeg}")
+        cand_sibling_fresh = {"sleeve_source": "BOND1_UMA_RESOLUTION_CARRY", "event_id": "evt_7120462", "leg_a_market_id": "7120453"}
+        ok_sib, rsn_sib, _, _ = check_per_event_concentration_cap(hv_stalk, cand_sibling_fresh, market_ids=["7120453"], now_ts=now + 0.1, enforce_override=True)
+        self.assertFalse(ok_sib)
+        self.assertEqual(rsn_sib, "EVENT_STALKER_COOLDOWN")
+
+        # 4. passes_uma_bond_dispute_guard accepts integer oo_state=2 on >=600s Soccer 90m O/U boilerplate while still blocking <1800s Tennis!
+        mkt_cs_tot = {
+            "question": "Arsenal vs Chelsea: Total Goals O/U 2.5",
+            "description": "Resolves on 90 minutes regular play plus stoppage time.",
+        }
+        mkt_tennis = {
+            "question": "ATP Challenger Helsinki: Laslo Djere vs Jacob Fearnley O/U 22.5",
+            "description": "If a player retires mid-match, market resolves per walkover rules.",
+        }
+        self.assertTrue(
+            passes_uma_bond_dispute_guard(mkt_cs_tot, {"oo_state": 2, "proposal_age_sec": 750.0, "dual_book_consensus_confirmed": True})
+        )
+        self.assertFalse(
+            passes_uma_bond_dispute_guard(mkt_tennis, {"oo_state": 2, "proposal_age_sec": 750.0, "dual_book_consensus_confirmed": True})
+        )
+
+        # 5. $80-volume BOND1 sub-market emits cleanly in Alpha-124 while FT_BOND1 filters explicit None-volume ghosts and preserves 0.01 Gamma tick!
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            captured_sll: list[dict] = []
+            d_stub = SimpleNamespace(single_scan=False, _last_d1_live_emit_ts={}, _token_tick_sizes={"tok_80w": 0.001})
+            with mock.patch(
+                "src.polymarket_research.riskless_protocol_v2_expansion._write_and_notify_live_cand",
+                side_effect=lambda _s, pl, *_a, **_kw: (captured_sll.append(dict(pl)) or True),
+            ):
+                ok_80 = emit_single_leg_maker_lock_cand_impl(
+                    d_stub,
+                    sleeve_source="BOND1_UMA_RESOLUTION_CARRY",
+                    asset="SPORTS_HANDICAP",
+                    dedupe_key="BOND1_MKR_7120462",
+                    pair_dedupe_key="BOND1_7120462",
+                    token_id="tok_80w",
+                    opp_token_id="tok_80l",
+                    market_id="7120462",
+                    condition_id="0x" + "71" * 32,
+                    side_label="NO",
+                    display_label="Fearnley +1.5",
+                    bk_win={
+                        "bids": [{"price": "0.992", "size": "30.0"}],
+                        "asks": [],
+                        "_s2_meta": {"volume24hr": 80.23, "total_volume_usd": 80.23, "umaResolutionStatus": "proposed", "fee_rate_bps": 0},
+                    },
+                    bk_opp={"bids": [{"price": "0.001", "size": "50.0"}], "asks": []},
+                    neg_risk=False,
+                    close_ts=now + 1200.0,
+                    now_ts=now,
+                    min_resting_bid=0.940,
+                    max_resting_bid=0.996,
+                    min_maker_edge=0.004,
+                    max_opp_bid=0.008,
+                    hold_to_maturity=True,
+                    p_model=1.0,
+                    target_bid_px=None,
+                    maker_rebate_ps=0.0,
+                    extract_best_bid_fn=lambda rows: (float(rows[0]["price"]), float(rows[0]["price"]) * float(rows[0]["size"])) if rows else (0.0, 0.0),
+                    cand_file=td_p / "c.jsonl",
+                    default_cand_path=td_p / "c.jsonl",
+                    state_file=td_p / "s.json",
+                    default_state_path=td_p / "s.json",
+                )
+            self.assertTrue(ok_80)
+
+            end_iso = "2026-11-20T00:00:00Z"
+            adapter_hex = "0x65070be91477460d8a7aeeb94ef92fe056c2f2a7"
+            ev_ft = [
+                {
+                    "id": "ev_ft_01",
+                    "slug": "nba-ft-01",
+                    "title": "Heat vs Bulls",
+                    "markets": [
+                        {
+                            "id": "820001",
+                            "question": "Will Heat beat Bulls?",
+                            "description": "Official nba.com score.",
+                            "resolvedBy": adapter_hex,
+                            "questionID": "0x" + "a" * 64,
+                            "clobTokenIds": '["ft_g_y","ft_g_n"]',
+                            "outcomes": '["Yes","No"]',
+                            "active": True,
+                            "closed": False,
+                            "acceptingOrders": True,
+                            "enableOrderBook": True,
+                            "feesEnabled": False,
+                            "umaResolutionStatus": "proposed",
+                            "customLiveness": 3600,
+                            "orderPriceMinTickSize": 0.01,
+                            "volume24hr": None,
+                            "volumeNum": None,
+                            "endDate": end_iso,
+                        },
+                        {
+                            "id": "820002",
+                            "question": "Heat vs Bulls O/U 215.5?",
+                            "description": "Official nba.com score.",
+                            "resolvedBy": adapter_hex,
+                            "questionID": "0x" + "b" * 64,
+                            "clobTokenIds": '["ft_r_y","ft_r_n"]',
+                            "outcomes": '["Yes","No"]',
+                            "active": True,
+                            "closed": False,
+                            "acceptingOrders": True,
+                            "enableOrderBook": True,
+                            "feesEnabled": False,
+                            "umaResolutionStatus": "proposed",
+                            "customLiveness": 3600,
+                            "orderPriceMinTickSize": 0.01,
+                            "volume24hr": 150.0,
+                            "volumeNum": 150.0,
+                            "endDate": end_iso,
+                        },
+                    ],
+                }
+            ]
+            raw_ft_bks = {
+                "ft_g_y": {"market": "820001", "bids": [{"price": "0.99", "size": "40"}], "asks": []},
+                "ft_g_n": {"market": "820001", "bids": [{"price": "0.001", "size": "40"}], "asks": [{"price": "0.01", "size": "40"}]},
+                "ft_r_y": {"market": "820002", "bids": [{"price": "0.99", "size": "40"}], "asks": []},
+                "ft_r_n": {"market": "820002", "bids": [{"price": "0.001", "size": "40"}], "asks": [{"price": "0.01", "size": "40"}]},
+            }
+            ft_books = {
+                tid: InstrumentOrderBook.from_raw(tid, b, market_id=b["market"], tick_size=0.0, book_timestamp_sec=now)
+                for tid, b in raw_ft_bks.items()
+            }
+            ft_cands_p = td_p / "ft_cands.jsonl"
+            hb_ft = HarvesterCandidateBridge(
+                candidates_jsonl_path=ft_cands_p,
+                dedupe_state_path=td_p / "ft_ded.json",
+                live_harvester_state_path=td_p / "ft_hv.json",
+                min_velocity_bps_per_hr=7.5,
+            )
+            rep_ft = hb_ft.emit_verified_candidates(
+                [], ft_books, events=ev_ft,
+                jit_book_fetcher=lambda tids: ({k: raw_ft_bks[k] for k in tids}, {"fetch_timestamp_sec": now}),
+                enable_passive_maker_bridge=True, max_maker_locks_per_cycle=5,
+                fallback_reconciled_nav_usd=271.27, now_ts=now,
+            )
+            self.assertGreaterEqual(rep_ft["skipped_by_reason"].get("BOND1_GHOST_LOW_VOL_NO_ASKS", 0), 1)
+            ft_rows = [json.loads(ln) for ln in ft_cands_p.read_text(encoding="utf-8").splitlines() if ln.strip()]
+            self.assertEqual([r["leg_a_market_id"] for r in ft_rows], ["820002"])
+            # 0.01 Gamma tick preserved -> bids 0.9900 (NOT 0.9910 HTTP 400)!
+            self.assertAlmostEqual(float(ft_rows[0]["leg_a_limit_price"]), 0.99, places=4)
+            self.assertAlmostEqual(float(ft_rows[0]["leg_a_tick_size"]), 0.01, places=4)
+
 
 if __name__ == "__main__":
     unittest.main()

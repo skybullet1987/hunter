@@ -14750,7 +14750,7 @@ class Alpha124ShadowDaemon:
                         1000000.0
                         if (
                             0.90 <= float(reg_found[k_m].get("bestBid") or 0.0) <= 0.9985
-                            or 0.002 <= float(reg_found[k_m].get("bestAsk") or 1.0) <= 0.10
+                            or 0.001 <= float(reg_found[k_m].get("bestAsk") or 1.0) <= 0.10
                         )
                         else 0.0
                     )
@@ -14839,7 +14839,7 @@ class Alpha124ShadowDaemon:
                     if ok_nba:
                         verified_list.append((mid, m, ver))
             else:
-                tradeable_score = (1000000.0 if (0.90 <= bb_p <= 0.9985 or 0.002 <= ba_p <= 0.10 or 0.90 <= ba_p <= 0.9985) else 0.0) + float(m.get("volume24hr") or 0.0)
+                tradeable_score = (1000000.0 if (0.90 <= bb_p <= 0.9985 or 0.001 <= ba_p <= 0.10 or 0.90 <= ba_p <= 0.9985) else 0.0) + float(m.get("volume24hr") or 0.0)
                 uncached_batch.append((tradeable_score, mid, m))
 
         if uncached_batch:

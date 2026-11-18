@@ -6656,6 +6656,7 @@ class PolymarketLiveHarvester:
 
                     from src.polymarket_research.riskless_protocol_v2_expansion import (
                         is_depth_verified_quiet_book,
+                        trim_d1_walk_to_unwind_bid_depth,
                         verify_cross_market_2leg_unwind_bid_depth,
                     )
                     _qb_sh = max(5.0, min(12.0, float(sh_req or 5.0)))
@@ -6832,6 +6833,18 @@ class PolymarketLiveHarvester:
                     )
                     if _is_real_clob_d1:
                         if box_type != "COMPLETE_SET":
+                            w_fresh = trim_d1_walk_to_unwind_bid_depth(
+                                bk_a, bk_b, w_fresh, target_budget=target_budget,
+                                fr_a=fr_a, fr_b=fr_b, fe_a=fe_a, fe_b=fe_b, live_walk_cap=live_walk_cap,
+                            )
+                            px_a_lim = float(w_fresh["leg_a_walk"]["worst_px"])
+                            px_b_lim = float(w_fresh["leg_b_walk"]["worst_px"])
+                            sh_req = float(w_fresh.get("net_paired_shares") or w_fresh["shares"])
+                            sh_a_gross = float(w_fresh.get("leg_a_gross_shares") or w_fresh["shares"])
+                            sh_b_gross = float(w_fresh.get("leg_b_gross_shares") or w_fresh["shares"])
+                            avail_a = float(w_fresh["avail_a_shares"])
+                            avail_b = float(w_fresh["avail_b_shares"])
+                            fresh_box_net = float(w_fresh["box_cost_net"])
                             _uw_rej = verify_cross_market_2leg_unwind_bid_depth(bk_a, bk_b, sh_req, px_a_lim, px_b_lim)
                             if _uw_rej is not None:
                                 return {"executed": False, "reason": _uw_rej}
@@ -9119,9 +9132,11 @@ class PolymarketLiveHarvester:
                                     and buried_since_mono is None
                                 )
                                 if isinstance(candidate_box, dict):
+                                    from src.polymarket_research.riskless_protocol_v2_expansion import sync_sll_ample_idle_cash_hold
                                     candidate_box.setdefault("_posted_mono", t_sll_0)
                                     candidate_box["_matched_notional_usd"] = float((self.pending_entry_intents.get(intent_id) or {}).get("matched_notional_usd") or 0.0)
-                                    if _at_fifo_rank1_now:
+                                    _ample_sll_h = sync_sll_ample_idle_cash_hold(self, candidate_box, collat, _rcfg_sll, _b1_gov, _explicit_dead_hold, _is_s2_mkr)
+                                    if _at_fifo_rank1_now or _ample_sll_h:
                                         candidate_box.pop("_dead_book_max_hold_sec", None)
                                     elif "sll_dead_book_max_hold_sec" in _rcfg_sll:
                                         candidate_box.setdefault("_dead_book_max_hold_sec", float(_rcfg_sll["sll_dead_book_max_hold_sec"]))
