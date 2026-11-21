@@ -7,6 +7,7 @@ Wants=network-online.target
 Type=simple
 WorkingDirectory=/home/skybullet1987/quant_pipeline
 Environment=PYTHONUNBUFFERED=1
+Environment=PYTHONMALLOC=malloc
 Environment=MALLOC_ARENA_MAX=2
 Environment=MALLOC_MMAP_THRESHOLD_=65536
 Environment=MALLOC_TRIM_THRESHOLD_=65536

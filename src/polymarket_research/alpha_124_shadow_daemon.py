@@ -3958,7 +3958,7 @@ class Alpha124ShadowDaemon:
 
         self.binance_close_rungs = list(cry_cl_seen.values())
         if zf_acc is not None:
-            self.zerofee_general_binaries = finalize_alpha124_zerofee_acc(zf_acc, now_disc, max_markets=450)
+            self.zerofee_general_binaries = finalize_alpha124_zerofee_acc(zf_acc, now_disc, max_markets=450, daemon=self)
             self._ws_reactive_bin_metas = list(self.zerofee_general_binaries[:200])
         else:
             self.zerofee_general_binaries = []

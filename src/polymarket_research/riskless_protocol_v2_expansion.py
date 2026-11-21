@@ -26711,9 +26711,12 @@ def finalize_alpha124_zerofee_acc(
     now_ts: float,
     *,
     max_markets: int = 450,
+    daemon: Any = None,
 ) -> List[Dict[str, Any]]:
     """Ranks accumulated `ZeroFee` binary records using identical `extract_zerofee_general_binaries` ordering."""
     if not zf_acc:
+        if daemon is not None:
+            _safe_libc_malloc_trim(daemon, full_gc=True)
         return []
 
     def _zf_rank(rec: Dict[str, Any]) -> Tuple[float, float, float]:
@@ -26731,7 +26734,10 @@ def finalize_alpha124_zerofee_acc(
         )
         return (-round(score, 4), min(rem_days, 30.0), -max(vol24, liq))
 
-    return sorted(zf_acc.values(), key=_zf_rank)[: max(1, int(max_markets))]
+    ranked = sorted(zf_acc.values(), key=_zf_rank)[: max(1, int(max_markets))]
+    if daemon is not None:
+        _safe_libc_malloc_trim(daemon, full_gc=True)
+    return ranked
 
 
 def maintain_alpha124_runtime_health(daemon: Any, now_ts: Optional[float] = None) -> Dict[str, Any]:
