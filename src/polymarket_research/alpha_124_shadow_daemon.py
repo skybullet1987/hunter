@@ -1330,10 +1330,15 @@ class Alpha124ShadowDaemon:
         return False
 
     @staticmethod
-    def _slim_raw_gamma_event(ev: Dict[str, Any], keep_polytope_text: bool = False) -> Dict[str, Any]:
+    def _slim_raw_gamma_event(
+        ev: Dict[str, Any],
+        keep_polytope_text: bool = False,
+        desc_limit: int = 1200,
+    ) -> Dict[str, Any]:
         """Strips multi-KB Gamma presentation blobs while keeping bounded `description`/`tags` when `keep_polytope_text=True` (`F-01`)."""
         if not isinstance(ev, dict):
             return {}
+        _dlim = max(120, int(desc_limit))
         drop_ev = {
             "image",
             "icon",
@@ -1346,6 +1351,16 @@ class Alpha124ShadowDaemon:
             "collections",
             "categories",
             "events",
+            "createdAt",
+            "updatedAt",
+            "submitted_by",
+            "commentCount",
+            "rewardsMinSize",
+            "rewardsMaxSpread",
+            "groupItemThreshold",
+            "umaBond",
+            "umaReward",
+            "spread",
         }
         drop_mkt = {
             "image",
@@ -1353,6 +1368,16 @@ class Alpha124ShadowDaemon:
             "twitterCardImage",
             "events",
             "categories",
+            "createdAt",
+            "updatedAt",
+            "submitted_by",
+            "commentCount",
+            "rewardsMinSize",
+            "rewardsMaxSpread",
+            "groupItemThreshold",
+            "umaBond",
+            "umaReward",
+            "spread",
         }
         if not keep_polytope_text:
             drop_ev.update({"description", "tags"})
@@ -1361,8 +1386,8 @@ class Alpha124ShadowDaemon:
         for k, v in ev.items():
             if k in drop_ev:
                 continue
-            if k == "description" and isinstance(v, str) and len(v) > 1200:
-                slim[k] = v[:1200]
+            if k == "description" and isinstance(v, str) and len(v) > _dlim:
+                slim[k] = v[:_dlim]
             elif k == "tags" and isinstance(v, list) and len(v) > 16:
                 slim[k] = v[:16]
             else:
@@ -1377,8 +1402,8 @@ class Alpha124ShadowDaemon:
                 for mk, mv in m.items():
                     if mk in drop_mkt:
                         continue
-                    if mk == "description" and isinstance(mv, str) and len(mv) > 1200:
-                        sm[mk] = mv[:1200]
+                    if mk == "description" and isinstance(mv, str) and len(mv) > _dlim:
+                        sm[mk] = mv[:_dlim]
                     elif mk == "tags" and isinstance(mv, list) and len(mv) > 16:
                         sm[mk] = mv[:16]
                     else:
@@ -3377,10 +3402,12 @@ class Alpha124ShadowDaemon:
         weather_found: Dict[str, WeatherEventSpec] = {}
         now_w_disc = time.time()
         from src.polymarket_research.riskless_protocol_v2_expansion import (
+            _safe_libc_malloc_trim,
             attach_weather_neg_risk_from_gamma as _attach_weather_neg_risk,
             finalize_alpha124_zerofee_acc,
             flush_alpha124_discovery_stage,
             resolve_weather_effective_end_ts,
+            run_alpha124_stage6d_discovery,
         )
         def _weather_still_live(sp_w: WeatherEventSpec) -> bool:
             return resolve_weather_effective_end_ts(sp_w, now_w_disc + 86400.0) > now_w_disc
@@ -3443,7 +3470,18 @@ class Alpha124ShadowDaemon:
                     _attach_weather_neg_risk(sp, ev)
                     weather_found[sp.event_id] = sp
                 if isinstance(ev, dict) and not ev.get("negRisk") and len(ev.get("markets") or ()) >= 2:
-                    extra_sport_evts_tv.append(self._slim_raw_gamma_event(ev, keep_polytope_text=True))
+                    _mkts_ev = ev.get("markets") or ()
+                    _s_ev = f"{ev.get('slug') or ''} {ev.get('title') or ''}".lower()
+                    if any(isinstance(_m_e, dict) and _m_e.get("sportsMarketType") for _m_e in _mkts_ev) or any(
+                        _kw in _s_ev
+                        for _kw in (
+                            "nba-", "nfl-", "cfb-", "nhl-", "mlb-", "ufc", "mma", "fight",
+                            "soccer", "epl", "ucl", "laliga", "bundesliga", "seriea", "ligue1",
+                            "mls", "tennis", "atp", "wta", "ncaa", "wnba", "corner", "sport",
+                            " vs ", " vs.", "touchdown",
+                        )
+                    ):
+                        extra_sport_evts_tv.append(self._slim_raw_gamma_event(ev, keep_polytope_text=True, desc_limit=600))
             flush_alpha124_discovery_stage(
                 self,
                 evts,
@@ -3489,6 +3527,7 @@ class Alpha124ShadowDaemon:
             pass
         hit_res = []
         self.barrier_rungs = barrier_found
+        _safe_libc_malloc_trim(self, full_gc=False)
 
         # 3. Discover active Multi-Strike series (#4) + NegRisk Bracket series (`N1_NEGRISK_CROSS_BOX`)
         strike_found: Dict[str, List[StrikeRungSpec]] = {}
@@ -3617,6 +3656,10 @@ class Alpha124ShadowDaemon:
         self.nba_prop_slates = prop_found
         self.nba_subperiod_slates = sub_nba_found
         self.lp1_nba_em_bundles = em_bundles_found
+        for _k_np in list(raw_nba_parents.keys()):
+            raw_nba_parents[_k_np] = self._slim_raw_gamma_event(raw_nba_parents[_k_np], keep_polytope_text=True, desc_limit=600)
+        for _k_ne in list(raw_nba_em.keys()):
+            raw_nba_em[_k_ne] = self._slim_raw_gamma_event(raw_nba_em[_k_ne], keep_polytope_text=False)
 
         non_nba_sport_series = [(sl_s, sp_t) for sp_t, sl_s in MULTI_SPORT_CORRIDOR_SERIES if sl_s not in NBA_SERIES_SLUGS]
         ms_res = await _disc_gather(
@@ -3678,6 +3721,7 @@ class Alpha124ShadowDaemon:
         nr0_res = []
         self.negrisk_zero_slates = nr0_found
         self._release_unused_heap_memory()
+        _safe_libc_malloc_trim(self, full_gc=True)
 
         # 6. Phase-2 Discovery: Counting Slates (`TW1`), FOMC LP (`FED1`), Oil-Senate (`COND1`), AAA Gas (`GAS1`), & 12PM Hourly (`D2`)
         cnt_found: Dict[str, CountingSlateSpec] = {}
@@ -3789,47 +3833,89 @@ class Alpha124ShadowDaemon:
             if sp_nrc_x is not None and sp_nrc_x.is_closed_convert_safe and sp_nrc_x.end_ts > now_disc + 60:
                 extra_nrc[sp_nrc_x.event_id] = sp_nrc_x
         del esp_raw, raw_nba_em
+        soc_raw = [self._slim_raw_gamma_event(e, keep_polytope_text=True, desc_limit=400) for e in soc_raw]
         fv2_res = []
         soc_pages = []
         esp_pages = []
         self._release_unused_heap_memory()
+        _safe_libc_malloc_trim(self, full_gc=True)
 
         # 6C. Frontier v3 Discovery: Election DAG (`LP2`), Monotonic Ladders (`CAL1`), & ATP/WTA Tennis (`TEN1`)
         lp2_slugs_all = list(dict.fromkeys(
             list(LP2_MIDTERM_CORE_SLUGS) + [LP2_TOSSUP_CUBE_SLUG] + list(LP2_TOSSUP_STATE_SLUGS.values())
         ))
-        fv3_res = await _disc_gather(
+        fv3_b1 = await _disc_gather(
             *(self.fetch_json(f"{GAMMA_URL}/events?slug={sl_l2}", timeout=5.0) for sl_l2 in lp2_slugs_all),
             self.fetch_json(f"{GAMMA_URL}/events?tag_slug=tennis&active=true&closed=false&order=volume24hr&ascending=false&limit=45", timeout=5.5),
-            self.fetch_json(f"{GAMMA_URL}/events?tag_slug=midterms&active=true&closed=false&order=volume24hr&ascending=false&limit=60", timeout=5.5),
-            self.fetch_json(f"{GAMMA_URL}/events?tag_slug=politics&active=true&closed=false&order=volume24hr&ascending=false&limit=60", timeout=5.5),
-            self.fetch_json(f"{GAMMA_URL}/events?tag_slug=geopolitics&active=true&closed=false&order=volume24hr&ascending=false&limit=80", timeout=5.5),
-            self.fetch_json(f"{GAMMA_URL}/events?tag_slug=oil&active=true&closed=false&order=volume24hr&ascending=false&limit=50", timeout=5.5),
-            self.fetch_json(f"{GAMMA_URL}/events?tag_slug=ukraine&active=true&closed=false&order=volume24hr&ascending=false&limit=45", timeout=5.5),
-            self.fetch_json(f"{GAMMA_URL}/events?tag_slug=world&active=true&closed=false&order=volume24hr&ascending=false&limit=60", timeout=5.5),
         )
         lp2_by_slug: Dict[str, Dict[str, Any]] = {
             k_b: self._slim_raw_gamma_event(v_b) for k_b, v_b in bop_by_slug.items() if isinstance(v_b, dict)
         }
         del bop_by_slug
-        for sl_l2, res_l2 in zip(lp2_slugs_all, fv3_res[: len(lp2_slugs_all)]):
+        for sl_l2, res_l2 in zip(lp2_slugs_all, fv3_b1[: len(lp2_slugs_all)]):
             if isinstance(res_l2, list) and res_l2 and isinstance(res_l2[0], dict):
                 lp2_by_slug[sl_l2] = self._slim_raw_gamma_event(res_l2[0])
-        _fv3_off = len(lp2_slugs_all)
-        ten_raw = fv3_res[_fv3_off] if isinstance(fv3_res[_fv3_off], list) else []
-        mid_raw = fv3_res[_fv3_off + 1] if isinstance(fv3_res[_fv3_off + 1], list) else []
-        pol_raw = fv3_res[_fv3_off + 2] if isinstance(fv3_res[_fv3_off + 2], list) else []
-        geo_raw = fv3_res[_fv3_off + 3] if isinstance(fv3_res[_fv3_off + 3], list) else []
-        oil_raw = fv3_res[_fv3_off + 4] if isinstance(fv3_res[_fv3_off + 4], list) else []
-        ukr_raw = fv3_res[_fv3_off + 5] if isinstance(fv3_res[_fv3_off + 5], list) else []
-        world_raw = fv3_res[_fv3_off + 6] if isinstance(fv3_res[_fv3_off + 6], list) else []
-        fv3_res = []
-        self._release_unused_heap_memory()
+        ten_raw = fv3_b1[len(lp2_slugs_all)] if isinstance(fv3_b1[len(lp2_slugs_all)], list) else []
+        fv3_b1 = []
+
+        ten_found: Dict[str, TennisMatchSpec] = {}
+        for ev_ten in ten_raw + extra_sport_evts:
+            if not isinstance(ev_ten, dict):
+                continue
+            sp_ten = parse_tennis_retirement_safe_event(ev_ten, now_ts=now_disc)
+            if sp_ten is not None:
+                ten_found[sp_ten.event_id] = sp_ten
+        self.tennis_specs = ten_found
+        del ten_raw
+
+        fv3_b2 = await _disc_gather(
+            self.fetch_json(f"{GAMMA_URL}/events?tag_slug=midterms&active=true&closed=false&order=volume24hr&ascending=false&limit=60", timeout=5.5),
+            self.fetch_json(f"{GAMMA_URL}/events?tag_slug=politics&active=true&closed=false&order=volume24hr&ascending=false&limit=60", timeout=5.5),
+            self.fetch_json(f"{GAMMA_URL}/events?tag_slug=geopolitics&active=true&closed=false&order=volume24hr&ascending=false&limit=80", timeout=5.5),
+        )
+        mid_raw = fv3_b2[0] if isinstance(fv3_b2[0], list) else []
+        pol_raw = fv3_b2[1] if isinstance(fv3_b2[1], list) else []
+        geo_raw = fv3_b2[2] if isinstance(fv3_b2[2], list) else []
+        fv3_b2 = []
         for ev_mp in mid_raw + pol_raw:
             if isinstance(ev_mp, dict):
                 _sl_mp = str(ev_mp.get("slug") or "").lower()
                 if _sl_mp.startswith("who-wins-the-senate-pending-") and len(lp2_by_slug) < 120:
                     lp2_by_slug.setdefault(_sl_mp, self._slim_raw_gamma_event(ev_mp))
+        flush_alpha124_discovery_stage(
+            self,
+            mid_raw + pol_raw + geo_raw,
+            now_disc,
+            nrc_candidates=nrc_candidates,
+            cal_found=cal_found,
+            cal_seen_ids=cal_seen_ids,
+            zf_acc=zf_acc,
+            full_gc=True,
+        )
+        del mid_raw, pol_raw, geo_raw
+
+        fv3_b3 = await _disc_gather(
+            self.fetch_json(f"{GAMMA_URL}/events?tag_slug=oil&active=true&closed=false&order=volume24hr&ascending=false&limit=50", timeout=5.5),
+            self.fetch_json(f"{GAMMA_URL}/events?tag_slug=ukraine&active=true&closed=false&order=volume24hr&ascending=false&limit=45", timeout=5.5),
+            self.fetch_json(f"{GAMMA_URL}/events?tag_slug=world&active=true&closed=false&order=volume24hr&ascending=false&limit=60", timeout=5.5),
+        )
+        oil_raw = fv3_b3[0] if isinstance(fv3_b3[0], list) else []
+        ukr_raw = fv3_b3[1] if isinstance(fv3_b3[1], list) else []
+        world_raw = fv3_b3[2] if isinstance(fv3_b3[2], list) else []
+        fv3_b3 = []
+        self._release_unused_heap_memory()
+        flush_alpha124_discovery_stage(
+            self,
+            oil_raw + ukr_raw + world_raw,
+            now_disc,
+            nrc_candidates=nrc_candidates,
+            cal_found=cal_found,
+            cal_seen_ids=cal_seen_ids,
+            zf_acc=zf_acc,
+            full_gc=True,
+        )
+        del oil_raw, ukr_raw, world_raw
+
         self.lp2_events_by_slug = lp2_by_slug
 
         lp2_groups: List[Tuple[str, List[Dict[str, Any]]]] = []
@@ -3850,26 +3936,6 @@ class Alpha124ShadowDaemon:
             if sp_nrc_l2 is not None and sp_nrc_l2.is_closed_convert_safe and sp_nrc_l2.end_ts > now_disc + 60 and len(sp_nrc_l2.brackets) <= 45:
                 extra_nrc[sp_nrc_l2.event_id] = sp_nrc_l2
 
-        ten_found: Dict[str, TennisMatchSpec] = {}
-        for ev_ten in ten_raw + extra_sport_evts:
-            if not isinstance(ev_ten, dict):
-                continue
-            sp_ten = parse_tennis_retirement_safe_event(ev_ten, now_ts=now_disc)
-            if sp_ten is not None:
-                ten_found[sp_ten.event_id] = sp_ten
-        self.tennis_specs = ten_found
-        del ten_raw
-
-        flush_alpha124_discovery_stage(
-            self,
-            mid_raw + pol_raw + geo_raw + oil_raw + ukr_raw + world_raw,
-            now_disc,
-            nrc_candidates=nrc_candidates,
-            cal_found=cal_found,
-            cal_seen_ids=cal_seen_ids,
-            zf_acc=zf_acc,
-        )
-        del mid_raw, pol_raw, geo_raw, oil_raw, ukr_raw, world_raw
         ranked_nrc = sorted(
             nrc_candidates.values(),
             key=lambda s: (
@@ -3884,88 +3950,22 @@ class Alpha124ShadowDaemon:
 
         # 6D. Frontier v4 Evergreen Discovery: Affine Sub-Periods & Sum Triangles (`AFF1`/`SUM1`),
         #     Soccer 2D Exact-Score Lattices (`SOC2`), NFL Player Props (`NFL_PRP1`), & Binance Close Rungs (`CRY_INC1`)
-        nba_base_slugs = [
-            sl for sl, ev_n in sorted(
-                raw_nba_parents.items(),
-                key=lambda kv: _parse_iso_ts(kv[1].get("startTime") or kv[1].get("endDate")) or 9e12,
-            )
-            if not sl.endswith("-more-markets")
-        ][:12]
-        nfl_cfb_base_slugs: List[str] = []
-        nfl_prop_base_slugs: List[str] = []
-        for sp_t4, ev_m4 in ms_raw_found.values():
-            sl_m4 = str(ev_m4.get("slug") or "").lower()
-            if not sl_m4 or any(sl_m4.endswith(sfx) for sfx in ("-more-markets", "-player-props", "-exact-margin")):
-                continue
-            if sp_t4 in ("NFL", "CFB") and len(nfl_cfb_base_slugs) < 12:
-                nfl_cfb_base_slugs.append(sl_m4)
-            if sp_t4 == "NFL" and len(nfl_prop_base_slugs) < 10:
-                nfl_prop_base_slugs.append(sl_m4)
-        soc_exact_slugs_existing = {str(e.get("slug") or "").lower() for e in soc_raw if isinstance(e, dict)}
-        soc_exact_targets = [
-            f"{tr.slug_3way}-exact-score"
-            for tr in sorted(self.soccer_trees.values(), key=lambda t: t.end_ts)[:16]
-            if tr.slug_3way and f"{tr.slug_3way}-exact-score" not in soc_exact_slugs_existing
-        ]
-        fv4_sibling_slugs = list(dict.fromkeys(
-            [f"{sl}-more-markets" for sl in (nba_base_slugs + nfl_cfb_base_slugs)]
-            + [f"{sl}-player-props" for sl in nfl_prop_base_slugs]
-            + soc_exact_targets
-        ))
-        fv4_sib_evts: List[Dict[str, Any]] = []
-        if fv4_sibling_slugs:
-            fv4_fetches = await _disc_gather(
-                *(self.fetch_json(f"{GAMMA_URL}/events?slug={sl_v4}", timeout=4.5) for sl_v4 in fv4_sibling_slugs)
-            )
-            for res_v4 in fv4_fetches:
-                if isinstance(res_v4, list) and res_v4 and isinstance(res_v4[0], dict):
-                    fv4_sib_evts.append(res_v4[0])
-            fv4_fetches = []
-
-        aff1_src_evts = (
-            list(raw_nba_parents.values())
-            + [ev_m for sp_tm, ev_m in ms_raw_found.values() if sp_tm in ("NFL", "CFB")]
-            + extra_sport_evts
-            + fv4_sib_evts
+        await run_alpha124_stage6d_discovery(
+            self,
+            now_disc=now_disc,
+            raw_nba_parents=raw_nba_parents,
+            ms_raw_found=ms_raw_found,
+            soc_raw=soc_raw,
+            extra_sport_evts=extra_sport_evts,
+            lp2_by_slug=lp2_by_slug,
+            nrc_candidates=nrc_candidates,
+            extra_nrc=extra_nrc,
+            zf_acc=zf_acc,
+            cry_cl_seen=cry_cl_seen,
+            disc_gather=_disc_gather,
+            gamma_url=GAMMA_URL,
+            max_markets=450,
         )
-        self.aff1_bundles = {
-            b.event_id: b for b in parse_affine_game_bundle(aff1_src_evts, now_ts=now_disc)
-        }
-        del raw_nba_parents, aff1_src_evts
-        # Refresh NBA subperiod slates when `-more-markets` adds subperiod / first-half / Q1..Q4 contracts
-        for ev_sib in fv4_sib_evts:
-            sl_sb = str(ev_sib.get("slug") or "").lower()
-            if sl_sb.startswith("nba-"):
-                sp_sub_x = parse_nba_subperiod_and_ext_props(ev_sib, now_ts=now_disc)
-                if sp_sub_x is not None and sp_sub_x.event_id not in self.nba_subperiod_slates:
-                    self.nba_subperiod_slates[sp_sub_x.event_id] = sp_sub_x
-
-        self.soc2_lattices = link_and_parse_soc2_exact_score_lattices(soc_raw + fv4_sib_evts, now_ts=now_disc)
-        del soc_raw
-        for lat_s2 in self.soc2_lattices.values():
-            if lat_s2.convert_spec is not None and lat_s2.convert_spec.end_ts > now_disc + 60:
-                self.negrisk_convert_slates[lat_s2.convert_spec.event_id] = lat_s2.convert_spec
-
-        nfl_prp_found: Dict[str, NflPlayerPropSlate] = {}
-        for ev_np in [ev_m for sp_tm, ev_m in ms_raw_found.values() if sp_tm == "NFL"] + fv4_sib_evts + extra_sport_evts:
-            if not isinstance(ev_np, dict):
-                continue
-            sp_np = parse_nfl_player_props_event(ev_np, now_ts=now_disc)
-            if sp_np is not None:
-                nfl_prp_found[sp_np.event_id] = sp_np
-        self.nfl_prop_slates = nfl_prp_found
-        del fv4_sib_evts, extra_sport_evts
-
-        self.binance_close_rungs = list(cry_cl_seen.values())
-        if zf_acc is not None:
-            self.zerofee_general_binaries = finalize_alpha124_zerofee_acc(zf_acc, now_disc, max_markets=450, daemon=self)
-            self._ws_reactive_bin_metas = list(self.zerofee_general_binaries[:200])
-        else:
-            self.zerofee_general_binaries = []
-            self._ws_reactive_bin_metas = []
-
-        self.multisport_raw_events = dict(list(ms_raw_found.items())[:72])
-        del ms_raw_found, lp2_by_slug, nrc_candidates, extra_nrc, zf_acc
         self._release_unused_heap_memory()
 
         self.last_discovery_ts = time.time()
@@ -11419,13 +11419,23 @@ class Alpha124ShadowDaemon:
                     logger.debug(f"Background state heartbeat notice: {exc}")
 
     async def _run_bg_discovery(self) -> None:
+        from src.polymarket_research.riskless_protocol_v2_expansion import (
+            begin_alpha124_bg_discovery,
+            end_alpha124_bg_discovery,
+        )
+
+        begin_alpha124_bg_discovery(self, time.time())
         try:
             await self.discover_all_markets()
             self._evict_stale_caches()
         except Exception as exc:
             logger.warning(f"Background discovery notice: {exc}")
+        finally:
+            end_alpha124_bg_discovery(self)
 
     async def _run_bg_mid_crypto(self) -> None:
+        if getattr(self, "_bg_discovery_in_flight", False) and not self.single_scan:
+            return
         try:
             mid_opps: List[Dict[str, Any]] = []
             await self.scan_multistrike_markets(mid_opps)
@@ -11436,6 +11446,8 @@ class Alpha124ShadowDaemon:
             logger.warning(f"Background mid-crypto scan notice: {exc}")
 
     async def _run_bg_weather(self) -> None:
+        if getattr(self, "_bg_discovery_in_flight", False) and not self.single_scan:
+            return
         try:
             w_opps: List[Dict[str, Any]] = []
             await self.scan_weather_markets(w_opps)
@@ -14639,20 +14651,29 @@ class Alpha124ShadowDaemon:
         return out
 
     async def discover_uma_proposed_markets(self, now_ts: float) -> None:
+        from src.polymarket_research.riskless_protocol_v2_expansion import (
+            _safe_libc_malloc_trim,
+            cap_and_slim_uma_proposed_markets,
+        )
+
         end_max_iso = datetime.fromtimestamp(now_ts + 12.0 * 3600.0, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         _is_mock_uma = bool(self.single_scan or ("fetch_json" in self.__dict__))
         _prev_uma = getattr(self, "uma_proposed_markets", None)
+        _first_live_uma = bool(not _prev_uma and not _is_mock_uma)
         _do_deep_uma = bool(
             self.single_scan
             or not _prev_uma
-            or (now_ts - float(getattr(self, "_last_deep_uma_sweep_ts", 0.0) or 0.0)) >= 300.0
+            or (
+                not getattr(self, "_bg_discovery_in_flight", False)
+                and (now_ts - float(getattr(self, "_last_deep_uma_sweep_ts", 0.0) or 0.0)) >= 300.0
+            )
         )
         if _do_deep_uma:
             m_offs = range(0, 900, 100)
             em_offs = range(0, 400, 100)
             ev_offs = range(0, 1500 if _is_mock_uma else 1200, 100)
             end_offs = (0, 100, 200, 300)
-            self._last_deep_uma_sweep_ts = now_ts
+            self._last_deep_uma_sweep_ts = (now_ts - 150.0) if _first_live_uma else now_ts
         else:
             m_offs = (0, 100, 200)
             em_offs = (0, 100, 200)
@@ -14701,6 +14722,7 @@ class Alpha124ShadowDaemon:
             if idx_u > 0 and (idx_u // 4) % 3 == 0 and not self.single_scan:
                 batch_pages = []
                 self._release_unused_heap_memory()
+                _safe_libc_malloc_trim(self, full_gc=True)
             batch_specs = req_specs[idx_u : idx_u + 4]
             batch_pages = await asyncio.gather(*(self.fetch_json(u_s, timeout=t_s) for u_s, t_s in batch_specs))
             for pg in batch_pages:
@@ -14797,12 +14819,12 @@ class Alpha124ShadowDaemon:
                         else:
                             found.pop(h_mid, None)
         batch_pages = []
-        from src.polymarket_research.riskless_protocol_v2_expansion import cap_and_slim_uma_proposed_markets
         cap_and_slim_uma_proposed_markets(found, max_items=600)
         self.uma_proposed_markets = found
         self.last_uma_discovery_ts = now_ts
         if not self.single_scan:
             self._release_unused_heap_memory()
+            _safe_libc_malloc_trim(self, full_gc=True)
 
     async def scan_uma_resolution_bonds(
         self,
@@ -16008,6 +16030,8 @@ class Alpha124ShadowDaemon:
         return 5.0
 
     async def _run_bg_tradfi_sports(self) -> None:
+        if getattr(self, "_bg_discovery_in_flight", False) and not self.single_scan:
+            return
         ts_opps: List[Dict[str, Any]] = []
         try:
             await self.scan_tradfi_and_sports_markets(ts_opps)

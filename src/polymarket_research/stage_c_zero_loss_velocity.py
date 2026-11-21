@@ -271,6 +271,14 @@ V7_CERTIFIED_ZERO_LOSS_SLEEVES = frozenset(
     }
 )
 
+STRICT_RULE_VERIFIED_2LEG_SLEEVES: frozenset[str] = V7_CERTIFIED_ZERO_LOSS_SLEEVES | frozenset(
+    {
+        "B3_BARRIER_MONO_BOX",
+        "GAS_CROSS_HORIZON_AND_LADDER_R0",
+        "WX_HIGH_LOW_NEGRISK_CORRIDOR_R0",
+    }
+)
+
 V7_MAKER_FOK_ENVELOPE_SLEEVES = frozenset(
     {
         "V7_FAMILY_L_MAKER_FOK_ENVELOPE",
@@ -680,6 +688,21 @@ def check_multileg_3plus_nav_and_certification_gate(
     return None
 
 
+def _check_explicit_box_payoff_or_cost(candidate_box: Mapping[str, Any]) -> Optional[str]:
+    if not isinstance(candidate_box, Mapping):
+        return None
+    if "min_state_net_payoff_usd" in candidate_box and candidate_box.get("min_state_net_payoff_usd") is not None:
+        if _sf(candidate_box.get("min_state_net_payoff_usd"), 0.0) <= 0.0:
+            return "PURE_RISKLESS_FT_NON_POSITIVE_MIN_STATE_PAYOFF"
+    if "net_floor_edge_usd" in candidate_box and candidate_box.get("net_floor_edge_usd") is not None:
+        if _sf(candidate_box.get("net_floor_edge_usd"), 0.0) <= 0.0:
+            return "PURE_RISKLESS_FT_NON_POSITIVE_MIN_STATE_PAYOFF"
+    if "box_cost_net" in candidate_box and candidate_box.get("box_cost_net") is not None:
+        if _sf(candidate_box.get("box_cost_net"), 0.0) >= 1.0:
+            return "PURE_RISKLESS_NONPOSITIVE_BOX_EDGE"
+    return None
+
+
 def check_strict_pure_riskless_candidate_gate(
     harvester: Any,
     candidate_box: Mapping[str, Any],
@@ -817,7 +840,7 @@ def check_strict_pure_riskless_candidate_gate(
             or candidate_box.get("rule_verified") is False
             or candidate_box.get("rule_verified") is True
             or sl_src in FULL_THROTTLE_EXCLUSIVE_SLEEVES
-            or sl_src in V7_CERTIFIED_ZERO_LOSS_SLEEVES
+            or sl_src in STRICT_RULE_VERIFIED_2LEG_SLEEVES
         )
     ):
         if candidate_box.get("rule_verified") is not True:
@@ -1038,6 +1061,9 @@ def check_strict_pure_riskless_candidate_gate(
             k_hi_z = _sf(candidate_box.get("k_high", candidate_box.get("leg_b_strike")), 0.0)
             if k_lo_z > 0.0 and k_hi_z > 0.0 and k_lo_z > k_hi_z + 1e-9:
                 return f"PURE_RISKLESS_INVERTED_DOMINANCE_STRIKES:{k_lo_z}>{k_hi_z}"
+        explicit_veto_2b = _check_explicit_box_payoff_or_cost(candidate_box)
+        if explicit_veto_2b is not None:
+            return explicit_veto_2b
         return None
 
     # 2c. R-02 Independent Mathematical State-Space Proof Admission (deprecates rigid name allowlists
@@ -1139,6 +1165,9 @@ def check_strict_pure_riskless_candidate_gate(
                 return f"PURE_RISKLESS_SP4_REQUIRES_HALF_HOOK_CORRIDOR:{k_lo}:{k_hi}"
         elif k_lo > 0.0 and k_hi > 0.0 and k_lo > k_hi + 1e-9:
             return f"PURE_RISKLESS_INVERTED_DOMINANCE_STRIKES:{k_lo}>{k_hi}"
+    explicit_veto_3 = _check_explicit_box_payoff_or_cost(candidate_box)
+    if explicit_veto_3 is not None:
+        return explicit_veto_3
     return None
 
 

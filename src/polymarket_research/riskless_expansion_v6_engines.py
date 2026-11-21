@@ -2799,7 +2799,12 @@ async def run_v6_expansion_alpha124_scan(
             rec_obj = getattr(daemon, "_candidate_l2_recorder", None)
             if rec_obj is None:
                 base_dir = Path(getattr(daemon, "_v6_data_dir", None) or (Path(__file__).resolve().parents[2] / "data" / "polymarket"))
-                rec_obj = CompactCandidateL2Recorder(base_dir / "candidate_l2", max_daily_bytes=12 * 1024 * 1024)
+                rec_obj = CompactCandidateL2Recorder(
+                    base_dir / "candidate_l2",
+                    max_daily_bytes=12 * 1024 * 1024,
+                    max_tracked_keys=512,
+                    pre_trigger_ring_max_frames=12,
+                )
                 daemon._candidate_l2_recorder = rec_obj
             cand_keys_t = [
                 ("polymarket", m.slug)

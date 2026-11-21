@@ -1381,5 +1381,154 @@ class TestWsRecorderAndDirectionalAlphaFixes(unittest.IsolatedAsyncioTestCase):
             )
 
 
+class TestAlpha124MemoryAndDiscoveryArch(unittest.IsolatedAsyncioTestCase):
+    def test_alpha124_systemd_removes_pythonmalloc_and_preserves_cgroup_bounds(self) -> None:
+        svc_txt = (REPO_ROOT / "systemd" / "polymarket-alpha124-shadow.service").read_text(encoding="utf-8")
+        self.assertNotIn("PYTHONMALLOC=malloc", svc_txt)
+        for req_line in (
+            "Environment=MALLOC_ARENA_MAX=2",
+            "Environment=MALLOC_MMAP_THRESHOLD_=65536",
+            "Environment=MALLOC_TRIM_THRESHOLD_=65536",
+            "CPUWeight=50",
+            "MemoryHigh=850M",
+            "MemoryMax=1050M",
+            "MemorySwapMax=0",
+        ):
+            self.assertIn(req_line, svc_txt)
+
+    def test_v6_candidate_l2_recorder_uses_bounded_ring_and_keys(self) -> None:
+        import inspect
+        from src.polymarket_research import riskless_expansion_v6_engines as v6_mod
+
+        src = inspect.getsource(v6_mod.run_v6_expansion_alpha124_scan)
+        self.assertIn("max_tracked_keys=512", src)
+        self.assertIn("pre_trigger_ring_max_frames=12", src)
+
+    async def test_alpha124_bg_discovery_quiescence_chunked_stage6d_uma_stagger_and_rss_trim(self) -> None:
+        from src.polymarket_research import alpha_124_shadow_daemon as a124_mod
+
+        daemon = a124_mod.Alpha124ShadowDaemon(single_scan=False, riskless_bridge_only=True)
+        daemon.multisport_raw_events = {"old_ms": ("NFL", {"id": "old_ms"})}
+        daemon.lp2_events_by_slug = {"old-lp2": {"id": "old_lp2"}}
+        daemon.gas_events_raw = {"all_gas": [{"id": "old_gas"}]}
+
+        scan_calls: list[str] = []
+
+        async def _fail_if_called(*_a: object, **_kw: object) -> None:
+            scan_calls.append("called")
+
+        daemon.scan_tradfi_and_sports_markets = _fail_if_called  # type: ignore[method-assign]
+        daemon.scan_multistrike_markets = _fail_if_called  # type: ignore[method-assign]
+        daemon.scan_weather_markets = _fail_if_called  # type: ignore[method-assign]
+
+        async def _fake_discover_all() -> None:
+            self.assertTrue(getattr(daemon, "_bg_discovery_in_flight", False))
+            self.assertEqual(daemon.multisport_raw_events, {})
+            self.assertEqual(daemon.lp2_events_by_slug, {})
+            self.assertEqual(daemon.gas_events_raw, {})
+            await daemon._run_bg_tradfi_sports()
+            await daemon._run_bg_mid_crypto()
+            await daemon._run_bg_weather()
+
+        daemon.discover_all_markets = _fake_discover_all  # type: ignore[method-assign]
+        await daemon._run_bg_discovery()
+        self.assertFalse(getattr(daemon, "_bg_discovery_in_flight", True))
+        self.assertEqual(scan_calls, [])
+
+        # Chunked Stage 6D helper (<=8 slugs per disc_gather) + max_markets=450
+        gather_chunk_sizes: list[int] = []
+
+        async def _fake_disc_gather(*coros: object) -> list[object]:
+            gather_chunk_sizes.append(len(coros))
+            return [await c for c in coros]  # type: ignore[misc]
+
+        async def _fake_fetch_json(url: str, timeout: float = 5.0) -> list[object]:
+            return []
+
+        daemon.fetch_json = _fake_fetch_json  # type: ignore[method-assign]
+        nba_parents = {
+            f"nba-team-a-team-b-{i}": {
+                "id": f"ev_nba_{i}",
+                "slug": f"nba-team-a-team-b-{i}",
+                "title": f"NBA {i}",
+                "startTime": "2026-11-22T01:00:00Z",
+                "markets": [],
+            }
+            for i in range(10)
+        }
+        await rp2_mod.run_alpha124_stage6d_discovery(
+            daemon,
+            now_disc=1_795_000_000.0,
+            raw_nba_parents=nba_parents,
+            ms_raw_found={},
+            soc_raw=[],
+            extra_sport_evts=[],
+            lp2_by_slug={},
+            nrc_candidates={},
+            extra_nrc={},
+            zf_acc={},
+            cry_cl_seen={},
+            disc_gather=_fake_disc_gather,
+            max_markets=450,
+        )
+        self.assertTrue(gather_chunk_sizes)
+        self.assertLessEqual(max(gather_chunk_sizes), 8)
+        self.assertEqual(nba_parents, {})
+
+        # Deep UMA deferral while _bg_discovery_in_flight=True
+        uma_urls: list[str] = []
+
+        async def _fake_uma_fetch(url: str, timeout: float = 5.0) -> list[object]:
+            uma_urls.append(url)
+            return []
+
+        daemon.fetch_json = _fake_uma_fetch  # type: ignore[method-assign]
+        daemon._load_registry_proposed_uma_markets = lambda _now: {}  # type: ignore[method-assign]
+        daemon.uma_proposed_markets = {"m_prev": {"id": "m_prev", "question": "Q?"}}
+        daemon._last_deep_uma_sweep_ts = 1000.0
+        daemon._bg_discovery_in_flight = True
+        await daemon.discover_uma_proposed_markets(1400.0)
+        self.assertEqual(len(uma_urls), 12)  # Incremental only while bg discovery is in flight
+        daemon._bg_discovery_in_flight = False
+
+        # Linux /proc/self/statm >= 580 MiB emergency trim path
+        evict_calls = 0
+        d_lin = SimpleNamespace(
+            _last_rss_malloc_trim_ts=2000.0,
+            _last_rss_emergency_trim_ts=1970.0,
+            _last_gov_reload_ts=2000.0,
+            uma_proposed_markets={},
+            _tob_eval_sig_cache={f"k_{i}": i for i in range(2100)},
+            _evict_stale_caches=lambda **_kw: None,
+        )
+
+        def _count_evict(**_kw: object) -> None:
+            nonlocal evict_calls
+            evict_calls += 1
+
+        d_lin._evict_stale_caches = _count_evict
+        statm_bytes = "200000 160000 1000 1 0 1000 0\n"  # 160000 * 4096 = 655.36 MB >= 580 MiB
+        orig_open = open
+
+        def _mock_open(file: object, *args: object, **kwargs: object) -> object:
+            if str(file) == "/proc/self/statm":
+                import io
+                return io.StringIO(statm_bytes)
+            return orig_open(file, *args, **kwargs)  # type: ignore[arg-type]
+
+        with (
+            mock.patch.object(rp2_mod.os, "name", "posix"),
+            mock.patch.object(rp2_mod.os, "sysconf", return_value=4096, create=True),
+            mock.patch("builtins.open", side_effect=_mock_open),
+            mock.patch.object(rp2_mod, "_safe_libc_malloc_trim", return_value=True) as m_trim,
+            mock.patch.object(GLOBAL_GOVERNANCE_MANAGER, "maybe_reload", return_value=(False, {})),
+        ):
+            st_em = rp2_mod.maintain_alpha124_runtime_health(d_lin, now_ts=2010.0)
+        self.assertTrue(st_em["trimmed"])
+        self.assertEqual(evict_calls, 1)
+        self.assertEqual(len(d_lin._tob_eval_sig_cache), 2048)
+        m_trim.assert_called_once_with(d_lin, full_gc=True)
+
+
 if __name__ == "__main__":
     unittest.main()

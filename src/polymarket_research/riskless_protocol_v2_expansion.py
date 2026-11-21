@@ -26634,6 +26634,30 @@ def cap_and_slim_uma_proposed_markets(
     return evicted
 
 
+def begin_alpha124_bg_discovery(daemon: Any, now_ts: Optional[float] = None) -> None:
+    """Marks background discovery active, clears disposable prior-cycle raw caches, and trims heap (`D-010`)."""
+    import gc
+
+    if daemon is None:
+        return
+    daemon._bg_discovery_in_flight = True
+    daemon._bg_discovery_started_ts = float(now_ts if now_ts is not None else time.time())
+    for attr_name in ("multisport_raw_events", "lp2_events_by_slug", "gas_events_raw"):
+        obj = getattr(daemon, attr_name, None)
+        if isinstance(obj, dict) and obj:
+            obj.clear()
+    gc.collect()
+    _safe_libc_malloc_trim(daemon, full_gc=True)
+
+
+def end_alpha124_bg_discovery(daemon: Any) -> None:
+    """Clears background discovery in-flight flag and releases unused heap pages (`D-010`)."""
+    if daemon is None:
+        return
+    daemon._bg_discovery_in_flight = False
+    _safe_libc_malloc_trim(daemon, full_gc=True)
+
+
 def flush_alpha124_discovery_stage(
     daemon: Any,
     evts: Any,
@@ -26646,6 +26670,7 @@ def flush_alpha124_discovery_stage(
     zf_acc: Optional[Dict[str, Dict[str, Any]]] = None,
     max_markets: int = 450,
     clear_events: bool = True,
+    full_gc: bool = False,
 ) -> int:
     """
     Incrementally extracts `NegRiskConvert`, `CAL1`, `CRY_INC1`, and `ZeroFee` specs from a
@@ -26702,8 +26727,151 @@ def flush_alpha124_discovery_stage(
     n_flushed = len(batch)
     if clear_events and isinstance(evts, list):
         evts.clear()
-    _safe_libc_malloc_trim(daemon, full_gc=False)
+    _safe_libc_malloc_trim(daemon, full_gc=full_gc)
     return n_flushed
+
+
+async def run_alpha124_stage6d_discovery(
+    daemon: Any,
+    *,
+    now_disc: float,
+    raw_nba_parents: Dict[str, Dict[str, Any]],
+    ms_raw_found: Dict[str, Tuple[str, Dict[str, Any]]],
+    soc_raw: List[Dict[str, Any]],
+    extra_sport_evts: List[Dict[str, Any]],
+    lp2_by_slug: Dict[str, Dict[str, Any]],
+    nrc_candidates: Dict[str, Any],
+    extra_nrc: Dict[str, Any],
+    zf_acc: Optional[Dict[str, Dict[str, Any]]],
+    cry_cl_seen: Dict[str, Any],
+    disc_gather: Callable[..., Any],
+    gamma_url: str = "https://gamma-api.polymarket.com",
+    max_markets: int = 450,
+) -> None:
+    """
+    Chunked, immediate-slim Stage 6D discovery (`AFF1`/`SUM1`, `SOC2`, `NFL_PRP1`, `CRY_INC1`,
+    and `ZeroFee` binary finalization) with intermediate heap trims so Cycle-2+ re-discovery
+    stays comfortably under `MemoryHigh=850M` (`D-010`).
+    """
+    from src.polymarket_research.riskless_frontier_v3_engine import parse_nba_subperiod_and_ext_props
+    from src.polymarket_research.riskless_frontier_v4_engine import (
+        NflPlayerPropSlate,
+        link_and_parse_soc2_exact_score_lattices,
+        parse_affine_game_bundle,
+        parse_nfl_player_props_event,
+    )
+    from src.polymarket_research.tradfi_sports_zero_fee_engine import _parse_iso_ts
+
+    def _slim_sib(ev_in: Dict[str, Any]) -> Dict[str, Any]:
+        slim_fn = getattr(daemon, "_slim_raw_gamma_event", None)
+        if callable(slim_fn):
+            try:
+                return slim_fn(ev_in, keep_polytope_text=True, desc_limit=600)
+            except TypeError:
+                return slim_fn(ev_in, keep_polytope_text=True)
+        return ev_in
+
+    nba_base_slugs = [
+        sl
+        for sl, _ev_n in sorted(
+            raw_nba_parents.items(),
+            key=lambda kv: _parse_iso_ts(kv[1].get("startTime") or kv[1].get("endDate")) or 9e12,
+        )
+        if not sl.endswith("-more-markets")
+    ][:12]
+    nfl_cfb_base_slugs: List[str] = []
+    nfl_prop_base_slugs: List[str] = []
+    for sp_t4, ev_m4 in ms_raw_found.values():
+        sl_m4 = str(ev_m4.get("slug") or "").lower()
+        if not sl_m4 or any(sl_m4.endswith(sfx) for sfx in ("-more-markets", "-player-props", "-exact-margin")):
+            continue
+        if sp_t4 in ("NFL", "CFB") and len(nfl_cfb_base_slugs) < 12:
+            nfl_cfb_base_slugs.append(sl_m4)
+        if sp_t4 == "NFL" and len(nfl_prop_base_slugs) < 10:
+            nfl_prop_base_slugs.append(sl_m4)
+    soc_exact_slugs_existing = {str(e.get("slug") or "").lower() for e in soc_raw if isinstance(e, dict)}
+    soc_exact_targets = [
+        f"{tr.slug_3way}-exact-score"
+        for tr in sorted((getattr(daemon, "soccer_trees", None) or {}).values(), key=lambda t: t.end_ts)[:16]
+        if getattr(tr, "slug_3way", "") and f"{tr.slug_3way}-exact-score" not in soc_exact_slugs_existing
+    ]
+    fv4_sibling_slugs = list(
+        dict.fromkeys(
+            [f"{sl}-more-markets" for sl in (nba_base_slugs + nfl_cfb_base_slugs)]
+            + [f"{sl}-player-props" for sl in nfl_prop_base_slugs]
+            + soc_exact_targets
+        )
+    )
+    fv4_sib_evts: List[Dict[str, Any]] = []
+    for idx_c in range(0, len(fv4_sibling_slugs), 8):
+        slug_chunk = fv4_sibling_slugs[idx_c : idx_c + 8]
+        fv4_fetches = await disc_gather(
+            *(daemon.fetch_json(f"{gamma_url}/events?slug={sl_v4}", timeout=4.5) for sl_v4 in slug_chunk)
+        )
+        for res_v4 in fv4_fetches:
+            if isinstance(res_v4, list) and res_v4 and isinstance(res_v4[0], dict):
+                fv4_sib_evts.append(_slim_sib(res_v4[0]))
+        fv4_fetches.clear()
+        _safe_libc_malloc_trim(daemon, full_gc=False)
+
+    aff1_src_evts = (
+        list(raw_nba_parents.values())
+        + [ev_m for sp_tm, ev_m in ms_raw_found.values() if sp_tm in ("NFL", "CFB")]
+        + extra_sport_evts
+        + [
+            ev_s
+            for ev_s in fv4_sib_evts
+            if not str(ev_s.get("slug") or "").lower().endswith(("-exact-score", "-player-props"))
+        ]
+    )
+    daemon.aff1_bundles = {
+        b.event_id: b for b in parse_affine_game_bundle(aff1_src_evts, now_ts=now_disc)
+    }
+    aff1_src_evts.clear()
+    raw_nba_parents.clear()
+    for ev_sib in fv4_sib_evts:
+        sl_sb = str(ev_sib.get("slug") or "").lower()
+        if sl_sb.startswith("nba-"):
+            sp_sub_x = parse_nba_subperiod_and_ext_props(ev_sib, now_ts=now_disc)
+            if sp_sub_x is not None and sp_sub_x.event_id not in daemon.nba_subperiod_slates:
+                daemon.nba_subperiod_slates[sp_sub_x.event_id] = sp_sub_x
+    _safe_libc_malloc_trim(daemon, full_gc=True)
+
+    daemon.soc2_lattices = link_and_parse_soc2_exact_score_lattices(soc_raw + fv4_sib_evts, now_ts=now_disc)
+    soc_raw.clear()
+    for lat_s2 in daemon.soc2_lattices.values():
+        if lat_s2.convert_spec is not None and lat_s2.convert_spec.end_ts > now_disc + 60:
+            daemon.negrisk_convert_slates[lat_s2.convert_spec.event_id] = lat_s2.convert_spec
+    _safe_libc_malloc_trim(daemon, full_gc=True)
+
+    nfl_prp_found: Dict[str, NflPlayerPropSlate] = {}
+    for ev_np in [ev_m for sp_tm, ev_m in ms_raw_found.values() if sp_tm == "NFL"] + fv4_sib_evts + extra_sport_evts:
+        if not isinstance(ev_np, dict):
+            continue
+        sp_np = parse_nfl_player_props_event(ev_np, now_ts=now_disc)
+        if sp_np is not None:
+            nfl_prp_found[sp_np.event_id] = sp_np
+    daemon.nfl_prop_slates = nfl_prp_found
+    fv4_sib_evts.clear()
+    extra_sport_evts.clear()
+    lp2_by_slug.clear()
+    nrc_candidates.clear()
+    extra_nrc.clear()
+
+    daemon.binance_close_rungs = list(cry_cl_seen.values())
+    if zf_acc is not None:
+        daemon.zerofee_general_binaries = finalize_alpha124_zerofee_acc(
+            zf_acc, now_disc, max_markets=max_markets, daemon=daemon
+        )
+        daemon._ws_reactive_bin_metas = list(daemon.zerofee_general_binaries[:200])
+        zf_acc.clear()
+    else:
+        daemon.zerofee_general_binaries = []
+        daemon._ws_reactive_bin_metas = []
+
+    daemon.multisport_raw_events = dict(list(ms_raw_found.items())[:72])
+    ms_raw_found.clear()
+    _safe_libc_malloc_trim(daemon, full_gc=True)
 
 
 def finalize_alpha124_zerofee_acc(
@@ -26767,8 +26935,21 @@ def maintain_alpha124_runtime_health(daemon: Any, now_ts: Optional[float] = None
             m_obj.clear()
             m_obj.update(keep)
 
+    rss_high_trigger = False
+    if os.name != "nt" and (t_now - float(dd.get("_last_rss_emergency_trim_ts") or 0.0)) >= 15.0:
+        try:
+            with open("/proc/self/statm", "r", encoding="ascii") as _f_sm:
+                _parts_sm = _f_sm.read().split()
+            if len(_parts_sm) >= 2:
+                _rss_bytes = int(_parts_sm[1]) * int(os.sysconf("SC_PAGESIZE"))
+                if _rss_bytes >= 580 * 1024 * 1024:
+                    rss_high_trigger = True
+                    dd["_last_rss_emergency_trim_ts"] = t_now
+        except Exception:
+            pass
+
     trimmed = False
-    if (t_now - float(dd.get("_last_rss_malloc_trim_ts") or 0.0)) >= 90.0:
+    if (t_now - float(dd.get("_last_rss_malloc_trim_ts") or 0.0)) >= 90.0 or rss_high_trigger:
         dd["_last_rss_malloc_trim_ts"] = t_now
         try:
             if hasattr(daemon, "_evict_stale_caches"):
@@ -26780,8 +26961,15 @@ def maintain_alpha124_runtime_health(daemon: Any, now_ts: Optional[float] = None
         except Exception:
             pass
         try:
+            tob_cache = dd.get("_tob_eval_sig_cache")
+            if isinstance(tob_cache, dict) and len(tob_cache) > 2048:
+                for k_tob in list(tob_cache.keys())[: len(tob_cache) - 2048]:
+                    tob_cache.pop(k_tob, None)
+        except Exception:
+            pass
+        try:
             gc.collect()
-            trimmed = _safe_libc_malloc_trim(daemon, full_gc=False)
+            trimmed = _safe_libc_malloc_trim(daemon, full_gc=True)
         except Exception:
             trimmed = False
     return {"reloaded": bool(reloaded), "trimmed": bool(trimmed)}

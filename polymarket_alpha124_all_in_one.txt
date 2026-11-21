@@ -1,28 +1,28 @@
 """
 ========================================================================================
 DOMINUS POLYMARKET ALPHA-124 EXPANSION + PROJECTIONS + TESTS (<1 MB AST-INVARIANT COMPANION BUNDLE)
-Generated: 2026-11-21 02:26:41 UTC
+Generated: 2026-11-21 03:21:55 UTC
 Pairs with polymarket_all_in_one.txt (<1 MB) for tools enforcing a 1 MB per-file upload cap
 Repository: C:/Users/Anton/source/repos/Dominus
 ========================================================================================
 
 TABLE OF CONTENTS (Exact 1-Based Line Ranges & Raw Module Sizes):
-  [01] systemd/polymarket-alpha124-shadow.service (Lines 30 - 66 | 1,139 B) :: Alpha-124 Unified Shadow systemd Unit
-  [02] src/polymarket_research/directional_wfo_shadow_sleeves.py (Lines 67 - 489 | 72,784 B) :: v3.9.5 WFO Graduation Shadow Sleeves (SLEEVE_HYBRID_ZSPLIT_SHADOW & SLEEVE_BTC_5M_SNIPER_SHADOW)
-  [03] src/polymarket_research/orderflow_wfo_simulators.py (Lines 490 - 803 | 67,237 B) :: v4.0 100ms Micro-Clip 4-Step Cascade Replay, D1 Latency-Skew WFO & Legging-Drag Parity Engine
-  [04] src/polymarket_research/net_alpha_opportunity_engine.py (Lines 804 - 1,088 | 61,473 B) :: v4.0 Quote-Survival, Adaptive Maker/Taker Router, C1 Complete-Set & Capital-Efficiency Auction Engine
-  [05] src/polymarket_research/weather_metar_engine.py (Lines 1,089 - 1,527 | 73,890 B) :: Option #1: 68-City Aviation METAR/SPECI + TAF Prior + 10s Sync Poll + W3 Weather Slate Arb
-  [06] src/polymarket_research/barrier_onetouch_svi_engine.py (Lines 1,528 - 1,653 | 23,727 B) :: Option #2: Reflection-Principle Jump-SVI First-Passage One-Touch Barrier Pricer (Finalized 1m Wick Rule)
-  [07] src/polymarket_research/multistrike_svi_scalper.py (Lines 1,654 - 1,831 | 33,496 B) :: Option #4: Deribit SVI Digital Pricer + Multi-Strike Ladder Monotonicity Box Scanner
-  [08] src/polymarket_research/same_oracle_dominance_box.py (Lines 1,832 - 2,098 | 45,702 B) :: Option #7 (D1): Same-Oracle 15m vs 5m Chainlink 60s-TWAP Structural Dominance Box Engine
-  [09] src/polymarket_research/exact_twap_lock_engine.py (Lines 2,099 - 2,160 | 13,478 B) :: Option #8 (S2): Final-45s 5m/15m Chainlink 60s-TWAP Kemna-Vorst Asian Variance + Student-t(df=5) Integral Lock
-  [10] src/polymarket_research/tradfi_sports_zero_fee_engine.py (Lines 2,161 - 2,729 | 87,164 B) :: Zero-Fee Pyth Commodities/Metals/Equities (CM_B3/B2/U1), B4 Wick Lock, NBA Polish-Middle (SP1) & NegRisk (NR0)
-  [11] src/polymarket_research/macro_counting_ctf_engine.py (Lines 2,730 - 3,187 | 69,663 B) :: Phase-2 Multi-Vertical Structural & Oracle Engine (TW1 xtracker, FED1 125-State LP, COND1 Oil-Senate, CTF Overround, AAA Gas, D2 12PM)
-  [12] src/polymarket_research/uma_nba_endgame_engine.py (Lines 3,188 - 3,467 | 42,657 B) :: Evergreen On-Chain UMA Resolution Bond Harvester (BOND1) & 0%-Fee Live NBA Final-2m/Post-Buzzer Sniper (SP2)
-  [13] src/polymarket_research/riskless_frontier_v2_engine.py (Lines 3,468 - 3,941 | 90,303 B) :: Riskless Frontier v2 Engine (NR2 Subset Convert + Free Tail, SP4 NBA Props, BOND2 Whitelisted MOOv2, SOC1 3-Way Soccer, LP1 Implication Matrix, API1 BO3 Esports)
-  [14] src/polymarket_research/riskless_frontier_v3_engine.py (Lines 3,942 - 4,619 | 113,133 B) :: Riskless Frontier v3 Engine (NFL Exact Margin/Spread, Subperiod Clinch, Deadline Ladder, Tennis Retirement-Safe Corridor, Multi-Sport Post-Review Clinch)
-  [15] src/polymarket_research/riskless_frontier_v4_engine.py (Lines 4,620 - 5,243 | 126,900 B) :: Riskless Frontier v4 Evergreen Engine (AFF1 Subperiod Collapse, SOC2 83-State Lattice, NFL_PRP1 Locks, SUM1 Frechet Triangles, CRY_INC1 Binance Inclusion, MKR_LOCK1)
-  [16] src/polymarket_research/alpha_124_shadow_daemon.py (Lines 5,244 - 9,435 | 906,001 B) :: Unified Multi-Vertical Shadow Daemon (Crypto, Weather METAR/HKO, Pyth Commodities/Metals/Equities, Sports, UMA Bonds, Frontier v2/v3/v4)
+  [01] systemd/polymarket-alpha124-shadow.service (Lines 30 - 65 | 1,107 B) :: Alpha-124 Unified Shadow systemd Unit
+  [02] src/polymarket_research/directional_wfo_shadow_sleeves.py (Lines 66 - 488 | 72,784 B) :: v3.9.5 WFO Graduation Shadow Sleeves (SLEEVE_HYBRID_ZSPLIT_SHADOW & SLEEVE_BTC_5M_SNIPER_SHADOW)
+  [03] src/polymarket_research/orderflow_wfo_simulators.py (Lines 489 - 802 | 67,237 B) :: v4.0 100ms Micro-Clip 4-Step Cascade Replay, D1 Latency-Skew WFO & Legging-Drag Parity Engine
+  [04] src/polymarket_research/net_alpha_opportunity_engine.py (Lines 803 - 1,087 | 61,473 B) :: v4.0 Quote-Survival, Adaptive Maker/Taker Router, C1 Complete-Set & Capital-Efficiency Auction Engine
+  [05] src/polymarket_research/weather_metar_engine.py (Lines 1,088 - 1,526 | 73,890 B) :: Option #1: 68-City Aviation METAR/SPECI + TAF Prior + 10s Sync Poll + W3 Weather Slate Arb
+  [06] src/polymarket_research/barrier_onetouch_svi_engine.py (Lines 1,527 - 1,652 | 23,727 B) :: Option #2: Reflection-Principle Jump-SVI First-Passage One-Touch Barrier Pricer (Finalized 1m Wick Rule)
+  [07] src/polymarket_research/multistrike_svi_scalper.py (Lines 1,653 - 1,830 | 33,496 B) :: Option #4: Deribit SVI Digital Pricer + Multi-Strike Ladder Monotonicity Box Scanner
+  [08] src/polymarket_research/same_oracle_dominance_box.py (Lines 1,831 - 2,097 | 45,702 B) :: Option #7 (D1): Same-Oracle 15m vs 5m Chainlink 60s-TWAP Structural Dominance Box Engine
+  [09] src/polymarket_research/exact_twap_lock_engine.py (Lines 2,098 - 2,159 | 13,478 B) :: Option #8 (S2): Final-45s 5m/15m Chainlink 60s-TWAP Kemna-Vorst Asian Variance + Student-t(df=5) Integral Lock
+  [10] src/polymarket_research/tradfi_sports_zero_fee_engine.py (Lines 2,160 - 2,728 | 87,164 B) :: Zero-Fee Pyth Commodities/Metals/Equities (CM_B3/B2/U1), B4 Wick Lock, NBA Polish-Middle (SP1) & NegRisk (NR0)
+  [11] src/polymarket_research/macro_counting_ctf_engine.py (Lines 2,729 - 3,186 | 69,663 B) :: Phase-2 Multi-Vertical Structural & Oracle Engine (TW1 xtracker, FED1 125-State LP, COND1 Oil-Senate, CTF Overround, AAA Gas, D2 12PM)
+  [12] src/polymarket_research/uma_nba_endgame_engine.py (Lines 3,187 - 3,466 | 42,657 B) :: Evergreen On-Chain UMA Resolution Bond Harvester (BOND1) & 0%-Fee Live NBA Final-2m/Post-Buzzer Sniper (SP2)
+  [13] src/polymarket_research/riskless_frontier_v2_engine.py (Lines 3,467 - 3,940 | 90,303 B) :: Riskless Frontier v2 Engine (NR2 Subset Convert + Free Tail, SP4 NBA Props, BOND2 Whitelisted MOOv2, SOC1 3-Way Soccer, LP1 Implication Matrix, API1 BO3 Esports)
+  [14] src/polymarket_research/riskless_frontier_v3_engine.py (Lines 3,941 - 4,618 | 113,133 B) :: Riskless Frontier v3 Engine (NFL Exact Margin/Spread, Subperiod Clinch, Deadline Ladder, Tennis Retirement-Safe Corridor, Multi-Sport Post-Review Clinch)
+  [15] src/polymarket_research/riskless_frontier_v4_engine.py (Lines 4,619 - 5,242 | 126,900 B) :: Riskless Frontier v4 Evergreen Engine (AFF1 Subperiod Collapse, SOC2 83-State Lattice, NFL_PRP1 Locks, SUM1 Frechet Triangles, CRY_INC1 Binance Inclusion, MKR_LOCK1)
+  [16] src/polymarket_research/alpha_124_shadow_daemon.py (Lines 5,243 - 9,415 | 905,592 B) :: Unified Multi-Vertical Shadow Daemon (Crypto, Weather METAR/HKO, Pyth Commodities/Metals/Equities, Sports, UMA Bonds, Frontier v2/v3/v4)
 """
 
 from __future__ import annotations
@@ -41,7 +41,6 @@ Wants=network-online.target
 Type=simple
 WorkingDirectory=/home/skybullet1987/quant_pipeline
 Environment=PYTHONUNBUFFERED=1
-Environment=PYTHONMALLOC=malloc
 Environment=MALLOC_ARENA_MAX=2
 Environment=MALLOC_MMAP_THRESHOLD_=65536
 Environment=MALLOC_TRIM_THRESHOLD_=65536
@@ -5422,30 +5421,30 @@ class Alpha124ShadowDaemon:
     for i in list(a.keys())[:1024]:a.pop(i,None)
   a[cache_key]=(d,h);return False
  @staticmethod
- def _slim_raw_gamma_event(ev,keep_polytope_text=False):
+ def _slim_raw_gamma_event(ev,keep_polytope_text=False,desc_limit=1200):
   if not Z0(ev,dict):return{}
-  d={"image","icon","featuredImage","headerImage","series","chats","cyom","templates","collections","categories","events"};b={"image","icon","twitterCardImage","events","categories"}
-  if not keep_polytope_text:d.update({"description","tags"});b.update({"description","tags"})
-  e={}
+  d=max(120,int(desc_limit));e={"image","icon","featuredImage","headerImage","series","chats","cyom","templates","collections","categories","events","createdAt","updatedAt","submitted_by","commentCount","rewardsMinSize","rewardsMaxSpread","groupItemThreshold","umaBond","umaReward","spread"};b={"image","icon","twitterCardImage","events","categories","createdAt","updatedAt","submitted_by","commentCount","rewardsMinSize","rewardsMaxSpread","groupItemThreshold","umaBond","umaReward","spread"}
+  if not keep_polytope_text:e.update({"description","tags"});b.update({"description","tags"})
+  f={}
   for k,v in ev.items():
-   if k in d:continue
-   if k=="description"and Z0(v,str)and len(v)>1200:e[k]=v[:1200]
-   elif k=="tags"and Z0(v,list)and len(v)>16:e[k]=v[:16]
-   else:e[k]=v
+   if k in e:continue
+   if k=="description"and Z0(v,str)and len(v)>d:f[k]=v[:d]
+   elif k=="tags"and Z0(v,list)and len(v)>16:f[k]=v[:16]
+   else:f[k]=v
   c=ev.get("markets")
   if Z0(c,list):
    a=[]
    for m in c:
     if not Z0(m,dict):continue
-    h={}
-    for g,f in m.items():
-     if g in b:continue
-     if g=="description"and Z0(f,str)and len(f)>1200:h[g]=f[:1200]
-     elif g=="tags"and Z0(f,list)and len(f)>16:h[g]=f[:16]
-     else:h[g]=f
-    a.append(h)
-   e["markets"]=a
-  return e
+    i={}
+    for h,g in m.items():
+     if h in b:continue
+     if h=="description"and Z0(g,str)and len(g)>d:i[h]=g[:d]
+     elif h=="tags"and Z0(g,list)and len(g)>16:i[h]=g[:16]
+     else:i[h]=g
+    a.append(i)
+   f["markets"]=a
+  return f
  @staticmethod
  def _extract_gamma_daily_reward_pool(m):
   if not Z0(m,Mapping):return None
@@ -6327,240 +6326,216 @@ class Alpha124ShadowDaemon:
   return((b-a)/a)*1e4 if a>0 else.0
  def get_return_bps(b,asset,lookback_sec):a=b._hist_return_bps(b.spot_hist.get(asset),lookback_sec);c=b._hist_return_bps(b.usd_spot_hist.get(asset),lookback_sec);return c if abs(c)>abs(a)else a
  async def discover_all_markets(a):
-  logger.info("Discovering active Weather (#1), Barrier Hit (#2), Multi-Strike (#4), NegRisk, and Daily Up/Down markets...");z={};K=time.time();from src.polymarket_research.riskless_protocol_v2_expansion import(attach_weather_neg_risk_from_gamma as o,finalize_alpha124_zerofee_acc as aB,flush_alpha124_discovery_stage as j,resolve_weather_effective_end_ts as av)
-  def w(sp_w):return av(sp_w,K+86400.)>K
-  h=a._strip_gamma_bloat_inplace;p={};T={};ap={};ah=set();R={};b6=bool(GLOBAL_GOVERNANCE_MANAGER.snapshot.get("riskless_boxes",{}).get("enable_zerofee1_mergeable_sweeper",True));ag={}if b6 else None;an=bool(Z1(a,"riskless_bridge_only",False)and not Z1(a,"single_scan",False));bC=asyncio.Semaphore(3 if an else 16)
-  async def V(coro):
-   async with bC:b=await coro
-   if Z0(b,list):
-    for c in b:h(c)
-   elif Z0(b,dict):h(b)
-   return b
-  async def f(*coros):return await asyncio.gather(*(V(c)for c in coros))
-  S=await f(*(a.fetch_json(f"{GAMMA_URL}/events?tag_slug=weather&closed=false&limit=100&offset={w_off}",timeout=7.)for w_off in(0,100,200,300,400)))
-  for bt in S:
-   if Z0(bt,list):
-    for H in bt:
-     h(H);sp=parse_weather_event(H)
-     if sp is not None and w(sp):o(sp,H);z[sp.event_id]=sp
-  j(a,[e for lst in S if Z0(lst,list)for e in lst],K,nrc_candidates=p);del S;x=[]
-  for b8 in range(0,600,100):
-   am=await a.fetch_json(f"{GAMMA_URL}/events?closed=false&order=volume24hr&ascending=false&limit=100&offset={b8}",timeout=7.)
-   if not Z0(am,list)or not am:break
-   for H in am:
-    h(H);sp=parse_weather_event(H)
-    if sp is not None and w(sp):o(sp,H);z[sp.event_id]=sp
-    if Z0(H,dict)and not H.get("negRisk")and len(H.get("markets")or())>=2:x.append(a._slim_raw_gamma_event(H,keep_polytope_text=True))
-   j(a,am,K,nrc_candidates=p,cal_found=ap,cal_seen_ids=ah,cry_cl_seen=R,zf_acc=ag)
-  aP={sp.series_slug for sp in z.values()if sp.series_slug}
-  for bb in HIGH_VOLUME_WEATHER_SERIES:
-   if bb in aP:continue
-   bS=await a._fetch_series(bb,3,5.)
-   if Z0(bS,list):
-    for H in bS:
-     sp=parse_weather_event(H,series_slug_hint=bb)
-     if sp is not None and w(sp):o(sp,H);z[sp.event_id]=sp
-  a.weather_events=z;E={};aA=await f(*(a._fetch_series(slug,4,5.5)for _,_,slug in HIT_SERIES),a.fetch_json(f"{GAMMA_URL}/events?tag_slug=hit-price&closed=false&limit=40",timeout=5.5))
-  for(M,cg,slug),am in zip(HIT_SERIES,aA[:len(HIT_SERIES)]):
-   if Z0(am,list):
-    for H in am:
-     for r in parse_hit_event(H,M,cg,slug):
-      if r.resolved_yes is None and r.end_ts>time.time()+60:E[r.market_id]=r
+  logger.info("Discovering active Weather (#1), Barrier Hit (#2), Multi-Strike (#4), NegRisk, and Daily Up/Down markets...");u={};E=time.time();from src.polymarket_research.riskless_protocol_v2_expansion import(_safe_libc_malloc_trim as w,attach_weather_neg_risk_from_gamma as l,finalize_alpha124_zerofee_acc,flush_alpha124_discovery_stage as f,resolve_weather_effective_end_ts as aj,run_alpha124_stage6d_discovery as ap)
+  def p(sp_w):return aj(sp_w,E+86400.)>E
+  g=a._strip_gamma_bloat_inplace;j={};N={};M={};H=set();K={};bS=bool(GLOBAL_GOVERNANCE_MANAGER.snapshot.get("riskless_boxes",{}).get("enable_zerofee1_mergeable_sweeper",True));ao={}if bS else None;ae=bool(Z1(a,"riskless_bridge_only",False)and not Z1(a,"single_scan",False));bo=asyncio.Semaphore(3 if ae else 16)
+  async def R(coro):
+   async with bo:c=await coro
+   if Z0(c,list):
+    for e in c:g(e)
+   elif Z0(c,dict):g(c)
+   return c
+  async def d(*coros):return await asyncio.gather(*(R(c)for c in coros))
+  L=await d(*(a.fetch_json(f"{GAMMA_URL}/events?tag_slug=weather&closed=false&limit=100&offset={w_off}",timeout=7.)for w_off in(0,100,200,300,400)))
+  for bf in L:
+   if Z0(bf,list):
+    for x in bf:
+     g(x);sp=parse_weather_event(x)
+     if sp is not None and p(sp):l(sp,x);u[sp.event_id]=sp
+  f(a,[e for lst in L if Z0(lst,list)for e in lst],E,nrc_candidates=j);del L;q=[]
+  for bU in range(0,600,100):
+   ad=await a.fetch_json(f"{GAMMA_URL}/events?closed=false&order=volume24hr&ascending=false&limit=100&offset={bU}",timeout=7.)
+   if not Z0(ad,list)or not ad:break
+   for x in ad:
+    g(x);sp=parse_weather_event(x)
+    if sp is not None and p(sp):l(sp,x);u[sp.event_id]=sp
+    if Z0(x,dict)and not x.get("negRisk")and len(x.get("markets")or())>=2:
+     bJ=x.get("markets")or();b_=f"{x.get('slug')or''} {x.get('title')or''}".lower()
+     if any(Z0(_m_e,dict)and _m_e.get("sportsMarketType")for _m_e in bJ)or any(_kw in b_ for _kw in("nba-","nfl-","cfb-","nhl-","mlb-","ufc","mma","fight","soccer","epl","ucl","laliga","bundesliga","seriea","ligue1","mls","tennis","atp","wta","ncaa","wnba","corner","sport"," vs "," vs.","touchdown")):q.append(a._slim_raw_gamma_event(x,keep_polytope_text=True,desc_limit=600))
+   f(a,ad,E,nrc_candidates=j,cal_found=M,cal_seen_ids=H,cry_cl_seen=K,zf_acc=ao)
+  aC={sp.series_slug for sp in u.values()if sp.series_slug}
+  for aZ in HIGH_VOLUME_WEATHER_SERIES:
+   if aZ in aC:continue
+   bC=await a._fetch_series(aZ,3,5.)
+   if Z0(bC,list):
+    for x in bC:
+     sp=parse_weather_event(x,series_slug_hint=aZ)
+     if sp is not None and p(sp):l(sp,x);u[sp.event_id]=sp
+  a.weather_events=u;A={};an=await d(*(a._fetch_series(slug,4,5.5)for _,_,slug in HIT_SERIES),a.fetch_json(f"{GAMMA_URL}/events?tag_slug=hit-price&closed=false&limit=40",timeout=5.5))
+  for(F,b1,slug),ad in zip(HIT_SERIES,an[:len(HIT_SERIES)]):
+   if Z0(ad,list):
+    for x in ad:
+     for r in parse_hit_event(x,F,b1,slug):
+      if r.resolved_yes is None and r.end_ts>time.time()+60:A[r.market_id]=r
   try:
-   from src.polymarket_research.r3_pure_r0_models import discover_hit_price_events_by_tag as au
-   if Z0(aA[-1],list):
-    for r in au(aA[-1],existing_market_ids=set(E)):
-     if r.end_ts>time.time()+60:E[r.market_id]=r
+   from src.polymarket_research.r3_pure_r0_models import discover_hit_price_events_by_tag as ai
+   if Z0(an[-1],list):
+    for r in ai(an[-1],existing_market_ids=set(A)):
+     if r.end_ts>time.time()+60:A[r.market_id]=r
   except ImportError:pass
-  aA=[];a.barrier_rungs=E;ak={}
-  for M,slug in STRIKE_SERIES:
-   am=await a._fetch_series(slug,5,6.)
-   if Z0(am,list):
-    for H in am:
-     bH=parse_multistrike_event(H,M,slug)
-     if bH and bH[0].end_ts>time.time()+60:ak[f"{M}_{H.get('id')}"]=bH
-     if Z0(H,dict):
-      for bE in parse_binance_terminal_close_event(H):
-       if bE.close_ts>K+120:R[bE.market_id]=bE
-  a.strike_ladders=ak;X={}
-  for M,slug in NEGRISK_SERIES:
-   bo=await a._fetch_series(slug,4,6.)
-   if Z0(bo,list):
-    for H in bo:
-     cb=parse_negrisk_bracket_event(H,M,slug)
-     if cb and cb[0].end_ts>time.time()+60:X[f"{M}_{int(cb[0].end_ts)}"]=cb
-  a.negrisk_ladders=X;al={}
-  for M,slug in DAILY_UPDOWN_SERIES:
-   bs=await a._fetch_series(slug,3,5.)
-   if Z0(bs,list):
-    for H in bs:
-     bg=parse_daily_updown_event(H,M,slug)
-     if bg is not None and bg.end_ts>time.time()+60:al[bg.market_id]=bg
-  a.daily_updown_markets=al;aI={}
-  for M,slug in ZERO_FEE_PYTH_DAILY_SERIES:
-   br=await a._fetch_series(slug,2,5.)
-   if Z0(br,list):
-    for H in br:
-     bf=parse_daily_updown_event(H,M,slug)
-     if bf is not None and bf.end_ts>time.time()+60:aI[bf.market_id]=bf
-  a.pyth_daily_markets=aI;aj=await f(*(a._fetch_series(slug,3,5.)for _,_,slug in PYTH_HIT_SERIES));U={};d=time.time()
-  for(b1,b3,ca),bq in zip(PYTH_HIT_SERIES,aj):
-   if Z0(bq,list):
-    for H in bq:
-     bW=parse_pyth_hit_event(H,b1,b3,ca)
-     try:from src.polymarket_research.r3_pure_r0_models import b3_enrich_pyth_rungs as bh;bW=bh(H,bW)
-     except ImportError:bW=[]
-     for rp in bW:
-      if rp.end_ts>d+60:U[rp.market_id]=rp
-  aj=[];a.pyth_barrier_rungs=U;az=await f(*(a._fetch_series(slug,3,5.)for _,slug in PYTH_CLOSE_SERIES));Z={}
-  for(bl,b9),bp in zip(PYTH_CLOSE_SERIES,az):
-   if Z0(bp,list):
-    for H in bp:
-     a1=parse_pyth_close_event(H,bl,b9)
-     if a1 and a1[0].end_ts>d+60:Z[f"{bl}_{H.get('id')}"]=a1
-  az=[];a.pyth_close_ladders=Z;aT={};P={};aH={};aa={};m={};C={}
-  for b0 in NBA_SERIES_SLUGS:
-   a2=await a._fetch_series(b0,40,6.5)
-   if Z0(a2,list):
-    for H in a2:
-     bI=str(H.get("slug")or"").lower()
-     if bI.endswith("-exact-margin"):C[bI[:-13]]=H;continue
-     m[bI]=H;a8=parse_nba_zero_fee_event(H,now_ts=d)
-     if a8 is not None:aT[a8.event_id]=a8
-     bK=parse_nba_player_props_from_event(H,now_ts=d)
-     if bK is not None:aH[bK.event_id]=bK
-     a9=parse_nba_subperiod_and_ext_props(H,now_ts=d)
-     if a9 is not None:aa[a9.event_id]=a9
-     ar=parse_multi_sport_corridor_event(H,sport_hint="NBA",now_ts=d,skip_nba_fg_zero_fee=True)
-     if ar is not None:P[ar.event_id]=ar
-  D=[sl for sl in list(m.keys())[:10]if sl not in C]
-  if D:
-   aF=await f(*(a.fetch_json(f"{GAMMA_URL}/events?slug={sl}-exact-margin",timeout=4.5)for sl in D))
-   for cl,a4 in zip(D,aF):
-    if Z0(a4,list)and a4:C[cl]=a4[0]
-   aF=[]
-  O={}
-  for cm,ck in m.items():
-   cc=C.get(cm)
-   if cc is not None:
-    bV=build_lp1_nba_exact_margin_bundle(ck,cc)
-    if bV is not None and float(bV["end_ts"])>d+60:O[bV["event_id"]]=bV
-  a.nba_games=aT;a.nba_prop_slates=aH;a.nba_subperiod_slates=aa;a.lp1_nba_em_bundles=O;v=[(sl_s,sp_t)for sp_t,sl_s in MULTI_SPORT_CORRIDOR_SERIES if sl_s not in NBA_SERIES_SLUGS];aL=await f(*(a._fetch_series(sl_s,25,5.5)for sl_s,_ in v),a.fetch_json(f"{GAMMA_URL}/events?tag_slug=sports&closed=false&order=volume24hr&ascending=false&limit=40",timeout=6.));ai={};g={}
-  for(_,aO),bn in zip(v,aL[:len(v)]):
-   if Z0(bn,list):
-    for H in bn:
-     at=parse_multi_sport_corridor_event(H,sport_hint=aO,now_ts=d,skip_nba_fg_zero_fee=True)
-     if at is not None:P[at.event_id]=at
-     bm=str(H.get("id")or"")
-     if bm and(aO in("NFL","CFB","NHL","SOC","MMA","UFC","ESP")or len(H.get("markets")or())>=2):g[bm]=(aO,a._slim_raw_gamma_event(H,keep_polytope_text=True))
-     if aO=="NFL":
-      bc=build_lp1_nfl_exact_margin_bundle(H,now_ts=d)
-      if bc is not None:
-       bk=a._resolve_lp1_game_start_ts(H)
-       if bk>.0:bc.setdefault("start_ts",bk)
-       ai[bc["event_id"]]=bc
-  a.lp1_nfl_em_bundles=ai;q=([a._slim_raw_gamma_event(e,keep_polytope_text=True)for e in aL[-1]if Z0(e,dict)]if Z0(aL[-1],list)else[])+x;aL=[];x=[]
-  for H in q:
-   ab=str(H.get("id")or"")
-   if ab and ab not in g and len(H.get("markets")or())>=2:bU=f"{H.get('slug')or''} {H.get('title')or''}".lower();ce="UFC"if("ufc"in bU or"mma"in bU or"fight-night"in bU)else("SOC"if"corner"in bU else"SPORTS");g[ab]=(ce,H)
-   if ab and ab not in P:
-    at=parse_multi_sport_corridor_event(H,now_ts=d,skip_nba_fg_zero_fee=True)
-    if at is not None:P[at.event_id]=at
-  a.multisport_raw_events=dict(list(g.items())[:72]);a.multi_sport_games=P;bw=await f(*(a._fetch_series(slug,4,5.)for slug in ZERO_FEE_NEGRISK_SERIES));aU={};n={}
-  for a6,aZ in zip(ZERO_FEE_NEGRISK_SERIES,bw):
-   if Z0(aZ,list):
-    n[a6]=aZ;b_=a6 in("best-ai-company","chinese-ai-1")
-    for H in aZ:
-     be=parse_zero_fee_negrisk_slate(H,a6,allow_mixed_fees=b_)
-     if be is not None and be.end_ts>d+60:aU[be.event_id]=be
-  bw=[];a.negrisk_zero_slates=aU;a._release_unused_heap_memory();aq={}
-  for bO,bZ in COUNTING_SERIES_HANDLES:
-   for ci in(n.get(bO)or[]):
-    bX=parse_counting_slate_event(ci,bO,bZ)
-    if bX is not None and bX.window_end_ts>d+60:aq[bX.event_id]=bX
-  if not(a.single_scan or("fetch_json"in a.__dict__))and bool(GLOBAL_GOVERNANCE_MANAGER.snapshot.get("riskless_boxes",{}).get("enable_xtrack1_expanded_handles",True)):await a._discover_xtracker_active_counting_slates(aq,d)
-  a.counting_slates=aq;a.fomc_truth_legs=build_fomc_truth_table_legs(n.get("fomc")or[],n.get("fed-3-parlay")or[],sep_2026_realized_action=(os.getenv("PM_SEP_2026_FOMC_ACTION")or"").strip().upper()or None);af=await f(*(a.fetch_json(f"{GAMMA_URL}/events?slug={sl_os}",timeout=5.)for sl_os in OIL_SENATE_SLUGS),a._fetch_series("gas-price-hits-weekly",2,5.),a.fetch_json(f"{GAMMA_URL}/events?tag_slug=gas&closed=false&limit=25",timeout=5.));aG={}
-  for sl_os,a5 in zip(OIL_SENATE_SLUGS,af[:len(OIL_SENATE_SLUGS)]):
-   if Z0(a5,list)and a5:
-    cd=a5[0];aG[sl_os]=cd
+  an=[];a.barrier_rungs=A;w(a,full_gc=False);ab={}
+  for F,slug in STRIKE_SERIES:
+   ad=await a._fetch_series(slug,5,6.)
+   if Z0(ad,list):
+    for x in ad:
+     bt=parse_multistrike_event(x,F,slug)
+     if bt and bt[0].end_ts>time.time()+60:ab[f"{F}_{x.get('id')}"]=bt
+     if Z0(x,dict):
+      for bq in parse_binance_terminal_close_event(x):
+       if bq.close_ts>E+120:K[bq.market_id]=bq
+  a.strike_ladders=ab;S={}
+  for F,slug in NEGRISK_SERIES:
+   ba=await a._fetch_series(slug,4,6.)
+   if Z0(ba,list):
+    for x in ba:
+     bX=parse_negrisk_bracket_event(x,F,slug)
+     if bX and bX[0].end_ts>time.time()+60:S[f"{F}_{int(bX[0].end_ts)}"]=bX
+  a.negrisk_ladders=S;ac={}
+  for F,slug in DAILY_UPDOWN_SERIES:
+   be=await a._fetch_series(slug,3,5.)
+   if Z0(be,list):
+    for x in be:
+     a2=parse_daily_updown_event(x,F,slug)
+     if a2 is not None and a2.end_ts>time.time()+60:ac[a2.market_id]=a2
+  a.daily_updown_markets=ac;ax={}
+  for F,slug in ZERO_FEE_PYTH_DAILY_SERIES:
+   bd=await a._fetch_series(slug,2,5.)
+   if Z0(bd,list):
+    for x in bd:
+     a1=parse_daily_updown_event(x,F,slug)
+     if a1 is not None and a1.end_ts>time.time()+60:ax[a1.market_id]=a1
+  a.pyth_daily_markets=ax;aa=await d(*(a._fetch_series(slug,3,5.)for _,_,slug in PYTH_HIT_SERIES));Q={};b=time.time()
+  for(bN,bP,bW),bc in zip(PYTH_HIT_SERIES,aa):
+   if Z0(bc,list):
+    for x in bc:
+     bG=parse_pyth_hit_event(x,bN,bP,bW)
+     try:from src.polymarket_research.r3_pure_r0_models import b3_enrich_pyth_rungs as a3;bG=a3(x,bG)
+     except ImportError:bG=[]
+     for rp in bG:
+      if rp.end_ts>b+60:Q[rp.market_id]=rp
+  aa=[];a.pyth_barrier_rungs=Q;am=await d(*(a._fetch_series(slug,3,5.)for _,slug in PYTH_CLOSE_SERIES));T={}
+  for(a7,bV),bb in zip(PYTH_CLOSE_SERIES,am):
+   if Z0(bb,list):
+    for x in bb:
+     aP=parse_pyth_close_event(x,a7,bV)
+     if aP and aP[0].end_ts>b+60:T[f"{a7}_{x.get('id')}"]=aP
+  am=[];a.pyth_close_ladders=T;aG={};I={};aw={};U={};i={};m={}
+  for bM in NBA_SERIES_SLUGS:
+   aQ=await a._fetch_series(bM,40,6.5)
+   if Z0(aQ,list):
+    for x in aQ:
+     bu=str(x.get("slug")or"").lower()
+     if bu.endswith("-exact-margin"):m[bu[:-13]]=x;continue
+     i[bu]=x;aW=parse_nba_zero_fee_event(x,now_ts=b)
+     if aW is not None:aG[aW.event_id]=aW
+     bv=parse_nba_player_props_from_event(x,now_ts=b)
+     if bv is not None:aw[bv.event_id]=bv
+     aX=parse_nba_subperiod_and_ext_props(x,now_ts=b)
+     if aX is not None:U[aX.event_id]=aX
+     ag=parse_multi_sport_corridor_event(x,sport_hint="NBA",now_ts=b,skip_nba_fg_zero_fee=True)
+     if ag is not None:I[ag.event_id]=ag
+  z=[sl for sl in list(i.keys())[:10]if sl not in m]
+  if z:
+   au=await d(*(a.fetch_json(f"{GAMMA_URL}/events?slug={sl}-exact-margin",timeout=4.5)for sl in z))
+   for b5,aS in zip(z,au):
+    if Z0(aS,list)and aS:m[b5]=aS[0]
+   au=[]
+  G={}
+  for b6,b4 in i.items():
+   bY=m.get(b6)
+   if bY is not None:
+    bF=build_lp1_nba_exact_margin_bundle(b4,bY)
+    if bF is not None and float(bF["end_ts"])>b+60:G[bF["event_id"]]=bF
+  a.nba_games=aG;a.nba_prop_slates=aw;a.nba_subperiod_slates=U;a.lp1_nba_em_bundles=G
+  for bR in list(i.keys()):i[bR]=a._slim_raw_gamma_event(i[bR],keep_polytope_text=True,desc_limit=600)
+  for bQ in list(m.keys()):m[bQ]=a._slim_raw_gamma_event(m[bQ],keep_polytope_text=False)
+  o=[(sl_s,sp_t)for sp_t,sl_s in MULTI_SPORT_CORRIDOR_SERIES if sl_s not in NBA_SERIES_SLUGS];az=await d(*(a._fetch_series(sl_s,25,5.5)for sl_s,_ in o),a.fetch_json(f"{GAMMA_URL}/events?tag_slug=sports&closed=false&order=volume24hr&ascending=false&limit=40",timeout=6.));Z={};n={}
+  for(_,aB),a9 in zip(o,az[:len(o)]):
+   if Z0(a9,list):
+    for x in a9:
+     ah=parse_multi_sport_corridor_event(x,sport_hint=aB,now_ts=b,skip_nba_fg_zero_fee=True)
+     if ah is not None:I[ah.event_id]=ah
+     a8=str(x.get("id")or"")
+     if a8 and(aB in("NFL","CFB","NHL","SOC","MMA","UFC","ESP")or len(x.get("markets")or())>=2):n[a8]=(aB,a._slim_raw_gamma_event(x,keep_polytope_text=True))
+     if aB=="NFL":
+      a_=build_lp1_nfl_exact_margin_bundle(x,now_ts=b)
+      if a_ is not None:
+       a6=a._resolve_lp1_game_start_ts(x)
+       if a6>.0:a_.setdefault("start_ts",a6)
+       Z[a_["event_id"]]=a_
+  a.lp1_nfl_em_bundles=Z;y=([a._slim_raw_gamma_event(e,keep_polytope_text=True)for e in az[-1]if Z0(e,dict)]if Z0(az[-1],list)else[])+q;az=[];q=[]
+  for x in y:
+   V=str(x.get("id")or"")
+   if V and V not in n and len(x.get("markets")or())>=2:bE=f"{x.get('slug')or''} {x.get('title')or''}".lower();b0="UFC"if("ufc"in bE or"mma"in bE or"fight-night"in bE)else("SOC"if"corner"in bE else"SPORTS");n[V]=(b0,x)
+   if V and V not in I:
+    ah=parse_multi_sport_corridor_event(x,now_ts=b,skip_nba_fg_zero_fee=True)
+    if ah is not None:I[ah.event_id]=ah
+  a.multisport_raw_events=dict(list(n.items())[:72]);a.multi_sport_games=I;bi=await d(*(a._fetch_series(slug,4,5.)for slug in ZERO_FEE_NEGRISK_SERIES));aH={};k={}
+  for aU,aM in zip(ZERO_FEE_NEGRISK_SERIES,bi):
+   if Z0(aM,list):
+    k[aU]=aM;bL=aU in("best-ai-company","chinese-ai-1")
+    for x in aM:
+     a0=parse_zero_fee_negrisk_slate(x,aU,allow_mixed_fees=bL)
+     if a0 is not None and a0.end_ts>b+60:aH[a0.event_id]=a0
+  bi=[];a.negrisk_zero_slates=aH;a._release_unused_heap_memory();w(a,full_gc=True);af={}
+  for bz,bK in COUNTING_SERIES_HANDLES:
+   for b2 in(k.get(bz)or[]):
+    bH=parse_counting_slate_event(b2,bz,bK)
+    if bH is not None and bH.window_end_ts>b+60:af[bH.event_id]=bH
+  if not(a.single_scan or("fetch_json"in a.__dict__))and bool(GLOBAL_GOVERNANCE_MANAGER.snapshot.get("riskless_boxes",{}).get("enable_xtrack1_expanded_handles",True)):await a._discover_xtracker_active_counting_slates(af,b)
+  a.counting_slates=af;a.fomc_truth_legs=build_fomc_truth_table_legs(k.get("fomc")or[],k.get("fed-3-parlay")or[],sep_2026_realized_action=(os.getenv("PM_SEP_2026_FOMC_ACTION")or"").strip().upper()or None);Y=await d(*(a.fetch_json(f"{GAMMA_URL}/events?slug={sl_os}",timeout=5.)for sl_os in OIL_SENATE_SLUGS),a._fetch_series("gas-price-hits-weekly",2,5.),a.fetch_json(f"{GAMMA_URL}/events?tag_slug=gas&closed=false&limit=25",timeout=5.));av={}
+  for sl_os,aT in zip(OIL_SENATE_SLUGS,Y[:len(OIL_SENATE_SLUGS)]):
+   if Z0(aT,list)and aT:
+    bZ=aT[0];av[sl_os]=bZ
     if"pending-oil"in sl_os:
-     ad=parse_zero_fee_negrisk_slate(cd,sl_os)
-     if ad is not None and ad.end_ts>d+60:a.negrisk_zero_slates[ad.event_id]=ad
-  a.oil_senate_truth_legs=build_oil_senate_truth_table_legs(aG);bj=af[-2]if Z0(af[-2],list)else[];bY=af[-1]if Z0(af[-1],list)else[];aE=n.get("us-gas-price-daily")or[];a.gas_events_raw={gk:[a._slim_raw_gamma_event(ge)for ge in(gv or[])[:12]if Z0(ge,dict)]for gk,gv in(("us-gas-price-daily",aE),("gas-price-hits-weekly",bj),("all_gas",aE+bj+bY))};af=[];j(a,[e for lst in n.values()for e in(lst or[])if Z0(e,dict)],d,nrc_candidates=p,zf_acc=ag);del n;aw={int(round(sp.end_ts))for sp in a.daily_updown_markets.values()}|{int(round(rgs[0].end_ts))for rgs in a.strike_ladders.values()if rgs};bT=await f(*(a._fetch_series(h_slug,6,4.5)for h_slug in HOURLY_BINANCE_SERIES.values()));aS={}
-  for(b2,h_slug),bR in zip(HOURLY_BINANCE_SERIES.items(),bT):
-   if Z0(bR,list):
-    for cj in bR:
-     bB=parse_daily_updown_event(cj,b2,h_slug)
-     if bB is not None and bB.end_ts>d+30 and any(abs(bB.end_ts-te)<=5. for te in aw):aS[bB.market_id]=bB
-  a.hourly_12pm_markets=aS;bT=[];ax=datetime.fromtimestamp(d-4.*3600.,tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ");B=await f(a.fetch_json(f"{GAMMA_URL}/events?tag_id=100350&active=true&closed=false&order=volume24hr&ascending=false&limit=100",timeout=5.5),a.fetch_json(f"{GAMMA_URL}/events?tag_id=100350&active=true&closed=false&end_date_min={ax}&order=endDate&ascending=true&limit=100",timeout=5.5),a.fetch_json(f"{GAMMA_URL}/events?tag_id=64&active=true&closed=false&order=volume24hr&ascending=false&limit=100",timeout=5.5),a.fetch_json(f"{GAMMA_URL}/events?tag_id=64&active=true&closed=false&end_date_min={ax}&order=endDate&ascending=true&limit=100",timeout=5.5),*(a.fetch_json(f"{GAMMA_URL}/events?slug={sl_b}",timeout=5.)for sl_b in BOP_2026_SLUGS));aV=(B[0]if Z0(B[0],list)else[])+(B[1]if Z0(B[1],list)else[]);aR=(B[2]if Z0(B[2],list)else[])+(B[3]if Z0(B[3],list)else[]);ac=list({str(e.get("id")):e for e in aV if Z0(e,dict)and e.get("id")}.values());aY=list({str(e.get("id")):e for e in aR if Z0(e,dict)and e.get("id")}.values());a.soccer_trees=link_and_parse_soccer_regulation_trees(ac,now_ts=d)
-  for aD in ac:
-   bM=str(aD.get("id")or"")
-   if bM and len(aD.get("markets")or())>=2:g.setdefault(bM,("SOC",a._slim_raw_gamma_event(aD,keep_polytope_text=True)))
-  for aC in aY:
-   bL=str(aC.get("id")or"")
-   if bL and len(aC.get("markets")or())>=2:g.setdefault(bL,("ESP",a._slim_raw_gamma_event(aC,keep_polytope_text=True)))
-  aQ={}
-  for b7 in aY:
-   a7=parse_esports_bo3_event(b7,now_ts=d)
-   if a7 is not None:aQ[a7.event_id]=a7
-  a.esports_bo3_specs=aQ;G={}
-  for sl_b,bG in zip(BOP_2026_SLUGS,B[4:]):
-   if Z0(bG,list)and bG:G[sl_b]=bG[0]
-  a.lp1_bop_legs=build_lp1_bop_2026_truth_legs(G)
-  for a3 in list(C.values())+list(G.values()):
-   Q=parse_negrisk_convert_event(a3)
-   if Q is not None and Q.is_closed_convert_safe and Q.end_ts>d+60:T[Q.event_id]=Q
-  del aY,C;B=[];aV=[];aR=[];a._release_unused_heap_memory();F=list(dict.fromkeys(list(LP2_MIDTERM_CORE_SLUGS)+[LP2_TOSSUP_CUBE_SLUG]+list(LP2_TOSSUP_STATE_SLUGS.values())));l=await f(*(a.fetch_json(f"{GAMMA_URL}/events?slug={sl_l2}",timeout=5.)for sl_l2 in F),a.fetch_json(f"{GAMMA_URL}/events?tag_slug=tennis&active=true&closed=false&order=volume24hr&ascending=false&limit=45",timeout=5.5),a.fetch_json(f"{GAMMA_URL}/events?tag_slug=midterms&active=true&closed=false&order=volume24hr&ascending=false&limit=60",timeout=5.5),a.fetch_json(f"{GAMMA_URL}/events?tag_slug=politics&active=true&closed=false&order=volume24hr&ascending=false&limit=60",timeout=5.5),a.fetch_json(f"{GAMMA_URL}/events?tag_slug=geopolitics&active=true&closed=false&order=volume24hr&ascending=false&limit=80",timeout=5.5),a.fetch_json(f"{GAMMA_URL}/events?tag_slug=oil&active=true&closed=false&order=volume24hr&ascending=false&limit=50",timeout=5.5),a.fetch_json(f"{GAMMA_URL}/events?tag_slug=ukraine&active=true&closed=false&order=volume24hr&ascending=false&limit=45",timeout=5.5),a.fetch_json(f"{GAMMA_URL}/events?tag_slug=world&active=true&closed=false&order=volume24hr&ascending=false&limit=60",timeout=5.5));i={k_b:a._slim_raw_gamma_event(v_b)for k_b,v_b in G.items()if Z0(v_b,dict)};del G
-  for sl_l2,aM in zip(F,l[:len(F)]):
-   if Z0(aM,list)and aM and Z0(aM[0],dict):i[sl_l2]=a._slim_raw_gamma_event(aM[0])
-  k=len(F);bz=l[k]if Z0(l[k],list)else[];a_=l[k+1]if Z0(l[k+1],list)else[];a0=l[k+2]if Z0(l[k+2],list)else[];bu=l[k+3]if Z0(l[k+3],list)else[];bx=l[k+4]if Z0(l[k+4],list)else[];bA=l[k+5]if Z0(l[k+5],list)else[];aX=l[k+6]if Z0(l[k+6],list)else[];l=[];a._release_unused_heap_memory()
-  for bF in a_+a0:
-   if Z0(bF,dict):
-    bN=str(bF.get("slug")or"").lower()
-    if bN.startswith("who-wins-the-senate-pending-")and len(i)<120:i.setdefault(bN,a._slim_raw_gamma_event(bF))
-  a.lp2_events_by_slug=i;J=[];bv=build_lp2_house_seats_truth_legs(i)
-  if bv:J.append(("LP2_HOUSE_SEATS",bv))
-  by=build_lp2_senate_seats_truth_legs(i)
-  if by:J.append(("LP2_SENATE_SEATS",by))
-  J.extend(build_lp2_pending_senate_conditional_groups(list(i.values()),i.get("which-party-will-win-the-senate-in-2026")));J.extend(build_lp2_tossup_state_implication_groups(i));a.lp2_implication_groups=J
-  for bD in i.values():
-   I=parse_negrisk_convert_event(bD)
-   if I is not None and I.is_closed_convert_safe and I.end_ts>d+60 and len(I.brackets)<=45:T[I.event_id]=I
-  aW={}
-  for bQ in bz+q:
-   if not Z0(bQ,dict):continue
-   ba=parse_tennis_retirement_safe_event(bQ,now_ts=d)
-   if ba is not None:aW[ba.event_id]=ba
-  a.tennis_specs=aW;del bz;j(a,a_+a0+bu+bx+bA+aX,d,nrc_candidates=p,cal_found=ap,cal_seen_ids=ah,zf_acc=ag);del a_,a0,bu,bx,bA,aX;bi=sorted(p.values(),key=lambda s:(not s.is_closed_convert_safe,(s.end_ts-d)>172800.,s.end_ts))[:180];a.negrisk_convert_slates={s.event_id:s for s in bi};a.negrisk_convert_slates.update(T);a.cal1_ladders=ap;aJ=[sl for sl,ev_n in sorted(m.items(),key=lambda kv:_parse_iso_ts(kv[1].get("startTime")or kv[1].get("endDate"))or 9e12)if not sl.endswith("-more-markets")][:12];A=[];y=[]
-  for b5,cf in g.values():
-   bd=str(cf.get("slug")or"").lower()
-   if not bd or any(bd.endswith(sfx)for sfx in("-more-markets","-player-props","-exact-margin")):continue
-   if b5 in("NFL","CFB")and len(A)<12:A.append(bd)
-   if b5=="NFL"and len(y)<10:y.append(bd)
-  N={str(e.get("slug")or"").lower()for e in ac if Z0(e,dict)};ao=[f"{tr.slug_3way}-exact-score"for tr in sorted(a.soccer_trees.values(),key=lambda t:t.end_ts)[:16]if tr.slug_3way and f"{tr.slug_3way}-exact-score"not in N];L=list(dict.fromkeys([f"{sl}-more-markets"for sl in(aJ+A)]+[f"{sl}-player-props"for sl in y]+ao));u=[]
-  if L:
-   ay=await f(*(a.fetch_json(f"{GAMMA_URL}/events?slug={sl_v4}",timeout=4.5)for sl_v4 in L))
-   for aN in ay:
-    if Z0(aN,list)and aN and Z0(aN[0],dict):u.append(aN[0])
-   ay=[]
-  W=(list(m.values())+[ev_m for sp_tm,ev_m in g.values()if sp_tm in("NFL","CFB")]+q+u);a.aff1_bundles={b.event_id:b for b in parse_affine_game_bundle(W,now_ts=d)};del m,W
-  for bP in u:
-   ch=str(bP.get("slug")or"").lower()
-   if ch.startswith("nba-"):
-    ae=parse_nba_subperiod_and_ext_props(bP,now_ts=d)
-    if ae is not None and ae.event_id not in a.nba_subperiod_slates:a.nba_subperiod_slates[ae.event_id]=ae
-  a.soc2_lattices=link_and_parse_soc2_exact_score_lattices(ac+u,now_ts=d);del ac
-  for aK in a.soc2_lattices.values():
-   if aK.convert_spec is not None and aK.convert_spec.end_ts>d+60:a.negrisk_convert_slates[aK.convert_spec.event_id]=aK.convert_spec
-  Y={}
-  for b4 in[ev_m for sp_tm,ev_m in g.values()if sp_tm=="NFL"]+u+q:
-   if not Z0(b4,dict):continue
-   bJ=parse_nfl_player_props_event(b4,now_ts=d)
-   if bJ is not None:Y[bJ.event_id]=bJ
-  a.nfl_prop_slates=Y;del u,q;a.binance_close_rungs=list(R.values())
-  if ag is not None:a.zerofee_general_binaries=aB(ag,d,max_markets=450,daemon=a);a._ws_reactive_bin_metas=list(a.zerofee_general_binaries[:200])
-  else:a.zerofee_general_binaries=[];a._ws_reactive_bin_metas=[]
-  a.multisport_raw_events=dict(list(g.items())[:72]);del g,i,p,T,ag;a._release_unused_heap_memory();a.last_discovery_ts=time.time();logger.info(f"Discovery complete: {len(a.weather_events)} Weather city-events, {len(a.barrier_rungs)} Barrier Hit rungs, {len(a.strike_ladders)} Multi-Strike ladders, {len(a.negrisk_ladders)} NegRisk ladders, {len(a.daily_updown_markets)} Crypto Daily Up/Down, {len(a.pyth_daily_markets)} Zero-Fee Pyth FX/Metals Daily, {len(a.pyth_barrier_rungs)} Pyth Hit rungs, {len(a.pyth_close_ladders)} Pyth Close ladders, {len(a.nba_games)} NBA games ({len(a.nba_prop_slates)} Prop, {len(a.nba_subperiod_slates)} SubPer, {len(a.lp1_nba_em_bundles)} EM), {len(a.multi_sport_games)} Multi-Sport ({len(a.lp1_nfl_em_bundles)} NFL EM, {len(a.nfl_prop_slates)} NFL Prop, {len(a.aff1_bundles)} AFF1/SUM1), {len(a.soccer_trees)} Soccer trees ({len(a.soc2_lattices)} SOC2 Exact-Score), {len(a.tennis_specs)} Tennis BO3, {len(a.esports_bo3_specs)} Esports BO3, {len(a.lp2_implication_groups)} LP2 DAG groups, {len(a.cal1_ladders)} CAL1 ladders, {len(a.binance_close_rungs)} Binance Close rungs, {len(a.lp1_bop_legs)//2} BOP/Chamber mkts, {len(a.zerofee_general_binaries)} ZeroFee GenBins, {len(a.negrisk_zero_slates)} NegRisk Slates, {len(a.negrisk_convert_slates)} NegRisk Convert slates, {len(a.counting_slates)} Counting slates, {len(a.fomc_truth_legs)//2} FOMC LP mkts, {len(a.oil_senate_truth_legs)//2} Oil-Senate mkts, {len(a.hourly_12pm_markets)} 12PM 1h pairs.")
+     X=parse_zero_fee_negrisk_slate(bZ,sl_os)
+     if X is not None and X.end_ts>b+60:a.negrisk_zero_slates[X.event_id]=X
+  a.oil_senate_truth_legs=build_oil_senate_truth_table_legs(av);a5=Y[-2]if Z0(Y[-2],list)else[];bI=Y[-1]if Z0(Y[-1],list)else[];at=k.get("us-gas-price-daily")or[];a.gas_events_raw={gk:[a._slim_raw_gamma_event(ge)for ge in(gv or[])[:12]if Z0(ge,dict)]for gk,gv in(("us-gas-price-daily",at),("gas-price-hits-weekly",a5),("all_gas",at+a5+bI))};Y=[];f(a,[e for lst in k.values()for e in(lst or[])if Z0(e,dict)],b,nrc_candidates=j,zf_acc=ao);del k;ak={int(round(sp.end_ts))for sp in a.daily_updown_markets.values()}|{int(round(rgs[0].end_ts))for rgs in a.strike_ladders.values()if rgs};bD=await d(*(a._fetch_series(h_slug,6,4.5)for h_slug in HOURLY_BINANCE_SERIES.values()));aF={}
+  for(bO,h_slug),bB in zip(HOURLY_BINANCE_SERIES.items(),bD):
+   if Z0(bB,list):
+    for b3 in bB:
+     bn=parse_daily_updown_event(b3,bO,h_slug)
+     if bn is not None and bn.end_ts>b+30 and any(abs(bn.end_ts-te)<=5. for te in ak):aF[bn.market_id]=bn
+  a.hourly_12pm_markets=aF;bD=[];al=datetime.fromtimestamp(b-4.*3600.,tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ");v=await d(a.fetch_json(f"{GAMMA_URL}/events?tag_id=100350&active=true&closed=false&order=volume24hr&ascending=false&limit=100",timeout=5.5),a.fetch_json(f"{GAMMA_URL}/events?tag_id=100350&active=true&closed=false&end_date_min={al}&order=endDate&ascending=true&limit=100",timeout=5.5),a.fetch_json(f"{GAMMA_URL}/events?tag_id=64&active=true&closed=false&order=volume24hr&ascending=false&limit=100",timeout=5.5),a.fetch_json(f"{GAMMA_URL}/events?tag_id=64&active=true&closed=false&end_date_min={al}&order=endDate&ascending=true&limit=100",timeout=5.5),*(a.fetch_json(f"{GAMMA_URL}/events?slug={sl_b}",timeout=5.)for sl_b in BOP_2026_SLUGS));aI=(v[0]if Z0(v[0],list)else[])+(v[1]if Z0(v[1],list)else[]);aE=(v[2]if Z0(v[2],list)else[])+(v[3]if Z0(v[3],list)else[]);W=list({str(e.get("id")):e for e in aI if Z0(e,dict)and e.get("id")}.values());aL=list({str(e.get("id")):e for e in aE if Z0(e,dict)and e.get("id")}.values());a.soccer_trees=link_and_parse_soccer_regulation_trees(W,now_ts=b)
+  for ar in W:
+   bx=str(ar.get("id")or"")
+   if bx and len(ar.get("markets")or())>=2:n.setdefault(bx,("SOC",a._slim_raw_gamma_event(ar,keep_polytope_text=True)))
+  for aq in aL:
+   bw=str(aq.get("id")or"")
+   if bw and len(aq.get("markets")or())>=2:n.setdefault(bw,("ESP",a._slim_raw_gamma_event(aq,keep_polytope_text=True)))
+  aD={}
+  for bT in aL:
+   aV=parse_esports_bo3_event(bT,now_ts=b)
+   if aV is not None:aD[aV.event_id]=aV
+  a.esports_bo3_specs=aD;B={}
+  for sl_b,bs in zip(BOP_2026_SLUGS,v[4:]):
+   if Z0(bs,list)and bs:B[sl_b]=bs[0]
+  a.lp1_bop_legs=build_lp1_bop_2026_truth_legs(B)
+  for aR in list(m.values())+list(B.values()):
+   J=parse_negrisk_convert_event(aR)
+   if J is not None and J.is_closed_convert_safe and J.end_ts>b+60:N[J.event_id]=J
+  del aL,m;W=[a._slim_raw_gamma_event(e,keep_polytope_text=True,desc_limit=400)for e in W];v=[];aI=[];aE=[];a._release_unused_heap_memory();w(a,full_gc=True);t=list(dict.fromkeys(list(LP2_MIDTERM_CORE_SLUGS)+[LP2_TOSSUP_CUBE_SLUG]+list(LP2_TOSSUP_STATE_SLUGS.values())));ay=await d(*(a.fetch_json(f"{GAMMA_URL}/events?slug={sl_l2}",timeout=5.)for sl_l2 in t),a.fetch_json(f"{GAMMA_URL}/events?tag_slug=tennis&active=true&closed=false&order=volume24hr&ascending=false&limit=45",timeout=5.5));h={k_b:a._slim_raw_gamma_event(v_b)for k_b,v_b in B.items()if Z0(v_b,dict)};del B
+  for sl_l2,aA in zip(t,ay[:len(t)]):
+   if Z0(aA,list)and aA and Z0(aA[0],dict):h[sl_l2]=a._slim_raw_gamma_event(aA[0])
+  bl=ay[len(t)]if Z0(ay[len(t)],list)else[];ay=[];aJ={}
+  for bA in bl+y:
+   if not Z0(bA,dict):continue
+   aY=parse_tennis_retirement_safe_event(bA,now_ts=b)
+   if aY is not None:aJ[aY.event_id]=aY
+  a.tennis_specs=aJ;del bl;O=await d(a.fetch_json(f"{GAMMA_URL}/events?tag_slug=midterms&active=true&closed=false&order=volume24hr&ascending=false&limit=60",timeout=5.5),a.fetch_json(f"{GAMMA_URL}/events?tag_slug=politics&active=true&closed=false&order=volume24hr&ascending=false&limit=60",timeout=5.5),a.fetch_json(f"{GAMMA_URL}/events?tag_slug=geopolitics&active=true&closed=false&order=volume24hr&ascending=false&limit=80",timeout=5.5));aN=O[0]if Z0(O[0],list)else[];aO=O[1]if Z0(O[1],list)else[];bg=O[2]if Z0(O[2],list)else[];O=[]
+  for br in aN+aO:
+   if Z0(br,dict):
+    by=str(br.get("slug")or"").lower()
+    if by.startswith("who-wins-the-senate-pending-")and len(h)<120:h.setdefault(by,a._slim_raw_gamma_event(br))
+  f(a,aN+aO+bg,b,nrc_candidates=j,cal_found=M,cal_seen_ids=H,zf_acc=ao,full_gc=True);del aN,aO,bg;P=await d(a.fetch_json(f"{GAMMA_URL}/events?tag_slug=oil&active=true&closed=false&order=volume24hr&ascending=false&limit=50",timeout=5.5),a.fetch_json(f"{GAMMA_URL}/events?tag_slug=ukraine&active=true&closed=false&order=volume24hr&ascending=false&limit=45",timeout=5.5),a.fetch_json(f"{GAMMA_URL}/events?tag_slug=world&active=true&closed=false&order=volume24hr&ascending=false&limit=60",timeout=5.5));bj=P[0]if Z0(P[0],list)else[];bm=P[1]if Z0(P[1],list)else[];aK=P[2]if Z0(P[2],list)else[];P=[];a._release_unused_heap_memory();f(a,bj+bm+aK,b,nrc_candidates=j,cal_found=M,cal_seen_ids=H,zf_acc=ao,full_gc=True);del bj,bm,aK;a.lp2_events_by_slug=h;D=[];bh=build_lp2_house_seats_truth_legs(h)
+  if bh:D.append(("LP2_HOUSE_SEATS",bh))
+  bk=build_lp2_senate_seats_truth_legs(h)
+  if bk:D.append(("LP2_SENATE_SEATS",bk))
+  D.extend(build_lp2_pending_senate_conditional_groups(list(h.values()),h.get("which-party-will-win-the-senate-in-2026")));D.extend(build_lp2_tossup_state_implication_groups(h));a.lp2_implication_groups=D
+  for bp in h.values():
+   C=parse_negrisk_convert_event(bp)
+   if C is not None and C.is_closed_convert_safe and C.end_ts>b+60 and len(C.brackets)<=45:N[C.event_id]=C
+  a4=sorted(j.values(),key=lambda s:(not s.is_closed_convert_safe,(s.end_ts-b)>172800.,s.end_ts))[:180];a.negrisk_convert_slates={s.event_id:s for s in a4};a.negrisk_convert_slates.update(N);a.cal1_ladders=M;await ap(a,now_disc=b,raw_nba_parents=i,ms_raw_found=n,soc_raw=W,extra_sport_evts=y,lp2_by_slug=h,nrc_candidates=j,extra_nrc=N,zf_acc=ao,cry_cl_seen=K,disc_gather=d,gamma_url=GAMMA_URL,max_markets=450);a._release_unused_heap_memory();a.last_discovery_ts=time.time();logger.info(f"Discovery complete: {len(a.weather_events)} Weather city-events, {len(a.barrier_rungs)} Barrier Hit rungs, {len(a.strike_ladders)} Multi-Strike ladders, {len(a.negrisk_ladders)} NegRisk ladders, {len(a.daily_updown_markets)} Crypto Daily Up/Down, {len(a.pyth_daily_markets)} Zero-Fee Pyth FX/Metals Daily, {len(a.pyth_barrier_rungs)} Pyth Hit rungs, {len(a.pyth_close_ladders)} Pyth Close ladders, {len(a.nba_games)} NBA games ({len(a.nba_prop_slates)} Prop, {len(a.nba_subperiod_slates)} SubPer, {len(a.lp1_nba_em_bundles)} EM), {len(a.multi_sport_games)} Multi-Sport ({len(a.lp1_nfl_em_bundles)} NFL EM, {len(a.nfl_prop_slates)} NFL Prop, {len(a.aff1_bundles)} AFF1/SUM1), {len(a.soccer_trees)} Soccer trees ({len(a.soc2_lattices)} SOC2 Exact-Score), {len(a.tennis_specs)} Tennis BO3, {len(a.esports_bo3_specs)} Esports BO3, {len(a.lp2_implication_groups)} LP2 DAG groups, {len(a.cal1_ladders)} CAL1 ladders, {len(a.binance_close_rungs)} Binance Close rungs, {len(a.lp1_bop_legs)//2} BOP/Chamber mkts, {len(a.zerofee_general_binaries)} ZeroFee GenBins, {len(a.negrisk_zero_slates)} NegRisk Slates, {len(a.negrisk_convert_slates)} NegRisk Convert slates, {len(a.counting_slates)} Counting slates, {len(a.fomc_truth_legs)//2} FOMC LP mkts, {len(a.oil_senate_truth_legs)//2} Oil-Senate mkts, {len(a.hourly_12pm_markets)} 12PM 1h pairs.")
  async def _discover_xtracker_active_counting_slates(k,cnt_found,now_disc):
   try:
    i=await asyncio.gather(*(asyncio.to_thread(fetch_xtracker_user_stats_sync,h)for h in XTRACKER_ALL_HANDLES),return_exceptions=True);g={}
@@ -8338,13 +8313,17 @@ class Alpha124ShadowDaemon:
    if((b<=.0 or(d-b)>=45.)and a>.0 and(time.monotonic()-a)<6e2):
     try:await c.write_state_files_async(list(Z1(c,"top_opportunities",None)or[]))
     except Z5:pass
- async def _run_bg_discovery(a):
-  try:await a.discover_all_markets();a._evict_stale_caches()
-  except Z5 as b:logger.warning(f"Background discovery notice: {b}")
+ async def _run_bg_discovery(c):
+  from src.polymarket_research.riskless_protocol_v2_expansion import(begin_alpha124_bg_discovery as a,end_alpha124_bg_discovery as b);a(c,time.time())
+  try:await c.discover_all_markets();c._evict_stale_caches()
+  except Z5 as d:logger.warning(f"Background discovery notice: {d}")
+  finally:b(c)
  async def _run_bg_mid_crypto(b):
+  if Z1(b,"_bg_discovery_in_flight",False)and not b.single_scan:return
   try:a=[];await b.scan_multistrike_markets(a);await b.scan_daily_updown_locks(a);await b.scan_barrier_markets(a);b.cached_mid_opps=a
   except Z5 as c:logger.warning(f"Background mid-crypto scan notice: {c}")
  async def _run_bg_weather(b):
+  if Z1(b,"_bg_discovery_in_flight",False)and not b.single_scan:return
   try:a=[];await b.scan_weather_markets(a);b.cached_weather_opps=a
   except Z5 as c:logger.warning(f"Background weather scan notice: {c}")
  async def _get_pyth_intraday(f,asset,now_ts):
@@ -8985,63 +8964,63 @@ class Alpha124ShadowDaemon:
     if j:m[i]=n
   except Z5:return{}
   return m
- async def discover_uma_proposed_markets(d,now_ts):
-  m=datetime.fromtimestamp(now_ts+12.*3600.,tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ");r=bool(d.single_scan or("fetch_json"in d.__dict__));p=Z1(d,"uma_proposed_markets",None);e=bool(d.single_scan or not p or(now_ts-float(Z1(d,"_last_deep_uma_sweep_ts",.0)or.0))>=3e2)
-  if e:H=range(0,900,100);B=range(0,400,100);C=range(0,1500 if r else 1200,100);s=(0,100,200,300);d._last_deep_uma_sweep_ts=now_ts
-  else:H=(0,100,200);B=(0,100,200);C=(0,100,200);s=(0,100,200)
-  q=[*((f"{GAMMA_URL}/markets?closed=false&active=true&order=volume24hr&ascending=false&limit=100&offset={Q}",5.5)for Q in H),*((f"{GAMMA_URL}/markets?closed=false&active=true&end_date_max={m}&order=volume24hr&ascending=false&limit=100&offset={Q}",5.5)for Q in B),*((f"{GAMMA_URL}/events?active=true&closed=false&order=volume24hr&ascending=false&limit=100&offset={Q}",6.)for Q in C),*((f"{GAMMA_URL}/events?active=true&closed=false&end_date_max={m}&order=endDate&ascending=false&limit=100&offset={Q}",6.)for Q in s)]
-  def c(m_in):
+ async def discover_uma_proposed_markets(b,now_ts):
+  from src.polymarket_research.riskless_protocol_v2_expansion import(_safe_libc_malloc_trim as h,cap_and_slim_uma_proposed_markets as n);p=datetime.fromtimestamp(now_ts+12.*3600.,tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ");l=bool(b.single_scan or("fetch_json"in b.__dict__));o=Z1(b,"uma_proposed_markets",None);q=bool(not o and not l);e=bool(b.single_scan or not o or(not Z1(b,"_bg_discovery_in_flight",False)and(now_ts-float(Z1(b,"_last_deep_uma_sweep_ts",.0)or.0))>=3e2))
+  if e:J=range(0,900,100);D=range(0,400,100);E=range(0,1500 if l else 1200,100);u=(0,100,200,300);b._last_deep_uma_sweep_ts=(now_ts-150.)if q else now_ts
+  else:J=(0,100,200);D=(0,100,200);E=(0,100,200);u=(0,100,200)
+  t=[*((f"{GAMMA_URL}/markets?closed=false&active=true&order=volume24hr&ascending=false&limit=100&offset={S}",5.5)for S in J),*((f"{GAMMA_URL}/markets?closed=false&active=true&end_date_max={p}&order=volume24hr&ascending=false&limit=100&offset={S}",5.5)for S in D),*((f"{GAMMA_URL}/events?active=true&closed=false&order=volume24hr&ascending=false&limit=100&offset={S}",6.)for S in E),*((f"{GAMMA_URL}/events?active=true&closed=false&end_date_max={p}&order=endDate&ascending=false&limit=100&offset={S}",6.)for S in u)]
+  def d(m_in):
    i=m_in.get("_parent_event_id")
    if not i and Z0(m_in.get("events"),list)and m_in["events"]:
     x=m_in["events"][0]
     if Z0(x,dict)and(x.get("id")or x.get("slug")):i=str(x.get("id")or x.get("slug")).strip()
-   R=("events","chats","image","icon","twitterCardImage","featuredImage","clobRewards","imageOptimized","iconOptimized","featuredImageOptimized","tags","categories","resolutionSource","seriesEvents");Q={k:(v[:600]if k=="description"and Z0(v,str)and len(v)>600 else v)for k,v in m_in.items()if k not in R}
-   if i and"_parent_event_id"not in Q:Q["_parent_event_id"]=i
-   return Q
-  I=asyncio.create_task(asyncio.to_thread(d._load_registry_proposed_uma_markets,now_ts));g={}if e else dict(p or{});b=set()
-  for z in range(0,len(q),4):
-   if z>0 and(z//4)%3==0 and not d.single_scan:f=[];d._release_unused_heap_memory()
-   t=q[z:z+4];f=await asyncio.gather(*(d.fetch_json(R,timeout=Q)for R,Q in t))
-   for P in f:
-    if not Z0(P,list):continue
-    for j in P:
-     if not Z0(j,dict):continue
-     d._strip_gamma_bloat_inplace(j);o=j.get("markets")
-     if Z0(o,list):
-      G=j.get("negRisk");u=str(j.get("id")or j.get("slug")or"").strip();w=str(j.get("slug")or"").strip()
-      for K in o:
-       if not Z0(K,dict):continue
-       n=str(K.get("id")or"").strip()
-       if not n or n in b or n in("6707502","6707503"):continue
-       b.add(n)
-       if(("negRisk"not in K and G is not None)or(u and"_parent_event_id"not in K)or(w and"_ev_slug"not in K)):K={**K,**({"negRisk":G}if("negRisk"not in K and G is not None)else{}),**({"_parent_event_id":u}if(u and"_parent_event_id"not in K)else{}),**({"_ev_slug":w}if(w and"_ev_slug"not in K)else{})}
-       N,_=is_objective_uma_market(K)
-       if N:g[n]=c(K)
-       elif not e:g.pop(n,None)
+   T=("events","chats","image","icon","twitterCardImage","featuredImage","clobRewards","imageOptimized","iconOptimized","featuredImageOptimized","tags","categories","resolutionSource","seriesEvents");S={k:(v[:600]if k=="description"and Z0(v,str)and len(v)>600 else v)for k,v in m_in.items()if k not in T}
+   if i and"_parent_event_id"not in S:S["_parent_event_id"]=i
+   return S
+  K=asyncio.create_task(asyncio.to_thread(b._load_registry_proposed_uma_markets,now_ts));g={}if e else dict(o or{});c=set()
+  for B in range(0,len(t),4):
+   if B>0 and(B//4)%3==0 and not b.single_scan:f=[];b._release_unused_heap_memory();h(b,full_gc=True)
+   w=t[B:B+4];f=await asyncio.gather(*(b.fetch_json(T,timeout=S)for T,S in w))
+   for R in f:
+    if not Z0(R,list):continue
+    for m in R:
+     if not Z0(m,dict):continue
+     b._strip_gamma_bloat_inplace(m);s=m.get("markets")
+     if Z0(s,list):
+      I=m.get("negRisk");y=str(m.get("id")or m.get("slug")or"").strip();z=str(m.get("slug")or"").strip()
+      for M in s:
+       if not Z0(M,dict):continue
+       r=str(M.get("id")or"").strip()
+       if not r or r in c or r in("6707502","6707503"):continue
+       c.add(r)
+       if(("negRisk"not in M and I is not None)or(y and"_parent_event_id"not in M)or(z and"_ev_slug"not in M)):M={**M,**({"negRisk":I}if("negRisk"not in M and I is not None)else{}),**({"_parent_event_id":y}if(y and"_parent_event_id"not in M)else{}),**({"_ev_slug":z}if(z and"_ev_slug"not in M)else{})}
+       P,_=is_objective_uma_market(M)
+       if P:g[r]=d(M)
+       elif not e:g.pop(r,None)
      else:
-      J=str(j.get("id")or"").strip()
-      if not J or J in b or J in("6707502","6707503"):continue
-      b.add(J);L,_=is_objective_uma_market(j)
-      if L:g[J]=c(j)
-      elif not e:g.pop(J,None)
+      L=str(m.get("id")or"").strip()
+      if not L or L in c or L in("6707502","6707503"):continue
+      c.add(L);N,_=is_objective_uma_market(m)
+      if N:g[L]=d(m)
+      elif not e:g.pop(L,None)
    del f
-  a=await I
+  a=await K
   if a:
-   h=sorted([m_id for m_id in a if m_id not in g],key=lambda Q:-((1e6 if(.9<=float(a[Q].get("bestBid")or.0)<=.9985 or.001<=float(a[Q].get("bestAsk")or 1.)<=.1)else.0)+float(a[Q].get("volume24hr")or.0)))
-   for m_id in h:g[m_id]=c(a[m_id])if Z0(a[m_id],dict)else a[m_id]
-   if h and"fetch_json"not in d.__dict__:
-    D=h[:160];A=[D[i:i+40]for i in range(0,len(D),40)];F=await asyncio.gather(*(d.fetch_json(f"{GAMMA_URL}/markets?limit=50&"+"&".join(f"id={x}"for x in ch),timeout=4.5)for ch in A),return_exceptions=True)
-    for M in F:
-     if not Z0(M,list):continue
-     for E in M:
-      if not Z0(E,dict):continue
-      d._strip_gamma_bloat_inplace(E);y=str(E.get("id")or"").strip()
-      if not y or y in("6707502","6707503"):continue
-      O,_=is_objective_uma_market(E)
-      if O:g[y]=c(E)
-      else:g.pop(y,None)
-  f=[];from src.polymarket_research.riskless_protocol_v2_expansion import cap_and_slim_uma_proposed_markets as l;l(g,max_items=600);d.uma_proposed_markets=g;d.last_uma_discovery_ts=now_ts
-  if not d.single_scan:d._release_unused_heap_memory()
+   j=sorted([m_id for m_id in a if m_id not in g],key=lambda S:-((1e6 if(.9<=float(a[S].get("bestBid")or.0)<=.9985 or.001<=float(a[S].get("bestAsk")or 1.)<=.1)else.0)+float(a[S].get("volume24hr")or.0)))
+   for m_id in j:g[m_id]=d(a[m_id])if Z0(a[m_id],dict)else a[m_id]
+   if j and"fetch_json"not in b.__dict__:
+    F=j[:160];C=[F[i:i+40]for i in range(0,len(F),40)];H=await asyncio.gather(*(b.fetch_json(f"{GAMMA_URL}/markets?limit=50&"+"&".join(f"id={x}"for x in ch),timeout=4.5)for ch in C),return_exceptions=True)
+    for O in H:
+     if not Z0(O,list):continue
+     for G in O:
+      if not Z0(G,dict):continue
+      b._strip_gamma_bloat_inplace(G);A=str(G.get("id")or"").strip()
+      if not A or A in("6707502","6707503"):continue
+      Q,_=is_objective_uma_market(G)
+      if Q:g[A]=d(G)
+      else:g.pop(A,None)
+  f=[];n(g,max_items=600);b.uma_proposed_markets=g;b.last_uma_discovery_ts=now_ts
+  if not b.single_scan:b._release_unused_heap_memory();h(b,full_gc=True)
  async def scan_uma_resolution_bonds(c,opps_out,now_ts=None):
   K=float(now_ts if now_ts is not None else time.time())
   if c.single_scan or not c.uma_proposed_markets or(K-c.last_uma_discovery_ts)>=30.:await c.discover_uma_proposed_markets(K)
@@ -9307,6 +9286,7 @@ class Alpha124ShadowDaemon:
  @staticmethod
  def _tradfi_sports_scan_cadence_sec(now_ts=.0):return 5.
  async def _run_bg_tradfi_sports(b):
+  if Z1(b,"_bg_discovery_in_flight",False)and not b.single_scan:return
   a=[]
   try:await b.scan_tradfi_and_sports_markets(a)
   except Z5 as e:logger.warning(f"Background TradFi/Sports scan notice: {e}")

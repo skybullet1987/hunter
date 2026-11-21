@@ -1344,6 +1344,76 @@ class TestStageCZeroLossVelocity(unittest.TestCase):
             finally:
                 hv_mod.DATA_DIR = orig_dd
 
+    def test_22_strict_r0_hardening_rejects_omitted_rule_verified_r3_and_negative_payoff_boxes(self) -> None:
+        from src.polymarket_research.stage_c_zero_loss_velocity import evaluate_strict_pure_riskless_candidate
+
+        cfg = json.loads((REPO_ROOT / "config" / "polymarket_strategy_and_risk.json").read_text(encoding="utf-8"))
+        # 1. New R3/R0 sleeves require explicit rule_verified=True even when omitted
+        for sl_r3, bt_r3 in (
+            ("B3_BARRIER_MONO_BOX", "BARRIER_MONO"),
+            ("GAS_CROSS_HORIZON_AND_LADDER_R0", "LADDER_MONO"),
+            ("WX_HIGH_LOW_NEGRISK_CORRIDOR_R0", "DOMINANCE_BOX"),
+        ):
+            bad_cand = {
+                "sleeve_source": sl_r3,
+                "box_type": bt_r3,
+                "leg_count": 2,
+                "leg_a_market_id": "m1",
+                "leg_b_market_id": "m2",
+                "leg_a_token_id": "t1",
+                "leg_b_token_id": "t2",
+                "k_low": 100.0,
+                "k_high": 110.0,
+                "box_cost_net": 0.95,
+                "min_state_net_payoff_usd": 1.25,
+            }
+            ok_bad, rsn_bad = evaluate_strict_pure_riskless_candidate(bad_cand, cfg)
+            self.assertFalse(ok_bad, msg=f"{sl_r3} should reject omitted rule_verified")
+            self.assertEqual(rsn_bad, "PURE_RISKLESS_FT_RULE_UNVERIFIED")
+
+            ok_good, rsn_good = evaluate_strict_pure_riskless_candidate({**bad_cand, "rule_verified": True}, cfg)
+            self.assertTrue(ok_good, msg=f"{sl_r3} with rule_verified=True failed: {rsn_good}")
+
+        # 2. Section 2b & Section 3 reject explicit non-positive payoff or box_cost_net >= 1.0 when rule_verified omitted
+        for sl_s, bt_s, m_b in (
+            ("CAL1_DEADLINE_SURVIVAL_AND_SCALAR_LADDER_BOX", "MACRO_DOMINANCE", "m2"),
+            ("COND1_MACRO_PARTITION_BOX", "MACRO_DOMINANCE", "m2"),
+            ("C1_BINARY_COMPLETE_SET", "COMPLETE_SET", "m1"),
+            ("D1_SAME_ORACLE_DOMINANCE_BOX", "DOMINANCE", "m2"),
+            ("SP3_SPORTS_CORRIDOR_DOMINANCE_BOX", "SPORTS_CORRIDOR", "m2"),
+        ):
+            base = {
+                "sleeve_source": sl_s,
+                "box_type": bt_s,
+                "leg_count": 2,
+                "leg_a_market_id": "m1",
+                "leg_b_market_id": m_b,
+                "leg_a_token_id": "t1",
+                "leg_b_token_id": "t2",
+                "k_low": 100.0,
+                "k_high": 110.0,
+            }
+            ok_neg, rsn_neg = evaluate_strict_pure_riskless_candidate(
+                {**base, "min_state_net_payoff_usd": -5.0, "box_cost_net": 0.95},
+                cfg,
+            )
+            self.assertFalse(ok_neg)
+            self.assertEqual(rsn_neg, "PURE_RISKLESS_FT_NON_POSITIVE_MIN_STATE_PAYOFF")
+
+            ok_floor, rsn_floor = evaluate_strict_pure_riskless_candidate(
+                {**base, "net_floor_edge_usd": 0.0},
+                cfg,
+            )
+            self.assertFalse(ok_floor)
+            self.assertEqual(rsn_floor, "PURE_RISKLESS_FT_NON_POSITIVE_MIN_STATE_PAYOFF")
+
+            ok_cost, rsn_cost = evaluate_strict_pure_riskless_candidate(
+                {**base, "box_cost_net": 1.05},
+                cfg,
+            )
+            self.assertFalse(ok_cost)
+            self.assertEqual(rsn_cost, "PURE_RISKLESS_NONPOSITIVE_BOX_EDGE")
+
 
 if __name__ == "__main__":
     unittest.main()
