@@ -330,6 +330,7 @@ from src.polymarket_research.riskless_protocol_v2_expansion import (
     passes_uma_bond_dispute_guard,
     safe_zoneinfo,
     scan_full_universe_c1_and_ctf_overround,
+    walk_2l_live_clip_with_seed_fallback,
 )
 from src.polymarket_research.v8_profit_maximization_engines import _a124__scan_frontier_v3_sleeves
 
