@@ -14951,6 +14951,7 @@ async def augment_uma_proposed_from_universe_and_polygon(
                     if ok_s:
                         proposed_map[mid_s] = sib
                         added += 1
+    cap_and_slim_uma_proposed_markets(proposed_map, max_items=600)
     return {"added": added, "disputed_evicted": evicted}
 
 
@@ -26555,12 +26556,189 @@ def scan_v8_ws_flash_split_overround_books(harvester: Any, now_ts: Optional[floa
     return executed_cnt
 
 
+_LIBC_HANDLE: Any = None
+_UMA_BLOAT_KEYS = (
+    "events",
+    "chats",
+    "clobRewards",
+    "image",
+    "icon",
+    "twitterCardImage",
+    "featuredImage",
+    "imageOptimized",
+    "iconOptimized",
+    "featuredImageOptimized",
+    "tags",
+    "categories",
+    "resolutionSource",
+    "seriesEvents",
+)
+
+
+def _safe_libc_malloc_trim(daemon: Any = None, *, full_gc: bool = False) -> bool:
+    """Runs Python GC and cached glibc `malloc_trim(0)` when `_state_write_lock` is unlocked."""
+    global _LIBC_HANDLE
+    import gc
+    import os as _os
+
+    gc.collect() if full_gc else gc.collect(0)
+    if _os.name == "nt":
+        return True
+    dd = getattr(daemon, "__dict__", None) if daemon is not None else None
+    wr_lk = dd.get("_state_write_lock") if isinstance(dd, dict) else None
+    if wr_lk is not None and getattr(wr_lk, "locked", lambda: False)():
+        return False
+    try:
+        if _LIBC_HANDLE is None:
+            import ctypes as _ctypes
+
+            _LIBC_HANDLE = _ctypes.CDLL("libc.so.6")
+        return bool(_LIBC_HANDLE.malloc_trim(0))
+    except Exception:
+        return False
+
+
+def cap_and_slim_uma_proposed_markets(
+    uma_map: Optional[Dict[str, Dict[str, Any]]],
+    *,
+    max_items: int = 600,
+) -> int:
+    """Strips unused Gamma UI/reward fields, bounds `description[:600]`, and caps `uma_proposed_markets`."""
+    if not isinstance(uma_map, dict) or not uma_map:
+        return 0
+    for m_obj in uma_map.values():
+        if not isinstance(m_obj, dict):
+            continue
+        for bk in _UMA_BLOAT_KEYS:
+            m_obj.pop(bk, None)
+        desc = m_obj.get("description")
+        if isinstance(desc, str) and len(desc) > 600:
+            m_obj["description"] = desc[:600]
+    evicted = 0
+    if max_items > 0 and len(uma_map) > max_items:
+        def _uma_keep_key(kv: Tuple[str, Dict[str, Any]]) -> Tuple[int, float]:
+            m_v = kv[1] if isinstance(kv[1], Mapping) else {}
+            bb = float(m_v.get("bestBid") or 0.0)
+            ba = float(m_v.get("bestAsk") or 1.0)
+            hot = int((0.90 <= bb <= 0.9985) or (0.001 <= ba <= 0.10) or (0.90 <= ba <= 0.9985))
+            vol = float(m_v.get("volume24hr") or 0.0)
+            return (hot, vol)
+
+        keep_ids = {
+            k
+            for k, _ in sorted(uma_map.items(), key=_uma_keep_key, reverse=True)[:max_items]
+        }
+        for k_drop in [k for k in list(uma_map.keys()) if k not in keep_ids]:
+            uma_map.pop(k_drop, None)
+            evicted += 1
+    return evicted
+
+
+def flush_alpha124_discovery_stage(
+    daemon: Any,
+    evts: Any,
+    now_ts: float,
+    *,
+    nrc_candidates: Optional[Dict[str, Any]] = None,
+    cal_found: Optional[Dict[str, Any]] = None,
+    cal_seen_ids: Optional[Set[str]] = None,
+    cry_cl_seen: Optional[Dict[str, Any]] = None,
+    zf_acc: Optional[Dict[str, Dict[str, Any]]] = None,
+    max_markets: int = 450,
+    clear_events: bool = True,
+) -> int:
+    """
+    Incrementally extracts `NegRiskConvert`, `CAL1`, `CRY_INC1`, and `ZeroFee` specs from a
+    completed `discover_all_markets` stage batch, then clears raw Gamma objects and runs
+    generation-0 GC + `malloc_trim(0)` so peak `anon` never stacks across stages (`D-010`).
+    """
+    if not evts:
+        return 0
+    if isinstance(evts, list):
+        batch = evts
+    else:
+        batch = [e for e in evts if isinstance(e, dict)]
+    if nrc_candidates is not None:
+        from src.polymarket_research.tradfi_sports_zero_fee_engine import parse_negrisk_convert_event
+
+        for ev_src in batch:
+            if not isinstance(ev_src, dict):
+                continue
+            sp_nrc = parse_negrisk_convert_event(ev_src)
+            if sp_nrc is not None and sp_nrc.end_ts > now_ts + 60.0 and len(sp_nrc.brackets) <= 45:
+                nrc_candidates[sp_nrc.event_id] = sp_nrc
+    if cal_found is not None:
+        from src.polymarket_research.riskless_frontier_v3_engine import parse_cal1_monotonic_ladder_event
+
+        seen_c = cal_seen_ids if cal_seen_ids is not None else set()
+        for ev_cal in batch:
+            if not isinstance(ev_cal, dict):
+                continue
+            eid_c = str(ev_cal.get("id") or "")
+            if not eid_c or eid_c in seen_c:
+                continue
+            seen_c.add(eid_c)
+            for sp_cal in parse_cal1_monotonic_ladder_event(ev_cal, now_ts=now_ts):
+                cal_found[sp_cal.event_id] = sp_cal
+    if cry_cl_seen is not None:
+        from src.polymarket_research.riskless_frontier_v4_engine import parse_binance_terminal_close_event
+
+        for ev_cc in batch:
+            if not isinstance(ev_cc, dict):
+                continue
+            for cr_sp in parse_binance_terminal_close_event(ev_cc):
+                if cr_sp.close_ts > now_ts + 120.0:
+                    cry_cl_seen[cr_sp.market_id] = cr_sp
+    if zf_acc is not None and hasattr(daemon, "extract_zerofee_general_binaries"):
+        for rec in daemon.extract_zerofee_general_binaries(batch, now_ts, max_markets=max_markets):
+            cid = str(rec.get("condition_id") or "")
+            if cid:
+                prev = zf_acc.get(cid)
+                if prev is None or (
+                    float(rec.get("volume_24hr") or 0.0) * 4.0 + float(rec.get("liquidity_usd") or 0.0)
+                    > float(prev.get("volume_24hr") or 0.0) * 4.0 + float(prev.get("liquidity_usd") or 0.0)
+                ):
+                    zf_acc[cid] = rec
+    n_flushed = len(batch)
+    if clear_events and isinstance(evts, list):
+        evts.clear()
+    _safe_libc_malloc_trim(daemon, full_gc=False)
+    return n_flushed
+
+
+def finalize_alpha124_zerofee_acc(
+    zf_acc: Mapping[str, Dict[str, Any]],
+    now_ts: float,
+    *,
+    max_markets: int = 450,
+) -> List[Dict[str, Any]]:
+    """Ranks accumulated `ZeroFee` binary records using identical `extract_zerofee_general_binaries` ordering."""
+    if not zf_acc:
+        return []
+
+    def _zf_rank(rec: Dict[str, Any]) -> Tuple[float, float, float]:
+        vol24 = float(rec.get("volume_24hr") or 0.0)
+        liq = float(rec.get("liquidity_usd") or 0.0)
+        is_fee_mkt = bool(rec.get("fees_enabled"))
+        is_nr = bool(rec.get("neg_risk"))
+        end_ts = float(rec.get("end_ts") or (now_ts + 86400.0))
+        rem_days = max(0.01, (end_ts - now_ts) / 86400.0)
+        score = (
+            math.log1p(max(0.0, vol24) * 4.0 + max(0.0, liq))
+            + (0.55 if not is_fee_mkt else 0.0)
+            + (0.45 if not is_nr else 0.0)
+            + (0.30 if rem_days <= 7.0 else (0.12 if rem_days <= 30.0 else 0.0))
+        )
+        return (-round(score, 4), min(rem_days, 30.0), -max(vol24, liq))
+
+    return sorted(zf_acc.values(), key=_zf_rank)[: max(1, int(max_markets))]
+
+
 def maintain_alpha124_runtime_health(daemon: Any, now_ts: Optional[float] = None) -> Dict[str, Any]:
     """
     Periodic hot-reload + bounded memory/heap trimming for `alpha_124_shadow_daemon` (`D-010`).
     """
     import gc
-    import os as _os
     from src.polymarket_research.holistic_strategy_governance import GLOBAL_GOVERNANCE_MANAGER
 
     t_now = float(now_ts if now_ts is not None else time.time())
@@ -26584,7 +26762,7 @@ def maintain_alpha124_runtime_health(daemon: Any, now_ts: Optional[float] = None
             m_obj.update(keep)
 
     trimmed = False
-    if (t_now - float(dd.get("_last_rss_malloc_trim_ts") or 0.0)) >= 120.0:
+    if (t_now - float(dd.get("_last_rss_malloc_trim_ts") or 0.0)) >= 90.0:
         dd["_last_rss_malloc_trim_ts"] = t_now
         try:
             if hasattr(daemon, "_evict_stale_caches"):
@@ -26592,11 +26770,12 @@ def maintain_alpha124_runtime_health(daemon: Any, now_ts: Optional[float] = None
         except Exception:
             pass
         try:
+            cap_and_slim_uma_proposed_markets(dd.get("uma_proposed_markets"), max_items=600)
+        except Exception:
+            pass
+        try:
             gc.collect()
-            if _os.name != "nt":
-                import ctypes as _ctypes
-                _ctypes.CDLL("libc.so.6").malloc_trim(0)
-            trimmed = True
+            trimmed = _safe_libc_malloc_trim(daemon, full_gc=False)
         except Exception:
             trimmed = False
     return {"reloaded": bool(reloaded), "trimmed": bool(trimmed)}

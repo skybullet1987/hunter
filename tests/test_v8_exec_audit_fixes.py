@@ -636,6 +636,112 @@ class TestMachineGunAndProtocolV2Fixes(unittest.TestCase):
             em_kw = [x[1] for x in notif_calls if isinstance(x, tuple) and x[0] == "emit_2l"][0]
             self.assertAlmostEqual(em_kw["max_box_cost_override"], 0.990, places=6)
 
+    def test_alpha124_memory_stage_flush_uma_cap_trim_cadence_and_fadvise(self) -> None:
+        import inspect
+        import os as _os
+        from src.polymarket_research import alpha_124_shadow_daemon as a124_mod
+
+        # 1. `run_forever` must NOT clobber `_last_rss_malloc_trim_ts` before calling `maintain_alpha124_runtime_health`
+        rf_src = inspect.getsource(a124_mod.Alpha124ShadowDaemon.run_forever)
+        self.assertIn("maintain_alpha124_runtime_health(self, t0)", rf_src)
+        self.assertNotIn('self.__dict__["_last_rss_malloc_trim_ts"] = t0', rf_src)
+
+        # 2. `cap_and_slim_uma_proposed_markets` bounds <= 600 (retaining hot/high-vol) & strips bloat
+        uma_map = {}
+        for idx in range(700):
+            is_hot = idx >= 690
+            uma_map[f"m_{idx}"] = {
+                "id": f"m_{idx}",
+                "question": f"Q{idx}",
+                "bestBid": 0.96 if is_hot else 0.50,
+                "bestAsk": 0.98 if is_hot else 0.52,
+                "volume24hr": float(idx),
+                "description": "D" * 1200,
+                "tags": [{"slug": "x"}],
+                "clobRewards": [{"id": "r"}],
+                "imageOptimized": "https://img.invalid/x.png",
+                "resolutionSource": "https://src.invalid",
+            }
+        evicted = rp2_mod.cap_and_slim_uma_proposed_markets(uma_map, max_items=600)
+        self.assertEqual(evicted, 100)
+        self.assertEqual(len(uma_map), 600)
+        self.assertIn("m_699", uma_map)
+        self.assertNotIn("m_0", uma_map)
+        self.assertEqual(len(uma_map["m_699"]["description"]), 600)
+        for bk in ("tags", "clobRewards", "imageOptimized", "resolutionSource"):
+            self.assertNotIn(bk, uma_map["m_699"])
+
+        # 3. `maintain_alpha124_runtime_health` triggers at >= 90s and caps uma_proposed_markets
+        d_mock = SimpleNamespace(
+            _last_rss_malloc_trim_ts=1000.0,
+            uma_proposed_markets={f"u_{i}": {"id": f"u_{i}", "volume24hr": float(i), "tags": [1]} for i in range(650)},
+            _evict_stale_caches=lambda **_kw: None,
+        )
+        with mock.patch.object(GLOBAL_GOVERNANCE_MANAGER, "maybe_reload", return_value=(False, {})):
+            st_early = rp2_mod.maintain_alpha124_runtime_health(d_mock, now_ts=1085.0)
+            self.assertFalse(st_early["trimmed"])
+            st_due = rp2_mod.maintain_alpha124_runtime_health(d_mock, now_ts=1095.0)
+            self.assertTrue(st_due["trimmed"])
+            self.assertEqual(len(d_mock.uma_proposed_markets), 600)
+
+        # 4. `flush_alpha124_discovery_stage` + `finalize_alpha124_zerofee_acc` extracts & clears list
+        now_f = 1_800_000_000.0
+        end_iso = "2028-01-01T00:00:00Z"
+        ev_batch = [
+            {
+                "id": f"ev_{i}",
+                "slug": f"zf-slug-{i}",
+                "title": f"ZF {i}",
+                "closed": False,
+                "endDate": end_iso,
+                "volume24hr": float(100 + i),
+                "markets": [
+                    {
+                        "id": f"mk_{i}",
+                        "conditionId": f"0x{i:064x}",
+                        "question": f"Market {i}?",
+                        "clobTokenIds": f'["{i*2+1}", "{i*2+2}"]',
+                        "outcomes": '["Yes", "No"]',
+                        "outcomePrices": '["0.50", "0.50"]',
+                        "endDate": end_iso,
+                        "enableOrderBook": True,
+                        "feesEnabled": False,
+                        "feeType": "zero_fees",
+                    }
+                ],
+            }
+            for i in range(1, 6)
+        ]
+        zf_acc = {}
+        d_real = a124_mod.Alpha124ShadowDaemon(single_scan=True, riskless_bridge_only=True)
+        n_fl = rp2_mod.flush_alpha124_discovery_stage(d_real, ev_batch, now_f, zf_acc=zf_acc, max_markets=450)
+        self.assertEqual(n_fl, 5)
+        self.assertEqual(ev_batch, [])
+        fin = rp2_mod.finalize_alpha124_zerofee_acc(zf_acc, now_f, max_markets=450)
+        self.assertEqual(len(fin), 5)
+        self.assertEqual(fin[0]["market_id"], "mk_5")
+
+        # 5. `_hydrate_state` calls `posix_fadvise(..., POSIX_FADV_DONTNEED)` after reading ledger
+        with tempfile.TemporaryDirectory() as tmp:
+            st_p = Path(tmp) / "state.json"
+            ld_p = Path(tmp) / "ledger.jsonl"
+            ld_p.write_text('{"event":"SHADOW_MAKER_CANCEL","order_id":"o1"}\n', encoding="utf-8")
+            orig_st, orig_ld = a124_mod.STATE_FILE, a124_mod.LEDGER_FILE
+            fadv_calls = []
+            try:
+                a124_mod.STATE_FILE = st_p
+                a124_mod.LEDGER_FILE = ld_p
+                with (
+                    mock.patch.object(_os, "posix_fadvise", lambda fd, off, ln, adv: fadv_calls.append((fd, off, ln, adv)), create=True),
+                    mock.patch.object(_os, "POSIX_FADV_DONTNEED", 4, create=True),
+                ):
+                    a124_mod.Alpha124ShadowDaemon(single_scan=True, riskless_bridge_only=True)
+                self.assertEqual(len(fadv_calls), 1)
+                self.assertEqual(fadv_calls[0][1:], (0, 0, 4))
+            finally:
+                a124_mod.STATE_FILE = orig_st
+                a124_mod.LEDGER_FILE = orig_ld
+
 
 class TestHarvesterSynthRouterAndMeta(unittest.IsolatedAsyncioTestCase):
     def _build_live_like_harvester(self, tmp: str):

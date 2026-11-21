@@ -1425,7 +1425,11 @@ class Alpha124ShadowDaemon:
             "icon",
             "twitterCardImage",
             "featuredImage",
+            "imageOptimized",
+            "iconOptimized",
+            "featuredImageOptimized",
             "series",
+            "seriesEvents",
             "collections",
             "subEvents",
             "commentCount",
@@ -1443,6 +1447,10 @@ class Alpha124ShadowDaemon:
                         "icon",
                         "twitterCardImage",
                         "featuredImage",
+                        "imageOptimized",
+                        "iconOptimized",
+                        "featuredImageOptimized",
+                        "tags",
                     ):
                         _m_obj.pop(_mk, None)
 
@@ -2207,6 +2215,11 @@ class Alpha124ShadowDaemon:
                                 ev_id = ((m_old or r).get("extra") or {}).get("event_id")
                                 if ev_id and (m_old or r).get("sleeve") == "W2_MAKER_OVERROUND":
                                     self.entered_keys.discard(f"W2M_EVENT_{ev_id}")
+                    if hasattr(os, "posix_fadvise") and hasattr(os, "POSIX_FADV_DONTNEED"):
+                        try:
+                            os.posix_fadvise(fb.fileno(), 0, 0, os.POSIX_FADV_DONTNEED)
+                        except OSError:
+                            pass
 
                 self.entered_keys.update(recent_dk_ring)
                 # Restore full dicts strictly for the most recent <=50 closed records (`recent_closed_positions[-30:]`)
@@ -3365,12 +3378,21 @@ class Alpha124ShadowDaemon:
         now_w_disc = time.time()
         from src.polymarket_research.riskless_protocol_v2_expansion import (
             attach_weather_neg_risk_from_gamma as _attach_weather_neg_risk,
+            finalize_alpha124_zerofee_acc,
+            flush_alpha124_discovery_stage,
             resolve_weather_effective_end_ts,
         )
         def _weather_still_live(sp_w: WeatherEventSpec) -> bool:
             return resolve_weather_effective_end_ts(sp_w, now_w_disc + 86400.0) > now_w_disc
 
         _strip_gamma_bloat_inplace = self._strip_gamma_bloat_inplace
+        nrc_candidates: Dict[str, NegRiskConvertSlateSpec] = {}
+        extra_nrc: Dict[str, NegRiskConvertSlateSpec] = {}
+        cal_found: Dict[str, CalendarOrScalarLadderSpec] = {}
+        cal_seen_ids: Set[str] = set()
+        cry_cl_seen: Dict[str, CryptoCloseRungSpec] = {}
+        _en_zf = bool(GLOBAL_GOVERNANCE_MANAGER.snapshot.get("riskless_boxes", {}).get("enable_zerofee1_mergeable_sweeper", True))
+        zf_acc: Optional[Dict[str, Dict[str, Any]]] = {} if _en_zf else None
 
         _bridge_trim_disc = bool(getattr(self, "riskless_bridge_only", False) and not getattr(self, "single_scan", False))
         _disc_sem = asyncio.Semaphore(3 if _bridge_trim_disc else 16)
@@ -3399,7 +3421,14 @@ class Alpha124ShadowDaemon:
                     if sp is not None and _weather_still_live(sp):
                         _attach_weather_neg_risk(sp, ev)
                         weather_found[sp.event_id] = sp
-        top_vol_events_raw: List[Dict[str, Any]] = []
+        flush_alpha124_discovery_stage(
+            self,
+            [e for lst in w_tag_pages if isinstance(lst, list) for e in lst],
+            now_w_disc,
+            nrc_candidates=nrc_candidates,
+        )
+        del w_tag_pages
+        extra_sport_evts_tv: List[Dict[str, Any]] = []
         for offset in range(0, 600, 100):
             evts = await self.fetch_json(
                 f"{GAMMA_URL}/events?closed=false&order=volume24hr&ascending=false&limit=100&offset={offset}",
@@ -3413,7 +3442,18 @@ class Alpha124ShadowDaemon:
                 if sp is not None and _weather_still_live(sp):
                     _attach_weather_neg_risk(sp, ev)
                     weather_found[sp.event_id] = sp
-            top_vol_events_raw.extend(evts)
+                if isinstance(ev, dict) and not ev.get("negRisk") and len(ev.get("markets") or ()) >= 2:
+                    extra_sport_evts_tv.append(self._slim_raw_gamma_event(ev, keep_polytope_text=True))
+            flush_alpha124_discovery_stage(
+                self,
+                evts,
+                now_w_disc,
+                nrc_candidates=nrc_candidates,
+                cal_found=cal_found,
+                cal_seen_ids=cal_seen_ids,
+                cry_cl_seen=cry_cl_seen,
+                zf_acc=zf_acc,
+            )
         seen_w_series = {sp.series_slug for sp in weather_found.values() if sp.series_slug}
         for w_slug in HIGH_VOLUME_WEATHER_SERIES:
             if w_slug in seen_w_series:
@@ -3447,19 +3487,22 @@ class Alpha124ShadowDaemon:
                         barrier_found[r.market_id] = r
         except ImportError:
             pass
+        hit_res = []
         self.barrier_rungs = barrier_found
 
         # 3. Discover active Multi-Strike series (#4) + NegRisk Bracket series (`N1_NEGRISK_CROSS_BOX`)
         strike_found: Dict[str, List[StrikeRungSpec]] = {}
-        raw_strike_evts: List[Dict[str, Any]] = []
         for asset, slug in STRIKE_SERIES:
             evts = await self._fetch_series(slug, 5, 6.0)
             if isinstance(evts, list):
-                raw_strike_evts.extend(evts)
                 for ev in evts:
                     rungs = parse_multistrike_event(ev, asset, slug)
                     if rungs and rungs[0].end_ts > time.time() + 60:
                         strike_found[f"{asset}_{ev.get('id')}"] = rungs
+                    if isinstance(ev, dict):
+                        for cr_sp in parse_binance_terminal_close_event(ev):
+                            if cr_sp.close_ts > now_w_disc + 120:
+                                cry_cl_seen[cr_sp.market_id] = cr_sp
         self.strike_ladders = strike_found
 
         negrisk_found: Dict[str, List[NegRiskBracketSpec]] = {}
@@ -3511,6 +3554,7 @@ class Alpha124ShadowDaemon:
                     for rp in r_ph:
                         if rp.end_ts > now_disc + 60:
                             pyth_hit_found[rp.market_id] = rp
+        pyth_hit_res = []
         self.pyth_barrier_rungs = pyth_hit_found
 
         pyth_cl_res = await _disc_gather(
@@ -3523,6 +3567,7 @@ class Alpha124ShadowDaemon:
                     rc_list = parse_pyth_close_event(ev, asset_c, slug_c)
                     if rc_list and rc_list[0].end_ts > now_disc + 60:
                         pyth_cl_found[f"{asset_c}_{ev.get('id')}"] = rc_list
+        pyth_cl_res = []
         self.pyth_close_ladders = pyth_cl_found
 
         nba_found: Dict[str, NbaGameSpec] = {}
@@ -3588,7 +3633,7 @@ class Alpha124ShadowDaemon:
                         ms_found[sp_ms.event_id] = sp_ms
                     ev_id_m = str(ev.get("id") or "")
                     if ev_id_m and (sp_tag in ("NFL", "CFB", "NHL", "SOC", "MMA", "UFC", "ESP") or len(ev.get("markets") or ()) >= 2):
-                        ms_raw_found[ev_id_m] = (sp_tag, ev)
+                        ms_raw_found[ev_id_m] = (sp_tag, self._slim_raw_gamma_event(ev, keep_polytope_text=True))
                     if sp_tag == "NFL":
                         b_nfl = build_lp1_nfl_exact_margin_bundle(ev, now_ts=now_disc)
                         if b_nfl is not None:
@@ -3597,9 +3642,13 @@ class Alpha124ShadowDaemon:
                                 b_nfl.setdefault("start_ts", _nfl_st)
                             nfl_em_found[b_nfl["event_id"]] = b_nfl
         self.lp1_nfl_em_bundles = nfl_em_found
-        extra_sport_evts = (ms_res[-1] if isinstance(ms_res[-1], list) else []) + [
-            e for e in top_vol_events_raw if isinstance(e, dict) and not e.get("negRisk") and len(e.get("markets") or ()) >= 2
-        ]
+        extra_sport_evts = (
+            [self._slim_raw_gamma_event(e, keep_polytope_text=True) for e in ms_res[-1] if isinstance(e, dict)]
+            if isinstance(ms_res[-1], list)
+            else []
+        ) + extra_sport_evts_tv
+        ms_res = []
+        extra_sport_evts_tv = []
         for ev in extra_sport_evts:
             ev_id_s = str(ev.get("id") or "")
             if ev_id_s and ev_id_s not in ms_raw_found and len(ev.get("markets") or ()) >= 2:
@@ -3610,7 +3659,7 @@ class Alpha124ShadowDaemon:
                 sp_ms = parse_multi_sport_corridor_event(ev, now_ts=now_disc, skip_nba_fg_zero_fee=True)
                 if sp_ms is not None:
                     ms_found[sp_ms.event_id] = sp_ms
-        self.multisport_raw_events = ms_raw_found
+        self.multisport_raw_events = dict(list(ms_raw_found.items())[:72])
         self.multi_sport_games = ms_found
 
         nr0_res = await _disc_gather(
@@ -3626,33 +3675,8 @@ class Alpha124ShadowDaemon:
                     sp_n0 = parse_zero_fee_negrisk_slate(ev, slug_n, allow_mixed_fees=mixed_ok)
                     if sp_n0 is not None and sp_n0.end_ts > now_disc + 60:
                         nr0_found[sp_n0.event_id] = sp_n0
-        self.negrisk_zero_slates = nr0_found
-
-        nrc_candidates: Dict[str, NegRiskConvertSlateSpec] = {}
-        for ev_src in (
-            top_vol_events_raw
-            + [e for lst in raw_by_series.values() for e in (lst or [])]
-            + [e for lst in w_tag_pages if isinstance(lst, list) for e in lst]
-        ):
-            if not isinstance(ev_src, dict):
-                continue
-            sp_nrc = parse_negrisk_convert_event(ev_src)
-            if sp_nrc is not None and sp_nrc.end_ts > now_disc + 60 and len(sp_nrc.brackets) <= 45:
-                nrc_candidates[sp_nrc.event_id] = sp_nrc
-        ranked_nrc = sorted(
-            nrc_candidates.values(),
-            key=lambda s: (
-                not s.is_closed_convert_safe,
-                (s.end_ts - now_disc) > 172800.0,
-                s.end_ts,
-            ),
-        )[:180]
-        self.negrisk_convert_slates = {s.event_id: s for s in ranked_nrc}
-        w_tag_pages = []
-        pyth_hit_res = []
-        pyth_cl_res = []
-        ms_res = []
         nr0_res = []
+        self.negrisk_zero_slates = nr0_found
         self._release_unused_heap_memory()
 
         # 6. Phase-2 Discovery: Counting Slates (`TW1`), FOMC LP (`FED1`), Oil-Senate (`COND1`), AAA Gas (`GAS1`), & 12PM Hourly (`D2`)
@@ -3693,11 +3717,22 @@ class Alpha124ShadowDaemon:
         _gas_tag = os_res[-1] if isinstance(os_res[-1], list) else []
         _gas_daily = raw_by_series.get("us-gas-price-daily") or []
         self.gas_events_raw = {
-            "us-gas-price-daily": _gas_daily,
-            "gas-price-hits-weekly": _gas_wk,
-            "all_gas": _gas_daily + _gas_wk + _gas_tag,
+            gk: [self._slim_raw_gamma_event(ge) for ge in (gv or [])[:12] if isinstance(ge, dict)]
+            for gk, gv in (
+                ("us-gas-price-daily", _gas_daily),
+                ("gas-price-hits-weekly", _gas_wk),
+                ("all_gas", _gas_daily + _gas_wk + _gas_tag),
+            )
         }
         os_res = []
+        flush_alpha124_discovery_stage(
+            self,
+            [e for lst in raw_by_series.values() for e in (lst or []) if isinstance(e, dict)],
+            now_disc,
+            nrc_candidates=nrc_candidates,
+            zf_acc=zf_acc,
+        )
+        del raw_by_series
 
         # Discover active 1h Binance candles that terminate at a Daily/Multi-Strike 12:00 PM ET timestamp (`D2_12PM_BINANCE_BOX`)
         target_12pm_ends = {int(round(sp.end_ts)) for sp in self.daily_updown_markets.values()} | {
@@ -3733,11 +3768,11 @@ class Alpha124ShadowDaemon:
         for ev_soc_r in soc_raw:
             _sid_r = str(ev_soc_r.get("id") or "")
             if _sid_r and len(ev_soc_r.get("markets") or ()) >= 2:
-                ms_raw_found.setdefault(_sid_r, ("SOC", ev_soc_r))
+                ms_raw_found.setdefault(_sid_r, ("SOC", self._slim_raw_gamma_event(ev_soc_r, keep_polytope_text=True)))
         for ev_esp_r in esp_raw:
             _eid_r = str(ev_esp_r.get("id") or "")
             if _eid_r and len(ev_esp_r.get("markets") or ()) >= 2:
-                ms_raw_found.setdefault(_eid_r, ("ESP", ev_esp_r))
+                ms_raw_found.setdefault(_eid_r, ("ESP", self._slim_raw_gamma_event(ev_esp_r, keep_polytope_text=True)))
         esp_found: Dict[str, EsportsBo3Spec] = {}
         for ev_esp in esp_raw:
             sp_esp = parse_esports_bo3_event(ev_esp, now_ts=now_disc)
@@ -3752,7 +3787,8 @@ class Alpha124ShadowDaemon:
         for ev_extra_nr in list(raw_nba_em.values()) + list(bop_by_slug.values()):
             sp_nrc_x = parse_negrisk_convert_event(ev_extra_nr)
             if sp_nrc_x is not None and sp_nrc_x.is_closed_convert_safe and sp_nrc_x.end_ts > now_disc + 60:
-                self.negrisk_convert_slates[sp_nrc_x.event_id] = sp_nrc_x
+                extra_nrc[sp_nrc_x.event_id] = sp_nrc_x
+        del esp_raw, raw_nba_em
         fv2_res = []
         soc_pages = []
         esp_pages = []
@@ -3772,10 +3808,13 @@ class Alpha124ShadowDaemon:
             self.fetch_json(f"{GAMMA_URL}/events?tag_slug=ukraine&active=true&closed=false&order=volume24hr&ascending=false&limit=45", timeout=5.5),
             self.fetch_json(f"{GAMMA_URL}/events?tag_slug=world&active=true&closed=false&order=volume24hr&ascending=false&limit=60", timeout=5.5),
         )
-        lp2_by_slug: Dict[str, Dict[str, Any]] = dict(bop_by_slug)
+        lp2_by_slug: Dict[str, Dict[str, Any]] = {
+            k_b: self._slim_raw_gamma_event(v_b) for k_b, v_b in bop_by_slug.items() if isinstance(v_b, dict)
+        }
+        del bop_by_slug
         for sl_l2, res_l2 in zip(lp2_slugs_all, fv3_res[: len(lp2_slugs_all)]):
-            if isinstance(res_l2, list) and res_l2:
-                lp2_by_slug[sl_l2] = res_l2[0]
+            if isinstance(res_l2, list) and res_l2 and isinstance(res_l2[0], dict):
+                lp2_by_slug[sl_l2] = self._slim_raw_gamma_event(res_l2[0])
         _fv3_off = len(lp2_slugs_all)
         ten_raw = fv3_res[_fv3_off] if isinstance(fv3_res[_fv3_off], list) else []
         mid_raw = fv3_res[_fv3_off + 1] if isinstance(fv3_res[_fv3_off + 1], list) else []
@@ -3787,8 +3826,10 @@ class Alpha124ShadowDaemon:
         fv3_res = []
         self._release_unused_heap_memory()
         for ev_mp in mid_raw + pol_raw:
-            if isinstance(ev_mp, dict) and ev_mp.get("slug"):
-                lp2_by_slug.setdefault(str(ev_mp["slug"]), ev_mp)
+            if isinstance(ev_mp, dict):
+                _sl_mp = str(ev_mp.get("slug") or "").lower()
+                if _sl_mp.startswith("who-wins-the-senate-pending-") and len(lp2_by_slug) < 120:
+                    lp2_by_slug.setdefault(_sl_mp, self._slim_raw_gamma_event(ev_mp))
         self.lp2_events_by_slug = lp2_by_slug
 
         lp2_groups: List[Tuple[str, List[Dict[str, Any]]]] = []
@@ -3804,25 +3845,10 @@ class Alpha124ShadowDaemon:
         lp2_groups.extend(build_lp2_tossup_state_implication_groups(lp2_by_slug))
         self.lp2_implication_groups = lp2_groups
 
-        for ev_lp2_nr in list(lp2_by_slug.values()) + geo_raw + oil_raw + ukr_raw + world_raw:
-            if not isinstance(ev_lp2_nr, dict):
-                continue
+        for ev_lp2_nr in lp2_by_slug.values():
             sp_nrc_l2 = parse_negrisk_convert_event(ev_lp2_nr)
             if sp_nrc_l2 is not None and sp_nrc_l2.is_closed_convert_safe and sp_nrc_l2.end_ts > now_disc + 60 and len(sp_nrc_l2.brackets) <= 45:
-                self.negrisk_convert_slates[sp_nrc_l2.event_id] = sp_nrc_l2
-
-        cal_found: Dict[str, CalendarOrScalarLadderSpec] = {}
-        cal_seen_ids = set()
-        for ev_cal in top_vol_events_raw + mid_raw + pol_raw + geo_raw + oil_raw + ukr_raw + world_raw:
-            if not isinstance(ev_cal, dict):
-                continue
-            eid_c = str(ev_cal.get("id") or "")
-            if not eid_c or eid_c in cal_seen_ids:
-                continue
-            cal_seen_ids.add(eid_c)
-            for sp_cal in parse_cal1_monotonic_ladder_event(ev_cal, now_ts=now_disc):
-                cal_found[sp_cal.event_id] = sp_cal
-        self.cal1_ladders = cal_found
+                extra_nrc[sp_nrc_l2.event_id] = sp_nrc_l2
 
         ten_found: Dict[str, TennisMatchSpec] = {}
         for ev_ten in ten_raw + extra_sport_evts:
@@ -3832,6 +3858,29 @@ class Alpha124ShadowDaemon:
             if sp_ten is not None:
                 ten_found[sp_ten.event_id] = sp_ten
         self.tennis_specs = ten_found
+        del ten_raw
+
+        flush_alpha124_discovery_stage(
+            self,
+            mid_raw + pol_raw + geo_raw + oil_raw + ukr_raw + world_raw,
+            now_disc,
+            nrc_candidates=nrc_candidates,
+            cal_found=cal_found,
+            cal_seen_ids=cal_seen_ids,
+            zf_acc=zf_acc,
+        )
+        del mid_raw, pol_raw, geo_raw, oil_raw, ukr_raw, world_raw
+        ranked_nrc = sorted(
+            nrc_candidates.values(),
+            key=lambda s: (
+                not s.is_closed_convert_safe,
+                (s.end_ts - now_disc) > 172800.0,
+                s.end_ts,
+            ),
+        )[:180]
+        self.negrisk_convert_slates = {s.event_id: s for s in ranked_nrc}
+        self.negrisk_convert_slates.update(extra_nrc)
+        self.cal1_ladders = cal_found
 
         # 6D. Frontier v4 Evergreen Discovery: Affine Sub-Periods & Sum Triangles (`AFF1`/`SUM1`),
         #     Soccer 2D Exact-Score Lattices (`SOC2`), NFL Player Props (`NFL_PRP1`), & Binance Close Rungs (`CRY_INC1`)
@@ -3882,6 +3931,7 @@ class Alpha124ShadowDaemon:
         self.aff1_bundles = {
             b.event_id: b for b in parse_affine_game_bundle(aff1_src_evts, now_ts=now_disc)
         }
+        del raw_nba_parents, aff1_src_evts
         # Refresh NBA subperiod slates when `-more-markets` adds subperiod / first-half / Q1..Q4 contracts
         for ev_sib in fv4_sib_evts:
             sl_sb = str(ev_sib.get("slug") or "").lower()
@@ -3891,6 +3941,7 @@ class Alpha124ShadowDaemon:
                     self.nba_subperiod_slates[sp_sub_x.event_id] = sp_sub_x
 
         self.soc2_lattices = link_and_parse_soc2_exact_score_lattices(soc_raw + fv4_sib_evts, now_ts=now_disc)
+        del soc_raw
         for lat_s2 in self.soc2_lattices.values():
             if lat_s2.convert_spec is not None and lat_s2.convert_spec.end_ts > now_disc + 60:
                 self.negrisk_convert_slates[lat_s2.convert_spec.event_id] = lat_s2.convert_spec
@@ -3903,68 +3954,18 @@ class Alpha124ShadowDaemon:
             if sp_np is not None:
                 nfl_prp_found[sp_np.event_id] = sp_np
         self.nfl_prop_slates = nfl_prp_found
+        del fv4_sib_evts, extra_sport_evts
 
-        cry_cl_seen: Dict[str, CryptoCloseRungSpec] = {}
-        for ev_cc in raw_strike_evts + top_vol_events_raw:
-            if isinstance(ev_cc, dict):
-                for cr_sp in parse_binance_terminal_close_event(ev_cc):
-                    if cr_sp.close_ts > now_disc + 120:
-                        cry_cl_seen[cr_sp.market_id] = cr_sp
         self.binance_close_rungs = list(cry_cl_seen.values())
-        if bool(GLOBAL_GOVERNANCE_MANAGER.snapshot.get("riskless_boxes", {}).get("enable_zerofee1_mergeable_sweeper", True)):
-            self.zerofee_general_binaries = self.extract_zerofee_general_binaries(
-                top_vol_events_raw
-                + mid_raw
-                + pol_raw
-                + geo_raw
-                + oil_raw
-                + ukr_raw
-                + world_raw
-                + [e for lst in raw_by_series.values() for e in (lst or []) if isinstance(e, dict)],
-                now_disc,
-                max_markets=450,
-            )
+        if zf_acc is not None:
+            self.zerofee_general_binaries = finalize_alpha124_zerofee_acc(zf_acc, now_disc, max_markets=450)
             self._ws_reactive_bin_metas = list(self.zerofee_general_binaries[:200])
         else:
             self.zerofee_general_binaries = []
             self._ws_reactive_bin_metas = []
 
-        # Strip multi-KB Gamma presentation blobs & bound retained raw event caches (`F-01`)
-        self.lp2_events_by_slug = {
-            sl_k: self._slim_raw_gamma_event(ev_v)
-            for sl_k, ev_v in lp2_by_slug.items()
-            if isinstance(ev_v, dict)
-        }
-        self.multisport_raw_events = {
-            ev_id_k: (sp_tag_v, self._slim_raw_gamma_event(ev_v, keep_polytope_text=True))
-            for ev_id_k, (sp_tag_v, ev_v) in list(ms_raw_found.items())[:72]
-            if isinstance(ev_v, dict)
-        }
-        self.gas_events_raw = {
-            gk: [self._slim_raw_gamma_event(ge) for ge in (gv or [])[:12] if isinstance(ge, dict)]
-            for gk, gv in self.gas_events_raw.items()
-        }
-        del (
-            top_vol_events_raw,
-            w_tag_pages,
-            raw_strike_evts,
-            raw_nba_parents,
-            raw_nba_em,
-            raw_by_series,
-            soc_pages,
-            esp_pages,
-            soc_raw,
-            esp_raw,
-            ten_raw,
-            extra_sport_evts,
-            mid_raw,
-            pol_raw,
-            geo_raw,
-            oil_raw,
-            ukr_raw,
-            world_raw,
-            fv4_sib_evts,
-        )
+        self.multisport_raw_events = dict(list(ms_raw_found.items())[:72])
+        del ms_raw_found, lp2_by_slug, nrc_candidates, extra_nrc, zf_acc
         self._release_unused_heap_memory()
 
         self.last_discovery_ts = time.time()
@@ -14683,11 +14684,12 @@ class Alpha124ShadowDaemon:
                 _ev0 = m_in["events"][0]
                 if isinstance(_ev0, dict) and (_ev0.get("id") or _ev0.get("slug")):
                     parent_eid = str(_ev0.get("id") or _ev0.get("slug")).strip()
-            out_m = {
-                k: v
-                for k, v in m_in.items()
-                if k not in ("events", "chats", "image", "icon", "twitterCardImage", "featuredImage", "clobRewards")
-            }
+            _drop_u = (
+                "events", "chats", "image", "icon", "twitterCardImage", "featuredImage",
+                "clobRewards", "imageOptimized", "iconOptimized", "featuredImageOptimized",
+                "tags", "categories", "resolutionSource", "seriesEvents",
+            )
+            out_m = {k: (v[:600] if k == "description" and isinstance(v, str) and len(v) > 600 else v) for k, v in m_in.items() if k not in _drop_u}
             if parent_eid and "_parent_event_id" not in out_m:
                 out_m["_parent_event_id"] = parent_eid
             return out_m
@@ -14707,6 +14709,7 @@ class Alpha124ShadowDaemon:
                 for item in pg:
                     if not isinstance(item, dict):
                         continue
+                    self._strip_gamma_bloat_inplace(item)
                     child_mkts = item.get("markets")
                     if isinstance(child_mkts, list):
                         ev_nr = item.get("negRisk")
@@ -14784,6 +14787,7 @@ class Alpha124ShadowDaemon:
                     for h_cm in h_pg:
                         if not isinstance(h_cm, dict):
                             continue
+                        self._strip_gamma_bloat_inplace(h_cm)
                         h_mid = str(h_cm.get("id") or "").strip()
                         if not h_mid or h_mid in ("6707502", "6707503"):
                             continue
@@ -14793,6 +14797,8 @@ class Alpha124ShadowDaemon:
                         else:
                             found.pop(h_mid, None)
         batch_pages = []
+        from src.polymarket_research.riskless_protocol_v2_expansion import cap_and_slim_uma_proposed_markets
+        cap_and_slim_uma_proposed_markets(found, max_items=600)
         self.uma_proposed_markets = found
         self.last_uma_discovery_ts = now_ts
         if not self.single_scan:
@@ -16074,12 +16080,6 @@ class Alpha124ShadowDaemon:
                 self.__dict__["_last_main_loop_tick_mono"] = time.monotonic()
                 self.cycle_count += 1
                 if not self.single_scan:
-                    if (t0 - float(self.__dict__.get("_last_rss_malloc_trim_ts") or 0.0)) >= 120.0:
-                        self.__dict__["_last_rss_malloc_trim_ts"] = t0
-                        self._evict_stale_caches(now_ts=t0)
-                        _wr_lk_m = self.__dict__.get("_state_write_lock")
-                        if _wr_lk_m is None or not _wr_lk_m.locked():
-                            self._release_unused_heap_memory()
                     from src.polymarket_research.riskless_protocol_v2_expansion import maintain_alpha124_runtime_health
 
                     maintain_alpha124_runtime_health(self, t0)
