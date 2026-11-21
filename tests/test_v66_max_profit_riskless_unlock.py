@@ -286,7 +286,7 @@ class TestV66MaxProfitRisklessUnlock(unittest.IsolatedAsyncioTestCase):
         hv = MagicMock()
         hv.dry_run = False
 
-        # Anchored S2 inside final 25s with >=20 locked RTDS ticks -> ALLOWED (`None` veto)
+        # Strict-R0 unconditionally blocks S2_EXACT_TWAP_LOCK live execution even when enable_s2_twap_lock_live=True
         s2_good = {
             "box_type": "SINGLE_LEG_LOCK",
             "sleeve_source": "S2_EXACT_TWAP_LOCK",
@@ -295,15 +295,14 @@ class TestV66MaxProfitRisklessUnlock(unittest.IsolatedAsyncioTestCase):
             "s2_n_locked": 24,
             "twap_locked_weight": 0.75,
         }
-        self.assertIsNone(check_strict_pure_riskless_candidate_gate(hv, s2_good, rb, is_maker=False))
-
-        # Unanchored S2 (0 locked samples or TTE=34s > 26s) -> BLOCKED
+        v_s2_good = check_strict_pure_riskless_candidate_gate(hv, s2_good, rb, is_maker=False)
+        self.assertTrue(str(v_s2_good).startswith("PURE_RISKLESS_S2_TWAP_LIVE_DISABLED:"), v_s2_good)
         s2_unanchored = {**s2_good, "s2_n_locked": 0, "twap_locked_weight": 0.0}
         v_unanc = check_strict_pure_riskless_candidate_gate(hv, s2_unanchored, rb, is_maker=False)
-        self.assertTrue(str(v_unanc).startswith("PURE_RISKLESS_S2_UNANCHORED_TWAP_BLOCKED:"), v_unanc)
+        self.assertTrue(str(v_unanc).startswith("PURE_RISKLESS_S2_TWAP_LIVE_DISABLED:"), v_unanc)
         s2_early = {**s2_good, "rem_sec": 34.0}
         v_early = check_strict_pure_riskless_candidate_gate(hv, s2_early, rb, is_maker=False)
-        self.assertTrue(str(v_early).startswith("PURE_RISKLESS_S2_UNANCHORED_TWAP_BLOCKED:"), v_early)
+        self.assertTrue(str(v_early).startswith("PURE_RISKLESS_S2_TWAP_LIVE_DISABLED:"), v_early)
 
         # S2 per-candle budget cap: max($6.00, 5% NAV per LIVE_TRADING_MANDATE Section 5.2) -> $6.00 at $48 NAV, $12.00 at $240 NAV
         hv_cap = MagicMock()
@@ -391,23 +390,25 @@ class TestV66MaxProfitRisklessUnlock(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(is_verified_full_throttle_2leg_box(sp3_cand))
             self.assertIsNone(check_strict_pure_riskless_candidate_gate(hv, sp3_cand, rb, is_maker=False))
 
-        # Ultra-late B2_BARRIER_NO_LOCK (<=1500s allowed, >1500s blocked)
+        # Strict-R0 blocks B2_BARRIER_NO_LOCK (guarded R1) unconditionally
         b2_late = {
             "box_type": "SINGLE_LEG_LOCK",
             "sleeve_source": "B2_BARRIER_NO_LOCK",
             "p_model": 0.9995,
             "rem_sec": 600.0,
         }
-        self.assertIsNone(check_strict_pure_riskless_candidate_gate(hv, b2_late, rb, is_maker=False))
+        v_b2_late = check_strict_pure_riskless_candidate_gate(hv, b2_late, rb, is_maker=False)
+        self.assertTrue(str(v_b2_late).startswith("PURE_RISKLESS_GUARDED_R1_CANARY_BLOCKED:"), v_b2_late)
         b2_early = {**b2_late, "rem_sec": 3600.0}
         v_b2_early = check_strict_pure_riskless_candidate_gate(hv, b2_early, rb, is_maker=False)
-        self.assertTrue(str(v_b2_early).startswith("PURE_RISKLESS_B2_BARRIER_NOT_ULTRALATE_LOCKED:"), v_b2_early)
+        self.assertTrue(str(v_b2_early).startswith("PURE_RISKLESS_GUARDED_R1_CANARY_BLOCKED:"), v_b2_early)
 
-        # BOND3 post-event carry passes strict pure-riskless gate
+        # BOND3 post-event carry passes strict pure-riskless gate with deterministic_clinch_verified=True
         bond3_cand = {
             "box_type": "SINGLE_LEG_LOCK",
             "sleeve_source": "BOND3_MULTISOURCE_DEAD_SPLIT",
             "p_model": 0.9995,
+            "deterministic_clinch_verified": True,
             "rem_sec": 900.0,
         }
         self.assertIsNone(check_strict_pure_riskless_candidate_gate(hv, bond3_cand, rb, is_maker=False))

@@ -39,8 +39,13 @@ from typing import Any, Dict, List, Optional, Tuple
 from zoneinfo import ZoneInfo
 
 from src.polymarket_research.barrier_onetouch_svi_engine import (
+    _KNOWN_BARRIER_CANCEL_TAGS,
+    _b3_row_tz_tag,
+    _is_barrier_row_blocked,
     detect_barrier_monotonicity_boxes,
     first_passage_touch_prob,
+    parse_barrier_direction,
+    parse_strike_from_text,
 )
 
 from src.polymarket_research.riskless_protocol_v2_expansion import (
@@ -145,7 +150,6 @@ ZERO_FEE_NEGRISK_SERIES: Tuple[str, ...] = (
     "chinese-ai-1",
 )
 
-_STRIKE_PRICE_RE = re.compile(r"\$\s*([0-9][0-9,]*(?:\.[0-9]+)?)")
 _SPREAD_FAV_RE = re.compile(r"Spread:\s*(.+?)\s*\(\s*([-+]?\d+(?:\.\d+)?)\s*\)", re.IGNORECASE)
 
 _FEE_TYPE_FALLBACK_RATES: Dict[str, Tuple[float, float]] = {
@@ -258,6 +262,18 @@ class PythBarrierRungSpec:
     end_ts: float
     fee_rate: float = 0.0
     fee_exponent: float = 1.0
+    neg_risk: bool = False
+    uma_resolution_status: str = ""
+    neg_risk_augmented: bool = False
+    is_other_outcome: bool = False
+    is_placeholder_outcome: bool = False
+    neg_risk_market_id: str = ""
+    cancel_rule_tag: str = ""
+    tz_tag: str = "UNSPECIFIED"
+    oracle_feed: str = ""
+    desc_rule_sig: str = ""
+    description: str = ""
+    event_title: str = ""
 
 
 @dataclass
@@ -275,6 +291,18 @@ class PythCloseRungSpec:
     end_ts: float
     fee_rate: float = 0.0
     fee_exponent: float = 1.0
+    neg_risk: bool = False
+    uma_resolution_status: str = ""
+    neg_risk_augmented: bool = False
+    is_other_outcome: bool = False
+    is_placeholder_outcome: bool = False
+    neg_risk_market_id: str = ""
+    cancel_rule_tag: str = ""
+    tz_tag: str = "UNSPECIFIED"
+    oracle_feed: str = ""
+    desc_rule_sig: str = ""
+    description: str = ""
+    event_title: str = ""
 
 
 @dataclass
@@ -396,7 +424,7 @@ _MONTH_NAME_MAP: Dict[str, int] = {
     "july": 7, "august": 8, "september": 9, "october": 10, "november": 11, "december": 12,
 }
 _NAMED_WEEK_RE = re.compile(
-    r"(?:week\s+of|trading\s+session\s+of)\s+(january|february|march|april|may|june|july|august|september|october|november|december)\s+(\d{1,2})(?:,?\s*(\d{4}))?",
+    r"(?:week\s+of|trading\s+session\s+of)\s+(january|february|march|april|may|june|july|august|september|october|november|december)\s+(\d{1,2})\b(?:,?\s*(\d{4})\b)?",
     re.IGNORECASE,
 )
 _NAMED_MONTH_RE = re.compile(
@@ -435,6 +463,15 @@ def infer_named_period_start_ts(question: str, desc: str, end_ts: float) -> floa
     return 0.0
 
 
+def _pyth_ev_or_mkt_blocked(obj: Dict[str, Any]) -> bool:
+    return (
+        any(obj.get(k) is True for k in ("closed", "archived", "negRiskAugmented", "neg_risk_augmented", "negRiskOther", "is_other_outcome", "isPlaceholder", "is_placeholder_outcome"))
+        or any(obj.get(k) is False for k in ("active", "enableOrderBook", "enable_order_book", "acceptingOrders", "accepting_orders"))
+        or str(obj.get("id") or "").strip() in {"6707502", "6707503"}
+        or str(obj.get("umaResolutionStatus") or obj.get("uma_resolution_status") or "").strip().lower() == "disputed"
+    )
+
+
 def parse_pyth_hit_event(
     ev: Dict[str, Any],
     asset: str,
@@ -442,6 +479,8 @@ def parse_pyth_hit_event(
     series_slug: str,
 ) -> List[PythBarrierRungSpec]:
     """Parses `zero_fees` Pyth 1-minute barrier hit events (`↑ $K` / `↓ $K`)."""
+    if _pyth_ev_or_mkt_blocked(ev):
+        return []
     mkts = ev.get("markets") or []
     ev_id = str(ev.get("id") or "")
     ev_start = _parse_iso_ts(ev.get("startDate") or ev.get("createdAt")) or (time.time() - 86400.0)
@@ -449,7 +488,7 @@ def parse_pyth_hit_event(
     out: List[PythBarrierRungSpec] = []
 
     for m in mkts:
-        if m.get("closed") or m.get("archived"):
+        if _pyth_ev_or_mkt_blocked(m):
             continue
         fee_rate, fee_exp = _extract_market_fee_rate(m)
         toks = _parse_clob_tokens(m)
@@ -460,28 +499,18 @@ def parse_pyth_hit_event(
             continue
         q = str(m.get("question") or "")
         git = str(m.get("groupItemTitle") or "")
-        ql = (git + " " + q).lower()
-        if "↑" in git or "(high)" in ql or "hit above" in ql:
-            direction = "UP"
-        elif "↓" in git or "(low)" in ql or "dip" in ql or "hit below" in ql:
-            direction = "DOWN"
-        else:
+        direction = parse_barrier_direction(q, git)
+        if not direction:
             continue
-        m_px = _STRIKE_PRICE_RE.search(git) or _STRIKE_PRICE_RE.search(q)
-        if not m_px:
-            continue
-        try:
-            strike = float(m_px.group(1).replace(",", ""))
-        except ValueError:
-            continue
-        if strike <= 0.0:
+        strike = parse_strike_from_text(q, git)
+        if not strike or strike <= 0.0:
             continue
         end_ts = _parse_iso_ts(m.get("endDate")) or ev_end
         raw_m_start = _parse_iso_ts(m.get("startDate") or m.get("createdAt")) or ev_start
         if not end_ts:
             continue
         m_buf = 60.0 if (raw_m_start > ev_start + 300.0 or "creation of this market" in desc) else 0.0
-        named_start = infer_named_period_start_ts(q or str(ev.get("title") or ""), desc, float(end_ts))
+        named_start = infer_named_period_start_ts(f"{q} {ev.get('title') or ''}", desc, float(end_ts))
         start_ts = max(ev_start, named_start, min(float(end_ts) - 60.0, float(raw_m_start) + m_buf))
         out.append(
             PythBarrierRungSpec(
@@ -492,7 +521,7 @@ def parse_pyth_hit_event(
                 horizon_group=horizon_group.upper(),
                 series_slug=series_slug,
                 question=q or git,
-                strike=strike,
+                strike=float(strike),
                 direction=direction,
                 yes_token=toks[0],
                 no_token=toks[1],
@@ -502,7 +531,11 @@ def parse_pyth_hit_event(
                 fee_exponent=fee_exp,
             )
         )
-    return out
+    try:
+        from src.polymarket_research.r3_pure_r0_models import b3_enrich_pyth_rungs
+        return b3_enrich_pyth_rungs(ev, out)
+    except ImportError:
+        return []
 
 
 def parse_pyth_close_event(
@@ -511,12 +544,18 @@ def parse_pyth_close_event(
     series_slug: str,
 ) -> List[PythCloseRungSpec]:
     """Parses Pyth regular-session Close digital multi-strike ladders (preserving per-market dynamic fees)."""
+    if _pyth_ev_or_mkt_blocked(ev):
+        return []
+    try:
+        from src.polymarket_research.r3_pure_r0_models import b3_enrich_pyth_rungs, b3_parse_pyth_close_direction
+    except ImportError:
+        return []
     mkts = ev.get("markets") or []
     ev_id = str(ev.get("id") or "")
     ev_end = _parse_iso_ts(ev.get("endDate"))
     out: List[PythCloseRungSpec] = []
     for m in mkts:
-        if m.get("closed") or m.get("archived"):
+        if _pyth_ev_or_mkt_blocked(m):
             continue
         fee_rate, fee_exp = _extract_market_fee_rate(m)
         toks = _parse_clob_tokens(m)
@@ -527,19 +566,13 @@ def parse_pyth_close_event(
             continue
         q = str(m.get("question") or "")
         git = str(m.get("groupItemTitle") or "")
-        ql = q.lower()
-        is_down = ("below" in ql or "under" in ql) and ("above" not in ql)
-        if not is_down and "above" not in ql and "over" not in ql:
+        dir_c = b3_parse_pyth_close_direction(q, git)
+        if not dir_c:
             continue
-        m_px = _STRIKE_PRICE_RE.search(git) or _STRIKE_PRICE_RE.search(q)
-        if not m_px:
-            continue
-        try:
-            strike = float(m_px.group(1).replace(",", ""))
-        except ValueError:
-            continue
+        is_down = dir_c == "DOWN"
+        strike = parse_strike_from_text(q, git)
         end_ts = _parse_iso_ts(m.get("endDate")) or ev_end
-        if not end_ts or strike <= 0.0:
+        if not end_ts or not strike or strike <= 0.0:
             continue
         out.append(
             PythCloseRungSpec(
@@ -549,7 +582,7 @@ def parse_pyth_close_event(
                 asset=asset.upper(),
                 series_slug=series_slug,
                 question=q or git,
-                strike=strike,
+                strike=float(strike),
                 is_downward=is_down,
                 yes_token=toks[0],
                 no_token=toks[1],
@@ -558,6 +591,7 @@ def parse_pyth_close_event(
                 fee_exponent=fee_exp,
             )
         )
+    out = b3_enrich_pyth_rungs(ev, out, is_close=True)
     out.sort(key=lambda r: r.strike)
     return out
 
@@ -804,10 +838,54 @@ def window_extremes_from_bars(
     return max(b[1] for b in sub), min(b[2] for b in sub)
 
 
+def _pyth_box_pair_ok(
+    row_yes: Dict[str, Any],
+    row_no: Dict[str, Any],
+    require_identity: bool,
+    *,
+    is_close_no: bool = False,
+) -> bool:
+    if _is_barrier_row_blocked(row_yes) or _is_barrier_row_blocked(row_no):
+        return False
+    nr_y, nr_n = bool(row_yes.get("neg_risk", False)), bool(row_no.get("neg_risk", False))
+    ry = str(row_yes.get("cancel_rule_tag") or "").strip().upper()
+    rn = str(row_no.get("cancel_rule_tag") or "").strip().upper()
+    if (ry and ry not in _KNOWN_BARRIER_CANCEL_TAGS) or (rn and rn not in _KNOWN_BARRIER_CANCEL_TAGS):
+        return False
+    cy = ry or ("NEGRISK_NO" if nr_y else "50_50")
+    cn = rn or ("NEGRISK_NO" if nr_n else "50_50")
+    if nr_y != nr_n or cy != cn or cy in {"CANCEL_RESOLVES_NEITHER", "VOID_REFUND", "DIVERGENT"} or (not nr_y and cy not in {"50_50", "ATOMIC_COHORT"}):
+        return False
+    nrm_y = str(row_yes.get("neg_risk_market_id") or "").strip()
+    nrm_n = str(row_no.get("neg_risk_market_id") or "").strip()
+    if nrm_y != nrm_n or (nr_y and not nrm_y and cy != "ATOMIC_COHORT"):
+        return False
+    ev_y = str(row_yes.get("event_id") or "").strip()
+    ev_n = str(row_no.get("event_id") or "").strip()
+    if not nr_y and cy != "ATOMIC_COHORT" and (ev_y != ev_n or (not ev_y and (ry or rn or "event_id" in row_yes or "event_id" in row_no))):
+        return False
+    tz_y, tz_n = _b3_row_tz_tag(row_yes), _b3_row_tz_tag(row_no)
+    if tz_y.startswith("CONFLICTING_TZ") or tz_n.startswith("CONFLICTING_TZ") or ((tz_y or tz_n) and tz_y != tz_n):
+        return False
+    if require_identity and any(
+        not str(qd.get(k) or "").strip()
+        for qd in (row_yes, row_no)
+        for k in ("event_id", "asset", "cancel_rule_tag")
+    ):
+        return False
+    try:
+        from src.polymarket_research.r3_pure_r0_models import b3_rows_rule_compatible as _b3_rrc
+        return bool(_b3_rrc(row_yes, row_no, require_identity, is_close_no=is_close_no))
+    except ImportError:
+        return False
+
+
 def detect_pyth_calendar_inclusion_boxes(
     quote_rows: List[Dict[str, Any]],
     max_box_cost_net: float = 0.994,
     now_ts: Optional[float] = None,
+    *,
+    require_identity: bool = False,
 ) -> List[Dict[str, Any]]:
     """
     Same-Oracle Calendar Inclusion Box (`NO(Short, K) + YES(Long, K) <= max_box_cost_net`):
@@ -818,7 +896,7 @@ def detect_pyth_calendar_inclusion_boxes(
     now_v = float(now_ts if now_ts is not None else time.time())
     by_key: Dict[Tuple[str, str, float], List[Dict[str, Any]]] = {}
     for q in quote_rows:
-        if float(q.get("start_ts", 0.0)) > now_v:
+        if _is_barrier_row_blocked(q) or float(q.get("start_ts", 0.0)) > now_v:
             continue
         by_key.setdefault((str(q["asset"]), str(q["direction"]), round(float(q["strike"]), 4)), []).append(q)
 
@@ -835,6 +913,8 @@ def detect_pyth_calendar_inclusion_boxes(
                 # Long/YES window must start no later than Short/NO (a later Long start leaves an
                 # uncovered gap where Short can hit K but Long cannot) -> epsilon tolerance only.
                 if float(q_l["start_ts"]) > float(q_s["start_ts"]) + 1e-6:
+                    continue
+                if not _pyth_box_pair_ok(q_l, q_s, require_identity):
                     continue
                 ask_n_s = q_s.get("ask_no")
                 ask_y_l = q_l.get("ask_yes")
@@ -868,6 +948,8 @@ def detect_pyth_close_vs_hit_boxes(
     hit_rows: List[Dict[str, Any]],
     now_ts: float,
     max_box_cost_net: float = 0.994,
+    *,
+    require_identity: bool = False,
 ) -> List[Dict[str, Any]]:
     """
     Same-Oracle Path-vs-Terminal Inclusion Box:
@@ -878,13 +960,14 @@ def detect_pyth_close_vs_hit_boxes(
     """
     arbs: List[Dict[str, Any]] = []
     for qc in close_rows:
-        if qc.get("is_downward") or qc.get("ask_no") is None:
+        if _is_barrier_row_blocked(qc) or qc.get("is_downward") or qc.get("ask_no") is None:
             continue
         end_c = float(qc["end_ts"])
         k_c = float(qc["strike"])
         for qh in hit_rows:
             if (
-                qh["asset"] != qc["asset"]
+                _is_barrier_row_blocked(qh)
+                or qh["asset"] != qc["asset"]
                 or qh["direction"] != "UP"
                 or qh.get("ask_yes") is None
             ):
@@ -892,7 +975,9 @@ def detect_pyth_close_vs_hit_boxes(
             k_h = float(qh["strike"])
             if k_h > k_c + 1e-6:
                 continue
-            if not (float(qh["start_ts"]) <= now_ts and now_ts < end_c <= float(qh["end_ts"]) + 60.0):
+            if not (float(qh["start_ts"]) <= now_ts and now_ts < end_c <= float(qh["end_ts"])):
+                continue
+            if not _pyth_box_pair_ok(qh, qc, require_identity, is_close_no=True):
                 continue
             cost_gross = round(float(qc["ask_no"]) + float(qh["ask_yes"]), 4)
             cost = round(

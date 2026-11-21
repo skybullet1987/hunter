@@ -8,7 +8,7 @@
 
 | Rank | ID | Regime | Status | Score | Est. Net EV | Assigned Specialist | Optimization Objective |
 | :---: | :--- | :---: | :--- | :---: | :---: | :--- | :--- |
-| 1 | `OPT-006` | `R1` | `CHECKPOINTED` | **0.2044** | `+$0.45/d` | `r0-quant-opportunity-hunter` | Stage G 168h Cross-Venue Read-Only Shadow Completion & Ontario-Compliant Venue Fee/Slippage Audit (ForecastEx / STX) |
+| 1 | `OPT-006` | `R1` | `RETIRED_BY_OWNER` | **0.2044** | `+$0.45/d` | `r0-quant-opportunity-hunter` | Stage G 168h Cross-Venue Read-Only Shadow Completion & Ontario-Compliant Venue Fee/Slippage Audit (ForecastEx / STX) — **STOPPED & RETIRED 2026-11-19 per Owner** |
 | 2 | `OPT-016` | `R0` | `VERIFIED_COMPLETE` | **6.2075** | `+$3.15/d` | `execution-microstructure-engineer` | Eliminate 13s-20s Maker self-cancel & repeg poisoning, Recorder TCP backpressure stalls, and HTM best_bid SCALE tier drop (PCL-017) |
 | 3 | `OPT-017` | `R0` | `VERIFIED_COMPLETE` | **5.3078** | `+$2.85/d` | `r0-quant-opportunity-hunter` | Owner-Authorized Multi-Sleeve R0 & <=5% NAV Guarded R1 Fleet Activation (S2 TWAP Lock, SP1/SP3/SP4/N1/FED1/LP1 2-Leg Boxes, Multi-Slate NR_M1/NR2 Convert, SP2 Endgame, B2 Barrier NO & Hedged MKR_REWARD_COMPLETE_SET_SHIELD — PCL-018) |
 | 4 | `OPT-002` | `R0` | `VERIFIED_COMPLETE` | **5.1677** | `+$3.07/d` | `master-profit-orchestrator` | Promote Synced v10.0 R0 Bundle (CAL1/COND1 Allowlist + Persistent 45/100 Relayer Quota Guard + Full KMIA Unblock) to kraken-finland |

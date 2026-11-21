@@ -275,19 +275,19 @@ def run_deterministic_scenario_suite(*, max_budget_usd: float = 48.70) -> Dict[s
         _canon_market("M_GE105", "E_BTC", "Will the close price of Bitcoin be $105,000 or above on December 31, 2026 at 12:00 PM ET?", "YG105", "NG105", desc=desc_btc, neg_risk=True, neg_risk_market_id="NRM_E_BTC"),
         _canon_market("M_LT90", "E_BTC", "Will the close price of Bitcoin be below $90,000 on December 31, 2026 at 12:00 PM ET?", "YLT90", "NLT90", desc=desc_btc, neg_risk=True, neg_risk_market_id="NRM_E_BTC"),
     ]
-    # Note: (<90k) + [90,95) + [95,100) + [100,105) + (>=105k) == 1 on ALL points x and >=2.50 on VOID_ALL_50_50!
-    # Price sum = 0.21 + 0.14 + 0.16 + 0.15 + 0.22 = 0.88! Zero 2-leg or 3-leg Family F match!
+    # Note: (<90k) + [90,95) + [95,100) + [100,105) + (>=105k) == 1 on ALL points x.
+    # On NEGRISK_NO, all-YES is unsafe on void (YES=0); buying all-5 NOs at sum=3.84 < 4.00 + NEGRISK_CONVERT locks $4.00 in ALL states!
     s2_books = {
-        "YR1": InstrumentOrderBook.from_raw("YR1", {"asks": [[0.14, 100]], "bids": [[0.13, 100]]}, market_id="M_R1"),
-        "NR1": InstrumentOrderBook.from_raw("NR1", {"asks": [[0.87, 100]], "bids": [[0.85, 100]]}, market_id="M_R1"),
-        "YR2": InstrumentOrderBook.from_raw("YR2", {"asks": [[0.16, 100]], "bids": [[0.15, 100]]}, market_id="M_R2"),
-        "NR2": InstrumentOrderBook.from_raw("NR2", {"asks": [[0.85, 100]], "bids": [[0.83, 100]]}, market_id="M_R2"),
-        "YR3": InstrumentOrderBook.from_raw("YR3", {"asks": [[0.15, 100]], "bids": [[0.14, 100]]}, market_id="M_R3"),
-        "NR3": InstrumentOrderBook.from_raw("NR3", {"asks": [[0.86, 100]], "bids": [[0.84, 100]]}, market_id="M_R3"),
-        "YG105": InstrumentOrderBook.from_raw("YG105", {"asks": [[0.22, 100]], "bids": [[0.21, 100]]}, market_id="M_GE105"),
-        "NG105": InstrumentOrderBook.from_raw("NG105", {"asks": [[0.79, 100]], "bids": [[0.77, 100]]}, market_id="M_GE105"),
-        "YLT90": InstrumentOrderBook.from_raw("YLT90", {"asks": [[0.21, 100]], "bids": [[0.20, 100]]}, market_id="M_LT90"),
-        "NLT90": InstrumentOrderBook.from_raw("NLT90", {"asks": [[0.80, 100]], "bids": [[0.78, 100]]}, market_id="M_LT90"),
+        "YR1": InstrumentOrderBook.from_raw("YR1", {"asks": [[0.23, 100]], "bids": [[0.21, 100]]}, market_id="M_R1"),
+        "NR1": InstrumentOrderBook.from_raw("NR1", {"asks": [[0.78, 100]], "bids": [[0.76, 100]]}, market_id="M_R1"),
+        "YR2": InstrumentOrderBook.from_raw("YR2", {"asks": [[0.24, 100]], "bids": [[0.22, 100]]}, market_id="M_R2"),
+        "NR2": InstrumentOrderBook.from_raw("NR2", {"asks": [[0.77, 100]], "bids": [[0.75, 100]]}, market_id="M_R2"),
+        "YR3": InstrumentOrderBook.from_raw("YR3", {"asks": [[0.23, 100]], "bids": [[0.21, 100]]}, market_id="M_R3"),
+        "NR3": InstrumentOrderBook.from_raw("NR3", {"asks": [[0.78, 100]], "bids": [[0.76, 100]]}, market_id="M_R3"),
+        "YG105": InstrumentOrderBook.from_raw("YG105", {"asks": [[0.26, 100]], "bids": [[0.24, 100]]}, market_id="M_GE105"),
+        "NG105": InstrumentOrderBook.from_raw("NG105", {"asks": [[0.75, 100]], "bids": [[0.73, 100]]}, market_id="M_GE105"),
+        "YLT90": InstrumentOrderBook.from_raw("YLT90", {"asks": [[0.25, 100]], "bids": [[0.23, 100]]}, market_id="M_LT90"),
+        "NLT90": InstrumentOrderBook.from_raw("NLT90", {"asks": [[0.76, 100]], "bids": [[0.74, 100]]}, market_id="M_LT90"),
     }
     base_f, _ = detect_family_f_price_strike_ladders(s2_mkts, s2_books, verifier=ver_event, now_ts=1700000000.0)
     base_f_best = max((o.executable_l2_net_usd for o in base_f if o.opportunity_class in ("CLASS_A", "CLASS_B")), default=0.0)

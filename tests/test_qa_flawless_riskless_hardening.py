@@ -967,7 +967,10 @@ def test_upgrade5_bond1_queue_ranking_998_stepdown_and_fast_reconcile() -> None:
 
     async def _run_fast():
         spawn_fast_htm_maker_fill_reconcile(h, "T_994")
-        await asyncio.sleep(0.95)
+        for _ in range(30):
+            if h.active_positions["T_994"].get("inventory_reconciled") and posted_prices:
+                break
+            await asyncio.sleep(0.10)
 
     asyncio.run(_run_fast())
     assert h.active_positions["T_994"]["inventory_reconciled"] is True

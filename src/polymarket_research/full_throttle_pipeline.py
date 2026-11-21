@@ -453,11 +453,8 @@ def _reclaim_process_memory() -> None:
     """Forces Python cyclic GC and thread-safe Linux glibc `malloc_trim(0)` (`D-010` swapless cgroup v2 guard)."""
     import threading as _threading_ft
 
-    if _threading_ft.active_count() > 1:
-        gc.collect(0)
-        return
     gc.collect()
-    if _LIBC_MALLOC_TRIM is not None:
+    if _threading_ft.active_count() <= 1 and _LIBC_MALLOC_TRIM is not None:
         try:
             _LIBC_MALLOC_TRIM(0)
         except Exception:
@@ -1352,9 +1349,11 @@ class DormantOpportunityStore:
         out_tokens: List[str] = []
         pair_specs: List[Dict[str, Any]] = []
         negrisk_specs: List[Dict[str, Any]] = []
+        two_leg_box_specs: List[Dict[str, Any]] = []
         seen: Set[str] = set()
         seen_pair_mids: Set[str] = set()
         seen_nr_keys: Set[str] = set()
+        seen_2l_keys: Set[str] = set()
         bks_map = typed_books or {}
         meta_map = market_meta_by_id or {}
 
@@ -1430,6 +1429,24 @@ class DormantOpportunityStore:
                             }
                         )
             elif (
+                len(ent_tids) == 2
+                and len(ent.market_ids) >= 2
+                and len(two_leg_box_specs) < 200
+            ):
+                tl_key = "_".join(sorted(ent_tids))
+                if tl_key not in seen_2l_keys:
+                    seen_2l_keys.add(tl_key)
+                    two_leg_box_specs.append(
+                        {
+                            "candidate_id": str(ent.candidate_id),
+                            "family_code": str(getattr(ent, "family_code", "") or ""),
+                            "sub_type": str(getattr(ent, "sub_type", "") or ""),
+                            "market_ids": [str(m or "").strip() for m in ent.market_ids if str(m or "").strip()],
+                            "token_ids": ent_tids,
+                            "gap_bps": round(float(ent.gap_to_breakeven_bps), 2),
+                        }
+                    )
+            if (
                 2 <= len(ent_tids) <= 8
                 and (len(ent.market_ids) >= 2 or str(getattr(ent, "family_code", "") or "") in {"B", "C"})
                 and len(negrisk_specs) < 150
@@ -1485,6 +1502,8 @@ class DormantOpportunityStore:
                 "pair_specs": pair_specs,
                 "negrisk_spec_count": len(negrisk_specs),
                 "negrisk_specs": negrisk_specs,
+                "two_leg_box_spec_count": len(two_leg_box_specs),
+                "two_leg_box_specs": two_leg_box_specs,
             },
         )
         return out_tokens
@@ -3095,6 +3114,12 @@ class HarvesterCandidateBridge:
         ):
             return ("BARRIER_MONO", "FT_STRIKE1_VERIFIED_DOMINANCE_BOX")
 
+        if "GAS_CROSS_HORIZON" in sub_u or "GAS_CROSS_HORIZON" in cid_u:
+            return ("LADDER_MONO", "GAS_CROSS_HORIZON_AND_LADDER_R0")
+        if "WX_HIGH_LOW_NEGRISK" in sub_u or "WX_HL_NR_CORR" in cid_u or "WX_HL_IMP" in cid_u:
+            return ("MACRO_DOMINANCE", "WX_HIGH_LOW_NEGRISK_CORRIDOR_R0")
+        if "B3_BARRIER" in sub_u or "BARRIER_MONO" in sub_u:
+            return ("BARRIER_MONO", "B3_BARRIER_MONO_BOX")
         if rec.family_code == "C":
             return ("NEGRISK_2LEG", "XV_SUBSET_NO_2LEG_BOX")
 
@@ -5342,9 +5367,10 @@ class PublicPolymarketScannerClient:
         self,
         *,
         page_limit: int = 32,
-        max_pages: int = 950,
+        max_pages: int = 700,
         compact_fields: bool = True,
-        max_retained_active_markets: int = 1_550,
+        max_retained_active_markets: int = 1_100,
+        max_events: int = 550,
         rewards_by_cond: Optional[Mapping[str, Any]] = None,
     ) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
         """
@@ -5370,7 +5396,7 @@ class PublicPolymarketScannerClient:
         events_out: List[Dict[str, Any]] = []
         retained_heap: List[Tuple[float, int, int, Dict[str, Any]]] = []
         retained_eids_in_heap: Set[str] = set()
-        max_heap_events = 740
+        max_heap_events = max(100, int(max_events)) if max_events is not None else 550
         heap_seq = 0
         rw_lookup: Dict[str, Dict[str, float]] = {}
         if isinstance(rewards_by_cond, Mapping):
@@ -5851,7 +5877,7 @@ class PublicPolymarketScannerClient:
                                 sports_struct_mkt_cnt += 1
 
                             ev_liq += float(m.get("liquidityClob") or m.get("liquidity") or 0.0) + float(m.get("volume24hr") or 0.0)
-                            if len(cold_token_reservoir) < 8_000:
+                            if len(cold_token_reservoir) < 4_000:
                                 cold_token_reservoir.extend(toks_s)
 
                         if ev_open_cnt == 0 or (is_prop_dump and not ev_zero_fee and not ev_has_uma_any):
@@ -5867,9 +5893,9 @@ class PublicPolymarketScannerClient:
                         if len(norm_stem) >= 14 and not is_game_matchup:
                             first_eid = seen_stem_first_eid.get(norm_stem)
                             if first_eid is None:
-                                if len(seen_stem_first_eid) < 12_000:
+                                if len(seen_stem_first_eid) < 4_000:
                                     seen_stem_first_eid[norm_stem] = eid
-                                    if ev_open_cnt <= 4 and ev_liq >= 5.0 and len(seen_stem_first_ev) < 140:
+                                    if ev_open_cnt <= 4 and ev_liq >= 5.0 and len(seen_stem_first_ev) < 100:
                                         seen_stem_first_ev[norm_stem] = _build_comp_ev(ev, eid, raw_mkts, is_nr_ev, is_aug_ev)
                             elif first_eid != eid:
                                 is_dup_stem = True
@@ -5881,9 +5907,9 @@ class PublicPolymarketScannerClient:
                         for pk_s in ev_prize_keys:
                             p_first_eid = seen_prize_first_eid.get(pk_s)
                             if p_first_eid is None:
-                                if len(seen_prize_first_eid) < 8_000:
+                                if len(seen_prize_first_eid) < 3_000:
                                     seen_prize_first_eid[pk_s] = eid
-                                    if ev_open_cnt <= 64 and ev_liq >= 10.0 and len(seen_prize_first_ev) < 100:
+                                    if ev_open_cnt <= 64 and ev_liq >= 10.0 and len(seen_prize_first_ev) < 80:
                                         seen_prize_first_ev[pk_s] = _build_comp_ev(ev, eid, raw_mkts, is_nr_ev, is_aug_ev)
                             elif p_first_eid != eid:
                                 is_cross_prize_pair = True
@@ -5991,7 +6017,7 @@ class PublicPolymarketScannerClient:
                 nxt = payload.get("next_cursor")
                 had_dense_page = len(batch) > 0 and sum(len(e.get("markets") or ()) for e in batch if isinstance(e, dict)) > 600
                 del payload, batch
-                if had_dense_page or pages_fetched % 15 == 0:
+                if had_dense_page or pages_fetched % 10 == 0:
                     if len(str_dedup_pool) > 2_000:
                         str_dedup_pool.clear()
                     _reclaim_process_memory()
@@ -7024,6 +7050,19 @@ class PeerModuleBridge:
             max_candidates_per_family=max_candidates_per_family,
             total_events_hint=len(events),
         )
+        gas_r0_opps: List[Any] = []
+        try:
+            from src.polymarket_research.macro_counting_ctf_engine import detect_gas_cross_horizon_and_ladder_r0
+
+            gas_r0_opps = detect_gas_cross_horizon_and_ladder_r0(
+                canon_sub,
+                typed_books,
+                verifier=verifier,
+                holdings=holdings,
+                now_ts=now_ts,
+            )
+        except Exception:
+            gas_r0_opps = []
         fam_inspected_mkts: Dict[str, int] = {k: 0 for k in ("D", "E", "F", "G", "H", "I")}
         try:
             cand_tok_map = mod.collect_candidate_token_ids_d_to_i(canon_sub, now_ts=now_ts, max_tokens_per_family=2_000)
@@ -7051,6 +7090,18 @@ class PeerModuleBridge:
             )
             for op in report.all_opportunities
         ]
+        seen_rec_cids = {r.candidate_id for r in recs}
+        for op_g in gas_r0_opps:
+            rec_g = coerce_to_pipeline_record(
+                op_g,
+                verifier=verifier,
+                books=typed_books,
+                holdings=holdings,
+                source_module="macro_counting_ctf_engine",
+            )
+            if rec_g.candidate_id not in seen_rec_cids:
+                seen_rec_cids.add(rec_g.candidate_id)
+                recs.append(rec_g)
         per_fam_eval: Dict[str, int] = {}
         for fam_slug, stats in report.per_family_counts.items():
             fc = normalize_family_code(fam_slug)
@@ -7273,14 +7324,26 @@ class PeerModuleBridge:
                 ls_mod = importlib.import_module("src.polymarket_research.detectors_logical_and_specialized")
             from src.polymarket_research.v7_models_frechet_and_ladders import detect_m_bucket_interval_partition_arbs
 
-            canon_mkts = ls_mod.normalize_universe_to_canonical_markets(events_booked)
+            events_any_booked = [
+                ev
+                for ev in events
+                if any(
+                    isinstance(m, Mapping)
+                    and not m.get("closed")
+                    and not m.get("archived")
+                    and str(m.get("id") or m.get("market_id") or "").strip() not in FROZEN_DISPUTED_MARKET_IDS
+                    and any(str(t).strip() in typed_books for t in _parse_json_list_safe(m.get("clobTokenIds")))
+                    for m in (ev.get("markets") or ())
+                )
+            ][: max(80, int(max_events_scan) * 2)]
+            canon_mkts = ls_mod.normalize_universe_to_canonical_markets(events_any_booked or events_booked)
             booked_canon = [
                 cm
                 for cm in canon_mkts
                 if (cm.yes_token_id in typed_books or cm.no_token_id in typed_books)
                 and cm.market_id not in FROZEN_DISPUTED_MARKET_IDS
             ]
-            if len(booked_canon) >= 3:
+            if len(booked_canon) >= 2:
                 mb_res = detect_m_bucket_interval_partition_arbs(
                     booked_canon,
                     typed_books,
@@ -7291,6 +7354,21 @@ class PeerModuleBridge:
                 for res_item in mb_res:
                     if res_item.proof is not None and res_item.proof.is_mathematically_proven_arb and res_item.proof.min_state_net_payoff_usd > 0.0:
                         raw_v7_items.append(res_item.proof)
+                try:
+                    from src.polymarket_research.r3_pure_r0_models import extract_frechet_conjunction_candidates
+
+                    fr_res = extract_frechet_conjunction_candidates(
+                        booked_canon,
+                        typed_books,
+                        verifier=verifier,
+                        holdings=holdings,
+                        now_ts=now_ts,
+                    )
+                    for res_f in fr_res:
+                        if res_f.proof is not None and res_f.proof.is_mathematically_proven_arb and res_f.proof.min_state_net_payoff_usd > 0.0:
+                            raw_v7_items.append(res_f.proof)
+                except Exception:
+                    pass
         except Exception:
             pass
 
@@ -7315,6 +7393,7 @@ class PeerModuleBridge:
                         if ytid in typed_books or ntid in typed_books:
                             booked_any += 1
                         bk_ref = typed_books.get(ytid) or typed_books.get(ntid)
+                        is_other_m = bool(m.get("negRiskOther")) or bool(m.get("is_other_outcome"))
                         pm_specs.append(
                             PolytopeMarketSpec(
                                 market_id=mid,
@@ -7322,11 +7401,13 @@ class PeerModuleBridge:
                                 no_token_id=ntid,
                                 is_negrisk=intact_exhaustive,
                                 negrisk_group_id=(nr_gid if intact_exhaustive else ""),
+                                cancel_rule_tag=("NEGRISK_YES" if is_other_m else ("NEGRISK_NO" if intact_exhaustive else "50_50")),
                                 fee_rate_bps=float(bk_ref.fee_rate_bps) if bk_ref is not None else 0.0,
                                 fee_exponent=float(bk_ref.fee_exponent) if bk_ref is not None else 1.0,
                                 negrisk_fee_bips=nr_fee_bips_g,
                                 neg_risk_augmented=has_aug_g,
                                 is_exhaustive_negrisk=intact_exhaustive,
+                                is_other_outcome=is_other_m,
                                 label=str(m.get("groupItemTitle") or mid)[:48],
                             )
                         )
@@ -9076,10 +9157,11 @@ class PipelineConfig:
     reconciled_nav_usd: float = DEFAULT_LIVE_RECONCILED_NAV_USD
     available_liquid_pusd: float = DEFAULT_LIVE_RECONCILED_NAV_USD
     shadow_reference_budget_usd: float = 100.0
-    max_book_tokens_discovery: int = 1500
-    max_book_tokens_fast_cycle: int = 950
-    cold_layer_rotation_tokens: int = 450
-    max_gamma_pages: int = 950
+    max_book_tokens_discovery: int = 1200
+    max_book_tokens_fast_cycle: int = 800
+    cold_layer_rotation_tokens: int = 300
+    max_gamma_pages: int = 700
+    max_gamma_events: int = 550
     max_candidates_per_family: int = 300
     max_ledger_rows: int = 5000
     max_rss_mib: float = MAX_SWAPLESS_SAFE_RSS_MIB
@@ -10091,6 +10173,7 @@ class FullThrottlePipeline:
             }
             if not _sweep_mocked:
                 sweep_kwargs["rewards_by_cond"] = self.cached_rewards_by_cond
+                sweep_kwargs["max_events"] = self.config.max_gamma_events
             events, sweep_meta = self.rest_client.sweep_gamma_events_keyset(**sweep_kwargs)
             self.cached_events = events
             self.last_discovery_sweep_wall_sec = float(sweep_meta.get("sweep_wall_time_sec", 0.0))

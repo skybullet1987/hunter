@@ -88,12 +88,14 @@ DEFAULT_RULES: Tuple[CompactionRule, ...] = (
     CompactionRule("data/cross_venue_shadow", "cross_venue_funnel.jsonl", hot_threshold_mb=8.0, keep_tail_mb=2.0),
     CompactionRule("data/polymarket", "*.log", hot_threshold_mb=12.0, keep_tail_mb=2.5),
     CompactionRule("data/alpha124", "*.log", hot_threshold_mb=8.0, keep_tail_mb=2.0),
+    CompactionRule("data/directional_alpha", "*.log", hot_threshold_mb=2.0, keep_tail_mb=0.5),
     CompactionRule("data/cross_venue_shadow", "shadow_collector.log", hot_threshold_mb=8.0, keep_tail_mb=2.0),
     # Rotated `.1` logrotate artifacts (static archives; audit/resolution/shadow ledgers stay blocked in is_protected_path)
     CompactionRule("data/polymarket", "*.jsonl.1", hot_threshold_mb=4.0, keep_tail_mb=0.5),
     CompactionRule("data/polymarket", "*.log.1", hot_threshold_mb=4.0, keep_tail_mb=0.5),
     CompactionRule("data/alpha124", "*.jsonl.1", hot_threshold_mb=4.0, keep_tail_mb=0.5),
     CompactionRule("data/alpha124", "*.log.1", hot_threshold_mb=4.0, keep_tail_mb=0.5),
+    CompactionRule("data/directional_alpha", "*.log.1", hot_threshold_mb=2.0, keep_tail_mb=0.5),
     CompactionRule("data/cross_venue_shadow", "*.jsonl.1", hot_threshold_mb=4.0, keep_tail_mb=0.5),
     CompactionRule("data/cross_venue_shadow", "*.log.1", hot_threshold_mb=4.0, keep_tail_mb=0.5),
 )

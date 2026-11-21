@@ -568,7 +568,7 @@ def test_cross_position_exit_fill_isolation_and_dashboard_v61_riskless_cleanup(t
 
     # 1. Command Center v6.2 probe syntax + 100% Riskless UI cleanup + v6 Expansion & Stage G invariants
     ast.parse(dcc.REMOTE_PROBE_PY)
-    assert '"dashboard_version": "6.3.0"' in dcc.REMOTE_PROBE_PY
+    assert '"dashboard_version": "7.0.0"' in dcc.REMOTE_PROBE_PY
     assert '"paa-system-supervisor.timer"' in dcc.REMOTE_PROBE_PY
     assert '"polymarket-cross-venue-shadow.service"' in dcc.REMOTE_PROBE_PY
     assert '"XV_FX_INVARIANT_CAD_USD_BOX"' in dcc.REMOTE_PROBE_PY
@@ -775,7 +775,7 @@ def test_v544_riskless_frequency_unlocker_4_pillars(tmp_path: Path, monkeypatch)
     now_t = 1793919000.0
     b1_gov = dict(plh.GLOBAL_GOVERNANCE_MANAGER.snapshot["riskless_boxes"])
     assert b1_gov["bond1_maker_fanout_clip_usd_seed"] == pytest.approx(7.96)
-    assert b1_gov["mkr_lock1_max_concurrent_slots"] == 12
+    assert b1_gov["mkr_lock1_max_concurrent_slots"] == 18
 
     for slot_i in range(6):
         bud_i, _, _ = compute_sll_entry_budget(

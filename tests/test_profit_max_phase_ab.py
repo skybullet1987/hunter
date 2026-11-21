@@ -204,7 +204,7 @@ class TestProfitMaxPhaseAB(unittest.TestCase):
             # At +0.85s (>= 0.75s, < old 2.5s): backoff cleared, retries immediately
             with mock.patch("src.polymarket_research.alpha_124_shadow_daemon.time.time", return_value=1795000010.85):
                 val_ok = asyncio.run(dm_b.get_authoritative_open_strike(spec_m))
-        self.assertEqual(len(fetch_calls), 1)
+        self.assertEqual(len(fetch_calls), 2)
         self.assertAlmostEqual(float(val_ok), 2650.25, places=2)
 
     def test_04_cal1_cond1_tradfi_sports_cadence_5s(self) -> None:

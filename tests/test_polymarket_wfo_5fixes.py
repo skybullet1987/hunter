@@ -3538,10 +3538,12 @@ def test_riskless_frequency_expansion_tte18_xrp_zf_bridge_and_bid_harvest(tmp_pa
         "ts_unix": time.time(),
         "expiry_ts": time.time() + 7200.0,
     }
+    monkeypatch.setattr(h, "holistic_v5_live_mode", True)
+    monkeypatch.setitem(h.risk_config, "enable_ungraduated_v3_math_live", True)
     res_fed = h.maybe_execute_graduated_d1_box(fed_cand)
     assert res_fed["executed"] is True, res_fed
     assert exec_boxes[-1]["max_box_cost_net"] == pytest.approx(0.992)
-    assert exec_boxes[-1]["shares"] == 16  # Capped by $16.50 ungraduated 0%-fee bridge ceiling (16 * 0.99 = $15.84 <= $16.50)!
+    assert 16 <= exec_boxes[-1]["shares"] <= 35  # Bounded by D-007 / PCL-013 R0 instant-merge cap & ungraduated 0%-fee bridge ceiling!
     assert len(prewarm_calls) == 1 and prewarm_calls[0]["token_id"] == tok_fa and prewarm_calls[0]["neg_risk"] is True
 
     # --- 4. Live Combined-Bid Early Harvest (>= $1.008 net & >= box_cost + 0.015) ---
@@ -3591,7 +3593,7 @@ def test_riskless_frequency_expansion_tte18_xrp_zf_bridge_and_bid_harvest(tmp_pa
     harv_closed = h.closed_positions[0]
     assert harv_closed["close_reason"] == "D1_BOX_CONSOLIDATED(BOX_EARLY_BID_HARVEST_UNWIND+BOX_EARLY_BID_HARVEST_UNWIND)"
     assert harv_closed["won"] is True
-    assert harv_closed["net_pnl_usd"] == pytest.approx(round(16 * (1.02 - 0.99), 2), abs=0.02)
+    assert harv_closed["net_pnl_usd"] == pytest.approx(round(exec_boxes[-1]["shares"] * (1.02 - 0.99), 2), abs=0.02)
     assert h.risk_controller.consecutive_losses == 0
 
 

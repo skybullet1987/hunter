@@ -138,8 +138,8 @@ class TestModel1PolytopeAndMacroCounting(unittest.TestCase):
                 market_id=f"m{i}",
                 yes_token_id=f"y{i}",
                 no_token_id=f"n{i}",
-                is_negrisk=True,
-                negrisk_group_id="nr_comp_3out",
+                is_negrisk=False,
+                cancel_rule_tag="ATOMIC_COHORT",
                 expected_lockup_hours=1.0,
                 label=f"Out_{i}",
             )
@@ -308,29 +308,29 @@ class TestModel2FrechetAndIntervalPartitions(unittest.TestCase):
         now = 1_795_000_000.0
         desc_btc = "Resolved by CoinGecko BTC/USD close on December 31, 2026 at 12:00 PM ET."
         specs = [
-            ("mb_0", "Will the close price of Bitcoin be below $90,000 on December 31, 2026 at 12:00 PM ET?", "y_b0", "n_b0", 0.21),
-            ("mb_1", "Will the close price of Bitcoin be between $90,000 and $95,000 on December 31, 2026 at 12:00 PM ET?", "y_b1", "n_b1", 0.14),
-            ("mb_2", "Will the close price of Bitcoin be between $95,000 and $100,000 on December 31, 2026 at 12:00 PM ET?", "y_b2", "n_b2", 0.15),
-            ("mb_3", "Will the close price of Bitcoin be between $100,000 and $105,000 on December 31, 2026 at 12:00 PM ET?", "y_b3", "n_b3", 0.14),
-            ("mb_4", "Will the close price of Bitcoin be $105,000 or above on December 31, 2026 at 12:00 PM ET?", "y_b4", "n_b4", 0.18),
+            ("mb_0", "Will the close price of Bitcoin be below $90,000 on December 31, 2026 at 12:00 PM ET?", "y_b0", "n_b0", 0.25, 0.76),
+            ("mb_1", "Will the close price of Bitcoin be between $90,000 and $95,000 on December 31, 2026 at 12:00 PM ET?", "y_b1", "n_b1", 0.23, 0.78),
+            ("mb_2", "Will the close price of Bitcoin be between $95,000 and $100,000 on December 31, 2026 at 12:00 PM ET?", "y_b2", "n_b2", 0.24, 0.77),
+            ("mb_3", "Will the close price of Bitcoin be between $100,000 and $105,000 on December 31, 2026 at 12:00 PM ET?", "y_b3", "n_b3", 0.23, 0.78),
+            ("mb_4", "Will the close price of Bitcoin be $105,000 or above on December 31, 2026 at 12:00 PM ET?", "y_b4", "n_b4", 0.26, 0.75),
         ]
         canon_mkts = []
         canon_non_atomic = []
         books: Dict[str, InstrumentOrderBook] = {}
-        for mid, q, yt, nt, px in specs:
+        for mid, q, yt, nt, px, npx in specs:
             canon_mkts.append(
                 harness._canon_market(mid, "ev_btc_mb", q, yt, nt, desc=desc_btc, neg_risk=True, neg_risk_market_id="nrm_btc_mb")
             )
             canon_non_atomic.append(harness._canon_market(mid, "ev_btc_mb_indep", q, yt, nt, desc=desc_btc, neg_risk=False))
             books[yt] = _mk_book(yt, mid, [(px, 50.0)], [(max(0.01, px - 0.02), 50.0)], now_ts=now)
-            books[nt] = _mk_book(nt, mid, [(round(1.0 - px, 4), 50.0)], [(round(0.98 - px, 4), 50.0)], outcome_label="NO", now_ts=now)
+            books[nt] = _mk_book(nt, mid, [(npx, 50.0)], [(round(npx - 0.02, 4), 50.0)], outcome_label="NO", now_ts=now)
 
         ver = UniversalArbVerifier(VerificationConfig(max_budget_usd=600.0, reconciled_nav_usd=600.0, now_ts=now))
         mb_hits = dls.detect_v7_m_bucket_interval_partitions(canon_mkts, books, verifier=ver)
         self.assertTrue(mb_hits)
         self.assertGreater(mb_hits[0].proof.min_state_net_payoff_usd, 0.0)
 
-        # Non-NegRisk independent markets with exact same prices MUST be rejected (`single-market 0.5 partial void` = -0.32!)
+        # Non-NegRisk independent markets with exact same prices MUST be rejected (`single-market 0.5 partial void` / `VOID_ALL_50_50`)
         self.assertEqual(dls.detect_v7_m_bucket_interval_partitions(canon_non_atomic, books, verifier=ver), [])
 
         # Test gap rejection in `verify_contiguous_interval_cover`: omit `[95k, 100k)` -> must FAIL cover check!
@@ -1073,8 +1073,8 @@ class TestLiveBridgeMemoryAndBacktest(unittest.TestCase):
         bridge_books = {
             **{f"nny_{i}": _mk_book(f"nny_{i}", f"nnm_{i}", [(0.45, 60.0)], [(0.01, 60.0)], now_ts=now) for i in range(3)},
             **{f"nnn_{i}": _mk_book(f"nnn_{i}", f"nnm_{i}", [(0.70, 60.0)], [(0.55, 60.0)], outcome_label="NO", now_ts=now) for i in range(3)},
-            **{f"oky_{i}": _mk_book(f"oky_{i}", f"okm_{i}", [(0.29, 60.0)], [(0.27, 60.0)], now_ts=now) for i in range(3)},
-            **{f"okn_{i}": _mk_book(f"okn_{i}", f"okm_{i}", [(0.73, 60.0)], [(0.71, 60.0)], outcome_label="NO", now_ts=now) for i in range(3)},
+            **{f"oky_{i}": _mk_book(f"oky_{i}", f"okm_{i}", [(0.39, 60.0)], [(0.37, 60.0)], now_ts=now) for i in range(3)},
+            **{f"okn_{i}": _mk_book(f"okn_{i}", f"okm_{i}", [(0.62, 60.0)], [(0.60, 60.0)], outcome_label="NO", now_ts=now) for i in range(3)},
         }
         ver_large = UniversalArbVerifier(VerificationConfig(max_budget_usd=600.0, reconciled_nav_usd=600.0, now_ts=now))
         pmb = ftp.PeerModuleBridge()
@@ -1085,7 +1085,7 @@ class TestLiveBridgeMemoryAndBacktest(unittest.TestCase):
             now_ts=now,
         )
         self.assertFalse(any("ev_nr_none" in r.candidate_id for r in pmb_recs))
-        ok_recs = [r for r in pmb_recs if "ev_nr_ok" in r.candidate_id and r.min_state_net_payoff_usd > 0.0]
+        ok_recs = [r for r in pmb_recs if "V7_POLYTOPE_ev_nr_ok" in r.candidate_id and r.min_state_net_payoff_usd > 0.0]
         self.assertTrue(ok_recs)
         self.assertIn("VOID_ALL_50_50", {sp.state_id for sp in ok_recs[0].proof.state_payoffs})
 
@@ -1968,6 +1968,340 @@ class TestV7BoostPreDeployFixes(unittest.TestCase):
                 asyncio.run(d.scan_weather_markets([]))
                 rows_3 = [json.loads(ln) for ln in cands_p.read_text(encoding="utf-8").splitlines() if ln.strip()]
                 self.assertEqual(len(rows_3), 2)
+
+    def test_non_atomic_partial_void_unit_group_cancel_yes_and_non_starvation(self) -> None:
+        now = 1_795_000_000.0
+        ver = UniversalArbVerifier(VerificationConfig(max_budget_usd=300.0, reconciled_nav_usd=300.0, now_ts=now))
+
+        # 1. 4-market 2-group NegRisk cohort (nrm_1={A,B}, nrm_2={C,D}, NEGRISK_NO):
+        #    Portfolio YES(A)+YES(B)+NO(C)+NO(D) >= 1 in domain, single-contract void, and VOID_ALL_50_50,
+        #    but pays 0 when nrm_1={A,B} voids together while C=1, D=1!
+        mkts_4 = [
+            poly.PolytopeMarketSpec("mA", "yA", "nA", is_negrisk=True, negrisk_group_id="nrm_1", cancel_rule_tag="NEGRISK_NO", is_exhaustive_negrisk=False),
+            poly.PolytopeMarketSpec("mB", "yB", "nB", is_negrisk=True, negrisk_group_id="nrm_1", cancel_rule_tag="NEGRISK_NO", is_exhaustive_negrisk=False),
+            poly.PolytopeMarketSpec("mC", "yC", "nC", is_negrisk=True, negrisk_group_id="nrm_2", cancel_rule_tag="NEGRISK_NO", is_exhaustive_negrisk=False),
+            poly.PolytopeMarketSpec("mD", "yD", "nD", is_negrisk=True, negrisk_group_id="nrm_2", cancel_rule_tag="NEGRISK_NO", is_exhaustive_negrisk=False),
+        ]
+        # States: D1=(0,0,0,0), D2=(1,1,1,1) => YES(A)+YES(B)+NO(C)+NO(D) = 2.0 in D1/D2,
+        # >= 1.0 in single-contract voids & VOID_ALL_50_50, but 0.0 when nrm_1={A,B} voids while nrm_2 settles at D2!
+        states_4 = [
+            StateSpec("D1", {"yA": 0.0, "nA": 1.0, "yB": 0.0, "nB": 1.0, "yC": 0.0, "nC": 1.0, "yD": 0.0, "nD": 1.0}),
+            StateSpec("D2", {"yA": 1.0, "nA": 0.0, "yB": 1.0, "nB": 0.0, "yC": 1.0, "nC": 0.0, "yD": 1.0, "nD": 0.0}),
+        ]
+        bks_4 = {
+            "yA": _mk_book("yA", "mA", [(0.20, 50.0)], [(0.10, 50.0)], now_ts=now),
+            "nA": _mk_book("nA", "mA", [(0.90, 50.0)], [(0.75, 50.0)], outcome_label="NO", now_ts=now),
+            "yB": _mk_book("yB", "mB", [(0.20, 50.0)], [(0.10, 50.0)], now_ts=now),
+            "nB": _mk_book("nB", "mB", [(0.90, 50.0)], [(0.75, 50.0)], outcome_label="NO", now_ts=now),
+            "yC": _mk_book("yC", "mC", [(0.90, 50.0)], [(0.75, 50.0)], now_ts=now),
+            "nC": _mk_book("nC", "mC", [(0.20, 50.0)], [(0.10, 50.0)], outcome_label="NO", now_ts=now),
+            "yD": _mk_book("yD", "mD", [(0.90, 50.0)], [(0.75, 50.0)], now_ts=now),
+            "nD": _mk_book("nD", "mD", [(0.20, 50.0)], [(0.10, 50.0)], outcome_label="NO", now_ts=now),
+        }
+        self.assertEqual(
+            poly.solve_marginal_polytope_arb(
+                component_id="group_void_4m_2g",
+                markets=mkts_4,
+                books=bks_4,
+                states=states_4,
+                verifier=ver,
+                compute_frank_wolfe=False,
+                try_minimal_2leg_projection=False,
+            ),
+            [],
+        )
+
+        # 2. 3-market 2-group (YES(A)+YES(B)+2*NO(C)) group-void trap -> []
+        mkts_3 = mkts_4[:3]
+        states_3 = [
+            StateSpec("S_LO", {"yA": 0.0, "nA": 1.0, "yB": 1.0, "nB": 0.0, "yC": 0.0, "nC": 1.0}),
+            StateSpec("S_MID", {"yA": 1.0, "nA": 0.0, "yB": 1.0, "nB": 0.0, "yC": 1.0, "nC": 0.0}),
+            StateSpec("S_HI", {"yA": 1.0, "nA": 0.0, "yB": 0.0, "nB": 1.0, "yC": 0.0, "nC": 1.0}),
+        ]
+        self.assertEqual(
+            poly.solve_marginal_polytope_arb(
+                component_id="group_void_3m_2g",
+                markets=mkts_3,
+                books={k: v for k, v in bks_4.items() if k[-1] in {"A", "B", "C"}},
+                states=states_3,
+                verifier=ver,
+                compute_frank_wolfe=False,
+                try_minimal_2leg_projection=False,
+            ),
+            [],
+        )
+
+        # 3. CANCEL_RESOLVES_YES non-atomic NO-leg trap (NO=0.0 on independent void) -> []
+        mkts_cy = [
+            poly.PolytopeMarketSpec("mCY1", "yCY1", "nCY1", cancel_rule_tag="CANCEL_RESOLVES_YES"),
+            poly.PolytopeMarketSpec("mCY2", "yCY2", "nCY2", cancel_rule_tag="50_50"),
+        ]
+        states_cy = [
+            StateSpec("CY_10", {"yCY1": 1.0, "nCY1": 0.0, "yCY2": 0.0, "nCY2": 1.0}),
+            StateSpec("CY_11", {"yCY1": 1.0, "nCY1": 0.0, "yCY2": 1.0, "nCY2": 0.0}),
+            StateSpec("CY_00", {"yCY1": 0.0, "nCY1": 1.0, "yCY2": 0.0, "nCY2": 1.0}),
+        ]
+        bks_cy = {
+            "yCY1": _mk_book("yCY1", "mCY1", [(0.80, 50.0)], [(0.75, 50.0)], now_ts=now),
+            "nCY1": _mk_book("nCY1", "mCY1", [(0.20, 50.0)], [(0.15, 50.0)], outcome_label="NO", now_ts=now),
+            "yCY2": _mk_book("yCY2", "mCY2", [(0.25, 50.0)], [(0.20, 50.0)], now_ts=now),
+            "nCY2": _mk_book("nCY2", "mCY2", [(0.80, 50.0)], [(0.70, 50.0)], outcome_label="NO", now_ts=now),
+        }
+        self.assertEqual(
+            poly.solve_marginal_polytope_arb(
+                component_id="cancel_yes_no_trap",
+                markets=mkts_cy,
+                books=bks_cy,
+                states=states_cy,
+                verifier=ver,
+                compute_frank_wolfe=False,
+            ),
+            [],
+        )
+
+        # 4. >30 domain states non-starvation: 8-market NEGRISK_NO cohort with 31 domain states where
+        #    ST_0..29 survive all single-contract voids & VOID_NEGRISK_EVENT_CANCEL, and ONLY ST_30 (after
+        #    old 180-cap cutoff) loses -$0.80 when ms_1 voids independently!
+        mkts_st = [
+            poly.PolytopeMarketSpec(f"ms_{i}", f"ys_{i}", f"ns_{i}", is_negrisk=False, cancel_rule_tag="NEGRISK_NO")
+            for i in range(8)
+        ]
+        states_31 = []
+        for s_idx in range(30):
+            pmap = {"ys_0": 1.0, "ns_0": 0.0, "ys_1": 1.0, "ns_1": 0.0, "ys_2": 1.0, "ns_2": 0.0}
+            for bit_i in range(5):
+                val = float((s_idx >> bit_i) & 1)
+                pmap[f"ys_{3 + bit_i}"] = val
+                pmap[f"ns_{3 + bit_i}"] = 1.0 - val
+            states_31.append(StateSpec(f"ST_{s_idx}", pmap))
+        pmap_30 = {"ys_0": 0.0, "ns_0": 1.0, "ys_1": 1.0, "ns_1": 0.0, "ys_2": 1.0, "ns_2": 0.0}
+        for bit_i in range(5):
+            pmap_30[f"ys_{3 + bit_i}"] = 0.0
+            pmap_30[f"ns_{3 + bit_i}"] = 1.0
+        states_31.append(StateSpec("ST_30", pmap_30))
+        bks_st = {
+            **{
+                f"ys_{i}": _mk_book(f"ys_{i}", f"ms_{i}", [(0.25 if i in (0, 1) else 0.90, 50.0)], [(0.20, 50.0)], now_ts=now)
+                for i in range(8)
+            },
+            **{
+                f"ns_{i}": _mk_book(f"ns_{i}", f"ms_{i}", [(0.30 if i == 2 else 0.90, 50.0)], [(0.25, 50.0)], outcome_label="NO", now_ts=now)
+                for i in range(8)
+            },
+        }
+        self.assertEqual(
+            poly.solve_marginal_polytope_arb(
+                component_id="non_starvation_31st",
+                markets=mkts_st,
+                books=bks_st,
+                states=states_31,
+                verifier=ver,
+                compute_frank_wolfe=False,
+                try_minimal_2leg_projection=False,
+            ),
+            [],
+        )
+
+    def test_iter3_unit_subset_void_oracle_7g_mbkt_pass1_priority_and_nosplit_2leg_postcheck(self) -> None:
+        now = 1_795_000_000.0
+        ver = UniversalArbVerifier(VerificationConfig(max_budget_usd=300.0, reconciled_nav_usd=300.0, now_ts=now))
+
+        # 1. HUNT_7G_2unit_subset_void_trap: 7-group non-atomic NEGRISK_NO cohort where yg0+yg1+yg2 >= 2
+        #    when ng3=ng4=0, and ng3=ng4=1 otherwise -> 2-unit {G0, G1} void trap must return []!
+        mkts_7g = [
+            poly.PolytopeMarketSpec(f"mg_{i}", f"yg_{i}", f"ng_{i}", is_negrisk=False, cancel_rule_tag="NEGRISK_NO")
+            for i in range(7)
+        ]
+        states_7g: List[StateSpec] = []
+        for g0 in (0, 1):
+            for g1 in (0, 1):
+                for g2 in (0, 1):
+                    for g34 in (0, 1):
+                        if g34 == 0 and (g0 + g1 + g2) < 2:
+                            continue
+                        pmap: Dict[str, float] = {}
+                        vals = [g0, g1, g2, g34, g34, g0 ^ g1, g1 ^ g2]
+                        for idx_v, vv in enumerate(vals):
+                            pmap[f"yg_{idx_v}"] = float(vv)
+                            pmap[f"ng_{idx_v}"] = float(1 - vv)
+                        states_7g.append(StateSpec(f"S_{g0}{g1}{g2}_{g34}", pmap))
+        bks_7g = {}
+        for i in range(7):
+            py = 0.15 if i in (0, 1, 2) else 0.90
+            pn = 0.15 if i in (3, 4) else 0.90
+            bks_7g[f"yg_{i}"] = _mk_book(f"yg_{i}", f"mg_{i}", [(py, 80.0)], [(0.05, 80.0)], now_ts=now)
+            bks_7g[f"ng_{i}"] = _mk_book(f"ng_{i}", f"mg_{i}", [(pn, 80.0)], [(0.05, 80.0)], outcome_label="NO", now_ts=now)
+        res_7g = poly.solve_marginal_polytope_arb(
+            component_id="HUNT_7G_2unit_subset_void_trap",
+            markets=mkts_7g,
+            books=bks_7g,
+            states=states_7g,
+            verifier=ver,
+            compute_frank_wolfe=False,
+        )
+        self.assertEqual(res_7g, [])
+
+        # 2. HUNT_MBKT_7G_2unit_void_trap: 7-market distinct neg_risk_market_id BTC bracket cohort -> zero 2-unit void leaks
+        desc_btc = "Resolves based on Binance BTCUSDT 1m candle close closing price; if price falls exactly between two brackets it resolves to the higher range bracket."
+        mbkt_specs = [
+            ("m7_0", "Will BTC be between $80,000 and $90,000 on Dec 31, 2026 at 12:00 PM ET?", "$80,000-$90,000", "y7_0", "n7_0", 0.70, 0.20, "nrm_0"),
+            ("m7_1", "Will BTC be between $80,000 and $86,000 on Dec 31, 2026 at 12:00 PM ET?", "$80,000-$86,000", "y7_1", "n7_1", 0.55, 0.25, "nrm_1"),
+            ("m7_2", "Will BTC be between $84,000 and $90,000 on Dec 31, 2026 at 12:00 PM ET?", "$84,000-$90,000", "y7_2", "n7_2", 0.55, 0.25, "nrm_2"),
+            ("m7_3", "Will BTC be between $80,000 and $90,000 on Dec 31, 2026 at 12:00 PM ET?", "$80,000-$90,000", "y7_3", "n7_3", 0.15, 0.90, "nrm_3"),
+            ("m7_4", "Will BTC be between $80,000 and $90,000 on Dec 31, 2026 at 12:00 PM ET?", "$80,000-$90,000", "y7_4", "n7_4", 0.15, 0.90, "nrm_4"),
+            ("m7_5", "Will BTC be below $80,000 on Dec 31, 2026 at 12:00 PM ET?", "", "y7_5", "n7_5", 0.85, 0.20, "nrm_5"),
+            ("m7_6", "Will BTC be above $90,000 on Dec 31, 2026 at 12:00 PM ET?", "", "y7_6", "n7_6", 0.85, 0.20, "nrm_6"),
+        ]
+        canon_7m = [
+            harness._canon_market(mid, f"ev_{mid}", q, yt, nt, desc=desc_btc, neg_risk=True, neg_risk_market_id=nrm)
+            for mid, q, _gl, yt, nt, _py, _pn, nrm in mbkt_specs
+        ]
+        bks_7m = {}
+        for mid, _q, _gl, yt, nt, py, pn, _nrm in mbkt_specs:
+            bks_7m[yt] = _mk_book(yt, mid, [(py, 80.0)], [(min(0.45, max(0.01, py - 0.02)), 80.0)], now_ts=now)
+            bks_7m[nt] = _mk_book(nt, mid, [(pn, 80.0)], [(min(0.45, max(0.01, pn - 0.02)), 80.0)], outcome_label="NO", now_ts=now)
+        res_mbkt_7m = frechet.detect_m_bucket_interval_partition_arbs(canon_7m, bks_7m, verifier=ver, now_ts=now)
+        for cand_res in res_mbkt_7m:
+            if cand_res.proof.opportunity_class in ("CLASS_A", "CLASS_B"):
+                q_opt = float(cand_res.proof.optimal_executable_quantity)
+                tok_net = poly._cand_net_tokens_at_q(cand_res.candidate, q_opt)
+                cb = cand_res.proof.cost_breakdown
+                cash_base = (
+                    float(cb.certain_cash_flows_usd)
+                    - float(cb.acquisition_costs_usd)
+                    - float(cb.taker_fees_usd)
+                    - float(cb.conversion_costs_usd)
+                    - float(cb.gas_costs_usd)
+                    - float(cb.lockup_capital_cost_usd)
+                    - float(cb.settlement_costs_usd)
+                )
+                # At BTC=$82,000 with {NR0, NR1} voiding NEGRISK_NO (YES=0, NO=1), verify worst payoff >= 0
+                btc82_void = {
+                    "y7_0": 0.0, "n7_0": 1.0,
+                    "y7_1": 0.0, "n7_1": 1.0,
+                    "y7_2": 0.0, "n7_2": 1.0,
+                    "y7_3": 1.0, "n7_3": 0.0,
+                    "y7_4": 1.0, "n7_4": 0.0,
+                    "y7_5": 0.0, "n7_5": 1.0,
+                    "y7_6": 0.0, "n7_6": 1.0,
+                }
+                pay_82_void = cash_base + sum(tok_net.get(t, 0.0) * v for t, v in btc82_void.items())
+                self.assertGreaterEqual(pay_82_void, -1e-6, f"2-of-7 unit void trap leaked: {cand_res.candidate.candidate_id} pay={pay_82_void}")
+
+        # 3. HUNT_6G_10M_64ST_Pass3_starvation & 15-unit Pass-1 single-unit/single-contract priority
+        mkts_6g = [
+            poly.PolytopeMarketSpec(f"m6_{i}", f"y6_{i}", f"n6_{i}", is_negrisk=False, cancel_rule_tag="NEGRISK_NO")
+            for i in range(6)
+        ] + [
+            poly.PolytopeMarketSpec(f"m6_x{j}", f"y6_x{j}", f"n6_x{j}", is_negrisk=True, negrisk_group_id="nr_x0", cancel_rule_tag="NEGRISK_NO")
+            for j in range(4)
+        ]
+        states_64: List[StateSpec] = []
+        for s_idx in range(64):
+            pmap = {}
+            bits = [(s_idx >> b) & 1 for b in range(6)]
+            # At non-zero states allow y0+y1 >= 1 when n2=n3=0
+            if bits[2] == 0 and bits[3] == 0 and (bits[0] + bits[1]) == 0:
+                bits[0] = 1
+            for b in range(6):
+                pmap[f"y6_{b}"] = float(bits[b])
+                pmap[f"n6_{b}"] = float(1 - bits[b])
+            for j in range(4):
+                vj = 1.0 if j == (s_idx % 4) else 0.0
+                pmap[f"y6_x{j}"] = vj
+                pmap[f"n6_x{j}"] = 1.0 - vj
+            states_64.append(StateSpec(f"S64_{s_idx}", pmap))
+        bks_6g = {}
+        for i in range(6):
+            py = 0.18 if i in (0, 1) else 0.90
+            pn = 0.18 if i in (2, 3) else 0.90
+            bks_6g[f"y6_{i}"] = _mk_book(f"y6_{i}", f"m6_{i}", [(py, 80.0)], [(0.05, 80.0)], now_ts=now)
+            bks_6g[f"n6_{i}"] = _mk_book(f"n6_{i}", f"m6_{i}", [(pn, 80.0)], [(0.05, 80.0)], outcome_label="NO", now_ts=now)
+        for j in range(4):
+            bks_6g[f"y6_x{j}"] = _mk_book(f"y6_x{j}", f"m6_x{j}", [(0.90, 80.0)], [(0.05, 80.0)], now_ts=now)
+            bks_6g[f"n6_x{j}"] = _mk_book(f"n6_x{j}", f"m6_x{j}", [(0.90, 80.0)], [(0.05, 80.0)], outcome_label="NO", now_ts=now)
+        self.assertEqual(
+            poly.solve_marginal_polytope_arb(
+                component_id="HUNT_6G_10M_64ST_Pass3_starvation",
+                markets=mkts_6g,
+                books=bks_6g,
+                states=states_64,
+                verifier=ver,
+                compute_frank_wolfe=False,
+            ),
+            [],
+        )
+
+        # Verify 15-unit 15-state cohort prioritizes ALL 15*15=225 single-unit/contract perturbations ahead of complements
+        mkts_15 = [
+            poly.PolytopeMarketSpec(f"m15_{i}", f"y15_{i}", f"n15_{i}", is_negrisk=False, cancel_rule_tag="NEGRISK_NO")
+            for i in range(15)
+        ]
+        states_15 = [
+            StateSpec(
+                f"ST15_{k}",
+                {
+                    tok: (1.0 if j == k else 0.0) if typ == "y" else (0.0 if j == k else 1.0)
+                    for j in range(15)
+                    for typ, tok in (("y", f"y15_{j}"), ("n", f"n15_{j}"))
+                },
+            )
+            for k in range(15)
+        ]
+        ensured_15 = poly._ensure_polytope_void_states(mkts_15, states_15)
+        ensured_sigs = {
+            tuple(round(float(st.instrument_payouts.get(f"y15_{j}", 0.0)), 6) for j in range(15))
+            for st in ensured_15
+        }
+        for k in range(15):
+            for u in range(15):
+                if u == k:
+                    vec = tuple(0.0 for _ in range(15))
+                    self.assertIn(vec, ensured_sigs)
+
+        # 4. CLOB_NOSPLIT / 2LEG post-check regression on non-atomic 4-market cohort where FULL uses splits
+        mkts_split_4 = [
+            poly.PolytopeMarketSpec(f"ms4_{i}", f"ys4_{i}", f"ns4_{i}", is_negrisk=False, cancel_rule_tag="NEGRISK_NO")
+            for i in range(4)
+        ]
+        states_split_4 = [
+            StateSpec("SP_A", {"ys4_0": 1.0, "ns4_0": 0.0, "ys4_1": 1.0, "ns4_1": 0.0, "ys4_2": 0.0, "ns4_2": 1.0, "ys4_3": 0.0, "ns4_3": 1.0}),
+            StateSpec("SP_B", {"ys4_0": 0.0, "ns4_0": 1.0, "ys4_1": 0.0, "ns4_1": 1.0, "ys4_2": 1.0, "ns4_2": 0.0, "ys4_3": 1.0, "ns4_3": 0.0}),
+        ]
+        bks_split_4 = {
+            "ys4_0": _mk_book("ys4_0", "ms4_0", [(0.20, 60.0)], [(0.15, 60.0)], now_ts=now),
+            "ns4_0": _mk_book("ns4_0", "ms4_0", [(0.85, 60.0)], [(0.80, 60.0)], outcome_label="NO", now_ts=now),
+            "ys4_1": _mk_book("ys4_1", "ms4_1", [(0.90, 60.0)], [(0.85, 60.0)], now_ts=now),
+            "ns4_1": _mk_book("ns4_1", "ms4_1", [(0.15, 60.0)], [(0.10, 60.0)], outcome_label="NO", now_ts=now),
+            "ys4_2": _mk_book("ys4_2", "ms4_2", [(0.20, 60.0)], [(0.15, 60.0)], now_ts=now),
+            "ns4_2": _mk_book("ns4_2", "ms4_2", [(0.85, 60.0)], [(0.80, 60.0)], outcome_label="NO", now_ts=now),
+            "ys4_3": _mk_book("ys4_3", "ms4_3", [(0.90, 60.0)], [(0.85, 60.0)], now_ts=now),
+            "ns4_3": _mk_book("ns4_3", "ms4_3", [(0.90, 60.0)], [(0.85, 60.0)], outcome_label="NO", now_ts=now),
+        }
+        res_split_4 = poly.solve_marginal_polytope_arb(
+            component_id="split_nosplit_2leg_postcheck",
+            markets=mkts_split_4,
+            books=bks_split_4,
+            states=states_split_4,
+            verifier=ver,
+            compute_frank_wolfe=False,
+            try_minimal_2leg_projection=True,
+        )
+        for r_sp in res_split_4:
+            if r_sp.proof.is_mathematically_proven_arb:
+                q_opt = float(r_sp.proof.optimal_executable_quantity)
+                tok_net = poly._cand_net_tokens_at_q(r_sp.candidate, q_opt)
+                per_st, def_cash = poly._proof_cash_bases(r_sp.proof)
+                self.assertIsNone(
+                    poly._find_adversarial_unit_subset_void_state(
+                        mkts_split_4,
+                        r_sp.candidate.states,
+                        tok_net,
+                        def_cash,
+                        float(r_sp.proof.min_state_net_payoff_usd),
+                        per_state_cash_base=per_st,
+                    )
+                )
 
 
 if __name__ == "__main__":

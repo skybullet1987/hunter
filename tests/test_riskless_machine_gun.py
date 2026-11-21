@@ -455,7 +455,7 @@ def test_alpha124_4h_overlap_wakeup_and_3shard_600_token_ws_matrix(tmp_path: Pat
     assert len(set(shards[0]) | set(shards[1]) | set(shards[2])) == 600
     assert len(d._ws_nr_priority_tokens) == 600
     default_shards = d._partition_ws_shards(now)
-    assert 1 <= len(default_shards) <= 5
+    assert 1 <= len(default_shards) <= 6
     assert all(len(s) <= 250 for s in default_shards)
 
 

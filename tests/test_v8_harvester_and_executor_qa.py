@@ -2587,7 +2587,10 @@ class TestV8HarvesterAndExecutorQA(unittest.TestCase):
                 self.assertTrue(hv._v8_ws_ovr_inflight)
                 launched_2 = hv._launch_v8_ws_flash_overround_bg(12346.0)
                 self.assertFalse(launched_2)  # Re-entrancy guard blocks concurrent duplicate scan!
-                await asyncio.sleep(0.10)
+                for _ in range(18):
+                    if not hv._v8_ws_ovr_inflight:
+                        break
+                    await asyncio.sleep(0.02)
                 self.assertFalse(hv._v8_ws_ovr_inflight)
                 self.assertEqual(scan_invocations, [12345.0])
 
@@ -3174,7 +3177,7 @@ class TestV81LiveLossMonitorAndRisklessGovernance(unittest.TestCase):
         _, snap = mgr.maybe_reload(force=True)
         rb = snap["riskless_boxes"]
         self.assertIs(rb["enable_wprune1_weather_maker_live"], False)
-        self.assertIs(rb["enable_s2_twap_lock_live"], True)
+        self.assertIs(rb["enable_s2_twap_lock_live"], False)
         self.assertLessEqual(float(rb["s2_max_candle_nav_pct"]), 0.05)
         self.assertIs(rb["enable_v8_ws_flash_split_overround"], False)
         self.assertIsInstance(rb["enable_live_synth_split_router"], bool)
@@ -3202,7 +3205,7 @@ class TestV81LiveLossMonitorAndRisklessGovernance(unittest.TestCase):
             rb,
             is_maker=False,
         )
-        self.assertIn("PURE_RISKLESS_S2_UNANCHORED_TWAP_BLOCKED", str(veto_unanchored_s2))
+        self.assertIn("PURE_RISKLESS_S2_TWAP_LIVE_DISABLED", str(veto_unanchored_s2))
 
         snap_s2_off = json.loads(json.dumps(snap))
         snap_s2_off["riskless_boxes"]["enable_s2_twap_lock_live"] = False
@@ -3446,7 +3449,7 @@ class TestV81LiveLossMonitorAndRisklessGovernance(unittest.TestCase):
                         "QUARANTINED_LIVE_SLEEVE_ACTIVE",
                     },
                 )
-                self.assertEqual(sum(1 for a in dirty["live_riskless_anomalies"] if a["code"] == "QUARANTINED_LIVE_SLEEVE_ACTIVE"), 2)
+                self.assertEqual(sum(1 for a in dirty["live_riskless_anomalies"] if a["code"] == "QUARANTINED_LIVE_SLEEVE_ACTIVE"), 3)
 
                 intertick_ok = alt.check_losses(
                     remote_override={

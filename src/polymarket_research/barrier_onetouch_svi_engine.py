@@ -74,6 +74,21 @@ HIT_SERIES = [
     ("BNB", "MONTHLY", "bnb-hit-price-monthly"),
     ("DOGE", "MONTHLY", "dogecoin-hit-price-monthly"),
     ("HYPE", "MONTHLY", "hyperliquid-hit-price-monthly"),
+    ("GOOGL", "MONTHLY", "googl-hit-price-monthly"),
+    ("GOOGL", "WEEKLY", "google-hit-price-weekly"),
+    ("PLTR", "MONTHLY", "pltr-hit-price-monthly"),
+    ("PLTR", "WEEKLY", "palantir-hit-price-weekly"),
+    ("NVDA", "MONTHLY", "nvidia-hit-price-monthly"),
+    ("NVDA", "WEEKLY", "nvidia-hit-price-weekly"),
+    ("WTI", "MONTHLY", "crude-oil-cl-hit"),
+    ("WTI", "WEEKLY", "wti-crude-oil-hit-price-weekly"),
+    ("XAU", "WEEKLY", "gold-hit-price-weekly"),
+    ("XAU", "MONTHLY", "xauusd-hit-month"),
+    ("XAG", "WEEKLY", "silver-hit-price-weekly"),
+    ("XAG", "MONTHLY", "xagusd-hit-month"),
+    ("SPX", "MONTHLY", "spx-hit-price-monthly"),
+    ("NG", "WEEKLY", "natural-gas-hit-price-weekly"),
+    ("GAS", "MONTHLY", "us-gas-price-hit-monthly"),
 ]
 
 ASSET_BINANCE_SYMBOL = {
@@ -118,16 +133,22 @@ class BarrierRungSpec:
     fee_rate: float = 0.07
     resolved_yes: Optional[int] = None
     fee_exponent: float = 1.0
+    neg_risk: bool = False
+    uma_resolution_status: str = ""
+    neg_risk_augmented: bool = False
+    is_other_outcome: bool = False
+    is_placeholder_outcome: bool = False
+    neg_risk_market_id: str = ""
+    cancel_rule_tag: str = ""
+    tz_tag: str = "UNSPECIFIED"
+    oracle_feed: str = ""
+    desc_rule_sig: str = ""
 
 
-_EXPLICIT_DOLLAR_STRIKE_RE = re.compile(
-    r"\$\s*([0-9]{1,3}(?:,[0-9]{3})+|[0-9]+(?:\.[0-9]+)?)\s*([kK])?\b"
-)
-_ANCHORED_BARRIER_STRIKE_RE = re.compile(
-    r"(?:↑|↓|\b(?:reach|hit|touch|dip(?:\s+to)?|drop(?:\s+to)?|above|below|over|under)\b)\s*\$?\s*"
-    r"([0-9]{1,3}(?:,[0-9]{3})+|[0-9]+(?:\.[0-9]+)?)\s*([kK])?\b",
-    re.IGNORECASE,
-)
+_STRIKE_MULTS = {"k": 1e3, "m": 1e6, "mn": 1e6, "million": 1e6, "b": 1e9, "bn": 1e9, "billion": 1e9, "t": 1e12, "tn": 1e12, "trillion": 1e12}
+_STRIKE_TAIL_RE = r"([0-9]{1,3}(?:,[0-9]{3})+|[0-9]+(?:\.[0-9]+)?)(?:\s*(million|billion|trillion|[kmbt]n?))?(?!,\d|\.\d|\d|[a-zA-Z%])"
+_EXPLICIT_DOLLAR_STRIKE_RE = re.compile(rf"\$\s*{_STRIKE_TAIL_RE}", re.I)
+_ANCHORED_BARRIER_STRIKE_RE = re.compile(rf"(?:↑|↓|\b(?:reach|hit|touch|dip(?:\s+to)?|drop(?:\s+to)?|above|below|over|under)\b)\s*\$?\s*{_STRIKE_TAIL_RE}", re.I)
 
 
 def parse_strike_from_text(question: str, group_label: str = "") -> Optional[float]:
@@ -139,7 +160,7 @@ def parse_strike_from_text(question: str, group_label: str = "") -> Optional[flo
                 try:
                     val = float(raw)
                     if m.group(2):
-                        val *= 1000.0
+                        val *= _STRIKE_MULTS[m.group(2).lower()]
                     if val > 0:
                         return val
                 except ValueError:
@@ -148,133 +169,19 @@ def parse_strike_from_text(question: str, group_label: str = "") -> Optional[flo
 
 
 def parse_barrier_direction(question: str, group_label: str = "") -> Optional[str]:
-    q = question.lower()
-    g = group_label.strip()
-    if g.startswith("↓") or any(w in q for w in ("dip", "drop", "below", "fall")):
-        return "DOWN"
-    if g.startswith("↑") or any(w in q for w in ("reach", "hit", "touch", "above")):
-        return "UP"
-    return None
-
-
-_CRYPTO_MONTH_RE = re.compile(
-    r"\bin\s+(january|february|march|april|may|june|july|august|september|october|november|december)(?:\s+(\d{4}))?(?:\?|\b)",
-    re.IGNORECASE,
-)
-_CRYPTO_MONTHS = {
-    "january": 1, "february": 2, "march": 3, "april": 4, "may": 5, "june": 6,
-    "july": 7, "august": 8, "september": 9, "october": 10, "november": 11, "december": 12,
-}
+    try:
+        from src.polymarket_research.r3_pure_r0_models import b3_parse_barrier_direction
+        return b3_parse_barrier_direction(question, group_label)
+    except ImportError:
+        return None
 
 
 def parse_hit_event(ev: Dict[str, Any], asset: str, horizon_group: str, series_slug: str) -> List[BarrierRungSpec]:
-    end_str = str(ev.get("endDate") or "")
-    start_str = str(ev.get("startDate") or ev.get("creationDate") or "")
-    if not end_str:
-        return []
     try:
-        end_ts = datetime.fromisoformat(end_str.replace("Z", "+00:00")).timestamp()
-    except Exception:
+        from src.polymarket_research.r3_pure_r0_models import b3_parse_hit_event_impl
+        return b3_parse_hit_event_impl(ev, asset, horizon_group, series_slug, BarrierRungSpec)
+    except ImportError:
         return []
-
-    default_dur = {"DAILY": 86400.0, "WEEKLY": 7 * 86400.0, "MONTHLY": 30 * 86400.0}.get(horizon_group, 86400.0)
-    start_ts = end_ts - default_dur
-    if start_str:
-        try:
-            st_cand = datetime.fromisoformat(start_str.replace("Z", "+00:00")).timestamp()
-            if end_ts - 35 * 86400.0 <= st_cand < end_ts:
-                start_ts = max(start_ts, st_cand)
-        except Exception:
-            pass
-    m_cm = _CRYPTO_MONTH_RE.search(str(ev.get("title") or ""))
-    if m_cm:
-        try:
-            from src.polymarket_research.riskless_protocol_v2_expansion import get_us_eastern_tz
-            ny = get_us_eastern_tz()
-            mo_c = _CRYPTO_MONTHS[m_cm.group(1).lower()]
-            yr_c = int(m_cm.group(2)) if m_cm.group(2) else datetime.fromtimestamp(end_ts - 5 * 86400.0, tz=ny).year
-            start_ts = max(start_ts, datetime(yr_c, mo_c, 1, 0, 0, tzinfo=ny).timestamp())
-        except Exception:
-            pass
-
-    rungs: List[BarrierRungSpec] = []
-    for m in ev.get("markets") or []:
-        q = str(m.get("question") or "")
-        gl = str(m.get("groupItemTitle") or "")
-        direction = parse_barrier_direction(q, gl)
-        strike = parse_strike_from_text(q, gl)
-        if not direction or not strike or strike <= 0:
-            continue
-        toks = m.get("clobTokenIds")
-        if isinstance(toks, str):
-            try:
-                toks = json.loads(toks)
-            except Exception:
-                toks = []
-        if not toks or len(toks) < 2:
-            continue
-
-        resolved_yes: Optional[int] = None
-        if m.get("closed"):
-            op = m.get("outcomePrices")
-            if isinstance(op, str):
-                try:
-                    op = json.loads(op)
-                except Exception:
-                    op = None
-            if isinstance(op, list) and len(op) >= 2:
-                try:
-                    if float(op[0]) >= 0.99:
-                        resolved_yes = 1
-                    elif float(op[1]) >= 0.99:
-                        resolved_yes = 0
-                except Exception:
-                    pass
-
-        m_start_ts = start_ts
-        for m_st_raw in (m.get("startDate"), m.get("createdAt")):
-            if m_st_raw:
-                try:
-                    m_st = datetime.fromisoformat(str(m_st_raw).replace("Z", "+00:00")).timestamp()
-                    if start_ts - 3600.0 <= m_st < end_ts:
-                        # Mid-period dynamically minted rungs resolve "from the creation of this market":
-                        # add +60s boundary buffer so the ambiguous creation-minute candle is never assumed touched.
-                        buf = 60.0 if (m_st > start_ts + 300.0 or "creation of this market" in str(m.get("description") or "").lower()) else 0.0
-                        m_start_ts = max(m_start_ts, min(end_ts - 60.0, m_st + buf))
-                except Exception:
-                    pass
-
-        fr_m = 0.07
-        fe_m = 1.0
-        try:
-            from src.polymarket_research.tradfi_sports_zero_fee_engine import _extract_market_fee_rate
-            if any(k in m for k in ("feeSchedule", "feeType", "feesEnabled", "takerBaseFee")):
-                fr_m, fe_m = _extract_market_fee_rate(m)
-        except Exception:
-            pass
-
-        rungs.append(
-            BarrierRungSpec(
-                event_id=str(ev.get("id") or ""),
-                series_slug=series_slug,
-                horizon_group=horizon_group,
-                asset=asset.upper(),
-                market_id=str(m.get("id") or ""),
-                condition_id=str(m.get("conditionId") or ""),
-                question=q,
-                group_label=gl,
-                strike=strike,
-                direction=direction,
-                start_ts=m_start_ts,
-                end_ts=end_ts,
-                yes_token=str(toks[0]),
-                no_token=str(toks[1]),
-                fee_rate=fr_m,
-                resolved_yes=resolved_yes,
-                fee_exponent=fe_m,
-            )
-        )
-    return rungs
 
 
 def first_passage_touch_prob(
@@ -403,10 +310,57 @@ def get_wing_implied_vol(
     return max(0.15, min(3.0, base_iv * wing_convexity)), "DVOL_SMILE_PARAMETRIC"
 
 
+def _is_barrier_row_blocked(q: Dict[str, Any]) -> bool:
+    return (
+        str(q.get("market_id") or "").strip() in {"6707502", "6707503"}
+        or str(q.get("umaResolutionStatus") or q.get("uma_resolution_status") or "").strip().lower() == "disputed"
+        or q.get("closed") is True
+        or any(q.get(k) is False for k in ("active", "enableOrderBook", "enable_order_book", "acceptingOrders", "accepting_orders"))
+        or any(bool(q.get(k)) for k in ("neg_risk_augmented", "is_other_outcome", "is_placeholder_outcome"))
+    )
+
+
+def _finite_pos_ts(val: Any) -> Optional[float]:
+    if val in (None, ""):
+        return None
+    try:
+        f = float(val)
+        return f if (math.isfinite(f) and f > 0.0) else None
+    except (TypeError, ValueError):
+        return None
+
+
+_KNOWN_BARRIER_CANCEL_TAGS = frozenset({
+    "50_50",
+    "NEGRISK_NO",
+    "NEGRISK_YES",
+    "CANCEL_RESOLVES_NO",
+    "CANCEL_RESOLVES_YES",
+    "CANCEL_RESOLVES_NEITHER",
+    "ATOMIC_COHORT",
+})
+
+
+def _b3_row_tz_tag(q: Dict[str, Any]) -> str:
+    raw = str(q.get("tz_tag") or "").strip().upper()
+    if raw:
+        return raw
+    txts = [str(q.get(k) or "").strip() for k in ("question", "group_label", "event_title", "description")]
+    if any(txts):
+        try:
+            from src.polymarket_research.r3_pure_r0_models import b3_extract_tz_tag
+            return b3_extract_tz_tag(*txts).upper()
+        except ImportError:
+            return "CONFLICTING_TZ_UNAVAILABLE"
+    return ""
+
+
 def detect_barrier_monotonicity_boxes(
     quote_rows: List[Dict[str, Any]],
     fee_rate: float = 0.07,
     max_box_cost_net: float = 0.995,
+    *,
+    require_identity: bool = False,
 ) -> List[Dict[str, Any]]:
     """
     Detects deterministic same-event One-Touch Barrier Monotonicity Boxes (`B3_BARRIER_MONO_BOX`):
@@ -418,7 +372,13 @@ def detect_barrier_monotonicity_boxes(
     arbs: List[Dict[str, Any]] = []
     for direction in ("UP", "DOWN"):
         sub = sorted(
-            [q for q in quote_rows if str(q.get("direction") or "").upper() == direction and float(q.get("strike") or 0.0) > 0.0],
+            [
+                q
+                for q in quote_rows
+                if str(q.get("direction") or "").upper() == direction
+                and float(q.get("strike") or 0.0) > 0.0
+                and not _is_barrier_row_blocked(q)
+            ],
             key=lambda x: float(x["strike"]),
         )
         for i in range(len(sub)):
@@ -433,11 +393,47 @@ def detect_barrier_monotonicity_boxes(
                 else:
                     leg_yes_q, leg_no_q = q_hi, q_lo
                     lbl = f"YES(↓{k_hi:g})+NO(↓{k_lo:g})"
-                if (
-                    "start_ts" in leg_yes_q
-                    and "start_ts" in leg_no_q
-                    and float(leg_yes_q["start_ts"]) > float(leg_no_q["start_ts"]) + 1e-6  # YES window must start no later than NO
-                ):
+                s_yes = _finite_pos_ts(leg_yes_q.get("start_ts"))
+                s_no = _finite_pos_ts(leg_no_q.get("start_ts"))
+                if s_yes is None or s_no is None or s_yes > s_no + 1e-6:
+                    continue
+                e_yes_raw = leg_yes_q.get("end_ts")
+                e_no_raw = leg_no_q.get("end_ts")
+                if (e_yes_raw is None) != (e_no_raw is None):
+                    continue
+                if e_yes_raw is not None:
+                    e_yes = _finite_pos_ts(e_yes_raw)
+                    e_no = _finite_pos_ts(e_no_raw)
+                    if e_yes is None or e_no is None or e_yes < e_no - 1e-6:
+                        continue
+                nr_yes = bool(leg_yes_q.get("neg_risk", False))
+                nr_no = bool(leg_no_q.get("neg_risk", False))
+                raw_tag_yes = str(leg_yes_q.get("cancel_rule_tag") or "").strip().upper()
+                raw_tag_no = str(leg_no_q.get("cancel_rule_tag") or "").strip().upper()
+                if (raw_tag_yes and raw_tag_yes not in _KNOWN_BARRIER_CANCEL_TAGS) or (raw_tag_no and raw_tag_no not in _KNOWN_BARRIER_CANCEL_TAGS):
+                    continue
+                c_yes = raw_tag_yes or ("NEGRISK_NO" if nr_yes else "50_50")
+                c_no = raw_tag_no or ("NEGRISK_NO" if nr_no else "50_50")
+                if nr_yes != nr_no or c_yes != c_no or c_yes in {"CANCEL_RESOLVES_NEITHER", "VOID_REFUND", "DIVERGENT"} or (not nr_yes and c_yes not in {"50_50", "ATOMIC_COHORT"}):
+                    continue
+                _gs = lambda qd, k: str(qd.get(k) or "").strip()
+                ev_yes, ev_no = _gs(leg_yes_q, "event_id"), _gs(leg_no_q, "event_id")
+                asset_yes, asset_no = _gs(leg_yes_q, "asset").upper(), _gs(leg_no_q, "asset").upper()
+                if ev_yes != ev_no or asset_yes != asset_no or _gs(leg_yes_q, "series_slug").lower() != _gs(leg_no_q, "series_slug").lower():
+                    continue
+                nrm_yes, nrm_no = _gs(leg_yes_q, "neg_risk_market_id"), _gs(leg_no_q, "neg_risk_market_id")
+                if nrm_yes != nrm_no or (nr_yes and not nrm_yes and c_yes != "ATOMIC_COHORT"):
+                    continue
+                tz_yes, tz_no = _b3_row_tz_tag(leg_yes_q), _b3_row_tz_tag(leg_no_q)
+                if tz_yes.startswith("CONFLICTING_TZ") or tz_no.startswith("CONFLICTING_TZ") or ((tz_yes or tz_no) and tz_yes != tz_no):
+                    continue
+                if require_identity and (not ev_yes or not asset_yes or not raw_tag_yes or not raw_tag_no):
+                    continue
+                try:
+                    from src.polymarket_research.r3_pure_r0_models import b3_rows_rule_compatible as _b3_rrc
+                    if not _b3_rrc(leg_yes_q, leg_no_q, require_identity):
+                        continue
+                except ImportError:
                     continue
                 ay = leg_yes_q.get("ask_yes") if leg_yes_q.get("ask_yes") is not None else leg_yes_q.get("best_ask_yes")
                 an = leg_no_q.get("ask_no") if leg_no_q.get("ask_no") is not None else leg_no_q.get("best_ask_no")
@@ -450,8 +446,8 @@ def detect_barrier_monotonicity_boxes(
                 fr_n = float(leg_no_q.get("fee_rate", fee_rate))
                 fe_y = float(leg_yes_q.get("fee_exponent", 1.0))
                 fe_n = float(leg_no_q.get("fee_exponent", 1.0))
-                hy = min(0.50, (fr_y * ((py * (1.0 - py)) ** fe_y)) / py) if fr_y > 0.0 else 0.0
-                hn = min(0.50, (fr_n * ((pn * (1.0 - pn)) ** fe_n)) / pn) if fr_n > 0.0 else 0.0
+                _hc = lambda px, fr, fe: min(0.50, (fr * ((px * (1.0 - px)) ** fe)) / px) if fr > 0.0 else 0.0
+                hy, hn = _hc(py, fr_y, fe_y), _hc(pn, fr_n, fe_n)
                 net_cost = (py / (1.0 - hy)) + (pn / (1.0 - hn))
                 if 0.900 <= net_cost <= max_box_cost_net:
                     arbs.append({
@@ -486,16 +482,8 @@ def _fetch_finalized_klines(
     interval: str,
     timeout: float,
 ) -> List[List[Any]]:
-    if sym == "HYPEUSDT":
-        url = (
-            f"{BINANCE_FAPI_URL}/fapi/v1/klines?symbol={sym}&interval={interval}"
-            f"&startTime={st_ms}&endTime={en_ms}&limit=1000"
-        )
-    else:
-        url = (
-            f"{BINANCE_API_URL}/api/v3/klines?symbol={sym}&interval={interval}"
-            f"&startTime={st_ms}&endTime={en_ms}&limit=1000"
-        )
+    url = f"{BINANCE_FAPI_URL}/fapi/v1" if sym == "HYPEUSDT" else f"{BINANCE_API_URL}/api/v3"
+    url += f"/klines?symbol={sym}&interval={interval}&startTime={st_ms}&endTime={en_ms}&limit=1000"
     req = urllib.request.Request(url, headers={"User-Agent": "DominusBarrierEngine/1.0"})
     rows = json.loads(urllib.request.urlopen(req, timeout=timeout).read().decode("utf-8"))
     if not isinstance(rows, list):

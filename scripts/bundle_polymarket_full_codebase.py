@@ -117,6 +117,7 @@ EXP316_MODULES: List[Tuple[str, str]] = [
     ("src/polymarket_research/v7_polytope_marginal_arb.py", "v7.0 Marginal Polytope Cutting-Plane LP & Worst-State Arb Verifier"),
     ("src/polymarket_research/v7_xv_cross_venue_strategy_engine.py", "v7.0 Cross-Venue Lead-Lag & CA-ON Regulated Strategy Engine"),
     ("src/polymarket_research/v8_profit_maximization_engines.py", "v8.0 6-Engine Riskless Profit Maximization Suite (Queue-Jump HTM, Synth-Split Router, LP Reward Arb, Structural Scan, NR Clinch Recycler, Overround Split)"),
+    ("src/polymarket_research/r3_pure_r0_models.py", "R3 Pure-R0 Market Models Helper (Hit-Price Discovery, Range-vs-Above Zero-Gap Projections, Live Frechet Conjunction Extractor)"),
     # 7. FULL-UNIVERSE DETECTORS, PROPOSITION GRAPH, ALLOCATOR, CROSS-VENUE, PAA OS, ONTARIO & DIRECTIONAL ALPHA
     ("src/polymarket_research/detectors_complete_set_and_negrisk.py", "Universal Complete-Set & NegRisk Detector Suite"),
     ("src/polymarket_research/detectors_logical_and_specialized.py", "Logical Implication & Specialized Arbitrage Detector Suite"),

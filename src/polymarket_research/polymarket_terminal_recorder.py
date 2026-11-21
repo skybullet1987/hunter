@@ -60,11 +60,13 @@ import asyncio
 import collections
 from collections import defaultdict, deque
 import copy
+import inspect
 import statistics
 import json
 import logging
 import math
 import os
+import random
 import socket
 import sys
 import time
@@ -90,6 +92,7 @@ except ImportError:  # pragma: no cover
 
 _LAST_MALLOC_TRIM_MONO: float = 0.0
 _CACHED_LIBC_HANDLE: Any = None
+_SHARED_RECORDER_HTTP_SESSIONS: Dict[int, Any] = {}
 
 
 def _release_unused_heap_memory(*, force: bool = False) -> bool:
@@ -1192,12 +1195,12 @@ class PolymarketDualFeed1HRecorder:
         self.coinbase_product = str(self.cfg.get("coinbase_product") or f"{self.asset}-USD")
         self.coinbase_spot: float = 0.0
         self.coinbase_spot_ts: float = 0.0
-        self.coinbase_history: collections.deque = collections.deque(maxlen=600)  # (t_unix, px)
-        self._venue_div_history: collections.deque = collections.deque(maxlen=200)  # causal rolling USDT/USD basis bps
-        self._raw_usd_history: collections.deque = collections.deque(maxlen=1500)  # (t_unix, uncalibrated_usd_px)
+        self.coinbase_history: collections.deque = collections.deque(maxlen=120 if self.riskless_bus_only else 600)  # (t_unix, px)
+        self._venue_div_history: collections.deque = collections.deque(maxlen=60 if self.riskless_bus_only else 200)  # causal rolling USDT/USD basis bps
+        self._raw_usd_history: collections.deque = collections.deque(maxlen=180 if self.riskless_bus_only else 1500)  # (t_unix, uncalibrated_usd_px)
         self._cl_to_raw_usd_ratio: float = 1.0
         self._cl_basis_anchor_ts: float = 0.0
-        self._cl_proxy_history: collections.deque = collections.deque(maxlen=1200)  # (t_unix, cl_proxy_px) for 60s USD TWAP
+        self._cl_proxy_history: collections.deque = collections.deque(maxlen=180 if self.riskless_bus_only else 1200)  # (t_unix, cl_proxy_px) for 60s USD TWAP
         self.chainlink_last_updated_ts: float = 0.0
         self.chainlink_stream = _get_shared_cl_stream() if _get_shared_cl_stream is not None else None
         self.fast_tick_file: Path = fast_tick_path(self.asset)
@@ -1739,8 +1742,14 @@ class PolymarketDualFeed1HRecorder:
         return round(s1h, 5)
 
     async def get_session(self) -> aiohttp.ClientSession:
+        if self.riskless_bus_only and aiohttp is not None:
+            loop_key = id(asyncio.get_running_loop())
+            shared = _SHARED_RECORDER_HTTP_SESSIONS.get(loop_key)
+            if shared is not None and not getattr(shared, "closed", True):
+                self.session = shared
+                return shared
         if self.session is None or self.session.closed:
-            conn_lim = 8 if self.riskless_bus_only else 20
+            conn_lim = 12 if self.riskless_bus_only else 20
             self.session = aiohttp.ClientSession(
                 connector=aiohttp.TCPConnector(limit=conn_lim, enable_cleanup_closed=True),
                 timeout=aiohttp.ClientTimeout(total=10),
@@ -1748,6 +1757,8 @@ class PolymarketDualFeed1HRecorder:
                 max_line_size=65536,
                 max_field_size=65536,
             )
+            if self.riskless_bus_only:
+                _SHARED_RECORDER_HTTP_SESSIONS[id(asyncio.get_running_loop())] = self.session
         return self.session
 
     def _evict_recorder_memory(self, now_ts: Optional[float] = None, trim_heap: bool = False) -> Dict[str, int]:
@@ -1772,9 +1783,11 @@ class PolymarketDualFeed1HRecorder:
                 burst_tasks.discard(t_b)
                 evicted += 1
         pruned_levels = 0
+        _keep_lv = 20 if self.riskless_bus_only else 40
+        _trig_lv = 40 if self.riskless_bus_only else 80
         for bk_obj in list((getattr(self, "books", None) or {}).values()):
             if isinstance(bk_obj, L2OrderBook):
-                pruned_levels += bk_obj._prune_deep_levels()
+                pruned_levels += bk_obj._prune_deep_levels(max_keep=_keep_lv, trigger_len=_trig_lv)
         if trim_heap:
             _release_unused_heap_memory()
         return {"evicted_entries": evicted, "pruned_book_levels": pruned_levels}
@@ -2399,6 +2412,7 @@ class PolymarketDualFeed1HRecorder:
         if self.futures_only_ref or not self.binance_spot_ws:
             logger.info(f"[{self.asset}] futures_only_ref active; skipping Binance Spot WS (using Binance Futures + Coinbase USD).")
             return
+        reconnect_backoff = 2.0
         while self.running:
             try:
                 logger.info(f"Connecting to Binance Spot @trade ({self.binance_spot_ws})...")
@@ -2411,12 +2425,16 @@ class PolymarketDualFeed1HRecorder:
                         try:
                             first_str = await asyncio.wait_for(ws.recv(), timeout=15.0)
                             idle_timeouts = 0
+                            reconnect_backoff = 2.0
                         except asyncio.TimeoutError:
                             idle_timeouts += 1
-                            if idle_timeouts >= 3:
-                                raise
                             try:
-                                await ws.ping()
+                                ping_res = ws.ping()
+                                pong_waiter = await ping_res if inspect.isawaitable(ping_res) else ping_res
+                                if inspect.isawaitable(pong_waiter):
+                                    await asyncio.wait_for(pong_waiter, timeout=10.0)
+                                idle_timeouts = 0
+                                reconnect_backoff = 2.0
                             except Exception:
                                 raise
                             continue
@@ -2459,11 +2477,16 @@ class PolymarketDualFeed1HRecorder:
                         elif (burst_frames & 31) == 0:
                             await asyncio.sleep(0)
             except Exception as e:
-                logger.warning(f"Binance Spot feed disconnected: {e}. Reconnecting in 3s...")
-                await asyncio.sleep(3)
+                if not self.running:
+                    break
+                wait_s = reconnect_backoff + random.uniform(0.2, 1.2)
+                logger.warning(f"Binance Spot feed disconnected: {e}. Reconnecting in {wait_s:.1f}s...")
+                await asyncio.sleep(wait_s)
+                reconnect_backoff = min(60.0, reconnect_backoff * 2.0)
 
     async def stream_binance_futures(self):
         """Real-time unbatched Binance USDⓈ-M Futures @trade stream (/ws/<sym>@trade; zero 100ms batch lag)."""
+        reconnect_backoff = 2.0
         while self.running:
             try:
                 logger.info(f"Connecting to Binance Futures @trade ({self.binance_futures_ws})...")
@@ -2476,12 +2499,16 @@ class PolymarketDualFeed1HRecorder:
                         try:
                             first_str = await asyncio.wait_for(ws.recv(), timeout=15.0)
                             idle_timeouts = 0
+                            reconnect_backoff = 2.0
                         except asyncio.TimeoutError:
                             idle_timeouts += 1
-                            if idle_timeouts >= 3:
-                                raise
                             try:
-                                await ws.ping()
+                                ping_res = ws.ping()
+                                pong_waiter = await ping_res if inspect.isawaitable(ping_res) else ping_res
+                                if inspect.isawaitable(pong_waiter):
+                                    await asyncio.wait_for(pong_waiter, timeout=10.0)
+                                idle_timeouts = 0
+                                reconnect_backoff = 2.0
                             except Exception:
                                 raise
                             continue
@@ -2535,8 +2562,12 @@ class PolymarketDualFeed1HRecorder:
                         elif (burst_frames & 31) == 0:
                             await asyncio.sleep(0)
             except Exception as e:
-                logger.warning(f"Binance Futures feed disconnected: {e}. Reconnecting in 3s...")
-                await asyncio.sleep(3)
+                if not self.running:
+                    break
+                wait_s = reconnect_backoff + random.uniform(0.2, 1.2)
+                logger.warning(f"Binance Futures feed disconnected: {e}. Reconnecting in {wait_s:.1f}s...")
+                await asyncio.sleep(wait_s)
+                reconnect_backoff = min(60.0, reconnect_backoff * 2.0)
 
     # ------------------------------------------------------------------
     # v3.4 Adaptive session-volume threshold + BTC -> ETH lead-state bridge
@@ -3994,9 +4025,10 @@ class PolymarketDualFeed1HRecorder:
                     fut_snap = list(self.futures_trades)
                     await asyncio.to_thread(self.compute_leadlag_cross_correlation, spot_snap, fut_snap)
 
-                # Periodic 120s recorder memory & book-depth maintenance (`F-01`)
+                # Periodic 30s recorder memory & book-depth maintenance (`F-01`)
                 now_mem_chk = time.time()
-                if (now_mem_chk - float(self.__dict__.get("_last_recorder_mem_evict_ts") or 0.0)) >= 120.0:
+                _evict_iv = 30.0 if self.riskless_bus_only else 120.0
+                if (now_mem_chk - float(self.__dict__.get("_last_recorder_mem_evict_ts") or 0.0)) >= _evict_iv:
                     self.__dict__["_last_recorder_mem_evict_ts"] = now_mem_chk
                     self._evict_recorder_memory(now_ts=now_mem_chk, trim_heap=(self.asset == "BTC"))
 

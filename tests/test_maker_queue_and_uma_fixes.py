@@ -468,6 +468,10 @@ def test_s2_maker_concurrent_1slot_cap_and_sizing_discipline_plus_gatling_no_dou
     h.executor.get_collateral_balance = lambda: h._last_known_collateral
     h._wallet_token_balance = lambda _tok: (0.0, h.ONCHAIN_SOURCE)
 
+    _rb_s2_ref = plh.GLOBAL_GOVERNANCE_MANAGER.snapshot.setdefault("riskless_boxes", {})
+    monkeypatch.setitem(_rb_s2_ref, "strict_pure_riskless_mode", False)
+    monkeypatch.setitem(_rb_s2_ref, "enable_s2_twap_lock_live", True)
+    monkeypatch.setitem(_rb_s2_ref, "paused_riskless_sleeves", [])
     gov_rb = plh.GLOBAL_GOVERNANCE_MANAGER.snapshot.get("riskless_boxes", {})
     s2_b = compute_sll_and_carry_gatling_budget(
         h, 34.50, 75.01, 0.0, "SINGLE_LEG_MAKER_LOCK", "S2_RTDS_EXACT_TWAP_INTEGRATOR", False, gov_rb, rem_tte_sec=15.0
@@ -1560,7 +1564,7 @@ def test_user_ws_reconnects_on_silent_rx_blackhole(monkeypatch):
             while "PING" not in self.sent:
                 await asyncio.sleep(0.005)
             second_pong.set()
-            await asyncio.sleep(0.05)
+            await orig_sleep(0.005)
             return "PONG"
 
     fake_websockets = SimpleNamespace(connect=lambda *_a, **_kw: (conn_count.__setitem__("n", conn_count["n"] + 1) or _BlackholeThenGoodWs(conn_count["n"])))

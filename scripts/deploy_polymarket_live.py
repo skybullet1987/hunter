@@ -211,6 +211,7 @@ DEPLOY_MANIFEST: Tuple[str, ...] = (
     "src/polymarket_research/multistrike_svi_scalper.py",
     "src/polymarket_research/net_alpha_opportunity_engine.py",
     "src/polymarket_research/polymarket_paper_trader.py",
+    "src/polymarket_research/r3_pure_r0_models.py",
     "src/polymarket_research/universal_arb_verifier.py",
     "src/polymarket_research/check_polymarket_balance.py",
     "src/polymarket_research/redeem_settled_positions.py",
@@ -307,6 +308,7 @@ DEPLOY_MANIFEST: Tuple[str, ...] = (
     "tests/test_full_universe_discovery.py",
     "tests/test_latency_trace.py",
     "tests/test_live_ops_command_center_and_projections.py",
+    "tests/test_m2_pure_r0_models.py",
     "tests/test_maker_queue_and_uma_fixes.py",
     "tests/test_ontario_viability.py",
     "tests/test_orderflow_hardening.py",
@@ -468,8 +470,8 @@ USER_SYSTEMD_TUNING_DROPINS: Dict[str, str] = {
         "Nice=10\n"
         "CPUWeight=40\n"
         "IOWeight=100\n"
-        "MemoryHigh=950M\n"
-        "MemoryMax=1100M\n"
+        "MemoryHigh=550M\n"
+        "MemoryMax=700M\n"
         "MemorySwapMax=0\n"
     ),
     "polymarket-recorder.service": (
@@ -480,8 +482,8 @@ USER_SYSTEMD_TUNING_DROPINS: Dict[str, str] = {
         "Nice=5\n"
         "CPUWeight=60\n"
         "IOWeight=80\n"
-        "MemoryHigh=650M\n"
-        "MemoryMax=750M\n"
+        "MemoryHigh=420M\n"
+        "MemoryMax=512M\n"
         "MemorySwapMax=0\n"
     ),
     "polymarket-recorder-eth.service": (
@@ -502,8 +504,8 @@ USER_SYSTEMD_TUNING_DROPINS: Dict[str, str] = {
         "Nice=15\n"
         "CPUWeight=25\n"
         "IOWeight=25\n"
-        "MemoryHigh=212M\n"
-        "MemoryMax=220M\n"
+        "MemoryHigh=320M\n"
+        "MemoryMax=384M\n"
         "MemorySwapMax=0\n"
         "TimeoutStartSec=840\n"
     ),

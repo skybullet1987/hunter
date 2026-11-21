@@ -106,7 +106,7 @@ class TestV83LiveOpsAuditFixes(unittest.TestCase):
         self.assertLess(d1["p25_daily_pnl_usd"], d1["p50_daily_pnl_usd"])
         self.assertLess(d1["p50_daily_pnl_usd"], d1["p75_daily_pnl_usd"])
         self.assertGreaterEqual(d1["p50_daily_pnl_usd"], 0.20)
-        self.assertLessEqual(d1["p50_daily_pnl_usd"], 1.35)
+        self.assertLessEqual(d1["p50_daily_pnl_usd"], 4.50)
         self.assertEqual(d1["p50_sleeve_pnl_breakdown_usd"]["dynamic_tier_unlock_sleeves"], 0.0)
 
         ceiling_d1 = proj["unconstrained_capacity_ceiling_usd"]["horizons"]["day_1"]

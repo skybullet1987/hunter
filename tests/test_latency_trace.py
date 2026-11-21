@@ -1751,7 +1751,7 @@ def test_maker_ttl_quiet_upgrades_1_to_4(tmp_path, monkeypatch):
     for _cfg_d in (plh.RISK_CONFIG, h.risk_config):
         monkeypatch.setitem(_cfg_d, "bond1_maker_ttl_sec", 0.60)
         monkeypatch.setitem(_cfg_d, "bond1_maker_max_keep_sec", 0.60)
-    books["WRP"] = {"asks": [{"price": "1.000", "size": "200"}], "bids": [{"price": "0.990", "size": "50"}]}
+    books["WRP"] = {"asks": [{"price": "1.000", "size": "200"}], "bids": [{"price": "0.990", "size": "50"}], "minimum_tick_size": "0.001"}
     books["LRP"] = {"asks": [{"price": "0.012", "size": "200"}], "bids": [{"price": "0.002", "size": "50"}]}
     h.executor.get_market_book = lambda tid: books[tid]
 
@@ -1763,7 +1763,7 @@ def test_maker_ttl_quiet_upgrades_1_to_4(tmp_path, monkeypatch):
             await asyncio.sleep(0.01)
         assert len(posted_b1) == 1 and posted_b1[0]["price"] == 0.991
         # Competitor steps ahead to 0.992 while ask is 1.000 -> should cancel & schedule repost @ 0.993
-        books["WRP"] = {"asks": [{"price": "1.000", "size": "200"}], "bids": [{"price": "0.992", "size": "50"}]}
+        books["WRP"] = {"asks": [{"price": "1.000", "size": "200"}], "bids": [{"price": "0.992", "size": "50"}], "minimum_tick_size": "0.001"}
         out_rp = await t_rp
         assert out_rp["reason"] == "BOND1_OUTBID_REPEGGED" and out_rp["repeg_px"] == 0.993
         for _ in range(50):

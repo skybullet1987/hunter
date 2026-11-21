@@ -402,7 +402,7 @@ class TestV9GatlingSizingAndFanout(unittest.TestCase):
             get_reconciled_equity_usd=lambda: nav,
         )
         # 1. `cap_bond1_maker_for_gatling_reserve` reserves `<= $22.00` (exact `$22.00` when S2 unpaused, vs legacy `28%` = `$73.90` -> `+$51.90` freed!):
-        rb_s2_active = {**self.rb_cfg, "paused_riskless_sleeves": [], "enable_s2_twap_lock_live": True}
+        rb_s2_active = {**self.rb_cfg, "paused_riskless_sleeves": [], "enable_s2_twap_lock_live": True, "s2_max_candle_nav_pct": 0.0}
         capped_pool = cap_bond1_maker_for_gatling_reserve(
             harv_res,
             nav,

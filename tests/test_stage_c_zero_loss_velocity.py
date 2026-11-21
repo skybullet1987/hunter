@@ -420,7 +420,7 @@ class TestStageCZeroLossVelocity(unittest.TestCase):
         self.assertTrue(bool(cfg["directional"]["riskless_only_mode"]))
         rb = cfg["riskless_boxes"]
         self.assertTrue(bool(rb["strict_pure_riskless_mode"]))
-        self.assertTrue(bool(rb["enable_s2_twap_lock_live"]))
+        self.assertFalse(bool(rb["enable_s2_twap_lock_live"]))
         self.assertLessEqual(float(rb["s2_max_candle_nav_pct"]), 0.05)
         self.assertFalse(bool(rb["enable_nr3_synthetic_overround"]))
         self.assertFalse(bool(rb["enable_pre_split_overround_gun"]))
@@ -443,6 +443,10 @@ class TestStageCZeroLossVelocity(unittest.TestCase):
             "MKR_REWARD_LOCKED_CARRY",
             "SOC2_EXACT_SCORE_2D_LATTICE",
             "CM_B3_PYTH_BARRIER_BOX",
+            "SP2_NBA_ENDGAME_LOCK",
+            "B2_BARRIER_NO_LOCK",
+            "S2_EXACT_TWAP_LOCK",
+            "S2_RTDS_EXACT_TWAP_INTEGRATOR",
         ):
             self.assertIn(must_pause, paused)
         for row2_unpaused in (
@@ -451,12 +455,9 @@ class TestStageCZeroLossVelocity(unittest.TestCase):
             "UMA_READY1_LIVENESS_PRIORITY",
             "MKR_LOCK1_POST_CLINCH_REBATE_SWEEPER",
             "W_PRUNE1_DEAD_NO_BOND",
-            "SP2_NBA_ENDGAME_LOCK",
             "SP4_SUBPERIOD_CLINCH_AND_PROP_EXPANSION",
             "NR_M1_DEAD_SEED_OVERROUND",
             "SP3_SPORTS_CORRIDOR_DOMINANCE_BOX",
-            "S2_EXACT_TWAP_LOCK",
-            "S2_RTDS_EXACT_TWAP_INTEGRATOR",
         ):
             self.assertNotIn(row2_unpaused, paused)
 
@@ -657,7 +658,6 @@ class TestStageCZeroLossVelocity(unittest.TestCase):
             {"box_type": "CLINCH_WATCHLIST_REG", "sleeve_source": "W_PRUNE1_DEAD_NO_BOND", "p_model": 1.0, "dual_source_wu_metar_verified": True},
             {"box_type": "SINGLE_LEG_MAKER_LOCK", "sleeve_source": "W_PRUNE1_DEAD_NO_BOND", "p_model": 1.0, "dual_source_wu_metar_verified": True},
             {"box_type": "SINGLE_LEG_MAKER_LOCK", "sleeve_source": "MKR_LOCK1_POST_CLINCH_REBATE_SWEEPER", "p_model": 1.0},
-            {"box_type": "SINGLE_LEG_LOCK", "sleeve_source": "SP2_NBA_ENDGAME_LOCK", "p_model": 1.0},
             {"box_type": "DOMINANCE", "sleeve_source": "SP4_SUBPERIOD_CLINCH_AND_PROP_EXPANSION", "k_low": 0.5, "k_high": 1.5},
             {"box_type": "NEGRISK_CONVERT", "sleeve_source": "NR_M1_DEAD_SEED_OVERROUND", "convert_mode": "NR_M1_DEAD_SEED_OVERROUND", "no_legs": [{}]},
             {"box_type": "DOMINANCE", "sleeve_source": "D1_SAME_ORACLE_DOMINANCE_BOX", "k_low": 94500.0, "k_high": 95000.0},

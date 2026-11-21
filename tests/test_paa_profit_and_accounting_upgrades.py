@@ -915,7 +915,9 @@ def test_strict_riskless_only_mode_and_paused_fee_sports_sleeves(tmp_path, monke
     assert "SOC1_THREE_WAY_REGULATION_SYNTHETIC_BOX" in snap["riskless_boxes"]["paused_riskless_sleeves"]
     assert "SOC1_THREE_WAY_REGULATION_BOX" in snap["riskless_boxes"]["paused_riskless_sleeves"]
     assert "MKR_REWARD_LOCKED_CARRY" in snap["riskless_boxes"]["paused_riskless_sleeves"]
-    assert snap["riskless_boxes"].get("enable_s2_twap_lock_live") is True
+    assert snap["riskless_boxes"].get("enable_s2_twap_lock_live") is False
+    for r1_sl in ("SP2_NBA_ENDGAME_LOCK", "B2_BARRIER_NO_LOCK", "S2_RTDS_EXACT_TWAP_INTEGRATOR", "S2_EXACT_TWAP_LOCK"):
+        assert r1_sl in snap["riskless_boxes"]["paused_riskless_sleeves"]
     assert float(snap["riskless_boxes"].get("s2_max_candle_nav_pct", 1.0)) <= 0.05
 
     h = plh.PolymarketLiveHarvester(dry_run=True, max_price_ceiling=0.81, max_tte=2400.0, allowed_assets={"BTC", "ETH", "SOL"})

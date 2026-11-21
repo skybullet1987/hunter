@@ -1316,6 +1316,42 @@ class TestDetectorsMicrostructureAndPortfolio(unittest.TestCase):
                 "sleeve_source": "YIELD_STACKED_CARRY_BOX",
                 "opportunity_class": "CLASS_A",
             },
+            "B3_BARRIER_MONO_BOX": {
+                **base_2l,
+                "box_type": "BARRIER_MONO",
+                "sleeve_source": "B3_BARRIER_MONO_BOX",
+                "opportunity_class": "CLASS_A",
+            },
+            "V7_MBKT_INTERVAL_PARTITION": {
+                **base_2l,
+                "box_type": "LADDER_MONO",
+                "sleeve_source": "V7_MBKT_INTERVAL_PARTITION",
+                "opportunity_class": "CLASS_A",
+            },
+            "V7_FRECHET_POLYTOPE_ARB": {
+                **base_2l,
+                "box_type": "MACRO_DOMINANCE",
+                "sleeve_source": "V7_FRECHET_POLYTOPE_ARB",
+                "opportunity_class": "CLASS_B",
+            },
+            "V7_POLYTOPE_LP_ARB": {
+                **base_2l,
+                "box_type": "MACRO_DOMINANCE",
+                "sleeve_source": "V7_POLYTOPE_LP_ARB",
+                "opportunity_class": "CLASS_B",
+            },
+            "GAS_CROSS_HORIZON_AND_LADDER_R0": {
+                **base_2l,
+                "box_type": "LADDER_MONO",
+                "sleeve_source": "GAS_CROSS_HORIZON_AND_LADDER_R0",
+                "opportunity_class": "CLASS_A",
+            },
+            "WX_HIGH_LOW_NEGRISK_CORRIDOR_R0": {
+                **base_2l,
+                "box_type": "MACRO_DOMINANCE",
+                "sleeve_source": "WX_HIGH_LOW_NEGRISK_CORRIDOR_R0",
+                "opportunity_class": "CLASS_A",
+            },
         }
         self.assertEqual(set(sample_by_sleeve.keys()), set(FULL_THROTTLE_CERTIFIED_2LEG_SLEEVES))
         for sl_nm, cand in sample_by_sleeve.items():

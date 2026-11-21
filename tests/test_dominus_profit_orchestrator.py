@@ -1425,7 +1425,7 @@ class TestDominusProfitOrchestrator(unittest.TestCase):
                 is_real_clob_d1=True,
             )
             self.assertTrue(c1_walk["ok"])
-            self.assertEqual(int(c1_walk["sh_req"]), 22)  # floor(30 / 1.35) = 22 shares (vs 15 at legacy 2.0x)
+            self.assertEqual(int(c1_walk["sh_req"]), 20)  # floor(30 / 1.50) = 20 shares matching config 1.5x L2 depth (vs 15 at 2.0x)
 
     def test_19_p2_p3_p4_sll_scarcity_wiring_nr2_bridge_and_backlog_seed_merge(self) -> None:
         from types import SimpleNamespace
@@ -1957,11 +1957,13 @@ class TestDominusProfitOrchestrator(unittest.TestCase):
 
         cfg = json.loads((REPO_ROOT / "config" / "polymarket_strategy_and_risk.json").read_text(encoding="utf-8"))
         rb = cfg["riskless_boxes"]
-        self.assertTrue(rb["enable_s2_twap_lock_live"])
+        self.assertFalse(rb["enable_s2_twap_lock_live"])
         self.assertLessEqual(float(rb["s2_max_candle_nav_pct"]), 0.05)
         self.assertIn("MKR_REWARD_LOCKED_CARRY", rb["paused_riskless_sleeves"])
-        self.assertNotIn("S2_EXACT_TWAP_LOCK", rb["paused_riskless_sleeves"])
-        self.assertNotIn("S2_RTDS_EXACT_TWAP_INTEGRATOR", rb["paused_riskless_sleeves"])
+        self.assertIn("S2_EXACT_TWAP_LOCK", rb["paused_riskless_sleeves"])
+        self.assertIn("S2_RTDS_EXACT_TWAP_INTEGRATOR", rb["paused_riskless_sleeves"])
+        self.assertIn("SP2_NBA_ENDGAME_LOCK", rb["paused_riskless_sleeves"])
+        self.assertIn("B2_BARRIER_NO_LOCK", rb["paused_riskless_sleeves"])
 
         now = time.time()
         live_hv = SimpleNamespace(
@@ -1974,14 +1976,14 @@ class TestDominusProfitOrchestrator(unittest.TestCase):
             _is_v5_unleashed_active=lambda: True,
         )
 
-        # 1. Anchored S2 (rem<=25s, twap_locked_weight>=0.58, p>=0.9992) passes, while unanchored S2 is blocked
-        self.assertIsNone(
+        # 1. Under M1 strict_pure_riskless_mode=True, S2 / SP2 / B2 live execution is quarantined; under non-strict sandbox, anchored S2 passes!
+        self.assertIsNotNone(
             check_strict_pure_riskless_candidate_gate(
                 live_hv,
                 {
                     "box_type": "SINGLE_LEG_LOCK",
                     "sleeve_source": "S2_RTDS_EXACT_TWAP_INTEGRATOR",
-                    "p_model": 0.9994,
+                    "p_model": 0.9999,
                     "rem_sec": 12.0,
                     "s2_n_locked": 48,
                     "twap_locked_weight": 0.80,
@@ -2033,12 +2035,12 @@ class TestDominusProfitOrchestrator(unittest.TestCase):
             )
         )
 
-        # 4. Guarded R1 graduation & <=5% NAV canary sizing caps + instant auto-disarm on any loss!
+        # 4. Guarded R1 sleeves blocked when enforce_paused_rb=True/strict_pure_riskless_mode=True; <=5% NAV caps + auto-disarm under non-strict sandbox!
         for sl_r1, cap_max in (("S2_RTDS_EXACT_TWAP_INTEGRATOR", 13.62), ("SP2_NBA_ENDGAME_LOCK", 12.50), ("B2_BARRIER_NO_LOCK", 10.00)):
             clip_u = maybe_cap_gatling_budget_sync(live_hv, 40.0, 250.0, 22.37, "SINGLE_LEG_LOCK", sl_r1, True, rb)
             self.assertLessEqual(clip_u, cap_max + 0.01, f"{sl_r1} exceeded 5% NAV / canary cap: {clip_u}")
 
-        ok_sp2, _, _ = evaluate_d1_and_r0_box_graduation_gate(
+        ok_sp2_strict, _, rsn_sp2_strict = evaluate_d1_and_r0_box_graduation_gate(
             live_hv,
             {"box_type": "SINGLE_LEG_LOCK", "p_model": 0.9995, "expiry_ts": now + 900.0, "box_cost_net": 0.985},
             box_type="SINGLE_LEG_LOCK",
@@ -2057,14 +2059,16 @@ class TestDominusProfitOrchestrator(unittest.TestCase):
             riskless_only_mode=True,
             now_ts=now,
         )
-        self.assertTrue(ok_sp2)
+        self.assertFalse(ok_sp2_strict)
+        self.assertTrue("PAUSED_GOVERNANCE" in rsn_sp2_strict or "STRICT" in rsn_sp2_strict or "CANARY" in rsn_sp2_strict, rsn_sp2_strict)
 
+        rb_nonstrict = {**rb, "strict_pure_riskless_mode": False, "enable_s2_twap_lock_live": True, "paused_riskless_sleeves": []}
         ok_b2_loss, _, rsn_b2_loss = evaluate_sll_maker_r0_graduation_gate(
             live_hv,
             {"p_model": 0.9995, "rem_sec": 600.0},
             "B2_BARRIER_NO_LOCK",
             {"B2_BARRIER_NO_LOCK": {"closed": 9, "losses": 1}},
-            rb,
+            rb_nonstrict,
             {},
             enforce_paused_mkr=True,
             riskless_only_mode=True,
@@ -2100,7 +2104,7 @@ class TestDominusProfitOrchestrator(unittest.TestCase):
                 by_sl_map=sh_map_loss,
                 by_da_map={},
                 exp_d1=set(),
-                rb_gov_m=rb,
+                rb_gov_m=rb_nonstrict,
                 rcfg_b1={},
                 enforce_paused_rb=True,
                 riskless_only_mode=True,
@@ -2113,7 +2117,7 @@ class TestDominusProfitOrchestrator(unittest.TestCase):
                 {"p_model": 0.9995, "rem_sec": 15.0, "expiry_ts": now + 15.0},
                 r1_sl,
                 sh_map_loss,
-                rb,
+                rb_nonstrict,
                 {},
                 enforce_paused_mkr=True,
                 riskless_only_mode=True,
@@ -2170,6 +2174,153 @@ class TestDominusProfitOrchestrator(unittest.TestCase):
         self.assertFalse(d_a124._can_emit_zero_loss_math_live("SP4_SUBPERIOD_CLINCH_AND_PROP_EXPANSION", now + 3600.0, now, p_model=0.9995))
         self.assertFalse(d_a124._can_emit_zero_loss_math_live("GAS1_AAA_GASOLINE_LOCK", now + 3600.0, now, p_model=1.0))
         self.assertFalse(d_a124._can_emit_zero_loss_math_live("W_PRUNE1_DEAD_NO_BOND", now + 3600.0, now, p_model=1.0))
+
+    def test_23_xag_d1_binance_1h_open_shm_poisoning_blocked_and_gamma_verified(self) -> None:
+        """Forensic regression test for 2026-11-18 XAG D1 1h/15m strike-cache poisoning:
+        Binance `XAGUSDT` Perp `finalized_1h_open` ($45.16) in `/dev/shm/pm_fast_tick_XAG.json` must NEVER
+        enter `chainlink_open_cache`, and `get_authoritative_open_strike` must cross-check `prev_15m`
+        `finalPrice` ($45.0695) against own Gamma `priceToBeat` ($45.0695).
+        """
+        import asyncio
+        import collections
+        from types import SimpleNamespace
+        from unittest import mock
+
+        from src.polymarket_research.alpha_124_shadow_daemon import Alpha124ShadowDaemon
+        from src.polymarket_research.riskless_protocol_v2_expansion import hydrate_fast_s2_from_shm
+        from src.polymarket_research.same_oracle_dominance_box import TwapCandleMarketSpec, determine_dominance_legs
+
+        # Exact Nov 18 16:00-17:00 EST (21:00-22:00 UTC) timestamps where XAGUSDT Perp was 45.16 vs Chainlink 45.0695
+        ts_1651_et = 1795038708.0  # Wed 16:51:48 EST (open CME window)
+        start_1h = 1795035600
+        start_15m = 1795038300
+        end_ts = 1795039200.0
+
+        with tempfile.TemporaryDirectory() as tmp_d:
+            shm_p = Path(tmp_d) / "pm_fast_tick_XAG.json"
+            shm_p.write_text(
+                json.dumps(
+                    {
+                        "timestamp_unix": ts_1651_et - 0.1,
+                        "spot_ts": ts_1651_et - 0.1,
+                        "chainlink_proxy_spot": 45.075,
+                        "chainlink_basis_anchored": True,
+                        "expiry_ts_1h": end_ts,
+                        "finalized_1h_open": 45.16,  # Binance XAGUSDT Perp 1H Open (NOT Chainlink!)
+                        "UP": {
+                            "token_id": "tok_xag_1h_up",
+                            "age_book_ms": 50.0,
+                            "raw_top_bids": [[0.45, 15.0]],
+                            "raw_top_asks": [[0.50, 15.0]],
+                        },
+                        "m15": {
+                            "expiry_ts": end_ts,
+                            "authoritative_chainlink_open": 45.0845,
+                            "UP": {
+                                "token_id": "tok_xag_15m_up",
+                                "age_book_ms": 50.0,
+                                "raw_top_bids": [[0.32, 20.0]],
+                                "raw_top_asks": [[0.36, 20.0]],
+                            },
+                        },
+                    }
+                ),
+                encoding="utf-8",
+            )
+            dm_stub = SimpleNamespace(
+                single_scan=False,
+                chainlink_open_cache={},
+                usd_spot_hist={"XAG": collections.deque(maxlen=60)},
+            )
+            with mock.patch.dict(os.environ, {"PM_FAST_TICK_DIR": str(tmp_d)}):
+                bks = hydrate_fast_s2_from_shm(dm_stub, ts_1651_et)
+            self.assertIn("tok_xag_1h_up", bks)
+            self.assertIn("tok_xag_15m_up", bks)
+            self.assertNotIn(f"XAG_1h_{start_1h}", dm_stub.chainlink_open_cache)
+            self.assertNotIn(f"XAG_15m_{start_15m}", dm_stub.chainlink_open_cache)
+
+        # Verify Alpha124ShadowDaemon evicts any un-tagged/REST_VERIFIED metal entry and cross-checks own Gamma priceToBeat
+        d_live = Alpha124ShadowDaemon.__new__(Alpha124ShadowDaemon)
+        d_live.single_scan = False
+        d_live.chainlink_open_cache = {f"XAG_1h_{start_1h}": (end_ts, 45.16)}
+        d_live.__dict__["_strike_source"] = {f"XAG_1h_{start_1h}": (end_ts, "REST_VERIFIED")}
+        d_live._strike_fail_backoff_ts = {}
+
+        spec_1h = TwapCandleMarketSpec(
+            asset="XAG",
+            horizon="1h",
+            market_id="7125966",
+            condition_id="0x1d5f",
+            title="Silver Up or Down - November 18, 4:00PM-5:00PM ET",
+            start_iso="2026-11-18T21:00:00Z",
+            end_iso="2026-11-18T22:00:00Z",
+            start_ts=float(start_1h),
+            end_ts=end_ts,
+            up_token="tok_1h_up",
+            down_token="tok_1h_dn",
+            fee_rate=0.07,
+            fee_exponent=1.0,
+            neg_risk=False,
+            twap_lookback_sec=0,
+            resolution_source="https://data.chain.link/streams/xag-usd-forexprice-streams",
+        )
+        spec_15m = TwapCandleMarketSpec(
+            asset="XAG",
+            horizon="15m",
+            market_id="7126926",
+            condition_id="0x6dbb",
+            title="Silver Up or Down - November 18, 4:45PM-5:00PM ET",
+            start_iso="2026-11-18T21:45:00Z",
+            end_iso="2026-11-18T22:00:00Z",
+            start_ts=float(start_15m),
+            end_ts=end_ts,
+            up_token="tok_15m_up",
+            down_token="tok_15m_dn",
+            fee_rate=0.07,
+            fee_exponent=1.0,
+            neg_risk=False,
+            twap_lookback_sec=0,
+            resolution_source="https://data.chain.link/streams/xag-usd-forexprice-streams",
+        )
+
+        # Case A: Mismatched own priceToBeat vs prev_15m finalPrice MUST fail closed (None)
+        async def _mock_fetch_mismatch(cls_self, url: str, timeout: float = 3.0):
+            slug_q = url.split("slug=", 1)[1]
+            if f"15m-{start_1h - 900}" in url:
+                return [{"slug": slug_q, "closed": True, "eventMetadata": {"finalPrice": 45.0695}}]
+            return [{"slug": slug_q, "closed": False, "eventMetadata": {"priceToBeat": 45.16}}]
+
+        with mock.patch.object(Alpha124ShadowDaemon, "fetch_json", _mock_fetch_mismatch), mock.patch("time.time", return_value=ts_1651_et):
+            self.assertIsNone(asyncio.run(d_live.get_authoritative_open_strike(spec_1h)))
+
+        # Case B: Matching prev_15m finalPrice == own priceToBeat == 45.0695 succeeds & selects 1H_UP + 15M_DOWN!
+        d_live._strike_fail_backoff_ts.clear()
+
+        async def _mock_fetch_exact(cls_self, url: str, timeout: float = 3.0):
+            slug_q = url.split("slug=", 1)[1]
+            if f"15m-{start_1h - 900}" in url:
+                return [{"slug": slug_q, "closed": True, "eventMetadata": {"finalPrice": 45.0695}}]
+            if f"1h-{start_1h}" in url:
+                return [{"slug": slug_q, "closed": False, "eventMetadata": {"priceToBeat": 45.0695}}]
+            if f"15m-{start_15m - 900}" in url:
+                return [{"slug": slug_q, "closed": True, "eventMetadata": {"finalPrice": 45.0845}}]
+            if f"15m-{start_15m}" in url:
+                return [{"slug": slug_q, "closed": False, "eventMetadata": {"priceToBeat": 45.0845}}]
+            return []
+
+        with mock.patch.object(Alpha124ShadowDaemon, "fetch_json", _mock_fetch_exact), mock.patch("time.time", return_value=ts_1651_et):
+            k_1h = asyncio.run(d_live.get_authoritative_open_strike(spec_1h))
+            k_15m = asyncio.run(d_live.get_authoritative_open_strike(spec_15m))
+
+        self.assertAlmostEqual(float(k_1h or 0.0), 45.0695, places=4)
+        self.assertAlmostEqual(float(k_15m or 0.0), 45.0845, places=4)
+        self.assertTrue(d_live._strike_is_rest_verified(spec_1h))
+        self.assertTrue(d_live._strike_is_rest_verified(spec_15m))
+        dom = determine_dominance_legs(spec_1h, float(k_1h), spec_15m, float(k_15m), min_corridor_bps=2.0)
+        self.assertIsNotNone(dom)
+        # True dominance box for K_1h (45.0695) < K_15m (45.0845) is 1H_UP + 15M_DOWN (NOT 15M_UP + 1H_DOWN!)
+        legs_by_hz = {dom["leg_a"]["horizon"]: dom["leg_a"]["side"], dom["leg_b"]["horizon"]: dom["leg_b"]["side"]}
+        self.assertEqual(legs_by_hz, {"1h": "UP", "15m": "DOWN"})
 
 
 if __name__ == "__main__":

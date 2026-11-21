@@ -575,7 +575,7 @@ class ForwardShadowRunner:
 
     def _init_db(self) -> None:
         self._conn.executescript(
-            "PRAGMA busy_timeout=15000; PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA temp_store=MEMORY; PRAGMA cache_size=-4096; PRAGMA mmap_size=0;\n"
+            "PRAGMA busy_timeout=15000; PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA temp_store=MEMORY; PRAGMA cache_size=-4096; PRAGMA mmap_size=0; PRAGMA journal_size_limit=2097152; PRAGMA wal_autocheckpoint=250;\n"
             + SCHEMA_SQL
         )
         cfg_dict = asdict(self.config)
@@ -1023,8 +1023,8 @@ class ForwardShadowRunner:
         floor_nav = round(total_cash + open_floor_val, 4)
         book_cost_nav = round(total_cash + open_book_cost_usd, 4)
 
-        # Bounded retention of raw L2 book observations + passive WAL checkpoint on swapless host
-        if cycle_idx > 0 and cycle_idx % 25 == 0:
+        # Bounded retention of raw L2 book observations + periodic TRUNCATE WAL checkpoint on swapless host
+        if cycle_idx > 0 and cycle_idx % 15 == 0:
             max_obs = int(self.config.max_raw_book_obs_rows)
             if max_obs > 0:
                 obs_total = int(self._conn.execute("SELECT COUNT(*) FROM shadow_book_observations").fetchone()[0] or 0)
@@ -1035,13 +1035,16 @@ class ForwardShadowRunner:
                     ).fetchone()
                     if cutoff_row is not None:
                         self._conn.execute("DELETE FROM shadow_book_observations WHERE obs_id <= ?", (int(cutoff_row[0]),))
-            # Commit open writes before passive WAL checkpoint so SQLite doesn't raise
+            # Commit open writes before WAL checkpoint so SQLite doesn't raise
             # OperationalError("database table is locked") on the active transaction.
             self._conn.commit()
             try:
-                self._conn.execute("PRAGMA wal_checkpoint(PASSIVE);")
+                self._conn.execute("PRAGMA wal_checkpoint(TRUNCATE);")
             except sqlite3.OperationalError:
-                pass
+                try:
+                    self._conn.execute("PRAGMA wal_checkpoint(PASSIVE);")
+                except sqlite3.OperationalError:
+                    pass
 
         reclaim_unused_heap()
         rss_now = measure_process_rss_mib()

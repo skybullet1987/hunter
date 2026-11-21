@@ -426,3 +426,23 @@ Every change entry in this ledger adheres strictly to the following 7-field sche
 - **Verification & Rollback Procedure:**
   - *Verification:* `& "C:\Program Files\LibreOffice\program\python.exe" -m unittest tests/test_dominus_profit_orchestrator.py tests/test_stage_c_zero_loss_velocity.py tests/test_v50_governance_qa_fixes.py tests/test_r0_r1_quarantine_recovery_audit.py -v`
   - *Rollback:* `git revert HEAD` and redeploy via `scripts/deploy_polymarket_live.py --apply --skip-remote-pytest`.
+
+---
+
+### `PCL-019`: Forensic Fix for `XAU`/`XAG` `D1` Cross-Exchange `finalized_1h_open` Strike-Cache Poisoning & Dual-Gamma `priceToBeat` Parity Lock (`v10.4.1`)
+- **References:** `D-004`, `D-010`, `D-011`, `D-013`, `trade-forensics` (`PLUMBING_0_PARAM`), `LIVE_TRADING_MANDATE.md` Section 5.1
+- **Status:** **IMPLEMENTED & VERIFIED**
+- **Original Rule & Location:**
+  1. `src/polymarket_research/riskless_protocol_v2_expansion.py:2157-2180`: `hydrate_fast_s2_from_shm` copied `d.get("finalized_1h_open")` (which `polymarket_terminal_recorder.py` populates from **Binance** 1H kline open — e.g. `XAGUSDT` Perp `$45.16` at `+9c` perp basis above Chainlink Spot `XAG/USD` `$45.0695`) into `daemon.chainlink_open_cache["XAG_1h_..."]` and tagged `_strike_source = "REST_VERIFIED"`. On `2026-11-18 21:51 UTC`, `Alpha-124` read the poisoned `$45.16` `1h` strike against the true `$45.0845` `15m` Chainlink strike, inverting `K_1h < K_15m` (`45.0695 < 45.0845`) into `K_1h > K_15m` (`45.16 > 45.0845`) and buying the `15M_UP + 1H_DOWN` anti-box instead of `1H_UP + 15M_DOWN` (`-$28.16` across `D1_LIVE_XAG_1795039200_26926` & `_29436`, plus `-$0.73` unwind on `D1_LIVE_XAG_1795024800_22671`).
+  2. `src/polymarket_research/alpha_124_shadow_daemon.py:7032-7069, 11385-11455, 16216`: `get_authoritative_open_strike` trusted any pre-existing `chainlink_open_cache` entry for `METAL_DOMINANCE_ASSETS` (`XAU`, `XAG`) without verifying `"GAMMA_METAL_VERIFIED"` provenance or cross-checking the open event's own `eventMetadata.priceToBeat`; `write_state_files` iterated live `pending_maker_orders` / `spots` dicts in `_state_io_executor` while `_run_gatling_fast_gun_loop` mutated them on the asyncio loop.
+- **Implemented Modification:**
+  1. Removed `d.get("finalized_1h_open")` from `chainlink_open_cache` hydration in `hydrate_fast_s2_from_shm` (`finalized_1h_open` is Binance, never Chainlink) and excluded `XAU`/`XAG` from SHM `chainlink_open_cache` warming.
+  2. Hardened `get_authoritative_open_strike` and `_strike_is_rest_verified` for `METAL_DOMINANCE_ASSETS` (`twap_lookback_sec == 0`) to require explicit `"GAMMA_METAL_VERIFIED"` provenance (evicting any non-Gamma cache entry) and cross-check closed `prev_15m` `eventMetadata.finalPrice` against the active event's own Gamma `eventMetadata.priceToBeat` (`<= 1e-6` tolerance, fail-closed on mismatch).
+  3. Snapshotted `.copy()` of `pending_maker_orders`, `spots`, and `_live_bridge_emits_by_sleeve` in `write_state_files` and skipped `_release_unused_heap_memory` while `_state_write_lock` is held.
+- **Justification & EV Impact:**
+  100% deterministic `PLUMBING_0_PARAM` bugfix (`0` tunable strategy parameters) that permanently eliminates cross-exchange Binance-perp strike contamination on `XAU`/`XAG` `D1` boxes while preserving valid Chainlink-verified `D1` arbitrage.
+- **Affected Components & Dependencies:**
+  `src/polymarket_research/{riskless_protocol_v2_expansion,alpha_124_shadow_daemon}.py`, `polymarket_all_in_one.py`, `polymarket_alpha124_all_in_one.py`, `tests/test_dominus_profit_orchestrator.py`.
+- **Verification & Rollback Procedure:**
+  - *Verification:* `& "C:\Program Files\LibreOffice\program\python.exe" -m unittest tests.test_dominus_profit_orchestrator -v`
+  - *Rollback:* `git revert HEAD` and redeploy via `scripts/deploy_polymarket_live.py --apply --skip-remote-pytest`.

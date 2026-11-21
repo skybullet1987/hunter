@@ -306,7 +306,7 @@ async def run_daemon(args: argparse.Namespace) -> Dict[str, Any]:
         max_rss_mib_budget=float(args.max_rss_mib),
         resume_existing=bool(continuous_mode or args.resume),
         persistent_run_id=run_id,
-        max_raw_book_obs_rows=180_000,
+        max_raw_book_obs_rows=45_000,
     )
     runner = DirectionalShadowRunner(config=runner_cfg, strategies=suite.as_strategy_functions())
 

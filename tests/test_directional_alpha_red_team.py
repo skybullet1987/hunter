@@ -472,8 +472,8 @@ class TestRedTeamAdversarialDetectors(unittest.TestCase):
         for req_directive in (
             "Environment=PAA_SIGNING_DISABLED=1",
             "Environment=MALLOC_ARENA_MAX=2",
-            "MemoryHigh=110M",
-            "MemoryMax=140M",
+            "MemoryHigh=200M",
+            "MemoryMax=256M",
             "MemorySwapMax=0",
             "OOMScoreAdjust=600",
             "ProtectSystem=strict",

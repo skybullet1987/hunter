@@ -1140,7 +1140,7 @@ class DominusProfitOrchestrator:
             "OPT-003": "VERIFIED_COMPLETE",
             "OPT-004": "VERIFIED_COMPLETE",
             "OPT-005": "VERIFIED_COMPLETE",
-            "OPT-006": "CHECKPOINTED",
+            "OPT-006": "RETIRED_BY_OWNER",
             "OPT-007": "VERIFIED_COMPLETE",
             "OPT-008": "VERIFIED_COMPLETE",
             "OPT-009": "VERIFIED_COMPLETE",
@@ -1154,7 +1154,7 @@ class DominusProfitOrchestrator:
             "OPT-017": "VERIFIED_COMPLETE",
         }
         notes_map = {
-            "OPT-006": "Passive 168h Stage G background data collection strictly untouched (polymarket-cross-venue-shadow.service never restarted; >91h/168h certified, 0 Double-Zero incidents).",
+            "OPT-006": "Retired by Owner on 2026-11-19: ON/CA and non-Polymarket exchange data collection stopped (worthless / no value); focus remains Polymarket-only (+ upcoming Hyperdex pairs trading).",
         }
         for c in seeds:
             ok, reason, score = evaluate_candidate_economics(c)

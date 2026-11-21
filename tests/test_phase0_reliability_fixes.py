@@ -731,7 +731,7 @@ class TestCommandCenterV63FullThrottle(unittest.TestCase):
 
     def test_v63_remote_probe_offline_schema_nav_triad_and_non_conflation(self) -> None:
         snap = self._build_offline_fixture_snapshot()
-        self.assertEqual(snap["dashboard_version"], "6.3.0")
+        self.assertEqual(snap["dashboard_version"], "7.0.0")
 
         pm = snap["polymarket_live"]
         nt = pm["nav_triad"]
@@ -772,8 +772,8 @@ class TestCommandCenterV63FullThrottle(unittest.TestCase):
 
         ft = snap["full_throttle"]
         self.assertTrue(ft["available"])
-        # BUG-W3-LS-1C: cgroup MemoryMax reported dynamically (220.0 MiB default / systemd show)
-        self.assertAlmostEqual(float(ft["systemd"]["memory_max_mib"]), 220.0, places=1)
+        # BUG-W3-LS-1C: cgroup MemoryMax reported dynamically (384.0 MiB default / systemd show)
+        self.assertAlmostEqual(float(ft["systemd"]["memory_max_mib"]), 384.0, places=1)
         self.assertTrue(ft["systemd"]["cgroup_memory_ok"])
         self.assertEqual(len(ft["family_matrix"]), 14)
         self.assertEqual([r["family_code"] for r in ft["family_matrix"]], list("ABCDEFGHIJKLMN"))
@@ -827,14 +827,14 @@ class TestCommandCenterV63FullThrottle(unittest.TestCase):
         snap = self._build_offline_fixture_snapshot()
         cli_txt = dcc.format_cli_summary(snap)
         for token in (
-            "DOMINUS RISKLESS PAA COMMAND CENTER v6.3 (FULL-THROTTLE)",
+            "DOMINUS RISKLESS PAA COMMAND CENTER v7.0 (STRICT-R0)",
             "3-NAV Triad (Auth) : [1] Guaranteed Floor NAV=$48.70",
             "[2] Mark-to-Bid NAV=$48.89",
             "[3] Persisted Book Equity=$99.21 (Incl. $50.51 Frozen KMIA",
             "KMIA Disputed=4/4 Untouched=True",
             "VM Hurdle=7.04 bps/hr",
             "polymarket-full-throttle-sweep.service",
-            "MemoryPeak=168.4 MiB/220MiB",
+            "MemoryPeak=168.4 MiB/384MiB",
             "C1_COMPLETE_SET      | REAL[LIVE ACTIVE",
             "[Fam A]",
             "[Fam N]",
@@ -862,7 +862,7 @@ class TestCommandCenterV63FullThrottle(unittest.TestCase):
         from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
         for dom_token in (
-            "DOMINUS — RISKLESS PAA COMMAND CENTER v6.3",
+            "DOMINUS — RISKLESS PAA COMMAND CENTER v7.0",
             "sec_nav_triad",
             "sec_full_throttle",
             "ft_comp_rows",
@@ -914,7 +914,7 @@ class TestCommandCenterV63FullThrottle(unittest.TestCase):
             with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/state", timeout=3.0) as r_st:
                 self.assertEqual(r_st.status, 200)
                 st_j = json.loads(r_st.read().decode("utf-8"))
-                self.assertEqual(st_j["dashboard_version"], "6.3.0")
+                self.assertEqual(st_j["dashboard_version"], "7.0.0")
 
             req_gz = urllib.request.Request(
                 f"http://127.0.0.1:{port}/api/snapshot",
@@ -941,7 +941,7 @@ class TestCommandCenterV63FullThrottle(unittest.TestCase):
         snap = cache.get(force=True)
         if snap.get("error"):
             self.skipTest(f"SSH kraken-finland unreachable in this environment: {snap['error']}")
-        self.assertEqual(snap.get("dashboard_version"), "6.3.0")
+        self.assertEqual(snap.get("dashboard_version"), "7.0.0")
         self.assertIsNotNone(snap.get("probe_rss_mib"))
         self.assertLess(float(snap["probe_rss_mib"]), 20.0, f"Probe RSS {snap['probe_rss_mib']} MiB must stay strictly < 20.0 MiB")
         nt = (snap.get("polymarket_live") or {}).get("nav_triad") or {}

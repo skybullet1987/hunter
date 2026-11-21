@@ -303,7 +303,7 @@ class TestV61RisklessQAFixes(unittest.TestCase):
     def test_shadow_runner_wal_checkpoint_handles_operational_error(self) -> None:
         """Verifies shadow_runner.py commits before wal_checkpoint and catches OperationalError."""
         src = Path("src/directional_alpha/shadow_runner.py").read_text(encoding="utf-8")
-        self.assertIn("self._conn.commit()\n            try:\n                self._conn.execute(\"PRAGMA wal_checkpoint(PASSIVE);\")\n            except sqlite3.OperationalError:", src)
+        self.assertIn("self._conn.commit()\n            try:\n                self._conn.execute(\"PRAGMA wal_checkpoint(TRUNCATE);\")\n            except sqlite3.OperationalError:", src)
 
 
 if __name__ == "__main__":

@@ -13,8 +13,8 @@ Environment=PAA_SIGNING_DISABLED=1
 Environment=MALLOC_ARENA_MAX=2
 
 # Strict swapless Finland VM fence (D-010: 3,907 MiB RAM, MemorySwapMax=0B, sacrifice shadow first on pressure):
-MemoryHigh=110M
-MemoryMax=140M
+MemoryHigh=200M
+MemoryMax=256M
 MemorySwapMax=0
 CPUWeight=40
 IOWeight=50

@@ -11,6 +11,7 @@ import math
 import re
 import threading
 import time
+import unicodedata
 import urllib.request
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
@@ -86,6 +87,12 @@ OIL_SENATE_SLUGS: Tuple[str, ...] = (
 )
 
 GAS_SERIES_SLUGS: Tuple[str, ...] = ("us-gas-price-daily", "gas-price-hits-weekly")
+GAS_R0_SERIES_SLUGS: Tuple[str, ...] = (
+    "us-gas-price-daily",
+    "gas-price-hits-weekly",
+    "gas-price-hits-monthly",
+    "what-will-gas-hit-by-end-of-nov",
+)
 AI_SERIES_SLUGS: Tuple[str, ...] = ("best-ai-company", "chinese-ai-1")
 
 HOURLY_BINANCE_SERIES: Dict[str, str] = {
@@ -1447,3 +1454,103 @@ def detect_d2_12pm_binance_boxes(
             "label": f"{leg_a['label']} + {leg_b['label']} ({corr_bps:.0f}bps)",
         })
     return out
+# ==============================================================================
+# 5. `GAS_CROSS_HORIZON_AND_LADDER_R0`: Zero-Scrape-Risk Pure-R0 Gas/Energy Boxes
+# ==============================================================================
+@dataclass(frozen=True)
+class _ParsedGasContract:
+    market: Any
+    commodity: str
+    kind: str
+    comp: str
+    lo: float
+    hi: Optional[float]
+    lo_inc: bool
+    hi_inc: bool
+    win_start_ts: Optional[float]
+    win_end_ts: float
+    is_point_date: bool
+    obs_mode: str
+    authority_sig: str
+    tz_tag: str
+    exception_sig: Tuple[str, ...]
+    unit_sig: Tuple[str, str] = ("", "")
+    desc_clock_sig: str = ""
+
+
+def _parse_gas_window_detail(
+    m: Any, *, tz_info: Any = NY_TZ,
+) -> Optional[Tuple[Tuple[Optional[float], float, bool], str, str, str]]:
+    try:
+        from src.polymarket_research.r3_pure_r0_models import gas_r0_parse_window_detail
+    except ImportError:
+        return None
+    return gas_r0_parse_window_detail(m, tz_info=tz_info)
+
+
+def _parse_gas_window(m: Any, *, tz_info: Any = NY_TZ) -> Optional[Tuple[Optional[float], float, bool]]:
+    det = _parse_gas_window_detail(m, tz_info=tz_info)
+    return det[0] if det is not None else None
+
+
+def _parse_gas_energy_contract(
+    m: Any, *, extract_auth_fn: Any, extract_tz_fn: Any, extract_exc_fn: Any,
+) -> Optional[Any]:
+    try:
+        from src.polymarket_research.r3_pure_r0_models import gas_r0_parse_energy_contract
+    except ImportError:
+        return None
+    return gas_r0_parse_energy_contract(
+        m,
+        extract_auth_fn=extract_auth_fn,
+        extract_tz_fn=extract_tz_fn,
+        extract_exc_fn=extract_exc_fn,
+        ny_tz=NY_TZ,
+        parse_daily_bracket_fn=parse_gas_daily_bracket,
+    )
+
+
+def detect_gas_cross_horizon_and_ladder_r0(
+    markets: Any,
+    books: Any,
+    *,
+    verifier: Optional[Any] = None,
+    holdings: Optional[Any] = None,
+    now_ts: Optional[float] = None,
+    max_candidates: int = 200,
+) -> List[Any]:
+    try:
+        from src.polymarket_research.r3_pure_r0_models import gas_r0_detect_cross_horizon_and_ladder
+    except ImportError:
+        return []
+    return gas_r0_detect_cross_horizon_and_ladder(
+        markets,
+        books,
+        verifier=verifier,
+        holdings=holdings,
+        now_ts=now_ts,
+        max_candidates=max_candidates,
+        ny_tz=NY_TZ,
+        parse_daily_bracket_fn=parse_gas_daily_bracket,
+    )
+
+
+def scan_gas_r0_from_gamma_events(
+    events: Any,
+    raw_books: Any,
+    *,
+    nav_usd: float = 263.94,
+    now_ts: Optional[float] = None,
+) -> List[Dict[str, Any]]:
+    try:
+        from src.polymarket_research.r3_pure_r0_models import gas_r0_scan_from_gamma_events
+    except ImportError:
+        return []
+    return gas_r0_scan_from_gamma_events(
+        events,
+        raw_books,
+        nav_usd=nav_usd,
+        now_ts=now_ts,
+        ny_tz=NY_TZ,
+        parse_daily_bracket_fn=parse_gas_daily_bracket,
+    )

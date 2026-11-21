@@ -15,8 +15,8 @@ Environment="PATH=/home/skybullet1987/.local/bin:/home/skybullet1987/quant_pipel
 Nice=15
 CPUWeight=25
 IOWeight=25
-MemoryHigh=212M
-MemoryMax=220M
+MemoryHigh=320M
+MemoryMax=384M
 MemorySwapMax=0
 OOMScoreAdjust=550
 TimeoutStartSec=840

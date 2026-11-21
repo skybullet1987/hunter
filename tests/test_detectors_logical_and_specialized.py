@@ -394,8 +394,8 @@ class TestFamilyFPriceStrikeLadders(unittest.TestCase):
 
     def test_interval_cover_half_open_valid_vs_discrete_gap_and_closed_overlap_trap(self) -> None:
         # Case A: Clean half-open `[90000, 100000)` + `>= 100000` vs `>= 90000`
-        desc_half_open = "Resolves Yes if Binance ETH/USDT close at 12:00 PM ET on Dec 31, 2026 is at least $90,000 and strictly less than $100,000."
-        desc_close = "Resolves Yes if Binance ETH/USDT close at 12:00 PM ET on Dec 31, 2026 satisfies the strike."
+        desc_half_open = "Resolves Yes if Binance BTC/USDT close at 12:00 PM ET on Dec 31, 2026 is at least $90,000 and strictly less than $100,000."
+        desc_close = "Resolves Yes if Binance BTC/USDT close at 12:00 PM ET on Dec 31, 2026 satisfies the strike."
         m_rg = _mk_market("f_rg_ok", "Will BTC close between $90,000 and $100,000 on Dec 31, 2026?", description=desc_half_open, end_date="2026-12-31T17:00:00Z")
         m_ge90 = _mk_market("f_ge_90", "Will BTC close at least $90,000 on Dec 31, 2026?", description=desc_close, end_date="2026-12-31T17:00:00Z")
         m_ge100 = _mk_market("f_ge_100", "Will BTC close at least $100,000 on Dec 31, 2026?", description=desc_close, end_date="2026-12-31T17:00:00Z")

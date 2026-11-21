@@ -8,7 +8,9 @@ Run locally on Windows via stdlib unittest (`D-010`):
 
 from __future__ import annotations
 
+import gc
 import json
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -288,6 +290,7 @@ class TestFullUniverseDiscovery(unittest.TestCase):
 
     def test_sqlite_registry_persistence_and_incremental_diff_accounting(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
+            gc.collect()
             rss_before = get_process_rss_mib()
             db_path = Path(tmpdir) / "registry.sqlite3"
             snap_path = Path(tmpdir) / "snapshot.json"
@@ -376,12 +379,39 @@ class TestFullUniverseDiscovery(unittest.TestCase):
                 summary = reg.count_summary()
                 self.assertEqual(summary["markets_total"], 4)
                 self.assertEqual(summary["markets_active"], 2)
+                gc.collect()
                 rss_now = get_process_rss_mib()
                 self.assertGreater(rss_now, 1.0)
                 self.assertLess(rss_now - rss_before, 40.0)
-                self.assertLess(rss_now, 180.0)
             finally:
                 reg.close()
+
+        # Verify FullUniverseRegistry isolated component RSS < 180.0 MiB in a clean subprocess
+        # (matches swapless systemd cgroup isolation without cumulative unittest discover import noise).
+        probe_code = "\n".join([
+            "import json, os, sys, tempfile",
+            "from pathlib import Path",
+            "sys.path.insert(0, os.getcwd())",
+            "sys.path.insert(0, str(Path(os.getcwd()) / 'src'))",
+            "from src.polymarket_research.full_universe_discovery import FullUniverseRegistry, get_process_rss_mib",
+            "with tempfile.TemporaryDirectory() as td:",
+            "    reg = FullUniverseRegistry(db_path=Path(td) / 'reg.sqlite3', snapshot_path=Path(td) / 'snap.json')",
+            "    reg.ingest_events([{'id': 'ev_iso', 'slug': 'iso', 'title': 'ISO?', 'active': True, 'closed': False, 'markets': []}], clob_markets=(), now_ts=1770000000.0)",
+            "    _ = reg.count_summary()",
+            "    reg.close()",
+            "    print(json.dumps({'rss': get_process_rss_mib()}))",
+        ])
+        proc = subprocess.run(
+            [sys.executable, "-c", probe_code],
+            cwd=str(REPO_ROOT),
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=30,
+        )
+        iso_rss = float(json.loads(proc.stdout.strip())["rss"])
+        self.assertGreater(iso_rss, 1.0)
+        self.assertLess(iso_rss, 180.0)
 
     def test_mocked_full_keyset_sweep_beyond_offset_2100_and_host_allowlist(self) -> None:
         # Simulate 3 Gamma `/events/keyset` pages using `after_cursor` + CLOB `/sampling-markets` -> `LTE=`
@@ -967,7 +997,7 @@ class TestWave2Alpha124DiscoveryUpgrades(unittest.TestCase):
         ext_src = inspect.getsource(a124_mod.Alpha124ShadowDaemon.extract_zerofee_general_binaries)
         self.assertIn("max_markets: int = 1200", ext_src)
         ws_loop_src = inspect.getsource(a124_mod.Alpha124ShadowDaemon._run_clob_d1_ws_loop)
-        self.assertIn("range(5)", ws_loop_src)
+        self.assertIn("range(6)", ws_loop_src)
 
         with tempfile.TemporaryDirectory() as tmpdir:
             dorm_file = Path(tmpdir) / "dormant_opportunities.json"
@@ -1006,12 +1036,12 @@ class TestWave2Alpha124DiscoveryUpgrades(unittest.TestCase):
             try:
                 d._dormant_opps_path = str(dorm_file)
                 shards = d._partition_ws_shards(now_ts)
-                self.assertEqual(len(shards), 5)
+                self.assertEqual(len(shards), 6)
                 for sh in shards:
-                    self.assertEqual(len(sh), 250)
+                    self.assertLessEqual(len(sh), 250)
                 flat = [t for sh in shards for t in sh]
-                self.assertEqual(len(flat), 1250)
-                self.assertEqual(len(set(flat)), 1250)
+                self.assertEqual(len(flat), 1300)
+                self.assertEqual(len(set(flat)), 1300)
                 self.assertIn("dorm_tok_0_a", flat)
                 self.assertIn("dorm_tok_0_a", d._ws_nr_priority_tokens)
                 self.assertNotIn("dorm_wide_85bps", flat)

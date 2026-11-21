@@ -6866,6 +6866,24 @@ class PolymarketLiveExecutor:
         """Canonical dynamic crypto taker fee calculation delegated to calculate_taker_fee."""
         return calculate_taker_fee(notional_usd, entry_price, fee_rate, fee_exponent)
 
+    def _check_executor_strict_r0_sleeve(self, sleeve_source: Optional[str]) -> Optional[str]:
+        from src.polymarket_research.riskless_protocol_v2_expansion import check_executor_strict_r0_sleeve_impl
+
+        return check_executor_strict_r0_sleeve_impl(self, sleeve_source)
+
+    def _r0_veto_order_result(
+        self, sleeve_source: Optional[str], trade_id: str, token_id: str, target_token: str, side: str, target_price: float, notional_usd: float, t0: float
+    ) -> Optional[OrderResult]:
+        veto = self._check_executor_strict_r0_sleeve(sleeve_source)
+        if veto is None:
+            return None
+        return OrderResult(
+            success=False, order_id=None, trade_id=trade_id, token_id=token_id, target_token=target_token,
+            side=side, price=target_price, size=0.0, notional_usd=float(notional_usd or 0.0), fee_usd=0.0,
+            latency_ms=(time.perf_counter() - t0) * 1000.0, mode=self.auth_mode,
+            execution_status=ExecutionStatus.REJECTED, confirmed_onchain=False, error=veto,
+        )
+
     def execute_snipe_order(
         self,
         trade_id: str,
@@ -6893,11 +6911,15 @@ class PolymarketLiveExecutor:
         opp_token_id: Optional[str] = None,
         prefetched_opp_book: Optional[Dict[str, Any]] = None,
         budget_limit_usd: Optional[float] = None,
+        sleeve_source: Optional[str] = None,
     ) -> OrderResult:
         """
         Executes a directional latency snipe with pre-trade risk and depth assertions.
         """
         t0 = time.perf_counter()
+        _r0_res = self._r0_veto_order_result(sleeve_source, trade_id, token_id, target_token, side, target_price, notional_usd, t0)
+        if _r0_res is not None:
+            return _r0_res
         _trace = _CURRENT_TRACE.get() if _CURRENT_TRACE is not None else None
         if _trace is not None:
             _trace.stamp("exec_enter")
@@ -7939,6 +7961,7 @@ class PolymarketLiveExecutor:
         opp_token_id: Optional[str] = None,
         prefetched_opp_book: Optional[Dict[str, Any]] = None,
         budget_limit_usd: Optional[float] = None,
+        sleeve_source: Optional[str] = None,
     ) -> OrderResult:
         """
         P0: Fully asynchronous, non-blocking EIP-712 order dispatcher.
@@ -7946,6 +7969,9 @@ class PolymarketLiveExecutor:
         into worker threads via asyncio.to_thread, completely preventing event-loop stalls.
         """
         t0 = time.perf_counter()
+        _r0_res = self._r0_veto_order_result(sleeve_source, trade_id, token_id, target_token, side, target_price, notional_usd, t0)
+        if _r0_res is not None:
+            return _r0_res
         _trace = _CURRENT_TRACE.get() if _CURRENT_TRACE is not None else None
         if _trace is not None:
             _trace.stamp("exec_enter")
@@ -9234,6 +9260,7 @@ class PolymarketLiveExecutor:
         neg_risk: Optional[bool] = None,
         min_price_floor: float = 0.02,
         max_price_ceiling: float = 0.999,
+        sleeve_source: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
         Posts a passive 0%-fee resting Maker entry order (`post_only=True`, `OrderType.GTC`,
@@ -9241,6 +9268,9 @@ class PolymarketLiveExecutor:
         Enforces whole-integer share quantization (guaranteed EIP-712 makerAmount accuracy),
         Polymarket CLOB >= 5 share minimum resting lot, NegRisk domain awareness, and sign-lock safety.
         """
+        _r0_veto = self._check_executor_strict_r0_sleeve(sleeve_source)
+        if _r0_veto is not None:
+            return {"success": False, "orderID": None, "error": _r0_veto, "retryable": False}
         try:
             notional_f = float(notional_usd)
             price_f = float(price)
@@ -9478,8 +9508,12 @@ class PolymarketLiveExecutor:
         neg_risk: Optional[bool] = None,
         min_price_floor: float = 0.02,
         max_price_ceiling: float = 0.999,
+        sleeve_source: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Zero-thread-hop uvloop passive postOnly=True GTC Maker entry (~53ms ACK on warm socket)."""
+        _r0_veto = self._check_executor_strict_r0_sleeve(sleeve_source)
+        if _r0_veto is not None:
+            return {"success": False, "orderID": None, "error": _r0_veto, "retryable": False}
         if self.dry_run or not self._can_use_native_async_post_order():
             return await asyncio.to_thread(
                 self.post_maker_entry_order, token_id, price, notional_usd,
@@ -9510,7 +9544,7 @@ class PolymarketLiveExecutor:
                 and (
                     _cached_tk is None
                     or (_cached_tk == 0.01 and (price_f >= 0.96 or price_f <= 0.04) and (_now_m_p - float(_b_rechk)) >= 2.5)
-                    or (_cached_tk < 0.01 and _is_subcent_px and (_now_m_p - float(_b_rechk)) >= 30.0)
+                    or (_cached_tk < 0.01 and (_is_subcent_px or price_f >= 0.96 or price_f <= 0.04) and (_now_m_p - float(_b_rechk)) >= 2.5)
                 )
             )
             or (neg_risk is None and token_id not in self._neg_risk_cache)
@@ -10210,8 +10244,12 @@ class PolymarketLiveExecutor:
         min_box_cost_floor: float = 0.900,
         leg_a_shares: Optional[float] = None,
         leg_b_shares: Optional[float] = None,
+        sleeve_source: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Executes a 2-leg Same-Oracle Dominance Box with per-leg fees (F-09), optional <5ms parallel 2-leg FOK dispatch (Gemini #2), and partial-fill unwind."""
+        _r0_veto = self._check_executor_strict_r0_sleeve(sleeve_source)
+        if _r0_veto is not None:
+            return {"success": False, "error": _r0_veto, "reason": _r0_veto}
         early_res, ctx = self._prepare_atomic_dominance_box_ctx(
             box_id, leg_a_token_id, leg_a_label, leg_a_limit_price,
             leg_b_token_id, leg_b_label, leg_b_limit_price, shares, max_box_cost_net,
@@ -10487,8 +10525,12 @@ class PolymarketLiveExecutor:
         min_box_cost_floor: float = 0.900,
         leg_a_shares: Optional[float] = None,
         leg_b_shares: Optional[float] = None,
+        sleeve_source: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Native uvloop async D1 dominance box execution via direct `_exec_hot_async_post` (zero thread hops)."""
+        _r0_veto = self._check_executor_strict_r0_sleeve(sleeve_source)
+        if _r0_veto is not None:
+            return {"success": False, "error": _r0_veto, "reason": _r0_veto}
         if (
             "execute_atomic_dominance_box" in getattr(self, "__dict__", {})
             or (not self.dry_run and not self._can_use_native_async_post_order())

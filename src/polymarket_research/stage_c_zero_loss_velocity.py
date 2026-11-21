@@ -74,6 +74,10 @@ PURE_RISKLESS_BLOCKED_SLEEVES = frozenset(
         "D1_MAKER_ANCHOR_BOX",
         "ZERO_FEE_MAKER_ANCHOR_BOX",
         "GAS1_AAA_GASOLINE_LOCK",
+        "SP2_NBA_ENDGAME_LOCK",
+        "B2_BARRIER_NO_LOCK",
+        "S2_EXACT_TWAP_LOCK",
+        "S2_RTDS_EXACT_TWAP_INTEGRATOR",
     }
 )
 
@@ -81,12 +85,10 @@ POST_CLINCH_SINGLE_LEG_SLEEVES = frozenset(
     {
         "MKR_LOCK1_POST_CLINCH_REBATE_SWEEPER",
         "W_PRUNE1_DEAD_NO_BOND",
-        "SP2_NBA_ENDGAME_LOCK",
         "CL1_MULTISPORT_POST_REVIEW_SCORE_CLINCH",
         "AFF1_FROZEN_SUBPERIOD_COLLAPSE",
         "XTRACK1_6HANDLE_DEAD_NO",
         "XTRACK1_HORSE_RACING_CLINCH",
-        "B2_BARRIER_NO_LOCK",
     }
 )
 
@@ -120,6 +122,12 @@ PURE_RISKLESS_DOMINANCE_AND_MERGE_SLEEVES = frozenset(
         "TW1_COUNTING_TRUNCATION_AND_BOX",
         "XV_SUBSET_NO_2LEG_BOX",
         "MKR_REWARD_COMPLETE_SET_SHIELD",
+        "B3_BARRIER_MONO_BOX",
+        "V7_MBKT_INTERVAL_PARTITION",
+        "V7_FRECHET_POLYTOPE_ARB",
+        "V7_POLYTOPE_LP_ARB",
+        "GAS_CROSS_HORIZON_AND_LADDER_R0",
+        "WX_HIGH_LOW_NEGRISK_CORRIDOR_R0",
     }
 )
 
@@ -131,8 +139,6 @@ PURE_RISKLESS_ALLOWED_LIVE_SLEEVES = (
             "BOND2_MOOV2_WHITELIST_FINAL_HOUR_CARRY",
             "BOND3_MULTISOURCE_DEAD_SPLIT",
             "UMA_READY1_LIVENESS_PRIORITY",
-            "S2_EXACT_TWAP_LOCK",
-            "S2_RTDS_EXACT_TWAP_INTEGRATOR",
         }
     )
     | POST_CLINCH_SINGLE_LEG_SLEEVES
@@ -228,6 +234,12 @@ FULL_THROTTLE_CERTIFIED_2LEG_SLEEVES = frozenset(
         "FT_DUP1_EXACT_CROSS_EVENT_BOX",
         "FT_STRIKE1_VERIFIED_DOMINANCE_BOX",
         "XV_SUBSET_NO_2LEG_BOX",
+        "B3_BARRIER_MONO_BOX",
+        "V7_MBKT_INTERVAL_PARTITION",
+        "V7_FRECHET_POLYTOPE_ARB",
+        "V7_POLYTOPE_LP_ARB",
+        "GAS_CROSS_HORIZON_AND_LADDER_R0",
+        "WX_HIGH_LOW_NEGRISK_CORRIDOR_R0",
     }
 )
 
@@ -736,6 +748,10 @@ def check_strict_pure_riskless_candidate_gate(
         return "PURE_RISKLESS_UNSPLIT_CTF_OVERROUND_QUARANTINED"
     if not is_unmocked_live_clob_harvester(harvester):
         return None
+    if sl_src in {"S2_EXACT_TWAP_LOCK", "S2_RTDS_EXACT_TWAP_INTEGRATOR"}:
+        return f"PURE_RISKLESS_S2_TWAP_LIVE_DISABLED:{sl_src}"
+    if sl_src in GUARDED_R1_CANARY_SLEEVES:
+        return f"PURE_RISKLESS_GUARDED_R1_CANARY_BLOCKED:{sl_src}"
 
     atomic_or_inv_ok = btype == "MULTI_LEG_BUNDLE" and verify_multileg_atomicity_or_inventory_cover(harvester, candidate_box)
 
@@ -925,22 +941,15 @@ def check_strict_pure_riskless_candidate_gate(
         if btype == "CLINCH_DEAD_SPLIT_LOCK" and not bool(rb_cfg.get("enable_clinched_dead_leg_split_sell", True)):
             return "PURE_RISKLESS_DEAD_SPLIT_DISABLED"
         if sl_src in UMA_POST_EVENT_CARRY_SLEEVES:
+            if sl_src == "BOND3_MULTISOURCE_DEAD_SPLIT":
+                if candidate_box.get("deterministic_clinch_verified") is False:
+                    return f"PURE_RISKLESS_UNVERIFIED_CLINCH:{sl_src}"
+                p_b3 = _sf(candidate_box.get("p_model"), 0.0)
+                if not (p_b3 >= 0.9999 or (p_b3 >= 0.999 and candidate_box.get("deterministic_clinch_verified") is True)):
+                    return f"PURE_RISKLESS_BOND3_REQUIRES_VERIFIED_CLINCH:{p_b3:.4f}"
             return None
         if sl_src in {"S2_EXACT_TWAP_LOCK", "S2_RTDS_EXACT_TWAP_INTEGRATOR"}:
-            if not bool(rb_cfg.get("enable_s2_twap_lock_live", False)):
-                return f"PURE_RISKLESS_S2_TWAP_LIVE_DISABLED:{sl_src}"
-            p_s2 = _sf(candidate_box.get("p_model"), 0.0)
-            exp_s2 = _sf(candidate_box.get("expiry_ts"), 0.0)
-            rem_s2 = _sf(candidate_box.get("rem_sec"), (exp_s2 - time.time()) if exp_s2 > 0.0 else 0.0)
-            n_lk_s2 = int(_sf(candidate_box.get("s2_n_locked"), 0.0))
-            w_lk_s2 = _sf(candidate_box.get("twap_locked_weight"), 0.0)
-            if (
-                p_s2 < 0.9990
-                or not (0.0 < rem_s2 <= 26.0)
-                or (n_lk_s2 < 20 and w_lk_s2 < 0.55)
-            ):
-                return f"PURE_RISKLESS_S2_UNANCHORED_TWAP_BLOCKED:{sl_src}:p={p_s2:.4f}:rem={rem_s2:.1f}:n={n_lk_s2}:w={w_lk_s2:.2f}"
-            return None
+            return f"PURE_RISKLESS_S2_TWAP_LIVE_DISABLED:{sl_src}"
         if sl_src == "MKR_REWARD_COMPLETE_SET_SHIELD":
             if not bool(rb_cfg.get("enable_mkr_reward_complete_set_shield", True)):
                 return "PURE_RISKLESS_REWARD_SHIELD_DISABLED"
@@ -969,12 +978,10 @@ def check_strict_pure_riskless_candidate_gate(
                 or candidate_box.get("dual_source_wu_metar_verified") is False
             ):
                 return f"PURE_RISKLESS_WEATHER_SINGLE_SOURCE_PROXY_BLOCKED:{sl_src}"
-            if sl_src == "B2_BARRIER_NO_LOCK":
-                exp_b2 = _sf(candidate_box.get("expiry_ts"), 0.0)
-                rem_b2 = _sf(candidate_box.get("rem_sec"), (exp_b2 - time.time()) if exp_b2 > 0.0 else 0.0)
-                if p_mod < 0.9990 or not (0.0 < rem_b2 <= 1500.0):
-                    return f"PURE_RISKLESS_B2_BARRIER_NOT_ULTRALATE_LOCKED:{p_mod:.4f}:rem={rem_b2:.1f}"
-            if p_mod < 0.999:
+            if candidate_box.get("deterministic_clinch_verified") is False:
+                return f"PURE_RISKLESS_UNVERIFIED_CLINCH:{sl_src}"
+            _mkr_rule_ok = sl_src == "MKR_LOCK1_POST_CLINCH_REBATE_SWEEPER" and candidate_box.get("rule_verified") is True and p_mod >= 0.9995
+            if not (p_mod >= 0.9999 or (p_mod >= 0.999 and candidate_box.get("deterministic_clinch_verified") is True) or _mkr_rule_ok):
                 return f"PURE_RISKLESS_UNCLINCHED_P_MODEL:{sl_src}:{p_mod:.4f}"
             return None
         return f"PURE_RISKLESS_SINGLE_LEG_SLEEVE_NOT_ALLOWLISTED:{sl_src or 'UNKNOWN'}"
@@ -1065,6 +1072,11 @@ def check_strict_pure_riskless_candidate_gate(
         "AFF1_FROZEN_SUBPERIOD_COLLAPSE",
         "TW1_COUNTING_TRUNCATION_AND_BOX",
         "XV_SUBSET_NO_2LEG_BOX",
+        "B3_BARRIER_MONO_BOX",
+        "V7_MBKT_INTERVAL_PARTITION",
+        "V7_FRECHET_POLYTOPE_ARB",
+        "GAS_CROSS_HORIZON_AND_LADDER_R0",
+        "WX_HIGH_LOW_NEGRISK_CORRIDOR_R0",
     }:
         return f"PURE_RISKLESS_SLEEVE_NOT_ALLOWLISTED:{sl_src or 'UNKNOWN'}"
     if btype not in {
@@ -2281,6 +2293,12 @@ STANDING_MANDATE_R0_BOX_SLEEVES: frozenset[str] = frozenset(
         "TW1_COUNTING_TRUNCATION_AND_BOX",
         "XV_SUBSET_NO_2LEG_BOX",
         "MKR_REWARD_COMPLETE_SET_SHIELD",
+        "B3_BARRIER_MONO_BOX",
+        "V7_MBKT_INTERVAL_PARTITION",
+        "V7_FRECHET_POLYTOPE_ARB",
+        "V7_POLYTOPE_LP_ARB",
+        "GAS_CROSS_HORIZON_AND_LADDER_R0",
+        "WX_HIGH_LOW_NEGRISK_CORRIDOR_R0",
     }
 )
 
@@ -2290,6 +2308,37 @@ GUARDED_R1_CANARY_SLEEVES: frozenset[str] = frozenset(
         "S2_RTDS_EXACT_TWAP_INTEGRATOR",
         "SP2_NBA_ENDGAME_LOCK",
         "B2_BARRIER_NO_LOCK",
+    }
+)
+
+HEALTHY_R0_DECOUPLED_SLEEVES: frozenset[str] = frozenset(
+    {
+        "NR2_CONVERT_NO_SUBSET_ARB",
+        "NR2_2LEG_CONVERT_NO_SUBSET_ARB",
+        "NR_M1_DEAD_SEED_OVERROUND",
+        "C1_BINARY_COMPLETE_SET",
+        "ZEROFEE1_C1_COMPLETE_SET",
+        "BOND1_UMA_RESOLUTION_CARRY",
+        "BOND2_MOOV2_WHITELIST_FINAL_HOUR_CARRY",
+        "BOND3_MULTISOURCE_DEAD_SPLIT",
+        "MKR_LOCK1_POST_CLINCH_REBATE_SWEEPER",
+        "UMA_READY1_LIVENESS_PRIORITY",
+        "CAL1_DEADLINE_SURVIVAL_AND_SCALAR_LADDER_BOX",
+        "COND1_MACRO_PARTITION_BOX",
+        "SP1_NBA_ZERO_FEE_BOX",
+        "SP3_SPORTS_CORRIDOR_DOMINANCE_BOX",
+        "FED1_CENTRAL_BANK_LP_BOX",
+        "LP1_CROSS_MARKET_PARTITION_IMPLICATION_BOX",
+        "LP1_NFL_EXACT_MARGIN_AND_ML_SPREAD_BOX",
+        "N1_NEGRISK_CROSS_BOX",
+        "TW1_COUNTING_TRUNCATION_AND_BOX",
+        "XV_SUBSET_NO_2LEG_BOX",
+        "B3_BARRIER_MONO_BOX",
+        "V7_MBKT_INTERVAL_PARTITION",
+        "V7_FRECHET_POLYTOPE_ARB",
+        "V7_POLYTOPE_LP_ARB",
+        "GAS_CROSS_HORIZON_AND_LADDER_R0",
+        "WX_HIGH_LOW_NEGRISK_CORRIDOR_R0",
     }
 )
 
@@ -2304,6 +2353,12 @@ INVENTORY_BACKED_MAKER_R0_SLEEVES: frozenset[str] = frozenset(
         "SP3_SPORTS_CORRIDOR_DOMINANCE_BOX",
         "LP1_CROSS_MARKET_PARTITION_IMPLICATION_BOX",
         "FED1_CENTRAL_BANK_LP_BOX",
+        "B3_BARRIER_MONO_BOX",
+        "V7_MBKT_INTERVAL_PARTITION",
+        "V7_FRECHET_POLYTOPE_ARB",
+        "V7_POLYTOPE_LP_ARB",
+        "GAS_CROSS_HORIZON_AND_LADDER_R0",
+        "WX_HIGH_LOW_NEGRISK_CORRIDOR_R0",
     }
 )
 
@@ -2342,19 +2397,22 @@ def evaluate_sll_maker_r0_graduation_gate(
         (zero post-reset real wallet losses), `paused_riskless_sleeves`, and `p_model >= 0.999` clinch floors.
       - Returns `(allowed, own_mkr_grad, reject_reason)`.
     """
-    paused_set = {str(x).upper() for x in (rb_mkr_gov.get("paused_riskless_sleeves") or [])}
+    paused_set = {str(x).strip().upper() for x in (rb_mkr_gov.get("paused_riskless_sleeves") or [])}
     sl_u = str(sleeve_src or "").strip()
     sl_up = sl_u.upper()
     dry_run = bool(getattr(harvester, "dry_run", True))
     standing_r0_en = bool(rb_mkr_gov.get("standing_r0_mandate_graduation_enabled", True))
+    strict_r0_mkr = bool(rb_mkr_gov.get("strict_pure_riskless_mode", True))
+    if strict_r0_mkr and sl_up in GUARDED_R1_CANARY_SLEEVES:
+        return False, False, f"PURE_RISKLESS_GUARDED_R1_CANARY_BLOCKED:{sl_up}"
 
     sl_rec_s = by_sl_map.get(sl_u) or {}
     b1_rec_s = by_sl_map.get("BOND1_UMA_RESOLUTION_CARRY") or {}
     lv_c, lv_w, lv_l, lv_pnl = harvester._live_sleeve_graduation_stats(sl_u)
     if lv_l > 0:
         return False, False, f"SINGLE_LEG_MAKER_NOT_GRADUATED:{sl_u}"
-    if sl_u in GUARDED_R1_CANARY_SLEEVES and int(sl_rec_s.get("losses", 0) or 0) > 0:
-        return False, False, f"R1_AUTO_DISARMED_ON_LOSS:{sl_u}"
+    if sl_up in GUARDED_R1_CANARY_SLEEVES and int(sl_rec_s.get("losses", 0) or 0) > 0:
+        return False, False, f"R1_AUTO_DISARMED_ON_LOSS:{sl_up}"
 
     lv_grad8 = lv_l == 0 and lv_c >= 8 and lv_w == lv_c and lv_pnl > 0.0
     lv_no_loss_3 = lv_l == 0 and lv_c >= 3 and lv_w == lv_c and lv_pnl > 0.0
@@ -2425,6 +2483,7 @@ def evaluate_sll_maker_r0_graduation_gate(
                 "BOND3_MULTISOURCE_DEAD_SPLIT",
                 "V8_LP_2B_POST_CLINCH_TAIL_LOCK",
             }
+            and candidate_box.get("deterministic_clinch_verified") is not False
             and p_mod >= (0.999 if ro_mkr else 0.998)
             and (sl_u == "MKR_LOCK1_POST_CLINCH_REBATE_SWEEPER" or bool(rcfg_sll.get("enable_bond1_live_bridge", True)))
             and (enforce_paused_mkr or no_l_s)
@@ -2441,15 +2500,16 @@ def evaluate_sll_maker_r0_graduation_gate(
                 )
             ):
                 return True, True, ""
-            if sl_u == "SP2_NBA_ENDGAME_LOCK" and p_mod >= 0.9992:
+            if not strict_r0_mkr and sl_u == "SP2_NBA_ENDGAME_LOCK" and p_mod >= 0.9992:
                 return True, True, ""
-            if sl_u == "B2_BARRIER_NO_LOCK" and p_mod >= 0.9992:
+            if not strict_r0_mkr and sl_u == "B2_BARRIER_NO_LOCK" and p_mod >= 0.9992:
                 _exp_b2_m = _sf(candidate_box.get("expiry_ts"), 0.0)
                 _rem_b2_m = _sf(candidate_box.get("rem_sec"), (_exp_b2_m - time.time()) if _exp_b2_m > 0.0 else 0.0)
                 if 0.0 < _rem_b2_m <= 1200.0:
                     return True, True, ""
             if (
-                sl_u in {"S2_EXACT_TWAP_LOCK", "S2_RTDS_EXACT_TWAP_INTEGRATOR"}
+                not strict_r0_mkr
+                and sl_u in {"S2_EXACT_TWAP_LOCK", "S2_RTDS_EXACT_TWAP_INTEGRATOR"}
                 and bool(rb_mkr_gov.get("enable_s2_twap_lock_live", False))
                 and p_mod >= 0.9990
             ):
@@ -2513,7 +2573,7 @@ def evaluate_sll_maker_r0_graduation_gate(
         (no_l_s and is_inv_comp_mkr)
         or (
             no_l_s
-            and d1_s_ok
+            and (d1_s_ok or sl_u in HEALTHY_R0_DECOUPLED_SLEEVES)
             and (
                 (
                     sl_u
@@ -2527,7 +2587,13 @@ def evaluate_sll_maker_r0_graduation_gate(
                     and float(sl_rec_s.get("realized_pnl_t1000_usd", 0.0) or 0.0) >= 0.0
                     and (int(sl_rec_s.get("closed", 0) or 0) == 0 or float(sl_rec_s.get("win_rate_pct", 100.0) or 0.0) >= 100.0)
                 )
-                or (not dry_run and unleashed and is_mlk1 and p_mod >= (0.999 if ro_mkr else 0.998))
+                or (
+                    not dry_run
+                    and unleashed
+                    and is_mlk1
+                    and candidate_box.get("deterministic_clinch_verified") is not False
+                    and p_mod >= (0.999 if ro_mkr else 0.998)
+                )
                 or (
                     not dry_run
                     and is_rw_carry
@@ -2535,7 +2601,8 @@ def evaluate_sll_maker_r0_graduation_gate(
                     and (bool(rb_mkr_gov.get("enable_reward_locked_carry_live_bridge", True)) or not enforce_paused_mkr)
                 )
                 or (
-                    not dry_run
+                    not strict_r0_mkr
+                    and not dry_run
                     and is_s2_mkr
                     and p_mod >= 0.9985
                     and (bool(rb_mkr_gov.get("enable_s2_twap_lock_live", True)) or not enforce_paused_mkr)
@@ -2580,23 +2647,45 @@ def evaluate_d1_and_r0_box_graduation_gate(
     """
     from src.polymarket_research.riskless_protocol_v2_expansion import PROTOCOL_V2_MATH_SLEEVES
 
-    sl_u = str(sleeve_src or "").strip()
-    sl_up = sl_u.upper()
-    paused_set = {str(x).upper() for x in (rb_gov_m.get("paused_riskless_sleeves") or [])}
+    sl_raw = str(sleeve_src or "").strip()
+    sl_up = sl_raw.upper()
+    sl_u = sl_up
+    paused_set = {str(x).strip().upper() for x in (rb_gov_m.get("paused_riskless_sleeves") or [])}
     dry_run = bool(getattr(harvester, "dry_run", True))
+    strict_r0_box = bool(rb_gov_m.get("strict_pure_riskless_mode", True))
+    if strict_r0_box and sl_up in GUARDED_R1_CANARY_SLEEVES:
+        return False, False, f"PURE_RISKLESS_GUARDED_R1_CANARY_BLOCKED:{sl_up}"
+    if (enforce_paused_rb or getattr(harvester, "enforce_standing_r0_mandate", False)) and sl_up in paused_set:
+        return False, False, f"PAUSED_RISKLESS_SLEEVE:{sl_up}"
+    if (
+        strict_r0_box
+        and (enforce_paused_rb or is_unmocked_live_clob_harvester(harvester) or sl_up == "GAS1_AAA_GASOLINE_LOCK")
+        and sl_up in PURE_RISKLESS_BLOCKED_SLEEVES
+    ):
+        _nr0_ok = (
+            box_type == "MULTI_LEG_BUNDLE"
+            and sl_up == "NR0_ZERO_FEE_SLATE_ARB"
+            and bool(rb_gov_m.get("certified_multileg_3plus_live_enabled", False))
+            and bool(rb_gov_m.get("allow_nr0_multileg_dynamic_unpause", False))
+            and bool(candidate_box.get("nr0_graduated_unlock_verified")) is True
+        )
+        _atom_ok = box_type == "MULTI_LEG_BUNDLE" and verify_multileg_atomicity_or_inventory_cover(harvester, candidate_box)
+        if not (_nr0_ok or _atom_ok):
+            return False, False, f"PURE_RISKLESS_SLEEVE_BLOCKED:{sl_up}"
     standing_r0_live = bool(
         (enforce_paused_rb or getattr(harvester, "enforce_standing_r0_mandate", False))
         and rb_gov_m.get("standing_r0_mandate_graduation_enabled", True)
         and sl_up not in paused_set
     )
-    lv_c, lv_w, lv_l, lv_pnl = harvester._live_sleeve_graduation_stats(sl_u)
-    sl_rec_top = by_sl_map.get(sl_u) or {}
-    if sl_u in GUARDED_R1_CANARY_SLEEVES and (lv_l > 0 or int(sl_rec_top.get("losses", 0) or 0) > 0):
-        return False, False, f"R1_AUTO_DISARMED_ON_LOSS:{sl_u}"
-    mandate_r0_ok = bool(standing_r0_live and sl_u in STANDING_MANDATE_R0_BOX_SLEEVES and lv_l == 0 and lv_pnl >= 0.0)
+    lv_c, lv_w, lv_l, lv_pnl = harvester._live_sleeve_graduation_stats(sl_up)
+    sl_rec_top = by_sl_map.get(sl_up) or by_sl_map.get(sl_raw) or {}
+    if sl_up in GUARDED_R1_CANARY_SLEEVES and (lv_l > 0 or int(sl_rec_top.get("losses", 0) or 0) > 0):
+        return False, False, f"R1_AUTO_DISARMED_ON_LOSS:{sl_up}"
+    mandate_r0_ok = bool(standing_r0_live and sl_up in STANDING_MANDATE_R0_BOX_SLEEVES and lv_l == 0 and lv_pnl >= 0.0)
     r1_canary_mandate_ok = bool(
-        standing_r0_live
-        and sl_u in GUARDED_R1_CANARY_SLEEVES
+        not strict_r0_box
+        and standing_r0_live
+        and sl_up in GUARDED_R1_CANARY_SLEEVES
         and lv_l == 0
         and lv_pnl >= 0.0
         and int(sl_rec_top.get("losses", 0) or 0) == 0
@@ -2604,7 +2693,7 @@ def evaluate_d1_and_r0_box_graduation_gate(
 
     if box_type == "DOMINANCE":
         d1_core_ok = mandate_r0_ok or _shadow_grad8_ok(by_sl_map.get("D1_SAME_ORACLE_DOMINANCE_BOX") or {})
-        d1_quiet_ok = sl_u == "D1_QUIET_BOOK_BOX" and (mandate_r0_ok or _shadow_grad8_ok(by_sl_map.get("D1_QUIET_BOOK_BOX") or {}))
+        d1_quiet_ok = sl_up == "D1_QUIET_BOOK_BOX" and (mandate_r0_ok or _shadow_grad8_ok(by_sl_map.get("D1_QUIET_BOOK_BOX") or {}))
         if not (d1_core_ok or d1_quiet_ok or ft_cert_2l):
             return False, False, "D1_NOT_YET_8_OF_8_GRADUATED"
         if cand_asset in exp_d1:
@@ -2655,7 +2744,7 @@ def evaluate_d1_and_r0_box_graduation_gate(
             "YIELD_STACKED_CARRY_BOX",
         }
     )
-    sl_rec = by_sl_map.get(sl_u) or {}
+    sl_rec = by_sl_map.get(sl_up) or by_sl_map.get(sl_raw) or {}
     b1_rec_inh = by_sl_map.get("BOND1_UMA_RESOLUTION_CARRY") or {}
     lv_grad8 = lv_l == 0 and lv_c >= 8 and lv_w == lv_c and lv_pnl > 0.0
     lv_no_loss_proven = lv_l == 0 and lv_c >= 3 and lv_w == lv_c and lv_pnl > 0.0
@@ -2684,6 +2773,7 @@ def evaluate_d1_and_r0_box_graduation_gate(
         )
     )
     d1_g8 = mandate_r0_ok or _shadow_grad8_ok(by_sl_map.get("D1_SAME_ORACLE_DOMINANCE_BOX") or {})
+    healthy_r0_decoupled_ok = bool(sl_u in HEALTHY_R0_DECOUPLED_SLEEVES and no_loss)
     prob_sll_sleeves = {
         "W1_SOLAR_PEAK_LOCK",
         "W1_LOW_TROUGH_LOCK",
@@ -2779,7 +2869,7 @@ def evaluate_d1_and_r0_box_graduation_gate(
             )
         )
     )
-    d1_zf_bridge = is_2l_ok and (zero_fee_box or fee_2l_ok) and sl_u not in v3_g8 and d1_g8
+    d1_zf_bridge = is_2l_ok and (zero_fee_box or fee_2l_ok) and sl_u not in v3_g8 and (d1_g8 or healthy_r0_decoupled_ok)
     v3_max_rem = 604800.0 if sl_u in v3_7d else 129600.0
     v2_sp_ok = (box_type in {"CTF_OVERROUND", "MULTI_LEG_BUNDLE"} or zf_c1_merge_ok) and bool(rb_gov_m.get("enable_graduated_d1_box", True))
     v3_cfg_ok = (
@@ -2844,7 +2934,7 @@ def evaluate_d1_and_r0_box_graduation_gate(
             )
         )
         and no_loss
-        and (d1_g8 or ft_cert_2l)
+        and (d1_g8 or ft_cert_2l or healthy_r0_decoupled_ok)
     )
     b1_br_rec = b1_rec_inh if (sl_u == "UMA_READY1_LIVENESS_PRIORITY" and int(sl_rec.get("closed", 0) or 0) == 0) else sl_rec
     bond1_live_bridge = (
@@ -2865,7 +2955,7 @@ def evaluate_d1_and_r0_box_graduation_gate(
                 and (int(b1_br_rec.get("closed", 0) or 0) == 0 or float(b1_br_rec.get("win_rate_pct", 100.0) or 0.0) >= 100.0)
             )
         )
-        and d1_g8
+        and (d1_g8 or healthy_r0_decoupled_ok)
     )
     mkr_lock1_snipe_bridge = bool(
         box_type == "SINGLE_LEG_LOCK"
@@ -2873,13 +2963,15 @@ def evaluate_d1_and_r0_box_graduation_gate(
         and not dry_run
         and unleashed
         and no_loss
-        and d1_g8
+        and (d1_g8 or healthy_r0_decoupled_ok)
+        and candidate_box.get("deterministic_clinch_verified") is not False
         and pm_cand >= (0.999 if ro_sll else 0.998)
         and c_net <= sll_c_cap
         and (not enforce_paused_rb or sl_up not in paused_set)
     )
     s2_live_bridge = (
-        box_type == "SINGLE_LEG_LOCK"
+        not strict_r0_box
+        and box_type == "SINGLE_LEG_LOCK"
         and sl_u in {"S2_EXACT_TWAP_LOCK", "S2_RTDS_EXACT_TWAP_INTEGRATOR"}
         and (bool(rb_gov_m.get("enable_s2_twap_lock_live", True)) or not enforce_paused_rb)
         and not dry_run

@@ -140,6 +140,8 @@ _TZ_FALLBACKS: Dict[str, tzinfo] = {
     "America/Mexico_City": timezone(timedelta(hours=-6), "CST"),
     "America/Panama": timezone(timedelta(hours=-5), "EST"),
     "Europe/London": timezone.utc,
+    "Europe/Lisbon": timezone.utc,
+    "Australia/Sydney": timezone(timedelta(hours=10), "AEST"),
     "Europe/Paris": timezone(timedelta(hours=1), "CET"),
     "Europe/Berlin": timezone(timedelta(hours=1), "CET"),
     "Europe/Madrid": timezone(timedelta(hours=1), "CET"),
@@ -168,10 +170,20 @@ _TZ_FALLBACKS: Dict[str, tzinfo] = {
 }
 
 
+_UTC_OFFSET_STR_RE = re.compile(r"^(?:UTC|GMT)([+-])(\d{1,2})(?::(\d{2}))?$", re.I)
+
+
 def resolve_tz(iana_or_abbr: str) -> tzinfo:
     key = str(iana_or_abbr or "UTC").strip()
     if not key or key.upper() in {"UTC", "GMT", "Z", "ETC/UTC"}:
         return timezone.utc
+    m_off = _UTC_OFFSET_STR_RE.match(key)
+    if m_off:
+        sign = -1 if m_off.group(1) == "-" else 1
+        hr = int(m_off.group(2))
+        mn = int(m_off.group(3) or 0)
+        if hr <= 14 and mn < 60:
+            return timezone(timedelta(hours=sign * hr, minutes=sign * mn))
     try:
         return ZoneInfo(key)
     except Exception:
@@ -398,15 +410,20 @@ _OTHER_LABEL_RE = re.compile(
 )
 _URL_DOMAIN_RE = re.compile(r"https?://(?:www\.)?([a-z0-9.\-]+\.[a-z]{2,})(?:/[^\s)\"']*)?", re.IGNORECASE)
 _CANCEL_TRIGGER_NEITHER_RE = re.compile(
-    r"(?:cancel(?:l?ed)?|postponed|abandoned|no\s+goal|not\s+completed|no\s+acceptable\s+data)[^\n!?]{0,260}\bresolv(?:e|es|ed)\s+(?:to\s+)?[\"']?neither\b",
+    r"(?:cancel(?:l?ed)?|postponed|abandoned|void(?:ed)?|interrupted|suspended|halted|delayed|rescheduled|unavailable|not\s+held|no\s+goal|not\s+completed|no\s+acceptable\s+data)[^\n!?]{0,260}\b(?:resolv|settl)(?:e|es|ed)\s+(?:(?:to|as)\s+)?[\"']?neither\b"
+    r"|\b(?:resolv|settl)(?:e|es|ed)\s+(?:(?:to|as)\s+)?[\"']?neither\b",
+    re.IGNORECASE,
+)
+_CANCEL_TRIGGER_UNSAFE_RE = re.compile(
+    r"(?:cancel(?:l?ed)?|postponed|abandoned|void(?:ed)?|interrupted|suspended|halted|delayed|rescheduled|unavailable|not\s+held|not\s+completed|no\s+acceptable\s+data)[^\n!?]{0,260}\b(?:(?:resolv|settl)(?:e|es|ed)\s+(?:(?:to|as)\s+)?[\"']?(?:n/a|false|worthless|unknown|undetermined)(?=\W|$)|expir(?:e|es|ed)\s+worthless\b)",
     re.IGNORECASE,
 )
 _CANCEL_TRIGGER_NO_RE = re.compile(
-    r"(?:cancel(?:l?ed)?|postponed|abandoned|not\s+occur|not\s+completed|no\s+acceptable\s+data)[^\n!?]{0,260}\bresolv(?:e|es|ed)\s+(?:to\s+)?[\"']?no\b",
+    r"(?:cancel(?:l?ed)?|postponed|abandoned|void(?:ed)?|interrupted|suspended|halted|delayed|rescheduled|unavailable|not\s+held|not\s+occur|not\s+completed|no\s+acceptable\s+data)[^\n!?]{0,260}\b(?:resolv|settl)(?:e|es|ed)\s+(?:(?:to|as)\s+)?[\"']?no\b",
     re.IGNORECASE,
 )
 _CANCEL_TRIGGER_YES_RE = re.compile(
-    r"(?:cancel(?:l?ed)?|postponed|abandoned|not\s+completed|no\s+acceptable\s+data)[^\n!?]{0,260}\bresolv(?:e|es|ed)\s+(?:to\s+)?[\"']?yes\b",
+    r"(?:cancel(?:l?ed)?|postponed|abandoned|void(?:ed)?|interrupted|suspended|halted|delayed|rescheduled|unavailable|not\s+held|not\s+completed|no\s+acceptable\s+data)[^\n!?]{0,260}\b(?:resolv|settl)(?:e|es|ed)\s+(?:(?:to|as)\s+)?[\"']?yes\b",
     re.IGNORECASE,
 )
 
@@ -475,7 +492,10 @@ class CanonicalBinaryMarket:
     @property
     def cancel_rule_tag(self) -> str:
         dl = f"{self.question} {self.description}".lower()
-        if "void" in dl and "refund" in dl:
+        if ("void" in dl and "refund" in dl) or re.search(
+            r"\b(?:void(?:ed|ing)?|cancel(?:l?ed|ing|lation)?)\b[^\n.!?]{0,200}\brefund(?:ed|s|ing)?\b|\brefund(?:ed|s|ing)?\b[^\n.!?]{0,200}\b(?:void(?:ed|ing)?|cancel(?:l?ed|ing|lation)?)\b",
+            dl,
+        ):
             return "VOID_REFUND"
         sentences = [
             s.strip()
@@ -488,17 +508,20 @@ class CanonicalBinaryMarket:
         has_yes = any(_CANCEL_TRIGGER_YES_RE.search(s) for s in sentences)
         has_no = any(_CANCEL_TRIGGER_NO_RE.search(s) for s in sentences)
         has_neither = any(_CANCEL_TRIGGER_NEITHER_RE.search(s) for s in sentences)
+        has_unsafe_cancel = any(_CANCEL_TRIGGER_UNSAFE_RE.search(s) for s in sentences)
+        if has_unsafe_cancel:
+            return "DIVERGENT"
+        if (has_yes and (has_no or has_neither)) or (has_no and has_neither):
+            return "DIVERGENT"
         # Real NegRisk outcomes like `Draw at halftime?` (`6568020`) explicitly resolve `"Yes"` on cancel/no-data!
-        if has_yes and not has_no:
-            return "CANCEL_RESOLVES_YES"
-        if self.neg_risk:
-            return "NEGRISK_YES" if self.is_other_outcome else "NEGRISK_NO"
-        if has_neither:
-            return "CANCEL_RESOLVES_NEITHER"
-        if has_no:
-            return "CANCEL_RESOLVES_NO"
         if has_yes:
             return "CANCEL_RESOLVES_YES"
+        if has_neither:
+            return "CANCEL_RESOLVES_NEITHER"
+        if self.neg_risk:
+            return "NEGRISK_YES" if self.is_other_outcome else "NEGRISK_NO"
+        if has_no:
+            return "CANCEL_RESOLVES_NO"
         return "50_50"
 
     @property
@@ -677,7 +700,11 @@ def normalize_universe_to_canonical_markets(
 
             q = str(_obj_get(m, "question", "title", default="") or "").strip()
             grp = str(_obj_get(m, "groupItemTitle", "group_item_title", default="") or "").strip()
-            desc = str(_obj_get(m, "description", "rules", "rules_text", default=ev_desc) or ev_desc).strip()
+            m_desc = str(_obj_get(m, "description", "rules", "rules_text", default="") or "").strip()
+            if m_desc and ev_desc and ev_desc.lower() not in m_desc.lower():
+                desc = f"{m_desc} {ev_desc}"
+            else:
+                desc = m_desc or ev_desc
             res_src = str(_obj_get(m, "resolutionSource", "resolution_source", default=ev_res_src) or ev_res_src).strip()
             res_by = str(_obj_get(m, "resolvedBy", "resolved_by", default="") or "").strip().lower()
             nr = bool(_obj_get(m, "negRisk", "neg_risk", default=ev_nr))
@@ -866,19 +893,1240 @@ def build_instrument_order_books(
 # 3. Shared Rule-Signature Extractors (Authority, Timezone, Exceptions, Oracles)
 # ---------------------------------------------------------------------------
 
+_CLK_TZ_PRE = r"(?:\b|(?<=\d)|(?<=\d[ap]m)|(?<=\da\.m\.)|(?<=\dp\.m\.))"
+_TZ_ABBR_PAT = r"(?:et|est|edt|utc|gmt|pt|pst|pdt|ct|cst|cdt|mt|mst|mdt|bst|cet|cest|eet|eest|jst|kst|hkt|sgt|aest|aedt)"
 _TZ_EXPLICIT_PATTERNS: Tuple[Tuple[re.Pattern[str], str, str], ...] = (
-    (re.compile(r"\b(?:ET|EDT|EST|Eastern\s+(?:Daylight|Standard)?\s*Time|New\s+York\s+time)\b", re.I), "ET", "America/New_York"),
-    (re.compile(r"\b(?:PT|PDT|PST|Pacific\s+(?:Daylight|Standard)?\s*Time|Los\s+Angeles\s+time)\b", re.I), "PT", "America/Los_Angeles"),
-    (re.compile(r"\b(?:CT|CDT|CST|Central\s+(?:Daylight|Standard)?\s*Time|Chicago\s+time)\b", re.I), "CT", "America/Chicago"),
-    (re.compile(r"\b(?:MT|MDT|MST|Mountain\s+(?:Daylight|Standard)?\s*Time|Denver\s+time)\b", re.I), "MT", "America/Denver"),
-    (re.compile(r"\b(?:UTC|GMT|Coordinated\s+Universal\s+Time)\b", re.I), "UTC", "UTC"),
-    (re.compile(r"\b(?:CET|CEST|Central\s+European\s+(?:Summer\s+)?Time)\b", re.I), "CET", "Europe/Paris"),
-    (re.compile(r"\b(?:EET|EEST|Eastern\s+European\s+(?:Summer\s+)?Time)\b", re.I), "EET", "Europe/Helsinki"),
-    (re.compile(r"\b(?:IRST|Iran\s+Standard\s+Time)\b", re.I), "IRST", "Asia/Tehran"),
-    (re.compile(r"\b(?:JST|Japan\s+Standard\s+Time)\b", re.I), "JST", "Asia/Tokyo"),
-    (re.compile(r"\b(?:HKT|Hong\s+Kong\s+Time)\b", re.I), "HKT", "Asia/Hong_Kong"),
-    (re.compile(r"\b(?:KST|Korea\s+Standard\s+Time)\b", re.I), "KST", "Asia/Seoul"),
+    (re.compile(rf"{_CLK_TZ_PRE}(?:ET|EDT|EST|Eastern\s+(?:Daylight|Standard)?\s*Time|New\s+York\s+time)\b", re.I), "ET", "America/New_York"),
+    (re.compile(rf"{_CLK_TZ_PRE}(?:PT|PDT|PST|Pacific\s+(?:Daylight|Standard)?\s*Time|Los\s+Angeles\s+time)\b", re.I), "PT", "America/Los_Angeles"),
+    (re.compile(rf"{_CLK_TZ_PRE}(?:CT|CDT|Central\s+(?:Daylight|Standard)?\s*Time|Chicago\s+time)\b", re.I), "CT", "America/Chicago"),
+    (re.compile(r"\bChina\s+Standard\s+Time\b", re.I), "CST_CN", "Asia/Shanghai"),
+    (re.compile(rf"{_CLK_TZ_PRE}(?:MT|MDT|MST|Mountain\s+(?:Daylight|Standard)?\s*Time|Denver\s+time)\b", re.I), "MT", "America/Denver"),
+    (re.compile(rf"{_CLK_TZ_PRE}(?:UTC|GMT)(?!\s*[+\-\u2212]\s*\d)|\bCoordinated\s+Universal\s+Time\b", re.I), "UTC", "UTC"),
+    (re.compile(rf"{_CLK_TZ_PRE}(?:BST|British\s+Summer\s+Time)\b", re.I), "BST", "Europe/London"),
+    (re.compile(rf"{_CLK_TZ_PRE}(?:CET|CEST|Central\s+European\s+(?:Summer\s+)?Time)\b", re.I), "CET", "Europe/Paris"),
+    (re.compile(rf"{_CLK_TZ_PRE}(?:EET|EEST|Eastern\s+European\s+(?:Summer\s+)?Time)\b", re.I), "EET", "Europe/Helsinki"),
+    (re.compile(r"(?-i:\bWET\b)|\b(?:WEST|Western\s+European\s+(?:Summer\s+)?Time)\b", re.I), "WET", "Europe/Lisbon"),
+    (re.compile(r"\b(?:IRST|IRDT|Iran\s+(?:Daylight|Standard)?\s*Time)\b", re.I), "IRST", "Asia/Tehran"),
+    (re.compile(rf"{_CLK_TZ_PRE}(?:JST|Japan\s+Standard\s+Time)\b", re.I), "JST", "Asia/Tokyo"),
+    (re.compile(rf"{_CLK_TZ_PRE}(?:HKT|Hong\s+Kong\s+Time)\b", re.I), "HKT", "Asia/Hong_Kong"),
+    (re.compile(rf"{_CLK_TZ_PRE}(?:KST|Korea\s+Standard\s+Time)\b", re.I), "KST", "Asia/Seoul"),
+    (re.compile(rf"{_CLK_TZ_PRE}(?:AEST|AEDT|Australian\s+Eastern\s+(?:Daylight|Standard)?\s*Time)\b", re.I), "AET", "Australia/Sydney"),
+    (re.compile(r"\b(?:NZST|NZDT|New\s+Zealand\s+(?:Daylight|Standard)?\s*Time)\b", re.I), "NZT", "Pacific/Auckland"),
+    (re.compile(r"(?-i:\bART\b)|\bArgentina\s+(?:Standard\s+)?Time\b", re.I), "ART", "America/Argentina/Buenos_Aires"),
+    (re.compile(r"(?-i:\bBRT\b)|\bBras[ií]lia\s+(?:Summer\s+)?Time\b", re.I), "BRT", "America/Sao_Paulo"),
+    (re.compile(rf"(?-i:{_CLK_TZ_PRE}SGT\b)|\bSingapore\s+(?:Standard\s+)?Time\b", re.I), "SGT", "Asia/Singapore"),
+    (re.compile(r"(?-i:\bTRT\b)|\bTurkey\s+Time\b", re.I), "TRT", "Europe/Istanbul"),
+    (re.compile(r"(?-i:\bMSK\b)|\bMoscow\s+(?:Standard\s+)?Time\b", re.I), "MSK", "Europe/Moscow"),
+    (re.compile(r"(?-i:\bIDT\b)|\bIsrael\s+(?:Daylight|Standard)?\s*Time\b", re.I), "IST_IL", "Asia/Jerusalem"),
+    (re.compile(r"\bIndia\s+Standard\s+Time\b", re.I), "IST_IN", "Asia/Kolkata"),
+    (re.compile(r"(?-i:\bGST\b)|\bGulf\s+Standard\s+Time\b", re.I), "GST", "Asia/Dubai"),
+    (re.compile(r"(?-i:\bMYT\b)|\bMalaysia\s+(?:Standard\s+)?Time\b", re.I), "MYT", "Asia/Kuala_Lumpur"),
+    (re.compile(r"(?-i:\bPHT\b)|\bPhilippine\s+(?:Standard\s+)?Time\b", re.I), "PHT", "Asia/Manila"),
+    (re.compile(r"(?-i:\bPKT\b)|\bPakistan\s+Standard\s+Time\b", re.I), "PKT", "Asia/Karachi"),
+    (re.compile(r"\bArabia\s+Standard\s+Time\b", re.I), "AST_SA", "Asia/Riyadh"),
+    (re.compile(r"\bAtlantic\s+Standard\s+Time\b", re.I), "AST_CA", "America/Halifax"),
 )
+_CST_BARE_RE = re.compile(r"\bCST\b", re.I)
+_CST_CHINA_CTX_RE = re.compile(
+    r"\b(?:ZSPD|ZBAA|ZSJN|ZHCC|ZUUU|ZHHH|ZUCK|ZGGG|ZGSZ|ZSQD|RCSS|Shanghai|Beijing|Taipei|China|Jinan|Zhengzhou|Chengdu|Wuhan|Chongqing|Guangzhou|Shenzhen|Qingdao)\b",
+    re.I,
+)
+_IST_BARE_RE = re.compile(r"(?-i:\bIST\b)")
+_AST_BARE_RE = re.compile(r"(?-i:\bAST\b)")
+_TZ_SIGNED_OFFSET_RE = re.compile(
+    r"\b(?:UTC|GMT)\s*(?P<sign>[+\-\u2212])\s*(?P<hr>\d{1,2})(?::(?P<mn>\d{2}))?\b",
+    re.I,
+)
+_TZ_VAGUE_TIME_RE = re.compile(
+    r"\b(?:local|solar|apparent|sidereal|wall[-\s]?clock|standard|daylight(?:\s+saving)?|summer|winter|greenwich\s+mean|universal)\s+time\b",
+    re.I,
+)
+_TZ_NON_PLACE_WORDS = frozenset({
+    "the", "this", "that", "any", "first", "last", "next", "real", "full", "half",
+    "extra", "stoppage", "injury", "over", "part", "prime", "settlement", "closing",
+    "cutoff", "market", "start", "end", "run", "lead", "one", "some", "all", "long",
+    "short", "every", "each", "same", "good", "high", "hard", "due", "record", "double",
+    "night", "day", "resolution", "elapsed", "total", "average", "mean", "exact", "official",
+    "no", "time", "question", "advance", "line", "place", "order", "effect",
+})
+_TZ_CAP_PLACE_TIME_RE = re.compile(r"(?-i:\b([A-Z][a-z]{2,}(?:\s+[A-Z][a-z]{2,}){0,2})\s+time\b)")
+_TZ_PREP_TIME_RE = re.compile(r"\b(?:in|per|at)\s+(?:the\s+)?([a-z]{2,})\s+time\b", re.I)
+_PAYOUT_VERB_OR_OP_PAT = (
+    r"(?:(?:\b(?:resolv(?:e|es|ed)|settl(?:e|es|ed)|count(?:s|ed)?|pa(?:y|ys|id|ying)(?:\s+out)?|"
+    r"yield(?:s|ed|ing)?|return(?:s|ed|ing)?|redeem(?:s|ed|ing)?|refund(?:s|ed|ing)?|award(?:s|ed|ing)?|worth|"
+    r"forfeit(?:s|ed|ing)?|nullif(?:y|ies|ied)|disqualif(?:y|ies|ied)|void(?:s|ed)?|invalidat(?:e|es|ed)|"
+    r"payout(?:\s+is)?|payoff(?:\s+is)?|is|are|was|were|be|will\s+be|remains?)\b\s*)"
+    r"|(?:(?<!\bstrike\s)(?<!\bprice\s)(?<!\btarget\s)(?<!\blevel\s)(?!(?<=\d):\d{2}):|=|->|=>)\s*)"
+    r"(?:(?:as|to|at|for|an?|the)\s+|(?:resolved|settled|paid(?:\s+out)?|redeemed|refunded)\s+(?:as|to|at|for)\s+)*"
+)
+_STRICT_PAYOUT_VERB_OR_OP_PAT = (
+    r"(?:(?:\b(?:pa(?:y|ys|id|ying)(?:\s+out)?|yield(?:s|ed|ing)?|return(?:s|ed|ing)?|redeem(?:s|ed|ing)?|refund(?:s|ed|ing)?|award(?:s|ed|ing)?|worth|"
+    r"forfeit(?:s|ed|ing)?|nullif(?:y|ies|ied)|disqualif(?:y|ies|ied)|void(?:s|ed)?|invalidat(?:e|es|ed)|"
+    r"payout(?:\s+is)?|payoff(?:\s+is)?|settl(?:e|es|ed)(?:\s+(?:at|for|as|to))?|resolv(?:e|es|ed)(?:\s+(?:at|for|as|to))?)\b\s*)"
+    r"|(?:(?<!\bstrike\s)(?<!\bprice\s)(?<!\btarget\s)(?<!\blevel\s)(?<!\brate\s)(?<!\bcpi\s)(?<!\byield\s)(?!(?<=\d):\d{2}):|=|->|=>)\s*)"
+    r"(?:(?:as|to|at|for|an?|the)\s+|(?:resolved|settled|paid(?:\s+out)?|redeemed|refunded)\s+(?:as|to|at|for)\s+)*"
+)
+_PAYOUT_UNIT_GUARD_PAT = (
+    r"(?!\s*(?:°|degrees?\b|[fc]\b|%|percent(?:age)?(?=\W|$)|inches?|inch|in\.|mm|cm|bps|basis\s+points|"
+    r"trillion|billion|million|thousand|[kmbt]\b|"
+    r"or\s+(?:higher|above|more|greater|lower|below|less)|"
+    r"and\s+|inclusive|excluded|exclusive))"
+)
+_PAYOUT_UNIT_GUARD_NO_PCT_PAT = (
+    r"(?!\s*(?:°|degrees?\b|[fc]\b|inches?|inch|in\.|mm|cm|bps|basis\s+points|"
+    r"trillion|billion|million|thousand|[kmbt]\b|"
+    r"or\s+(?:higher|above|more|greater|lower|below|less)|"
+    r"and\s+|inclusive|excluded|exclusive))"
+)
+_PCT_PAYOUT_VAL_PAT = r"(?:0(?:\.0+)?|(?!100(?:\.0+)?(?:\s*(?:%|percent(?:age)?(?=\W|$))))\d+(?:\.\d+)?)\s*(?:%|percent(?:age)?(?=\W|$))(?!\s*or\s+(?:higher|above|more|greater|lower|below|less))"
+_FRAC_PAYOUT_VAL_PAT = r"(?:[1-9]\d*\s*/\s*[1-9]\d*(?=\W|$)|[\u00bc-\u00be\u2150-\u215e])"
+_CENTS_VAL_PAT = r"(?<!°)(?<![\d.])\d+(?:\.\d+)?(?:\s*(?:cents?\b|¢)|(?-i:c(?=\W|$)))"
+_NONBINARY_PAYOUT_RE = re.compile(
+    rf"{_PAYOUT_VERB_OR_OP_PAT}"
+    rf"(?:\$?0\.(?!0+\b)\d+(?=\W|$){_PAYOUT_UNIT_GUARD_PAT}"
+    rf"|{_CENTS_VAL_PAT})"
+    rf"|{_STRICT_PAYOUT_VERB_OR_OP_PAT}(?:{_PCT_PAYOUT_VAL_PAT}|{_FRAC_PAYOUT_VAL_PAT}|\$?0\.(?!0+\b)\d+(?=\W|$){_PAYOUT_UNIT_GUARD_NO_PCT_PAT})"
+    rf"|(?<!\$)(?<![\d.])0\.(?!0+\b)\d+(?=\W|$){_PAYOUT_UNIT_GUARD_PAT}"
+    rf"|(?<!°)(?:^|\W)\d+(?:\.\d+)?\s*cents?\b|¢|(?<!°)(?-i:(?:^|\W)\d+(?:\.\d+)?c(?=\W|$))"
+    rf"|(?:^|\W)(?:{_PCT_PAYOUT_VAL_PAT}\s+(?:payout|payoff|settlement|return|yield|value|shares?|resolution|outcome)\b|{_FRAC_PAYOUT_VAL_PAT})"
+    rf"|(?:^|\W)(?:n/a|unknown|undetermined)(?=\W|$)"
+    rf"|\b(?:worth\s+nothing|forfeit(?:s|ed|ing)?|nullif(?:y|ies|ied)|disqualif(?:y|ies|ied)|"
+    rf"push(?:es|ed|ing)?|tie[sd]?|tying|draws?|drawn|half(?!\s*[-\s]?degrees?\b)|worthless)\b",
+    re.I,
+)
+_ZERO_PAYOFF_CLAUSE_RE = re.compile(
+    rf"{_PAYOUT_VERB_OR_OP_PAT}"
+    rf"(?:[\"']?(?:false|zero|nothing|nil|none|worthless|n/a|unknown|undetermined|50[\s/-]*50|half(?!\s*[-\s]?degrees?\b)|push(?:es|ed|ing)?|tie[sd]?|tying|draws?|drawn)(?=\W|$)"
+    rf"|\$0(?:\.\d+)?(?=\W|$){_PAYOUT_UNIT_GUARD_PAT}"
+    rf"|(?<![\d.])0(?:\.\d+)?(?=\W|$){_PAYOUT_UNIT_GUARD_PAT}"
+    rf"|{_CENTS_VAL_PAT})"
+    rf"|{_STRICT_PAYOUT_VERB_OR_OP_PAT}(?:{_PCT_PAYOUT_VAL_PAT}|{_FRAC_PAYOUT_VAL_PAT}|\$?0(?:\.\d+)?(?=\W|$){_PAYOUT_UNIT_GUARD_NO_PCT_PAT})"
+    rf"|(?:^|\W)(?:no|zero|nothing|nil|worthless|\$0(?:\.\d+)?|0(?:\.\d+)?|{_PCT_PAYOUT_VAL_PAT}|{_FRAC_PAYOUT_VAL_PAT})\s+(?:resolution|outcome|pay(?:out|off)|settlement|return|yield|value|shares?)\b"
+    rf"|(?:^|\W)(?:{_FRAC_PAYOUT_VAL_PAT}|n/a(?=\W|$))"
+    rf"|\b(?:worth\s+nothing|forfeit(?:s|ed|ing)?|nullif(?:y|ies|ied)|disqualif(?:y|ies|ied)|refund(?:s|ed)?|worthless)\b",
+    re.I,
+)
+_DESC_PROMO_NEG_RE = re.compile(
+    r"\b(?:not|cannot|never|neither|nor|without|exclud\w*|exclusiv\w*|unless|except\w*|other\s+than|"
+    r"non[-\s]?inclusive|false|nothing|nil|none|worthless|unknown|undetermined|void\w*|invalid\w*|ineligibl\w*|disqualif\w*|nullif\w*|forfeit\w*|zeroed|fail(?:s|ed|ing)?\s+to|"
+    r"50[\s/-]*50|half(?!\s*[-\s]?degrees?\b)|push(?:es|ed|ing)?|tie[sd]?|tying|draws?|drawn|refund\w*|"
+    r"strictly\s*(?:(?:above|over|below|under|greater|higher|more|less|lower|between)\b|[<>]))\b"
+    rf"|(?<!\$)(?<![\d.])0\.(?!0+\b)\d+(?=\W|$){_PAYOUT_UNIT_GUARD_PAT}"
+    r"|(?<!°)(?:^|\W)\d+(?:\.\d+)?\s*(?:cents?\b|¢(?=\W|$))|(?<!°)(?-i:(?:^|\W)\d+(?:\.\d+)?c(?=\W|$))"
+    rf"|(?:^|\W)(?:{_FRAC_PAYOUT_VAL_PAT}|n/a(?=\W|$))"
+    r"|n['’]t\b"
+    rf"|{_PAYOUT_VERB_OR_OP_PAT}"
+    rf"(?:[\"']?(?:no|false|zero|nothing|nil|none|worthless|n/a|unknown|undetermined|50[\s/-]*50|half(?!\s*[-\s]?degrees?\b)|push(?:es|ed|ing)?|tie[sd]?|tying|draws?|drawn)(?=\W|$)"
+    rf"|\$0(?:\.\d+)?(?=\W|$){_PAYOUT_UNIT_GUARD_PAT}"
+    rf"|(?<![\d.])0(?:\.\d+)?(?=\W|$){_PAYOUT_UNIT_GUARD_PAT}"
+    rf"|{_CENTS_VAL_PAT})"
+    rf"|{_STRICT_PAYOUT_VERB_OR_OP_PAT}(?:{_PCT_PAYOUT_VAL_PAT}|{_FRAC_PAYOUT_VAL_PAT}|\$?0(?:\.\d+)?(?=\W|$){_PAYOUT_UNIT_GUARD_NO_PCT_PAT})"
+    rf"|(?:^|\W)(?:no|zero|nothing|nil|worthless|\$0(?:\.\d+)?|0(?:\.\d+)?|{_PCT_PAYOUT_VAL_PAT}|{_FRAC_PAYOUT_VAL_PAT})\s+(?:resolution|outcome|pay(?:out|off)|settlement|return|yield|value|shares?)\b"
+    r"|\bno\s+if\b",
+    re.I,
+)
+_BOUNDARY_WORD_RE = re.compile(
+    r"\b(?:exact(?:ly)?|equal(?:s|\s+to)?|tie|boundary|endpoint|same\s+(?:price|value|temp(?:erature)?|level))\b",
+    re.I,
+)
+_LINKING_VERB_OPT_RE = r"(?:\s+(?:is|are|be|was|were|will\s+be|remains?|counts?\s+as))?"
+_DESC_CANON_CANCEL_BOILERPLATE_RE = re.compile(
+    r"^\s*(?:note\s*:\s*)?(?:in\s+the\s+event\s+(?:of|that)\s+)?"
+    r"(?:(?:if\s+(?:the\s+)?(?:event|market|game|match|contest|race|session|trading|exchange|source|oracle)?\s*"
+    r"(?:is\s+)?(?:cancel(?:l?ed)?|postponed|abandoned|suspended|interrupted|halted|delayed|rescheduled|unavailable|void(?:ed)?|not\s+completed|not\s+held|no\s+acceptable\s+data)"
+    r"(?:\s+or\s+(?:cancel(?:l?ed)?|postponed|abandoned|suspended|interrupted|halted|delayed|rescheduled|unavailable|void(?:ed)?|not\s+completed|not\s+held))*)"
+    r"|(?:cancel(?:l?ed)?|postponed|abandoned|interrupted|halted|void(?:ed)?))\s*,?\s*"
+    r"(?:this\s+market\s+)?(?:will\s+)?(?:void(?:\s+and\s+refund(?:\s+shares)?)?"
+    r"|resolv(?:e|es|ed)\s+(?:to\s+|as\s+)?(?:yes|no|50[\s/-]*50))\s*$",
+    re.I,
+)
+_DESC_NO_SUBSPLIT_RE = re.compile(
+    r",\s*(?=(?:(?:and|or)\s+)?(?:\b(?:below|under|above|over|less\s+than|lower\s+than|greater\s+than|higher\s+than|more\s+than|"
+    r"at\s+or\s+(?:below|above)|otherwise|else|if|resolv(?:e|es|ed)|settl(?:e|es|ed)|counts?|pays?)\b|<=|>=|<|>))",
+    re.I,
+)
+
+
+_DLS_INEQ_TRANS = str.maketrans({
+    "\u2a7d": "\u2264", "\u2266": "\u2264",
+    "\u2a7e": "\u2265", "\u2267": "\u2265",
+})
+
+
+def _canon_desc_text_for_guards(text: str) -> str:
+    s = str(text or "")
+    s = re.sub(r"[\u200b-\u200f\ufeff\u00ad\u2060]+", "", s)
+    s = s.translate(_DLS_INEQ_TRANS).translate(str.maketrans({
+        "\u2212": "-", "\u2010": "-", "\u2011": "-", "\u2012": "-", "\u2013": "-", "\u2014": "-", "\u2015": "-",
+        "\u2018": "'", "\u2019": "'", "\u201c": '"', "\u201d": '"', "\u00a0": " ",
+    }))
+    return re.sub(r"\s+", " ", s).strip()
+
+
+_DLS_OUT_SUBJ_WORD_PAT = (
+    r"(?:(?!(?:if|when|where|whenever|unless|while|whereas|provided|assuming|"
+    r"at|for|on|by|below|under|above|over|less|lower|greater|higher|more|"
+    r"between|from|to|until|thru|through|exact(?:ly)?|equal(?:s|\s+to)?)\b)[a-z]+(?:'s)?\s+)"
+)
+_DLS_OUT_VERB_PAT = (
+    r"(?:(?:will|shall|does|would|can|may)\s+)?"
+    r"(?:resolv(?:e|es|ed)|settl(?:e|es|ed)|count(?:s|ed)?|pa(?:y|ys|id)(?:\s+out)?|"
+    r"yield(?:s|ed)?|return(?:s|ed)?|redeem(?:s|ed)?|worth|is|are|be|will\s+be)\s+"
+    r"(?:as\s+|to\s+|at\s+|for\s+|an?\s+|the\s+|(?:resolved|settled|paid(?:\s+out)?)\s+(?:as|to|at|for)\s+)*"
+)
+_DLS_OUT_TOK_PAT = r"(?:yes|true|no|false|zero|(?<![\d.,])\$?[01](?:\.0+)?(?![\d.])(?!\s*/\s*\d))"
+_DLS_OUTCOME_OR_VERB_RE = re.compile(
+    r"\b(?:yes|true|no|false|zero|resolv\w*|settl\w*|pa(?:y|ys|id)|yield\w*|return\w*|redeem\w*|worth)\b|(?<![\d.,])\$?[01](?:\.0+)?(?![\d.])",
+    re.I,
+)
+
+
+_DLS_OUTCOME_HEAD_RE = re.compile(
+    rf"^\s*(?:note\s*:\s*)?(?:(?:this|the)\s+)?(?:"
+    rf"{_DLS_OUT_SUBJ_WORD_PAT}{{0,3}}{_DLS_OUT_VERB_PAT}{_DLS_OUT_TOK_PAT}"
+    rf"|(?:(?:market|contract|question|position|outcome|result|payout|payoff|settlement|return|resolution)\s*[:=]\s*)?"
+    rf"(?:yes|true|no|false|zero)(?!\s+(?:shares?|tokens?|contracts?|position|side|holders?|later|earlier|more|less|higher|lower|greater|fewer|other)\b)"
+    rf"|(?:market|contract|question|position|outcome|result|payout|payoff|settlement|return|resolution)\s*[:=]\s*\$?[01](?:\.0+)?(?![\d.])(?!\s*/\s*\d)"
+    rf")(?:\s+(?:payout|payoff|settlement|return|resolution))?(?=\W|$)",
+    re.I,
+)
+_DLS_ATTR_TZ_PREP_RE = re.compile(
+    r"^(?:per|via|by|in|at|as|on|for|with|through|thru|under|using|"
+    r"based\s+on|according\s+to|from|during|"
+    r"only\s+(?:per|via|by|in|at|as|on|for|with|through|thru|under|using|based\s+on|according\s+to|from|during))\b",
+    re.I,
+)
+_DLS_OUTCOME_COND_OR_THRESH_RE = re.compile(
+    r"\b(?:if|when|where|whenever|unless|provided|assuming|except\w*|otherwise|else|satisf(?:y|ies|ied)|"
+    r"above|below|over|under|greater|higher|more|less|lower|least|most|exceed\w*|between|"
+    r"inclusive|exclusive|excluded|excluding|not\s+includ\w*|non[-\s]?inclusive|exact(?:ly)?|equal(?:s|\s+to)?|"
+    r"strictly|bound|endpoint|reach(?:es)?|hit(?:s)?|touch(?:es)?|dip(?:s)?|drop(?:s)?|fall(?:s)?|"
+    r"inches|inch|mm|cm)\b|[><≤≥⩾⩽≧≦\u2a00-\u2aff$%°]|\b\d{1,3}(?:,\d{3})+"
+    r"|(?:(?:\b(?:at|for|on|with|as|by)\b|,)\s*)(?!20\d{2}(?![\d.]))(?!(?:1|5|15|30)m\b|(?:1|4)h\b)-?\d+(?:\.\d+)?(?![\d.]|[:/\-]\d|\s*(?:a\.?m\.?|p\.?m\.?)\b|\s*(?:st|nd|rd|th)?\s*(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)\b)",
+    re.I,
+)
+_DLS_OBS_SPEC_NOUN_RE = re.compile(
+    r"\b(?:candle|snapshot|summary|observation|observations|report|reports|announcement|statement|"
+    r"fdv|market\s+cap(?:italization)?|close\s+price|closing\s+(?:price|snapshot)|settlement\s+price|"
+    r"spot\s+price|1m|1-minute|5m|15m|1h|4h|tenths?|t-group)\b",
+    re.I,
+)
+_DLS_NON_OUTCOME_FRAG_COMP_RE = re.compile(
+    r"\b(?:above|below|over|under|greater|higher|more|less|lower|least|most|exceed\w*|"
+    r"strictly|between|range|inclusive|including|exclusive|excluded|excluding|not\s+includ\w*|bound|endpoint|"
+    r"reach(?:es)?|hit(?:s)?|touch(?:es)?|dip(?:s)?|drop(?:s)?|fall(?:s)?)\b|[><≤≥\u2a00-\u2aff]",
+    re.I,
+)
+
+
+def _is_unconditioned_outcome_fragment_dls(seg: str, *, allow_obs_spec: bool = True) -> bool:
+    s = (seg or "").translate(_DLS_INEQ_TRANS).strip()
+    if not s:
+        return False
+    if _STANDALONE_OUTCOME_PREFIX_RE.match(s):
+        return True
+    m_head = _DLS_OUTCOME_HEAD_RE.match(s)
+    if not m_head:
+        return False
+    tail = s[m_head.end():].strip(" ,:.")
+    while tail:
+        t_next = tail.lstrip(" -\u2013\u2014\u2212").strip(" ,:")
+        if len(t_next) >= 2 and t_next[0] in ("(", "["):
+            open_ch = t_next[0]
+            close_ch = ")" if open_ch == "(" else "]"
+            depth = 0
+            match_idx = -1
+            for i_ch, ch in enumerate(t_next):
+                if ch == open_ch:
+                    depth += 1
+                elif ch == close_ch:
+                    depth -= 1
+                    if depth == 0:
+                        match_idx = i_ch
+                        break
+            if match_idx > 0:
+                if match_idx == len(t_next) - 1:
+                    t_next = t_next[1:-1].strip(" ,:")
+                else:
+                    inner = t_next[1:match_idx].strip(" ,:")
+                    rest = t_next[match_idx + 1:].strip(" ,:")
+                    if (
+                        inner
+                        and _DLS_ATTR_TZ_PREP_RE.match(inner)
+                        and not _DLS_OUTCOME_COND_OR_THRESH_RE.search(inner)
+                        and (allow_obs_spec or not _DLS_OBS_SPEC_NOUN_RE.search(inner))
+                    ):
+                        t_next = rest
+        if t_next == tail:
+            break
+        tail = t_next
+    if not tail:
+        return True
+    if not _DLS_ATTR_TZ_PREP_RE.match(tail):
+        return False
+    if _DLS_OUTCOME_COND_OR_THRESH_RE.search(tail):
+        return False
+    if (not allow_obs_spec) and _DLS_OBS_SPEC_NOUN_RE.search(tail):
+        return False
+    return True
+
+
+def _dls_merge_fragment_list(raw_segs: Sequence[str]) -> List[str]:
+    """Merges standalone/unconditioned outcome fragments (`Resolves YES`, `Resolves YES per Binance`, `Payout is $0`, etc.) with adjacent condition fragments in both `[cond, outcome]` and `[outcome, cond]` orders."""
+    filtered = [s.strip() for s in raw_segs if s and s.strip()]
+    pass1: List[str] = []
+    for seg in filtered:
+        if (
+            pass1
+            and not _DESC_CANON_CANCEL_BOILERPLATE_RE.match(seg)
+            and _is_unconditioned_outcome_fragment_dls(seg)
+            and not _DESC_CANON_CANCEL_BOILERPLATE_RE.match(pass1[-1])
+            and not _is_unconditioned_outcome_fragment_dls(pass1[-1])
+            and not _DLS_OUTCOME_OR_VERB_RE.search(pass1[-1])
+        ):
+            pass1[-1] = f"{pass1[-1]}, {seg}"
+        else:
+            pass1.append(seg)
+    pass2: List[str] = []
+    idx = 0
+    while idx < len(pass1):
+        cur = pass1[idx]
+        if (
+            idx + 1 < len(pass1)
+            and not _DESC_CANON_CANCEL_BOILERPLATE_RE.match(cur)
+            and _is_unconditioned_outcome_fragment_dls(cur)
+            and not _DESC_CANON_CANCEL_BOILERPLATE_RE.match(pass1[idx + 1])
+            and not _DLS_OUTCOME_OR_VERB_RE.search(pass1[idx + 1])
+            and not re.search(r"\b(?:upper|lower)\s+(?:bound|endpoint)\b", pass1[idx + 1], re.I)
+        ):
+            pass1[idx + 1] = f"{cur}, {pass1[idx + 1]}"
+            idx += 1
+            continue
+        pass2.append(cur)
+        idx += 1
+    return pass2
+
+
+def _iter_desc_clauses_with_parens(desc_txt: str) -> List[str]:
+    out: List[str] = []
+    for cl in re.split(r"\.(?!\d)|[!?;|\n]", desc_txt):
+        cs = cl.strip()
+        if cs:
+            out.append(cs)
+    for pm in re.finditer(r"\(([^)]*)\)", desc_txt):
+        ps = pm.group(1).strip()
+        if ps:
+            out.append(ps)
+    return out
+
+
+def _iter_dls_merged_clauses_with_parens(desc_txt: str) -> List[str]:
+    outer = _dls_merge_fragment_list(re.split(r"\.(?!\d)|[!?;\n|~\u2022]", desc_txt))
+    parens: List[str] = []
+    for pm in re.finditer(r"\(([^)]*)\)", desc_txt):
+        ps = pm.group(1).strip()
+        if ps:
+            parens.extend(_dls_merge_fragment_list(re.split(r"\.(?!\d)|[!?;\n|~\u2022]", ps)))
+    return outer + parens
+
+
+def _has_boundary_excl_or_neg(desc_txt: str, vp_pat: str, direction: str) -> bool:
+    desc_txt = (desc_txt or "").translate(_DLS_INEQ_TRANS)
+    opp_pre = (
+        r"(?:(?<!at\s)(?<!equal\s)(?<!to\s)(?<!or\s)\b(?:below|under|less\s+than|lower\s+than)\s*|(?<![<>!=])<(?!=)\s*)"
+        if direction == "UP"
+        else r"(?:(?<!at\s)(?<!equal\s)(?<!to\s)(?<!or\s)\b(?:above|over|greater\s+than|higher\s+than|more\s+than)\s*|(?<![-<>!=])>(?!=)\s*)"
+    )
+    same_strict_re = (
+        r"\bstrictly\s*(?:(?:above|over|greater\s+than|higher\s+than|more\s+than)\b|>=?|≥|⩾)"
+        if direction == "UP"
+        else r"\bstrictly\s*(?:(?:below|under|less\s+than|lower\s+than)\b|<=?|≤|⩽)"
+    )
+    excl_re = re.compile(
+        rf"(?:exclusive\s+of|not\s+inclusive\s+of|excluding|not\s+including|excludes?)\s+(?:exact(?:ly)?\s+)?{vp_pat}"
+        rf"|(?:exact(?:ly)?\s+)?{vp_pat}(?:\s*\(\s*|{_LINKING_VERB_OPT_RE}\s+)(?:exclusive|excluded|not\s+inclusive|not\s+included|non[-\s]?inclusive)\b"
+        rf"|{vp_pat}\s+(?:will|shall|does)\s+not\s+(?:be\s+included|count)\b",
+        re.I,
+    )
+    vp_re = re.compile(vp_pat, re.I)
+    opp_vp_re = re.compile(rf"{opp_pre}{vp_pat}", re.I)
+    exact_vp_re = re.compile(
+        rf"(?:exact(?:ly)?|equal(?:s|\s+to)?|at\s+or\s+equal\s+to)\s+{vp_pat}|{vp_pat}\s+exact(?:ly)?\b",
+        re.I,
+    )
+    incl_disj_vp_re = re.compile(
+        rf"(?:\bor\b|\band\b|,|\(|\binclud(?:e|es|ed|ing)\b|\binclusive\s+of\b)\s*(?:\(\s*)?(?:exact(?:ly)?\s*)?{vp_pat}",
+        re.I,
+    )
+    for cl_raw in _dls_merge_fragment_list(re.split(r"\.(?!\d)|[!?;\n|~\u2022]", desc_txt)):
+        cl = cl_raw.strip()
+        if not cl or _DESC_CANON_CANCEL_BOILERPLATE_RE.match(cl):
+            continue
+        sub_clauses = [sc for sc, _ in _dls_split_subclauses(cl) if sc]
+        for idx_sc, sub_cl in enumerate(sub_clauses):
+            has_neg_sc = bool(_DESC_PROMO_NEG_RE.search(sub_cl))
+            if not has_neg_sc:
+                if (
+                    idx_sc > 0
+                    and _DESC_PROMO_NEG_RE.search(sub_clauses[idx_sc - 1])
+                    and not re.search(r"\b(?:yes|true|otherwise|else|resolv(?:e|es|ed)|settl(?:e|es|ed)|pa(?:y|ys|id)|counts?|wins?|satisf(?:y|ies|ied)|qualif(?:y|ies|ied))\b|\$?1(?:\.0+)?(?![\d.])", sub_cl, re.I)
+                    and not re.search(r"\b(?:yes|true)\b", sub_clauses[idx_sc - 1], re.I)
+                ):
+                    has_neg_sc = True
+                elif (
+                    idx_sc + 1 < len(sub_clauses)
+                    and _DESC_PROMO_NEG_RE.search(sub_clauses[idx_sc + 1])
+                    and not re.search(r"\b(?:yes|true|otherwise|else|resolv(?:e|es|ed)|settl(?:e|es|ed)|pa(?:y|ys|id)|counts?|wins?)\b", sub_cl, re.I)
+                    and not re.search(r"\b(?:yes|true)\b", sub_clauses[idx_sc + 1], re.I)
+                ):
+                    has_neg_sc = True
+            is_opp_no_sc = bool(
+                has_neg_sc
+                and opp_vp_re.search(sub_cl)
+                and not re.search(r"\b(?:yes|true)\b", sub_cl, re.I)
+            )
+            if excl_re.search(sub_cl) and not is_opp_no_sc:
+                return True
+            if re.search(same_strict_re, sub_cl, re.I) and not re.search(rf"\bnot\s+{same_strict_re}", sub_cl, re.I):
+                return True
+            if not has_neg_sc:
+                continue
+            if _BOUNDARY_WORD_RE.search(sub_cl) and (vp_re.search(sub_cl) or not opp_vp_re.search(sub_cl)):
+                return True
+            if incl_disj_vp_re.search(sub_cl):
+                return True
+            sub_cl_m = _ZERO_PAYOFF_CLAUSE_RE.sub(" ", sub_cl)
+            sub_cl_opp = opp_vp_re.sub(" ", excl_re.sub(" ", sub_cl_m) if is_opp_no_sc else sub_cl_m)
+            if vp_re.search(sub_cl_m) and (exact_vp_re.search(sub_cl_m) or vp_re.search(sub_cl_opp)):
+                return True
+    return False
+
+
+def _has_unnegated_desc_promo(desc_txt: str, pat_str: str, boundary_pat: Optional[str] = None) -> bool:
+    desc_txt = (desc_txt or "").translate(_DLS_INEQ_TRANS)
+    desc_no_paren = re.sub(r"\([^)]*\)", " ", desc_txt)
+    if not re.search(pat_str, desc_no_paren, re.I):
+        return False
+    promo_dir = "UP" if re.search(r"higher|above|more|greater|>=|≥|\+", pat_str) else "DN"
+    if boundary_pat and _has_boundary_excl_or_neg(desc_txt, boundary_pat, promo_dir):
+        return False
+    sentences = re.split(r"\.(?!\d)|[!?]", desc_txt)
+    matched_idxs = [i for i, c in enumerate(sentences) if re.search(pat_str, re.sub(r"\([^)]*\)", " ", c), re.I)]
+    if not matched_idxs:
+        return False
+    opp_prefix = (
+        r"(?:(?<!at\s)(?<!equal\s)(?<!to\s)(?<!or\s)\b(?:below|under|less\s+than|lower\s+than)\s*|(?<![<>!=])<(?!=)\s*)"
+        if promo_dir == "UP"
+        else r"(?:(?<!at\s)(?<!equal\s)(?<!to\s)(?<!or\s)\b(?:above|over|greater\s+than|higher\s+than|more\s+than)\s*|(?<![-<>!=])>(?!=)\s*)"
+    )
+    for i in matched_idxs:
+        for sub_s in _DESC_NO_SUBSPLIT_RE.split(sentences[i]):
+            if re.search(pat_str, re.sub(r"\([^)]*\)", " ", sub_s), re.I) and _DESC_PROMO_NEG_RE.search(sub_s):
+                return False
+        if i + 1 < len(sentences):
+            nxt = sentences[i + 1].strip()
+            if re.match(r"^(?:no|not|never|false)\b", nxt, re.I):
+                return False
+            if _DESC_PROMO_NEG_RE.search(nxt) and (
+                _BOUNDARY_WORD_RE.search(nxt)
+                or (
+                    boundary_pat
+                    and re.search(boundary_pat, nxt, re.I)
+                    and re.search(boundary_pat, re.sub(rf"{opp_prefix}{boundary_pat}", " ", nxt, flags=re.I), re.I)
+                )
+            ):
+                return False
+    for cl in _iter_desc_clauses_with_parens(desc_txt):
+        for sub_cl in _DESC_NO_SUBSPLIT_RE.split(cl):
+            if _DESC_PROMO_NEG_RE.search(sub_cl):
+                if _BOUNDARY_WORD_RE.search(sub_cl):
+                    return False
+                if boundary_pat and re.search(boundary_pat, sub_cl, re.I) and re.search(pat_str, sub_cl, re.I):
+                    return False
+    return True
+
+
+def _has_strict_ineq_in_desc(desc_txt: str, vp_pat: str, direction: str, *, check_same: bool = True) -> bool:
+    desc_txt = (desc_txt or "").translate(_DLS_INEQ_TRANS)
+    same_strict = (
+        rf"(?:(?<![-<>!=])>(?!=)\s*{vp_pat}|(?<!at\s)(?<!equal\s)(?<!to\s)(?<!or\s)\b(?:above|over|exceed(?:s|ing)?|in\s+excess\s+of|greater\s+than|higher\s+than|more\s+than)\s+{vp_pat})(?!\s*(?:or\s+(?:higher|above|more|greater|equal(?:\s+to)?)|>=|≥))"
+        if direction == "UP"
+        else rf"(?:(?<![<>!=])<(?!=)\s*{vp_pat}|(?<!at\s)(?<!equal\s)(?<!to\s)(?<!or\s)\b(?:below|under|less\s+than|lower\s+than)\s+{vp_pat})(?!\s*(?:or\s+(?:lower|below|less|equal(?:\s+to)?)|<=|≤))"
+    )
+    opp_strict = (
+        rf"(?:(?<![<>!=])<=?(?!=)\s*{vp_pat}|≤\s*{vp_pat}|\b(?:at\s+most|at\s+or\s+(?:below|lower|less)|equal\s+to\s+or\s+(?:below|lower|less)|(?:less|lower)\s+than\s+or\s+equal\s+to|below|under|less\s+than|lower\s+than)\s+{vp_pat}|{vp_pat}\s*,?\s*(?:or|and)\s+(?:lower|below|less|under|down)\b(?!\s+(?:than\b|\$?-?\d)))"
+        if direction == "UP"
+        else rf"(?:(?<![-<>!=])>=?(?!=)\s*{vp_pat}|≥\s*{vp_pat}|\b(?:at\s+least|at\s+or\s+(?:above|higher|greater|more)|equal\s+to\s+or\s+(?:above|higher|greater|more)|(?:greater|higher|more)\s+than\s+or\s+equal\s+to|above|over|exceed(?:s|ing)?|in\s+excess\s+of|greater\s+than|higher\s+than|more\s+than)\s+{vp_pat}|{vp_pat}\s*(?:\+|,?\s*(?:or|and)\s+(?:higher|above|more|greater|over|up|beyond)\b(?!\s+(?:than\b|\$?-?\d))))"
+    )
+    for cl in _iter_desc_clauses_with_parens(desc_txt):
+        if _DESC_CANON_CANCEL_BOILERPLATE_RE.match(cl):
+            continue
+        sub_cls = _DESC_NO_SUBSPLIT_RE.split(cl)
+        for idx_sc, sub_cl in enumerate(sub_cls):
+            if check_same and re.search(same_strict, sub_cl, re.I):
+                return True
+            if re.search(opp_strict, sub_cl, re.I) and not _DESC_PROMO_NEG_RE.search(sub_cl):
+                if (
+                    idx_sc + 1 < len(sub_cls)
+                    and _DESC_PROMO_NEG_RE.search(sub_cls[idx_sc + 1])
+                    and not re.search(r"\b(?:yes|true)\b", sub_cl, re.I)
+                    and not re.search(r"\b(?:otherwise|else|if|when|where|below|above|under|over)\b", sub_cls[idx_sc + 1], re.I)
+                ):
+                    continue
+                return True
+    return False
+
+
+_DLS_SUBCLAUSE_SPLIT_RE = re.compile(
+    r";\s*"
+    r"|(?:,\s*)?\b(?:while|whereas)\b\s+"
+    r"|,\s+(?:(?:and|or)\s+(?!(?:higher|above|more|greater|over|up|beyond|lower|below|less|under|down)\b(?!\s+(?:than\b|\$?-?\d))))?(?=(?:\b(?:if|when|where|otherwise|else|exact(?:ly)?|below|under|above|over|less|lower|greater|higher|more)\b|\b(?:yes|no|true|false)\s+(?:if|when|where|at|for|on|below|under|above|over|\$?-?\d)\b|\b(?:no|false)\s+(?:below|under|above|over|at|for|on)\b|\b(?:at|for|on)\s+(?:exact\b|\$?-?\d)|\$?-?\d))"
+    r"|(?<!\d),\s*(?=\$)"
+    r"|\s+(?:and|or)\s+(?=\b(?:yes|no|true|false)\s+(?:if|when|where|at|for|on|below|under|above|over|\$?-?\d)\b)"
+    r"|\s+and\s+(?!(?:above|higher|more|greater|over|up|beyond|below|lower|less|under|down)\b)(?=(?:\b(?:at|for|on)\s+(?:exact\b|\$?-?\d)|\bexact(?:ly)?\b|\$-?\d|-?\d+(?:\.\d+)?\s*(?:°|[fc]\b|degrees?|inches|inch|in\.|mm|cm)|\b(?:below|under|above|over|less|lower|greater|higher|more)\s+\$?-?\d))",
+    re.I,
+)
+_STANDALONE_OUTCOME_PREFIX_RE = re.compile(
+    rf"^\s*(?:note\s*:\s*)?(?:(?:this|the)\s+)?(?:"
+    rf"{_DLS_OUT_SUBJ_WORD_PAT}{{0,3}}{_DLS_OUT_VERB_PAT}{_DLS_OUT_TOK_PAT}"
+    rf"|(?:(?:market|contract|question|position|outcome|result|payout|payoff|settlement|return|resolution)\s*[:=]\s*)?"
+    rf"(?:yes|true|no|false|zero)(?!\s+(?:shares?|tokens?|contracts?|position|side|holders?|later|earlier|more|less|higher|lower|greater|fewer|other)\b)"
+    rf"|(?:market|contract|question|position|outcome|result|payout|payoff|settlement|return|resolution)\s*[:=]\s*\$?[01](?:\.0+)?(?![\d.])(?!\s*/\s*\d)"
+    rf")(?:\s+(?:payout|payoff|settlement|return|resolution))?\s*$",
+    re.I,
+)
+
+
+def _dls_split_subclauses(cl: str) -> List[Tuple[str, bool]]:
+    """Splits a clause at true sub-clause boundaries while protecting `between X and Y` and merging standalone outcome fragments in both `[cond, outcome]` and `[outcome, cond]` orders."""
+    cl_prot = re.sub(
+        r"\bbetween\s+\$?-?\d[\d,]*(?:\.\d+)?(?:\s*(?:trillion|billion|million|thousand|[kmbt]|°\s*[fc]|[fc]|inches|inch|in\.|mm|cm|%))?\s+and\s+",
+        lambda m_b: m_b.group(0)[:-4] + "_DLS_AND_ ",
+        cl,
+        flags=re.I,
+    )
+    out: List[Tuple[str, bool]] = []
+    pos = 0
+    joined_or = False
+    for mm in _DLS_SUBCLAUSE_SPLIT_RE.finditer(cl_prot):
+        seg = cl_prot[pos:mm.start()].replace("_DLS_AND_", "and").strip()
+        if seg:
+            out.append((seg, joined_or))
+        sep = mm.group(0)
+        joined_or = bool(re.search(r"\bor\b", sep, re.I))
+        pos = mm.end()
+    tail = cl_prot[pos:].replace("_DLS_AND_", "and").strip()
+    if tail:
+        out.append((tail, joined_or))
+    pass1: List[Tuple[str, bool]] = []
+    for seg_m, jor_m in out:
+        if (
+            pass1
+            and not _DESC_CANON_CANCEL_BOILERPLATE_RE.match(seg_m)
+            and _is_unconditioned_outcome_fragment_dls(seg_m)
+            and not _DESC_CANON_CANCEL_BOILERPLATE_RE.match(pass1[-1][0])
+            and not _is_unconditioned_outcome_fragment_dls(pass1[-1][0])
+            and not _DLS_OUTCOME_OR_VERB_RE.search(pass1[-1][0])
+        ):
+            pass1[-1] = (f"{pass1[-1][0]}, {seg_m}", pass1[-1][1])
+        else:
+            pass1.append((seg_m, jor_m))
+    merged: List[Tuple[str, bool]] = []
+    idx_m = 0
+    while idx_m < len(pass1):
+        seg_m, jor_m = pass1[idx_m]
+        if (
+            idx_m + 1 < len(pass1)
+            and not _DESC_CANON_CANCEL_BOILERPLATE_RE.match(seg_m)
+            and _is_unconditioned_outcome_fragment_dls(seg_m)
+            and not _DESC_CANON_CANCEL_BOILERPLATE_RE.match(pass1[idx_m + 1][0])
+            and not _DLS_OUTCOME_OR_VERB_RE.search(pass1[idx_m + 1][0])
+            and not re.search(r"\b(?:upper|lower)\s+(?:bound|endpoint)\b", pass1[idx_m + 1][0], re.I)
+        ):
+            nxt_seg, nxt_jor = pass1[idx_m + 1]
+            pass1[idx_m + 1] = (f"{seg_m}{', or ' if nxt_jor else ', '}{nxt_seg}", jor_m)
+            idx_m += 1
+            continue
+        merged.append((seg_m, jor_m))
+        idx_m += 1
+    return merged
+
+
+def _mask_dls_non_payout_ones(txt: str) -> str:
+    s = re.sub(
+        rf"\b{_WX_MO_PAT}\.?\s+\d{{1,2}}(?:st|nd|rd|th)?(?:,?\s*20\d{{2}})?\b"
+        rf"|\b\d{{1,2}}(?:st|nd|rd|th)?\s+(?:of\s+)?{_WX_MO_PAT}\.?(?:,?\s*20\d{{2}})?\b"
+        rf"|\b20\d{{2}}-\d{{2}}-\d{{2}}\b",
+        " ",
+        txt,
+        flags=re.I,
+    )
+    s = re.sub(
+        rf"(?<![$.\d])\b\d{{1,2}}(?::\d{{2}}(?::\d{{2}})?|\.\d{{2}})?\s*(?:a\.?m\.?|p\.?m\.?)(?=\b|{_TZ_ABBR_PAT}\b)"
+        r"|\b\d{1,2}:\d{2}(?::\d{2})?\b",
+        " ",
+        s,
+        flags=re.I,
+    )
+    s = re.sub(r"\b1\s*(?:-\s*)?(?:minute|min|hour|hr|day|week|month|year|decimal\s+places?)s?\b", " ", s, flags=re.I)
+    return s
+
+
+def _has_boundary_affirm_yes_dls(
+    fields: Sequence[str],
+    vp_pat: str,
+    direction: str,
+    *,
+    has_boundary_excl: bool = False,
+    is_strict: bool = False,
+    range_strip_pat: Optional[str] = None,
+) -> bool:
+    _strict_neg_la = (
+        r"(?!\s*(?:or\s+(?:equal|at)|>=|<=|≥|≤|inclusive))"
+        if range_strip_pat
+        else r"(?!\s*[,;:(\[]?\s*(?:(?:or\s+)?equal(?:s|\s+to)?|or\s+at|>=|<=|≥|≤|inclusiv\w*|includ(?:e|es|ed|ing)))"
+    )
+    if direction == "UP":
+        same_strict_strip = (
+            rf"(?:(?<!at\s)(?<!equal\s)(?<!to\s)(?<!or\s)(?<!not\s)(?<!no\s)"
+            rf"(?:\bstrictly\s+)?\b(?:above|over|exceed(?:s|ing)?|greater\s+than|higher\s+than|more\s+than)\s*"
+            rf"|(?<![-<>!=])>(?!=)\s*){vp_pat}{_strict_neg_la}"
+        )
+        promo_comp_re = re.compile(
+            rf"(?:\b(?:greater\s+than\s+or\s+equal\s+to|equal\s+to\s+or\s+(?:above|higher|greater|more)|"
+            rf"at\s+or\s+above|at\s+least)\s+|(?:>=|≥)\s*){vp_pat}|"
+            rf"{vp_pat}\s*(?:\+|,?\s*(?:or|and)\s+(?:higher|above|more|greater|over|up|beyond)\b(?!\s+(?:than\b|\$?-?\d)))",
+            re.I,
+        )
+    else:
+        same_strict_strip = (
+            rf"(?:(?<!at\s)(?<!equal\s)(?<!to\s)(?<!or\s)(?<!not\s)(?<!no\s)"
+            rf"(?:\bstrictly\s+)?\b(?:below|under|less\s+than|lower\s+than)\s*"
+            rf"|(?<![<>!=])<(?!=)\s*){vp_pat}{_strict_neg_la}"
+        )
+        promo_comp_re = re.compile(
+            rf"(?:\b(?:less\s+than\s+or\s+equal\s+to|equal\s+to\s+or\s+(?:below|lower|less)|"
+            rf"at\s+or\s+below|at\s+most)\s+|(?:<=|≤)\s*){vp_pat}|"
+            rf"{vp_pat}\s*,?\s*(?:or|and)\s+(?:lower|below|less|under|down)\b(?!\s+(?:than\b|\$?-?\d))",
+            re.I,
+        )
+    bound_cue_re = re.compile(rf"(?:{vp_pat}|\b(?:exact(?:ly)?|boundary|endpoint|tie[sd]?)\b)", re.I)
+    prefix_yes_re = re.compile(
+        r"^\s*(?:note\s*:\s*)?(?:this\s+market\s+(?:is\s+)?)?(?:yes|true|\$?1(?:\.0+)?(?![\d.]))"
+        r"(?:\s*(?:at|for|on|in|if|when|where|[:=]|->|=>|,|\()|(?=\W|$))"
+        r"|(?:^|\W)(?:yes|true|\$?1(?:\.0+)?(?![\d.]))\s*(?:at|for|on|[:=]|->|=>)",
+        re.I,
+    )
+    affirm_word_re = re.compile(
+        r"(?:\b(?:yes|true|count(?:s|ed)?|satisf(?:y|ies|ied)|qualif(?:y|ies|ied)|wins?|won|applies|apply|holds?|held|triggers?|triggered|passes?|passed)\b"
+        r"|\binclusiv\w*\b|\binclud(?:e|es|ed|ing)\b"
+        r"|>=|<=|≥|≤|\b(?:or\s+)?equal(?:s|\s+to)?\b|\bat\s+(?:least|most|or\s+(?:above|below))\b)",
+        re.I,
+    )
+    one_tok_re = re.compile(
+        r"(?<![\d.])\$?1(?:\.0+)?(?![\d.]|\s*(?:trillion|billion|million|thousand|[kmbt]\b|°|degrees?|%|inches|inch|in\.|mm|cm))",
+        re.I,
+    )
+    exact_point_re = re.compile(
+        rf"(?:\b(?:exact(?:ly)?|boundary|endpoint|tie[sd]?)\b|\bat\s+{vp_pat}|"
+        rf"{vp_pat}\s*(?:(?:is|are|was|were|will\s+be|remains?|counts?|satisf(?:y|ies|ied)|qualif(?:y|ies|ied)|wins?|pays?|settles?|resolves?)\b|[:=]|->|=>))",
+        re.I,
+    )
+    for fld in fields:
+        s_f = _canon_desc_text_for_guards(fld or "")
+        if not s_f:
+            continue
+        s_f = re.sub(r"https?://\S+", " ", s_f)
+        _outer_cls = _dls_merge_fragment_list(re.split(r"\.(?!\d)|[!?;|\n~\u2022]", s_f))
+        for cl in _outer_cls + [
+            pm.group(1).strip()
+            for pm in re.finditer(r"\(([^)]*)\)", s_f)
+            if pm.group(1).strip() and not re.match(rf"^\s*includ(?:e|es|ed|ing)\s+{vp_pat}\s*$", pm.group(1).strip(), re.I)
+        ]:
+            if _DESC_CANON_CANCEL_BOILERPLATE_RE.match(cl):
+                continue
+            cl_work = cl
+            if range_strip_pat:
+                cl_work = re.sub(range_strip_pat, " ", cl_work, flags=re.I)
+                cl_work = re.sub(r"\bif\s+(?:the\s+)?price\s+falls\s+exactly\s+between\s+two\s+brackets\b[^.!?\n]*", " ", cl_work, flags=re.I)
+            prior_yes_if = False
+            for idx_sub, (sub_raw, joined_or) in enumerate(_dls_split_subclauses(cl_work)):
+                sub_c = _mask_dls_non_payout_ones(re.sub(same_strict_strip, " ", sub_raw, flags=re.I)).strip()
+                if not sub_c:
+                    continue
+                if idx_sub == 0 and re.search(r"\b(?:resolv(?:e|es|ed)|settl(?:e|es|ed)|is|are|will\s+be)\s+(?:to\s+|as\s+)?(?:yes|true)\s+if\b", sub_raw, re.I) and not _DESC_PROMO_NEG_RE.search(sub_c):
+                    prior_yes_if = True
+                if not re.search(vp_pat, sub_c, re.I):
+                    sub_c = re.sub(r"\bexact\s+(?:reading|value|temp(?:erature)?|measurement)\b", " ", sub_c, flags=re.I)
+                if not bound_cue_re.search(sub_c):
+                    continue
+                has_py = bool(prefix_yes_re.search(sub_c))
+                has_bare_exact = bool(re.search(r"\b(?:exact(?:ly)?|boundary|endpoint|tie[sd]?)\b", sub_c, re.I))
+                has_one_pay = bool(one_tok_re.search(re.sub(vp_pat, " ", sub_c, count=1, flags=re.I)))
+                has_aff = bool(affirm_word_re.search(sub_c) or has_one_pay or (joined_or and prior_yes_if))
+                if not (has_py or has_aff or has_bare_exact):
+                    continue
+                if _DESC_PROMO_NEG_RE.search(sub_c) and not has_py:
+                    continue
+                if has_boundary_excl and (not is_strict) and promo_comp_re.search(sub_c) and not exact_point_re.search(sub_c) and not has_py:
+                    continue
+                return True
+    return False
+
+
+def _has_inverted_outcome_clause_dls(
+    fields: Sequence[str],
+    vp_pats: Sequence[str],
+    comp: str,
+    *,
+    allow_same_weak_yes_on_strict_excl: bool = False,
+    range_strip_pat: Optional[str] = None,
+    lo_pat: Optional[str] = None,
+    hi_pat: Optional[str] = None,
+) -> bool:
+    """
+    Structural 4-field outcome-comparator polarity validator across all DLS Strike & WX comparators
+    (`GT`, `GTE`, `LT`, `LTE`, `RANGE`, `EXACT`).
+    Rejects any `YES`/`TRUE` clause whose comparator opposes `comp`, and any `NO`/`FALSE` clause whose
+    comparator agrees with `comp` (while preserving valid positive-control boundary exclusions).
+    """
+    _out_yes_set = {"yes", "true", "1", "$1"}
+    _pre_clause_re = re.compile(
+        rf"^\s*(?:note\s*:\s*)?(?:(?:this|the)\s+)?(?:"
+        rf"{_DLS_OUT_SUBJ_WORD_PAT}{{0,3}}{_DLS_OUT_VERB_PAT}(?P<out>{_DLS_OUT_TOK_PAT})"
+        rf"|(?:(?:market|contract|question|position|outcome|result|payout|payoff|settlement|return|resolution)\s*[:=]\s*)?"
+        rf"(?P<out2>yes|true|no|false|zero)(?!\s+(?:shares?|tokens?|contracts?|position|side|holders?|later|earlier|more|less|higher|lower|greater|fewer|other)\b)"
+        rf"|(?:market|contract|question|position|outcome|result|payout|payoff|settlement|return|resolution)\s*[:=]\s*(?P<out3>\$?[01](?:\.0+)?(?![\d.])(?!\s*/\s*\d))"
+        rf")(?:\s+(?:payout|payoff|settlement|return|resolution))?"
+        rf"(?:\s*(?P<sep>[:|~\u2022/=;,\-(]|-(?!\d)|\[|->|=>)\s*|\s+)"
+        rf"(?:(?P<kw>if|when|where|for|at|on|in|whenever|provided(?:\s+that)?|unless)\b\s*)?"
+        rf"(?P<body>.+)$",
+        re.I,
+    )
+    _suf_subj_pat = (
+        r"(?:(?:this|the)\s+)?(?:(?:market|contract|question|position|outcome|result|payout|payoff|settlement|return|resolution|shares?|(?:yes|no)\s+shares?)\s+)?"
+    )
+    _suf_verb_re = re.compile(
+        rf"^(?P<body>.+?)\s*(?:,\s*|[:=|~\u2022/;]|->|=>|\s+){_suf_subj_pat}{_DLS_OUT_VERB_PAT}"
+        rf"(?P<out>{_DLS_OUT_TOK_PAT})(?:\s+(?:payout|payoff|settlement|return|resolution))?\s*$",
+        re.I,
+    )
+    _suf_punct_re = re.compile(
+        rf"^(?P<body>.+?)\s*(?:[:=|~\u2022]|->|=>|\s+/\s+|\s+-\s+)\s*(?P<out>{_DLS_OUT_TOK_PAT})\s*$",
+        re.I,
+    )
+    _suf_bare_re = re.compile(
+        rf"^(?P<body>.+?)(?:,\s*(?P<out>{_DLS_OUT_TOK_PAT})|\s+(?P<out2>yes|true|no|false|zero)"
+        rf"|\s*[\(\[]\s*(?:(?:{_suf_subj_pat}{_DLS_OUT_VERB_PAT})?(?P<out3>{_DLS_OUT_TOK_PAT}))\s*[\)\]])\s*$",
+        re.I,
+    )
+    _up_strict_re = re.compile(
+        r"(?<![-<>!=])>(?!=)|\bstrictly\s+(?:above|over|greater\s+than|higher\s+than|more\s+than)\b"
+        r"|(?<!at\s)(?<!equal\s)(?<!to\s)(?<!or\s)\b(?:above|over|exceed(?:s|ing)?|in\s+excess\s+of|greater\s+than|higher\s+than|more\s+than)\b(?!\s*[,;:(\[]?\s*(?:(?:or\s+)?equal(?:s|\s+to)?|or\s+at|>=|<=|≥|≤|inclusiv\w*|includ(?:e|es|ed|ing)))",
+        re.I,
+    )
+    _up_weak_pre_re = re.compile(
+        r">=|≥|\b(?:at\s+least|at\s+or\s+above|equal\s+to\s+or\s+(?:above|higher|greater|more)|(?:greater|higher|more)\s+than\s+or\s+equal\s+to)\b",
+        re.I,
+    )
+    _up_weak_post_re = re.compile(
+        r"(?:,\s*|\b)(?:or|and)\s+(?:higher|above|more|greater|over|up|beyond)\b(?!\s+(?:than\b|\$?-?\d))"
+        r"|\d(?:[\d,.]*\s*(?:trillion|billion|million|thousand|[kmbt]|°\s*(?:[fc]|fahrenheit|celsius)?|degrees?\s*(?:fahrenheit|celsius)|[fc]|inches|inch|in\.|mm|cm|%))?\s*\+",
+        re.I,
+    )
+    _dn_strict_re = re.compile(
+        r"(?<![<>!=])<(?!=)|\bstrictly\s+(?:below|under|less\s+than|lower\s+than)\b"
+        r"|(?<!at\s)(?<!equal\s)(?<!to\s)(?<!or\s)\b(?:below|under|less\s+than|lower\s+than)\b(?!\s*[,;:(\[]?\s*(?:(?:or\s+)?equal(?:s|\s+to)?|or\s+at|>=|<=|≥|≤|inclusiv\w*|includ(?:e|es|ed|ing)))",
+        re.I,
+    )
+    _dn_weak_pre_re = re.compile(
+        r"<=|≤|\b(?:at\s+most|at\s+or\s+below|equal\s+to\s+or\s+(?:below|lower|less)|(?:less|lower)\s+than\s+or\s+equal\s+to)\b",
+        re.I,
+    )
+    _dn_weak_post_re = re.compile(r"(?:,\s*|\b)(?:or|and)\s+(?:lower|below|less|under|down)\b(?!\s+(?:than\b|\$?-?\d))", re.I)
+    _rng_bounds_strip_re = re.compile(
+        r"(?:\b(?:at\s+least|>=|≥|>|(?:strictly\s+)?(?:above|over|greater\s+than|higher\s+than|more\s+than))\s*\$?-?\d[\d,]*(?:\.\d+)?(?:\s*(?:trillion|billion|million|thousand|[kmbt]|%|°\s*[fc]|[fc]|inches|inch|in\.|mm|cm))?"
+        r"\s+and\s+(?:strictly\s+)?(?:less\s+than|below|under|lower\s+than|at\s+most|<=|≤|<)\s*\$?-?\d[\d,]*(?:\.\d+)?(?:\s*(?:trillion|billion|million|thousand|[kmbt]|%|°\s*[fc]|[fc]|inches|inch|in\.|mm|cm))?"
+        r"|\b(?:strictly\s+)?(?:less\s+than|below|under|lower\s+than|at\s+most|<=|≤|<)\s*\$?-?\d[\d,]*(?:\.\d+)?(?:\s*(?:trillion|billion|million|thousand|[kmbt]|%|°\s*[fc]|[fc]|inches|inch|in\.|mm|cm))?"
+        r"\s+and\s+(?:at\s+least|>=|≥|>|(?:strictly\s+)?(?:above|over|greater\s+than|higher\s+than|more\s+than))\s*\$?-?\d[\d,]*(?:\.\d+)?(?:\s*(?:trillion|billion|million|thousand|[kmbt]|%|°\s*[fc]|[fc]|inches|inch|in\.|mm|cm))?)",
+        re.I,
+    )
+
+    for fld in fields:
+        s_f = re.sub(r"https?://\S+", " ", _canon_desc_text_for_guards(fld or ""))
+        if not s_f:
+            continue
+        for cl in _iter_dls_merged_clauses_with_parens(s_f):
+            if _DESC_CANON_CANCEL_BOILERPLATE_RE.match(cl):
+                continue
+            for sub_raw, _ in _dls_split_subclauses(cl):
+                sub_c = sub_raw.strip()
+                if sub_c.startswith("(") and sub_c.endswith(")") and "(" not in sub_c[1:-1] and ")" not in sub_c[1:-1]:
+                    sub_c = sub_c[1:-1].strip()
+                if not sub_c:
+                    continue
+                if re.match(
+                    r"^\s*(?:note\s*:\s*)?(?:this\s+market\s+)?(?:will\s+)?(?:resolv(?:e|es|ed)|settl(?:e|es|ed))\s+(?:as\s+|to\s+)?no\s+otherwise\s*$",
+                    sub_c,
+                    re.I,
+                ):
+                    continue
+                if (
+                    comp in {"GT", "LT"}
+                    and re.search(r"\bresolv(?:e|es|ed)\s+(?:as\s+|to\s+)?no\s+if\s+excluded\b", sub_c, re.I)
+                    and not re.search(r"\b(?:yes|true)\b", sub_c, re.I)
+                ):
+                    continue
+                m_pre = _pre_clause_re.match(sub_c)
+                has_if = False
+                out_tok = ""
+                cond_body = ""
+                if m_pre:
+                    out_tok = (m_pre.group("out") or m_pre.group("out2") or m_pre.group("out3") or "").lower()
+                    if out_tok in {"$1.0", "$1.00", "1.0", "1.00"}:
+                        out_tok = "$1"
+                    kw = (m_pre.group("kw") or "").lower()
+                    sep = m_pre.group("sep") or ""
+                    body_raw = m_pre.group("body").strip()
+                    if sep == "(" and body_raw.endswith(")"):
+                        body_raw = body_raw[:-1].strip()
+                    elif sep == "[" and body_raw.endswith("]"):
+                        body_raw = body_raw[:-1].strip()
+                    elif body_raw.startswith("(") and body_raw.endswith(")"):
+                        body_raw = body_raw[1:-1].strip()
+                    has_if = kw in {"", "if", "when", "where", "whenever", "unless"} or kw.startswith("provided")
+                    cond_body = body_raw if has_if else f"{kw} {body_raw}"
+                else:
+                    m_suf = _suf_verb_re.match(sub_c) or _suf_punct_re.match(sub_c) or _suf_bare_re.match(sub_c)
+                    if m_suf:
+                        out_tok = (m_suf.groupdict().get("out") or m_suf.groupdict().get("out2") or m_suf.groupdict().get("out3") or "").lower()
+                        if out_tok in {"$1.0", "$1.00", "1.0", "1.00"}:
+                            out_tok = "$1"
+                        cond_body = m_suf.group("body")
+                if not out_tok or not cond_body:
+                    _sub_no_l = re.sub(r"\bno\s+later\s+than\b", " ", sub_c, flags=re.I)
+                    _has_no_zero_false = bool(
+                        re.search(
+                            rf"{_PAYOUT_VERB_OR_OP_PAT}(?:[\"']?(?:no|false|zero|nothing|nil|none|worthless)(?=\W|$)|(?<![\d.,])\$?0(?:\.0+)?(?![\d.])(?=\W|$){_PAYOUT_UNIT_GUARD_PAT})"
+                            rf"|\b(?:no|false|zero|worthless|nothing|nil|none)\b|(?<![\d.,])\$0(?:\.0+)?(?![\d.])(?=\W|$)",
+                            _sub_no_l,
+                            re.I,
+                        )
+                    )
+                    if (
+                        _has_no_zero_false
+                        and (
+                            any(re.search(vp, _sub_no_l, re.I) for vp in vp_pats)
+                            or _up_strict_re.search(_sub_no_l)
+                            or _up_weak_pre_re.search(_sub_no_l)
+                            or _up_weak_post_re.search(_sub_no_l)
+                            or _dn_strict_re.search(_sub_no_l)
+                            or _dn_weak_pre_re.search(_sub_no_l)
+                            or _dn_weak_post_re.search(_sub_no_l)
+                        )
+                    ):
+                        return True
+                    continue
+                is_yes = (out_tok in _out_yes_set) or out_tok.startswith(("$1.0", "1.0"))
+                cond_check = cond_body
+                if comp == "RANGE":
+                    if is_yes:
+                        if range_strip_pat:
+                            cond_check = re.sub(range_strip_pat, " ", cond_check, flags=re.I)
+                        if lo_pat and hi_pat:
+                            _up_op = r"(?:>=|≥|>|\b(?:at\s+least|(?:strictly\s+)?(?:above|over|greater\s+than|higher\s+than|more\s+than)))\s*"
+                            _dn_op = r"(?:<=|≤|<|\b(?:at\s+most|(?:strictly\s+)?(?:less\s+than|below|under|lower\s+than)))\s*"
+                            cond_check = re.sub(
+                                rf"(?:{_up_op}{lo_pat}\s+and\s+{_dn_op}{hi_pat}|{_dn_op}{hi_pat}\s+and\s+{_up_op}{lo_pat})",
+                                " ",
+                                cond_check,
+                                flags=re.I,
+                            )
+                        else:
+                            cond_check = _rng_bounds_strip_re.sub(" ", cond_check)
+                    elif range_strip_pat and re.search(range_strip_pat, cond_check, re.I):
+                        return True
+                _cond_for_strict = _up_weak_post_re.sub(" ", _dn_weak_post_re.sub(" ", cond_check))
+                has_up_s = bool(_up_strict_re.search(_cond_for_strict))
+                has_up_wp = bool(_up_weak_pre_re.search(cond_check))
+                has_up_wpost = bool(_up_weak_post_re.search(cond_check))
+                has_dn_s = bool(_dn_strict_re.search(_cond_for_strict))
+                has_dn_wp = bool(_dn_weak_pre_re.search(cond_check))
+                has_dn_wpost = bool(_dn_weak_post_re.search(cond_check))
+                if is_yes:
+                    if comp in {"GT", "GTE"}:
+                        if has_dn_s or has_dn_wp or has_dn_wpost:
+                            return True
+                        if comp == "GT" and (not allow_same_weak_yes_on_strict_excl) and (has_up_wp or has_up_wpost) and not has_up_s:
+                            return True
+                    elif comp in {"LT", "LTE"}:
+                        if has_up_s or has_up_wp or has_up_wpost:
+                            return True
+                        if comp == "LT" and (not allow_same_weak_yes_on_strict_excl) and (has_dn_wp or has_dn_wpost) and not has_dn_s:
+                            return True
+                    elif comp in {"RANGE", "EXACT"}:
+                        if has_up_s or has_up_wp or has_up_wpost or has_dn_s or has_dn_wp or has_dn_wpost:
+                            return True
+                else:
+                    if comp in {"GT", "GTE"}:
+                        if has_up_s or has_up_wp or has_up_wpost:
+                            return True
+                        if comp == "GTE" and (has_dn_wp or has_dn_wpost):
+                            return True
+                    elif comp in {"LT", "LTE"}:
+                        if has_dn_s or has_dn_wp or has_dn_wpost:
+                            return True
+                        if comp == "LTE" and (has_up_wp or has_up_wpost):
+                            return True
+                    elif comp == "RANGE":
+                        if has_up_s or has_up_wp or has_up_wpost:
+                            if not (hi_pat and re.search(hi_pat, cond_check, re.I) and not (lo_pat and re.search(lo_pat, cond_check, re.I))):
+                                return True
+                        if has_dn_s or has_dn_wp or has_dn_wpost:
+                            if not (lo_pat and re.search(lo_pat, cond_check, re.I) and not (hi_pat and re.search(hi_pat, cond_check, re.I))):
+                                return True
+                    elif comp == "EXACT":
+                        if not (has_up_s or has_up_wp or has_dn_s or has_dn_wp) and any(re.search(vp, cond_check, re.I) for vp in vp_pats):
+                            return True
+    return False
+
+_STRICT_DESC_COND_EXCL_RE = re.compile(
+    r"\b(?:only\s+if|unless|provided(?:\s+that)?|contingent(?:\s+(?:on|upon))?|subject\s+to|assuming(?:\s+that)?|"
+    r"exclud(?:e|es|ed|ing)|exclusiv\w*|not\s+includ(?:e|es|ed|ing)|non[-\s]?inclusive|except(?:ing)?|"
+    r"other\s+than|save\s+for|barring|apart\s+from|aside\s+from|knock[-\s]*(?:in|out)|path[-\s]*dependent|"
+    r"disqualif\w*|void\w*|nullif\w*|forfeit\w*|worthless|nothing|nil|none|refund\w*|unknown|undetermined|"
+    r"push(?:es|ed|ing)?|tie[sd]?|tying|draws?|drawn|half(?!\s*[-\s]?degrees?\b)|"
+    r"as\s+long\s+as|so\s+long\s+as|depend(?:s|ing|ent)?\s+(?:on|upon)|on\s+(?:the\s+)?condition(?:\s+that)?|"
+    r"in\s+(?:the\s+)?event\s+(?:that|of)|in\s+case|whether|regardless|despite|neither|nor|without|unable|unlikely|impossible)\b"
+    r"|(?:^|\W)(?:n/a(?=[\W$])|[1-9]\d*\s*/\s*[1-9]\d*(?=\W|$)|[\u00bc-\u00be\u2150-\u215e]|¢)",
+    re.I,
+)
+
+
+def _has_unsafe_gt_lt_incl_equal_or_opp_excl(
+    fields: Sequence[str],
+    vp_pat: str,
+    comp: str,
+    *,
+    is_negated_raw: bool = False,
+    raw_comp: str = "",
+) -> bool:
+    """
+    Blocks strict `GT`/`LT` (and negated `not ... above/below (inclusive)`) contracts when ANY field contains
+    `inclusive` or standalone `equal`/`equals` outside a clean boundary-NO exclusion, OR when `description`
+    contains an opposite-direction `NO` subclause with `excluding`/`excluded` (`Below $X (excluding $X) resolves NO`).
+    """
+    if is_negated_raw:
+        for f in fields:
+            sf = _canon_desc_text_for_guards(f or "")
+            if re.search(r"\binclusiv\w*\b|\bexclusiv\w*\b", sf, re.I):
+                return True
+            if raw_comp in {"GT", "LT"} and re.search(r"\bequal(?:s|\s+to)?\b", sf, re.I):
+                return True
+    if comp not in {"GT", "LT"}:
+        return False
+    same_dir_re = re.compile(
+        r"(?<![-<>!=])>(?!=)|(?<!at\s)(?<!equal\s)(?<!to\s)(?<!or\s)(?<!and\s)\b(?:above|over|exceed(?:s|ing)?|in\s+excess\s+of|greater\s+than|higher\s+than|more\s+than)\b"
+        if comp == "GT"
+        else r"(?<![<>!=])<(?!=)|(?<!at\s)(?<!equal\s)(?<!to\s)(?<!or\s)(?<!and\s)\b(?:below|under|less\s+than|lower\s+than)\b",
+        re.I,
+    )
+    opp_pre = (
+        r"(?:(?<!at\s)(?<!equal\s)(?<!to\s)(?<!or\s)\b(?:below|under|less\s+than|lower\s+than)\s*|(?<![<>!=])<(?!=)\s*)"
+        if comp == "GT"
+        else r"(?:(?<!at\s)(?<!equal\s)(?<!to\s)(?<!or\s)\b(?:above|over|greater\s+than|higher\s+than|more\s+than)\s*|(?<![-<>!=])>(?!=)\s*)"
+    )
+    opp_vp_re = re.compile(rf"{opp_pre}{vp_pat}", re.I)
+    excl_re = re.compile(
+        rf"(?:exclusive\s+of|not\s+inclusive\s+of|excluding|not\s+including|excludes?)\s+(?:exact(?:ly)?\s+)?{vp_pat}"
+        rf"|(?:exact(?:ly)?\s+)?{vp_pat}(?:\s*\(\s*|{_LINKING_VERB_OPT_RE}\s+)(?:exclusive|excluded|not\s+inclusive|not\s+included|non[-\s]?inclusive)\b"
+        rf"|{vp_pat}\s+(?:will|shall|does)\s+not\s+(?:be\s+included|count)\b",
+        re.I,
+    )
+    for f in fields:
+        sf = re.sub(r"https?://\S+", " ", _canon_desc_text_for_guards(f or ""))
+        if not sf:
+            continue
+        for cl_raw in re.split(r"\.(?!\d)|[!?;\n]", sf):
+            cl = cl_raw.strip()
+            if not cl or _DESC_CANON_CANCEL_BOILERPLATE_RE.match(cl):
+                continue
+            opp_ineq_re = re.compile(
+                r"<=|≤|\b(?:below|under|less\s+than|lower\s+than|at\s+most|at\s+or\s+below|equal\s+to\s+or\s+(?:below|lower|less)|(?:less|lower)\s+than\s+or\s+equal\s+to)\b"
+                if comp == "GT"
+                else r">=|≥|\b(?:above|over|greater\s+than|higher\s+than|more\s+than|at\s+least|at\s+or\s+above|equal\s+to\s+or\s+(?:above|higher|greater|more)|(?:greater|higher|more)\s+than\s+or\s+equal\s+to)\b",
+                re.I,
+            )
+            canon_eq_re = re.compile(
+                rf"(?:\bequal(?:s|\s+to)?\s+{vp_pat}|\bexact\s*(?:/|or)\s*equal\b"
+                rf"|\b(?:if|when|where)\s+(?:the\s+)?(?:(?:final|closing|settlement|measured)\s+)?(?:price|value|rate|temp(?:erature)?|reading|level)?\s*(?:is\s+)?equal\b"
+                rf"|^\s*(?:(?:this\s+market\s+)?(?:will\s+)?(?:resolv(?:e|es|ed)|settl(?:e|es|ed)|is|are)\s+(?:as\s+|to\s+)?no\s+(?:if\s+)?|if\s+)?equal\b"
+                rf"|\bequal\s+(?:resolv(?:e|es|ed)|settl(?:e|es|ed)|counts?|pays?)\b)",
+                re.I,
+            )
+            strike_or_equal_re = re.compile(rf"{vp_pat}\s*,?\s*(?:or|and)\s+equal(?:\s+to)?\b", re.I)
+            for sub_raw, _ in _dls_split_subclauses(cl):
+                has_neg_sc = bool(_DESC_PROMO_NEG_RE.search(sub_raw))
+                has_yes_sc = bool(re.search(r"\b(?:yes|true)\b", sub_raw, re.I))
+                if re.search(r"\binclusiv\w*\b", sub_raw, re.I):
+                    if not (has_neg_sc and (not has_yes_sc) and (not same_dir_re.search(sub_raw))):
+                        return True
+                if re.search(r"\bequal(?:s|\s+to)?\b", sub_raw, re.I):
+                    if not (
+                        has_neg_sc
+                        and (not has_yes_sc)
+                        and (not same_dir_re.search(sub_raw))
+                        and (opp_ineq_re.search(sub_raw) or (canon_eq_re.search(sub_raw) and not strike_or_equal_re.search(sub_raw)))
+                    ):
+                        return True
+                if has_neg_sc and (not has_yes_sc) and opp_vp_re.search(sub_raw) and excl_re.search(sub_raw):
+                    return True
+    return False
+
+
+def _has_non_cancel_half_payoff(desc_txt: str) -> bool:
+    s = _canon_desc_text_for_guards(desc_txt)
+    if not s:
+        return False
+    for cl in _iter_desc_clauses_with_parens(re.sub(r"https?://\S+", " ", s)):
+        if _DESC_CANON_CANCEL_BOILERPLATE_RE.match(cl):
+            continue
+        if re.search(r"\b50[\s/-]*50\b", cl, re.I) or _NONBINARY_PAYOUT_RE.search(cl):
+            return True
+    return False
+
+
+def _has_unsafe_desc_conditional_or_excl(
+    desc_txt: str,
+    *,
+    allow_strike_pats: Sequence[str] = (),
+    allow_exact_unless: bool = False,
+    allow_range_tie_if: bool = False,
+    allow_inclusive_word: bool = False,
+    expected_comp: str = "",
+) -> bool:
+    s = _canon_desc_text_for_guards(desc_txt)
+    if not s:
+        return False
+    s_no_url = re.sub(r"https?://\S+", " ", s)
+    clauses: List[str] = []
+    for raw_cl in re.split(r"\.(?!\d)|[!?;\n]", s_no_url):
+        cs = raw_cl.strip()
+        if cs:
+            clauses.append(cs)
+    for pm in re.finditer(r"\(([^)]*)\)", s_no_url):
+        ps = pm.group(1).strip()
+        if ps:
+            clauses.append(ps)
+    for cl in clauses:
+        if _DESC_CANON_CANCEL_BOILERPLATE_RE.match(cl):
+            continue
+        cl_c = re.sub(r"\bprovided\s+by\b", " ", cl, flags=re.I)
+        if re.search(r"\b(?:otherwise|else)\b", cl_c, re.I):
+            if re.match(
+                r"^\s*(?:note\s*:\s*)?(?:this\s+market\s+)?(?:will\s+)?(?:resolv(?:e|es|ed)|settl(?:e|es|ed))\s+(?:as\s+|to\s+)?no\s+otherwise\s*$",
+                cl_c,
+                re.I,
+            ):
+                continue
+            return True
+        if allow_range_tie_if:
+            cl_c = re.sub(r"\bif\s+(?:the\s+)?price\s+falls\s+exactly\s+between\s+two\s+brackets\b[^.!?\n]*", " ", cl_c, flags=re.I)
+            cl_c = re.sub(r"^\s*(?:not\s+(?:inclusive|included)|non[-\s]?inclusive|inclusive|included|exclusive|excluded)\s*$", " ", cl_c, flags=re.I)
+            cl_c = re.sub(
+                r"\b(?:lower|upper)\s+(?:bound|endpoint)s?(?:\s*[:\-=,;]\s*(?:[\(\[]\s*)?|\s*[\(\[]\s*|\s+(?:is\s+|are\s+)?(?:[\(\[]\s*)?)(?:not\s+inclusive|not\s+included|non[-\s]?inclusive|exclusive|excluded|inclusive|included)\b(?:\s*[\)\]])?"
+                r"|\b(?:not\s+inclusive|not\s+included|non[-\s]?inclusive|exclusive|excluded|inclusive|included)\s+(?:of\s+(?:the\s+)?)?(?:lower|upper)\s+(?:bound|endpoint)s?\b",
+                " ",
+                cl_c,
+                flags=re.I,
+            )
+            cl_c = re.sub(r"[\(\[]\s*(?:not\s+(?:inclusive|included)|non[-\s]?inclusive|inclusive|included|exclusive|excluded)\s*[\)\]]", " ", cl_c, flags=re.I)
+        if allow_strike_pats:
+            for sp in allow_strike_pats:
+                cl_c = re.sub(rf"(?:exclusive\s+of|not\s+inclusive\s+of|excluding|not\s+including)\s+(?:exact(?:ly)?\s+)?{sp}", " ", cl_c, flags=re.I)
+                cl_c = re.sub(rf"(?:exact(?:ly)?\s+)?{sp}(?:\s*\(\s*|{_LINKING_VERB_OPT_RE}\s+)(?:exclusive|excluded|not\s+inclusive|not\s+included|non[-\s]?inclusive)(?:\s*\))?", " ", cl_c, flags=re.I)
+                if allow_exact_unless:
+                    cl_c = re.sub(rf"\bunless\s+exact(?:ly)?(?:\s+{sp})?\b", " ", cl_c, flags=re.I)
+                cl_c = re.sub(rf"\bresolv(?:e|es|ed)\s+(?:as\s+|to\s+)?(?:a\s+)?no\s+if\s+(?:excluded|exact(?:ly)?(?:\s+{sp})?)\b", " ", cl_c, flags=re.I)
+        if _STRICT_DESC_COND_EXCL_RE.search(cl_c) or _NONBINARY_PAYOUT_RE.search(cl_c):
+            return True
+        if re.search(r"\b(?:not|never|cannot|fail(?:s|ed|ing)?\s+to)\b|n['’]t\b", cl_c, re.I):
+            return True
+        cl_no_ok_no = re.sub(
+            r"\b(?:resolv(?:e|es|ed)|settl(?:e|es|ed)|counts?|pays?|is|are|will\s+be|remains?)\s+"
+            r"(?:as\s+|to\s+|a\s+|(?:resolved|settled)\s+(?:as\s+|to\s+)?)?[\"']?no\b|(?:[:=]|->|=>)\s*[\"']?no\b|\bno\s+later\s+than\b",
+            " ",
+            cl_c,
+            flags=re.I,
+        )
+        if re.search(r"\bno\b", cl_no_ok_no, re.I):
+            return True
+        sub_c_list = _DESC_NO_SUBSPLIT_RE.split(cl_c)
+        for idx_sc, sub_c in enumerate(sub_c_list):
+            sub_s = sub_c.strip(" ,")
+            if not sub_s:
+                continue
+            if (
+                idx_sc > 0
+                and (_ZERO_PAYOFF_CLAUSE_RE.search(sub_s) or re.search(r"\bno\b", sub_s, re.I))
+                and not re.search(r"\$\s*\d|-?\d+(?:\.\d+)?\s*(?:°|[fc]\b|%)", _ZERO_PAYOFF_CLAUSE_RE.sub(" ", sub_s), re.I)
+                and not re.search(r"\b(?:otherwise|else)\b", sub_s, re.I)
+            ):
+                tail_prev_c = re.split(r",(?!\d)", sub_c_list[idx_sc - 1])[-1].strip(" ,")
+                if tail_prev_c and not re.search(r"\b(?:yes|true)\b", tail_prev_c, re.I):
+                    sub_s = f"{tail_prev_c}, {sub_s}"
+            if re.search(r"\bif\b", sub_s, re.I):
+                m_if = re.match(
+                    r"^\s*(?:note\s*:\s*)?(?:this\s+market\s+)?(?:will\s+)?"
+                    r"(?:resolv(?:e|es|ed)|settl(?:e|es|ed))\s+(?:to\s+|as\s+)?(?:yes|no)\s+if\s+(?P<body>.+)$",
+                    sub_s,
+                    re.I,
+                )
+                if not m_if:
+                    return True
+                body = m_if.group("body")
+                if re.search(r"\bif\b", body, re.I):
+                    return True
+                body_masked = re.sub(
+                    r"\b(?:greater|higher|more|less|lower)\s+than\s+or\s+equal\s+to|equal\s+to\s+or\s+(?:above|higher|greater|more|below|lower|less)|"
+                    r"at\s+or\s+(?:above|below)|between\s+\$?-?\d[\d,]*(?:\.\d+)?\s*(?:[kmbt]|°\s*[fc]|[fc])?\s+and\s+\$?-?\d[\d,]*(?:\.\d+)?\s*(?:[kmbt]|°\s*[fc]|[fc])?|"
+                    r"(?:at\s+least|>=|>)\s*\$?-?\d[\d,]*(?:\.\d+)?\s*(?:trillion|billion|million|thousand|[kmbt]|%|°\s*[fc]|[fc])?\s+and\s+(?:strictly\s+)?(?:less\s+than|below|under|at\s+most|<=|<)\s*\$?-?\d[\d,]*(?:\.\d+)?\s*(?:trillion|billion|million|thousand|[kmbt]|%|°\s*[fc]|[fc])?|"
+                    r"(?:strictly\s+)?(?:less\s+than|below|under|at\s+most|<=|<)\s*\$?-?\d[\d,]*(?:\.\d+)?\s*(?:trillion|billion|million|thousand|[kmbt]|%|°\s*[fc]|[fc])?\s+and\s+(?:at\s+least|>=|>)\s*\$?-?\d[\d,]*(?:\.\d+)?\s*(?:trillion|billion|million|thousand|[kmbt]|%|°\s*[fc]|[fc])?|"
+                    r"\$?-?\d[\d,]*(?:\.\d+)?\s*(?:trillion|billion|million|thousand|[kmbt]|%|°\s*[fc]|degrees?\s*(?:fahrenheit|celsius)|[fc]|inches|inch|mm|cm)?\s+or\s+(?:higher|above|more|greater|lower|below|less|equal(?:\s+to)?)\b",
+                    " ",
+                    body,
+                    flags=re.I,
+                )
+                if re.search(r"\b(?:and|or)\b|&", body_masked, re.I):
+                    return True
+                has_strike_ref = any(re.search(sp, body, re.I) for sp in allow_strike_pats)
+                if not (has_strike_ref or ((allow_range_tie_if or allow_inclusive_word) and re.search(r"\binclusive\b", body, re.I)) or re.search(r"\b(?:listed\s+value|target\s+price|the\s+strike|exact(?:ly)?|excluded)\b", body, re.I)):
+                    return True
+            elif (_ZERO_PAYOFF_CLAUSE_RE.search(sub_s) or re.search(r"\bno\b", sub_s, re.I)) and not re.search(r"\bno\s+later\s+than\b", sub_s, re.I):
+                has_sref = any(re.search(sp, sub_s, re.I) for sp in allow_strike_pats)
+                has_num_ref = bool(re.search(r"\$\s*\d|-?\d+(?:\.\d+)?\s*(?:°|[fc]\b|%)", _ZERO_PAYOFF_CLAUSE_RE.sub(" ", sub_s), re.I))
+                if allow_strike_pats and not (has_sref or (not has_num_ref and re.search(r"\b(?:exact(?:ly)?|excluded|listed\s+value|target\s+price)\b", sub_s, re.I))):
+                    return True
+                if allow_strike_pats and has_sref and expected_comp:
+                    _is_safe_no = False
+                    if expected_comp in {"GT", "GTE"}:
+                        if expected_comp == "GT" and re.search(r"\bresolv(?:e|es|ed)\s+(?:as\s+|to\s+)?no\s+if\s+excluded\b", sub_s, re.I) and not re.search(r"\b(?:yes|true)\b", sub_s, re.I):
+                            _is_safe_no = True
+                        else:
+                            _opp_no = bool(re.search(
+                                r"(?<![<>!=])<=?(?!=)|≤|\b(?:below|under|less\s+than|lower\s+than|at\s+most|at\s+or\s+below|equal\s+to\s+or\s+(?:below|lower|less)|(?:less|lower)\s+than\s+or\s+equal\s+to)\b"
+                                r"|(?:,\s*|\b)(?:or|and)\s+(?:lower|below|less|under|down)\b(?!\s+(?:than\b|\$?-?\d))",
+                                sub_s,
+                                re.I,
+                            ))
+                            _same_no = bool(re.search(
+                                r"(?<![-<>!=])>=?(?!=)|≥|\b(?:above|over|exceed(?:s|ing)?|in\s+excess\s+of|greater\s+than|higher\s+than|more\s+than|at\s+least|at\s+or\s+above|equal\s+to\s+or\s+(?:above|higher|greater|more)|(?:greater|higher|more)\s+than\s+or\s+equal\s+to)\b"
+                                r"|(?:,\s*|\b)(?:or|and)\s+(?:higher|above|more|greater|over|up|beyond)\b(?!\s+(?:than\b|\$?-?\d))",
+                                sub_s,
+                                re.I,
+                            ))
+                            _excl_no = expected_comp == "GT" and any(
+                                (
+                                    re.search(
+                                        rf"(?:\b(?:exact(?:ly)?|excluded|at)\b\s*{sp}|{sp}\s*(?:exact(?:ly)?|excluded)\b|\bequal(?:s|\s+to)?\s+{sp})",
+                                        sub_s,
+                                        re.I,
+                                    )
+                                    or re.match(
+                                        rf"^\s*(?:note\s*:\s*)?(?:at\s+)?{sp}\s*(?:,\s*)?{_PAYOUT_VERB_OR_OP_PAT}(?:no|false|zero|(?<![\d.,])\$?0(?:\.0+)?(?![\d.]))\s*$",
+                                        sub_s,
+                                        re.I,
+                                    )
+                                )
+                                for sp in allow_strike_pats
+                            ) and not any(re.search(rf"{sp}\s*,?\s*(?:or|and)\s+equal\b", sub_s, re.I) for sp in allow_strike_pats)
+                            _is_safe_no = (_opp_no and not _same_no) or (_excl_no and not _same_no)
+                    elif expected_comp in {"LT", "LTE"}:
+                        if expected_comp == "LT" and re.search(r"\bresolv(?:e|es|ed)\s+(?:as\s+|to\s+)?no\s+if\s+excluded\b", sub_s, re.I) and not re.search(r"\b(?:yes|true)\b", sub_s, re.I):
+                            _is_safe_no = True
+                        else:
+                            _opp_no = bool(re.search(
+                                r"(?<![-<>!=])>=?(?!=)|≥|\b(?:above|over|exceed(?:s|ing)?|in\s+excess\s+of|greater\s+than|higher\s+than|more\s+than|at\s+least|at\s+or\s+above|equal\s+to\s+or\s+(?:above|higher|greater|more)|(?:greater|higher|more)\s+than\s+or\s+equal\s+to)\b"
+                                r"|(?:,\s*|\b)(?:or|and)\s+(?:higher|above|more|greater|over|up|beyond)\b(?!\s+(?:than\b|\$?-?\d))",
+                                sub_s,
+                                re.I,
+                            ))
+                            _same_no = bool(re.search(
+                                r"(?<![<>!=])<=?(?!=)|≤|\b(?:below|under|less\s+than|lower\s+than|at\s+most|at\s+or\s+below|equal\s+to\s+or\s+(?:below|lower|less)|(?:less|lower)\s+than\s+or\s+equal\s+to)\b"
+                                r"|(?:,\s*|\b)(?:or|and)\s+(?:lower|below|less|under|down)\b(?!\s+(?:than\b|\$?-?\d))",
+                                sub_s,
+                                re.I,
+                            ))
+                            _excl_no = expected_comp == "LT" and any(
+                                (
+                                    re.search(
+                                        rf"(?:\b(?:exact(?:ly)?|excluded|at)\b\s*{sp}|{sp}\s*(?:exact(?:ly)?|excluded)\b|\bequal(?:s|\s+to)?\s+{sp})",
+                                        sub_s,
+                                        re.I,
+                                    )
+                                    or re.match(
+                                        rf"^\s*(?:note\s*:\s*)?(?:at\s+)?{sp}\s*(?:,\s*)?{_PAYOUT_VERB_OR_OP_PAT}(?:no|false|zero|(?<![\d.,])\$?0(?:\.0+)?(?![\d.]))\s*$",
+                                        sub_s,
+                                        re.I,
+                                    )
+                                )
+                                for sp in allow_strike_pats
+                            ) and not any(re.search(rf"{sp}\s*,?\s*(?:or|and)\s+equal\b", sub_s, re.I) for sp in allow_strike_pats)
+                            _is_safe_no = (_opp_no and not _same_no) or (_excl_no and not _same_no)
+                    elif expected_comp == "RANGE":
+                        _is_safe_no = bool(re.search(
+                            r">=|<=|≥|≤|>|<|\b(?:above|over|below|under|exceed(?:s|ing)?|greater\s+than|higher\s+than|more\s+than|less\s+than|lower\s+than|at\s+(?:least|most)|at\s+or\s+(?:above|below)|or\s+(?:higher|above|more|greater|lower|below|less)|outside|excluded|exact(?:ly)?|between)\b",
+                            sub_s,
+                            re.I,
+                        ))
+                    if not _is_safe_no:
+                        return True
+    return False
+
+
+def _normalize_desc_for_parity(m: CanonicalBinaryMarket, *, allow_high_low: bool = False) -> Tuple[str, ...]:
+    s = _canon_desc_text_for_guards(m.description).lower()
+    if not s:
+        return ()
+    s = re.sub(r"https?://\S+", " ", s)
+    if allow_high_low:
+        s = re.sub(r"\b(?:highest|lowest|high|low|max(?:imum)?|min(?:imum)?)\s+temp(?:erature)?\b", "<temp_metric>", s)
+    _num_u = r"\$?-?\d[\d,]*(?:\.\d+)?(?:\s*(?:trillion|billion|million|thousand|[kmbt]|%|°\s*[fc]|degrees?\s+(?:fahrenheit|celsius)|[fc]|inches|inch|mm|cm))?"
+    s = re.sub(
+        rf"\b(?:is\s+)?(?:(?:at\s+least|>=|>)\s*{_num_u}\s+and\s+(?:strictly\s+)?(?:less\s+than|below|under|at\s+most|<=|<)\s*{_num_u}"
+        rf"|(?:strictly\s+)?(?:less\s+than|below|under|at\s+most|<=|<)\s*{_num_u}\s+and\s+(?:at\s+least|>=|>)\s*{_num_u}"
+        rf"|(?:at\s+least|at\s+most|strictly\s+(?:above|below|over|under|greater\s+than|less\s+than|higher\s+than|lower\s+than)|"
+        rf"(?:greater|higher|more|less|lower)\s+than(?:\s+or\s+equal\s+to)?|equal\s+to\s+or\s+(?:above|below|higher|lower|greater|less)|"
+        rf"between)\s+{_num_u}(?:\s*(?:and|to|[-–—])\s*{_num_u})?(?:\s*(?:\+|or\s+(?:higher|above|more|greater|lower|below|less)))?)",
+        "<pred>",
+        s,
+    )
+    s = re.sub(r"\bsatisfies\s+the\s+strike\b", "<pred>", s)
+    s = re.sub(
+        r"(?:\$\s*-?\d[\d,]*(?:\.\d+)?(?:\s*(?:trillion|billion|million|thousand|[kmbt]))?"
+        r"|-?\d+(?:\.\d+)?\s*(?:°\s*(?:[fc]|fahrenheit|celsius)|degrees?\s+(?:fahrenheit|celsius)|[fc]|%))"
+        r"(?:\s*(?:to|[-–—])\s*-?\d+(?:\.\d+)?\s*(?:°\s*[fc]|[fc])?)?"
+        r"(?:\s*(?:\+|or\s+(?:higher|above|more|greater|lower|below|less)))?",
+        "<val>",
+        s,
+    )
+    out: List[str] = []
+    for raw_cl in re.split(r"(?<!\d)\.(?!\d)|[!?;\n]", s):
+        cl = re.sub(r"\s+", " ", raw_cl).strip(" ,:")
+        if not cl:
+            continue
+        if re.match(
+            r"^(?:note\s*:\s*)?(?:this\s+market\s+)?(?:will\s+)?(?:resolv(?:e|es|ed)|settl(?:e|es|ed))\s+(?:to\s+|as\s+)?yes\s+if\s+<pred>$",
+            cl,
+        ):
+            continue
+        if re.match(r"^(?:note\s*:\s*)?(?:resolves?\s+no\s+otherwise|below\s+<val>\s+resolves?\s+no|above\s+<val>\s+resolves?\s+no|exact\s+<val>\s+resolves?\s+no|<val>\s+is\s+excluded|excluding\s+<val>)$", cl):
+            continue
+        if "if price falls exactly between two brackets" in cl:
+            continue
+        out.append(cl)
+    return tuple(sorted(set(out)))
+
 
 _AUTHORITY_PHRASE_MAP: Tuple[Tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"binance\.com|\bbinance\b", re.I), "BINANCE"),
@@ -919,22 +2167,82 @@ _EXCEPTION_CLAUSE_FLAGS: Tuple[Tuple[re.Pattern[str], str], ...] = (
 
 def extract_timezone_signature(m: CanonicalBinaryMarket) -> Tuple[str, str]:
     """
-    Returns `(tz_tag, iana_name)`, `'CONFLICTING_TZ'` if question and description state different
-    explicit timezones, or `('UNSPECIFIED', 'UTC')` when no explicit timezone is stated.
+    Returns `(tz_tag, iana_name)`, `'CONFLICTING_TZ_<TAGS>'` if multiple distinct
+    explicit timezones appear across `(question, event_title, description)`, or
+    `('UNSPECIFIED', 'UTC')` when no explicit timezone is stated.
     """
-    q_found: Optional[Tuple[str, str]] = None
-    d_found: Optional[Tuple[str, str]] = None
-    for pat, tag, iana in _TZ_EXPLICIT_PATTERNS:
-        if q_found is None and pat.search(m.question):
-            q_found = (tag, iana)
-        if d_found is None and pat.search(m.description):
-            d_found = (tag, iana)
-    if q_found and d_found and q_found[0] != d_found[0]:
-        return f"CONFLICTING_TZ_{q_found[0]}_VS_{d_found[0]}", "UTC"
-    if d_found:
-        return d_found
-    if q_found:
-        return q_found
+    found: Dict[str, str] = {}
+    txts = (
+        getattr(m, "question", "") or "",
+        getattr(m, "group_item_title", "") or "",
+        getattr(m, "event_title", "") or "",
+        getattr(m, "description", "") or "",
+    )
+    all_txt = " ".join(t for t in txts if t)
+    scrubbed_parts: List[str] = []
+    for txt in txts:
+        if not txt:
+            continue
+        sc = txt
+        for m_off in _TZ_SIGNED_OFFSET_RE.finditer(txt):
+            sign = "-" if m_off.group("sign") in {"-", "\u2212"} else "+"
+            hr = int(m_off.group("hr"))
+            mn = int(m_off.group("mn") or 0)
+            if hr > 14 or mn >= 60:
+                found.setdefault("INVALID_OFFSET", "UTC")
+            elif hr == 0 and mn == 0:
+                found.setdefault("UTC", "UTC")
+            else:
+                tag = f"UTC{sign}{hr}" + (f":{mn:02d}" if mn else "")
+                found.setdefault(tag, tag)
+        sc = _TZ_SIGNED_OFFSET_RE.sub(" ", sc)
+        for pat, tag, iana in _TZ_EXPLICIT_PATTERNS:
+            if pat.search(txt):
+                found.setdefault(tag, iana)
+                sc = pat.sub(" ", sc)
+        scrubbed_parts.append(sc)
+    scrubbed_all = " ".join(scrubbed_parts)
+    if all_txt and _CST_BARE_RE.search(all_txt):
+        if "CST_CN" in found and "CT" not in found:
+            pass
+        elif "CT" in found and "CST_CN" not in found:
+            pass
+        elif _CST_CHINA_CTX_RE.search(all_txt):
+            found.setdefault("CST_CN", "Asia/Shanghai")
+        else:
+            found.setdefault("CST_AMBIGUOUS", "UTC")
+    if all_txt and _IST_BARE_RE.search(all_txt) and "IST_IL" not in found and "IST_IN" not in found:
+        if re.search(r"\b(?:LLBG|Tel\s+Aviv|Israel)\b", all_txt, re.I):
+            found.setdefault("IST_IL", "Asia/Jerusalem")
+        elif re.search(r"\b(?:VILK|Lucknow|India)\b", all_txt, re.I):
+            found.setdefault("IST_IN", "Asia/Kolkata")
+        else:
+            found.setdefault("IST_AMBIGUOUS", "UTC")
+    if all_txt and _AST_BARE_RE.search(all_txt) and "AST_SA" not in found and "AST_CA" not in found:
+        if re.search(r"\b(?:OEJN|Jeddah|Saudi|Riyadh)\b", all_txt, re.I):
+            found.setdefault("AST_SA", "Asia/Riyadh")
+        elif re.search(r"\bAtlantic\b", all_txt, re.I):
+            found.setdefault("AST_CA", "America/Halifax")
+        else:
+            found.setdefault("AST_AMBIGUOUS", "UTC")
+    if scrubbed_all:
+        if _TZ_VAGUE_TIME_RE.search(scrubbed_all):
+            found.setdefault("NONCANONICAL_TZ", "UTC")
+        for m_pt in _TZ_CAP_PLACE_TIME_RE.finditer(scrubbed_all):
+            toks = [w.lower() for w in m_pt.group(1).split()]
+            if any(w not in _TZ_NON_PLACE_WORDS for w in toks):
+                found.setdefault("NONCANONICAL_TZ", "UTC")
+                break
+        for m_pr in _TZ_PREP_TIME_RE.finditer(scrubbed_all):
+            if m_pr.group(1).lower() not in _TZ_NON_PLACE_WORDS:
+                found.setdefault("NONCANONICAL_TZ", "UTC")
+                break
+    if any(k in found for k in ("CST_AMBIGUOUS", "IST_AMBIGUOUS", "AST_AMBIGUOUS", "INVALID_OFFSET", "NONCANONICAL_TZ")):
+        return "CONFLICTING_TZ_" + "_".join(sorted(found)), "UTC"
+    if len(found) > 1:
+        return "CONFLICTING_TZ_" + "_".join(sorted(found)), "UTC"
+    if len(found) == 1:
+        return next(iter(found.items()))
     return "UNSPECIFIED", "UTC"
 
 
@@ -959,7 +2267,7 @@ def extract_resolution_authority_signature(m: CanonicalBinaryMarket) -> str:
 
 
 def extract_exception_clause_signature(m: CanonicalBinaryMarket) -> Tuple[str, ...]:
-    blob = f"{m.question} {m.description}"
+    blob = f"{m.question} {m.group_item_title} {m.event_title} {m.description}"
     blob_l = blob.lower()
     if not any(
         kw in blob_l
@@ -1523,7 +2831,7 @@ def detect_family_d_logical_arbitrage(
                 subj_b, m_b = entries_sorted[j]
                 if subj_a == subj_b or m_a.market_id == m_b.market_id:
                     continue
-                if m_a.event_id == m_b.event_id and m_a.neg_risk and m_b.neg_risk:
+                if bool(m_a.event_id.strip()) and m_a.event_id == m_b.event_id and m_a.neg_risk and m_b.neg_risk:
                     # Intra-event NegRisk NO pairs belong to Family C unless cross-event
                     continue
                 if checked_pairs >= 6:
@@ -1725,6 +3033,8 @@ def _parse_cutoff_epoch_in_tz(
     tz_iana: str,
     description: str,
     ref_end_ts: Optional[float],
+    *,
+    override_tod: Optional[Tuple[int, int, int]] = None,
 ) -> Optional[Tuple[float, bool]]:
     """
     Parses `(cutoff_utc_epoch, is_isolated_period)` in the market's exact contractual timezone `tz_iana`.
@@ -1771,6 +3081,8 @@ def _parse_cutoff_epoch_in_tz(
             raw_h = 0
         if 0 <= raw_h <= 23 and 0 <= raw_m <= 59:
             hh, mm, ss = raw_h, raw_m, raw_s
+    elif override_tod is not None:
+        hh, mm, ss = override_tod
     elif pr in {"before", "prior to"} and "11:59" not in desc_l and "23:59" not in desc_l and "end of" not in de:
         # Pure `"before April 2, 2027"` without `11:59 PM` in rules means strictly before April 2 (`Apr 1 23:59:59`)!
         hh, mm, ss = 0, 0, 0
@@ -2036,7 +3348,7 @@ def detect_family_e_temporal_deadline_arbitrage(
             if c1.authority_sig == "UNSPECIFIED_AUTHORITY" or c2.authority_sig == "UNSPECIFIED_AUTHORITY":
                 # Allow intra-event identical non-empty descriptions (>= 60 chars) sharing exact resolvedBy
                 if not (
-                    c1.market.event_id == c2.market.event_id
+                    bool(c1.market.event_id.strip()) and c1.market.event_id == c2.market.event_id
                     and c1.market.resolved_by
                     and c1.market.resolved_by == c2.market.resolved_by
                     and len(c1.market.description) >= 60
@@ -2193,10 +3505,13 @@ _ASSET_ALIASES: Tuple[Tuple[str, re.Pattern[str]], ...] = (
     ("TSLA", re.compile(r"\b(?:tesla|tsla)\b", re.I)),
     ("MSFT", re.compile(r"\b(?:microsoft|msft)\b", re.I)),
     ("GOOGL", re.compile(r"\b(?:alphabet|googl|google\s+stock)\b", re.I)),
+    ("PLTR", re.compile(r"\b(?:palantir|pltr)\b", re.I)),
     ("AMZN", re.compile(r"\b(?:amazon|amzn)\b", re.I)),
     ("META", re.compile(r"\b(?:meta\s+platforms|meta\s+stock)\b", re.I)),
     ("MSTR", re.compile(r"\b(?:microstrategy|strategy\s+stock|mstr)\b", re.I)),
     ("COIN", re.compile(r"\b(?:coinbase\s+stock|coin\s+stock)\b", re.I)),
+    ("GAS", re.compile(r"\b(?:regular\s+gas(?:oline)?|us\s+gas(?:oline)?\s+price|aaa\s+gas(?:oline)?)\b", re.I)),
+    ("NG", re.compile(r"\b(?:natural\s+gas|henry\s+hub)\b", re.I)),
     ("FED_RATE", re.compile(r"\b(?:federal\s+funds\s+rate|fed\s+interest\s+rate|upper\s+bound\s+of\s+the\s+federal\s+funds)\b", re.I)),
     ("US_CPI_YOY", re.compile(r"\b(?:annual\s+inflation|cpi\s+inflation|year-over-year\s+cpi|yoy\s+cpi)\b", re.I)),
     ("US_10Y_YIELD", re.compile(r"\b10-year\s+treasury\s+yield\b", re.I)),
@@ -2217,6 +3532,11 @@ _FDV_ENTITY_GENERIC_WORDS: FrozenSet[str] = frozenset(
         "have", "highest", "its", "largest", "launch", "lowest", "market", "new",
         "next", "of", "project", "protocol", "same", "stock", "stocks", "that",
         "the", "their", "this", "token", "tokens", "total", "what", "will", "with",
+        "binance", "coinbase", "kraken", "chainlink", "pyth", "coingecko", "coinmarketcap",
+        "deribit", "hyperliquid", "yahoo", "nasdaq", "nyse", "cme", "comex", "nymex",
+        "bloomberg", "reuters", "official", "closing", "daily", "spot", "implied",
+        "live", "onchain", "on-chain", "reported", "verified", "adjusted", "unadjusted",
+        "pro", "forma",
     }
 )
 
@@ -2237,8 +3557,11 @@ _RANGE_STRIKE_RE = re.compile(
 
 _SINGLE_DOLLAR_OR_PCT_STRIKE_RE = re.compile(
     r"(?P<dir_pre>"
-    r">=|<=|>|<|"
-    r"\b(?:at\s+least|at\s+most|strictly\s+(?:above|over|below|under|greater\s+than|higher\s+than|less\s+than|lower\s+than)|"
+    r"(?:>=|<=|≥|≤|>|<)\s*|"
+    r"\b(?:at\s+least|at\s+most|"
+    r"greater\s+than\s+or\s+equal\s+to|equal\s+to\s+or\s+(?:above|higher|greater|more)|at\s+or\s+above|"
+    r"less\s+than\s+or\s+equal\s+to|equal\s+to\s+or\s+(?:below|lower|less)|at\s+or\s+below|"
+    r"strictly\s+(?:above|over|below|under|greater\s+than|higher\s+than|less\s+than|lower\s+than)|"
     r"above|over|more\s+than|greater\s+than|higher\s+than|exceed(?:s)?|"
     r"reach(?:es)?|hit(?:s)?|touch(?:es)?|dip(?:s)?\s+to|drop(?:s)?\s+to|fall(?:s)?\s+(?:to|below)|"
     r"below|under|less\s+than|lower\s+than)\s+"
@@ -2296,43 +3619,61 @@ def _scale_strike_value(raw_num: str, mult_str: Optional[str], default_mult: flo
     return v * default_mult
 
 
+def _collect_oracle_feeds_in_text(blob_l: str, *, allow_bare_title_ambiguity: bool = False) -> Set[str]:
+    feeds: Set[str] = set()
+    if re.search(r"\bbinance(?:\.com)?\b", blob_l):
+        if "usdt" in blob_l:
+            feeds.add("BINANCE_SPOT_USDT")
+        elif "usdc" in blob_l:
+            feeds.add("BINANCE_SPOT_USDC")
+        else:
+            feeds.add("BINANCE_SPOT")
+    if (re.search(r"\bcoinbase(?!\s+stock)\b|coinbase\.com", blob_l) if allow_bare_title_ambiguity else ("coinbase" in blob_l)):
+        feeds.add("COINBASE_SPOT")
+    if re.search(r"\bkraken(?:\.com)?\b", blob_l):
+        feeds.add("KRAKEN_SPOT")
+    if ("data.chain.link" in blob_l) or (
+        re.search(r"\bchainlink\s+(?:rtds|twap|data|stream|oracle|feed|price)\b", blob_l)
+        if allow_bare_title_ambiguity
+        else ("chainlink" in blob_l)
+    ):
+        feeds.add("CHAINLINK_TWAP_60S" if _TWAP_OBS_RE.search(blob_l) else "CHAINLINK_STREAM")
+    if "pyth.network" in blob_l or re.search(r"\bpyth\b", blob_l):
+        feeds.add("PYTH_ORACLE")
+    if "coingecko" in blob_l:
+        feeds.add("COINGECKO")
+    if "coinmarketcap" in blob_l:
+        feeds.add("COINMARKETCAP")
+    if any(k in blob_l for k in ("cmegroup", "cme ", "comex", "nymex", "futures contract", "front-month futures")):
+        feeds.add("CME_FUTURES")
+    if any(k in blob_l for k in ("lbma", "xau/usd", "xag/usd", "spot gold", "spot silver", "oanda", "tradingview")):
+        feeds.add("SPOT_METAL_FX")
+    if "yahoo finance" in blob_l or "finance.yahoo.com" in blob_l:
+        feeds.add("YAHOO_FINANCE")
+    if "nasdaq.com" in blob_l or "nasdaq official" in blob_l:
+        feeds.add("NASDAQ_OFFICIAL")
+    if "nyse" in blob_l:
+        feeds.add("NYSE_OFFICIAL")
+    if "federalreserve.gov" in blob_l or re.search(r"\bfomc\b", blob_l):
+        feeds.add("FEDERAL_RESERVE")
+    if "home.treasury.gov" in blob_l or "daily treasury par yield" in blob_l:
+        feeds.add("US_TREASURY_PAR_YIELD")
+    if "bls.gov" in blob_l or "bureau of labor statistics" in blob_l:
+        feeds.add("BLS_OFFICIAL")
+    return feeds
+
+
 def extract_price_oracle_feed(m: CanonicalBinaryMarket) -> str:
     """Extracts exact contractual reference exchange/oracle feed (`BINANCE_USDT`, `COINBASE_USD`, `CME_FUTURES`, etc.)."""
-    blob = f"{m.resolution_source} {m.description}".lower()
-    if "binance" in blob:
-        if "usdt" in blob:
-            return "BINANCE_SPOT_USDT"
-        if "usdc" in blob:
-            return "BINANCE_SPOT_USDC"
-        return "BINANCE_SPOT"
-    if "coinbase" in blob:
-        return "COINBASE_SPOT"
-    if "kraken" in blob:
-        return "KRAKEN_SPOT"
-    if "chainlink" in blob or "data.chain.link" in blob:
-        return "CHAINLINK_TWAP_60S" if _TWAP_OBS_RE.search(blob) else "CHAINLINK_STREAM"
-    if "pyth.network" in blob or "pyth " in blob:
-        return "PYTH_ORACLE"
-    if "coingecko" in blob:
-        return "COINGECKO"
-    if "coinmarketcap" in blob:
-        return "COINMARKETCAP"
-    if any(k in blob for k in ("cmegroup", "cme ", "comex", "nymex", "futures contract", "front-month futures")):
-        return "CME_FUTURES"
-    if any(k in blob for k in ("lbma", "xau/usd", "xag/usd", "spot gold", "spot silver", "oanda", "tradingview")):
-        return "SPOT_METAL_FX"
-    if "yahoo finance" in blob or "finance.yahoo.com" in blob:
-        return "YAHOO_FINANCE"
-    if "nasdaq.com" in blob or "nasdaq official" in blob:
-        return "NASDAQ_OFFICIAL"
-    if "nyse" in blob:
-        return "NYSE_OFFICIAL"
-    if "federalreserve.gov" in blob or "fomc" in blob:
-        return "FEDERAL_RESERVE"
-    if "home.treasury.gov" in blob or "daily treasury par yield" in blob:
-        return "US_TREASURY_PAR_YIELD"
-    if "bls.gov" in blob or "bureau of labor statistics" in blob:
-        return "BLS_OFFICIAL"
+    src_feeds = _collect_oracle_feeds_in_text(f"{m.resolution_source} {m.description}".lower(), allow_bare_title_ambiguity=False)
+    title_feeds = _collect_oracle_feeds_in_text(f"{m.question} {m.group_item_title} {m.event_title}".lower(), allow_bare_title_ambiguity=True)
+    all_feeds = src_feeds | title_feeds
+    if "BINANCE_SPOT" in all_feeds and ("BINANCE_SPOT_USDT" in all_feeds or "BINANCE_SPOT_USDC" in all_feeds):
+        all_feeds.discard("BINANCE_SPOT")
+    if len(all_feeds) > 1:
+        return "CONFLICTING_ORACLE"
+    if len(all_feeds) == 1:
+        return next(iter(all_feeds))
     return "UNSPECIFIED_ORACLE"
 
 
@@ -2352,10 +3693,255 @@ class ParsedStrikeContract:
     tz_tag: str
 
 
+_NON_NUMERIC_STRIKE_CLOCK_RE = re.compile(
+    r"\b(?:(?:at\s+(?:the\s+)?)?(?:market|trading|nyse|nasdaq|cme|london|ny|tokyo|exchange)\s+(?:close|open)|"
+    r"(?:closing|opening)\s+bell|at\s+(?:the\s+)?close(?!\s+(?:price|value|level|above|below|over|under|at|on))|"
+    r"after[\s-]hours|pre[\s-]market|london\s+fix|pm\s+fix|am\s+fix|fixing\s+time|end\s+of\s+trading)\b",
+    re.I,
+)
+
+_STRIKE_DESC_WHITELIST_WORDS: FrozenSet[str] = frozenset(
+    {
+        # Oracle / venue / feed / asset proper nouns
+        "binance", "usdt", "usdc", "usd", "btcusdt", "ethusdt", "solusdt", "dogeusdt", "xrpusdt", "bnbusdt", "adausdt", "avaxusdt", "suiusdt", "linkusdt", "hypeusdt", "btcusdc", "ethusdc", "solusdc", "dogeusdc", "coinbase", "kraken",
+        "chainlink", "rtds", "twap", "pyth", "coingecko", "coinmarketcap", "cme", "cmegroup",
+        "comex", "nymex", "lbma", "oanda", "tradingview", "yahoo", "finance", "nasdaq", "nyse",
+        "federal", "reserve", "fomc", "treasury", "par", "yield", "bls", "bureau", "labor",
+        "statistics", "aaa", "national", "regular", "gas", "gasoline", "us", "sp500", "spx",
+        "ndx", "djia", "dow", "jones", "bitcoin", "btc", "ethereum", "eth", "ether", "solana",
+        "sol", "ripple", "xrp", "dogecoin", "doge", "bnb", "hyperliquid", "hype", "sui",
+        "cardano", "ada", "avalanche", "avax", "gold", "xau", "silver", "xag", "wti", "crude",
+        "oil", "brent", "nvda", "nvidia", "aapl", "apple", "tsla", "tesla", "msft", "microsoft",
+        "googl", "alphabet", "google", "pltr", "palantir", "amzn", "amazon", "meta", "platforms",
+        "mstr", "microstrategy", "strategy", "coin", "natural", "henry", "hub", "cpi",
+        "inflation", "annual", "year-over-year", "yoy", "10-year", "stock", "group", "daily",
+        # Resolution / structure / observation words
+        "this", "market", "markets", "will", "shall", "does", "do", "resolve", "resolves",
+        "resolved", "resolution", "settle", "settles", "settled", "settlement", "count",
+        "counts", "counted", "pay", "pays", "paid", "out", "payout", "payoff", "yields",
+        "yielded", "return", "returns", "returned", "redeem", "redeems", "redeemed", "worth",
+        "yes", "no", "true", "based", "on", "according", "to", "per", "via",
+        "confirmed", "by", "official", "announcement", "statement", "report", "reports",
+        "releases", "released", "publishes", "published", "scheduled", "opens", "open",
+        "close", "closes", "closed", "closing", "candle", "1m", "1-minute", "5m", "5-minute", "15m", "15-minute", "30m", "1h", "1-hour", "hourly", "4h",
+        "minute", "bar", "high", "low", "intraday", "spot", "price", "prices", "value",
+        "rate", "level", "snapshot", "fdv", "fully", "diluted", "valuation", "cap",
+        "capitalization", "front-month", "futures", "contract", "contracts", "shares",
+        "tokens", "stream", "data", "feed", "oracle", "time-weighted", "average", "gallon",
+        # Predicates / boundaries / cutoffs / TZ / dates
+        "if", "it", "than", "is", "are", "be", "was", "were", "remains", "satisfies", "the", "a", "an",
+        "of", "in", "at", "for", "from", "as", "and", "or", "to", "with", "its", "their",
+        "any", "point", "time", "anytime", "during", "date", "creation", "before", "prior",
+        "after", "until", "through", "thru", "beyond", "between", "l", "u", "least", "most",
+        "strictly", "above", "over", "greater", "higher", "more", "exceed", "exceeds",
+        "exceeding", "below", "under", "less", "lower", "equal", "equals", "reach", "reaches",
+        "hit", "hits", "touch", "touches", "dip", "dips", "drop", "drops", "fall", "falls",
+        "rise", "rises", "rises", "target", "listed", "strike", "exact", "exactly", "unless",
+        "inclusive", "exclusive", "excluded", "excluding", "not", "including", "included",
+        "non-inclusive", "upper", "lower", "bound", "bounds", "endpoint", "endpoints", "both",
+        "bracket", "brackets", "two", "range", "separate", "see", "note",
+        "however", "recorded", "expiration", "expiry", "maturity", "final", "end", "day",
+        "week", "month", "year", "noon", "midnight", "eod", "only", "am", "pm",
+        "et", "est", "edt", "utc", "gmt", "pt", "pst", "pdt", "ct", "cst", "cdt", "mt", "mst",
+        "mdt", "bst", "cet", "cest", "jst", "kst", "hkt", "sgt",
+        "jan", "january", "feb", "february", "mar", "march", "apr", "april", "may", "jun",
+        "june", "jul", "july", "aug", "august", "sep", "sept", "september", "oct", "october",
+        "nov", "november", "dec", "december",
+    }
+)
+
+
+def _dls_strip_expected_comp_pats(
+    cl_w: str,
+    allow_pats: Sequence[str],
+    *,
+    expected_comp: str = "",
+    lower_inclusive: bool = True,
+    upper_inclusive: bool = True,
+) -> str:
+    def _pref(ctag: str) -> str:
+        if ctag == "GTE":
+            return r"(?:>=|≥)\s*"
+        if ctag == "GT":
+            return r"(?<![-<>!=])>(?![<=])\s*"
+        if ctag == "LTE":
+            return r"(?:<=|≤)\s*"
+        if ctag == "LT":
+            return r"(?<![<>!=])<(?![>=])\s*"
+        return ""
+
+    for idx, pat in enumerate(allow_pats):
+        if expected_comp in {"GTE", "GT", "LTE", "LT"}:
+            cp = _pref(expected_comp)
+            if expected_comp == "GTE":
+                cl_w = re.sub(rf"(?:{cp})?{pat}\+", " ", cl_w, flags=re.I)
+            if cp:
+                cl_w = re.sub(rf"{cp}{pat}", " ", cl_w, flags=re.I)
+        elif expected_comp == "RANGE" and len(allow_pats) == 2:
+            cp = _pref(("GTE" if lower_inclusive else "GT") if idx == 0 else ("LTE" if upper_inclusive else "LT"))
+            if cp:
+                cl_w = re.sub(rf"{cp}{pat}", " ", cl_w, flags=re.I)
+            if idx == 0:
+                suf = r"\s*(?:<=|≤)\s*(?=[a-z_])" if lower_inclusive else r"\s*(?<![<>!=])<(?![>=])\s*(?=[a-z_])"
+                cl_w = re.sub(rf"{pat}{suf}", " ", cl_w, flags=re.I)
+        cl_w = re.sub(pat, " ", cl_w, flags=re.I)
+    return cl_w
+
+
+def _strike_field_passes_true_positive_whitelist(
+    txt_in: str,
+    *,
+    allow_strike_pats: Sequence[str] = (),
+    is_macro_rate: bool = False,
+    is_desc: bool = True,
+    asset_key: str = "",
+    metric_kind: str = "",
+    event_id: str = "",
+    expected_comp: str = "",
+    lower_inclusive: bool = True,
+    upper_inclusive: bool = True,
+) -> bool:
+    """
+    Unified 4-Field True Positive Whitelist for Strike contracts (`question`, `group_item_title`, `event_title`, `description`):
+      - Strips ONLY exact canonical cancel boilerplate (when `is_desc=True`), synthetic `Event <event_id>` harness tag, and URLs.
+      - Every remaining clause MUST contain ONLY whitelisted strike/oracle/boundary/cutoff tokens,
+        this market's own strike/asset tokens, recognized date/clock/oracle numbers,
+        and ZERO stray `%` (outside MACRO_RATE strike), `¢`, `$`, `/`, Unicode fractions (`[\u00bc-\u00be\u2150-\u215e]`),
+        or stray math/comparison operators (`!=`, `<>`, `==`, `≠`, `≈`, `~`, `±`, `∓`, `¬`, `=`, `<`, `>`, `≤`, `≥`, etc.).
+    """
+    s = _canon_desc_text_for_guards(txt_in or "")
+    if not s:
+        return True
+    s_no_url = re.sub(r"https?://\S+", " ", s)
+    s_no_url = re.sub(
+        r"\b(?:binance|coinbase|kraken)\.com\b|\bdata\.chain\.link\b|\bpyth\.network\b"
+        r"|\bfinance\.yahoo\.com\b|\bnasdaq\.com\b|\bfederalreserve\.gov\b"
+        r"|\bhome\.treasury\.gov\b|\bbls\.gov\b",
+        " ",
+        s_no_url,
+        flags=re.I,
+    )
+    for cl in _iter_desc_clauses_with_parens(s_no_url):
+        if is_desc and _DESC_CANON_CANCEL_BOILERPLATE_RE.match(cl):
+            continue
+        if is_desc and re.match(
+            r"^\s*(?:note\s*:\s*)?(?:this\s+market\s+)?(?:will\s+)?(?:resolv(?:e|es|ed)|settl(?:e|es|ed))\s+(?:as\s+|to\s+)?no\s+otherwise\s*$",
+            cl,
+            re.I,
+        ):
+            continue
+        if is_desc and _is_unconditioned_outcome_fragment_dls(cl, allow_obs_spec=False):
+            return False
+        if is_desc and allow_strike_pats and any(re.search(sp, cl, re.I) for sp in allow_strike_pats):
+            if (
+                not _DLS_OUTCOME_OR_VERB_RE.search(cl)
+                and not _DLS_NON_OUTCOME_FRAG_COMP_RE.search(cl)
+            ):
+                return False
+        if (not is_desc) and event_id and cl.strip() == f"Event {event_id}":
+            continue
+        cl_w = cl
+        cl_w = re.sub(r"\bs&p\s*500\b", "spx", cl_w, flags=re.I)
+        cl_w = re.sub(
+            r"\b(?:btc|eth|sol|xrp|doge|bnb|avax|ada|sui|link|hype|xau|xag)\s*/\s*(?:usdt|usdc|usd)\b"
+            r"|\blbma\s*/\s*xau/usd\b|\blbma\s*/\s*xau\b",
+            " ",
+            cl_w,
+            flags=re.I,
+        )
+        if asset_key:
+            cl_w = re.sub(rf"\b{re.escape(asset_key)}(?:['’]s?)?\b", " ", cl_w, flags=re.I)
+            if asset_key == "FED_RATE":
+                cl_w = re.sub(
+                    r"\b(?:(?:upper|lower)\s+bound\s+of\s+(?:the\s+)?federal\s+funds(?:\s+rate)?|federal\s+funds\s+rate|fed\s+interest\s+rate)\b",
+                    " ",
+                    cl_w,
+                    flags=re.I,
+                )
+        if (not is_desc) and metric_kind == "FDV":
+            cl_w = re.sub(r"\b(?:one|1)\s+day\s+after\s+launch\b", " ", cl_w, flags=re.I)
+        cl_w = _dls_strip_expected_comp_pats(
+            cl_w,
+            allow_strike_pats,
+            expected_comp=expected_comp,
+            lower_inclusive=lower_inclusive,
+            upper_inclusive=upper_inclusive,
+        )
+        if is_desc:
+            cl_w = re.sub(
+                r"\b(?:resolv(?:e|es|ed)|settl(?:e|es|ed)|count(?:s|ed)?|pa(?:y|ys|id)(?:\s+out)?|"
+                r"yield(?:s|ed)?|return(?:s|ed)?|redeem(?:s|ed)?|worth|is|are|be|will\s+be|remains?)\s+"
+                r"(?:(?:as|to|at|for)\s+)?\$?0(?:\.0+)?(?![\d.])",
+                " ",
+                cl_w,
+                flags=re.I,
+            )
+            cl_w = re.sub(
+                r"\b(?:pa(?:y|ys|id)(?:\s+out)?|yield(?:s|ed)?|return(?:s|ed)?|redeem(?:s|ed)?|"
+                r"settl(?:e|es|ed)(?:\s+(?:at|for|as|to))?|resolv(?:e|es|ed)(?:\s+(?:at|for|as|to))?)\s+"
+                r"(?:zero|50-50)\b",
+                " ",
+                cl_w,
+                flags=re.I,
+            )
+            cl_w = re.sub(r"(?:[:=]|->|=>)\s*\$?0(?:\.0+)?(?![\d.])", " ", cl_w, flags=re.I)
+            cl_w = re.sub(r"(?:->|=>)\s*(?:yes|no|true|false|zero|\$?[01](?:\.0+)?)(?=\W|$)", " ", cl_w, flags=re.I)
+        if re.search(r"[%¢$/+\u00bc-\u00be\u2150-\u215e\u2200-\u22ff\u2a00-\u2aff\u2030-\u2031\u00b2\u00b3\u00b9\u2070-\u209f~±∓¬×÷^*=<>≤≥]|!=|<>|==", cl_w):
+            return False
+        cl_w = re.sub(rf"(?<![.\d])\b\d{{1,2}}:\d{{2}}(?::\d{{2}})?\s*(?:a\.?m\.?|p\.?m\.?)?(?=\b|{_TZ_ABBR_PAT}\b)", " ", cl_w, flags=re.I)
+        cl_w = re.sub(rf"(?<![.\d])\b\d{{1,2}}\.\d{{2}}\s*(?:a\.?m\.?|p\.?m\.?)(?=\b|{_TZ_ABBR_PAT}\b)", " ", cl_w, flags=re.I)
+        if not is_desc:
+            cl_w = re.sub(
+                rf"(?<![.\d])\b(?:[01]?\d|2[0-3])\.[0-5]\d(?=\s*{_TZ_ABBR_PAT}\b)",
+                " ",
+                cl_w,
+                flags=re.I,
+            )
+        cl_w = re.sub(rf"(?<![.\d])\b\d{{1,2}}\s*(?:a\.?m\.?|p\.?m\.?)(?=\b|{_TZ_ABBR_PAT}\b)", " ", cl_w, flags=re.I)
+        cl_w = re.sub(r"\b20\d{2}-\d{2}-\d{2}\b", " ", cl_w)
+        cl_w = re.sub(rf"\b{_WX_MO_PAT}\.?\s+\d{{1,2}}(?:st|nd|rd|th)?(?:,?\s*20\d{{2}})?\b", " ", cl_w, flags=re.I)
+        cl_w = re.sub(rf"\b\d{{1,2}}(?:st|nd|rd|th)?\s+(?:of\s+)?{_WX_MO_PAT}\.?(?:,?\s*20\d{{2}})?\b", " ", cl_w, flags=re.I)
+        cl_w = re.sub(r"\b(?:20\d{2}|1-minute|5-minute|15-minute|1-hour|10-year|1m|5m|15m|30m|1h|4h)\b", " ", cl_w, flags=re.I)
+        if asset_key == "SP500":
+            cl_w = re.sub(r"\b500\b", " ", cl_w)
+        if re.search(r"\d", cl_w):
+            return False
+        for tok in re.findall(r"[a-zA-Z]+(?:['’\-][a-zA-Z]+)*", cl_w):
+            tl = tok.lower().replace("’", "'")
+            if tl in _STRIKE_DESC_WHITELIST_WORDS:
+                continue
+            if tl.endswith("'s") and tl[:-2] in _STRIKE_DESC_WHITELIST_WORDS:
+                continue
+            return False
+    return True
+
+
+def _strike_desc_passes_true_positive_whitelist(
+    desc_txt: str,
+    *,
+    allow_strike_pats: Sequence[str] = (),
+    is_macro_rate: bool = False,
+) -> bool:
+    return _strike_field_passes_true_positive_whitelist(
+        desc_txt,
+        allow_strike_pats=allow_strike_pats,
+        is_macro_rate=is_macro_rate,
+        is_desc=True,
+    )
+
+
+_CH6_RESIDUAL_STEM_RE = re.compile(
+    r"\b(?:inclus\w*|exclus\w*|includ\w*|exclud\w*|endpoints?|bounds?)\b",
+    re.I,
+)
+
+
 def parse_strike_contract(m: CanonicalBinaryMarket) -> Optional[ParsedStrikeContract]:
     """
     Parses a binary price-threshold, market-cap/FDV, macro-rate, or `[L, U)` range contract.
     Never conflates weather temperatures (`°F`/`°C`), sports spreads/totals, or `FDV` vs `Spot Price`.
+    Enforces Parent Rules 1-4 (True Positive Whitelist on `description`, symmetric 4-field validation,
+    non-ASCII/currency boundary safety, non-binary payout rejection).
     """
     if not m.is_standard_yes_no or m.closed_or_archived or not m.yes_token_id or not m.no_token_id:
         return None
@@ -2364,11 +3950,24 @@ def parse_strike_contract(m: CanonicalBinaryMarket) -> Optional[ParsedStrikeCont
     if m.is_d001_disputed_quarantined():
         return None
 
-    full_q = f"{m.event_title} :: {m.question} :: {m.group_item_title}"
-    if _WEATHER_GUARD_RE.search(full_q) or _WEATHER_GUARD_RE.search(m.description[:300]):
+    q_s, gl_s, ev_s, desc_s = (x.translate(_DLS_INEQ_TRANS) for x in (m.question, m.group_item_title, m.event_title, m.description))
+    full_q = f"{ev_s} :: {q_s} :: {gl_s}"
+    if _WEATHER_GUARD_RE.search(full_q) or _WEATHER_GUARD_RE.search(desc_s):
         return None
 
-    # 1. Identify metric_kind & asset_key (`m.question` BEFORE `m.event_title` so generic event titles never hijack entity)
+    all_four_fields = (q_s, gl_s, ev_s, desc_s)
+    if any(_NON_NUMERIC_STRIKE_CLOCK_RE.search(fld or "") for fld in all_four_fields):
+        return None
+    for fld in all_four_fields:
+        if re.search(r"¢|[\u00bc-\u00be\u2150-\u215e]|\bcent(?:s)?\b|(?<!°)(?-i:(?:^|\W)\d+(?:\.\d+)?c(?=\W|$))", fld or "", re.I):
+            return None
+    for fld in (q_s, gl_s, ev_s):
+        if _NONBINARY_PAYOUT_RE.search(fld or "") or _has_non_cancel_half_payoff(fld or ""):
+            return None
+    if _NONBINARY_PAYOUT_RE.search(_canon_desc_text_for_guards(desc_s or "")):
+        return None
+
+    # 1. Symmetric 4-field identification of `asset_key` and `metric_kind`
     def _extract_fdv_entity(txt: str) -> Tuple[str, str]:
         for mf in _FDV_MCAP_ENTITY_RE.finditer(txt):
             cand = mf.group(1).strip(".").lower()
@@ -2382,56 +3981,77 @@ def parse_strike_contract(m: CanonicalBinaryMarket) -> Optional[ParsedStrikeCont
                 return mf2.group(2).strip(".").upper(), ("FDV" if ("fdv" in mkr2 or "diluted" in mkr2) else "MARKET_CAP")
         return "", ""
 
-    metric_kind = "PRICE"
-    asset_key = ""
-    q_only = m.question.strip()
-    ev_only = m.event_title.strip()
-    for code, pat in _ASSET_ALIASES:
-        if pat.search(q_only):
-            asset_key = code
-            if code in {"FED_RATE", "US_CPI_YOY", "US_10Y_YIELD"}:
-                metric_kind = "MACRO_RATE"
-            break
-    if not asset_key:
-        ent_q, mk_q = _extract_fdv_entity(q_only)
-        if ent_q:
-            asset_key, metric_kind = ent_q, mk_q
-    if not asset_key and ev_only:
+    def _collect_field_assets(txt: str) -> Tuple[Set[str], Set[str]]:
+        a_set: Set[str] = set()
+        mk_set: Set[str] = set()
+        # Prevent Chainlink oracle attributions (`Chainlink RTDS/TWAP/Data/Stream/Oracle/Feed`) from triggering `LINK` asset!
+        txt_asset_probe = re.sub(
+            r"\bchainlink\s+(?:rtds|twap|data|streams?|oracle|price\s+feeds?|feeds?|price)\b|\bdata\.chain\.link\b"
+            r"|\b(?:on|via|per|by|at|from)\s+nasdaq(?:\.com|\s+official)?\b|\bnasdaq\.com\b|\bnasdaq\s+official\b",
+            " ",
+            txt,
+            flags=re.I,
+        )
         for code, pat in _ASSET_ALIASES:
-            if pat.search(ev_only):
-                asset_key = code
+            if pat.search(txt_asset_probe):
+                a_set.add(code)
                 if code in {"FED_RATE", "US_CPI_YOY", "US_10Y_YIELD"}:
-                    metric_kind = "MACRO_RATE"
-                break
-        if not asset_key:
-            ent_ev, mk_ev = _extract_fdv_entity(ev_only)
-            if ent_ev:
-                asset_key, metric_kind = ent_ev, mk_ev
-    if not asset_key:
-        return None
+                    mk_set.add("MACRO_RATE")
+        for m_pair in re.finditer(r"\b(btc|eth|sol|xrp|doge|bnb|ada|avax|sui|link|hype)(?:usdt|usdc|usd)\b", txt_asset_probe, re.I):
+            a_set.add(m_pair.group(1).upper())
+        ent_f, mk_f = _extract_fdv_entity(txt)
+        if ent_f:
+            a_set.add(ent_f)
+            mk_set.add(mk_f)
+        txt_l = txt.lower()
+        if re.search(r"\b(?:fdv|fully\s+diluted)\b", txt_l):
+            mk_set.add("FDV")
+        if re.search(r"\bmarket\s+cap(?:italization)?\b", txt_l):
+            mk_set.add("MARKET_CAP")
+        if re.search(r"\bspot\s+(?:price|gold|silver)\b|\b1\s*(?:m|min|minute)\s+candle\b", txt_l):
+            mk_set.add("PRICE")
+        return a_set, mk_set
 
-    # Also detect FDV / Market Cap on known assets (e.g. "ETH market cap", "NVDA market cap")
-    q_ev_l = f"{m.event_title} {m.question}".lower()
-    if re.search(r"\b(?:fdv|fully\s+diluted)\b", q_ev_l):
-        metric_kind = "FDV"
-    elif re.search(r"\bmarket\s+cap(?:italization)?\b", q_ev_l):
-        metric_kind = "MARKET_CAP"
+    q_only = q_s.strip()
+    ev_only = ev_s.strip()
+    gl_only = gl_s.strip()
+    desc_only = desc_s.strip()
+
+    all_assets: Set[str] = set()
+    all_explicit_mk: Set[str] = set()
+    for fld_txt in (q_only, gl_only, ev_only, desc_only):
+        if fld_txt:
+            fa, fmk = _collect_field_assets(fld_txt)
+            all_assets |= fa
+            all_explicit_mk |= fmk
+
+    # Preserve exact primary lookup precedence (`question` then `event_title`) while failing closed on ANY multi-asset or metric conflict across all 4 fields!
+    if len(all_assets) != 1:
+        return None
+    asset_key = next(iter(all_assets))
+    if len(all_explicit_mk) > 1:
+        return None
+    if all_explicit_mk:
+        metric_kind = next(iter(all_explicit_mk))
+    elif asset_key in {"FED_RATE", "US_CPI_YOY", "US_10Y_YIELD"}:
+        metric_kind = "MACRO_RATE"
+    else:
+        metric_kind = "PRICE"
+    if metric_kind != "MACRO_RATE":
+        for fld in all_four_fields:
+            if re.search(r"%|\bpercent(?:age)?\b", fld or "", re.I):
+                return None
 
     # 2. Extract observation mode (`TOUCH_ANYTIME` vs `TOUCH_DOWN_ANYTIME` vs `CLOSE_AT_EXPIRY` vs `TWAP_WINDOW`)
-    # `BUG-LS-1`: Never allow an unsigned `"hit/reach/touch <K>"` verb to default to `TOUCH_ANYTIME` (`GTE` `CLASS_B`)
-    # without explicit upward (`(HIGH)`/`↑`, candle `high`, `higher than`, `at or above`, `exceeds`) or downward
-    # (`(LOW)`/`↓`, `dip/drop/fall`, candle `low`, `lower than`, `equal to or below`, `at or below`) confirmation!
-    # Also NEVER allow bare inequalities (`is above`, `exceeds`, `at or above`) on a close/snapshot contract without
-    # a touch/anytime/candle-high signal to masquerade as `TOUCH_ANYTIME`!
-    desc_q = f"{m.question} {m.description}"
+    desc_q = f"{q_s} {gl_s} {ev_s} {desc_s}"
     full_q_l = full_q.lower()
-    q_l_probe = m.question.lower()
-    desc_l_probe = m.description.lower()
+    q_l_probe = f"{q_s} {gl_s} {ev_s}".lower()
+    desc_l_probe = desc_s.lower()
     desc_low_barrier = bool(
         re.search(
             r"\b(?:equal\s+to\s+or\s+(?:below|lower\s+than)|reaches?\s+or\s+(?:is\s+)?(?:below|lower\s+than)|"
             r"is\s+(?:below|lower\s+than)|at\s+or\s+below|falls?\s+to\s+or\s+below|listed\s+(?:value|price|rate)\s+or\s+(?:lower|below)|"
-            r"candle\s+['\"]?low['\"]?|['\"]low['\"]\s+(?:price|bar)|low\s+of\s+any)\b|<=",
+            r"candle\s+['\"]?low['\"]?|['\"]low['\"]\s+(?:price|bar)|low\s+of\s+any)\b|<=|≤",
             desc_l_probe,
         )
     )
@@ -2439,40 +4059,52 @@ def parse_strike_contract(m: CanonicalBinaryMarket) -> Optional[ParsedStrikeCont
         re.search(
             r"\b(?:equal\s+to\s+or\s+(?:above|higher\s+than)|reaches?\s+or\s+(?:is\s+)?(?:above|higher\s+than)|"
             r"is\s+(?:above|higher\s+than)|at\s+or\s+above|rises?\s+to\s+or\s+above|exceeds?|"
-            r"listed\s+(?:value|price|rate)\s+or\s+(?:higher|above)|candle\s+['\"]?high['\"]?|['\"]high['\"]\s+(?:price|bar)|high\s+of\s+any)\b|>=",
+            r"listed\s+(?:value|price|rate)\s+or\s+(?:higher|above)|candle\s+['\"]?high['\"]?|['\"]high['\"]\s+(?:price|bar)|high\s+of\s+any)\b|>=|≥",
             desc_l_probe,
         )
     )
     q_explicit_up_ineq = bool(
-        re.search(r">=|>|\b(?:at\s+least|above|over|more\s+than|greater\s+than|higher\s+than|exceed(?:s)?|or\s+(?:above|higher|more|greater))\b", q_l_probe)
+        re.search(r">=|≥|>|\b(?:at\s+least|above|over|more\s+than|greater\s+than|higher\s+than|exceed(?:s)?|or\s+(?:above|higher|more|greater))\b", q_l_probe)
     )
     q_explicit_dn_ineq = bool(
-        re.search(r"<=|<|\b(?:at\s+most|below|under|less\s+than|lower\s+than|or\s+(?:below|lower|less))\b", q_l_probe)
+        re.search(r"<=|≤|<|\b(?:at\s+most|below|under|less\s+than|lower\s+than|or\s+(?:below|lower|less))\b", q_l_probe)
     )
     has_unsigned_touch_verb = bool(re.search(r"\b(?:reach(?:es)?|hit(?:s)?|touch(?:es)?)\b", q_l_probe))
     explicit_high_touch_marker = bool(
         "(high)" in full_q_l
-        or "↑" in m.group_item_title
-        or "↑" in m.question
+        or "↑" in gl_s
+        or "↑" in q_s
+        or "↑" in ev_s
         or re.search(r"\b(?:candle\s+['\"]?high['\"]?|['\"]high['\"]\s+(?:price|bar)|high\s+of\s+any)\b", desc_l_probe)
     )
     explicit_low_touch_marker = bool(
         "(low)" in full_q_l
-        or "↓" in m.group_item_title
-        or "↓" in m.question
+        or "↓" in gl_s
+        or "↓" in q_s
+        or "↓" in ev_s
         or re.search(r"\b(?:candle\s+['\"]?low['\"]?|['\"]low['\"]\s+(?:price|bar)|low\s+of\s+any)\b", desc_l_probe)
     )
-    has_touch_anytime_phrase = bool(_TOUCH_UP_RE.search(desc_q) or "intraday" in desc_l_probe)
+    has_touch_anytime_phrase = bool(_TOUCH_UP_RE.search(desc_q) or "intraday" in desc_q.lower())
     has_close_phrase = bool(_CLOSE_AT_EXPIRY_RE.search(desc_q))
+    if has_close_phrase and (
+        has_touch_anytime_phrase
+        or explicit_high_touch_marker
+        or explicit_low_touch_marker
+        or has_unsigned_touch_verb
+        or bool(_TOUCH_DOWN_RE.search(desc_q))
+    ):
+        return None
+    if re.search(r"\baverage\b", _TWAP_OBS_RE.sub(" ", desc_q), re.I):
+        return None
     is_explicit_low_touch = bool(
         explicit_low_touch_marker
-        or _TOUCH_DOWN_RE.search(m.question)
+        or _TOUCH_DOWN_RE.search(q_s)
         or _TOUCH_DOWN_RE.search(desc_q)
-        or ((has_unsigned_touch_verb or has_touch_anytime_phrase) and (desc_low_barrier or q_explicit_dn_ineq) and not has_close_phrase)
+        or ((has_unsigned_touch_verb or has_touch_anytime_phrase) and (desc_low_barrier or q_explicit_dn_ineq))
     )
     is_explicit_high_touch = bool(
         explicit_high_touch_marker
-        or ((has_unsigned_touch_verb or has_touch_anytime_phrase) and (desc_high_barrier or q_explicit_up_ineq) and not has_close_phrase)
+        or ((has_unsigned_touch_verb or has_touch_anytime_phrase) and (desc_high_barrier or q_explicit_up_ineq))
     )
     if _TWAP_OBS_RE.search(desc_q):
         obs_mode = "TWAP_WINDOW"
@@ -2481,49 +4113,327 @@ def parse_strike_contract(m: CanonicalBinaryMarket) -> Optional[ParsedStrikeCont
     elif is_explicit_high_touch and not is_explicit_low_touch:
         obs_mode = "TOUCH_ANYTIME"
     elif has_unsigned_touch_verb and not (q_explicit_up_ineq or q_explicit_dn_ineq):
-        # Unsigned `hit / reach / touch <K>` without directional barrier rule in title or description -> `UNSPECIFIED_OBS` (`CLASS_D`)!
         obs_mode = "UNSPECIFIED_OBS"
     elif has_close_phrase:
         obs_mode = "CLOSE_AT_EXPIRY"
-    elif _TOUCH_UP_RE.search(m.description) and (q_explicit_up_ineq or desc_high_barrier):
+    elif _TOUCH_UP_RE.search(desc_s) and (q_explicit_up_ineq or desc_high_barrier):
         obs_mode = "TOUCH_ANYTIME"
     else:
         obs_mode = "UNSPECIFIED_OBS"
-
-    # 3. Extract timezone & exact settlement/cutoff timestamp
-    tz_tag, tz_iana = extract_timezone_signature(m)
-    cutoff_ts: Optional[float] = None
-    mt_q = _DEADLINE_TAIL_RE.search(" ".join(m.question.strip().split()))
-    if mt_q:
-        pc = _parse_cutoff_epoch_in_tz(mt_q.group("date_expr"), mt_q.group("prep"), tz_iana, m.description, m.end_ts)
-        if pc is not None:
-            cutoff_ts = pc[0]
-    if cutoff_ts is None and m.end_ts is not None:
-        cutoff_ts = float(m.end_ts)
-    if cutoff_ts is None:
+    if "intraday" in desc_q.lower() and obs_mode not in {"TOUCH_ANYTIME", "TOUCH_DOWN_ANYTIME"}:
+        return None
+    _tf_hits = set()
+    for _tfm in re.finditer(r"\b(?:(1m|1-minute)|(5m|5-minute)|(15m|15-minute)|(30m)|(1h|1-hour|hourly)|(4h))\b", desc_q, re.I):
+        if _tfm.group(1):
+            _tf_hits.add("1M")
+        elif _tfm.group(2):
+            _tf_hits.add("5M")
+        elif _tfm.group(3):
+            _tf_hits.add("15M")
+        elif _tfm.group(4):
+            _tf_hits.add("30M")
+        elif _tfm.group(5):
+            _tf_hits.add("1H")
+        elif _tfm.group(6):
+            _tf_hits.add("4H")
+    if len(_tf_hits) > 1:
         return None
 
-    oracle_feed = extract_price_oracle_feed(m)
-    desc_l = m.description.lower()
+    # 3. Extract timezone & exact settlement/cutoff timestamp across ALL 4 fields
+    tz_tag, tz_iana = extract_timezone_signature(m)
+    cutoff_ts: Optional[float] = None
+    q_clean_ws = " ".join(q_s.strip().split())
+    gl_clean_ws = " ".join(gl_s.strip().split())
+    ev_clean_ws = " ".join(ev_s.strip().split())
+    if gl_clean_ws and re.search(r"\b\d{1,2}/\d{1,2}(?:/\d{2,4})?\b|\bq[1-4]\b", gl_clean_ws, re.I):
+        return None
+    if ev_clean_ws and re.search(r"\b\d{1,2}/\d{1,2}(?:/\d{2,4})?\b|\bq[1-4]\b", ev_clean_ws, re.I):
+        return None
+    desc_clean_dt = re.sub(r"https?://\S+", " ", _canon_desc_text_for_guards(desc_s))
+    desc_clean_dt = " ".join(cl for cl in re.split(r"(?<!\d)\.(?!\d)|[!?\n;]", desc_clean_dt) if cl.strip() and not _DESC_CANON_CANCEL_BOILERPLATE_RE.match(cl))
 
-    # Guard against negated strike questions (`"Will BTC NOT close above $90k?"`, `"fail to reach"`):
-    #   - On single-valued `CLOSE_AT_EXPIRY` / `TWAP_WINDOW`, `NOT (S >= K)` is `S < K` (`LT`) and `NOT (S > K)` is `S <= K` (`LTE`)!
-    #   - On `TOUCH` or `RANGE`, negated predicates invert path semantics (`never touch` = path survival != `TOUCH_ANYTIME`), so reject!
-    has_q_negation = bool(re.search(r"\b(?:not|never|fail(?:s)?\s+to|without|avoid(?:s)?)\b|n't\b", m.question.lower()))
-    if has_q_negation and obs_mode not in {"CLOSE_AT_EXPIRY", "TWAP_WINDOW"}:
+    def _extract_strike_clocks(txt_in: str, *, skip_release_prose: bool = False) -> Optional[Set[Tuple[int, int, int]]]:
+        if not txt_in:
+            return set()
+        clks: Set[Tuple[int, int, int]] = set()
+        masked = txt_in
+        _dot_24h_re = (
+            rf"(?<![$.\d])\b(?P<h1>\d{{1,2}})(?::(?P<m1>\d{{2}})(?::(?P<s1>\d{{2}}))?"
+            rf"|\.(?P<m2>\d{{2}})(?=\s*(?:(?:a\.?m\.?|p\.?m\.?)(?=\b|{_TZ_ABBR_PAT}\b)|{_TZ_ABBR_PAT}\b)))"
+            rf"\s*(?P<ap>a\.?m\.?|p\.?m\.?)?(?=\b|{_TZ_ABBR_PAT}\b)"
+            rf"|(?:(?<=\bat\s)|(?<=\bby\s)|(?<=\bbefore\s)|(?<=\buntil\s)|(?<=\bthrough\s))(?P<h2>[01]?\d|2[0-3])\.(?P<m3>[0-5]\d)(?![.\d%°kmbt])(?=\b|{_TZ_ABBR_PAT}\b)"
+        )
+        for cm in re.finditer(_dot_24h_re, txt_in, re.I):
+            if skip_release_prose:
+                ctx_b = txt_in[max(0, cm.start() - 80) : cm.start()].lower()
+                if re.search(r"\b(?:releases?|released|publishes?|published|scheduled|opens?)\b[^.!?\n]*$", ctx_b):
+                    continue
+            rh = int(cm.group("h1") if cm.group("h1") is not None else cm.group("h2"))
+            rm_v = int(cm.group("m1") if cm.group("m1") is not None else (cm.group("m2") if cm.group("m2") is not None else cm.group("m3")))
+            rs_v = int(cm.group("s1") or (59 if rm_v == 59 else 0))
+            ap = (cm.group("ap") or "").replace(".", "").upper()
+            if ap == "PM" and rh < 12:
+                rh += 12
+            elif ap == "AM" and rh == 12:
+                rh = 0
+            if not (0 <= rh <= 23 and 0 <= rm_v <= 59 and 0 <= rs_v <= 59):
+                return None
+            clks.add((rh, rm_v, rs_v))
+            masked = masked[:cm.start()] + (" " * (cm.end() - cm.start())) + masked[cm.end():]
+        for cm2 in re.finditer(rf"(?<![.\d])\b(\d{{1,2}})\s*(a\.?m\.?|p\.?m\.?)(?=\b|{_TZ_ABBR_PAT}\b)", masked, re.I):
+            if skip_release_prose:
+                ctx_b2 = masked[max(0, cm2.start() - 80) : cm2.start()].lower()
+                if re.search(r"\b(?:releases?|released|publishes?|published|scheduled|opens?)\b[^.!?\n]*$", ctx_b2):
+                    continue
+            rh2 = int(cm2.group(1))
+            ap2 = cm2.group(2).replace(".", "").upper()
+            if not (1 <= rh2 <= 12):
+                return None
+            if ap2 == "PM" and rh2 < 12:
+                rh2 += 12
+            elif ap2 == "AM" and rh2 == 12:
+                rh2 = 0
+            clks.add((rh2, 0, 0))
+        for cm3 in re.finditer(r"\b(noon|midnight|end\s+of\s+day|eod)\b", masked, re.I):
+            kw3 = " ".join(cm3.group(1).lower().split())
+            if kw3 == "noon":
+                clks.add((12, 0, 0))
+            elif kw3 == "midnight":
+                clks.add((0, 0, 0))
+            else:
+                clks.add((23, 59, 59))
+        return clks
+
+    q_clks = _extract_strike_clocks(q_clean_ws, skip_release_prose=False)
+    gl_clks = _extract_strike_clocks(gl_clean_ws, skip_release_prose=False)
+    ev_clks = _extract_strike_clocks(ev_clean_ws, skip_release_prose=False)
+    desc_clks = _extract_strike_clocks(desc_clean_dt, skip_release_prose=True)
+    if q_clks is None or gl_clks is None or ev_clks is None or desc_clks is None:
+        return None
+    if len(q_clks) > 1 or len(gl_clks) > 1 or len(ev_clks) > 1 or len(desc_clks) > 1:
+        return None
+    all_clks = q_clks | gl_clks | ev_clks | desc_clks
+    if len(all_clks) > 1:
+        return None
+    agreed_tod: Optional[Tuple[int, int, int]] = next(iter(all_clks)) if all_clks else None
+
+    mt_q = _DEADLINE_TAIL_RE.search(q_clean_ws)
+    if mt_q:
+        pr_q = " ".join(mt_q.group("prep").strip().lower().split())
+        # Reject `"before"` / `"prior to"` deadlines combined with non-midnight `override_tod` (e.g. `4:00 PM ET` or `"on Nov 30"`)
+        if pr_q in {"before", "prior to"}:
+            if agreed_tod is not None:
+                return None
+            if (
+                not re.search(r"\b(?:before|prior\s+to|by|anytime)\b", desc_clean_dt, re.I)
+                and re.search(rf"\bon\s+{_WX_MO_PAT}\b|\bon\s+20\d{{2}}-\d{{2}}-\d{{2}}\b", desc_clean_dt, re.I)
+            ):
+                return None
+        pc = _parse_cutoff_epoch_in_tz(
+            mt_q.group("date_expr"), mt_q.group("prep"), tz_iana, m.description, m.end_ts, override_tod=agreed_tod
+        )
+        if pc is not None:
+            cutoff_ts = pc[0]
+    if agreed_tod is not None and re.search(r"(?<!\bor\s)\b(?:before|prior\s+to)\b", f"{q_clean_ws} {gl_clean_ws} {ev_clean_ws} {desc_clean_dt}", re.I):
+        return None
+
+    def _extract_strike_dts(txt_in: str, *, bare_months: bool = False) -> Optional[Tuple[Set[str], Set[str]]]:
+        if re.search(
+            rf"\b{_WX_MO_PAT}\.?\s+\d{{1,2}}(?:st|nd|rd|th)?\s*(?:to|through|thru|[-–—]|and)\s*(?:{_WX_MO_PAT}\.?\s+)?\d{{1,2}}(?:st|nd|rd|th)?\b"
+            rf"|\b\d{{1,2}}(?:st|nd|rd|th)?\s*(?:to|through|thru|[-–—]|and)\s*\d{{1,2}}(?:st|nd|rd|th)?\s+(?:of\s+)?{_WX_MO_PAT}\b"
+            rf"|\b(?:between|from)\s+(?:{_WX_MO_PAT}\.?\s+\d{{1,2}}|\d{{1,2}}(?:st|nd|rd|th)?\s+{_WX_MO_PAT}|20\d{{2}}-\d{{2}}-\d{{2}})\s+(?:and|to|through|thru|[-–—])\s+(?:{_WX_MO_PAT}\.?\s+\d{{1,2}}|\d{{1,2}}(?:st|nd|rd|th)?\s+{_WX_MO_PAT}|20\d{{2}}-\d{{2}}-\d{{2}})\b",
+            txt_in,
+            re.I,
+        ):
+            return None
+        ex_s: Set[str] = set()
+        mo_s: Set[str] = set()
+        for _dm in re.finditer(rf"\b(?P<iso>20\d{{2}}-\d{{2}}-\d{{2}})\b|\b(?P<m>{_WX_MO_PAT})\.?\s+(?P<d>\d{{1,2}})(?:st|nd|rd|th)?(?:,?\s*(?P<y>20\d{{2}}))?\b|\b(?P<d2>\d{{1,2}})(?:st|nd|rd|th)?\s+(?:of\s+)?(?P<m2>{_WX_MO_PAT})\.?(?:,?\s*(?P<y2>20\d{{2}}))?\b", txt_in, re.I):
+            if _dm.group("iso"):
+                ex_s.add(_dm.group("iso"))
+            else:
+                ms_n = (_dm.group("m") or _dm.group("m2") or "").lower().rstrip(".")
+                if ms_n in _MONTH_NUMS:
+                    try:
+                        yr_d = int(_dm.group("y") or _dm.group("y2") or ref_yr_st)
+                        ex_s.add(date(yr_d, _MONTH_NUMS[ms_n], int(_dm.group("d") or _dm.group("d2"))).isoformat())
+                    except ValueError:
+                        return None
+        no_day = re.sub(rf"\b20\d{{2}}-\d{{2}}-\d{{2}}\b|\b(?:{_WX_MO_PAT})\.?\s+\d{{1,2}}(?:st|nd|rd|th)?(?:,?\s*20\d{{2}})?\b|\b\d{{1,2}}(?:st|nd|rd|th)?\s+(?:of\s+)?(?:{_WX_MO_PAT})\.?(?:,?\s*20\d{{2}})?\b", " ", txt_in, flags=re.I)
+        mo_pat = (
+            rf"\b(?:in\s+)?(?:(?-i:(?P<may>May))|(?P<m>{_WX_MO_PAT}))\.?(?:\s*,?\s*(?P<y>20\d{{2}}))?\b"
+            if bare_months
+            else rf"\bin\s+(?:(?-i:(?P<may>May))|(?P<m>{_WX_MO_PAT}))\.?(?:\s*,?\s*(?P<y>20\d{{2}}))?\b"
+        )
+        for _mm in re.finditer(mo_pat, no_day, re.I):
+            ms_m = (_mm.group("may") or _mm.group("m") or "").lower().rstrip(".")
+            if ms_m == "may" and not _mm.group("may") and not _mm.group("y"):
+                continue
+            if ms_m in _MONTH_NUMS:
+                yr_m = int(_mm.group("y") or ref_yr_st)
+                mo_s.add(f"{yr_m:04d}-{_MONTH_NUMS[ms_m]:02d}")
+        if len(ex_s) > 1 or len(mo_s) > 1:
+            return None
+        return ex_s, mo_s
+
+    ref_yr_st = (
+        datetime.fromtimestamp(cutoff_ts, tz=resolve_tz(tz_iana)).year
+        if cutoff_ts is not None
+        else (datetime.fromtimestamp(m.end_ts, tz=resolve_tz(tz_iana)).year if m.end_ts else 2026)
+    )
+    q_dt_res = _extract_strike_dts(q_clean_ws)
+    if q_dt_res is not None:
+        if q_dt_res[0]:
+            ref_yr_st = int(next(iter(q_dt_res[0]))[:4])
+        elif q_dt_res[1]:
+            ref_yr_st = int(next(iter(q_dt_res[1]))[:4])
+    d_dt_res = _extract_strike_dts(desc_clean_dt)
+    gl_dt_res = _extract_strike_dts(gl_clean_ws, bare_months=True) if gl_clean_ws else (set(), set())
+    ev_dt_res = _extract_strike_dts(ev_clean_ws) if ev_clean_ws else (set(), set())
+    if q_dt_res is None or d_dt_res is None or gl_dt_res is None or ev_dt_res is None:
+        return None
+    q_exact_dts, q_month_dts = q_dt_res
+    desc_exact_dts, desc_month_dts = d_dt_res
+    gl_exact_dts, gl_month_dts = gl_dt_res
+    ev_exact_dts, ev_month_dts = ev_dt_res
+    if (gl_exact_dts or gl_month_dts) and re.search(r"\b(?:before|prior\s+to|after|since|until|thru|through)\b", gl_clean_ws, re.I):
+        q_prep = (mt_q.group("prep").strip().lower() if mt_q else "")
+        if not q_prep or not re.search(rf"\b{re.escape(q_prep)}\b", gl_clean_ws, re.I):
+            return None
+    if q_exact_dts and desc_exact_dts and q_exact_dts != desc_exact_dts:
+        return None
+    if q_month_dts and desc_month_dts and q_month_dts != desc_month_dts:
+        return None
+    if q_exact_dts and desc_month_dts and next(iter(q_exact_dts))[:7] != next(iter(desc_month_dts)):
+        return None
+    if desc_exact_dts and q_month_dts and next(iter(desc_exact_dts))[:7] != next(iter(q_month_dts)):
+        return None
+    for other_ex, other_mo in ((gl_exact_dts, gl_month_dts), (ev_exact_dts, ev_month_dts)):
+        if other_ex:
+            if q_exact_dts and other_ex != q_exact_dts:
+                return None
+            if desc_exact_dts and other_ex != desc_exact_dts:
+                return None
+            if q_month_dts and not q_exact_dts:
+                return None
+            if desc_month_dts and next(iter(other_ex))[:7] != next(iter(desc_month_dts)):
+                return None
+        if other_mo:
+            if q_month_dts and other_mo != q_month_dts:
+                return None
+            if desc_month_dts and other_mo != desc_month_dts:
+                return None
+            if q_exact_dts and next(iter(q_exact_dts))[:7] != next(iter(other_mo)):
+                return None
+            if desc_exact_dts and next(iter(desc_exact_dts))[:7] != next(iter(other_mo)):
+                return None
+    if cutoff_ts is not None:
+        q_dt_local = datetime.fromtimestamp(cutoff_ts, tz=resolve_tz(tz_iana)).date()
+        if desc_exact_dts and next(iter(desc_exact_dts)) != q_dt_local.isoformat():
+            return None
+        if desc_month_dts and next(iter(desc_month_dts)) != f"{q_dt_local.year:04d}-{q_dt_local.month:02d}":
+            return None
+    else:
+        use_exact = q_exact_dts or desc_exact_dts or ev_exact_dts
+        use_month = q_month_dts or desc_month_dts or ev_month_dts
+        if use_exact:
+            pc_d = _parse_cutoff_epoch_in_tz(next(iter(use_exact)), "on", tz_iana, m.description, m.end_ts, override_tod=agreed_tod)
+            if pc_d is not None:
+                cutoff_ts = pc_d[0]
+        elif use_month:
+            ym_s = next(iter(use_month))
+            yr_dm, mo_dm = int(ym_s[:4]), int(ym_s[5:7])
+            m_name_dm = [k for k, v in _MONTH_NUMS.items() if v == mo_dm and len(k) > 3][0]
+            pc_m = _parse_cutoff_epoch_in_tz(f"{m_name_dm} {yr_dm}", "in", tz_iana, m.description, m.end_ts, override_tod=agreed_tod)
+            if pc_m is not None:
+                cutoff_ts = pc_m[0]
+    if cutoff_ts is None and m.end_ts is not None:
+        if agreed_tod is not None and not (q_month_dts or desc_month_dts or gl_month_dts or ev_month_dts):
+            _tz_o = resolve_tz(tz_iana)
+            _ed = datetime.fromtimestamp(float(m.end_ts), tz=_tz_o).date()
+            cutoff_ts = float(datetime(_ed.year, _ed.month, _ed.day, agreed_tod[0], agreed_tod[1], agreed_tod[2], tzinfo=_tz_o).timestamp())
+        else:
+            cutoff_ts = float(m.end_ts)
+    if cutoff_ts is None:
+        return None
+    cut_dt_local = datetime.fromtimestamp(cutoff_ts, tz=resolve_tz(tz_iana)).date()
+    for chk_ex, chk_mo in ((gl_exact_dts, gl_month_dts), (ev_exact_dts, ev_month_dts)):
+        if chk_ex and next(iter(chk_ex)) != cut_dt_local.isoformat():
+            return None
+        if chk_mo and next(iter(chk_mo)) != f"{cut_dt_local.year:04d}-{cut_dt_local.month:02d}":
+            return None
+
+    oracle_feed = extract_price_oracle_feed(m)
+    if oracle_feed == "CONFLICTING_ORACLE":
+        return None
+    desc_l = desc_s.lower()
+
+    # Symmetric negation & conditional guards across question, group_item_title, and event_title
+    q_gl_l = f"{q_s} {gl_s} {ev_s}".lower()
+    if re.search(
+        r"\b(?:no|none|outside|except\w*|exclud(?:e|es|ed|ing)|exclusiv\w*|not\s+includ(?:e|es|ed|ing)|"
+        r"not\s+inclusive|non[-\s]?inclusive|not\s+between|other\s+than|apart\s+from|aside\s+from|save\s+for|barring|without|"
+        r"if|unless|provided|assuming|contingent|subject\s+to|when|whenever|while|whilst|once|"
+        r"neither|nor|unable|unlikely|impossible|otherwise|else|only|whether|despite|regardless|in\s+case)\b|;",
+        q_gl_l,
+    ):
+        return None
+    if obs_mode == "CLOSE_AT_EXPIRY" and re.search(
+        r"\b(?:without|never\s+(?:hit(?:s|ting)?|reach(?:es|ing)?|touch(?:es|ing)?|dip(?:s|ped|ping)?|drop(?:s|ped|ping)?|fall(?:s|ing)?|break(?:s|ing)?)|"
+        r"(?:does|do)\s+not\s+(?:hit|reach|touch|dip|drop|fall|break)|"
+        r"unless\s+[^\n.!?]*\b(?:hit|reach|touch|dip|drop|fall|break|exceed|above|below)|"
+        r"knock[\s-]*(?:in|out)|path[\s-]*dependent)\b",
+        desc_l,
+    ):
+        return None
+    q_gl_masked = _RANGE_STRIKE_RE.sub(" ", q_gl_l.replace("s&p", "spx"))
+    q_gl_masked = re.sub(
+        r"\b(?:(?:greater|higher|more|less|lower)\s+than\s+or\s+equal\s+to|"
+        r"equal\s+to\s+or\s+(?:above|higher|greater|more|below|lower|less)|"
+        r"at\s+or\s+(?:above|below)|on\s+or\s+(?:before|after))\b",
+        " ",
+        q_gl_masked,
+    )
+    q_gl_masked = re.sub(
+        r"(?:\d(?:\.\d+)?\s*(?:trillion|billion|million|thousand|[kmbt])?\s*%?\s*)"
+        r"\bor\s+(?:above|higher|more|greater|less|lower|below|equal(?:\s+to)?)\b(?!\s*(?:than\b|\$?-?\d))",
+        " ",
+        q_gl_masked,
+    )
+    if re.search(r"\b(?:or|and)\b|&", q_gl_masked):
+        return None
+
+    _neg_re = r"\b(?:not|cannot|never|fail(?:s|ed|ing)?\s+to|without|avoid(?:s|ed|ing)?)\b|n['’]t\b"
+    q_neg_hits = re.findall(_neg_re, q_s.lower())
+    gl_neg_hits = re.findall(_neg_re, gl_s.lower())
+    ev_neg_hits = re.findall(_neg_re, ev_s.lower())
+    if (
+        len(q_neg_hits) > 1
+        or len(gl_neg_hits) > 1
+        or (ev_neg_hits and ev_s.strip().lower() != q_s.strip().lower())
+        or re.search(r"\([^)]*(?:\b(?:not|never|cannot)\b|n['’]t\b)[^)]*\)", f"{q_s} {gl_s}", re.I)
+    ):
+        return None
+    has_q_negation = bool(q_neg_hits)
+    has_gl_negation = bool(gl_neg_hits)
+    if has_gl_negation and not has_q_negation:
+        return None
+    if (has_q_negation or has_gl_negation) and (
+        obs_mode not in {"CLOSE_AT_EXPIRY", "TWAP_WINDOW"}
+        or re.search(r"\b(?:hit(?:s|ting)?|reach(?:es|ing)?|touch(?:es|ing)?|dip(?:s|ped|ping)?|drop(?:s|ped|ping)?)\b", q_gl_l)
+    ):
         return None
 
     # 4. Parse RANGE vs Single Strike (prefer `group_item_title` when clean, else `question`)
-    probe_texts = [t for t in (m.group_item_title.strip(), m.question.strip()) if t]
+    probe_texts = [t for t in (gl_s.strip(), q_s.strip()) if t]
     for txt in probe_texts:
         if has_q_negation:
             break  # `NOT in [L, U]` is a non-convex two-tail union, not a single range!
-        # Guard against matching ISO dates like `2026-11` as ranges: require `$` or `%` or explicit `between` in question/group
         if "$" in txt or "%" in txt or metric_kind == "MACRO_RATE" or "between" in txt.lower():
             mr = _RANGE_STRIKE_RE.search(txt)
-            if mr and not re.match(r"^\s*20\d{2}-\d{2}\b", txt) and ("$" in txt or "%" in txt or "between" in m.question.lower()):
+            if mr and not re.match(r"^\s*20\d{2}-\d{2}\b", txt) and ("$" in txt or "%" in txt or "between" in q_s.lower()):
                 hi_mult = mr.group("hi_m")
-                lo_mult = mr.group("lo_m") or hi_mult  # e.g., `"$90-$100B"` shares trailing `B`
+                lo_mult = mr.group("lo_m") or hi_mult
                 lo_v = _scale_strike_value(mr.group("lo"), lo_mult)
                 hi_v = _scale_strike_value(mr.group("hi"), hi_mult)
                 if (
@@ -2532,15 +4442,304 @@ def parse_strike_contract(m: CanonicalBinaryMarket) -> Optional[ParsedStrikeCont
                     and hi_v > lo_v
                     and (lo_v > 0 or "%" in txt or metric_kind == "MACRO_RATE")
                 ):
-                    # Determine boundary inclusivity from description (`strictly less than` / `[L, U)` vs `inclusive`)
-                    lo_inc = not bool(re.search(r"strictly\s+(?:greater|above|more)\s+than\s+\$?" + re.escape(mr.group("lo")), desc_l))
-                    if re.search(r"\b(?:less\s+than|under|below|strictly\s+below)\s+\$?" + re.escape(mr.group("hi")), desc_l) or "[l, u)" in desc_l:
-                        hi_inc = False
-                    elif re.search(r"\binclusive\b|or\s+less|at\s+most", desc_l):
-                        hi_inc = True
-                    else:
-                        # Standard Polymarket discrete range `$90,000 - $99,999.99` or `$90k-$100k`: check `.99` vs integer
-                        hi_inc = True
+                    def _bp_rng(s: str, v: float, mult_s: Optional[str] = None) -> str:
+                        a = [rf"{re.escape(s)}(?:\.0+)?\s*{re.escape(mult_s.strip().lower())}"] if mult_s else [rf"{re.escape(s)}(?:\.0+)?"]
+                        if abs(v - round(v)) < 1e-9:
+                            iv = int(round(v))
+                            a.extend([rf"{iv}(?:\.0+)?", rf"{re.escape(f'{iv:,}')}(?:\.0+)?"])
+                        else:
+                            dec_s = f"{v:.6f}".rstrip("0").rstrip(".")
+                            a.append(rf"{re.escape(dec_s)}0*")
+                        for suf, div in (("k", 1e3), ("thousand", 1e3), ("m", 1e6), ("million", 1e6), ("b", 1e9), ("billion", 1e9), ("t", 1e12), ("trillion", 1e12)):
+                            if v >= div:
+                                sv = v / div
+                                sv_s = str(int(round(sv))) if abs(sv - round(sv)) < 1e-9 else f"{sv:.6f}".rstrip("0").rstrip(".")
+                                if len(sv_s) <= 8:
+                                    sv_p = rf"{re.escape(sv_s)}(?:\.0+)?" if "." not in sv_s else rf"{re.escape(sv_s)}0*"
+                                    a.append(rf"{sv_p}\s*{suf}")
+                        return r"(?:" + "|".join(dict.fromkeys(a)) + r")(?![a-z0-9]|\.\d)"
+                    lo_p, hi_p = _bp_rng(mr.group("lo"), lo_v, lo_mult), _bp_rng(mr.group("hi"), hi_v, hi_mult)
+                    bt = _canon_desc_text_for_guards(f"{q_s.lower()} ; {gl_s.lower()} ; {ev_s.lower()} ; {desc_l}")
+                    if re.search(r"\bstrictly\s+between\b", bt) or _has_non_cancel_half_payoff(desc_s or ""):
+                        return None
+                    _lv = r"(?:\s+(?:is|are|be|was|were|will\s+be|remains?|counts?\s+as))?"
+                    has_any_excl = bool(re.search(r"\b(?:exclusive|excluded|excluding|not\s+inclusive|not\s+including|not\s+included|non[-\s]?inclusive)\b", bt))
+                    def _inc(p: str, er: str, ir: str, fb: bool, direction: str) -> bool:
+                        _zp_out = (
+                            r"(?:(?:as|to|at|for|an?|the)\s+|(?:resolved|settled|paid(?:\s+out)?|redeemed|refunded)\s+(?:as|to|at|for)\s+)*"
+                            r"(?:[\"']?(?:no|false|zero|nothing|nil|none|worthless|50[\s/-]*50|half(?!\s*[-\s]?degrees?\b)|push(?:es|ed|ing)?|tie[sd]?|draws?)\b"
+                            rf"|\$0(?:\.\d+)?(?:\W|$){_PAYOUT_UNIT_GUARD_PAT}"
+                            rf"|(?<![\d.])0(?:\.\d+)?(?:\W|$){_PAYOUT_UNIT_GUARD_PAT}"
+                            r"|(?<!°)(?:^|\W)\d{1,2}(?:\s*(?:cents?|¢)|(?-i:c\b)))"
+                        )
+                        _zp_vb = (
+                            r"(?:(?:(?!(?<=\d):\d{2}):|=|->|=>)\s*"
+                            r"|(?:resolv(?:e|es|ed)|settl(?:e|es|ed)|count(?:s|ed)?|pa(?:y|ys|id)(?:\s+out)?|"
+                            r"yield(?:s|ed)?|return(?:s|ed)?|redeem(?:s|ed)?|refund(?:s|ed)?|worth|is|are|be|will\s+be|remains?)\s+)"
+                        )
+                        if re.search(
+                            rf"(?:exclusive\s+of|not\s+inclusive\s+of|excluding|not\s+including)\s+\$?{p}(?=\W|$)"
+                            rf"|\$?{p}(?:\s*\(\s*|{_lv}\s+)(?:exclusive|excluded|not\s+inclusive|not\s+included|non[-\s]?inclusive)\b"
+                            rf"|\$?{p}\s+(?:will|shall|does)\s+not\s+(?:be\s+included|count)\b"
+                            rf"|{er}",
+                            bt,
+                        ):
+                            return False
+                        opp_pre_r = (
+                            r"(?:(?<!at\s)(?<!equal\s)(?<!to\s)(?<!or\s)\b(?:below|under|less\s+than|lower\s+than)\s*|(?<![<>!=])<(?!=)\s*)"
+                            if direction == "UP"
+                            else r"(?:(?<!at\s)(?<!equal\s)(?<!to\s)(?<!or\s)\b(?:above|over|greater\s+than|higher\s+than|more\s+than)\s*|(?<![-<>!=])>(?!=)\s*)"
+                        )
+                        for cl_r in _iter_desc_clauses_with_parens(bt):
+                            if _DESC_CANON_CANCEL_BOILERPLATE_RE.match(cl_r):
+                                continue
+                            for sc_r in _DESC_NO_SUBSPLIT_RE.split(cl_r):
+                                for sp_r in re.split(r",(?!\d)\s*(?=(?:at|for|on|if|when|where|exact)\b)", sc_r, flags=re.I):
+                                    sp_clean = re.sub(rf"{opp_pre_r}\$?{p}(?![a-z0-9]|\.\d)", " ", sp_r, flags=re.I)
+                                    sp_clean = re.sub(
+                                        rf"\b(?:between|from)\s+\$?{lo_p}(?:\s*(?:and|to|[-–—])\s*\$?{hi_p})?",
+                                        " ",
+                                        sp_clean,
+                                        flags=re.I,
+                                    )
+                                    # Full-clause matching (ZERO 80-char slice caps; allows `YES shares` while blocking `resolves to YES`)
+                                    _no_yes_res = r"(?:(?!\$\s*\d|-?\d+(?:\.\d+)?\s*(?:°|[fc]\b|%)|\b(?:resolv(?:e|es|ed)|settl(?:e|es|ed)|counts?|pays?)\s+(?:as\s+|to\s+)?yes\b|\btrue\b)[^.!?;])*?"
+                                    _zp_vb_or_bare = rf"(?:{_zp_vb}|(?:,\s*(?:market\s+)?|\s+)(?=(?:false|zero|nil|nothing|worthless|50[\s/-]*50)\b))"
+                                    if re.search(
+                                        rf"(?:^|[\s.,;:!?(\[])(?:(?:at|for|on|if|when|where|is|equals?|=)\s+)?(?:exact(?:ly)?\s+)?\$?{p}(?![a-z0-9]|\.\d)"
+                                        rf"(?:{_no_yes_res}(?:\b(?:payout|payoff|shares?|tokens?|contracts?)\b)?\s*)?{_zp_vb_or_bare}{_zp_out}"
+                                        rf"|\b(?:resolv(?:e|es|ed)|settl(?:e|es|ed)|count(?:s|ed)?|pa(?:y|ys|id)(?:\s+out)?|yield(?:s|ed)?|return(?:s|ed)?|redeem(?:s|ed)?|worth)\s+{_zp_out}\s+"
+                                        rf"(?:if|when|where|at|for|on)\s+{_no_yes_res}\$?{p}(?![a-z0-9]|\.\d)",
+                                        sp_clean,
+                                        flags=re.I,
+                                    ):
+                                        return False
+                        if re.search(rf"inclusive\s+of\s+\$?{p}(?=\W|$)|\$?{p}(?:\s*\(\s*|{_lv}\s+)inclusive\b|{ir}", bt):
+                            return True
+                        return fb
+                    _bnd_sep = r"(?:\s*[:\-=,;]\s*(?:[\(\[]\s*)?|\s*[\(\[]\s*|\s+(?:is\s+|are\s+)?(?:[\(\[]\s*)?)"
+                    _bnd_end = r"(?:\s*[\)\]])?"
+                    _bnd_excl = r"(?:exclusive|excluded|not\s+inclusive|not\s+included|non[-\s]?inclusive)"
+                    _bnd_incl = r"(?<!not\s)(?<!non[- ])(?:inclusive|included)"
+                    lo_excl_er = (
+                        rf"(?:(?:(?<!at\s)(?<!equal\s)(?<!to\s)(?<!or\s)\b(?:greater\s+than|above|over|more\s+than|higher\s+than|exceed(?:s|ing)?)|"
+                        rf"strictly\s+(?:greater|above|more|higher)(?:\s+than)?)\s+|(?<![-<>!=])>(?!=)\s*)\$?{lo_p}(?=\W|$)"
+                        rf"|\blower\s+(?:bound|endpoint)s?{_bnd_sep}{_bnd_excl}\b{_bnd_end}|\b{_bnd_excl}\s+(?:of\s+(?:the\s+)?)?lower\s+(?:bound|endpoint)s?\b"
+                        rf"|\(\s*(?:l|\$?{lo_p})\s*,\s*(?:u|\$?{hi_p})|\$?{lo_p}\s*<\s*[a-z_]+"
+                    )
+                    lo_inc = _inc(
+                        lo_p,
+                        lo_excl_er,
+                        rf"(?:\b(?:at\s+least|at\s+or\s+(?:above|higher|greater|more|over)|equal\s+to\s+or\s+(?:above|higher|greater|more|over)(?:\s+than)?|(?:greater|higher|more)\s+than\s+or\s+equal\s+to)\s+|(?:>=|≥)\s*)\$?{lo_p}(?=\W|$)|\$?{lo_p}\s*,?\s+(?:or|and)\s+(?:more|higher|greater|above|over)\b(?!\s+(?:than\b|\$?-?\d))|\blower\s+(?:bound|endpoint)s?{_bnd_sep}{_bnd_incl}\b{_bnd_end}|\b{_bnd_incl}\s+(?:of\s+(?:the\s+)?)?lower\s+(?:bound|endpoint)s?\b|\[\s*(?:l|\$?{lo_p})\s*,\s*(?:u|\$?{hi_p})|\bboth\s+(?:endpoints?|bounds?)\s+(?:are\s+)?inclusive\b|\bboth\s+inclusive\b|\binclusive\s+of\s+both\b",
+                        True,
+                        "UP",
+                    )
+                    hi_ir_fb = "" if has_any_excl else r"|\binclusive\b"
+                    hi_excl_er = rf"(?:(?:(?<!at\s)(?<!equal\s)(?<!to\s)(?<!or\s)\b(?:less\s+than|under|below)|strictly\s+(?:below|under|less\s+than|lower\s+than))\s+|(?<![<>!=])<(?!=)\s*)\$?{hi_p}(?=\W|$)|\bupper\s+(?:bound|endpoint)s?{_bnd_sep}{_bnd_excl}\b{_bnd_end}|\b{_bnd_excl}\s+(?:of\s+(?:the\s+)?)?upper\s+(?:bound|endpoint)s?\b|[\[\(]\s*(?:l|\$?{lo_p})\s*,\s*(?:u|\$?{hi_p})\s*\)|\b(?:higher\s+range\s+bracket|falls\s+exactly\s+between)\b"
+                    hi_inc = _inc(
+                        hi_p,
+                        hi_excl_er,
+                        rf"(?:\b(?:at\s+most|at\s+or\s+(?:below|lower|less|under)|equal\s+to\s+or\s+(?:below|lower|less|under)(?:\s+than)?|(?:less|lower)\s+than\s+or\s+equal\s+to)\s+|(?:<=|≤)\s*)\$?{hi_p}(?=\W|$)|\$?{hi_p}\s*,?\s+(?:or|and)\s+(?:less|lower|below|under|fewer)\b(?!\s+(?:than\b|\$?-?\d))|\bupper\s+(?:bound|endpoint)s?{_bnd_sep}{_bnd_incl}\b{_bnd_end}|\b{_bnd_incl}\s+(?:of\s+(?:the\s+)?)?upper\s+(?:bound|endpoint)s?\b|(?:u|\$?{hi_p})\s*\]|\bor\s+less\b|\bat\s+most\b|\bboth\s+(?:endpoints?|bounds?)\s+(?:are\s+)?inclusive\b|\bboth\s+inclusive\b|\binclusive\s+of\s+both\b{hi_ir_fb}",
+                        not has_any_excl,
+                        "DN",
+                    )
+                    _lo_explicit_excl = bool(re.search(
+                        rf"(?:exclusive\s+of|not\s+inclusive\s+of|excluding|not\s+including)\s+\$?{lo_p}(?=\W|$)"
+                        rf"|\$?{lo_p}(?:\s*\(\s*|{_lv}\s+)(?:exclusive|excluded|not\s+inclusive|not\s+included|non[-\s]?inclusive)\b"
+                        rf"|\$?{lo_p}\s+(?:will|shall|does)\s+not\s+(?:be\s+included|count)\b|{lo_excl_er}",
+                        bt,
+                    ))
+                    _lo_explicit_incl = bool(re.search(
+                        rf"(?:\b(?:at\s+least|at\s+or\s+(?:above|higher|greater|more|over)|equal\s+to\s+or\s+(?:above|higher|greater|more|over)(?:\s+than)?|(?:greater|higher|more)\s+than\s+or\s+equal\s+to)\s+|(?:>=|≥)\s*)\$?{lo_p}(?=\W|$)"
+                        rf"|\$?{lo_p}\s*,?\s+(?:or|and)\s+(?:more|higher|greater|above|over)\b(?!\s+(?:than\b|\$?-?\d))"
+                        rf"|\$?{lo_p}\s*(?:<=|≤)\s*[a-z_]+"
+                        rf"|\blower\s+(?:bound|endpoint)s?{_bnd_sep}{_bnd_incl}\b{_bnd_end}|\b{_bnd_incl}\s+(?:of\s+(?:the\s+)?)?lower\s+(?:bound|endpoint)s?\b"
+                        rf"|\[\s*(?:l|\$?{lo_p})\s*,\s*(?:u|\$?{hi_p})"
+                        rf"|\bboth\s+(?:endpoints?|bounds?)\s+(?:are\s+)?inclusive\b|\bboth\s+inclusive\b|\binclusive\s+of\s+both\b",
+                        bt,
+                    ))
+                    if _lo_explicit_excl and _lo_explicit_incl:
+                        return None
+                    _hi_explicit_excl = bool(re.search(
+                        rf"(?:exclusive\s+of|not\s+inclusive\s+of|excluding|not\s+including)\s+\$?{hi_p}(?=\W|$)"
+                        rf"|\$?{hi_p}(?:\s*\(\s*|{_lv}\s+)(?:exclusive|excluded|not\s+inclusive|not\s+included|non[-\s]?inclusive)\b"
+                        rf"|\$?{hi_p}\s+(?:will|shall|does)\s+not\s+(?:be\s+included|count)\b|{hi_excl_er}",
+                        bt,
+                    ))
+                    _hi_explicit_incl = bool(re.search(
+                        rf"(?:\b(?:at\s+most|at\s+or\s+(?:below|lower|less|under)|equal\s+to\s+or\s+(?:below|lower|less|under)(?:\s+than)?|(?:less|lower)\s+than\s+or\s+equal\s+to)\s+|(?:<=|≤)\s*)\$?{hi_p}(?=\W|$)"
+                        rf"|\$?{hi_p}\s*,?\s+(?:or|and)\s+(?:less|lower|below|under|fewer)\b(?!\s+(?:than\b|\$?-?\d))"
+                        rf"|\bupper\s+(?:bound|endpoint)s?{_bnd_sep}{_bnd_incl}\b{_bnd_end}|\b{_bnd_incl}\s+(?:of\s+(?:the\s+)?)?upper\s+(?:bound|endpoint)s?\b"
+                        rf"|(?:u|\$?{hi_p})\s*\]"
+                        rf"|\bboth\s+(?:endpoints?|bounds?)\s+(?:are\s+)?inclusive\b|\bboth\s+inclusive\b|\binclusive\s+of\s+both\b",
+                        bt,
+                    ))
+                    if _hi_explicit_excl and _hi_explicit_incl:
+                        return None
+                    # 2-phase Canonical Whitelist + Fail-Closed Residual Stem Rejection across all 4 fields
+                    _bsep_c = r"(?:\s*[:\-=,;]\s*(?:[\(\[]\s*)?|\s*[\(\[]\s*|\s+(?:is\s+)?(?:[\(\[]\s*)?)"
+                    _bend_c = r"(?:\s*[\)\]])?"
+                    _not_neg_c = r"(?<!\bno\s)(?<!\bnot\s)(?<!\bneither\s)(?<!non[- ])"
+                    _lo_tok_c = rf"(?<![a-z0-9.])\$?{lo_p}(?:\s*%)?"
+                    _hi_tok_c = rf"(?<![a-z0-9.])\$?{hi_p}(?:\s*%)?"
+                    _range_canon_rules = (
+                        # 1. `pos_t30_i4` explicit strict-upper idiom (must run BEFORE strike-anchored inclusive)
+                        (rf"(?:\bless\s+than|\bbelow|\bunder|<)\s*{_hi_tok_c}\s*\(\s*inclusive\s*\)", None, False),
+                        # 2. Explicit directional bound clauses with strike (`test_e2e:1369`)
+                        (rf"\bupper\s+(?:bound|endpoint)\s+(?:is\s+)?(?:(?:strictly\s+)?(?:less\s+than|below|under)|<)\s*{_hi_tok_c}(?=\W|$)", None, False),
+                        (rf"\bupper\s+(?:bound|endpoint)\s+(?:is\s+)?(?:at\s+most|<=|≤)\s*{_hi_tok_c}(?=\W|$)", None, True),
+                        (rf"\blower\s+(?:bound|endpoint)\s+(?:is\s+)?(?:(?:strictly\s+)?(?:greater\s+than|above|over|more\s+than|higher\s+than)|>)\s*{_lo_tok_c}(?=\W|$)", False, None),
+                        (rf"\blower\s+(?:bound|endpoint)\s+(?:is\s+)?(?:at\s+least|>=|≥)\s*{_lo_tok_c}(?=\W|$)", True, None),
+                        # 3. Canonical single-bound inclusive/exclusive clauses
+                        (rf"{_not_neg_c}\blower\s+(?:bound|endpoint){_bsep_c}(?:exclusive|excluded|not\s+inclusive|not\s+included|non[-\s]?inclusive)\b{_bend_c}|\b(?:exclusive|excluded|not\s+inclusive|not\s+included|non[-\s]?inclusive)\s+(?:of\s+(?:the\s+)?)?lower\s+(?:bound|endpoint)\b", False, None),
+                        (rf"{_not_neg_c}\blower\s+(?:bound|endpoint){_bsep_c}{_not_neg_c}(?:inclusive|included)\b{_bend_c}|\b{_not_neg_c}(?:inclusive|included)\s+(?:of\s+(?:the\s+)?)?lower\s+(?:bound|endpoint)\b", True, None),
+                        (rf"{_not_neg_c}\bupper\s+(?:bound|endpoint){_bsep_c}(?:exclusive|excluded|not\s+inclusive|not\s+included|non[-\s]?inclusive)\b{_bend_c}|\b(?:exclusive|excluded|not\s+inclusive|not\s+included|non[-\s]?inclusive)\s+(?:of\s+(?:the\s+)?)?upper\s+(?:bound|endpoint)\b", None, False),
+                        (rf"{_not_neg_c}\bupper\s+(?:bound|endpoint){_bsep_c}{_not_neg_c}(?:inclusive|included)\b{_bend_c}|\b{_not_neg_c}(?:inclusive|included)\s+(?:of\s+(?:the\s+)?)?upper\s+(?:bound|endpoint)\b", None, True),
+                        # 4. Canonical strike-anchored clauses (`between L and U inclusive` BEFORE `hi_strike_incl`)
+                        (rf"\b(?:exclusive\s+of|not\s+inclusive\s+of|excluding|not\s+including)\s+{_lo_tok_c}(?=\W|$)|{_lo_tok_c}\s*(?:\(\s*(?:exclusive|excluded|not\s+inclusive|not\s+included|non[-\s]?inclusive)\s*\)|(?:is\s+)?(?:exclusive|excluded|not\s+inclusive|not\s+included|non[-\s]?inclusive)\b)", False, None),
+                        (rf"\b{_not_neg_c}(?:inclusive\s+of|including)\s+{_lo_tok_c}(?=\W|$)|{_lo_tok_c}\s*\(\s*{_not_neg_c}inclusive\s*\)", True, None),
+                        (rf"\b(?:exclusive\s+of|not\s+inclusive\s+of|excluding|not\s+including)\s+{_hi_tok_c}(?=\W|$)|{_hi_tok_c}\s*(?:\(\s*(?:exclusive|excluded|not\s+inclusive|not\s+included|non[-\s]?inclusive)\s*\)|(?:is\s+)?(?:exclusive|excluded|not\s+inclusive|not\s+included|non[-\s]?inclusive)\b)", None, False),
+                        (rf"\bbetween\s+{_lo_tok_c}\s+and\s+{_hi_tok_c}\s+{_not_neg_c}inclusive\b", True, True),
+                        (rf"\b{_not_neg_c}(?:inclusive\s+of|including)\s+{_hi_tok_c}(?=\W|$)|{_hi_tok_c}\s*\(\s*{_not_neg_c}inclusive\s*\)", None, True),
+                        # 5. Canonical both-bounds clauses
+                        (rf"\b{_not_neg_c}inclusive\s+of\s+both(?:\s+(?:endpoints?|bounds?))?\b|\bboth\s+(?:endpoints?|bounds?)\s+(?:are\s+)?{_not_neg_c}inclusive\b", True, True),
+                    )
+                    req_lo_c: Set[bool] = set()
+                    req_hi_c: Set[bool] = set()
+                    for _cf_idx, _cf_raw in enumerate(all_four_fields):
+                        s_rem = re.sub(r"https?://\S+", " ", _canon_desc_text_for_guards(_cf_raw or ""))
+                        if not s_rem:
+                            continue
+                        if _cf_idx == 3:
+                            s_rem = " . ".join(
+                                _cl_c.strip()
+                                for _cl_c in re.split(r"\.(?!\d)|[!?;\n]", s_rem)
+                                if _cl_c.strip() and not _DESC_CANON_CANCEL_BOILERPLATE_RE.match(_cl_c.strip())
+                            )
+                        if asset_key == "FED_RATE":
+                            s_rem = re.sub(r"\b(?:upper|lower)\s+bound\s+of\s+(?:the\s+)?federal\s+funds\b", " ", s_rem, flags=re.I)
+                        for _cpat, _clo, _chi in _range_canon_rules:
+                            s_rem, _nhits = re.subn(_cpat, " ", s_rem, flags=re.I)
+                            if _nhits:
+                                if _clo is not None:
+                                    req_lo_c.add(_clo)
+                                if _chi is not None:
+                                    req_hi_c.add(_chi)
+                        # Clause-final bare `is inclusive` (`test_detectors:872`)
+                        _kept_cls: List[str] = []
+                        for _cl_c in re.split(r"\.(?!\d)|[!?;\n]", s_rem):
+                            _cl_s = _cl_c.strip()
+                            if not _cl_s:
+                                continue
+                            if re.search(r"\bis\s+inclusive\s*$", _cl_s, re.I):
+                                _cl_no_inc = re.sub(r"\bis\s+inclusive\s*$", " ", _cl_s, flags=re.I)
+                                if (
+                                    not _CH6_RESIDUAL_STEM_RE.search(_cl_no_inc)
+                                    and not re.search(r"\b(?:not|no|neither|nor|never)\b|\bnon[- ]|\b(?:upper|lower|high|higher|low|top|bottom|bracket|brackets)\b", _cl_no_inc, re.I)
+                                ):
+                                    req_lo_c.add(True)
+                                    req_hi_c.add(True)
+                                    _cl_s = _cl_no_inc.strip()
+                            if _cl_s:
+                                _kept_cls.append(_cl_s)
+                        s_rem = " . ".join(_kept_cls)
+                        if _CH6_RESIDUAL_STEM_RE.search(s_rem):
+                            return None
+                    if len(req_lo_c) > 1 or len(req_hi_c) > 1:
+                        return None
+                    if req_lo_c and next(iter(req_lo_c)) != lo_inc:
+                        return None
+                    if req_hi_c and next(iter(req_hi_c)) != hi_inc:
+                        return None
+                    for other_raw in (q_s.strip(), gl_s.strip(), ev_s.strip()):
+                        if not other_raw or other_raw == txt or (other_raw.lower() == q_s.strip().lower() and txt == q_s.strip()):
+                            continue
+                        mr_o = _RANGE_STRIKE_RE.search(other_raw) or re.search(
+                            r"\$?(?P<lo>\d+(?:,\d{3})*(?:\.\d+)?)(?:\s*(?P<lo_m>trillion|billion|million|thousand|[kmbt]))?\b\s*%?\s*(?:and|to|[-–—])\s*\$?(?P<hi>\d+(?:,\d{3})*(?:\.\d+)?)(?:\s*(?P<hi_m>trillion|billion|million|thousand|[kmbt]))?\b",
+                            other_raw,
+                            re.I,
+                        )
+                        if not mr_o:
+                            _o_vals = [
+                                _om for _om in _SINGLE_DOLLAR_OR_PCT_STRIKE_RE.finditer(other_raw)
+                                if (_om.group("has_dollar") or _om.group("pct") or _om.group("dir_pre") or _om.group("dir_post") or _om.group("plus"))
+                                and not (metric_kind == "MACRO_RATE" and not _om.group("pct"))
+                                and not (metric_kind in {"PRICE", "FDV", "MARKET_CAP"} and not _om.group("has_dollar") and not (_om.group("dir_pre") or _om.group("dir_post") or _om.group("plus")))
+                            ]
+                            if _o_vals or "↑" in other_raw or "↓" in other_raw or re.search(
+                                r"(?:>=|<=|≥|≤|>|<|\+)|\b(?:above|below|over|under|exceed(?:s)?|at\s+least|at\s+most|greater\s+than|higher\s+than|more\s+than|less\s+than|lower\s+than|or\s+(?:above|higher|more|greater|below|lower|less)|reach(?:es)?|hit(?:s)?|touch(?:es)?|dip(?:s)?|drop(?:s)?|fall(?:s)?)\b",
+                                other_raw,
+                                re.I,
+                            ):
+                                return None
+                        else:
+                            o_hm = mr_o.group("hi_m")
+                            o_lm = mr_o.group("lo_m") or o_hm
+                            o_lv = _scale_strike_value(mr_o.group("lo"), o_lm)
+                            o_hv = _scale_strike_value(mr_o.group("hi"), o_hm)
+                            if o_lv is None or o_hv is None or abs(o_lv - lo_v) > 1e-9 or abs(o_hv - hi_v) > 1e-9:
+                                return None
+                    if not lo_inc:
+                        if re.search(r"\bbetween\b", f"{q_s} {gl_s} {ev_s}".lower()):
+                            return None
+                        if not re.search(rf"(?:(?<![-<>!=])>(?!=)\s*|\bstrictly\s+(?:greater|above|more|higher)\s+than\s+)\$?{lo_p}(?=\W|$)", desc_l):
+                            return None
+                    if re.search(
+                        rf"(?<![a-z0-9.])\$?{lo_p}(?=\W|$)(?!(?:[^.!?;,]|\band\b)*\$?{hi_p}(?=\W|$))[^.!?;,]*\b(?:exclusive|excluded|not\s+includ\w*|not\s+inclusive|non[-\s]?inclusive)\b",
+                        bt,
+                    ):
+                        return None
+                    if re.search(r"\b(?:excluding|excluded|not\s+including|not\s+included)\b", bt):
+                        if re.search(
+                            rf"\b(?:excluding|not\s+including)\b[^.!?;]*(?<![a-z0-9.])\$?{lo_p}(?=\W|$)"
+                            rf"|\b(?:excluding|not\s+including)\s+\$?(?:{hi_p}|{lo_p})(?=\W|$)\s*(?:,|and|or|&)\s*\$?\d"
+                            rf"|(?<![a-z0-9.])\$?(?:{lo_p}|{hi_p})(?=\W|$)[^.!?;()]*\b(?:and|or|&)\s*\$?\d+(?:,\d{{3}})*(?:\.\d+)?(?:\s*(?:trillion|billion|million|thousand|[kmbt]))?\s*(?:\(\s*)?(?:excluded|not\s+included)\b",
+                            bt,
+                        ):
+                            return None
+                        hi_targeted_excl = bool(re.search(
+                            rf"(?:exclusive\s+of|not\s+inclusive\s+of|excluding|not\s+including)\s+\$?{hi_p}(?=\W|$)|\$?{hi_p}(?:\s*\(\s*|{_lv}\s+)(?:exclusive|excluded|not\s+inclusive|not\s+included|non[-\s]?inclusive)\b|{hi_excl_er}",
+                            bt,
+                        ))
+                        if (not hi_targeted_excl) or hi_inc:
+                            return None
+                    _rng_strip = rf"\b(?:between|from)\s+\$?{lo_p}(?:\s*%?)(?:\s*(?:and|to|[-–—])\s*\$?{hi_p}(?:\s*%?))?|\$?{lo_p}\s*[-–—]\s*\$?{hi_p}"
+                    if (not lo_inc) and _has_boundary_affirm_yes_dls(all_four_fields, rf"\$?{lo_p}(?:\s*%)?", "UP", has_boundary_excl=True, range_strip_pat=_rng_strip):
+                        return None
+                    if (not hi_inc) and _has_boundary_affirm_yes_dls(all_four_fields, rf"\$?{hi_p}(?:\s*%)?", "DN", has_boundary_excl=True, range_strip_pat=_rng_strip):
+                        return None
+                    _rng_pats = (rf"\$?{lo_p}(?:\s*%)?", rf"\$?{hi_p}(?:\s*%)?")
+                    if _has_inverted_outcome_clause_dls(
+                        all_four_fields,
+                        _rng_pats,
+                        "RANGE",
+                        range_strip_pat=_rng_strip,
+                        lo_pat=_rng_pats[0],
+                        hi_pat=_rng_pats[1],
+                    ):
+                        return None
+                    if _has_unsafe_desc_conditional_or_excl(
+                        desc_s,
+                        allow_strike_pats=_rng_pats,
+                        allow_exact_unless=False,
+                        allow_range_tie_if=True,
+                        expected_comp="RANGE",
+                    ):
+                        return None
+                    for _fld_idx, _fld_val in enumerate(all_four_fields):
+                        if not _strike_field_passes_true_positive_whitelist(
+                            _fld_val,
+                            allow_strike_pats=_rng_pats,
+                            is_macro_rate=(metric_kind == "MACRO_RATE"),
+                            is_desc=(_fld_idx == 3),
+                            asset_key=asset_key,
+                            metric_kind=metric_kind,
+                            event_id=m.event_id,
+                            expected_comp="RANGE",
+                            lower_inclusive=lo_inc,
+                            upper_inclusive=hi_inc,
+                        ):
+                            return None
                     return ParsedStrikeContract(
                         market=m,
                         asset_key=asset_key,
@@ -2557,15 +4756,24 @@ def parse_strike_contract(m: CanonicalBinaryMarket) -> Optional[ParsedStrikeCont
                     )
 
     # Single-threshold parse (`>=`, `>`, `<=`, `<`, `hit $X`, `dip to $X`, `$100k+`)
-    for ms in _SINGLE_DOLLAR_OR_PCT_STRIKE_RE.finditer(m.question):
+    _strike_vals_in_q = [
+        _ms for _ms in _SINGLE_DOLLAR_OR_PCT_STRIKE_RE.finditer(q_s)
+        if (_ms.group("has_dollar") or _ms.group("pct") or _ms.group("dir_pre") or _ms.group("dir_post") or _ms.group("plus"))
+        and not (metric_kind == "MACRO_RATE" and not _ms.group("pct"))
+        and not (metric_kind in {"PRICE", "FDV", "MARKET_CAP"} and not _ms.group("has_dollar") and not (asset_key in {"SP500", "NASDAQ100", "DOW_JONES"} and (_ms.group("dir_pre") or _ms.group("dir_post") or _ms.group("plus"))))
+    ]
+    if len(_strike_vals_in_q) >= 2:
+        return None
+    for ms in _strike_vals_in_q:
         has_d = bool(ms.group("has_dollar"))
         has_pct = bool(ms.group("pct"))
         mult_s = ms.group("mult")
-        dir_pre = (ms.group("dir_pre") or "").strip().lower()
-        dir_post = (ms.group("dir_post") or "").strip().lower()
+        dir_pre = " ".join((ms.group("dir_pre") or "").split()).lower()
+        dir_post = " ".join((ms.group("dir_post") or "").split()).lower()
+        if dir_pre and dir_post:
+            return None
         plus_s = (ms.group("plus") or "").strip()
 
-        # Require `$` for price/FDV/mcap or `%` for macro rates so years (`2026`) or days (`31`) are never parsed as strikes!
         if metric_kind in {"PRICE", "FDV", "MARKET_CAP"} and not has_d and not (
             asset_key in {"SP500", "NASDAQ100", "DOW_JONES"} and (dir_pre or dir_post or plus_s)
         ):
@@ -2582,27 +4790,305 @@ def parse_strike_contract(m: CanonicalBinaryMarket) -> Optional[ParsedStrikeCont
             continue
 
         comp = ""
-        if dir_pre in {">="} or "at least" in dir_pre or plus_s == "+" or any(
-            w in dir_post for w in ("or above", "or higher", "or more", "or greater")
+        def _bp_s(s: str, v: float, m_s: Optional[str] = None) -> str:
+            a = [rf"{re.escape(s)}(?:\.0+)?\s*{re.escape(m_s.strip().lower())}"] if m_s else [rf"{re.escape(s)}(?:\.0+)?"]
+            if abs(v - round(v)) < 1e-9:
+                iv = int(round(v))
+                a.extend([rf"{iv}(?:\.0+)?", rf"{re.escape(f'{iv:,}')}(?:\.0+)?"])
+            else:
+                dec_s = f"{v:.6f}".rstrip("0").rstrip(".")
+                a.append(rf"{re.escape(dec_s)}0*")
+            for suf, div in (("k", 1e3), ("thousand", 1e3), ("m", 1e6), ("million", 1e6), ("b", 1e9), ("billion", 1e9), ("t", 1e12), ("trillion", 1e12)):
+                if v >= div:
+                    sv = v / div
+                    sv_s = str(int(round(sv))) if abs(sv - round(sv)) < 1e-9 else f"{sv:.6f}".rstrip("0").rstrip(".")
+                    if len(sv_s) <= 8:
+                        sv_p = rf"{re.escape(sv_s)}(?:\.0+)?" if "." not in sv_s else rf"{re.escape(sv_s)}0*"
+                        a.append(rf"{sv_p}\s*{suf}")
+            return r"(?:" + "|".join(dict.fromkeys(a)) + r")"
+        _vp = rf"(?<![a-z0-9.])\$?{_bp_s(ms.group('val'), val_f, mult_s)}(?:\.0+)?(?![a-z0-9]|\.\d)(?:\s*%)?"
+        q_strict = "strictly" in dir_pre
+        desc_strict_up = bool(re.search(r"\bstrictly\s*(?:(?:above|over|greater\s+than|higher\s+than|more\s+than)\b|>=?|≥)", desc_l))
+        desc_strict_dn = bool(re.search(r"\bstrictly\s*(?:(?:below|under|less\s+than|lower\s+than)\b|<=?|≤)", desc_l))
+        raw_comp = ""
+        if has_q_negation:
+            if (
+                dir_pre in {">=", "≥"}
+                or "at least" in dir_pre
+                or "greater than or equal to" in dir_pre
+                or "equal to or above" in dir_pre
+                or "equal to or higher" in dir_pre
+                or "equal to or greater" in dir_pre
+                or "equal to or more" in dir_pre
+                or "at or above" in dir_pre
+                or plus_s == "+"
+                or any(w in dir_post for w in ("or above", "or higher", "or more", "or greater"))
+            ):
+                raw_comp = "GTE"
+            elif any(w in dir_pre for w in ("reach", "hit", "touch")):
+                raw_comp = "LTE" if obs_mode == "TOUCH_DOWN_ANYTIME" else "GTE"
+            elif (
+                dir_pre in {"<=", "≤"}
+                or "at most" in dir_pre
+                or "less than or equal to" in dir_pre
+                or "equal to or below" in dir_pre
+                or "equal to or lower" in dir_pre
+                or "equal to or less" in dir_pre
+                or "at or below" in dir_pre
+                or any(w in dir_post for w in ("or below", "or lower", "or less"))
+            ):
+                raw_comp = "LTE"
+            elif dir_pre in {">"} or any(w in dir_pre for w in ("above", "over", "more than", "greater than", "higher than", "exceed")):
+                raw_comp = "GT"
+            elif any(w in dir_pre for w in ("dip", "drop", "fall")):
+                raw_comp = "LT" if "below" in dir_pre else "LTE"
+            elif dir_pre in {"<"} or any(w in dir_pre for w in ("below", "under", "less than", "lower than")):
+                raw_comp = "LT"
+            if raw_comp:
+                if q_strict or desc_strict_up or desc_strict_dn:
+                    return None
+                inv_map = {"GTE": "LT", "GT": "LTE", "LTE": "GT", "LT": "GTE"}
+                comp = inv_map[raw_comp]
+                post_dir = "UP" if comp in {"GTE", "GT"} else "DN"
+                if (
+                    _has_boundary_excl_or_neg(desc_l, _vp, post_dir)
+                    or _has_strict_ineq_in_desc(desc_l, _vp, post_dir)
+                    or _has_boundary_excl_or_neg(desc_l, _vp, "UP" if post_dir == "DN" else "DN")
+                    or _has_strict_ineq_in_desc(desc_l, _vp, "UP" if post_dir == "DN" else "DN")
+                ):
+                    return None
+                if _BOUNDARY_WORD_RE.search(desc_clean_dt) or re.search(
+                    rf"(?:>=|<=|≥|≤|\binclusive\b|\bstrictly\b|\b(?:or\s+(?:higher|above|more|greater|lower|below|less)|at\s+least|at\s+most)\b"
+                    rf"|{_vp}[^.!?\n]*\b(?:resolv(?:e|es|ed)|settl(?:e|es|ed)|counts?|pays?|yes|no)\b"
+                    rf"|\b(?:resolv(?:e|es|ed)|settl(?:e|es|ed)|counts?|pays?)\s+(?:to\s+|as\s+)?(?:yes|no)\s+(?:if|when|where|at|for|on)\b[^.!?\n]*{_vp})",
+                    desc_clean_dt,
+                    re.I,
+                ):
+                    return None
+        elif (
+            dir_pre in {">=", "≥"}
+            or "at least" in dir_pre
+            or "greater than or equal to" in dir_pre
+            or "equal to or above" in dir_pre
+            or "equal to or higher" in dir_pre
+            or "equal to or greater" in dir_pre
+            or "equal to or more" in dir_pre
+            or "at or above" in dir_pre
+            or plus_s == "+"
+            or any(w in dir_post for w in ("or above", "or higher", "or more", "or greater"))
         ):
+            if _has_boundary_excl_or_neg(desc_l, _vp, "UP") or _has_strict_ineq_in_desc(desc_l, _vp, "UP"):
+                return None
             comp = "GTE"
         elif any(w in dir_pre for w in ("reach", "hit", "touch")):
-            # Live Polymarket quirk: `"Will S&P 500 (SPX) hit $7,200 (LOW) in December?"` (`↓ $7,200`) is `LTE`, NOT `GTE`!
             comp = "LTE" if obs_mode == "TOUCH_DOWN_ANYTIME" else "GTE"
-        elif dir_pre in {">"} or any(w in dir_pre for w in ("above", "over", "more than", "greater than", "higher than", "exceed")):
-            # Check if description clarifies `"X or higher"` (`GTE`) vs strictly greater (`GT`)
-            comp = "GTE" if ("or higher" in desc_l or "or above" in desc_l or ">=" in desc_l) else "GT"
-        elif dir_pre in {"<="} or "at most" in dir_pre or any(w in dir_post for w in ("or below", "or lower", "or less")):
+            _t_dir = "DN" if comp == "LTE" else "UP"
+            if _has_boundary_excl_or_neg(desc_l, _vp, _t_dir) or _has_strict_ineq_in_desc(desc_l, _vp, _t_dir):
+                return None
+        elif (
+            dir_pre in {"<=", "≤"}
+            or "at most" in dir_pre
+            or "less than or equal to" in dir_pre
+            or "equal to or below" in dir_pre
+            or "equal to or lower" in dir_pre
+            or "equal to or less" in dir_pre
+            or "at or below" in dir_pre
+            or any(w in dir_post for w in ("or below", "or lower", "or less"))
+        ):
+            if _has_boundary_excl_or_neg(desc_l, _vp, "DN") or _has_strict_ineq_in_desc(desc_l, _vp, "DN"):
+                return None
             comp = "LTE"
+        elif dir_pre in {">"} or any(w in dir_pre for w in ("above", "over", "more than", "greater than", "higher than", "exceed")):
+            if q_strict or desc_strict_up or _has_boundary_excl_or_neg(desc_l, _vp, "UP"):
+                comp = "GT"
+            elif _has_unnegated_desc_promo(
+                desc_l,
+                rf"(?:\b(?:greater\s+than\s+or\s+equal\s+to|equal\s+to\s+or\s+(?:above|higher|greater|more)|at\s+or\s+above|at\s+least)\s+|(?:>=|≥)\s*){_vp}|{_vp}\s*(?:\+|,?\s*(?:or|and)\s+(?:higher|above|more|greater|over|up|beyond)\b(?!\s+(?:than\b|\$?-?\d)))",
+                boundary_pat=_vp,
+            ):
+                if _has_strict_ineq_in_desc(desc_l, _vp, "UP"):
+                    return None
+                comp = "GTE"
+            else:
+                comp = "GT"
         elif any(w in dir_pre for w in ("dip", "drop", "fall")):
             comp = "LT" if "below" in dir_pre else "LTE"
+            if comp == "LTE" and (_has_boundary_excl_or_neg(desc_l, _vp, "DN") or _has_strict_ineq_in_desc(desc_l, _vp, "DN")):
+                return None
         elif dir_pre in {"<"} or any(w in dir_pre for w in ("below", "under", "less than", "lower than")):
-            comp = "LTE" if ("or lower" in desc_l or "or below" in desc_l or "<=" in desc_l) else "LT"
+            if q_strict or desc_strict_dn or _has_boundary_excl_or_neg(desc_l, _vp, "DN"):
+                comp = "LT"
+            elif _has_unnegated_desc_promo(
+                desc_l,
+                rf"(?:\b(?:less\s+than\s+or\s+equal\s+to|equal\s+to\s+or\s+(?:below|lower|less)|at\s+or\s+below|at\s+most)\s+|(?:<=|≤)\s*){_vp}|{_vp}\s*,?\s*(?:or|and)\s+(?:lower|below|less|under|down)\b(?!\s+(?:than\b|\$?-?\d))",
+                boundary_pat=_vp,
+            ):
+                if _has_strict_ineq_in_desc(desc_l, _vp, "DN"):
+                    return None
+                comp = "LTE"
+            else:
+                comp = "LT"
 
         if comp:
-            if has_q_negation:
-                inv_map = {"GTE": "LT", "GT": "LTE", "LTE": "GT", "LT": "GTE"}
-                comp = inv_map[comp]
+            if _has_unsafe_gt_lt_incl_equal_or_opp_excl(
+                all_four_fields,
+                _vp,
+                comp,
+                is_negated_raw=bool(has_q_negation),
+                raw_comp=raw_comp,
+            ):
+                return None
+            if comp == "GT" and (
+                _has_strict_ineq_in_desc(desc_l, _vp, "UP", check_same=False)
+                or _has_boundary_affirm_yes_dls(
+                    all_four_fields,
+                    _vp,
+                    "UP",
+                    has_boundary_excl=_has_boundary_excl_or_neg(desc_l, _vp, "UP"),
+                    is_strict=bool(q_strict or desc_strict_up),
+                )
+            ):
+                return None
+            if comp == "LT" and (
+                _has_strict_ineq_in_desc(desc_l, _vp, "DN", check_same=False)
+                or _has_boundary_affirm_yes_dls(
+                    all_four_fields,
+                    _vp,
+                    "DN",
+                    has_boundary_excl=_has_boundary_excl_or_neg(desc_l, _vp, "DN"),
+                    is_strict=bool(q_strict or desc_strict_dn),
+                )
+            ):
+                return None
+            _allow_wk_yes = (
+                (comp == "GT" and _has_boundary_excl_or_neg(desc_l, _vp, "UP") and not bool(q_strict or desc_strict_up))
+                or (comp == "LT" and _has_boundary_excl_or_neg(desc_l, _vp, "DN") and not bool(q_strict or desc_strict_dn))
+            )
+            if _has_inverted_outcome_clause_dls(
+                all_four_fields,
+                (_vp,),
+                comp,
+                allow_same_weak_yes_on_strict_excl=_allow_wk_yes,
+            ):
+                return None
+            # Check consistency across BOTH `group_item_title` AND `event_title`
+            for extra_raw in ([gl_s.strip()] + ([ev_s.strip()] if ev_s.strip().lower() != q_s.strip().lower() else [])):
+                if not extra_raw:
+                    continue
+                if _RANGE_STRIKE_RE.search(extra_raw) and not re.match(r"^\s*20\d{2}-\d{2}\b", extra_raw):
+                    return None
+                if ("↑" in extra_raw and comp in {"LT", "LTE"}) or ("↓" in extra_raw and comp in {"GT", "GTE"}):
+                    return None
+                _ex_vals = [
+                    _gm for _gm in _SINGLE_DOLLAR_OR_PCT_STRIKE_RE.finditer(extra_raw)
+                    if (_gm.group("has_dollar") or _gm.group("pct") or _gm.group("dir_pre") or _gm.group("dir_post") or _gm.group("plus"))
+                    and not (metric_kind == "MACRO_RATE" and not _gm.group("pct"))
+                    and not (metric_kind in {"PRICE", "FDV", "MARKET_CAP"} and not _gm.group("has_dollar") and not (_gm.group("dir_pre") or _gm.group("dir_post") or _gm.group("plus")))
+                ]
+                if len(_ex_vals) >= 2:
+                    return None
+                if len(_ex_vals) == 1:
+                    gm0 = _ex_vals[0]
+                    gl_val_f = _scale_strike_value(gm0.group("val"), gm0.group("mult"))
+                    if gl_val_f is None or abs(gl_val_f - val_f) > max(1e-6, abs(val_f) * 1e-9):
+                        return None
+                    gd_pre = " ".join((gm0.group("dir_pre") or "").split()).lower()
+                    gd_post = " ".join((gm0.group("dir_post") or "").split()).lower()
+                    gd_plus = (gm0.group("plus") or "").strip()
+                    if gd_pre and gd_post:
+                        return None
+                    gl_comp = ""
+                    if gd_pre in {">=", "≥"} or "at least" in gd_pre or "or equal to" in gd_pre or "equal to or" in gd_pre or "at or above" in gd_pre or gd_plus == "+" or any(w in gd_post for w in ("or above", "or higher", "or more", "or greater")):
+                        gl_comp = "LTE" if ("at or below" in gd_pre or "less than or equal" in gd_pre or "equal to or below" in gd_pre or "equal to or lower" in gd_pre or "equal to or less" in gd_pre) else "GTE"
+                    elif gd_pre in {"<=", "≤"} or "at most" in gd_pre or "at or below" in gd_pre or any(w in gd_post for w in ("or below", "or lower", "or less")):
+                        gl_comp = "LTE"
+                    elif gd_pre in {">"} or any(w in gd_pre for w in ("above", "over", "more than", "greater than", "higher than", "exceed")):
+                        gl_comp = "GT"
+                    elif gd_pre in {"<"} or any(w in gd_pre for w in ("below", "under", "less than", "lower than")):
+                        gl_comp = "LT"
+                    elif any(w in gd_pre for w in ("reach", "hit", "touch")):
+                        gl_comp = "LTE" if "↓" in extra_raw else "GTE"
+                    elif any(w in gd_pre for w in ("dip", "drop", "fall")):
+                        gl_comp = "LT" if "below" in gd_pre else "LTE"
+                    if gl_comp and gl_comp != comp:
+                        return None
+                elif extra_raw == gl_s.strip():
+                    gl_bare = re.match(r"^\s*\$?(?P<v>-?\d+(?:,\d{3})*(?:\.\d+)?)(?:\s*(?P<m>trillion|billion|million|thousand|[kmbt]))?\s*%?\s*$", extra_raw, re.I)
+                    if gl_bare:
+                        gv_b = _scale_strike_value(gl_bare.group("v"), gl_bare.group("m"))
+                        if gv_b is None or abs(gv_b - val_f) > max(1e-6, abs(val_f) * 1e-9):
+                            return None
+            if _has_unsafe_desc_conditional_or_excl(
+                desc_s,
+                allow_strike_pats=(_vp,),
+                allow_exact_unless=(comp in {"GT", "LT"}),
+                allow_range_tie_if=False,
+                allow_inclusive_word=(comp in {"GTE", "LTE"}),
+                expected_comp=comp,
+            ):
+                return None
+            # Fail-closed residual stem guard for non-RANGE single-strike contracts across all 4 fields
+            _sr_same_dir_re = re.compile(
+                r"(?<![-<>!=])>(?!=)|(?<!at\s)(?<!equal\s)(?<!to\s)(?<!or\s)(?<!and\s)\b(?:above|over|exceed(?:s|ing)?|in\s+excess\s+of|greater\s+than|higher\s+than|more\s+than)\b"
+                if comp in {"GT", "GTE"}
+                else r"(?<![<>!=])<(?!=)|(?<!at\s)(?<!equal\s)(?<!to\s)(?<!or\s)(?<!and\s)\b(?:below|under|less\s+than|lower\s+than)\b",
+                re.I,
+            )
+            _sr_opp_ineq_re = re.compile(
+                r"<=|≤|\b(?:below|under|less\s+than|lower\s+than|at\s+most|at\s+or\s+below|equal\s+to\s+or\s+(?:below|lower|less)|(?:less|lower)\s+than\s+or\s+equal\s+to)\b"
+                if comp in {"GT", "GTE"}
+                else r">=|≥|\b(?:above|over|greater\s+than|higher\s+than|more\s+than|at\s+least|at\s+or\s+above|equal\s+to\s+or\s+(?:above|higher|greater|more)|(?:greater|higher|more)\s+than\s+or\s+equal\s+to)\b",
+                re.I,
+            )
+            _sr_incl_vp_re = re.compile(rf"\(\s*including\s+{_vp}\s*\)", re.I)
+            for _sf_idx, _sf_raw in enumerate(all_four_fields):
+                _sf_rem = re.sub(r"https?://\S+", " ", _canon_desc_text_for_guards(_sf_raw or ""))
+                if not _sf_rem:
+                    continue
+                if asset_key == "FED_RATE":
+                    _sf_rem = re.sub(r"\b(?:upper|lower)\s+bound\s+of\s+(?:the\s+)?federal\s+funds\b", " ", _sf_rem, flags=re.I)
+                if not _CH6_RESIDUAL_STEM_RE.search(_sf_rem):
+                    continue
+                for _sf_cl in re.split(r"\.(?!\d)|[!?;\n]", _sf_rem):
+                    _sf_cl_s = _sf_cl.strip()
+                    if not _sf_cl_s or (_sf_idx == 3 and _DESC_CANON_CANCEL_BOILERPLATE_RE.match(_sf_cl_s)):
+                        continue
+                    if comp in {"GTE", "LTE"} and re.search(r"\bis\s+inclusive\s*$", _sf_cl_s, re.I):
+                        _sf_cl_no_inc = re.sub(r"\bis\s+inclusive\s*$", " ", _sf_cl_s, flags=re.I)
+                        if (
+                            not _CH6_RESIDUAL_STEM_RE.search(_sf_cl_no_inc)
+                            and not re.search(r"\b(?:not|no|neither|nor|never)\b|\bnon[- ]|\b(?:upper|lower|high|higher|low|top|bottom|bracket|brackets)\b", _sf_cl_no_inc, re.I)
+                        ):
+                            _sf_cl_s = _sf_cl_no_inc.strip()
+                            if not _sf_cl_s:
+                                continue
+                    for _sf_sub, _ in _dls_split_subclauses(_sf_cl_s):
+                        _sf_sub_rem = _sf_sub
+                        if comp in {"GT", "LT"} and not re.search(r"\b(?:yes|true)\b", _sf_sub_rem, re.I):
+                            _sf_sub_rem = re.sub(r"\bresolv(?:e|es|ed)\s+(?:as\s+|to\s+)?no\s+if\s+excluded\b", " ", _sf_sub_rem, flags=re.I)
+                        if _sr_incl_vp_re.search(_sf_sub_rem):
+                            if comp in {"GTE", "LTE"}:
+                                if not _DESC_PROMO_NEG_RE.search(_sf_sub_rem):
+                                    _sf_sub_rem = _sr_incl_vp_re.sub(" ", _sf_sub_rem)
+                            elif comp in {"GT", "LT"}:
+                                _has_neg_sr = bool(_DESC_PROMO_NEG_RE.search(_sf_sub_rem))
+                                _has_yes_sr = bool(re.search(r"\b(?:yes|true)\b", _sf_sub_rem, re.I))
+                                if _has_neg_sr and (not _has_yes_sr) and _sr_opp_ineq_re.search(_sf_sub_rem) and (not _sr_same_dir_re.search(_sf_sub_rem)):
+                                    _sf_sub_rem = _sr_incl_vp_re.sub(" ", _sf_sub_rem)
+                        if _CH6_RESIDUAL_STEM_RE.search(_sf_sub_rem):
+                            return None
+            for _fld_idx, _fld_val in enumerate(all_four_fields):
+                if not _strike_field_passes_true_positive_whitelist(
+                    _fld_val,
+                    allow_strike_pats=(_vp,),
+                    is_macro_rate=(metric_kind == "MACRO_RATE"),
+                    is_desc=(_fld_idx == 3),
+                    asset_key=asset_key,
+                    metric_kind=metric_kind,
+                    event_id=m.event_id,
+                    expected_comp=(raw_comp or comp) if _fld_idx == 0 else comp,
+                ):
+                    return None
             return ParsedStrikeContract(
                 market=m,
                 asset_key=asset_key,
@@ -2619,7 +5105,6 @@ def parse_strike_contract(m: CanonicalBinaryMarket) -> Optional[ParsedStrikeCont
             )
 
     return None
-
 
 def _eval_strike_point_truth(sc: ParsedStrikeContract, price_point: float) -> bool:
     """Exact indicator `I(price_point satisfies contract sc)` at single-valued expiry settlement."""
@@ -2692,17 +5177,50 @@ def _build_strike_sample_states(contracts: Sequence[ParsedStrikeContract]) -> Li
             pay[c.market.no_token_id] = 0.0 if is_yes else 1.0
         states.append(_mk_state(sid, f"S_T={s_val:g}", pay, prob_main))
 
-    # Add VOID / emergency resolution state
+    base_states = list(states)
+    # Add simultaneous VOID / emergency resolution state using exact cancel-rule payouts
     void_pay: Dict[str, float] = {}
     for c in contracts:
-        tag = c.market.cancel_rule_tag
-        if tag == "NEGRISK_NO":
-            void_pay[c.market.yes_token_id] = 0.0
-            void_pay[c.market.no_token_id] = 1.0
-        else:
-            void_pay[c.market.yes_token_id] = 0.5
-            void_pay[c.market.no_token_id] = 0.5
+        vp = _wx_void_payouts(c.market)
+        vy, vn = vp if vp is not None else (0.0, 0.0)
+        void_pay[c.market.yes_token_id] = vy
+        void_pay[c.market.no_token_id] = vn
     states.append(_mk_state("VOID_MARKET_HALT", "Exchange halt / void settlement", void_pay, 0.01, is_edge_or_void_state=True))
+
+    # Inject independent per-unit / per-market partial-void states whenever legs do not share a single atomic void unit
+    unit_keys = [_wx_atomic_void_unit_key(c.market) for c in contracts]
+    uniq_units = list(dict.fromkeys(unit_keys))
+    if 1 < len(uniq_units) <= 8 and base_states:
+        seen_pv: Set[Tuple[Tuple[str, float], ...]] = set()
+        n_u = len(uniq_units)
+        pv_idx = 0
+        for mask in range(1, (1 << n_u) - 1):
+            void_units = {uniq_units[k] for k in range(n_u) if (mask >> k) & 1}
+            for bst in base_states:
+                pv_pay: Dict[str, float] = {}
+                for c, uk in zip(contracts, unit_keys):
+                    yt, nt = c.market.yes_token_id, c.market.no_token_id
+                    if uk in void_units:
+                        vp = _wx_void_payouts(c.market)
+                        vy, vn = vp if vp is not None else (0.0, 0.0)
+                    else:
+                        vy = float(bst.instrument_payouts.get(yt, 0.0))
+                        vn = float(bst.instrument_payouts.get(nt, 0.0))
+                    pv_pay[yt] = vy
+                    pv_pay[nt] = vn
+                sig = tuple(sorted(pv_pay.items()))
+                if sig not in seen_pv:
+                    seen_pv.add(sig)
+                    pv_idx += 1
+                    states.append(
+                        _mk_state(
+                            f"STRIKE_PARTIAL_VOID_{pv_idx}",
+                            f"Independent unit void subset mask={mask}",
+                            pv_pay,
+                            0.0,
+                            is_edge_or_void_state=True,
+                        )
+                    )
     return states
 
 
@@ -2763,9 +5281,12 @@ def detect_family_f_price_strike_ladders(
             reasons.append(f"TOUCH_VS_CLOSE_OBSERVATION_MISMATCH:{a.obs_mode}_vs_{b.obs_mode}")
             touch_close_mis = True
 
-        if a.oracle_feed == "UNSPECIFIED_ORACLE" or b.oracle_feed == "UNSPECIFIED_ORACLE":
+        if a.oracle_feed == "CONFLICTING_ORACLE" or b.oracle_feed == "CONFLICTING_ORACLE":
+            reasons.append(f"CONFLICTING_ORACLE_FEED:{a.oracle_feed}_vs_{b.oracle_feed}")
+            oracle_mis = True
+        elif a.oracle_feed == "UNSPECIFIED_ORACLE" or b.oracle_feed == "UNSPECIFIED_ORACLE":
             if not (
-                a.market.event_id == b.market.event_id
+                bool(a.market.event_id.strip()) and a.market.event_id == b.market.event_id
                 and a.market.resolved_by
                 and a.market.resolved_by == b.market.resolved_by
                 and a.market.resolution_source == b.market.resolution_source
@@ -2782,11 +5303,55 @@ def detect_family_f_price_strike_ladders(
 
         if abs(a.cutoff_ts_utc - b.cutoff_ts_utc) > 60.0:
             reasons.append(f"EXPIRY_TIMESTAMP_MISMATCH:{abs(a.cutoff_ts_utc - b.cutoff_ts_utc):.0f}s")
-        if a.tz_tag != b.tz_tag and "UNSPECIFIED" not in {a.tz_tag, b.tz_tag}:
+        if a.tz_tag.startswith("CONFLICTING_TZ") or b.tz_tag.startswith("CONFLICTING_TZ"):
+            reasons.append(f"TIMEZONE_CONFLICT:{a.tz_tag}_vs_{b.tz_tag}")
+        elif a.tz_tag != b.tz_tag:
             reasons.append(f"TIMEZONE_MISMATCH:{a.tz_tag}_vs_{b.tz_tag}")
+        elif a.tz_tag == "UNSPECIFIED" and (
+            not a.market.description.strip()
+            or a.market.description.strip() != b.market.description.strip()
+        ):
+            reasons.append("TIMEZONE_UNSPECIFIED")
         fb_f = _fallback_resolution_mismatch_reason([a.market, b.market])
         if fb_f:
             reasons.append(fb_f)
+        if _has_non_cancel_half_payoff(a.market.description) or _has_non_cancel_half_payoff(b.market.description):
+            reasons.append("NONBINARY_BOUNDARY_PAYOUT")
+        if _normalize_desc_for_parity(a.market) != _normalize_desc_for_parity(b.market):
+            reasons.append("DESCRIPTION_RULE_MISMATCH")
+        def _strike_scope_sig(mk: CanonicalBinaryMarket) -> Tuple[str, ...]:
+            blob_sc = re.sub(r"https?://\S+", " ", f"{mk.question} {mk.group_item_title} {mk.event_title} {mk.description}").lower()
+            sc_toks: Set[str] = set()
+            for sc_pat, sc_tag in (
+                (r"\b(?:1m|1-minute)\b", "TF_1M"),
+                (r"\b(?:5m|5-minute)\b", "TF_5M"),
+                (r"\b(?:15m|15-minute)\b", "TF_15M"),
+                (r"\b30m\b", "TF_30M"),
+                (r"\b(?:1h|1-hour|hourly)\b", "TF_1H"),
+                (r"\b4h\b", "TF_4H"),
+                (r"\bdaily\b", "SCOPE_DAILY"),
+                (r"\bweekly\b", "SCOPE_WEEKLY"),
+                (r"\bmonthly\b", "SCOPE_MONTHLY"),
+                (r"\bspot\b", "SCOPE_SPOT"),
+                (r"\b(?:futures|front-month)\b", "SCOPE_FUTURES"),
+                (r"\bintraday\b", "SCOPE_INTRADAY"),
+                (r"\b(?:one|1)\s+day\s+after\s+launch\b", "SCOPE_1D_AFTER_LAUNCH"),
+            ):
+                if re.search(sc_pat, blob_sc, re.I):
+                    sc_toks.add(sc_tag)
+            return tuple(sorted(sc_toks))
+        if _strike_scope_sig(a.market) != _strike_scope_sig(b.market):
+            reasons.append("STRIKE_TIMEFRAME_OR_SCOPE_MISMATCH")
+        if not touch_close_mis and a.obs_mode in {"TOUCH_ANYTIME", "TOUCH_DOWN_ANYTIME"}:
+            # For `a => b` (`implier => implied`), require `[s_a, e_a] <= [s_b, e_b]` (`s_b <= s_a`, `e_b >= e_a`)
+            if a.market.start_ts is None or b.market.start_ts is None or float(b.market.start_ts) > float(a.market.start_ts) + 1e-6:
+                reasons.append("TOUCH_START_WINDOW_VIOLATION")
+            if (a.market.end_ts is None) != (b.market.end_ts is None) or (
+                a.market.end_ts is not None
+                and b.market.end_ts is not None
+                and float(b.market.end_ts) < float(a.market.end_ts) - 1e-6
+            ):
+                reasons.append("TOUCH_END_WINDOW_VIOLATION")
 
         return reasons, touch_close_mis, oracle_mis
 
@@ -2813,8 +5378,20 @@ def detect_family_f_price_strike_ladders(
             if c_hi.strike_low == c_lo.strike_low and not (c_hi.comparator == "GT" and c_lo.comparator == "GTE"):
                 continue
             reasons, tc_mis, or_mis = _pair_rule_reasons(c_hi, c_lo)
-            if c_hi.market.cancel_rule_tag == "50_50" and c_lo.market.cancel_rule_tag == "NEGRISK_NO":
-                reasons.append("ASYMMETRIC_VOID_SETTLEMENT_5050_VS_NEGRISK_NO")
+            vp_hi_f = _wx_void_payouts(c_hi.market)
+            vp_lo_f = _wx_void_payouts(c_lo.market)
+            if vp_hi_f is None or vp_lo_f is None:
+                reasons.append("STRIKE_VOID_RULE_UNSAFE")
+            else:
+                if vp_hi_f[1] + vp_lo_f[0] < 1.0 - 1e-9:
+                    if c_hi.market.cancel_rule_tag == "50_50" and c_lo.market.cancel_rule_tag == "NEGRISK_NO":
+                        reasons.append("ASYMMETRIC_VOID_SETTLEMENT_5050_VS_NEGRISK_NO")
+                    else:
+                        reasons.append("VOID_SETTLEMENT_SUM_BELOW_ONE")
+                if not _wx_all_same_atomic_void_group([c_hi.market, c_lo.market]) and (
+                    vp_hi_f[1] < 1.0 - 1e-9 or vp_lo_f[0] < 1.0 - 1e-9
+                ):
+                    reasons.append("INDEPENDENT_VOID_SETTLEMENT_BELOW_ONE")
             for r in reasons:
                 _bump(r.split(":")[0])
 
@@ -2868,8 +5445,20 @@ def detect_family_f_price_strike_ladders(
             if c_lo.strike_low == c_hi.strike_low and not (c_lo.comparator == "LT" and c_hi.comparator == "LTE"):
                 continue
             reasons, tc_mis, or_mis = _pair_rule_reasons(c_lo, c_hi)
-            if c_lo.market.cancel_rule_tag == "50_50" and c_hi.market.cancel_rule_tag == "NEGRISK_NO":
-                reasons.append("ASYMMETRIC_VOID_SETTLEMENT_5050_VS_NEGRISK_NO")
+            vp_lo_f2 = _wx_void_payouts(c_lo.market)
+            vp_hi_f2 = _wx_void_payouts(c_hi.market)
+            if vp_lo_f2 is None or vp_hi_f2 is None:
+                reasons.append("STRIKE_VOID_RULE_UNSAFE")
+            else:
+                if vp_lo_f2[1] + vp_hi_f2[0] < 1.0 - 1e-9:
+                    if c_lo.market.cancel_rule_tag == "50_50" and c_hi.market.cancel_rule_tag == "NEGRISK_NO":
+                        reasons.append("ASYMMETRIC_VOID_SETTLEMENT_5050_VS_NEGRISK_NO")
+                    else:
+                        reasons.append("VOID_SETTLEMENT_SUM_BELOW_ONE")
+                if not _wx_all_same_atomic_void_group([c_lo.market, c_hi.market]) and (
+                    vp_lo_f2[1] < 1.0 - 1e-9 or vp_hi_f2[0] < 1.0 - 1e-9
+                ):
+                    reasons.append("INDEPENDENT_VOID_SETTLEMENT_BELOW_ONE")
             for r in reasons:
                 _bump(r.split(":")[0])
             legs = [
@@ -2918,6 +5507,17 @@ def detect_family_f_price_strike_ladders(
                 if c_up.strike_low == c_dn.strike_low and c_up.comparator == "GTE" and c_dn.comparator == "LTE":
                     continue
                 reasons, tc_mis, or_mis = _pair_rule_reasons(c_up, c_dn)
+                vp_up_f3 = _wx_void_payouts(c_up.market)
+                vp_dn_f3 = _wx_void_payouts(c_dn.market)
+                if vp_up_f3 is None or vp_dn_f3 is None:
+                    reasons.append("STRIKE_VOID_RULE_UNSAFE")
+                else:
+                    if vp_up_f3[1] + vp_dn_f3[1] < 1.0 - 1e-9:
+                        reasons.append("VOID_SETTLEMENT_SUM_BELOW_ONE")
+                    if not _wx_all_same_atomic_void_group([c_up.market, c_dn.market]) and (
+                        vp_up_f3[1] < 1.0 - 1e-9 or vp_dn_f3[1] < 1.0 - 1e-9
+                    ):
+                        reasons.append("INDEPENDENT_VOID_SETTLEMENT_BELOW_ONE")
                 if "TOUCH" in c_up.obs_mode or "TOUCH" in c_dn.obs_mode:
                     reasons.append("TOUCH_ANYTIME_BOTH_TAILS_POSSIBLE")
                     tc_mis = True
@@ -2979,6 +5579,8 @@ def detect_family_f_price_strike_ladders(
                 r12, _, _ = _pair_rule_reasons(c_rg, c_base)
                 r13, _, _ = _pair_rule_reasons(c_rg, c_tail)
                 base_reasons = list(dict.fromkeys(r12 + r13))
+                if any(_wx_void_payouts(c.market) is None for c in (c_rg, c_base, c_tail)):
+                    base_reasons.append("STRIKE_VOID_RULE_UNSAFE")
                 if any("TOUCH" in c.obs_mode for c in (c_rg, c_base, c_tail)):
                     base_reasons.append("TOUCH_MODE_BREAKS_INTERVAL_PARTITION")
 
@@ -4918,14 +7520,28 @@ def detect_all_novel_polymarket_2leg_polytopes(
 # ---------------------------------------------------------------------------
 
 # Official station / city -> ICAO resolver (strictly separating same-city stations like KLGA vs KJFK vs KNYC!)
+_KNOWN_WEATHER_ICAO_ALT = (
+    "CYYZ|EDDB|EDDM|EFHK|EGLC|EGLL|EHAM|EPWA|FACT|KATL|KAUS|KBOS|KDAL|KDEN|KDFW|KEWR|KHOU|KJFK|KLAS|KLAX|"
+    "KLGA|KMDW|KMIA|KNYC|KORD|KPHX|KSEA|KSFO|LEMD|LFPB|LFPG|LIMC|LLBG|LTAC|LTFM|MMMX|MPMG|NZWN|OEJN|OMDB|"
+    "OPKC|RCSS|RJTT|RKPK|RKSI|RPLL|SAEZ|SBGR|UUWW|VHHH|VILK|WMKK|WSSS|YSSY|ZBAA|ZGGG|ZGSZ|ZHCC|ZHHH|ZSJN|"
+    "ZSPD|ZSQD|ZUCK|ZUUU"
+)
 _ICAO_DIRECT_RE = re.compile(
-    r"(?:wunderground\.com/history/daily/[a-z/\-]+/(?P<wu_icao>[A-Z]{4})\b|\bstation\s+(?P<st_icao>K[A-Z]{3}|E[A-Z]{3}|L[A-Z]{3}|R[A-Z]{3}|Z[A-Z]{3}|VHHH|WSSS|YSSY|CYYZ|SBGR|SAEZ)\b|\(\s*(?P<paren_icao>[A-Z]{4})\s*\))",
+    rf"(?:wunderground\.com/history/daily/[a-z/\-]+/(?P<wu_icao>[A-Z]{{4}})\b"
+    rf"|aviationweather\.gov/[^\s]*?\bids?=(?P<awc_icao>[A-Z0-9]{{4}})\b"
+    rf"|weather\.gov/wrh/timeseries\?site=(?P<noaa_icao>[A-Z0-9]{{4}})\b"
+    rf"|\bstation\s+(?-i:(?P<st_icao>{_KNOWN_WEATHER_ICAO_ALT})\b)"
+    rf"|(?-i:\(\s*(?P<paren_icao>{_KNOWN_WEATHER_ICAO_ALT})\s*\)))",
     re.IGNORECASE,
+)
+_KNOWN_UPPER_ICAO_RE = re.compile(
+    rf"\b(?P<up_icao>{_KNOWN_WEATHER_ICAO_ALT})\b",
+    re.ASCII,
 )
 # `BUG-LS-5`: Separate explicit airport/weather-station facilities (`station_explicit = True`) from bare city names
 # (`station_explicit = False`), preventing bare `"Chicago"` (`KMDW` vs `KORD`) or `"Dallas"` (`KDAL` vs `KDFW`) from merging into `CLASS_B`!
 _EXPLICIT_FACILITY_STATION_MAP: Tuple[Tuple[str, re.Pattern[str]], ...] = (
-    ("KLGA", re.compile(r"\blaguardia\b", re.I)),
+    ("KLGA", re.compile(r"\bla\s*guardia\b", re.I)),
     ("KJFK", re.compile(r"\b(?:jfk\s+airport|kennedy\s+(?:international\s+)?airport)\b", re.I)),
     ("KEWR", re.compile(r"\bnewark\s+(?:liberty\s+)?airport\b", re.I)),
     ("KNYC", re.compile(r"\bcentral\s+park\b", re.I)),
@@ -4970,6 +7586,187 @@ _BARE_CITY_FALLBACK_MAP: Tuple[Tuple[str, re.Pattern[str]], ...] = (
     ("BEIJING_UNSPECIFIED_STATION", re.compile(r"\bbeijing\b", re.I)),
 )
 
+_IATA_OR_FACILITY_CONFLICT_MAP: Tuple[Tuple[str, re.Pattern[str]], ...] = (
+    ("KJFK", re.compile(r"\b(?:jfk|john\s+f\.?\s+kennedy)\b", re.I)),
+    ("KLGA", re.compile(r"\b(?:lga|laguardia)\b", re.I)),
+    ("KEWR", re.compile(r"\b(?:ewr|newark(?:\s+liberty)?)\b", re.I)),
+    ("KNYC", re.compile(r"\bcentral\s+park\b", re.I)),
+    ("KORD", re.compile(r"\b(?:ord|o['’]?hare)\b", re.I)),
+    ("KMDW", re.compile(r"\b(?:mdw|midway)\b", re.I)),
+    ("KDAL", re.compile(r"\b(?:dal|love\s+field)\b", re.I)),
+    ("KDFW", re.compile(r"\bdfw\b", re.I)),
+    ("KMIA", re.compile(r"\bmiami\s+int(?:ernational|\.)?(?:\s+airport)?\b|\bmia\b", re.I)),
+    ("KLAX", re.compile(r"\blax\b", re.I)),
+    ("KSEA", re.compile(r"(?-i:\bSEA\b)|\b(?:sea[\s-]*tac|seattle[\s-]+tacoma)\b", re.I)),
+    ("KATL", re.compile(r"\b(?:atl|hartsfield(?:-jackson)?)\b", re.I)),
+    ("KBOS", re.compile(r"\b(?:bos|logan(?:\s+(?:int(?:ernational|\.)?\s+)?airport)?)\b", re.I)),
+    ("KDEN", re.compile(r"\bden\b", re.I)),
+    ("KPHX", re.compile(r"\bphx\b", re.I)),
+    ("KLAS", re.compile(r"(?-i:\bLAS\b)")),
+    ("KSFO", re.compile(r"\bsfo\b", re.I)),
+    ("KHOU", re.compile(r"\bhou\b", re.I)),
+    ("KAUS", re.compile(r"(?-i:\bAUS\b)")),
+    ("EGLC", re.compile(r"\b(?:lcy|london\s+city)\b", re.I)),
+    ("EGLL", re.compile(r"\b(?:lhr|heathrow)\b", re.I)),
+    ("LFPG", re.compile(r"\b(?:cdg|charles\s+de\s+gaulle)\b", re.I)),
+    ("LFPB", re.compile(r"\b(?:lbg|le\s+bourget)\b", re.I)),
+    ("RJTT", re.compile(r"\b(?:hnd|haneda)\b", re.I)),
+    ("RKSI", re.compile(r"\b(?:icn|incheon)\b", re.I)),
+    ("RKPK", re.compile(r"\b(?:pus|gimhae)\b", re.I)),
+    ("CYYZ", re.compile(r"\b(?:yyz|pearson)\b", re.I)),
+    ("ZSPD", re.compile(r"\b(?:pvg|pudong)\b", re.I)),
+    ("ZBAA", re.compile(r"\b(?:pek|beijing\s+capital)\b", re.I)),
+    ("RCSS", re.compile(r"\b(?:tsa|songshan)\b", re.I)),
+    ("WSSS", re.compile(r"(?-i:\bSIN\b)|\bchangi\b", re.I)),
+    ("VHHH", re.compile(r"\b(?:hkg|chek\s+lap\s+kok)\b", re.I)),
+    ("HKO", re.compile(r"\bhong\s+kong\s+observatory\b", re.I)),
+    ("OMDB", re.compile(r"\bdxb\b", re.I)),
+    ("YSSY", re.compile(r"\bsyd\b", re.I)),
+    ("EFHK", re.compile(r"(?-i:\bHEL\b)|\bvantaa\b", re.I)),
+    ("EHAM", re.compile(r"\b(?:ams|schiphol)\b", re.I)),
+    ("LEMD", re.compile(r"(?-i:\bMAD\b)|\bbarajas\b", re.I)),
+    ("EDDM", re.compile(r"\bmuc\b", re.I)),
+    ("LIMC", re.compile(r"\b(?:mxp|malpensa)\b", re.I)),
+    ("EPWA", re.compile(r"\b(?:waw|chopin)\b", re.I)),
+    ("LTFM", re.compile(r"(?-i:\bIST\b)")),
+    ("LTAC", re.compile(r"\b(?:esb|esenboga)\b", re.I)),
+    ("LLBG", re.compile(r"\b(?:tlv|ben\s+gurion)\b", re.I)),
+    ("FACT", re.compile(r"\bcpt\b", re.I)),
+    ("SAEZ", re.compile(r"\b(?:eze|ezeiza)\b", re.I)),
+    ("SBGR", re.compile(r"\b(?:gru|guarulhos)\b", re.I)),
+    ("NZWN", re.compile(r"\bwlg\b", re.I)),
+    ("RPLL", re.compile(r"\b(?:mnl|ninoy\s+aquino)\b", re.I)),
+    ("MMMX", re.compile(r"(?-i:\bMEX\b)|\bbenito\s+juarez\b", re.I)),
+    ("UUWW", re.compile(r"\b(?:vko|vnukovo)\b", re.I)),
+    ("WMKK", re.compile(r"\bkul\b", re.I)),
+    ("OPKC", re.compile(r"\b(?:khi|jinnah)\b", re.I)),
+    ("OEJN", re.compile(r"\b(?:jed|king\s+abdulaziz)\b", re.I)),
+    ("VILK", re.compile(r"\blko\b", re.I)),
+    ("ZSJN", re.compile(r"\byaoqiang\b", re.I)),
+    ("ZHCC", re.compile(r"\bxinzheng\b", re.I)),
+    ("EGKK", re.compile(r"\b(?:lgw|gatwick)\b", re.I)),
+    ("EGSS", re.compile(r"\b(?:stn|stansted)\b", re.I)),
+    ("EGGW", re.compile(r"\b(?:ltn|luton)\b", re.I)),
+    ("LFPO", re.compile(r"\b(?:ory|orly)\b", re.I)),
+)
+_BARE_CITY_ALLOWED_STATIONS: Dict[str, FrozenSet[str]] = {
+    "NYC_UNSPECIFIED_STATION": frozenset({"KLGA", "KJFK", "KEWR", "KNYC"}),
+    "MIAMI_UNSPECIFIED_STATION": frozenset({"KMIA"}),
+    "CHICAGO_UNSPECIFIED_STATION": frozenset({"KORD", "KMDW"}),
+    "LAX_UNSPECIFIED_STATION": frozenset({"KLAX"}),
+    "SEATTLE_UNSPECIFIED_STATION": frozenset({"KSEA"}),
+    "ATLANTA_UNSPECIFIED_STATION": frozenset({"KATL"}),
+    "DALLAS_UNSPECIFIED_STATION": frozenset({"KDAL", "KDFW"}),
+    "BOSTON_UNSPECIFIED_STATION": frozenset({"KBOS"}),
+    "DENVER_UNSPECIFIED_STATION": frozenset({"KDEN"}),
+    "PHOENIX_UNSPECIFIED_STATION": frozenset({"KPHX"}),
+    "LAS_VEGAS_UNSPECIFIED_STATION": frozenset({"KLAS"}),
+    "SFO_UNSPECIFIED_STATION": frozenset({"KSFO"}),
+    "HOUSTON_UNSPECIFIED_STATION": frozenset({"KHOU"}),
+    "LONDON_UNSPECIFIED_STATION": frozenset({"EGLC", "EGLL"}),
+    "PARIS_UNSPECIFIED_STATION": frozenset({"LFPB", "LFPG"}),
+    "TOKYO_UNSPECIFIED_STATION": frozenset({"RJTT"}),
+    "SEOUL_UNSPECIFIED_STATION": frozenset({"RKSI"}),
+    "HK_UNSPECIFIED_STATION": frozenset({"HKO", "VHHH"}),
+    "TORONTO_UNSPECIFIED_STATION": frozenset({"CYYZ"}),
+    "BUENOS_AIRES_UNSPECIFIED_STATION": frozenset({"SAEZ"}),
+    "JINAN_UNSPECIFIED_STATION": frozenset({"ZSJN"}),
+    "ZHENGZHOU_UNSPECIFIED_STATION": frozenset({"ZHCC"}),
+    "SHANGHAI_UNSPECIFIED_STATION": frozenset({"ZSPD"}),
+    "BEIJING_UNSPECIFIED_STATION": frozenset({"ZBAA"}),
+}
+_EXTRA_CITY_ALLOWED_STATIONS: Tuple[Tuple[re.Pattern[str], FrozenSet[str]], ...] = (
+    (re.compile(r"\bnew\s+york\b", re.I), frozenset({"KLGA", "KJFK", "KEWR", "KNYC"})),
+    (re.compile(r"\baustin\b", re.I), frozenset({"KAUS"})),
+    (re.compile(r"\bmunich\b", re.I), frozenset({"EDDM"})),
+    (re.compile(r"\bberlin\b", re.I), frozenset({"EDDB"})),
+    (re.compile(r"\bhelsinki\b", re.I), frozenset({"EFHK"})),
+    (re.compile(r"\bamsterdam\b", re.I), frozenset({"EHAM"})),
+    (re.compile(r"\bwarsaw\b", re.I), frozenset({"EPWA"})),
+    (re.compile(r"\bmadrid\b", re.I), frozenset({"LEMD"})),
+    (re.compile(r"\bmilan\b", re.I), frozenset({"LIMC"})),
+    (re.compile(r"\bistanbul\b", re.I), frozenset({"LTFM"})),
+    (re.compile(r"\bankara\b", re.I), frozenset({"LTAC"})),
+    (re.compile(r"\btel\s+aviv\b", re.I), frozenset({"LLBG"})),
+    (re.compile(r"\bcape\s+town\b", re.I), frozenset({"FACT"})),
+    (re.compile(r"\bwellington\b", re.I), frozenset({"NZWN"})),
+    (re.compile(r"\bsingapore\b", re.I), frozenset({"WSSS"})),
+    (re.compile(r"\btaipei\b", re.I), frozenset({"RCSS"})),
+    (re.compile(r"\bmanila\b", re.I), frozenset({"RPLL"})),
+    (re.compile(r"\bbusan\b", re.I), frozenset({"RKPK"})),
+    (re.compile(r"\bmexico\s+city\b", re.I), frozenset({"MMMX"})),
+    (re.compile(r"\bpanama\s+city\b", re.I), frozenset({"MPMG"})),
+    (re.compile(r"\bs[aã]o\s+paulo\b", re.I), frozenset({"SBGR"})),
+    (re.compile(r"\bmoscow\b", re.I), frozenset({"UUWW"})),
+    (re.compile(r"\blucknow\b", re.I), frozenset({"VILK"})),
+    (re.compile(r"\bkarachi\b", re.I), frozenset({"OPKC"})),
+    (re.compile(r"\bjeddah\b", re.I), frozenset({"OEJN"})),
+    (re.compile(r"\bkuala\s+lumpur\b", re.I), frozenset({"WMKK"})),
+    (re.compile(r"\bchengdu\b", re.I), frozenset({"ZUUU"})),
+    (re.compile(r"\bwuhan\b", re.I), frozenset({"ZHHH"})),
+    (re.compile(r"\bchongqing\b", re.I), frozenset({"ZUCK"})),
+    (re.compile(r"\bguangzhou\b", re.I), frozenset({"ZGGG"})),
+    (re.compile(r"\bshenzhen\b", re.I), frozenset({"ZGSZ"})),
+    (re.compile(r"\bqingdao\b", re.I), frozenset({"ZSQD"})),
+    (re.compile(r"\bdubai\b", re.I), frozenset({"OMDB"})),
+    (re.compile(r"\bsydney\b", re.I), frozenset({"YSSY"})),
+    (re.compile(r"\bfort\s+worth\b", re.I), frozenset({"KDFW"})),
+    (re.compile(r"\bgatwick\b", re.I), frozenset({"EGKK"})),
+    (re.compile(r"\bstansted\b", re.I), frozenset({"EGSS"})),
+    (re.compile(r"\brome\b", re.I), frozenset({"LIRF", "LIRA"})),
+    (re.compile(r"\bbarcelona\b", re.I), frozenset({"LEBL"})),
+    (re.compile(r"\blisbon\b", re.I), frozenset({"LPPT"})),
+    (re.compile(r"\bvienna\b", re.I), frozenset({"LOWW"})),
+    (re.compile(r"\bz[uü]rich\b", re.I), frozenset({"LSZH"})),
+    (re.compile(r"\boslo\b", re.I), frozenset({"ENGM"})),
+    (re.compile(r"\bstockholm\b", re.I), frozenset({"ESSA", "ESSB"})),
+    (re.compile(r"\bcopenhagen\b", re.I), frozenset({"EKCH"})),
+    (re.compile(r"\bbrussels\b", re.I), frozenset({"EBBR"})),
+    (re.compile(r"\bdublin\b", re.I), frozenset({"EIDW"})),
+    (re.compile(r"\bprague\b", re.I), frozenset({"LKPR"})),
+    (re.compile(r"\bbudapest\b", re.I), frozenset({"LHBP"})),
+    (re.compile(r"\bathens\b", re.I), frozenset({"LGAV"})),
+    (re.compile(r"\bfrankfurt\b", re.I), frozenset({"EDDF"})),
+    (re.compile(r"\bhamburg\b", re.I), frozenset({"EDDH"})),
+    (re.compile(r"\bmelbourne\b", re.I), frozenset({"YMML"})),
+    (re.compile(r"\bbrisbane\b", re.I), frozenset({"YBBN"})),
+    (re.compile(r"\bperth\b", re.I), frozenset({"YPPH"})),
+    (re.compile(r"\bauckland\b", re.I), frozenset({"NZAA"})),
+    (re.compile(r"\bmontreal\b", re.I), frozenset({"CYUL"})),
+    (re.compile(r"\bvancouver\b", re.I), frozenset({"CYVR"})),
+    (re.compile(r"\bottawa\b", re.I), frozenset({"CYOW"})),
+    (re.compile(r"\bcalgary\b", re.I), frozenset({"CYYC"})),
+    (re.compile(r"\bbangkok\b", re.I), frozenset({"VTBS", "VTBD"})),
+    (re.compile(r"\bnew\s+delhi\b|\bdelhi\b", re.I), frozenset({"VIDP"})),
+    (re.compile(r"\bmumbai\b", re.I), frozenset({"VABB"})),
+    (re.compile(r"\briyadh\b", re.I), frozenset({"OERK"})),
+    (re.compile(r"\bdoha\b", re.I), frozenset({"OTHH"})),
+    (re.compile(r"\bcairo\b", re.I), frozenset({"HECA"})),
+    (re.compile(r"\bwashington\b", re.I), frozenset({"KDCA", "KIAD"})),
+    (re.compile(r"\bphiladelphia\b", re.I), frozenset({"KPHL"})),
+    (re.compile(r"\bsan\s+diego\b", re.I), frozenset({"KSAN"})),
+    (re.compile(r"\bcharlotte\b", re.I), frozenset({"KCLT"})),
+    (re.compile(r"\bdetroit\b", re.I), frozenset({"KDTW"})),
+    (re.compile(r"\bminneapolis\b", re.I), frozenset({"KMSP"})),
+    (re.compile(r"\bportland\b", re.I), frozenset({"KPDX"})),
+    (re.compile(r"\borlando\b", re.I), frozenset({"KMCO"})),
+    (re.compile(r"\btampa\b", re.I), frozenset({"KTPA"})),
+    (re.compile(r"\bnashville\b", re.I), frozenset({"KBNA"})),
+    (re.compile(r"\bnew\s+orleans\b", re.I), frozenset({"KMSY"})),
+    (re.compile(r"\bsalt\s+lake\s+city\b", re.I), frozenset({"KSLC"})),
+    (re.compile(r"\bhonolulu\b", re.I), frozenset({"PHNL"})),
+    (re.compile(r"\banchorage\b", re.I), frozenset({"PANC"})),
+)
+_WX_LOC_SLOT_RE = re.compile(
+    r"(?:\b(?:in|at)\s+(?-i:(?P<loc1>[A-Z][a-zA-Z.'-]*(?:\s+[A-Z][a-zA-Z.'-]*){0,2}))"
+    r"|\bWill\s+(?:the\s+)?(?-i:(?P<loc2>[A-Z][a-zA-Z.'-]*(?:\s+[A-Z][a-zA-Z.'-]*){0,2}))(?:'s)?\s+(?:highest|lowest|high|low|max(?:imum)?|min(?:imum)?|daily|temperature|precipitation|rainfall|snowfall))",
+    re.I,
+)
+_WX_LOC_IGNORE_RE = re.compile(
+    r"^(?:the|a|an|city|town|metro|area|region|place|location|site|airport|station|daily|official|weather|wunderground|nws|metar|usgs|tsa|noaa|highest|lowest|high|low|max|maximum|min|minimum|temperature|temp|precipitation|rainfall|snowfall|inches|degrees|fahrenheit|celsius|whole|local|time|et|edt|est|utc|gmt|bst|ct|cdt|cst|pt|pdt|pst|mt|mdt|mst|cet|cest|eet|eest|jst|kst|hkt|aest|aedt|nzst|nzdt|art|brt|sgt|trt|msk|ist|idt|gst|myt|pht|pkt|ast|jan|january|feb|february|mar|march|apr|april|may|jun|june|jul|july|aug|august|sep|sept|september|oct|october|nov|november|dec|december|monday|tuesday|wednesday|thursday|friday|saturday|sunday|today|tomorrow)$",
+    re.I,
+)
+
 _MEASURABLE_AGENCY_MAP: Tuple[Tuple[str, re.Pattern[str]], ...] = (
     ("USGS_EARTHQUAKE", re.compile(r"\b(?:usgs|earthquake\s+of\s+magnitude|magnitude\s+\d+(?:\.\d+)?\s+or\s+higher\s+earthquake)\b", re.I)),
     ("TSA_PASSENGERS", re.compile(r"\b(?:tsa\s+checkpoint|tsa\s+passengers|tsa\s+travel\s+numbers)\b", re.I)),
@@ -4977,24 +7774,281 @@ _MEASURABLE_AGENCY_MAP: Tuple[Tuple[str, re.Pattern[str]], ...] = (
 )
 
 _TEMP_RANGE_RE = re.compile(
-    r"(?P<lo>-?\d+(?:\.\d+)?)\s*(?:°\s*[fc]|degrees?\s+(?:fahrenheit|celsius))?\s*(?:to|[-–—]|and)\s*(?P<hi>-?\d+(?:\.\d+)?)\s*(?:°\s*|degrees?\s+)?(?P<unit>fahrenheit|celsius|[fc])\b",
+    r"(?P<lo>-?\d+(?:\.\d+)?)\s*(?:°\s*[fc]|degrees?\s+(?:fahrenheit|celsius))?\s*(?:to|[-–—]|and)\s*(?P<hi>-?\d+(?:\.\d+)?)\s*(?:°\s*|degrees?\s+)?(?P<unit>fahrenheit|celsius|[fc])(?=\W|$)",
+    re.IGNORECASE,
+)
+_WX_PRE_WORDS = (
+    r"greater\s+than\s+or\s+equal\s+to|equal\s+to\s+or\s+(?:above|higher|greater|more)|at\s+or\s+above|"
+    r"less\s+than\s+or\s+equal\s+to|equal\s+to\s+or\s+(?:below|lower|less)|at\s+or\s+below|"
+    r"strictly\s+(?:above|over|greater\s+than|higher\s+than|more\s+than|below|under|less\s+than|lower\s+than)|"
+    r"at\s+least|at\s+most|above|over|higher\s+than|greater\s+than|more\s+than|exceed(?:s)?|"
+    r"below|under|less\s+than|lower\s+than"
+)
+_WX_ANY_INEQ_KW_RE = re.compile(
+    r">=|<=|≥|≤|>|<|\+|"
+    r"\b(?:or\s+(?:higher|above|more|greater|lower|below|less|over|under|up|down|beyond)|"
+    r"and\s+(?:up|down|higher|lower|above|below|over|under|more|less|greater)|"
+    r"(?:up|down)wards?\s+of|at\s+or\s+(?:above|below|higher|lower|over|under)|"
+    r"at\s+(?:least|most)|no\s+(?:less|more|higher|lower|fewer|greater)|"
+    r"minimum|maximum|above|over|below|under|higher|greater|more|less|lower|fewer|beyond|strictly|"
+    r"warmer|hotter|cooler|colder|chillier|topp(?:ed|ing)|surpass(?:es|ed|ing)?|"
+    r"exceed(?:s|ed|ing)?|reach(?:es|ed|ing)?|hit(?:s|ting)?|touch(?:es|ed|ing)?|"
+    r"dip(?:s|ped|ping)?|drop(?:s|ped|ping)?|ris(?:e|es|ing)|rose|fall(?:s|ing)?|fell|"
+    r"equal\s+to|exclud(?:e|es|ed|ing)|exclusiv\w*|not\s+includ(?:e|es|ed|ing)|not\s+inclusive|non[-\s]?inclusive)\b",
+    re.IGNORECASE,
+)
+
+
+def _wx_strip_for_ineq_check(txt_in: str) -> str:
+    s = re.sub(r"https?://\S+", " ", _canon_desc_text_for_guards(txt_in or ""))
+    s = _TZ_SIGNED_OFFSET_RE.sub(" ", s)
+    s = re.sub(r"\b(?:highest|lowest|high|low|max(?:imum)?|min(?:imum)?)\s+temp(?:erature)?\b", " ", s, flags=re.I)
+    return s
+
+
+def _wx_desc_has_ineq_or_threshold(desc_txt: str) -> bool:
+    s = re.sub(r"https?://\S+", " ", _canon_desc_text_for_guards(desc_txt or ""))
+    s = " ".join(
+        cl for cl in re.split(r"(?<!\d)\.(?!\d)|[!?;\n]", s)
+        if cl.strip() and not _DESC_CANON_CANCEL_BOILERPLATE_RE.match(cl)
+    )
+    s = _wx_strip_for_ineq_check(s)
+    return bool(
+        _WX_ANY_INEQ_KW_RE.search(s)
+        or _TEMP_RANGE_RE.search(s)
+        or _PRECIP_THRESHOLD_RE.search(s)
+        or re.search(r"-?\d+(?:\.\d+)?\s*(?:°\s*[fc]|[fc])?\s+(?:or|to|[-–—])\s+-?\d+", s, re.I)
+    )
+_WX_DESC_WHITELIST_WORDS: FrozenSet[str] = frozenset(
+    {
+        # Agencies / oracles / airports / cities / stations
+        "noaa", "weather", "underground", "wunderground", "nws", "national", "service", "metar",
+        "t-group", "t", "group", "awc", "aviation", "center", "usgs", "tsa", "hurricane",
+        "official", "daily", "summary", "observation", "observations", "report", "reports", "data", "station", "airport", "fact", "sheet", "sensor",
+        "city",
+        # Precision / units / measurements
+        "measured", "tenths", "tenth", "hundredths", "hundredth", "of", "a", "an", "the",
+        "degree", "degrees", "celsius", "fahrenheit", "centigrade", "f", "c", "whole",
+        "nearest", "integer", "rounded", "rounding", "one", "two", "decimal", "place", "places",
+        "precision", "half", "half-degree", "half-degrees", "inches", "inch", "in", "mm", "cm",
+        "reading", "value", "temp", "temperature", "high", "highest", "low", "lowest",
+        "max", "maximum", "min", "minimum", "precipitation", "rainfall", "snowfall",
+        # Resolution / predicates / cutoffs / TZ / dates
+        "via", "per", "based", "on", "according", "to", "as", "for", "at", "by", "from", "with",
+        "time", "local", "settlement", "resolves", "resolve", "resolved", "settles", "settle",
+        "settled", "counts", "count", "counted", "pays", "pay", "paid", "out", "yields",
+        "yield", "yielded", "returns", "return", "returned", "redeems", "redeem", "redeemed",
+        "worth", "yes", "no", "true", "this", "market", "markets", "will",
+        "shall", "does", "do", "if", "is", "are", "be", "was", "were", "remains", "between",
+        "and", "or", "least", "most", "above", "over", "higher", "greater", "more", "below",
+        "under", "lower", "less", "than", "exceed", "exceeds", "equal", "equals", "strictly", "exact", "exactly", "unless",
+        "inclusive", "exclusive", "excluded", "excluding", "not", "including", "included",
+        "non-inclusive", "recorded", "any", "point", "before", "midnight", "noon",
+        "note", "however", "am", "pm",
+        "et", "est", "edt", "utc", "gmt", "bst", "ct", "cst", "cdt", "pt", "pst", "pdt",
+        "mt", "mst", "mdt", "cet", "cest", "eet", "eest", "jst", "kst", "hkt", "sgt", "aest", "aedt",
+        "jan", "january", "feb", "february", "mar", "march", "apr", "april", "may", "jun",
+        "june", "jul", "july", "aug", "august", "sep", "sept", "september", "oct", "october",
+        "nov", "november", "dec", "december",
+    }
+)
+
+
+def _wx_strip_self_bracket_desc(desc_txt: str, *, lo_v: float, hi_v: float, unit: str) -> str:
+    """
+    `reviewer_3` #5: Strip ONLY exact clean self-bracket restatement clauses for THIS `WX RANGE` market
+    (e.g. `"72-73°F resolves YES."`, `"Resolves YES if temperature is between 72°F and 73°F."`),
+    never stripping clauses with exclusions, inequalities, wrong bounds, or mixed units.
+    """
+    s = _canon_desc_text_for_guards(desc_txt or "")
+    if not s:
+        return ""
+    _lo_s = str(int(round(lo_v))) if abs(lo_v - round(lo_v)) < 1e-9 else f"{lo_v:.6f}".rstrip("0").rstrip(".")
+    _hi_s = str(int(round(hi_v))) if abs(hi_v - round(hi_v)) < 1e-9 else f"{hi_v:.6f}".rstrip("0").rstrip(".")
+    _lo_p = rf"{re.escape(_lo_s)}(?:\.0+)?" if "." not in _lo_s else rf"{re.escape(_lo_s)}0*"
+    _hi_p = rf"{re.escape(_hi_s)}(?:\.0+)?" if "." not in _hi_s else rf"{re.escape(_hi_s)}0*"
+    _u_pat = (
+        r"(?:°\s*(?:f|fahrenheit)|degrees?\s+fahrenheit|f)"
+        if unit == "F"
+        else r"(?:°\s*(?:c|celsius|centigrade)|degrees?\s+(?:celsius|centigrade)|c)"
+    )
+    _rng_self_re = re.compile(
+        rf"^(?:(?:note\s*:\s*)?(?:this\s+market\s+)?(?:will\s+)?(?:resolv(?:e|es|ed)|settl(?:e|es|ed))\s+(?:as\s+|to\s+)?yes\s+if\s+"
+        rf"(?:the\s+)?(?:(?:highest|lowest|high|low|max(?:imum)?|min(?:imum)?)\s+)?temp(?:erature)?\s+(?:is|are|will\s+be)\s+"
+        rf"(?:between\s+)?{_lo_p}(?:\s*{_u_pat})?\s*(?:and|to|[-–—])\s*{_hi_p}\s*{_u_pat}(?=\W|$)"
+        rf"|(?:note\s*:\s*)?(?:this\s+market\s+)?(?:will\s+)?(?:resolv(?:e|es|ed)|settl(?:e|es|ed))\s+(?:as\s+|to\s+)?yes\s+if\s+"
+        rf"(?:between\s+)?{_lo_p}(?:\s*{_u_pat})?\s*(?:and|to|[-–—])\s*{_hi_p}\s*{_u_pat}(?=\W|$)"
+        rf"|{_lo_p}(?:\s*{_u_pat})?\s*(?:and|to|[-–—])\s*{_hi_p}\s*{_u_pat}(?:\s+(?:will\s+)?(?:resolv(?:e|es|ed)|settl(?:e|es|ed))\s+(?:as\s+|to\s+)?yes)?)$",
+        re.I,
+    )
+    kept: List[str] = []
+    for raw_cl in re.split(r"(?<!\d)\.(?!\d)|[!?\n;]", s):
+        cs = raw_cl.strip(" ,")
+        if not cs:
+            continue
+        if _rng_self_re.match(cs):
+            continue
+        kept.append(cs)
+    return ". ".join(kept)
+
+
+def _wx_field_passes_true_positive_whitelist(
+    txt_in: str,
+    *,
+    allow_val_pats: Sequence[str] = (),
+    station_code: str = "",
+    station_explicit: bool = True,
+    is_desc: bool = True,
+    expected_comp: str = "",
+) -> bool:
+    """
+    Unified 4-Field True Positive Whitelist for Weather contracts (`question`, `group_item_title`, `event_title`, `description`):
+      - Strips ONLY exact canonical cancel boilerplate (when `is_desc=True`) and URLs.
+      - Every remaining clause MUST contain ONLY whitelisted WX oracle/precision/boundary/cutoff tokens,
+        this market's own station/city identifiers, this market's own threshold/bracket numbers,
+        and ZERO `%`, `¢`, stray `$`, stray `/`, Unicode fractions (`[\u00bc-\u00be\u2150-\u215e]`),
+        or stray math/comparison operators (`!=`, `<>`, `==`, `≠`, `≈`, `~`, `±`, `∓`, `¬`, `=`, `<`, `>`, `≤`, `≥`, etc.).
+    """
+    s = _canon_desc_text_for_guards(txt_in or "")
+    if not s:
+        return True
+    s_no_url = re.sub(r"https?://\S+", " ", s)
+    for cl in _iter_desc_clauses_with_parens(s_no_url):
+        if is_desc and _DESC_CANON_CANCEL_BOILERPLATE_RE.match(cl):
+            continue
+        if is_desc and re.match(
+            r"^\s*(?:note\s*:\s*)?(?:this\s+market\s+)?(?:will\s+)?(?:resolv(?:e|es|ed)|settl(?:e|es|ed))\s+(?:as\s+|to\s+)?no\s+otherwise\s*$",
+            cl,
+            re.I,
+        ):
+            continue
+        if is_desc and _is_unconditioned_outcome_fragment_dls(cl, allow_obs_spec=False):
+            return False
+        if is_desc and allow_val_pats and any(re.search(vp, cl, re.I) for vp in allow_val_pats):
+            if (
+                not _DLS_OUTCOME_OR_VERB_RE.search(cl)
+                and not _DLS_NON_OUTCOME_FRAG_COMP_RE.search(cl)
+            ):
+                return False
+        cl_w = cl
+        cl_w = re.sub(r"\bnoaa\s*/\s*wunderground\b", " ", cl_w, flags=re.I)
+        if station_code:
+            cl_w = re.sub(rf"\b{re.escape(station_code)}\b", " ", cl_w, flags=re.I)
+            for _iata_c, _iata_p in _IATA_OR_FACILITY_CONFLICT_MAP:
+                if _iata_c == station_code:
+                    cl_w = _iata_p.sub(" ", cl_w)
+            for _ag_c, _ag_p in _MEASURABLE_AGENCY_MAP:
+                if _ag_c == station_code:
+                    cl_w = _ag_p.sub(" ", cl_w)
+            for _sc, _spat in _EXPLICIT_FACILITY_STATION_MAP:
+                if _sc == station_code:
+                    cl_w = _spat.sub(" ", cl_w)
+            for _ct, _cpat in _BARE_CITY_FALLBACK_MAP:
+                if station_code == _ct or station_code in _BARE_CITY_ALLOWED_STATIONS.get(_ct, frozenset()):
+                    cl_w = _cpat.sub(" ", cl_w)
+            for _ecpat, _allowed_icaos in _EXTRA_CITY_ALLOWED_STATIONS:
+                if station_code in _allowed_icaos:
+                    cl_w = _ecpat.sub(" ", cl_w)
+        if (not is_desc) and (not station_explicit):
+            if cl.strip() in {"ZONE", "ZERO", "KING", "REAL", "REST", "EDGE"}:
+                continue
+            cl_w = re.sub(r"\(\s*(?-i:ZONE|ZERO|KING|REAL|REST|EDGE)\s*\)", " ", cl_w)
+        if re.search(r"\bbefore\s+(?!midnight\b)", cl_w, re.I):
+            return False
+        cl_w = _dls_strip_expected_comp_pats(
+            cl_w,
+            allow_val_pats,
+            expected_comp=expected_comp,
+            lower_inclusive=True,
+            upper_inclusive=True,
+        )
+        if is_desc:
+            cl_w = re.sub(
+                r"\b(?:resolv(?:e|es|ed)|settl(?:e|es|ed)|count(?:s|ed)?|pa(?:y|ys|id)(?:\s+out)?|"
+                r"yield(?:s|ed)?|return(?:s|ed)?|redeem(?:s|ed)?|worth|is|are|be|will\s+be|remains?)\s+"
+                r"(?:(?:as|to|at|for)\s+)?\$?0(?:\.0+)?(?![\d.])",
+                " ",
+                cl_w,
+                flags=re.I,
+            )
+            cl_w = re.sub(
+                r"\b(?:pa(?:y|ys|id)(?:\s+out)?|yield(?:s|ed)?|return(?:s|ed)?|redeem(?:s|ed)?|"
+                r"settl(?:e|es|ed)(?:\s+(?:at|for|as|to))?|resolv(?:e|es|ed)(?:\s+(?:at|for|as|to))?)\s+"
+                r"(?:zero|50-50)\b",
+                " ",
+                cl_w,
+                flags=re.I,
+            )
+            cl_w = re.sub(r"(?:[:=]|->|=>)\s*\$?0(?:\.0+)?(?![\d.])", " ", cl_w, flags=re.I)
+            cl_w = re.sub(r"(?:->|=>)\s*(?:yes|no|true|false|zero|\$?[01](?:\.0+)?)(?=\W|$)", " ", cl_w, flags=re.I)
+        if re.search(r"[%¢$/+\u00bc-\u00be\u2150-\u215e\u2200-\u22ff\u2a00-\u2aff\u2030-\u2031\u00b2\u00b3\u00b9\u2070-\u209f~±∓¬×÷^*=<>≤≥]|!=|<>|==", cl_w) or re.search(r"\bpercent(?:age)?\b", cl_w, re.I):
+            return False
+        cl_w = re.sub(r"\b0\.\d+\s*(?:°\s*(?:[fc]|fahrenheit|celsius)?|degrees?\s*(?:fahrenheit|celsius)?|[fc](?=\W|$))", " ", cl_w, flags=re.I)
+        cl_w = re.sub(r"\b[12]\s+decimal\s+places?\b", " ", cl_w, flags=re.I)
+        cl_w = re.sub(rf"(?<![.\d])\b\d{{1,2}}:\d{{2}}(?::\d{{2}})?\s*(?:a\.?m\.?|p\.?m\.?)?(?=\b|{_TZ_ABBR_PAT}\b)", " ", cl_w, flags=re.I)
+        cl_w = re.sub(rf"(?<![.\d])\b\d{{1,2}}\.\d{{2}}\s*(?:a\.?m\.?|p\.?m\.?)(?=\b|{_TZ_ABBR_PAT}\b)", " ", cl_w, flags=re.I)
+        if not is_desc:
+            cl_w = re.sub(
+                rf"(?<![.\d])\b(?:[01]?\d|2[0-3])\.[0-5]\d(?=\s*{_TZ_ABBR_PAT}\b)",
+                " ",
+                cl_w,
+                flags=re.I,
+            )
+        cl_w = re.sub(rf"(?<![.\d])\b\d{{1,2}}\s*(?:a\.?m\.?|p\.?m\.?)(?=\b|{_TZ_ABBR_PAT}\b)", " ", cl_w, flags=re.I)
+        cl_w = re.sub(r"\b20\d{2}-\d{2}-\d{2}\b", " ", cl_w)
+        cl_w = re.sub(rf"\b{_WX_MO_PAT}\.?\s+\d{{1,2}}(?:st|nd|rd|th)?(?:,?\s*20\d{{2}})?\b", " ", cl_w, flags=re.I)
+        cl_w = re.sub(rf"\b\d{{1,2}}(?:st|nd|rd|th)?\s+(?:of\s+)?{_WX_MO_PAT}\.?(?:,?\s*20\d{{2}})?\b", " ", cl_w, flags=re.I)
+        cl_w = re.sub(r"\b20\d{2}\b", " ", cl_w)
+        if re.search(r"\d", cl_w):
+            return False
+        for tok in re.findall(r"[a-zA-Z]+(?:['’\-][a-zA-Z]+)*", cl_w):
+            tl = tok.lower().replace("’", "'")
+            if tl in _WX_DESC_WHITELIST_WORDS:
+                continue
+            return False
+    return True
+
+
+def _wx_desc_passes_true_positive_whitelist(
+    desc_txt: str,
+    *,
+    allow_val_pats: Sequence[str] = (),
+    station_code: str = "",
+) -> bool:
+    return _wx_field_passes_true_positive_whitelist(
+        desc_txt,
+        allow_val_pats=allow_val_pats,
+        station_code=station_code,
+        is_desc=True,
+    )
+
+
+_WX_MO_PAT = r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)"
+_WX_NON_ON_DEADLINE_CUE_RE = re.compile(
+    rf"\b(?:by|before|prior\s+to|until|thru|through|within|during|throughout|between|from|as\s+of|starting|beginning|ending)\s+"
+    rf"(?:the\s+)?(?:{_WX_MO_PAT}|20\d{{2}}|\d{{1,2}}[/-]\d{{1,2}}|tomorrow|today|the\s+end\s+of|end\s+of|week|month|weekend|\d+\s+(?:days?|hours?|weeks?|months?)|"
+    rf"(?:mon|tues|wednes|thurs|fri|satur|sun)day|\d{{1,2}}:\d{{2}}|\d{{1,2}}\s*(?:a\.?m\.?|p\.?m\.?)|this|next|last)"
+    rf"|\b(?:(?:this|next|last)\s+(?:week|month|weekend)|week\s+of)\b"
+    rf"|\b{_WX_MO_PAT}\s+\d{{1,2}}(?:st|nd|rd|th)?\s*(?:to|through|thru|[-–—])\s*(?:{_WX_MO_PAT}\s+)?\d{{1,2}}(?:st|nd|rd|th)?\b"
+    rf"|\b\d{{1,2}}(?:st|nd|rd|th)?\s*(?:to|through|thru|[-–—])\s*\d{{1,2}}(?:st|nd|rd|th)?\s+{_WX_MO_PAT}\b",
     re.IGNORECASE,
 )
 _TEMP_THRESHOLD_RE = re.compile(
-    r"(?:(?P<pre>equal\s+to\s+or\s+(?:above|higher|below|lower)|at\s+least|at\s+most|above|over|below|under|>=|<=|>|<)\s*)?"
-    r"(?P<val>-?\d+(?:\.\d+)?)\s*(?:°\s*|degrees?\s+)(?P<unit>fahrenheit|celsius|[fc])\b"
+    r"(?:(?P<pre>>=|<=|≥|≤|>|<|\b(?:" + _WX_PRE_WORDS + r"))\s*)?"
+    r"(?P<val>-?\d+(?:\.\d+)?)\s*(?:°\s*|degrees?\s+)(?P<unit>fahrenheit|celsius|[fc])(?=\W|$)"
     r"(?:\s*(?P<post>\+|or\s+(?:higher|above|more|greater|lower|below|less)))?",
     re.IGNORECASE,
 )
 _TEMP_NO_DEGREE_THRESH_RE = re.compile(
-    r"(?:(?P<pre>at\s+least|at\s+most|above|over|below|under|>=|<=|>|<)\s+)?"
+    r"(?:(?P<pre>(?:>=|<=|≥|≤|>|<)\s*|\b(?:" + _WX_PRE_WORDS + r")\s+))?"
     r"(?P<val>-?\d+(?:\.\d+)?)\s*(?P<unit>[fc])(?=\b|\+)"
     r"(?:\s*(?P<post>\+|or\s+(?:higher|above|more|greater|lower|below|less)))?",
     re.IGNORECASE,
 )
 _PRECIP_THRESHOLD_RE = re.compile(
-    r"(?P<pre>at\s+least|at\s+most|above|over|below|under|more\s+than|less\s+than|>=|<=|>|<)\s*"
-    r"(?P<val>\d+(?:\.\d+)?)\s*(?P<unit>inches|inch|in\.|mm|cm)\b",
+    r"(?:(?P<pre>>=|<=|≥|≤|>|<|\b(?:" + _WX_PRE_WORDS + r"))\s*)?"
+    r"(?P<val>\d+(?:\.\d+)?)\s*(?P<unit>inches|inch|in\.|mm|cm)(?=\W|$)"
+    r"(?:\s*(?P<post>\+|or\s+(?:higher|above|more|greater|lower|below|less)))?",
     re.IGNORECASE,
 )
 _ON_DATE_RE = re.compile(
@@ -5003,6 +8057,13 @@ _ON_DATE_RE = re.compile(
 )
 _MONTH_ONLY_WEATHER_RE = re.compile(
     r"\bin\s+(?P<m>jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?(?:\s*,?\s*(?P<y>20\d{2}))?\b",
+    re.IGNORECASE,
+)
+_WX_BARE_DATE_RE = re.compile(
+    rf"\b{_WX_MO_PAT}\.?\s+\d{{1,2}}(?:st|nd|rd|th)?\b"
+    rf"|\b\d{{1,2}}(?:st|nd|rd|th)?\s+(?:of\s+)?{_WX_MO_PAT}\b"
+    rf"|\b20\d{{2}}-\d{{2}}-\d{{2}}\b"
+    rf"|\b\d{{1,2}}/\d{{1,2}}(?:/\d{{2,4}})?\b",
     re.IGNORECASE,
 )
 
@@ -5038,40 +8099,95 @@ class ParsedWeatherContract:
     station_or_agency: str
     station_explicit: bool
     local_date_iso: str
-    metric_kind: str   # "TEMP_HIGH" | "TEMP_LOW" | "PRECIPITATION" | "MEASURABLE"
+    metric_kind: str   # "TEMP_HIGH" | "TEMP_LOW" | "PRECIPITATION" | "RAINFALL" | "SNOWFALL" | "MEASURABLE"
     unit: str          # "F" | "C" | "IN" | "MM" | "CM"
     comparator: str    # "RANGE" | "GTE" | "GT" | "LTE" | "LT" | "EXACT"
     low_val: float
     high_val: Optional[float]
     is_integer_unit_oracle: bool
+    clock_sig: Optional[str] = None
 
 
 def _parse_local_weather_date(m: CanonicalBinaryMarket) -> Optional[str]:
-    blob = f"{m.question} {m.event_title}"
-    md = _ON_DATE_RE.search(blob)
-    if md:
-        if md.group("iso"):
-            return md.group("iso")
-        mon_s = (md.group("m") or "").lower().rstrip(".")
-        if mon_s in _MONTH_NUMS:
-            mon = _MONTH_NUMS[mon_s]
-            day = int(md.group("d"))
-            yr = int(md.group("y")) if md.group("y") else (
-                datetime.fromtimestamp(m.end_ts, tz=timezone.utc).year if m.end_ts else 2026
-            )
-            try:
-                return date(yr, mon, day).isoformat()
-            except ValueError:
-                return None
-    mm = _MONTH_ONLY_WEATHER_RE.search(blob)
-    if mm:
-        mon_s = (mm.group("m") or "").lower().rstrip(".")
-        if mon_s in _MONTH_NUMS:
-            mon = _MONTH_NUMS[mon_s]
-            yr = int(mm.group("y")) if mm.group("y") else (
-                datetime.fromtimestamp(m.end_ts, tz=timezone.utc).year if m.end_ts else 2026
-            )
-            return f"{yr:04d}-{mon:02d}-MONTH"
+    all_wx_dt_txt = f"{m.question or ''} {m.event_title or ''} {m.group_item_title or ''}"
+    if _WX_NON_ON_DEADLINE_CUE_RE.search(all_wx_dt_txt):
+        return None
+    desc_dt_clean = re.sub(r"https?://\S+", " ", _canon_desc_text_for_guards(m.description or ""))
+    desc_dt_clean = " ".join(
+        cl for cl in re.split(r"(?<!\d)\.(?!\d)|[!?;\n]", desc_dt_clean)
+        if cl.strip() and not _DESC_CANON_CANCEL_BOILERPLATE_RE.match(cl)
+    )
+    if desc_dt_clean and re.search(
+        rf"\b(?:by|before|prior\s+to|until|thru|through|within|during|throughout|between|from|as\s+of|starting|beginning|ending)\s+"
+        rf"(?:the\s+)?(?:{_WX_MO_PAT}|20\d{{2}}|\d{{1,2}}[/-]\d{{1,2}}|tomorrow|today|the\s+end\s+of|end\s+of|week|month|weekend|\d+\s+(?:days?|weeks?|months?)|this|next|last)"
+        rf"|\b(?:(?:this|next|last)\s+(?:week|month|weekend)|week\s+of)\b"
+        rf"|\b{_WX_MO_PAT}\.?\s+\d{{1,2}}(?:st|nd|rd|th)?\s*(?:to|through|thru|[-–—]|and)\s*(?:{_WX_MO_PAT}\.?\s+)?\d{{1,2}}(?:st|nd|rd|th)?\b"
+        rf"|\b\d{{1,2}}(?:st|nd|rd|th)?\s*(?:to|through|thru|[-–—]|and)\s*\d{{1,2}}(?:st|nd|rd|th)?\s+{_WX_MO_PAT}\b",
+        desc_dt_clean,
+        re.I,
+    ):
+        return None
+    exact_dts: Set[str] = set()
+    month_dts: Set[str] = set()
+    for blob in (m.question, m.group_item_title, m.event_title):
+        if not blob:
+            continue
+        for md in _ON_DATE_RE.finditer(blob):
+            if md.group("iso"):
+                exact_dts.add(md.group("iso"))
+                continue
+            mon_s = (md.group("m") or "").lower().rstrip(".")
+            if mon_s in _MONTH_NUMS:
+                mon = _MONTH_NUMS[mon_s]
+                day = int(md.group("d"))
+                yr = int(md.group("y")) if md.group("y") else (
+                    datetime.fromtimestamp(m.end_ts, tz=timezone.utc).year if m.end_ts else 2026
+                )
+                try:
+                    exact_dts.add(date(yr, mon, day).isoformat())
+                except ValueError:
+                    return None
+        for mm in _MONTH_ONLY_WEATHER_RE.finditer(blob):
+            mon_s = (mm.group("m") or "").lower().rstrip(".")
+            if mon_s in _MONTH_NUMS:
+                mon = _MONTH_NUMS[mon_s]
+                yr = int(mm.group("y")) if mm.group("y") else (
+                    datetime.fromtimestamp(m.end_ts, tz=timezone.utc).year if m.end_ts else 2026
+                )
+                month_dts.add(f"{yr:04d}-{mon:02d}-MONTH")
+    if desc_dt_clean:
+        ref_yr_wx = datetime.fromtimestamp(m.end_ts, tz=timezone.utc).year if m.end_ts else 2026
+        for _wdm in re.finditer(rf"\b(?P<iso>20\d{{2}}-\d{{2}}-\d{{2}})\b|\b(?P<m>{_WX_MO_PAT})\.?\s+(?P<d>\d{{1,2}})(?:st|nd|rd|th)?(?:,?\s*(?P<y>20\d{{2}}))?\b|\b(?P<d2>\d{{1,2}})(?:st|nd|rd|th)?\s+(?:of\s+)?(?P<m2>{_WX_MO_PAT})\.?(?:,?\s*(?P<y2>20\d{{2}}))?\b", desc_dt_clean, re.I):
+            if _wdm.group("iso"):
+                exact_dts.add(_wdm.group("iso"))
+            else:
+                ms_w = (_wdm.group("m") or _wdm.group("m2") or "").lower().rstrip(".")
+                if ms_w in _MONTH_NUMS:
+                    try:
+                        yr_w = int(_wdm.group("y") or _wdm.group("y2") or ref_yr_wx)
+                        exact_dts.add(date(yr_w, _MONTH_NUMS[ms_w], int(_wdm.group("d") or _wdm.group("d2"))).isoformat())
+                    except ValueError:
+                        return None
+        desc_no_day_wx = re.sub(rf"\b(?:{_WX_MO_PAT})\.?\s+\d{{1,2}}(?:st|nd|rd|th)?(?:,?\s*20\d{{2}})?\b|\b\d{{1,2}}(?:st|nd|rd|th)?\s+(?:of\s+)?(?:{_WX_MO_PAT})\.?(?:,?\s*20\d{{2}})?\b", " ", desc_dt_clean, flags=re.I)
+        for _wmm in re.finditer(rf"\bin\s+(?:(?-i:(?P<may>May))|(?P<m>{_WX_MO_PAT}))\.?(?:\s*,?\s*(?P<y>20\d{{2}}))?\b", desc_no_day_wx, re.I):
+            ms_wm = (_wmm.group("may") or _wmm.group("m") or "").lower().rstrip(".")
+            if ms_wm == "may" and not _wmm.group("may") and not _wmm.group("y"):
+                continue
+            if ms_wm in _MONTH_NUMS:
+                yr_wm = int(_wmm.group("y") or ref_yr_wx)
+                month_dts.add(f"{yr_wm:04d}-{_MONTH_NUMS[ms_wm]:02d}-MONTH")
+        if re.search(r"\b\d{1,2}/\d{1,2}(?:/\d{2,4})?\b", desc_dt_clean):
+            return None
+    if len(exact_dts) > 1 or len(month_dts) > 1:
+        return None
+    if _WX_BARE_DATE_RE.search(_ON_DATE_RE.sub(" ", all_wx_dt_txt)):
+        return None
+    if exact_dts and month_dts:
+        return None
+    if exact_dts:
+        return next(iter(exact_dts))
+    if month_dts:
+        return next(iter(month_dts))
     if m.end_ts:
         _, tz_iana = extract_timezone_signature(m)
         return datetime.fromtimestamp(m.end_ts, tz=resolve_tz(tz_iana)).date().isoformat()
@@ -5082,159 +8198,614 @@ def parse_weather_measurable_contract(m: CanonicalBinaryMarket) -> Optional[Pars
     """
     Parses weather (temperature high/low, precipitation/snowfall) and official measurable brackets,
     strictly rejecting `D-001` disputed `KMIA` positions (`6707503`, `6707502`).
+    Enforces Parent Rules 1-4 (True Positive Whitelist on `description`, clean `WX RANGE` self-bracket recall,
+    symmetric 4-field checks, non-ASCII/degree boundary safety, non-binary payout rejection).
     """
-    if not m.is_standard_yes_no or m.closed_or_archived or not m.yes_token_id or not m.no_token_id:
+    if (
+        not m.is_standard_yes_no
+        or m.closed_or_archived
+        or not m.yes_token_id
+        or not m.no_token_id
+        or not m.enable_order_book
+        or not m.accepting_orders
+        or m.neg_risk_augmented
+    ):
         return None
     if m.is_placeholder_outcome or m.is_other_outcome or m.is_d001_disputed_quarantined():
         return None
 
-    q_ev = f"{m.event_title} {m.question} {m.group_item_title}"
-    q_ev_l = q_ev.lower()
-    if re.search(r"\b(?:not|never|fail(?:s)?\s+to|won't|will\s+not|cannot|can't)\b", f"{m.question} {m.group_item_title}", re.IGNORECASE):
-        return None
-    src_desc = f"{m.resolution_source} {m.description}"
+    q_s, gl_s, ev_s, desc_s = (x.translate(_DLS_INEQ_TRANS) for x in (m.question, m.group_item_title, m.event_title, m.description))
+    wx_four_fields = (q_s, gl_s, ev_s, desc_s)
+    for fld in wx_four_fields:
+        if (
+            re.search(r"%|¢|[\u00bc-\u00be\u2150-\u215e]|\b(?:percent(?:age)?|cents?)\b|(?<!°)(?-i:(?:^|\W)\d+(?:\.\d+)?c(?=\W|$))", fld or "", re.I)
+            or _NONBINARY_PAYOUT_RE.search(fld or "")
+            or _has_non_cancel_half_payoff(fld or "")
+        ):
+            return None
 
-    # Identify station ICAO or measurable agency
+    q_ev = f"{ev_s} {q_s} {gl_s}"
+    q_ev_l = q_ev.lower()
+    wx_txt_all = f"{q_s} {gl_s} {ev_s}"
+    if re.search(
+        r"\b(?:no|not|never|none|fail(?:s)?\s+to|cannot|unable|unlikely|impossible|neither|nor|outside|without|"
+        r"while|whilst|when|whenever|once|after|before|if|only\s+if|unless|provided(?:\s+that)?|subject\s+to|contingent(?:\s+on)?|"
+        r"conditional(?:\s+on)?|regardless|in\s+case|apart\s+from|aside\s+from|"
+        r"exclud(?:e|es|ed|ing)|exclusiv\w*|not\s+includ(?:e|es|ed|ing)|not\s+inclusive|non[-\s]?inclusive|"
+        r"assuming|except\w*|other\s+than|save\s+for|barring|otherwise|else|only|whether|despite)\b|\b[a-z]+n['’]t\b|;",
+        wx_txt_all,
+        re.IGNORECASE,
+    ):
+        return None
+    q_gl_wx = f"{q_s} {gl_s}"
+    if _TEMP_RANGE_RE.search(q_gl_wx) and _WX_ANY_INEQ_KW_RE.search(_TEMP_RANGE_RE.sub(" ", q_gl_wx)):
+        return None
+    wx_txt_masked = _TEMP_RANGE_RE.sub(" ", wx_txt_all)
+    wx_txt_masked = re.sub(
+        r"\b(?:(?:greater|higher|more|less|lower)\s+than\s+or\s+equal\s+to|"
+        r"equal\s+to\s+or\s+(?:above|higher|greater|more|below|lower|less)|"
+        r"at\s+or\s+(?:above|below))\b",
+        " ",
+        wx_txt_masked,
+        flags=re.IGNORECASE,
+    )
+    wx_txt_masked = re.sub(
+        r"(?:\d\s*(?:°\s*(?:[fc]|fahrenheit|celsius)?|degrees?\s*(?:fahrenheit|celsius)|[fc]|inches|inch|in\.|mm|cm)?\s*)"
+        r"\bor\s+(?:higher|above|more|greater|lower|below|less)\b(?!\s*(?:than\b|-?\d))",
+        " ",
+        wx_txt_masked,
+        flags=re.IGNORECASE,
+    )
+    if re.search(r"\b(?:or|and)\b|&", wx_txt_masked, re.IGNORECASE):
+        return None
+    src_desc = f"{m.resolution_source} {desc_s}"
+
+    # Check explicit clock consistency across ALL 4 fields in weather contracts
+    wx_clks: Set[str] = set()
+    _wx_clk_re = (
+        rf"(?<![$.\d])\b(?P<h1>\d{{1,2}})(?::(?P<m1>\d{{2}})(?::\d{{2}})?"
+        rf"|\.(?P<m2>\d{{2}})(?=\s*(?:a\.?m\.?|p\.?m\.?|{_TZ_ABBR_PAT})\b))"
+        rf"\s*(?P<ap>a\.?m\.?|p\.?m\.?)?(?=\b|{_TZ_ABBR_PAT}\b)"
+        rf"|(?<![.\d])\b(?P<h3>\d{{1,2}})\s*(?P<ap3>a\.?m\.?|p\.?m\.?)(?=\b|{_TZ_ABBR_PAT}\b)"
+        r"|\b(?P<bm>before\s+midnight)\b"
+        r"|\b(?P<kw>noon|midnight)\b"
+    )
+    for clk_fld in wx_four_fields:
+        for cm_w in re.finditer(_wx_clk_re, clk_fld or "", re.I):
+            if cm_w.group("bm"):
+                wx_clks.add("BEFORE_MIDNIGHT")
+                continue
+            if cm_w.group("kw"):
+                wx_clks.add("12:00" if cm_w.group("kw").lower() == "noon" else "00:00")
+                continue
+            if cm_w.group("h3") is not None:
+                rh_w = int(cm_w.group("h3"))
+                rm_w = 0
+                ap_w = (cm_w.group("ap3") or "").replace(".", "").upper()
+            else:
+                rh_w = int(cm_w.group("h1"))
+                rm_w = int(cm_w.group("m1") if cm_w.group("m1") is not None else cm_w.group("m2"))
+                ap_w = (cm_w.group("ap") or "").replace(".", "").upper()
+            if ap_w == "PM" and rh_w < 12:
+                rh_w += 12
+            elif ap_w == "AM" and rh_w == 12:
+                rh_w = 0
+            if not (0 <= rh_w <= 23 and 0 <= rm_w <= 59):
+                return None
+            wx_clks.add(f"{rh_w:02d}:{rm_w:02d}")
+    if len(wx_clks) > 1:
+        return None
+    wx_clock_sig: Optional[str] = next(iter(wx_clks)) if wx_clks else None
+
+    # Identify station ICAO or measurable agency (collect ALL distinct matches across ALL 4 fields + resolution_source)
     station = ""
     station_explicit = False
-    m_icao = _ICAO_DIRECT_RE.search(f"{src_desc} {q_ev}")
-    if m_icao:
-        station = (m_icao.group("wu_icao") or m_icao.group("st_icao") or m_icao.group("paren_icao") or "").upper()
+    all_wx_st_txt = f"{src_desc} {q_ev}"
+    explicit_stations: Set[str] = set()
+    for m_icao in _ICAO_DIRECT_RE.finditer(all_wx_st_txt):
+        c_icao = (
+            m_icao.group("wu_icao")
+            or m_icao.group("awc_icao")
+            or m_icao.group("noaa_icao")
+            or m_icao.group("st_icao")
+            or m_icao.group("paren_icao")
+            or ""
+        ).upper()
+        if c_icao:
+            explicit_stations.add(c_icao)
+    for m_up in _KNOWN_UPPER_ICAO_RE.finditer(all_wx_st_txt):
+        explicit_stations.add(m_up.group("up_icao").upper())
+    for st_code, pat in _EXPLICIT_FACILITY_STATION_MAP:
+        if pat.search(all_wx_st_txt):
+            explicit_stations.add(st_code)
+    if len(explicit_stations) > 1:
+        return None
+    if len(explicit_stations) == 1:
+        station = next(iter(explicit_stations))
         station_explicit = True
+        for iata_icao, iata_pat in _IATA_OR_FACILITY_CONFLICT_MAP:
+            if iata_pat.search(all_wx_st_txt) and iata_icao != station:
+                return None
+        _wx_city_probe = f"{q_ev} {re.sub(r'https?://\\S+', ' ', desc_s or '')}"
+        for city_tag, city_pat in _BARE_CITY_FALLBACK_MAP:
+            if city_pat.search(_wx_city_probe) and station not in _BARE_CITY_ALLOWED_STATIONS.get(city_tag, frozenset()):
+                return None
+        for city_pat, allowed_icaos in _EXTRA_CITY_ALLOWED_STATIONS:
+            if city_pat.search(_wx_city_probe) and station not in allowed_icaos:
+                return None
+        def _wx_loc_matches_station(loc_s: str) -> bool:
+            if re.search(rf"\b{re.escape(station)}\b", loc_s, re.I):
+                return True
+            for st_code, pat in _EXPLICIT_FACILITY_STATION_MAP:
+                if st_code == station and pat.search(loc_s):
+                    return True
+            for iata_icao, iata_pat in _IATA_OR_FACILITY_CONFLICT_MAP:
+                if iata_icao == station and iata_pat.search(loc_s):
+                    return True
+            for city_tag, city_pat in _BARE_CITY_FALLBACK_MAP:
+                if station in _BARE_CITY_ALLOWED_STATIONS.get(city_tag, frozenset()) and city_pat.search(loc_s):
+                    return True
+            for city_pat, allowed_icaos in _EXTRA_CITY_ALLOWED_STATIONS:
+                if station in allowed_icaos and city_pat.search(loc_s):
+                    return True
+            return False
+
+        for q_src in (q_s, gl_s, ev_s):
+            if not q_src:
+                continue
+            for m_loc in _WX_LOC_SLOT_RE.finditer(q_src):
+                loc_raw = (m_loc.group("loc1") or m_loc.group("loc2") or "").strip(" .,:;?")
+                if not loc_raw or _wx_loc_matches_station(loc_raw):
+                    continue
+                loc_toks = [t for t in loc_raw.split() if not _WX_LOC_IGNORE_RE.match(t.rstrip("."))]
+                loc_clean = " ".join(loc_toks).strip()
+                if loc_clean and not _wx_loc_matches_station(loc_clean):
+                    return None
     if not station:
-        for st_code, pat in _EXPLICIT_FACILITY_STATION_MAP:
-            if pat.search(f"{q_ev} {src_desc[:320]}"):
-                station = st_code
-                station_explicit = True
-                break
+        bare_cities = [st_code for st_code, pat in _BARE_CITY_FALLBACK_MAP if pat.search(f"{q_ev} {src_desc[:240]}")]
+        if len(bare_cities) > 1:
+            return None
+        if len(bare_cities) == 1:
+            station = bare_cities[0]
+            station_explicit = False
     if not station:
-        for st_code, pat in _BARE_CITY_FALLBACK_MAP:
-            if pat.search(f"{q_ev} {src_desc[:240]}"):
-                station = st_code
-                station_explicit = False
-                break
-    if not station:
-        for ag_code, pat in _MEASURABLE_AGENCY_MAP:
-            if pat.search(q_ev):
-                station = ag_code
-                station_explicit = True
-                break
+        agencies = [ag_code for ag_code, pat in _MEASURABLE_AGENCY_MAP if pat.search(q_ev)]
+        if len(agencies) > 1:
+            return None
+        if len(agencies) == 1:
+            station = agencies[0]
+            station_explicit = True
     if not station:
         return None
 
-    # Metric kind
-    if any(k in q_ev_l for k in ("highest temperature", "highest temp", "high temperature", "daily high", "max temperature", "max temp")):
-        metric_kind = "TEMP_HIGH"
-    elif any(k in q_ev_l for k in ("lowest temperature", "lowest temp", "low temperature", "daily low", "min temperature", "min temp")):
-        metric_kind = "TEMP_LOW"
-    elif any(k in q_ev_l for k in ("precipitation", "rainfall", "snowfall", "inches of rain", "inches of snow")):
-        metric_kind = "PRECIPITATION"
-    elif station in {"USGS_EARTHQUAKE", "TSA_PASSENGERS", "NOAA_HURRICANE"}:
-        metric_kind = "MEASURABLE"
-    elif "°f" in q_ev_l or "°c" in q_ev_l or re.search(r"\bdegrees?\s+(?:fahrenheit|celsius)\b|\b-?\d+(?:\.\d+)?\s*[fc](?=\b|\+)", q_ev_l):
-        metric_kind = "TEMP_HIGH"
-    else:
+    # Symmetric 4-field Metric kind (`question`, `group_item_title`, `event_title`, `description`)
+    _wx_hi_mk_re = re.compile(
+        r"\b(?:(?:high(?:er|est)?|max(?:imum)?|daily\s*(?:high(?:est)?|max(?:imum)?))\s*temp(?:erature)?s?"
+        r"|temp(?:erature)?\s*(?:high(?:est)?|max(?:imum)?)"
+        r"|daily\s*(?:high(?:est)?s?|max(?:imum)?)"
+        r"|highs?|highest|max|maximum"
+        r"|(?:(?:high(?:est)?|max(?:imum)?|hi|daily(?:high(?:est)?|max(?:imum)?))temp(?:erature)?s?|temphigh(?:est)?|tempmax(?:imum)?|tmax|daily(?:high(?:est)?s?|max(?:imum)?)|high(?:est)?|max(?:imum)?)[fc]?"
+        r"|hi\s*temp)\b"
+    )
+    _wx_lo_mk_re = re.compile(
+        r"\b(?:(?:low(?:er|est)?|min(?:imum)?|daily\s*(?:low(?:est)?|min(?:imum)?))\s*temp(?:erature)?s?"
+        r"|temp(?:erature)?\s*(?:low(?:est)?|min(?:imum)?)"
+        r"|daily\s*(?:low(?:est)?s?|min(?:imum)?)"
+        r"|lows?|lowest|min|minimum"
+        r"|(?:(?:low(?:est)?|min(?:imum)?|lo|daily(?:low(?:est)?|min(?:imum)?))temp(?:erature)?s?|templow(?:est)?|tempmin(?:imum)?|tmin|daily(?:low(?:est)?s?|min(?:imum)?)|low(?:est)?|min(?:imum)?)[fc]?"
+        r"|lo\s*temp)\b"
+    )
+    def _infer_wx_metric(txt_l: str) -> str:
+        t_clean = re.sub(
+            r"\b(?:or\s+(?:higher|lower|above|below|more|less|greater)|(?:higher|lower|greater|less)\s+than|(?:lower|upper)\s+(?:bound|endpoint)s?)\b",
+            " ",
+            txt_l,
+        )
+        if re.search(r"\b(?:highlow|lowhigh|minmax|maxmin|highsandlows)\b", t_clean):
+            return "AMBIGUOUS"
+        has_hi = bool(_wx_hi_mk_re.search(t_clean))
+        has_lo = bool(_wx_lo_mk_re.search(t_clean))
+        has_rain = bool(re.search(
+            r"\b(?:rain(?:fall|ing|amount|amt|total|tot|rate|depth|gauge|inch(?:es)?|mm|cm|day|prob|chance|vol(?:ume)?|qty|sum|data|level|metric|s)?|"
+            r"(?:daily|total|hourly|accumulated|cumul(?:ative)?)\s*rain|"
+            r"(?:inches|mm|cm)\s+of\s+rain)\b",
+            t_clean,
+        ))
+        has_snow = bool(re.search(
+            r"\b(?:snow(?:fall|ing|amount|amt|total|tot|rate|depth|inch(?:es)?|mm|cm|day|prob|chance|vol(?:ume)?|qty|sum|data|level|metric|s)?|"
+            r"(?:daily|total|hourly|accumulated|cumul(?:ative)?)\s*snow|"
+            r"(?:inches|mm|cm)\s+of\s+snow)\b",
+            t_clean,
+        ))
+        has_precip = bool(re.search(
+            r"\b(?:precip(?:itation)?(?:\s*(?:amount|amt|total|tot|rate|depth|inch(?:es)?|mm|cm|day|prob|chance|vol(?:ume)?|qty|sum|data|level|metric|s))?|"
+            r"(?:daily|total|hourly|accumulated|cumul(?:ative)?)\s*precip(?:itation)?)\b",
+            t_clean,
+        ))
+        matched = [
+            mk for flg, mk in (
+                (has_hi, "TEMP_HIGH"),
+                (has_lo, "TEMP_LOW"),
+                (has_rain, "RAINFALL"),
+                (has_snow, "SNOWFALL"),
+                (has_precip, "PRECIPITATION"),
+            ) if flg
+        ]
+        if len(matched) > 1:
+            return "AMBIGUOUS"
+        return matched[0] if matched else ""
+
+    def _norm_nonurl_wx_mk(raw_s: str) -> str:
+        s_nu = re.sub(r"https?://\S+", " ", raw_s or "")
+        s_cc = re.sub(r"([a-z])([A-Z])", r"\1 \2", s_nu).lower()
+        return re.sub(r"[^a-z0-9]+", " ", s_cc).strip()
+
+    q_gl_l_mk = _norm_nonurl_wx_mk(f"{q_s} {gl_s}")
+    ev_l_mk = _norm_nonurl_wx_mk(ev_s)
+    desc_l_mk = _norm_nonurl_wx_mk(desc_s)
+    def _norm_url_wx_mk(raw_u: str) -> str:
+        return re.sub(r"[^a-z]+", " ", re.sub(r"\b\d+\s*min\b", " ", re.sub(r"([a-z])([A-Z])", r"\1 \2", raw_u).lower()))
+
+    src_l_mk = _norm_url_wx_mk(f"{m.resolution_source or ''} {m.market_slug or ''} {m.event_slug or ''}")
+    desc_urls_mk = " ".join(_norm_url_wx_mk(u) for _fld_u in (q_s, gl_s, ev_s, desc_s) for u in re.findall(r"https?://\S+", _fld_u or ""))
+    metric_kind = _infer_wx_metric(q_gl_l_mk)
+    if metric_kind == "AMBIGUOUS":
         return None
+    ev_metric = _infer_wx_metric(ev_l_mk)
+    if ev_metric == "AMBIGUOUS":
+        return None
+    if metric_kind and ev_metric and ev_metric != metric_kind:
+        return None
+    if not metric_kind:
+        metric_kind = ev_metric
+    desc_metric = _infer_wx_metric(desc_l_mk)
+    if desc_metric == "AMBIGUOUS" or (metric_kind and desc_metric and desc_metric != metric_kind):
+        return None
+    src_metric = _infer_wx_metric(f"{src_l_mk} {desc_urls_mk}".strip())
+    if src_metric == "AMBIGUOUS" or (metric_kind and src_metric and src_metric != metric_kind):
+        return None
+    if not metric_kind:
+        if desc_metric:
+            metric_kind = desc_metric
+        elif src_metric:
+            metric_kind = src_metric
+        elif station in {"USGS_EARTHQUAKE", "TSA_PASSENGERS", "NOAA_HURRICANE"}:
+            metric_kind = "MEASURABLE"
+        else:
+            return None
 
     local_dt = _parse_local_weather_date(m)
     if not local_dt:
         return None
 
     desc_l = src_desc.lower()
+    has_tenths_oracle = bool(
+        re.search(
+            r"\b(?:tenths?|hundredths?|decimals?|half[-\s]?degrees?|fractional|unrounded|"
+            r"exact\s+(?:reading|value|temp(?:erature)?|measurement)|metar\s+t-group|t-group|"
+            r"(?:one|two|1|2)\s+decimal\s+places?)\b"
+            r"|0\.\d+\s*(?:°|degrees?(?=\W|$)|[fc](?=\W|$))"
+            r"|(?:nearest|round(?:ed|ing)?\s+(?:to(?:\s+the\s+nearest)?)|increment(?:s)?\s+of|precision\s+of)\s+(?:\d*\.\d+|tenth|half)",
+            desc_l,
+        )
+    )
+    has_frac_val = bool(re.search(r"\d+\.\d+\s*(?:°|degrees?(?=\W|$)|[fc](?=\W|$))", q_gl_wx.lower()))
     is_int_oracle = bool(
         "wunderground" in desc_l
+        or "weather underground" in desc_l
         or "whole degree" in desc_l
         or "nearest integer" in desc_l
-        or metric_kind in {"TEMP_HIGH", "TEMP_LOW"}
-    ) and ("tenths of a degree" not in desc_l)
+    ) and (not has_tenths_oracle) and (not has_frac_val)
 
-    # Parse temperature range / threshold / exact bracket
-    for probe in (m.group_item_title.strip(), m.question.strip()):
-        if not probe:
-            continue
-        mr = _TEMP_RANGE_RE.search(probe)
-        if mr and metric_kind in {"TEMP_HIGH", "TEMP_LOW"}:
-            lo_v, hi_v = float(mr.group("lo")), float(mr.group("hi"))
-            u_raw = mr.group("unit").strip().upper()
-            unit = "F" if u_raw.startswith("F") else "C"
-            if hi_v >= lo_v:
-                return ParsedWeatherContract(
-                    market=m,
-                    station_or_agency=station,
-                    station_explicit=station_explicit,
-                    local_date_iso=local_dt,
-                    metric_kind=metric_kind,
-                    unit=unit,
-                    comparator="RANGE",
-                    low_val=lo_v,
-                    high_val=hi_v,
-                    is_integer_unit_oracle=is_int_oracle,
-                )
-        mt = _TEMP_THRESHOLD_RE.search(probe) or _TEMP_NO_DEGREE_THRESH_RE.search(probe)
-        if mt and metric_kind in {"TEMP_HIGH", "TEMP_LOW"}:
-            v = float(mt.group("val"))
-            u_raw = mt.group("unit").strip().upper()
-            unit = "F" if u_raw.startswith("F") else "C"
-            pre = (mt.group("pre") or "").strip().lower()
-            post = (mt.group("post") or "").strip().lower()
-            if "+" in post or "or higher" in post or "or above" in post or "or more" in post or "or greater" in post or pre in {"at least", ">=", "equal to or above", "equal to or higher"}:
-                comp = "GTE"
-            elif pre in {"above", "over", ">"}:
-                comp = "GTE" if ("or higher" in desc_l or ">=" in desc_l) else "GT"
-            elif "or lower" in post or "or below" in post or "or less" in post or pre in {"at most", "<=", "equal to or below", "equal to or lower"}:
-                comp = "LTE"
-            elif pre in {"below", "under", "<"}:
-                comp = "LTE" if ("or lower" in desc_l or "<=" in desc_l) else "LT"
-            else:
-                # Exact single-degree Wunderground bracket (e.g. `"be 72°F on Nov 11?"`)
-                comp = "RANGE"
-                return ParsedWeatherContract(
-                    market=m,
-                    station_or_agency=station,
-                    station_explicit=station_explicit,
-                    local_date_iso=local_dt,
-                    metric_kind=metric_kind,
-                    unit=unit,
-                    comparator=comp,
-                    low_val=v,
-                    high_val=v,
-                    is_integer_unit_oracle=is_int_oracle,
-                )
-            return ParsedWeatherContract(
-                market=m,
-                station_or_agency=station,
-                station_explicit=station_explicit,
-                local_date_iso=local_dt,
-                metric_kind=metric_kind,
-                unit=unit,
-                comparator=comp,
-                low_val=v,
-                high_val=None,
-                is_integer_unit_oracle=is_int_oracle,
+    def _has_extra_wx_threshold(probe_txt: str, s_idx: int, e_idx: int) -> bool:
+        rem = f"{probe_txt[:s_idx]} {probe_txt[e_idx:]}"
+        if (
+            _TEMP_RANGE_RE.search(rem)
+            or _TEMP_THRESHOLD_RE.search(rem)
+            or _TEMP_NO_DEGREE_THRESH_RE.search(rem)
+            or _PRECIP_THRESHOLD_RE.search(rem)
+            or re.search(
+                r"-?\d+(?:\.\d+)?\s*(?:°|degrees?(?=\W|$)|inches\b|inch\b|in\.(?=\W|$)|mm\b|cm\b|\+|or\s+(?:higher|above|more|greater|lower|below|less)\b)"
+                r"|(?:>=|<=|≥|≤|>|<)\s*-?\d+",
+                rem,
+                re.IGNORECASE,
             )
+        ):
+            return True
+        rem_no_dt = _MONTH_ONLY_WEATHER_RE.sub(" ", _ON_DATE_RE.sub(" ", rem))
+        if re.search(r"(?<![a-z0-9])(?!20\d{2}\b)-?\d+(?:\.\d+)?(?=\W|$)", rem_no_dt, re.IGNORECASE):
+            return True
+        return False
 
+    def _classify_wx_thresh(probe_s: str, mt_m: re.Match, unit_s: str, int_flag: bool, unit_pat_s: str, *, allow_bare: bool):
+        if _has_extra_wx_threshold(probe_s, mt_m.start(), mt_m.end()):
+            return "CONFLICT"
+        v = float(mt_m.group("val"))
+        pre = " ".join((mt_m.group("pre") or "").split()).lower()
+        post = " ".join((mt_m.group("post") or "").split()).lower()
+        if pre and post:
+            return "CONFLICT"
+        if not pre and not post and "+" in f"{probe_s[:mt_m.start()]} {probe_s[mt_m.end():]}":
+            return "CONFLICT"
+        if not pre and not post:
+            if _WX_ANY_INEQ_KW_RE.search(_wx_strip_for_ineq_check(probe_s)):
+                return "CONFLICT"
+            return ("BARE_EXACT", unit_s, v, v, int_flag) if allow_bare else None
+        wx_strict = "strictly" in pre
+        _vs = str(int(round(v))) if abs(v - round(v)) < 1e-9 else f"{v:.6f}".rstrip("0").rstrip(".")
+        _vs_p_w = rf"{re.escape(_vs)}(?:\.0+)?" if "." not in _vs else rf"{re.escape(_vs)}0*"
+        _vp = rf"(?<![0-9.$]){_vs_p_w}(?![0-9]|\.\d)(?:\s*{unit_pat_s}(?=\W|$))?"
+        if (
+            "+" in post
+            or "or higher" in post
+            or "or above" in post
+            or "or more" in post
+            or "or greater" in post
+            or pre in {"at least", ">=", "≥", "greater than or equal to", "equal to or above", "equal to or higher", "equal to or greater", "equal to or more", "at or above"}
+        ):
+            if _has_boundary_excl_or_neg(desc_l, _vp, "UP") or _has_strict_ineq_in_desc(desc_l, _vp, "UP"):
+                return "CONFLICT"
+            comp = "GTE"
+        elif pre in {
+            "above", "over", ">", "higher than", "greater than", "more than", "exceed", "exceeds",
+            "strictly above", "strictly over", "strictly greater than", "strictly higher than", "strictly more than",
+        }:
+            if wx_strict or re.search(r"\bstrictly\s*(?:(?:above|over|greater\s+than|higher\s+than|more\s+than)\b|>=?|≥)", desc_l) or _has_boundary_excl_or_neg(desc_l, _vp, "UP"):
+                comp = "GT"
+            elif _has_unnegated_desc_promo(
+                desc_l,
+                rf"\b(?:greater\s+than\s+or\s+equal\s+to|equal\s+to\s+or\s+(?:above|higher|greater|more)|at\s+or\s+above|at\s+least)\s+{_vp}|(?:>=|≥)\s*{_vp}|{_vp}\s*(?:\+|,?\s*(?:or|and)\s+(?:higher|above|more|greater|over|up|beyond)\b(?!\s+(?:than\b|\$?-?\d)))",
+                boundary_pat=_vp,
+            ):
+                if _has_strict_ineq_in_desc(desc_l, _vp, "UP"):
+                    return "CONFLICT"
+                comp = "GTE"
+            else:
+                comp = "GT"
+            if comp == "GT" and (
+                _has_unsafe_gt_lt_incl_equal_or_opp_excl(wx_four_fields, _vp, "GT")
+                or _has_strict_ineq_in_desc(desc_l, _vp, "UP", check_same=False)
+                or _has_boundary_affirm_yes_dls(
+                    wx_four_fields,
+                    _vp,
+                    "UP",
+                    has_boundary_excl=_has_boundary_excl_or_neg(desc_l, _vp, "UP"),
+                    is_strict=bool(wx_strict or re.search(r"\bstrictly\s*(?:(?:above|over|greater\s+than|higher\s+than|more\s+than)\b|>=?|≥)", desc_l)),
+                )
+            ):
+                return "CONFLICT"
+        elif (
+            "or lower" in post
+            or "or below" in post
+            or "or less" in post
+            or pre in {"at most", "<=", "≤", "less than or equal to", "equal to or below", "equal to or lower", "equal to or less", "at or below"}
+        ):
+            if _has_boundary_excl_or_neg(desc_l, _vp, "DN") or _has_strict_ineq_in_desc(desc_l, _vp, "DN"):
+                return "CONFLICT"
+            comp = "LTE"
+        elif pre in {
+            "below", "under", "<", "less than", "lower than",
+            "strictly below", "strictly under", "strictly less than", "strictly lower than",
+        }:
+            if wx_strict or re.search(r"\bstrictly\s*(?:(?:below|under|less\s+than|lower\s+than)\b|<=?|≤)", desc_l) or _has_boundary_excl_or_neg(desc_l, _vp, "DN"):
+                comp = "LT"
+            elif _has_unnegated_desc_promo(
+                desc_l,
+                rf"\b(?:less\s+than\s+or\s+equal\s+to|equal\s+to\s+or\s+(?:below|lower|less)|at\s+or\s+below|at\s+most)\s+{_vp}|(?:<=|≤)\s*{_vp}|{_vp}\s*,?\s*(?:or|and)\s+(?:lower|below|less|under|down)\b(?!\s+(?:than\b|\$?-?\d))",
+                boundary_pat=_vp,
+            ):
+                if _has_strict_ineq_in_desc(desc_l, _vp, "DN"):
+                    return "CONFLICT"
+                comp = "LTE"
+            else:
+                comp = "LT"
+            if comp == "LT" and (
+                _has_unsafe_gt_lt_incl_equal_or_opp_excl(wx_four_fields, _vp, "LT")
+                or _has_strict_ineq_in_desc(desc_l, _vp, "DN", check_same=False)
+                or _has_boundary_affirm_yes_dls(
+                    wx_four_fields,
+                    _vp,
+                    "DN",
+                    has_boundary_excl=_has_boundary_excl_or_neg(desc_l, _vp, "DN"),
+                    is_strict=bool(wx_strict or re.search(r"\bstrictly\s*(?:(?:below|under|less\s+than|lower\s+than)\b|<=?|≤)", desc_l)),
+                )
+            ):
+                return "CONFLICT"
+        else:
+            return "CONFLICT"
+        return (comp, unit_s, v, None, int_flag)
+
+    def _parse_wx_probe(probe: str):
+        if not probe:
+            return None
+        if metric_kind in {"TEMP_HIGH", "TEMP_LOW"}:
+            mr = _TEMP_RANGE_RE.search(probe)
+            if mr:
+                lo_v, hi_v = float(mr.group("lo")), float(mr.group("hi"))
+                u_raw = mr.group("unit").strip().upper()
+                unit = "F" if u_raw.startswith("F") else "C"
+                _lo_s = str(int(round(lo_v))) if abs(lo_v - round(lo_v)) < 1e-9 else f"{lo_v:.6f}".rstrip("0").rstrip(".")
+                _hi_s = str(int(round(hi_v))) if abs(hi_v - round(hi_v)) < 1e-9 else f"{hi_v:.6f}".rstrip("0").rstrip(".")
+                _lo_p_w = rf"{re.escape(_lo_s)}(?:\.0+)?" if "." not in _lo_s else rf"{re.escape(_lo_s)}0*"
+                _hi_p_w = rf"{re.escape(_hi_s)}(?:\.0+)?" if "." not in _hi_s else rf"{re.escape(_hi_s)}0*"
+                _vp_lo = rf"(?<![0-9.$]){_lo_p_w}(?![0-9]|\.\d)(?:\s*(?:°\s*(?:[fc]|fahrenheit|celsius)?|degrees?\s*(?:fahrenheit|celsius)|[fc])(?=\W|$))?"
+                _vp_hi = rf"(?<![0-9.$]){_hi_p_w}(?![0-9]|\.\d)(?:\s*(?:°\s*(?:[fc]|fahrenheit|celsius)?|degrees?\s*(?:fahrenheit|celsius)|[fc])(?=\W|$))?"
+                desc_for_ineq_rng = _wx_strip_self_bracket_desc(desc_s, lo_v=lo_v, hi_v=hi_v, unit=unit)
+                if (
+                    hi_v < lo_v
+                    or _has_extra_wx_threshold(probe, mr.start(), mr.end())
+                    or "+" in _TEMP_RANGE_RE.sub(" ", probe)
+                    or re.search(
+                        r"\b(?:exclusive|not\s+inclusive|non[-\s]?inclusive|strictly\s+between|"
+                        r"exclud(?:e|es|ing|ed)|not\s+includ(?:e|es|ing|ed))\b"
+                        r"|\bstrictly\s*(?:(?:below|under|above|over|less\s+than|lower\s+than|greater\s+than|higher\s+than)\b|<=?|>=?)"
+                        r"|[\[\(]\s*(?:l|-?\d+(?:\.\d+)?)\s*,\s*(?:u|-?\d+(?:\.\d+)?)\s*[\)\]]",
+                        desc_l,
+                    )
+                    or re.search(
+                        rf"(?:(?<!at\s)(?<!equal\s)(?<!to\s)(?<!or\s)\b(?:below|under|less\s+than|lower\s+than)\s+|(?<![<>!=])<(?!=)\s*){_vp_hi}",
+                        desc_l,
+                    )
+                    or re.search(
+                        rf"(?:(?<!at\s)(?<!equal\s)(?<!to\s)(?<!or\s)\b(?:above|over|greater\s+than|higher\s+than|more\s+than)\s+|(?<![-<>!=])>(?!=)\s*){_vp_lo}",
+                        desc_l,
+                    )
+                    or _has_boundary_excl_or_neg(desc_l, _vp_lo, "UP")
+                    or _has_boundary_excl_or_neg(desc_l, _vp_hi, "DN")
+                    or _wx_desc_has_ineq_or_threshold(desc_for_ineq_rng)
+                ):
+                    return "CONFLICT"
+                return ("RANGE", unit, lo_v, hi_v, is_int_oracle)
+            mt = _TEMP_THRESHOLD_RE.search(probe) or _TEMP_NO_DEGREE_THRESH_RE.search(probe)
+            if mt:
+                u_raw = mt.group("unit").strip().upper()
+                unit = "F" if u_raw.startswith("F") else "C"
+                return _classify_wx_thresh(probe, mt, unit, is_int_oracle, r"(?:°\s*(?:[fc]|fahrenheit|celsius)?|degrees?\s*(?:fahrenheit|celsius)|[fc])", allow_bare=True)
         mp = _PRECIP_THRESHOLD_RE.search(probe)
-        if mp and metric_kind == "PRECIPITATION":
-            v = float(mp.group("val"))
+        if mp and metric_kind in {"PRECIPITATION", "RAINFALL", "SNOWFALL"}:
             u_raw = mp.group("unit").lower().rstrip(".")
             unit = "IN" if u_raw.startswith("in") else u_raw.upper()
-            pre = mp.group("pre").strip().lower()
-            comp = "GTE" if pre in {"at least", ">="} else ("GT" if pre in {"above", "over", "more than", ">"} else ("LTE" if pre in {"at most", "<="} else "LT"))
-            return ParsedWeatherContract(
-                market=m,
-                station_or_agency=station,
-                station_explicit=station_explicit,
-                local_date_iso=local_dt,
-                metric_kind=metric_kind,
-                unit=unit,
-                comparator=comp,
-                low_val=v,
-                high_val=None,
-                is_integer_unit_oracle=False,
-            )
+            return _classify_wx_thresh(probe, mp, unit, False, r"(?:inches|inch|in\.|mm|cm)", allow_bare=False)
+        return None
 
-    return None
-
+    gl_res = _parse_wx_probe(gl_s.strip())
+    q_res = _parse_wx_probe(q_s.strip())
+    ev_res = _parse_wx_probe(ev_s.strip())
+    if gl_res == "CONFLICT" or q_res == "CONFLICT" or ev_res == "CONFLICT":
+        return None
+    used_bare_exact = False
+    if gl_res and q_res:
+        if gl_res[0] == "BARE_EXACT":
+            if gl_res[1] != q_res[1] or gl_res[2] != q_res[2]:
+                return None
+            if q_res[0] == "RANGE" and q_res[3] != q_res[2]:
+                return None
+            if q_res[0] == "BARE_EXACT":
+                if _WX_ANY_INEQ_KW_RE.search(_wx_strip_for_ineq_check(q_s)):
+                    return None
+                used_bare_exact = True
+            chosen_wx = ("RANGE", q_res[1], q_res[2], q_res[2], q_res[4]) if q_res[0] == "BARE_EXACT" else q_res
+        elif q_res[0] == "BARE_EXACT":
+            if gl_res[1] != q_res[1] or gl_res[2] != q_res[2]:
+                return None
+            if gl_res[0] == "RANGE" and gl_res[3] != gl_res[2]:
+                return None
+            if _WX_ANY_INEQ_KW_RE.search(_wx_strip_for_ineq_check(q_s)):
+                return None
+            used_bare_exact = True
+            chosen_wx = gl_res
+        elif gl_res[:4] != q_res[:4]:
+            return None
+        else:
+            chosen_wx = gl_res
+    elif gl_res:
+        if gl_res[0] == "BARE_EXACT":
+            if _WX_ANY_INEQ_KW_RE.search(_wx_strip_for_ineq_check(q_s)):
+                return None
+            used_bare_exact = True
+        chosen_wx = ("RANGE", gl_res[1], gl_res[2], gl_res[2], gl_res[4]) if gl_res[0] == "BARE_EXACT" else gl_res
+    elif q_res:
+        if q_res[0] == "BARE_EXACT":
+            if _WX_ANY_INEQ_KW_RE.search(_wx_strip_for_ineq_check(q_s)):
+                return None
+            used_bare_exact = True
+        chosen_wx = ("RANGE", q_res[1], q_res[2], q_res[2], q_res[4]) if q_res[0] == "BARE_EXACT" else q_res
+    else:
+        return None
+    if ev_res is not None:
+        if ev_res[0] == "BARE_EXACT":
+            if ev_res[1] != chosen_wx[1] or ev_res[2] != chosen_wx[2]:
+                return None
+        elif ev_res[:4] != chosen_wx[:4]:
+            return None
+    if used_bare_exact:
+        if _wx_desc_has_ineq_or_threshold(desc_s):
+            return None
+        if (
+            _WX_ANY_INEQ_KW_RE.search(_wx_strip_for_ineq_check(q_s))
+            or _WX_ANY_INEQ_KW_RE.search(_wx_strip_for_ineq_check(gl_s))
+            or _WX_ANY_INEQ_KW_RE.search(_wx_strip_for_ineq_check(ev_s))
+        ):
+            return None
+    if metric_kind in {"TEMP_HIGH", "TEMP_LOW"}:
+        unit_txt = re.sub(r"https?://\S+", " ", f"{q_s} {gl_s} {ev_s} {desc_s}")
+        unit_txt = re.sub(r"\b(?:tenths?|hundredths?)\s+of\s+a\s+degree\s+(?:celsius|fahrenheit)\b|\bmetar\s+t-group\b", " ", unit_txt, flags=re.I)
+        has_f_unit = bool(re.search(r"°\s*f(?=\W|$)|\bdegrees?\s+fahrenheit\b|\bfahrenheit\b|(?<![a-z0-9])-?\d+(?:\.\d+)?\s*°?\s*f(?=\W|$)", unit_txt, re.I))
+        has_c_unit = bool(re.search(r"°\s*c(?=\W|$)|\bdegrees?\s+celsius\b|\bcelsius\b|\bcentigrade\b|(?<![a-z0-9])-?\d+(?:\.\d+)?\s*°?\s*c(?=\W|$)", unit_txt, re.I))
+        if (has_f_unit and has_c_unit) or (chosen_wx[1] == "F" and has_c_unit) or (chosen_wx[1] == "C" and has_f_unit):
+            return None
+    elif metric_kind in {"PRECIPITATION", "RAINFALL", "SNOWFALL"}:
+        p_unit_txt = re.sub(r"https?://\S+", " ", f"{q_s} {gl_s} {ev_s} {desc_s}")
+        has_in_u = bool(re.search(r"\b(?:inches|inch)\b|\bin\.(?=\W|$)", p_unit_txt, re.I))
+        has_mm_u = bool(re.search(r"\bmm\b|\bmillimeters?\b", p_unit_txt, re.I))
+        has_cm_u = bool(re.search(r"\bcm\b|\bcentimeters?\b", p_unit_txt, re.I))
+        if (has_in_u + has_mm_u + has_cm_u) > 1 or (chosen_wx[1] == "IN" and (has_mm_u or has_cm_u)) or (chosen_wx[1] == "MM" and (has_in_u or has_cm_u)) or (chosen_wx[1] == "CM" and (has_in_u or has_mm_u)):
+            return None
+    wx_allow_pats: Tuple[str, ...] = ()
+    if chosen_wx[0] == "RANGE" and chosen_wx[3] is not None:
+        _wlo, _whi = chosen_wx[2], chosen_wx[3]
+        _wlo_s = str(int(round(_wlo))) if abs(_wlo - round(_wlo)) < 1e-9 else f"{_wlo:.6f}".rstrip("0").rstrip(".")
+        _whi_s = str(int(round(_whi))) if abs(_whi - round(_whi)) < 1e-9 else f"{_whi:.6f}".rstrip("0").rstrip(".")
+        _wlo_p = rf"{re.escape(_wlo_s)}(?:\.0+)?" if "." not in _wlo_s else rf"{re.escape(_wlo_s)}0*"
+        _whi_p = rf"{re.escape(_whi_s)}(?:\.0+)?" if "." not in _whi_s else rf"{re.escape(_whi_s)}0*"
+        wx_allow_pats = (
+            rf"(?<![0-9.$]){_wlo_p}(?![0-9]|\.\d)(?:\s*(?:°\s*(?:[fc]|fahrenheit|celsius)?|degrees?\s*(?:fahrenheit|celsius)|[fc])(?=\W|$))?",
+            rf"(?<![0-9.$]){_whi_p}(?![0-9]|\.\d)(?:\s*(?:°\s*(?:[fc]|fahrenheit|celsius)?|degrees?\s*(?:fahrenheit|celsius)|[fc])(?=\W|$))?",
+        )
+    else:
+        _wv = chosen_wx[2]
+        _wvs = str(int(round(_wv))) if abs(_wv - round(_wv)) < 1e-9 else f"{_wv:.6f}".rstrip("0").rstrip(".")
+        _wvs_p = rf"{re.escape(_wvs)}(?:\.0+)?" if "." not in _wvs else rf"{re.escape(_wvs)}0*"
+        wx_allow_pats = (rf"(?<![0-9.$]){_wvs_p}(?![0-9]|\.\d)(?:\s*(?:°\s*(?:[fc]|fahrenheit|celsius)?|degrees?\s*(?:fahrenheit|celsius)|[fc]|inches|inch|in\.|mm|cm)(?=\W|$))?",)
+    if _has_unsafe_desc_conditional_or_excl(
+        desc_s,
+        allow_strike_pats=wx_allow_pats,
+        allow_exact_unless=(chosen_wx[0] in {"GT", "LT"}),
+        allow_range_tie_if=False,
+        expected_comp=chosen_wx[0],
+    ):
+        return None
+    _wx_strict_q = bool(re.search(r"\bstrictly\b", f"{q_s} {gl_s} {ev_s} {desc_l}", re.I))
+    _wx_allow_wk_yes = (
+        (chosen_wx[0] == "GT" and _has_boundary_excl_or_neg(desc_l, wx_allow_pats[0], "UP") and not _wx_strict_q)
+        or (chosen_wx[0] == "LT" and _has_boundary_excl_or_neg(desc_l, wx_allow_pats[0], "DN") and not _wx_strict_q)
+    )
+    _wx_rng_strip = None
+    if chosen_wx[0] == "RANGE" and chosen_wx[3] is not None:
+        _wx_rng_strip = rf"(?:\b(?:between|from)\s+{wx_allow_pats[0]}\s*(?:and|to|[-–—])\s*{wx_allow_pats[1]}|{wx_allow_pats[0]}\s*[-–—]\s*{wx_allow_pats[1]})"
+    if _has_inverted_outcome_clause_dls(
+        wx_four_fields,
+        wx_allow_pats,
+        chosen_wx[0],
+        allow_same_weak_yes_on_strict_excl=_wx_allow_wk_yes,
+        range_strip_pat=_wx_rng_strip,
+        lo_pat=wx_allow_pats[0] if len(wx_allow_pats) == 2 else None,
+        hi_pat=wx_allow_pats[1] if len(wx_allow_pats) == 2 else None,
+    ):
+        return None
+    for _wf_idx, _wf_val in enumerate(wx_four_fields):
+        if not _wx_field_passes_true_positive_whitelist(
+            _wf_val,
+            allow_val_pats=wx_allow_pats,
+            station_code=station,
+            station_explicit=station_explicit,
+            is_desc=(_wf_idx == 3),
+            expected_comp=chosen_wx[0],
+        ):
+            return None
+    return ParsedWeatherContract(
+        market=m,
+        station_or_agency=station,
+        station_explicit=station_explicit,
+        local_date_iso=local_dt,
+        metric_kind=metric_kind,
+        unit=chosen_wx[1],
+        comparator=chosen_wx[0],
+        low_val=chosen_wx[2],
+        high_val=chosen_wx[3],
+        is_integer_unit_oracle=chosen_wx[4],
+        clock_sig=wx_clock_sig,
+    )
 
 def _eval_weather_truth(wc: ParsedWeatherContract, x: float) -> bool:
     if wc.comparator == "GTE":
@@ -5248,6 +8819,52 @@ def _eval_weather_truth(wc: ParsedWeatherContract, x: float) -> bool:
     if wc.comparator == "RANGE" and wc.high_val is not None:
         return wc.low_val <= x <= wc.high_val
     return False
+
+
+def _wx_void_payouts(m: CanonicalBinaryMarket) -> Optional[Tuple[float, float]]:
+    """
+    Returns `(yes_payout, no_payout)` on cancellation/outage void, or `None` for unsafe/unbounded tags
+    (`VOID_REFUND`, `DIVERGENT`, or unknown).
+    """
+    tag = str(getattr(m, "cancel_rule_tag", "") or "").strip().upper()
+    if tag in {"VOID_REFUND", "DIVERGENT"}:
+        return None
+    if tag in {"NEGRISK_YES", "CANCEL_RESOLVES_YES", "RESOLVE_YES"}:
+        return 1.0, 0.0
+    if tag in {"NEGRISK_NO", "CANCEL_RESOLVES_NO", "RESOLVE_NO", "ZERO_YES"}:
+        return 0.0, 1.0
+    if bool(getattr(m, "neg_risk", False)) and bool(getattr(m, "is_other_outcome", False)):
+        return 1.0, 0.0
+    if tag in {"", "50_50"}:
+        if tag == "" and bool(getattr(m, "neg_risk", False)):
+            return 0.0, 1.0
+        return 0.5, 0.5
+    return None
+
+
+def _wx_atomic_void_unit_key(m: CanonicalBinaryMarket) -> Tuple[str, ...]:
+    """
+    Identifies the atomic simultaneous-void cohort for `m`:
+      - Non-augmented `neg_risk=True` with non-empty `neg_risk_market_id` shares `("NR", gid)`.
+      - `neg_risk=False` with non-empty `event_id` AND identical `cancel_rule_tag` shares `("EV", ev_id, tag)`.
+      - Otherwise each market is its own independent void unit `("MKT", market_id)`.
+    """
+    tag = str(getattr(m, "cancel_rule_tag", "") or "50_50").strip().upper()
+    if bool(getattr(m, "neg_risk", False)):
+        gid = str(getattr(m, "neg_risk_market_id", "") or "").strip()
+        if gid and not bool(getattr(m, "neg_risk_augmented", False)):
+            return ("NR", gid)
+        return ("MKT", str(getattr(m, "market_id", "") or ""))
+    ev_id = str(getattr(m, "event_id", "") or "").strip()
+    if ev_id:
+        return ("EV", ev_id, tag)
+    return ("MKT", str(getattr(m, "market_id", "") or ""))
+
+
+def _wx_all_same_atomic_void_group(mkts: Sequence[CanonicalBinaryMarket]) -> bool:
+    if len(mkts) <= 1:
+        return True
+    return len({_wx_atomic_void_unit_key(m) for m in mkts}) == 1
 
 
 def _build_weather_sample_states(contracts: Sequence[ParsedWeatherContract]) -> List[StateSpec]:
@@ -5285,15 +8902,48 @@ def _build_weather_sample_states(contracts: Sequence[ParsedWeatherContract]) -> 
             pay[c.market.no_token_id] = 0.0 if ok else 1.0
         states.append(_mk_state(f"WX_{v:g}", f"Official={v:g}{contracts[0].unit}", pay, p_each))
 
+    base_states = list(states)
     v_pay: Dict[str, float] = {}
     for c in contracts:
-        if c.market.cancel_rule_tag == "NEGRISK_NO":
-            v_pay[c.market.yes_token_id] = 0.0
-            v_pay[c.market.no_token_id] = 1.0
-        else:
-            v_pay[c.market.yes_token_id] = 0.5
-            v_pay[c.market.no_token_id] = 0.5
+        vp = _wx_void_payouts(c.market)
+        vy, vn = vp if vp is not None else (0.0, 0.0)
+        v_pay[c.market.yes_token_id] = vy
+        v_pay[c.market.no_token_id] = vn
     states.append(_mk_state("WX_STATION_OUTAGE_VOID", "Official station outage / void", v_pay, 0.01, is_edge_or_void_state=True))
+
+    unit_keys = [_wx_atomic_void_unit_key(c.market) for c in contracts]
+    uniq_units = list(dict.fromkeys(unit_keys))
+    if 1 < len(uniq_units) <= 8 and base_states:
+        seen_pv: Set[Tuple[Tuple[str, float], ...]] = set()
+        n_u = len(uniq_units)
+        pv_idx = 0
+        for mask in range(1, (1 << n_u) - 1):
+            void_units = {uniq_units[k] for k in range(n_u) if (mask >> k) & 1}
+            for bst in base_states:
+                pv_pay: Dict[str, float] = {}
+                for c, uk in zip(contracts, unit_keys):
+                    yt, nt = c.market.yes_token_id, c.market.no_token_id
+                    if uk in void_units:
+                        vp = _wx_void_payouts(c.market)
+                        vy, vn = vp if vp is not None else (0.0, 0.0)
+                    else:
+                        vy = float(bst.instrument_payouts.get(yt, 0.0))
+                        vn = float(bst.instrument_payouts.get(nt, 0.0))
+                    pv_pay[yt] = vy
+                    pv_pay[nt] = vn
+                sig = tuple(sorted(pv_pay.items()))
+                if sig not in seen_pv:
+                    seen_pv.add(sig)
+                    pv_idx += 1
+                    states.append(
+                        _mk_state(
+                            f"WX_PARTIAL_VOID_{pv_idx}",
+                            f"Independent unit void subset mask={mask}",
+                            pv_pay,
+                            0.0,
+                            is_edge_or_void_state=True,
+                        )
+                    )
     return states
 
 
@@ -5371,14 +9021,50 @@ def detect_family_h_weather_measurable(
             rs.append(f"WEATHER_STATION_ICAO_MISMATCH:{a.station_or_agency}_vs_{b.station_or_agency}")
         if a.local_date_iso != b.local_date_iso:
             rs.append(f"WEATHER_LOCAL_DATE_MISMATCH:{a.local_date_iso}_vs_{b.local_date_iso}")
+        if (a.clock_sig or "") != (b.clock_sig or ""):
+            rs.append(f"WEATHER_CLOCK_MISMATCH:{a.clock_sig or 'NONE'}_vs_{b.clock_sig or 'NONE'}")
         if a.unit != b.unit:
             rs.append(f"WEATHER_UNIT_MISMATCH:{a.unit}_vs_{b.unit}")
         if not allow_high_low and a.metric_kind != b.metric_kind:
             rs.append(f"WEATHER_METRIC_MISMATCH:{a.metric_kind}_vs_{b.metric_kind}")
         auth_a = extract_resolution_authority_signature(a.market)
         auth_b = extract_resolution_authority_signature(b.market)
-        if auth_a != "UNSPECIFIED_AUTHORITY" and auth_b != "UNSPECIFIED_AUTHORITY" and auth_a != auth_b:
+        if auth_a == "UNSPECIFIED_AUTHORITY" or auth_b == "UNSPECIFIED_AUTHORITY":
+            rs.append(f"WEATHER_AUTHORITY_UNSPECIFIED:{auth_a}_vs_{auth_b}")
+        elif auth_a != auth_b:
             rs.append(f"WEATHER_AUTHORITY_MISMATCH:{auth_a}_vs_{auth_b}")
+        fb_w = _fallback_resolution_mismatch_reason([a.market, b.market])
+        if fb_w:
+            rs.append(fb_w)
+        if _has_non_cancel_half_payoff(a.market.description) or _has_non_cancel_half_payoff(b.market.description):
+            rs.append("WEATHER_NONBINARY_BOUNDARY_PAYOUT")
+        if a.is_integer_unit_oracle != b.is_integer_unit_oracle:
+            rs.append("WEATHER_ORACLE_PRECISION_MISMATCH")
+        tz_a, _ = extract_timezone_signature(a.market)
+        tz_b, _ = extract_timezone_signature(b.market)
+        if tz_a.startswith("CONFLICTING_TZ") or tz_b.startswith("CONFLICTING_TZ"):
+            rs.append(f"WEATHER_TIMEZONE_CONFLICT:{tz_a}_vs_{tz_b}")
+        elif tz_a != tz_b:
+            rs.append(f"WEATHER_TIMEZONE_MISMATCH:{tz_a}_vs_{tz_b}")
+        elif tz_a == "UNSPECIFIED" and (
+            not a.market.description.strip()
+            or a.market.description.strip() != b.market.description.strip()
+            or a.market.resolution_source.strip() != b.market.resolution_source.strip()
+            or a.market.end_ts is None
+            or b.market.end_ts is None
+            or abs(a.market.end_ts - b.market.end_ts) > 60.0
+        ):
+            rs.append("WEATHER_TIMEZONE_UNSPECIFIED")
+        elif re.search(r"\blocal\s+time\b", f"{a.market.question} {a.market.event_title} {a.market.description} {b.market.question} {b.market.event_title} {b.market.description}", re.I):
+            rs.append("WEATHER_TIMEZONE_LOCAL_TIME_AMBIGUOUS")
+        exc_a = extract_exception_clause_signature(a.market)
+        exc_b = extract_exception_clause_signature(b.market)
+        if exc_a != exc_b:
+            rs.append(f"WEATHER_EXCEPTION_CLAUSE_MISMATCH:{exc_a}_vs_{exc_b}")
+        if _normalize_desc_for_parity(a.market, allow_high_low=allow_high_low) != _normalize_desc_for_parity(b.market, allow_high_low=allow_high_low):
+            rs.append("WEATHER_DESCRIPTION_RULE_MISMATCH")
+        if _wx_void_payouts(a.market) is None or _wx_void_payouts(b.market) is None:
+            rs.append("WEATHER_VOID_RULE_UNSAFE")
         return rs
 
     # H.1: Catch Cross-Station (`KLGA` vs `KJFK`) or Unit (`°F` vs `°C`) Mismatch Traps on Same City/Date!
@@ -5438,8 +9124,19 @@ def detect_family_h_weather_measurable(
                 if c_hi.low_val == c_lo.low_val and not (c_hi.comparator == "GT" and c_lo.comparator == "GTE"):
                     continue
                 rs = _wx_pair_reasons(c_hi, c_lo)
-                if c_hi.market.cancel_rule_tag == "50_50" and c_lo.market.cancel_rule_tag == "NEGRISK_NO":
-                    rs.append("ASYMMETRIC_VOID_SETTLEMENT_5050_VS_NEGRISK_NO")
+                vp_hi = _wx_void_payouts(c_hi.market)
+                vp_lo = _wx_void_payouts(c_lo.market)
+                if vp_hi is not None and vp_lo is not None:
+                    v_no_hi, v_yes_lo = vp_hi[1], vp_lo[0]
+                    if v_no_hi + v_yes_lo < 1.0 - 1e-9:
+                        if c_hi.market.cancel_rule_tag == "50_50" and c_lo.market.cancel_rule_tag == "NEGRISK_NO":
+                            rs.append("ASYMMETRIC_VOID_SETTLEMENT_5050_VS_NEGRISK_NO")
+                        else:
+                            rs.append("VOID_SETTLEMENT_SUM_BELOW_ONE")
+                    if not _wx_all_same_atomic_void_group([c_hi.market, c_lo.market]) and (
+                        v_no_hi < 1.0 - 1e-9 or v_yes_lo < 1.0 - 1e-9
+                    ):
+                        rs.append("INDEPENDENT_VOID_SETTLEMENT_BELOW_ONE")
                 for r in rs:
                     _bump(r.split(":")[0])
                 states = _build_weather_sample_states([c_hi, c_lo]) if not rs else StateSpaceBuilder.two_market_logical_states(
@@ -5477,8 +9174,19 @@ def detect_family_h_weather_measurable(
                 if c_hi.low_val == c_lo.low_val and not (c_lo.comparator == "LT" and c_hi.comparator == "LTE"):
                     continue
                 rs = _wx_pair_reasons(c_lo, c_hi)
-                if c_lo.market.cancel_rule_tag == "50_50" and c_hi.market.cancel_rule_tag == "NEGRISK_NO":
-                    rs.append("ASYMMETRIC_VOID_SETTLEMENT_5050_VS_NEGRISK_NO")
+                vp_lo = _wx_void_payouts(c_lo.market)
+                vp_hi = _wx_void_payouts(c_hi.market)
+                if vp_lo is not None and vp_hi is not None:
+                    v_no_lo, v_yes_hi = vp_lo[1], vp_hi[0]
+                    if v_no_lo + v_yes_hi < 1.0 - 1e-9:
+                        if c_lo.market.cancel_rule_tag == "50_50" and c_hi.market.cancel_rule_tag == "NEGRISK_NO":
+                            rs.append("ASYMMETRIC_VOID_SETTLEMENT_5050_VS_NEGRISK_NO")
+                        else:
+                            rs.append("VOID_SETTLEMENT_SUM_BELOW_ONE")
+                    if not _wx_all_same_atomic_void_group([c_lo.market, c_hi.market]) and (
+                        v_no_lo < 1.0 - 1e-9 or v_yes_hi < 1.0 - 1e-9
+                    ):
+                        rs.append("INDEPENDENT_VOID_SETTLEMENT_BELOW_ONE")
                 for r in rs:
                     _bump(r.split(":")[0])
                 states = _build_weather_sample_states([c_lo, c_hi]) if not rs else StateSpaceBuilder.two_market_logical_states(
@@ -5514,11 +9222,21 @@ def detect_family_h_weather_measurable(
                 assert ca.high_val is not None and cb.high_val is not None
                 if ca.market.market_id == cb.market.market_id or ca.unit != cb.unit:
                     continue
-                if ca.market.event_id == cb.market.event_id and ca.market.neg_risk and cb.market.neg_risk:
+                if bool(ca.market.event_id.strip()) and ca.market.event_id == cb.market.event_id and ca.market.neg_risk and cb.market.neg_risk:
                     continue  # Intra-event NegRisk bracket slate owned by Family C
                 if ca.high_val >= cb.low_val:
                     continue  # Overlapping brackets are NOT mutually exclusive!
                 rs = _wx_pair_reasons(ca, cb)
+                vp_a = _wx_void_payouts(ca.market)
+                vp_b = _wx_void_payouts(cb.market)
+                if vp_a is not None and vp_b is not None:
+                    v_no_a, v_no_b = vp_a[1], vp_b[1]
+                    if v_no_a + v_no_b < 1.0 - 1e-9:
+                        rs.append("VOID_SETTLEMENT_SUM_BELOW_ONE")
+                    if not _wx_all_same_atomic_void_group([ca.market, cb.market]) and (
+                        v_no_a < 1.0 - 1e-9 or v_no_b < 1.0 - 1e-9
+                    ):
+                        rs.append("INDEPENDENT_VOID_SETTLEMENT_BELOW_ONE")
                 for r in rs:
                     _bump(r.split(":")[0])
                 states = _build_weather_sample_states([ca, cb]) if not rs else StateSpaceBuilder.two_market_logical_states(
@@ -5561,10 +9279,13 @@ def detect_family_h_weather_measurable(
                 states_cov = _build_weather_sample_states([crg, ctail, cbase])
                 cov_tokens = (crg.market.yes_token_id, ctail.market.yes_token_id, cbase.market.no_token_id)
                 for st_spec in states_cov:
-                    if not st_spec.is_edge_or_void_state:
-                        if sum(st_spec.instrument_payouts.get(tid, 0.0) for tid in cov_tokens) < 1.0 - 1e-9:
-                            rs.append(f"WEATHER_COVER_STATE_GAP:{st_spec.state_id}")
-                            break
+                    if sum(st_spec.instrument_payouts.get(tid, 0.0) for tid in cov_tokens) < 1.0 - 1e-9:
+                        rs.append(
+                            f"WEATHER_VOID_STATE_GAP:{st_spec.state_id}"
+                            if st_spec.is_edge_or_void_state
+                            else f"WEATHER_COVER_STATE_GAP:{st_spec.state_id}"
+                        )
+                        break
                 for r in rs:
                     _bump(r.split(":")[0])
                 results.append(
@@ -5603,10 +9324,13 @@ def detect_family_h_weather_measurable(
                 states_cov_dn = _build_weather_sample_states([crg, ctail_dn, cbase_dn])
                 cov_tokens_dn = (crg.market.yes_token_id, ctail_dn.market.yes_token_id, cbase_dn.market.no_token_id)
                 for st_spec in states_cov_dn:
-                    if not st_spec.is_edge_or_void_state:
-                        if sum(st_spec.instrument_payouts.get(tid, 0.0) for tid in cov_tokens_dn) < 1.0 - 1e-9:
-                            rs.append(f"WEATHER_COVER_STATE_GAP:{st_spec.state_id}")
-                            break
+                    if sum(st_spec.instrument_payouts.get(tid, 0.0) for tid in cov_tokens_dn) < 1.0 - 1e-9:
+                        rs.append(
+                            f"WEATHER_VOID_STATE_GAP:{st_spec.state_id}"
+                            if st_spec.is_edge_or_void_state
+                            else f"WEATHER_COVER_STATE_GAP:{st_spec.state_id}"
+                        )
+                        break
                 for r in rs:
                     _bump(r.split(":")[0])
                 results.append(
@@ -5642,18 +9366,43 @@ def detect_family_h_weather_measurable(
                 if ch.unit != cl.unit or ch.low_val > cl.low_val:
                     continue
                 rs = _wx_pair_reasons(ch, cl, allow_high_low=True)
-                v_h = 0.0 if ch.market.cancel_rule_tag == "NEGRISK_NO" else 0.5
-                v_l = 0.0 if cl.market.cancel_rule_tag == "NEGRISK_NO" else 0.5
-                if v_h + v_l < 1.0 - 1e-9:
-                    rs.append("VOID_SETTLEMENT_SUM_BELOW_ONE")
+                vp_h = _wx_void_payouts(ch.market)
+                vp_l = _wx_void_payouts(cl.market)
+                v_h = vp_h[0] if vp_h is not None else 0.0
+                v_l = vp_l[0] if vp_l is not None else 0.0
+                same_atomic_hl = _wx_all_same_atomic_void_group([ch.market, cl.market])
+                if vp_h is not None and vp_l is not None:
+                    if v_h + v_l < 1.0 - 1e-9:
+                        rs.append("VOID_SETTLEMENT_SUM_BELOW_ONE")
+                    if not same_atomic_hl and (v_h < 1.0 - 1e-9 or v_l < 1.0 - 1e-9):
+                        rs.append("INDEPENDENT_VOID_SETTLEMENT_BELOW_ONE")
                 for r in rs:
                     _bump(r.split(":")[0])
-                hl_states = [
-                    _mk_state("COLD_DAY", f"High < {ch.low_val:g} => Low <= High < {ch.low_val:g} <= {cl.low_val:g}", {ch.market.yes_token_id: 0.0, cl.market.yes_token_id: 1.0}, 0.33),
-                    _mk_state("DIURNAL_SPREAD_JACKPOT", f"Low <= {cl.low_val:g} AND High >= {ch.low_val:g} (BOTH pay!)", {ch.market.yes_token_id: 1.0, cl.market.yes_token_id: 1.0}, 0.33),
-                    _mk_state("WARM_NIGHT", f"Low > {cl.low_val:g} => High >= Low > {cl.low_val:g} >= {ch.low_val:g}", {ch.market.yes_token_id: 1.0, cl.market.yes_token_id: 0.0}, 0.33),
-                    _mk_state("VOID_OUTAGE", "Station outage void", {ch.market.yes_token_id: v_h, cl.market.yes_token_id: v_l}, 0.01, is_edge_or_void_state=True),
-                ]
+                if not rs:
+                    hl_states = [
+                        _mk_state("COLD_DAY", f"High < {ch.low_val:g} => Low <= High < {ch.low_val:g} <= {cl.low_val:g}", {ch.market.yes_token_id: 0.0, cl.market.yes_token_id: 1.0}, 0.33),
+                        _mk_state("DIURNAL_SPREAD_JACKPOT", f"Low <= {cl.low_val:g} AND High >= {ch.low_val:g} (BOTH pay!)", {ch.market.yes_token_id: 1.0, cl.market.yes_token_id: 1.0}, 0.33),
+                        _mk_state("WARM_NIGHT", f"Low > {cl.low_val:g} => High >= Low > {cl.low_val:g} >= {ch.low_val:g}", {ch.market.yes_token_id: 1.0, cl.market.yes_token_id: 0.0}, 0.33),
+                        _mk_state("VOID_OUTAGE", "Station outage void", {ch.market.yes_token_id: v_h, cl.market.yes_token_id: v_l}, 0.01, is_edge_or_void_state=True),
+                    ]
+                    if not same_atomic_hl:
+                        hl_states.extend(
+                            [
+                                _mk_state("VOID_CH_ONLY_CL_NO", "High voids while Low settles NO", {ch.market.yes_token_id: v_h, cl.market.yes_token_id: 0.0}, 0.0, is_edge_or_void_state=True),
+                                _mk_state("VOID_CH_ONLY_CL_YES", "High voids while Low settles YES", {ch.market.yes_token_id: v_h, cl.market.yes_token_id: 1.0}, 0.0, is_edge_or_void_state=True),
+                                _mk_state("VOID_CL_ONLY_CH_NO", "Low voids while High settles NO", {ch.market.yes_token_id: 0.0, cl.market.yes_token_id: v_l}, 0.0, is_edge_or_void_state=True),
+                                _mk_state("VOID_CL_ONLY_CH_YES", "Low voids while High settles YES", {ch.market.yes_token_id: 1.0, cl.market.yes_token_id: v_l}, 0.0, is_edge_or_void_state=True),
+                            ]
+                        )
+                else:
+                    hl_states = StateSpaceBuilder.two_market_logical_states(
+                        ch.market.yes_token_id, ch.market.no_token_id,
+                        cl.market.yes_token_id, cl.market.no_token_id,
+                        relation="UNCONSTRAINED",
+                        cancel_rule_a=ch.market.cancel_rule_tag,
+                        cancel_rule_b=cl.market.cancel_rule_tag,
+                        oracle_mismatch=True,
+                    )
                 results.append(
                     _finalize_detected_opportunity(
                         ver, books, holdings,
@@ -5674,6 +9423,256 @@ def detect_family_h_weather_measurable(
                         divergence_or_rejection_reasons=rs,
                     )
                 )
+
+        # H.3b: NegRisk & Threshold High-vs-Low Mutual Exclusion (`NO(B_L) + NO(B_H)` whenever `min(B_L) > max(B_H)`)
+        def _wx_bounds(c: ParsedWeatherContract) -> Optional[Tuple[float, bool, float, bool]]:
+            if c.comparator == "RANGE" and c.high_val is not None:
+                return float(c.low_val), True, float(c.high_val), True
+            if c.comparator == "GTE":
+                return float(c.low_val), True, float("inf"), False
+            if c.comparator == "GT":
+                return float(c.low_val), False, float("inf"), False
+            if c.comparator == "LTE":
+                return float("-inf"), False, float(c.low_val), True
+            if c.comparator == "LT":
+                return float("-inf"), False, float(c.low_val), False
+            return None
+
+        highs_all = [c for c in all_st_grp if c.metric_kind == "TEMP_HIGH"]
+        lows_all = [c for c in all_st_grp if c.metric_kind == "TEMP_LOW"]
+        seen_hl_pairs: Set[Tuple[str, str]] = set()
+        for ch in highs_all:
+            bh = _wx_bounds(ch)
+            if bh is None:
+                continue
+            lo_h, lo_h_inc, hi_h, hi_h_inc = bh
+            for cl in lows_all:
+                if ch.market.market_id == cl.market.market_id or ch.unit != cl.unit:
+                    continue
+                bl = _wx_bounds(cl)
+                if bl is None:
+                    continue
+                lo_l, lo_l_inc, hi_l, hi_l_inc = bl
+                same_nr_grp = _wx_all_same_atomic_void_group([ch.market, cl.market])
+                is_disjoint_hl = (
+                    math.isfinite(lo_l)
+                    and math.isfinite(hi_h)
+                    and (lo_l > hi_h or (lo_l == hi_h and not (lo_l_inc and hi_h_inc)))
+                )
+                if is_disjoint_hl:
+                    pair_k = (cl.market.no_token_id, ch.market.no_token_id)
+                    if pair_k not in seen_hl_pairs:
+                        seen_hl_pairs.add(pair_k)
+                        rs = _wx_pair_reasons(ch, cl, allow_high_low=True)
+                        vp_h = _wx_void_payouts(ch.market)
+                        vp_l = _wx_void_payouts(cl.market)
+                        v_no_h = vp_h[1] if vp_h is not None else 0.0
+                        v_no_l = vp_l[1] if vp_l is not None else 0.0
+                        if vp_h is not None and vp_l is not None:
+                            if v_no_l + v_no_h < 1.0 - 1e-9:
+                                rs.append("VOID_SETTLEMENT_SUM_BELOW_ONE")
+                            if not same_nr_grp and (v_no_l < 1.0 - 1e-9 or v_no_h < 1.0 - 1e-9):
+                                rs.append("INDEPENDENT_VOID_SETTLEMENT_BELOW_ONE")
+                        if not rs:
+                            l1_hl = _quick_l1_buy_cost_sum(
+                                [(cl.market.no_token_id, cl.market), (ch.market.no_token_id, ch.market)],
+                                books,
+                            )
+                            if l1_hl is None or l1_hl > 1.0 + DORMANT_NEAR_MISS_MAX_DEFICIT_PER_UNIT:
+                                continue
+                        for r in rs:
+                            _bump(r.split(":")[0])
+                        if not rs:
+                            hl_me_states = [
+                                _mk_state("HL_IN_LOW", "T_low in B_L, T_high not in B_H", {cl.market.no_token_id: 0.0, ch.market.no_token_id: 1.0}, 0.33),
+                                _mk_state("HL_IN_HIGH", "T_high in B_H, T_low not in B_L", {cl.market.no_token_id: 1.0, ch.market.no_token_id: 0.0}, 0.33),
+                                _mk_state("HL_NEITHER", "T_low not in B_L and T_high not in B_H", {cl.market.no_token_id: 1.0, ch.market.no_token_id: 1.0}, 0.33),
+                                _mk_state("VOID_OUTAGE", "Station outage void", {cl.market.no_token_id: v_no_l, ch.market.no_token_id: v_no_h}, 0.01, is_edge_or_void_state=True),
+                            ]
+                            if not same_nr_grp:
+                                hl_me_states.extend(
+                                    [
+                                        _mk_state("VOID_CL_ONLY_CH_YES", "Low voids while High settles YES", {cl.market.no_token_id: v_no_l, ch.market.no_token_id: 0.0}, 0.0, is_edge_or_void_state=True),
+                                        _mk_state("VOID_CL_ONLY_CH_NO", "Low voids while High settles NO", {cl.market.no_token_id: v_no_l, ch.market.no_token_id: 1.0}, 0.0, is_edge_or_void_state=True),
+                                        _mk_state("VOID_CH_ONLY_CL_YES", "High voids while Low settles YES", {cl.market.no_token_id: 0.0, ch.market.no_token_id: v_no_h}, 0.0, is_edge_or_void_state=True),
+                                        _mk_state("VOID_CH_ONLY_CL_NO", "High voids while Low settles NO", {cl.market.no_token_id: 1.0, ch.market.no_token_id: v_no_h}, 0.0, is_edge_or_void_state=True),
+                                    ]
+                                )
+                        else:
+                            hl_me_states = StateSpaceBuilder.two_market_logical_states(
+                                cl.market.yes_token_id, cl.market.no_token_id,
+                                ch.market.yes_token_id, ch.market.no_token_id,
+                                relation="UNCONSTRAINED",
+                                cancel_rule_a=cl.market.cancel_rule_tag,
+                                cancel_rule_b=ch.market.cancel_rule_tag,
+                                oracle_mismatch=True,
+                            )
+                        results.append(
+                            _finalize_detected_opportunity(
+                                ver, books, holdings,
+                                candidate_id=_make_candidate_id("H", "WX_HL_NR_CORR", [cl.market.market_id, ch.market.market_id]),
+                                family="FAMILY_H_WEATHER_MEASURABLE",
+                                sub_type="WX_HIGH_LOW_NEGRISK_CORRIDOR",
+                                relationship_type="MUTUAL_EXCLUSION",
+                                edge_proof_status="VERIFIED_MATHEMATICAL" if not rs else "RULE_MISMATCH_REJECTED",
+                                markets=[cl.market, ch.market],
+                                legs=[
+                                    _build_leg_with_optional_inventory(cl.market.no_token_id, cl.market.market_id, f"NO[Low:{cl.low_val:g}]", holdings),
+                                    _build_leg_with_optional_inventory(ch.market.no_token_id, ch.market.market_id, f"NO[High:{ch.low_val:g}]", holdings),
+                                ],
+                                states=hl_me_states,
+                                title_summary=f"[WX_HL_NR_CORR] {st} {dt_iso}: NO(Low {cl.low_val:g}) + NO(High {ch.low_val:g}{ch.unit})",
+                                rule_verified=len(rs) == 0,
+                                rule_compatibility_notes=[f"station={st}", f"date={dt_iso}", "T_low <= T_high mutual exclusion"],
+                                divergence_or_rejection_reasons=rs,
+                                is_statistical_or_cross_oracle_only=False,
+                            )
+                        )
+
+                # H.3c: Thresholds vs NegRisk Bucket Implication (`High in B_H => Low <= K_L` and `Low in B_L => High >= K_H`)
+                if cl.comparator in {"LTE", "LT"} and math.isfinite(hi_h) and (
+                    hi_h < cl.low_val or (hi_h == cl.low_val and (cl.comparator == "LTE" or not hi_h_inc))
+                ):
+                    pair_k = (ch.market.no_token_id, cl.market.yes_token_id)
+                    if pair_k not in seen_hl_pairs:
+                        seen_hl_pairs.add(pair_k)
+                        rs = _wx_pair_reasons(ch, cl, allow_high_low=True)
+                        vp_h = _wx_void_payouts(ch.market)
+                        vp_l = _wx_void_payouts(cl.market)
+                        v_no_h = vp_h[1] if vp_h is not None else 0.0
+                        v_yes_l = vp_l[0] if vp_l is not None else 0.0
+                        if vp_h is not None and vp_l is not None:
+                            if v_no_h + v_yes_l < 1.0 - 1e-9:
+                                rs.append("VOID_SETTLEMENT_SUM_BELOW_ONE")
+                            if not same_nr_grp and (v_no_h < 1.0 - 1e-9 or v_yes_l < 1.0 - 1e-9):
+                                rs.append("INDEPENDENT_VOID_SETTLEMENT_BELOW_ONE")
+                        if not rs:
+                            l1_imp = _quick_l1_buy_cost_sum(
+                                [(ch.market.no_token_id, ch.market), (cl.market.yes_token_id, cl.market)],
+                                books,
+                            )
+                            if l1_imp is None or l1_imp > 1.0 + DORMANT_NEAR_MISS_MAX_DEFICIT_PER_UNIT:
+                                continue
+                        for r in rs:
+                            _bump(r.split(":")[0])
+                        if not rs:
+                            imp_states = [
+                                _mk_state("IN_HIGH", f"High in B_H => Low <= {cl.low_val:g}", {ch.market.no_token_id: 0.0, cl.market.yes_token_id: 1.0}, 0.33),
+                                _mk_state("OUT_HIGH_LOW_OK", f"High not in B_H and Low <= {cl.low_val:g}", {ch.market.no_token_id: 1.0, cl.market.yes_token_id: 1.0}, 0.33),
+                                _mk_state("OUT_HIGH_LOW_NO", f"High not in B_H and Low > {cl.low_val:g}", {ch.market.no_token_id: 1.0, cl.market.yes_token_id: 0.0}, 0.33),
+                                _mk_state("VOID_OUTAGE", "Station outage void", {ch.market.no_token_id: v_no_h, cl.market.yes_token_id: v_yes_l}, 0.01, is_edge_or_void_state=True),
+                            ]
+                            if not same_nr_grp:
+                                imp_states.extend(
+                                    [
+                                        _mk_state("VOID_CH_ONLY_CL_NO", "High voids while Low settles NO", {ch.market.no_token_id: v_no_h, cl.market.yes_token_id: 0.0}, 0.0, is_edge_or_void_state=True),
+                                        _mk_state("VOID_CH_ONLY_CL_YES", "High voids while Low settles YES", {ch.market.no_token_id: v_no_h, cl.market.yes_token_id: 1.0}, 0.0, is_edge_or_void_state=True),
+                                        _mk_state("VOID_CL_ONLY_CH_YES", "Low voids while High settles YES", {ch.market.no_token_id: 0.0, cl.market.yes_token_id: v_yes_l}, 0.0, is_edge_or_void_state=True),
+                                        _mk_state("VOID_CL_ONLY_CH_NO", "Low voids while High settles NO", {ch.market.no_token_id: 1.0, cl.market.yes_token_id: v_yes_l}, 0.0, is_edge_or_void_state=True),
+                                    ]
+                                )
+                        else:
+                            imp_states = StateSpaceBuilder.two_market_logical_states(
+                                ch.market.yes_token_id, ch.market.no_token_id,
+                                cl.market.yes_token_id, cl.market.no_token_id,
+                                relation="UNCONSTRAINED",
+                                cancel_rule_a=ch.market.cancel_rule_tag,
+                                cancel_rule_b=cl.market.cancel_rule_tag,
+                                oracle_mismatch=True,
+                            )
+                        results.append(
+                            _finalize_detected_opportunity(
+                                ver, books, holdings,
+                                candidate_id=_make_candidate_id("H", "WX_HL_IMP_LOW", [ch.market.market_id, cl.market.market_id]),
+                                family="FAMILY_H_WEATHER_MEASURABLE",
+                                sub_type="WX_HIGH_LOW_NEGRISK_CORRIDOR",
+                                relationship_type="A_IMPLIES_B",
+                                edge_proof_status="VERIFIED_MATHEMATICAL" if not rs else "RULE_MISMATCH_REJECTED",
+                                markets=[ch.market, cl.market],
+                                legs=[
+                                    _build_leg_with_optional_inventory(ch.market.no_token_id, ch.market.market_id, f"NO[High:{ch.low_val:g}]", holdings),
+                                    _build_leg_with_optional_inventory(cl.market.yes_token_id, cl.market.market_id, f"YES[Low<={cl.low_val:g}]", holdings),
+                                ],
+                                states=imp_states,
+                                title_summary=f"[WX_HL_IMP] {st} {dt_iso}: NO(High {ch.low_val:g}) + YES(Low<={cl.low_val:g}{cl.unit})",
+                                rule_verified=len(rs) == 0,
+                                rule_compatibility_notes=[f"station={st}", f"date={dt_iso}", "T_low <= T_high implication"],
+                                divergence_or_rejection_reasons=rs,
+                                is_statistical_or_cross_oracle_only=False,
+                            )
+                        )
+
+                if ch.comparator in {"GTE", "GT"} and math.isfinite(lo_l) and (
+                    lo_l > ch.low_val or (lo_l == ch.low_val and (ch.comparator == "GTE" or not lo_l_inc))
+                ):
+                    pair_k = (cl.market.no_token_id, ch.market.yes_token_id)
+                    if pair_k not in seen_hl_pairs:
+                        seen_hl_pairs.add(pair_k)
+                        rs = _wx_pair_reasons(cl, ch, allow_high_low=True)
+                        vp_l = _wx_void_payouts(cl.market)
+                        vp_h = _wx_void_payouts(ch.market)
+                        v_no_l = vp_l[1] if vp_l is not None else 0.0
+                        v_yes_h = vp_h[0] if vp_h is not None else 0.0
+                        if vp_l is not None and vp_h is not None:
+                            if v_no_l + v_yes_h < 1.0 - 1e-9:
+                                rs.append("VOID_SETTLEMENT_SUM_BELOW_ONE")
+                            if not same_nr_grp and (v_no_l < 1.0 - 1e-9 or v_yes_h < 1.0 - 1e-9):
+                                rs.append("INDEPENDENT_VOID_SETTLEMENT_BELOW_ONE")
+                        if not rs:
+                            l1_imp = _quick_l1_buy_cost_sum(
+                                [(cl.market.no_token_id, cl.market), (ch.market.yes_token_id, ch.market)],
+                                books,
+                            )
+                            if l1_imp is None or l1_imp > 1.0 + DORMANT_NEAR_MISS_MAX_DEFICIT_PER_UNIT:
+                                continue
+                        for r in rs:
+                            _bump(r.split(":")[0])
+                        if not rs:
+                            imp_states = [
+                                _mk_state("IN_LOW", f"Low in B_L => High >= {ch.low_val:g}", {cl.market.no_token_id: 0.0, ch.market.yes_token_id: 1.0}, 0.33),
+                                _mk_state("OUT_LOW_HIGH_OK", f"Low not in B_L and High >= {ch.low_val:g}", {cl.market.no_token_id: 1.0, ch.market.yes_token_id: 1.0}, 0.33),
+                                _mk_state("OUT_LOW_HIGH_NO", f"Low not in B_L and High < {ch.low_val:g}", {cl.market.no_token_id: 1.0, ch.market.yes_token_id: 0.0}, 0.33),
+                                _mk_state("VOID_OUTAGE", "Station outage void", {cl.market.no_token_id: v_no_l, ch.market.yes_token_id: v_yes_h}, 0.01, is_edge_or_void_state=True),
+                            ]
+                            if not same_nr_grp:
+                                imp_states.extend(
+                                    [
+                                        _mk_state("VOID_CL_ONLY_CH_NO", "Low voids while High settles NO", {cl.market.no_token_id: v_no_l, ch.market.yes_token_id: 0.0}, 0.0, is_edge_or_void_state=True),
+                                        _mk_state("VOID_CL_ONLY_CH_YES", "Low voids while High settles YES", {cl.market.no_token_id: v_no_l, ch.market.yes_token_id: 1.0}, 0.0, is_edge_or_void_state=True),
+                                        _mk_state("VOID_CH_ONLY_CL_YES", "High voids while Low settles YES", {cl.market.no_token_id: 0.0, ch.market.yes_token_id: v_yes_h}, 0.0, is_edge_or_void_state=True),
+                                        _mk_state("VOID_CH_ONLY_CL_NO", "High voids while Low settles NO", {cl.market.no_token_id: 1.0, ch.market.yes_token_id: v_yes_h}, 0.0, is_edge_or_void_state=True),
+                                    ]
+                                )
+                        else:
+                            imp_states = StateSpaceBuilder.two_market_logical_states(
+                                cl.market.yes_token_id, cl.market.no_token_id,
+                                ch.market.yes_token_id, ch.market.no_token_id,
+                                relation="UNCONSTRAINED",
+                                cancel_rule_a=cl.market.cancel_rule_tag,
+                                cancel_rule_b=ch.market.cancel_rule_tag,
+                                oracle_mismatch=True,
+                            )
+                        results.append(
+                            _finalize_detected_opportunity(
+                                ver, books, holdings,
+                                candidate_id=_make_candidate_id("H", "WX_HL_IMP_HIGH", [cl.market.market_id, ch.market.market_id]),
+                                family="FAMILY_H_WEATHER_MEASURABLE",
+                                sub_type="WX_HIGH_LOW_NEGRISK_CORRIDOR",
+                                relationship_type="A_IMPLIES_B",
+                                edge_proof_status="VERIFIED_MATHEMATICAL" if not rs else "RULE_MISMATCH_REJECTED",
+                                markets=[cl.market, ch.market],
+                                legs=[
+                                    _build_leg_with_optional_inventory(cl.market.no_token_id, cl.market.market_id, f"NO[Low:{cl.low_val:g}]", holdings),
+                                    _build_leg_with_optional_inventory(ch.market.yes_token_id, ch.market.market_id, f"YES[High>={ch.low_val:g}]", holdings),
+                                ],
+                                states=imp_states,
+                                title_summary=f"[WX_HL_IMP] {st} {dt_iso}: NO(Low {cl.low_val:g}) + YES(High>={ch.low_val:g}{ch.unit})",
+                                rule_verified=len(rs) == 0,
+                                rule_compatibility_notes=[f"station={st}", f"date={dt_iso}", "T_low <= T_high implication"],
+                                divergence_or_rejection_reasons=rs,
+                                is_statistical_or_cross_oracle_only=False,
+                            )
+                        )
 
     # H.4: Optional `D-006` External METAR Verification Pruning (strictly capped at `CLASS_C`, NEVER `CLASS_A/B`!)
     if observations:
@@ -6196,13 +10195,25 @@ def collect_candidate_token_ids_d_to_i(
             for x in grp:
                 _add_mkt("E", x)
 
-    # Family F strike groups (`>= 2` strikes on same asset+day)
+    # Family F strike groups (`>= 2` strikes on same asset+day) plus gas/diesel/NG cross-horizon groups
     by_s_key: Dict[Tuple[str, int], List[CanonicalBinaryMarket]] = {}
+    by_gas_fam: Dict[str, List[CanonicalBinaryMarket]] = {}
     for m in tradable:
         ps = parse_strike_contract(m)
         if ps is not None and ps.cutoff_ts_utc > now_f - 3600.0:
             by_s_key.setdefault((ps.asset_key, int(ps.cutoff_ts_utc // 86400.0)), []).append(m)
+        ql_g = f"{m.event_title} {m.question}".lower()
+        if "diesel" in ql_g:
+            by_gas_fam.setdefault("GAS_DIESEL", []).append(m)
+        elif "natural gas" in ql_g or "henry hub" in ql_g:
+            by_gas_fam.setdefault("GAS_NG", []).append(m)
+        elif ("gas" in ql_g or "gasoline" in ql_g) and ("aaa" in ql_g or "regular" in ql_g or "gasprices.aaa.com" in m.resolution_source.lower()):
+            by_gas_fam.setdefault("GAS_AAA", []).append(m)
     for grp in by_s_key.values():
+        if len(grp) >= 2:
+            for x in grp:
+                _add_mkt("F", x)
+    for grp in by_gas_fam.values():
         if len(grp) >= 2:
             for x in grp:
                 _add_mkt("F", x)

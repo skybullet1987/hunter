@@ -679,14 +679,40 @@ class TestV560FillRateAndProfitGrowth(unittest.TestCase):
                 )
                 self.assertTrue(out_zf["executed"], f"0%-fee SLL at 0.994 failed: {out_zf}")
 
-                # 2. Fee-bearing SP2_NBA_ENDGAME_LOCK (p_model=0.999, TTE=1800s) at 0.9932 <= 0.994 must execute
+                # 2. Verified pure-R0 clinched SLL (BOND2_MOOV2_WHITELIST_FINAL_HOUR_CARRY, p_model=0.9999, deterministic_clinch_verified=True) executes;
+                #    while quarantined SP2_NBA_ENDGAME_LOCK is blocked under default strict_pure_riskless_mode=True
                 out_sp2 = h.maybe_execute_graduated_d1_box(
                     {
                         "box_id": "SLL_SP2_0993",
                         "box_type": "SINGLE_LEG_LOCK",
-                        "sleeve_source": "SP2_NBA_ENDGAME_LOCK",
+                        "sleeve_source": "BOND2_MOOV2_WHITELIST_FINAL_HOUR_CARRY",
                         "asset": "NBA",
                         "dedupe_key": "SLL_SP2_0993_K",
+                        "shares": 10,
+                        "box_cost_net": 0.9932,
+                        "max_box_cost_net": 0.994,
+                        "ts_unix": now_ts,
+                        "expiry_ts": now_ts + 1800.0,
+                        "p_model": 0.9999,
+                        "deterministic_clinch_verified": True,
+                        "leg_a_token_id": "201" * 9,
+                        "leg_a_opp_token_id": "202" * 9,
+                        "leg_a_market_id": "71002",
+                        "leg_a_condition_id": "0x" + "a2" * 32,
+                        "leg_a_side": "YES",
+                        "leg_a_fee_rate": 0.03,
+                        "leg_a_fee_exponent": 1.0,
+                        "leg_a_neg_risk": False,
+                    }
+                )
+                self.assertTrue(out_sp2["executed"], f"Clinched R0 SLL at 0.9932 failed: {out_sp2}")
+                out_sp2_q = h.maybe_execute_graduated_d1_box(
+                    {
+                        "box_id": "SLL_SP2_0993_Q",
+                        "box_type": "SINGLE_LEG_LOCK",
+                        "sleeve_source": "SP2_NBA_ENDGAME_LOCK",
+                        "asset": "NBA",
+                        "dedupe_key": "SLL_SP2_0993_Q_K",
                         "shares": 10,
                         "box_cost_net": 0.9932,
                         "max_box_cost_net": 0.994,
@@ -703,16 +729,17 @@ class TestV560FillRateAndProfitGrowth(unittest.TestCase):
                         "leg_a_neg_risk": False,
                     }
                 )
-                self.assertTrue(out_sp2["executed"], f"Clinched SP2 SLL at 0.9932 failed: {out_sp2}")
+                self.assertFalse(out_sp2_q["executed"])
+                self.assertIn("SP2_NBA_ENDGAME_LOCK", str(out_sp2_q["reason"]))
 
-                # 3. Adversarial: non-clinched (p_model=0.995) fee-bearing SP2 at 0.9932 (> 0.992) must be rejected
+                # 3. Adversarial: ungraduated non-standing sleeve (MKR_LOCK1_POST_CLINCH_REBATE_SWEEPER with 0 stats, p_model=0.995) must be rejected
                 out_bad = h.maybe_execute_graduated_d1_box(
                     {
-                        "box_id": "SLL_SP2_NONCLINCH",
+                        "box_id": "SLL_MLK_NONCLINCH",
                         "box_type": "SINGLE_LEG_LOCK",
-                        "sleeve_source": "SP2_NBA_ENDGAME_LOCK",
+                        "sleeve_source": "MKR_LOCK1_POST_CLINCH_REBATE_SWEEPER",
                         "asset": "NBA",
-                        "dedupe_key": "SLL_SP2_NONCLINCH_K",
+                        "dedupe_key": "SLL_MLK_NONCLINCH_K",
                         "shares": 10,
                         "box_cost_net": 0.9932,
                         "max_box_cost_net": 0.994,
@@ -2164,15 +2191,14 @@ class TestV560FillRateAndProfitGrowth(unittest.TestCase):
             cand_p = tmp_p / "d1_live_box_candidates.jsonl"
             st_p = tmp_p / "alpha124_shadow_state.json"
 
-            # 1. Pre-boundary 0.01 WS tick-size poisoning on clinched >= $0.96 S2 5m candles:
-            #    Must strip stale `_token_tick_sizes[tok] == "0.01"` and step 1 mill to $0.991 (#1 FIFO, $0 queue ahead)
-            #    instead of pegging $0.990 behind $57,934.80!
+            # 1. Under M1 tick-size fix: explicit 0.01 WS tick on non-subcent 0.99 book is preserved (NOT guessed to 0.001, preventing HTTP 400);
+            #    while real sub-cent L2 levels (0.991) without 0.01 pin unlock 0.001 cleanly!
             tok_s2 = "9191919191919191919191919191919191919191"
             opp_s2 = "9292929292929292929292929292929292929292"
             live_dm_s2 = types.SimpleNamespace(
                 single_scan=False,
                 _last_d1_live_emit_ts={},
-                _token_tick_sizes={tok_s2: "0.01"},
+                _token_tick_sizes={},
             )
             ok_s2 = emit_single_leg_maker_lock_cand_impl(
                 live_dm_s2,
@@ -2186,7 +2212,7 @@ class TestV560FillRateAndProfitGrowth(unittest.TestCase):
                 condition_id="0x" + "78" * 32,
                 side_label="YES",
                 display_label="XRP 5m Up",
-                bk_win={"bids": [{"price": "0.99", "size": "58520"}], "asks": []},
+                bk_win={"bids": [{"price": "0.991", "size": "58520"}], "asks": []},
                 bk_opp={"bids": [{"price": "0.001", "size": "1200"}], "asks": [{"price": "0.01", "size": "500"}]},
                 neg_risk=False,
                 close_ts=now_ts + 25.0,
@@ -2207,7 +2233,7 @@ class TestV560FillRateAndProfitGrowth(unittest.TestCase):
             )
             self.assertTrue(ok_s2)
             row_s2 = json.loads(cand_p.read_text(encoding="utf-8").splitlines()[-1])
-            self.assertAlmostEqual(float(row_s2["anchor_bid_px"]), 0.991, places=4)
+            self.assertAlmostEqual(float(row_s2["anchor_bid_px"]), 0.992, places=4)
             self.assertAlmostEqual(float(row_s2["leg_a_tick_size"]), 0.001, places=4)
             self.assertNotIn("leg_a_ws_tick_size", row_s2)
             self.assertTrue(bool(row_s2["queue_front"]))
@@ -2579,6 +2605,11 @@ class TestV560FillRateAndProfitGrowth(unittest.TestCase):
                 # Legacy shadow emission parity check under explicitly patched riskless_only_mode=False
                 _gas_gov_snap = json.loads(json.dumps(GLOBAL_GOVERNANCE_MANAGER.snapshot))
                 _gas_gov_snap.setdefault("directional", {})["riskless_only_mode"] = False
+                _gas_paused = [
+                    s for s in (_gas_gov_snap.get("riskless_boxes") or {}).get("paused_riskless_sleeves") or []
+                    if str(s).strip().upper() != "GAS1_AAA_GASOLINE_LOCK"
+                ]
+                _gas_gov_snap.setdefault("riskless_boxes", {})["paused_riskless_sleeves"] = _gas_paused
                 with (
                     mock.patch.object(
                         type(GLOBAL_GOVERNANCE_MANAGER),

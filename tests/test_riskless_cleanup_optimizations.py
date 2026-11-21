@@ -24,9 +24,9 @@ def test_recorder_riskless_bus_only_caps_memory_and_preserves_shm_tick(tmp_path:
     assert rec.futures_trades.maxlen == 64
     assert rec.basis_history.maxlen == 128
     assert rec._vol_buckets.maxlen == 16
-    # S2 60s USD TWAP histories must remain full-resolution
-    assert rec._cl_proxy_history.maxlen == 1200
-    assert rec._raw_usd_history.maxlen == 1500
+    # Bounded TWAP histories in riskless_bus_only mode (`D-010` / M1 memory trim)
+    assert rec._cl_proxy_history.maxlen == 180
+    assert rec._raw_usd_history.maxlen == 180
 
     rec.fast_tick_file = tmp_path / "pm_fast_tick_BTC.json"
     rec._fast_tick_enabled = True

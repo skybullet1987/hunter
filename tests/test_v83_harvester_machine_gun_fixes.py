@@ -362,6 +362,7 @@ class TestV83HarvesterMachineGunAndBond1Fixes(unittest.IsolatedAsyncioTestCase):
                 "dedupe_key": "dk_hookb_1",
                 "sleeve_source": "D1_SAME_ORACLE_DOMINANCE_BOX",
                 "box_type": "DOMINANCE",
+                "strike_sources_verified": True,
                 "asset": "BTC",
                 "corridor_bps": 10.0,
                 "leg_a_strike": 88000.0,

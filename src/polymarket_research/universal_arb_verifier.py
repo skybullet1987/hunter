@@ -123,8 +123,7 @@ def infer_polymarket_tick_size(price: float, explicit_tick_size: Optional[float]
     in_tail_zone = (0.0 < p <= 0.04 + 1e-12) or (p >= 0.96 - 1e-12)
     auto_tick = 0.001 if in_tail_zone else 0.01
     if explicit_tick_size is not None and float(explicit_tick_size) > 0.0:
-        exp_t = float(explicit_tick_size)
-        return min(exp_t, 0.001) if in_tail_zone else exp_t
+        return min(auto_tick, float(explicit_tick_size))
     return auto_tick
 
 
@@ -134,6 +133,7 @@ def quantize_polymarket_price(
     *,
     explicit_tick_size: Optional[float] = None,
     is_maker: bool = False,
+    respect_explicit_tick: bool = False,
 ) -> Tuple[float, float]:
     """
     Quantizes `price` onto the valid Polymarket tick grid using exact `Decimal` arithmetic:
@@ -142,7 +142,10 @@ def quantize_polymarket_price(
     Returns `(quantized_price, effective_tick_size)`.
     """
     p_clamped = min(0.9999, max(0.0001, float(price)))
-    tick = infer_polymarket_tick_size(p_clamped, explicit_tick_size)
+    if respect_explicit_tick and explicit_tick_size is not None and float(explicit_tick_size) > 0.0:
+        tick = float(explicit_tick_size)
+    else:
+        tick = infer_polymarket_tick_size(p_clamped, explicit_tick_size)
     side_u = str(side or "BUY").strip().upper()
     round_down = (side_u == "BUY" and is_maker) or (side_u == "SELL" and not is_maker)
 
@@ -307,6 +310,7 @@ def quantize_clob_fok_order(
         side=side_u,
         explicit_tick_size=explicit_tick_size,
         is_maker=False,
+        respect_explicit_tick=True,
     )
     min_sh = max(DEFAULT_MIN_ORDER_SHARES, float(min_order_size or DEFAULT_MIN_ORDER_SHARES))
     if target_net_shares <= 0.0:

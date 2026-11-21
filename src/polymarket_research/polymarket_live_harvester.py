@@ -5675,6 +5675,7 @@ class PolymarketLiveHarvester:
             now_utc_iso = datetime.now(timezone.utc).isoformat()
             _ft_snap = self._snapshot_ft_live_funnel(_pend_map_s, now_utc_iso=now_utc_iso)
             _funnel_st["ft_bridge_stats"] = _ft_snap
+            _funnel_st["zero_fill_model_reasons"] = dict(_ft_snap.get("zero_fill_model_reasons") or {})
             seen_shocks_list = list(self._seen_shock_order.keys())[-1000:] if hasattr(self, "_seen_shock_order") else list(self.seen_shock_ids)[-1000:]
             seen_d1_list = (
                 list(self._seen_d1_box_order.keys())[-200:]
@@ -6230,6 +6231,11 @@ class PolymarketLiveHarvester:
                 or not mid_a_chk or not mid_b_chk or mid_a_chk == mid_b_chk or not tok_a or not tok_b or tok_a == tok_b
             ):
                 return {"executed": False, "reason": "INVALID_BOX_INVARIANTS"}
+            from src.polymarket_research.riskless_protocol_v2_expansion import check_d1_strike_sources_verified_impl
+
+            _d1_sv_rej = check_d1_strike_sources_verified_impl(self, candidate_box, cand_asset)
+            if _d1_sv_rej is not None:
+                return _d1_sv_rej
         elif box_type == "SINGLE_LEG_LOCK":
             opp_chk = str(candidate_box.get("leg_a_opp_token_id") or "")
             if not sleeve_src or not tok_a or not opp_chk or tok_a == opp_chk or not mid_a_chk:
@@ -6323,13 +6329,13 @@ class PolymarketLiveHarvester:
             for lg in (candidate_box.get("no_legs") or candidate_box.get("legs") or [])
             if isinstance(lg, dict) and lg.get("market_id")
         ]
-        from src.polymarket_research.riskless_protocol_v2_expansion import is_d1_dedupe_blocked
+        from src.polymarket_research.riskless_protocol_v2_expansion import is_d1_dedupe_blocked, is_cross_sleeve_legging_cd_exempt
         if is_d1_dedupe_blocked(self, dedupe_k, pair_dedupe_k, _dedupe_mids, now_ts):
             return {"executed": False, "reason": "ALREADY_EXECUTED_PAIR"}
         retry_cd = self.__dict__.setdefault("_d1_retry_cooldown_until", {})
         if dedupe_k and float(retry_cd.get(dedupe_k, 0.0) or 0.0) > now_ts:
             return {"executed": False, "reason": "RETRY_COOLDOWN_10S"}
-        if self._has_recent_asset_legging_cooldown(cand_asset, now_ts):
+        if not is_cross_sleeve_legging_cd_exempt(box_type, sleeve_src) and self._has_recent_asset_legging_cooldown(cand_asset, now_ts):
             return {"executed": False, "reason": f"ASSET_LEGGING_COOLDOWN:{cand_asset}"}
         try:
             from src.polymarket_research.stage_c_zero_loss_velocity import load_alpha124_graduation_maps_with_lkg_cache
@@ -6846,7 +6852,9 @@ class PolymarketLiveHarvester:
                             avail_a = float(w_fresh["avail_a_shares"])
                             avail_b = float(w_fresh["avail_b_shares"])
                             fresh_box_net = float(w_fresh["box_cost_net"])
-                            _uw_rej = verify_cross_market_2leg_unwind_bid_depth(bk_a, bk_b, sh_req, px_a_lim, px_b_lim)
+                            _uw_rej = verify_cross_market_2leg_unwind_bid_depth(
+                                bk_a, bk_b, sh_req, px_a_lim, px_b_lim, fresh_box_net=fresh_box_net
+                            )
                             if _uw_rej is not None:
                                 return {"executed": False, "reason": _uw_rej}
                         _ha_q = min(0.25, max(0.0, (fr_a * ((px_a_lim * (1.0 - px_a_lim)) ** fe_a)) / max(px_a_lim, 1e-6))) if fr_a > 0.0 else 0.0
@@ -6968,6 +6976,7 @@ class PolymarketLiveHarvester:
             fee_exponent_a=fe_a,
             fee_exponent_b=fe_b,
             parallel_dispatch=use_parallel_d1,
+            sleeve_source=sleeve_src,
         )
         _eff_sh_req = float(_synth_plan_dir["q_int"]) if _synth_plan_dir is not None else sh_req
         _eff_sh_a = float(_synth_plan_dir["q_int"]) if _synth_plan_dir is not None else sh_a_gross
@@ -7116,17 +7125,18 @@ class PolymarketLiveHarvester:
                     min_box_cost_floor=0.860, leg_a_shares=sh_a, leg_b_shares=sh_b,
                 )
             except TypeError:
+                _kw_fb = {k: v for k, v in kw.items() if k != "sleeve_source"}
                 try:
                     return self.executor.execute_atomic_dominance_box(
-                        **kw, leg_a_pre_balance=pre_a, leg_b_pre_balance=pre_b, min_box_cost_floor=0.860,
+                        **_kw_fb, leg_a_pre_balance=pre_a, leg_b_pre_balance=pre_b, min_box_cost_floor=0.860,
                     )
                 except TypeError:
                     try:
                         return self.executor.execute_atomic_dominance_box(
-                            **kw, leg_a_pre_balance=pre_a, leg_b_pre_balance=pre_b,
+                            **_kw_fb, leg_a_pre_balance=pre_a, leg_b_pre_balance=pre_b,
                         )
                     except TypeError:
-                        return self.executor.execute_atomic_dominance_box(**kw)
+                        return self.executor.execute_atomic_dominance_box(**_kw_fb)
 
         if s3.get("_synth_route_plan") is not None:
             def _fallback_direct(_s3_fb: Dict[str, Any]) -> Dict[str, Any]:
@@ -7726,29 +7736,13 @@ class PolymarketLiveHarvester:
             and "get_market_book" not in getattr(self.executor, "__dict__", {})
             and getattr(self, "_pos_market_ws", None) is not None
         ):
-            _raw_max_ws = float(candidate_box.get("max_box_cost_net", 0.998) or 0.998)
-            _is_zf_pre = bool(candidate_box.get("is_zero_fee")) or float(candidate_box.get("leg_a_fee_rate", candidate_box.get("fee_rate_bps", 0.0)) or 0.0) <= 0.0
-            _exp_pre_ws = float(candidate_box.get("expiry_ts") or candidate_box.get("leg_a_expiry_ts") or 0.0)
-            if _is_zf_pre and _exp_pre_ws > now_ts and (_exp_pre_ws - now_ts) <= 14400.0 and sleeve_src in {"BOND1_UMA_RESOLUTION_CARRY", "BOND2_MOOV2_WHITELIST_FINAL_HOUR_CARRY", "MKR_LOCK1_POST_CLINCH_REBATE_SWEEPER"}:
-                _max_rb_ws = min(0.998, max(_raw_max_ws, float(_rb_inf.get("bond1_max_resting_bid_px", 0.998) or 0.998)))
-            else:
-                _max_rb_ws = min(0.998, _raw_max_ws)
-            _top_b_ws = 0.0
-            _mkt_ws_pre = self._pos_market_ws
-            _l1_pre = _mkt_ws_pre.get_l1_bbo(tok_a, max_age_sec=1.5) if hasattr(_mkt_ws_pre, "get_l1_bbo") else None
-            if isinstance(_l1_pre, tuple) and len(_l1_pre) >= 1 and float(_l1_pre[0] or 0.0) > 0.0:
-                _top_b_ws = float(_l1_pre[0])
-            else:
-                _bk_pre_ws = _mkt_ws_pre.get_book(tok_a, max_age_sec=1.5)
-                if isinstance(_bk_pre_ws, dict) and (_bk_pre_ws.get("bids") or []):
-                    _top_b_ws = max(
-                        (float(x["price"] if isinstance(x, dict) else x[0]) for x in _bk_pre_ws["bids"]),
-                        default=0.0,
-                    )
-            if _top_b_ws > _max_rb_ws + 1e-6:
-                if dedupe_k:
-                    retry_cd[dedupe_k] = now_ts + 90.0
-                return {"executed": False, "reason": f"BOND1_OUTBID_ABOVE_CAP:{_top_b_ws:.4f}>{_max_rb_ws:.4f}"}
+            from src.polymarket_research.riskless_protocol_v2_expansion import check_ws_precheck_dust_outbid_impl
+
+            _outbid_rej = check_ws_precheck_dust_outbid_impl(
+                self, candidate_box, tok_a, sleeve_src, dedupe_k, retry_cd, _rb_inf, now_ts
+            )
+            if _outbid_rej is not None:
+                return _outbid_rej
         if not self.dry_run and (
             not getattr(self, "_startup_reconciled", False)
             or self._global_halt_reasons()
@@ -8405,6 +8399,16 @@ class PolymarketLiveHarvester:
                         _tk_wf = float((await asyncio.to_thread(self.executor.get_token_tick_size, tok_a)) or 0.0)
                     except Exception:
                         _tk_wf = 0.0
+                    if _tk_wf >= 0.01 - 1e-9 and anc_bid_px >= 0.96 and not _custom_tk_fn:
+                        from src.polymarket_research.riskless_protocol_v2_expansion import pin_sll_01_tick_override_impl
+
+                        _c400_pin_pre = True
+                        _snap_px0, _snap_err0 = pin_sll_01_tick_override_impl(self.executor, tok_a, _tk_wf, anc_bid_px, min_rb)
+                        if _snap_err0 is not None:
+                            _prepost_evts.pop(intent_id, None)
+                            self._record_ft_candidate_funnel(candidate_box, stage="MAKER_REJECTED", reason=_snap_err0, is_maker=True)
+                            return {"executed": False, "reason": _snap_err0}
+                        anc_bid_px = float(_snap_px0)
                 elif 0.0 < _tk_wf < 0.01 and anc_bid_px >= 0.96 and not _c400_pin_pre and _real_clob_sll and not _custom_tk_fn:
                     _tk_cd_map = self.__dict__.setdefault("_sll_meta_tick_cd", {})
                     _now_tk_ts = time.time()
@@ -8569,6 +8573,7 @@ class PolymarketLiveHarvester:
                             _cd_s = max(float(_cd_s or 0.0), 120.0)
                         if _cd_s > 0.0:
                             retry_cd[dedupe_k] = time.time() + _cd_s
+                        self._record_ft_candidate_funnel(candidate_box, stage="MAKER_REJECTED", reason=str(_veto_r), is_maker=True)
                         return {"executed": False, "reason": _veto_r}
                 if _is_inv_comp_mkr and _held_partner_mkr_sh > 0.0:
                     sh_int = min(sh_int, int(math.floor(_held_partner_mkr_sh + 1e-9)))
@@ -8729,6 +8734,8 @@ class PolymarketLiveHarvester:
                             _sw_params = inspect.signature(_sw_fn).parameters
                             if "budget_limit_usd" in _sw_params or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in _sw_params.values()):
                                 _sw_kw["budget_limit_usd"] = round(_bud_sw, 4)
+                            if "sleeve_source" in _sw_params or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in _sw_params.values()):
+                                _sw_kw["sleeve_source"] = sleeve_src
                         except (TypeError, ValueError):
                             pass
                         _sw_res = (await asyncio.to_thread(_sw_fn, **_sw_kw)) if _use_sync_sw else (await _sw_fn(**_sw_kw))
@@ -8787,6 +8794,9 @@ class PolymarketLiveHarvester:
                     _deferred_maker_cd_s = max(_deferred_maker_cd_s, 120.0)
                 if _deferred_maker_cd_s > 0.0 and dedupe_k:
                     retry_cd[dedupe_k] = time.time() + _deferred_maker_cd_s
+                self._record_ft_candidate_funnel(
+                    candidate_box, stage="MAKER_REJECTED", reason=str(_deferred_maker_veto), is_maker=True
+                )
                 return {"executed": False, "reason": _deferred_maker_veto}
             _orig_post_ts = float(candidate_box.get("_bond1_first_post_ts") or now_int_ts)
             _init_fifo_r1 = bool(candidate_box.get("queue_front") and float(candidate_box.get("queue_ahead_usd") or 0.0) <= 5.0)
@@ -8802,16 +8812,27 @@ class PolymarketLiveHarvester:
             _mkr_px_floor = max(0.02 if _is_inv_comp_mkr else (0.50 if _is_s2_mkr else 0.90), min_rb)
             _mkr_px_ceil = max_rb if _is_inv_comp_mkr else max(0.995, max_rb)
             if _use_async_mkr_post:
-                post_res = await self.executor.post_maker_entry_order_async(
+                _mkr_post_kw = dict(
                     token_id=tok_a, price=anc_bid_px, notional_usd=anc_notional, side="BUY",
                     neg_risk=nr_a, min_price_floor=_mkr_px_floor, max_price_ceiling=_mkr_px_ceil,
+                    sleeve_source=sleeve_src,
                 )
+                try:
+                    post_res = await self.executor.post_maker_entry_order_async(**_mkr_post_kw)
+                except TypeError:
+                    _mkr_post_kw.pop("sleeve_source", None)
+                    post_res = await self.executor.post_maker_entry_order_async(**_mkr_post_kw)
             else:
-                post_res = await asyncio.to_thread(
-                    self.executor.post_maker_entry_order,
+                _mkr_post_kw = dict(
                     token_id=tok_a, price=anc_bid_px, notional_usd=anc_notional, side="BUY",
                     neg_risk=nr_a, min_price_floor=_mkr_px_floor, max_price_ceiling=_mkr_px_ceil,
+                    sleeve_source=sleeve_src,
                 )
+                try:
+                    post_res = await asyncio.to_thread(self.executor.post_maker_entry_order, **_mkr_post_kw)
+                except TypeError:
+                    _mkr_post_kw.pop("sleeve_source", None)
+                    post_res = await asyncio.to_thread(self.executor.post_maker_entry_order, **_mkr_post_kw)
             _b1_post_ms = round((time.perf_counter() - _t_b1) * 1000.0, 2)
             self.__dict__.setdefault("_sll_post_http_ms", deque(maxlen=128)).append(_b1_post_ms)
             maker_oid = str((post_res or {}).get("orderID") or "").strip()
@@ -8830,7 +8851,11 @@ class PolymarketLiveHarvester:
                         "path_type": "MAKER_BOX", "target_px": float((post_res or {}).get("price") or anc_bid_px), "notional_usd": anc_notional, "http_ms": _b1_post_ms,
                         "stage_outcome": "BOND1_MAKER_POST_FAILED", "gate_detail": str((post_res or {}).get("error") or ""),
                     })
-                return {"executed": False, "reason": f"BOND1_MAKER_POST_FAILED:{(post_res or {}).get('error')}"}
+                _post_fail_rsn = f"BOND1_MAKER_POST_FAILED:{(post_res or {}).get('error')}"
+                self._record_ft_candidate_funnel(
+                    candidate_box, stage="MAKER_REJECTED", reason=_post_fail_rsn, is_maker=True
+                )
+                return {"executed": False, "reason": _post_fail_rsn}
             posted_px = float(post_res.get("price") or anc_bid_px)
             posted_sh = float(post_res.get("shares") or sh_int)
             _tk_wf = sync_harvester_sll_enforced_tick(self.executor, mkt_ws_s, tok_a, _tk_wf)
@@ -8881,7 +8906,12 @@ class PolymarketLiveHarvester:
                 first_post_ts = _orig_post_ts
                 _fp_el = max(0.0, time.time() - first_post_ts) if "_bond1_first_post_ts" in candidate_box else 0.0
                 _b1_poll_s = 0.35 if _is_s2_mkr else (float(_rcfg_sll.get("bond1_book_poll_sec", 4.0) or 4.0))
-                _orig_rcfg_has_dead_hold = isinstance(_rcfg_sll, dict) and ("sll_dead_book_max_hold_sec" in _rcfg_sll)
+                _orig_rcfg_has_dead_hold = (
+                    isinstance(_rcfg_sll, dict)
+                    and ("sll_dead_book_max_hold_sec" in _rcfg_sll)
+                    and (_rcfg_sll is not RISK_CONFIG)
+                    and getattr(self, "risk_config", None) is not None
+                )
                 _rcfg_sll = dict(_rcfg_sll or {})
                 if isinstance(candidate_box, dict) and "_orig_explicit_dead_hold" in candidate_box:
                     _explicit_dead_hold = bool(candidate_box["_orig_explicit_dead_hold"])
@@ -9116,6 +9146,11 @@ class PolymarketLiveHarvester:
                                                 _tk_wf = _sdk_tk_now
                                         except Exception:
                                             pass
+                                elif not _c400_pinned and 0.0 < _tk_wf < 0.01 and posted_px >= 0.96 and hasattr(self.executor, "get_token_tick_size") and (time.monotonic() - last_tk_poll) >= 5.0:
+                                    from src.polymarket_research.riskless_protocol_v2_expansion import maybe_poll_sll_01_tick_override_async
+
+                                    last_tk_poll = time.monotonic()
+                                    _tk_wf = await maybe_poll_sll_01_tick_override_async(self.executor, tok_a, posted_px, _tk_wf)
                                 candidate_box["_posted_notional_usd"] = round(posted_sh * posted_px, 2)
                                 _cur_top_b = extract_top_bid_from_book(bk_wc)
                                 _raw_b_wc = (bk_wc.get("bids") or []) if isinstance(bk_wc, dict) else []
@@ -9178,7 +9213,7 @@ class PolymarketLiveHarvester:
                                 _act_l, _rp_l, buried_since_mono, _msg_l = eval_sll_live_book_poll(
                                     bk_oc, bk_wc, candidate_box, posted_px, min_rb, max_rb, max_opp, _tk_wf,
                                     _enforce_b1_v53, _is_s2_mkr, _repost_n_in, _b1_q_cap, _eff_buried_s, exp_ts, buried_since_mono,
-                                    collat_usd=_liq_eq_sll,
+                                    collat_usd=_liq_eq_sll, executor=self.executor,
                                 )
                                 if intent_id in self.pending_entry_intents:
                                     self.pending_entry_intents[intent_id]["fifo_rank1_verified"] = bool(
@@ -9365,6 +9400,9 @@ class PolymarketLiveHarvester:
                         _rp_t = asyncio.create_task(_repost_outbid_bond1())
                         _rp_tasks.add(_rp_t)
                         _rp_t.add_done_callback(_rp_tasks.discard)
+                        self._record_ft_candidate_funnel(
+                            candidate_box, stage="MAKER_REJECTED", reason="BOND1_OUTBID_REPEGGED", is_maker=True
+                        )
                         return {"executed": False, "reason": "BOND1_OUTBID_REPEGGED", "repeg_px": _rp_px_target}
                     _clob_early_term = bool(
                         candidate_box.pop("_clob_early_terminal_detected", False)
@@ -9471,6 +9509,7 @@ class PolymarketLiveHarvester:
                     else:
                         _now_cd = time.time()
                         retry_cd[dedupe_k] = _now_cd + record_sll_exit_cooldown(self, dedupe_k, buried_cancelled, adverse_cancelled, _is_s2_mkr, _repost_n_in, _now_cd)
+                    self._record_ft_candidate_funnel(candidate_box, stage="MAKER_REJECTED", reason=out_stage, is_maker=True)
                     return {"executed": False, "reason": out_stage}
 
             f_sh = round(matched_sh, 4)
@@ -10265,6 +10304,22 @@ class PolymarketLiveHarvester:
                 await asyncio.to_thread(self.save_state)
         return executed
 
+    def _build_zero_fill_model_reasons(
+        self,
+        by_sleeve: Dict[str, Any],
+        *,
+        now_ts: Optional[float] = None,
+    ) -> Dict[str, Any]:
+        from src.polymarket_research.riskless_protocol_v2_expansion import build_zero_fill_model_reasons_impl
+
+        try:
+            rb_snap = GLOBAL_GOVERNANCE_MANAGER.snapshot.get("riskless_boxes") or {}
+        except Exception:
+            rb_snap = {}
+        return build_zero_fill_model_reasons_impl(
+            self, by_sleeve, data_dir=DATA_DIR, pipeline_root=PIPELINE_ROOT, rb_snap=rb_snap, logger_obj=logger, now_ts=now_ts
+        )
+
     def _snapshot_ft_live_funnel(
         self,
         pend_map: Optional[Dict[str, Any]] = None,
@@ -10274,6 +10329,7 @@ class PolymarketLiveHarvester:
         raw = self.__dict__.setdefault("_ft_live_funnel", {})
         pm = pend_map if isinstance(pend_map, dict) else (getattr(self, "pending_entry_intents", None) or {})
         resting_mkr = sum(1 for v in pm.values() if isinstance(v, dict) and v.get("live_maker_anchor_inflight"))
+        by_sl_copy = dict(raw.get("by_sleeve") or {})
         return {
             "updated_at_utc": now_utc_iso or datetime.now(timezone.utc).isoformat(),
             "candidates_received": int(raw.get("candidates_received", 0) or 0),
@@ -10286,8 +10342,9 @@ class PolymarketLiveHarvester:
             "maker_filled": int(raw.get("maker_filled", 0) or 0),
             "rejected_total": int(raw.get("rejected_total", 0) or 0),
             "resting_maker_slots": int(resting_mkr),
-            "by_sleeve": dict(raw.get("by_sleeve") or {}),
+            "by_sleeve": by_sl_copy,
             "reject_reasons": dict(raw.get("reject_reasons") or {}),
+            "zero_fill_model_reasons": self._build_zero_fill_model_reasons(by_sl_copy),
             "recent_candidates": list(raw.get("recent_candidates") or [])[-25:],
         }
 
@@ -11042,6 +11099,9 @@ class PolymarketLiveHarvester:
                     logger.debug(f"[PUSD-WRAP] periodic check notice: {wrap_exc}")
         if not self.active_positions:
             self._refresh_global_halt()
+            from src.polymarket_research.riskless_protocol_v2_expansion import refresh_idle_clob_open_orders_cache_async
+
+            await refresh_idle_clob_open_orders_cache_async(self, logger)
             return
 
         # 1. Check finalized candle resolutions from stream (binary buffered read)
@@ -11188,7 +11248,7 @@ class PolymarketLiveHarvester:
                     reconcile_zero_cash_matched_exit_closed_records,
                     refresh_clob_open_orders_cache_impl,
                 )
-                refresh_clob_open_orders_cache_impl(self, open_orders)
+                refresh_clob_open_orders_cache_impl(self, open_orders, min_interval_sec=5.0)
                 await asyncio.to_thread(reconcile_zero_cash_matched_exit_closed_records, self)
             except Exception as oo_err:
                 logger.warning(

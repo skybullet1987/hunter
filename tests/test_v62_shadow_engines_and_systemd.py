@@ -60,15 +60,15 @@ class TestSystemdUnitAlignments(unittest.TestCase):
         self.assertIn("Environment=MALLOC_ARENA_MAX=2", rec_txt)
         self.assertIn("CPUWeight=80", rec_txt)
         self.assertIn("IOWeight=80", rec_txt)
-        self.assertIn("MemoryHigh=650M", rec_txt)
-        self.assertIn("MemoryMax=750M", rec_txt)
+        self.assertIn("MemoryHigh=420M", rec_txt)
+        self.assertIn("MemoryMax=512M", rec_txt)
         self.assertIn("MemorySwapMax=0", rec_txt)
 
         a124_txt = (ROOT / "systemd" / "polymarket-alpha124-shadow.service").read_text(encoding="utf-8")
         self.assertIn("Environment=MALLOC_ARENA_MAX=2", a124_txt)
         self.assertIn("CPUWeight=50", a124_txt)
-        self.assertIn("MemoryHigh=950M", a124_txt)
-        self.assertIn("MemoryMax=1100M", a124_txt)
+        self.assertIn("MemoryHigh=550M", a124_txt)
+        self.assertIn("MemoryMax=700M", a124_txt)
         self.assertIn("MemorySwapMax=0", a124_txt)
 
 

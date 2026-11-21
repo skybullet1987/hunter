@@ -762,7 +762,11 @@ def test_gatling_high_vol_machine_gun_s2_live_panel_a_panel_b_xau_d1_and_bundles
     h.executor.prewarm_token_market_cache = lambda **kw: None
     h.executor.invalidate_collateral_cache = lambda: None
     from src.polymarket_research.holistic_strategy_governance import GLOBAL_GOVERNANCE_MANAGER
-    monkeypatch.setitem(GLOBAL_GOVERNANCE_MANAGER.snapshot.get("riskless_boxes", {}), "s2_max_candle_nav_pct", 1.0)
+    _rb_v2 = GLOBAL_GOVERNANCE_MANAGER.snapshot.setdefault("riskless_boxes", {})
+    monkeypatch.setitem(_rb_v2, "s2_max_candle_nav_pct", 1.0)
+    monkeypatch.setitem(_rb_v2, "strict_pure_riskless_mode", False)
+    monkeypatch.setitem(_rb_v2, "enable_s2_twap_lock_live", True)
+    monkeypatch.setitem(_rb_v2, "paused_riskless_sleeves", [])
 
     wtok, ltok = "7" * 28, "8" * 28
     h.executor.get_market_book = lambda tid: (
@@ -1321,27 +1325,33 @@ def test_gatling_4_barrel_unblocking_nr4_s2_bond1_lpcomp1_presplit(tmp_path: Pat
         emit_live_single_leg_lock_candidate=lambda **kw: tkr_s2.append(kw) or True,
         emit_live_single_leg_maker_lock_candidate=lambda **kw: mkr_s2.append(kw) or True,
     )
+    from unittest import mock as _mock_s2
+    from src.polymarket_research.holistic_strategy_governance import GLOBAL_GOVERNANCE_MANAGER
     bk_s2_tkr = {"asks": [{"price": 0.993, "size": 30}], "bids": [{"price": 0.991, "size": 30}]}
     bk_s2_opp = {"asks": [{"price": 0.010, "size": 30}], "bids": [{"price": 0.005, "size": 30}]}
-    maybe_emit_s2_live_locks(
-        dm_s2, spec=s2_spec, k_open=100_000.0, eval_now=now_t, rem_sec=12.0, samples=ticks_s2,
-        off_twap_60=100_250.0, win_side="UP", tok="s2_up", opp_token="s2_dn" if False else None,
-        opp_tok="s2_dn", bk=bk_s2_tkr, bk_opp=bk_s2_opp, bks_s2={"s2_up": bk_s2_tkr, "s2_dn": bk_s2_opp},
-    ) if False else maybe_emit_s2_live_locks(
-        dm_s2, spec=s2_spec, k_open=100_000.0, eval_now=now_t, rem_sec=12.0, samples=ticks_s2,
-        off_twap_60=100_250.0, win_side="UP", tok="s2_up", opp_tok="s2_dn",
-        bk=bk_s2_tkr, bk_opp=bk_s2_opp, bks_s2={"s2_up": bk_s2_tkr, "s2_dn": bk_s2_opp},
-    )
-    assert len(tkr_s2) == 1 and tkr_s2[0]["max_lock_eff_px"] >= 0.9935
-
     bk_s2_mkr = {"asks": [{"price": 0.999, "size": 30}], "bids": [{"price": 0.992, "size": 20}]}
-    maybe_emit_s2_live_locks(
-        dm_s2, spec=s2_spec, k_open=100_000.0, eval_now=now_t, rem_sec=12.0, samples=ticks_s2,
-        off_twap_60=100_250.0, win_side="UP", tok="s2_up", opp_tok="s2_dn",
-        bk=bk_s2_mkr, bk_opp=bk_s2_opp, bks_s2={"s2_up": bk_s2_mkr, "s2_dn": bk_s2_opp},
-        logger_obj=SimpleNamespace(info=lambda *a, **k: None),
-    )
-    assert len(mkr_s2) == 1 and mkr_s2[0]["max_resting_bid"] == 0.994
+    with _mock_s2.patch.dict(
+        GLOBAL_GOVERNANCE_MANAGER.snapshot.setdefault("riskless_boxes", {}),
+        {"strict_pure_riskless_mode": False, "enable_s2_twap_lock_live": True, "paused_riskless_sleeves": []},
+    ):
+        maybe_emit_s2_live_locks(
+            dm_s2, spec=s2_spec, k_open=100_000.0, eval_now=now_t, rem_sec=12.0, samples=ticks_s2,
+            off_twap_60=100_250.0, win_side="UP", tok="s2_up", opp_token="s2_dn" if False else None,
+            opp_tok="s2_dn", bk=bk_s2_tkr, bk_opp=bk_s2_opp, bks_s2={"s2_up": bk_s2_tkr, "s2_dn": bk_s2_opp},
+        ) if False else maybe_emit_s2_live_locks(
+            dm_s2, spec=s2_spec, k_open=100_000.0, eval_now=now_t, rem_sec=12.0, samples=ticks_s2,
+            off_twap_60=100_250.0, win_side="UP", tok="s2_up", opp_tok="s2_dn",
+            bk=bk_s2_tkr, bk_opp=bk_s2_opp, bks_s2={"s2_up": bk_s2_tkr, "s2_dn": bk_s2_opp},
+        )
+        assert len(tkr_s2) == 1 and tkr_s2[0]["max_lock_eff_px"] >= 0.9935
+
+        maybe_emit_s2_live_locks(
+            dm_s2, spec=s2_spec, k_open=100_000.0, eval_now=now_t, rem_sec=12.0, samples=ticks_s2,
+            off_twap_60=100_250.0, win_side="UP", tok="s2_up", opp_tok="s2_dn",
+            bk=bk_s2_mkr, bk_opp=bk_s2_opp, bks_s2={"s2_up": bk_s2_mkr, "s2_dn": bk_s2_opp},
+            logger_obj=SimpleNamespace(info=lambda *a, **k: None),
+        )
+        assert len(mkr_s2) == 1 and mkr_s2[0]["max_resting_bid"] == 0.994
 
     # 3. BOND1 $0.9980 Maker + $0.9975 Taker candidate emission
     cand_out = tmp_path / "cands.jsonl"
@@ -1494,34 +1504,40 @@ def test_gatling_burst_v56_shm_step_hold_s2_and_carry_recycle(tmp_path):
         asset="BTC", horizon="5m", twap_lookback_sec=60, market_id="m_s2", condition_id="c_s2",
         up_token="up_t", down_token="dn_t", fee_rate=0.072, fee_exponent=1.0, neg_risk=False, end_ts=end_ts,
     )
-    maybe_emit_s2_live_locks(
-        dm_s2, spec=spec_s2, k_open=k_open, eval_now=now_f, rem_sec=9.5, samples=sparse_pts, off_twap_60=None,
-        bks_s2={
-            "up_t": {"asks": [{"price": 0.65, "size": 30.0}], "bids": [{"price": 0.64, "size": 30.0}]},
-            "dn_t": {"bids": [{"price": 0.002, "size": 30.0}], "asks": [{"price": 0.35, "size": 30.0}]},
-        },
-        logger_obj=SimpleNamespace(info=lambda *a, **k: None),
-    )
-    assert len(tkr_calls) == 1 and tkr_calls[0]["side_label"] == "UP"
+    from unittest import mock as _mock_s2b
+    from src.polymarket_research.holistic_strategy_governance import GLOBAL_GOVERNANCE_MANAGER
+    with _mock_s2b.patch.dict(
+        GLOBAL_GOVERNANCE_MANAGER.snapshot.setdefault("riskless_boxes", {}),
+        {"strict_pure_riskless_mode": False, "enable_s2_twap_lock_live": True, "paused_riskless_sleeves": []},
+    ):
+        maybe_emit_s2_live_locks(
+            dm_s2, spec=spec_s2, k_open=k_open, eval_now=now_f, rem_sec=9.5, samples=sparse_pts, off_twap_60=None,
+            bks_s2={
+                "up_t": {"asks": [{"price": 0.65, "size": 30.0}], "bids": [{"price": 0.64, "size": 30.0}]},
+                "dn_t": {"bids": [{"price": 0.002, "size": 30.0}], "asks": [{"price": 0.35, "size": 30.0}]},
+            },
+            logger_obj=SimpleNamespace(info=lambda *a, **k: None),
+        )
+        assert len(tkr_calls) == 1 and tkr_calls[0]["side_label"] == "UP"
 
-    maybe_emit_s2_live_locks(
-        dm_s2, spec=spec_s2, k_open=k_open, eval_now=now_f, rem_sec=9.5, samples=sparse_pts, off_twap_60=None,
-        bks_s2={
-            "up_t": {"asks": [{"price": 0.999, "size": 30.0}], "bids": [{"price": 0.996, "size": 30.0}]},
-            "dn_t": {"bids": [{"price": 0.001, "size": 30.0}], "asks": [{"price": 0.004, "size": 30.0}]},
-        },
-        logger_obj=SimpleNamespace(info=lambda *a, **k: None),
-    )
-    assert len(mkr_calls) == 1 and mkr_calls[0]["min_resting_bid"] == 0.80 and mkr_calls[0]["max_resting_bid"] == 0.997
-    maybe_emit_s2_live_locks(
-        dm_s2, spec=spec_s2, k_open=k_open, eval_now=now_f, rem_sec=9.5, samples=sparse_pts, off_twap_60=None,
-        bks_s2={
-            "up_t": {"asks": [{"price": 0.999, "size": 30.0}], "bids": [{"price": 0.64, "size": 30.0}]},
-            "dn_t": {"bids": [{"price": 0.001, "size": 30.0}], "asks": [{"price": 0.36, "size": 30.0}]},
-        },
-        logger_obj=SimpleNamespace(info=lambda *a, **k: None),
-    )
-    assert len(mkr_calls) == 2 and mkr_calls[1]["min_resting_bid"] == 0.50
+        maybe_emit_s2_live_locks(
+            dm_s2, spec=spec_s2, k_open=k_open, eval_now=now_f, rem_sec=9.5, samples=sparse_pts, off_twap_60=None,
+            bks_s2={
+                "up_t": {"asks": [{"price": 0.999, "size": 30.0}], "bids": [{"price": 0.996, "size": 30.0}]},
+                "dn_t": {"bids": [{"price": 0.001, "size": 30.0}], "asks": [{"price": 0.004, "size": 30.0}]},
+            },
+            logger_obj=SimpleNamespace(info=lambda *a, **k: None),
+        )
+        assert len(mkr_calls) == 1 and mkr_calls[0]["min_resting_bid"] == 0.80 and mkr_calls[0]["max_resting_bid"] == 0.997
+        maybe_emit_s2_live_locks(
+            dm_s2, spec=spec_s2, k_open=k_open, eval_now=now_f, rem_sec=9.5, samples=sparse_pts, off_twap_60=None,
+            bks_s2={
+                "up_t": {"asks": [{"price": 0.999, "size": 30.0}], "bids": [{"price": 0.64, "size": 30.0}]},
+                "dn_t": {"bids": [{"price": 0.001, "size": 30.0}], "asks": [{"price": 0.36, "size": 30.0}]},
+            },
+            logger_obj=SimpleNamespace(info=lambda *a, **k: None),
+        )
+        assert len(mkr_calls) == 2 and mkr_calls[1]["min_resting_bid"] == 0.50
 
     # 3. compute_sll_and_carry_gatling_budget separates slow passive carry vs fast Gatling locks
     rb_cfg = {"gatling_enabled": True, "gatling_fast_gun_reserve_usd": 22.50}

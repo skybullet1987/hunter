@@ -3143,6 +3143,13 @@ async def _a124__scan_frontier_v3_sleeves(self: Any, opps_out: List[Dict[str, An
                         "l1_usd": w_cl["l1_usd"], "close_ts": close_cl,
                     })
                     if self._can_emit_zero_loss_math_live("CL1_MULTISPORT_POST_REVIEW_SCORE_CLINCH", close_cl, now, p_model=p_cl):
+                        _cl1_mode_u = str(c_cl.get("mode") or "").upper()
+                        _cl1_det_ver = (
+                            ("FINAL" in _cl1_mode_u)
+                            or float(p_cl) >= 0.999
+                            or ("POST_VAR" in _cl1_mode_u)
+                            or ("POST_CHALLENGE" in _cl1_mode_u)
+                        )
                         self.emit_live_single_leg_lock_candidate(
                             sleeve_source="CL1_MULTISPORT_POST_REVIEW_SCORE_CLINCH",
                             asset=str(c_cl["sport"]).upper(),
@@ -3164,6 +3171,7 @@ async def _a124__scan_frontier_v3_sleeves(self: Any, opps_out: List[Dict[str, An
                             max_opp_bid=0.025,
                             hold_to_maturity=True,
                             p_model=p_cl,
+                            deterministic_clinch_verified=_cl1_det_ver,
                         )
                     await self.open_shadow_position(
                         "CL1_MULTISPORT_POST_REVIEW_SCORE_CLINCH", c_cl["dedupe_key"], c_cl["sport"],

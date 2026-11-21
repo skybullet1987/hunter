@@ -329,10 +329,11 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--fast-cycles", type=int, default=2, help="Number of FAST_CYCLE book refreshes per sweep")
     parser.add_argument("--no-research-cycle", action="store_true", help="Skip trailing RESEARCH_CYCLE")
     parser.add_argument("--inter-cycle-pause", type=float, default=1.5, help="Pause in seconds between fast cycles")
-    parser.add_argument("--max-book-tokens-discovery", type=int, default=1800)
-    parser.add_argument("--max-book-tokens-fast", type=int, default=1100)
-    parser.add_argument("--cold-rotation-tokens", type=int, default=350)
-    parser.add_argument("--max-gamma-pages", type=int, default=950)
+    parser.add_argument("--max-book-tokens-discovery", type=int, default=1200)
+    parser.add_argument("--max-book-tokens-fast", type=int, default=800)
+    parser.add_argument("--cold-rotation-tokens", type=int, default=300)
+    parser.add_argument("--max-gamma-pages", type=int, default=700)
+    parser.add_argument("--max-events", type=int, default=550)
     parser.add_argument("--resume-checkpoint", action="store_true", help="Load prior checkpoint_state.json before running")
     parser.add_argument(
         "--emit-harvester-candidates",
@@ -390,6 +391,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         max_book_tokens_fast_cycle=args.max_book_tokens_fast,
         cold_layer_rotation_tokens=args.cold_rotation_tokens,
         max_gamma_pages=args.max_gamma_pages,
+        max_gamma_events=args.max_events,
         emit_harvester_candidates=bool(args.emit_harvester_candidates),
         harvester_candidates_path=args.harvester_candidates_path,
         harvester_candidate_dedupe_ttl_sec=args.harvester_dedupe_ttl_sec,

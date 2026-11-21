@@ -90,7 +90,7 @@ class TestV83RisklessMachineGunGovernance(unittest.TestCase):
             "enable_wprune1_weather_maker_live",
         ):
             self.assertIs(rb[false_flag], False, false_flag)
-        self.assertIs(rb["enable_s2_twap_lock_live"], True)
+        self.assertIs(rb["enable_s2_twap_lock_live"], False)
         self.assertTrue(0.01 <= float(rb["s2_max_candle_nav_pct"]) <= 0.05)
 
         self.assertTrue(5.0 <= float(rb["bond1_maker_fanout_clip_usd_seed"]) <= 25.0)
@@ -183,16 +183,23 @@ class TestV83RisklessMachineGunGovernance(unittest.TestCase):
             )
         )
 
-        # Non-weather sleeves must NOT require dual_source_wu_metar_verified
-        for sl in ("MKR_LOCK1_POST_CLINCH_REBATE_SWEEPER", "SP2_NBA_ENDGAME_LOCK"):
-            self.assertIsNone(
-                check_strict_pure_riskless_candidate_gate(
-                    harv,
-                    {"box_type": "SINGLE_LEG_MAKER_LOCK", "sleeve_source": sl, "p_model": 1.0},
-                    rb,
-                ),
-                sl,
-            )
+        # Non-weather R0 sleeve passes without dual_source_wu_metar_verified; SP2 guarded R1 is blocked under strict R0
+        self.assertIsNone(
+            check_strict_pure_riskless_candidate_gate(
+                harv,
+                {"box_type": "SINGLE_LEG_MAKER_LOCK", "sleeve_source": "MKR_LOCK1_POST_CLINCH_REBATE_SWEEPER", "p_model": 1.0},
+                rb,
+            ),
+            "MKR_LOCK1_POST_CLINCH_REBATE_SWEEPER",
+        )
+        self.assertIsNotNone(
+            check_strict_pure_riskless_candidate_gate(
+                harv,
+                {"box_type": "SINGLE_LEG_MAKER_LOCK", "sleeve_source": "SP2_NBA_ENDGAME_LOCK", "p_model": 1.0},
+                rb,
+            ),
+            "SP2_NBA_ENDGAME_LOCK",
+        )
 
         # Synth-split / rollback-verified C1_SPLIT_AND_SELL_OVERROUND passes; unsplit CTF_OVERROUND still quarantined
         self.assertEqual(

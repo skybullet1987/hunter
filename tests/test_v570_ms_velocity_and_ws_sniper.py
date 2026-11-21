@@ -644,11 +644,11 @@ class TestV570MsVelocityAndWsSniper(unittest.TestCase):
         self.assertEqual(act_hold, "OK")
         self.assertIsNone(rp_hold)
 
-        # Genuine sub-cent order on L2 ($0.991) or WS tick_size_change (0.001) unlocks 0.001 immediately
-        unlocked_l2 = sync_harvester_sll_enforced_tick(
+        # 3-decimal L2 ($0.991) MUST NOT pop active _clob_400_tick_until 0.01 pin; only explicit WS tick_size_change (0.001) unlocks 0.001
+        preserved_pin = sync_harvester_sll_enforced_tick(
             ex, ws, tok_zec, 0.01, bk_wc={"bids": [{"price": "0.991", "size": "40"}], "asks": []}
         )
-        self.assertAlmostEqual(unlocked_l2, 0.001, places=6)
+        self.assertAlmostEqual(preserved_pin, 0.01, places=6)
 
         ex._evict_tick_size_if_tick_err(tok_zec, "price 0.991 breaks minimum tick size rule 0.01")
         ex.update_ws_tick_size(tok_zec, 0.001)

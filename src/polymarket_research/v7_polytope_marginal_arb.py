@@ -1257,6 +1257,42 @@ def _lp_solution_to_candidate(
     return cand, n_clob, is_atomic
 
 
+def _poly_void_yes(m: PolytopeMarketSpec) -> float:
+    tag_m = str(m.cancel_rule_tag or "").strip().upper()
+    if tag_m in {"NEGRISK_YES", "CANCEL_RESOLVES_YES"} or bool(m.is_other_outcome):
+        return 1.0
+    if tag_m in {"NEGRISK_NO", "CANCEL_RESOLVES_NO", "CANCEL_RESOLVES_NEITHER"} or (
+        bool(m.is_negrisk) and tag_m in {"", "50_50"}
+    ):
+        return 0.0
+    return 0.5
+
+
+def _analyze_cancellation_units(
+    m_list: Sequence[PolytopeMarketSpec],
+) -> Tuple[bool, List[List[int]], List[float]]:
+    nr_groups = {str(m.negrisk_group_id).strip() for m in m_list if str(m.negrisk_group_id).strip()}
+    has_divergent = any(str(m.cancel_rule_tag).strip().upper() == "DIVERGENT" for m in m_list)
+    all_atomic_tag = all(str(m.cancel_rule_tag).strip().upper() == "ATOMIC_COHORT" for m in m_list)
+    all_shared_negrisk = (
+        all(bool(m.is_negrisk) and bool(str(m.negrisk_group_id).strip()) for m in m_list)
+        and len(nr_groups) == 1
+    )
+    is_atomic_cohort = (len(m_list) <= 1) or (not has_divergent and (all_shared_negrisk or all_atomic_tag))
+    units_map: Dict[str, List[int]] = {}
+    for idx_m, m in enumerate(m_list):
+        gid_m = str(m.negrisk_group_id or "").strip()
+        tag_m = str(m.cancel_rule_tag or "").strip().upper()
+        if bool(m.is_negrisk) and gid_m and not bool(m.neg_risk_augmented) and tag_m != "DIVERGENT":
+            u_key = f"NR:{gid_m}"
+        else:
+            u_key = f"M:{idx_m}"
+        units_map.setdefault(u_key, []).append(idx_m)
+    units = list(units_map.values())
+    void_yes_vec = [_poly_void_yes(m) for m in m_list]
+    return is_atomic_cohort, units, void_yes_vec
+
+
 def _ensure_polytope_void_states(
     markets: Sequence[PolytopeMarketSpec],
     states: Sequence[StateSpec],
@@ -1267,20 +1303,14 @@ def _ensure_polytope_void_states(
     any market is `neg_risk_augmented` or `not is_exhaustive_negrisk`, and when `markets` is NOT
     an atomic single-NegRisk cohort (`is_negrisk` with a single shared non-empty `negrisk_group_id`,
     or `cancel_rule_tag == 'ATOMIC_COHORT'`, and no `DIVERGENT` tag), injects deduplicated
-    independent partial `0.5`-void perturbations.
+    independent partial void perturbations (single-unit & single-contract first, then complements,
+    then multi-unit subsets).
     """
     m_list = list(markets)
     if not m_list:
         return list(states)
 
-    nr_groups = {str(m.negrisk_group_id).strip() for m in m_list if str(m.negrisk_group_id).strip()}
-    has_divergent = any(str(m.cancel_rule_tag).strip().upper() == "DIVERGENT" for m in m_list)
-    all_atomic_tag = all(str(m.cancel_rule_tag).strip().upper() == "ATOMIC_COHORT" for m in m_list)
-    all_shared_negrisk = (
-        all(bool(m.is_negrisk) and bool(str(m.negrisk_group_id).strip()) for m in m_list)
-        and len(nr_groups) == 1
-    )
-    is_atomic_cohort = (len(m_list) <= 1) or (not has_divergent and (all_shared_negrisk or all_atomic_tag))
+    is_atomic_cohort, units, void_yes_vec = _analyze_cancellation_units(m_list)
     needs_unlisted_outside_state = any(
         bool(m.neg_risk_augmented) or not bool(m.is_exhaustive_negrisk) for m in m_list
     )
@@ -1317,6 +1347,30 @@ def _ensure_polytope_void_states(
                 )
             )
 
+    has_negrisk_cancel = any(
+        bool(m.is_negrisk)
+        or str(m.cancel_rule_tag).strip().upper()
+        in {"NEGRISK_NO", "NEGRISK_YES", "CANCEL_RESOLVES_NO", "CANCEL_RESOLVES_YES", "CANCEL_RESOLVES_NEITHER"}
+        for m in m_list
+    )
+    if has_negrisk_cancel:
+        void_nr_map: Dict[str, float] = {}
+        for m, vy_m in zip(m_list, void_yes_vec):
+            void_nr_map[m.yes_token_id] = vy_m
+            void_nr_map[m.no_token_id] = 1.0 - vy_m
+        void_nr_sig = _sig(void_nr_map)
+        if void_nr_sig not in seen:
+            seen.add(void_nr_sig)
+            out.append(
+                StateSpec(
+                    state_id="VOID_NEGRISK_EVENT_CANCEL",
+                    instrument_payouts=void_nr_map,
+                    probability=0.0,
+                    is_edge_or_void_state=True,
+                    description="Simultaneous NegRisk event cancellation (YES=0.0/NO=1.0, Other YES=1.0)",
+                )
+            )
+
     void_all_map: Dict[str, float] = {}
     for yt, nt in tok_pairs:
         void_all_map[yt] = 0.5
@@ -1336,52 +1390,103 @@ def _ensure_polytope_void_states(
 
     if not is_atomic_cohort:
         base_states = [st for st in out if not st.is_edge_or_void_state]
+        n_m = len(tok_pairs)
+        has_divergent_any = any(str(m.cancel_rule_tag or "").strip().upper() == "DIVERGENT" for m in m_list)
         pv_count = 0
+        max_pv = 600
+
+        def _append_pv(pmap: Dict[str, float], desc: str) -> bool:
+            nonlocal pv_count
+            if pv_count >= max_pv:
+                return False
+            sg = _sig(pmap)
+            if sg in seen:
+                return True
+            seen.add(sg)
+            pv_count += 1
+            out.append(
+                StateSpec(
+                    state_id=f"PARTIAL_VOID_{pv_count}",
+                    instrument_payouts=pmap,
+                    probability=0.0,
+                    is_edge_or_void_state=True,
+                    description=desc,
+                )
+            )
+            return pv_count < max_pv
+
+        # Pass 1: Single-unit & single-contract perturbations FIRST (never starved by complements at max_pv)
         for st in base_states:
-            if pv_count >= 180:
+            if pv_count >= max_pv:
                 break
-            n_m = len(tok_pairs)
+            if len(units) >= 2:
+                for u_members in units:
+                    pmap_u = dict(st.instrument_payouts)
+                    for j_idx in u_members:
+                        yj, nj = tok_pairs[j_idx]
+                        pmap_u[yj] = void_yes_vec[j_idx]
+                        pmap_u[nj] = 1.0 - void_yes_vec[j_idx]
+                    if not _append_pv(pmap_u, "Independent unit-level void perturbation"):
+                        break
+            if pv_count >= max_pv:
+                break
             for k_idx in range(n_m):
                 pmap_single = dict(st.instrument_payouts)
                 yk, nk = tok_pairs[k_idx]
-                pmap_single[yk] = 0.5
-                pmap_single[nk] = 0.5
-                sg_single = _sig(pmap_single)
-                if sg_single not in seen:
-                    seen.add(sg_single)
-                    pv_count += 1
-                    out.append(
-                        StateSpec(
-                            state_id=f"PARTIAL_VOID_{pv_count}",
-                            instrument_payouts=pmap_single,
-                            probability=0.0,
-                            is_edge_or_void_state=True,
-                            description="Independent single-market 50-50 void perturbation",
-                        )
-                    )
-                    if pv_count >= 180:
+                pmap_single[yk] = void_yes_vec[k_idx]
+                pmap_single[nk] = 1.0 - void_yes_vec[k_idx]
+                if not _append_pv(pmap_single, "Independent single-market cancel void perturbation"):
+                    break
+                if has_divergent_any:
+                    pmap_div = dict(st.instrument_payouts)
+                    pmap_div[yk] = 0.5
+                    pmap_div[nk] = 0.5
+                    if not _append_pv(pmap_div, "Independent single-market divergent 50-50 void perturbation"):
                         break
-                if n_m <= 6:
+
+        # Pass 2: Complement-of-unit & n_m <= 6 complement-of-contract perturbations
+        for st in base_states:
+            if pv_count >= max_pv:
+                break
+            if len(units) >= 2:
+                for u_members in units:
+                    u_set = set(u_members)
+                    pmap_uc = dict(st.instrument_payouts)
+                    for j_idx, (yj, nj) in enumerate(tok_pairs):
+                        if j_idx not in u_set:
+                            pmap_uc[yj] = void_yes_vec[j_idx]
+                            pmap_uc[nj] = 1.0 - void_yes_vec[j_idx]
+                    if not _append_pv(pmap_uc, "Independent complement-of-unit void perturbation"):
+                        break
+            if pv_count >= max_pv:
+                break
+            if n_m <= 6:
+                for k_idx in range(n_m):
                     pmap_comp = dict(st.instrument_payouts)
                     for j_idx, (yj, nj) in enumerate(tok_pairs):
                         if j_idx != k_idx:
-                            pmap_comp[yj] = 0.5
-                            pmap_comp[nj] = 0.5
-                    sg_comp = _sig(pmap_comp)
-                    if sg_comp not in seen:
-                        seen.add(sg_comp)
-                        pv_count += 1
-                        out.append(
-                            StateSpec(
-                                state_id=f"PARTIAL_VOID_{pv_count}",
-                                instrument_payouts=pmap_comp,
-                                probability=0.0,
-                                is_edge_or_void_state=True,
-                                description="Independent multi-market 50-50 void perturbation",
-                            )
-                        )
-                        if pv_count >= 180:
-                            break
+                            pmap_comp[yj] = void_yes_vec[j_idx]
+                            pmap_comp[nj] = 1.0 - void_yes_vec[j_idx]
+                    if not _append_pv(pmap_comp, "Independent multi-market cancel void perturbation"):
+                        break
+
+        # Pass 3: Multi-unit subset voids for 4 <= len(units) <= 6
+        if 4 <= len(units) <= 6 and pv_count < max_pv:
+            for st in base_states:
+                if pv_count >= max_pv:
+                    break
+                for mask in range(1, (1 << len(units)) - 1):
+                    if bin(mask).count("1") in (1, len(units) - 1):
+                        continue
+                    pmap_sub = dict(st.instrument_payouts)
+                    for ui in range(len(units)):
+                        if (mask >> ui) & 1:
+                            for j_idx in units[ui]:
+                                yj, nj = tok_pairs[j_idx]
+                                pmap_sub[yj] = void_yes_vec[j_idx]
+                                pmap_sub[nj] = 1.0 - void_yes_vec[j_idx]
+                    if not _append_pv(pmap_sub, "Independent multi-unit subset void perturbation"):
+                        break
     return out
 
 
@@ -1653,6 +1758,204 @@ def _verify_and_simulate_fok_lot_safe(
     return None
 
 
+def _find_adversarial_unit_subset_void_state(
+    markets: Sequence[PolytopeMarketSpec],
+    states: Sequence[StateSpec],
+    net_tok: Mapping[str, float],
+    cash_flow_usd: float,
+    claimed_min_net_usd: float,
+    per_state_cash_base: Optional[Mapping[str, float]] = None,
+) -> Optional[StateSpec]:
+    m_list = list(markets)
+    if len(m_list) <= 1:
+        return None
+    is_atomic_cohort, units, void_yes_vec = _analyze_cancellation_units(m_list)
+    if is_atomic_cohort or len(units) < 2:
+        return None
+    base_states = [st for st in states if not st.is_edge_or_void_state]
+    if not base_states:
+        return None
+
+    tok_pairs = [(m.yes_token_id, m.no_token_id) for m in m_list]
+    ordered_toks = [t for pair in tok_pairs for t in pair]
+
+    def _sig(payouts: Mapping[str, float]) -> Tuple[float, ...]:
+        return tuple(round(float(payouts.get(t, 0.0)), 6) for t in ordered_toks)
+
+    existing_sigs = {_sig(st.instrument_payouts) for st in states}
+    existing_ids = {st.state_id for st in states}
+
+    unit_void_pay: List[float] = []
+    for u_members in units:
+        pv = 0.0
+        for j_idx in u_members:
+            yj, nj = tok_pairs[j_idx]
+            vy = void_yes_vec[j_idx]
+            pv += float(net_tok.get(yj, 0.0)) * vy + float(net_tok.get(nj, 0.0)) * (1.0 - vy)
+        unit_void_pay.append(pv)
+
+    best_net = float("inf")
+    best_st: Optional[StateSpec] = None
+    best_mask = 0
+    full_mask = (1 << len(units)) - 1
+    for st in base_states:
+        cash_base = float(
+            per_state_cash_base.get(st.state_id, cash_flow_usd - float(st.extra_settlement_cost_usd))
+            if per_state_cash_base is not None
+            else (cash_flow_usd - float(st.extra_settlement_cost_usd))
+        )
+        tot = cash_base
+        u_mask = 0
+        for ui, u_members in enumerate(units):
+            p_st = 0.0
+            for j_idx in u_members:
+                yj, nj = tok_pairs[j_idx]
+                p_st += (
+                    float(net_tok.get(yj, 0.0)) * float(st.instrument_payouts.get(yj, 0.0))
+                    + float(net_tok.get(nj, 0.0)) * float(st.instrument_payouts.get(nj, 0.0))
+                )
+            p_vd = unit_void_pay[ui]
+            if p_vd < p_st - 1e-9:
+                tot += p_vd
+                u_mask |= (1 << ui)
+            else:
+                tot += p_st
+        if u_mask == 0 or u_mask == full_mask:
+            continue
+        if tot < best_net:
+            best_net = tot
+            best_st = st
+            best_mask = u_mask
+
+    if best_st is None:
+        return None
+    if not (best_net < float(claimed_min_net_usd) - 1e-5 or (best_net <= 1e-6 and float(claimed_min_net_usd) > 0.0)):
+        return None
+
+    pmap = dict(best_st.instrument_payouts)
+    for ui, u_members in enumerate(units):
+        if (best_mask >> ui) & 1:
+            for j_idx in u_members:
+                yj, nj = tok_pairs[j_idx]
+                pmap[yj] = void_yes_vec[j_idx]
+                pmap[nj] = 1.0 - void_yes_vec[j_idx]
+    if _sig(pmap) in existing_sigs:
+        return None
+    sid = f"ADV_UNIT_VOID_{best_st.state_id}_M{best_mask:x}"
+    if sid in existing_ids:
+        sid = f"{sid}_{len(existing_ids)}"
+    return StateSpec(
+        state_id=sid,
+        instrument_payouts=pmap,
+        probability=0.0,
+        is_edge_or_void_state=True,
+        description=f"Adversarial O(U) unit-subset void from {best_st.state_id} mask=0x{best_mask:x}",
+    )
+
+
+def _cand_net_tokens_at_q(cand: CandidateStructure, q_opt: float) -> Dict[str, float]:
+    tok_net: Dict[str, float] = {}
+    for lg in cand.legs:
+        q_leg = q_opt * float(lg.weight)
+        if lg.action_type in (ActionType.BUY_CLOB, ActionType.USE_INVENTORY):
+            tok_net[lg.instrument_id] = tok_net.get(lg.instrument_id, 0.0) + q_leg
+        elif lg.action_type == ActionType.SELL_CLOB:
+            tok_net[lg.instrument_id] = tok_net.get(lg.instrument_id, 0.0) - q_leg
+        elif lg.action_type == ActionType.CTF_SPLIT:
+            for tid in lg.related_instrument_ids:
+                tok_net[tid] = tok_net.get(tid, 0.0) + q_leg
+        elif lg.action_type == ActionType.CTF_MERGE:
+            for tid in lg.related_instrument_ids:
+                tok_net[tid] = tok_net.get(tid, 0.0) - q_leg
+        elif lg.action_type == ActionType.NEGRISK_CONVERT:
+            omc = 1.0 - min(0.25, max(0.0, float(lg.negrisk_fee_bips) / 10_000.0))
+            for tid in lg.burned_no_instrument_ids:
+                tok_net[tid] = tok_net.get(tid, 0.0) - q_leg
+            for tid in lg.minted_yes_instrument_ids:
+                tok_net[tid] = tok_net.get(tid, 0.0) + q_leg * omc
+    return tok_net
+
+
+def _proof_cash_bases(proof: ArbitrageProofObject) -> Tuple[Dict[str, float], float]:
+    per_state_cash = {
+        sb.state_id: (
+            float(sb.certain_cash_flows_usd)
+            - float(sb.acquisition_costs_usd)
+            - float(sb.fees_usd)
+            - float(sb.conversion_costs_usd)
+            - float(sb.settlement_costs_usd)
+        )
+        for sb in proof.state_payoffs
+    }
+    cb = proof.cost_breakdown
+    default_cash = (
+        float(cb.certain_cash_flows_usd)
+        - float(cb.acquisition_costs_usd)
+        - float(cb.taker_fees_usd)
+        - float(cb.conversion_costs_usd)
+        - float(cb.gas_costs_usd)
+        - float(cb.lockup_capital_cost_usd)
+        - float(cb.settlement_costs_usd)
+    )
+    return per_state_cash, default_cash
+
+
+def _verify_polytope_cand_with_unit_subset_voids(
+    cand: CandidateStructure,
+    books: Mapping[str, InstrumentOrderBook],
+    holdings: Optional[Mapping[str, InventoryHolding]],
+    ver: UniversalArbVerifier,
+    markets: Sequence[PolytopeMarketSpec],
+    active_states: List[StateSpec],
+) -> Tuple[CandidateStructure, Optional[ArbitrageProofObject]]:
+    cur_cand = cand
+    cur_proof = _verify_and_simulate_fok_lot_safe(cur_cand, books, holdings, ver)
+    for _ in range(32):
+        if (
+            cur_proof is None
+            or not cur_proof.is_mathematically_proven_arb
+            or cur_proof.min_state_net_payoff_usd <= 0.0
+        ):
+            return cur_cand, cur_proof
+        tok_net = _cand_net_tokens_at_q(cur_cand, float(cur_proof.optimal_executable_quantity))
+        per_state_cash, default_cash = _proof_cash_bases(cur_proof)
+        bad_void = _find_adversarial_unit_subset_void_state(
+            markets,
+            cur_cand.states,
+            tok_net,
+            default_cash,
+            float(cur_proof.min_state_net_payoff_usd),
+            per_state_cash_base=per_state_cash,
+        )
+        if bad_void is None:
+            return cur_cand, cur_proof
+        if all(s.state_id != bad_void.state_id for s in active_states):
+            active_states.append(bad_void)
+        cur_cand = replace(cur_cand, states=tuple(cur_cand.states) + (bad_void,))
+        cur_proof = _verify_and_simulate_fok_lot_safe(cur_cand, books, holdings, ver)
+
+    if (
+        cur_proof is not None
+        and cur_proof.is_mathematically_proven_arb
+        and cur_proof.min_state_net_payoff_usd > 0.0
+    ):
+        tok_net = _cand_net_tokens_at_q(cur_cand, float(cur_proof.optimal_executable_quantity))
+        per_state_cash, default_cash = _proof_cash_bases(cur_proof)
+        if (
+            _find_adversarial_unit_subset_void_state(
+                markets,
+                cur_cand.states,
+                tok_net,
+                default_cash,
+                float(cur_proof.min_state_net_payoff_usd),
+                per_state_cash_base=per_state_cash,
+            )
+            is not None
+        ):
+            return cur_cand, None
+    return cur_cand, cur_proof
+
+
 def solve_marginal_polytope_arb(
     *,
     component_id: str,
@@ -1671,13 +1974,22 @@ def solve_marginal_polytope_arb(
     End-to-end Marginal Polytope Arbitrage Solver on a correlated component `(markets, states)`:
       1. Optionally computes Bregman-KL Frank-Wolfe projection `D_KL(mu* || p_mid)` against valid `states`.
       2. Solves the exact piecewise-linear L2 Super-Replication LP (with optional Lazy Cutting-Plane
-         state generation if `cutting_plane_worst_state_oracle` discovers missing exponential states).
+         state generation if `cutting_plane_worst_state_oracle` discovers missing exponential states, plus
+         exact `O(U)` adversarial unit-subset void separation).
       3. Extracts both the unrestricted optimal portfolio AND (if `>= 3` CLOB legs) searches minimal
          2-token projections to produce `D-007` sub-`$500` live-eligible structures when possible.
       4. Verifies every portfolio through `UniversalArbVerifier.verify_and_simulate(...)` across all states.
     """
     ver = verifier or UniversalArbVerifier()
     if not markets or not states:
+        return []
+    if any(
+        str(m.cancel_rule_tag or "").strip().upper() not in {
+            "", "50_50", "NEGRISK_NO", "NEGRISK_YES",
+            "CANCEL_RESOLVES_NO", "CANCEL_RESOLVES_YES", "CANCEL_RESOLVES_NEITHER", "ATOMIC_COHORT",
+        }
+        for m in markets
+    ):
         return []
 
     active_states: List[StateSpec] = _ensure_polytope_void_states(markets, states)
@@ -1701,13 +2013,15 @@ def solve_marginal_polytope_arb(
         vertices = [[float(st.instrument_payouts.get(yid, 0.0)) for yid in yes_ids] for st in active_states]
         fw_res = frank_wolfe_polytope_projection(p_mids, vertices)
 
-    # 2. Full-component LP with optional Cutting-Plane worst-state expansion
+    # 2. Full-component LP with exact O(U) unit-subset void cuts + optional external Cutting-Plane oracle
     cut_iters = 0
+    ext_cut_iters = 0
+    max_unit_void_cuts = max(max_cutting_planes, 64)
     sol: Optional[LPSolution] = None
     var_meta: List[Dict[str, Any]] = []
     worst_profit = 0.0
 
-    for _cp in range(max_cutting_planes + 1):
+    for _cp in range(max_cutting_planes + max_unit_void_cuts + 1):
         sol, var_meta, worst_profit = _solve_l2_polytope_lp_internal(
             markets=markets,
             books=books,
@@ -1717,39 +2031,66 @@ def solve_marginal_polytope_arb(
             negrisk_fee_bips=negrisk_fee_bips,
             fee_deduction_mode=ver.config.fee_deduction_mode,
         )
-        if sol.status != "OPTIMAL" or worst_profit <= 1e-4 or cutting_plane_worst_state_oracle is None:
+        if sol.status != "OPTIMAL" or worst_profit <= 1e-4:
             break
-        # Compute net token holdings per instrument from LP solution and ask oracle for worst valid state
+        # Compute net token holdings per instrument and immediate cash flow from LP solution
         net_tok: Dict[str, float] = {}
+        cash_flow = 0.0
         for v_id, meta in enumerate(var_meta):
             q = float(sol.x[v_id])
             if q <= 1e-6:
                 continue
             k = meta["kind"]
-            if k in ("BUY_CLOB", "USE_INVENTORY"):
+            if k == "BUY_CLOB":
                 net_tok[meta["token_id"]] = net_tok.get(meta["token_id"], 0.0) + q
+                cash_flow -= q * float(meta.get("net_cost_ps", 0.0))
+            elif k == "USE_INVENTORY":
+                net_tok[meta["token_id"]] = net_tok.get(meta["token_id"], 0.0) + q
+                cash_flow -= q * float(meta.get("cost_basis_ps", 0.0))
             elif k == "SELL_CLOB":
                 net_tok[meta["token_id"]] = net_tok.get(meta["token_id"], 0.0) - q
+                cash_flow += q * float(meta.get("net_proceeds_ps", 0.0))
             elif k == "CTF_SPLIT":
                 net_tok[meta["yes_token_id"]] = net_tok.get(meta["yes_token_id"], 0.0) + q
                 net_tok[meta["no_token_id"]] = net_tok.get(meta["no_token_id"], 0.0) + q
+                cash_flow -= q
             elif k == "CTF_MERGE":
                 net_tok[meta["yes_token_id"]] = net_tok.get(meta["yes_token_id"], 0.0) - q
                 net_tok[meta["no_token_id"]] = net_tok.get(meta["no_token_id"], 0.0) - q
+                cash_flow += q
             elif k == "NEGRISK_Z":
                 omc = float(meta.get("one_minus_c", 1.0 - min(0.5, max(0, int(negrisk_fee_bips)) / 10_000.0)))
                 for ytid in meta.get("yes_token_ids", ()):
                     net_tok[ytid] = net_tok.get(ytid, 0.0) + q * omc
+                cash_flow -= q * omc
             elif k == "NEGRISK_U":
                 omc = float(meta.get("one_minus_c", 1.0 - min(0.5, max(0, int(negrisk_fee_bips)) / 10_000.0)))
                 net_tok[meta["no_token_id"]] = net_tok.get(meta["no_token_id"], 0.0) - q
                 net_tok[meta["yes_token_id"]] = net_tok.get(meta["yes_token_id"], 0.0) - q * omc
+                cash_flow += q * omc
+
+        if cut_iters < max_unit_void_cuts:
+            bad_void = _find_adversarial_unit_subset_void_state(
+                markets,
+                active_states,
+                net_tok,
+                cash_flow,
+                worst_profit,
+            )
+            if bad_void is not None:
+                active_states = active_states + [bad_void]
+                cut_iters += 1
+                continue
+
+        if cutting_plane_worst_state_oracle is None or ext_cut_iters >= max_cutting_planes:
+            break
         bad_state = cutting_plane_worst_state_oracle(net_tok)
         if bad_state is None:
             break
         if any(s.state_id == bad_state.state_id for s in active_states):
             break
         active_states = _ensure_polytope_void_states(markets, active_states + [bad_state])
+        ext_cut_iters += 1
         cut_iters += 1
 
     out: List[PolytopeCandidateResult] = []
@@ -1787,7 +2128,9 @@ def solve_marginal_polytope_arb(
         if conv is None:
             continue
         cand_p, n_clob_p, is_atom_p = conv
-        proof_p = _verify_and_simulate_fok_lot_safe(cand_p, books, holdings, ver)
+        cand_p, proof_p = _verify_polytope_cand_with_unit_subset_voids(
+            cand_p, books, holdings, ver, markets, active_states
+        )
         if proof_p is None:
             continue
         res_p = PolytopeCandidateResult(
@@ -1852,7 +2195,9 @@ def solve_marginal_polytope_arb(
                             if c2_t is None:
                                 continue
                             cand2, nc2, isa2 = c2_t
-                            pr2 = _verify_and_simulate_fok_lot_safe(cand2, books, holdings, ver)
+                            cand2, pr2 = _verify_polytope_cand_with_unit_subset_voids(
+                                cand2, books, holdings, ver, markets, active_states
+                            )
                             if pr2 is not None and pr2.is_mathematically_proven_arb and pr2.four_value_ledger.executable_l2_net_usd > 0.0:
                                 if best_2_res is None or pr2.four_value_ledger.executable_l2_net_usd > best_2_res.proof.four_value_ledger.executable_l2_net_usd:
                                     best_2_res = PolytopeCandidateResult(

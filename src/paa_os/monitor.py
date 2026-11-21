@@ -181,7 +181,6 @@ class PAAMonitor:
             "polymarket-paa-daily-report.timer",
             "polymarket-paa-weekly-review.timer",
             "polymarket-telemetry-compactor.timer",
-            "polymarket-cross-venue-shadow-watchdog.timer",
         )
         for u in expected_units:
             if not (user_unit_dir / u).exists():
@@ -545,7 +544,7 @@ class PAAMonitor:
             ttl_sec=svc_ttl,
             revalidation_rule="RECHECK_SYSTEMD_EVERY_60S",
         )
-        if check_network and rtt_ms > 0:
+        if check_network and rtt_ms is not None and rtt_ms > 0:
             self.db.upsert_verified_fact(
                 fact_key="clob.rest_time_rtt_ms",
                 category="EXCHANGE_OBSERVATION",

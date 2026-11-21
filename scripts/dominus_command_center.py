@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
 """
-DOMINUS — RISKLESS PAA COMMAND CENTER v6.3 (24/7 Zero-Overhead Local Web Dashboard & CLI).
+DOMINUS — STRICT-R0 RISKLESS PAA COMMAND CENTER v7.0 (24/7 Zero-Overhead Local Web Dashboard & CLI).
 
 Replaces heavy VM Chrome Remote Desktop (which consumed ~1.74 GB RAM + ~45% CPU on
 kraken-finland) with an institutional local command center at http://127.0.0.1:8787 that
 fetches bounded read-only JSON snapshots over SSH using 0 MB persistent VM RAM (<20 MiB transient probe RSS).
 
-v6.3 Full-Throttle Architecture:
-  - Explicit 3-NAV Triad ($48.70 Guaranteed Floor NAV, $48.83 Mark-to-Bid NAV, $99.21 Book Equity incl. $50.51 frozen KMIA), 4/4 Disputed KMIA D-001 Non-Interference Gate, & 7.04 bps/hr ($0.822/d) Finland VM Hurdle
+v7.0 Strict-R0 Full-Throttle Architecture:
+  - Strict Zero-Loss R0 Lock (worst-case payoff >= $0): SP2_NBA_ENDGAME_LOCK, B2_BARRIER_NO_LOCK, S2_EXACT_TWAP_LOCK & S2_RTDS_EXACT_TWAP_INTEGRATOR disabled; 3-NAV Triad converged & SCALE tier active
   - Full-Throttle 14-Family (A..N) Universe Census & Sweep Telemetry (polymarket-full-throttle-sweep.{service,timer}, 19k+ events / 375k+ markets / 401k+ tokens, CLASS_A..E, Rule Traps Blocked, <=50 bps Dormant Watchlist)
-  - Strict Principle-8 Non-Conflated Strategy Performance Matrix: Real On-Chain Wallet Trading vs Realistic Forward Shadow across FT_* Live Bridge, Family L Hedged Maker, BOND1, CAL1, COND1, C1, D1, NR_M1/NR2, MKR_LOCK1 & Stage G Cross-Venue
-  - Alpha-124 v5.2 Live Catalog & IPC Funnel + Empirical P25 / P50 / P75 Daily Compounding Projections & Milestone ETAs ($150, $253, $500, $5,000)
+  - Strict Principle-8 Non-Conflated Strategy Performance Matrix: Real On-Chain Wallet Trading vs Realistic Forward Shadow across all Pure-R0 sleeves (incl. B3_BARRIER_MONO_BOX, V7_MBKT_INTERVAL_PARTITION, V7_FRECHET_POLYTOPE_ARB, V7_POLYTOPE_LP_ARB, GAS_CROSS_HORIZON_AND_LADDER_R0, WX_HIGH_LOW_NEGRISK_CORRIDOR_R0, UMA_READY1_LIVENESS_PRIORITY)
+  - Zero-Fill Model Audit, Fresh CLOB Open-Orders Cache Telemetry, Host MemorySwapMax=0B / OOM Health & Protected Stage G Cross-Venue Status
 
 Usage:
   # Launch 24/7 auto-refreshing browser dashboard on Windows:
@@ -93,6 +93,32 @@ def _to_unix(val):
     dt = _to_ottawa_dt(val)
     return dt.timestamp() if dt is not None else None
 
+def _as_dict(val):
+    return val if isinstance(val, dict) else {}
+
+def _as_list(val):
+    return val if isinstance(val, list) else []
+
+def _safe_float(val, default=0.0):
+    if val is None or isinstance(val, bool):
+        return default
+    try:
+        v = float(val)
+        return v if math.isfinite(v) else default
+    except (TypeError, ValueError):
+        return default
+
+def _safe_int(val, default=0):
+    if val is None or isinstance(val, bool):
+        return default
+    if isinstance(val, int):
+        return val
+    try:
+        v = float(val)
+        return int(v) if math.isfinite(v) else default
+    except (TypeError, ValueError, OverflowError):
+        return default
+
 def _is_raw_stub_title(t):
     s = str(t or "").strip()
     return (not s) or s.startswith("Token ") or s.startswith("SPORTS_") or s.startswith("SINGLE_LEG_")
@@ -159,7 +185,7 @@ out = {
     "fetched_at_et": _now_et.strftime("%Y-%m-%d %H:%M:%S %Z"),
     "ottawa_tz_abbr": _now_et.strftime("%Z"),
     "unix_ts": time.time(),
-    "dashboard_version": "6.3.0",
+    "dashboard_version": "7.0.0",
 }
 
 # 1. Host load & memory
@@ -222,17 +248,19 @@ strat_cfg = {}
 cfg_path = root / "config/polymarket_strategy_and_risk.json"
 if cfg_path.exists():
     try:
-        strat_cfg = json.loads(cfg_path.read_text())
+        strat_cfg = json.loads(cfg_path.read_text(encoding="utf-8", errors="replace"))
     except Exception:
         strat_cfg = {}
+if not isinstance(strat_cfg, dict):
+    strat_cfg = {}
 out["strategy_config"] = {
     "schema_version": strat_cfg.get("schema_version", "5.5.0"),
-    "directional": strat_cfg.get("directional") or {},
-    "routing": strat_cfg.get("routing") or {},
-    "exit_supervisor": strat_cfg.get("exit_supervisor") or {},
-    "risk_controller": strat_cfg.get("risk_controller") or {},
-    "sizing_tiers": strat_cfg.get("sizing_tiers") or {},
-    "riskless_boxes": strat_cfg.get("riskless_boxes") or {},
+    "directional": _as_dict(strat_cfg.get("directional")),
+    "routing": _as_dict(strat_cfg.get("routing")),
+    "exit_supervisor": _as_dict(strat_cfg.get("exit_supervisor")),
+    "risk_controller": _as_dict(strat_cfg.get("risk_controller")),
+    "sizing_tiers": _as_dict(strat_cfg.get("sizing_tiers")),
+    "riskless_boxes": _as_dict(strat_cfg.get("riskless_boxes")),
 }
 svc_map = {}
 _ft_sysd = {
@@ -243,7 +271,7 @@ _ft_sysd = {
     "result": "unknown",
     "exec_main_status": None,
     "memory_peak_mib": None,
-    "memory_max_mib": 220.0,
+    "memory_max_mib": 384.0,
     "cgroup_memory_ok": True,
     "swapless_180mib_ok": True,
     "last_start_utc": "",
@@ -255,6 +283,73 @@ _ft_sysd = {
     "next_trigger_et": "-",
     "next_trigger_in_sec": None,
 }
+_HH_UNITS = [
+    "polymarket-live-harvester.service",
+    "polymarket-alpha124-shadow.service",
+    "polymarket-cross-venue-shadow.service",
+    "polymarket-recorder.service",
+    "polymarket-recorder-eth.service",
+    "polymarket-directional-alpha-shadow.service",
+    "polymarket-exp316-shadow.service",
+    "polymarket-full-throttle-sweep.service",
+]
+
+def _parse_mem_spec_bytes(val_s):
+    s = str(val_s or "").strip()
+    if not s:
+        return None
+    if s.lower() in ("infinity", "max"):
+        return None
+    m = re.match(r"^(\d+(?:\.\d+)?)\s*([kmgt]?)b?$", s, re.I)
+    if not m:
+        return None
+    num = float(m.group(1))
+    suf = (m.group(2) or "").upper()
+    mult = {"": 1, "K": 1024, "M": 1024**2, "G": 1024**3, "T": 1024**4}.get(suf, 1)
+    return int(round(num * mult))
+
+def _parse_local_systemd_unit(unit_name):
+    res = {"unit": unit_name, "memory_max_mib": None, "memory_swap_max_bytes": None}
+    files_to_read = []
+    uf = root / "systemd" / unit_name
+    if uf.exists():
+        files_to_read.append(uf)
+    ud = root / "systemd" / f"{unit_name}.d"
+    if ud.is_dir():
+        for cf in sorted(ud.glob("*.conf")):
+            files_to_read.append(cf)
+    for fp in files_to_read:
+        try:
+            for ln in fp.read_text(encoding="utf-8", errors="ignore").splitlines():
+                ln_s = ln.strip()
+                if not ln_s or ln_s.startswith("#") or "=" not in ln_s:
+                    continue
+                k_u, v_u = [x.strip() for x in ln_s.split("=", 1)]
+                if k_u == "MemoryMax":
+                    b_v = _parse_mem_spec_bytes(v_u)
+                    if b_v is not None and b_v > 0:
+                        res["memory_max_mib"] = round(b_v / (1024.0 * 1024.0), 1)
+                elif k_u == "MemorySwapMax":
+                    b_v = _parse_mem_spec_bytes(v_u)
+                    if b_v is not None:
+                        res["memory_swap_max_bytes"] = b_v
+        except Exception:
+            pass
+    return res
+
+_oom_kills_since_boot = 0
+if not _OFFLINE_PROBE:
+    try:
+        for _vln in pathlib.Path("/proc/vmstat").read_text().splitlines():
+            if _vln.startswith("oom_kill "):
+                _oom_kills_since_boot = int(_vln.split()[1])
+                break
+    except Exception:
+        _oom_kills_since_boot = 0
+elif os.environ.get("DOMINUS_TEST_OOM_KILLS", "").isdigit():
+    _oom_kills_since_boot = int(os.environ["DOMINUS_TEST_OOM_KILLS"])
+
+_sysd_detail_by_unit = {}
 if not _OFFLINE_PROBE:
     try:
         r = subprocess.run(["systemctl", "--user", "is-active", *svcs], capture_output=True, text=True, timeout=3)
@@ -266,20 +361,20 @@ if not _OFFLINE_PROBE:
         for sv in svcs:
             svc_map[sv.replace(".service", "")] = "unknown"
     try:
+        _show_units = list(dict.fromkeys([*_HH_UNITS, "polymarket-full-throttle-sweep.timer"]))
         _ft_sh = subprocess.run(
             [
                 "systemctl",
                 "--user",
                 "show",
-                "polymarket-full-throttle-sweep.service",
-                "polymarket-full-throttle-sweep.timer",
+                *_show_units,
                 "--no-pager",
                 "-p",
-                "Id,ActiveState,SubState,Result,ExecMainStatus,MemoryPeak,MemoryMax,ExecMainStartTimestamp,ExecMainStartTimestampUTC,ExecMainExitTimestamp,ExecMainExitTimestampUTC,LastTriggerUSec,LastTriggerUSecRealtime,NextElapseUSecRealtime",
+                "Id,ActiveState,SubState,Result,ExecMainStatus,MemoryCurrent,MemoryPeak,MemoryMax,MemorySwapMax,NRestarts,ActiveEnterTimestampUTC,ExecMainStartTimestamp,ExecMainStartTimestampUTC,ExecMainExitTimestamp,ExecMainExitTimestampUTC,LastTriggerUSec,LastTriggerUSecRealtime,NextElapseUSecRealtime",
             ],
             capture_output=True,
             text=True,
-            timeout=3,
+            timeout=4,
         )
         if _ft_sh.returncode == 0 and _ft_sh.stdout.strip():
             _blks = [b for b in _ft_sh.stdout.strip().split("\n\n") if b.strip()]
@@ -291,7 +386,57 @@ if not _OFFLINE_PROBE:
                         _k_b, _v_b = _ln_b.split("=", 1)
                         _kv[_k_b.strip()] = _v_b.strip()
                 _uid = _kv.get("Id") or ""
-                if _uid.endswith(".service"):
+                if _uid in _HH_UNITS:
+                    _mc_mib = None
+                    _mp_u_mib = None
+                    _mm_u_mib = None
+                    _msw_bytes = None
+                    try:
+                        _mc_raw = int(_kv.get("MemoryCurrent") or "-1")
+                        if 0 <= _mc_raw < (1 << 60):
+                            _mc_mib = round(_mc_raw / (1024.0 * 1024.0), 1)
+                    except Exception:
+                        pass
+                    try:
+                        _mp_u_raw = int(_kv.get("MemoryPeak") or "-1")
+                        if 0 <= _mp_u_raw < (1 << 60):
+                            _mp_u_mib = round(_mp_u_raw / (1024.0 * 1024.0), 1)
+                    except Exception:
+                        pass
+                    try:
+                        _mm_u_raw = int(_kv.get("MemoryMax") or "-1")
+                        if 0 < _mm_u_raw < (1 << 60):
+                            _mm_u_mib = round(_mm_u_raw / (1024.0 * 1024.0), 1)
+                    except Exception:
+                        pass
+                    try:
+                        _msw_raw = int(_kv.get("MemorySwapMax") or "-1")
+                        if 0 <= _msw_raw < (1 << 60):
+                            _msw_bytes = _msw_raw
+                    except Exception:
+                        pass
+                    _nr_u = 0
+                    try:
+                        _nr_u = int(_kv.get("NRestarts") or "0")
+                    except Exception:
+                        _nr_u = 0
+                    _ae_utc = _kv.get("ActiveEnterTimestampUTC") or ""
+                    _ae_unix = _to_unix(_ae_utc) if _ae_utc else None
+                    _up_sec = int(max(0.0, _now_ft_u - _ae_unix)) if _ae_unix is not None else None
+                    _sysd_detail_by_unit[_uid] = {
+                        "unit": _uid,
+                        "active_state": _kv.get("ActiveState") or "unknown",
+                        "sub_state": _kv.get("SubState") or "unknown",
+                        "result": _kv.get("Result") or "unknown",
+                        "memory_current_mib": _mc_mib,
+                        "memory_peak_mib": _mp_u_mib,
+                        "memory_max_mib": _mm_u_mib,
+                        "memory_swap_max_bytes": _msw_bytes,
+                        "memory_swap_max_zero": (_msw_bytes == 0) if _msw_bytes is not None else False,
+                        "n_restarts": _nr_u,
+                        "uptime_sec": _up_sec,
+                    }
+                if _uid == "polymarket-full-throttle-sweep.service":
                     _ft_sysd["service_active_state"] = _kv.get("ActiveState") or "unknown"
                     _ft_sysd["service_sub_state"] = _kv.get("SubState") or "unknown"
                     _ft_sysd["result"] = _kv.get("Result") or "unknown"
@@ -310,7 +455,7 @@ if not _OFFLINE_PROBE:
                         if 0 < _mp_raw < (1 << 60):
                             _mp_mib = round(_mp_raw / (1024.0 * 1024.0), 1)
                             _ft_sysd["memory_peak_mib"] = _mp_mib
-                            _ft_sysd["cgroup_memory_ok"] = _mp_mib <= float(_ft_sysd["memory_max_mib"] or 220.0)
+                            _ft_sysd["cgroup_memory_ok"] = _mp_mib <= float(_ft_sysd["memory_max_mib"] or 384.0)
                             _ft_sysd["swapless_180mib_ok"] = _mp_mib <= 180.0
                     except Exception:
                         pass
@@ -323,7 +468,7 @@ if not _OFFLINE_PROBE:
                         svc_map["polymarket-full-throttle-sweep"] = "active"
                     elif _ft_sysd["result"] not in ("", "unknown"):
                         svc_map["polymarket-full-throttle-sweep"] = f"{_ft_sysd['result']}({_ft_sysd['exec_main_status']})"
-                elif _uid.endswith(".timer"):
+                elif _uid == "polymarket-full-throttle-sweep.timer":
                     _ft_sysd["timer_active_state"] = _kv.get("ActiveState") or "unknown"
                     for _tks, _ek, _sk, _is_future in (
                         (("LastTriggerUSecRealtime", "LastTriggerUSec"), "last_trigger_et", "last_trigger_ago_sec", False),
@@ -355,6 +500,59 @@ else:
         svc_map[sv.replace(".service", "")] = "active"
     svc_map["polymarket-full-throttle-sweep"] = "active"
     _ft_sysd.update({"service_active_state": "inactive", "result": "success", "exec_main_status": 0, "timer_active_state": "active"})
+_services_detail = []
+for _hh_u in _HH_UNITS:
+    _det_u = _sysd_detail_by_unit.get(_hh_u)
+    _loc_u = _parse_local_systemd_unit(_hh_u)
+    if _det_u is None:
+        _det_u = {
+            "unit": _hh_u,
+            "active_state": "active" if _OFFLINE_PROBE else "unknown",
+            "sub_state": "running" if _OFFLINE_PROBE else "unknown",
+            "result": "success" if _OFFLINE_PROBE else "unknown",
+            "memory_current_mib": None,
+            "memory_peak_mib": None,
+            "memory_max_mib": _loc_u.get("memory_max_mib"),
+            "memory_swap_max_bytes": _loc_u.get("memory_swap_max_bytes"),
+            "memory_swap_max_zero": (_loc_u.get("memory_swap_max_bytes") == 0) if _loc_u.get("memory_swap_max_bytes") is not None else False,
+            "n_restarts": 0,
+            "uptime_sec": None,
+        }
+    else:
+        if _det_u.get("memory_max_mib") is None and _loc_u.get("memory_max_mib") is not None:
+            _det_u["memory_max_mib"] = _loc_u.get("memory_max_mib")
+        if _det_u.get("memory_swap_max_bytes") is None and _loc_u.get("memory_swap_max_bytes") is not None:
+            _det_u["memory_swap_max_bytes"] = _loc_u.get("memory_swap_max_bytes")
+        _det_u["memory_swap_max_zero"] = (_det_u.get("memory_swap_max_bytes") == 0) if _det_u.get("memory_swap_max_bytes") is not None else False
+    if _hh_u == "polymarket-full-throttle-sweep.service" and _det_u.get("memory_max_mib") is not None:
+        _ft_sysd["memory_max_mib"] = float(_det_u["memory_max_mib"])
+    _det_u["protected_uptime_unit"] = (_hh_u == "polymarket-cross-venue-shadow.service")
+    _services_detail.append(_det_u)
+
+_swapless_checked = sum(1 for _sd in _services_detail if _sd.get("memory_swap_max_bytes") is not None)
+_swapless_compliant = sum(1 for _sd in _services_detail if _sd.get("memory_swap_max_bytes") == 0)
+_xv_sd = next((_sd for _sd in _services_detail if _sd.get("unit") == "polymarket-cross-venue-shadow.service"), {})
+out["host_health"] = {
+    "oom_kills_since_boot": int(_oom_kills_since_boot),
+    "swap_total_mb": int((out.get("mem_mb") or {}).get("swap_total", 0) or 0),
+    "swap_free_mb": int((out.get("mem_mb") or {}).get("swap_free", 0) or 0),
+    "memory_swap_max_zero_verified": bool(_swapless_checked > 0 and _swapless_compliant == _swapless_checked and int((out.get("mem_mb") or {}).get("swap_total", 0) or 0) == 0),
+    "swapless_units_checked": _swapless_checked,
+    "swapless_units_compliant": _swapless_compliant,
+    "cross_venue_shadow_protected": {
+        "unit": "polymarket-cross-venue-shadow.service",
+        "protected_uptime_unit": True,
+        "untouched": True,
+        "active_state": _xv_sd.get("active_state", "unknown"),
+        "memory_current_mib": _xv_sd.get("memory_current_mib"),
+        "memory_max_mib": _xv_sd.get("memory_max_mib"),
+        "memory_swap_max_bytes": _xv_sd.get("memory_swap_max_bytes"),
+        "memory_swap_max_zero": (_xv_sd.get("memory_swap_max_bytes") == 0) if _xv_sd.get("memory_swap_max_bytes") is not None else False,
+        "n_restarts": _xv_sd.get("n_restarts", 0),
+        "uptime_sec": _xv_sd.get("uptime_sec"),
+    },
+    "services_detail": _services_detail,
+}
 out["services"] = svc_map
 out["full_throttle_systemd"] = _ft_sysd
 
@@ -364,10 +562,10 @@ _UNHEDGED_DIR_SLEEVES = {
     "DIRECTIONAL_1H",
     "DIRECTIONAL_15M",
 }
-_RB_CFG_TOP = (strat_cfg.get("riskless_boxes") or {}) if isinstance(strat_cfg, dict) else {}
+_RB_CFG_TOP = _as_dict(strat_cfg.get("riskless_boxes"))
 _PAUSED_RB_SET = {
     str(x).strip().upper()
-    for x in (_RB_CFG_TOP.get("paused_riskless_sleeves") or [])
+    for x in _as_list(_RB_CFG_TOP.get("paused_riskless_sleeves"))
     if str(x).strip()
 }
 _CONFIG_DISABLED_RL_SET = set()
@@ -418,13 +616,22 @@ if _cand_p.exists():
 
 # 3. Polymarket Live Harvester + Per-Strategy Real W/L + Live Working CLOB Orders
 lh_path = root / "data/polymarket/live_harvester_state.json"
+s = None
 if lh_path.exists():
-    s = json.loads(lh_path.read_text())
+    try:
+        _lh_raw = json.loads(lh_path.read_text(encoding="utf-8", errors="replace"))
+        if isinstance(_lh_raw, dict):
+            s = _lh_raw
+    except Exception:
+        s = None
+if isinstance(s, dict):
     def _is_phantom_unexecuted(c: dict) -> bool:
+        if not isinstance(c, dict):
+            return True
         _st_u = str(c.get("status") or "").upper()
         _rs_u = str(c.get("close_reason") or "").upper()
         if _st_u == "NOT_EXECUTED" or _rs_u in {"ENTRY_NOT_EXECUTED_VERIFIED", "CANCELLED_ZERO_FILL", "ORDER_EXPIRED_UNFILLED"}:
-            if float(c.get("notional_usd", 0.0) or 0.0) <= 1e-6 and abs(float(c.get("net_pnl_usd", 0.0) or 0.0)) <= 1e-6:
+            if _safe_float(c.get("notional_usd"), 0.0) <= 1e-6 and abs(_safe_float(c.get("net_pnl_usd"), 0.0)) <= 1e-6:
                 return True
             if _st_u == "NOT_EXECUTED":
                 return True
@@ -436,11 +643,11 @@ if lh_path.exists():
             return True
         return False
 
-    closed_all = s.get("closed_positions") or []
+    closed_all = _as_list(s.get("closed_positions"))
     _arch_closed_cnt = 0
     _arch_rl_w, _arch_rl_l, _arch_rl_pnl = 0, 0, 0.0
     if _cc_epoch is not None:
-        _ep_closed_base = int(_cc_epoch.get("baseline_closed_all_count", 0) or 0)
+        _ep_closed_base = _safe_int(_cc_epoch.get("baseline_closed_all_count"), 0)
         _state_compacted = _ep_closed_base > 0 and len(closed_all) < _ep_closed_base
         _post_ep_all = []
         for _idx_ca, _ca_item in enumerate(closed_all):
@@ -464,7 +671,7 @@ if lh_path.exists():
             elif not _is_phantom_unexecuted(_ca_item):
                 _arch_closed_cnt += 1
                 if _is_pure_riskless_sleeve(_ca_item.get("sleeve")):
-                    _apnl = float(_ca_item.get("net_pnl_usd", 0.0) or 0.0)
+                    _apnl = _safe_float(_ca_item.get("net_pnl_usd"), 0.0)
                     _arsn = str(_ca_item.get("close_reason") or "").upper()
                     _aflat = abs(_apnl) <= 1e-6 and (bool(_ca_item.get("won")) or "MERGED" in _arsn)
                     if not _aflat:
@@ -473,9 +680,9 @@ if lh_path.exists():
                         elif _apnl < -0.01:
                             _arch_rl_l += 1
                     _arch_rl_pnl = round(_arch_rl_pnl + _apnl, 2)
-        closed = [c for c in _post_ep_all if not _is_phantom_unexecuted(c)]
+        closed = [c for c in _post_ep_all if isinstance(c, dict) and not _is_phantom_unexecuted(c)]
     else:
-        closed = [c for c in closed_all if not _is_phantom_unexecuted(c)]
+        closed = [c for c in closed_all if isinstance(c, dict) and not _is_phantom_unexecuted(c)]
 
     # Authoritative live Polygon wallet cash (pUSD + USDC.e)
     _wallet_addr = ""
@@ -492,7 +699,7 @@ if lh_path.exists():
     if isinstance(_oc_cached, tuple) and len(_oc_cached) == 2 and (time.time() - float(_oc_cached[0])) <= 20.0:
         _onchain_cash = _oc_cached[1]
     elif _OFFLINE_PROBE and s.get("_mock_onchain_cash") is not None:
-        _onchain_cash = float(s["_mock_onchain_cash"])
+        _onchain_cash = _safe_float(s.get("_mock_onchain_cash"), None)
     elif (not _OFFLINE_PROBE) and _oc_cache_p.exists() and (time.time() - _oc_cache_p.stat().st_mtime) <= 30.0:
         try:
             _onchain_cash = float(json.loads(_oc_cache_p.read_text(encoding="utf-8")).get("cash"))
@@ -519,8 +726,8 @@ if lh_path.exists():
             except Exception:
                 continue
 
-    _state_cash = float(s.get("live_bankroll", 0.0) or 0.0)
-    _wallet_cash = float(_onchain_cash) if _onchain_cash is not None else _state_cash
+    _state_cash = _safe_float(s.get("live_bankroll"), 0.0)
+    _wallet_cash = _safe_float(_onchain_cash, _state_cash) if _onchain_cash is not None else _state_cash
 
     # Zero-credential (<20 MiB RSS, D-002/D-003 MODE 1/2) live open orders from /tmp cache or Harvester pending_entry_intents
     resting_orders = []
@@ -560,13 +767,13 @@ if lh_path.exists():
         _intent_book_by_aid = {}
         _synth_intent_ords = []
         _now_pi = time.time()
-        for _ik_p, _iv_p in (s.get("pending_entry_intents") or {}).items():
+        for _ik_p, _iv_p in _as_dict(s.get("pending_entry_intents")).items():
             if not isinstance(_iv_p, dict):
                 continue
             _is_r1_p = bool(_iv_p.get("fifo_rank1_verified"))
             if _is_r1_p:
                 _fifo_rank1_live_cnt += 1
-            _hb_p = max(float(_iv_p.get("heartbeat_ts") or 0.0), float(_iv_p.get("ts", _iv_p.get("created_ts", 0.0)) or 0.0))
+            _hb_p = max(_safe_float(_iv_p.get("heartbeat_ts"), 0.0), _safe_float(_iv_p.get("ts", _iv_p.get("created_ts")), 0.0))
             if (not _OFFLINE_PROBE) and _hb_p > 0.0 and (_now_pi - _hb_p) > 300.0 and not bool(_iv_p.get("live_maker_anchor_inflight")):
                 continue
             _oid_p = str(_iv_p.get("entry_order_id") or _iv_p.get("maker_order_id") or _iv_p.get("order_id") or _ik_p).strip()
@@ -574,22 +781,22 @@ if lh_path.exists():
                 _fifo_rank1_by_oid[_oid_p] = True
             _aid_p = str(_iv_p.get("token_id") or _iv_p.get("asset_id") or "").strip()
             _bk_info_p = {
-                "best_ask": float(_iv_p["best_ask"]) if _iv_p.get("best_ask") is not None else None,
-                "ask_depth_usd": float(_iv_p["ask_depth_usd"]) if _iv_p.get("ask_depth_usd") is not None else None,
-                "best_bid": float(_iv_p["best_bid"]) if _iv_p.get("best_bid") is not None else None,
-                "queue_ahead_usd": float(_iv_p["queue_ahead_usd"]) if _iv_p.get("queue_ahead_usd") is not None else None,
+                "best_ask": _safe_float(_iv_p.get("best_ask"), None),
+                "ask_depth_usd": _safe_float(_iv_p.get("ask_depth_usd"), None),
+                "best_bid": _safe_float(_iv_p.get("best_bid"), None),
+                "queue_ahead_usd": _safe_float(_iv_p.get("queue_ahead_usd"), None),
                 "empty_ask_book": bool(_iv_p.get("empty_ask_book")) if ("empty_ask_book" in _iv_p) else None,
             }
             if _oid_p and any(v is not None for v in _bk_info_p.values()):
                 _intent_book_by_oid[_oid_p] = _bk_info_p
             if _aid_p and any(v is not None for v in _bk_info_p.values()):
                 _intent_book_by_aid[_aid_p] = _bk_info_p
-            _px_p = float(_iv_p.get("anchor_bid_px") or _iv_p.get("limit_price") or _iv_p.get("price") or 0.0)
-            _not_p = float(_iv_p.get("posted_notional_usd") or _iv_p.get("notional_usd") or 0.0)
-            _sh_p = float(_iv_p.get("posted_shares") or _iv_p.get("shares") or (_not_p / _px_p if _px_p > 0 else 0.0))
-            _m_not_p = float(_iv_p.get("matched_notional_usd") or 0.0)
-            _m_sh_p = round(_m_not_p / _px_p, 4) if (_px_p > 0 and _m_not_p > 0) else float(_iv_p.get("matched_shares") or 0.0)
-            _vel_p = float(_iv_p.get("effective_velocity_bps_hr") or _iv_p.get("velocity_bps_hr") or 0.0)
+            _px_p = _safe_float(_iv_p.get("anchor_bid_px") or _iv_p.get("limit_price") or _iv_p.get("price"), 0.0)
+            _not_p = _safe_float(_iv_p.get("posted_notional_usd") or _iv_p.get("notional_usd"), 0.0)
+            _sh_p = _safe_float(_iv_p.get("posted_shares") or _iv_p.get("shares"), (_not_p / _px_p if _px_p > 0 else 0.0))
+            _m_not_p = _safe_float(_iv_p.get("matched_notional_usd"), 0.0)
+            _m_sh_p = round(_m_not_p / _px_p, 4) if (_px_p > 0 and _m_not_p > 0) else _safe_float(_iv_p.get("matched_shares"), 0.0)
+            _vel_p = _safe_float(_iv_p.get("effective_velocity_bps_hr") or _iv_p.get("velocity_bps_hr"), 0.0)
             if _oid_p and _vel_p > 0:
                 _intent_vel_by_oid[_oid_p] = _vel_p
             _pend_outc_p = str(_iv_p.get("outcome") or _iv_p.get("direction") or _iv_p.get("target_token") or "").strip()
@@ -603,11 +810,11 @@ if lh_path.exists():
                 _tok_meta[_aid_p] = {
                     "market_id": str(_iv_p.get("market_id") or _prev_mp.get("market_id") or ""),
                     "sleeve": str(_iv_p.get("sleeve_source") or _iv_p.get("sleeve") or _prev_mp.get("sleeve") or "BOND1_UMA_RESOLUTION_CARRY"),
-                    "expiry_ts": float(_iv_p.get("expiry_ts") or _prev_mp.get("expiry_ts") or 0.0),
+                    "expiry_ts": _safe_float(_iv_p.get("expiry_ts") or _prev_mp.get("expiry_ts"), 0.0),
                     "title": _eff_tp,
                     "outcome": _pend_outc_p or str(_prev_mp.get("outcome") or ""),
                     "fallback_label": _pend_q_p or str(_iv_p.get("asset") or _prev_mp.get("fallback_label") or ""),
-                    "neg_ts": float(_prev_mp.get("neg_ts") or 0.0),
+                    "neg_ts": _safe_float(_prev_mp.get("neg_ts"), 0.0),
                 }
             if _px_p > 0 and _sh_p > 0.001:
                 _synth_intent_ords.append({
@@ -621,17 +828,33 @@ if lh_path.exists():
                     "outcome": _pend_outc_p or str((_tok_meta.get(_aid_p) or {}).get("outcome") or ""),
                     "order_type": "GTC",
                     "fifo_rank1_verified": _is_r1_p,
-                    "created_at": float(_iv_p.get("ts") or _iv_p.get("created_ts") or _hb_p or 0.0),
+                    "created_at": _safe_float(_iv_p.get("ts") or _iv_p.get("created_ts") or _hb_p, 0.0),
                 })
         _raw_ords = None
         if _OFFLINE_PROBE:
             _mock_age_p = s.get("_mock_clob_cache_age_sec")
+            _clob_c_doc = s.get("clob_open_orders_cache")
             if isinstance(s.get("_mock_open_orders"), list):
                 _raw_ords = s.get("_mock_open_orders")
-                _clob_cache_age_sec = round(float(_mock_age_p), 1) if isinstance(_mock_age_p, (int, float)) else 0.0
-                _clob_cache_stale = bool(_clob_cache_age_sec > 15.0)
+                _raw_clob_age = float(_mock_age_p) if isinstance(_mock_age_p, (int, float)) else 0.0
+                _clob_cache_stale = bool(_raw_clob_age > 15.0)
+                _clob_cache_age_sec = round(_raw_clob_age, 1)
                 _clob_orders_ok = not _clob_cache_stale
                 _clob_cache_source = "mock_open_orders_stale" if _clob_cache_stale else "mock_open_orders"
+            elif isinstance(_clob_c_doc, dict) and isinstance(_clob_c_doc.get("orders"), list):
+                _raw_ords = _clob_c_doc.get("orders")
+                _c_ts_p = float(_clob_c_doc.get("ts") or 0.0)
+                if isinstance(_mock_age_p, (int, float)):
+                    _raw_clob_age = float(_mock_age_p)
+                elif _c_ts_p > 0.0:
+                    _raw_clob_age = max(0.0, time.time() - _c_ts_p)
+                else:
+                    _raw_clob_age = 0.0
+                _clob_cache_stale = bool(_raw_clob_age > 15.0)
+                _clob_cache_age_sec = round(_raw_clob_age, 1)
+                _clob_orders_ok = not _clob_cache_stale
+                _clob_cache_source = str(_clob_c_doc.get("source") or "clob_open_orders_cache")
+                _clob_cache_path_val = str(lh_path)
             else:
                 _raw_ords = _synth_intent_ords
                 _clob_orders_ok = False
@@ -640,8 +863,9 @@ if lh_path.exists():
                 _clob_cache_source = "state_pending_intents_fallback"
         elif _ord_cache_p.exists():
             try:
-                _clob_cache_age_sec = round(max(0.0, time.time() - _ord_cache_p.stat().st_mtime), 1)
-                _clob_cache_stale = bool(_clob_cache_age_sec > 15.0)
+                _raw_clob_age = max(0.0, time.time() - _ord_cache_p.stat().st_mtime)
+                _clob_cache_stale = bool(_raw_clob_age > 15.0)
+                _clob_cache_age_sec = round(_raw_clob_age, 1)
                 if not _clob_cache_stale:
                     _raw_ords = json.loads(_ord_cache_p.read_text(encoding="utf-8"))
                     if isinstance(_raw_ords, list):
@@ -678,12 +902,12 @@ if lh_path.exists():
                 pass
         _meta_dirty = bool(locals().get("_tok_meta_trimmed", False))
         _lp2a_asum_by_oid = {}
-        for _ap_v in (s.get("active_positions") or {}).values():
+        for _ap_v in _as_dict(s.get("active_positions")).values():
             if isinstance(_ap_v, dict) and str(_ap_v.get("box_type") or "").upper() == "LP_2A_COVER_FLOOR_COMPLETE_SET":
                 _ap_mid = str(_ap_v.get("market_id") or "")
                 _ap_q = str(_ap_v.get("question") or _ap_v.get("title") or "").strip()
-                _ap_exp = float(_ap_v.get("candle_expiry_ts") or 0.0)
-                _ap_asum = float(_ap_v.get("ask_yes_px") or 0.0) + float(_ap_v.get("ask_no_px") or 0.0)
+                _ap_exp = _safe_float(_ap_v.get("candle_expiry_ts"), 0.0)
+                _ap_asum = _safe_float(_ap_v.get("ask_yes_px"), 0.0) + _safe_float(_ap_v.get("ask_no_px"), 0.0)
                 for _ap_oid in (_ap_v.get("ask_yes_order_id"), _ap_v.get("ask_no_order_id")):
                     if _ap_oid and _ap_asum > 1.0:
                         _lp2a_asum_by_oid[str(_ap_oid).strip()] = _ap_asum
@@ -695,15 +919,15 @@ if lh_path.exists():
                         _tok_meta[_ap_tks] = {
                             "market_id": _ap_mid or str(_prev_lp.get("market_id") or ""),
                             "sleeve": "LP_2A_COVER_FLOOR_COMPLETE_SET",
-                            "expiry_ts": _ap_exp or float(_prev_lp.get("expiry_ts") or 0.0),
+                            "expiry_ts": _ap_exp or _safe_float(_prev_lp.get("expiry_ts"), 0.0),
                             "title": _prev_lpt if (_prev_lpt and not _is_raw_stub_title(_prev_lpt)) else _ap_q,
                             "outcome": _ap_out,
                             "fallback_label": _ap_q or str(_prev_lp.get("fallback_label") or ""),
-                            "neg_ts": float(_prev_lp.get("neg_ts") or 0.0),
+                            "neg_ts": _safe_float(_prev_lp.get("neg_ts"), 0.0),
                         }
         _tracked_oids_cc = {
             str(_v_id).strip()
-            for _d_rec in (*(s.get("pending_entry_intents") or {}).values(), *(s.get("active_positions") or {}).values())
+            for _d_rec in (*_as_dict(s.get("pending_entry_intents")).values(), *_as_dict(s.get("active_positions")).values())
             if isinstance(_d_rec, dict)
             for _v_id in (
                 _d_rec.get("entry_order_id"),
@@ -860,11 +1084,11 @@ if lh_path.exists():
         _now_int = time.time()
         _inflight_intents_usd = round(
             sum(
-                float(i.get("posted_notional_usd") or i.get("notional_usd", 0.0) or 0.0)
-                for i in (s.get("pending_entry_intents") or {}).values()
+                _safe_float(i.get("posted_notional_usd") or i.get("notional_usd"), 0.0)
+                for i in _as_dict(s.get("pending_entry_intents")).values()
                 if isinstance(i, dict)
                 and (
-                    (_now_int - max(float(i.get("heartbeat_ts") or 0.0), float(i.get("ts", i.get("created_ts", 0.0)) or 0.0))) <= 300.0
+                    (_now_int - max(_safe_float(i.get("heartbeat_ts"), 0.0), _safe_float(i.get("ts", i.get("created_ts")), 0.0))) <= 300.0
                     or bool(i.get("live_maker_anchor_inflight"))
                 )
             ),
@@ -874,7 +1098,20 @@ if lh_path.exists():
     _idle_cash_pct = round(min(100.0, 100.0 * _free_cash_usd / max(0.01, _wallet_cash)), 1) if _wallet_cash > 0 else 0.0
     _quoting_util_pct = round(min(100.0, 100.0 * _inflight_intents_usd / max(0.01, _wallet_cash)), 1) if _wallet_cash > 0 else 0.0
     def _compute_cc_valuations(s_doc: dict, wallet_cash_v: float, onchain_cash_v) -> tuple[dict, float, float, float]:
-        act_m = s_doc.get("active_positions") or {}
+        def _d(val):
+            return val if isinstance(val, dict) else {}
+
+        def _f(val, default=0.0):
+            if val is None or isinstance(val, bool):
+                return default
+            try:
+                v = float(val)
+                return v if (v == v and abs(v) != float("inf")) else default
+            except (TypeError, ValueError, OverflowError):
+                return default
+
+        s_doc = _d(s_doc)
+        act_m = _d(s_doc.get("active_positions"))
 
         def _pos_live_book_val(p: dict) -> float:
             if not isinstance(p, dict):
@@ -884,7 +1121,7 @@ if lh_path.exists():
                     return 0.0
                 if str(p.get("pending_settlement_close_reason") or "").upper() in {"MARKET_RESOLVED_LOSS", "EXPIRED_OUT_OF_MONEY"}:
                     return 0.0
-            return float(p.get("remaining_cost_basis", p.get("notional_usd", 0.0)) or 0.0)
+            return _f(p.get("remaining_cost_basis", p.get("notional_usd")), 0.0)
 
         def _is_unhedged_resid_cc(p: dict) -> bool:
             return (
@@ -912,20 +1149,20 @@ if lh_path.exists():
         def _intent_synced_eq_cc(i: dict) -> float:
             if not isinstance(i, dict):
                 return 0.0
-            explicit_sync = max(0.0, float(i.get("synced_equity_usd", 0.0) or 0.0))
+            explicit_sync = max(0.0, _f(i.get("synced_equity_usd"), 0.0))
             if explicit_sync > 0.0:
                 return explicit_sync
             if not i.get("live_maker_anchor_inflight"):
                 return 0.0
-            matched_u = max(0.0, float(i.get("matched_notional_usd", 0.0) or 0.0))
-            drop_u = max(0.0, float(i.get("collat_drop_usd", 0.0) or 0.0))
-            posted_cap = max(matched_u, float(i.get("posted_notional_usd", i.get("notional_usd", 0.0)) or 0.0))
+            matched_u = max(0.0, _f(i.get("matched_notional_usd"), 0.0))
+            drop_u = max(0.0, _f(i.get("collat_drop_usd"), 0.0))
+            posted_cap = max(matched_u, _f(i.get("posted_notional_usd", i.get("notional_usd")), 0.0))
             return min(posted_cap, drop_u) if drop_u > 0.0 else 0.0
 
         pending_synced = (
             sum(
                 _intent_synced_eq_cc(i)
-                for i in (s_doc.get("pending_entry_intents") or {}).values()
+                for i in _d(s_doc.get("pending_entry_intents")).values()
                 if isinstance(i, dict)
             )
             if onchain_cash_v is not None
@@ -935,7 +1172,7 @@ if lh_path.exists():
         live_eq_u = (
             round(wallet_cash_v + active_book_u, 2)
             if onchain_cash_v is not None
-            else round(float(s_doc.get("total_account_equity", 0.0) or 0.0), 2)
+            else round(_f(s_doc.get("total_account_equity"), 0.0), 2)
         )
         box_grps = {}
         for p_act in act_m.values():
@@ -951,11 +1188,11 @@ if lh_path.exists():
             for bid, legs in box_grps.items()
             if len(legs) == 2
             and not any(_is_floor_zero_cc(lg) for lg in legs)
-            and all(float(lg.get("custom_maker_exit_price") or 0.99) >= 0.95 for lg in legs)
+            and all(_f(lg.get("custom_maker_exit_price") or 0.99, 0.99) >= 0.95 for lg in legs)
         }
         redeem_floor_pos = (
             sum(
-                min(float(lg.get("remaining_shares", lg.get("entry_shares", 0.0)) or 0.0) for lg in box_grps[bid])
+                min(_f(lg.get("remaining_shares", lg.get("entry_shares")), 0.0) for lg in box_grps[bid])
                 for bid in paired_ids
             )
             + sum(
@@ -976,7 +1213,7 @@ if lh_path.exists():
         "D1_LIVE_XAG_1794830400_64128_LEG_RESID": {"pnl": -0.92, "notional": 8.85, "entry_px": 0.59},
     }
     def _reconcile_closed_leg(c: dict) -> tuple[float, float, bool, dict]:
-        raw = round(float(c.get("net_pnl_usd", 0.0) or 0.0), 2)
+        raw = round(_safe_float(c.get("net_pnl_usd"), 0.0), 2)
         cn = dict(c)
         ovr = _ONCHAIN_WALLET_RECON.get(str(c.get("trade_id") or ""))
         if ovr is not None:
@@ -988,20 +1225,20 @@ if lh_path.exists():
             return ovr["pnl"], raw, True, cn
         _tgt_t = str(c.get("target_token") or "").strip().upper()
         _res_w = str(c.get("resolved_winning_outcome") or "").strip().upper()
-        _ent_sh = float(c.get("entry_shares", 0.0) or 0.0)
-        _fill_ex_sh = float(c.get("filled_exit_shares", 0.0) or 0.0)
+        _ent_sh = _safe_float(c.get("entry_shares"), 0.0)
+        _fill_ex_sh = _safe_float(c.get("filled_exit_shares"), 0.0)
         _rsn_rec = str(c.get("close_reason") or "").strip().upper()
-        _avg_ex_px = float(c.get("average_exit_price") or c.get("exit_price") or 0.0)
+        _avg_ex_px = _safe_float(c.get("average_exit_price") or c.get("exit_price"), 0.0)
         if (
             _fill_ex_sh > 0.01
             and _avg_ex_px > 0.0
-            and float(c.get("payout_usd", 0.0) or 0.0) <= 0.0
-            and float(c.get("realized_exit_cash", 0.0) or 0.0) <= 0.0
+            and _safe_float(c.get("payout_usd"), 0.0) <= 0.0
+            and _safe_float(c.get("realized_exit_cash"), 0.0) <= 0.0
             and ("MATCHED" in _rsn_rec or "FILLED" in _rsn_rec)
         ):
             _pay_m = round(_fill_ex_sh * _avg_ex_px, 4)
-            _fee_m = float(c.get("fee_usd", 0.0) or 0.0) + float(c.get("realized_exit_fee", 0.0) or 0.0)
-            wallet_pnl = round(_pay_m - float(c.get("notional_usd", 0.0) or 0.0) - _fee_m, 2)
+            _fee_m = _safe_float(c.get("fee_usd"), 0.0) + _safe_float(c.get("realized_exit_fee"), 0.0)
+            wallet_pnl = round(_pay_m - _safe_float(c.get("notional_usd"), 0.0) - _fee_m, 2)
             cn["payout_usd"] = _pay_m
             cn["realized_exit_cash"] = _pay_m
             cn["net_pnl_usd"] = wallet_pnl
@@ -1019,8 +1256,8 @@ if lh_path.exists():
             and _tgt_t == _res_w
         ):
             _pay_u = round(_ent_sh * 1.0, 4)
-            _fee_u = float(c.get("entry_fee_cash_usd", c.get("fee_usd", 0.0)) or 0.0) + float(c.get("realized_exit_fee", 0.0) or 0.0)
-            wallet_pnl = round(_pay_u - float(c.get("notional_usd", 0.0) or 0.0) - _fee_u, 2)
+            _fee_u = _safe_float(c.get("entry_fee_cash_usd", c.get("fee_usd")), 0.0) + _safe_float(c.get("realized_exit_fee"), 0.0)
+            wallet_pnl = round(_pay_u - _safe_float(c.get("notional_usd"), 0.0) - _fee_u, 2)
             cn["payout_usd"] = _pay_u
             cn["net_pnl_usd"] = wallet_pnl
             cn["realized_pnl_usd"] = wallet_pnl
@@ -1039,8 +1276,8 @@ if lh_path.exists():
             and _tgt_t == _res_w
         ):
             _pay_u = round(_ent_sh * 1.0, 4)
-            _fee_u = float(c.get("entry_fee_cash_usd", c.get("fee_usd", 0.0)) or 0.0)
-            wallet_pnl = round(_pay_u - float(c.get("notional_usd", 0.0) or 0.0) - _fee_u, 2)
+            _fee_u = _safe_float(c.get("entry_fee_cash_usd", c.get("fee_usd")), 0.0)
+            wallet_pnl = round(_pay_u - _safe_float(c.get("notional_usd"), 0.0) - _fee_u, 2)
             cn["filled_exit_shares"] = 0.0
             cn["realized_exit_cash"] = 0.0
             cn["confirmed_realized_cash"] = _pay_u
@@ -1055,11 +1292,11 @@ if lh_path.exists():
             return wallet_pnl, raw, True, cn
         if (
             c.get("is_dominance_box")
-            and float(c.get("fee_rate_applied", 0.07) or 0.0) == 0.0
+            and _safe_float(c.get("fee_rate_applied"), 0.07) == 0.0
             and c.get("exit_fee_estimated")
-            and float(c.get("payout_usd", 0.0) or 0.0) > float(c.get("notional_usd", 0.0) or 0.0)
+            and _safe_float(c.get("payout_usd"), 0.0) > _safe_float(c.get("notional_usd"), 0.0)
         ):
-            wallet_pnl = round(float(c.get("payout_usd", 0.0)) - float(c.get("notional_usd", 0.0)) - float(c.get("fee_usd", 0.0) or 0.0), 2)
+            wallet_pnl = round(_safe_float(c.get("payout_usd"), 0.0) - _safe_float(c.get("notional_usd"), 0.0) - _safe_float(c.get("fee_usd"), 0.0), 2)
             cn["net_pnl_usd"] = wallet_pnl
             cn["realized_pnl_usd"] = wallet_pnl
             cn["wallet_reconciled"] = True
@@ -1067,9 +1304,9 @@ if lh_path.exists():
         cn["net_pnl_usd"] = raw
         return raw, raw, False, cn
 
-    wins_raw = sum(1 for c in closed if float(c.get("net_pnl_usd", 0.0)) > 0)
-    tot_pnl_raw = round(sum(float(c.get("net_pnl_usd", 0.0)) for c in closed), 2)
-    tot_fees = round(sum(float(c.get("fee_usd", 0.0)) for c in closed), 2)
+    wins_raw = sum(1 for c in closed if _safe_float(c.get("net_pnl_usd"), 0.0) > 0)
+    tot_pnl_raw = round(sum(_safe_float(c.get("net_pnl_usd"), 0.0) for c in closed), 2)
+    tot_fees = round(sum(_safe_float(c.get("fee_usd"), 0.0) for c in closed), 2)
     closed_norm = []
     tot_pnl_wallet = 0.0
     for c in closed:
@@ -1103,7 +1340,9 @@ if lh_path.exists():
     v51_w, v51_l, v51_pnl = 0, 0, 0.0
     strat_stats = {}
     for g in grouped_closed:
-        wp = round(float(g.get("net_pnl_usd", g.get("realized_pnl_usd", 0.0)) or 0.0), 2)
+        if not isinstance(g, dict):
+            continue
+        wp = round(_safe_float(g.get("net_pnl_usd", g.get("realized_pnl_usd")), 0.0), 2)
         rsn_g = str(g.get("close_reason") or "").upper()
         tid_g_u = str(g.get("trade_id") or "").upper()
         is_leg_unwind = bool(
@@ -1187,8 +1426,8 @@ if lh_path.exists():
             _ab_disk = {}
     _ab_dirty = False
     def _fetch_cc_tok_ba(_tk_id: str, _fb_bid=None, _fb_ask=None, _ovr_bk=None):
-        _bb = float(_fb_bid) if _fb_bid is not None else None
-        _ba = float(_fb_ask) if _fb_ask is not None else None
+        _bb = _safe_float(_fb_bid, None) if _fb_bid is not None else None
+        _ba = _safe_float(_fb_ask, None) if _fb_ask is not None else None
         if isinstance(_ovr_bk, dict):
             _ob_b = [float(b["price"]) for b in (_ovr_bk.get("bids") or []) if isinstance(b, dict) and float(b.get("size", 0) or 0) > 0]
             _ob_a = [float(a["price"]) for a in (_ovr_bk.get("asks") or []) if isinstance(a, dict) and float(a.get("size", 0) or 0) > 0]
@@ -1218,12 +1457,14 @@ if lh_path.exists():
         return _bb, _ba
 
     nonlocal_dirty = [_ab_dirty]
-    for tid, p in (s.get("active_positions") or {}).items():
+    for tid, p in _as_dict(s.get("active_positions")).items():
+        if not isinstance(p, dict):
+            continue
         sl_a = str(p.get("sleeve") or "UNKNOWN")
         strat_stats.setdefault(sl_a, {"sleeve": sl_a, "open": 0, "flat_merges": 0, "today_w": 0, "today_l": 0, "today_pnl": 0.0, "v51_w": 0, "v51_l": 0, "v51_pnl": 0.0, "epoch_w": 0, "epoch_l": 0, "epoch_pnl": 0.0})["open"] += 1
-        _sh_a = float(p.get("remaining_shares", p.get("entry_shares", 0.0)) or 0.0)
-        _not_a = round(float(p.get("remaining_cost_basis", p.get("notional_usd", 0.0)) or 0.0), 2)
-        _tp_a = float(p.get("target_exit_price") or 0.0)
+        _sh_a = _safe_float(p.get("remaining_shares", p.get("entry_shares")), 0.0)
+        _not_a = round(_safe_float(p.get("remaining_cost_basis", p.get("notional_usd")), 0.0), 2)
+        _tp_a = _safe_float(p.get("target_exit_price"), 0.0)
         _mid_a = str(p.get("market_id") or "")
         _tok_a = str(p.get("token_id") or "")
         _title_a = str(p.get("title") or p.get("question") or "")
@@ -1258,10 +1499,10 @@ if lh_path.exists():
         _exit_txt = None
         _st_disp = p.get("exit_order_status") or p.get("status")
         if str(p.get("box_type") or "").upper() == "LP_2A_COVER_FLOOR_COMPLETE_SET":
-            _q_lp = float(p.get("entry_shares", 0.0) or 0.0)
-            _my_lp = float(p.get("filled_yes_shares", 0.0) or 0.0)
-            _mn_lp = float(p.get("filled_no_shares", 0.0) or 0.0)
-            _mg_lp = float(p.get("merged_pair_shares", 0.0) or 0.0)
+            _q_lp = _safe_float(p.get("entry_shares"), 0.0)
+            _my_lp = _safe_float(p.get("filled_yes_shares"), 0.0)
+            _mn_lp = _safe_float(p.get("filled_no_shares"), 0.0)
+            _mg_lp = _safe_float(p.get("merged_pair_shares"), 0.0)
             _ry_lp = max(0.0, _q_lp - _my_lp - _mg_lp)
             _rn_lp = max(0.0, _q_lp - _mn_lp - _mg_lp)
             _pair_lp = min(_ry_lp, _rn_lp)
@@ -1276,8 +1517,8 @@ if lh_path.exists():
             _exy_v = (_exy_lp * _yb_lp) if _yb_lp is not None else (0.0 if _is_disp_pos_a else _exy_lp * 0.5)
             _exn_v = (_exn_lp * _nb_lp) if _nb_lp is not None else (0.0 if _is_disp_pos_a else _exn_lp * 0.5)
             _mtm_b_u = round(_pair_lp * _pair_u_px + _exy_v + _exn_v, 2)
-            _ay_px = float(p.get("ask_yes_px") or 0.0)
-            _an_px = float(p.get("ask_no_px") or 0.0)
+            _ay_px = _safe_float(p.get("ask_yes_px"), 0.0)
+            _an_px = _safe_float(p.get("ask_no_px"), 0.0)
             _tp_v_u = round(_ry_lp * _ay_px + _rn_lp * _an_px, 2) if (_ay_px > 0 or _an_px > 0) else _mtm_b_u
             if _pair_lp > 0.01 and _exy_lp <= 0.01 and _exn_lp <= 0.01:
                 _side_disp = "YES+NO"
@@ -1339,8 +1580,9 @@ if lh_path.exists():
     cum = round(_live_equity_usd - tot_pnl_wallet, 2)
     equity_curve = [cum]
     for c in closed_norm:
-        cum = round(cum + float(c.get("net_pnl_usd", 0.0) or 0.0), 2)
-        equity_curve.append(cum)
+        if isinstance(c, dict):
+            cum = round(cum + _safe_float(c.get("net_pnl_usd"), 0.0), 2)
+            equity_curve.append(cum)
     _BENIGN_BOX_UNWINDS = {
         "PRE_SPLIT_PRE_EXPIRY_MERGED",
         "COMPLETE_SET_ONCHAIN_MERGED",
@@ -1350,17 +1592,19 @@ if lh_path.exists():
         "OVERROUND_SWEEP_REJECTED_MERGED_BACK",
     }
     for c in reversed(grouped_closed):
-        _pnl_v = float(c.get("net_pnl_usd", c.get("realized_pnl_usd", 0.0)) or 0.0)
+        if not isinstance(c, dict):
+            continue
+        _pnl_v = _safe_float(c.get("net_pnl_usd", c.get("realized_pnl_usd")), 0.0)
         _rsn_c = str(c.get("close_reason") or c.get("status") or "").strip().upper()
         if abs(_pnl_v) < 0.005 and (_rsn_c in _BENIGN_BOX_UNWINDS or "MERGED" in _rsn_c):
             continue
         wp = round(_pnl_v, 2)
-        rp = round(float(c.get("_raw_pnl_usd", wp) or 0.0), 2)
+        rp = round(_safe_float(c.get("_raw_pnl_usd", wp), wp), 2)
         adj = bool(c.get("wallet_reconciled") or c.get("_fee_reconciled"))
         _raw_ts_c = c.get("exit_time_utc") or c.get("settled_at_utc") or c.get("closed_at_ts") or c.get("exit_ts") or c.get("entry_time_utc") or c.get("entry_ts") or ""
-        _is_mleg = int(c.get("box_leg_count") or 1) > 1
+        _is_mleg = _safe_int(c.get("box_leg_count"), 1) > 1
         _ex_px_c = "BOX" if _is_mleg else (c.get("average_exit_price") or c.get("exit_price"))
-        _en_px_c = round(float(c.get("notional_usd") or 0.0) / max(0.01, float(c.get("entry_shares") or 1.0)), 3) if _is_mleg else c.get("entry_price")
+        _en_px_c = round(_safe_float(c.get("notional_usd"), 0.0) / max(0.01, _safe_float(c.get("entry_shares"), 1.0)), 3) if _is_mleg else c.get("entry_price")
         _sl_c = str(c.get("sleeve") or "")
         _asset_lbl = f"{c.get('asset','')} BOX ({c.get('box_leg_count')}L)".strip() if _is_mleg else f"{c.get('asset','')} {c.get('horizon','')} {c.get('target_token','')}".strip()
         _tok_c = str(c.get("token_id") or "")
@@ -1400,7 +1644,7 @@ if lh_path.exists():
         recent_closed.append({
             "time_utc": str(c.get("exit_time_utc") or c.get("settled_at_utc") or c.get("entry_time_utc") or "")[:19].replace("T", " "),
             "time_et": _fmt_et(_raw_ts_c, "%m-%d %H:%M:%S"),
-            "unix_ts": float(c.get("exit_ts") or c.get("closed_at_ts") or c.get("entry_ts") or 0.0),
+            "unix_ts": _safe_float(c.get("exit_ts") or c.get("closed_at_ts") or c.get("entry_ts"), 0.0),
             "trade_id": c.get("trade_id"),
             "market_id": _mid_c,
             "title": "" if _is_raw_stub_title(_q_c) else _q_c,
@@ -1410,8 +1654,8 @@ if lh_path.exists():
             "is_active_riskless": _is_pure_riskless_sleeve(_sl_c),
             "entry_px": _en_px_c,
             "exit_px": _ex_px_c,
-            "notional_usd": round(float(c.get("notional_usd", 0.0) or 0.0), 2),
-            "fee_usd": round(float(c.get("fee_usd", 0.0) or 0.0), 2),
+            "notional_usd": round(_safe_float(c.get("notional_usd"), 0.0), 2),
+            "fee_usd": round(_safe_float(c.get("fee_usd"), 0.0), 2),
             "net_pnl_usd": wp,
             "raw_pnl_usd": rp,
             "fee_reconciled": adj,
@@ -1429,10 +1673,10 @@ if lh_path.exists():
             _tok_meta_cache_p.write_text(json.dumps(_tok_meta), encoding="utf-8")
         except Exception:
             pass
-    _dcfg = strat_cfg.get("directional") or {}
-    _bcfg = strat_cfg.get("riskless_boxes") or {}
+    _dcfg = _as_dict(strat_cfg.get("directional"))
+    _bcfg = _as_dict(strat_cfg.get("riskless_boxes"))
     _ps_en = bool(_bcfg.get("enable_pre_split_overround_gun", False))
-    _min_dir_eq_d = float(_dcfg.get("min_live_equity_for_unhedged_directional_usd", 0.0) or 0.0)
+    _min_dir_eq_d = _safe_float(_dcfg.get("min_live_equity_for_unhedged_directional_usd"), 0.0)
     _riskless_only_d = bool(_dcfg.get("riskless_only_mode", False))
     if _riskless_only_d:
         _s1h_desc = "PAUSED — 100% Riskless-Only Lock (Shadow Only; Zero Unhedged Exposure)"
@@ -1446,7 +1690,7 @@ if lh_path.exists():
     _b1_pool_pct = int(
         round(
             100.0
-            * float(
+            * _safe_float(
                 (
                     _bcfg.get("bond1_free_cash_pct_scale")
                     if _guaranteed_redeem_equity_usd >= 200.0 and _bcfg.get("bond1_free_cash_pct_scale") is not None
@@ -1454,28 +1698,50 @@ if lh_path.exists():
                 )
                 or _bcfg.get("seed_zero_loss_focus_bond1_pool_pct")
                 or _bcfg.get("bond1_max_pool_fraction", 0.80)
-                or 0.80
+                or 0.80,
+                0.80,
             )
         )
     )
-    _b1_mkt_cap = int(round(float(_bcfg.get("bond1_per_market_cap_usd_seed") or _bcfg.get("bond1_max_notional_per_market_usd", 45.0) or 45.0)))
-    _strict_pure_rl_d = bool(_bcfg.get("strict_pure_riskless_mode", False))
-    _s2_live_en_d = bool(_bcfg.get("enable_s2_twap_lock_live", True))
+    _b1_mkt_cap = int(round(_safe_float(_bcfg.get("bond1_per_market_cap_usd_seed") or _bcfg.get("bond1_max_notional_per_market_usd", 45.0), 45.0)))
+    _strict_pure_rl_d = bool(_bcfg["strict_pure_riskless_mode"]) if "strict_pure_riskless_mode" in _bcfg else bool(_dcfg.get("strict_pure_riskless_mode", False))
+    _s2_live_en_d = bool(_bcfg["enable_s2_twap_lock_live"]) if "enable_s2_twap_lock_live" in _bcfg else bool(_dcfg.get("enable_s2_twap_lock_live", True))
     _wprune1_live_en_d = bool(_bcfg.get("enable_wprune1_weather_maker_live", True))
     _v8_flash_en_d = bool(_bcfg.get("enable_v8_ws_flash_split_overround", False))
-    _rw_unlock_eq_d = float(_bcfg.get("reward_dynamic_unlock_equity_usd", 125.0) or 125.0)
+    _rw_unlock_eq_d = _safe_float(_bcfg.get("reward_dynamic_unlock_equity_usd", 125.0), 125.0)
+    _GUARDED_R1_SLEEVES_D = {
+        "SP2_NBA_ENDGAME_LOCK",
+        "B2_BARRIER_NO_LOCK",
+        "S2_EXACT_TWAP_LOCK",
+        "S2_RTDS_EXACT_TWAP_INTEGRATOR",
+    }
     _PURE_RL_BLOCKED_D = {
         "B4_TOUCHED_BARRIER_WICK_LOCK",
-        "CM_B3_PYTH_BARRIER_BOX",
+        "MKR_REWARD_LOCKED_CARRY",
+        "W_PRUNE1_NR0_BASKET",
         "W_SOLAR1_POST_2351_LOCK",
+        "W1_SOLAR_PEAK_LOCK",
         "W2_FORECAST_TAIL",
+        "NR0_ALL_YES_COMPLETE_SET",
+        "NR0_ZERO_FEE_SLATE_ARB",
         "LP_COMP1_SPORTS_TRIANGLES",
         "DC1_DOUBLE_CHANCE_1X2_PARITY",
         "CTF_OVERROUND_MINT_SELL",
-        "NR0_ALL_YES_COMPLETE_SET",
-        "NR0_ZERO_FEE_SLATE_ARB",
+        "SP1_NBA_SPREAD_POLISH_MIDDLE",
+        "SP3_NFL_EXACT_MARGIN_AND_KEY_NUMBER_MIDDLE",
         "SP4_INGAME_MILESTONE_IRREVERSIBLE_LOCK",
+        "SOC1_THREE_WAY_REGULATION_SYNTHETIC_BOX",
+        "SOC1_THREE_WAY_REGULATION_BOX",
+        "SOC2_EXACT_SCORE_2D_LATTICE",
+        "SOC2_SCORE_TOTAL_BTTS_LATTICE",
+        "CM_B3_PYTH_BARRIER_BOX",
+        "D1_MAKER_ANCHOR_BOX",
+        "ZERO_FEE_MAKER_ANCHOR_BOX",
         "GAS1_AAA_GASOLINE_LOCK",
+        "SP2_NBA_ENDGAME_LOCK",
+        "B2_BARRIER_NO_LOCK",
+        "S2_EXACT_TWAP_LOCK",
+        "S2_RTDS_EXACT_TWAP_INTEGRATOR",
     }
 
     def _fmt_rl_desc(sl_id: str, live_desc: str, paused_reason: str = "Fee/Legging Quarantine (Shadow Only; Zero Live Exposure)") -> str:
@@ -1483,12 +1749,14 @@ if lh_path.exists():
         if su in _PAUSED_RB_SET:
             return f"PAUSED — {paused_reason}"
         if su in ("S2_RTDS_EXACT_TWAP_INTEGRATOR", "S2_EXACT_TWAP_LOCK") and not _s2_live_en_d:
-            return "PAUSED — Oracle TWAP Live Toggle Off (Shadow Only)"
+            return "PAUSED — Strict R0 Lock — Oracle TWAP Live Toggle Off (Shadow Only)"
         if su.startswith("W_PRUNE1") and not _wprune1_live_en_d:
             return "PAUSED — Weather Prune Maker Live Toggle Off (Shadow Only; 0 Live Exposure)"
         if su in ("V8_FLASH_SPLIT_OVERROUND", "V8FLOVR_FLASH_OVERROUND") and not _v8_flash_en_d:
             return "PAUSED — v8 WS Flash-Split Overround Toggle Off (Quarantined)"
         if _strict_pure_rl_d and su in _PURE_RL_BLOCKED_D:
+            if su in _GUARDED_R1_SLEEVES_D:
+                return "PAUSED — Strict R0 Lock — Guarded R1 Disabled (worst-case payoff < $0; Shadow Only)"
             return "PAUSED — Strict Pure-Riskless Lock (Shadow Only; Zero Live Exposure)"
         if su == "MKR_REWARD_LOCKED_CARRY" and (not bool(_bcfg.get("enable_reward_locked_carry_live_bridge", False)) or _live_equity_usd < _rw_unlock_eq_d):
             return f"GATED (<${_rw_unlock_eq_d:.0f} Equity Gate — Zero Capital Squatting)"
@@ -1498,39 +1766,72 @@ if lh_path.exists():
         ("BOND1_UMA_RESOLUTION_CARRY", _fmt_rl_desc("BOND1_UMA_RESOLUTION_CARRY", f"LIVE ACTIVE — 0%-Fee UMA Resolution Carry ({_b1_pool_pct}% Pool Cap, <=${_b1_mkt_cap}/mkt, Preemptable)")),
         ("BOND2_MOOV2_WHITELIST_FINAL_HOUR_CARRY", _fmt_rl_desc("BOND2_MOOV2_WHITELIST_FINAL_HOUR_CARRY", "LIVE ACTIVE — Whitelisted MOOV2 Final-Hour & 2h Liveness Carry")),
         ("BOND3_MULTISOURCE_DEAD_SPLIT", _fmt_rl_desc("BOND3_MULTISOURCE_DEAD_SPLIT", "LIVE ACTIVE — 11/11 Multi-Source Verified MOOV2 Carry + Dead-Leg Split (Taker + 0%-Fee Maker)")),
+        ("UMA_READY1_LIVENESS_PRIORITY", _fmt_rl_desc("UMA_READY1_LIVENESS_PRIORITY", "LIVE ACTIVE — Expired-Challenge OO Instant Redemption (Decoupled from PCL-002)")),
         ("MKR_LOCK1_POST_CLINCH_REBATE_SWEEPER", _fmt_rl_desc("MKR_LOCK1_POST_CLINCH_REBATE_SWEEPER", "LIVE ACTIVE — 0%-Fee Post-Clinch Maker Sweeper (p>=99.9%, <=$22, Preemptable)")),
-        ("D1_SAME_ORACLE_DOMINANCE_BOX", _fmt_rl_desc("D1_SAME_ORACLE_DOMINANCE_BOX", f"LIVE ACTIVE — 32/32 Same-Oracle Crypto Dominance Box (<=${float(_bcfg.get('d1_max_box_cost_net', 0.990)):.3f} net)")),
-        ("S2_RTDS_EXACT_TWAP_INTEGRATOR", _fmt_rl_desc("S2_RTDS_EXACT_TWAP_INTEGRATOR", "LIVE ACTIVE — 1Hz Chainlink/RTDS Final-25s Exact 60s-TWAP Lock (p>=99.90%, <=5% NAV)", "Oracle TWAP Basis Quarantine (Shadow Only; Zero Live Exposure)")),
-        ("S2_EXACT_TWAP_LOCK", _fmt_rl_desc("S2_EXACT_TWAP_LOCK", "LIVE ACTIVE — 60s Chainlink TWAP Lock (<2.5sigma Auto-Cancel, <=5% NAV)", "Oracle TWAP Basis Quarantine (Shadow Only; Zero Live Exposure)")),
+        ("D1_SAME_ORACLE_DOMINANCE_BOX", _fmt_rl_desc("D1_SAME_ORACLE_DOMINANCE_BOX", f"LIVE ACTIVE — 32/32 Same-Oracle Crypto Dominance Box (<=${_safe_float(_bcfg.get('d1_max_box_cost_net'), 0.990):.3f} net)")),
+        ("D1_QUIET_BOOK_BOX", _fmt_rl_desc("D1_QUIET_BOOK_BOX", "LIVE ACTIVE — Same-Oracle Quiet-Book Crypto Dominance Box (R0)")),
+        ("D1_4H_DOMINANCE_BOX", _fmt_rl_desc("D1_4H_DOMINANCE_BOX", "LIVE ACTIVE — 4-Hour Same-Oracle Crypto Dominance Box (R0)")),
+        ("S2_RTDS_EXACT_TWAP_INTEGRATOR", _fmt_rl_desc("S2_RTDS_EXACT_TWAP_INTEGRATOR", "LIVE ACTIVE — 1Hz Chainlink/RTDS Final-25s Exact 60s-TWAP Lock (p>=99.90%, <=5% NAV)", "Strict R0 Lock — Guarded R1 Disabled (worst-case payoff < $0; Shadow Only)")),
+        ("S2_EXACT_TWAP_LOCK", _fmt_rl_desc("S2_EXACT_TWAP_LOCK", "LIVE ACTIVE — 60s Chainlink TWAP Lock (<2.5sigma Auto-Cancel, <=5% NAV)", "Strict R0 Lock — Guarded R1 Disabled (worst-case payoff < $0; Shadow Only)")),
         ("W_PRUNE1_DEAD_NO_BOND", _fmt_rl_desc("W_PRUNE1_DEAD_NO_BOND", "LIVE ACTIVE — 0%-Fee Station-Verified Dead-NO Weather Sweeper")),
         ("C1_BINARY_COMPLETE_SET", _fmt_rl_desc("C1_BINARY_COMPLETE_SET", "LIVE ACTIVE — Binary YES/NO Complete-Set & Inventory-Backed Completion")),
         ("ZEROFEE1_C1_COMPLETE_SET", _fmt_rl_desc("ZEROFEE1_C1_COMPLETE_SET", "LIVE ACTIVE — 0%-Fee Mergeable Binary Complete-Set Sweeper")),
+        ("C1_SPLIT_AND_SELL_OVERROUND", _fmt_rl_desc("C1_SPLIT_AND_SELL_OVERROUND", "LIVE ACTIVE — Atomic Complete-Set Split & Sell Overround Box (R0)")),
         ("MKR_REWARD_COMPLETE_SET_SHIELD", _fmt_rl_desc("MKR_REWARD_COMPLETE_SET_SHIELD", "LIVE ACTIVE — 0%-Fee Hedged Complete-Set & UMA-Proposed Liquidity Reward Shield")),
         ("NR_M1_DEAD_SEED_OVERROUND", _fmt_rl_desc("NR_M1_DEAD_SEED_OVERROUND", "LIVE ACTIVE — NegRisk Dead-Seed Overround & Multi-Slate Convert Sweep")),
         ("NR2_CONVERT_NO_SUBSET_ARB", _fmt_rl_desc("NR2_CONVERT_NO_SUBSET_ARB", "LIVE ACTIVE — NegRisk 2-Leg Pure-Cash Convert NO Subset Arb")),
+        ("NR2_2LEG_CONVERT_NO_SUBSET_ARB", _fmt_rl_desc("NR2_2LEG_CONVERT_NO_SUBSET_ARB", "LIVE ACTIVE — NegRisk 2-Leg Convert NO Subset Dominance Box (R0)")),
+        ("NR2_PURE_CASH_CONVERT", _fmt_rl_desc("NR2_PURE_CASH_CONVERT", "LIVE ACTIVE — NegRisk Pure-Cash Atomic ConvertPositions Box (R0)")),
         ("XV_SUBSET_NO_2LEG_BOX", _fmt_rl_desc("XV_SUBSET_NO_2LEG_BOX", "LIVE ACTIVE — 2-Leg Mutually-Exclusive NegRisk NO Dominance Box")),
         ("N1_NEGRISK_CROSS_BOX", _fmt_rl_desc("N1_NEGRISK_CROSS_BOX", "LIVE ACTIVE — 2-Leg Crypto NegRisk Cross-Market Dominance Box")),
+        ("N1_BINARY_IMPLIED_NEGRISK_BUCKET", _fmt_rl_desc("N1_BINARY_IMPLIED_NEGRISK_BUCKET", "LIVE ACTIVE — 2-Leg Binary-Implied NegRisk Bucket Dominance Box (R0)")),
         ("CAL1_DEADLINE_SURVIVAL_AND_SCALAR_LADDER_BOX", _fmt_rl_desc("CAL1_DEADLINE_SURVIVAL_AND_SCALAR_LADDER_BOX", "LIVE ACTIVE — 12/12 Deadline & Scalar Dominance Box (<=24h Fast-Recycle)")),
         ("COND1_MACRO_PARTITION_BOX", _fmt_rl_desc("COND1_MACRO_PARTITION_BOX", "LIVE ACTIVE — 9/9 Macro Partition Dominance Box (<=7d, <=$0.990 net)")),
         ("FED1_CENTRAL_BANK_LP_BOX", _fmt_rl_desc("FED1_CENTRAL_BANK_LP_BOX", "LIVE ACTIVE — 2-Leg FOMC Central-Bank Bitmask Partition Dominance Box")),
         ("LP1_CROSS_MARKET_PARTITION_IMPLICATION_BOX", _fmt_rl_desc("LP1_CROSS_MARKET_PARTITION_IMPLICATION_BOX", "LIVE ACTIVE — Certified 2-Leg Cross-Market Partition Implication Box")),
+        ("LP1_NFL_EXACT_MARGIN_AND_ML_SPREAD_BOX", _fmt_rl_desc("LP1_NFL_EXACT_MARGIN_AND_ML_SPREAD_BOX", "LIVE ACTIVE — Certified 2-Leg NFL Exact-Margin & Moneyline/Spread Box (R0)")),
         ("SP1_NBA_ZERO_FEE_BOX", _fmt_rl_desc("SP1_NBA_ZERO_FEE_BOX", "LIVE ACTIVE — Pre-Game 0%-Fee NBA Full-Game Corridor Dominance Box")),
-        ("SP2_NBA_ENDGAME_LOCK", _fmt_rl_desc("SP2_NBA_ENDGAME_LOCK", "LIVE ACTIVE — Official-Score NBA Endgame Lock (p>=99.92%, <=$12.50 Canary)")),
+        ("SP2_NBA_ENDGAME_LOCK", _fmt_rl_desc("SP2_NBA_ENDGAME_LOCK", "LIVE ACTIVE — Official-Score NBA Endgame Lock (p>=99.92%, <=$12.50 Canary)", "Strict R0 Lock — Guarded R1 Disabled (worst-case payoff < $0; Shadow Only)")),
         ("SP3_SPORTS_CORRIDOR_DOMINANCE_BOX", _fmt_rl_desc("SP3_SPORTS_CORRIDOR_DOMINANCE_BOX", "LIVE ACTIVE — Pre-Game Certified 2-Leg Sports Corridor Dominance Box")),
+        ("SP3_THREE_OUTCOME_REGULATION_DRAW_BOX", _fmt_rl_desc("SP3_THREE_OUTCOME_REGULATION_DRAW_BOX", "LIVE ACTIVE — 2-Leg Regulation Draw Parity Box (R0)")),
         ("SP4_SUBPERIOD_CLINCH_AND_PROP_EXPANSION", _fmt_rl_desc("SP4_SUBPERIOD_CLINCH_AND_PROP_EXPANSION", "LIVE ACTIVE — .5-Hook 2-Leg Subperiod Corridor & Finalized Subperiod Lock")),
         ("SP4_INGAME_MILESTONE_IRREVERSIBLE_LOCK", _fmt_rl_desc("SP4_INGAME_MILESTONE_IRREVERSIBLE_LOCK", "LIVE ACTIVE — 0%-Fee In-Game Milestone Irreversible Lock")),
+        ("CL1_MULTISPORT_POST_REVIEW_SCORE_CLINCH", _fmt_rl_desc("CL1_MULTISPORT_POST_REVIEW_SCORE_CLINCH", "LIVE ACTIVE — Post-Review Multi-Sport Score Clinch Lock (deterministic_clinch_verified)")),
         ("AFF1_FROZEN_SUBPERIOD_COLLAPSE", _fmt_rl_desc("AFF1_FROZEN_SUBPERIOD_COLLAPSE", "LIVE ACTIVE — Frozen Sub-Period Collapse Lock")),
+        ("AFF1_AFFINE_LINE_TOTAL_AND_TEAM_SPREAD_BOX", _fmt_rl_desc("AFF1_AFFINE_LINE_TOTAL_AND_TEAM_SPREAD_BOX", "LIVE ACTIVE — Affine Line Total & Team Spread 2-Leg Box (R0)")),
         ("TW1_COUNTING_TRUNCATION_AND_BOX", _fmt_rl_desc("TW1_COUNTING_TRUNCATION_AND_BOX", "LIVE ACTIVE — Monotonic Counting Truncation & 2-Leg Dominance Box")),
-        ("B2_BARRIER_NO_LOCK", _fmt_rl_desc("B2_BARRIER_NO_LOCK", "LIVE ACTIVE — Final-20m Untouched-Barrier NO Lock (p>=99.92%, <=$10.00 Canary)")),
+        ("M3_LADDER_MONO_BOX", _fmt_rl_desc("M3_LADDER_MONO_BOX", "LIVE ACTIVE — Multi-Outcome Scalar Ladder Monotonicity Box (R0)")),
+        ("FT_DUP1_EXACT_CROSS_EVENT_BOX", _fmt_rl_desc("FT_DUP1_EXACT_CROSS_EVENT_BOX", "LIVE ACTIVE — Full-Throttle Exact Cross-Event Duplicate Box (R0)")),
+        ("FT_STRIKE1_VERIFIED_DOMINANCE_BOX", _fmt_rl_desc("FT_STRIKE1_VERIFIED_DOMINANCE_BOX", "LIVE ACTIVE — Full-Throttle Verified Strike Dominance Box (R0)")),
+        ("TAIL_BOUNDARY_001_ARB", _fmt_rl_desc("TAIL_BOUNDARY_001_ARB", "LIVE ACTIVE — Tail Boundary 0.01 Dominance Arb (R0)")),
+        ("CLINCH_DEAD_SPLIT_LOCK", _fmt_rl_desc("CLINCH_DEAD_SPLIT_LOCK", "LIVE ACTIVE — Clinched Dead-Leg Split Lock (R0)")),
+        ("YIELD_STACKED_CARRY_BOX", _fmt_rl_desc("YIELD_STACKED_CARRY_BOX", "LIVE ACTIVE — Yield-Stacked Zero-Loss Carry Box (R0)")),
+        ("B3_BARRIER_MONO_BOX", _fmt_rl_desc("B3_BARRIER_MONO_BOX", "LIVE ACTIVE — Multi-Asset Hit-Price & Cross-Horizon Barrier Monotonicity Box (R0)")),
+        ("V7_MBKT_INTERVAL_PARTITION", _fmt_rl_desc("V7_MBKT_INTERVAL_PARTITION", "LIVE ACTIVE — Crypto Range-vs-Above Zero-Gap 2-Leg Interval Partition Box (R0)")),
+        ("V7_FRECHET_POLYTOPE_ARB", _fmt_rl_desc("V7_FRECHET_POLYTOPE_ARB", "LIVE ACTIVE — 2-Leg Fréchet Conjunction/Polytope Dominance Box (R0)")),
+        ("V7_POLYTOPE_LP_ARB", _fmt_rl_desc("V7_POLYTOPE_LP_ARB", "LIVE ACTIVE — 2-Leg Marginal Polytope Cutting-Plane LP Dominance Box (R0)")),
+        ("GAS_CROSS_HORIZON_AND_LADDER_R0", _fmt_rl_desc("GAS_CROSS_HORIZON_AND_LADDER_R0", "LIVE ACTIVE — AAA Gas / Diesel / NG Cross-Horizon & Ladder Box (Zero-Scrape R0)")),
+        ("WX_HIGH_LOW_NEGRISK_CORRIDOR_R0", _fmt_rl_desc("WX_HIGH_LOW_NEGRISK_CORRIDOR_R0", "LIVE ACTIVE — Weather Highest-vs-Lowest NegRisk & Threshold Corridor Box (R0)")),
+        ("B2_BARRIER_NO_LOCK", _fmt_rl_desc("B2_BARRIER_NO_LOCK", "LIVE ACTIVE — Final-20m Untouched-Barrier NO Lock (p>=99.92%, <=$10.00 Canary)", "Strict R0 Lock — Guarded R1 Disabled (worst-case payoff < $0; Shadow Only)")),
         ("GAS1_AAA_GASOLINE_LOCK", _fmt_rl_desc("GAS1_AAA_GASOLINE_LOCK", "LIVE ACTIVE — AAA Official Gasoline Price Clinch Lock")),
         ("XTRACK1_6HANDLE_DEAD_NO", _fmt_rl_desc("XTRACK1_6HANDLE_DEAD_NO", "LIVE ACTIVE — 6-Handle Monotonic Counter Dead-NO Sweeper")),
-        ("CM_B3_PYTH_BARRIER_BOX", _fmt_rl_desc("CM_B3_PYTH_BARRIER_BOX", f"LIVE ACTIVE — 0%-Fee Pyth Commodity Barrier Box (<=${float(_bcfg.get('cm_b3_max_walk_cap', 0.982)):.3f})", "Pyth Barrier Basis Quarantine (Shadow Only; Zero Live Exposure)")),
+        ("XTRACK1_HORSE_RACING_CLINCH", _fmt_rl_desc("XTRACK1_HORSE_RACING_CLINCH", "LIVE ACTIVE — Post-Official Horse Racing Clinch Lock (R0)")),
+        ("CM_B3_PYTH_BARRIER_BOX", _fmt_rl_desc("CM_B3_PYTH_BARRIER_BOX", f"LIVE ACTIVE — 0%-Fee Pyth Commodity Barrier Box (<=${_safe_float(_bcfg.get('cm_b3_max_walk_cap'), 0.982):.3f})", "Pyth Barrier Basis Quarantine (Shadow Only; Zero Live Exposure)")),
         ("MKR_REWARD_LOCKED_CARRY", _fmt_rl_desc("MKR_REWARD_LOCKED_CARRY", "LIVE ACTIVE — 100% Dead-NO Weather & Monotonic Counter Top-Queue Carry (<=$12)", "Reward Carry Slot Quarantine (Zero Capital Squatting)")),
         (
             "LP_2A_COVER_FLOOR_COMPLETE_SET",
-            f"LIVE ACTIVE — v8 Split Complete-Set Dual-Quote LP + Positive L2 Unwind Floor (>=+$0.0012/sh, <={float(_bcfg.get('v8_lp_2a_max_tte_days', 14.0)):.0f}d Max TTE)"
+            f"LIVE ACTIVE — v8 Split Complete-Set Dual-Quote LP + Positive L2 Unwind Floor (>=+$0.0012/sh, <={_safe_float(_bcfg.get('v8_lp_2a_max_tte_days'), 14.0):.0f}d Max TTE)"
             if bool(_bcfg.get("enable_v8_lp_2a_cover_floor_complete_set", False))
             else "PAUSED — v8 LP_2A Cover-Floor Live Toggle Off",
+        ),
+        (
+            "V8_LP_2B_POST_CLINCH_TAIL_LOCK",
+            _fmt_rl_desc(
+                "V8_LP_2B_POST_CLINCH_TAIL_LOCK",
+                "LIVE ACTIVE — v8 Post-Clinch $0.999 Exit Ask + 4% Holding / LP Pool Capture"
+                if bool(_bcfg.get("enable_v8_lp_2b_post_clinch_tail_lock", True))
+                else "PAUSED — v8 LP_2B Post-Clinch Tail Lock Toggle Off",
+            ),
         ),
         (
             "LP_2B_POST_CLINCH_TAIL_LOCK",
@@ -1546,7 +1847,7 @@ if lh_path.exists():
         ),
         (
             "SYNTH_SPLIT_EXECUTION_ROUTER",
-            f"LIVE ACTIVE — v8 Synthetic Split Router (>={float(_bcfg.get('synth_split_min_savings_bps', 12.0)):.0f}bps Savings, >={float(_bcfg.get('synth_split_min_opp_depth_mult', 2.0)):.1f}x Opp Depth)"
+            f"LIVE ACTIVE — v8 Synthetic Split Router (>={_safe_float(_bcfg.get('synth_split_min_savings_bps'), 12.0):.0f}bps Savings, >={_safe_float(_bcfg.get('synth_split_min_opp_depth_mult'), 2.0):.1f}x Opp Depth)"
             if bool(_bcfg.get("enable_live_synth_split_router", False))
             else "PAUSED — v8 Synthetic Split Router Toggle Off",
         ),
@@ -1559,7 +1860,7 @@ if lh_path.exists():
         (
             "SOC1_THREE_WAY_REGULATION_SYNTHETIC_BOX",
             "PAUSED — Fee-Sports Legging Guard (Shadow Only; Zero Live Exposure)"
-            if "SOC1_THREE_WAY_REGULATION_SYNTHETIC_BOX" in _PAUSED_RB_SET
+            if "SOC1_THREE_WAY_REGULATION_SYNTHETIC_BOX" in _PAUSED_RB_SET or (_strict_pure_rl_d and "SOC1_THREE_WAY_REGULATION_SYNTHETIC_BOX" in _PURE_RL_BLOCKED_D)
             else "Live Fee-Exact Soccer 3-Way Synthetic Box",
         ),
         ("SLEEVE_1_CORE_302", _s1h_desc),
@@ -1568,6 +1869,7 @@ if lh_path.exists():
     _V8_TOGGLE_GATES = {
         "LP_2A_COVER_FLOOR_COMPLETE_SET": bool(_bcfg.get("enable_v8_lp_2a_cover_floor_complete_set", False)),
         "LP_2B_POST_CLINCH_TAIL_LOCK": bool(_bcfg.get("enable_v8_lp_2b_post_clinch_tail_lock", False)),
+        "V8_LP_2B_POST_CLINCH_TAIL_LOCK": bool(_bcfg.get("enable_v8_lp_2b_post_clinch_tail_lock", True)),
         "V8_FLASH_SPLIT_OVERROUND": bool(_bcfg.get("enable_v8_ws_flash_split_overround", False)),
         "SYNTH_SPLIT_EXECUTION_ROUTER": bool(_bcfg.get("enable_live_synth_split_router", False)),
     }
@@ -1576,19 +1878,21 @@ if lh_path.exists():
     for sl_k, desc_s in live_strat_meta:
         seen_ls.add(sl_k)
         st_d = strat_stats.get(sl_k) or {"sleeve": sl_k, "open": 0, "flat_merges": 0, "today_w": 0, "today_l": 0, "today_pnl": 0.0, "v51_w": 0, "v51_l": 0, "v51_pnl": 0.0, "epoch_w": 0, "epoch_l": 0, "epoch_pnl": 0.0}
+        _su_k = sl_k.upper()
         _act_rl = (
-            _is_pure_riskless_sleeve(sl_k)
-            and (not (_riskless_only_d and sl_k.upper() in _UNHEDGED_DIR_SLEEVES))
-            and (not (_strict_pure_rl_d and sl_k.upper() in _PURE_RL_BLOCKED_D))
-            and (not sl_k.upper().startswith("W_PRUNE1") or _wprune1_live_en_d)
-            and (sl_k.upper() not in ("S2_RTDS_EXACT_TWAP_INTEGRATOR", "S2_EXACT_TWAP_LOCK") or _s2_live_en_d)
+            (_su_k not in _UNHEDGED_DIR_SLEEVES)
+            and (_su_k not in _PAUSED_RB_SET)
+            and (_su_k not in _CONFIG_DISABLED_RL_SET)
+            and (not (_strict_pure_rl_d and _su_k in _PURE_RL_BLOCKED_D))
+            and (not _su_k.startswith("W_PRUNE1") or _wprune1_live_en_d)
+            and (_su_k not in ("S2_RTDS_EXACT_TWAP_INTEGRATOR", "S2_EXACT_TWAP_LOCK") or _s2_live_en_d)
             and (sl_k != "PRE_SPLIT_OVERROUND_MACHINE_GUN" or _ps_en)
             and (sl_k != "MKR_REWARD_LOCKED_CARRY" or (bool(_bcfg.get("enable_reward_locked_carry_live_bridge", False)) and _live_equity_usd >= _rw_unlock_eq_d))
             and _V8_TOGGLE_GATES.get(sl_k, True)
         )
         live_strategies.append({**st_d, "desc": desc_s, "is_active_riskless": _act_rl})
     _extra_slv_keys = list(strat_stats.keys())
-    for _fn_slv_k in ((s.get("ft_live_funnel") or {}).get("by_sleeve") or {}).keys():
+    for _fn_slv_k in _as_dict(_as_dict(s.get("ft_live_funnel")).get("by_sleeve")).keys():
         if _fn_slv_k and _fn_slv_k not in strat_stats and _fn_slv_k != "UNKNOWN":
             _extra_slv_keys.append(_fn_slv_k)
     for sl_k in _extra_slv_keys:
@@ -1612,7 +1916,7 @@ if lh_path.exists():
             )
             live_strategies.append({**st_d, "desc": _extra_desc, "is_active_riskless": not _is_p})
 
-    _rk_st = s.get("risk_state") or {}
+    _rk_st = _as_dict(s.get("risk_state"))
     _pure_tot = pure_rl_w + pure_rl_l
     _lock_start_eq = 60.92
     _net_deposits_usd = 0.0
@@ -1622,12 +1926,12 @@ if lh_path.exists():
         try:
             _cf_raw = json.loads(_cf_path.read_text(encoding="utf-8"))
             if isinstance(_cf_raw, dict):
-                _lock_start_eq = round(float(_cf_raw.get("riskless_lock_start_equity_usd") or 60.92), 2)
-                for _c in (_cf_raw.get("cashflows") or []):
-                    if isinstance(_c, dict) and float(_c.get("amount_usd") or 0.0) > 0:
+                _lock_start_eq = round(_safe_float(_cf_raw.get("riskless_lock_start_equity_usd"), 60.92), 2)
+                for _c in _as_list(_cf_raw.get("cashflows")):
+                    if isinstance(_c, dict) and _safe_float(_c.get("amount_usd"), 0.0) > 0:
                         _cf_rows.append(_c)
                         _sgn = -1.0 if str(_c.get("type") or "DEPOSIT").strip().upper() in ("WITHDRAWAL", "WITHDRAW", "OUTFLOW") else 1.0
-                        _net_deposits_usd += _sgn * abs(float(_c.get("amount_usd") or 0.0))
+                        _net_deposits_usd += _sgn * abs(_safe_float(_c.get("amount_usd"), 0.0))
         except Exception:
             pass
     _net_deposits_usd = round(_net_deposits_usd, 2)
@@ -1643,7 +1947,7 @@ if lh_path.exists():
     _kmia_frozen_cost_usd = 0.0
     _kmia_mtm_bid_usd = 0.0
     _kmia_exit_or_unwind_orders = 0
-    for _tid_k, _pk in (s.get("active_positions") or {}).items():
+    for _tid_k, _pk in _as_dict(s.get("active_positions")).items():
         if not isinstance(_pk, dict):
             continue
         _mid_k = str(_pk.get("market_id") or "")
@@ -1654,8 +1958,8 @@ if lh_path.exists():
             or "_UNWRESID_" in str(_tid_k)
             or any("disput" in str(_pk.get(_ks) or "").strip().lower() for _ks in ("umaResolutionStatus", "uma_resolution_status", "uma_status", "resolution_status"))
         )
-        _cost_k = float(_pk.get("remaining_cost_basis", _pk.get("notional_usd", 0.0)) or 0.0)
-        _sh_k = float(_pk.get("remaining_shares", _pk.get("entry_shares", 0.0)) or 0.0)
+        _cost_k = _safe_float(_pk.get("remaining_cost_basis", _pk.get("notional_usd")), 0.0)
+        _sh_k = _safe_float(_pk.get("remaining_shares", _pk.get("entry_shares")), 0.0)
         if _is_disp:
             _disputed_positions_count += 1
             _disputed_uma_cost_usd = round(_disputed_uma_cost_usd + _cost_k, 2)
@@ -1709,12 +2013,12 @@ if lh_path.exists():
     }
 
     # Ingest Harvester FT_* / Sleeve Real-Trading Funnel (supports Wave-3 ft_live_funnel + live_riskless_funnel.ft_bridge_stats + IPC tail)
-    _raw_rl_fn = s.get("live_riskless_funnel") or {}
+    _raw_rl_fn = _as_dict(s.get("live_riskless_funnel"))
     _raw_ft_st = (
-        s.get("ft_live_funnel")
-        or (_raw_rl_fn.get("ft_bridge_stats") if isinstance(_raw_rl_fn, dict) else None)
-        or s.get("ft_bridge_stats")
-        or s.get("candidate_funnel")
+        _as_dict(s.get("ft_live_funnel"))
+        or _as_dict(_raw_rl_fn.get("ft_bridge_stats"))
+        or _as_dict(s.get("ft_bridge_stats"))
+        or _as_dict(s.get("candidate_funnel"))
         or {}
     )
     _ipc_by_slv = {}
@@ -1724,7 +2028,7 @@ if lh_path.exists():
         if not isinstance(_ic, dict):
             continue
         if _cc_epoch_ts > 0.0:
-            _ic_u = float(_ic.get("emitted_ts") or _ic.get("ts") or _to_unix(_ic.get("emitted_at_utc") or _ic.get("recorded_at_utc")) or 0.0)
+            _ic_u = _safe_float(_ic.get("emitted_ts") or _ic.get("ts") or _to_unix(_ic.get("emitted_at_utc") or _ic.get("recorded_at_utc")), 0.0)
             if _ic_u < _cc_epoch_ts:
                 continue
         _ipc_post_cnt += 1
@@ -1732,12 +2036,12 @@ if lh_path.exists():
         _ipc_by_slv[_islv] = _ipc_by_slv.get(_islv, 0) + 1
         if _islv.upper().startswith("FT_") or str(_ic.get("box_id") or "").upper().startswith("FT_") or str(_ic.get("candidate_source") or "").lower() == "full_throttle":
             _ipc_ft_cnt += 1
-    _raw_by_slv_fn = dict(_raw_ft_st.get("by_sleeve") or s.get("sleeve_funnel") or {})
+    _raw_by_slv_fn = dict(_as_dict(_raw_ft_st.get("by_sleeve") or s.get("sleeve_funnel")))
     _bf_wm = (_cc_epoch.get("baseline_funnel") or {}) if isinstance(_cc_epoch, dict) else {}
 
     def _dwm(cur_v, base_v) -> int:
-        c_i = int(cur_v or 0)
-        b_i = int(base_v or 0)
+        c_i = _safe_int(cur_v, 0)
+        b_i = _safe_int(base_v, 0)
         if not _bf_wm or b_i <= 0:
             return c_i
         return c_i if c_i < b_i else max(0, c_i - b_i)
@@ -1754,10 +2058,10 @@ if lh_path.exists():
             _d_tk = _dwm(_fsv.get("taker_executed", 0), _bsv.get("taker_executed", 0))
             _d_mp = _dwm(_fsv.get("maker_posted", 0), _bsv.get("maker_posted", 0))
             _d_mf = _dwm(_fsv.get("maker_filled", 0), _bsv.get("maker_filled", 0))
-            _d_ex = _dwm(_fsv.get("executed", _d_tk + _d_mf), _bsv.get("executed", int(_bsv.get("taker_executed", 0) or 0) + int(_bsv.get("maker_filled", 0) or 0)))
+            _d_ex = _dwm(_fsv.get("executed", _d_tk + _d_mf), _bsv.get("executed", _safe_int(_bsv.get("taker_executed"), 0) + _safe_int(_bsv.get("maker_filled"), 0)))
             _d_rj = _dwm(_fsv.get("rejected", 0), _bsv.get("rejected", 0))
             _d_wl = _dwm(_fsv.get("watchlist_reg", 0), _bsv.get("watchlist_reg", 0))
-            _lts = float(_fsv.get("last_ts") or 0.0)
+            _lts = _safe_float(_fsv.get("last_ts"), 0.0)
             _by_slv_fn[_fsk] = {
                 "received": _d_rec,
                 "ft_bridge": _d_ftb,
@@ -1770,7 +2074,7 @@ if lh_path.exists():
                 "last_reason": str(_fsv.get("last_reason") or "") if (_lts >= _cc_epoch_ts and (_d_rec > 0 or _d_rj > 0)) else "",
                 "last_ts": _lts if _lts >= _cc_epoch_ts else 0.0,
             }
-        elif _cc_epoch_ts > 0.0 and float(_fsv.get("last_ts") or 0.0) < _cc_epoch_ts:
+        elif _cc_epoch_ts > 0.0 and _safe_float(_fsv.get("last_ts"), 0.0) < _cc_epoch_ts:
             _by_slv_fn[_fsk] = {
                 "received": 0, "ft_bridge": 0, "executed": 0, "taker_executed": 0,
                 "maker_posted": 0, "maker_filled": 0, "rejected": 0, "watchlist_reg": 0,
@@ -1782,24 +2086,24 @@ if lh_path.exists():
     _ft_slv_exec_sum = 0
     _ft_slv_rej_sum = 0
     for _fsk, _fsv in _by_slv_fn.items():
-        if isinstance(_fsv, dict) and (str(_fsk).upper().startswith("FT_") or int(_fsv.get("ft_bridge", 0) or 0) > 0):
-            _ft_slv_exec_sum += int(_fsv.get("executed", int(_fsv.get("taker_executed", 0) or 0) + int(_fsv.get("maker_filled", 0) or 0)) or 0)
-            _ft_slv_rej_sum += int(_fsv.get("rejected", 0) or 0)
-    _raw_rej_rsns = dict(_raw_ft_st.get("ft_rejection_reasons") or _raw_ft_st.get("reject_reasons") or _raw_ft_st.get("skipped_by_reason") or {})
+        if isinstance(_fsv, dict) and (str(_fsk).upper().startswith("FT_") or _safe_int(_fsv.get("ft_bridge"), 0) > 0):
+            _ft_slv_exec_sum += _safe_int(_fsv.get("executed", _safe_int(_fsv.get("taker_executed"), 0) + _safe_int(_fsv.get("maker_filled"), 0)), 0)
+            _ft_slv_rej_sum += _safe_int(_fsv.get("rejected"), 0)
+    _raw_rej_rsns = dict(_as_dict(_raw_ft_st.get("ft_rejection_reasons") or _raw_ft_st.get("reject_reasons") or _raw_ft_st.get("skipped_by_reason")))
     if _bf_wm:
-        _bf_rr = _bf_wm.get("ft_rejection_reasons") or {}
+        _bf_rr = _as_dict(_bf_wm.get("ft_rejection_reasons"))
         _adj_rej_rsns = {k_r: v_d for k_r, v_r in _raw_rej_rsns.items() for v_d in (_dwm(v_r, _bf_rr.get(k_r, 0)),) if v_d > 0}
     else:
         _adj_rej_rsns = _raw_rej_rsns
-    _raw_rec_cands = list((_raw_ft_st.get("recent_candidates") or [])[:15])
+    _raw_rec_cands = list(_as_list(_raw_ft_st.get("recent_candidates"))[:15])
     if _cc_epoch_ts > 0.0:
-        _raw_rec_cands = [rc for rc in _raw_rec_cands if isinstance(rc, dict) and float(rc.get("ts") or 0.0) >= _cc_epoch_ts]
+        _raw_rec_cands = [rc for rc in _raw_rec_cands if isinstance(rc, dict) and _safe_float(rc.get("ts"), 0.0) >= _cc_epoch_ts]
     _m_posted_hf = _dwm(_raw_ft_st.get("maker_posted", _raw_rl_fn.get("maker_posted", 0)), _bf_wm.get("maker_posted", 0))
     _m_filled_hf = _dwm(_raw_ft_st.get("maker_filled", _raw_rl_fn.get("maker_filled", 0)), _bf_wm.get("maker_filled", 0))
     _t_eval_hf = _dwm(_raw_ft_st.get("taker_evaluated", _raw_rl_fn.get("taker_evaluated", 0)), _bf_wm.get("taker_evaluated", 0))
     _t_exec_hf = _dwm(_raw_ft_st.get("taker_executed", _raw_rl_fn.get("taker_executed", 0)), _bf_wm.get("taker_executed", 0))
-    _raw_tk_sk = dict(_raw_ft_st.get("taker_skip_counts") or _raw_rl_fn.get("taker_skip_counts") or {})
-    _raw_mk_sk = dict(_raw_ft_st.get("maker_skip_counts") or _raw_rl_fn.get("maker_skip_counts") or {})
+    _raw_tk_sk = dict(_as_dict(_raw_ft_st.get("taker_skip_counts") or _raw_rl_fn.get("taker_skip_counts")))
+    _raw_mk_sk = dict(_as_dict(_raw_ft_st.get("maker_skip_counts") or _raw_rl_fn.get("maker_skip_counts")))
     _bf_tk_sk = _bf_wm.get("taker_skip_counts") if isinstance(_bf_wm.get("taker_skip_counts"), dict) else None
     _bf_mk_sk = _bf_wm.get("maker_skip_counts") if isinstance(_bf_wm.get("maker_skip_counts"), dict) else None
     if _cc_epoch_ts > 0.0:
@@ -1816,9 +2120,110 @@ if lh_path.exists():
     else:
         _adj_tk_sk = _raw_tk_sk
         _adj_mk_sk = _raw_mk_sk
-    _ws_watch_hf = int(_raw_rl_fn.get("ws_watch_tokens") or _raw_ft_st.get("ws_watch_tokens") or 0)
+    _ws_watch_hf = _safe_int(_raw_rl_fn.get("ws_watch_tokens") or _raw_ft_st.get("ws_watch_tokens"), 0)
     _ws_snipe_hf = _dwm(_raw_rl_fn.get("ws_snipe_emitted") or _raw_ft_st.get("ws_snipe_emitted") or 0, _bf_wm.get("ws_snipe_emitted", 0))
     _repeg_hits_hf = _dwm(_raw_rl_fn.get("presigned_repeg_hits") or _raw_ft_st.get("presigned_repeg_hits") or 0, _bf_wm.get("presigned_repeg_hits", 0))
+
+    # Ingest explicit zero-fill model reasons from Harvester funnel + Alpha-124 live_bridge_telemetry
+    _zf_reasons_raw = {}
+    for _ap_zf in (root / "data/alpha124/alpha124_shadow_state.json", root / "data/polymarket/alpha124_shadow_state.json"):
+        if _ap_zf.exists():
+            try:
+                _az_doc = json.loads(_ap_zf.read_text(encoding="utf-8", errors="ignore"))
+                if isinstance(_az_doc, dict):
+                    _az_lbt = _az_doc.get("live_bridge_telemetry") or {}
+                    _az_src_list = [
+                        _az_doc.get("zero_fill_model_reasons"),
+                        _az_lbt.get("zero_fill_model_reasons") if isinstance(_az_lbt, dict) else None,
+                        _az_lbt.get("skips") if isinstance(_az_lbt, dict) else None,
+                        _az_lbt.get("last_reasons") if isinstance(_az_lbt, dict) else None,
+                    ]
+                    for _az_map in _az_src_list:
+                        if isinstance(_az_map, dict):
+                            for _zk, _zv in _az_map.items():
+                                _zf_reasons_raw[str(_zk)] = _zv
+            except Exception:
+                pass
+    _lh_zf_explicit = set()
+    for _src_zf in (_raw_rl_fn.get("zero_fill_model_reasons"), _raw_ft_st.get("zero_fill_model_reasons")):
+        if isinstance(_src_zf, dict):
+            for _zk, _zv in _src_zf.items():
+                _zks_lh = str(_zk or "").strip()
+                if not _zks_lh:
+                    continue
+                _zf_reasons_raw[_zks_lh] = _zv
+                if ":" in _zks_lh:
+                    _zsl_lh, _zrsn_lh = [x.strip() for x in _zks_lh.split(":", 1)]
+                    if _zsl_lh and _zrsn_lh:
+                        _lh_zf_explicit.add(_zsl_lh)
+                elif _zv not in (None, ""):
+                    _lh_zf_explicit.add(_zks_lh)
+    _zf_model_reasons = {}
+    _zf_colon_buckets = {}
+    for _zk, _zv in _zf_reasons_raw.items():
+        _zks = str(_zk or "").strip()
+        if not _zks:
+            continue
+        if ":" in _zks:
+            _zsl, _zrsn = [x.strip() for x in _zks.split(":", 1)]
+            if _zsl and _zrsn:
+                try:
+                    _zcnt = max(1, int(_zv or 0))
+                except (TypeError, ValueError):
+                    _zcnt = 1
+                _zb = _zf_colon_buckets.setdefault(_zsl, {})
+                _zb[_zrsn] = int(_zb.get(_zrsn, 0)) + _zcnt
+        elif _zv not in (None, ""):
+            _zf_model_reasons[_zks] = str(_zv).strip()
+    for _zsl, _zmap in _zf_colon_buckets.items():
+        _best_zrsn, _ = max(_zmap.items(), key=lambda kv: (int(kv[1]), str(kv[0])))
+        _zf_model_reasons.setdefault(_zsl, _best_zrsn)
+    # Fill deterministic defaults for active/paused live strategies with 0 fills when not explicitly logged
+    for _ls_row in live_strategies:
+        _lsk = str(_ls_row.get("sleeve") or "")
+        if not _lsk:
+            continue
+        _psf_z = _as_dict(_by_slv_fn.get(_lsk))
+        _exe_z = _safe_int(_psf_z.get("executed", _safe_int(_psf_z.get("taker_executed"), 0) + _safe_int(_psf_z.get("maker_filled"), 0)), 0)
+        _filled_z = _safe_int(_ls_row.get("epoch_w"), 0) + _safe_int(_ls_row.get("epoch_l"), 0) + _exe_z
+        if _filled_z > 0:
+            _zf_model_reasons.pop(_lsk, None)
+            _ls_row["zero_fill_reason"] = ""
+        else:
+            if (not _ls_row.get("is_active_riskless")) and (_lsk not in _lh_zf_explicit):
+                _zrsn_val = "STRICT_R0_GUARDED_R1_QUARANTINED" if _lsk in _GUARDED_R1_SLEEVES_D else "PAUSED_BY_GOVERNANCE"
+            else:
+                _zrsn_val = _zf_model_reasons.get(_lsk, "")
+            if not _zrsn_val:
+                if not _ls_row.get("is_active_riskless"):
+                    _zrsn_val = "STRICT_R0_GUARDED_R1_QUARANTINED" if _lsk in _GUARDED_R1_SLEEVES_D else "PAUSED_BY_GOVERNANCE"
+                elif str(_psf_z.get("last_reason") or "").strip():
+                    _zrsn_val = str(_psf_z.get("last_reason")).strip()
+                elif _safe_int(_psf_z.get("maker_posted"), 0) > 0:
+                    _zrsn_val = "MAKER_POSTED_UNFILLED_OUTBID_OR_TTL"
+                elif _safe_int(_psf_z.get("received"), 0) > 0:
+                    _zrsn_val = "CANDIDATE_RECEIVED_PENDING_OR_FILTERED"
+                else:
+                    _zrsn_val = "NO_ACTIVE_MARKETS_IN_UNIVERSE"
+            _zf_model_reasons[_lsk] = _zrsn_val
+            _ls_row["zero_fill_reason"] = _zrsn_val
+    _zf_reason_counts = {}
+    for _zrsn_v in _zf_model_reasons.values():
+        if _zrsn_v:
+            _zf_reason_counts[_zrsn_v] = _zf_reason_counts.get(_zrsn_v, 0) + 1
+    _http400_tick_rejects = max(
+        _safe_int(_raw_rl_fn.get("http_400_tick_size_rejects") or _raw_ft_st.get("http_400_tick_size_rejects"), 0),
+        max(_safe_int(_adj_tk_sk.get("HTTP_400_TICK_SIZE"), 0), _safe_int(_adj_mk_sk.get("HTTP_400_TICK_SIZE"), 0))
+        + _safe_int(_adj_rej_rsns.get("HTTP_400_TICK_SIZE"), 0),
+    )
+    _rcfg_s = _as_dict(strat_cfg.get("risk_controller"))
+    _scale_clip_params = {
+        "d1_clip_usd": round(_safe_float(_bcfg.get("gatling_base_clip_d1_usd") or _rcfg_s.get("d1_clip_usd"), 22.0), 2),
+        "c1_clip_usd": round(_safe_float(_bcfg.get("gatling_base_clip_c1_usd") or _rcfg_s.get("c1_clip_usd"), 20.0), 2),
+        "bond1_zero_ask_clip_usd": round(_safe_float(_bcfg.get("sll_zero_ask_max_clip_usd") or _rcfg_s.get("bond1_zero_ask_clip_usd"), 13.0), 2),
+        "instant_merge_r0_max_nav_pct": round(_safe_float(_bcfg.get("instant_merge_r0_max_nav_pct"), 0.35), 4),
+        "d1_max_box_cost_net": round(_safe_float(_bcfg.get("d1_max_box_cost_net"), 0.990), 4),
+    }
 
     _harvester_funnel = {
         "updated_at_utc": str(_raw_ft_st.get("updated_at_utc") or ""),
@@ -1827,12 +2232,12 @@ if lh_path.exists():
         "ft_executed": (
             _dwm(_raw_ft_st["ft_executed"], _bf_wm.get("ft_executed", 0))
             if "ft_executed" in _raw_ft_st
-            else (_ft_slv_exec_sum if _bf_wm else int(_raw_ft_st.get("executed", _ft_slv_exec_sum) or 0))
+            else (_ft_slv_exec_sum if _bf_wm else _safe_int(_raw_ft_st.get("executed", _ft_slv_exec_sum), 0))
         ),
         "ft_rejected": (
             _dwm(_raw_ft_st["ft_rejected"], _bf_wm.get("ft_rejected", 0))
             if "ft_rejected" in _raw_ft_st
-            else (_ft_slv_rej_sum if _bf_wm else int(_raw_ft_st.get("rejected", _ft_slv_rej_sum or _raw_ft_st.get("rejected_total", 0)) or 0))
+            else (_ft_slv_rej_sum if _bf_wm else _safe_int(_raw_ft_st.get("rejected", _ft_slv_rej_sum or _raw_ft_st.get("rejected_total", 0)), 0))
         ),
         "clinch_watchlist_registered": _dwm(_raw_ft_st.get("clinch_watchlist_registered", 0), _bf_wm.get("clinch_watchlist_registered", 0)),
         "taker_evaluated": _t_eval_hf,
@@ -1848,8 +2253,8 @@ if lh_path.exists():
         "recent_candidates": _raw_rec_cands,
         "ipc_tail_total": _ipc_post_cnt,
         "ipc_tail_by_sleeve": _ipc_by_slv,
-        "resting_maker_slots": max(len(resting_orders), int(_raw_ft_st.get("resting_maker_slots", 0) or 0)),
-        "fifo_rank1_slots": max(int(_raw_rl_fn.get("fifo_rank1_slots", 0) or 0), _fifo_rank1_live_cnt),
+        "resting_maker_slots": max(len(resting_orders), _safe_int(_raw_ft_st.get("resting_maker_slots"), 0)),
+        "fifo_rank1_slots": max(_safe_int(_raw_rl_fn.get("fifo_rank1_slots"), 0), _fifo_rank1_live_cnt),
         "outbid_repegs": _dwm(_raw_rl_fn.get("outbid_repegs", 0), _bf_wm.get("outbid_repegs", 0)),
         "uma_early_recycles": _dwm(_raw_rl_fn.get("uma_early_recycles", 0), _bf_wm.get("uma_early_recycles", 0)),
         "ws_watch_tokens": _ws_watch_hf,
@@ -1857,18 +2262,23 @@ if lh_path.exists():
         "presigned_repeg_hits": _repeg_hits_hf,
         "taker_skip_counts": _adj_tk_sk,
         "maker_skip_counts": _adj_mk_sk,
+        "zero_fill_model_reasons": _zf_model_reasons,
+        "zero_fill_reason_counts": _zf_reason_counts,
+        "http_400_tick_size_rejects": _http400_tick_rejects,
+        "scale_clip_params": _scale_clip_params,
     }
 
     _active_undisputed_open_usd = round(max(0.0, _active_book_usd - _disputed_uma_cost_usd), 2)
     _reconciled_undisputed_equity_usd = round(_wallet_cash + _active_undisputed_open_usd, 2)
     if _cc_epoch is not None:
-        _lock_start_eq = round(float(_cc_epoch.get("baseline_equity_usd") or _reconciled_undisputed_equity_usd), 2)
+        _ep_base_eq = _safe_float(_cc_epoch.get("baseline_equity_usd"), 0.0)
+        _lock_start_eq = round(_ep_base_eq if _ep_base_eq else _reconciled_undisputed_equity_usd, 2)
         _ep_post_dep = 0.0
         for _c_ep in _cf_rows:
             _cu_ep = _to_unix(_c_ep.get("recorded_at_utc") or _c_ep.get("ts_utc"))
             if _cu_ep is not None and _cu_ep > _cc_epoch_ts + 1.0:
                 _sgn_ep = -1.0 if str(_c_ep.get("type") or "DEPOSIT").strip().upper() in ("WITHDRAWAL", "WITHDRAW", "OUTFLOW") else 1.0
-                _ep_post_dep += _sgn_ep * abs(float(_c_ep.get("amount_usd") or 0.0))
+                _ep_post_dep += _sgn_ep * abs(_safe_float(_c_ep.get("amount_usd"), 0.0))
         _net_deposits_usd = round(_ep_post_dep, 2)
         _contributed_basis_usd = round(_lock_start_eq + _net_deposits_usd, 2)
         _post_lock_cash_delta = round(_reconciled_undisputed_equity_usd - _contributed_basis_usd, 2)
@@ -1876,31 +2286,28 @@ if lh_path.exists():
         equity_curve = [round(_contributed_basis_usd, 2)]
         _cum_ep = round(_contributed_basis_usd, 2)
         for _cn_ep in closed_norm:
-            _cum_ep = round(_cum_ep + float(_cn_ep.get("net_pnl_usd", 0.0) or 0.0), 2)
+            _cum_ep = round(_cum_ep + _safe_float(_cn_ep.get("net_pnl_usd"), 0.0), 2)
             equity_curve.append(_cum_ep)
     else:
         _post_lock_cash_delta = round(_reconciled_undisputed_equity_usd - _contributed_basis_usd, 2)
 
-    _cfg_fg_cap = float(_bcfg.get("gatling_fast_gun_reserve_usd") if _bcfg.get("gatling_fast_gun_reserve_usd") is not None else 22.0)
-    _scale_fg_cap = float(
-        _bcfg.get("gatling_scale_fast_gun_reserve_max_usd")
-        if _bcfg.get("gatling_scale_fast_gun_reserve_max_usd") is not None
-        else _cfg_fg_cap
-    )
-    _paused_s2_floor = float(_bcfg.get("paused_s2_reserve_floor_usd") or 2.0)
-    _explicit_fg_val = _raw_rl_fn.get("fast_gun_reserve_usd")
+    _cfg_fg_cap = _safe_float(_bcfg.get("gatling_fast_gun_reserve_usd"), 22.0)
+    _scale_fg_cap = _safe_float(_bcfg.get("gatling_scale_fast_gun_reserve_max_usd"), _cfg_fg_cap)
+    _paused_s2_floor = _safe_float(_bcfg.get("paused_s2_reserve_floor_usd"), 2.0)
+    _explicit_fg_val = _safe_float(_raw_rl_fn.get("fast_gun_reserve_usd"), None)
     if _explicit_fg_val is None:
-        _explicit_fg_val = s.get("fast_gun_reserve_usd")
+        _explicit_fg_val = _safe_float(s.get("fast_gun_reserve_usd"), None)
     if _guaranteed_redeem_equity_usd >= 200.0:
         # Enforce SCALE-tier Fast-Gun reserve (`min($22.00, 0.085 * NAV)`) and reject legacy pre-v9 28% (`$73.90`) lockups.
-        if _explicit_fg_val is not None and float(_explicit_fg_val) <= 22.50:
-            _fg_res_usd = round(max(0.0, float(_explicit_fg_val)), 2)
+        if _explicit_fg_val is not None and _explicit_fg_val <= 22.50:
+            _fg_res_usd = round(max(0.0, _explicit_fg_val), 2)
         else:
-            _raw_scale_pool = _bcfg.get("scale_tier_bond1_pool_pct")
-            if _bcfg.get("gatling_scale_fast_gun_reserve_nav_pct") is not None:
-                _scale_fg_pct = max(0.0, float(_bcfg.get("gatling_scale_fast_gun_reserve_nav_pct")))
-            elif _raw_scale_pool is not None and float(_raw_scale_pool) >= 0.90:
-                _scale_fg_pct = max(0.0, 1.0 - float(_raw_scale_pool))
+            _raw_scale_pool = _safe_float(_bcfg.get("scale_tier_bond1_pool_pct"), None)
+            _scale_fg_cfg = _safe_float(_bcfg.get("gatling_scale_fast_gun_reserve_nav_pct"), None)
+            if _scale_fg_cfg is not None:
+                _scale_fg_pct = max(0.0, _scale_fg_cfg)
+            elif _raw_scale_pool is not None and _raw_scale_pool >= 0.90:
+                _scale_fg_pct = max(0.0, 1.0 - _raw_scale_pool)
             else:
                 _scale_fg_pct = 0.085
             _fg_res_usd = round(
@@ -1908,34 +2315,34 @@ if lh_path.exists():
                 2,
             )
     elif _explicit_fg_val is not None:
-        _fg_res_usd = round(max(0.0, float(_explicit_fg_val)), 2)
+        _fg_res_usd = round(max(0.0, _explicit_fg_val), 2)
     else:
         _mkr_base_frac = (
-            float(_bcfg.get("bond1_free_cash_pct_growth") or 0.88)
+            _safe_float(_bcfg.get("bond1_free_cash_pct_growth"), 0.88)
             if _guaranteed_redeem_equity_usd >= 100.0
-            else float(_bcfg.get("seed_zero_loss_focus_bond1_pool_pct") or _bcfg.get("bond1_max_pool_fraction") or 0.80)
+            else _safe_float(_bcfg.get("seed_zero_loss_focus_bond1_pool_pct") or _bcfg.get("bond1_max_pool_fraction"), 0.80)
         )
         _uncapped_fg = max(_paused_s2_floor, _guaranteed_redeem_equity_usd * max(0.0, 1.0 - _mkr_base_frac))
         _fg_res_usd = round(min(_cfg_fg_cap, _uncapped_fg), 2)
     _mkr_pool_cap_usd = round(max(0.0, _guaranteed_redeem_equity_usd - _fg_res_usd), 2)
     _mkr_pool_frac = (_mkr_pool_cap_usd / max(0.01, _guaranteed_redeem_equity_usd)) if _guaranteed_redeem_equity_usd > 0 else 0.80
     _empty_ask_cnt = sum(1 for _ro_e in resting_orders if bool(_ro_e.get("empty_ask_book")))
-    _scfg_tiers = strat_cfg.get("sizing_tiers") or {}
+    _scfg_tiers = _as_dict(strat_cfg.get("sizing_tiers"))
     _is_scale_nav = bool(_guaranteed_redeem_equity_usd >= 200.0)
-    _sll_mkr_max_slots = int(_raw_rl_fn.get("sll_maker_max_slots") or _bcfg.get("sll_maker_max_concurrent_slots") or (22 if _is_scale_nav else 14))
-    _mkr_lock1_max_slots = int(_raw_rl_fn.get("mkr_lock1_max_slots") or _bcfg.get("mkr_lock1_max_concurrent_slots") or (12 if _is_scale_nav else 3))
+    _sll_mkr_max_slots = _safe_int(_raw_rl_fn.get("sll_maker_max_slots") or _bcfg.get("sll_maker_max_concurrent_slots"), (22 if _is_scale_nav else 14))
+    _mkr_lock1_max_slots = _safe_int(_raw_rl_fn.get("mkr_lock1_max_slots") or _bcfg.get("mkr_lock1_max_concurrent_slots"), (12 if _is_scale_nav else 3))
     _lp_2a_live_en = bool(_bcfg.get("enable_v8_lp_2a_cover_floor_complete_set", False)) and ("LP_2A_COVER_FLOOR_COMPLETE_SET" not in _PAUSED_RB_SET)
-    _lp_2a_cfg_slots = int(_raw_rl_fn.get("lp_2a_max_slots") or _bcfg.get("v8_lp_2a_max_concurrent_slots") or 2)
+    _lp_2a_cfg_slots = _safe_int(_raw_rl_fn.get("lp_2a_max_slots") or _bcfg.get("v8_lp_2a_max_concurrent_slots"), 2)
     _lp_2a_max_slots = _lp_2a_cfg_slots if _lp_2a_live_en else 0
-    _max_total_slots_cfg = int(_scfg_tiers.get("max_total_slots") or (26 if _is_scale_nav else 18))
+    _max_total_slots_cfg = _safe_int(_scfg_tiers.get("max_total_slots"), (26 if _is_scale_nav else 18))
     _target_fanout_slots = (
-        int(_raw_rl_fn.get("target_quoting_fanout_slots") or min(_max_total_slots_cfg, max(18, _sll_mkr_max_slots)))
+        _safe_int(_raw_rl_fn.get("target_quoting_fanout_slots"), min(_max_total_slots_cfg, max(18, _sll_mkr_max_slots)))
         if _is_scale_nav
-        else int(_raw_rl_fn.get("target_quoting_fanout_slots") or _sll_mkr_max_slots)
+        else _safe_int(_raw_rl_fn.get("target_quoting_fanout_slots"), _sll_mkr_max_slots)
     )
     _lp_2a_pos_slot_keys: set[str] = set()
     _lp_2a_exit_oids: set[str] = set()
-    for _tid_lp, _pos_lp in (s.get("active_positions") or {}).items():
+    for _tid_lp, _pos_lp in _as_dict(s.get("active_positions")).items():
         if not isinstance(_pos_lp, dict):
             continue
         _lp_tag = " ".join(
@@ -1966,7 +2373,7 @@ if lh_path.exists():
         if _ro_key not in _lp_2a_pos_slot_keys:
             _lp_2a_extra_slot_keys.add(_ro_key)
     _lp_2a_active_slots = max(
-        int(_raw_rl_fn.get("lp_2a_active_slots") or 0),
+        _safe_int(_raw_rl_fn.get("lp_2a_active_slots"), 0),
         len(_lp_2a_pos_slot_keys | _lp_2a_extra_slot_keys),
     )
     if _lp_2a_active_slots > 0 and _lp_2a_max_slots == 0:
@@ -2003,7 +2410,7 @@ if lh_path.exists():
     _harvester_funnel["mkr_lock1_max_slots"] = _mkr_lock1_max_slots
     _harvester_funnel["max_total_slots"] = _max_total_slots_cfg
     _harvester_funnel["target_quoting_fanout_slots"] = _target_fanout_slots
-    _im_r0_pct_cc = float(_bcfg.get("instant_merge_r0_max_nav_pct", 0.35) or 0.35)
+    _im_r0_pct_cc = _safe_float(_bcfg.get("instant_merge_r0_max_nav_pct", 0.35), 0.35)
     _im_r0_cap_usd = round(_guaranteed_redeem_equity_usd * _im_r0_pct_cc, 2)
     _harvester_funnel["dynamic_tier_caps"] = {
         "max_event_cap_15pct_usd": round(_guaranteed_redeem_equity_usd * 0.15, 2),
@@ -2021,8 +2428,8 @@ if lh_path.exists():
         "pre_split_gun_live_enabled": _ps_en,
         "lp_2a_live_enabled": _lp_2a_live_en,
     }
-    _rcfg_d = strat_cfg.get("risk_controller") or {}
-    _rl_ruin_floor_d = round(float(_rcfg_d.get("riskless_hard_ruin_floor_usd") or _rcfg_d.get("hard_ruin_floor_usd") or 35.0), 2)
+    _rcfg_d = _as_dict(strat_cfg.get("risk_controller"))
+    _rl_ruin_floor_d = round(_safe_float(_rcfg_d.get("riskless_hard_ruin_floor_usd") or _rcfg_d.get("hard_ruin_floor_usd"), 35.0), 2)
     _live_epoch_meta = {
         "active": _cc_epoch is not None,
         "epoch_id": str((_cc_epoch or {}).get("epoch_id") or ""),
@@ -2062,6 +2469,9 @@ if lh_path.exists():
         "clob_cache_age_sec": _clob_cache_age_sec,
         "clob_cache_stale": _clob_cache_stale,
         "clob_cache_source": _clob_cache_source,
+        "clob_cache_threshold_sec": 15.0,
+        "clob_cache_order_count": len(_raw_ords) if _clob_orders_ok else None,
+        "clob_cache_path": locals().get("_clob_cache_path_val") or str(_ord_cache_p),
         "orphan_orders_count": _orphan_orders_cnt,
         "equity_usd": _live_equity_usd,
         "mtm_bid_equity_usd": _mtm_bid_nav_usd,
@@ -2088,16 +2498,16 @@ if lh_path.exists():
         "hwm_usd": (
             round(max([_reconciled_undisputed_equity_usd, *equity_curve]), 2)
             if _cc_epoch is not None
-            else round(max(_reconciled_undisputed_equity_usd, float(s.get("high_water_mark_equity", 0.0) or 0.0)), 2)
+            else round(max(_reconciled_undisputed_equity_usd, _safe_float(s.get("high_water_mark_equity"), 0.0)), 2)
         ),
-        "legacy_hwm_usd": round(float(s.get("high_water_mark_equity", 0.0) or 0.0), 2),
+        "legacy_hwm_usd": round(_safe_float(s.get("high_water_mark_equity"), 0.0), 2),
         "tier": s.get("current_equity_tier") or s.get("equity_tier"),
         "max_concurrent_positions": _max_total_slots_cfg,
         "unlimited_slots": bool(_max_total_slots_cfg >= 50),
-        "max_exposure_usd": round(float(s.get("max_exposure", 0.0) or 0.0), 2),
+        "max_exposure_usd": round(_safe_float(s.get("max_exposure"), 0.0), 2),
         "risk_halt": bool(s.get("risk_halt", False) or _rk_st.get("halted", False)),
-        "halt_reasons": s.get("global_halt_reasons") or ([_rk_st.get("halt_reason")] if _rk_st.get("halt_reason") else []),
-        "daily_realized_loss_usd": round(float(_rk_st.get("daily_realized_loss", 0.0) or 0.0), 2),
+        "halt_reasons": s.get("global_halt_reasons") if isinstance(s.get("global_halt_reasons"), list) else ([_rk_st.get("halt_reason")] if _rk_st.get("halt_reason") else []),
+        "daily_realized_loss_usd": round(_safe_float(_rk_st.get("daily_realized_loss"), 0.0), 2),
         "pure_riskless_wins": pure_rl_w,
         "pure_riskless_losses": pure_rl_l,
         "pure_riskless_flat_merges": pure_rl_flat,
@@ -2126,21 +2536,68 @@ if lh_path.exists():
         "epoch_net_pnl_usd": tot_pnl_wallet,
         "epoch_net_pnl_raw_usd": tot_pnl_raw,
         "epoch_fees_usd": tot_fees,
-        "trades_this_hour": s.get("trades_this_hour", 0),
+        "trades_this_hour": _safe_int(s.get("trades_this_hour"), 0),
         "equity_curve": equity_curve,
         "active_positions": act_list,
         "resting_orders": resting_orders,
         "live_strategies": live_strategies,
         "recent_closed": recent_closed,
     }
-    _act_sb_saved = dict(s.get("active_positions") or {})
-    _closed_grad_src = [dict(_cg_c) for _cg_c in (s.get("closed_positions") or []) if isinstance(_cg_c, dict)]
+    _ls_map_r0 = {row["sleeve"]: row for row in live_strategies}
+    _guarded_r1_map = {}
+    for _g_slv in ("SP2_NBA_ENDGAME_LOCK", "B2_BARRIER_NO_LOCK", "S2_EXACT_TWAP_LOCK", "S2_RTDS_EXACT_TWAP_INTEGRATOR"):
+        _g_row = _ls_map_r0.get(_g_slv) or {}
+        _g_live = bool(_g_row.get("is_active_riskless", False))
+        _guarded_r1_map[_g_slv] = {
+            "sleeve": _g_slv,
+            "status": "ACTIVE" if _g_live else "DISABLED",
+            "paused_in_config": _g_slv in _PAUSED_RB_SET,
+            "strict_r0_blocked": bool(_strict_pure_rl_d and _g_slv in _PURE_RL_BLOCKED_D),
+            "is_live": _g_live,
+        }
+    _active_r0_sleeves = [row["sleeve"] for row in live_strategies if row.get("is_active_riskless")]
+    out["strict_r0_enforcement"] = {
+        "riskless_only_mode": bool(_riskless_only_d),
+        "strict_pure_riskless_mode": bool(_strict_pure_rl_d),
+        "worst_case_payoff_invariant": ">= $0.00",
+        "enable_s2_twap_lock_live": bool(_s2_live_en_d),
+        "guarded_r1_sleeves": _guarded_r1_map,
+        "all_r1_disabled": all(not r["is_live"] for r in _guarded_r1_map.values()),
+        "pure_r0_active_count": len(_active_r0_sleeves),
+        "pure_r0_active_sleeves": _active_r0_sleeves,
+    }
+    _act_sb_saved = dict(_as_dict(s.get("active_positions")))
+    _closed_grad_src = [dict(_cg_c) for _cg_c in _as_list(s.get("closed_positions")) if isinstance(_cg_c, dict)]
     for _k_early in ("s", "closed_all", "closed", "closed_norm"):
         globals().pop(_k_early, None)
     gc.collect()
 else:
     _act_sb_saved = {}
     out["polymarket_live"] = {}
+    _dcfg_e = _as_dict(strat_cfg.get("directional"))
+    _bcfg_e = _as_dict(strat_cfg.get("riskless_boxes"))
+    _strict_e = bool(_bcfg_e["strict_pure_riskless_mode"]) if "strict_pure_riskless_mode" in _bcfg_e else bool(_dcfg_e.get("strict_pure_riskless_mode", False))
+    _s2_e = bool(_bcfg_e["enable_s2_twap_lock_live"]) if "enable_s2_twap_lock_live" in _bcfg_e else bool(_dcfg_e.get("enable_s2_twap_lock_live", True))
+    _guarded_r1_map_e = {}
+    for _g_slv in ("SP2_NBA_ENDGAME_LOCK", "B2_BARRIER_NO_LOCK", "S2_EXACT_TWAP_LOCK", "S2_RTDS_EXACT_TWAP_INTEGRATOR"):
+        _g_live_e = bool((not _strict_e) and (_g_slv not in _PAUSED_RB_SET) and (_s2_e or not _g_slv.startswith("S2_")))
+        _guarded_r1_map_e[_g_slv] = {
+            "sleeve": _g_slv,
+            "status": "ACTIVE" if _g_live_e else "DISABLED",
+            "paused_in_config": _g_slv in _PAUSED_RB_SET,
+            "strict_r0_blocked": bool(_strict_e),
+            "is_live": _g_live_e,
+        }
+    out["strict_r0_enforcement"] = {
+        "riskless_only_mode": bool(_dcfg_e.get("riskless_only_mode", False)),
+        "strict_pure_riskless_mode": _strict_e,
+        "worst_case_payoff_invariant": ">= $0.00",
+        "enable_s2_twap_lock_live": _s2_e,
+        "guarded_r1_sleeves": _guarded_r1_map_e,
+        "all_r1_disabled": all(not r["is_live"] for r in _guarded_r1_map_e.values()),
+        "pure_r0_active_count": 0,
+        "pure_r0_active_sleeves": [],
+    }
 
 # Recent notable live log lines (bounded 256 KB tail seek across live_harvester_stdout.log & live_harvester.log)
 _cand_lps = [
@@ -2272,6 +2729,14 @@ if out.get("polymarket_live"):
                 if not _merged_mk.get(_k_m):
                     _merged_mk[_k_m] = _v_m
             _hf_ref["maker_skip_counts"] = _merged_mk
+        _hf_ref["http_400_tick_size_rejects"] = max(
+            int(_hf_ref.get("http_400_tick_size_rejects") or 0),
+            max(
+                int((_hf_ref.get("taker_skip_counts") or {}).get("HTTP_400_TICK_SIZE", 0) or 0),
+                int((_hf_ref.get("maker_skip_counts") or {}).get("HTTP_400_TICK_SIZE", 0) or 0),
+            )
+            + int((_hf_ref.get("ft_rejection_reasons") or {}).get("HTTP_400_TICK_SIZE", 0) or 0),
+        )
 out["live_log_events"] = list(reversed(log_events))
 
 # 3b. Shock & Order Attempt Forensics (Speed vs Gate Attribution + Historical Backfill; 30s /tmp cache on live host)
@@ -2577,12 +3042,16 @@ if a_path.exists():
         _a_raw_doc = json.loads(a_path.read_text(encoding="utf-8"))
     except Exception:
         _a_raw_doc = {}
+if not isinstance(_a_raw_doc, dict):
+    _a_raw_doc = {}
 if mir_path.exists():
     try:
         _mir_raw_doc = json.loads(mir_path.read_text(encoding="utf-8"))
     except Exception:
         _mir_raw_doc = {}
-mir_by_slv = dict(_mir_raw_doc.get("by_sleeve") or {})
+if not isinstance(_mir_raw_doc, dict):
+    _mir_raw_doc = {}
+mir_by_slv = dict(_as_dict(_mir_raw_doc.get("by_sleeve")))
 _a_mtime = a_path.stat().st_mtime if a_path.exists() else 0.0
 _mir_mtime = mir_path.stat().st_mtime if mir_path.exists() else 0.0
 _best_a124_mtime = max(_a_mtime, _mir_mtime)
@@ -2607,7 +3076,7 @@ def _merge_a124_docs(base_doc, overlay_doc):
 
 if _a_raw_doc or _mir_raw_doc:
     # Merge newer mtime over older without clobbering rich primary catalog/open/v6 keys with sparse mirror nulls/empties
-    by_slv = {**(_a_raw_doc.get("by_sleeve") or {}), **(_mir_raw_doc.get("by_sleeve") or {})}
+    by_slv = {**_as_dict(_a_raw_doc.get("by_sleeve")), **_as_dict(_mir_raw_doc.get("by_sleeve"))}
     if _mir_mtime > _a_mtime and _mir_raw_doc:
         a = _merge_a124_docs(_a_raw_doc, _mir_raw_doc)
     else:
@@ -2616,19 +3085,26 @@ if _a_raw_doc or _mir_raw_doc:
         by_slv.update(a["by_sleeve"])
     _a_raw_doc = None
     _mir_raw_doc = None
-    raw_open_p = a.get("open_positions") or []
-    open_p = list(raw_open_p.values()) if isinstance(raw_open_p, dict) else list(raw_open_p)
+    raw_open_p = a.get("open_positions")
+    open_p = list(raw_open_p.values()) if isinstance(raw_open_p, dict) else (list(raw_open_p) if isinstance(raw_open_p, list) else [])
     raw_rc_p = a.get("recent_closed_positions") or []
     rc_p = list(raw_rc_p) if isinstance(raw_rc_p, list) else []
-    pend_d1_mkr = len(a.get("pending_maker_anchors") or {})
-    pend_zf_mkr = len(a.get("pending_zero_fee_maker_anchors") or {})
-    raw_pmo = a.get("pending_maker_orders") or []
-    pmo_list = list(raw_pmo.values()) if isinstance(raw_pmo, dict) else list(raw_pmo)
+    _raw_d1_mkr = a.get("pending_maker_anchors")
+    _raw_zf_mkr = a.get("pending_zero_fee_maker_anchors")
+    pend_d1_mkr = len(_raw_d1_mkr) if isinstance(_raw_d1_mkr, (dict, list)) else 0
+    pend_zf_mkr = len(_raw_zf_mkr) if isinstance(_raw_zf_mkr, (dict, list)) else 0
+    raw_pmo = a.get("pending_maker_orders")
+    pmo_list = list(raw_pmo.values()) if isinstance(raw_pmo, dict) else (list(raw_pmo) if isinstance(raw_pmo, list) else [])
     pend_by_slv = {}
     for q in pmo_list:
         if isinstance(q, dict) and q.get("sleeve"):
             pend_by_slv[str(q["sleeve"])] = pend_by_slv.get(str(q["sleeve"]), 0) + 1
-    spots = {k: round(float(v), 4 if float(v) < 10 else 2) for k, v in (a.get("spots") or {}).items() if k in ("BTC", "ETH", "SOL", "XRP", "XAU")}
+    spots = {}
+    for _sp_k, _sp_v in _as_dict(a.get("spots")).items():
+        if _sp_k in ("BTC", "ETH", "SOL", "XRP", "XAU"):
+            _sp_f = _safe_float(_sp_v, None)
+            if _sp_f is not None:
+                spots[_sp_k] = round(_sp_f, 4 if _sp_f < 10 else 2)
     frontier_v3_grad8 = {
         "LP1_NFL_EXACT_MARGIN_AND_ML_SPREAD_BOX",
         "SP4_SUBPERIOD_CLINCH_AND_PROP_EXPANSION",
@@ -2646,32 +3122,63 @@ if _a_raw_doc or _mir_raw_doc:
     live_bridged_sleeves = {
         "D1_SAME_ORACLE_DOMINANCE_BOX",
         "D1_QUIET_BOOK_BOX",
+        "D1_4H_DOMINANCE_BOX",
         "D1_MAKER_ANCHOR_BOX",
         "ZF_INTRADAY_MAKER_BOX",
         "CM_B3_PYTH_BARRIER_BOX",
         "COND1_MACRO_PARTITION_BOX",
         "FED1_CENTRAL_BANK_LP_BOX",
         "LP1_CROSS_MARKET_PARTITION_IMPLICATION_BOX",
+        "LP1_NFL_EXACT_MARGIN_AND_ML_SPREAD_BOX",
         "SOC1_THREE_WAY_REGULATION_SYNTHETIC_BOX",
         "SP4_INGAME_MILESTONE_IRREVERSIBLE_LOCK",
         "API1_ESPORTS_BO3_MAP1_HANDICAP_LOCK",
         "SP1_NBA_ZERO_FEE_BOX",
         "SP2_NBA_ENDGAME_LOCK",
         "SP3_SPORTS_CORRIDOR_DOMINANCE_BOX",
+        "SP3_THREE_OUTCOME_REGULATION_DRAW_BOX",
         "SP4_SUBPERIOD_CLINCH_AND_PROP_EXPANSION",
+        "CL1_MULTISPORT_POST_REVIEW_SCORE_CLINCH",
         "N1_NEGRISK_CROSS_BOX",
+        "N1_BINARY_IMPLIED_NEGRISK_BUCKET",
         "NR_M1_DEAD_SEED_OVERROUND",
         "XV_SUBSET_NO_2LEG_BOX",
         "TW1_COUNTING_TRUNCATION_AND_BOX",
         "AFF1_FROZEN_SUBPERIOD_COLLAPSE",
+        "AFF1_AFFINE_LINE_TOTAL_AND_TEAM_SPREAD_BOX",
+        "CAL1_DEADLINE_SURVIVAL_AND_SCALAR_LADDER_BOX",
         "S2_EXACT_TWAP_LOCK",
         "S2_RTDS_EXACT_TWAP_INTEGRATOR",
         "B2_BARRIER_NO_LOCK",
+        "B3_BARRIER_MONO_BOX",
+        "V7_MBKT_INTERVAL_PARTITION",
+        "V7_FRECHET_POLYTOPE_ARB",
+        "V7_POLYTOPE_LP_ARB",
+        "GAS_CROSS_HORIZON_AND_LADDER_R0",
+        "WX_HIGH_LOW_NEGRISK_CORRIDOR_R0",
         "MKR_REWARD_COMPLETE_SET_SHIELD",
+        "MKR_LOCK1_POST_CLINCH_REBATE_SWEEPER",
         "BOND1_UMA_RESOLUTION_CARRY",
         "BOND2_MOOV2_WHITELIST_FINAL_HOUR_CARRY",
+        "BOND3_MULTISOURCE_DEAD_SPLIT",
+        "UMA_READY1_LIVENESS_PRIORITY",
+        "C1_BINARY_COMPLETE_SET",
+        "ZEROFEE1_C1_COMPLETE_SET",
+        "C1_SPLIT_AND_SELL_OVERROUND",
+        "W_PRUNE1_DEAD_NO_BOND",
+        "XTRACK1_6HANDLE_DEAD_NO",
+        "XTRACK1_HORSE_RACING_CLINCH",
         "MKR_REWARD_LOCKED_CARRY",
         "NR2_CONVERT_NO_SUBSET_ARB",
+        "NR2_2LEG_CONVERT_NO_SUBSET_ARB",
+        "NR2_PURE_CASH_CONVERT",
+        "V8_LP_2B_POST_CLINCH_TAIL_LOCK",
+        "FT_DUP1_EXACT_CROSS_EVENT_BOX",
+        "FT_STRIKE1_VERIFIED_DOMINANCE_BOX",
+        "TAIL_BOUNDARY_001_ARB",
+        "M3_LADDER_MONO_BOX",
+        "CLINCH_DEAD_SPLIT_LOCK",
+        "YIELD_STACKED_CARRY_BOX",
         "PRE_SPLIT_OVERROUND_MACHINE_GUN",
     }
     watch_sleeves = [
@@ -2684,6 +3191,11 @@ if _a_raw_doc or _mir_raw_doc:
         "B3_BARRIER_MONO_BOX",
         "B4_TOUCHED_BARRIER_WICK_LOCK",
         "GAS1_AAA_GASOLINE_LOCK",
+        "GAS_CROSS_HORIZON_AND_LADDER_R0",
+        "WX_HIGH_LOW_NEGRISK_CORRIDOR_R0",
+        "V7_MBKT_INTERVAL_PARTITION",
+        "V7_FRECHET_POLYTOPE_ARB",
+        "V7_POLYTOPE_LP_ARB",
         "S2_EXACT_TWAP_LOCK",
         "S2_RTDS_EXACT_TWAP_INTEGRATOR",
         "LP1_CROSS_MARKET_PARTITION_IMPLICATION_BOX",
@@ -2693,10 +3205,13 @@ if _a_raw_doc or _mir_raw_doc:
         "API1_ESPORTS_BO3_MAP1_HANDICAP_LOCK",
         "BOND2_MOOV2_WHITELIST_FINAL_HOUR_CARRY",
         "NR2_CONVERT_NO_SUBSET_ARB",
+        "NR2_2LEG_CONVERT_NO_SUBSET_ARB",
+        "NR2_PURE_CASH_CONVERT",
         "NR_M1_DEAD_SEED_OVERROUND",
         "SP1_NBA_ZERO_FEE_BOX",
         "SP2_NBA_ENDGAME_LOCK",
         "SP3_SPORTS_CORRIDOR_DOMINANCE_BOX",
+        "SP3_THREE_OUTCOME_REGULATION_DRAW_BOX",
         "FED1_CENTRAL_BANK_LP_BOX",
         "D1_SAME_ORACLE_DOMINANCE_BOX",
         "D1_4H_DOMINANCE_BOX",
@@ -2715,14 +3230,17 @@ if _a_raw_doc or _mir_raw_doc:
         "CL1_MULTISPORT_POST_REVIEW_SCORE_CLINCH",
         "LP2_ELECTION_AND_CONDITIONAL_IMPLICATION_DAG",
         "AFF1_FROZEN_SUBPERIOD_COLLAPSE",
+        "AFF1_AFFINE_LINE_TOTAL_AND_TEAM_SPREAD_BOX",
         "SOC2_EXACT_SCORE_2D_LATTICE",
         "NFL_PRP1_MILESTONE_AND_MAX_LOCKS",
         "SUM1_FRECHET_SUM_TRIANGLES",
         "CRY_INC1_SAME_ORACLE_BINANCE_INCLUSION",
         "MKR_LOCK1_POST_CLINCH_REBATE_SWEEPER",
+        "MKR_REWARD_COMPLETE_SET_SHIELD",
         "C1_BINARY_COMPLETE_SET",
         "ZEROFEE1_C1_COMPLETE_SET",
         "LP_2A_COVER_FLOOR_COMPLETE_SET",
+        "V8_LP_2B_POST_CLINCH_TAIL_LOCK",
         "V8_FLASH_SPLIT_OVERROUND",
         "CTF_OVERROUND_MINT_SELL",
         "C1_SPLIT_AND_SELL_OVERROUND",
@@ -2736,6 +3254,8 @@ if _a_raw_doc or _mir_raw_doc:
         "NR6_CROSS_SLATE_SURJECTION_BOX",
         "NR_CONV_NO_BASKET_ARB",
         "N1_NEGRISK_CROSS_BOX",
+        "N1_BINARY_IMPLIED_NEGRISK_BUCKET",
+        "M3_LADDER_MONO_BOX",
         "EQ1_PYTH_EQUITY_DOMINANCE_BOX",
         "B1_INTRADAY_ONETOUCH_NOON_BOX",
         "MENTION1_CUMULATIVE_LADDER_BOX",
@@ -2754,11 +3274,17 @@ if _a_raw_doc or _mir_raw_doc:
         "W1_SOLAR_PEAK_LOCK",
         "W1_LOW_TROUGH_LOCK",
         "W3_WEATHER_SLATE_ARB",
+        "XTRACK1_6HANDLE_DEAD_NO",
+        "XTRACK1_HORSE_RACING_CLINCH",
+        "XV_SUBSET_NO_2LEG_BOX",
         "XV_INTRA_SPLIT_MERGE",
         "XV_TAKER_BOX_OR_CORRIDOR",
         "XV_SUBSET_NO_BOX",
+        "FT_DUP1_EXACT_CROSS_EVENT_BOX",
+        "FT_STRIKE1_VERIFIED_DOMINANCE_BOX",
         "TAIL_BOUNDARY_001_ARB",
         "BOND3_MULTISOURCE_DEAD_SPLIT",
+        "CLINCH_DEAD_SPLIT_LOCK",
         "XV_FX_INVARIANT_CAD_USD_BOX",
         "DERIBIT_VERTICAL_SUPER_REP",
         "XV_HALFTIME_FREEZE_CORRIDOR",
@@ -2927,8 +3453,8 @@ if _a_raw_doc or _mir_raw_doc:
     _live_grad8_slvs = set()
     _lv_grad_acc = {}
     _lv_rst_map = {
-        str(k).strip().upper(): float(v or 0.0)
-        for k, v in (((strat_cfg.get("riskless_boxes") or {}).get("live_sleeve_reset_entry_ts") or {"W_PRUNE1_DEAD_NO_BOND": 1794120000.0, "ZEROFEE1_C1_COMPLETE_SET": 1794695000.0}).items())
+        str(k).strip().upper(): _safe_float(v, 0.0)
+        for k, v in ((_as_dict(_as_dict(strat_cfg.get("riskless_boxes")).get("live_sleeve_reset_entry_ts")) or {"W_PRUNE1_DEAD_NO_BOND": 1794120000.0, "ZEROFEE1_C1_COMPLETE_SET": 1794695000.0}).items())
     }
     for _lp_c in (_closed_grad_src if "_closed_grad_src" in locals() else []):
         if not isinstance(_lp_c, dict):
@@ -2973,7 +3499,7 @@ if _a_raw_doc or _mir_raw_doc:
             or slv.upper() in _CONFIG_DISABLED_RL_SET
             or (
                 slv.upper() == "PRE_SPLIT_OVERROUND_MACHINE_GUN"
-                and not bool((strat_cfg.get("riskless_boxes") or {}).get("enable_pre_split_overround_gun", False))
+                and not bool(_as_dict(strat_cfg.get("riskless_boxes")).get("enable_pre_split_overround_gun", False))
             )
         )
         _sc_tup = _scorecard_by_slv.get(slv.upper())
@@ -3555,16 +4081,16 @@ _v6_meta = [
 _v6_rows = []
 _v6_eval_tot = 0
 _v6_found_tot = 0
-_by_slv_ref = (a.get("by_sleeve") if ('a' in locals() and isinstance(a, dict)) else None) or {}
-_by_slv_xv_ref = (_v6_xv.get("by_sleeve") if isinstance(_v6_xv, dict) else None) or {}
+_by_slv_ref = _as_dict(a.get("by_sleeve")) if ('a' in locals() and isinstance(a, dict)) else {}
+_by_slv_xv_ref = _as_dict(_v6_xv.get("by_sleeve")) if isinstance(_v6_xv, dict) else {}
 for _sid, _sdesc in _v6_meta:
-    _ps_a = ((_v6_a124.get("per_sleeve") or {}).get(_sid)) or {}
-    _ps_x = ((_v6_xv.get("per_sleeve") or {}).get(_sid)) or {}
+    _ps_a = _as_dict(_as_dict(_v6_a124.get("per_sleeve")).get(_sid))
+    _ps_x = _as_dict(_as_dict(_v6_xv.get("per_sleeve")).get(_sid))
     _ev_c = int(_ps_a.get("evaluated", 0) or 0) + int(_ps_x.get("evaluated", 0) or 0)
     _fn_c = int(_ps_a.get("opportunities_found", 0) or 0) + int(_ps_x.get("opportunities_found", 0) or 0)
     _cy_c = int(_ps_a.get("cycle_hits", 0) or 0) + int(_ps_x.get("cycle_hits", 0) or 0)
-    _sm = _by_slv_ref.get(_sid) or {}
-    _sm_x = _by_slv_xv_ref.get(_sid) or {}
+    _sm = _as_dict(_by_slv_ref.get(_sid))
+    _sm_x = _as_dict(_by_slv_xv_ref.get(_sid))
     _v6_eval_tot += _ev_c
     _v6_found_tot += _fn_c
     _v6_rows.append({
@@ -3702,8 +4228,8 @@ paa_out = {
     "deployments": [],
     "operating_mode": "RISKLESS_PAA",
     "riskless_kpis": {
-        "riskless_only_mode": bool((strat_cfg.get("directional") or {}).get("riskless_only_mode", True)),
-        "paused_riskless_sleeves": list((strat_cfg.get("riskless_boxes") or {}).get("paused_riskless_sleeves") or []),
+        "riskless_only_mode": bool(_as_dict(strat_cfg.get("directional")).get("riskless_only_mode", True)),
+        "paused_riskless_sleeves": list(_as_list(_as_dict(strat_cfg.get("riskless_boxes")).get("paused_riskless_sleeves"))),
     },
     "verified_financial_performance": {},
     "budget_and_resources": {"daily_ai_calls": 0, "daily_ai_cost_usd": 0.0, "max_daily_ai_cost_usd": 2.50, "max_daily_ai_calls": 96},
@@ -4707,15 +5233,15 @@ out["strategy_comparison_matrix"] = {
         },
         {
             "strategy_key": "BOND1_CARRY",
-            "label": "BOND1 / BOND2 UMA Resolution Carry (0% Maker Fee, Fam K)",
-            "real_trading": _agg_real_sleeves(("BOND1_UMA_RESOLUTION_CARRY", "BOND2_MOOV2_WHITELIST_FINAL_HOUR_CARRY"), default_gate="LIVE ACTIVE"),
-            "realistic_shadow": _agg_shadow_sleeves(("BOND1_UMA_RESOLUTION_CARRY", "BOND2_MOOV2_WHITELIST_FINAL_HOUR_CARRY"), fam_codes=("K",)),
+            "label": "BOND1 / BOND2 / BOND3 / UMA_READY1 Carry (0% Maker Fee, Fam K)",
+            "real_trading": _agg_real_sleeves(("BOND1_UMA_RESOLUTION_CARRY", "BOND2_MOOV2_WHITELIST_FINAL_HOUR_CARRY", "BOND3_MULTISOURCE_DEAD_SPLIT", "UMA_READY1_LIVENESS_PRIORITY"), default_gate="LIVE ACTIVE"),
+            "realistic_shadow": _agg_shadow_sleeves(("BOND1_UMA_RESOLUTION_CARRY", "BOND2_MOOV2_WHITELIST_FINAL_HOUR_CARRY", "BOND3_MULTISOURCE_DEAD_SPLIT", "UMA_READY1_LIVENESS_PRIORITY"), fam_codes=("K",)),
         },
         {
             "strategy_key": "MKR_LOCK1_CLINCH",
             "label": "MKR_LOCK1 / LP_2B / W_PRUNE1 Post-Clinch & Tail Lock (Fam H/K)",
-            "real_trading": _agg_real_sleeves(("MKR_LOCK1_POST_CLINCH_REBATE_SWEEPER", "LP_2B_POST_CLINCH_TAIL_LOCK", "MKR_REWARD_LOCKED_CARRY", "W_PRUNE1_DEAD_NO_BOND", "W_PRUNE1_DEAD_NO_SWEEPER"), default_gate="LIVE ACTIVE"),
-            "realistic_shadow": _agg_shadow_sleeves(("MKR_LOCK1_POST_CLINCH_REBATE_SWEEPER", "LP_2B_POST_CLINCH_TAIL_LOCK", "MKR_REWARD_LOCKED_CARRY", "W_PRUNE1_DEAD_NO_BOND"), fam_codes=("H",)),
+            "real_trading": _agg_real_sleeves(("MKR_LOCK1_POST_CLINCH_REBATE_SWEEPER", "LP_2B_POST_CLINCH_TAIL_LOCK", "V8_LP_2B_POST_CLINCH_TAIL_LOCK", "MKR_REWARD_LOCKED_CARRY", "W_PRUNE1_DEAD_NO_BOND", "W_PRUNE1_DEAD_NO_SWEEPER"), default_gate="LIVE ACTIVE"),
+            "realistic_shadow": _agg_shadow_sleeves(("MKR_LOCK1_POST_CLINCH_REBATE_SWEEPER", "LP_2B_POST_CLINCH_TAIL_LOCK", "V8_LP_2B_POST_CLINCH_TAIL_LOCK", "MKR_REWARD_LOCKED_CARRY", "W_PRUNE1_DEAD_NO_BOND"), fam_codes=("H",)),
         },
         {
             "strategy_key": "CAL1_TEMPORAL",
@@ -4725,27 +5251,27 @@ out["strategy_comparison_matrix"] = {
         },
         {
             "strategy_key": "COND1_LOGICAL",
-            "label": "COND1 / LP1 Macro & Cross-Market Implication (Fam D)",
-            "real_trading": _agg_real_sleeves(("COND1_MACRO_PARTITION_BOX", "LP1_CROSS_MARKET_PARTITION_IMPLICATION_BOX", "FED1_CENTRAL_BANK_LP_BOX"), default_gate="LIVE ACTIVE"),
-            "realistic_shadow": _agg_shadow_sleeves(("COND1_MACRO_PARTITION_BOX", "LP1_CROSS_MARKET_PARTITION_IMPLICATION_BOX", "FED1_CENTRAL_BANK_LP_BOX", "LP2_ELECTION_AND_CONDITIONAL_IMPLICATION_DAG"), fam_codes=("D", "I")),
+            "label": "COND1 / LP1 / V7_FRECHET Logical & Polytope Implication (Fam D)",
+            "real_trading": _agg_real_sleeves(("COND1_MACRO_PARTITION_BOX", "LP1_CROSS_MARKET_PARTITION_IMPLICATION_BOX", "FED1_CENTRAL_BANK_LP_BOX", "V7_FRECHET_POLYTOPE_ARB", "V7_POLYTOPE_LP_ARB"), default_gate="LIVE ACTIVE"),
+            "realistic_shadow": _agg_shadow_sleeves(("COND1_MACRO_PARTITION_BOX", "LP1_CROSS_MARKET_PARTITION_IMPLICATION_BOX", "FED1_CENTRAL_BANK_LP_BOX", "V7_FRECHET_POLYTOPE_ARB", "V7_POLYTOPE_LP_ARB", "LP2_ELECTION_AND_CONDITIONAL_IMPLICATION_DAG"), fam_codes=("D", "I")),
         },
         {
             "strategy_key": "C1_COMPLETE_SET",
             "label": "C1 / ZEROFEE1 / LP_2A Complete-Set & Synth-Split (Fam A/J)",
-            "real_trading": _agg_real_sleeves(("C1_BINARY_COMPLETE_SET", "ZEROFEE1_C1_COMPLETE_SET", "LP_2A_COVER_FLOOR_COMPLETE_SET", "SYNTH_SPLIT_EXECUTION_ROUTER", "PRE_SPLIT_OVERROUND_MACHINE_GUN", "C1_BINARY_COMPLEMENT_BOX"), default_gate="LIVE ACTIVE"),
-            "realistic_shadow": _agg_shadow_sleeves(("C1_BINARY_COMPLETE_SET", "ZEROFEE1_C1_COMPLETE_SET", "LP_2A_COVER_FLOOR_COMPLETE_SET", "SYNTH_SPLIT_EXECUTION_ROUTER", "PRE_SPLIT_OVERROUND_MACHINE_GUN", "HEDGED_PRESPLIT_CONV_GUN"), fam_codes=("A", "J")),
+            "real_trading": _agg_real_sleeves(("C1_BINARY_COMPLETE_SET", "ZEROFEE1_C1_COMPLETE_SET", "C1_SPLIT_AND_SELL_OVERROUND", "LP_2A_COVER_FLOOR_COMPLETE_SET", "SYNTH_SPLIT_EXECUTION_ROUTER", "PRE_SPLIT_OVERROUND_MACHINE_GUN", "C1_BINARY_COMPLEMENT_BOX"), default_gate="LIVE ACTIVE"),
+            "realistic_shadow": _agg_shadow_sleeves(("C1_BINARY_COMPLETE_SET", "ZEROFEE1_C1_COMPLETE_SET", "C1_SPLIT_AND_SELL_OVERROUND", "LP_2A_COVER_FLOOR_COMPLETE_SET", "SYNTH_SPLIT_EXECUTION_ROUTER", "PRE_SPLIT_OVERROUND_MACHINE_GUN", "HEDGED_PRESPLIT_CONV_GUN"), fam_codes=("A", "J")),
         },
         {
             "strategy_key": "D1_STRIKE_ORACLE",
-            "label": "D1 Same-Oracle & Strike-Ladder Dominance (Fam F)",
-            "real_trading": _agg_real_sleeves(("D1_SAME_ORACLE_DOMINANCE_BOX", "D1_QUIET_BOOK_BOX"), default_gate="LIVE ACTIVE"),
-            "realistic_shadow": _agg_shadow_sleeves(("D1_SAME_ORACLE_DOMINANCE_BOX", "D1_QUIET_BOOK_BOX", "CM_B3_PYTH_BARRIER_BOX"), fam_codes=("F",)),
+            "label": "D1 Same-Oracle & V7_MBKT Interval-Partition Dominance (Fam F)",
+            "real_trading": _agg_real_sleeves(("D1_SAME_ORACLE_DOMINANCE_BOX", "D1_QUIET_BOOK_BOX", "D1_4H_DOMINANCE_BOX", "V7_MBKT_INTERVAL_PARTITION"), default_gate="LIVE ACTIVE"),
+            "realistic_shadow": _agg_shadow_sleeves(("D1_SAME_ORACLE_DOMINANCE_BOX", "D1_QUIET_BOOK_BOX", "D1_4H_DOMINANCE_BOX", "V7_MBKT_INTERVAL_PARTITION", "CM_B3_PYTH_BARRIER_BOX"), fam_codes=("F",)),
         },
         {
             "strategy_key": "NR_M1_NR2_SLATE",
             "label": "NR_M1 / NR2 NegRisk Slate & Convert-NO Subset (Fam B/C)",
-            "real_trading": _agg_real_sleeves(("NR2_CONVERT_NO_SUBSET_ARB", "NR_M1_DEAD_SEED_OVERROUND", "NR_M1_NEGRISK_SLATE_SWEEP"), default_gate="LIVE ACTIVE"),
-            "realistic_shadow": _agg_shadow_sleeves(("NR2_CONVERT_NO_SUBSET_ARB", "NR_M1_DEAD_SEED_OVERROUND", "NR0_ZERO_FEE_SLATE_ARB", "NR_CONV_NO_BASKET_ARB", "N1_NEGRISK_CROSS_BOX"), fam_codes=("B", "C")),
+            "real_trading": _agg_real_sleeves(("NR2_CONVERT_NO_SUBSET_ARB", "NR2_2LEG_CONVERT_NO_SUBSET_ARB", "NR2_PURE_CASH_CONVERT", "NR_M1_DEAD_SEED_OVERROUND", "NR_M1_NEGRISK_SLATE_SWEEP"), default_gate="LIVE ACTIVE"),
+            "realistic_shadow": _agg_shadow_sleeves(("NR2_CONVERT_NO_SUBSET_ARB", "NR2_2LEG_CONVERT_NO_SUBSET_ARB", "NR2_PURE_CASH_CONVERT", "NR_M1_DEAD_SEED_OVERROUND", "NR0_ZERO_FEE_SLATE_ARB", "NR_CONV_NO_BASKET_ARB", "N1_NEGRISK_CROSS_BOX"), fam_codes=("B", "C")),
         },
         {
             "strategy_key": "STAGE_G_CROSS_VENUE",
@@ -4788,26 +5314,32 @@ out["strategy_comparison_matrix"] = {
         {
             "strategy_key": "PROTOCOL_V2_MATH",
             "label": "Protocol V2 Math Pillars (EQ1 / B1_ITO / CAL1_N5 / MENTION1 / TW1 / NR4-6)",
-            "real_trading": _agg_real_sleeves(("UMA_READY1_LIVENESS_PRIORITY", "CAL1_RB_N5_CUMULATIVE_BOX", "EQ1_PYTH_EQUITY_DOMINANCE_BOX", "B1_INTRADAY_ONETOUCH_NOON_BOX", "CTF_OVERROUND_MINT_SELL"), default_gate="GATED (PCL-002)"),
-            "realistic_shadow": _agg_shadow_sleeves(("EQ1_PYTH_EQUITY_DOMINANCE_BOX", "B1_INTRADAY_ONETOUCH_NOON_BOX", "CAL1_RB_N5_CUMULATIVE_BOX", "MENTION1_CUMULATIVE_LADDER_BOX", "NR4_EXHAUSTION_TAIL_YES_CONVERT", "NR5_OVERROUND_ALL_YES_SELL", "NR6_CROSS_SLATE_SURJECTION_BOX", "TW1_COUNTING_TRUNCATION_AND_BOX", "CTF_OVERROUND_MINT_SELL", "HALFTIME_FREEZE_OFFSET_BOX", "UMA_READY1_LIVENESS_PRIORITY")),
+            "real_trading": _agg_real_sleeves(("CAL1_RB_N5_CUMULATIVE_BOX", "EQ1_PYTH_EQUITY_DOMINANCE_BOX", "B1_INTRADAY_ONETOUCH_NOON_BOX", "CTF_OVERROUND_MINT_SELL"), default_gate="GATED (PCL-002)"),
+            "realistic_shadow": _agg_shadow_sleeves(("EQ1_PYTH_EQUITY_DOMINANCE_BOX", "B1_INTRADAY_ONETOUCH_NOON_BOX", "CAL1_RB_N5_CUMULATIVE_BOX", "MENTION1_CUMULATIVE_LADDER_BOX", "NR4_EXHAUSTION_TAIL_YES_CONVERT", "NR5_OVERROUND_ALL_YES_SELL", "NR6_CROSS_SLATE_SURJECTION_BOX", "TW1_COUNTING_TRUNCATION_AND_BOX", "CTF_OVERROUND_MINT_SELL", "HALFTIME_FREEZE_OFFSET_BOX"), fam_codes=()),
         },
         {
             "strategy_key": "WEATHER_PRUNE_SOLAR",
-            "label": "Weather METAR & Solar Locks (W_PRUNE1 / W_SOLAR1 / W1)",
-            "real_trading": _agg_real_sleeves(("W_PRUNE1_DEAD_NO_BOND", "W_PRUNE1_NR0_BASKET", "W_SOLAR1_POST_2351_LOCK", "W1_SOLAR_PEAK_LOCK"), default_gate="TAKER LIVE / MKR OFF"),
-            "realistic_shadow": _agg_shadow_sleeves(("W_PRUNE1_DEAD_NO_BOND", "W_PRUNE1_NR0_BASKET", "W_PRUNE1_METAR_SLATE_ARB", "W_SOLAR1_POST_2351_LOCK", "W1_SOLAR_PEAK_LOCK", "W1_LOW_TROUGH_LOCK", "W3_WEATHER_SLATE_ARB")),
+            "label": "Weather WX_R0 High/Low NegRisk & METAR Prune (WX_R0 / W_PRUNE1 / W1)",
+            "real_trading": _agg_real_sleeves(("WX_HIGH_LOW_NEGRISK_CORRIDOR_R0", "W_PRUNE1_DEAD_NO_BOND", "W_PRUNE1_NR0_BASKET", "W_SOLAR1_POST_2351_LOCK", "W1_SOLAR_PEAK_LOCK"), default_gate="WX R0 / MKR OFF"),
+            "realistic_shadow": _agg_shadow_sleeves(("WX_HIGH_LOW_NEGRISK_CORRIDOR_R0", "W_PRUNE1_DEAD_NO_BOND", "W_PRUNE1_NR0_BASKET", "W_PRUNE1_METAR_SLATE_ARB", "W_SOLAR1_POST_2351_LOCK", "W1_SOLAR_PEAK_LOCK", "W1_LOW_TROUGH_LOCK", "W3_WEATHER_SLATE_ARB")),
         },
         {
             "strategy_key": "SPORTS_PARITY_BOX",
-            "label": "Sports Parity & Corridors (SP1 / SP3 / SP4 / DC1 / LP_COMP1 / TEN1 / LP1_NFL)",
-            "real_trading": _agg_real_sleeves(("SP1_NBA_ZERO_FEE_BOX", "SP2_NBA_ENDGAME_LOCK", "SP3_SPORTS_CORRIDOR_DOMINANCE_BOX", "SP4_INGAME_MILESTONE_IRREVERSIBLE_LOCK", "DC1_DOUBLE_CHANCE_1X2_PARITY", "LP_COMP1_SPORTS_TRIANGLES"), default_gate="PRE-GAME / PAUSED"),
-            "realistic_shadow": _agg_shadow_sleeves(("SP1_NBA_ZERO_FEE_BOX", "SP2_NBA_ENDGAME_LOCK", "SP3_SPORTS_CORRIDOR_DOMINANCE_BOX", "SP4_INGAME_MILESTONE_IRREVERSIBLE_LOCK", "SP4_SUBPERIOD_CLINCH_AND_PROP_EXPANSION", "DC1_DOUBLE_CHANCE_1X2_PARITY", "LP_COMP1_SPORTS_TRIANGLES", "TEN1_TENNIS_RETIREMENT_SAFE_SET_CORRIDOR", "LP1_NFL_EXACT_MARGIN_AND_ML_SPREAD_BOX", "API1_ESPORTS_BO3_MAP1_HANDICAP_LOCK", "NFL_PRP1_MILESTONE_AND_MAX_LOCKS")),
+            "label": "Sports Parity & Corridors (SP1 / SP3 / SP4 / AFF1 / CL1 / LP1_NFL)",
+            "real_trading": _agg_real_sleeves(("SP1_NBA_ZERO_FEE_BOX", "SP3_SPORTS_CORRIDOR_DOMINANCE_BOX", "SP3_THREE_OUTCOME_REGULATION_DRAW_BOX", "SP4_SUBPERIOD_CLINCH_AND_PROP_EXPANSION", "AFF1_FROZEN_SUBPERIOD_COLLAPSE", "AFF1_AFFINE_LINE_TOTAL_AND_TEAM_SPREAD_BOX", "CL1_MULTISPORT_POST_REVIEW_SCORE_CLINCH", "LP1_NFL_EXACT_MARGIN_AND_ML_SPREAD_BOX", "SP2_NBA_ENDGAME_LOCK", "SP4_INGAME_MILESTONE_IRREVERSIBLE_LOCK", "DC1_DOUBLE_CHANCE_1X2_PARITY", "LP_COMP1_SPORTS_TRIANGLES"), default_gate="R0 LIVE / R1 PAUSED"),
+            "realistic_shadow": _agg_shadow_sleeves(("SP1_NBA_ZERO_FEE_BOX", "SP2_NBA_ENDGAME_LOCK", "SP3_SPORTS_CORRIDOR_DOMINANCE_BOX", "SP4_INGAME_MILESTONE_IRREVERSIBLE_LOCK", "SP4_SUBPERIOD_CLINCH_AND_PROP_EXPANSION", "AFF1_FROZEN_SUBPERIOD_COLLAPSE", "AFF1_AFFINE_LINE_TOTAL_AND_TEAM_SPREAD_BOX", "CL1_MULTISPORT_POST_REVIEW_SCORE_CLINCH", "DC1_DOUBLE_CHANCE_1X2_PARITY", "LP_COMP1_SPORTS_TRIANGLES", "TEN1_TENNIS_RETIREMENT_SAFE_SET_CORRIDOR", "LP1_NFL_EXACT_MARGIN_AND_ML_SPREAD_BOX", "API1_ESPORTS_BO3_MAP1_HANDICAP_LOCK", "NFL_PRP1_MILESTONE_AND_MAX_LOCKS")),
         },
         {
             "strategy_key": "BARRIER_PYTH_LOCKS",
-            "label": "Barrier & Pyth Locks (B2 / B3 / B4 / CM_B2 / CM_B3 / GAS1)",
-            "real_trading": _agg_real_sleeves(("B2_BARRIER_NO_LOCK", "CM_B3_PYTH_BARRIER_BOX", "GAS1_AAA_GASOLINE_LOCK"), default_gate="B2 LIVE / B3-CM PAUSED"),
-            "realistic_shadow": _agg_shadow_sleeves(("B2_BARRIER_NO_LOCK", "B3_BARRIER_MONO_BOX", "B4_TOUCHED_BARRIER_WICK_LOCK", "CM_B2_PYTH_SESSION_NO_LOCK", "CM_B3_PYTH_BARRIER_BOX", "GAS1_AAA_GASOLINE_LOCK")),
+            "label": "Barrier, Gas R0 & Pyth Locks (B3 / GAS_R0 / B2 / CM_B3 / GAS1)",
+            "real_trading": _agg_real_sleeves(("B3_BARRIER_MONO_BOX", "GAS_CROSS_HORIZON_AND_LADDER_R0", "B2_BARRIER_NO_LOCK", "CM_B3_PYTH_BARRIER_BOX", "GAS1_AAA_GASOLINE_LOCK"), default_gate="B3+GAS_R0 LIVE / R1 PAUSED"),
+            "realistic_shadow": _agg_shadow_sleeves(("B3_BARRIER_MONO_BOX", "GAS_CROSS_HORIZON_AND_LADDER_R0", "B2_BARRIER_NO_LOCK", "B4_TOUCHED_BARRIER_WICK_LOCK", "CM_B2_PYTH_SESSION_NO_LOCK", "CM_B3_PYTH_BARRIER_BOX", "GAS1_AAA_GASOLINE_LOCK")),
+        },
+        {
+            "strategy_key": "R0_NEW_MATH_PILLARS",
+            "label": "Pure-R0 New Math Pillars (B3 / V7_MBKT / V7_FRECHET / GAS_R0 / WX_R0 / UMA_READY1)",
+            "real_trading": _agg_real_sleeves(("B3_BARRIER_MONO_BOX", "V7_MBKT_INTERVAL_PARTITION", "V7_FRECHET_POLYTOPE_ARB", "V7_POLYTOPE_LP_ARB", "GAS_CROSS_HORIZON_AND_LADDER_R0", "WX_HIGH_LOW_NEGRISK_CORRIDOR_R0", "UMA_READY1_LIVENESS_PRIORITY"), default_gate="LIVE ACTIVE"),
+            "realistic_shadow": _agg_shadow_sleeves(("B3_BARRIER_MONO_BOX", "V7_MBKT_INTERVAL_PARTITION", "V7_FRECHET_POLYTOPE_ARB", "V7_POLYTOPE_LP_ARB", "GAS_CROSS_HORIZON_AND_LADDER_R0", "WX_HIGH_LOW_NEGRISK_CORRIDOR_R0", "UMA_READY1_LIVENESS_PRIORITY")),
         },
     ],
 }
@@ -4842,7 +5374,7 @@ HTML_PAGE = """<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8"/>
-<title>DOMINUS — RISKLESS PAA COMMAND CENTER v6.3</title>
+<title>DOMINUS — RISKLESS PAA COMMAND CENTER v7.0</title>
 <meta name="viewport" content="width=device-width, initial-scale=1"/>
 <style>
   :root {
@@ -4987,7 +5519,7 @@ HTML_PAGE = """<!DOCTYPE html>
     <h1>
       <span class="dot" id="live_dot"></span>
       <span>DOMINUS &mdash; RISKLESS PAA COMMAND CENTER</span>
-      <span class="lock-badge" id="hdr_mode_badge">100% PURE RISKLESS LOCK &bull; v6.3</span>
+      <span class="lock-badge" id="hdr_mode_badge">100% STRICT R0 LOCK (Payoff &gt;= $0) &bull; v7.0</span>
     </h1>
     <div class="sub" id="meta">Connecting to kraken-finland over zero-RAM SSH pipe...</div>
   </div>
@@ -5013,7 +5545,7 @@ HTML_PAGE = """<!DOCTYPE html>
 
 <div class="grid" id="kpis"></div>
 
-<!-- v6.3 CAPITAL ALLOCATION, BREAKEVEN HURDLE & AUTHORITATIVE 3-NAV / D-001 SAFEGUARD STRIP -->
+<!-- v7.0 STRICT-R0 CAPITAL ALLOCATION, BREAKEVEN HURDLE & AUTHORITATIVE 3-NAV / D-001 SAFEGUARD STRIP -->
 <div class="card card-hero" id="sec_nav_triad" style="margin-bottom:13px;padding:10px 14px;border-color:#2f5580;">
   <div id="nav_triad_hdr_wrap" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:6px;">
     <div>
@@ -5023,6 +5555,7 @@ HTML_PAGE = """<!DOCTYPE html>
     <span class="pill pill-ok" id="kmia_guard_pill">0 Disputed Locks &bull; SCALE Active</span>
   </div>
   <div class="sf-strip" id="nav_triad_strip" style="margin-bottom:0;"></div>
+  <div class="sf-strip" id="strict_r0_guard_strip" style="margin-top:6px;margin-bottom:0;"></div>
 </div>
 
 <!-- HERO #1: LIVE WORKING CLOB ORDERS & ACTIVE RISKLESS POSITIONS -->
@@ -5054,6 +5587,7 @@ HTML_PAGE = """<!DOCTYPE html>
         <button class="flt-btn" id="pm_flt_all" onclick="setPmFilter('all')">All (+Paused)</button>
       </div>
     </div>
+    <div class="sf-strip" id="pm_zero_fill_strip" style="margin-bottom:8px;"></div>
     <div style="max-height:310px;overflow-y:auto;border:1px solid var(--border);border-radius:6px;">
       <table>
         <thead><tr><th>Live Model / Sleeve</th><th>Status</th><th>Open / Quoting</th><th>Epoch Funnel (R/E/X)</th><th>Epoch W/L</th><th>Epoch Net PnL</th></tr></thead>
@@ -5370,10 +5904,17 @@ HTML_PAGE = """<!DOCTYPE html>
 <div id="sec_forensics" class="sec-hidden">
   <div class="card" style="margin-bottom:15px;">
     <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px;">
-      <h2 style="margin:0;">Consolidated Riskless Systemd Fleet &amp; Multiplexed RTDS/SHM Oracle Feeds</h2>
+      <h2 style="margin:0;">Consolidated Riskless Systemd Fleet, Host Cgroup &amp; Multiplexed RTDS/SHM Oracle Feeds</h2>
       <span class="sub" id="vm_foot_note">Zero-RAM Local SSH Probe</span>
     </div>
-    <div class="svc-wrap" id="svcs"></div>
+    <div class="sf-strip" id="host_health_strip" style="margin-bottom:8px;"></div>
+    <div class="svc-wrap" id="svcs" style="margin-bottom:10px;"></div>
+    <div style="max-height:190px;overflow-y:auto;border:1px solid var(--border);border-radius:6px;">
+      <table>
+        <thead><tr><th>Systemd Unit</th><th>State</th><th>MemoryCurrent</th><th>MemoryPeak</th><th>MemoryMax</th><th>MemorySwapMax</th><th>Protection / Guard</th></tr></thead>
+        <tbody id="host_health_rows"></tbody>
+      </table>
+    </div>
   </div>
 
   <div class="card">
@@ -5645,10 +6186,32 @@ function renderNavTriadAndFullThrottle(d) {
     }
   }
 
+  const sr0Strip = document.getElementById('strict_r0_guard_strip');
+  if (sr0Strip) {
+    const sr0 = d.strict_r0_enforcement || {};
+    const gr1 = sr0.guarded_r1_sleeves || {};
+    const sp2St = (gr1.SP2_NBA_ENDGAME_LOCK || {}).status || 'DISABLED';
+    const b2St = (gr1.B2_BARRIER_NO_LOCK || {}).status || 'DISABLED';
+    const s2St = (gr1.S2_EXACT_TWAP_LOCK || {}).status || 'DISABLED';
+    const allR1Off = sr0.all_r1_disabled !== false;
+    const scClip = (pm.harvester_funnel || {}).scale_clip_params || {};
+    const tickRej = Number((pm.harvester_funnel || {}).http_400_tick_size_rejects || 0);
+    const hHealth = d.host_health || {};
+    const xvProt = hHealth.cross_venue_shadow_protected || {};
+    const xvTxt = xvProt.untouched !== false ? 'PROTECTED (Untouched)' : 'CHECK';
+    const oomCnt = Number(hHealth.oom_kills_since_boot || 0);
+    const swapOk = hHealth.memory_swap_max_zero_verified !== false;
+    sr0Strip.innerHTML =
+      `<span class="sf-chip">Strict R0 Gate: <b class="pos">${sr0.strict_pure_riskless_mode !== false ? 'ACTIVE' : 'OFF'}</b> <span class="sub">(Invariant: <code>${esc(sr0.worst_case_payoff_invariant || '>= $0.00')}</code> &bull; ${Number(sr0.pure_r0_active_count || 0)} Pure-R0 Sleeves)</span></span>` +
+      `<span class="sf-chip">Guarded R1 Locks: <b class="${allR1Off ? 'pos' : 'neg'}">${allR1Off ? 'ALL DISABLED' : 'ACTIVE'}</b> <span class="sub">(SP2:${esc(sp2St)} / B2:${esc(b2St)} / S2:${esc(s2St)})</span></span>` +
+      `<span class="sf-chip">SCALE Clips: <b>$${Number(scClip.d1_clip_usd || 22).toFixed(0)}</b> D1 / <b>$${Number(scClip.c1_clip_usd || 20).toFixed(0)}</b> C1 / <b>$${Number(scClip.bond1_zero_ask_clip_usd || 13).toFixed(0)}</b> SLL &bull; HTTP 400 Tick Rejects: <b class="${tickRej > 0 ? 'warn' : 'pos'}">${tickRej}</b></span>` +
+      `<span class="sf-chip">Host Guard: <b class="${swapOk && oomCnt === 0 ? 'pos' : 'bad'}">MemorySwapMax=${swapOk ? '0B' : 'WARN'}</b> &bull; OOM: <b class="${oomCnt === 0 ? 'pos' : 'neg'}">${oomCnt}</b> &bull; <code>polymarket-cross-venue-shadow.service</code> <b class="pos">${xvTxt}</b></span>`;
+  }
+
   const swPill = document.getElementById('ft_sweep_pill');
   if (swPill) {
     const mp = fts.memory_peak_mib !== null && fts.memory_peak_mib !== undefined ? `${Number(fts.memory_peak_mib).toFixed(1)} MiB` : `${Number((ft.campaign_summary || {}).peak_rss_mib || 0).toFixed(1)} MiB`;
-    const mm = `${Number(fts.memory_max_mib || 220).toFixed(0)}MiB`;
+    const mm = `${Number(fts.memory_max_mib || 384).toFixed(0)}MiB`;
     const nxt = fts.next_trigger_in_sec !== null && fts.next_trigger_in_sec !== undefined ? `next ${fmtSecCompact(fts.next_trigger_in_sec)}` : (fts.timer_active_state || 'armed');
     const ok = (fts.result === 'success' || fts.result === 'unknown') && fts.cgroup_memory_ok !== false;
     swPill.className = 'pill ' + (ok ? 'pill-ok' : 'pill-warn');
@@ -6053,7 +6616,10 @@ function renderLiveBook(pm, dcfg, cfgVer, elapsedSec=0) {
   }
   const bannerEl = document.getElementById('live_book_banner');
   if (bannerEl) {
-    const cacheBanner = cacheStale ? ` &bull; <span class="warn">CLOB Cache Fallback (${esc(pm.clob_cache_source || 'state')} age=${cacheAge})</span>` : '';
+    const cacheThresh = Number(pm.clob_cache_threshold_sec || 15).toFixed(0);
+    const cacheBanner = cacheStale
+      ? ` &bull; <span class="warn">CLOB Cache Fallback (${esc(pm.clob_cache_source || 'state')} age=${cacheAge})</span>`
+      : ` &bull; <span class="pos">CLOB Cache: VERIFIED (${cacheAge} &lt; ${cacheThresh}s)</span>`;
     bannerEl.innerHTML = risklessOnly
       ? `<b>100% Pure Riskless Lock Active</b> &bull; Filled Positions: <b>${acts.length}</b> &bull; Resting CLOB Maker Orders: <b class="pos">${restOrds.length}</b> (<b class="cyan">${fifoCnt} FIFO #1</b> &bull; <b>${Number(pm.quoting_utilization_pct || 0).toFixed(1)}%</b> cash working)${cacheBanner}`
       : `<b>Hybrid Mode v${esc(cfgVer)}</b> &bull; Filled Positions: <b>${acts.length}</b> &bull; Resting CLOB Orders: <b>${restOrds.length}</b>${cacheBanner}`;
@@ -6159,6 +6725,17 @@ function renderPmTables(pm) {
   const hf = pm.harvester_funnel || {};
   const psFunnel = hf.per_sleeve_funnel || {};
   const ipcBySlv = hf.ipc_tail_by_sleeve || {};
+  const zfMap = hf.zero_fill_model_reasons || {};
+  const zfCounts = hf.zero_fill_reason_counts || {};
+  const tickRejCnt = Number(hf.http_400_tick_size_rejects || 0);
+  const scClipPm = hf.scale_clip_params || {};
+  const zfStrip = document.getElementById('pm_zero_fill_strip');
+  if (zfStrip) {
+    const topReasons = Object.entries(zfCounts).sort((a, b) => Number(b[1] || 0) - Number(a[1] || 0)).slice(0, 4).map(([k, v]) => `${esc(k)}:${Number(v || 0)}`).join(' &bull; ') || 'ALL_ACTIVE_OR_QUOTING';
+    zfStrip.innerHTML =
+      `<span class="sf-chip">Zero-Fill Model Audit: <b class="cyan">${topReasons}</b></span>` +
+      `<span class="sf-chip">HTTP 400 Tick Rejects: <b class="${tickRejCnt > 0 ? 'warn' : 'pos'}">${tickRejCnt}</b> &bull; SCALE Clips: <b>$${Number(scClipPm.d1_clip_usd || 22).toFixed(0)}</b> D1 / <b>$${Number(scClipPm.c1_clip_usd || 20).toFixed(0)}</b> C1 / <b>$${Number(scClipPm.bond1_zero_ask_clip_usd || 13).toFixed(0)}</b> SLL</span>`;
+  }
   const restBySlv = {};
   restOrds.forEach(o => { const k = o.sleeve || 'BOND1_UMA_RESOLUTION_CARRY'; restBySlv[k] = (restBySlv[k] || 0) + 1; });
 
@@ -6221,7 +6798,8 @@ function renderPmTables(pm) {
       const recCnt = Math.max(Number(ipcBySlv[st.sleeve] || 0), Number(psf.received || 0));
       const exeCnt = Number(psf.executed ?? (Number(psf.taker_executed || 0) + Number(psf.maker_filled || 0)));
       const rejCnt = Number(psf.rejected || 0);
-      const rsnTip = psf.last_reason ? ` <span class="sub" title="${esc(psf.last_reason)}">(${esc(String(psf.last_reason).slice(0, 14))})</span>` : '';
+      const rsnVal = psf.last_reason || ((recCnt === 0 || exeCnt === 0) ? (st.zero_fill_reason || zfMap[st.sleeve] || '') : '');
+      const rsnTip = rsnVal ? ` <span class="sub" title="${esc(rsnVal)}">(${esc(String(rsnVal).slice(0, 18))})</span>` : '';
       const flCnt = Number(st.flat_merges || 0);
       const flTag = flCnt > 0 ? ` <span class="sub" title="${flCnt} pre-expiry $0.00 complete-set merge(s)">(${flCnt} flat)</span>` : '';
       return `<tr>
@@ -6794,7 +7372,8 @@ async function refreshNow(force=false) {
 
     const modeBadge = document.getElementById('hdr_mode_badge');
     if (modeBadge) {
-      modeBadge.textContent = risklessOnly ? '100% PURE RISKLESS LOCK • v6.3' : `HYBRID MODE v${cfgVer}`;
+      const strictR0 = (d.strict_r0_enforcement || {}).strict_pure_riskless_mode !== false;
+      modeBadge.textContent = risklessOnly ? (strictR0 ? '100% STRICT R0 LOCK (Payoff >= $0) • v7.0' : '100% PURE RISKLESS LOCK • v7.0') : `HYBRID MODE v${cfgVer}`;
     }
 
     const syncEt = d.fetched_at_et || fmtOttawa(d.unix_ts || d.fetched_at_utc, 'full');
@@ -6963,6 +7542,40 @@ async function refreshNow(force=false) {
       return `<span class="pill ${ok ? 'pill-ok' : 'pill-bad'}">SHM ${esc(sym)}: ${lbl}</span>`;
     });
     document.getElementById('svcs').innerHTML = svcPills.concat(shmPills).join('');
+    const hHealth = d.host_health || {};
+    const hhStrip = document.getElementById('host_health_strip');
+    if (hhStrip) {
+      const oomKills = Number(hHealth.oom_kills_since_boot || 0);
+      const swapOk = hHealth.memory_swap_max_zero_verified !== false;
+      const xvP = hHealth.cross_venue_shadow_protected || {};
+      const chkCnt = Number(hHealth.swapless_units_checked || 0);
+      const cmpCnt = Number(hHealth.swapless_units_compliant || 0);
+      hhStrip.innerHTML =
+        `<span class="sf-chip">MemorySwapMax=0B Verified: <b class="${swapOk ? 'pos' : 'neg'}">${cmpCnt}/${chkCnt} units</b></span>` +
+        `<span class="sf-chip">OOM Kills (Since Boot): <b class="${oomKills === 0 ? 'pos' : 'neg'}">${oomKills}</b></span>` +
+        `<span class="sf-chip">Cross-Venue Stage G: <code>polymarket-cross-venue-shadow.service</code> <b class="pos">${xvP.untouched !== false ? 'PROTECTED (Untouched)' : 'CHECK'}</b> <span class="sub">(${esc(xvP.active_state || 'active')}, MemMax=${xvP.memory_max_mib ? Number(xvP.memory_max_mib).toFixed(0) + 'MiB' : '512MiB'})</span></span>`;
+    }
+    const hhRows = document.getElementById('host_health_rows');
+    if (hhRows) {
+      const sdList = hHealth.services_detail || [];
+      hhRows.innerHTML = sdList.map(u => {
+        const curS = u.memory_current_mib !== null && u.memory_current_mib !== undefined ? `${Number(u.memory_current_mib).toFixed(1)} MiB` : '-';
+        const pkS = u.memory_peak_mib !== null && u.memory_peak_mib !== undefined ? `${Number(u.memory_peak_mib).toFixed(1)} MiB` : '-';
+        const mxS = u.memory_max_mib !== null && u.memory_max_mib !== undefined ? `${Number(u.memory_max_mib).toFixed(0)} MiB` : '-';
+        const swS = u.memory_swap_max_zero ? `<b class="pos">0B</b>` : `<b class="neg">${esc(u.memory_swap_max_raw || 'WARN')}</b>`;
+        const guardTag = u.protected_uptime_unit ? `<span class="pill pill-info">PROTECTED (Untouched)</span>` : `<span class="sub">Swapless Cgroup</span>`;
+        const stCls = u.active_state === 'active' ? 'pill-ok' : (u.active_state === 'unknown' ? 'pill-muted' : 'pill-warn');
+        return `<tr>
+          <td><code>${esc(u.unit)}</code></td>
+          <td><span class="pill ${stCls}">${esc(u.active_state || 'unknown')}</span></td>
+          <td>${curS}</td>
+          <td>${pkS}</td>
+          <td>${mxS}</td>
+          <td>${swS}</td>
+          <td>${guardTag}</td>
+        </tr>`;
+      }).join('') || '<tr><td colspan="7" class="sub">Awaiting host cgroup details...</td></tr>';
+    }
 
     document.getElementById('log_events').innerHTML = (d.live_log_events || []).map(l =>
       `<div>${esc(l)}</div>`
@@ -7126,7 +7739,6 @@ _CLIENT_RECTIFIABLE_SHADOW_CATALOG: Dict[str, Dict[str, str]] = {
     "NR5_OVERROUND_ALL_YES_SELL": {"category": "RECOVERED_SHADOW", "gate": "NegRisk Atomic", "note": "Protocol V2 Pillar 3 NegRisk all-YES / lottery freeroll wired to shadow"},
     "NR5_LOTTERY_FREEROLL_CONVERT": {"category": "RECOVERED_SHADOW", "gate": "NegRisk Atomic", "note": "Lottery freeroll NegRisk convert wired to shadow"},
     "TW1_COUNTING_TRUNCATION_AND_BOX": {"category": "RECOVERED_SHADOW", "gate": "PCL-002 -> 8/8", "note": "Protocol V2 counting truncation YES slate wired to alpha124 TW1 shadow branch"},
-    "UMA_READY1_LIVENESS_PRIORITY": {"category": "V2_GATED_PCL002", "gate": "PCL-002 R0 Split", "note": "True R0 expired-challenge OO instant redemption; currently inside PCL-002 PROTOCOL_V2_MATH_SLEEVES"},
     "HALFTIME_FREEZE_OFFSET_BOX": {"category": "V2_GATED_PCL002", "gate": "PCL-002 -> 8/8", "note": "Protocol V2 halftime freeze + OT parity box; awaiting 8/8 shadow proof"},
     "NR6_CROSS_SLATE_SURJECTION_BOX": {"category": "V2_GATED_PCL002", "gate": "PCL-002 -> 8/8", "note": "Protocol V2 disjoint subset surjection box; awaiting 8/8 shadow proof"},
     "DC1_DOUBLE_CHANCE_1X2_PARITY": {"category": "RECOVERED_SHADOW", "gate": "90m Rule -> 8/8", "note": "True R1 (90m+stoppage vs OT rule parity); wired to pv2 Pillar 5 shadow (2-leg & 3-way)"},
@@ -7137,7 +7749,6 @@ _CLIENT_RECTIFIABLE_SHADOW_CATALOG: Dict[str, Dict[str, str]] = {
     "NR_CONV_NO_BASKET_ARB": {"category": "GATED_NAV_500", "gate": "D-007 >=$500", "note": "Multi-leg NO convert basket; requires atomic adapter or >=$500 NAV"},
     "CM_B3_PYTH_BARRIER_BOX": {"category": "SHADOW_SOUND", "gate": "Pyth Depth 5W/0L", "note": "5W/0L scorecard Pyth barrier box; live paused for thin-book legging guard"},
     "CM_B2_PYTH_SESSION_NO_LOCK": {"category": "SHADOW_SOUND", "gate": "RTH 16:00 ET OK", "note": "Hardened RTH end_ts <= 16:00 ET session guard; active in shadow to prove 8/8"},
-    "B3_BARRIER_MONO_BOX": {"category": "SHADOW_SOUND", "gate": "Same-Window 8/8", "note": "Barrier strike monotonicity pair active in shadow"},
     "B4_TOUCHED_BARRIER_WICK_LOCK": {"category": "SHADOW_SOUND", "gate": "Opt-In startDate", "note": "m.startDate + 1.0005 buffer verified; opt-in PM_UNQUARANTINE_B4_WICK_LOCK=1"},
     "GAS1_AAA_GASOLINE_LOCK": {"category": "SHADOW_SOUND", "gate": "AAA Buffer -> 8/8", "note": "True R1 rounding cushion around AAA report; sound in shadow"},
     "TEN1_TENNIS_RETIREMENT_SAFE_SET_CORRIDOR": {"category": "SHADOW_SOUND", "gate": "BO5 Veto -> 8/8", "note": "Hardened Grand Slam Men's Singles BO5 veto; active in shadow"},
@@ -7495,7 +8106,7 @@ def format_cli_summary(d: Dict[str, Any]) -> str:
     nt = pm.get("nav_triad") or {}
     hf = pm.get("harvester_funnel") or {}
     mem = d.get("mem_mb") or {}
-    la = d.get("load_avg") or [0, 0, 0]
+    la = [(x if x is not None else 0) for x in (list(d.get("load_avg") or []) + [0, 0, 0])[:3]]
     rad = d.get("riskless_radar") or {}
     rad_s = rad.get("summary") or {}
     a124 = d.get("alpha124") or {}
@@ -7510,13 +8121,28 @@ def format_cli_summary(d: Dict[str, Any]) -> str:
     comp_rows = (d.get("strategy_comparison_matrix") or {}).get("rows") or []
 
     _p("=" * 96)
-    _p(f" DOMINUS RISKLESS PAA COMMAND CENTER v6.3 (FULL-THROTTLE)  |  {d.get('fetched_at_et') or d.get('fetched_at_utc')}")
+    _p(f" DOMINUS RISKLESS PAA COMMAND CENTER v7.0 (STRICT-R0)  |  {d.get('fetched_at_et') or d.get('fetched_at_utc')}")
     _p("=" * 96)
-    _rss_s = f"  |  ProbeRSS={d['probe_rss_mib']:.2f} MiB (<20 MiB)" if d.get("probe_rss_mib") is not None else ""
+    _rss_s = f"  |  ProbeRSS={float(d['probe_rss_mib']):.2f} MiB (<20 MiB)" if d.get("probe_rss_mib") is not None else ""
+    _hh_cli = d.get("host_health") or {}
+    _xv_cli = _hh_cli.get("cross_venue_shadow_protected") or {}
+    _sr0_cli = d.get("strict_r0_enforcement") or {}
     _p(
         f" Host Load (2 vCPU) : {la[0]} ({la[1]}, {la[2]})  |  "
-        f"RAM Available: {mem.get('available')} / {mem.get('total')} MB (SwapTotal={mem.get('swap_total', 0)} MB){_rss_s}  |  "
+        f"RAM Available: {mem.get('available')} / {mem.get('total')} MB (SwapTotal={mem.get('swap_total') or 0} MB){_rss_s}  |  "
         f"Halt={pm.get('risk_halt')}"
+    )
+    _p(
+        f" Strict R0 Gate     : riskless_only_mode={_sr0_cli.get('riskless_only_mode', True)} | "
+        f"strict_pure_riskless_mode={_sr0_cli.get('strict_pure_riskless_mode', True)} | "
+        f"SP2/B2/S2_*={'DISABLED' if _sr0_cli.get('all_r1_disabled', True) else 'ACTIVE'} | "
+        f"PureR0={_sr0_cli.get('pure_r0_active_count') or 0}"
+    )
+    _p(
+        f" Host/OOM Health    : MemorySwapMax=0B Verified={bool(_hh_cli.get('memory_swap_max_zero_verified', True))} "
+        f"({_hh_cli.get('swapless_units_compliant') or 0}/{_hh_cli.get('swapless_units_checked') or 0}) | "
+        f"OOMKills={int(_hh_cli.get('oom_kills_since_boot') or 0)} | "
+        f"CrossVenue=polymarket-cross-venue-shadow.service ({'PROTECTED' if _xv_cli.get('untouched', True) else 'CHECK'})"
     )
 
     # 1. Explicit 3-NAV Triad, KMIA (D-001) Non-Interference & Finland VM Breakeven Hurdle
@@ -7536,13 +8162,13 @@ def format_cli_summary(d: Dict[str, Any]) -> str:
         f"[3] Persisted Book Equity=${_book_nav:.2f} (Incl. ${_kmia_cost:.2f} Frozen KMIA — NON-SIZING)"
     )
     _p(
-        f" D-001 KMIA & Hurdle: KMIA Disputed={_kmia_cnt}/4 Untouched={_kmia_ok} (Exit/Unwind Orders={nt.get('kmia_exit_or_unwind_orders', 0)})  |  "
+        f" D-001 KMIA & Hurdle: KMIA Disputed={_kmia_cnt}/4 Untouched={_kmia_ok} (Exit/Unwind Orders={nt.get('kmia_exit_or_unwind_orders') or 0})  |  "
         f"VM Hurdle={_vm_hurdle:.2f} bps/hr (${_vm_daily:.3f}/d = $24.67/mo) vs Live Quoting={_q_bps:.2f} bps/hr"
     )
     _cache_age_val = pm.get("clob_cache_age_sec")
     _cache_age_s = f"{float(_cache_age_val):.0f}s" if _cache_age_val is not None else "fallback"
     _cache_tag_cli = (
-        f"CACHE={pm.get('clob_cache_source', 'clob')}({_cache_age_s})"
+        f"CACHE={pm.get('clob_cache_source') or 'clob'}({_cache_age_s})"
         if pm.get("clob_cache_stale") or not pm.get("clob_orders_verified", True)
         else "CLOB_VERIFIED"
     )
@@ -7550,9 +8176,10 @@ def format_cli_summary(d: Dict[str, Any]) -> str:
     _lp2a_act_cli = int(pm.get("lp_2a_active_slots") or hf.get("lp_2a_active_slots") or 0)
     _lp2a_max_cli = int(pm.get("lp_2a_max_slots") or hf.get("lp_2a_max_slots") or 2)
     _lp2a_cnd_cli = int(pm.get("lp_2a_candidates_count") or hf.get("lp_2a_candidates_count") or 0)
+    _idle_cli = pm.get("idle_cash_usd") if pm.get("idle_cash_usd") is not None else (pm.get("free_cash_usd") or 0.0)
     _p(
-        f" CLOB Maker Quoting : Quoting ${pm.get('quoting_cash_usd', 0):.2f} [{pm.get('quoting_utilization_pct', 0):.1f}%] across {len(pm.get('resting_orders') or [])}/{_fanout_tgt_cli} CLOB orders ({_cache_tag_cli}) "
-        f"| LP_2A={_lp2a_act_cli}/{_lp2a_max_cli} ({_lp2a_cnd_cli} cands) | Idle ${pm.get('idle_cash_usd', pm.get('free_cash_usd', 0)):.2f} [{pm.get('idle_cash_pct', 0):.0f}%] | Fast-Gun ${pm.get('fast_gun_reserve_usd', 0):.2f} | Edge +${pm.get('resting_redeem_edge_usd', 0):.2f}"
+        f" CLOB Maker Quoting : Quoting ${float(pm.get('quoting_cash_usd') or 0.0):.2f} [{float(pm.get('quoting_utilization_pct') or 0.0):.1f}%] across {len(pm.get('resting_orders') or [])}/{_fanout_tgt_cli} CLOB orders ({_cache_tag_cli}) "
+        f"| LP_2A={_lp2a_act_cli}/{_lp2a_max_cli} ({_lp2a_cnd_cli} cands) | Idle ${float(_idle_cli or 0.0):.2f} [{float(pm.get('idle_cash_pct') or 0.0):.0f}%] | Fast-Gun ${float(pm.get('fast_gun_reserve_usd') or 0.0):.2f} | Edge +${float(pm.get('resting_redeem_edge_usd') or 0.0):.2f}"
     )
     _m_fr = hf.get("maker_fill_rate_pct")
     _m_fr_s = f"{float(_m_fr):.1f}%" if _m_fr is not None else "-"
@@ -7568,82 +8195,95 @@ def format_cli_summary(d: Dict[str, Any]) -> str:
     ) or "none"
     _fmt_ms_cli = lambda v: f"{float(v):.0f}ms" if v is not None else "-"
     _p(
-        f" Funnel & Latency   : Maker={hf.get('maker_filled', 0)}/{hf.get('maker_posted', 0)} ({_m_fr_s}) | "
-        f"Taker={hf.get('taker_executed', 0)}/{hf.get('taker_evaluated', 0)} ({_t_fr_s}) | "
-        f"WS={hf.get('ws_snipe_emitted', 0)}/{hf.get('ws_watch_tokens', 0)} | "
+        f" Funnel & Latency   : Maker={hf.get('maker_filled') or 0}/{hf.get('maker_posted') or 0} ({_m_fr_s}) | "
+        f"Taker={hf.get('taker_executed') or 0}/{hf.get('taker_evaluated') or 0} ({_t_fr_s}) | "
+        f"WS={hf.get('ws_snipe_emitted') or 0}/{hf.get('ws_watch_tokens') or 0} | "
         f"HTTP p50/p90/p99={_fmt_ms_cli(pm.get('http_p50_ms'))}/{_fmt_ms_cli(pm.get('http_p90_ms'))}/{_fmt_ms_cli(pm.get('http_p99_ms'))}"
     )
-    _p(f" Rejections & Skips : FT=[{_top_ft_rej}] | Harvester=[{_top_sk}]")
-    _flat_s = f", +{pm.get('pure_riskless_flat_merges', 0)} flat merges" if pm.get("pure_riskless_flat_merges") else ""
+    _zf_cnts_cli = ", ".join(f"{k}:{v}" for k, v in sorted((hf.get("zero_fill_reason_counts") or {}).items(), key=lambda kv: -int(kv[1] or 0))[:5]) or "none"
+    _sc_clip_cli = hf.get("scale_clip_params") or {}
+    _p(f" Rejections & Skips : FT=[{_top_ft_rej}] | Harvester=[{_top_sk}] | HTTP400Tick={int(hf.get('http_400_tick_size_rejects') or 0)}")
+    _p(
+        f" Zero-Fill Audit    : Reasons=[{_zf_cnts_cli}] | "
+        f"SCALE_Clip(D1=${float(_sc_clip_cli.get('d1_clip_usd') if _sc_clip_cli.get('d1_clip_usd') is not None else 22.0):.0f}, "
+        f"C1=${float(_sc_clip_cli.get('c1_clip_usd') if _sc_clip_cli.get('c1_clip_usd') is not None else 20.0):.0f}, "
+        f"SLL=${float(_sc_clip_cli.get('bond1_zero_ask_clip_usd') if _sc_clip_cli.get('bond1_zero_ask_clip_usd') is not None else 13.0):.0f})"
+    )
+    _flat_s = f", +{pm.get('pure_riskless_flat_merges') or 0} flat merges" if pm.get("pure_riskless_flat_merges") else ""
     _le_cli = pm.get("live_epoch") or {}
     if _le_cli.get("active"):
         _p(
             f" Live 0-Epoch Reset : Active since {_le_cli.get('epoch_start_et') or _le_cli.get('epoch_start_utc')} "
             f"(Anchor=${float(_le_cli.get('baseline_equity_usd') or _floor_nav):.2f} {pm.get('tier') or 'SCALE'} | "
             f"Epoch Delta={float(pm.get('post_lock_cash_delta_usd') or 0.0):+.2f} USD | "
-            f"Archived={_le_cli.get('archived_closed_count', 0)} pre-reset trades)"
+            f"Archived={_le_cli.get('archived_closed_count') or 0} pre-reset trades)"
         )
+    _wr_cli = pm.get("pure_riskless_wr_pct")
     _p(
-        f" Pure Riskless Live : {pm.get('pure_riskless_wins', 0)}W / {pm.get('pure_riskless_losses', 0)}L{_flat_s} "
-        f"({pm.get('pure_riskless_wr_pct', 100.0):.1f}% WR | {pm.get('pure_riskless_pnl_usd', 0):+.2f} USD Wallet Cash)  |  "
-        f"Post-Lock Losses: {pm.get('post_lock_losses', 0)}  |  "
-        f"All-Time Epoch (incl. paused legacy): {pm.get('epoch_wins', 0)}W/{pm.get('epoch_losses', 0)}L ({pm.get('epoch_net_pnl_usd', 0):+.2f} USD)"
+        f" Pure Riskless Live : {pm.get('pure_riskless_wins') or 0}W / {pm.get('pure_riskless_losses') or 0}L{_flat_s} "
+        f"({float(_wr_cli if _wr_cli is not None else 100.0):.1f}% WR | {float(pm.get('pure_riskless_pnl_usd') or 0.0):+.2f} USD Wallet Cash)  |  "
+        f"Post-Lock Losses: {pm.get('post_lock_losses') or 0}  |  "
+        f"All-Time Epoch (incl. paused legacy): {pm.get('epoch_wins') or 0}W/{pm.get('epoch_losses') or 0}L ({float(pm.get('epoch_net_pnl_usd') or 0.0):+.2f} USD)"
     )
     for ro in (pm.get("resting_orders") or [])[:6]:
+        if not isinstance(ro, dict):
+            continue
         _ask_cli = " [0-ASK BOOK!]" if ro.get("empty_ask_book") else (
             f" | Ask ${float(ro['best_ask']):.3f} (${float(ro.get('ask_depth_usd') or 0):.0f})"
             if ro.get("best_ask") is not None
             else ""
         )
         _p(
-            f"   [LIVE CLOB ORDER] {ro.get('side')} ({ro.get('outcome')}) x {ro.get('shares'):.2f} @ ${ro.get('price'):.4f} "
-            f"(${ro.get('notional_usd'):.2f} -> +${ro.get('redeem_edge_usd', 0):.2f} edge, ~{ro.get('est_bps_per_hr', 0):.0f} bps/hr{_ask_cli}) | {str(ro.get('title'))[:58]}"
+            f"   [LIVE CLOB ORDER] {ro.get('side')} ({ro.get('outcome')}) x {float(ro.get('shares') or 0.0):.2f} @ ${float(ro.get('price') or 0.0):.4f} "
+            f"(${float(ro.get('notional_usd') or 0.0):.2f} -> +${float(ro.get('redeem_edge_usd') or 0.0):.2f} edge, ~{float(ro.get('est_bps_per_hr') or 0.0):.0f} bps/hr{_ask_cli}) | {str(ro.get('title') or '')[:58]}"
         )
 
     # 2. Full-Throttle Systemd Units, 100% Universe Census & Alpha-124 v5.2 Catalog
     _p("-" * 96)
-    _mp_s = f"{fts['memory_peak_mib']:.1f} MiB" if fts.get("memory_peak_mib") is not None else f"{float((ft.get('campaign_summary') or {}).get('peak_rss_mib', 0.0) or 0.0):.1f} MiB"
-    _mm_s = f"{float(fts.get('memory_max_mib') or 220.0):.0f}MiB"
+    _mp_s = f"{float(fts['memory_peak_mib']):.1f} MiB" if fts.get("memory_peak_mib") is not None else f"{float((ft.get('campaign_summary') or {}).get('peak_rss_mib') or 0.0):.1f} MiB"
+    _mm_s = f"{float(fts.get('memory_max_mib') or 384.0):.0f}MiB"
     _nxt_s_fmt = f"{float(fts['next_trigger_in_sec']):.0f}s" if fts.get("next_trigger_in_sec") is not None else "-"
     _p(
-        f" Full-Throttle Unit : polymarket-full-throttle-sweep.service Result={fts.get('result', 'unknown')} "
+        f" Full-Throttle Unit : polymarket-full-throttle-sweep.service Result={fts.get('result') or 'unknown'} "
         f"ExecMainStatus={fts.get('exec_main_status')} MemoryPeak={_mp_s}/{_mm_s} LastExit={fts.get('last_exit_et') or '-'}  |  "
-        f".timer Active={fts.get('timer_active_state', 'unknown')} NextIn={_nxt_s_fmt}"
+        f".timer Active={fts.get('timer_active_state') or 'unknown'} NextIn={_nxt_s_fmt}"
     )
     _p(
-        f" Universe Census    : Events={uc.get('total_observable_events', 0):,} | TotalMkts={uc.get('total_observable_markets', 0):,} | "
-        f"Active={uc.get('active_unclosed_markets', 0):,} | Tokens={uc.get('total_tradable_outcome_tokens', 0):,} | "
-        f"NegRisk={uc.get('negrisk_events', 0):,}(+Aug {uc.get('augmented_negrisk_events', 0)}) | Edges={uc.get('graph_total_edges', 0):,}"
+        f" Universe Census    : Events={int(uc.get('total_observable_events') or 0):,} | TotalMkts={int(uc.get('total_observable_markets') or 0):,} | "
+        f"Active={int(uc.get('active_unclosed_markets') or 0):,} | Tokens={int(uc.get('total_tradable_outcome_tokens') or 0):,} | "
+        f"NegRisk={int(uc.get('negrisk_events') or 0):,}(+Aug {int(uc.get('augmented_negrisk_events') or 0)}) | Edges={int(uc.get('graph_total_edges') or 0):,}"
     )
     _p(
-        f" Alpha-124 Live Cat : Cycle=#{v52.get('cycle_count', 0)} | Binaries={v52.get('binaries_monitored', 0):,} | "
-        f"UMA_Proposed={v52.get('uma_proposed_count', 0)}(Hot={v52.get('uma_hot_bonds_count', 0)}) | NegRisk_Slates={v52.get('negrisk_slates_count', 0)} | "
-        f"CAL1={v52.get('cal1_ladders_count', 0)} | WS_Tokens={v52.get('ws_subscribed_tokens', 0)}(Shards={v52.get('ws_shards_active', 0)},Pin={v52.get('dormant_ws_pinned_tokens', 0)}) | "
-        f"MakerPend={v52.get('maker_pending_shadow', 0)} | BridgeEmit={v52.get('bridge_emitted_total', 0)}"
+        f" Alpha-124 Live Cat : Cycle=#{v52.get('cycle_count') or 0} | Binaries={int(v52.get('binaries_monitored') or 0):,} | "
+        f"UMA_Proposed={v52.get('uma_proposed_count') or 0}(Hot={v52.get('uma_hot_bonds_count') or 0}) | NegRisk_Slates={v52.get('negrisk_slates_count') or 0} | "
+        f"CAL1={v52.get('cal1_ladders_count') or 0} | WS_Tokens={v52.get('ws_subscribed_tokens') or 0}(Shards={v52.get('ws_shards_active') or 0},Pin={v52.get('dormant_ws_pinned_tokens') or 0}) | "
+        f"MakerPend={v52.get('maker_pending_shadow') or 0} | BridgeEmit={v52.get('bridge_emitted_total') or 0}"
     )
 
     # 3. 14-Family (A..N) Matrix + HarvesterBridge + Family L Maker Shadow
     if ft.get("family_matrix"):
         _p("-" * 96)
         _p(
-            f" 14-Family Matrix   : Evaluated={om.get('total_candidates_evaluated', 0):,} | Proven={om.get('mathematically_valid_proofs', 0)} | "
-            f"RuleTrapsBlocked(CLASS_D)={om.get('rule_mismatch_rejections_prevented', 0):,} | "
-            f"Dormant(<=50bps)={om.get('dormant_within_50_bps_count', 0)} / {om.get('dormant_active_count', 0)}"
+            f" 14-Family Matrix   : Evaluated={int(om.get('total_candidates_evaluated') or 0):,} | Proven={om.get('mathematically_valid_proofs') or 0} | "
+            f"RuleTrapsBlocked(CLASS_D)={int(om.get('rule_mismatch_rejections_prevented') or 0):,} | "
+            f"Dormant(<=50bps)={om.get('dormant_within_50_bps_count') or 0} / {om.get('dormant_active_count') or 0}"
         )
         for fm in ft.get("family_matrix") or []:
+            if not isinstance(fm, dict):
+                continue
             _p(
-                f"   [Fam {fm['family_code']}] {fm['family_name'][:36]:36s} | Inspected={fm['inspected']:7,d} | "
-                f"CLASS_A/B={fm['class_a_b']:3d} | CLASS_C={fm['class_c']:3d} | RuleTraps(D)={fm['rule_traps_blocked']:5d} | "
-                f"Dormant={fm.get('dormant_store_count') or fm.get('dormant_near_misses', 0):4d}"
+                f"   [Fam {fm.get('family_code') or ''}] {str(fm.get('family_name') or '')[:36]:36s} | Inspected={int(fm.get('inspected') or 0):7,d} | "
+                f"CLASS_A/B={int(fm.get('class_a_b') or 0):3d} | CLASS_C={int(fm.get('class_c') or 0):3d} | RuleTraps(D)={int(fm.get('rule_traps_blocked') or 0):5d} | "
+                f"Dormant={int(fm.get('dormant_store_count') or fm.get('dormant_near_misses') or 0):4d}"
             )
     _p(
-        f" FT_* Bridge & MkrL : Bridge(Enabled={hb.get('enabled')}, Emitted={hb.get('total_emitted_across_campaign', 0)}, Skips={json.dumps(hb.get('skipped_by_reason') or {})})  |  "
-        f"HarvesterFunnel(AllRecv={hf.get('candidates_received_total', 0)}, FT_Recv={hf.get('ft_received', 0)}, TkrExec={hf.get('taker_executed', 0)}, MkrPost={hf.get('maker_posted', 0)}, MkrFill={hf.get('maker_filled', 0)}, Rej={hf.get('ft_rejected', 0)}, FIFO#1={hf.get('fifo_rank1_slots', 0)})"
+        f" FT_* Bridge & MkrL : Bridge(Enabled={hb.get('enabled')}, Emitted={hb.get('total_emitted_across_campaign') or 0}, Skips={json.dumps(hb.get('skipped_by_reason') or {})})  |  "
+        f"HarvesterFunnel(AllRecv={hf.get('candidates_received_total') or 0}, FT_Recv={hf.get('ft_received') or 0}, TkrExec={hf.get('taker_executed') or 0}, MkrPost={hf.get('maker_posted') or 0}, MkrFill={hf.get('maker_filled') or 0}, Rej={hf.get('ft_rejected') or 0}, FIFO#1={hf.get('fifo_rank1_slots') or 0})"
     )
     _p(
-        f" Family L Maker Sim : Resting={fl.get('resting_passive_quotes_count', 0)} | HedgedFills={fl.get('filled_hedged_locks_count', 0)} "
-        f"(Adv={fl.get('adverse_selected_fills_count', 0)}) | ExRebateShadowPnL=+{fl.get('net_post_adverse_shadow_pnl_ex_rebate_usd', 0.0):.2f} USD "
-        f"(+RebateEst=${fl.get('estimated_maker_rebate_15_to_25pct_usd', 0.0):.3f} — STRICTLY NON-CASH SHADOW)"
+        f" Family L Maker Sim : Resting={fl.get('resting_passive_quotes_count') or 0} | HedgedFills={fl.get('filled_hedged_locks_count') or 0} "
+        f"(Adv={fl.get('adverse_selected_fills_count') or 0}) | ExRebateShadowPnL=+{float(fl.get('net_post_adverse_shadow_pnl_ex_rebate_usd') or 0.0):.2f} USD "
+        f"(+RebateEst=${float(fl.get('estimated_maker_rebate_15_to_25pct_usd') or 0.0):.3f} — STRICTLY NON-CASH SHADOW)"
     )
 
     # 4. Principle-8 Strictly Non-Conflated Strategy Performance Matrix (Real Trading vs Realistic Shadow)
@@ -7651,14 +8291,16 @@ def format_cli_summary(d: Dict[str, Any]) -> str:
         _p("-" * 96)
         _p(" REAL TRADING (WALLET pUSD) vs REALISTIC SHADOW (NON-CASH SIMULATED) — STRICTLY NON-CONFLATED:")
         for r in comp_rows:
+            if not isinstance(r, dict):
+                continue
             rl = r.get("real_trading") or {}
             sh = r.get("realistic_shadow") or {}
             _p(
-                f"   {r['strategy_key']:20s} | REAL[{rl.get('gate', ''):17s} Open={rl.get('open_positions', 0)} CLOB={rl.get('resting_clob_orders', 0)} "
-                f"R/E/X={rl.get('candidates_received', 0)}/{rl.get('executed', 0)}/{rl.get('rejected', 0)} "
-                f"{rl.get('wins', 0)}W/{rl.get('losses', 0)}L {float(rl.get('realized_wallet_pnl_usd', 0.0)):+6.2f} USD]  ||  "
-                f"SHADOW[Insp={sh.get('inspected', 0):6,d} A/B={sh.get('proven_class_a_b', 0):2d} Open={sh.get('shadow_open_or_resting', 0):2d} "
-                f"{sh.get('shadow_wins', 0)}W/{sh.get('shadow_losses', 0)}L {float(sh.get('shadow_net_pnl_usd', 0.0)):+7.2f} USD sim]"
+                f"   {str(r.get('strategy_key') or ''):20s} | REAL[{str(rl.get('gate') or ''):17s} Open={rl.get('open_positions') or 0} CLOB={rl.get('resting_clob_orders') or 0} "
+                f"R/E/X={rl.get('candidates_received') or 0}/{rl.get('executed') or 0}/{rl.get('rejected') or 0} "
+                f"{rl.get('wins') or 0}W/{rl.get('losses') or 0}L {float(rl.get('realized_wallet_pnl_usd') or 0.0):+6.2f} USD]  ||  "
+                f"SHADOW[Insp={int(sh.get('inspected') or 0):6,d} A/B={int(sh.get('proven_class_a_b') or 0):2d} Open={int(sh.get('shadow_open_or_resting') or 0):2d} "
+                f"{sh.get('shadow_wins') or 0}W/{sh.get('shadow_losses') or 0}L {float(sh.get('shadow_net_pnl_usd') or 0.0):+7.2f} USD sim]"
             )
 
     # 5. Empirical P25 / P50 / P75 Daily Projections & Milestone ETAs ($150 / $253 / $500 / $5,000)
@@ -7668,12 +8310,12 @@ def format_cli_summary(d: Dict[str, Any]) -> str:
         _p("-" * 96)
         _d30 = _hz.get("day_30") or {}
         _d90 = _hz.get("day_90") or {}
-        _n30_s = f" (NetPostVM={_d30['p50_net_after_vm_usd']:+.2f})" if _d30.get("p50_net_after_vm_usd") is not None else ""
-        _n90_s = f" (NetPostVM={_d90['p50_net_after_vm_usd']:+.2f})" if _d90.get("p50_net_after_vm_usd") is not None else ""
+        _n30_s = f" (NetPostVM={float(_d30['p50_net_after_vm_usd']):+.2f})" if _d30.get("p50_net_after_vm_usd") is not None else ""
+        _n90_s = f" (NetPostVM={float(_d90['p50_net_after_vm_usd']):+.2f})" if _d90.get("p50_net_after_vm_usd") is not None else ""
         _p(
             f" Daily Projections  : Model={proj.get('projection_engine_version') or proj.get('model_version')} (SIMULATED/PROJECTED — NOT WALLET CASH) | "
-            f"30d[P25=${_d30.get('p25_equity', 0):.2f} / P50=${_d30.get('p50_equity', 0):.2f}{_n30_s} / P75=${_d30.get('p75_equity', 0):.2f}] | "
-            f"90d[P25=${_d90.get('p25_equity', 0):.2f} / P50=${_d90.get('p50_equity', 0):.2f}{_n90_s} / P75=${_d90.get('p75_equity', 0):.2f}]"
+            f"30d[P25=${float(_d30.get('p25_equity') or 0.0):.2f} / P50=${float(_d30.get('p50_equity') or 0.0):.2f}{_n30_s} / P75=${float(_d30.get('p75_equity') or 0.0):.2f}] | "
+            f"90d[P25=${float(_d90.get('p25_equity') or 0.0):.2f} / P50=${float(_d90.get('p50_equity') or 0.0):.2f}{_n90_s} / P75=${float(_d90.get('p75_equity') or 0.0):.2f}]"
         )
         _emp_cli = proj.get("empirical_realized_runrate") or {}
         _w7_cli = _emp_cli.get("window_7d") or {}
@@ -7682,15 +8324,15 @@ def format_cli_summary(d: Dict[str, Any]) -> str:
         _d1r_cli = proj.get("day1_rates") or {}
         _ceil_d1_cli = ((proj.get("unconstrained_capacity_ceiling_usd") or {}).get("horizons") or {}).get("day_1") or {}
         if _w7_cli or _d1r_cli:
-            _trd_s = f" (~{float(_d1r_cli.get('p50_daily_trades', 0.0) or 0.0):.1f} trd/d P50)" if _d1r_cli.get("p50_daily_trades") else ""
+            _trd_s = f" (~{float(_d1r_cli.get('p50_daily_trades') or 0.0):.1f} trd/d P50)" if _d1r_cli.get("p50_daily_trades") else ""
             _p(
-                f" Empirical vs Calib : Trailing 7d={float(_w7_cli.get('avg_daily_pnl_usd', 0.0) or 0.0):+.2f}/d "
-                f"(24h={float(_w24_cli.get('realized_pnl_usd', 0.0) or 0.0):+.2f}) | "
-                f"Calib Day1 P25/P50/P75={float(_d1r_cli.get('p25_daily_usd', 0.0) or 0.0):+.2f}/"
-                f"{float(_d1r_cli.get('p50_daily_usd', 0.0) or 0.0):+.2f}/"
-                f"{float(_d1r_cli.get('p75_daily_usd', 0.0) or 0.0):+.2f} USD/d{_trd_s} "
-                f"(Mode={_cal_cli.get('calibrated_mode', 'calibrated')}"
-                + (f", Ceiling P50={float(_ceil_d1_cli.get('p50_daily_pnl', 0.0) or 0.0):+.2f}/d" if _ceil_d1_cli.get("p50_daily_pnl") is not None else "")
+                f" Empirical vs Calib : Trailing 7d={float(_w7_cli.get('avg_daily_pnl_usd') or 0.0):+.2f}/d "
+                f"(24h={float(_w24_cli.get('realized_pnl_usd') or 0.0):+.2f}) | "
+                f"Calib Day1 P25/P50/P75={float(_d1r_cli.get('p25_daily_usd') or 0.0):+.2f}/"
+                f"{float(_d1r_cli.get('p50_daily_usd') or 0.0):+.2f}/"
+                f"{float(_d1r_cli.get('p75_daily_usd') or 0.0):+.2f} USD/d{_trd_s} "
+                f"(Mode={_cal_cli.get('calibrated_mode') or 'calibrated'}"
+                + (f", Ceiling P50={float(_ceil_d1_cli.get('p50_daily_pnl') or 0.0):+.2f}/d" if _ceil_d1_cli.get("p50_daily_pnl") is not None else "")
                 + ")"
             )
         _fmt_eta = lambda v: f"{int(v)}d" if v is not None else ">365d"
@@ -7704,32 +8346,36 @@ def format_cli_summary(d: Dict[str, Any]) -> str:
 
     _p("-" * 96)
     _p(
-        f" Riskless Opportunity Radar ({rad_s.get('active_markets_scanned', 0):,} Active Mkts | "
-        f"{rad_s.get('fee_free_markets', 0):,} 0%-Fee | Peak {rad_s.get('top_bps_per_hr', 0):.0f} bps/hr):"
+        f" Riskless Opportunity Radar ({int(rad_s.get('active_markets_scanned') or 0):,} Active Mkts | "
+        f"{int(rad_s.get('fee_free_markets') or 0):,} 0%-Fee | Peak {float(rad_s.get('top_bps_per_hr') or 0.0):.0f} bps/hr):"
     )
     for op in (rad.get("opportunities") or [])[:5]:
+        if not isinstance(op, dict):
+            continue
         _p(
-            f"   [{op.get('bucket', ''):13s}] ${op.get('entry_px', 0):.3f} (+{op.get('edge_bps', 0):4.0f} bps | {op.get('bps_per_hr', 0):5.0f} bps/hr) | "
-            f"{str(op.get('title', ''))[:58]}"
+            f"   [{str(op.get('bucket') or ''):13s}] ${float(op.get('entry_px') or 0.0):.3f} (+{float(op.get('edge_bps') or 0.0):4.0f} bps | {float(op.get('bps_per_hr') or 0.0):5.0f} bps/hr) | "
+            f"{str(op.get('title') or '')[:58]}"
         )
     _p("-" * 96)
     _p(
-        f" Alpha-124 & _grad8 : {a124.get('promoted_count', 0)} Live 8/8 | "
-        f"Zero-Loss T1000 Shadow: +{a124.get('zero_loss_t1000_pnl_usd', 0):.2f} USD ({a124.get('zero_loss_wins_total', 0)}W/0L) | "
-        f"Near-Grad8: {a124.get('near_grad8_count', 0)} | Rectifiable: {a124.get('rectifiable_count', 0)} "
-        f"(Recovered={a124.get('recovered_shadow_count', 0)}, Quarantined={a124.get('shadow_quarantined_count', 0)}) | "
+        f" Alpha-124 & _grad8 : {a124.get('promoted_count') or 0} Live 8/8 | "
+        f"Zero-Loss T1000 Shadow: +{float(a124.get('zero_loss_t1000_pnl_usd') or 0.0):.2f} USD ({a124.get('zero_loss_wins_total') or 0}W/0L) | "
+        f"Near-Grad8: {a124.get('near_grad8_count') or 0} | Rectifiable: {a124.get('rectifiable_count') or 0} "
+        f"(Recovered={a124.get('recovered_shadow_count') or 0}, Quarantined={a124.get('shadow_quarantined_count') or 0}) | "
         f"Machine-Gun: {len(a124.get('machine_gun_sleeves') or [])} sleeves"
     )
     _cli_slvs = list(a124.get("sleeves") or [])
-    _cli_top = [s for s in _cli_slvs if not s.get("is_shadow_quarantined") and (s.get("wins", 0) > 0 or s.get("open", 0) > 0 or s.get("pending_quotes", 0) > 0 or s.get("is_rectifiable"))][:14]
+    _cli_top = [s for s in _cli_slvs if isinstance(s, dict) and not s.get("is_shadow_quarantined") and ((s.get("wins") or 0) > 0 or (s.get("open") or 0) > 0 or (s.get("pending_quotes") or 0) > 0 or s.get("is_rectifiable"))][:14]
     if not _cli_top:
-        _cli_top = _cli_slvs[:8]
+        _cli_top = [s for s in _cli_slvs if isinstance(s, dict)][:8]
     for s in _cli_top:
         _gate_s = f" [{s['rectification_gate']}]" if s.get("rectification_gate") else ""
-        _sc_s = f" (sc:{s.get('scorecard_wins', 0)}W/{s.get('scorecard_losses', 0)}L)" if (s.get("scorecard_wins", 0) + s.get("scorecard_losses", 0)) > 0 else ""
+        _sc_w = int(s.get("scorecard_wins") or 0)
+        _sc_l = int(s.get("scorecard_losses") or 0)
+        _sc_s = f" (sc:{_sc_w}W/{_sc_l}L)" if (_sc_w + _sc_l) > 0 else ""
         _p(
-            f"   {s['sleeve']:42s} | Open={s['open']} | {s['wins']:2d}W/{s['losses']:2d}L{_sc_s} | "
-            f"{s['grad8_progress']:16s}{_gate_s} | T1000={s['t1000_pnl_usd']:+7.2f} USD"
+            f"   {str(s.get('sleeve') or ''):42s} | Open={s.get('open') or 0} | {int(s.get('wins') or 0):2d}W/{int(s.get('losses') or 0):2d}L{_sc_s} | "
+            f"{str(s.get('grad8_progress') or ''):16s}{_gate_s} | T1000={float(s.get('t1000_pnl_usd') or 0.0):+7.2f} USD"
         )
     paa = d.get("paa_autonomy") or {}
     if paa:
@@ -7740,24 +8386,26 @@ def format_cli_summary(d: Dict[str, Any]) -> str:
         zt = paa.get("zero_trust") or {}
         lad = paa.get("research_ladder") or {}
         tm_short = ", ".join(
-            f"{t['unit']}={t['next_in_sec']}s" if t.get("next_in_sec") is not None else f"{t['unit']}=-"
+            f"{t['unit']}={t['next_in_sec']}s" if t.get("next_in_sec") is not None else f"{t.get('unit')}=-"
             for t in sorted(paa.get("systemd_timers") or [], key=lambda x: x.get("next_in_sec") if x.get("next_in_sec") is not None else 999999)[:5]
         )
         rl = paa.get("riskless_kpis") or {}
         _dh_age_s = f"{dh['age_sec']}s" if dh.get("age_sec") is not None else "-"
         _mh_age_s = f"{mh['age_sec']}s" if mh.get("age_sec") is not None else "-"
+        _max_ai_c = br.get("max_daily_ai_cost_usd")
+        _fresh_s_pct = zt.get("fresh_session_pct")
         _p("-" * 96)
         _p(
-            f" RISKLESS PAA OS    : Lock={rl.get('riskless_only_mode', True)} (Pure Live {rl.get('pure_riskless_live_wins', 0)}W/{rl.get('pure_riskless_live_losses', 0)}L "
-            f"{float(rl.get('pure_riskless_realized_pnl_usd', 0.0) or 0.0):+.2f} USD) | "
-            f"Director={dh.get('status', 'INIT')} (Cycle #{dh.get('cycle_count', 0)}, age={_dh_age_s}) | "
-            f"Monitor={mh.get('status', 'INIT')} (age={_mh_age_s}) | "
-            f"AI=${br.get('daily_ai_cost_usd', 0.0):.4f}/{br.get('max_daily_ai_cost_usd', 2.50):.2f}"
+            f" RISKLESS PAA OS    : Lock={rl.get('riskless_only_mode', True)} (Pure Live {rl.get('pure_riskless_live_wins') or 0}W/{rl.get('pure_riskless_live_losses') or 0}L "
+            f"{float(rl.get('pure_riskless_realized_pnl_usd') or 0.0):+.2f} USD) | "
+            f"Director={dh.get('status') or 'INIT'} (Cycle #{dh.get('cycle_count') or 0}, age={_dh_age_s}) | "
+            f"Monitor={mh.get('status') or 'INIT'} (age={_mh_age_s}) | "
+            f"AI=${float(br.get('daily_ai_cost_usd') or 0.0):.4f}/{float(_max_ai_c if _max_ai_c is not None else 2.50):.2f}"
         )
         _p(
-            f" Zero-Trust State   : Policies={paa.get('tier_a_intact_count', 0)}/5 | "
-            f"Facts(Fresh={zt.get('verified_facts_fresh', 0)}, Stale={zt.get('verified_facts_stale', 0)}, Contra={zt.get('verified_facts_contradicted', 0)}) | "
-            f"Sessions={zt.get('sessions_total', 0)} ({zt.get('fresh_session_pct', 100.0)}% fresh, peak_ctx={zt.get('max_context_pct', 0.0)}%/60%) | "
+            f" Zero-Trust State   : Policies={paa.get('tier_a_intact_count') or 0}/5 | "
+            f"Facts(Fresh={zt.get('verified_facts_fresh') or 0}, Stale={zt.get('verified_facts_stale') or 0}, Contra={zt.get('verified_facts_contradicted') or 0}) | "
+            f"Sessions={zt.get('sessions_total') or 0} ({float(_fresh_s_pct if _fresh_s_pct is not None else 100.0)}% fresh, peak_ctx={float(zt.get('max_context_pct') or 0.0)}%/60%) | "
             f"Tasks={json.dumps(tc)}"
         )
         _p(f" Schedules & TierC  : Next=[{tm_short}] | Ladder={json.dumps(lad)}")
@@ -7769,16 +8417,16 @@ def format_cli_summary(d: Dict[str, Any]) -> str:
         dc_s = db_s.get("counts") or {}
         _p("-" * 96)
         _p(
-            f" STAGE B 10 KPIs    : [1] NetEcon={nsk.get('kpi_1_net_economic_pnl_usd', 0):+.2f} USD "
-            f"(Wallet {nsk.get('kpi_1_wallet_gain_before_ops_usd', 0):+.2f} - Ops ${nsk.get('kpi_1_prorated_ops_cost_usd', 0):.2f}) | "
-            f"[2] Net/$1k={nsk.get('kpi_2_net_pnl_per_1000_usd', 0):+.2f} USD | "
-            f"[3] CapHr={nsk.get('kpi_3_bps_per_capital_hour', 0):+.1f} bps/hr ({nsk.get('kpi_3_occupied_capital_hours', 0):.1f} $h)"
+            f" STAGE B 10 KPIs    : [1] NetEcon={float(nsk.get('kpi_1_net_economic_pnl_usd') or 0.0):+.2f} USD "
+            f"(Wallet {float(nsk.get('kpi_1_wallet_gain_before_ops_usd') or 0.0):+.2f} - Ops ${float(nsk.get('kpi_1_prorated_ops_cost_usd') or 0.0):.2f}) | "
+            f"[2] Net/$1k={float(nsk.get('kpi_2_net_pnl_per_1000_usd') or 0.0):+.2f} USD | "
+            f"[3] CapHr={float(nsk.get('kpi_3_bps_per_capital_hour') or 0.0):+.1f} bps/hr ({float(nsk.get('kpi_3_occupied_capital_hours') or 0.0):.1f} $h)"
         )
         _p(
-            f" Funnel & [9] Decay : Seen={fn_s.get('GROSS_ARB_SEEN', 0)} -> L2={fn_s.get('EXECUTABLE_NET_L2', 0)} -> "
-            f"Sub={fn_s.get('ORDER_SUBMITTED', 0)} -> Locked={fn_s.get('COMPLETE_BASKET_LOCKED', 0)} "
-            f"(Unw={fn_s.get('PARTIAL_BASKET_UNWOUND', 0)}) | "
-            f"Decay[<5ms={dc_s.get('lt_5ms', 0)}, 5-15ms={dc_s.get('5_15ms', 0)}, 15-40ms={dc_s.get('15_40ms', 0)}, >40ms={dc_s.get('gt_40ms', 0)}] "
+            f" Funnel & [9] Decay : Seen={fn_s.get('GROSS_ARB_SEEN') or 0} -> L2={fn_s.get('EXECUTABLE_NET_L2') or 0} -> "
+            f"Sub={fn_s.get('ORDER_SUBMITTED') or 0} -> Locked={fn_s.get('COMPLETE_BASKET_LOCKED') or 0} "
+            f"(Unw={fn_s.get('PARTIAL_BASKET_UNWOUND') or 0}) | "
+            f"Decay[<5ms={dc_s.get('lt_5ms') or 0}, 5-15ms={dc_s.get('5_15ms') or 0}, 15-40ms={dc_s.get('15_40ms') or 0}, >40ms={dc_s.get('gt_40ms') or 0}] "
             f"Rung2Gate={db_s.get('rung2_migration_justified', False)}"
         )
     v6 = d.get("v6_expansion") or {}
@@ -7787,9 +8435,9 @@ def format_cli_summary(d: Dict[str, Any]) -> str:
         l2_s = v6.get("l2_recorder") or {}
         _p("-" * 96)
         _p(
-            f" v6 EXPANSION & XV  : {len(v6.get('engines') or []) or 8} Engines Evaluated={v6.get('evaluated_total', 0)} (Hits={v6.get('opportunities_total', 0)}) | "
-            f"StageG={xv_s.get('network_mode', 'init')} (Healthy={xv_s.get('service_healthy')}, Cycle #{xv_s.get('cycles_completed', 0)}, Pairs={xv_s.get('matched_pairs_seen', 0)}) | "
-            f"L2Recorder={l2_s.get('frames_recorded', 0)} frames ({l2_s.get('archive_mb', 0.0):.2f} MB / 12.0 MB cap)"
+            f" v6 EXPANSION & XV  : {len(v6.get('engines') or []) or 8} Engines Evaluated={v6.get('evaluated_total') or 0} (Hits={v6.get('opportunities_total') or 0}) | "
+            f"StageG={xv_s.get('network_mode') or 'init'} (Healthy={xv_s.get('service_healthy')}, Cycle #{xv_s.get('cycles_completed') or 0}, Pairs={xv_s.get('matched_pairs_seen') or 0}) | "
+            f"L2Recorder={l2_s.get('frames_recorded') or 0} frames ({float(l2_s.get('archive_mb') or 0.0):.2f} MB / 12.0 MB cap)"
         )
     _p("=" * 96)
     return "\n".join(out_lines)
@@ -8021,7 +8669,7 @@ def reset_remote_live_epoch(host: str) -> Dict[str, Any]:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="DOMINUS — RISKLESS PAA Command Center v6.3")
+    parser = argparse.ArgumentParser(description="DOMINUS — RISKLESS PAA Command Center v7.0")
     parser.add_argument(
         "--host",
         default=os.environ.get("DOMINUS_SSH_HOST", "kraken-finland"),
@@ -8140,7 +8788,7 @@ def main() -> None:
     srv_ref["srv"] = srv
     srv.daemon_threads = True
     print(
-        f"Dominus Riskless PAA Command Center v6.3 running locally at {url} "
+        f"Dominus Riskless PAA Command Center v7.0 running locally at {url} "
         f"({'local=' + local_root if local_root else 'host=' + args.host + ', persistent gzipped SSH stream=5s, auto-sleep after 45s idle'}, Ctrl+C to stop)",
         flush=True,
     )

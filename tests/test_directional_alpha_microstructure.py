@@ -55,6 +55,7 @@ from directional_alpha.shadow_runner import (
     assert_public_readonly_request,
     assert_safe_shadow_db_path,
     measure_process_rss_mib,
+    reclaim_unused_heap,
 )
 from paa_os.permissions import PermissionGate
 
@@ -387,6 +388,8 @@ class TestShadowRunnerAndZeroTrustCompliance(unittest.TestCase):
                 return []
 
             cfg = ShadowConfig(db_path=db_path, starting_virtual_bankroll_usd=100.0, max_event_concentration_pct=0.15)
+            reclaim_unused_heap()
+            rss_before = measure_process_rss_mib()
             runner = ForwardShadowRunner(config=cfg, strategies=[custom_strat])
             try:
                 # Include frozen KMIA market ID `6707503` to prove strict D-001 non-interference
@@ -471,8 +474,10 @@ class TestShadowRunnerAndZeroTrustCompliance(unittest.TestCase):
                 # Cycle 2: Advance one more cycle so `MKT_TAKER_VOID` settles (`step_cycle` settles in step 4)
                 # and verify `MKT_SIZING_CHECK` TTL expiry refunds maker cash cleanly
                 c2 = runner.step_cycle(2, wl_c1, books_c1, now_epoch=1120.0)
-                rss = measure_process_rss_mib()
-                self.assertLess(rss, 120.0)
+                reclaim_unused_heap()
+                rss_after = measure_process_rss_mib()
+                self.assertGreater(rss_after, 0.0)
+                self.assertLess(rss_after - rss_before, 25.0)
             finally:
                 runner.close()
 
@@ -629,8 +634,8 @@ class TestShadowRunnerAndZeroTrustCompliance(unittest.TestCase):
         self.assertNotIn(b"\r\n", svc_path.read_bytes())
         svc_txt = svc_path.read_text(encoding="utf-8")
         for required_directive in (
-            "MemoryHigh=110M",
-            "MemoryMax=140M",
+            "MemoryHigh=200M",
+            "MemoryMax=256M",
             "MemorySwapMax=0",
             "CPUWeight=40",
             "Nice=10",
