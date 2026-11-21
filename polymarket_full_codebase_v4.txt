@@ -1,7 +1,7 @@
 """
 ========================================================================================
 DOMINUS POLYMARKET COMPLETE UNIFIED CODEBASE (v4.0 FULL LIVE + ALPHA-124 11-SLEEVE EDITION)
-Generated: 2026-11-21 00:16:47 UTC
+Generated: 2026-11-21 00:29:19 UTC
 100% Un-Truncated Source Code, Mathematical Oracles, Execution Stack, Systemd Units & Unit Tests
 Repository: C:/Users/Anton/source/repos/Dominus
 ========================================================================================
@@ -10,7 +10,7 @@ TABLE OF CONTENTS (Exact 1-Based Line Ranges & Raw Module Sizes):
   [01] config/polymarket_risk_config.json (Lines 243 - 305 | 1,832 B) :: Centralized Risk & Sizing Limits ($12 min, 15% dynamic, $110 slot-2 gate)
   [02] config/polymarket_strategy_and_risk.json (Lines 306 - 627 | 12,037 B) :: v5.3 Unified Hot-Reloadable Strategy, Routing & Dual-Budget Governance Config
   [03] systemd/polymarket-live-harvester.service (Lines 628 - 673 | 2,042 B) :: Live Harvester v5.3 systemd Unit
-  [04] systemd/polymarket-alpha124-shadow.service (Lines 674 - 716 | 1,106 B) :: Alpha-124 Multi-Sleeve Unified Shadow Daemon systemd Unit
+  [04] systemd/polymarket-alpha124-shadow.service (Lines 674 - 716 | 1,107 B) :: Alpha-124 Multi-Sleeve Unified Shadow Daemon systemd Unit
   [05] systemd/polymarket-recorder.service (Lines 717 - 755 | 1,177 B) :: Consolidated uvloop BTC+ETH+SOL+XAU Terminal Recorder systemd Unit
   [06] systemd/polymarket-recorder-eth.service (Lines 756 - 788 | 705 B) :: ETH Dual-Feed / Chainlink-TWAP Terminal Recorder systemd Unit
   [07] systemd/polymarket-recorder-sol.service (Lines 789 - 819 | 688 B) :: SOL Dual-Feed / Chainlink-TWAP Terminal Recorder systemd Unit
@@ -205,7 +205,7 @@ TABLE OF CONTENTS (Exact 1-Based Line Ranges & Raw Module Sizes):
   [196] tests/test_v61_riskless_qa_fixes.py (Lines 329,743 - 330,058 | 12,036 B) :: Unit Tests: v6.1 Riskless QA Fixes
   [197] tests/test_v62_feeds_and_ws_upgrades.py (Lines 330,059 - 330,563 | 21,778 B) :: Unit Tests: v6.2 Feeds & WS Upgrades
   [198] tests/test_v62_latency_and_async_d1.py (Lines 330,564 - 331,457 | 43,831 B) :: Unit Tests: v6.2 Latency & Async D1
-  [199] tests/test_v62_shadow_engines_and_systemd.py (Lines 331,458 - 332,310 | 39,260 B) :: Unit Tests: v6.2 Shadow Engines & systemd
+  [199] tests/test_v62_shadow_engines_and_systemd.py (Lines 331,458 - 332,310 | 39,261 B) :: Unit Tests: v6.2 Shadow Engines & systemd
   [200] tests/test_v62_stage_c_and_bridge_upgrades.py (Lines 332,311 - 333,129 | 39,865 B) :: Unit Tests: v6.2 Stage C & Bridge Upgrades
   [201] tests/test_v63_riskless_profit_unblock.py (Lines 333,130 - 333,656 | 24,947 B) :: Unit Tests: v6.3 Riskless Profit Unblock
   [202] tests/test_v64_c1_pair_6997741_forensic_fixes.py (Lines 333,657 - 333,974 | 14,231 B) :: Unit Tests: v6.4 C1 Pair 6997741 Forensic Fixes
@@ -699,8 +699,8 @@ CPUWeight=50
 IOWeight=200
 Nice=10
 OOMScoreAdjust=500
-MemoryHigh=550M
-MemoryMax=700M
+MemoryHigh=850M
+MemoryMax=1050M
 MemorySwapMax=0
 ExecStart=/home/skybullet1987/quant_pipeline/venv/bin/python src/polymarket_research/alpha_124_shadow_daemon.py --riskless-bridge-only
 Restart=always
@@ -331529,8 +331529,8 @@ class TestSystemdUnitAlignments(unittest.TestCase):
         a124_txt = (ROOT / "systemd" / "polymarket-alpha124-shadow.service").read_text(encoding="utf-8")
         self.assertIn("Environment=MALLOC_ARENA_MAX=2", a124_txt)
         self.assertIn("CPUWeight=50", a124_txt)
-        self.assertIn("MemoryHigh=550M", a124_txt)
-        self.assertIn("MemoryMax=700M", a124_txt)
+        self.assertIn("MemoryHigh=850M", a124_txt)
+        self.assertIn("MemoryMax=1050M", a124_txt)
         self.assertIn("MemorySwapMax=0", a124_txt)
 
 

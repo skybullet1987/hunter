@@ -470,8 +470,8 @@ USER_SYSTEMD_TUNING_DROPINS: Dict[str, str] = {
         "Nice=10\n"
         "CPUWeight=40\n"
         "IOWeight=100\n"
-        "MemoryHigh=550M\n"
-        "MemoryMax=700M\n"
+        "MemoryHigh=850M\n"
+        "MemoryMax=1050M\n"
         "MemorySwapMax=0\n"
     ),
     "polymarket-recorder.service": (

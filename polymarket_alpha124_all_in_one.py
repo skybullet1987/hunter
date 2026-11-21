@@ -1,13 +1,13 @@
 """
 ========================================================================================
 DOMINUS POLYMARKET ALPHA-124 EXPANSION + PROJECTIONS + TESTS (<1 MB AST-INVARIANT COMPANION BUNDLE)
-Generated: 2026-11-21 00:17:58 UTC
+Generated: 2026-11-21 00:30:32 UTC
 Pairs with polymarket_all_in_one.txt (<1 MB) for tools enforcing a 1 MB per-file upload cap
 Repository: C:/Users/Anton/source/repos/Dominus
 ========================================================================================
 
 TABLE OF CONTENTS (Exact 1-Based Line Ranges & Raw Module Sizes):
-  [01] systemd/polymarket-alpha124-shadow.service (Lines 30 - 65 | 1,106 B) :: Alpha-124 Unified Shadow systemd Unit
+  [01] systemd/polymarket-alpha124-shadow.service (Lines 30 - 65 | 1,107 B) :: Alpha-124 Unified Shadow systemd Unit
   [02] src/polymarket_research/directional_wfo_shadow_sleeves.py (Lines 66 - 488 | 72,784 B) :: v3.9.5 WFO Graduation Shadow Sleeves (SLEEVE_HYBRID_ZSPLIT_SHADOW & SLEEVE_BTC_5M_SNIPER_SHADOW)
   [03] src/polymarket_research/orderflow_wfo_simulators.py (Lines 489 - 802 | 67,237 B) :: v4.0 100ms Micro-Clip 4-Step Cascade Replay, D1 Latency-Skew WFO & Legging-Drag Parity Engine
   [04] src/polymarket_research/net_alpha_opportunity_engine.py (Lines 803 - 1,087 | 61,473 B) :: v4.0 Quote-Survival, Adaptive Maker/Taker Router, C1 Complete-Set & Capital-Efficiency Auction Engine
@@ -51,8 +51,8 @@ CPUWeight=50
 IOWeight=200
 Nice=10
 OOMScoreAdjust=500
-MemoryHigh=550M
-MemoryMax=700M
+MemoryHigh=850M
+MemoryMax=1050M
 MemorySwapMax=0
 ExecStart=/home/skybullet1987/quant_pipeline/venv/bin/python src/polymarket_research/alpha_124_shadow_daemon.py --riskless-bridge-only
 Restart=always
