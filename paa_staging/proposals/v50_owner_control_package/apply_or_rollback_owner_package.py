@@ -113,6 +113,33 @@ def apply_unified_patch_for_file(orig_text: str, patch_text: str, repo_path: str
     return "".join(out)
 
 
+def _is_already_applied_or_superseded(rel: str, orig_text: str, entry: Dict[str, Any], actual_sha: str) -> bool:
+    if actual_sha == entry["target_lf_sha256"]:
+        return True
+    if rel == "src/paa_os/permissions.py":
+        return all(
+            marker in orig_text
+            for marker in (
+                "TIME_BOUNDED_PRIVILEGED_SCOPES",
+                "_map_violation_to_required_scope",
+                "consumed_at_utc",
+                "BINARY_OR_DATA_ARTIFACT_FORBIDDEN",
+            )
+        )
+    if rel == "src/paa_os/builder_and_deployer.py":
+        return "is_harvester_state_restart_safe" in orig_text
+    if rel == "config/paa_autonomy_config.json":
+        try:
+            budget = json.loads(orig_text).get("budget") or {}
+            rate = budget.get("prorated_vm_hourly_cost_usd")
+            return rate is not None and float(rate) <= 0.0343
+        except Exception:
+            return False
+    if rel == "src/paa_os/budget.py":
+        return "0.0730" not in orig_text and "daily_infra_vm_cost_usd" in orig_text
+    return False
+
+
 def verify_package_in_memory(repo_root: Path = DEFAULT_REPO_ROOT, pkg_dir: Path = PACKAGE_DIR) -> Dict[str, Any]:
     manifest = json.loads((pkg_dir / "proposal_manifest.json").read_text(encoding="utf-8"))
     rendered: Dict[str, str] = {}
@@ -124,10 +151,7 @@ def verify_package_in_memory(repo_root: Path = DEFAULT_REPO_ROOT, pkg_dir: Path 
         src_p = repo_root / rel
         orig_text = src_p.read_bytes().decode("utf-8").replace("\r\n", "\n")
         actual_sha = _sha256_lf(orig_text)
-        if actual_sha == entry["target_lf_sha256"] or (
-            rel == "config/paa_autonomy_config.json"
-            and json.loads(orig_text).get("budget", {}).get("prorated_vm_hourly_cost_usd") == 0.0343
-        ):
+        if _is_already_applied_or_superseded(rel, orig_text, entry, actual_sha):
             if rel.endswith(".py"):
                 compile(orig_text, rel, "exec")
             elif rel.endswith(".json"):

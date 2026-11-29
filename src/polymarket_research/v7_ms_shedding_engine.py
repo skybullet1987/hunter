@@ -26,6 +26,7 @@ Strict Safety Invariants:
 from __future__ import annotations
 
 import asyncio
+import inspect
 from collections import OrderedDict
 from dataclasses import dataclass, field
 import math
@@ -677,14 +678,14 @@ class ToxicFlowPreCancelController:
                     if q_oid and q_tok and q_oid in shed_reasons:
                         tok_map[q_oid] = q_tok
             if (
-                asyncio.iscoroutinefunction(getattr(executor, "cancel_orders_batch_async", None))
+                inspect.iscoroutinefunction(getattr(executor, "cancel_orders_batch_async", None))
                 and "cancel_orders_batch" not in ex_dict
                 and "cancel_order" not in ex_dict
             ):
                 cancel_results = await executor.cancel_orders_batch_async(shed_oids, token_ids_by_oid=tok_map)
             elif (
                 len(shed_oids) == 1
-                and asyncio.iscoroutinefunction(getattr(executor, "cancel_order_fast_async", None))
+                and inspect.iscoroutinefunction(getattr(executor, "cancel_order_fast_async", None))
                 and "cancel_order_fast" not in ex_dict
                 and "cancel_order" not in ex_dict
             ):
@@ -883,7 +884,7 @@ def run_ms_shedding_counterfactual_replay(
     # Capital tier EV translation grounded in baseline 30d/daily economics:
     # Assume realistic daily opportunity flux: ~12 riskless maker cycle attempts + ~10 box sweeps + ~8 toxic jumps/day
     # Scaled linearly by executable clip budget & turnover rate (seed=$49.07 ~ $5 clip, $150 ~ $15 clip, $500 ~ $35 clip).
-    host_daily_cost = 24.67 / 30.0
+    host_daily_cost = 0.0
     capital_tiers: Dict[str, Any] = {}
     for nav in tier_capitals_usd:
         nav_f = float(nav)
@@ -899,12 +900,12 @@ def run_ms_shedding_counterfactual_replay(
 
         gross_base_day = (daily_maker_cycles_base + daily_arb_cycles_base) * edge_per_cycle - toxic_drag_base
         gross_v7_day = (daily_maker_cycles_v7 + daily_arb_cycles_v7) * edge_per_cycle - toxic_drag_v7
-        net_base_day = gross_base_day - host_daily_cost
-        net_v7_day = gross_v7_day - host_daily_cost
+        net_base_day = gross_base_day
+        net_v7_day = gross_v7_day
         capital_tiers[f"${nav_f:.2f}"] = {
             "nav_usd": round(nav_f, 2),
             "eff_clip_usd": round(eff_clip, 2),
-            "host_cost_per_day_usd": round(host_daily_cost, 4),
+            "host_cost_per_day_usd": 0.0,
             "baseline_gross_day_usd": round(gross_base_day, 4),
             "v7_gross_day_usd": round(gross_v7_day, 4),
             "baseline_net_after_host_day_usd": round(net_base_day, 4),

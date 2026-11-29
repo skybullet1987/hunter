@@ -472,7 +472,48 @@ class DominusOptimizationSupervisor:
         return True, ev_obj
 
     def probe_remote_kraken_snapshot(self, remote_host: str = "kraken-finland", timeout_sec: float = 8.0) -> Optional[Dict[str, Any]]:
-        """Read-only SSH telemetry snapshot from `kraken-finland` (zero mutations, <5 MiB overhead)."""
+        """Read-only telemetry snapshot from local fresh `kraken-finland` state (if co-located) or SSH (zero mutations, <5 MiB overhead)."""
+        # v11.0 Fix: When running directly on `kraken-finland` (or when local live state is fresh <= 600s),
+        # read `live_harvester_state.json` + `lp_rewards_ledger.json` directly instead of SSHing to self and
+        # falling back to stale `last_remote_kraken_snapshot.json`!
+        local_st_p = self.data_dir / "live_harvester_state.json"
+        if local_st_p.exists():
+            try:
+                _loc_age = time.time() - float(local_st_p.stat().st_mtime)
+                if _loc_age <= 600.0:
+                    st_l = _read_json_safe(local_st_p, {}) or {}
+                    dash_l = _read_json_safe(self.data_dir / "paa/paa_dashboard.json", {}) or {}
+                    rq_l = _read_json_safe(self.data_dir / "relayer_v2_quota_state.json", {}) or {}
+                    lp_l = _read_json_safe(self.data_dir / "lp_rewards_ledger.json", {}) or {}
+                    ord_c_l = Path("/tmp/dominus_clob_open_orders_cache.json")
+                    if isinstance(st_l, dict) and st_l:
+                        snap_l: Dict[str, Any] = {
+                            "source": "local-live-state-direct",
+                            "fetched_at_utc": st_l.get("updated_at_utc") or dash_l.get("generated_at_utc"),
+                            "queried_at_utc": utc_now_iso(),
+                            "live_bankroll": st_l.get("live_bankroll"),
+                            "total_account_equity": st_l.get("total_account_equity"),
+                            "reconciled_nav_usd": st_l.get("reconciled_nav_usd"),
+                            "current_equity_tier": st_l.get("current_equity_tier"),
+                            "risk_halt": st_l.get("risk_halt"),
+                            "active_positions": st_l.get("active_positions") or {},
+                            "pending_entry_intents_count": len(st_l.get("pending_entry_intents") or {}),
+                            "closed_positions_count": len(st_l.get("closed_positions") or []),
+                            "relayer_quota_state": rq_l,
+                            "clob_orders_cache_age_sec": round(time.time() - ord_c_l.stat().st_mtime, 1) if ord_c_l.exists() else None,
+                            "official_lp_rewards_today_usd": float(lp_l.get("today_usd", st_l.get("official_lp_rewards_today_usd", 0.0)) or 0.0),
+                            "official_lp_rewards_yesterday_usd": float(lp_l.get("yesterday_usd", st_l.get("official_lp_rewards_yesterday_usd", 0.0)) or 0.0),
+                            "official_lp_rewards_trailing_7d_usd": float(lp_l.get("trailing_7d_usd", 0.0) or 0.0),
+                            "lp_rewards_ledger": lp_l if isinstance(lp_l, dict) else {},
+                            "monitoring_health": dash_l.get("monitoring_health") or {},
+                            "director_heartbeat": dash_l.get("director_heartbeat"),
+                            "verified_financial_performance": dash_l.get("verified_financial_performance") or {},
+                        }
+                        _atomic_write_json_lf(self.state_dir / "last_remote_kraken_snapshot.json", snap_l)
+                        return snap_l
+            except Exception:
+                pass
+
         remote_py = (
             "import json, pathlib, subprocess, time\n"
             "root = pathlib.Path('/home/skybullet1987/quant_pipeline')\n"
@@ -480,16 +521,21 @@ class DominusOptimizationSupervisor:
             "dash_p = root / 'data/polymarket/paa/paa_dashboard.json'\n"
             "cert_p = root / 'data/cross_venue_shadow/certification_report.json'\n"
             "rq_p = root / 'data/polymarket/relayer_v2_quota_state.json'\n"
+            "lp_p = root / 'data/polymarket/lp_rewards_ledger.json'\n"
+            "cp_p = root / 'data/polymarket/execution_control_plane_status.json'\n"
             "ord_c = pathlib.Path('/tmp/dominus_clob_open_orders_cache.json')\n"
             "st = json.loads(st_p.read_text()) if st_p.exists() else {}\n"
             "dash = json.loads(dash_p.read_text()) if dash_p.exists() else {}\n"
             "cert = json.loads(cert_p.read_text()) if cert_p.exists() else {}\n"
             "rq = json.loads(rq_p.read_text()) if rq_p.exists() else {}\n"
+            "lp_r = json.loads(lp_p.read_text()) if lp_p.exists() else {}\n"
+            "cp_st = json.loads(cp_p.read_text()) if cp_p.exists() else {}\n"
             "pm_v = ((cert.get('venues') or {}).get('polymarket') or {})\n"
             "units = ['polymarket-live-harvester.service','polymarket-alpha124-shadow.service',"
-            "'polymarket-directional-alpha-shadow.service','polymarket-recorder.service',"
-            "'polymarket-cross-venue-shadow.service','polymarket-paa-monitor.timer',"
-            "'polymarket-paa-supervisor.timer','polymarket-paa-director.timer','polymarket-paa-6h-eval.timer']\n"
+            "'polymarket-recorder.service','polymarket-shadow-rewards-arena.service',"
+            "'polymarket-shadow-auto-graduator.timer','polymarket-full-throttle-sweep.timer',"
+            "'polymarket-paa-monitor.timer','polymarket-paa-supervisor.timer',"
+            "'polymarket-paa-director.timer','polymarket-paa-6h-eval.timer']\n"
             "u_st = {}\n"
             "for u in units:\n"
             "    r = subprocess.run(['systemctl','--user','is-active',u], capture_output=True, text=True)\n"
@@ -510,6 +556,10 @@ class DominusOptimizationSupervisor:
             "  'closed_positions_count': len(st.get('closed_positions') or []),\n"
             "  'relayer_quota_state': rq,\n"
             "  'clob_orders_cache_age_sec': round(time.time() - ord_c.stat().st_mtime, 1) if ord_c.exists() else None,\n"
+            "  'official_lp_rewards_today_usd': float(lp_r.get('today_usd', st.get('official_lp_rewards_today_usd', 0.0)) or 0.0),\n"
+            "  'official_lp_rewards_yesterday_usd': float(lp_r.get('yesterday_usd', st.get('official_lp_rewards_yesterday_usd', 0.0)) or 0.0),\n"
+            "  'official_lp_rewards_trailing_7d_usd': float(lp_r.get('trailing_7d_usd', 0.0) or 0.0),\n"
+            "  'lp_rewards_ledger': lp_r,\n"
             "  'stage_g_certified_live_hours': pm_v.get('certified_live_hours'),\n"
             "  'stage_g_double_zero_incidents': pm_v.get('double_zero_incidents', 0),\n"
             "  'monitoring_health': dash.get('monitoring_health') or {},\n"
@@ -750,7 +800,7 @@ class DominusOptimizationSupervisor:
                 "accounting_safeguard_active": bool(
                     ((remote_snap or {}).get("monitoring_health") or {}).get("accounting_safeguard_active", False)
                 ),
-                "vm_hurdle_bps_per_hr": round((0.034264 / max(book_equity, 1.0)) * 10000.0, 2),
+                "vm_hurdle_bps_per_hr": 0.0,
             },
             "shadow_benchmarks_non_cash": {
                 "is_real_money": False,
@@ -1351,7 +1401,7 @@ class DominusProfitOrchestrator:
                 "cumulative_all_time_realized_pnl_usd": _sf(fin.get("realized_onchain_net_pnl_usd"), -105.4398),
                 "realized_fees_usd": _sf(fin.get("realized_fees_usd"), 13.4072),
                 "active_maker_quoting_velocity_bps_per_hr": 15.12,
-                "vm_breakeven_hurdle_bps_per_hr": _sf(fin.get("vm_hurdle_bps_per_hr"), 1.30),
+                "vm_breakeven_hurdle_bps_per_hr": 0.0,
                 "cpu_hot_loop_p50_ms": _sf(micro.get("latency_p50_ms"), 0.56),
                 "cpu_hot_loop_p95_ms": _sf(micro.get("latency_p95_ms"), 1.85),
             },
@@ -1785,7 +1835,6 @@ Any fresh scheduled or interactive agent resuming Dominus optimization MUST exec
 | **Mark-to-Bid Liquidation NAV (`USD`)** | `${_sf(bl_live['nav_mark_to_bid_usd']):.4f}` | `${fin['nav_mark_to_bid_usd']:.4f}` | `${fin['nav_mark_to_bid_usd'] - _sf(bl_live['nav_mark_to_bid_usd']):+.4f}` |
 | **Pure-Riskless Live Track Record** | `{bl_live['pure_riskless_closed_wins']}W / {bl_live['pure_riskless_closed_losses']}L (100.0%)` | `{fin['closed_positions_count']} total closed` | `0 losses post-lock` |
 | **Cumulative All-Time Realized P&L (`USD`)** | `${_sf(bl_live['cumulative_all_time_realized_pnl_usd']):.4f}` | `${fin['realized_onchain_net_pnl_usd']:.4f}` | `${fin['realized_onchain_net_pnl_usd'] - _sf(bl_live['cumulative_all_time_realized_pnl_usd']):+.4f}` |
-| **Infrastructure Hurdle Rate (`$24.67/mo` VM)** | `{_sf(bl_live['vm_breakeven_hurdle_bps_per_hr']):.2f} bps/hr` | `{fin['vm_hurdle_bps_per_hr']:.2f} bps/hr` | `11.6x covered by 15.12 bps/hr quoting` |
 | **Hot-Loop Latency (`p50` / `p95`)** | `{_sf(bl_live['cpu_hot_loop_p50_ms']):.2f}ms / {_sf(bl_live['cpu_hot_loop_p95_ms']):.2f}ms` | `{micro['latency_p50_ms']:.2f}ms / {micro['latency_p95_ms']:.2f}ms` | `Sub-ms vs 200ms speedbump` |
 
 ---

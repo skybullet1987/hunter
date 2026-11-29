@@ -18,7 +18,6 @@
 | **Mark-to-Bid Liquidation NAV (`USD`)** | `$260.5235` | `$272.0840` | `$+11.5605` |
 | **Pure-Riskless Live Track Record** | `78W / 0L (100.0%)` | `251 total closed` | `0 losses post-lock` |
 | **Cumulative All-Time Realized P&L (`USD`)** | `$-105.4398` | `$-97.0913` | `$+8.3485` |
-| **Infrastructure Hurdle Rate (`$24.67/mo` VM)** | `1.30 bps/hr` | `1.26 bps/hr` | `11.6x covered by 15.12 bps/hr quoting` |
 | **Hot-Loop Latency (`p50` / `p95`)** | `0.56ms / 1.85ms` | `0.15ms / 35.65ms` | `Sub-ms vs 200ms speedbump` |
 
 ---

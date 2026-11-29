@@ -1,0 +1,12 @@
+[Unit]
+Description=Dominus 30-Minute Shadow-to-Prod Auto-Graduation & Rollback Watchdog Timer
+
+[Timer]
+OnStartupSec=3min
+OnCalendar=*-*-* *:05,35:00
+AccuracySec=15s
+Persistent=true
+Unit=polymarket-shadow-auto-graduator.service
+
+[Install]
+WantedBy=timers.target

@@ -14,36 +14,36 @@
 - **Unified NAV Convergence (`0` Disputed Positions Remaining):**
   - True Worst-Case Guaranteed-Floor NAV = **`$271.27`** (`sizing_nav_basis = reconciled_floor_nav_usd`) | Mark-to-Bid Liquidation NAV = **`$271.22`** (`mtm_bid_equity_usd`) | Persisted Book Equity = **`$271.27`**.
   - `kmia_disputed_count = 0`, `kmia_untouched_ok = True`, `kmia_exit_or_unwind_orders = 0`. Post-lock delta (`riskless_lock_start_usd = $263.86`, `net_deposits_post_lock_usd = $0.00`): **`+$7.41`** (`+2.8%`).
-- **Trailing Live Performance (`closed_positions = 248` per `audit_losing_trades.py --check`):**
-  - **24h Window:** `16` closed records (`11W / 0L`, **`+$1.8714`** net P&L, `$333.56` notional, `$0.2070` fees, `2.87 bps/hr`, net after VM **`+$1.0491/d`** — clears `$0.8223/d` VM hurdle).
-  - **72h Window:** `61` closed records (`43W / 1L`, **`+$7.4525`** net P&L, `$1,128.75` notional, `$0.9530` fees, `+$2.4842/d`, `3.82 bps/hr`, net after VM `+$1.6619/d`).
-  - **7d Window:** `90` recurring records (`70W / 3L`, **`+$7.7525`** net P&L, `$1,345.76` notional, `$0.9558` fees, `trailing_7d_status_quo_daily_usd = $1.1075/day`, `1.70 bps/hr`, net after VM `+$0.2852/d`; excluding `48` non-recurring records in empirical baseline).
+- **Trailing Live Performance (`closed_positions = 248` per `audit_losing_trades.py --check`; R3 Ex-VM Basis):**
+  - **24h Window:** `16` closed records (`11W / 0L`, **`+$1.8714`** net P&L, `$333.56` notional, `$0.2070` fees, `2.87 bps/hr`, VM cost excluded per R3 / `D-017`).
+  - **72h Window:** `61` closed records (`43W / 1L`, **`+$7.4525`** net P&L, `$1,128.75` notional, `$0.9530` fees, `+$2.4842/d`, `3.82 bps/hr`).
+  - **7d Window:** `90` recurring records (`70W / 3L`, **`+$7.7525`** net P&L, `$1,345.76` notional, `$0.9558` fees, `trailing_7d_status_quo_daily_usd = $1.1075/day`, `1.70 bps/hr`; excluding `48` non-recurring records in empirical baseline).
   - **Live Epoch (`CC_LIVE_EPOCH_20261115_044916Z`, `80.14h` elapsed):** `63` closed (`42W / 2L`, `+$7.47` net [`+$7.25` raw], `$0.95` fees; `167` pre-reset trades archived; `today = 5W / 0L, +$1.42`).
 - **Active Capital Deployment (`PID 1354676`, `1` Open Position / `1` `CLOB_VERIFIED` Resting Order):**
   - Open Position: `MKR_LOCK1_LIVE_SPORTS_TOTALS_1794938440_80316` (`BOND1_UMA_RESOLUTION_CARRY`, `Deportivo Madryn vs. CD Maipu: O/U 2.5` `YES` x `12.0` sh @ `$0.995` = `$11.94` notional, MTM bid `$11.89`, `HOLD_TO_MATURITY_LOCK`).
-  - Active CLOB Quoting (`clob_cache_fresh`): **`1` live FIFO Rank #1 Maker order (`$11.89` quoting = `4.6%` cash utilization; `$247.44` [`95.4%`] idle free cash)** — `BUY Over` x `12.00` @ `$0.9910` (`age_sec = 12s`, `rem_min = 14.7`, `ask_depth_usd = $1,234.71`, `empty_ask_book = False`) generating **`+$0.11` resting redeem edge** at **`432.0 bps/hr` live** (**`18.93 bps/hr` portfolio-wide — `15.0x` the `1.26 bps/hr` [`30.2 bps/day`] VM breakeven hurdle**).
+  - Active CLOB Quoting (`clob_cache_fresh`): **`1` live FIFO Rank #1 Maker order (`$11.89` quoting = `4.6%` cash utilization; `$247.44` [`95.4%`] idle free cash)** — `BUY Over` x `12.00` @ `$0.9910` (`age_sec = 12s`, `rem_min = 14.7`, `ask_depth_usd = $1,234.71`, `empty_ask_book = False`) generating **`+$0.11` resting redeem edge** at **`432.0 bps/hr` live** (**`18.93 bps/hr` portfolio-wide**; VM hurdle removed per R3).
   - Live Harvester Funnel (`_ft_live_funnel` at `12:58:11 UTC`): `candidates_received = 64,334`, `ft_bridge_received = 2,643`, `taker_evaluated = 341` -> `taker_executed = 7` (`D1 = 6`, `GAS1 = 1`), `maker_spawned = 20,461` -> `maker_posted = 5,800` -> `maker_filled = 62` (`BOND1 = 58`, `BOND2 = 3`, `MKR_LOCK1 = 1`), `dormant_fast_rescan_tokens = 1,200` tokens (`130` `pair_specs`, age `264.9s`).
-- **Dynamic `SCALE` Tier & Fan-Out Caps:** `fast_gun_reserve_usd = $20.00`, `maker_pool_cap_usd = $251.27` (`92.6%`), `per_event_cap_15pct_usd = $40.69`, `instant_merge_r0_cap_35pct_usd = $94.94`, `max_exposure_usd = $248.96`, `riskless_ruin_floor_usd = $30.00`, `sll_maker_max_slots = 22`, `mkr_lock1_max_slots = 12`, `lp_2a_max_slots = 0` (`lp_2a_active_slots = 0`, `lp_2a_candidates_count = 16`, `lp_2a_scan_age_sec = 238.6s`), `max_total_slots = 26`, `max_concurrent_positions = 26`, `target_quoting_fanout_slots = 22`, `ws_watch_tokens = 1,500` (`6`-shard WS, `1,400` pinned).
+- **Dynamic `SCALE` Tier & Fan-Out Caps (`PCL-039`: `LP_2A` & `S2` paused live):** `fast_gun_reserve_usd = $20.00`, `maker_pool_cap_usd = $251.27` (`92.6%`), `per_event_cap_15pct_usd = $40.69`, `instant_merge_r0_cap_35pct_usd = $94.94`, `max_exposure_usd = $248.96`, `riskless_ruin_floor_usd = $30.00`, `sll_maker_max_slots = 22`, `mkr_lock1_max_slots = 12`, `lp_2a_max_slots = 0` (`lp_2a_active_slots = 0`, `LP_2A` paused live), `max_total_slots = 26`, `max_concurrent_positions = 26`, `target_quoting_fanout_slots = 22`, `ws_watch_tokens = 1,500` (`6`-shard WS, `1,400` pinned).
 
 ---
 
 ## 2. 90-Day Forward Compounding Schedule ([polymarket_daily_projections.py](scripts/polymarket_daily_projections.py), `$271.33` Floor Anchor)
 
-> **Strict Segregation & Empirical Calibration (`D-009` / `v8.1`):** Forward schedules below (`generated_at_utc = 2026-11-18T12:57:42Z`, `model = v8.1_full_throttle_riskless_velocity`, `mode = empirical_funnel_and_config_gated`) are **non-guaranteed projections**, strictly separated from realized on-chain `pUSD` (`$259.330861`), and deduct cumulative Finland VM cost (`$24.67/mo` = `$0.8223/day`). Calibrated Day 1 rates stand at `P25 = +$0.31/day` | **`P50 = +$1.01/day`** | `P75 = +$5.63/day` (vs. empirical trailing 7d `+$1.11/day` and 24h `+$1.87/day`).
+> **Strict Segregation & Empirical Calibration (`D-009` / `D-017` R3 Ex-VM):** Forward schedules below (`generated_at_utc = 2026-11-18T12:57:42Z`, `model = v8.1_full_throttle_riskless_velocity`, `mode = empirical_funnel_and_config_gated`) are **non-guaranteed projections**, strictly separated from realized on-chain `pUSD` (`$259.330861`), with VM infrastructure costs excluded (`$0.00` deduction per Requirement R3). Calibrated Day 1 rates stand at `P25 = +$0.31/day` | **`P50 = +$1.01/day`** | `P75 = +$5.63/day` (vs. empirical trailing 7d `+$1.11/day` and 24h `+$1.87/day`).
 
-| Horizon | Target Date (UTC) | `P25` Equity | `P50` Equity | `P75` Equity | `P50` Daily PnL | Cumulative VM Cost | `P50` Net After VM |
+| Horizon | Target Date (UTC) | `P25` Equity | `P50` Equity | `P75` Equity | `P50` Daily PnL | Cumulative VM Cost (R3) | `P50` Net Cumulative |
 | :---: | :--- | ---: | ---: | ---: | ---: | ---: | ---: |
-| **Day 1** | `2026-11-18` | `$271.58` | **`$272.28`** | `$276.90` | `+$1.01/d` | `$0.82` | `+$0.19` |
-| **Day 7** | `2026-11-24` | `$273.44` | **`$278.38`** | `$312.07` | `+$1.03/d` | `$5.76` | `+$1.36` |
-| **Day 14** | `2026-12-01` | `$275.61` | **`$285.60`** | `$356.20` | `+$1.04/d` | `$11.51` | `+$2.82` |
-| **Day 30** | `2026-12-17` | `$280.57` | **`$302.41`** | `$469.36` | `+$1.07/d` | `$24.67` | `+$6.47` |
-| **Day 60** | `2027-01-16` | `$289.87` | **`$335.21`** | `$729.92` | `+$1.12/d` | `$49.34` | `+$14.60` |
-| **Day 90** | `2027-02-15` | `$299.46` | **`$369.98`** | `$1,022.03` | `+$1.18/d` | `$74.01` | `+$24.70` |
-| **Day 180** | `2027-05-16` | `$329.07` | **`$484.13`** | `$2,021.84` | `+$1.35/d` | `$148.01` | `+$64.85` |
-| **Day 365** | `2027-11-17` | `$393.61` | **`$771.64`** | `$4,324.64` | `+$1.64/d` | `$300.14` | `+$200.23` |
+| **Day 1** | `2026-11-18` | `$271.58` | **`$272.28`** | `$276.90` | `+$1.01/d` | `$0.00` | `+$1.01` |
+| **Day 7** | `2026-11-24` | `$273.44` | **`$278.38`** | `$312.07` | `+$1.03/d` | `$0.00` | `+$7.12` |
+| **Day 14** | `2026-12-01` | `$275.61` | **`$285.60`** | `$356.20` | `+$1.04/d` | `$0.00` | `+$14.33` |
+| **Day 30** | `2026-12-17` | `$280.57` | **`$302.41`** | `$469.36` | `+$1.07/d` | `$0.00` | `+$31.14` |
+| **Day 60** | `2027-01-16` | `$289.87` | **`$335.21`** | `$729.92` | `+$1.12/d` | `$0.00` | `+$63.94` |
+| **Day 90** | `2027-02-15` | `$299.46` | **`$369.98`** | `$1,022.03` | `+$1.18/d` | `$0.00` | `+$98.71` |
+| **Day 180** | `2027-05-16` | `$329.07` | **`$484.13`** | `$2,021.84` | `+$1.35/d` | `$0.00` | `+$212.86` |
+| **Day 365** | `2027-11-17` | `$393.61` | **`$771.64`** | `$4,324.64` | `+$1.64/d` | `$0.00` | `+$500.37` |
 
 - **Calibrated Milestone ETA (`P50` / `P75`):** `$150` & `$253` (`Stage G`): **Cleared (`Day 0`)** | **`$500`:** `192d` (`2027-05-28`) / `35d` (`2026-12-22`) | **`$5,000`:** `419d` (`P75`, `2028-01-10`).
-- **Unconstrained Theoretical Capacity Ceiling (`unconstrained_capacity_ceiling_usd`, `92%` util):** Day 1 = `$281.87` (`+$10.60/d`, Net After VM `+$9.78`) | Day 7 = `$352.06` (`+$75.03` Net) | Day 30 = `$719.68` (`+$423.74` Net) | Day 90 = `$1,970.81` (`+$1,625.53` Net).
+- **Unconstrained Theoretical Capacity Ceiling (`unconstrained_capacity_ceiling_usd`, `92%` util):** Day 1 = `$281.87` (`+$10.60/d`, Ex-VM) | Day 7 = `$352.06` (`+$80.79`) | Day 30 = `$719.68` (`+$448.41`) | Day 90 = `$1,970.81` (`+$1,699.54`).
 
 ---
 

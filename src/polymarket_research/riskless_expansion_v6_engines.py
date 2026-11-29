@@ -3507,7 +3507,7 @@ async def run_v6_expansion_alpha124_scan(
         per_sleeve_counts["HEDGED_PRESPLIT_CONV_GUN"]["last_error"] = f"{type(exc_s7).__name__}: {str(exc_s7)[:120]}"
 
     # 6. Engine #8: YIELD_STACKED_CARRY_BOX (Polymarket Holding Rewards 4.0% APY carry boxes)
-    # `v7` velocity cap: prevent 1,128h @ 0.03 bps/hr coupon traps from occupying all shadow slots (`<= 2` below 1.30 bps/hr hurdle)
+    # `v7` capital-velocity cap: prevent 45-day (1,128h @ 0.03 bps/hr) coupon traps from occupying all shadow slots (`<= 2` below 1.30 bps/hr)
     try:
         daemon_apy = float(getattr(daemon, "holding_rewards_apy", 0.0) or 0.0)
         yield_sorted_mkts = sorted(

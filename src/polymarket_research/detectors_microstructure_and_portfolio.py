@@ -42,8 +42,7 @@ Implements Agents 7 & 8 of DOMINUS — RISKLESS FULL THROTTLE:
          * `<= 15%` reconciled-NAV cap per correlated event/weather station across all sleeves (`D-007`)
          * `< $500` NAV quarantine on sequential `>= 3`-leg non-atomic CLOB bundles (`D-007`)
          * Shared per-instrument L2 order-book consumption (zero liquidity double-counting!)
-         * Infrastructure breakeven benchmark (`$24.67/mo` = `$0.8223/day` = `$0.03426/hr` =
-           `+7.035 bps/hr` on `$48.70` liquid cash).
+         * Infrastructure hurdle zeroed per R3 (VM cost removed from profitability calculations).
   5. Family N — Newly Discovered Structures & Mechanism Scanner (`MechanismAndStructureScanner`,
      `ResearchBacklog`):
      - Systematically inspects live Gamma & CLOB schemas across the observable universe to catalog
@@ -122,18 +121,16 @@ AUTHORITATIVE_FROZEN_KMIA_COST_USD: float = 50.510000
 AUTHORITATIVE_BOOK_EQUITY_FORBIDDEN_FOR_SIZING_USD: float = 99.205132
 CURRENT_SCALE_RECONCILED_NAV_USD: float = 263.941518
 
-MONTHLY_INFRA_COST_USD: float = 24.67
-DAILY_INFRA_COST_USD: float = round(MONTHLY_INFRA_COST_USD / 30.0, 6)       # $0.822333 / day
-HOURLY_INFRA_COST_USD: float = round(MONTHLY_INFRA_COST_USD / 720.0, 6)     # $0.034264 / hr
-LIVE_INFRA_HURDLE_BPS_PER_HR: float = round(
-    (HOURLY_INFRA_COST_USD / AUTHORITATIVE_LIVE_CASH_PUSD) * 10_000.0, 4
-)  # +7.0364 bps/hr on $48.70 liquid cash
+MONTHLY_INFRA_COST_USD: float = 0.0
+DAILY_INFRA_COST_USD: float = 0.0
+HOURLY_INFRA_COST_USD: float = 0.0
+LIVE_INFRA_HURDLE_BPS_PER_HR: float = 0.0
 
 
 def compute_infra_hurdle_bps_per_hr(nav_usd: float = CURRENT_SCALE_RECONCILED_NAV_USD) -> float:
-    """Returns portfolio-wide infrastructure breakeven hurdle in bps/hr for any reconciled NAV."""
-    nav = max(1e-6, float(nav_usd))
-    return round((HOURLY_INFRA_COST_USD / nav) * 10_000.0, 4)
+    """Returns portfolio-wide infrastructure hurdle in bps/hr (zeroed per R3)."""
+    _ = nav_usd
+    return 0.0
 
 DEFAULT_D007_EVENT_CONCENTRATION_PCT: float = 0.15
 DEFAULT_UMA_STANDARD_LIVENESS_SEC: float = 7200.0       # 2.0h standard UMA OO V2 / MOOV2 liveness
@@ -427,10 +424,13 @@ class FeeScheduleSpec:
         # Known live Polymarket `feeType` schedules when `feeSchedule` dict was stripped upstream
         known_map: Dict[str, Tuple[float, float, float]] = {
             "crypto_15_min": (0.25, 2.0, 0.20),
+            "crypto_fees": (0.072, 1.0, 0.20),
             "crypto_fees_v2": (0.07, 1.0, 0.20),
+            "sports_fees": (0.02, 1.0, 0.15),
             "sports_fees_v2": (0.03, 1.0, 0.25),
             "sports_fees_nfl_cfb_oct26": (0.03, 1.0, 0.15),
             "sports_fees_v3": (0.05, 1.0, 0.15),
+            "politics_elections_fees": (0.04, 1.0, 0.20),
             "politics_fees": (0.04, 1.0, 0.25),
             "finance_prices_fees": (0.04, 1.0, 0.25),
             "tech_fees": (0.04, 1.0, 0.25),
@@ -734,12 +734,13 @@ class NearResolutionSettlementCarryDetector:
         *,
         closing_horizon_hours: float = 6.0,
         reconciled_nav_usd: float = AUTHORITATIVE_RECONCILED_FLOOR_NAV_USD,
-        infra_hurdle_bps_per_hr: float = LIVE_INFRA_HURDLE_BPS_PER_HR,
+        infra_hurdle_bps_per_hr: float = 0.0,
         dormant_gap_bps: float = 150.0,
     ) -> None:
         self.closing_horizon_hours = max(0.25, float(closing_horizon_hours))
         self.reconciled_nav_usd = max(1.0, float(reconciled_nav_usd))
-        self.infra_hurdle_bps_per_hr = max(0.0, float(infra_hurdle_bps_per_hr))
+        _ = infra_hurdle_bps_per_hr
+        self.infra_hurdle_bps_per_hr = 0.0
         self.dormant_gap_bps = max(10.0, float(dormant_gap_bps))
         self.verifier = UniversalArbVerifier(
             VerificationConfig(
@@ -1185,7 +1186,7 @@ class MakerTakerLiquidityDetector:
         *,
         cancel_latency_ms: float = 165.0,
         max_join_queue_usd: float = 350.0,
-        inventory_aging_bps_per_hr: float = LIVE_INFRA_HURDLE_BPS_PER_HR,
+        inventory_aging_bps_per_hr: float = 1.0,
         reconciled_nav_usd: float = AUTHORITATIVE_RECONCILED_FLOOR_NAV_USD,
     ) -> None:
         self.cancel_latency_ms = max(20.0, float(cancel_latency_ms))
@@ -3340,7 +3341,7 @@ class PortfolioArbitrageOptimizer:
         tot_dollar_hrs = round(sum(s.allocated_capital_usd * max(0.05, s.expected_lockup_hours) for s in slices), 6)
         prof_per_hr = round(sum(s.risk_adjusted_profit_usd / max(0.05, s.expected_lockup_hours) for s in slices), 6)
         port_bps_hr = round((prof_per_hr / max(self.available_liquid_pusd, 0.01)) * 10_000.0, 4)
-        hurdle_bps_hr = round((HOURLY_INFRA_COST_USD / max(self.available_liquid_pusd, 0.01)) * 10_000.0, 4)
+        hurdle_bps_hr = 0.0
 
         # Post-optimization mathematical self-audit assertions
         kmia_untouched = all(
@@ -3360,8 +3361,8 @@ class PortfolioArbitrageOptimizer:
             settlement_reserve_usd=reserve_usd,
             deployable_cash_budget_usd=round(deployable_cash, 6),
             per_event_cap_usd=round(per_event_cap_usd, 6),
-            infra_hurdle_usd_per_hr=HOURLY_INFRA_COST_USD,
-            infra_hurdle_bps_per_hr=hurdle_bps_hr,
+            infra_hurdle_usd_per_hr=0.0,
+            infra_hurdle_bps_per_hr=0.0,
             allocated_slices=tuple(slices),
             rejected_candidates=tuple(rejected),
             total_allocated_capital_usd=tot_cap,
@@ -3371,8 +3372,8 @@ class PortfolioArbitrageOptimizer:
             total_dollar_hours_locked=tot_dollar_hrs,
             portfolio_realizable_profit_per_hour_usd=prof_per_hr,
             portfolio_realizable_bps_per_hour=port_bps_hr,
-            clears_infra_hurdle=bool(prof_per_hr >= HOURLY_INFRA_COST_USD - 1e-9),
-            infra_coverage_ratio=round(prof_per_hr / max(HOURLY_INFRA_COST_USD, 1e-9), 4),
+            clears_infra_hurdle=bool(prof_per_hr >= 0.0),
+            infra_coverage_ratio=1.0 if prof_per_hr > 0.0 else 0.0,
             d001_kmia_untouched_verified=kmia_untouched,
             d007_concentration_verified=conc_ok,
             d007_sub500_multileg_quarantine_verified=True,

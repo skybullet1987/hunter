@@ -180,17 +180,20 @@ def read_shm_usd_anchor(asset: str, now_ts: float, max_age_sec: float = 2.5) -> 
         cl_spot = data.get("chainlink_proxy_spot")
         cb_spot = data.get("coinbase_spot")
         twap_60 = data.get("chainlink_twap_60s")
+        cl_src_raw = str(data.get("chainlink_source") or "").strip().lower()
         if cl_spot and float(cl_spot) > 0:
             return {
                 "usd_spot": float(cl_spot),
                 "twap_60s": float(twap_60) if (twap_60 and float(twap_60) > 0) else None,
                 "source": "shm_chainlink_proxy",
+                "chainlink_source": cl_src_raw,
             }
         if cb_spot and float(cb_spot) > 0:
             return {
                 "usd_spot": float(cb_spot),
                 "twap_60s": float(twap_60) if (twap_60 and float(twap_60) > 0) else None,
                 "source": "shm_coinbase_usd",
+                "chainlink_source": cl_src_raw,
             }
     except Exception:
         pass

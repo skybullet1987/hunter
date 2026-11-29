@@ -49,8 +49,6 @@ DEPLOY_MANIFEST: Tuple[str, ...] = (
     "polymarket_live_executor.py",
     "polymarket_all_in_one.py",
     "polymarket_all_in_one.txt",
-    "polymarket_alpha124_all_in_one.py",
-    "polymarket_alpha124_all_in_one.txt",
     "docs/DOMINUS_MASTER_ROADMAP.md",
     ".agents/skills/trade-forensics/SKILL.md",
     ".agents/skills/dominus-profit-orchestrator/SKILL.md",
@@ -138,6 +136,9 @@ DEPLOY_MANIFEST: Tuple[str, ...] = (
     "systemd/polymarket-cross-venue-shadow-watchdog.timer",
     "systemd/polymarket-full-throttle-sweep.service",
     "systemd/polymarket-full-throttle-sweep.timer",
+    "systemd/polymarket-shadow-rewards-arena.service",
+    "systemd/polymarket-shadow-auto-graduator.service",
+    "systemd/polymarket-shadow-auto-graduator.timer",
     "systemd/polymarket-live-harvester.service.d/90-v50-tuning.conf",
     "systemd/polymarket-alpha124-shadow.service.d/90-v50-tuning.conf",
     "systemd/polymarket-recorder.service.d/90-v50-tuning.conf",
@@ -166,6 +167,7 @@ DEPLOY_MANIFEST: Tuple[str, ...] = (
     "src/paa_os/researcher.py",
     "src/paa_os/task_db.py",
     "src/paa_os/zero_trust.py",
+    "src/polymarket_research/__init__.py",
     "src/polymarket_research/holistic_strategy_governance.py",
     "src/polymarket_research/latency_trace.py",
     "src/polymarket_research/economic_attribution_ledger.py",
@@ -226,6 +228,10 @@ DEPLOY_MANIFEST: Tuple[str, ...] = (
     "src/polymarket_research/v7_polytope_marginal_arb.py",
     "src/polymarket_research/v7_xv_cross_venue_strategy_engine.py",
     "src/polymarket_research/v8_profit_maximization_engines.py",
+    "src/polymarket_research/sleeve_registry.py",
+    "src/polymarket_research/market_math_and_ticks.py",
+    "src/polymarket_research/execution_control_plane.py",
+    "src/polymarket_research/domain_b_rebate_maker_live.py",
     "src/polymarket_research/execute_approvals.py",
     "src/polymarket_research/monitor_live_trades.py",
     "src/polymarket_research/setup_polymarket_account.py",
@@ -258,6 +264,10 @@ DEPLOY_MANIFEST: Tuple[str, ...] = (
     "scripts/polymarket_daily_projections.py",
     "scripts/polymarket_scorecard_snapshot.py",
     "scripts/polymarket_telemetry_compactor.py",
+    "scripts/evaluate_shadow_rewards_graduation.py",
+    "scripts/auto_graduate_shadow_winners.py",
+    "scripts/shadow_rewards_arena.py",
+    "scripts/verify_prod_runtime_contracts.py",
     "scripts/reload_production_daemons.py",
     "scripts/run_dominus_full_throttle.py",
     "scripts/run_paa_acceptance_certification.py",
@@ -280,6 +290,10 @@ DEPLOY_MANIFEST: Tuple[str, ...] = (
     "scripts/deploy_polymarket_live.py",
     "tests/__init__.py",
     "tests/conftest.py",
+    "tests/unittest_fixture_bridge.py",
+    "tests/pytest.py",
+    "tests/numpy.py",
+    "tests/pandas.py",
     "tests/test_action4_production_connectors_and_adversarial.py",
     "tests/test_action4_shadow_service_and_gates.py",
     "tests/test_alpha_124_oracles.py",
@@ -399,13 +413,90 @@ DEPLOY_MANIFEST: Tuple[str, ...] = (
     "tests/test_v9_harvester_ws_and_latency.py",
     "tests/test_v9_bridge_and_engine_synergy.py",
     "tests/test_v9_infra_and_deploy_manifest.py",
+    "tests/test_v1015_pcl030_faml_r1_and_stageg_retire.py",
+    "tests/test_v1026_lp2a_air_pocket_wall_and_recovery.py",
+    "tests/test_v112_lp_rewards_maximization.py",
+    "tests/test_r0r1_b2_sp2_s2_v12_3.py",
+    "tests/test_v12_3_adversarial_audit.py",
+    "tests/test_v124_lp2b_b2_multisport_wiring.py",
+    "tests/test_v125_priority1_priority2_fortress_and_r1_fixes.py",
+    "tests/test_v12_9_growth_and_plumbing.py",
+    "tests/test_v12_10_p0_p2_bugfixes_and_qa.py",
+    "tests/test_wave0_and_b4_shadow_unquarantine.py",
+    "tests/test_shadow_rewards_arena.py",
+    "tests/test_shadow_rewards_graduation.py",
+    "tests/test_auto_graduation_and_domain_b_live.py",
+    "tests/test_order_management_and_accounting_sync.py",
+    "tests/test_shadow_prod_parity_and_autograd_e2e.py",
+    "tests/test_invariants_math_ticks_fees_sleeves.py",
     "tests/test_zero_trust_forensic_audit.py",
+    "tests/test_pcl037_profit_maximization_and_leak_fixes.py",
+    "tests/test_pcl038_boost_kkt_rotation_and_nav_scaling.py",
+    "tests/test_barbell_shadow_arena.py",
+    "tests/test_dominus_command_center.py",
+    "tests/test_e2e_dominus_r0_acceptance.py",
+    "tests/test_lp2a_v12_3_fortress_scaling.py",
+    "tests/test_lp2a_v12_6_deep_book_and_hydration.py",
+    "tests/test_lp2a_v12_8_ws_seed_book_depth_fix.py",
+    "tests/test_m1_profitability_and_execution_fixes.py",
+    "tests/test_m1_remediation_deliverables.py",
+    "tests/test_m2_policy_vm_cost_and_size_limit_removal.py",
+    "tests/test_r0_r1_quarantine_recovery_audit.py",
+    "tests/test_v105_velocity_and_bottleneck_fixes.py",
+    "tests/test_v106_non_bond1_r0_unlocks.py",
+    "tests/test_v109_boost_live_leaks_and_cpu.py",
+    "tests/test_v110_all_six_profit_and_bottleneck_fixes.py",
+    "tests/test_v113_exchange_v3_lp2a_safety_and_ram.py",
+    "tests/test_v115_rewards_boost_five_levers.py",
+    "tests/test_v116_quad_step_in_and_recenter.py",
+    "tests/test_v120_defensive_behind_l1_fortress_lp.py",
+    "tests/test_v124_adversarial_profit_audit.py",
+    "tests/test_v124_lagrange_kkt_and_equity_scaling.py",
+    "tests/test_v124_multisport_sp2_endgame.py",
+    "tests/test_v12_8_5_bond1_dispute_guards.py",
+    "tests/test_tier5_adversarial_hardening.py",
+)
+
+# v13.0 Tier-0 local Windows/dev deployed-model comprehensive QA gate (23 critical suites).
+# Runs BEFORE upload in `run_apply` (solving the D-010 swapless remote-pytest blindspot).
+LOCAL_DEPLOYED_MODELS_QA_GATE: Tuple[str, ...] = (
+    "tests/test_invariants_math_ticks_fees_sleeves.py",
+    "tests/test_m1_profitability_and_execution_fixes.py",
+    "tests/test_m1_remediation_deliverables.py",
+    "tests/test_m2_policy_vm_cost_and_size_limit_removal.py",
+    "tests/test_order_management_and_accounting_sync.py",
+    "tests/test_shadow_prod_parity_and_autograd_e2e.py",
+    "tests/test_auto_graduation_and_domain_b_live.py",
+    "tests/test_shadow_rewards_arena.py",
+    "tests/test_shadow_rewards_graduation.py",
+    "tests/test_wave0_and_b4_shadow_unquarantine.py",
+    "tests/test_v125_priority1_priority2_fortress_and_r1_fixes.py",
+    "tests/test_v12_9_growth_and_plumbing.py",
+    "tests/test_v12_10_p0_p2_bugfixes_and_qa.py",
+    "tests/test_v112_lp_rewards_maximization.py",
+    "tests/test_v124_lp2b_b2_multisport_wiring.py",
+    "tests/test_phase0_reliability_fixes.py",
+    "tests/test_v1026_lp2a_air_pocket_wall_and_recovery.py",
+    "tests/test_r0r1_b2_sp2_s2_v12_3.py",
+    "tests/test_v12_3_adversarial_audit.py",
+    "tests/test_v531_qa_audit_fixes.py",
+    "tests/test_polymarket_executor.py",
+    "tests/test_pcl037_profit_maximization_and_leak_fixes.py",
+    "tests/test_pcl038_boost_kkt_rotation_and_nav_scaling.py",
+    "tests/test_tier5_adversarial_hardening.py",
 )
 
 REMOTE_PYTEST_GATE: Tuple[str, ...] = tuple(
     rel for rel in DEPLOY_MANIFEST
-    if rel.startswith("tests/test_") and rel not in ("tests/test_polymarket_live_e2e_diagnostic.py", "tests/test_polymarket_live_qa.py")
+    if rel.startswith("tests/test_")
+    and rel not in (
+        "tests/test_polymarket_live_e2e_diagnostic.py",
+        "tests/test_polymarket_live_qa.py",
+        "tests/test_barbell_shadow_arena.py",
+        "tests/test_r0_r1_quarantine_recovery_audit.py",
+    )
 )
+REMOTE_UNITTEST_GATE: Tuple[str, ...] = REMOTE_PYTEST_GATE
 
 TEXT_NORM_SUFFIXES: Tuple[str, ...] = (".py", ".json", ".sh", ".ps1", ".service", ".timer", ".path", ".txt", ".md", ".patch", ".ini", ".conf", ".logrotate", ".template")
 
@@ -427,6 +518,14 @@ CROSS_VENUE_RUNTIME_PATHS: Tuple[str, ...] = (
 # Units whose multi-day certification uptime MUST NEVER be disturbed by drop-in reconciliation.
 PROTECTED_UPTIME_UNITS: Tuple[str, ...] = (
     "polymarket-cross-venue-shadow.service",
+)
+
+# Units retired per Owner PCL-030 (Polymarket-only profit focus; never auto-enabled on deploy).
+RETIRED_AUTO_ENABLE_SYSTEMD_UNITS: Tuple[str, ...] = (
+    "polymarket-cross-venue-shadow.service",
+    "polymarket-cross-venue-shadow-watchdog.service",
+    "polymarket-cross-venue-shadow-watchdog.timer",
+    "polymarket-directional-alpha-shadow.service",
 )
 
 PAA_TIMER_SERVICE_UNITS: Tuple[str, ...] = (
@@ -503,6 +602,7 @@ USER_SYSTEMD_TUNING_DROPINS: Dict[str, str] = {
         "CPUAffinity=\n"
         "Nice=15\n"
         "CPUWeight=25\n"
+        "CPUQuota=35%\n"
         "IOWeight=25\n"
         "MemoryHigh=320M\n"
         "MemoryMax=384M\n"
@@ -556,6 +656,9 @@ ALWAYS_SYNC_SYSTEMD_UNITS: Tuple[str, ...] = (
     "polymarket-cross-venue-shadow-watchdog.timer",
     "polymarket-full-throttle-sweep.service",
     "polymarket-full-throttle-sweep.timer",
+    "polymarket-shadow-rewards-arena.service",
+    "polymarket-shadow-auto-graduator.service",
+    "polymarket-shadow-auto-graduator.timer",
 )
 
 
@@ -718,8 +821,76 @@ def verify_local_manifest(manifest: Tuple[str, ...] = DEPLOY_MANIFEST) -> Dict[s
                     raise ValueError("Refusing deploy: PAA Zero-Trust ontario_restriction_enforced and proposal_only_live_promotion MUST remain True")
         elif rel.endswith(".py"):
             py_compile.compile(str(fp), doraise=True)
+            if b"\r\n" in raw:
+                raise ValueError(f"Refusing deploy: CRLF line endings detected in {rel} (must be LF)")
+        elif rel.endswith(".sh") and b"\r\n" in raw:
+            raise ValueError(f"Refusing deploy: CRLF line endings detected in {rel} (must be LF)")
         digests[rel] = _sha256_bytes(norm_raw)
     return digests
+
+
+def _resolve_python_executable() -> str:
+    """Resolve a directly runnable Python binary (handles LibreOffice Windows where sys.executable is a directory)."""
+    import shutil
+
+    p = Path(sys.executable)
+    if p.is_file():
+        return str(p)
+    for cand in (
+        p.parent / "python.exe",
+        p / "bin" / "python.exe",
+        p.parent / "python3",
+        p.parent / "python",
+    ):
+        if cand.is_file():
+            return str(cand)
+    found = shutil.which("python") or shutil.which("python3")
+    if found:
+        return found
+    return sys.executable
+
+
+def run_local_deployed_models_qa_gate(
+    test_targets: Tuple[str, ...] = LOCAL_DEPLOYED_MODELS_QA_GATE,
+    *,
+    timeout_sec: float = 120.0,
+) -> Dict[str, object]:
+    """
+    Executes the Tier-0 deployed-model stdlib `unittest` suite locally (with `PYTHONDONTWRITEBYTECODE=1`
+    and `PYTHONPATH=<root>;<root>/tests`) BEFORE any code is uploaded to swapless `kraken-finland`.
+    Prevents untested regressions from bypassing the D-010 swapless remote-pytest skip.
+    """
+    import os
+
+    existing = [t for t in test_targets if (PROJECT_ROOT / t).exists()]
+    if not existing:
+        return {"ran": 0, "ok": True, "targets": []}
+    env = {
+        **os.environ,
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "PYTHONPATH": f"{PROJECT_ROOT}{os.pathsep}{PROJECT_ROOT / 'tests'}",
+    }
+    py_exe = _resolve_python_executable()
+    t0 = time.time()
+    for target in existing:
+        proc = subprocess.run(
+            [py_exe, "-m", "unittest", target],
+            cwd=str(PROJECT_ROOT),
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=timeout_sec,
+        )
+        if proc.returncode != 0:
+            elapsed = round(time.time() - t0, 2)
+            err_tail = (proc.stderr or "").strip()[-1800:]
+            out_tail = (proc.stdout or "").strip()[-600:]
+            raise RuntimeError(
+                f"Local Tier-0 deployed-models QA gate FAILED on {target} ({elapsed}s):\n"
+                f"[stderr]\n{err_tail}\n[stdout tail]\n{out_tail}"
+            )
+    elapsed = round(time.time() - t0, 2)
+    return {"ran": len(existing), "ok": True, "elapsed_sec": elapsed, "targets": existing}
 
 
 def build_manifest_tar_gz(manifest: Tuple[str, ...] = DEPLOY_MANIFEST) -> bytes:
@@ -826,8 +997,13 @@ def run_apply(
     *,
     force_restart: bool = False,
     skip_remote_pytest: bool = False,
+    skip_local_qa: bool = False,
 ) -> int:
     local_digests = verify_local_manifest(DEPLOY_MANIFEST)
+    if not skip_local_qa:
+        print(f"[0/4] Running mandatory local Tier-0 deployed-models QA gate ({len(LOCAL_DEPLOYED_MODELS_QA_GATE)} suites)...")
+        qa_res = run_local_deployed_models_qa_gate(LOCAL_DEPLOYED_MODELS_QA_GATE)
+        print(f"      LOCAL_QA_GATE_OK ({qa_res.get('ran')} suites passed in {qa_res.get('elapsed_sec')}s).")
     pre_rem = inspect_remote_state(host, remote_root, DEPLOY_MANIFEST)
     pre_hashes = pre_rem.get("hashes") or {}
     _cv_runtime_markers = ("cross_venue_", "v7_xv_")
@@ -876,7 +1052,9 @@ def run_apply(
             "    swap_kb = 0\n"
             "if skip_pt or swap_kb == 0 or mem_kb <= 4_718_592:\n"
             f"    st_root = pathlib.Path({stage_dir!r})\n"
-            f"    for _rel in {DEPLOY_MANIFEST!r}:\n"
+            "    sys.path.insert(0, str(st_root))\n"
+            "    from scripts.deploy_polymarket_live import DEPLOY_MANIFEST as _dm\n"
+            "    for _rel in _dm:\n"
             "        _fp = st_root / _rel\n"
             "        if _rel.endswith('.py'):\n"
             "            py_compile.compile(str(_fp), doraise=True)\n"
@@ -884,22 +1062,31 @@ def run_apply(
             "            json.loads(_fp.read_text(encoding='utf-8'))\n"
             "    _sc = json.loads((st_root / 'config/polymarket_strategy_and_risk.json').read_text(encoding='utf-8'))\n"
             "    assert bool((_sc.get('directional') or {}).get('riskless_only_mode')), 'riskless_only_mode must be True'\n"
-            f"    print('SWAPLESS_SAFE_STAGE_GATE_OK: verified {len(DEPLOY_MANIFEST)} files (<40 MiB RSS, SwapTotal=0)')\n"
+            "    import subprocess as _sp_rc\n"
+            "    _rc_p = _sp_rc.run([sys.executable, str(st_root / 'scripts/verify_prod_runtime_contracts.py')], cwd=str(st_root), env={**os.environ, 'PYTHONPATH': str(st_root), 'PYTHONDONTWRITEBYTECODE': '1'}, capture_output=True, text=True, timeout=30)\n"
+            "    if _rc_p.returncode != 0:\n"
+            "        raise RuntimeError(f'PROD_RUNTIME_CONTRACTS_FAILED: {_rc_p.stdout}\\n{_rc_p.stderr}')\n"
+            "    print((_rc_p.stdout or '').strip())\n"
+            "    print(f'SWAPLESS_SAFE_STAGE_GATE_OK: verified {len(_dm)} files + Tier-1 prod contracts (<50 MiB RSS, SwapTotal=0)')\n"
             "    raise SystemExit(0)\n"
             "sys.meta_path[:] = [f for f in sys.meta_path if 'editable' not in type(f).__name__.lower()]\n"
             f"sys.path[:] = [p for p in sys.path if os.path.normpath(p) != os.path.normpath({remote_root!r})]\n"
             f"sys.path.insert(0, {stage_dir!r})\n"
-            "import pytest\n"
-            f"raise SystemExit(pytest.main(['-q', '--import-mode=importlib', f'--rootdir={stage_dir}', '-o', f'cache_dir={stage_dir}/.pytest_cache', {', '.join(repr(t) for t in REMOTE_PYTEST_GATE)}]))\n"
+            "import subprocess as _sp_ut\n"
+            f"_ut_p = _sp_ut.run([sys.executable, '-m', 'unittest', {', '.join(repr(t) for t in REMOTE_PYTEST_GATE)}], cwd={stage_dir!r}, env={{**os.environ, 'PYTHONPATH': f'{stage_dir}:{stage_dir}/tests', 'PYTHONDONTWRITEBYTECODE': '1'}})\n"
+            "raise SystemExit(_ut_p.returncode)\n"
         )
     )
     subprocess.run(["ssh", host, stage_cmd], input=tar_bytes, timeout=600, check=True)
 
     print(f"[2/4] Creating atomic rollback backup at {host}:{backup_tar}...")
-    existing_files = " ".join(DEPLOY_MANIFEST)
+    import base64 as _b64_dm, zlib as _zlib_dm
+    _dm_z_b64 = _b64_dm.b64encode(_zlib_dm.compress("\n".join(DEPLOY_MANIFEST).encode("utf-8"))).decode("ascii")
     install_cmd = (
         f"set -e; mkdir -p {remote_root}/backups; "
-        f"cd {remote_root} && tar -czf {backup_tar} --ignore-failed-read {existing_files}; "
+        f"cd {remote_root} && "
+        f"python3 -c \"import base64,zlib; print(zlib.decompress(base64.b64decode('{_dm_z_b64}')).decode())\" "
+        f"| tar -czf {backup_tar} --ignore-failed-read -T -; "
         f"tar -xzf - -C {remote_root}"
     )
     subprocess.run(["ssh", host, install_cmd], input=tar_bytes, timeout=60, check=True)
@@ -912,6 +1099,7 @@ def run_apply(
         "sys.path.insert(0, str(root))\n"
         "from scripts.deploy_polymarket_live import (\n"
         "    ALWAYS_SYNC_SYSTEMD_UNITS,\n"
+        "    RETIRED_AUTO_ENABLE_SYSTEMD_UNITS,\n"
         "    reconcile_user_systemd_dropins,\n"
         "    should_restart_cross_venue_shadow,\n"
         "    sync_remote_systemd_base_units,\n"
@@ -941,7 +1129,8 @@ def run_apply(
         f"    reconciled_dropins = reconcile_user_systemd_dropins(user_sysd, backup_dir=pathlib.Path({dropin_backup_dir!r}))\n"
         "    changed_units.update(reconciled_dropins)\n"
         "    subprocess.run(['systemctl', '--user', 'daemon-reload'], env=env, check=True)\n"
-        "    for t_name in sorted(x for x in always_sync if x.endswith(('.timer', '.path'))):\n"
+        "    retired_auto = set(RETIRED_AUTO_ENABLE_SYSTEMD_UNITS)\n"
+        "    for t_name in sorted(x for x in always_sync if x.endswith(('.timer', '.path')) and x not in retired_auto):\n"
         "        if not (user_sysd / t_name).exists():\n"
         "            continue\n"
         "        r_sh = subprocess.run(['systemctl', '--user', 'show', '-p', 'ActiveState,SubState', '--value', t_name], env=env, capture_output=True, text=True)\n"
@@ -1013,6 +1202,7 @@ def main() -> int:
     ap.add_argument("--remote-root", default=DEFAULT_REMOTE_ROOT, help="Remote pipeline directory.")
     ap.add_argument("--force-restart", action="store_true", help="Restart live harvester immediately even if positions are open.")
     ap.add_argument("--skip-remote-pytest", action="store_true", help="Force lightweight syntax/JSON stage gate instead of remote pytest.")
+    ap.add_argument("--skip-local-qa", action="store_true", help="Skip local Tier-0 deployed-models unittest gate (emergency rollback only).")
     args = ap.parse_args()
 
     if args.apply:
@@ -1021,6 +1211,7 @@ def main() -> int:
             args.remote_root,
             force_restart=args.force_restart,
             skip_remote_pytest=args.skip_remote_pytest,
+            skip_local_qa=args.skip_local_qa,
         )
     return run_check(args.host, args.remote_root)
 

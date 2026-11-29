@@ -45,6 +45,7 @@ Implements 6 mathematically verified `v8` profit-maximization engines:
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
+import heapq
 import math
 import re
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
@@ -65,11 +66,11 @@ from src.polymarket_research.universal_arb_verifier import (
     quantize_polymarket_price,
 )
 
-# Authoritative infrastructure hurdle & live bankroll constants (`2026-11-15 UTC` `SCALE` tier post-KMIA UMA settlement)
+# Authoritative infrastructure hurdle & live bankroll constants (`2026-11-15 UTC` `SCALE` tier post-KMIA UMA settlement; VM cost removed per R3)
 LIVE_RECONCILED_NAV_USD: float = 263.8585
-VM_MONTHLY_COST_USD: float = 24.67
-VM_DAILY_COST_USD: float = 0.8223
-VM_HOURLY_COST_USD: float = 0.03426
+VM_MONTHLY_COST_USD: float = 0.0
+VM_DAILY_COST_USD: float = 0.0
+VM_HOURLY_COST_USD: float = 0.0
 HOLDING_REWARDS_APY: float = 0.04
 SINGLE_EVENT_CONCENTRATION_CAP_FRAC: float = 0.15
 DOMINANCE_BOX_CONCENTRATION_CAP_FRAC: float = 0.25
@@ -194,15 +195,573 @@ def normalize_l2_book(
     )
 
 
+_LP2A_DISCRETE_CATALYST_PATTERNS: Tuple[Tuple[str, str, bool], ...] = (
+    # (substring_pattern, cluster_key, always_block_even_far_tte)
+    ("finish gta vi", "CAT_STREAMER_GTA_VI", True),
+    ("finish gta 6", "CAT_STREAMER_GTA_VI", True),
+    ("gta vi by", "CAT_STREAMER_GTA_VI", True),
+    ("ohnepixel", "CAT_STREAMER_GTA_VI", True),
+    ("theburntpeanut", "CAT_STREAMER_GTA_VI", True),
+    ("jynxzi", "CAT_STREAMER_GTA_VI", True),
+    ("will cz post", "CAT_SOCIAL_POST_COUNT", True),
+    ("will elon musk post", "CAT_SOCIAL_POST_COUNT", True),
+    ("will donald trump post", "CAT_SOCIAL_POST_COUNT", True),
+    ("posts from ", "CAT_SOCIAL_POST_COUNT", True),
+    ("tweets from ", "CAT_SOCIAL_POST_COUNT", True),
+    ("tweets by ", "CAT_SOCIAL_POST_COUNT", True),
+    ("post again on x", "CAT_SOCIAL_POST_COUNT", True),
+    ("post on x", "CAT_SOCIAL_POST_COUNT", True),
+    ("posts on x", "CAT_SOCIAL_POST_COUNT", True),
+    ("tweet again", "CAT_SOCIAL_POST_COUNT", True),
+    ("truth social", "CAT_SOCIAL_POST_COUNT", True),
+    ("ceasefire", "CAT_NEWS_GEOPOLITICS", True),
+    ("airstrike", "CAT_NEWS_GEOPOLITICS", True),
+    ("invasion", "CAT_NEWS_GEOPOLITICS", True),
+    ("invade ", "CAT_NEWS_GEOPOLITICS", True),
+    ("north korea", "CAT_NEWS_GEOPOLITICS", True),
+    ("missile", "CAT_NEWS_GEOPOLITICS", True),
+    ("nuclear test", "CAT_NEWS_GEOPOLITICS", True),
+    ("ballistic", "CAT_NEWS_GEOPOLITICS", True),
+    ("houthis", "CAT_NEWS_GEOPOLITICS", True),
+    ("blockade", "CAT_NEWS_GEOPOLITICS", True),
+    ("affair reported", "CAT_NEWS_SCANDAL", True),
+    ("software or configuration error", "CAT_NEWS_OUTAGE", True),
+    ("critical incident", "CAT_NEWS_OUTAGE", True),
+    ("major incident", "CAT_NEWS_OUTAGE", True),
+    ("longest incident", "CAT_NEWS_OUTAGE", True),
+    ("service incident", "CAT_NEWS_OUTAGE", True),
+    ("outage", "CAT_NEWS_OUTAGE", True),
+    ("downtime", "CAT_NEWS_OUTAGE", True),
+    ("status page", "CAT_NEWS_OUTAGE", True),
+    ("earthquake", "CAT_DISASTER_JUMP", True),
+    ("unemployment rate", "CAT_MACRO_LABOR", False),
+    ("nonfarm payroll", "CAT_MACRO_LABOR", False),
+    ("jobless claims", "CAT_MACRO_LABOR", False),
+    ("jolts", "CAT_MACRO_LABOR", False),
+    ("job openings", "CAT_MACRO_LABOR", False),
+    ("cpi ", "CAT_MACRO_INFLATION", False),
+    ("inflation rate", "CAT_MACRO_INFLATION", False),
+    ("annual inflation", "CAT_MACRO_INFLATION", False),
+    ("monthly inflation", "CAT_MACRO_INFLATION", False),
+    ("pce ", "CAT_MACRO_INFLATION", False),
+    ("producer price", "CAT_MACRO_INFLATION", False),
+    ("ppi ", "CAT_MACRO_INFLATION", False),
+    ("fomc", "CAT_MACRO_CENTRAL_BANK", False),
+    ("fed interest rate", "CAT_MACRO_CENTRAL_BANK", False),
+    ("federal reserve", "CAT_MACRO_CENTRAL_BANK", False),
+    ("bank of canada", "CAT_MACRO_CENTRAL_BANK", False),
+    ("bank of england", "CAT_MACRO_CENTRAL_BANK", False),
+    ("bank rate", "CAT_MACRO_CENTRAL_BANK", False),
+    ("bank of japan", "CAT_MACRO_CENTRAL_BANK", False),
+    ("reserve bank of australia", "CAT_MACRO_CENTRAL_BANK", False),
+    ("boe ", "CAT_MACRO_CENTRAL_BANK", False),
+    ("boj ", "CAT_MACRO_CENTRAL_BANK", False),
+    ("rba ", "CAT_MACRO_CENTRAL_BANK", False),
+    ("swiss national bank", "CAT_MACRO_CENTRAL_BANK", False),
+    ("snb ", "CAT_MACRO_CENTRAL_BANK", False),
+    ("ecb ", "CAT_MACRO_CENTRAL_BANK", False),
+    ("gdp ", "CAT_MACRO_GDP", False),
+    ("ism manufacturing", "CAT_MACRO_GDP", False),
+    ("retail sales", "CAT_MACRO_GDP", False),
+    ("earnings per share", "CAT_EQUITY_EARNINGS", False),
+    ("quarterly earnings", "CAT_EQUITY_EARNINGS", False),
+)
+
+_LP2A_STRICT_CALM_JUMP_PATTERNS: Tuple[Tuple[str, str], ...] = (
+    ("ipo", "CAT_IPO_EQUITY"),
+    ("close below its", "CAT_IPO_EQUITY"),
+    ("close above its", "CAT_IPO_EQUITY"),
+    ("market cap", "CAT_IPO_EQUITY"),
+    ("stock price", "CAT_IPO_EQUITY"),
+    ("share price", "CAT_IPO_EQUITY"),
+    ("presidential odds", "CAT_POLITICS_NEWS"),
+    ("best chinese ai model", "CAT_TECH_NEWS"),
+    ("ai model", "CAT_TECH_NEWS"),
+    ("claude model", "CAT_TECH_NEWS"),
+    ("humanity's last exam", "CAT_TECH_NEWS"),
+    ("humanity\u2019s last exam", "CAT_TECH_NEWS"),
+    ("rate cut", "CAT_MACRO_CENTRAL_BANK"),
+    ("rate hike", "CAT_MACRO_CENTRAL_BANK"),
+    ("fed decision", "CAT_MACRO_CENTRAL_BANK"),
+    ("fomc decision", "CAT_MACRO_CENTRAL_BANK"),
+    ("rate decision", "CAT_MACRO_CENTRAL_BANK"),
+    ("dissent the ", "CAT_MACRO_CENTRAL_BANK"),
+    ("target for the overnight rate", "CAT_MACRO_CENTRAL_BANK"),
+    ("hike 25 bps", "CAT_MACRO_CENTRAL_BANK"),
+    ("hike 50 bps", "CAT_MACRO_CENTRAL_BANK"),
+    ("cut 25 bps", "CAT_MACRO_CENTRAL_BANK"),
+    ("cut 50 bps", "CAT_MACRO_CENTRAL_BANK"),
+    ("fed increase", "CAT_MACRO_CENTRAL_BANK"),
+    ("fed decrease", "CAT_MACRO_CENTRAL_BANK"),
+    ("fed cut", "CAT_MACRO_CENTRAL_BANK"),
+    ("fed hike", "CAT_MACRO_CENTRAL_BANK"),
+    ("january fed", "CAT_MACRO_CENTRAL_BANK"),
+    ("march fed", "CAT_MACRO_CENTRAL_BANK"),
+    ("may fed", "CAT_MACRO_CENTRAL_BANK"),
+    ("june fed", "CAT_MACRO_CENTRAL_BANK"),
+    ("july fed", "CAT_MACRO_CENTRAL_BANK"),
+    ("september fed", "CAT_MACRO_CENTRAL_BANK"),
+    ("october fed", "CAT_MACRO_CENTRAL_BANK"),
+    ("november fed", "CAT_MACRO_CENTRAL_BANK"),
+    ("december fed", "CAT_MACRO_CENTRAL_BANK"),
+    ("tariff", "CAT_MACRO_POLICY"),
+    ("up or down", "CAT_CRYPTO_SHORT_TTE"),
+    ("up/down", "CAT_CRYPTO_SHORT_TTE"),
+    ("released by", "CAT_POP_CULTURE_CLIFF"),
+    ("release date", "CAT_POP_CULTURE_CLIFF"),
+    ("announcement", "CAT_ANNOUNCEMENT_CLIFF"),
+    ("announce ", "CAT_ANNOUNCEMENT_CLIFF"),
+    ("announces ", "CAT_ANNOUNCEMENT_CLIFF"),
+    ("announced ", "CAT_ANNOUNCEMENT_CLIFF"),
+    ("trailer", "CAT_POP_CULTURE_CLIFF"),
+    ("album", "CAT_POP_CULTURE_CLIFF"),
+    ("box office", "CAT_POP_CULTURE_CLIFF"),
+    ("domestic gross", "CAT_POP_CULTURE_CLIFF"),
+    ("rotten tomatoes", "CAT_POP_CULTURE_CLIFF"),
+    ("metacritic", "CAT_POP_CULTURE_CLIFF"),
+    ("opening weekend", "CAT_POP_CULTURE_CLIFF"),
+    ("iranian rial", "CAT_FX_SPOT"),
+    ("exchange rate", "CAT_FX_SPOT"),
+    ("forex", "CAT_FX_SPOT"),
+    ("usd be between", "CAT_FX_SPOT"),
+    ("eur/usd", "CAT_FX_SPOT"),
+    ("usd/jpy", "CAT_FX_SPOT"),
+    ("gbp/usd", "CAT_FX_SPOT"),
+    ("usd/cad", "CAT_FX_SPOT"),
+    ("expels a russian diplomat", "CAT_NEWS_GEOPOLITICS"),
+    ("expel a russian diplomat", "CAT_NEWS_GEOPOLITICS"),
+    ("strait of hormuz", "CAT_NEWS_GEOPOLITICS"),
+    ("no listed leader", "CAT_NEWS_GEOPOLITICS"),
+    (" say \"", "CAT_LIVE_SPEECH_MENTION"),
+    (" say '", "CAT_LIVE_SPEECH_MENTION"),
+    (" say \u201c", "CAT_LIVE_SPEECH_MENTION"),
+    ("turkey pardon", "CAT_LIVE_SPEECH_MENTION"),
+    ("press conference", "CAT_LIVE_SPEECH_MENTION"),
+    ("earnings call", "CAT_LIVE_SPEECH_MENTION"),
+    ("state of the union", "CAT_LIVE_SPEECH_MENTION"),
+    ("say during", "CAT_LIVE_SPEECH_MENTION"),
+    ("post on x", "CAT_TWEET_POST_CLIFF"),
+    ("post again on x", "CAT_TWEET_POST_CLIFF"),
+    ("tweets", "CAT_TWEET_POST_CLIFF"),
+    ("tweet ", "CAT_TWEET_POST_CLIFF"),
+    ("spotify", "CAT_POP_CULTURE_CLIFF"),
+    ("billboard", "CAT_POP_CULTURE_CLIFF"),
+    ("netflix", "CAT_POP_CULTURE_CLIFF"),
+    ("apple music", "CAT_POP_CULTURE_CLIFF"),
+    ("hot 100", "CAT_POP_CULTURE_CLIFF"),
+    ("song this week", "CAT_POP_CULTURE_CLIFF"),
+    ("#1 song", "CAT_POP_CULTURE_CLIFF"),
+    ("#2 song", "CAT_POP_CULTURE_CLIFF"),
+    ("#3 song", "CAT_POP_CULTURE_CLIFF"),
+    ("top song", "CAT_POP_CULTURE_CLIFF"),
+    ("top 10 song", "CAT_POP_CULTURE_CLIFF"),
+    ("most streamed", "CAT_POP_CULTURE_CLIFF"),
+    ("most-streamed", "CAT_POP_CULTURE_CLIFF"),
+    ("ultimate self-defense", "CAT_POP_CULTURE_CLIFF"),
+    ("#1 movie", "CAT_POP_CULTURE_CLIFF"),
+    ("#2 movie", "CAT_POP_CULTURE_CLIFF"),
+    ("movie this week", "CAT_POP_CULTURE_CLIFF"),
+    ("#1 show", "CAT_POP_CULTURE_CLIFF"),
+    ("#2 show", "CAT_POP_CULTURE_CLIFF"),
+    ("show this week", "CAT_POP_CULTURE_CLIFF"),
+    ("youtube video", "CAT_POP_CULTURE_CLIFF"),
+    ("music video", "CAT_POP_CULTURE_CLIFF"),
+    ("grammy", "CAT_POP_CULTURE_CLIFF"),
+    ("debut at #", "CAT_POP_CULTURE_CLIFF"),
+    ("dancing with the stars", "CAT_POP_CULTURE_CLIFF"),
+    ("big brother", "CAT_POP_CULTURE_CLIFF"),
+    ("love island", "CAT_POP_CULTURE_CLIFF"),
+    ("the masked singer", "CAT_POP_CULTURE_CLIFF"),
+    ("american idol", "CAT_POP_CULTURE_CLIFF"),
+    ("the bachelor", "CAT_POP_CULTURE_CLIFF"),
+    ("the bachelorette", "CAT_POP_CULTURE_CLIFF"),
+    ("survivor:", "CAT_POP_CULTURE_CLIFF"),
+    ("survivor season", "CAT_POP_CULTURE_CLIFF"),
+    ("subathon", "CAT_STREAMER_CLIFF"),
+    ("subscriber", "CAT_STREAMER_CLIFF"),
+    ("ludwig", "CAT_STREAMER_CLIFF"),
+    ("kaicenat", "CAT_STREAMER_CLIFF"),
+    ("kai cenat", "CAT_STREAMER_CLIFF"),
+    ("ishowspeed", "CAT_STREAMER_CLIFF"),
+    ("mrbeast", "CAT_STREAMER_CLIFF"),
+    (" vs. ", "CAT_LIVE_MATCH_H2H"),
+    (" vs ", "CAT_LIVE_MATCH_H2H"),
+    ("end in a draw", "CAT_LIVE_MATCH_H2H"),
+    ("win on penalties", "CAT_LIVE_MATCH_H2H"),
+    ("match winner", "CAT_LIVE_MATCH_H2H"),
+    ("chess", "CAT_LIVE_MATCH_H2H"),
+    ("davis cup", "CAT_LIVE_MATCH_H2H"),
+)
+_LP2A_IMMINENT_TOURNAMENT_PATTERNS: Tuple[str, ...] = (
+    "davis cup",
+    "finals",
+    "world cup",
+    "playoffs",
+    "championship",
+    "tournament",
+    "grand slam",
+    "australian open",
+    "wimbledon",
+    "us open",
+    "french open",
+    "roland garros",
+    "super bowl",
+    "stanley cup",
+    "world series",
+    "march madness",
+    "champions league",
+    "europa league",
+    "copa america",
+)
+_LP2A_IMMINENT_ELECTION_PATTERNS: Tuple[str, ...] = (
+    "election",
+    "elections",
+    "mayoral",
+    "referendum",
+    "voter turnout",
+    "on the ballot",
+    "midterm",
+)
+# v13.1.5: Live single-day broadcast / holiday parade / awards ceremonies resolve during a live TV
+# window ~12-16h BEFORE Polymarket's 04:59 UTC endDate (e.g. mkt=7359699 Macy's Thanksgiving Day Parade
+# starting 13:30 UTC vs endDate 04:59 UTC next day). Preserve calm advance harvesting (>36h TTE)
+# and cleanly evacuate at $0.00 loss inside <=36h TTE before overnight forecasts / live broadcast start.
+_LP2A_IMMINENT_LIVE_BROADCAST_PATTERNS: Tuple[str, ...] = (
+    "thanksgiving day parade",
+    "thanksgiving parade",
+    "parade",
+    "halftime show",
+    "academy awards",
+    "oscars",
+    "emmy awards",
+    "golden globes",
+    "tony awards",
+    "eurovision",
+    "met gala",
+    "ball drop",
+)
+_LP2A_SHORT_TTE_CRYPTO_RE = re.compile(r"\b(?:5|15)\s*(?:m|min|mins|minute|minutes)\b")
+
+# Wave 0 / Domain A Jump-Risk Exclusion Lists (opt-in via `v8_lp_2a_enable_domain_a_jump_filter`
+# / `block_domain_a_jump_markets=True` so legacy unit tests remain 100% backward-compatible):
+# Blocks discrete news/earnings/GPU-index/macro/kinetic-strike/sports-futures jump traps that
+# caused 83% of live LP_2A scratch losses on Nov 26 (Anthropic Q4 revenue, NY Giants, Mbappé, Ornn).
+DOMAIN_A_FORTRESS_PLUS_JUMP_PATTERNS: Tuple[str, ...] = (
+    # 1. Ornn GPU rental / hardware indices & Parcl Labs daily housing price indices
+    #    (discrete daily oracle prints that gap 15-30c in 1s on thin books, e.g. mkt=5194659 -$3.57 on Nov 28)
+    "ornn",
+    "h100 rental",
+    "h200 index",
+    "b200 rental",
+    "b300 rental",
+    "rtx 5090 index",
+    "gpu compute",
+    "parcl",
+    "median home value",
+    "sales price index",
+    # 2. Corporate earnings / quarterly financials
+    "crpo",
+    "same store sales",
+    "gross margin",
+    "organic net sales",
+    "earnings per share",
+    "quarterly revenue",
+    "q1 ",
+    "q2 ",
+    "q3 ",
+    "q4 ",
+    " eps ",
+    # 3. Macro CPI / inflation / labor / FOMC releases
+    "annual inflation",
+    "cpi ",
+    "consumer price",
+    "jolts",
+    "job openings",
+    "nonfarm",
+    "payrolls",
+    "pce ",
+    "unemployment rate",
+    "fomc",
+    "interest rate decision",
+    "gdp growth",
+    # 4. Military / kinetic strike markets
+    "military action",
+    "airstrike",
+    "missile strike",
+    "strike on ",
+    "invade ",
+    "ceasefire",
+)
+DOMAIN_A_SPORTS_FUTURES_JUMP_PATTERNS: Tuple[str, ...] = (
+    # 5. Season-long sports player/team award, division & esports futures (jump 15-25c on game days)
+    "nfl ",
+    "nba ",
+    "mlb ",
+    "nhl ",
+    "ncaa ",
+    "regular season",
+    "rushing yards",
+    "receiving yards",
+    "passing yards",
+    "touchdowns",
+    "coach of the year",
+    " mvp",
+    "super bowl",
+    "stanley cup",
+    "world series",
+    "premier league",
+    "champions league",
+    "clean sheets",
+    "la liga",
+    "serie a",
+    "bundesliga",
+    "pgl major",
+    "counter-strike",
+    "cs2 ",
+    "dota ",
+    "valorant",
+    "heisman",
+    "ballon d'or",
+    "lead the nba",
+    "lead the nfl",
+    "home runs",
+    "strikeouts",
+    "d1 rushing",
+    "nfc east",
+    "nfc west",
+    "nfc north",
+    "nfc south",
+    "afc east",
+    "afc west",
+    "afc north",
+    "afc south",
+    "most goals in",
+    "score the most goals",
+    "top goalscorer",
+    "golden boot",
+    # College football / NCAA conference championship futures (e.g. mkt=3249932 Buffalo Bulls 2026 MAC Championship, 5%-fee sports_fees_v3)
+    "mac championship",
+    "sec championship",
+    "acc championship",
+    "big ten championship",
+    "big 12 championship",
+    "big east championship",
+    "pac-12 championship",
+    "aac championship",
+    "mountain west championship",
+    "sun belt championship",
+    "conference usa championship",
+    "cfb championship",
+    "college football",
+    "national championship",
+)
+
+
+def is_domain_a_jump_market(question: str = "", slug: str = "", description: str = "") -> bool:
+    """
+    Domain A Jump-Risk Classifier (`PCL-033` / Wave 0 live bleed stopper):
+    Returns True for Ornn GPU indices, corporate quarterly earnings/revenue/cRPO,
+    macro CPI/JOLTS/FOMC/GDP prints, kinetic military strikes, and season-long
+    sports/esports player/team/division futures.
+    """
+    txt = f" {str(question or '').lower()} {str(slug or '').lower().replace('-', ' ')} "
+    desc_low = f" {str(description or '').lower()[:500]} "
+    for pat in DOMAIN_A_FORTRESS_PLUS_JUMP_PATTERNS:
+        if pat in txt or pat in desc_low:
+            return True
+    for pat in DOMAIN_A_SPORTS_FUTURES_JUMP_PATTERNS:
+        if pat in txt:
+            return True
+    return False
+
+
+def classify_lp2a_catalyst_and_cluster(
+    question: str = "",
+    slug: str = "",
+    *,
+    rem_tte_sec: Optional[float] = None,
+    macro_blackout_sec: float = 86400.0,
+    strict_calm_mode: bool = False,
+    block_weather_markets: bool = False,
+    block_domain_a_jump_markets: bool = False,
+    description: str = "",
+) -> Tuple[bool, str, str]:
+    """
+    v11.0/v11.2 Discrete-Catalyst Screen & Cross-Event Keyword Cluster Classifier for `LP_2A`.
+    Returns `(is_blocked, block_reason, cluster_key)`:
+      - Always blocks sudden streamer-deadline, social post-count, and geopolitical/outage headline jump traps.
+      - Blocks scheduled binary macro/earnings prints inside `macro_blackout_sec` (default 24h), OR at ALL TTEs
+        (along with IPO/equity/stock/AI-news, short-TTE crypto up/down, and pop-culture/announcement cliffs)
+        when `strict_calm_mode=True`.
+      - Groups correlated same-topic / same-city weather / IPO markets into a canonical `cluster_key`
+        even when Gamma assigns separate `event_id`s.
+    """
+    txt = f"{str(question or '').lower()} {str(slug or '').lower().replace('-', ' ')}".strip()
+    desc_low = str(description or "").lower().strip()
+    if not txt and not desc_low:
+        return False, "", ""
+    if strict_calm_mode and desc_low:
+        for d_pat, d_cl in (
+            ("spotify", "CAT_POP_CULTURE_CLIFF"),
+            ("billboard", "CAT_POP_CULTURE_CLIFF"),
+            ("apple music", "CAT_POP_CULTURE_CLIFF"),
+            ("most streamed", "CAT_POP_CULTURE_CLIFF"),
+            ("most-streamed", "CAT_POP_CULTURE_CLIFF"),
+            ("box office", "CAT_POP_CULTURE_CLIFF"),
+            ("rotten tomatoes", "CAT_POP_CULTURE_CLIFF"),
+            ("wunderground", "CAT_WEATHER_GENERAL"),
+            ("metar", "CAT_WEATHER_GENERAL"),
+            ("status page", "CAT_NEWS_OUTAGE"),
+            ("githubstatus", "CAT_NEWS_OUTAGE"),
+            ("downdetector", "CAT_NEWS_OUTAGE"),
+            ("cloudflarestatus", "CAT_NEWS_OUTAGE"),
+            ("status.aws", "CAT_NEWS_OUTAGE"),
+            ("status.openai", "CAT_NEWS_OUTAGE"),
+            ("major outage", "CAT_NEWS_OUTAGE"),
+            ("critical incident", "CAT_NEWS_OUTAGE"),
+            ("final episode", "CAT_POP_CULTURE_CLIFF"),
+            ("reality dance competition", "CAT_POP_CULTURE_CLIFF"),
+        ):
+            if d_pat in desc_low:
+                return True, f"LP2A_STRICT_CALM_DESC_SOURCE_BLOCKED:{d_cl}", d_cl
+    for pat, cl_key, always_blk in _LP2A_DISCRETE_CATALYST_PATTERNS:
+        if pat in txt:
+            if always_blk or strict_calm_mode:
+                return True, f"LP2A_DISCRETE_CATALYST_BLOCKED:{cl_key}", cl_key
+            if rem_tte_sec is not None and float(rem_tte_sec) <= float(macro_blackout_sec) + 1e-6:
+                return True, f"LP2A_MACRO_BLACKOUT_24H:{cl_key}", cl_key
+            return False, "", cl_key
+    if "ipo" in txt and ("anthropic" in txt or "openai" in txt or "spacex" in txt or "stripe" in txt):
+        for co in ("anthropic", "openai", "spacex", "stripe"):
+            if co in txt:
+                ck_ipo = f"CAT_IPO_{co.upper()}"
+                if strict_calm_mode:
+                    return True, f"LP2A_STRICT_CALM_IPO_BLOCKED:{ck_ipo}", ck_ipo
+                return False, "", ck_ipo
+    if strict_calm_mode:
+        for s_pat, s_cl in _LP2A_STRICT_CALM_JUMP_PATTERNS:
+            if s_pat in txt:
+                return True, f"LP2A_STRICT_CALM_JUMP_BLOCKED:{s_cl}", s_cl
+        if _LP2A_SHORT_TTE_CRYPTO_RE.search(txt) and any(
+            k in txt for k in ("btc", "bitcoin", "eth", "ethereum", "sol", "solana", "xrp", "doge", "crypto", "up", "down", "above", "below")
+        ):
+            return True, "LP2A_STRICT_CALM_CRYPTO_SHORT_TTE:CAT_CRYPTO_SHORT_TTE", "CAT_CRYPTO_SHORT_TTE"
+        # v12.8.4 Imminent Live Tournament (<=14d) & Imminent Election/Referendum (<=5d) Blackouts:
+        # Preserves calm far-dated futures (e.g. 2027 Australian Open @ 66d, 2027 French Presidential @ 144d)
+        # while blocking/evacuating in-progress tournaments (Davis Cup Finals 96h) and final-week election cliffs
+        # (2026 Taiwan local elections 77h, 2026 Spanish general election 101h) at $0.00 loss.
+        if rem_tte_sec is not None:
+            _tte_sec_f = float(rem_tte_sec)
+            if _tte_sec_f <= 14.0 * 86400.0 + 1e-6 and any(tp in txt for tp in _LP2A_IMMINENT_TOURNAMENT_PATTERNS):
+                return True, "LP2A_IMMINENT_TOURNAMENT_BLOCKED:CAT_LIVE_TOURNAMENT", "CAT_LIVE_TOURNAMENT"
+            if _tte_sec_f <= 5.0 * 86400.0 + 1e-6 and any(ep in txt for ep in _LP2A_IMMINENT_ELECTION_PATTERNS):
+                return True, "LP2A_IMMINENT_ELECTION_BLOCKED:CAT_IMMINENT_ELECTION", "CAT_IMMINENT_ELECTION"
+            if _tte_sec_f <= 36.0 * 3600.0 + 1e-6 and any(bp in txt for bp in _LP2A_IMMINENT_LIVE_BROADCAST_PATTERNS):
+                return True, "LP2A_IMMINENT_LIVE_BROADCAST_BLOCKED:CAT_LIVE_BROADCAST", "CAT_LIVE_BROADCAST"
+    if block_domain_a_jump_markets and is_domain_a_jump_market(question, slug, description):
+        return True, "LP2A_DOMAIN_A_JUMP_BLOCKED:CAT_DOMAIN_A_JUMP", "CAT_DOMAIN_A_JUMP"
+    if "highest temperature in " in txt or "lowest temperature in " in txt or "temperature in " in txt or "snowfall" in txt or "rainfall" in txt:
+        import re as _re_wx
+        m_city = _re_wx.search(r"(?:highest|lowest)?\s*temperature in ([a-z][a-z\s]{1,24}?)(?:\s+be\b|\s+on\b|$)", txt)
+        city_ck = (f"CAT_WEATHER_{'_'.join(m_city.group(1).strip().split()).upper()}" if m_city else "CAT_WEATHER_GENERAL")
+        if block_weather_markets:
+            return True, f"LP2A_WEATHER_BLOCKED:{city_ck}", city_ck
+        if m_city:
+            return False, "", city_ck
+    # v12.6 D-007 Cross-Month Underlying Correlation Clustering (non-blocking):
+    # Groups separate monthly Gamma event_ids on the same underlying (e.g. OpenAI Nov vs Dec valuation)
+    # so combined exposure strictly honors the <= 15% NAV per-cluster D-007 cap.
+    if "valuation" in txt:
+        for co in ("openai", "anthropic", "spacex", "stripe", "xai", "databricks", "bytedance"):
+            if co in txt:
+                return False, "", f"CAT_VALUATION_{co.upper()}"
+    if "revenue" in txt:
+        for co in ("anthropic", "openai", "spacex", "stripe", "xai", "nvidia", "tesla"):
+            if co in txt:
+                return False, "", f"CAT_REVENUE_{co.upper()}"
+    if "south african inflation" in txt or "south africa inflation" in txt:
+        return False, "", "CAT_INFLATION_SOUTH_AFRICA"
+    if "general mills" in txt:
+        return False, "", "CAT_EARNINGS_GENERAL_MILLS"
+    if "kroger" in txt:
+        return False, "", "CAT_EARNINGS_KROGER"
+    if "net worth" in txt and "elon musk" in txt:
+        return False, "", "CAT_NETWORTH_ELON_MUSK"
+    if "median home value in " in txt:
+        import re as _re_hv
+        m_hv = _re_hv.search(r"median home value in ([a-z][a-z\s]{1,24}?)(?:\s+be\b|\s+on\b|$)", txt)
+        if m_hv:
+            return False, "", f"CAT_HOMEVAL_{'_'.join(m_hv.group(1).strip().split()).upper()}"
+    if "dozen eggs" in txt:
+        return False, "", "CAT_CPI_DOZEN_EGGS"
+    if "ornn " in txt:
+        for gpu in ("rtx 5090", "rtx 4090", "h200", "h100", "b200"):
+            if gpu in txt:
+                return False, "", f"CAT_ORNN_{gpu.replace(' ', '_').upper()}"
+    # v12.8.2 D-007 Cross-Event Political Leader / Election Correlation Clustering (non-blocking):
+    # Prevents double-stacking correlated markets on the same leader/election across separate Gamma event_ids
+    # (e.g. mkt=2750302 "Benjamin Netanyahu next leader out" + mkt=6254929 "Netanyahu out by March 31, 2027").
+    for leader_pat, leader_ck in (
+        ("netanyahu", "CAT_LEADER_NETANYAHU"),
+        ("howard lutnick", "CAT_LEADER_LUTNICK"),
+        ("lutnick", "CAT_LEADER_LUTNICK"),
+        ("jerome powell", "CAT_LEADER_POWELL"),
+        ("donald trump", "CAT_LEADER_TRUMP"),
+        ("keir starmer", "CAT_LEADER_STARMER"),
+        ("emmanuel macron", "CAT_LEADER_MACRON"),
+        ("zelensky", "CAT_LEADER_ZELENSKY"),
+        ("vladimir putin", "CAT_LEADER_PUTIN"),
+        ("khamenei", "CAT_LEADER_KHAMENEI"),
+        ("gabriel attal", "CAT_POLITICS_FRANCE_ELECTION"),
+        ("douard philippe", "CAT_POLITICS_FRANCE_ELECTION"),
+        ("marine le pen", "CAT_POLITICS_FRANCE_ELECTION"),
+        ("french presidential election", "CAT_POLITICS_FRANCE_ELECTION"),
+        ("france presidential", "CAT_POLITICS_FRANCE_ELECTION"),
+        ("spanish general election", "CAT_POLITICS_SPAIN_ELECTION"),
+        ("spain general election", "CAT_POLITICS_SPAIN_ELECTION"),
+        ("taiwan local election", "CAT_POLITICS_TAIWAN_ELECTION"),
+        ("new taipei", "CAT_POLITICS_TAIWAN_ELECTION"),
+        ("kaohsiung", "CAT_POLITICS_TAIWAN_ELECTION"),
+        ("searched person on google", "CAT_GOOGLE_MOST_SEARCHED"),
+        ("most searched people", "CAT_GOOGLE_MOST_SEARCHED"),
+        # v13.1.6 D-007 Cross-Event Russia-Ukraine Frontline Correlation Clustering (non-blocking):
+        # Prevents double-stacking adjacent Donetsk/frontline capture markets across separate Gamma event_ids
+        # (e.g. mkt=6026026 Novyi Donbas + mkt=7299933 Dobropillia = 21% NAV > 15% D-007 cap).
+        ("russia capture", "CAT_UKRAINE_RUSSIA_FRONT"),
+        ("russia re-enter", "CAT_UKRAINE_RUSSIA_FRONT"),
+        ("russia enter", "CAT_UKRAINE_RUSSIA_FRONT"),
+        ("donbas", "CAT_UKRAINE_RUSSIA_FRONT"),
+        ("donetsk", "CAT_UKRAINE_RUSSIA_FRONT"),
+        ("dobropillia", "CAT_UKRAINE_RUSSIA_FRONT"),
+        ("pokrovsk", "CAT_UKRAINE_RUSSIA_FRONT"),
+        ("chasiv yar", "CAT_UKRAINE_RUSSIA_FRONT"),
+        ("kupiansk", "CAT_UKRAINE_RUSSIA_FRONT"),
+        ("kupyansk", "CAT_UKRAINE_RUSSIA_FRONT"),
+        ("toretsk", "CAT_UKRAINE_RUSSIA_FRONT"),
+        ("kostyantynivka", "CAT_UKRAINE_RUSSIA_FRONT"),
+        ("sloviansk", "CAT_UKRAINE_RUSSIA_FRONT"),
+        ("kramatorsk", "CAT_UKRAINE_RUSSIA_FRONT"),
+        ("zaporizhzhia", "CAT_UKRAINE_RUSSIA_FRONT"),
+    ):
+        if leader_pat in txt:
+            return False, "", leader_ck
+    return False, "", ""
+
+
 def check_v8_market_safety_guard(
     *,
     market_ids: Sequence[str] = (),
     uma_statuses: Sequence[str] = (),
     trade_ids: Sequence[str] = (),
+    questions: Sequence[str] = (),
+    slugs: Sequence[str] = (),
+    rem_tte_sec: Optional[float] = None,
+    block_discrete_catalysts: bool = False,
 ) -> Tuple[bool, str]:
     """
     Enforces non-overridable `D-001` non-interference on the 4 disputed `KMIA` Nov 7 positions
-    (`6707502`, `6707503`) and any market in `umaResolutionStatus == "disputed"`.
+    (`6707502`, `6707503`), any market in `umaResolutionStatus == "disputed"`, and (when
+    `block_discrete_catalysts=True`) v11.0 `LP_2A` discrete-catalyst jump blackouts.
     """
     for mid in market_ids:
         m_clean = str(mid or "").strip()
@@ -215,6 +774,12 @@ def check_v8_market_safety_guard(
     for st in uma_statuses:
         if str(st or "").strip().lower() == "disputed":
             return False, "D001_UMA_DISPUTED_STATUS_BLOCKED"
+    if block_discrete_catalysts:
+        q_join = " ".join(str(x or "") for x in questions)
+        s_join = " ".join(str(x or "") for x in slugs)
+        blk_c, rsn_c, _ = classify_lp2a_catalyst_and_cluster(q_join, s_join, rem_tte_sec=rem_tte_sec)
+        if blk_c:
+            return False, rsn_c
     return True, "OK"
 
 
@@ -239,9 +804,9 @@ def compute_v8_reconciled_concentration_cap_usd(
 
 
 def compute_vm_hurdle_bps_per_hr(reconciled_nav_usd: float = LIVE_RECONCILED_NAV_USD) -> float:
-    """Portfolio-wide hourly return hurdle (bps/hr) required to cover `$0.03426/hr` (`$24.67/mo`) VM cost."""
-    nav = max(1.0, float(reconciled_nav_usd or LIVE_RECONCILED_NAV_USD))
-    return round((VM_HOURLY_COST_USD / nav) * 10_000.0, 4)
+    """Portfolio-wide hourly VM hurdle (bps/hr) — zeroed per R3 (VM cost removed from profitability hurdles)."""
+    _ = reconciled_nav_usd
+    return 0.0
 
 
 def verify_same_oracle_compatibility(
@@ -436,6 +1001,35 @@ def walk_l2_sell_proceeds_for_shares(
         if rem <= 1e-9:
             return round(tot_net_usd, 6), round(tot_fee_usd, 6), round(worst_px, 6)
     return None
+
+
+def strip_l2_bids_above_price(
+    book: V8NormalizedBook,
+    max_bid_px: float,
+    *,
+    strict_below: bool = False,
+) -> V8NormalizedBook:
+    """
+    Option P1-A (`Dominus v12.11`): Returns a `V8NormalizedBook` view excluding pre-fill bids
+    strictly above `max_bid_px` (Mode B: `strict_below=False`, keeping `px <= max_bid_px`),
+    or at-and-above `max_bid_px` (Mode A: `strict_below=True`, keeping `px < max_bid_px`).
+    Used by `DUAL_BUY` post-fill unwind-floor and 2.5x stress-cliff evaluations so a behind-L1
+    bid never counts strictly-higher pre-fill L1 bids (already swept before our bid fills)
+    as available post-fill exit liquidity.
+    """
+    lim = float(max_bid_px)
+    kept = tuple(
+        (px, sz)
+        for px, sz in (book.bids or ())
+        if (px < lim - 1e-9 if strict_below else px <= lim + 1e-9)
+    )
+    return V8NormalizedBook(
+        token_id=book.token_id,
+        bids=kept,
+        asks=book.asks,
+        tick_size=book.tick_size,
+        min_order_size=book.min_order_size,
+    )
 
 
 # ============================================================================
@@ -905,6 +1499,285 @@ class LPRewardEvaluation:
     fee_rate_bps: float = 0.0
     volume_24hr: float = 0.0
     composite_rank_score: float = 0.0
+    recommended_bid_no_px: float = 0.0
+    alpha_q_factor: float = 0.0
+    k_eff: float = 0.0
+    fortress_armor_ratio: float = 0.0
+    dynamic_p_fill_scratch: float = 0.08
+    market_liquidity_usd: Optional[float] = None
+    market_age_hours: Optional[float] = None
+
+
+def _safe_finite_float(val: Any, default: float = 0.0) -> float:
+    if val is None or isinstance(val, bool):
+        return float(default)
+    try:
+        f = float(val)
+    except (TypeError, ValueError):
+        return float(default)
+    return f if math.isfinite(f) else float(default)
+
+
+def compute_lp2a_fortress_armor_ratio(
+    min_bid_wall_3c_shares: Optional[float],
+    volume_24hr: float,
+) -> float:
+    """
+    v12.3 Fortress Volume-Armor Ratio:
+      `min(yes_bid_wall_3c, no_bid_wall_3c) / max($100, volume_24hr)`, bounded to `[0.0, 100.0]`.
+      - `>= 2.0`: ultra-calm Fortress (`$4-$500/d` vol backed by `500+` sh walls -> days of volume to breach 3c wall)
+      - `0.50..2.0`: calm Fortress (`$200-$1,000/d` vol backed by `300-1,500` sh walls)
+      - `< 0.25`: high-turnover headline (`$25k-$100k/d` vol churning the 3c wall multiple times per day)
+    """
+    w_sh = max(0.0, _safe_finite_float(min_bid_wall_3c_shares, 0.0))
+    if w_sh <= 0.0:
+        return 0.0
+    vol_u = max(0.0, _safe_finite_float(volume_24hr, 0.0))
+    return round(min(100.0, w_sh / max(100.0, vol_u)), 6)
+
+
+def compute_lp2a_fortress_armor_multiplier(
+    min_bid_wall_3c_shares: Optional[float],
+    volume_24hr: float,
+    *,
+    market_liquidity_usd: Optional[float] = None,
+    market_age_hours: Optional[float] = None,
+) -> float:
+    """
+    v12.3 Bounded Fortress Volume-Armor ranking multiplier (`[0.30, 1.30]`):
+      - Returns `1.0` when `min_bid_wall_3c_shares is None` (strictly preserves legacy callers).
+      - Lifts ultra-calm Fortress pools (`ratio > 0.50`) smoothly up to `1.30x`.
+      - Demotes high-turnover headline pools (`ratio < 0.50`) smoothly down to `0.55x`, while preserving
+        a `0.72x` mega-wall floor when `min_bid_wall_3c_shares >= 5,000` so massive-wall high-pool markets
+        are ranked honestly behind calmer pools without ever being blindly banned.
+      - Applies additional bounded dampening when thin total liquidity (`< $1,500`) or freshly-minted
+        market age (`< 48h`) signals unseasoned binary-release cliff exposure (e.g., `mkt=7212482`).
+    """
+    if min_bid_wall_3c_shares is None:
+        return 1.0
+    w_sh = max(0.0, _safe_finite_float(min_bid_wall_3c_shares, 0.0))
+    vol_u = max(0.0, _safe_finite_float(volume_24hr, 0.0))
+    ratio = compute_lp2a_fortress_armor_ratio(w_sh, vol_u)
+    if ratio >= 0.50:
+        mult = 1.0 + min(0.30, 0.10 * math.log1p((ratio - 0.50) * 1.5))
+    else:
+        mult = 0.55 + 0.45 * math.sqrt(max(0.0, ratio) / 0.50)
+        if w_sh >= 5000.0:
+            mult = max(0.72, mult)
+    if market_liquidity_usd is not None:
+        liq_f = _safe_finite_float(market_liquidity_usd, -1.0)
+        if 0.0 < liq_f < 1500.0:
+            mult *= max(0.55, 0.55 + 0.45 * (liq_f / 1500.0))
+    if market_age_hours is not None:
+        age_f = _safe_finite_float(market_age_hours, -1.0)
+        if 0.0 <= age_f < 48.0:
+            mult *= max(0.60, 0.60 + 0.40 * (age_f / 48.0))
+    return round(max(0.30, min(1.30, mult)), 6)
+
+
+def passes_lp2a_fortress_calm_hard_gate(
+    min_bid_wall_3c_shares: Optional[float],
+    volume_24hr: Optional[float] = None,
+    *,
+    market_liquidity_usd: Optional[float] = None,
+    market_age_hours: Optional[float] = None,
+    tte_hours: Optional[float] = None,
+    strict_calm_mode: bool = True,
+    max_volume_24hr_usd: float = 25000.0,
+    min_armor_ratio_high_vol: float = 0.15,
+    min_armor_volume_usd: float = 2500.0,
+    min_liquidity_hard_usd: float = 1000.0,
+    min_liquidity_low_armor_usd: float = 2000.0,
+    min_age_hours: float = 48.0,
+    mega_wall_shares: float = 8000.0,
+    seasoned_wall_shares: float = 5000.0,
+    for_entry: bool = False,
+    daily_pool_usd: Optional[float] = None,
+    fee_rate: Optional[float] = None,
+) -> Tuple[bool, str]:
+    """
+    v12.5 Hard Fortress Calm-Pool Entry/Carry/Supervision Veto (`strict_calm_mode=True`),
+    extended in v12.9.1 with a surgical high-fee active low-pool guard (`fee_rate >= 4%`,
+    `vol24 >= $1,000/d`, `daily_pool < $100/d` blocked on entry, replaying `mkt=1447965` -$1.37
+    & `mkt=4370533` -$1.94) while preserving all `0%`/`1%`-fee Fortresses and ultra-calm or mega pools:
+        1. Unseasoned fresh markets (`age < 48h`) blocked unless backed by `wall >= 1,500` sh
+           AND `liquidity >= $5,000` (e.g. `mkt=7212482` release cliff blocked).
+        2. Thin total liquidity (`< $1,000` unconditionally, or `< $2,000` with `armor < 0.50`,
+           or `< $3,000` with `tte < 120h`) blocked unless `wall >= 5,000` sh.
+        3. High-turnover headline churn (`volume_24hr > $25,000/day`, e.g. `mkt=4418549` Riemann
+           `$103.5k/d`) blocked unless backed by a `>= 8,000` sh mega-wall.
+        4. Low Fortress armor (`volume_24hr >= $2,500/day` AND `armor < 0.15`, e.g. `$13k/d`
+           churning a `997` sh wall 13x/day) blocked unless `>= 8,000` sh mega-wall.
+      When all optional telemetry fields are `None` (legacy callers / synthetic unit tests),
+      returns `(True, "OK")`.
+    """
+    if not strict_calm_mode:
+        return True, "OK"
+    has_wall = (
+        min_bid_wall_3c_shares is not None
+        and not isinstance(min_bid_wall_3c_shares, bool)
+        and math.isfinite(_safe_finite_float(min_bid_wall_3c_shares, float("nan")))
+    )
+    w_sh = max(0.0, _safe_finite_float(min_bid_wall_3c_shares, 0.0)) if has_wall else None
+    has_vol = (
+        volume_24hr is not None
+        and not isinstance(volume_24hr, bool)
+        and math.isfinite(_safe_finite_float(volume_24hr, float("nan")))
+    )
+    vol_u = max(0.0, _safe_finite_float(volume_24hr, 0.0)) if has_vol else None
+    liq_f = (
+        _safe_finite_float(market_liquidity_usd, -1.0)
+        if (market_liquidity_usd is not None and not isinstance(market_liquidity_usd, bool))
+        else -1.0
+    )
+    age_f = (
+        _safe_finite_float(market_age_hours, -1.0)
+        if (market_age_hours is not None and not isinstance(market_age_hours, bool))
+        else -1.0
+    )
+    tte_f = (
+        _safe_finite_float(tte_hours, -1.0)
+        if (tte_hours is not None and not isinstance(tte_hours, bool))
+        else -1.0
+    )
+    is_mega_wall = bool(w_sh is not None and w_sh >= float(mega_wall_shares) - 1e-6)
+    is_seasoned_wall = bool(w_sh is not None and w_sh >= float(seasoned_wall_shares) - 1e-6)
+    armor_opt = (
+        compute_lp2a_fortress_armor_ratio(w_sh, vol_u if vol_u is not None else 0.0)
+        if w_sh is not None
+        else None
+    )
+
+    # 1. Fresh unseasoned market (< 48h) — allow only deep-liquid (>= $5k) & >= 1,500sh wall
+    if 0.0 <= age_f < float(min_age_hours):
+        _fresh_deep_ok = bool(
+            w_sh is not None and w_sh >= 1500.0 - 1e-6 and (liq_f < 0.0 or liq_f >= 5000.0 - 1e-6)
+        )
+        if not _fresh_deep_ok:
+            return False, f"LP2A_FORTRESS_FRESH_MARKET_LT_{int(min_age_hours)}H"
+
+    # 2. Thin total market liquidity (v12.6 config-driven hard floor; defaults to $1,000 for legacy callers)
+    _eff_liq_hard = max(500.0, float(min_liquidity_hard_usd))
+    _eff_liq_low_armor = max(float(min_liquidity_low_armor_usd), _eff_liq_hard)
+    _eff_liq_short_tte = max(3000.0, _eff_liq_hard)
+    if 0.0 < liq_f < _eff_liq_hard and not is_seasoned_wall:
+        return False, f"LP2A_FORTRESS_THIN_LIQ_LT_{int(_eff_liq_hard)}"
+    if (
+        0.0 < liq_f < _eff_liq_low_armor
+        and not is_seasoned_wall
+        and (armor_opt is None or armor_opt < 0.50 - 1e-9)
+    ):
+        return False, f"LP2A_FORTRESS_THIN_LIQ_LOW_ARMOR_LT_{int(_eff_liq_low_armor)}"
+    if 0.0 <= tte_f < 120.0 and 0.0 < liq_f < _eff_liq_short_tte and not is_seasoned_wall:
+        return False, "LP2A_FORTRESS_SHORT_TTE_THIN_LIQ"
+    if bool(for_entry) and 0.0 <= tte_f < 48.0 and vol_u is not None and vol_u >= float(min_armor_volume_usd) - 1e-6:
+        return False, f"LP2A_FORTRESS_SHORT_TTE_ACTIVE_CLIFF:{tte_f:.1f}h:{vol_u:.0f}"
+
+    # 3. High-turnover headline churn (> $25k/day) unless backed by >= 8,000sh mega-wall
+    if vol_u is not None and vol_u > float(max_volume_24hr_usd) + 1e-6 and not is_mega_wall:
+        return False, f"LP2A_FORTRESS_HIGH_VOL_GT_{int(max_volume_24hr_usd)}"
+
+    # 4. Low Fortress volume-armor ratio (< 0.15 exit / < 0.22 entry Schmitt hysteresis on vol >= $2,500/day)
+    #    plus v12.9 active-book low-pool gap-trap guard (blocks active non-Fortress vol>=$2.5k / armor<0.50
+    #    markets with tiny <$50/d reward pools such as geopolitical leader-exit brackets where gap risk >> reward).
+    eff_min_armor = (
+        max(float(min_armor_ratio_high_vol), 0.22)
+        if bool(for_entry)
+        else float(min_armor_ratio_high_vol)
+    )
+    if (
+        armor_opt is not None
+        and vol_u is not None
+        and vol_u >= float(min_armor_volume_usd) - 1e-6
+        and armor_opt < eff_min_armor - 1e-9
+        and not is_mega_wall
+    ):
+        return False, f"LP2A_FORTRESS_LOW_ARMOR_RATIO:{armor_opt:.4f}"
+    if (
+        bool(for_entry)
+        and daily_pool_usd is not None
+        and not isinstance(daily_pool_usd, bool)
+        and vol_u is not None
+        and vol_u >= float(min_armor_volume_usd) - 1e-6
+        and (armor_opt is None or armor_opt < 0.50 - 1e-9)
+        and not is_mega_wall
+    ):
+        _dp_f = _safe_finite_float(daily_pool_usd, -1.0)
+        if 0.0 < _dp_f < 50.0 - 1e-6:
+            return False, f"LP2A_FORTRESS_ACTIVE_BOOK_LOW_POOL_GAP_TRAP:{_dp_f:.1f}"
+    # 5. v12.9.2 High-Fee (>=4%, e.g. 5% sports/business/crypto) Active-Churn Guard:
+    #    Empirical official Polymarket per-market attribution (Nov 25-27):
+    #      - 0%/1%-fee pools: ~$0.05/scratch -> net-positive even at $7.4k/d vol (Lindsay Clancy +$0.49 NET).
+    #      - 5%-fee ultra-calm (<$1k/d vol): 0 scratches (Tesla Cybercab $105/d +$1.49 NET, NVIDIA $201/d +$0.87 NET).
+    #      - 5%-fee active-churn (>=$1.2k/d vol): $0.46-$1.94/scratch (5% taker fee alone ~$0.25/fill) bleeds net-negative
+    #        EVEN on $400/d mega-wall pools (Anthropic Q4 rev $2.1k-$15.6k/d: $0.95 rew vs -$1.92 scr = -$0.97 NET;
+    #        Giants -$1.37; Mbappe -$1.94).
+    #    Schmitt hysteresis: entry blocks vol24 >= $1,200/d (or >= $1,000/d on <$100/d non-mega pools);
+    #    supervision evacuates active slots at $0.00 loss if vol24 >= $1,800/d.
+    if fee_rate is not None and not isinstance(fee_rate, bool) and vol_u is not None:
+        _fr_gate = _safe_finite_float(fee_rate, 0.0)
+        if _fr_gate >= 0.04 - 1e-9:
+            _hf_max_vol = 1200.0 if bool(for_entry) else 1800.0
+            if vol_u >= _hf_max_vol - 1e-6:
+                return False, f"LP2A_FORTRESS_HIGH_FEE_ACTIVE_CHURN:{_fr_gate:.4f}:{vol_u:.0f}"
+            _dp_hf = (
+                _safe_finite_float(daily_pool_usd, -1.0)
+                if (daily_pool_usd is not None and not isinstance(daily_pool_usd, bool))
+                else -1.0
+            )
+            if bool(for_entry) and not is_mega_wall and vol_u >= 1000.0 - 1e-6 and (0.0 < _dp_hf < 100.0 - 1e-6):
+                return False, f"LP2A_FORTRESS_HIGH_FEE_ACTIVE_LOW_POOL:{_fr_gate:.4f}:{_dp_hf:.1f}"
+
+    return True, "OK"
+
+
+def compute_lp2a_dynamic_p_fill_scratch(
+    *,
+    min_bid_wall_3c_shares: Optional[float],
+    volume_24hr: float,
+    base_p_fill_scratch: float = 0.08,
+    is_short_tte_weather: bool = False,
+    tte_hours: Optional[float] = None,
+    market_liquidity_usd: Optional[float] = None,
+    market_age_hours: Optional[float] = None,
+) -> float:
+    """
+    v12.3 Dynamic Turnover- & Armor-Scaled Scratch Fill Hazard (`dynamic_p_fill_scratch`, bounded `[0.02, 0.45]`):
+      - Dead-calm Fortress (`$4-$500/d` vol + `500+` sh walls -> `ratio >= 2.0`): drops to `0.02 - 0.04`.
+      - Balanced Fortress (`ratio ~ 0.50`): near `base_p_fill_scratch` (`0.08`).
+      - High-turnover headline (`$25k-$100k/d` vol -> `ratio ~ 0.08-0.12`): rises to `~0.15 - 0.18`
+        (softened modestly by up to `12%` when `wall >= 5,000` shares so massive-wall high-pool books
+        aren't over-penalized).
+      - Thin high-vol / short-TTE (`< 96h`) / thin-liquidity (`< $1,500`) / fresh (`< 48h`) traps:
+        rises up to `0.45`.
+    """
+    base = 0.16 if is_short_tte_weather else _safe_finite_float(base_p_fill_scratch, 0.08)
+    base = max(0.01, min(0.50, base))
+    vol_u = max(0.0, _safe_finite_float(volume_24hr, 0.0))
+    has_wall = (
+        min_bid_wall_3c_shares is not None
+        and not isinstance(min_bid_wall_3c_shares, bool)
+        and math.isfinite(_safe_finite_float(min_bid_wall_3c_shares, float("nan")))
+    )
+    w_sh = max(0.0, _safe_finite_float(min_bid_wall_3c_shares, 0.0)) if has_wall else 500.0
+    tte_f = _safe_finite_float(tte_hours, -1.0) if tte_hours is not None else -1.0
+    liq_f = _safe_finite_float(market_liquidity_usd, -1.0) if market_liquidity_usd is not None else -1.0
+    age_f = _safe_finite_float(market_age_hours, -1.0) if market_age_hours is not None else -1.0
+    if not has_wall and vol_u <= 0.0 and tte_f < 0.0 and liq_f <= 0.0 and age_f < 0.0:
+        return round(base, 6)
+
+    ratio = compute_lp2a_fortress_armor_ratio(w_sh, vol_u)
+    hazard_mult = (0.50 / max(0.01, ratio)) ** 0.45
+    mega_relief = (
+        max(0.88, 1.0 - 0.12 * min(1.0, max(0.0, (w_sh - 5000.0) / 10000.0)))
+        if has_wall
+        else 1.0
+    )
+    tte_mult = (1.0 + 0.75 * ((96.0 - tte_f) / 96.0)) if (0.0 <= tte_f < 96.0) else 1.0
+    liq_mult = (1.0 + 1.10 * ((1500.0 - liq_f) / 1500.0)) if (0.0 < liq_f < 1500.0) else 1.0
+    age_mult = (1.0 + 0.90 * ((48.0 - age_f) / 48.0)) if (0.0 <= age_f < 48.0) else 1.0
+    p_dyn = base * hazard_mult * mega_relief * tte_mult * liq_mult * age_mult
+    return round(max(0.02, min(0.45, p_dyn)), 6)
 
 
 def compute_lp2a_composite_rank_score(
@@ -914,23 +1787,65 @@ def compute_lp2a_composite_rank_score(
     holding_reward_usd_per_day: float,
     volume_24hr: float,
     worst_case_single_fill_pnl_per_share: float = 0.0,
+    min_bid_wall_3c_shares: Optional[float] = None,
+    midpoint: Optional[float] = None,
+    market_liquidity_usd: Optional[float] = None,
+    market_age_hours: Optional[float] = None,
 ) -> float:
     """
     Ranks `LP_2A` Complete-Set Cover-Floor candidates jointly by:
       1. Scaled conservative daily LP reward + `4%` APY holding yield USD at live NAV (`$263.94`),
       2. Total daily market reward pool depth (`log1p(daily_pool_usd)` tie-breaker),
-      3. Active 24h market turnover (`log1p(volume_24hr)`) so actively traded books rank ahead of dead 0-turnover books,
-      4. Positive 1-leg L2 unwind cover floor cushion (`worst_case_single_fill_pnl_per_share`).
+      3. Positive 1-leg L2 unwind cover floor cushion (`worst_case_single_fill_pnl_per_share`),
+      4. v10.26 Fortress 3c bid-wall depth (`min_bid_wall_3c_shares`) & non-extreme midpoint `[0.10, 0.90]`,
+      5. v12.3 Fortress Volume-Armor (`min_bid_wall_3c_shares / max($100, volume_24hr)` + liquidity/age
+         dampening) so dead-calm Fortress books outrank high-turnover headline/thin-liquidity traps
+         while never banning massive-wall high-pool markets.
     """
-    yld_u = max(0.0, float(scaled_daily_lp_plus_hold_usd))
-    pool_u = max(0.0, float(daily_pool_usd))
-    hold_u = max(0.0, float(holding_reward_usd_per_day))
-    vol_u = max(0.0, float(volume_24hr))
-    flr_u = max(0.0, float(worst_case_single_fill_pnl_per_share))
-    turnover_boost = 0.08 * math.log1p(vol_u / 250.0) if vol_u > 0.0 else 0.0
-    pool_boost = 0.03 * math.log1p(pool_u)
+    yld_u = max(0.0, _safe_finite_float(scaled_daily_lp_plus_hold_usd, 0.0))
+    pool_u = max(0.0, _safe_finite_float(daily_pool_usd, 0.0))
+    hold_u = max(0.0, _safe_finite_float(holding_reward_usd_per_day, 0.0))
+    vol_u = max(0.0, _safe_finite_float(volume_24hr, 0.0))
+    fl_raw = _safe_finite_float(worst_case_single_fill_pnl_per_share, 0.0)
+    flr_u = max(0.0, fl_raw)
+    # v10.24: Strongly prefer positive cover-floor (zero-loss 1-leg unwind) $200-$500/day pools (1.35x)
+    # over negative-floor volatile weather pools (0.75x) to slash daily scratch drag while maximizing net rewards!
+    fl_qual_mult = 1.35 if fl_raw >= 0.0012 else (0.75 if fl_raw < 0.0 else 1.0)
+    # v10.26 + v12.3: Reward deep fortress bid walls (>=400sh -> 1.20x), heavily penalize thin <100sh air-pocket
+    # traps (0.25x), extreme non-scoring <0.10/>0.90 tails (0.30x), and scale by Fortress volume-armor ratio.
+    wall_mult = 1.0
+    armor_mult = 1.0
+    if min_bid_wall_3c_shares is not None:
+        w_sh = max(0.0, _safe_finite_float(min_bid_wall_3c_shares, 0.0))
+        wall_mult = 1.20 if w_sh >= 400.0 else (1.05 if w_sh >= 150.0 else (0.25 if w_sh < 100.0 else 1.0))
+        armor_mult = compute_lp2a_fortress_armor_multiplier(
+            w_sh,
+            vol_u,
+            market_liquidity_usd=market_liquidity_usd,
+            market_age_hours=market_age_hours,
+        )
+    tail_mult = 1.0
+    if midpoint is not None:
+        m_f = _safe_finite_float(midpoint, 0.5)
+        if m_f < 0.10 or m_f > 0.90:
+            tail_mult = 0.30
+    # When bid-wall armor is evaluated, turnover risk is priced via `armor_mult` (do NOT reward high turnover);
+    # preserve legacy `turnover_boost` only when `min_bid_wall_3c_shares is None`.
+    turnover_boost = (
+        min(0.12, 0.02 * math.log1p(vol_u / 250.0))
+        if (min_bid_wall_3c_shares is None and vol_u > 0.0)
+        else 0.0
+    )
+    pool_boost = min(0.08, 0.015 * math.log1p(pool_u))
     floor_boost = min(0.15, flr_u * 8.0)
-    return round(yld_u + (hold_u * 2.0) + turnover_boost + pool_boost + floor_boost, 6)
+    return round(
+        (yld_u * 2.5 * fl_qual_mult * wall_mult * armor_mult * tail_mult)
+        + (hold_u * 2.0)
+        + turnover_boost
+        + pool_boost
+        + floor_boost,
+        6,
+    )
 
 
 def compute_polymarket_quadratic_spread_score(
@@ -1006,6 +1921,166 @@ def compute_public_l2_competing_pool_upper_bound(
     return round(0.5 * (s_bids + s_asks), 6)
 
 
+def compute_lp2a_adjusted_midpoint(
+    yes_book: Optional[V8NormalizedBook],
+    min_size: float = 0.0,
+    last_trade_price: Optional[float] = None,
+) -> Optional[float]:
+    """
+    Polymarket-exact LP adjusted midpoint (`PCL-034`): ignores dust orders `< rewards_min_size`,
+    and falls back to `last_trade_price` when filtered spread exceeds `10c`.
+    """
+    if yes_book is None:
+        return None
+    raw_mid = yes_book.midpoint
+    msz = max(0.0, _safe_finite_float(min_size, 0.0))
+    fb = next(
+        (
+            float(lvl[0] if isinstance(lvl, (tuple, list)) else lvl.price)
+            for lvl in (yes_book.bids or ())
+            if float(lvl[1] if isinstance(lvl, (tuple, list)) else lvl.size) >= msz - 1e-9
+        ),
+        yes_book.best_bid,
+    )
+    fa = next(
+        (
+            float(lvl[0] if isinstance(lvl, (tuple, list)) else lvl.price)
+            for lvl in (yes_book.asks or ())
+            if float(lvl[1] if isinstance(lvl, (tuple, list)) else lvl.size) >= msz - 1e-9
+        ),
+        yes_book.best_ask,
+    )
+    if fb is None or fa is None or fb >= fa - 1e-9:
+        return raw_mid
+    if (fa - fb) > 0.10 + 1e-9 and last_trade_price is not None and 0.0 < float(last_trade_price) < 1.0:
+        return round(float(last_trade_price), 6)
+    return round(0.5 * (fb + fa), 6)
+
+
+def compute_lp2a_tightened_pool_ub(
+    yes_book: Optional[V8NormalizedBook],
+    *,
+    max_spread: float,
+    midpoint: Optional[float],
+    min_size: float = 0.0,
+) -> float:
+    """
+    Tightened competing pool upper bound (`PCL-034`): strips dust `< min_size` and applies the exact
+    `(1/3)*max(S_b, S_a) + (2/3)*min(S_b, S_a)` bound on `[0.10, 0.90]` (`min(S_b, S_a)` outside).
+    """
+    if yes_book is None or midpoint is None or max_spread <= 0.0:
+        return 0.0
+    v = float(max_spread)
+    m = float(midpoint)
+    msz = max(0.0, _safe_finite_float(min_size, 0.0))
+    sb = sum(
+        ((v - abs(float(lvl[0] if isinstance(lvl, (tuple, list)) else lvl.price) - m)) / v) ** 2
+        * float(lvl[1] if isinstance(lvl, (tuple, list)) else lvl.size)
+        for lvl in (yes_book.bids or ())
+        if abs(float(lvl[0] if isinstance(lvl, (tuple, list)) else lvl.price) - m) < v
+        and float(lvl[1] if isinstance(lvl, (tuple, list)) else lvl.size) >= msz - 1e-9
+    )
+    sa = sum(
+        ((v - abs(float(lvl[0] if isinstance(lvl, (tuple, list)) else lvl.price) - m)) / v) ** 2
+        * float(lvl[1] if isinstance(lvl, (tuple, list)) else lvl.size)
+        for lvl in (yes_book.asks or ())
+        if abs(float(lvl[0] if isinstance(lvl, (tuple, list)) else lvl.price) - m) < v
+        and float(lvl[1] if isinstance(lvl, (tuple, list)) else lvl.size) >= msz - 1e-9
+    )
+    if m < 0.10 or m > 0.90:
+        return round(min(sb, sa), 6)
+    return round((1.0 / 3.0) * max(sb, sa) + (2.0 / 3.0) * min(sb, sa), 6)
+
+
+def is_lp2a_offpeak_or_weekend_utc(now_ts: float) -> bool:
+    """True on Sat/Sun UTC or overnight 02:00-12:00 UTC Mon-Fri (low US headline velocity for Track `23_A6`)."""
+    from datetime import datetime, timezone
+    dt = datetime.fromtimestamp(float(now_ts), tz=timezone.utc)
+    if dt.weekday() >= 5:
+        return True
+    return 2 <= dt.hour < 12
+
+
+def qualifies_lp2a_selective_l1_join(
+    yes_book: Optional[V8NormalizedBook],
+    no_book: Optional[V8NormalizedBook],
+    *,
+    volume_24hr: float,
+    now_ts: float,
+    enable_ultra_dead_l1_join: bool = False,
+    enable_offpeak_weekend_l1: bool = False,
+    min_armor: float = 5.0,
+    max_vol24_usd: float = 300.0,
+    max_spread: float = 0.0205,
+    min_wall_3c_shares: float = 500.0,
+    min_l1_ahead_shares: float = 100.0,
+) -> Tuple[bool, str]:
+    """
+    Selective L1 join gate for graduated `17_A2` (`ULTRA_DEAD_L1`) or `23_A6` (`OFFPEAK_WEEKEND_L1`).
+    Requires `yes_bb + no_bb <= 0.9901`, `spread <= max_spread`, thick 3c walls (`>= min_wall_3c_shares`),
+    and real external L1 queue ahead (`>= min_l1_ahead_shares` on BOTH sides).
+    """
+    if not (enable_ultra_dead_l1_join or enable_offpeak_weekend_l1):
+        return False, "DISABLED"
+    if yes_book is None or no_book is None:
+        return False, "NO_BOOK"
+    y_bb, y_ba = yes_book.best_bid, yes_book.best_ask
+    n_bb, n_ba = no_book.best_bid, no_book.best_ask
+    if y_bb is None or y_ba is None or n_bb is None or n_ba is None:
+        return False, "MISSING_TOP"
+    if y_bb >= y_ba - 1e-9 or n_bb >= n_ba - 1e-9 or (y_bb + n_bb) > 0.9901 + 1e-9:
+        return False, "BID_SUM_OR_CROSS"
+    sp = max(float(y_ba - y_bb), float(n_ba - n_bb))
+    # Phase 2 parity fix: evaluate A2 (sp<=0.0205, vol<=300, armor>=5) and A6 offpeak/weekend
+    # (sp<=0.0305, vol<=1000, armor>=3) independently so A2's stricter spread cap never rejects A6!
+    eff_max_sp_any = max(float(max_spread), 0.0305 if enable_offpeak_weekend_l1 else float(max_spread))
+    if sp > eff_max_sp_any + 1e-9:
+        return False, "WIDE_SPREAD"
+    y_w3 = sum(
+        float(lvl[1] if isinstance(lvl, (tuple, list)) else lvl.size)
+        for lvl in (yes_book.bids or ())
+        if float(lvl[0] if isinstance(lvl, (tuple, list)) else lvl.price) >= y_bb - 0.0301
+    )
+    n_w3 = sum(
+        float(lvl[1] if isinstance(lvl, (tuple, list)) else lvl.size)
+        for lvl in (no_book.bids or ())
+        if float(lvl[0] if isinstance(lvl, (tuple, list)) else lvl.price) >= n_bb - 0.0301
+    )
+    min_w3 = min(y_w3, n_w3)
+    if min_w3 + 1e-6 < float(min_wall_3c_shares):
+        return False, "THIN_WALL_3C"
+    y_l1 = sum(
+        float(lvl[1] if isinstance(lvl, (tuple, list)) else lvl.size)
+        for lvl in (yes_book.bids or ())
+        if abs(float(lvl[0] if isinstance(lvl, (tuple, list)) else lvl.price) - y_bb) <= 1e-5
+    )
+    n_l1 = sum(
+        float(lvl[1] if isinstance(lvl, (tuple, list)) else lvl.size)
+        for lvl in (no_book.bids or ())
+        if abs(float(lvl[0] if isinstance(lvl, (tuple, list)) else lvl.price) - n_bb) <= 1e-5
+    )
+    if min(y_l1, n_l1) + 1e-6 < float(min_l1_ahead_shares):
+        return False, "THIN_L1_AHEAD"
+    vol24 = max(0.0, _safe_finite_float(volume_24hr, 0.0))
+    armor = compute_lp2a_fortress_armor_ratio(min_w3, vol24)
+    if (
+        enable_ultra_dead_l1_join
+        and sp <= float(max_spread) + 1e-9
+        and armor >= float(min_armor) - 1e-9
+        and vol24 <= float(max_vol24_usd) + 1e-6
+    ):
+        return True, "A2_ULTRA_DEAD_L1"
+    if (
+        enable_offpeak_weekend_l1
+        and is_lp2a_offpeak_or_weekend_utc(now_ts)
+        and sp <= 0.0305 + 1e-9
+        and armor >= 3.0 - 1e-9
+        and vol24 <= 1000.0 + 1e-6
+    ):
+        return True, "A6_OFFPEAK_WEEKEND_L1"
+    return False, "BELOW_ARMOR_OR_VOL"
+
+
 def evaluate_lp_reward_and_rebate_market(
     *,
     market_id: str,
@@ -1023,6 +2098,16 @@ def evaluate_lp_reward_and_rebate_market(
     uma_status: str = "",
     volume_24hr: float = 0.0,
     min_live_cover_floor_per_share: float = 0.0012,
+    enable_tight_qmin_offset: bool = False,
+    quote_mode: str = "SPLIT_SELL",
+    allow_in_spread_step_in: bool = False,
+    in_spread_max_step_ticks: int = 2,
+    defensive_behind_l1_ticks: int = 0,
+    market_liquidity_usd: Optional[float] = None,
+    market_age_hours: Optional[float] = None,
+    tte_hours: Optional[float] = None,
+    use_adjusted_midpoint_and_tight_ub: bool = False,
+    allow_bid_sum_up_to_099: bool = False,
 ) -> Optional[LPRewardEvaluation]:
     """
     Quantifies exact conservative LP reward + Holding reward yield across `$49.12`, `$150`, and `$500`
@@ -1039,13 +2124,22 @@ def evaluate_lp_reward_and_rebate_market(
         due to single-fill jump/adverse-selection exposure).
     """
     ok_s, _ = check_v8_market_safety_guard(market_ids=(market_id,), uma_statuses=(uma_status,))
-    if not ok_s or daily_pool_usd <= 0.0 or rewards_max_spread_cents <= 0.0 or rewards_min_size <= 0.0:
+    pool_f = _safe_finite_float(daily_pool_usd, 0.0)
+    max_sp_c_f = _safe_finite_float(rewards_max_spread_cents, 0.0)
+    min_sz_raw = _safe_finite_float(rewards_min_size, 0.0)
+    if not ok_s or pool_f <= 0.0 or max_sp_c_f <= 0.0 or min_sz_raw <= 0.0:
         return None
 
-    fee_bps_val = round(max(0.0, float(getattr(fee_spec, "rate", 0.0) or 0.0)) * 10_000.0, 4)
-    vol24_val = max(0.0, float(volume_24hr or 0.0))
-    v = float(rewards_max_spread_cents) / 100.0
-    min_sz = max(DEFAULT_MIN_ORDER_SHARES, float(rewards_min_size))
+    fee_bps_val = round(max(0.0, _safe_finite_float(getattr(fee_spec, "rate", 0.0), 0.0)) * 10_000.0, 4)
+    vol24_val = max(0.0, _safe_finite_float(volume_24hr, 0.0))
+    liq_opt = _safe_finite_float(market_liquidity_usd, -1.0) if market_liquidity_usd is not None else -1.0
+    liq_clean: Optional[float] = round(liq_opt, 2) if liq_opt > 0.0 else None
+    age_opt = _safe_finite_float(market_age_hours, -1.0) if market_age_hours is not None else -1.0
+    age_clean: Optional[float] = round(age_opt, 2) if age_opt >= 0.0 else None
+    tte_opt = _safe_finite_float(tte_hours, -1.0) if tte_hours is not None else -1.0
+    tte_clean: Optional[float] = tte_opt if tte_opt >= 0.0 else None
+    v = max_sp_c_f / 100.0
+    min_sz = max(DEFAULT_MIN_ORDER_SHARES, min_sz_raw)
 
     # Case 2B: Post-Clinch Tail Two-Sided LP Lock (`p_lock == 1.00`) — evaluated BEFORE `yes_book.midpoint`
     # so `NO`-winner clinches whose dead `yes_book` has empty bids (`midpoint is None`) still succeed!
@@ -1055,7 +2149,14 @@ def evaluate_lp_reward_and_rebate_market(
         w_mid = w_book.midpoint
         w_bb = w_book.best_bid
         w_ba = w_book.best_ask
-        if w_mid is None or w_bb is None or w_ba is None or w_mid < 0.92:
+        if (
+            w_mid is None
+            or w_bb is None
+            or w_ba is None
+            or not (math.isfinite(w_mid) and math.isfinite(w_bb) and math.isfinite(w_ba))
+            or w_bb >= w_ba - 1e-9
+            or w_mid < 0.92
+        ):
             return None
         q_pool_ub = compute_public_l2_competing_pool_upper_bound(w_book, max_spread=v, midpoint=w_mid)
         tk = 0.01 if (w_mid < 0.96 - 1e-9 or w_book.tick_size >= 0.009) else 0.001
@@ -1076,12 +2177,12 @@ def evaluate_lp_reward_and_rebate_market(
         our_q = compute_polymarket_q_min(sc_bid, sc_ask, w_mid)
         if our_q <= 0.0:
             return None
-        basis_px = 1.0 if held_winner_basis_px is None else float(held_winner_basis_px)
+        basis_px = 1.0 if held_winner_basis_px is None else _safe_finite_float(held_winner_basis_px, 1.0)
         if not math.isfinite(basis_px) or basis_px <= 0.0 or basis_px > 1.0:
             basis_px = 1.0
         # Capital required for two-sided tail lock: `min_sz * bid_px` cash bid + `min_sz * basis_px` held/split winner
         cap_req = round(min_sz * (bid_px + basis_px), 4)
-        lp_day = float(daily_pool_usd) * (our_q / max(our_q, q_pool_ub + our_q))
+        lp_day = pool_f * (our_q / max(our_q, q_pool_ub + our_q))
         hold_day = (min_sz * 1.0 * HOLDING_REWARDS_APY / 365.0) if holding_rewards_enabled else 0.0
         tot_day = lp_day + hold_day
         yld_d = tot_day / max(1.0, cap_req)
@@ -1101,17 +2202,32 @@ def evaluate_lp_reward_and_rebate_market(
             mult = math.floor(slot_cap / cap_req)
             q_s = our_q * mult
             return round(
-                float(daily_pool_usd) * (q_s / max(q_s, q_pool_ub + q_s)) + hold_day * mult,
+                pool_f * (q_s / max(q_s, q_pool_ub + q_s)) + hold_day * mult,
                 4,
             )
 
         scaled_live_clinch = _scale_clinch(LIVE_RECONCILED_NAV_USD)
+        w_wall_3c = sum(
+            _safe_finite_float(lvl[1] if isinstance(lvl, (tuple, list)) else getattr(lvl, "size", 0.0), 0.0)
+            for lvl in (w_book.bids or ())
+            if _safe_finite_float(lvl[0] if isinstance(lvl, (tuple, list)) else getattr(lvl, "price", 0.0), 0.0) >= w_bb - 0.0301
+        )
+        armor_ratio_clinch = compute_lp2a_fortress_armor_ratio(w_wall_3c, vol24_val)
+        dyn_pfill_clinch = compute_lp2a_dynamic_p_fill_scratch(
+            min_bid_wall_3c_shares=w_wall_3c,
+            volume_24hr=vol24_val,
+            tte_hours=tte_clean,
+            market_liquidity_usd=liq_clean,
+            market_age_hours=age_clean,
+        )
         comp_score_clinch = compute_lp2a_composite_rank_score(
             scaled_daily_lp_plus_hold_usd=scaled_live_clinch,
-            daily_pool_usd=daily_pool_usd,
+            daily_pool_usd=pool_f,
             holding_reward_usd_per_day=hold_day,
             volume_24hr=vol24_val,
             worst_case_single_fill_pnl_per_share=worst_1leg_ps,
+            market_liquidity_usd=liq_clean,
+            market_age_hours=age_clean,
         )
 
         return LPRewardEvaluation(
@@ -1120,9 +2236,9 @@ def evaluate_lp_reward_and_rebate_market(
             mode="LP_2B_POST_CLINCH_TAIL_LOCK",
             opportunity_class=(OpportunityClass.CLASS_A.value if ex_reward_zero_loss else OpportunityClass.CLASS_B.value),
             live_riskless_eligible=ex_reward_zero_loss,
-            daily_pool_usd=round(float(daily_pool_usd), 4),
+            daily_pool_usd=round(pool_f, 4),
             rewards_min_size=min_sz,
-            rewards_max_spread_cents=float(rewards_max_spread_cents),
+            rewards_max_spread_cents=max_sp_c_f,
             midpoint=round(w_mid, 6),
             spread=round(w_book.spread or 0.0, 6),
             competing_pool_q_upper_bound=q_pool_ub,
@@ -1150,55 +2266,227 @@ def evaluate_lp_reward_and_rebate_market(
             fee_rate_bps=fee_bps_val,
             volume_24hr=round(vol24_val, 2),
             composite_rank_score=comp_score_clinch,
+            fortress_armor_ratio=armor_ratio_clinch,
+            dynamic_p_fill_scratch=dyn_pfill_clinch,
+            market_liquidity_usd=liq_clean,
+            market_age_hours=age_clean,
         )
 
-    mid = yes_book.midpoint
+    mid = (
+        compute_lp2a_adjusted_midpoint(yes_book, min_sz)
+        if use_adjusted_midpoint_and_tight_ub
+        else yes_book.midpoint
+    )
     sp = yes_book.spread
-    if mid is None or sp is None:
+    if (
+        mid is None
+        or sp is None
+        or not (math.isfinite(mid) and math.isfinite(sp) and 0.0 < mid < 1.0)
+        or (yes_book.best_bid is not None and yes_book.best_ask is not None and yes_book.best_bid >= yes_book.best_ask - 1e-9)
+        or (no_book.best_bid is not None and no_book.best_ask is not None and no_book.best_bid >= no_book.best_ask - 1e-9)
+    ):
         return None
-    q_pool_ub = compute_public_l2_competing_pool_upper_bound(yes_book, max_spread=v, midpoint=mid)
+    q_pool_ub = (
+        compute_lp2a_tightened_pool_ub(yes_book, max_spread=v, midpoint=mid, min_size=min_sz)
+        if use_adjusted_midpoint_and_tight_ub
+        else compute_public_l2_competing_pool_upper_bound(yes_book, max_spread=v, midpoint=mid)
+    )
 
-    # Case 2A: Complete-Set Pre-Split (`$1.00 -> 1 YES + 1 NO`) Resting Maker Asks (`SELL YES @ a_y`, `SELL NO @ a_n`)
+    # Case 2A: Complete-Set Pre-Split (`$1.00 -> 1 YES + 1 NO`) or Dual-BUY (`BUY YES @ b_y`, `BUY NO @ b_n`)
     tk_mid = infer_polymarket_tick_size(mid, yes_book.tick_size)
-    # Place asks at `max(best_ask, mid + max(tk, 0.01))` while staying strictly inside `mid + v`
-    target_offset = max(tk_mid, 0.01, min(sp * 0.5 + tk_mid, v * 0.55))
-    if target_offset >= v:
-        target_offset = v * 0.75
-    if target_offset >= v or target_offset <= 0.0:
-        return None
-
-    raw_ask_yes = mid + target_offset
-    raw_ask_no = (1.0 - mid) + target_offset
-    tk_yes = infer_polymarket_tick_size(raw_ask_yes, yes_book.tick_size)
-    tk_no = infer_polymarket_tick_size(raw_ask_no, no_book.tick_size)
-    ask_yes_px, _ = quantize_polymarket_price(raw_ask_yes, "SELL", explicit_tick_size=tk_yes, is_maker=True)
-    ask_no_px, _ = quantize_polymarket_price(raw_ask_no, "SELL", explicit_tick_size=tk_no, is_maker=True)
-    if yes_book.best_bid is not None and ask_yes_px <= yes_book.best_bid + 1e-9:
-        tk_y_step = infer_polymarket_tick_size(yes_book.best_bid + tk_yes, yes_book.tick_size)
-        ask_yes_px = round(yes_book.best_bid + tk_y_step, 4)
-    if no_book.best_bid is not None and ask_no_px <= no_book.best_bid + 1e-9:
-        tk_n_step = infer_polymarket_tick_size(no_book.best_bid + tk_no, no_book.tick_size)
-        ask_no_px = round(no_book.best_bid + tk_n_step, 4)
-
-    # Exact single-leg fill unwind check (`Mode 4C` cover floor vs adverse jump):
-    # If `SELL YES @ ask_yes_px` fills alone, immediate L2 unwind sells `min_sz` NO into `no_book.bids`.
+    tk_yes = infer_polymarket_tick_size(mid, yes_book.tick_size)
+    tk_no = infer_polymarket_tick_size(1.0 - mid, no_book.tick_size)
     unw_no = walk_l2_sell_proceeds_for_shares(no_book, min_sz, fee_spec)
     unw_yes = walk_l2_sell_proceeds_for_shares(yes_book, min_sz, fee_spec)
-    min_floor_req = max(0.0, float(min_live_cover_floor_per_share))
+    min_floor_req = max(0.0, _safe_finite_float(min_live_cover_floor_per_share, 0.0012))
+    eff_min_floor = _safe_finite_float(min_live_cover_floor_per_share, 0.0012) if enable_tight_qmin_offset else min_floor_req
+    q_mode_u = str(quote_mode or "SPLIT_SELL").strip().upper()
 
-    # If a 1-tick step upward inside `mid + v` lifts a borderline `0.0000/sh` unwind floor above `+$0.0012/sh`
-    # while remaining eligible for quadratic LP rewards, apply the exact 1-tick cover-floor lift.
-    if sp <= 0.03 + 1e-9 and unw_no is not None and unw_yes is not None:
-        sf_y0 = (ask_yes_px + (unw_no[0] / min_sz)) - 1.0
-        sf_n0 = (ask_no_px + (unw_yes[0] / min_sz)) - 1.0
-        if -0.01 <= sf_y0 < min_floor_req:
-            cand_ay = round(ask_yes_px + tk_yes, 4)
-            if cand_ay < 1.0 and abs(cand_ay - mid) < v - 1e-6 and (cand_ay + (unw_no[0] / min_sz) - 1.0) >= min_floor_req - 1e-9:
-                ask_yes_px = cand_ay
-        if -0.01 <= sf_n0 < min_floor_req:
-            cand_an = round(ask_no_px + tk_no, 4)
-            if cand_an < 1.0 and abs((1.0 - cand_an) - mid) < v - 1e-6 and (cand_an + (unw_yes[0] / min_sz) - 1.0) >= min_floor_req - 1e-9:
-                ask_no_px = cand_an
+    ask_yes_px = 0.0
+    ask_no_px = 0.0
+    bid_yes_px = 0.0
+    bid_no_px = 0.0
+    found_tight_opt = False
+
+    if enable_tight_qmin_offset:
+        # Joint EV-optimal offset search inside `v`: join L1 rather than crossing into toxic flow,
+        # avoid forced `+1` tick push-out above +0.0012/sh when `eff_min_floor < 0` (`managed_min_floor`),
+        # and satisfy `b_y + b_n <= 0.98` (`a_y + a_n >= 1.02`), `postOnly`, and `worst_1leg >= eff_min_floor`.
+        # v11.6 Lever #1 (`allow_in_spread_step_in=True`, calm non-weather wide-spread DUAL_BUY pools only):
+        # also evaluate up to `in_spread_max_step_ticks` (1-2 ticks) inside wide >=3-tick spreads (still >=2 ticks
+        # below best_ask, <= ref_mid - tk, b_y+b_n <= 0.98, and >= eff_min_floor), ranked by net EV after 3x fill penalty.
+        yes_bb = yes_book.best_bid
+        yes_ba = yes_book.best_ask
+        no_bb = no_book.best_bid
+        no_ba = no_book.best_ask
+        _beh_ticks_eff = max(0, min(3, int(defensive_behind_l1_ticks or 0))) if q_mode_u == "DUAL_BUY" else 0
+        _step_ticks_eff = max(0, min(3, int(in_spread_max_step_ticks or 0)))
+        _step_in_active = bool(
+            allow_in_spread_step_in
+            and _beh_ticks_eff == 0
+            and q_mode_u == "DUAL_BUY"
+            and _step_ticks_eff >= 1
+            and v >= 0.045 - 1e-9
+        )
+
+        def _gen_bid_cands(ref_mid: float, tk_side: float, bb_side: Optional[float], ba_side: Optional[float]) -> List[Tuple[float, bool]]:
+            cands: List[Tuple[float, bool]] = []
+            seen_px: set[float] = set()
+            max_post_px = round((ba_side - tk_side) if ba_side is not None else (1.0 - tk_side), 4)
+            if _beh_ticks_eff >= 1:
+                if bb_side is None:
+                    return []
+                # v12.2: On sub-penny 0.001 tick books, 1 tick is only 0.1c; enforce >= 0.3c per behind-L1 step!
+                _beh_off = max(float(_beh_ticks_eff) * tk_side, 0.003 * float(_beh_ticks_eff))
+                l1_cap = min(max_post_px, round(bb_side - _beh_off, 4))
+            else:
+                l1_cap = min(max_post_px, round(bb_side, 4)) if bb_side is not None else min(max_post_px, round(ref_mid - tk_side, 4))
+            # v11.6 Safe in-spread step-in ticks on wide calm books (>= 3 ticks wide, keeping >= 2 ticks below best_ask)
+            if (
+                _step_in_active
+                and bb_side is not None
+                and ba_side is not None
+                and (ba_side - bb_side) >= (3.0 * tk_side - 1e-9)
+            ):
+                safe_step_ceil = min(
+                    round(ba_side - 2.0 * tk_side, 4),
+                    round(ref_mid - tk_side, 4),
+                    round(bb_side + float(_step_ticks_eff) * tk_side, 4),
+                )
+                px_up = round(math.floor((safe_step_ceil + 1e-9) / tk_side) * tk_side, 4)
+                while px_up > bb_side + 1e-9:
+                    if px_up >= 0.01 - 1e-9 and abs(ref_mid - px_up) < v - 1e-6 and px_up not in seen_px:
+                        seen_px.add(px_up)
+                        cands.append((px_up, False))
+                    px_up = round(px_up - tk_side, 4)
+            # Prefer L1 join (or strictly behind-L1 when _beh_ticks_eff >= 1) & deeper ticks inside `v`
+            px_cur = round(math.floor((l1_cap + 1e-9) / tk_side) * tk_side, 4)
+            for _ in range(40):
+                if px_cur < 0.01 - 1e-9:
+                    break
+                if abs(ref_mid - px_cur) < v - 1e-6 and px_cur <= max_post_px + 1e-9:
+                    if px_cur not in seen_px:
+                        seen_px.add(px_cur)
+                        is_l1_safe = (bb_side is None) or (px_cur <= bb_side + 1e-9)
+                        cands.append((px_cur, is_l1_safe))
+                elif px_cur < ref_mid - v:
+                    break
+                px_cur = round(px_cur - tk_side, 4)
+            # Only if no L1-safe tick sits inside `v` (wide spread), allow ticks up to `max_post_px`
+            # (NEVER fall back to L1 / in-spread when `defensive_behind_l1_ticks >= 1`!)
+            if not cands and _beh_ticks_eff == 0:
+                px_cur = round(math.floor((max_post_px + 1e-9) / tk_side) * tk_side, 4)
+                for _ in range(40):
+                    if px_cur < 0.01 - 1e-9 or px_cur < ref_mid - v:
+                        break
+                    if abs(ref_mid - px_cur) < v - 1e-6 and px_cur not in seen_px:
+                        seen_px.add(px_cur)
+                        cands.append((px_cur, (bb_side is None) or (px_cur <= bb_side + 1e-9)))
+                    px_cur = round(px_cur - tk_side, 4)
+            return cands
+
+        by_cands = _gen_bid_cands(mid, tk_yes, yes_bb, yes_ba)
+        bn_cands = _gen_bid_cands(1.0 - mid, tk_no, no_bb, no_ba)
+        best_score_tuple: Optional[Tuple[Any, ...]] = None
+        best_pair: Optional[Tuple[float, float, float, float]] = None
+        unw_y_ps = (unw_yes[0] / min_sz) if unw_yes is not None else None
+        unw_n_ps = (unw_no[0] / min_sz) if unw_no is not None else None
+        _db_unw_y_cache: Dict[float, Optional[float]] = {}
+        _db_unw_n_cache: Dict[float, Optional[float]] = {}
+
+        def _post_fill_unw_ps(book_s: V8NormalizedBook, bid_px: float, cache_d: Dict[float, Optional[float]]) -> Optional[float]:
+            if bid_px not in cache_d:
+                w_p = walk_l2_sell_proceeds_for_shares(
+                    strip_l2_bids_above_price(book_s, bid_px, strict_below=False),
+                    min_sz,
+                    fee_spec,
+                )
+                cache_d[bid_px] = (w_p[0] / min_sz) if w_p is not None else None
+            return cache_d[bid_px]
+
+        _max_bid_sum_opt = 0.9901 if (allow_bid_sum_up_to_099 and q_mode_u == "DUAL_BUY" and _beh_ticks_eff == 0) else 0.98
+        for by_c, by_l1 in by_cands:
+            ay_from_bn_lim = round(1.0 - (yes_bb + tk_yes), 4) if (q_mode_u == "SPLIT_SELL" and yes_bb is not None) else 0.99
+            unw_y_c = _post_fill_unw_ps(yes_book, by_c, _db_unw_y_cache) if q_mode_u == "DUAL_BUY" else unw_y_ps
+            for bn_c, bn_l1 in bn_cands:
+                if by_c + bn_c > _max_bid_sum_opt + 1e-9:
+                    continue
+                if bn_c > ay_from_bn_lim + 1e-9:
+                    continue
+                ay_c = round(1.0 - bn_c, 4)
+                an_c = round(1.0 - by_c, 4)
+                if q_mode_u == "SPLIT_SELL":
+                    if (yes_bb is not None and ay_c <= yes_bb + 1e-9) or (no_bb is not None and an_c <= no_bb + 1e-9):
+                        continue
+                sy_c = abs(mid - by_c)
+                sn_c = abs((1.0 - bn_c) - mid)
+                scy_c = compute_polymarket_quadratic_spread_score(sy_c, v, min_sz, min_sz)
+                scn_c = compute_polymarket_quadratic_spread_score(sn_c, v, min_sz, min_sz)
+                qm_c = compute_polymarket_q_min(scn_c, scy_c, mid)
+                if qm_c <= 0.0:
+                    continue
+                unw_n_c = _post_fill_unw_ps(no_book, bn_c, _db_unw_n_cache) if q_mode_u == "DUAL_BUY" else unw_n_ps
+                sf_y_c = (unw_n_c - bn_c) if unw_n_c is not None else (ay_c - 1.0)
+                sf_n_c = (unw_y_c - by_c) if unw_y_c is not None else (an_c - 1.0)
+                w1_c = min(sf_y_c, sf_n_c)
+                if w1_c < eff_min_floor - 1e-9:
+                    continue
+                lp_day_c = float(daily_pool_usd) * (qm_c / max(qm_c, q_pool_ub + qm_c))
+                both_l1 = bool(by_l1 and bn_l1)
+                s_min_c = min(sy_c, sn_c)
+                p_fill_est = (0.10 if both_l1 else 0.30) * max(0.15, (v - s_min_c) / max(v, 1e-4))
+                ev_c = lp_day_c - (p_fill_est * max(0.0, -w1_c) * min_sz)
+                if _step_in_active:
+                    key_t: Tuple[Any, ...] = (round(ev_c, 6), 1 if both_l1 else 0, round(w1_c, 6), round(qm_c, 6))
+                else:
+                    key_t = (1 if both_l1 else 0, round(ev_c, 6), round(w1_c, 6), round(qm_c, 6))
+                if best_score_tuple is None or key_t > best_score_tuple:
+                    best_score_tuple = key_t
+                    best_pair = (by_c, bn_c, ay_c, an_c)
+
+        if best_pair is not None:
+            bid_yes_px, bid_no_px, ask_yes_px, ask_no_px = best_pair
+            found_tight_opt = True
+        elif _beh_ticks_eff >= 1:
+            return None
+
+    if not found_tight_opt:
+        # Legacy offset placement: `max(best_ask, mid + max(tk, 0.01))` inside `mid + v`
+        target_offset = max(tk_mid, 0.01, min(sp * 0.5 + tk_mid, v * 0.55))
+        if target_offset >= v:
+            target_offset = v * 0.75
+        if target_offset >= v or target_offset <= 0.0:
+            return None
+
+        raw_ask_yes = mid + target_offset
+        raw_ask_no = (1.0 - mid) + target_offset
+        tk_yes = infer_polymarket_tick_size(raw_ask_yes, yes_book.tick_size)
+        tk_no = infer_polymarket_tick_size(raw_ask_no, no_book.tick_size)
+        ask_yes_px, _ = quantize_polymarket_price(raw_ask_yes, "SELL", explicit_tick_size=tk_yes, is_maker=True)
+        ask_no_px, _ = quantize_polymarket_price(raw_ask_no, "SELL", explicit_tick_size=tk_no, is_maker=True)
+        if yes_book.best_bid is not None and ask_yes_px <= yes_book.best_bid + 1e-9:
+            tk_y_step = infer_polymarket_tick_size(yes_book.best_bid + tk_yes, yes_book.tick_size)
+            ask_yes_px = round(yes_book.best_bid + tk_y_step, 4)
+        if no_book.best_bid is not None and ask_no_px <= no_book.best_bid + 1e-9:
+            tk_n_step = infer_polymarket_tick_size(no_book.best_bid + tk_no, no_book.tick_size)
+            ask_no_px = round(no_book.best_bid + tk_n_step, 4)
+
+        # If a 1-tick step upward inside `mid + v` lifts a borderline `0.0000/sh` unwind floor above `+$0.0012/sh`
+        # while remaining eligible for quadratic LP rewards, apply the exact 1-tick cover-floor lift
+        # (disabled when `enable_tight_qmin_offset=True` and `eff_min_floor < 0` so managed slots keep L1 `Q_min`).
+        if (not enable_tight_qmin_offset or eff_min_floor >= 0.0) and sp <= 0.03 + 1e-9 and unw_no is not None and unw_yes is not None:
+            sf_y0 = (ask_yes_px + (unw_no[0] / min_sz)) - 1.0
+            sf_n0 = (ask_no_px + (unw_yes[0] / min_sz)) - 1.0
+            if -0.01 <= sf_y0 < min_floor_req:
+                cand_ay = round(ask_yes_px + tk_yes, 4)
+                if cand_ay < 1.0 and abs(cand_ay - mid) < v - 1e-6 and (cand_ay + (unw_no[0] / min_sz) - 1.0) >= min_floor_req - 1e-9:
+                    ask_yes_px = cand_ay
+            if -0.01 <= sf_n0 < min_floor_req:
+                cand_an = round(ask_no_px + tk_no, 4)
+                if cand_an < 1.0 and abs((1.0 - cand_an) - mid) < v - 1e-6 and (cand_an + (unw_yes[0] / min_sz) - 1.0) >= min_floor_req - 1e-9:
+                    ask_no_px = cand_an
+        bid_yes_px = round(max(0.001, min(ask_yes_px - 0.001, 1.0 - ask_no_px)), 4)
+        bid_no_px = round(max(0.001, min(ask_no_px - 0.001, 1.0 - ask_yes_px)), 4)
 
     s_y = abs(ask_yes_px - mid)
     s_n = abs((1.0 - ask_no_px) - mid)  # `SELL NO @ ask_no` == `BUY YES @ 1 - ask_no` on side 1!
@@ -1208,8 +2496,19 @@ def evaluate_lp_reward_and_rebate_market(
     if our_q <= 0.0:
         return None
 
-    single_fill_yes_pnl = ((ask_yes_px + (unw_no[0] / min_sz)) - 1.0) if unw_no is not None else (ask_yes_px - 1.0)
-    single_fill_no_pnl = ((ask_no_px + (unw_yes[0] / min_sz)) - 1.0) if unw_yes is not None else (ask_no_px - 1.0)
+    if q_mode_u == "DUAL_BUY":
+        unw_no_eff = walk_l2_sell_proceeds_for_shares(
+            strip_l2_bids_above_price(no_book, bid_no_px, strict_below=False), min_sz, fee_spec
+        )
+        unw_yes_eff = walk_l2_sell_proceeds_for_shares(
+            strip_l2_bids_above_price(yes_book, bid_yes_px, strict_below=False), min_sz, fee_spec
+        )
+    else:
+        unw_no_eff = unw_no
+        unw_yes_eff = unw_yes
+
+    single_fill_yes_pnl = ((ask_yes_px + (unw_no_eff[0] / min_sz)) - 1.0) if unw_no_eff is not None else (ask_yes_px - 1.0)
+    single_fill_no_pnl = ((ask_no_px + (unw_yes_eff[0] / min_sz)) - 1.0) if unw_yes_eff is not None else (ask_no_px - 1.0)
     worst_single_fill_ps = round(min(single_fill_yes_pnl, single_fill_no_pnl), 6)
     both_fill_ps = round((ask_yes_px + ask_no_px) - 1.0, 6)
 
@@ -1218,12 +2517,15 @@ def evaluate_lp_reward_and_rebate_market(
     mode_lbl = "LP_2A_COVER_FLOOR_COMPLETE_SET" if cover_floor_intact else "LP_2A_UNHEDGED_MIDBOOK_SHADOW"
     opp_cls = OpportunityClass.CLASS_B.value if cover_floor_intact else OpportunityClass.CLASS_C.value
 
-    cap_req = round(min_sz * 1.0, 4)  # `$1.00` complete-set split per share pair
+    unit_cap_ps = min(1.0, max(0.01, bid_yes_px + bid_no_px)) if q_mode_u == "DUAL_BUY" else 1.0
+    cap_req = round(min_sz * unit_cap_ps, 4)  # `$0.98` (Dual-BUY) or `$1.00` (Split-Sell) per share pair
     lp_day = float(daily_pool_usd) * (our_q / max(our_q, q_pool_ub + our_q))
     hold_day = (cap_req * HOLDING_REWARDS_APY / 365.0) if holding_rewards_enabled else 0.0
     tot_day = lp_day + hold_day
     yld_d = tot_day / max(1.0, cap_req)
     vel_hr = (yld_d / 24.0) * 10_000.0
+    alpha_q_fac = round(our_q / max(1e-9, min_sz), 6)
+    k_eff_val = round(q_pool_ub / max(1e-9, alpha_q_fac), 4) if alpha_q_fac > 0.0 else 0.0
 
     def _scale_cs(nav: float) -> float:
         # 25% box/complete-set per-market cap on reconciled NAV
@@ -1238,12 +2540,43 @@ def evaluate_lp_reward_and_rebate_market(
         )
 
     scaled_live_cs = _scale_cs(LIVE_RECONCILED_NAV_USD)
+    _yw3_cs = (
+        sum(
+            max(0.0, _safe_finite_float(lvl[1] if isinstance(lvl, (tuple, list)) else getattr(lvl, "size", 0.0), 0.0))
+            for lvl in (yes_book.bids or ())
+            if _safe_finite_float(lvl[0] if isinstance(lvl, (tuple, list)) else getattr(lvl, "price", 0.0), 0.0) >= float(yes_book.best_bid) - 0.0301
+        )
+        if yes_book.best_bid is not None
+        else 0.0
+    )
+    _nw3_cs = (
+        sum(
+            max(0.0, _safe_finite_float(lvl[1] if isinstance(lvl, (tuple, list)) else getattr(lvl, "size", 0.0), 0.0))
+            for lvl in (no_book.bids or ())
+            if _safe_finite_float(lvl[0] if isinstance(lvl, (tuple, list)) else getattr(lvl, "price", 0.0), 0.0) >= float(no_book.best_bid) - 0.0301
+        )
+        if no_book.best_bid is not None
+        else 0.0
+    )
+    min_wall_3c_cs = min(_yw3_cs, _nw3_cs)
+    armor_ratio_cs = compute_lp2a_fortress_armor_ratio(min_wall_3c_cs, vol24_val)
+    dyn_pfill_cs = compute_lp2a_dynamic_p_fill_scratch(
+        min_bid_wall_3c_shares=min_wall_3c_cs,
+        volume_24hr=vol24_val,
+        tte_hours=tte_clean,
+        market_liquidity_usd=liq_clean,
+        market_age_hours=age_clean,
+    )
     comp_score_cs = compute_lp2a_composite_rank_score(
-        scaled_daily_lp_plus_hold_usd=scaled_live_cs,
-        daily_pool_usd=daily_pool_usd,
+        scaled_daily_lp_plus_hold_usd=(scaled_live_cs if scaled_live_cs > 0.0 else tot_day),
+        daily_pool_usd=pool_f,
         holding_reward_usd_per_day=hold_day,
         volume_24hr=vol24_val,
         worst_case_single_fill_pnl_per_share=worst_single_fill_ps,
+        min_bid_wall_3c_shares=min_wall_3c_cs,
+        midpoint=mid,
+        market_liquidity_usd=liq_clean,
+        market_age_hours=age_clean,
     )
 
     return LPRewardEvaluation(
@@ -1252,9 +2585,9 @@ def evaluate_lp_reward_and_rebate_market(
         mode=mode_lbl,
         opportunity_class=opp_cls,
         live_riskless_eligible=live_cover_floor_ok,
-        daily_pool_usd=round(float(daily_pool_usd), 4),
+        daily_pool_usd=round(pool_f, 4),
         rewards_min_size=min_sz,
-        rewards_max_spread_cents=float(rewards_max_spread_cents),
+        rewards_max_spread_cents=max_sp_c_f,
         midpoint=round(mid, 6),
         spread=round(sp, 6),
         competing_pool_q_upper_bound=q_pool_ub,
@@ -1268,12 +2601,19 @@ def evaluate_lp_reward_and_rebate_market(
         velocity_bps_per_hr=round(vel_hr, 2),
         worst_case_single_fill_pnl_per_share=worst_single_fill_ps,
         both_fill_pnl_per_share=both_fill_ps,
-        recommended_bid_px=round(max(0.001, min(ask_yes_px - 0.001, 1.0 - ask_no_px)), 4),
+        recommended_bid_px=bid_yes_px,
         recommended_ask_px=round(ask_yes_px, 4),
         recommended_ask_no_px=round(ask_no_px, 4),
         fee_rate_bps=fee_bps_val,
         volume_24hr=round(vol24_val, 2),
         composite_rank_score=comp_score_cs,
+        recommended_bid_no_px=bid_no_px,
+        alpha_q_factor=alpha_q_fac,
+        k_eff=k_eff_val,
+        fortress_armor_ratio=armor_ratio_cs,
+        dynamic_p_fill_scratch=dyn_pfill_cs,
+        market_liquidity_usd=liq_clean,
+        market_age_hours=age_clean,
         scaled_daily_usd_at_49_nav=_scale_cs(49.12),
         scaled_daily_usd_at_150_nav=_scale_cs(150.0),
         scaled_daily_usd_at_264_live_nav=scaled_live_cs,
@@ -1282,15 +2622,1259 @@ def evaluate_lp_reward_and_rebate_market(
             (
                 f"Live cover-floor eligible (`LP_2A_COVER_FLOOR_COMPLETE_SET`, `CLASS_B`): "
                 f"1-leg unwind floor={worst_single_fill_ps:+.4f}/sh >= +{min_floor_req:.4f}/sh, "
-                f"2-leg fill={both_fill_ps:+.4f}/sh, rank={comp_score_cs:.4f}."
+                f"2-leg fill={both_fill_ps:+.4f}/sh, armor={armor_ratio_cs:.3f}, p_scr={dyn_pfill_cs:.3f}, rank={comp_score_cs:.4f}."
             )
             if live_cover_floor_ok
             else (
                 "Shadow-only under `RISKLESS_PAA` (`UNHEDGED_MIDBOOK_CLOB_REWARDS`); "
-                f"1-leg unwind floor={worst_single_fill_ps:+.4f}/sh, 2-leg fill={both_fill_ps:+.4f}/sh."
+                f"1-leg unwind floor={worst_single_fill_ps:+.4f}/sh, 2-leg fill={both_fill_ps:+.4f}/sh, "
+                f"armor={armor_ratio_cs:.3f}, p_scr={dyn_pfill_cs:.3f}."
             )
         ),
     )
+
+
+def compute_equity_adaptive_lp2a_limits(
+    reconciled_nav_usd: float,
+    cfg: Optional[Mapping[str, Any]] = None,
+) -> Dict[str, Any]:
+    """
+    Dominus v12.4 Deterministic Equity-Adaptive `LP_2A` Scaling Schedule:
+      Pure, fail-closed progression from current `$211` live bankroll (`8` slots / `$25` cap)
+      through `q_min = 50 / 100 / 200` reward pools up to `$2,200+` NAV (`28` slots / `$230` cap),
+      strictly respecting:
+        - `D-007` correlated cluster/event concentration ceiling (`<= 15.0%` NAV),
+        - Single-slot concentration ceiling (`<= 12.5%` NAV on every adaptive step-up),
+        - Total `LP_2A` allocation ceiling (`<= 75.0%` NAV),
+        - Never downgrading below configured `cfg` base minimums when `NAV < $280`,
+        - Explicit opt-out via `cfg.get("v8_lp_2a_enable_equity_adaptive_scaling", True)`
+          (defaulting to `True` in code — no new key required in `polymarket_strategy_and_risk.json`).
+    """
+    if isinstance(reconciled_nav_usd, bool):
+        nav = 0.0
+    else:
+        nav = max(0.0, _safe_finite_float(reconciled_nav_usd, 0.0))
+
+    cfg_map = cfg if isinstance(cfg, Mapping) else {}
+    raw_en = cfg_map.get("v8_lp_2a_enable_equity_adaptive_scaling", True)
+    adaptive_enabled = bool(raw_en) if raw_en is not None else True
+
+    raw_slots = cfg_map.get("v8_lp_2a_max_concurrent_slots")
+    cfg_slots = (
+        max(1, int(_safe_finite_float(raw_slots, 8.0)))
+        if (raw_slots is not None and not isinstance(raw_slots, bool))
+        else 8
+    )
+
+    raw_slot_usd = cfg_map.get("v8_lp_2a_max_slot_usd")
+    if raw_slot_usd is not None and not isinstance(raw_slot_usd, bool):
+        _slot_f = _safe_finite_float(raw_slot_usd, 25.0)
+        cfg_slot_usd = max(5.0, _slot_f) if _slot_f > 0.0 else 25.0
+    else:
+        cfg_slot_usd = 25.0
+
+    raw_tot_pct = cfg_map.get("v8_lp_2a_max_total_nav_pct")
+    cfg_tot_pct = (
+        min(0.75, max(0.05, _safe_finite_float(raw_tot_pct, 0.75)))
+        if (raw_tot_pct is not None and not isinstance(raw_tot_pct, bool))
+        else 0.75
+    )
+
+    raw_cl_pct = cfg_map.get("v8_lp_2a_max_cluster_nav_pct")
+    cfg_cl_pct = (
+        min(0.15, max(0.05, _safe_finite_float(raw_cl_pct, 0.15)))
+        if (raw_cl_pct is not None and not isinstance(raw_cl_pct, bool))
+        else 0.15
+    )
+
+    raw_scr = cfg_map.get("v8_lp_2a_max_scratch_loss_usd")
+    cfg_scratch = (
+        max(0.0, min(25.0, _safe_finite_float(raw_scr, 1.00)))
+        if (raw_scr is not None and not isinstance(raw_scr, bool))
+        else 1.00
+    )
+
+    raw_cands = cfg_map.get("v8_lp_2a_max_candidates")
+    cfg_cands = (
+        max(1, min(120, int(_safe_finite_float(raw_cands, 35.0))))
+        if (raw_cands is not None and not isinstance(raw_cands, bool))
+        else 35
+    )
+
+    base_eff_qmin = max(26.0, round(cfg_slot_usd * 1.04, 2))
+    base_payload_bytes = 65_536
+
+    if not adaptive_enabled:
+        tier_name = "BASE_STATIC"
+        eff_slots = cfg_slots
+        eff_slot_usd = round(cfg_slot_usd, 2)
+        eff_qmin = round(base_eff_qmin, 2)
+        eff_cands = cfg_cands
+        eff_payload_bytes = base_payload_bytes
+        eff_scratch = round(cfg_scratch, 2)
+    elif nav < 280.0:
+        tier_name = "BASE_LT_280"
+        eff_slots = cfg_slots
+        eff_slot_usd = round(cfg_slot_usd, 2)
+        eff_qmin = round(base_eff_qmin, 2)
+        eff_cands = cfg_cands
+        eff_payload_bytes = base_payload_bytes
+        eff_scratch = round(max(cfg_scratch, min(25.0, round(eff_slot_usd * 0.035, 2))), 2) if cfg_scratch > 0.0 else 0.0
+    else:
+        if nav >= 5000.0:
+            tier_name, t_slots, t_slot_usd, t_qmin, t_cands, t_bytes = (
+                "STAGE6_QMIN350_5000", 36, 420.0, 350.0, 120, 327_680
+            )
+        elif nav >= 2200.0:
+            tier_name, t_slots, t_slot_usd, t_qmin, t_cands, t_bytes = (
+                "STAGE5_QMIN200_2200", 28, 230.0, 210.0, 100, 262_144
+            )
+        elif nav >= 950.0:
+            tier_name, t_slots, t_slot_usd, t_qmin, t_cands, t_bytes = (
+                "STAGE4_QMIN100_950", 18, 115.0, 110.0, 80, 196_608
+            )
+        elif nav >= 480.0:
+            tier_name, t_slots, t_slot_usd, t_qmin, t_cands, t_bytes = (
+                "STAGE3_QMIN50_480", 12, 60.0, 60.0, 65, 160_000
+            )
+        elif nav >= 350.0:
+            tier_name, t_slots, t_slot_usd, t_qmin, t_cands, t_bytes = (
+                "STAGE2_350", 10, 40.0, 44.0, 55, 131_072
+            )
+        else:
+            tier_name, t_slots, t_slot_usd, t_qmin, t_cands, t_bytes = (
+                "STAGE1_280", 9, 35.0, 38.0, 45, 98_304
+            )
+        # Adaptive step-up strictly honors <= 12.5% single-slot cap AND <= D-007 cluster cap
+        max_adaptive_slot = min(round(nav * 0.125, 2), round(nav * cfg_cl_pct, 2))
+        eff_slots = max(cfg_slots, t_slots)
+        eff_slot_usd = round(max(cfg_slot_usd, min(t_slot_usd, max_adaptive_slot)), 2)
+        eff_qmin = round(max(base_eff_qmin, min(t_qmin, round(eff_slot_usd * 1.15, 2))), 2)
+        eff_cands = max(cfg_cands, t_cands)
+        eff_payload_bytes = max(base_payload_bytes, t_bytes)
+        eff_scratch = round(max(cfg_scratch, min(25.0, round(eff_slot_usd * 0.035, 2))), 2) if cfg_scratch > 0.0 else 0.0
+
+    return {
+        "tier_name": tier_name,
+        "adaptive_enabled": adaptive_enabled,
+        "reconciled_nav_usd": round(nav, 4),
+        "max_slots": int(eff_slots),
+        "max_slot_usd": float(eff_slot_usd),
+        "eff_max_qmin": float(eff_qmin),
+        "max_candidates": int(eff_cands),
+        "max_payload_bytes": int(eff_payload_bytes),
+        "max_scratch_usd": float(eff_scratch),
+        "max_total_nav_pct": round(cfg_tot_pct, 4),
+        "max_cluster_nav_pct": round(cfg_cl_pct, 4),
+        "max_total_usd": round(nav * cfg_tot_pct, 2),
+        "max_cluster_usd": round(nav * cfg_cl_pct, 2),
+    }
+
+
+def allocate_concave_lp2a_portfolio(
+    pools: Sequence[Mapping[str, Any]],
+    *,
+    max_slots: int = 4,
+    max_slot_usd: float = 25.0,
+    max_total_usd: float = 131.97,
+    max_cluster_usd: float = 39.59,
+    max_scratch_usd: float = 1.50,
+    existing_cluster_usd: Optional[Mapping[str, float]] = None,
+    existing_slots_used: int = 0,
+    p_fill_scratch_default: float = 0.08,
+    full_portfolio_budget_usd: Optional[float] = None,
+) -> Dict[str, Any]:
+    """
+    v11.2 / v12.3 KKT Concave Multi-Pool Portfolio Allocator for `LP_2A`:
+      Solves `argmax sum_i [Pool_i * q_i / (K_i + q_i) - c_scr_i * q_i]` where `K_i = C_i / alpha_i`,
+      subject to:
+        - `<= max_slots` concurrent active pools (scaled up to `8` at `75%` NAV in v12.3),
+        - `q_i in {0} U [q_min_i, u_i]` with `q_i * unit_cost_i <= max_slot_usd` (`<= $25.00`),
+        - `sum_i q_i * unit_cost_i <= max_total_usd` (`<= 75%` NAV & deployable cash),
+        - `sum_{i in cluster c} q_i * unit_cost_i <= max_cluster_usd` (`<= 15%` NAV per `D-007`),
+        - `sum_{i in event e} q_i * unit_cost_i <= event_rem_usd` (shared `D-007` per-event cap across sibling brackets),
+        - `q_i * max(0, -worst_1leg_i) <= max_scratch_usd` (`<= $1.00`).
+    v12.3 Fortress Volume-Armor upgrade:
+      - When volume/wall/liquidity/age/TTE armor telemetry is supplied on a pool dict, computes
+        `fortress_armor_ratio` and `dynamic_p_fill_scratch` and applies an adverse sweep/tail-gap
+        cost floor `max(max(0, -fl_ps), sweep_adv_ps)` so high-turnover headline or thin-liquidity/fresh
+        pools carry honest scratch drag even when their static pre-sweep floor `fl_ps >= 0`.
+      - Hardened against `NaN`/`inf`/missing inputs on every field; expands `prune_cap` to `min(28, max(18, rem_slots * 3))`
+        for `rem_slots > 4` with event+cluster diverse pruning and 1-swap slot-backfill refinement.
+    """
+    from itertools import combinations as _comb
+
+    max_slots_i = max(0, int(_safe_finite_float(max_slots, 0.0)))
+    ex_slots_i = max(0, int(_safe_finite_float(existing_slots_used, 0.0)))
+    rem_slots = max(0, max_slots_i - ex_slots_i)
+    tot_cap = max(0.0, _safe_finite_float(max_total_usd, 0.0))
+    slot_cap = max(0.0, _safe_finite_float(max_slot_usd, 0.0))
+    cl_cap = max(0.0, _safe_finite_float(max_cluster_usd, 0.0))
+    scr_cap = max(0.0, _safe_finite_float(max_scratch_usd, 0.0))
+    p_def = max(0.0, min(1.0, _safe_finite_float(p_fill_scratch_default, 0.08)))
+    full_bud = _safe_finite_float(full_portfolio_budget_usd, -1.0) if full_portfolio_budget_usd is not None else -1.0
+    ex_cl = {
+        str(k): max(0.0, _safe_finite_float(v, 0.0))
+        for k, v in (existing_cluster_usd or {}).items()
+        if str(k)
+    }
+
+    if rem_slots <= 0 or tot_cap < 5.0 or slot_cap < 5.0:
+        return {
+            "allocations": [],
+            "by_market_id": {},
+            "total_expected_net_usd_day": 0.0,
+            "total_allocated_usd": 0.0,
+            "slots_allocated": 0,
+        }
+
+    items: List[Dict[str, Any]] = []
+    seen_ids: set[str] = set()
+    for p in pools:
+        if not isinstance(p, Mapping):
+            continue
+        mid = str(p.get("market_id") or p.get("pool_id") or p.get("id") or "").strip()
+        if not mid or mid in seen_ids:
+            continue
+        # Fail closed on any explicitly supplied non-finite / corrupted numeric field
+        # (prevents e.g. `k_eff=inf` silently falling back to `k_i=0` = fake 100% pool share!).
+        _corrupt_pool = False
+        for _crit_k in (
+            "daily_pool_usd",
+            "k_eff",
+            "alpha_q_factor",
+            "competing_pool_q_upper_bound",
+            "our_q_min_score",
+            "min_shares",
+            "rewards_min_size",
+            "unit_cost_usd",
+            "worst_case_single_fill_pnl_per_share",
+            "worst_1leg_ps",
+            "p_fill_scratch",
+            "dynamic_p_fill_scratch",
+            "fortress_armor_ratio",
+            "event_rem_usd",
+            "max_depth_shares",
+        ):
+            _cv = p.get(_crit_k)
+            if _cv is not None:
+                if isinstance(_cv, bool):
+                    _corrupt_pool = True
+                    break
+                try:
+                    if not math.isfinite(float(_cv)):
+                        _corrupt_pool = True
+                        break
+                except (TypeError, ValueError):
+                    _corrupt_pool = True
+                    break
+        if _corrupt_pool:
+            continue
+        pool_day = _safe_finite_float(p.get("daily_pool_usd"), 0.0)
+        if pool_day <= 0.0:
+            continue
+        alpha_f = max(0.0, _safe_finite_float(p.get("alpha_q_factor"), 0.0))
+        comp_q = max(0.0, _safe_finite_float(p.get("competing_pool_q_upper_bound"), 0.0))
+        k_eff_raw = _safe_finite_float(p.get("k_eff"), -1.0) if p.get("k_eff") is not None else -1.0
+        if k_eff_raw >= 0.0:
+            k_i = k_eff_raw
+        elif alpha_f > 1e-6:
+            k_i = comp_q / alpha_f
+        else:
+            q_sc = max(0.0, _safe_finite_float(p.get("our_q_min_score"), 0.0))
+            q_sh_hint = max(1.0, _safe_finite_float(p.get("our_quote_shares") or p.get("rewards_min_size"), 5.0))
+            eff_a = q_sc / q_sh_hint if q_sc > 0.0 else 1.0
+            k_i = comp_q / max(1e-6, eff_a)
+        if not math.isfinite(k_i) or k_i < 0.0:
+            continue
+
+        raw_min_sz = _safe_finite_float(p.get("min_shares") if p.get("min_shares") is not None else p.get("rewards_min_size"), 5.0)
+        if raw_min_sz <= 0.0:
+            raw_min_sz = 5.0
+        q_min = max(5, int(math.ceil(raw_min_sz - 1e-9)))
+
+        unit_cost = _safe_finite_float(p.get("unit_cost_usd"), 0.0)
+        if unit_cost <= 0.0:
+            by_p = _safe_finite_float(p.get("bid_yes_px"), 0.0)
+            bn_p = _safe_finite_float(p.get("bid_no_px"), 0.0)
+            if by_p > 0.0 and bn_p > 0.0 and (by_p + bn_p) <= 1.0:
+                unit_cost = by_p + bn_p
+            else:
+                unit_cost = 1.0
+        unit_cost = max(0.50, min(1.0, unit_cost))
+
+        fl_raw_val = (
+            p.get("worst_case_single_fill_pnl_per_share")
+            if p.get("worst_case_single_fill_pnl_per_share") is not None
+            else p.get("worst_1leg_ps")
+        )
+        fl_ps = _safe_finite_float(fl_raw_val, 0.0)
+
+        # v12.3 Fortress Volume-Armor & Dynamic Scratch Hazard resolution
+        has_wall_pair = (p.get("yes_bid_wall_3c") is not None and p.get("no_bid_wall_3c") is not None)
+        wall_opt: Optional[float] = None
+        if p.get("min_bid_wall_3c_shares") is not None:
+            _w_tmp = _safe_finite_float(p.get("min_bid_wall_3c_shares"), -1.0)
+            if _w_tmp >= 0.0:
+                wall_opt = _w_tmp
+        elif has_wall_pair:
+            _wy_tmp = _safe_finite_float(p.get("yes_bid_wall_3c"), -1.0)
+            _wn_tmp = _safe_finite_float(p.get("no_bid_wall_3c"), -1.0)
+            if _wy_tmp >= 0.0 and _wn_tmp >= 0.0:
+                wall_opt = min(_wy_tmp, _wn_tmp)
+        has_vol = ("volume_24hr" in p and p.get("volume_24hr") is not None)
+        vol_opt = max(0.0, _safe_finite_float(p.get("volume_24hr"), 0.0)) if has_vol else 0.0
+        tte_raw = p.get("tte_hours")
+        tte_opt = _safe_finite_float(tte_raw, -1.0) if tte_raw is not None else -1.0
+        tte_clean = tte_opt if tte_opt >= 0.0 else None
+        liq_raw = p.get("market_liquidity_usd") if p.get("market_liquidity_usd") is not None else p.get("liquidity_usd")
+        liq_opt = _safe_finite_float(liq_raw, -1.0) if liq_raw is not None else -1.0
+        liq_clean = liq_opt if liq_opt > 0.0 else None
+        age_raw = p.get("market_age_hours")
+        age_opt = _safe_finite_float(age_raw, -1.0) if age_raw is not None else -1.0
+        age_clean = age_opt if age_opt >= 0.0 else None
+        explicit_ratio = _safe_finite_float(p.get("fortress_armor_ratio"), -1.0) if p.get("fortress_armor_ratio") is not None else -1.0
+        explicit_dyn_pf = _safe_finite_float(p.get("dynamic_p_fill_scratch"), -1.0) if p.get("dynamic_p_fill_scratch") is not None else -1.0
+
+        has_armor_telemetry = bool(
+            wall_opt is not None
+            or has_vol
+            or explicit_ratio >= 0.0
+            or explicit_dyn_pf >= 0.0
+            or liq_clean is not None
+            or age_clean is not None
+            or tte_clean is not None
+        )
+        base_pf = max(0.0, min(1.0, _safe_finite_float(p.get("p_fill_scratch"), p_def))) if p.get("p_fill_scratch") is not None else p_def
+        if has_armor_telemetry:
+            if explicit_ratio >= 0.0:
+                armor_ratio_i = round(min(100.0, explicit_ratio), 6)
+            else:
+                armor_ratio_i = compute_lp2a_fortress_armor_ratio(
+                    wall_opt if wall_opt is not None else 500.0,
+                    vol_opt,
+                )
+            if explicit_dyn_pf >= 0.0:
+                p_fill = max(0.0, min(1.0, explicit_dyn_pf))
+            else:
+                p_fill = compute_lp2a_dynamic_p_fill_scratch(
+                    min_bid_wall_3c_shares=wall_opt,
+                    volume_24hr=vol_opt,
+                    base_p_fill_scratch=base_pf,
+                    tte_hours=tte_clean,
+                    market_liquidity_usd=liq_clean,
+                    market_age_hours=age_clean,
+                )
+            # Adverse-sweep / tail-gap cost floor ensures high-turnover headline & thin-liquidity/fresh
+            # pools carry real scratch drag even when static pre-sweep `fl_ps >= 0` (fixes #7 Bug 3a).
+            # v12.9 Fee-Exact Scratch Cost: include Polymarket parabolic taker unwind fee `rate * (m*(1-m))^exp`
+            # so 5%-fee mid-book markets (e.g. $0.50 -> +$0.0125/sh unwind fee) face honest net-of-fee EV!
+            _fee_r_kkt = max(0.0, min(0.15, _safe_finite_float(p.get("fee_rate"), 0.0)))
+            _fee_e_kkt = max(1.0, min(3.0, _safe_finite_float(p.get("fee_exponent"), 1.0)))
+            _mid_kkt = _safe_finite_float(p.get("midpoint"), 0.5)
+            if not (0.01 <= _mid_kkt <= 0.99):
+                _mid_kkt = 0.5
+            _taker_unwind_fee_ps = (
+                _fee_r_kkt * ((_mid_kkt * (1.0 - _mid_kkt)) ** _fee_e_kkt)
+                if _fee_r_kkt > 0.0
+                else 0.0
+            )
+            sweep_adv_ps = max(0.010, min(0.035, 0.015 * ((0.50 / max(0.02, armor_ratio_i)) ** 0.25)))
+            if liq_clean is not None and liq_clean < 1500.0:
+                sweep_adv_ps *= 1.0 + 0.80 * ((1500.0 - liq_clean) / 1500.0)
+            if age_clean is not None and age_clean < 48.0:
+                sweep_adv_ps *= 1.0 + 0.50 * ((48.0 - age_clean) / 48.0)
+            sweep_adv_ps = min(0.095, sweep_adv_ps + _taker_unwind_fee_ps)
+            c_scr = p_fill * max(max(0.0, -fl_ps), sweep_adv_ps)
+        else:
+            armor_ratio_i = 0.0
+            p_fill = base_pf
+            _fee_r_leg = max(0.0, min(0.15, _safe_finite_float(p.get("fee_rate"), 0.0)))
+            _fee_e_leg = max(1.0, min(3.0, _safe_finite_float(p.get("fee_exponent"), 1.0)))
+            _mid_leg = _safe_finite_float(p.get("midpoint"), 0.5)
+            if not (0.01 <= _mid_leg <= 0.99):
+                _mid_leg = 0.5
+            _fee_leg_ps = (
+                _fee_r_leg * ((_mid_leg * (1.0 - _mid_leg)) ** _fee_e_leg)
+                if _fee_r_leg > 0.0
+                else 0.0
+            )
+            c_scr = p_fill * (max(0.0, -fl_ps) + _fee_leg_ps)
+
+        cl_key = str(p.get("cluster_key") or "").strip()
+        cl_rem = max(0.0, cl_cap - ex_cl.get(cl_key, 0.0)) if cl_key else slot_cap
+        ev_key = str(p.get("event_id") or "").strip()
+        if p.get("event_rem_usd") is not None:
+            ev_rem = max(0.0, _safe_finite_float(p.get("event_rem_usd"), 0.0))
+        else:
+            ev_rem = (cl_cap if (ev_key and cl_cap > 0.0) else slot_cap)
+        if p.get("max_depth_shares") is not None:
+            dp_raw = _safe_finite_float(p.get("max_depth_shares"), -1.0)
+            if dp_raw < 0.0:
+                continue
+            dp_sh = int(math.floor(min(1_000_000.0, dp_raw)))
+        else:
+            dp_sh = 10_000
+
+        # PCL-038: Only apply legacy fair-share lean cap on micro (<$20) slot caps so KKT's
+        # exact concave Lagrangian + scr_sh_cap (<=max_scratch_usd) + D-007 cluster cap can
+        # allocate up to full slot_cap ($25 BASE, $35 Stage-1, $60+ Stage-3+) on top Fortresses
+        # instead of crushing every slot into a flat [20, 22] share band.
+        eff_slot_cap_i = slot_cap
+        if max_slots_i >= 5 and full_bud > 0.0 and slot_cap < 20.0:
+            fair_share_usd = full_bud / float(max(1, max_slots_i))
+            eff_slot_cap_i = min(slot_cap, max(float(q_min) * unit_cost + 2.0, fair_share_usd))
+        slot_sh_cap = int(math.floor((eff_slot_cap_i + 1e-9) / unit_cost))
+        tot_sh_cap = int(math.floor((tot_cap + 1e-9) / unit_cost))
+        cl_sh_cap = int(math.floor((cl_rem + 1e-9) / unit_cost)) if cl_key else slot_sh_cap
+        ev_sh_cap = int(math.floor((max(0.0, ev_rem) + 1e-9) / unit_cost))
+        # Phase 0 P0-1: Always enforce max_scratch_usd against realistic post-sweep adverse loss
+        # on DUAL_BUY Fortress pools (unit_cost < 0.995) whose static pre-sweep floor is ~$0.00/sh.
+        _eff_scr_ps = max(
+            abs(min(0.0, fl_ps)),
+            sweep_adv_ps if (has_armor_telemetry and fl_ps <= 1e-6 and unit_cost < 0.995) else 0.0,
+        )
+        if _eff_scr_ps > 1e-6:
+            scr_sh_cap = int(math.floor((scr_cap + 1e-9) / _eff_scr_ps)) if scr_cap > 0.0 else 0
+        else:
+            scr_sh_cap = slot_sh_cap
+        u_i = min(slot_sh_cap, tot_sh_cap, cl_sh_cap, ev_sh_cap, scr_sh_cap, dp_sh)
+        if u_i < q_min:
+            continue
+
+        def _net_ev_at(q_sh: int, _pool: float = pool_day, _k: float = k_i, _cs: float = c_scr) -> float:
+            if q_sh <= 0:
+                return 0.0
+            lp = _pool * (float(q_sh) / max(1e-9, _k + float(q_sh)))
+            return lp - (_cs * float(q_sh))
+
+        # Best standalone EV for pre-filtering when > prune_cap pools (including concave interior peak q*)
+        best_solo_ev = max(_net_ev_at(q_min), _net_ev_at(u_i))
+        if c_scr > 1e-12 and pool_day > 0.0 and k_i > 0.0:
+            q_star = math.sqrt((pool_day * k_i) / c_scr) - k_i
+            if math.isfinite(q_star) and q_min < q_star < u_i:
+                q_fl = max(q_min, min(u_i, int(math.floor(q_star))))
+                q_cl = max(q_min, min(u_i, int(math.ceil(q_star))))
+                best_solo_ev = max(best_solo_ev, _net_ev_at(q_fl), _net_ev_at(q_cl))
+        if not math.isfinite(best_solo_ev) or best_solo_ev <= 0.0:
+            continue
+        seen_ids.add(mid)
+        items.append(
+            {
+                "market_id": mid,
+                "event_id": ev_key,
+                "daily_pool_usd": pool_day,
+                "k_eff": k_i,
+                "pk_prod": pool_day * k_i,
+                "q_min": q_min,
+                "u_i": u_i,
+                "unit_cost": unit_cost,
+                "c_scr": c_scr,
+                "fortress_armor_ratio": armor_ratio_i,
+                "dynamic_p_fill_scratch": round(p_fill, 6),
+                "cluster_key": cl_key,
+                "cl_rem": cl_rem,
+                "ev_rem": ev_rem,
+                "best_solo_ev": best_solo_ev,
+                "ev_per_min_usd": best_solo_ev / max(1.0, float(q_min) * unit_cost),
+                "net_fn": _net_ev_at,
+            }
+        )
+
+    if not items:
+        return {
+            "allocations": [],
+            "by_market_id": {},
+            "total_expected_net_usd_day": 0.0,
+            "total_allocated_usd": 0.0,
+            "slots_allocated": 0,
+        }
+
+    # v12.4 Bound search up to 80 pools (keeping exact 10-pool cap for rem_slots <= 4 legacy parity)
+    prune_cap = 10 if rem_slots <= 4 else min(80, max(28, rem_slots * 4))
+    if len(items) > prune_cap:
+        by_solo = sorted(items, key=lambda it: (-it["best_solo_ev"], it["market_id"]))
+        by_dens = sorted(items, key=lambda it: (-it["ev_per_min_usd"], it["market_id"]))
+        kept: List[Dict[str, Any]] = []
+        kept_ids: set[str] = set()
+        cl_kept_counts: Dict[str, int] = {}
+        ev_kept_counts: Dict[str, int] = {}
+
+        def _try_keep(it_c: Dict[str, Any], max_per_group: int) -> bool:
+            if it_c["market_id"] in kept_ids:
+                return False
+            ck = it_c["cluster_key"]
+            ek = it_c["event_id"]
+            min_slot_cost = max(1.0, float(it_c["q_min"]) * float(it_c["unit_cost"]))
+            if ck:
+                cl_limit = max(1, min(max_per_group, int(math.floor((float(it_c["cl_rem"]) + 1e-6) / min_slot_cost))))
+                if cl_kept_counts.get(ck, 0) >= cl_limit:
+                    return False
+            if ek:
+                ev_limit = max(1, min(max_per_group, int(math.floor((float(it_c["ev_rem"]) + 1e-6) / min_slot_cost))))
+                if ev_kept_counts.get(ek, 0) >= ev_limit:
+                    return False
+            if ck:
+                cl_kept_counts[ck] = cl_kept_counts.get(ck, 0) + 1
+            if ek:
+                ev_kept_counts[ek] = ev_kept_counts.get(ek, 0) + 1
+            kept.append(it_c)
+            kept_ids.add(it_c["market_id"])
+            return True
+
+        solo_quota = prune_cap if rem_slots <= 4 else max(1, int(prune_cap * 0.70))
+        grp_cap = 2 if rem_slots <= 4 else 3
+        for it in by_solo:
+            if len(kept) >= solo_quota:
+                break
+            _try_keep(it, grp_cap)
+        if len(kept) < prune_cap:
+            for it in by_dens:
+                if len(kept) >= prune_cap:
+                    break
+                _try_keep(it, grp_cap)
+        if len(kept) < prune_cap:
+            for it in by_solo:
+                if it["market_id"] in kept_ids:
+                    continue
+                kept.append(it)
+                kept_ids.add(it["market_id"])
+                if len(kept) >= prune_cap:
+                    break
+        items = kept
+
+    # Pre-extract flat parallel arrays once for zero-overhead Lagrange KKT bisection
+    n_pool = len(items)
+    _pool_a = [float(it["daily_pool_usd"]) for it in items]
+    _k_a = [float(it["k_eff"]) for it in items]
+    _pk_a = [float(it["pk_prod"]) for it in items]
+    _qmin_a = [int(it["q_min"]) for it in items]
+    _u_a = [int(it["u_i"]) for it in items]
+    _uc_a = [float(it["unit_cost"]) for it in items]
+    _c_a = [float(it["c_scr"]) for it in items]
+    _ck_a = [str(it["cluster_key"]) for it in items]
+    _ek_a = [str(it["event_id"]) for it in items]
+    _clrem_a = [float(it["cl_rem"]) for it in items]
+    _evrem_a = [float(it["ev_rem"]) for it in items]
+    _minusd_a = [float(it["q_min"]) * float(it["unit_cost"]) for it in items]
+    _evdens_a = [float(it["ev_per_min_usd"]) for it in items]
+    _sqrt = math.sqrt
+    _floor = math.floor
+
+    def _solve_subset(sub_idxs: Tuple[int, ...]) -> Optional[Tuple[float, List[int]]]:
+        """
+        v12.4 Exact Lagrange Multiplier Bisection + Discrete Heap Residual Top-Up:
+          Solves `q_i*(lam) = clip(sqrt(Pool_i * K_i / (c_scr_i + lam * uc_i)) - K_i, q_min_i, u_i)`
+          with nested shared cluster/event projection and exact `heapq` discrete marginal-utility
+          residual top-up (`O(|S| log |S|)` instead of `O(budget * |S|)` 1-share scanning).
+        """
+        sub_n = len(sub_idxs)
+        if sub_n == 0:
+            return 0.0, []
+
+        min_tot_usd = 0.0
+        cl_used: Dict[str, float] = {}
+        cl_cap_sub: Dict[str, float] = {}
+        cl_groups: Dict[str, List[int]] = {}
+        ev_used: Dict[str, float] = {}
+        ev_cap_sub: Dict[str, float] = {}
+        ev_groups: Dict[str, List[int]] = {}
+
+        for pos, idx in enumerate(sub_idxs):
+            min_usd_i = _minusd_a[idx]
+            min_tot_usd += min_usd_i
+            if min_tot_usd > tot_cap + 1e-6:
+                return None
+            ck = _ck_a[idx]
+            if ck:
+                cap_c = _clrem_a[idx]
+                prev_c = cl_cap_sub.get(ck)
+                if prev_c is not None and prev_c < cap_c:
+                    cap_c = prev_c
+                cl_cap_sub[ck] = cap_c
+                nu_c = cl_used.get(ck, 0.0) + min_usd_i
+                if nu_c > cap_c + 1e-6:
+                    return None
+                cl_used[ck] = nu_c
+                grp_c = cl_groups.get(ck)
+                if grp_c is None:
+                    cl_groups[ck] = [pos]
+                else:
+                    grp_c.append(pos)
+            ek = _ek_a[idx]
+            if ek:
+                cap_e = _evrem_a[idx]
+                prev_e = ev_cap_sub.get(ek)
+                if prev_e is not None and prev_e < cap_e:
+                    cap_e = prev_e
+                ev_cap_sub[ek] = cap_e
+                nu_e = ev_used.get(ek, 0.0) + min_usd_i
+                if nu_e > cap_e + 1e-6:
+                    return None
+                ev_used[ek] = nu_e
+                grp_e = ev_groups.get(ek)
+                if grp_e is None:
+                    ev_groups[ek] = [pos]
+                else:
+                    grp_e.append(pos)
+
+        shared_groups: List[Tuple[List[int], float]] = []
+        n_sh_cl = 0
+        for ck, grp in cl_groups.items():
+            if len(grp) > 1:
+                shared_groups.append((grp, cl_cap_sub[ck]))
+                n_sh_cl += 1
+        n_sh_ev = 0
+        for ek, grp in ev_groups.items():
+            if len(grp) > 1:
+                shared_groups.append((grp, ev_cap_sub[ek]))
+                n_sh_ev += 1
+        has_shared = bool(shared_groups)
+        proj_passes = 2 if (n_sh_cl > 0 and n_sh_ev > 0) else 1
+
+        s_pool = [_pool_a[i] for i in sub_idxs]
+        s_k = [_k_a[i] for i in sub_idxs]
+        s_pk = [_pk_a[i] for i in sub_idxs]
+        s_qm = [_qmin_a[i] for i in sub_idxs]
+        s_u = [_u_a[i] for i in sub_idxs]
+        s_uc = [_uc_a[i] for i in sub_idxs]
+        s_c = [_c_a[i] for i in sub_idxs]
+
+        # Step 1: Evaluate unconstrained-by-total-budget continuous KKT (lam = 0.0)
+        q_cont = [0.0] * sub_n
+        cost0 = 0.0
+        for p in range(sub_n):
+            kv = s_k[p]
+            if kv <= 1e-12:
+                qv = float(s_qm[p])
+            else:
+                cv = s_c[p]
+                if cv <= 1e-18:
+                    qv = float(s_u[p])
+                else:
+                    qv = _sqrt(s_pk[p] / cv) - kv
+                    if qv < s_qm[p]:
+                        qv = float(s_qm[p])
+                    elif qv > s_u[p]:
+                        qv = float(s_u[p])
+            q_cont[p] = qv
+            cost0 += qv * s_uc[p]
+
+        if has_shared:
+            for _ in range(proj_passes):
+                for grp, g_cap in shared_groups:
+                    g_cost = 0.0
+                    for p in grp:
+                        g_cost += q_cont[p] * s_uc[p]
+                    if g_cost <= g_cap + 1e-6:
+                        continue
+                    g_hi = 0.0
+                    for p in grp:
+                        kv = s_k[p]
+                        if kv > 1e-12:
+                            m_p = (s_pk[p] / ((kv + s_qm[p]) ** 2) - s_c[p]) / s_uc[p]
+                            if m_p > g_hi:
+                                g_hi = m_p
+                    g_lo = 0.0
+                    g_hi = max(g_hi * 1.01, 1e-9)
+                    for _ in range(14):
+                        g_mid = 0.5 * (g_lo + g_hi)
+                        c_m = 0.0
+                        for p in grp:
+                            kv = s_k[p]
+                            if kv <= 1e-12:
+                                qv = float(s_qm[p])
+                            else:
+                                dn = s_c[p] + g_mid * s_uc[p]
+                                if dn <= 1e-18:
+                                    qv = q_cont[p]
+                                else:
+                                    qv = _sqrt(s_pk[p] / dn) - kv
+                                    if qv < s_qm[p]:
+                                        qv = float(s_qm[p])
+                                    elif qv > q_cont[p]:
+                                        qv = q_cont[p]
+                            c_m += qv * s_uc[p]
+                        if c_m > g_cap:
+                            g_lo = g_mid
+                        else:
+                            g_hi = g_mid
+                            if g_cap - c_m <= 0.5:
+                                break
+                    for p in grp:
+                        kv = s_k[p]
+                        if kv <= 1e-12:
+                            q_cont[p] = float(s_qm[p])
+                        else:
+                            dn = s_c[p] + g_hi * s_uc[p]
+                            if dn > 1e-18:
+                                qv = _sqrt(s_pk[p] / dn) - kv
+                                if qv < s_qm[p]:
+                                    qv = float(s_qm[p])
+                                elif qv > q_cont[p]:
+                                    qv = q_cont[p]
+                                q_cont[p] = qv
+            cost0 = 0.0
+            for p in range(sub_n):
+                cost0 += q_cont[p] * s_uc[p]
+
+        # Step 2: Lagrange multiplier bisection if total budget binds (18 steps max + early exit within $0.50!)
+        if cost0 > tot_cap + 1e-9:
+            lam_hi = 0.0
+            for p in range(sub_n):
+                kv = s_k[p]
+                if kv > 1e-12:
+                    m0 = (s_pk[p] / ((kv + s_qm[p]) ** 2) - s_c[p]) / s_uc[p]
+                    if m0 > lam_hi:
+                        lam_hi = m0
+            lam_lo = 0.0
+            lam_hi = max(lam_hi * 1.01, 1e-9)
+            tol_usd = max(1.0, 0.5 * sub_n)
+            for _ in range(13):
+                lam_mid = 0.5 * (lam_lo + lam_hi)
+                c_mid = 0.0
+                if not has_shared:
+                    for p in range(sub_n):
+                        kv = s_k[p]
+                        if kv <= 1e-12:
+                            qv = float(s_qm[p])
+                        else:
+                            dn = s_c[p] + lam_mid * s_uc[p]
+                            if dn <= 1e-18:
+                                qv = float(s_u[p])
+                            else:
+                                qv = _sqrt(s_pk[p] / dn) - kv
+                                if qv < s_qm[p]:
+                                    qv = float(s_qm[p])
+                                elif qv > s_u[p]:
+                                    qv = float(s_u[p])
+                        q_cont[p] = qv
+                        c_mid += qv * s_uc[p]
+                else:
+                    for p in range(sub_n):
+                        kv = s_k[p]
+                        if kv <= 1e-12:
+                            qv = float(s_qm[p])
+                        else:
+                            dn = s_c[p] + lam_mid * s_uc[p]
+                            if dn <= 1e-18:
+                                qv = float(s_u[p])
+                            else:
+                                qv = _sqrt(s_pk[p] / dn) - kv
+                                if qv < s_qm[p]:
+                                    qv = float(s_qm[p])
+                                elif qv > s_u[p]:
+                                    qv = float(s_u[p])
+                        q_cont[p] = qv
+                    for _ in range(proj_passes):
+                        for grp, g_cap in shared_groups:
+                            g_cost = 0.0
+                            for p in grp:
+                                g_cost += q_cont[p] * s_uc[p]
+                            if g_cost <= g_cap + 1e-6:
+                                continue
+                            g_lo = lam_mid
+                            g_hi = lam_hi
+                            for _ in range(7):
+                                g_m = 0.5 * (g_lo + g_hi)
+                                cm = 0.0
+                                for p in grp:
+                                    kv = s_k[p]
+                                    if kv <= 1e-12:
+                                        qv = float(s_qm[p])
+                                    else:
+                                        dn = s_c[p] + g_m * s_uc[p]
+                                        qv = q_cont[p] if dn <= 1e-18 else _sqrt(s_pk[p] / dn) - kv
+                                        if qv < s_qm[p]:
+                                            qv = float(s_qm[p])
+                                        elif qv > q_cont[p]:
+                                            qv = q_cont[p]
+                                    cm += qv * s_uc[p]
+                                if cm > g_cap:
+                                    g_lo = g_m
+                                else:
+                                    g_hi = g_m
+                                    if g_cap - cm <= 1.0:
+                                        break
+                            for p in grp:
+                                kv = s_k[p]
+                                if kv > 1e-12:
+                                    dn = s_c[p] + g_hi * s_uc[p]
+                                    if dn > 1e-18:
+                                        qv = _sqrt(s_pk[p] / dn) - kv
+                                        if qv < s_qm[p]:
+                                            qv = float(s_qm[p])
+                                        elif qv > q_cont[p]:
+                                            qv = q_cont[p]
+                                        q_cont[p] = qv
+                    for p in range(sub_n):
+                        c_mid += q_cont[p] * s_uc[p]
+                if c_mid > tot_cap:
+                    lam_lo = lam_mid
+                else:
+                    lam_hi = lam_mid
+                    if tot_cap - c_mid <= tol_usd:
+                        break
+            # Final feasible evaluation at lam_hi
+            for p in range(sub_n):
+                kv = s_k[p]
+                if kv <= 1e-12:
+                    qv = float(s_qm[p])
+                else:
+                    dn = s_c[p] + lam_hi * s_uc[p]
+                    if dn <= 1e-18:
+                        qv = float(s_u[p])
+                    else:
+                        qv = _sqrt(s_pk[p] / dn) - kv
+                        if qv < s_qm[p]:
+                            qv = float(s_qm[p])
+                        elif qv > s_u[p]:
+                            qv = float(s_u[p])
+                q_cont[p] = qv
+            if has_shared:
+                for _ in range(proj_passes):
+                    for grp, g_cap in shared_groups:
+                        g_cost = 0.0
+                        for p in grp:
+                            g_cost += q_cont[p] * s_uc[p]
+                        if g_cost <= g_cap + 1e-6:
+                            continue
+                        g_lo = lam_hi
+                        g_hi = max(lam_hi * 2.0, lam_hi + 1.0)
+                        for p in grp:
+                            kv = s_k[p]
+                            if kv > 1e-12:
+                                mp = (s_pk[p] / ((kv + s_qm[p]) ** 2) - s_c[p]) / s_uc[p]
+                                if mp > g_hi:
+                                    g_hi = mp
+                        g_hi *= 1.01
+                        for _ in range(9):
+                            g_m = 0.5 * (g_lo + g_hi)
+                            cm = 0.0
+                            for p in grp:
+                                kv = s_k[p]
+                                if kv <= 1e-12:
+                                    qv = float(s_qm[p])
+                                else:
+                                    dn = s_c[p] + g_m * s_uc[p]
+                                    qv = q_cont[p] if dn <= 1e-18 else _sqrt(s_pk[p] / dn) - kv
+                                    if qv < s_qm[p]:
+                                        qv = float(s_qm[p])
+                                    elif qv > q_cont[p]:
+                                        qv = q_cont[p]
+                                cm += qv * s_uc[p]
+                            if cm > g_cap:
+                                g_lo = g_m
+                            else:
+                                g_hi = g_m
+                                if g_cap - cm <= 1.0:
+                                    break
+                        for p in grp:
+                            kv = s_k[p]
+                            if kv > 1e-12:
+                                dn = s_c[p] + g_hi * s_uc[p]
+                                if dn > 1e-18:
+                                    qv = _sqrt(s_pk[p] / dn) - kv
+                                    if qv < s_qm[p]:
+                                        qv = float(s_qm[p])
+                                    elif qv > q_cont[p]:
+                                        qv = q_cont[p]
+                                    q_cont[p] = qv
+
+        # Step 3: Safe integer floor strictly <= continuous KKT + exact heapq discrete marginal top-up
+        step_back = 2 if has_shared else 1
+        qs = [0] * sub_n
+        used_usd = 0.0
+        cl_used_cur: Dict[str, float] = {}
+        ev_used_cur: Dict[str, float] = {}
+        heap: List[Tuple[float, int]] = []
+        for p in range(sub_n):
+            q_init = int(_floor(q_cont[p])) - step_back
+            if q_init < s_qm[p]:
+                q_init = s_qm[p]
+            elif q_init > s_u[p]:
+                q_init = s_u[p]
+            qs[p] = q_init
+            uc = s_uc[p]
+            c_p = q_init * uc
+            used_usd += c_p
+            if has_shared:
+                idx = sub_idxs[p]
+                ck = _ck_a[idx]
+                if ck:
+                    cl_used_cur[ck] = cl_used_cur.get(ck, 0.0) + c_p
+                ek = _ek_a[idx]
+                if ek:
+                    ev_used_cur[ek] = ev_used_cur.get(ek, 0.0) + c_p
+            if q_init < s_u[p]:
+                kv = s_k[p]
+                marg = ((s_pk[p] / ((kv + q_init) * (kv + q_init + 1.0))) - s_c[p]) / uc if kv > 1e-12 else (-s_c[p] / uc)
+                if marg > 1e-9:
+                    heapq.heappush(heap, (-marg, p))
+
+        if not has_shared:
+            while heap:
+                _, p = heapq.heappop(heap)
+                uc = s_uc[p]
+                if used_usd + uc > tot_cap + 1e-6:
+                    continue
+                q_nxt = qs[p] + 1
+                qs[p] = q_nxt
+                used_usd += uc
+                if q_nxt < s_u[p]:
+                    kv = s_k[p]
+                    marg_nxt = ((s_pk[p] / ((kv + q_nxt) * (kv + q_nxt + 1.0))) - s_c[p]) / uc if kv > 1e-12 else (-s_c[p] / uc)
+                    if marg_nxt > 1e-9:
+                        heapq.heappush(heap, (-marg_nxt, p))
+        else:
+            while heap:
+                _, p = heapq.heappop(heap)
+                uc = s_uc[p]
+                if used_usd + uc > tot_cap + 1e-6:
+                    continue
+                idx = sub_idxs[p]
+                ck = _ck_a[idx]
+                if ck and (cl_used_cur.get(ck, 0.0) + uc > cl_cap_sub[ck] + 1e-6):
+                    continue
+                ek = _ek_a[idx]
+                if ek and (ev_used_cur.get(ek, 0.0) + uc > ev_cap_sub[ek] + 1e-6):
+                    continue
+                q_nxt = qs[p] + 1
+                qs[p] = q_nxt
+                used_usd += uc
+                if ck:
+                    cl_used_cur[ck] = cl_used_cur.get(ck, 0.0) + uc
+                if ek:
+                    ev_used_cur[ek] = ev_used_cur.get(ek, 0.0) + uc
+                if q_nxt < s_u[p]:
+                    kv = s_k[p]
+                    marg_nxt = ((s_pk[p] / ((kv + q_nxt) * (kv + q_nxt + 1.0))) - s_c[p]) / uc if kv > 1e-12 else (-s_c[p] / uc)
+                    if marg_nxt > 1e-9:
+                        heapq.heappush(heap, (-marg_nxt, p))
+
+        tot_ev = 0.0
+        for p in range(sub_n):
+            qp = float(qs[p])
+            tot_ev += s_pool[p] * (qp / max(1e-9, s_k[p] + qp)) - s_c[p] * qp
+        return tot_ev, qs
+
+    best_ev = -1e18
+    best_sub: Tuple[int, ...] = ()
+    best_qs: List[int] = []
+    max_k = min(rem_slots, n_pool)
+    if n_pool <= 10 or max_k <= 4:
+        for k_sz in range(1, max_k + 1):
+            for sub in _comb(range(n_pool), k_sz):
+                res_s = _solve_subset(sub)
+                if res_s is not None and res_s[0] > best_ev + 1e-9:
+                    best_ev, best_qs = res_s
+                    best_sub = sub
+    else:
+        # v12.4 O(N log N) Lagrange Dual Path + Capital-Efficiency Seeding + Bounded Guided Polish:
+        # Scales smoothly to 80 pools / 28 slots in <10 ms while honoring non-convex q_min lots & D-007 caps.
+        _sub_cache: Dict[Tuple[int, ...], Optional[Tuple[float, List[int]]]] = {}
+
+        def _eval_sub_cached(sub: Tuple[int, ...]) -> Optional[Tuple[float, List[int]]]:
+            if sub not in _sub_cache:
+                _sub_cache[sub] = _solve_subset(sub)
+            return _sub_cache[sub]
+
+        def _pick_feasible_subset(scored_idxs: Sequence[Tuple[float, int]]) -> Tuple[int, ...]:
+            picked: List[int] = []
+            tot_m = 0.0
+            cl_m: Dict[str, float] = {}
+            ev_m: Dict[str, float] = {}
+            ev_c: Dict[str, float] = {}
+            for sc_v, idx_i in scored_idxs:
+                if sc_v <= 0.0:
+                    continue
+                m_usd = _minusd_a[idx_i]
+                if tot_m + m_usd > tot_cap + 1e-6:
+                    continue
+                ck_i = _ck_a[idx_i]
+                if ck_i and (cl_m.get(ck_i, 0.0) + m_usd > _clrem_a[idx_i] + 1e-6):
+                    continue
+                ek_i = _ek_a[idx_i]
+                if ek_i:
+                    cap_e = _evrem_a[idx_i]
+                    pe = ev_c.get(ek_i)
+                    if pe is not None and pe < cap_e:
+                        cap_e = pe
+                    if ev_m.get(ek_i, 0.0) + m_usd > cap_e + 1e-6:
+                        continue
+                    ev_c[ek_i] = cap_e
+                picked.append(idx_i)
+                tot_m += m_usd
+                if ck_i:
+                    cl_m[ck_i] = cl_m.get(ck_i, 0.0) + m_usd
+                if ek_i:
+                    ev_m[ek_i] = ev_m.get(ek_i, 0.0) + m_usd
+                if len(picked) >= max_k:
+                    break
+            picked.sort()
+            return tuple(picked)
+
+        def _lagrangian_subset_at(lam_v: float) -> Tuple[Tuple[int, ...], float]:
+            scored: List[Tuple[float, int, float]] = []
+            for idx_i in range(n_pool):
+                kv = _k_a[idx_i]
+                uc = _uc_a[idx_i]
+                qm = float(_qmin_a[idx_i])
+                ui = float(_u_a[idx_i])
+                if kv <= 1e-12:
+                    qv = qm
+                else:
+                    denom = _c_a[idx_i] + lam_v * uc
+                    if denom <= 1e-18:
+                        qv = ui
+                    else:
+                        qv = _sqrt(_pk_a[idx_i] / denom) - kv
+                        if qv < qm:
+                            qv = qm
+                        elif qv > ui:
+                            qv = ui
+                ev_c = _pool_a[idx_i] * (qv / max(1e-9, kv + qv)) - _c_a[idx_i] * qv
+                surplus = ev_c - lam_v * uc * qv
+                if surplus > 1e-9:
+                    scored.append((surplus, idx_i, qv * uc))
+            scored.sort(key=lambda r: (-r[0], r[1]))
+            sub_p = _pick_feasible_subset([(r[0], r[1]) for r in scored])
+            if not sub_p:
+                return (), 0.0
+            cost_map = {r[1]: r[2] for r in scored}
+            return sub_p, sum(cost_map.get(i, 0.0) for i in sub_p)
+
+        lam_max_all = 0.0
+        for idx_i in range(n_pool):
+            kv = _k_a[idx_i]
+            if kv > 1e-12:
+                m_i = (_pk_a[idx_i] / ((kv + _qmin_a[idx_i]) ** 2) - _c_a[idx_i]) / _uc_a[idx_i]
+                if m_i > lam_max_all:
+                    lam_max_all = m_i
+            if _evdens_a[idx_i] > lam_max_all:
+                lam_max_all = _evdens_a[idx_i]
+        lam_max_all = max(lam_max_all * 1.05, 1e-6)
+
+        cand_subsets: set[Tuple[int, ...]] = set()
+
+        # 1. Exact Lagrangian shadow-price bisection (16 steps) + targeted dual probes
+        sub0, spend0 = _lagrangian_subset_at(0.0)
+        if sub0:
+            cand_subsets.add(sub0)
+        if spend0 > tot_cap + 1e-6:
+            d_lo, d_hi = 0.0, lam_max_all
+            for _ in range(16):
+                d_mid = 0.5 * (d_lo + d_hi)
+                sub_m, sp_m = _lagrangian_subset_at(d_mid)
+                if sub_m:
+                    cand_subsets.add(sub_m)
+                if sp_m > tot_cap:
+                    d_lo = d_mid
+                else:
+                    d_hi = d_mid
+            for frac in (0.5, 0.85, 1.15, 1.45):
+                sub_p, _ = _lagrangian_subset_at(d_hi * frac)
+                if sub_p:
+                    cand_subsets.add(sub_p)
+
+        # 2. Fast capital-efficiency & solo-EV constructive seeds (catches non-convex q_min packing!)
+        for seed_scores in (
+            sorted([(items[i]["best_solo_ev"], i) for i in range(n_pool)], key=lambda r: (-r[0], r[1])),
+            sorted([(_evdens_a[i], i) for i in range(n_pool)], key=lambda r: (-r[0], r[1])),
+            sorted(
+                [(items[i]["best_solo_ev"] / _sqrt(max(1.0, _minusd_a[i])), i) for i in range(n_pool)],
+                key=lambda r: (-r[0], r[1]),
+            ),
+        ):
+            s_sub = _pick_feasible_subset(seed_scores)
+            if s_sub:
+                cand_subsets.add(s_sub)
+
+        cur_sub: Tuple[int, ...] = ()
+        cur_ev = -1e18
+        cur_qs: List[int] = []
+        for s_cand in cand_subsets:
+            res_c = _eval_sub_cached(s_cand)
+            if res_c is not None and res_c[0] > cur_ev + 1e-9:
+                cur_sub, cur_ev, cur_qs = s_cand, res_c[0], res_c[1]
+
+        # 3. Fast Lagrangian-guided backfill & O(1)-backfill bounded 1-swap polish
+        def _rank_challengers(active_sub: Tuple[int, ...], active_qs: List[int]) -> Tuple[float, List[int]]:
+            act_set = set(active_sub)
+            used_c = sum(active_qs[p] * _uc_a[idx] for p, idx in enumerate(active_sub))
+            lam_e = 0.0
+            if active_sub and (tot_cap - used_c) < 2.0:
+                lam_e = min(
+                    max(
+                        0.0,
+                        ((_pk_a[idx] / ((_k_a[idx] + active_qs[p]) * (_k_a[idx] + active_qs[p] + 1.0))) - _c_a[idx])
+                        / _uc_a[idx]
+                        if _k_a[idx] > 1e-12
+                        else 0.0,
+                    )
+                    for p, idx in enumerate(active_sub)
+                )
+            out_scored: List[Tuple[float, int]] = []
+            for j in range(n_pool):
+                if j in act_set:
+                    continue
+                kv = _k_a[j]
+                uc = _uc_a[j]
+                qm = float(_qmin_a[j])
+                ui = float(_u_a[j])
+                if kv <= 1e-12:
+                    qv = qm
+                else:
+                    dn = _c_a[j] + lam_e * uc
+                    qv = ui if dn <= 1e-18 else max(qm, min(ui, _sqrt(_pk_a[j] / dn) - kv))
+                ev_j = _pool_a[j] * (qv / max(1e-9, kv + qv)) - _c_a[j] * qv
+                surp_j = ev_j - lam_e * uc * qv
+                out_scored.append((max(surp_j, _evdens_a[j] * 0.01), j))
+            out_scored.sort(key=lambda r: (-r[0], r[1]))
+            return lam_e, [j for _, j in out_scored[: min(10, len(out_scored))]]
+
+        if cur_sub:
+            # One-pass feasible backfill if empty slots & spare minimum-lot budget remain
+            if len(cur_sub) < max_k:
+                _, init_ch = _rank_challengers(cur_sub, cur_qs)
+                min_used_cur = sum(_minusd_a[i] for i in cur_sub)
+                for cj in init_ch:
+                    if len(cur_sub) >= max_k:
+                        break
+                    if min_used_cur + _minusd_a[cj] > tot_cap + 1e-6:
+                        continue
+                    trial = tuple(sorted(cur_sub + (cj,)))
+                    res_t = _eval_sub_cached(trial)
+                    if res_t is not None and res_t[0] > cur_ev + 1e-9:
+                        cur_sub, cur_ev, cur_qs = trial, res_t[0], res_t[1]
+                        min_used_cur += _minusd_a[cj]
+
+            # Single bounded Lagrangian-guided 1-swap (+ O(1) packed 1-for-2 backfill when freeing big q_min)
+            for _swap_round in range(2):
+                lam_est, top_ch = _rank_challengers(cur_sub, cur_qs)
+                if not top_ch:
+                    break
+                top_swap_ch = top_ch[: min(4, len(top_ch))]
+                ch_cks = {_ck_a[j] for j in top_swap_ch if _ck_a[j]}
+                ch_eks = {_ek_a[j] for j in top_swap_ch if _ek_a[j]}
+                inc_scored: List[Tuple[float, int]] = []
+                for r_pos, idx_i in enumerate(cur_sub):
+                    qp = float(cur_qs[r_pos])
+                    ev_i = _pool_a[idx_i] * (qp / max(1e-9, _k_a[idx_i] + qp)) - _c_a[idx_i] * qp
+                    surp_i = ev_i - lam_est * qp * _uc_a[idx_i]
+                    if (_ck_a[idx_i] and _ck_a[idx_i] in ch_cks) or (_ek_a[idx_i] and _ek_a[idx_i] in ch_eks):
+                        surp_i -= 1e3
+                    inc_scored.append((surp_i, r_pos))
+                inc_scored.sort(key=lambda r: (r[0], r[1]))
+                test_rem_positions = [rp for _, rp in inc_scored[: min(5, len(inc_scored))]]
+
+                min_tot_cur = sum(_minusd_a[i] for i in cur_sub)
+                improved = False
+                for rem_pos in test_rem_positions:
+                    rem_idx = cur_sub[rem_pos]
+                    base_sub = cur_sub[:rem_pos] + cur_sub[rem_pos + 1 :]
+                    base_min_usd = min_tot_cur - _minusd_a[rem_idx]
+                    for add_idx in top_swap_ch:
+                        if base_min_usd + _minusd_a[add_idx] > tot_cap + 1e-6:
+                            continue
+                        trial = tuple(sorted(base_sub + (add_idx,)))
+                        res_t = _eval_sub_cached(trial)
+                        if res_t is None:
+                            continue
+                        cand_sub, cand_ev, cand_qs = trial, res_t[0], res_t[1]
+                        # O(1) packed 1-for-2 backfill if removing a big-qmin pool freed room for extra challengers
+                        if len(cand_sub) < max_k and _qmin_a[rem_idx] > _qmin_a[add_idx]:
+                            rem_room = tot_cap - (base_min_usd + _minusd_a[add_idx])
+                            packed = list(cand_sub)
+                            cand_set = set(packed)
+                            cl_pk: Dict[str, float] = {}
+                            ev_pk: Dict[str, float] = {}
+                            for pi in packed:
+                                if _ck_a[pi]:
+                                    cl_pk[_ck_a[pi]] = cl_pk.get(_ck_a[pi], 0.0) + _minusd_a[pi]
+                                if _ek_a[pi]:
+                                    ev_pk[_ek_a[pi]] = ev_pk.get(_ek_a[pi], 0.0) + _minusd_a[pi]
+                            added_any = False
+                            for bf_idx in top_ch:
+                                if bf_idx in cand_set or _minusd_a[bf_idx] > rem_room + 1e-6:
+                                    continue
+                                ck_b = _ck_a[bf_idx]
+                                if ck_b and cl_pk.get(ck_b, 0.0) + _minusd_a[bf_idx] > _clrem_a[bf_idx] + 1e-6:
+                                    continue
+                                ek_b = _ek_a[bf_idx]
+                                if ek_b and ev_pk.get(ek_b, 0.0) + _minusd_a[bf_idx] > _evrem_a[bf_idx] + 1e-6:
+                                    continue
+                                packed.append(bf_idx)
+                                cand_set.add(bf_idx)
+                                rem_room -= _minusd_a[bf_idx]
+                                if ck_b:
+                                    cl_pk[ck_b] = cl_pk.get(ck_b, 0.0) + _minusd_a[bf_idx]
+                                if ek_b:
+                                    ev_pk[ek_b] = ev_pk.get(ek_b, 0.0) + _minusd_a[bf_idx]
+                                added_any = True
+                                if len(packed) >= max_k:
+                                    break
+                            if added_any:
+                                trial2 = tuple(sorted(packed))
+                                res_t2 = _eval_sub_cached(trial2)
+                                if res_t2 is not None and res_t2[0] > cand_ev + 1e-9:
+                                    cand_sub, cand_ev, cand_qs = trial2, res_t2[0], res_t2[1]
+                        if cand_ev > cur_ev + 1e-9:
+                            cur_sub, cur_ev, cur_qs = cand_sub, cand_ev, cand_qs
+                            improved = True
+                            break
+                    if improved:
+                        break
+                if not improved:
+                    break
+            best_sub, best_ev, best_qs = cur_sub, cur_ev, cur_qs
+
+    if not best_sub:
+        return {
+            "allocations": [],
+            "by_market_id": {},
+            "total_expected_net_usd_day": 0.0,
+            "total_allocated_usd": 0.0,
+            "slots_allocated": 0,
+        }
+
+    allocs: List[Dict[str, Any]] = []
+    by_mid: Dict[str, Dict[str, Any]] = {}
+    tot_alloc_usd = 0.0
+    for pos, idx in enumerate(best_sub):
+        it = items[idx]
+        q_i = best_qs[pos]
+        cap_i = round(q_i * it["unit_cost"], 4)
+        tot_alloc_usd += cap_i
+        lp_i = it["daily_pool_usd"] * (float(q_i) / max(1e-9, it["k_eff"] + float(q_i)))
+        scr_i = it["c_scr"] * float(q_i)
+        net_i = lp_i - scr_i
+        marg_next = (it["net_fn"](q_i + 1) - it["net_fn"](q_i)) / it["unit_cost"]
+        rec = {
+            "market_id": it["market_id"],
+            "event_id": it["event_id"],
+            "shares": q_i,
+            "capital_usd": cap_i,
+            "unit_cost_usd": round(it["unit_cost"], 4),
+            "expected_lp_usd_day": round(lp_i, 6),
+            "expected_scratch_drag_usd_day": round(scr_i, 6),
+            "expected_net_usd_day": round(net_i, 6),
+            "marginal_yield_per_dollar": round(marg_next, 6),
+            "cluster_key": it["cluster_key"],
+            "k_eff": round(it["k_eff"], 4),
+            "fortress_armor_ratio": it["fortress_armor_ratio"],
+            "dynamic_p_fill_scratch": it["dynamic_p_fill_scratch"],
+        }
+        allocs.append(rec)
+        by_mid[it["market_id"]] = rec
+    allocs.sort(key=lambda a: (-a["expected_net_usd_day"], a["market_id"]))
+    return {
+        "allocations": allocs,
+        "by_market_id": by_mid,
+        "total_expected_net_usd_day": round(best_ev, 6),
+        "total_allocated_usd": round(tot_alloc_usd, 4),
+        "slots_allocated": len(allocs),
+    }
 
 
 # ============================================================================
@@ -2131,7 +4715,7 @@ def optimize_post_clinch_queue_jump_and_recycle(
     """
     init_tick_reg = "COARSE_01_PRE_FLIP_WINDOW" if (force_coarse_01_tick or winner_book.tick_size >= 0.009) else "FINE_001_TICK"
     ok_s, rsn_s = check_v8_market_safety_guard(market_ids=(market_id,), uma_statuses=(uma_status,))
-    vm_hurdle = compute_vm_hurdle_bps_per_hr(reconciled_nav_usd)
+    vm_hurdle = 0.0
     if not ok_s:
         return PostClinchVelocityPlan(
             market_id=market_id, winner_side=winner_side, eligible=False, veto_reason=rsn_s,
@@ -2674,6 +5258,15 @@ async def _a124__scan_frontier_v3_sleeves(self: Any, opps_out: List[Dict[str, An
                 fee_exponent_b=float(lb_s.get("fee_exponent", 1.0)),
                 max_box_cost_net=0.992, min_shares=6, min_box_notional_usd=5.5,
             )
+            if not w_sb.get("filled"):
+                w_sb = walk_equal_shares_dominance_box(
+                    bka_s.get("asks") or [], bkb_s.get("asks") or [],
+                    BANKROLL_TICKETS["T100"]["SP4_SUBPERIOD_CLINCH_AND_PROP_EXPANSION"],
+                    float(la_s["fee_rate"]), float(lb_s["fee_rate"]),
+                    fee_exponent_a=float(la_s.get("fee_exponent", 1.0)),
+                    fee_exponent_b=float(lb_s.get("fee_exponent", 1.0)),
+                    max_box_cost_net=0.992, min_shares=5, min_box_notional_usd=5.0,
+                )
             if w_sb.get("filled"):
                 dk_sb = f"SP4_SUB_{la_s['market_id']}_{lb_s['market_id']}"
                 opps_out.append({
@@ -2689,9 +5282,29 @@ async def _a124__scan_frontier_v3_sleeves(self: Any, opps_out: List[Dict[str, An
                     and la_s.get("market_id") != lb_s.get("market_id")
                     and 0.0 < (float(sbx["close_ts"]) - now) <= 259200.0
                 ):
+                    def _extract_sp4_strike(leg_d: Mapping[str, Any], default_val: float) -> float:
+                        for k_st in ("strike", "line", "threshold", "margin"):
+                            rv = leg_d.get(k_st)
+                            if rv is not None and str(rv).strip() != "":
+                                try:
+                                    return float(rv)
+                                except (TypeError, ValueError):
+                                    pass
+                        m_num = re.search(r"([+-]?\d+(?:\.\d+)?)", str(leg_d.get("label") or ""))
+                        if m_num:
+                            try:
+                                return float(m_num.group(1))
+                            except ValueError:
+                                pass
+                        return default_val
+
+                    _sp4_ka = _extract_sp4_strike(la_s, 0.5)
+                    _sp4_kb = _extract_sp4_strike(lb_s, _sp4_ka + 1.0)
+                    _sp4_klow = min(_sp4_ka, _sp4_kb)
+                    _sp4_khigh = max(_sp4_ka, _sp4_kb) if abs(_sp4_kb - _sp4_ka) > 1e-6 else (_sp4_klow + 0.5)
                     self.emit_live_two_leg_box_candidate(
                         sleeve_source="SP4_SUBPERIOD_CLINCH_AND_PROP_EXPANSION",
-                        box_type="NBA_DOMINANCE",
+                        box_type="SPORTS_CORRIDOR",
                         asset="NBA",
                         dedupe_key=dk_sb,
                         leg_a=la_s,
@@ -2700,8 +5313,8 @@ async def _a124__scan_frontier_v3_sleeves(self: Any, opps_out: List[Dict[str, An
                         bk_b=bkb_s,
                         close_ts=float(sbx["close_ts"]),
                         now_ts=now,
-                        k_low=float(la_s.get("strike") or 100.0),
-                        k_high=float(lb_s.get("strike") or 101.0),
+                        k_low=_sp4_klow,
+                        k_high=_sp4_khigh,
                     )
                 await self.open_shadow_two_leg_box(
                     "SP4_SUBPERIOD_CLINCH_AND_PROP_EXPANSION", dk_sb, "NBA_SUBPERIOD",
@@ -2860,11 +5473,12 @@ async def _a124__scan_frontier_v3_sleeves(self: Any, opps_out: List[Dict[str, An
                 })
                 _lp1_nf_start_ts = self._resolve_lp1_game_start_ts(nfl_b)
                 _lp1_nf_in_play = bool(_lp1_nf_start_ts > 0.0 and now >= (_lp1_nf_start_ts - 60.0))
+                _lp1_nf_cap = 0.992 if max(float(la_nf["fee_rate"]), float(lb_nf["fee_rate"])) == 0.0 else 0.990
                 if (
                     not _lp1_nf_in_play
                     and self._can_emit_zero_loss_math_live("LP1_NFL_EXACT_MARGIN_AND_ML_SPREAD_BOX", float(nbx["close_ts"]), now)
                     and float(nbx.get("min_payout", 1.0)) >= 1.0 - 1e-6
-                    and float(w_nf["box_cost_net"]) <= 0.988
+                    and float(w_nf["box_cost_net"]) <= _lp1_nf_cap
                     and la_nf.get("market_id") != lb_nf.get("market_id")
                     and 0.0 < (float(nbx["close_ts"]) - now) <= 604800.0
                 ):
@@ -2881,6 +5495,7 @@ async def _a124__scan_frontier_v3_sleeves(self: Any, opps_out: List[Dict[str, An
                         now_ts=now,
                         k_low=100.0,
                         k_high=101.0 if float(nbx.get("max_payout", 1.0)) > 1.05 else 100.0,
+                        max_box_cost_override=_lp1_nf_cap,
                         extra_fields={"game_start_ts": _lp1_nf_start_ts, "in_play_sports": _lp1_nf_in_play},
                     )
                 await self.open_shadow_two_leg_box(

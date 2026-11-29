@@ -3,7 +3,7 @@ Budget, Resource Allocation & Economic Justification Controller (`src/paa_os/bud
 
 Implements PAA Section 4.A.9 (Budget and Resource Management):
   - Tracks exact AI CLI invocations, input/output tokens, duration, and USD cost in `budget_ledger`.
-  - Tracks prorated VM compute & infrastructure costs so PAA measures true net operational profit.
+  - Tracks AI operational spend (`daily_infra_vm_cost_usd` kept at `0.0` for schema compatibility; VM cost removed per R3).
   - Enforces hard hourly and daily AI call & spend limits.
   - Enforces per-endpoint polling rate limits, bounded retries, exponential backoff,
     maximum simultaneous engineering jobs, and financial-value-based task gating.
@@ -111,10 +111,8 @@ class BudgetManager:
                 """
             ).fetchone()
 
-        # Prorated infrastructure cost for today (UTC hours elapsed * hourly VM rate)
-        hours_elapsed_today = now.hour + (now.minute / 60.0) + (now.second / 3600.0)
-        vm_hr_rate = float(self.b_cfg.get("prorated_vm_hourly_cost_usd", 0.0343))
-        infra_today_usd = round(hours_elapsed_today * vm_hr_rate, 4)
+        # R3: VM compute cost removed from operational P&L and budget calculations (retained at 0.0 for schema compatibility).
+        infra_today_usd = 0.0
 
         max_daily_calls = int(self.b_cfg.get("max_daily_ai_invocations", 96))
         max_hourly_calls = int(self.b_cfg.get("max_hourly_ai_invocations", 8))
@@ -137,8 +135,8 @@ class BudgetManager:
             "all_time_ai_cost_usd": all_ai_usd,
             "daily_input_tokens": int(day_row["in_tok"]) if day_row else 0,
             "daily_output_tokens": int(day_row["out_tok"]) if day_row else 0,
-            "daily_infra_vm_cost_usd": infra_today_usd,
-            "daily_total_ops_cost_usd": round(daily_ai_usd + infra_today_usd, 4),
+            "daily_infra_vm_cost_usd": 0.0,
+            "daily_total_ops_cost_usd": round(daily_ai_usd, 4),
             "budget_healthy": (
                 daily_calls < max_daily_calls
                 and hourly_calls < max_hourly_calls

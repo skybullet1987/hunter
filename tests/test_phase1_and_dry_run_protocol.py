@@ -33,6 +33,8 @@ for _opt_net_mod in ("requests", "aiohttp"):
         _stub.TCPConnector = lambda **kw: kw  # type: ignore[attr-defined]
         sys.modules[_opt_net_mod] = _stub
 
+import tests  # noqa: F401
+
 import scripts.polymarket_daily_projections as daily_proj
 import src.polymarket_research.alpha_124_shadow_daemon as a124
 from src.polymarket_research.cross_venue_dry_run_protocol import (
@@ -373,6 +375,23 @@ class TestPhase1LocalActionsAndDryRunProtocol(unittest.TestCase):
                 self.assertEqual(len(daemon.open_positions), 1)
 
             asyncio.run(_verify())
+
+
+_PM_DATA_ISO = None
+
+
+def setUpModule() -> None:
+    global _PM_DATA_ISO
+    import tests as _tests_pkg
+
+    _PM_DATA_ISO = _tests_pkg.PolymarketDataIsolation().enter()
+
+
+def tearDownModule() -> None:
+    global _PM_DATA_ISO
+    if _PM_DATA_ISO is not None:
+        _PM_DATA_ISO.exit()
+        _PM_DATA_ISO = None
 
 
 if __name__ == "__main__":

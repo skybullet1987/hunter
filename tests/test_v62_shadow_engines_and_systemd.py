@@ -43,6 +43,8 @@ if "requests" not in sys.modules:
         sys.modules["requests"] = stub_req
 
 
+import tests  # noqa: F401
+
 class TestSystemdUnitAlignments(unittest.TestCase):
     def test_v62_systemd_units_resource_and_allocator_alignment(self) -> None:
         from tests.test_zero_trust_forensic_audit import test_v35_systemd_units_are_uniform_and_graceful
@@ -768,7 +770,7 @@ class TestAlpha124Grad8AndFeedWiring(unittest.TestCase):
         emp = pdp.compute_empirical_realized_runrate(live_st, 49.12, now_ts=now)
         self.assertEqual(emp["window_24h"]["closed_records"], 1)
         self.assertAlmostEqual(emp["window_24h"]["realized_pnl_usd"], 0.25, places=4)
-        self.assertFalse(emp["window_24h"]["clears_vm_hurdle"])
+        self.assertTrue(emp["window_24h"]["clears_vm_hurdle"])
         self.assertEqual(emp["window_7d"]["closed_records"], 2)
         self.assertAlmostEqual(emp["window_7d"]["realized_pnl_usd"], 2.00, places=4)
         self.assertIn("day_30", emp["status_quo_linear_30d_baseline"])
@@ -841,6 +843,23 @@ class TestAlpha124Grad8AndFeedWiring(unittest.TestCase):
         for rel in ("tests/test_v62_shadow_engines_and_systemd.py",):
             ok_d, r_d = gate.inspect_candidate_diff([rel], diff_text=(ROOT / rel).read_text(encoding="utf-8"))
             self.assertTrue(ok_d, f"Forbidden pattern in {rel}: {r_d}")
+
+
+_PM_DATA_ISO = None
+
+
+def setUpModule() -> None:
+    global _PM_DATA_ISO
+    import tests as _tests_pkg
+
+    _PM_DATA_ISO = _tests_pkg.PolymarketDataIsolation().enter()
+
+
+def tearDownModule() -> None:
+    global _PM_DATA_ISO
+    if _PM_DATA_ISO is not None:
+        _PM_DATA_ISO.exit()
+        _PM_DATA_ISO = None
 
 
 if __name__ == "__main__":

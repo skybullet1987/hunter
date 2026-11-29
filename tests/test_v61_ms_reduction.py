@@ -6,6 +6,14 @@ import time
 import unittest
 from pathlib import Path
 
+import sys as _sys
+from pathlib import Path as _Path
+
+_REPO_ROOT_ISO = str(_Path(__file__).resolve().parents[1])
+if _REPO_ROOT_ISO not in _sys.path:
+    _sys.path.insert(0, _REPO_ROOT_ISO)
+import tests  # noqa: F401
+
 from src.polymarket_research.net_alpha_opportunity_engine import (
     compute_capital_efficiency_utility,
     publish_global_positions_shm,
@@ -259,6 +267,23 @@ class TestV61MsReduction(unittest.TestCase):
         )
         self.assertFalse(ok)
         self.assertIn("REJECT_CROSS_ASSET_CONFLICT", msg)
+
+
+_PM_DATA_ISO = None
+
+
+def setUpModule() -> None:
+    global _PM_DATA_ISO
+    import tests as _tests_pkg
+
+    _PM_DATA_ISO = _tests_pkg.PolymarketDataIsolation().enter()
+
+
+def tearDownModule() -> None:
+    global _PM_DATA_ISO
+    if _PM_DATA_ISO is not None:
+        _PM_DATA_ISO.exit()
+        _PM_DATA_ISO = None
 
 
 if __name__ == "__main__":

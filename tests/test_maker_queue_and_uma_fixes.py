@@ -15,6 +15,14 @@ S2 Fast-Gun Confinement, User-WS Post-Auth Keepalive, and PAA Ghost-Order Hygien
 
 from __future__ import annotations
 
+import sys as _sys
+from pathlib import Path as _Path
+
+_REPO_ROOT_ISO = str(_Path(__file__).resolve().parents[1])
+if _REPO_ROOT_ISO not in _sys.path:
+    _sys.path.insert(0, _REPO_ROOT_ISO)
+import tests  # noqa: F401
+
 import asyncio
 import json
 import sys
@@ -1537,7 +1545,16 @@ def test_user_ws_reconnects_on_silent_rx_blackhole(monkeypatch):
     conn_count = {"n": 0}
     second_pong = asyncio.Event()
     u = ws_mod.PolymarketUserWsCache(api_key="k", api_secret="s", api_passphrase="p", ws_url="wss://fake.example/ws/user")
-    u._rx_timeout_sec = 0.05
+    u._rx_timeout_sec = 0.15
+    orig_process = u.process_ws_payload
+
+    def _wrapped_process(payload: str):
+        res = orig_process(payload)
+        if conn_count["n"] >= 2 and payload == "PONG":
+            second_pong.set()
+        return res
+
+    monkeypatch.setattr(u, "process_ws_payload", _wrapped_process)
     monkeypatch.setattr(
         u,
         "_user_ping_loop",
@@ -1562,8 +1579,7 @@ def test_user_ws_reconnects_on_silent_rx_blackhole(monkeypatch):
             if self.idx == 1:
                 await asyncio.sleep(10.0)  # blackhole: never replies PONG -> triggers _rx_timeout_sec!
             while "PING" not in self.sent:
-                await asyncio.sleep(0.005)
-            second_pong.set()
+                await orig_sleep(0.005)
             await orig_sleep(0.005)
             return "PONG"
 

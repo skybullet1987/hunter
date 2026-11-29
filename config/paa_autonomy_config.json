@@ -64,7 +64,7 @@
     "est_cost_per_1k_output_tokens_flash_usd": 0.00060,
     "est_cost_per_1k_input_tokens_argon_usd": 0.00125,
     "est_cost_per_1k_output_tokens_argon_usd": 0.00500,
-    "prorated_vm_hourly_cost_usd": 0.0343,
+    "prorated_vm_hourly_cost_usd": 0.0,
     "research_job_timeout_sec": 180,
     "engineering_job_timeout_sec": 420,
     "qa_job_timeout_sec": 240,

@@ -436,7 +436,7 @@ def cmd_daily_report(args: argparse.Namespace) -> int:
         f"- **Verified On-Chain Realized Net PnL**: `${vf['realized_onchain_net_pnl_usd']:+.2f}`",
         f"- **Raw Ledger PnL vs Non-Cash Artifact Adj**: `${vf['raw_state_ledger_pnl_usd']:+.2f}` + `${vf['non_cash_unfilled_artifact_adj_usd']:+.2f}`",
         f"- **Fees & Slippage**: Fees `${vf['realized_fees_usd']:.2f}`, Est. Slippage `${vf['estimated_slippage_usd']:.2f}`",
-        f"- **Autonomous Operations Cost (24h)**: AI `${vf['research_ai_cost_usd']:.4f}` + VM Infra `${vf['daily_infra_vm_cost_usd']:.4f}`",
+        f"- **Autonomous Operations Cost (24h)**: AI `${vf['research_ai_cost_usd']:.4f}`",
         f"- **Net Economic Result After Ops**: `${vf['net_economic_profit_after_ops_usd']:+.2f}`",
         f"- **Simulated Non-Cash Benchmarks**: Zero-Loss Shadow T1000 `${vf['simulated_non_cash_benchmarks'].get('zero_loss_shadow_t1000_pnl_usd', 0.0):+.2f}` (`{vf['simulated_non_cash_benchmarks'].get('zero_loss_shadow_wins', 0)}W / 0L`, Legacy All-Sleeves `${vf['simulated_non_cash_benchmarks']['alpha124_shadow_t1000_pnl_usd']:+.2f}`), Paper OOS `${vf['simulated_non_cash_benchmarks']['paper_oos_validation_pnl_usd']:+.2f}` (`is_real_money=False`)",
     ]

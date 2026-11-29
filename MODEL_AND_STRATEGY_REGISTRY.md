@@ -233,8 +233,8 @@ The following matrix provides the definitive, complete catalog across all 94 ope
 | 24 | `FED1_CENTRAL_BANK_LP_BOX` | `MACRO` | **R0** | FOMC rate decision partition complete set | `stage_c_zero_loss_velocity.py` | **ACTIVE** | Exhaustive rate outcome set |
 | 25 | `AFF1_FROZEN_SUBPERIOD_COLLAPSE` | `MACRO` | **R0** | Subperiod collapse into parent market | `stage_c_zero_loss_velocity.py` | **ACTIVE** | Mathematical dominance verified |
 | 26 | `SP1_NBA_ZERO_FEE_BOX` | `SPORTS` | **R0** | NBA moneyline/spread 0%-fee complete set | `tradfi_sports_zero_fee_engine.py` | **ACTIVE** | Pre-game only (no 3s in-play delay) |
-| 27 | `SP3_SPORTS_CORRIDOR_DOMINANCE` | `SPORTS` | **R0** | Multi-outcome score corridor dominance | `stage_c_zero_loss_velocity.py` | **ACTIVE** | Pre-game; zero fee |
-| 28 | `LP_2A_COVER_FLOOR_COMPLETE_SET` | `LP` | **R0** | Floor-covered complete set LP lock | `stage_c_zero_loss_velocity.py` | **ACTIVE** | Max 2 slots; max 22% NAV |
+| 27 | `SP3_SPORTS_CORRIDOR_DOMINANCE` | `SPORTS` | **R0** | Multi-outcome score corridor dominance | `stage_c_zero_loss_velocity.py` | **ACTIVE** | Pre-game only (in-play blocked; `SP3_NFL_EXACT_MARGIN_AND_KEY_NUMBER_MIDDLE` PAUSED) |
+| 28 | `LP_2A_COVER_FLOOR_COMPLETE_SET` | `LP` | **R0** | Floor-covered complete set LP lock | `stage_c_zero_loss_velocity.py` | **PAUSED** | Paused live (`enable_v8_lp_2a_cover_floor_complete_set: false`, Domain A frozen per `PCL-039`) |
 | 29 | `MULTI_LEG_BUNDLE` | `ML` | **R1** | $\ge 3$ sequential CLOB legs bundle | `riskless_protocol_v2_expansion.py` | **QUARANTINED** | Blocked below $\$500$ NAV (D-007) |
 | 30 | `MULTI_LEG_RESIDUAL` | `ML` | **R1** | Legged-out execution residual management | `riskless_protocol_v2_expansion.py` | **ACTIVE** | Emergency salvage & unwind |
 | 31 | `S2_EXACT_TWAP_LOCK` | `S2` | **R1** | Real-time Pyth TWAP accumulator lock | `exact_twap_lock_engine.py` | **PAUSED** | Live paused; active in shadow |

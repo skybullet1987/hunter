@@ -64,7 +64,11 @@ def _make_harv(tmp: str, *, bankroll: float = 263.70) -> tuple[PolymarketLiveHar
             False,
         )
     )
-    harv = PolymarketLiveHarvester(dry_run=True)
+    with (
+        mock.patch.object(harv_mod, "DATA_DIR", Path(tmp)),
+        mock.patch.object(harv_mod, "STATE_FILE", Path(tmp) / "state.json"),
+    ):
+        harv = PolymarketLiveHarvester(dry_run=True)
     harv.state_file = Path(tmp) / "state.json"
     harv.dry_run = False
     harv.holistic_v5_live_mode = True
@@ -916,6 +920,7 @@ class TestV83HarvesterMachineGunAndBond1Fixes(unittest.IsolatedAsyncioTestCase):
             snap["riskless_boxes"] = {**snap.get("riskless_boxes", {}), "max_concurrent_intents_per_event": 1, "enable_event_slot_diversification": True}
             with (
                 mock.patch.object(harv_mod, "DATA_DIR", tmp_p),
+                mock.patch.object(harv_mod, "STATE_FILE", tmp_p / "state.json"),
                 mock.patch.object(type(GLOBAL_GOVERNANCE_MANAGER), "snapshot", new_callable=mock.PropertyMock, return_value=snap),
             ):
                 await harv._poll_d1_live_box_candidates(now_ts)
@@ -958,6 +963,23 @@ class TestV83HarvesterMachineGunAndBond1Fixes(unittest.IsolatedAsyncioTestCase):
             gate = PermissionGate(approvals_dir=empty_app)
             ok_gate, hits = gate.inspect_candidate_diff(changed_files, diff_text + "\n" + test_added)
             self.assertTrue(ok_gate, hits)
+
+
+_PM_DATA_ISO = None
+
+
+def setUpModule() -> None:
+    global _PM_DATA_ISO
+    import tests as _tests_pkg
+
+    _PM_DATA_ISO = _tests_pkg.PolymarketDataIsolation().enter()
+
+
+def tearDownModule() -> None:
+    global _PM_DATA_ISO
+    if _PM_DATA_ISO is not None:
+        _PM_DATA_ISO.exit()
+        _PM_DATA_ISO = None
 
 
 if __name__ == "__main__":

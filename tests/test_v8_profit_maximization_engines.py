@@ -9,12 +9,22 @@ temporal survival reversal traps, and `scripts/scan_v8_live_profit_opportunities
 
 from __future__ import annotations
 
+import sys as _sys
+from pathlib import Path as _Path
+
+_REPO_ROOT_ISO = str(_Path(__file__).resolve().parents[1])
+if _REPO_ROOT_ISO not in _sys.path:
+    _sys.path.insert(0, _REPO_ROOT_ISO)
+import tests  # noqa: F401
+
 import json
 import random
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
+import scripts.scan_v8_live_profit_opportunities as _scan_mod
 from scripts.scan_v8_live_profit_opportunities import analyze_v8_universe, main as run_scanner_cli
 from src.polymarket_research.detectors_microstructure_and_portfolio import FeeScheduleSpec
 from src.polymarket_research.universal_arb_verifier import OpportunityClass
@@ -179,7 +189,7 @@ class TestV8SafetyAndBookNormalization(unittest.TestCase):
             49.12, is_two_leg_opposing_box=False, existing_event_exposure_usd=5.00
         )
         self.assertAlmostEqual(cap_rem, 2.368, places=4)
-        self.assertAlmostEqual(compute_vm_hurdle_bps_per_hr(49.12), 6.9748, places=3)
+        self.assertEqual(compute_vm_hurdle_bps_per_hr(49.12), 0.0)
 
 
 class TestEngine1SynthSplitAndConvertRouter(unittest.TestCase):
@@ -820,7 +830,16 @@ class TestLiveScannerOfflineFixtureCLI(unittest.TestCase):
             fx_path = Path(tmp) / "fixture.json"
             out_path = Path(tmp) / "out.json"
             fx_path.write_text(json.dumps(fixture), encoding="utf-8")
-            rc = run_scanner_cli(["--offline-fixture", str(fx_path), "--output", str(out_path)])
+            _orig_resolve = _scan_mod._resolve_default_reconciled_nav_usd
+            _missing_state = Path(tmp) / "missing_live_harvester_state.json"
+            with mock.patch.object(
+                _scan_mod,
+                "_resolve_default_reconciled_nav_usd",
+                lambda state_path=_missing_state, fallback_nav_usd=47.38: _orig_resolve(
+                    state_path=_missing_state, fallback_nav_usd=fallback_nav_usd
+                ),
+            ):
+                rc = run_scanner_cli(["--offline-fixture", str(fx_path), "--output", str(out_path)])
             self.assertEqual(rc, 0)
             rep = json.loads(out_path.read_text(encoding="utf-8"))
             self.assertEqual(rep["baseline"]["d001_frozen_or_disputed_markets_blocked"], 1)
@@ -882,7 +901,7 @@ class TestLiveScannerOfflineFixtureCLI(unittest.TestCase):
         from src.polymarket_research.v8_profit_maximization_engines import LIVE_RECONCILED_NAV_USD
 
         self.assertAlmostEqual(LIVE_RECONCILED_NAV_USD, 263.8585, places=4)
-        self.assertAlmostEqual(compute_vm_hurdle_bps_per_hr(LIVE_RECONCILED_NAV_USD), 1.2984, places=3)
+        self.assertEqual(compute_vm_hurdle_bps_per_hr(LIVE_RECONCILED_NAV_USD), 0.0)
         self.assertAlmostEqual(
             compute_v8_reconciled_concentration_cap_usd(LIVE_RECONCILED_NAV_USD, is_two_leg_opposing_box=False),
             39.578775,

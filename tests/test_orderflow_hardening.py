@@ -27,6 +27,14 @@ Covers all deterministic order-flow invariants audited across:
 
 from __future__ import annotations
 
+import sys as _sys
+from pathlib import Path as _Path
+
+_REPO_ROOT_ISO = str(_Path(__file__).resolve().parents[1])
+if _REPO_ROOT_ISO not in _sys.path:
+    _sys.path.insert(0, _REPO_ROOT_ISO)
+import tests  # noqa: F401
+
 import asyncio
 import threading
 import time
@@ -1474,6 +1482,10 @@ def test_round2_polymarket_adversarial_qa_fixes(tmp_path, monkeypatch):
     books_d1[tok_l2] = {"bids": [{"price": "0.45", "size": "50"}], "asks": [{"price": "0.46", "size": "20"}]}
     monkeypatch.setitem(h.risk_config, "d1_min_depth_mult_gate", 5.0)
     monkeypatch.setitem(hv_mod.RISK_CONFIG, "d1_min_depth_mult_gate", 5.0)
+    monkeypatch.setattr(
+        "src.polymarket_research.riskless_protocol_v2_expansion.resolve_missing_opp_token_id",
+        lambda *a, **kw: "",
+    )
     h.maybe_execute_graduated_d1_box({
         "box_id": "D1_DEPTH_GATE", "dedupe_key": "D1_DG_1", "asset": "BTC", "box_type": "DOMINANCE",
         "corridor_bps": 8.0, "ts_unix": time.time(), "expiry_ts": time.time() + 180.0, "shares": 10,

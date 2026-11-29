@@ -8,6 +8,14 @@ Pure stdlib `unittest` suite (zero `pytest` dependency; runs locally via
 
 from __future__ import annotations
 
+import sys as _sys
+from pathlib import Path as _Path
+
+_REPO_ROOT_ISO = str(_Path(__file__).resolve().parents[1])
+if _REPO_ROOT_ISO not in _sys.path:
+    _sys.path.insert(0, _REPO_ROOT_ISO)
+import tests  # noqa: F401
+
 import asyncio
 import json
 import os
@@ -143,7 +151,10 @@ class TestV65RestoreAndOpsFixes(unittest.IsolatedAsyncioTestCase):
             async def _fake_refresh_collat() -> None:
                 return None
 
+            orig_sleep = asyncio.sleep
+
             async def _noop_sleep(_sec: float) -> None:
+                await orig_sleep(0)
                 return None
 
             async def _fake_fast_trigger(*_a: Any, **_kw: Any) -> None:
@@ -201,8 +212,11 @@ class TestV65RestoreAndOpsFixes(unittest.IsolatedAsyncioTestCase):
                 mem_maint_calls_2 += 1
                 return True
 
-            async def _fake_sleep_2(_sec: float) -> None:
+            async def _fake_sleep_2(sec: float) -> None:
                 nonlocal sleep_calls_2, halt_cancel_calls_2
+                await orig_sleep(0)
+                if sec > 1.5:
+                    return None
                 sleep_calls_2 += 1
                 halt_cancel_calls_2 = hv2.executor.cancel_all_orders.call_count
                 if sleep_calls_2 >= 2:
@@ -256,10 +270,14 @@ class TestV65RestoreAndOpsFixes(unittest.IsolatedAsyncioTestCase):
             def _fake_accounting_halt(*_a: Any, **_kw: Any) -> list[str]:
                 return ["PAA_ACCOUNTING_SAFEGUARD_HALT:mismatch"] if safeguard_active else []
 
+            orig_sleep = asyncio.sleep
             sleep_iters = 0
 
-            async def _fake_sleep(_sec: float) -> None:
+            async def _fake_sleep(sec: float) -> None:
                 nonlocal sleep_iters, safeguard_active
+                await orig_sleep(0)
+                if sec > 1.5:
+                    return None
                 sleep_iters += 1
                 if sleep_iters == 1:
                     # Simulate PAA accountant clearing ACCOUNTING_SAFEGUARD_ACTIVE.json on disk.
@@ -341,6 +359,7 @@ class TestV65RestoreAndOpsFixes(unittest.IsolatedAsyncioTestCase):
 
             with (
                 mock.patch.object(harv_mod, "DATA_DIR", td_p),
+                mock.patch.object(harv_mod, "STATE_FILE", td_p / "live_harvester_state.json"),
                 mock.patch.object(harv_mod, "D1_LIVE_CANDIDATES_FILE", cand_fp),
                 mock.patch.dict(
                     GLOBAL_GOVERNANCE_MANAGER.snapshot["riskless_boxes"],
@@ -526,6 +545,23 @@ class TestV65RestoreAndOpsFixes(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(summary["qa_passed"])
             self.assertEqual(summary["qa_mode"], "SWAPLESS_SMOKE_CHECK")
             self.assertIn("SWAPLESS_SAFE_STAGE_GATE_OK", summary["qa_output_tail"])
+
+
+_PM_DATA_ISO = None
+
+
+def setUpModule() -> None:
+    global _PM_DATA_ISO
+    import tests as _tests_pkg
+
+    _PM_DATA_ISO = _tests_pkg.PolymarketDataIsolation().enter()
+
+
+def tearDownModule() -> None:
+    global _PM_DATA_ISO
+    if _PM_DATA_ISO is not None:
+        _PM_DATA_ISO.exit()
+        _PM_DATA_ISO = None
 
 
 if __name__ == "__main__":

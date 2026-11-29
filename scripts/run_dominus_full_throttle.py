@@ -276,11 +276,11 @@ def _refresh_dashboard_wallet_telemetry(
         col3["cumulative_pure_riskless_live_net_pnl_usd"] = round(rl_pnl, 6)
         col3["cumulative_pure_riskless_fees_usd"] = round(rl_fees, 6)
 
-    vm_monthly = float(vm_cmp.get("vm_monthly_cost_usd") or col3.get("vm_monthly_cost_usd") or 24.67)
-    vm_daily = vm_monthly / 30.0
-    vm_hourly = vm_daily / 24.0
-    req_hr = (vm_hourly / max(1.0, live_cash)) * 10_000.0
-    req_day = req_hr * 24.0
+    vm_monthly = 0.0
+    vm_daily = 0.0
+    vm_hourly = 0.0
+    req_hr = 0.0
+    req_day = 0.0
     bps_est = float(col2.get("estimated_capital_efficiency_bps_per_hr_non_guaranteed") or 0.0)
     est_daily_yield = float(
         col2.get("estimated_daily_yield_on_live_cash_usd_non_guaranteed")
@@ -289,14 +289,14 @@ def _refresh_dashboard_wallet_telemetry(
     if bps_est > 0.0 and live_cash > 0.0:
         est_daily_yield = round((bps_est / 10_000.0) * 24.0 * live_cash, 6)
     col2["estimated_daily_yield_on_live_cash_usd_non_guaranteed"] = round(est_daily_yield, 6)
-    vm_cmp["vm_monthly_cost_usd"] = round(vm_monthly, 4)
-    vm_cmp["vm_daily_hurdle_usd"] = round(vm_daily, 6)
-    vm_cmp["vm_hourly_hurdle_usd"] = round(vm_hourly, 6)
-    vm_cmp["required_portfolio_bps_per_hr_at_live_cash"] = round(req_hr, 4)
-    vm_cmp["required_portfolio_bps_per_day_at_live_cash"] = round(req_day, 2)
-    vm_cmp["covers_vm_hurdle_at_live_cash"] = bool(est_daily_yield >= vm_daily)
-    vm_cmp["daily_surplus_or_deficit_vs_vm_at_live_usd"] = round(est_daily_yield - vm_daily, 6)
-    col3["vm_hurdle_bps_per_day_on_live_cash"] = round(req_day, 2)
+    vm_cmp["vm_monthly_cost_usd"] = 0.0
+    vm_cmp["vm_daily_hurdle_usd"] = 0.0
+    vm_cmp["vm_hourly_hurdle_usd"] = 0.0
+    vm_cmp["required_portfolio_bps_per_hr_at_live_cash"] = 0.0
+    vm_cmp["required_portfolio_bps_per_day_at_live_cash"] = 0.0
+    vm_cmp["covers_vm_hurdle_at_live_cash"] = True
+    vm_cmp["daily_surplus_or_deficit_vs_vm_at_live_usd"] = round(est_daily_yield, 6)
+    col3["vm_hurdle_bps_per_day_on_live_cash"] = 0.0
 
     tmp_path = dashboard_json_path.with_suffix(".json.tmp")
     tmp_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")

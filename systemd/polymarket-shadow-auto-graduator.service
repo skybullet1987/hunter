@@ -1,0 +1,21 @@
+[Unit]
+Description=Dominus 48h Shadow-to-Prod Auto-Graduator & Post-Graduation Rollback Watchdog
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/home/skybullet1987/quant_pipeline
+Environment="PYTHONPATH=/home/skybullet1987/quant_pipeline"
+Environment="PYTHONDONTWRITEBYTECODE=1"
+Environment="MALLOC_ARENA_MAX=2"
+Nice=15
+CPUWeight=20
+IOWeight=20
+MemoryHigh=120M
+MemoryMax=180M
+MemorySwapMax=0
+OOMScoreAdjust=700
+TimeoutStartSec=60
+ExecStart=/home/skybullet1987/quant_pipeline/venv/bin/python /home/skybullet1987/quant_pipeline/scripts/auto_graduate_shadow_winners.py --apply
+StandardOutput=journal
+StandardError=journal

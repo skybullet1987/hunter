@@ -7,6 +7,15 @@ import time
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
+from unittest.mock import patch
+
+import sys as _sys
+from pathlib import Path as _Path
+
+_REPO_ROOT_ISO = str(_Path(__file__).resolve().parents[1])
+if _REPO_ROOT_ISO not in _sys.path:
+    _sys.path.insert(0, _REPO_ROOT_ISO)
+import tests  # noqa: F401
 
 from src.paa_os.permissions import PermissionGate
 import src.polymarket_research.alpha_124_shadow_daemon as a124
@@ -912,43 +921,45 @@ class TestV9BridgeAndEngineSynergy(unittest.TestCase):
 
         # 2. `PolymarketDualFeed1HRecorder._maybe_write_fast_tick` CPU diet in `riskless_bus_only=True`
         with tempfile.TemporaryDirectory() as tmpdir:
-            fast_tick_p = Path(tmpdir) / "btc_1h_fast_tick.json"
-            rec = ptr.PolymarketDualFeed1HRecorder("BTC", riskless_bus_only=True)
-            rec.fast_tick_file = fast_tick_p
-            rec._fast_tick_enabled = True
-            rec.clob_ws_connected = True
-            rec.spot_price = 90_000.0
-            rec.futures_price = 90_010.0
-            rec.current_market = {
-                "market_id": "901001",
-                "condition_id": "0x901001",
-                "slug": "btc-1h-test",
-                "tokens": {"UP": "tok_up_1h", "DOWN": "tok_dn_1h"},
-                "up_id": "tok_up_1h",
-                "down_id": "tok_dn_1h",
-                "expiry_ts": time.time() + 1800.0,
-                "candle_close_ts": int(time.time() + 1800.0),
-            }
-            up_b = ptr.L2OrderBook("tok_up_1h")
-            dn_b = ptr.L2OrderBook("tok_dn_1h")
-            up_b.apply_snapshot([{"price": "0.54", "size": "50"}], [{"price": "0.56", "size": "50"}])
-            dn_b.apply_snapshot([{"price": "0.44", "size": "50"}], [{"price": "0.46", "size": "50"}])
-            rec.books = {"UP": up_b, "DOWN": dn_b}
+            now_box = [1_795_900_000.0]
+            with patch("time.time", side_effect=lambda: now_box[0]):
+                fast_tick_p = Path(tmpdir) / "btc_1h_fast_tick.json"
+                rec = ptr.PolymarketDualFeed1HRecorder("BTC", riskless_bus_only=True)
+                rec.fast_tick_file = fast_tick_p
+                rec._fast_tick_enabled = True
+                rec.clob_ws_connected = True
+                rec.spot_price = 90_000.0
+                rec.futures_price = 90_010.0
+                rec.current_market = {
+                    "market_id": "901001",
+                    "condition_id": "0x901001",
+                    "slug": "btc-1h-test",
+                    "tokens": {"UP": "tok_up_1h", "DOWN": "tok_dn_1h"},
+                    "up_id": "tok_up_1h",
+                    "down_id": "tok_dn_1h",
+                    "expiry_ts": now_box[0] + 1800.0,
+                    "candle_close_ts": int(now_box[0] + 1800.0),
+                }
+                up_b = ptr.L2OrderBook("tok_up_1h")
+                dn_b = ptr.L2OrderBook("tok_dn_1h")
+                up_b.apply_snapshot([{"price": "0.54", "size": "50"}], [{"price": "0.56", "size": "50"}])
+                dn_b.apply_snapshot([{"price": "0.44", "size": "50"}], [{"price": "0.46", "size": "50"}])
+                rec.books = {"UP": up_b, "DOWN": dn_b}
 
-            self.assertTrue(rec._maybe_write_fast_tick(force=True))
-            self.assertTrue(fast_tick_p.exists())
-            t_first = rec._last_fast_tick_write
+                self.assertTrue(rec._maybe_write_fast_tick(force=True))
+                self.assertTrue(fast_tick_p.exists())
+                t_first = rec._last_fast_tick_write
 
-            # Sub-1.5bps spot micro-tick (`+1.0` USD = `0.11 bps`) with unchanged `tob_version` skips rewrite even past throttle!
-            rec._last_fast_tick_write = time.time() - 0.25
-            rec.spot_price = 90_001.0
-            self.assertFalse(rec._maybe_write_fast_tick(force=False))
+                # Sub-1.5bps spot micro-tick (`+1.0` USD = `0.11 bps`) with unchanged `tob_version` skips rewrite even past throttle!
+                now_box[0] += 0.25
+                rec.spot_price = 90_001.0
+                self.assertFalse(rec._maybe_write_fast_tick(force=False))
 
-            # Changing top-of-book (`tob_version` bump) writes immediately past throttle!
-            rec._last_fast_tick_write = time.time() - 0.25
-            up_b.apply_price_changes([{"price": "0.55", "size": "40", "side": "BUY"}])
-            self.assertTrue(rec._maybe_write_fast_tick(force=False))
-            self.assertGreater(rec._last_fast_tick_write, t_first)
+                # Changing top-of-book (`tob_version` bump) writes immediately past throttle!
+                now_box[0] += 0.25
+                up_b.apply_price_changes([{"price": "0.55", "size": "40", "side": "BUY"}])
+                self.assertTrue(rec._maybe_write_fast_tick(force=False))
+                self.assertGreater(rec._last_fast_tick_write, t_first)
 
         # 3. Batched JSONL telemetry writes coalesce cleanly
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -1059,6 +1070,23 @@ class TestV9BridgeAndEngineSynergy(unittest.TestCase):
         ok_diff, violations = gate.inspect_candidate_diff(owned_files, diff_text)
         self.assertTrue(ok_diff, msg=f"PermissionGate violations on owned files: {violations}")
         self.assertEqual(violations, [])
+
+
+_PM_DATA_ISO = None
+
+
+def setUpModule() -> None:
+    global _PM_DATA_ISO
+    import tests as _tests_pkg
+
+    _PM_DATA_ISO = _tests_pkg.PolymarketDataIsolation().enter()
+
+
+def tearDownModule() -> None:
+    global _PM_DATA_ISO
+    if _PM_DATA_ISO is not None:
+        _PM_DATA_ISO.exit()
+        _PM_DATA_ISO = None
 
 
 if __name__ == "__main__":

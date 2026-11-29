@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """
-POLYMARKET MASTER DOSSIER & CODEBASE AGGREGATOR (COMPACT < 1MB EDITION)
-=======================================================================
+POLYMARKET MASTER DOSSIER & CODEBASE AGGREGATOR
+=============================================
 Compiles the Polymarket quantitative architecture, live vs paper vs shadow stats,
 forensic bug post-mortem, and all core production source modules into a single
-authoritative master review dossier with total file size strictly under 1 MB.
+authoritative master review dossier (unrestricted size per D-016).
 """
 
 import os
@@ -33,11 +33,11 @@ SUBSYSTEMS = [
     
     # Subsystem 2: Shadow Engines & Quantitative Sleeves
     ("2. Quantitative Alpha Sleeves & Shadow Research", [
-        ("src/polymarket_research/exp303_fast_unwind_shadow.py", "EXP-303 fast-unwind shadow engine comparing Policy A (hold to expiry), Policy B1 (taker unwind), and Policy B2 (maker scalp)."),
-        ("src/polymarket_research/exp303b_crypto_market_registry.py", "Canonical registry indexing Polymarket BTC/ETH 1h/15m strikes, token IDs, condition IDs, and Gamma metadata."),
-        ("src/polymarket_research/exp304_multi_asset_latency_engine.py", "Sleeve 2 multi-asset cross-venue latency engine exploiting BTC/ETH lead-lag across Binance and Polymarket."),
-        ("src/polymarket_research/exp306_expiry_boundary_engine.py", "Expiry boundary sniper trading ultra-late mispriced options under terminal probability decay."),
-        ("src/polymarket_research/exp308_queue_persistence_profiler.py", "Queue persistence profiler measuring fill probabilities and maker order queue decay on Polymarket CLOB."),
+        ("src/polymarket_research/alpha_124_shadow_daemon.py", "Unified Multi-Vertical Alpha-124 Shadow Daemon (Crypto, Weather METAR/HKO, Pyth, Sports, UMA Bonds, Frontier v2/v3/v4)."),
+        ("src/polymarket_research/riskless_protocol_v2_expansion.py", "Protocol V2 & Zero-Loss Frontier Expansion (NR_M1, RT_MONO1, BOND1/BOND2, LP_2A/LP_2B, Velocity Scorer)."),
+        ("src/polymarket_research/stage_c_zero_loss_velocity.py", "Stage C Pure-Riskless Velocity Recycler, Pre-Split Quarantine, and R1 Daily Loss Breaker."),
+        ("src/polymarket_research/execution_control_plane.py", "Unified Execution Control Plane, Dynamic Sizing, and R0/R1 Policy Enforcement."),
+        ("src/polymarket_research/sleeve_registry.py", "Canonical Disjoint Sleeve Registry and Riskless/Guarded Classification Metadata."),
         ("src/polymarket_research/pm_hwr_001/audit_and_baseline.py", "PM-HWR-001 research campaign baseline audit and accounting invariants verification."),
         ("src/polymarket_research/pm_hwr_001/audit_exp303_simulation.py", "Adversarial simulation audit stress-testing EXP-303 execution assumptions under adverse selection."),
         ("src/polymarket_research/pm_hwr_001/backtest_engine.py", "Comprehensive backtesting engine simulating Polymarket CLOB microstructure, fee drag, and fill probabilities."),
@@ -59,10 +59,10 @@ SUBSYSTEMS = [
         ("tests/test_polymarket_executor.py", "Master executor test suite verifying EIP-712 signing, order routing, fee math, and reconciliation invariants."),
         ("tests/test_polymarket_execution_parity.py", "Execution parity suite testing identical fill logic between live CLOB and paper trading engines."),
         ("tests/test_polymarket_refinements_production.py", "Production refinements suite validating sweet-spot price bands, depth ratios, and slippage guards."),
-        ("tests/test_opposite_breakout_salvage.py", "Opposite breakout salvage stop invariant tests validating early loss cutting under violent trend moves."),
+        ("tests/test_m1_profitability_and_execution_fixes.py", "M1 profitability, LP_2A/S2 pause, D1 sequential, async heartbeat, and R0 velocity unlock regression suite."),
         ("tests/test_polymarket_sleeve2_mutual_exclusion.py", "Mutual exclusion suite ensuring Sleeve 1 and Sleeve 2 cannot submit conflicting positions on identical markets."),
         ("tests/test_polymarket_post_loss_sizing_and_purge.py", "Post-loss sizing recovery and stale order purging test suite."),
-        ("tests/test_sleeve_2_trend_guard_and_reversals.py", "Trend guard and multi-hour trend alignment verification suite for Sleeve 2.")
+        ("tests/test_m2_policy_vm_cost_and_size_limit_removal.py", "M2 policy consistency, zero VM cost deduction, and bundle limit retirement regression suite.")
     ]),
     
     # Subsystem 5: Systemd Service Units
@@ -82,7 +82,7 @@ def clean_source(code: str) -> str:
 
 def generate_dossier():
     out_path = PIPELINE_ROOT / "polymarket_complete_codebase_dossier.md"
-    print(f"Generating Compact Master Dossier (< 1MB) at {out_path}...")
+    print(f"Generating Master Dossier at {out_path}...")
     
     lines = []
     
@@ -91,14 +91,13 @@ def generate_dossier():
     lines.append("")
     lines.append("**Document Classification**: Institutional Algorithmic Trading Architecture, Comparative Performance Review & Master Codebase Dossier  ")
     lines.append(f"**Snapshot Date**: {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S UTC')}  ")
-    lines.append("**Release Version**: Production Hardened Release 2.5.2 (Curated < 1MB Master Review Edition)  ")
+    lines.append("**Release Version**: DOMINUS v10.0 (`RISKLESS_PAA` / `SCALE` Tier Overhaul Edition)  ")
     lines.append(f"**Repository Root**: `{PIPELINE_ROOT}`  ")
-    lines.append("**Execution Node**: `quant-pipeline-finland` (`europe-north1-b`)  ")
+    lines.append("**Execution Node**: `quant-pipeline-finland` (`europe-north1-b`, `MemorySwapMax=0B`)  ")
     lines.append("**Network**: Polygon Mainnet (Chain ID: 137) | **CLOB Gateway**: `https://clob.polymarket.com`  ")
     lines.append("**Funder Deposit Wallet**: `0x013A2474454fBd8738cff6a7f204eF1bc377F4e9`  ")
-    lines.append("**Verified On-Chain CLOB Collateral**: **$91.67 USD** (L2 Verified Liquid Cash, 0 Open Positions)  ")
-    lines.append("**Current Operational State**: Circuit Breaker Active at $95.00 Equity Floor ($91.67 < $95.00)  ")
-    lines.append("**Target File Size**: **< 1.0 MB Strict Target** (Compliant for single-file LLM/ide review)  ")
+    lines.append("**Reconciled Financial Anchor**: **$263.94 USD** Liquid `pUSD` (Converged NAV = $263.94, 0 Open Positions)  ")
+    lines.append("**Current Operational State**: `RISKLESS_PAA` (`SCALE` Tier, Standing Pure-R0 Authorization per `LIVE_TRADING_MANDATE.md`)  ")
     lines.append("")
     lines.append("---")
     lines.append("")
@@ -118,7 +117,7 @@ def generate_dossier():
     # Section 1
     lines.append("## 1. Executive Summary & Strategic Architecture")
     lines.append("")
-    lines.append("This document serves as the **authoritative, single-file master review artifact** for the entire Polymarket algorithmic trading infrastructure within the `quant_pipeline` repository, curated to remain strictly **under 1 MB**.")
+    lines.append("This document serves as the **authoritative, single-file master review artifact** for the entire Polymarket algorithmic trading infrastructure within the `quant_pipeline` repository.")
     lines.append("")
     lines.append("### System Purpose & Alpha Vectors")
     lines.append("The system operates on **Polymarket (Polygon CLOB)** and executes high-probability statistical arbitrage and latency-directed shock harvesting on crypto prediction markets (primarily 1-hour and 15-minute Bitcoin and Ethereum Up/Down contracts).")
@@ -128,11 +127,11 @@ def generate_dossier():
     lines.append("- **Sleeve 2 (Multi-Asset Latency Engine - EXP-304/315)**: Trades early-to-mid candle horizons (1350s < TTE <= 3300s) on BTC and ETH contracts, exploiting cross-asset volatility spillover with a resting 0.99 maker limit exit or hold-to-maturity.")
     lines.append("- **Sleeve 3 (Macro Strike Shadow - EXP-316)**: Evaluates daily and weekly prediction markets, identifying structural underpricing in tail outcomes.")
     lines.append("")
-    lines.append("### Current System State (Oct 19, 2026)")
-    lines.append("- **On-Chain L2 Balance**: **$91.67 USD** liquid collateral on Polymarket CLOB.")
-    lines.append("- **Live Trades Executed**: 18 closed live positions (14 wins, 4 losses, 77.78% win rate).")
-    lines.append("- **Financial Result**: Realized PnL of **-$95.55 USD** from peak bankroll.")
-    lines.append("- **Circuit Breaker Status**: **HALTED**. At 05:00:10 UTC on Oct 19, 2026, total equity reached $91.67, which breached the `CIRCUIT_BREAKER_EQUITY_FLOOR` of $95.00. The automated kill-switch cancelled all resting orders and refused new order entries.")
+    lines.append("### Current System State (Reconciled 2026-11-16 UTC, DOMINUS v10.0)")
+    lines.append("- **Reconciled Wallet Cash**: **$263.94 USD** (`$263.941518`) liquid `pUSD` on Polygon (`0` open positions, `0` active disputes).")
+    lines.append("- **Converged NAV & Equity Tier**: **$263.94 USD** across all three NAV definitions (`SCALE` Tier, `RISKLESS_PAA` active).")
+    lines.append("- **Pure-Riskless Live Track Record**: `77W / 0L` (`100.0%` win rate), **+$17.9281** verified net P&L; retired directional sleeves (`-$73.3385`) permanently disabled.")
+    lines.append("- **Operational Mandate**: Standing Pure-R0 live promotion authorized under `LIVE_TRADING_MANDATE.md`; `LP_2A` & `S2` live paused (`PCL-039`), Domain B retired, host fixed on `kraken-finland` (`D-013`).")
     lines.append("")
     lines.append("---")
     lines.append("")
@@ -295,17 +294,11 @@ def generate_dossier():
         lines.append("---")
         lines.append("")
         
-    final_content = "\n".join(lines)
-    out_path.write_text(final_content, encoding="utf-8")
+    final_content = "\n".join(lines).rstrip("\n") + "\n"
+    out_path.write_text(final_content, encoding="utf-8", newline="\n")
     sz_bytes = out_path.stat().st_size
     print(f"Master Dossier successfully written: {out_path}")
-    print(f"Final Size: {sz_bytes} bytes ({sz_bytes / 1024:.1f} KB / {sz_bytes / 1024 / 1024:.3f} MB)")
-    if sz_bytes < 1000000:
-        print("SUCCESS: File size is strictly UNDER 1 MB (both decimal 1,000,000 bytes and binary 1,048,576 bytes)!")
-    elif sz_bytes < 1048576:
-        print("SUCCESS: File size is strictly under 1 MiB (1,048,576 bytes)!")
-    else:
-        print("WARNING: File size exceeds 1 MB!")
+    print(f"Final Size: {sz_bytes} bytes ({sz_bytes / 1024:.1f} KB / {sz_bytes / 1024 / 1024:.3f} MiB)")
 
 if __name__ == "__main__":
     generate_dossier()

@@ -11,11 +11,16 @@ this module is a 100% no-op for those packages.
 from __future__ import annotations
 
 import asyncio
+import atexit
 import contextlib
+import heapq
+import importlib
 import math
 import os
 from pathlib import Path
+import shutil
 import sys
+import tempfile
 import types
 from typing import Any, Optional
 
@@ -28,11 +33,97 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 SRC_DIR = REPO_ROOT / "src"
-if str(SRC_DIR) not in sys.path:
-    sys.path.insert(0, str(SRC_DIR))
 TESTS_DIR = REPO_ROOT / "tests"
 if str(TESTS_DIR) not in sys.path:
     sys.path.insert(0, str(TESTS_DIR))
+if str(SRC_DIR) not in sys.path:
+    sys.path.append(str(SRC_DIR))
+
+
+_SESSION_SANDBOX_DIR: Optional[str] = None
+
+
+def _purge_and_flush_async_telemetry() -> None:
+    """Purges non-file-pinned markout samples and flushes async telemetry/alert writers."""
+    eal_mod = sys.modules.get("src.polymarket_research.economic_attribution_ledger")
+    if eal_mod is not None:
+        sampler = getattr(eal_mod, "GLOBAL_MARKOUT_SAMPLER", None)
+        if sampler is not None and hasattr(sampler, "_lock") and hasattr(sampler, "_heap"):
+            try:
+                with sampler._lock:
+                    sampler._heap = [
+                        item for item in sampler._heap if item[3].get("dest_path") is not None
+                    ]
+                    heapq.heapify(sampler._heap)
+            except Exception:
+                pass
+
+    for mod_name, fn_name in (
+        ("src.polymarket_research.latency_trace", "flush"),
+        ("src.polymarket_research.economic_attribution_ledger", "flush_stage_b_telemetry"),
+        ("src.polymarket_research.polymarket_live_harvester", "flush_operational_alerts"),
+    ):
+        mod = sys.modules.get(mod_name)
+        if mod is not None:
+            fn = getattr(mod, fn_name, None)
+            if callable(fn):
+                try:
+                    fn(timeout=2.0)
+                except Exception:
+                    pass
+
+    naoe_mod = sys.modules.get("src.polymarket_research.net_alpha_opportunity_engine")
+    if naoe_mod is not None:
+        shm_cache = getattr(naoe_mod, "_SHM_READ_CACHE", None)
+        shm_lock = getattr(naoe_mod, "_SHM_CACHE_LOCK", None)
+        if isinstance(shm_cache, dict):
+            try:
+                if shm_lock is not None:
+                    with shm_lock:
+                        shm_cache.clear()
+                else:
+                    shm_cache.clear()
+            except Exception:
+                pass
+
+
+def _cleanup_session_data_sandbox() -> None:
+    global _SESSION_SANDBOX_DIR
+    _purge_and_flush_async_telemetry()
+    if _SESSION_SANDBOX_DIR:
+        shutil.rmtree(_SESSION_SANDBOX_DIR, ignore_errors=True)
+        _SESSION_SANDBOX_DIR = None
+
+
+def _install_session_data_sandbox() -> None:
+    """Session-level fallback sandbox preventing unisolated test runs from touching `data/polymarket/`."""
+    global _SESSION_SANDBOX_DIR
+    if os.getenv("POLYMARKET_LIVE_TEST", "").strip() == "1":
+        return
+    if _SESSION_SANDBOX_DIR is not None:
+        return
+    tmp = tempfile.mkdtemp(prefix="dominus_test_session_")
+    _SESSION_SANDBOX_DIR = tmp
+    p_sess = Path(tmp)
+    (p_sess / "telemetry").mkdir(parents=True, exist_ok=True)
+    (p_sess / "shm").mkdir(parents=True, exist_ok=True)
+    defaults = {
+        "POLYMARKET_DATA_DIR": str(p_sess),
+        "POLYMARKET_RESERVATIONS_PATH": str(p_sess / "inventory_reservations.json"),
+        "POLYMARKET_LEDGER_PATH": str(p_sess / "live_orders.jsonl"),
+        "POLYMARKET_ALERTS_FILE": str(p_sess / "critical_alerts.jsonl"),
+        "POLYMARKET_ALERTS_SUPPRESS_HTTP": "1",
+        "PM_TELEMETRY_DIR": str(p_sess / "telemetry"),
+        "PM_FAST_TICK_DIR": str(p_sess / "shm"),
+        "PM_SHADOW_TRACKER_FILE": str(p_sess / "shadow_tracker.jsonl"),
+        "PM_DAILY_PROJECTIONS_FILE": str(p_sess / "live_daily_projections.json"),
+    }
+    for k, v in defaults.items():
+        os.environ.setdefault(k, v)
+    atexit.register(_cleanup_session_data_sandbox)
+
+
+_install_session_data_sandbox()
 
 
 def _install_optional_stdlib_test_shims() -> None:
@@ -471,3 +562,188 @@ def _install_optional_stdlib_test_shims() -> None:
 
 
 _install_optional_stdlib_test_shims()
+
+
+class PolymarketDataIsolation:
+    """Module-level isolation for non-state data/polymarket/* telemetry, alert, SHM, and reservation files."""
+
+    def __init__(self) -> None:
+        self._tmp_dir: Optional[str] = None
+        self._saved_env: dict[str, Optional[str]] = {}
+        self._saved_attrs: list[tuple[Any, str, bool, Any]] = []
+        self._saved_class_reservations: Optional[dict[str, dict[str, Any]]] = None
+
+    def _save_and_set_attr(self, target: Any, attr: str, value: Any) -> None:
+        had_attr = hasattr(target, attr)
+        prev = getattr(target, attr, None) if had_attr else None
+        self._saved_attrs.append((target, attr, had_attr, prev))
+        setattr(target, attr, value)
+
+    def enter(self) -> "PolymarketDataIsolation":
+        tmp = tempfile.mkdtemp(prefix="dominus_pm_iso_")
+        self._tmp_dir = tmp
+        p_tmp = Path(tmp)
+        shm_dir = p_tmp / "shm"
+        tele_dir = p_tmp / "telemetry"
+        tele_dir.mkdir(parents=True, exist_ok=True)
+        shm_dir.mkdir(parents=True, exist_ok=True)
+        overrides = {
+            "POLYMARKET_DATA_DIR": str(p_tmp),
+            "POLYMARKET_RESERVATIONS_PATH": str(p_tmp / "inventory_reservations.json"),
+            "POLYMARKET_LEDGER_PATH": str(p_tmp / "live_orders.jsonl"),
+            "POLYMARKET_ALERTS_FILE": str(p_tmp / "critical_alerts.jsonl"),
+            "POLYMARKET_ALERTS_SUPPRESS_HTTP": "1",
+            "PM_TELEMETRY_DIR": str(tele_dir),
+            "PM_FAST_TICK_DIR": str(shm_dir),
+            "PM_SHADOW_TRACKER_FILE": str(p_tmp / "shadow_tracker.jsonl"),
+            "PM_DAILY_PROJECTIONS_FILE": str(p_tmp / "live_daily_projections.json"),
+            "POLYMARKET_IPC_SOCKET_NAME": f"pm_shock_iso_{os.getpid()}_{id(self) & 0xFFFF}",
+            "POLYMARKET_D1_IPC_SOCKET_NAME": f"pm_d1_iso_{os.getpid()}_{id(self) & 0xFFFF}",
+        }
+        for k, v in overrides.items():
+            self._saved_env[k] = os.environ.get(k)
+            os.environ[k] = v
+
+        # 1. polymarket_live_executor
+        try:
+            exec_mod = importlib.import_module("src.polymarket_research.polymarket_live_executor")
+            if hasattr(exec_mod, "POLYMARKET_DATA_DIR"):
+                self._save_and_set_attr(exec_mod, "POLYMARKET_DATA_DIR", p_tmp)
+            exec_cls = getattr(exec_mod, "PolymarketLiveExecutor", None)
+            if exec_cls is not None:
+                if hasattr(exec_cls, "RESERVATIONS_STATE_PATH"):
+                    self._save_and_set_attr(exec_cls, "RESERVATIONS_STATE_PATH", p_tmp / "inventory_reservations.json")
+                cls_res = getattr(exec_cls, "_class_reservations", None)
+                if isinstance(cls_res, dict):
+                    self._saved_class_reservations = {str(k): dict(v) for k, v in cls_res.items()}
+                    cls_res.clear()
+        except Exception:
+            pass
+
+        # 2. scripts.polymarket_daily_projections (keep LIVE_STATE_FILE untouched)
+        try:
+            proj_mod = importlib.import_module("scripts.polymarket_daily_projections")
+            if hasattr(proj_mod, "OUTPUT_JSON_FILE"):
+                self._save_and_set_attr(proj_mod, "OUTPUT_JSON_FILE", p_tmp / "live_daily_projections.json")
+            if hasattr(proj_mod, "LP_REWARDS_LEDGER_FILE"):
+                self._save_and_set_attr(proj_mod, "LP_REWARDS_LEDGER_FILE", p_tmp / "lp_rewards_ledger.json")
+        except Exception:
+            pass
+
+        # 3. scripts.shadow_rewards_arena
+        try:
+            sra_mod = importlib.import_module("scripts.shadow_rewards_arena")
+            if hasattr(sra_mod, "DEFAULT_LP_REWARDS_LEDGER_PATH"):
+                self._save_and_set_attr(sra_mod, "DEFAULT_LP_REWARDS_LEDGER_PATH", p_tmp / "lp_rewards_ledger.json")
+        except Exception:
+            pass
+
+        # 4. polymarket_live_harvester
+        try:
+            harv_mod = importlib.import_module("src.polymarket_research.polymarket_live_harvester")
+            for attr, val in (
+                ("DATA_DIR", p_tmp),
+                ("STATE_FILE", p_tmp / "live_harvester_state.json"),
+                ("PID_FILE", p_tmp / "live_harvester.pid"),
+                ("TRIGGER_FILE", p_tmp / "live_shock_triggers.jsonl"),
+                ("SHOCK_FILE", p_tmp / "shock_responses.jsonl"),
+                ("RESOLUTIONS_FILE", p_tmp / "finalized_market_resolutions.jsonl"),
+                ("COUNTERFACTUAL_CANDIDATES_FILE", p_tmp / "counterfactual_candidates.jsonl"),
+                ("SHADOW_PHASE3_4_FILE", p_tmp / "shadow_phase3_4_tracker.jsonl"),
+                ("D1_LIVE_CANDIDATES_FILE", p_tmp / "d1_live_box_candidates.jsonl"),
+                ("FAST_TICK_DIR", shm_dir),
+                ("FAST_TICK_SHM_DIR", shm_dir),
+                ("RECORDER_HEARTBEAT_FILES", [shm_dir / f"pm_fast_tick_{a}.json" for a in ("BTC", "ETH", "SOL")]),
+            ):
+                if hasattr(harv_mod, attr):
+                    self._save_and_set_attr(harv_mod, attr, val)
+        except Exception:
+            pass
+
+        # 5. alpha_124_shadow_daemon
+        try:
+            a124_mod = importlib.import_module("src.polymarket_research.alpha_124_shadow_daemon")
+            for attr, val in (
+                ("DATA_DIR", p_tmp),
+                ("MARKET_TELEMETRY_FILE", p_tmp / "alpha124_market_telemetry.jsonl"),
+                ("STATE_FILE", p_tmp / "alpha124_shadow_state.json"),
+                ("LOG_FILE", p_tmp / "alpha124_shadow.log"),
+                ("OPPS_FILE", p_tmp / "alpha124_live_opportunities.json"),
+                ("LIVE_POLYMARKET_DIR", p_tmp),
+                ("LIVE_ALPHA124_STATE_MIRROR_FILE", p_tmp / "alpha124_shadow_state_mirror.json"),
+                ("D1_LIVE_CANDIDATES_FILE", p_tmp / "d1_live_box_candidates.jsonl"),
+            ):
+                if hasattr(a124_mod, attr):
+                    self._save_and_set_attr(a124_mod, attr, val)
+        except Exception:
+            pass
+
+        # 6. polymarket_paper_trader
+        try:
+            pt_mod = importlib.import_module("src.polymarket_research.polymarket_paper_trader")
+            for attr, val in (
+                ("STATE_FILE", p_tmp / "paper_trader_state.json"),
+                ("SOL_SHADOW_STATE_FILE", p_tmp / "state_shadow_sol_v392.json"),
+                ("XRP_SHADOW_STATE_FILE", p_tmp / "state_shadow_xrp_v392.json"),
+                ("DEV_LEDGER_FILE", p_tmp / "paper_trading_dev_ledger.jsonl"),
+                ("VALIDATION_LEDGER_FILE", p_tmp / "paper_trading_validation_ledger.jsonl"),
+            ):
+                if hasattr(pt_mod, attr):
+                    self._save_and_set_attr(pt_mod, attr, val)
+        except Exception:
+            pass
+
+        # 7. audit_losing_trades
+        try:
+            alt_mod = importlib.import_module("audit_losing_trades")
+            for attr, val in (
+                ("DATA_DIR", p_tmp),
+                ("AUDIT_STATE_FILE", p_tmp / "forensic_audit_state.json"),
+                ("AUDIT_LOCK_FILE", p_tmp / "forensic_audit_state.lock"),
+                ("AUDIT_LEDGER_FILE", p_tmp / "forensic_audit_ledger.jsonl"),
+                ("WFO_HYPOTHESIS_QUEUE_FILE", p_tmp / "wfo_hypothesis_queue.jsonl"),
+            ):
+                if hasattr(alt_mod, attr):
+                    self._save_and_set_attr(alt_mod, attr, val)
+        except Exception:
+            pass
+
+        return self
+
+    def exit(self) -> None:
+        _purge_and_flush_async_telemetry()
+
+        exec_mod = sys.modules.get("src.polymarket_research.polymarket_live_executor")
+        if exec_mod is not None and hasattr(exec_mod, "PolymarketLiveExecutor"):
+            cls_res = getattr(exec_mod.PolymarketLiveExecutor, "_class_reservations", None)
+            if isinstance(cls_res, dict):
+                tmp_norm = os.path.normcase(os.path.abspath(self._tmp_dir)) if self._tmp_dir else ""
+                cls_res.clear()
+                if self._saved_class_reservations is not None:
+                    for k, v in self._saved_class_reservations.items():
+                        if tmp_norm and os.path.normcase(os.path.abspath(str(k))).startswith(tmp_norm):
+                            continue
+                        cls_res[k] = v
+        self._saved_class_reservations = None
+
+        for target, attr, had_attr, prev in reversed(self._saved_attrs):
+            try:
+                if had_attr:
+                    setattr(target, attr, prev)
+                else:
+                    delattr(target, attr)
+            except Exception:
+                pass
+        self._saved_attrs.clear()
+
+        for k, prev in self._saved_env.items():
+            if prev is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = prev
+        self._saved_env.clear()
+
+        if self._tmp_dir:
+            shutil.rmtree(self._tmp_dir, ignore_errors=True)
+            self._tmp_dir = None
+

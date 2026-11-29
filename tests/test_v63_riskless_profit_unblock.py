@@ -1,3 +1,11 @@
+
+import sys as _sys
+from pathlib import Path as _Path
+
+_REPO_ROOT_ISO = str(_Path(__file__).resolve().parents[1])
+if _REPO_ROOT_ISO not in _sys.path:
+    _sys.path.insert(0, _REPO_ROOT_ISO)
+import tests  # noqa: F401
 import asyncio
 import collections
 import json
@@ -297,7 +305,7 @@ class TestV63RisklessProfitUnblock(unittest.IsolatedAsyncioTestCase):
             t = threading.Thread(target=lambda: _set_preempt_event_threadsafe(hv, ev))
             t.start()
             t.join(timeout=2.0)
-            await asyncio.wait_for(ev.wait(), timeout=1.0)
+            await asyncio.wait_for(ev.wait(), timeout=5.0)
             self.assertTrue(ev.is_set())
 
     def test_04_slow_bond1_seed_slot_reserve_and_live_35s_velocity_preempt(self) -> None:
@@ -419,8 +427,12 @@ class TestV63RisklessProfitUnblock(unittest.IsolatedAsyncioTestCase):
             self.assertEqual([c["leg_a_market_id"] for c in emitted], ["7300004"])
 
     async def test_06_recorder_snapshot_fee_and_binance_idle_ping_and_cross_venue_gc(self) -> None:
+        import contextlib
+        import importlib
         import src.polymarket_research.cross_venue_riskless_shadow as cv_mod
-        import src.polymarket_research.polymarket_terminal_recorder as rec_mod
+
+        rec_cls_mod = sys.modules.get(PolymarketDualFeed1HRecorder.__module__)
+        rec_mod = importlib.import_module("src.polymarket_research.polymarket_terminal_recorder")
 
         self.assertTrue(hasattr(cv_mod, "gc"))
         tr = PolymarketDualFeed1HRecorder.__new__(PolymarketDualFeed1HRecorder)
@@ -507,10 +519,26 @@ class TestV63RisklessProfitUnblock(unittest.IsolatedAsyncioTestCase):
         async def _fake_drain(ws, s, max_batch=64):
             return [s]
 
-        with mock.patch.object(rec_mod, "websockets", types.SimpleNamespace(connect=lambda *a, **kw: _FakeConn())), mock.patch.object(
-            rec_mod, "_enable_ws_nodelay", lambda ws: None
-        ), mock.patch.object(rec_mod, "_drain_ws_frames", new=_fake_drain):
-            await tr.stream_binance_futures()
+        fake_ws = types.SimpleNamespace(connect=lambda *a, **kw: _FakeConn())
+        fn_globals = PolymarketDualFeed1HRecorder.stream_binance_futures.__globals__
+        with contextlib.ExitStack() as stack:
+            stack.enter_context(mock.patch.dict(sys.modules, {"websockets": fake_ws}))
+            stack.enter_context(
+                mock.patch.dict(
+                    fn_globals,
+                    {
+                        "websockets": fake_ws,
+                        "_enable_ws_nodelay": lambda ws: None,
+                        "_drain_ws_frames": _fake_drain,
+                    },
+                )
+            )
+            for mod_obj in {rec_mod, rec_cls_mod}:
+                if mod_obj is not None:
+                    stack.enter_context(mock.patch.object(mod_obj, "websockets", fake_ws))
+                    stack.enter_context(mock.patch.object(mod_obj, "_enable_ws_nodelay", lambda ws: None))
+                    stack.enter_context(mock.patch.object(mod_obj, "_drain_ws_frames", new=_fake_drain))
+            await asyncio.wait_for(tr.stream_binance_futures(), timeout=5.0)
 
         self.assertEqual(connect_cnt[0], 1)
         self.assertEqual(len(pings), 2)

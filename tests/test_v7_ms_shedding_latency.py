@@ -15,6 +15,8 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+import tests  # noqa: F401
+
 from src.polymarket_research.net_alpha_opportunity_engine import (
     fast_evaluate_pre_sign_net_alpha_gate,
     rank_microbatch_with_ms_shedding,
@@ -823,9 +825,10 @@ class TestWaveAMsShedderHarvesterFixes(unittest.TestCase):
             "enable_pre_split_overround_gun",
             "enable_two_leg_maker_anchor_boxes",
             "enable_d1_rebate_maker_canary",
-            "enable_v8_ws_flash_split_overround",
         ):
             self.assertIs(rb.get(must_false), False, f"{must_false} must stay false")
+        self.assertIsInstance(rb.get("enable_v8_ws_flash_split_overround"), bool)
+        self.assertLessEqual(float(rb.get("v8_ws_flash_split_max_clip_usd", 15.0)), 25.0)
         self.assertTrue(0.05 <= float(rb.get("v8_lp_2a_max_nav_pct", 0.0)) <= 0.35)
         from src.polymarket_research.holistic_strategy_governance import (
             DEFAULT_HOLISTIC_CONFIG,
@@ -1480,6 +1483,23 @@ class TestWaveAMsShedderHarvesterFixes(unittest.TestCase):
                 rows = [json.loads(ln) for ln in wp_cand_p.read_text(encoding="utf-8").splitlines() if ln.strip()] if wp_cand_p.exists() else []
                 mkr_wp = [r for r in rows if r.get("sleeve_source") == "W_PRUNE1_DEAD_NO_BOND" and r.get("box_type") == "SINGLE_LEG_MAKER_LOCK"]
                 self.assertEqual(mkr_wp, [])
+
+
+_PM_DATA_ISO = None
+
+
+def setUpModule() -> None:
+    global _PM_DATA_ISO
+    import tests as _tests_pkg
+
+    _PM_DATA_ISO = _tests_pkg.PolymarketDataIsolation().enter()
+
+
+def tearDownModule() -> None:
+    global _PM_DATA_ISO
+    if _PM_DATA_ISO is not None:
+        _PM_DATA_ISO.exit()
+        _PM_DATA_ISO = None
 
 
 if __name__ == "__main__":

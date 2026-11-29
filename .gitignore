@@ -39,6 +39,7 @@ backups/
 !config/polymarket_risk_config.json
 !config/polymarket_strategy_and_risk.json
 !config/paa_autonomy_config.json
+!config/hyperliquid_rv_config.json
 !ops/autonomy/state/agent_registry.json
 !ops/autonomy/state/backlog.json
 !ops/autonomy/state/cycle_history.json

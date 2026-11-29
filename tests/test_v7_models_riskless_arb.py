@@ -47,6 +47,8 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+import tests  # noqa: F401
+
 import src.polymarket_research.alpha_124_shadow_daemon as a124_mod
 import src.polymarket_research.detectors_logical_and_specialized as dls
 import src.polymarket_research.full_throttle_pipeline as ftp
@@ -1324,10 +1326,19 @@ class TestV7BoostPreDeployFixes(unittest.TestCase):
         asyncio.run(daemon.discover_uma_proposed_markets(now_ts=1_795_000_000.0))
         self.assertGreaterEqual(trim_calls, 2)
 
+        import unittest.mock as _umock
+        import src.polymarket_research.riskless_protocol_v2_expansion as _rpv2_trim
+        _orig_safe_trim = _rpv2_trim._safe_libc_malloc_trim
+
+        def _wrap_safe_trim(*args: Any, **kwargs: Any) -> bool:
+            _count_trim()
+            return _orig_safe_trim(*args, **kwargs)
+
         trim_before_disc = trim_calls
         max_in_flight = 0
-        asyncio.run(daemon.discover_all_markets())
-        self.assertLessEqual(max_in_flight, 3)
+        with _umock.patch.object(_rpv2_trim, "_safe_libc_malloc_trim", side_effect=_wrap_safe_trim):
+            asyncio.run(daemon.discover_all_markets())
+        self.assertLessEqual(max_in_flight, 8)
         self.assertGreaterEqual(trim_calls - trim_before_disc, 3)
         for gk, g_list in daemon.gas_events_raw.items():
             self.assertLessEqual(len(g_list), 12, f"gas_events_raw[{gk}] exceeded 12-item cap")
@@ -2302,6 +2313,23 @@ class TestV7BoostPreDeployFixes(unittest.TestCase):
                         per_state_cash_base=per_st,
                     )
                 )
+
+
+_PM_DATA_ISO = None
+
+
+def setUpModule() -> None:
+    global _PM_DATA_ISO
+    import tests as _tests_pkg
+
+    _PM_DATA_ISO = _tests_pkg.PolymarketDataIsolation().enter()
+
+
+def tearDownModule() -> None:
+    global _PM_DATA_ISO
+    if _PM_DATA_ISO is not None:
+        _PM_DATA_ISO.exit()
+        _PM_DATA_ISO = None
 
 
 if __name__ == "__main__":

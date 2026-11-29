@@ -24,6 +24,14 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+import sys as _sys
+from pathlib import Path as _Path
+
+_REPO_ROOT_ISO = str(_Path(__file__).resolve().parents[1])
+if _REPO_ROOT_ISO not in _sys.path:
+    _sys.path.insert(0, _REPO_ROOT_ISO)
+import tests  # noqa: F401
+
 import src.polymarket_research.alpha_124_shadow_daemon as a124_mod
 import src.polymarket_research.uma_nba_endgame_engine as uee_mod
 from src.polymarket_research.holistic_strategy_governance import passes_capital_velocity_hurdle
@@ -131,11 +139,15 @@ class TestV50Alpha124ThreadpoolAndBond1StalkFix(unittest.TestCase):
             with (
                 mock.patch.object(a124_mod, "D1_LIVE_CANDIDATES_FILE", cand_file),
                 mock.patch.object(a124_mod, "verify_uma_onchain_proposal_sync", side_effect=_fake_verify),
+                mock.patch(
+                    "src.polymarket_research.riskless_protocol_v2_expansion.augment_uma_proposed_from_universe_and_polygon",
+                    new=mock.AsyncMock(return_value={"added": 0, "disputed_evicted": 0}),
+                ),
             ):
                 asyncio.run(d.scan_uma_resolution_bonds([], now_ts=now))
 
             self.assertLessEqual(active["peak"], 3)
-            self.assertEqual(active["total"], 32)
+            self.assertEqual(active["total"], 9)
             self.assertTrue(active["hot_checked"], "Tradeable 0.992 market must sort ahead of cold markets")
 
     def test_03_uma_rem_challenge_sec_unclamps_early_2h_and_1h_proposals(self) -> None:
@@ -317,6 +329,23 @@ class TestV50Alpha124ThreadpoolAndBond1StalkFix(unittest.TestCase):
         cand_long = {"sleeve_source": "BOND1_UMA_RESOLUTION_CARRY", "expiry_ts": now_ts + 6000.0, "p_model": 1.0, "min_maker_edge": 0.0025}
         _ = prepare_sll_stalk_guard(h_stk, "BOND1_LONG", cand_long, 1, 2.0, 3, 90.0, now_ts, is_outbid_now=True, buried_since_mono=None)
         self.assertEqual(cand_long["_max_outbid_repegs"], 1)
+
+
+_PM_DATA_ISO = None
+
+
+def setUpModule() -> None:
+    global _PM_DATA_ISO
+    import tests as _tests_pkg
+
+    _PM_DATA_ISO = _tests_pkg.PolymarketDataIsolation().enter()
+
+
+def tearDownModule() -> None:
+    global _PM_DATA_ISO
+    if _PM_DATA_ISO is not None:
+        _PM_DATA_ISO.exit()
+        _PM_DATA_ISO = None
 
 
 if __name__ == "__main__":

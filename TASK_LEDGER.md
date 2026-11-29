@@ -1,5 +1,8 @@
 # Dominus v9.0 Master Campaign Task & Remediation Ledger
 
+> [!NOTE]
+> **Historical Snapshot — Superseded by R3 / `D-010` / `D-016` / `D-017` / `PCL-039` (`2026-11-29`):** Preserved for historical v5.0–v9.0 campaign task provenance (`T-007` `<1 MB`, `pytest.ini`). Under active `PCL-039`, `<1 MB` bundle caps are retired (`D-016`), VM costs are excluded (`$0.00`, `D-017`), and local `unittest` governs QA (`D-010`).
+
 **Last Reconciled:** `2026-11-16 00:47 UTC`  
 **Maintainer:** `@infra-release`, `@live-ops-audit`, Agent F (`@reliability`), Principal Orchestrator, `@governance-qa-audit` & `@ops-release`
 

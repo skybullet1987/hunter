@@ -4,6 +4,14 @@ Regression Test Suite for Zero-Trust Adversarial Forensic Code Audit (Categories
 Run via: venv/bin/pytest tests/test_zero_trust_forensic_audit.py -v
 """
 
+import sys as _sys
+from pathlib import Path as _Path
+
+_REPO_ROOT_ISO = str(_Path(__file__).resolve().parents[1])
+if _REPO_ROOT_ISO not in _sys.path:
+    _sys.path.insert(0, _REPO_ROOT_ISO)
+import tests  # noqa: F401
+
 import asyncio
 import json
 import time

@@ -1,5 +1,8 @@
 # Dominus Master Plan (v4.2 — Granular Profit-Gate & 18-Sub-Bracket Step-by-Step Engineering Edition): `$76.81` → `$50,000+` / `$100,000+`
 
+> [!NOTE]
+> **R3 / `D-013` / `D-016` / `D-017` / `PCL-039` Governance Supersession (`2026-11-29 UTC`):** Historical roadmap tables below reflect Nov 2026 multi-stage projections at time of authoring. Under active governing policy: (1) VM infrastructure costs are excluded (`$0.00`) from all P&L calculations and opportunity hurdles (Requirement R3 / `D-017`); (2) production focus is 100% Polymarket on fixed `kraken-finland` (`D-013`, Stage G cross-venue stopped); (3) `<1 MB` bundle size caps are retired (`D-016`); and (4) `d1_max_box_cost_net = 0.985` with `LP_2A`/`S2` paused and Domain B retired (`PCL-039`).
+
 > [!CAUTION]
 > **P0 Gate 0 — Operator, Entity & Multi-Venue Institutional Eligibility (Mandatory Pre-Condition Before Capital Scaling or Migration):**
 > 1. **Terms of Use Control Rule:** Server geography (`Finland`, `Sweden`, `Netherlands`, `Ireland`, `Tokyo`, or `London`) **never** overrides operator/beneficial-owner restrictions under Polymarket's August 11, 2026 Terms of Use (which restrict residents/entities in Ontario `CA-ON` under the April 2025 OSC settlement through at least April 2027, US on international `polymarket.com`, UK, NL, IE, FR, DE, etc., as well as trading *"under the direction or control of"* Restricted Persons), nor venue-specific Terms on `Limitless` (`US`, `UK`, `CA-ON`, `CA-AB`, `FR`, `DE`), `SX Bet` (`US`, `CA-ON`, `UK`, `FR`), or `Predict.fun` (`US`, `UK`, `FR`, `SG`, Mainland China).
@@ -48,15 +51,15 @@ flowchart LR
 
 ---
 
-## 3. Governing Economic Identity (Zero Double-Counting)
+## 3. Governing Economic Identity (Zero Double-Counting, VM Cost Excluded per R3)
 
-Every engineering, latency, and capital-allocation decision is evaluated strictly on **reconciled wallet-to-wallet net economics** (each revenue and cost term counted **exactly once**):
+Every engineering, latency, and capital-allocation decision is evaluated strictly on **reconciled wallet-to-wallet net economics** (each revenue and cost term counted **exactly once**, excluding VM infrastructure costs per Requirement R3 / `D-017`):
 
-$$\text{Net Economic PnL} = (\text{Ending Reconciled Equity} - \text{Starting Reconciled Equity} - \text{Net Deposits}) - \text{Cloud \& Data Infra Cost}$$
+$$\text{Net Economic PnL} = (\text{Ending Reconciled Equity} - \text{Starting Reconciled Equity} - \text{Net Deposits}) - \text{Research AI Spend}$$
 
 Decomposed across non-overlapping strategy attribution books $s \in \mathcal{S}$:
 
-$$\text{Net Economic PnL} = \sum_{s \in \mathcal{S}} \Big( \text{Gross Capture}_{s} - \text{Taker Fees}_{s} + \text{Paid Maker Rebates}_{s} + \text{Paid Liquidity/Holding Rewards}_{s} - \text{Partial-Basket Unwind Loss}_{s} - \text{On-Chain Gas}_{s} - \text{Adverse Markout}_{s} \Big) - \text{Fixed Infra Cost}$$
+$$\text{Net Economic PnL} = \sum_{s \in \mathcal{S}} \Big( \text{Gross Capture}_{s} - \text{Taker Fees}_{s} + \text{Paid Maker Rebates}_{s} + \text{Paid Liquidity/Holding Rewards}_{s} - \text{Partial-Basket Unwind Loss}_{s} - \text{On-Chain Gas}_{s} - \text{Adverse Markout}_{s} \Big) - \text{Research AI Spend}$$
 
 * **Rebates & Rewards Recognition Rule:** Maker rebates (`20%` `crypto_fees_v2` share) and `Q_min` / `4%` Holding Rewards are booked to realized equity **only when settled on-chain in `pUSD`/`USDC.e`** (estimated accruals are tracked separately as `Estimated Unsettled Rebates`).
 * **Seed-Scale Hurdle Reality (`US$76.81` / `~CA$107` Equity):** Even after cutting GCP burn from `CA$148/mo` to `~CA$72/mo` (`~US$51/mo`), fixed infrastructure requires `+66%/month` on a `$77` seed (or `+5.1%/month` at `$1,000`, and `0.05%/month` at `$100,000`). Therefore, **proving high `Net PnL per $1,000 Traded` and `Net PnL per Occupied Capital-Hour` comes strictly before adding fixed monthly cloud spend**.
@@ -180,7 +183,7 @@ Implemented in `src/polymarket_research/economic_attribution_ledger.py` and surf
 3. **Per-Sleeve Reconciled Economic Attribution Book:**
    * Tracks `trades`, `gross_capture_usd`, `taker_fees_usd`, `paid_maker_rebates_usd`, `est_unsettled_rebates_usd`, `paid_rewards_usd`, `partial_basket_unwind_loss_usd`, `gas_usd`, `adverse_markout_5s_usd`, `adverse_markout_30s_usd`, `occupied_capital_hours`, **`net_pnl_per_1000_usd`**, and **`net_pnl_per_capital_hour_usd`**.
 4. **10 Institutional North-Star KPIs in `scripts/dominus_command_center.py`:**
-   1. `Net Economic PnL ($)` *(reconciled wallet equity delta minus pro-rated infra cost)*
+   1. `Net Economic PnL ($)` *(reconciled wallet equity delta minus research AI spend; VM cost excluded per R3)*
    2. `Net Strategy PnL per $1,000 Traded ($)`
    3. `Net Profit per Occupied Capital-Hour ($/hr & bps/hr)`
    4. `Partial-Basket Unwind Bleed ($)`

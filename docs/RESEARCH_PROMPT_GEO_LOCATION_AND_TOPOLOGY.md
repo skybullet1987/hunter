@@ -3,7 +3,7 @@
 > Paste everything below the horizontal rule into your Deep Research agent (**Gemini Deep Research / OpenAI Deep Research / Claude Research**), or run directly in Antigravity with `/boost`.
 >
 > **Attach codebase context (optional but recommended for Stage 4 execution-path audit):**
-> 1. `polymarket_all_in_one.txt` (`< 1 MB` live stack bundle), **OR**
+> 1. `polymarket_all_in_one.txt` (live stack bundle — `<1 MB` bundle cap retired per `D-016`), **OR**
 > 2. Core files: `src/polymarket_research/polymarket_live_executor.py`, `src/polymarket_research/polymarket_terminal_recorder.py`, `src/polymarket_research/polymarket_live_harvester.py`, `Dominus_Finland_Browser.bat`
 
 ---

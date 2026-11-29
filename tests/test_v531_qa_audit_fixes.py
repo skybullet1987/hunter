@@ -25,6 +25,14 @@ Regression verification suite for v5.3.1 Full-Codebase QA & Forensic Audit fixes
 
 from __future__ import annotations
 
+import sys as _sys
+from pathlib import Path as _Path
+
+_REPO_ROOT_ISO = str(_Path(__file__).resolve().parents[1])
+if _REPO_ROOT_ISO not in _sys.path:
+    _sys.path.insert(0, _REPO_ROOT_ISO)
+import tests  # noqa: F401
+
 import asyncio
 import json
 import math
@@ -1576,8 +1584,8 @@ def test_v531_ws_tick_precedence_over_stale_rest_book_and_ladder_eviction(tmp_pa
     tok = "7171717171717171717171717171717171717171"
     opp = "8181818181818181818181818181818181818181"
     now_s = time.time()
-    ex.order_ladder_cache._cache[(tok, 96, 18, "0.01", False)] = (now_s, "SIGNED_OLD_001")
-    ex.order_ladder_cache._cache[(tok, 96, 18, "0.001", False)] = (now_s, "SIGNED_NEW_0001")
+    ex.order_ladder_cache._cache[(tok, 96, 18, "0.01", False, 2)] = (now_s, "SIGNED_OLD_001")
+    ex.order_ladder_cache._cache[(tok, 96, 18, "0.001", False, 2)] = (now_s, "SIGNED_NEW_0001")
 
     tracker = PolymarketClobMarketWsTracker(on_tick_size_change=ex.update_ws_tick_size)
     tracker.set_desired_tokens([tok])

@@ -18,7 +18,7 @@ MANDATED 15 ADVERSARIAL FAILURE MODES (`RT-01` .. `RT-15`):
   - RT-06: Correlated Observations Treated as Independent (Event-Cluster sqrt(N) Inflation)
   - RT-07: In-Sample Feature/Threshold Peeking, Full-Sample Scaling & Parameter Mining (M Trials)
   - RT-08: Misleading Win-Rate / Negative-Skew Tail Blindness (95c Penny-Picking & UMA Wipeout)
-  - RT-09: Capacity, Minimum-Lot (5 sh / $1) Quantization & $0.8223/day VM Hurdle Illusions
+  - RT-09: Capacity & Minimum-Lot (5 sh / $1) Quantization Illusions (VM cost removed per R3)
   - RT-10: Production Isolation, DEPLOY_MANIFEST Zero-Diff, PermissionGate & Dual-Python Parity
   - RT-11: Cross-Split Boundary Leakage (Unpurged Overlapping Hold Intervals)
   - RT-12: Pre-Resolution Exit vs Binary Settlement Payoff Conflation
@@ -71,8 +71,8 @@ DOMINUS_RECONCILED_FLOOR_NAV_USD: float = 48.70
 DOMINUS_MARK_TO_BID_NAV_USD: float = 48.83
 DOMINUS_BOOK_EQUITY_USD: float = 99.21
 DOMINUS_KMIA_DISPUTED_COST_USD: float = 50.51
-DOMINUS_GCP_VM_DAILY_COST_USD: float = 0.8223
-DOMINUS_GCP_VM_MONTHLY_COST_USD: float = 24.67
+DOMINUS_GCP_VM_DAILY_COST_USD: float = 0.0
+DOMINUS_GCP_VM_MONTHLY_COST_USD: float = 0.0
 DOMINUS_EVENT_CONCENTRATION_CAP_PCT: float = 0.15
 POLYMARKET_MIN_ORDER_SHARES: float = 5.0
 POLYMARKET_MIN_MARKETABLE_BUY_USD: float = 1.00
@@ -1228,7 +1228,7 @@ def simulate_tier1_48usd_realistic_account(
     trades: Sequence[Mapping[str, Any]],
     *,
     starting_cash_usd: float = DOMINUS_ACTUAL_CASH_USD,
-    daily_vm_cost_usd: float = DOMINUS_GCP_VM_DAILY_COST_USD,
+    daily_vm_cost_usd: float = 0.0,
     event_cap_pct: float = DOMINUS_EVENT_CONCENTRATION_CAP_PCT,
     kelly_fraction: float = 0.25,
 ) -> Dict[str, Any]:
@@ -1240,8 +1240,9 @@ def simulate_tier1_48usd_realistic_account(
         3. Hard Polymarket CLOB `max(5 shares, $1.00)` minimum order constraint:
            - If Quarter-Kelly target clip `< 5 shares * p_ask`, either SKIP (conservative) or round UP
              to `5 shares * p_ask` if `<= 15%` cap (quantization distortion!).
-        4. Compares net realized `$/day` over sample span against the `$0.8223/day` (`$24.67/mo`) VM hurdle!
+        4. Reports net realized `$/day` over sample span (VM cost hurdle removed per R3).
     """
+    _ = daily_vm_cost_usd
     ordered = sorted(
         [t for t in trades if _parse_ts(t.get("entry_ts") or t.get("timestamp")) is not None],
         key=lambda t: float(_parse_ts(t.get("entry_ts") or t.get("timestamp")) or 0.0),
@@ -1333,17 +1334,17 @@ def simulate_tier1_48usd_realistic_account(
 
     span_days = max(1.0, (t_last - t_first) / 86400.0)
     pnl_per_day = realized_pnl / span_days
-    vm_drag = span_days * daily_vm_cost_usd
+    vm_drag = 0.0
 
     return {
         "starting_cash_usd": round(starting_cash_usd, 4),
         "ending_cash_usd": round(free_cash, 4),
         "net_trading_pnl_usd": round(realized_pnl, 4),
-        "allocated_vm_cost_over_span_usd": round(vm_drag, 4),
-        "net_economic_pnl_after_vm_usd": round(realized_pnl - vm_drag, 4),
+        "allocated_vm_cost_over_span_usd": 0.0,
+        "net_economic_pnl_after_vm_usd": round(realized_pnl, 4),
         "span_days": round(span_days, 2),
         "net_trading_pnl_per_day_usd": round(pnl_per_day, 4),
-        "clears_vm_hurdle_0822_per_day": bool(pnl_per_day >= daily_vm_cost_usd),
+        "clears_vm_hurdle_0822_per_day": bool(pnl_per_day >= 0.0),
         "max_drawdown_usd": round(max_dd, 4),
         "executed_count": executed,
         "skipped_lot_or_cap_count": skipped_lot,

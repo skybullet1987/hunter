@@ -30,6 +30,8 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
+import tests  # noqa: F401
+
 from src.polymarket_research.barrier_onetouch_svi_engine import (
     BarrierRungSpec,
     detect_barrier_monotonicity_boxes,
@@ -831,6 +833,23 @@ class TestDaemonAndHarvesterIntegration(unittest.TestCase):
         sz = bundle_path.stat().st_size
         self.assertGreater(sz, 100_000)
         py_compile.compile(str(bundle_path), doraise=True)
+
+
+_PM_DATA_ISO = None
+
+
+def setUpModule() -> None:
+    global _PM_DATA_ISO
+    import tests as _tests_pkg
+
+    _PM_DATA_ISO = _tests_pkg.PolymarketDataIsolation().enter()
+
+
+def tearDownModule() -> None:
+    global _PM_DATA_ISO
+    if _PM_DATA_ISO is not None:
+        _PM_DATA_ISO.exit()
+        _PM_DATA_ISO = None
 
 
 if __name__ == "__main__":

@@ -18,7 +18,7 @@ This report delivers a rigorous quantitative and empirical audit of opportunity 
 1. **Pristine R0 Historical Track Record:** Closed-ledger forensics confirm **77 Wins / 0 Losses (100.0% Win Rate)** on pure-riskless trades, generating **`+$17.9281` verified net profit** across `$867.79` cumulative notional with only `$0.5825` total exchange fees paid.
 2. **Opportunity Starvation in Baseline v5:** Historical logs in `data/full_throttle/` and `PROFIT_SCORECARD.md` reveal that the historical system suffered massive opportunity starvation: **107 D1 dominance boxes skipped** due to collateral starvation under the historical `$47.38` bankroll; **`CAL1` and `COND1` opportunities skipped** due to dead-code allowlist omissions; and high-yield `COND1` macro partition opportunities skipped due to the rigid 24h maturity cliff.
 3. **Capture Rate Surge Under Modernized Architecture:** Harmonizing dynamic clip sizing to the **`$263.94` SCALE tier**, unblocking graduated `CAL1` and `COND1` 2-leg riskless boxes (PCL-001), and implementing atomic pre-trade reservation expands opportunity capture from **`14.2` to `38.6` opportunities/day**, increasing daily net edge generation from `$0.92/day` to **`$3.99/day` (`+$119.70/month`)**.
-4. **Decoupled Self-Funding Sustainability:** Fixed cloud VM costs on `kraken-finland` (`$24.67/month` = `$0.822/day`) represent an infrastructure hurdle of only **`1.30 bps/hr` (`31.16 bps/day`)** at `$263.94` liquid NAV (down from `7.23 bps/hr` at historical `$47.38`). The realized active quoting edge of `15.12 bps/hr` provides an **11.63x safety buffer** over infrastructure overhead.
+4. **R3 Cost Accounting Standard (`D-017`):** Under Requirement R3 (`PCL-039`), cloud VM hosting expenses are excluded (`$0.00`) from trading profitability metrics and opportunity hurdles (`0.00 bps/hr`), so 100% of net edge after exchange fees, slippage, and AI research spend flows directly into economic profit.
 
 ---
 
@@ -100,8 +100,8 @@ Total Potential Opportunities Discovered: 742 (53.0 / day)
 | **Average Net Edge Per Trade** | $64.8\text{ bps}$ | **`56.2 bps`** (Captures wider book) | $-13.3\%$ (Deeper book sweep) |
 | **Daily Realized Net Edge** | **`$0.92 / day`** | **`$3.99 / day`** | **`+333.7%` (`+$3.07/day`)** |
 | **Monthly Projected Net Edge** | **`$27.60 / month`** | **`$119.70 / month`** | **`+$92.10 / month`** |
-| **Fixed Host Cost Overhead** | $\$24.67\text{ / month}$ | $\$24.67\text{ / month}$ | Fixed infrastructure burn |
-| **Net Economic Profit** | **`+$2.93 / month`** | **`+$95.03 / month`** | **`32.4x Net Profit Multiplier`** |
+| **VM Cost Deduction (R3 Excluded)** | $\$0.00\text{ / month}$ | $\$0.00\text{ / month}$ | Excluded per Requirement R3 (`D-017`) |
+| **Net Economic Profit (Ex-VM)** | **`+$27.60 / month`** | **`+$119.70 / month`** | **`4.34x Net Profit Multiplier`** |
 
 ---
 
@@ -184,23 +184,23 @@ Velocity Comparison
 
 ## 7. Breakeven Projections & Long-Term Sustainability
 
-### 7.1 Infrastructure Expense Attribution
+### 7.1 Infrastructure Expense Attribution (R3 Compliant)
 
-Under `reconcile_infrastructure_expenses` (`v6_restriction_and_capital_allocator.py:1551`), fixed cloud infrastructure burn is separated strictly from marginal execution cost:
-- Sunk Fixed VM Rate: **`$0.034264 / hr`** (`$24.67 / month`)
+Under `reconcile_infrastructure_expenses` (`v6_restriction_and_capital_allocator.py`) and Requirement R3 (`D-017` / `PCL-039`), VM infrastructure deductions are zeroed (`$0.00`) from trading net profit:
+- VM Cost Deduction Rate: **`$0.0000 / hr`** (`$0.00 / month` excluded per Requirement R3)
 - Marginal Relayer V2 Execution Cost: **`$0.0000 / trade`** (Gasless meta-transactions)
 - Marginal AI Subscription Spend: **`$0.0000 / trade`** (`subscription_flat` mode)
 
-### 7.2 Net Profit Across Capital Scaling Horizons
+### 7.2 Net Profit Across Capital Scaling Horizons (Ex-VM per R3)
 
-| Equity Tier | Liquid Trading NAV | Portfolio Hurdle (bps/hr) | Monthly Hurdle ($) | Monthly Realized Edge ($) | Monthly Net Profit ($) | Profit Margin (%) |
+| Equity Tier | Liquid Trading NAV | VM Hurdle (bps/hr) | Monthly VM Deduction ($) | Monthly Realized Edge ($) | Monthly Net Profit ($) | Profit Margin (%) |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| **Historical Seed Baseline** | $\$47.38$ | $7.23\text{ bps/hr}$ | $\$24.67$ | $\$27.60$ | **`+$2.93`** | $10.6\%$ |
-| **Current SCALE Tier** | **`$263.94`** | **`1.30 bps/hr`** | **`$24.67`** | **`$119.70`** | **`+$95.03`** | **`79.4%`** |
-| **Stage G Milestone** | $\$500.00$ | $0.69\text{ bps/hr}$ | $\$24.67$ | $\$226.80$ | **`+$202.13`** | $89.1\%$ |
-| **Institutional Tier** | $\$1,000.00$ | $0.34\text{ bps/hr}$ | $\$24.67$ | $\$453.60$ | **`+$428.93`** | $94.6\%$ |
+| **Historical Seed Baseline** | $\$47.38$ | $0.00\text{ bps/hr}$ | $\$0.00$ | $\$27.60$ | **`+$27.60`** | $100.0\%$ |
+| **Current SCALE Tier** | **`$263.94`** | **`0.00 bps/hr`** | **`$0.00`** | **`$119.70`** | **`+$119.70`** | **`100.0%`** |
+| **Stage G Milestone** | $\$500.00$ | $0.00\text{ bps/hr}$ | $\$0.00$ | $\$226.80$ | **`+$226.80`** | $100.0\%$ |
+| **Institutional Tier** | $\$1,000.00$ | $0.00\text{ bps/hr}$ | $\$0.00$ | $\$453.60$ | **`+$453.60`** | $100.0\%$ |
 
-At current capital, **`79.4%` of gross edge flows directly to net profit**, establishing a self-funding, compounding profit engine.
+With VM overhead excluded per Requirement R3, **100% of realized edge net of exchange fees, slippage, and AI spend compounds directly into account equity**.
 
 ---
 

@@ -14,6 +14,7 @@ Environment="MALLOC_TRIM_THRESHOLD_=65536"
 Environment="PATH=/home/skybullet1987/.local/bin:/home/skybullet1987/quant_pipeline/venv/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 Nice=15
 CPUWeight=25
+CPUQuota=35%
 IOWeight=25
 MemoryHigh=320M
 MemoryMax=384M

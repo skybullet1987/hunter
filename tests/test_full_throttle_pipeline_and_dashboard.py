@@ -8,6 +8,14 @@ Uses Python 3.12 stdlib `unittest.TestCase` only (`D-010` swapless-safe).
 
 from __future__ import annotations
 
+import sys as _sys
+from pathlib import Path as _Path
+
+_REPO_ROOT_ISO = str(_Path(__file__).resolve().parents[1])
+if _REPO_ROOT_ISO not in _sys.path:
+    _sys.path.insert(0, _REPO_ROOT_ISO)
+import tests  # noqa: F401
+
 import gc
 import json
 from pathlib import Path
@@ -628,7 +636,7 @@ class TestFullThrottlePipelineAndDashboard(unittest.TestCase):
             self.assertIn("DOMINUS — RISKLESS FULL THROTTLE", md_txt)
             self.assertIn("Strictly Segregated Economic Accounting", md_txt)
             self.assertIn("$48.695132", md_txt)
-            self.assertIn("$24.67/month", md_txt)
+            self.assertNotIn("$24.67/month", md_txt)
             self.assertNotIn("\r\n", rendered_path.read_bytes().decode("utf-8"))
 
     def test_04_shared_orderbook_depth_never_double_counted(self) -> None:

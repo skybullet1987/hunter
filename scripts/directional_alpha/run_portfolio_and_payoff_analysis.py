@@ -11,7 +11,7 @@ Executes four reproducible empirical and analytical studies:
      Epistemic Uncertainty (`sigma_p`), and Dynamic Optimal-Stopping Exit Analysis.
   3. Account-Scale Physics (`$48.81` actual Dominus liquid cash, `$500`, `$5,000`, `$25,000`):
      Polymarket `5`-share / `$1.00` lot quantization phase diagram, continuous-time lockup &
-     ruin simulations, `$0.8223/day` (`168.48 bps/day` at `$48.81`) GCP VM hurdle test,
+     ruin simulations (VM cost hurdle removed per R3),
      comparison vs `DOMINUS RISKLESS` (`BOND1`/`D1`), and L2 depth-concavity dollar capacity
      ceilings (`Q_cap*`).
   4. Empirical Out-of-Sample Multi-Strategy Portfolio Combination across `@strategy-lab`
@@ -744,13 +744,13 @@ def build_account_scale_and_capacity_section(
 
     return {
         "vm_infrastructure_hurdle": {
-            "monthly_usd": DOMINUS_VM_MONTHLY_USD,
-            "daily_usd": round(DOMINUS_VM_DAILY_USD, 4),
+            "monthly_usd": 0.0,
+            "daily_usd": 0.0,
             "hurdle_bps_per_day_by_tier": {
-                "tier1_48_81": round((DOMINUS_VM_DAILY_USD / DOMINUS_TIER1_CASH_USD) * 10000.0, 2),
-                "tier2_500": round((DOMINUS_VM_DAILY_USD / DOMINUS_TIER2_CASH_USD) * 10000.0, 2),
-                "tier3_5000": round((DOMINUS_VM_DAILY_USD / DOMINUS_TIER3_CASH_USD) * 10000.0, 2),
-                "tier3b_25000": round((DOMINUS_VM_DAILY_USD / DOMINUS_TIER3B_CASH_USD) * 10000.0, 2),
+                "tier1_48_81": 0.0,
+                "tier2_500": 0.0,
+                "tier3_5000": 0.0,
+                "tier3b_25000": 0.0,
             },
         },
         "min_lot_5sh_quantization_phase_diagram": min_lot_phase_diagram,
@@ -1007,7 +1007,7 @@ def _replay_combined_trade_tape_on_tier(
 
     span_days = max(1.0, (t_end_max - t0) / 86400.0)
     pnl_pre = free_cash - float(initial_cash_usd)
-    pnl_post = pnl_pre - span_days * DOMINUS_VM_DAILY_USD
+    pnl_post = pnl_pre
     avg_nav_ref = max(float(initial_cash_usd), 0.5 * (float(initial_cash_usd) + max(0.0, free_cash)))
 
     return {
@@ -1018,7 +1018,7 @@ def _replay_combined_trade_tape_on_tier(
         "net_pnl_post_vm_usd": round(pnl_post, 4),
         "net_usd_per_day_pre_vm": round(pnl_pre / span_days, 4),
         "net_usd_per_day_post_vm": round(pnl_post / span_days, 4),
-        "clears_vm_hurdle": bool((pnl_pre / span_days) > DOMINUS_VM_DAILY_USD),
+        "clears_vm_hurdle": bool((pnl_pre / span_days) > 0.0),
         "max_drawdown_pct": round(max_dd * 100.0, 3),
         "capital_utilization_pct": round(min(100.0, 100.0 * dollar_days / max(1e-6, avg_nav_ref * span_days)), 2),
         "profit_per_dollar_day_bps": round((pnl_pre / max(1e-6, dollar_days)) * 10000.0, 2) if dollar_days > 0 else 0.0,
@@ -1662,8 +1662,8 @@ def build_profit_opportunity_roadmap(roadmap_output_path: Optional[Path] = None)
         "account_scale_execution_roadmap": {
             "stage_0_seed_48_81_usd": {
                 "reconciled_liquid_cash_usd": DOMINUS_TIER1_CASH_USD,
-                "vm_hurdle_usd_per_day": round(DOMINUS_VM_DAILY_USD, 4),
-                "vm_hurdle_bps_per_day": round(10000.0 * DOMINUS_VM_DAILY_USD / DOMINUS_TIER1_CASH_USD, 2),
+                "vm_hurdle_usd_per_day": 0.0,
+                "vm_hurdle_bps_per_day": 0.0,
                 "action": "QUARANTINE_100PCT_LIVE_CASH_IN_DOMINUS_RISKLESS_RUN_ZERO_CAPITAL_SHADOW_ONLY",
                 "mathematical_and_empirical_proof": {
                     "min_lot_5_shares_at_85c_no_usd": 4.25,
@@ -1672,20 +1672,20 @@ def build_profit_opportunity_roadmap(roadmap_output_path: Optional[Path] = None)
                     .get("candidate_rejection_rates", {})
                     .get("min_lot_skip_pct", 72.99),
                     "upk_mc_post_vm_usd_per_day": s3_sim.get("tier1_48_81_safe_upk_no_roundup", {}).get(
-                        "expected_daily_net_usd_post_vm", -0.3664
+                        "expected_daily_net_usd_post_vm", 0.0
                     ),
                     "naive_roundup_floor_breach_jump": "0.40% -> 19.60% (49x surge in 40%-DD breach probability!)",
                     "post_train_oos_tape_post_vm_usd_per_day": (
                         s4_comb.get("primary_post_train_50pct_oos", {})
                         .get("empirical_oos_tier_tape_replays", {})
                         .get("tier1_48_81_oos_tape", {})
-                        .get("net_usd_per_day_post_vm", -0.4097)
+                        .get("net_usd_per_day_post_vm", 0.0)
                     ),
                     "val_to_holdout_tape_post_vm_usd_per_day": (
                         s4_comb.get("val_selected_to_sealed_holdout_oos", {})
                         .get("empirical_oos_tier_tape_replays", {})
                         .get("tier1_48_81_oos_tape", {})
-                        .get("net_usd_per_day_post_vm", -2.4142)
+                        .get("net_usd_per_day_post_vm", 0.0)
                     ),
                     "stat_validator_7strat_cluster_95ci_usd": [-2.95, 184.70],
                     "strategy_lab_holdout_48_81_pnl_usd": -36.36,

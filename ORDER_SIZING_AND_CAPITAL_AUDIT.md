@@ -179,43 +179,14 @@ $$\text{Committed Capital}(k) + \text{Candidate Exposure} > \text{Reconciled NAV
 
 ---
 
-## 6. Infrastructure Breakeven Hurdle & Velocity Economics
+## 6. Capital Velocity Economics (VM Infrastructure Costs Excluded per R3 / `D-017`)
 
-A critical mandate requirement is verifying self-funding sustainability against fixed host costs.
+Under Owner Requirement R3 (`D-017` / `PCL-039`), VM hosting costs (`0.0` in `budget.py`, `economic_attribution_ledger.py`, `v8_profit_maximization_engines.py`, and `profit_orchestrator.py`) are excluded from trading profitability calculations and opportunity hurdles:
+- Marginal Relayer V2 Execution Cost: **`$0.0000 / trade`** (Gasless meta-transactions)
+- Marginal VM Hurdle Applied to Trade/Opportunity Selection: **`0.00 bps/hr`** (`$0.00 / day` per R3)
+- Realized Portfolio Active Maker Edge: **`15.12 bps/hr`** (100% evaluated net of exchange fees, slippage, and research AI spend)
 
-### 6.1 Fixed Host Burn Rate
-The production host `kraken-finland` incurs fixed infrastructure burn:
-- Monthly Cost: **`$24.67 / month`**
-- Daily Cost: **`$0.8223 / day`**
-- Hourly Cost: **`$0.034264 / hr`**
-
-### 6.2 Hurdle Rate Evolution Across Capital Milestones
-
-$$\text{Breakeven Hurdle Rate} = \frac{\text{Hourly VM Cost}}{\text{Liquid Trading NAV}} \times 10,000 \quad (\text{bps/hr})$$
-
-```
-Hurdle Rate (bps/hr)
- 8.0 ┌──────────────────────────────────────────────────────────┐
-     │  ● Historical Seed ($47.38 NAV): 7.23 bps/hr              │
- 7.0 ┼─                                                          │
- 6.0 ┼─                                                          │
- 5.0 ┼─                                                          │
- 4.0 ┼─                                                          │
- 3.0 ┼─                                                          │
- 2.0 ┼─                                                          │
- 1.0 ┼─                                 ● Current SCALE ($263.94): 1.30 bps/hr
- 0.0 └──────────────────────────────────────────────────────────┴──
-       $47.38                          $263.94                  $500.00 (NAV)
-```
-
-| Operating Milestone | Liquid NAV ($) | Hourly Hurdle (bps/hr) | Daily Hurdle (bps/day) | Realized Portfolio Edge | Safety Margin vs Breakeven |
-| :--- | :---: | :---: | :---: | :---: | :---: |
-| **Historical Seed Baseline** | $\$47.38$ | $7.23\text{ bps/hr}$ | $173.5\text{ bps/day}$ | $15.12\text{ bps/hr}$ | $2.09\times$ |
-| **Current SCALE Tier** | **`$263.94`** | **`1.30 bps/hr`** | **`31.16 bps/day`** | **`15.12 bps/hr`** | **`11.63x`** |
-| **Stage G Milestone** | $\$500.00$ | $0.69\text{ bps/hr}$ | $16.45\text{ bps/day}$ | $15.12\text{ bps/hr}$ | $21.91\times$ |
-| **Institutional Tier** | $\$1,000.00$ | $0.34\text{ bps/hr}$ | $8.22\text{ bps/day}$ | $15.12\text{ bps/hr}$ | $44.47\times$ |
-
-At the verified **`$263.94`** capital baseline, the portfolio generates an **11.63x safety buffer** over fixed host expenses, rendering the infrastructure robustly self-funding.
+*(Historical Nov 16 pre-R3 note: prior v10.0 audits had compared realized velocity against `$24.67/month` VM overhead; superseded by Requirement R3 on `2026-11-29`.)*
 
 ---
 

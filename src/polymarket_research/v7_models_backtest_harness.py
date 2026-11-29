@@ -11,7 +11,7 @@ Evaluates Baseline (`v6` pairwise / greedy-L1 / naive-maker) vs. `v7` Models:
 Combines BOTH:
   - Read-only Empirical Repo Registry Snapshot Audit (`data/universe/market_registry.sqlite3`)
   - Deterministic Multi-Regime Synthetic L2 Orderbook Replay & Multi-Tier Compounding Simulation
-    across `$48.70` seed, `$150`, `$500` post-D-007, and `$2,000` NAV tiers vs. `$0.8223/day` VM burn.
+    across `$48.70` seed, `$150`, `$500` post-D-007, and `$2,000` NAV tiers (VM cost removed per R3).
 
 STRICTLY enforces `D-005` (`min_state_net_payoff_usd >= 0` across every accepted trade) and `D-007`
 (`<= 15%` NAV concentration & `<$500` non-atomic `>= 3`-leg quarantine).
@@ -60,7 +60,7 @@ from src.polymarket_research.v7_polytope_marginal_arb import (
 )
 
 
-DAILY_VM_HURDLE_USD = 24.67 / 30.0  # $0.822333/day (`PROJECT_STATE.md` / `AGENTS.md`)
+DAILY_VM_HURDLE_USD = 0.0  # VM cost removed per R3
 
 
 @dataclass(frozen=True)
@@ -519,7 +519,7 @@ def run_deterministic_scenario_suite(*, max_budget_usd: float = 48.70) -> Dict[s
     tot_v7 = sum(r.v7_net_usd for r in rows)
     return {
         "nav_tier_usd": nav_f,
-        "daily_vm_hurdle_usd": round(DAILY_VM_HURDLE_USD, 4),
+        "daily_vm_hurdle_usd": 0.0,
         "all_zero_loss_invariants_verified": all(r.zero_loss_invariant_verified for r in rows),
         "baseline_total_net_usd": round(tot_base, 4),
         "v7_total_net_usd": round(tot_v7, 4),
@@ -588,7 +588,7 @@ def audit_repo_registry_v7_coverage(
 def project_multi_tier_7d_compounding() -> List[Dict[str, Any]]:
     """
     Reconciles projected 7-day carry across account NAV tiers using verified scenario edges & fill
-    probabilities against `kraken-finland` `$0.8223/day` (`$5.7563/7d`) infrastructure burn.
+    probabilities (VM cost removed per R3).
     """
     tiers = []
     for nav in (48.70, 150.0, 263.86, 500.0, 2000.0):
@@ -603,7 +603,7 @@ def project_multi_tier_7d_compounding() -> List[Dict[str, Any]]:
         # Conservative daily event arrival scaling (0.5 cycle/day on S1/S2/S3, 4/day on Maker S4/S5)
         daily_base = sum(r["baseline_net_usd"] * (4.0 if "MAKER" in r["scenario_id"] else 0.5) for r in elig_rows)
         daily_v7 = sum(r["v7_net_usd"] * (4.0 if "MAKER" in r["scenario_id"] else 0.5) for r in elig_rows)
-        req_bps_hr = round(10000.0 * DAILY_VM_HURDLE_USD / (24.0 * nav), 2)
+        req_bps_hr = 0.0
         tiers.append(
             {
                 "nav_usd": nav,
@@ -613,7 +613,7 @@ def project_multi_tier_7d_compounding() -> List[Dict[str, Any]]:
                 "v7_single_cycle_usd": round(v7_cycle, 4),
                 "projected_daily_base_usd": round(daily_base, 4),
                 "projected_daily_v7_usd": round(daily_v7, 4),
-                "vm_7d_coverage_pct_v7": round(100.0 * (daily_v7 * 7.0) / (DAILY_VM_HURDLE_USD * 7.0), 1),
+                "vm_7d_coverage_pct_v7": 0.0,
             }
         )
     return tiers

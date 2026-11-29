@@ -1,5 +1,8 @@
 # Dominus v5.0 Integrated QA, Zero-Trust & Regression Verification Evidence
 
+> [!NOTE]
+> **Historical Snapshot — Superseded by R3 / `D-010` / `D-016` / `D-017` / `PCL-039` (`2026-11-29`):** Preserved for historical Nov 11 `v5.0`/`v5.1` QA provenance (`<990 KB` / `<1 MB` bundle logs). Under active `PCL-039`, `<1 MB` bundle caps are retired (`D-016`) and VM costs are excluded (`$0.00`, `D-017`).
+
 **Verification Timestamp:** `2026-11-11 03:05 UTC` (v5.0 Baseline) | **`2026-11-11 07:17 UTC` (v5.1 Catalog Expansion & Full-Repo QA Deploy)**  
 **Author:** Agent F (`@reliability`) & Principal Orchestrator  
 **Target Environments:** `C:/Users/Anton/source/repos/Dominus` (Local Windows QA Runner) & `kraken-finland:/home/skybullet1987/quant_pipeline` (`203/203` Manifest Synced; Remote `pytest` Prohibited per `AGENTS.md` Rule 2)

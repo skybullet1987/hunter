@@ -104,7 +104,7 @@ Redesign `get_equity_tier_limits`, `apply_convex_payoff_sizing_cap`, and `Emerge
 Replace manual file edits + full service restarts with a clean operational lifecycle:
 * **Unified Strategy & Risk Config (`config/polymarket_strategy_and_risk.json`)**: single versioned schema for all live thresholds, sleeve toggles, price caps, TTE bounds, and capital-velocity floors, hot-reloaded atomically (`mtime` / `SIGHUP`) with strict schema validation and zero dropped WebSockets.
 * **Automated Weekly Purged-WFO -> Shadow Canary -> Live Promotion Pipeline**: exact CLI commands, statistical gates (`N`, `PF`, `Bootstrap 95% CI > 0`, `CPCV PBO`), and rollback triggers.
-* **Bundle & Test Invariants**: keep `polymarket_all_in_one.py` `< 1,000,000` bytes and `100%` green across `pytest`.
+* **Bundle & Test Invariants**: keep bundles AST-synchronized (`scripts/bundle_polymarket_all_in_one.py`, `<1 MB` cap retired per `D-016`) and `100%` green across local stdlib `unittest` (`D-010`).
 
 ---
 
@@ -116,7 +116,7 @@ Do NOT output vague advice or isolated micro-patches. Produce:
 3. **Unified Exit & Risk Engine Specification** (exact formulas + state transitions eliminating `$0.00` pin wipeouts and separating Directional vs Riskless risk budgets).
 4. **Sub-100ms Execution & Process Architecture Blueprint** (exact fixes in `polymarket_live_executor.py`, `polymarket_terminal_recorder.py`, and `polymarket_live_harvester.py` with projected ms budget per stage).
 5. **Config Hot-Reload & Governance Workflow** (exact JSON schema, hot-reload mechanism, WFO promotion/demotion automation, and dashboard updates).
-6. **Phased Implementation & Verification Checklist** (ordered Day-0 immediate changes -> Purged WFO validation -> atomic deployment on `kraken-finland` with `100%` `pytest` verification).
+6. **Phased Implementation & Verification Checklist** (ordered Day-0 immediate changes -> Purged WFO validation -> atomic deployment on `kraken-finland` with `100%` local stdlib `unittest` verification per `D-010`).
 
 ---
 

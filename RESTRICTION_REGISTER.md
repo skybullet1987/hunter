@@ -1,5 +1,8 @@
 # DOMINUS v5.0 — Comprehensive Internal & External Restriction Register (`RESTRICTION_REGISTER.md`)
 
+> [!NOTE]
+> **Historical Snapshot — Superseded by R3 / `D-010` / `D-016` / `D-017` / `PCL-039` (`2026-11-29`):** Preserved for historical v5.0 baseline provenance (`R-07` `<1 MB` bundle cap, `R-10` VM rate, `pytest` refs). Under active `PCL-039`, `<1 MB` caps are retired (`D-016`), VM costs are excluded (`$0.00`, `D-017`), and local `unittest` replaces `pytest` (`D-010`).
+
 **Campaign:** DOMINUS v5.0 Supreme Profit & Operational Freedom (Phase 1 / Requirement R2)  
 **Auditor:** Agent G (`@policy-auditor`)  
 **Audit Timestamp:** 2026-11-11 UTC  

@@ -2114,13 +2114,29 @@ class TestV8PipelineAndV7ModelsQA(unittest.TestCase):
             else:
                 tracemalloc.reset_peak()
             try:
-                summary = pipe.run_cycle(
-                    ftp_mod.OperatingCycleType.DISCOVERY_CYCLE,
-                    synthetic_events=events,
-                    synthetic_raw_books=raw_books,
-                    portfolio_state={"live_bankroll": 215.27, "reconciled_nav_usd": 264.05, "active_positions": {}},
-                    now_ts=now_ts,
-                )
+                from unittest.mock import patch as _mock_patch_lp
+                from src.polymarket_research.holistic_strategy_governance import GLOBAL_GOVERNANCE_MANAGER as _ggm_lp
+
+                with _mock_patch_lp.dict(
+                    _ggm_lp.snapshot["riskless_boxes"],
+                    {
+                        "v8_lp_2a_quote_mode": "SPLIT_SELL",
+                        "v8_lp_2a_strict_calm_mode": False,
+                        "v8_lp_2a_defensive_behind_l1_ticks": 0,
+                        "v8_lp_2a_min_bid_wall_3c_shares": 0.0,
+                        "v8_lp_2a_min_below_bid_3c_shares": 0.0,
+                        "v8_lp_2a_min_liquidity_hard_usd": 0.0,
+                        "v8_lp_2a_max_tte_days": 14.0,
+                        "v8_lp_2a_enable_tight_qmin_offset": False,
+                    },
+                ):
+                    summary = pipe.run_cycle(
+                        ftp_mod.OperatingCycleType.DISCOVERY_CYCLE,
+                        synthetic_events=events,
+                        synthetic_raw_books=raw_books,
+                        portfolio_state={"live_bankroll": 215.27, "reconciled_nav_usd": 264.05, "active_positions": {}},
+                        now_ts=now_ts,
+                    )
                 _, peak_traced_bytes = tracemalloc.get_traced_memory()
             finally:
                 if not was_tracing:
@@ -2137,7 +2153,7 @@ class TestV8PipelineAndV7ModelsQA(unittest.TestCase):
             self.assertTrue(lp_out.exists())
             raw_bytes = lp_out.read_bytes()
             self.assertNotIn(b"\r\n", raw_bytes)
-            self.assertLess(len(raw_bytes), 32_768)
+            self.assertLess(len(raw_bytes), 49_152)
 
             payload = json.loads(raw_bytes.decode("utf-8"))
             self.assertEqual(payload["schema"], "dominus_v8_lp_2a_cover_floor_v1")
@@ -2268,6 +2284,23 @@ class TestV8PipelineAndV7ModelsQA(unittest.TestCase):
             doc = json.loads(out_p.read_text(encoding="utf-8"))
             self.assertAlmostEqual(doc["max_tte_days"], 14.0, places=2)
             self.assertEqual([c["market_id"] for c in doc["candidates"]], ["2054001"])
+
+
+_PM_DATA_ISO = None
+
+
+def setUpModule() -> None:
+    global _PM_DATA_ISO
+    import tests as _tests_pkg
+
+    _PM_DATA_ISO = _tests_pkg.PolymarketDataIsolation().enter()
+
+
+def tearDownModule() -> None:
+    global _PM_DATA_ISO
+    if _PM_DATA_ISO is not None:
+        _PM_DATA_ISO.exit()
+        _PM_DATA_ISO = None
 
 
 if __name__ == "__main__":

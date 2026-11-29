@@ -1,5 +1,8 @@
 # DOMINUS v6.0 — Independent Quantitative Restriction Reassessment Register (`RESTRICTION_REGISTER_V6.md`)
 
+> [!NOTE]
+> **Historical Snapshot — Superseded by R3 / `D-010` / `D-016` / `D-017` / `PCL-039` (`2026-11-29`):** Preserved for historical Nov 11 v6.0 reassessment provenance. Under active `PCL-039`, VM infrastructure costs are excluded (`$0.00`, `D-017`), `<1 MB` bundle caps are retired (`D-016`), and `unittest` governs QA (`D-010`).
+
 **Campaign:** DOMINUS Restriction Register v6.0 Reassessment & Dynamic Capital Optimization  
 **Principal Auditor & Risk Architect:** Antigravity (`@principal-auditor`)  
 **Reassessment Timestamp:** `2026-11-11 UTC`  

@@ -20,6 +20,7 @@ from __future__ import annotations
 import asyncio
 from contextlib import contextmanager
 import copy
+from datetime import datetime, timedelta, timezone
 import importlib
 import json
 import math
@@ -38,7 +39,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 if str(REPO_ROOT / "scripts") not in sys.path:
-    sys.path.insert(0, str(REPO_ROOT / "scripts"))
+    sys.path.append(str(REPO_ROOT / "scripts"))
 
 import tests  # noqa: F401  # Ensures LibreOffice stdlib shims load on direct module invocation
 
@@ -169,11 +170,17 @@ def _make_canonical_market(
     tick_size: Optional[float] = 0.01,
     start_ts: Optional[float] = None,
     end_ts: Optional[float] = None,
-    end_date_iso: str = "2026-11-25T17:00:00Z",
+    end_date_iso: Optional[str] = None,
     tags: Tuple[str, ...] = ("crypto",),
 ):
     dls = _import_mod("src.polymarket_research.detectors_logical_and_specialized")
     now_s = time.time()
+    eff_end_ts = end_ts if end_ts is not None else now_s + 86400.0
+    eff_end_iso = (
+        end_date_iso
+        if end_date_iso is not None
+        else datetime.fromtimestamp(eff_end_ts, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    )
     return dls.CanonicalBinaryMarket(
         market_id=str(market_id),
         condition_id=condition_id or f"0xcond_{market_id}",
@@ -205,8 +212,8 @@ def _make_canonical_market(
         min_order_size=5.0,
         tick_size=tick_size,
         start_ts=start_ts if start_ts is not None else now_s - 3600.0,
-        end_ts=end_ts if end_ts is not None else now_s + 86400.0,
-        end_date_iso=end_date_iso,
+        end_ts=eff_end_ts,
+        end_date_iso=eff_end_iso,
         sports_market_type="",
         sports_line=None,
         tags=tags,
@@ -308,7 +315,7 @@ def _make_live_shape_harvester(
             "enable_auto_wrap_legacy_usdce_to_pusd": False,
         },
     }
-    h.state_path = tmp_dir / "live_harvester_state.json"
+    h.state_file = tmp_dir / "live_harvester_state.json"
     h._clob_open_orders_cache_path = tmp_dir / "dominus_clob_open_orders_cache.json"
     h._last_clob_open_orders_cache_write_ts = 0.0
     h._last_usdce_wrap_check_ts = time.time()
@@ -431,8 +438,15 @@ def _run_offline_cc_probe(
     }
     st.update(state_payload)
     (data_dir / "live_harvester_state.json").write_text(json.dumps(st), encoding="utf-8")
-    cache = dcc.SnapshotCache(host="kraken-finland", start_bg=False, local_root=str(tmp_dir))
-    raw_snap = cache.get(force=True)
+    saved_src_mods = {k: v for k, v in sys.modules.items() if k == "src" or k.startswith("src.")}
+    try:
+        cache = dcc.SnapshotCache(host="kraken-finland", start_bg=False, local_root=str(tmp_dir))
+        raw_snap = cache.get(force=True)
+    finally:
+        for _mk in [m for m in list(sys.modules.keys()) if m == "src" or m.startswith("src.")]:
+            if _mk not in saved_src_mods:
+                sys.modules.pop(_mk, None)
+        sys.modules.update(saved_src_mods)
     return dict(raw_snap.get("polymarket_live") or {})
 
 
@@ -552,6 +566,13 @@ def _live_strategies_by_sleeve(test_case: unittest.TestCase, snap: Mapping[str, 
     }
 
 
+def _dyn_date_label(now_s: float, days_ahead: int = 5, *, with_year: bool = False) -> str:
+    dt = datetime.fromtimestamp(float(now_s) + float(days_ahead) * 86400.0, timezone.utc)
+    if with_year:
+        return f"{dt.strftime('%b')} {dt.day}, {dt.year}"
+    return f"{dt.strftime('%b')} {dt.day}"
+
+
 def _make_aaa_gas_markets(
     now_s: float,
     *,
@@ -566,8 +587,10 @@ def _make_aaa_gas_markets(
     ask_week_no: float = 0.45,
     ask_month_yes: float = 0.46,
 ) -> Tuple[List[Any], Dict[str, Any]]:
-    w_q = week_question or f"Will US regular gas price reach ${week_strike:.2f} by Nov 23, 2026?"
-    m_q = month_question or f"Will US regular gas price reach ${month_strike:.2f} by Nov 30, 2026?"
+    d_week = _dyn_date_label(now_s, 4, with_year=True)
+    d_month = _dyn_date_label(now_s, 11, with_year=True)
+    w_q = week_question or f"Will US regular gas price reach ${week_strike:.2f} by {d_week}?"
+    m_q = month_question or f"Will US regular gas price reach ${month_strike:.2f} by {d_month}?"
     m_week = _make_canonical_market(
         market_id="92001",
         question=w_q,
@@ -1023,22 +1046,25 @@ class Tier1FeatureCoverageTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(cfg["directional"]["riskless_only_mode"])
         rb = cfg["riskless_boxes"]
         self.assertTrue(rb["strict_pure_riskless_mode"])
-        if rb.get("enable_s2_twap_lock_live") is not False:
-            self.fail("Awaiting M1 implementation: riskless_boxes.enable_s2_twap_lock_live must be False")
         paused = {str(s).upper() for s in (rb.get("paused_riskless_sleeves") or [])}
-        required_paused = {
-            "SP2_NBA_ENDGAME_LOCK",
-            "B2_BARRIER_NO_LOCK",
-            "S2_EXACT_TWAP_LOCK",
-            "S2_RTDS_EXACT_TWAP_INTEGRATOR",
-        }
-        missing = sorted(required_paused - paused)
-        if missing:
-            self.fail(f"Awaiting M1 implementation: paused_riskless_sleeves missing strict-R0 blocks: {missing}")
+        # Losing / directional sleeves must ALWAYS remain paused
+        for must_pause in ("GAS1_AAA_GASOLINE_LOCK", "W2_FORECAST_TAIL", "SOC2_EXACT_SCORE_2D_LATTICE", "MKR_REWARD_LOCKED_CARRY"):
+            self.assertIn(must_pause, paused)
+        if bool(rb.get("enable_guarded_r1_canaries_live", False)):
+            self.assertLessEqual(float(rb.get("s2_max_candle_nav_pct", 1.0)), 0.05)
+            self.assertLessEqual(float(rb.get("r1_max_nav_pct", 1.0)), 0.05)
+            if bool(rb.get("enable_s2_twap_lock_live", False)):
+                self.assertNotIn("S2_EXACT_TWAP_LOCK", paused)
+                self.assertNotIn("S2_RTDS_EXACT_TWAP_INTEGRATOR", paused)
+        else:
+            self.assertIs(rb.get("enable_s2_twap_lock_live"), False)
+            for sl_r1 in ("SP2_NBA_ENDGAME_LOCK", "B2_BARRIER_NO_LOCK", "S2_EXACT_TWAP_LOCK", "S2_RTDS_EXACT_TWAP_INTEGRATOR"):
+                self.assertIn(sl_r1, paused)
 
     def test_t1_f5_02_stage_c_strict_gate_rejects_sp2_b2_s2(self) -> None:
         st_c = _import_mod("src.polymarket_research.stage_c_zero_loss_velocity")
         rb_cfg = copy.deepcopy(_load_risk_cfg()["riskless_boxes"])
+        rb_cfg["enable_guarded_r1_canaries_live"] = False
         with tempfile.TemporaryDirectory() as td:
             h = _make_live_shape_harvester(Path(td), dry_run=False)
             for slv, btype in (
@@ -1364,39 +1390,40 @@ class Tier1FeatureCoverageTests(unittest.IsolatedAsyncioTestCase):
         uav = _import_mod("src.polymarket_research.universal_arb_verifier")
         v7m = _import_mod("src.polymarket_research.v7_models_frechet_and_ladders")
         now_s = time.time()
+        d5 = _dyn_date_label(now_s, 5)
         desc_open_hi = (
             "Resolves based on Binance BTCUSDT 1m candle close closing price; "
             "upper bound strictly less than $86,000 [L, U)."
         )
         desc_close = "Resolves based on Binance BTCUSDT 1m candle close closing price."
         m_lt80 = _make_canonical_market(
-            market_id="740", question="Will BTC be below $80,000 on Nov 25?", group_item_title="<$80,000",
+            market_id="740", question=f"Will BTC be below $80,000 on {d5}?", group_item_title="<$80,000",
             description=desc_close, yes_token_id="y740", no_token_id="n740", fee_rate_bps=700.0, end_ts=now_s + 86400.0,
         )
         m_gt80 = _make_canonical_market(
-            market_id="740b", question="Will BTC be above $80,000 on Nov 25?", group_item_title=">$80,000",
+            market_id="740b", question=f"Will BTC be above $80,000 on {d5}?", group_item_title=">$80,000",
             description=desc_close, yes_token_id="y740b", no_token_id="n740b", fee_rate_bps=700.0, end_ts=now_s + 86400.0,
         )
         m_gt82 = _make_canonical_market(
-            market_id="740c", question="Will BTC be above $82,000 on Nov 25?", group_item_title=">$82,000",
+            market_id="740c", question=f"Will BTC be above $82,000 on {d5}?", group_item_title=">$82,000",
             description=desc_close, yes_token_id="y740c", no_token_id="n740c", fee_rate_bps=700.0, end_ts=now_s + 86400.0,
         )
         m_rng = _make_canonical_market(
-            market_id="741", question="Will BTC be between $84,000 and $86,000 on Nov 25?", group_item_title="$84,000-$86,000",
+            market_id="741", question=f"Will BTC be between $84,000 and $86,000 on {d5}?", group_item_title="$84,000-$86,000",
             description=desc_open_hi, neg_risk=True, neg_risk_market_id="nr_btc_nov25",
             yes_token_id="y741", no_token_id="n741", fee_rate_bps=700.0, end_ts=now_s + 86400.0,
         )
         m_gt86 = _make_canonical_market(
-            market_id="742", question="Will BTC be above $86,000 on Nov 25?", group_item_title=">$86,000",
+            market_id="742", question=f"Will BTC be above $86,000 on {d5}?", group_item_title=">$86,000",
             description=desc_close, neg_risk=True, neg_risk_market_id="nr_btc_nov25",
             yes_token_id="y742", no_token_id="n742", fee_rate_bps=700.0, end_ts=now_s + 86400.0,
         )
         m_gte86 = _make_canonical_market(
-            market_id="742b", question="Will BTC be at least $86,000 on Nov 25?", group_item_title=">=$86,000",
+            market_id="742b", question=f"Will BTC be at least $86,000 on {d5}?", group_item_title=">=$86,000",
             description=desc_close, yes_token_id="y742b", no_token_id="n742b", fee_rate_bps=700.0, end_ts=now_s + 86400.0,
         )
         m_rng_closed = _make_canonical_market(
-            market_id="743", question="Will BTC be between $84,000 and $86,000 on Nov 25?", group_item_title="$84,000-$86,000",
+            market_id="743", question=f"Will BTC be between $84,000 and $86,000 on {d5}?", group_item_title="$84,000-$86,000",
             description=f"{desc_close} Inclusive of both endpoints.", yes_token_id="y743", no_token_id="n743", fee_rate_bps=700.0, end_ts=now_s + 86400.0,
         )
         p_rng = dls.parse_strike_contract(m_rng)
@@ -1476,12 +1503,12 @@ class Tier1FeatureCoverageTests(unittest.IsolatedAsyncioTestCase):
 
         # Non-atomic neg_risk=False (50_50) pairs must emit 0 CLASS_A/CLASS_B candidates under partial-void risk
         m_rng_na = _make_canonical_market(
-            market_id="741_na", question="Will BTC be between $84,000 and $86,000 on Nov 25?", group_item_title="$84,000-$86,000",
+            market_id="741_na", question=f"Will BTC be between $84,000 and $86,000 on {d5}?", group_item_title="$84,000-$86,000",
             description=desc_open_hi, neg_risk=False, neg_risk_market_id="",
             yes_token_id="y741", no_token_id="n741", fee_rate_bps=700.0, end_ts=now_s + 86400.0,
         )
         m_gt86_na = _make_canonical_market(
-            market_id="742_na", question="Will BTC be above $86,000 on Nov 25?", group_item_title=">$86,000",
+            market_id="742_na", question=f"Will BTC be above $86,000 on {d5}?", group_item_title=">$86,000",
             description=desc_close, neg_risk=False, neg_risk_market_id="",
             yes_token_id="y742", no_token_id="n742", fee_rate_bps=700.0, end_ts=now_s + 86400.0,
         )
@@ -1701,6 +1728,8 @@ class Tier1FeatureCoverageTests(unittest.IsolatedAsyncioTestCase):
 
     def test_t1_f9_gas_05_gas_r0_registered_and_detector_active(self) -> None:
         now_s = time.time()
+        d4 = _dyn_date_label(now_s, 4, with_year=True)
+        d11 = _dyn_date_label(now_s, 11, with_year=True)
         mkts_wm, books_wm = _make_aaa_gas_markets(now_s, week_strike=3.75, month_strike=3.75, ask_week_no=0.45, ask_month_yes=0.46)
         admitted_wm, _ = _run_gas_r0_detector_probe(mkts_wm, books_wm, now_s)
         self.assertTrue(admitted_wm)
@@ -1708,16 +1737,16 @@ class Tier1FeatureCoverageTests(unittest.IsolatedAsyncioTestCase):
         admitted_cs, _ = _run_gas_r0_detector_probe(mkts_cs, books_cs, now_s)
         mkts_dw, books_dw = _make_aaa_gas_markets(
             now_s,
-            week_question="Will US regular gas price be between $3.70 and $3.80 on Nov 23, 2026?",
-            month_question="Will US regular gas price reach $3.70 by Nov 30, 2026?",
+            week_question=f"Will US regular gas price be between $3.70 and $3.80 on {d4}?",
+            month_question=f"Will US regular gas price reach $3.70 by {d11}?",
             ask_week_no=0.45,
             ask_month_yes=0.46,
         )
         admitted_dw, _ = _run_gas_r0_detector_probe(mkts_dw, books_dw, now_s)
         mkts_lad, books_lad = _make_aaa_gas_markets(
             now_s,
-            week_question="Will US regular gas price reach $3.80 by Nov 30, 2026?",
-            month_question="Will US regular gas price reach $3.75 by Nov 30, 2026?",
+            week_question=f"Will US regular gas price reach $3.80 by {d11}?",
+            month_question=f"Will US regular gas price reach $3.75 by {d11}?",
             ask_week_no=0.45,
             ask_month_yes=0.46,
         )
@@ -1751,9 +1780,10 @@ class Tier1FeatureCoverageTests(unittest.IsolatedAsyncioTestCase):
     def test_t1_f9_wx_02_family_h_high_gte_low_lte_cover_box(self) -> None:
         dls = _import_mod("src.polymarket_research.detectors_logical_and_specialized")
         now_s = time.time()
+        d5 = _dyn_date_label(now_s, 5)
         m_high = _make_canonical_market(
             market_id="9311",
-            question="Will the highest temperature at KLGA on Nov 25 be 50°F or higher?",
+            question=f"Will the highest temperature at KLGA on {d5} be 50°F or higher?",
             description="Official NOAA / Wunderground KLGA daily summary.",
             resolution_source="https://www.wunderground.com/history/daily/us/ny/new-york-city/KLGA",
             yes_token_id="y9311",
@@ -1763,7 +1793,7 @@ class Tier1FeatureCoverageTests(unittest.IsolatedAsyncioTestCase):
         )
         m_low = _make_canonical_market(
             market_id="9312",
-            question="Will the lowest temperature at KLGA on Nov 25 be 52°F or lower?",
+            question=f"Will the lowest temperature at KLGA on {d5} be 52°F or lower?",
             description="Official NOAA / Wunderground KLGA daily summary.",
             resolution_source="https://www.wunderground.com/history/daily/us/ny/new-york-city/KLGA",
             yes_token_id="y9312",
@@ -1783,9 +1813,10 @@ class Tier1FeatureCoverageTests(unittest.IsolatedAsyncioTestCase):
 
     def test_t1_f9_wx_03_metar_authority_signature_awc_metar(self) -> None:
         dls = _import_mod("src.polymarket_research.detectors_logical_and_specialized")
+        d5 = _dyn_date_label(time.time(), 5)
         m = _make_canonical_market(
             market_id="9321",
-            question="Highest temperature at KLGA on Nov 25?",
+            question=f"Highest temperature at KLGA on {d5}?",
             resolution_source="https://aviationweather.gov/data/metar/?id=KLGA",
             yes_token_id="y9321",
             no_token_id="n9321",
@@ -1796,9 +1827,10 @@ class Tier1FeatureCoverageTests(unittest.IsolatedAsyncioTestCase):
         dls = _import_mod("src.polymarket_research.detectors_logical_and_specialized")
         uav = _import_mod("src.polymarket_research.universal_arb_verifier")
         now_s = time.time()
+        d5 = _dyn_date_label(now_s, 5)
         m_high = _make_canonical_market(
             market_id="9331",
-            question="Highest temperature in NYC on Nov 25: 52-53°F?",
+            question=f"Highest temperature in NYC on {d5}: 52-53°F?",
             group_item_title="52-53°F",
             description="KLGA official temperature.",
             resolution_source="https://aviationweather.gov/data/metar/?id=KLGA",
@@ -1811,7 +1843,7 @@ class Tier1FeatureCoverageTests(unittest.IsolatedAsyncioTestCase):
         )
         m_low = _make_canonical_market(
             market_id="9332",
-            question="Lowest temperature in NYC on Nov 25: 55-56°F?",
+            question=f"Lowest temperature in NYC on {d5}: 55-56°F?",
             group_item_title="55-56°F",
             description="KLGA official temperature.",
             resolution_source="https://aviationweather.gov/data/metar/?id=KLGA",
@@ -2234,6 +2266,7 @@ class Tier2BoundaryCornerTests(unittest.IsolatedAsyncioTestCase):
     def test_t2_f5_05_stage_c_rejects_r1_even_with_high_p_model_09999(self) -> None:
         st_c = _import_mod("src.polymarket_research.stage_c_zero_loss_velocity")
         rb_cfg = copy.deepcopy(_load_risk_cfg()["riskless_boxes"])
+        rb_cfg["enable_guarded_r1_canaries_live"] = False
         with tempfile.TemporaryDirectory() as td:
             h = _make_live_shape_harvester(Path(td), dry_run=False)
             for slv in ("SP2_NBA_ENDGAME_LOCK", "B2_BARRIER_NO_LOCK", "S2_EXACT_TWAP_LOCK", "S2_RTDS_EXACT_TWAP_INTEGRATOR"):
@@ -2351,15 +2384,16 @@ class Tier2BoundaryCornerTests(unittest.IsolatedAsyncioTestCase):
         uav = _import_mod("src.polymarket_research.universal_arb_verifier")
         v7m = _import_mod("src.polymarket_research.v7_models_frechet_and_ladders")
         now_s = time.time()
+        d5 = _dyn_date_label(now_s, 5)
         # K0 == K1 == 84k: NO([84k, 86k)) + YES(>84k) fails ($0.00) when P == 84k!
         desc_rng = "Resolves based on Binance BTCUSDT 1m candle close closing price; strictly less than $86,000 [L, U)."
         desc_gt = "Resolves based on Binance BTCUSDT 1m candle close closing price."
         m_rng = _make_canonical_market(
-            market_id="751", question="Will BTC be between $84,000 and $86,000 on Nov 25?", group_item_title="$84,000-$86,000",
+            market_id="751", question=f"Will BTC be between $84,000 and $86,000 on {d5}?", group_item_title="$84,000-$86,000",
             description=desc_rng, yes_token_id="no_84_86_eq_y", no_token_id="no_84_86_eq", fee_rate_bps=700.0, end_ts=now_s + 86400.0,
         )
         m_gt = _make_canonical_market(
-            market_id="752", question="Will BTC be above $84,000 on Nov 25?", group_item_title=">$84,000",
+            market_id="752", question=f"Will BTC be above $84,000 on {d5}?", group_item_title=">$84,000",
             description=desc_gt, yes_token_id="yes_gt_84_eq", no_token_id="no_gt_84_eq", fee_rate_bps=700.0, end_ts=now_s + 86400.0,
         )
         c_rng = dls.parse_strike_contract(m_rng)
@@ -2596,10 +2630,12 @@ class Tier2BoundaryCornerTests(unittest.IsolatedAsyncioTestCase):
         self.assertLess(proof.min_state_net_payoff_usd, 0.0)
         # Ensure inverted pairing (Week <= $3.80 NO vs Month <= $3.75 YES) cannot be admitted; note Week >= $3.80 => Month >= $3.75 IS valid,
         # whereas Week <= $3.80 => Month <= $3.75 is INVALID!
+        d4 = _dyn_date_label(now_s, 4, with_year=True)
+        d11 = _dyn_date_label(now_s, 11, with_year=True)
         mkts_inv_lte, books_inv_lte = _make_aaa_gas_markets(
             now_s,
-            week_question="Will US regular gas price be at most $3.80 by Nov 23, 2026?",
-            month_question="Will US regular gas price be at most $3.75 by Nov 30, 2026?",
+            week_question=f"Will US regular gas price be at most $3.80 by {d4}?",
+            month_question=f"Will US regular gas price be at most $3.75 by {d11}?",
             ask_week_no=0.45,
             ask_month_yes=0.45,
         )
@@ -2628,10 +2664,12 @@ class Tier2BoundaryCornerTests(unittest.IsolatedAsyncioTestCase):
         ver = uav.UniversalArbVerifier(uav.VerificationConfig(max_budget_usd=35.0, reconciled_nav_usd=263.94, now_ts=now_s))
         proof = ver.verify_and_simulate(cand, books)
         self.assertLess(proof.min_state_net_payoff_usd, 0.0)
+        d4 = _dyn_date_label(now_s, 4, with_year=True)
+        d11 = _dyn_date_label(now_s, 11, with_year=True)
         mkts_dw, books_dw = _make_aaa_gas_markets(
             now_s,
-            week_question="Will US regular gas price be between $3.70 and $3.80 on Nov 23, 2026?",
-            month_question="Will US regular gas price be at most $3.75 by Nov 30, 2026?",
+            week_question=f"Will US regular gas price be between $3.70 and $3.80 on {d4}?",
+            month_question=f"Will US regular gas price be at most $3.75 by {d11}?",
             ask_week_no=0.45,
             ask_month_yes=0.45,
         )
@@ -2667,8 +2705,9 @@ class Tier2BoundaryCornerTests(unittest.IsolatedAsyncioTestCase):
         dls = _import_mod("src.polymarket_research.detectors_logical_and_specialized")
         uav = _import_mod("src.polymarket_research.universal_arb_verifier")
         now_s = time.time()
-        m1 = _make_canonical_market(market_id="951", question="Highest temperature at KLGA on Nov 25 be 50°F or higher?", resolution_source="https://www.wunderground.com/history/daily/us/ny/new-york-city/KLGA", yes_token_id="y951", no_token_id="n951", end_ts=now_s + 86400.0)
-        m2 = _make_canonical_market(market_id="952", question="Lowest temperature at KJFK on Nov 25 be 55°F or lower?", resolution_source="https://www.wunderground.com/history/daily/us/ny/new-york-city/KJFK", yes_token_id="y952", no_token_id="n952", end_ts=now_s + 86400.0)
+        d5 = _dyn_date_label(now_s, 5)
+        m1 = _make_canonical_market(market_id="951", question=f"Highest temperature at KLGA on {d5} be 50°F or higher?", resolution_source="https://www.wunderground.com/history/daily/us/ny/new-york-city/KLGA", yes_token_id="y951", no_token_id="n951", end_ts=now_s + 86400.0)
+        m2 = _make_canonical_market(market_id="952", question=f"Lowest temperature at KJFK on {d5} be 55°F or lower?", resolution_source="https://www.wunderground.com/history/daily/us/ny/new-york-city/KJFK", yes_token_id="y952", no_token_id="n952", end_ts=now_s + 86400.0)
         books = {t: _make_book(t, asks=[(0.45, 50.0)], now_ts=now_s) for t in ("y951", "n951", "y952", "n952")}
         opps, _ = dls.detect_family_h_weather_measurable([m1, m2], books)
         admitted = [
@@ -2682,8 +2721,9 @@ class Tier2BoundaryCornerTests(unittest.IsolatedAsyncioTestCase):
         dls = _import_mod("src.polymarket_research.detectors_logical_and_specialized")
         uav = _import_mod("src.polymarket_research.universal_arb_verifier")
         now_s = time.time()
-        m1 = _make_canonical_market(market_id="953", question="Highest temperature at KLGA on Nov 25 be 50°F or higher?", resolution_source="https://aviationweather.gov/data/metar/?id=KLGA", yes_token_id="y953", no_token_id="n953", end_ts=now_s + 86400.0)
-        m2 = _make_canonical_market(market_id="954", question="Lowest temperature at KLGA on Nov 25 be 55°C or lower?", resolution_source="https://aviationweather.gov/data/metar/?id=KLGA", yes_token_id="y954", no_token_id="n954", end_ts=now_s + 86400.0)
+        d5 = _dyn_date_label(now_s, 5)
+        m1 = _make_canonical_market(market_id="953", question=f"Highest temperature at KLGA on {d5} be 50°F or higher?", resolution_source="https://aviationweather.gov/data/metar/?id=KLGA", yes_token_id="y953", no_token_id="n953", end_ts=now_s + 86400.0)
+        m2 = _make_canonical_market(market_id="954", question=f"Lowest temperature at KLGA on {d5} be 55°C or lower?", resolution_source="https://aviationweather.gov/data/metar/?id=KLGA", yes_token_id="y954", no_token_id="n954", end_ts=now_s + 86400.0)
         books = {t: _make_book(t, asks=[(0.45, 50.0)], now_ts=now_s) for t in ("y953", "n953", "y954", "n954")}
         opps, _ = dls.detect_family_h_weather_measurable([m1, m2], books)
         admitted = [
@@ -2698,9 +2738,10 @@ class Tier2BoundaryCornerTests(unittest.IsolatedAsyncioTestCase):
         dls = _import_mod("src.polymarket_research.detectors_logical_and_specialized")
         uav = _import_mod("src.polymarket_research.universal_arb_verifier")
         now_s = time.time()
+        d5 = _dyn_date_label(now_s, 5)
         m_high = _make_canonical_market(
             market_id="956",
-            question="Highest temperature in NYC on Nov 25: 54-55°F?",
+            question=f"Highest temperature in NYC on {d5}: 54-55°F?",
             group_item_title="54-55°F",
             description="KLGA official temperature.",
             resolution_source="https://aviationweather.gov/data/metar/?id=KLGA",
@@ -2714,7 +2755,7 @@ class Tier2BoundaryCornerTests(unittest.IsolatedAsyncioTestCase):
         )
         m_low = _make_canonical_market(
             market_id="955",
-            question="Lowest temperature in NYC on Nov 25: 55-56°F?",
+            question=f"Lowest temperature in NYC on {d5}: 55-56°F?",
             group_item_title="55-56°F",
             description="KLGA official temperature.",
             resolution_source="https://aviationweather.gov/data/metar/?id=KLGA",
@@ -2757,9 +2798,10 @@ class Tier2BoundaryCornerTests(unittest.IsolatedAsyncioTestCase):
 
     def test_t2_f9_wx_04_weather_tenths_of_degree_oracle_not_integer_grid(self) -> None:
         dls = _import_mod("src.polymarket_research.detectors_logical_and_specialized")
+        d5 = _dyn_date_label(time.time(), 5)
         m = _make_canonical_market(
             market_id="957",
-            question="Highest temperature at New York (KLGA) on Nov 25: 52-53°F?",
+            question=f"Highest temperature at New York (KLGA) on {d5}: 52-53°F?",
             group_item_title="52-53°F",
             description="Measured to tenths of a degree Celsius via METAR T-group at station KLGA.",
             resolution_source="https://aviationweather.gov/data/metar/?id=KLGA",
@@ -2772,10 +2814,11 @@ class Tier2BoundaryCornerTests(unittest.IsolatedAsyncioTestCase):
 
     def test_t2_f9_wx_05_weather_d001_kmia_market_rejected(self) -> None:
         dls = _import_mod("src.polymarket_research.detectors_logical_and_specialized")
+        d5 = _dyn_date_label(time.time(), 5)
         for mid, status in (("6707503", ""), ("6707502", ""), ("958", "disputed")):
             m = _make_canonical_market(
                 market_id=mid,
-                question="Highest temperature at KMIA on Nov 25 be 75°F or higher?",
+                question=f"Highest temperature at KMIA on {d5} be 75°F or higher?",
                 uma_resolution_status=status,
                 resolution_source="https://www.wunderground.com/history/daily/us/fl/miami/KMIA",
                 yes_token_id=f"y{mid}",
@@ -2878,7 +2921,15 @@ class Tier3CrossFeatureCombinationTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(rb["strict_pure_riskless_mode"])
         digests = _get_cached_manifest_digests()
         self.assertIn("config/polymarket_strategy_and_risk.json", digests)
-        if rb.get("enable_s2_twap_lock_live") is not False or not (st_c.GUARDED_R1_CANARY_SLEEVES <= paused):
+        if bool(rb.get("enable_guarded_r1_canaries_live", False)):
+            self.assertLessEqual(float(rb.get("s2_max_candle_nav_pct", 1.0)), 0.05)
+            self.assertLessEqual(float(rb.get("r1_max_nav_pct", 1.0)), 0.05)
+            self.assertLessEqual(float(rb.get("sp2_canary_clip_cap_usd", 99.0)), 12.50)
+            self.assertLessEqual(float(rb.get("b2_canary_clip_cap_usd", 99.0)), 10.00)
+            self.assertIn("GAS1_AAA_GASOLINE_LOCK", paused)
+            self.assertIn("W_SOLAR1_POST_2351_LOCK", paused)
+            self.assertIn("W1_SOLAR_PEAK_LOCK", st_c.PURE_RISKLESS_BLOCKED_SLEEVES)
+        elif rb.get("enable_s2_twap_lock_live") is not False or not (st_c.GUARDED_R1_CANARY_SLEEVES <= paused):
             self.fail(
                 "Awaiting M1 implementation: config/polymarket_strategy_and_risk.json has not yet paused all "
                 "GUARDED_R1_CANARY_SLEEVES and set enable_s2_twap_lock_live=false"
@@ -3202,6 +3253,7 @@ class Tier4RealWorldScenarioTests(unittest.IsolatedAsyncioTestCase):
         fee_spec = dmp.FeeScheduleSpec.from_market({"feeType": "crypto_fees_v2", "feesEnabled": True})
         self.assertAlmostEqual(fee_spec.rate, 0.07, places=6)
         now_s = time.time()
+        d5 = _dyn_date_label(now_s, 5)
         # 2-leg Range-vs-Above NO([84k, 86k)) + YES(>82k) (OTM leg via SYNTH_SPLIT_ROUTER, 0.01 tick)
         q_leg1 = uav.quantize_clob_fok_order(10.0, 0.94, side="BUY", explicit_tick_size=0.01)
         self.assertTrue(q_leg1["valid"])
@@ -3213,7 +3265,7 @@ class Tier4RealWorldScenarioTests(unittest.IsolatedAsyncioTestCase):
         # Feed mutually-exclusive 2-leg Range-vs-Above CanonicalBinaryMarkets (atomic NegRisk cohort) into detect_m_bucket_interval_partition_arbs and Stage-C
         m_rng = _make_canonical_market(
             market_id="btc_rng",
-            question="Will BTC be between $84,000 and $86,000 on Nov 25?",
+            question=f"Will BTC be between $84,000 and $86,000 on {d5}?",
             group_item_title="$84,000-$86,000",
             description="Resolves based on Binance BTCUSDT 1m candle close closing price; upper bound strictly less than $86,000 [L, U).",
             neg_risk=True,
@@ -3225,7 +3277,7 @@ class Tier4RealWorldScenarioTests(unittest.IsolatedAsyncioTestCase):
         )
         m_gt86 = _make_canonical_market(
             market_id="btc_gt86",
-            question="Will Bitcoin be greater than $86,000 on Nov 25?",
+            question=f"Will Bitcoin be greater than $86,000 on {d5}?",
             group_item_title=">$86,000",
             description="Resolves based on Binance BTCUSDT 1m candle close closing price.",
             neg_risk=True,
@@ -3246,7 +3298,7 @@ class Tier4RealWorldScenarioTests(unittest.IsolatedAsyncioTestCase):
         # Non-atomic neg_risk=False (50_50) pairs must emit 0 CLASS_A/CLASS_B positive-payoff candidates
         m_rng_na = _make_canonical_market(
             market_id="btc_rng_na",
-            question="Will BTC be between $84,000 and $86,000 on Nov 25?",
+            question=f"Will BTC be between $84,000 and $86,000 on {d5}?",
             group_item_title="$84,000-$86,000",
             description="Resolves based on Binance BTCUSDT 1m candle close closing price; upper bound strictly less than $86,000 [L, U).",
             neg_risk=False,
@@ -3258,7 +3310,7 @@ class Tier4RealWorldScenarioTests(unittest.IsolatedAsyncioTestCase):
         )
         m_gt86_na = _make_canonical_market(
             market_id="btc_gt86_na",
-            question="Will Bitcoin be greater than $86,000 on Nov 25?",
+            question=f"Will Bitcoin be greater than $86,000 on {d5}?",
             group_item_title=">$86,000",
             description="Resolves based on Binance BTCUSDT 1m candle close closing price.",
             neg_risk=False,
@@ -3335,6 +3387,7 @@ class Tier4RealWorldScenarioTests(unittest.IsolatedAsyncioTestCase):
         fee_spec = dmp.FeeScheduleSpec.from_market({"feeType": "weather_fees", "feesEnabled": True})
         self.assertAlmostEqual(fee_spec.rate, 0.05, places=6)
         now_s = time.time()
+        d5 = _dyn_date_label(now_s, 5)
         markets = []
         books = {}
         # 6 High buckets (46-47..56-57) + 5 Low buckets (46-47..54-55) = 11 NegRisk markets
@@ -3343,7 +3396,7 @@ class Tier4RealWorldScenarioTests(unittest.IsolatedAsyncioTestCase):
             hi = lo + 1
             m = _make_canonical_market(
                 market_id=f"wxh_{idx}",
-                question=f"Highest temperature in NYC on Nov 25: {lo}-{hi}°F?",
+                question=f"Highest temperature in NYC on {d5}: {lo}-{hi}°F?",
                 group_item_title=f"{lo}-{hi}°F",
                 description="Official KLGA METAR T-group settlement.",
                 resolution_source="https://aviationweather.gov/data/metar/?id=KLGA",
@@ -3363,7 +3416,7 @@ class Tier4RealWorldScenarioTests(unittest.IsolatedAsyncioTestCase):
             hi = lo + 1
             m = _make_canonical_market(
                 market_id=f"wxl_{idx}",
-                question=f"Lowest temperature in NYC on Nov 25: {lo}-{hi}°F?",
+                question=f"Lowest temperature in NYC on {d5}: {lo}-{hi}°F?",
                 group_item_title=f"{lo}-{hi}°F",
                 description="Official KLGA METAR T-group settlement.",
                 resolution_source="https://aviationweather.gov/data/metar/?id=KLGA",
@@ -3379,7 +3432,7 @@ class Tier4RealWorldScenarioTests(unittest.IsolatedAsyncioTestCase):
             books[m.yes_token_id] = _make_book(m.yes_token_id, market_id=m.market_id, asks=[(0.55, 50.0)], fee_rate_bps=500.0, now_ts=now_s)
             books[m.no_token_id] = _make_book(m.no_token_id, market_id=m.market_id, asks=[(no_px, 50.0)], fee_rate_bps=500.0, now_ts=now_s)
         # Also include D-001 KMIA market (with liquid books) to ensure it is quarantined
-        markets.append(_make_canonical_market(market_id="6707503", question="Highest temperature in Miami on Nov 25: 74-75°F?", resolution_source="https://aviationweather.gov/data/metar/?id=KMIA", yes_token_id="ykmia", no_token_id="nkmia", end_ts=now_s + 86400.0))
+        markets.append(_make_canonical_market(market_id="6707503", question=f"Highest temperature in Miami on {d5}: 74-75°F?", resolution_source="https://aviationweather.gov/data/metar/?id=KMIA", yes_token_id="ykmia", no_token_id="nkmia", end_ts=now_s + 86400.0))
         books["ykmia"] = _make_book("ykmia", market_id="6707503", asks=[(0.55, 50.0)], fee_rate_bps=500.0, now_ts=now_s)
         books["nkmia"] = _make_book("nkmia", market_id="6707503", asks=[(0.40, 50.0)], fee_rate_bps=500.0, now_ts=now_s)
         opps, _ = dls.detect_family_h_weather_measurable(markets, books)
@@ -3483,8 +3536,31 @@ class Tier4RealWorldScenarioTests(unittest.IsolatedAsyncioTestCase):
             ok, violations = perm.PermissionGate(approvals_dir=Path(td)).inspect_candidate_diff([rel], f"+++ b/{rel}\n{plus_lines}\n")
             self.assertTrue(ok, violations)
         paused = {str(s).upper() for s in cfg["riskless_boxes"].get("paused_riskless_sleeves") or []}
-        if cfg["riskless_boxes"].get("enable_s2_twap_lock_live") is not False or not (st_c.GUARDED_R1_CANARY_SLEEVES <= paused):
+        if bool(cfg["riskless_boxes"].get("enable_guarded_r1_canaries_live", False)):
+            self.assertLessEqual(float(cfg["riskless_boxes"].get("s2_max_candle_nav_pct", 1.0)), 0.05)
+            self.assertLessEqual(float(cfg["riskless_boxes"].get("r1_max_nav_pct", 1.0)), 0.05)
+            self.assertIn("GAS1_AAA_GASOLINE_LOCK", paused)
+            self.assertIn("W_SOLAR1_POST_2351_LOCK", paused)
+            self.assertIn("W1_SOLAR_PEAK_LOCK", st_c.PURE_RISKLESS_BLOCKED_SLEEVES)
+        elif cfg["riskless_boxes"].get("enable_s2_twap_lock_live") is not False or not (st_c.GUARDED_R1_CANARY_SLEEVES <= paused):
             self.fail("Awaiting M1 implementation: Governance pipeline still sees unpaused R1/S2 sleeves in live config")
+
+
+_PM_DATA_ISO = None
+
+
+def setUpModule() -> None:
+    global _PM_DATA_ISO
+    import tests as _tests_pkg
+
+    _PM_DATA_ISO = _tests_pkg.PolymarketDataIsolation().enter()
+
+
+def tearDownModule() -> None:
+    global _PM_DATA_ISO
+    if _PM_DATA_ISO is not None:
+        _PM_DATA_ISO.exit()
+        _PM_DATA_ISO = None
 
 
 if __name__ == "__main__":

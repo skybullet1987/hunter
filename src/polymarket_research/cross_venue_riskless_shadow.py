@@ -2615,10 +2615,13 @@ def parse_polymarket_gamma_market(
     fee_type = str(raw.get("feeType") or fee_sched.get("feeType") or fee_sched.get("type") or "").strip().lower()
     _poly_fee_type_map: Dict[str, Tuple[float, float]] = {
         "crypto_15_min": (2500.0, 2.0),
+        "crypto_fees": (720.0, 1.0),
         "crypto_fees_v2": (700.0, 1.0),
+        "sports_fees": (200.0, 1.0),
         "sports_fees_v2": (300.0, 1.0),
         "sports_fees_nfl_cfb_oct26": (300.0, 1.0),
         "sports_fees_v3": (500.0, 1.0),
+        "politics_elections_fees": (400.0, 1.0),
         "politics_fees": (400.0, 1.0),
         "finance_prices_fees": (400.0, 1.0),
         "tech_fees": (400.0, 1.0),
@@ -3248,7 +3251,7 @@ class HonestCrossVenueShadowEngine:
         *,
         clip_notional_usd: float = 25.0,
         bridge_drag_bps: float = DEFAULT_RELAY_BRIDGE_DRAG_BPS,
-        incremental_daily_vm_cost_usd: float = 0.25,  # ~$7.50/mo Tokyo micro-relay delta
+        incremental_daily_vm_cost_usd: float = 0.0,
         wire_latency_ms: Optional[Mapping[str, float]] = None,
         fx_ask_to_usd: Optional[Mapping[str, float]] = None,
         fx_settle_floor_to_usd: Optional[Mapping[str, float]] = None,
@@ -3257,7 +3260,8 @@ class HonestCrossVenueShadowEngine:
     ) -> None:
         self.clip_notional_usd = max(5.0, float(clip_notional_usd))
         self.bridge_drag_bps = float(bridge_drag_bps)
-        self.incremental_daily_vm_cost_usd = float(incremental_daily_vm_cost_usd)
+        _ = incremental_daily_vm_cost_usd
+        self.incremental_daily_vm_cost_usd = 0.0
         self.wire_latency_ms: Dict[str, float] = dict(DEFAULT_WIRE_LATENCY_MS)
         self.wire_latency_ms.setdefault("forecastex", 65.0)
         self.wire_latency_ms.setdefault("stx_ontario", 35.0)
@@ -4205,7 +4209,7 @@ class HonestCrossVenueShadowEngine:
         )
         # Project conservative daily gain only when at least 1 hour (or explicit `simulated_days`) is observed
         scale_days = float(simulated_days) if simulated_days is not None else max(elapsed_days, 1.0)
-        daily_net_gain = (total_net_pnl / scale_days) - self.incremental_daily_vm_cost_usd
+        daily_net_gain = total_net_pnl / scale_days
 
         gates = {
             "G1_shadow_fill_realism_ge_85pct": bool(total_attempted >= 1 and realism_ratio >= 0.85),

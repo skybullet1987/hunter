@@ -390,6 +390,8 @@ class DeribitSVISurfaceEngine:
             self._bg_worker_thread = t
 
     def _trigger_background_refresh(self, asset: str, target_tte_sec: Optional[float] = None) -> None:
+        if os.environ.get("PM_SVI_DISABLE_BG_REFRESH") == "1":
+            return
         asset_u = asset.upper()
         c_key = self._cache_key(asset_u, target_tte_sec)
         eff_tte = float(target_tte_sec) if target_tte_sec is not None else 7200.0
@@ -426,7 +428,7 @@ class DeribitSVISurfaceEngine:
             # Evict/refuse stale SVI slices older than 15 minutes during Deribit outages (unless offline test mode)
             if age <= 900.0 or os.environ.get("PM_SVI_DISABLE_BG_REFRESH") == "1" or cached.calibrated_at <= 0.0:
                 return cached
-        if os.environ.get("PM_SVI_DISABLE_BG_REFRESH") == "1" and not allow_sync_if_empty:
+        if os.environ.get("PM_SVI_DISABLE_BG_REFRESH") == "1":
             return None
         if allow_sync_if_empty:
             return self.fetch_and_calibrate_sync(asset_u, target_tte_sec=eff_tte)

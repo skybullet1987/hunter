@@ -153,11 +153,14 @@ ZERO_FEE_NEGRISK_SERIES: Tuple[str, ...] = (
 _SPREAD_FAV_RE = re.compile(r"Spread:\s*(.+?)\s*\(\s*([-+]?\d+(?:\.\d+)?)\s*\)", re.IGNORECASE)
 
 _FEE_TYPE_FALLBACK_RATES: Dict[str, Tuple[float, float]] = {
+    "sports_fees": (0.02, 1.0),
     "sports_fees_nfl_cfb_oct26": (0.03, 1.0),
     "sports_fees_v2": (0.03, 1.0),
     "sports_fees_v3": (0.05, 1.0),
+    "crypto_fees": (0.072, 1.0),
     "crypto_fees_v2": (0.07, 1.0),
     "crypto_15_min": (0.25, 2.0),
+    "politics_elections_fees": (0.04, 1.0),
     "politics_fees": (0.04, 1.0),
     "weather_fees": (0.05, 1.0),
     "weather_fees_v2": (0.05, 1.0),

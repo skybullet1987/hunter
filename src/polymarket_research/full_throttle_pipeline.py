@@ -114,16 +114,16 @@ AUTHORITATIVE_LIVE_WALLET_BASELINE: Dict[str, Any] = {
     "cumulative_pure_riskless_live_net_pnl_usd": 18.246110,
     "retired_directional_historical_trades": 41,
     "retired_directional_historical_net_pnl_usd": -73.3385,
-    "vm_monthly_cost_usd": 24.67,
-    "vm_daily_hurdle_usd": round(24.67 / 30.0, 6),
-    "vm_hourly_hurdle_usd": round(24.67 / (30.0 * 24.0), 6),
-    "vm_hurdle_bps_per_hr_on_live_cash": round((24.67 / (30.0 * 24.0)) / 48.695132 * 10_000.0, 4),
-    "vm_hurdle_bps_per_day_on_live_cash": round((24.67 / 30.0) / 48.695132 * 10_000.0, 4),
+    "vm_monthly_cost_usd": 0.0,
+    "vm_daily_hurdle_usd": 0.0,
+    "vm_hourly_hurdle_usd": 0.0,
+    "vm_hurdle_bps_per_hr_on_live_cash": 0.0,
+    "vm_hurdle_bps_per_day_on_live_cash": 0.0,
 }
 
 # Reconciled Nov-2026 Scale-Tier NAV ($263.86) used for optional Scale projection alongside 48.70 seed anchor
 CURRENT_LIVE_SCALE_NAV_USD: float = 263.86
-CURRENT_LIVE_SCALE_VM_HURDLE_BPS_HR: float = round((24.67 / (30.0 * 24.0)) / CURRENT_LIVE_SCALE_NAV_USD * 10_000.0, 4)
+CURRENT_LIVE_SCALE_VM_HURDLE_BPS_HR: float = 0.0
 
 RESTRICTED_LIVE_JURISDICTIONS: FrozenSet[str] = frozenset({"CA-ON", "CA_ON", "US", "USA", "UK", "GB"})
 MAX_SWAPLESS_SAFE_RSS_MIB: float = 180.0
@@ -462,8 +462,10 @@ def _reclaim_process_memory() -> None:
 
 
 def _atomic_write_json(path: Path, payload: Any) -> None:
+    import threading as _thr_w
+
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp_path = path.with_suffix(path.suffix + ".tmp")
+    tmp_path = path.with_suffix(f"{path.suffix}.tmp.{os.getpid()}.{_thr_w.get_ident()}")
     text = json.dumps(payload, indent=2, sort_keys=False) + "\n"
     tmp_path.write_text(text, encoding="utf-8", newline="\n")
     os.replace(tmp_path, path)
@@ -475,8 +477,10 @@ def _atomic_write_bounded_json(path: Path, payload: Dict[str, Any], *, max_bytes
     gracefully compacting whitespace or trimming tail `"candidates"` if needed while keeping
     `payload["candidates"]` and `payload["candidate_count"]` in exact sync with disk.
     """
+    import threading as _thr_wb
+
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp_path = path.with_suffix(path.suffix + ".tmp")
+    tmp_path = path.with_suffix(f"{path.suffix}.tmp.{os.getpid()}.{_thr_wb.get_ident()}")
     cands = list(payload.get("candidates") or []) if isinstance(payload.get("candidates"), list) else None
 
     def _encode_doc(indent_val: Optional[int]) -> str:
@@ -500,6 +504,200 @@ def _atomic_write_bounded_json(path: Path, payload: Dict[str, Any], *, max_bytes
     tmp_path.write_text(text, encoding="utf-8", newline="\n")
     os.replace(tmp_path, path)
     return len(text.encode("utf-8"))
+
+
+DEFAULT_CLOB_REWARDS_INDEX_PATH = Path("data/polymarket/clob_rewards_market_index.json")
+
+
+def _compact_index_num(val: float, digits: int = 4) -> Any:
+    r = round(float(val), digits)
+    i = int(r)
+    return i if abs(r - float(i)) <= 1e-9 else r
+
+
+def export_clob_rewards_market_index(
+    *,
+    rewards_by_cond: Optional[Mapping[str, Mapping[str, Any]]] = None,
+    events: Optional[Sequence[Mapping[str, Any]]] = None,
+    gamma_markets: Optional[Sequence[Mapping[str, Any]]] = None,
+    out_path: Optional[Path] = None,
+    merge_existing: bool = True,
+    max_market_entries: int = 5_000,
+    now_ts: Optional[float] = None,
+) -> Dict[str, Any]:
+    """
+    Dominus v12.4 Full-Universe Polymarket Rewards Index Exporter (`dominus_clob_rewards_index_v1`):
+      Atomically writes compact `data/polymarket/clob_rewards_market_index.json` (`< 1.5 MiB`,
+      `< 15 ms` parse) indexing ALL ~8,500 active CLOB `/rewards/markets/current` pools by lowercase
+      `condition_id` plus Gamma `market_id` & `holding_rewards_enabled` hydration so `V8_LP_2B`
+      tail-lock quotes activate across the entire Polymarket reward universe instead of only ~23
+      midbook `LP_2A` candidates.
+    """
+    eval_now = float(time.time() if now_ts is None else now_ts)
+    target_p = Path(out_path) if out_path is not None else (Path(__file__).resolve().parents[2] / DEFAULT_CLOB_REWARDS_INDEX_PATH)
+
+    def _safe_num(val: Any) -> float:
+        if val is None or isinstance(val, bool):
+            return 0.0
+        try:
+            f = float(val)
+        except (TypeError, ValueError):
+            return 0.0
+        return f if (math.isfinite(f) and f > 0.0) else 0.0
+
+    def _norm_spread_cents(val: Any) -> float:
+        sp = _safe_num(val)
+        if 0.005 <= sp < 1.0:
+            sp = round(sp * 100.0, 4)
+        return sp
+
+    def _mk_entry(daily: float, min_sz: float, max_sp_c: float, hold_en: bool) -> Dict[str, Any]:
+        return {
+            "daily_pool_usd": _compact_index_num(max(0.0, daily), 4),
+            "rewards_min_size": _compact_index_num(max(0.0, min_sz), 4),
+            "rewards_max_spread_cents": _compact_index_num(max(0.0, max_sp_c), 4),
+            "holding_rewards_enabled": bool(hold_en),
+        }
+
+    by_condition_id: Dict[str, Dict[str, Any]] = {}
+    by_market_id: Dict[str, Dict[str, Any]] = {}
+    has_fresh_clob = isinstance(rewards_by_cond, Mapping) and len(rewards_by_cond) > 0
+
+    # Optionally merge fresh LKG entries when running a partial fast/Gamma-only pass
+    if merge_existing and target_p.exists():
+        try:
+            prev_doc = _loads_json_bytes(target_p.read_bytes())
+            if isinstance(prev_doc, Mapping):
+                prev_ts = _safe_num(prev_doc.get("generated_ts"))
+                if prev_ts > 0.0 and (eval_now - prev_ts) <= 3600.0:
+                    if not has_fresh_clob and isinstance(prev_doc.get("by_condition_id"), Mapping):
+                        for k_c, v_c in prev_doc["by_condition_id"].items():
+                            ck = str(k_c or "").strip().lower()
+                            if ck and isinstance(v_c, Mapping):
+                                by_condition_id[ck] = _mk_entry(
+                                    _safe_num(v_c.get("daily_pool_usd")),
+                                    _safe_num(v_c.get("rewards_min_size")),
+                                    _norm_spread_cents(v_c.get("rewards_max_spread_cents", v_c.get("rewards_max_spread"))),
+                                    bool(v_c.get("holding_rewards_enabled", False)),
+                                )
+                    if isinstance(prev_doc.get("by_market_id"), Mapping):
+                        for k_m, v_m in prev_doc["by_market_id"].items():
+                            mk = str(k_m or "").strip()
+                            if mk and isinstance(v_m, Mapping):
+                                d_v = _safe_num(v_m.get("daily_pool_usd"))
+                                h_v = bool(v_m.get("holding_rewards_enabled", False))
+                                if d_v > 0.0 or h_v:
+                                    by_market_id[mk] = _mk_entry(
+                                        d_v,
+                                        _safe_num(v_m.get("rewards_min_size")),
+                                        _norm_spread_cents(v_m.get("rewards_max_spread_cents", v_m.get("rewards_max_spread"))),
+                                        h_v,
+                                    )
+        except Exception:
+            pass
+
+    # 1. Populate ALL active CLOB `/rewards/markets/current` pools keyed by lowercase `condition_id`
+    if has_fresh_clob:
+        for raw_cid, rw_row in rewards_by_cond.items():  # type: ignore[union-attr]
+            cid_low = str(raw_cid or "").strip().lower()
+            if not cid_low or not isinstance(rw_row, Mapping):
+                continue
+            d_pool = _safe_num(rw_row.get("daily_pool_usd"))
+            if d_pool <= 0.0 and isinstance(rw_row.get("rewards_config"), list):
+                d_pool = sum(
+                    _safe_num(c.get("rate_per_day") or c.get("rewardsDailyRate") or c.get("daily_rate"))
+                    for c in rw_row["rewards_config"]
+                    if isinstance(c, Mapping)
+                )
+            d_pool = max(d_pool, _safe_num(rw_row.get("total_daily_rate")), _safe_num(rw_row.get("native_daily_rate")))
+            r_min = _safe_num(rw_row.get("rewards_min_size"))
+            r_sp = _norm_spread_cents(rw_row.get("rewards_max_spread_cents", rw_row.get("rewards_max_spread")))
+            h_en = bool(rw_row.get("holding_rewards_enabled", False))
+            if d_pool > 0.0 or h_en:
+                by_condition_id[cid_low] = _mk_entry(d_pool, r_min, r_sp, h_en)
+
+    # 2. Cross-index Gamma markets into `by_market_id` AND enrich `holding_rewards_enabled` in `by_condition_id`
+    def _ingest_gamma_market_row(m: Mapping[str, Any]) -> None:
+        if not isinstance(m, Mapping):
+            return
+        if m.get("closed") or m.get("archived") or m.get("active") is False:
+            return
+        mid = str(m.get("id") or m.get("market_id") or "").strip()
+        cid_low = str(m.get("conditionId") or m.get("condition_id") or "").strip().lower()
+        if not mid and not cid_low:
+            return
+        hold_en = bool(m.get("holdingRewardsEnabled") or m.get("holding_rewards_enabled"))
+        d_pool = _safe_num(m.get("rewardsDailyRate") or m.get("daily_pool_usd"))
+        if d_pool <= 0.0 and isinstance(m.get("clobRewards"), list):
+            d_pool = sum(
+                _safe_num(r.get("rewardsDailyRate") or r.get("rate_per_day"))
+                for r in m["clobRewards"]
+                if isinstance(r, Mapping)
+            )
+        r_min = _safe_num(m.get("rewardsMinSize") or m.get("rewards_min_size"))
+        r_sp = _norm_spread_cents(m.get("rewardsMaxSpread") or m.get("rewards_max_spread") or m.get("rewards_max_spread_cents"))
+
+        cl_prev = by_condition_id.get(cid_low) if cid_low else None
+        if isinstance(cl_prev, Mapping):
+            d_pool = max(d_pool, _safe_num(cl_prev.get("daily_pool_usd")))
+            r_min = max(r_min, _safe_num(cl_prev.get("rewards_min_size")))
+            if r_sp <= 0.0:
+                r_sp = _norm_spread_cents(cl_prev.get("rewards_max_spread_cents"))
+            hold_en = bool(hold_en or cl_prev.get("holding_rewards_enabled", False))
+
+        if d_pool <= 0.0 and not hold_en:
+            return
+        entry = _mk_entry(d_pool, r_min, r_sp, hold_en)
+        if cid_low:
+            by_condition_id[cid_low] = entry
+        if mid:
+            by_market_id[mid] = entry
+
+    if events:
+        for ev in events:
+            if not isinstance(ev, Mapping) or ev.get("closed") or ev.get("archived"):
+                continue
+            for m_row in ev.get("markets") or ():
+                _ingest_gamma_market_row(m_row)
+    if gamma_markets:
+        for m_row in gamma_markets:
+            _ingest_gamma_market_row(m_row)
+
+    # Bound `by_market_id` cleanly so total file stays compact (< 1.5 MiB)
+    cap_mkts = max(100, int(max_market_entries))
+    if len(by_market_id) > cap_mkts:
+        ranked_mids = sorted(
+            by_market_id.items(),
+            key=lambda kv: (
+                0 if bool(kv[1].get("holding_rewards_enabled")) else 1,
+                -_safe_num(kv[1].get("daily_pool_usd")),
+                kv[0],
+            ),
+        )
+        by_market_id = dict(ranked_mids[:cap_mkts])
+
+    payload: Dict[str, Any] = {
+        "schema": "dominus_clob_rewards_index_v1",
+        "generated_ts": round(eval_now, 3),
+        "condition_count": len(by_condition_id),
+        "market_count": len(by_market_id),
+        "by_market_id": by_market_id,
+        "by_condition_id": by_condition_id,
+    }
+    import threading as _thr_ri
+
+    target_p.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = target_p.with_suffix(f"{target_p.suffix}.tmp.{os.getpid()}.{_thr_ri.get_ident()}")
+    raw_text = json.dumps(payload, separators=(",", ":"), sort_keys=False) + "\n"
+    tmp_path.write_text(raw_text, encoding="utf-8", newline="\n")
+    os.replace(tmp_path, target_p)
+    return {
+        "schema": "dominus_clob_rewards_index_v1",
+        "out_path": str(target_p),
+        "condition_count": len(by_condition_id),
+        "market_count": len(by_market_id),
+        "written_bytes": len(raw_text.encode("utf-8")),
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -1184,9 +1382,14 @@ class DormantOpportunityEntry:
     times_rescanned_on_shift: int = 0
     times_promoted_to_executable: int = 0
     status: str = "DORMANT"
+    condition_id: str = ""
+    expiry_ts: float = 0.0
+    fee_rate_bps: float = 0.0
+    fee_exponent: float = 1.0
+    neg_risk: bool = False
 
     def to_dict(self) -> Dict[str, Any]:
-        return {
+        d_out = {
             "candidate_id": self.candidate_id,
             "family_code": self.family_code,
             "sub_type": self.sub_type,
@@ -1206,6 +1409,17 @@ class DormantOpportunityEntry:
             "times_promoted_to_executable": int(self.times_promoted_to_executable),
             "status": self.status,
         }
+        if self.condition_id:
+            d_out["condition_id"] = self.condition_id
+        if self.expiry_ts > 0.0:
+            d_out["expiry_ts"] = round(self.expiry_ts, 3)
+        if self.fee_rate_bps > 0.0:
+            d_out["fee_rate_bps"] = round(self.fee_rate_bps, 3)
+        if self.fee_exponent != 1.0:
+            d_out["fee_exponent"] = round(self.fee_exponent, 4)
+        if self.neg_risk:
+            d_out["neg_risk"] = True
+        return d_out
 
     @classmethod
     def from_dict(cls, d: Mapping[str, Any]) -> "DormantOpportunityEntry":
@@ -1233,6 +1447,11 @@ class DormantOpportunityEntry:
             times_rescanned_on_shift=int(d.get("times_rescanned_on_shift", 0)),
             times_promoted_to_executable=int(d.get("times_promoted_to_executable", 0)),
             status=str(d.get("status") or "DORMANT"),
+            condition_id=str(d.get("condition_id") or "").strip(),
+            expiry_ts=float(d.get("expiry_ts", 0.0) or 0.0),
+            fee_rate_bps=float(d.get("fee_rate_bps", 0.0) or 0.0),
+            fee_exponent=float(d.get("fee_exponent", 1.0) or 1.0),
+            neg_risk=bool(d.get("neg_risk", False)),
         )
 
 
@@ -1389,18 +1608,30 @@ class DormantOpportunityStore:
                     bk0_p = bks_map.get(ent_tids[0])
                     bk1_p = bks_map.get(ent_tids[1])
                     mm_p = meta_map.get(mid_p) or {}
+                    _sdict_p = ent.structure_dict if isinstance(ent.structure_dict, Mapping) else {}
+                    _slegs_p = _sdict_p.get("legs") if isinstance(_sdict_p.get("legs"), list) else []
+                    _sl0_p = _slegs_p[0] if (_slegs_p and isinstance(_slegs_p[0], Mapping)) else {}
                     cid_p = str(
                         (getattr(bk0_p, "condition_id", "") if bk0_p is not None else "")
                         or mm_p.get("conditionId")
                         or mm_p.get("condition_id")
+                        or getattr(ent, "condition_id", "")
+                        or _sl0_p.get("condition_id")
+                        or _sl0_p.get("conditionId")
+                        or _sdict_p.get("condition_id")
                         or ""
                     ).strip()
                     if cid_p:
                         fr_bps_p = max(
                             float(getattr(bk0_p, "fee_rate_bps", 0.0) if bk0_p is not None else 0.0),
                             float(getattr(bk1_p, "fee_rate_bps", 0.0) if bk1_p is not None else 0.0),
+                            float(getattr(ent, "fee_rate_bps", 0.0) or 0.0) if (bk0_p is None and bk1_p is None) else 0.0,
                         )
-                        fe_p = float(getattr(bk0_p, "fee_exponent", 1.0) if bk0_p is not None else 1.0)
+                        fe_p = float(
+                            getattr(bk0_p, "fee_exponent", 1.0)
+                            if bk0_p is not None
+                            else (getattr(ent, "fee_exponent", 1.0) or 1.0)
+                        )
                         exp_p = 0.0
                         end_s = str(mm_p.get("endDate") or "").strip()
                         if end_s:
@@ -1408,6 +1639,8 @@ class DormantOpportunityStore:
                                 exp_p = datetime.fromisoformat(end_s.replace("Z", "+00:00")).timestamp()
                             except Exception:
                                 exp_p = 0.0
+                        if exp_p <= 0.0:
+                            exp_p = float(getattr(ent, "expiry_ts", 0.0) or 0.0)
                         seen_pair_mids.add(mid_p)
                         pair_specs.append(
                             {
@@ -1422,7 +1655,10 @@ class DormantOpportunityStore:
                                 "side_b": "NO",
                                 "fee_rate": round(fr_bps_p / 10_000.0, 6),
                                 "fee_exponent": fe_p,
-                                "neg_risk": bool(mm_p.get("negRisk") or (getattr(bk0_p, "neg_risk", False) if bk0_p is not None else False)),
+                                "neg_risk": bool(
+                                    mm_p.get("negRisk")
+                                    or (getattr(bk0_p, "neg_risk", False) if bk0_p is not None else getattr(ent, "neg_risk", False))
+                                ),
                                 "expiry_ts": round(exp_p, 3) if exp_p > 0.0 else 0.0,
                                 "gap_bps": round(float(ent.gap_to_breakeven_bps), 2),
                                 "pair_dedupe_key": f"C1_PAIR_{mid_p}",
@@ -1623,6 +1859,25 @@ class DormantOpportunityStore:
                 else "NEAR_ARB_WITHIN_THRESHOLD"
             )
             struct_d = serialize_candidate_structure(rec.structure)
+            rec_cid = ""
+            rec_fr_bps = 0.0
+            rec_fe = 1.0
+            rec_nr = False
+            rec_exp_ts = float(getattr(rec, "expiry_ts", 0.0) or 0.0)
+            for _tid_m in rec.instrument_ids:
+                _bk_m = books.get(_tid_m)
+                if _bk_m is not None:
+                    if not rec_cid:
+                        rec_cid = str(getattr(_bk_m, "condition_id", "") or "").strip()
+                    rec_fr_bps = max(rec_fr_bps, float(getattr(_bk_m, "fee_rate_bps", 0.0) or 0.0))
+                    rec_fe = float(getattr(_bk_m, "fee_exponent", 1.0) or 1.0)
+                    rec_nr = rec_nr or bool(getattr(_bk_m, "neg_risk", False))
+            if not rec_cid and rec.structure is not None:
+                for _lg_m in (getattr(rec.structure, "legs", None) or ()):
+                    _lg_cid = str(getattr(_lg_m, "condition_id", "") or "").strip()
+                    if _lg_cid:
+                        rec_cid = _lg_cid
+                        break
 
             if rec.candidate_id in self.entries:
                 ent = self.entries[rec.candidate_id]
@@ -1631,6 +1886,15 @@ class DormantOpportunityStore:
                 ent.book_top_signature = sig
                 if struct_d is not None:
                     ent.structure_dict = struct_d
+                if rec_cid:
+                    ent.condition_id = rec_cid
+                if rec_exp_ts > 0.0:
+                    ent.expiry_ts = rec_exp_ts
+                if rec_fr_bps > 0.0 or not ent.condition_id:
+                    ent.fee_rate_bps = rec_fr_bps
+                    ent.fee_exponent = rec_fe
+                if rec_nr:
+                    ent.neg_risk = True
                 ent.last_checked_ts = now_f
                 ent.times_observed += 1
                 ent.status = "DORMANT"
@@ -1651,6 +1915,11 @@ class DormantOpportunityStore:
                     structure_dict=struct_d,
                     first_stored_ts=now_f,
                     last_checked_ts=now_f,
+                    condition_id=rec_cid,
+                    expiry_ts=rec_exp_ts,
+                    fee_rate_bps=rec_fr_bps,
+                    fee_exponent=rec_fe,
+                    neg_risk=rec_nr,
                 )
                 newly_added += 1
                 self.total_ingested_events += 1
@@ -1947,27 +2216,20 @@ class ForwardShadowValidationTracker:
 
 def _estimate_maker_rebate_share_frac(fee_rate_bps: float, fee_exponent: float) -> float:
     """
-    Polymarket V2 Maker Fee-Share Schedule (`15%–25%` of taker curve on dynamic-fee markets,
-    `0%` on `feesEnabled=False` markets). Tracked strictly as separate non-guaranteed shadow
-    telemetry — NEVER credited to `CLASS_A/B` guaranteed floor payoffs or live wallet cash!
+    Polymarket V2 Maker Fee-Share Schedule delegated to canonical `market_math_and_ticks.py`
+    (`20%` crypto/politics, `15%` sports, `25%` finance/econ/tech; `0%` on `feesEnabled=False`).
+    Tracked strictly as separate non-guaranteed shadow telemetry — NEVER credited to `CLASS_A/B`
+    guaranteed floor payoffs or live wallet cash!
     """
-    if fee_rate_bps <= 0.0:
-        return 0.0
-    if abs(fee_rate_bps - 300.0) <= 25.0 or (abs(fee_rate_bps - 500.0) <= 25.0 and fee_exponent == 1.0):
-        return 0.20
-    if fee_rate_bps >= 2000.0 or fee_exponent >= 1.8:
-        return 0.20
-    return 0.15
+    from src.polymarket_research.market_math_and_ticks import estimate_maker_rebate_share_frac
+
+    return estimate_maker_rebate_share_frac(fee_rate_bps=fee_rate_bps, fee_exponent=fee_exponent)
 
 
 def _estimate_maker_rebate_per_share(price: float, fee_rate_bps: float, fee_exponent: float) -> float:
-    p = min(0.9999, max(0.0001, float(price)))
-    if fee_rate_bps <= 0.0:
-        return 0.0
-    rate = float(fee_rate_bps) / 10_000.0
-    taker_fee_usdc_ps = p * rate * ((p * (1.0 - p)) ** max(0.5, float(fee_exponent)))
-    share_frac = _estimate_maker_rebate_share_frac(fee_rate_bps, fee_exponent)
-    return round(max(0.0, taker_fee_usdc_ps * share_frac), 6)
+    from src.polymarket_research.market_math_and_ticks import estimate_maker_rebate_per_share
+
+    return estimate_maker_rebate_per_share(price=price, fee_rate_bps=fee_rate_bps, fee_exponent=fee_exponent)
 
 
 @dataclass
@@ -2830,9 +3092,10 @@ class HarvesterCandidateBridge:
 
     def resolve_reconciled_floor_nav_usd(self, fallback_nav_usd: float) -> float:
         """
-        Reads `reconciled_nav_usd` / `live_bankroll` from `live_harvester_state.json` if available
-        and fresh (`<= 900s` old), strictly excluding `$50.51` frozen `KMIA` book equity
-        (`total_account_equity` is NEVER used!).
+        v11.0 Book-NAV Fix: Reads authoritative `reconciled_nav_usd` from `live_harvester_state.json`
+        (or computes `live_bankroll + non-disputed active position remaining cost basis` if absent)
+        instead of taking `min(reconciled_nav_usd, live_bankroll)` which stamped free cash ($80)
+        as NAV and shrunk the D-007 15% cap by >60%! Still strictly excludes any disputed positions.
         """
         nav = max(1.0, float(fallback_nav_usd))
         if not self.live_harvester_state_path.exists():
@@ -2844,13 +3107,34 @@ class HarvesterCandidateBridge:
             st = json.loads(self.live_harvester_state_path.read_text(encoding="utf-8"))
             if not isinstance(st, Mapping):
                 return nav
-            candidates_nav: List[float] = []
-            for key in ("reconciled_nav_usd", "live_bankroll"):
-                val = st.get(key)
-                if isinstance(val, (int, float)) and not isinstance(val, bool) and math.isfinite(float(val)) and float(val) > 0.0:
-                    candidates_nav.append(float(val))
-            if candidates_nav:
-                return max(1.0, min(candidates_nav))
+            cash_val = st.get("live_bankroll")
+            cash_f = (
+                float(cash_val)
+                if isinstance(cash_val, (int, float)) and not isinstance(cash_val, bool) and math.isfinite(float(cash_val)) and float(cash_val) >= 0.0
+                else 0.0
+            )
+            # Compute non-disputed active position cost basis directly from active_positions
+            act_map = st.get("active_positions") if isinstance(st.get("active_positions"), Mapping) else {}
+            non_disp_pos_usd = 0.0
+            for _pk, _pv in act_map.items():
+                if not isinstance(_pv, Mapping):
+                    continue
+                _pm = str(_pv.get("market_id") or "").strip()
+                _pu = str(_pv.get("umaResolutionStatus") or _pv.get("uma_resolution_status") or "").strip().lower()
+                if _pm in FROZEN_DISPUTED_MARKET_IDS or _pu == "disputed":
+                    continue
+                _cb = _pv.get("remaining_cost_basis", _pv.get("entry_cost_usd", _pv.get("notional_usd", 0.0)))
+                if isinstance(_cb, (int, float)) and not isinstance(_cb, bool) and math.isfinite(float(_cb)) and float(_cb) > 0.0:
+                    non_disp_pos_usd += float(_cb)
+            book_floor_nav = round(cash_f + non_disp_pos_usd, 6)
+            rec_val = st.get("reconciled_nav_usd")
+            if isinstance(rec_val, (int, float)) and not isinstance(rec_val, bool) and math.isfinite(float(rec_val)) and float(rec_val) > 0.0:
+                # Use reconciled_nav_usd when consistent with cash+non-disputed positions; never drop to bare free cash!
+                return max(1.0, max(float(rec_val), book_floor_nav) if book_floor_nav > cash_f + 1e-6 else float(rec_val))
+            if book_floor_nav > 1.0:
+                return book_floor_nav
+            if cash_f > 1.0:
+                return cash_f
         except Exception:
             pass
         return nav
@@ -3277,7 +3561,7 @@ class HarvesterCandidateBridge:
                         committed_usd = 0.0
                         act_pos = st.get("active_positions")
                         if isinstance(act_pos, Mapping):
-                            for p in act_pos.values():
+                            for p in list(act_pos.values()):
                                 if not isinstance(p, Mapping):
                                     continue
                                 if str(p.get("umaResolutionStatus") or "").strip().lower() == "disputed":
@@ -4356,9 +4640,10 @@ class HarvesterCandidateBridge:
                 try:
                     from src.polymarket_research.holistic_strategy_governance import GLOBAL_GOVERNANCE_MANAGER
 
-                    _ft_gov_b1_cap = float(
-                        ((GLOBAL_GOVERNANCE_MANAGER.snapshot.get("riskless_boxes") or {}).get("bond1_max_resting_bid_px", 0.998))
-                        or 0.998
+                    _rb_ft_g = GLOBAL_GOVERNANCE_MANAGER.snapshot.get("riskless_boxes") or {}
+                    _ft_gov_b1_cap = max(
+                        float(_rb_ft_g.get("bond1_max_resting_bid_px", 0.996) or 0.996),
+                        float(_rb_ft_g.get("bond1_postonly_maker_fast_clinch_max_bid_px") or 0.0),
                     )
                 except Exception:
                     _ft_gov_b1_cap = 0.998
@@ -4512,7 +4797,7 @@ class HarvesterCandidateBridge:
                         raw_bk_tk = float(win_bk.tick_size or 0.0)
                         _has_subcent_ft = any(
                             abs(round(float(lv.price) * 100.0) - float(lv.price) * 100.0) > 1e-6 and float(lv.price) >= 0.95
-                            for lv in ((win_bk.bids or ()) + (win_bk.asks or ()))
+                            for lv in (*tuple(win_bk.bids or ()), *tuple(win_bk.asks or ()))
                         )
                         if 0.0001 <= raw_bk_tk < 0.01:
                             tk_u = raw_bk_tk
@@ -4972,23 +5257,7 @@ class HarvesterCandidateBridge:
 # ---------------------------------------------------------------------------
 
 
-_KNOWN_FEE_SCHEDULES: Dict[str, Tuple[float, float]] = {
-    "zero_fees": (0.0, 1.0),
-    "crypto_15_min": (2500.0, 2.0),
-    "crypto_fees_v2": (700.0, 1.0),
-    "sports_fees_v2": (300.0, 1.0),
-    "sports_fees_nfl_cfb_oct26": (300.0, 1.0),
-    "sports_fees_v3": (500.0, 1.0),
-    "politics_fees": (400.0, 1.0),
-    "finance_prices_fees": (400.0, 1.0),
-    "tech_fees": (400.0, 1.0),
-    "mentions_fees": (400.0, 1.0),
-    "culture_fees": (500.0, 1.0),
-    "economics_fees": (500.0, 1.0),
-    "general_fees": (500.0, 1.0),
-    "weather_fees": (500.0, 1.0),
-    "weather_fees_v2": (500.0, 1.0),
-}
+from src.polymarket_research.market_math_and_ticks import CANONICAL_FEE_SCHEDULES_BPS as _KNOWN_FEE_SCHEDULES
 
 
 def _parse_json_list_safe(val: Any) -> List[Any]:
@@ -5281,7 +5550,7 @@ class PublicPolymarketScannerClient:
     def fetch_clob_active_rewards_map(
         self,
         *,
-        max_pages: int = 30,
+        max_pages: int = 60,
         max_entries: int = 15_000,
     ) -> Dict[str, Dict[str, float]]:
         """
@@ -5336,14 +5605,20 @@ class PublicPolymarketScannerClient:
                         continue
                     rcfgs = row.get("rewards_config") or ()
                     pool_day = sum(
-                        float(c.get("rate_per_day") or c.get("rewardsDailyRate") or 0.0)
+                        float(c.get("rate_per_day") or c.get("rewardsDailyRate") or c.get("daily_rate") or 0.0)
                         for c in rcfgs
                         if isinstance(c, Mapping)
                     )
                     if pool_day <= 0.0:
                         pool_day = float(row.get("total_daily_rate") or row.get("native_daily_rate") or 0.0)
+                    else:
+                        tot_r_cl = float(row.get("total_daily_rate") or 0.0)
+                        if tot_r_cl > pool_day:
+                            pool_day = tot_r_cl
                     r_min_sz = float(row.get("rewards_min_size") or 0.0)
                     r_max_sp = float(row.get("rewards_max_spread") or 0.0)
+                    if 0.005 <= r_max_sp < 1.0:
+                        r_max_sp = round(r_max_sp * 100.0, 4)
                     if pool_day > 0.0 and r_min_sz > 0.0 and r_max_sp > 0.0:
                         out[cid] = {
                             "daily_pool_usd": round(pool_day, 4),
@@ -5496,6 +5771,15 @@ class PublicPolymarketScannerClient:
                 str_dedup_pool.clear()
             return str_dedup_pool.setdefault(val, val)
 
+        try:
+            from src.polymarket_research.detectors_logical_and_specialized import (
+                _normalize_polymarket_metar_weather_desc as _norm_wx_desc_fn,
+                _normalize_polymarket_strike_desc as _norm_st_desc_fn,
+            )
+        except Exception:
+            _norm_wx_desc_fn = None
+            _norm_st_desc_fn = None
+
         def _build_comp_ev(
             ev_d: Dict[str, Any],
             eid_s: str,
@@ -5546,12 +5830,17 @@ class PublicPolymarketScannerClient:
                         cm_loc["rewardsMaxSpread"] = round(rw_loc["rewards_max_spread"], 4)
                 if "description" in cm_loc and isinstance(cm_loc["description"], str):
                     d_raw = cm_loc["description"]
+                    if _norm_wx_desc_fn is not None and ("aviationweather.gov" in d_raw or "METAR" in d_raw):
+                        d_raw = _norm_wx_desc_fn(d_raw)
+                    if _norm_st_desc_fn is not None and ("binance.com" in d_raw or "pythdata.app" in d_raw or "Pyth" in d_raw):
+                        d_raw = _norm_st_desc_fn(d_raw)
                     is_prop_d = str(cm_loc.get("umaResolutionStatus") or "").strip().lower() == "proposed"
                     d_cap = 950 if is_prop_d else 480
                     if len(d_raw) > d_cap:
                         head_n = d_cap // 2
                         tail_n = max(60, d_cap - head_n - 5)
-                        cm_loc["description"] = d_raw[:head_n] + "\n...\n" + d_raw[-tail_n:]
+                        d_raw = d_raw[:head_n] + "\n...\n" + d_raw[-tail_n:]
+                    cm_loc["description"] = _dedup_s(d_raw)
                 for sk in ("outcomes", "feeType", "resolutionSource", "comboStatus", "sportsMarketType"):
                     if sk in cm_loc and isinstance(cm_loc[sk], str):
                         cm_loc[sk] = _dedup_s(cm_loc[sk])
@@ -5762,6 +6051,7 @@ class PublicPolymarketScannerClient:
                         ev_has_uma_proposed_clean = False
                         ev_has_uma_any = False
                         ev_has_lp2a_short = False
+                        ev_lp2a_max_deploy_daily = 0.0
                         ev_all_kmia_frozen = True
                         numeric_ladder_mkt_cnt = 0
                         calendar_horizon_mkt_cnt = 0
@@ -5790,23 +6080,28 @@ class PublicPolymarketScannerClient:
                                 full_fees_enabled_markets += 1
                             else:
                                 ev_zero_fee = True
-                            end_pm_raw = str(m.get("endDate") or ev.get("endDate") or "").strip()
                             end_m_ts: Optional[float] = None
-                            if end_pm_raw:
-                                try:
-                                    dt_pm = datetime.fromisoformat(end_pm_raw.replace("Z", "+00:00"))
-                                    if dt_pm.tzinfo is None:
-                                        dt_pm = dt_pm.replace(tzinfo=timezone.utc)
-                                    end_m_ts = dt_pm.timestamp()
-                                except Exception:
-                                    end_m_ts = None
+                            _end_ts_parsed = False
+
+                            def _get_end_m_ts() -> Optional[float]:
+                                nonlocal end_m_ts, _end_ts_parsed
+                                if not _end_ts_parsed:
+                                    _end_ts_parsed = True
+                                    end_pm_raw = str(m.get("endDate") or ev.get("endDate") or "").strip()
+                                    if end_pm_raw:
+                                        try:
+                                            dt_pm = datetime.fromisoformat(end_pm_raw.replace("Z", "+00:00"))
+                                            if dt_pm.tzinfo is None:
+                                                dt_pm = dt_pm.replace(tzinfo=timezone.utc)
+                                            end_m_ts = dt_pm.timestamp()
+                                        except Exception:
+                                            end_m_ts = None
+                                return end_m_ts
+
                             if (
-                                not ev_has_lp2a_short
-                                and mid_s not in FROZEN_DISPUTED_MARKET_IDS
+                                mid_s not in FROZEN_DISPUTED_MARKET_IDS
                                 and ust_s != "disputed"
                                 and m.get("acceptingOrders") is not False
-                                and end_m_ts is not None
-                                and 300.0 < (end_m_ts - now_epoch_s) <= (14.2 * 86400.0)
                             ):
                                 cid_lp = str(m.get("conditionId") or m.get("condition_id") or "").strip().lower()
                                 rw_lp_row = rw_lookup.get(cid_lp) if cid_lp else None
@@ -5817,10 +6112,15 @@ class PublicPolymarketScannerClient:
                                         for c in m["clobRewards"]
                                         if isinstance(c, Mapping)
                                     )
-                                rw_lp_sz = float((rw_lp_row or {}).get("rewards_min_size") or m.get("rewardsMinSize") or 0.0)
-                                rw_lp_sp = float((rw_lp_row or {}).get("rewards_max_spread") or m.get("rewardsMaxSpread") or 0.0)
-                                if rw_lp_day > 0.0 and rw_lp_sz > 0.0 and rw_lp_sp > 0.0:
-                                    ev_has_lp2a_short = True
+                                if rw_lp_day > 0.0:
+                                    rw_lp_sz = float((rw_lp_row or {}).get("rewards_min_size") or m.get("rewardsMinSize") or 0.0)
+                                    rw_lp_sp = float((rw_lp_row or {}).get("rewards_max_spread") or m.get("rewardsMaxSpread") or 0.0)
+                                    if rw_lp_sz > 0.0 and rw_lp_sp > 0.0:
+                                        _em_lp = _get_end_m_ts()
+                                        if _em_lp is not None and 300.0 < (_em_lp - now_epoch_s) <= (30.5 * 86400.0):
+                                            ev_has_lp2a_short = True
+                                            if rw_lp_sz <= 55.0 and rw_lp_day > ev_lp2a_max_deploy_daily:
+                                                ev_lp2a_max_deploy_daily = rw_lp_day
                             if mid_s in FROZEN_DISPUTED_MARKET_IDS or ust_s == "disputed":
                                 full_skip_reasons["UMA_DISPUTED_QUARANTINED"] += 1
                                 ev_has_uma_any = True
@@ -5828,7 +6128,8 @@ class PublicPolymarketScannerClient:
                                 ev_has_uma_proposed = True
                                 ev_has_uma_any = True
                                 if not ev_has_uma_proposed_clean and mid_s not in FROZEN_DISPUTED_MARKET_IDS and ust_s != "disputed":
-                                    end_pm_ok = True if end_m_ts is None else (end_m_ts >= (now_epoch_s - 259200.0))
+                                    _em_uma = _get_end_m_ts()
+                                    end_pm_ok = True if _em_uma is None else (_em_uma >= (now_epoch_s - 259200.0))
                                     if end_pm_ok:
                                         ok_pm_obj, _ = _is_objective_uma_market_light(
                                             m,
@@ -5945,7 +6246,8 @@ class PublicPolymarketScannerClient:
                         # heap slots so NO single family can ever starve `D`, `E`, `F`, `G`, `H`, `I`, or `K`!)
                         q_wx = is_clean_weather and fam_quota_cnt["H"] < 35
                         q_d = (is_cross_prize_pair or is_core_logical_d) and fam_quota_cnt["D"] < 50
-                        q_lp2a = ev_has_lp2a_short and (not ev_all_kmia_frozen) and fam_quota_cnt["LP2A"] < 65
+                        q_lp2a_prime = ev_lp2a_max_deploy_daily >= 25.0 and (not ev_all_kmia_frozen)
+                        q_lp2a = (q_lp2a_prime or (ev_has_lp2a_short and fam_quota_cnt["LP2A"] < 95)) and (not ev_all_kmia_frozen)
                         q_uma_clean = ev_has_uma_proposed_clean and fam_quota_cnt["K"] < 110
                         q_uma_raw = ev_has_uma_proposed and not ev_has_uma_proposed_clean and fam_quota_cnt["K_RAW"] < 20
                         q_uma = q_uma_clean or q_uma_raw
@@ -5957,7 +6259,7 @@ class PublicPolymarketScannerClient:
                         structural_tier = max(
                             2_600_000.0 if q_wx else 0.0,
                             2_540_000.0 if q_d else 0.0,
-                            2_520_000.0 if q_lp2a else 0.0,
+                            (2_525_000.0 + min(30_000.0, ev_lp2a_max_deploy_daily * 40.0)) if q_lp2a_prime else (2_520_000.0 if q_lp2a else 0.0),
                             2_490_000.0 if q_uma_clean else (2_475_000.0 if q_uma_raw else 0.0),
                             2_400_000.0 if q_dup else 0.0,
                             2_340_000.0 if q_f else 0.0,
@@ -6188,6 +6490,73 @@ class PublicPolymarketScannerClient:
                             added_vol_supp += 1
                     del supp_vol_evs
                     _reclaim_process_memory()
+
+                # Bounded swapless-safe (`< 2 MiB` RSS) structural supplements for Fam H (Weather) & Fam F (Strike Ladders)
+                # so high-volume sports/politics events never starve daily temperature brackets or multi-strike ladders out of `retained_heap`!
+                _fh_supp_specs = (
+                    (
+                        2_610_000.0,
+                        10,
+                        (
+                            "/events?series_slug=nyc-daily-weather&closed=false&active=true&limit=2",
+                            "/events?series_slug=london-daily-weather&closed=false&active=true&limit=2",
+                            "/events?series_slug=chicago-daily-weather&closed=false&active=true&limit=2",
+                            "/events?series_slug=seoul-daily-weather&closed=false&active=true&limit=2",
+                            "/events?series_slug=toronto-daily-weather&closed=false&active=true&limit=2",
+                        ),
+                    ),
+                    (
+                        2_550_000.0,
+                        10,
+                        (
+                            "/events?series_slug=btc-multi-strikes-weekly&closed=false&active=true&limit=2",
+                            "/events?series_slug=eth-multi-strikes-weekly&closed=false&active=true&limit=2",
+                            "/events?series_slug=nvda-multi-strikes-weekly&closed=false&active=true&limit=2",
+                            "/events?series_slug=aapl-multi-strikes-weekly&closed=false&active=true&limit=2",
+                            "/events?series_slug=msft-multi-strikes-weekly&closed=false&active=true&limit=2",
+                            "/events?series_slug=tsla-multi-strikes-weekly&closed=false&active=true&limit=2",
+                        ),
+                    ),
+                )
+                for _fh_base_sc, _fh_cap, _fh_paths in _fh_supp_specs:
+                    _fh_added = 0
+                    for _fh_path in _fh_paths:
+                        if _fh_added >= _fh_cap:
+                            break
+                        _fh_evs = _fetch_supp_json_list(_fh_path)
+                        if not _fh_evs:
+                            continue
+                        for _ev_fh in _fh_evs:
+                            if _fh_added >= _fh_cap or not isinstance(_ev_fh, dict):
+                                continue
+                            _eid_fh = str(_ev_fh.get("id") or "").strip()
+                            if not _eid_fh or _eid_fh in retained_eids_in_heap:
+                                continue
+                            _mkts_fh = [
+                                _mfh
+                                for _mfh in (_ev_fh.get("markets") or ())
+                                if isinstance(_mfh, dict)
+                                and not _mfh.get("closed")
+                                and not _mfh.get("archived")
+                                and _mfh.get("active") is not False
+                                and _mfh.get("enableOrderBook") is not False
+                                and str(_mfh.get("id") or _mfh.get("market_id") or "") not in FROZEN_DISPUTED_MARKET_IDS
+                                and str(_mfh.get("umaResolutionStatus") or "").strip().lower() != "disputed"
+                            ]
+                            if len(_mkts_fh) < 2 or len(_mkts_fh) > 28:
+                                continue
+                            _nr_fh = bool(_ev_fh.get("negRisk") or _ev_fh.get("enableNegRisk"))
+                            _aug_fh = bool(_ev_fh.get("negRiskAugmented") or _ev_fh.get("enableNegRiskOther"))
+                            _ao_fh, _cev_fh = _build_comp_ev(_ev_fh, _eid_fh, _mkts_fh, _nr_fh, _aug_fh)
+                            if _ao_fh >= 2:
+                                _liq_fh = sum(
+                                    float(x.get("liquidityClob") or x.get("liquidity") or 0.0) + float(x.get("volume24hr") or 0.0)
+                                    for x in _mkts_fh
+                                )
+                                _push_heap_ev(_fh_base_sc + min(_liq_fh, 40_000.0), _ao_fh, _cev_fh)
+                                _fh_added += 1
+                        del _fh_evs
+                _reclaim_process_memory()
         finally:
             str_dedup_pool.clear()
             seen_stem_first_eid.clear()
@@ -7413,6 +7782,36 @@ class PeerModuleBridge:
                         )
                     if booked_any < len(pm_specs) or len(pm_specs) < 3:
                         continue
+                    # Exact O(N) Farkas Lemma no-arbitrage dual certificate (zero false negatives when no inventory held):
+                    # If there exists q in Delta_N with lo_i <= q_i <= hi_i for all i, then E_q[payoff] <= cost on every
+                    # CLOB/CTF/NegRisk action -> max min_state_net_payoff <= 0, skipping expensive Simplex/FW LPs cleanly.
+                    _has_held_poly = bool(
+                        holdings
+                        and any(
+                            (sp_h.yes_token_id in holdings or sp_h.no_token_id in holdings)
+                            for sp_h in pm_specs
+                        )
+                    )
+                    if not _has_held_poly:
+                        _sum_lo = 0.0
+                        _sum_hi = 0.0
+                        _dual_ok = True
+                        for _sp_f in pm_specs:
+                            _bky = typed_books.get(_sp_f.yes_token_id)
+                            _bkn = typed_books.get(_sp_f.no_token_id)
+                            _yb = float(_bky.bids[0].price) if (_bky and _bky.bids) else 0.0
+                            _ya = float(_bky.asks[0].price) if (_bky and _bky.asks) else 1.0
+                            _nb = float(_bkn.bids[0].price) if (_bkn and _bkn.bids) else 0.0
+                            _na = float(_bkn.asks[0].price) if (_bkn and _bkn.asks) else 1.0
+                            _lo_i = max(0.0, _yb, 1.0 - _na)
+                            _hi_i = min(1.0, _ya, 1.0 - _nb)
+                            if _lo_i > _hi_i + 1e-9:
+                                _dual_ok = False
+                                break
+                            _sum_lo += _lo_i
+                            _sum_hi += _hi_i
+                        if _dual_ok and _sum_lo <= 1.0 + 1e-9 and ((not intact_exhaustive) or _sum_hi >= 1.0 - 1e-9):
+                            continue
                     exh_states: List[StateSpec] = []
                     for k_idx, spec_k in enumerate(pm_specs):
                         p_map: Dict[str, float] = {}
@@ -8701,25 +9100,65 @@ class PeerModuleBridge:
         max_payload_bytes: int = 32_500,
         preserve_lkg_on_partial_cycle: bool = False,
         lkg_max_age_sec: float = 900.0,
+        allow_managed_faml: bool = False,
+        managed_min_floor_per_share: float = -0.015,
+        strict_calm_mode: bool = False,
+        min_entry_midpoint: float = 0.10,
+        max_entry_midpoint: float = 0.90,
+        enable_tight_qmin_offset: bool = False,
+        quote_mode: str = "SPLIT_SELL",
+        enable_calm_in_spread_step_in: bool = False,
+        in_spread_max_step_ticks: int = 2,
+        block_weather_markets: bool = False,
+        block_domain_a_jump_markets: bool = False,
+        defensive_behind_l1_ticks: int = 0,
+        min_bid_wall_3c_shares: float = 100.0,
+        lp2a_cfg: Optional[Mapping[str, Any]] = None,
+        rewards_index_out_path: Optional[Path] = None,
         now_ts: Optional[float] = None,
     ) -> Dict[str, Any]:
         """
-        Engine 2A (`LP_2A_COVER_FLOOR_COMPLETE_SET`) Candidate Exporter (`D-011`):
+        Engine 2A (`LP_2A_COVER_FLOOR_COMPLETE_SET`) Candidate Exporter (`D-011` / v12.4):
           - Evaluates reward-eligible binary markets via `evaluate_lp_reward_and_rebate_market`.
-          - Filters strictly to `mode == "LP_2A_COVER_FLOOR_COMPLETE_SET"` (`opportunity_class == "CLASS_B"`,
-            `0` `CLASS_C` `LP_2A_UNHEDGED_MIDBOOK_SHADOW`), positive 1-leg L2 unwind floor
-            `>= +$0.0012/sh`, `a_yes + a_no >= 1.02` (`both_fill_pnl_per_share >= 0.02`), short expiry horizon
-            `0 < end_ts - eval_now <= max_tte_days * 86400` (default `<= 14d`), and `0` disputed/`D-001`.
-          - Atomically writes top-ranked bounded candidates (`<= 25` items, `< 32 KB`, UTF-8 LF)
-            to `out_path` (`data/polymarket/v8_lp_cover_floor_candidates.json`).
+          - Scales `eff_max_qmin`, `max_candidates`, and `max_payload_bytes` deterministically via
+            `compute_equity_adaptive_lp2a_limits(eff_nav, lp2a_cfg)` as reconciled NAV compounds.
+          - Atomically writes top-ranked bounded candidates (UTF-8 LF) to `out_path`
+            (`data/polymarket/v8_lp_cover_floor_candidates.json`).
         """
         eval_now = float(time.time() if now_ts is None else now_ts)
         eff_nav = max(1.0, float(reconciled_nav_usd))
+        _eff_block_domain_a_jump = bool(
+            block_domain_a_jump_markets
+            or (lp2a_cfg or {}).get("v8_lp_2a_enable_domain_a_jump_filter", False)
+        )
+        _eff_adj_mid_tight_ub = bool((lp2a_cfg or {}).get("v8_lp_2a_enable_adjusted_midpoint_and_tight_ub", False))
+        _eff_ultra_dead_l1 = bool((lp2a_cfg or {}).get("v8_lp_2a_enable_ultra_dead_l1_join", False))
+        _eff_offpeak_l1 = bool((lp2a_cfg or {}).get("v8_lp_2a_enable_offpeak_weekend_l1", False))
+        _eff_ud_min_armor = max(1.0, float((lp2a_cfg or {}).get("v8_lp_2a_ultra_dead_min_armor", 5.0) or 5.0))
+        _eff_ud_max_vol = max(50.0, float((lp2a_cfg or {}).get("v8_lp_2a_ultra_dead_max_vol24_usd", 300.0) or 300.0))
+        _eff_ud_max_sp = max(0.01, float((lp2a_cfg or {}).get("v8_lp_2a_ultra_dead_max_spread", 0.0205) or 0.0205))
+        _eff_ud_min_wall = max(100.0, float((lp2a_cfg or {}).get("v8_lp_2a_ultra_dead_min_wall_3c_shares", 500.0) or 500.0))
+        _eff_ud_min_l1 = max(20.0, float((lp2a_cfg or {}).get("v8_lp_2a_ultra_dead_min_l1_ahead_shares", 100.0) or 100.0))
+        _raw_min_pool_cfg = float((lp2a_cfg or {}).get("v8_lp_2a_min_daily_pool_usd", 0.0) or 0.0)
+        _eff_min_managed_pool = max(5.0, min(12.0, _raw_min_pool_cfg)) if _raw_min_pool_cfg > 0.0 else 12.0
+        _raw_min_yield_cfg = float((lp2a_cfg or {}).get("v8_lp_2a_min_est_daily_yield_usd", 0.0) or 0.0)
+        _eff_min_faml_yield = (
+            max(0.15, round(_raw_min_yield_cfg, 4))
+            if _raw_min_yield_cfg > 0.0
+            else (0.50 if _eff_min_managed_pool >= 12.0 - 1e-6 else max(0.15, round(_eff_min_managed_pool * 0.03, 4)))
+        )
+        _eff_min_liq_hard_v126 = max(
+            500.0,
+            float((lp2a_cfg or {}).get("v8_lp_2a_min_liquidity_hard_usd", 1000.0) or 1000.0),
+        )
+        _eff_min_below_bid_3c_v127 = max(
+            0.0,
+            float((lp2a_cfg or {}).get("v8_lp_2a_min_below_bid_3c_shares", 0.0) or 0.0),
+        )
         min_floor_ps = max(0.0, float(min_unwind_floor_per_share))
         min_asum = max(1.002, float(min_ask_sum))
         eff_max_tte_days = max(0.0, float(max_tte_days))
         max_tte_sec = max(3600.0, eff_max_tte_days * 86400.0) if eff_max_tte_days > 0.0 else 0.0
-        cap_items = max(1, min(25, int(max_candidates)))
         rw_lookup = rewards_by_cond or {}
 
         v8_mod = self.loaded_modules.get("v8_engines")
@@ -8729,6 +9168,31 @@ class PeerModuleBridge:
                 self.loaded_modules["v8_engines"] = v8_mod
             except Exception:
                 v8_mod = None
+
+        adaptive_lim: Dict[str, Any] = {
+            "tier_name": "BASE_LT_280",
+            "adaptive_enabled": True,
+            "eff_max_qmin": 26.0,
+            "max_candidates": 35,
+            "max_payload_bytes": 65_536,
+        }
+        _adapt_fn = getattr(v8_mod, "compute_equity_adaptive_lp2a_limits", None) if v8_mod is not None else None
+        if callable(_adapt_fn):
+            try:
+                adaptive_lim = dict(_adapt_fn(eff_nav, lp2a_cfg))
+            except Exception:
+                pass
+        adaptive_eff_qmin = max(26.0, float(adaptive_lim.get("eff_max_qmin") or 26.0))
+        req_max_cands = int(max_candidates)
+        if bool(adaptive_lim.get("adaptive_enabled", True)) and eff_nav >= 280.0 and req_max_cands in (25, 35):
+            req_max_cands = max(req_max_cands, int(adaptive_lim.get("max_candidates") or req_max_cands))
+        cap_items = max(1, min(120, req_max_cands))
+        req_max_bytes = int(max_payload_bytes)
+        if bool(adaptive_lim.get("adaptive_enabled", True)) and eff_nav >= 280.0 and req_max_bytes in (32_500, 49_152, 65_536):
+            req_max_bytes = max(req_max_bytes, int(adaptive_lim.get("max_payload_bytes") or req_max_bytes))
+        if cap_items >= 65 and req_max_bytes < 160_000:
+            req_max_bytes = 160_000
+        eff_max_payload_bytes = min(360_000, max(2_048, req_max_bytes))
 
         candidates_raw: List[Dict[str, Any]] = []
         skipped_counts: Counter[str] = Counter()
@@ -8816,10 +9280,11 @@ class PeerModuleBridge:
                                 for c in m["clobRewards"]
                                 if isinstance(c, Mapping)
                             )
-                    if r_min_sz <= 0.0:
-                        r_min_sz = float(m.get("rewardsMinSize") or m.get("rewards_min_size") or 0.0)
+                    r_min_sz = max(r_min_sz, float(m.get("rewardsMinSize") or m.get("rewards_min_size") or 0.0))
                     if r_max_sp <= 0.0:
                         r_max_sp = float(m.get("rewardsMaxSpread") or m.get("rewards_max_spread") or 0.0)
+                    if 0.005 <= r_max_sp < 1.0:
+                        r_max_sp = round(r_max_sp * 100.0, 4)
                     if pool_day <= 0.0 or r_min_sz <= 0.0 or r_max_sp <= 0.0:
                         continue
 
@@ -8881,42 +9346,311 @@ class PeerModuleBridge:
                         exponent=float(fee_exp_m),
                     )
                     hold_en = bool(m.get("holdingRewardsEnabled"))
-                    vol24_m = max(
-                        0.0,
-                        float(m.get("volume24hr") or m.get("volumeNum") or m.get("volume") or ev.get("volume24hr") or 0.0),
+
+                    def _safe_pos_float_lp(raw_v: Any) -> Optional[float]:
+                        if raw_v is None or isinstance(raw_v, bool):
+                            return None
+                        try:
+                            fv = float(raw_v)
+                        except (TypeError, ValueError):
+                            return None
+                        return fv if (math.isfinite(fv) and fv >= 0.0) else None
+
+                    # v12.3 Bugfix: Do NOT skip explicit `volume24hr == 0.0` (dead-calm market!) via Python `or`
+                    # into lifetime `volumeNum`/`volume`! Only fall back to lifetime volume if no 24h key is present.
+                    vol24_m = 0.0
+                    _vol_resolved = False
+                    for _v_raw in (m.get("volume24hr"), m.get("volume_24hr"), ev.get("volume24hr")):
+                        _vf = _safe_pos_float_lp(_v_raw)
+                        if _vf is not None:
+                            vol24_m = _vf
+                            _vol_resolved = True
+                            break
+                    if not _vol_resolved:
+                        for _v_raw in (m.get("volumeNum"), m.get("volume")):
+                            _vf = _safe_pos_float_lp(_v_raw)
+                            if _vf is not None:
+                                vol24_m = _vf
+                                break
+
+                    liq_m_opt: Optional[float] = None
+                    for _l_raw in (m.get("liquidityNum"), m.get("liquidity"), ev.get("liquidityNum"), ev.get("liquidity")):
+                        _lf = _safe_pos_float_lp(_l_raw)
+                        if _lf is not None and _lf > 0.0:
+                            liq_m_opt = round(_lf, 2)
+                            break
+
+                    start_ts_m = _parse_iso_ts_lp(
+                        m.get("startDate") or m.get("createdAt") or ev.get("startDate") or ev.get("createdAt")
                     )
+                    age_hours_m: Optional[float] = (
+                        round(max(0.0, (eval_now - start_ts_m) / 3600.0), 2)
+                        if start_ts_m is not None
+                        else None
+                    )
+                    eval_min_fl_arg = (
+                        float(managed_min_floor_per_share)
+                        if (allow_managed_faml and enable_tight_qmin_offset)
+                        else min_floor_ps
+                    )
+                    _cat_fn = getattr(v8_mod, "classify_lp2a_catalyst_and_cluster", None)
+                    _rem_tte_lp = (end_ts_m - eval_now) if end_ts_m is not None else None
+                    _tte_hours_pre: Optional[float] = (
+                        round(max(0.0, _rem_tte_lp / 3600.0), 4) if _rem_tte_lp is not None else None
+                    )
+                    if callable(_cat_fn):
+                        try:
+                            _cat_blocked, _cat_reason, _cluster_key = _cat_fn(
+                                q_str, m_slug, rem_tte_sec=_rem_tte_lp, strict_calm_mode=bool(strict_calm_mode),
+                                block_weather_markets=bool(block_weather_markets),
+                                block_domain_a_jump_markets=bool(_eff_block_domain_a_jump),
+                                description=str(m.get("description") or "")[:400],
+                            )
+                        except TypeError:
+                            _cat_blocked, _cat_reason, _cluster_key = _cat_fn(q_str, m_slug, rem_tte_sec=_rem_tte_lp)
+                    else:
+                        _cat_blocked, _cat_reason, _cluster_key = False, None, ""
+                    _q_m_low = str(m.get("question") or ev.get("title") or "").lower()
+                    _is_wx_exp = bool(
+                        str(_cluster_key or "").upper().startswith("CAT_WEATHER_")
+                        or ("highest temperature in " in _q_m_low)
+                        or ("lowest temperature in " in _q_m_low)
+                    )
+                    if block_weather_markets and _is_wx_exp:
+                        _cat_blocked = True
+                        _cat_reason = "LP2A_WEATHER_BLOCKED"
+                    _is_l1_join_exp = False
+                    if (
+                        str(quote_mode or "SPLIT_SELL").strip().upper() == "DUAL_BUY"
+                        and (_eff_ultra_dead_l1 or _eff_offpeak_l1)
+                        and not _is_wx_exp
+                        and not _cat_blocked
+                    ):
+                        _qual_l1_fn = getattr(v8_mod, "qualifies_lp2a_selective_l1_join", None)
+                        if callable(_qual_l1_fn):
+                            try:
+                                _is_l1_join_exp, _ = _qual_l1_fn(
+                                    yv8,
+                                    nv8,
+                                    volume_24hr=vol24_m,
+                                    now_ts=eval_now,
+                                    enable_ultra_dead_l1_join=_eff_ultra_dead_l1,
+                                    enable_offpeak_weekend_l1=_eff_offpeak_l1,
+                                    min_armor=_eff_ud_min_armor,
+                                    max_vol24_usd=_eff_ud_max_vol,
+                                    max_spread=_eff_ud_max_sp,
+                                    min_wall_3c_shares=_eff_ud_min_wall,
+                                    min_l1_ahead_shares=_eff_ud_min_l1,
+                                )
+                            except Exception:
+                                _is_l1_join_exp = False
+                    _eff_beh_exp = 0 if _is_l1_join_exp else int(defensive_behind_l1_ticks or 0)
+                    _allow_step_exp = bool(enable_calm_in_spread_step_in and _eff_beh_exp == 0 and not _is_l1_join_exp and not _is_wx_exp)
                     try:
-                        ev_lp = lp_fn(
-                            market_id=mid,
-                            condition_id=cid,
-                            yes_book=yv8,
-                            no_book=nv8,
-                            fee_spec=fee_spec,
-                            daily_pool_usd=pool_day,
-                            rewards_min_size=r_min_sz,
-                            rewards_max_spread_cents=r_max_sp,
-                            holding_rewards_enabled=hold_en,
-                            is_post_clinch_locked=False,
-                            uma_status=ust,
-                            volume_24hr=vol24_m,
-                            min_live_cover_floor_per_share=min_floor_ps,
-                        )
+                        try:
+                            ev_lp = lp_fn(
+                                market_id=mid,
+                                condition_id=cid,
+                                yes_book=yv8,
+                                no_book=nv8,
+                                fee_spec=fee_spec,
+                                daily_pool_usd=pool_day,
+                                rewards_min_size=r_min_sz,
+                                rewards_max_spread_cents=r_max_sp,
+                                holding_rewards_enabled=hold_en,
+                                is_post_clinch_locked=False,
+                                uma_status=ust,
+                                volume_24hr=vol24_m,
+                                min_live_cover_floor_per_share=eval_min_fl_arg,
+                                enable_tight_qmin_offset=bool(enable_tight_qmin_offset),
+                                quote_mode=str(quote_mode or "SPLIT_SELL"),
+                                allow_in_spread_step_in=_allow_step_exp,
+                                in_spread_max_step_ticks=int(in_spread_max_step_ticks),
+                                defensive_behind_l1_ticks=_eff_beh_exp,
+                                market_liquidity_usd=liq_m_opt,
+                                market_age_hours=age_hours_m,
+                                tte_hours=_tte_hours_pre,
+                                use_adjusted_midpoint_and_tight_ub=_eff_adj_mid_tight_ub,
+                                allow_bid_sum_up_to_099=_is_l1_join_exp,
+                            )
+                        except TypeError:
+                            try:
+                                ev_lp = lp_fn(
+                                    market_id=mid,
+                                    condition_id=cid,
+                                    yes_book=yv8,
+                                    no_book=nv8,
+                                    fee_spec=fee_spec,
+                                    daily_pool_usd=pool_day,
+                                    rewards_min_size=r_min_sz,
+                                    rewards_max_spread_cents=r_max_sp,
+                                    holding_rewards_enabled=hold_en,
+                                    is_post_clinch_locked=False,
+                                    uma_status=ust,
+                                    volume_24hr=vol24_m,
+                                    min_live_cover_floor_per_share=eval_min_fl_arg,
+                                    enable_tight_qmin_offset=bool(enable_tight_qmin_offset),
+                                    quote_mode=str(quote_mode or "SPLIT_SELL"),
+                                    allow_in_spread_step_in=_allow_step_exp,
+                                    in_spread_max_step_ticks=int(in_spread_max_step_ticks),
+                                    defensive_behind_l1_ticks=int(defensive_behind_l1_ticks or 0),
+                                )
+                            except TypeError:
+                                ev_lp = lp_fn(
+                                    market_id=mid,
+                                    condition_id=cid,
+                                    yes_book=yv8,
+                                    no_book=nv8,
+                                    fee_spec=fee_spec,
+                                    daily_pool_usd=pool_day,
+                                    rewards_min_size=r_min_sz,
+                                    rewards_max_spread_cents=r_max_sp,
+                                    holding_rewards_enabled=hold_en,
+                                    is_post_clinch_locked=False,
+                                    uma_status=ust,
+                                    volume_24hr=vol24_m,
+                                    min_live_cover_floor_per_share=eval_min_fl_arg,
+                                )
                     except Exception:
                         ev_lp = None
                     if ev_lp is None:
                         skipped_counts["LP_EVAL_INELIGIBLE"] += 1
                         continue
 
-                    # Hard filter 1: Strictly `LP_2A_COVER_FLOOR_COMPLETE_SET` & `CLASS_B` (`0` `CLASS_C`!)
-                    if (
-                        str(ev_lp.mode) != "LP_2A_COVER_FLOOR_COMPLETE_SET"
-                        or str(ev_lp.opportunity_class) != "CLASS_B"
-                    ):
-                        skipped_counts["CLASS_C_UNHEDGED_MIDBOOK_EXCLUDED"] += 1
+                    # Hard filter 1: `LP_2A_COVER_FLOOR_COMPLETE_SET` (`CLASS_B`), OR high-yield managed Fam L (`CLASS_C`) when opted-in
+                    _y_wall_3c_lp = (
+                        sum(float(sz) for px, sz in yv8.bids if float(px) >= float(yv8.best_bid) - 0.0301)
+                        if yv8.best_bid is not None
+                        else 0.0
+                    )
+                    _n_wall_3c_lp = (
+                        sum(float(sz) for px, sz in nv8.bids if float(px) >= float(nv8.best_bid) - 0.0301)
+                        if nv8.best_bid is not None
+                        else 0.0
+                    )
+                    _min_wall_3c_lp = min(_y_wall_3c_lp, _n_wall_3c_lp)
+                    # v12.5 Hard Fortress Calm-Pool Gate (volume_24hr, armor ratio, liquidity, market age):
+                    _fort_gate_fn = getattr(v8_mod, "passes_lp2a_fortress_calm_hard_gate", None)
+                    if strict_calm_mode and callable(_fort_gate_fn):
+                        try:
+                            _fg_ok, _fg_rsn = _fort_gate_fn(
+                                _min_wall_3c_lp,
+                                vol24_m,
+                                market_liquidity_usd=liq_m_opt,
+                                market_age_hours=age_hours_m,
+                                tte_hours=_tte_hours_pre,
+                                strict_calm_mode=True,
+                                min_liquidity_hard_usd=_eff_min_liq_hard_v126,
+                                for_entry=True,
+                                daily_pool_usd=pool_day,
+                                fee_rate=float(fee_spec.rate),
+                            )
+                        except TypeError:
+                            _fg_ok, _fg_rsn = _fort_gate_fn(
+                                _min_wall_3c_lp,
+                                vol24_m,
+                                market_liquidity_usd=liq_m_opt,
+                                market_age_hours=age_hours_m,
+                                tte_hours=_tte_hours_pre,
+                                strict_calm_mode=True,
+                                min_liquidity_hard_usd=_eff_min_liq_hard_v126,
+                            )
+                        if not _fg_ok:
+                            skipped_counts[str(_fg_rsn).split(":")[0]] += 1
+                            continue
+                    elif strict_calm_mode and _min_wall_3c_lp < 1500.0:
+                        if liq_m_opt is not None and liq_m_opt < 800.0:
+                            skipped_counts["LP_THIN_LIQUIDITY_LT_800"] += 1
+                            continue
+                        if age_hours_m is not None and age_hours_m < 24.0:
+                            skipped_counts["LP_FRESH_MARKET_LT_24H_UNSEASONED"] += 1
+                            continue
+                        _is_short_tte_trap = (_tte_hours_pre is not None and _tte_hours_pre < 120.0)
+                        _is_fresh_48h = (age_hours_m is not None and age_hours_m < 48.0)
+                        if liq_m_opt is not None and liq_m_opt < 1500.0 and (_is_short_tte_trap or _is_fresh_48h):
+                            skipped_counts["LP_THIN_LIQ_SHORT_TTE_OR_FRESH"] += 1
+                            continue
+                        if _is_fresh_48h and _is_short_tte_trap:
+                            skipped_counts["LP_FRESH_SHORT_TTE_BINARY_TRAP"] += 1
+                            continue
+                    _bid_sum_lp_c = (
+                        float(yv8.best_bid) + float(nv8.best_bid)
+                        if (yv8.best_bid is not None and nv8.best_bid is not None)
+                        else 0.0
+                    )
+                    _min_c_wall_req = max(float(min_bid_wall_3c_shares or 100.0), 2.5 * float(ev_lp.our_quote_shares))
+                    _beh_l1_exp = max(0, int(defensive_behind_l1_ticks or 0))
+                    _beh_queue_ok = True
+                    _y_below_3c_e = 0.0
+                    _n_below_3c_e = 0.0
+                    if _beh_l1_exp >= 1 and not _is_l1_join_exp and str(quote_mode or "SPLIT_SELL").strip().upper() == "DUAL_BUY":
+                        _rec_by_e = float(getattr(ev_lp, "recommended_bid_px", 0.0) or 0.0)
+                        _rec_bn_e = float(getattr(ev_lp, "recommended_bid_no_px", 0.0) or 0.0)
+                        _y_ahead_e = sum(float(sz) for px, sz in yv8.bids if float(px) > _rec_by_e + 1e-6)
+                        _n_ahead_e = sum(float(sz) for px, sz in nv8.bids if float(px) > _rec_bn_e + 1e-6)
+                        _y_below_3c_e = sum(
+                            float(sz) for px, sz in yv8.bids if _rec_by_e - 0.0301 <= float(px) < _rec_by_e - 1e-6
+                        )
+                        _n_below_3c_e = sum(
+                            float(sz) for px, sz in nv8.bids if _rec_bn_e - 0.0301 <= float(px) < _rec_bn_e - 1e-6
+                        )
+                        _deep_calm_ahead_ok = bool(_min_wall_3c_lp >= 600.0 - 1e-6 and vol24_m <= 1000.0 + 1e-6)
+                        _req_ahead_e = max(20.0, 1.0 * float(ev_lp.our_quote_shares)) if _deep_calm_ahead_ok else max(40.0, 1.5 * float(ev_lp.our_quote_shares))
+                        _beh_queue_ok = bool(
+                            _y_ahead_e + 1e-6 >= _req_ahead_e
+                            and _n_ahead_e + 1e-6 >= _req_ahead_e
+                            and (
+                                _eff_min_below_bid_3c_v127 <= 0.0
+                                or (
+                                    _y_below_3c_e + 1e-6 >= _eff_min_below_bid_3c_v127
+                                    and _n_below_3c_e + 1e-6 >= _eff_min_below_bid_3c_v127
+                                )
+                            )
+                        )
+                    _mid_in_band = (
+                        yv8.midpoint is not None
+                        and float(min_entry_midpoint) - 1e-9 <= float(yv8.midpoint) <= float(max_entry_midpoint) + 1e-9
+                    )
+                    is_class_b_lp = (
+                        str(ev_lp.mode) == "LP_2A_COVER_FLOOR_COMPLETE_SET"
+                        and str(ev_lp.opportunity_class) == "CLASS_B"
+                        and float(ev_lp.worst_case_single_fill_pnl_per_share) >= min_floor_ps - 1e-9
+                        and (not allow_managed_faml or not _cat_blocked)
+                        and (not (allow_managed_faml and (strict_calm_mode or min_entry_midpoint > 0.10 or max_entry_midpoint < 0.90)) or _mid_in_band)
+                        and (not allow_managed_faml or (_y_wall_3c_lp + 1e-6 >= _min_c_wall_req and _n_wall_3c_lp + 1e-6 >= _min_c_wall_req and _beh_queue_ok))
+                    )
+                    _eff_faml_yield = (
+                        float(ev_lp.scaled_daily_usd_at_264_live_nav)
+                        if float(ev_lp.scaled_daily_usd_at_264_live_nav) > 0.0
+                        else float(ev_lp.total_yield_usd_per_day)
+                    )
+                    is_managed_faml = bool(
+                        allow_managed_faml
+                        and not is_class_b_lp
+                        and not _cat_blocked
+                        and _mid_in_band
+                        and _beh_queue_ok
+                        and float(ev_lp.daily_pool_usd) >= _eff_min_managed_pool - 1e-6
+                        and float(ev_lp.our_q_min_score) > 0.0
+                        and float(ev_lp.rewards_min_size) <= max(50.0, adaptive_eff_qmin) + 1e-6
+                        and _eff_faml_yield >= _eff_min_faml_yield - 1e-6
+                        and float(ev_lp.worst_case_single_fill_pnl_per_share) >= float(managed_min_floor_per_share) - 1e-9
+                        and (end_ts_m is None or (end_ts_m - eval_now) >= 7200.0)
+                        and _y_wall_3c_lp + 1e-6 >= _min_c_wall_req
+                        and _n_wall_3c_lp + 1e-6 >= _min_c_wall_req
+                        and _bid_sum_lp_c >= 0.92 - 1e-9
+                    )
+                    if not (is_class_b_lp or is_managed_faml):
+                        skipped_counts[
+                            f"LP_CATALYST_BLOCKED:{_cat_reason}"
+                            if (_cat_blocked and allow_managed_faml)
+                            else "CLASS_C_UNHEDGED_MIDBOOK_EXCLUDED"
+                        ] += 1
                         continue
 
-                    # Hard filter 2: Positive 1-leg L2 unwind floor `>= +$0.0012/sh`
-                    if float(ev_lp.worst_case_single_fill_pnl_per_share) < min_floor_ps - 1e-9:
+                    # Hard filter 2: Positive 1-leg L2 unwind floor `>= +$0.0012/sh` (or bounded managed floor for Fam L)
+                    req_fl_ps_lp = float(managed_min_floor_per_share) if is_managed_faml else min_floor_ps
+                    if float(ev_lp.worst_case_single_fill_pnl_per_share) < req_fl_ps_lp - 1e-9:
                         skipped_counts["BELOW_MIN_1LEG_UNWIND_FLOOR"] += 1
                         continue
 
@@ -8959,24 +9693,61 @@ class PeerModuleBridge:
                     if not (0.01 <= ask_yes_px <= 0.99 and 0.01 <= ask_no_px <= 0.99):
                         skipped_counts["ASK_PRICE_OUT_OF_BOUNDS"] += 1
                         continue
-                    if ask_yes_px <= float(yv8.best_bid or 0.0) + 1e-9 or ask_no_px <= float(nv8.best_bid or 0.0) + 1e-9:
-                        skipped_counts["POST_ONLY_CROSSES_BEST_BID"] += 1
-                        continue
+                    if str(quote_mode or "SPLIT_SELL").strip().upper() != "DUAL_BUY":
+                        if ask_yes_px <= float(yv8.best_bid or 0.0) + 1e-9 or ask_no_px <= float(nv8.best_bid or 0.0) + 1e-9:
+                            skipped_counts["POST_ONLY_CROSSES_BEST_BID"] += 1
+                            continue
 
+                    _l1_join_on_ft = bool(
+                        str(quote_mode or "SPLIT_SELL").strip().upper() == "DUAL_BUY"
+                        and isinstance(lp2a_cfg, Mapping)
+                        and (
+                            bool(lp2a_cfg.get("v8_lp_2a_enable_ultra_dead_l1_join", False))
+                            or bool(lp2a_cfg.get("v8_lp_2a_enable_offpeak_weekend_l1", False))
+                        )
+                    )
+                    _eff_min_asum = 1.0099 if _l1_join_on_ft else min_asum
+                    _eff_max_bsum = 0.9901 if _l1_join_on_ft else 0.98
                     ask_sum = round(ask_yes_px + ask_no_px, 6)
-                    if ask_sum < min_asum - 1e-9 or float(ev_lp.both_fill_pnl_per_share) < (min_asum - 1.0) - 1e-9:
+                    if ask_sum < _eff_min_asum - 1e-9 or float(ev_lp.both_fill_pnl_per_share) < (_eff_min_asum - 1.0) - 1e-9:
                         skipped_counts["ASK_SUM_BELOW_1_02"] += 1
                         continue
+                    bid_yes_px = round(float(getattr(ev_lp, "recommended_bid_px", 0.0) or max(0.01, 1.0 - ask_no_px)), 4)
+                    bid_no_px = round(float(getattr(ev_lp, "recommended_bid_no_px", 0.0) or max(0.01, 1.0 - ask_yes_px)), 4)
+                    if (
+                        not (0.01 <= bid_yes_px <= 0.99 and 0.01 <= bid_no_px <= 0.99)
+                        or (bid_yes_px + bid_no_px) > _eff_max_bsum + 1e-9
+                    ):
+                        bid_yes_px = round(max(0.01, 1.0 - ask_no_px), 4)
+                        bid_no_px = round(max(0.01, 1.0 - ask_yes_px), 4)
+                    if str(quote_mode or "SPLIT_SELL").strip().upper() == "DUAL_BUY":
+                        if (yv8.best_ask is not None and bid_yes_px >= float(yv8.best_ask) - 1e-9) or (
+                            nv8.best_ask is not None and bid_no_px >= float(nv8.best_ask) - 1e-9
+                        ):
+                            skipped_counts["POST_ONLY_CROSSES_BEST_ASK"] += 1
+                            continue
+                    bid_sum = round(bid_yes_px + bid_no_px, 6)
 
-                    unw_no = v8_mod.walk_l2_sell_proceeds_for_shares(nv8, min_sz_q, fee_spec)
-                    unw_yes = v8_mod.walk_l2_sell_proceeds_for_shares(yv8, min_sz_q, fee_spec)
+                    _is_db_qm = str(quote_mode or "SPLIT_SELL").strip().upper() == "DUAL_BUY"
+                    _nv8_unw = (
+                        v8_mod.strip_l2_bids_above_price(nv8, bid_no_px, strict_below=False)
+                        if _is_db_qm
+                        else nv8
+                    )
+                    _yv8_unw = (
+                        v8_mod.strip_l2_bids_above_price(yv8, bid_yes_px, strict_below=False)
+                        if _is_db_qm
+                        else yv8
+                    )
+                    unw_no = v8_mod.walk_l2_sell_proceeds_for_shares(_nv8_unw, min_sz_q, fee_spec)
+                    unw_yes = v8_mod.walk_l2_sell_proceeds_for_shares(_yv8_unw, min_sz_q, fee_spec)
                     if unw_no is None or unw_yes is None:
                         skipped_counts["INSUFFICIENT_UNWIND_BID_DEPTH"] += 1
                         continue
                     sf_yes_pnl = round((ask_yes_px + (unw_no[0] / min_sz_q)) - 1.0, 6)
                     sf_no_pnl = round((ask_no_px + (unw_yes[0] / min_sz_q)) - 1.0, 6)
                     worst_sf_ps = round(min(sf_yes_pnl, sf_no_pnl, float(ev_lp.worst_case_single_fill_pnl_per_share)), 6)
-                    if worst_sf_ps < min_floor_ps - 1e-9:
+                    if worst_sf_ps < req_fl_ps_lp - 1e-9:
                         skipped_counts["BELOW_MIN_1LEG_UNWIND_FLOOR"] += 1
                         continue
 
@@ -8988,23 +9759,58 @@ class PeerModuleBridge:
                     eff_fee_bps = round(eff_fee_rate * 10_000.0, 4)
                     tte_hours_lp = round(max(0.0, (end_ts_m - eval_now) / 3600.0), 4) if end_ts_m is not None else None
                     yes_book_snap = {
-                        "bids": [{"price": str(round(p, 4)), "size": str(round(s, 2))} for p, s in yv8.bids[:2]],
-                        "asks": [{"price": str(round(p, 4)), "size": str(round(s, 2))} for p, s in yv8.asks[:2]],
+                        "bids": [{"price": str(round(p, 4)), "size": str(round(s, 2))} for p, s in yv8.bids[:15]],
+                        "asks": [{"price": str(round(p, 4)), "size": str(round(s, 2))} for p, s in yv8.asks[:15]],
                         "_ws_ts": liveness_ts,
                     }
                     no_book_snap = {
-                        "bids": [{"price": str(round(p, 4)), "size": str(round(s, 2))} for p, s in nv8.bids[:2]],
-                        "asks": [{"price": str(round(p, 4)), "size": str(round(s, 2))} for p, s in nv8.asks[:2]],
+                        "bids": [{"price": str(round(p, 4)), "size": str(round(s, 2))} for p, s in nv8.bids[:15]],
+                        "asks": [{"price": str(round(p, 4)), "size": str(round(s, 2))} for p, s in nv8.asks[:15]],
                         "_ws_ts": liveness_ts,
                     }
                     comp_rank = float(getattr(ev_lp, "composite_rank_score", 0.0) or 0.0)
+                    _armor_fn = getattr(v8_mod, "compute_lp2a_fortress_armor_ratio", None)
+                    _pfill_fn = getattr(v8_mod, "compute_lp2a_dynamic_p_fill_scratch", None)
+                    fort_armor_r = (
+                        float(_armor_fn(_min_wall_3c_lp, vol24_m))
+                        if callable(_armor_fn)
+                        else float(getattr(ev_lp, "fortress_armor_ratio", 0.0) or 0.0)
+                    )
+                    dyn_pfill_v = (
+                        float(
+                            _pfill_fn(
+                                min_bid_wall_3c_shares=_min_wall_3c_lp,
+                                volume_24hr=vol24_m,
+                                is_short_tte_weather=bool(
+                                    str(_cluster_key or "").upper().startswith("CAT_WEATHER_")
+                                    and tte_hours_lp is not None
+                                    and tte_hours_lp < 24.0
+                                ),
+                                tte_hours=tte_hours_lp,
+                                market_liquidity_usd=liq_m_opt,
+                                market_age_hours=age_hours_m,
+                            )
+                        )
+                        if callable(_pfill_fn)
+                        else float(getattr(ev_lp, "dynamic_p_fill_scratch", 0.08) or 0.08)
+                    )
                     candidates_raw.append(
                         {
                             "market_id": mid,
                             "event_id": ev_id,
                             "condition_id": cid,
-                            "question": q_str[:84],
-                            "slug": m_slug[:56],
+                            "question": q_str[:220],
+                            "slug": m_slug[:140],
+                            "cluster_key": str(_cluster_key or ""),
+                            "holding_rewards_enabled": bool(hold_en),
+                            "yes_bid_wall_3c": round(_y_wall_3c_lp, 2),
+                            "no_bid_wall_3c": round(_n_wall_3c_lp, 2),
+                            "yes_below_bid_3c": round(_y_below_3c_e, 2),
+                            "no_below_bid_3c": round(_n_below_3c_e, 2),
+                            "fortress_armor_ratio": round(fort_armor_r, 6),
+                            "dynamic_p_fill_scratch": round(dyn_pfill_v, 6),
+                            "market_liquidity_usd": liq_m_opt,
+                            "market_age_hours": age_hours_m,
                             "yes_token_id": ytid,
                             "no_token_id": ntid,
                             "neg_risk": is_nr_mkt,
@@ -9012,13 +9818,17 @@ class PeerModuleBridge:
                             "end_ts": round(end_ts_m, 3) if end_ts_m is not None else None,
                             "tte_hours": tte_hours_lp,
                             "mode": "LP_2A_COVER_FLOOR_COMPLETE_SET",
-                            "opportunity_class": "CLASS_B",
-                            "live_riskless_eligible": True,
+                            "opportunity_class": "CLASS_C" if is_managed_faml else "CLASS_B",
+                            "managed_faml_quoter": bool(is_managed_faml),
+                            "live_riskless_eligible": bool(is_class_b_lp),
                             "a_yes": round(ask_yes_px, 4),
                             "ask_yes_px": round(ask_yes_px, 4),
                             "a_no": round(ask_no_px, 4),
                             "ask_no_px": round(ask_no_px, 4),
                             "ask_sum": ask_sum,
+                            "bid_yes_px": bid_yes_px,
+                            "bid_no_px": bid_no_px,
+                            "bid_sum": bid_sum,
                             "midpoint": round(float(ev_lp.midpoint), 6),
                             "spread": round(float(ev_lp.spread), 6),
                             "tick_size": round(float(tk), 4),
@@ -9048,9 +9858,22 @@ class PeerModuleBridge:
                             "daily_pool_usd": round(float(ev_lp.daily_pool_usd), 4),
                             "rewards_min_size": round(float(ev_lp.rewards_min_size), 4),
                             "rewards_max_spread_cents": round(float(ev_lp.rewards_max_spread_cents), 4),
-                            "holding_rewards_enabled": hold_en,
                             "competing_pool_q_upper_bound": round(float(ev_lp.competing_pool_q_upper_bound), 4),
                             "our_q_min_score": round(float(ev_lp.our_q_min_score), 4),
+                            "alpha_q_factor": round(
+                                float(getattr(ev_lp, "alpha_q_factor", 0.0) or (float(ev_lp.our_q_min_score) / max(1.0, min_sz_q))),
+                                6,
+                            ),
+                            "k_eff": round(
+                                float(
+                                    getattr(ev_lp, "k_eff", 0.0)
+                                    or (
+                                        float(ev_lp.competing_pool_q_upper_bound)
+                                        / max(1e-6, float(ev_lp.our_q_min_score) / max(1.0, min_sz_q))
+                                    )
+                                ),
+                                4,
+                            ),
                             "conservative_lp_reward_usd_per_day": round(float(ev_lp.conservative_lp_reward_usd_per_day), 6),
                             "holding_reward_usd_per_day": round(float(ev_lp.holding_reward_usd_per_day), 6),
                             "total_yield_usd_per_day": round(float(ev_lp.total_yield_usd_per_day), 6),
@@ -9072,6 +9895,8 @@ class PeerModuleBridge:
                 prev_gen_ts = float(prev_doc.get("generated_ts") or 0.0) if isinstance(prev_doc, Mapping) else 0.0
                 if isinstance(prev_doc, Mapping) and (eval_now - prev_gen_ts) <= max(60.0, float(lkg_max_age_sec)):
                     fresh_mids = {str(c.get("market_id") or "") for c in candidates_raw}
+                    _lkg_armor_fn = getattr(v8_mod, "compute_lp2a_fortress_armor_ratio", None) if v8_mod is not None else None
+                    _lkg_pfill_fn = getattr(v8_mod, "compute_lp2a_dynamic_p_fill_scratch", None) if v8_mod is not None else None
                     for prev_c in prev_doc.get("candidates") or ():
                         if not isinstance(prev_c, Mapping):
                             continue
@@ -9088,27 +9913,180 @@ class PeerModuleBridge:
                         # Only carry forward if this market's books were NOT freshly fetched & disqualified this cycle
                         if pyt and pnt and (pyt in typed_books and pnt in typed_books):
                             continue
-                        if float(prev_c.get("worst_case_single_fill_pnl_per_share") or 0.0) < min_floor_ps - 1e-9:
+                        _prev_wy = float(prev_c.get("yes_bid_wall_3c") or 0.0)
+                        _prev_wn = float(prev_c.get("no_bid_wall_3c") or 0.0)
+                        _prev_w_min = min(_prev_wy, _prev_wn)
+                        _prev_rem_t = (float(pend) - eval_now) if pend is not None else None
+                        _prev_tte_h = (
+                            round(max(0.0, _prev_rem_t / 3600.0), 4)
+                            if _prev_rem_t is not None
+                            else (float(prev_c["tte_hours"]) if prev_c.get("tte_hours") is not None else None)
+                        )
+                        _prev_liq = (
+                            float(prev_c["market_liquidity_usd"])
+                            if prev_c.get("market_liquidity_usd") is not None
+                            else None
+                        )
+                        _prev_age = (
+                            float(prev_c["market_age_hours"])
+                            if prev_c.get("market_age_hours") is not None
+                            else None
+                        )
+                        if allow_managed_faml and callable(getattr(v8_mod, "classify_lp2a_catalyst_and_cluster", None)):
+                            try:
+                                _prev_cat_blk, _, _ = v8_mod.classify_lp2a_catalyst_and_cluster(
+                                    str(prev_c.get("question") or ""), str(prev_c.get("slug") or ""),
+                                    rem_tte_sec=_prev_rem_t, strict_calm_mode=bool(strict_calm_mode),
+                                    block_weather_markets=bool(block_weather_markets),
+                                    block_domain_a_jump_markets=bool(_eff_block_domain_a_jump),
+                                )
+                            except TypeError:
+                                _prev_cat_blk, _, _ = v8_mod.classify_lp2a_catalyst_and_cluster(
+                                    str(prev_c.get("question") or ""), str(prev_c.get("slug") or ""),
+                                    rem_tte_sec=_prev_rem_t,
+                                )
+                            if _prev_cat_blk:
+                                continue
+                            _prev_mid = prev_c.get("midpoint")
+                            if _prev_mid is not None and (strict_calm_mode or min_entry_midpoint > 0.10 or max_entry_midpoint < 0.90):
+                                if not (float(min_entry_midpoint) - 1e-9 <= float(_prev_mid) <= float(max_entry_midpoint) + 1e-9):
+                                    continue
+                            _prev_min_wall = float(min_bid_wall_3c_shares or 100.0)
+                            if _prev_wy + 1e-6 < _prev_min_wall or _prev_wn + 1e-6 < _prev_min_wall:
+                                continue
+                            if _eff_min_below_bid_3c_v127 > 0.0 and _beh_l1_exp >= 1:
+                                _prev_by3 = prev_c.get("yes_below_bid_3c")
+                                _prev_bn3 = prev_c.get("no_below_bid_3c")
+                                if (
+                                    _prev_by3 is None
+                                    or _prev_bn3 is None
+                                    or float(_prev_by3) + 1e-6 < _eff_min_below_bid_3c_v127
+                                    or float(_prev_bn3) + 1e-6 < _eff_min_below_bid_3c_v127
+                                ):
+                                    continue
+                        _lkg_fort_fn = getattr(v8_mod, "passes_lp2a_fortress_calm_hard_gate", None)
+                        if strict_calm_mode and callable(_lkg_fort_fn):
+                            _lkg_dp_v = (
+                                float(prev_c.get("daily_pool_usd"))
+                                if prev_c.get("daily_pool_usd") is not None
+                                else None
+                            )
+                            _lkg_fr_v = (
+                                float(prev_c.get("fee_rate"))
+                                if prev_c.get("fee_rate") is not None
+                                else None
+                            )
+                            try:
+                                _lkg_fg_ok, _ = _lkg_fort_fn(
+                                    _prev_w_min if _prev_w_min > 0.0 else None,
+                                    (float(prev_c.get("volume_24hr")) if prev_c.get("volume_24hr") is not None else None),
+                                    market_liquidity_usd=_prev_liq,
+                                    market_age_hours=_prev_age,
+                                    tte_hours=_prev_tte_h,
+                                    strict_calm_mode=True,
+                                    min_liquidity_hard_usd=_eff_min_liq_hard_v126,
+                                    for_entry=True,
+                                    daily_pool_usd=_lkg_dp_v,
+                                    fee_rate=_lkg_fr_v,
+                                )
+                            except TypeError:
+                                _lkg_fg_ok, _ = _lkg_fort_fn(
+                                    _prev_w_min if _prev_w_min > 0.0 else None,
+                                    (float(prev_c.get("volume_24hr")) if prev_c.get("volume_24hr") is not None else None),
+                                    market_liquidity_usd=_prev_liq,
+                                    market_age_hours=_prev_age,
+                                    tte_hours=_prev_tte_h,
+                                    strict_calm_mode=True,
+                                    min_liquidity_hard_usd=_eff_min_liq_hard_v126,
+                                )
+                            if not _lkg_fg_ok:
+                                continue
+                        elif strict_calm_mode and _prev_w_min < 1500.0:
+                            if _prev_liq is not None and 0.0 < _prev_liq < 800.0:
+                                continue
+                            if _prev_age is not None and 0.0 <= _prev_age < 24.0:
+                                continue
+                            _p_short_tte = (_prev_tte_h is not None and _prev_tte_h < 120.0)
+                            _p_fresh48 = (_prev_age is not None and 0.0 <= _prev_age < 48.0)
+                            if _prev_liq is not None and 0.0 < _prev_liq < 1500.0 and (_p_short_tte or _p_fresh48):
+                                continue
+                            if _p_fresh48 and _p_short_tte:
+                                continue
+                        _prev_req_fl = (
+                            float(managed_min_floor_per_share)
+                            if (allow_managed_faml and bool(prev_c.get("managed_faml_quoter")))
+                            else min_floor_ps
+                        )
+                        if float(prev_c.get("worst_case_single_fill_pnl_per_share") or 0.0) < _prev_req_fl - 1e-9:
                             continue
                         retained_c = dict(prev_c)
                         retained_c["lkg_retained"] = True
+                        if retained_c.get("fortress_armor_ratio") is None and callable(_lkg_armor_fn):
+                            retained_c["fortress_armor_ratio"] = round(
+                                float(_lkg_armor_fn(_prev_w_min, float(retained_c.get("volume_24hr") or 0.0))), 6
+                            )
+                        if retained_c.get("dynamic_p_fill_scratch") is None and callable(_lkg_pfill_fn):
+                            retained_c["dynamic_p_fill_scratch"] = round(
+                                float(
+                                    _lkg_pfill_fn(
+                                        min_bid_wall_3c_shares=_prev_w_min if _prev_w_min > 0.0 else None,
+                                        volume_24hr=float(retained_c.get("volume_24hr") or 0.0),
+                                        tte_hours=_prev_tte_h,
+                                        market_liquidity_usd=_prev_liq,
+                                        market_age_hours=_prev_age,
+                                    )
+                                ),
+                                6,
+                            )
                         candidates_raw.append(retained_c)
                         fresh_mids.add(pmid)
             except Exception:
                 pass
 
+        deploy_sz_cap = max(50.0, adaptive_eff_qmin, eff_nav * 0.25)
+        preferred_slot_cap = (
+            max(25.0, adaptive_eff_qmin)
+            if eff_nav >= 280.0
+            else min(25.0, max(20.0, eff_nav * 0.15))
+        )
         candidates_raw.sort(
             key=lambda c: (
+                0 if float(c.get("rewards_min_size") or 0.0) <= preferred_slot_cap + 1e-6 else (
+                    1 if float(c.get("rewards_min_size") or 0.0) <= deploy_sz_cap + 1e-6 else 2
+                ),
                 -float(c.get("composite_rank_score") or 0.0),
                 -float(c["velocity_bps_per_hr"]),
-                -float(c["worst_case_single_fill_pnl_per_share"]),
                 -float(c["total_yield_usd_per_day"]),
+                -float(c["worst_case_single_fill_pnl_per_share"]),
                 str(c["market_id"]),
             )
         )
-        ranked_top = candidates_raw[:cap_items]
+        # v12.9 Per-Event & Per-Cluster Diversity Selection (`<= 2` brackets per event/cluster in Pass 1)
+        # so multi-bracket ladders (e.g. 5 Anthropic revenue brackets capped to 1 live slot by D-007)
+        # never crowd out distinct calm Fortress events in the bounded candidate payload.
+        ranked_top: List[Dict[str, Any]] = []
+        _div_ev_cnt: Counter[str] = Counter()
+        _div_cl_cnt: Counter[str] = Counter()
+        _div_overflow: List[Dict[str, Any]] = []
+        for _cand_d in candidates_raw:
+            _ev_dk = str(_cand_d.get("event_id") or "").strip()
+            _cl_dk = str(_cand_d.get("cluster_key") or "").strip()
+            _ev_over = bool(_ev_dk and _div_ev_cnt[_ev_dk] >= 2)
+            _cl_over = bool(_cl_dk and _div_cl_cnt[_cl_dk] >= 2)
+            if _ev_over or _cl_over:
+                _div_overflow.append(_cand_d)
+                continue
+            ranked_top.append(_cand_d)
+            if _ev_dk:
+                _div_ev_cnt[_ev_dk] += 1
+            if _cl_dk:
+                _div_cl_cnt[_cl_dk] += 1
+            if len(ranked_top) >= cap_items:
+                break
+        if len(ranked_top) < cap_items and _div_overflow:
+            ranked_top.extend(_div_overflow[: cap_items - len(ranked_top)])
         for _lp_idx, _lp_c in enumerate(ranked_top):
-            if _lp_idx >= 5:
+            if _lp_idx >= 12:
                 _lp_c.pop("yes_book", None)
                 _lp_c.pop("no_book", None)
         gen_utc = datetime.fromtimestamp(eval_now, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -9118,6 +10096,8 @@ class PeerModuleBridge:
             "generated_at_utc": gen_utc,
             "generated_ts": round(eval_now, 3),
             "reconciled_nav_usd": round(eff_nav, 4),
+            "adaptive_tier": str(adaptive_lim.get("tier_name") or "BASE_LT_280"),
+            "eff_max_qmin": round(adaptive_eff_qmin, 2),
             "min_unwind_floor_per_share": round(min_floor_ps, 6),
             "min_ask_sum": round(min_asum, 6),
             "max_tte_days": round(eff_max_tte_days, 4),
@@ -9130,10 +10110,21 @@ class PeerModuleBridge:
             written_bytes = _atomic_write_bounded_json(
                 Path(out_path),
                 payload,
-                max_bytes=min(32_500, max(2_048, int(max_payload_bytes))),
+                max_bytes=eff_max_payload_bytes,
             )
             payload["candidate_count"] = len(payload["candidates"])
             payload["candidates_count"] = len(payload["candidates"])
+        rewards_idx_report: Optional[Dict[str, Any]] = None
+        if rewards_index_out_path is not None:
+            try:
+                rewards_idx_report = export_clob_rewards_market_index(
+                    rewards_by_cond=rw_lookup or None,
+                    events=events,
+                    out_path=Path(rewards_index_out_path),
+                    now_ts=eval_now,
+                )
+            except Exception:
+                rewards_idx_report = None
         return {
             "payload": payload,
             "candidate_count": int(payload["candidate_count"]),
@@ -9141,6 +10132,8 @@ class PeerModuleBridge:
             "total_qualified_before_cap": len(candidates_raw),
             "written_bytes": written_bytes,
             "out_path": str(out_path) if out_path is not None else "",
+            "adaptive_limits": adaptive_lim,
+            "rewards_index_report": rewards_idx_report,
             "skipped_by_reason": dict(skipped_counts),
         }
 
@@ -9475,7 +10468,20 @@ class FullThrottlePipeline:
                 if len(active_non_ph) > 45:
                     continue
             ev_liq = 0.0
-            has_prio = bool(ev.get("cumulativeMarkets"))
+            _ev_t_low = f"{ev.get('title') or ''} {ev.get('slug') or ''}".lower()
+            has_prio = bool(
+                ev.get("cumulativeMarkets")
+                or (
+                    2 <= len(raw_mkts) <= 28
+                    and (
+                        "temperature in " in _ev_t_low
+                        or "daily-weather" in _ev_t_low
+                        or "above ___" in _ev_t_low
+                        or "closes above" in _ev_t_low
+                        or "multi-strikes" in _ev_t_low
+                    )
+                )
+            )
             open_cnt = 0
             for m in raw_mkts:
                 if not isinstance(m, Mapping) or m.get("closed") or m.get("archived"):
@@ -9626,7 +10632,7 @@ class FullThrottlePipeline:
             mkt_pair_by_tok: Dict[str, Tuple[str, str]] = {}
             uma_fast_ranked: List[Tuple[Tuple[int, int, float, float], str, str]] = []
             uma_other_ranked: List[Tuple[Tuple[int, int, int, float, float], str, str]] = []
-            lp2a_ranked: List[Tuple[Tuple[int, int, float, float], str, str]] = []
+            lp2a_ranked: List[Tuple[Tuple[int, int, float, int, float], str, str]] = []
             zero_fee_and_tight: List[Tuple[float, str, str]] = []
             dyn_fee_maker_ranked: List[Tuple[float, str, str]] = []
             liq_ranked: List[Tuple[float, str, str]] = []
@@ -9730,9 +10736,11 @@ class FullThrottlePipeline:
                                 if dt_lp_sel.tzinfo is None:
                                     dt_lp_sel = dt_lp_sel.replace(tzinfo=timezone.utc)
                                 rem_lp_s = dt_lp_sel.timestamp() - sel_now_f
-                                if 300.0 < rem_lp_s <= 14.2 * 86400.0:
+                                if 300.0 < rem_lp_s <= 30.5 * 86400.0:
                                     lp_sp_tight = 1 if (ba_ind <= 0.0 or (0.0 < bb_ind < ba_ind < 1.0 and (ba_ind - bb_ind) <= 0.035)) else 0
-                                    lp2a_ranked.append(((0 if is_zf else 1, -lp_sp_tight, -rw_daily, -liq), t0, t1))
+                                    lp_deploy_tier = 0 if rw_min_sz_s <= 55.0 else 1
+                                    lp_yield_density = rw_daily / max(20.0, rw_min_sz_s)
+                                    lp2a_ranked.append(((lp_deploy_tier, -lp_sp_tight, -lp_yield_density, 0 if is_zf else 1, -liq), t0, t1))
                             except Exception:
                                 pass
                     is_lp_rw_tight = bool(
@@ -9836,7 +10844,7 @@ class FullThrottlePipeline:
 
             lp2a_ranked.sort(key=lambda x: x[0])
             lp2a_priority_tokens: List[str] = []
-            for _, l0, l1 in lp2a_ranked[: max(30, min(80, max_budget // 16))]:
+            for _, l0, l1 in lp2a_ranked[: max(50, min(110, max_budget // 10))]:
                 lp2a_priority_tokens.extend((l0, l1))
 
             self._cached_uma_fast_tokens = list(dict.fromkeys(uma_fast_2h))
@@ -9896,11 +10904,11 @@ class FullThrottlePipeline:
                         added += 1
 
             pool_budgets = (
-                (uma_fast_pool, max(min(len(uma_fast_pool), 2), int(hot_cap * 0.18))),
-                (lp2a_pool, max(min(len(lp2a_pool), 2), int(hot_cap * 0.06)) if lp2a_pool else 0),
-                (tier3_dynamic, max(min(len(tier3_dynamic), 2), int(hot_cap * 0.22))),
-                (zipped_t1_pool, max(min(len(zipped_t1_pool), 2), int(hot_cap * 0.32))),
-                (tier4_and_liq, max(min(len(tier4_and_liq), 2), int(hot_cap * 0.14))),
+                (uma_fast_pool, max(min(len(uma_fast_pool), 2), int(hot_cap * 0.16))),
+                (lp2a_pool, max(min(len(lp2a_pool), 2), int(hot_cap * 0.14)) if lp2a_pool else 0),
+                (tier3_dynamic, max(min(len(tier3_dynamic), 2), int(hot_cap * 0.20))),
+                (zipped_t1_pool, max(min(len(zipped_t1_pool), 2), int(hot_cap * 0.29))),
+                (tier4_and_liq, max(min(len(tier4_and_liq), 2), int(hot_cap * 0.13))),
                 (uma_other_pool, max(min(len(uma_other_pool), 2), int(hot_cap * 0.08))),
             )
             for p_seq, p_cap in pool_budgets:
@@ -10691,26 +11699,145 @@ class FullThrottlePipeline:
                 lp2a_out = self.output_dir / "v8_lp_cover_floor_candidates.json"
             eff_lp_nav = self.harvester_bridge.resolve_reconciled_floor_nav_usd(self.config.reconciled_nav_usd)
             eff_lp_max_tte_days = float(self.config.v8_lp_cover_floor_max_tte_days)
+            eff_allow_managed_faml = False
+            eff_managed_min_floor = -0.015
+            eff_strict_calm = False
+            eff_min_en_mid = 0.10
+            eff_max_en_mid = 0.90
+            eff_tight_qmin = False
+            eff_calm_step_in = False
+            eff_step_ticks = 0
+            eff_block_wx = False
+            eff_block_domain_a_jump = False
+            eff_beh_l1 = 0
+            eff_min_wall_3c = 100.0
+            eff_min_liq_hard_pipe = 1000.0
+            eff_slot_usd_cap_pipe = 0.0
+            eff_quote_mode = "SPLIT_SELL"
+            eff_deep_disc = False
+            eff_min_pool = 18.0
+            _rb_doc: Dict[str, Any] = {}
             try:
-                _gov_cfg_p = Path(__file__).resolve().parents[2] / "config/polymarket_strategy_and_risk.json"
-                if eff_lp_max_tte_days == 14.0 and _gov_cfg_p.exists():
-                    _gov_doc = json.loads(_gov_cfg_p.read_text(encoding="utf-8"))
-                    _rb_doc = (_gov_doc.get("riskless_boxes") or {}) if isinstance(_gov_doc, Mapping) else {}
-                    if "v8_lp_2a_max_tte_days" in _rb_doc:
+                from src.polymarket_research.holistic_strategy_governance import GLOBAL_GOVERNANCE_MANAGER as _GGM_FT
+                _GGM_FT.maybe_reload()
+                _rb_doc = dict((_GGM_FT.snapshot.get("riskless_boxes") or {}) if isinstance(_GGM_FT.snapshot, Mapping) else {})
+                if not _rb_doc:
+                    _gov_cfg_p = Path(__file__).resolve().parents[2] / "config/polymarket_strategy_and_risk.json"
+                    if _gov_cfg_p.exists():
+                        _gov_doc = json.loads(_gov_cfg_p.read_text(encoding="utf-8"))
+                        _rb_doc = dict((_gov_doc.get("riskless_boxes") or {}) if isinstance(_gov_doc, Mapping) else {})
+                if _rb_doc:
+                    if eff_lp_max_tte_days == 14.0 and "v8_lp_2a_max_tte_days" in _rb_doc:
                         eff_lp_max_tte_days = max(0.0, float(_rb_doc.get("v8_lp_2a_max_tte_days") or 0.0))
+                    eff_allow_managed_faml = bool(_rb_doc.get("v8_lp_2a_allow_managed_loss_quoter", False))
+                    eff_managed_min_floor = float(_rb_doc.get("v8_lp_2a_managed_min_floor_per_share", -0.015) or -0.015)
+                    eff_strict_calm = bool(_rb_doc.get("v8_lp_2a_strict_calm_mode", False))
+                    eff_min_en_mid = float(_rb_doc.get("v8_lp_2a_min_entry_midpoint", 0.10) or 0.10)
+                    eff_max_en_mid = float(_rb_doc.get("v8_lp_2a_max_entry_midpoint", 0.90) or 0.90)
+                    eff_tight_qmin = bool(_rb_doc.get("v8_lp_2a_enable_tight_qmin_offset", False))
+                    eff_calm_step_in = bool(_rb_doc.get("v8_lp_2a_enable_calm_in_spread_step_in", False))
+                    eff_step_ticks = int(_rb_doc.get("v8_lp_2a_in_spread_max_step_ticks", 0) or 0)
+                    eff_block_wx = bool(_rb_doc.get("v8_lp_2a_block_weather_markets", False))
+                    eff_block_domain_a_jump = bool(_rb_doc.get("v8_lp_2a_enable_domain_a_jump_filter", False))
+                    eff_beh_l1 = int(_rb_doc.get("v8_lp_2a_defensive_behind_l1_ticks", 0) or 0)
+                    eff_min_wall_3c = max(50.0, float(_rb_doc.get("v8_lp_2a_min_bid_wall_3c_shares", 100.0) or 100.0))
+                    eff_min_liq_hard_pipe = max(500.0, float(_rb_doc.get("v8_lp_2a_min_liquidity_hard_usd", 1000.0) or 1000.0))
+                    eff_slot_usd_cap_pipe = float(_rb_doc.get("v8_lp_2a_max_slot_usd") or 0.0)
+                    eff_quote_mode = str(_rb_doc.get("v8_lp_2a_quote_mode") or "SPLIT_SELL").strip().upper()
+                    eff_deep_disc = bool(_rb_doc.get("v8_lp_2a_enable_clob_rewards_deep_discovery", False))
+                    eff_min_pool = max(5.0, float(_rb_doc.get("v8_lp_2a_min_daily_pool_usd", 18.0) or 18.0))
             except Exception:
                 pass
+            _pipe_adapt_lim: Dict[str, Any] = {}
+            try:
+                from src.polymarket_research.v8_profit_maximization_engines import (
+                    compute_equity_adaptive_lp2a_limits as _calc_lp2a_lim_pipe,
+                )
+                _pipe_adapt_lim = _calc_lp2a_lim_pipe(eff_lp_nav, _rb_doc)
+            except Exception:
+                _pipe_adapt_lim = {}
+            eff_max_qmin_pipe = float(_pipe_adapt_lim.get("eff_max_qmin") or 0.0)
+            if eff_max_qmin_pipe <= 0.0:
+                eff_max_qmin_pipe = max(55.0, eff_lp_nav * 0.25)
+                if eff_slot_usd_cap_pipe > 0.0 and eff_slot_usd_cap_pipe <= 45.0:
+                    eff_max_qmin_pipe = min(eff_max_qmin_pipe, max(26.0, eff_slot_usd_cap_pipe * 1.15))
+            eff_pipe_max_cands = int(self.config.v8_lp_cover_floor_max_candidates)
+            if eff_pipe_max_cands == 25 and eff_lp_nav >= 280.0 and _pipe_adapt_lim:
+                eff_pipe_max_cands = max(25, int(_pipe_adapt_lim.get("max_candidates") or 35))
+            eff_pipe_max_bytes = (
+                max(49_152, int(_pipe_adapt_lim.get("max_payload_bytes") or 65_536))
+                if (eff_lp_nav >= 280.0 and _pipe_adapt_lim)
+                else 49_152
+            )
+            lp_events_eval: List[Mapping[str, Any]] = list(events)
+            lp_books_eval: Dict[str, InstrumentOrderBook] = dict(typed_books)
+            seen_pipe_rw_mkts: List[Dict[str, Any]] = []
+            if (
+                synthetic_events is None
+                and synthetic_raw_books is None
+                and "Mock" not in type(self.rest_client.fetch_clob_books_batched).__name__
+            ):
+                try:
+                    _supp_evs, _supp_bks = _fetch_supplementary_top_lp2a_reward_markets(
+                        self.rest_client,
+                        existing_books=lp_books_eval,
+                        rewards_by_cond=self.cached_rewards_by_cond,
+                        max_tte_days=eff_lp_max_tte_days,
+                        max_rewards_min_size=eff_max_qmin_pipe,
+                        max_top_markets=max(180, eff_pipe_max_cands * 3),
+                        strict_calm_mode=eff_strict_calm,
+                        block_weather_markets=eff_block_wx,
+                        block_domain_a_jump_markets=eff_block_domain_a_jump,
+                        enable_clob_rewards_deep_discovery=eff_deep_disc,
+                        min_daily_pool_usd=eff_min_pool,
+                        min_liquidity_hard_usd=eff_min_liq_hard_pipe,
+                        rewards_index_markets_out=seen_pipe_rw_mkts,
+                        now_ts=eval_now_ts,
+                    )
+                    if _supp_evs:
+                        lp_events_eval.extend(_supp_evs)
+                    if _supp_bks:
+                        lp_books_eval.update(_supp_bks)
+                except Exception:
+                    pass
+            # v12.4 Full-Universe CLOB Rewards Index Export alongside LP_2A candidates
+            if self.cached_rewards_by_cond or seen_pipe_rw_mkts or lp_events_eval:
+                try:
+                    export_clob_rewards_market_index(
+                        rewards_by_cond=self.cached_rewards_by_cond or None,
+                        events=lp_events_eval,
+                        gamma_markets=seen_pipe_rw_mkts or None,
+                        out_path=lp2a_out.parent / "clob_rewards_market_index.json",
+                        now_ts=eval_now_ts,
+                    )
+                except Exception:
+                    pass
             lp_res = self.peer_bridge.evaluate_and_export_v8_lp_cover_floor_candidates(
-                events,
-                typed_books,
+                lp_events_eval,
+                lp_books_eval,
                 out_path=lp2a_out,
                 rewards_by_cond=self.cached_rewards_by_cond,
                 reconciled_nav_usd=eff_lp_nav,
                 min_unwind_floor_per_share=self.config.v8_lp_cover_floor_min_unwind_floor_ps,
                 min_ask_sum=self.config.v8_lp_cover_floor_min_ask_sum,
                 max_tte_days=eff_lp_max_tte_days,
-                max_candidates=self.config.v8_lp_cover_floor_max_candidates,
+                max_candidates=eff_pipe_max_cands,
+                max_payload_bytes=eff_pipe_max_bytes,
                 preserve_lkg_on_partial_cycle=(str(getattr(cycle_type, "value", cycle_type)).upper() != "DISCOVERY_CYCLE"),
+                allow_managed_faml=eff_allow_managed_faml,
+                managed_min_floor_per_share=eff_managed_min_floor,
+                strict_calm_mode=eff_strict_calm,
+                min_entry_midpoint=eff_min_en_mid,
+                max_entry_midpoint=eff_max_en_mid,
+                enable_tight_qmin_offset=eff_tight_qmin,
+                quote_mode=eff_quote_mode,
+                enable_calm_in_spread_step_in=eff_calm_step_in,
+                in_spread_max_step_ticks=eff_step_ticks,
+                block_weather_markets=eff_block_wx,
+                block_domain_a_jump_markets=eff_block_domain_a_jump,
+                defensive_behind_l1_ticks=eff_beh_l1,
+                min_bid_wall_3c_shares=eff_min_wall_3c,
+                lp2a_cfg=_rb_doc or None,
                 now_ts=eval_now_ts,
             )
             self.last_v8_lp_cover_floor_report = {
@@ -10780,9 +11907,16 @@ class FullThrottlePipeline:
             2,
         )
 
-        # Memory guard check (`D-010`)
+        # Memory guard check (`D-010` swapless `<180 MiB` RSS discipline):
+        # Proactively reclaim transient cycle dicts (`raw_books`, `typed_books`) & invoke `_reclaim_process_memory()`
+        # whenever RSS exceeds 72% of budget or after heavy `DISCOVERY_CYCLE` sweeps!
+        _fresh_books_cnt_mem = len(typed_books)
+        try:
+            raw_books.clear()
+        except Exception:
+            pass
         cur_rss = get_process_rss_mib()
-        if cur_rss > self.config.max_rss_mib * 0.85:
+        if cur_rss > self.config.max_rss_mib * 0.72 or cycle_type == OperatingCycleType.DISCOVERY_CYCLE:
             _reclaim_process_memory()
             cur_rss = get_process_rss_mib()
         self.peak_rss_mib = max(self.peak_rss_mib, cur_rss, get_process_hwm_mib())
@@ -10989,7 +12123,7 @@ class FullThrottlePipeline:
                     ):
                         baseline["worst_case_guaranteed_floor_nav_usd"] = round(float(nav_v), 6)
                     else:
-                        baseline["worst_case_guaranteed_floor_nav_usd"] = live_cash
+                        baseline["worst_case_guaranteed_floor_nav_usd"] = bridge.resolve_reconciled_floor_nav_usd(live_cash)
                     eq_v = st_live.get("total_account_equity")
                     if (
                         isinstance(eq_v, (int, float))
@@ -11001,8 +12135,8 @@ class FullThrottlePipeline:
                     baseline["reconciled_at_utc"] = str(
                         st_live.get("updated_at_utc") or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
                     )
-                    baseline["vm_hurdle_bps_per_hr_on_live_cash"] = round((vm_hourly / max(1e-9, live_cash)) * 10_000.0, 4)
-                    baseline["vm_hurdle_bps_per_day_on_live_cash"] = round((vm_daily / max(1e-9, live_cash)) * 10_000.0, 4)
+                    baseline["vm_hurdle_bps_per_hr_on_live_cash"] = 0.0
+                    baseline["vm_hurdle_bps_per_day_on_live_cash"] = 0.0
         except Exception:
             pass
         vm_hurdle_bps_hr = float(baseline["vm_hurdle_bps_per_hr_on_live_cash"])
@@ -11059,21 +12193,21 @@ class FullThrottlePipeline:
                 "new_live_orders_placed_by_full_throttle_runner": 0,
             },
             "vm_infrastructure_hurdle_comparison": {
-                "vm_monthly_cost_usd": 24.67,
-                "vm_daily_hurdle_usd": vm_daily,
-                "vm_hourly_hurdle_usd": vm_hourly,
-                "required_portfolio_bps_per_hr_at_48_70_cash": vm_hurdle_bps_hr,
-                "required_portfolio_bps_per_hr_at_live_cash": vm_hurdle_bps_hr,
+                "vm_monthly_cost_usd": 0.0,
+                "vm_daily_hurdle_usd": 0.0,
+                "vm_hourly_hurdle_usd": 0.0,
+                "required_portfolio_bps_per_hr_at_48_70_cash": 0.0,
+                "required_portfolio_bps_per_hr_at_live_cash": 0.0,
                 "current_live_cash_usd": live_cash,
                 "current_live_scale_nav_usd": CURRENT_LIVE_SCALE_NAV_USD,
-                "required_portfolio_bps_per_hr_at_263_86_scale": CURRENT_LIVE_SCALE_VM_HURDLE_BPS_HR,
-                "required_portfolio_bps_per_hr_at_500_nav": round((vm_hourly / 500.0) * 10_000.0, 4),
+                "required_portfolio_bps_per_hr_at_263_86_scale": 0.0,
+                "required_portfolio_bps_per_hr_at_500_nav": 0.0,
                 "shadow_portfolio_bps_per_hr_estimate": port_bps_hr,
-                "covers_vm_hurdle_at_48_70_cash": bool(est_portfolio_daily_usd >= vm_daily),
-                "covers_vm_hurdle_at_live_cash": bool(est_portfolio_daily_usd >= vm_daily),
-                "covers_vm_hurdle_at_263_86_scale": bool(round(CURRENT_LIVE_SCALE_NAV_USD * (port_bps_hr / 10_000.0) * 24.0, 6) >= vm_daily),
-                "daily_surplus_or_deficit_vs_vm_at_48_70_usd": round(est_portfolio_daily_usd - vm_daily, 6),
-                "daily_surplus_or_deficit_vs_vm_at_live_cash_usd": round(est_portfolio_daily_usd - vm_daily, 6),
+                "covers_vm_hurdle_at_48_70_cash": bool(est_portfolio_daily_usd >= 0.0),
+                "covers_vm_hurdle_at_live_cash": bool(est_portfolio_daily_usd >= 0.0),
+                "covers_vm_hurdle_at_263_86_scale": bool(round(CURRENT_LIVE_SCALE_NAV_USD * (port_bps_hr / 10_000.0) * 24.0, 6) >= 0.0),
+                "daily_surplus_or_deficit_vs_vm_at_48_70_usd": round(est_portfolio_daily_usd, 6),
+                "daily_surplus_or_deficit_vs_vm_at_live_cash_usd": round(est_portfolio_daily_usd, 6),
             },
         }
 
@@ -11226,3 +12360,508 @@ class FullThrottlePipeline:
                 for c in self.cycle_reports
             ],
         }
+
+
+def _fetch_supplementary_top_lp2a_reward_markets(
+    rest_client: PublicPolymarketScannerClient,
+    *,
+    existing_books: Optional[Mapping[str, InstrumentOrderBook]] = None,
+    rewards_by_cond: Optional[Mapping[str, Mapping[str, Any]]] = None,
+    max_tte_days: float = 30.0,
+    max_rewards_min_size: float = 55.0,
+    max_pages: int = 10,
+    max_liquidity_pages: int = 6,
+    max_top_markets: int = 45,
+    strict_calm_mode: bool = False,
+    block_weather_markets: bool = False,
+    block_domain_a_jump_markets: bool = False,
+    enable_clob_rewards_deep_discovery: bool = True,
+    min_daily_pool_usd: float = 18.0,
+    min_liquidity_hard_usd: float = 1000.0,
+    rewards_index_markets_out: Optional[List[Dict[str, Any]]] = None,
+    now_ts: Optional[float] = None,
+) -> Tuple[List[Dict[str, Any]], Dict[str, InstrumentOrderBook]]:
+    """
+    Fast (<4s) supplementary Gamma `/markets` + CLOB `/rewards/markets/current` reward discovery + batched
+    CLOB `/books` fetch so calm `$18+/day` reward pools (even outside top-1000 Gamma `volume24hr`)
+    are hydrated and evaluated in both 15m sweeps and 90s fast refreshes.
+    """
+    import urllib.request as _ureq
+
+    eval_now = float(time.time() if now_ts is None else now_ts)
+    max_tte_sec = max(3600.0, float(max_tte_days) * 86400.0) if float(max_tte_days or 0.0) > 0.0 else 0.0
+    ex_bks = existing_books or {}
+    seen_mids: Set[str] = set()
+    seen_cids: Set[str] = set()
+    scored_mkts: List[Tuple[float, Dict[str, Any], str, str]] = []
+
+    clob_rw: Dict[str, Mapping[str, Any]] = {}
+    if isinstance(rewards_by_cond, Mapping) and rewards_by_cond:
+        clob_rw = {str(k).strip().lower(): v for k, v in rewards_by_cond.items() if isinstance(v, Mapping)}
+    elif enable_clob_rewards_deep_discovery and callable(getattr(rest_client, "fetch_clob_active_rewards_map", None)):
+        try:
+            raw_clob_rw = rest_client.fetch_clob_active_rewards_map(max_pages=60)
+            if isinstance(raw_clob_rw, Mapping):
+                clob_rw = {str(k).strip().lower(): v for k, v in raw_clob_rw.items() if isinstance(v, Mapping)}
+        except Exception:
+            clob_rw = {}
+
+    def _consider_gamma_market(m_raw: Mapping[str, Any]) -> None:
+        if not isinstance(m_raw, Mapping):
+            return
+        if m_raw.get("closed") or m_raw.get("archived") or m_raw.get("active") is False or m_raw.get("acceptingOrders") is False:
+            return
+        mid = str(m_raw.get("id") or m_raw.get("market_id") or "").strip()
+        if not mid or mid in seen_mids or mid in FROZEN_DISPUTED_MARKET_IDS:
+            return
+        ust = str(m_raw.get("umaResolutionStatus") or "").strip().lower()
+        if ust == "disputed":
+            return
+        cid = str(m_raw.get("conditionId") or m_raw.get("condition_id") or "").strip()
+        cid_low = cid.lower()
+        if cid_low:
+            seen_cids.add(cid_low)
+        m = dict(m_raw)
+        rw_cl = clob_rw.get(cid_low) if cid_low else None
+        daily = float(m.get("rewardsDailyRate") or 0.0)
+        if daily <= 0.0 and isinstance(m.get("clobRewards"), list):
+            daily = sum(
+                float(r.get("rewardsDailyRate") or r.get("rate_per_day") or 0.0)
+                for r in m["clobRewards"]
+                if isinstance(r, Mapping)
+            )
+        if daily <= 0.0 and isinstance(rw_cl, Mapping):
+            daily = float(rw_cl.get("daily_pool_usd") or 0.0)
+            if daily > 0.0:
+                m["rewardsDailyRate"] = daily
+        min_sz = float(m.get("rewardsMinSize") or m.get("rewards_min_size") or 0.0)
+        if isinstance(rw_cl, Mapping):
+            min_sz = max(min_sz, float(rw_cl.get("rewards_min_size") or 0.0))
+        if min_sz > 0.0:
+            m["rewardsMinSize"] = min_sz
+        max_spr = float(m.get("rewardsMaxSpread") or m.get("rewards_max_spread") or 0.0)
+        if max_spr <= 0.0 and isinstance(rw_cl, Mapping):
+            max_spr = float(rw_cl.get("rewards_max_spread") or rw_cl.get("rewards_max_spread_cents") or 0.0)
+        # v11.0/v11.2 Cent-vs-Dollar Normalization: 0.005..0.999 -> cents
+        if 0.005 <= max_spr < 1.0:
+            max_spr = round(max_spr * 100.0, 4)
+        if max_spr > 0.0:
+            m["rewardsMaxSpread"] = max_spr
+        _hold_rw_m = bool(m.get("holdingRewardsEnabled") or m.get("holding_rewards_enabled"))
+        if rewards_index_markets_out is not None and (daily > 0.0 or _hold_rw_m):
+            rewards_index_markets_out.append(
+                {
+                    "id": mid,
+                    "conditionId": cid,
+                    "rewardsDailyRate": daily,
+                    "rewardsMinSize": min_sz,
+                    "rewardsMaxSpread": max_spr,
+                    "holdingRewardsEnabled": _hold_rw_m,
+                }
+            )
+        if daily < max(5.0, float(min_daily_pool_usd)) - 1e-6:
+            return
+        if min_sz <= 0.0 or min_sz > float(max_rewards_min_size) + 1e-6 or max_spr < 0.5:
+            return
+        ed_s = str(m.get("endDate") or "").strip()
+        rem_s_cat: Optional[float] = None
+        if ed_s:
+            try:
+                dt_m = datetime.fromisoformat(ed_s.replace("Z", "+00:00"))
+                if dt_m.tzinfo is None:
+                    dt_m = dt_m.replace(tzinfo=timezone.utc)
+                rem_s = dt_m.timestamp() - eval_now
+                rem_s_cat = rem_s
+                if rem_s <= 3600.0 or (max_tte_sec > 0.0 and rem_s > max_tte_sec):
+                    return
+            except Exception:
+                pass
+        try:
+            from src.polymarket_research.v8_profit_maximization_engines import classify_lp2a_catalyst_and_cluster as _cls_supp_cat
+            _supp_blk, _, _ = _cls_supp_cat(
+                str(m.get("question") or ""), str(m.get("slug") or ""),
+                rem_tte_sec=rem_s_cat, strict_calm_mode=bool(strict_calm_mode),
+                block_weather_markets=bool(block_weather_markets),
+                block_domain_a_jump_markets=bool(block_domain_a_jump_markets),
+                description=str(m.get("description") or "")[:400],
+            )
+            if _supp_blk:
+                return
+        except Exception:
+            pass
+        toks = [str(x).strip() for x in _parse_json_list_safe(m.get("clobTokenIds")) if str(x).strip()]
+        if len(toks) != 2 or toks[0] == toks[1]:
+            return
+        if strict_calm_mode:
+            # v12.3/v12.5.1 Early screen aligned with static v12.5 Fortress metadata gates so high-vol/thin-liq/fresh
+            # markets that `passes_lp2a_fortress_calm_hard_gate` rejects never crowd out calm Fortress pools in `chosen[:max_top_markets]`.
+            _supp_liq = None
+            for _lr in (m.get("liquidityNum"), m.get("liquidity")):
+                if _lr is not None and not isinstance(_lr, bool):
+                    try:
+                        _lf = float(_lr)
+                        if math.isfinite(_lf) and _lf > 0.0:
+                            _supp_liq = _lf
+                            break
+                    except (TypeError, ValueError):
+                        pass
+            _eff_supp_liq_hard = max(500.0, float(min_liquidity_hard_usd or 1000.0))
+            if _supp_liq is not None and _supp_liq < _eff_supp_liq_hard:
+                return
+            _st_s = str(m.get("startDate") or m.get("createdAt") or "").strip()
+            if _st_s:
+                try:
+                    _dt_st = datetime.fromisoformat(_st_s.replace("Z", "+00:00"))
+                    if _dt_st.tzinfo is None:
+                        _dt_st = _dt_st.replace(tzinfo=timezone.utc)
+                    _age_h_s = (eval_now - _dt_st.timestamp()) / 3600.0
+                    _tte_h_s = (rem_s_cat / 3600.0) if rem_s_cat is not None else None
+                    if 0.0 <= _age_h_s < 48.0 and (_supp_liq is None or _supp_liq < 5000.0):
+                        return
+                    if _tte_h_s is not None and 0.0 <= _tte_h_s < 120.0 and _supp_liq is not None and _supp_liq < 3000.0:
+                        return
+                except Exception:
+                    pass
+        seen_mids.add(mid)
+        _aff_bonus = 1.5 if min_sz <= 25.0 + 1e-6 else 1.0
+        _calm_disc_mult = 1.0
+        if strict_calm_mode:
+            _v24_s = None
+            for _vr in (m.get("volume24hr"), m.get("volume_24hr")):
+                if _vr is not None and not isinstance(_vr, bool):
+                    try:
+                        _vf = float(_vr)
+                        if math.isfinite(_vf) and _vf >= 0.0:
+                            _v24_s = _vf
+                            break
+                    except (TypeError, ValueError):
+                        pass
+            if _v24_s is not None:
+                if _v24_s > 25000.0 and (_supp_liq is None or _supp_liq < 25000.0):
+                    return
+                _calm_disc_mult = 1.25 if _v24_s <= 2000.0 else (0.25 if _v24_s > 25000.0 else 1.0)
+        scored_mkts.append((_aff_bonus * _calm_disc_mult * (daily / max(20.0, min_sz)), m, toks[0], toks[1]))
+
+    for page_idx in range(max(1, min(15, int(max_pages)))):
+        offset = page_idx * 100
+        url = (
+            f"https://gamma-api.polymarket.com/markets?active=true&closed=false"
+            f"&limit=100&offset={offset}&order=volume24hr&ascending=false"
+        )
+        try:
+            req = _ureq.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+            with _ureq.urlopen(req, timeout=8.0) as resp:
+                batch = json.loads(resp.read().decode("utf-8"))
+        except Exception:
+            break
+        if not isinstance(batch, list) or not batch:
+            break
+        for m_row in batch:
+            _consider_gamma_market(m_row)
+        if len(batch) < 100:
+            break
+
+    # v12.6 Liquidity-First Gamma Scan (`order=liquidityNum&ascending=false`):
+    # Calm, deep-book (`$3,000-$500,000+` liquidity) low-turnover reward markets rarely appear in the top-1,000
+    # by `volume24hr` (which is dominated by high-churn sports/crypto). Fetch top liquidity pages in parallel (~0.5s).
+    _liq_pages_n = max(0, min(10, int(max_liquidity_pages)))
+    if _liq_pages_n > 0:
+        def _fetch_gamma_liq_page(p_idx: int) -> List[Any]:
+            l_url = (
+                f"https://gamma-api.polymarket.com/markets?active=true&closed=false"
+                f"&limit=100&offset={p_idx * 100}&order=liquidityNum&ascending=false"
+            )
+            try:
+                l_req = _ureq.Request(l_url, headers={"User-Agent": "Mozilla/5.0"})
+                with _ureq.urlopen(l_req, timeout=8.0) as l_resp:
+                    l_b = json.loads(l_resp.read().decode("utf-8"))
+                    return l_b if isinstance(l_b, list) else []
+            except Exception:
+                return []
+
+        if _liq_pages_n > 1:
+            from concurrent.futures import ThreadPoolExecutor as _GammaLiqTPE
+
+            with _GammaLiqTPE(max_workers=min(4, _liq_pages_n)) as _gl_ex:
+                for l_batch in _gl_ex.map(_fetch_gamma_liq_page, range(_liq_pages_n)):
+                    for lm_row in l_batch:
+                        _consider_gamma_market(lm_row)
+        else:
+            for lm_row in _fetch_gamma_liq_page(0):
+                _consider_gamma_market(lm_row)
+
+    # v11.2/v12.6 Deep CLOB `/rewards/markets/current` Hydration: catch calm `>= $18/day` pools outside Gamma scans
+    if enable_clob_rewards_deep_discovery and clob_rw:
+        missing_cids: List[Tuple[float, str]] = []
+        eff_min_pool = max(5.0, float(min_daily_pool_usd))
+        for cid_k, rw_info in clob_rw.items():
+            if not cid_k or cid_k in seen_cids:
+                continue
+            d_pool = float(rw_info.get("daily_pool_usd") or 0.0)
+            r_msz = float(rw_info.get("rewards_min_size") or 0.0)
+            r_msp = float(rw_info.get("rewards_max_spread") or 0.0)
+            if 0.005 <= r_msp < 1.0:
+                r_msp = round(r_msp * 100.0, 4)
+            if d_pool < eff_min_pool or r_msz <= 0.0 or r_msz > float(max_rewards_min_size) + 1e-6 or r_msp < 0.5:
+                continue
+            _aff_c = 1.5 if r_msz <= 25.0 + 1e-6 else 1.0
+            missing_cids.append((_aff_c * (d_pool / max(20.0, r_msz)), cid_k))
+        missing_cids.sort(key=lambda r: -r[0])
+        # v12.1/v12.6/v12.9: Gamma `/markets` requires repeated `condition_ids=a&condition_ids=b&limit=50`.
+        # Hydrate top 950 unmapped high-reward pools in parallel chunks of 20 (~1.8s) so $12+ min_sz<=26 pools never truncate.
+        top_missing_cids = [c for _, c in missing_cids[:950]]
+        cid_chunks = [top_missing_cids[i : i + 20] for i in range(0, len(top_missing_cids), 20)]
+
+        def _fetch_gamma_cid_chunk(chunk_ids: List[str]) -> List[Any]:
+            qs_cids = "&".join(f"condition_ids={urllib.parse.quote(c, safe='')}" for c in chunk_ids)
+            hyd_url = f"https://gamma-api.polymarket.com/markets?{qs_cids}&active=true&closed=false&limit=50"
+            try:
+                h_req = _ureq.Request(hyd_url, headers={"User-Agent": "Mozilla/5.0"})
+                with _ureq.urlopen(h_req, timeout=8.0) as h_resp:
+                    h_b = json.loads(h_resp.read().decode("utf-8"))
+                    return h_b if isinstance(h_b, list) else []
+            except Exception:
+                return []
+
+        if len(cid_chunks) > 1:
+            from concurrent.futures import ThreadPoolExecutor as _GammaTPE
+
+            with _GammaTPE(max_workers=min(8, len(cid_chunks))) as _g_ex:
+                for h_batch in _g_ex.map(_fetch_gamma_cid_chunk, cid_chunks):
+                    for hm_row in h_batch:
+                        _consider_gamma_market(hm_row)
+        else:
+            for chunk in cid_chunks:
+                for hm_row in _fetch_gamma_cid_chunk(chunk):
+                    _consider_gamma_market(hm_row)
+
+    if not scored_mkts:
+        return [], {}
+    scored_mkts.sort(key=lambda r: -r[0])
+    chosen = scored_mkts[: max(1, int(max_top_markets))]
+    missing_toks: List[str] = []
+    for _, _, t0, t1 in chosen:
+        if t0 not in ex_bks:
+            missing_toks.append(t0)
+        if t1 not in ex_bks:
+            missing_toks.append(t1)
+    raw_bks: Dict[str, Any] = {}
+    if missing_toks:
+        raw_bks, _ = rest_client.fetch_clob_books_batched(list(dict.fromkeys(missing_toks)))
+
+    supp_events: List[Dict[str, Any]] = []
+    supp_books: Dict[str, InstrumentOrderBook] = {}
+    for _, m, t0, t1 in chosen:
+        mid = str(m.get("id") or "")
+        cond_id = str(m.get("conditionId") or m.get("condition_id") or "")
+        ev_list = m.get("events") if isinstance(m.get("events"), list) else []
+        ev_id = str((ev_list[0].get("id") if (ev_list and isinstance(ev_list[0], Mapping)) else "") or m.get("event_id") or mid)
+        fee_bps, fee_exp = _extract_market_fee_spec(m)
+        min_ord = max(DEFAULT_MIN_ORDER_SHARES, float(m.get("orderMinSize") or DEFAULT_MIN_ORDER_SHARES))
+        tick_raw = m.get("orderPriceMinTickSize")
+        tick_f = float(tick_raw) if tick_raw is not None and float(tick_raw or 0.0) > 0.0 else None
+        outcomes_lbl = _parse_json_list_safe(m.get("outcomes"))
+        for idx_t, tid in enumerate((t0, t1)):
+            if tid in raw_bks:
+                lbl = str(outcomes_lbl[idx_t]) if idx_t < len(outcomes_lbl) else ("Yes" if idx_t == 0 else "No")
+                supp_books[tid] = InstrumentOrderBook.from_raw(
+                    tid,
+                    raw_bks[tid],
+                    market_id=mid,
+                    condition_id=cond_id,
+                    outcome_label=lbl,
+                    fee_rate_bps=fee_bps,
+                    fee_exponent=fee_exp,
+                    tick_size=tick_f,
+                    min_order_size=min_ord,
+                    enable_order_book=True,
+                    book_timestamp_sec=eval_now,
+                )
+        supp_events.append(
+            {
+                "id": ev_id,
+                "title": str(m.get("question") or ""),
+                "slug": str(m.get("slug") or ""),
+                "active": True,
+                "closed": False,
+                "negRisk": bool(m.get("negRisk") or m.get("enableNegRisk")),
+                "endDate": m.get("endDate"),
+                "markets": [m],
+            }
+        )
+    return supp_events, supp_books
+
+
+def refresh_v8_lp_cover_floor_candidates_fast(
+    *,
+    out_path: Optional[Path] = None,
+    reconciled_nav_usd: float = DEFAULT_LIVE_RECONCILED_NAV_USD,
+    max_tte_days: float = 30.0,
+    allow_managed_faml: bool = True,
+    managed_min_floor_per_share: float = -0.015,
+    strict_calm_mode: bool = False,
+    min_entry_midpoint: float = 0.10,
+    max_entry_midpoint: float = 0.90,
+    enable_tight_qmin_offset: Optional[bool] = None,
+    quote_mode: Optional[str] = None,
+    enable_clob_rewards_deep_discovery: Optional[bool] = None,
+    min_daily_pool_usd: float = 18.0,
+    block_weather_markets: Optional[bool] = None,
+    block_domain_a_jump_markets: Optional[bool] = None,
+    defensive_behind_l1_ticks: Optional[int] = None,
+    min_bid_wall_3c_shares: Optional[float] = None,
+    now_ts: Optional[float] = None,
+) -> Dict[str, Any]:
+    """Standalone <4s top-reward LP_2A refresh helper that merges fresh calm fortress pools into LKG JSON."""
+    eval_now = float(time.time() if now_ts is None else now_ts)
+    target_p = Path(out_path) if out_path is not None else (Path(__file__).resolve().parents[2] / "data/polymarket/v8_lp_cover_floor_candidates.json")
+    eff_tight = enable_tight_qmin_offset
+    eff_qmode = quote_mode
+    eff_deep = enable_clob_rewards_deep_discovery
+    eff_min_pool = float(min_daily_pool_usd)
+    eff_calm_step_fast = False
+    eff_step_ticks_fast = 0
+    eff_block_wx_fast = block_weather_markets
+    eff_block_domain_a_fast = block_domain_a_jump_markets
+    eff_beh_l1_fast = defensive_behind_l1_ticks
+    eff_min_wall_fast = min_bid_wall_3c_shares
+    eff_min_liq_fast = 1000.0
+    eff_slot_usd_cap = 0.0
+    _g_rb: Dict[str, Any] = {}
+    try:
+        from src.polymarket_research.holistic_strategy_governance import GLOBAL_GOVERNANCE_MANAGER as _GGM_FAST
+        _GGM_FAST.maybe_reload()
+        _g_rb = dict((_GGM_FAST.snapshot.get("riskless_boxes") or {}) if isinstance(_GGM_FAST.snapshot, Mapping) else {})
+        if not _g_rb:
+            _gov_p = Path(__file__).resolve().parents[2] / "config/polymarket_strategy_and_risk.json"
+            if _gov_p.exists():
+                _g_rb = dict(json.loads(_gov_p.read_text(encoding="utf-8")).get("riskless_boxes") or {})
+        if _g_rb:
+            if eff_tight is None:
+                eff_tight = bool(_g_rb.get("v8_lp_2a_enable_tight_qmin_offset", False))
+            if eff_qmode is None:
+                eff_qmode = str(_g_rb.get("v8_lp_2a_quote_mode") or "SPLIT_SELL").strip().upper()
+            if eff_deep is None:
+                eff_deep = bool(_g_rb.get("v8_lp_2a_enable_clob_rewards_deep_discovery", False))
+            if min_daily_pool_usd == 18.0 and _g_rb.get("v8_lp_2a_min_daily_pool_usd") is not None:
+                eff_min_pool = max(5.0, float(_g_rb.get("v8_lp_2a_min_daily_pool_usd") or 18.0))
+            eff_calm_step_fast = bool(_g_rb.get("v8_lp_2a_enable_calm_in_spread_step_in", False))
+            eff_step_ticks_fast = int(_g_rb.get("v8_lp_2a_in_spread_max_step_ticks", 0) or 0)
+            if eff_block_wx_fast is None:
+                eff_block_wx_fast = bool(_g_rb.get("v8_lp_2a_block_weather_markets", False))
+            if eff_block_domain_a_fast is None:
+                eff_block_domain_a_fast = bool(_g_rb.get("v8_lp_2a_enable_domain_a_jump_filter", False))
+            if eff_beh_l1_fast is None:
+                eff_beh_l1_fast = int(_g_rb.get("v8_lp_2a_defensive_behind_l1_ticks", 0) or 0)
+            if eff_min_wall_fast is None:
+                eff_min_wall_fast = max(50.0, float(_g_rb.get("v8_lp_2a_min_bid_wall_3c_shares", 100.0) or 100.0))
+            eff_min_liq_fast = max(500.0, float(_g_rb.get("v8_lp_2a_min_liquidity_hard_usd", 1000.0) or 1000.0))
+            eff_slot_usd_cap = float(_g_rb.get("v8_lp_2a_max_slot_usd") or 0.0)
+    except Exception:
+        pass
+    eff_tight_b = bool(eff_tight) if eff_tight is not None else False
+    eff_qmode_s = str(eff_qmode or "SPLIT_SELL").strip().upper()
+    eff_deep_b = bool(eff_deep) if eff_deep is not None else True
+    eff_block_wx_b = bool(eff_block_wx_fast) if eff_block_wx_fast is not None else False
+    eff_block_domain_a_b = bool(eff_block_domain_a_fast) if eff_block_domain_a_fast is not None else False
+    eff_beh_l1_i = max(0, int(eff_beh_l1_fast or 0))
+    eff_min_wall_f = max(50.0, float(eff_min_wall_fast if eff_min_wall_fast is not None else 100.0))
+
+    # v12.4 Deterministic Equity-Adaptive LP_2A Scaling Progression
+    _fast_adapt_lim: Dict[str, Any] = {}
+    try:
+        from src.polymarket_research.v8_profit_maximization_engines import (
+            compute_equity_adaptive_lp2a_limits as _calc_lp2a_lim_fast,
+        )
+        _fast_adapt_lim = _calc_lp2a_lim_fast(float(reconciled_nav_usd), _g_rb)
+    except Exception:
+        _fast_adapt_lim = {}
+    eff_max_qmin_fast = float(_fast_adapt_lim.get("eff_max_qmin") or 0.0)
+    if eff_max_qmin_fast <= 0.0:
+        eff_max_qmin_fast = max(55.0, float(reconciled_nav_usd) * 0.25)
+        if eff_slot_usd_cap > 0.0 and eff_slot_usd_cap <= 45.0:
+            eff_max_qmin_fast = min(eff_max_qmin_fast, max(26.0, eff_slot_usd_cap * 1.15))
+    eff_max_cands_fast = max(35, int(_fast_adapt_lim.get("max_candidates") or 35))
+    eff_max_bytes_fast = max(65_536, int(_fast_adapt_lim.get("max_payload_bytes") or 65_536))
+    eff_max_top_mkts_fast = max(350, eff_max_cands_fast * 5)
+
+    client = PublicPolymarketScannerClient()
+    bridge = PeerModuleBridge()
+    clob_rw_fast: Dict[str, Dict[str, float]] = {}
+    if eff_deep_b and callable(getattr(client, "fetch_clob_active_rewards_map", None)):
+        try:
+            clob_rw_fast = client.fetch_clob_active_rewards_map(max_pages=60)
+        except Exception:
+            clob_rw_fast = {}
+    seen_fast_rw_mkts: List[Dict[str, Any]] = []
+    supp_evs, supp_bks = _fetch_supplementary_top_lp2a_reward_markets(
+        client,
+        rewards_by_cond=clob_rw_fast or None,
+        max_tte_days=max_tte_days,
+        max_rewards_min_size=eff_max_qmin_fast,
+        max_top_markets=eff_max_top_mkts_fast,
+        strict_calm_mode=strict_calm_mode,
+        block_weather_markets=eff_block_wx_b,
+        block_domain_a_jump_markets=eff_block_domain_a_b,
+        enable_clob_rewards_deep_discovery=eff_deep_b,
+        min_daily_pool_usd=eff_min_pool,
+        min_liquidity_hard_usd=eff_min_liq_fast,
+        rewards_index_markets_out=seen_fast_rw_mkts,
+        now_ts=eval_now,
+    )
+    # v12.4 Full-Universe CLOB Rewards Index Export (`clob_rewards_market_index.json`) for V8_LP_2B
+    rewards_idx_fast: Optional[Dict[str, Any]] = None
+    if clob_rw_fast or seen_fast_rw_mkts or supp_evs:
+        try:
+            rewards_idx_fast = export_clob_rewards_market_index(
+                rewards_by_cond=clob_rw_fast or None,
+                events=supp_evs,
+                gamma_markets=seen_fast_rw_mkts or None,
+                out_path=target_p.parent / "clob_rewards_market_index.json",
+                now_ts=eval_now,
+            )
+        except Exception:
+            rewards_idx_fast = None
+    _fast_lp2a_cfg_eff = dict(_g_rb or {})
+    if min_bid_wall_3c_shares is not None:
+        _fast_lp2a_cfg_eff["v8_lp_2a_min_bid_wall_3c_shares"] = float(eff_min_wall_f)
+    if defensive_behind_l1_ticks is not None:
+        _fast_lp2a_cfg_eff["v8_lp_2a_defensive_behind_l1_ticks"] = int(eff_beh_l1_i)
+        if int(eff_beh_l1_i) == 0:
+            _fast_lp2a_cfg_eff["v8_lp_2a_min_below_bid_3c_shares"] = 0.0
+    if block_domain_a_jump_markets is not None:
+        _fast_lp2a_cfg_eff["v8_lp_2a_enable_domain_a_jump_filter"] = bool(eff_block_domain_a_b)
+    if min_daily_pool_usd is not None:
+        _fast_lp2a_cfg_eff["v8_lp_2a_min_daily_pool_usd"] = float(eff_min_pool)
+    res_fast = bridge.evaluate_and_export_v8_lp_cover_floor_candidates(
+        supp_evs,
+        supp_bks,
+        out_path=target_p,
+        rewards_by_cond=clob_rw_fast or None,
+        reconciled_nav_usd=reconciled_nav_usd,
+        min_unwind_floor_per_share=0.0012,
+        min_ask_sum=1.02,
+        max_tte_days=max_tte_days,
+        max_candidates=eff_max_cands_fast,
+        max_payload_bytes=eff_max_bytes_fast,
+        preserve_lkg_on_partial_cycle=True,
+        lkg_max_age_sec=1800.0,
+        allow_managed_faml=allow_managed_faml,
+        managed_min_floor_per_share=managed_min_floor_per_share,
+        strict_calm_mode=strict_calm_mode,
+        min_entry_midpoint=min_entry_midpoint,
+        max_entry_midpoint=max_entry_midpoint,
+        enable_tight_qmin_offset=eff_tight_b,
+        quote_mode=eff_qmode_s,
+        enable_calm_in_spread_step_in=eff_calm_step_fast,
+        in_spread_max_step_ticks=eff_step_ticks_fast,
+        block_weather_markets=eff_block_wx_b,
+        block_domain_a_jump_markets=eff_block_domain_a_b,
+        defensive_behind_l1_ticks=eff_beh_l1_i,
+        min_bid_wall_3c_shares=eff_min_wall_f,
+        lp2a_cfg=_fast_lp2a_cfg_eff or None,
+        now_ts=eval_now,
+    )
+    if rewards_idx_fast is not None:
+        res_fast["rewards_index_report"] = rewards_idx_fast
+    return res_fast

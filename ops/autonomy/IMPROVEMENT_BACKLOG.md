@@ -1,6 +1,6 @@
 # DOMINUS — Prioritized Continuous Improvement Backlog (`IMPROVEMENT_BACKLOG.md`)
 
-**Last Ranked UTC:** `2026-11-18T20:58:22.315246+00:00`  
+**Last Ranked UTC:** `2026-11-27T13:15:00+00:00`  
 **Ranking Formula:** `(Expected Net Profit $/day * Evidence * Feasibility * Capital Efficiency * Regime Weight) / (1 + Risk)`  
 **Governance Rule:** Rejects trade-count churn without positive net economics; enforces strict `R0 > R1 > R2` honesty.
 
@@ -8,7 +8,10 @@
 
 | Rank | ID | Regime | Status | Score | Est. Net EV | Assigned Specialist | Optimization Objective |
 | :---: | :--- | :---: | :--- | :---: | :---: | :--- | :--- |
-| 1 | `OPT-006` | `R1` | `RETIRED_BY_OWNER` | **0.2044** | `+$0.45/d` | `r0-quant-opportunity-hunter` | Stage G 168h Cross-Venue Read-Only Shadow Completion & Ontario-Compliant Venue Fee/Slippage Audit (ForecastEx / STX) — **STOPPED & RETIRED 2026-11-19 per Owner** |
+| 1 | `OPT-018` | `R0` | `PAUSED_BY_M1_PROFITABILITY_FIX` | **4.9500** | `+$1.65/d` | `r0-quant-opportunity-hunter` | **Domain A `LP_2A` Paused Live & Auto-Grad Frozen (`PCL-039`, F1/F2):** `enable_v8_lp_2a_cover_floor_complete_set = false`, `v8_lp_2a_allow_managed_loss_quoter = false`, `freeze_domain_a_auto_graduation = true` (`45s` stop-gap delay fixed; live quoting paused to halt 1-leg scratch bleed) |
+| 2 | `OPT-019` | `R1` | `RETIRED` | **2.4000** | `+$2.00/d` | `execution-microstructure-engineer` | **Domain B Maker Rebates Retired (`PCL-039`, F8):** `enable_domain_b_rebate_maker_live = false`; `18_B1`, `19_B2`, `24_B3` retired in `shadow_rewards_arena.py` and excluded from auto-graduation |
+| 3 | `OPT-020` | `R0` | `VERIFIED_COMPLETE` | **7.8500** | `+$4.25/d` | `master-profit-orchestrator` | **Unified Execution Control Plane, Order/Accounting/Relayer Sync, Velocity Unlocks, 1 MB Cap Retirement & Two-Tier QA Gate (`PCL-035` / `D-015` / `D-016`):** Unified `sleeve_registry.py`/`market_math_and_ticks.py`/`execution_control_plane.py`, fail-closed cancel/query, `PAAAccountant` interval+bounded grace, `POLY_1271` `/neg-risk` recheck, `Double-Reserve Deadlock` fix, `18`-suite Tier-0 + `<3s` Tier-1 runtime contracts |
+| 3 | `OPT-006` | `R1` | `RETIRED_BY_OWNER` | **0.2044** | `+$0.45/d` | `r0-quant-opportunity-hunter` | Stage G 168h Cross-Venue Read-Only Shadow Completion & Ontario-Compliant Venue Fee/Slippage Audit (ForecastEx / STX) — **STOPPED & RETIRED 2026-11-19 per Owner** |
 | 2 | `OPT-016` | `R0` | `VERIFIED_COMPLETE` | **6.2075** | `+$3.15/d` | `execution-microstructure-engineer` | Eliminate 13s-20s Maker self-cancel & repeg poisoning, Recorder TCP backpressure stalls, and HTM best_bid SCALE tier drop (PCL-017) |
 | 3 | `OPT-017` | `R0` | `VERIFIED_COMPLETE` | **5.3078** | `+$2.85/d` | `r0-quant-opportunity-hunter` | Owner-Authorized Multi-Sleeve R0 & <=5% NAV Guarded R1 Fleet Activation (S2 TWAP Lock, SP1/SP3/SP4/N1/FED1/LP1 2-Leg Boxes, Multi-Slate NR_M1/NR2 Convert, SP2 Endgame, B2 Barrier NO & Hedged MKR_REWARD_COMPLETE_SET_SHIELD — PCL-018) |
 | 4 | `OPT-002` | `R0` | `VERIFIED_COMPLETE` | **5.1677** | `+$3.07/d` | `master-profit-orchestrator` | Promote Synced v10.0 R0 Bundle (CAL1/COND1 Allowlist + Persistent 45/100 Relayer Quota Guard + Full KMIA Unblock) to kraken-finland |

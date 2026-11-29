@@ -8,6 +8,14 @@ Unit and simulation tests for Polymarket Paper-vs-Live Execution Parity Remediat
 5. Paper trader dynamic parity sizing (>1.50x depth buffer) and realistic latency simulation.
 """
 
+import sys as _sys
+from pathlib import Path as _Path
+
+_REPO_ROOT_ISO = str(_Path(__file__).resolve().parents[1])
+if _REPO_ROOT_ISO not in _sys.path:
+    _sys.path.insert(0, _REPO_ROOT_ISO)
+import tests  # noqa: F401
+
 import sys
 import os
 import json

@@ -9,6 +9,14 @@ import time
 import unittest
 from unittest.mock import patch
 
+import sys as _sys
+from pathlib import Path as _Path
+
+_REPO_ROOT_ISO = str(_Path(__file__).resolve().parents[1])
+if _REPO_ROOT_ISO not in _sys.path:
+    _sys.path.insert(0, _REPO_ROOT_ISO)
+import tests  # noqa: F401
+
 from src.polymarket_research.alpha_124_shadow_daemon import Alpha124ShadowDaemon
 from src.polymarket_research.cross_venue_riskless_shadow import NormalizedBinaryMarket
 from src.polymarket_research.detectors_complete_set_and_negrisk import (
@@ -1103,6 +1111,23 @@ class TestV65PmRisklessAuditFixes(unittest.TestCase):
         self.assertTrue(ok_rw.get("eligible"))
         self.assertTrue(ok_rw.get("two_sided_required"))
         self.assertGreater(ok_rw.get("inventory_ask", 0.0), ok_rw.get("resting_bid", 0.0))
+
+
+_PM_DATA_ISO = None
+
+
+def setUpModule() -> None:
+    global _PM_DATA_ISO
+    import tests as _tests_pkg
+
+    _PM_DATA_ISO = _tests_pkg.PolymarketDataIsolation().enter()
+
+
+def tearDownModule() -> None:
+    global _PM_DATA_ISO
+    if _PM_DATA_ISO is not None:
+        _PM_DATA_ISO.exit()
+        _PM_DATA_ISO = None
 
 
 if __name__ == "__main__":

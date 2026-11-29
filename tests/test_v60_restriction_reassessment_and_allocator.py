@@ -16,6 +16,14 @@ from contextlib import redirect_stdout
 from types import SimpleNamespace
 from unittest import mock
 
+import sys as _sys
+from pathlib import Path as _Path
+
+_REPO_ROOT_ISO = str(_Path(__file__).resolve().parents[1])
+if _REPO_ROOT_ISO not in _sys.path:
+    _sys.path.insert(0, _REPO_ROOT_ISO)
+import tests  # noqa: F401
+
 import scripts.paa_cli as paa_cli
 from scripts.run_v6_counterfactual_opportunity_audit import run_counterfactual_audit
 from src.paa_os.permissions import PermissionGate
@@ -470,9 +478,9 @@ class TestV60RestrictionReassessmentAndAllocator(unittest.TestCase):
             legacy_intraday_vm_hours_reported=7.27,
         )
         self.assertAlmostEqual(econ.true_marginal_trading_profit_usd, 18.246110, places=5)
-        self.assertAlmostEqual(econ.sunk_fixed_vm_cost_usd, 11.512704, places=4)
-        self.assertAlmostEqual(econ.full_cost_net_economic_profit_usd, 6.733406, places=4)
-        self.assertGreater(econ.double_counted_error_eliminated_usd, 11.0)
+        self.assertAlmostEqual(econ.sunk_fixed_vm_cost_usd, 0.0, places=4)
+        self.assertAlmostEqual(econ.full_cost_net_economic_profit_usd, 18.246110, places=4)
+        self.assertAlmostEqual(econ.double_counted_error_eliminated_usd, 0.0, places=4)
 
     def test_07_r21_wallet_capabilities_and_r23_protocol_v2_fees_and_rounding(self) -> None:
         f_zero = verify_exact_polymarket_fee_and_rounding(
@@ -699,6 +707,23 @@ class TestV60RestrictionReassessmentAndAllocator(unittest.TestCase):
                 payload = json.loads(buf.getvalue())
                 self.assertEqual(payload["status"], "GRANTED_SINGLE_PASS_BUNDLE")
                 self.assertEqual(len(payload["records"]), 4)
+
+
+_PM_DATA_ISO = None
+
+
+def setUpModule() -> None:
+    global _PM_DATA_ISO
+    import tests as _tests_pkg
+
+    _PM_DATA_ISO = _tests_pkg.PolymarketDataIsolation().enter()
+
+
+def tearDownModule() -> None:
+    global _PM_DATA_ISO
+    if _PM_DATA_ISO is not None:
+        _PM_DATA_ISO.exit()
+        _PM_DATA_ISO = None
 
 
 if __name__ == "__main__":

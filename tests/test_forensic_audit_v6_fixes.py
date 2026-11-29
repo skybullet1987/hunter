@@ -10,6 +10,14 @@ Regression Test Suite for v6 Live Production QA & Forensic Audit Fixes:
   - [PROJ-1/2] Daily projections exact cash-conserving equity & locked box floor reconstruction + box_id grouping.
 """
 
+import sys as _sys
+from pathlib import Path as _Path
+
+_REPO_ROOT_ISO = str(_Path(__file__).resolve().parents[1])
+if _REPO_ROOT_ISO not in _sys.path:
+    _sys.path.insert(0, _REPO_ROOT_ISO)
+import tests  # noqa: F401
+
 import asyncio
 import json
 import time

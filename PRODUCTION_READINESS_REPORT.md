@@ -6,7 +6,7 @@
 **Governance Standard**: [LIVE_TRADING_MANDATE.md](file:///C:/Users/Anton/source/repos/Dominus/LIVE_TRADING_MANDATE.md) (Tier 0 Supreme Operational Charter)  
 **System Architecture**: [SYSTEM_ARCHITECTURE_MAP.md](file:///C:/Users/Anton/source/repos/Dominus/SYSTEM_ARCHITECTURE_MAP.md), [CANONICAL_FILE_REGISTRY.md](file:///C:/Users/Anton/source/repos/Dominus/CANONICAL_FILE_REGISTRY.md)  
 **Operating Mode**: `RISKLESS_PAA` (`directional.riskless_only_mode = true`, `standing_r0_live_promotion_authorized = true`, Equity Tier = `SCALE`, Jurisdiction Gate = `CA-ON`)  
-**Production Host**: `kraken-finland` (`/home/skybullet1987/quant_pipeline`, GCP `europe-north1-b` Finland, 2 vCPU / 3,907 MiB physical RAM, **`MemorySwapMax=0B`**, `~$24.67/month` = `$0.822/day`)  
+**Production Host**: `kraken-finland` (`/home/skybullet1987/quant_pipeline`, GCP `europe-north1-b` Finland, 2 vCPU / 3,907 MiB physical RAM, **`MemorySwapMax=0B`**)  
 **Reconciled Financial Anchor**: **`$263.941518` (~`$263.94`) Liquid `pUSD`** | `0` Open Positions | `0` Active Disputes | Converged NAV = **`$263.94`**
 
 ---
@@ -26,7 +26,7 @@ The Dominus quantitative trading system has completed its comprehensive Phase 4 
   3. Persisted Book Equity (`total_account_equity`): **`$263.94`**
 - **Operating Mode & Strategy Mandate**: `RISKLESS_PAA` with `directional.riskless_only_mode = true` and `standing_r0_live_promotion_authorized = true`. Directional speculative sleeves remain permanently disabled.
 - **Historical Track Record**: Pure-Riskless trades: **`77W / 0L` (`100.0%` win rate)**, **`+$17.9281`** verified net P&L.
-- **Infrastructure Breakeven Hurdle**: Fixed VM cost of `$24.67/month` (`$0.822/day`) requires only **`+1.30 bps/hr` (`+31.16 bps/day`)** on `$263.94` liquid cash, easily surpassed by active maker quoting (`15.12 bps/hr` realized).
+- **Cost Accounting Standard (Requirement R3)**: VM hosting expenses are excluded (`$0.00`) from trading profitability and opportunity hurdles per `D-017` / `PCL-039`; active maker quoting (`15.12 bps/hr` realized) is evaluated net of exchange fees, slippage, and AI spend.
 
 ---
 
@@ -128,7 +128,7 @@ Before any deployment command touches production host `kraken-finland`, the oper
    - `directional.riskless_only_mode == True` (Mandatory; refuses deploy if `False`).
    - `risk_controller.hard_ruin_floor_usd >= 42.0` (Mandatory).
    - `risk_controller.riskless_hard_ruin_floor_usd >= 30.0` (Mandatory).
-   - Paused sleeves (`MKR_REWARD_LOCKED_CARRY`, `S2_RTDS_EXACT_TWAP_INTEGRATOR`, `S2_EXACT_TWAP_LOCK`) cannot be unpaused while live bridges remain active without explicit operator approval.
+   - Paused/retired sleeves (`MKR_REWARD_LOCKED_CARRY`, `S2_RTDS_EXACT_TWAP_INTEGRATOR`, `S2_EXACT_TWAP_LOCK`, `LP_2A_COVER_FLOOR_COMPLETE_SET`, `SP3_NFL_EXACT_MARGIN_AND_KEY_NUMBER_MIDDLE`, and retired Domain B `18_B1`/`19_B2`/`24_B3`) cannot be unpaused unattended without explicit operator approval (`PermissionGate` `lock_false_k`), and `max_d1_box_cost_net <= 0.985` is enforced across config and policies (`PCL-039`).
 2. `config/paa_autonomy_config.json`:
    - `permissions.ontario_restriction_enforced == True` (Mandatory).
    - `permissions.proposal_only_live_promotion == True` (Mandatory).

@@ -140,6 +140,7 @@ class TwapCandleMarketSpec:
     neg_risk: bool
     twap_lookback_sec: int
     resolution_source: str
+    order_version: int = 2
 
 
 def _parse_iso_ts(iso_str: str) -> float:
@@ -213,6 +214,13 @@ def parse_twap_candle_event(event: Dict[str, Any], asset: str, horizon: str) -> 
     fee_sched = m.get("feeSchedule") or {}
     fee_rate = float(fee_sched.get("rate", 0.07) if m.get("feesEnabled", True) else 0.0)
     fee_exp = float(fee_sched.get("exponent", 1.0))
+    _raw_pos_ids = m.get("positionIds")
+    _ver_m = str(m.get("version") or "").strip().lower()
+    _ord_ver = 3 if (
+        _ver_m in {"v2", "3", "v3"}
+        or (isinstance(_raw_pos_ids, (list, tuple)) and len(_raw_pos_ids) > 0)
+        or (isinstance(_raw_pos_ids, str) and _raw_pos_ids.strip() not in {"", "[]", "null", "None"})
+    ) else 2
 
     return TwapCandleMarketSpec(
         asset=asset.upper(),
@@ -231,6 +239,7 @@ def parse_twap_candle_event(event: Dict[str, Any], asset: str, horizon: str) -> 
         neg_risk=bool(m.get("negRisk", False)),
         twap_lookback_sec=lookback,
         resolution_source=res_src,
+        order_version=_ord_ver,
     )
 
 

@@ -27,6 +27,8 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+import tests  # noqa: F401
+
 import scripts.dominus_command_center as dcc
 import scripts.polymarket_daily_projections as dp
 import src.polymarket_research.alpha_124_shadow_daemon as a124_mod
@@ -712,10 +714,15 @@ class TestCommandCenterV63FullThrottle(unittest.TestCase):
             os.environ["DOMINUS_QUANT_ROOT"] = str(root)
             os.environ["DOMINUS_OFFLINE_PROBE"] = "1"
             buf = io.StringIO()
+            saved_src_mods = {k: v for k, v in sys.modules.items() if k == "src" or k.startswith("src.")}
             try:
                 with redirect_stdout(buf):
                     exec(compile(dcc.REMOTE_PROBE_PY, "<REMOTE_PROBE_PY>", "exec"), {"__name__": "__main__", "_PERSIST": {}})
             finally:
+                for _k in [k for k in list(sys.modules.keys()) if k == "src" or k.startswith("src.")]:
+                    if _k not in saved_src_mods:
+                        sys.modules.pop(_k, None)
+                sys.modules.update(saved_src_mods)
                 if old_root is None:
                     os.environ.pop("DOMINUS_QUANT_ROOT", None)
                 else:
@@ -744,7 +751,7 @@ class TestCommandCenterV63FullThrottle(unittest.TestCase):
         self.assertAlmostEqual(nt["kmia_frozen_cost_usd"], 50.51, places=2)
         self.assertTrue(nt["kmia_untouched_ok"])
         self.assertEqual(nt["kmia_exit_or_unwind_orders"], 0)
-        self.assertAlmostEqual(nt["vm_breakeven_bps_per_hr"], 7.04, places=2)
+        self.assertAlmostEqual(nt["vm_breakeven_bps_per_hr"], 0.0, places=2)
 
         self.assertEqual(len(pm["resting_orders"]), 2)
         hf = pm["harvester_funnel"]
@@ -832,7 +839,6 @@ class TestCommandCenterV63FullThrottle(unittest.TestCase):
             "[2] Mark-to-Bid NAV=$48.89",
             "[3] Persisted Book Equity=$99.21 (Incl. $50.51 Frozen KMIA",
             "KMIA Disputed=4/4 Untouched=True",
-            "VM Hurdle=7.04 bps/hr",
             "polymarket-full-throttle-sweep.service",
             "MemoryPeak=168.4 MiB/384MiB",
             "C1_COMPLETE_SET      | REAL[LIVE ACTIVE",
@@ -841,11 +847,13 @@ class TestCommandCenterV63FullThrottle(unittest.TestCase):
             "Family L Maker Sim : Resting=16 | HedgedFills=99",
             "REAL TRADING (WALLET pUSD) vs REALISTIC SHADOW (NON-CASH SIMULATED) — STRICTLY NON-CONFLATED:",
             "Daily Projections  : Model=v5.2_full_throttle_riskless_velocity",
-            "NetPostVM=+110.23",
+            "30d[P25=$135.96 / P50=$183.60 / P75=$313.23]",
             "Milestone ETAs     :",
             "P25=>365d",
         ):
             self.assertIn(token, cli_txt)
+        self.assertNotIn("VM Hurdle=", cli_txt)
+        self.assertNotIn("NetPostVM=", cli_txt)
         self.assertNotIn("Noned", cli_txt)
         self.assertNotIn("Nones", cli_txt)
 
@@ -953,6 +961,23 @@ class TestCommandCenterV63FullThrottle(unittest.TestCase):
         self.assertGreaterEqual(float((ft.get("systemd") or {}).get("memory_max_mib") or 0.0), 200.0)
         scm_rows = {r["strategy_key"]: r for r in ((snap.get("strategy_comparison_matrix") or {}).get("rows") or [])}
         self.assertEqual(((scm_rows.get("C1_COMPLETE_SET") or {}).get("real_trading") or {}).get("gate"), "LIVE ACTIVE")
+
+
+_PM_DATA_ISO = None
+
+
+def setUpModule() -> None:
+    global _PM_DATA_ISO
+    import tests as _tests_pkg
+
+    _PM_DATA_ISO = _tests_pkg.PolymarketDataIsolation().enter()
+
+
+def tearDownModule() -> None:
+    global _PM_DATA_ISO
+    if _PM_DATA_ISO is not None:
+        _PM_DATA_ISO.exit()
+        _PM_DATA_ISO = None
 
 
 if __name__ == "__main__":

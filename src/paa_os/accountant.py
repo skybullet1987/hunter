@@ -8,8 +8,8 @@ Implements PAA Section 4.A.8 (Persistent Financial Intelligence), Acceptance Tes
       2. `UNREALIZED_MARK_TO_BID` / `UNREALIZED_RESTING_MAKER`
       3. `NON_CASH_LEDGER_ARTIFACT` (unfilled Maker orders purged at market close)
       4. `SIMULATED_SHADOW` (`alpha124_shadow_state.json`) & `SIMULATED_PAPER_OOS` (`paper_trading_validation_ledger.jsonl`)
-  - Deducts real operational expenses (`research_ai_cost_usd` + `infra_cost_usd`) to compute
-    `net_economic_profit_usd` so PAA never optimizes a proxy metric that loses net dollars.
+  - Deducts real AI operational expenses (`research_ai_cost_usd`) to compute
+    `net_economic_profit_usd` (VM infra cost removed per R3; `infra_cost_usd = 0.0` retained for schema compatibility).
   - Detects accounting discrepancies (`on-chain cash + open CTF shares vs expected ledger state`)
     and immediately triggers `ACCOUNTING_SAFEGUARD_ACTIVE.json` + a `P0` task when breached.
 """
@@ -237,18 +237,30 @@ class PAAAccountant:
         eff_state_cash = state_cash + ps_realized
         raw_cash_diff = min(abs(oc - eff_state_cash) for oc in onchain_candidates)
         if inflight_usd > 0.0 or matched_intent_usd > 0.0:
-            # Resting EIP-712 Maker limit orders keep unfilled pUSD in wallet (`inflight_usd`) while any
-            # already-matched partial fills (`matched_intent_usd`) drop `onchain_cash` before or during collateral sync.
-            cash_diff = min(
-                [raw_cash_diff]
-                + [abs(oc - max(0.0, eff_state_cash - matched_intent_usd)) for oc in onchain_candidates]
-                + [abs(oc - max(0.0, eff_state_cash - inflight_usd)) for oc in onchain_candidates]
-                + [abs(oc - max(0.0, eff_state_cash - matched_intent_usd - inflight_usd)) for oc in onchain_candidates]
-            )
+            # Phase 1 P0 fix: Continuous interval distance over [eff - inflight - matched, eff]
+            # (replaces all-or-nothing 4-point check that fired false 44s halts on partial BUY fills!).
+            low_bound = max(0.0, eff_state_cash - inflight_usd - matched_intent_usd)
+            high_bound = eff_state_cash
+
+            def _interval_dist(oc_val: float) -> float:
+                if oc_val < low_bound:
+                    return low_bound - oc_val
+                if oc_val > high_bound:
+                    return oc_val - high_bound
+                return 0.0
+
+            cash_diff = min(_interval_dist(oc) for oc in onchain_candidates)
         else:
             cash_diff = raw_cash_diff
-        # Ignore transient settlement lag if an active position is in MATCHED_PENDING_SETTLEMENT / AWAITING_REDEMPTION
-        _settling_statuses = ("MATCHED_PENDING_SETTLEMENT", "AWAITING_ONCHAIN_SETTLEMENT", "PENDING_CONFIRMATION")
+        # Ignore transient settlement lag bounded strictly by the dollar notional of settling / pre-redeemed
+        # positions (Phase 1 P0 fix: eliminates BOTH false halts on pre_redeemed/UNRESOLVED_SETTLEMENT AND
+        # the global blind spot where one $5 settling position suppressed a $100 unrelated cash discrepancy!).
+        _settling_statuses = (
+            "MATCHED_PENDING_SETTLEMENT",
+            "AWAITING_ONCHAIN_SETTLEMENT",
+            "PENDING_CONFIRMATION",
+            "UNRESOLVED_SETTLEMENT",
+        )
         act_pos_map = st.get("active_positions") or {}
         settling_tids = {
             str(tid)
@@ -264,10 +276,19 @@ class PAAAccountant:
                 or str(p.get("exit_order_status") or "").upper() == "AWAITING_REDEMPTION"
             )
         }
-        settling_open = len(settling_tids) > 0
-        if cash_diff > thresh_usd and not settling_open:
+        settling_grace_usd = 0.0
+        for tid_g, p_g in act_pos_map.items():
+            if not isinstance(p_g, dict):
+                continue
+            tid_gs = str(tid_g)
+            if tid_gs in settling_tids or tid_gs in pre_redeemed_tids:
+                _sh_g = float(p_g.get("remaining_shares", p_g.get("entry_shares", 0.0)) or 0.0)
+                _not_g = float(p_g.get("notional_usd", p_g.get("entry_cost_usd", 0.0)) or 0.0)
+                settling_grace_usd += max(_not_g, _sh_g, 1.0)
+        eff_cash_diff = max(0.0, cash_diff - settling_grace_usd)
+        if eff_cash_diff > thresh_usd:
             anomalies.append(
-                f"CASH_LEDGER_MISMATCH:onchain=${onchain_cash:.2f}_vs_state=${state_cash:.2f}(diff=${cash_diff:.2f}>${thresh_usd:.2f})"
+                f"CASH_LEDGER_MISMATCH:onchain=${onchain_cash:.2f}_vs_state=${state_cash:.2f}(diff=${cash_diff:.2f},grace=${settling_grace_usd:.2f}>${thresh_usd:.2f})"
             )
 
         max_share_usd_gap = 0.0
@@ -326,7 +347,7 @@ class PAAAccountant:
             if isinstance(p, dict) and str(p.get("status") or "").upper() == "UNRESOLVED_BALANCE_DISCREPANCY":
                 anomalies.append(f"ACTIVE_UNRESOLVED_BALANCE_DISCREPANCY:{tid}")
 
-        total_disc_usd = round(max(cash_diff if not settling_open else 0.0, max_share_usd_gap), 4)
+        total_disc_usd = round(max(eff_cash_diff, max_share_usd_gap), 4)
         ok = len(anomalies) == 0
         return ok, total_disc_usd, anomalies
 
@@ -339,7 +360,7 @@ class PAAAccountant:
             "live_order_management_preserved": True,
         }
         tmp = self.safeguard_file.with_suffix(".tmp")
-        tmp.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+        tmp.write_text(json.dumps(payload, indent=2), encoding="utf-8", newline="\n")
         tmp.replace(self.safeguard_file)
 
         self.db.log_event("accountant", "ACCOUNTING_DISCREPANCY_SAFEGUARD_TRIGGERED", payload)
@@ -367,14 +388,19 @@ class PAAAccountant:
     def _compute_riskless_live_and_quoting_metrics(self, ledger: Dict[str, Any]) -> Dict[str, Any]:
         """Computes pure zero-loss live W/L, post-lock sentinel stats, and live working CLOB Maker quoting utilization."""
         riskless_only_mode, paused_sleeves = _load_riskless_governance_flags()
-        directional_sleeves = {"SLEEVE_1_CORE_302", "SLEEVE_1_SUBHOURLY_15M"}
+        from src.polymarket_research.sleeve_registry import (
+            MANAGED_BOUNDED_RISK_SLEEVES,
+            RETIRED_DIRECTIONAL_SLEEVES,
+        )
+
+        non_pure_r0_sleeves = set(RETIRED_DIRECTIONAL_SLEEVES) | set(MANAGED_BOUNDED_RISK_SLEEVES)
         live_by_sl = ledger.get("live_by_sleeve") or {}
 
         pure_rl_trades, pure_rl_wins, pure_rl_losses, pure_rl_flat_merges, pure_rl_pnl = 0, 0, 0, 0, 0.0
         for sl, rec in live_by_sl.items():
             if not isinstance(rec, dict):
                 continue
-            if sl in directional_sleeves or sl.upper() in paused_sleeves:
+            if sl.upper() in non_pure_r0_sleeves or sl.upper() in paused_sleeves:
                 continue
             n_tr = int(rec.get("real_trades") or 0)
             pure_rl_trades += n_tr
@@ -431,8 +457,15 @@ class PAAAccountant:
                 rec_d.get("entry_order_id"),
                 rec_d.get("order_id"),
                 rec_d.get("exit_order_id"),
+                rec_d.get("opp_buy_order_id"),
                 rec_d.get("unwind_order_id"),
                 rec_d.get("maker_order_id"),
+                rec_d.get("ask_yes_order_id"),
+                rec_d.get("ask_no_order_id"),
+                rec_d.get("recovery_ask_order_id"),
+                rec_d.get("lp2b_paired_bid_order_id"),
+                rec_d.get("pending_canceled_order_id"),
+                rec_d.get("cancel_pending_order_id"),
             )
             if v
         }
@@ -523,7 +556,7 @@ class PAAAccountant:
         if ledger_override is None and state_override is None and isinstance(ledger, dict) and "reconciled_at_utc" in ledger:
             ledger_file = self.paa_dir / "authoritative_financial_ledger.json"
             tmp_lf = ledger_file.with_suffix(".json.tmp")
-            tmp_lf.write_text(json.dumps(ledger, indent=2, default=str), encoding="utf-8")
+            tmp_lf.write_text(json.dumps(ledger, indent=2, default=str), encoding="utf-8", newline="\n")
             tmp_lf.replace(ledger_file)
         exec_m = self._compute_execution_and_slippage_metrics()
         sim_m = self._compute_simulated_benchmarks()
@@ -540,8 +573,8 @@ class PAAAccountant:
 
         realized_pnl = float(ledger.get("verified_realized_net_profit_usd") or 0.0)
         ai_cost = float(budget_m.get("all_time_ai_cost_usd") or 0.0)
-        infra_today = float(budget_m.get("daily_infra_vm_cost_usd") or 0.0)
-        net_econ = round(realized_pnl - ai_cost - infra_today, 4)
+        infra_today = 0.0
+        net_econ = round(realized_pnl - ai_cost, 4)
 
         snapshot = {
             "recorded_at_utc": utc_now_iso(),

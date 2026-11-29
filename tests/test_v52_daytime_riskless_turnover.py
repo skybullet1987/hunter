@@ -9,6 +9,14 @@ from pathlib import Path
 from unittest import mock
 
 
+import sys as _sys
+from pathlib import Path as _Path
+
+_REPO_ROOT_ISO = str(_Path(__file__).resolve().parents[1])
+if _REPO_ROOT_ISO not in _sys.path:
+    _sys.path.insert(0, _REPO_ROOT_ISO)
+import tests  # noqa: F401
+
 class TestV52DaytimeRisklessTurnover(unittest.TestCase):
     def test_01_null_volume_ghost_market_with_deep_competing_bid_rejected(self) -> None:
         """
@@ -393,6 +401,23 @@ class TestV52DaytimeRisklessTurnover(unittest.TestCase):
             "notional_usd": 12.60,
         }
         self.assertTrue(is_post_expiry_uma_frozen_lock(kmia_pos, 1_794_390_000.0))
+
+
+_PM_DATA_ISO = None
+
+
+def setUpModule() -> None:
+    global _PM_DATA_ISO
+    import tests as _tests_pkg
+
+    _PM_DATA_ISO = _tests_pkg.PolymarketDataIsolation().enter()
+
+
+def tearDownModule() -> None:
+    global _PM_DATA_ISO
+    if _PM_DATA_ISO is not None:
+        _PM_DATA_ISO.exit()
+        _PM_DATA_ISO = None
 
 
 if __name__ == "__main__":

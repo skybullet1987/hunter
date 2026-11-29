@@ -340,9 +340,11 @@ class PermissionGate:
             "enable_two_leg_maker_anchor_boxes",
             "enable_single_leg_maker_bond1",
             "enable_pre_split_overround_gun",
+            "enable_s2_twap_lock_live",
+            "enable_v8_lp_2a_cover_floor_complete_set",
+            "v8_lp_2a_allow_managed_loss_quoter",
             "enable_ungraduated_v3_math_live",
             "allow_nr0_multileg_dynamic_unpause",
-            "enable_s2_twap_lock_live",
         ):
             if bool(c_bx.get(lock_false_k)) and not bool(b_bx.get(lock_false_k)):
                 violations.append(f"UNGRADUATED_LIVE_ACTIVATION: {lock_false_k} is forbidden unattended")
@@ -357,6 +359,22 @@ class PermissionGate:
         unpaused_rb = sorted(b_paused_rb - c_paused_rb)
         if unpaused_rb:
             violations.append(f"NEW_LIVE_TRADING_ACTIVATION: unpausing {unpaused_rb} requires explicit operator approval")
+        # Phase 2 P0-15 / PCL-036: NAV-proportional safety guardrails for Domain A / Domain B expansion keys
+        if bool(b_bx.get("v8_lp_2a_enable_domain_a_jump_filter")) and not bool(c_bx.get("v8_lp_2a_enable_domain_a_jump_filter", True)):
+            violations.append("RISK_CONTROL_WEAKENED: riskless_boxes.v8_lp_2a_enable_domain_a_jump_filter cannot be disabled unattended")
+        if float(c_bx.get("v8_lp_2a_max_scratch_loss_usd", 0.0) or 0.0) > max(25.0, float(b_bx.get("v8_lp_2a_max_scratch_loss_usd", 1.50) or 1.50)) + 1e-6:
+            violations.append("EXPOSURE_INCREASED: riskless_boxes.v8_lp_2a_max_scratch_loss_usd exceeds safe autonomous ceiling ($25.00)")
+        if float(c_bx.get("v8_lp_2a_max_total_nav_pct", 0.0) or 0.0) > max(0.75, float(b_bx.get("v8_lp_2a_max_total_nav_pct", 0.50) or 0.50)) + 1e-6:
+            violations.append("EXPOSURE_INCREASED: riskless_boxes.v8_lp_2a_max_total_nav_pct exceeds safe autonomous ceiling (0.75)")
+        if bool(c_bx.get("enable_domain_b_rebate_maker_live", False)):
+            if float(c_bx.get("domain_b_rebate_maker_cap_usd", 20.0) or 20.0) > 400.0 + 1e-6:
+                violations.append("EXPOSURE_INCREASED: riskless_boxes.domain_b_rebate_maker_cap_usd exceeds $400 autonomous ceiling")
+            if int(c_bx.get("domain_b_rebate_maker_max_slots", 2) or 2) > 8:
+                violations.append("EXPOSURE_INCREASED: riskless_boxes.domain_b_rebate_maker_max_slots exceeds 8")
+            _db_fts = {str(x).strip().lower() for x in (c_bx.get("domain_b_rebate_maker_allowed_fee_types") or ())}
+            _db_bad = sorted(_db_fts & {"politics_fees", "finance_prices_fees", "tech_fees", "economics_fees", "crypto_fees", "zero_fees"})
+            if _db_bad:
+                violations.append(f"RISK_CONTROL_WEAKENED: domain_b_rebate_maker_allowed_fee_types contains blocked toxic fee types {_db_bad}")
 
         if violations:
             req_scopes = sorted({_map_violation_to_required_scope(v) for v in violations})

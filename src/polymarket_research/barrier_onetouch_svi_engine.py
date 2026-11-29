@@ -370,6 +370,11 @@ def detect_barrier_monotonicity_boxes(
           `YES(↓K_high) + NO(↓K_low)` pays >= $1.00 everywhere ($2.00 when `min S_t in (K_low, K_high]`).
     """
     arbs: List[Dict[str, Any]] = []
+    try:
+        from src.polymarket_research.r3_pure_r0_models import b3_rows_rule_compatible as _b3_rrc
+    except ImportError:
+        _b3_rrc = None
+    _hc = lambda px, fr, fe: min(0.50, (fr * ((px * (1.0 - px)) ** fe)) / px) if fr > 0.0 else 0.0
     for direction in ("UP", "DOWN"):
         sub = sorted(
             [
@@ -393,6 +398,21 @@ def detect_barrier_monotonicity_boxes(
                 else:
                     leg_yes_q, leg_no_q = q_hi, q_lo
                     lbl = f"YES(↓{k_hi:g})+NO(↓{k_lo:g})"
+                ay = leg_yes_q.get("ask_yes") if leg_yes_q.get("ask_yes") is not None else leg_yes_q.get("best_ask_yes")
+                an = leg_no_q.get("ask_no") if leg_no_q.get("ask_no") is not None else leg_no_q.get("best_ask_no")
+                if ay is None or an is None:
+                    continue
+                py, pn = float(ay), float(an)
+                if not (0.01 <= py <= 0.99 and 0.01 <= pn <= 0.99):
+                    continue
+                fr_y = float(leg_yes_q.get("fee_rate", fee_rate))
+                fr_n = float(leg_no_q.get("fee_rate", fee_rate))
+                fe_y = float(leg_yes_q.get("fee_exponent", 1.0))
+                fe_n = float(leg_no_q.get("fee_exponent", 1.0))
+                hy, hn = _hc(py, fr_y, fe_y), _hc(pn, fr_n, fe_n)
+                net_cost = (py / (1.0 - hy)) + (pn / (1.0 - hn))
+                if not (0.900 <= net_cost <= max_box_cost_net):
+                    continue
                 s_yes = _finite_pos_ts(leg_yes_q.get("start_ts"))
                 s_no = _finite_pos_ts(leg_no_q.get("start_ts"))
                 if s_yes is None or s_no is None or s_yes > s_no + 1e-6:
@@ -429,48 +449,29 @@ def detect_barrier_monotonicity_boxes(
                     continue
                 if require_identity and (not ev_yes or not asset_yes or not raw_tag_yes or not raw_tag_no):
                     continue
-                try:
-                    from src.polymarket_research.r3_pure_r0_models import b3_rows_rule_compatible as _b3_rrc
-                    if not _b3_rrc(leg_yes_q, leg_no_q, require_identity):
-                        continue
-                except ImportError:
+                if _b3_rrc is None or not _b3_rrc(leg_yes_q, leg_no_q, require_identity):
                     continue
-                ay = leg_yes_q.get("ask_yes") if leg_yes_q.get("ask_yes") is not None else leg_yes_q.get("best_ask_yes")
-                an = leg_no_q.get("ask_no") if leg_no_q.get("ask_no") is not None else leg_no_q.get("best_ask_no")
-                if ay is None or an is None:
-                    continue
-                py, pn = float(ay), float(an)
-                if not (0.01 <= py <= 0.99 and 0.01 <= pn <= 0.99):
-                    continue
-                fr_y = float(leg_yes_q.get("fee_rate", fee_rate))
-                fr_n = float(leg_no_q.get("fee_rate", fee_rate))
-                fe_y = float(leg_yes_q.get("fee_exponent", 1.0))
-                fe_n = float(leg_no_q.get("fee_exponent", 1.0))
-                _hc = lambda px, fr, fe: min(0.50, (fr * ((px * (1.0 - px)) ** fe)) / px) if fr > 0.0 else 0.0
-                hy, hn = _hc(py, fr_y, fe_y), _hc(pn, fr_n, fe_n)
-                net_cost = (py / (1.0 - hy)) + (pn / (1.0 - hn))
-                if 0.900 <= net_cost <= max_box_cost_net:
-                    arbs.append({
-                        "direction": direction,
-                        "label": lbl,
-                        "low_strike": k_lo,
-                        "high_strike": k_hi,
-                        "leg_yes_market_id": str(leg_yes_q["market_id"]),
-                        "leg_yes_condition_id": str(leg_yes_q.get("condition_id") or ""),
-                        "yes_token": str(leg_yes_q["yes_token"]),
-                        "yes_opp_token": str(leg_yes_q.get("no_token") or ""),
-                        "leg_yes_fee_rate": fr_y,
-                        "leg_yes_fee_exponent": fe_y,
-                        "leg_no_market_id": str(leg_no_q["market_id"]),
-                        "leg_no_condition_id": str(leg_no_q.get("condition_id") or ""),
-                        "no_token": str(leg_no_q["no_token"]),
-                        "no_opp_token": str(leg_no_q.get("yes_token") or ""),
-                        "leg_no_fee_rate": fr_n,
-                        "leg_no_fee_exponent": fe_n,
-                        "box_cost_gross": round(py + pn, 5),
-                        "box_cost_net": round(net_cost, 5),
-                        "guaranteed_edge": round(1.0 - net_cost, 5),
-                    })
+                arbs.append({
+                    "direction": direction,
+                    "label": lbl,
+                    "low_strike": k_lo,
+                    "high_strike": k_hi,
+                    "leg_yes_market_id": str(leg_yes_q["market_id"]),
+                    "leg_yes_condition_id": str(leg_yes_q.get("condition_id") or ""),
+                    "yes_token": str(leg_yes_q["yes_token"]),
+                    "yes_opp_token": str(leg_yes_q.get("no_token") or ""),
+                    "leg_yes_fee_rate": fr_y,
+                    "leg_yes_fee_exponent": fe_y,
+                    "leg_no_market_id": str(leg_no_q["market_id"]),
+                    "leg_no_condition_id": str(leg_no_q.get("condition_id") or ""),
+                    "no_token": str(leg_no_q["no_token"]),
+                    "no_opp_token": str(leg_no_q.get("yes_token") or ""),
+                    "leg_no_fee_rate": fr_n,
+                    "leg_no_fee_exponent": fe_n,
+                    "box_cost_gross": round(py + pn, 5),
+                    "box_cost_net": round(net_cost, 5),
+                    "guaranteed_edge": round(1.0 - net_cost, 5),
+                })
     arbs.sort(key=lambda x: x["box_cost_net"])
     return arbs
 

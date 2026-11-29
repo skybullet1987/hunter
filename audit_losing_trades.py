@@ -15,6 +15,7 @@ import argparse
 import contextlib
 import json
 import os
+import re
 import subprocess
 import time
 from datetime import datetime, timezone
@@ -22,7 +23,7 @@ from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional
 
 REPO_DIR = Path(os.getenv("DOMINUS_REPO_DIR") or Path(__file__).resolve().parent)
-DATA_DIR = REPO_DIR / "data" / "polymarket"
+DATA_DIR = Path(os.getenv("POLYMARKET_DATA_DIR", "").strip() or (REPO_DIR / "data" / "polymarket"))
 AUDIT_STATE_FILE = DATA_DIR / "forensic_audit_state.json"
 _DEFAULT_AUDIT_LOCK_FILE = DATA_DIR / "forensic_audit_state.lock"
 AUDIT_LOCK_FILE = _DEFAULT_AUDIT_LOCK_FILE
@@ -100,16 +101,17 @@ _TYPE2_PARAM_TOKENS = (
 )
 _TUNE_VERBS = ("tighten", "widen", "raise", "lower", "increase", "decrease", "tune", "adjust threshold")
 RISKLESS_PAA_LOCK_TS = 1793757900.0
-LEGACY_DIRECTIONAL_SLEEVES = {"SLEEVE_1_SUBHOURLY_15M", "SLEEVE_1_CORE_302", "SOC2_EXACT_SCORE_2D_LATTICE"}
-ALWAYS_QUARANTINED_LIVE_SLEEVES = {
-    "SLEEVE_1_SUBHOURLY_15M",
-    "SLEEVE_1_CORE_302",
-    "SOC2_EXACT_SCORE_2D_LATTICE",
-    "WS_FLASH_SPLIT_OVERROUND",
-    "GAS1_AAA_GASOLINE_LOCK",
-    "SP4_INGAME_MILESTONE_IRREVERSIBLE_LOCK",
-    "W1_SOLAR_PEAK_LOCK",
-}
+from src.polymarket_research.sleeve_registry import (
+    ALWAYS_QUARANTINED_LIVE_SLEEVES as _CANON_ALWAYS_QUARANTINED_LIVE_SLEEVES,
+    GUARDED_R1_CANARY_SLEEVES as _CANON_GUARDED_R1_CANARY_SLEEVES,
+    MANAGED_BOUNDED_RISK_SLEEVES as _CANON_MANAGED_SLEEVES,
+    RETIRED_DIRECTIONAL_SLEEVES as _CANON_RETIRED_DIRECTIONAL_SLEEVES,
+)
+
+LEGACY_DIRECTIONAL_SLEEVES = set(_CANON_RETIRED_DIRECTIONAL_SLEEVES)
+MANAGED_R1_AND_FAML_SLEEVES = set(_CANON_MANAGED_SLEEVES)
+MANAGED_BOUNDED_RISK_SLEEVES = MANAGED_R1_AND_FAML_SLEEVES
+ALWAYS_QUARANTINED_LIVE_SLEEVES = set(_CANON_ALWAYS_QUARANTINED_LIVE_SLEEVES)
 _RISK_ANOMALY_STATUSES = {"UNRESOLVED_BALANCE_DISCREPANCY", "ENTRY_OUTCOME_UNKNOWN", "EXIT_CANCEL_PENDING"}
 _SETTLING_LEDGER_STATUSES = {
     "MATCHED_PENDING_SETTLEMENT",
@@ -235,7 +237,17 @@ def _is_disputed_uma(rec: Any) -> bool:
     )
 
 
-def classify_losing_trade_forensics(rec: Dict[str, Any]) -> Dict[str, str]:
+def classify_losing_trade_forensics(
+    rec: Dict[str, Any],
+    strategy_cfg: Optional[Dict[str, Any]] = None,
+) -> Dict[str, str]:
+    def _safe_float(val: Any, default: float = 0.0) -> float:
+        try:
+            f = float(val)
+            return f if f == f else default
+        except (TypeError, ValueError):
+            return default
+
     tid = str(rec.get("trade_id") or "")
     slv = str(rec.get("sleeve") or rec.get("sleeve_source") or "")
     slv_u = slv.strip().upper()
@@ -256,8 +268,115 @@ def classify_losing_trade_forensics(rec: Dict[str, Any]) -> Dict[str, str]:
             "suggested_classification": "EXPECTED_VARIANCE_NO_CHANGE",
             "rationale": "Authorized pre-kickoff Maker scratch / T-5m protection on legacy pre-v5.4.2 SOC2 corridor leg (SOC2 live routing already disabled in v5.4.2+); record EXPECTED_LOSS and do NOT edit code or restart.",
         }
-    if "LEGGED_OUT" in cr or any(k in em for k in ("RESCUE", "FALLBACK", "DOWNSNAP")):
-        return {"suggested_classification": "SEQUENCE_TELEMETRY_REQUIRED", "rationale": "Sequence/timing event; check simulator."}
+    if slv_u in MANAGED_R1_AND_FAML_SLEEVES or "LP_2A_MANAGED_SCRATCH" in cr:
+        cfg_eff = strategy_cfg if isinstance(strategy_cfg, dict) else (_read_optional_json(REPO_DIR / "config" / "polymarket_strategy_and_risk.json") or {})
+        rb_cfg = cfg_eff.get("riskless_boxes") or {}
+        raw_pnl_f = rec.get("net_pnl_usd") if rec.get("net_pnl_usd") is not None else rec.get("realized_pnl_usd")
+        loss_usd = max(0.0, -_safe_float(raw_pnl_f, 0.0))
+        paused_set = {str(x).strip().upper() for x in (rb_cfg.get("paused_riskless_sleeves") or []) if str(x).strip()}
+        fee_rate_f = max(
+            _safe_float(rec.get("fee_rate"), 0.0),
+            _safe_float(rec.get("leg_a_fee_rate"), 0.0),
+            _safe_float(rec.get("entry_fee_rate"), 0.0),
+            _safe_float(rec.get("exit_fee_rate"), 0.0),
+        )
+        fees_paid_usd = (
+            _safe_float(rec.get("fee_usd"), 0.0)
+            + _safe_float(rec.get("realized_exit_fee"), 0.0)
+            + _safe_float(rec.get("entry_fee_cash_usd"), 0.0)
+        )
+        if slv_u == "LP_2A_COVER_FLOOR_COMPLETE_SET" or "LP_2A" in cr:
+            max_scratch_usd = _safe_float(
+                rec.get("effective_max_scratch_usd") or rb_cfg.get("v8_lp_2a_max_scratch_loss_usd"),
+                1.00,
+            )
+            if loss_usd > max_scratch_usd + 1e-6:
+                return {
+                    "suggested_classification": "PLUMBING_0_PARAM",
+                    "rationale": f"LP_2A loss ${loss_usd:.2f} breached v8_lp_2a_max_scratch_loss_usd=${max_scratch_usd:.2f}; inspect stop/recovery plumbing.",
+                }
+            if fee_rate_f > 1e-9 or fees_paid_usd > 0.01:
+                return {
+                    "suggested_classification": "PLUMBING_0_PARAM",
+                    "rationale": f"LP_2A traded excluded fee-bearing market (fee_rate={fee_rate_f:.4f}, fees=${fees_paid_usd:.4f}).",
+                }
+            fee_source = str(rec.get("fee_source") or "").strip().lower()
+            _is_zero_fee_source = (
+                "non_zero" not in fee_source
+                and "nonzero" not in fee_source
+                and "non-zero" not in fee_source
+                and (
+                    "zero_fee" in fee_source
+                    or "zero-fee" in fee_source
+                    or bool(re.search(r"(?<![a-z])zero(?![a-z])", fee_source))
+                )
+            )
+            if (
+                fee_source
+                and "maker" not in fee_source
+                and not _is_zero_fee_source
+                and "exempt" not in fee_source
+            ):
+                return {
+                    "suggested_classification": "PLUMBING_0_PARAM",
+                    "rationale": f"LP_2A traded non-maker/fee-bearing market (fee_source={fee_source}, fee_rate={fee_rate_f:.4f}, fees=${fees_paid_usd:.4f}).",
+                }
+        if (
+            slv_u in paused_set
+            or (
+                slv_u in (_CANON_GUARDED_R1_CANARY_SLEEVES | {"B4_TOUCHED_BARRIER_WICK_LOCK"})
+                and bool(rb_cfg)
+                and not bool(rb_cfg.get("enable_guarded_r1_canaries_live", True))
+            )
+            or (
+                slv_u == "LP_2A_COVER_FLOOR_COMPLETE_SET"
+                and bool(rb_cfg)
+                and not bool(rb_cfg.get("enable_v8_lp_2a_cover_floor_complete_set", False))
+            )
+            or (
+                slv_u in {"S2_EXACT_TWAP_LOCK", "S2_RTDS_EXACT_TWAP_INTEGRATOR"}
+                and bool(rb_cfg)
+                and not bool(rb_cfg.get("enable_s2_twap_lock_live", False))
+            )
+            or (
+                slv_u == "DOMAIN_B_REBATE_MAKER"
+                and bool(rb_cfg)
+                and not bool(rb_cfg.get("enable_domain_b_rebate_maker_live", False))
+            )
+            or (
+                slv_u in {"MODE_4B_MAKER_FOK_CANARY", "MODE_4B_MAKER_FOK", "MODE_4B_COMPLETE_SET_MAKER_FOK"}
+                and bool(rb_cfg)
+                and not bool(rb_cfg.get("enable_mode_4b_maker_fok_canary", False))
+            )
+        ):
+            return {
+                "suggested_classification": "PLUMBING_0_PARAM",
+                "rationale": f"Loss occurred in disabled/paused sleeve {slv_u}; inspect quarantine gate.",
+            }
+        max_r1_clip = _safe_float(rb_cfg.get("r1_max_daily_loss_usd"), 7.50)
+        if loss_usd > max_r1_clip + 1e-6:
+            return {
+                "suggested_classification": "PLUMBING_0_PARAM",
+                "rationale": f"Managed R1 loss ${loss_usd:.2f} exceeded bounded daily/clip guardrail ${max_r1_clip:.2f}.",
+            }
+        return {
+            "suggested_classification": "EXPECTED_VARIANCE_NO_CHANGE",
+            "rationale": "Owner-authorized bounded-risk R1/Fam-L variance within configured scratch/clip caps; record EXPECTED_LOSS and preserve R0 operation.",
+        }
+    if slv_u in {"WS_FLASH_SPLIT_OVERROUND", "V8_FLASH_SPLIT_OVERROUND"}:
+        cfg_eff = strategy_cfg if isinstance(strategy_cfg, dict) else (_read_optional_json(REPO_DIR / "config" / "polymarket_strategy_and_risk.json") or {})
+        rb_cfg = cfg_eff.get("riskless_boxes") or {}
+        paused_set = {str(x).strip().upper() for x in (rb_cfg.get("paused_riskless_sleeves") or []) if str(x).strip()}
+        if slv_u in paused_set or (bool(rb_cfg) and not bool(rb_cfg.get("enable_v8_ws_flash_split_overround", False))):
+            return {
+                "suggested_classification": "PLUMBING_0_PARAM",
+                "rationale": f"Loss occurred in disabled/paused sleeve {slv_u}; inspect quarantine gate.",
+            }
+    if rec_ts >= RISKLESS_PAA_LOCK_TS and slv_u in (ALWAYS_QUARANTINED_LIVE_SLEEVES | LEGACY_DIRECTIONAL_SLEEVES):
+        return {
+            "suggested_classification": "PLUMBING_0_PARAM",
+            "rationale": f"Loss occurred in retired/quarantined sleeve {slv_u} after RISKLESS_PAA lock; inspect quarantine gate.",
+        }
     if (slv_u not in LEGACY_DIRECTIONAL_SLEEVES) and (
         rec_ts >= RISKLESS_PAA_LOCK_TS
         or bool(rec.get("pure_riskless") or rec.get("is_dominance_box") or rec.get("hold_to_maturity_lock"))
@@ -267,6 +386,8 @@ def classify_losing_trade_forensics(rec: Dict[str, Any]) -> Dict[str, str]:
             "suggested_classification": "PLUMBING_0_PARAM",
             "rationale": "Realized loss in RISKLESS_PAA mode violates worst-case payoff >= $0.00; inspect deterministic fill/fee/merge/legging bug.",
         }
+    if "LEGGED_OUT" in cr or any(k in em for k in ("RESCUE", "FALLBACK", "DOWNSNAP")):
+        return {"suggested_classification": "SEQUENCE_TELEMETRY_REQUIRED", "rationale": "Sequence/timing event; check simulator."}
     return {"suggested_classification": "EXPECTED_VARIANCE_NO_CHANGE", "rationale": "Variance; threshold edits need PARAM_WFO_REQUIRED."}
 
 
@@ -303,7 +424,8 @@ def fetch_kraken_live_state() -> Dict[str, Any]:
         "'ledger': rd(r / 'data/polymarket/paa/authoritative_financial_ledger.json'), "
         "'safeguard_active': sg_p.exists(), "
         "'safeguard': rd(sg_p), "
-        "'strategy_cfg': rd(r / 'config/polymarket_strategy_and_risk.json')"
+        "'strategy_cfg': rd(r / 'config/polymarket_strategy_and_risk.json'), "
+        "'remote_audit_state': rd(r / 'data/polymarket/forensic_audit_state.json')"
         "}))"
     )
     cmd = [
@@ -334,6 +456,7 @@ def fetch_kraken_live_state() -> Dict[str, Any]:
         "safeguard_active": bool(payload.get("safeguard_active", False)),
         "safeguard": payload.get("safeguard"),
         "strategy_cfg": payload.get("strategy_cfg"),
+        "remote_audit_state": payload.get("remote_audit_state"),
     }
 
 
@@ -501,9 +624,22 @@ def inspect_live_riskless_invariants(
                     })
 
     rb = (strategy_cfg.get("riskless_boxes") or {}) if isinstance(strategy_cfg, dict) else {}
-    disallowed_any = set(ALWAYS_QUARANTINED_LIVE_SLEEVES) | {str(x).strip().upper() for x in (rb.get("paused_riskless_sleeves") or []) if str(x).strip()}
+    disallowed_any = (
+        set(ALWAYS_QUARANTINED_LIVE_SLEEVES)
+        | set(LEGACY_DIRECTIONAL_SLEEVES)
+        | {"SP1_NBA_SPREAD_POLISH_MIDDLE", "SP3_NFL_EXACT_MARGIN_AND_KEY_NUMBER_MIDDLE"}
+        | {str(x).strip().upper() for x in (rb.get("paused_riskless_sleeves") or []) if str(x).strip()}
+    )
+    if not bool(rb.get("enable_guarded_r1_canaries_live", True)):
+        disallowed_any.update(_CANON_GUARDED_R1_CANARY_SLEEVES | {"B4_TOUCHED_BARRIER_WICK_LOCK"})
     if not bool(rb.get("enable_s2_twap_lock_live", False)):
-        disallowed_any.add("S2_RTDS_EXACT_TWAP_INTEGRATOR")
+        disallowed_any.update({"S2_RTDS_EXACT_TWAP_INTEGRATOR", "S2_EXACT_TWAP_LOCK"})
+    if not bool(rb.get("enable_v8_lp_2a_cover_floor_complete_set", False)):
+        disallowed_any.add("LP_2A_COVER_FLOOR_COMPLETE_SET")
+    if not bool(rb.get("enable_domain_b_rebate_maker_live", False)):
+        disallowed_any.add("DOMAIN_B_REBATE_MAKER")
+    if not bool(rb.get("enable_mode_4b_maker_fok_canary", False)):
+        disallowed_any.update({"MODE_4B_MAKER_FOK_CANARY", "MODE_4B_MAKER_FOK", "MODE_4B_COMPLETE_SET_MAKER_FOK"})
     if not bool(rb.get("enable_v8_ws_flash_split_overround", False)):
         disallowed_any.update({"WS_FLASH_SPLIT_OVERROUND", "V8_FLASH_SPLIT_OVERROUND"})
     disallowed_maker = {"W_PRUNE1_DEAD_NO_BOND"} if not bool(rb.get("enable_wprune1_weather_maker_live", False)) else set()
@@ -602,6 +738,20 @@ def scan_trades(remote_override: Optional[Dict[str, Any]] = None) -> Dict[str, A
     with _audit_state_lock():
         audit_st = load_audit_state()
         audited = audit_st.setdefault("audited_trades", {})
+        synced_from_remote = 0
+        rem_audit = remote.get("remote_audit_state") if isinstance(remote, dict) else None
+        if isinstance(rem_audit, dict) and isinstance(rem_audit.get("audited_trades"), dict):
+            for r_tid, r_rec in rem_audit["audited_trades"].items():
+                if not isinstance(r_rec, dict) or not r_tid:
+                    continue
+                cur_rec = audited.get(r_tid)
+                if cur_rec is None or (
+                    isinstance(cur_rec, dict)
+                    and cur_rec.get("verdict") in (None, "HISTORICAL_BASELINE")
+                    and r_rec.get("verdict") not in (None, "HISTORICAL_BASELINE")
+                ):
+                    audited[r_tid] = dict(r_rec)
+                    synced_from_remote += 1
         uninspected_losses: List[Dict[str, Any]] = []
         newly_skipped_wins = 0
 
@@ -679,12 +829,17 @@ def scan_trades(remote_override: Optional[Dict[str, Any]] = None) -> Dict[str, A
                 append_audit_ledger(entry)
             else:
                 rec_enriched = dict(rec)
-                rec_enriched["forensic_classification_hint"] = classify_losing_trade_forensics(rec)
+                rec_enriched["forensic_classification_hint"] = classify_losing_trade_forensics(
+                    rec,
+                    strategy_cfg=remote.get("strategy_cfg"),
+                )
                 uninspected_losses.append(rec_enriched)
 
-        if newly_skipped_wins > 0 or not AUDIT_STATE_FILE.exists():
+        if newly_skipped_wins > 0 or synced_from_remote > 0 or not AUDIT_STATE_FILE.exists():
             save_audit_state(audit_st)
         stats_snapshot = dict(audit_st.get("stats", {}))
+        if synced_from_remote > 0:
+            stats_snapshot["synced_from_remote"] = synced_from_remote
 
     health = {
         "mode": "LIVE_REAL_MONEY_KRAKEN_FINLAND",
@@ -717,37 +872,6 @@ def scan_trades(remote_override: Optional[Dict[str, Any]] = None) -> Dict[str, A
 def check_losses(remote_override: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     return scan_trades(remote_override=remote_override)
 
-
-def mark_audited(
-    trade_id: str,
-    verdict: str,
-    notes: str,
-    classification: Optional[str] = None,
-    wfo_grid: str = "",
-) -> Dict[str, Any]:
-    default_cls = {
-        "EXPECTED_LOSS": "EXPECTED_VARIANCE_NO_CHANGE",
-        "BUG_FIXED": "PLUMBING_0_PARAM",
-        "PARAM_WFO_REQUIRED": "PARAM_WFO_REQUIRED",
-        "PROFIT_OK": "WIN_AUTO_CLEARED",
-    }
-    resolved_cls = classification or default_cls.get(verdict, "EXPECTED_VARIANCE_NO_CHANGE")
-    if resolved_cls not in AUDIT_CLASSIFICATIONS:
-        raise ValueError(f"Unsupported classification: {resolved_cls}")
-
-    notes_low = (notes or "").lower()
-    if verdict == "BUG_FIXED":
-        if resolved_cls != "PLUMBING_0_PARAM":
-            raise ValueError(
-                f"GOVERNANCE_VIOLATION: verdict=BUG_FIXED requires classification=PLUMBING_0_PARAM (got {resolved_cls})."
-            )
-        if any(tok in notes_low for tok in _TYPE2_PARAM_TOKENS) and any(
-            vb in notes_low for vb in _TUNE_VERBS
-        ):
-            raise ValueError(
-                "GOVERNANCE_VIOLATION: Numerical strategy/risk parameter tuning cannot be recorded as BUG_FIXED; "
-                "use --verdict PARAM_WFO_REQUIRED."
-            )
 
 def mark_audited(
     trade_id: str,
@@ -961,6 +1085,7 @@ def redeploy_daemon(force: bool = False) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description="Autonomous Post-Trade Forensic Auditor (Real-Money Live Harvester)")
     parser.add_argument("--check", action="store_true", help="Scan for uninspected real-money losing trades and live harvester health")
+    parser.add_argument("--sync-remote", action="store_true", help="Sync audited verdicts from kraken-finland into local forensic_audit_state.json and run check")
     parser.add_argument("--mark-audited", type=str, help="Trade ID to mark as audited")
     parser.add_argument("--verdict", type=str, choices=["EXPECTED_LOSS", "BUG_FIXED", "PARAM_WFO_REQUIRED", "PROFIT_OK"], default="EXPECTED_LOSS")
     parser.add_argument("--classification", type=str, choices=list(AUDIT_CLASSIFICATIONS), default=None, help="Structured Type 0 / Type 1 / Type 2 forensic classification")

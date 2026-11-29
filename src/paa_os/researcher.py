@@ -76,7 +76,7 @@ class PAAResearcher:
         elif self.budget.check_api_rate_limit("gamma_universe_scan", min_interval_sec=30.0):
             uni = scan_entire_polymarket_universe(max_events=max_events)
             tmp_rank = self.paa_dir / "market_opportunity_ranking.json.tmp"
-            tmp_rank.write_text(json.dumps(uni, indent=2, default=str), encoding="utf-8")
+            tmp_rank.write_text(json.dumps(uni, indent=2, default=str), encoding="utf-8", newline="\n")
             tmp_rank.replace(self.paa_dir / "market_opportunity_ranking.json")
         else:
             cached_p = self.paa_dir / "market_opportunity_ranking.json"
@@ -455,7 +455,7 @@ class PAAResearcher:
             "experiments": findings,
         }
         tmp_f = self.paa_dir / "validated_experiment_registry.json.tmp"
-        tmp_f.write_text(json.dumps(exp_reg, indent=2, default=str), encoding="utf-8")
+        tmp_f.write_text(json.dumps(exp_reg, indent=2, default=str), encoding="utf-8", newline="\n")
         tmp_f.replace(self.paa_dir / "validated_experiment_registry.json")
 
         summary = {

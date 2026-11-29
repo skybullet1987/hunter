@@ -1212,7 +1212,7 @@ def evaluate_scale_machine_gun_utilization(
     *,
     active_passing_events: int = 7,
     fanout_slots: int = 14,
-    infra_daily_cost_usd: float = 0.8223,
+    infra_daily_cost_usd: float = 0.0,
     d007_event_nav_pct: float = 0.15,
     fast_gun_reserve_pct: float = 0.28,
 ) -> Dict[str, Any]:
@@ -1222,8 +1222,9 @@ def evaluate_scale_machine_gun_utilization(
     Quantifies capital utilization, per-event D-007 concentration headroom (`<= 15%` NAV),
     dead-book vs two-sided maker turnover (`0.66%/1.61%` vs `6%` active L2), Poisson 0-ask fan-out
     (`18-22` slots at `$11-$13` with `$22` Fast-Gun reserve), and daily gross carry/taker contribution
-    relative to the `$0.8223/day` VM infrastructure hurdle.
+    (VM cost hurdle removed per R3).
     """
+    _ = infra_daily_cost_usd
     nav = max(10.0, float(bankroll_usd or 263.941518))
     events_n = max(1, int(active_passing_events))
     slots_n = max(1, int(fanout_slots))
@@ -1269,8 +1270,8 @@ def evaluate_scale_machine_gun_utilization(
             "expected_maker_daily_usd": maker_daily_usd,
             "expected_taker_and_lp_daily_usd": round(float(taker_c1_lp2a_daily_usd), 4),
             "total_daily_gross_usd": total_daily_gross_usd,
-            "clears_infra_hurdle": total_daily_gross_usd >= float(infra_daily_cost_usd),
-            "net_over_infra_daily_usd": round(total_daily_gross_usd - float(infra_daily_cost_usd), 4),
+            "clears_infra_hurdle": total_daily_gross_usd >= 0.0,
+            "net_over_infra_daily_usd": round(total_daily_gross_usd, 4),
         })
 
     return {
@@ -1292,6 +1293,6 @@ def evaluate_scale_machine_gun_utilization(
         "v9_zero_ask_active_slots": v9_poisson["active_fifo1_slots"],
         "v9_submarkets_per_game_within_d007": v9_poisson["submarkets_per_game_within_d007"],
         "v9_poisson_fanout": v9_poisson,
-        "infra_daily_cost_usd": float(infra_daily_cost_usd),
+        "infra_daily_cost_usd": 0.0,
         "scenarios": rows,
     }

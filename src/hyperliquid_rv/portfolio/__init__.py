@@ -1,0 +1,73 @@
+"""Capital allocation, geometric compounding, and portfolio risk management (F-10, F-11)."""
+
+from __future__ import annotations
+
+from src.hyperliquid_rv.portfolio.compounding import (
+    DEFAULT_CAPITAL_LADDER,
+    DEFAULT_SCENARIO_SPECS,
+    ScenarioSpec,
+    analyze_min_viable_capital,
+    assert_anti_martingale,
+    compute_break_even_edge_bps,
+    estimate_min_viable_capital,
+    run_compounding_scenarios,
+    run_compounding_study,
+    simulate_compounding,
+    simulate_compounding_scenarios,
+    simulate_compounding_stress,
+    simulate_empirical_m2_track,
+    verify_no_martingale,
+)
+from src.hyperliquid_rv.portfolio.risk_manager import (
+    DeadManSwitchCommand,
+    RiskCheckResult,
+    RiskConfig,
+    RiskManager,
+    RiskState,
+)
+from src.hyperliquid_rv.portfolio.sizing import (
+    AllocationPlan,
+    SizingConfig,
+    build_allocation_plan,
+    compute_allocation,
+    compute_allocation_plan,
+    correlation_adjusted_scale,
+    correlation_penalty_score,
+    fractional_kelly_leverage,
+    risk_parity_weights,
+    size_position,
+    vol_target_notional,
+)
+
+__all__ = [
+    "AllocationPlan",
+    "DEFAULT_CAPITAL_LADDER",
+    "DEFAULT_SCENARIO_SPECS",
+    "DeadManSwitchCommand",
+    "RiskCheckResult",
+    "RiskConfig",
+    "RiskManager",
+    "RiskState",
+    "ScenarioSpec",
+    "SizingConfig",
+    "analyze_min_viable_capital",
+    "assert_anti_martingale",
+    "build_allocation_plan",
+    "compute_allocation",
+    "compute_allocation_plan",
+    "compute_break_even_edge_bps",
+    "correlation_adjusted_scale",
+    "correlation_penalty_score",
+    "estimate_min_viable_capital",
+    "fractional_kelly_leverage",
+    "risk_parity_weights",
+    "run_compounding_scenarios",
+    "run_compounding_study",
+    "simulate_compounding",
+    "simulate_compounding_scenarios",
+    "simulate_compounding_stress",
+    "simulate_empirical_m2_track",
+    "size_position",
+    "verify_no_martingale",
+    "vol_target_notional",
+]

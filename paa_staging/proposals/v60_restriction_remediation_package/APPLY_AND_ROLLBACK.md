@@ -12,18 +12,11 @@
   1. Add `PermissionGate.consume_owner_approval(scope: str, release_id: str)` in `src/paa_os/permissions.py` (restricted strictly to interactive human-owner / `DeploymentController.promote_approved_release` context where `PAA_SIGNING_DISABLED != "1"`).
   2. Invoke `self.permissions.consume_owner_approval("LIVE_PROMOTION_GATE", release_id)` atomically immediately upon live promotion in `src/paa_os/builder_and_deployer.py` (or manually via the new `python scripts/paa_cli.py approvals consume --scope LIVE_PROMOTION_GATE --release-id <REL_ID>` command already shipped in `scripts/paa_cli.py`).
 
-### Patch B — `R-10`: Time-Horizon Alignment in `PAAAccountant` (`src/paa_os/accountant.py:541-544`)
-- **Defect Identified in v6.0 Audit:** `src/paa_os/accountant.py:541-544` computes:
-  ```python
-  realized_pnl = float(ledger.get("verified_realized_net_profit_usd") or 0.0)
-  ai_cost = float(budget_m.get("all_time_ai_cost_usd") or 0.0)
-  infra_today = float(budget_m.get("daily_infra_vm_cost_usd") or 0.0)
-  net_econ = round(realized_pnl - ai_cost - infra_today, 4)
-  ```
-  This subtracts **intraday `0..24h` UTC VM cost** (`$0.00..$0.8223`, resetting to `$0.00` every midnight UTC) from **all-time cumulative realized P&L**, creating artificial `+$0.82` jumps at `00:00 UTC` while omitting prior days' sunk VM burn.
-- **Remediation:** Delegate economic reconciliation to `src.polymarket_research.v6_restriction_and_capital_allocator.reconcile_infrastructure_expenses()`, reporting two strictly separated metrics:
-  - `true_marginal_trading_profit_usd` (net of trading fees & gas, `$0.00` marginal `agy` subscription cost — used for per-trade marginal capital allocation).
-  - `full_cost_net_economic_profit_usd` (aligning cumulative elapsed campaign hours * `$0.034264/hr` against cumulative realized P&L, plus rolling `24h` P&L against `$0.8223/day` VM cost).
+### Patch B — `R-10`: Time-Horizon Alignment in `PAAAccountant` (`src/paa_os/accountant.py:541-544`) **[SUPERSEDED BY R3]**
+> **R3 Supersession Notice:** VM infrastructure cost has been **removed from all active P&L, accounting, and hurdle calculations (`infra_cost_usd = 0.0`, `daily_infra_vm_cost_usd = 0.0`)**. The historical `R-10` note below is preserved solely for audit history.
+
+- **Historical Defect Identified in v6.0 Audit:** `src/paa_os/accountant.py` previously read `daily_infra_vm_cost_usd` (`$0.00..$0.8223`) and subtracted it from cumulative realized P&L.
+- **Current R3 Behavior:** `PAAAccountant.measure_and_record()` sets `infra_today = 0.0` (`net_economic_profit_usd = realized_pnl - ai_cost`), keeping `infra_cost_usd = 0.0` solely for SQLite column compatibility.
 
 ### Patch C — `R-13` & `R-42`: Swapless Cgroup Prose Parity & 5-Pillar Evidence Readiness (`src/polymarket_research/cross_venue_unblock_and_certification.py`)
 - **Defects Identified in v6.0 Audit:**

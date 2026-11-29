@@ -8,6 +8,14 @@ Compatible with pure Python 3.12 stdlib (`unittest.TestCase`, zero numpy/pandas)
 
 from __future__ import annotations
 
+import sys as _sys
+from pathlib import Path as _Path
+
+_REPO_ROOT_ISO = str(_Path(__file__).resolve().parents[1])
+if _REPO_ROOT_ISO not in _sys.path:
+    _sys.path.insert(0, _REPO_ROOT_ISO)
+import tests  # noqa: F401
+
 import math
 from pathlib import Path
 import sys
@@ -16,7 +24,7 @@ import unittest
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SRC_DIR = REPO_ROOT / "src"
 if str(SRC_DIR) not in sys.path:
-    sys.path.insert(0, str(SRC_DIR))
+    sys.path.append(str(SRC_DIR))
 
 from directional_alpha.portfolio_allocation import (
     DOMINUS_TIER1_CASH_USD,
@@ -401,9 +409,9 @@ class TestPortfolioAllocationEngine(unittest.TestCase):
         sim_5000 = simulate_account_tier_monte_carlo(
             DOMINUS_TIER3_CASH_USD, [archetype], horizon_days=20, n_paths=40, seed=42
         )
-        # Small account suffers much higher VM hurdle in bps/day than $500 and $5,000
-        self.assertGreater(sim_48["vm_hurdle_bps_per_day"], 160.0)
-        self.assertLess(sim_500["vm_hurdle_bps_per_day"], 20.0)
+        # R3 / F14: VM cost is excluded from trading opportunity hurdles (0.0 bps/day across tiers)
+        self.assertEqual(sim_48["vm_hurdle_bps_per_day"], 0.0)
+        self.assertEqual(sim_500["vm_hurdle_bps_per_day"], 0.0)
         self.assertGreater(sim_5000["expected_net_pnl_pre_vm_usd"], sim_500["expected_net_pnl_pre_vm_usd"])
 
     def test_oos_multi_strategy_combination_and_tail_correlation_detection(self) -> None:

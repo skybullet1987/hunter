@@ -12,6 +12,14 @@ Verifies bit-for-bit parity against every official Polymarket contract example:
 
 from __future__ import annotations
 
+import sys as _sys
+from pathlib import Path as _Path
+
+_REPO_ROOT_ISO = str(_Path(__file__).resolve().parents[1])
+if _REPO_ROOT_ISO not in _sys.path:
+    _sys.path.insert(0, _REPO_ROOT_ISO)
+import tests  # noqa: F401
+
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -1425,6 +1433,9 @@ def test_v40_profit_maximization_upgrades(tmp_path: Path, monkeypatch) -> None:
         StrikeRungSpec("ev1", "btc-daily", "BTC", "BTC Daily", f"m_{k}", f"0x{k}", f"BTC > {k}", float(k), False, now_bus + 7200.0, f"ty_{k}", f"tn_{k}")
         for k in (82000, 84000, 86000)
     ]
+    monkeypatch.setenv("PM_SVI_DISABLE_BG_REFRESH", "1")
+    monkeypatch.setattr("src.polymarket_research.deribit_svi_surface.GLOBAL_SVI_ENGINE.get_svi_params", lambda *a, **kw: None)
+    monkeypatch.setattr("src.polymarket_research.deribit_svi_surface.GLOBAL_SVI_ENGINE.fetch_and_calibrate_sync", lambda *a, **kw: None)
     coh = evaluate_coherent_strike_ladder("BTC", 84000.0, rungs_test, 7200.0, now_ts=now_bus)
     assert coh["probs"][0] >= coh["probs"][1] >= coh["probs"][2]
 

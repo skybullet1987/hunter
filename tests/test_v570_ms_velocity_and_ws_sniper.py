@@ -20,21 +20,8 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-for _opt_mod, _attrs in (
-    ("dotenv", {"load_dotenv": lambda *a, **kw: False}),
-    ("requests", {"Session": object, "get": None, "post": None}),
-    ("httpx", {"AsyncClient": object, "Client": object}),
-    ("urllib3", {}),
-    ("urllib3.connection", {"HTTPConnection": type("HTTPConnection", (), {"default_socket_options": []})}),
-):
-    try:
-        __import__(_opt_mod)
-    except ModuleNotFoundError:
-        _m = types.ModuleType(_opt_mod)
-        for _k, _v in _attrs.items():
-            setattr(_m, _k, _v)
-        sys.modules[_opt_mod] = _m
 
+import tests  # noqa: F401
 
 class TestV570MsVelocityAndWsSniper(unittest.TestCase):
     def test_01_governance_v570_keys_and_bounds(self) -> None:
@@ -831,7 +818,7 @@ class TestV570MsVelocityAndWsSniper(unittest.TestCase):
             executor=types.SimpleNamespace(
                 signature_type=None,
                 client=types.SimpleNamespace(_mock_children=True),
-                attempt_onchain_complete_set_merge=lambda cid, min_pairs=0.0, max_pairs=None: merged_calls.append((cid, min_pairs)) or ("0xMERGETX", 10.0),
+                attempt_onchain_complete_set_merge=lambda cid, min_pairs=0.0, max_pairs=None, neg_risk=None: merged_calls.append((cid, min_pairs)) or ("0xMERGETX", 10.0),
                 release_inventory=lambda **kw: None,
             ),
             active_positions={
@@ -1614,6 +1601,22 @@ class TestV570MsVelocityAndWsSniper(unittest.TestCase):
             self.assertEqual(len(dispatched[0][1]), 1)
             self.assertEqual(dispatched[0][1][0][0], nr_v2_cs)
 
+
+_PM_DATA_ISO = None
+
+
+def setUpModule() -> None:
+    global _PM_DATA_ISO
+    import tests as _tests_pkg
+
+    _PM_DATA_ISO = _tests_pkg.PolymarketDataIsolation().enter()
+
+
+def tearDownModule() -> None:
+    global _PM_DATA_ISO
+    if _PM_DATA_ISO is not None:
+        _PM_DATA_ISO.exit()
+        _PM_DATA_ISO = None
 
 
 if __name__ == "__main__":

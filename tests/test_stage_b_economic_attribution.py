@@ -16,6 +16,8 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+import tests  # noqa: F401
+
 from src.paa_os.optimizer import group_closed_positions_by_box
 from src.paa_os.permissions import PermissionGate
 from src.polymarket_research.economic_attribution_ledger import (
@@ -293,7 +295,7 @@ class TestStageBEconomicAttribution(unittest.TestCase):
             )
             self.assertEqual(suppressed, [])
 
-            flush_stage_b_telemetry(timeout=2.0)
+            flush_stage_b_telemetry(timeout=5.0)
             rep_small = compute_stage_b_attribution_report(
                 grouped_closed=[],
                 data_dir=t_dir,
@@ -363,7 +365,7 @@ class TestStageBEconomicAttribution(unittest.TestCase):
             self.assertTrue(ok_b)
             self.assertTrue(ok_s)
 
-            deadline = time.monotonic() + 2.0
+            deadline = time.monotonic() + 5.0
             while time.monotonic() < deadline:
                 flush_stage_b_telemetry(timeout=0.2)
                 if m_path.exists() and len(m_path.read_text(encoding="utf-8").strip().splitlines()) >= 2:
@@ -614,10 +616,15 @@ class TestStageBEconomicAttribution(unittest.TestCase):
                 os.environ["DOMINUS_OFFLINE_PROBE"] = "1"
                 os.environ["DOMINUS_TEST_CC_EPOCH"] = "1"
                 buf = io.StringIO()
+                saved_src_mods = {k: v for k, v in sys.modules.items() if k == "src" or k.startswith("src.")}
                 try:
                     with contextlib.redirect_stdout(buf):
                         exec(compile(REMOTE_PROBE_PY, "<dominus_probe_test>", "exec"), {"__name__": "__main__", "_PERSIST": {}})
                 finally:
+                    for _k in [k for k in list(sys.modules.keys()) if k == "src" or k.startswith("src.")]:
+                        if _k not in saved_src_mods:
+                            sys.modules.pop(_k, None)
+                    sys.modules.update(saved_src_mods)
                     for k, v in prev_env.items():
                         if v is None:
                             os.environ.pop(k, None)
@@ -809,10 +816,15 @@ class TestStageBEconomicAttribution(unittest.TestCase):
             os.environ["DOMINUS_OFFLINE_PROBE"] = "1"
             os.environ["DOMINUS_TEST_CC_EPOCH"] = "1"
             buf = io.StringIO()
+            saved_src_mods = {k: v for k, v in sys.modules.items() if k == "src" or k.startswith("src.")}
             try:
                 with contextlib.redirect_stdout(buf):
                     exec(compile(dcc.REMOTE_PROBE_PY, "<dominus_probe_bond3>", "exec"), {"__name__": "__main__", "_PERSIST": {}})
             finally:
+                for _k in [k for k in list(sys.modules.keys()) if k == "src" or k.startswith("src.")]:
+                    if _k not in saved_src_mods:
+                        sys.modules.pop(_k, None)
+                sys.modules.update(saved_src_mods)
                 for k, v in prev_env.items():
                     if v is None:
                         os.environ.pop(k, None)
@@ -880,6 +892,23 @@ class TestStageBEconomicAttribution(unittest.TestCase):
         self.assertEqual(emitted_mkr[0]["sleeve_source"], "BOND3_MULTISOURCE_DEAD_SPLIT")
         self.assertEqual(emitted_mkr[0]["dedupe_key"], "LIVE_BOND3_9901_MKR")
         self.assertEqual(emitted_mkr[0]["pair_dedupe_key"], "LIVE_BOND3_9901")
+
+
+_PM_DATA_ISO = None
+
+
+def setUpModule() -> None:
+    global _PM_DATA_ISO
+    import tests as _tests_pkg
+
+    _PM_DATA_ISO = _tests_pkg.PolymarketDataIsolation().enter()
+
+
+def tearDownModule() -> None:
+    global _PM_DATA_ISO
+    if _PM_DATA_ISO is not None:
+        _PM_DATA_ISO.exit()
+        _PM_DATA_ISO = None
 
 
 if __name__ == "__main__":

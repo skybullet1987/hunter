@@ -79,9 +79,9 @@
 | `FAM_A_BUY_MERGE_2374271` | `A` | Will Ukraine recapture Crimean territory by Dece | `10.0 bps` | `NEAR_ARB_WITHIN_THRESHOLD` | `16 / 0` |
 | `FAM_A_BUY_MERGE_2412359` | `A` | Will North Korea recognize Israel by December 31 | `10.0 bps` | `NEAR_ARB_WITHIN_THRESHOLD` | `16 / 0` |
 
-## 4. Strictly Segregated Economic Accounting & `$24.67/mo` VM Hurdle (`Section 12.3 & 19`)
+## 4. Strictly Segregated Economic Accounting (`Section 12.3 & 19`, VM Cost Excluded per R3)
 
-> **Non-Conflation Invariant:** Simulated paper top-of-book numbers and forward shadow estimates are **strictly segregated** from realized on-chain `pUSD` wallet cash on `kraken-finland`.
+> **Non-Conflation Invariant:** Simulated paper top-of-book numbers and forward shadow estimates are **strictly segregated** from realized on-chain `pUSD` wallet cash on `kraken-finland`. Under Requirement R3 (`D-017`), VM infrastructure costs are excluded (`$0.00`).
 
 | Metric | Column 1: Paper Theoretical (Unallocated L1) | Column 2: Realistic Forward Shadow (Depth-Walked, Post-Fee, Post-Latency) | Column 3: Verified Live Wallet Reality (`kraken-finland`) |
 | :--- | ---: | ---: | ---: |
@@ -92,12 +92,7 @@
 | **Constrained Portfolio Net Value (`$157.89` Cap)** | `Unconstrained` | **`$0.0000` L2 / `$0.0000` Risk-Adj** | `0` new orders in Shadow Mode |
 | **Verified Realized Pure-Riskless Cash P&L** | `$0.00` | `$0.00` (`Shadow != Cash`) | **`+$11.0406` (`147W / 5L`, `96.7%` WR)** |
 | **Modeled Taker Fees / L2 Slippage / Unwind Bleed** | `$0.00` (Ignored in L1) | `$0.0000` / `$0.0000` / `$0.0000` | `$1.3304` historical realized fees |
-| **Capital Efficiency (Non-Guaranteed Estimate)** | `N/A` | `0.00 bps/hr` (Est. `$0.0000/day`) | Hurdle: **`+2.17 bps/hr` (`$0.8223/day`)** |
-
-### Infrastructure Breakeven Hurdle (`$24.67/month` = `$0.8223/day` = `$0.0343/hr`)
-
-- At **`$157.89`** liquid `pUSD`, covering the `$24.67/month` Finland VM requires **`+2.17 bps/hr`** (`+52.08 bps/day`) continuously deployed; at **`$500.00`** NAV, the hurdle drops `3.2x` to **`+0.69 bps/hr`**.
-- Current snapshot constrained shadow portfolio velocity estimate: **`0.00 bps/hr`** (`Covers VM hurdle on this snapshot = False`, daily delta vs `$0.8223/day` hurdle: `$-0.8223/day`).
+| **Capital Efficiency (Non-Guaranteed Estimate)** | `N/A` | `0.00 bps/hr` (Est. `$0.0000/day`) | `VM cost excluded per R3` |
 
 ## 5. Top Verified Executable Opportunities (`CLASS_A` & `CLASS_B`)
 

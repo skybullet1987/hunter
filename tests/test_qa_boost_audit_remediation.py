@@ -10,6 +10,14 @@ Covers deterministic 0-parameter software/plumbing/accounting/security fixes acr
 
 from __future__ import annotations
 
+import sys as _sys
+from pathlib import Path as _Path
+
+_REPO_ROOT_ISO = str(_Path(__file__).resolve().parents[1])
+if _REPO_ROOT_ISO not in _sys.path:
+    _sys.path.insert(0, _REPO_ROOT_ISO)
+import tests  # noqa: F401
+
 import copy
 import json
 import time
@@ -226,20 +234,28 @@ def test_tier_hysteresis_aliases_and_velocity_hurdle_propagation() -> None:
     p_hg = get_unleashed_v5_tier_profile(95.0, previous_tier="HYPER_GROWTH")
     assert p_hg["tier"] == "HYPER_GROWTH"
 
-    # 30h structural box at $95.0 passes velocity TTE cap when previous_tier="HYPER_GROWTH" (max 48h),
-    # whereas cold UNLEASHED_LAUNCH caps TTE at 24h!
-    ok_cold, _ = passes_capital_velocity_hurdle(
+    # F9: Zero-fee structural BARRIER_MONO passes 168h velocity cap at $95, while
+    # SINGLE_LEG_LOCK caps TTE at 24h on cold UNLEASHED_LAUNCH vs 48h on HYPER_GROWTH hysteresis!
+    ok_barrier, _ = passes_capital_velocity_hurdle(
         collat_usd=95.0,
         rem_tte_sec=30.0 * 3600.0,
         box_cost_net=0.75,
         box_type="BARRIER_MONO",
         previous_tier="UNLEASHED_LAUNCH",
     )
+    assert ok_barrier is True
+    ok_cold, _ = passes_capital_velocity_hurdle(
+        collat_usd=95.0,
+        rem_tte_sec=30.0 * 3600.0,
+        box_cost_net=0.75,
+        box_type="SINGLE_LEG_LOCK",
+        previous_tier="UNLEASHED_LAUNCH",
+    )
     ok_hyst, _ = passes_capital_velocity_hurdle(
         collat_usd=95.0,
         rem_tte_sec=30.0 * 3600.0,
         box_cost_net=0.75,
-        box_type="BARRIER_MONO",
+        box_type="SINGLE_LEG_LOCK",
         previous_tier="HYPER_GROWTH",
     )
     assert ok_cold is False

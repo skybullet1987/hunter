@@ -199,6 +199,7 @@ _FEE_TYPE_FALLBACK_BPS: Dict[str, Tuple[float, float]] = {
     "crypto_fees": (720.0, 1.0),
     "crypto_fees_v2": (700.0, 1.0),
     "crypto_15_min": (2500.0, 2.0),
+    "politics_elections_fees": (400.0, 1.0),
     "politics_fees": (400.0, 1.0),
     "weather_fees": (500.0, 1.0),
     "weather_fees_v2": (500.0, 1.0),
@@ -3936,6 +3937,82 @@ _CH6_RESIDUAL_STEM_RE = re.compile(
 )
 
 
+_DLS_PM_STRIKE_ASSET_TOK = (
+    r"(?:apple|microsoft(?:\s+corporation)?|amazon(?:\.com,\s*inc\.?)?|alphabet(?:\s+inc\.?)?|"
+    r"meta(?:\s+platforms(?:,\s*inc\.?)?)?|tesla(?:,\s*inc\.?)?|nvidia|netflix(?:,\s*inc\.?)?|"
+    r"palantir(?:\s+technologies\s+inc\.?)?|coinbase(?:\s+global,\s*inc\.?)?|"
+    r"robinhood(?:\s+markets,\s*inc\.?)?|s&p\s*500|bitcoin|ethereum|solana|xrp|dogecoin|bnb)"
+    r"(?:\s*\(\s*(?:aapl|msft|amzn|googl|meta|tsla|nvda|nflx|pltr|coin|hood|spy|btc|eth|sol|xrp|doge|bnb)\s*\))?"
+)
+
+
+def _normalize_polymarket_strike_desc(desc_raw: str) -> str:
+    """
+    Strictly normalizes Polymarket's verbatim official Binance 1m Noon Close and Pyth US
+    Equity/ETF daily Close resolution boilerplates into canonical strike clauses while
+    preserving 100% fail-closed rejection on ANY extra, modified, or adversarial text.
+    """
+    if not desc_raw:
+        return desc_raw
+    s = _canon_desc_text_for_guards(desc_raw)
+    s_l = s.lower()
+    # 1. Official Polymarket Binance 1m 12:00 ET Noon Close (`btc-multi-strikes-weekly`, etc.)
+    if "binance" in s_l and "1 minute candle" in s_l and "closing at 12:00 in the et timezone (noon)" in s_l:
+        m_bn = re.search(
+            r'this\s+market\s+will\s+resolve\s+to\s+"yes"\s+if\s+the\s+binance\s+1\s+minute\s+candle\s+for\s+'
+            r'(?P<pair>[a-z]{2,6}/usdt)\s+closing\s+at\s+12:00\s+in\s+the\s+et\s+timezone\s+\(noon\)\s+'
+            r'on\s+the\s+date\s+specified\s+in\s+the\s+title\s+has\s+a\s+final\s+"close"\s+price\s+higher\s+than\s+the\s+price\s+specified\s+in\s+the\s+title\.\s*'
+            r'otherwise,\s+this\s+market\s+will\s+resolve\s+to\s+"no"\.',
+            s_l,
+            re.I,
+        )
+        if m_bn:
+            pair_u = m_bn.group("pair").upper().replace("/", "")
+            out = s_l[: m_bn.start()] + f"this market resolves yes if binance 1m candle for {pair_u} at 12:00 pm et closing price is above target price." + s_l[m_bn.end() :]
+            for pat_b in (
+                rf'the\s+resolution\s+source\s+for\s+this\s+market\s+is\s+binance,\s+specifically\s+the\s+{re.escape(m_bn.group("pair"))}\s+"close"\s+prices\s+currently\s+available\s+at\s+https?://www\.binance\.com/\S+\s+with\s+"1m"\s+and\s+"candles"\s+selected\s+on\s+the\s+top\s+bar\.',
+                rf"please\s+note\s+that\s+this\s+market\s+is\s+about\s+the\s+price\s+according\s+to\s+binance\s+{re.escape(m_bn.group('pair'))},\s+not\s+according\s+to\s+other\s+exchanges\s+or\s+trading\s+pairs\.",
+                r"price\s+precision\s+is\s+determined\s+by\s+the\s+number\s+of\s+decimal\s+places\s+in\s+the\s+source\.",
+            ):
+                out = re.sub(pat_b, " ", out, flags=re.I)
+            return re.sub(r"\s+", " ", out).strip()
+    # 2. Official Polymarket Pyth US Equity/ETF daily Close (`nvda-multi-strikes-weekly`, `spy-daily-close-uo`, etc.)
+    if "pyth" in s_l and "equity.us." in s_l and "close price" in s_l:
+        m_py = re.search(
+            rf'this\s+market\s+will\s+resolve\s+to\s+"yes"\s+if\s+the\s+close\s+price\s+for\s+(?P<asset>{_DLS_PM_STRIKE_ASSET_TOK})\s+on\s+'
+            r'(?P<dt>(?:january|february|march|april|may|june|july|august|september|october|november|december)\s+\d{1,2},?\s+20\d{2})\s+'
+            r'is\s+higher\s+than\s+the\s+listed\s+price\.\s*otherwise,\s+this\s+market\s+will\s+resolve\s+to\s+"no\.?"\.?',
+            s_l,
+            re.I,
+        )
+        if m_py:
+            _a_clean = re.sub(r"\bs&p\s*500\s*\(\s*spy\s*\)", "spy", m_py.group("asset"), flags=re.I)
+            _a_clean = re.sub(r"\b(?:corporation|technologies|platforms|global|markets)\b|\.?com\b|,\s*inc\.?|\binc\.?", "", _a_clean, flags=re.I)
+            _a_clean = re.sub(r"\s+", " ", _a_clean).strip()
+            out = re.sub(
+                rf'this\s+market\s+will\s+resolve\s+to\s+"yes"\s+if\s+the\s+close\s+price\s+for\s+{_DLS_PM_STRIKE_ASSET_TOK}\s+on\s+'
+                r'(?:january|february|march|april|may|june|july|august|september|october|november|december)\s+\d{1,2},?\s+20\d{2}\s+'
+                r'is\s+higher\s+than\s+the\s+listed\s+price\.\s*otherwise,\s+this\s+market\s+will\s+resolve\s+to\s+"no\.?"\.?',
+                f"this market resolves yes if pyth closing price for {_a_clean} on {m_py.group('dt')} at 4:00 pm et is above the target price.",
+                s_l,
+                flags=re.I,
+            )
+            for pat_c in (
+                r'if\s+the\s+two\s+specified\s+prices\s+are\s+exactly\s+equal,\s+this\s+market\s+will\s+resolve\s+to\s+"no"\.',
+                r"closing\s+prices\s+will\s+be\s+used\s+exactly\s+as\s+published\s+by\s+pyth,\s+without\s+rounding\.",
+                rf"if\s+{_DLS_PM_STRIKE_ASSET_TOK}\s+does\s+not\s+trade\s+at\s+all\s+during\s+the\s+regular\s+session,\s+the\s+market\s+will\s+resolve\s+50-50\.",
+                r'for\s+a\s+standard\s+full\s+trading\s+session,\s+the\s+closing\s+price\s+refers\s+to\s+the\s+pyth\s+"close"\s+value\s+of\s+the\s+1-minute\s+candle\s+corresponding\s+to\s+the\s+final\s+minute\s+of\s+regular\s+trading\s+hours\s+on\s+the\s+primary\s+exchange\.',
+                r"if\s+the\s+specified\s+day\s+has\s+no\s+valid\s+pyth\s+close\s+value\s+for\s+the\s+1-minute\s+candle\s+corresponding\s+to\s+the\s+end\s+of\s+regular\s+trading\s+hours\s+on\s+the\s+primary\s+exchange,\s+the\s+market\s+will\s+use\s+the\s+last\s+valid\s+pyth\s+price\s+achieved\s+during\s+the\s+regular\s+trading\s+hours\s+of\s+the\s+primary\s+exchange\s+as\s+the\s+effective\s+closing\s+price\.\s+if\s+no\s+valid\s+pyth\s+price\s+exists\s+for\s+that\s+trading\s+day\s+due\s+to\s+a\s+system\s+outage,\s+data\s+failure,\s+or\s+other\s+technical\s+disruption,\s+the\s+official\s+closing\s+price\s+published\s+by\s+the\s+primary\s+exchange\s+on\s+which\s+the\s+listed\s+security\s+trades\s+will\s+be\s+used\s+to\s+determine\s+the\s+closing\s+price\s+for\s+that\s+day\.",
+                r"if\s+the\s+listed\s+date\s+is\s+not\s+a\s+trading\s+day\s+under\s+the\s+applicable\s+trading-hours\s+schedule\s+as\s+listed\s+on\s+pyth,\s+this\s+market\s+will\s+resolve\s+50-50\.",
+                r"in\s+the\s+event\s+of\s+a\s+stock\s+split,\s+reverse\s+stock\s+split,\s+or\s+similar\s+corporate\s+action\s+affecting\s+the\s+listed\s+security\s+during\s+the\s+listed\s+time\s+frame,\s+this\s+market\s+will\s+resolve\s+based\s+on\s+split-adjusted\s+prices\s+as\s+displayed\s+on\s+pyth\.\s+the\s+target\s+price\s+will\s+be\s+adjusted\s+proportionally\s+to\s+reflect\s+any\s+stock\s+splits\.\s+resolution\s+will\s+be\s+based\s+on\s+the\s+historical\s+price\s+data\s+as\s+shown\s+on\s+pyth\s+after\s+any\s+adjustments\s+have\s+been\s+applied\.",
+                r'the\s+resolution\s+source\s+for\s+this\s+market\s+will\s+be\s+pyth,\s+specifically\s+the\s+"close"\s+values\s+for\s+the\s+relevant\s+1-minute\s+candle\s+available\s+at\s+https?://pythdata\.app/explore/equity\.us\.\S+\.?',
+                rf"{_DLS_PM_STRIKE_ASSET_TOK}\s+closes\s+above\s+_{{2,}}\s+on\s+(?:january|february|march|april|may|june|july|august|september|october|november|december)\s+\d{{1,2}}\??",
+            ):
+                out = re.sub(pat_c, " ", out, flags=re.I)
+            return re.sub(r"\s+", " ", out).strip()
+    return desc_raw
+
+
 def parse_strike_contract(m: CanonicalBinaryMarket) -> Optional[ParsedStrikeContract]:
     """
     Parses a binary price-threshold, market-cap/FDV, macro-rate, or `[L, U)` range contract.
@@ -3950,7 +4027,7 @@ def parse_strike_contract(m: CanonicalBinaryMarket) -> Optional[ParsedStrikeCont
     if m.is_d001_disputed_quarantined():
         return None
 
-    q_s, gl_s, ev_s, desc_s = (x.translate(_DLS_INEQ_TRANS) for x in (m.question, m.group_item_title, m.event_title, m.description))
+    q_s, gl_s, ev_s, desc_s = (x.translate(_DLS_INEQ_TRANS) for x in (m.question, m.group_item_title, m.event_title, _normalize_polymarket_strike_desc(m.description)))
     full_q = f"{ev_s} :: {q_s} :: {gl_s}"
     if _WEATHER_GUARD_RE.search(full_q) or _WEATHER_GUARD_RE.search(desc_s):
         return None
@@ -3989,7 +4066,7 @@ def parse_strike_contract(m: CanonicalBinaryMarket) -> Optional[ParsedStrikeCont
             r"\bchainlink\s+(?:rtds|twap|data|streams?|oracle|price\s+feeds?|feeds?|price)\b|\bdata\.chain\.link\b"
             r"|\b(?:on|via|per|by|at|from)\s+nasdaq(?:\.com|\s+official)?\b|\bnasdaq\.com\b|\bnasdaq\s+official\b",
             " ",
-            txt,
+            re.sub(r"\bs&p\s*500\s*\(\s*spy\s*\)", " spy ", txt, flags=re.I),
             flags=re.I,
         )
         for code, pat in _ASSET_ALIASES:
@@ -4039,7 +4116,7 @@ def parse_strike_contract(m: CanonicalBinaryMarket) -> Optional[ParsedStrikeCont
         metric_kind = "PRICE"
     if metric_kind != "MACRO_RATE":
         for fld in all_four_fields:
-            if re.search(r"%|\bpercent(?:age)?\b", fld or "", re.I):
+            if re.search(r"%|\bpercent(?:age)?\b", re.sub(r"https?://\S+", " ", fld or ""), re.I):
                 return None
 
     # 2. Extract observation mode (`TOUCH_ANYTIME` vs `TOUCH_DOWN_ANYTIME` vs `CLOSE_AT_EXPIRY` vs `TWAP_WINDOW`)
@@ -8112,7 +8189,7 @@ def _parse_local_weather_date(m: CanonicalBinaryMarket) -> Optional[str]:
     all_wx_dt_txt = f"{m.question or ''} {m.event_title or ''} {m.group_item_title or ''}"
     if _WX_NON_ON_DEADLINE_CUE_RE.search(all_wx_dt_txt):
         return None
-    desc_dt_clean = re.sub(r"https?://\S+", " ", _canon_desc_text_for_guards(m.description or ""))
+    desc_dt_clean = re.sub(r"https?://\S+", " ", _canon_desc_text_for_guards(_normalize_polymarket_metar_weather_desc(m.description or "")))
     desc_dt_clean = " ".join(
         cl for cl in re.split(r"(?<!\d)\.(?!\d)|[!?;\n]", desc_dt_clean)
         if cl.strip() and not _DESC_CANON_CANCEL_BOILERPLATE_RE.match(cl)
@@ -8194,6 +8271,60 @@ def _parse_local_weather_date(m: CanonicalBinaryMarket) -> Optional[str]:
     return None
 
 
+def _normalize_polymarket_metar_weather_desc(desc_raw: str) -> str:
+    """
+    Strictly normalizes Polymarket's verbatim official AviationWeather METAR daily temperature
+    boilerplate (both °F and °C cities, highest & lowest temperature) so `9/5`, `18/12`, and
+    `rounded up ... half` in the Celsius-to-Fahrenheit conversion prose never falsely trip
+    non-binary payout guards, while preserving 100% fail-closed rejection on ANY extra,
+    modified, or adversarial clause!
+    """
+    if not desc_raw:
+        return desc_raw
+    s = _canon_desc_text_for_guards(desc_raw)
+    s_l = s.lower()
+    if "aviationweather.gov" not in s_l or "hourly temperature remark of any routine (metar) observation" not in s_l:
+        return desc_raw
+    m_lead = re.search(
+        r"this\s+market\s+will\s+resolve\s+to\s+the\s+temperature\s+range\s+that\s+contains\s+the\s+"
+        r"(?P<ext>highest|lowest)\s+temperature\s+reported\s+at\s+(?P<stn>[^.\n]{3,90}\((?P<icao>[a-z0-9]{4})\))\s+on\s+"
+        r"(?P<dy>\d{1,2})\s+(?P<mo>[a-z]{3,9})\s+'?(?P<yr>\d{2,4})\.",
+        s,
+        re.I,
+    )
+    if not m_lead:
+        return desc_raw
+    ext_w = m_lead.group("ext").lower()
+    stn_s = m_lead.group("stn").strip()
+    icao_u = m_lead.group("icao").upper()
+    _mo_map_wx = {
+        "jan": "January", "feb": "February", "mar": "March", "apr": "April", "may": "May", "jun": "June",
+        "jul": "July", "aug": "August", "sep": "September", "oct": "October", "nov": "November", "dec": "December",
+    }
+    mo_full = _mo_map_wx.get(m_lead.group("mo").strip().lower()[:3], m_lead.group("mo").strip())
+    yr_raw = m_lead.group("yr").strip()
+    yr_full = f"20{yr_raw}" if len(yr_raw) == 2 else yr_raw
+    dt_s = f"{mo_full} {int(m_lead.group('dy'))}, {yr_full}"
+    out = s[: m_lead.start()] + f"This market resolves to the {ext_w} temperature in whole degrees at {icao_u} on {dt_s}." + s[m_lead.end() :]
+    metar_pats = (
+        rf"the\s+qualifying\s+value\s+is\s+the\s+{ext_w}\s+temperature\s+reported\s+in\s+the\s+hourly\s+temperature\s+remark\s+of\s+any\s+routine\s+\(metar\)\s+observation\s+for\s+{re.escape(stn_s)}\s+on\s+that\s+date,\s+in\s+tenths\s+of\s+a\s+degree\s+celsius\s+as\s+reported\.\s+a\s+report\s+whose\s+line\s+begins\s+with\s+speci\s+is\s+a\s+special\s+observation\s+and\s+does\s+not\s+count\.\s+every\s+other\s+report\s+is\s+routine,\s+including\s+one\s+issued\s+off\s+the\s+nominal\s+hour\s+and\s+one\s+that\s+carries\s+no\s+metar\s+or\s+speci\s+label\.",
+        r"for\s+how\s+to\s+read\s+the\s+metar\s+report,\s+see:\s+https?://\S+",
+        r"the\s+hourly\s+temperature\s+remark\s+is\s+the\s+group\s+beginning\s+with\s+the\s+letter\s+t\s+followed\s+by\s+exactly\s+eight\s+digits\.\s+after\s+the\s+t,\s+one\s+digit\s+for\s+sign\s+\(0\s+positive,\s+1\s+negative\)\s+and\s+three\s+for\s+tenths\s+of\s+a\s+degree\s+celsius\s+give\s+the\s+temperature;\s+the\s+following\s+four\s+are\s+the\s+dew\s+point\s+and\s+are\s+not\s+used\.\s+t01390133\s+is\s+13\.9°c;\s+t10171022\s+is\s+-1\.7°c\.",
+        r"if\s+a\s+routine\s+observation\s+does\s+not\s+carry\s+the\s+hourly\s+temperature\s+remark,\s+the\s+temperature\s+group\s+in\s+the\s+body\s+of\s+that\s+observation\s+governs\s+for\s+that\s+observation,\s+in\s+whole\s+degrees\s+celsius\s+as\s+reported\.\s+it\s+appears\s+as\s+temperature\s+and\s+dew\s+point\s+separated\s+by\s+a\s+slash,\s+with\s+m\s+marking\s+a\s+negative\s+value:\s+18/12\s+is\s+18°c;\s+m11/m17\s+is\s+-11°c\.\s+an\s+observation\s+that\s+reports\s+no\s+temperature\s+in\s+either\s+place\s+is\s+disregarded\.",
+        r"each\s+market\s+in\s+this\s+event\s+states\s+its\s+range\s+in\s+whole\s+degrees\s+fahrenheit\.\s+the\s+qualifying\s+value\s+is\s+converted\s+using\s+°f\s*=\s*°c\s*[×x*]\s*9/5\s*\+\s*32\s+and\s+rounded\s+to\s+the\s+nearest\s+whole\s+degree,\s+with\s+a\s+value\s+ending\s+in\s+exactly\s+half\s+rounded\s+up\s+to\s+the\s+next\s+higher\s+whole\s+degree,\s+and\s+that\s+whole\s+fahrenheit\s+value\s+determines\s+which\s+range\s+contains\s+it\.\s+for\s+example,\s+18\.3°c\s+is\s+64\.94°f\s+and\s+counts\s+as\s+65°f;\s+17\.8°c\s+is\s+64\.04°f\s+and\s+counts\s+as\s+64°f;\s+19°c\s+is\s+66\.2°f\s+and\s+counts\s+as\s+66°f;\s+-22\.5°c\s+is\s+exactly\s+-8\.5°f\s+and\s+counts\s+as\s+-8°f\.",
+        r"each\s+market\s+in\s+this\s+event\s+states\s+its\s+range\s+in\s+whole\s+degrees\s+celsius\.\s+the\s+qualifying\s+value\s+is\s+rounded\s+to\s+the\s+nearest\s+whole\s+degree,\s+with\s+a\s+value\s+ending\s+in\s+exactly\s+half\s+rounded\s+up\s+to\s+the\s+next\s+higher\s+whole\s+degree,\s+and\s+that\s+whole\s+celsius\s+value\s+determines\s+which\s+range\s+contains\s+it\.\s+for\s+example,\s+13\.9°c\s+counts\s+as\s+14°c;\s+17\.4°c\s+counts\s+as\s+17°c;\s+16\.5°c\s+counts\s+as\s+17°c;\s+-1\.7°c\s+counts\s+as\s+-2°c;\s+-8\.5°c\s+counts\s+as\s+-8°c\.",
+        r"an\s+observation\s+counts\s+if\s+its\s+time\s+stamp,\s+converted\s+to\s+the\s+station's\s+local\s+time\s+\(including\s+any\s+daylight-saving\s+shift\s+in\s+effect\),\s+falls\s+on\s+the\s+observation\s+date\.",
+        r"this\s+market\s+will\s+resolve\s+at\s+the\s+issuance\s+of\s+the\s+first\s+metar\s+observation\s+for\s+the\s+station\s+on\s+the\s+day\s+following\s+the\s+observation\s+date\s+or\s+by\s+11:59\s+pm\s+et\s+on\s+the\s+day\s+following\s+the\s+observation\s+date,\s+whichever\s+comes\s+first\.\s+resolution\s+is\s+determined\s+from\s+the\s+observations\s+the\s+resolution\s+source\s+shows\s+for\s+the\s+observation\s+date\.",
+        r"in\s+the\s+event\s+that\s+the\s+aviation\s+weather\s+center\s+has\s+published\s+no\s+routine\s+observation\s+reporting\s+a\s+temperature\s+for\s+the\s+observation\s+date\s+by\s+11:59\s+pm\s+et\s+on\s+the\s+day\s+following\s+the\s+observation\s+date,\s+the\s+weather\s+underground\s+daily\s+observations\s+table\s+will\s+be\s+used\s+as\s+the\s+resolution\s+source\.\s+in\s+the\s+event\s+that\s+neither\s+source\s+has\s+published\s+data\s+sufficient\s+to\s+determine\s+a\s+temperature\s+for\s+the\s+observation\s+date\s+by\s+11:59\s+pm\s+et\s+on\s+the\s+day\s+following\s+the\s+observation\s+date,\s+this\s+market\s+will\s+resolve\s+to\s+the\s+lowest\s+bracket\.",
+        r"the\s+report\s+the\s+resolution\s+source\s+shows\s+for\s+a\s+given\s+observation\s+time\s+is\s+the\s+one\s+that\s+counts,\s+whether\s+or\s+not\s+it\s+is\s+marked\s+as\s+a\s+correction\s+\(cor\)\.\s+changes\s+to\s+observations\s+within\s+this\s+market's\s+timeframe\s+will\s+be\s+considered\s+until\s+the\s+first\s+datapoint\s+for\s+the\s+following\s+date\s+has\s+been\s+published,\s+after\s+which\s+any\s+alterations\s+will\s+not\s+be\s+considered\.\s+where\s+the\s+first\s+routine\s+observation\s+for\s+the\s+following\s+date\s+is\s+published\s+before\s+that\s+deadline,\s+resolution\s+is\s+determined\s+from\s+a\s+read\s+taken\s+after\s+it\.\s+where\s+it\s+is\s+not,\s+resolution\s+is\s+determined\s+from\s+a\s+read\s+taken\s+at\s+that\s+deadline\.",
+        r"in\s+the\s+case\s+that\s+the\s+resolution\s+source\s+publishes\s+data,\s+sufficient\s+to\s+settle\s+a\s+market,\s+that\s+is\s+clearly\s+erroneous\s+and\s+the\s+result\s+of\s+technical\s+or\s+operational\s+error,\s+or\s+of\s+unauthorized\s+interference\s+with\s+the\s+resolution\s+source\s+or\s+its\s+data,\s+the\s+market\s+may\s+remain\s+open\s+for\s+a\s+period\s+of\s+up\s+to\s+seven\s+\(7\)\s+calendar\s+days\s+\(et\)\s+from\s+the\s+time\s+of\s+the\s+original\s+release,\s+in\s+anticipation\s+of\s+a\s+correction\s+by\s+the\s+resolution\s+source\.\s+if\s+the\s+resolution\s+source\s+publishes\s+a\s+corrected\s+value\s+within\s+that\s+period,\s+that\s+value\s+will\s+be\s+eligible\s+for\s+resolution\.\s+if\s+no\s+corrected\s+value\s+is\s+published\s+within\s+that\s+period,\s+polymarket\s+will\s+issue\s+a\s+clarification\s+to\s+determine\s+whether\s+the\s+originally\s+published\s+value\s+may\s+be\s+eligible\s+for\s+resolution,\s+or\s+whether\s+other\s+action\s+is\s+required\s+to\s+preserve\s+the\s+orderly\s+functioning\s+of\s+the\s+market\.",
+        rf"the\s+resolution\s+source\s+for\s+this\s+market\s+will\s+be\s+the\s+routine\s+observations\s+for\s+{re.escape(stn_s)}\s+published\s+here:\s+https?://aviationweather\.gov/\S+",
+    )
+    for mp in metar_pats:
+        out = re.sub(mp, " ", out, flags=re.I)
+    return re.sub(r"\s+", " ", out).strip()
+
+
 def parse_weather_measurable_contract(m: CanonicalBinaryMarket) -> Optional[ParsedWeatherContract]:
     """
     Parses weather (temperature high/low, precipitation/snowfall) and official measurable brackets,
@@ -8214,7 +8345,7 @@ def parse_weather_measurable_contract(m: CanonicalBinaryMarket) -> Optional[Pars
     if m.is_placeholder_outcome or m.is_other_outcome or m.is_d001_disputed_quarantined():
         return None
 
-    q_s, gl_s, ev_s, desc_s = (x.translate(_DLS_INEQ_TRANS) for x in (m.question, m.group_item_title, m.event_title, m.description))
+    q_s, gl_s, ev_s, desc_s = (x.translate(_DLS_INEQ_TRANS) for x in (m.question, m.group_item_title, m.event_title, _normalize_polymarket_metar_weather_desc(m.description)))
     wx_four_fields = (q_s, gl_s, ev_s, desc_s)
     for fld in wx_four_fields:
         if (

@@ -1,5 +1,8 @@
 # DOMINUS v5.0 — Exhaustive Internal Policy, Gate, Freeze & Governance Audit (`POLICY_AUDIT.md`)
 
+> [!NOTE]
+> **Historical Snapshot — Superseded by R3 / `D-010` / `D-016` / `D-017` / `PCL-039` (`2026-11-29`):** Preserved for historical v5.0 audit provenance (`POL-08` `<1 MB` cap & `POL-10` VM cost rate). Under active `PCL-039` / R3 policy, VM costs are excluded (`$0.00/hr`), `<1 MB` bundle limits are retired (`D-016`), `unittest` replaces `pytest` (`D-010`), and `LP_2A`/`S2`/Domain B are paused/retired. See [POLICY_AND_PERFORMANCE_AUDIT.md](POLICY_AND_PERFORMANCE_AUDIT.md) and [POLICY_CHANGE_LEDGER.md](POLICY_CHANGE_LEDGER.md).
+
 **Campaign:** DOMINUS v5.0 Supreme Profit & Operational Freedom (Phase 1 / Requirement R2)  
 **Auditor:** Agent G (`@policy-auditor` — Policy, Permissions & Owner-Control Auditor)  
 **Audit Timestamp:** 2026-11-11 UTC  

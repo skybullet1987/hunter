@@ -34,7 +34,7 @@ if REPO_ROOT not in sys.path:
     sys.path.insert(0, REPO_ROOT)
 SRC_DIR = str(Path(__file__).resolve().parent.parent / "src")
 if SRC_DIR not in sys.path:
-    sys.path.insert(0, SRC_DIR)
+    sys.path.append(SRC_DIR)
 
 
 class MonkeyPatch:
@@ -253,6 +253,52 @@ class PytestFixtureTestCase(unittest.TestCase):
                 pass
         self._active_generators.clear()
         self.caplog.close()
+
+        # Purge unpinned markout sampler items and flush async writers BEFORE undoing monkeypatches
+        # or removing tmp_path so delayed background writes never fall back to data/polymarket/.
+        try:
+            import heapq as _hq
+
+            eal_mod = sys.modules.get("src.polymarket_research.economic_attribution_ledger")
+            if eal_mod is not None:
+                sampler = getattr(eal_mod, "GLOBAL_MARKOUT_SAMPLER", None)
+                if sampler is not None and hasattr(sampler, "_lock") and hasattr(sampler, "_heap"):
+                    with sampler._lock:
+                        sampler._heap = [
+                            item for item in sampler._heap if item[3].get("dest_path") is not None
+                        ]
+                        _hq.heapify(sampler._heap)
+        except Exception:
+            pass
+
+        for mod_name, fn_name in (
+            ("src.polymarket_research.latency_trace", "flush"),
+            ("src.polymarket_research.economic_attribution_ledger", "flush_stage_b_telemetry"),
+            ("src.polymarket_research.polymarket_live_harvester", "flush_operational_alerts"),
+        ):
+            try:
+                mod = sys.modules.get(mod_name)
+                if mod is not None:
+                    fn = getattr(mod, fn_name, None)
+                    if callable(fn):
+                        fn(timeout=2.0)
+            except Exception:
+                pass
+
+        try:
+            naoe_mod = sys.modules.get("src.polymarket_research.net_alpha_opportunity_engine")
+            if naoe_mod is not None:
+                shm_cache = getattr(naoe_mod, "_SHM_READ_CACHE", None)
+                shm_lock = getattr(naoe_mod, "_SHM_CACHE_LOCK", None)
+                if isinstance(shm_cache, dict):
+                    if shm_lock is not None:
+                        with shm_lock:
+                            shm_cache.clear()
+                    else:
+                        shm_cache.clear()
+        except Exception:
+            pass
+
         self.monkeypatch.undo()
         try:
             self._tempdir.cleanup()

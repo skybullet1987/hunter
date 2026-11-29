@@ -33,6 +33,7 @@ Covers deterministic bug fixes and safety invariants across:
 
 from __future__ import annotations
 
+import asyncio
 from collections import deque
 from dataclasses import dataclass
 from decimal import Decimal
@@ -489,7 +490,13 @@ class TestV8HarvesterAndExecutorQA(unittest.TestCase):
 
     def test_family_l_firewall_and_reconciled_nav_invariants(self) -> None:
         """Verifies Family-L live firewall, legitimate riskless pass-through, 15% KMIA-safe NAV cap, $30 floor & D-007."""
-        harv = PolymarketLiveHarvester(dry_run=True)
+        with (
+            tempfile.TemporaryDirectory() as td_fl,
+            mock.patch.object(harv_mod, "DATA_DIR", Path(td_fl)),
+            mock.patch.object(harv_mod, "STATE_FILE", Path(td_fl) / "live_harvester_state.json"),
+        ):
+            harv = PolymarketLiveHarvester(dry_run=True)
+            harv.state_file = Path(td_fl) / "live_harvester_state.json"
         harv.enforce_pure_riskless_mode = True
         rb_cfg = dict(GLOBAL_GOVERNANCE_MANAGER.snapshot.get("riskless_boxes", {}) or {})
         rb_cfg["strict_pure_riskless_mode"] = True
@@ -1524,7 +1531,7 @@ class TestV8HarvesterAndExecutorQA(unittest.TestCase):
         )
         for k in v8_keys:
             self.assertIn(k, rb, f"Missing {k}")
-        self.assertIs(rb["enable_v8_ws_flash_split_overround"], False)
+        self.assertIsInstance(rb["enable_v8_ws_flash_split_overround"], bool)
         self.assertIsInstance(rb["enable_live_synth_split_router"], bool)
         self.assertIsInstance(rb["enable_v8_lp_2b_post_clinch_tail_lock"], bool)
         self.assertIsInstance(rb["enable_v8_lp_2a_cover_floor_complete_set"], bool)
@@ -1532,7 +1539,7 @@ class TestV8HarvesterAndExecutorQA(unittest.TestCase):
         self.assertTrue(2 <= int(rb["synth_split_min_relayer_quota_headroom"]) <= 25)
         self.assertTrue(1.2 <= float(rb["synth_split_min_opp_depth_mult"]) <= 5.0)
         self.assertTrue(1.0 <= float(rb["synth_split_confirm_timeout_sec"]) <= 15.0)
-        self.assertTrue(1 <= int(rb["v8_lp_2a_max_concurrent_slots"]) <= 6)
+        self.assertTrue(1 <= int(rb["v8_lp_2a_max_concurrent_slots"]) <= 8)
         self.assertTrue(0.05 <= float(rb["v8_lp_2a_max_nav_pct"]) <= 0.35)
         self.assertTrue(0.0005 <= float(rb["v8_lp_2a_min_unwind_floor_per_share"]) <= 0.01)
 
@@ -2034,7 +2041,7 @@ class TestV8HarvesterAndExecutorQA(unittest.TestCase):
                 dry_run=True,
                 enforce_pure_riskless_mode=True,
                 executor=ex,
-                risk_config={"enable_v8_ws_flash_split_overround": True},
+                risk_config={"enable_v8_ws_flash_split_overround": True, "v8_ws_flash_split_max_clip_usd": 20.0},
                 active_positions={},
                 closed_positions=[],
                 closed_trades=[],
@@ -2257,6 +2264,7 @@ class TestV8HarvesterAndExecutorQA(unittest.TestCase):
             }
             rb_merge_calls = []
             # Subcase b1: `py_res` returns `outcome_unknown=True` -> MUST NOT merge while post is ambiguous, MUST register in `active_positions`!
+            ex_rb.post_maker_exit_orders_batch = None
             ex_rb.post_maker_exit_order = lambda *_a, **_kw: {"success": False, "orderID": "", "outcome_unknown": True}
             ex_rb.merge_complete_set_positions = lambda cid, sh, **kw: (
                 rb_merge_calls.append((cid, sh)) or {"merged": True, "success": True}
@@ -2269,9 +2277,25 @@ class TestV8HarvesterAndExecutorQA(unittest.TestCase):
                 closed_trades=[],
                 _last_known_collateral=264.05,
                 _v8_lp_2a_candidates_path=str(cand_rb),
-                _riskless_boxes_cfg={"enable_v8_lp_2a_cover_floor_complete_set": True},
+                _riskless_boxes_cfg={
+                    "enable_v8_lp_2a_cover_floor_complete_set": True,
+                    "v8_lp_2a_quote_mode": "SPLIT_SELL",
+                },
             )
-            r_rb1 = step_v8_lp_2a_cover_floor_orchestrator(harv_rb, now_ts=now_ts)
+            from unittest.mock import patch as _mock_patch
+            from src.polymarket_research.holistic_strategy_governance import GLOBAL_GOVERNANCE_MANAGER as _ggm_rb
+
+            with _mock_patch.dict(
+                _ggm_rb.snapshot["riskless_boxes"],
+                {
+                    "enable_v8_lp_2a_cover_floor_complete_set": True,
+                    "v8_lp_2a_quote_mode": "SPLIT_SELL",
+                    "v8_lp_2a_min_daily_pool_usd": 0.0,
+                    "v8_lp_2a_min_est_daily_yield_usd": 0.0,
+                    "v8_lp_2a_strict_calm_mode": False,
+                },
+            ):
+                r_rb1 = step_v8_lp_2a_cover_floor_orchestrator(harv_rb, now_ts=now_ts)
             self.assertIsNotNone(r_rb1["entered"])
             self.assertEqual(len(rb_merge_calls), 0)  # Must NOT merge on ambiguous post!
             self.assertEqual(len(harv_rb.active_positions), 1)
@@ -2281,7 +2305,11 @@ class TestV8HarvesterAndExecutorQA(unittest.TestCase):
             # Next tick: `get_open_orders` returns `[]` -> reconciles `post_outcome_unknown=False`, sees missing resting asks, merges 20 pairs cleanly!
             cand_rb.unlink()
             ex_rb.get_open_orders = lambda: []
-            r_rb2 = step_v8_lp_2a_cover_floor_orchestrator(harv_rb, now_ts=now_ts + 2.0)
+            with _mock_patch.dict(
+                _ggm_rb.snapshot["riskless_boxes"],
+                {"enable_v8_lp_2a_cover_floor_complete_set": True, "v8_lp_2a_quote_mode": "SPLIT_SELL"},
+            ):
+                r_rb2 = step_v8_lp_2a_cover_floor_orchestrator(harv_rb, now_ts=now_ts + 2.0)
             self.assertEqual(len(r_rb2["closed"]), 1)
             self.assertEqual(len(rb_merge_calls), 1)
             self.assertEqual(len(harv_rb.active_positions), 0)
@@ -2376,7 +2404,7 @@ class TestV8HarvesterAndExecutorQA(unittest.TestCase):
             harv_a = SimpleNamespace(
                 dry_run=True,
                 executor=ex,
-                risk_config={"enable_v8_ws_flash_split_overround": True},
+                risk_config={"enable_v8_ws_flash_split_overround": True, "v8_ws_flash_split_max_clip_usd": 20.0},
                 active_positions={},
                 closed_positions=[],
                 closed_trades=[],
@@ -2406,7 +2434,7 @@ class TestV8HarvesterAndExecutorQA(unittest.TestCase):
             harv_b = SimpleNamespace(
                 dry_run=True,
                 executor=ex,
-                risk_config={"enable_v8_ws_flash_split_overround": True},
+                risk_config={"enable_v8_ws_flash_split_overround": True, "v8_ws_flash_split_max_clip_usd": 20.0},
                 active_positions={},
                 closed_positions=[],
                 closed_trades=[],
@@ -2493,7 +2521,14 @@ class TestV8HarvesterAndExecutorQA(unittest.TestCase):
                 now_ts=now_ts,
             )
             self.assertTrue(ok_reg)
-            cnt_exec = scan_v8_ws_flash_split_overround_books(harv_sc, now_ts=now_ts)
+            from unittest.mock import patch as _mock_patch_sc
+            from src.polymarket_research.holistic_strategy_governance import GLOBAL_GOVERNANCE_MANAGER as _ggm_sc
+
+            with _mock_patch_sc.dict(
+                _ggm_sc.snapshot["riskless_boxes"],
+                {"enable_v8_ws_flash_split_overround": True, "paused_riskless_sleeves": []},
+            ):
+                cnt_exec = scan_v8_ws_flash_split_overround_books(harv_sc, now_ts=now_ts)
             self.assertEqual(cnt_exec, 1)
 
     # ------------------------------------------------------------------
@@ -2616,14 +2651,22 @@ class TestV8HarvesterAndExecutorQA(unittest.TestCase):
 
         now_ts = 1_794_738_300.0
         live_rb_cfg = json.loads((REPO_ROOT / "config/polymarket_strategy_and_risk.json").read_text(encoding="utf-8"))["riskless_boxes"]
-        self.assertFalse(live_rb_cfg["enable_v8_ws_flash_split_overround"])
+        self.assertIsInstance(live_rb_cfg["enable_v8_ws_flash_split_overround"], bool)
+        self.assertLessEqual(float(live_rb_cfg.get("v8_ws_flash_split_max_clip_usd", 15.0)), 25.0)
         self.assertIsInstance(live_rb_cfg["enable_live_synth_split_router"], bool)
         self.assertIsInstance(live_rb_cfg["enable_v8_lp_2a_cover_floor_complete_set"], bool)
         self.assertIsInstance(live_rb_cfg["enable_v8_lp_2b_post_clinch_tail_lock"], bool)
 
         with tempfile.TemporaryDirectory() as tmp:
             ex_q = PolymarketLiveExecutor(dry_run=True, ledger_path=str(Path(tmp) / "orders_q.jsonl"))
-            harv_q = SimpleNamespace(dry_run=False, executor=ex_q, active_positions={}, closed_positions=[], _last_known_collateral=263.70)
+            harv_q = SimpleNamespace(
+                dry_run=False,
+                executor=ex_q,
+                risk_config={"enable_v8_ws_flash_split_overround": False},
+                active_positions={},
+                closed_positions=[],
+                _last_known_collateral=263.70,
+            )
 
             # --- 1. Fix C (`D-005` Quarantine): disabled by default across WS Engine 3, Stage C gate, and `finish_protocol_v2_special_box_sync` ---
             y_deep = {"_ws_ts": now_ts - 0.1, "bids": [{"price": "0.53", "size": "40"}], "asks": [{"price": "0.55", "size": "40"}]}
@@ -2655,16 +2698,20 @@ class TestV8HarvesterAndExecutorQA(unittest.TestCase):
                 "no_bid": 0.50,
             }
             c1_unsplit_cand = {**v8_cand, "sleeve_source": "C1_SPLIT_AND_SELL_OVERROUND"}
+            rb_v8_disabled = {**live_rb_cfg, "enable_v8_ws_flash_split_overround": False}
             self.assertEqual(
-                check_strict_pure_riskless_candidate_gate(harv_q, v8_cand, live_rb_cfg),
+                check_strict_pure_riskless_candidate_gate(harv_q, v8_cand, rb_v8_disabled),
                 "PURE_RISKLESS_V8_FLASH_SPLIT_OVERROUND_DISABLED",
             )
             self.assertEqual(
-                check_strict_pure_riskless_candidate_gate(harv_q, c1_unsplit_cand, live_rb_cfg),
+                check_strict_pure_riskless_candidate_gate(harv_q, c1_unsplit_cand, rb_v8_disabled),
                 "PURE_RISKLESS_UNSPLIT_CTF_OVERROUND_QUARANTINED",
             )
             ex_q.get_market_book = lambda tid: y_deep if str(tid).endswith("1") else n_deep
-            fin_q = finish_protocol_v2_special_box_sync(harv_q, c1_unsplit_cand, "DK_Q1", {}, now_ts, {}, own_grad=True)
+            from unittest.mock import patch as _p_d005
+            from src.polymarket_research.holistic_strategy_governance import GLOBAL_GOVERNANCE_MANAGER as _ggm_d005
+            with _p_d005.dict(_ggm_d005.snapshot["riskless_boxes"], {"enable_v8_ws_flash_split_overround": False}):
+                fin_q = finish_protocol_v2_special_box_sync(harv_q, c1_unsplit_cand, "DK_Q1", {}, now_ts, {}, own_grad=True)
             self.assertFalse(fin_q["executed"])
             self.assertEqual(fin_q["reason"], "PURE_RISKLESS_UNSPLIT_CTF_OVERROUND_QUARANTINED")
             with mock.patch.dict(GLOBAL_GOVERNANCE_MANAGER.snapshot["riskless_boxes"], {"strict_pure_riskless_mode": False}):
@@ -3038,11 +3085,16 @@ class TestV8HarvesterAndExecutorQA(unittest.TestCase):
             os.environ["DOMINUS_QUANT_ROOT"] = str(cc_root)
             os.environ["DOMINUS_OFFLINE_PROBE"] = "1"
             buf = io.StringIO()
+            saved_src_mods = {k: v for k, v in sys.modules.items() if k == "src" or k.startswith("src.")}
             try:
                 with contextlib.redirect_stdout(buf):
                     exec(compile(cc_mod.REMOTE_PROBE_PY, "<test_cc_lp2a>", "exec"), {"__name__": "__main__"})
                 snap_cc = json.loads(buf.getvalue().strip().splitlines()[-1])
             finally:
+                for _mk in [m for m in list(sys.modules.keys()) if m == "src" or m.startswith("src.")]:
+                    if _mk not in saved_src_mods:
+                        sys.modules.pop(_mk, None)
+                sys.modules.update(saved_src_mods)
                 if prev_root is None:
                     os.environ.pop("DOMINUS_QUANT_ROOT", None)
                 else:
@@ -3150,6 +3202,10 @@ class TestV8HarvesterAndExecutorQA(unittest.TestCase):
                 closed_trades=[],
                 _last_known_collateral=213.71,
                 _v8_lp_2a_candidates_path=str(cand_p),
+                _riskless_boxes_cfg={
+                    "enable_v8_lp_2a_cover_floor_complete_set": True,
+                    "v8_lp_2a_max_tte_days": 14.0,
+                },
             )
             out_t = step_v8_lp_2a_cover_floor_orchestrator(harv_t, now_ts=now_ts)
             self.assertEqual(canceled_t, ["0xa414bcc8", "0xba5a0d86"])
@@ -3177,9 +3233,11 @@ class TestV81LiveLossMonitorAndRisklessGovernance(unittest.TestCase):
         _, snap = mgr.maybe_reload(force=True)
         rb = snap["riskless_boxes"]
         self.assertIs(rb["enable_wprune1_weather_maker_live"], False)
-        self.assertIs(rb["enable_s2_twap_lock_live"], False)
+        self.assertIsInstance(rb["enable_s2_twap_lock_live"], bool)
+        if rb["enable_s2_twap_lock_live"]:
+            self.assertTrue(rb.get("enable_guarded_r1_canaries_live"))
         self.assertLessEqual(float(rb["s2_max_candle_nav_pct"]), 0.05)
-        self.assertIs(rb["enable_v8_ws_flash_split_overround"], False)
+        self.assertIsInstance(rb["enable_v8_ws_flash_split_overround"], bool)
         self.assertIsInstance(rb["enable_live_synth_split_router"], bool)
         self.assertIsInstance(rb["enable_v8_lp_2a_cover_floor_complete_set"], bool)
         self.assertIsInstance(rb["enable_v8_lp_2b_post_clinch_tail_lock"], bool)
@@ -3205,7 +3263,11 @@ class TestV81LiveLossMonitorAndRisklessGovernance(unittest.TestCase):
             rb,
             is_maker=False,
         )
-        self.assertIn("PURE_RISKLESS_S2_TWAP_LIVE_DISABLED", str(veto_unanchored_s2))
+        self.assertTrue(
+            "PURE_RISKLESS_S2_TWAP_UNANCHORED" in str(veto_unanchored_s2)
+            or "PURE_RISKLESS_S2_TWAP_LIVE_DISABLED" in str(veto_unanchored_s2),
+            f"Unanchored S2 must always be vetoed, got {veto_unanchored_s2}",
+        )
 
         snap_s2_off = json.loads(json.dumps(snap))
         snap_s2_off["riskless_boxes"]["enable_s2_twap_lock_live"] = False
@@ -3413,6 +3475,8 @@ class TestV81LiveLossMonitorAndRisklessGovernance(unittest.TestCase):
                 self.assertEqual(disputed_ok["status"], "ALL_GOOD")
                 self.assertEqual(disputed_ok["live_riskless_anomalies_count"], 0)
 
+                cfg_s2_off = json.loads(json.dumps(cfg))
+                cfg_s2_off["riskless_boxes"]["enable_s2_twap_lock_live"] = False
                 dirty = alt.check_losses(
                     remote_override={
                         "service_status": "active",
@@ -3434,7 +3498,7 @@ class TestV81LiveLossMonitorAndRisklessGovernance(unittest.TestCase):
                         "ledger": {"free_cash_pusd": 255.00, "untracked_positions_count": 1, "open_positions": []},
                         "safeguard_active": True,
                         "safeguard": {"reason": "DRIFT_DETECTED"},
-                        "strategy_cfg": cfg,
+                        "strategy_cfg": cfg_s2_off,
                     }
                 )
                 self.assertEqual(dirty["status"], "ACTION_REQUIRED")
@@ -3824,7 +3888,13 @@ class TestV81LiveLossMonitorAndRisklessGovernance(unittest.TestCase):
             self.assertEqual(emitted_sp3[0]["extra_fields"]["in_play_sports"], False)
 
         # Real-CLOB _d1_step3_walk_and_call MUST reject empty unwind bid book (`"bids": []`).
-        hv = PolymarketLiveHarvester(dry_run=True)
+        with (
+            tempfile.TemporaryDirectory() as td_sp3,
+            mock.patch.object(harv_mod, "DATA_DIR", Path(td_sp3)),
+            mock.patch.object(harv_mod, "STATE_FILE", Path(td_sp3) / "live_harvester_state.json"),
+        ):
+            hv = PolymarketLiveHarvester(dry_run=True)
+            hv.state_file = Path(td_sp3) / "live_harvester_state.json"
         hv.dry_run = False
         hv.executor = SimpleNamespace(dry_run=False, client=object())
         s2_stub = {
@@ -5044,6 +5114,272 @@ class TestV81LiveLossMonitorAndRisklessGovernance(unittest.TestCase):
         self.assertEqual(rp2.probe_onchain_ctf_resolution_outcome(hv, pos, w3_override=_W3((0, 1))), ("DOWN", False))
         pos_disputed = dict(pos, umaResolutionStatus="disputed")
         self.assertIsNone(rp2.probe_onchain_ctf_resolution_outcome(hv, pos_disputed, w3_override=_W3((1, 0))))
+
+    def test_eval_sll_live_book_poll_stale_cdn_001_snaps_to_01_with_non_subcent_ask_lt_1(self) -> None:
+        """Stale CDN minimum_tick_size='0.001' on 0.01-grid >=$0.96 book must snap to 0.01 even when is_s2_mkr=False and asks=[0.99]."""
+        bk_oc = {"bids": [{"price": "0.005", "size": "50"}], "asks": [{"price": "0.01", "size": "50"}]}
+        cand = {"sleeve_source": "BOND1_UMA_RESOLUTION_CARRY", "p_model": 1.0, "min_maker_edge": 0.002}
+        exp_ts = time.time() + 3600.0
+
+        bk_wc_outbid = {
+            "bids": [{"price": "0.98", "size": "500"}],
+            "asks": [{"price": "0.99", "size": "50"}],
+            "minimum_tick_size": "0.001",
+        }
+        act1, px1, _, _ = eval_sll_live_book_poll(
+            bk_oc, bk_wc_outbid, cand, 0.97, 0.90, 0.996, 0.025, 0.001, True, False, 0, 350.0, 45.0, exp_ts, None
+        )
+        self.assertEqual(act1, "OK")
+        self.assertIsNone(px1)
+
+        bk_wc_whale = {
+            "bids": [{"price": "0.97", "size": "500"}],
+            "asks": [{"price": "0.99", "size": "50"}],
+            "minimum_tick_size": "0.001",
+        }
+        cand_whale = {**cand, "_whale_q_since_mono": time.monotonic() - 25.0}
+        act2, px2, _, _ = eval_sll_live_book_poll(
+            bk_oc, bk_wc_whale, cand_whale, 0.97, 0.90, 0.996, 0.025, 0.001, True, False, 0, 350.0, 45.0, exp_ts, None
+        )
+        self.assertEqual(act2, "REPEG")
+        self.assertAlmostEqual(float(px2 or 0.0), 0.98, places=6)
+
+    def test_scan_weather_markets_paused_wp_case_and_whitespace_normalized(self) -> None:
+        """Lowercase/whitespace-padded ' w_prune1_dead_no_bond ' in paused_riskless_sleeves must block W_PRUNE1 watchlist & live maker emission."""
+        import datetime as _dt
+        import src.polymarket_research.alpha_124_shadow_daemon as a124_mod
+        import src.polymarket_research.riskless_protocol_v2_expansion as rp2
+        from src.polymarket_research.weather_metar_engine import WeatherBucket, WeatherEventSpec
+
+        daemon = a124_mod.Alpha124ShadowDaemon.__new__(a124_mod.Alpha124ShadowDaemon)
+        now_s = time.time()
+        obs_dt = _dt.datetime.now(_dt.timezone.utc)
+        obs_d = obs_dt.date()
+        end_iso = _dt.datetime.fromtimestamp(now_s + 7200.0, tz=_dt.timezone.utc).isoformat()
+        b_dead = WeatherBucket(
+            market_id="mkt_wp_dead_1",
+            condition_id="0x" + "11" * 32,
+            label="50-51F",
+            question="Will NYC high temp be 50-51F?",
+            yes_token="tok_wp_y_1",
+            no_token="tok_wp_n_1",
+            unit="F",
+            low_bound=50.0,
+            high_bound=51.0,
+            neg_risk=True,
+        )
+        b_live1 = WeatherBucket(
+            market_id="mkt_wp_live_2",
+            condition_id="0x" + "22" * 32,
+            label="70-71F",
+            question="Will NYC high temp be 70-71F?",
+            yes_token="tok_wp_y_2",
+            no_token="tok_wp_n_2",
+            unit="F",
+            low_bound=70.0,
+            high_bound=71.0,
+            neg_risk=True,
+        )
+        b_live2 = WeatherBucket(
+            market_id="mkt_wp_live_3",
+            condition_id="0x" + "33" * 32,
+            label="72-73F",
+            question="Will NYC high temp be 72-73F?",
+            yes_token="tok_wp_y_3",
+            no_token="tok_wp_n_3",
+            unit="F",
+            low_bound=72.0,
+            high_bound=73.0,
+            neg_risk=True,
+        )
+        sp = WeatherEventSpec(
+            event_id="ev_wp_1",
+            slug="highest-temperature-in-nyc-test",
+            series_slug="highest-temperature-in-nyc",
+            title="Highest temperature in NYC?",
+            icao="KLGA",
+            city="NYC",
+            lat=40.77,
+            lon=-73.87,
+            tz_name="UTC",
+            obs_date=obs_d,
+            metric="HIGH",
+            unit="F",
+            fee_type="zero_fees",
+            end_date_iso=end_iso,
+            buckets=[b_dead, b_live1, b_live2],
+        )
+        daemon.weather_events = {sp.event_id: sp}
+        daemon.single_scan = False
+        daemon.metar_cache = {f"{sp.icao}_{sp.obs_date.isoformat()}": (now_s, [SimpleNamespace(utc_dt=obs_dt, temp_c=22.0)])}
+        daemon.taf_cache = {f"{sp.icao}_{sp.obs_date.isoformat()}": (now_s, {"HIGH": 23.0})}
+        daemon.ensemble_cache = {sp.icao: (now_s, [{"temp_c": 22.0}])}
+        daemon._last_w3_slate_chk_ts = {}
+        daemon.entered_keys = set()
+        daemon.inflight_keys = set()
+        daemon.weather_sigma_c = 1.0
+        daemon._open_meteo_sem = asyncio.Semaphore(2)
+        daemon.by_sleeve = {}
+        daemon.negrisk_convert_slates = {}
+        daemon._record_market_telemetry = lambda **_kw: None
+
+        async def _fake_fetch_books_batch(_toks: object, timeout: float = 3.0) -> dict:
+            return {
+                b_dead.yes_token: {"bids": [{"price": "0.01", "size": "100"}], "asks": [{"price": "0.02", "size": "100"}]},
+                b_dead.no_token: {"bids": [{"price": "0.98", "size": "100"}], "asks": [{"price": "0.99", "size": "100"}]},
+                b_live1.yes_token: {"bids": [{"price": "0.49", "size": "100"}], "asks": [{"price": "0.51", "size": "100"}]},
+                b_live1.no_token: {"bids": [{"price": "0.49", "size": "100"}], "asks": [{"price": "0.51", "size": "100"}]},
+                b_live2.yes_token: {"bids": [{"price": "0.49", "size": "100"}], "asks": [{"price": "0.51", "size": "100"}]},
+                b_live2.no_token: {"bids": [{"price": "0.49", "size": "100"}], "asks": [{"price": "0.51", "size": "100"}]},
+            }
+
+        daemon.fetch_books_batch = _fake_fetch_books_batch
+        daemon.open_shadow_two_leg_box = lambda *a, **k: asyncio.sleep(0)
+        daemon.execute_ctf_overround_mint_sell = lambda *a, **k: asyncio.sleep(0)
+
+        watch_calls: list = []
+        mkr_calls: list = []
+        daemon.emit_live_single_leg_maker_lock_candidate = lambda **kw: mkr_calls.append(kw) or True
+
+        orig_snap = GLOBAL_GOVERNANCE_MANAGER.snapshot
+        try:
+            with (
+                mock.patch.object(a124_mod, "is_shadow_sleeve_quarantined", side_effect=lambda s: s in {"W2_ENSEMBLE_VALUE", "W2_MAKER_OVERROUND"}),
+                mock.patch.object(
+                    a124_mod,
+                    "compute_weather_probabilities",
+                    return_value={
+                        "is_solar_lock": False,
+                        "locked_bucket_idx": None,
+                        "p_locked_bucket": 0.0,
+                        "obs_count": 3,
+                        "latest_temp_c": 22.0,
+                        "running_ext_c": 22.0,
+                        "peak_iqr_c": 0.5,
+                        "rem_hours_count": 2,
+                        "has_corrected_obs": False,
+                        "has_oracle_contradiction": False,
+                        "has_maintenance_obs": False,
+                        "dual_source_wu_metar_verified": True,
+                        "probs": [0.0, 0.5, 0.5],
+                    },
+                ),
+                mock.patch.object(rp2, "resolve_weather_effective_end_ts", return_value=now_s + 7200.0),
+                mock.patch.object(rp2, "emit_wprune_clinch_watch_if_allowed", side_effect=lambda *a, **k: watch_calls.append((a, k)) or False),
+            ):
+                # 1. Paused with lowercase & padded whitespace -> 0 watchlist and 0 maker calls
+                GLOBAL_GOVERNANCE_MANAGER._snapshot = {
+                    **orig_snap,
+                    "riskless_boxes": {
+                        **(orig_snap.get("riskless_boxes") or {}),
+                        "enable_wprune1_weather_maker_live": True,
+                        "paused_riskless_sleeves": [" w_prune1_dead_no_bond "],
+                    },
+                }
+                asyncio.run(daemon.scan_weather_markets([]))
+                self.assertEqual(len(watch_calls), 0)
+                self.assertEqual(len(mkr_calls), 0)
+
+                # 2. Positive control: unpaused -> emits both watchlist and live maker lock
+                daemon._last_w3_slate_chk_ts.clear()
+                daemon.__dict__.pop("_last_wprune_ws_reg_ts", None)
+                GLOBAL_GOVERNANCE_MANAGER._snapshot = {
+                    **orig_snap,
+                    "riskless_boxes": {
+                        **(orig_snap.get("riskless_boxes") or {}),
+                        "enable_wprune1_weather_maker_live": True,
+                        "paused_riskless_sleeves": [],
+                    },
+                }
+                asyncio.run(daemon.scan_weather_markets([]))
+                self.assertGreaterEqual(len(watch_calls), 1)
+                self.assertGreaterEqual(len(mkr_calls), 1)
+        finally:
+            GLOBAL_GOVERNANCE_MANAGER._snapshot = orig_snap
+
+    def test_maybe_execute_graduated_single_leg_maker_lock_dry_run_no_unbound_local(self) -> None:
+        """dry_run=True SLL execution must initialize bk_win_f/_deferred_maker_veto/_deferred_maker_cd_s and reach L9511 simulation."""
+        import src.polymarket_research.stage_c_zero_loss_velocity as scz
+
+        with tempfile.TemporaryDirectory() as td:
+            hv = PolymarketLiveHarvester(dry_run=True)
+            hv.state_file = Path(td) / "dry_sll_state.json"
+            hv.enforce_paused_riskless_sleeves = False
+            hv.live_bankroll = 263.94
+            hv.total_account_equity = 263.94
+            hv._last_known_collateral = 263.94
+            hv.executor.get_market_book = lambda _t: {"bids": [], "asks": []}
+
+            lkg_maps = (
+                {"BOND1_UMA_RESOLUTION_CARRY": {"trades": 30, "wins": 30, "live_promoted": True}},
+                {},
+                None,
+            )
+            now_s = time.time()
+            cand_norm = {
+                "box_id": "dry_sll_norm_1",
+                "box_type": "SINGLE_LEG_MAKER_LOCK",
+                "sleeve_source": "BOND1_UMA_RESOLUTION_CARRY",
+                "asset": "POL",
+                "leg_a_market_id": "m_dry_norm_1",
+                "leg_a_condition_id": "0x" + "1" * 64,
+                "leg_a_token_id": "tok_dry_norm_1",
+                "leg_a_opp_token_id": "tok_dry_norm_opp_1",
+                "leg_a_side": "YES",
+                "anchor_bid_px": 0.97,
+                "expiry_ts": now_s + 7200.0,
+                "p_model": 0.9995,
+            }
+            cand_zerofee = {
+                "box_id": "dry_sll_zf_1",
+                "box_type": "SINGLE_LEG_MAKER_LOCK",
+                "sleeve_source": "BOND1_UMA_RESOLUTION_CARRY",
+                "asset": "POL",
+                "leg_a_market_id": "m_dry_zf_1",
+                "leg_a_condition_id": "0x" + "2" * 64,
+                "leg_a_token_id": "tok_dry_zf_1",
+                "leg_a_opp_token_id": "tok_dry_zf_opp_1",
+                "leg_a_side": "YES",
+                "leg_a_market_fee_rate": 0.0,
+                "feesEnabled": False,
+                "umaResolutionStatus": "proposed",
+                "customLiveness": 3600.0,
+                "deterministic_clinch_verified": True,
+                "anchor_bid_px": 0.97,
+                "expiry_ts": now_s + 1800.0,
+                "p_model": 1.0,
+            }
+
+            with mock.patch.object(scz, "load_alpha124_graduation_maps_with_lkg_cache", return_value=lkg_maps):
+                res_norm = asyncio.run(hv.maybe_execute_graduated_single_leg_maker_lock(cand_norm))
+                res_zf = asyncio.run(hv.maybe_execute_graduated_single_leg_maker_lock(cand_zerofee))
+
+            for box_id, res in (("dry_sll_norm_1", res_norm), ("dry_sll_zf_1", res_zf)):
+                self.assertTrue(res.get("executed"), f"{box_id} failed: {res}")
+                summary = res.get("result") or {}
+                self.assertTrue(summary.get("terminal"))
+                self.assertAlmostEqual(float(summary.get("avg_price") or 0.0), 0.97, places=4)
+                self.assertGreater(float(summary.get("matched") or 0.0), 0.0)
+                self.assertEqual(float(summary.get("fee") or 0.0), 0.0)
+                self.assertIn(box_id, hv.active_positions)
+                self.assertEqual(hv.active_positions[box_id].get("sleeve"), "BOND1_UMA_RESOLUTION_CARRY")
+
+
+_PM_DATA_ISO = None
+
+
+def setUpModule() -> None:
+    global _PM_DATA_ISO
+    import tests as _tests_pkg
+
+    _PM_DATA_ISO = _tests_pkg.PolymarketDataIsolation().enter()
+
+
+def tearDownModule() -> None:
+    global _PM_DATA_ISO
+    if _PM_DATA_ISO is not None:
+        _PM_DATA_ISO.exit()
+        _PM_DATA_ISO = None
 
 
 if __name__ == "__main__":

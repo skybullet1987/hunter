@@ -31,6 +31,8 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 
+import tests  # noqa: F401
+
 class TestV550ZeroLossFrontierAndVelocity(unittest.TestCase):
     def test_p00_governance_schema_v550_and_seed_invariants(self) -> None:
         from src.polymarket_research.holistic_strategy_governance import (
@@ -755,6 +757,23 @@ class TestV550ZeroLossFrontierAndVelocity(unittest.TestCase):
         # Resting UP/YES maker bid MUST pre-cancel; resting DOWN/NO maker bid benefits and does NOT cancel!
         self.assertTrue(perps.should_precancel_binary_maker("BTC", "UP", threshold_bps=8.0, window_ms=300.0, now_ts=t1))
         self.assertFalse(perps.should_precancel_binary_maker("BTC", "DOWN", threshold_bps=8.0, window_ms=300.0, now_ts=t1))
+
+
+_PM_DATA_ISO = None
+
+
+def setUpModule() -> None:
+    global _PM_DATA_ISO
+    import tests as _tests_pkg
+
+    _PM_DATA_ISO = _tests_pkg.PolymarketDataIsolation().enter()
+
+
+def tearDownModule() -> None:
+    global _PM_DATA_ISO
+    if _PM_DATA_ISO is not None:
+        _PM_DATA_ISO.exit()
+        _PM_DATA_ISO = None
 
 
 if __name__ == "__main__":

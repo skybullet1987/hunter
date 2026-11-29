@@ -10,7 +10,7 @@ Implements:
 
 2. **Polymarket Lot-Size Quantization (`5` shares / `$1.00`) & L2 Depth Impact Concavity**:
    - Proves mathematically and via continuous-time capital-lockup simulation what happens across:
-     * **Tier 1 (`$48.81` actual Dominus liquid cash; `$0.8223/day` = `168.48 bps/day` VM hurdle)**
+     * **Tier 1 (`$48.81` actual Dominus liquid cash; VM cost hurdle removed per R3)**
      * **Tier 2 (`$500.00` diversified small-quant account)**
      * **Tier 3 (`$5,000.00` & `$25,000.00` depth-constrained scalable accounts)**
    - Solves exact marginal-zero dollar capacity ceilings `Q_cap* = argmax_Q NetEV(Q)` where
@@ -51,8 +51,8 @@ DOMINUS_TIER2_CASH_USD: float = 500.00
 DOMINUS_TIER3_CASH_USD: float = 5000.00
 DOMINUS_TIER3B_CASH_USD: float = 25000.00
 
-DOMINUS_VM_MONTHLY_USD: float = 24.67
-DOMINUS_VM_DAILY_USD: float = 24.67 / 30.0  # $0.822333/day
+DOMINUS_VM_MONTHLY_USD: float = 0.0
+DOMINUS_VM_DAILY_USD: float = 0.0  # VM cost removed per R3
 
 POLYMARKET_MIN_SHARES: float = 5.0
 POLYMARKET_MIN_ORDER_USD: float = 1.00
@@ -925,13 +925,14 @@ def simulate_account_tier_monte_carlo(
     event_cap_frac: float = DEFAULT_EVENT_CAP_FRAC,
     allow_min_lot_round_up: bool = False,
     ruin_floor_frac: float = 0.60,
-    daily_vm_infra_usd: float = DOMINUS_VM_DAILY_USD,
+    daily_vm_infra_usd: float = 0.0,
     riskless_daily_yield: float = DOMINUS_RISKLESS_DAILY_YIELD_CONSERVATIVE,
     seed: int = 20261112,
 ) -> Dict[str, Any]:
     """Simulates multi-strategy portfolio evolution with exact lockup queues, 5-share min lots,
-    correlated Gaussian-copula event clusters, L2 depth saturation, and VM infra hurdle.
+    correlated Gaussian-copula event clusters, and L2 depth saturation (VM cost removed per R3).
     """
+    _ = daily_vm_infra_usd
     rng = random.Random(seed)
     nav0 = float(initial_bankroll_usd)
     ruin_floor_usd = nav0 * _clamp(float(ruin_floor_frac), 0.0, 0.99)
@@ -1172,8 +1173,8 @@ def simulate_account_tier_monte_carlo(
             ruin_count += 1
 
         pnl_pre_vm = final_nav - nav0
-        vm_cost_total = float(horizon_days) * float(daily_vm_infra_usd)
-        pnl_post_vm = pnl_pre_vm - vm_cost_total
+        vm_cost_total = 0.0
+        pnl_post_vm = pnl_pre_vm
 
         terminal_navs.append(final_nav)
         net_pnls_pre_vm.append(pnl_pre_vm)
@@ -1205,7 +1206,7 @@ def simulate_account_tier_monte_carlo(
     eff_riskless_cap = min(nav0, DOMINUS_RISKLESS_CAPACITY_SOFT_CAP_USD)
     riskless_daily_usd_pre = eff_riskless_cap * float(riskless_daily_yield)
     riskless_pnl_pre = riskless_daily_usd_pre * horizon_days
-    riskless_pnl_post = riskless_pnl_pre - (horizon_days * float(daily_vm_infra_usd))
+    riskless_pnl_post = riskless_pnl_pre
 
     avg_util = min(1.0, total_dollar_days_locked / max(1e-6, total_available_nav_days))
     avg_ppdd = mean_pnl_pre / max(1e-6, total_dollar_days_locked / n_p) if (total_dollar_days_locked / n_p) > 0 else 0.0
@@ -1217,8 +1218,8 @@ def simulate_account_tier_monte_carlo(
         "n_paths": n_p,
         "allow_min_lot_round_up": allow_min_lot_round_up,
         "kelly_multiplier": kelly_multiplier,
-        "vm_hurdle_daily_usd": round(daily_vm_infra_usd, 4),
-        "vm_hurdle_bps_per_day": round((daily_vm_infra_usd / max(1e-6, nav0)) * 10000.0, 2),
+        "vm_hurdle_daily_usd": 0.0,
+        "vm_hurdle_bps_per_day": 0.0,
         "avg_trades_executed_per_path": round(executed_trades / n_p, 2),
         "candidate_rejection_rates": {
             "min_lot_quantization_skip_pct": round(100.0 * quantization_skips / max(1, total_candidates), 2),
@@ -1404,9 +1405,10 @@ def optimize_strategy_weights_qp(
 def compute_return_series_metrics(
     daily_returns: Sequence[float],
     bankroll_usd: float = DOMINUS_TIER2_CASH_USD,
-    daily_vm_usd: float = DOMINUS_VM_DAILY_USD,
+    daily_vm_usd: float = 0.0,
 ) -> Dict[str, float]:
     """Computes Sharpe, Sortino, `CVaR_95`, Max Drawdown, Calmar, and Net `$/day` on a return series."""
+    _ = daily_vm_usd
     rets = [float(r) for r in daily_returns]
     n = len(rets)
     if n == 0:
@@ -1434,7 +1436,7 @@ def compute_return_series_metrics(
             max_dd = max(max_dd, (hwm - equity) / hwm)
 
     pnl_pre = equity - float(bankroll_usd)
-    pnl_post = pnl_pre - n * float(daily_vm_usd)
+    pnl_post = pnl_pre
 
     mu = sum(rets) / n
     var = sum((r - mu) ** 2 for r in rets) / max(1, n - 1)

@@ -118,7 +118,7 @@ Build a concrete **Resolution-Rule & Oracle Hazard Matrix** for the highest-volu
 - How to enforce **100% programmatic rule-equivalence verification** (`rulesHash`, shared Chainlink stream IDs, or non-overlapping strike buffers `ΔK > max_basis_shock`) so double-zero risk is mathematically `0.00%`.
 
 #### 5. Realistic Net Profit Projections (`P25 / P50 / P75` `$/day`) Across Bankroll Tiers
-Model realistic **reconciled Net Profit (`$/day` and `%/month` AFTER all fees, commissions, 1-leg unwind bleed, cross-chain bridge costs, and cloud VM costs)** across **6 capital stages**:
+Model realistic **reconciled Net Profit (`$/day` and `%/month` AFTER all exchange fees, commissions, 1-leg unwind bleed, and cross-chain bridge costs; VM costs excluded per Requirement R3, and noting `D-013` now enforces 100% Polymarket focus in production)** across **6 capital stages**:
 - **`$100` | `$500` | `$1,000` | `$5,000` | `$25,000` | `$100,000`**
 - Compare **(1) Polymarket-Only** vs **(2) Polymarket + Best DeFi Pair (e.g., Predict.fun + Limitless/Opinion)** vs **(3) Polymarket + Kalshi / ForecastEx** vs **(4) Polymarket + Betfair/Smarkets/Deribit**.
 - Show the **exact bankroll inflection point (`$X`)** where splitting capital onto a 2nd and 3rd exchange outperforms keeping 100% undivided on Polymarket (accounting for capital lockup until expiry when you cannot call cross-venue `mergePositions`!).

@@ -1,5 +1,13 @@
 from __future__ import annotations
 
+import sys as _sys
+from pathlib import Path as _Path
+
+_REPO_ROOT_ISO = str(_Path(__file__).resolve().parents[1])
+if _REPO_ROOT_ISO not in _sys.path:
+    _sys.path.insert(0, _REPO_ROOT_ISO)
+import tests  # noqa: F401
+
 import asyncio
 import json
 from pathlib import Path
@@ -157,6 +165,81 @@ class TestPillarAFeeAndSafetyCalibration(unittest.TestCase):
         self.assertEqual(extract_market_fee_params(zero_mkt), (0.0, 0.0, 1.0))
         self.assertEqual(extract_fee_bps_and_exponent(zero_mkt), (0.0, 1.0))
         self.assertEqual(_extract_market_fee_spec(zero_mkt), (0.0, 1.0))
+
+    def test_cross_module_fee_schedule_and_rebate_parity_all_18_fee_types(self) -> None:
+        from src.polymarket_research import (
+            cross_venue_riskless_shadow as cvr,
+            detectors_complete_set_and_negrisk as dcs,
+            detectors_logical_and_specialized as dls,
+            market_math_and_ticks as mmt,
+            tradfi_sports_zero_fee_engine as tsf,
+        )
+
+        expected = {
+            "zero_fees": (0.0, 1.0, 0.0),
+            "crypto_fees": (720.0, 1.0, 0.20),
+            "crypto_fees_v2": (700.0, 1.0, 0.20),
+            "crypto_15_min": (2500.0, 2.0, 0.20),
+            "sports_fees": (200.0, 1.0, 0.15),
+            "sports_fees_v2": (300.0, 1.0, 0.25),
+            "sports_fees_nfl_cfb_oct26": (300.0, 1.0, 0.15),
+            "sports_fees_v3": (500.0, 1.0, 0.15),
+            "politics_elections_fees": (400.0, 1.0, 0.20),
+            "politics_fees": (400.0, 1.0, 0.25),
+            "finance_prices_fees": (400.0, 1.0, 0.25),
+            "tech_fees": (400.0, 1.0, 0.25),
+            "mentions_fees": (400.0, 1.0, 0.25),
+            "culture_fees": (500.0, 1.0, 0.25),
+            "economics_fees": (500.0, 1.0, 0.25),
+            "general_fees": (500.0, 1.0, 0.25),
+            "weather_fees": (500.0, 1.0, 0.25),
+            "weather_fees_v2": (500.0, 1.0, 0.25),
+        }
+        self.assertNotIn("zero_fees", mmt.CANONICAL_FEE_SCHEDULES_BPS)
+        self.assertEqual(set(mmt.CANONICAL_FEE_SCHEDULES_BPS.keys()), set(expected.keys()) - {"zero_fees"})
+
+        for ft, (exp_bps, exp_exp, exp_reb) in expected.items():
+            mkt = {
+                "id": f"m_{ft}",
+                "slug": f"slug-{ft}",
+                "question": f"Will {ft} resolve Yes?",
+                "clobTokenIds": json.dumps([f"y_{ft}", f"n_{ft}"]),
+                "outcomes": json.dumps(["Yes", "No"]),
+                "feesEnabled": ft != "zero_fees",
+                "feeType": ft,
+                "active": True,
+                "closed": False,
+            }
+            if ft != "zero_fees":
+                self.assertEqual(mmt.CANONICAL_FEE_SCHEDULES_BPS[ft], (exp_bps, exp_exp), ft)
+            self.assertEqual(mmt.CANONICAL_REBATE_RATES[ft], exp_reb, ft)
+            self.assertAlmostEqual(mmt.canonical_rebate_rate_for_fee_type(ft), exp_reb, places=6, msg=ft)
+
+            self.assertEqual(_extract_market_fee_spec(mkt), (exp_bps, exp_exp), f"ftp {ft}")
+
+            dmp_spec = FeeScheduleSpec.from_market(mkt)
+            self.assertAlmostEqual(dmp_spec.rate * 10_000.0, exp_bps, places=6, msg=f"dmp rate {ft}")
+            self.assertAlmostEqual(dmp_spec.exponent, exp_exp, places=6, msg=f"dmp exp {ft}")
+            self.assertAlmostEqual(dmp_spec.rebate_rate, exp_reb, places=6, msg=f"dmp reb {ft}")
+
+            dcs_r, dcs_bps, dcs_exp = dcs.extract_market_fee_params(mkt)
+            self.assertAlmostEqual(dcs_r * 10_000.0, exp_bps, places=6, msg=f"dcs rate {ft}")
+            self.assertAlmostEqual(dcs_bps, exp_bps, places=6, msg=f"dcs bps {ft}")
+            self.assertAlmostEqual(dcs_exp, exp_exp, places=6, msg=f"dcs exp {ft}")
+
+            dls_bps, dls_exp = dls.extract_fee_bps_and_exponent(mkt)
+            self.assertAlmostEqual(dls_bps, exp_bps, places=6, msg=f"dls bps {ft}")
+            self.assertAlmostEqual(dls_exp, exp_exp, places=6, msg=f"dls exp {ft}")
+
+            tsf_r, tsf_exp = tsf._extract_market_fee_rate(mkt)
+            self.assertAlmostEqual(tsf_r * 10_000.0, exp_bps, places=6, msg=f"tsf rate {ft}")
+            self.assertAlmostEqual(tsf_exp, exp_exp, places=6, msg=f"tsf exp {ft}")
+
+            cvr_mkt = cvr.parse_polymarket_gamma_market(mkt, yes_book=_ask_book(0.55), no_book=_ask_book(0.46))
+            self.assertIsNotNone(cvr_mkt, ft)
+            assert cvr_mkt is not None
+            self.assertAlmostEqual(cvr_mkt.fee_rate_bps, exp_bps, places=6, msg=f"cvr bps {ft}")
+            self.assertAlmostEqual(cvr_mkt.fee_exponent, exp_exp, places=6, msg=f"cvr exp {ft}")
 
     def test_resolution_spec_fallback_resolution_type_parity(self) -> None:
         base_kw = dict(

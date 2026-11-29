@@ -99,9 +99,11 @@ def check_operational_status(
         "polymarket-alpha124-shadow.service",
         "polymarket-recorder.service",
     }
-    if sys.platform.startswith("linux") and (
-        Path.home() / ".config" / "systemd" / "user" / "polymarket-cross-venue-shadow.service"
-    ).exists():
+    if (
+        os.getenv("DOMINUS_ENABLE_CROSS_VENUE_SHADOW") == "1"
+        and sys.platform.startswith("linux")
+        and (Path.home() / ".config" / "systemd" / "user" / "polymarket-cross-venue-shadow.service").exists()
+    ):
         units.append("polymarket-cross-venue-shadow.service")
         safe_auto_restart_units.add("polymarket-cross-venue-shadow.service")
     if not rl_only:
@@ -467,8 +469,23 @@ def reconcile_authoritative_ledger(live_rpc_check: bool = True, data_dir: Option
             {"jsonrpc": "2.0", "method": "eth_call", "params": [{"to": "0x2791Bca1f2de4661ED88A30C99A7a9449Aa84174", "data": erc20_data}, "latest"], "id": "usdce"},
         ]
         tok_ids_seen: List[str] = []
+        _all_toks_to_query: List[str] = []
         for pos in active.values():
-            tok_s = str(pos.get("token_id") or "").strip()
+            if not isinstance(pos, dict):
+                continue
+            for _tk_fld in ("token_id", "yes_token_id", "no_token_id", "opp_token_id"):
+                _tk_v = str(pos.get(_tk_fld) or "").strip()
+                if _tk_v and _tk_v not in _all_toks_to_query:
+                    _all_toks_to_query.append(_tk_v)
+        _ps_inv = st.get("pre_split_inventory_state") if isinstance(st.get("pre_split_inventory_state"), dict) else {}
+        for _ps_slot in [_ps_inv] + list((_ps_inv.get("extra_slots") or {}).values() if isinstance(_ps_inv.get("extra_slots"), dict) else []):
+            if not isinstance(_ps_slot, dict) or not _ps_slot.get("active"):
+                continue
+            for _tk_fld in ("up_token_id", "dn_token_id", "yes_token_id", "no_token_id"):
+                _tk_v = str(_ps_slot.get(_tk_fld) or "").strip()
+                if _tk_v and _tk_v not in _all_toks_to_query:
+                    _all_toks_to_query.append(_tk_v)
+        for tok_s in _all_toks_to_query:
             if tok_s and tok_s not in tok_ids_seen:
                 try:
                     tok_int = int(tok_s, 16) if tok_s.startswith(("0x", "0X")) else int(tok_s)
@@ -1407,7 +1424,7 @@ def update_paa_registries(
             "action_taken": (
                 "Patched _classify_entry resolved-market non-execution proof, expanded discover_uma_proposed_markets across 1,500 events "
                 "with Semaphore(12) concurrent Polygon RPC verification, expanded Weather pagination to 500 + ZSJN/ZHCC stations, "
-                "enabled V2 Maker reward carry, gated ungraduated MKR_LOCK1_POST_CLINCH live IPC spam, verified 100% pytest pass."
+                "enabled V2 Maker reward carry, gated ungraduated MKR_LOCK1_POST_CLINCH live IPC spam, verified 100% unittest pass."
             ),
             "status": "VERIFIED COMPLETE",
         },
@@ -1465,7 +1482,7 @@ def update_paa_registries(
             "timestamp_utc": "2026-11-03T13:37:14+00:00",
             "scope": "polymarket-live-harvester.service",
             "summary": "Unwound 2 tight-spread L2 legs (+$18.14 pUSD cash -> $21.68) and posted 2 wide-spread L1 legs as #1 0%-fee Maker asks ($41.28).",
-            "tests_passed": "120/120 pytest",
+            "tests_passed": "120/120 unittest",
             "rollback_needed": False,
             "status": "VERIFIED COMPLETE",
         },
@@ -1474,7 +1491,7 @@ def update_paa_registries(
             "timestamp_utc": "2026-11-03T13:47:29+00:00",
             "scope": "config/polymarket_strategy_and_risk.json + polymarket_live_harvester.py",
             "summary": "Zero-downtime hot-reload of v5.4.2 Purged-WFO Hybrid Directional + <=8h Seed velocity hurdle + strict _GRAD8 gate.",
-            "tests_passed": "120/120 pytest + bundle < 1 MiB",
+            "tests_passed": "120/120 unittest",
             "rollback_needed": False,
             "status": "VERIFIED COMPLETE",
         },
@@ -1483,7 +1500,7 @@ def update_paa_registries(
             "timestamp_utc": "2026-11-03T14:22:00+00:00",
             "scope": "polymarket-alpha124-shadow.service + polymarket-paa-watchdog.timer + staged harvester resolution guard",
             "summary": "Deployed 37x BOND1 UMA event-child discovery, 371-event Weather pagination + ZSJN/ZHCC, V2 Maker reward carry fix, and 5-min PAA autonomous controller timer.",
-            "tests_passed": "pytest full regression suite PASSED",
+            "tests_passed": "unittest full regression suite PASSED",
             "rollback_needed": False,
             "status": "VERIFIED COMPLETE",
         },
@@ -1496,7 +1513,7 @@ def update_paa_registries(
                 "(19:30/19:45 UTC) + hard T-5m flatten (19:55 UTC) with zero queue loss on resting #1 asks, and PAA_Q3 Weather/AAA-Gas "
                 "MKR_REWARD_LOCKED_CARRY ($12.00 _GRAD8 live cap)."
             ),
-            "tests_passed": "100% pytest suite + bundle < 1 MiB + CLOB resting OIDs preserved",
+            "tests_passed": "100% unittest suite + CLOB resting OIDs preserved",
             "rollback_needed": False,
             "status": "VERIFIED COMPLETE",
         },

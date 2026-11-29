@@ -18,6 +18,7 @@ Implements 100% Zero-Loss (`RISKLESS_PAA`) Stage C upgrades with ZERO directiona
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from decimal import Decimal, ROUND_CEILING
 import logging
 import math
@@ -70,7 +71,6 @@ PURE_RISKLESS_BLOCKED_SLEEVES = frozenset(
         "SOC1_THREE_WAY_REGULATION_BOX",
         "SOC2_EXACT_SCORE_2D_LATTICE",
         "SOC2_SCORE_TOTAL_BTTS_LATTICE",
-        "CM_B3_PYTH_BARRIER_BOX",
         "D1_MAKER_ANCHOR_BOX",
         "ZERO_FEE_MAKER_ANCHOR_BOX",
         "GAS1_AAA_GASOLINE_LOCK",
@@ -123,6 +123,7 @@ PURE_RISKLESS_DOMINANCE_AND_MERGE_SLEEVES = frozenset(
         "XV_SUBSET_NO_2LEG_BOX",
         "MKR_REWARD_COMPLETE_SET_SHIELD",
         "B3_BARRIER_MONO_BOX",
+        "CM_B3_PYTH_BARRIER_BOX",
         "V7_MBKT_INTERVAL_PARTITION",
         "V7_FRECHET_POLYTOPE_ARB",
         "V7_POLYTOPE_LP_ARB",
@@ -235,6 +236,7 @@ FULL_THROTTLE_CERTIFIED_2LEG_SLEEVES = frozenset(
         "FT_STRIKE1_VERIFIED_DOMINANCE_BOX",
         "XV_SUBSET_NO_2LEG_BOX",
         "B3_BARRIER_MONO_BOX",
+        "CM_B3_PYTH_BARRIER_BOX",
         "V7_MBKT_INTERVAL_PARTITION",
         "V7_FRECHET_POLYTOPE_ARB",
         "V7_POLYTOPE_LP_ARB",
@@ -274,6 +276,7 @@ V7_CERTIFIED_ZERO_LOSS_SLEEVES = frozenset(
 STRICT_RULE_VERIFIED_2LEG_SLEEVES: frozenset[str] = V7_CERTIFIED_ZERO_LOSS_SLEEVES | frozenset(
     {
         "B3_BARRIER_MONO_BOX",
+        "CM_B3_PYTH_BARRIER_BOX",
         "GAS_CROSS_HORIZON_AND_LADDER_R0",
         "WX_HIGH_LOW_NEGRISK_CORRIDOR_R0",
     }
@@ -603,7 +606,16 @@ def verify_multileg_atomicity_or_inventory_cover(harvester: Any, candidate_box: 
         and candidate_box.get("atomic_router_verified") is True
         and candidate_box.get("sequential_clob_legs") is not True
         and (
-            (cm_upper == "NR3_ATOMIC_SAFE_SPLIT_CONVERT" and safe_atomic_router_ok)
+            (
+                cm_upper in {
+                    "NR3_ATOMIC_SAFE_SPLIT_CONVERT",
+                    "NR2_PURE_CASH_CONVERT",
+                    "NR2_SUBSET_LIQUID_YES_CONVERT",
+                    "NR4_FULL_SWEEP",
+                    "NR5_NEGATIVE_COST_FREEROLL",
+                }
+                and safe_atomic_router_ok
+            )
             or nr3_atomic_ok
         )
     ):
@@ -614,7 +626,7 @@ def verify_multileg_atomicity_or_inventory_cover(harvester: Any, candidate_box: 
     req_sh = max(5.0, _sf(candidate_box.get("shares") or candidate_box.get("min_order_shares"), 5.0))
     held_tokens: Dict[str, float] = {}
     act_pos = getattr(harvester, "active_positions", None) or {}
-    for p in act_pos.values():
+    for p in list(act_pos.values()):
         if not isinstance(p, Mapping):
             continue
         if str(p.get("status") or "") != "POSITION_CONFIRMED":
@@ -703,12 +715,56 @@ def _check_explicit_box_payoff_or_cost(candidate_box: Mapping[str, Any]) -> Opti
     return None
 
 
+def note_clob_exchange_maintenance_event(
+    target: Any,
+    err_or_msg: Any,
+    *,
+    now_ts: Optional[float] = None,
+) -> bool:
+    """
+    v13.1.1 PLUMBING_0_PARAM (Check #62): Stamps `_last_exchange_maint_425_503_ts` on
+    `target` (executor or harvester) whenever the Polymarket CLOB returns HTTP 425
+    (matching engine not ready / too early) or HTTP 503 (service unavailable / maintenance).
+    Used by `check_strict_pure_riskless_candidate_gate` to enforce a 10m post-maintenance
+    cooldown on non-atomic 2-leg `D1` taker boxes while books re-seed.
+    """
+    if target is None or err_or_msg is None:
+        return False
+    sc = getattr(err_or_msg, "status_code", None)
+    txt = str(err_or_msg).lower()
+    is_maint = sc in (425, 503, "425", "503") or any(
+        k in txt
+        for k in (
+            "status_code=425",
+            "status=425",
+            "http 425",
+            "status_code=503",
+            "status=503",
+            "http 503",
+            "order manager not ready",
+            "too early",
+            "service unavailable",
+            "503 service",
+        )
+    )
+    if not is_maint:
+        return False
+    ts_f = float(time.time() if now_ts is None else now_ts)
+    try:
+        prev = _sf(getattr(target, "_last_exchange_maint_425_503_ts", 0.0), 0.0)
+        setattr(target, "_last_exchange_maint_425_503_ts", max(prev, ts_f))
+    except Exception:
+        return False
+    return True
+
+
 def check_strict_pure_riskless_candidate_gate(
     harvester: Any,
     candidate_box: Mapping[str, Any],
     rb_cfg: Optional[Mapping[str, Any]],
     *,
     is_maker: bool = False,
+    for_existing_order: bool = False,
 ) -> Optional[str]:
     """
     Zero-Trust Riskless & Post-Clinch Firewall on live production (`strict_pure_riskless_mode == True`),
@@ -754,6 +810,21 @@ def check_strict_pure_riskless_candidate_gate(
         return f"PURE_RISKLESS_TWO_LEG_MAKER_BLOCKED:{sl_src or btype}"
     if not isinstance(rb_cfg, Mapping) or not bool(rb_cfg.get("strict_pure_riskless_mode", False)):
         return None
+    # v13.1.1 PLUMBING_0_PARAM (Check #62): Enforce 10m post-HTTP-425/503 exchange-maintenance
+    # cooldown on non-atomic 2-leg D1 taker boxes so we never leg-out into thin re-seeding books.
+    if (not is_maker) and (
+        btype == "DOMINANCE"
+        or sl_src in {"D1_SAME_ORACLE_DOMINANCE_BOX", "D1_4H_DOMINANCE_BOX", "D1_QUIET_BOOK_BOX"}
+    ):
+        _maint_ts_d1 = max(
+            _sf(getattr(harvester, "_last_exchange_maint_425_503_ts", 0.0), 0.0),
+            _sf(getattr(getattr(harvester, "executor", None), "_last_exchange_maint_425_503_ts", 0.0), 0.0),
+        )
+        _maint_cd_d1 = max(0.0, _sf(rb_cfg.get("d1_post_exchange_maint_cooldown_sec"), 600.0))
+        if _maint_ts_d1 > 0.0 and _maint_cd_d1 > 0.0:
+            _maint_el_d1 = time.time() - _maint_ts_d1
+            if 0.0 <= _maint_el_d1 < _maint_cd_d1:
+                return f"D1_POST_EXCHANGE_MAINTENANCE_COOLDOWN:{sl_src or btype}:rem={_maint_cd_d1 - _maint_el_d1:.0f}s"
     _is_v8_fl_ovr = (
         sl_src == "V8_FLASH_SPLIT_OVERROUND"
         or str(candidate_box.get("v8_sleeve") or candidate_box.get("sub_type") or "").strip().upper() == "V8_FLASH_SPLIT_OVERROUND"
@@ -771,9 +842,83 @@ def check_strict_pure_riskless_candidate_gate(
         return "PURE_RISKLESS_UNSPLIT_CTF_OVERROUND_QUARANTINED"
     if not is_unmocked_live_clob_harvester(harvester):
         return None
+    _r1_can_opt_in = bool(rb_cfg.get("enable_guarded_r1_canaries_live", False))
+    _r1_fill_band = _r1_can_opt_in and bool(rb_cfg.get("enable_guarded_r1_fillable_bands", False))
+    _r1_daily_brk = _r1_can_opt_in and bool(rb_cfg.get("enable_r1_daily_loss_breaker", False))
+    _r1_min_p_fill = max(0.950, min(0.995, _sf(rb_cfg.get("r1_min_p_model_fillable"), 0.965)))
+    _paused_rb_chk = {str(x).strip().upper() for x in (rb_cfg.get("paused_riskless_sleeves") or ())}
+    if sl_src in GUARDED_R1_CANARY_SLEEVES:
+        if _r1_daily_brk:
+            _sp2_sp_chk = _extract_sp2_sport_tag(candidate_box) if sl_src == "SP2_NBA_ENDGAME_LOCK" else ""
+            _brk_veto = evaluate_r1_and_faml_daily_loss_breaker(
+                harvester,
+                rb_cfg,
+                sleeve=sl_src,
+                sport=_sp2_sp_chk,
+                include_open_risk=not for_existing_order,
+            )
+            if _brk_veto is not None:
+                return _brk_veto
+        else:
+            _lv_losses_r1 = 0
+            _lv_fn_r1 = getattr(harvester, "_live_sleeve_graduation_stats", None)
+            if callable(_lv_fn_r1):
+                try:
+                    _st_r1 = _lv_fn_r1(sl_src)
+                    if isinstance(_st_r1, (tuple, list)) and len(_st_r1) >= 3:
+                        _lv_losses_r1 = int(_st_r1[2] or 0)
+                except Exception:
+                    _lv_losses_r1 = 0
+            else:
+                _rst_map_r1 = rb_cfg.get("live_sleeve_reset_entry_ts") if isinstance(rb_cfg.get("live_sleeve_reset_entry_ts"), Mapping) else {}
+                _rst_ts_r1 = _sf(_rst_map_r1.get(sl_src), 0.0)
+                for _cp_r1 in (getattr(harvester, "closed_positions", None) or ()):
+                    if isinstance(_cp_r1, Mapping) and str(_cp_r1.get("sleeve") or _cp_r1.get("sleeve_source") or "").strip().upper() == sl_src:
+                        if _rst_ts_r1 > 0.0 and 0.0 < _sf(_cp_r1.get("entry_ts"), 0.0) < _rst_ts_r1:
+                            continue
+                        if _sf(_cp_r1.get("net_pnl_usd"), 0.0) < -1e-6 or _cp_r1.get("won") is False:
+                            _lv_losses_r1 += 1
+            if _lv_losses_r1 > 0:
+                return f"R1_AUTO_DISARMED_ON_LOSS:{sl_src}:losses={_lv_losses_r1}"
     if sl_src in {"S2_EXACT_TWAP_LOCK", "S2_RTDS_EXACT_TWAP_INTEGRATOR"}:
+        _s2_ast_chk = str(candidate_box.get("asset") or "").strip().upper()
+        _s2_t1_chk = _s2_ast_chk in {"BTC", "ETH", "SOL", "XRP"}
+        _s2_min_p_req = _r1_min_p_fill if (_r1_fill_band and _s2_t1_chk) else (0.990 if _r1_fill_band else 0.9990)
+        if (
+            _r1_can_opt_in
+            and bool(rb_cfg.get("enable_s2_twap_lock_live", False))
+            and sl_src not in _paused_rb_chk
+            and _sf(candidate_box.get("p_model"), 0.0) >= _s2_min_p_req
+        ):
+            if (not is_maker) and _s2_ast_chk and (not _s2_t1_chk) and bool(rb_cfg.get("s2_disable_tier3_live_taker", False)):
+                return f"S2_TIER3_LIVE_TAKER_DISABLED:{sl_src}:{_s2_ast_chk}"
+            _exp_s2_c = _sf(candidate_box.get("expiry_ts", candidate_box.get("leg_a_expiry_ts")), 0.0)
+            _rem_s2_c = _sf(candidate_box.get("rem_sec"), (_exp_s2_c - time.time()) if _exp_s2_c > 0.0 else 0.0)
+            _s2_anchored = (
+                int(_sf(candidate_box.get("s2_n_locked"), 0.0)) >= 1
+                or _sf(candidate_box.get("twap_locked_weight"), 0.0) > 0.0
+                or _sf(candidate_box.get("s2_open_price"), 0.0) > 0.0
+                or _sf(candidate_box.get("s2_z_score"), 0.0) >= (1.80 if (_r1_fill_band and _s2_t1_chk) else 3.0)
+            )
+            _max_s2_rem_c = (54.5 if (_r1_fill_band and _s2_t1_chk) else 38.5) if is_maker else (52.0 if (_r1_fill_band and _s2_t1_chk) else 25.5)
+            if 0.0 < _rem_s2_c <= _max_s2_rem_c and _s2_anchored:
+                return None
+            return f"PURE_RISKLESS_S2_TWAP_UNANCHORED:{sl_src}:rem={_rem_s2_c:.1f}"
         return f"PURE_RISKLESS_S2_TWAP_LIVE_DISABLED:{sl_src}"
     if sl_src in GUARDED_R1_CANARY_SLEEVES:
+        if _r1_can_opt_in and sl_src not in _paused_rb_chk:
+            _p_r1_chk = _sf(candidate_box.get("p_model"), 0.0)
+            if sl_src == "SP2_NBA_ENDGAME_LOCK" and _p_r1_chk >= (_r1_min_p_fill if _r1_fill_band else 0.999):
+                return None
+            if sl_src == "B2_BARRIER_NO_LOCK":
+                _exp_b2_c = _sf(candidate_box.get("expiry_ts"), 0.0)
+                _rem_b2_c = _sf(candidate_box.get("rem_sec"), (_exp_b2_c - time.time()) if _exp_b2_c > 0.0 else 0.0)
+                if (
+                    (_p_r1_chk >= 0.9992 and 0.0 < _rem_b2_c <= 1200.0)
+                    or (is_maker and _p_r1_chk >= 0.9940 and 0.0 < _rem_b2_c <= 14400.0)
+                    or (_r1_fill_band and _p_r1_chk >= _r1_min_p_fill and 0.0 < _rem_b2_c <= 36000.0)
+                ):
+                    return None
         return f"PURE_RISKLESS_GUARDED_R1_CANARY_BLOCKED:{sl_src}"
 
     atomic_or_inv_ok = btype == "MULTI_LEG_BUNDLE" and verify_multileg_atomicity_or_inventory_cover(harvester, candidate_box)
@@ -899,7 +1044,13 @@ def check_strict_pure_riskless_candidate_gate(
         and candidate_box.get("neg_risk_augmented") is False
         and 2 <= len(candidate_box.get("legs") or candidate_box.get("no_legs") or ()) <= 6
     )
-    if sl_src in PURE_RISKLESS_BLOCKED_SLEEVES and not (nr0_closed_ok or atomic_or_inv_ok):
+    _paused_upper_sc = {str(s).strip().upper() for s in (rb_cfg.get("paused_riskless_sleeves") or ())}
+    _b4_graduated_ok = bool(
+        sl_src == "B4_TOUCHED_BARRIER_WICK_LOCK"
+        and bool(rb_cfg.get("enable_guarded_r1_canaries_live", False))
+        and sl_src not in _paused_upper_sc
+    )
+    if sl_src in PURE_RISKLESS_BLOCKED_SLEEVES and not (nr0_closed_ok or atomic_or_inv_ok or _b4_graduated_ok):
         return f"PURE_RISKLESS_SLEEVE_BLOCKED:{sl_src}"
     ctf_overround_verified_ok = bool(
         btype == "CTF_OVERROUND"
@@ -933,7 +1084,25 @@ def check_strict_pure_riskless_candidate_gate(
             and not yes_sells
             and (1.0 - _sf(candidate_box.get("fee_bips"), 0.0) / 10000.0) - _sf(candidate_box.get("box_cost_net"), 1.0) > 1e-6
         )
-        if (cm == "NR2_PURE_CASH_CONVERT" or pure_free_tail) and sl_src in {"", "NR2_CONVERT_NO_SUBSET_ARB", "NR2_2LEG_CONVERT_NO_SUBSET_ARB"} and len(no_legs) == 2:
+        _nr2_allowed_sl = {
+            "",
+            "NR2_CONVERT_NO_SUBSET_ARB",
+            "NR2_2LEG_CONVERT_NO_SUBSET_ARB",
+            "NR4_FULL_SWEEP",
+            "NR5_NEGATIVE_COST_FREEROLL",
+        }
+        _nr2_valid_mode = (
+            cm in {"NR2_PURE_CASH_CONVERT", "NR2_SUBSET_LIQUID_YES_CONVERT", "NR4_FULL_SWEEP", "NR5_NEGATIVE_COST_FREEROLL"}
+            or pure_free_tail
+        )
+        if (
+            _nr2_valid_mode
+            and sl_src in _nr2_allowed_sl
+            and candidate_box.get("neg_risk_augmented") is not True
+            and _sf(candidate_box.get("min_state_net_payoff_usd"), 1.0) > 0.0
+            and 2 <= len(no_legs) <= 15
+            and (len(no_legs) == 2 or verify_multileg_atomicity_or_inventory_cover(harvester, candidate_box))
+        ):
             return None
         if (
             cm == "NR_M1_DEAD_SEED_OVERROUND"
@@ -1099,6 +1268,7 @@ def check_strict_pure_riskless_candidate_gate(
         "TW1_COUNTING_TRUNCATION_AND_BOX",
         "XV_SUBSET_NO_2LEG_BOX",
         "B3_BARRIER_MONO_BOX",
+        "CM_B3_PYTH_BARRIER_BOX",
         "V7_MBKT_INTERVAL_PARTITION",
         "V7_FRECHET_POLYTOPE_ARB",
         "GAS_CROSS_HORIZON_AND_LADDER_R0",
@@ -2323,6 +2493,7 @@ STANDING_MANDATE_R0_BOX_SLEEVES: frozenset[str] = frozenset(
         "XV_SUBSET_NO_2LEG_BOX",
         "MKR_REWARD_COMPLETE_SET_SHIELD",
         "B3_BARRIER_MONO_BOX",
+        "CM_B3_PYTH_BARRIER_BOX",
         "V7_MBKT_INTERVAL_PARTITION",
         "V7_FRECHET_POLYTOPE_ARB",
         "V7_POLYTOPE_LP_ARB",
@@ -2331,14 +2502,478 @@ STANDING_MANDATE_R0_BOX_SLEEVES: frozenset[str] = frozenset(
     }
 )
 
-GUARDED_R1_CANARY_SLEEVES: frozenset[str] = frozenset(
-    {
-        "S2_EXACT_TWAP_LOCK",
-        "S2_RTDS_EXACT_TWAP_INTEGRATOR",
-        "SP2_NBA_ENDGAME_LOCK",
-        "B2_BARRIER_NO_LOCK",
-    }
+from src.polymarket_research.sleeve_registry import (
+    DOMAIN_B_REBATE_MAKER_SLEEVES,
+    FAML_LIQUIDITY_REWARDS_SLEEVES,
+    GUARDED_R1_CANARY_SLEEVES,
+    MANAGED_BOUNDED_RISK_SLEEVES,
+    R1_AND_FAML_MANAGED_SLEEVES,
 )
+
+SP2_MULTISPORT_TAGS: frozenset[str] = frozenset({"NBA", "NHL", "NFL", "CFB", "NCAAB"})
+_SP2_SPORT_SCAN_ORDER: Tuple[str, ...] = ("NCAAB", "NBA", "NHL", "NFL", "CFB")
+
+
+def _extract_sp2_sport_tag(
+    rec: Optional[Mapping[str, Any]],
+    fallback_sport: str = "",
+) -> str:
+    """
+    Extracts canonical SP2 sport tag (`NBA`, `NHL`, `NFL`, `CFB`, `NCAAB`) from a
+    candidate box, live position, or closed position record.
+    Checks `NCAAB` before `NBA` to prevent substring collision.
+    """
+    cand_vals: List[str] = []
+    if isinstance(rec, Mapping):
+        for k in ("sport", "sport_tag", "asset"):
+            v = str(rec.get(k) or "").strip().upper()
+            if v:
+                cand_vals.append(v)
+        extra_m = rec.get("extra")
+        if isinstance(extra_m, Mapping):
+            for k in ("sport", "sport_tag", "asset"):
+                v = str(extra_m.get(k) or "").strip().upper()
+                if v:
+                    cand_vals.append(v)
+    if fallback_sport:
+        cand_vals.append(str(fallback_sport).strip().upper())
+
+    for v in cand_vals:
+        if v in SP2_MULTISPORT_TAGS:
+            return v
+        if v in {"CBB", "NCAA-CBB", "NCAAM", "MENS-COLLEGE-BASKETBALL"}:
+            return "NCAAB"
+        if v in {"NCAAF", "COLLEGE-FOOTBALL"}:
+            return "CFB"
+
+    if isinstance(rec, Mapping):
+        blob = " ".join(
+            str(rec.get(k) or "")
+            for k in ("dedupe_key", "trade_id", "box_id", "regime", "leg_a_label", "slug")
+        ).upper()
+        for sp_t in _SP2_SPORT_SCAN_ORDER:
+            if (
+                f"_{sp_t}_" in blob
+                or blob.startswith(f"{sp_t}_")
+                or blob.startswith(f"{sp_t} ")
+                or f" {sp_t} " in blob
+                or f"SP2_{sp_t}" in blob
+                or f"LIVE_{sp_t}_" in blob
+            ):
+                return sp_t
+        sl_r = str(rec.get("sleeve") or rec.get("sleeve_source") or "").strip().upper()
+        if sl_r == "SP2_NBA_ENDGAME_LOCK" and not cand_vals:
+            return "NBA"
+    return ""
+
+
+def _is_verified_filled_live_closed_record(cp: Mapping[str, Any]) -> bool:
+    """
+    Returns True iff a `closed_positions` entry represents a real filled trade
+    (filtering out `NOT_EXECUTED`, zero-fill/cancelled, phantom zero-cash, and flat records).
+    """
+    st_u = str(cp.get("status") or "").strip().upper()
+    if st_u in {"NOT_EXECUTED", "CANCELLED", "CANCELED", "EXPIRED", "UNFILLED", "ZERO_FILL"}:
+        return False
+    if str(cp.get("exit_decomposition_bucket") or "").strip().upper() == "NOT_EXECUTED":
+        return False
+    if "notional_usd" in cp and cp.get("notional_usd") is not None:
+        if _sf(cp.get("notional_usd"), 0.0) <= 0.01:
+            return False
+    for sh_k in ("filled_shares", "entry_shares", "shares"):
+        if sh_k in cp and cp.get(sh_k) is not None and _sf(cp.get(sh_k), 0.0) <= 0.01:
+            return False
+    try:
+        from src.polymarket_research.riskless_protocol_v2_expansion import (
+            is_phantom_zero_cash_matched_exit_record,
+        )
+        if is_phantom_zero_cash_matched_exit_record(cp):
+            return False
+    except Exception:
+        pass
+    net_p = _sf(cp.get("net_pnl_usd"), 0.0)
+    if cp.get("won") is None and abs(net_p) <= 1e-6:
+        return False
+    return True
+
+
+def _resolve_live_sleeve_reset_map(
+    harvester: Any,
+    cfg: Mapping[str, Any],
+) -> Mapping[str, Any]:
+    _harv_rb_ov = getattr(harvester, "_riskless_boxes_cfg", None)
+    if (
+        bool(getattr(harvester, "dry_run", False))
+        and isinstance(_harv_rb_ov, Mapping)
+        and "live_sleeve_reset_entry_ts" not in _harv_rb_ov
+    ):
+        return {}
+    raw_rst = cfg.get("live_sleeve_reset_entry_ts")
+    return raw_rst if isinstance(raw_rst, Mapping) else {}
+
+
+def evaluate_sp2_per_sport_kill_switch(
+    harvester: Any,
+    rb_cfg: Optional[Mapping[str, Any]] = None,
+    *,
+    sport: str = "",
+    now_ts: Optional[float] = None,
+) -> Optional[str]:
+    """
+    Dominus v12.4 Per-Sport UTC & Initial-Probation Kill Switch for Multi-Sport `SP2`:
+      - Halts ONLY the affected sport adapter (`NBA`, `NHL`, `NFL`, `CFB`, `NCAAB`) while
+        keeping all other sports and pure-R0 sleeves running uninterrupted!
+      - Triggers if that individual sport suffers:
+          1. `>= 2` settled losses on the current UTC calendar day, OR
+          2. `>= 2` settled losses within its first `15` verified live trades.
+      - Returns `None` if healthy, or a deterministic veto reason string if tripped.
+    """
+    sp_u = _extract_sp2_sport_tag({"sport": sport}, fallback_sport=sport)
+    if not sp_u or sp_u not in SP2_MULTISPORT_TAGS:
+        return None
+    cfg = rb_cfg if isinstance(rb_cfg, Mapping) else {}
+    now_f = float(time.time() if now_ts is None else now_ts)
+    today_utc = datetime.fromtimestamp(now_f, tz=timezone.utc).strftime("%Y-%m-%d")
+    max_daily_sport_losses = max(1, int(_sf(cfg.get("sp2_max_daily_losses_per_sport"), 2.0)))
+    probation_window = max(1, int(_sf(cfg.get("sp2_sport_probation_trades"), 15.0)))
+    max_probation_losses = max(1, int(_sf(cfg.get("sp2_sport_probation_max_losses"), 2.0)))
+
+    rst_map = _resolve_live_sleeve_reset_map(harvester, cfg)
+    rst_ts = max(
+        _sf(rst_map.get("SP2_NBA_ENDGAME_LOCK"), 0.0),
+        _sf(rst_map.get(f"SP2_{sp_u}"), 0.0),
+    )
+
+    daily_losses = 0
+    sport_outcomes: List[bool] = []
+    for cp in (getattr(harvester, "closed_positions", None) or ()):
+        if not isinstance(cp, Mapping):
+            continue
+        cp_sl = str(cp.get("sleeve") or cp.get("sleeve_source") or "").strip().upper()
+        if cp_sl != "SP2_NBA_ENDGAME_LOCK":
+            continue
+        if not _is_verified_filled_live_closed_record(cp):
+            continue
+        ent_ts = _sf(cp.get("entry_ts"), 0.0)
+        if rst_ts > 0.0 and 0.0 < ent_ts < rst_ts:
+            continue
+        cp_sp = _extract_sp2_sport_tag(cp)
+        if cp_sp != sp_u:
+            continue
+        pnl = _sf(cp.get("net_pnl_usd"), 0.0)
+        is_loss = bool(pnl < -1e-6 or cp.get("won") is False)
+        sport_outcomes.append(not is_loss)
+        rec_day, _ = _closed_record_utc_date_and_ts(cp)
+        if rec_day == today_utc and is_loss:
+            daily_losses += 1
+
+    if daily_losses >= max_daily_sport_losses:
+        return f"SP2_SPORT_DAILY_LOSS_KILL_SWITCH:{sp_u}:losses={daily_losses}/{max_daily_sport_losses}:{today_utc}"
+
+    first_n = sport_outcomes[:probation_window]
+    probation_losses = sum(1 for won_flag in first_n if not won_flag)
+    if probation_losses >= max_probation_losses:
+        return f"SP2_SPORT_PROBATION_KILL_SWITCH:{sp_u}:losses={probation_losses}/{max_probation_losses}:n={len(first_n)}"
+    return None
+
+
+def compute_evidence_gated_r1_clip_cap_usd(
+    harvester: Any,
+    sleeve: str,
+    reconciled_nav_usd: float,
+    base_cap_usd: float = 7.50,
+    *,
+    rb_cfg: Optional[Mapping[str, Any]] = None,
+    now_ts: Optional[float] = None,
+) -> float:
+    """
+    Dominus v12.4 Evidence-Gated Auto-Scaling Clip Cap for Guarded R1 (`B2_BARRIER_NO_LOCK`,
+    `SP2_NBA_ENDGAME_LOCK`):
+      - Counts verified live `closed_positions` wins & losses for the sleeve (ignoring zero-fill/flat):
+          * Default (e.g. today `11W/0L` @ `$211`): stays strictly at `base_cap_usd` (`$7.50`).
+          * `wins >= 20`, `losses <= 1`, `nav >= $350.0`: unlocks up to `min($15.0, nav * 0.035)`.
+          * `wins >= 30`, `losses <= 1`, `nav >= $500.0`: unlocks up to `min($25.0, nav * 0.035)`.
+          * `wins >= 50`, `losses <= 2`, `nav >= $1,000.0`: unlocks up to `min($50.0, nav * 0.035)`.
+      - Strictly fail-closed:
+          * If trailing `10` verified filled trades have `< 85%` win rate (`>= 2` losses in last `10`),
+            clamps back to `base_cap_usd` (`$7.50`).
+          * If the daily R1 loss breaker is tripped, clamps back to `base_cap_usd` (`$7.50`).
+          * Always strictly bounded by `D-007 <= 15.0%` NAV.
+    """
+    base_f = _sf(base_cap_usd, 7.50)
+    if base_f <= 0.0:
+        base_f = 7.50
+    base_f = round(base_f, 2)
+    nav_f = _sf(reconciled_nav_usd, 0.0)
+    sl_u = str(sleeve or "").strip().upper()
+    if sl_u not in {"B2_BARRIER_NO_LOCK", "SP2_NBA_ENDGAME_LOCK"} or nav_f < 350.0:
+        return base_f
+
+    cfg_eff: Mapping[str, Any]
+    if isinstance(rb_cfg, Mapping):
+        cfg_eff = rb_cfg
+    else:
+        _hv_ov = getattr(harvester, "_riskless_boxes_cfg", None)
+        cfg_eff = _hv_ov if isinstance(_hv_ov, Mapping) else {}
+
+    # Fail-closed if the daily R1 loss breaker is tripped for this sleeve.
+    if evaluate_r1_and_faml_daily_loss_breaker(harvester, cfg_eff, sleeve=sl_u, now_ts=now_ts) is not None:
+        return base_f
+
+    rst_map = _resolve_live_sleeve_reset_map(harvester, cfg_eff)
+    rst_ts = _sf(rst_map.get(sl_u), 0.0)
+
+    outcomes: List[bool] = []
+    for cp in (getattr(harvester, "closed_positions", None) or ()):
+        if not isinstance(cp, Mapping):
+            continue
+        cp_sl = str(cp.get("sleeve") or cp.get("sleeve_source") or "").strip().upper()
+        if cp_sl != sl_u:
+            continue
+        if not _is_verified_filled_live_closed_record(cp):
+            continue
+        ent_ts = _sf(cp.get("entry_ts"), 0.0)
+        if rst_ts > 0.0 and 0.0 < ent_ts < rst_ts:
+            continue
+        pnl = _sf(cp.get("net_pnl_usd"), 0.0)
+        is_win = bool(cp.get("won")) if cp.get("won") is not None else (pnl > 1e-6)
+        outcomes.append(is_win)
+
+    wins = sum(1 for w in outcomes if w)
+    losses = len(outcomes) - wins
+    if wins < 20:
+        return base_f
+
+    # Fail-closed trailing-10 win-rate guard (`< 85%` WR == `>= 2` losses in last 10 -> revert to base cap).
+    trailing = outcomes[-10:]
+    if len(trailing) >= 10:
+        trailing_wr = sum(1 for w in trailing if w) / float(len(trailing))
+        if trailing_wr < 0.85 - 1e-9:
+            return base_f
+
+    unlocked_cap = base_f
+    if wins >= 50 and losses <= 2 and nav_f >= 1000.0:
+        unlocked_cap = min(50.0, nav_f * 0.035)
+    elif wins >= 30 and losses <= 1 and nav_f >= 500.0:
+        unlocked_cap = min(25.0, nav_f * 0.035)
+    elif wins >= 20 and losses <= 1 and nav_f >= 350.0:
+        unlocked_cap = min(15.0, nav_f * 0.035)
+    else:
+        return base_f
+
+    d007_cap = max(base_f, nav_f * 0.15)
+    return round(max(base_f, min(unlocked_cap, d007_cap)), 2)
+
+
+def _closed_record_utc_date_and_ts(rec: Mapping[str, Any]) -> Tuple[str, float]:
+    """Extracts `(YYYY-MM-DD_utc, unix_ts)` for a closed trade record."""
+    for k in ("exit_ts", "closed_at_ts", "closed_ts", "settled_ts", "entry_ts"):
+        v = _sf(rec.get(k), 0.0)
+        if v > 1_000_000_000.0:
+            return datetime.fromtimestamp(v, tz=timezone.utc).strftime("%Y-%m-%d"), v
+    for k in ("settled_at_utc", "closed_utc", "exit_time_utc", "entry_time_utc"):
+        raw = str(rec.get(k) or "").strip()
+        if len(raw) >= 10 and raw[4:5] == "-" and raw[7:8] == "-":
+            try:
+                iso = raw[:-1] + "+00:00" if raw.endswith("Z") else raw
+                dt = datetime.fromisoformat(iso)
+                if dt.tzinfo is None:
+                    dt = dt.replace(tzinfo=timezone.utc)
+                return dt.astimezone(timezone.utc).strftime("%Y-%m-%d"), dt.timestamp()
+            except ValueError:
+                return raw[:10], 0.0
+    return "", 0.0
+
+
+def evaluate_r1_and_faml_daily_loss_breaker(
+    harvester: Any,
+    rb_cfg: Optional[Mapping[str, Any]],
+    *,
+    sleeve: str = "",
+    now_ts: Optional[float] = None,
+    sport: str = "",
+    include_open_risk: bool = True,
+    candidate_notional_usd: float = 0.0,
+) -> Optional[str]:
+    """
+    PCL-030 Unified UTC Daily Loss Circuit Breaker for Guarded R1 (`S2`/`SP2`/`B2`) & `Fam L` (`LP_2A`),
+    extended in v12.4 with the isolated per-sport kill switch for Multi-Sport `SP2`
+    (`NBA`, `NHL`, `NFL`, `CFB`, `NCAAB`: `>= 2` UTC-day losses OR `>= 2` losses in first `15` trades
+    halts ONLY that individual sport adapter while keeping other sports & pure-R0 running).
+    Replaces 1-loss permanent auto-disarm with a strict daily UTC drawdown cap that halts ONLY
+    `R1` and `Fam L` entries until UTC midnight while preserving pure-`R0` execution 100%.
+    Returns `None` if within daily risk budget, or a deterministic veto reason string if breached.
+    """
+    cfg = rb_cfg if isinstance(rb_cfg, Mapping) else {}
+    now_f = float(time.time() if now_ts is None else now_ts)
+    today_utc = datetime.fromtimestamp(now_f, tz=timezone.utc).strftime("%Y-%m-%d")
+    sl_u = str(sleeve or "").strip().upper()
+    if sl_u == "SP2_NBA_ENDGAME_LOCK" and str(sport or "").strip():
+        _sp2_sport_veto = evaluate_sp2_per_sport_kill_switch(
+            harvester, cfg, sport=sport, now_ts=now_f
+        )
+        if _sp2_sport_veto is not None:
+            return _sp2_sport_veto
+    isolate_buckets = bool(cfg.get("isolate_faml_and_r1_daily_loss_breakers", False))
+    is_faml_req = sl_u in FAML_LIQUIDITY_REWARDS_SLEEVES
+    is_domb_req = sl_u in DOMAIN_B_REBATE_MAKER_SLEEVES
+    from src.polymarket_research.execution_control_plane import compute_nav_proportional_scaling_envelope
+
+    _nav_brk_f = max(
+        _sf(getattr(harvester, "reconciled_nav_usd", None), 0.0),
+        _sf(getattr(harvester, "total_account_equity", None), 0.0),
+        _sf(getattr(harvester, "_last_known_collateral", None), 0.0),
+        _sf(getattr(harvester, "live_bankroll", None), 0.0),
+    )
+    _brk_env = compute_nav_proportional_scaling_envelope(_nav_brk_f, cfg)
+    _lp_sev_strike_usd = float(_brk_env["lp2a_severe_scratch_strike_usd"])
+    if is_domb_req:
+        # Phase 2 P0-12 / PCL-036: Domain B Rebate Maker isolated NAV-proportional daily loss breaker
+        bucket_sleeves: frozenset[str] = DOMAIN_B_REBATE_MAKER_SLEEVES
+        max_net_dd = float(_brk_env["domain_b_daily_net_loss_usd"])
+        max_gross_loss = float(_brk_env["domain_b_daily_gross_loss_usd"])
+        max_losses_per_sl = max(
+            1,
+            int(_sf(cfg.get("domain_b_rebate_maker_max_daily_losses"), 3.0)),
+        )
+        bucket_pfx = "DOMAIN_B"
+    elif isolate_buckets and sl_u:
+        if is_faml_req:
+            bucket_sleeves = FAML_LIQUIDITY_REWARDS_SLEEVES
+            max_net_dd = float(_brk_env["faml_daily_net_loss_usd"])
+            max_gross_loss = float(_brk_env["faml_daily_gross_loss_usd"])
+            max_losses_per_sl = max(1, int(_sf(cfg.get("faml_max_daily_losses_per_sleeve"), _sf(cfg.get("r1_max_daily_losses_per_sleeve"), 3.0))))
+            bucket_pfx = "FAML"
+        else:
+            bucket_sleeves = GUARDED_R1_CANARY_SLEEVES
+            max_net_dd = float(_brk_env["r1_daily_net_loss_usd"])
+            max_gross_loss = float(_brk_env["r1_daily_gross_loss_usd"])
+            max_losses_per_sl = max(1, int(_sf(cfg.get("r1_max_daily_losses_per_sleeve"), 3.0)))
+            bucket_pfx = "R1"
+    else:
+        bucket_sleeves = MANAGED_BOUNDED_RISK_SLEEVES
+        max_net_dd = float(_brk_env["r1_daily_net_loss_usd"])
+        max_gross_loss = float(_brk_env["r1_daily_gross_loss_usd"])
+        max_losses_per_sl = max(1, int(_sf(cfg.get("r1_max_daily_losses_per_sleeve"), 3.0)))
+        bucket_pfx = "R1"
+    _harv_rb_ov = getattr(harvester, "_riskless_boxes_cfg", None)
+    if (
+        bool(getattr(harvester, "dry_run", False))
+        and isinstance(_harv_rb_ov, Mapping)
+        and "live_sleeve_reset_entry_ts" not in _harv_rb_ov
+    ):
+        rst_map: Mapping[str, Any] = {}
+    else:
+        rst_map = cfg.get("live_sleeve_reset_entry_ts") if isinstance(cfg.get("live_sleeve_reset_entry_ts"), Mapping) else {}
+
+    daily_net_pnl = 0.0
+    daily_gross_loss = 0.0
+    losses_by_sleeve: Dict[str, int] = {}
+    for cp in (getattr(harvester, "closed_positions", None) or ()):
+        if not isinstance(cp, Mapping):
+            continue
+        cp_sl = str(cp.get("sleeve") or cp.get("sleeve_source") or "").strip().upper()
+        if cp_sl not in bucket_sleeves:
+            continue
+        _cp_st_u = str(cp.get("status") or "").strip().upper()
+        if (
+            _cp_st_u in {"NOT_EXECUTED", "CANCELLED", "CANCELED", "EXPIRED", "UNFILLED", "ZERO_FILL"}
+            or str(cp.get("exit_decomposition_bucket") or "").strip().upper() == "NOT_EXECUTED"
+            or ("notional_usd" in cp and cp.get("notional_usd") is not None and _sf(cp.get("notional_usd"), 0.0) <= 0.01)
+        ):
+            continue
+        rst_ts = _sf(rst_map.get(cp_sl), 0.0)
+        ent_ts = _sf(cp.get("entry_ts"), 0.0)
+        if rst_ts > 0.0 and 0.0 < ent_ts < rst_ts:
+            continue
+        rec_day, _ = _closed_record_utc_date_and_ts(cp)
+        if rec_day != today_utc:
+            continue
+        pnl = _sf(cp.get("net_pnl_usd"), 0.0)
+        daily_net_pnl += pnl
+        if pnl < -1e-6 or cp.get("won") is False:
+            daily_gross_loss += abs(min(0.0, pnl))
+            # v10.24: Every penny of LP_2A scratch counts toward daily_net_pnl & daily_gross_loss ($7.50/$12.00),
+            # while only severe LP_2A scratches (<=-$1.25) count toward the 3-strike sleeve kill so normal ~$0.60
+            # unwind scratches never halt 24/7 $200-$500/day reward harvesting. Directional R1 (S2/SP2/B2) stays strict.
+            if cp_sl != "LP_2A_COVER_FLOOR_COMPLETE_SET" or pnl <= -_lp_sev_strike_usd:
+                losses_by_sleeve[cp_sl] = losses_by_sleeve.get(cp_sl, 0) + 1
+
+    # v11.7 / v12.3: Credit verified same-UTC-day official Polymarket LP rewards into isolated Fam L net PnL
+    # (LP_2A revenue is paid via Polymarket LP rewards while closed_positions captures inventory scratches;
+    # gross_loss ($12.00) and severe-loss count (3 strikes) hard caps remain 100% unconditional!).
+    # v12.3 Bug #2 fix: When a midday `live_sleeve_reset_entry_ts` falls on `today_utc`, full-day cumulative
+    # `official_lp_rewards_today_usd` includes pre-reset rewards earned before the reset and must NEVER mask
+    # post-reset drawdowns. Only credit the post-reset delta when an explicit `official_lp_rewards_at_reset_usd`
+    # baseline is present (`>= 0.0`); otherwise credit `0.0` until UTC midnight clears the intraday reset.
+    if isolate_buckets and is_faml_req:
+        _off_rew_ts = str(getattr(harvester, "official_lp_rewards_updated_utc", "") or "")
+        _off_rew_today = _sf(getattr(harvester, "official_lp_rewards_today_usd", 0.0), 0.0)
+        if _off_rew_today > 0.0 and _off_rew_ts.startswith(today_utc):
+            _has_same_day_reset = False
+            for _bsl in bucket_sleeves:
+                _brst = _sf(rst_map.get(_bsl), 0.0)
+                if _brst > 0.0:
+                    try:
+                        if datetime.fromtimestamp(_brst, tz=timezone.utc).strftime("%Y-%m-%d") == today_utc:
+                            _has_same_day_reset = True
+                            break
+                    except (OSError, OverflowError, ValueError):
+                        pass
+            if _has_same_day_reset:
+                _raw_rst_base = getattr(harvester, "official_lp_rewards_at_reset_usd", None)
+                if _raw_rst_base is not None and not isinstance(_raw_rst_base, bool):
+                    _rst_base = _sf(_raw_rst_base, -1.0)
+                    if _rst_base >= 0.0:
+                        daily_net_pnl += max(0.0, _off_rew_today - _rst_base)
+            else:
+                daily_net_pnl += _off_rew_today
+
+    net_dd = max(0.0, -daily_net_pnl)
+    if net_dd >= max_net_dd - 1e-9:
+        return f"{bucket_pfx}_DAILY_LOSS_CAP_REACHED:{sl_u or 'PORTFOLIO'}:dd={net_dd:.2f}/{max_net_dd:.2f}:{today_utc}"
+    if daily_gross_loss >= max_gross_loss - 1e-9:
+        return f"{bucket_pfx}_DAILY_GROSS_LOSS_CAP_REACHED:{sl_u or 'PORTFOLIO'}:gross={daily_gross_loss:.2f}/{max_gross_loss:.2f}:{today_utc}"
+    if sl_u and losses_by_sleeve.get(sl_u, 0) >= max_losses_per_sl:
+        return f"{bucket_pfx}_DAILY_SLEEVE_LOSS_COUNT_CAP:{sl_u}:losses={losses_by_sleeve[sl_u]}/{max_losses_per_sl}:{today_utc}"
+    # Phase 0 P0-5 / v13.1.1: Entry-admission guard against stacked unsettled R1 open exposure
+    # blowing past daily loss tolerance in one game/candle. Must ONLY gate new entries
+    # (`include_open_risk=True`) — never already-resting orders (`include_open_risk=False`),
+    # otherwise concurrent S2/B2/SP2 maker quotes mutually self-cancel 50ms after posting!
+    if include_open_risk and bucket_pfx == "R1" and sl_u in GUARDED_R1_CANARY_SLEEVES:
+        open_r1_risk_usd = 0.0
+        for _ap_r1 in list((getattr(harvester, "active_positions", None) or {}).values()):
+            if not isinstance(_ap_r1, Mapping):
+                continue
+            _ap_sl = str(_ap_r1.get("sleeve") or _ap_r1.get("sleeve_source") or "").strip().upper()
+            if _ap_sl in GUARDED_R1_CANARY_SLEEVES:
+                open_r1_risk_usd += max(0.0, _sf(_ap_r1.get("remaining_cost_basis", _ap_r1.get("cost_basis_usd", _ap_r1.get("notional_usd"))), 0.0))
+        _pi_map_r1 = getattr(harvester, "pending_entry_intents", None) or {}
+        for _pi_r1 in list(_pi_map_r1.values()):
+            if not isinstance(_pi_r1, Mapping):
+                continue
+            _pi_sl = str(_pi_r1.get("sleeve") or _pi_r1.get("sleeve_source") or "").strip().upper()
+            if _pi_sl in GUARDED_R1_CANARY_SLEEVES:
+                _is_resting_maker_r1 = bool(
+                    _pi_r1.get("live_maker_anchor_inflight")
+                    or ("matched_notional_usd" in _pi_r1)
+                    or ("posted_notional_usd" in _pi_r1)
+                )
+                if _is_resting_maker_r1:
+                    # Unfilled resting maker quotes carry $0.00 market risk; count only filled shares.
+                    open_r1_risk_usd += max(0.0, _sf(_pi_r1.get("matched_notional_usd"), 0.0))
+                else:
+                    open_r1_risk_usd += max(0.0, _sf(_pi_r1.get("reserved_usd", _pi_r1.get("notional_usd")), 0.0))
+        _prepost_r1_map = getattr(harvester, "_prepost_r1_reserved_usd", None)
+        if isinstance(_prepost_r1_map, Mapping):
+            for _pp_iid, _pp_usd in list(_prepost_r1_map.items()):
+                if _pp_iid not in _pi_map_r1:
+                    open_r1_risk_usd += max(0.0, _sf(_pp_usd, 0.0))
+        _cand_r1_add = max(0.0, _sf(candidate_notional_usd, 0.0))
+        _proj_r1_risk = open_r1_risk_usd + _cand_r1_add
+        if _proj_r1_risk > 0.0 and (net_dd + _proj_r1_risk) >= max_gross_loss - 1e-9:
+            return f"R1_OPEN_RISK_PLUS_DD_CAP_REACHED:{sl_u}:open={_proj_r1_risk:.2f}+dd={net_dd:.2f}/{max_gross_loss:.2f}:{today_utc}"
+    return None
 
 HEALTHY_R0_DECOUPLED_SLEEVES: frozenset[str] = frozenset(
     {
@@ -2363,6 +2998,7 @@ HEALTHY_R0_DECOUPLED_SLEEVES: frozenset[str] = frozenset(
         "TW1_COUNTING_TRUNCATION_AND_BOX",
         "XV_SUBSET_NO_2LEG_BOX",
         "B3_BARRIER_MONO_BOX",
+        "CM_B3_PYTH_BARRIER_BOX",
         "V7_MBKT_INTERVAL_PARTITION",
         "V7_FRECHET_POLYTOPE_ARB",
         "V7_POLYTOPE_LP_ARB",
@@ -2383,6 +3019,7 @@ INVENTORY_BACKED_MAKER_R0_SLEEVES: frozenset[str] = frozenset(
         "LP1_CROSS_MARKET_PARTITION_IMPLICATION_BOX",
         "FED1_CENTRAL_BANK_LP_BOX",
         "B3_BARRIER_MONO_BOX",
+        "CM_B3_PYTH_BARRIER_BOX",
         "V7_MBKT_INTERVAL_PARTITION",
         "V7_FRECHET_POLYTOPE_ARB",
         "V7_POLYTOPE_LP_ARB",
@@ -2432,16 +3069,29 @@ def evaluate_sll_maker_r0_graduation_gate(
     dry_run = bool(getattr(harvester, "dry_run", True))
     standing_r0_en = bool(rb_mkr_gov.get("standing_r0_mandate_graduation_enabled", True))
     strict_r0_mkr = bool(rb_mkr_gov.get("strict_pure_riskless_mode", True))
-    if strict_r0_mkr and sl_up in GUARDED_R1_CANARY_SLEEVES:
+    _r1_can_mkr_en = bool(rb_mkr_gov.get("enable_guarded_r1_canaries_live", False))
+    _r1_fill_mkr_en = _r1_can_mkr_en and bool(rb_mkr_gov.get("enable_guarded_r1_fillable_bands", False))
+    _r1_brk_mkr_en = _r1_can_mkr_en and bool(rb_mkr_gov.get("enable_r1_daily_loss_breaker", False))
+    _r1_min_p_mkr = max(0.950, min(0.995, _sf(rb_mkr_gov.get("r1_min_p_model_fillable"), 0.965)))
+    _strict_r1_mkr_blk = strict_r0_mkr and not _r1_can_mkr_en
+    if _strict_r1_mkr_blk and sl_up in GUARDED_R1_CANARY_SLEEVES:
         return False, False, f"PURE_RISKLESS_GUARDED_R1_CANARY_BLOCKED:{sl_up}"
 
     sl_rec_s = by_sl_map.get(sl_u) or {}
     b1_rec_s = by_sl_map.get("BOND1_UMA_RESOLUTION_CARRY") or {}
     lv_c, lv_w, lv_l, lv_pnl = harvester._live_sleeve_graduation_stats(sl_u)
-    if lv_l > 0:
-        return False, False, f"SINGLE_LEG_MAKER_NOT_GRADUATED:{sl_u}"
-    if sl_up in GUARDED_R1_CANARY_SLEEVES and int(sl_rec_s.get("losses", 0) or 0) > 0:
-        return False, False, f"R1_AUTO_DISARMED_ON_LOSS:{sl_up}"
+    if sl_up in GUARDED_R1_CANARY_SLEEVES and _r1_brk_mkr_en:
+        _sp2_sp_mkr = _extract_sp2_sport_tag(candidate_box) if sl_up == "SP2_NBA_ENDGAME_LOCK" else ""
+        _brk_mkr = evaluate_r1_and_faml_daily_loss_breaker(
+            harvester, rb_mkr_gov, sleeve=sl_up, sport=_sp2_sp_mkr
+        )
+        if _brk_mkr is not None:
+            return False, False, _brk_mkr
+    else:
+        if lv_l > 0:
+            return False, False, f"SINGLE_LEG_MAKER_NOT_GRADUATED:{sl_u}"
+        if sl_up in GUARDED_R1_CANARY_SLEEVES and int(sl_rec_s.get("losses", 0) or 0) > 0:
+            return False, False, f"R1_AUTO_DISARMED_ON_LOSS:{sl_up}"
 
     lv_grad8 = lv_l == 0 and lv_c >= 8 and lv_w == lv_c and lv_pnl > 0.0
     lv_no_loss_3 = lv_l == 0 and lv_c >= 3 and lv_w == lv_c and lv_pnl > 0.0
@@ -2481,7 +3131,8 @@ def evaluate_sll_maker_r0_graduation_gate(
     }
     ro_mkr = bool(riskless_only_mode) and not dry_run
     p_mod = float(candidate_box.get("p_model") or 0.0)
-    prob_mkr_ok = not (ro_mkr and sl_u in prob_mkr_sleeves) or p_mod >= 0.999
+    _prob_mkr_floor = _r1_min_p_mkr if (_r1_fill_mkr_en and sl_up in GUARDED_R1_CANARY_SLEEVES) else 0.999
+    prob_mkr_ok = not (ro_mkr and sl_u in prob_mkr_sleeves) or p_mod >= _prob_mkr_floor
 
     is_bounded_floor_mkr = bool(
         not ro_mkr
@@ -2518,9 +3169,10 @@ def evaluate_sll_maker_r0_graduation_gate(
             and (enforce_paused_mkr or no_l_s)
         ):
             return True, True, ""
-        if (not dry_run or enforce_paused_mkr) and no_l_s:
+        if (not dry_run or enforce_paused_mkr) and (no_l_s or (_r1_brk_mkr_en and sl_up in GUARDED_R1_CANARY_SLEEVES)):
             if (
-                sl_u == "MKR_REWARD_COMPLETE_SET_SHIELD"
+                no_l_s
+                and sl_u == "MKR_REWARD_COMPLETE_SET_SHIELD"
                 and bool(rb_mkr_gov.get("enable_mkr_reward_complete_set_shield", True))
                 and p_mod >= 0.9995
                 and (
@@ -2529,22 +3181,29 @@ def evaluate_sll_maker_r0_graduation_gate(
                 )
             ):
                 return True, True, ""
-            if not strict_r0_mkr and sl_u == "SP2_NBA_ENDGAME_LOCK" and p_mod >= 0.9992:
+            if not _strict_r1_mkr_blk and sl_u == "SP2_NBA_ENDGAME_LOCK" and p_mod >= (_r1_min_p_mkr if _r1_fill_mkr_en else 0.999):
                 return True, True, ""
-            if not strict_r0_mkr and sl_u == "B2_BARRIER_NO_LOCK" and p_mod >= 0.9992:
+            if not _strict_r1_mkr_blk and sl_u == "B2_BARRIER_NO_LOCK":
                 _exp_b2_m = _sf(candidate_box.get("expiry_ts"), 0.0)
                 _rem_b2_m = _sf(candidate_box.get("rem_sec"), (_exp_b2_m - time.time()) if _exp_b2_m > 0.0 else 0.0)
-                if 0.0 < _rem_b2_m <= 1200.0:
+                if (
+                    (p_mod >= 0.9992 and 0.0 < _rem_b2_m <= 1200.0)
+                    or (p_mod >= 0.9940 and 0.0 < _rem_b2_m <= 14400.0)
+                    or (_r1_fill_mkr_en and p_mod >= _r1_min_p_mkr and 0.0 < _rem_b2_m <= 36000.0)
+                ):
                     return True, True, ""
             if (
-                not strict_r0_mkr
+                not _strict_r1_mkr_blk
                 and sl_u in {"S2_EXACT_TWAP_LOCK", "S2_RTDS_EXACT_TWAP_INTEGRATOR"}
                 and bool(rb_mkr_gov.get("enable_s2_twap_lock_live", False))
-                and p_mod >= 0.9990
             ):
-                return True, True, ""
+                _s2_mkr_ast = str(candidate_box.get("asset") or "").strip().upper()
+                _s2_mkr_p_min = _r1_min_p_mkr if (_r1_fill_mkr_en and _s2_mkr_ast in {"BTC", "ETH", "SOL", "XRP"}) else (0.990 if _r1_fill_mkr_en else 0.9990)
+                if p_mod >= _s2_mkr_p_min:
+                    return True, True, ""
             if (
-                sl_u == "SP4_SUBPERIOD_CLINCH_AND_PROP_EXPANSION"
+                no_l_s
+                and sl_u == "SP4_SUBPERIOD_CLINCH_AND_PROP_EXPANSION"
                 and p_mod >= 0.9999
                 and candidate_box.get("deterministic_clinch_verified") is True
             ):
@@ -2634,7 +3293,7 @@ def evaluate_sll_maker_r0_graduation_gate(
                     and not dry_run
                     and is_s2_mkr
                     and p_mod >= 0.9985
-                    and (bool(rb_mkr_gov.get("enable_s2_twap_lock_live", True)) or not enforce_paused_mkr)
+                    and (bool(rb_mkr_gov.get("enable_s2_twap_lock_live", False)) or not enforce_paused_mkr)
                 )
                 or (not dry_run and unleashed and (is_wp_mkr or v3_mkr_det) and p_mod >= 0.999)
             )
@@ -2682,12 +3341,18 @@ def evaluate_d1_and_r0_box_graduation_gate(
     paused_set = {str(x).strip().upper() for x in (rb_gov_m.get("paused_riskless_sleeves") or [])}
     dry_run = bool(getattr(harvester, "dry_run", True))
     strict_r0_box = bool(rb_gov_m.get("strict_pure_riskless_mode", True))
-    if strict_r0_box and sl_up in GUARDED_R1_CANARY_SLEEVES:
+    _r1_can_box_en = bool(rb_gov_m.get("enable_guarded_r1_canaries_live", False))
+    _r1_fill_box_en = _r1_can_box_en and bool(rb_gov_m.get("enable_guarded_r1_fillable_bands", False))
+    _r1_brk_box_en = _r1_can_box_en and bool(rb_gov_m.get("enable_r1_daily_loss_breaker", False))
+    _r1_min_p_box = max(0.950, min(0.995, _sf(rb_gov_m.get("r1_min_p_model_fillable"), 0.965)))
+    _strict_r1_box_blk = strict_r0_box and not _r1_can_box_en
+    if _strict_r1_box_blk and sl_up in GUARDED_R1_CANARY_SLEEVES:
         return False, False, f"PURE_RISKLESS_GUARDED_R1_CANARY_BLOCKED:{sl_up}"
     if (enforce_paused_rb or getattr(harvester, "enforce_standing_r0_mandate", False)) and sl_up in paused_set:
         return False, False, f"PAUSED_RISKLESS_SLEEVE:{sl_up}"
     if (
         strict_r0_box
+        and not (_r1_can_box_en and sl_up in GUARDED_R1_CANARY_SLEEVES and sl_up not in paused_set)
         and (enforce_paused_rb or is_unmocked_live_clob_harvester(harvester) or sl_up == "GAS1_AAA_GASOLINE_LOCK")
         and sl_up in PURE_RISKLESS_BLOCKED_SLEEVES
     ):
@@ -2708,22 +3373,39 @@ def evaluate_d1_and_r0_box_graduation_gate(
     )
     lv_c, lv_w, lv_l, lv_pnl = harvester._live_sleeve_graduation_stats(sl_up)
     sl_rec_top = by_sl_map.get(sl_up) or by_sl_map.get(sl_raw) or {}
-    if sl_up in GUARDED_R1_CANARY_SLEEVES and (lv_l > 0 or int(sl_rec_top.get("losses", 0) or 0) > 0):
-        return False, False, f"R1_AUTO_DISARMED_ON_LOSS:{sl_up}"
+    if sl_up in GUARDED_R1_CANARY_SLEEVES:
+        if _r1_brk_box_en:
+            _sp2_sp_box = (
+                _extract_sp2_sport_tag(candidate_box, fallback_sport=cand_asset)
+                if sl_up == "SP2_NBA_ENDGAME_LOCK"
+                else ""
+            )
+            _brk_box = evaluate_r1_and_faml_daily_loss_breaker(
+                harvester, rb_gov_m, sleeve=sl_up, now_ts=now_ts, sport=_sp2_sp_box
+            )
+            if _brk_box is not None:
+                return False, False, _brk_box
+        elif lv_l > 0 or int(sl_rec_top.get("losses", 0) or 0) > 0:
+            return False, False, f"R1_AUTO_DISARMED_ON_LOSS:{sl_up}"
     mandate_r0_ok = bool(standing_r0_live and sl_up in STANDING_MANDATE_R0_BOX_SLEEVES and lv_l == 0 and lv_pnl >= 0.0)
     r1_canary_mandate_ok = bool(
-        not strict_r0_box
+        not _strict_r1_box_blk
         and standing_r0_live
         and sl_up in GUARDED_R1_CANARY_SLEEVES
-        and lv_l == 0
-        and lv_pnl >= 0.0
-        and int(sl_rec_top.get("losses", 0) or 0) == 0
+        and (_r1_brk_box_en or (lv_l == 0 and lv_pnl >= 0.0 and int(sl_rec_top.get("losses", 0) or 0) == 0))
     )
 
     if box_type == "DOMINANCE":
         d1_core_ok = mandate_r0_ok or _shadow_grad8_ok(by_sl_map.get("D1_SAME_ORACLE_DOMINANCE_BOX") or {})
         d1_quiet_ok = sl_up == "D1_QUIET_BOOK_BOX" and (mandate_r0_ok or _shadow_grad8_ok(by_sl_map.get("D1_QUIET_BOOK_BOX") or {}))
-        if not (d1_core_ok or d1_quiet_ok or ft_cert_2l):
+        d1_asset_ok = bool(
+            cand_asset
+            and sl_up == "D1_SAME_ORACLE_DOMINANCE_BOX"
+            and _shadow_grad8_ok(by_da_map.get(cand_asset) or {})
+            and lv_l == 0
+            and lv_pnl >= 0.0
+        )
+        if not (d1_core_ok or d1_quiet_ok or d1_asset_ok or ft_cert_2l):
             return False, False, "D1_NOT_YET_8_OF_8_GRADUATED"
         if cand_asset in exp_d1:
             da_rec = by_da_map.get(cand_asset) or {}
@@ -2815,7 +3497,8 @@ def evaluate_d1_and_r0_box_graduation_gate(
     }
     ro_sll = bool(riskless_only_mode) and not dry_run
     pm_raw_sll = float(candidate_box.get("p_model") or 0.0)
-    prob_sll_ok = not (ro_sll and box_type == "SINGLE_LEG_LOCK" and sl_u in prob_sll_sleeves) or pm_raw_sll >= 0.999
+    _prob_sll_floor = _r1_min_p_box if (_r1_fill_box_en and sl_up in GUARDED_R1_CANARY_SLEEVES) else 0.999
+    prob_sll_ok = not (ro_sll and box_type == "SINGLE_LEG_LOCK" and sl_u in prob_sll_sleeves) or pm_raw_sll >= _prob_sll_floor
 
     cand_rem_zf = float(candidate_box.get("expiry_ts") or 0.0) - now_ts
     c_net = float(candidate_box.get("box_cost_net") or 1.0)
@@ -2878,10 +3561,36 @@ def evaluate_d1_and_r0_box_graduation_gate(
             or (
                 r1_canary_mandate_ok
                 and box_type == "SINGLE_LEG_LOCK"
-                and _sh_zero_loss
+                and (_r1_brk_box_en or _sh_zero_loss)
                 and (
-                    (sl_u == "SP2_NBA_ENDGAME_LOCK" and pm_raw_sll >= 0.9992 and c_net <= 0.990)
-                    or (sl_u == "B2_BARRIER_NO_LOCK" and pm_raw_sll >= 0.9992 and 0.0 < cand_rem_zf <= 1200.0 and c_net <= 0.993)
+                    (
+                        sl_u == "SP2_NBA_ENDGAME_LOCK"
+                        and (
+                            (pm_raw_sll >= 0.999 and c_net <= 0.990)
+                            or (_r1_fill_box_en and pm_raw_sll >= _r1_min_p_box and c_net <= 0.985 and (pm_raw_sll - c_net) >= 0.014)
+                        )
+                    )
+                    or (
+                        sl_u == "B2_BARRIER_NO_LOCK"
+                        and (
+                            (pm_raw_sll >= 0.9992 and 0.0 < cand_rem_zf <= 1200.0 and c_net <= 0.993)
+                            or (_r1_fill_box_en and pm_raw_sll >= _r1_min_p_box and 0.0 < cand_rem_zf <= 36000.0 and c_net <= 0.985 and (pm_raw_sll - c_net) >= 0.014)
+                        )
+                    )
+                    or (
+                        sl_u in {"S2_EXACT_TWAP_LOCK", "S2_RTDS_EXACT_TWAP_INTEGRATOR"}
+                        and bool(rb_gov_m.get("enable_s2_twap_lock_live", False))
+                        and (
+                            (pm_raw_sll >= 0.9990 and c_net <= 0.997)
+                            or (
+                                _r1_fill_box_en
+                                and str(cand_asset or "").strip().upper() in {"BTC", "ETH", "SOL", "XRP"}
+                                and pm_raw_sll >= _r1_min_p_box
+                                and c_net <= 0.985
+                                and (pm_raw_sll - c_net) >= 0.014
+                            )
+                        )
+                    )
                 )
             )
         )
@@ -3002,7 +3711,8 @@ def evaluate_d1_and_r0_box_graduation_gate(
         not strict_r0_box
         and box_type == "SINGLE_LEG_LOCK"
         and sl_u in {"S2_EXACT_TWAP_LOCK", "S2_RTDS_EXACT_TWAP_INTEGRATOR"}
-        and (bool(rb_gov_m.get("enable_s2_twap_lock_live", True)) or not enforce_paused_rb)
+        and bool(rb_gov_m.get("enable_s2_twap_lock_live", False))
+        and (not enforce_paused_rb or sl_up not in paused_set)
         and not dry_run
         and no_loss
         and float(candidate_box.get("p_model") or 0.0) >= 0.9985

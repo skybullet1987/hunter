@@ -1,9 +1,9 @@
 # Deep Research Prompt: `SLEEVE_1_SUBHOURLY_15M` Optimality, Alpha Upgrades & Multi-Asset Expansion (`v3.9.5` Post-Audit Edition)
 
 > Paste everything below the line into your research agent (Gemini Deep Research / OpenAI Deep Research / Claude Research), or run directly in Antigravity with `/boost` or `/goal`.
-> **Attach the freshly regenerated codebase bundles & telemetry** (in order of preference):
-> 1. **If tool allows `> 1 MB` uploads:** `polymarket_full_codebase_v4.txt` (~3.3 MB complete un-stripped codebase)
-> 2. **If tool enforces `< 1 MB` per file:** `polymarket_all_in_one.txt` (`< 1 MB` live v3.9.5 stack) + `polymarket_alpha124_all_in_one.txt` (`~850 KB` 14-sleeve expansion & WFO engines)
+> **Attach the freshly regenerated codebase bundles & telemetry** (in order of preference, noting `< 1 MB` per-file bundle limits are retired per `D-016`):
+> 1. **Full codebase bundle:** `polymarket_full_codebase_v4.txt` (complete un-stripped codebase)
+> 2. **Focused stack bundles:** `polymarket_all_in_one.txt` (live stack) + `polymarket_alpha124_all_in_one.txt` (expansion & WFO engines)
 > 3. **Telemetry & Ledger Context:** `docs/POLYMARKET_EXPERIMENT_GRAVEYARD_AND_LEDGER.md` + `docs/POLYMARKET_RISKLESS_INVENTORY_AND_DEEP_RESEARCH.md` + `config/polymarket_risk_config.json` + `data/polymarket/honest_wfo_results.json`
 
 ---

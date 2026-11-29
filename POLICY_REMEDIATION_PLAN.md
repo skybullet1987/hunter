@@ -1,5 +1,8 @@
 # DOMINUS v5.0 — Surgical Policy, Permission & Owner-Control Remediation Plan (`POLICY_REMEDIATION_PLAN.md`)
 
+> [!NOTE]
+> **Historical Snapshot — Superseded by R3 / `D-010` / `D-016` / `D-017` / `PCL-039` (`2026-11-29`):** Preserved for historical v5.0 remediation provenance. Under active `PCL-039` / R3 policy, `POL-08` (`<1 MB` cap) is retired (`D-016`), `POL-10` VM cost is excluded (`$0.00`), and `unittest` governs QA (`D-010`).
+
 **Campaign:** DOMINUS v5.0 Supreme Profit & Operational Freedom (Phase 1 / Requirement R2)  
 **Auditor:** Agent G (`@policy-auditor` — Policy, Permissions & Owner-Control Auditor)  
 **Audit Timestamp:** 2026-11-11 UTC  

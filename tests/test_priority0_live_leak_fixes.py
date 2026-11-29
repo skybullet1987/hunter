@@ -44,6 +44,8 @@ for _opt_mod, _attrs in (
         sys.modules[_opt_mod] = _m
 
 
+import tests  # noqa: F401
+
 class TestPriority0LiveLeakFixes(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp_dir = tempfile.TemporaryDirectory()
@@ -916,6 +918,23 @@ class TestPriority0LiveLeakFixes(unittest.TestCase):
                     bk_win={"asks": [{"price": "0.977", "size": "20"}]},
                 )
             )
+
+
+_PM_DATA_ISO = None
+
+
+def setUpModule() -> None:
+    global _PM_DATA_ISO
+    import tests as _tests_pkg
+
+    _PM_DATA_ISO = _tests_pkg.PolymarketDataIsolation().enter()
+
+
+def tearDownModule() -> None:
+    global _PM_DATA_ISO
+    if _PM_DATA_ISO is not None:
+        _PM_DATA_ISO.exit()
+        _PM_DATA_ISO = None
 
 
 if __name__ == "__main__":

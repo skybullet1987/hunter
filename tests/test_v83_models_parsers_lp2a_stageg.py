@@ -30,6 +30,14 @@ import time
 import unittest
 from unittest.mock import patch
 
+import sys as _sys
+from pathlib import Path as _Path
+
+_REPO_ROOT_ISO = str(_Path(__file__).resolve().parents[1])
+if _REPO_ROOT_ISO not in _sys.path:
+    _sys.path.insert(0, _REPO_ROOT_ISO)
+import tests  # noqa: F401
+
 from src.paa_os.permissions import PermissionGate
 from src.polymarket_research.alpha_124_shadow_daemon import (
     GLOBAL_GOVERNANCE_MANAGER,
@@ -618,8 +626,25 @@ class TestV83ModelsParsersLp2aStageG(unittest.TestCase):
                 plus_diff = "\n".join("+" + line for line in raw.decode("utf-8", errors="ignore").splitlines())
                 ok, reasons = gate.inspect_candidate_diff([rel], plus_diff)
                 self.assertTrue(ok, msg=f"PermissionGate blocked {rel}: {reasons}")
-        # alpha_124_shadow_daemon.py baseline 901,318 B + <= 5 KB delta (< 906,438 B)
-        self.assertLessEqual(Path("src/polymarket_research/alpha_124_shadow_daemon.py").stat().st_size, 901_318 + 5120)
+        # R3 / F15 / D-016: <1 MB / byte-delta bundle & source size limits removed; verify non-empty
+        self.assertGreater(Path("src/polymarket_research/alpha_124_shadow_daemon.py").stat().st_size, 0)
+
+
+_PM_DATA_ISO = None
+
+
+def setUpModule() -> None:
+    global _PM_DATA_ISO
+    import tests as _tests_pkg
+
+    _PM_DATA_ISO = _tests_pkg.PolymarketDataIsolation().enter()
+
+
+def tearDownModule() -> None:
+    global _PM_DATA_ISO
+    if _PM_DATA_ISO is not None:
+        _PM_DATA_ISO.exit()
+        _PM_DATA_ISO = None
 
 
 if __name__ == "__main__":

@@ -7,6 +7,14 @@ Unit and regression tests for Post-Loss Sizing, Concurrency Exclusion, and Auto-
 4. Dynamic Sizing Verification: Confirms 25% sizing on $169.05 cash yields $42.26 without ghost equity.
 """
 
+import sys as _sys
+from pathlib import Path as _Path
+
+_REPO_ROOT_ISO = str(_Path(__file__).resolve().parents[1])
+if _REPO_ROOT_ISO not in _sys.path:
+    _sys.path.insert(0, _REPO_ROOT_ISO)
+import tests  # noqa: F401
+
 import time
 import pytest
 from unittest.mock import MagicMock, patch

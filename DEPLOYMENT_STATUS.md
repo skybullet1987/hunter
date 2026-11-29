@@ -1,5 +1,8 @@
 # Dominus Deployment Status & Runtime Reality Reconciliation
 
+> [!NOTE]
+> **Historical Snapshot — Superseded by R3 / `D-010` / `D-016` / `D-017` / `PCL-039` (`2026-11-29`):** Preserved as a historical deployment log (`v5.1`–`v9.0`). Under active `PCL-039`, `<1 MB` / `<990 KB` bundle limits are retired (`D-016`), VM costs are excluded (`$0.00`, `D-017`), `Stage G` cross-venue is retired (`D-013`), and `LP_2A`/`S2`/Domain B are paused/retired.
+
 **Reconciled At:** Initial Baseline `2026-11-11 00:26 UTC` | v5.1 Deploy `07:16 UTC` | Wave 3.1 Deploy `2026-11-12 03:31 UTC` | v6.1.2 Deploy `2026-11-13 03:16 UTC` | v8.0 `SCALE` Deploy `2026-11-15 11:24 UTC` | v8.2 `#73`/`#76` Deploy `18:56:05 UTC` | v8.3 Deploy `21:21:42 UTC` | **v9.0 Pure-Riskless Machine Gun Overhaul Deploy (`2026-11-16 00:19:50 UTC`) & Post-Deploy Sync (`2026-11-16 00:47 UTC`)**  
 **Author:** `@infra-release` (v9.0 Phase 2 Step 3 Continuity Update; Prior Baselines by `@live-ops-audit`, `@reliability` & `@ops-release`)  
 **Production Host:** `kraken-finland` (`quant-pipeline-finland.europe-north1-b.c.parnasa-498503.internal`, `/home/skybullet1987/quant_pipeline`)  

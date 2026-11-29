@@ -1,0 +1,35 @@
+[Unit]
+Description=Dominus 20-Track Domain-Separated Read-Only Polymarket Rewards Shadow Arena (Isolated Lab)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/home/skybullet1987/quant_pipeline
+# Strictly READ-ONLY public APIs: NO EnvironmentFile, NO .env, NO signing keys.
+Environment=PYTHONUNBUFFERED=1
+Environment=PYTHONFAULTHANDLER=1
+Environment=UV_USE_IO_URING=0
+Environment=MALLOC_ARENA_MAX=2
+Environment=MALLOC_MMAP_THRESHOLD_=65536
+Environment=MALLOC_TRIM_THRESHOLD_=65536
+# Lowest priority on 2-vCPU / 3,907 MiB swapless host (live harvester + recorders = CPUWeight 1000, alpha124 = 50/OOM 500)
+Nice=15
+CPUWeight=20
+CPUQuota=30%
+IOWeight=20
+OOMScoreAdjust=700
+MemoryHigh=280M
+MemoryMax=340M
+MemorySwapMax=0
+ExecStart=/home/skybullet1987/quant_pipeline/venv/bin/python scripts/shadow_rewards_arena.py --nav 218.31 --refresh-sec 600
+Restart=on-failure
+RestartSec=15
+KillSignal=SIGTERM
+KillMode=process
+TimeoutStopSec=15s
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=default.target

@@ -1,5 +1,8 @@
 # DOMINUS v6.0 — Capital Efficiency, Balance-Sheet & Dynamic Allocator Reassessment (`CAPITAL_EFFICIENCY_REASSESSMENT.md`)
 
+> [!NOTE]
+> **Historical Snapshot — Superseded by R3 / `D-010` / `D-016` / `D-017` / `PCL-039` (`2026-11-29`):** Preserved for historical Nov 11 audit provenance (`$48.70` seed baseline). Under active `PCL-039` / R3 policy, VM infrastructure costs are excluded (`$0.00`) from P&L and hurdles, `<1 MB` bundle caps are retired (`D-016`), and local stdlib `unittest` (`D-010`) governs QA.
+
 **Campaign:** DOMINUS Restriction Register v6.0 Reassessment  
 **Timestamp:** `2026-11-11 UTC`  
 **Core Engine:** [`DynamicMarginalCapitalAllocator`](file:///C:/Users/Anton/source/repos/Dominus/src/polymarket_research/v6_restriction_and_capital_allocator.py#L1261-L1626) & [`run_v6_counterfactual_opportunity_audit.py`](file:///C:/Users/Anton/source/repos/Dominus/scripts/run_v6_counterfactual_opportunity_audit.py)

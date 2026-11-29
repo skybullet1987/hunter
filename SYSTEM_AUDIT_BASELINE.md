@@ -1,5 +1,8 @@
 # DOMINUS — RISKLESS FULL THROTTLE: Phase I Holistic System Audit Baseline (`SYSTEM_AUDIT_BASELINE.md`)
 
+> [!NOTE]
+> **Historical Snapshot — Superseded by R3 / `D-010` / `D-016` / `D-017` / `PCL-039` (`2026-11-29`):** Preserved for historical Nov 11 Phase I audit provenance. Under active `PCL-039`, VM infrastructure costs are excluded (`$0.00`, `D-017`) and `<1 MB` bundle limits are retired (`D-016`).
+
 **Campaign:** DOMINUS — RISKLESS FULL THROTTLE (Phase I / Section 2 Holistic Baseline Audit)  
 **Author:** `@pipeline-shadow` (Agents 1, 8 & 10 Integration Lead)  
 **Audit Timestamp (UTC):** `2026-11-11T17:49:00Z`  

@@ -37,9 +37,8 @@ from src.polymarket_research.cross_venue_riskless_shadow import (
     walk_asks_for_shares,
 )
 
-# Infrastructure burn benchmark from PROJECT_STATE / FULL_THROTTLE_STRATEGY_AND_PROJECTIONS_REPORT:
-# $24.67/month = $0.8223/day = $0.034264/hour.
-KRAKEN_FINLAND_HOURLY_INFRA_USD: float = 0.034264
+# Infrastructure hurdle zeroed per R3 (VM cost removed from profitability calculations).
+KRAKEN_FINLAND_HOURLY_INFRA_USD: float = 0.0
 POLY_RELAYER_V2_MAX_TX_PER_MIN: int = 24
 POLY_RELAYER_MERGE_SETTLE_HOURS: float = 0.005  # ~18 seconds deterministic Polygon finality
 CANONICAL_INFRA_MIN_CLOB_SHARES: float = 5.0
@@ -1191,7 +1190,7 @@ def run_v7_cross_venue_benchmark(
     for nav in capital_tiers_usd:
         nav_f = round(float(nav), 2)
         max_cluster_clip = round(nav_f * 0.15, 2)  # D-007 15% reconciled NAV cap
-        infra_hurdle_bps_hr = round(((KRAKEN_FINLAND_HOURLY_INFRA_USD / max(1.0, nav_f)) * 10_000.0), 4)
+        infra_hurdle_bps_hr = 0.0
         mechanisms: List[Dict[str, Any]] = []
 
         def _add_mech(
@@ -1235,7 +1234,7 @@ def run_v7_cross_venue_benchmark(
                     "net_executable_bps": net_bps,
                     "effective_lockup_hours": round(eff_h, 4),
                     "rodc_bps_per_hr": rodc,
-                    "hurdle_multiple": round(rodc / max(0.01, infra_hurdle_bps_hr), 2),
+                    "hurdle_multiple": 0.0,
                     "d007_admitted": d007_ok,
                     "viable_net_positive": viable,
                     "ca_on_legal_mode": ca_on_legal_mode,

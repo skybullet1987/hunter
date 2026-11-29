@@ -16,6 +16,14 @@ Covers all core invariants and failure modes across `src/paa_os/`:
 
 from __future__ import annotations
 
+import sys as _sys
+from pathlib import Path as _Path
+
+_REPO_ROOT_ISO = str(_Path(__file__).resolve().parents[1])
+if _REPO_ROOT_ISO not in _sys.path:
+    _sys.path.insert(0, _REPO_ROOT_ISO)
+import tests  # noqa: F401
+
 import copy
 import json
 import subprocess
@@ -24,6 +32,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict
+from unittest import mock
 
 import pytest
 
@@ -153,7 +162,8 @@ def test_task_persistence_checkpoint_resumption_no_duplicate_side_effects(tmp_pa
 
     # Director runs cycle -> detects dead PID 99999991 -> reclaims as CHECKPOINTED -> resumes at step_2!
     time.sleep(0.08)
-    cycle = director.run_cycle(max_tasks_per_cycle=2, allow_headless_ai=False, run_proactive_research_if_idle=False)
+    with mock.patch("scripts.paa_autonomous_controller._http_get_json", return_value=[]):
+        cycle = director.run_cycle(max_tasks_per_cycle=2, allow_headless_ai=False, run_proactive_research_if_idle=False)
     assert cycle["recovered_interrupted"]["reclaimed_crashed"] == [t["task_id"]]
 
     final_task = director.db.get_task(t["task_id"])

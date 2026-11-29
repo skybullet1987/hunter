@@ -7,11 +7,10 @@ systemd units, risk config, live v3.9.3 stack, Alpha-124 11-sleeve ecosystem, WF
 live daily projections engine, and unit test suites) Polymarket codebase review bundles:
 
   1. `polymarket_full_codebase_v4.py` & `polymarket_full_codebase_v4.txt`
-     -> Complete 100% un-stripped single-file master codebase (~1.9 MB) with exact 1-based TOC.
+     -> Complete 100% un-stripped single-file master codebase with exact 1-based TOC (unrestricted file size per D-016).
   2. `polymarket_alpha124_all_in_one.py` & `polymarket_alpha124_all_in_one.txt`
-     -> Strictly < 1,000,000 bytes (~420 KB) companion bundle of the Alpha-124 11-Sleeve
-        Expansion + Live Projections + Tests (pairs with `polymarket_all_in_one.txt` < 1 MB
-        for any LLM tool with a 1 MB per-file upload limit).
+     -> Companion bundle of the Alpha-124 11-Sleeve Expansion + Live Projections + Tests
+        (pairs with `polymarket_all_in_one.txt`, unrestricted file size per D-016).
 """
 
 from __future__ import annotations
@@ -58,6 +57,10 @@ CORE_V393_MODULES: List[Tuple[str, str]] = [
     ("src/polymarket_research/latency_trace.py", "Zero-Allocation Hot-Path Microsecond Latency Tracer & Stage Breakdown Telemetry"),
     ("src/polymarket_research/economic_attribution_ledger.py", "Stage B Opportunity Funnel, Sub-ms Competitor Decay Curve & Reconciled Attribution Engine"),
     ("src/polymarket_research/stage_c_zero_loss_velocity.py", "Stage C Pure-Riskless Velocity Recycler, Pre-Split Quarantine & Clinched Dead-Leg Split-to-Sell"),
+    ("src/polymarket_research/execution_control_plane.py", "Unified Execution Control Plane, NAV-Scaled Rollback & R0/R1 Policy Enforcement"),
+    ("src/polymarket_research/sleeve_registry.py", "Canonical Disjoint Sleeve Registry & Riskless/Guarded Classification Metadata"),
+    ("src/polymarket_research/market_math_and_ticks.py", "Canonical V2 Taker Fee Curves, Maker Rebates & Tick Quantization Math"),
+    ("src/polymarket_research/domain_b_rebate_maker_live.py", "Domain B Rebate Maker Live Adapter (Retired per PCL-039)"),
     ("src/polymarket_research/synthetic_maker_quoter.py", "Stage D v5.9.0 Continuous #1 FIFO Synthetic Maker Quoter, Sub-50ms WS Shield & $0.50 Unwind Breaker"),
     ("src/polymarket_research/polymarket_terminal_recorder.py", "Sub-ms Binance/Coinbase/Chainlink-TWAP Shock & Authoritative openPrice SHM Recorder"),
     ("src/polymarket_research/deribit_svi_surface.py", "Deribit SVI Options Volatility Surface & Breeden-Litzenberger Density Engine"),
@@ -91,13 +94,11 @@ ALPHA124_EXPANSION_MODULES: List[Tuple[str, str]] = [
     ("src/polymarket_research/riskless_frontier_v3_engine.py", "Riskless Frontier v3 Engine (NFL Exact Margin/Spread, Subperiod Clinch, Deadline Ladder, Tennis Retirement-Safe Corridor, Multi-Sport Post-Review Clinch)"),
     ("src/polymarket_research/riskless_frontier_v4_engine.py", "Riskless Frontier v4 Evergreen Engine (AFF1 Subperiod Collapse, SOC2 83-State Lattice, NFL_PRP1 Locks, SUM1 Frechet Triangles, CRY_INC1 Binance Inclusion, MKR_LOCK1)"),
     ("src/polymarket_research/alpha_124_shadow_daemon.py", "Unified Multi-Vertical Shadow Daemon (Crypto, Weather METAR/HKO, Pyth Commodities/Metals/Equities, Sports, UMA Bonds, Frontier v2/v3/v4)"),
-    # EXP-316 (isolated separate service) is bundled only in the full codebase (see EXP316_MODULES) to keep
-    # the Alpha-124 companion bundle strictly < 1,000,000 bytes.
+    # EXP-316 (isolated separate service) is bundled in the full codebase (see EXP316_MODULES).
 
     # 6. LIVE DAY-BY-DAY PROJECTIONS & TELEMETRY SCORECARDS
     # (backtest_alpha_124.py, alpha124_status.py, polymarket_daily_projections.py, and
-    # polymarket_scorecard_snapshot.py live in EXP316_MODULES -> polymarket_full_codebase_v4.py
-    # to preserve >= 50 KB safety margin below the 990,000-byte polymarket_alpha124_all_in_one.py cap.)
+    # polymarket_scorecard_snapshot.py live in EXP316_MODULES -> polymarket_full_codebase_v4.py.)
 ]
 
 EXP316_MODULES: List[Tuple[str, str]] = [
@@ -154,6 +155,7 @@ EXP316_MODULES: List[Tuple[str, str]] = [
     ("src/paa_os/zero_trust.py", "PAA Stateless Context & Deterministic Verifier"),
     ("src/paa_os/agent_runtime.py", "PAA Isolated Worker Runtime"),
     ("src/paa_os/builder_and_deployer.py", "PAA Worktree Builder & Canary Deployer"),
+    ("src/paa_os/profit_orchestrator.py", "Dominus Continuous 6-Hour Profit Optimization Orchestrator & Atomic Mission Lock"),
     ("src/ontario_viability/__init__.py", "CA-ON Regulated Venue Viability Package Root"),
     ("src/ontario_viability/models.py", "CA-ON Venue Capability & Fee Models"),
     ("src/ontario_viability/telemetry_store.py", "CA-ON Viability Telemetry Store"),
@@ -177,7 +179,7 @@ EXP316_MODULES: List[Tuple[str, str]] = [
 HARVESTER_TEST_MODULES: List[Tuple[str, str]] = [
     ("tests/test_alpha_124_oracles.py", "Unit Tests: Weather METAR/HKO, Jump-SVI Barrier, Pyth Session/Boxes, NBA Boxes, D1, S2 & Wallet"),
     ("tests/test_polymarket_wfo_5fixes.py", "Unit Tests: WFO 5-Fixes, 95c/98c Two-Tranche Supervisor, Phase-3A/Phase-4 Book Walk & Graduation"),
-    ("tests/test_zero_trust_forensic_audit.py", "Unit Tests: Zero-Trust Forensics, Centralized Risk Config, Deterministic Replay & <1MB Bundle Sync"),
+    ("tests/test_zero_trust_forensic_audit.py", "Unit Tests: Zero-Trust Forensics, Centralized Risk Config, Deterministic Replay & Bundle Sync"),
     ("tests/test_riskless_frontier_v4.py", "Unit Tests: Dynamic-Fee Unblinding & Riskless Frontier v4 Evergreen Sleeves"),
     ("tests/test_v530_forensic_plumbing_fixes.py", "Unit Tests: v5.3.0 Forensic Plumbing & Execution State Machine"),
     ("tests/test_v531_qa_audit_fixes.py", "Unit Tests: v5.3.1 Share-Deducted Fee Parity, Frontier v4 Safety Guards & WS/Recorder Plumbing"),
@@ -289,6 +291,53 @@ HARVESTER_TEST_MODULES: List[Tuple[str, str]] = [
     ("tests/test_v9_harvester_ws_and_latency.py", "Unit Tests: v9.0 Harvester WS Pre-Sub, L2 Bootstrap, Sub-5-Share FAK & Async Offload"),
     ("tests/test_v9_bridge_and_engine_synergy.py", "Unit Tests: v9.0 Bridge Synergy, Active-Book Clinch, 2-Leg Bundles & D-005 Guard"),
     ("tests/test_v9_infra_and_deploy_manifest.py", "Unit Tests: v9.0 Systemd 2-vCPU Drop-In Hierarchy, Stage G Guard & Command Center Sync"),
+    ("tests/test_apex_v51_adversarial_and_wfo.py", "Unit Tests: Apex v5.1 Adversarial & Purged WFO"),
+    ("tests/test_apex_v52_ws_microstructure_and_canary.py", "Unit Tests: Apex v5.2 WS Microstructure & Canary"),
+    ("tests/test_apex_v5_fixes_and_parity.py", "Unit Tests: Apex v5.0 Fixes & Parity"),
+    ("tests/test_auto_graduation_and_domain_b_live.py", "Unit Tests: Auto-Graduation & Domain B Live"),
+    ("tests/test_barbell_shadow_arena.py", "Unit Tests: Barbell Shadow Arena"),
+    ("tests/test_dominus_command_center.py", "Unit Tests: Dominus Command Center"),
+    ("tests/test_dominus_profit_orchestrator.py", "Unit Tests: Dominus Profit Orchestrator"),
+    ("tests/test_e2e_dominus_r0_acceptance.py", "Unit Tests: E2E Dominus R0 Acceptance"),
+    ("tests/test_invariants_math_ticks_fees_sleeves.py", "Unit Tests: Math, Ticks, Fees & Sleeve Registry Invariants"),
+    ("tests/test_lp2a_v12_3_fortress_scaling.py", "Unit Tests: LP_2A v12.3 Fortress Scaling"),
+    ("tests/test_lp2a_v12_6_deep_book_and_hydration.py", "Unit Tests: LP_2A v12.6 Deep Book & Hydration"),
+    ("tests/test_lp2a_v12_8_ws_seed_book_depth_fix.py", "Unit Tests: LP_2A v12.8 WS Seed Book Depth Fix"),
+    ("tests/test_m1_profitability_and_execution_fixes.py", "Unit Tests: M1 Profitability & Execution Fixes"),
+    ("tests/test_m1_remediation_deliverables.py", "Unit Tests: M1 Remediation Deliverables"),
+    ("tests/test_m2_policy_vm_cost_and_size_limit_removal.py", "Unit Tests: M2 Policy, VM Cost & Size Limit Removal"),
+    ("tests/test_m2_pure_r0_models.py", "Unit Tests: M2 Pure R0 Models"),
+    ("tests/test_order_management_and_accounting_sync.py", "Unit Tests: Order Management & Accounting Sync"),
+    ("tests/test_pcl037_profit_maximization_and_leak_fixes.py", "Unit Tests: PCL-037 Profit Maximization & Leak Fixes"),
+    ("tests/test_pcl038_boost_kkt_rotation_and_nav_scaling.py", "Unit Tests: PCL-038 Boost KKT Rotation & NAV Scaling"),
+    ("tests/test_profit_max_phase_ab.py", "Unit Tests: Profit Maximization Phase A/B"),
+    ("tests/test_r0_r1_quarantine_recovery_audit.py", "Unit Tests: R0/R1 Quarantine Recovery Audit"),
+    ("tests/test_r0r1_b2_sp2_s2_v12_3.py", "Unit Tests: R0/R1 B2/SP2/S2 v12.3"),
+    ("tests/test_shadow_prod_parity_and_autograd_e2e.py", "Unit Tests: Shadow/Prod Parity & Auto-Grad E2E"),
+    ("tests/test_shadow_rewards_arena.py", "Unit Tests: Shadow Rewards Arena"),
+    ("tests/test_shadow_rewards_graduation.py", "Unit Tests: Shadow Rewards Graduation"),
+    ("tests/test_v1015_pcl030_faml_r1_and_stageg_retire.py", "Unit Tests: v10.15 PCL-030 FamL R1 & Stage G Retire"),
+    ("tests/test_v1026_lp2a_air_pocket_wall_and_recovery.py", "Unit Tests: v10.26 LP_2A Air Pocket Wall & Recovery"),
+    ("tests/test_v105_velocity_and_bottleneck_fixes.py", "Unit Tests: v10.5 Velocity & Bottleneck Fixes"),
+    ("tests/test_v106_non_bond1_r0_unlocks.py", "Unit Tests: v10.6 Non-BOND1 R0 Unlocks"),
+    ("tests/test_v109_boost_live_leaks_and_cpu.py", "Unit Tests: v10.9 Boost Live Leaks & CPU"),
+    ("tests/test_v110_all_six_profit_and_bottleneck_fixes.py", "Unit Tests: v110 All Six Profit & Bottleneck Fixes"),
+    ("tests/test_v112_lp_rewards_maximization.py", "Unit Tests: v112 LP Rewards Maximization"),
+    ("tests/test_v113_exchange_v3_lp2a_safety_and_ram.py", "Unit Tests: v113 Exchange V3, LP_2A Safety & RAM"),
+    ("tests/test_v115_rewards_boost_five_levers.py", "Unit Tests: v115 Rewards Boost Five Levers"),
+    ("tests/test_v116_quad_step_in_and_recenter.py", "Unit Tests: v116 Quad Step-In & Recenter"),
+    ("tests/test_v120_defensive_behind_l1_fortress_lp.py", "Unit Tests: v120 Defensive Behind-L1 Fortress LP"),
+    ("tests/test_v124_adversarial_profit_audit.py", "Unit Tests: v124 Adversarial Profit Audit"),
+    ("tests/test_v124_lagrange_kkt_and_equity_scaling.py", "Unit Tests: v124 Lagrange KKT & Equity Scaling"),
+    ("tests/test_v124_lp2b_b2_multisport_wiring.py", "Unit Tests: v124 LP2B/B2 Multi-Sport Wiring"),
+    ("tests/test_v124_multisport_sp2_endgame.py", "Unit Tests: v124 Multi-Sport SP2 Endgame"),
+    ("tests/test_v125_priority1_priority2_fortress_and_r1_fixes.py", "Unit Tests: v125 Priority 1/2 Fortress & R1 Fixes"),
+    ("tests/test_v12_10_p0_p2_bugfixes_and_qa.py", "Unit Tests: v12.10 P0-P2 Bugfixes & QA"),
+    ("tests/test_v12_3_adversarial_audit.py", "Unit Tests: v12.3 Adversarial Audit"),
+    ("tests/test_v12_8_5_bond1_dispute_guards.py", "Unit Tests: v12.8.5 BOND1 Dispute Guards"),
+    ("tests/test_v12_9_growth_and_plumbing.py", "Unit Tests: v12.9 Growth & Plumbing"),
+    ("tests/test_wave0_and_b4_shadow_unquarantine.py", "Unit Tests: Wave 0 & B4 Shadow Unquarantine"),
+    ("tests/test_tier5_adversarial_hardening.py", "Unit Tests: Tier 5 Adversarial Hardening"),
 ]
 
 _FUTURE_RE = re.compile(r"^(from\s+__future__\s+import\s+[^\n]+)$", flags=re.MULTILINE)
@@ -385,20 +434,12 @@ def main() -> None:
 
     a124_mods = [("systemd/polymarket-alpha124-shadow.service", "Alpha-124 Unified Shadow systemd Unit")] + ALPHA124_EXPANSION_MODULES
     a124_text, a124_toc = assemble_bundle(
-        title="DOMINUS POLYMARKET ALPHA-124 EXPANSION + PROJECTIONS + TESTS (<1 MB COMPANION BUNDLE)",
-        subtitle="Pairs with polymarket_all_in_one.txt (<1 MB) for tools enforcing a 1 MB per-file upload cap",
+        title="DOMINUS POLYMARKET ALPHA-124 EXPANSION + PROJECTIONS + TESTS (COMPANION BUNDLE)",
+        subtitle="Pairs with polymarket_all_in_one.txt (no artificial size cap per D-016)",
         modules=a124_mods,
     )
-    if len(a124_text.encode("utf-8")) >= 988_000:
-        a124_text, a124_toc = assemble_bundle(
-            title="DOMINUS POLYMARKET ALPHA-124 EXPANSION + PROJECTIONS + TESTS (<1 MB AST-INVARIANT COMPANION BUNDLE)",
-            subtitle="Pairs with polymarket_all_in_one.txt (<1 MB) for tools enforcing a 1 MB per-file upload cap",
-            modules=a124_mods,
-            compact_ast=True,
-        )
     compile(a124_text, "polymarket_alpha124_all_in_one.py", "exec")
     a124_bytes = len(a124_text.encode("utf-8"))
-    assert a124_bytes < 990_000, f"Alpha-124 bundle {a124_bytes:,} B exceeds 990 KB safety ceiling!"
     ALPHA124_OUTPUT_PY.write_text(a124_text, encoding="utf-8", newline="\n")
     ALPHA124_OUTPUT_TXT.write_text(a124_text, encoding="utf-8", newline="\n")
 

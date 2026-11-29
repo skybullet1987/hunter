@@ -22,6 +22,8 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 # Install minimal offline module stubs ONLY when running on a stdlib-only Python interpreter.
+import tests  # noqa: F401
+
 from scripts.benchmark_polymarket_13stage_latency import (  # noqa: E402
     _install_minimal_offline_stubs_if_needed,
     run_benchmark,
@@ -325,7 +327,11 @@ class TestPhase4LatencyOptimizations(unittest.TestCase):
                 encoding="utf-8",
             )
 
-            res: Dict[str, Any] = run_benchmark(iters=15, skip_network=True, data_dir=ddir)
+            with (
+                mock.patch.dict(os.environ, {"PM_SVI_DISABLE_BG_REFRESH": "1"}),
+                mock.patch("src.polymarket_research.deribit_svi_surface.GLOBAL_SVI_ENGINE.fetch_and_calibrate_sync", return_value=None),
+            ):
+                res: Dict[str, Any] = run_benchmark(iters=15, skip_network=True, data_dir=ddir)
             for key in (
                 "stage3_json_us",
                 "stage4_book_us",
@@ -344,6 +350,23 @@ class TestPhase4LatencyOptimizations(unittest.TestCase):
             self.assertEqual(ack["taker_clob_http_post_ack_ms"]["n"], 1)
             self.assertEqual(ack["taker_post_ack_fill_confirm_ms"]["n"], 1)
             self.assertAlmostEqual(ack["taker_post_ack_fill_confirm_ms"]["p50"], 9.25, places=2)
+
+
+_PM_DATA_ISO = None
+
+
+def setUpModule() -> None:
+    global _PM_DATA_ISO
+    import tests as _tests_pkg
+
+    _PM_DATA_ISO = _tests_pkg.PolymarketDataIsolation().enter()
+
+
+def tearDownModule() -> None:
+    global _PM_DATA_ISO
+    if _PM_DATA_ISO is not None:
+        _PM_DATA_ISO.exit()
+        _PM_DATA_ISO = None
 
 
 if __name__ == "__main__":

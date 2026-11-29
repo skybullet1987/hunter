@@ -1,5 +1,8 @@
 # DOMINUS v5.0 — Quantitative Policy Profit, Velocity & Risk Attribution (`POLICY_PROFIT_IMPACT.md`)
 
+> [!NOTE]
+> **Historical Snapshot — Superseded by R3 / `D-010` / `D-016` / `D-017` / `PCL-039` (`2026-11-29`):** Preserved for historical Nov 11 `$47.38` seed analysis. Under active `PCL-039` / R3 policy, VM infrastructure costs (`$24.67/mo`) are excluded (`$0.00`) from trading profitability and opportunity hurdles (`D-017`).
+
 **Campaign:** DOMINUS v5.0 Supreme Profit & Operational Freedom (Phase 1 / Requirement R2)  
 **Auditor:** Agent G (`@policy-auditor`)  
 **Audit Timestamp:** 2026-11-11 UTC  

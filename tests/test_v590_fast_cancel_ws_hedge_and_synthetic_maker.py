@@ -46,6 +46,8 @@ for _opt_mod, _attrs in (
         sys.modules[_opt_mod] = _m
 
 
+import tests  # noqa: F401
+
 class _StubClobClient:
     """Deterministic non-MagicMock CLOB client stub for testing real `cancel_order_fast` & WS paths."""
 
@@ -697,6 +699,23 @@ class TestV590FastCancelWsHedgeAndSyntheticMaker(unittest.TestCase):
         )
         self.assertEqual(out_newborn, 0.0)
         self.assertFalse(ev_mlk.is_set(), "Newborn MKR_LOCK1 (<45s birth grace) must NEVER be preempted!")
+
+
+_PM_DATA_ISO = None
+
+
+def setUpModule() -> None:
+    global _PM_DATA_ISO
+    import tests as _tests_pkg
+
+    _PM_DATA_ISO = _tests_pkg.PolymarketDataIsolation().enter()
+
+
+def tearDownModule() -> None:
+    global _PM_DATA_ISO
+    if _PM_DATA_ISO is not None:
+        _PM_DATA_ISO.exit()
+        _PM_DATA_ISO = None
 
 
 if __name__ == "__main__":

@@ -1,5 +1,8 @@
 # DOMINUS v5.0 — Empirical FRP Profit Scorecard & Risk-Invariant Audit
 
+> [!NOTE]
+> **Historical Snapshot — Superseded by R3 / `D-010` / `D-016` / `D-017` / `PCL-039` (`2026-11-29`):** Preserved for historical Nov 11 FRP scorecard provenance. Under active `PCL-039`, VM infrastructure costs are excluded (`$0.00`, `D-017`) and `<1 MB` caps are retired (`D-016`).
+
 **Campaign:** DOMINUS v5.0 Supreme Profit & Operational Freedom (Phase 2 & Phase 5 / Requirement `R3`)  
 **Author:** `@frp-director` (Agent A + Agent E: FRP Director & Quantitative/Risk Optimizer)  
 **Branch / Workspace:** `frp-director-v5` (`swarm-frp-director-a53c9a56`)  

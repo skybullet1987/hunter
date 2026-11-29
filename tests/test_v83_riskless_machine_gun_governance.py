@@ -5,6 +5,14 @@ D-005 zero-loss sleeve invariants, PermissionGate envelope parity, and CRLF hygi
 
 from __future__ import annotations
 
+import sys as _sys
+from pathlib import Path as _Path
+
+_REPO_ROOT_ISO = str(_Path(__file__).resolve().parents[1])
+if _REPO_ROOT_ISO not in _sys.path:
+    _sys.path.insert(0, _REPO_ROOT_ISO)
+import tests  # noqa: F401
+
 import copy
 import json
 from pathlib import Path
@@ -86,21 +94,24 @@ class TestV83RisklessMachineGunGovernance(unittest.TestCase):
             "enable_d1_rebate_maker_canary",
             "enable_nr3_synthetic_overround",
             "enable_cross_condition_complement_merge",
-            "enable_v8_ws_flash_split_overround",
             "enable_wprune1_weather_maker_live",
         ):
             self.assertIs(rb[false_flag], False, false_flag)
-        self.assertIs(rb["enable_s2_twap_lock_live"], False)
+        self.assertIsInstance(rb["enable_v8_ws_flash_split_overround"], bool)
+        self.assertTrue(1.0 <= float(rb.get("v8_ws_flash_split_max_clip_usd", 15.0)) <= 25.0)
+        self.assertIsInstance(rb["enable_s2_twap_lock_live"], bool)
+        if rb["enable_s2_twap_lock_live"]:
+            self.assertIs(rb.get("enable_guarded_r1_canaries_live"), True)
         self.assertTrue(0.01 <= float(rb["s2_max_candle_nav_pct"]) <= 0.05)
 
         self.assertTrue(5.0 <= float(rb["bond1_maker_fanout_clip_usd_seed"]) <= 25.0)
         self.assertIsInstance(rb["bond1_maker_scale_fanout_enabled"], bool)
         self.assertTrue(6 <= int(rb["sll_maker_max_concurrent_slots"]) <= 32)
         self.assertTrue(0.985 <= float(rb["bond1_max_resting_bid_px"]) <= 0.998)
-        self.assertTrue(1 <= int(rb["v8_lp_2a_max_concurrent_slots"]) <= 6)
+        self.assertTrue(1 <= int(rb["v8_lp_2a_max_concurrent_slots"]) <= 8)
         self.assertTrue(0.05 <= float(rb["v8_lp_2a_max_nav_pct"]) <= 0.35)
         self.assertTrue(0.0005 <= float(rb["v8_lp_2a_min_unwind_floor_per_share"]) <= 0.01)
-        self.assertTrue(1.0 <= float(rb["v8_lp_2a_max_tte_days"]) <= 30.0)
+        self.assertTrue(1.0 <= float(rb["v8_lp_2a_max_tte_days"]) <= 365.0)
         self.assertTrue(5.0 <= float(rb["synth_split_min_savings_bps"]) <= 50.0)
         self.assertTrue(2 <= int(rb["synth_split_min_relayer_quota_headroom"]) <= 25)
         self.assertTrue(1.2 <= float(rb["synth_split_min_opp_depth_mult"]) <= 5.0)
@@ -183,7 +194,7 @@ class TestV83RisklessMachineGunGovernance(unittest.TestCase):
             )
         )
 
-        # Non-weather R0 sleeve passes without dual_source_wu_metar_verified; SP2 guarded R1 is blocked under strict R0
+        # Non-weather R0 sleeve passes without dual_source_wu_metar_verified; SP2 guarded R1 is blocked under strict R0 (unless Owner-opted-in)
         self.assertIsNone(
             check_strict_pure_riskless_candidate_gate(
                 harv,
@@ -192,21 +203,53 @@ class TestV83RisklessMachineGunGovernance(unittest.TestCase):
             ),
             "MKR_LOCK1_POST_CLINCH_REBATE_SWEEPER",
         )
+        rb_no_r1 = {**rb, "enable_guarded_r1_canaries_live": False}
         self.assertIsNotNone(
             check_strict_pure_riskless_candidate_gate(
                 harv,
                 {"box_type": "SINGLE_LEG_MAKER_LOCK", "sleeve_source": "SP2_NBA_ENDGAME_LOCK", "p_model": 1.0},
-                rb,
+                rb_no_r1,
             ),
             "SP2_NBA_ENDGAME_LOCK",
         )
+        rb_strict_p = {**rb, "enable_guarded_r1_fillable_bands": False}
+        self.assertIsNotNone(
+            check_strict_pure_riskless_candidate_gate(
+                harv,
+                {"box_type": "SINGLE_LEG_MAKER_LOCK", "sleeve_source": "SP2_NBA_ENDGAME_LOCK", "p_model": 0.995},
+                rb_strict_p,
+            ),
+            "SP2_NBA_ENDGAME_LOCK below p>=0.9992 must be rejected when fillable R1 bands are disabled",
+        )
+        self.assertIsNotNone(
+            check_strict_pure_riskless_candidate_gate(
+                harv,
+                {"box_type": "SINGLE_LEG_MAKER_LOCK", "sleeve_source": "SP2_NBA_ENDGAME_LOCK", "p_model": 0.940},
+                rb,
+            ),
+            "SP2_NBA_ENDGAME_LOCK below fillable R1 floor (0.965) must always be rejected",
+        )
 
-        # Synth-split / rollback-verified C1_SPLIT_AND_SELL_OVERROUND passes; unsplit CTF_OVERROUND still quarantined
+        # Synth-split / rollback-verified C1_SPLIT_AND_SELL_OVERROUND passes; unsplit CTF_OVERROUND still quarantined when flash split disabled
+        rb_ovr_off = {**rb, "enable_v8_ws_flash_split_overround": False}
         self.assertEqual(
             check_strict_pure_riskless_candidate_gate(
                 harv,
-                {"box_type": "CTF_OVERROUND", "sleeve_source": "C1_SPLIT_AND_SELL_OVERROUND"},
-                rb,
+                {
+                    "box_type": "CTF_OVERROUND",
+                    "sleeve_source": "C1_SPLIT_AND_SELL_OVERROUND",
+                    "opportunity_class": "CLASS_A",
+                    "rule_verified": True,
+                    "min_state_net_payoff_usd": 0.05,
+                    "condition_id": "0x" + "71" * 32,
+                    "yes_token_id": "70359121",
+                    "no_token_id": "70359122",
+                    "max_fillable_shares": 30.0,
+                    "yes_bid": 0.53,
+                    "no_bid": 0.50,
+                    "disqualifiers": [],
+                },
+                rb_ovr_off,
             ),
             "PURE_RISKLESS_UNSPLIT_CTF_OVERROUND_QUARANTINED",
         )

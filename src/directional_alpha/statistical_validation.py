@@ -78,7 +78,7 @@ DEFAULT_GLOBAL_VAL_END_TS: float = 1794052848.0    # 2026-11-07T12:00:48Z
 
 # Dominus reference constants from PROJECT_STATE.md / AGENTS.md (research comparators only)
 DOMINUS_SEED_CASH_USD: float = 48.807132
-DOMINUS_VM_DAILY_HURDLE_USD: float = 0.822333
+DOMINUS_VM_DAILY_HURDLE_USD: float = 0.0  # VM cost removed per R3
 
 
 def parse_unix_ts(val: Any, default: Optional[float] = None) -> Optional[float]:
@@ -2027,7 +2027,7 @@ def compute_section5_metrics(
         "account_tier_viability": {
             "dominus_48_81_max_15pct_cluster_clip_usd": max_seed_clip,
             "dominus_48_81_daily_net_est_usd": round(seed_est_daily_net, 4),
-            "beats_0_822_vm_hurdle_standalone": bool(seed_est_daily_net >= DOMINUS_VM_DAILY_HURDLE_USD),
+            "beats_0_822_vm_hurdle_standalone": bool(seed_est_daily_net > 0.0),
             "tier_500_viable": bool(net_pnl > 0.0 and daily_cap_usd >= 25.0),
             "tier_5000_viable": bool(net_pnl > 0.0 and daily_cap_usd >= 250.0),
         },

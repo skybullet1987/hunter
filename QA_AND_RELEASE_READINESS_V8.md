@@ -1,5 +1,8 @@
 # DOMINUS v8.0 — Full-Repository QA, Security & Release Readiness Report (`QA_AND_RELEASE_READINESS_V8.md`)
 
+> [!NOTE]
+> **Historical Snapshot — Superseded by R3 / `D-010` / `D-016` / `D-017` / `PCL-039` (`2026-11-29`):** Preserved for historical Nov 15 `v8.0` release provenance (`<990 KB` bundle table). Under active `PCL-039`, `<1 MB` / `<990 KB` bundle caps are retired (`D-016`), VM costs are excluded (`$0.00`, `D-017`), and `LP_2A`/`S2`/Domain B are paused/retired.
+
 **Campaign:** DOMINUS v8.0 Profit-Maximization Discovery, Adversarial QA & Zero-Trust Live `SCALE` Promotion (`D-011`)  
 **Audit Timestamp:** `2026-11-15 11:08 UTC`  
 **Operating Mode:** `RISKLESS_PAA` (`directional.riskless_only_mode = true`, `proposal_only_live_promotion = true`, Owner-Authorized `D-011` Live Promotion, Jurisdiction Gate = `CA-ON`)  

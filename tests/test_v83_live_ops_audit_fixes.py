@@ -7,12 +7,21 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
 from contextlib import redirect_stdout
 from datetime import datetime, timezone
 from pathlib import Path
+
+import sys as _sys
+from pathlib import Path as _Path
+
+_REPO_ROOT_ISO = str(_Path(__file__).resolve().parents[1])
+if _REPO_ROOT_ISO not in _sys.path:
+    _sys.path.insert(0, _REPO_ROOT_ISO)
+import tests  # noqa: F401
 
 from scripts import dominus_command_center as dcc
 from scripts import polymarket_daily_projections as pdp
@@ -30,10 +39,15 @@ def _run_offline_probe(root: Path) -> dict:
     if (root / "data/polymarket/cc_live_epoch.json").exists():
         os.environ["DOMINUS_TEST_CC_EPOCH"] = "1"
     buf = io.StringIO()
+    saved_src_mods = {k: v for k, v in sys.modules.items() if k == "src" or k.startswith("src.")}
     try:
         with redirect_stdout(buf):
             exec(compile(dcc.REMOTE_PROBE_PY, "<REMOTE_PROBE_PY>", "exec"), {"__name__": "__main__", "_PERSIST": {}})
     finally:
+        for _k in [k for k in list(sys.modules.keys()) if k == "src" or k.startswith("src.")]:
+            if _k not in saved_src_mods:
+                sys.modules.pop(_k, None)
+        sys.modules.update(saved_src_mods)
         if old_root is None:
             os.environ.pop("DOMINUS_QUANT_ROOT", None)
         else:
@@ -409,6 +423,23 @@ class TestV83LiveOpsAuditFixes(unittest.TestCase):
         ]
         ok, reasons = gate.inspect_candidate_diff(changed_files=owned_paths, diff_text="")
         self.assertTrue(ok, f"PermissionGate rejected owned paths: {reasons}")
+
+
+_PM_DATA_ISO = None
+
+
+def setUpModule() -> None:
+    global _PM_DATA_ISO
+    import tests as _tests_pkg
+
+    _PM_DATA_ISO = _tests_pkg.PolymarketDataIsolation().enter()
+
+
+def tearDownModule() -> None:
+    global _PM_DATA_ISO
+    if _PM_DATA_ISO is not None:
+        _PM_DATA_ISO.exit()
+        _PM_DATA_ISO = None
 
 
 if __name__ == "__main__":

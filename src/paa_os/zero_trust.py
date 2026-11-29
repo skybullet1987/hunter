@@ -362,7 +362,7 @@ class DeterministicVerificationController:
     Non-AI Deterministic Verification Authority (`VERIFICATION_CONTROLLER_SEAL`).
     Enforces the 5 Verification Gates before any task can become `VERIFIED_COMPLETE`:
       Gate 1: Evidence Gate (`VERIFIED_FACT` vs `UNKNOWN` — unbacked claims rejected)
-      Gate 2: Executed Test Gate (`py_compile` + `ast.parse` + `pytest` exit code 0)
+      Gate 2: Executed Test Gate (`py_compile` + `ast.parse` + `unittest` exit code 0)
       Gate 3: Independent Review Gate (fresh-session diff review + static AST audit)
       Gate 4: Authorization Gate (`PermissionGate` blocking protected policies, secrets & risk expansion)
       Gate 5: Financial & Contradiction Gate (authoritative wallet/ledger, Git SHA, deployment & `LIVE_VERIFIED` check)
@@ -406,9 +406,15 @@ class DeterministicVerificationController:
         changed_py_files: Iterable[str],
         pytest_targets: Optional[List[str]] = None,
     ) -> Dict[str, Any]:
-        """Gate 2: Executes real `ast.parse`, `py_compile`, and `pytest` checks independently."""
+        """Gate 2: Executes real `ast.parse`, `py_compile`, and `unittest` checks independently (`D-010`)."""
         env = build_isolated_worker_env(role="VERIFICATION_TEST_GATE", autonomy_cfg=self.cfg)
-        env["PYTHONPATH"] = os.pathsep.join([str(target_dir), str(self.repo_root)])
+        env["PYTHONDONTWRITEBYTECODE"] = "1"
+        env["PYTHONPATH"] = os.pathsep.join([
+            str(target_dir),
+            str(target_dir / "tests"),
+            str(self.repo_root),
+            str(self.repo_root / "tests"),
+        ])
         syntax_checked: List[str] = []
         for rel in changed_py_files:
             norm = str(rel).replace("\\", "/").removeprefix("./").lstrip("/")
@@ -430,14 +436,14 @@ class DeterministicVerificationController:
         pytest_out = ""
         targets = list(pytest_targets or [])
         if targets:
+            from src.paa_os.builder_and_deployer import _resolve_python_exe, _run_unittest_targets
+
             run_cwd = target_dir if all((target_dir / t).exists() for t in targets) else self.repo_root
-            cmd = [sys.executable, "-m", "pytest", "-q", *targets]
-            proc = subprocess.run(
-                cmd,
-                cwd=str(run_cwd),
+            proc = _run_unittest_targets(
+                _resolve_python_exe(),
+                targets,
+                cwd=run_cwd,
                 env=env,
-                capture_output=True,
-                text=True,
                 timeout=int((self.cfg.get("budget") or {}).get("qa_job_timeout_sec", 240)),
             )
             pytest_ran = True
@@ -450,7 +456,7 @@ class DeterministicVerificationController:
                     "pytest_ran": True,
                     "pytest_returncode": pytest_rc,
                     "pytest_output_tail": pytest_out,
-                    "reason": f"INDEPENDENT_PYTEST_FAILED(rc={pytest_rc})",
+                    "reason": f"INDEPENDENT_UNITTEST_FAILED(rc={pytest_rc})",
                 }
 
         return {
@@ -705,7 +711,7 @@ class DeterministicVerificationController:
                 reason_t = "FABRICATED_TEST_CLAIM:worker_claimed_tests_passed_without_executable_targets"
                 gates["gate_2_executed_tests"] = {"passed": False, "executed": False, "reason": reason_t}
                 failure_reasons.append(reason_t)
-                self.db.mark_fact_contradicted(f"claim:tests_passed:{task_id}", reason=reason_t, claimed_value=True, authoritative_source_ref="pytest_controller")
+                self.db.mark_fact_contradicted(f"claim:tests_passed:{task_id}", reason=reason_t, claimed_value=True, authoritative_source_ref="unittest_controller")
                 if terminal_override is None:
                     terminal_override = "REJECTED"
             else:
@@ -722,7 +728,7 @@ class DeterministicVerificationController:
                             f"claim:tests_passed:{task_id}",
                             reason=f"WORKER_CLAIMED_PASS_BUT_CONTROLLER_FAILED:{test_res.get('reason')}",
                             claimed_value=True,
-                            authoritative_source_ref="pytest_controller",
+                            authoritative_source_ref="unittest_controller",
                         )
                         if terminal_override is None:
                             terminal_override = "REJECTED"
@@ -792,7 +798,7 @@ class DeterministicVerificationController:
           2. `Session A` (`conversation_id=None`): Investigate target slice, produce structured root-cause findings, save checkpoint, terminate.
           3. `Session B` (`conversation_id=None`): Load ONLY verified checkpoint + Tier-A rules, implement fix in isolated Git worktree, commit, submit to `PENDING_VERIFICATION`, terminate.
           4. `Session C` (`conversation_id=None`): Independently review unified Git diff (without Session B's self-justification), terminate.
-          5. `DeterministicVerificationController` + `DeploymentController`: Execute `pytest`, verify all 5 gates, stage canary release, and mark `VERIFIED_COMPLETE`.
+          5. `DeterministicVerificationController` + `DeploymentController`: Execute `unittest`, verify all 5 gates, stage canary release, and mark `VERIFIED_COMPLETE`.
         """
         task = self.db.get_task(task_id)
         if task is None:

@@ -6,6 +6,14 @@ Orchestrator, 24/7 Optimization Supervisor, Relayer Quota Persistence, and Recur
 
 from __future__ import annotations
 
+import sys as _sys
+from pathlib import Path as _Path
+
+_REPO_ROOT_ISO = str(_Path(__file__).resolve().parents[1])
+if _REPO_ROOT_ISO not in _sys.path:
+    _sys.path.insert(0, _REPO_ROOT_ISO)
+import tests  # noqa: F401
+
 import json
 import os
 import tempfile
@@ -263,14 +271,17 @@ class TestDominusProfitOrchestrator(unittest.TestCase):
             ex2.signature_type = 3
             ex2._relayer_quota_state_path = q_file
 
-            defer_split, _, rsn_split = ex2.should_defer_relayer_v2_op("split:6367372", now_ts=now_s + 5.0)
-            self.assertTrue(defer_split)
-            self.assertEqual(rsn_split, "DAILY_EXIT_RESERVE_GUARD")
+            from src.polymarket_research.holistic_strategy_governance import GLOBAL_GOVERNANCE_MANAGER
 
-            # Exit merge / redeem must remain allowed when 45/100 used (preserving the 55-tx exit reserve!)
-            defer_merge, _, rsn_merge = ex2.should_defer_relayer_v2_op("merge:6367372", now_ts=now_s + 5.0)
-            self.assertFalse(defer_merge)
-            self.assertEqual(rsn_merge, "OK")
+            with patch.dict(GLOBAL_GOVERNANCE_MANAGER.snapshot["riskless_boxes"], {"relayer_daily_entry_cap": 45}):
+                defer_split, _, rsn_split = ex2.should_defer_relayer_v2_op("split:6367372", now_ts=now_s + 5.0)
+                self.assertTrue(defer_split)
+                self.assertEqual(rsn_split, "DAILY_EXIT_RESERVE_GUARD")
+
+                # Exit merge / redeem must remain allowed when 45/100 used (preserving the 55-tx exit reserve!)
+                defer_merge, _, rsn_merge = ex2.should_defer_relayer_v2_op("merge:6367372", now_ts=now_s + 5.0)
+                self.assertFalse(defer_merge)
+                self.assertEqual(rsn_merge, "OK")
 
     def test_06_clean_future_kmia_markets_unblocked_while_disputed_and_6707503_blocked(self) -> None:
         from src.polymarket_research.riskless_protocol_v2_expansion import desired_market_ws_tokens_impl
@@ -439,7 +450,7 @@ class TestDominusProfitOrchestrator(unittest.TestCase):
                                 "no_token_id": "n_6707503",
                                 "rewards_min_size": 10.0,
                                 "our_quote_shares": 10.0,
-                                "end_ts": now_f + 3600.0,
+                                "end_ts": now_f + 10800.0,
                             },
                             {
                                 "market_id": "8888888",
@@ -453,7 +464,7 @@ class TestDominusProfitOrchestrator(unittest.TestCase):
                                 "no_token_id": "n_8888888",
                                 "rewards_min_size": 10.0,
                                 "our_quote_shares": 10.0,
-                                "end_ts": now_f + 3600.0,
+                                "end_ts": now_f + 10800.0,
                             },
                             {
                                 "market_id": "9991234",
@@ -467,7 +478,9 @@ class TestDominusProfitOrchestrator(unittest.TestCase):
                                 "no_token_id": "n_9991234",
                                 "rewards_min_size": 10.0,
                                 "our_quote_shares": 10.0,
-                                "end_ts": now_f + 3600.0,
+                                "daily_pool_usd": 50.0,
+                                "est_daily_yield_usd": 1.0,
+                                "end_ts": now_f + 10800.0,
                             },
                         ],
                     }
@@ -503,7 +516,14 @@ class TestDominusProfitOrchestrator(unittest.TestCase):
 
             with patch.dict(
                 GLOBAL_GOVERNANCE_MANAGER.snapshot["riskless_boxes"],
-                {"enable_v8_lp_2a_cover_floor_complete_set": True},
+                {
+                    "enable_v8_lp_2a_cover_floor_complete_set": True,
+                    "paused_riskless_sleeves": [],
+                    "v8_lp_2a_block_weather_markets": False,
+                    "v8_lp_2a_weather_min_tte_hours": 0.0,
+                    "v8_lp_2a_min_daily_pool_usd": 0.0,
+                    "v8_lp_2a_min_est_daily_yield_usd": 0.0,
+                },
             ), patch.object(rpv2, "evaluate_v8_lp_2a_entry_books_and_cover_floor", side_effect=_spy_eval_books):
                 rpv2.step_v8_lp_2a_cover_floor_orchestrator(_HarvEntryStub(cand_p), now_ts=now_f)
 
@@ -581,7 +601,11 @@ class TestDominusProfitOrchestrator(unittest.TestCase):
 
         # Part B: Self-healing reconciler repairs corrupt zero-cash closed record & deduplicates colliding trade_id
         with tempfile.TemporaryDirectory() as tmp:
-            hv = PolymarketLiveHarvester(dry_run=True)
+            with (
+                patch("src.polymarket_research.polymarket_live_harvester.DATA_DIR", Path(tmp)),
+                patch("src.polymarket_research.polymarket_live_harvester.STATE_FILE", Path(tmp) / "hv_self_heal.json"),
+            ):
+                hv = PolymarketLiveHarvester(dry_run=True)
             hv.state_file = Path(tmp) / "hv_self_heal.json"
             hv.dry_run = False
             hv.executor.dry_run = False
@@ -664,7 +688,11 @@ class TestDominusProfitOrchestrator(unittest.TestCase):
             self.assertAlmostEqual(pnl1, 0.14, places=2)
 
             # Part C: Partial fill (6.0 of 13.0 shares) or RETRYING fill MUST NOT prematurely seal confirmed_cash!
-            hv_partial = PolymarketLiveHarvester(dry_run=True)
+            with (
+                patch("src.polymarket_research.polymarket_live_harvester.DATA_DIR", Path(tmp)),
+                patch("src.polymarket_research.polymarket_live_harvester.STATE_FILE", Path(tmp) / "hv_partial_guard.json"),
+            ):
+                hv_partial = PolymarketLiveHarvester(dry_run=True)
             hv_partial.state_file = Path(tmp) / "hv_partial_guard.json"
             hv_partial.dry_run = False
             hv_partial.executor.dry_run = False
@@ -1376,7 +1404,12 @@ class TestDominusProfitOrchestrator(unittest.TestCase):
             self.assertIn("tok_recent_nr_yes", desired)
 
             # 2. P1: _record_candidate_ws_and_prewarm extracts NR_M1 dead_seed_legs + surviving_yes_legs + liquid_yes_sells
-            hv = PolymarketLiveHarvester(dry_run=True)
+            with (
+                patch("src.polymarket_research.polymarket_live_harvester.DATA_DIR", td_p),
+                patch("src.polymarket_research.polymarket_live_harvester.STATE_FILE", td_p / "live_harvester_state.json"),
+            ):
+                hv = PolymarketLiveHarvester(dry_run=True)
+                hv.state_file = td_p / "live_harvester_state.json"
             prewarmed: list[str] = []
             hv._pos_market_ws = SimpleNamespace(subscribe_tokens_immediate=lambda ts: prewarmed.extend(ts))
             hv._record_candidate_ws_and_prewarm({
@@ -1477,9 +1510,12 @@ class TestDominusProfitOrchestrator(unittest.TestCase):
             hv_scale, "BOND2_MOOV2_WHITELIST_FINAL_HOUR_CARRY", "m_act", 271.27, True, True, rb, {}, gsn, 1800.0, now,
             active_passing_event_count=2, has_active_asks=True, ask_depth_usd=80.0,
         )
-        self.assertLessEqual(bud_zask, 13.00)
-        self.assertLessEqual(bud_unver, 13.00)
-        self.assertAlmostEqual(bud_active, 32.00, places=2)
+        # PCL-038: At nav=271.27 (>260.0), zero-ask (~$13.40) and active-ask (~$33.08) scale concavely <= D-007 $40.69 cap
+        self.assertLessEqual(bud_zask, 13.50)
+        self.assertLess(bud_zask, bud_active)
+        self.assertLessEqual(bud_unver, 13.50)
+        self.assertLess(bud_unver, bud_active)
+        self.assertAlmostEqual(bud_active, 33.08, places=2)
 
         # 2. P3: Pure-cash NEGRISK_CONVERT bridges up to 35% NAV (~$94.94 at $271.27), while NEGRISK_2LEG stays <= 15% NAV (~$40.69)
         with tempfile.TemporaryDirectory() as td:
@@ -1768,7 +1804,9 @@ class TestDominusProfitOrchestrator(unittest.TestCase):
                 )
             self.assertTrue(ok_80)
 
-            end_iso = "2026-11-20T00:00:00Z"
+            from datetime import datetime, timezone
+
+            end_iso = datetime.fromtimestamp(now + 7200.0, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
             adapter_hex = "0x65070be91477460d8a7aeeb94ef92fe056c2f2a7"
             ev_ft = [
                 {
@@ -1792,8 +1830,8 @@ class TestDominusProfitOrchestrator(unittest.TestCase):
                             "umaResolutionStatus": "proposed",
                             "customLiveness": 3600,
                             "orderPriceMinTickSize": 0.01,
-                            "volume24hr": None,
-                            "volumeNum": None,
+                            "volume24hr": 0.0,
+                            "volumeNum": 0.0,
                             "endDate": end_iso,
                         },
                         {
@@ -1957,13 +1995,19 @@ class TestDominusProfitOrchestrator(unittest.TestCase):
 
         cfg = json.loads((REPO_ROOT / "config" / "polymarket_strategy_and_risk.json").read_text(encoding="utf-8"))
         rb = cfg["riskless_boxes"]
-        self.assertFalse(rb["enable_s2_twap_lock_live"])
         self.assertLessEqual(float(rb["s2_max_candle_nav_pct"]), 0.05)
         self.assertIn("MKR_REWARD_LOCKED_CARRY", rb["paused_riskless_sleeves"])
+        if bool(rb.get("enable_guarded_r1_canaries_live", False)):
+            self.assertLessEqual(float(rb["r1_max_nav_pct"]), 0.05)
+            self.assertNotIn("SP2_NBA_ENDGAME_LOCK", rb["paused_riskless_sleeves"])
+            self.assertNotIn("B2_BARRIER_NO_LOCK", rb["paused_riskless_sleeves"])
+        else:
+            self.assertIn("SP2_NBA_ENDGAME_LOCK", rb["paused_riskless_sleeves"])
+            self.assertIn("B2_BARRIER_NO_LOCK", rb["paused_riskless_sleeves"])
+        # F4 / PCL-039: S2 live quoting MUST remain paused independently of guarded SP2/B2 canaries
+        self.assertFalse(rb["enable_s2_twap_lock_live"])
         self.assertIn("S2_EXACT_TWAP_LOCK", rb["paused_riskless_sleeves"])
         self.assertIn("S2_RTDS_EXACT_TWAP_INTEGRATOR", rb["paused_riskless_sleeves"])
-        self.assertIn("SP2_NBA_ENDGAME_LOCK", rb["paused_riskless_sleeves"])
-        self.assertIn("B2_BARRIER_NO_LOCK", rb["paused_riskless_sleeves"])
 
         now = time.time()
         live_hv = SimpleNamespace(
@@ -1976,7 +2020,24 @@ class TestDominusProfitOrchestrator(unittest.TestCase):
             _is_v5_unleashed_active=lambda: True,
         )
 
-        # 1. Under M1 strict_pure_riskless_mode=True, S2 / SP2 / B2 live execution is quarantined; under non-strict sandbox, anchored S2 passes!
+        # 1. Under strict_pure_riskless_mode=True with F4 pause active, S2 is blocked;
+        #    when opted-in by Owner, anchored in-window S2 passes while out-of-window (rem=35s) is ALWAYS blocked!
+        rb_strict_off = {**rb, "enable_guarded_r1_canaries_live": False, "enable_s2_twap_lock_live": False}
+        self.assertIsNotNone(
+            check_strict_pure_riskless_candidate_gate(
+                live_hv,
+                {
+                    "box_type": "SINGLE_LEG_LOCK",
+                    "sleeve_source": "S2_RTDS_EXACT_TWAP_INTEGRATOR",
+                    "p_model": 0.9999,
+                    "rem_sec": 12.0,
+                    "s2_n_locked": 48,
+                    "twap_locked_weight": 0.80,
+                },
+                rb_strict_off,
+            )
+        )
+        # Default production config (F4 paused) MUST unconditionally block S2
         self.assertIsNotNone(
             check_strict_pure_riskless_candidate_gate(
                 live_hv,
@@ -1991,11 +2052,35 @@ class TestDominusProfitOrchestrator(unittest.TestCase):
                 rb,
             )
         )
+        # When S2 is explicitly enabled & unpaused, anchored in-window S2 passes while rem=35s stays blocked
+        rb_s2_on = {
+            **rb,
+            "enable_guarded_r1_canaries_live": True,
+            "enable_s2_twap_lock_live": True,
+            "paused_riskless_sleeves": [
+                s for s in rb.get("paused_riskless_sleeves", [])
+                if s not in {"S2_EXACT_TWAP_LOCK", "S2_RTDS_EXACT_TWAP_INTEGRATOR"}
+            ],
+        }
+        self.assertIsNone(
+            check_strict_pure_riskless_candidate_gate(
+                live_hv,
+                {
+                    "box_type": "SINGLE_LEG_LOCK",
+                    "sleeve_source": "S2_RTDS_EXACT_TWAP_INTEGRATOR",
+                    "p_model": 0.9999,
+                    "rem_sec": 12.0,
+                    "s2_n_locked": 48,
+                    "twap_locked_weight": 0.80,
+                },
+                rb_s2_on,
+            )
+        )
         self.assertIsNotNone(
             check_strict_pure_riskless_candidate_gate(
                 live_hv,
                 {"box_type": "SINGLE_LEG_LOCK", "sleeve_source": "S2_EXACT_TWAP_LOCK", "p_model": 0.9995, "rem_sec": 35.0},
-                rb,
+                rb_s2_on,
             )
         )
 
@@ -2053,7 +2138,7 @@ class TestDominusProfitOrchestrator(unittest.TestCase):
             by_sl_map={"SP2_NBA_ENDGAME_LOCK": {"closed": 5, "losses": 0}},
             by_da_map={},
             exp_d1=set(),
-            rb_gov_m=rb,
+            rb_gov_m=rb_strict_off,
             rcfg_b1={},
             enforce_paused_rb=True,
             riskless_only_mode=True,
@@ -2062,7 +2147,13 @@ class TestDominusProfitOrchestrator(unittest.TestCase):
         self.assertFalse(ok_sp2_strict)
         self.assertTrue("PAUSED_GOVERNANCE" in rsn_sp2_strict or "STRICT" in rsn_sp2_strict or "CANARY" in rsn_sp2_strict, rsn_sp2_strict)
 
-        rb_nonstrict = {**rb, "strict_pure_riskless_mode": False, "enable_s2_twap_lock_live": True, "paused_riskless_sleeves": []}
+        rb_nonstrict = {
+            **rb,
+            "strict_pure_riskless_mode": False,
+            "enable_s2_twap_lock_live": True,
+            "enable_r1_daily_loss_breaker": False,
+            "paused_riskless_sleeves": [],
+        }
         ok_b2_loss, _, rsn_b2_loss = evaluate_sll_maker_r0_graduation_gate(
             live_hv,
             {"p_model": 0.9995, "rem_sec": 600.0},
@@ -2321,6 +2412,23 @@ class TestDominusProfitOrchestrator(unittest.TestCase):
         # True dominance box for K_1h (45.0695) < K_15m (45.0845) is 1H_UP + 15M_DOWN (NOT 15M_UP + 1H_DOWN!)
         legs_by_hz = {dom["leg_a"]["horizon"]: dom["leg_a"]["side"], dom["leg_b"]["horizon"]: dom["leg_b"]["side"]}
         self.assertEqual(legs_by_hz, {"1h": "UP", "15m": "DOWN"})
+
+
+_PM_DATA_ISO = None
+
+
+def setUpModule() -> None:
+    global _PM_DATA_ISO
+    import tests as _tests_pkg
+
+    _PM_DATA_ISO = _tests_pkg.PolymarketDataIsolation().enter()
+
+
+def tearDownModule() -> None:
+    global _PM_DATA_ISO
+    if _PM_DATA_ISO is not None:
+        _PM_DATA_ISO.exit()
+        _PM_DATA_ISO = None
 
 
 if __name__ == "__main__":

@@ -931,7 +931,7 @@ def render_deliverable_c_markdown(bundle: Mapping[str, Any]) -> str:
     lines.append("- **`<= 85%` Maximum Concurrent Committed Capital** (exact `entry_ts` -> `exit_ts` lockup tracking),")
     lines.append("- **Exact Polymarket CLOB Lot Quantization (`RT-09`):** `min_lot_usd = max($1.00, 5.0 * entry_price)` and 2-decimal `shares >= 5.00`.")
     lines.append("")
-    lines.append("| Account Scale Tier | Bankroll ($) | Constituent Strategies | Accepted / Candidate Trades (`Skipped Min-Lot` / `Skipped Cap`) | Portfolio OOS Net ($) | Cluster 95% CI ($) | Max DD ($) (`%`) | Daily Sharpe (`Best Single`) | Clears `$0.822/d` VM Hurdle? |")
+    lines.append("| Account Scale Tier | Bankroll ($) | Constituent Strategies | Accepted / Candidate Trades (`Skipped Min-Lot` / `Skipped Cap`) | Portfolio OOS Net ($) | Cluster 95% CI ($) | Max DD ($) (`%`) | Daily Sharpe (`Best Single`) | Net Daily Positive? |")
     lines.append("| :--- | ---: | :---: | :---: | ---: | :---: | :---: | :---: | :---: |")
     for t_key, t_label in (
         ("tier_1_dominus_seed_48_81", "Tier 1 — Dominus Actual Liquid Cash"),
@@ -943,7 +943,7 @@ def render_deliverable_c_markdown(bundle: Mapping[str, Any]) -> str:
         pci = (pm.get("cluster_bootstrap_95ci") or {}).get("total_net_pnl_ci95") or [0.0, 0.0]
         w_days = max(1.0, float((pm.get("oos_sample_size") or {}).get("window_days") or 1.0))
         daily_net = float(pm.get("net_pnl_usd") or 0.0) / w_days
-        clears_vm = "YES" if daily_net >= DOMINUS_VM_DAILY_HURDLE_USD else f"NO (${daily_net:+.2f}/d < $0.82/d)"
+        clears_vm = "YES" if daily_net > 0.0 else f"NO (${daily_net:+.2f}/d)"
         lines.append(
             f"| **{t_label}** | `${pt.get('bankroll_usd', 0.0):,.2f}` | `{len(pt.get('constituent_strategies') or [])}` | "
             f"`{pt.get('accepted_portfolio_trades', 0)}` / `{pt.get('candidate_oos_trades', 0)}` "
@@ -960,7 +960,7 @@ def render_deliverable_c_markdown(bundle: Mapping[str, Any]) -> str:
     lines.append(f"- **`red_team_audit_findings.json` Loaded:** `{rt_summary.get('loaded', False)}` (`generated_at_utc = {rt_summary.get('generated_at_utc', 'PENDING_PASS')}`)")
     lines.append("- **1-Bar `/prices-history` V-Bounce Quote-Cancellation Gate (`FIND-RT02-002`):** On settled Polymarket books where final liquidity resets to `$0` (`$350` synthetic depth fallback), `/prices-history` records brief 1-bar midpoint spikes when a thin-book quote cancels without an executable ask. Removing all 1-bar V-bounces (`|jump| >= 7.5c` reversing `>= 60%` next bar) collapses `P3_LIQUIDITY_SHOCK_SNAPBACK__PRE_EXIT` (`+$187.75 -> -$27.67`, `CI95 = [-$105.08, +$51.35]`) and `P1_SHORT_OVERREACTION_REVERSION__PRE_EXIT` (`+$154.63 -> +$41.60`, `CI95 = [-$17.21, +$103.00] <= 0`), demoting both `__PRE_EXIT` variants out of `Validated out of sample` into `Promising but preliminary` pending live L2 shadow book verification. Crucially, **BOTH `__HOLD` strategies survive V-bounce removal AND thin-book adjustment** with strictly positive 95% cluster CIs (`P3_LIQUIDITY_SHOCK_SNAPBACK__HOLD`: `+$311.63`, `CI95 = [+$76.43, +$562.04]`, `Vol >= $5k` `+$184.15`; `P1_SHORT_OVERREACTION_REVERSION__HOLD`: `+$158.96`, `CI95 = [+$12.81, +$311.41]`)!")
     lines.append("- **Heterogeneous-`G_m` `z`-Standardized DSR (`FIND-RT14-001`):** Cross-trial Sharpe dispersion across `M = 97` swarm variations is standardized in `z = SR_m * sqrt(G_m - 1)` space across powered trials (`G_m >= 10`) so tiny-sample (`G_m = 5..8`) zero-loss outliers cannot artificially distort Bailey & López de Prado (`2014`) `SR_0` / `DSR` on `G = 74..125` cluster strategies.")
-    lines.append("- **Small-Account Reality (`$48.81` Seed Cash):** At `$48.81` liquid cash, a `15%` correlated-cluster cap equals **`$7.32` max per cluster**, while Polymarket's `5.0`-share minimum lot requires `$4.00–$4.75` per ticket on `80c–95c` NO/Favorite contracts (consuming `55%–65%` of the entire event cap in a single minimum lot!). Moreover, paying `$24.67/mo` (`$0.822/day` = `+168.5 bps/day` on `$48.81`) from directional variance alone carries unacceptable drawdown risk compared to Dominus's zero-loss riskless arbitrage engine (`RISKLESS_PAA`, `77W/0L`).")
+    lines.append("- **Small-Account Reality (`$48.81` Seed Cash):** At `$48.81` liquid cash, a `15%` correlated-cluster cap equals **`$7.32` max per cluster**, while Polymarket's `5.0`-share minimum lot requires `$4.00–$4.75` per ticket on `80c–95c` NO/Favorite contracts (consuming `55%–65%` of the entire event cap in a single minimum lot!). Moreover, directional variance carries drawdown risk compared to Dominus's zero-loss riskless arbitrage engine (`RISKLESS_PAA`, `77W/0L`).")
     lines.append("- **Recommended Governance Gate (`AGENTS.md` §6 Alignment):** Keep live `$48.81` capital `100%` in `RISKLESS_PAA` while running only top-ranked `Validated out of sample` / `Promising but preliminary` directional candidates in **zero-capital forward shadow mode** (`src/directional_alpha/shadow_runner.py` -> `data/directional_alpha/shadow_research.sqlite3`) until BOTH: (a) Reconciled undisputed NAV reaches **`>= $150–$500`**, AND (b) forward shadow live L2 execution confirms `N_clusters >= 50`, `Cluster CI95_lo > $0`, `DSR >= 0.95`, and human owner approval (`NEW_LIVE_TRADING_ACTIVATION`).")
     lines.append("")
     return "\n".join(lines)

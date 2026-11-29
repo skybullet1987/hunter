@@ -80,7 +80,7 @@ PARTIAL_UNWIND_REASON_TOKENS: Tuple[str, ...] = (
     "UNHEDGED_LEG_UNWIND",
 )
 
-DEFAULT_VM_HOURLY_COST_USD = 0.0730  # e2-custom-2-4096 (~$1.752/day = ~US$52.56/mo = ~CA$72/mo)
+DEFAULT_VM_HOURLY_COST_USD = 0.0  # VM cost removed from economic attribution per R3
 DEFAULT_RISKLESS_LOCK_START_UTC = "2026-11-04T02:05:00Z"
 DEFAULT_RISKLESS_LOCK_START_EQUITY_USD = 60.92
 
@@ -799,7 +799,7 @@ class MakerMarkoutSampler:
         try:
             if not telemetry_enabled() or not token_id or fill_px <= 0.0 or shares <= 0.0 or not callable(book_lookup_fn):
                 return False
-            hz_sorted = tuple(sorted(float(h) for h in horizons_sec if float(h) > 0.0))
+            hz_sorted = tuple(sorted({float(h) for h in horizons_sec if float(h) > 0.0}))
             if not hz_sorted:
                 return False
             init_mid = mid_at_fill
@@ -1415,12 +1415,13 @@ def compute_stage_b_attribution_report(
     rung2_trigger_threshold_usd = round(5.0 * max(1.0, float(eu_vm_monthly_delta_usd)), 2)
     rung2_proximity_triggered = bool(tot_decay_obs >= 25 and proj_monthly_15_40_usd >= rung2_trigger_threshold_usd)
 
-    # 5. Governing Wallet-to-Wallet Net Economic Identity
+    # 5. Governing Wallet-to-Wallet Net Economic Identity (VM cost forced to 0.0 per R3)
     lock_start_ts = _parse_ts(riskless_epoch_start_utc)
     lock_elapsed_hours = max(1.0, (now_u - lock_start_ts) / 3600.0) if (lock_start_ts and now_u > lock_start_ts) else 24.0
-    daily_infra_u = float(daily_infra_cost_usd) if daily_infra_cost_usd is not None else round(24.0 * float(vm_hourly_cost_usd), 4)
-    prorated_lock_infra_usd = round(lock_elapsed_hours * float(vm_hourly_cost_usd), 4)
-    prorated_lock_ops_usd = round(prorated_lock_infra_usd + float(all_time_ai_cost_usd), 4)
+    _ = (vm_hourly_cost_usd, daily_infra_cost_usd)
+    daily_infra_u = 0.0
+    prorated_lock_infra_usd = 0.0
+    prorated_lock_ops_usd = round(float(all_time_ai_cost_usd), 4)
 
     has_wallet_eq = reconciled_equity_usd > 0.0
     wallet_delta_post_lock_usd = (
@@ -1505,11 +1506,11 @@ def compute_stage_b_attribution_report(
             "net_deposits_usd": round(float(net_deposits_post_lock_usd), 2),
             "contributed_capital_basis_usd": round(float(starting_lock_equity_usd) + float(net_deposits_post_lock_usd), 2),
             "wallet_equity_delta_usd": round(wallet_delta_post_lock_usd, 4),
-            "prorated_vm_infra_cost_usd": prorated_lock_infra_usd,
+            "prorated_vm_infra_cost_usd": 0.0,
             "ai_research_cost_usd": round(float(all_time_ai_cost_usd), 4),
             "net_economic_pnl_usd": net_economic_pnl_post_lock_usd,
             "lock_elapsed_hours": round(lock_elapsed_hours, 2),
-            "vm_hourly_cost_usd": round(float(vm_hourly_cost_usd), 4),
+            "vm_hourly_cost_usd": 0.0,
             "pure_riskless_strategy_pnl_usd": round(tot_rl_net_pnl, 4),
             "all_time_reconciled_strategy_pnl_usd": round(tot_all_net_pnl, 4),
             "internal_identity_gap_usd": internal_identity_gap_usd,

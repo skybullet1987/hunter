@@ -6,6 +6,14 @@ Compatible with pure Python 3.12 stdlib `unittest` on both `.venv` Python and
 
 from __future__ import annotations
 
+import sys as _sys
+from pathlib import Path as _Path
+
+_REPO_ROOT_ISO = str(_Path(__file__).resolve().parents[1])
+if _REPO_ROOT_ISO not in _sys.path:
+    _sys.path.insert(0, _REPO_ROOT_ISO)
+import tests  # noqa: F401
+
 import json
 import sqlite3
 import sys
@@ -16,7 +24,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SRC_ROOT = REPO_ROOT / "src"
 if str(SRC_ROOT) not in sys.path:
-    sys.path.insert(0, str(SRC_ROOT))
+    sys.path.append(str(SRC_ROOT))
 
 from directional_alpha.data_engineering import (  # noqa: E402
     CANONICAL_CATEGORIES,

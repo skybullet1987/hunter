@@ -24,6 +24,14 @@ Covers:
 
 from __future__ import annotations
 
+import sys as _sys
+from pathlib import Path as _Path
+
+_REPO_ROOT_ISO = str(_Path(__file__).resolve().parents[1])
+if _REPO_ROOT_ISO not in _sys.path:
+    _sys.path.insert(0, _REPO_ROOT_ISO)
+import tests  # noqa: F401
+
 import json
 import time
 import unittest
@@ -1322,6 +1330,12 @@ class TestDetectorsMicrostructureAndPortfolio(unittest.TestCase):
                 "sleeve_source": "B3_BARRIER_MONO_BOX",
                 "opportunity_class": "CLASS_A",
             },
+            "CM_B3_PYTH_BARRIER_BOX": {
+                **base_2l,
+                "box_type": "BARRIER_MONO",
+                "sleeve_source": "CM_B3_PYTH_BARRIER_BOX",
+                "opportunity_class": "CLASS_A",
+            },
             "V7_MBKT_INTERVAL_PARTITION": {
                 **base_2l,
                 "box_type": "LADDER_MONO",
@@ -1490,81 +1504,81 @@ class TestDetectorsMicrostructureAndPortfolio(unittest.TestCase):
             tok_b = "6" * 24
             opp_a = "7" * 24
             opp_b = "8" * 24
-            h = plh.PolymarketLiveHarvester(dry_run=True)
-            h.dry_run = False
-            h._startup_reconciled = True
-            h._last_known_collateral = 48.70
-            h.active_positions = {}
-            h.closed_positions = []
-            h.pending_entry_intents = {}
-            h.executor.auth_mode = "LIVE"
-            h.executor.get_collateral_balance = lambda: 48.70
-            books = {
-                tok_a: {"asks": [{"price": "0.48", "size": "15"}], "bids": [{"price": "0.47", "size": "15"}]},
-                tok_b: {"asks": [{"price": "0.49", "size": "15"}], "bids": [{"price": "0.48", "size": "15"}]},
-                opp_a: {"asks": [{"price": "0.53", "size": "15"}], "bids": [{"price": "0.51", "size": "15"}]},
-                opp_b: {"asks": [{"price": "0.52", "size": "15"}], "bids": [{"price": "0.50", "size": "15"}]},
-            }
-            h.executor.get_market_book = lambda tid: books[tid]
-            h.executor.execute_atomic_dominance_box = lambda **kw: {
-                "success": True,
-                "leg_1": {
-                    "filled": True,
-                    "orderID": "O1",
-                    "token_id": kw["leg_a_token_id"],
-                    "label": kw.get("leg_a_label", "LEG_A"),
-                    "matched_shares": kw.get("leg_a_shares", kw["shares"]),
-                    "shares": kw.get("leg_a_shares", kw["shares"]),
-                    "price": kw["leg_a_limit_price"],
-                    "fee_usd": 0.0,
-                },
-                "leg_2": {
-                    "filled": True,
-                    "orderID": "O2",
-                    "token_id": kw["leg_b_token_id"],
-                    "label": kw.get("leg_b_label", "LEG_B"),
-                    "matched_shares": kw.get("leg_b_shares", kw["shares"]),
-                    "shares": kw.get("leg_b_shares", kw["shares"]),
-                    "price": kw["leg_b_limit_price"],
-                    "fee_usd": 0.0,
-                },
-            }
-            h._wallet_token_balance = lambda _t: (0.0, True)
-            h.save_state = lambda *a, **kw: None
-            cand_ft = {
-                "box_id": "FT_DUP1_MICRO_CLIP_1",
-                "dedupe_key": "FT_DUP1_MICRO_1",
-                "box_type": "DOMINANCE_BOX",
-                "sleeve_source": "FT_DUP1_EXACT_CROSS_EVENT_BOX",
-                "opportunity_class": "CLASS_B",
-                "rule_verified": True,
-                "min_state_net_payoff_usd": 0.18,
-                "leg_count": 2,
-                "asset": "MACRO",
-                "event_id": "EVT_FT_DUP1",
-                "ts_unix": time.time(),
-                "expiry_ts": time.time() + 14400.0,
-                "shares": 6,
-                "box_cost_net": 0.970,
-                "max_box_cost_net": 0.992,
-                "leg_a_token_id": tok_a,
-                "leg_a_opp_token_id": opp_a,
-                "leg_a_side": "YES",
-                "leg_a_market_id": "910001",
-                "leg_a_condition_id": "0x" + "1" * 64,
-                "leg_a_limit_price": 0.48,
-                "leg_a_fee_rate": 0.0,
-                "leg_a_neg_risk": False,
-                "leg_b_token_id": tok_b,
-                "leg_b_opp_token_id": opp_b,
-                "leg_b_side": "NO",
-                "leg_b_market_id": "910002",
-                "leg_b_condition_id": "0x" + "2" * 64,
-                "leg_b_limit_price": 0.49,
-                "leg_b_fee_rate": 0.0,
-                "leg_b_neg_risk": False,
-            }
-            with patch.object(plh, "DATA_DIR", tmp_p), patch.object(plh, "PIPELINE_ROOT", tmp_p):
+            with patch.object(plh, "DATA_DIR", tmp_p), patch.object(plh, "STATE_FILE", tmp_p / "live_harvester_state.json"), patch.object(plh, "PIPELINE_ROOT", tmp_p):
+                h = plh.PolymarketLiveHarvester(dry_run=True)
+                h.dry_run = False
+                h._startup_reconciled = True
+                h._last_known_collateral = 48.70
+                h.active_positions = {}
+                h.closed_positions = []
+                h.pending_entry_intents = {}
+                h.executor.auth_mode = "LIVE"
+                h.executor.get_collateral_balance = lambda: 48.70
+                books = {
+                    tok_a: {"asks": [{"price": "0.48", "size": "15"}], "bids": [{"price": "0.47", "size": "15"}]},
+                    tok_b: {"asks": [{"price": "0.49", "size": "15"}], "bids": [{"price": "0.48", "size": "15"}]},
+                    opp_a: {"asks": [{"price": "0.53", "size": "15"}], "bids": [{"price": "0.51", "size": "15"}]},
+                    opp_b: {"asks": [{"price": "0.52", "size": "15"}], "bids": [{"price": "0.50", "size": "15"}]},
+                }
+                h.executor.get_market_book = lambda tid: books[tid]
+                h.executor.execute_atomic_dominance_box = lambda **kw: {
+                    "success": True,
+                    "leg_1": {
+                        "filled": True,
+                        "orderID": "O1",
+                        "token_id": kw["leg_a_token_id"],
+                        "label": kw.get("leg_a_label", "LEG_A"),
+                        "matched_shares": kw.get("leg_a_shares", kw["shares"]),
+                        "shares": kw.get("leg_a_shares", kw["shares"]),
+                        "price": kw["leg_a_limit_price"],
+                        "fee_usd": 0.0,
+                    },
+                    "leg_2": {
+                        "filled": True,
+                        "orderID": "O2",
+                        "token_id": kw["leg_b_token_id"],
+                        "label": kw.get("leg_b_label", "LEG_B"),
+                        "matched_shares": kw.get("leg_b_shares", kw["shares"]),
+                        "shares": kw.get("leg_b_shares", kw["shares"]),
+                        "price": kw["leg_b_limit_price"],
+                        "fee_usd": 0.0,
+                    },
+                }
+                h._wallet_token_balance = lambda _t: (0.0, True)
+                h.save_state = lambda *a, **kw: None
+                cand_ft = {
+                    "box_id": "FT_DUP1_MICRO_CLIP_1",
+                    "dedupe_key": "FT_DUP1_MICRO_1",
+                    "box_type": "DOMINANCE_BOX",
+                    "sleeve_source": "FT_DUP1_EXACT_CROSS_EVENT_BOX",
+                    "opportunity_class": "CLASS_B",
+                    "rule_verified": True,
+                    "min_state_net_payoff_usd": 0.18,
+                    "leg_count": 2,
+                    "asset": "MACRO",
+                    "event_id": "EVT_FT_DUP1",
+                    "ts_unix": time.time(),
+                    "expiry_ts": time.time() + 14400.0,
+                    "shares": 6,
+                    "box_cost_net": 0.970,
+                    "max_box_cost_net": 0.992,
+                    "leg_a_token_id": tok_a,
+                    "leg_a_opp_token_id": opp_a,
+                    "leg_a_side": "YES",
+                    "leg_a_market_id": "910001",
+                    "leg_a_condition_id": "0x" + "1" * 64,
+                    "leg_a_limit_price": 0.48,
+                    "leg_a_fee_rate": 0.0,
+                    "leg_a_neg_risk": False,
+                    "leg_b_token_id": tok_b,
+                    "leg_b_opp_token_id": opp_b,
+                    "leg_b_side": "NO",
+                    "leg_b_market_id": "910002",
+                    "leg_b_condition_id": "0x" + "2" * 64,
+                    "leg_b_limit_price": 0.49,
+                    "leg_b_fee_rate": 0.0,
+                    "leg_b_neg_risk": False,
+                }
                 out_exec = h.maybe_execute_graduated_d1_box(cand_ft)
             self.assertTrue(out_exec.get("executed"), msg=str(out_exec))
 
@@ -1765,6 +1779,23 @@ class TestDetectorsMicrostructureAndPortfolio(unittest.TestCase):
             "leg_b_market_id": "920202",
         }
         self.assertIsNone(check_strict_pure_riskless_candidate_gate(harv_empty, r02_novel, rb_cfg))
+
+
+_PM_DATA_ISO = None
+
+
+def setUpModule() -> None:
+    global _PM_DATA_ISO
+    import tests as _tests_pkg
+
+    _PM_DATA_ISO = _tests_pkg.PolymarketDataIsolation().enter()
+
+
+def tearDownModule() -> None:
+    global _PM_DATA_ISO
+    if _PM_DATA_ISO is not None:
+        _PM_DATA_ISO.exit()
+        _PM_DATA_ISO = None
 
 
 if __name__ == "__main__":

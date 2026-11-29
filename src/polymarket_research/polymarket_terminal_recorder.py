@@ -58,6 +58,7 @@ from __future__ import annotations
 
 import asyncio
 import collections
+import heapq
 from collections import defaultdict, deque
 import copy
 import inspect
@@ -723,7 +724,11 @@ class L2OrderBook:
         
         self.book_sequence_id: int = 0
         self.tob_version: int = 0
+        self.tob_price_version: int = 0
         self._last_tob_sig: Tuple[float, float, float, float] = (0.0, 1.0, 0.0, 0.0)
+        self._last_tob_px_sig: Tuple[float, float] = (0.0, 1.0)
+        self._top_levels: int = 15
+        self._near_top_band: float = 0.03
         self.microprice_formula = "(best_ask * bid_sz_1 + best_bid * ask_sz_1) / (bid_sz_1 + ask_sz_1)"
         self.obi_depth_levels = 5
 
@@ -743,6 +748,9 @@ class L2OrderBook:
         self._metrics_cache_payload: Optional[Dict[str, Any]] = None
         self._tob_cache_seq: int = -1
         self._tob_cache_payload: Optional[Dict[str, Any]] = None
+        self._tob_dirty: bool = True
+        self._tob_bid_floor: float = 0.0
+        self._tob_ask_ceil: float = 1.0
 
     def _sorted_levels(self) -> Tuple[List[Tuple[float, float]], List[Tuple[float, float]]]:
         if self._dirty:
@@ -801,6 +809,10 @@ class L2OrderBook:
         if near_top_changed or new_tob_sig != self._last_tob_sig:
             self._last_tob_sig = new_tob_sig
             self.tob_version += 1
+        new_px_sig = (new_tob_sig[0], new_tob_sig[1])
+        if new_px_sig != self._last_tob_px_sig:
+            self._last_tob_px_sig = new_px_sig
+            self.tob_price_version += 1
 
     def _prune_deep_levels(self, max_keep: int = 40, trigger_len: int = 80) -> int:
         """Bounds retained L2 price levels & birth timestamps so multi-hour books never leak dust levels (`F-01`)."""
@@ -835,6 +847,7 @@ class L2OrderBook:
         self.last_book_update_ts = now_ts
         self.book_sequence_id += 1
         self._dirty = True
+        self._tob_dirty = True
         self._best_bid_dirty = True
         self._best_ask_dirty = True
         self._check_top_changes(now_ts, near_top_changed=True)
@@ -842,59 +855,100 @@ class L2OrderBook:
     def apply_price_changes(self, changes: List[Dict[str, str]]):
         now_ts = time.time()
         near_top_changed = False
+        tob_affected = self._tob_dirty
         ref_bb = self._cached_best_bid
         ref_ba = self._cached_best_ask
+        tob_b_floor = self._tob_bid_floor
+        tob_a_ceil = self._tob_ask_ceil
+        near_band = float(getattr(self, "_near_top_band", 0.03))
         for c in changes:
             px = float(c["price"])
             sz = float(c["size"])
             side = c.get("side", "").upper()
             if side == "BUY":
-                if ref_bb <= 0.0 or px >= (ref_bb - 0.03):
+                is_near_b = ref_bb <= 0.0 or px >= (ref_bb - near_band)
+                if is_near_b:
                     near_top_changed = True
+                if not tob_affected and px >= tob_b_floor - 1e-9:
+                    tob_affected = True
                 if sz <= 0:
                     self.bids.pop(px, None)
                     self._bid_birth_ts.pop(px, None)
                     if abs(px - self._cached_best_bid) < 1e-9:
                         self._best_bid_dirty = True
+                        tob_affected = True
                 else:
-                    old_b = self.bids.get(px, 0.0)
-                    if old_b <= 0.0 or sz >= old_b * 1.25:
-                        self._bid_birth_ts[px] = now_ts
+                    if is_near_b or tob_affected:
+                        old_b = self.bids.get(px, 0.0)
+                        if old_b <= 0.0 or sz >= old_b * 1.25:
+                            self._bid_birth_ts[px] = now_ts
                     self.bids[px] = sz
                     if px > self._cached_best_bid:
                         self._cached_best_bid = px
                         self._best_bid_dirty = False
+                        tob_affected = True
             elif side == "SELL":
-                if ref_ba >= 1.0 or px <= (ref_ba + 0.03):
+                is_near_a = ref_ba >= 1.0 or px <= (ref_ba + near_band)
+                if is_near_a:
                     near_top_changed = True
+                if not tob_affected and px <= tob_a_ceil + 1e-9:
+                    tob_affected = True
                 if sz <= 0:
                     self.asks.pop(px, None)
                     self._ask_birth_ts.pop(px, None)
                     if abs(px - self._cached_best_ask) < 1e-9:
                         self._best_ask_dirty = True
+                        tob_affected = True
                 else:
-                    old_a = self.asks.get(px, 0.0)
-                    if old_a <= 0.0 or sz >= old_a * 1.25:
-                        self._ask_birth_ts[px] = now_ts
+                    if is_near_a or tob_affected:
+                        old_a = self.asks.get(px, 0.0)
+                        if old_a <= 0.0 or sz >= old_a * 1.25:
+                            self._ask_birth_ts[px] = now_ts
                     self.asks[px] = sz
                     if px < self._cached_best_ask:
                         self._cached_best_ask = px
                         self._best_ask_dirty = False
-        self._prune_deep_levels()
+                        tob_affected = True
+        if (
+            len(self.bids) > 80
+            or len(self.asks) > 80
+            or len(self._bid_birth_ts) > len(self.bids) + 32
+            or len(self._ask_birth_ts) > len(self.asks) + 32
+        ):
+            self._prune_deep_levels()
         self.last_book_update_ts = now_ts
         self.book_sequence_id += 1
         if changes:
             self._dirty = True
-        self._check_top_changes(now_ts, near_top_changed=near_top_changed)
+            if tob_affected:
+                self._tob_dirty = True
+            elif self._tob_cache_payload is not None:
+                self._tob_cache_seq = self.book_sequence_id
+        if tob_affected or near_top_changed or self._best_bid_dirty or self._best_ask_dirty:
+            self._check_top_changes(now_ts, near_top_changed=near_top_changed)
 
     def top_of_book(self, obs_ts: Optional[float] = None) -> Dict[str, Any]:
         """Lightweight O(1) cached top-of-book snapshot for the 25ms shared-memory tick bus."""
         t_now = obs_ts if obs_ts is not None else time.time()
         base = self._tob_cache_payload
-        if base is None or self._tob_cache_seq != self.book_sequence_id or self._dirty:
-            sorted_bids, sorted_asks = self._sorted_levels()
-            best_bid, bid_sz = sorted_bids[0] if sorted_bids else (0.0, 0.0)
-            best_ask, ask_sz = sorted_asks[0] if sorted_asks else (1.0, 0.0)
+        if base is None or self._tob_dirty or self._tob_cache_seq != self.book_sequence_id:
+            top_k = int(getattr(self, "_top_levels", 15))
+            if not self._dirty:
+                top_bids = self._sorted_bids[:top_k]
+                top_asks = self._sorted_asks[:top_k]
+            else:
+                top_bids = (
+                    heapq.nlargest(top_k, self.bids.items())
+                    if len(self.bids) > top_k * 2
+                    else sorted(self.bids.items(), key=lambda x: x[0], reverse=True)[:top_k]
+                )
+                top_asks = (
+                    heapq.nsmallest(top_k, self.asks.items())
+                    if len(self.asks) > top_k * 2
+                    else sorted(self.asks.items(), key=lambda x: x[0])[:top_k]
+                )
+            best_bid, bid_sz = top_bids[0] if top_bids else (0.0, 0.0)
+            best_ask, ask_sz = top_asks[0] if top_asks else (1.0, 0.0)
             denom = bid_sz + ask_sz
             base = {
                 "best_bid": round(best_bid, 4),
@@ -905,12 +959,15 @@ class L2OrderBook:
                 "is_crossed": bool(best_bid > 0.0 and best_ask < 1.0 and best_bid >= best_ask),
                 "q_mid": round((best_bid + best_ask) / 2.0, 4),
                 "obi_l1": round((bid_sz - ask_sz) / denom, 3) if denom > 0 else 0.0,
-                "raw_top_bids": sorted_bids[:15],
-                "raw_top_asks": sorted_asks[:15],
-                "_has_asks": bool(sorted_asks),
+                "raw_top_bids": top_bids,
+                "raw_top_asks": top_asks,
+                "_has_asks": bool(top_asks),
             }
+            self._tob_bid_floor = top_bids[-1][0] if len(top_bids) >= top_k else 0.0
+            self._tob_ask_ceil = top_asks[-1][0] if len(top_asks) >= top_k else 1.0
             self._tob_cache_seq = self.book_sequence_id
             self._tob_cache_payload = base
+            self._tob_dirty = False
         out = dict(base)
         has_asks = out.pop("_has_asks", True)
         out["age_book_ms"] = round((t_now - self.last_book_update_ts) * 1000.0, 1) if self.last_book_update_ts > 0 else None
@@ -1546,6 +1603,10 @@ class PolymarketDualFeed1HRecorder:
                 exp_h = mh["end_dt"].timestamp() if "end_dt" in mh else float(mh.get("expiry_ts") or 0.0)
                 tw_m, tw_w = self.get_settlement_twap_slice(exp_h, now) if exp_h > 0 else (0.0, 0.0)
                 fee_mh = mh.get("fee_metadata", {}).get("fee_rate_market")
+                up_tob_h = self.books[up_k].top_of_book(now)
+                up_tob_h["token_id"] = mh["tokens"].get("UP")
+                dn_tob_h = self.books[dn_k].top_of_book(now)
+                dn_tob_h["token_id"] = mh["tokens"].get("DOWN")
                 snap[snap_k] = {
                     "market_id": mh.get("market_id"),
                     "condition_id": mh.get("condition_id"),
@@ -1558,8 +1619,8 @@ class PolymarketDualFeed1HRecorder:
                     "authoritative_chainlink_open": mh.get("authoritative_chainlink_open"),
                     "twap_locked_mean": tw_m,
                     "twap_locked_weight": tw_w,
-                    "UP": dict(self.books[up_k].top_of_book(now), token_id=mh["tokens"].get("UP")),
-                    "DOWN": dict(self.books[dn_k].top_of_book(now), token_id=mh["tokens"].get("DOWN")),
+                    "UP": up_tob_h,
+                    "DOWN": dn_tob_h,
                 }
                 mid_h = str(mh.get("market_id"))
                 markets_map[mid_h] = {
@@ -1598,6 +1659,20 @@ class PolymarketDualFeed1HRecorder:
                 return float(mh["end_dt"].timestamp())
             return float(mh.get("expiry_ts") or mh.get("candle_close_ts") or 0.0)
 
+        def _mh_strike(mh: Any) -> float:
+            if not isinstance(mh, dict):
+                return 0.0
+            for k_s in ("authoritative_chainlink_open", "finalized_open", "finalized_15m_open"):
+                v_s = mh.get(k_s)
+                if v_s is not None:
+                    try:
+                        fv = float(v_s)
+                        if fv > 0.0:
+                            return fv
+                    except (TypeError, ValueError):
+                        pass
+            return 0.0
+
         m5 = getattr(self, "market_5m", None)
         m15 = getattr(self, "market_15m", None)
         m1h = getattr(self, "current_market", None)
@@ -1617,11 +1692,15 @@ class PolymarketDualFeed1HRecorder:
             if exp_l > 0.0 and exp_s > 0.0 and abs(exp_l - exp_s) <= 2.0:
                 ul, dl = _bk_pair(ml, url, drl)
                 us, ds = _bk_pair(ms, urs, drs)
-                if ul is not None and ds is not None:
+                k_l, k_s = _mh_strike(ml), _mh_strike(ms)
+                have_strikes = k_l > 0.0 and k_s > 0.0
+                # True dominance box requires K_long <= K_short for UP_long+DOWN_short and K_short <= K_long
+                # for UP_short+DOWN_long; checking the opposite direction triggers on anti-boxes (<$1.00)!
+                if ul is not None and ds is not None and (not have_strikes or k_l <= k_s):
                     a1, a2 = float(ul.prev_best_ask[0]), float(ds.prev_best_ask[0])
                     if 0.01 <= a1 < 1.0 and 0.01 <= a2 < 1.0 and (a1 + a2) <= 0.9925:
                         return True
-                if us is not None and dl is not None:
+                if us is not None and dl is not None and (not have_strikes or k_s <= k_l):
                     a1, a2 = float(us.prev_best_ask[0]), float(dl.prev_best_ask[0])
                     if 0.01 <= a1 < 1.0 and 0.01 <= a2 < 1.0 and (a1 + a2) <= 0.9925:
                         return True
@@ -1633,7 +1712,7 @@ class PolymarketDualFeed1HRecorder:
         if self._has_urgent_c1_arb_raw():
             return FAST_TICK_THROTTLE_SEC
         rem_5m = 300.0 - (now % 300.0)
-        return 0.05 if (0.0 < rem_5m <= 75.0) else 0.15
+        return 0.05 if (0.0 < rem_5m <= 45.0) else 0.15
 
     def _maybe_write_fast_tick(self, force: bool = False) -> bool:
         """Atomic (tmp + os.replace) RAM snapshot, throttled to 25ms (or 50ms/150ms in riskless_bus_only). Never raises."""
@@ -1641,11 +1720,26 @@ class PolymarketDualFeed1HRecorder:
             return False
         now = time.time()
         elapsed = now - self._last_fast_tick_write
-        if not force and elapsed < self._fast_tick_throttle_sec(now):
-            return False
+        urgent_arb = False
+        if not force:
+            if not self.riskless_bus_only:
+                min_th = FAST_TICK_THROTTLE_SEC
+            else:
+                urgent_arb = self._has_urgent_c1_arb_raw()
+                if urgent_arb:
+                    min_th = FAST_TICK_THROTTLE_SEC
+                else:
+                    rem_5m_t = 300.0 - (now % 300.0)
+                    min_th = 0.05 if (0.0 < rem_5m_t <= 45.0) else 0.15
+            if elapsed < min_th:
+                return False
         if self.riskless_bus_only:
             tob_sig = (
                 tuple((k, b.tob_version) for k, b in self.books.items()),
+                bool(self.clob_ws_connected),
+            )
+            px_sig = (
+                tuple((k, getattr(b, "tob_price_version", b.tob_version)) for k, b in self.books.items()),
                 bool(self.clob_ws_connected),
             )
             prev_sp = float(getattr(self, "_last_shm_spot_px", 0.0) or 0.0)
@@ -1655,13 +1749,22 @@ class PolymarketDualFeed1HRecorder:
                 else 999.0
             )
             rem_5m = 300.0 - (now % 300.0)
-            in_final_twap = 0.0 < rem_5m <= 75.0
+            in_final_twap = 0.0 < rem_5m <= 45.0
             if not force and tob_sig == getattr(self, "_last_shm_tob_sig", None) and elapsed < 0.85:
                 if spot_moved_bps < (1.5 if in_final_twap else 5.0):
                     return False
-                if elapsed < (0.10 if in_final_twap else 0.30):
+                if elapsed < (0.12 if in_final_twap else 0.35):
                     return False
+            elif (
+                not force
+                and px_sig == getattr(self, "_last_shm_px_sig", None)
+                and spot_moved_bps < (1.5 if in_final_twap else 5.0)
+                and elapsed < (0.15 if in_final_twap else 0.40)
+                and not urgent_arb
+            ):
+                return False
             self._last_shm_tob_sig = tob_sig
+            self._last_shm_px_sig = px_sig
             self._last_shm_spot_px = self.spot_price
         sig = (
             self.spot_price,
@@ -2473,7 +2576,7 @@ class PolymarketDualFeed1HRecorder:
                                 await asyncio.sleep(0)
                             else:
                                 rem_5m_s = 300.0 - (now_s % 300.0)
-                                await asyncio.sleep(0.025 if (0.0 < rem_5m_s <= 75.0) else 0.050)
+                                await asyncio.sleep(0.025 if (0.0 < rem_5m_s <= 45.0) else 0.080)
                         elif (burst_frames & 31) == 0:
                             await asyncio.sleep(0)
             except Exception as e:
@@ -2488,6 +2591,9 @@ class PolymarketDualFeed1HRecorder:
         """Real-time unbatched Binance USDⓈ-M Futures @trade stream (/ws/<sym>@trade; zero 100ms batch lag)."""
         reconnect_backoff = 2.0
         while self.running:
+            if self.riskless_bus_only and not self.books and not self.current_market and not getattr(self, "market_5m", None) and not getattr(self, "market_15m", None) and not getattr(self, "market_4h", None):
+                await asyncio.sleep(5.0)
+                continue
             try:
                 logger.info(f"Connecting to Binance Futures @trade ({self.binance_futures_ws})...")
                 async with websockets.connect(self.binance_futures_ws, ping_interval=20, ping_timeout=25, max_queue=512, compression=None) as ws:
@@ -2558,7 +2664,7 @@ class PolymarketDualFeed1HRecorder:
                                 await asyncio.sleep(0)
                             else:
                                 rem_5m_f = 300.0 - (now_f % 300.0)
-                                await asyncio.sleep(0.025 if (0.0 < rem_5m_f <= 75.0) else 0.050)
+                                await asyncio.sleep(0.025 if (0.0 < rem_5m_f <= 45.0) else 0.080)
                         elif (burst_frames & 31) == 0:
                             await asyncio.sleep(0)
             except Exception as e:
@@ -3222,11 +3328,55 @@ class PolymarketDualFeed1HRecorder:
             self._maybe_write_fast_tick()
         return updated
 
+    def _new_book(self, token_id: str) -> L2OrderBook:
+        bk = L2OrderBook(token_id)
+        if self.riskless_bus_only:
+            bk._top_levels = 5
+            bk._near_top_band = 0.01
+        return bk
+
+    def _bus_horizon_ws_active(self, hz: str, end_ts: float, now_ts: float) -> bool:
+        """
+        Window-gated CLOB WS eligibility for `--riskless-bus-only` fee-enabled crypto horizons:
+          - `1h` and `0%`-fee metals (`XAU`/`XAG`) stay subscribed 100% of the time (keeps WS + SHM heartbeat live).
+          - `5m` (81% of WS bytes): active during `15m/5m` D1 overlap (`abs(exp_15m - exp_5m) <= 2s`),
+            final 60s of every 5m candle (`S2` pre-warm + lock), or final 16m of 4h (`D1_4H`).
+          - `15m` (18% of WS bytes): active during final 320s of every 15m candle (`D1` + `15m S2`) or final 16m of 4h.
+          - `4h`: active during final 960s (`16m`) of every 4h candle (`D1_4H`).
+        Outside active windows, tokens are unsubscribed in-place on the live WS and softly refreshed via batch REST.
+        """
+        if not self.riskless_bus_only or self.asset in {"XAU", "XAG"} or hz == "1h":
+            return True
+        rem_h = float(end_ts) - float(now_ts)
+        if rem_h <= 0.0:
+            return False
+        m4 = getattr(self, "market_4h", None)
+        rem_4h = 99999.0
+        if isinstance(m4, dict):
+            e4 = m4["end_dt"].timestamp() if "end_dt" in m4 and hasattr(m4["end_dt"], "timestamp") else float(m4.get("expiry_ts") or 0.0)
+            if e4 > now_ts:
+                rem_4h = e4 - now_ts
+        if hz == "4h":
+            return rem_h <= 960.0
+        if hz == "15m":
+            return rem_h <= 320.0 or rem_4h <= 960.0
+        if hz == "5m":
+            if rem_h <= 60.0 or rem_4h <= 960.0:
+                return True
+            m15 = getattr(self, "market_15m", None)
+            if isinstance(m15, dict):
+                e15 = m15["end_dt"].timestamp() if "end_dt" in m15 and hasattr(m15["end_dt"], "timestamp") else float(m15.get("expiry_ts") or 0.0)
+                if e15 > now_ts and (abs(e15 - end_ts) <= 2.0 or (e15 - now_ts) <= 320.0):
+                    return True
+            return False
+        return True
+
     async def stream_polymarket_clob(self):
         """Streams real-time L2 orderbook updates from Polymarket CLOB WebSocket with strict market_id rollover binding."""
         twap_disc_backoff: Dict[str, float] = {}
         while self.running:
             now_init = datetime.now(timezone.utc)
+            now_init_ts = now_init.timestamp()
             subscribed_market = (
                 self.current_market
                 if self.current_market and (self.current_market["end_dt"] - now_init).total_seconds() > 0
@@ -3235,16 +3385,19 @@ class PolymarketDualFeed1HRecorder:
             subscribed_market_id = str(subscribed_market["market_id"]) if subscribed_market else ""
             subscribed_end_dt = subscribed_market["end_dt"] if subscribed_market else None
             subscribed_tokens: Dict[str, str] = {}
+            all_horizon_tokens: Dict[str, str] = {}
             if subscribed_market:
                 up_token = str(subscribed_market["tokens"]["UP"])
                 down_token = str(subscribed_market["tokens"]["DOWN"])
                 # Preserve existing 1H L2OrderBook across 15m rollovers so age_ask_ms is not reset to 0ms
                 if "UP" not in self.books or getattr(self.books["UP"], "token_id", None) != up_token:
-                    self.books["UP"] = L2OrderBook(up_token)
+                    self.books["UP"] = self._new_book(up_token)
                 if "DOWN" not in self.books or getattr(self.books["DOWN"], "token_id", None) != down_token:
-                    self.books["DOWN"] = L2OrderBook(down_token)
+                    self.books["DOWN"] = self._new_book(down_token)
                 subscribed_tokens[up_token] = "UP"
                 subscribed_tokens[down_token] = "DOWN"
+                all_horizon_tokens[up_token] = "UP"
+                all_horizon_tokens[down_token] = "DOWN"
 
             now_mono = time.monotonic()
             for hz, attr_n, up_k, dn_k in (
@@ -3267,14 +3420,27 @@ class PolymarketDualFeed1HRecorder:
                     up_h = str(mh["tokens"]["UP"])
                     dn_h = str(mh["tokens"]["DOWN"])
                     if up_k not in self.books or getattr(self.books[up_k], "token_id", None) != up_h:
-                        self.books[up_k] = L2OrderBook(up_h)
+                        self.books[up_k] = self._new_book(up_h)
                     if dn_k not in self.books or getattr(self.books[dn_k], "token_id", None) != dn_h:
-                        self.books[dn_k] = L2OrderBook(dn_h)
-                    subscribed_tokens[up_h] = up_k
-                    subscribed_tokens[dn_h] = dn_k
+                        self.books[dn_k] = self._new_book(dn_h)
+                    all_horizon_tokens[up_h] = up_k
+                    all_horizon_tokens[dn_h] = dn_k
+                    exp_h_ts = mh["end_dt"].timestamp()
+                    if self._bus_horizon_ws_active(hz, exp_h_ts, now_init_ts):
+                        subscribed_tokens[up_h] = up_k
+                        subscribed_tokens[dn_h] = dn_k
+
+            # Guarantee at least one active token pair on the WS when 1h is absent and TWAP horizons are off-window
+            if not subscribed_tokens and all_horizon_tokens:
+                for tok_fb, role_fb in all_horizon_tokens.items():
+                    if role_fb in ("UP_15M", "DOWN_15M"):
+                        subscribed_tokens[tok_fb] = role_fb
+                if not subscribed_tokens:
+                    for tok_fb, role_fb in list(all_horizon_tokens.items())[:2]:
+                        subscribed_tokens[tok_fb] = role_fb
 
             if not subscribed_tokens:
-                await asyncio.sleep(1.0)
+                await asyncio.sleep(10.0 if self.riskless_bus_only else 1.0)
                 continue
 
             try:
@@ -3288,17 +3454,21 @@ class PolymarketDualFeed1HRecorder:
                 try:
                     empty_toks = [
                         tok_id
-                        for tok_id, role_name in subscribed_tokens.items()
+                        for tok_id, role_name in all_horizon_tokens.items()
                         if (bk_obj := self.books.get(role_name)) is not None and (not bk_obj.bids or not bk_obj.asks)
                     ]
                     if empty_toks:
-                        await self._refresh_quiet_books_batch(empty_toks, subscribed_tokens)
+                        await self._refresh_quiet_books_batch(empty_toks, all_horizon_tokens)
                 except Exception as seed_err:
                     logger.debug(f"Initial REST book seed notice: {seed_err}")
 
-                async with websockets.connect(CLOB_WS_URL, ping_interval=20, ping_timeout=10, max_queue=512, compression=None) as ws:
+                async with websockets.connect(CLOB_WS_URL, ping_interval=20, ping_timeout=20, max_queue=512, compression=None) as ws:
                     _enable_ws_nodelay(ws)
-                    sub_msg = {"assets_ids": sub_assets, "type": "market", "custom_feature_enabled": True}
+                    sub_msg = (
+                        {"assets_ids": sub_assets, "type": "market"}
+                        if self.riskless_bus_only
+                        else {"assets_ids": sub_assets, "type": "market", "custom_feature_enabled": True}
+                    )
                     await ws.send(json.dumps(sub_msg))
                     logger.info(f"[+] Subscribed to Polymarket L2 orderbooks for market {sub_lbl}.")
                     self._reconnect_clob = False
@@ -3306,159 +3476,205 @@ class PolymarketDualFeed1HRecorder:
                     last_ws_msg_ts = time.time()
                     last_ping_ts = last_ws_msg_ts
                     last_quiet_refresh_ts = last_ws_msg_ts
+                    last_maint_chk_ts = 0.0
+                    last_win_sync_ts = last_ws_msg_ts
+                    loop_iter_cnt = 0
                     self.clob_ws_connected = True
                     self.last_clob_ws_msg_ts = last_ws_msg_ts
 
                     while self.running:
-                        now_utc = datetime.now(timezone.utc)
-                        # Check against the BOUND 1H market's expiry AND detect if telemetry_logger_loop rotated/activated current_market
-                        cur_1h = (
-                            self.current_market
-                            if self.current_market and (self.current_market["end_dt"] - now_utc).total_seconds() > 0
-                            else None
-                        )
-                        cur_1h_id = str(cur_1h["market_id"]) if cur_1h else ""
-                        if (subscribed_end_dt is not None and (subscribed_end_dt - now_utc).total_seconds() <= 0) or (cur_1h_id != subscribed_market_id):
-                            logger.info(
-                                f"[*] Market {subscribed_market_id or 'twap-only'} expired or rotated to "
-                                f"{cur_1h_id or 'twap-only'}. Rotating 1H subscription in-place."
+                        now_loop = time.time()
+                        do_maint = (not self.riskless_bus_only) or (now_loop - last_maint_chk_ts) >= 0.25 or getattr(self, "_reconnect_clob", False)
+                        if do_maint:
+                            last_maint_chk_ts = now_loop
+                            now_utc = datetime.fromtimestamp(now_loop, tz=timezone.utc)
+                            # Check against the BOUND 1H market's expiry AND detect if telemetry_logger_loop rotated/activated current_market
+                            cur_1h = (
+                                self.current_market
+                                if self.current_market and (self.current_market["end_dt"] - now_utc).total_seconds() > 0
+                                else None
                             )
-                            old_1h_toks = [t for t, r in subscribed_tokens.items() if r in ("UP", "DOWN")]
-                            if old_1h_toks:
-                                try:
-                                    await ws.send(json.dumps({"assets_ids": old_1h_toks, "operation": "unsubscribe"}))
-                                except Exception:
-                                    pass
-                            for old_t in old_1h_toks:
-                                subscribed_tokens.pop(old_t, None)
-                                pending_sub_toks.pop(old_t, None)
-                            if cur_1h and "tokens" in cur_1h:
-                                up_1h = str(cur_1h["tokens"]["UP"])
-                                dn_1h = str(cur_1h["tokens"]["DOWN"])
-                                if "UP" not in self.books or getattr(self.books["UP"], "token_id", None) != up_1h:
-                                    self.books["UP"] = L2OrderBook(up_1h)
-                                if "DOWN" not in self.books or getattr(self.books["DOWN"], "token_id", None) != dn_1h:
-                                    self.books["DOWN"] = L2OrderBook(dn_1h)
-                                subscribed_tokens[up_1h] = "UP"
-                                subscribed_tokens[dn_1h] = "DOWN"
-                                subscribed_market = cur_1h
-                                subscribed_market_id = cur_1h_id
-                                subscribed_end_dt = cur_1h["end_dt"]
-                                await ws.send(json.dumps({"assets_ids": [up_1h, dn_1h], "operation": "subscribe", "custom_feature_enabled": True}))
-                                now_sub_1h = time.time()
-                                pending_sub_toks[up_1h] = now_sub_1h
-                                pending_sub_toks[dn_1h] = now_sub_1h
-                                await self._refresh_quiet_books_batch([up_1h, dn_1h], subscribed_tokens)
-                                pending_sub_toks.pop(up_1h, None)
-                                pending_sub_toks.pop(dn_1h, None)
-                            else:
-                                self.books.pop("UP", None)
-                                self.books.pop("DOWN", None)
-                                subscribed_market = None
-                                subscribed_market_id = ""
-                                subscribed_end_dt = None
-                                if not subscribed_tokens:
-                                    self.clob_ws_connected = False
-                                    break
-
-                        # Check if any 5m, 15m, or 4h TWAP market reached expiry
-                        expired_twap = False
-                        expired_twap_toks: List[str] = []
-                        for hz, attr_n, up_k, dn_k in (
-                            ("5m", "market_5m", "UP_5M", "DOWN_5M"),
-                            ("15m", "market_15m", "UP_15M", "DOWN_15M"),
-                            ("4h", "market_4h", "UP_4H", "DOWN_4H"),
-                        ):
-                            mh = getattr(self, attr_n, None)
-                            if mh and (mh["end_dt"] - now_utc).total_seconds() <= 0:
-                                logger.info(f"[*] {hz.upper()} Market {mh['market_id']} reached expiry. Cycling to next.")
-                                if not self.riskless_bus_only:
-                                    asyncio.create_task(self.verify_and_log_resolution(mh))
-                                setattr(self, attr_n, None)
-                                self.books.pop(up_k, None)
-                                self.books.pop(dn_k, None)
-                                for old_t in [t for t, r in subscribed_tokens.items() if r in (up_k, dn_k)]:
+                            cur_1h_id = str(cur_1h["market_id"]) if cur_1h else ""
+                            if (subscribed_end_dt is not None and (subscribed_end_dt - now_utc).total_seconds() <= 0) or (cur_1h_id != subscribed_market_id):
+                                logger.info(
+                                    f"[*] Market {subscribed_market_id or 'twap-only'} expired or rotated to "
+                                    f"{cur_1h_id or 'twap-only'}. Rotating 1H subscription in-place."
+                                )
+                                old_1h_toks = [t for t, r in subscribed_tokens.items() if r in ("UP", "DOWN")]
+                                if old_1h_toks:
+                                    try:
+                                        await ws.send(json.dumps({"assets_ids": old_1h_toks, "operation": "unsubscribe"}))
+                                    except Exception:
+                                        pass
+                                for old_t in old_1h_toks:
                                     subscribed_tokens.pop(old_t, None)
-                                    expired_twap_toks.append(old_t)
-                                expired_twap = True
-                        if expired_twap_toks:
-                            try:
-                                await ws.send(json.dumps({"assets_ids": expired_twap_toks, "operation": "unsubscribe"}))
-                            except Exception:
-                                pass
+                                    pending_sub_toks.pop(old_t, None)
+                                for old_t in [t for t, r in all_horizon_tokens.items() if r in ("UP", "DOWN")]:
+                                    all_horizon_tokens.pop(old_t, None)
+                                if cur_1h and "tokens" in cur_1h:
+                                    up_1h = str(cur_1h["tokens"]["UP"])
+                                    dn_1h = str(cur_1h["tokens"]["DOWN"])
+                                    if "UP" not in self.books or getattr(self.books["UP"], "token_id", None) != up_1h:
+                                        self.books["UP"] = self._new_book(up_1h)
+                                    if "DOWN" not in self.books or getattr(self.books["DOWN"], "token_id", None) != dn_1h:
+                                        self.books["DOWN"] = self._new_book(dn_1h)
+                                    subscribed_tokens[up_1h] = "UP"
+                                    subscribed_tokens[dn_1h] = "DOWN"
+                                    all_horizon_tokens[up_1h] = "UP"
+                                    all_horizon_tokens[dn_1h] = "DOWN"
+                                    subscribed_market = cur_1h
+                                    subscribed_market_id = cur_1h_id
+                                    subscribed_end_dt = cur_1h["end_dt"]
+                                    _sub_1h_msg = (
+                                        {"assets_ids": [up_1h, dn_1h], "operation": "subscribe"}
+                                        if self.riskless_bus_only
+                                        else {"assets_ids": [up_1h, dn_1h], "operation": "subscribe", "custom_feature_enabled": True}
+                                    )
+                                    await ws.send(json.dumps(_sub_1h_msg))
+                                    now_sub_1h = time.time()
+                                    pending_sub_toks[up_1h] = now_sub_1h
+                                    pending_sub_toks[dn_1h] = now_sub_1h
+                                    await self._refresh_quiet_books_batch([up_1h, dn_1h], all_horizon_tokens)
+                                    pending_sub_toks.pop(up_1h, None)
+                                    pending_sub_toks.pop(dn_1h, None)
+                                else:
+                                    self.books.pop("UP", None)
+                                    self.books.pop("DOWN", None)
+                                    subscribed_market = None
+                                    subscribed_market_id = ""
+                                    subscribed_end_dt = None
+                                    if not subscribed_tokens:
+                                        self.clob_ws_connected = False
+                                        break
 
-                        # 5m/15m/4h rollovers: subscribe the new tokens IN PLACE on the live socket instead of tearing
-                        # down the whole CLOB WS (which flagged the 1h/15m books disconnected at every boundary).
-                        if expired_twap or getattr(self, "_reconnect_clob", False):
-                            self._reconnect_clob = False
-                            added_toks: List[str] = []
+                            # Check if any 5m, 15m, or 4h TWAP market reached expiry
+                            expired_twap = False
+                            expired_twap_toks: List[str] = []
                             for hz, attr_n, up_k, dn_k in (
                                 ("5m", "market_5m", "UP_5M", "DOWN_5M"),
                                 ("15m", "market_15m", "UP_15M", "DOWN_15M"),
                                 ("4h", "market_4h", "UP_4H", "DOWN_4H"),
                             ):
                                 mh = getattr(self, attr_n, None)
-                                if not (mh and "tokens" in mh):
-                                    continue
-                                for tok_n, role_n in ((str(mh["tokens"]["UP"]), up_k), (str(mh["tokens"]["DOWN"]), dn_k)):
-                                    if role_n not in self.books or getattr(self.books[role_n], "token_id", None) != tok_n:
-                                        self.books[role_n] = L2OrderBook(tok_n)
-                                    if subscribed_tokens.get(tok_n) != role_n:
-                                        for old_t in [t for t, r in subscribed_tokens.items() if r == role_n and t != tok_n]:
-                                            subscribed_tokens.pop(old_t, None)
-                                        subscribed_tokens[tok_n] = role_n
-                                        added_toks.append(tok_n)
-                            if added_toks:
-                                await ws.send(json.dumps({"assets_ids": added_toks, "operation": "subscribe", "custom_feature_enabled": True}))
-                                now_sub = time.time()
-                                for tok_n in added_toks:
-                                    pending_sub_toks[tok_n] = now_sub
-                                logger.info(f"[+] In-place CLOB WS subscribe for {len(added_toks)} rolled TWAP token(s).")
-                        # Fallback: if a dynamically subscribed token got no WS book within 8s, seed via batch REST /books first.
-                        if pending_sub_toks and (time.time() - min(pending_sub_toks.values())) > 8.0:
-                            pend_list = list(pending_sub_toks.keys())
-                            seeded_n = await self._refresh_quiet_books_batch(pend_list, subscribed_tokens)
-                            if seeded_n > 0:
-                                for pt in pend_list:
-                                    pending_sub_toks.pop(pt, None)
-                            else:
-                                logger.warning("[*] In-place CLOB WS subscribe got no book within 8s. Reconnecting...")
+                                if mh and (mh["end_dt"] - now_utc).total_seconds() <= 0:
+                                    logger.info(f"[*] {hz.upper()} Market {mh['market_id']} reached expiry. Cycling to next.")
+                                    if not self.riskless_bus_only:
+                                        asyncio.create_task(self.verify_and_log_resolution(mh))
+                                    setattr(self, attr_n, None)
+                                    self.books.pop(up_k, None)
+                                    self.books.pop(dn_k, None)
+                                    for old_t in [t for t, r in all_horizon_tokens.items() if r in (up_k, dn_k)]:
+                                        all_horizon_tokens.pop(old_t, None)
+                                    for old_t in [t for t, r in subscribed_tokens.items() if r in (up_k, dn_k)]:
+                                        subscribed_tokens.pop(old_t, None)
+                                        pending_sub_toks.pop(old_t, None)
+                                        expired_twap_toks.append(old_t)
+                                    expired_twap = True
+                            if expired_twap_toks:
+                                try:
+                                    await ws.send(json.dumps({"assets_ids": expired_twap_toks, "operation": "unsubscribe"}))
+                                except Exception:
+                                    pass
+
+                            # 5m/15m/4h rollovers + window-gated in-place subscribe/unsubscribe on the live socket
+                            do_win_sync = expired_twap or getattr(self, "_reconnect_clob", False) or (self.riskless_bus_only and (now_loop - last_win_sync_ts) >= 1.0)
+                            if do_win_sync:
+                                self._reconnect_clob = False
+                                last_win_sync_ts = now_loop
+                                added_toks: List[str] = []
+                                dropped_win_toks: List[str] = []
+                                for hz, attr_n, up_k, dn_k in (
+                                    ("5m", "market_5m", "UP_5M", "DOWN_5M"),
+                                    ("15m", "market_15m", "UP_15M", "DOWN_15M"),
+                                    ("4h", "market_4h", "UP_4H", "DOWN_4H"),
+                                ):
+                                    mh = getattr(self, attr_n, None)
+                                    if not (mh and "tokens" in mh):
+                                        continue
+                                    exp_h_w = mh["end_dt"].timestamp()
+                                    want_ws_h = self._bus_horizon_ws_active(hz, exp_h_w, now_loop)
+                                    for tok_n, role_n in ((str(mh["tokens"]["UP"]), up_k), (str(mh["tokens"]["DOWN"]), dn_k)):
+                                        if role_n not in self.books or getattr(self.books[role_n], "token_id", None) != tok_n:
+                                            self.books[role_n] = self._new_book(tok_n)
+                                        if all_horizon_tokens.get(tok_n) != role_n:
+                                            for old_t in [t for t, r in all_horizon_tokens.items() if r == role_n and t != tok_n]:
+                                                all_horizon_tokens.pop(old_t, None)
+                                            all_horizon_tokens[tok_n] = role_n
+                                        if want_ws_h:
+                                            if subscribed_tokens.get(tok_n) != role_n:
+                                                for old_t in [t for t, r in subscribed_tokens.items() if r == role_n and t != tok_n]:
+                                                    subscribed_tokens.pop(old_t, None)
+                                                    pending_sub_toks.pop(old_t, None)
+                                                subscribed_tokens[tok_n] = role_n
+                                                added_toks.append(tok_n)
+                                        elif tok_n in subscribed_tokens and len(subscribed_tokens) > 2:
+                                            subscribed_tokens.pop(tok_n, None)
+                                            pending_sub_toks.pop(tok_n, None)
+                                            dropped_win_toks.append(tok_n)
+                                if dropped_win_toks:
+                                    try:
+                                        await ws.send(json.dumps({"assets_ids": dropped_win_toks, "operation": "unsubscribe"}))
+                                    except Exception:
+                                        pass
+                                if added_toks:
+                                    _sub_tw_msg = (
+                                        {"assets_ids": added_toks, "operation": "subscribe"}
+                                        if self.riskless_bus_only
+                                        else {"assets_ids": added_toks, "operation": "subscribe", "custom_feature_enabled": True}
+                                    )
+                                    await ws.send(json.dumps(_sub_tw_msg))
+                                    now_sub = time.time()
+                                    for tok_n in added_toks:
+                                        pending_sub_toks[tok_n] = now_sub
+                                    if self.riskless_bus_only:
+                                        asyncio.create_task(self._refresh_quiet_books_batch(list(added_toks), dict(all_horizon_tokens)))
+                                    logger.info(f"[+] In-place CLOB WS subscribe for {len(added_toks)} rolled TWAP token(s).")
+                            # Fallback: if a dynamically subscribed token got no WS book within 8s, seed via batch REST /books first.
+                            if pending_sub_toks and (now_loop - min(pending_sub_toks.values())) > 8.0:
+                                pend_list = list(pending_sub_toks.keys())
+                                seeded_n = await self._refresh_quiet_books_batch(pend_list, all_horizon_tokens)
+                                if seeded_n > 0:
+                                    for pt in pend_list:
+                                        pending_sub_toks.pop(pt, None)
+                                else:
+                                    logger.warning("[*] In-place CLOB WS subscribe got no book within 8s. Reconnecting...")
+                                    self.clob_ws_connected = False
+                                    break
+
+                            if (now_loop - last_ping_ts) >= 9.0:
+                                last_ping_ts = now_loop
+                                await ws.send("PING")
+
+                            if (now_loop - last_quiet_refresh_ts) >= (8.0 if self.riskless_bus_only else 1.6):
+                                last_quiet_refresh_ts = now_loop
+                                qt_task = getattr(self, "_quiet_refresh_task", None)
+                                if qt_task is None or qt_task.done():
+                                    quiet_toks = [
+                                        tok_q
+                                        for tok_q, role_q in all_horizon_tokens.items()
+                                        if role_q in ("UP", "DOWN", "UP_15M", "DOWN_15M", "UP_5M", "DOWN_5M", "UP_4H", "DOWN_4H")
+                                        and role_q in self.books
+                                        and (
+                                            (now_loop - self.books[role_q].last_book_update_ts) >= (
+                                                (10.0 if tok_q in subscribed_tokens else 12.0) if self.riskless_bus_only else 1.8
+                                            )
+                                            or (
+                                                self.books[role_q].prev_best_bid[0] > 0.0
+                                                and self.books[role_q].prev_best_ask[0] < 1.0
+                                                and self.books[role_q].prev_best_bid[0] >= self.books[role_q].prev_best_ask[0]
+                                            )
+                                        )
+                                    ]
+                                    if quiet_toks:
+                                        # Run REST /books off the WS loop so ws.recv() is never stalled by HTTP RTT.
+                                        self._quiet_refresh_task = asyncio.create_task(
+                                            self._refresh_quiet_books_batch(quiet_toks, dict(all_horizon_tokens))
+                                        )
+
+                            if now_loop - last_ws_msg_ts > 25.0:
+                                logger.warning(f"[*] CLOB WS silent for >25s on market {subscribed_market_id}. Reconnecting...")
                                 self.clob_ws_connected = False
                                 break
-
-                        now_loop = time.time()
-                        if (now_loop - last_ping_ts) >= 9.0:
-                            last_ping_ts = now_loop
-                            await ws.send("PING")
-
-                        if (now_loop - last_quiet_refresh_ts) >= (2.2 if self.riskless_bus_only else 1.6):
-                            last_quiet_refresh_ts = now_loop
-                            qt_task = getattr(self, "_quiet_refresh_task", None)
-                            if qt_task is None or qt_task.done():
-                                quiet_toks = [
-                                    tok_q
-                                    for tok_q, role_q in subscribed_tokens.items()
-                                    if role_q in ("UP", "DOWN", "UP_15M", "DOWN_15M", "UP_5M", "DOWN_5M", "UP_4H", "DOWN_4H")
-                                    and role_q in self.books
-                                    and (
-                                        (now_loop - self.books[role_q].last_book_update_ts) >= (2.4 if self.riskless_bus_only else 1.8)
-                                        or (
-                                            self.books[role_q].prev_best_bid[0] > 0.0
-                                            and self.books[role_q].prev_best_ask[0] < 1.0
-                                            and self.books[role_q].prev_best_bid[0] >= self.books[role_q].prev_best_ask[0]
-                                        )
-                                    )
-                                ]
-                                if quiet_toks:
-                                    # Run REST /books off the WS loop so ws.recv() is never stalled by HTTP RTT.
-                                    self._quiet_refresh_task = asyncio.create_task(
-                                        self._refresh_quiet_books_batch(quiet_toks, dict(subscribed_tokens))
-                                    )
-
-                        if time.time() - last_ws_msg_ts > 25.0:
-                            logger.warning(f"[*] CLOB WS silent for >25s on market {subscribed_market_id}. Reconnecting...")
-                            self.clob_ws_connected = False
-                            break
 
                         try:
                             msg_str = await asyncio.wait_for(ws.recv(), timeout=1.0)
@@ -3468,14 +3684,42 @@ class PolymarketDualFeed1HRecorder:
                             self._maybe_emit_boundary_lock_trigger()
                             continue
 
-                        frames_c = await _drain_ws_frames(ws, msg_str, max_batch=32)
+                        frames_c = await _drain_ws_frames(ws, msg_str, max_batch=128 if self.riskless_bus_only else 32)
                         saw_book_frame = False
                         prev_tob_sum = sum(b.tob_version for b in self.books.values()) if self.riskless_bus_only else 0
+                        batch_pcs: Dict[str, List[Dict[str, Any]]] = {}
+
+                        def _flush_batch_pcs() -> None:
+                            nonlocal saw_book_frame
+                            if not batch_pcs:
+                                return
+                            for r_k, r_pcs in batch_pcs.items():
+                                bk_r = self.books.get(r_k)
+                                if bk_r is not None:
+                                    bk_r.apply_price_changes(r_pcs)
+                                    saw_book_frame = True
+                            batch_pcs.clear()
+
                         for frame_c in frames_c:
-                            if frame_c in ("PONG", "pong", "", b"PONG", b"pong"):
+                            if not frame_c or frame_c in ("PONG", "pong", b"PONG", b"pong"):
                                 continue
-                            data = _orjson.loads(frame_c) if _orjson is not None else json.loads(frame_c)
+                            _f0 = frame_c.lstrip() if isinstance(frame_c, (str, bytes, bytearray)) else ""
+                            if not _f0 or (
+                                (isinstance(_f0, str) and _f0[0] not in ("{", "["))
+                                or (isinstance(_f0, (bytes, bytearray)) and _f0[0] not in (123, 91))
+                            ):
+                                logger.debug(f"[CLOB WS] Ignored non-JSON control frame: {str(_f0)[:48]}")
+                                continue
+                            if self.riskless_bus_only:
+                                if isinstance(_f0, str):
+                                    if _f0[0] == "{" and '"price_change"' not in _f0 and '"book"' not in _f0:
+                                        continue
+                                elif isinstance(_f0, (bytes, bytearray)):
+                                    if _f0[0] == 123 and b'"price_change"' not in _f0 and b'"book"' not in _f0:
+                                        continue
+                            data = _orjson.loads(_f0) if _orjson is not None else json.loads(_f0)
                             if isinstance(data, list):
+                                _flush_batch_pcs()
                                 for item in data:
                                     asset_id = str(item.get("asset_id") or "")
                                     pending_sub_toks.pop(asset_id, None)
@@ -3486,16 +3730,16 @@ class PolymarketDualFeed1HRecorder:
                             elif isinstance(data, dict):
                                 event_type = data.get("event_type")
                                 if event_type == "price_change":
-                                    pcs_by_role = defaultdict(list)
                                     for pc in data.get("price_changes", []):
                                         role = subscribed_tokens.get(str(pc.get("asset_id") or ""))
                                         if role:
-                                            pcs_by_role[role].append(pc)
-                                    for role, pcs in pcs_by_role.items():
-                                        if role in self.books:
-                                            self.books[role].apply_price_changes(pcs)
-                                            saw_book_frame = True
+                                            lst_r = batch_pcs.get(role)
+                                            if lst_r is None:
+                                                batch_pcs[role] = [pc]
+                                            else:
+                                                lst_r.append(pc)
                                 elif event_type == "book":
+                                    _flush_batch_pcs()
                                     asset_id = str(data.get("asset_id") or "")
                                     pending_sub_toks.pop(asset_id, None)
                                     role = subscribed_tokens.get(asset_id)
@@ -3515,6 +3759,7 @@ class PolymarketDualFeed1HRecorder:
                                                     bk_bbo.last_book_update_ts = last_ws_msg_ts
                                             except (TypeError, ValueError):
                                                 pass
+                        _flush_batch_pcs()
 
                         # HIGH-02: single 25ms-throttled writer (complete schema incl. raw_top_bids/asks).
                         if saw_book_frame:
@@ -3525,7 +3770,8 @@ class PolymarketDualFeed1HRecorder:
                             ):
                                 self._maybe_write_fast_tick()
                         self._maybe_emit_boundary_lock_trigger()
-                        if len(frames_c) >= 4 or self.riskless_bus_only:
+                        loop_iter_cnt += 1
+                        if len(frames_c) >= 8 or (self.riskless_bus_only and (loop_iter_cnt & 7) == 0):
                             await asyncio.sleep(0)
             except Exception as e:
                 self.clob_ws_connected = False
@@ -4049,9 +4295,18 @@ class PolymarketDualFeed1HRecorder:
         bus_only = bool(getattr(self, "riskless_bus_only", False))
         hb_thresh = 1.80 if bus_only else 0.45
         hb_sleep = 2.00 if bus_only else 0.50
+        _last_gov_reload_ts = 0.0
         while getattr(self, "running", True):
             try:
-                if (time.time() - float(getattr(self, "_last_lead_state_write", 0.0) or 0.0)) >= hb_thresh:
+                _now_hb = time.time()
+                if (_now_hb - _last_gov_reload_ts) >= 30.0:
+                    _last_gov_reload_ts = _now_hb
+                    try:
+                        from src.polymarket_research.holistic_strategy_governance import GLOBAL_GOVERNANCE_MANAGER as _GGM_REC
+                        _GGM_REC.maybe_reload()
+                    except Exception:
+                        pass
+                if (_now_hb - float(getattr(self, "_last_lead_state_write", 0.0) or 0.0)) >= hb_thresh:
                     self._publish_btc_lead_state(0.0, 0.0, None, "FLAT", 0.0)
             except Exception as exc_hb:
                 logger.debug(f"BTC lead heartbeat note: {exc_hb}")
@@ -4079,14 +4334,16 @@ class PolymarketDualFeed1HRecorder:
             self.chainlink_stream = _ensure_shared_cl_stream()
         await self.calibrate_binance_clock_offset()
 
-        await asyncio.gather(
+        _run_tasks = [
             self.stream_binance_spot(),
-            self.stream_binance_futures(),
             self.stream_polymarket_clob(),
             self.telemetry_logger_loop(),
             self._coinbase_stream_worker(),
             self._btc_lead_heartbeat_loop(),
-        )
+        ]
+        if not self.riskless_bus_only or self.futures_only_ref:
+            _run_tasks.append(self.stream_binance_futures())
+        await asyncio.gather(*_run_tasks)
 
 
 if __name__ == "__main__":
@@ -4104,6 +4361,11 @@ if __name__ == "__main__":
     args = parser.parse_args()
 
     setup_logging(args.asset)
+    os.environ.setdefault("UV_USE_IO_URING", "0")
+    try:
+        import faulthandler; faulthandler.enable(all_threads=True)
+    except Exception:
+        pass
     if os.name != "nt":
         try:
             import uvloop

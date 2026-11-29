@@ -34,9 +34,10 @@ import threading
 import time
 import unicodedata
 import urllib.request
-from dataclasses import dataclass
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Set, Tuple, Union
 from zoneinfo import ZoneInfo
 
 try:
@@ -831,6 +832,8 @@ def evaluate_nba_endgame_locks(
     game: LiveNbaGameState,
     score_a: int,
     score_b: int,
+    *,
+    min_p_lock: float = 0.993,
 ) -> List[Dict[str, Any]]:
     """
     Evaluates `0%`-fee `SP2_NBA_ENDGAME_LOCK` candidates across Moneyline, Spread, and Total legs:
@@ -889,10 +892,16 @@ def evaluate_nba_endgame_locks(
                     "score_str": f"P{game.period} {game.clock_sec:.0f}s Tot={int(total_pts)}>{lg.threshold:g}",
                 })
 
-    # Case 3: Final-120s Q4/OT Margin & Moneyline Lock
-    if game.period >= 4 and 0.0 < game.clock_sec <= 120.0:
+    # Case 3: Final-120s (or 180s in guarded R1 fillable band) Q4/OT Margin & Moneyline Lock
+    _req_p_lk = max(0.955, min(0.999, float(min_p_lock or 0.993)))
+    _fill_band_nba = _req_p_lk < 0.990
+    _max_clk_nba = 180.0 if _fill_band_nba else 120.0
+    if game.period >= 4 and 0.0 < game.clock_sec <= _max_clk_nba:
         t = max(1.0, float(game.clock_sec))
-        min_cush = 5.5 if t <= 12.0 else (7.5 if t <= 28.0 else (9.5 if t <= 50.0 else 13.5))
+        if _fill_band_nba:
+            min_cush = 5.0 if t <= 15.0 else (6.5 if t <= 35.0 else (8.5 if t <= 65.0 else 11.5))
+        else:
+            min_cush = 5.5 if t <= 12.0 else (7.5 if t <= 28.0 else (9.5 if t <= 50.0 else 13.5))
         sigma_rem = max(1.60, 0.3965 * math.sqrt(t))
 
         for lg in spec.margin_legs:
@@ -905,14 +914,14 @@ def evaluate_nba_endgame_locks(
                 backed_team_leading = (lg.relation == "GT" and margin >= 6.0) or (lg.relation == "LT" and margin <= -6.0)
                 if not backed_team_leading:
                     continue
-            adj_cush = cush - 3.0
-            if adj_cush <= 0.0 or (adj_cush * adj_cush) < 1.15 * t:
+            adj_cush = cush - (2.0 if _fill_band_nba else 3.0)
+            if adj_cush <= 0.0 or (adj_cush * adj_cush) < (0.80 if _fill_band_nba else 1.15) * t:
                 continue
             z_eff = adj_cush / sigma_rem
             p_gauss = 0.5 * (1.0 + math.erf(z_eff / math.sqrt(2.0)))
             p_heavy = 0.5 + math.atan(z_eff) / math.pi
             p_lock = round(min(0.997, 0.98 * p_gauss + 0.02 * p_heavy), 4)
-            if p_lock >= 0.993:
+            if p_lock >= _req_p_lk:
                 out.append({
                     "leg": lg,
                     "mode": "LIVE_Q4_ENDGAME_LOCK",
@@ -923,5 +932,1424 @@ def evaluate_nba_endgame_locks(
                     "period": game.period,
                     "score_str": f"P{game.period} {t:.0f}s {spec.team_a} {score_a}-{score_b} {spec.team_b}",
                 })
+
+    return out
+
+
+# ==============================================================================
+# PART 3: MULTI-SPORT SP2 ENDGAME ENGINE (NBA + NHL + NFL + CFB + NCAAB)
+# ==============================================================================
+MULTISPORT_SUPPORTED_SPORTS: Tuple[str, ...] = ("NBA", "NHL", "NFL", "CFB", "NCAAB")
+
+MULTISPORT_REGULATION_PERIODS: Dict[str, int] = {
+    "NBA": 4,
+    "NHL": 3,
+    "NFL": 4,
+    "CFB": 4,
+    "NCAAB": 2,
+}
+
+# Empirically verified free, unauthenticated ESPN public JSON endpoints:
+# - CFB requires `?groups=80&limit=300` for full FBS slate (69+ games vs 23 default)
+# - NCAAB requires `?groups=50&limit=300` for full NCAA D1 slate (87+ games vs 11 default)
+ESPN_MULTISPORT_SCOREBOARD_URLS: Dict[str, str] = {
+    "NBA": "https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard",
+    "NHL": "https://site.api.espn.com/apis/site/v2/sports/hockey/nhl/scoreboard",
+    "NFL": "https://site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard",
+    "CFB": "https://site.api.espn.com/apis/site/v2/sports/football/college-football/scoreboard?groups=80&limit=300",
+    "NCAAB": "https://site.api.espn.com/apis/site/v2/sports/basketball/mens-college-basketball/scoreboard?groups=50&limit=300",
+}
+
+POLYMARKET_MULTISPORT_SERIES_SLUGS: Dict[str, Tuple[str, ...]] = {
+    "NBA": ("nba-2026",),
+    "NHL": ("nhl-2026",),
+    "NFL": ("nfl-2026",),
+    "CFB": ("cfb-2026",),
+    "NCAAB": ("ncaa-cbb",),
+}
+
+_PRO_SPORTS = frozenset({"NBA", "NHL", "NFL"})
+_COLLEGE_SPORTS = frozenset({"CFB", "NCAAB"})
+
+_SPORT_CODE_ALIASES: Dict[str, str] = {
+    "NBA": "NBA",
+    "NHL": "NHL",
+    "NFL": "NFL",
+    "CFB": "CFB",
+    "NCAAF": "CFB",
+    "COLLEGE-FOOTBALL": "CFB",
+    "COLLEGE_FOOTBALL": "CFB",
+    "NCAAB": "NCAAB",
+    "CBB": "NCAAB",
+    "NCAA-CBB": "NCAAB",
+    "NCAA_CBB": "NCAAB",
+    "NCAA-BASKETBALL": "NCAAB",
+    "COLLEGE-BASKETBALL": "NCAAB",
+}
+
+_EXCLUDED_LEAGUE_SLUG_PREFIXES: Tuple[str, ...] = (
+    "cwbb-",
+    "wnba-",
+    "nbasl-",
+    "snhl-",
+    "ncaahockey-",
+    "ncaalax-",
+    "ncaawlax-",
+    "ncaabaseball-",
+    "mlb-",
+    "soccer-",
+    "epl-",
+    "ucl-",
+    "atp-",
+    "wta-",
+    "ufc-",
+    "lol-",
+    "cs2-",
+    "val-",
+)
+
+_EXCLUDED_LEAGUE_TEXT_RE = re.compile(
+    r"(?:\(w\)|\bwomen'?s\b|\bwomens\b|\bwnba\b|\bcwbb\b|\bsummer\s+league\b|\bnbasl\b"
+    r"|\bsnhl\b|\bncaahockey\b|\bg[\s\-]?league\b|\beuroleague\b|\bfiba\b|\bkhl\b|\bahl\b"
+    r"|\bcfl\b|\bxfl\b|\bufl\b|\bncaa\s+women\b)",
+    re.IGNORECASE,
+)
+
+_NON_FULL_GAME_MONEYLINE_VETO_RE = re.compile(
+    r"(?:\bregulation\b|\bregulation\s+time\b|\bregular\s+time\b|\b60\s*min(?:ute)?s?\b"
+    r"|\b3[\s\-]?way\b|\bthree[\s\-]?way\b|\bdraw\b|\btie\b|\bend\s+in\s+a\s+tie\b"
+    r"|\bspread\b|\bpuck\s+line\b|\bhandicap\b|\balt\s+spread\b"
+    r"|\bo/u\b|\bover\s*/?\s*under\b|\btotal\s+(?:points|goals|score)\b|\bteam\s+total\b"
+    r"|\b1st\s+period\b|\b2nd\s+period\b|\b3rd\s+period\b|\bfirst\s+period\b|\bsecond\s+period\b|\bthird\s+period\b"
+    r"|\b1p\b|\b2p\b|\b3p\b|\b1st\s+half\b|\b2nd\s+half\b|\bfirst\s+half\b|\bsecond\s+half\b"
+    r"|\b1h\b|\b2h\b|\b1st\s+quarter\b|\b2nd\s+quarter\b|\b3rd\s+quarter\b|\b4th\s+quarter\b"
+    r"|\bfirst\s+quarter\b|\bsecond\s+quarter\b|\bthird\s+quarter\b|\bfourth\s+quarter\b"
+    r"|\b1q\b|\b2q\b|\b3q\b|\b4q\b|\bq1\b|\bq2\b|\bq3\b|\bq4\b|\bhalftime\b|\bhalf[\s\-]?time\b"
+    r"|\bchampion(?:ship)?\b|\bfinals\b|\bsuper\s+bowl\b|\bstanley\s+cup\b|\bplayoffs?\b"
+    r"|\bap\s+poll\b|\branked\b|\btop\s+\d+\b|\bseed\b|\bfinal\s+four\b|\bheisman\b|\bmvp\b"
+    r"|\brookie\s+of\s+the\s+year\b|\bcalder\b|\bcoach\s+of\s+the\s+year\b|\bdraft\b"
+    r"|\bseries\s+winner\b|\bmake\s+the\b|\badvance\s+to\b|\bconference\b|\bdivision\b"
+    r"|\bregular\s+season\b|\bmost\s+teams\b|\btouchdown\b|\brebounds\b|\bassists\b"
+    r"|\bshots\s+on\s+goal\b|\bsaves\b|\bpassing\s+yards\b|\brushing\s+yards\b|\breceiving\s+yards\b"
+    r"|\([+-]\d+(?:\.\d+)?\))",
+    re.IGNORECASE,
+)
+
+_NON_FULL_GAME_DESC_VETO_RE = re.compile(
+    r"(?:\bin\s+regulation\b|\bregulation\s+time\s+only\b|\bdoes\s+not\s+include\s+overtime\b"
+    r"|\bexcluding\s+overtime\b|\bovertime\s+does\s+not\s+count\b|\b3[\s\-]?way\b|\bthree[\s\-]?way\b)",
+    re.IGNORECASE,
+)
+
+_OT_DETAIL_RE = re.compile(
+    r"(?:^|[/\s_\-(])(?:OT|[2-9]OT|SO|OVERTIME|SHOOTOUT)(?:$|[/\s_\-)])",
+    re.IGNORECASE,
+)
+
+_ABORTED_OR_PAUSED_STATUS_NAMES = frozenset({
+    "STATUS_SCHEDULED",
+    "STATUS_POSTPONED",
+    "STATUS_CANCELED",
+    "STATUS_CANCELLED",
+    "STATUS_SUSPENDED",
+    "STATUS_DELAYED",
+    "STATUS_RAIN_DELAY",
+    "STATUS_FORFEIT",
+    "STATUS_HALFTIME",
+    "STATUS_END_PERIOD",
+})
+
+_BINARY_H2H_QUESTION_RE = re.compile(
+    r"^(?:(?:nba|nhl|nfl|cfb|ncaab|cbb)\s*:\s*)?"
+    r"will\s+(?:the\s+)?(?P<team_a>.+?)\s+"
+    r"(?:beat|defeat|win\s+(?:against|vs\.?|over))\s+"
+    r"(?:the\s+)?(?P<team_b>.+?)"
+    r"(?:\s+(?:on\s+20\d{2}-\d{2}-\d{2}|tonight|today))?\s*\??$",
+    re.IGNORECASE,
+)
+
+_VS_TITLE_SPLIT_RE = re.compile(r"\s+(?:vs\.?|v\.?|@|at)\s+", re.IGNORECASE)
+_LEADING_LEAGUE_PREFIX_RE = re.compile(r"^(?:nba|nhl|nfl|cfb|ncaab|ncaaf|cbb)\s*:\s*", re.IGNORECASE)
+_TRAILING_DATE_SUFFIX_RE = re.compile(
+    r"\s*(?:\(\s*(?:20\d{2}-\d{2}-\d{2}|[A-Za-z]{3,9}\s+\d{1,2})\s*\)|\s*[-–]\s*20\d{2}-\d{2}-\d{2}|\s+on\s+20\d{2}-\d{2}-\d{2})\s*$",
+    re.IGNORECASE,
+)
+_TRAILING_ML_SUFFIX_RE = re.compile(
+    r"\s*(?:[:\-–]\s*(?:full[\s\-]?game\s+)?(?:moneyline|ml|winner)|\((?:full[\s\-]?game\s+)?(?:moneyline|ml)\))\s*$",
+    re.IGNORECASE,
+)
+
+_PRO_MASCOT_SYNONYMS: Dict[str, Dict[str, Tuple[str, ...]]] = {
+    "NBA": {
+        "trail blazers": ("blazers",),
+        "76ers": ("sixers",),
+        "timberwolves": ("wolves",),
+        "mavericks": ("mavs",),
+        "cavaliers": ("cavs",),
+    },
+    "NHL": {
+        "avalanche": ("avs",),
+        "lightning": ("bolts",),
+        "canadiens": ("habs",),
+        "maple leafs": ("leafs",),
+        "senators": ("sens",),
+        "penguins": ("pens",),
+        "capitals": ("caps",),
+        "golden knights": ("knights",),
+        "blue jackets": ("jackets",),
+        "red wings": ("wings",),
+        "mammoth": ("utah", "utah hockey club", "utah mammoth"),
+        "hockey club": ("utah", "utah hockey club", "utah mammoth", "mammoth"),
+    },
+    "NFL": {
+        "49ers": ("niners",),
+        "buccaneers": ("bucs",),
+        "patriots": ("pats",),
+        "jaguars": ("jags",),
+    },
+}
+
+_PRO_CITY_ABBR_PREFIXES: Dict[str, Tuple[str, ...]] = {
+    "new york": ("ny",),
+    "los angeles": ("la",),
+    "new jersey": ("nj",),
+    "san jose": ("sj",),
+    "tampa bay": ("tb",),
+    "kansas city": ("kc",),
+    "san francisco": ("sf",),
+    "green bay": ("gb",),
+    "new england": ("ne",),
+    "new orleans": ("no",),
+    "las vegas": ("lv",),
+    "oklahoma city": ("okc",),
+    "golden state": ("gs",),
+    "san antonio": ("sa",),
+    "st louis": ("saint louis",),
+    "saint louis": ("st louis",),
+}
+
+_COLLEGE_SAFE_SCHOOL_SYNONYMS: Dict[str, Tuple[str, ...]] = {
+    "uconn": ("connecticut",),
+    "connecticut": ("uconn",),
+    "ole miss": ("mississippi",),
+    "mississippi": ("ole miss",),
+    "nc state": ("north carolina state",),
+    "north carolina state": ("nc state",),
+    "pitt": ("pittsburgh",),
+    "pittsburgh": ("pitt",),
+    "ucf": ("central florida",),
+    "central florida": ("ucf",),
+    "smu": ("southern methodist",),
+    "southern methodist": ("smu",),
+    "tcu": ("texas christian",),
+    "texas christian": ("tcu",),
+    "byu": ("brigham young",),
+    "brigham young": ("byu",),
+    "lsu": ("louisiana state",),
+    "louisiana state": ("lsu",),
+    "unlv": ("nevada las vegas",),
+    "nevada las vegas": ("unlv",),
+    "utep": ("texas el paso",),
+    "texas el paso": ("utep",),
+    "utsa": ("texas san antonio",),
+    "texas san antonio": ("utsa",),
+    "usf": ("south florida",),
+    "south florida": ("usf",),
+    "fau": ("florida atlantic",),
+    "florida atlantic": ("fau",),
+    "fiu": ("florida international",),
+    "florida international": ("fiu",),
+    "umass": ("massachusetts",),
+    "massachusetts": ("umass",),
+    "app state": ("appalachian state",),
+    "appalachian state": ("app state",),
+    "usc": ("southern california",),
+    "southern california": ("usc",),
+    "north carolina": ("unc",),
+    "unc": ("north carolina",),
+    "miami oh": ("miami ohio",),
+    "miami ohio": ("miami oh",),
+    "e michigan": ("eastern michigan",),
+    "eastern michigan": ("e michigan",),
+    "w michigan": ("western michigan",),
+    "western michigan": ("w michigan",),
+    "c michigan": ("central michigan",),
+    "central michigan": ("c michigan",),
+    "n illinois": ("northern illinois",),
+    "northern illinois": ("n illinois",),
+    "s carolina": ("south carolina",),
+    "south carolina": ("s carolina",),
+    "n carolina": ("north carolina",),
+    "n dakota state": ("north dakota state",),
+    "north dakota state": ("n dakota state",),
+    "s dakota state": ("south dakota state",),
+    "south dakota state": ("s dakota state",),
+    "se missouri": ("southeast missouri state",),
+    "southeast missouri state": ("se missouri",),
+    "ul monroe": ("louisiana monroe",),
+    "louisiana monroe": ("ul monroe",),
+    "se louisiana": ("southeastern louisiana",),
+    "southeastern louisiana": ("se louisiana",),
+    "ul lafayette": ("louisiana lafayette",),
+    "louisiana lafayette": ("ul lafayette",),
+    "sam houston": ("sam houston state",),
+    "sam houston state": ("sam houston",),
+    "vcu": ("virginia commonwealth",),
+    "virginia commonwealth": ("vcu",),
+    "fgcu": ("florida gulf coast",),
+    "florida gulf coast": ("fgcu",),
+    "ucsb": ("uc santa barbara",),
+    "uc santa barbara": ("ucsb",),
+    "ut martin": ("tennessee martin",),
+    "tennessee martin": ("ut martin",),
+    "ut arlington": ("texas arlington",),
+    "texas arlington": ("ut arlington",),
+}
+
+# Disambiguator safety barriers: if any alias in a college team's set contains one of
+# the specific triggers, the bare root string MUST NEVER appear in that team's aliases.
+_COLLEGE_COLLISION_BARRIERS: Tuple[Tuple[str, Tuple[str, ...]], ...] = (
+    ("miami", ("miami oh", "miami ohio")),
+    ("miami fl", ("miami oh", "miami ohio")),
+    ("texas", ("texas tech", "texas a and m", "east texas", "north texas", "texas state", "texas st", "texas southern", "texas el paso", "texas san antonio", "texas christian")),
+    ("michigan", ("michigan state", "michigan st", "eastern michigan", "e michigan", "western michigan", "w michigan", "central michigan", "c michigan")),
+    ("ohio", ("ohio state", "ohio st", "miami oh", "miami ohio")),
+    ("florida", ("florida state", "florida st", "south florida", "central florida", "florida atlantic", "florida international", "florida a and m")),
+    ("north carolina", ("nc state", "nc st", "north carolina state", "north carolina st", "north carolina a and t", "north carolina central")),
+    ("unc", ("nc state", "nc st", "north carolina state", "north carolina st", "unc wilmington", "unc greensboro", "unc asheville")),
+    ("mississippi", ("mississippi state", "mississippi st", "mississippi valley")),
+    ("georgia", ("georgia tech", "georgia state", "georgia st", "georgia southern")),
+    ("kansas", ("kansas state", "kansas st")),
+    ("oklahoma", ("oklahoma state", "oklahoma st")),
+    ("iowa", ("iowa state", "iowa st")),
+    ("arizona", ("arizona state", "arizona st")),
+    ("colorado", ("colorado state", "colorado st")),
+    ("washington", ("washington state", "washington st", "george washington", "eastern washington")),
+    ("oregon", ("oregon state", "oregon st")),
+    ("utah", ("utah state", "utah st", "utah tech", "utah valley")),
+    ("indiana", ("indiana state", "indiana st")),
+    ("illinois", ("illinois state", "illinois st", "northern illinois", "southern illinois", "eastern illinois", "western illinois")),
+    ("virginia", ("virginia tech", "west virginia")),
+    ("tennessee", ("tennessee tech", "tennessee state", "tennessee st", "middle tennessee", "east tennessee")),
+    ("alabama", ("alabama state", "alabama st", "alabama a and m", "south alabama", "north alabama")),
+    ("arkansas", ("arkansas state", "arkansas st", "central arkansas")),
+    ("louisiana", ("louisiana tech", "louisiana state", "louisiana monroe")),
+    ("kentucky", ("western kentucky", "eastern kentucky", "northern kentucky")),
+    ("carolina", ("north carolina", "south carolina", "east carolina", "coastal carolina", "western carolina")),
+)
+
+
+def _normalize_sport_code(raw: Any) -> Optional[str]:
+    s = str(raw or "").strip().upper()
+    if not s:
+        return None
+    return _SPORT_CODE_ALIASES.get(s)
+
+
+def _canon_sport_team(raw: Any) -> str:
+    """
+    Normalizes team strings across ESPN and Polymarket without destroying state/campus
+    disambiguators like `(OH)`, `(FL)`, `Tech`, `State`, `A&M`.
+    """
+    s = unicodedata.normalize("NFKD", str(raw or ""))
+    s = "".join(ch for ch in s if unicodedata.category(ch) != "Mn")
+    s = s.lower().strip()
+    if not s:
+        return ""
+    # Collapse dotted initials ("N.C. State" -> "nc state", "U.S.C." -> "usc")
+    s = re.sub(r"\b(?:[a-z]\.){2,}", lambda m: m.group(0).replace(".", ""), s)
+    # Unify A&M / A & M and ampersands
+    s = re.sub(r"\ba\s*&\s*m\b", "a and m", s)
+    s = s.replace("&", " and ")
+    # Remove apostrophes inside names ("St. John's" -> "st johns", "Hawai'i" -> "hawaii")
+    s = s.replace("'", "").replace("\u2019", "").replace("`", "")
+    # Convert remaining punctuation (including parentheses/hyphens/periods) to single spaces
+    s = re.sub(r"[^a-z0-9]+", " ", s)
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def _expand_state_and_saint_variants(aliases: Set[str]) -> Set[str]:
+    out = set(aliases)
+    for a in list(aliases):
+        if re.search(r"\bstate\b", a):
+            out.add(re.sub(r"\bstate\b", "st", a))
+        if re.search(r"(?<=\S)\s+st(?=$|\s)", a) and not a.startswith(("mount st", "mt st")):
+            out.add(re.sub(r"(?<=\S)\s+st(?=$|\s)", " state", a))
+        if a.startswith("st "):
+            out.add("saint " + a[3:])
+        elif a.startswith("saint "):
+            out.add("st " + a[6:])
+    return out
+
+
+def _apply_college_collision_barriers(aliases: Set[str]) -> Set[str]:
+    cleaned = {a for a in aliases if a}
+    for bare_root, triggers in _COLLEGE_COLLISION_BARRIERS:
+        if any(any(trig in a for trig in triggers) for a in cleaned):
+            cleaned.discard(bare_root)
+    return cleaned
+
+
+def _build_espn_team_aliases(team: Dict[str, Any], sport: str) -> Tuple[str, ...]:
+    """
+    Constructs an exact-match canonical alias set for an ESPN competitor `team` dict.
+    - Pro (`NBA`, `NHL`, `NFL`): `displayName`, `shortDisplayName`, `name`, `location + name`,
+      verified franchise mascot/city-prefix synonyms, plus the single-team NHL `Utah` rule.
+      Never includes bare multi-team city names (`new york`, `los angeles`, `miami`).
+    - College (`CFB`, `NCAAB`): `displayName`, `location`, `shortDisplayName`, safe school
+      synonyms, and `State <-> St.` variants. Never includes bare mascots (`tigers`, `eagles`,
+      `wildcats`, `bulldogs`) or bare collision roots (`miami` for `Miami (OH)`, `texas` for `Texas Tech`).
+    """
+    sp = _normalize_sport_code(sport) or str(sport or "").strip().upper()
+    dn = _canon_sport_team(team.get("displayName"))
+    sdn = _canon_sport_team(team.get("shortDisplayName"))
+    loc = _canon_sport_team(team.get("location"))
+    nm = _canon_sport_team(team.get("name"))
+
+    aliases: Set[str] = set()
+    if sp in _PRO_SPORTS:
+        for cand in (dn, sdn, nm):
+            if cand:
+                aliases.add(cand)
+        if loc and nm:
+            aliases.add(f"{loc} {nm}")
+        # Verified live Gamma NHL special case: "Utah vs. Wild" (ESPN: location="Utah", displayName="Utah Mammoth")
+        if sp == "NHL" and (loc == "utah" or "utah" in dn):
+            aliases.update({"utah", "utah mammoth", "utah hockey club", "mammoth"})
+        syn_map = _PRO_MASCOT_SYNONYMS.get(sp) or {}
+        if nm in syn_map:
+            for syn in syn_map[nm]:
+                aliases.add(syn)
+                if loc and not syn.startswith(loc):
+                    aliases.add(f"{loc} {syn}")
+        if loc in _PRO_CITY_ABBR_PREFIXES and nm:
+            for pfx in _PRO_CITY_ABBR_PREFIXES[loc]:
+                aliases.add(f"{pfx} {nm}")
+                for syn in syn_map.get(nm, ()):
+                    aliases.add(f"{pfx} {syn}")
+        aliases = _expand_state_and_saint_variants(aliases)
+        return tuple(sorted(a for a in aliases if a))
+
+    # College sports (CFB, NCAAB): strictly school-anchored, NEVER bare mascot `nm`
+    for cand in (dn, loc, sdn):
+        if cand:
+            aliases.add(cand)
+    if loc and nm and not dn:
+        aliases.add(f"{loc} {nm}")
+
+    # Explicit Miami (FL) vs Miami (OH) disambiguation
+    is_miami_oh = any("miami oh" in x or "miami ohio" in x or "redhawks" in x for x in (dn, loc, sdn))
+    if is_miami_oh:
+        aliases.update({"miami oh", "miami ohio", "miami oh redhawks", "miami ohio redhawks"})
+        aliases.discard("miami")
+        aliases.discard("miami fl")
+    elif loc == "miami" and (nm == "hurricanes" or "hurricanes" in dn):
+        aliases.update({"miami", "miami fl", "miami hurricanes", "miami fl hurricanes"})
+
+    # Expand safe exact school synonyms (strictly anchored to full school or school+mascot)
+    base_snapshot = set(aliases)
+    for a in base_snapshot:
+        if a in _COLLEGE_SAFE_SCHOOL_SYNONYMS:
+            for syn in _COLLEGE_SAFE_SCHOOL_SYNONYMS[a]:
+                aliases.add(syn)
+                if nm:
+                    aliases.add(f"{syn} {nm}")
+        elif nm and a.endswith(f" {nm}"):
+            school_part = a[: -(len(nm) + 1)].strip()
+            if school_part in _COLLEGE_SAFE_SCHOOL_SYNONYMS:
+                for syn in _COLLEGE_SAFE_SCHOOL_SYNONYMS[school_part]:
+                    aliases.add(syn)
+                    aliases.add(f"{syn} {nm}")
+
+    aliases = _expand_state_and_saint_variants(aliases)
+    # Never allow bare mascot alone in college aliases (unless school name itself equals mascot)
+    if nm and nm != loc and nm != sdn:
+        aliases.discard(nm)
+    aliases = _apply_college_collision_barriers(aliases)
+    return tuple(sorted(a for a in aliases if a))
+
+
+def _canonicalize_alias_collection(
+    aliases: Sequence[str],
+    fallback_team: str,
+    sport: str,
+) -> Tuple[str, ...]:
+    sp = _normalize_sport_code(sport) or str(sport or "").strip().upper()
+    out: Set[str] = set()
+    for a in aliases or ():
+        ca = _canon_sport_team(a)
+        if ca:
+            out.add(ca)
+    fb = _canon_sport_team(fallback_team)
+    if fb:
+        out.add(fb)
+    if sp in _COLLEGE_SPORTS:
+        is_miami_oh = any("miami oh" in x or "miami ohio" in x or "redhawks" in x for x in out)
+        if is_miami_oh:
+            out.update({"miami oh", "miami ohio"})
+            out.discard("miami")
+            out.discard("miami fl")
+        elif "miami hurricanes" in out or "miami fl" in out:
+            out.update({"miami", "miami fl", "miami hurricanes", "miami fl hurricanes"})
+        for a in list(out):
+            if a in _COLLEGE_SAFE_SCHOOL_SYNONYMS:
+                out.update(_COLLEGE_SAFE_SCHOOL_SYNONYMS[a])
+        out = _expand_state_and_saint_variants(out)
+        out = _apply_college_collision_barriers(out)
+    else:
+        syn_map = _PRO_MASCOT_SYNONYMS.get(sp) or {}
+        for a in list(out):
+            if a in syn_map:
+                out.update(syn_map[a])
+            else:
+                for mascot_k, syns in syn_map.items():
+                    if a.endswith(f" {mascot_k}"):
+                        out.add(mascot_k)
+                        out.update(syns)
+        out = _expand_state_and_saint_variants(out)
+    return tuple(sorted(a for a in out if a))
+
+
+@dataclass
+class LiveSportGameState:
+    sport: str                      # "NBA" | "NHL" | "NFL" | "CFB" | "NCAAB"
+    event_id: str
+    home_team: str
+    away_team: str
+    home_abbr: str
+    away_abbr: str
+    home_aliases: Tuple[str, ...]
+    away_aliases: Tuple[str, ...]
+    home_score: int
+    away_score: int
+    period: int
+    clock_sec: float
+    state: str                      # "pre", "in", "post"
+    completed: bool
+    is_overtime: bool
+    fetched_at_ts: float = field(default_factory=time.time)
+    start_ts: float = 0.0
+    status_name: str = ""
+    short_detail: str = ""
+    source: str = "espn"
+
+    def __post_init__(self) -> None:
+        norm_sp = _normalize_sport_code(self.sport)
+        self.sport = norm_sp if norm_sp is not None else str(self.sport or "").strip().upper()
+        self.event_id = str(self.event_id or "").strip()
+        self.home_team = str(self.home_team or "").strip()
+        self.away_team = str(self.away_team or "").strip()
+        self.home_abbr = str(self.home_abbr or "").strip().upper()
+        self.away_abbr = str(self.away_abbr or "").strip().upper()
+        self.state = str(self.state or "").strip().lower()
+        self.status_name = str(self.status_name or "").strip().upper()
+        self.home_aliases = _canonicalize_alias_collection(self.home_aliases, self.home_team, self.sport)
+        self.away_aliases = _canonicalize_alias_collection(self.away_aliases, self.away_team, self.sport)
+
+
+def parse_espn_sport_scoreboard(
+    data: Dict[str, Any],
+    sport: str,
+    *,
+    fetched_at_ts: Optional[float] = None,
+) -> List[LiveSportGameState]:
+    """
+    Parses an ESPN public scoreboard JSON response for any supported sport
+    (`NBA`, `NHL`, `NFL`, `CFB`, `NCAAB`) into generalized `LiveSportGameState` rows.
+    """
+    sp = _normalize_sport_code(sport)
+    if sp is None or sp not in MULTISPORT_REGULATION_PERIODS:
+        return []
+    ts_now = float(fetched_at_ts if fetched_at_ts is not None else time.time())
+    reg_periods = MULTISPORT_REGULATION_PERIODS[sp]
+    out: List[LiveSportGameState] = []
+
+    for ev in (data or {}).get("events") or []:
+        if not isinstance(ev, dict):
+            continue
+        comp = ((ev.get("competitions") or [None])[0]) or {}
+        if not isinstance(comp, dict):
+            continue
+        st = comp.get("status") or ev.get("status") or {}
+        st_type = st.get("type") or {}
+        state = str(st_type.get("state") or "").strip().lower()
+        completed = bool(st_type.get("completed", False))
+        status_name = str(st_type.get("name") or "").strip().upper()
+        short_detail = str(st_type.get("shortDetail") or st_type.get("detail") or "").strip()
+        try:
+            period = int(st.get("period") or 0)
+        except (TypeError, ValueError):
+            period = 0
+
+        clk_num = _parse_iso_clock_sec(st.get("clock")) if st.get("clock") is not None else 0.0
+        clk_disp = _parse_iso_clock_sec(st.get("displayClock")) if st.get("displayClock") is not None else 0.0
+        if st.get("clock") is not None and (clk_num > 0.0 or clk_disp <= 0.0):
+            clk_sec = clk_num
+        else:
+            clk_sec = clk_disp
+
+        start_ts = _parse_iso_ts(comp.get("date") or ev.get("date")) or 0.0
+        is_ot = bool(period > reg_periods or _OT_DETAIL_RE.search(f"{status_name} {short_detail}"))
+
+        home_c: Optional[Dict[str, Any]] = None
+        away_c: Optional[Dict[str, Any]] = None
+        for c in comp.get("competitors") or []:
+            if not isinstance(c, dict):
+                continue
+            ha = str(c.get("homeAway") or "").strip().lower()
+            if ha == "home":
+                home_c = c
+            elif ha == "away":
+                away_c = c
+        if not home_c or not away_c:
+            continue
+
+        ht = home_c.get("team") or {}
+        at = away_c.get("team") or {}
+        h_team = str(ht.get("displayName") or ht.get("shortDisplayName") or ht.get("name") or "").strip()
+        a_team = str(at.get("displayName") or at.get("shortDisplayName") or at.get("name") or "").strip()
+        if not h_team or not a_team:
+            continue
+        try:
+            h_sc = int(float(home_c.get("score") or 0))
+            a_sc = int(float(away_c.get("score") or 0))
+        except (TypeError, ValueError):
+            continue
+
+        h_aliases = _build_espn_team_aliases(ht, sp)
+        a_aliases = _build_espn_team_aliases(at, sp)
+        out.append(
+            LiveSportGameState(
+                sport=sp,
+                event_id=str(ev.get("id") or ""),
+                home_team=h_team,
+                away_team=a_team,
+                home_abbr=str(ht.get("abbreviation") or "").strip().upper(),
+                away_abbr=str(at.get("abbreviation") or "").strip().upper(),
+                home_aliases=h_aliases,
+                away_aliases=a_aliases,
+                home_score=h_sc,
+                away_score=a_sc,
+                period=period,
+                clock_sec=clk_sec,
+                state=state,
+                completed=completed,
+                is_overtime=is_ot,
+                fetched_at_ts=ts_now,
+                start_ts=start_ts,
+                status_name=status_name,
+                short_detail=short_detail,
+                source="espn",
+            )
+        )
+    return out
+
+
+_MULTISPORT_CACHE_LOCK = threading.RLock()
+_MULTISPORT_BOARD_CACHE: Dict[str, Tuple[float, List[LiveSportGameState]]] = {}
+
+
+def clear_multisport_scoreboard_cache() -> None:
+    """Clears the in-memory per-sport ESPN scoreboard cache (primarily for deterministic tests)."""
+    with _MULTISPORT_CACHE_LOCK:
+        _MULTISPORT_BOARD_CACHE.clear()
+
+
+def _append_espn_date_param(base_url: str, ymd: str) -> str:
+    sep = "&" if "?" in base_url else "?"
+    return f"{base_url}{sep}dates={ymd}"
+
+
+def _fetch_single_espn_sport_sync(
+    sport: str,
+    ymd_yest: str,
+    ymd_today: str,
+    timeout: float,
+    now_ts: float,
+) -> Tuple[bool, List[LiveSportGameState]]:
+    base_url = ESPN_MULTISPORT_SCOREBOARD_URLS.get(sport)
+    if not base_url:
+        return False, []
+    hdrs = {"User-Agent": "Mozilla/5.0", "Accept": "application/json"}
+    # Weekly sports (NFL, CFB) expose the entire active week on the bare endpoint; also check yesterday
+    # so post-midnight ET finals right after week rollover are never missed.
+    if sport in ("NFL", "CFB"):
+        urls = [base_url, _append_espn_date_param(base_url, ymd_yest)]
+        fallback_urls: List[str] = [_append_espn_date_param(base_url, ymd_today)]
+    else:
+        urls = [
+            _append_espn_date_param(base_url, ymd_yest),
+            _append_espn_date_param(base_url, ymd_today),
+        ]
+        fallback_urls = [base_url]
+
+    merged: Dict[str, LiveSportGameState] = {}
+    any_ok = False
+    for u in urls:
+        try:
+            req = urllib.request.Request(u, headers=hdrs)
+            raw_b = urllib.request.urlopen(req, timeout=timeout).read()
+            payload = _orjson.loads(raw_b) if _orjson is not None else json.loads(raw_b.decode("utf-8"))
+            if isinstance(payload, dict):
+                any_ok = True
+                for g in parse_espn_sport_scoreboard(payload, sport, fetched_at_ts=now_ts):
+                    prev = merged.get(g.event_id)
+                    # Prefer completed/post or higher-period state if an event appears on overlapping dates
+                    if prev is None or (g.completed and not prev.completed) or (g.state == "in" and prev.state == "pre"):
+                        merged[g.event_id] = g
+        except Exception as exc:
+            logger.debug(f"ESPN {sport} scoreboard fetch notice ({u}): {exc}")
+
+    if not any_ok:
+        for u in fallback_urls:
+            try:
+                req = urllib.request.Request(u, headers=hdrs)
+                raw_b = urllib.request.urlopen(req, timeout=timeout).read()
+                payload = _orjson.loads(raw_b) if _orjson is not None else json.loads(raw_b.decode("utf-8"))
+                if isinstance(payload, dict):
+                    any_ok = True
+                    for g in parse_espn_sport_scoreboard(payload, sport, fetched_at_ts=now_ts):
+                        merged[g.event_id] = g
+                    break
+            except Exception as exc:
+                logger.debug(f"ESPN {sport} fallback fetch notice ({u}): {exc}")
+
+    return any_ok, list(merged.values())
+
+
+def fetch_espn_multisport_scoreboards_sync(
+    sports: Sequence[str] = MULTISPORT_SUPPORTED_SPORTS,
+    timeout: float = 4.5,
+    now_ts: Optional[float] = None,
+    *,
+    cache_ttl_sec: float = 4.0,
+    force_refresh: bool = False,
+) -> Dict[str, List[LiveSportGameState]]:
+    """
+    Rate-limited, cached, non-blocking fail-closed per-sport ESPN scoreboard fetcher across
+    `("NBA", "NHL", "NFL", "CFB", "NCAAB")`.
+    If one sport endpoint times out or fails, that sport fails closed to `[]` while all
+    other sports still return cleanly.
+    """
+    from src.polymarket_research.riskless_protocol_v2_expansion import get_us_eastern_tz
+
+    now = float(now_ts if now_ts is not None else time.time())
+    ttl = max(0.0, float(cache_ttl_sec))
+    req_sports: List[str] = []
+    for raw_sp in sports or ():
+        sp = _normalize_sport_code(raw_sp)
+        if sp and sp in ESPN_MULTISPORT_SCOREBOARD_URLS and sp not in req_sports:
+            req_sports.append(sp)
+
+    out: Dict[str, List[LiveSportGameState]] = {sp: [] for sp in req_sports}
+    to_fetch: List[str] = []
+    if not force_refresh and ttl > 0.0:
+        with _MULTISPORT_CACHE_LOCK:
+            for sp in req_sports:
+                hit = _MULTISPORT_BOARD_CACHE.get(sp)
+                if hit is not None and 0.0 <= (now - hit[0]) < ttl:
+                    out[sp] = list(hit[1])
+                else:
+                    to_fetch.append(sp)
+    else:
+        to_fetch = list(req_sports)
+
+    if not to_fetch:
+        return out
+
+    ny_dt = datetime.fromtimestamp(now, tz=get_us_eastern_tz())
+    ymd_yest = (ny_dt - timedelta(days=1)).strftime("%Y%m%d")
+    ymd_today = ny_dt.strftime("%Y%m%d")
+
+    def _run_one(sp_code: str) -> Tuple[str, bool, List[LiveSportGameState]]:
+        ok, games = _fetch_single_espn_sport_sync(sp_code, ymd_yest, ymd_today, float(timeout), now)
+        return sp_code, ok, games
+
+    results: List[Tuple[str, bool, List[LiveSportGameState]]] = []
+    if len(to_fetch) == 1:
+        results.append(_run_one(to_fetch[0]))
+    else:
+        max_w = min(5, len(to_fetch))
+        with ThreadPoolExecutor(max_workers=max_w) as pool:
+            futs = {pool.submit(_run_one, sp): sp for sp in to_fetch}
+            for fut, sp in futs.items():
+                try:
+                    results.append(fut.result())
+                except Exception as exc:
+                    logger.debug(f"ESPN multisport worker failed ({sp}): {exc}")
+                    results.append((sp, False, []))
+
+    with _MULTISPORT_CACHE_LOCK:
+        for sp_code, ok, games in results:
+            if ok:
+                out[sp_code] = games
+                _MULTISPORT_BOARD_CACHE[sp_code] = (now, list(games))
+            else:
+                # Fail-closed: never serve expired cached games when a sport endpoint fails!
+                out[sp_code] = []
+    return out
+
+
+def _extract_tag_slugs(obj: Optional[Dict[str, Any]]) -> Set[str]:
+    out: Set[str] = set()
+    if not isinstance(obj, dict):
+        return out
+    for t in obj.get("tags") or []:
+        if isinstance(t, dict):
+            sl = str(t.get("slug") or t.get("label") or "").strip().lower()
+            if sl:
+                out.add(sl)
+        elif isinstance(t, str) and t.strip():
+            out.add(t.strip().lower())
+    return out
+
+
+def _extract_series_slugs(obj: Optional[Dict[str, Any]]) -> Set[str]:
+    out: Set[str] = set()
+    if not isinstance(obj, dict):
+        return out
+    ss = str(obj.get("seriesSlug") or obj.get("series_slug") or "").strip().lower()
+    if ss:
+        out.add(ss)
+    for s_item in obj.get("series") or []:
+        if isinstance(s_item, dict):
+            sl = str(s_item.get("slug") or "").strip().lower()
+            if sl:
+                out.add(sl)
+        elif isinstance(s_item, str) and s_item.strip():
+            out.add(s_item.strip().lower())
+    return out
+
+
+def infer_multisport_tag(
+    market: Dict[str, Any],
+    event: Optional[Dict[str, Any]] = None,
+    sport_hint: str = "",
+) -> Optional[str]:
+    """
+    Deterministically infers and validates the sport tag (`NBA`, `NHL`, `NFL`, `CFB`, `NCAAB`)
+    from event/market slugs, series slugs, tags, and optional `sport_hint`.
+    Strictly vetoes women's / unsupported leagues (`cwbb`, `wnba`, `(W)`, `nbasl`, `snhl`, etc.)
+    and fails closed (`None`) on missing or conflicting sport signals.
+    """
+    ev_obj = event
+    if ev_obj is None:
+        evs_raw = market.get("events")
+        if isinstance(evs_raw, list) and evs_raw and isinstance(evs_raw[0], dict):
+            ev_obj = evs_raw[0]
+        elif isinstance(market.get("_event"), dict):
+            ev_obj = market["_event"]
+
+    slugs = [
+        str(market.get("slug") or "").strip().lower(),
+        str(market.get("_ev_slug") or "").strip().lower(),
+        str((ev_obj or {}).get("slug") or "").strip().lower(),
+    ]
+    series_slugs = _extract_series_slugs(market) | _extract_series_slugs(ev_obj)
+    tags = _extract_tag_slugs(market) | _extract_tag_slugs(ev_obj)
+    title_blob = " ".join(
+        str(x or "")
+        for x in (
+            market.get("question"),
+            market.get("groupItemTitle"),
+            (ev_obj or {}).get("title"),
+        )
+    )
+
+    # 1. Hard veto on women's / non-supported leagues
+    for sl in slugs:
+        if sl and any(sl.startswith(pfx) for pfx in _EXCLUDED_LEAGUE_SLUG_PREFIXES):
+            return None
+    if any(t in tags for t in ("cwbb", "wnba", "nbasl", "snhl", "ncaahockey", "womens-basketball", "ncaa-womens-basketball")):
+        return None
+    if _EXCLUDED_LEAGUE_TEXT_RE.search(title_blob):
+        return None
+
+    inferred_set: Set[str] = set()
+
+    # 2. Highest-confidence slug prefixes
+    for sl in slugs:
+        if not sl:
+            continue
+        if sl.startswith("nba-"):
+            inferred_set.add("NBA")
+        elif sl.startswith("nhl-"):
+            inferred_set.add("NHL")
+        elif sl.startswith("nfl-"):
+            inferred_set.add("NFL")
+        elif sl.startswith(("cfb-", "ncaaf-")):
+            inferred_set.add("CFB")
+        elif sl.startswith(("cbb-", "ncaab-", "ncaa-cbb-")):
+            inferred_set.add("NCAAB")
+
+    # 3. Series slugs
+    for ss in series_slugs:
+        if ss in ("nba-2026", "nba") or ss.startswith("nba-20"):
+            inferred_set.add("NBA")
+        elif ss in ("nhl-2026", "nhl") or ss.startswith("nhl-20"):
+            inferred_set.add("NHL")
+        elif ss in ("nfl-2026", "nfl") or ss.startswith("nfl-20"):
+            inferred_set.add("NFL")
+        elif ss in ("cfb-2026", "cfb", "ncaaf") or ss.startswith(("cfb-20", "ncaaf-20")):
+            inferred_set.add("CFB")
+        elif ss in ("ncaa-cbb", "cbb-2026", "ncaab-2026", "cbb", "ncaab", "march-madness") or ss.startswith(("cbb-20", "ncaab-20")):
+            inferred_set.add("NCAAB")
+
+    # 4. Event/market tags (only if not already determined, or to catch conflicts)
+    if not inferred_set:
+        if "nba" in tags:
+            inferred_set.add("NBA")
+        if "nhl" in tags:
+            inferred_set.add("NHL")
+        if "nfl" in tags:
+            inferred_set.add("NFL")
+        if tags & {"cfb", "college-football", "ncaaf"}:
+            inferred_set.add("CFB")
+        if tags & {"cbb", "ncaa-cbb", "ncaab", "ncaa-basketball", "college-basketball"}:
+            inferred_set.add("NCAAB")
+
+    # 5. Explicit league prefix in title/question as fallback
+    if not inferred_set:
+        m_pfx = re.match(r"^\s*(nba|nhl|nfl|cfb|ncaab|ncaaf|cbb)\b", title_blob, re.IGNORECASE)
+        if m_pfx:
+            sp_t = _normalize_sport_code(m_pfx.group(1))
+            if sp_t:
+                inferred_set.add(sp_t)
+
+    # 6. Validate against explicit hint (if provided)
+    hint_raw = sport_hint or str(market.get("sport") or market.get("_sport_hint") or (ev_obj or {}).get("sport") or "")
+    hint_sp = _normalize_sport_code(hint_raw) if hint_raw else None
+    if hint_sp:
+        if inferred_set and inferred_set != {hint_sp}:
+            return None  # Conflict between hint and market metadata -> fail closed!
+        return hint_sp
+
+    if len(inferred_set) == 1:
+        return next(iter(inferred_set))
+    return None
+
+
+def _parse_multisport_moneyline_market(
+    market: Dict[str, Any],
+    event: Optional[Dict[str, Any]] = None,
+    sport_hint: str = "",
+) -> Optional[Dict[str, Any]]:
+    """
+    Strictly validates and parses a Polymarket full-game 2-way moneyline / head-to-head winner
+    market for `NBA`, `NHL`, `NFL`, `CFB`, or `NCAAB`.
+    Rejects 3-way regulation, draw/tie, spreads, totals, sub-periods (`1st period`, `1H`, `Q1..Q4`),
+    futures/awards/polls, women's/unsupported leagues, and single-team NegRisk winner markets.
+    """
+    if not isinstance(market, dict):
+        return None
+    if market.get("closed") or market.get("archived") or market.get("acceptingOrders") is False:
+        return None
+
+    ev_obj = event
+    if ev_obj is None:
+        evs_raw = market.get("events")
+        if isinstance(evs_raw, list) and evs_raw and isinstance(evs_raw[0], dict):
+            ev_obj = evs_raw[0]
+        elif isinstance(market.get("_event"), dict):
+            ev_obj = market["_event"]
+    if isinstance(ev_obj, dict) and (ev_obj.get("closed") or ev_obj.get("archived")):
+        return None
+
+    sport = infer_multisport_tag(market, event=ev_obj, sport_hint=sport_hint)
+    if sport not in MULTISPORT_REGULATION_PERIODS:
+        return None
+
+    # Strict `sportsMarketType` check when present (rejects spreads, totals, first_half_moneyline, 3-way, etc.)
+    smt = str(market.get("sportsMarketType") or "").strip().lower()
+    if smt and smt != "moneyline":
+        return None
+
+    question = str(market.get("question") or "").strip()
+    group_title = str(market.get("groupItemTitle") or "").strip()
+    m_slug = str(market.get("slug") or "").strip()
+    ev_slug = str((ev_obj or {}).get("slug") or market.get("_ev_slug") or "").strip()
+    desc = str(market.get("description") or "").strip()
+
+    # Check market title/slug/groupItemTitle for regulation / 3-way / spread / total / subperiod / futures vetoes
+    veto_blob = f"{question} {group_title} {m_slug}"
+    if _NON_FULL_GAME_MONEYLINE_VETO_RE.search(veto_blob):
+        return None
+    if desc and _NON_FULL_GAME_DESC_VETO_RE.search(desc):
+        return None
+
+    outs = [str(o).strip() for o in _parse_json_list(market.get("outcomes"))]
+    if len(outs) != 2:
+        return None
+    toks = _parse_clob_tokens(market)
+    if not toks or toks[0] == toks[1]:
+        return None
+
+    o0_c, o1_c = _canon_sport_team(outs[0]), _canon_sport_team(outs[1])
+    if not o0_c or not o1_c or o0_c == o1_c:
+        return None
+    if any(x in ("draw", "tie", "over", "under", "other", "placeholder", "unknown") for x in (o0_c, o1_c)):
+        return None
+
+    neg_risk = bool(market.get("negRisk") or (ev_obj or {}).get("negRisk"))
+    team_a_raw = ""
+    team_b_raw = ""
+    is_yes_no_format = {o0_c, o1_c} == {"yes", "no"}
+
+    if is_yes_no_format:
+        # Never accept NegRisk Yes/No submarkets (often 3-way regulation winner+draw events or futures!)
+        if neg_risk or o0_c != "yes" or o1_c != "no":
+            return None
+        m_h2h = _BINARY_H2H_QUESTION_RE.match(question)
+        if not m_h2h:
+            return None
+        team_a_raw = m_h2h.group("team_a").strip()
+        team_b_raw = m_h2h.group("team_b").strip()
+    else:
+        # Standard Polymarket head-to-head moneyline (`outcomes = [TeamA, TeamB]`)
+        # Require either `sportsMarketType == "moneyline"` OR an explicit head-to-head title (`vs.` / `vs` / `@` / `at`)
+        has_h2h_title = bool(_VS_TITLE_SPLIT_RE.search(question)) or bool(_VS_TITLE_SPLIT_RE.search(str((ev_obj or {}).get("title") or "")))
+        if smt != "moneyline" and not has_h2h_title:
+            return None
+        team_a_raw = outs[0]
+        team_b_raw = outs[1]
+
+    ta_c = _canon_sport_team(team_a_raw)
+    tb_c = _canon_sport_team(team_b_raw)
+    if not ta_c or not tb_c or ta_c == tb_c:
+        return None
+
+    # Optional cross-check if question has explicit `Q_A vs. Q_B` alongside outcomes
+    q_teams_canon: Optional[Tuple[str, str]] = None
+    if not is_yes_no_format and question:
+        q_clean = _LEADING_LEAGUE_PREFIX_RE.sub("", question).strip().rstrip("?").strip()
+        q_clean = _TRAILING_ML_SUFFIX_RE.sub("", q_clean).strip()
+        q_clean = _TRAILING_DATE_SUFFIX_RE.sub("", q_clean).strip()
+        q_clean = _TRAILING_ML_SUFFIX_RE.sub("", q_clean).strip()
+        parts = _VS_TITLE_SPLIT_RE.split(q_clean)
+        if len(parts) == 2:
+            qa_c, qb_c = _canon_sport_team(parts[0]), _canon_sport_team(parts[1])
+            if qa_c and qb_c and qa_c != qb_c:
+                q_teams_canon = (qa_c, qb_c)
+
+    # Note: On Gamma sports events, `startDate` is market-creation timestamp (often weeks before game),
+    # whereas `gameStartTime` / `startTime` is the actual game kickoff/tipoff timestamp.
+    start_ts = (
+        _parse_iso_ts(
+            market.get("gameStartTime")
+            or market.get("startTime")
+            or (ev_obj or {}).get("startTime")
+        )
+        or 0.0
+    )
+    end_ts = _parse_iso_ts(market.get("endDate") or (ev_obj or {}).get("endDate")) or 0.0
+    fee_rate, fee_exp = _extract_market_fee_rate(market)
+
+    return {
+        "sport": sport,
+        "event_id": str((ev_obj or {}).get("id") or market.get("event_id") or market.get("_event_id") or "").strip(),
+        "market_id": str(market.get("id") or market.get("market_id") or "").strip(),
+        "condition_id": str(market.get("conditionId") or market.get("condition_id") or "").strip(),
+        "slug": m_slug or ev_slug,
+        "question": question or str((ev_obj or {}).get("title") or f"{team_a_raw} vs. {team_b_raw}"),
+        "outcomes": (outs[0], outs[1]),
+        "tokens": (toks[0], toks[1]),
+        "team_a_raw": team_a_raw,
+        "team_b_raw": team_b_raw,
+        "team_a_canon": ta_c,
+        "team_b_canon": tb_c,
+        "q_teams_canon": q_teams_canon,
+        "is_yes_no_format": is_yes_no_format,
+        "start_ts": start_ts,
+        "end_ts": end_ts,
+        "fee_rate": fee_rate,
+        "fee_exponent": fee_exp,
+        "neg_risk": neg_risk,
+    }
+
+
+def _match_parsed_market_to_games(
+    parsed: Dict[str, Any],
+    games: Sequence[LiveSportGameState],
+    *,
+    now_ts: float,
+    max_stale_sec: float = 90.0,
+) -> Optional[Tuple[LiveSportGameState, bool]]:
+    """
+    Strictly matches a parsed head-to-head moneyline market to a single, unambiguous,
+    fresh `LiveSportGameState` of the identical sport.
+    Returns `(game, team_a_is_home)` or `None` on zero matches, stale feeds, or ambiguity.
+    """
+    sp = parsed["sport"]
+    ta_c = parsed["team_a_canon"]
+    tb_c = parsed["team_b_canon"]
+    q_pair = parsed.get("q_teams_canon")
+    mkt_start_ts = float(parsed.get("start_ts") or 0.0)
+    stale_cap = max(0.0, float(max_stale_sec))
+
+    matches: List[Tuple[LiveSportGameState, bool]] = []
+    for g in games:
+        if g.sport != sp:
+            continue
+        # Fail-closed freshness gate: reject missing/zero, non-finite, or stale scoreboard timestamps
+        f_ts = float(g.fetched_at_ts)
+        if not math.isfinite(f_ts) or f_ts <= 0.0:
+            continue
+        age_sec = now_ts - f_ts
+        if not math.isfinite(age_sec) or age_sec > stale_cap or age_sec < -60.0:
+            continue
+        if g.start_ts > 0.0 and mkt_start_ts > 0.0 and abs(g.start_ts - mkt_start_ts) > 36000.0:
+            continue
+
+        h_set = set(g.home_aliases)
+        a_set = set(g.away_aliases)
+        if not h_set or not a_set:
+            continue
+
+        ta_in_h = ta_c in h_set
+        ta_in_a = ta_c in a_set
+        tb_in_h = tb_c in h_set
+        tb_in_a = tb_c in a_set
+
+        # Require both teams to match distinctly and without self-ambiguity
+        if ta_in_h and tb_in_a and not ta_in_a and not tb_in_h:
+            team_a_is_home = True
+        elif ta_in_a and tb_in_h and not ta_in_h and not tb_in_a:
+            team_a_is_home = False
+        else:
+            continue
+
+        # Cross-verify explicit question `Q_A vs. Q_B` when distinct from outcomes (e.g. full name vs mascot)
+        if q_pair is not None:
+            qa_c, qb_c = q_pair
+            q_ok = (
+                (qa_c in h_set and qb_c in a_set)
+                or (qa_c in a_set and qb_c in h_set)
+            )
+            if not q_ok:
+                continue
+
+        matches.append((g, team_a_is_home))
+
+    if len(matches) != 1:
+        return None
+    return matches[0]
+
+
+def match_multisport_market_to_game(
+    market: Dict[str, Any],
+    live_games: Union[Sequence[LiveSportGameState], Dict[str, Sequence[LiveSportGameState]]],
+    *,
+    event: Optional[Dict[str, Any]] = None,
+    sport_hint: str = "",
+    now_ts: Optional[float] = None,
+    max_stale_sec: float = 90.0,
+) -> Optional[Tuple[LiveSportGameState, bool]]:
+    """
+    Public helper matching a Polymarket Gamma market dict to a single unambiguous `LiveSportGameState`.
+    Returns `(game, team_a_is_home)` or `None`.
+    """
+    parsed = _parse_multisport_moneyline_market(market, event=event, sport_hint=sport_hint)
+    if parsed is None:
+        return None
+    now_v = float(now_ts if now_ts is not None else time.time())
+    if isinstance(live_games, dict):
+        sp_games = live_games.get(parsed["sport"]) or ()
+    else:
+        sp_games = live_games
+    return _match_parsed_market_to_games(parsed, sp_games, now_ts=now_v, max_stale_sec=max_stale_sec)
+
+
+def evaluate_single_sport_game_endgame_prob(
+    game: LiveSportGameState,
+    *,
+    min_p_lock: float = 0.965,
+) -> Optional[Dict[str, Any]]:
+    """
+    Conservative fail-closed per-sport endgame probability model (`p_model >= 0.965`, zero OT trap):
+      - Final / Completed (`completed == True`, `state == "post"`, `period >= reg_periods`, `abs(margin) >= 1`):
+        `p_model = 0.999` across all 5 sports (including OT/SO finals).
+      - NBA (`state == "in"`, `period >= 4`): preserves calibrated Q4/OT Bill-James + Stern Brownian-bridge rules.
+      - NHL (`state == "in"`, `period == 3`, `not is_overtime`):
+          * `clock <= 120s` & `lead >= 3` -> `0.985`
+          * `clock <= 45s` & `lead >= 2` -> `0.978`
+          * Strict veto on `lead <= 1`, `clock > 120s`, `period < 3`, or OT in progress.
+      - NFL & CFB (`state == "in"`, `period == 4`, `not is_overtime`):
+          * `clock <= 180s` & `lead >= 17` -> `0.990`
+          * `clock <= 40s` & `lead >= 9` -> `0.985`
+          * `clock <= 90s` & `lead >= 10` -> `0.982`
+          * Strict veto on `lead <= 8`, `clock > 180s`, `period != 4`, or OT in progress.
+      - NCAAB (`state == "in"`, `period == 2`, `not is_overtime` — 2 halves of 20m):
+          * `clock <= 120s` & `lead >= 15` -> `0.988`
+          * `clock <= 30s` & `lead >= 8` -> `0.982`
+          * `clock <= 60s` & `lead >= 11` -> `0.980`
+          * Strict veto on `lead <= 7`, `period < 2`, `clock > 120s`, or OT in progress.
+    """
+    sp = _normalize_sport_code(game.sport)
+    if sp is None or sp not in MULTISPORT_REGULATION_PERIODS:
+        return None
+    if game.status_name in _ABORTED_OR_PAUSED_STATUS_NAMES:
+        return None
+    if game.home_score < 0 or game.away_score < 0:
+        return None
+
+    diff = int(game.home_score) - int(game.away_score)
+    lead = abs(diff)
+    if lead < 1:
+        return None
+    winner_side = "home" if diff > 0 else "away"
+    reg_periods = MULTISPORT_REGULATION_PERIODS[sp]
+    raw_min_p = float(min_p_lock if min_p_lock is not None else 0.965)
+    if not math.isfinite(raw_min_p):
+        return None
+    req_p = max(0.950, min(0.999, raw_min_p))
+
+    # 1. Official Post-Buzzer Finality (all 5 sports, including completed OT / SO)
+    if game.completed and game.state == "post" and game.period >= reg_periods:
+        p_model = 0.999
+        if p_model < req_p:
+            return None
+        return {
+            "winner_side": winner_side,
+            "p_model": p_model,
+            "mode": "POST_BUZZER_FINAL",
+            "is_final": True,
+            "margin": lead,
+            "clock_sec": 0.0,
+            "period": int(game.period),
+        }
+
+    # 2. Live In-Play Conservative Endgame Thresholds
+    if game.state != "in" or game.completed:
+        return None
+    t = float(game.clock_sec)
+    if not math.isfinite(t) or t <= 0.0:
+        return None
+
+    if sp == "NBA":
+        fill_band = req_p < 0.990
+        max_clk = 180.0 if fill_band else 120.0
+        if game.period < 4 or t > max_clk:
+            return None
+        t_eff = max(1.0, t)
+        if fill_band:
+            min_cush = 5.0 if t_eff <= 15.0 else (6.5 if t_eff <= 35.0 else (8.5 if t_eff <= 65.0 else 11.5))
+        else:
+            min_cush = 5.5 if t_eff <= 12.0 else (7.5 if t_eff <= 28.0 else (9.5 if t_eff <= 50.0 else 13.5))
+        if float(lead) < min_cush:
+            return None
+        adj_cush = float(lead) - (2.0 if fill_band else 3.0)
+        if adj_cush <= 0.0 or (adj_cush * adj_cush) < (0.80 if fill_band else 1.15) * t_eff:
+            return None
+        sigma_rem = max(1.60, 0.3965 * math.sqrt(t_eff))
+        z_eff = adj_cush / sigma_rem
+        p_gauss = 0.5 * (1.0 + math.erf(z_eff / math.sqrt(2.0)))
+        p_heavy = 0.5 + math.atan(z_eff) / math.pi
+        p_model = round(min(0.997, 0.98 * p_gauss + 0.02 * p_heavy), 4)
+        if p_model < req_p:
+            return None
+        return {
+            "winner_side": winner_side,
+            "p_model": p_model,
+            "mode": "LIVE_Q4_ENDGAME_LOCK",
+            "is_final": False,
+            "margin": lead,
+            "clock_sec": round(t, 1),
+            "period": int(game.period),
+            "z_endgame": round(z_eff, 2),
+        }
+
+    # Non-NBA live sports strictly forbid in-progress overtime
+    if game.is_overtime:
+        return None
+
+    p_model_opt: Optional[float] = None
+    if sp == "NHL":
+        if game.period == 3 and t <= 120.0:
+            if lead >= 3:
+                p_model_opt = 0.985
+            elif t <= 45.0 and lead >= 2:
+                p_model_opt = 0.978
+    elif sp in ("NFL", "CFB"):
+        if game.period == 4 and t <= 180.0:
+            if lead >= 17:
+                p_model_opt = 0.990
+            elif t <= 40.0 and lead >= 9:
+                p_model_opt = 0.985
+            elif t <= 90.0 and lead >= 10:
+                p_model_opt = 0.982
+    elif sp == "NCAAB":
+        if game.period == 2 and t <= 120.0:
+            if lead >= 15:
+                p_model_opt = 0.988
+            elif t <= 30.0 and lead >= 8:
+                p_model_opt = 0.982
+            elif t <= 60.0 and lead >= 11:
+                p_model_opt = 0.980
+
+    if p_model_opt is None or p_model_opt < req_p:
+        return None
+    return {
+        "winner_side": winner_side,
+        "p_model": p_model_opt,
+        "mode": "LIVE_ENDGAME_LOCK",
+        "is_final": False,
+        "margin": lead,
+        "clock_sec": round(t, 1),
+        "period": int(game.period),
+    }
+
+
+def _iter_expanded_markets(
+    markets_or_events: Sequence[Dict[str, Any]],
+) -> List[Tuple[Dict[str, Any], Optional[Dict[str, Any]]]]:
+    rows: List[Tuple[Dict[str, Any], Optional[Dict[str, Any]]]] = []
+    for item in markets_or_events or ():
+        if not isinstance(item, dict):
+            continue
+        if isinstance(item.get("markets"), list) and "clobTokenIds" not in item:
+            for child in item["markets"]:
+                if isinstance(child, dict):
+                    rows.append((child, item))
+        else:
+            ev_meta: Optional[Dict[str, Any]] = None
+            evs_raw = item.get("events")
+            if isinstance(evs_raw, list) and evs_raw and isinstance(evs_raw[0], dict):
+                ev_meta = evs_raw[0]
+            elif isinstance(item.get("_event"), dict):
+                ev_meta = item["_event"]
+            rows.append((item, ev_meta))
+    return rows
+
+
+def evaluate_multisport_endgame_locks(
+    markets: Sequence[Dict[str, Any]],
+    live_games: Union[Sequence[LiveSportGameState], Dict[str, Sequence[LiveSportGameState]]],
+    *,
+    now_ts: Optional[float] = None,
+    min_p_lock: float = 0.965,
+    max_stale_sec: float = 90.0,
+    allowed_sports: Optional[Sequence[str]] = None,
+    sleeve: str = "SP2_NBA_ENDGAME_LOCK",
+) -> List[Dict[str, Any]]:
+    """
+    Evaluates multi-sport full-game moneyline endgame lock candidates across
+    `NBA`, `NHL`, `NFL`, `CFB`, and `NCAAB`.
+    Accepts either Polymarket Gamma market dicts OR event dicts (auto-unpacked), and
+    either a flat `List[LiveSportGameState]` OR `Dict[sport, List[LiveSportGameState]]`.
+    """
+    now_v = float(now_ts if now_ts is not None else time.time())
+    allow_set: Set[str] = (
+        {sp for x in allowed_sports if (sp := _normalize_sport_code(x))}
+        if allowed_sports is not None
+        else set(MULTISPORT_SUPPORTED_SPORTS)
+    )
+    if not allow_set:
+        return []
+
+    games_by_sport: Dict[str, List[LiveSportGameState]] = {sp: [] for sp in MULTISPORT_SUPPORTED_SPORTS}
+    if isinstance(live_games, dict):
+        for k, glist in live_games.items():
+            sp_k = _normalize_sport_code(k)
+            for g in glist or ():
+                sp_g = _normalize_sport_code(g.sport) or sp_k
+                if sp_g in games_by_sport and sp_g in allow_set:
+                    games_by_sport[sp_g].append(g)
+    else:
+        for g in live_games or ():
+            sp_g = _normalize_sport_code(g.sport)
+            if sp_g in games_by_sport and sp_g in allow_set:
+                games_by_sport[sp_g].append(g)
+
+    out: List[Dict[str, Any]] = []
+    seen_keys: Set[str] = set()
+
+    for mkt, ev_obj in _iter_expanded_markets(markets):
+        parsed = _parse_multisport_moneyline_market(mkt, event=ev_obj)
+        if parsed is None:
+            continue
+        sp = parsed["sport"]
+        if sp not in allow_set:
+            continue
+        sp_games = games_by_sport.get(sp)
+        if not sp_games:
+            continue
+
+        matched = _match_parsed_market_to_games(parsed, sp_games, now_ts=now_v, max_stale_sec=max_stale_sec)
+        if matched is None:
+            continue
+        game, team_a_is_home = matched
+
+        prob_res = evaluate_single_sport_game_endgame_prob(game, min_p_lock=min_p_lock)
+        if prob_res is None:
+            continue
+
+        winner_is_home = prob_res["winner_side"] == "home"
+        team_a_won = (winner_is_home and team_a_is_home) or ((not winner_is_home) and (not team_a_is_home))
+        win_idx = 0 if team_a_won else 1
+        lose_idx = 1 - win_idx
+
+        win_tok = parsed["tokens"][win_idx]
+        lose_tok = parsed["tokens"][lose_idx]
+        win_outcome_name = parsed["outcomes"][win_idx]
+        win_side_label = "YES" if win_idx == 0 else "NO"
+        win_team_name = game.home_team if winner_is_home else game.away_team
+        lose_team_name = game.away_team if winner_is_home else game.home_team
+
+        ev_id = parsed["event_id"] or game.event_id
+        mkt_id = parsed["market_id"] or win_tok[-12:]
+        dk = f"SP2_{sp}_{ev_id}_{mkt_id}_{win_tok[-8:]}"
+        if dk in seen_keys:
+            continue
+        seen_keys.add(dk)
+
+        is_final = bool(prob_res["is_final"])
+        if is_final:
+            score_str = f"{sp} {game.home_team} {game.home_score}-{game.away_score} {game.away_team} (FINAL)"
+            display_label = f"{win_team_name} ML" if parsed["is_yes_no_format"] else f"{win_outcome_name} ML"
+            close_ts = max(now_v + 600.0, float(parsed["end_ts"] or 0.0))
+        else:
+            per_tag = f"H{game.period}" if sp == "NCAAB" else f"P{game.period}"
+            score_str = f"{sp} {per_tag} {prob_res['clock_sec']:.0f}s {game.home_team} {game.home_score}-{game.away_score} {game.away_team}"
+            display_label = f"{win_team_name} ML" if parsed["is_yes_no_format"] else f"{win_outcome_name} ML"
+            close_ts = max(now_v + 1200.0, float(parsed["end_ts"] or 0.0))
+
+        cand: Dict[str, Any] = {
+            "sleeve": sleeve,
+            "sport": sp,
+            "sport_tag": sp,
+            "event_id": ev_id,
+            "espn_event_id": game.event_id,
+            "market_id": mkt_id,
+            "condition_id": parsed["condition_id"],
+            "slug": parsed["slug"],
+            "question": parsed["question"],
+            "token_id": win_tok,
+            "opp_token_id": lose_tok,
+            "side_index": win_idx,
+            "side_label": win_side_label,
+            "winning_team": win_team_name,
+            "losing_team": lose_team_name,
+            "outcome_name": win_outcome_name,
+            "display_label": display_label,
+            "mode": prob_res["mode"],
+            "p_model": float(prob_res["p_model"]),
+            "p_lock": float(prob_res["p_model"]),
+            "margin": int(prob_res["margin"]),
+            "home_score": int(game.home_score),
+            "away_score": int(game.away_score),
+            "clock_sec": float(prob_res["clock_sec"]),
+            "period": int(prob_res["period"]),
+            "is_final": is_final,
+            "is_overtime": bool(game.is_overtime),
+            "score_str": score_str,
+            "fee_rate": float(parsed["fee_rate"]),
+            "fee_exponent": float(parsed["fee_exponent"]),
+            "neg_risk": bool(parsed["neg_risk"]),
+            "close_ts": close_ts,
+            "dedupe_key": dk,
+        }
+        if "z_endgame" in prob_res:
+            cand["z_endgame"] = prob_res["z_endgame"]
+        out.append(cand)
 
     return out

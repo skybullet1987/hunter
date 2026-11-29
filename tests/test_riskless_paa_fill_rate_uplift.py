@@ -13,6 +13,14 @@ Regression suite for Zero-Loss Fill-Rate Uplift under strict `RISKLESS_PAA` Gove
 """
 from __future__ import annotations
 
+import sys as _sys
+from pathlib import Path as _Path
+
+_REPO_ROOT_ISO = str(_Path(__file__).resolve().parents[1])
+if _REPO_ROOT_ISO not in _sys.path:
+    _sys.path.insert(0, _REPO_ROOT_ISO)
+import tests  # noqa: F401
+
 import ast
 import json
 import threading
@@ -52,7 +60,8 @@ def test_riskless_paa_governance_and_permission_gate_invariants() -> None:
     assert len(paused) >= 17
     assert "BOND1_UMA_RESOLUTION_CARRY" in PURE_RISKLESS_ALLOWED_LIVE_SLEEVES
     assert "S2_RTDS_EXACT_TWAP_INTEGRATOR" not in PURE_RISKLESS_ALLOWED_LIVE_SLEEVES
-    assert "S2_RTDS_EXACT_TWAP_INTEGRATOR" in paused
+    if not bool(rb.get("enable_guarded_r1_canaries_live", False)):
+        assert "S2_RTDS_EXACT_TWAP_INTEGRATOR" in paused
     assert "B4_TOUCHED_BARRIER_WICK_LOCK" in PURE_RISKLESS_BLOCKED_SLEEVES
 
     gate = PermissionGate()
@@ -497,7 +506,14 @@ def test_command_center_sleeve_status_truthfulness_under_pure_riskless(tmp_path:
     ns: dict = {"__builtins__": __builtins__}
     captured: list[str] = []
     ns["print"] = lambda s, *a, **k: captured.append(str(s))
-    exec(compile(probe_src, "<remote_probe_test>", "exec"), ns)
+    saved_src = {k: v for k, v in sys.modules.items() if k == "src" or k.startswith("src.")}
+    try:
+        exec(compile(probe_src, "<remote_probe_test>", "exec"), ns)
+    finally:
+        for mk in [k for k in list(sys.modules.keys()) if k == "src" or k.startswith("src.")]:
+            if mk not in saved_src:
+                sys.modules.pop(mk, None)
+        sys.modules.update(saved_src)
     assert captured, "Expected JSON output from REMOTE_PROBE_PY"
     payload = json.loads(captured[-1])
     by_sleeve = {row["sleeve"]: row for row in payload["polymarket_live"]["live_strategies"]}
@@ -516,15 +532,16 @@ def test_command_center_sleeve_status_truthfulness_under_pure_riskless(tmp_path:
         assert by_sleeve[active_sl]["is_active_riskless"] is True
 
     for blocked_sl in (
-        "S2_RTDS_EXACT_TWAP_INTEGRATOR",
         "SP4_INGAME_MILESTONE_IRREVERSIBLE_LOCK",
         "GAS1_AAA_GASOLINE_LOCK",
-        "CM_B3_PYTH_BARRIER_BOX",
         "SOC1_THREE_WAY_REGULATION_SYNTHETIC_BOX",
         "PRE_SPLIT_OVERROUND_MACHINE_GUN",
     ):
         assert by_sleeve[blocked_sl]["desc"].startswith("PAUSED —"), f"{blocked_sl} should show PAUSED: {by_sleeve[blocked_sl]}"
         assert by_sleeve[blocked_sl]["is_active_riskless"] is False
+    assert by_sleeve["CM_B3_PYTH_BARRIER_BOX"]["is_active_riskless"] is True
+    assert by_sleeve["S2_RTDS_EXACT_TWAP_INTEGRATOR"]["is_active_riskless"] is False
+    assert by_sleeve["S2_RTDS_EXACT_TWAP_INTEGRATOR"]["desc"].startswith("PAUSED —")
 
     assert by_sleeve["MKR_REWARD_LOCKED_CARRY"]["desc"].startswith(("PAUSED —", "GATED ("))
     assert by_sleeve["MKR_REWARD_LOCKED_CARRY"]["is_active_riskless"] is False

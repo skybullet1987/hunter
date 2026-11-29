@@ -102,7 +102,7 @@ During test unification and validation, several legacy test assertions were reco
 3. **Standing R0 Permissions Alignment (`test_qa_boost_audit_remediation.py:492`):** Updated assertions to verify that `allow_auto_plumbing_bugfix_deploy` and `allow_auto_risk_tightening_hot_reload` are `True` under Decision `D-011` and standing owner mandate (Requirements R7, R10).
 4. **Production Maker Slot Capacity (`test_paa_zero_trust_and_dashboard.py:771`):** Aligned `mkr_lock1_max_concurrent_slots` from legacy test stub value `3` to production configuration value `12`.
 5. **Session Subprocess Normalization (`tests/__init__.py` & `test_paa_zero_trust_and_dashboard.py:354`):** Normalized `sys.executable` when running under LibreOffice embedded Python directory layout, and mocked isolated worktree `-m pytest` invocation.
-6. **All-in-One Source Sync (`polymarket_all_in_one.py`):** Re-bundled and synchronized `polymarket_all_in_one.py` (982,039 bytes < 990,000 bytes AST limit) following the `_sync_session_override` property accessor fix in `polymarket_live_harvester.py`.
+6. **All-in-One Source Sync (`polymarket_all_in_one.py`):** Historical M5 snapshot synced `polymarket_all_in_one.py` (982,039 bytes; legacy `<990,000`-byte AST cap subsequently retired per `D-016` / `PCL-039`) following the `_sync_session_override` property accessor fix in `polymarket_live_harvester.py`.
 
 ---
 
@@ -208,12 +208,11 @@ To ensure that future swarm workers, autonomous optimizations, and continuous 6-
 3. **Zero-Trust Diff Inspection (Decision `D-002`, `D-003`):**
    - Before staging or committing any code modifications, verify that `PermissionGate.inspect_candidate_diff(changed_files, diff_text)` returns `(True, [])`.
    - Never commit raw credentials, private signing keys, or raw JSON-RPC signing methods.
-4. **All-in-One Bundle Synchronization:**
-   - Any modification to files listed in `scripts/bundle_polymarket_all_in_one.py` (`MODULES`) must be followed by re-running the bundler to maintain byte-level AST synchronization:
+4. **All-in-One Bundle Synchronization (`D-016`):**
+   - Any modification to files listed in `scripts/bundle_polymarket_all_in_one.py` (`MODULES`) must be followed by re-running the bundler to maintain byte-level AST synchronization (`py_compile` clean, zero CRLF; artificial `<1 MB` / `<990 KB` size limit retired per `D-016`):
      ```powershell
      & "C:\Program Files\LibreOffice\program\python.exe" scripts/bundle_polymarket_all_in_one.py
      ```
-   - Ensure `polymarket_all_in_one.py` remains strictly `< 990,000 bytes`.
 5. **Strict Unix LF Line Endings:**
    - All created and modified repository files must preserve strict Unix LF (`\n`) line endings.
 

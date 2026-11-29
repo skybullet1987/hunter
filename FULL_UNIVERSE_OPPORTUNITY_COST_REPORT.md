@@ -1,5 +1,8 @@
 # DOMINUS v6.0 — Full-Universe Coverage & Opportunity-Cost Report (`FULL_UNIVERSE_OPPORTUNITY_COST_REPORT.md`)
 
+> [!NOTE]
+> **Historical Snapshot — Superseded by R3 / `D-010` / `D-016` / `D-017` / `PCL-039` (`2026-11-29`):** Preserved for historical Nov 11 audit provenance. Under active `PCL-039` / R3 policy, VM infrastructure costs are excluded (`$0.00`) from net P&L and hurdles, `<1 MB` bundle caps are retired (`D-016`), and local stdlib `unittest` (`D-010`) governs QA.
+
 **Campaign:** DOMINUS Restriction Register v6.0 Reassessment  
 **Timestamp:** `2026-11-11 UTC`  
 **Empirical Telemetry Sources:** [dashboard_latest.json](file:///C:/Users/Anton/source/repos/Dominus/data/full_throttle/pipeline/dashboard_latest.json), [scans_ab_c_j/scan_summary.json](file:///C:/Users/Anton/source/repos/Dominus/data/full_throttle/scans_ab_c_j/scan_summary.json), [scans_d_to_i/scan_summary.json](file:///C:/Users/Anton/source/repos/Dominus/data/full_throttle/scans_d_to_i/scan_summary.json), [PROJECT_STATE.md](file:///C:/Users/Anton/source/repos/Dominus/PROJECT_STATE.md), and [run_v6_counterfactual_opportunity_audit.py](file:///C:/Users/Anton/source/repos/Dominus/scripts/run_v6_counterfactual_opportunity_audit.py)

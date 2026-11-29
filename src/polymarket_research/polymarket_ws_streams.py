@@ -1122,26 +1122,24 @@ class PolymarketChainlinkLiveStream:
             auth_resp = _loads(auth_raw) if isinstance(auth_raw, (str, bytes, bytearray)) else auth_raw
             if not isinstance(auth_resp, dict) or auth_resp.get("op") != "authed":
                 raise RuntimeError(f"PolyBolt V2 auth rejected: {auth_resp}")
-            for idx, sym in enumerate(POLYBOLT_CRYPTO_SYMBOLS):
-                await ws.send(
-                    json.dumps(
-                        {
-                            "op": "subscribe",
-                            "rid": f"s_{idx}",
-                            "subscriptions": [{"channel": "price.crypto", "filter": {"symbol": sym}}],
-                        }
-                    )
+            # Batch all crypto + equity subscriptions into 1 frame: PolyBolt V2 hard-closes TCP
+            # (~1.5s) when 23 separate subscribe frames are burst back-to-back.
+            all_subs = [
+                {"channel": "price.crypto", "filter": {"symbol": sym}}
+                for sym in POLYBOLT_CRYPTO_SYMBOLS
+            ] + [
+                {"channel": "price.equity", "filter": {"symbol": eq_sym}}
+                for eq_sym in POLYBOLT_EQUITY_SYMBOLS
+            ]
+            await ws.send(
+                json.dumps(
+                    {
+                        "op": "subscribe",
+                        "rid": "s_all",
+                        "subscriptions": all_subs,
+                    }
                 )
-            for idx_e, eq_sym in enumerate(POLYBOLT_EQUITY_SYMBOLS):
-                await ws.send(
-                    json.dumps(
-                        {
-                            "op": "subscribe",
-                            "rid": f"eq_{idx_e}",
-                            "subscriptions": [{"channel": "price.equity", "filter": {"symbol": eq_sym}}],
-                        }
-                    )
-                )
+            )
             with self._lock:
                 self._connected = True
                 self._active_source = "polybolt_v2"
@@ -1189,14 +1187,22 @@ class PolymarketChainlinkLiveStream:
         ) as ws:
             _enable_ws_nodelay(ws)
             await ws.send(sub_msg)
+            last_text_ping_m = time.monotonic()
             with self._lock:
                 self._connected = True
                 self._active_source = "rtds"
-                self._last_rx_mono = time.monotonic()
+                self._last_rx_mono = last_text_ping_m
             logger.info(
                 f"[CHAINLINK-WS] Connected to RTDS fallback Chainlink 1Hz stream ({len(set(CHAINLINK_SYMBOL_MAP.values()))} symbols)."
             )
             while not (stop_check and stop_check()):
+                now_m_r = time.monotonic()
+                if (now_m_r - last_text_ping_m) >= 8.0:
+                    last_text_ping_m = now_m_r
+                    try:
+                        await ws.send("PING")
+                    except Exception:
+                        break
                 try:
                     msg = await asyncio.wait_for(ws.recv(), timeout=5.0)
                 except asyncio.TimeoutError:
@@ -1305,6 +1311,7 @@ class PolymarketClobMarketWsTracker:
         on_book_change: Optional[Callable[[str, Dict[str, Any]], None]] = None,
         on_numeric_book_change: Optional[Callable[[str, Dict[str, Any]], None]] = None,
         on_tick_size_change: Optional[Callable[[str, float], None]] = None,
+        book_change_filter: Optional[Callable[[str], bool]] = None,
     ) -> None:
         self._ws_url = ws_url
         self._recycle_bid_trigger = float(recycle_bid_trigger)
@@ -1312,6 +1319,7 @@ class PolymarketClobMarketWsTracker:
         self._on_book_change = on_book_change
         self._on_numeric_book_change = on_numeric_book_change
         self._on_tick_size_change = on_tick_size_change
+        self._book_change_filter = book_change_filter
         self._lock = threading.RLock()
         self._desired_tokens: Set[str] = set()
         self._desired_tokens_ordered: List[str] = []
@@ -1524,11 +1532,28 @@ class PolymarketClobMarketWsTracker:
         now_m = time.monotonic()
         with self._lock:
             existing = self._books.get(tok)
-            if existing is not None and tok in self._snapshot_tokens:
+            raw_lv = self._raw_levels.get(tok)
+            has_existing_levels = (existing is not None) or (raw_lv is not None)
+            if has_existing_levels and tok in self._snapshot_tokens:
                 _seeded_set = self.__dict__.setdefault("_seeded_only_tokens", set())
-                _eff_ts = self._last_rx_by_aid.get(tok, existing[0])
-                if (now_m - existing[0]) <= max_existing_age_sec or (
-                    tok not in _seeded_set and self._is_live_quiet_book_fresh_locked(tok, _eff_ts, now_m, max_existing_age_sec)
+                _eff_ts = self._last_rx_by_aid.get(tok, existing[0] if existing is not None else None)
+                if _eff_ts is not None and (
+                    (now_m - _eff_ts) <= max_existing_age_sec
+                    or (
+                        tok not in _seeded_set
+                        and self._is_live_quiet_book_fresh_locked(tok, _eff_ts, now_m, max_existing_age_sec)
+                    )
+                ):
+                    return False
+                if (
+                    tok not in _seeded_set
+                    and raw_lv is not None
+                    and self._ws_connected
+                    and tok in self._desired_tokens
+                    and _eff_ts is not None
+                    and _eff_ts >= self._connected_since_mono
+                    and (now_m - self._last_ws_rx_mono) <= 15.0
+                    and (len(b_raw) < min(15, len(raw_lv[0])) or len(a_raw) < min(15, len(raw_lv[1])))
                 ):
                     return False
             self._apply_snapshot_locked(tok, b_raw, a_raw, now_m)
@@ -1554,6 +1579,7 @@ class PolymarketClobMarketWsTracker:
         changed_books: List[Tuple[str, Dict[str, Any]]] = []
         changed_numeric_books: List[Tuple[str, Dict[str, Any]]] = []
         changed_aids: List[str] = []
+        changed_l1_aids: Set[str] = set()
         changed_numeric_aids: List[str] = []
         bbo_numeric_updates: List[Tuple[str, Dict[str, Any]]] = []
         tick_changes: List[Tuple[str, float]] = []
@@ -1644,6 +1670,7 @@ class PolymarketClobMarketWsTracker:
                                 tick_changes.append((aid, snap_tk))
                         if want_full_cb:
                             changed_aids.append(aid)
+                            changed_l1_aids.add(aid)
                         if want_num_cb:
                             changed_numeric_aids.append(aid)
                         if bb >= self._recycle_bid_trigger:
@@ -1658,15 +1685,26 @@ class PolymarketClobMarketWsTracker:
                     for aid, pcs in by_aid.items():
                         matched_any = True
                         self.__dict__.get("_seeded_only_tokens", set()).discard(aid)
-                        bb = self._apply_changes_locked(aid, pcs, now_m)
+                        bb, _l1_chg = self._apply_changes_locked(aid, pcs, now_m, return_l1_changed=True)
                         if want_full_cb and aid in self._last_rx_by_aid:
                             changed_aids.append(aid)
+                            if _l1_chg:
+                                changed_l1_aids.add(aid)
                         if want_num_cb and aid in self._last_rx_by_aid:
                             changed_numeric_aids.append(aid)
                         if bb >= self._recycle_bid_trigger:
                             urgent_hits.append((aid, bb))
             if want_full_cb and changed_aids:
+                _bk_filt = getattr(self, "_book_change_filter", None)
                 for aid in dict.fromkeys(changed_aids):
+                    if _bk_filt is not None:
+                        if aid not in changed_l1_aids:
+                            continue
+                        try:
+                            if not _bk_filt(aid):
+                                continue
+                        except Exception:
+                            pass
                     bk_m = self._materialize_book_locked(aid, build_dict=True)
                     if bk_m is not None:
                         changed_books.append((aid, bk_m))
@@ -1769,23 +1807,86 @@ class PolymarketClobMarketWsTracker:
         self._raw_levels[aid] = (b_map, a_map)
         return self._rebuild_locked(aid, b_map, a_map, now_m)
 
-    def _apply_changes_locked(self, aid: str, pcs: List[Dict[str, Any]], now_m: float) -> float:
+    def _apply_changes_locked(
+        self, aid: str, pcs: List[Dict[str, Any]], now_m: float, *, return_l1_changed: bool = False
+    ) -> Any:
         b_map, a_map = self._raw_levels.setdefault(aid, ({}, {}))
+        prev_l1 = self._l1_bbo.get(aid)
+        if prev_l1 is not None:
+            cur_b, cur_bsz, cur_a, cur_asz = prev_l1[0], prev_l1[1], prev_l1[2], prev_l1[3]
+            need_bid_scan = False
+            need_ask_scan = False
+            l1_changed = False
+        else:
+            cur_b = cur_bsz = cur_a = cur_asz = 0.0
+            need_bid_scan = True
+            need_ask_scan = True
+            l1_changed = True
         for pc in pcs:
-            px = round(_safe_float(pc.get("price")), 4)
-            sz = _safe_float(pc.get("size"))
-            side = str(pc.get("side") or "").upper()
+            raw_px = pc.get("price")
+            raw_sz = pc.get("size")
+            try:
+                px = round(float(raw_px), 4) if raw_px is not None else 0.0
+            except (TypeError, ValueError):
+                px = 0.0
             if px <= 0.0:
                 continue
-            tgt = b_map if side == "BUY" else a_map
-            if sz <= 0.0:
-                tgt.pop(px, None)
+            try:
+                sz = float(raw_sz) if raw_sz is not None else 0.0
+            except (TypeError, ValueError):
+                sz = 0.0
+            side_raw = pc.get("side")
+            if side_raw == "BUY" or (side_raw and str(side_raw).upper() == "BUY"):
+                if sz <= 0.0:
+                    b_map.pop(px, None)
+                    if px >= cur_b - 1e-9:
+                        l1_changed = True
+                        need_bid_scan = True
+                else:
+                    b_map[px] = sz
+                    if px > cur_b + 1e-9:
+                        cur_b, cur_bsz = px, sz
+                        l1_changed = True
+                        need_bid_scan = False
+                    elif abs(px - cur_b) <= 1e-9:
+                        cur_bsz = sz
+                        l1_changed = True
+                        need_bid_scan = False
             else:
-                tgt[px] = sz
+                if sz <= 0.0:
+                    a_map.pop(px, None)
+                    if cur_a > 0.0 and px <= cur_a + 1e-9:
+                        l1_changed = True
+                        need_ask_scan = True
+                else:
+                    a_map[px] = sz
+                    if cur_a <= 0.0 or px < cur_a - 1e-9:
+                        cur_a, cur_asz = px, sz
+                        l1_changed = True
+                        need_ask_scan = False
+                    elif abs(px - cur_a) <= 1e-9:
+                        cur_asz = sz
+                        l1_changed = True
+                        need_ask_scan = False
         if aid not in self._snapshot_tokens and not b_map and not a_map:
             self._raw_levels.pop(aid, None)
-            return 0.0
-        return self._rebuild_locked(aid, b_map, a_map, now_m)
+            self._l1_bbo.pop(aid, None)
+            return (0.0, True) if return_l1_changed else 0.0
+        self._dirty_tokens.add(aid)
+        self._last_rx_by_aid[aid] = now_m
+        self._books.pop(aid, None)
+        if need_bid_scan:
+            cur_b, cur_bsz = 0.0, 0.0
+            for bpx, bsz in b_map.items():
+                if bpx > cur_b and bsz > 0.0:
+                    cur_b, cur_bsz = bpx, bsz
+        if need_ask_scan:
+            cur_a, cur_asz = 0.0, 0.0
+            for apx, asz in a_map.items():
+                if apx > 0.0 and asz > 0.0 and (cur_a <= 0.0 or apx < cur_a):
+                    cur_a, cur_asz = apx, asz
+        self._l1_bbo[aid] = (cur_b, cur_bsz, cur_a, cur_asz, now_m)
+        return (cur_b, l1_changed) if return_l1_changed else cur_b
 
     async def run_forever(self, stop_check: Optional[Callable[[], bool]] = None) -> None:
         try:
@@ -1838,6 +1939,7 @@ class PolymarketClobMarketWsTracker:
                     last_rx = conn_m
                     last_ping = conn_m
                     recv_t: Optional[asyncio.Future[Any]] = None
+                    wake_t: Optional[asyncio.Future[Any]] = None
                     try:
                         while not (stop_check and stop_check()):
                             now_m = time.monotonic()
@@ -1881,12 +1983,16 @@ class PolymarketClobMarketWsTracker:
                                 break
                             if recv_t is None:
                                 recv_t = asyncio.ensure_future(ws.recv())
-                            wake_t = asyncio.ensure_future(self._sub_wakeup.wait()) if self._sub_wakeup is not None else None
+                            if wake_t is None and self._sub_wakeup is not None:
+                                wake_t = asyncio.ensure_future(self._sub_wakeup.wait())
                             wait_set = {recv_t, wake_t} if wake_t is not None else {recv_t}
-                            done, pending = await asyncio.wait(wait_set, timeout=1.0, return_when=asyncio.FIRST_COMPLETED)
-                            if wake_t is not None and wake_t in pending:
-                                wake_t.cancel()
-                                await asyncio.gather(wake_t, return_exceptions=True)
+                            done, _pending = await asyncio.wait(wait_set, timeout=1.0, return_when=asyncio.FIRST_COMPLETED)
+                            if wake_t is not None and wake_t in done:
+                                try:
+                                    wake_t.result()
+                                except Exception:
+                                    pass
+                                wake_t = None
                             if recv_t in done:
                                 msg = recv_t.result()
                                 recv_t = None
@@ -1897,10 +2003,11 @@ class PolymarketClobMarketWsTracker:
                                 continue
                     finally:
                         self._ws_connected = False
-                        if recv_t is not None:
-                            if not recv_t.done():
-                                recv_t.cancel()
-                            await asyncio.gather(recv_t, return_exceptions=True)
+                        for _pend_f in (recv_t, wake_t):
+                            if _pend_f is not None:
+                                if not _pend_f.done():
+                                    _pend_f.cancel()
+                                await asyncio.gather(_pend_f, return_exceptions=True)
             except asyncio.CancelledError:
                 break
             except Exception as exc:
@@ -1928,6 +2035,7 @@ class PolymarketShardedClobMarketWsTracker:
         on_numeric_book_change: Optional[Callable[[str, Dict[str, Any]], None]] = None,
         on_book_event: Optional[Callable[[str], None]] = None,
         on_tick_size_change: Optional[Callable[[str, float], None]] = None,
+        book_change_filter: Optional[Callable[[str], bool]] = None,
     ) -> None:
         self.num_shards = max(1, min(8, int(num_shards)))
         eff_shard_max = per_shard_max_tokens if per_shard_max_tokens is not None else per_shard_max
@@ -1942,10 +2050,13 @@ class PolymarketShardedClobMarketWsTracker:
                 on_book_change(aid, bk)
                 on_book_event(aid)
             eff_book_cb: Optional[Callable[[str, Dict[str, Any]], None]] = _combined_book_cb
+            eff_bk_filter = None
         elif on_book_event is not None:
             eff_book_cb = lambda aid, _bk: on_book_event(aid)
+            eff_bk_filter = None
         else:
             eff_book_cb = on_book_change
+            eff_bk_filter = book_change_filter
         self._shards: List[PolymarketClobMarketWsTracker] = [
             PolymarketClobMarketWsTracker(
                 ws_url=ws_url,
@@ -1954,6 +2065,7 @@ class PolymarketShardedClobMarketWsTracker:
                 on_book_change=eff_book_cb,
                 on_numeric_book_change=on_numeric_book_change,
                 on_tick_size_change=on_tick_size_change,
+                book_change_filter=eff_bk_filter,
             )
             for _ in range(self.num_shards)
         ]

@@ -21,8 +21,8 @@ from typing import Any, Dict, List, Optional, Tuple
 REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
-if str(REPO_ROOT / "src") not in sys.path:
-    sys.path.insert(0, str(REPO_ROOT / "src"))
+
+import tests  # noqa: F401
 
 from src.polymarket_research.full_universe_discovery import (  # noqa: E402
     CLOB_BOOKS_MAX_BATCH_SIZE,
@@ -1062,6 +1062,23 @@ class TestWave2Alpha124DiscoveryUpgrades(unittest.TestCase):
         self.assertIn('max(0.0010, float(_rb_c1_gov.get("zerofee1_min_net_edge_bps", 15.0)', emit_src)
         self.assertIn("min(0.9990 if _zf_c1_merge_emit else max_cap", emit_src)
         self.assertNotIn("min(0.9965 if _zf_c1_merge_emit", emit_src)
+
+
+_PM_DATA_ISO = None
+
+
+def setUpModule() -> None:
+    global _PM_DATA_ISO
+    import tests as _tests_pkg
+
+    _PM_DATA_ISO = _tests_pkg.PolymarketDataIsolation().enter()
+
+
+def tearDownModule() -> None:
+    global _PM_DATA_ISO
+    if _PM_DATA_ISO is not None:
+        _PM_DATA_ISO.exit()
+        _PM_DATA_ISO = None
 
 
 if __name__ == "__main__":

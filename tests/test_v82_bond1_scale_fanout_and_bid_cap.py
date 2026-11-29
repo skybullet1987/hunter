@@ -11,6 +11,14 @@ Uses Python 3.12 stdlib `unittest.TestCase` (`D-010` swapless-safe).
 
 from __future__ import annotations
 
+import sys as _sys
+from pathlib import Path as _Path
+
+_REPO_ROOT_ISO = str(_Path(__file__).resolve().parents[1])
+if _REPO_ROOT_ISO not in _sys.path:
+    _sys.path.insert(0, _REPO_ROOT_ISO)
+import tests  # noqa: F401
+
 import asyncio
 import copy
 import json
@@ -122,8 +130,11 @@ class TestV82Bond1ScaleFanoutAndBidCap(unittest.TestCase):
             has_active_asks=True,
             ask_depth_usd=50.0,
         )
-        expected_zero_ask_clip = 13.00
-        expected_active_clip = 32.00
+        from src.polymarket_research.execution_control_plane import compute_nav_proportional_scaling_envelope
+
+        _env_scale = compute_nav_proportional_scaling_envelope(collat_u, rb)
+        expected_zero_ask_clip = float(_env_scale["sll_zero_ask_max_clip_usd"])
+        expected_active_clip = float(_env_scale["sll_active_ask_max_topup_usd"])
         self.assertAlmostEqual(b_fast_1, expected_zero_ask_clip, places=2)
         self.assertAlmostEqual(b_slow_1, expected_zero_ask_clip, places=2)
         self.assertAlmostEqual(b_active_1, expected_active_clip, places=2)
@@ -197,8 +208,8 @@ class TestV82Bond1ScaleFanoutAndBidCap(unittest.TestCase):
             has_active_asks=True,
             ask_depth_usd=50.0,
         )
-        self.assertAlmostEqual(mlk_bud_0ask, 13.00, places=2)
-        self.assertAlmostEqual(mlk_bud_act, 32.00, places=2)
+        self.assertAlmostEqual(mlk_bud_0ask, expected_zero_ask_clip, places=2)
+        self.assertAlmostEqual(mlk_bud_act, expected_active_clip, places=2)
         s2_bud = compute_sll_and_carry_gatling_budget(
             hv_clean,
             80.0,
@@ -291,7 +302,11 @@ class TestV82Bond1ScaleFanoutAndBidCap(unittest.TestCase):
                 ),
                 encoding="utf-8",
             )
-            hv = PolymarketLiveHarvester(dry_run=True)
+            with (
+                mock.patch("src.polymarket_research.polymarket_live_harvester.DATA_DIR", tmp_p),
+                mock.patch("src.polymarket_research.polymarket_live_harvester.STATE_FILE", tmp_p / "st.json"),
+            ):
+                hv = PolymarketLiveHarvester(dry_run=True)
             hv.state_file = tmp_p / "st.json"
             hv.dry_run = False
             hv.executor.dry_run = False
@@ -348,7 +363,10 @@ class TestV82Bond1ScaleFanoutAndBidCap(unittest.TestCase):
                 "volume_24h_usd": 5000.0,
                 "ask_depth_usd": 50.0,
             }
-            with mock.patch("src.polymarket_research.polymarket_live_harvester.DATA_DIR", tmp_p):
+            with (
+                mock.patch("src.polymarket_research.polymarket_live_harvester.DATA_DIR", tmp_p),
+                mock.patch("src.polymarket_research.polymarket_live_harvester.STATE_FILE", tmp_p / "st.json"),
+            ):
                 res_ok = asyncio.run(hv.maybe_execute_graduated_single_leg_maker_lock(cand_clamp))
 
             self.assertEqual(len(posted_orders), 1, f"Expected post, got {res_ok}")
@@ -357,10 +375,31 @@ class TestV82Bond1ScaleFanoutAndBidCap(unittest.TestCase):
             sh_posted = int(round(posted_orders[0]["notional_usd"] / posted_orders[0]["price"]))
             self.assertEqual(sh_posted, 32)  # Active-ask book ($50 depth) tops up to $32.00 Mandate ceiling
 
-            # Zero-ask book (`ask_depth_usd=0.0`) still strictly caps at $13.00 (13 shares)!
-            cand_zero_ask = dict(cand_clamp, box_id="B1_ZASK", dedupe_key="DK_ZASK", event_id="ev_zask", leg_a_market_id="m_zask", ask_depth_usd=0.0)
-            with mock.patch("src.polymarket_research.polymarket_live_harvester.DATA_DIR", tmp_p):
+            # Thin zero-ask book (`asks=[]`, `ask_depth_usd=0.0`, `volume_24h_usd=100.0 < 250.0`) still strictly caps at 13 shares!
+            ws_zask = mock.MagicMock()
+            ws_zask.get_book = mock.MagicMock(
+                side_effect=lambda tid, max_age_sec=1.5: (
+                    {"bids": [{"price": 0.995, "size": 50.0}], "asks": [], "minimum_tick_size": "0.001"}
+                    if tid == "tok_win_ok"
+                    else {"bids": [{"price": 0.001, "size": 50.0}], "asks": [{"price": 0.005, "size": 50.0}]}
+                )
+            )
+            hv._pos_market_ws = ws_zask
+            cand_zero_ask = dict(
+                cand_clamp,
+                box_id="B1_ZASK",
+                dedupe_key="DK_ZASK",
+                event_id="ev_zask",
+                leg_a_market_id="m_zask",
+                ask_depth_usd=0.0,
+                volume_24h_usd=100.0,
+            )
+            with (
+                mock.patch("src.polymarket_research.polymarket_live_harvester.DATA_DIR", tmp_p),
+                mock.patch("src.polymarket_research.polymarket_live_harvester.STATE_FILE", tmp_p / "st.json"),
+            ):
                 asyncio.run(hv.maybe_execute_graduated_single_leg_maker_lock(cand_zero_ask))
+            hv._pos_market_ws = ws_ok
             self.assertEqual(len(posted_orders), 2)
             self.assertEqual(int(round(posted_orders[1]["notional_usd"] / posted_orders[1]["price"])), 13)
             posted_orders.pop()
@@ -384,7 +423,10 @@ class TestV82Bond1ScaleFanoutAndBidCap(unittest.TestCase):
                 leg_a_opp_token_id="tok_opp_hi",
                 leg_a_market_id="m_hi",
             )
-            with mock.patch("src.polymarket_research.polymarket_live_harvester.DATA_DIR", tmp_p):
+            with (
+                mock.patch("src.polymarket_research.polymarket_live_harvester.DATA_DIR", tmp_p),
+                mock.patch("src.polymarket_research.polymarket_live_harvester.STATE_FILE", tmp_p / "st.json"),
+            ):
                 res_hi = asyncio.run(hv.maybe_execute_graduated_single_leg_maker_lock(cand_hi))
             self.assertFalse(res_hi["executed"])
             self.assertIn("BOND1_OUTBID_ABOVE_CAP:0.9970>0.9960", str(res_hi["reason"]))
@@ -533,22 +575,49 @@ class TestV82Bond1ScaleFanoutAndBidCap(unittest.TestCase):
                 min_velocity_bps_per_hr=7.5,
             )
 
-            res = bridge.emit_verified_candidates(
-                [],
-                books,
-                events=events,
-                jit_book_fetcher=lambda tids: ({k: raw_books[k] for k in tids if k in raw_books}, {"fetch_timestamp_sec": now_v + 0.05}),
-                enable_passive_maker_bridge=True,
-                max_maker_locks_per_cycle=5,
-                fallback_reconciled_nav_usd=263.71,
-                now_ts=now_v,
-            )
+            from src.polymarket_research.holistic_strategy_governance import GLOBAL_GOVERNANCE_MANAGER as _ggm_ft
+
+            with mock.patch.dict(
+                _ggm_ft.snapshot["riskless_boxes"],
+                {
+                    "bond1_max_resting_bid_px": 0.996,
+                    "bond1_fast_clinch_zerofee_max_bid_px": 0.996,
+                    "bond1_postonly_maker_fast_clinch_max_bid_px": 0.996,
+                },
+            ):
+                res = bridge.emit_verified_candidates(
+                    [],
+                    books,
+                    events=events,
+                    jit_book_fetcher=lambda tids: ({k: raw_books[k] for k in tids if k in raw_books}, {"fetch_timestamp_sec": now_v + 0.05}),
+                    enable_passive_maker_bridge=True,
+                    max_maker_locks_per_cycle=5,
+                    fallback_reconciled_nav_usd=263.71,
+                    now_ts=now_v,
+                )
             self.assertEqual(res["maker_locks_emitted_this_cycle"], 1)
             emitted = {r["leg_a_market_id"]: r for r in (json.loads(ln) for ln in cand_jsonl.read_text(encoding="utf-8").splitlines())}
             # 8100001 skipped (already resting), 8100003 skipped (0.997 > 0.996 cap), 8100002 emitted @ 0.996!
             self.assertEqual(set(emitted.keys()), {"8100002"})
             self.assertAlmostEqual(emitted["8100002"]["leg_a_limit_price"], 0.996, places=4)
             self.assertAlmostEqual(emitted["8100002"]["max_box_cost_net"], 0.996, places=4)
+
+
+_PM_DATA_ISO = None
+
+
+def setUpModule() -> None:
+    global _PM_DATA_ISO
+    import tests as _tests_pkg
+
+    _PM_DATA_ISO = _tests_pkg.PolymarketDataIsolation().enter()
+
+
+def tearDownModule() -> None:
+    global _PM_DATA_ISO
+    if _PM_DATA_ISO is not None:
+        _PM_DATA_ISO.exit()
+        _PM_DATA_ISO = None
 
 
 if __name__ == "__main__":

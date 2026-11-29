@@ -2,8 +2,8 @@
 """
 Polymarket Riskless Machine-Gun Engine (v5.5)
 =============================================
-Standalone high-velocity riskless execution primitives kept outside the <1MB single-file
-bundle (`polymarket_all_in_one.py`) so core production daemons stay compact while gaining:
+Standalone high-velocity riskless execution primitives module (`polymarket_all_in_one.py`
+companion) providing core production daemons with:
 
   1. Phase 0 Plumbing & Safety:
      - `PolygonRpcFailoverPool` / `get_fast_polygon_web3`: latency-ranked multi-RPC failover.
@@ -643,8 +643,7 @@ async def execute_cross_condition_complement_merge(
         await asyncio.to_thread(harvester.save_state)
 
     b_id = str(pos.get("box_id") or f"CC_{int(now_ts)}")
-    buy_res = await asyncio.to_thread(
-        ex.execute_atomic_dominance_box,
+    _cc_kw: Dict[str, Any] = dict(
         box_id=f"CCMERGE_{b_id}",
         leg_a_token_id=str(plan["opp_a"]),
         leg_a_label="COMP_A",
@@ -663,7 +662,15 @@ async def execute_cross_condition_complement_merge(
         leg_a_neg_risk=bool(pos.get("neg_risk", False)),
         leg_b_neg_risk=bool(partner.get("neg_risk", False)),
         parallel_dispatch=True,
+        sleeve_source=str(pos.get("sleeve") or pos.get("sleeve_source") or "C1_BINARY_COMPLETE_SET"),
     )
+    try:
+        buy_res = await asyncio.to_thread(ex.execute_atomic_dominance_box, **_cc_kw)
+    except TypeError as _te_cc:
+        if "sleeve_source" not in str(_te_cc):
+            raise
+        _cc_kw.pop("sleeve_source", None)
+        buy_res = await asyncio.to_thread(ex.execute_atomic_dominance_box, **_cc_kw)
     if not (buy_res or {}).get("success"):
         for rec_p, _, orig_px in canceled_exits:
             rem_sh = max(0.0, float(rec_p.get("remaining_shares", 0.0) or 0.0))
@@ -830,8 +837,20 @@ def execute_negrisk_subset_convert_arb_impl(
     nr_m1_zero_loss_verified: bool = False,
     nr_m1_mode: str = "",
     surviving_yes_legs: Optional[List[Dict[str, Any]]] = None,
+    sleeve_source: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Batch `PostOrdersV2` + ERC-1155 delivery barrier implementation for `execute_negrisk_subset_convert_arb`."""
+    _chk_fw = getattr(executor, "_check_executor_strict_r0_sleeve", None)
+    _r0_veto = _chk_fw(sleeve_source) if callable(_chk_fw) else None
+    if _r0_veto is not None:
+        return {
+            "success": False,
+            "convert_executed": False,
+            "error": _r0_veto,
+            "reason": _r0_veto,
+            "legged_out": False,
+            "outcome_unknown": False,
+        }
     from src.polymarket_research.polymarket_live_executor import (
         OrderArgsV2,
         OrderType,
@@ -972,6 +991,9 @@ def execute_negrisk_subset_convert_arb_impl(
 
     try:
         signed_orders: List[Any] = []
+        leg_sign_meta: List[Tuple[str, str, int]] = []
+        _get_ov_nr = getattr(executor, "get_token_order_version", None)
+        _flip_ov_nr = getattr(executor, "_flip_order_version_on_sig_error", None)
         with _UrgentSignPriority():
             for lg_p in prep_legs:
                 tok_i = lg_p["token_id"]
@@ -980,13 +1002,15 @@ def execute_negrisk_subset_convert_arb_impl(
                 except TypeError:
                     tk_i = executor.get_token_tick_size(tok_i)
                 executor.get_token_neg_risk(tok_i, True)
-                op_i = PartialCreateOrderOptions(tick_size=str(tk_i), neg_risk=True, version=2) if PartialCreateOrderOptions else None
+                ver_i = int(_get_ov_nr(tok_i)) if callable(_get_ov_nr) else 2
+                op_i = PartialCreateOrderOptions(tick_size=str(tk_i), neg_risk=True, version=ver_i) if PartialCreateOrderOptions else None
                 sg_i = _safe_create_order(
                     executor.client.create_order,
                     OrderArgsV2(price=lg_p["px"], size=float(lg_p["gross_shares_req"]), side="BUY", token_id=tok_i),
                     op_i,
                 )
                 signed_orders.append(sg_i)
+                leg_sign_meta.append((tok_i, str(tk_i), ver_i))
 
         def _post_fok_one(sg_x: Any) -> Tuple[Any, Optional[Exception]]:
             try:
@@ -997,7 +1021,29 @@ def execute_negrisk_subset_convert_arb_impl(
             except Exception as ex_o:
                 return None, ex_o
 
-        raw_results = batch_post_fok_orders(executor, signed_orders, OrderType.FOK, post_one_fallback=_post_fok_one)
+        raw_results = list(batch_post_fok_orders(executor, signed_orders, OrderType.FOK, post_one_fallback=_post_fok_one))
+        if callable(_flip_ov_nr):
+            _nr_retry_idx: List[int] = []
+            _nr_retry_signed: List[Any] = []
+            with _UrgentSignPriority():
+                for _ri, (lg_p, (tok_i, tk_s, ver_i), (rx, ex_o)) in enumerate(zip(prep_legs, leg_sign_meta, raw_results)):
+                    _sig_err_obj = ex_o if ex_o is not None else (
+                        rx if (isinstance(rx, dict) and not (rx.get("orderID") or rx.get("id"))) else None
+                    )
+                    _nv = _flip_ov_nr(tok_i, ver_i, _sig_err_obj) if _sig_err_obj is not None else None
+                    if _nv is not None:
+                        _op_r = PartialCreateOrderOptions(tick_size=tk_s, neg_risk=True, version=int(_nv)) if PartialCreateOrderOptions else None
+                        _sg_r = _safe_create_order(
+                            executor.client.create_order,
+                            OrderArgsV2(price=lg_p["px"], size=float(lg_p["gross_shares_req"]), side="BUY", token_id=tok_i),
+                            _op_r,
+                        )
+                        _nr_retry_idx.append(_ri)
+                        _nr_retry_signed.append(_sg_r)
+            if _nr_retry_signed:
+                _nr_retry_res = batch_post_fok_orders(executor, _nr_retry_signed, OrderType.FOK, post_one_fallback=_post_fok_one)
+                for _ri, _rpair in zip(_nr_retry_idx, _nr_retry_res):
+                    raw_results[_ri] = _rpair
         _release_hot_nr()
 
         leg_evals: List[Dict[str, Any]] = []
@@ -1154,16 +1200,34 @@ def execute_negrisk_subset_convert_arb_impl(
                         except TypeError:
                             tk_y = executor.get_token_tick_size(y_tok)
                         executor.get_token_neg_risk(y_tok, True)
-                        op_y = PartialCreateOrderOptions(tick_size=str(tk_y), neg_risk=True, version=2) if PartialCreateOrderOptions else None
-                        sg_y = _safe_create_order(
-                            executor.client.create_order,
-                            OrderArgsV2(price=q_lim, size=minted_sh, side="SELL", token_id=y_tok),
-                            op_y,
-                        )
+                        _ver_y = int(_get_ov_nr(y_tok)) if callable(_get_ov_nr) else 2
+                        def _sign_and_post_surv_yes(_vy: int) -> Any:
+                            _op_y = PartialCreateOrderOptions(tick_size=str(tk_y), neg_risk=True, version=int(_vy)) if PartialCreateOrderOptions else None
+                            _sg_y = _safe_create_order(
+                                executor.client.create_order,
+                                OrderArgsV2(price=q_lim, size=minted_sh, side="SELL", token_id=y_tok),
+                                _op_y,
+                            )
+                            try:
+                                return executor.client.post_order(_sg_y, OrderType.FOK, False, True)
+                            except TypeError:
+                                return executor.client.post_order(_sg_y, OrderType.FOK)
                         try:
-                            rx_y = executor.client.post_order(sg_y, OrderType.FOK, False, True)
-                        except TypeError:
-                            rx_y = executor.client.post_order(sg_y, OrderType.FOK)
+                            rx_y = _sign_and_post_surv_yes(_ver_y)
+                            if (
+                                callable(_flip_ov_nr)
+                                and isinstance(rx_y, dict)
+                                and not (rx_y.get("orderID") or rx_y.get("id"))
+                            ):
+                                _nv_y = _flip_ov_nr(y_tok, _ver_y, rx_y)
+                                if _nv_y is not None:
+                                    rx_y = _sign_and_post_surv_yes(int(_nv_y))
+                        except Exception as _ex_y1:
+                            _nv_ye = _flip_ov_nr(y_tok, _ver_y, _ex_y1) if callable(_flip_ov_nr) else None
+                            if _nv_ye is not None:
+                                rx_y = _sign_and_post_surv_yes(int(_nv_ye))
+                            else:
+                                raise
                         m_y = executor._extract_fok_matched_shares(rx_y, minted_sh) if isinstance(rx_y, dict) else 0.0
                         if m_y and float(m_y) >= minted_sh - 0.05:
                             tk_u = float((rx_y or {}).get("takingAmount") or 0.0)
@@ -1647,6 +1711,7 @@ def execute_nr3_synthetic_all_yes_overround(
     yes_sell_legs: Sequence[Dict[str, Any]],
     shares: float,
     fee_bips: int = 0,
+    sleeve_source: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
     Executes `NR3_SYNTHETIC_ALL_YES_OVERROUND`:
@@ -1655,6 +1720,17 @@ def execute_nr3_synthetic_all_yes_overround(
       2. Verifies on-chain ERC-1155 delivery across all `N` YES tokens.
       3. Pre-signs and dispatches all `N` SELL orders simultaneously via `batch_post_fok_orders` (`FAK`).
     """
+    _chk_fw = getattr(executor, "_check_executor_strict_r0_sleeve", None)
+    _r0_veto = _chk_fw(sleeve_source) if callable(_chk_fw) else None
+    if _r0_veto is not None:
+        return {
+            "success": False,
+            "convert_executed": False,
+            "error": _r0_veto,
+            "reason": _r0_veto,
+            "legged_out": False,
+            "outcome_unknown": False,
+        }
     y_legs = list(yes_sell_legs or [])
     sh_int = float(math.floor(max(0.0, float(shares or 0.0)) + 1e-9))
     if len(y_legs) < 2 or len(y_legs) > 15 or sh_int < 5.0:
@@ -1751,13 +1827,17 @@ def execute_nr3_synthetic_all_yes_overround(
 
                 signed_sells: List[Any] = []
                 sell_mins: List[float] = []
+                sell_sign_meta: List[Tuple[str, str, int]] = []
+                _get_ov_nr3 = getattr(executor, "get_token_order_version", None)
+                _flip_ov_nr3 = getattr(executor, "_flip_order_version_on_sig_error", None)
                 with _UrgentSignPriority():
                     for yl in y_legs:
                         yt = str(yl["yes_token"])
                         min_b = max(0.01, round(float(yl.get("min_bid_price") or yl.get("bid_vwap") or 0.02) - 0.01, 2))
                         min_q = executor.quantize_order_price(min_b, yt, rounding=ROUND_FLOOR)
                         tk = executor.get_token_tick_size(yt, price_hint=min_q)
-                        opts = PartialCreateOrderOptions(tick_size=str(tk), neg_risk=True, version=2) if PartialCreateOrderOptions else None
+                        ver_y = int(_get_ov_nr3(yt)) if callable(_get_ov_nr3) else 2
+                        opts = PartialCreateOrderOptions(tick_size=str(tk), neg_risk=True, version=ver_y) if PartialCreateOrderOptions else None
                         sg = _safe_create_order(
                             executor.client.create_order,
                             OrderArgsV2(price=min_q, size=sh_int, side="SELL", token_id=yt),
@@ -1765,6 +1845,7 @@ def execute_nr3_synthetic_all_yes_overround(
                         )
                         signed_sells.append(sg)
                         sell_mins.append(min_q)
+                        sell_sign_meta.append((yt, str(tk), ver_y))
 
                 fak_type = getattr(OrderType, "FAK", OrderType.FOK)
 
@@ -1776,7 +1857,29 @@ def execute_nr3_synthetic_all_yes_overround(
                     except Exception as ex_s:
                         return None, ex_s
 
-                sell_resps = batch_post_fok_orders(executor, signed_sells, fak_type, post_one_fallback=_post_sell_one)
+                sell_resps = list(batch_post_fok_orders(executor, signed_sells, fak_type, post_one_fallback=_post_sell_one))
+                if callable(_flip_ov_nr3):
+                    _nr3_retry_idx: List[int] = []
+                    _nr3_retry_signed: List[Any] = []
+                    with _UrgentSignPriority():
+                        for _si, (min_q, (yt, tk_s, ver_y), (rx, ex_s)) in enumerate(zip(sell_mins, sell_sign_meta, sell_resps)):
+                            _sig_obj = ex_s if ex_s is not None else (
+                                rx if (isinstance(rx, dict) and not (rx.get("orderID") or rx.get("id"))) else None
+                            )
+                            _nv_s = _flip_ov_nr3(yt, ver_y, _sig_obj) if _sig_obj is not None else None
+                            if _nv_s is not None:
+                                _opts_r = PartialCreateOrderOptions(tick_size=tk_s, neg_risk=True, version=int(_nv_s)) if PartialCreateOrderOptions else None
+                                _sg_r = _safe_create_order(
+                                    executor.client.create_order,
+                                    OrderArgsV2(price=min_q, size=sh_int, side="SELL", token_id=yt),
+                                    _opts_r,
+                                )
+                                _nr3_retry_idx.append(_si)
+                                _nr3_retry_signed.append(_sg_r)
+                    if _nr3_retry_signed:
+                        _nr3_retry_res = batch_post_fok_orders(executor, _nr3_retry_signed, fak_type, post_one_fallback=_post_sell_one)
+                        for _si, _spair in zip(_nr3_retry_idx, _nr3_retry_res):
+                            sell_resps[_si] = _spair
                 yes_net_usd = 0.0
                 unfilled_holds: List[Dict[str, Any]] = []
                 for yl, min_q, (rx, ex_s) in zip(y_legs, sell_mins, sell_resps):
@@ -1851,7 +1954,7 @@ def finish_nr3_convert_arb(
     if sh_nr3 < 5:
         return {"executed": False, "reason": "INSUFFICIENT_NR3_2X_PEAK_COLLATERAL"}
     cid_nr3 = str(cand.get("box_id") or f"NR3_{int(now_ts)}")
-    c_res = harvester.executor.execute_nr3_synthetic_all_yes_overround(
+    _nr3_exec_kw: Dict[str, Any] = dict(
         convert_id=cid_nr3,
         neg_risk_market_id=nrm_id,
         split_cond_0=str(cand.get("split_cond_0") or ""),
@@ -1861,7 +1964,15 @@ def finish_nr3_convert_arb(
         yes_sell_legs=raw_y_nr3,
         shares=float(sh_nr3),
         fee_bips=fee_bips,
+        sleeve_source=sleeve_src,
     )
+    try:
+        c_res = harvester.executor.execute_nr3_synthetic_all_yes_overround(**_nr3_exec_kw)
+    except TypeError as _te_nr3:
+        if "sleeve_source" not in str(_te_nr3):
+            raise
+        _nr3_exec_kw.pop("sleeve_source", None)
+        c_res = harvester.executor.execute_nr3_synthetic_all_yes_overround(**_nr3_exec_kw)
     if c_res.get("success") and c_res.get("convert_executed"):
         from datetime import datetime, timezone
         net_pnl = round(float(c_res.get("net_profit_usd") or 0.0), 4)
@@ -2457,7 +2568,7 @@ class PreSplitInventoryGun:
         if (float(collat) - inflight_u) < need_cash:
             return last_sup_res
 
-        busy_cids = {str(p.get("condition_id") or "") for p in harvester.active_positions.values()} | open_ps_cids
+        busy_cids = {str(p.get("condition_id") or "") for p in list(harvester.active_positions.values())} | open_ps_cids
         if cid in busy_cids:
             return last_sup_res
 
@@ -3056,12 +3167,19 @@ def finish_nr2_subset_convert_arb(
         max_no_cost_per_share=worst_no_cost_ps + 0.002,
         liquid_yes_sells=verified_yes_sells,
         fee_bips=fee_bips,
+        sleeve_source=sleeve_src,
     )
     if _m1_verified:
         _nr_exec_kwargs["nr_m1_zero_loss_verified"] = True
         _nr_exec_kwargs["nr_m1_mode"] = _cm_nr
         _nr_exec_kwargs["surviving_yes_legs"] = list(cand.get("surviving_yes_legs") or [])
-    c_res = harvester.executor.execute_negrisk_subset_convert_arb(**_nr_exec_kwargs)
+    try:
+        c_res = harvester.executor.execute_negrisk_subset_convert_arb(**_nr_exec_kwargs)
+    except TypeError as _te_nrc:
+        if "sleeve_source" not in str(_te_nrc):
+            raise
+        _nr_exec_kwargs.pop("sleeve_source", None)
+        c_res = harvester.executor.execute_negrisk_subset_convert_arb(**_nr_exec_kwargs)
     with getattr(harvester, "_state_save_lock", None) or harvester._GLOBAL_STATE_SAVE_LOCK:
         if not c_res.get("success"):
             if dedupe_k and not c_res.get("legged_out") and not c_res.get("outcome_unknown"):

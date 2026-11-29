@@ -103,7 +103,7 @@ def _make_bare_executor(dry_run: bool = False, ledger_path: Path | None = None) 
 def _make_bare_harvester(tmp_dir: Path, *, nav_usd: float = 263.94, dry_run: bool = False) -> PolymarketLiveHarvester:
     h = PolymarketLiveHarvester.__new__(PolymarketLiveHarvester)
     h.dry_run = dry_run
-    h.state_path = tmp_dir / "live_harvester_state.json"
+    h.state_file = tmp_dir / "live_harvester_state.json"
     h._lp2a_ws_candidates_path = tmp_dir / "v8_lp_cover_floor_candidates.json"
     h._d1_live_candidates_path = tmp_dir / "d1_live_box_candidates.jsonl"
     h._d1_live_candidates_offset = 0
@@ -290,9 +290,13 @@ class TestV9HarvesterWsAndLatency(unittest.IsolatedAsyncioTestCase):
             h._d1_cand_initialized = True
             h._last_d1_cand_offset = 0
             (tmp_p / "d1_live_box_candidates.jsonl").write_text(json.dumps(clinch_row) + "\n", encoding="utf-8")
-            with mock.patch.object(harv_mod, "DATA_DIR", tmp_p), mock.patch.object(
-                h._pos_market_ws, "set_desired_tokens", wraps=h._pos_market_ws.set_desired_tokens
-            ) as m_set:
+            with (
+                mock.patch.object(harv_mod, "DATA_DIR", tmp_p),
+                mock.patch.object(harv_mod, "STATE_FILE", tmp_p / "live_harvester_state.json"),
+                mock.patch.object(
+                    h._pos_market_ws, "set_desired_tokens", wraps=h._pos_market_ws.set_desired_tokens
+                ) as m_set,
+            ):
                 await h._poll_d1_live_box_candidates(now_ts)
                 self.assertGreaterEqual(m_set.call_count, 1)
                 subscribed_arg = m_set.call_args[0][0]
@@ -497,8 +501,12 @@ class TestV9HarvesterWsAndLatency(unittest.IsolatedAsyncioTestCase):
             rb_patch["max_concurrent_intents_per_event"] = int(rb_patch.get("max_concurrent_intents_per_event", 3) or 3)
             rb_patch["enable_single_leg_maker_bond1"] = True
             rb_patch["enable_event_slot_diversification"] = True
-            with mock.patch.object(harv_mod, "DATA_DIR", tmp_p), mock.patch.dict(
-                GLOBAL_GOVERNANCE_MANAGER.snapshot, {"riskless_boxes": rb_patch}
+            with (
+                mock.patch.object(harv_mod, "DATA_DIR", tmp_p),
+                mock.patch.object(harv_mod, "STATE_FILE", tmp_p / "live_harvester_state.json"),
+                mock.patch.dict(
+                    GLOBAL_GOVERNANCE_MANAGER.snapshot, {"riskless_boxes": rb_patch}
+                ),
             ):
                 with mock.patch(
                     "src.polymarket_research.riskless_protocol_v2_expansion.check_per_event_concentration_cap",
@@ -994,6 +1002,23 @@ class TestV9HarvesterWsAndLatency(unittest.IsolatedAsyncioTestCase):
         ok, violations = gate.inspect_candidate_diff(owned_files, combined_diff)
         self.assertTrue(ok, f"PermissionGate violations: {violations}")
         self.assertEqual(violations, [])
+
+
+_PM_DATA_ISO = None
+
+
+def setUpModule() -> None:
+    global _PM_DATA_ISO
+    import tests as _tests_pkg
+
+    _PM_DATA_ISO = _tests_pkg.PolymarketDataIsolation().enter()
+
+
+def tearDownModule() -> None:
+    global _PM_DATA_ISO
+    if _PM_DATA_ISO is not None:
+        _PM_DATA_ISO.exit()
+        _PM_DATA_ISO = None
 
 
 if __name__ == "__main__":

@@ -1,5 +1,13 @@
 from __future__ import annotations
 
+import sys as _sys
+from pathlib import Path as _Path
+
+_REPO_ROOT_ISO = str(_Path(__file__).resolve().parents[1])
+if _REPO_ROOT_ISO not in _sys.path:
+    _sys.path.insert(0, _REPO_ROOT_ISO)
+import tests  # noqa: F401
+
 import asyncio
 import copy
 import json
@@ -1345,6 +1353,7 @@ def test_gatling_4_barrel_unblocking_nr4_s2_bond1_lpcomp1_presplit(tmp_path: Pat
         )
         assert len(tkr_s2) == 1 and tkr_s2[0]["max_lock_eff_px"] >= 0.9935
 
+        mkr_s2.clear()
         maybe_emit_s2_live_locks(
             dm_s2, spec=s2_spec, k_open=100_000.0, eval_now=now_t, rem_sec=12.0, samples=ticks_s2,
             off_twap_60=100_250.0, win_side="UP", tok="s2_up", opp_tok="s2_dn",
@@ -1486,9 +1495,22 @@ def test_gatling_burst_v56_shm_step_hold_s2_and_carry_recycle(tmp_path):
         (end_ts - 14.0, 78188.0),
         (now_f - 0.5, 78190.0),
     ]
-    ev_s2 = evaluate_s2_rtds_exact_twap_integrator(
+    # v12.9.1 S2 Market-Consensus Basis-Divergence Veto blocks sub-0.85 asks in live_lock_mode=True
+    ev_s2_vetoed = evaluate_s2_rtds_exact_twap_integrator(
         asset="BTC", open_price=k_open, samples_last_60s=sparse_pts, now_ts=now_f, expiry_ts=end_ts,
         live_lock_mode=True, up_ask=0.65, fee_rate=0.072, fee_exponent=1.0, min_net_edge=0.0028,
+    )
+    assert ev_s2_vetoed is None
+    ev_s2_shadow = evaluate_s2_rtds_exact_twap_integrator(
+        asset="BTC", open_price=k_open, samples_last_60s=sparse_pts, now_ts=now_f, expiry_ts=end_ts,
+        live_lock_mode=False, up_ask=0.65, fee_rate=0.072, fee_exponent=1.0, min_net_edge=0.0028,
+    )
+    assert ev_s2_shadow is not None
+    assert ev_s2_shadow["direction"] == "UP"
+    assert ev_s2_shadow["p_model"] >= 0.999
+    ev_s2 = evaluate_s2_rtds_exact_twap_integrator(
+        asset="BTC", open_price=k_open, samples_last_60s=sparse_pts, now_ts=now_f, expiry_ts=end_ts,
+        live_lock_mode=True, up_ask=0.92, fee_rate=0.072, fee_exponent=1.0, min_net_edge=0.0028,
     )
     assert ev_s2 is not None
     assert ev_s2["direction"] == "UP"
@@ -1513,13 +1535,14 @@ def test_gatling_burst_v56_shm_step_hold_s2_and_carry_recycle(tmp_path):
         maybe_emit_s2_live_locks(
             dm_s2, spec=spec_s2, k_open=k_open, eval_now=now_f, rem_sec=9.5, samples=sparse_pts, off_twap_60=None,
             bks_s2={
-                "up_t": {"asks": [{"price": 0.65, "size": 30.0}], "bids": [{"price": 0.64, "size": 30.0}]},
-                "dn_t": {"bids": [{"price": 0.002, "size": 30.0}], "asks": [{"price": 0.35, "size": 30.0}]},
+                "up_t": {"asks": [{"price": 0.92, "size": 30.0}], "bids": [{"price": 0.91, "size": 30.0}]},
+                "dn_t": {"bids": [{"price": 0.08, "size": 30.0}], "asks": [{"price": 0.09, "size": 30.0}]},
             },
             logger_obj=SimpleNamespace(info=lambda *a, **k: None),
         )
         assert len(tkr_calls) == 1 and tkr_calls[0]["side_label"] == "UP"
 
+        mkr_calls.clear()
         maybe_emit_s2_live_locks(
             dm_s2, spec=spec_s2, k_open=k_open, eval_now=now_f, rem_sec=9.5, samples=sparse_pts, off_twap_60=None,
             bks_s2={
@@ -1528,7 +1551,8 @@ def test_gatling_burst_v56_shm_step_hold_s2_and_carry_recycle(tmp_path):
             },
             logger_obj=SimpleNamespace(info=lambda *a, **k: None),
         )
-        assert len(mkr_calls) == 1 and mkr_calls[0]["min_resting_bid"] == 0.80 and mkr_calls[0]["max_resting_bid"] == 0.997
+        assert len(mkr_calls) == 1 and mkr_calls[0]["min_resting_bid"] == 0.84 and mkr_calls[0]["max_resting_bid"] == 0.997
+        # v12.9.1: Tier-1 S2 maker bid < $0.84 ($0.64) is vetoed; >= $0.84 ($0.85) is admitted with min_resting_bid=0.84
         maybe_emit_s2_live_locks(
             dm_s2, spec=spec_s2, k_open=k_open, eval_now=now_f, rem_sec=9.5, samples=sparse_pts, off_twap_60=None,
             bks_s2={
@@ -1537,7 +1561,16 @@ def test_gatling_burst_v56_shm_step_hold_s2_and_carry_recycle(tmp_path):
             },
             logger_obj=SimpleNamespace(info=lambda *a, **k: None),
         )
-        assert len(mkr_calls) == 2 and mkr_calls[1]["min_resting_bid"] == 0.50
+        assert len(mkr_calls) == 1
+        maybe_emit_s2_live_locks(
+            dm_s2, spec=spec_s2, k_open=k_open, eval_now=now_f, rem_sec=9.5, samples=sparse_pts, off_twap_60=None,
+            bks_s2={
+                "up_t": {"asks": [{"price": 0.999, "size": 30.0}], "bids": [{"price": 0.85, "size": 30.0}]},
+                "dn_t": {"bids": [{"price": 0.001, "size": 30.0}], "asks": [{"price": 0.15, "size": 30.0}]},
+            },
+            logger_obj=SimpleNamespace(info=lambda *a, **k: None),
+        )
+        assert len(mkr_calls) == 2 and mkr_calls[1]["min_resting_bid"] == 0.84
 
     # 3. compute_sll_and_carry_gatling_budget separates slow passive carry vs fast Gatling locks
     rb_cfg = {"gatling_enabled": True, "gatling_fast_gun_reserve_usd": 22.50}

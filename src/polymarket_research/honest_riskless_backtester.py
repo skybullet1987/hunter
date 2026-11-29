@@ -128,6 +128,7 @@ class CompactCandidateL2Recorder:
         self.budget_drops: int = 0
         self.pruned_old_bytes: int = 0
         self._refresh_disk_usage_from_dir()
+        self._prune_old_days_to_total_budget(keep_day=self._day_key(int(time.time() * 1000)))
 
     @staticmethod
     def _day_key(ts_ms: int) -> str:
@@ -293,7 +294,9 @@ class CompactCandidateL2Recorder:
 
             frame = self._to_compact_frame(m, eff_ms, trigger_reason=trig_reason)
             sig = (frame.yes_asks, frame.yes_bids, frame.no_asks, frame.no_bids, frame.recent_trades)
-            if self._last_sig_by_key.get(key) == sig and not trig_reason:
+            # PCL-038: Deduplicate unchanged books on routine EXPLICIT_CANDIDATE scans (still emit
+            # fresh active arbitrage triggers INTRA_BOX / INTRA_OVERROUND / CROSS_VENUE_NEAR_ARB).
+            if self._last_sig_by_key.get(key) == sig and (not trig_reason or trig_reason == "EXPLICIT_CANDIDATE"):
                 continue
             self._last_sig_by_key[key] = sig
 
@@ -332,6 +335,7 @@ class CompactCandidateL2Recorder:
         self._refresh_disk_usage_from_dir()
         used = self._bytes_written_by_day.get(day, 0)
         if used >= self.max_daily_bytes:
+            self._prune_old_days_to_total_budget(keep_day=day)
             self.budget_drops += len(batch)
             return None
 

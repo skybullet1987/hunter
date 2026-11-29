@@ -28,6 +28,14 @@ from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
 
+import sys as _sys
+from pathlib import Path as _Path
+
+_REPO_ROOT_ISO = str(_Path(__file__).resolve().parents[1])
+if _REPO_ROOT_ISO not in _sys.path:
+    _sys.path.insert(0, _REPO_ROOT_ISO)
+import tests  # noqa: F401
+
 from scripts.benchmark_polymarket_13stage_latency import _install_minimal_offline_stubs_if_needed
 
 _install_minimal_offline_stubs_if_needed()
@@ -700,6 +708,23 @@ class TestV51CatalogExpansionAndQA(unittest.TestCase):
             self.assertIsInstance(eta.get("p25_day"), int)
             self.assertLessEqual(eta["p75_day"], eta["p50_day"])
             self.assertLessEqual(eta["p50_day"], eta["p25_day"])
+
+
+_PM_DATA_ISO = None
+
+
+def setUpModule() -> None:
+    global _PM_DATA_ISO
+    import tests as _tests_pkg
+
+    _PM_DATA_ISO = _tests_pkg.PolymarketDataIsolation().enter()
+
+
+def tearDownModule() -> None:
+    global _PM_DATA_ISO
+    if _PM_DATA_ISO is not None:
+        _PM_DATA_ISO.exit()
+        _PM_DATA_ISO = None
 
 
 if __name__ == "__main__":

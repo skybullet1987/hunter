@@ -50,10 +50,10 @@ All live trading, position management, order routing, and collateral custody mus
    - **Gas Reserve:** Holds native `POL` reserve (`~41.78 POL`, `~$3.70` equivalent) to guarantee non-blocking gas execution.
    - **Key Custody:** Stripped from worker environments; isolated on production host `kraken-finland` (`/home/skybullet1987/quant_pipeline/.env`).
 
-### 2.3 Secondary Venues (Strict Shadow Mode — Zero Live Trading)
+### 2.3 Secondary Venues (`PCL-030` Retired — 100% Polymarket Focus)
 - **Secondary Venues Evaluated:** Limitless Exchange (Base), Predict.fun (Blast), SX Bet (SX Network), ForecastEx (Interactive Brokers Canada), STX Ontario (`on.stxapp.ca`).
-- **Authorization Status:** **100% Shadow Research & Telemetry Only** (`CROSS_VENUE_LIVE_EXECUTION_ENABLED = false`).
-- **Jurisdictional & Regulatory Invariant (`P0 Gate 0` / `R-26`..`R-32`):** Zero live orders, deposits, or transactions may be routed to any secondary venue without explicit, prior written Owner authorization, corporate legal onboarding (`R-31`), and verified `CA-ON` resident geolocation compliance (`R-30`). Read-only public market data (`PUBLIC_REST`, `PUBLIC_WEBSOCKET`) is permitted to remain active for latency benchmarking and pricing intelligence.
+- **Authorization Status:** **RETIRED / DISABLED PER OWNER DIRECTIVE (`2026-11-22`, `PCL-030`)** (`CROSS_VENUE_LIVE_EXECUTION_ENABLED = false`; `polymarket-cross-venue-shadow.service` & `polymarket-cross-venue-shadow-watchdog.timer` stopped & disabled to reclaim ~30% CPU + ~262 MiB RAM for Polymarket execution).
+- **Jurisdictional & Regulatory Invariant (`P0 Gate 0` / `R-26`..`R-32`):** Zero live orders, deposits, or transactions may be routed to any secondary venue. Production compute is dedicated 100% to Polymarket on Polygon PoS.
 
 ---
 
@@ -70,12 +70,12 @@ To prevent unauthorized risk expansion while maximizing legitimate capital deplo
   2. *Mark-to-Bid Liquidation NAV:* **`$263.94`**
   3. *Persisted Book Equity (`total_account_equity`):* **`$263.94`**
 - **Operating Tier:** **`SCALE`** (Cleared `$100`, `$125`, `$140`, `$150` `M3.2`, and `$253` `Stage G` milestones at Day 0).
-- **Infrastructure Breakeven Hurdle:** Fixed VM cost of `$24.67/month` (`$0.822/day`) represents only **`+1.30 bps/hr` (`+31.16 bps/day`)** on `$263.94`, confirming full self-funding sustainability.
+- **Cost Accounting Policy (Requirement R3):** VM hosting expenses are excluded from trading profitability calculations and opportunity hurdles; only exchange fees, slippage, and research AI spend apply.
 
 ### 3.2 Approved Trading Capital Allocation
 - **Approved Capital Ceiling:** **`$263.94`** (100% of verified liquid collateral held in Funder Proxy `0x013A...F4e9`).
 - **Capital Flow Invariant (Absolute Non-Authorization):** Autonomous agents and daemon workers have **ZERO authorization** to initiate external deposits, withdrawals, or token transfers (e.g. transfer, withdraw, or raw transaction dispatch). Capital custody movements are the sole prerogative of the human Owner.
-- **Capital Expansion Constraint:** If additional capital is deposited into the wallet by the Owner, autonomous agents must not automatically expand aggregate exposure limits beyond `$263.94` without explicit mandate amendment or pre-configured tier hysteresis rules.
+- **Capital Scaling Rule (`PCL-036` Owner-Authorized `2026-11-27`):** As reconciled wallet equity compounds organically or receives Owner-initiated deposits, per-slot clips, slot counts, and UTC daily loss circuit breakers scale automatically via `compute_nav_proportional_scaling_envelope(...)` (`execution_control_plane.py`) strictly within `%`-of-NAV risk ceilings (`<= 15%` correlated event cap, `<= 35%` instant-merge R0 cap, `<= 3%` R1 clip/daily breaker, `<= 1.6%` Domain B daily breaker, `<= 75%` LP_2A total NAV, `1.0x` spot leverage). Exact flat base caps remain unchanged at `<= $260` NAV.
 
 ---
 
@@ -103,7 +103,7 @@ Under the active `SCALE` equity tier, order sizing is governed by mathematically
 
 | Sleeve / Order Type | Sizing Parameter | SCALE Limit (USD) | Execution Rules & Safeguards |
 | :--- | :--- | :--- | :--- |
-| **Dominance Box (D1)** | `gatling_base_clip_d1_usd` | **`$22.00`** | Pairs must satisfy `cost <= $0.990` (`$0.9925` for short-TTE <= 180s). |
+| **Dominance Box (D1)** | `gatling_base_clip_d1_usd` | **`$22.00`** | Pairs must satisfy `cost <= $0.985` (`max_d1_box_cost_net = 0.985`; `$0.9925` for `0%`-fee short-TTE <= 180s). |
 | **Core Box (C1 Complete Set)** | `gatling_base_clip_core_usd` | **`$42.00`** | `0%`-fee single-condition binary complete sets (`<= 35%` NAV instant-merge); parallel FOK `cost <= $0.991`; gasless Relayer merge. |
 | **Bridge Box Arbitrage** | `gatling_base_clip_bridge_usd` | **`$18.50`** | Bridged 0-fee sweeper; minimum net edge `15.0 bps`. |
 | **Single-Leg Maker Anchor (SLL)** | `sll_zero_ask_max_clip_usd` | **`$13.00`** | Zero-ask sub-markets; sticky FIFO Rank #1 hold; min hold 120s–900s. |
@@ -137,29 +137,31 @@ Dominus categorizes all strategies into three distinct operational regimes with 
   6. `CLINCH_DEAD_SPLIT_LOCK` — Clinched dead-leg split-sell arbitrage.
   7. `NR_M1_DEAD_SEED_OVERROUND` — NegRisk dead-seed overround conversion.
   8. `NR2_PURE_CASH_CONVERT` — 2-leg NegRisk pure cash convert without unhedged subset risk.
-  9. `V8_LP_2A_COVER_FLOOR_COMPLETE_SET` — LP complete set cover floor with guaranteed salvage redemption.
+  9. `V8_LP_2A_COVER_FLOOR_COMPLETE_SET` — **PAUSED IN LIVE TRADING (`PCL-039`)** (`enable_v8_lp_2a_cover_floor_complete_set = false`, `v8_lp_2a_allow_managed_loss_quoter = false`, `freeze_domain_a_auto_graduation = true`; previously LP complete-set cover floor, halted to eliminate uncompensated 1-leg scratch bleed and free collateral for pure R0).
   10. `V8_LP_2B_POST_CLINCH_TAIL_LOCK` — Post-clinch tail lock with zero directional exposure.
   11. `CAL1_DEADLINE_SURVIVAL_AND_SCALAR_LADDER_BOX` — Calendar monotonicity survival box (`T_early <= T_late`).
   12. `COND1_MACRO_PARTITION_BOX` — Macro binary partition box across disjoint exhaustive outcomes.
   13. `FED1_CENTRAL_BANK_LP_BOX` & `LP1_CROSS_MARKET_PARTITION_IMPLICATION_BOX` — 2-leg central-bank & cross-market bitmask implication dominance boxes (`cost <= $0.990`).
   14. `N1_NEGRISK_CROSS_BOX` & `XV_SUBSET_NO_2LEG_BOX` — 2-leg mutually-exclusive NegRisk dominance & cross-market boxes (`cost <= $0.988–$0.992`).
-  15. `SP1_NBA_ZERO_FEE_BOX`, `SP3_SPORTS_CORRIDOR_DOMINANCE_BOX` (pre-game only), `SP4_SUBPERIOD_CLINCH_AND_PROP_EXPANSION` (`.5`-hook 2-leg corridors & finalized `p == 1.0` subperiod locks), `AFF1_FROZEN_SUBPERIOD_COLLAPSE`, & `TW1_COUNTING_TRUNCATION_AND_BOX` — Certified 2-leg sports/counting dominance & frozen-subperiod locks.
+  15. `SP1_NBA_ZERO_FEE_BOX`, `SP3_SPORTS_CORRIDOR_DOMINANCE_BOX` (pre-game only; in-play blocked and `SP3_NFL_EXACT_MARGIN_AND_KEY_NUMBER_MIDDLE` strictly **PAUSED**), `SP4_SUBPERIOD_CLINCH_AND_PROP_EXPANSION` (`.5`-hook 2-leg corridors & finalized `p == 1.0` subperiod locks), `AFF1_FROZEN_SUBPERIOD_COLLAPSE`, & `TW1_COUNTING_TRUNCATION_AND_BOX` — Certified 2-leg sports/counting dominance & frozen-subperiod locks.
   16. `MKR_REWARD_COMPLETE_SET_SHIELD` — 100% hedged inventory-backed complete-set & verified `0%`-fee UMA-proposed liquidity reward shield (`$0.00` unhedged directional inventory; midbook `MKR_REWARD_LOCKED_CARRY` remains strictly paused).
 - **Execution Safeguards:**
   - Zero unhedged residual exposure permitted at any time.
-  - Maximum pair cost `<= $0.990` (`$0.9925` for short-TTE / `0%`-fee boxes).
+  - Maximum pair cost `<= $0.985` (`d1_max_box_cost_net = 0.985`; `$0.9925` for short-TTE / `0%`-fee boxes).
   - Sequential `>= 3`-leg CLOB bundles quarantined below `$500` NAV unless atomic on-chain (`NegRiskAdapter.convertPositions` / `splitPosition`) or wallet-inventory-backed.
   - Physical weather snipes require verified dual-source consensus (`weather_metar_engine.py`).
 
-### 5.2 Regime R1 — Near-Riskless / Ultra-Late Locked Sleeves (`PCL-018` Owner-Authorized Schedule)
-- **Definition:** Economically hedged or ultra-late oracle-locked strategies with quantifiable, strictly bounded residual risk (`p_model >= 0.9990–0.9992`, `0` post-epoch losses).
-- **Authorization Status:** **OWNER-AUTHORIZED LIVE CANARY (`PCL-018`) FOR THREE UNDEFEATED ULTRA-LATE LOCKS; ALL OTHER R1 SLEEVES REMAIN PAUSED.**
-- **Authorized Live R1 Sleeves (`<= 5.0%` NAV Cap & Instant `0`-Loss Auto-Disarm):**
-  1. `S2_RTDS_EXACT_TWAP_INTEGRATOR` & `S2_EXACT_TWAP_LOCK` (`82W / 0L` combined): `3.8s <= rem_sec <= 25.0s` of 60s Chainlink/RTDS TWAP window (`>= 58%` TWAP locked, REST-verified strike, `p_model >= 0.9990`, `<2.5sigma` adverse-move auto-cancel, `s2_max_candle_nav_pct = 0.05` = `~$13.62` max clip).
-  2. `SP2_NBA_ENDGAME_LOCK` (`10W / 0L` combined): Official NBA score-feed verified endgame lock (`p_model >= 0.9992`, `opp_bid <= $0.025`, automatic score-invalidation quote cancel, `sp2_canary_clip_cap_usd = $12.50` / `<= 5.0%` NAV).
-  3. `B2_BARRIER_NO_LOCK` (`9W / 0L` shadow): Final `<= 20m` (`60s <= TTE <= 1200s`) untouched barrier `NO` lock (`p_model >= 0.9992`, `opp_bid <= $0.020`, `b2_canary_clip_cap_usd = $10.00` / `<= 5.0%` NAV).
-- **Paused R1 Candidate Sleeves (Shadow Only):** `CM_B3_PYTH_BARRIER_BOX`, `W1_SOLAR_PEAK_LOCK`, `W_PRUNE1_DEAD_NO_BOND` (`1W/3L` historical single-source proxy), `MKR_REWARD_LOCKED_CARRY` (midbook unhedged).
-- **Mandatory R1 Safeguards When Activated:** Maximum allocation `<= 5.0%` of NAV (`r1_max_nav_pct = 0.05`); automated real-time adverse-move cancelation and instant live auto-disarm on `losses > 0`; verified authoritative oracle/score consensus.
+### 5.2 Regime R1 & Managed Fam L Rewards Quoter (`PCL-030` / `PCL-039` Status Update)
+- **Definition:** Economically hedged complete-set `Fam L` Liquidity-Rewards / Rebate quoting (`LP_2A_COVER_FLOOR_COMPLETE_SET`) and high-probability (`96.5%–98.5%`) fillable `R1` endgame/TWAP/barrier locks with strictly bounded per-trade clip caps and a unified UTC daily loss circuit breaker (`r1_max_daily_loss_usd = $7.50` / ~`3%` NAV).
+- **Authorization Status:** **GUARDED R1 (`SP2`, `B2`) ACTIVE; `LP_2A` (`Fam L`), `S2`, AND DOMAIN B PAUSED / RETIRED (`PCL-039`).** While `PCL-030` authorized bounded managed losses, root-cause profitability diagnostics established uncompensated 1-leg scratch bleed in `LP_2A` and negative fee-adjusted EV in `S2`; both are paused in live config and locked against unattended reactivation by `PermissionGate` (`lock_false_k`), while toxic/broken sleeves (`GAS1`, `SOC1`, `SOC2`, `B4`, `W_PRUNE1_NR0_BASKET`, `W2_FORECAST_TAIL`, `NR0_* < $500`, `SP3_NFL_EXACT_MARGIN_AND_KEY_NUMBER_MIDDLE`) remain strictly PAUSED.
+- **Fam L & Guarded R1 Sleeve Registry:**
+  1. **`LP_2A_COVER_FLOOR_COMPLETE_SET` (`Fam L` Liquidity-Rewards / Maker-Rebate Quoter) — PAUSED LIVE (`PCL-039`):** `enable_v8_lp_2a_cover_floor_complete_set = false`, `v8_lp_2a_allow_managed_loss_quoter = false`, `freeze_domain_a_auto_graduation = true`. Historical envelope (`<= 4`–`8` pools, `<= 22%` NAV per slot, `<= 50%` NAV total, `v8_lp_2a_max_scratch_loss_usd = $1.00`, `0`-fill pre-expiry merges) remains disabled pending explicit Owner re-authorization.
+  2. **`S2_RTDS_EXACT_TWAP_INTEGRATOR` & `S2_EXACT_TWAP_LOCK` — PAUSED LIVE (`PCL-039`):** `enable_s2_twap_lock_live = false`; both `S2_EXACT_TWAP_LOCK` and `S2_RTDS_EXACT_TWAP_INTEGRATOR` remain in `paused_riskless_sleeves` and `PermissionGate` `lock_false_k` (shadow telemetry only until positive fee-adjusted EV is verified).
+  3. **`SP2_NBA_ENDGAME_LOCK` (`9W / 0L` shadow):** Official ESPN/NBA score-feed verified Q4/OT endgame lock (`p_model >= 0.965`, `clock <= 180s`, strict OT-trap veto preserved, `<= 3.0%` NAV / `$7.50` max clip).
+  4. **`B2_BARRIER_NO_LOCK` (`9W / 0L` shadow):** Untouched barrier `NO` lock up to `10h` TTE (`p_model >= 0.965`, `+150–180 bps` min edge, `<= 3.0%` NAV / `$7.50` max clip).
+- **Mandatory Circuit Breakers (`PCL-030` / `PCL-035` / `PCL-039`):**
+  - **Shared `R1` + `Fam L` UTC Breaker:** `$7.50` net drawdown / `$12.00` gross loss / `3` losses per sleeve/day (`r1_max_daily_loss_usd`, `r1_max_daily_gross_loss_usd`, `r1_max_daily_losses_per_sleeve`, accounting for realized losses and filled/unfilled breach logic fixed against resting-quote deadlocks). Breaching halts ONLY `R1` + `Fam L` until `00:00 UTC` while pure-`R0` continues uninterrupted.
+  - **Domain B (`DOMAIN_B_REBATE_MAKER`) — RETIRED (`PCL-039`):** `enable_domain_b_rebate_maker_live = false`; `18_B1`, `19_B2`, and `24_B3` are retired in `shadow_rewards_arena.py` and excluded from auto-graduation. (Historical isolated breaker ceilings `domain_b_rebate_maker_max_daily_loss_usd = $4.00`, `$6.00` gross, `3` losses/day remain retained as failsafe defaults only.)
 
 ### 5.3 Regime R2 — Directional & Statistical Alpha (Strictly Blocked in Live Production)
 - **Definition:** Probabilistic directional trading based on statistical signals, orderflow imbalance (OFI), or predictive ML models.
@@ -175,7 +177,7 @@ The team and all autonomous agents must strictly abide by the following operatio
 
 1. **Zero Unauthorized Asset Transfers:** Autonomous agents must never initiate, propose, or execute external token transfers, withdrawals, deposits, or non-trading smart contract calls (e.g. transfer, withdraw, or raw contract transactions).
 2. **Zero Credential Exposure:** Private keys, API secrets, and wallet seeds must never appear in logs, task outputs, git diffs, pull requests, or markdown files.
-3. **Zero Host Overloading (`D-010` Host Protection):** Production host `kraken-finland` operates with `3,907 MiB` physical RAM and `MemorySwapMax=0B` (zero swap). **NEVER run `pytest`, heavy backtests, or multi-hundred-MB Python scripts on `kraken-finland`.** All unit, integration, and regression testing must run locally on Windows (`python -m unittest`).
+3. **Zero Host Overloading (`D-010` Host Protection) & No Artificial Bundle Size Caps (`D-016`):** Production host `kraken-finland` operates with `3,907 MiB` physical RAM and `MemorySwapMax=0B` (zero swap). **NEVER run `pytest`, heavy backtests, or multi-hundred-MB Python scripts on `kraken-finland`.** All unit, integration, and regression testing must run locally on Windows (`python -m unittest`). Legacy `<1 MB` bundle/file size limits are permanently retired per `D-016`.
 4. **Zero Fabricated Truth:** Never fabricate or simulate fills, balances, performance metrics, or test results. Real on-chain state and honest ledger records must govern all accounting.
 5. **Zero Jurisdictional Spoofing:** Never use VPNs, residential proxies, or geolocation spoofing to bypass venue geofences. Respect all applicable local laws and regulations (`CA-ON`).
 

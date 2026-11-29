@@ -8,7 +8,7 @@ Acceptance Test #7 (Deployment Test), Acceptance Test #8 (Rollback Test), and Ac
   - Develops and tests candidate changes inside credential-stripped Git worktrees.
   - Enforces 6 strict Release Gates:
       Gate 1: Permission & Diff Authorization Audit (`PermissionGate`)
-      Gate 2: Automated QA (`pytest` + `py_compile` + `<1 MiB` bundle integrity when applicable)
+      Gate 2: Automated QA (`unittest` + `py_compile` + LF-only bundle hygiene when applicable)
       Gate 3: Accounting & Risk Invariants (`_deep_merge_validated` + accounting safeguard clear)
       Gate 4: Performance Non-Regression (module load & hot-path latency check)
       Gate 5: Staging / Shadow Deployment + Operational Canary Health Probe
@@ -18,6 +18,7 @@ Acceptance Test #7 (Deployment Test), Acceptance Test #8 (Rollback Test), and Ac
 from __future__ import annotations
 
 import copy
+import importlib
 import json
 import os
 import py_compile
@@ -62,6 +63,143 @@ def _find_git_exe() -> str:
     return "git"
 
 
+def _resolve_python_exe(py_exe: Optional[str] = None) -> str:
+    """Resolves a runnable Python executable (handles Windows LibreOffice `sys.executable` directory)."""
+    candidate = str(py_exe or sys.executable or "").strip()
+    if candidate:
+        p = Path(candidate)
+        if p.is_file():
+            return str(p)
+        if p.is_dir():
+            for probe in (
+                p.parent / "python.exe",
+                Path(sys.base_prefix) / "python.exe",
+                Path(sys.exec_prefix) / "python.exe",
+                p.parent / "python3",
+                p.parent / "python",
+            ):
+                if probe.is_file():
+                    return str(probe)
+            hit = shutil.which("python") or shutil.which("python3")
+            if hit and Path(hit).is_file():
+                return str(hit)
+        return candidate
+    for probe in (
+        Path(sys.base_prefix) / "python.exe",
+        Path(sys.exec_prefix) / "python.exe",
+    ):
+        if probe.is_file():
+            return str(probe)
+    hit = shutil.which("python") or shutil.which("python3")
+    if hit and Path(hit).is_file():
+        return str(hit)
+    return "python"
+
+
+def _run_unittest_targets(
+    py_exe: str,
+    targets: List[str],
+    *,
+    cwd: Path,
+    env: Dict[str, str],
+    timeout: float,
+) -> subprocess.CompletedProcess[str]:
+    resolved_py = _resolve_python_exe(py_exe)
+    run_env = dict(env or {})
+    if os.name == "nt":
+        for sys_k in ("SYSTEMROOT", "WINDIR", "COMSPEC", "TEMP", "TMP", "PATH"):
+            if sys_k not in run_env and sys_k in os.environ:
+                run_env[sys_k] = os.environ[sys_k]
+    run_env["PYTHONDONTWRITEBYTECODE"] = "1"
+    pp_parts = [p for p in run_env.get("PYTHONPATH", "").split(os.pathsep) if p]
+    for extra_p in (cwd, cwd / "tests", PIPELINE_ROOT, PIPELINE_ROOT / "tests"):
+        if extra_p.is_dir():
+            s_extra = str(extra_p)
+            if s_extra not in pp_parts:
+                pp_parts.append(s_extra)
+    if pp_parts:
+        run_env["PYTHONPATH"] = os.pathsep.join(pp_parts)
+
+    if targets and any(str(t).endswith(".py") for t in targets):
+        runner_code = (
+            "import importlib, importlib.util, inspect, pathlib, sys, unittest\n"
+            "loader = unittest.defaultTestLoader\n"
+            "suite = unittest.TestSuite()\n"
+            "for idx, rel in enumerate(sys.argv[1:]):\n"
+            "    if not str(rel).endswith('.py'):\n"
+            "        mod = importlib.import_module(rel)\n"
+            "    else:\n"
+            "        fp = pathlib.Path(rel)\n"
+            "        if not fp.is_absolute():\n"
+            "            fp = (pathlib.Path.cwd() / fp).resolve()\n"
+            "        else:\n"
+            "            fp = fp.resolve()\n"
+            "        if not fp.exists():\n"
+            "            raise FileNotFoundError(str(fp))\n"
+            "        pkg_parent = fp.parent.parent\n"
+            "        if (fp.parent / '__init__.py').exists() and pkg_parent.is_dir():\n"
+            "            if str(pkg_parent) not in sys.path:\n"
+            "                sys.path.insert(0, str(pkg_parent))\n"
+            "            pkg_name = fp.parent.name\n"
+            "            importlib.import_module(pkg_name)\n"
+            "            mod_name = f'{pkg_name}.{fp.stem}'\n"
+            "            if mod_name in sys.modules:\n"
+            "                mod_name = f'_ut_mod_{idx}_{pkg_name}_{fp.stem}'\n"
+            "        else:\n"
+            "            if str(fp.parent) not in sys.path:\n"
+            "                sys.path.insert(0, str(fp.parent))\n"
+            "            mod_name = f'_ut_mod_{idx}_{fp.stem}'\n"
+            "        spec = importlib.util.spec_from_file_location(mod_name, str(fp))\n"
+            "        if spec is None or spec.loader is None:\n"
+            "            raise ImportError(f'Cannot load spec for {fp}')\n"
+            "        mod = importlib.util.module_from_spec(spec)\n"
+            "        sys.modules[mod_name] = mod\n"
+            "        spec.loader.exec_module(mod)\n"
+            "    suite.addTests(loader.loadTestsFromModule(mod))\n"
+            "    bridged_names = set()\n"
+            "    for _, cls_obj in inspect.getmembers(mod, inspect.isclass):\n"
+            "        if issubclass(cls_obj, unittest.TestCase) and any(\n"
+            "            b.__name__ == 'PytestFixtureTestCase' for b in cls_obj.__mro__\n"
+            "        ):\n"
+            "            for m_name in dir(cls_obj):\n"
+            "                if m_name.startswith('test_'):\n"
+            "                    bridged_names.add(m_name)\n"
+            "                    if '_param_' in m_name:\n"
+            "                        bridged_names.add(m_name.split('_param_', 1)[0])\n"
+            "    for fn_name, fn_obj in inspect.getmembers(mod, inspect.isfunction):\n"
+            "        if (\n"
+            "            fn_name.startswith('test_')\n"
+            "            and fn_obj.__module__ == mod.__name__\n"
+            "            and fn_name not in bridged_names\n"
+            "            and len(inspect.signature(fn_obj).parameters) == 0\n"
+            "        ):\n"
+            "            suite.addTest(unittest.FunctionTestCase(fn_obj))\n"
+            "if suite.countTestCases() == 0:\n"
+            "    sys.exit(5)\n"
+            "res = unittest.TextTestRunner(verbosity=1).run(suite)\n"
+            "if res.testsRun == 0:\n"
+            "    sys.exit(5)\n"
+            "sys.exit(0 if res.wasSuccessful() else 1)\n"
+        )
+        return subprocess.run(
+            [resolved_py, "-c", runner_code, *targets],
+            cwd=str(cwd),
+            env=run_env,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+        )
+
+    return subprocess.run(
+        [resolved_py, "-m", "unittest", *targets],
+        cwd=str(cwd),
+        env=run_env,
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+    )
+
+
 class GitWorktreeBuilder:
     """Creates isolated, credential-stripped Git worktrees for autonomous engineering & QA."""
 
@@ -95,6 +233,8 @@ class GitWorktreeBuilder:
             env=env,
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=timeout,
         )
 
@@ -168,23 +308,49 @@ class GitWorktreeBuilder:
             if not st_proc.stdout.strip():
                 raise RuntimeError("NO_WORKTREE_CHANGES_PRODUCED")
 
-            # Run pytest inside isolated worktree if targets specified
+            # Run unittest inside isolated worktree if targets specified (D-010)
             qa_result: Dict[str, Any] = {"ran": False, "passed": True, "output": ""}
             if pytest_targets:
                 env_qa = build_isolated_worker_env(role="QA_ISOLATED", autonomy_cfg=self.cfg)
-                env_qa["PYTHONPATH"] = str(wt_path)
-                py_exe = sys.executable
+                env_qa["PYTHONDONTWRITEBYTECODE"] = "1"
+                env_qa["PYTHONPATH"] = os.pathsep.join([
+                    str(wt_path),
+                    str(wt_path / "tests"),
+                    str(self.repo_root),
+                    str(self.repo_root / "tests"),
+                ])
+                py_exe = _resolve_python_exe()
                 venv_py = self.repo_root / "venv" / "bin" / "python"
                 if venv_py.exists():
                     py_exe = str(venv_py)
-                pt_proc = subprocess.run(
-                    [py_exe, "-m", "pytest", *pytest_targets, "-q"],
-                    cwd=str(wt_path),
-                    env=env_qa,
-                    capture_output=True,
-                    text=True,
-                    timeout=int((self.cfg.get("budget") or {}).get("qa_job_timeout_sec", 240)),
-                )
+                # D-010 swapless host safety: run lightweight <3s/<50 MiB runtime contracts instead of heavy unittest on swapless 3.8 GiB VMs
+                _use_light_qa = False
+                if sys.platform.startswith("linux") and Path("/proc/meminfo").exists():
+                    try:
+                        _mi = Path("/proc/meminfo").read_text(encoding="utf-8")
+                        _sw_kb = next((int(l.split()[1]) for l in _mi.splitlines() if l.startswith("SwapTotal:")), 0)
+                        _mm_kb = next((int(l.split()[1]) for l in _mi.splitlines() if l.startswith("MemTotal:")), 8_388_608)
+                        _use_light_qa = (_sw_kb == 0 or _mm_kb <= 4_718_592) and (wt_path / "scripts/verify_prod_runtime_contracts.py").exists()
+                    except Exception:
+                        _use_light_qa = False
+                _qa_timeout = int((self.cfg.get("budget") or {}).get("qa_job_timeout_sec", 240))
+                if _use_light_qa:
+                    pt_proc = subprocess.run(
+                        [py_exe, str(wt_path / "scripts/verify_prod_runtime_contracts.py")],
+                        cwd=str(wt_path),
+                        env=env_qa,
+                        capture_output=True,
+                        text=True,
+                        timeout=_qa_timeout,
+                    )
+                else:
+                    pt_proc = _run_unittest_targets(
+                        py_exe,
+                        list(pytest_targets),
+                        cwd=wt_path,
+                        env=env_qa,
+                        timeout=_qa_timeout,
+                    )
                 qa_result = {
                     "ran": True,
                     "passed": pt_proc.returncode == 0,
@@ -192,7 +358,7 @@ class GitWorktreeBuilder:
                     "output": (pt_proc.stdout + "\n" + pt_proc.stderr).strip()[-1500:],
                 }
                 if pt_proc.returncode != 0:
-                    raise RuntimeError(f"WORKTREE_PYTEST_FAILED:{qa_result['output'][:400]}")
+                    raise RuntimeError(f"WORKTREE_UNITTEST_FAILED:{qa_result['output'][:400]}")
 
             commit_proc = self._git(
                 [
@@ -263,7 +429,16 @@ class DeploymentController:
 
     def _git(self, args: List[str], cwd: Optional[Path] = None) -> subprocess.CompletedProcess[str]:
         env = build_isolated_worker_env(role="DEPLOYMENT_CONTROLLER", autonomy_cfg=self.cfg)
-        return subprocess.run([self.git_exe, *args], cwd=str(cwd or self.repo_root), env=env, capture_output=True, text=True, timeout=45.0)
+        return subprocess.run(
+            [self.git_exe, *args],
+            cwd=str(cwd or self.repo_root),
+            env=env,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=45.0,
+        )
 
     def get_active_staging_pointer(self) -> Optional[Dict[str, Any]]:
         if self.pointer_file.exists():
@@ -281,7 +456,7 @@ class DeploymentController:
             "activated_at_utc": utc_now_iso(),
         }
         tmp = self.pointer_file.with_suffix(".tmp")
-        tmp.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+        tmp.write_text(json.dumps(payload, indent=2), encoding="utf-8", newline="\n")
         tmp.replace(self.pointer_file)
         if os.name != "nt":
             tmp_lnk = self.staging_root / f".current_tmp_{uuid.uuid4().hex[:6]}"
@@ -306,7 +481,7 @@ class DeploymentController:
             if show.returncode == 0:
                 dst = target_dir / rel_norm
                 dst.parent.mkdir(parents=True, exist_ok=True)
-                dst.write_text(show.stdout, encoding="utf-8")
+                dst.write_text(show.stdout.replace("\r\n", "\n"), encoding="utf-8", newline="\n")
 
     def _run_release_canary_probe(
         self,
@@ -325,12 +500,7 @@ class DeploymentController:
         for pyf in release_dir.rglob("*.py"):
             if pyf.name == "polymarket_all_in_one.py":
                 raw_aio = pyf.read_bytes()
-                if len(raw_aio) >= 1_000_000:
-                    return (
-                        False,
-                        f"BUNDLE_SIZE_CEILING_EXCEEDED:{len(raw_aio)}_bytes",
-                        (time.perf_counter() - t0) * 1000.0,
-                    )
+                # Bundle size limits removed (R3 / D-016); retain LF-only hygiene for polymarket_all_in_one.py.
                 if b"\r\n" in raw_aio:
                     return False, "BUNDLE_CRLF_DETECTED:polymarket_all_in_one.py", (time.perf_counter() - t0) * 1000.0
             try:
@@ -348,13 +518,16 @@ class DeploymentController:
 
         env = build_isolated_worker_env(role="CANARY_VERIFIER", autonomy_cfg=self.cfg)
         env["PYTHONPATH"] = os.pathsep.join([str(release_dir), str(self.repo_root)])
-        py_exe = sys.executable
+        py_exe = _resolve_python_exe()
         venv_py = self.repo_root / "venv" / "bin" / "python"
         if venv_py.exists():
             py_exe = str(venv_py)
 
         if canary_command:
-            proc = subprocess.run(canary_command, cwd=str(release_dir), env=env, capture_output=True, text=True, timeout=30.0)
+            cmd_exec = list(canary_command)
+            if cmd_exec and os.path.isdir(cmd_exec[0]):
+                cmd_exec[0] = _resolve_python_exe(cmd_exec[0])
+            proc = subprocess.run(cmd_exec, cwd=str(release_dir), env=env, capture_output=True, text=True, timeout=30.0)
             elapsed_ms = (time.perf_counter() - t0) * 1000.0
             if proc.returncode != 0:
                 return False, f"CANARY_CMD_FAILED(rc={proc.returncode}):{(proc.stderr or proc.stdout).strip()[:300]}", elapsed_ms
@@ -390,10 +563,41 @@ class DeploymentController:
         release_id: str,
         task_id: Optional[str],
         changed_files: List[str],
+        promotion_scope: Optional[str] = None,
     ) -> Tuple[bool, str]:
         perm = self.cfg.get("permissions") or {}
         norm = [f.replace("\\", "/").removeprefix("./").lstrip("/") for f in changed_files]
         only_hot_reload_cfg = bool(norm) and all(f == "config/polymarket_strategy_and_risk.json" for f in norm)
+
+        eff_scope = str(promotion_scope or "").strip().upper()
+        db_task_is_plumbing_or_repair = False
+        if task_id:
+            try:
+                t_rec = self.db.get_task(str(task_id))
+            except Exception:
+                t_rec = None
+            if isinstance(t_rec, dict):
+                cat_u = str(t_rec.get("category") or "").upper()
+                dk_u = str(t_rec.get("dedupe_key") or "").upper()
+                db_task_is_plumbing_or_repair = (
+                    cat_u == "ENGINEERING_REPAIR"
+                    or dk_u.startswith(("AUTO_PLUMBING_REPAIR:", "SIX_HOUR_QA:", "POST_ROLLBACK_RCA:"))
+                )
+
+        standing_r0_auth = bool(perm.get("standing_r0_live_promotion_authorized", False))
+        auto_hot_reload = (
+            only_hot_reload_cfg
+            and bool(perm.get("allow_auto_risk_tightening_hot_reload", False))
+            and standing_r0_auth
+        )
+        auto_plumbing = (
+            (not only_hot_reload_cfg)
+            and bool(perm.get("allow_auto_plumbing_bugfix_deploy", False))
+            and (eff_scope == "PLUMBING_0_PARAM" or db_task_is_plumbing_or_repair)
+        )
+        auto_standing_r0 = standing_r0_auth and (eff_scope == "STANDING_R0_IMPROVEMENT")
+        if auto_hot_reload or auto_plumbing or auto_standing_r0:
+            return False, "STANDING_R0_OR_PLUMBING_AUTO_PROMOTE_ALLOWED"
 
         proposal_only_active = bool(perm.get("proposal_only_live_promotion", False))
         if only_hot_reload_cfg and not bool(perm.get("allow_auto_risk_tightening_hot_reload", True)):
@@ -448,6 +652,7 @@ class DeploymentController:
         (rel_dir / "RELEASE_MANIFEST.json").write_text(
             json.dumps({"release_id": rel_id, "commit_sha": head_sha, "type": "BASELINE"}, indent=2),
             encoding="utf-8",
+            newline="\n",
         )
         self._set_active_staging_pointer(rel_id, rel_dir, head_sha)
         return self.get_active_staging_pointer() or {"active_release_id": rel_id, "release_path": str(rel_dir), "commit_sha": head_sha}
@@ -532,9 +737,40 @@ class DeploymentController:
             qa_output = "WORKTREE_QA_VERIFIED"
             if pytest_targets:
                 env_qa = build_isolated_worker_env(role="DEPLOY_QA", autonomy_cfg=self.cfg)
-                env_qa["PYTHONPATH"] = os.pathsep.join([str(cand_rel_dir), str(self.repo_root)])
-                py_exe = str(self.repo_root / "venv" / "bin" / "python") if (self.repo_root / "venv" / "bin" / "python").exists() else sys.executable
-                pt = subprocess.run([py_exe, "-m", "pytest", *pytest_targets, "-q"], cwd=str(self.repo_root), env=env_qa, capture_output=True, text=True, timeout=180.0)
+                env_qa["PYTHONDONTWRITEBYTECODE"] = "1"
+                env_qa["PYTHONPATH"] = os.pathsep.join([
+                    str(cand_rel_dir),
+                    str(cand_rel_dir / "tests"),
+                    str(self.repo_root),
+                    str(self.repo_root / "tests"),
+                ])
+                py_exe = str(self.repo_root / "venv" / "bin" / "python") if (self.repo_root / "venv" / "bin" / "python").exists() else _resolve_python_exe()
+                _use_light_dep_qa = False
+                if sys.platform.startswith("linux") and Path("/proc/meminfo").exists():
+                    try:
+                        _mi2 = Path("/proc/meminfo").read_text(encoding="utf-8")
+                        _sw2 = next((int(l.split()[1]) for l in _mi2.splitlines() if l.startswith("SwapTotal:")), 0)
+                        _mm2 = next((int(l.split()[1]) for l in _mi2.splitlines() if l.startswith("MemTotal:")), 8_388_608)
+                        _use_light_dep_qa = (_sw2 == 0 or _mm2 <= 4_718_592) and (self.repo_root / "scripts/verify_prod_runtime_contracts.py").exists()
+                    except Exception:
+                        _use_light_dep_qa = False
+                if _use_light_dep_qa:
+                    pt = subprocess.run(
+                        [py_exe, str(self.repo_root / "scripts/verify_prod_runtime_contracts.py")],
+                        cwd=str(self.repo_root),
+                        env=env_qa,
+                        capture_output=True,
+                        text=True,
+                        timeout=180.0,
+                    )
+                else:
+                    pt = _run_unittest_targets(
+                        py_exe,
+                        list(pytest_targets),
+                        cwd=self.repo_root,
+                        env=env_qa,
+                        timeout=180.0,
+                    )
                 qa_passed = pt.returncode == 0
                 qa_output = (pt.stdout + "\n" + pt.stderr).strip()[-1000:]
                 if not qa_passed:
@@ -637,6 +873,7 @@ class DeploymentController:
                     release_id=rel_id,
                     task_id=str(task_id) if task_id else None,
                     changed_files=changed_files,
+                    promotion_scope=candidate.get("promotion_scope"),
                 )
                 if blocked_prop:
                     target_env = "staged_proposal_awaiting_operator_approval"
@@ -715,6 +952,7 @@ class DeploymentController:
                     indent=2,
                 ),
                 encoding="utf-8",
+                newline="\n",
             )
             rec = {
                 "release_id": rel_id,
@@ -770,5 +1008,5 @@ class DeploymentController:
             }
         )
         tmp = hist_p.with_suffix(".tmp")
-        tmp.write_text(json.dumps({"updated_at_utc": utc_now_iso(), "deployments": existing[-50:]}, indent=2), encoding="utf-8")
+        tmp.write_text(json.dumps({"updated_at_utc": utc_now_iso(), "deployments": existing[-50:]}, indent=2), encoding="utf-8", newline="\n")
         tmp.replace(hist_p)

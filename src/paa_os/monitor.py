@@ -52,7 +52,7 @@ def _sh(cmd: List[str], timeout: float = 10.0) -> Tuple[int, str]:
 def _atomic_write_json(path: Path, data: Any) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(json.dumps(data, indent=2, default=str), encoding="utf-8")
+    tmp.write_text(json.dumps(data, indent=2, default=str), encoding="utf-8", newline="\n")
     tmp.replace(path)
 
 
@@ -484,6 +484,30 @@ class PAAMonitor:
                 )
                 if created:
                     event_wakeup_reasons.append(f"ROLLED_BACK_DEPLOY:{dep['release_id']}")
+
+        # 5b. Execution Control Plane telemetry & Shadow Rewards Arena liveness checks (v13.0)
+        cp_health: Dict[str, Any] = {}
+        cp_status_p = self.data_dir / "execution_control_plane_status.json"
+        if cp_status_p.exists():
+            try:
+                cp_doc = json.loads(cp_status_p.read_text(encoding="utf-8"))
+                if isinstance(cp_doc, dict):
+                    cp_health = cp_doc
+                    ec_map = cp_doc.get("error_counters") or {}
+                    if int(ec_map.get("http_500_10m", 0) or 0) >= 10:
+                        anomalies.append(f"CLOB_HTTP_500_SPIKE:{ec_map.get('http_500_10m')}/10m")
+                    if int(ec_map.get("poly_1271_10m", 0) or 0) >= 5:
+                        anomalies.append(f"POLY_1271_SIG_SPIKE:{ec_map.get('poly_1271_10m')}/10m")
+                    if int(ec_map.get("tick_400_10m", 0) or 0) >= 5:
+                        anomalies.append(f"CLOB_TICK_400_SPIKE:{ec_map.get('tick_400_10m')}/10m")
+                    if int(ec_map.get("lp2a_evac_1h", 0) or 0) >= 12:
+                        anomalies.append(f"LP2A_EVAC_CHURN_SPIKE:{ec_map.get('lp2a_evac_1h')}/1h")
+            except Exception:
+                pass
+        if sys.platform.startswith("linux") and (Path.home() / ".config/systemd/user/polymarket-shadow-rewards-arena.service").exists():
+            rc_sa, out_sa = _sh(["systemctl", "--user", "is-active", "polymarket-shadow-rewards-arena.service"], timeout=5.0)
+            if rc_sa != 0 or out_sa.strip() != "active":
+                anomalies.append(f"SHADOW_REWARDS_ARENA_INACTIVE:{out_sa.strip() or 'inactive'}")
 
         # 6. Independent Check of PAA Director Heartbeat!
         hbs = self.db.get_heartbeats()

@@ -12,6 +12,8 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+import tests  # noqa: F401
+
 from src.polymarket_research.full_throttle_pipeline import (
     DormantOpportunityEntry,
     DormantOpportunityStore,
@@ -807,6 +809,23 @@ class TestV62StageCAndBridgeUpgrades(unittest.TestCase):
                 self.assertEqual(st_after["by_sleeve"]["COND1_MACRO_PARTITION_BOX"]["closed"], 8)
                 self.assertEqual(st_after["by_sleeve"]["COND1_MACRO_PARTITION_BOX"]["settled"], 8)
                 self.assertTrue(st_after["by_sleeve"]["COND1_MACRO_PARTITION_BOX"]["grad8_live_promoted"])
+
+
+_PM_DATA_ISO = None
+
+
+def setUpModule() -> None:
+    global _PM_DATA_ISO
+    import tests as _tests_pkg
+
+    _PM_DATA_ISO = _tests_pkg.PolymarketDataIsolation().enter()
+
+
+def tearDownModule() -> None:
+    global _PM_DATA_ISO
+    if _PM_DATA_ISO is not None:
+        _PM_DATA_ISO.exit()
+        _PM_DATA_ISO = None
 
 
 if __name__ == "__main__":

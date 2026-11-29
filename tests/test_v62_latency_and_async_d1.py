@@ -15,6 +15,8 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+import tests  # noqa: F401
+
 import src.polymarket_research.polymarket_live_executor as exec_mod
 import src.polymarket_research.polymarket_live_harvester as harv_mod
 from src.polymarket_research.polymarket_live_executor import (
@@ -89,6 +91,7 @@ def _make_dry_harvester(tmp_dir: Path, **kwargs) -> PolymarketLiveHarvester:
     with mock.patch.object(harv_mod, "DATA_DIR", tmp_dir), \
          mock.patch.object(harv_mod, "STATE_FILE", state_fp):
         hv = PolymarketLiveHarvester(dry_run=True, **kwargs)
+    hv.state_file = state_fp
     return hv
 
 
@@ -387,7 +390,10 @@ class TestV62HarvesterAsyncD1AndLifecycle(unittest.IsolatedAsyncioTestCase):
 
             hv.maybe_execute_graduated_d1_box_async = _fake_async_d1
             loop = asyncio.get_running_loop()
-            with mock.patch.object(harv_mod, "DATA_DIR", td_p):
+            with (
+                mock.patch.object(harv_mod, "DATA_DIR", td_p),
+                mock.patch.object(harv_mod, "STATE_FILE", td_p / "live_harvester_state.json"),
+            ):
                 cnt = await hv._poll_d1_live_box_candidates_unlocked(time.time(), loop)
             self.assertEqual(cnt, 2)
             self.assertEqual(set(seen_ids), {"BX_C1", "BX_C2"})
@@ -882,6 +888,23 @@ class TestV62Phase3ExecutionAndSchemaUnblock(unittest.IsolatedAsyncioTestCase):
             self.assertIn("BOND1_OUTBID_ABOVE_CAP", str(res.get("reason")))
             hv.executor.get_market_books_batch_async.assert_not_called()
             self.assertGreater(hv._d1_retry_cooldown_until.get("B3_DK", 0.0), now_f + 30.0)
+
+
+_PM_DATA_ISO = None
+
+
+def setUpModule() -> None:
+    global _PM_DATA_ISO
+    import tests as _tests_pkg
+
+    _PM_DATA_ISO = _tests_pkg.PolymarketDataIsolation().enter()
+
+
+def tearDownModule() -> None:
+    global _PM_DATA_ISO
+    if _PM_DATA_ISO is not None:
+        _PM_DATA_ISO.exit()
+        _PM_DATA_ISO = None
 
 
 if __name__ == "__main__":

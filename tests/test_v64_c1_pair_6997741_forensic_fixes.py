@@ -12,6 +12,8 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+import tests  # noqa: F401
+
 import src.polymarket_research.polymarket_live_executor as exec_mod
 import src.polymarket_research.polymarket_live_harvester as harv_mod
 from src.polymarket_research.polymarket_live_executor import (
@@ -306,6 +308,23 @@ class TestV64C1Pair6997741ForensicFixes(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(u2["is_dominance_box"])
             self.assertTrue(u2["is_legged_out_residual"])
             self.assertEqual(u2["exit_order_status"], "UNWIND_RETRY_REQUIRED")
+
+
+_PM_DATA_ISO = None
+
+
+def setUpModule() -> None:
+    global _PM_DATA_ISO
+    import tests as _tests_pkg
+
+    _PM_DATA_ISO = _tests_pkg.PolymarketDataIsolation().enter()
+
+
+def tearDownModule() -> None:
+    global _PM_DATA_ISO
+    if _PM_DATA_ISO is not None:
+        _PM_DATA_ISO.exit()
+        _PM_DATA_ISO = None
 
 
 if __name__ == "__main__":

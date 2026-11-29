@@ -1,7 +1,7 @@
 """
 DOMINUS R3 Pure-R0 Market Models Helper (`src/polymarket_research/r3_pure_r0_models.py`).
 
-Unbundled from `<990 KB` live bundles (`polymarket_all_in_one.py` & `polymarket_alpha124_all_in_one.py`),
+Companion module to live bundles (`polymarket_all_in_one.py` & `polymarket_alpha124_all_in_one.py`),
 housing:
   1. Dynamic `hit-price`-tag event discovery & extended non-crypto Hit-Price series (`B3_BARRIER_MONO_BOX`).
   2. Explicit 4 strict zero-gap 2-leg `Range-vs-Above` projections (`V7_MBKT_INTERVAL_PARTITION` / `CRYPTO_RANGE_ABOVE_ZERO_GAP_R0`).
@@ -76,8 +76,17 @@ _HIT_ASSET_HINTS: Tuple[Tuple[str, re.Pattern[str]], ...] = (
     ("TSLA", re.compile(r"\b(?:tsla|tesla)\b", re.I)),
     ("MSFT", re.compile(r"\b(?:msft|microsoft)\b", re.I)),
     ("AMZN", re.compile(r"\b(?:amzn|amazon)\b", re.I)),
-    ("META", re.compile(r"\b(?:meta\s+platforms|meta\s+stock)\b", re.I)),
+    ("META", re.compile(r"\b(?:meta\s+platforms|meta\s+stock)\b|\(\s*meta\s*\)", re.I)),
+    ("NFLX", re.compile(r"\b(?:nflx|netflix)\b", re.I)),
     ("COIN", re.compile(r"\b(?:coinbase|coin)\b", re.I)),
+    ("HOOD", re.compile(r"\b(?:robinhood|hood)\b", re.I)),
+    ("OPEN", re.compile(r"\b(?:opendoor)\b|\(\s*open\s*\)", re.I)),
+    ("RKLB", re.compile(r"\b(?:rocket\s+lab|rklb)\b", re.I)),
+    ("ABNB", re.compile(r"\b(?:airbnb|abnb)\b", re.I)),
+    ("MU", re.compile(r"\b(?:micron)\b|\(\s*mu\s*\)", re.I)),
+    ("MSTR", re.compile(r"\b(?:microstrategy|mstr)\b", re.I)),
+    ("EWY", re.compile(r"\b(?:south\s+korea\s+etf|ewy)\b", re.I)),
+    ("SPY", re.compile(r"\bspy\b", re.I)),
     ("WTI", re.compile(r"\b(?:wti|crude\s+oil|cl\b|brent)\b", re.I)),
     ("XAU", re.compile(r"\b(?:gold|xau(?:usd)?)\b", re.I)),
     ("XAG", re.compile(r"\b(?:silver|xag(?:usd)?)\b", re.I)),
@@ -187,6 +196,57 @@ def discover_hit_price_events_by_tag(
             ):
                 continue
             seen_mids.add(r.market_id)
+            out.append(r)
+    return out
+
+
+def discover_pyth_hit_events_by_tag(
+    events: Sequence[Mapping[str, Any]],
+    *,
+    existing_market_ids: Optional[Set[str]] = None,
+) -> List[Any]:
+    """
+    Dynamically discovers Pyth 1-minute Hit-Price barrier events (Equities, ETFs, Metals,
+    Energy) from already-fetched `tag_slug=hit-price` Gamma payloads into `PythBarrierRungSpec`s.
+    Strictly preserves all `b3_enrich_pyth_rungs` and `D-001` fail-closed guards.
+    """
+    from src.polymarket_research.tradfi_sports_zero_fee_engine import parse_pyth_hit_event
+
+    seen_mids: Set[str] = set(existing_market_ids or ())
+    out: List[Any] = []
+    for ev in events:
+        if not isinstance(ev, Mapping):
+            continue
+        if (
+            ev.get("closed") is True
+            or ev.get("active") is False
+            or ev.get("enableOrderBook") is False
+            or ev.get("negRiskAugmented") is True
+            or ev.get("acceptingOrders") is False
+            or ev.get("accepting_orders") is False
+        ):
+            continue
+        mkts_ev = ev.get("markets") or ()
+        d0 = str((mkts_ev[0].get("description") if (mkts_ev and isinstance(mkts_ev[0], Mapping)) else "") or ev.get("description") or "").lower()
+        if "pyth" not in d0:
+            continue
+        asset, horizon, slug = _infer_hit_asset_and_horizon(ev)
+        if not asset:
+            continue
+        h_pyth = "WEEK" if horizon == "WEEKLY" else ("DAY" if horizon == "DAILY" else "MONTH")
+        rungs = parse_pyth_hit_event(dict(ev), asset, h_pyth, slug or f"{asset.lower()}-hit-price")
+        for r in rungs:
+            mid = str(getattr(r, "market_id", "") or "").strip()
+            if not mid or mid in seen_mids or mid in FROZEN_DISPUTED_MARKET_IDS:
+                continue
+            if (
+                getattr(r, "neg_risk_augmented", False)
+                or getattr(r, "is_other_outcome", False)
+                or getattr(r, "is_placeholder_outcome", False)
+                or str(getattr(r, "uma_resolution_status", "") or "").strip().lower() == "disputed"
+            ):
+                continue
+            seen_mids.add(mid)
             out.append(r)
     return out
 
@@ -357,7 +417,7 @@ def b3_parse_barrier_direction(question: str, group_label: str = "") -> Optional
     q_clean = re.sub(
         r"\b(?:this|next|last|in(?:\s+the)?|during(?:\s+the)?|for(?:\s+the)?|by(?:\s+the)?)\s+fall\b|\bfall\s+(?:of\s+)?20\d{2}\b",
         " ",
-        q_l,
+        _b3_canon_official_corp_names(q_l),
     )
     qg_chk = re.sub(
         r"(?<=\d),(?=\d{3}\b)|"
@@ -398,6 +458,31 @@ def b3_parse_barrier_direction(question: str, group_label: str = "") -> Optional
     return res_dir
 
 
+_B3_OFFICIAL_CORP_CANON_SUBS: Tuple[Tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"\bmicrosoft\s+corporation\b", re.I), "microsoft"),
+    (re.compile(r"\bamazon\.com,\s*inc\.?(?=\s|\(|$)", re.I), "amazon"),
+    (re.compile(r"\balphabet\s+inc\.?(?=\s|\(|$)", re.I), "alphabet"),
+    (re.compile(r"\bmeta\s+platforms,\s*inc\.?(?=\s|\(|$)", re.I), "meta platforms"),
+    (re.compile(r"\btesla,\s*inc\.?(?=\s|\(|$)", re.I), "tesla"),
+    (re.compile(r"\bnetflix,\s*inc\.?(?=\s|\(|$)", re.I), "netflix"),
+    (re.compile(r"\bpalantir\s+technologies\s+inc\.?(?=\s|\(|$)", re.I), "palantir"),
+    (re.compile(r"\bopendoor\s+technologies\s+inc\.?(?=\s|\(|$)", re.I), "opendoor"),
+    (re.compile(r"\brocket\s+lab\s+usa,\s*inc\.?(?=\s|\(|$)", re.I), "rocket lab"),
+    (re.compile(r"\bairbnb,\s*inc\.?(?=\s|\(|$)", re.I), "airbnb"),
+    (re.compile(r"\bcoinbase\s+global,\s*inc\.?(?=\s|\(|$)", re.I), "coinbase"),
+    (re.compile(r"\brobinhood\s+markets,\s*inc\.?(?=\s|\(|$)", re.I), "robinhood"),
+    (re.compile(r"\bmicron\s+technology,\s*inc\.?(?=\s|\(|$)", re.I), "micron"),
+)
+
+
+def _b3_canon_official_corp_names(text: str) -> str:
+    s = str(text or "")
+    for pat, repl in _B3_OFFICIAL_CORP_CANON_SUBS:
+        if pat.search(s):
+            s = pat.sub(repl, s)
+    return s
+
+
 _B3_ROW_ASSET_RE = tuple(
     (k, re.compile(rf"\b{p}\b", re.I)) for k, p in (
         ("BTC", "(?:bitcoin|btc)"), ("ETH", "(?:ethereum|eth)"), ("SOL", "(?:solana|sol)"),
@@ -407,9 +492,12 @@ _B3_ROW_ASSET_RE = tuple(
         ("TSLA", "(?:tsla|tesla)"), ("MSFT", "(?:msft|microsoft)"), ("AMZN", "(?:amzn|amazon)"),
         ("META", r"(?:meta\s+platforms|meta\s+stock|meta)"), ("COIN", r"(?:coinbase|(?<!binance\s)coin)"),
         ("HOOD", "(?:robinhood|hood)"), ("NFLX", "(?:netflix|nflx)"), ("QQQ", "qqq"), ("NDX", r"(?:ndx|nasdaq\s*[-]?\s*100)"),
+        ("OPEN", r"(?:opendoor|(?<=\()open(?=\)))"), ("RKLB", r"(?:rocket\s+lab|rklb)"),
+        ("ABNB", "(?:airbnb|abnb)"), ("MU", r"(?:micron|(?<=\()mu(?=\)))"),
+        ("MSTR", "(?:microstrategy|mstr)"), ("EWY", r"(?:south\s+korea\s+etf|ewy)"),
         ("WTI", r"(?:wti|crude\s+oil|brent)"), ("XAU", "(?:gold|xau(?:usd)?)"),
         ("XAG", "(?:silver|xag(?:usd)?)"), ("SPX", r"(?:spx|s&p\s*500)"),
-        ("SPY", "spy"), ("NG", r"(?:natural\s+gas|henry\s+hub)"),
+        ("SPY", "spy"), ("NG", r"(?:natural\s+gas|henry\s+hub|(?<=\()ng(?=\)))"),
         ("GAS", r"(?:gasoline|regular\s+gas|gas\s+price)"),
     )
 )
@@ -430,6 +518,7 @@ def _b3_canon_asset(asset: str) -> str:
 
 def _b3_text_assets(text: str) -> Set[str]:
     s = re.sub(r"https?://\S+", " ", str(text or ""))
+    s = re.sub(r"\bs&p\s*500\s*\(\s*spy\s*\)", " spy ", s, flags=re.I)
     s = re.sub(r"\b(btc|eth|sol|xrp|doge|bnb|hype)usd[tc]?\b", r"\1", s, flags=re.I)
     s = re.sub(r"\b(?:per|via|from|on|according\s+to|using)\s+coinbase\b|\bcoinbase\s+(?:exchange|feed|spot|pro|price)\b", " ", s, flags=re.I)
     return {_b3_canon_asset(sym) for sym, pat in _B3_ROW_ASSET_RE if pat.search(s)}
@@ -525,6 +614,8 @@ _B3_ASSET_WHITELIST_WORDS = frozenset({
     "hype", "hyperliquid", "googl", "google", "alphabet", "pltr", "palantir", "nvda", "nvidia",
     "aapl", "apple", "tsla", "tesla", "msft", "microsoft", "amzn", "amazon", "meta", "platforms", "stock",
     "coin", "coinbase", "hood", "robinhood", "nflx", "netflix", "qqq", "ndx", "nasdaq",
+    "open", "opendoor", "rklb", "rocket", "lab", "abnb", "airbnb", "mu", "micron", "mstr", "microstrategy",
+    "ewy", "south", "korea", "etf",
     "wti", "crude", "oil", "brent", "xau", "xauusd", "gold", "xag", "xagusd", "silver", "spx", "spy",
     "ng", "natural", "gas", "henry", "hub", "gasoline",
 })
@@ -541,7 +632,7 @@ _B3_WHITELIST_BASE_WORDS = _B3_ASSET_WHITELIST_WORDS | frozenset({
     "utc", "gmt", "cet", "cest", "eet", "bst", "jst", "hkt", "kst", "sgt", "aet",
 })
 _B3_WHITELIST_CLOSE_EXTRA = frozenset({
-    "close", "closing", "above", "below", "over", "under", "greater", "higher", "more", "less", "lower", "than",
+    "close", "closes", "closing", "above", "below", "over", "under", "greater", "higher", "more", "less", "lower", "than",
 })
 _B3_Q_TOUCH_WORDS = frozenset({"what", "reach", "hit", "touch", "dip", "drop", "fall"})
 _B3_Q_UP_COMP_WORDS = frozenset({"above", "over", "greater", "higher", "more", "than"})
@@ -570,10 +661,15 @@ def _b3_field_tpw_ok(
     if re.search(r"[\u00bc-\u00be\u2150-\u215e¢]", raw_s):
         return False
     s_norm = unicodedata.normalize("NFKC", _ZERO_WIDTH_RE.sub("", raw_s)).translate(_DASH_TRANS)
-    s_l = s_norm.lower()
+    s_l = _b3_canon_official_corp_names(s_norm.lower())
     s_no_url = re.sub(r"https?://\S+", " url ", s_l)
+    s_no_url = re.sub(r"\bs&p\s*500\s*\(\s*spy\s*\)", " spy ", s_no_url)
     s_no_url = re.sub(r"\bs&p\s*500\b|\bs&p\b", " spx ", s_no_url)
     s_no_url = re.sub(r"\bnasdaq\s*[-]?\s*100\b", " ndx ", s_no_url)
+    if field_kind == "ev" and is_close:
+        s_no_url = re.sub(r"\s*_{2,}\s*", " ", s_no_url)
+    if field_kind in ("q", "ev") and not is_close:
+        s_no_url = re.sub(rf"\bweek\s+of\s+{_B3_M}\s+\d{{1,2}}(?:,?\s*20\d{{2}})?\b", " ", s_no_url)
     if re.search(rf"[{_NON_USD_SC_ESC}%\u2260\u2248\u226e-\u2271]|(?<!°)(?:^|\W)\d+(?:\.\d+)?(?-i:c(?=\W|$))|{_B3_ASCII_FRAC_RE}|{_B3_MULT_RE}|[a-z]+n['’]t\b", s_no_url):
         return False
     dir_u = str(direction or "").upper()
@@ -587,7 +683,7 @@ def _b3_field_tpw_ok(
                 continue
             if pin == "low" and field_kind in ("q", "gl") and not is_close and dir_u != "UP":
                 continue
-            if field_kind in ("q", "ev") and pin and not re.search(r"\d", pin) and _b3_text_assets(pin):
+            if field_kind in ("q", "ev") and pin and not re.search(r"\d", pin) and (_b3_text_assets(pin) or pin in {"ng", "open", "mu"}):
                 ptoks = re.findall(r"[a-z0-9']+", pin)
                 if ptoks and all(t in _B3_ASSET_WHITELIST_WORDS for t in ptoks):
                     continue
@@ -775,6 +871,351 @@ def _b3_field_tpw_ok(
     return True
 
 
+_B3_PM_BINANCE_ASSET_TOK = r"(?:bitcoin|btc|ethereum|eth|solana|sol|ripple|xrp|bnb|binance\s+coin|dogecoin|doge|hyperliquid|hype)"
+_B3_PM_BINANCE_PAIR_TOK = r"(?:btc|eth|sol|xrp|bnb|doge|hype)/usdt"
+
+
+def _b3_normalize_polymarket_binance_hit_desc(
+    desc_raw: str,
+    *,
+    direction: str,
+    is_close: bool = False,
+    y1: int = 0,
+    md1: Tuple[int, int] = (0, 0),
+) -> str:
+    """
+    Strictly normalizes Polymarket's verbatim official 3-paragraph Binance 1-minute Hit-Price
+    resolution boilerplate (Daily `on <Date>`, Monthly `in <Month>`, Yearly `in <YYYY>`) into
+    canonical tokens so `_b3_window_dates_valid` and `_b3_has_bad_desc_or_title_clause` admit
+    genuine live Hit-Price markets while preserving 100% fail-closed rejection on ANY extra,
+    modified, direction-mismatched, date-mismatched, or adversarial clause.
+    """
+    if is_close or not desc_raw:
+        return desc_raw
+    dir_u = str(direction or "").upper()
+    if dir_u not in ("UP", "DOWN"):
+        return desc_raw
+    s = unicodedata.normalize("NFKC", _ZERO_WIDTH_RE.sub("", str(desc_raw))).translate(_DASH_TRANS)
+    s = s.replace("\u201c", '"').replace("\u201d", '"').replace("\u2018", "'").replace("\u2019", "'")
+    s_l = re.sub(r"\s+", " ", s.lower()).strip()
+    if "binance" not in s_l or not re.search(r"\b1[\s-]+minute\s+candle\b", s_l):
+        return desc_raw
+    hl_word = "high" if dir_u == "UP" else "low"
+    cmp_phrase = (
+        r"equal\s+to\s+or\s+(?:greater|higher)\s+than"
+        if dir_u == "UP"
+        else r"equal\s+to\s+or\s+(?:less|lower)\s+than"
+    )
+    asset_pair_pat = rf"(?:{_B3_PM_BINANCE_ASSET_TOK}\s*\({_B3_PM_BINANCE_PAIR_TOK}\)|{_B3_PM_BINANCE_PAIR_TOK})"
+    win_pat = (
+        r"(?:"
+        r"(?:between|from)\s+the\s+creation\s+of\s+this\s+market\s+(?:through|and|to)\s+"
+        r"11:59\s*pm\s+et\s+on\s+the\s+last\s+day\s+of\s+the\s+(?:year|month|week)\s+specified\s+in\s+the\s+title"
+        r"|during\s+the\s+month\s+specified\s+in\s+the\s+title\s*\(\s*from\s+(?:00:00|12:00)\s*am\s+et\s+on\s+the\s+first\s+day\s+to\s+11:59\s*pm\s+et\s+on\s+the\s+last(?:\s+day)?\s*\),?"
+        r"|on\s+the\s+date\s+specified\s+in\s+the\s+title,?\s+between\s+(?:00:00|12:00)\s*am\s+et\s+and\s+11:59\s*pm\s+et"
+        r")"
+    )
+    s1_single = re.compile(
+        rf'this\s+market\s+will\s+(?:immediately\s+)?resolve\s+to\s+"?yes"?\s+if\s+any\s+binance\s+1[\s-]+minute\s+candle\s+for\s+{asset_pair_pat}\s+'
+        rf'{win_pat}\s+has\s+a\s+final\s+"?{hl_word}"?\s+price\s+{cmp_phrase}\s+the\s+price\s+specified\s+in\s+the\s+title\.',
+        re.IGNORECASE,
+    )
+    s1_dual = re.compile(
+        rf'this\s+market\s+will\s+(?:immediately\s+)?resolve\s+to\s+"?yes"?\s+if\s+any\s+binance\s+1[\s-]+minute\s+candle\s+for\s+{asset_pair_pat}\s+'
+        rf'{win_pat}\s+has\s+a\s+final\s+"?high"?\s+or\s+"?low"?\s+price\s+equal\s+to\s+or\s+beyond\s*\(\s*above\s+for\s+↑\s+high\s+prices,\s+below\s+for\s+↓\s+low\s+prices\s*\)\s+the\s+listed\s+price\.',
+        re.IGNORECASE,
+    )
+    matched_dual = False
+    if s1_single.search(s_l):
+        out = s1_single.sub(f"this market resolves yes if any binance 1m candle {hl_word} reaches target price in et.", s_l, count=1)
+    elif s1_dual.search(s_l):
+        matched_dual = True
+        out = s1_dual.sub(f"this market resolves yes if any binance 1m candle {hl_word} reaches target price in et.", s_l, count=1)
+    else:
+        return desc_raw
+    res_hl_pat = r'"?high"?\s+and\s+"?low"?' if matched_dual else rf'"?{hl_word}"?'
+    for pat_b in (
+        r'otherwise,\s+this\s+market\s+will\s+resolve\s+to\s+"?no\.?"?\.?',
+        r"price\s+action\s+before\s+this\s+market's\s+creation\s+will\s+not\s+be\s+considered\.",
+        rf'the\s+resolution\s+source\s+for\s+this\s+market\s+is\s+binance,\s+specifically\s+the\s+{_B3_PM_BINANCE_PAIR_TOK}\s+{res_hl_pat}\s+prices\s+available\s+at:?\s+https?://www\.binance\.com/\S+\s*,?\s+with\s+the\s+chart\s+settings\s+on\s+"?1m"?\s+(?:for\s+one\s*-\s*minute\s+candles|\(\s*one\s*-\s*minute\s+candles\s*\)|candles)\s+selected\s+on\s+the\s+top\s+bar\.',
+        rf"please\s+note\s+that\s+the\s+outcome\s+of\s+this\s+market\s+depends\s+solely\s+on\s+the\s+price\s+data\s+from\s+the\s+binance\s+{_B3_PM_BINANCE_PAIR_TOK}\s+trading\s+pair\.",
+        r"prices\s+from\s+other\s+exchanges,\s+different\s+trading\s+pairs,\s+or\s+spot\s+markets\s+will\s+not\s+be\s+considered\s+for\s+the\s+resolution\s+of\s+this\s+market\.",
+    ):
+        out = re.sub(pat_b, " ", out, flags=re.IGNORECASE)
+    if y1 > 0 and md1[0] > 0:
+        if md1 == (12, 31):
+            out = re.sub(
+                rf"what\s+price\s+will\s+{_B3_PM_BINANCE_ASSET_TOK}\s+hit\s+(?:in\s+{y1}|before\s+{y1 + 1})\??",
+                " ",
+                out,
+                flags=re.IGNORECASE,
+            )
+        m_last = calendar.monthrange(y1, md1[0])[1] if 1 <= md1[0] <= 12 else 31
+
+        def _strip_ev_echo(mm: re.Match[str]) -> str:
+            prep_e = (mm.group(1) or "").strip().lower()
+            mo_s = (mm.group(2) or "")[:3].lower()
+            dy_s = mm.group(3)
+            yr_s = mm.group(4)
+            mo_n = next((v for k, v in _CRYPTO_MONTHS.items() if k.startswith(mo_s)), 0)
+            if mo_n != md1[0]:
+                return mm.group(0)
+            if yr_s and int(yr_s) != y1:
+                return mm.group(0)
+            if prep_e == "on":
+                return " " if (dy_s and int(dy_s) == md1[1]) else mm.group(0)
+            if prep_e == "in":
+                return " " if (not dy_s and md1[1] >= m_last) else mm.group(0)
+            return mm.group(0)
+
+        out = re.sub(
+            rf"what\s+price\s+will\s+{_B3_PM_BINANCE_ASSET_TOK}\s+hit\s+(on|in)\s+({_B3_M})(?:\s+(\d{{1,2}}))?(?:,?\s*(20\d{{2}}))?\??",
+            _strip_ev_echo,
+            out,
+            flags=re.IGNORECASE,
+        )
+    return re.sub(r"\s+", " ", out).strip()
+
+
+_B3_PM_PYTH_ASSET_TOK = (
+    r"(?:apple|microsoft(?:\s+corporation)?|amazon(?:\.com,\s*inc\.?)?|alphabet(?:\s+inc\.?)?|"
+    r"meta(?:\s+platforms(?:,\s*inc\.?)?)?|tesla(?:,\s*inc\.?)?|nvidia|netflix(?:,\s*inc\.?)?|"
+    r"palantir(?:\s+technologies\s+inc\.?)?|opendoor(?:\s+technologies\s+inc\.?)?|"
+    r"rocket\s+lab(?:\s+usa,\s*inc\.?)?|airbnb(?:,\s*inc\.?)?|coinbase(?:\s+global,\s*inc\.?)?|"
+    r"robinhood(?:\s+markets,\s*inc\.?)?|micron(?:\s+technology,\s*inc\.?)?|microstrategy|"
+    r"s&p\s*500|south\s+korea\s+etf|gold|silver|wti\s+crude\s+oil|natural\s+gas)"
+    r"(?:\s*\(\s*(?:aapl|msft|amzn|googl|meta|tsla|nvda|nflx|pltr|open|rklb|abnb|coin|hood|mu|mstr|spy|ewy|xauusd|xagusd|wti|ng)\s*\))?"
+)
+
+
+def _b3_pyth_window_matches_end(
+    is_week: bool,
+    mo_s: str,
+    dy_s: Optional[str],
+    yr_s: Optional[str],
+    y1: int,
+    md1: Tuple[int, int],
+) -> bool:
+    if not (y1 > 0 and md1[0] > 0 and md1[1] > 0):
+        return False
+    mo_n = next((v for k, v in _CRYPTO_MONTHS.items() if k.startswith((mo_s or "")[:3].lower())), 0)
+    if mo_n <= 0:
+        return False
+    yr_n = int(yr_s) if yr_s else y1
+    try:
+        end_d = datetime(y1, md1[0], md1[1]).date()
+    except ValueError:
+        return False
+    if is_week:
+        if not dy_s:
+            return False
+        try:
+            wk_d = datetime(yr_n, mo_n, int(dy_s)).date()
+        except ValueError:
+            return False
+        delta = (end_d - wk_d).days
+        return 0 <= delta <= 6
+    if dy_s:
+        return False
+    last_d = calendar.monthrange(yr_n, mo_n)[1]
+    return yr_n == y1 and mo_n == md1[0] and md1[1] >= last_d
+
+
+def _b3_normalize_polymarket_pyth_hit_desc(
+    desc_raw: str,
+    *,
+    direction: str,
+    is_close: bool = False,
+    y1: int = 0,
+    md1: Tuple[int, int] = (0, 0),
+) -> str:
+    """
+    Strictly normalizes Polymarket's verbatim official Pyth 1-minute Hit-Price resolution
+    boilerplate (US Equities/ETFs, Metals XAU/XAG, WTI Crude CLL, Natural Gas HN; Monthly
+    & `Week of <Month> <Day> <YYYY>`) into canonical tokens while preserving 100% fail-closed
+    rejection on ANY extra, modified, date-mismatched, or adversarial clause.
+    """
+    if is_close or not desc_raw:
+        return desc_raw
+    dir_u = str(direction or "").upper()
+    if dir_u not in ("UP", "DOWN"):
+        return desc_raw
+    s = unicodedata.normalize("NFKC", _ZERO_WIDTH_RE.sub("", str(desc_raw))).translate(_DASH_TRANS)
+    s = s.replace("\u201c", '"').replace("\u201d", '"').replace("\u2018", "'").replace("\u2019", "'")
+    s_l = re.sub(r"\s+", " ", s.lower()).strip()
+    if "pyth" not in s_l or not re.search(r"\b1[\s-]+minute\s+candle\b", s_l):
+        return desc_raw
+    lead_re = re.compile(
+        r'this\s+market\s+will\s+resolve\s+to\s+"yes"\s+if,\s+at\s+any\s+point\s+after\s+market\s+creation\s+and\s+during\s+'
+        r'(?:(?:a\s+(?:pyth\s+market|applicable)\s+|a\s+)?trading\s+session\s+of\s+|a\s+pyth\s+market\s+session\s+of\s+)?'
+        rf'(?P<wk>the\s+week\s+of\s+)?(?P<mo>{_B3_M})(?:\s+(?P<dy>\d{{1,2}}))?(?:,?\s*(?P<yr>20\d{{2}}))?,\s+'
+        r'any\s+(?:pyth\s+)?1-minute\s+candle\s+for\s+'
+        rf'(?P<subj>{_B3_PM_PYTH_ASSET_TOK}|the\s+active\s+month\s+of\s+ice\s+futures\s+(?:u\.s\.\s+henry\s+ld1\s+fixed\s+price\s+future\s*\(denoted\s+by\s+pyth\s+as\s+"hn"\)|europe\s+wti\s+crude\s+futures\s*\(denoted\s+by\s+pyth\s+as\s+"cll"\)))\s+'
+        r'has\s+a\s+final\s+"high"\s+or\s+"low"\s+price\s+equal\s+to\s+or\s+beyond\s*\(\s*above\s+for\s+↑\s+high\s+prices,\s+below\s+for\s+↓\s+low\s+prices\s*\)\s+the\s+listed\s+price\.\s*'
+        r'otherwise,\s+this\s+market\s+will\s+resolve\s+to\s+"no"\.',
+        re.IGNORECASE,
+    )
+    m_lead = lead_re.search(s_l)
+    if not m_lead:
+        return desc_raw
+    if y1 > 0 and md1[0] > 0:
+        if not _b3_pyth_window_matches_end(bool(m_lead.group("wk")), m_lead.group("mo"), m_lead.group("dy"), m_lead.group("yr"), y1, md1):
+            return desc_raw
+    hl_word = "high" if dir_u == "UP" else "low"
+    is_eq = "equity.us." in s_l
+    is_met = "metal." in s_l
+    is_wti = "search=cll" in s_l or 'as "cll"' in s_l
+    is_ng = "commodities.hn" in s_l or 'as "hn"' in s_l
+    if not (is_eq or is_met or is_wti or is_ng):
+        return desc_raw
+    sess_tok = "regular trading hours" if is_eq else "session"
+    out = lead_re.sub(
+        f"this market resolves yes if any pyth {sess_tok} 1m candle {hl_word} reaches target price in et.",
+        s_l,
+        count=1,
+    )
+    common_pats = (
+        r"prices\s+will\s+be\s+used\s+exactly\s+as\s+published\s+by\s+pyth,\s+without\s+rounding\.",
+        r'historical\s+1-minute\s+candles\s+may\s+be\s+accessed\s+by\s+appending\s+a\s+unix\s+timestamp\s+\(seconds\)\s+to\s+the\s+pyth\s+chart\s+url\s+using\s+the\s+"t="\s+parameter\.(?:\s+any\s+timestamp\s+within\s+the\s+listed\s+market\s+time\s+frame\s+may\s+be\s+used\s+to\s+view\s+the\s+relevant\s+candle\s+data\s+\(e\.g\.,\s+https?://\S+\))?',
+    )
+    if is_eq:
+        cat_pats = (
+            r"only\s+prices\s+achieved\s+during\s+the\s+regular\s+trading\s+hours\s+of\s+the\s+primary\s+exchange\s+on\s+which\s+the\s+listed\s+security\s+trades\s+\(typically\s+9:30\s+am\s*-\s*4:00\s+pm\s+et\)\s+will\s+be\s+considered\.\s+prices\s+occurring\s+during\s+pre-market\s+or\s+after-hours\s+trading\s+will\s+not\s+qualify\.",
+            r"in\s+the\s+event\s+of\s+a\s+stock\s+split,\s+reverse\s+stock\s+split,\s+or\s+similar\s+corporate\s+action\s+affecting\s+the\s+listed\s+(?:company|security)\s+during\s+the\s+listed\s+time\s+frame,\s+this\s+market\s+will\s+resolve\s+based\s+on\s+split-adjusted\s+prices\s+as\s+displayed\s+on\s+pyth\.",
+            r"the\s+target\s+price\s+will\s+be\s+adjusted\s+proportionally\s+to\s+reflect\s+any\s+stock\s+splits\.\s+resolution\s+will\s+be\s+based\s+on\s+the\s+historical\s+price\s+data\s+as\s+shown\s+on\s+pyth\s+after\s+any\s+adjustments\s+have\s+been\s+applied\.",
+            rf'the\s+resolution\s+source\s+for\s+this\s+market\s+is\s+pyth\s*-\s*specifically,\s+the\s+{_B3_PM_PYTH_ASSET_TOK}\s+"high"\s+and\s+"low"\s+prices\s+available\s+at\s+https?://pythdata\.app/explore/equity\.us\.\S+,?\s+with\s+the\s+chart\s+settings\s+configured\s+for\s+1-minute\s+candles\.',
+            r"if\s+the\s+relevant\s+pyth\s+data\s+is\s+unavailable\s+due\s+to\s+a\s+system\s+outage,\s+data\s+failure,\s+or\s+other\s+technical\s+disruption\s+that\s+prevents\s+verification\s+of\s+the\s+required\s+1-minute\s+candle\s+data,\s+the\s+official\s+daily\s+high/low\s+price\s+published\s+by\s+the\s+primary\s+exchange\s+on\s+which\s+the\s+listed\s+security\s+trades\s+will\s+be\s+used\s+to\s+determine\s+whether\s+the\s+listed\s+price\s+was\s+reached\s+during\s+the\s+applicable\s+trading\s+session\.",
+        )
+    elif is_met:
+        cat_pats = (
+            r"only\s+prices\s+achieved\s+during\s+an\s+applicable\s+trading\s+session\s+of\s+the\s+specified\s+timeframe's\s+business\s+days\s+will\s+be\s+considered\.\s+the\s+trading\s+session\s+for\s+a\s+given\s+business\s+day\s+typically\s+begins\s+at\s+6:00\s+pm\s+et\s+on\s+the\s+prior\s+calendar\s+date\.\s+under\s+the\s+standard\s+schedule,\s+trading\s+is\s+open\s+from\s+6:00:00\s+pm\s+et\s+sunday\s+through\s+5:00:00\s+pm\s+et\s+friday,\s+with\s+a\s+daily\s+break\s+from\s+5:00:00\s+pm\s+et\s+to\s+6:00:00\s+pm\s+et,\s+except\s+where\s+modified\s+by\s+holiday\s+or\s+special-session\s+hours\.",
+            rf'if\s+{_B3_PM_PYTH_ASSET_TOK}\s+does\s+not\s+trade\s+at\s+all\s+during\s+the\s+listed\s+time\s+frame,\s+this\s+market\s+will\s+resolve\s+to\s+"no"\.',
+            r"in\s+the\s+event\s+of\s+a\s+contract\s+specification\s+change,\s+feed\s+change,\s+or\s+similar\s+structural\s+modification\s+affecting\s+the\s+(?:underlying\s+)?market\s+during\s+the\s+listed\s+time\s+frame,\s+this\s+market\s+will\s+resolve\s+based\s+on\s+adjusted\s+prices\s+as\s+displayed\s+on\s+pyth\.",
+            rf'the\s+resolution\s+source\s+for\s+this\s+market\s+is\s+pyth\s*-\s*specifically,\s+the\s+{_B3_PM_PYTH_ASSET_TOK}\s+"high"\s+and\s+"low"\s+prices\s+available\s+at\s+https?://pythdata\.app/explore/metal\.\S+,?\s+with\s+the\s+chart\s+settings\s+configured\s+for\s+1-minute\s+candles\.',
+            r"if\s+the\s+relevant\s+pyth\s+data\s+is\s+unavailable\s+due\s+to\s+a\s+system\s+outage,\s+data\s+failure,\s+or\s+other\s+technical\s+disruption\s+that\s+prevents\s+verification\s+of\s+the\s+required\s+1-minute\s+candle\s+data,\s+the\s+official\s+daily\s+high/low\s+price\s+published\s+for\s+the\s+relevant\s+cme\s+comex\s+futures\s+contract\s+for\s+the\s+underlying\s+metal-comex\s+(?:gold\s+futures\s+\(gc\)|silver\s+futures\s+\(si\))-may\s+be\s+used\s+to\s+determine\s+whether\s+the\s+listed\s+price\s+was\s+reached\s+during\s+the\s+applicable\s+trading\s+session\.",
+        )
+    elif is_wti:
+        cat_pats = (
+            r'only\s+prices\s+achieved\s+during\s+the\s+pyth\s+market\s+session\s+on\s+the\s+specified\s+timeframe\'s\s+business\s+days\s+will\s+be\s+considered\.\s+the\s+pyth\s+market\s+session\s+for\s+a\s+given\s+business\s+day\s+can\s+be\s+seen\s+under\s+"schedule"\s+in\s+the\s+"data\s+coverage"\s+section\s+of\s+the\s+respective\s+cll\s+price\s+feed\s+on\s+pyth\s+\(see:\s+https?://app\.pyth\.com/explore\?search=cll\),\s+and\s+may\s+be\s+modified\s+for\s+holiday\s+or\s+other\s+special\s+hours\.',
+            r"the\s+active\s+month\s+is\s+the\s+nearest\s+listed\s+contract,\s+except\s+during\s+that\s+contract's\s+final\s+three\s+trading\s+sessions\.\s+at\s+the\s+open\s+of\s+the\s+third-to-last\s+trading\s+session,\s+the\s+next\s+listed\s+contract\s+becomes\s+the\s+active\s+month\.",
+            r"each\s+contract's\s+last\s+trading\s+day\s+will\s+be\s+determined\s+by\s+ice\s+futures\s+europe\s+per\s+the\s+wti\s+crude\s+futures\s+contract\s+specification\s+\(generally\s+the\s+4th\s+us\s+business\s+day\s+prior\s+to\s+the\s+25th\s+calendar\s+day\s+of\s+the\s+month\s+preceding\s+the\s+contract\s+month,\s+or\s+five\s+us\s+business\s+days\s+prior\s+if\s+the\s+25th\s+calendar\s+day\s+is\s+not\s+a\s+us\s+business\s+day\)\.\s+the\s+last\s+trading\s+day\s+for\s+each\s+contract\s+is\s+posted\s+at\s+https?://www\.ice\.com/products/213/wti-crude-futures/expiry\.",
+            r"for\s+example,\s+if\s+the\s+last\s+trading\s+session\s+for\s+the\s+nearest\s+listed\s+contract\s+is\s+the\s+session\s+for\s+monday\s+the\s+20th,\s+the\s+next\s+listed\s+contract\s+would\s+become\s+the\s+active\s+month\s+at\s+the\s+start\s+of\s+the\s+trading\s+session\s+for\s+thursday\s+the\s+16th\s+\(8:00\s+pm\s+et\s+on\s+wednesday\),\s+assuming\s+a\s+standard\s+trading\s+calendar\.",
+            r'if\s+pyth\s+data\s+is\s+unavailable\s+during\s+the\s+pyth\s+market\s+session\s+due\s+to\s+a\s+system\s+outage,\s+data\s+failure,\s+or\s+other\s+disruption\s+that\s+prevents\s+verification\s+of\s+the\s+required\s+1-minute\s+candle\s+data,\s+the\s+official\s+daily\s+high/low\s+price\s+published\s+for\s+the\s+active\s+month\s+wti\s+crude\s+oil\s+futures\s+contract\s+by\s+ice\s+futures\s+europe\s+may\s+be\s+used\s+to\s+determine\s+whether\s+the\s+listed\s+price\s+was\s+reached\s+during\s+the\s+pyth\s+market\s+session\s+\(see:\s+https?://www\.ice\.com/report/10\s+with\s+"t-west\s+texas\s+intermediate\s+light\s+sweet\s+crude\s+future"\s+selected\)\.\s+the\s+scheduled\s+close\s+of\s+the\s+pyth\s+market\s+session\s+does\s+not\s+constitute\s+a\s+system\s+outage,\s+data\s+failure,\s+or\s+other\s+disruption,\s+and\s+the\s+ice\s+futures\s+europe\s+daily\s+high/low\s+will\s+not\s+be\s+used\s+to\s+account\s+for\s+prices\s+after\s+this\s+close\.',
+            r"in\s+the\s+event\s+of\s+a\s+contract\s+specification\s+change,\s+feed\s+change,\s+or\s+similar\s+structural\s+modification\s+affecting\s+the\s+underlying\s+market\s+during\s+the\s+listed\s+time\s+frame,\s+this\s+market\s+will\s+resolve\s+based\s+on\s+adjusted\s+prices\s+as\s+displayed\s+on\s+pyth\.",
+            r'if\s+the\s+active\s+month\s+contract\s+does\s+not\s+trade\s+at\s+all\s+during\s+the\s+listed\s+time\s+frame,\s+this\s+market\s+will\s+resolve\s+to\s+"no"\.',
+            r'the\s+resolution\s+source\s+for\s+this\s+market\s+is\s+pyth\s*-\s*specifically,\s+the\s+ice\s+futures\s+europe\s+wti\s+crude\s+futures\s+active\s+month\s+"high"\s+and\s+"low"\s+prices\s+available\s+at\s+https?://app\.pyth\.com/explore\?search=cll,\s+with\s+the\s+chart\s+settings\s+configured\s+for\s+1-minute\s+candles\.',
+        )
+    else:  # is_ng
+        cat_pats = (
+            r'only\s+prices\s+achieved\s+during\s+an\s+applicable\s+trading\s+session\s+of\s+the\s+specified\s+timeframe\'s\s+business\s+days\s+will\s+be\s+considered\s+\(see:\s+"trading\s+hours"\s+at\s+https?://www\.ice\.com/products/6590258/henry-ld1-fixed-price-future\)\.\s+the\s+trading\s+session\s+for\s+a\s+given\s+business\s+day\s+typically\s+begins\s+at\s+7:50\s+pm\s+et\s+on\s+the\s+prior\s+calendar\s+date,\s+except\s+for\s+the\s+session\s+dated\s+monday,\s+which\s+begins\s+at\s+5:50\s+pm\s+et\s+on\s+the\s+preceding\s+sunday,\s+and\s+where\s+modified\s+by\s+holiday\s+or\s+other\s+special\s+hours\s+\(see:\s+https?://www\.ice\.com/holiday-hours\)\.',
+            r"the\s+active\s+month\s+is\s+the\s+nearest\s+listed\s+contract,\s+except\s+during\s+that\s+contract's\s+final\s+three\s+trading\s+sessions\.\s+at\s+the\s+open\s+of\s+the\s+third-to-last\s+trading\s+session,\s+the\s+next\s+listed\s+contract\s+becomes\s+the\s+active\s+month\.",
+            r"each\s+contract's\s+last\s+trading\s+day\s+will\s+be\s+determined\s+by\s+ice\s+futures\s+u\.s\.\s+per\s+the\s+henry\s+ld1\s+fixed\s+price\s+future\s+contract\s+specification\s+\(generally\s+the\s+third\s+last\s+business\s+day\s+of\s+the\s+month\s+preceding\s+the\s+contract\s+month\)\.\s+the\s+last\s+trading\s+day\s+for\s+each\s+contract\s+is\s+posted\s+at\s+https?://www\.ice\.com/products/6590258/henry-ld1-fixed-price-future/expiry\.",
+            r"for\s+example,\s+if\s+the\s+last\s+trading\s+session\s+for\s+the\s+nearest\s+listed\s+contract\s+is\s+a\s+tuesday,\s+the\s+next\s+listed\s+contract\s+becomes\s+the\s+active\s+month\s+at\s+the\s+start\s+of\s+the\s+trading\s+session\s+for\s+the\s+friday\s+of\s+the\s+previous\s+week\s+\(7:50\s+pm\s+et\s+on\s+thursday\),\s+assuming\s+a\s+standard\s+trading\s+calendar\.",
+            r'if\s+the\s+relevant\s+pyth\s+data\s+is\s+unavailable\s+due\s+to\s+a\s+system\s+outage,\s+data\s+failure,\s+or\s+other\s+disruption\s+that\s+prevents\s+verification\s+of\s+the\s+required\s+1-minute\s+candle\s+data,\s+the\s+official\s+daily\s+high/low\s+price\s+published\s+for\s+the\s+active\s+month\s+henry\s+ld1\s+fixed\s+price\s+future\s+may\s+be\s+used\s+to\s+determine\s+whether\s+the\s+listed\s+price\s+was\s+reached\s+during\s+the\s+applicable\s+trading\s+session\s+\(see:\s+https?://www\.ice\.com/report/142\s+with\s+"h-henry\s+ld1\s+fixed\s+price\s+future"\s+selected\)\.',
+            r"in\s+the\s+event\s+of\s+a\s+contract\s+specification\s+change,\s+feed\s+change,\s+or\s+similar\s+structural\s+modification\s+affecting\s+the\s+underlying\s+market\s+during\s+the\s+listed\s+time\s+frame,\s+this\s+market\s+will\s+resolve\s+based\s+on\s+adjusted\s+prices\s+as\s+displayed\s+on\s+pyth\.",
+            r'if\s+the\s+active\s+month\s+contract\s+does\s+not\s+trade\s+at\s+all\s+during\s+the\s+listed\s+time\s+frame,\s+this\s+market\s+will\s+resolve\s+to\s+"no"\.',
+            r'the\s+resolution\s+source\s+for\s+this\s+market\s+is\s+pyth\s*-\s*specifically,\s+the\s+ice\s+futures\s+u\.s\.\s+henry\s+ld1\s+fixed\s+price\s+future\s+active\s+month\s+"high"\s+and\s+"low"\s+prices\s+available\s+at\s+https?://app\.pyth\.com/explore\?search=commodities\.hn,\s+with\s+the\s+chart\s+settings\s+configured\s+for\s+1-minute\s+candles\.',
+        )
+    for pat_p in (*common_pats, *cat_pats):
+        out = re.sub(pat_p, " ", out, flags=re.IGNORECASE)
+    if y1 > 0 and md1[0] > 0:
+        def _strip_pyth_echo(mm: re.Match[str]) -> str:
+            is_wk_e = bool(mm.group("wk"))
+            mo_e = mm.group("mo_w") if is_wk_e else mm.group("mo_m")
+            dy_e = mm.group("dy_w") if is_wk_e else None
+            yr_e = mm.group("yr_w") if is_wk_e else mm.group("yr_m")
+            return " " if _b3_pyth_window_matches_end(is_wk_e, mo_e, dy_e, yr_e, y1, md1) else mm.group(0)
+
+        out = re.sub(
+            rf"what\s+(?:price\s+)?will\s+{_B3_PM_PYTH_ASSET_TOK}\s+hit\s+"
+            rf"(?:in\s+(?P<mo_m>{_B3_M})(?:\s+(?P<yr_m>20\d{{2}}))?|"
+            rf"(?P<wk>week\s+of\s+)(?P<mo_w>{_B3_M})\s+(?P<dy_w>\d{{1,2}})\b(?:,?\s*(?P<yr_w>20\d{{2}}))?)\??",
+            _strip_pyth_echo,
+            out,
+            flags=re.IGNORECASE,
+        )
+    return re.sub(r"\s+", " ", out).strip()
+
+
+def _b3_normalize_polymarket_pyth_close_desc(
+    desc_raw: str,
+    *,
+    is_close: bool = True,
+    y1: int = 0,
+    md1: Tuple[int, int] = (0, 0),
+) -> str:
+    """
+    Strictly normalizes Polymarket's verbatim official US Equity/ETF Pyth daily Close
+    boilerplate (`Equity.US.*`) into canonical tokens while preserving 100% fail-closed
+    rejection on ANY extra, modified, date-mismatched, or adversarial clause.
+    """
+    if not is_close or not desc_raw:
+        return desc_raw
+    s = unicodedata.normalize("NFKC", _ZERO_WIDTH_RE.sub("", str(desc_raw))).translate(_DASH_TRANS)
+    s = s.replace("\u201c", '"').replace("\u201d", '"').replace("\u2018", "'").replace("\u2019", "'")
+    s_l = re.sub(r"\s+", " ", s.lower()).strip()
+    if "pyth" not in s_l or "equity.us." not in s_l or "close price" not in s_l:
+        return desc_raw
+    lead_re = re.compile(
+        rf'this\s+market\s+will\s+resolve\s+to\s+"yes"\s+if\s+the\s+close\s+price\s+for\s+{_B3_PM_PYTH_ASSET_TOK}\s+on\s+'
+        rf'(?P<mo>{_B3_M})\s+(?P<dy>\d{{1,2}}),?\s+(?P<yr>20\d{{2}})\s+is\s+higher\s+than\s+the\s+listed\s+price\.\s*'
+        r'otherwise,\s+this\s+market\s+will\s+resolve\s+to\s+"no\.?"\.?',
+        re.IGNORECASE,
+    )
+    m_lead = lead_re.search(s_l)
+    if not m_lead:
+        return desc_raw
+    if y1 > 0 and md1[0] > 0:
+        mo_n = next((v for k, v in _CRYPTO_MONTHS.items() if k.startswith((m_lead.group("mo") or "")[:3].lower())), 0)
+        if mo_n != md1[0] or int(m_lead.group("dy")) != md1[1] or int(m_lead.group("yr")) != y1:
+            return desc_raw
+    out = lead_re.sub(
+        "this market resolves yes if pyth regular trading hours closing price is above target price at 4:00 pm et.",
+        s_l,
+    )
+    for pat_c in (
+        r'if\s+the\s+two\s+specified\s+prices\s+are\s+exactly\s+equal,\s+this\s+market\s+will\s+resolve\s+to\s+"no"\.',
+        r"closing\s+prices\s+will\s+be\s+used\s+exactly\s+as\s+published\s+by\s+pyth,\s+without\s+rounding\.",
+        rf"if\s+{_B3_PM_PYTH_ASSET_TOK}\s+does\s+not\s+trade\s+at\s+all\s+during\s+the\s+regular\s+session,\s+the\s+market\s+will\s+resolve\s+50-50\.",
+        r'for\s+a\s+standard\s+full\s+trading\s+session,\s+the\s+closing\s+price\s+refers\s+to\s+the\s+pyth\s+"close"\s+value\s+of\s+the\s+1-minute\s+candle\s+corresponding\s+to\s+the\s+final\s+minute\s+of\s+regular\s+trading\s+hours\s+on\s+the\s+primary\s+exchange\.',
+        r"if\s+the\s+specified\s+day\s+has\s+no\s+valid\s+pyth\s+close\s+value\s+for\s+the\s+1-minute\s+candle\s+corresponding\s+to\s+the\s+end\s+of\s+regular\s+trading\s+hours\s+on\s+the\s+primary\s+exchange,\s+the\s+market\s+will\s+use\s+the\s+last\s+valid\s+pyth\s+price\s+achieved\s+during\s+the\s+regular\s+trading\s+hours\s+of\s+the\s+primary\s+exchange\s+as\s+the\s+effective\s+closing\s+price\.\s+if\s+no\s+valid\s+pyth\s+price\s+exists\s+for\s+that\s+trading\s+day\s+due\s+to\s+a\s+system\s+outage,\s+data\s+failure,\s+or\s+other\s+technical\s+disruption,\s+the\s+official\s+closing\s+price\s+published\s+by\s+the\s+primary\s+exchange\s+on\s+which\s+the\s+listed\s+security\s+trades\s+will\s+be\s+used\s+to\s+determine\s+the\s+closing\s+price\s+for\s+that\s+day\.",
+        r"if\s+the\s+listed\s+date\s+is\s+not\s+a\s+trading\s+day\s+under\s+the\s+applicable\s+trading-hours\s+schedule\s+as\s+listed\s+on\s+pyth,\s+this\s+market\s+will\s+resolve\s+50-50\.",
+        r"in\s+the\s+event\s+of\s+a\s+stock\s+split,\s+reverse\s+stock\s+split,\s+or\s+similar\s+corporate\s+action\s+affecting\s+the\s+listed\s+security\s+during\s+the\s+listed\s+time\s+frame,\s+this\s+market\s+will\s+resolve\s+based\s+on\s+split-adjusted\s+prices\s+as\s+displayed\s+on\s+pyth\.\s+the\s+target\s+price\s+will\s+be\s+adjusted\s+proportionally\s+to\s+reflect\s+any\s+stock\s+splits\.\s+resolution\s+will\s+be\s+based\s+on\s+the\s+historical\s+price\s+data\s+as\s+shown\s+on\s+pyth\s+after\s+any\s+adjustments\s+have\s+been\s+applied\.",
+        r'the\s+resolution\s+source\s+for\s+this\s+market\s+will\s+be\s+pyth,\s+specifically\s+the\s+"close"\s+values\s+for\s+the\s+relevant\s+1-minute\s+candle\s+available\s+at\s+https?://pythdata\.app/explore/equity\.us\.\S+\.?',
+    ):
+        out = re.sub(pat_c, " ", out, flags=re.IGNORECASE)
+    return re.sub(r"\s+", " ", out).strip()
+
+
+def _b3_normalize_official_pm_desc(
+    desc_raw: str,
+    *,
+    direction: str,
+    is_close: bool = False,
+    y1: int = 0,
+    md1: Tuple[int, int] = (0, 0),
+) -> str:
+    if is_close:
+        return _b3_normalize_polymarket_pyth_close_desc(desc_raw, is_close=True, y1=y1, md1=md1)
+    out = _b3_normalize_polymarket_binance_hit_desc(desc_raw, direction=direction, is_close=False, y1=y1, md1=md1)
+    if out != desc_raw:
+        return out
+    return _b3_normalize_polymarket_pyth_hit_desc(desc_raw, direction=direction, is_close=False, y1=y1, md1=md1)
+
+
+def _b3_normalize_polymarket_hit_desc(
+    desc_raw: str,
+    *,
+    direction: str,
+    is_close: bool = False,
+    y1: int = 0,
+    md1: Tuple[int, int] = (0, 0),
+) -> str:
+    return _b3_normalize_official_pm_desc(
+        desc_raw, direction=direction, is_close=is_close, y1=y1, md1=md1
+    )
+
+
 def _b3_has_bad_desc_or_title_clause(
     desc_l_hit: str,
     gl_l: str,
@@ -791,8 +1232,11 @@ def _b3_has_bad_desc_or_title_clause(
     md1: Tuple[int, int] = (0, 0),
     has_cr_txt: bool = False,
 ) -> bool:
+    desc_eff = _b3_normalize_polymarket_hit_desc(
+        desc_l_hit, direction=direction, is_close=is_close, y1=y1, md1=md1
+    )
     q_s = _ZERO_WIDTH_RE.sub("", str(q_l or "")).translate(_DASH_TRANS).lower()
-    desc_s = _ZERO_WIDTH_RE.sub("", str(desc_l_hit or "")).translate(_DASH_TRANS).lower()
+    desc_s = _ZERO_WIDTH_RE.sub("", str(desc_eff or "")).translate(_DASH_TRANS).lower()
     gl_s = _ZERO_WIDTH_RE.sub("", str(gl_l or "")).translate(_DASH_TRANS).lower()
     ev_s = _ZERO_WIDTH_RE.sub("", str(ev_title_l or "")).translate(_DASH_TRANS).lower()
     blob = f"{q_s} {desc_s} {gl_s} {ev_s}"
@@ -833,7 +1277,7 @@ def _b3_has_bad_desc_or_title_clause(
     blob_no_url = re.sub(r"https?://\S+", " url ", blob)
     if re.search(bad_pat, blob_no_url):
         return True
-    for fk, ft in (("q", q_l), ("gl", gl_l), ("ev", ev_title_l), ("desc", desc_l_hit)):
+    for fk, ft in (("q", q_l), ("gl", gl_l), ("ev", ev_title_l), ("desc", desc_eff)):
         if ft and not _b3_field_tpw_ok(
             ft,
             field_kind=fk,
@@ -966,7 +1410,9 @@ def b3_rows_rule_compatible(leg_yes_q: Mapping[str, Any], leg_no_q: Mapping[str,
                 qd_en = float(qd.get("end_ts") or 0.0)
             except (TypeError, ValueError):
                 return False
-            if qd_en > 0.0 and not _b3_window_dates_valid(q_l, gl_l, ds_l, ev_t_l, qd_st, qd_en, has_cr_txt=("creation of this market" in ds_l), is_close=qd_is_close):
+            _qd_dir_u = ("DOWN" if qd.get("is_downward") else "UP") if (qd_is_close or "is_downward" in qd) else str(qd.get("direction") or "").upper()
+            _has_cr_qd = ("creation of this market" in ds_l) or ("after market creation" in ds_l)
+            if qd_en > 0.0 and not _b3_window_dates_valid(q_l, gl_l, ds_l, ev_t_l, qd_st, qd_en, has_cr_txt=_has_cr_qd, is_close=qd_is_close, direction=_qd_dir_u):
                 return False
             y0_q, md0_q, y1_q, md1_q = 0, (0, 0), 0, (0, 0)
             if qd_en > 0.0:
@@ -977,7 +1423,6 @@ def b3_rows_rule_compatible(leg_yes_q: Mapping[str, Any], leg_no_q: Mapping[str,
                 if qd_st > 0.0:
                     _dts = datetime.fromtimestamp(qd_st + 21600.0, tz=_ny)
                     y0_q, md0_q = _dts.year, (_dts.month, _dts.day)
-            _qd_dir_u = ("DOWN" if qd.get("is_downward") else "UP") if (qd_is_close or "is_downward" in qd) else str(qd.get("direction") or "").upper()
             _qd_is_close_eff = bool(
                 qd_is_close
                 and not (
@@ -994,7 +1439,7 @@ def b3_rows_rule_compatible(leg_yes_q: Mapping[str, Any], leg_no_q: Mapping[str,
                 ds_l, gl_l, ev_t_l, q_l=q_raw, is_close=_qd_is_close_eff, direction=_qd_dir_u,
                 expected_strike=(_qd_k_v if _qd_k_v > 0.0 else None),
                 check_desc_strike=(_qd_k_v > 0.0),
-                y0=y0_q, md0=md0_q, y1=y1_q, md1=md1_q, has_cr_txt=("creation of this market" in ds_l),
+                y0=y0_q, md0=md0_q, y1=y1_q, md1=md1_q, has_cr_txt=_has_cr_qd,
             ):
                 return False
     def _row_of(qd: Mapping[str, Any]) -> str:
@@ -1105,7 +1550,7 @@ def b3_parse_pyth_close_direction(question: str, group_label: str = "") -> Optio
         r"\bon\s+or\s+(?:before|after)\b|"
         r"(?:\d(?:\.\d+)?\s*[kmbt]?\s*)\bor\s+(?:higher|above|more|greater|lower|below|less)\b(?!\s*(?:than\b|\$?-?\d))",
         " ",
-        f"{q_l.strip().rstrip('?')} {g_l}".replace("s&p", "spx"),
+        f"{_b3_canon_official_corp_names(q_l).strip().rstrip('?')} {g_l}".replace("s&p", "spx"),
     )
     if re.search(r"\b(?:or|and)\b|[,/;&?]", qg_chk):
         return None
@@ -1133,6 +1578,7 @@ def _b3_window_dates_valid(
     *,
     has_cr_txt: bool = False,
     is_close: bool = False,
+    direction: str = "",
 ) -> bool:
     if not (math.isfinite(m_end_ts) and m_end_ts > 0.0):
         return False
@@ -1151,10 +1597,27 @@ def _b3_window_dates_valid(
         _dt_st = datetime.fromtimestamp(m_start_ts + 21600.0, tz=_ny)
         _y0 = _dt_st.year
         _md0 = (_dt_st.month, _dt_st.day)
-    d_norm = re.sub(r"\b(?:during\s+(?:a\s+)?)?trading\s+session\s+of\b", "in", desc_l_hit)
+    desc_in = _b3_normalize_official_pm_desc(
+        desc_l_hit,
+        direction=(direction if not is_close else ""),
+        is_close=is_close,
+        y1=_y1,
+        md1=_md1,
+    )
+    d_norm = re.sub(r"\b(?:during\s+(?:a\s+)?)?trading\s+session\s+of\b", "in", desc_in)
     if not is_close:
         d_norm = _b3_mask_desc(d_norm, _y0, _md0, _y1, _md1, has_cr_txt=has_cr_txt)
-    for idx_src, _chk_s in enumerate((f"{q_l} {gl_l}", d_norm, ev_title_l)):
+    ev_norm = ev_title_l
+    qgl_norm = f"{q_l} {gl_l}"
+    if not is_close:
+        def _mask_week_of(mm: re.Match[str]) -> str:
+            return " " if _b3_pyth_window_matches_end(True, mm.group(1), mm.group(2), mm.group(3), _y1, _md1) else mm.group(0)
+        _wk_re = re.compile(rf"\bweek\s+of\s+({_B3_M})\s+(\d{{1,2}})(?:,?\s*(20\d{{2}}))?\b", re.I)
+        qgl_norm = _wk_re.sub(_mask_week_of, qgl_norm)
+        ev_norm = _wk_re.sub(_mask_week_of, ev_norm)
+    if not is_close and _md1 == (12, 31) and (has_cr_txt or (_y0 == _y1 and _md0 == (1, 1))):
+        ev_norm = re.sub(rf"\bin\s+{_y1}\b", " ", ev_norm)
+    for idx_src, _chk_s in enumerate((qgl_norm, d_norm, ev_norm)):
         is_ev_title = (idx_src == 2)
         if _B3_H_RE.search(_chk_s):
             return False
@@ -1209,7 +1672,7 @@ def b3_enrich_pyth_rungs(ev: Mapping[str, Any], rungs: Sequence[Any], *, is_clos
     for r in rungs:
         m = by_mid.get(str(getattr(r, "market_id", "") or "").strip()) or {}
         m_desc = str(m.get("description") or "")
-        desc_l = f"{m_desc} {ev_desc}".strip().lower()
+        desc_l = (m_desc if (m_desc.strip() and m_desc.strip() == ev_desc.strip()) else f"{m_desc} {ev_desc}").strip().lower()
         q_str = str(getattr(r, "question", "") or m.get("question") or "")
         gl_str = str(m.get("groupItemTitle") or "")
         k_chk = parse_strike_from_text(q_str, gl_str)
@@ -1230,23 +1693,26 @@ def b3_enrich_pyth_rungs(ev: Mapping[str, Any], rungs: Sequence[Any], *, is_clos
             continue
         if not is_close and re.search(rf"\b(?:candle\s+['\"]?{'low' if r_dir=='UP' else 'high'}['\"]?|{'low' if r_dir=='UP' else 'high'}\s+of\s+any)\b", desc_l):
             continue
-        tz_tag = b3_extract_tz_tag(q_str, gl_str, ev_title, m_desc, ev_desc)
-        if tz_tag.startswith("CONFLICTING_TZ") or (is_close and tz_tag != "ET"):
-            continue
-        has_cr_txt = "creation of this market" in desc_l
         r_st = float(getattr(r, "start_ts", 0.0) or 0.0)
         r_en = float(getattr(r, "end_ts", 0.0) or 0.0)
-        if not _b3_window_dates_valid(q_str.lower(), gl_str.lower(), desc_l, ev_title.lower(), r_st, r_en, has_cr_txt=has_cr_txt, is_close=is_close):
-            continue
         from src.polymarket_research.riskless_protocol_v2_expansion import get_us_eastern_tz as _get_ny_e
         _ny_e = _get_ny_e()
-        _dte_e = datetime.fromtimestamp(r_en - 21600.0, tz=_ny_e)
-        _y1_e, _md1_e = _dte_e.year, (_dte_e.month, _dte_e.day)
+        _dte_e = datetime.fromtimestamp(r_en - 21600.0, tz=_ny_e) if r_en > 0.0 else None
+        _y1_e, _md1_e = (_dte_e.year, (_dte_e.month, _dte_e.day)) if _dte_e is not None else (0, (0, 0))
         if is_close or r_st <= 0.0:
             _y0_e, _md0_e = _y1_e, _md1_e
         else:
             _dts_e = datetime.fromtimestamp(r_st + 21600.0, tz=_ny_e)
             _y0_e, _md0_e = _dts_e.year, (_dts_e.month, _dts_e.day)
+        desc_sig_e = _b3_normalize_official_pm_desc(desc_l, direction=r_dir, is_close=is_close, y1=_y1_e, md1=_md1_e)
+        tz_tag = b3_extract_tz_tag(q_str, gl_str, ev_title, m_desc, ev_desc)
+        if is_close and tz_tag == "UNSPECIFIED" and desc_sig_e != desc_l:
+            tz_tag = b3_extract_tz_tag(q_str, gl_str, ev_title, desc_sig_e)
+        if tz_tag.startswith("CONFLICTING_TZ") or (is_close and tz_tag != "ET"):
+            continue
+        has_cr_txt = ("creation of this market" in desc_l) or ("after market creation" in desc_l)
+        if not _b3_window_dates_valid(q_str.lower(), gl_str.lower(), desc_l, ev_title.lower(), r_st, r_en, has_cr_txt=has_cr_txt, is_close=is_close, direction=r_dir):
+            continue
         if _b3_has_bad_desc_or_title_clause(desc_l, gl_str.lower(), ev_title.lower(), q_l=q_str, is_close=is_close, direction=r_dir, expected_strike=r_k, y0=_y0_e, md0=_md0_e, y1=_y1_e, md1=_md1_e, has_cr_txt=has_cr_txt):
             continue
         is_nr = bool(m.get("negRisk") if m.get("negRisk") is not None else ev_nr)
@@ -1260,7 +1726,7 @@ def b3_enrich_pyth_rungs(ev: Mapping[str, Any], rungs: Sequence[Any], *, is_clos
             c_tag = _b3_classify_cancel_tag(f"{q_str.lower()} {desc_l}", is_nr)
         rs = str(m.get("resolutionSource") or m.get("resolution_source") or ev_rs).strip()
         of = extract_resolution_authority_signature(SimpleNamespace(resolution_source=rs, description=desc_l)).upper()
-        dsig = _b3_compute_desc_rule_sig(desc_l, strike=r_k, strip_valid_dates=True)
+        dsig = _b3_compute_desc_rule_sig(desc_sig_e, strike=r_k, y0=_y0_e, md0=_md0_e, y1=_y1_e, md1=_md1_e, has_cr_txt=has_cr_txt, strip_valid_dates=True)
         for attr, val in (
             ("neg_risk", is_nr),
             ("neg_risk_market_id", nrm_id),
@@ -1353,8 +1819,6 @@ def b3_parse_hit_event_impl(
         q_l = q.lower()
         gl_l = gl.lower()
         desc_l_hit = f"{m.get('description') or ''} {ev.get('description') or ''}".lower()
-        if _b3_has_bad_desc_or_title_clause(desc_l_hit, gl_l, ev_title_l):
-            continue
         direction = b3_parse_barrier_direction(q, gl)
         if direction and re.search(rf"\b(?:candle\s+['\"]?{'low' if direction=='UP' else 'high'}['\"]?|{'low' if direction=='UP' else 'high'}\s+of\s+any)\b", desc_l_hit):
             continue
@@ -1414,7 +1878,7 @@ def b3_parse_hit_event_impl(
         elif m_end_ts != end_ts and ev_st_ts is not None and m_end_ts - 35 * 86400.0 <= ev_st_ts < m_end_ts:
             m_start_ts = max(m_end_ts - default_dur, ev_st_ts)
         has_m_start_date = bool(m.get("startDate"))
-        has_cr_txt = "creation of this market" in str(m.get("description") or "").lower()
+        has_cr_txt = ("creation of this market" in str(m.get("description") or "").lower()) or ("after market creation" in str(m.get("description") or "").lower())
         for is_created_at, m_st_raw in ((False, m.get("startDate")), (True, m.get("createdAt"))):
             if m_st_raw:
                 try:
@@ -1430,7 +1894,7 @@ def b3_parse_hit_event_impl(
                     pass
         if m_start_ts >= m_end_ts:
             continue
-        if not _b3_window_dates_valid(q_l, gl_l, desc_l_hit, ev_title_l, m_start_ts, m_end_ts, has_cr_txt=has_cr_txt, is_close=False):
+        if not _b3_window_dates_valid(q_l, gl_l, desc_l_hit, ev_title_l, m_start_ts, m_end_ts, has_cr_txt=has_cr_txt, is_close=False, direction=direction):
             continue
         from src.polymarket_research.riskless_protocol_v2_expansion import get_us_eastern_tz as _get_ny
         _ny = _get_ny()
@@ -1462,7 +1926,8 @@ def b3_parse_hit_event_impl(
             c_tag = _b3_classify_cancel_tag(f"{q_l} {desc_l_hit}", is_nr)
         m_rs = str(m.get("resolutionSource") or m.get("resolution_source") or ev.get("resolutionSource") or ev.get("resolution_source") or "").strip()
         oracle_feed = extract_resolution_authority_signature(SimpleNamespace(resolution_source=m_rs, description=desc_l_hit)).upper()
-        desc_rule_sig = _b3_compute_desc_rule_sig(desc_l_hit, strike=strike, y0=_y0, md0=_md0, y1=_y1, md1=_md1, has_cr_txt=has_cr_txt, strip_valid_dates=True)
+        desc_sig_in = _b3_normalize_polymarket_hit_desc(desc_l_hit, direction=direction, is_close=False, y1=_y1, md1=_md1)
+        desc_rule_sig = _b3_compute_desc_rule_sig(desc_sig_in, strike=strike, y0=_y0, md0=_md0, y1=_y1, md1=_md1, has_cr_txt=has_cr_txt, strip_valid_dates=True)
         rungs.append(
             rung_cls(
                 event_id=str(ev.get("id") or ""),

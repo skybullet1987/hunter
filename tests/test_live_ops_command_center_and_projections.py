@@ -16,6 +16,8 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+import tests  # noqa: F401
+
 import scripts.dominus_command_center as dcc
 import scripts.generate_full_throttle_dashboard as ft_dash
 import scripts.polymarket_daily_projections as pdp
@@ -451,8 +453,11 @@ class TestLiveOpsCommandCenterAuditFixes(unittest.TestCase):
             ):
                 (tmp / rel).mkdir(parents=True, exist_ok=True)
 
+            _cfg06 = json.loads((REPO_ROOT / "config/polymarket_strategy_and_risk.json").read_text(encoding="utf-8"))
+            _cfg06.setdefault("riskless_boxes", {})["enable_v8_ws_flash_split_overround"] = False
+            _cfg06["riskless_boxes"]["enable_wprune1_weather_maker_live"] = False
             (tmp / "config/polymarket_strategy_and_risk.json").write_text(
-                (REPO_ROOT / "config/polymarket_strategy_and_risk.json").read_text(encoding="utf-8"),
+                json.dumps(_cfg06, indent=2),
                 encoding="utf-8",
             )
             now_ts = time.time()
@@ -620,9 +625,14 @@ class TestLiveOpsCommandCenterAuditFixes(unittest.TestCase):
             ns["print"] = lambda s, *a, **k: captured.append(str(s))
             old_off = os.environ.get("DOMINUS_OFFLINE_PROBE")
             os.environ["DOMINUS_OFFLINE_PROBE"] = "1"
+            saved_src_mods = {k: v for k, v in sys.modules.items() if k == "src" or k.startswith("src.")}
             try:
                 exec(compile(probe_src, "<remote_probe_test>", "exec"), ns)
             finally:
+                for _k in [k for k in list(sys.modules.keys()) if k == "src" or k.startswith("src.")]:
+                    if _k not in saved_src_mods:
+                        sys.modules.pop(_k, None)
+                sys.modules.update(saved_src_mods)
                 if old_off is None:
                     os.environ.pop("DOMINUS_OFFLINE_PROBE", None)
                 else:
@@ -732,8 +742,15 @@ class TestLiveOpsCommandCenterAuditFixes(unittest.TestCase):
                 }),
                 encoding="utf-8",
             )
-            cache = dcc.SnapshotCache(host="kraken-finland", start_bg=False, local_root=str(tmp))
-            snap = cache.get(force=True)
+            saved_src_mods = {k: v for k, v in sys.modules.items() if k == "src" or k.startswith("src.")}
+            try:
+                cache = dcc.SnapshotCache(host="kraken-finland", start_bg=False, local_root=str(tmp))
+                snap = cache.get(force=True)
+            finally:
+                for _k in [k for k in list(sys.modules.keys()) if k == "src" or k.startswith("src.")]:
+                    if _k not in saved_src_mods:
+                        sys.modules.pop(_k, None)
+                sys.modules.update(saved_src_mods)
             self.assertNotIn("error", snap)
             a124 = snap["alpha124"]
             self.assertGreater(a124["rectifiable_count"], 10)
@@ -784,6 +801,23 @@ class TestLiveOpsCommandCenterAuditFixes(unittest.TestCase):
             self.assertIn("Rectifiable:", cli_txt)
             self.assertIn("S2_EXACT_TWAP_LOCK", cli_txt)
             self.assertIn("[RTDS OK -> 8/8]", cli_txt)
+
+
+_PM_DATA_ISO = None
+
+
+def setUpModule() -> None:
+    global _PM_DATA_ISO
+    import tests as _tests_pkg
+
+    _PM_DATA_ISO = _tests_pkg.PolymarketDataIsolation().enter()
+
+
+def tearDownModule() -> None:
+    global _PM_DATA_ISO
+    if _PM_DATA_ISO is not None:
+        _PM_DATA_ISO.exit()
+        _PM_DATA_ISO = None
 
 
 if __name__ == "__main__":

@@ -5,6 +5,7 @@ Dedicated M2 Unit Tests: R3 Pure-R0 Weather, Gas & Market Model Expansion + M1 F
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
 import json
 import sys
 import tempfile
@@ -16,6 +17,8 @@ from unittest.mock import patch
 REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
+
+import tests  # noqa: F401
 
 import src.polymarket_research.alpha_124_shadow_daemon as a124
 import src.polymarket_research.barrier_onetouch_svi_engine as bo
@@ -55,6 +58,13 @@ def _mk_book(
     )
 
 
+def _dyn_date(now_s: float, days_ahead: int = 5, with_year: bool = False) -> str:
+    dt = datetime.fromtimestamp(float(now_s) + float(days_ahead) * 86400.0, timezone.utc)
+    if with_year:
+        return f"{dt.strftime('%b')} {dt.day}, {dt.year}"
+    return f"{dt.strftime('%b')} {dt.day}"
+
+
 def _mk_canon(
     *,
     mid: str,
@@ -70,9 +80,16 @@ def _mk_canon(
     fee_bps: float = 0.0,
     start_ts: float | None = None,
     end_ts: float | None = None,
+    end_date_iso: str | None = None,
     uma_status: str = "",
 ) -> dls.CanonicalBinaryMarket:
     now_s = time.time()
+    eff_end = end_ts if end_ts is not None else now_s + 86400.0
+    eff_iso = (
+        end_date_iso
+        if end_date_iso is not None
+        else datetime.fromtimestamp(eff_end, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    )
     return dls.CanonicalBinaryMarket(
         market_id=mid,
         condition_id=f"0xc_{mid}",
@@ -104,8 +121,8 @@ def _mk_canon(
         min_order_size=5.0,
         tick_size=0.01,
         start_ts=start_ts if start_ts is not None else now_s - 3600.0,
-        end_ts=end_ts if end_ts is not None else now_s + 86400.0,
-        end_date_iso="2026-11-30T23:59:59Z",
+        end_ts=eff_end,
+        end_date_iso=eff_iso,
         sports_market_type="",
         sports_line=None,
         tags=(),
@@ -194,24 +211,25 @@ class TestM2PureR0Models(unittest.TestCase):
 
     def test_04_crypto_range_above_all_4_strict_zero_gap_identities_and_higher_range_bracket_parser(self) -> None:
         now_s = time.time()
+        d5 = _dyn_date(now_s, 5)
         desc_live = "Resolves based on Binance BTCUSDT 1m candle close closing price; if price falls exactly between two brackets it resolves to the higher range bracket."
         desc_close = "Resolves based on Binance BTCUSDT 1m candle close closing price."
         m_rng = _mk_canon(
-            mid="r_84_86", q="Will BTC be between $84,000 and $86,000 on Nov 25?", group_title="$84,000-$86,000",
+            mid="r_84_86", q=f"Will BTC be between $84,000 and $86,000 on {d5}?", group_title="$84,000-$86,000",
             desc=desc_live, neg_risk=True, nr_gid="nr_1", yt="y_84_86", nt="n_84_86", fee_bps=700.0, end_ts=now_s + 86400.0,
         )
         p_rng = dls.parse_strike_contract(m_rng)
         self.assertIsNotNone(p_rng)
         self.assertFalse(p_rng.upper_inclusive)
 
-        m_lt80 = _mk_canon(mid="lt80", q="Will BTC be below $80,000 on Nov 25?", desc=desc_close, neg_risk=True, nr_gid="nr_1", yt="y_lt80", nt="n_lt80", fee_bps=700.0, end_ts=now_s + 86400.0)
-        m_gt80 = _mk_canon(mid="gt80", q="Will BTC be above $80,000 on Nov 25?", desc=desc_close, neg_risk=True, nr_gid="nr_1", yt="y_gt80", nt="n_gt80", fee_bps=700.0, end_ts=now_s + 86400.0)
-        m_gt82 = _mk_canon(mid="gt82", q="Will BTC be above $82,000 on Nov 25?", desc=desc_close, neg_risk=True, nr_gid="nr_1", yt="y_gt82", nt="n_gt82", fee_bps=700.0, end_ts=now_s + 86400.0)
-        m_gt86 = _mk_canon(mid="gt86", q="Will BTC be above $86,000 on Nov 25?", desc=desc_close, neg_risk=True, nr_gid="nr_1", yt="y_gt86", nt="n_gt86", fee_bps=700.0, end_ts=now_s + 86400.0)
-        m_gte90 = _mk_canon(mid="gte90", q="Will BTC be at least $90,000 on Nov 25?", desc=desc_close, neg_risk=True, nr_gid="nr_1", yt="y_gte90", nt="n_gte90", fee_bps=700.0, end_ts=now_s + 86400.0)
-        m_gt90 = _mk_canon(mid="gt90", q="Will BTC be above $90,000 on Nov 25?", desc=desc_close, neg_risk=True, nr_gid="nr_1", yt="y_gt90", nt="n_gt90", fee_bps=700.0, end_ts=now_s + 86400.0)
+        m_lt80 = _mk_canon(mid="lt80", q=f"Will BTC be below $80,000 on {d5}?", desc=desc_close, neg_risk=True, nr_gid="nr_1", yt="y_lt80", nt="n_lt80", fee_bps=700.0, end_ts=now_s + 86400.0)
+        m_gt80 = _mk_canon(mid="gt80", q=f"Will BTC be above $80,000 on {d5}?", desc=desc_close, neg_risk=True, nr_gid="nr_1", yt="y_gt80", nt="n_gt80", fee_bps=700.0, end_ts=now_s + 86400.0)
+        m_gt82 = _mk_canon(mid="gt82", q=f"Will BTC be above $82,000 on {d5}?", desc=desc_close, neg_risk=True, nr_gid="nr_1", yt="y_gt82", nt="n_gt82", fee_bps=700.0, end_ts=now_s + 86400.0)
+        m_gt86 = _mk_canon(mid="gt86", q=f"Will BTC be above $86,000 on {d5}?", desc=desc_close, neg_risk=True, nr_gid="nr_1", yt="y_gt86", nt="n_gt86", fee_bps=700.0, end_ts=now_s + 86400.0)
+        m_gte90 = _mk_canon(mid="gte90", q=f"Will BTC be at least $90,000 on {d5}?", desc=desc_close, neg_risk=True, nr_gid="nr_1", yt="y_gte90", nt="n_gte90", fee_bps=700.0, end_ts=now_s + 86400.0)
+        m_gt90 = _mk_canon(mid="gt90", q=f"Will BTC be above $90,000 on {d5}?", desc=desc_close, neg_risk=True, nr_gid="nr_1", yt="y_gt90", nt="n_gt90", fee_bps=700.0, end_ts=now_s + 86400.0)
         # Non-strict K0 == 84 trap
-        m_gt84 = _mk_canon(mid="gt84", q="Will BTC be above $84,000 on Nov 25?", desc=desc_close, neg_risk=True, nr_gid="nr_1", yt="y_gt84", nt="n_gt84", fee_bps=700.0, end_ts=now_s + 86400.0)
+        m_gt84 = _mk_canon(mid="gt84", q=f"Will BTC be above $84,000 on {d5}?", desc=desc_close, neg_risk=True, nr_gid="nr_1", yt="y_gt84", nt="n_gt84", fee_bps=700.0, end_ts=now_s + 86400.0)
 
         cohort = [dls.parse_strike_contract(m) for m in (m_lt80, m_gt80, m_gt82, m_gt84, m_rng, m_gt86, m_gte90, m_gt90)]
         books = {
@@ -259,9 +277,11 @@ class TestM2PureR0Models(unittest.TestCase):
 
     def test_06_gas_r0_zero_aaa_scrape_calls_and_eu_diesel_ng_isolation(self) -> None:
         now_s = time.time()
-        m_ng_w = _mk_canon(mid="ng_w", q="Will Henry Hub natural gas hit $3.50 by Nov 23, 2026?", desc="Resolves via CME Henry Hub settlement at 2:30 PM ET.", src="https://www.cmegroup.com", yt="y_ngw", nt="n_ngw", fee_bps=400.0, end_ts=now_s + 4 * 86400.0)
-        m_ng_m = _mk_canon(mid="ng_m", q="Will Henry Hub natural gas hit $3.25 by Nov 30, 2026?", desc="Resolves via CME Henry Hub settlement at 2:30 PM ET.", src="https://www.cmegroup.com", yt="y_ngm", nt="n_ngm", fee_bps=400.0, end_ts=now_s + 11 * 86400.0)
-        m_eu = _mk_canon(mid="eu_d", q="Will European diesel hit $3.25 by Nov 30, 2026?", desc="Resolves via Platts European diesel settlement at 2:30 PM ET.", src="https://www.spglobal.com", yt="y_eud", nt="n_eud", fee_bps=400.0, end_ts=now_s + 11 * 86400.0)
+        d4 = _dyn_date(now_s, 4, with_year=True)
+        d11 = _dyn_date(now_s, 11, with_year=True)
+        m_ng_w = _mk_canon(mid="ng_w", q=f"Will Henry Hub natural gas hit $3.50 by {d4}?", desc="Resolves via CME Henry Hub settlement at 2:30 PM ET.", src="https://www.cmegroup.com", yt="y_ngw", nt="n_ngw", fee_bps=400.0, end_ts=now_s + 4 * 86400.0)
+        m_ng_m = _mk_canon(mid="ng_m", q=f"Will Henry Hub natural gas hit $3.25 by {d11}?", desc="Resolves via CME Henry Hub settlement at 2:30 PM ET.", src="https://www.cmegroup.com", yt="y_ngm", nt="n_ngm", fee_bps=400.0, end_ts=now_s + 11 * 86400.0)
+        m_eu = _mk_canon(mid="eu_d", q=f"Will European diesel hit $3.25 by {d11}?", desc="Resolves via Platts European diesel settlement at 2:30 PM ET.", src="https://www.spglobal.com", yt="y_eud", nt="n_eud", fee_bps=400.0, end_ts=now_s + 11 * 86400.0)
         books = {
             "y_ngw": _mk_book("y_ngw", "ng_w", [(0.58, 50.0)], fee_rate_bps=400.0, now_ts=now_s),
             "n_ngw": _mk_book("n_ngw", "ng_w", [(0.45, 50.0)], fee_rate_bps=400.0, now_ts=now_s),
@@ -279,29 +299,30 @@ class TestM2PureR0Models(unittest.TestCase):
 
     def test_07_wx_thresholds_vs_negrisk_and_asymmetric_void_rejection(self) -> None:
         now_s = time.time()
+        d5 = _dyn_date(now_s, 5)
         m_high_nr = _mk_canon(
-            mid="wxh_nr", q="Highest temperature in NYC on Nov 25: 50-51°F?", group_title="50-51°F",
+            mid="wxh_nr", q=f"Highest temperature in NYC on {d5}: 50-51°F?", group_title="50-51°F",
             desc="KLGA official temperature.", src="https://aviationweather.gov/data/metar/?id=KLGA",
             neg_risk=True, nr_gid="nr_h", yt="yh_50", nt="nh_50", fee_bps=500.0, end_ts=now_s + 86400.0,
         )
         m_low_lte_same_nr = _mk_canon(
-            mid="wxl_lte_nr", q="Lowest temperature in NYC on Nov 25 be 52°F or lower?",
+            mid="wxl_lte_nr", q=f"Lowest temperature in NYC on {d5} be 52°F or lower?",
             desc="KLGA official temperature.", src="https://aviationweather.gov/data/metar/?id=KLGA",
             neg_risk=True, nr_gid="nr_h", yt="yl_lte52_nr", nt="nl_lte52_nr", fee_bps=500.0, end_ts=now_s + 86400.0,
         )
         m_low_lte_50 = _mk_canon(
-            mid="wxl_lte_50", q="Lowest temperature in NYC on Nov 25 be 52°F or lower?",
+            mid="wxl_lte_50", q=f"Lowest temperature in NYC on {d5} be 52°F or lower?",
             desc="KLGA official temperature.", src="https://aviationweather.gov/data/metar/?id=KLGA",
             neg_risk=False, yt="yl_lte52", nt="nl_lte52", fee_bps=500.0, end_ts=now_s + 86400.0,
         )
         # Inverted direction void trap: Low(50_50) NO + High(NEGRISK_NO) YES => 0.5 + 0.0 = 0.5 < 1.0!
         m_low_50 = _mk_canon(
-            mid="wxl_50", q="Lowest temperature in NYC on Nov 25: 55-56°F?", group_title="55-56°F",
+            mid="wxl_50", q=f"Lowest temperature in NYC on {d5}: 55-56°F?", group_title="55-56°F",
             desc="KLGA official temperature.", src="https://aviationweather.gov/data/metar/?id=KLGA",
             neg_risk=False, yt="yl_55", nt="nl_55", fee_bps=500.0, end_ts=now_s + 86400.0,
         )
         m_high_gte_nr = _mk_canon(
-            mid="wxh_gte_nr", q="Highest temperature in NYC on Nov 25 be 50°F or higher?",
+            mid="wxh_gte_nr", q=f"Highest temperature in NYC on {d5} be 50°F or higher?",
             desc="KLGA official temperature.", src="https://aviationweather.gov/data/metar/?id=KLGA",
             neg_risk=True, nr_gid="nr_h", yt="yh_gte50", nt="nh_gte50", fee_bps=500.0, end_ts=now_s + 86400.0,
         )
@@ -521,10 +542,11 @@ class TestM2PureR0Models(unittest.TestCase):
 
     def test_11_v7_mbkt_negrisk_no_all_yes_void_trap_rejected(self) -> None:
         now_s = time.time()
+        d5 = _dyn_date(now_s, 5)
         desc = "Resolves by Binance BTCUSDT 1m candle close."
-        m_lt84 = _mk_canon(mid="nr_lt84", q="Will BTC be below $84,000 on Nov 25?", desc=desc, neg_risk=True, nr_gid="nr_void_g", yt="y_nr_lt84", nt="n_nr_lt84", end_ts=now_s + 86400.0)
-        m_rng = _mk_canon(mid="nr_rng", q="Will BTC be between $84,000 and $86,000 on Nov 25?", group_title="$84,000-$86,000", desc=desc + " if price falls exactly between two brackets it resolves to the higher range bracket.", neg_risk=True, nr_gid="nr_void_g", yt="y_nr_rng", nt="n_nr_rng", end_ts=now_s + 86400.0)
-        m_gte86 = _mk_canon(mid="nr_gte86", q="Will BTC be $86,000 or above on Nov 25?", desc=desc, neg_risk=True, nr_gid="nr_void_g", yt="y_nr_gte86", nt="n_nr_gte86", end_ts=now_s + 86400.0)
+        m_lt84 = _mk_canon(mid="nr_lt84", q=f"Will BTC be below $84,000 on {d5}?", desc=desc, neg_risk=True, nr_gid="nr_void_g", yt="y_nr_lt84", nt="n_nr_lt84", end_ts=now_s + 86400.0)
+        m_rng = _mk_canon(mid="nr_rng", q=f"Will BTC be between $84,000 and $86,000 on {d5}?", group_title="$84,000-$86,000", desc=desc + " if price falls exactly between two brackets it resolves to the higher range bracket.", neg_risk=True, nr_gid="nr_void_g", yt="y_nr_rng", nt="n_nr_rng", end_ts=now_s + 86400.0)
+        m_gte86 = _mk_canon(mid="nr_gte86", q=f"Will BTC be $86,000 or above on {d5}?", desc=desc, neg_risk=True, nr_gid="nr_void_g", yt="y_nr_gte86", nt="n_nr_gte86", end_ts=now_s + 86400.0)
         books = {
             "y_nr_lt84": _mk_book("y_nr_lt84", "nr_lt84", [(0.25, 50.0)], [(0.23, 50.0)], now_ts=now_s),
             "n_nr_lt84": _mk_book("n_nr_lt84", "nr_lt84", [(0.76, 50.0)], [(0.74, 50.0)], now_ts=now_s),
@@ -595,12 +617,14 @@ class TestM2PureR0Models(unittest.TestCase):
 
     def test_13_gas_r0_obs_mode_missing_win_start_and_contraction_negations(self) -> None:
         now_s = time.time()
+        d4 = _dyn_date(now_s, 4, with_year=True)
+        d11 = _dyn_date(now_s, 11, with_year=True)
         ver = uav.UniversalArbVerifier(uav.VerificationConfig(max_budget_usd=35.0, reconciled_nav_usd=263.94, now_ts=now_s))
 
-        # 1. Touch "hit ... by Nov 23" vs point-date "be above ... on Nov 30" -> []
-        m_touch = _mk_canon(mid="g_t", q="Will Henry Hub natural gas hit $3.50 by Nov 23, 2026?", desc="CME Henry Hub settlement.", src="https://www.cmegroup.com", yt="yt", nt="nt", fee_bps=400.0, end_ts=now_s + 4 * 86400.0)
+        # 1. Touch "hit ... by <d4>" vs point-date "be above ... on <d11>" -> []
+        m_touch = _mk_canon(mid="g_t", q=f"Will Henry Hub natural gas hit $3.50 by {d4}?", desc="CME Henry Hub settlement.", src="https://www.cmegroup.com", yt="yt", nt="nt", fee_bps=400.0, end_ts=now_s + 4 * 86400.0)
         object.__setattr__(m_touch, "start_ts", None)
-        m_pt = _mk_canon(mid="g_p", q="Will Henry Hub natural gas be above $3.25 on Nov 30, 2026?", desc="CME Henry Hub settlement.", src="https://www.cmegroup.com", yt="yp", nt="np", fee_bps=400.0, end_ts=now_s + 11 * 86400.0)
+        m_pt = _mk_canon(mid="g_p", q=f"Will Henry Hub natural gas be above $3.25 on {d11}?", desc="CME Henry Hub settlement.", src="https://www.cmegroup.com", yt="yp", nt="np", fee_bps=400.0, end_ts=now_s + 11 * 86400.0)
 
         # 2. "reach $3.80 by May 20, 2026" (start_ts=None) vs "reach $3.80 in May 2026" -> []
         m_by = _mk_canon(mid="g_by", q="Will US AAA regular gas reach $3.80 by May 20, 2026?", desc="AAA regular gas.", src="https://gasprices.aaa.com/", yt="yby", nt="nby", fee_bps=400.0, end_ts=now_s + 4 * 86400.0)
@@ -950,11 +974,12 @@ class TestM2PureR0Models(unittest.TestCase):
 
     def test_20_iter2_mbkt_cross_group_negrisk_no_partial_void_trap_and_positive_control(self) -> None:
         now_s = time.time()
+        d5 = _dyn_date(now_s, 5)
         desc = "Resolves based on Binance BTCUSDT 1m candle close closing price; if price falls exactly between two brackets it resolves to the higher range bracket."
         desc_c = "Resolves based on Binance BTCUSDT 1m candle close closing price."
-        m_nr1_rng = _mk_canon(mid="nr1_rng", q="Will BTC be between $84,000 and $86,000 on Nov 25?", group_title="$84,000-$86,000", desc=desc, neg_risk=True, nr_gid="nrm_1", yt="y_nr1_rng", nt="n_nr1_rng", fee_bps=0.0, end_ts=now_s + 86400.0)
-        m_nr2_gt80 = _mk_canon(mid="nr2_gt80", q="Will BTC be above $80,000 on Nov 25?", desc=desc_c, neg_risk=True, nr_gid="nrm_2", yt="y_nr2_gt80", nt="n_nr2_gt80", fee_bps=0.0, end_ts=now_s + 86400.0)
-        m_nr2_lt80 = _mk_canon(mid="nr2_lt80", q="Will BTC be below $80,000 on Nov 25?", desc=desc_c, neg_risk=True, nr_gid="nrm_2", yt="y_nr2_lt80", nt="n_nr2_lt80", fee_bps=0.0, end_ts=now_s + 86400.0)
+        m_nr1_rng = _mk_canon(mid="nr1_rng", q=f"Will BTC be between $84,000 and $86,000 on {d5}?", group_title="$84,000-$86,000", desc=desc, neg_risk=True, nr_gid="nrm_1", yt="y_nr1_rng", nt="n_nr1_rng", fee_bps=0.0, end_ts=now_s + 86400.0)
+        m_nr2_gt80 = _mk_canon(mid="nr2_gt80", q=f"Will BTC be above $80,000 on {d5}?", desc=desc_c, neg_risk=True, nr_gid="nrm_2", yt="y_nr2_gt80", nt="n_nr2_gt80", fee_bps=0.0, end_ts=now_s + 86400.0)
+        m_nr2_lt80 = _mk_canon(mid="nr2_lt80", q=f"Will BTC be below $80,000 on {d5}?", desc=desc_c, neg_risk=True, nr_gid="nrm_2", yt="y_nr2_lt80", nt="n_nr2_lt80", fee_bps=0.0, end_ts=now_s + 86400.0)
         bks = {
             "y_nr1_rng": _mk_book("y_nr1_rng", "nr1_rng", [(0.86, 100.0)], [(0.84, 100.0)], now_ts=now_s),
             "n_nr1_rng": _mk_book("n_nr1_rng", "nr1_rng", [(0.15, 100.0)], [(0.13, 100.0)], now_ts=now_s),
@@ -4773,9 +4798,10 @@ class TestM2PureR0Models(unittest.TestCase):
 
         # 3. V7_FRECHET_POLYTOPE_ARB & V7_MBKT_INTERVAL_PARTITION (Iter 16)
         desc_mb16 = "Resolves by Binance BTCUSDT 1m candle close at 12:00 PM ET."
-        m_mb16_rng = _mk_canon(mid="mb16_rng", q="Will BTC be between $84,000 and $86,000 on Nov 25?", group_title="$84,000-$86,000", desc=desc_mb16, neg_risk=True, nr_gid="nr_mb16_1", yt="ymb16_r", nt="nmb16_r", fee_bps=0.0, end_ts=now_s + 86400.0)
-        m_mb16_gt80 = _mk_canon(mid="mb16_gt80", q="Will BTC be above $80,000 on Nov 25?", desc=desc_mb16, neg_risk=True, nr_gid="nr_mb16_2", yt="ymb16_gt", nt="nmb16_gt", fee_bps=0.0, end_ts=now_s + 86400.0)
-        m_mb16_lt80 = _mk_canon(mid="mb16_lt80", q="Will BTC be below $80,000 on Nov 25?", desc=desc_mb16, neg_risk=True, nr_gid="nr_mb16_2", yt="ymb16_lt", nt="nmb16_lt", fee_bps=0.0, end_ts=now_s + 86400.0)
+        d5_16 = _dyn_date(now_s, 5)
+        m_mb16_rng = _mk_canon(mid="mb16_rng", q=f"Will BTC be between $84,000 and $86,000 on {d5_16}?", group_title="$84,000-$86,000", desc=desc_mb16, neg_risk=True, nr_gid="nr_mb16_1", yt="ymb16_r", nt="nmb16_r", fee_bps=0.0, end_ts=now_s + 86400.0)
+        m_mb16_gt80 = _mk_canon(mid="mb16_gt80", q=f"Will BTC be above $80,000 on {d5_16}?", desc=desc_mb16, neg_risk=True, nr_gid="nr_mb16_2", yt="ymb16_gt", nt="nmb16_gt", fee_bps=0.0, end_ts=now_s + 86400.0)
+        m_mb16_lt80 = _mk_canon(mid="mb16_lt80", q=f"Will BTC be below $80,000 on {d5_16}?", desc=desc_mb16, neg_risk=True, nr_gid="nr_mb16_2", yt="ymb16_lt", nt="nmb16_lt", fee_bps=0.0, end_ts=now_s + 86400.0)
         bks_mb16 = {
             "ymb16_r": _mk_book("ymb16_r", "mb16_rng", [(0.86, 100.0)], [(0.80, 100.0)], now_ts=now_s),
             "nmb16_r": _mk_book("nmb16_r", "mb16_rng", [(0.15, 100.0)], [(0.13, 100.0)], now_ts=now_s),
@@ -5163,9 +5189,10 @@ class TestM2PureR0Models(unittest.TestCase):
 
         # V7_MBKT / ZGAP / V7_FRECHET (Iter 17): ADV_MBKT_EV_TITLE, CANCEL_RESOLVES_NEITHER, fractional/half/push/tie/cents/unit parity
         desc_mb17 = "Resolves by Binance BTCUSDT 1m candle close at 12:00 PM ET."
-        m_mb17_rng = _mk_canon(mid="mb17_rng", q="Will BTC be between $84,000 and $86,000 on Nov 25?", group_title="$84,000-$86,000", desc=desc_mb17, neg_risk=True, nr_gid="nr_mb17_1", yt="ymb17_r", nt="nmb17_r", fee_bps=0.0, end_ts=now_s + 86400.0)
-        m_mb17_gt80 = _mk_canon(mid="mb17_gt80", q="Will BTC be above $80,000 on Nov 25?", desc=desc_mb17, neg_risk=True, nr_gid="nr_mb17_2", yt="ymb17_gt", nt="nmb17_gt", fee_bps=0.0, end_ts=now_s + 86400.0)
-        m_mb17_lt80 = _mk_canon(mid="mb17_lt80", q="Will BTC be below $80,000 on Nov 25?", desc=desc_mb17, neg_risk=True, nr_gid="nr_mb17_2", yt="ymb17_lt", nt="nmb17_lt", fee_bps=0.0, end_ts=now_s + 86400.0)
+        d5_17 = _dyn_date(now_s, 5)
+        m_mb17_rng = _mk_canon(mid="mb17_rng", q=f"Will BTC be between $84,000 and $86,000 on {d5_17}?", group_title="$84,000-$86,000", desc=desc_mb17, neg_risk=True, nr_gid="nr_mb17_1", yt="ymb17_r", nt="nmb17_r", fee_bps=0.0, end_ts=now_s + 86400.0)
+        m_mb17_gt80 = _mk_canon(mid="mb17_gt80", q=f"Will BTC be above $80,000 on {d5_17}?", desc=desc_mb17, neg_risk=True, nr_gid="nr_mb17_2", yt="ymb17_gt", nt="nmb17_gt", fee_bps=0.0, end_ts=now_s + 86400.0)
+        m_mb17_lt80 = _mk_canon(mid="mb17_lt80", q=f"Will BTC be below $80,000 on {d5_17}?", desc=desc_mb17, neg_risk=True, nr_gid="nr_mb17_2", yt="ymb17_lt", nt="nmb17_lt", fee_bps=0.0, end_ts=now_s + 86400.0)
         bks_mb17 = {
             "ymb17_r": _mk_book("ymb17_r", "mb17_rng", [(0.86, 100.0)], [(0.80, 100.0)], now_ts=now_s),
             "nmb17_r": _mk_book("nmb17_r", "mb17_rng", [(0.15, 100.0)], [(0.13, 100.0)], now_ts=now_s),
@@ -5214,7 +5241,7 @@ class TestM2PureR0Models(unittest.TestCase):
         # Unit parity mismatch in V7_MBKT (EUR vs USD)
         self.assertEqual(
             v7m.detect_m_bucket_interval_partition_arbs(
-                [_dc_replace(m_mb17_rng, question="Will BTC be between €84,000 and €86,000 on Nov 25?", group_item_title="€84,000-€86,000"), m_mb17_gt80, m_mb17_lt80],
+                [_dc_replace(m_mb17_rng, question=f"Will BTC be between €84,000 and €86,000 on {d5_17}?", group_item_title="€84,000-€86,000"), m_mb17_gt80, m_mb17_lt80],
                 bks_mb17, verifier=ver_mb17, now_ts=now_s,
             ),
             [],
@@ -5265,7 +5292,7 @@ class TestM2PureR0Models(unittest.TestCase):
         self.assertEqual(
             r3.extract_crypto_range_above_zero_gap_pairs(
                 [
-                    _dc_replace(p_z_gt, market=_dc_replace(p_z_gt.market, question="Will BTC be above €80,000 on Nov 25?")),
+                    _dc_replace(p_z_gt, market=_dc_replace(p_z_gt.market, question=f"Will BTC be above €80,000 on {d5_17}?")),
                     p_z_lt,
                 ],
                 bks_mb17, ver_mb17,
@@ -5617,9 +5644,10 @@ class TestM2PureR0Models(unittest.TestCase):
         # 3. V7_MBKT / ZGAP / V7_FRECHET (Iter 18): 50¢., 1/2, 50%, 25c, pro forma, post-split, globally, on-chain, vice versa,
         #    empty event_id 50_50, unknown non-boilerplate sentences, FRECHET_POS == 1 + MBKT_POS == 2
         desc_mb18 = "Resolves by Binance BTCUSDT 1m candle close at 12:00 PM ET."
-        m_mb18_rng = _mk_canon(mid="mb18_rng", q="Will BTC be between $84,000 and $86,000 on Nov 25?", group_title="$84,000-$86,000", desc=desc_mb18, neg_risk=True, nr_gid="nr_mb18_1", yt="ymb18_r", nt="nmb18_r", fee_bps=0.0, end_ts=now_s + 86400.0)
-        m_mb18_gt80 = _mk_canon(mid="mb18_gt80", q="Will BTC be above $80,000 on Nov 25?", desc=desc_mb18, neg_risk=True, nr_gid="nr_mb18_2", yt="ymb18_gt", nt="nmb18_gt", fee_bps=0.0, end_ts=now_s + 86400.0)
-        m_mb18_lt80 = _mk_canon(mid="mb18_lt80", q="Will BTC be below $80,000 on Nov 25?", desc=desc_mb18, neg_risk=True, nr_gid="nr_mb18_2", yt="ymb18_lt", nt="nmb18_lt", fee_bps=0.0, end_ts=now_s + 86400.0)
+        d5_18 = _dyn_date(now_s, 5)
+        m_mb18_rng = _mk_canon(mid="mb18_rng", q=f"Will BTC be between $84,000 and $86,000 on {d5_18}?", group_title="$84,000-$86,000", desc=desc_mb18, neg_risk=True, nr_gid="nr_mb18_1", yt="ymb18_r", nt="nmb18_r", fee_bps=0.0, end_ts=now_s + 86400.0)
+        m_mb18_gt80 = _mk_canon(mid="mb18_gt80", q=f"Will BTC be above $80,000 on {d5_18}?", desc=desc_mb18, neg_risk=True, nr_gid="nr_mb18_2", yt="ymb18_gt", nt="nmb18_gt", fee_bps=0.0, end_ts=now_s + 86400.0)
+        m_mb18_lt80 = _mk_canon(mid="mb18_lt80", q=f"Will BTC be below $80,000 on {d5_18}?", desc=desc_mb18, neg_risk=True, nr_gid="nr_mb18_2", yt="ymb18_lt", nt="nmb18_lt", fee_bps=0.0, end_ts=now_s + 86400.0)
         bks_mb18 = {
             "ymb18_r": _mk_book("ymb18_r", "mb18_rng", [(0.86, 100.0)], [(0.80, 100.0)], now_ts=now_s),
             "nmb18_r": _mk_book("nmb18_r", "mb18_rng", [(0.15, 100.0)], [(0.13, 100.0)], now_ts=now_s),
@@ -6335,9 +6363,10 @@ class TestM2PureR0Models(unittest.TestCase):
         # 3. V7_FRECHET & V7_MBKT (Iter 19): event_title="BTC 50%", cl_b qualifiers, Unicode fractions (⅛, ⅜),
         #    FRECHET_POS == 1 + MBKT_POS == 2
         desc_mb19 = "Resolves by Binance BTCUSDT 1m candle close at 12:00 PM ET."
-        m_mb19_rng = _mk_canon(mid="mb19_rng", q="Will BTC be between $84,000 and $86,000 on Nov 25?", group_title="$84,000-$86,000", desc=desc_mb19, neg_risk=True, nr_gid="nr_mb19_1", yt="ymb19_r", nt="nmb19_r", fee_bps=0.0, end_ts=now_s + 86400.0)
-        m_mb19_gt80 = _mk_canon(mid="mb19_gt80", q="Will BTC be above $80,000 on Nov 25?", desc=desc_mb19, neg_risk=True, nr_gid="nr_mb19_2", yt="ymb19_gt", nt="nmb19_gt", fee_bps=0.0, end_ts=now_s + 86400.0)
-        m_mb19_lt80 = _mk_canon(mid="mb19_lt80", q="Will BTC be below $80,000 on Nov 25?", desc=desc_mb19, neg_risk=True, nr_gid="nr_mb19_2", yt="ymb19_lt", nt="nmb19_lt", fee_bps=0.0, end_ts=now_s + 86400.0)
+        d5_19 = _dyn_date(now_s, 5)
+        m_mb19_rng = _mk_canon(mid="mb19_rng", q=f"Will BTC be between $84,000 and $86,000 on {d5_19}?", group_title="$84,000-$86,000", desc=desc_mb19, neg_risk=True, nr_gid="nr_mb19_1", yt="ymb19_r", nt="nmb19_r", fee_bps=0.0, end_ts=now_s + 86400.0)
+        m_mb19_gt80 = _mk_canon(mid="mb19_gt80", q=f"Will BTC be above $80,000 on {d5_19}?", desc=desc_mb19, neg_risk=True, nr_gid="nr_mb19_2", yt="ymb19_gt", nt="nmb19_gt", fee_bps=0.0, end_ts=now_s + 86400.0)
+        m_mb19_lt80 = _mk_canon(mid="mb19_lt80", q=f"Will BTC be below $80,000 on {d5_19}?", desc=desc_mb19, neg_risk=True, nr_gid="nr_mb19_2", yt="ymb19_lt", nt="nmb19_lt", fee_bps=0.0, end_ts=now_s + 86400.0)
         bks_mb19 = {
             "ymb19_r": _mk_book("ymb19_r", "mb19_rng", [(0.86, 100.0)], [(0.80, 100.0)], now_ts=now_s),
             "nmb19_r": _mk_book("nmb19_r", "mb19_rng", [(0.15, 100.0)], [(0.13, 100.0)], now_ts=now_s),
@@ -6726,9 +6755,10 @@ class TestM2PureR0Models(unittest.TestCase):
             self.assertEqual(len(r3.extract_frechet_conjunction_candidates([mp1, mp2], bkp, ver_fr20, now_ts=now_s)), 1, fp_lbl)
 
         desc_mb20 = "Resolves by Binance BTCUSDT 1m candle close at 12:00 PM ET."
-        m_mb20_rng = _mk_canon(mid="mb20_rng", q="Will BTC be between $84,000 and $86,000 on Nov 25?", group_title="$84,000-$86,000", desc=desc_mb20, neg_risk=True, nr_gid="nr_mb20_1", yt="ymb20_r", nt="nmb20_r", fee_bps=0.0, end_ts=now_s + 86400.0)
-        m_mb20_gt80 = _mk_canon(mid="mb20_gt80", q="Will BTC be above $80,000 on Nov 25?", desc=desc_mb20, neg_risk=True, nr_gid="nr_mb20_2", yt="ymb20_gt", nt="nmb20_gt", fee_bps=0.0, end_ts=now_s + 86400.0)
-        m_mb20_lt80 = _mk_canon(mid="mb20_lt80", q="Will BTC be below $80,000 on Nov 25?", desc=desc_mb20, neg_risk=True, nr_gid="nr_mb20_2", yt="ymb20_lt", nt="nmb20_lt", fee_bps=0.0, end_ts=now_s + 86400.0)
+        d5_20 = _dyn_date(now_s, 5)
+        m_mb20_rng = _mk_canon(mid="mb20_rng", q=f"Will BTC be between $84,000 and $86,000 on {d5_20}?", group_title="$84,000-$86,000", desc=desc_mb20, neg_risk=True, nr_gid="nr_mb20_1", yt="ymb20_r", nt="nmb20_r", fee_bps=0.0, end_ts=now_s + 86400.0)
+        m_mb20_gt80 = _mk_canon(mid="mb20_gt80", q=f"Will BTC be above $80,000 on {d5_20}?", desc=desc_mb20, neg_risk=True, nr_gid="nr_mb20_2", yt="ymb20_gt", nt="nmb20_gt", fee_bps=0.0, end_ts=now_s + 86400.0)
+        m_mb20_lt80 = _mk_canon(mid="mb20_lt80", q=f"Will BTC be below $80,000 on {d5_20}?", desc=desc_mb20, neg_risk=True, nr_gid="nr_mb20_2", yt="ymb20_lt", nt="nmb20_lt", fee_bps=0.0, end_ts=now_s + 86400.0)
         bks_mb20 = {
             "ymb20_r": _mk_book("ymb20_r", "mb20_rng", [(0.86, 100.0)], [(0.80, 100.0)], now_ts=now_s),
             "nmb20_r": _mk_book("nmb20_r", "mb20_rng", [(0.15, 100.0)], [(0.13, 100.0)], now_ts=now_s),
@@ -7354,9 +7384,10 @@ class TestM2PureR0Models(unittest.TestCase):
         self.assertEqual(len(bo.detect_barrier_monotonicity_boxes(rows_b21_pos, fee_rate=0.0, max_box_cost_net=0.995, require_identity=True)), 1, "B3_19_DOGE_050_POS")
 
         desc_mb21 = "Resolves by Binance BTCUSDT 1m candle close at 12:00 PM ET."
-        m_mb21_rng = _mk_canon(mid="mb21_rng", q="Will BTC be between $84,000 and $86,000 on Nov 25?", group_title="$84,000-$86,000", desc=desc_mb21, neg_risk=True, nr_gid="nr_mb21_1", yt="ymb21_r", nt="nmb21_r", fee_bps=0.0, end_ts=now_s + 86400.0)
-        m_mb21_gt80 = _mk_canon(mid="mb21_gt80", q="Will BTC be above $80,000 on Nov 25?", desc=desc_mb21, neg_risk=True, nr_gid="nr_mb21_2", yt="ymb21_gt", nt="nmb21_gt", fee_bps=0.0, end_ts=now_s + 86400.0)
-        m_mb21_lt80 = _mk_canon(mid="mb21_lt80", q="Will BTC be below $80,000 on Nov 25?", desc=desc_mb21, neg_risk=True, nr_gid="nr_mb21_2", yt="ymb21_lt", nt="nmb21_lt", fee_bps=0.0, end_ts=now_s + 86400.0)
+        d5_21 = _dyn_date(now_s, 5)
+        m_mb21_rng = _mk_canon(mid="mb21_rng", q=f"Will BTC be between $84,000 and $86,000 on {d5_21}?", group_title="$84,000-$86,000", desc=desc_mb21, neg_risk=True, nr_gid="nr_mb21_1", yt="ymb21_r", nt="nmb21_r", fee_bps=0.0, end_ts=now_s + 86400.0)
+        m_mb21_gt80 = _mk_canon(mid="mb21_gt80", q=f"Will BTC be above $80,000 on {d5_21}?", desc=desc_mb21, neg_risk=True, nr_gid="nr_mb21_2", yt="ymb21_gt", nt="nmb21_gt", fee_bps=0.0, end_ts=now_s + 86400.0)
+        m_mb21_lt80 = _mk_canon(mid="mb21_lt80", q=f"Will BTC be below $80,000 on {d5_21}?", desc=desc_mb21, neg_risk=True, nr_gid="nr_mb21_2", yt="ymb21_lt", nt="nmb21_lt", fee_bps=0.0, end_ts=now_s + 86400.0)
         bks_mb21 = {
             "ymb21_r": _mk_book("ymb21_r", "mb21_rng", [(0.86, 100.0)], [(0.80, 100.0)], now_ts=now_s),
             "nmb21_r": _mk_book("nmb21_r", "mb21_rng", [(0.15, 100.0)], [(0.13, 100.0)], now_ts=now_s),
@@ -7844,7 +7875,7 @@ class TestM2PureR0Models(unittest.TestCase):
         self.assertIsNotNone(p_t30_23, "POS23_T30_2839_RANGE")
         self.assertEqual((p_t30_23.comparator, p_t30_23.strike_low, p_t30_23.strike_high, p_t30_23.lower_inclusive, p_t30_23.upper_inclusive), ("RANGE", 80000.0, 85000.0, True, False), "POS23_T30_2839_RANGE")
 
-        m_wx_min23 = _mk_canon(mid="wx_min23", q="Minimum temperature in NYC (KLGA) on Nov 25 be 40°F or higher?", desc="KLGA official.", src="https://aviationweather.gov/data/metar/?id=KLGA", yt="y_wm23", nt="n_wm23", end_ts=now_s + 86400.0)
+        m_wx_min23 = _mk_canon(mid="wx_min23", q=f"Minimum temperature in NYC (KLGA) on {_dyn_date(now_s, 5)} be 40°F or higher?", desc="KLGA official.", src="https://aviationweather.gov/data/metar/?id=KLGA", yt="y_wm23", nt="n_wm23", end_ts=now_s + 86400.0)
         self.assertEqual(dls.parse_weather_measurable_contract(m_wx_min23).metric_kind, "TEMP_LOW", "POS23_WX_MIN")
 
         fr23_pos_cases = (
@@ -8624,6 +8655,23 @@ class TestM2PureR0Models(unittest.TestCase):
         # L1105 decimal threshold in 2000.x-2099.x vs ISO date
         self.assertFalse(dls._is_unconditioned_outcome_fragment_dls("Resolves YES (at 2026.5) in ET."), "i8_2026_5_false")
         self.assertTrue(dls._is_unconditioned_outcome_fragment_dls("Resolves YES (on 2026-11-30) in ET."), "i8_2026_11_30_true")
+
+
+_PM_DATA_ISO = None
+
+
+def setUpModule() -> None:
+    global _PM_DATA_ISO
+    import tests as _tests_pkg
+
+    _PM_DATA_ISO = _tests_pkg.PolymarketDataIsolation().enter()
+
+
+def tearDownModule() -> None:
+    global _PM_DATA_ISO
+    if _PM_DATA_ISO is not None:
+        _PM_DATA_ISO.exit()
+        _PM_DATA_ISO = None
 
 
 if __name__ == "__main__":

@@ -25,7 +25,7 @@ Every real-money settled trade in `kraken-finland:/home/skybullet1987/quant_pipe
        - The loss or `live_riskless_anomalies` breach was caused or worsened by a **verifiable deterministic software defect** with zero tunable strategy degrees of freedom (e.g., HTTP/thread race condition, stale cancel-order state snapshot, unquarantined non-riskless sleeve, uncaught exception, API retry bug, decimal/fee calculation bug, or oracle data parsing bug).
        - **Action**:
          1. Patch the deterministic defect cleanly locally in `src/polymarket_research/...` (NEVER touch the 16 `protected_files` in `config/paa_autonomy_config.json`, NEVER touch disputed `umaResolutionStatus == "disputed"` positions per `D-001`, and NEVER run `pytest` on `kraken-finland` per `D-010`).
-         2. Rebuild all `<990 KB` LF bundles locally via `scripts/bundle_polymarket_all_in_one.py` and `scripts/bundle_polymarket_full_codebase.py`, verify `PermissionGate.inspect_candidate_diff == (True, [])`, and run local Windows `unittest` suites (`& "C:\Program Files\LibreOffice\program\python.exe" -m unittest ...`).
+         2. Rebuild LF bundles locally via `scripts/bundle_polymarket_all_in_one.py` and `scripts/bundle_polymarket_full_codebase.py` (unrestricted file size per `D-016`), verify `PermissionGate.inspect_candidate_diff == (True, [])`, and run local Windows `unittest` suites (`& "C:\Program Files\LibreOffice\program\python.exe" -m unittest ...`).
          3. Deploy atomically to `kraken-finland` via `& "C:\Program Files\LibreOffice\program\python.exe" scripts/deploy_polymarket_live.py --apply --skip-remote-pytest` and verify `--check` reports `0` diffs.
          4. Record `--verdict BUG_FIXED --classification PLUMBING_0_PARAM` (for settled trades) and re-run `audit_losing_trades.py --check` (`ALL_GOOD`, `0` losses, `0` anomalies).
      - **`PARAM_WFO_REQUIRED` (Numerical Strategy / Alpha / Risk Threshold Hypothesis — NEVER Auto-Tweak Live!)**:
@@ -66,7 +66,7 @@ For each item in `uninspected_losses` or `live_riskless_anomalies`:
      ```powershell
      & "C:\Program Files\LibreOffice\program\python.exe" C:\Users\Anton\source\repos\Dominus\audit_losing_trades.py --mark-audited <TRADE_ID> --verdict BUG_FIXED --classification PLUMBING_0_PARAM --notes "<what deterministic bug was fixed>"
      ```
-  2. Rebuild `<990 KB` LF bundles (`bundle_polymarket_all_in_one.py` + `bundle_polymarket_full_codebase.py`), verify `PermissionGate.inspect_candidate_diff == (True, [])`, run local Windows `unittest` suites, and deploy atomically with `--skip-remote-pytest` (`D-010`):
+  2. Rebuild LF bundles (`bundle_polymarket_all_in_one.py` + `bundle_polymarket_full_codebase.py`, unrestricted size per `D-016`), verify `PermissionGate.inspect_candidate_diff == (True, [])`, run local Windows `unittest` suites, and deploy atomically with `--skip-remote-pytest` (`D-010`):
      ```powershell
      & "C:\Program Files\LibreOffice\program\python.exe" C:\Users\Anton\source\repos\Dominus\scripts\deploy_polymarket_live.py --apply --skip-remote-pytest
      ```

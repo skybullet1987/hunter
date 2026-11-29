@@ -241,6 +241,7 @@ _FEE_TYPE_FALLBACK_RATES: Dict[str, Tuple[float, float]] = {
     "sports_fees_v2": (0.03, 1.0),
     "sports_fees_nfl_cfb_oct26": (0.03, 1.0),
     "sports_fees_v3": (0.05, 1.0),
+    "politics_elections_fees": (0.04, 1.0),
     "politics_fees": (0.04, 1.0),
     "finance_prices_fees": (0.04, 1.0),
     "tech_fees": (0.04, 1.0),
@@ -422,7 +423,7 @@ def extract_market_fee_params(market: Mapping[str, Any]) -> Tuple[float, float, 
         return r_ft, round(r_ft * 10_000.0, 4), e_ft
 
     if market.get("feesEnabled") is True:
-        return 0.04, 400.0, 1.0
+        return 0.05, 500.0, 1.0
 
     return 0.0, 0.0, 1.0
 

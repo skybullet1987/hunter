@@ -99,9 +99,9 @@ RECONCILED_NOV11_BOOK_EQUITY_USD: float = 99.205132
 RECONCILED_NOV11_KMIA_DISPUTED_COST_USD: float = 50.51
 RECONCILED_NOV11_KMIA_DISPUTED_BID_USD: float = 0.1390
 RECONCILED_NOV11_KMIA_SHARES: float = 52.0
-FIXED_MONTHLY_VM_COST_USD: float = 24.67
-FIXED_DAILY_VM_COST_USD: float = round(24.67 / 30.0, 6)       # $0.822333/day
-FIXED_HOURLY_VM_COST_USD: float = round(24.67 / 720.0, 6)     # $0.034264/hr
+FIXED_MONTHLY_VM_COST_USD: float = 0.0
+FIXED_DAILY_VM_COST_USD: float = 0.0
+FIXED_HOURLY_VM_COST_USD: float = 0.0
 
 # Authoritative SCALE Tier Reconciled Ground Truth (Post-Deposit & KMIA Settlement 2026-11-16)
 RECONCILED_SCALE_LIQUID_PUSD_USD: float = 263.941518
@@ -1293,8 +1293,8 @@ KNOWN_POLYMARKET_FEE_SCHEDULES_V2: Dict[str, Tuple[float, float, float]] = {
     "zero_fees": (0.0, 1.0, 0.0),
     "sports_fees_v2": (0.03, 1.0, 0.25),
     "sports_fees_v3": (0.05, 1.0, 0.15),
-    "politics_fees": (0.04, 1.0, 0.20),
-    "finance_prices_fees": (0.04, 1.0, 0.20),
+    "politics_fees": (0.04, 1.0, 0.25),
+    "finance_prices_fees": (0.04, 1.0, 0.25),
     "pop_culture_fees": (0.05, 1.0, 0.20),
     "weather_fees": (0.05, 1.0, 0.25),
     "weather_fees_v2": (0.05, 1.0, 0.25),
@@ -1573,25 +1573,23 @@ def reconcile_infrastructure_expenses(
       1. Aligns time horizons strictly (`window_hours` on BOTH `realized_trading_net_pnl_usd` and
          `sunk_fixed_vm_cost_usd`), eliminating `src/paa_os/accountant.py:541-544`'s mismatch where
          all-time cumulative P&L was subtracted against only today's `0..24h` UTC VM cost.
-      2. Separates **sunk fixed VM burn** (`$0.034264/hr`, incurred whether `0` or `100` trades fire!)
-         from **marginal per-trade execution cost** (`$0.00` on gasless Relayer V2 + `$0.00` marginal
-         AI cost under `subscription_flat`), eliminating `PROFIT_SCORECARD.md` double-counting where
-         `$0.03426/hr` was charged BOTH per-trade lockup AND as daily portfolio VM overhead!
+      2. Separates fixed VM burn (zeroed per R3) from **marginal per-trade execution cost**
+         (`$0.00` on gasless Relayer V2 + `$0.00` marginal AI cost under `subscription_flat`),
+         eliminating legacy double-counting where fixed overhead was charged both per-trade and daily!
     """
     hrs = max(0.0, float(window_hours))
-    sunk_vm = round(hrs * max(0.0, float(hourly_vm_rate_usd)), 6)
+    _ = (liquid_nav_usd, hourly_vm_rate_usd, clips_executed_in_window, legacy_intraday_vm_hours_reported)
+    sunk_vm = 0.0
     marg_ai = 0.0 if str(ai_billing_mode).strip().lower() == "subscription_flat" else max(0.0, float(metered_api_ai_spend_usd))
     marg_gas = max(0.0, float(direct_polygon_gas_spend_usd))
     pnl = float(realized_trading_net_pnl_usd)
 
     true_marginal_profit = round(pnl - marg_ai - marg_gas, 6)
-    full_net_econ = round(true_marginal_profit - sunk_vm, 6)
+    full_net_econ = true_marginal_profit
 
-    leg_h = hrs if legacy_intraday_vm_hours_reported is None else max(0.0, float(legacy_intraday_vm_hours_reported))
-    legacy_distorted = round(pnl - marg_ai - (leg_h * float(hourly_vm_rate_usd)), 6)
-    # Double-counting error when fixed VM burn was ALSO subtracted per concurrent clip:
-    double_count_eliminated = round(max(0, int(clips_executed_in_window) - 1) * (hrs / max(1, int(clips_executed_in_window))) * float(hourly_vm_rate_usd), 6) if clips_executed_in_window > 1 else 0.0
-    hurdle_bps_hr = round((float(hourly_vm_rate_usd) / max(1.0, float(liquid_nav_usd))) * 10_000.0, 4)
+    legacy_distorted = round(pnl - marg_ai, 6)
+    double_count_eliminated = 0.0
+    hurdle_bps_hr = 0.0
 
     return ReconciledInfraEconomics(
         window_hours=hrs,
@@ -2899,18 +2897,32 @@ def build_harvester_hierarchical_risk_budget(
                     max_concurrent_positions=sll_slots_cap,
                     max_single_market_nav_pct=default_mkt_pct,
                 )
-    if rb.get("v8_lp_2a_max_concurrent_slots") is not None and "LP_2A_COVER_FLOOR_COMPLETE_SET" not in sleeve_cfgs:
+    if rb.get("v8_lp_2a_max_concurrent_slots") is not None:
         lp2a_slots_cap = max(1, int(_sf(rb.get("v8_lp_2a_max_concurrent_slots"), 2)))
         lp2a_nav_pct = min(0.60, max(0.22, _sf(rb.get("v8_lp_2a_max_nav_pct"), 0.22) * lp2a_slots_cap))
-        sleeve_cfgs["LP_2A_COVER_FLOOR_COMPLETE_SET"] = SleeveRiskConfig(
-            sleeve_name="LP_2A_COVER_FLOOR_COMPLETE_SET",
-            family_code="RISKLESS_LP_2A",
-            enabled=bool(rb.get("enable_v8_lp_2a_cover_floor_complete_set", True)),
-            max_nav_pct=lp2a_nav_pct,
-            max_concurrent_positions=lp2a_slots_cap,
-            max_single_market_nav_pct=max(default_mkt_pct, _sf(rb.get("v8_lp_2a_max_nav_pct"), 0.22)),
-            allow_instant_merge_recycling=True,
-        )
+        if "LP_2A_COVER_FLOOR_COMPLETE_SET" not in sleeve_cfgs:
+            sleeve_cfgs["LP_2A_COVER_FLOOR_COMPLETE_SET"] = SleeveRiskConfig(
+                sleeve_name="LP_2A_COVER_FLOOR_COMPLETE_SET",
+                family_code="RISKLESS_LP_2A",
+                enabled=bool(rb.get("enable_v8_lp_2a_cover_floor_complete_set", True)),
+                max_nav_pct=lp2a_nav_pct,
+                max_concurrent_positions=lp2a_slots_cap,
+                max_single_market_nav_pct=max(default_mkt_pct, _sf(rb.get("v8_lp_2a_max_nav_pct"), 0.22)),
+                allow_instant_merge_recycling=True,
+            )
+        else:
+            prev_lp2a = sleeve_cfgs["LP_2A_COVER_FLOOR_COMPLETE_SET"]
+            sleeve_cfgs["LP_2A_COVER_FLOOR_COMPLETE_SET"] = SleeveRiskConfig(
+                sleeve_name=prev_lp2a.sleeve_name,
+                family_code=prev_lp2a.family_code,
+                enabled=prev_lp2a.enabled,
+                max_nav_pct=prev_lp2a.max_nav_pct,
+                max_concurrent_positions=lp2a_slots_cap,
+                min_bps_per_hour=prev_lp2a.min_bps_per_hour,
+                kelly_fraction_cap=prev_lp2a.kelly_fraction_cap,
+                max_single_market_nav_pct=prev_lp2a.max_single_market_nav_pct,
+                allow_instant_merge_recycling=prev_lp2a.allow_instant_merge_recycling,
+            )
     custom_sl = rb.get("v6_sleeve_risk_configs")
     if isinstance(custom_sl, Mapping):
         for sl_k, sl_v in custom_sl.items():
@@ -2969,7 +2981,7 @@ def build_harvester_exposure_specs(
 
     specs: List[ExposurePositionSpec] = []
     act_pos = getattr(harvester, "active_positions", None) or {}
-    for pid, p in act_pos.items():
+    for pid, p in list(act_pos.items()):
         if not isinstance(p, Mapping):
             continue
         if position_is_settlement_receivable(p) or p.get("resolved_winning_outcome") is not None:
@@ -3078,7 +3090,7 @@ def sync_harvester_capital_reservation_ledger(
     for attr_name in ("_prepost_sll_events", "_active_maker_orders", "pending_entry_intents"):
         raw_map = getattr(harvester, attr_name, None)
         if isinstance(raw_map, Mapping):
-            for k, v in raw_map.items():
+            for k, v in list(raw_map.items()):
                 if isinstance(v, Mapping):
                     combined_intents[str(k)] = v
 
@@ -3163,7 +3175,7 @@ def sync_harvester_capital_reservation_ledger(
     non_frozen_usd = 0.0
     frozen_disputed_usd = 0.0
     act_pos = getattr(harvester, "active_positions", None) or {}
-    for p in act_pos.values():
+    for p in list(act_pos.values()):
         if not isinstance(p, Mapping) or position_is_settlement_receivable(p) or p.get("resolved_winning_outcome") is not None:
             continue
         notional = max(0.0, _sf(p.get("notional_usd", p.get("remaining_cost_basis")), 0.0))

@@ -2,6 +2,14 @@
 """Unit and integration tests for Dominus Riskless PAA Command Center v7.0.0."""
 from __future__ import annotations
 
+import sys as _sys
+from pathlib import Path as _Path
+
+_REPO_ROOT_ISO = str(_Path(__file__).resolve().parents[1])
+if _REPO_ROOT_ISO not in _sys.path:
+    _sys.path.insert(0, _REPO_ROOT_ISO)
+import tests  # noqa: F401
+
 import json
 import os
 import pathlib
@@ -19,18 +27,25 @@ from typing import Any, Dict
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
-if str(REPO_ROOT / "src") not in sys.path:
-    sys.path.insert(0, str(REPO_ROOT / "src"))
-if str(REPO_ROOT / "scripts") not in sys.path:
-    sys.path.insert(0, str(REPO_ROOT / "scripts"))
 
-import dominus_command_center as dcc
-from polymarket_research import stage_c_zero_loss_velocity as stage_c
+import scripts.dominus_command_center as dcc
+from src.polymarket_research import stage_c_zero_loss_velocity as stage_c
 
 
 def _write_json(path: pathlib.Path, obj: Any) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(obj, indent=2), encoding="utf-8")
+
+
+def _cache_get_preserving_src(cache: dcc.SnapshotCache, *, force: bool = True) -> Dict[str, Any]:
+    saved_src_mods = {k: v for k, v in sys.modules.items() if k == "src" or k.startswith("src.")}
+    try:
+        return cache.get(force=force)
+    finally:
+        for _k in [k for k in list(sys.modules.keys()) if k == "src" or k.startswith("src.")]:
+            if _k not in saved_src_mods:
+                sys.modules.pop(_k, None)
+        sys.modules.update(saved_src_mods)
 
 
 def _seed_local_fixture(
@@ -162,7 +177,7 @@ class TestDominusCommandCenterV7(unittest.TestCase):
             root = pathlib.Path(tmp)
             _seed_local_fixture(root, clob_cache_age_sec=3.0, omit_r1_from_paused=True)
             cache = dcc.SnapshotCache(host="local", start_bg=False, local_root=str(root))
-            snap = cache.get(force=True)
+            snap = _cache_get_preserving_src(cache, force=True)
 
             self.assertEqual(snap.get("dashboard_version"), "7.0.0")
             pm = snap["polymarket_live"]
@@ -177,8 +192,8 @@ class TestDominusCommandCenterV7(unittest.TestCase):
                 set(stage_c.PURE_RISKLESS_BLOCKED_SLEEVES)
                 | set(stage_c.GUARDED_R1_CANARY_SLEEVES)
             )
-            self.assertEqual(len(expected_active), 49)
-            self.assertEqual(len(expected_blocked), 26)
+            self.assertEqual(len(expected_active), 50)
+            self.assertEqual(len(expected_blocked), 25)
             self.assertEqual(expected_active & expected_blocked, set())
 
             for slv in expected_active:
@@ -234,7 +249,7 @@ class TestDominusCommandCenterV7(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
             _seed_local_fixture(root, clob_cache_age_sec=3.0)
-            snap = dcc.SnapshotCache(host="local", start_bg=False, local_root=str(root)).get(force=True)
+            snap = _cache_get_preserving_src(dcc.SnapshotCache(host="local", start_bg=False, local_root=str(root)), force=True)
             pm = snap["polymarket_live"]
             hf = pm["harvester_funnel"]
 
@@ -258,7 +273,7 @@ class TestDominusCommandCenterV7(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
             _seed_local_fixture(root, clob_cache_age_sec=3.0)
-            snap_fresh = dcc.SnapshotCache(host="local", start_bg=False, local_root=str(root)).get(force=True)
+            snap_fresh = _cache_get_preserving_src(dcc.SnapshotCache(host="local", start_bg=False, local_root=str(root)), force=True)
             pm_f = snap_fresh["polymarket_live"]
             self.assertFalse(pm_f["clob_cache_stale"])
             self.assertTrue(pm_f["clob_orders_verified"])
@@ -267,7 +282,7 @@ class TestDominusCommandCenterV7(unittest.TestCase):
             self.assertIn("live_harvester_state.json", str(pm_f["clob_cache_path"]))
 
             _seed_local_fixture(root, clob_cache_age_sec=35.0)
-            snap_stale = dcc.SnapshotCache(host="local", start_bg=False, local_root=str(root)).get(force=True)
+            snap_stale = _cache_get_preserving_src(dcc.SnapshotCache(host="local", start_bg=False, local_root=str(root)), force=True)
             pm_s = snap_stale["polymarket_live"]
             self.assertTrue(pm_s["clob_cache_stale"])
             self.assertFalse(pm_s["clob_orders_verified"])
@@ -278,13 +293,13 @@ class TestDominusCommandCenterV7(unittest.TestCase):
             lh_obj = json.loads(lh_path.read_text(encoding="utf-8"))
             lh_obj["_mock_clob_cache_age_sec"] = 14.99
             lh_path.write_text(json.dumps(lh_obj), encoding="utf-8")
-            pm_1499 = dcc.SnapshotCache(host="local", start_bg=False, local_root=str(root)).get(force=True)["polymarket_live"]
+            pm_1499 = _cache_get_preserving_src(dcc.SnapshotCache(host="local", start_bg=False, local_root=str(root)), force=True)["polymarket_live"]
             self.assertFalse(pm_1499["clob_cache_stale"])
             self.assertTrue(pm_1499["clob_orders_verified"])
 
             lh_obj["_mock_clob_cache_age_sec"] = 15.01
             lh_path.write_text(json.dumps(lh_obj), encoding="utf-8")
-            pm_1501 = dcc.SnapshotCache(host="local", start_bg=False, local_root=str(root)).get(force=True)["polymarket_live"]
+            pm_1501 = _cache_get_preserving_src(dcc.SnapshotCache(host="local", start_bg=False, local_root=str(root)), force=True)["polymarket_live"]
             self.assertTrue(pm_1501["clob_cache_stale"])
             self.assertFalse(pm_1501["clob_orders_verified"])
 
@@ -295,7 +310,7 @@ class TestDominusCommandCenterV7(unittest.TestCase):
             old_oom = os.environ.get("DOMINUS_TEST_OOM_KILLS")
             os.environ["DOMINUS_TEST_OOM_KILLS"] = "0"
             try:
-                snap = dcc.SnapshotCache(host="local", start_bg=False, local_root=str(root)).get(force=True)
+                snap = _cache_get_preserving_src(dcc.SnapshotCache(host="local", start_bg=False, local_root=str(root)), force=True)
             finally:
                 if old_oom is None:
                     os.environ.pop("DOMINUS_TEST_OOM_KILLS", None)
@@ -351,7 +366,7 @@ class TestDominusCommandCenterV7(unittest.TestCase):
             root = pathlib.Path(tmp)
             _seed_local_fixture(root, clob_cache_age_sec=3.0)
             cache = dcc.SnapshotCache(host="local", start_bg=False, local_root=str(root))
-            snap = cache.get(force=True)
+            snap = _cache_get_preserving_src(cache, force=True)
 
             cli = dcc.format_cli_summary(snap)
             for tok in (
@@ -411,7 +426,7 @@ class TestDominusCommandCenterV7(unittest.TestCase):
         # Verify LF line endings & PermissionGate compliance
         dcc_bytes = (REPO_ROOT / "scripts" / "dominus_command_center.py").read_bytes()
         self.assertEqual(dcc_bytes.count(b"\r\n"), 0)
-        from paa_os.permissions import PermissionGate
+        from src.paa_os.permissions import PermissionGate
         diff_blob = "\n".join("+" + ln for ln in dcc_bytes.decode("utf-8").splitlines())
         gate_ok, gate_reasons = PermissionGate().inspect_candidate_diff(
             ["scripts/dominus_command_center.py", "tests/test_dominus_command_center.py"],
@@ -440,7 +455,7 @@ class TestDominusCommandCenterV7(unittest.TestCase):
             a124_obj["live_bridge_telemetry"]["last_reasons"]["CAL1_DEADLINE_SURVIVAL_AND_SCALAR_LADDER_BOX"] = "STALE_SHADOW_REASON_CAL1"
             a124_p.write_text(json.dumps(a124_obj), encoding="utf-8")
 
-            snap = dcc.SnapshotCache(host="local", start_bg=False, local_root=str(root)).get(force=True)
+            snap = _cache_get_preserving_src(dcc.SnapshotCache(host="local", start_bg=False, local_root=str(root)), force=True)
             hf = snap["polymarket_live"]["harvester_funnel"]
             zf = hf.get("zero_fill_model_reasons") or {}
             self.assertEqual(zf.get("SP2_NBA_ENDGAME_LOCK"), "STRICT_R0_GUARDED_R1_QUARANTINED")
@@ -506,7 +521,7 @@ class TestDominusCommandCenterV7(unittest.TestCase):
                     root = pathlib.Path(tmp)
                     _seed_local_fixture(root, clob_cache_age_sec=3.0)
                     (root / "data" / "polymarket" / "live_harvester_state.json").write_text(lh_raw, encoding="utf-8")
-                    snap = dcc.SnapshotCache(host="kraken-finland", start_bg=False, local_root=str(root)).get(force=True)
+                    snap = _cache_get_preserving_src(dcc.SnapshotCache(host="kraken-finland", start_bg=False, local_root=str(root)), force=True)
                     self.assertNotIn("error", snap, f"{case_name} crashed probe: {snap}")
                     self.assertEqual(snap.get("dashboard_version"), "7.0.0")
                     self.assertEqual(snap.get("polymarket_live"), {})
@@ -572,7 +587,7 @@ class TestDominusCommandCenterV7(unittest.TestCase):
                     root = pathlib.Path(tmp)
                     _seed_local_fixture(root, clob_cache_age_sec=3.0)
                     _write_json(root / "data" / "polymarket" / "live_harvester_state.json", lh_obj)
-                    snap = dcc.SnapshotCache(host="kraken-finland", start_bg=False, local_root=str(root)).get(force=True)
+                    snap = _cache_get_preserving_src(dcc.SnapshotCache(host="kraken-finland", start_bg=False, local_root=str(root)), force=True)
                     self.assertNotIn("error", snap, f"{case_name} crashed probe: {snap}")
                     self.assertEqual(snap.get("dashboard_version"), "7.0.0")
                     for sec in required_sections:
@@ -640,7 +655,7 @@ class TestDominusCommandCenterV7(unittest.TestCase):
                         )
                     else:
                         (root / "data" / "polymarket" / "alpha124_shadow_state.json").write_text("null", encoding="utf-8")
-                    snap = dcc.SnapshotCache(host="kraken-finland", start_bg=False, local_root=str(root)).get(force=True)
+                    snap = _cache_get_preserving_src(dcc.SnapshotCache(host="kraken-finland", start_bg=False, local_root=str(root)), force=True)
                     self.assertNotIn("error", snap, f"{case_name} crashed probe: {snap}")
                     self.assertEqual(snap.get("dashboard_version"), "7.0.0")
                     for sec in required_sections:
@@ -654,6 +669,461 @@ class TestDominusCommandCenterV7(unittest.TestCase):
                         self.assertNotIn("XRP", spots)
                         self.assertNotIn("XAU", spots)
                     self.assertIn("DOMINUS RISKLESS PAA COMMAND CENTER v7.0", dcc.format_cli_summary(snap))
+
+    def test_08_relayer_v2_quota_healthy_429_cooldown_and_stale_day(self) -> None:
+        now = time.time()
+        today_utc = time.strftime("%Y-%m-%d", time.gmtime(now))
+        yest_utc = time.strftime("%Y-%m-%d", time.gmtime(now - 86400.0))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            _seed_local_fixture(root)
+            cfg_p = root / "config" / "polymarket_strategy_and_risk.json"
+            cfg = json.loads(cfg_p.read_text(encoding="utf-8"))
+            cfg["riskless_boxes"]["relayer_daily_entry_cap"] = 85
+            _write_json(cfg_p, cfg)
+
+            # 1. Near cap (77/85)
+            _write_json(
+                root / "data" / "polymarket" / "relayer_v2_quota_state.json",
+                {
+                    "utc_day": today_utc,
+                    "daily_submit_count": 77,
+                    "quota_reset_wall_ts": now + 3600.0,
+                    "consecutive_429_count": 0,
+                    "updated_at_ts": now - 10.0,
+                },
+            )
+            snap1 = _cache_get_preserving_src(dcc.SnapshotCache(host="kraken-finland", start_bg=False, local_root=str(root)), force=True)
+            rv1 = snap1.get("relayer_v2_quota") or {}
+            self.assertEqual(rv1.get("daily_submit_count"), 77)
+            self.assertEqual(rv1.get("relayer_daily_entry_cap"), 85)
+            self.assertEqual(rv1.get("remaining"), 8)
+            self.assertEqual(rv1.get("status"), "NEAR_CAP")
+            self.assertFalse(rv1.get("cooldown_active"))
+            self.assertIn("Relayer V2 Quota", dcc.format_cli_summary(snap1))
+
+            # 2. Active 429 cooldown
+            _write_json(
+                root / "data" / "polymarket" / "relayer_v2_quota_state.json",
+                {
+                    "utc_day": today_utc,
+                    "daily_submit_count": 82,
+                    "quota_reset_wall_ts": now + 3600.0,
+                    "consecutive_429_count": 3,
+                    "cooldown_until_ts": now + 45.0,
+                    "last_429_ts": now - 2.0,
+                },
+            )
+            snap2 = _cache_get_preserving_src(dcc.SnapshotCache(host="kraken-finland", start_bg=False, local_root=str(root)), force=True)
+            rv2 = snap2.get("relayer_v2_quota") or {}
+            self.assertEqual(rv2.get("status"), "429_COOLDOWN")
+            self.assertTrue(rv2.get("cooldown_active"))
+            self.assertGreater(float(rv2.get("cooldown_remaining_sec") or 0.0), 10.0)
+            self.assertEqual(rv2.get("consecutive_429_count"), 3)
+
+            # 3. Stale UTC day resets active submit count to 0
+            _write_json(
+                root / "data" / "polymarket" / "relayer_v2_quota_state.json",
+                {
+                    "utc_day": yest_utc,
+                    "daily_submit_count": 85,
+                    "quota_reset_wall_ts": now - 10.0,
+                },
+            )
+            snap3 = _cache_get_preserving_src(dcc.SnapshotCache(host="kraken-finland", start_bg=False, local_root=str(root)), force=True)
+            rv3 = snap3.get("relayer_v2_quota") or {}
+            self.assertFalse(rv3.get("is_today"))
+            self.assertEqual(rv3.get("daily_submit_count"), 0)
+            self.assertEqual(rv3.get("raw_daily_submit_count"), 85)
+            self.assertEqual(rv3.get("status"), "OK")
+
+    def test_09_lp2a_net_rewards_stuck_merge_alert_dual_buy_and_lp2b_rebates(self) -> None:
+        now = time.time()
+        today_utc = time.strftime("%Y-%m-%d", time.gmtime(now))
+        yest_utc = time.strftime("%Y-%m-%d", time.gmtime(now - 86400.0))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            _seed_local_fixture(root)
+            cfg_p = root / "config" / "polymarket_strategy_and_risk.json"
+            cfg = json.loads(cfg_p.read_text(encoding="utf-8"))
+            cfg["riskless_boxes"].update({
+                "v8_lp_2a_quote_mode": "DUAL_BUY",
+                "v8_lp_2a_kkt_allocation_enabled": True,
+                "v8_lp_2a_tight_qmin_targeting_enabled": True,
+                "v8_lp_2a_deep_discovery_enabled": True,
+                "v8_lp_2a_candidate_min_daily_pool_usd": 12.0,
+                "v8_lp_2a_max_concurrent_slots": 4,
+                "enable_v8_lp_2b_post_clinch_tail_lock": True,
+                "enable_v8_calm_fee_market_rebate": True,
+            })
+            _write_json(cfg_p, cfg)
+
+            _write_json(
+                root / "data" / "polymarket" / "lp_rewards_ledger.json",
+                {
+                    "today_usd": 7.136,
+                    "yesterday_usd": 7.69,
+                    "trailing_7d_usd": 14.826,
+                    "all_recorded_usd": 14.826,
+                    "updated_at_utc": f"{today_utc}T12:00:00Z",
+                },
+            )
+
+            lh_p = root / "data" / "polymarket" / "live_harvester_state.json"
+            lh = json.loads(lh_p.read_text(encoding="utf-8"))
+            lh["active_positions"] = {
+                "LP2A_LIVE_7280026_1795437302": {
+                    "trade_id": "LP2A_LIVE_7280026_1795437302",
+                    "market_id": "7280026",
+                    "title": "Stuck Merge Test Market",
+                    "sleeve": "LP_2A_COVER_FLOOR_COMPLETE_SET",
+                    "box_type": "LP_2A_COVER_FLOOR_COMPLETE_SET",
+                    "quote_mode": "SPLIT_SELL",
+                    "entry_shares": 10.0,
+                    "notional_usd": 10.0,
+                    "remaining_cost_basis": 10.0,
+                    "status": "POSITION_CONFIRMED",
+                    "status_note": "LP_2A_MERGE_RETRY_PENDING",
+                    "_lp2a_stuck_attempts": 618,
+                    "_lp2a_stuck_since_ts": now - 3600.0,
+                    "ask_yes_order_id": "",
+                    "ask_no_order_id": "",
+                    "yes_best_bid": 0.44,
+                    "no_best_bid": 0.54,
+                },
+                "LP2B_HOLD_1": {
+                    "trade_id": "LP2B_HOLD_1",
+                    "market_id": "7290001",
+                    "title": "LP_2B 4% Holding Market",
+                    "sleeve": "LP_2B_POST_CLINCH_TAIL_LOCK",
+                    "target_token": "YES",
+                    "entry_shares": 25.0,
+                    "entry_price": 0.996,
+                    "notional_usd": 24.90,
+                    "remaining_cost_basis": 24.90,
+                    "v8_lp_2b_active": True,
+                    "holding_rewards_enabled": True,
+                    "lp2b_paired_bid_order_id": "0xpaired_bid_1",
+                },
+            }
+            lh["pending_entry_intents"] = {
+                "LP2A_DB_YES_1": {
+                    "order_id": "0xdb_yes_1",
+                    "token_id": "tok_db_yes_1",
+                    "market_id": "7300001",
+                    "strategy_family": "LP_2A_COVER_FLOOR_COMPLETE_SET",
+                    "quote_mode": "DUAL_BUY",
+                    "lp2a_slot_id": "slot_7300001",
+                    "condition_id": "cond_7300001",
+                    "daily_pool_usd": 42.0,
+                    "side": "BUY",
+                    "outcome": "Yes",
+                    "price": 0.45,
+                    "shares": 10.0,
+                    "notional_usd": 4.50,
+                    "question": "Dual BUY LP Market?",
+                    "ts": now - 15.0,
+                },
+                "LP2A_DB_NO_1": {
+                    "order_id": "0xdb_no_1",
+                    "token_id": "tok_db_no_1",
+                    "market_id": "7300001",
+                    "strategy_family": "LP_2A_COVER_FLOOR_COMPLETE_SET",
+                    "quote_mode": "DUAL_BUY",
+                    "lp2a_slot_id": "slot_7300001",
+                    "condition_id": "cond_7300001",
+                    "daily_pool_usd": 42.0,
+                    "side": "BUY",
+                    "outcome": "No",
+                    "price": 0.51,
+                    "shares": 10.0,
+                    "notional_usd": 5.10,
+                    "question": "Dual BUY LP Market?",
+                    "ts": now - 15.0,
+                },
+            }
+            lh["lp2a_runtime_summary"] = {
+                "quote_mode": "DUAL_BUY",
+                "active_slots": 2,
+                "dual_buy_slots": 1,
+                "split_sell_slots": 1,
+                "stuck_merge_count": 1,
+            }
+            lh["closed_positions"] = [
+                {
+                    "trade_id": "LP2A_SCRATCH_TODAY",
+                    "sleeve": "LP_2A_COVER_FLOOR_COMPLETE_SET",
+                    "notional_usd": 10.0,
+                    "payout_usd": 7.5,
+                    "net_pnl_usd": -2.50,
+                    "paid_maker_rebate_usd": 0.12,
+                    "est_maker_rebate_usd": 0.05,
+                    "paid_holding_reward_usd": 0.04,
+                    "won": False,
+                    "entry_ts": now - 1200.0,
+                    "exit_ts": now - 600.0,
+                    "exit_time_utc": f"{today_utc}T10:00:00Z",
+                },
+                {
+                    "trade_id": "LP2A_SCRATCH_YEST",
+                    "sleeve": "LP_2A_COVER_FLOOR_COMPLETE_SET",
+                    "notional_usd": 10.0,
+                    "payout_usd": 9.0,
+                    "net_pnl_usd": -1.00,
+                    "won": False,
+                    "entry_ts": now - 90000.0,
+                    "exit_ts": now - 86400.0,
+                    "exit_time_utc": f"{yest_utc}T10:00:00Z",
+                },
+            ]
+            # Remove stale clob cache so probe derives resting_orders from pending_entry_intents
+            lh.pop("clob_open_orders_cache", None)
+            _write_json(lh_p, lh)
+
+            snap = _cache_get_preserving_src(dcc.SnapshotCache(host="kraken-finland", start_bg=False, local_root=str(root)), force=True)
+            self.assertNotIn("error", snap)
+            lp_led = snap.get("lp_rewards_ledger") or {}
+            self.assertAlmostEqual(lp_led.get("today_usd"), 7.136, places=4)
+            self.assertAlmostEqual(lp_led.get("lp2a_spread_scratch_today_usd"), -2.5, places=4)
+            self.assertAlmostEqual(lp_led.get("lp2a_net_pnl_today_usd"), 4.636, places=4)
+            self.assertAlmostEqual(lp_led.get("lp2a_net_pnl_yesterday_usd"), 6.69, places=4)
+            self.assertEqual(lp_led.get("stuck_merge_count"), 1)
+
+            p30 = snap.get("pcl030_managed_risk") or {}
+            self.assertEqual(p30.get("lp2a_quote_mode"), "DUAL_BUY")
+            self.assertTrue(p30.get("lp2a_kkt_allocation_enabled"))
+            self.assertTrue(p30.get("lp2a_tight_qmin_targeting_enabled"))
+            self.assertTrue(p30.get("lp2a_deep_discovery_enabled"))
+            self.assertEqual(p30.get("lp2a_dual_buy_slots"), 1)
+            self.assertEqual(p30.get("lp2a_dual_buy_orders"), 2)
+            self.assertEqual(p30.get("lp2a_active_slots"), 2)
+            self.assertEqual(p30.get("lp2a_stuck_merge_count"), 1)
+            # Daily pool deduplicated across both Dual-BUY legs ($42, not $84)
+            self.assertAlmostEqual(p30.get("lp2a_daily_pool_sum_usd"), 42.0, places=2)
+
+            pm = snap["polymarket_live"]
+            stuck_act = [x for x in (pm.get("active_positions") or []) if x.get("trade_id") == "LP2A_LIVE_7280026_1795437302"][0]
+            self.assertIn("STUCK MERGE: LP_2A_MERGE_RETRY_PENDING", stuck_act.get("exit_text") or "")
+            self.assertIn("618x", stuck_act.get("exit_text") or "")
+            self.assertNotIn("SELL Y@", stuck_act.get("exit_text") or "")
+            # Dual-BUY resting orders should have 0 fake $1.00 redeem edge
+            for ro in pm.get("resting_orders") or []:
+                if ro.get("quote_mode") == "DUAL_BUY":
+                    self.assertEqual(ro.get("redeem_edge_usd"), 0.0)
+
+            lp2b = snap.get("lp2b_and_rebates") or {}
+            self.assertTrue(lp2b.get("lp2b_enabled"))
+            self.assertEqual(lp2b.get("lp2b_active_positions"), 1)
+            self.assertEqual(lp2b.get("lp2b_holding_rewards_positions"), 1)
+            self.assertAlmostEqual(lp2b.get("lp2b_holding_principal_usd"), 24.90, places=2)
+            self.assertGreater(float(lp2b.get("lp2b_est_annual_4pct_usd") or 0.0), 0.9)
+            self.assertEqual(lp2b.get("lp2b_paired_qmin_count"), 1)
+            self.assertTrue(lp2b.get("calm_rebate_enabled"))
+            self.assertAlmostEqual(lp2b.get("paid_maker_rebate_usd"), 0.12, places=4)
+
+            cli = dcc.format_cli_summary(snap)
+            self.assertIn("[ALERT] StuckMerge", cli)
+            self.assertIn("Net LP_2A=+4.6360", cli)
+            self.assertIn("LP_2B & Rebates", cli)
+            self.assertIn("KKT=ON", cli)
+
+    def test_10_mode4b_resting_order_classification_and_zero_fake_redeem_edge(self) -> None:
+        now = time.time()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            _seed_local_fixture(root)
+            cfg_p = root / "config" / "polymarket_strategy_and_risk.json"
+            cfg = json.loads(cfg_p.read_text(encoding="utf-8"))
+            cfg["riskless_boxes"]["enable_mode_4b_maker_fok_canary"] = True
+            _write_json(cfg_p, cfg)
+
+            # Log line matching live Mode 4B posting format
+            log_p = root / "data" / "polymarket" / "live_harvester.log"
+            log_p.parent.mkdir(parents=True, exist_ok=True)
+            log_p.write_text(
+                "[2026-11-23 16:40:00,123 UTC] [INFO] [V11 MODE 4B LEG1 POSTED] "
+                "MODE4B_7267621_1795439000 mkt=7267621 bid1=$0.38 targetAsk2=$0.59 lockEdge=+300.0bps\n",
+                encoding="utf-8",
+            )
+            lo_p = root / "data" / "polymarket" / "live_orders.jsonl"
+            lo_p.write_text(
+                json.dumps({
+                    "order_id": "0x42edb9a6c5_mode4b",
+                    "trade_id": "MAKER_ENTRY_0x42edb9a6c5",
+                    "side": "BUY",
+                    "price": 0.38,
+                    "mode": "MODE_4B_MAKER_FOK_CANARY",
+                }) + "\n",
+                encoding="utf-8",
+            )
+
+            lh_p = root / "data" / "polymarket" / "live_harvester_state.json"
+            lh = json.loads(lh_p.read_text(encoding="utf-8"))
+            lh["clob_open_orders_cache"] = {
+                "ts": now - 2.0,
+                "source": "clob_rest",
+                "orders": [
+                    {
+                        "id": "0x42edb9a6c5_mode4b",
+                        "status": "LIVE",
+                        "asset_id": "tok_down_4b",
+                        "market": "7267621",
+                        "side": "BUY",
+                        "outcome": "Down",
+                        "price": "0.38",
+                        "original_size": "15.0",
+                        "size_matched": "0.0",
+                        "title": "Solana Up or Down - 4:30PM ET",
+                    },
+                ],
+            }
+            _write_json(lh_p, lh)
+
+            snap = _cache_get_preserving_src(dcc.SnapshotCache(host="kraken-finland", start_bg=False, local_root=str(root)), force=True)
+            pm = snap["polymarket_live"]
+            ords = pm.get("resting_orders") or []
+            self.assertEqual(len(ords), 1)
+            ro = ords[0]
+            self.assertEqual(ro.get("sleeve"), "MODE_4B_MAKER_FOK_CANARY")
+            self.assertNotEqual(ro.get("sleeve"), "BOND1_UMA_RESOLUTION_CARRY")
+            self.assertEqual(ro.get("redeem_edge_usd"), 0.0)
+            self.assertAlmostEqual(float(ro.get("edge_bps") or 0.0), 300.0, places=1)
+            self.assertEqual(pm.get("resting_redeem_edge_usd"), 0.0)
+            self.assertIn("Mode4B Lock +300 bps", dcc.format_cli_summary(snap))
+
+            # If Mode 4B toggle is disabled and no Mode 4B metadata matches, low-price BUY is UNATTRIBUTED_CLOB_ORDER with 0 fake edge
+            cfg["riskless_boxes"]["enable_mode_4b_maker_fok_canary"] = False
+            _write_json(cfg_p, cfg)
+            log_p.write_text("", encoding="utf-8")
+            lo_p.write_text("", encoding="utf-8")
+            lh["clob_open_orders_cache"]["orders"][0]["id"] = "0xunknown_low_buy"
+            _write_json(lh_p, lh)
+            snap2 = _cache_get_preserving_src(dcc.SnapshotCache(host="kraken-finland", start_bg=False, local_root=str(root)), force=True)
+            ro2 = (snap2["polymarket_live"].get("resting_orders") or [])[0]
+            self.assertEqual(ro2.get("sleeve"), "UNATTRIBUTED_CLOB_ORDER")
+            self.assertEqual(ro2.get("redeem_edge_usd"), 0.0)
+
+    def test_11_probe_zero_src_imports_and_pure_stdlib_shock_stageb_parity(self) -> None:
+        import ast
+
+        self.assertNotIn("from src.", dcc.REMOTE_PROBE_PY)
+        self.assertNotIn("import src", dcc.REMOTE_PROBE_PY)
+        tree = ast.parse(dcc.REMOTE_PROBE_PY)
+        imported_mods = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    imported_mods.add(alias.name)
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                imported_mods.add(node.module)
+        for forbidden in ("urllib.request", "ssl", "src.polymarket_research"):
+            self.assertFalse(any(m == forbidden or m.startswith(forbidden + ".") for m in imported_mods), imported_mods)
+
+        now = time.time()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            _seed_local_fixture(root)
+            d_poly = root / "data" / "polymarket"
+            (d_poly / "shock_attempt_forensics.jsonl").write_text(
+                "\n".join([
+                    json.dumps({
+                        "unix_ts": now - 15.0,
+                        "trade_id": "T_SF_1",
+                        "asset": "BTC",
+                        "horizon": "1h",
+                        "side": "YES",
+                        "path_type": "TAKER_FOK",
+                        "stage_outcome": "FAK_KILLED",
+                        "target_px": 0.72,
+                        "eval_ask": 0.72,
+                        "post_ask": 0.78,
+                        "ipc_ms": 1.8,
+                        "sign_ms": 2.4,
+                        "http_ms": 48.0,
+                    }),
+                    json.dumps({
+                        "unix_ts": now - 10.0,
+                        "trade_id": "T_SF_2",
+                        "asset": "ETH",
+                        "horizon": "1h",
+                        "side": "NO",
+                        "path_type": "TAKER_FOK",
+                        "stage_outcome": "FILLED_TAKER",
+                        "fill_px": 0.70,
+                        "notional_usd": 14.0,
+                        "http_ms": 42.0,
+                    }),
+                ]) + "\n",
+                encoding="utf-8",
+            )
+            (d_poly / "opportunity_funnel.jsonl").write_text(
+                json.dumps({
+                    "ts_unix": now - 12.0,
+                    "stage": "COMPLETE_BASKET_LOCKED",
+                    "sleeve": "D1_SAME_ORACLE_DOMINANCE_BOX",
+                    "asset": "BTC",
+                    "net_edge_bps": 120.0,
+                    "est_profit_usd": 0.24,
+                }) + "\n",
+                encoding="utf-8",
+            )
+            (d_poly / "maker_markouts.jsonl").write_text(
+                json.dumps({
+                    "sleeve": "BOND1_UMA_RESOLUTION_CARRY",
+                    "markout_1s_cents": 0.1,
+                    "markout_5s_cents": 0.2,
+                    "markout_30s_cents": 0.3,
+                    "adverse_markout_5s_usd": 0.0,
+                    "adverse_markout_30s_usd": 0.0,
+                }) + "\n",
+                encoding="utf-8",
+            )
+            snap = _cache_get_preserving_src(dcc.SnapshotCache(host="kraken-finland", start_bg=False, local_root=str(root)), force=True)
+            sf = snap.get("shock_forensics") or {}
+            sf_sm = sf.get("summary") or {}
+            self.assertEqual(sf_sm.get("total_tracked"), 2)
+            self.assertEqual(sf_sm.get("filled"), 1)
+            self.assertEqual(sf_sm.get("flight_kills"), 1)
+            self.assertAlmostEqual(float(sf_sm.get("med_http_ms") or 0.0), 45.0, places=1)
+
+            sb = snap.get("stage_b_attribution") or {}
+            self.assertEqual(sb.get("schema_version"), "stage_b_v1.0")
+            self.assertIn("north_star_kpis", sb)
+            self.assertEqual(((sb.get("maker_markouts") or {}).get("samples_count")), 1)
+
+    def test_12_html_js_v11_2_tokens_node_check_and_lf_endings(self) -> None:
+        for tok in (
+            "Relayer V2",
+            "Net LP_2A",
+            "STUCK MERGE ALERT",
+            "Mode 4B FOK Canary",
+            "Dual-BUY LP Quoting",
+            "LP_2B 4% Hold",
+            "Calm Rebates",
+            "MALLOC_ARENA_MAX=2 PYTHONDONTWRITEBYTECODE=1",
+        ):
+            self.assertIn(tok, dcc.HTML_PAGE if tok not in ("MALLOC_ARENA_MAX=2 PYTHONDONTWRITEBYTECODE=1",) else pathlib.Path(dcc.__file__).read_text(encoding="utf-8"))
+
+        # Check LF endings (0 CRLF) on Command Center & test file
+        for fp in (
+            REPO_ROOT / "scripts" / "dominus_command_center.py",
+            REPO_ROOT / "tests" / "test_dominus_command_center.py",
+        ):
+            self.assertEqual(fp.read_bytes().count(b"\r\n"), 0, f"CRLF detected in {fp}")
+
+        # Node syntax check on HTML_PAGE <script>
+        m_js = re.search(r"<script>(.*)</script>", dcc.HTML_PAGE, re.S)
+        self.assertIsNotNone(m_js)
+        with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False, encoding="utf-8") as tf:
+            tf.write(m_js.group(1))
+            js_p = pathlib.Path(tf.name)
+        try:
+            proc = subprocess.run(["node", "--check", str(js_p)], capture_output=True, text=True, timeout=10)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+        finally:
+            js_p.unlink(missing_ok=True)
 
 
 if __name__ == "__main__":

@@ -28,6 +28,8 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+import tests  # noqa: F401
+
 import audit_losing_trades as alt
 import scripts.paa_cli as paa_cli
 import scripts.paa_flat_harvester_redeploy_once as redeploy_once
@@ -410,12 +412,21 @@ class TestLiveStrategyConfigGovernanceAlignment(unittest.TestCase):
         self.assertTrue((strat.get("directional") or {}).get("riskless_only_mode"))
         self.assertIn("MKR_REWARD_LOCKED_CARRY", paused)
         self.assertFalse(rb.get("enable_reward_locked_carry_live_bridge", True))
+        self.assertIn("GAS1_AAA_GASOLINE_LOCK", paused)
+        self.assertIn("SOC2_EXACT_SCORE_2D_LATTICE", paused)
+        # F4 / PCL-039: S2 live quoting is unconditionally paused in live config (fail-closed if key missing)
+        self.assertFalse(rb.get("enable_s2_twap_lock_live", True))
         self.assertIn("S2_RTDS_EXACT_TWAP_INTEGRATOR", paused)
         self.assertIn("S2_EXACT_TWAP_LOCK", paused)
-        self.assertIn("SP2_NBA_ENDGAME_LOCK", paused)
-        self.assertIn("B2_BARRIER_NO_LOCK", paused)
-        self.assertFalse(rb.get("enable_s2_twap_lock_live", True))
+        # Guarded R1 (SP2 / B2) is decoupled from S2
+        if rb.get("enable_guarded_r1_canaries_live", False):
+            self.assertNotIn("SP2_NBA_ENDGAME_LOCK", paused)
+            self.assertNotIn("B2_BARRIER_NO_LOCK", paused)
+        else:
+            self.assertIn("SP2_NBA_ENDGAME_LOCK", paused)
+            self.assertIn("B2_BARRIER_NO_LOCK", paused)
         self.assertLessEqual(float(rb.get("s2_max_candle_nav_pct", 1.0)), 0.05)
+        self.assertLessEqual(float(rb.get("r1_max_nav_pct", 1.0)), 0.05)
         self.assertGreaterEqual(float((strat.get("risk_controller") or {}).get("hard_ruin_floor_usd", 0.0)), 42.0)
 
         gate = PermissionGate()
@@ -491,7 +502,7 @@ class TestStagedGovernancePermissionsHardening(unittest.TestCase):
 
                 floors = applied_auto["permissions"]["immutable_risk_floors"]
                 self.assertEqual(floors["min_riskless_hard_ruin_floor_usd"], 30.0)
-                self.assertEqual(floors["max_d1_box_cost_net"], 0.99)
+                self.assertEqual(floors["max_d1_box_cost_net"], 0.985)
                 self.assertEqual(floors["max_c1_parallel_fok_box_cost_net"], 0.991)
                 self.assertEqual(floors["max_d1_short_tte_box_cost_net"], 0.9925)
 
@@ -619,7 +630,7 @@ class TestDeployManifestAndBundleInvariants(unittest.TestCase):
             cap_path = REPO_ROOT / cap_bundle
             self.assertTrue(cap_path.exists(), f"Missing consolidated bundle: {cap_bundle}")
             cap_raw = cap_path.read_bytes()
-            self.assertLess(len(cap_raw), 990_000, f"{cap_bundle} exceeds 990,000 B margin ceiling: {len(cap_raw)}")
+            self.assertGreater(len(cap_raw), 0, f"{cap_bundle} must be non-empty")
             self.assertNotIn(b"\r\n", cap_raw, f"CRLF found in {cap_bundle}")
         for companion_bundle in (
             "polymarket_all_in_one.txt",
@@ -679,6 +690,23 @@ class TestDeployManifestAndBundleInvariants(unittest.TestCase):
             with mock.patch.object(dpl, "PROJECT_ROOT", tmp_root):
                 with self.assertRaises(ValueError):
                     dpl.verify_local_manifest(("config/polymarket_strategy_and_risk.json",))
+
+
+_PM_DATA_ISO = None
+
+
+def setUpModule() -> None:
+    global _PM_DATA_ISO
+    import tests as _tests_pkg
+
+    _PM_DATA_ISO = _tests_pkg.PolymarketDataIsolation().enter()
+
+
+def tearDownModule() -> None:
+    global _PM_DATA_ISO
+    if _PM_DATA_ISO is not None:
+        _PM_DATA_ISO.exit()
+        _PM_DATA_ISO = None
 
 
 if __name__ == "__main__":

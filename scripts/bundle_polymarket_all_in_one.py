@@ -3,7 +3,7 @@
 bundle_polymarket_all_in_one.py
 Bundles all core Polymarket production daemons, execution engines, on-chain tools,
 Purged Walk-Forward Optimizer, forensic auditor, and config/systemd definitions
-into a single unified Python file strictly under 1,000,000 bytes (< 1 MB) with exact TOC line numbers.
+into a single unified Python file with exact TOC line numbers.
 """
 
 import ast
@@ -28,7 +28,7 @@ try:
 except Exception:
     _FORBIDDEN_DIFF_BYTES = ()
 
-# Ordered list of all Polymarket v3.9 production modules (< 1,000,000 bytes AST-invariant)
+# Ordered list of all Polymarket v3.9 production modules (AST-invariant)
 MODULES = [
     # 1. CENTRALIZED RISK & STRATEGY GOVERNANCE CONFIG + SYSTEMD PRODUCTION UNIT
     ("config/polymarket_risk_config.json", "Centralized Risk & Sizing Limits (Backward-Compatible Floor/Caps)"),
@@ -42,24 +42,24 @@ MODULES = [
     ("src/polymarket_research/polymarket_terminal_recorder.py", "Sub-ms Binance/Coinbase/Chainlink-TWAP Shock Detection & CLOB L2 SHM Recorder"),
     ("src/polymarket_research/deribit_svi_surface.py", "Deribit SVI Options Volatility Surface & Breeden-Litzenberger Engine"),
     # polymarket_paper_trader.py (legacy directional paper simulator, retired in RISKLESS_PAA)
-    # lives in polymarket_full_codebase_v4.py to keep this live production bundle strictly < 990,000 bytes.
+    # lives in polymarket_full_codebase_v4.py to keep this live production bundle focused on active runtime code.
 
     # 3. ON-CHAIN COLLATERAL (pUSD + USDC.e) & POSITION REDEMPTION
     ("src/polymarket_research/check_polymarket_balance.py", "Polygon pUSD + USDC.e Collateral Balance Checker"),
     ("src/polymarket_research/redeem_settled_positions.py", "CTF Settled Position Redemption Engine"),
     # setup_polymarket_account.py & verify_onchain_allowances.py (one-time account/allowance setup CLIs)
-    # live in polymarket_full_codebase_v4.py to keep this live production bundle strictly < 1,000,000 bytes.
+    # live in polymarket_full_codebase_v4.py to keep this live production bundle focused on active runtime code.
 
     # 4. AUTONOMOUS POST-TRADE FORENSICS & ZERO-LOOKAHEAD PURGED WALK-FORWARD OPTIMIZER
     ("audit_losing_trades.py", "Autonomous Post-Trade Forensic Auditor & Daemon Health Verifier"),
-    # ("scripts/honest_purged_wfo_optimizer.py", ...) relocated exclusively to polymarket_full_codebase_v4.py (CORE_V393_MODULES) to preserve >35 KB margin below the 990,000 B cap.
+    # ("scripts/honest_purged_wfo_optimizer.py", ...) relocated exclusively to polymarket_full_codebase_v4.py (CORE_V393_MODULES).
 ]
 
 _FUTURE_RE = re.compile(r"^(from\s+__future__\s+import\s+[^\n]+)$", flags=re.MULTILINE)
 
 
 def transform_module(rel_path: str, code: str) -> str:
-    """Deterministic AST-invariant text a source file contributes to the <1 MB bundle (verified by test_zero_trust_forensic_audit)."""
+    """Deterministic AST-invariant text a source file contributes to the unified bundle (verified by test_zero_trust_forensic_audit)."""
     if not rel_path.endswith(".py"):
         var_name = re.sub(r"[^0-9A-Za-z]", "_", Path(rel_path).name).upper()
         if rel_path.endswith(".json"):
@@ -660,7 +660,7 @@ def transform_module(rel_path: str, code: str) -> str:
         import keyword as _kw
         _ID1 = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
         _B63 = _ID1 + "_0123456789"
-        _RESERVED_BUILTIN_ALIASES = {f"Z{d}" for d in range(10)}
+        _RESERVED_BUILTIN_ALIASES = {f"Z{c}" for c in "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"}
         _KW_FORBID = set(_kw.kwlist) | set(getattr(_kw, "softkwlist", ())) | {"__"} | _RESERVED_BUILTIN_ALIASES
         _SHORT_POOL = list(_ID1) + [
             c1 + c2 for c1 in (_ID1 + "_") for c2 in _B63 if (c1 + c2) not in _KW_FORBID
@@ -1121,6 +1121,32 @@ def transform_module(rel_path: str, code: str) -> str:
             ("TypeError", "Z7"),
             ("RuntimeError", "Z8"),
             ("KeyError", "Z9"),
+            ("enumerate", "ZA"),
+            ("sorted", "ZB"),
+            ("frozenset", "ZC"),
+            ("float", "ZD"),
+            ("round", "ZE"),
+            ("dict", "ZF"),
+            ("list", "ZG"),
+            ("tuple", "ZH"),
+            ("bool", "ZI"),
+            ("range", "ZJ"),
+            ("TimeoutError", "ZK"),
+            ("AttributeError", "ZL"),
+            ("OSError", "ZM"),
+            ("IndexError", "ZN"),
+            ("staticmethod", "ZO"),
+            ("classmethod", "ZP"),
+            ("property", "ZQ"),
+            ("print", "ZR"),
+            ("str", "ZS"),
+            ("int", "ZT"),
+            ("len", "ZU"),
+            ("max", "ZV"),
+            ("min", "ZW"),
+            ("abs", "ZX"),
+            ("sum", "ZY"),
+            ("any", "ZZ"),
         )
         t_ba = ast.parse(compacted)
         all_ident_used: set[str] = set()
@@ -1184,6 +1210,90 @@ def transform_module(rel_path: str, code: str) -> str:
             compacted = cand_ba
     except Exception:
         pass
+    try:
+        t_sp = ast.parse(compacted)
+        sp_used: set[str] = set()
+        sp_parent: dict[int, ast.AST] = {}
+        for nd_p in ast.walk(t_sp):
+            if isinstance(nd_p, ast.Name):
+                sp_used.add(nd_p.id)
+            elif isinstance(nd_p, ast.arg):
+                sp_used.add(nd_p.arg)
+            elif isinstance(nd_p, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                sp_used.add(nd_p.name)
+            elif isinstance(nd_p, ast.Attribute):
+                sp_used.add(nd_p.attr)
+            for ch_p in ast.iter_child_nodes(nd_p):
+                sp_parent[id(ch_p)] = nd_p
+        sp_b = [ln.encode("utf-8") for ln in compacted.splitlines(keepends=True)]
+        str_occ: dict[str, list[tuple[int, int, int]]] = {}
+        for nd_s in ast.walk(t_sp):
+            if not (isinstance(nd_s, ast.Constant) and isinstance(nd_s.value, str)):
+                continue
+            s_val = nd_s.value
+            if len(s_val) < 8 or "\n" in s_val or "\r" in s_val:
+                continue
+            if nd_s.lineno != nd_s.end_lineno or nd_s.end_col_offset is None:
+                continue
+            par_s = sp_parent.get(id(nd_s))
+            if isinstance(par_s, (ast.JoinedStr, ast.FormattedValue, ast.Expr, ast.MatchValue)):
+                continue
+            r_s = nd_s.lineno - 1
+            lb_s = sp_b[r_s]
+            if any(fb in lb_s for fb in _FORBIDDEN_DIFF_BYTES):
+                continue
+            c0_s, c1_s = nd_s.col_offset, nd_s.end_col_offset
+            raw_s = lb_s[c0_s:c1_s]
+            if len(raw_s) < 10 or raw_s[:1] not in (b'"', b"'") or raw_s[-1:] != raw_s[:1]:
+                continue
+            if raw_s.startswith((b'"""', b"'''")):
+                continue
+            prv_c = lb_s[c0_s - 1 : c0_s] if c0_s > 0 else b""
+            nxt_c = lb_s[c1_s : c1_s + 1]
+            if prv_c in (b'"', b"'", b"\\") or nxt_c in (b'"', b"'", b"\\") or prv_c.isalnum() or prv_c == b"_" or nxt_c.isalnum() or nxt_c == b"_":
+                continue
+            try:
+                if ast.literal_eval(raw_s.decode("utf-8")) != s_val:
+                    continue
+            except Exception:
+                continue
+            str_occ.setdefault(s_val, []).append((r_s, c0_s, c1_s))
+        pool_syms = [
+            f"S{c}" for c in "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+            if f"S{c}" not in sp_used
+        ] + [
+            f"Q{c}" for c in "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+            if f"Q{c}" not in sp_used
+        ]
+        ranked_strs = []
+        for s_val, locs in str_occ.items():
+            lit_s = repr(s_val)
+            raw_tot = sum(c1 - c0 for _, c0, c1 in locs)
+            gain = raw_tot - len(locs) * 2 - (len(lit_s) + 4)
+            if len(locs) >= 4 and gain >= 32:
+                ranked_strs.append((gain, s_val, lit_s, locs))
+        ranked_strs.sort(key=lambda x: -x[0])
+        sp_hdr: list[str] = []
+        sp_edits: dict[int, list[tuple[int, int, bytes]]] = {}
+        for (_, _sv, lit_s, locs), sym in zip(ranked_strs, pool_syms):
+            sp_hdr.append(f"{sym}={lit_s}")
+            sym_b = sym.encode("ascii")
+            for r_s, c0_s, c1_s in locs:
+                sp_edits.setdefault(r_s, []).append((c0_s, c1_s, sym_b))
+        if sp_hdr and sp_edits:
+            for r_s, eds_s in sp_edits.items():
+                lb_s = sp_b[r_s]
+                last_c = 10**9
+                for c0_s, c1_s, rep_s in sorted(eds_s, key=lambda x: (x[0], x[1]), reverse=True):
+                    if c1_s <= last_c:
+                        lb_s = lb_s[:c0_s] + rep_s + lb_s[c1_s:]
+                        last_c = c0_s
+                sp_b[r_s] = lb_s
+            cand_sp = ";".join(sp_hdr) + "\n" + b"".join(sp_b).decode("utf-8")
+            compile(cand_sp, rel_path, "exec")
+            compacted = cand_sp
+    except Exception:
+        pass
     return compacted.rstrip("\n") + "\n"
 
 
@@ -1239,7 +1349,7 @@ def main():
 
     total_bytes = len(full_code.encode("utf-8"))
     compile(full_code, "polymarket_all_in_one.py", "exec")
-    assert total_bytes < 990_000, f"polymarket_all_in_one.py ({total_bytes:,} B) exceeds 990,000 B safety ceiling!"
+    # Owner Decision B (2026-11-27): Artificial 990 KB / 1 MB bundle size limit retired.
 
     OUTPUT_FILE.write_text(full_code, encoding="utf-8", newline="\n")
     OUTPUT_TXT_FILE.write_text(full_code, encoding="utf-8", newline="\n")

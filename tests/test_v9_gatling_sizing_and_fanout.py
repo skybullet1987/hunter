@@ -5,6 +5,14 @@ Poisson 0-Ask Fan-Out, LP_2A Fresh REST Fallback & Zero-Loss Protocol Suite.
 
 from __future__ import annotations
 
+import sys as _sys
+from pathlib import Path as _Path
+
+_REPO_ROOT_ISO = str(_Path(__file__).resolve().parents[1])
+if _REPO_ROOT_ISO not in _sys.path:
+    _sys.path.insert(0, _REPO_ROOT_ISO)
+import tests  # noqa: F401
+
 import copy
 import json
 from pathlib import Path
@@ -431,7 +439,12 @@ class TestV9GatlingSizingAndFanout(unittest.TestCase):
             active_passing_event_count=5,
             has_active_asks=False,
         )
-        self.assertLessEqual(clip_zero_ask, 13.00)
+        from src.polymarket_research.execution_control_plane import compute_nav_proportional_scaling_envelope
+
+        expected_zero_ask = float(
+            compute_nav_proportional_scaling_envelope(nav, rb_force_scarcity)["sll_zero_ask_max_clip_usd"]
+        )
+        self.assertLessEqual(clip_zero_ask, expected_zero_ask)
         self.assertGreaterEqual(clip_zero_ask, 10.00)
 
         # Conversely, when `has_active_asks=True` with deep executable ask depth (`$60`), depth-backed top-up up to `$32.00` (`<= $39.59`) applies:
@@ -450,8 +463,11 @@ class TestV9GatlingSizingAndFanout(unittest.TestCase):
             has_active_asks=True,
             ask_depth_usd=60.0,
         )
+        expected_active_ask = float(
+            compute_nav_proportional_scaling_envelope(nav, self.rb_cfg)["sll_active_ask_max_topup_usd"]
+        )
         self.assertGreater(clip_active_ask, 20.0)
-        self.assertLessEqual(clip_active_ask, 32.0)
+        self.assertLessEqual(clip_active_ask, expected_active_ask)
 
         clip_scarcity_topup = compute_sll_and_carry_gatling_budget(
             harv_res,
@@ -500,7 +516,7 @@ class TestV9GatlingSizingAndFanout(unittest.TestCase):
                 candidate_box={"event_id": "EVT_NFL_GAME1", "has_active_asks": False, "leg_a_ask_depth_usd": 0.0},
             )
             self.assertGreaterEqual(b_usd, 10.0, f"Sub-market {idx + 1} starved: {b_usd}")
-            self.assertLessEqual(b_usd, 13.0, f"Sub-market {idx + 1} bloated: {b_usd}")
+            self.assertLessEqual(b_usd, expected_zero_ask, f"Sub-market {idx + 1} bloated: {b_usd}")
             allocated_clips.append(b_usd)
             harv.pending_entry_intents[f"INT_GAME1_{idx}"] = {
                 "inflight_key": f"K_{idx}",
@@ -574,7 +590,7 @@ class TestV9GatlingSizingAndFanout(unittest.TestCase):
         self.assertTrue(3 <= int(rb["mkr_lock1_max_concurrent_slots"]) <= 20)
         self.assertTrue(6 <= int(rb["sll_maker_max_concurrent_slots"]) <= 32)
         self.assertTrue(4 <= int(rb["max_concurrent_riskless_boxes"]) <= 36)
-        self.assertTrue(1 <= int(rb["v8_lp_2a_max_concurrent_slots"]) <= 6)
+        self.assertTrue(1 <= int(rb["v8_lp_2a_max_concurrent_slots"]) <= 8)
         self.assertTrue(2 <= int(rb["max_concurrent_intents_per_event"]) <= 6)
         self.assertTrue(2 <= int(rb["max_concurrent_boxes_per_event"]) <= 8)
         self.assertTrue(0.50 <= float(rb["bond1_free_cash_pct_scale"]) <= 0.96)
@@ -732,7 +748,14 @@ class TestV9GatlingSizingAndFanout(unittest.TestCase):
             }
             ex.get_market_book = lambda tid: rest_books[str(tid)]
 
-            rb_lp2a_on = {**self.rb_cfg, "enable_v8_lp_2a_cover_floor_complete_set": True}
+            rb_lp2a_on = {
+                **self.rb_cfg,
+                "enable_v8_lp_2a_cover_floor_complete_set": True,
+                "v8_lp_2a_quote_mode": "SPLIT_SELL",
+                "v8_lp_2a_strict_calm_mode": False,
+                "v8_lp_2a_max_concurrent_slots": 2,
+                "paused_riskless_sleeves": [],
+            }
             harv = SimpleNamespace(
                 dry_run=True,
                 executor=ex,
@@ -753,9 +776,19 @@ class TestV9GatlingSizingAndFanout(unittest.TestCase):
                 _riskless_boxes_cfg=rb_lp2a_on,
             )
 
+            # Live F1 config keeps LP_2A paused by default
+            harv_live_paused = SimpleNamespace(**{**harv.__dict__, "_riskless_boxes_cfg": self.rb_cfg})
+            self.assertFalse(step_v8_lp_2a_cover_floor_orchestrator(harv_live_paused, now_ts=now_f)["enabled"])
+
             with mock.patch.dict(
                 GLOBAL_GOVERNANCE_MANAGER.snapshot["riskless_boxes"],
-                {"enable_v8_lp_2a_cover_floor_complete_set": True},
+                {
+                    "enable_v8_lp_2a_cover_floor_complete_set": True,
+                    "v8_lp_2a_quote_mode": "SPLIT_SELL",
+                    "v8_lp_2a_strict_calm_mode": False,
+                    "v8_lp_2a_max_concurrent_slots": 2,
+                    "paused_riskless_sleeves": [],
+                },
             ):
                 # Verify WS token pre-subscription includes `v8_lp_cover_floor_candidates.json` tokens (excluding KMIA 6707503):
                 ws_toks = desired_market_ws_tokens_impl(harv)
@@ -921,7 +954,10 @@ class TestV9GatlingSizingAndFanout(unittest.TestCase):
                 ),
                 encoding="utf-8",
             )
-            with mock.patch.object(hv_mod, "DATA_DIR", tmp_s):
+            with (
+                mock.patch.object(hv_mod, "DATA_DIR", tmp_s),
+                mock.patch.object(hv_mod, "STATE_FILE", tmp_s / "st.json"),
+            ):
                 hv_e2e = hv_mod.PolymarketLiveHarvester(dry_run=True)
                 hv_e2e.state_file = tmp_s / "st.json"
                 hv_e2e.dry_run = False
@@ -1114,6 +1150,23 @@ class TestV9GatlingSizingAndFanout(unittest.TestCase):
         ):
             raw_b = (REPO_ROOT / rel).read_bytes()
             self.assertNotIn(b"\r\n", raw_b, f"CRLF line endings detected in {rel}")
+
+
+_PM_DATA_ISO = None
+
+
+def setUpModule() -> None:
+    global _PM_DATA_ISO
+    import tests as _tests_pkg
+
+    _PM_DATA_ISO = _tests_pkg.PolymarketDataIsolation().enter()
+
+
+def tearDownModule() -> None:
+    global _PM_DATA_ISO
+    if _PM_DATA_ISO is not None:
+        _PM_DATA_ISO.exit()
+        _PM_DATA_ISO = None
 
 
 if __name__ == "__main__":

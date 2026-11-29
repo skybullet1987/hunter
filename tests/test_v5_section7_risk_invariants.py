@@ -63,6 +63,8 @@ for _opt_mod, _attrs in (
             setattr(_m, _k, _v)
         sys.modules[_opt_mod] = _m
 
+import tests  # noqa: F401
+
 from src.paa_os.permissions import PermissionGate
 from src.polymarket_research.holistic_strategy_governance import (
     DEFAULT_HOLISTIC_CONFIG,
@@ -1541,6 +1543,23 @@ class TestV5Section7RiskInvariants(unittest.TestCase):
                 self.assertEqual(h3.active_positions["MP2C_TKR_HTM"]["partner_held_token_id"], tok_b)
             finally:
                 hv_mod.DATA_DIR = orig_dd
+
+
+_PM_DATA_ISO = None
+
+
+def setUpModule() -> None:
+    global _PM_DATA_ISO
+    import tests as _tests_pkg
+
+    _PM_DATA_ISO = _tests_pkg.PolymarketDataIsolation().enter()
+
+
+def tearDownModule() -> None:
+    global _PM_DATA_ISO
+    if _PM_DATA_ISO is not None:
+        _PM_DATA_ISO.exit()
+        _PM_DATA_ISO = None
 
 
 if __name__ == "__main__":

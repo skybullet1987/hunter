@@ -1,3 +1,11 @@
+
+import sys as _sys
+from pathlib import Path as _Path
+
+_REPO_ROOT_ISO = str(_Path(__file__).resolve().parents[1])
+if _REPO_ROOT_ISO not in _sys.path:
+    _sys.path.insert(0, _REPO_ROOT_ISO)
+import tests  # noqa: F401
 import os
 import time
 from unittest.mock import MagicMock
@@ -2631,6 +2639,9 @@ def test_v42_d1_dominance_box_live_bridge_and_lifecycle(tmp_path, monkeypatch):
     assert mirror_data["by_sleeve"]["D1_SAME_ORACLE_DOMINANCE_BOX"]["win_rate_pct"] == 100.0
 
     # Verify M4 quarantine flag blocks /book burst while keeping M1 defensive maker cancel intact
+    import src.polymarket_research.deribit_svi_surface as _svi_mod
+    monkeypatch.setattr(_svi_mod.GLOBAL_SVI_ENGINE, "fetch_and_calibrate_sync", lambda *a, **kw: None)
+    monkeypatch.setattr(_svi_mod.GLOBAL_SVI_ENGINE, "_trigger_background_refresh", lambda *a, **kw: None)
     m4_book_fetches = []
     async def _track_fetch(url, timeout=3.0):
         if "T_Y_M4" in url or "T_N_M4" in url:

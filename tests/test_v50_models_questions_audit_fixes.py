@@ -16,6 +16,14 @@ Regression test suite for DOMINUS v5.0 `@models-questions-audit` audit fixes acr
 
 from __future__ import annotations
 
+import sys as _sys
+from pathlib import Path as _Path
+
+_REPO_ROOT_ISO = str(_Path(__file__).resolve().parents[1])
+if _REPO_ROOT_ISO not in _sys.path:
+    _sys.path.insert(0, _REPO_ROOT_ISO)
+import tests  # noqa: F401
+
 import asyncio
 import json
 from pathlib import Path
@@ -112,11 +120,13 @@ def _v8_book(
 
 class TestWave1And2QuestionAndVerifierFixes(unittest.TestCase):
     def test_context_dependent_subevent_disambiguation_and_fdv_vs_price(self) -> None:
+        from datetime import datetime, timedelta, timezone
+        fut_iso = (datetime.now(timezone.utc) + timedelta(days=5)).strftime("%Y-%m-%dT20:00:00Z")
         raw_events = [
             {
                 "id": "ev_cs_1",
                 "title": "NAVI vs FaZe - IEM Cologne",
-                "endDate": "2026-11-20T20:00:00Z",
+                "endDate": fut_iso,
                 "markets": [
                     {
                         "id": "m_cs_1",
@@ -125,14 +135,14 @@ class TestWave1And2QuestionAndVerifierFixes(unittest.TestCase):
                         "clobTokenIds": '["tcs1y", "tcs1n"]',
                         "outcomes": '["Yes", "No"]',
                         "enableOrderBook": True,
-                        "endDate": "2026-11-20T20:00:00Z",
+                        "endDate": fut_iso,
                     }
                 ],
             },
             {
                 "id": "ev_cs_2",
                 "title": "G2 vs Vitality - ESL Pro League",
-                "endDate": "2026-11-20T20:00:00Z",
+                "endDate": fut_iso,
                 "markets": [
                     {
                         "id": "m_cs_2",
@@ -141,14 +151,14 @@ class TestWave1And2QuestionAndVerifierFixes(unittest.TestCase):
                         "clobTokenIds": '["tcs2y", "tcs2n"]',
                         "outcomes": '["Yes", "No"]',
                         "enableOrderBook": True,
-                        "endDate": "2026-11-20T20:00:00Z",
+                        "endDate": fut_iso,
                     }
                 ],
             },
             {
                 "id": "ev_fdv",
                 "title": "MegaETH FDV 1 day after launch",
-                "endDate": "2026-11-22T20:00:00Z",
+                "endDate": fut_iso,
                 "markets": [
                     {
                         "id": "m_fdv_4b",
@@ -157,7 +167,7 @@ class TestWave1And2QuestionAndVerifierFixes(unittest.TestCase):
                         "clobTokenIds": '["tfdv1y", "tfdv1n"]',
                         "outcomes": '["Yes", "No"]',
                         "enableOrderBook": True,
-                        "endDate": "2026-11-22T20:00:00Z",
+                        "endDate": fut_iso,
                     },
                     {
                         "id": "m_fdv_8b",
@@ -166,7 +176,7 @@ class TestWave1And2QuestionAndVerifierFixes(unittest.TestCase):
                         "clobTokenIds": '["tfdv2y", "tfdv2n"]',
                         "outcomes": '["Yes", "No"]',
                         "enableOrderBook": True,
-                        "endDate": "2026-11-22T20:00:00Z",
+                        "endDate": fut_iso,
                     },
                 ],
             },

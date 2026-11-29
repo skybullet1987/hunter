@@ -1,5 +1,8 @@
 # DOMINUS v5.0 — Polymarket 13-Stage Latency Baseline, Bottleneck Audit & Economic Justification
 
+> [!NOTE]
+> **Historical Snapshot — Superseded by R3 / `D-010` / `D-016` / `D-017` / `PCL-039` (`2026-11-29`):** Preserved for historical Nov 11 latency profiling provenance (`$47.38` seed, `$24.67/mo` spec). Under active `PCL-039`, VM costs are excluded (`$0.00`, `D-017`) and `kraken-finland` host topology is fixed (`D-013`).
+
 - **Campaign**: DOMINUS v5.0 Supreme Profit & Operational Freedom — Phase 4 (Requirement R4 & Section 8)
 - **Author**: `@latency-arch` (Agent D — Polymarket Latency & Execution Architect)
 - **Generated**: `2026-11-11 UTC`

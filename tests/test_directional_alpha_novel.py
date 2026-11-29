@@ -5,15 +5,24 @@ Compatible with both `.venv` Python 3.12 and stdlib-only LibreOffice Python 3.12
 
 from __future__ import annotations
 
+import sys as _sys
+from pathlib import Path as _Path
+
+_REPO_ROOT_ISO = str(_Path(__file__).resolve().parents[1])
+if _REPO_ROOT_ISO not in _sys.path:
+    _sys.path.insert(0, _REPO_ROOT_ISO)
+import tests  # noqa: F401
+
 import json
 from pathlib import Path
 import sys
 import unittest
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-for _p in (str(REPO_ROOT / "src"), str(REPO_ROOT)):
-    if _p not in sys.path:
-        sys.path.insert(0, _p)
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+if str(REPO_ROOT / "src") not in sys.path:
+    sys.path.append(str(REPO_ROOT / "src"))
 
 from directional_alpha.novel_alpha_lab import (  # noqa: E402
     CausalTick,

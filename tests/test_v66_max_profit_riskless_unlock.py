@@ -14,6 +14,8 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 
+import tests  # noqa: F401
+
 class TestV66MaxProfitRisklessUnlock(unittest.IsolatedAsyncioTestCase):
     async def test_01_uma_discovery_4url_microbatch_and_300s_deep_sweep(self) -> None:
         from src.polymarket_research.alpha_124_shadow_daemon import Alpha124ShadowDaemon
@@ -79,11 +81,14 @@ class TestV66MaxProfitRisklessUnlock(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(calls), 12)
         self.assertNotIn("990001", daemon.uma_proposed_markets)
 
-        # >=300s pass: triggers full deep sweep again
+        # >=300s pass: triggers full deep sweep again; 990001 remains in 7200s dispute cooldown until t0 + 7250s
         calls.clear()
         disputed_flag["m1"] = False
         await daemon.discover_uma_proposed_markets(t0 + 305.0)
         self.assertGreaterEqual(len(calls), 28)
+        self.assertNotIn("990001", daemon.uma_proposed_markets)
+        calls.clear()
+        await daemon.discover_uma_proposed_markets(t0 + 7250.0)
         self.assertIn("990001", daemon.uma_proposed_markets)
 
     def test_02_live_sleeve_attribution_remap_and_epoch_watermarks(self) -> None:
@@ -105,7 +110,7 @@ class TestV66MaxProfitRisklessUnlock(unittest.IsolatedAsyncioTestCase):
                 "notional_usd": 18.0,
                 "net_pnl_usd": 3.36,
                 "won": True,
-                "entry_ts": 1794600000.0 + i,
+                "entry_ts": 1795045201.0 + i,
             }
             for i in range(4)
         ] + [
@@ -304,7 +309,7 @@ class TestV66MaxProfitRisklessUnlock(unittest.IsolatedAsyncioTestCase):
         v_early = check_strict_pure_riskless_candidate_gate(hv, s2_early, rb, is_maker=False)
         self.assertTrue(str(v_early).startswith("PURE_RISKLESS_S2_TWAP_LIVE_DISABLED:"), v_early)
 
-        # S2 per-candle budget cap: max($6.00, 5% NAV per LIVE_TRADING_MANDATE Section 5.2) -> $6.00 at $48 NAV, $12.00 at $240 NAV
+        # S2 per-candle budget cap: max($5.00, 3% NAV) -> $5.00 at $48 NAV, round(240 * s2_max_candle_nav_pct, 2) at $240 NAV
         hv_cap = MagicMock()
         hv_cap.dry_run = False
         hv_cap.enforce_gatling_sizing = True
@@ -314,7 +319,7 @@ class TestV66MaxProfitRisklessUnlock(unittest.IsolatedAsyncioTestCase):
         b_48 = maybe_cap_gatling_budget_sync(
             hv_cap, 20.0, 48.0, 0.0, "SINGLE_LEG_LOCK", "S2_EXACT_TWAP_LOCK", True, rb, override_legacy_cap=True
         )
-        self.assertAlmostEqual(b_48, 6.0, places=2)
+        self.assertAlmostEqual(b_48, 5.0, places=2)
         b_240 = maybe_cap_gatling_budget_sync(
             hv_cap, 50.0, 240.0, 0.0, "SINGLE_LEG_LOCK", "S2_EXACT_TWAP_LOCK", True, rb, override_legacy_cap=True
         )
@@ -390,17 +395,18 @@ class TestV66MaxProfitRisklessUnlock(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(is_verified_full_throttle_2leg_box(sp3_cand))
             self.assertIsNone(check_strict_pure_riskless_candidate_gate(hv, sp3_cand, rb, is_maker=False))
 
-        # Strict-R0 blocks B2_BARRIER_NO_LOCK (guarded R1) unconditionally
+        # Strict-R0 blocks B2_BARRIER_NO_LOCK (guarded R1) unconditionally when guarded R1 canaries are disabled
+        rb_strict_r0 = {**rb, "enable_guarded_r1_canaries_live": False}
         b2_late = {
             "box_type": "SINGLE_LEG_LOCK",
             "sleeve_source": "B2_BARRIER_NO_LOCK",
             "p_model": 0.9995,
             "rem_sec": 600.0,
         }
-        v_b2_late = check_strict_pure_riskless_candidate_gate(hv, b2_late, rb, is_maker=False)
+        v_b2_late = check_strict_pure_riskless_candidate_gate(hv, b2_late, rb_strict_r0, is_maker=False)
         self.assertTrue(str(v_b2_late).startswith("PURE_RISKLESS_GUARDED_R1_CANARY_BLOCKED:"), v_b2_late)
         b2_early = {**b2_late, "rem_sec": 3600.0}
-        v_b2_early = check_strict_pure_riskless_candidate_gate(hv, b2_early, rb, is_maker=False)
+        v_b2_early = check_strict_pure_riskless_candidate_gate(hv, b2_early, rb_strict_r0, is_maker=False)
         self.assertTrue(str(v_b2_early).startswith("PURE_RISKLESS_GUARDED_R1_CANARY_BLOCKED:"), v_b2_early)
 
         # BOND3 post-event carry passes strict pure-riskless gate with deterministic_clinch_verified=True
@@ -851,6 +857,23 @@ class TestV66MaxProfitRisklessUnlock(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(ev_small.is_set())
         self.assertEqual(hv._maker_anchor_preempt_reasons.get("BOND1_MKR_SMALL"), "EQUITY_STEP_UP_UPSIZE")
         self.assertFalse(ev_full.is_set())
+
+
+_PM_DATA_ISO = None
+
+
+def setUpModule() -> None:
+    global _PM_DATA_ISO
+    import tests as _tests_pkg
+
+    _PM_DATA_ISO = _tests_pkg.PolymarketDataIsolation().enter()
+
+
+def tearDownModule() -> None:
+    global _PM_DATA_ISO
+    if _PM_DATA_ISO is not None:
+        _PM_DATA_ISO.exit()
+        _PM_DATA_ISO = None
 
 
 if __name__ == "__main__":

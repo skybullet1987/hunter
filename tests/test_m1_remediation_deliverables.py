@@ -1,3 +1,11 @@
+
+import sys as _sys
+from pathlib import Path as _Path
+
+_REPO_ROOT_ISO = str(_Path(__file__).resolve().parents[1])
+if _REPO_ROOT_ISO not in _sys.path:
+    _sys.path.insert(0, _REPO_ROOT_ISO)
+import tests  # noqa: F401
 import asyncio
 import json
 import sys
@@ -19,7 +27,10 @@ class TestM1RemediationDeliverables(unittest.TestCase):
         import src.polymarket_research.riskless_protocol_v2_expansion as rp2_mod
 
         with tempfile.TemporaryDirectory() as tmp:
-            with mock.patch.object(hv_mod, "DATA_DIR", Path(tmp)):
+            with (
+                mock.patch.object(hv_mod, "DATA_DIR", Path(tmp)),
+                mock.patch.object(hv_mod, "STATE_FILE", Path(tmp) / "live_harvester_state.json"),
+            ):
                 harv = hv_mod.PolymarketLiveHarvester(dry_run=True, allow_cli_concurrency=True)
                 harv.dry_run = False
                 harv.executor = SimpleNamespace(dry_run=False, client=object(), get_open_orders=lambda **kw: [])
@@ -198,7 +209,10 @@ class TestM1RemediationDeliverables(unittest.TestCase):
 
         # 4e + 4b harvester gate: UNVERIFIED_D1_STRIKE_SOURCE and zero_fill_model_reasons
         with tempfile.TemporaryDirectory() as tmp:
-            with mock.patch.object(hv_mod, "DATA_DIR", Path(tmp)):
+            with (
+                mock.patch.object(hv_mod, "DATA_DIR", Path(tmp)),
+                mock.patch.object(hv_mod, "STATE_FILE", Path(tmp) / "live_harvester_state.json"),
+            ):
                 harv = hv_mod.PolymarketLiveHarvester(dry_run=True, allow_cli_concurrency=True)
                 harv.dry_run = False
                 harv._startup_reconciled = True
@@ -248,7 +262,10 @@ class TestM1RemediationDeliverables(unittest.TestCase):
 
         ex = PolymarketLiveExecutor(dry_run=True)
         ex.dry_run = False
-        with mock.patch.dict(GLOBAL_GOVERNANCE_MANAGER.snapshot["riskless_boxes"], {"strict_pure_riskless_mode": True}):
+        with mock.patch.dict(
+            GLOBAL_GOVERNANCE_MANAGER.snapshot["riskless_boxes"],
+            {"strict_pure_riskless_mode": True, "enable_guarded_r1_canaries_live": False},
+        ):
             for r1_sl in (
                 "SP2_NBA_ENDGAME_LOCK",
                 "B2_BARRIER_NO_LOCK",
@@ -620,6 +637,8 @@ class TestM1RemediationDeliverables(unittest.TestCase):
                 idx += 1
             ledger_p.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
+            import scripts.polymarket_daily_projections as proj_mod
+
             with (
                 mock.patch.object(a124_mod, "DATA_DIR", tp),
                 mock.patch.object(a124_mod, "STATE_FILE", state_p),
@@ -627,6 +646,7 @@ class TestM1RemediationDeliverables(unittest.TestCase):
                 mock.patch.object(a124_mod, "OPPS_FILE", opps_p),
                 mock.patch.object(a124_mod, "LIVE_POLYMARKET_DIR", tp),
                 mock.patch.object(a124_mod, "LIVE_ALPHA124_STATE_MIRROR_FILE", mirror_p),
+                mock.patch.object(proj_mod, "OUTPUT_JSON_FILE", tp / "live_daily_projections.json"),
             ):
                 dm_hyd = a124_mod.Alpha124ShadowDaemon(single_scan=True)
                 self.assertLessEqual(len(dm_hyd.closed_positions), 2500)
@@ -762,6 +782,23 @@ class TestM1RemediationDeliverables(unittest.TestCase):
             self.assertFalse(a124_mod.is_shadow_sleeve_quarantined(" b4_touched_barrier_wick_lock "))
         with mock.patch.dict("os.environ", {"PM_UNQUARANTINE_S2_TWAP_LOCK": "0"}, clear=False):
             self.assertTrue(a124_mod.is_shadow_sleeve_quarantined(" s2_exact_twap_lock "))
+
+
+_PM_DATA_ISO = None
+
+
+def setUpModule() -> None:
+    global _PM_DATA_ISO
+    import tests as _tests_pkg
+
+    _PM_DATA_ISO = _tests_pkg.PolymarketDataIsolation().enter()
+
+
+def tearDownModule() -> None:
+    global _PM_DATA_ISO
+    if _PM_DATA_ISO is not None:
+        _PM_DATA_ISO.exit()
+        _PM_DATA_ISO = None
 
 
 if __name__ == "__main__":

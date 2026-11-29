@@ -54,11 +54,15 @@ RISK_CONFIG_FILE = PIPELINE_ROOT / "config" / "polymarket_risk_config.json"
 STRATEGY_RISK_CONFIG_FILE = PIPELINE_ROOT / "config" / "polymarket_strategy_and_risk.json"
 UNIVERSE_COVERAGE_FILE = PIPELINE_ROOT / "data" / "universe" / "coverage_snapshot.json"
 FULL_THROTTLE_DASHBOARD_FILE = PIPELINE_ROOT / "data" / "full_throttle" / "pipeline" / "dashboard_latest.json"
-OUTPUT_JSON_FILE = PIPELINE_ROOT / "data" / "polymarket" / "live_daily_projections.json"
+_POLYMARKET_DATA_DIR = Path(os.getenv("POLYMARKET_DATA_DIR", "").strip() or (PIPELINE_ROOT / "data" / "polymarket"))
+LP_REWARDS_LEDGER_FILE = _POLYMARKET_DATA_DIR / "lp_rewards_ledger.json"
+OUTPUT_JSON_FILE = Path(
+    os.getenv("PM_DAILY_PROJECTIONS_FILE", "").strip() or (_POLYMARKET_DATA_DIR / "live_daily_projections.json")
+)
 
-# Fixed kraken-finland GCP europe-north1-b infrastructure cost ($24.67 / 30 days = $0.8223/day)
-FINLAND_VM_COST_USD_PER_MONTH = 24.67
-FINLAND_VM_COST_USD_PER_DAY = 0.8223
+# VM infrastructure cost removed from projections & hurdles per R3
+FINLAND_VM_COST_USD_PER_MONTH = 0.0
+FINLAND_VM_COST_USD_PER_DAY = 0.0
 
 QUARANTINED_SLEEVES = frozenset({
     "M4_SHOCK_STRIKE_CATCHUP",
@@ -1493,7 +1497,7 @@ def _simulate_cash_horizon(
                 p50_not_d = float(act_h["daily_notional_usd"])
                 cum_not_p50 += p50_not_d
         if d in (1, 4, 7, 10, 14, 21, 30, 60, 90, 180, 365):
-            vm_cum = round(FINLAND_VM_COST_USD_PER_DAY * d, 2)
+            vm_cum = 0.0
             p25_net = round(eq_map["P25_CONSERVATIVE"] - float(start_cash), 2)
             p50_net = round(eq_map["P50_BASE_FINLAND"] - float(start_cash), 2)
             p75_net = round(eq_map["P75_LONDON_UPSIDE"] - float(start_cash), 2)
@@ -1515,9 +1519,9 @@ def _simulate_cash_horizon(
                 "p50_net_profit": p50_net,
                 "p75_net_profit": p75_net,
                 "vm_cost_cum_usd": vm_cum,
-                "p25_net_after_vm_usd": round(p25_net - vm_cum, 2),
-                "p50_net_after_vm_usd": round(p50_net - vm_cum, 2),
-                "p75_net_after_vm_usd": round(p75_net - vm_cum, 2),
+                "p25_net_after_vm_usd": p25_net,
+                "p50_net_after_vm_usd": p50_net,
+                "p75_net_after_vm_usd": p75_net,
             }
     return out
 
@@ -1617,16 +1621,88 @@ def _parse_record_ts(rec: Dict[str, Any]) -> float:
     return 0.0
 
 
+def classify_attribution_bucket(sleeve_id: str) -> str:
+    """Classifies a non-quarantined live sleeve into `R0`, `R1`, or `REWARDS`."""
+    s = str(sleeve_id or "").strip().upper()
+    if any(k in s for k in ("LP_2A", "LP_2B", "MKR_REWARD", "LP_REWARD", "FAM_L")):
+        return "REWARDS"
+    if any(k in s for k in ("S2_", "B2_", "SP2_", "U1_", "EXP316", "GUARDED_R1")):
+        return "R1"
+    return "R0"
+
+
+def merge_live_riskless_funnel(live_st: Dict[str, Any]) -> Dict[str, Any]:
+    """
+    Merges `live_riskless_funnel` (WS watch/snipe metrics) with `ft_live_funnel` /
+    `_ft_live_funnel` / `full_throttle_funnel` (maker_posted/filled & taker_evaluated/executed)
+    so a truthy `live_riskless_funnel` never masks `ft_live_funnel` counters with zeros.
+    """
+    merged: Dict[str, Any] = {}
+    counter_keys = (
+        "maker_posted",
+        "maker_spawned",
+        "maker_filled",
+        "taker_evaluated",
+        "taker_executed",
+        "ws_watch_tokens",
+        "ws_snipe_emitted",
+        "candidates_received",
+        "resting_maker_slots",
+    )
+    for fk in ("full_throttle_funnel", "_ft_live_funnel", "ft_live_funnel", "live_riskless_funnel"):
+        sub = live_st.get(fk)
+        if not isinstance(sub, dict):
+            continue
+        for k, v in sub.items():
+            if k in counter_keys:
+                try:
+                    merged[k] = max(int(merged.get(k) or 0), int(v or 0))
+                except Exception:
+                    merged.setdefault(k, v)
+            elif k not in merged or not merged[k]:
+                merged[k] = v
+    return merged
+
+
+def _sum_lp_rewards_in_window(
+    lp_rewards_ledger: Optional[Dict[str, Any]],
+    ref_ts: float,
+    days_span: float,
+) -> Tuple[float, int]:
+    """Sums verified official Polymarket LP rewards (`lp_rewards_ledger.json`) inside `[ref_date - days_span + 1, ref_date]`."""
+    if not isinstance(lp_rewards_ledger, dict):
+        return 0.0, 0
+    daily_map = lp_rewards_ledger.get("daily_usd")
+    if not isinstance(daily_map, dict) or not daily_map:
+        return 0.0, 0
+    ref_dt = datetime.fromtimestamp(ref_ts, tz=timezone.utc).date()
+    n_days = max(1, int(round(days_span)))
+    cutoff_dt = ref_dt - timedelta(days=n_days - 1)
+    tot = 0.0
+    obs = 0
+    for d_str, val in daily_map.items():
+        try:
+            d_obj = datetime.strptime(str(d_str).strip()[:10], "%Y-%m-%d").date()
+            if cutoff_dt <= d_obj <= ref_dt:
+                tot += float(val or 0.0)
+                obs += 1
+        except Exception:
+            continue
+    return round(tot, 4), obs
+
+
 def compute_empirical_realized_runrate(
     live_st: Dict[str, Any],
     anchor_nav_usd: float,
     *,
     now_ts: Optional[float] = None,
+    lp_rewards_ledger: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """
     Computes empirical realized pure-riskless live cash run-rates over trailing 24h / 72h / 7d windows
     from `live_harvester_state.json`, strictly excluding retired directional/lattice strategies and
-    non-executed zero-fill records while contrasting empirical capture against the `$0.8223/day` VM hurdle.
+    non-executed zero-fill records (VM cost removed per R3).
+    Includes explicit `R0 / R1 / Rewards (Gross - LP_2A Scratches = Net)` attribution per window.
     """
     ref_ts = float(now_ts) if now_ts is not None else datetime.now(timezone.utc).timestamp()
     nav0 = max(1.0, float(anchor_nav_usd or 1.0))
@@ -1642,6 +1718,12 @@ def compute_empirical_realized_runrate(
             "filled_notional_usd": 0.0,
             "fees_paid_usd": 0.0,
             "days_span": secs / 86400.0,
+            "r0_pnl_usd": 0.0,
+            "r0_trades": 0,
+            "r1_pnl_usd": 0.0,
+            "r1_trades": 0,
+            "rewards_scratch_pnl_usd": 0.0,
+            "rewards_trades": 0,
         }
         for k, secs in windows_sec
     }
@@ -1690,6 +1772,7 @@ def compute_empirical_realized_runrate(
         pnl = float(rec.get("net_pnl_usd") or rec.get("realized_pnl_usd") or rec.get("pnl_usd") or 0.0)
         notional = float(rec.get("notional_usd") or rec.get("cost_usd") or 0.0)
         fee = float(rec.get("fee_usd") or rec.get("fees_paid_usd") or rec.get("realized_exit_fee") or 0.0)
+        bucket = classify_attribution_bucket(sid_u or str(rec.get("box_type") or ""))
         for k, secs in windows_sec:
             if age_s <= secs:
                 b = stats[k]
@@ -1697,6 +1780,15 @@ def compute_empirical_realized_runrate(
                 b["realized_pnl_usd"] += pnl
                 b["filled_notional_usd"] += notional
                 b["fees_paid_usd"] += fee
+                if bucket == "REWARDS":
+                    b["rewards_scratch_pnl_usd"] += pnl
+                    b["rewards_trades"] += 1
+                elif bucket == "R1":
+                    b["r1_pnl_usd"] += pnl
+                    b["r1_trades"] += 1
+                else:
+                    b["r0_pnl_usd"] += pnl
+                    b["r0_trades"] += 1
                 if pnl > 1e-6:
                     b["filled_wins"] += 1
                 elif pnl < -1e-6:
@@ -1708,8 +1800,21 @@ def compute_empirical_realized_runrate(
         span_d = b["days_span"]
         pnl_u = round(b["realized_pnl_usd"], 4)
         avg_d = round(pnl_u / span_d, 4)
-        net_vm_d = round(avg_d - FINLAND_VM_COST_USD_PER_DAY, 4)
+        net_vm_d = avg_d
         bps_hr = round((avg_d / nav0) * 10000.0 / 24.0, 2)
+        rew_gross, rew_days_obs = _sum_lp_rewards_in_window(lp_rewards_ledger, ref_ts, span_d)
+        rew_denom = float(max(1, rew_days_obs)) if rew_days_obs > 0 else span_d
+        r0_tot = round(b["r0_pnl_usd"], 4)
+        r1_tot = round(b["r1_pnl_usd"], 4)
+        rew_scr_tot = round(b["rewards_scratch_pnl_usd"], 4)
+        rew_net_tot = round(rew_gross + rew_scr_tot, 4)
+        r0_avg_d = round(r0_tot / span_d, 4)
+        r1_avg_d = round(r1_tot / span_d, 4)
+        rew_gross_avg_d = round(rew_gross / rew_denom, 4) if rew_days_obs > 0 else 0.0
+        rew_scr_avg_d = round(rew_scr_tot / span_d, 4)
+        rew_net_avg_d = round(rew_gross_avg_d + rew_scr_avg_d, 4)
+        comb_before_vm_d = round(r0_avg_d + r1_avg_d + rew_net_avg_d, 4)
+        comb_after_vm_d = comb_before_vm_d
         out_windows[k] = {
             "closed_records": b["closed_records"],
             "filled_wins": b["filled_wins"],
@@ -1722,19 +1827,37 @@ def compute_empirical_realized_runrate(
             "avg_daily_pnl_usd": avg_d,
             "implied_bps_per_hr": bps_hr,
             "net_after_vm_daily_usd": net_vm_d,
-            "clears_vm_hurdle": bool(avg_d >= FINLAND_VM_COST_USD_PER_DAY),
+            "clears_vm_hurdle": bool(avg_d >= 0.0),
+            "bucket_breakdown": {
+                "r0_realized_pnl_usd": r0_tot,
+                "r0_avg_daily_usd": r0_avg_d,
+                "r0_trades": int(b["r0_trades"]),
+                "r1_realized_pnl_usd": r1_tot,
+                "r1_avg_daily_usd": r1_avg_d,
+                "r1_trades": int(b["r1_trades"]),
+                "rewards_gross_usd": rew_gross,
+                "rewards_gross_avg_daily_usd": rew_gross_avg_d,
+                "rewards_days_observed": int(rew_days_obs),
+                "rewards_scratch_pnl_usd": rew_scr_tot,
+                "rewards_scratch_avg_daily_usd": rew_scr_avg_d,
+                "rewards_trades": int(b["rewards_trades"]),
+                "rewards_net_usd": rew_net_tot,
+                "rewards_net_avg_daily_usd": rew_net_avg_d,
+                "combined_daily_before_vm_usd": comb_before_vm_d,
+                "combined_net_after_vm_daily_usd": comb_after_vm_d,
+            },
         }
 
     w7d_avg = out_windows["window_7d"]["avg_daily_pnl_usd"]
     status_quo_horizons = {}
     for hd in (1, 7, 14, 30):
         gross = round(w7d_avg * hd, 2)
-        vm_c = round(FINLAND_VM_COST_USD_PER_DAY * hd, 2)
+        vm_c = 0.0
         status_quo_horizons[f"day_{hd}"] = {
             "gross_equity_usd": round(nav0 + gross, 2),
             "gross_profit_usd": gross,
             "vm_cost_cum_usd": vm_c,
-            "net_after_vm_usd": round(gross - vm_c, 2),
+            "net_after_vm_usd": gross,
         }
 
     return {
@@ -1742,7 +1865,7 @@ def compute_empirical_realized_runrate(
         "excluded_non_recurring_records": excluded_non_recurring,
         "legging_unwind_records_segregated": legging_unwind_records,
         "trailing_7d_status_quo_daily_usd": w7d_avg,
-        "vm_hurdle_daily_usd": FINLAND_VM_COST_USD_PER_DAY,
+        "vm_hurdle_daily_usd": 0.0,
         "status_quo_linear_30d_baseline": status_quo_horizons,
         "v62_target_vs_status_quo_note": (
             "Trailing 72h SCALE baseline realized +$2.48/d (+$4.64 on Nov 17); v10.3 (PCL-015/PCL-016) unlocks elastic D1 "
@@ -1947,6 +2070,7 @@ def build_live_projections(
     live_state_override: Optional[Dict[str, Any]] = None,
     strat_cfg_override: Optional[Dict[str, Any]] = None,
     lp_2a_candidates_override: Optional[Dict[str, Any]] = None,
+    lp_rewards_ledger_override: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     now_utc = datetime.now(timezone.utc)
     live_st = live_state_override if isinstance(live_state_override, dict) else _load_json(LIVE_STATE_FILE)
@@ -1961,6 +2085,11 @@ def build_live_projections(
         lp_2a_candidates_override
         if isinstance(lp_2a_candidates_override, dict)
         else _load_json(LIVE_STATE_FILE.parent / "v8_lp_cover_floor_candidates.json")
+    )
+    lp_rew_doc = (
+        lp_rewards_ledger_override
+        if isinstance(lp_rewards_ledger_override, dict)
+        else _load_json(LIVE_STATE_FILE.parent / "lp_rewards_ledger.json")
     )
     ft_tel = _load_full_throttle_telemetry()
     is_pure_riskless = _is_riskless_only_mode_configured(strat_cfg) if riskless_only is None else bool(riskless_only)
@@ -2023,16 +2152,11 @@ def build_live_projections(
         live_st,
         compounding_anchor_usd,
         now_ts=now_utc.timestamp(),
+        lp_rewards_ledger=lp_rew_doc,
     )
     _w7d_emp = empirical_rr.get("window_7d") or {}
     _w7d_closed_n = int(_w7d_emp.get("closed_records") or 0)
-    _rl_f = (
-        live_st.get("live_riskless_funnel")
-        or live_st.get("full_throttle_funnel")
-        or {}
-    )
-    if not isinstance(_rl_f, dict):
-        _rl_f = {}
+    _rl_f = merge_live_riskless_funnel(live_st)
     _m_posted_emp = int(_rl_f.get("maker_posted") or _rl_f.get("maker_spawned") or 0)
     _m_filled_emp = int(_rl_f.get("maker_filled") or 0)
     _t_eval_emp = int(_rl_f.get("taker_evaluated") or 0)
@@ -2298,7 +2422,7 @@ def build_live_projections(
                 cum_notional_p50 += float(act_d["daily_notional_usd"])
                 row["p50_daily_notional_usd"] = act_d["daily_notional_usd"]
                 row["p50_cum_notional_usd"] = round(cum_notional_p50, 2)
-                row["p50_post_vm_daily_net_usd"] = round(pnl_d - FINLAND_VM_COST_USD_PER_DAY, 2)
+                row["p50_post_vm_daily_net_usd"] = round(pnl_d, 2)
                 row["p50_v393_ticket_usd"] = 0.0 if is_pure_riskless else compute_v541_ticket_size(eq_prev)
         row["active_regime_and_milestone"] = milestone_lbl
         row["p50_sleeve_pnl_breakdown_usd"] = base_breakdown
@@ -2307,11 +2431,9 @@ def build_live_projections(
             "d1_dominance_boxes": base_trade_mix.get("d1_dominance_boxes", 0.0),
             "c1_negrisk_and_math_boxes": base_trade_mix.get("c1_negrisk_and_math_boxes", 0.0),
         }
-        row["vm_cost_cum_usd"] = round(FINLAND_VM_COST_USD_PER_DAY * d, 2)
+        row["vm_cost_cum_usd"] = 0.0
         for pk in ("p25", "p50", "p75"):
-            row[f"{pk}_net_after_vm_usd"] = round(
-                (row[f"{pk}_end_equity_usd"] - compounding_anchor_usd) - row["vm_cost_cum_usd"], 2
-            )
+            row[f"{pk}_net_after_vm_usd"] = round(row[f"{pk}_end_equity_usd"] - compounding_anchor_usd, 2)
         all_rows.append(row)
 
     daily_rows = all_rows[:days]
@@ -2335,6 +2457,45 @@ def build_live_projections(
     )
 
     disputed_haircut_usd = round(max(0.0, live_equity - locked_floor_equity), 2) if has_disputed_haircut else 0.0
+    _proj_bucket_p50: Dict[str, Dict[str, Any]] = {}
+    for _hk in (1, 7, 30, 90):
+        if _hk <= len(all_rows):
+            _hr = all_rows[_hk - 1]
+            _hb = _hr.get("p50_sleeve_pnl_breakdown_usd") or {}
+            _r0_d = round(
+                float(_hb.get("BOND1_and_BOND2_uma_resolution_carry") or 0.0)
+                + float(_hb.get("D1_same_oracle_and_quiet_boxes") or 0.0)
+                + float(_hb.get("V3_zero_loss_math_and_c1_merge_boxes") or 0.0),
+                2,
+            )
+            _r1_d = round(float(_hb.get("S2_rtds_twap_and_clinch_locks") or 0.0), 2)
+            _rew_d = round(float(_hb.get("dynamic_tier_unlock_sleeves") or 0.0), 2)
+            _tot_d = round(float(_hr.get("p50_daily_pnl_usd") or (_r0_d + _r1_d + _rew_d)), 2)
+            _proj_bucket_p50[f"day_{_hk}"] = {
+                "date_utc": _hr.get("date_utc"),
+                "p50_end_equity_usd": _hr.get("p50_end_equity_usd"),
+                "r0_daily_usd": _r0_d,
+                "r1_daily_usd": _r1_d,
+                "rewards_and_unlock_daily_usd": _rew_d,
+                "total_projected_daily_usd": _tot_d,
+                "vm_cost_daily_usd": 0.0,
+                "total_net_after_vm_daily_usd": _tot_d,
+            }
+    r0_r1_rewards_attribution = {
+        "empirical_windows": {
+            wk: (empirical_rr.get(wk) or {}).get("bucket_breakdown") or {}
+            for wk in ("window_24h", "window_72h", "window_7d")
+        },
+        "lp_rewards_ledger_summary": {
+            "today_utc_date": lp_rew_doc.get("today_utc_date"),
+            "today_usd": round(float(lp_rew_doc.get("today_usd") or 0.0), 4),
+            "yesterday_utc_date": lp_rew_doc.get("yesterday_utc_date"),
+            "yesterday_usd": round(float(lp_rew_doc.get("yesterday_usd") or 0.0), 4),
+            "trailing_7d_usd": round(float(lp_rew_doc.get("trailing_7d_usd") or 0.0), 4),
+            "daily_usd": lp_rew_doc.get("daily_usd") if isinstance(lp_rew_doc.get("daily_usd"), dict) else {},
+        },
+        "projected_daily_p50_breakdown": _proj_bucket_p50,
+    }
     payload = {
         "generated_at_utc": now_utc.isoformat(),
         "model_version": (
@@ -2371,6 +2532,7 @@ def build_live_projections(
             "reward_locked_carry_live_bridge_enabled": reward_carry_live_enabled and ("MKR_REWARD_LOCKED_CARRY" not in paused_riskless_set),
         },
         "empirical_realized_runrate": empirical_rr,
+        "r0_r1_rewards_attribution": r0_r1_rewards_attribution,
         "calibration_diagnostics": {
             "calibrated_mode": (
                 "empirical_funnel_and_config_gated"
@@ -2409,8 +2571,8 @@ def build_live_projections(
             ),
             "horizons": uncalibrated_ceiling_horizons,
         },
-        "vm_infra_cost_usd_per_month": FINLAND_VM_COST_USD_PER_MONTH,
-        "vm_infra_cost_usd_per_day": FINLAND_VM_COST_USD_PER_DAY,
+        "vm_infra_cost_usd_per_month": 0.0,
+        "vm_infra_cost_usd_per_day": 0.0,
         "quarantined_sleeves_excluded": sorted(QUARANTINED_SLEEVES),
         "anchor_live_state": {
             "live_equity_usd": round(compounding_anchor_usd, 2),
@@ -2424,10 +2586,8 @@ def build_live_projections(
             "frozen_single_leg_cost_usd": round(frozen_single_leg_cost, 2),
             "locked_box_payout_floor_equity_usd": round(locked_floor_equity, 2),
             "high_water_mark_usd": round(hwm_equity, 2),
-            "vm_infra_cost_usd_per_day": FINLAND_VM_COST_USD_PER_DAY,
-            "vm_breakeven_bps_per_hr": round(
-                (FINLAND_VM_COST_USD_PER_DAY / max(1.0, compounding_anchor_usd)) * 10000.0 / 24.0, 2
-            ),
+            "vm_infra_cost_usd_per_day": 0.0,
+            "vm_breakeven_bps_per_hr": 0.0,
             "tier": scale_alloc["tier"],
             "fast_gun_reserve_usd": scale_alloc["fast_gun_reserve_usd"],
             "maker_pool_cap_usd": scale_alloc["maker_pool_cap_usd"],
@@ -2489,16 +2649,10 @@ def build_live_projections(
                 "p25_net_profit": round(all_rows[k - 1]["p25_end_equity_usd"] - compounding_anchor_usd, 2),
                 "p50_net_profit": round(all_rows[k - 1]["p50_end_equity_usd"] - compounding_anchor_usd, 2),
                 "p75_net_profit": round(all_rows[k - 1]["p75_end_equity_usd"] - compounding_anchor_usd, 2),
-                "vm_cost_cum_usd": round(FINLAND_VM_COST_USD_PER_DAY * k, 2),
-                "p25_net_after_vm_usd": round(
-                    (all_rows[k - 1]["p25_end_equity_usd"] - compounding_anchor_usd) - FINLAND_VM_COST_USD_PER_DAY * k, 2
-                ),
-                "p50_net_after_vm_usd": round(
-                    (all_rows[k - 1]["p50_end_equity_usd"] - compounding_anchor_usd) - FINLAND_VM_COST_USD_PER_DAY * k, 2
-                ),
-                "p75_net_after_vm_usd": round(
-                    (all_rows[k - 1]["p75_end_equity_usd"] - compounding_anchor_usd) - FINLAND_VM_COST_USD_PER_DAY * k, 2
-                ),
+                "vm_cost_cum_usd": 0.0,
+                "p25_net_after_vm_usd": round(all_rows[k - 1]["p25_end_equity_usd"] - compounding_anchor_usd, 2),
+                "p50_net_after_vm_usd": round(all_rows[k - 1]["p50_end_equity_usd"] - compounding_anchor_usd, 2),
+                "p75_net_after_vm_usd": round(all_rows[k - 1]["p75_end_equity_usd"] - compounding_anchor_usd, 2),
             }
             for k in (1, 4, 7, 10, 14, 21, 30, 60, 90, 180, 365)
             if k <= len(all_rows)
@@ -2670,10 +2824,8 @@ def print_human_scorecard(payload: Dict[str, Any]) -> None:
     w24 = emp.get("window_24h") or {}
     if emp:
         print(
-            f"VM Hurdle: ${FINLAND_VM_COST_USD_PER_DAY:.4f}/d (${FINLAND_VM_COST_USD_PER_MONTH:.2f}/mo) | "
             f"Empirical Trailing 7d Riskless: {w7d.get('filled_wins', 0)}W/{w7d.get('filled_losses', 0)}L "
-            f"${float(w7d.get('realized_pnl_usd', 0.0)):+.2f} (${float(w7d.get('avg_daily_pnl_usd', 0.0)):+.2f}/d, "
-            f"net VM ${float(w7d.get('net_after_vm_daily_usd', 0.0)):+.2f}/d) | "
+            f"${float(w7d.get('realized_pnl_usd', 0.0)):+.2f} (${float(w7d.get('avg_daily_pnl_usd', 0.0)):+.2f}/d) | "
             f"24h: ${float(w24.get('realized_pnl_usd', 0.0)):+.2f} | "
             f"Row2: BOND1={bool(payload.get('row2_post_clinch_carries_enabled'))} "
             f"S2_TWAP={bool(payload.get('row2_s2_twap_enabled'))}"
@@ -2688,13 +2840,13 @@ def print_human_scorecard(payload: Dict[str, Any]) -> None:
         )
     sched = payload["day_by_day_schedule"]
     print(f"\n--- {len(sched)}-Day Reconciled-Floor-Anchored Pure-R0 Compounding Schedule (kraken-finland D-013, Non-Cash Model) ---")
-    print("Day | Date       | P25 Eq ($) | P50 Base Eq ($) | P50 Trd/d (Cum) | P50 Day PnL | VM Cum ($) | P50 Net-VM | P75 Active ($) | Active Regime / Graduation Milestone")
-    print("-" * 162)
+    print("Day | Date       | P25 Eq ($) | P50 Base Eq ($) | P50 Trd/d (Cum) | P50 Day PnL | P50 Net PnL | P75 Active ($) | Active Regime / Graduation Milestone")
+    print("-" * 149)
     for r in sched[:30]:
         print(
             f"D{r['day']:02d} | {r['date_utc']} | ${r['p25_end_equity_usd']:9.2f} | "
             f"${r['p50_end_equity_usd']:14.2f} | {r.get('p50_daily_trades', 0.0):5.1f} ({r.get('p50_cum_trades', 0):4d})   | "
-            f"${r['p50_daily_pnl_usd']:+10.2f} | ${r.get('vm_cost_cum_usd', 0.0):9.2f} | ${r.get('p50_net_after_vm_usd', 0.0):+9.2f} | "
+            f"${r['p50_daily_pnl_usd']:+10.2f} | ${r.get('p50_net_profit', 0.0):+10.2f} | "
             f"${r['p75_end_equity_usd']:14.2f} | {r['active_regime_and_milestone']}"
         )
 

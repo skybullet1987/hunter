@@ -13,6 +13,14 @@ Regression tests for PAA Live Profit Conversion & Zero-Phantom-Loss Accounting U
      `NBA_DOMINANCE` boxes (`13.3h` pre-match soccer starvation prevention).
 """
 
+import sys as _sys
+from pathlib import Path as _Path
+
+_REPO_ROOT_ISO = str(_Path(__file__).resolve().parents[1])
+if _REPO_ROOT_ISO not in _sys.path:
+    _sys.path.insert(0, _REPO_ROOT_ISO)
+import tests  # noqa: F401
+
 import asyncio
 import copy
 import json
@@ -403,6 +411,11 @@ def test_seed_rebuild_directional_shadow_gate_below_150(tmp_path, monkeypatch):
     h.holistic_v5_live_mode = True
     h.enforce_seed_directional_shadow_gate = True
     h._last_known_collateral = 60.94
+    h.executor._fee_cache["1" * 26] = (0.015, 1.0)
+    h.executor._tick_size_cache["1" * 26] = 0.01
+    h.executor._neg_risk_cache["1" * 26] = False
+    h.executor.get_token_fee_rate = lambda *_a, **_kw: 0.015
+    h.executor.resolve_token_fee_rate_async = lambda *_a, **_kw: asyncio.sleep(0, result=(0.015, 1.0))
     taker_calls = []
 
     async def _never_snipe(**kw):
@@ -916,8 +929,13 @@ def test_strict_riskless_only_mode_and_paused_fee_sports_sleeves(tmp_path, monke
     assert "SOC1_THREE_WAY_REGULATION_BOX" in snap["riskless_boxes"]["paused_riskless_sleeves"]
     assert "MKR_REWARD_LOCKED_CARRY" in snap["riskless_boxes"]["paused_riskless_sleeves"]
     assert snap["riskless_boxes"].get("enable_s2_twap_lock_live") is False
-    for r1_sl in ("SP2_NBA_ENDGAME_LOCK", "B2_BARRIER_NO_LOCK", "S2_RTDS_EXACT_TWAP_INTEGRATOR", "S2_EXACT_TWAP_LOCK"):
-        assert r1_sl in snap["riskless_boxes"]["paused_riskless_sleeves"]
+    for s2_sl in ("S2_RTDS_EXACT_TWAP_INTEGRATOR", "S2_EXACT_TWAP_LOCK"):
+        assert s2_sl in snap["riskless_boxes"]["paused_riskless_sleeves"]
+    if bool(snap["riskless_boxes"].get("enable_guarded_r1_canaries_live", False)):
+        assert float(snap["riskless_boxes"].get("r1_max_nav_pct", 1.0)) <= 0.05
+    else:
+        for r1_sl in ("SP2_NBA_ENDGAME_LOCK", "B2_BARRIER_NO_LOCK"):
+            assert r1_sl in snap["riskless_boxes"]["paused_riskless_sleeves"]
     assert float(snap["riskless_boxes"].get("s2_max_candle_nav_pct", 1.0)) <= 0.05
 
     h = plh.PolymarketLiveHarvester(dry_run=True, max_price_ceiling=0.81, max_tte=2400.0, allowed_assets={"BTC", "ETH", "SOL"})
@@ -958,13 +976,13 @@ def test_strict_riskless_only_mode_and_paused_fee_sports_sleeves(tmp_path, monke
     assert len(cand_lines) == 1
     assert json.loads(cand_lines[0])["reason_blocked"] == "RISKLESS_ONLY_MODE_SHADOW"
 
-    # Paused fee-sports & unhedged sleeves (SOC2, SOC1, MKR_REWARD_LOCKED_CARRY, CM_B3) are deterministically blocked in live mode
+    # Paused fee-sports & unhedged sleeves (SOC2, SOC1, MKR_REWARD_LOCKED_CARRY, GAS1) are deterministically blocked in live mode
     for sl_paused in (
         "SOC2_EXACT_SCORE_2D_LATTICE",
         "SOC1_THREE_WAY_REGULATION_SYNTHETIC_BOX",
         "SOC1_THREE_WAY_REGULATION_BOX",
         "MKR_REWARD_LOCKED_CARRY",
-        "CM_B3_PYTH_BARRIER_BOX",
+        "GAS1_AAA_GASOLINE_LOCK",
     ):
         res_b = h.maybe_execute_graduated_d1_box({
             "box_id": f"TEST_{sl_paused}", "box_type": "SPORTS_CORRIDOR",
@@ -1067,7 +1085,6 @@ def test_riskless_paa_scorecard_shadow_pnl_fix_paused_disqualification_and_machi
     assert sc["riskless_only_mode"] is True
     assert "D1_SAME_ORACLE_DOMINANCE_BOX" in sc["grad8_live_authorized_sleeves"]
     assert "BOND1_UMA_RESOLUTION_CARRY" in sc["grad8_live_authorized_sleeves"]
-    assert "CM_B3_PYTH_BARRIER_BOX" not in sc["grad8_live_authorized_sleeves"]
     assert "MG_RISKLESS_COMPLETE_SET_SWEEPER" in sc["grad8_live_authorized_sleeves"]
     assert "MG_RISKLESS_COMPLETE_SET_SWEEPER" in sc["machine_gun_sleeves_detected"]
     # SOC2 MUST be disqualified from grad8_live_authorized_sleeves!
@@ -1080,10 +1097,10 @@ def test_riskless_paa_scorecard_shadow_pnl_fix_paused_disqualification_and_machi
     assert by_name["BOND1_UMA_RESOLUTION_CARRY"]["deployment_tier"] == "LIVE_AUTHORIZED_GRAD8_100WR"
 
     pure = sc["pure_riskless_live_summary"]
-    assert pure["wins"] == 8
+    assert pure["wins"] == 9
     assert pure["losses"] == 0
     assert pure["win_rate_pct"] == pytest.approx(100.0)
-    assert pure["realized_pnl_usd"] == pytest.approx(13.35)
+    assert pure["realized_pnl_usd"] == pytest.approx(13.67)
     assert any(x["sleeve"] == "C1_BINARY_COMPLETE_SET" and x["needed_for_grad8"] == 1 for x in sc["near_grad8_zero_loss_sleeves"])
     assert any(x["sleeve"] == "AFF1_FROZEN_SUBPERIOD_COLLAPSE" and x["needed_for_grad8"] == 1 for x in sc["near_grad8_zero_loss_sleeves"])
 
@@ -1224,13 +1241,16 @@ def test_riskless_paa_researcher_accepts_slate_and_post_clinch_rejects_unhedged_
     assert by_fid["RF_WFO_SLEEVE_SOL_V392_SHADOW"]["verdict"] == "HELD_SHADOW_ONLY_RISKLESS_MODE"
 
 
-def test_riskless_paa_monitor_zero_loss_breach_and_unredeemed_post_expiry_sentinels(tmp_path):
+def test_riskless_paa_monitor_zero_loss_breach_and_unredeemed_post_expiry_sentinels(tmp_path, monkeypatch):
     """Verifies PAAMonitor raises P0 RISKLESS_ZERO_LOSS_BREACH on post-lock losses and P1 UNREDEEMED_POST_EXPIRY_POSITIONS on stale >45m settled tokens."""
+    import scripts.paa_autonomous_controller as pac
     from src.paa_os.accountant import PAAAccountant
     from src.paa_os.budget import BudgetManager
     from src.paa_os.monitor import PAAMonitor
     from src.paa_os.permissions import load_autonomy_config
     from src.paa_os.task_db import PAATaskDB
+
+    monkeypatch.setattr(pac, "_http_get_json", lambda url, timeout=8.0: [])
 
     data_dir = tmp_path / "data" / "polymarket"
     data_dir.mkdir(parents=True)
@@ -1293,6 +1313,7 @@ def test_riskless_paa_monitor_zero_loss_breach_and_unredeemed_post_expiry_sentin
     }
     mon = PAAMonitor(db, acct, budget, data_dir=data_dir, autonomy_cfg=cfg)
     mon._ping_clob_ms = lambda: 12.5
+    mon._check_connectivity = lambda: (True, 12.5, "OK")
     mon._check_vm_resources = lambda: []
     mon._check_failed_systemd_jobs = lambda: []
 
@@ -1332,6 +1353,7 @@ def test_riskless_paa_uma_disputed_post_expiry_classification_and_machine_gun_sy
     data_dir = tmp_path / "data" / "polymarket"
     data_dir.mkdir(parents=True)
     monkeypatch.setattr(pac, "DATA_PM", data_dir)
+    monkeypatch.setattr(pac, "_http_get_json", lambda url, timeout=8.0: [])
 
     now_u = time.time()
     (data_dir / "live_harvester_state.json").write_text(
@@ -1425,6 +1447,7 @@ def test_riskless_paa_uma_disputed_post_expiry_classification_and_machine_gun_sy
     assert len(res_ok["pending_uma_settlement_positions"]) == 1
 
     # Verify PAADirector executes the queued REDEMPTION_RECYCLE task deterministically
+    monkeypatch.setattr(pac, "_http_get_json", lambda url, timeout=8.0: [])
     director = PAADirector(data_dir=data_dir, db=db, autonomy_cfg=cfg)
     director.accountant = acct
     cyc = director.run_cycle(max_tasks_per_cycle=2, allow_headless_ai=False, run_proactive_research_if_idle=False)

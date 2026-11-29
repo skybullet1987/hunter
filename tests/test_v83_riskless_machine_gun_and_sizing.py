@@ -16,6 +16,8 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+import tests  # noqa: F401
+
 from src.polymarket_research.holistic_strategy_governance import GLOBAL_GOVERNANCE_MANAGER  # noqa: E402
 from src.polymarket_research.order_sizing_experiments import (  # noqa: E402
     evaluate_scale_machine_gun_utilization,
@@ -299,7 +301,12 @@ class TestV83RisklessMachineGunAndSizing(unittest.TestCase):
             _prepost_sll_reserved_usd={},
         )
 
-        # Unverified / 0-ask book fails closed at sll_zero_ask_max_clip_usd = $13.00
+        from src.polymarket_research.execution_control_plane import compute_nav_proportional_scaling_envelope
+
+        _env_263 = compute_nav_proportional_scaling_envelope(263.94, rb)
+        expected_zask = float(_env_263["sll_zero_ask_max_clip_usd"])
+        expected_active = float(_env_263["sll_active_ask_max_topup_usd"])
+        # Unverified / 0-ask book fails closed at NAV-scaled sll_zero_ask_max_clip_usd (~$13.06 at $263.94)
         bud_none, _, _ = compute_sll_entry_budget(
             hv_263,
             "BOND1_UMA_RESOLUTION_CARRY",
@@ -314,7 +321,7 @@ class TestV83RisklessMachineGunAndSizing(unittest.TestCase):
             now_u,
             active_passing_event_count=None,
         )
-        self.assertAlmostEqual(bud_none, 13.00, delta=0.05)
+        self.assertAlmostEqual(bud_none, expected_zask, delta=0.05)
 
         # Verified active-ask scarcity top-up (7, 5, 3 passing events) scales up to Mandate $32.00 ceiling (<= D-007 15% NAV $39.59)!
         bud_7, _, _ = compute_sll_entry_budget(
@@ -351,7 +358,7 @@ class TestV83RisklessMachineGunAndSizing(unittest.TestCase):
             has_active_asks=True,
             ask_depth_usd=60.0,
         )
-        self.assertAlmostEqual(bud_5, 32.00, delta=0.10)
+        self.assertAlmostEqual(bud_5, expected_active, delta=0.10)
         self.assertLessEqual(bud_5, round(263.94 * 0.15, 2))
 
         bud_3, _, _ = compute_sll_entry_budget(
@@ -370,7 +377,7 @@ class TestV83RisklessMachineGunAndSizing(unittest.TestCase):
             has_active_asks=True,
             ask_depth_usd=60.0,
         )
-        self.assertAlmostEqual(bud_3, 32.00, places=2)
+        self.assertAlmostEqual(bud_3, expected_active, places=2)
         self.assertLessEqual(bud_3, round(263.94 * 0.15, 2))
 
         # Seed < $150 still preserves 48% slow carry cap even when bond1_slow_carry_pool_pct=0.85 is in config
@@ -830,12 +837,31 @@ class TestV83RisklessMachineGunAndSizing(unittest.TestCase):
         self.assertLess(bench["scarcity_idle_pct"], bench["baseline_idle_pct"])
 
         sc_map = {r["scenario"]: r for r in bench["scenarios"]}
-        self.assertFalse(sc_map["baseline_fanout_dead_book_1.61pct"]["clears_infra_hurdle"])
+        # F14 / R3: VM infra cost removed (infra_daily_cost_usd == 0.0 -> clears_infra_hurdle True for positive gross)
+        self.assertEqual(bench["infra_daily_cost_usd"], 0.0)
+        self.assertTrue(sc_map["baseline_fanout_dead_book_1.61pct"]["clears_infra_hurdle"])
         self.assertGreater(
             sc_map["scarcity_topup_two_sided_6pct_plus_clinch"]["total_daily_gross_usd"],
             sc_map["baseline_fanout_dead_book_1.61pct"]["total_daily_gross_usd"] * 5.0,
         )
         self.assertTrue(sc_map["scarcity_plus_c1_lp2a_multi_engine"]["clears_infra_hurdle"])
+
+
+_PM_DATA_ISO = None
+
+
+def setUpModule() -> None:
+    global _PM_DATA_ISO
+    import tests as _tests_pkg
+
+    _PM_DATA_ISO = _tests_pkg.PolymarketDataIsolation().enter()
+
+
+def tearDownModule() -> None:
+    global _PM_DATA_ISO
+    if _PM_DATA_ISO is not None:
+        _PM_DATA_ISO.exit()
+        _PM_DATA_ISO = None
 
 
 if __name__ == "__main__":

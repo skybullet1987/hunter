@@ -278,7 +278,7 @@ def run_counterfactual_audit() -> Dict[str, Any]:
         window_hours=336.0,
         realized_trading_net_pnl_usd=18.246110,
         liquid_nav_usd=RECONCILED_NOV11_LIQUID_PUSD_USD,
-        hourly_vm_rate_usd=FIXED_HOURLY_VM_COST_USD,
+        hourly_vm_rate_usd=0.0,
         ai_billing_mode="subscription_flat",
         clips_executed_in_window=79,
         legacy_intraday_vm_hours_reported=7.27,  # 07:16 UTC snapshot distortion

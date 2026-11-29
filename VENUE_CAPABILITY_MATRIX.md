@@ -1,5 +1,8 @@
 # DOMINUS v5.0 — Venue Capability, Eligibility & Cross-Venue Arbitrage Forensic Matrix
 
+> [!NOTE]
+> **Historical Snapshot — Superseded by R3 / `D-010` / `D-016` / `D-017` / `PCL-039` (`2026-11-29`):** Preserved for historical Nov 11 cross-venue audit provenance. Under active `D-013` / `PCL-030` / `PCL-039`, `Stage G` cross-venue services are retired for 100% Polymarket focus and VM costs are excluded (`$0.00`, `D-017`).
+
 **Audit Timestamp (UTC):** `2026-11-11T00:45:00Z`  
 **Audited Production Host (Read-Only):** `kraken-finland` (`/home/skybullet1987/quant_pipeline`, Helsinki `FI` cloud host, `CA-ON` operator jurisdiction)  
 **Isolated Remediation Branch:** `swarm-mof-crossvenue-3dfcd8a4`  

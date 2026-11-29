@@ -51,7 +51,7 @@ SUBHOURLY_ITODE_SPEEDBUMP_MS: float = 200.0
 KRAKEN_FINLAND_CLOB_P50_MS: float = 56.48
 KRAKEN_FINLAND_BOOK_P50_MS: float = 48.48
 WINDOWS_NA_CLOB_P50_MS: float = 118.79
-DOMINUS_DAILY_VM_BURN_USD: float = 0.822  # ~$24.67/month GCE e2-medium in europe-north1-b
+DOMINUS_DAILY_VM_BURN_USD: float = 0.0  # VM cost removed per R3
 
 # Empirically verified Polymarket Protocol V2 fee schedules (2026-11-12 live audit)
 V2_FEE_SCHEDULES: Dict[str, Dict[str, Any]] = {
@@ -1561,15 +1561,16 @@ def evaluate_account_scale_constraints(
     expected_gross_edge_bps: float = 250.0,
     holding_days: float = 2.0,
     max_event_concentration_pct: float = 0.15,
-    daily_infra_burn_usd: float = DOMINUS_DAILY_VM_BURN_USD,
+    daily_infra_burn_usd: float = 0.0,
     riskless_opportunity_cost_bps_per_day: float = 35.0,
 ) -> Dict[str, Any]:
     """
     Evaluates execution viability across Small (`$48.81`), Medium (`$500`), and Scalable (`$5,000+`) accounts:
       - Enforces `15%` single-event concentration cap (`$7.32` at `$48.81`!) vs `5`-share / `$1.00` CLOB minimums.
       - Computes actual Taker execution friction (spread + depth impact + V2 fee) at the resulting clip size.
-      - Compares net expected `$/day` against both the `$0.822/day` VM burn hurdle and `DOMINUS RISKLESS` opportunity cost.
+      - Compares net expected `$/day` against `DOMINUS RISKLESS` opportunity cost (VM cost hurdle removed per R3).
     """
+    _ = daily_infra_burn_usd
     eq = max(1.0, float(account_equity_usd))
     conc_cap_usd = eq * float(max_event_concentration_pct)
     raw_kelly_usd = eq * max(0.0, float(desired_kelly_fraction))
@@ -1593,7 +1594,7 @@ def evaluate_account_scale_constraints(
             "min_lot_usd": round(min_lot_usd, 2),
             "event_concentration_cap_usd": round(conc_cap_usd, 2),
             "max_concurrent_diversified_positions": int(eq // max(min_lot_usd, 1.0)),
-            "daily_vm_hurdle_bps_on_equity": round((daily_infra_burn_usd / eq) * 10000.0, 2),
+            "daily_vm_hurdle_bps_on_equity": 0.0,
         }
 
     exec_est = estimate_historical_taker_execution(
@@ -1633,8 +1634,8 @@ def evaluate_account_scale_constraints(
         "net_edge_minus_riskless_opp_bps": round(net_edge_after_opp_bps, 2),
         "expected_net_usd_per_trade": round(expected_net_usd_per_trade, 4),
         "expected_net_usd_per_day_per_slot": round(expected_net_usd_per_day_per_slot, 4),
-        "daily_vm_hurdle_usd": daily_infra_burn_usd,
-        "daily_vm_hurdle_bps_on_equity": round((daily_infra_burn_usd / eq) * 10000.0, 2),
+        "daily_vm_hurdle_usd": 0.0,
+        "daily_vm_hurdle_bps_on_equity": 0.0,
         "max_concurrent_diversified_positions": int(eq // max(lot.quantized_notional_usd, 1.0)),
     }
 

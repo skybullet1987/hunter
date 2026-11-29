@@ -27,7 +27,7 @@ Dominus v10.0 is an autonomous, high-throughput quantitative trading and riskles
 │  [LAYER 2: OPPORTUNITY DISCOVERY & ARBITRAGE DETECTORS]                                │
 │   • polymarket_live_harvester.py & net_alpha_opportunity_engine.py                     │
 │   • R0 Detectors: C1 Complete-Set, D1 Same-Oracle Dominance Box, BOND1 UMA Carry,      │
-│     MKR_LOCK1 Clinch Sweeper, LP_2A Split Cover-Floor, LP_2B Tail-Lock                │
+│     MKR_LOCK1 Clinch Sweeper, LP_2B Tail-Lock (LP_2A PAUSED live per PCL-039)          │
 │                                      │                                                 │
 │                                      ▼                                                 │
 │  [LAYER 3: PRE-TRADE RISK GATING & CAPITAL RESERVATION]                                │
@@ -79,7 +79,7 @@ Dominus v10.0 is an autonomous, high-throughput quantitative trading and riskles
   - **D1 Same-Oracle Dominance Box:** Exploits monotonicity across strike levels on identical underlying oracles: $\text{Ask}_{K_1} + (1.00 - \text{Bid}_{K_2}) < 1.0000$.
   - **BOND1 UMA Carry:** Resting maker bids on clinched outcomes near maturity ($\ge 0.990$) yielding annual carry rates exceeding 30% APR.
   - **MKR_LOCK1 Clinch Sweeper:** Sweeps orphaned low bids post-clinch across sports and crypto brackets.
-  - **LP_2A Split Cover-Floor:** Synthetically mints complete sets and executes resting bids at floor parity.
+  - **LP_2A Split Cover-Floor (`PAUSED` live per `PCL-039`):** Historical complete-set dual-ask module (`enable_v8_lp_2a_cover_floor_complete_set = false`, `v8_lp_2a_allow_managed_loss_quoter = false`, Domain A frozen).
   - **LP_2B Tail-Lock:** Locks tail probabilities across multi-outcome categorical slates.
 
 ### Layer 3: Pre-Trade Risk Gating & Capital Reservation

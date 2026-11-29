@@ -1,5 +1,13 @@
 from __future__ import annotations
 
+import sys as _sys
+from pathlib import Path as _Path
+
+_REPO_ROOT_ISO = str(_Path(__file__).resolve().parents[1])
+if _REPO_ROOT_ISO not in _sys.path:
+    _sys.path.insert(0, _REPO_ROOT_ISO)
+import tests  # noqa: F401
+
 from contextlib import redirect_stdout
 import io
 import json
@@ -14,11 +22,13 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 if str(PROJECT_ROOT / "scripts") not in sys.path:
-    sys.path.insert(0, str(PROJECT_ROOT / "scripts"))
+    sys.path.append(str(PROJECT_ROOT / "scripts"))
 
 import deploy_polymarket_live as deploy_mod  # noqa: E402
 import dominus_command_center as cc_mod  # noqa: E402
 import polymarket_daily_projections as proj_mod  # noqa: E402
+import tests  # noqa: F401
+
 from src.paa_os.permissions import PermissionGate, load_autonomy_config  # noqa: E402
 
 
@@ -77,10 +87,15 @@ def _run_offline_probe_inproc(root: Path) -> dict:
     if (root / "data/polymarket/cc_live_epoch.json").exists():
         os.environ["DOMINUS_TEST_CC_EPOCH"] = "1"
     buf = io.StringIO()
+    saved_src = {k: v for k, v in sys.modules.items() if k == "src" or k.startswith("src.")}
     try:
         with redirect_stdout(buf):
             exec(compile(cc_mod.REMOTE_PROBE_PY, "<REMOTE_PROBE_PY>", "exec"), {"__name__": "__main__", "_PERSIST": {}})
     finally:
+        for mk in [k for k in list(sys.modules.keys()) if k == "src" or k.startswith("src.")]:
+            if mk not in saved_src:
+                sys.modules.pop(mk, None)
+        sys.modules.update(saved_src)
         if old_root is None:
             os.environ.pop("DOMINUS_QUANT_ROOT", None)
         else:
@@ -439,7 +454,7 @@ class TestV9InfraAndDeployManifest(unittest.TestCase):
             self.assertAlmostEqual(alloc["maker_pool_cap_usd"], round(263.94 - alloc["fast_gun_reserve_usd"], 2), places=2)
             self.assertEqual(alloc["sll_maker_max_slots"], 22)
             self.assertEqual(alloc["mkr_lock1_max_slots"], 18)
-            self.assertEqual(alloc["lp_2a_max_slots"], 2)
+            self.assertEqual(alloc["lp_2a_max_slots"], int(strat_cfg["riskless_boxes"]["v8_lp_2a_max_concurrent_slots"]))
             self.assertEqual(alloc["max_total_slots"], 26)
             self.assertEqual(alloc["target_quoting_fanout_slots"], 22)
             self.assertEqual(alloc["lp_2a_active_slots"], 2)
@@ -467,7 +482,8 @@ class TestV9InfraAndDeployManifest(unittest.TestCase):
             self.assertGreater(pm["maker_pool_pct"], 90.0)
             self.assertEqual(pm["sll_maker_max_slots"], 22)
             self.assertEqual(pm["mkr_lock1_max_slots"], 18)
-            self.assertEqual(pm["lp_2a_max_slots"], 2)
+            _exp_lp2a_slots = int(strat_cfg["riskless_boxes"]["v8_lp_2a_max_concurrent_slots"])
+            self.assertEqual(pm["lp_2a_max_slots"], _exp_lp2a_slots)
             self.assertEqual(pm["lp_2a_active_slots"], 2)
             self.assertEqual(pm["lp_2a_candidates_count"], 4)
             self.assertEqual(pm["target_quoting_fanout_slots"], 22)
@@ -476,7 +492,7 @@ class TestV9InfraAndDeployManifest(unittest.TestCase):
 
             cli_txt = cc_mod.format_cli_summary(payload)
             self.assertIn("/22 CLOB orders", cli_txt)
-            self.assertIn("LP_2A=2/2 (4 cands)", cli_txt)
+            self.assertIn(f"LP_2A=2/{_exp_lp2a_slots} (4 cands)", cli_txt)
             self.assertIn("Taker=4/10 (40.0%)", cli_txt)
 
     def test_05_zero_trust_permission_gate_and_protected_files_untouched(self) -> None:
@@ -548,6 +564,23 @@ class TestV9InfraAndDeployManifest(unittest.TestCase):
                     unit_exists=True,
                 )
             )
+
+
+_PM_DATA_ISO = None
+
+
+def setUpModule() -> None:
+    global _PM_DATA_ISO
+    import tests as _tests_pkg
+
+    _PM_DATA_ISO = _tests_pkg.PolymarketDataIsolation().enter()
+
+
+def tearDownModule() -> None:
+    global _PM_DATA_ISO
+    if _PM_DATA_ISO is not None:
+        _PM_DATA_ISO.exit()
+        _PM_DATA_ISO = None
 
 
 if __name__ == "__main__":

@@ -29,6 +29,8 @@ if str(PIPELINE_ROOT) not in sys.path:
     sys.path.insert(0, str(PIPELINE_ROOT))
 load_dotenv(PIPELINE_ROOT / ".env")
 
+import tests  # noqa: F401
+
 from src.polymarket_research.polymarket_live_executor import PolymarketLiveExecutor, OrderResult
 try:
     from py_clob_client.client import ClobClient
@@ -227,8 +229,28 @@ class TestPolymarketLiveQaPreDeployment(unittest.TestCase):
             self.assertAlmostEqual(float(ledger_line["notional_usd"]), 99.84, places=4)
 
 
+_PM_DATA_ISO = None
+
+
+def setUpModule() -> None:
+    global _PM_DATA_ISO
+    import tests as _tests_pkg
+
+    _PM_DATA_ISO = _tests_pkg.PolymarketDataIsolation().enter()
+
+
+def tearDownModule() -> None:
+    global _PM_DATA_ISO
+    if _PM_DATA_ISO is not None:
+        _PM_DATA_ISO.exit()
+        _PM_DATA_ISO = None
+
+
 if __name__ == "__main__":
-    if ClobClient is None:
-        print("[ERROR] Import failure: No module named 'py_clob_client'")
-        sys.exit(1)
-    run_qa_suite()
+    if os.getenv("POLYMARKET_LIVE_TEST", "").strip() == "1":
+        if ClobClient is None:
+            print("[ERROR] Import failure: No module named 'py_clob_client'")
+            sys.exit(1)
+        run_qa_suite()
+    else:
+        unittest.main()

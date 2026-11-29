@@ -1,0 +1,75 @@
+{
+  "schema_version": "1.0.0",
+  "system_name": "hyperliquid_rv",
+  "mode": "testnet_shadow",
+  "live_trading_enabled": false,
+  "require_explicit_mainnet_authorization": true,
+  "data_dir": "data/hyperliquid_rv",
+  "lock_dir": "data/hyperliquid_rv/locks",
+  "networks": {
+    "mainnet": {
+      "rest_url": "https://api.hyperliquid.xyz",
+      "ws_url": "wss://api.hyperliquid.xyz/ws",
+      "read_only": true
+    },
+    "testnet": {
+      "rest_url": "https://api.hyperliquid-testnet.xyz",
+      "ws_url": "wss://api.hyperliquid-testnet.xyz/ws",
+      "read_only": false
+    }
+  },
+  "credentials_env": {
+    "testnet_secret_key": "HL_TESTNET_SECRET_KEY",
+    "testnet_account_address": "HL_TESTNET_ACCOUNT_ADDRESS",
+    "mainnet_secret_key": "HL_SECRET_KEY",
+    "mainnet_account_address": "HL_ACCOUNT_ADDRESS"
+  },
+  "rate_limits": {
+    "rest_weight_budget_per_min": 1200,
+    "rest_max_concurrent": 4,
+    "rest_request_timeout_sec": 15.0,
+    "rest_max_retries": 4,
+    "rest_backoff_base_sec": 0.5,
+    "candle_snapshot_max_bars": 5000,
+    "funding_history_page_limit": 500
+  },
+  "websocket": {
+    "open_timeout_sec": 20.0,
+    "ping_interval_sec": 20.0,
+    "ping_timeout_sec": 10.0,
+    "idle_timeout_sec": 55.0,
+    "compression": null,
+    "reconnect_min_sec": 1.0,
+    "reconnect_max_sec": 15.0,
+    "max_subscribed_coins": 45,
+    "l2_staleness_sec": 15.0,
+    "ctx_staleness_sec": 15.0,
+    "mid_staleness_sec": 4.0
+  },
+  "data_quality": {
+    "max_clock_skew_ms": 5000,
+    "max_receipt_lag_ms": 5000,
+    "max_l2_staleness_ms": 15000,
+    "max_ctx_staleness_ms": 15000,
+    "reject_crossed_books": true,
+    "min_daily_notional_volume_usd": 100000.0,
+    "max_bar_gap_ratio": 0.05
+  },
+  "exchange_rules": {
+    "min_notional_usd": 10.0,
+    "max_sig_figs": 5,
+    "perp_max_decimals": 6,
+    "spot_max_decimals": 8,
+    "tier0_perp_maker_fee_bps": 1.5,
+    "tier0_perp_taker_fee_bps": 4.5,
+    "tier0_spot_maker_fee_bps": 4.0,
+    "tier0_spot_taker_fee_bps": 7.0,
+    "funding_interval_hours": 1
+  },
+  "collector": {
+    "default_intervals": ["15m", "1h", "4h", "1d"],
+    "default_lookback_days": 210,
+    "include_spot_meta": true,
+    "include_perp_dexs": true
+  }
+}

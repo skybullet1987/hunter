@@ -13,6 +13,14 @@ Proves $\min_{\omega \in \Omega} V_T(\omega) \ge \$1.00$ across ALL 6 Riskless F
 
 from __future__ import annotations
 
+import sys as _sys
+from pathlib import Path as _Path
+
+_REPO_ROOT_ISO = str(_Path(__file__).resolve().parents[1])
+if _REPO_ROOT_ISO not in _sys.path:
+    _sys.path.insert(0, _REPO_ROOT_ISO)
+import tests  # noqa: F401
+
 import json
 import pytest
 
@@ -617,7 +625,7 @@ def test_frontier_v3_strict_grad8_auto_promotion_producer_and_consumer(tmp_path,
     assert len(emitted_lines) == 1
     emitted_8 = json.loads(emitted_lines[0])
     assert emitted_8["sleeve_source"] == "SP4_SUBPERIOD_CLINCH_AND_PROP_EXPANSION"
-    assert emitted_8["box_type"] == "NBA_DOMINANCE"
+    assert emitted_8["box_type"] == "SPORTS_CORRIDOR"
 
     h._a124_grad_cache_mtime = -1.0
     ok_8 = h.maybe_execute_graduated_d1_box(emitted_8)

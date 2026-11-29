@@ -1510,7 +1510,7 @@ class PAATaskDB:
                     float(snap.get("execution_reliability_pct", 100.0)),
                     float(snap.get("opportunity_capture_pct", 0.0)),
                     float(snap.get("research_ai_cost_usd", 0.0)),
-                    float(snap.get("infra_cost_usd", 0.0)),
+                    0.0,
                     float(snap.get("net_economic_profit_usd", 0.0)),
                     float(snap.get("accounting_discrepancy_usd", 0.0)),
                     1 if snap.get("accounting_ok", True) else 0,

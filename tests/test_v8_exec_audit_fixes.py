@@ -1015,38 +1015,41 @@ class TestHarvesterSynthRouterAndMeta(unittest.IsolatedAsyncioTestCase):
 
     async def test_harvester_cand_populates_lp_reward_market_meta(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            harv = PolymarketLiveHarvester(dry_run=True)
-            cand_p = Path(tmp) / "d1_live_box_candidates.jsonl"
-            cand_p.write_text(
-                json.dumps(
-                    {
-                        "box_id": "CW_LP_META",
-                        "dedupe_key": "dk_meta_1",
-                        "box_type": "CLINCH_WATCHLIST_REG",
-                        "ts_unix": time.time(),
-                        "leg_a_market_id": "771234",
-                        "leg_a_token_id": "7712341",
-                        "leg_a_opp_token_id": "7712342",
-                        "daily_pool_usd": 120.0,
-                        "rewards_min_size": 5.0,
-                        "rewards_max_spread_cents": 2.5,
-                        "holding_rewards_enabled": True,
-                    }
+            with (
+                mock.patch.object(harv_mod, "DATA_DIR", Path(tmp)),
+                mock.patch.object(harv_mod, "STATE_FILE", Path(tmp) / "live_harvester_state.json"),
+            ):
+                harv = PolymarketLiveHarvester(dry_run=True)
+                cand_p = Path(tmp) / "d1_live_box_candidates.jsonl"
+                cand_p.write_text(
+                    json.dumps(
+                        {
+                            "box_id": "CW_LP_META",
+                            "dedupe_key": "dk_meta_1",
+                            "box_type": "CLINCH_WATCHLIST_REG",
+                            "ts_unix": time.time(),
+                            "leg_a_market_id": "771234",
+                            "leg_a_token_id": "7712341",
+                            "leg_a_opp_token_id": "7712342",
+                            "daily_pool_usd": 120.0,
+                            "rewards_min_size": 5.0,
+                            "rewards_max_spread_cents": 2.5,
+                            "holding_rewards_enabled": True,
+                        }
+                    )
+                    + "\n",
+                    encoding="utf-8",
                 )
-                + "\n",
-                encoding="utf-8",
-            )
-            harv._d1_cand_initialized = True
-            harv._last_d1_cand_offset = 0
-            harv._index_clinched_ws_cand = lambda *_a, **_kw: None
-            harv._record_ft_candidate_funnel = lambda *_a, **_kw: None
-            loop = asyncio.get_running_loop()
-            with mock.patch.object(harv_mod, "DATA_DIR", Path(tmp)):
+                harv._d1_cand_initialized = True
+                harv._last_d1_cand_offset = 0
+                harv._index_clinched_ws_cand = lambda *_a, **_kw: None
+                harv._record_ft_candidate_funnel = lambda *_a, **_kw: None
+                loop = asyncio.get_running_loop()
                 await harv._poll_d1_live_box_candidates_unlocked(time.time(), loop)
-            meta = harv._lp_reward_market_meta.get("771234")
-            self.assertIsNotNone(meta)
-            self.assertAlmostEqual(meta["daily_pool_usd"], 120.0, places=4)
-            self.assertEqual(meta["opp_token_id"], "7712342")
+                meta = harv._lp_reward_market_meta.get("771234")
+                self.assertIsNotNone(meta)
+                self.assertAlmostEqual(meta["daily_pool_usd"], 120.0, places=4)
+                self.assertEqual(meta["opp_token_id"], "7712342")
 
     async def test_prepost_sll_events_populate_title_and_direction(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -1528,6 +1531,23 @@ class TestAlpha124MemoryAndDiscoveryArch(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(evict_calls, 1)
         self.assertEqual(len(d_lin._tob_eval_sig_cache), 2048)
         m_trim.assert_called_once_with(d_lin, full_gc=True)
+
+
+_PM_DATA_ISO = None
+
+
+def setUpModule() -> None:
+    global _PM_DATA_ISO
+    import tests as _tests_pkg
+
+    _PM_DATA_ISO = _tests_pkg.PolymarketDataIsolation().enter()
+
+
+def tearDownModule() -> None:
+    global _PM_DATA_ISO
+    if _PM_DATA_ISO is not None:
+        _PM_DATA_ISO.exit()
+        _PM_DATA_ISO = None
 
 
 if __name__ == "__main__":

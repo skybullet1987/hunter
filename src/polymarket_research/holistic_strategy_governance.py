@@ -144,8 +144,29 @@ DEFAULT_HOLISTIC_CONFIG: Dict[str, Any] = {
         "enable_graduated_d1_box": True,
         "enable_single_leg_maker_bond1": True,
         "enable_two_leg_maker_anchor_boxes": False,
-        "paused_riskless_sleeves": [],
-        "d1_max_box_cost_net": 0.990,
+        "paused_riskless_sleeves": [
+            "B4_TOUCHED_BARRIER_WICK_LOCK",
+            "SOC2_EXACT_SCORE_2D_LATTICE",
+            "SOC2_SCORE_TOTAL_BTTS_LATTICE",
+            "SOC1_THREE_WAY_REGULATION_SYNTHETIC_BOX",
+            "SOC1_THREE_WAY_REGULATION_BOX",
+            "W_PRUNE1_NR0_BASKET",
+            "NR0_ALL_YES_COMPLETE_SET",
+            "NR0_ZERO_FEE_SLATE_ARB",
+            "LP_COMP1_SPORTS_TRIANGLES",
+            "DC1_DOUBLE_CHANCE_1X2_PARITY",
+            "CTF_OVERROUND_MINT_SELL",
+            "W_SOLAR1_POST_2351_LOCK",
+            "W2_FORECAST_TAIL",
+            "MKR_REWARD_LOCKED_CARRY",
+            "D1_MAKER_ANCHOR_BOX",
+            "ZERO_FEE_MAKER_ANCHOR_BOX",
+            "GAS1_AAA_GASOLINE_LOCK",
+            "LP_2A_COVER_FLOOR_COMPLETE_SET",
+            "S2_RTDS_EXACT_TWAP_INTEGRATOR",
+            "S2_EXACT_TWAP_LOCK",
+        ],
+        "d1_max_box_cost_net": 0.985,
         "cm_b3_max_walk_cap": 0.990,
         "d1_free_cash_pct_seed": 0.90,
         "d1_free_cash_pct_recovery": 0.90,
@@ -172,13 +193,14 @@ DEFAULT_HOLISTIC_CONFIG: Dict[str, Any] = {
         "bond1_buried_cancel_sec": 15.0,
         "bridged_zero_fee_cap_usd_seed": 60.0,
         "bridged_zero_fee_cap_usd_growth": 120.0,
-        "enable_reward_locked_carry_live_bridge": True,
+        "enable_reward_locked_carry_live_bridge": False,
         "reward_harvester_cap_usd_seed": 12.0,
         "reward_reserved_slot_usd_seed": 0.0,
         "box_collateral_reserve_usd": 0.0,
         "max_concurrent_riskless_boxes": 24,
         "max_concurrent_boxes_per_event": 4,
         "max_concurrent_intents_per_event": 3,
+        "sp2_max_concurrent_intents_per_event": 3,
         "seed_max_lockup_hours": 24.0,
         "seed_min_bps_per_hour": 7.5,
         "recovery_max_lockup_hours": 48.0,
@@ -187,13 +209,25 @@ DEFAULT_HOLISTIC_CONFIG: Dict[str, Any] = {
         "growth_min_bps_per_hour": 6.0,
         "scale_max_lockup_hours": 168.0,
         "scale_min_bps_per_hour": 3.5,
+        "deterministic_zero_fee_box_max_lockup_hours": 168.0,
+        "deterministic_zero_fee_box_sleeves": [
+            "C1_BINARY_COMPLETE_SET",
+            "ZEROFEE1_C1_COMPLETE_SET",
+            "D1_CRYPTO_ARB_BOX",
+            "CAL1_CALENDAR_MONO_BOX",
+            "COND1_CONDITIONAL_BOX",
+            "B3_BARRIER_MONO_BOX",
+            "CM_B3_PYTH_BARRIER_BOX",
+            "M3_LADDER_MONO_BOX",
+            "SP3_SPORTS_CROSS_MARKET_BOX",
+        ],
         "enable_pre_split_overround_gun": False,
         "enable_pre_split_dual_maker_asks": False,
         "pre_split_require_live_overround": True,
         "pre_split_min_free_cash_usd": 14.0,
         "pre_split_inventory_cap_usd": 12.0,
-        "enable_nr3_synthetic_overround": True,
-        "enable_cross_condition_complement_merge": True,
+        "enable_nr3_synthetic_overround": False,
+        "enable_cross_condition_complement_merge": False,
         "enable_d1_rebate_maker_canary": False,
         "d1_rebate_maker_cap_usd": 12.0,
         "gatling_enabled": True,
@@ -203,10 +237,18 @@ DEFAULT_HOLISTIC_CONFIG: Dict[str, Any] = {
         "gatling_base_clip_core_usd": 20.0,
         "gatling_base_clip_bridge_usd": 18.5,
         "enable_s2_twap_lock_live": False,
-        "s2_max_candle_nav_pct": 0.05,
-        "r1_max_nav_pct": 0.05,
-        "sp2_canary_clip_cap_usd": 12.5,
-        "b2_canary_clip_cap_usd": 10.0,
+        "s2_disable_tier3_live_taker": True,
+        "enable_guarded_r1_canaries_live": False,
+        "enable_guarded_r1_fillable_bands": False,
+        "enable_r1_daily_loss_breaker": True,
+        "r1_min_p_model_fillable": 0.965,
+        "s2_max_candle_nav_pct": 0.03,
+        "r1_max_nav_pct": 0.03,
+        "sp2_canary_clip_cap_usd": 7.5,
+        "b2_canary_clip_cap_usd": 7.5,
+        "r1_max_daily_loss_usd": 7.5,
+        "r1_max_daily_gross_loss_usd": 12.0,
+        "r1_max_daily_losses_per_sleeve": 3,
         "enable_mkr_reward_complete_set_shield": True,
         "c1_parallel_fok_max_box_cost_net": 0.991,
         "c1_parallel_fok_min_depth_mult": 3.0,
@@ -214,8 +256,10 @@ DEFAULT_HOLISTIC_CONFIG: Dict[str, Any] = {
         "live_sleeve_reset_entry_ts": {
             "W_PRUNE1_DEAD_NO_BOND": 1794120000.0,
             "ZEROFEE1_C1_COMPLETE_SET": 1794695000.0,
+            "D1_SAME_ORACLE_DOMINANCE_BOX": 1795045200.0,
+            "BOND2_MOOV2_WHITELIST_FINAL_HOUR_CARRY": 1795215600.0,
         },
-        "enable_ungraduated_v3_math_live": True,
+        "enable_ungraduated_v3_math_live": False,
         "enable_c1_gasless_batch_merge": True,
         "enable_partial_fak_single_leg_sweep": True,
         "partial_fak_min_shares": 5.0,
@@ -244,8 +288,8 @@ DEFAULT_HOLISTIC_CONFIG: Dict[str, Any] = {
         "enable_official_league_direct_feeds": True,
         "enable_auto_wrap_legacy_usdce_to_pusd": True,
         "pre_split_max_concurrent_slots": 3,
-        "strict_zero_legging_pre_split_lock": False,
-        "strict_pure_riskless_mode": False,
+        "strict_zero_legging_pre_split_lock": True,
+        "strict_pure_riskless_mode": True,
         "enable_zero_loss_open_carry_velocity_recycle": True,
         "enable_clinched_dead_leg_split_sell": True,
         "enable_fast_1rtt_cancel": True,
@@ -265,6 +309,7 @@ DEFAULT_HOLISTIC_CONFIG: Dict[str, Any] = {
         "maker_max_consecutive_blind_book_polls": 3,
         "ipc_candidate_max_age_sec": 60.0,
         "ipc_subhourly_d1_max_age_sec": 15.0,
+        "ipc_ft_bridge_max_age_sec": 600.0,
         "bond1_postonly_requote_delay_sec": 1.0,
         "enable_inventory_backed_maker_completion": True,
         "ft_funnel_persist_interval_sec": 5.0,
@@ -274,21 +319,111 @@ DEFAULT_HOLISTIC_CONFIG: Dict[str, Any] = {
         "synth_split_min_relayer_quota_headroom": 6,
         "synth_split_min_opp_depth_mult": 2.0,
         "synth_split_confirm_timeout_sec": 4.5,
-        "enable_v8_lp_2b_post_clinch_tail_lock": False,
+        "enable_v8_lp_2b_post_clinch_tail_lock": True,
+        "v8_lp_2b_enable_paired_bid_for_qmin": False,
         "enable_v8_lp_2a_cover_floor_complete_set": False,
+        "freeze_domain_a_auto_graduation": True,
+        "enable_c1_passive_maker_first": True,
+        "c1_passive_maker_ttl_sec": 15.0,
+        "c1_passive_maker_min_net_edge": 0.008,
         "v8_lp_2a_max_concurrent_slots": 2,
         "v8_lp_2a_max_nav_pct": 0.22,
+        "v8_lp_2a_max_slot_usd": 0.0,
+        "v8_lp_2a_max_total_nav_pct": 0.50,
+        "v8_lp_2a_max_cluster_nav_pct": 0.15,
+        "v8_lp_2a_max_rotations_per_hour": 3,
+        "v8_lp_2a_min_daily_pool_usd": 0.0,
+        "v8_lp_2a_min_est_daily_yield_usd": 0.0,
+        "v8_lp_2a_strict_calm_mode": False,
+        "v8_lp_2a_min_entry_midpoint": 0.10,
+        "v8_lp_2a_max_entry_midpoint": 0.90,
+        "v8_lp_2a_exit_min_midpoint": 0.10,
+        "v8_lp_2a_exit_max_midpoint": 0.90,
+        "v8_lp_2a_rotation_min_hold_sec": 600.0,
+        "v8_lp_2a_rotation_cooldown_sec": 180.0,
+        "v8_lp_2a_dual_buy_rotation_min_hold_sec": 900.0,
+        "v8_lp_2a_dual_buy_rotation_cooldown_sec": 300.0,
+        "v8_lp_2a_dual_buy_rotation_min_mult": 1.5,
+        "v8_lp_2a_dual_buy_rotation_min_delta_usd": 0.75,
+        "v8_lp_2a_dual_buy_rotation_max_victim_usd": 2.5,
+        "v8_lp_2a_weather_min_tte_hours": 0.0,
+        "v8_lp_2a_weather_short_tte_max_neg_floor": -0.0035,
+        "v8_lp_2a_rotation_min_daily_relayer_headroom": 1,
+        "relayer_daily_entry_cap": 75,
+        "v8_lp_2a_fast_refresh_interval_sec": 90.0,
+        "bond1_short_tte_max_join_l1_usd": 750.0,
+        "v8_lp_2a_allow_managed_loss_quoter": False,
         "v8_lp_2a_min_unwind_floor_per_share": 0.0012,
+        "v8_lp_2a_managed_min_floor_per_share": -0.015,
+        "v8_lp_2a_max_scratch_loss_per_share": 0.025,
+        "v8_lp_2a_max_scratch_loss_usd": 1.50,
+        "v8_lp_2a_min_tte_sec": 7200.0,
+        "v8_lp_2a_exit_min_tte_sec": 3600.0,
         "v8_lp_2a_max_tte_days": 14.0,
+        "v8_lp_2a_enable_dynamic_upsize": False,
+        "v8_lp_2a_enable_in_place_repeg": False,
+        "v8_lp_2a_enable_yield_rotation": False,
+        "v8_lp_2a_quote_mode": "SPLIT_SELL",
+        "v8_lp_2a_enable_tight_qmin_offset": False,
+        "v8_lp_2a_enable_calm_in_spread_step_in": False,
+        "v8_lp_2a_in_spread_max_step_ticks": 0,
+        "v8_lp_2a_enable_quad_recenter": False,
+        "v8_lp_2a_quad_recenter_min_eff": 0.45,
+        "v8_lp_2a_quad_recenter_cooldown_sec": 120.0,
+        "v8_lp_2a_block_weather_markets": False,
+        "v8_lp_2a_enable_domain_a_jump_filter": True,
+        "v8_lp_2a_enable_adjusted_midpoint_and_tight_ub": False,
+        "v8_lp_2a_enable_ultra_dead_l1_join": False,
+        "v8_lp_2a_ultra_dead_min_armor": 5.0,
+        "v8_lp_2a_ultra_dead_max_vol24_usd": 300.0,
+        "v8_lp_2a_ultra_dead_max_spread": 0.0205,
+        "v8_lp_2a_ultra_dead_min_wall_3c_shares": 500.0,
+        "v8_lp_2a_ultra_dead_min_l1_ahead_shares": 100.0,
+        "v8_lp_2a_enable_offpeak_weekend_l1": False,
+        "v8_lp_2a_enable_calm_fill_passive_merge_recovery": False,
+        "v8_lp_2a_enable_clean_s4b_asymmetric_q": False,
+        "enable_domain_b_rebate_maker_live": False,
+        "enable_nav_proportional_scaling": True,
+        "domain_b_rebate_maker_cap_usd": 20.0,
+        "domain_b_rebate_maker_max_slots": 2,
+        "domain_b_rebate_maker_mode": "SHIELDED_TWO_SIDED_L1",
+        "domain_b_rebate_maker_allowed_fee_types": ["politics_elections_fees", "sports_fees_v3"],
+        "domain_b_rebate_maker_sports_min_pregame_sec": 7200.0,
+        "domain_b_rebate_maker_rt_timeout_sec": 7200.0,
+        "domain_b_rebate_maker_rt_stop_usd": 0.030,
+        "domain_b_rebate_maker_enable_opposing_leg_merge_exit": True,
+        "domain_b_rebate_maker_max_daily_loss_usd": 4.0,
+        "domain_b_rebate_maker_max_daily_gross_loss_usd": 6.0,
+        "domain_b_rebate_maker_max_daily_losses": 3,
+        "v8_lp_2a_defensive_behind_l1_ticks": 0,
+        "v8_lp_2a_front_exposed_wait_sec": 15.0,
+        "v8_lp_2a_min_bid_wall_3c_shares": 100.0,
+        "v8_lp_2a_min_below_bid_3c_shares": 0.0,
+        "v8_lp_2a_min_liquidity_hard_usd": 1000.0,
+        "v8_lp_2a_enable_concave_kkt_allocation": False,
+        "v8_lp_2a_enable_clob_rewards_deep_discovery": False,
         "v8_lp_2a_rest_book_max_age_sec": 3.0,
         "enable_v8_ws_flash_split_overround": False,
+        "v8_ws_flash_split_max_clip_usd": 15.0,
+        "enable_mode_4b_maker_fok_canary": False,
+        "mode_4b_canary_clip_cap_usd": 15.0,
+        "mode_4b_max_concurrent_slots": 1,
+        "isolate_faml_and_r1_daily_loss_breakers": True,
+        "faml_max_daily_loss_usd": 7.5,
+        "faml_max_daily_gross_loss_usd": 12.0,
+        "faml_max_daily_losses_per_sleeve": 3,
         "scale_scarcity_topup_enabled": True,
         "sll_zero_ask_max_clip_usd": 13.0,
+        "sll_liquid_zero_ask_max_clip_usd": 32.0,
+        "sll_liquid_zero_ask_min_vol24_usd": 1000.0,
+        "sll_liquid_zero_ask_min_idle_cash_pct": 0.35,
+        "sll_liquid_zero_ask_max_active_slots": 12,
         "sll_active_ask_max_topup_usd": 32.0,
         "gatling_scale_fast_gun_reserve_max_usd": 22.0,
         "gatling_scale_fast_gun_reserve_nav_pct": 0.085,
         "sll_preserve_fifo_rank1_on_zero_ask": True,
         "bond1_fast_clinch_zerofee_max_bid_px": 0.998,
+        "bond1_postonly_maker_fast_clinch_max_bid_px": 0.998,
         "bond1_fast_clinch_max_lockup_sec": 10800.0,
         "bond1_fast_clinch_zerofee_taker_sweep": True,
         "ws_clinch_fak_min_notional_usd": 1.05,
@@ -305,6 +440,7 @@ DEFAULT_HOLISTIC_CONFIG: Dict[str, Any] = {
         "enable_v10_bounded_floor_maker_completion": False,
         "v10_bounded_floor_maker_min_edge_bps": 12.0,
         "dormant_ws_rescan_max_tokens": 1200,
+        "alpha124_ws_watch_max_tokens": 1000,
     },
     "shadow_governance": {
         "enable_btc_5m_sniper_shadow": False,
@@ -345,15 +481,30 @@ def _deep_merge_validated(defaults: Dict[str, Any], raw: Dict[str, Any]) -> Dict
             elif isinstance(def_v, list):
                 if not isinstance(val, list) or not all(isinstance(x, str) and x.strip() for x in val):
                     raise ValueError(f"{section}.{k} must be list of non-empty strings")
-                out[section][k] = [x.strip().upper() for x in val]
+                if k.endswith("_fee_types"):
+                    out[section][k] = [x.strip().lower() for x in val]
+                else:
+                    out[section][k] = [x.strip().upper() for x in val]
             elif isinstance(def_v, str):
                 if not isinstance(val, str) or not val.strip():
                     raise ValueError(f"{section}.{k} must be non-empty string")
                 out[section][k] = val.strip()
             elif isinstance(def_v, int) and not isinstance(def_v, bool):
-                if not isinstance(val, int) or isinstance(val, bool) or val < 1:
-                    raise ValueError(f"{section}.{k} must be positive integer")
+                min_int_v = 0 if def_v == 0 else 1
+                if not isinstance(val, int) or isinstance(val, bool) or val < min_int_v:
+                    raise ValueError(f"{section}.{k} must be {'non-negative' if min_int_v == 0 else 'positive'} integer")
                 out[section][k] = int(val)
+            elif isinstance(def_v, dict):
+                if not isinstance(val, dict):
+                    raise ValueError(f"{section}.{k} must be dict")
+                merged_d: Dict[str, float] = {}
+                for dk, dv in val.items():
+                    if not isinstance(dk, str) or not dk.strip():
+                        raise ValueError(f"{section}.{k} keys must be non-empty strings")
+                    if not isinstance(dv, (int, float)) or isinstance(dv, bool) or not math.isfinite(float(dv)):
+                        raise ValueError(f"{section}.{k}[{dk!r}] must be finite float")
+                    merged_d[dk.strip().upper()] = float(dv)
+                out[section][k] = merged_d
             elif isinstance(def_v, float):
                 if not isinstance(val, (int, float)) or isinstance(val, bool) or not math.isfinite(float(val)):
                     raise ValueError(f"{section}.{k} must be finite float")
@@ -438,23 +589,55 @@ def _deep_merge_validated(defaults: Dict[str, Any], raw: Dict[str, Any]) -> Dict
         raise ValueError("riskless_boxes.v8_lp_2a_max_tte_days must be in [0.0, 365.0]")
     if not (0.25 <= float(b_cfg.get("v8_lp_2a_rest_book_max_age_sec", 3.0)) <= 15.0):
         raise ValueError("riskless_boxes.v8_lp_2a_rest_book_max_age_sec must be in [0.25, 15.0]")
-    if not (1 <= int(b_cfg.get("v8_lp_2a_max_concurrent_slots", 2)) <= 6):
-        raise ValueError("riskless_boxes.v8_lp_2a_max_concurrent_slots must be in [1, 6]")
-    if not (1 <= int(b_cfg.get("mkr_lock1_max_concurrent_slots", 12)) <= 24):
-        raise ValueError("riskless_boxes.mkr_lock1_max_concurrent_slots must be in [1, 24]")
-    if not (4 <= int(b_cfg.get("sll_maker_max_concurrent_slots", 22)) <= 32):
-        raise ValueError("riskless_boxes.sll_maker_max_concurrent_slots must be in [4, 32]")
+    if not (1 <= int(b_cfg.get("v8_lp_2a_max_concurrent_slots", 2)) <= 12):
+        raise ValueError("riskless_boxes.v8_lp_2a_max_concurrent_slots must be in [1, 12]")
+    if not (0.05 <= float(b_cfg.get("v8_lp_2a_max_total_nav_pct", 0.50)) <= 0.80):
+        raise ValueError("riskless_boxes.v8_lp_2a_max_total_nav_pct must be in [0.05, 0.80]")
+    if not (0.0 <= float(b_cfg.get("v8_lp_2a_weather_min_tte_hours", 0.0)) <= 168.0):
+        raise ValueError("riskless_boxes.v8_lp_2a_weather_min_tte_hours must be in [0.0, 168.0]")
+    if not (-0.05 <= float(b_cfg.get("v8_lp_2a_weather_short_tte_max_neg_floor", -0.0035)) <= 0.05):
+        raise ValueError("riskless_boxes.v8_lp_2a_weather_short_tte_max_neg_floor must be in [-0.05, 0.05]")
+    if not (60.0 <= float(b_cfg.get("v8_lp_2a_dual_buy_rotation_min_hold_sec", 900.0)) <= 7200.0):
+        raise ValueError("riskless_boxes.v8_lp_2a_dual_buy_rotation_min_hold_sec must be in [60.0, 7200.0]")
+    if not (30.0 <= float(b_cfg.get("v8_lp_2a_dual_buy_rotation_cooldown_sec", 300.0)) <= 3600.0):
+        raise ValueError("riskless_boxes.v8_lp_2a_dual_buy_rotation_cooldown_sec must be in [30.0, 3600.0]")
+    if not (1.1 <= float(b_cfg.get("v8_lp_2a_dual_buy_rotation_min_mult", 1.5)) <= 10.0):
+        raise ValueError("riskless_boxes.v8_lp_2a_dual_buy_rotation_min_mult must be in [1.1, 10.0]")
+    if not (0.10 <= float(b_cfg.get("v8_lp_2a_dual_buy_rotation_min_delta_usd", 0.75)) <= 20.0):
+        raise ValueError("riskless_boxes.v8_lp_2a_dual_buy_rotation_min_delta_usd must be in [0.10, 20.0]")
+    if not (0.25 <= float(b_cfg.get("v8_lp_2a_dual_buy_rotation_max_victim_usd", 2.5)) <= 25.0):
+        raise ValueError("riskless_boxes.v8_lp_2a_dual_buy_rotation_max_victim_usd must be in [0.25, 25.0]")
+    if not (0.10 <= float(b_cfg.get("v8_lp_2a_max_scratch_loss_usd", 1.50)) <= 25.0):
+        raise ValueError("riskless_boxes.v8_lp_2a_max_scratch_loss_usd must be in [0.10, 25.0]")
+    if not (0.950 <= float(b_cfg.get("r1_min_p_model_fillable", 0.965)) <= 0.999):
+        raise ValueError("riskless_boxes.r1_min_p_model_fillable must be in [0.950, 0.999]")
+    if not (1.0 <= float(b_cfg.get("r1_max_daily_loss_usd", 7.50)) <= 250.0):
+        raise ValueError("riskless_boxes.r1_max_daily_loss_usd must be in [1.0, 250.0]")
+    if not (1 <= int(b_cfg.get("mkr_lock1_max_concurrent_slots", 12)) <= 40):
+        raise ValueError("riskless_boxes.mkr_lock1_max_concurrent_slots must be in [1, 40]")
+    if not (4 <= int(b_cfg.get("sll_maker_max_concurrent_slots", 22)) <= 48):
+        raise ValueError("riskless_boxes.sll_maker_max_concurrent_slots must be in [4, 48]")
     if not (0.980 <= float(b_cfg.get("bond1_max_resting_bid_px", 0.998)) <= 0.998):
         raise ValueError("riskless_boxes.bond1_max_resting_bid_px must be in [0.980, 0.998]")
     s_cfg = out.get("sizing_tiers", {})
-    if not (8 <= int(s_cfg.get("max_total_slots", 26)) <= 36):
-        raise ValueError("sizing_tiers.max_total_slots must be in [8, 36]")
+    if not (8 <= int(s_cfg.get("max_total_slots", 26)) <= 80):
+        raise ValueError("sizing_tiers.max_total_slots must be in [8, 80]")
     if not (0.996 <= float(b_cfg.get("bond1_fast_clinch_zerofee_max_bid_px", 0.998)) <= 0.998):
         raise ValueError("riskless_boxes.bond1_fast_clinch_zerofee_max_bid_px must be in [0.996, 0.998]")
+    if not (0.990 <= float(b_cfg.get("bond1_postonly_maker_fast_clinch_max_bid_px", 0.998)) <= 0.999):
+        raise ValueError("riskless_boxes.bond1_postonly_maker_fast_clinch_max_bid_px must be in [0.990, 0.999]")
     if not (300.0 <= float(b_cfg.get("bond1_fast_clinch_max_lockup_sec", 10800.0)) <= 14400.0):
         raise ValueError("riskless_boxes.bond1_fast_clinch_max_lockup_sec must be in [300.0, 14400.0]")
-    if not (0.0 <= float(b_cfg.get("sll_zero_ask_max_clip_usd", 13.0)) <= 50.0):
-        raise ValueError("riskless_boxes.sll_zero_ask_max_clip_usd must be in [0.0, 50.0]")
+    if not (0.0 <= float(b_cfg.get("sll_zero_ask_max_clip_usd", 13.0)) <= 250.0):
+        raise ValueError("riskless_boxes.sll_zero_ask_max_clip_usd must be in [0.0, 250.0]")
+    if not (0.0 <= float(b_cfg.get("sll_liquid_zero_ask_max_clip_usd", 32.0)) <= 500.0):
+        raise ValueError("riskless_boxes.sll_liquid_zero_ask_max_clip_usd must be in [0.0, 500.0]")
+    if not (200.0 <= float(b_cfg.get("sll_liquid_zero_ask_min_vol24_usd", 1000.0)) <= 100000.0):
+        raise ValueError("riskless_boxes.sll_liquid_zero_ask_min_vol24_usd must be in [200.0, 100000.0]")
+    if not (0.20 <= float(b_cfg.get("sll_liquid_zero_ask_min_idle_cash_pct", 0.35)) <= 0.80):
+        raise ValueError("riskless_boxes.sll_liquid_zero_ask_min_idle_cash_pct must be in [0.20, 0.80]")
+    if not (1 <= int(b_cfg.get("sll_liquid_zero_ask_max_active_slots", 12)) <= 24):
+        raise ValueError("riskless_boxes.sll_liquid_zero_ask_max_active_slots must be in [1, 24]")
     if not (5.0 <= float(b_cfg.get("gatling_scale_fast_gun_reserve_max_usd", 22.0)) <= 100.0):
         raise ValueError("riskless_boxes.gatling_scale_fast_gun_reserve_max_usd must be in [5.0, 100.0]")
     if not (0.01 <= float(b_cfg.get("gatling_scale_fast_gun_reserve_nav_pct", 0.085)) <= 0.35):
@@ -479,13 +662,203 @@ def _deep_merge_validated(defaults: Dict[str, Any], raw: Dict[str, Any]) -> Dict
         raise ValueError("riskless_boxes.v10_bounded_floor_maker_min_edge_bps must be in [5.0, 100.0]")
     if not (64 <= int(b_cfg.get("dormant_ws_rescan_max_tokens", 1200)) <= 2400):
         raise ValueError("riskless_boxes.dormant_ws_rescan_max_tokens must be in [64, 2400]")
+    if not (64 <= int(b_cfg.get("alpha124_ws_watch_max_tokens", 1000)) <= 1500):
+        raise ValueError("riskless_boxes.alpha124_ws_watch_max_tokens must be in [64, 1500]")
+    if not (10 <= int(b_cfg.get("relayer_daily_entry_cap", 75)) <= 92):
+        raise ValueError("riskless_boxes.relayer_daily_entry_cap must be in [10, 92]")
+    if not (0.0 <= float(b_cfg.get("v8_lp_2a_min_daily_pool_usd", 0.0)) <= 500.0):
+        raise ValueError("riskless_boxes.v8_lp_2a_min_daily_pool_usd must be in [0.0, 500.0]")
+    if not (0.0 <= float(b_cfg.get("v8_lp_2a_min_est_daily_yield_usd", 0.0)) <= 100.0):
+        raise ValueError("riskless_boxes.v8_lp_2a_min_est_daily_yield_usd must be in [0.0, 100.0]")
+    if not (0.0 <= float(b_cfg.get("v8_lp_2a_max_slot_usd", 0.0)) <= 600.0):
+        raise ValueError("riskless_boxes.v8_lp_2a_max_slot_usd must be in [0.0, 600.0]")
+    if not (1.0 <= float(b_cfg.get("v8_ws_flash_split_max_clip_usd", 15.0)) <= 100.0):
+        raise ValueError("riskless_boxes.v8_ws_flash_split_max_clip_usd must be in [1.0, 100.0]")
+    if not (1.0 <= float(b_cfg.get("mode_4b_canary_clip_cap_usd", 15.0)) <= 100.0):
+        raise ValueError("riskless_boxes.mode_4b_canary_clip_cap_usd must be in [1.0, 100.0]")
+    _qm = str(b_cfg.get("v8_lp_2a_quote_mode", "SPLIT_SELL") or "SPLIT_SELL").strip().upper()
+    if _qm not in {"SPLIT_SELL", "DUAL_BUY"}:
+        raise ValueError("riskless_boxes.v8_lp_2a_quote_mode must be 'SPLIT_SELL' or 'DUAL_BUY'")
+    b_cfg["v8_lp_2a_quote_mode"] = _qm
+    if not (0 <= int(b_cfg.get("v8_lp_2a_in_spread_max_step_ticks", 0)) <= 3):
+        raise ValueError("riskless_boxes.v8_lp_2a_in_spread_max_step_ticks must be in [0, 3]")
+    if not (0 <= int(b_cfg.get("v8_lp_2a_defensive_behind_l1_ticks", 0)) <= 3):
+        raise ValueError("riskless_boxes.v8_lp_2a_defensive_behind_l1_ticks must be in [0, 3]")
+    if not (50.0 <= float(b_cfg.get("v8_lp_2a_min_bid_wall_3c_shares", 100.0)) <= 5000.0):
+        raise ValueError("riskless_boxes.v8_lp_2a_min_bid_wall_3c_shares must be in [50.0, 5000.0]")
+    if not (0.0 <= float(b_cfg.get("v8_lp_2a_min_below_bid_3c_shares", 0.0)) <= 5000.0):
+        raise ValueError("riskless_boxes.v8_lp_2a_min_below_bid_3c_shares must be in [0.0, 5000.0]")
+    if not (1 <= int(b_cfg.get("sp2_max_concurrent_intents_per_event", 3)) <= 12):
+        raise ValueError("riskless_boxes.sp2_max_concurrent_intents_per_event must be in [1, 12]")
+    if not (500.0 <= float(b_cfg.get("v8_lp_2a_min_liquidity_hard_usd", 1000.0)) <= 50000.0):
+        raise ValueError("riskless_boxes.v8_lp_2a_min_liquidity_hard_usd must be in [500.0, 50000.0]")
+    if not (0.10 <= float(b_cfg.get("v8_lp_2a_quad_recenter_min_eff", 0.45)) <= 0.85):
+        raise ValueError("riskless_boxes.v8_lp_2a_quad_recenter_min_eff must be in [0.10, 0.85]")
+    if not (30.0 <= float(b_cfg.get("v8_lp_2a_quad_recenter_cooldown_sec", 120.0)) <= 1800.0):
+        raise ValueError("riskless_boxes.v8_lp_2a_quad_recenter_cooldown_sec must be in [30.0, 1800.0]")
+    if not (5.0 <= float(b_cfg.get("domain_b_rebate_maker_cap_usd", 20.0)) <= 400.0):
+        raise ValueError("riskless_boxes.domain_b_rebate_maker_cap_usd must be in [5.0, 400.0]")
+    if not (1 <= int(b_cfg.get("domain_b_rebate_maker_max_slots", 2)) <= 8):
+        raise ValueError("riskless_boxes.domain_b_rebate_maker_max_slots must be in [1, 8]")
+    _db_mode = str(b_cfg.get("domain_b_rebate_maker_mode", "SHIELDED_TWO_SIDED_L1") or "SHIELDED_TWO_SIDED_L1").strip().upper()
+    if _db_mode not in {"SHIELDED_TWO_SIDED_L1", "ONE_SIDED_OBI"}:
+        raise ValueError("riskless_boxes.domain_b_rebate_maker_mode must be SHIELDED_TWO_SIDED_L1 or ONE_SIDED_OBI")
+    b_cfg["domain_b_rebate_maker_mode"] = _db_mode
+    if not (300.0 <= float(b_cfg.get("domain_b_rebate_maker_rt_timeout_sec", 7200.0)) <= 14400.0):
+        raise ValueError("riskless_boxes.domain_b_rebate_maker_rt_timeout_sec must be in [300.0, 14400.0]")
+    if not (0.015 <= float(b_cfg.get("domain_b_rebate_maker_rt_stop_usd", 0.030)) <= 0.060):
+        raise ValueError("riskless_boxes.domain_b_rebate_maker_rt_stop_usd must be in [0.015, 0.060]")
+    if not (1800.0 <= float(b_cfg.get("domain_b_rebate_maker_sports_min_pregame_sec", 7200.0)) <= 43200.0):
+        raise ValueError("riskless_boxes.domain_b_rebate_maker_sports_min_pregame_sec must be in [1800.0, 43200.0]")
+    if not (1.0 <= float(b_cfg.get("domain_b_rebate_maker_max_daily_loss_usd", 4.0)) <= 15.0):
+        raise ValueError("riskless_boxes.domain_b_rebate_maker_max_daily_loss_usd must be in [1.0, 15.0]")
+    if not (1.0 <= float(b_cfg.get("domain_b_rebate_maker_max_daily_gross_loss_usd", 6.0)) <= 20.0):
+        raise ValueError("riskless_boxes.domain_b_rebate_maker_max_daily_gross_loss_usd must be in [1.0, 20.0]")
+    if not (1 <= int(b_cfg.get("domain_b_rebate_maker_max_daily_losses", 3)) <= 10):
+        raise ValueError("riskless_boxes.domain_b_rebate_maker_max_daily_losses must be in [1, 10]")
+    for _bk_bool in (
+        "v8_lp_2a_enable_tight_qmin_offset",
+        "v8_lp_2a_enable_calm_in_spread_step_in",
+        "v8_lp_2a_enable_quad_recenter",
+        "v8_lp_2a_block_weather_markets",
+        "v8_lp_2a_enable_domain_a_jump_filter",
+        "v8_lp_2a_enable_adjusted_midpoint_and_tight_ub",
+        "v8_lp_2a_enable_ultra_dead_l1_join",
+        "v8_lp_2a_enable_offpeak_weekend_l1",
+        "v8_lp_2a_enable_calm_fill_passive_merge_recovery",
+        "v8_lp_2a_enable_clean_s4b_asymmetric_q",
+        "enable_domain_b_rebate_maker_live",
+        "domain_b_rebate_maker_enable_opposing_leg_merge_exit",
+        "s2_disable_tier3_live_taker",
+        "v8_lp_2a_enable_concave_kkt_allocation",
+        "v8_lp_2a_enable_clob_rewards_deep_discovery",
+    ):
+        b_cfg[_bk_bool] = bool(b_cfg.get(_bk_bool, False))
     return out
+
+
+AUTO_GRAD_OVERLAY_PATH = PIPELINE_ROOT / "data/polymarket/auto_grad_config_overlay.json"
+
+
+def _apply_auto_grad_overlay_dict(base_raw: Dict[str, Any], overlay_raw: Dict[str, Any]) -> Dict[str, Any]:
+    """Merges runtime auto-grad overlay (section dicts, dotted deltas, paused sleeve edits) onto base config."""
+    merged = copy.deepcopy(base_raw)
+    if not isinstance(overlay_raw, dict):
+        return merged
+    _base_rb = base_raw.get("riskless_boxes") if isinstance(base_raw.get("riskless_boxes"), dict) else {}
+    _freeze_dom_a = bool(_base_rb.get("freeze_domain_a_auto_graduation", False)) or bool(
+        overlay_raw.get("domain_a_frozen", False)
+    )
+    _base_paused = list(_base_rb.get("paused_riskless_sleeves") or [])
+    _base_paused_upper = {str(x).strip().upper() for x in _base_paused if str(x).strip()}
+    _lp2a_locked_disabled = (
+        _freeze_dom_a
+        or (_base_rb.get("enable_v8_lp_2a_cover_floor_complete_set") is False)
+        or ("LP_2A_COVER_FLOOR_COMPLETE_SET" in _base_paused_upper)
+    )
+    _s2_locked_disabled = (
+        _freeze_dom_a
+        or (_base_rb.get("enable_s2_twap_lock_live") is False)
+        or bool({"S2_EXACT_TWAP_LOCK", "S2_RTDS_EXACT_TWAP_INTEGRATOR"} & _base_paused_upper)
+    )
+
+    def _merge_paused_preserve_base(dst_rb: Dict[str, Any], incoming: Any) -> None:
+        cur_p = list(dst_rb.get("paused_riskless_sleeves") or [])
+        cur_up = {str(x).strip().upper() for x in cur_p if str(x).strip()}
+        for _bp in _base_paused:
+            _bp_s = str(_bp).strip()
+            if _bp_s and _bp_s.upper() not in cur_up:
+                cur_p.append(_bp_s)
+                cur_up.add(_bp_s.upper())
+        if _freeze_dom_a and "LP_2A_COVER_FLOOR_COMPLETE_SET" not in cur_up:
+            cur_p.append("LP_2A_COVER_FLOOR_COMPLETE_SET")
+            cur_up.add("LP_2A_COVER_FLOOR_COMPLETE_SET")
+        if isinstance(incoming, list):
+            for _inc in incoming:
+                _inc_s = str(_inc).strip()
+                if _inc_s and _inc_s.upper() not in cur_up:
+                    cur_p.append(_inc_s)
+                    cur_up.add(_inc_s.upper())
+        dst_rb["paused_riskless_sleeves"] = cur_p
+
+    def _is_dom_a_blocked_key(sub_k: str, val: Any) -> bool:
+        sk = str(sub_k or "").strip().lower()
+        if sk == "enable_s2_twap_lock_live" and _s2_locked_disabled:
+            return val is not False
+        if not _freeze_dom_a:
+            return False
+        if sk == "freeze_domain_a_auto_graduation":
+            return not bool(val)
+        if sk.startswith(("lp_2a_", "shadow_promoted_lp_track")):
+            return True
+        if sk.startswith(("v8_lp_2a_", "enable_v8_lp_2a_")) and val is not False:
+            return True
+        return False
+
+    # Support nested section overrides (e.g. {"riskless_boxes": {...}})
+    for sec_k, sec_v in overlay_raw.items():
+        if sec_k in DEFAULT_HOLISTIC_CONFIG and isinstance(sec_v, dict):
+            dst_sec = merged.setdefault(sec_k, {})
+            if isinstance(dst_sec, dict):
+                for fk, fv in sec_v.items():
+                    if sec_k == "riskless_boxes":
+                        if _is_dom_a_blocked_key(str(fk), fv):
+                            continue
+                        if str(fk).strip().lower() == "paused_riskless_sleeves" and (_freeze_dom_a or _s2_locked_disabled):
+                            _merge_paused_preserve_base(dst_sec, fv)
+                            continue
+                    dst_sec[fk] = copy.deepcopy(fv)
+    # Support explicit dotted set_deltas
+    set_deltas = overlay_raw.get("set_deltas")
+    if isinstance(set_deltas, dict):
+        for dk, dv in set_deltas.items():
+            dk_s = str(dk)
+            if dk_s.lower().startswith("riskless_boxes."):
+                _sub_k = dk_s[len("riskless_boxes."):]
+                if _is_dom_a_blocked_key(_sub_k, dv):
+                    continue
+                if _sub_k.strip().lower() == "paused_riskless_sleeves" and (_freeze_dom_a or _s2_locked_disabled):
+                    _merge_paused_preserve_base(merged.setdefault("riskless_boxes", {}), dv)
+                    continue
+            parts = dk_s.split(".")
+            if len(parts) >= 2:
+                cur = merged
+                for p in parts[:-1]:
+                    nxt = cur.get(p)
+                    if not isinstance(nxt, dict):
+                        nxt = {}
+                        cur[p] = nxt
+                    cur = nxt
+                cur[parts[-1]] = copy.deepcopy(dv)
+    # Support explicit paused_riskless_sleeves removals/additions
+    rm_sl = overlay_raw.get("remove_paused_riskless_sleeves") or []
+    if rm_sl:
+        _protected_paused = set(_base_paused_upper)
+        if _lp2a_locked_disabled:
+            _protected_paused.add("LP_2A_COVER_FLOOR_COMPLETE_SET")
+        if _s2_locked_disabled:
+            _protected_paused.update({"S2_EXACT_TWAP_LOCK", "S2_RTDS_EXACT_TWAP_INTEGRATOR"})
+        rm_sl = [s for s in rm_sl if str(s).strip().upper() not in _protected_paused]
+    add_sl = overlay_raw.get("add_paused_riskless_sleeves") or []
+    if rm_sl or add_sl:
+        rb = merged.setdefault("riskless_boxes", {})
+        cur_p = list(rb.get("paused_riskless_sleeves") or [])
+        rm_set = {str(s).strip().upper() for s in rm_sl if str(s).strip()}
+        cur_p = [x for x in cur_p if str(x).strip().upper() not in rm_set]
+        for s_add in add_sl:
+            s_u = str(s_add).strip()
+            if s_u and s_u.upper() not in {str(x).strip().upper() for x in cur_p}:
+                cur_p.append(s_u)
+        rb["paused_riskless_sleeves"] = cur_p
+    return merged
 
 
 class HotReloadConfigManager:
     """
     Zero-downtime configuration hot-reload manager (`st_mtime_ns` polling + `SIGHUP`).
-    Fails closed on corrupt JSON or out-of-range edits by preserving the prior validated snapshot.
+    Watches BOTH base `config/polymarket_strategy_and_risk.json` AND runtime overlay
+    `data/polymarket/auto_grad_config_overlay.json` (so code deploys never wipe graduated winners
+    or resurrect rolled-back domains!). Fails closed on corrupt JSON or out-of-range edits.
     """
 
     def __init__(
@@ -494,18 +867,26 @@ class HotReloadConfigManager:
         risk_config_path: Optional[Path] = None,
         poll_interval_sec: float = 2.0,
         on_reload: Optional[Callable[[Dict[str, Any]], None]] = None,
+        overlay_path: Optional[Path] = None,
     ) -> None:
         self.config_path = Path(config_path) if config_path is not None else STRATEGY_CONFIG_PATH
         self.risk_config_path = Path(risk_config_path) if risk_config_path is not None else (
             PIPELINE_ROOT / "config/polymarket_risk_config.json"
         )
+        # Only attach default production overlay when loading default production config (isolates unit tests!)
+        if overlay_path is not None:
+            self.overlay_path: Optional[Path] = Path(overlay_path)
+        elif config_path is None:
+            self.overlay_path = AUTO_GRAD_OVERLAY_PATH
+        else:
+            self.overlay_path = None
         self.poll_interval_sec = max(0.05, float(poll_interval_sec))
         self.on_reload = on_reload
         self._lock = threading.Lock()
         self._snapshot: Dict[str, Any] = copy.deepcopy(DEFAULT_HOLISTIC_CONFIG)
         self._last_mtime_ns: int = -1
-        self._last_file_sig: Tuple[int, int] = (-1, -1)
-        self._last_rejected_sig: Tuple[int, int] = (-1, -1)
+        self._last_file_sig: Tuple[int, int, int, int] = (-1, -1, -1, -1)
+        self._last_rejected_sig: Tuple[int, int, int, int] = (-1, -1, -1, -1)
         self._last_risk_mtime_ns: int = -1
         self._last_risk_sig: Tuple[int, int] = (-1, -1)
         self._last_poll_mono: float = 0.0
@@ -545,27 +926,36 @@ class HotReloadConfigManager:
                 try:
                     st = self.config_path.stat()
                     st_ns = st.st_mtime_ns
-                    st_sig = (st.st_mtime_ns, st.st_size)
+                    ov_ns, ov_sz = -1, -1
+                    if self.overlay_path is not None and self.overlay_path.exists():
+                        ov_st = self.overlay_path.stat()
+                        ov_ns, ov_sz = ov_st.st_mtime_ns, ov_st.st_size
+                    st_sig = (st.st_mtime_ns, st.st_size, ov_ns, ov_sz)
                 except OSError:
                     st_ns = self._last_mtime_ns
                     st_sig = self._last_file_sig
                 if force or st_sig != self._last_file_sig:
                     try:
                         raw = json.loads(self.config_path.read_text(encoding="utf-8"))
+                        if self.overlay_path is not None and self.overlay_path.exists():
+                            ov_raw = json.loads(self.overlay_path.read_text(encoding="utf-8"))
+                            if isinstance(ov_raw, dict) and ov_raw:
+                                raw = _apply_auto_grad_overlay_dict(raw, ov_raw)
                         validated = _deep_merge_validated(DEFAULT_HOLISTIC_CONFIG, raw)
                         prev_ver = self._snapshot.get("schema_version")
                         self._snapshot = validated
                         self._last_mtime_ns = st_ns
                         self._last_file_sig = st_sig
-                        self._last_rejected_sig = (-1, -1)
+                        self._last_rejected_sig = (-1, -1, -1, -1)
                         self.reload_count += 1
                         changed = True
                         logger.info(
-                            "[CONFIG_HOT_RELOAD] Applied validated snapshot %s (reload #%d, prev=%s) from %s",
+                            "[CONFIG_HOT_RELOAD] Applied validated snapshot %s (reload #%d, prev=%s) from %s%s",
                             validated.get("schema_version"),
                             self.reload_count,
                             prev_ver,
                             self.config_path,
+                            f" + overlay {self.overlay_path}" if (self.overlay_path is not None and self.overlay_path.exists()) else "",
                         )
                     except Exception as exc:
                         if force or st_sig != self._last_rejected_sig:
@@ -853,9 +1243,9 @@ def get_unleashed_v5_tier_profile(
         daily_loss_pct = float(s_cfg.get("daily_loss_pct_recovery", 0.22))
         port_exp_pct = float(s_cfg.get("portfolio_exposure_pct_recovery", 0.96))
         d1_cash_pct = float(b_cfg.get("d1_free_cash_pct_recovery", 0.90))
-        bond1_cash_pct = float(b_cfg.get("bond1_free_cash_pct_seed", 0.78))
+        bond1_cash_pct = float(b_cfg.get("bond1_free_cash_pct_recovery", b_cfg.get("bond1_free_cash_pct_seed", 0.82)))
         bond1_mkt_cap = min(float(b_cfg.get("bond1_per_market_cap_usd_recovery", 85.0)), round(eq * bond1_mkt_pct, 2))
-        bridged_zf_cap = max(float(b_cfg.get("bridged_zero_fee_cap_usd_seed", 60.0)), round(eq * 0.40, 2))
+        bridged_zf_cap = max(float(b_cfg.get("bridged_zero_fee_cap_usd_recovery", b_cfg.get("bridged_zero_fee_cap_usd_seed", 80.0))), round(eq * 0.40, 2))
         max_lockup_h = float(b_cfg.get("recovery_max_lockup_hours", 48.0))
         min_bps_hr = float(b_cfg.get("recovery_min_bps_per_hour", 5.0))
         min_floor = round(max(hard_floor, min(68.0, hwm * 0.58)), 2)
@@ -932,6 +1322,21 @@ def get_unleashed_v5_tier_profile(
     }
 
 
+DETERMINISTIC_ZERO_FEE_168H_SLEEVES = frozenset({
+    "CAL1_CALENDAR_MONO_BOX",
+    "CAL1_DEADLINE_SURVIVAL_AND_SCALAR_LADDER_BOX",
+    "COND1_CONDITIONAL_BOX",
+    "COND1_MACRO_PARTITION_BOX",
+    "B3_BARRIER_MONO_BOX",
+    "CM_B3_PYTH_BARRIER_BOX",
+    "C1_BINARY_COMPLETE_SET",
+    "ZEROFEE1_C1_COMPLETE_SET",
+    "M3_LADDER_MONO_BOX",
+    "SP3_SPORTS_CROSS_MARKET_BOX",
+    "SP3_SPORTS_CORRIDOR_DOMINANCE_BOX",
+})
+
+
 def passes_capital_velocity_hurdle(
     *,
     box_type: str,
@@ -993,6 +1398,20 @@ def passes_capital_velocity_hurdle(
 
     raw_hrs = max(0.05, float(rem_tte_sec) / 3600.0)
     _rb_vel = (cfg or GLOBAL_GOVERNANCE_MANAGER.snapshot).get("riskless_boxes", {})
+    _det_168_sleeves = set(DETERMINISTIC_ZERO_FEE_168H_SLEEVES)
+    for _cfg_sl in (_rb_vel.get("deterministic_zero_fee_box_sleeves") or ()):
+        _s_up = str(_cfg_sl or "").strip().upper()
+        if _s_up:
+            _det_168_sleeves.add(_s_up)
+    _is_det_168_box = (
+        btype_u != "MULTI_LEG_BUNDLE"
+        and (
+            _sl_vel_u in _det_168_sleeves
+            or btype_u in {"CALENDAR_MONO", "CONDITIONAL_MONO", "BARRIER_MONO", "LADDER_MONO"}
+        )
+    )
+    if _is_det_168_box:
+        max_hrs = max(max_hrs, float(_rb_vel.get("deterministic_zero_fee_box_max_lockup_hours", 168.0) or 168.0))
     _uma_2h_cap = (
         2.0
         if (
@@ -1032,7 +1451,7 @@ def compute_stop_risk_fractional_kelly_ticket(
     entry_px: float,
     is_maker: bool = False,
     is_subhourly_15m: bool = False,
-    fee_rate: float = 0.07,
+    fee_rate: float = 0.072,
     asset: str = "BTC",
     kelly_multiplier: float = 1.0,
     active_positions: Optional[Dict[str, Any]] = None,
@@ -1087,7 +1506,7 @@ def compute_stop_risk_fractional_kelly_ticket(
     sized = min(raw_kelly_usd, stop_capped_usd, notional_capped_usd, float(max_ticket_cap))
 
     if active_positions:
-        for p in active_positions.values():
+        for p in list(active_positions.values()):
             p_status = str(p.get("status") or "FILLED")
             rem_shrs = float(p.get("remaining_shares") or 0.0)
             if p_status in ("OPEN", "FILLED", "PENDING_CONFIRMATION", "RESTING", "EXIT_RESTING", "POSITION_CONFIRMED", "MATCHED_PENDING_SETTLEMENT") or rem_shrs > 0.0:

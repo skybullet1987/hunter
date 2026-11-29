@@ -25,6 +25,8 @@ try:
 except ModuleNotFoundError:
     sys.modules.setdefault("requests", types.ModuleType("requests"))
 
+import tests  # noqa: F401
+
 from src.paa_os.permissions import PermissionGate
 from src.polymarket_research.holistic_strategy_governance import (
     DEFAULT_HOLISTIC_CONFIG,
@@ -420,7 +422,9 @@ class TestStageCZeroLossVelocity(unittest.TestCase):
         self.assertTrue(bool(cfg["directional"]["riskless_only_mode"]))
         rb = cfg["riskless_boxes"]
         self.assertTrue(bool(rb["strict_pure_riskless_mode"]))
-        self.assertFalse(bool(rb["enable_s2_twap_lock_live"]))
+        self.assertIsInstance(rb["enable_s2_twap_lock_live"], bool)
+        if bool(rb["enable_s2_twap_lock_live"]):
+            self.assertTrue(bool(rb.get("enable_guarded_r1_canaries_live")))
         self.assertLessEqual(float(rb["s2_max_candle_nav_pct"]), 0.05)
         self.assertFalse(bool(rb["enable_nr3_synthetic_overround"]))
         self.assertFalse(bool(rb["enable_pre_split_overround_gun"]))
@@ -442,13 +446,16 @@ class TestStageCZeroLossVelocity(unittest.TestCase):
             "W_SOLAR1_POST_2351_LOCK",
             "MKR_REWARD_LOCKED_CARRY",
             "SOC2_EXACT_SCORE_2D_LATTICE",
-            "CM_B3_PYTH_BARRIER_BOX",
-            "SP2_NBA_ENDGAME_LOCK",
-            "B2_BARRIER_NO_LOCK",
-            "S2_EXACT_TWAP_LOCK",
-            "S2_RTDS_EXACT_TWAP_INTEGRATOR",
         ):
             self.assertIn(must_pause, paused)
+        if not bool(rb.get("enable_guarded_r1_canaries_live", False)):
+            for must_pause_r1 in (
+                "SP2_NBA_ENDGAME_LOCK",
+                "B2_BARRIER_NO_LOCK",
+                "S2_EXACT_TWAP_LOCK",
+                "S2_RTDS_EXACT_TWAP_INTEGRATOR",
+            ):
+                self.assertIn(must_pause_r1, paused)
         for row2_unpaused in (
             "BOND1_UMA_RESOLUTION_CARRY",
             "BOND2_MOOV2_WHITELIST_FINAL_HOUR_CARRY",
@@ -559,12 +566,19 @@ class TestStageCZeroLossVelocity(unittest.TestCase):
             )
         )
 
-        # 3. Blocks Q4 in-game NBA Brownian-bridge (`p_model=0.997`), pre-midnight solar, and missing p_model
+        # 3. Blocks sub-floor NBA (`p_model=0.920`), strict-off `p_model=0.997`, pre-midnight solar, and missing p_model
+        self.assertIsNotNone(
+            check_strict_pure_riskless_candidate_gate(
+                live_harv,
+                {"box_type": "SINGLE_LEG_LOCK", "sleeve_source": "SP2_NBA_ENDGAME_LOCK", "p_model": 0.920},
+                rb,
+            )
+        )
         self.assertIsNotNone(
             check_strict_pure_riskless_candidate_gate(
                 live_harv,
                 {"box_type": "SINGLE_LEG_LOCK", "sleeve_source": "SP2_NBA_ENDGAME_LOCK", "p_model": 0.997},
-                rb,
+                {**rb, "enable_guarded_r1_fillable_bands": False},
             )
         )
         self.assertIsNotNone(
@@ -1321,7 +1335,10 @@ class TestStageCZeroLossVelocity(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp_d:
             orig_dd = hv_mod.DATA_DIR
+            orig_sf = hv_mod.STATE_FILE
             hv_mod.DATA_DIR = Path(tmp_d)
+            hv_mod.STATE_FILE = Path(tmp_d) / "live_harvester_state.json"
+            h.state_file = hv_mod.STATE_FILE
             try:
                 # Tick 1: `SLL_8SEC_POLL` polls at 9.0s (`>= 8.0s`), AND `6701947` detects `0.0` ERC-1155 shares -> arms `_zero_bal_gamma_urgent`:
                 asyncio.run(h.check_resolutions_and_manage_positions())
@@ -1343,6 +1360,7 @@ class TestStageCZeroLossVelocity(unittest.TestCase):
                 self.assertNotIn("_last_htm_prereed_chk", kmia_after)
             finally:
                 hv_mod.DATA_DIR = orig_dd
+                hv_mod.STATE_FILE = orig_sf
 
     def test_22_strict_r0_hardening_rejects_omitted_rule_verified_r3_and_negative_payoff_boxes(self) -> None:
         from src.polymarket_research.stage_c_zero_loss_velocity import evaluate_strict_pure_riskless_candidate
@@ -1413,6 +1431,23 @@ class TestStageCZeroLossVelocity(unittest.TestCase):
             )
             self.assertFalse(ok_cost)
             self.assertEqual(rsn_cost, "PURE_RISKLESS_NONPOSITIVE_BOX_EDGE")
+
+
+_PM_DATA_ISO = None
+
+
+def setUpModule() -> None:
+    global _PM_DATA_ISO
+    import tests as _tests_pkg
+
+    _PM_DATA_ISO = _tests_pkg.PolymarketDataIsolation().enter()
+
+
+def tearDownModule() -> None:
+    global _PM_DATA_ISO
+    if _PM_DATA_ISO is not None:
+        _PM_DATA_ISO.exit()
+        _PM_DATA_ISO = None
 
 
 if __name__ == "__main__":

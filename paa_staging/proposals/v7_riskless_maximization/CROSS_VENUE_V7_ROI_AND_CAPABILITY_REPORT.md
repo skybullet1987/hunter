@@ -1,7 +1,7 @@
 # Dominus v7 Cross-Platform & On-Chain Arbitrage Capability and ROI Benchmark Report
 
 **Generated Against Observed Benchmark Output (`v7.0_cross_venue_roi_benchmark`)**  
-**Infrastructure Burn Reference:** `kraken-finland` (`$24.67/month` = `$0.8223/day` = `$0.034264/hour`)  
+**R3 Policy Note (Active):** VM infrastructure cost is **excluded (`0.0 bps/hr`)** from all active profitability, accounting, and opportunity hurdle calculations. Historical VM hurdle figures below (`$24.67/mo` / `$0.8223/day` / `$0.034264/hr`) are **SUPERSEDED by R3** and retained solely as historical pre-R3 benchmark telemetry.  
 **Capital-Tier Thresholds:** `$49.12` (Historical Seed), `$150.00` (M3.2 Milestone), **`$263.86` (Current Live SCALE Tier — `0` KMIA locks per `#7`)**, `$525.00+` (Multi-Leg Unlock)
 
 ---

@@ -18,6 +18,14 @@ Unit Tests for v5.8.0 Pure-Riskless Scaling & P0 Live Capital Recovery Suite:
 
 from __future__ import annotations
 
+import sys as _sys
+from pathlib import Path as _Path
+
+_REPO_ROOT_ISO = str(_Path(__file__).resolve().parents[1])
+if _REPO_ROOT_ISO not in _sys.path:
+    _sys.path.insert(0, _REPO_ROOT_ISO)
+import tests  # noqa: F401
+
 import asyncio
 import copy
 import json
@@ -227,10 +235,10 @@ class TestV580ShardedWsD1FastPusdAndDirectFeeds(unittest.TestCase):
         # Unsharded default: strictly <= 490
         h._pos_market_ws = None
         self.assertLessEqual(len(h._desired_market_ws_tokens(now_ts=now_ts)), 490)
-        # 4-sharded pool attached: scales cleanly to all 1,201 tokens (<= 1,940)!
+        # 4-sharded pool attached: capped at ws_clinch_watchlist_max_tokens (900) + 1 active pos = 901!
         h._pos_market_ws = ws_pool
         desired_sharded = h._desired_market_ws_tokens(now_ts=now_ts)
-        self.assertEqual(len(desired_sharded), 1201)
+        self.assertEqual(len(desired_sharded), 901)
         self.assertEqual(desired_sharded[0], f"{990001:024d}")
 
     def test_recorder_d1fast_cross_horizon_dominance_ipc_and_urgent_tick(self) -> None:

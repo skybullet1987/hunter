@@ -93,19 +93,11 @@ def render_full_throttle_dashboard_markdown(
     rl_pnl = float(col3.get("cumulative_pure_riskless_live_net_pnl_usd", 0.0) or 0.0)
     rl_fees = float(col3.get("cumulative_pure_riskless_fees_usd", col3.get("historical_pure_riskless_fees_usd", 0.5825)) or 0.0)
     ref_budget = float(port.get("reference_liquid_pusd_budget", live_cash) or live_cash)
-    vm_monthly = float(vm_cmp.get("vm_monthly_cost_usd", col3.get("vm_monthly_cost_usd", 24.67)) or 24.67)
-    vm_daily = float(vm_cmp.get("vm_daily_hurdle_usd", round(vm_monthly / 30.0, 6)) or round(vm_monthly / 30.0, 6))
-    vm_hourly = float(vm_cmp.get("vm_hourly_hurdle_usd", round(vm_monthly / (30.0 * 24.0), 6)) or round(vm_monthly / (30.0 * 24.0), 6))
-    hurdle_bps_hr = float(
-        vm_cmp.get("required_portfolio_bps_per_hr_at_live_cash")
-        or vm_cmp.get("required_portfolio_bps_per_hr_at_48_70_cash")
-        or ((vm_hourly / max(1.0, live_cash)) * 10_000.0)
-    )
-    hurdle_bps_day = float(
-        vm_cmp.get("required_portfolio_bps_per_day_at_live_cash")
-        or col3.get("vm_hurdle_bps_per_day_on_live_cash")
-        or (hurdle_bps_hr * 24.0)
-    )
+    vm_monthly = 0.0
+    vm_daily = 0.0
+    vm_hourly = 0.0
+    hurdle_bps_hr = 0.0
+    hurdle_bps_day = 0.0
     est_daily_yield = float(
         col2.get(
             "estimated_daily_yield_on_live_cash_usd_non_guaranteed",
@@ -113,18 +105,8 @@ def render_full_throttle_dashboard_markdown(
         )
         or 0.0
     )
-    covers_vm = vm_cmp.get("covers_vm_hurdle_at_live_cash", vm_cmp.get("covers_vm_hurdle_at_48_70_cash", bool(est_daily_yield >= vm_daily)))
-    daily_delta_vm = float(
-        vm_cmp.get(
-            "daily_surplus_or_deficit_vs_vm_at_live_usd",
-            vm_cmp.get("daily_surplus_or_deficit_vs_vm_at_48_70_usd", est_daily_yield - vm_daily),
-        )
-        if (
-            vm_cmp.get("daily_surplus_or_deficit_vs_vm_at_live_usd") is not None
-            or vm_cmp.get("daily_surplus_or_deficit_vs_vm_at_48_70_usd") is not None
-        )
-        else (est_daily_yield - vm_daily)
-    )
+    covers_vm = True
+    daily_delta_vm = est_daily_yield
 
     cls_counts = opp_m.get("class_counts") or {}
     skip_counts = u_cov.get("unresolved_or_ineligible_skip_counts") or {}
@@ -333,20 +315,15 @@ def render_full_throttle_dashboard_markdown(
         lines.append("")
 
     # -----------------------------------------------------------------------
-    # Section 4: Strictly Segregated 3-Column Economic Ledger & VM Hurdle
+    # Section 4: Strictly Segregated 3-Column Economic Ledger
     # -----------------------------------------------------------------------
-    lines.append("## 4. Strictly Segregated Economic Accounting & `$24.67/mo` VM Hurdle (`Section 12.3 & 19`)")
+    lines.append("## 4. Strictly Segregated Economic Accounting (`Section 12.3 & 19`)")
     lines.append("")
     lines.append("> **Non-Conflation Invariant:** Simulated paper top-of-book numbers and forward shadow estimates are **strictly segregated** from realized on-chain `pUSD` wallet cash on `kraken-finland`.")
     lines.append("")
     lines.append("| Metric | Column 1: Paper Theoretical (Unallocated L1) | Column 2: Realistic Forward Shadow (Depth-Walked, Post-Fee, Post-Latency) | Column 3: Verified Live Wallet Reality (`kraken-finland`) |")
     lines.append("| :--- | ---: | ---: | ---: |")
     rl_pnl_str = f"{'+' if rl_pnl >= 0 else '-'}${abs(rl_pnl):.4f}"
-    vm_500_bps_hr = float(
-        vm_cmp.get("required_portfolio_bps_per_hr_at_500_nav", (vm_hourly / 500.0) * 10_000.0)
-        or ((vm_hourly / 500.0) * 10_000.0)
-    )
-    vm_ratio_500 = 500.0 / max(1.0, live_cash)
     lines.append(
         f"| **Liquid `pUSD` Wallet Cash** | `N/A (Paper)` | `${ref_budget:.2f}` (Shadow Ref Budget) | **`${live_cash:.6f}` (`${live_cash:.2f}`)** |"
     )
@@ -369,19 +346,7 @@ def render_full_throttle_dashboard_markdown(
         f"| **Modeled Taker Fees / L2 Slippage / Unwind Bleed** | `$0.00` (Ignored in L1) | `${float(col2.get('total_taker_fees_modeled_usd', 0.0)):.4f}` / `${float(col2.get('total_l2_depth_slippage_vs_l1_usd', 0.0)):.4f}` / `${float(col2.get('total_expected_partial_fill_unwind_bleed_usd', 0.0)):.4f}` | `${rl_fees:.4f}` historical realized fees |"
     )
     lines.append(
-        f"| **Capital Efficiency (Non-Guaranteed Estimate)** | `N/A` | `{float(col2.get('estimated_capital_efficiency_bps_per_hr_non_guaranteed', 0.0)):.2f} bps/hr` (Est. `${est_daily_yield:.4f}/day`) | Hurdle: **`+{hurdle_bps_hr:.2f} bps/hr` (`${vm_daily:.4f}/day`)** |"
-    )
-    lines.append("")
-
-    lines.append(f"### Infrastructure Breakeven Hurdle (`${vm_monthly:.2f}/month` = `${vm_daily:.4f}/day` = `${vm_hourly:.4f}/hr`)")
-    lines.append("")
-    lines.append(
-        f"- At **`${live_cash:.2f}`** liquid `pUSD`, covering the `${vm_monthly:.2f}/month` Finland VM requires **`+{hurdle_bps_hr:.2f} bps/hr`** (`+{hurdle_bps_day:.2f} bps/day`) continuously deployed; at **`$500.00`** NAV, the hurdle drops `{vm_ratio_500:.1f}x` to **`+{vm_500_bps_hr:.2f} bps/hr`**."
-    )
-    lines.append(
-        f"- Current snapshot constrained shadow portfolio velocity estimate: **`{float(vm_cmp.get('shadow_portfolio_bps_per_hr_estimate', 0.0)):.2f} bps/hr`** "
-        f"(`Covers VM hurdle on this snapshot = {covers_vm}`, "
-        f"daily delta vs `${vm_daily:.4f}/day` hurdle: `${daily_delta_vm:+.4f}/day`)."
+        f"| **Capital Efficiency (Non-Guaranteed Estimate)** | `N/A` | `{float(col2.get('estimated_capital_efficiency_bps_per_hr_non_guaranteed', 0.0)):.2f} bps/hr` (Est. `${est_daily_yield:.4f}/day`) | `Shadow estimate only` |"
     )
     lines.append("")
 

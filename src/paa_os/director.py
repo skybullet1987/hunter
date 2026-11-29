@@ -528,6 +528,7 @@ class PAADirector:
                                     "tests/test_v50_holistic_overhaul.py",
                                     "tests/test_paa_profit_and_accounting_upgrades.py",
                                 ],
+                                "promotion_scope": "PLUMBING_0_PARAM",
                                 "promote_to_live_files": bool((self.cfg.get("permissions") or {}).get("allow_auto_plumbing_bugfix_deploy", False)),
                             }
                         ]
@@ -582,7 +583,7 @@ class PAADirector:
                     time.sleep(float(st_def.get("seconds", 0.1)))
                 elif act == "APPEND_MARKER" and side_effect_log_path:
                     Path(side_effect_log_path).parent.mkdir(parents=True, exist_ok=True)
-                    with open(side_effect_log_path, "a", encoding="utf-8") as mf:
+                    with open(side_effect_log_path, "a", encoding="utf-8", newline="\n") as mf:
                         mf.write(f"{sid}\n")
                 elif act == "WORKTREE_AI_PATCH_AND_STAGE" and allow_headless_ai:
                     cand = self.builder.build_and_commit_candidate(
@@ -592,6 +593,12 @@ class PAADirector:
                         agent_runner=self.agent_runner,
                         pytest_targets=list(st_def.get("pytest_targets") or []),
                     )
+                    _step_scope = str(
+                        st_def.get("promotion_scope")
+                        or ("PLUMBING_0_PARAM" if str(task.get("dedupe_key") or "").startswith("AUTO_PLUMBING_REPAIR:") else "")
+                    ).strip()
+                    if _step_scope and not cand.get("promotion_scope"):
+                        cand["promotion_scope"] = _step_scope
                     rel_rec = self.deployer.release_candidate(
                         candidate=cand,
                         permission_class=str(task.get("required_permission_class") or PermissionClass.CONDITIONALLY_AUTOMATIC.value),
@@ -825,7 +832,7 @@ class PAADirector:
             except Exception:
                 sc = {}
         else:
-            sc = build_strategy_scorecard(reconcile_authoritative_ledger(live_rpc_check=False))
+            sc = build_strategy_scorecard(reconcile_authoritative_ledger(live_rpc_check=False, data_dir=self.data_dir))
 
         rolled_back = [d for d in deploys if d.get("rolled_back") or d.get("state") == "ROLLED_BACK"]
         recent_ok_deploys = [d for d in deploys if d.get("state") == "DEPLOYED_VERIFIED"]
@@ -958,7 +965,7 @@ class PAADirector:
                 "realized_fees_usd": fin["realized_fees_usd"],
                 "estimated_slippage_usd": fin["estimated_slippage_usd"],
                 "research_ai_cost_usd": fin["research_ai_cost_usd"],
-                "daily_infra_vm_cost_usd": fin["infra_cost_usd"],
+                "daily_infra_vm_cost_usd": 0.0,
                 "net_economic_profit_after_ops_usd": fin["net_economic_profit_usd"],
                 "simulated_non_cash_benchmarks": {
                     "alpha124_shadow_t1000_pnl_usd": fin["simulated_shadow_t1000_pnl_usd"],
@@ -1034,7 +1041,7 @@ class PAADirector:
             f"- **Free Wallet Cash (`pUSD + USDC.e`)**: `${vf['free_cash_pusd']:.4f}`",
             f"- **Portfolio NAV (Mark-to-Bid / Resting Maker)**: `${vf['nav_mark_to_bid_usd']:.2f}` / `${vf['nav_resting_maker_usd']:.2f}`",
             f"- **Verified Realized Cash Net PnL**: `${vf['realized_onchain_net_pnl_usd']:+.2f}` (Fees: `${vf['realized_fees_usd']:.2f}`, Est. Slippage: `${vf['estimated_slippage_usd']:.2f}`, Non-Cash Artifact Adj: `${vf['non_cash_unfilled_artifact_adj_usd']:+.2f}`)",
-            f"- **Autonomous Ops Cost**: AI Research `${vf['research_ai_cost_usd']:.4f}` + Prorated VM Infra `${vf['daily_infra_vm_cost_usd']:.4f}` -> **Net Economic Result**: `${vf['net_economic_profit_after_ops_usd']:+.2f}`",
+            f"- **Autonomous Ops Cost**: AI Research `${vf['research_ai_cost_usd']:.4f}` -> **Net Economic Result**: `${vf['net_economic_profit_after_ops_usd']:+.2f}`",
             f"- **Simulated Non-Cash Benchmarks (Not Real Money)**: Zero-Loss Shadow T1000 `${vf['simulated_non_cash_benchmarks'].get('zero_loss_shadow_t1000_pnl_usd', 0.0):+.2f}` (`{vf['simulated_non_cash_benchmarks'].get('zero_loss_shadow_wins', 0)}W / 0L`, Legacy All-Sleeves `${vf['simulated_non_cash_benchmarks']['alpha124_shadow_t1000_pnl_usd']:+.2f}`) | Forward Paper OOS `${vf['simulated_non_cash_benchmarks']['paper_oos_validation_pnl_usd']:+.2f}`",
             "",
             "## 3. Durable Task Queue & Releases",
@@ -1043,7 +1050,7 @@ class PAADirector:
             f"- **Verified Releases**: `{len(recent_ok_deploys)}` | **Rolled-Back Releases**: `{len(rolled_back)}` | **Auth-Blocked Releases**: `{len(blocked_deploys)}`",
             f"- **Research Ledger**: `{len(dashboard['research_progress']['accepted_hypotheses'])}` recent accepted / `{len(dashboard['research_progress']['rejected_hypotheses'])}` recent rejected hypotheses",
         ]
-        (self.paa_dir / "paa_status_report.md").write_text("\n".join(md) + "\n", encoding="utf-8")
+        (self.paa_dir / "paa_status_report.md").write_text("\n".join(md) + "\n", encoding="utf-8", newline="\n")
         return dashboard
 
     def run_cycle(

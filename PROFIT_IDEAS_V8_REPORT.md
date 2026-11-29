@@ -1,5 +1,8 @@
 # DOMINUS v8 — Polymarket Profit-Maximization Discovery, Live Empirical Scan & Engine Blueprint (`PROFIT_IDEAS_V8_REPORT.md`)
 
+> [!NOTE]
+> **Historical Snapshot — Superseded by R3 / `D-010` / `D-016` / `D-017` / `PCL-039` (`2026-11-29`):** Preserved for historical Nov 15 `v8` scan provenance. Under active `PCL-039`, VM costs are excluded (`$0.00`, `D-017`), `LP_2A` (`Fam L`) is paused live, and `d1_max_box_cost_net = 0.985`.
+
 **Author:** `@alpha-lab` (Track 1 — Profit Discovery, Live Empirical Scan & `v8` Engines)  
 **Scan & Verification Timestamps:** `2026-11-15T07:12:12Z` (Scan 1) & `2026-11-15T07:47:00Z` (Scan 2, post-`#13` adversarial hardening)  
 **Operating Mandate:** `RISKLESS_PAA` (`directional.riskless_only_mode = true`, `proposal_only_live_promotion = true`, Jurisdiction Gate = `CA-ON`)  

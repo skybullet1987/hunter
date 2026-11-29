@@ -1,5 +1,8 @@
 # R0 & R1 Quarantine, Gating & Non-Live Recovery Audit (`R0_R1_QUARANTINE_RECOVERY_AUDIT.md`)
 
+> [!NOTE]
+> **Historical Snapshot — Superseded by R3 / `D-010` / `D-016` / `D-017` / `PCL-039` (`2026-11-29`):** Preserved for historical Nov 20 non-live quarantine audit provenance. Under active `PCL-039`, VM hurdles (`compute_infra_hurdle_bps_per_hr`) are `0.0` (`D-017`) and `S2` / `LP_2A` remain paused in live config.
+
 **Campaign:** DOMINUS v10.0 (`RISKLESS_PAA`) — R0/R1 Audit, Non-Live Recovery & Offline Payoff Verification  
 **Reconciled Financial Anchor:** `$263.941518` (`~$263.94`) liquid `pUSD` (`SCALE` tier, infra hurdle `+1.2982 bps/hr` via `compute_infra_hurdle_bps_per_hr`)  
 **Safety & Scope Guarantee:** ZERO edits were made to live trading configs (`config/polymarket_strategy_and_risk.json`, `config/polymarket_risk_config.json`, `config/polymarket_external_cashflows.json`), any of the 16 Tier-0 protected files, live execution allowlists/gates (`stage_c_zero_loss_velocity.py`, `polymarket_live_harvester.py`, `audit_losing_trades.py`, `cross_venue_connectors.py`), or `kraken-finland`. All recoveries apply strictly to local backtesting and non-live shadow evaluation.
