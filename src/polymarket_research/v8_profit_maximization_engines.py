@@ -5332,9 +5332,13 @@ async def _a124__scan_frontier_v3_sleeves(self: Any, opps_out: List[Dict[str, An
         cal_toks = sorted({t for sp in active_cal for r in sp.rungs for t in (r.yes_token, r.no_token)})
         cal_bks = await self.fetch_books_batch(cal_toks, timeout=4.0)
         cal_asks = {t: p for t, bk in cal_bks.items() for p, s in [self._best_ask_sz(bk)] if p < 1.0 and s >= 8.0 and p * s >= 1.05}
+        _cal_boxes_seen = 0
+        _cal_live_emitted = False
+        _cal_long_tte_seen = False
         for sp_cal in active_cal:
             cal_boxes = detect_cal1_monotonic_boxes(sp_cal, cal_asks, max_box_cost_net=1.045)
             if cal_boxes:
+                _cal_boxes_seen += len(cal_boxes)
                 cb0 = cal_boxes[0]
                 self._record_market_telemetry(
                     f"CAL1_{sp_cal.event_id}", 90.0,
@@ -5378,6 +5382,8 @@ async def _a124__scan_frontier_v3_sleeves(self: Any, opps_out: List[Dict[str, An
                 _cal_rem = float(cbx["close_ts"]) - now
                 _cal_cap = 0.992 if _cal_rem <= 172800.0 else 0.988
                 _cal_box = w_cb if (w_cb.get("filled") and float(w_cb["box_cost_net"]) <= _cal_cap) else self._walk_2l_live_clip(bka_c, bkb_c, la_c, lb_c, _cal_cap)
+                if _cal_rem > 604800.0:
+                    _cal_long_tte_seen = True
                 if (
                     _cal_box.get("filled")
                     and float(_cal_box["box_cost_net"]) <= _cal_cap
@@ -5401,7 +5407,7 @@ async def _a124__scan_frontier_v3_sleeves(self: Any, opps_out: List[Dict[str, An
                             source_module="riskless_frontier_v3_engine",
                         ):
                             continue
-                    self.emit_live_two_leg_box_candidate(
+                    if self.emit_live_two_leg_box_candidate(
                         sleeve_source="CAL1_DEADLINE_SURVIVAL_AND_SCALAR_LADDER_BOX",
                         box_type="MACRO_DOMINANCE",
                         asset="MACRO",
@@ -5419,7 +5425,8 @@ async def _a124__scan_frontier_v3_sleeves(self: Any, opps_out: List[Dict[str, An
                             "leg_a_deadline_ts": float(la_c.get("end_ts") or cbx["close_ts"]),
                             "leg_b_deadline_ts": float(lb_c.get("end_ts") or cbx["close_ts"]),
                         },
-                    )
+                    ):
+                        _cal_live_emitted = True
                 if w_cb.get("filled"):
                     opps_out.append({
                         "sleeve": "CAL1_DEADLINE_SURVIVAL_AND_SCALAR_LADDER_BOX",
@@ -5432,6 +5439,11 @@ async def _a124__scan_frontier_v3_sleeves(self: Any, opps_out: List[Dict[str, An
                         cbx["label"], la_c, lb_c, bka_c, bkb_c, float(cbx["close_ts"]), 0.992,
                         {"is_two_leg_box": True, "mode": cbx["mode"], "ladder_kind": sp_cal.ladder_kind},
                     )
+        if not _cal_live_emitted and hasattr(self, "_record_zero_fill_model_reason"):
+            self._record_zero_fill_model_reason(
+                "OUTSIDE_168H_TTE" if _cal_long_tte_seen else ("L1_ASK_SUM_ABOVE_PAR" if _cal_boxes_seen > 0 else "THIN_BOOK_OR_NO_COMPAT_PAIR"),
+                "CAL1_DEADLINE_SURVIVAL_AND_SCALAR_LADDER_BOX",
+            )
 
     # 7H. `LP1_NFL_EXACT_MARGIN_AND_ML_SPREAD_BOX`: 11-State NFL Exact-Margin + Multi-Sport Tie-Proof Polish Middles
     for nfl_b in list(self.lp1_nfl_em_bundles.values())[:32]:

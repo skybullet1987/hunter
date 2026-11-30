@@ -210,6 +210,7 @@ DEFAULT_HOLISTIC_CONFIG: Dict[str, Any] = {
         "scale_max_lockup_hours": 168.0,
         "scale_min_bps_per_hour": 3.5,
         "deterministic_zero_fee_box_max_lockup_hours": 168.0,
+        "deterministic_zero_fee_box_min_bps_per_hour": 1.0,
         "deterministic_zero_fee_box_sleeves": [
             "C1_BINARY_COMPLETE_SET",
             "ZEROFEE1_C1_COMPLETE_SET",
@@ -248,6 +249,7 @@ DEFAULT_HOLISTIC_CONFIG: Dict[str, Any] = {
         "b2_canary_clip_cap_usd": 7.5,
         "r1_max_daily_loss_usd": 7.5,
         "r1_max_daily_gross_loss_usd": 12.0,
+        "r1_max_open_risk_usd": 30.0,
         "r1_max_daily_losses_per_sleeve": 3,
         "enable_mkr_reward_complete_set_shield": True,
         "c1_parallel_fok_max_box_cost_net": 0.991,
@@ -256,7 +258,7 @@ DEFAULT_HOLISTIC_CONFIG: Dict[str, Any] = {
         "live_sleeve_reset_entry_ts": {
             "W_PRUNE1_DEAD_NO_BOND": 1794120000.0,
             "ZEROFEE1_C1_COMPLETE_SET": 1794695000.0,
-            "D1_SAME_ORACLE_DOMINANCE_BOX": 1795045200.0,
+            "D1_SAME_ORACLE_DOMINANCE_BOX": 1796000767.0,
             "BOND2_MOOV2_WHITELIST_FINAL_HOUR_CARRY": 1795215600.0,
         },
         "enable_ungraduated_v3_math_live": False,
@@ -1412,6 +1414,10 @@ def passes_capital_velocity_hurdle(
     )
     if _is_det_168_box:
         max_hrs = max(max_hrs, float(_rb_vel.get("deterministic_zero_fee_box_max_lockup_hours", 168.0) or 168.0))
+        if prof.get("tier") not in {"UNLEASHED_LAUNCH", "SEED", "SEED_SURVIVAL"}:
+            _det_min_bps_hr = float(_rb_vel.get("deterministic_zero_fee_box_min_bps_per_hour", 1.0) or 1.0)
+            if _det_min_bps_hr > 0.0:
+                min_bps_hr = min(min_bps_hr, _det_min_bps_hr)
     _uma_2h_cap = (
         2.0
         if (

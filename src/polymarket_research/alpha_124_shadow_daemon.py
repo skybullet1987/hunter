@@ -4656,13 +4656,33 @@ class Alpha124ShadowDaemon:
                 end_ts = _parse_iso_ts(mkt.get("endDate") or ev.get("endDate")) or 0.0
                 if end_ts <= now_ts + 120.0:
                     continue
-                liq = float(mkt.get("liquidityNum") or mkt.get("liquidity") or ev.get("liquidity") or 0.0)
-                vol24 = float(mkt.get("volume24hr") or ev.get("volume24hr") or 0.0)
+                _multi_ev_mkt = bool(is_event_obj and len(mkt_list or ()) > 1)
+                if _multi_ev_mkt:
+                    liq = float(mkt.get("liquidityNum") or mkt.get("liquidity") or 0.0)
+                    vol24 = float(mkt.get("volume24hr") or 0.0)
+                else:
+                    liq = float(mkt.get("liquidityNum") or mkt.get("liquidity") or ev.get("liquidity") or 0.0)
+                    vol24 = float(mkt.get("volume24hr") or ev.get("volume24hr") or 0.0)
+                _op_rank = mkt.get("outcomePrices")
+                _p_ext_rank = False
+                if isinstance(_op_rank, str) and _op_rank.strip().startswith("["):
+                    try:
+                        _ov_r = [float(x) for x in json.loads(_op_rank)[:2]]
+                        _p_ext_rank = len(_ov_r) >= 2 and (max(_ov_r[0], _ov_r[1]) >= 0.995 or min(_ov_r[0], _ov_r[1]) <= 0.005)
+                    except Exception:
+                        pass
+                elif isinstance(_op_rank, (list, tuple)) and len(_op_rank) >= 2:
+                    try:
+                        _ov_r = [float(x) for x in _op_rank[:2]]
+                        _p_ext_rank = max(_ov_r[0], _ov_r[1]) >= 0.995 or min(_ov_r[0], _ov_r[1]) <= 0.005
+                    except Exception:
+                        pass
                 rem_days = max(0.01, (end_ts - now_ts) / 86400.0)
                 activity_score = (
                     math.log1p(max(0.0, vol24) * 4.0 + max(0.0, liq))
-                    + (0.55 if not is_fee_mkt else 0.0)
-                    + (0.45 if not is_nr else 0.0)
+                    + (2.0 if not is_fee_mkt else 0.0)
+                    + (1.5 if not is_nr else 0.0)
+                    + (-2.5 if _p_ext_rank else 0.0)
                     + (0.30 if rem_days <= 7.0 else (0.12 if rem_days <= 30.0 else 0.0))
                 )
                 rank_key = (-round(activity_score, 4), min(rem_days, 30.0), -max(vol24, liq))
@@ -6616,6 +6636,11 @@ class Alpha124ShadowDaemon:
                         },
                     )
                 b3_arbs = [b for b in b3_diag if float(b["box_cost_net"]) <= 0.995]
+                if not b3_arbs:
+                    self._record_zero_fill_model_reason(
+                        "L1_ASK_SUM_ABOVE_PAR" if b3_diag else "THIN_BOOK_OR_RULE_FILTERED",
+                        "B3_BARRIER_MONO_BOX",
+                    )
                 by_yes_t = {str(q["yes_token"]): q for q in barrier_quote_rows}
                 by_no_t = {str(q["no_token"]): q for q in barrier_quote_rows}
                 for ba in b3_arbs:
@@ -12944,11 +12969,13 @@ class Alpha124ShadowDaemon:
             )
 
         pyth_box_cands: List[Tuple[str, str, Dict[str, Any], Dict[str, Any], Dict[str, Any], Dict[str, Any], float, str]] = []
+        _cmb3_diag_seen = 0
         for ev_id_p, ev_rows in by_event_hit_rows.items():
             if len(ev_rows) < 2:
                 continue
             p_diag = detect_barrier_monotonicity_boxes(ev_rows, fee_rate=0.0, max_box_cost_net=1.15, require_identity=True)
             if p_diag:
+                _cmb3_diag_seen += len(p_diag)
                 pd0 = p_diag[0]
                 self._record_market_telemetry(
                     key=f"CMB3_DIAG_{ev_id_p}",
@@ -13005,6 +13032,10 @@ class Alpha124ShadowDaemon:
             pyth_box_cands.append((cvh["asset"], f"CMB3_CVH_{qy['market_id']}_{qn['market_id']}", la, lb, qy["bk_yes"], qn["bk_no"], float(cvh["close_ts"]), f"{cvh['asset']} Close-vs-Hit Box {cvh['label']}"))
 
         pyth_box_cands.sort(key=lambda x: ((float(x[6]) - now) > 64800.0, float(x[6])))
+        if not pyth_box_cands and (_cmb3_diag_seen > 0 or cal_diag or cvh_diag):
+            self._record_zero_fill_model_reason("L1_ASK_SUM_ABOVE_PAR", "CM_B3_PYTH_BARRIER_BOX")
+        elif not pyth_box_cands and all_hit_rows:
+            self._record_zero_fill_model_reason("THIN_BOOK_OR_RULE_FILTERED", "CM_B3_PYTH_BARRIER_BOX")
         for p_asset, p_dkey, la, lb, bk_a, bk_b, c_ts, p_title in pyth_box_cands:
             w_pb = walk_equal_shares_dominance_box(
                 bk_a.get("asks") or [],
@@ -13607,10 +13638,24 @@ class Alpha124ShadowDaemon:
             if bool(_rb_zf_p.get("enable_zerofee1_mergeable_sweeper", True)):
                 _zf_min_ed_p = max(0.0010, float(_rb_zf_p.get("zerofee1_min_net_edge_bps", 15.0) or 15.0) / 10000.0)
                 _zf_max_c_p = round(1.0 - _zf_min_ed_p, 4)
-                _zf_slice = [
-                    r_zf for r_zf in self.zerofee_general_binaries[:80]
+                _zf_active = [
+                    r_zf for r_zf in self.zerofee_general_binaries
                     if float(r_zf.get("end_ts") or 0.0) > now + 65.0
                 ]
+                _zf_active.sort(
+                    key=lambda r_zf: (
+                        bool(r_zf.get("neg_risk")),
+                        float(r_zf.get("fee_rate") or 0.0) > 1e-9,
+                    )
+                )
+                if len(_zf_active) > 80 and not self.single_scan:
+                    _zf_tail = _zf_active[40:]
+                    _zf_rot_i = int(self.__dict__.get("_zf_c1_rot_cursor", 0) or 0) % len(_zf_tail)
+                    _zf_rot = (_zf_tail[_zf_rot_i : _zf_rot_i + 40] + _zf_tail[: max(0, _zf_rot_i + 40 - len(_zf_tail))])[:40]
+                    self.__dict__["_zf_c1_rot_cursor"] = (_zf_rot_i + 40) % len(_zf_tail)
+                    _zf_slice = _zf_active[:40] + _zf_rot
+                else:
+                    _zf_slice = _zf_active[:80]
                 if _zf_slice:
                     _zf_toks_p = [
                         t_zf
@@ -13622,6 +13667,8 @@ class Alpha124ShadowDaemon:
                         if t_zf
                     ]
                     _zf_bks_p = await self.fetch_books_batch(_zf_toks_p, timeout=3.0)
+                    _zf_2sided_seen = 0
+                    _zf_emitted_any = False
                     for _rz in _zf_slice:
                         _yt_p = str(_rz.get("yes_token_id") or _rz.get("yes_token") or "")
                         _nt_p = str(_rz.get("no_token_id") or _rz.get("no_token") or "")
@@ -13634,46 +13681,63 @@ class Alpha124ShadowDaemon:
                         _na_p, _nas_p = self._best_ask_sz(_bkn_p)
                         if _ya_p >= 1.0 or _na_p >= 1.0 or _yas_p < 5.0 or _nas_p < 5.0:
                             continue
+                        _zf_2sided_seen += 1
                         _fr_p = float(_rz.get("fee_rate") or 0.0)
-                        _cap_p = _zf_max_c_p if (_fr_p <= 1e-9 and not bool(_rz.get("neg_risk"))) else 0.990
+                        _is_pure_zf = _fr_p <= 1e-9 and not bool(_rz.get("neg_risk"))
+                        _cap_p = _zf_max_c_p if _is_pure_zf else 0.990
+                        _leg_a_zf = {
+                            "token_id": _yt_p,
+                            "opp_token_id": _nt_p,
+                            "label": "YES",
+                            "side": "YES",
+                            "market_id": str(_rz["market_id"]),
+                            "condition_id": str(_rz["condition_id"]),
+                            "fee_rate": _fr_p,
+                            "fee_exponent": float(_rz.get("fee_exponent") or 1.0),
+                            "neg_risk": bool(_rz.get("neg_risk")),
+                            "end_ts": float(_rz["end_ts"]),
+                            "volume_24hr": float(_rz.get("volume_24hr") or 0.0),
+                        }
+                        _leg_b_zf = {
+                            "token_id": _nt_p,
+                            "opp_token_id": _yt_p,
+                            "label": "NO",
+                            "side": "NO",
+                            "market_id": str(_rz["market_id"]),
+                            "condition_id": str(_rz["condition_id"]),
+                            "fee_rate": _fr_p,
+                            "fee_exponent": float(_rz.get("fee_exponent") or 1.0),
+                            "neg_risk": bool(_rz.get("neg_risk")),
+                            "end_ts": float(_rz["end_ts"]),
+                            "volume_24hr": float(_rz.get("volume_24hr") or 0.0),
+                        }
                         if (_ya_p + _na_p) > _cap_p + 0.002:
+                            if _is_pure_zf and bool(_rb_zf_p.get("enable_c1_passive_maker_first", True)):
+                                if self.post_c1_passive_maker_anchor(
+                                    asset=str(_rz.get("asset") or "ZEROFEE"),
+                                    dedupe_key=f"C1MKR_{_rz['market_id']}",
+                                    leg_a=_leg_a_zf,
+                                    leg_b=_leg_b_zf,
+                                    bk_a=_bky_p,
+                                    bk_b=_bkn_p,
+                                    close_ts=float(_rz["end_ts"]),
+                                    title=str(_rz.get("title") or _rz["market_id"]),
+                                    now_ts=now,
+                                ):
+                                    _zf_emitted_any = True
                             continue
                         _sl_p = (
                             "ZEROFEE1_C1_COMPLETE_SET"
-                            if (_fr_p <= 1e-9 and not bool(_rz.get("neg_risk")))
+                            if _is_pure_zf
                             else "C1_BINARY_COMPLETE_SET"
                         )
-                        self.emit_live_two_leg_box_candidate(
+                        if self.emit_live_two_leg_box_candidate(
                             box_type="COMPLETE_SET",
                             sleeve_source=_sl_p,
                             asset=str(_rz.get("asset") or "ZEROFEE"),
                             dedupe_key=f"C1V2_{_rz['market_id']}",
-                            leg_a={
-                                "token_id": _yt_p,
-                                "opp_token_id": _nt_p,
-                                "label": "YES",
-                                "side": "YES",
-                                "market_id": str(_rz["market_id"]),
-                                "condition_id": str(_rz["condition_id"]),
-                                "fee_rate": _fr_p,
-                                "fee_exponent": float(_rz.get("fee_exponent") or 1.0),
-                                "neg_risk": bool(_rz.get("neg_risk")),
-                                "end_ts": float(_rz["end_ts"]),
-                                "volume_24hr": float(_rz.get("volume_24hr") or 0.0),
-                            },
-                            leg_b={
-                                "token_id": _nt_p,
-                                "opp_token_id": _yt_p,
-                                "label": "NO",
-                                "side": "NO",
-                                "market_id": str(_rz["market_id"]),
-                                "condition_id": str(_rz["condition_id"]),
-                                "fee_rate": _fr_p,
-                                "fee_exponent": float(_rz.get("fee_exponent") or 1.0),
-                                "neg_risk": bool(_rz.get("neg_risk")),
-                                "end_ts": float(_rz["end_ts"]),
-                                "volume_24hr": float(_rz.get("volume_24hr") or 0.0),
-                            },
+                            leg_a=_leg_a_zf,
+                            leg_b=_leg_b_zf,
                             bk_a=_bky_p,
                             bk_b=_bkn_p,
                             close_ts=float(_rz["end_ts"]),
@@ -13683,7 +13747,11 @@ class Alpha124ShadowDaemon:
                                 "sub_sleeve": _sl_p,
                                 "volume_24hr": float(_rz.get("volume_24hr") or 0.0),
                             },
-                        )
+                        ):
+                            _zf_emitted_any = True
+                    if _zf_2sided_seen > 0 and not _zf_emitted_any:
+                        self._record_zero_fill_model_reason("L1_ASK_SUM_ABOVE_PAR", "ZEROFEE1_C1_COMPLETE_SET")
+                        self._record_zero_fill_model_reason("L1_ASK_SUM_ABOVE_PAR", "C1_BINARY_COMPLETE_SET")
 
         # 5B. NR_CONV_NO_BASKET_ARB: Universal 2-Leg `NO_i + NO_j` Mutual-Exclusion Dominance Boxes + Closed `convertPositions` Arb
         active_nrc = [s for s in self.negrisk_convert_slates.values() if s.end_ts > now + 60]

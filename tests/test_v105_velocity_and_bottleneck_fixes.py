@@ -376,7 +376,7 @@ class TestV105VelocityAndBottleneckFixes(unittest.TestCase):
         harv_post_loss.closed_positions = [
             {
                 "sleeve_source": "D1_SAME_ORACLE_DOMINANCE_BOX",
-                "entry_ts": 1795300000.0,  # AFTER reset 1795045200.0
+                "entry_ts": float(resets["D1_SAME_ORACLE_DOMINANCE_BOX"]) + 3600.0,  # AFTER configured D1 reset
                 "won": False,
                 "net_pnl_usd": -2.50,
                 "notional_usd": 10.0,

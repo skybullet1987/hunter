@@ -6834,6 +6834,8 @@ class PolymarketLiveHarvester:
                         max_tte_box = 960.0
                     else:
                         max_tte_box = 360.0
+                elif _zf_c1_merge_ok:
+                    max_tte_box = 31536000.0
                 elif sleeve_src in {
                     "CAL1_DEADLINE_SURVIVAL_AND_SCALAR_LADDER_BOX",
                     "COND1_MACRO_PARTITION_BOX",
@@ -6853,8 +6855,6 @@ class PolymarketLiveHarvester:
                     max_tte_box = 259200.0
                 elif box_type in {"NEGRISK_2LEG", "MACRO_DOMINANCE", "BARRIER_MONO", "LADDER_MONO", "CALENDAR_MONO", "CONDITIONAL_MONO"}:
                     max_tte_box = 604800.0
-                elif _zf_c1_merge_ok:
-                    max_tte_box = 31536000.0
                 else:
                     max_tte_box = 86400.0
                 _rb_ipc_cfg = GLOBAL_GOVERNANCE_MANAGER.snapshot.get("riskless_boxes", {})

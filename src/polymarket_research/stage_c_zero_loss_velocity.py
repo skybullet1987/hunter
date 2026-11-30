@@ -2971,8 +2971,14 @@ def evaluate_r1_and_faml_daily_loss_breaker(
                     open_r1_risk_usd += max(0.0, _sf(_pp_usd, 0.0))
         _cand_r1_add = max(0.0, _sf(candidate_notional_usd, 0.0))
         _proj_r1_risk = open_r1_risk_usd + _cand_r1_add
-        if _proj_r1_risk > 0.0 and (net_dd + _proj_r1_risk) >= max_gross_loss - 1e-9:
-            return f"R1_OPEN_RISK_PLUS_DD_CAP_REACHED:{sl_u}:open={_proj_r1_risk:.2f}+dd={net_dd:.2f}/{max_gross_loss:.2f}:{today_utc}"
+        _open_r1_cap_raw = cfg.get("r1_max_open_risk_usd")
+        _open_r1_cap = (
+            max(max_gross_loss, _sf(_open_r1_cap_raw, max_gross_loss))
+            if _open_r1_cap_raw is not None
+            else max_gross_loss
+        )
+        if _proj_r1_risk > 0.0 and (net_dd + _proj_r1_risk) >= _open_r1_cap - 1e-9:
+            return f"R1_OPEN_RISK_PLUS_DD_CAP_REACHED:{sl_u}:open={_proj_r1_risk:.2f}+dd={net_dd:.2f}/{_open_r1_cap:.2f}:{today_utc}"
     return None
 
 HEALTHY_R0_DECOUPLED_SLEEVES: frozenset[str] = frozenset(

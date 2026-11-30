@@ -1386,6 +1386,320 @@ class TestM1ProfitabilityAndExecutionFixes(unittest.TestCase):
                 self.assertEqual(errs_c, [])
                 self.assertAlmostEqual(float(h._last_known_collateral), 120.0, places=6)
 
+    def test_v141_zero_fill_r0_conversion_b3_coverage_and_r1_open_cap(self) -> None:
+        from src.polymarket_research.alpha_124_shadow_daemon import Alpha124ShadowDaemon
+        from src.polymarket_research.barrier_onetouch_svi_engine import (
+            detect_barrier_monotonicity_boxes,
+            parse_hit_event,
+        )
+        from src.polymarket_research.holistic_strategy_governance import (
+            GLOBAL_GOVERNANCE_MANAGER,
+            passes_capital_velocity_hurdle,
+        )
+        from src.polymarket_research.polymarket_live_harvester import PolymarketLiveHarvester
+        from src.polymarket_research.riskless_protocol_v2_expansion import (
+            build_zero_fill_model_reasons_impl,
+        )
+        from src.polymarket_research.stage_c_zero_loss_velocity import (
+            evaluate_d1_and_r0_box_graduation_gate,
+            evaluate_r1_and_faml_daily_loss_breaker,
+        )
+
+        strat_cfg = json.loads((REPO_ROOT / "config" / "polymarket_strategy_and_risk.json").read_text(encoding="utf-8"))
+        rb = strat_cfg["riskless_boxes"]
+
+        # 1. D1 post-v14.0 sequential reset clears pre-cutover BTC leg-out loss while tripping on any NEW post-cutover loss
+        d1_rst = float(rb["live_sleeve_reset_entry_ts"]["D1_SAME_ORACLE_DOMINANCE_BOX"])
+        self.assertGreaterEqual(d1_rst, 1796000767.0)
+        h_d1 = object.__new__(PolymarketLiveHarvester)
+        h_d1.dry_run = False
+        h_d1.enforce_standing_r0_mandate = True
+        h_d1.closed_positions = [
+            {
+                "sleeve": "D1_SAME_ORACLE_DOMINANCE_BOX",
+                "sleeve_source": "D1_SAME_ORACLE_DOMINANCE_BOX",
+                "entry_ts": 1795793197.87,
+                "notional_usd": 14.0,
+                "net_pnl_usd": -6.99,
+                "won": False,
+                "status": "SETTLED",
+            }
+        ]
+        GLOBAL_GOVERNANCE_MANAGER.maybe_reload(force=True)
+        self.assertEqual(h_d1._live_sleeve_graduation_stats("D1_SAME_ORACLE_DOMINANCE_BOX"), (0, 0, 0, 0.0))
+        ok_d1, _, rsn_d1 = evaluate_d1_and_r0_box_graduation_gate(
+            h_d1,
+            {"rule_verified": True},
+            box_type="DOMINANCE",
+            sleeve_src="D1_SAME_ORACLE_DOMINANCE_BOX",
+            cand_asset="BTC",
+            zero_fee_box=False,
+            zf_c1_merge_ok=False,
+            zf1_cap=0.985,
+            ft_cert_2l=False,
+            by_sl_map={"D1_SAME_ORACLE_DOMINANCE_BOX": {"closed": 164, "wins": 161, "losses": 3}},
+            by_da_map={"BTC": {"closed": 27, "wins": 22, "losses": 5}},
+            exp_d1={"BNB", "DOGE", "HYPE", "ZEC", "XAU", "XAG"},
+            rb_gov_m=rb,
+            rcfg_b1={},
+            enforce_paused_rb=True,
+            riskless_only_mode=True,
+            now_ts=1796002000.0,
+        )
+        self.assertTrue(ok_d1, f"Post-v14.0 D1 BTC should pass standing R0 mandate, got {rsn_d1}")
+        h_d1.closed_positions.append(
+            {
+                "sleeve": "D1_SAME_ORACLE_DOMINANCE_BOX",
+                "sleeve_source": "D1_SAME_ORACLE_DOMINANCE_BOX",
+                "entry_ts": d1_rst + 120.0,
+                "notional_usd": 14.0,
+                "net_pnl_usd": -2.50,
+                "won": False,
+                "status": "SETTLED",
+            }
+        )
+        ok_d1_after_loss, _, rsn_d1_loss = evaluate_d1_and_r0_box_graduation_gate(
+            h_d1,
+            {"rule_verified": True},
+            box_type="DOMINANCE",
+            sleeve_src="D1_SAME_ORACLE_DOMINANCE_BOX",
+            cand_asset="BTC",
+            zero_fee_box=False,
+            zf_c1_merge_ok=False,
+            zf1_cap=0.985,
+            ft_cert_2l=False,
+            by_sl_map={"D1_SAME_ORACLE_DOMINANCE_BOX": {"closed": 164, "wins": 161, "losses": 3}},
+            by_da_map={"BTC": {"closed": 27, "wins": 22, "losses": 5}},
+            exp_d1={"BNB", "DOGE", "HYPE", "ZEC", "XAU", "XAG"},
+            rb_gov_m=rb,
+            rcfg_b1={},
+            enforce_paused_rb=True,
+            riskless_only_mode=True,
+            now_ts=1796002000.0,
+        )
+        self.assertFalse(ok_d1_after_loss)
+        self.assertEqual(rsn_d1_loss, "D1_NOT_YET_8_OF_8_GRADUATED")
+
+        # 2. C1 universe ranking prevents multi-market NegRisk dead $0.001 candidates inheriting parent $3.47M volume
+        now_u = 1_796_002_000.0
+        end_iso = "2026-12-20T05:00:00Z"
+        ev_nr_slate = {
+            "slug": "next-pm-spain",
+            "negRisk": True,
+            "closed": False,
+            "volume24hr": 3_470_000.0,
+            "liquidity": 400_000.0,
+            "markets": [
+                {
+                    "id": f"NR_DEAD_{i}",
+                    "conditionId": f"0x{i + 1:064x}",
+                    "question": f"Candidate {i}?",
+                    "clobTokenIds": f'["nr_y_{i}", "nr_n_{i}"]',
+                    "outcomePrices": '["0.001", "0.999"]',
+                    "feesEnabled": True,
+                    "feeRateBps": 100,
+                    "negRisk": True,
+                    "enableOrderBook": True,
+                    "active": True,
+                    "closed": False,
+                    "liquidityNum": 5.0,
+                    "volume24hr": 0.0,
+                    "endDate": end_iso,
+                }
+                for i in range(5)
+            ],
+        }
+        ev_zf_live = {
+            "slug": "fed-cut-dec",
+            "negRisk": False,
+            "closed": False,
+            "markets": [
+                {
+                    "id": "ZF_ACTIVE_1",
+                    "conditionId": f"0x{999:064x}",
+                    "question": "Will Fed cut in December?",
+                    "clobTokenIds": '["zf_y_1", "zf_n_1"]',
+                    "outcomePrices": '["0.48", "0.52"]',
+                    "feesEnabled": False,
+                    "negRisk": False,
+                    "enableOrderBook": True,
+                    "active": True,
+                    "closed": False,
+                    "liquidityNum": 500.0,
+                    "volume24hr": 800.0,
+                    "endDate": end_iso,
+                }
+            ],
+        }
+        ranked_zf = Alpha124ShadowDaemon.extract_zerofee_general_binaries([ev_nr_slate, ev_zf_live], now_u, max_markets=10)
+        self.assertEqual(ranked_zf[0]["market_id"], "ZF_ACTIVE_1")
+        self.assertFalse(ranked_zf[0]["neg_risk"])
+        self.assertEqual(ranked_zf[0]["fee_rate"], 0.0)
+
+        # 3. CAL1 84.66h 142 bps (1.68 bps/hr) passes on $208 SCALE while $74 SEED 38.8h BARRIER_MONO 0.990 still fails
+        ok_cal_85, rsn_cal_85 = passes_capital_velocity_hurdle(
+            box_type="MACRO_DOMINANCE",
+            sleeve_src="CAL1_DEADLINE_SURVIVAL_AND_SCALAR_LADDER_BOX",
+            collat_usd=208.66,
+            rem_tte_sec=84.66 * 3600.0,
+            box_cost_net=0.9858,
+            cfg=strat_cfg,
+        )
+        self.assertTrue(ok_cal_85, f"CAL1 84.66h 1.68bps/hr must pass at $208.66: {rsn_cal_85}")
+        ok_seed_b3, rsn_seed_b3 = passes_capital_velocity_hurdle(
+            box_type="BARRIER_MONO",
+            sleeve_src="CM_B3_PYTH_BARRIER_BOX",
+            collat_usd=74.08,
+            rem_tte_sec=38.8 * 3600.0,
+            box_cost_net=0.990,
+            cfg=strat_cfg,
+        )
+        self.assertFalse(ok_seed_b3)
+        self.assertIn("LOW_CAPITAL_VELOCITY_LONG_TTE", rsn_seed_b3)
+
+        # 4. B3 1-second startDate DB jitter fix + BarrierRungSpec.description preservation + late-strike protection
+        daily_ev = {
+            "id": "1476865",
+            "title": "What price will Bitcoin hit on November 29?",
+            "startDate": "2026-11-29T05:00:13Z",
+            "endDate": "2026-11-30T05:00:00Z",
+            "active": True,
+            "closed": False,
+            "markets": [
+                {
+                    "id": "7441286",
+                    "conditionId": "0x" + "11" * 32,
+                    "question": "Will Bitcoin reach $64,000 on November 29?",
+                    "groupItemTitle": "↑ $64,000",
+                    "description": (
+                        'This market will immediately resolve to "Yes" if any Binance 1-minute candle for Bitcoin (BTC/USDT) '
+                        'on the date specified in the title, between 12:00 AM ET and 11:59 PM ET has a final "High" price '
+                        'equal to or greater than the price specified in the title. Otherwise, this market will resolve to "No".'
+                    ),
+                    "resolutionSource": "https://www.binance.com/en/trade/BTC_USDT",
+                    "startDate": "2026-11-29T05:00:14Z",
+                    "createdAt": "2026-11-29T05:00:02Z",
+                    "endDate": "2026-11-30T05:00:00Z",
+                    "clobTokenIds": '["ty64", "tn64"]',
+                    "outcomes": '["Yes", "No"]',
+                    "feesEnabled": False,
+                    "active": True,
+                    "closed": False,
+                },
+                {
+                    "id": "7441285",
+                    "conditionId": "0x" + "22" * 32,
+                    "question": "Will Bitcoin reach $65,000 on November 29?",
+                    "groupItemTitle": "↑ $65,000",
+                    "description": (
+                        'This market will immediately resolve to "Yes" if any Binance 1-minute candle for Bitcoin (BTC/USDT) '
+                        'on the date specified in the title, between 12:00 AM ET and 11:59 PM ET has a final "High" price '
+                        'equal to or greater than the price specified in the title. Otherwise, this market will resolve to "No".'
+                    ),
+                    "resolutionSource": "https://www.binance.com/en/trade/BTC_USDT",
+                    "startDate": "2026-11-29T05:00:13Z",
+                    "createdAt": "2026-11-29T05:00:02Z",
+                    "endDate": "2026-11-30T05:00:00Z",
+                    "clobTokenIds": '["ty65", "tn65"]',
+                    "outcomes": '["Yes", "No"]',
+                    "feesEnabled": False,
+                    "active": True,
+                    "closed": False,
+                },
+            ],
+        }
+        rungs_daily = parse_hit_event(daily_ev, "BTC", "DAILY", "btc-hit-daily")
+        self.assertEqual(len(rungs_daily), 2)
+        self.assertEqual(rungs_daily[0].start_ts, rungs_daily[1].start_ts)
+        self.assertTrue(bool(rungs_daily[0].description))
+        b3_rows = [
+            {
+                "strike": r.strike,
+                "direction": r.direction,
+                "market_id": r.market_id,
+                "condition_id": r.condition_id,
+                "yes_token": r.yes_token,
+                "no_token": r.no_token,
+                "fee_rate": 0.0,
+                "fee_exponent": 1.0,
+                "neg_risk": False,
+                "ask_yes": 0.48,
+                "ask_no": 0.50,
+                "start_ts": r.start_ts,
+                "end_ts": r.end_ts,
+                "event_id": r.event_id,
+                "series_slug": r.series_slug,
+                "question": r.question,
+                "group_label": r.group_label,
+                "description": r.description,
+                "event_title": r.event_title,
+                "cancel_rule_tag": r.cancel_rule_tag,
+                "asset": r.asset,
+                "tz_tag": r.tz_tag,
+                "oracle_feed": r.oracle_feed,
+                "desc_rule_sig": r.desc_rule_sig,
+            }
+            for r in rungs_daily
+        ]
+        boxes_daily = detect_barrier_monotonicity_boxes(b3_rows, fee_rate=0.0, max_box_cost_net=0.995, require_identity=True)
+        self.assertEqual(len(boxes_daily), 1)
+        # Genuinely late-added strike (>5m after event start) MUST still be blocked when YES leg starts after NO leg
+        late_ev = json.loads(json.dumps(daily_ev))
+        late_ev["markets"][0]["startDate"] = "2026-11-29T15:00:00Z"
+        rungs_late = parse_hit_event(late_ev, "BTC", "DAILY", "btc-hit-daily")
+        self.assertEqual(len(rungs_late), 2)
+        self.assertGreater(rungs_late[0].start_ts, rungs_late[1].start_ts)
+
+        # 5. Honest zero-fill telemetry resolves direct data_dir/alpha124_shadow_state.json fallback
+        with tempfile.TemporaryDirectory() as td_zf:
+            tp_zf = Path(td_zf)
+            (tp_zf / "alpha124_shadow_state.json").write_text(
+                json.dumps(
+                    {
+                        "live_bridge_telemetry": {
+                            "zero_fill_model_reasons": {
+                                "B3_BARRIER_MONO_BOX:L1_ASK_SUM_ABOVE_PAR": 12,
+                                "CM_B3_PYTH_BARRIER_BOX:L1_ASK_SUM_ABOVE_PAR": 9,
+                            }
+                        }
+                    }
+                ),
+                encoding="utf-8",
+            )
+            zf_out = build_zero_fill_model_reasons_impl(
+                types.SimpleNamespace(dry_run=True), {}, data_dir=tp_zf, pipeline_root=tp_zf / "none", rb_snap={}, now_ts=now_u
+            )
+            self.assertEqual(zf_out.get("B3_BARRIER_MONO_BOX"), "L1_ASK_SUM_ABOVE_PAR")
+            self.assertEqual(zf_out.get("CM_B3_PYTH_BARRIER_BOX"), "L1_ASK_SUM_ABOVE_PAR")
+
+        # 6. R1 open-risk cap ($30) allows SP2 alongside $16.48 open B2 at $0 DD, blocks at >=$30, and halts at $7.50 realized DD
+        h_r1 = types.SimpleNamespace(
+            active_positions={
+                "B2_1": {"sleeve": "B2_BARRIER_NO_LOCK", "remaining_cost_basis": 5.90},
+                "B2_2": {"sleeve": "B2_BARRIER_NO_LOCK", "remaining_cost_basis": 5.79},
+                "B2_3": {"sleeve": "B2_BARRIER_NO_LOCK", "remaining_cost_basis": 4.79},
+            },
+            pending_entry_intents={},
+            closed_positions=[],
+            _prepost_r1_reserved_usd={},
+        )
+        self.assertIsNone(
+            evaluate_r1_and_faml_daily_loss_breaker(
+                h_r1, rb, sleeve="SP2_NBA_ENDGAME_LOCK", now_ts=now_u, include_open_risk=True, candidate_notional_usd=5.50
+            )
+        )
+        veto_30 = evaluate_r1_and_faml_daily_loss_breaker(
+            h_r1, rb, sleeve="SP2_NBA_ENDGAME_LOCK", now_ts=now_u, include_open_risk=True, candidate_notional_usd=14.00
+        )
+        self.assertIn("R1_OPEN_RISK_PLUS_DD_CAP_REACHED", str(veto_30))
+        h_r1.closed_positions.append(
+            {"sleeve": "B2_BARRIER_NO_LOCK", "net_pnl_usd": -7.60, "won": False, "exit_ts": now_u - 30.0}
+        )
+        veto_dd = evaluate_r1_and_faml_daily_loss_breaker(
+            h_r1, rb, sleeve="SP2_NBA_ENDGAME_LOCK", now_ts=now_u, include_open_risk=True, candidate_notional_usd=5.00
+        )
+        self.assertIn("R1_DAILY_LOSS_CAP_REACHED", str(veto_dd))
+
 
 _PM_DATA_ISO = None
 

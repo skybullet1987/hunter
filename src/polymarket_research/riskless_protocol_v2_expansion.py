@@ -19732,7 +19732,7 @@ async def _hv_maybe_execute_graduated_maker_anchor_box(self, candidate_box: Dict
 
     exp_ts = float(candidate_box.get("expiry_ts") or 0.0)
     cand_ts = float(candidate_box.get("ts_unix") or now_ts)
-    max_tte_m = 64800.0 if box_type == "ZERO_FEE_MAKER_ANCHOR" else 900.0
+    max_tte_m = 31536000.0 if _is_c1_passive_mkr else (64800.0 if box_type == "ZERO_FEE_MAKER_ANCHOR" else 900.0)
     min_tte_m = 65.0
     _max_ma_age = 45.0 if box_type == "ZERO_FEE_MAKER_ANCHOR" else 15.0
     if not self.dry_run and ((now_ts - cand_ts) > _max_ma_age or (exp_ts > 0.0 and not (min_tte_m <= (exp_ts - now_ts) <= max_tte_m))):
@@ -19782,7 +19782,7 @@ async def _hv_maybe_execute_graduated_maker_anchor_box(self, candidate_box: Dict
     )
     if _is_c1_passive_mkr:
         _c1_min_edge = max(0.002, float(_gov_rb_full.get("c1_passive_maker_min_net_edge", 0.008) or 0.008))
-        max_pair_cap = min(max_pair_cap, 1.0 - _c1_min_edge)
+        max_pair_cap = round(1.0 - _c1_min_edge, 4)
     posted_spot = float(candidate_box.get("posted_spot") or 0.0)
 
     active_mkr_box_ids = {
@@ -19806,7 +19806,7 @@ async def _hv_maybe_execute_graduated_maker_anchor_box(self, candidate_box: Dict
     max_tot_mkr = int(_rcfg_bm.get("max_total_portfolio_slots", 4))
     if len(active_mkr_box_ids) >= max_conc_mkr or (not self.dry_run and (len(active_mkr_box_ids) + len(self._risk_bearing_positions())) >= max_tot_mkr):
         return {"executed": False, "reason": "MAX_CONCURRENT_BOXES_REACHED"}
-    if box_type == "ZERO_FEE_MAKER_ANCHOR" and exp_ts > 0.0 and (exp_ts - now_ts) > 3600.0:
+    if box_type == "ZERO_FEE_MAKER_ANCHOR" and not _is_c1_passive_mkr and exp_ts > 0.0 and (exp_ts - now_ts) > 3600.0:
         if (max_conc_mkr >= 2 and len(active_mkr_box_ids) >= (max_conc_mkr - 1)) or (not own_mkr_grad and len(long_tte_mkr_ids) >= 1):
             return {"executed": False, "reason": "INTRADAY_D1_SLOT_RESERVED"}
 
@@ -19854,7 +19854,7 @@ async def _hv_maybe_execute_graduated_maker_anchor_box(self, candidate_box: Dict
         float(_evt_rem_ma),
     )
     pair_est = anc_bid_px + hdg_lim_px + (fr_hdg * ((hdg_lim_px * (1.0 - hdg_lim_px)) ** fe_hdg) if fr_hdg > 0.0 else 0.0)
-    if box_type == "ZERO_FEE_MAKER_ANCHOR" and exp_ts > 0.0 and (exp_ts - now_ts) > 3600.0 and pair_est > 0.986:
+    if box_type == "ZERO_FEE_MAKER_ANCHOR" and not _is_c1_passive_mkr and exp_ts > 0.0 and (exp_ts - now_ts) > 3600.0 and pair_est > 0.986:
         return {"executed": False, "reason": f"LONG_HORIZON_VELOCITY_EV_FLOOR:{pair_est:.4f}"}
     if not (0.860 <= pair_est <= max_pair_cap + 0.003):
         return {"executed": False, "reason": f"PAIR_COST_OUT_OF_BAND:{pair_est:.4f}"}
@@ -20079,7 +20079,8 @@ async def _hv_maybe_execute_graduated_maker_anchor_box(self, candidate_box: Dict
                         hc_av = sum(sz for px, sz in asks_hc if px <= hc_px + 0.01) if asks_hc else 0.0
                         hc_fee = fr_hdg * ((hc_px * (1.0 - hc_px)) ** fe_hdg) if fr_hdg > 0.0 else 0.0
                         hc_h = min(0.25, hc_fee / max(hc_px, 1e-6)) if fr_hdg > 0.0 else 0.0
-                        if hc_av < max(12.0, _keep_hdg_mult * sh_int) or (posted_anc_px + hc_px / (1.0 - hc_h)) > (max_pair_cap + 0.001):
+                        _min_hdg_keep = 5.0 if _is_c1_passive_mkr else 12.0
+                        if hc_av < max(_min_hdg_keep, _keep_hdg_mult * sh_int) or (posted_anc_px + hc_px / (1.0 - hc_h)) > (max_pair_cap + 0.001):
                             adverse_cancelled = True
                             break
                     if not adverse_cancelled and not preempt_ev.is_set() and uws is not None and uws.is_healthy() and time.monotonic() >= deadline - 0.05 and (time.monotonic() - t_anc_0) < max_keep_anc:
@@ -34212,6 +34213,8 @@ def build_zero_fill_model_reasons_impl(
             cand_paths.append(Path(data_dir) / "alpha124" / "alpha124_shadow_state.json")
         if pipeline_root is not None:
             cand_paths.append(Path(pipeline_root) / "data" / "alpha124" / "alpha124_shadow_state.json")
+        if data_dir is not None:
+            cand_paths.append(Path(data_dir) / "alpha124_shadow_state.json")
         for p_st in cand_paths:
             if p_st.exists():
                 try:

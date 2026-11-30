@@ -143,6 +143,8 @@ class BarrierRungSpec:
     tz_tag: str = "UNSPECIFIED"
     oracle_feed: str = ""
     desc_rule_sig: str = ""
+    description: str = ""
+    event_title: str = ""
 
 
 _STRIKE_MULTS = {"k": 1e3, "m": 1e6, "mn": 1e6, "million": 1e6, "b": 1e9, "bn": 1e9, "billion": 1e9, "t": 1e12, "tn": 1e12, "trillion": 1e12}

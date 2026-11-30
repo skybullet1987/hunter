@@ -1,7 +1,7 @@
 # Polymarket Quantitative Alpha Architecture & Master Single-File Codebase Dossier
 
 **Document Classification**: Institutional Algorithmic Trading Architecture, Comparative Performance Review & Master Codebase Dossier  
-**Snapshot Date**: 2026-11-29 20:25:43 UTC  
+**Snapshot Date**: 2026-11-30 01:45:42 UTC  
 **Release Version**: DOMINUS v10.0 (`RISKLESS_PAA` / `SCALE` Tier Overhaul Edition)  
 **Repository Root**: `C:\Users\Anton\source\repos\Dominus`  
 **Execution Node**: `quant-pipeline-finland` (`europe-north1-b`, `MemorySwapMax=0B`)  
@@ -150,9 +150,9 @@ Below is the manifest of all 35 core production modules bundled in full within S
 
 | # | File Path | Lines | Size | Anchor Link | Description |
 | :-: | :--- | :-: | :-: | :--- | :--- |
-| 11 | `src/polymarket_research/alpha_124_shadow_daemon.py` | 18133 | 980.2 KB | [View Source](#module-src-polymarket_research-alpha_124_shadow_daemon-py) | Unified Multi-Vertical Alpha-124 Shadow Daemon (Crypto, Weather METAR/HKO, Pyth, Sports, UMA Bonds, Frontier v2/v3/v4). |
-| 12 | `src/polymarket_research/riskless_protocol_v2_expansion.py` | 34934 | 1807.0 KB | [View Source](#module-src-polymarket_research-riskless_protocol_v2_expansion-py) | Protocol V2 & Zero-Loss Frontier Expansion (NR_M1, RT_MONO1, BOND1/BOND2, LP_2A/LP_2B, Velocity Scorer). |
-| 13 | `src/polymarket_research/stage_c_zero_loss_velocity.py` | 3699 | 168.3 KB | [View Source](#module-src-polymarket_research-stage_c_zero_loss_velocity-py) | Stage C Pure-Riskless Velocity Recycler, Pre-Split Quarantine, and R1 Daily Loss Breaker. |
+| 11 | `src/polymarket_research/alpha_124_shadow_daemon.py` | 18201 | 984.0 KB | [View Source](#module-src-polymarket_research-alpha_124_shadow_daemon-py) | Unified Multi-Vertical Alpha-124 Shadow Daemon (Crypto, Weather METAR/HKO, Pyth, Sports, UMA Bonds, Frontier v2/v3/v4). |
+| 12 | `src/polymarket_research/riskless_protocol_v2_expansion.py` | 34937 | 1807.3 KB | [View Source](#module-src-polymarket_research-riskless_protocol_v2_expansion-py) | Protocol V2 & Zero-Loss Frontier Expansion (NR_M1, RT_MONO1, BOND1/BOND2, LP_2A/LP_2B, Velocity Scorer). |
+| 13 | `src/polymarket_research/stage_c_zero_loss_velocity.py` | 3705 | 168.6 KB | [View Source](#module-src-polymarket_research-stage_c_zero_loss_velocity-py) | Stage C Pure-Riskless Velocity Recycler, Pre-Split Quarantine, and R1 Daily Loss Breaker. |
 | 14 | `src/polymarket_research/execution_control_plane.py` | 859 | 42.4 KB | [View Source](#module-src-polymarket_research-execution_control_plane-py) | Unified Execution Control Plane, Dynamic Sizing, and R0/R1 Policy Enforcement. |
 | 15 | `src/polymarket_research/sleeve_registry.py` | 212 | 7.7 KB | [View Source](#module-src-polymarket_research-sleeve_registry-py) | Canonical Disjoint Sleeve Registry and Riskless/Guarded Classification Metadata. |
 | 16 | `src/polymarket_research/pm_hwr_001/audit_and_baseline.py` | 267 | 10.6 KB | [View Source](#module-src-polymarket_research-pm_hwr_001-audit_and_baseline-py) | PM-HWR-001 research campaign baseline audit and accounting invariants verification. |
@@ -178,7 +178,7 @@ Below is the manifest of all 35 core production modules bundled in full within S
 | 26 | `tests/test_polymarket_executor.py` | 916 | 36.2 KB | [View Source](#module-tests-test_polymarket_executor-py) | Master executor test suite verifying EIP-712 signing, order routing, fee math, and reconciliation invariants. |
 | 27 | `tests/test_polymarket_execution_parity.py` | 910 | 37.7 KB | [View Source](#module-tests-test_polymarket_execution_parity-py) | Execution parity suite testing identical fill logic between live CLOB and paper trading engines. |
 | 28 | `tests/test_polymarket_refinements_production.py` | 1171 | 47.2 KB | [View Source](#module-tests-test_polymarket_refinements_production-py) | Production refinements suite validating sweet-spot price bands, depth ratios, and slippage guards. |
-| 29 | `tests/test_m1_profitability_and_execution_fixes.py` | 1403 | 68.7 KB | [View Source](#module-tests-test_m1_profitability_and_execution_fixes-py) | M1 profitability, LP_2A/S2 pause, D1 sequential, async heartbeat, and R0 velocity unlock regression suite. |
+| 29 | `tests/test_m1_profitability_and_execution_fixes.py` | 1717 | 83.0 KB | [View Source](#module-tests-test_m1_profitability_and_execution_fixes-py) | M1 profitability, LP_2A/S2 pause, D1 sequential, async heartbeat, and R0 velocity unlock regression suite. |
 | 30 | `tests/test_polymarket_sleeve2_mutual_exclusion.py` | 210 | 7.6 KB | [View Source](#module-tests-test_polymarket_sleeve2_mutual_exclusion-py) | Mutual exclusion suite ensuring Sleeve 1 and Sleeve 2 cannot submit conflicting positions on identical markets. |
 | 31 | `tests/test_polymarket_post_loss_sizing_and_purge.py` | 196 | 7.2 KB | [View Source](#module-tests-test_polymarket_post_loss_sizing_and_purge-py) | Post-loss sizing recovery and stale order purging test suite. |
 | 32 | `tests/test_m2_policy_vm_cost_and_size_limit_removal.py` | 858 | 41.5 KB | [View Source](#module-tests-test_m2_policy_vm_cost_and_size_limit_removal-py) | M2 policy consistency, zero VM cost deduction, and bundle limit retirement regression suite. |
@@ -191,7 +191,7 @@ Below is the manifest of all 35 core production modules bundled in full within S
 | 34 | `systemd/polymarket-trader.service` | 21 | 0.7 KB | [View Source](#module-systemd-polymarket-trader-service) | Systemd unit managing paper trading daemon with continuous telemetry logging. |
 | 35 | `systemd/polymarket-recorder.service` | 31 | 1.2 KB | [View Source](#module-systemd-polymarket-recorder-service) | Systemd unit maintaining real-time orderbook and trades websocket recording. |
 
-**Total Curated Codebase Volume**: **103,196 lines of code** across **35 core modules**.
+**Total Curated Codebase Volume**: **103,587 lines of code** across **35 core modules**.
 
 ---
 
@@ -7036,6 +7036,8 @@ class PolymarketLiveHarvester:
                         max_tte_box = 960.0
                     else:
                         max_tte_box = 360.0
+                elif _zf_c1_merge_ok:
+                    max_tte_box = 31536000.0
                 elif sleeve_src in {
                     "CAL1_DEADLINE_SURVIVAL_AND_SCALAR_LADDER_BOX",
                     "COND1_MACRO_PARTITION_BOX",
@@ -7055,8 +7057,6 @@ class PolymarketLiveHarvester:
                     max_tte_box = 259200.0
                 elif box_type in {"NEGRISK_2LEG", "MACRO_DOMINANCE", "BARRIER_MONO", "LADDER_MONO", "CALENDAR_MONO", "CONDITIONAL_MONO"}:
                     max_tte_box = 604800.0
-                elif _zf_c1_merge_ok:
-                    max_tte_box = 31536000.0
                 else:
                     max_tte_box = 86400.0
                 _rb_ipc_cfg = GLOBAL_GOVERNANCE_MANAGER.snapshot.get("riskless_boxes", {})
@@ -37559,7 +37559,7 @@ if __name__ == "__main__":
 <a id="module-src-polymarket_research-alpha_124_shadow_daemon-py"></a>
 ### Module 11: `src/polymarket_research/alpha_124_shadow_daemon.py`
 - **File Location**: `file://C:\Users\Anton\source\repos\Dominus\src\polymarket_research\alpha_124_shadow_daemon.py`  
-- **Volume**: 18133 lines | 980.2 KB  
+- **Volume**: 18201 lines | 984.0 KB  
 - **Description**: Unified Multi-Vertical Alpha-124 Shadow Daemon (Crypto, Weather METAR/HKO, Pyth, Sports, UMA Bonds, Frontier v2/v3/v4).  
 
 ```python
@@ -42209,13 +42209,33 @@ class Alpha124ShadowDaemon:
                 end_ts = _parse_iso_ts(mkt.get("endDate") or ev.get("endDate")) or 0.0
                 if end_ts <= now_ts + 120.0:
                     continue
-                liq = float(mkt.get("liquidityNum") or mkt.get("liquidity") or ev.get("liquidity") or 0.0)
-                vol24 = float(mkt.get("volume24hr") or ev.get("volume24hr") or 0.0)
+                _multi_ev_mkt = bool(is_event_obj and len(mkt_list or ()) > 1)
+                if _multi_ev_mkt:
+                    liq = float(mkt.get("liquidityNum") or mkt.get("liquidity") or 0.0)
+                    vol24 = float(mkt.get("volume24hr") or 0.0)
+                else:
+                    liq = float(mkt.get("liquidityNum") or mkt.get("liquidity") or ev.get("liquidity") or 0.0)
+                    vol24 = float(mkt.get("volume24hr") or ev.get("volume24hr") or 0.0)
+                _op_rank = mkt.get("outcomePrices")
+                _p_ext_rank = False
+                if isinstance(_op_rank, str) and _op_rank.strip().startswith("["):
+                    try:
+                        _ov_r = [float(x) for x in json.loads(_op_rank)[:2]]
+                        _p_ext_rank = len(_ov_r) >= 2 and (max(_ov_r[0], _ov_r[1]) >= 0.995 or min(_ov_r[0], _ov_r[1]) <= 0.005)
+                    except Exception:
+                        pass
+                elif isinstance(_op_rank, (list, tuple)) and len(_op_rank) >= 2:
+                    try:
+                        _ov_r = [float(x) for x in _op_rank[:2]]
+                        _p_ext_rank = max(_ov_r[0], _ov_r[1]) >= 0.995 or min(_ov_r[0], _ov_r[1]) <= 0.005
+                    except Exception:
+                        pass
                 rem_days = max(0.01, (end_ts - now_ts) / 86400.0)
                 activity_score = (
                     math.log1p(max(0.0, vol24) * 4.0 + max(0.0, liq))
-                    + (0.55 if not is_fee_mkt else 0.0)
-                    + (0.45 if not is_nr else 0.0)
+                    + (2.0 if not is_fee_mkt else 0.0)
+                    + (1.5 if not is_nr else 0.0)
+                    + (-2.5 if _p_ext_rank else 0.0)
                     + (0.30 if rem_days <= 7.0 else (0.12 if rem_days <= 30.0 else 0.0))
                 )
                 rank_key = (-round(activity_score, 4), min(rem_days, 30.0), -max(vol24, liq))
@@ -44169,6 +44189,11 @@ class Alpha124ShadowDaemon:
                         },
                     )
                 b3_arbs = [b for b in b3_diag if float(b["box_cost_net"]) <= 0.995]
+                if not b3_arbs:
+                    self._record_zero_fill_model_reason(
+                        "L1_ASK_SUM_ABOVE_PAR" if b3_diag else "THIN_BOOK_OR_RULE_FILTERED",
+                        "B3_BARRIER_MONO_BOX",
+                    )
                 by_yes_t = {str(q["yes_token"]): q for q in barrier_quote_rows}
                 by_no_t = {str(q["no_token"]): q for q in barrier_quote_rows}
                 for ba in b3_arbs:
@@ -50497,11 +50522,13 @@ class Alpha124ShadowDaemon:
             )
 
         pyth_box_cands: List[Tuple[str, str, Dict[str, Any], Dict[str, Any], Dict[str, Any], Dict[str, Any], float, str]] = []
+        _cmb3_diag_seen = 0
         for ev_id_p, ev_rows in by_event_hit_rows.items():
             if len(ev_rows) < 2:
                 continue
             p_diag = detect_barrier_monotonicity_boxes(ev_rows, fee_rate=0.0, max_box_cost_net=1.15, require_identity=True)
             if p_diag:
+                _cmb3_diag_seen += len(p_diag)
                 pd0 = p_diag[0]
                 self._record_market_telemetry(
                     key=f"CMB3_DIAG_{ev_id_p}",
@@ -50558,6 +50585,10 @@ class Alpha124ShadowDaemon:
             pyth_box_cands.append((cvh["asset"], f"CMB3_CVH_{qy['market_id']}_{qn['market_id']}", la, lb, qy["bk_yes"], qn["bk_no"], float(cvh["close_ts"]), f"{cvh['asset']} Close-vs-Hit Box {cvh['label']}"))
 
         pyth_box_cands.sort(key=lambda x: ((float(x[6]) - now) > 64800.0, float(x[6])))
+        if not pyth_box_cands and (_cmb3_diag_seen > 0 or cal_diag or cvh_diag):
+            self._record_zero_fill_model_reason("L1_ASK_SUM_ABOVE_PAR", "CM_B3_PYTH_BARRIER_BOX")
+        elif not pyth_box_cands and all_hit_rows:
+            self._record_zero_fill_model_reason("THIN_BOOK_OR_RULE_FILTERED", "CM_B3_PYTH_BARRIER_BOX")
         for p_asset, p_dkey, la, lb, bk_a, bk_b, c_ts, p_title in pyth_box_cands:
             w_pb = walk_equal_shares_dominance_box(
                 bk_a.get("asks") or [],
@@ -51160,10 +51191,24 @@ class Alpha124ShadowDaemon:
             if bool(_rb_zf_p.get("enable_zerofee1_mergeable_sweeper", True)):
                 _zf_min_ed_p = max(0.0010, float(_rb_zf_p.get("zerofee1_min_net_edge_bps", 15.0) or 15.0) / 10000.0)
                 _zf_max_c_p = round(1.0 - _zf_min_ed_p, 4)
-                _zf_slice = [
-                    r_zf for r_zf in self.zerofee_general_binaries[:80]
+                _zf_active = [
+                    r_zf for r_zf in self.zerofee_general_binaries
                     if float(r_zf.get("end_ts") or 0.0) > now + 65.0
                 ]
+                _zf_active.sort(
+                    key=lambda r_zf: (
+                        bool(r_zf.get("neg_risk")),
+                        float(r_zf.get("fee_rate") or 0.0) > 1e-9,
+                    )
+                )
+                if len(_zf_active) > 80 and not self.single_scan:
+                    _zf_tail = _zf_active[40:]
+                    _zf_rot_i = int(self.__dict__.get("_zf_c1_rot_cursor", 0) or 0) % len(_zf_tail)
+                    _zf_rot = (_zf_tail[_zf_rot_i : _zf_rot_i + 40] + _zf_tail[: max(0, _zf_rot_i + 40 - len(_zf_tail))])[:40]
+                    self.__dict__["_zf_c1_rot_cursor"] = (_zf_rot_i + 40) % len(_zf_tail)
+                    _zf_slice = _zf_active[:40] + _zf_rot
+                else:
+                    _zf_slice = _zf_active[:80]
                 if _zf_slice:
                     _zf_toks_p = [
                         t_zf
@@ -51175,6 +51220,8 @@ class Alpha124ShadowDaemon:
                         if t_zf
                     ]
                     _zf_bks_p = await self.fetch_books_batch(_zf_toks_p, timeout=3.0)
+                    _zf_2sided_seen = 0
+                    _zf_emitted_any = False
                     for _rz in _zf_slice:
                         _yt_p = str(_rz.get("yes_token_id") or _rz.get("yes_token") or "")
                         _nt_p = str(_rz.get("no_token_id") or _rz.get("no_token") or "")
@@ -51187,46 +51234,63 @@ class Alpha124ShadowDaemon:
                         _na_p, _nas_p = self._best_ask_sz(_bkn_p)
                         if _ya_p >= 1.0 or _na_p >= 1.0 or _yas_p < 5.0 or _nas_p < 5.0:
                             continue
+                        _zf_2sided_seen += 1
                         _fr_p = float(_rz.get("fee_rate") or 0.0)
-                        _cap_p = _zf_max_c_p if (_fr_p <= 1e-9 and not bool(_rz.get("neg_risk"))) else 0.990
+                        _is_pure_zf = _fr_p <= 1e-9 and not bool(_rz.get("neg_risk"))
+                        _cap_p = _zf_max_c_p if _is_pure_zf else 0.990
+                        _leg_a_zf = {
+                            "token_id": _yt_p,
+                            "opp_token_id": _nt_p,
+                            "label": "YES",
+                            "side": "YES",
+                            "market_id": str(_rz["market_id"]),
+                            "condition_id": str(_rz["condition_id"]),
+                            "fee_rate": _fr_p,
+                            "fee_exponent": float(_rz.get("fee_exponent") or 1.0),
+                            "neg_risk": bool(_rz.get("neg_risk")),
+                            "end_ts": float(_rz["end_ts"]),
+                            "volume_24hr": float(_rz.get("volume_24hr") or 0.0),
+                        }
+                        _leg_b_zf = {
+                            "token_id": _nt_p,
+                            "opp_token_id": _yt_p,
+                            "label": "NO",
+                            "side": "NO",
+                            "market_id": str(_rz["market_id"]),
+                            "condition_id": str(_rz["condition_id"]),
+                            "fee_rate": _fr_p,
+                            "fee_exponent": float(_rz.get("fee_exponent") or 1.0),
+                            "neg_risk": bool(_rz.get("neg_risk")),
+                            "end_ts": float(_rz["end_ts"]),
+                            "volume_24hr": float(_rz.get("volume_24hr") or 0.0),
+                        }
                         if (_ya_p + _na_p) > _cap_p + 0.002:
+                            if _is_pure_zf and bool(_rb_zf_p.get("enable_c1_passive_maker_first", True)):
+                                if self.post_c1_passive_maker_anchor(
+                                    asset=str(_rz.get("asset") or "ZEROFEE"),
+                                    dedupe_key=f"C1MKR_{_rz['market_id']}",
+                                    leg_a=_leg_a_zf,
+                                    leg_b=_leg_b_zf,
+                                    bk_a=_bky_p,
+                                    bk_b=_bkn_p,
+                                    close_ts=float(_rz["end_ts"]),
+                                    title=str(_rz.get("title") or _rz["market_id"]),
+                                    now_ts=now,
+                                ):
+                                    _zf_emitted_any = True
                             continue
                         _sl_p = (
                             "ZEROFEE1_C1_COMPLETE_SET"
-                            if (_fr_p <= 1e-9 and not bool(_rz.get("neg_risk")))
+                            if _is_pure_zf
                             else "C1_BINARY_COMPLETE_SET"
                         )
-                        self.emit_live_two_leg_box_candidate(
+                        if self.emit_live_two_leg_box_candidate(
                             box_type="COMPLETE_SET",
                             sleeve_source=_sl_p,
                             asset=str(_rz.get("asset") or "ZEROFEE"),
                             dedupe_key=f"C1V2_{_rz['market_id']}",
-                            leg_a={
-                                "token_id": _yt_p,
-                                "opp_token_id": _nt_p,
-                                "label": "YES",
-                                "side": "YES",
-                                "market_id": str(_rz["market_id"]),
-                                "condition_id": str(_rz["condition_id"]),
-                                "fee_rate": _fr_p,
-                                "fee_exponent": float(_rz.get("fee_exponent") or 1.0),
-                                "neg_risk": bool(_rz.get("neg_risk")),
-                                "end_ts": float(_rz["end_ts"]),
-                                "volume_24hr": float(_rz.get("volume_24hr") or 0.0),
-                            },
-                            leg_b={
-                                "token_id": _nt_p,
-                                "opp_token_id": _yt_p,
-                                "label": "NO",
-                                "side": "NO",
-                                "market_id": str(_rz["market_id"]),
-                                "condition_id": str(_rz["condition_id"]),
-                                "fee_rate": _fr_p,
-                                "fee_exponent": float(_rz.get("fee_exponent") or 1.0),
-                                "neg_risk": bool(_rz.get("neg_risk")),
-                                "end_ts": float(_rz["end_ts"]),
-                                "volume_24hr": float(_rz.get("volume_24hr") or 0.0),
-                            },
+                            leg_a=_leg_a_zf,
+                            leg_b=_leg_b_zf,
                             bk_a=_bky_p,
                             bk_b=_bkn_p,
                             close_ts=float(_rz["end_ts"]),
@@ -51236,7 +51300,11 @@ class Alpha124ShadowDaemon:
                                 "sub_sleeve": _sl_p,
                                 "volume_24hr": float(_rz.get("volume_24hr") or 0.0),
                             },
-                        )
+                        ):
+                            _zf_emitted_any = True
+                    if _zf_2sided_seen > 0 and not _zf_emitted_any:
+                        self._record_zero_fill_model_reason("L1_ASK_SUM_ABOVE_PAR", "ZEROFEE1_C1_COMPLETE_SET")
+                        self._record_zero_fill_model_reason("L1_ASK_SUM_ABOVE_PAR", "C1_BINARY_COMPLETE_SET")
 
         # 5B. NR_CONV_NO_BASKET_ARB: Universal 2-Leg `NO_i + NO_j` Mutual-Exclusion Dominance Boxes + Closed `convertPositions` Arb
         active_nrc = [s for s in self.negrisk_convert_slates.values() if s.end_ts > now + 60]
@@ -55703,7 +55771,7 @@ if __name__ == "__main__":
 <a id="module-src-polymarket_research-riskless_protocol_v2_expansion-py"></a>
 ### Module 12: `src/polymarket_research/riskless_protocol_v2_expansion.py`
 - **File Location**: `file://C:\Users\Anton\source\repos\Dominus\src\polymarket_research\riskless_protocol_v2_expansion.py`  
-- **Volume**: 34934 lines | 1807.0 KB  
+- **Volume**: 34937 lines | 1807.3 KB  
 - **Description**: Protocol V2 & Zero-Loss Frontier Expansion (NR_M1, RT_MONO1, BOND1/BOND2, LP_2A/LP_2B, Velocity Scorer).  
 
 ```python
@@ -75219,7 +75287,7 @@ async def _hv_maybe_execute_graduated_maker_anchor_box(self, candidate_box: Dict
 
     exp_ts = float(candidate_box.get("expiry_ts") or 0.0)
     cand_ts = float(candidate_box.get("ts_unix") or now_ts)
-    max_tte_m = 64800.0 if box_type == "ZERO_FEE_MAKER_ANCHOR" else 900.0
+    max_tte_m = 31536000.0 if _is_c1_passive_mkr else (64800.0 if box_type == "ZERO_FEE_MAKER_ANCHOR" else 900.0)
     min_tte_m = 65.0
     _max_ma_age = 45.0 if box_type == "ZERO_FEE_MAKER_ANCHOR" else 15.0
     if not self.dry_run and ((now_ts - cand_ts) > _max_ma_age or (exp_ts > 0.0 and not (min_tte_m <= (exp_ts - now_ts) <= max_tte_m))):
@@ -75269,7 +75337,7 @@ async def _hv_maybe_execute_graduated_maker_anchor_box(self, candidate_box: Dict
     )
     if _is_c1_passive_mkr:
         _c1_min_edge = max(0.002, float(_gov_rb_full.get("c1_passive_maker_min_net_edge", 0.008) or 0.008))
-        max_pair_cap = min(max_pair_cap, 1.0 - _c1_min_edge)
+        max_pair_cap = round(1.0 - _c1_min_edge, 4)
     posted_spot = float(candidate_box.get("posted_spot") or 0.0)
 
     active_mkr_box_ids = {
@@ -75293,7 +75361,7 @@ async def _hv_maybe_execute_graduated_maker_anchor_box(self, candidate_box: Dict
     max_tot_mkr = int(_rcfg_bm.get("max_total_portfolio_slots", 4))
     if len(active_mkr_box_ids) >= max_conc_mkr or (not self.dry_run and (len(active_mkr_box_ids) + len(self._risk_bearing_positions())) >= max_tot_mkr):
         return {"executed": False, "reason": "MAX_CONCURRENT_BOXES_REACHED"}
-    if box_type == "ZERO_FEE_MAKER_ANCHOR" and exp_ts > 0.0 and (exp_ts - now_ts) > 3600.0:
+    if box_type == "ZERO_FEE_MAKER_ANCHOR" and not _is_c1_passive_mkr and exp_ts > 0.0 and (exp_ts - now_ts) > 3600.0:
         if (max_conc_mkr >= 2 and len(active_mkr_box_ids) >= (max_conc_mkr - 1)) or (not own_mkr_grad and len(long_tte_mkr_ids) >= 1):
             return {"executed": False, "reason": "INTRADAY_D1_SLOT_RESERVED"}
 
@@ -75341,7 +75409,7 @@ async def _hv_maybe_execute_graduated_maker_anchor_box(self, candidate_box: Dict
         float(_evt_rem_ma),
     )
     pair_est = anc_bid_px + hdg_lim_px + (fr_hdg * ((hdg_lim_px * (1.0 - hdg_lim_px)) ** fe_hdg) if fr_hdg > 0.0 else 0.0)
-    if box_type == "ZERO_FEE_MAKER_ANCHOR" and exp_ts > 0.0 and (exp_ts - now_ts) > 3600.0 and pair_est > 0.986:
+    if box_type == "ZERO_FEE_MAKER_ANCHOR" and not _is_c1_passive_mkr and exp_ts > 0.0 and (exp_ts - now_ts) > 3600.0 and pair_est > 0.986:
         return {"executed": False, "reason": f"LONG_HORIZON_VELOCITY_EV_FLOOR:{pair_est:.4f}"}
     if not (0.860 <= pair_est <= max_pair_cap + 0.003):
         return {"executed": False, "reason": f"PAIR_COST_OUT_OF_BAND:{pair_est:.4f}"}
@@ -75566,7 +75634,8 @@ async def _hv_maybe_execute_graduated_maker_anchor_box(self, candidate_box: Dict
                         hc_av = sum(sz for px, sz in asks_hc if px <= hc_px + 0.01) if asks_hc else 0.0
                         hc_fee = fr_hdg * ((hc_px * (1.0 - hc_px)) ** fe_hdg) if fr_hdg > 0.0 else 0.0
                         hc_h = min(0.25, hc_fee / max(hc_px, 1e-6)) if fr_hdg > 0.0 else 0.0
-                        if hc_av < max(12.0, _keep_hdg_mult * sh_int) or (posted_anc_px + hc_px / (1.0 - hc_h)) > (max_pair_cap + 0.001):
+                        _min_hdg_keep = 5.0 if _is_c1_passive_mkr else 12.0
+                        if hc_av < max(_min_hdg_keep, _keep_hdg_mult * sh_int) or (posted_anc_px + hc_px / (1.0 - hc_h)) > (max_pair_cap + 0.001):
                             adverse_cancelled = True
                             break
                     if not adverse_cancelled and not preempt_ev.is_set() and uws is not None and uws.is_healthy() and time.monotonic() >= deadline - 0.05 and (time.monotonic() - t_anc_0) < max_keep_anc:
@@ -89631,6 +89700,8 @@ def build_zero_fill_model_reasons_impl(
             cand_paths.append(Path(data_dir) / "alpha124" / "alpha124_shadow_state.json")
         if pipeline_root is not None:
             cand_paths.append(Path(pipeline_root) / "data" / "alpha124" / "alpha124_shadow_state.json")
+        if data_dir is not None:
+            cand_paths.append(Path(data_dir) / "alpha124_shadow_state.json")
         for p_st in cand_paths:
             if p_st.exists():
                 try:
@@ -90648,7 +90719,7 @@ def populate_v11_mode_4b_candidates_from_c1_ws(
 <a id="module-src-polymarket_research-stage_c_zero_loss_velocity-py"></a>
 ### Module 13: `src/polymarket_research/stage_c_zero_loss_velocity.py`
 - **File Location**: `file://C:\Users\Anton\source\repos\Dominus\src\polymarket_research\stage_c_zero_loss_velocity.py`  
-- **Volume**: 3699 lines | 168.3 KB  
+- **Volume**: 3705 lines | 168.6 KB  
 - **Description**: Stage C Pure-Riskless Velocity Recycler, Pre-Split Quarantine, and R1 Daily Loss Breaker.  
 
 ```python
@@ -93588,8 +93659,14 @@ def evaluate_r1_and_faml_daily_loss_breaker(
                     open_r1_risk_usd += max(0.0, _sf(_pp_usd, 0.0))
         _cand_r1_add = max(0.0, _sf(candidate_notional_usd, 0.0))
         _proj_r1_risk = open_r1_risk_usd + _cand_r1_add
-        if _proj_r1_risk > 0.0 and (net_dd + _proj_r1_risk) >= max_gross_loss - 1e-9:
-            return f"R1_OPEN_RISK_PLUS_DD_CAP_REACHED:{sl_u}:open={_proj_r1_risk:.2f}+dd={net_dd:.2f}/{max_gross_loss:.2f}:{today_utc}"
+        _open_r1_cap_raw = cfg.get("r1_max_open_risk_usd")
+        _open_r1_cap = (
+            max(max_gross_loss, _sf(_open_r1_cap_raw, max_gross_loss))
+            if _open_r1_cap_raw is not None
+            else max_gross_loss
+        )
+        if _proj_r1_risk > 0.0 and (net_dd + _proj_r1_risk) >= _open_r1_cap - 1e-9:
+            return f"R1_OPEN_RISK_PLUS_DD_CAP_REACHED:{sl_u}:open={_proj_r1_risk:.2f}+dd={net_dd:.2f}/{_open_r1_cap:.2f}:{today_utc}"
     return None
 
 HEALTHY_R0_DECOUPLED_SLEEVES: frozenset[str] = frozenset(
@@ -100952,7 +101029,7 @@ if __name__ == "__main__":
 <a id="module-tests-test_m1_profitability_and_execution_fixes-py"></a>
 ### Module 29: `tests/test_m1_profitability_and_execution_fixes.py`
 - **File Location**: `file://C:\Users\Anton\source\repos\Dominus\tests\test_m1_profitability_and_execution_fixes.py`  
-- **Volume**: 1403 lines | 68.7 KB  
+- **Volume**: 1717 lines | 83.0 KB  
 - **Description**: M1 profitability, LP_2A/S2 pause, D1 sequential, async heartbeat, and R0 velocity unlock regression suite.  
 
 ```python
@@ -102342,6 +102419,320 @@ class TestM1ProfitabilityAndExecutionFixes(unittest.TestCase):
                     t.join(timeout=5.0)
                 self.assertEqual(errs_c, [])
                 self.assertAlmostEqual(float(h._last_known_collateral), 120.0, places=6)
+
+    def test_v141_zero_fill_r0_conversion_b3_coverage_and_r1_open_cap(self) -> None:
+        from src.polymarket_research.alpha_124_shadow_daemon import Alpha124ShadowDaemon
+        from src.polymarket_research.barrier_onetouch_svi_engine import (
+            detect_barrier_monotonicity_boxes,
+            parse_hit_event,
+        )
+        from src.polymarket_research.holistic_strategy_governance import (
+            GLOBAL_GOVERNANCE_MANAGER,
+            passes_capital_velocity_hurdle,
+        )
+        from src.polymarket_research.polymarket_live_harvester import PolymarketLiveHarvester
+        from src.polymarket_research.riskless_protocol_v2_expansion import (
+            build_zero_fill_model_reasons_impl,
+        )
+        from src.polymarket_research.stage_c_zero_loss_velocity import (
+            evaluate_d1_and_r0_box_graduation_gate,
+            evaluate_r1_and_faml_daily_loss_breaker,
+        )
+
+        strat_cfg = json.loads((REPO_ROOT / "config" / "polymarket_strategy_and_risk.json").read_text(encoding="utf-8"))
+        rb = strat_cfg["riskless_boxes"]
+
+        # 1. D1 post-v14.0 sequential reset clears pre-cutover BTC leg-out loss while tripping on any NEW post-cutover loss
+        d1_rst = float(rb["live_sleeve_reset_entry_ts"]["D1_SAME_ORACLE_DOMINANCE_BOX"])
+        self.assertGreaterEqual(d1_rst, 1796000767.0)
+        h_d1 = object.__new__(PolymarketLiveHarvester)
+        h_d1.dry_run = False
+        h_d1.enforce_standing_r0_mandate = True
+        h_d1.closed_positions = [
+            {
+                "sleeve": "D1_SAME_ORACLE_DOMINANCE_BOX",
+                "sleeve_source": "D1_SAME_ORACLE_DOMINANCE_BOX",
+                "entry_ts": 1795793197.87,
+                "notional_usd": 14.0,
+                "net_pnl_usd": -6.99,
+                "won": False,
+                "status": "SETTLED",
+            }
+        ]
+        GLOBAL_GOVERNANCE_MANAGER.maybe_reload(force=True)
+        self.assertEqual(h_d1._live_sleeve_graduation_stats("D1_SAME_ORACLE_DOMINANCE_BOX"), (0, 0, 0, 0.0))
+        ok_d1, _, rsn_d1 = evaluate_d1_and_r0_box_graduation_gate(
+            h_d1,
+            {"rule_verified": True},
+            box_type="DOMINANCE",
+            sleeve_src="D1_SAME_ORACLE_DOMINANCE_BOX",
+            cand_asset="BTC",
+            zero_fee_box=False,
+            zf_c1_merge_ok=False,
+            zf1_cap=0.985,
+            ft_cert_2l=False,
+            by_sl_map={"D1_SAME_ORACLE_DOMINANCE_BOX": {"closed": 164, "wins": 161, "losses": 3}},
+            by_da_map={"BTC": {"closed": 27, "wins": 22, "losses": 5}},
+            exp_d1={"BNB", "DOGE", "HYPE", "ZEC", "XAU", "XAG"},
+            rb_gov_m=rb,
+            rcfg_b1={},
+            enforce_paused_rb=True,
+            riskless_only_mode=True,
+            now_ts=1796002000.0,
+        )
+        self.assertTrue(ok_d1, f"Post-v14.0 D1 BTC should pass standing R0 mandate, got {rsn_d1}")
+        h_d1.closed_positions.append(
+            {
+                "sleeve": "D1_SAME_ORACLE_DOMINANCE_BOX",
+                "sleeve_source": "D1_SAME_ORACLE_DOMINANCE_BOX",
+                "entry_ts": d1_rst + 120.0,
+                "notional_usd": 14.0,
+                "net_pnl_usd": -2.50,
+                "won": False,
+                "status": "SETTLED",
+            }
+        )
+        ok_d1_after_loss, _, rsn_d1_loss = evaluate_d1_and_r0_box_graduation_gate(
+            h_d1,
+            {"rule_verified": True},
+            box_type="DOMINANCE",
+            sleeve_src="D1_SAME_ORACLE_DOMINANCE_BOX",
+            cand_asset="BTC",
+            zero_fee_box=False,
+            zf_c1_merge_ok=False,
+            zf1_cap=0.985,
+            ft_cert_2l=False,
+            by_sl_map={"D1_SAME_ORACLE_DOMINANCE_BOX": {"closed": 164, "wins": 161, "losses": 3}},
+            by_da_map={"BTC": {"closed": 27, "wins": 22, "losses": 5}},
+            exp_d1={"BNB", "DOGE", "HYPE", "ZEC", "XAU", "XAG"},
+            rb_gov_m=rb,
+            rcfg_b1={},
+            enforce_paused_rb=True,
+            riskless_only_mode=True,
+            now_ts=1796002000.0,
+        )
+        self.assertFalse(ok_d1_after_loss)
+        self.assertEqual(rsn_d1_loss, "D1_NOT_YET_8_OF_8_GRADUATED")
+
+        # 2. C1 universe ranking prevents multi-market NegRisk dead $0.001 candidates inheriting parent $3.47M volume
+        now_u = 1_796_002_000.0
+        end_iso = "2026-12-20T05:00:00Z"
+        ev_nr_slate = {
+            "slug": "next-pm-spain",
+            "negRisk": True,
+            "closed": False,
+            "volume24hr": 3_470_000.0,
+            "liquidity": 400_000.0,
+            "markets": [
+                {
+                    "id": f"NR_DEAD_{i}",
+                    "conditionId": f"0x{i + 1:064x}",
+                    "question": f"Candidate {i}?",
+                    "clobTokenIds": f'["nr_y_{i}", "nr_n_{i}"]',
+                    "outcomePrices": '["0.001", "0.999"]',
+                    "feesEnabled": True,
+                    "feeRateBps": 100,
+                    "negRisk": True,
+                    "enableOrderBook": True,
+                    "active": True,
+                    "closed": False,
+                    "liquidityNum": 5.0,
+                    "volume24hr": 0.0,
+                    "endDate": end_iso,
+                }
+                for i in range(5)
+            ],
+        }
+        ev_zf_live = {
+            "slug": "fed-cut-dec",
+            "negRisk": False,
+            "closed": False,
+            "markets": [
+                {
+                    "id": "ZF_ACTIVE_1",
+                    "conditionId": f"0x{999:064x}",
+                    "question": "Will Fed cut in December?",
+                    "clobTokenIds": '["zf_y_1", "zf_n_1"]',
+                    "outcomePrices": '["0.48", "0.52"]',
+                    "feesEnabled": False,
+                    "negRisk": False,
+                    "enableOrderBook": True,
+                    "active": True,
+                    "closed": False,
+                    "liquidityNum": 500.0,
+                    "volume24hr": 800.0,
+                    "endDate": end_iso,
+                }
+            ],
+        }
+        ranked_zf = Alpha124ShadowDaemon.extract_zerofee_general_binaries([ev_nr_slate, ev_zf_live], now_u, max_markets=10)
+        self.assertEqual(ranked_zf[0]["market_id"], "ZF_ACTIVE_1")
+        self.assertFalse(ranked_zf[0]["neg_risk"])
+        self.assertEqual(ranked_zf[0]["fee_rate"], 0.0)
+
+        # 3. CAL1 84.66h 142 bps (1.68 bps/hr) passes on $208 SCALE while $74 SEED 38.8h BARRIER_MONO 0.990 still fails
+        ok_cal_85, rsn_cal_85 = passes_capital_velocity_hurdle(
+            box_type="MACRO_DOMINANCE",
+            sleeve_src="CAL1_DEADLINE_SURVIVAL_AND_SCALAR_LADDER_BOX",
+            collat_usd=208.66,
+            rem_tte_sec=84.66 * 3600.0,
+            box_cost_net=0.9858,
+            cfg=strat_cfg,
+        )
+        self.assertTrue(ok_cal_85, f"CAL1 84.66h 1.68bps/hr must pass at $208.66: {rsn_cal_85}")
+        ok_seed_b3, rsn_seed_b3 = passes_capital_velocity_hurdle(
+            box_type="BARRIER_MONO",
+            sleeve_src="CM_B3_PYTH_BARRIER_BOX",
+            collat_usd=74.08,
+            rem_tte_sec=38.8 * 3600.0,
+            box_cost_net=0.990,
+            cfg=strat_cfg,
+        )
+        self.assertFalse(ok_seed_b3)
+        self.assertIn("LOW_CAPITAL_VELOCITY_LONG_TTE", rsn_seed_b3)
+
+        # 4. B3 1-second startDate DB jitter fix + BarrierRungSpec.description preservation + late-strike protection
+        daily_ev = {
+            "id": "1476865",
+            "title": "What price will Bitcoin hit on November 29?",
+            "startDate": "2026-11-29T05:00:13Z",
+            "endDate": "2026-11-30T05:00:00Z",
+            "active": True,
+            "closed": False,
+            "markets": [
+                {
+                    "id": "7441286",
+                    "conditionId": "0x" + "11" * 32,
+                    "question": "Will Bitcoin reach $64,000 on November 29?",
+                    "groupItemTitle": "↑ $64,000",
+                    "description": (
+                        'This market will immediately resolve to "Yes" if any Binance 1-minute candle for Bitcoin (BTC/USDT) '
+                        'on the date specified in the title, between 12:00 AM ET and 11:59 PM ET has a final "High" price '
+                        'equal to or greater than the price specified in the title. Otherwise, this market will resolve to "No".'
+                    ),
+                    "resolutionSource": "https://www.binance.com/en/trade/BTC_USDT",
+                    "startDate": "2026-11-29T05:00:14Z",
+                    "createdAt": "2026-11-29T05:00:02Z",
+                    "endDate": "2026-11-30T05:00:00Z",
+                    "clobTokenIds": '["ty64", "tn64"]',
+                    "outcomes": '["Yes", "No"]',
+                    "feesEnabled": False,
+                    "active": True,
+                    "closed": False,
+                },
+                {
+                    "id": "7441285",
+                    "conditionId": "0x" + "22" * 32,
+                    "question": "Will Bitcoin reach $65,000 on November 29?",
+                    "groupItemTitle": "↑ $65,000",
+                    "description": (
+                        'This market will immediately resolve to "Yes" if any Binance 1-minute candle for Bitcoin (BTC/USDT) '
+                        'on the date specified in the title, between 12:00 AM ET and 11:59 PM ET has a final "High" price '
+                        'equal to or greater than the price specified in the title. Otherwise, this market will resolve to "No".'
+                    ),
+                    "resolutionSource": "https://www.binance.com/en/trade/BTC_USDT",
+                    "startDate": "2026-11-29T05:00:13Z",
+                    "createdAt": "2026-11-29T05:00:02Z",
+                    "endDate": "2026-11-30T05:00:00Z",
+                    "clobTokenIds": '["ty65", "tn65"]',
+                    "outcomes": '["Yes", "No"]',
+                    "feesEnabled": False,
+                    "active": True,
+                    "closed": False,
+                },
+            ],
+        }
+        rungs_daily = parse_hit_event(daily_ev, "BTC", "DAILY", "btc-hit-daily")
+        self.assertEqual(len(rungs_daily), 2)
+        self.assertEqual(rungs_daily[0].start_ts, rungs_daily[1].start_ts)
+        self.assertTrue(bool(rungs_daily[0].description))
+        b3_rows = [
+            {
+                "strike": r.strike,
+                "direction": r.direction,
+                "market_id": r.market_id,
+                "condition_id": r.condition_id,
+                "yes_token": r.yes_token,
+                "no_token": r.no_token,
+                "fee_rate": 0.0,
+                "fee_exponent": 1.0,
+                "neg_risk": False,
+                "ask_yes": 0.48,
+                "ask_no": 0.50,
+                "start_ts": r.start_ts,
+                "end_ts": r.end_ts,
+                "event_id": r.event_id,
+                "series_slug": r.series_slug,
+                "question": r.question,
+                "group_label": r.group_label,
+                "description": r.description,
+                "event_title": r.event_title,
+                "cancel_rule_tag": r.cancel_rule_tag,
+                "asset": r.asset,
+                "tz_tag": r.tz_tag,
+                "oracle_feed": r.oracle_feed,
+                "desc_rule_sig": r.desc_rule_sig,
+            }
+            for r in rungs_daily
+        ]
+        boxes_daily = detect_barrier_monotonicity_boxes(b3_rows, fee_rate=0.0, max_box_cost_net=0.995, require_identity=True)
+        self.assertEqual(len(boxes_daily), 1)
+        # Genuinely late-added strike (>5m after event start) MUST still be blocked when YES leg starts after NO leg
+        late_ev = json.loads(json.dumps(daily_ev))
+        late_ev["markets"][0]["startDate"] = "2026-11-29T15:00:00Z"
+        rungs_late = parse_hit_event(late_ev, "BTC", "DAILY", "btc-hit-daily")
+        self.assertEqual(len(rungs_late), 2)
+        self.assertGreater(rungs_late[0].start_ts, rungs_late[1].start_ts)
+
+        # 5. Honest zero-fill telemetry resolves direct data_dir/alpha124_shadow_state.json fallback
+        with tempfile.TemporaryDirectory() as td_zf:
+            tp_zf = Path(td_zf)
+            (tp_zf / "alpha124_shadow_state.json").write_text(
+                json.dumps(
+                    {
+                        "live_bridge_telemetry": {
+                            "zero_fill_model_reasons": {
+                                "B3_BARRIER_MONO_BOX:L1_ASK_SUM_ABOVE_PAR": 12,
+                                "CM_B3_PYTH_BARRIER_BOX:L1_ASK_SUM_ABOVE_PAR": 9,
+                            }
+                        }
+                    }
+                ),
+                encoding="utf-8",
+            )
+            zf_out = build_zero_fill_model_reasons_impl(
+                types.SimpleNamespace(dry_run=True), {}, data_dir=tp_zf, pipeline_root=tp_zf / "none", rb_snap={}, now_ts=now_u
+            )
+            self.assertEqual(zf_out.get("B3_BARRIER_MONO_BOX"), "L1_ASK_SUM_ABOVE_PAR")
+            self.assertEqual(zf_out.get("CM_B3_PYTH_BARRIER_BOX"), "L1_ASK_SUM_ABOVE_PAR")
+
+        # 6. R1 open-risk cap ($30) allows SP2 alongside $16.48 open B2 at $0 DD, blocks at >=$30, and halts at $7.50 realized DD
+        h_r1 = types.SimpleNamespace(
+            active_positions={
+                "B2_1": {"sleeve": "B2_BARRIER_NO_LOCK", "remaining_cost_basis": 5.90},
+                "B2_2": {"sleeve": "B2_BARRIER_NO_LOCK", "remaining_cost_basis": 5.79},
+                "B2_3": {"sleeve": "B2_BARRIER_NO_LOCK", "remaining_cost_basis": 4.79},
+            },
+            pending_entry_intents={},
+            closed_positions=[],
+            _prepost_r1_reserved_usd={},
+        )
+        self.assertIsNone(
+            evaluate_r1_and_faml_daily_loss_breaker(
+                h_r1, rb, sleeve="SP2_NBA_ENDGAME_LOCK", now_ts=now_u, include_open_risk=True, candidate_notional_usd=5.50
+            )
+        )
+        veto_30 = evaluate_r1_and_faml_daily_loss_breaker(
+            h_r1, rb, sleeve="SP2_NBA_ENDGAME_LOCK", now_ts=now_u, include_open_risk=True, candidate_notional_usd=14.00
+        )
+        self.assertIn("R1_OPEN_RISK_PLUS_DD_CAP_REACHED", str(veto_30))
+        h_r1.closed_positions.append(
+            {"sleeve": "B2_BARRIER_NO_LOCK", "net_pnl_usd": -7.60, "won": False, "exit_ts": now_u - 30.0}
+        )
+        veto_dd = evaluate_r1_and_faml_daily_loss_breaker(
+            h_r1, rb, sleeve="SP2_NBA_ENDGAME_LOCK", now_ts=now_u, include_open_risk=True, candidate_notional_usd=5.00
+        )
+        self.assertIn("R1_DAILY_LOSS_CAP_REACHED", str(veto_dd))
 
 _PM_DATA_ISO = None
 

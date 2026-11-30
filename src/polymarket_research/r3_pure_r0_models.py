@@ -1885,11 +1885,12 @@ def b3_parse_hit_event_impl(
                     m_st = _b3_iso_ts(m_st_raw)
                     if 0.0 < m_st < m_end_ts:
                         if m_st < m_start_ts:
-                            if (not is_created_at) or (not has_m_start_date) or has_cr_txt:
+                            if ((not is_created_at) or (not has_m_start_date) or has_cr_txt) and (
+                                has_cr_txt or (m_start_ts - m_st) > 300.0
+                            ):
                                 m_start_ts = min(m_start_ts, m_st)
-                        else:
-                            buf = 60.0 if (m_st > m_start_ts + 300.0 or has_cr_txt) else 0.0
-                            m_start_ts = max(m_start_ts, min(m_end_ts - 60.0, m_st + buf))
+                        elif m_st > m_start_ts + 300.0 or has_cr_txt:
+                            m_start_ts = max(m_start_ts, min(m_end_ts - 60.0, m_st + 60.0))
                 except Exception:
                     pass
         if m_start_ts >= m_end_ts:
@@ -1928,6 +1929,13 @@ def b3_parse_hit_event_impl(
         oracle_feed = extract_resolution_authority_signature(SimpleNamespace(resolution_source=m_rs, description=desc_l_hit)).upper()
         desc_sig_in = _b3_normalize_polymarket_hit_desc(desc_l_hit, direction=direction, is_close=False, y1=_y1, md1=_md1)
         desc_rule_sig = _b3_compute_desc_rule_sig(desc_sig_in, strike=strike, y0=_y0, md0=_md0, y1=_y1, md1=_md1, has_cr_txt=has_cr_txt, strip_valid_dates=True)
+        _rung_extra: Dict[str, Any] = {}
+        _rc_fields = getattr(rung_cls, "__dataclass_fields__", None)
+        _full_desc_raw = f"{m.get('description') or ''} {ev.get('description') or ''}".strip()
+        if not isinstance(_rc_fields, Mapping) or "description" in _rc_fields:
+            _rung_extra["description"] = _full_desc_raw
+        if not isinstance(_rc_fields, Mapping) or "event_title" in _rc_fields:
+            _rung_extra["event_title"] = ev_title_raw
         rungs.append(
             rung_cls(
                 event_id=str(ev.get("id") or ""),
@@ -1957,6 +1965,7 @@ def b3_parse_hit_event_impl(
                 tz_tag=tz_tag,
                 oracle_feed=oracle_feed,
                 desc_rule_sig=desc_rule_sig,
+                **_rung_extra,
             )
         )
     return rungs
