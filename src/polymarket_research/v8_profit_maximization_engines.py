@@ -5336,7 +5336,7 @@ async def _a124__scan_frontier_v3_sleeves(self: Any, opps_out: List[Dict[str, An
         _cal_live_emitted = False
         _cal_long_tte_seen = False
         for sp_cal in active_cal:
-            cal_boxes = detect_cal1_monotonic_boxes(sp_cal, cal_asks, max_box_cost_net=1.045)
+            cal_boxes = detect_cal1_monotonic_boxes(sp_cal, cal_asks, max_box_cost_net=1.15)
             if cal_boxes:
                 _cal_boxes_seen += len(cal_boxes)
                 cb0 = cal_boxes[0]
@@ -5352,24 +5352,54 @@ async def _a124__scan_frontier_v3_sleeves(self: Any, opps_out: List[Dict[str, An
                     continue
                 if float(cbx["box_cost_net"]) > 0.992:
                     if (
-                        float(cbx["box_cost_net"]) <= 1.035
+                        float(cbx["box_cost_net"]) <= 1.15
                         and max(float(la_c.get("fee_rate", 0.0)), float(lb_c.get("fee_rate", 0.0))) == 0.0
                         and la_c.get("market_id") != lb_c.get("market_id")
                         and (float(cbx.get("early_leg_close_ts") or cbx["close_ts"]) - now) >= 65.0
                     ):
-                        self.post_zero_fee_maker_anchor_box(
-                            "CAL1_LADDER",
-                            "MACRO",
-                            f"ZF_CAL1_{la_c['market_id']}_{lb_c['market_id']}",
-                            la_c,
-                            lb_c,
-                            bka_c,
-                            bkb_c,
-                            float(cbx["close_ts"]),
-                            str(cbx["label"]),
-                            now,
-                            prefetched_books=cal_bks,
-                        )
+                        _cal_xm_ambig = False
+                        if sp_cal.ladder_kind == "SCALAR_ABOVE":
+                            from src.polymarket_research.full_throttle_pipeline import has_ambiguous_numeric_barrier_direction
+
+                            _cal_xm_ambig = has_ambiguous_numeric_barrier_direction(
+                                [
+                                    str(la_c.get("question") or la_c.get("label") or ""),
+                                    str(lb_c.get("question") or lb_c.get("label") or ""),
+                                ],
+                                [
+                                    str(la_c.get("description") or ""),
+                                    str(lb_c.get("description") or ""),
+                                ],
+                                source_module="riskless_frontier_v3_engine",
+                            )
+                        if not _cal_xm_ambig and hasattr(self, "post_xm_passive_maker_anchor"):
+                            self.post_xm_passive_maker_anchor(
+                                sleeve_source="CAL1_DEADLINE_SURVIVAL_AND_SCALAR_LADDER_BOX",
+                                asset="MACRO",
+                                dedupe_key=f"XMP_CAL1_{la_c['market_id']}_{lb_c['market_id']}",
+                                leg_a=la_c,
+                                leg_b=lb_c,
+                                bk_a=bka_c,
+                                bk_b=bkb_c,
+                                close_ts=float(cbx["close_ts"]),
+                                title=str(cbx["label"]),
+                                now_ts=now,
+                                prefetched_books=cal_bks,
+                            )
+                        if float(cbx["box_cost_net"]) <= 1.035:
+                            self.post_zero_fee_maker_anchor_box(
+                                "CAL1_LADDER",
+                                "MACRO",
+                                f"ZF_CAL1_{la_c['market_id']}_{lb_c['market_id']}",
+                                la_c,
+                                lb_c,
+                                bka_c,
+                                bkb_c,
+                                float(cbx["close_ts"]),
+                                str(cbx["label"]),
+                                now,
+                                prefetched_books=cal_bks,
+                            )
                     continue
                 w_cb = walk_equal_shares_dominance_box(
                     bka_c.get("asks") or [], bkb_c.get("asks") or [],

@@ -418,7 +418,15 @@
     "alpha124_ws_watch_max_tokens": 450,
     "enable_c1_passive_maker_first": true,
     "c1_passive_maker_ttl_sec": 15.0,
-    "c1_passive_maker_min_net_edge": 0.008
+    "c1_passive_maker_min_net_edge": 0.008,
+    "enable_xm_passive_maker_canary": true,
+    "xm_passive_maker_max_clip_usd": 12.0,
+    "xm_passive_maker_min_hedge_depth_mult": 3.0,
+    "xm_passive_maker_max_pair_cost": 0.990,
+    "xm_passive_maker_min_pair_cost": 0.900,
+    "xm_passive_maker_max_hedge_spread": 0.05,
+    "xm_passive_maker_max_concurrent_slots": 1,
+    "xm_passive_maker_ttl_sec": 30.0
   },
   "shadow_governance": {
     "enable_btc_5m_sniper_shadow": false,

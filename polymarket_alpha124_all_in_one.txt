@@ -1,7 +1,7 @@
 """
 ========================================================================================
 DOMINUS POLYMARKET ALPHA-124 EXPANSION + PROJECTIONS + TESTS (COMPANION BUNDLE)
-Generated: 2026-11-30 01:45:38 UTC
+Generated: 2026-11-30 02:50:13 UTC
 Pairs with polymarket_all_in_one.txt (no artificial size cap per D-016)
 Repository: C:/Users/Anton/source/repos/Dominus
 ========================================================================================
@@ -22,7 +22,7 @@ TABLE OF CONTENTS (Exact 1-Based Line Ranges & Raw Module Sizes):
   [13] src/polymarket_research/riskless_frontier_v2_engine.py (Lines 15,014 - 16,903 | 90,303 B) :: Riskless Frontier v2 Engine (NR2 Subset Convert + Free Tail, SP4 NBA Props, BOND2 Whitelisted MOOv2, SOC1 3-Way Soccer, LP1 Implication Matrix, API1 BO3 Esports)
   [14] src/polymarket_research/riskless_frontier_v3_engine.py (Lines 16,904 - 19,238 | 113,133 B) :: Riskless Frontier v3 Engine (NFL Exact Margin/Spread, Subperiod Clinch, Deadline Ladder, Tennis Retirement-Safe Corridor, Multi-Sport Post-Review Clinch)
   [15] src/polymarket_research/riskless_frontier_v4_engine.py (Lines 19,239 - 21,770 | 126,900 B) :: Riskless Frontier v4 Evergreen Engine (AFF1 Subperiod Collapse, SOC2 83-State Lattice, NFL_PRP1 Locks, SUM1 Frechet Triangles, CRY_INC1 Binance Inclusion, MKR_LOCK1)
-  [16] src/polymarket_research/alpha_124_shadow_daemon.py (Lines 21,771 - 39,992 | 1,007,602 B) :: Unified Multi-Vertical Shadow Daemon (Crypto, Weather METAR/HKO, Pyth Commodities/Metals/Equities, Sports, UMA Bonds, Frontier v2/v3/v4)
+  [16] src/polymarket_research/alpha_124_shadow_daemon.py (Lines 21,771 - 40,201 | 1,019,016 B) :: Unified Multi-Vertical Shadow Daemon (Crypto, Weather METAR/HKO, Pyth Commodities/Metals/Equities, Sports, UMA Bonds, Frontier v2/v3/v4)
 """
 
 from __future__ import annotations
@@ -28418,6 +28418,41 @@ class Alpha124ShadowDaemon:
                     )
                 by_yes_t = {str(q["yes_token"]): q for q in barrier_quote_rows}
                 by_no_t = {str(q["no_token"]): q for q in barrier_quote_rows}
+                if float(r0.fee_rate or 0.0) == 0.0:
+                    for ba_xm in [b for b in b3_diag if 0.995 < float(b["box_cost_net"]) <= 1.15][:6]:
+                        qy_xm = by_yes_t.get(ba_xm["yes_token"])
+                        qn_xm = by_no_t.get(ba_xm["no_token"])
+                        if not qy_xm or not qn_xm:
+                            continue
+                        la_xm = {
+                            "token_id": ba_xm["yes_token"], "opp_token_id": ba_xm["yes_opp_token"],
+                            "condition_id": ba_xm["leg_yes_condition_id"], "side": "YES", "label": f"YES_{ba_xm['direction']}",
+                            "market_id": ba_xm["leg_yes_market_id"], "fee_rate": float(qy_xm["fee_rate"]),
+                            "fee_exponent": float(qy_xm.get("fee_exponent", 1.0)),
+                            "neg_risk": bool(qy_xm.get("neg_risk", False)),
+                            "strike": float(ba_xm["low_strike"] if ba_xm["direction"] == "UP" else ba_xm["high_strike"]),
+                        }
+                        lb_xm = {
+                            "token_id": ba_xm["no_token"], "opp_token_id": ba_xm["no_opp_token"],
+                            "condition_id": ba_xm["leg_no_condition_id"], "side": "NO", "label": f"NO_{ba_xm['direction']}",
+                            "market_id": ba_xm["leg_no_market_id"], "fee_rate": float(qn_xm["fee_rate"]),
+                            "fee_exponent": float(qn_xm.get("fee_exponent", 1.0)),
+                            "neg_risk": bool(qn_xm.get("neg_risk", False)),
+                            "strike": float(ba_xm["high_strike"] if ba_xm["direction"] == "UP" else ba_xm["low_strike"]),
+                        }
+                        self.post_xm_passive_maker_anchor(
+                            sleeve_source="B3_BARRIER_MONO_BOX",
+                            asset=r0.asset,
+                            dedupe_key=f"XMP_B3_{r0.asset}_{ba_xm['leg_yes_market_id']}_{ba_xm['leg_no_market_id']}",
+                            leg_a=la_xm,
+                            leg_b=lb_xm,
+                            bk_a=qy_xm["bk_yes"],
+                            bk_b=qn_xm["bk_no"],
+                            close_ts=float(qy_xm["end_ts"]),
+                            title=f"{r0.asset} Barrier Box {ba_xm['label']}",
+                            now_ts=now,
+                            prefetched_books=b_bk_map,
+                        )
                 for ba in b3_arbs:
                     qy = by_yes_t.get(ba["yes_token"])
                     qn = by_no_t.get(ba["no_token"])
@@ -30998,6 +31033,8 @@ class Alpha124ShadowDaemon:
         corridor_bps: float = 0.0,
         posted_spot: float = 0.0,
         c1_passive_maker_first: bool = False,
+        xm_passive_maker_canary: bool = False,
+        rule_verified: bool = False,
     ) -> bool:
         """EXP-PM-406B / EXP-PM-409: Emits a verified Maker-Anchor 2-leg box candidate to the live IPC stream."""
         from src.polymarket_research.riskless_protocol_v2_expansion import emit_maker_anchor_box_cand_impl
@@ -31027,6 +31064,8 @@ class Alpha124ShadowDaemon:
                 crypto_fee_rate=CRYPTO_FEE_RATE,
                 project_root=PROJECT_ROOT,
                 c1_passive_maker_first=bool(c1_passive_maker_first),
+                xm_passive_maker_canary=bool(xm_passive_maker_canary),
+                rule_verified=bool(rule_verified),
         )
 
     def _latest_spot_px(self, asset: str) -> float:
@@ -31671,6 +31710,134 @@ class Alpha124ShadowDaemon:
             k_high=float(leg_b.get("strike") or 100.0),
             c1_passive_maker_first=True,
         )
+
+    def post_xm_passive_maker_anchor(
+        self,
+        *,
+        sleeve_source: str,
+        asset: str,
+        dedupe_key: str,
+        leg_a: Dict[str, Any],
+        leg_b: Dict[str, Any],
+        bk_a: Dict[str, Any],
+        bk_b: Dict[str, Any],
+        close_ts: float,
+        title: str = "",
+        now_ts: Optional[float] = None,
+        prefetched_books: Optional[Dict[str, Dict[str, Any]]] = None,
+    ) -> bool:
+        """
+        Emits a strictly bounded `0%`-fee cross-market passive maker canary (`B3`, `CM_B3`, `CAL1`,
+        pre-game `SP3`) when L1 taker asks miss par, preserving `PermissionGate` lock on
+        `enable_two_leg_maker_anchor_boxes = False`.
+        """
+        from src.polymarket_research.riskless_protocol_v2_expansion import is_xm_passive_maker_permitted
+
+        now = float(time.time() if now_ts is None else now_ts)
+        _rb_xm = GLOBAL_GOVERNANCE_MANAGER.snapshot.get("riskless_boxes", {}) or {}
+        _xm_ok, _ = is_xm_passive_maker_permitted(sleeve_source, _rb_xm, riskless_only_mode=True)
+        if not _xm_ok:
+            return False
+        if float(leg_a.get("fee_rate", 0.0) or 0.0) > 0.0 or float(leg_b.get("fee_rate", 0.0) or 0.0) > 0.0:
+            return False
+        mid_a = str(leg_a.get("market_id") or "")
+        mid_b = str(leg_b.get("market_id") or "")
+        tok_a = str(leg_a.get("token_id") or "")
+        tok_b = str(leg_b.get("token_id") or "")
+        if not mid_a or not mid_b or mid_a == mid_b or not tok_a or not tok_b or tok_a == tok_b:
+            return False
+        rem_sec = float(close_ts) - now
+        if not (65.0 <= rem_sec <= 604800.0):
+            return False
+        bids_a = sorted([(float(x["price"]), float(x["size"])) for x in (bk_a.get("bids") or []) if float(x.get("size", 0)) > 0], key=lambda t: t[0], reverse=True)
+        asks_a = sorted([(float(x["price"]), float(x["size"])) for x in (bk_a.get("asks") or []) if float(x.get("size", 0)) > 0], key=lambda t: t[0])
+        bids_b = sorted([(float(x["price"]), float(x["size"])) for x in (bk_b.get("bids") or []) if float(x.get("size", 0)) > 0], key=lambda t: t[0], reverse=True)
+        asks_b = sorted([(float(x["price"]), float(x["size"])) for x in (bk_b.get("asks") or []) if float(x.get("size", 0)) > 0], key=lambda t: t[0])
+        if not (bids_a and asks_a and bids_b and asks_b):
+            return False
+        max_clip_usd = max(5.0, min(12.0, float(_rb_xm.get("xm_passive_maker_max_clip_usd", 12.0) or 12.0)))
+        min_hdg_mult = max(3.0, float(_rb_xm.get("xm_passive_maker_min_hedge_depth_mult", 3.0) or 3.0))
+        max_pair = min(0.990, float(_rb_xm.get("xm_passive_maker_max_pair_cost", 0.990) or 0.990))
+        min_pair = max(0.860, float(_rb_xm.get("xm_passive_maker_min_pair_cost", 0.900) or 0.900))
+        max_hdg_spread = float(_rb_xm.get("xm_passive_maker_max_hedge_spread", 0.05) or 0.05)
+        av_a_sh = sum(sz for px, sz in asks_a if px <= asks_a[0][0] + 0.01)
+        av_b_sh = sum(sz for px, sz in asks_b if px <= asks_b[0][0] + 0.01)
+        if isinstance(prefetched_books, dict):
+            opp_a = str(leg_a.get("opp_token_id") or "")
+            opp_b = str(leg_b.get("opp_token_id") or "")
+            obk_a = prefetched_books.get(opp_a) if opp_a else None
+            obk_b = prefetched_books.get(opp_b) if opp_b else None
+            if obk_a and obk_b:
+                ob_a = max((float(x["price"]) for x in (obk_a.get("bids") or []) if float(x.get("size", 0)) > 0), default=0.0)
+                ob_b = max((float(x["price"]) for x in (obk_b.get("bids") or []) if float(x.get("size", 0)) > 0), default=0.0)
+                if (asks_a[0][0] + ob_a) > 1.015 or (asks_b[0][0] + ob_b) > 1.015 or (ob_a + ob_b) > 1.160:
+                    return False
+
+        def _has_real_subcent(b_lvls: List[Tuple[float, float]], a_lvls: List[Tuple[float, float]]) -> bool:
+            return any(
+                (px >= 0.95 or px <= 0.05) and abs(round(px * 100.0) - px * 100.0) > 1e-6 and (px * sz) >= 1.0
+                for px, sz in (b_lvls[:4] + a_lvls[:4])
+            )
+
+        best_choice: Optional[Tuple[bool, float, float, float]] = None
+        for anc_is_a, b_lvls, a_lvls, h_bids, h_asks, d_hdg in (
+            (True, bids_a, asks_a, bids_b, asks_b, av_b_sh),
+            (False, bids_b, asks_b, bids_a, asks_a, av_a_sh),
+        ):
+            b_anc, a_anc = b_lvls[0][0], a_lvls[0][0]
+            b_hdg, a_hdg = h_bids[0][0], h_asks[0][0]
+            if b_hdg <= 0.0 or (a_hdg - b_hdg) > (max_hdg_spread + 1e-9):
+                continue
+            bid_v3 = sum(sz for _, sz in b_lvls[:3])
+            ask_v3 = sum(sz for _, sz in a_lvls[:3])
+            obi_anc = (bid_v3 - ask_v3) / max(1e-9, bid_v3 + ask_v3)
+            if obi_anc < -0.25:
+                continue
+            tk = 0.001 if ((b_anc >= 0.96 or b_anc <= 0.04) and _has_real_subcent(b_lvls, a_lvls)) else 0.01
+            q_px = round(b_anc + tk, 4) if (b_anc + tk) < a_anc - 1e-9 else round(b_anc, 4)
+            if q_px >= a_anc - 1e-9 or q_px <= 0.0:
+                continue
+            pair_est = round(q_px + a_hdg, 4)
+            if not (min_pair <= pair_est <= max_pair + 1e-9):
+                continue
+            vel_bps_hr = ((1.0 - pair_est) * 10000.0) / max(1.0, rem_sec / 3600.0)
+            if vel_bps_hr < 1.0 - 1e-9:
+                continue
+            clip_sh = max(5.0, float(math.floor(max_clip_usd / max(min_pair, pair_est))))
+            if d_hdg < max(15.0, min_hdg_mult * clip_sh):
+                continue
+            if best_choice is None or pair_est < (best_choice[1] + best_choice[2]):
+                best_choice = (anc_is_a, q_px, a_hdg, d_hdg)
+        if best_choice is None:
+            return False
+        anc_is_a, q_px, a_hdg, _ = best_choice
+        emitted_xm = self.emit_live_maker_anchor_box_candidate(
+            sleeve_source=sleeve_source,
+            box_type="ZERO_FEE_MAKER_ANCHOR",
+            asset=asset,
+            dedupe_key=dedupe_key,
+            regime=f"XM_PASSIVE_{str(sleeve_source).split('_')[0]}",
+            pair_horizons="xm_passive_canary",
+            leg_a=leg_a,
+            leg_b=leg_b,
+            anchor_is_a=anc_is_a,
+            queue_front=True,
+            anchor_bid_px=q_px,
+            hedge_limit_px=a_hdg,
+            avail_a_shares=av_a_sh,
+            avail_b_shares=av_b_sh,
+            close_ts=float(close_ts),
+            now_ts=now,
+            k_low=float(leg_a.get("strike") or 100.0),
+            k_high=float(leg_b.get("strike") or 100.0),
+            xm_passive_maker_canary=True,
+            rule_verified=True,
+        )
+        if emitted_xm:
+            logger.info(
+                f"[XM_PASSIVE_EMIT:{sleeve_source}] {title} | bid=${q_px:.3f} + hdg=${a_hdg:.3f} = ${q_px + a_hdg:.4f} (TTE={rem_sec/3600.0:.2f}h)"
+            )
+        return emitted_xm
 
     async def manage_pending_zero_fee_maker_anchors(self, now_ts: Optional[float] = None) -> None:
         if not self.pending_zero_fee_maker_anchors:
@@ -34762,7 +34929,7 @@ class Alpha124ShadowDaemon:
             by_yt = {str(q["yes_token"]): q for q in ev_rows}
             by_nt = {str(q["no_token"]): q for q in ev_rows}
             for ba in p_diag:
-                if float(ba["box_cost_net"]) > 1.035:
+                if float(ba["box_cost_net"]) > 1.15:
                     continue
                 qy, qn = by_yt.get(ba["yes_token"]), by_nt.get(ba["no_token"])
                 if qy and qn:
@@ -34781,7 +34948,7 @@ class Alpha124ShadowDaemon:
                 payload={"type": "PYTH_CALENDAR_BEST", "asset": cd0["asset"], "net_box_l1": cd0["box_cost_net"], "label": cd0["label"]},
             )
         for cal in cal_diag:
-            if float(cal["box_cost_net"]) > 1.035:
+            if float(cal["box_cost_net"]) > 1.15:
                 continue
             qy, qn = cal["yes_row"], cal["no_row"]
             la = {"token_id": qy["yes_token"], "opp_token_id": qy["no_token"], "condition_id": qy["condition_id"], "side": "YES", "label": "YES_LONG", "market_id": qy["market_id"], "fee_rate": float(qy.get("fee_rate", 0.0)), "fee_exponent": float(qy.get("fee_exponent", 1.0)), "strike": float(qy["strike"])}
@@ -34799,7 +34966,7 @@ class Alpha124ShadowDaemon:
                 payload={"type": "PYTH_CLOSE_VS_HIT_BEST", "asset": vd0["asset"], "net_box_l1": vd0["box_cost_net"], "label": vd0["label"]},
             )
         for cvh in cvh_diag:
-            if float(cvh["box_cost_net"]) > 1.035:
+            if float(cvh["box_cost_net"]) > 1.15:
                 continue
             qy, qn = cvh["yes_row"], cvh["no_row"]
             la = {"token_id": qy["yes_token"], "opp_token_id": qy["no_token"], "condition_id": qy["condition_id"], "side": "YES", "label": "YES_HIT", "market_id": qy["market_id"], "fee_rate": float(qy.get("fee_rate", 0.0)), "fee_exponent": float(qy.get("fee_exponent", 1.0)), "strike": float(qy["strike"])}
@@ -34807,10 +34974,7 @@ class Alpha124ShadowDaemon:
             pyth_box_cands.append((cvh["asset"], f"CMB3_CVH_{qy['market_id']}_{qn['market_id']}", la, lb, qy["bk_yes"], qn["bk_no"], float(cvh["close_ts"]), f"{cvh['asset']} Close-vs-Hit Box {cvh['label']}"))
 
         pyth_box_cands.sort(key=lambda x: ((float(x[6]) - now) > 64800.0, float(x[6])))
-        if not pyth_box_cands and (_cmb3_diag_seen > 0 or cal_diag or cvh_diag):
-            self._record_zero_fill_model_reason("L1_ASK_SUM_ABOVE_PAR", "CM_B3_PYTH_BARRIER_BOX")
-        elif not pyth_box_cands and all_hit_rows:
-            self._record_zero_fill_model_reason("THIN_BOOK_OR_RULE_FILTERED", "CM_B3_PYTH_BARRIER_BOX")
+        _cmb3_any_taker_filled = False
         for p_asset, p_dkey, la, lb, bk_a, bk_b, c_ts, p_title in pyth_box_cands:
             w_pb = walk_equal_shares_dominance_box(
                 bk_a.get("asks") or [],
@@ -34851,6 +35015,7 @@ class Alpha124ShadowDaemon:
             )
             _pb_eff_w = w_pb if w_pb.get("filled") else _pb_live_w
             if _pb_eff_w.get("filled"):
+                _cmb3_any_taker_filled = True
                 opps_out.append({
                     "sleeve": "CM_B3_PYTH_BARRIER_BOX",
                     "market": p_title,
@@ -34891,12 +35056,40 @@ class Alpha124ShadowDaemon:
                         extra={"is_pyth_zero_fee_box": True},
                     )
                 if not pb_live_emitted:
+                    self.post_xm_passive_maker_anchor(
+                        sleeve_source="CM_B3_PYTH_BARRIER_BOX",
+                        asset=p_asset,
+                        dedupe_key=f"XMP_{p_dkey}",
+                        leg_a=la,
+                        leg_b=lb,
+                        bk_a=bk_a,
+                        bk_b=bk_b,
+                        close_ts=c_ts,
+                        title=p_title,
+                        now_ts=now,
+                    )
                     self.post_zero_fee_maker_anchor_box(
                         "CM_B3", p_asset, f"ZFA_{p_dkey}", la, lb, bk_a, bk_b, c_ts, p_title, now,
                         live_emit_only=bool((c_ts - now) <= 1296000.0),
                     )
             else:
+                self.post_xm_passive_maker_anchor(
+                    sleeve_source="CM_B3_PYTH_BARRIER_BOX",
+                    asset=p_asset,
+                    dedupe_key=f"XMP_{p_dkey}",
+                    leg_a=la,
+                    leg_b=lb,
+                    bk_a=bk_a,
+                    bk_b=bk_b,
+                    close_ts=c_ts,
+                    title=p_title,
+                    now_ts=now,
+                )
                 self.post_zero_fee_maker_anchor_box("CM_B3", p_asset, f"ZFA_{p_dkey}", la, lb, bk_a, bk_b, c_ts, p_title, now)
+        if not _cmb3_any_taker_filled and (_cmb3_diag_seen > 0 or cal_diag or cvh_diag):
+            self._record_zero_fill_model_reason("L1_ASK_SUM_ABOVE_PAR", "CM_B3_PYTH_BARRIER_BOX")
+        elif not _cmb3_any_taker_filled and all_hit_rows:
+            self._record_zero_fill_model_reason("THIN_BOOK_OR_RULE_FILTERED", "CM_B3_PYTH_BARRIER_BOX")
 
         # 4. SP1_NBA_ZERO_FEE_BOX: NBA Full-Game Polish Middle (ML vs +Spread), Spread vs Spread & Total O/U Boxes (`0%` fee)
         for sp_nba in list(self.nba_games.values()):
@@ -35112,7 +35305,7 @@ class Alpha124ShadowDaemon:
                 lga_c, lgb_c = cb["leg_a"], cb["leg_b"]
                 max_fr_c = max(float(lga_c.fee_rate), float(lgb_c.fee_rate))
                 max_cap_c = 0.994 if max_fr_c == 0.0 else 0.990
-                if float(cb["box_cost_net"]) > (1.045 if max_fr_c == 0.0 else max_cap_c):
+                if float(cb["box_cost_net"]) > (1.08 if max_fr_c == 0.0 else max_cap_c):
                     continue
                 bk_ac, bk_bc = ms_bks.get(lga_c.token_id), ms_bks.get(lgb_c.token_id)
                 if not bk_ac or not bk_bc:
@@ -35130,8 +35323,24 @@ class Alpha124ShadowDaemon:
                     "neg_risk": bool(lgb_c.neg_risk), "strike": float(lgb_c.threshold),
                 }
                 dk_sp3 = f"SP3_{sp_ms.event_id}_{lga_c.token_id[-8:]}_{lgb_c.token_id[-8:]}"
+                _sp3_start_ts = float(getattr(sp_ms, "start_ts", 0.0) or 0.0)
+                _sp3_in_play = bool(_sp3_start_ts > 0.0 and now >= (_sp3_start_ts - 60.0))
                 if float(cb["box_cost_net"]) > max_cap_c:
                     if max_fr_c == 0.0:
+                        if not _sp3_in_play:
+                            self.post_xm_passive_maker_anchor(
+                                sleeve_source="SP3_SPORTS_CORRIDOR_DOMINANCE_BOX",
+                                asset=sp_ms.sport,
+                                dedupe_key=f"XMP_{dk_sp3}",
+                                leg_a=la_c,
+                                leg_b=lb_c,
+                                bk_a=bk_ac,
+                                bk_b=bk_bc,
+                                close_ts=float(cb["close_ts"]),
+                                title=f"{sp_ms.title} [{cb['label']}]",
+                                now_ts=now,
+                                prefetched_books=ms_bks,
+                            )
                         self.post_zero_fee_maker_anchor_box(
                             "SP3_SPORTS", sp_ms.sport, f"ZFA_{dk_sp3}",
                             la_c, lb_c, bk_ac, bk_bc, float(cb["close_ts"]), f"{sp_ms.title} [{cb['label']}]", now,

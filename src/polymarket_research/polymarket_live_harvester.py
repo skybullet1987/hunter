@@ -11087,6 +11087,8 @@ class PolymarketLiveHarvester:
                 compute_dynamic_riskless_tier_caps,
                 compute_reconciled_concentration_nav_usd,
                 extract_canonical_event_keys,
+                is_c1_passive_maker_permitted,
+                is_xm_passive_maker_permitted,
             )
             _sll_passing_evts: Set[str] = set()
             for _, _mc_e in mkr_cands:
@@ -11134,10 +11136,24 @@ class PolymarketLiveHarvester:
                     ]:
                         _sll_event_poll_cd_until.pop(ek, None)
             for emit_id, cand in mkr_cands:
-                _is_sll_c = str(cand.get("box_type") or "").strip().upper() == "SINGLE_LEG_MAKER_LOCK"
-                _is_rmg_c = str(cand.get("sleeve_source") or "").strip() == "D1_REBATE_MACHINE_GUN"
+                _bt_mc = str(cand.get("box_type") or "").strip().upper()
+                _sl_mc = str(cand.get("sleeve_source") or "").strip()
+                _is_sll_c = _bt_mc == "SINGLE_LEG_MAKER_LOCK"
+                _is_rmg_c = _sl_mc == "D1_REBATE_MACHINE_GUN"
                 _is_bf_c = bool(cand.get("bounded_cover_floor_verified") is True and _allow_v10_bf_mkr)
-                if not (_allow_1leg_bond1 if _is_sll_c else (_allow_rebate_mg if _is_rmg_c else (_is_bf_c or _allow_2leg_mkr))):
+                _gov_rb_eff_m = _gov_rb_p if _gov_rb_p else (GLOBAL_GOVERNANCE_MANAGER.snapshot.get("riskless_boxes") or {})
+                _is_c1_p_c = bool(
+                    _bt_mc == "ZERO_FEE_MAKER_ANCHOR"
+                    and bool(cand.get("c1_passive_maker_first", False))
+                    and is_c1_passive_maker_permitted(_sl_mc, _gov_rb_eff_m, riskless_only_mode=_ro_mkr_p)[0]
+                )
+                _is_xm_p_c = bool(
+                    _bt_mc == "ZERO_FEE_MAKER_ANCHOR"
+                    and bool(cand.get("xm_passive_maker_canary", False))
+                    and cand.get("rule_verified") is True
+                    and is_xm_passive_maker_permitted(_sl_mc, _gov_rb_eff_m, riskless_only_mode=_ro_mkr_p)[0]
+                )
+                if not (_allow_1leg_bond1 if _is_sll_c else (_allow_rebate_mg if _is_rmg_c else (_is_bf_c or _is_c1_p_c or _is_xm_p_c or _allow_2leg_mkr))):
                     self._record_ft_candidate_funnel(cand, stage="MAKER_REJECTED", reason="MAKER_LANE_DISABLED", is_maker=True)
                     self._record_seen_d1_emit_id(emit_id)
                     continue

@@ -12128,6 +12128,8 @@ def emit_maker_anchor_box_cand_impl(
     pair_dedupe_key: str = "",
     deterministic_clinch_verified: Optional[bool] = None,
     c1_passive_maker_first: bool = False,
+    xm_passive_maker_canary: bool = False,
+    rule_verified: bool = False,
 ) -> bool:
     import json as _json
     import os as _os
@@ -12141,20 +12143,36 @@ def emit_maker_anchor_box_cand_impl(
         and str(sleeve_source) in {"C1_BINARY_COMPLETE_SET", "ZEROFEE1_C1_COMPLETE_SET"}
         and c1_passive_maker_first
     )
+    _mid_a_em = str(leg_a.get("market_id") or "")
+    _mid_b_em = str(leg_b.get("market_id") or "")
+    is_xm_passive_mkr = bool(
+        xm_passive_maker_canary
+        and rule_verified
+        and str(box_type) == "ZERO_FEE_MAKER_ANCHOR"
+        and str(sleeve_source or "").strip().upper() in XM_PASSIVE_MAKER_CANARY_SLEEVES
+        and bool(_mid_a_em)
+        and bool(_mid_b_em)
+        and _mid_a_em != _mid_b_em
+    )
+    _rb_em_cfg: Dict[str, Any] = {}
+    if cand_file == default_cand_path:
+        try:
+            _u_cfg_p = _Path(project_root) / "config" / "polymarket_strategy_and_risk.json"
+            if _u_cfg_p.exists():
+                _rb_em_cfg = _json.loads(_u_cfg_p.read_text(encoding="utf-8")).get("riskless_boxes") or {}
+        except Exception:
+            _rb_em_cfg = {}
+    else:
+        _rb_em_cfg = dict(GLOBAL_GOVERNANCE_MANAGER.snapshot.get("riskless_boxes") or {})
     if cand_file == default_cand_path:
         if is_c1_passive_mkr:
-            try:
-                _u_c1 = _Path(project_root) / "config" / "polymarket_strategy_and_risk.json"
-                if _u_c1.exists() and not bool((_json.loads(_u_c1.read_text(encoding="utf-8")).get("riskless_boxes") or {}).get("enable_c1_passive_maker_first", True)):
-                    return False
-            except Exception:
+            if not is_c1_passive_maker_permitted(sleeve_source, _rb_em_cfg, riskless_only_mode=True)[0]:
+                return False
+        elif is_xm_passive_mkr:
+            if not is_xm_passive_maker_permitted(sleeve_source, _rb_em_cfg, riskless_only_mode=True)[0]:
                 return False
         elif is_rebate_mg:
-            try:
-                _u_p = _Path(project_root) / "config" / "polymarket_strategy_and_risk.json"
-                if _u_p.exists() and not bool((_json.loads(_u_p.read_text(encoding="utf-8")).get("riskless_boxes") or {}).get("enable_d1_rebate_maker_canary", False)):
-                    return False
-            except Exception:
+            if not bool(_rb_em_cfg.get("enable_d1_rebate_maker_canary", False)):
                 return False
         else:
             if _os.environ.get("PM_DISABLE_LIVE_MAKER_ANCHOR_BOX", "0") == "1":
@@ -12168,7 +12186,11 @@ def emit_maker_anchor_box_cand_impl(
     if not (daemon.single_scan or ("fetch_json" in daemon.__dict__)):
         now_ts = time.time()
     rem_sec = float(close_ts - now_ts)
-    max_rem = 64800.0 if box_type == "ZERO_FEE_MAKER_ANCHOR" else 900.0
+    max_rem = (
+        31536000.0
+        if is_c1_passive_mkr
+        else (604800.0 if is_xm_passive_mkr else (64800.0 if box_type == "ZERO_FEE_MAKER_ANCHOR" else 900.0))
+    )
     if not (65.0 <= rem_sec <= max_rem):
         return False
     last_emit = float(daemon._last_d1_live_emit_ts.get(dedupe_key, 0.0) or 0.0)
@@ -12176,23 +12198,41 @@ def emit_maker_anchor_box_cand_impl(
         return False
     fee_a = float(leg_a.get("fee_rate", 0.0 if box_type == "ZERO_FEE_MAKER_ANCHOR" else crypto_fee_rate))
     fee_b = float(leg_b.get("fee_rate", 0.0 if box_type == "ZERO_FEE_MAKER_ANCHOR" else crypto_fee_rate))
+    if (is_xm_passive_mkr or is_c1_passive_mkr) and (fee_a > 0.0 or fee_b > 0.0):
+        return False
     exp_a = float(leg_a.get("fee_exponent", 1.0))
     exp_b = float(leg_b.get("fee_exponent", 1.0))
     fr_hdg = fee_b if anchor_is_a else fee_a
     fe_hdg = exp_b if anchor_is_a else exp_a
     h_hdg = min(0.95, fr_hdg * ((hedge_limit_px * (1.0 - hedge_limit_px)) ** fe_hdg) / max(1e-9, hedge_limit_px)) if (fr_hdg > 0.0 and 0.0 < hedge_limit_px < 1.0) else 0.0
     pair_est = round(anchor_bid_px + (hedge_limit_px / max(0.05, 1.0 - h_hdg)), 4)
-    max_cap = (
-        0.998
-        if is_rebate_mg
-        else ((0.992 if str(regime) == "ZF_SP1_NBA" else (0.985 if rem_sec > 3600.0 else 0.990)) if box_type == "ZERO_FEE_MAKER_ANCHOR" else 0.988)
-    )
-    if not (0.860 <= pair_est <= max_cap):
+    if is_c1_passive_mkr:
+        min_cap = 0.860
+        max_cap = round(1.0 - max(0.002, float(_rb_em_cfg.get("c1_passive_maker_min_net_edge", 0.008) or 0.008)), 4)
+    elif is_xm_passive_mkr:
+        min_cap = max(0.860, float(_rb_em_cfg.get("xm_passive_maker_min_pair_cost", 0.900) or 0.900))
+        max_cap = min(0.990, float(_rb_em_cfg.get("xm_passive_maker_max_pair_cost", 0.990) or 0.990))
+        _xm_vel_em = ((1.0 - pair_est) * 10000.0) / max(1.0, rem_sec / 3600.0)
+        if _xm_vel_em < 1.0 - 1e-9:
+            return False
+    else:
+        min_cap = 0.860
+        max_cap = (
+            0.998
+            if is_rebate_mg
+            else ((0.992 if str(regime) == "ZF_SP1_NBA" else (0.985 if rem_sec > 3600.0 else 0.990)) if box_type == "ZERO_FEE_MAKER_ANCHOR" else 0.988)
+        )
+    if not (min_cap <= pair_est <= max_cap):
         return False
     if len(daemon._last_d1_live_emit_ts) > 256:
         daemon._last_d1_live_emit_ts = {k: v for k, v in daemon._last_d1_live_emit_ts.items() if (now_ts - float(v)) <= 1200.0}
     daemon._last_d1_live_emit_ts[dedupe_key] = now_ts
-    sh_est = max(5, int(math.floor(13.50 / max(0.86, pair_est))))
+    _clip_notional_em = (
+        min(12.0, float(_rb_em_cfg.get("xm_passive_maker_max_clip_usd", 12.0) or 12.0))
+        if is_xm_passive_mkr
+        else 13.50
+    )
+    sh_est = max(5, int(math.floor(_clip_notional_em / max(min_cap, pair_est))))
     cand = {
         "box_id": f"{box_type}_LIVE_{asset}_{int(close_ts)}_{str(leg_a.get('market_id','0'))[-5:]}",
         "dedupe_key": dedupe_key,
@@ -12203,6 +12243,8 @@ def emit_maker_anchor_box_cand_impl(
         "pair_horizons": str(pair_horizons),
         "sleeve_source": str(sleeve_source),
         "c1_passive_maker_first": bool(is_c1_passive_mkr),
+        "xm_passive_maker_canary": bool(is_xm_passive_mkr),
+        "rule_verified": bool(rule_verified),
         "anchor_is_a": bool(anchor_is_a),
         "queue_front": bool(queue_front),
         "anchor_bid_px": round(float(anchor_bid_px), 4),
@@ -13832,7 +13874,6 @@ def eval_sll_fresh_book_and_peg(
         and best_bid_pre >= 0.96
         and not _bbo_subcent_95
         and _subcent_95_usd < 1.0
-        and ((0.0001 <= _bk_explicit_tk < 0.01) or (not _caller_subcent_f))
     ):
         tk_wf = max(tk_wf, 0.01)
     bids_of = [
@@ -14267,7 +14308,11 @@ def eval_sll_live_book_poll(
         win_b_live >= 0.96
         and not _bbo_subcent_l
         and _subcent_l_usd < 1.0
-        and ((0.0001 <= _bk_wc_explicit_tk < 0.01) or (not _caller_subcent_l))
+        and (
+            (0.0001 <= _bk_wc_explicit_tk < 0.01)
+            or (not _caller_subcent_l)
+            or (not asks_wc and abs(round(posted_px * 100.0) - posted_px * 100.0) <= 1e-6)
+        )
     ):
         tk_wf = max(tk_wf, 0.01)
     if opp_b_live > opp_ceil_l or win_b_live < win_floor_l:
@@ -19512,8 +19557,46 @@ def is_c1_passive_maker_permitted(
     return True, "OK"
 
 
+XM_PASSIVE_MAKER_CANARY_SLEEVES: FrozenSet[str] = frozenset(
+    {
+        "B3_BARRIER_MONO_BOX",
+        "CM_B3_PYTH_BARRIER_BOX",
+        "CAL1_DEADLINE_SURVIVAL_AND_SCALAR_LADDER_BOX",
+        "SP3_SPORTS_CORRIDOR_DOMINANCE_BOX",
+    }
+)
+
+
+def is_xm_passive_maker_permitted(
+    sleeve_source: str,
+    rb_gov: Mapping[str, Any],
+    *,
+    riskless_only_mode: bool = True,
+) -> Tuple[bool, str]:
+    """
+    Separate authorization gate for strictly bounded `0%`-fee cross-market passive maker canary
+    (`B3`, `CM_B3`, `CAL1`, pre-game `SP3`), preserving `PermissionGate` lock on
+    `enable_two_leg_maker_anchor_boxes = False`.
+    """
+    sl_u = str(sleeve_source or "").strip().upper()
+    if sl_u not in XM_PASSIVE_MAKER_CANARY_SLEEVES:
+        return False, f"UNSUPPORTED_XM_PASSIVE_SLEEVE:{sl_u}"
+    paused_set = {str(x).strip().upper() for x in (rb_gov.get("paused_riskless_sleeves") or ()) if str(x).strip()}
+    if sl_u in paused_set:
+        return False, f"SLEEVE_PAUSED:{sl_u}"
+    if not bool(rb_gov.get("enable_xm_passive_maker_canary", False)):
+        return False, "XM_PASSIVE_MAKER_DISABLED"
+    _ = riskless_only_mode  # Strictly 0%-fee hedged cross-market R0 canary with $12 cap & $0.50 breaker
+    return True, "OK"
+
+
 async def _hv_maybe_execute_graduated_maker_anchor_box(self, candidate_box: Dict[str, Any]) -> Dict[str, Any]:
     """EXP-PM-406B / EXP-PM-409 / v5.9.0: Executes 8/8-graduated Maker-Anchor 2-leg boxes with `<50ms` WS shield, 1-RTT repeg, and 0-REST WS fill-to-hedge."""
+    from src.polymarket_research.riskless_protocol_v2_expansion import (
+        XM_PASSIVE_MAKER_CANARY_SLEEVES,
+        is_c1_passive_maker_permitted,
+        is_xm_passive_maker_permitted,
+    )
     from src.polymarket_research.synthetic_maker_quoter import (
         MakerAnchorUnwindBreaker,
         evaluate_resting_synthetic_quote_tick,
@@ -19550,6 +19633,12 @@ async def _hv_maybe_execute_graduated_maker_anchor_box(self, candidate_box: Dict
         and _sl_chk_ma.upper() in {"C1_BINARY_COMPLETE_SET", "ZEROFEE1_C1_COMPLETE_SET"}
         and bool(candidate_box.get("c1_passive_maker_first", False))
     )
+    _is_xm_passive_mkr = bool(
+        _box_t_pre == "ZERO_FEE_MAKER_ANCHOR"
+        and _sl_chk_ma.upper() in XM_PASSIVE_MAKER_CANARY_SLEEVES
+        and bool(candidate_box.get("xm_passive_maker_canary", False))
+        and candidate_box.get("rule_verified") is True
+    )
     if _is_c1_passive_mkr:
         _c1_ok, _c1_why = is_c1_passive_maker_permitted(
             _sl_chk_ma,
@@ -19558,6 +19647,16 @@ async def _hv_maybe_execute_graduated_maker_anchor_box(self, candidate_box: Dict
         )
         if not _c1_ok:
             return {"executed": False, "reason": _c1_why}
+    elif _is_xm_passive_mkr:
+        _xm_ok, _xm_why = is_xm_passive_maker_permitted(
+            _sl_chk_ma,
+            _gov_rb_full,
+            riskless_only_mode=_ro_ma_strict,
+        )
+        if not _xm_ok:
+            return {"executed": False, "reason": _xm_why}
+        if self._live_sleeve_graduation_stats(_sl_chk_ma)[2] > 0:
+            return {"executed": False, "reason": f"XM_PASSIVE_SLEEVE_HAS_LIVE_LOSS:{_sl_chk_ma}"}
     elif self._is_v5_live_strict() and not _explicit_rcfg_ma:
         _perm_ok, _perm_why = is_maker_anchor_live_permitted(
             _sl_chk_ma,
@@ -19574,7 +19673,7 @@ async def _hv_maybe_execute_graduated_maker_anchor_box(self, candidate_box: Dict
     _is_rebate_mg = _sl_chk_ma == "D1_REBATE_MACHINE_GUN"
     _allow_ma_gov = (
         True
-        if _is_c1_passive_mkr
+        if (_is_c1_passive_mkr or _is_xm_passive_mkr)
         else (
             (bool(_gov_rb_ma.get("enable_d1_rebate_maker_canary", False)) and not _ro_ma_strict)
             if _is_rebate_mg
@@ -19586,7 +19685,7 @@ async def _hv_maybe_execute_graduated_maker_anchor_box(self, candidate_box: Dict
         )
     )
     if (
-        (not _is_c1_passive_mkr and not _is_rebate_mg and not _is_v10_bf_mkr and not bool(_rcfg_ma.get("enable_live_maker_anchor_boxes", True)))
+        (not _is_c1_passive_mkr and not _is_xm_passive_mkr and not _is_rebate_mg and not _is_v10_bf_mkr and not bool(_rcfg_ma.get("enable_live_maker_anchor_boxes", True)))
         or not _allow_ma_gov
         or os.environ.get("PM_DISABLE_LIVE_MAKER_ANCHOR_BOX", "0") == "1"
     ):
@@ -19642,9 +19741,14 @@ async def _hv_maybe_execute_graduated_maker_anchor_box(self, candidate_box: Dict
 
     inflight_mkr = self.__dict__.setdefault("_inflight_maker_anchor_keys", set())
     inflight_mkr_types = self.__dict__.setdefault("_inflight_maker_anchor_types", set())
+    inflight_xm = self.__dict__.setdefault("_inflight_xm_passive_keys", set())
     dedupe_k = str(candidate_box.get("dedupe_key") or "")
     _unlim_mkr = self._is_unlimited_slots_active()
     mkr_type_k = f"{box_type}:{dedupe_k or cand_asset}" if _unlim_mkr else box_type
+    if _is_xm_passive_mkr:
+        _max_xm_slots = max(1, int(_gov_rb_full.get("xm_passive_maker_max_concurrent_slots", 1) or 1))
+        if len(inflight_xm) >= _max_xm_slots:
+            return {"executed": False, "reason": "XM_PASSIVE_MAX_CONCURRENT_SLOTS_REACHED"}
     if mkr_type_k in inflight_mkr_types or len(inflight_mkr) >= (8 if _unlim_mkr else 2):
         return {"executed": False, "reason": "MAKER_ANCHOR_ALREADY_INFLIGHT"}
     now_ts = time.time()
@@ -19702,6 +19806,7 @@ async def _hv_maybe_execute_graduated_maker_anchor_box(self, candidate_box: Dict
         )
         d1_maker_bridge = bool(
             _bf_live_ok
+            or (_is_xm_passive_mkr and sl_no_loss_m and self._live_sleeve_graduation_stats(sleeve_src)[2] == 0)
             or (
                 RISK_CONFIG.get("enable_graduated_d1_box", True)
                 and sl_no_loss_m
@@ -19712,6 +19817,8 @@ async def _hv_maybe_execute_graduated_maker_anchor_box(self, candidate_box: Dict
                         "C1_BINARY_COMPLETE_SET",
                         "ZEROFEE1_C1_COMPLETE_SET",
                         "MKR_REWARD_COMPLETE_SET_SHIELD",
+                        "B3_BARRIER_MONO_BOX",
+                        "CM_B3_PYTH_BARRIER_BOX",
                         "CAL1_DEADLINE_SURVIVAL_AND_SCALAR_LADDER_BOX",
                         "COND1_MACRO_PARTITION_BOX",
                         "SP1_NBA_ZERO_FEE_BOX",
@@ -19732,7 +19839,11 @@ async def _hv_maybe_execute_graduated_maker_anchor_box(self, candidate_box: Dict
 
     exp_ts = float(candidate_box.get("expiry_ts") or 0.0)
     cand_ts = float(candidate_box.get("ts_unix") or now_ts)
-    max_tte_m = 31536000.0 if _is_c1_passive_mkr else (64800.0 if box_type == "ZERO_FEE_MAKER_ANCHOR" else 900.0)
+    max_tte_m = (
+        31536000.0
+        if _is_c1_passive_mkr
+        else (604800.0 if _is_xm_passive_mkr else (64800.0 if box_type == "ZERO_FEE_MAKER_ANCHOR" else 900.0))
+    )
     min_tte_m = 65.0
     _max_ma_age = 45.0 if box_type == "ZERO_FEE_MAKER_ANCHOR" else 15.0
     if not self.dry_run and ((now_ts - cand_ts) > _max_ma_age or (exp_ts > 0.0 and not (min_tte_m <= (exp_ts - now_ts) <= max_tte_m))):
@@ -19780,9 +19891,13 @@ async def _hv_maybe_execute_graduated_maker_anchor_box(self, candidate_box: Dict
         if box_type == "ZERO_FEE_MAKER_ANCHOR"
         else (0.994 if _is_rebate_mg else 0.988)
     )
+    min_pair_floor = 0.860
     if _is_c1_passive_mkr:
         _c1_min_edge = max(0.002, float(_gov_rb_full.get("c1_passive_maker_min_net_edge", 0.008) or 0.008))
         max_pair_cap = round(1.0 - _c1_min_edge, 4)
+    elif _is_xm_passive_mkr:
+        min_pair_floor = max(0.860, float(_gov_rb_full.get("xm_passive_maker_min_pair_cost", 0.900) or 0.900))
+        max_pair_cap = min(0.990, float(_gov_rb_full.get("xm_passive_maker_max_pair_cost", 0.990) or 0.990))
     posted_spot = float(candidate_box.get("posted_spot") or 0.0)
 
     active_mkr_box_ids = {
@@ -19806,7 +19921,7 @@ async def _hv_maybe_execute_graduated_maker_anchor_box(self, candidate_box: Dict
     max_tot_mkr = int(_rcfg_bm.get("max_total_portfolio_slots", 4))
     if len(active_mkr_box_ids) >= max_conc_mkr or (not self.dry_run and (len(active_mkr_box_ids) + len(self._risk_bearing_positions())) >= max_tot_mkr):
         return {"executed": False, "reason": "MAX_CONCURRENT_BOXES_REACHED"}
-    if box_type == "ZERO_FEE_MAKER_ANCHOR" and not _is_c1_passive_mkr and exp_ts > 0.0 and (exp_ts - now_ts) > 3600.0:
+    if box_type == "ZERO_FEE_MAKER_ANCHOR" and not _is_c1_passive_mkr and not _is_xm_passive_mkr and exp_ts > 0.0 and (exp_ts - now_ts) > 3600.0:
         if (max_conc_mkr >= 2 and len(active_mkr_box_ids) >= (max_conc_mkr - 1)) or (not own_mkr_grad and len(long_tte_mkr_ids) >= 1):
             return {"executed": False, "reason": "INTRADAY_D1_SLOT_RESERVED"}
 
@@ -19845,6 +19960,10 @@ async def _hv_maybe_execute_graduated_maker_anchor_box(self, candidate_box: Dict
     bridged_lot_cap = 18.0 if (own_mkr_grad and own_asset_grad_m) else 12.0
     if _is_rebate_mg:
         bridged_lot_cap = min(bridged_lot_cap, float(_gov_rb_ma.get("d1_rebate_maker_cap_usd", 12.0)))
+    if _is_xm_passive_mkr:
+        _xm_clip_cap = max(5.0, float(_gov_rb_full.get("xm_passive_maker_max_clip_usd", 12.0) or 12.0))
+        bridged_lot_cap = min(bridged_lot_cap, _xm_clip_cap)
+        asset_cap = min(asset_cap, _xm_clip_cap)
     budget = min(
         bridged_lot_cap,
         asset_cap,
@@ -19854,17 +19973,25 @@ async def _hv_maybe_execute_graduated_maker_anchor_box(self, candidate_box: Dict
         float(_evt_rem_ma),
     )
     pair_est = anc_bid_px + hdg_lim_px + (fr_hdg * ((hdg_lim_px * (1.0 - hdg_lim_px)) ** fe_hdg) if fr_hdg > 0.0 else 0.0)
-    if box_type == "ZERO_FEE_MAKER_ANCHOR" and not _is_c1_passive_mkr and exp_ts > 0.0 and (exp_ts - now_ts) > 3600.0 and pair_est > 0.986:
+    if _is_xm_passive_mkr:
+        _xm_rem_hr = max(1.0, ((exp_ts - now_ts) if exp_ts > 0.0 else 3600.0) / 3600.0)
+        if (((1.0 - pair_est) * 10000.0) / _xm_rem_hr) < 1.0 - 1e-9:
+            return {"executed": False, "reason": f"XM_PASSIVE_VELOCITY_BELOW_1BPS_HR:{pair_est:.4f}"}
+        if not (min_pair_floor <= pair_est <= max_pair_cap + 1e-9):
+            return {"executed": False, "reason": f"PAIR_COST_OUT_OF_BAND:{pair_est:.4f}"}
+    elif box_type == "ZERO_FEE_MAKER_ANCHOR" and not _is_c1_passive_mkr and exp_ts > 0.0 and (exp_ts - now_ts) > 3600.0 and pair_est > 0.986:
         return {"executed": False, "reason": f"LONG_HORIZON_VELOCITY_EV_FLOOR:{pair_est:.4f}"}
-    if not (0.860 <= pair_est <= max_pair_cap + 0.003):
+    if not (min_pair_floor <= pair_est <= max_pair_cap + (0.0 if _is_xm_passive_mkr else 0.003)):
         return {"executed": False, "reason": f"PAIR_COST_OUT_OF_BAND:{pair_est:.4f}"}
-    sh_int = int(math.floor(budget / max(0.86, pair_est)))
+    sh_int = int(math.floor(budget / max(min_pair_floor, pair_est)))
     if sh_int < 5:
         return {"executed": False, "reason": "INSUFFICIENT_MAKER_BOX_BUDGET"}
 
     inflight_key = dedupe_k or f"MKR_{mid_a}_{mid_b}"
     inflight_mkr.add(inflight_key)
     inflight_mkr_types.add(mkr_type_k)
+    if _is_xm_passive_mkr:
+        inflight_xm.add(inflight_key)
     preempt_events = self.__dict__.setdefault("_maker_anchor_preempt_events", {})
     preempt_ev = threading.Event()
     preempt_events[inflight_key] = preempt_ev
@@ -19905,10 +20032,26 @@ async def _hv_maybe_execute_graduated_maker_anchor_box(self, candidate_box: Dict
             _hdg_mult_cfg = (
                 1.50
                 if _is_c1_passive_mkr
-                else (max(1.25, float(_gov_rb_full.get("synthetic_maker_min_hedge_depth_mult", 2.5) or 2.5)) if fr_hdg > 0.0 else 2.5)
+                else (
+                    max(3.0, float(_gov_rb_full.get("xm_passive_maker_min_hedge_depth_mult", 3.0) or 3.0))
+                    if _is_xm_passive_mkr
+                    else (max(1.25, float(_gov_rb_full.get("synthetic_maker_min_hedge_depth_mult", 2.5) or 2.5)) if fr_hdg > 0.0 else 2.5)
+                )
             )
             _min_hdg_abs = 5.0 if _is_c1_passive_mkr else 15.0
-            if hdg_av_f < max(_min_hdg_abs, _hdg_mult_cfg * sh_int) or not (0.860 <= (anc_bid_px + hdg_ask_f / (1.0 - hdg_h_f)) <= max_pair_cap):
+            if _is_xm_passive_mkr:
+                _best_bid_hf = max(
+                    (
+                        float(x["price"] if isinstance(x, dict) else x[0])
+                        for x in ((bk_hdg_f or {}).get("bids") or [])
+                        if float(x.get("size", 0) if isinstance(x, dict) else x[1]) > 0
+                    ),
+                    default=0.0,
+                )
+                _max_hdg_sp_xm = float(_gov_rb_full.get("xm_passive_maker_max_hedge_spread", 0.05) or 0.05)
+                if _best_bid_hf <= 0.0 or (hdg_ask_f - _best_bid_hf) > (_max_hdg_sp_xm + 1e-9):
+                    return {"executed": False, "reason": f"XM_PASSIVE_HEDGE_SPREAD_TOO_WIDE:{hdg_ask_f - _best_bid_hf:.4f}"}
+            if hdg_av_f < max(_min_hdg_abs, _hdg_mult_cfg * sh_int) or not (min_pair_floor <= (anc_bid_px + hdg_ask_f / (1.0 - hdg_h_f)) <= max_pair_cap):
                 return {"executed": False, "reason": "FRESH_HEDGE_DEPTH_OR_COST_REJECT"}
             opp_a = str(candidate_box.get("leg_a_opp_token_id") or "")
             opp_b = str(candidate_box.get("leg_b_opp_token_id") or "")
@@ -19970,7 +20113,12 @@ async def _hv_maybe_execute_graduated_maker_anchor_box(self, candidate_box: Dict
             matched_sh, avg_anc_px, anc_raw = posted_anc_sh, posted_anc_px, post_res
         else:
             _c1_ttl_cfg = float(_gov_rb_full.get("c1_passive_maker_ttl_sec", 15.0) or 15.0)
-            ttl_s = _c1_ttl_cfg if _is_c1_passive_mkr else (15.0 if box_type == "ZERO_FEE_MAKER_ANCHOR" else 10.0)
+            _xm_ttl_cfg = float(_gov_rb_full.get("xm_passive_maker_ttl_sec", 30.0) or 30.0)
+            ttl_s = (
+                _c1_ttl_cfg
+                if _is_c1_passive_mkr
+                else (_xm_ttl_cfg if _is_xm_passive_mkr else (15.0 if box_type == "ZERO_FEE_MAKER_ANCHOR" else 10.0))
+            )
             t_anc_0 = time.monotonic()
             uws = getattr(self.executor, "_user_ws_cache", None)
             max_keep_anc = 90.0 if (uws is not None and uws.is_healthy()) else ttl_s
@@ -19987,7 +20135,11 @@ async def _hv_maybe_execute_graduated_maker_anchor_box(self, candidate_box: Dict
             _ws_shield_on = bool(_gov_rb_full.get("enable_synthetic_maker_ws_shield", True))
             _ws_zero_rest_hdg = bool(_gov_rb_full.get("enable_ws_zero_rest_maker_hedge", True))
             _repeg_deb_s = float(_gov_rb_full.get("synthetic_maker_repeg_debounce_sec", 0.50) or 0.50)
-            _keep_hdg_mult = (max(1.25, float(_gov_rb_full.get("synthetic_maker_min_hedge_depth_mult", 2.0) or 2.0) - 0.5) if "synthetic_maker_min_hedge_depth_mult" in _gov_rb_full else 2.0) if fr_hdg > 0.0 else 2.0
+            _keep_hdg_mult = (
+                2.5
+                if _is_xm_passive_mkr
+                else ((max(1.25, float(_gov_rb_full.get("synthetic_maker_min_hedge_depth_mult", 2.0) or 2.0) - 0.5) if "synthetic_maker_min_hedge_depth_mult" in _gov_rb_full else 2.0) if fr_hdg > 0.0 else 2.0)
+            )
             _custom_mkr_bk_loop = "get_market_book" in getattr(self.executor, "__dict__", {})
             while True:
                 pending_repeg_px: Optional[float] = None
@@ -20200,6 +20352,7 @@ async def _hv_maybe_execute_graduated_maker_anchor_box(self, candidate_box: Dict
         self.pending_entry_intents.pop(intent_id, None)
         inflight_mkr.discard(inflight_key)
         inflight_mkr_types.discard(mkr_type_k)
+        inflight_xm.discard(inflight_key)
         preempt_events.pop(inflight_key, None)
 
 async def _hv__evaluate_shock_and_execute_impl(self, shock: Dict[str, Any]):
@@ -24143,7 +24296,15 @@ def spawn_live_maker_anchor_box_task_impl(harvester: Any, candidate_box: Dict[st
         if sll_running >= _sll_lim:
             return False
     else:
-        b_key = f"{b_type}:{candidate_box.get('dedupe_key') or candidate_box.get('asset') or b_type}" if _unlim_t else b_type
+        _is_xm_task = bool(candidate_box.get("xm_passive_maker_canary", False))
+        if _is_xm_task:
+            _xm_max_bg = max(1, int(_snap_rb.get("xm_passive_maker_max_concurrent_slots", 1) or 1))
+            xm_running = sum(1 for k, tk in by_type.items() if str(k).startswith("XM_PASSIVE:") and not tk.done())
+            if xm_running >= _xm_max_bg:
+                return False
+            b_key = f"XM_PASSIVE:{candidate_box.get('dedupe_key') or candidate_box.get('asset') or b_type}"
+        else:
+            b_key = f"{b_type}:{candidate_box.get('dedupe_key') or candidate_box.get('asset') or b_type}" if _unlim_t else b_type
         box2_running = sum(1 for k, tk in by_type.items() if not str(k).startswith("SINGLE_LEG_MAKER_LOCK:") and not tk.done())
         if box2_running >= (8 if _unlim_t else 2):
             return False

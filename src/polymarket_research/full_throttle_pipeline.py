@@ -4954,12 +4954,14 @@ class HarvesterCandidateBridge:
                     win_tid: {
                         "bids": [{"price": str(lv.price), "size": str(lv.size)} for lv in eff_win_bk.bids[:10]],
                         "asks": [{"price": str(lv.price), "size": str(lv.size)} for lv in eff_win_bk.asks[:10]],
+                        "minimum_tick_size": str(uc["tick"]),
                         "_ws_ts": emit_m_ts,
                         "liveness_ts": emit_m_ts,
                     },
                     opp_tid: {
                         "bids": [{"price": str(lv.price), "size": str(lv.size)} for lv in eff_opp_bk.bids[:10]],
                         "asks": [{"price": str(lv.price), "size": str(lv.size)} for lv in eff_opp_bk.asks[:10]],
+                        "minimum_tick_size": str(uc["tick"]),
                         "_ws_ts": emit_m_ts,
                         "liveness_ts": emit_m_ts,
                     },

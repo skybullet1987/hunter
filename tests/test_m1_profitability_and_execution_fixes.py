@@ -1700,6 +1700,274 @@ class TestM1ProfitabilityAndExecutionFixes(unittest.TestCase):
         )
         self.assertIn("R1_DAILY_LOSS_CAP_REACHED", str(veto_dd))
 
+    def test_v142_tick_presnap_and_xm_passive_maker_canary(self) -> None:
+        import math
+
+        from src.polymarket_research.alpha_124_shadow_daemon import Alpha124ShadowDaemon
+        from src.polymarket_research.holistic_strategy_governance import (
+            DEFAULT_HOLISTIC_CONFIG,
+            GLOBAL_GOVERNANCE_MANAGER,
+        )
+        from src.polymarket_research.polymarket_live_harvester import PolymarketLiveHarvester
+        from src.polymarket_research.riskless_protocol_v2_expansion import (
+            XM_PASSIVE_MAKER_CANARY_SLEEVES,
+            eval_sll_fresh_book_and_peg,
+            eval_sll_live_book_poll,
+            is_c1_passive_maker_permitted,
+            is_xm_passive_maker_permitted,
+        )
+
+        # 1. Exact config key parity & PermissionGate-locked enable_two_leg_maker_anchor_boxes == False untouched
+        strat_cfg = json.loads((REPO_ROOT / "config" / "polymarket_strategy_and_risk.json").read_text(encoding="utf-8"))
+        rb_cfg = strat_cfg["riskless_boxes"]
+        self.assertFalse(bool(rb_cfg["enable_two_leg_maker_anchor_boxes"]))
+        self.assertTrue(bool(rb_cfg["enable_xm_passive_maker_canary"]))
+        self.assertEqual(float(rb_cfg["xm_passive_maker_max_clip_usd"]), 12.0)
+        self.assertEqual(float(rb_cfg["xm_passive_maker_min_hedge_depth_mult"]), 3.0)
+        self.assertEqual(int(rb_cfg["xm_passive_maker_max_concurrent_slots"]), 1)
+        self.assertEqual(
+            set(rb_cfg.keys()),
+            set(DEFAULT_HOLISTIC_CONFIG["riskless_boxes"].keys()),
+        )
+
+        # 2. Live 0.991 pre-snap bug fix: WS book at $0.99 without minimum_tick_size & ZERO subcent liquidity
+        # MUST snap to 0.01 ($0.990) even when caller passes stale tk_wf=0.001 (prevents 4x HTTP 400!)
+        bk_ws_no_tk = {"bids": [{"price": "0.99", "size": "250.0"}, {"price": "0.31", "size": "70.0"}], "asks": []}
+        bk_opp_01 = {"bids": [{"price": "0.001", "size": "50.0"}], "asks": [{"price": "0.01", "size": "250.0"}]}
+        cand_b1 = {
+            "sleeve_source": "BOND1_UMA_RESOLUTION_CARRY",
+            "p_model": 1.0,
+            "min_maker_edge": 0.002,
+            "leg_a_tick_size": 0.001,
+        }
+        veto_f, _, px_f, _, tk_f = eval_sll_fresh_book_and_peg(
+            bk_ws_no_tk, bk_opp_01, cand_b1,
+            anc_bid_px=0.991, min_rb=0.945, max_rb=0.998, max_opp=0.008,
+            budget=12.0, tk_wf=0.001, real_clob_sll=True, enforce_b1_v53=True,
+            is_mlk1=False, is_s2_mkr=False, repost_n_in=0, b1_q_cap=350.0,
+        )
+        self.assertIsNone(veto_f)
+        self.assertAlmostEqual(tk_f, 0.01, places=6)
+        self.assertAlmostEqual(px_f, 0.99, places=6)
+
+        act_p, rp_p, _, _ = eval_sll_live_book_poll(
+            bk_oc=bk_opp_01, bk_wc=bk_ws_no_tk, candidate_box=cand_b1,
+            posted_px=0.99, min_rb=0.945, max_rb=0.998, max_opp=0.008,
+            tk_wf=0.001, enforce_b1_v53=True, is_s2_mkr=False, repost_n_in=0,
+            b1_q_cap=350.0, b1_buried_s=45.0, exp_ts=time.time() + 600.0, buried_since_mono=None,
+        )
+        self.assertEqual(act_p, "OK")
+        self.assertIsNone(rp_p)
+
+        # Genuine subcent 0.991 book MUST still unlock 0.001 stepping!
+        bk_real_sub = {"bids": [{"price": "0.991", "size": "50.0"}], "asks": []}
+        veto_s, _, px_s, _, tk_s = eval_sll_fresh_book_and_peg(
+            bk_real_sub, bk_opp_01, cand_b1,
+            anc_bid_px=0.991, min_rb=0.945, max_rb=0.998, max_opp=0.008,
+            budget=12.0, tk_wf=0.001, real_clob_sll=True, enforce_b1_v53=True,
+            is_mlk1=False, is_s2_mkr=False, repost_n_in=0, b1_q_cap=350.0,
+        )
+        self.assertIsNone(veto_s)
+        self.assertAlmostEqual(tk_s, 0.001, places=6)
+        self.assertAlmostEqual(px_s, 0.992, places=6)
+
+        # 3. Authorization gates: XM passive & C1 passive both strictly scoped
+        for sl_ok in XM_PASSIVE_MAKER_CANARY_SLEEVES:
+            ok_g, why_g = is_xm_passive_maker_permitted(sl_ok, rb_cfg, riskless_only_mode=True)
+            self.assertTrue(ok_g, f"Expected {sl_ok} permitted: {why_g}")
+        self.assertFalse(is_xm_passive_maker_permitted("D1_SAME_ORACLE_DOMINANCE_BOX", rb_cfg)[0])
+        self.assertFalse(is_xm_passive_maker_permitted("B3_BARRIER_MONO_BOX", {"enable_xm_passive_maker_canary": False})[0])
+        self.assertFalse(
+            is_xm_passive_maker_permitted(
+                "B3_BARRIER_MONO_BOX",
+                {"enable_xm_passive_maker_canary": True, "paused_riskless_sleeves": ["B3_BARRIER_MONO_BOX"]},
+            )[0]
+        )
+        self.assertTrue(is_c1_passive_maker_permitted("ZEROFEE1_C1_COMPLETE_SET", rb_cfg, riskless_only_mode=True)[0])
+
+        # 4. post_xm_passive_maker_anchor emitter bounds (positive + adversarial rejections)
+        now = time.time()
+        with tempfile.TemporaryDirectory() as td:
+            cand_p = Path(td) / "cands.jsonl"
+            st_p = Path(td) / "state.json"
+            dm = Alpha124ShadowDaemon.__new__(Alpha124ShadowDaemon)
+            dm.single_scan = True
+            dm._last_d1_live_emit_ts = {}
+            dm._ws_books = {}
+            dm._ws_rest_seeded = set()
+            dm._bridge_call = lambda fn, **kw: fn(
+                dm,
+                cand_file=cand_p,
+                default_cand_path=cand_p.parent / "other_default.jsonl",
+                state_file=st_p,
+                default_state_path=st_p,
+                **kw,
+            )
+
+            leg_a_ok = {"token_id": "tok_a1", "opp_token_id": "tok_a2", "market_id": "mkt_1", "condition_id": "0x" + "11" * 32, "side": "YES", "label": "YES_UP", "fee_rate": 0.0, "fee_exponent": 1.0, "neg_risk": False, "strike": 65000.0}
+            leg_b_ok = {"token_id": "tok_b1", "opp_token_id": "tok_b2", "market_id": "mkt_2", "condition_id": "0x" + "22" * 32, "side": "NO", "label": "NO_UP", "fee_rate": 0.0, "fee_exponent": 1.0, "neg_risk": False, "strike": 70000.0}
+            bk_anc_ok = {"bids": [{"price": "0.52", "size": "80.0"}], "asks": [{"price": "0.57", "size": "60.0"}]}
+            bk_hdg_ok = {"bids": [{"price": "0.43", "size": "120.0"}], "asks": [{"price": "0.45", "size": "120.0"}]}  # spread=0.02<=0.05; q=0.53+0.45=0.980!
+            orig_snap = copy.deepcopy(GLOBAL_GOVERNANCE_MANAGER.snapshot)
+            try:
+                GLOBAL_GOVERNANCE_MANAGER.snapshot["riskless_boxes"] = dict(rb_cfg)
+                # Valid 24h cross-market B3 passive maker -> emits! (edge=200bps / 24h = 8.33 bps/hr >= 1.0)
+                ok_em = dm.post_xm_passive_maker_anchor(
+                    sleeve_source="B3_BARRIER_MONO_BOX",
+                    asset="BTC",
+                    dedupe_key="XMP_TEST_OK",
+                    leg_a=leg_a_ok,
+                    leg_b=leg_b_ok,
+                    bk_a=bk_anc_ok,
+                    bk_b=bk_hdg_ok,
+                    close_ts=now + 86400.0,
+                    title="BTC B3 Passive Test",
+                    now_ts=now,
+                )
+                self.assertTrue(ok_em)
+                row_em = json.loads(cand_p.read_text(encoding="utf-8").splitlines()[-1])
+                self.assertTrue(row_em["xm_passive_maker_canary"])
+                self.assertTrue(row_em["rule_verified"])
+                self.assertAlmostEqual(float(row_em["box_cost_net"]), 0.98, places=4)
+                self.assertLessEqual(int(row_em["shares"]) * float(row_em["box_cost_net"]), 12.0 + 1e-6)
+
+                # Reject: fee-bearing leg
+                leg_fee = dict(leg_a_ok, fee_rate=0.05)
+                self.assertFalse(dm.post_xm_passive_maker_anchor(sleeve_source="B3_BARRIER_MONO_BOX", asset="BTC", dedupe_key="XMP_FEE", leg_a=leg_fee, leg_b=leg_b_ok, bk_a=bk_anc_ok, bk_b=bk_hdg_ok, close_ts=now + 86400.0, now_ts=now))
+                # Reject: wide hedge spread (> 0.05) on both candidate hedge legs
+                bk_wide_a = {"bids": [{"price": "0.49", "size": "80.0"}], "asks": [{"price": "0.57", "size": "60.0"}]}
+                bk_wide_hdg = {"bids": [{"price": "0.35", "size": "120.0"}], "asks": [{"price": "0.45", "size": "120.0"}]}
+                self.assertFalse(dm.post_xm_passive_maker_anchor(sleeve_source="B3_BARRIER_MONO_BOX", asset="BTC", dedupe_key="XMP_SPREAD", leg_a=leg_a_ok, leg_b=leg_b_ok, bk_a=bk_wide_a, bk_b=bk_wide_hdg, close_ts=now + 86400.0, now_ts=now))
+                # Reject: thin hedge depth (< 3.0x clip)
+                bk_thin_hdg = {"bids": [{"price": "0.43", "size": "20.0"}], "asks": [{"price": "0.45", "size": "20.0"}]}
+                self.assertFalse(dm.post_xm_passive_maker_anchor(sleeve_source="B3_BARRIER_MONO_BOX", asset="BTC", dedupe_key="XMP_THIN", leg_a=leg_a_ok, leg_b=leg_b_ok, bk_a=bk_anc_ok, bk_b=bk_thin_hdg, close_ts=now + 86400.0, now_ts=now))
+                # Reject: suspicious < 0.900 anomaly
+                bk_anom_anc = {"bids": [{"price": "0.40", "size": "80.0"}], "asks": [{"price": "0.48", "size": "60.0"}]}
+                self.assertFalse(dm.post_xm_passive_maker_anchor(sleeve_source="B3_BARRIER_MONO_BOX", asset="BTC", dedupe_key="XMP_ANOM", leg_a=leg_a_ok, leg_b=leg_b_ok, bk_a=bk_anom_anc, bk_b=bk_hdg_ok, close_ts=now + 86400.0, now_ts=now))
+                # Reject: same market_id
+                leg_same = dict(leg_b_ok, market_id="mkt_1")
+                self.assertFalse(dm.post_xm_passive_maker_anchor(sleeve_source="B3_BARRIER_MONO_BOX", asset="BTC", dedupe_key="XMP_SAME", leg_a=leg_a_ok, leg_b=leg_same, bk_a=bk_anc_ok, bk_b=bk_hdg_ok, close_ts=now + 86400.0, now_ts=now))
+                # Reject: > 168h TTE
+                self.assertFalse(dm.post_xm_passive_maker_anchor(sleeve_source="B3_BARRIER_MONO_BOX", asset="BTC", dedupe_key="XMP_TTE", leg_a=leg_a_ok, leg_b=leg_b_ok, bk_a=bk_anc_ok, bk_b=bk_hdg_ok, close_ts=now + 700000.0, now_ts=now))
+                # Reject: < 1.0 bps/hr velocity (100 bps over 150h = 0.67 bps/hr)
+                bk_slow_anc = {"bids": [{"price": "0.53", "size": "80.0"}], "asks": [{"price": "0.57", "size": "60.0"}]}
+                self.assertFalse(dm.post_xm_passive_maker_anchor(sleeve_source="CAL1_DEADLINE_SURVIVAL_AND_SCALAR_LADDER_BOX", asset="MACRO", dedupe_key="XMP_VEL", leg_a=leg_a_ok, leg_b=leg_b_ok, bk_a=bk_slow_anc, bk_b=bk_hdg_ok, close_ts=now + 150.0 * 3600.0, now_ts=now))
+
+                # 5. Live harvester executor gates for XM passive canary (with enable_two_leg_maker_anchor_boxes == False!)
+                h = PolymarketLiveHarvester.__new__(PolymarketLiveHarvester)
+                h.dry_run = True
+                h.risk_halt = False
+                h.max_exposure = 180.0
+                h._last_known_collateral = 200.0
+                h._startup_reconciled = True
+                h.active_positions = {}
+                h.pending_entry_intents = {}
+                h.closed_positions = []
+                h.risk_config = {"enable_live_maker_anchor_boxes": False, "max_concurrent_d1_boxes": 4, "max_total_portfolio_slots": 6}
+                h._is_v5_live_strict = lambda: True
+                h._is_d1_box_halted = lambda: False
+                h._is_unlimited_slots_active = lambda: False
+                h._global_halt_reasons = lambda: []
+                h._risk_bearing_positions = lambda: []
+                h._live_sleeve_graduation_stats = lambda sl: (0, 0, 0)
+                h._record_seen_d1_box_key = lambda k: None
+                h._register_live_d1_box_positions = lambda bid, c, r, pa, pb: ["TID_XM_1"]
+                posted_xm: list = []
+
+                def _fake_post_mkr(**kw):
+                    posted_xm.append(dict(kw))
+                    sh_p = math.floor(float(kw["notional_usd"]) / float(kw["price"]))
+                    return {"success": True, "orderID": "0x_xm_1", "price": kw["price"], "shares": sh_p}
+
+                def _fake_hdg(**kw):
+                    return {"success": True, "leg_1": {"shares": kw["anchor_matched_shares"]}, "leg_2": {"shares": kw["anchor_matched_shares"]}}
+
+                h.executor = types.SimpleNamespace(
+                    post_maker_entry_order=_fake_post_mkr,
+                    execute_maker_anchor_hedge_or_unwind=_fake_hdg,
+                )
+                with unittest.mock.patch(
+                    "src.polymarket_research.stage_c_zero_loss_velocity.load_alpha124_graduation_maps_with_lkg_cache",
+                    return_value=({"B3_BARRIER_MONO_BOX": {"closed": 0, "realized_pnl_t1000_usd": 0.0}}, {}, None),
+                ):
+                    res_ok = asyncio.run(h.maybe_execute_graduated_maker_anchor_box(dict(row_em)))
+                    self.assertTrue(res_ok["executed"], f"Expected XM passive execution: {res_ok}")
+                    self.assertEqual(len(posted_xm), 1)
+                    # Total box cost <= $12.00 cap!
+                    sh_posted = math.floor(float(posted_xm[0]["notional_usd"]) / float(posted_xm[0]["price"]))
+                    self.assertLessEqual(sh_posted * float(row_em["box_cost_net"]), 12.0 + 1e-6)
+
+                    # Unverified rule_verified=False MUST be blocked (falls back to enable_two_leg_maker_anchor_boxes=False!)
+                    row_unv = dict(row_em, dedupe_key="XMP_UNV", rule_verified=False)
+                    res_unv = asyncio.run(h.maybe_execute_graduated_maker_anchor_box(row_unv))
+                    self.assertFalse(res_unv["executed"])
+                    self.assertEqual(res_unv["reason"], "MAKER_ANCHOR_BOX_DISABLED")
+
+                    # Max 1 concurrent XM passive slot blocks 2nd concurrent anchor
+                    h._inflight_xm_passive_keys = {"XMP_SLOT_1"}
+                    res_slot = asyncio.run(h.maybe_execute_graduated_maker_anchor_box(dict(row_em, dedupe_key="XMP_SLOT_2")))
+                    self.assertFalse(res_slot["executed"])
+                    self.assertEqual(res_slot["reason"], "XM_PASSIVE_MAX_CONCURRENT_SLOTS_REACHED")
+                    h._inflight_xm_passive_keys.clear()
+
+                    # Live sleeve loss auto-halts XM passive canary immediately
+                    h._live_sleeve_graduation_stats = lambda sl: (1, 0, 1)
+                    res_loss = asyncio.run(h.maybe_execute_graduated_maker_anchor_box(dict(row_em, dedupe_key="XMP_LOSS")))
+                    self.assertFalse(res_loss["executed"])
+                    self.assertIn("XM_PASSIVE_SLEEVE_HAS_LIVE_LOSS", str(res_loss["reason"]))
+                    h._live_sleeve_graduation_stats = lambda sl: (0, 0, 0)
+
+                    # $0.50 MakerAnchorUnwindBreaker trips and halts immediately
+                    h._maker_unwind_breaker.record_unwind_pnl("B3_BARRIER_MONO_BOX", -0.55)
+                    res_brk = asyncio.run(h.maybe_execute_graduated_maker_anchor_box(dict(row_em, dedupe_key="XMP_BRK")))
+                    self.assertFalse(res_brk["executed"])
+                    self.assertEqual(res_brk["reason"], "MAKER_ANCHOR_UNWIND_BREAKER_TRIPPED")
+
+                # 6. Harvester IPC poll_and_execute_d1_live_boxes permits BOTH C1 passive & XM passive while
+                # enable_two_leg_maker_anchor_boxes == False, and still rejects unflagged ZERO_FEE_MAKER_ANCHOR!
+                import collections as _col
+
+                c_xm_ipc = dict(row_em, dedupe_key="IPC_XM_1")
+                c_c1_ipc = dict(
+                    row_em,
+                    dedupe_key="IPC_C1_1",
+                    sleeve_source="ZEROFEE1_C1_COMPLETE_SET",
+                    c1_passive_maker_first=True,
+                    xm_passive_maker_canary=False,
+                    leg_b_market_id=row_em["leg_a_market_id"],
+                )
+                c_blk_ipc = dict(
+                    row_em,
+                    dedupe_key="IPC_BLK_1",
+                    c1_passive_maker_first=False,
+                    xm_passive_maker_canary=False,
+                )
+                h_ipc = PolymarketLiveHarvester.__new__(PolymarketLiveHarvester)
+                h_ipc.dry_run = True
+                h_ipc.risk_halt = False
+                h_ipc.active_positions = {}
+                h_ipc.pending_entry_intents = {}
+                h_ipc.risk_config = {"enable_live_maker_anchor_boxes": False, "enable_single_leg_maker_bond1": True}
+                h_ipc._is_v5_live_strict = lambda: True
+                h_ipc._is_v5_unleashed_active = lambda: False
+                h_ipc._is_d1_box_halted = lambda: False
+                h_ipc._record_candidate_ws_and_prewarm = lambda c, t: []
+                h_ipc._record_ft_candidate_funnel = lambda *a, **kw: None
+                h_ipc._seen_d1_emit_ids = {}
+                h_ipc._record_seen_d1_emit_id = lambda eid: h_ipc._seen_d1_emit_ids.__setitem__(eid, time.time())
+                h_ipc._d1_cand_initialized = True
+                h_ipc._last_d1_disk_poll = time.time()
+                h_ipc._fast_d1_cand_lines = _col.deque(json.dumps(x) for x in (c_xm_ipc, c_c1_ipc, c_blk_ipc))
+                spawned_dks: list = []
+                h_ipc._spawn_live_maker_anchor_box_task = lambda c: (spawned_dks.append(c["dedupe_key"]) or True)
+                asyncio.run(h_ipc._poll_d1_live_box_candidates(now))
+                self.assertIn("IPC_XM_1", spawned_dks)
+                self.assertIn("IPC_C1_1", spawned_dks)
+                self.assertNotIn("IPC_BLK_1", spawned_dks)
+            finally:
+                GLOBAL_GOVERNANCE_MANAGER.snapshot.clear()
+                GLOBAL_GOVERNANCE_MANAGER.snapshot.update(orig_snap)
+
 
 _PM_DATA_ISO = None
 
