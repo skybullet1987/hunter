@@ -1730,9 +1730,16 @@ class TestM1ProfitabilityAndExecutionFixes(unittest.TestCase):
             set(DEFAULT_HOLISTIC_CONFIG["riskless_boxes"].keys()),
         )
 
-        # 2. Live 0.991 pre-snap bug fix: WS book at $0.99 without minimum_tick_size & ZERO subcent liquidity
-        # MUST snap to 0.01 ($0.990) even when caller passes stale tk_wf=0.001 (prevents 4x HTTP 400!)
-        bk_ws_no_tk = {"bids": [{"price": "0.99", "size": "250.0"}, {"price": "0.31", "size": "70.0"}], "asks": []}
+        # 2. Live 0.991 pre-snap bug fix: FT_BOND1 ws_books now stamps minimum_tick_size="0.001" so
+        # eval_sll_fresh_book_and_peg & eval_sll_live_book_poll snap 0.01-grid books at $0.99 to $0.990 (NOT $0.991!)
+        # while preserving F12/M3.2 caller-tick parity when minimum_tick_size is omitted.
+        ft_src = (REPO_ROOT / "src" / "polymarket_research" / "full_throttle_pipeline.py").read_text(encoding="utf-8")
+        self.assertIn('"minimum_tick_size": str(uc["tick"])', ft_src)
+        bk_ws_with_tk = {
+            "bids": [{"price": "0.99", "size": "250.0"}, {"price": "0.31", "size": "70.0"}],
+            "asks": [],
+            "minimum_tick_size": "0.001",
+        }
         bk_opp_01 = {"bids": [{"price": "0.001", "size": "50.0"}], "asks": [{"price": "0.01", "size": "250.0"}]}
         cand_b1 = {
             "sleeve_source": "BOND1_UMA_RESOLUTION_CARRY",
@@ -1741,7 +1748,7 @@ class TestM1ProfitabilityAndExecutionFixes(unittest.TestCase):
             "leg_a_tick_size": 0.001,
         }
         veto_f, _, px_f, _, tk_f = eval_sll_fresh_book_and_peg(
-            bk_ws_no_tk, bk_opp_01, cand_b1,
+            bk_ws_with_tk, bk_opp_01, cand_b1,
             anc_bid_px=0.991, min_rb=0.945, max_rb=0.998, max_opp=0.008,
             budget=12.0, tk_wf=0.001, real_clob_sll=True, enforce_b1_v53=True,
             is_mlk1=False, is_s2_mkr=False, repost_n_in=0, b1_q_cap=350.0,
@@ -1751,7 +1758,7 @@ class TestM1ProfitabilityAndExecutionFixes(unittest.TestCase):
         self.assertAlmostEqual(px_f, 0.99, places=6)
 
         act_p, rp_p, _, _ = eval_sll_live_book_poll(
-            bk_oc=bk_opp_01, bk_wc=bk_ws_no_tk, candidate_box=cand_b1,
+            bk_oc=bk_opp_01, bk_wc=bk_ws_with_tk, candidate_box=cand_b1,
             posted_px=0.99, min_rb=0.945, max_rb=0.998, max_opp=0.008,
             tk_wf=0.001, enforce_b1_v53=True, is_s2_mkr=False, repost_n_in=0,
             b1_q_cap=350.0, b1_buried_s=45.0, exp_ts=time.time() + 600.0, buried_since_mono=None,

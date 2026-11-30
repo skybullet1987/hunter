@@ -13874,6 +13874,7 @@ def eval_sll_fresh_book_and_peg(
         and best_bid_pre >= 0.96
         and not _bbo_subcent_95
         and _subcent_95_usd < 1.0
+        and ((0.0001 <= _bk_explicit_tk < 0.01) or (not _caller_subcent_f))
     ):
         tk_wf = max(tk_wf, 0.01)
     bids_of = [
@@ -14308,11 +14309,7 @@ def eval_sll_live_book_poll(
         win_b_live >= 0.96
         and not _bbo_subcent_l
         and _subcent_l_usd < 1.0
-        and (
-            (0.0001 <= _bk_wc_explicit_tk < 0.01)
-            or (not _caller_subcent_l)
-            or (not asks_wc and abs(round(posted_px * 100.0) - posted_px * 100.0) <= 1e-6)
-        )
+        and ((0.0001 <= _bk_wc_explicit_tk < 0.01) or (not _caller_subcent_l))
     ):
         tk_wf = max(tk_wf, 0.01)
     if opp_b_live > opp_ceil_l or win_b_live < win_floor_l:

@@ -1,7 +1,7 @@
 # Polymarket Quantitative Alpha Architecture & Master Single-File Codebase Dossier
 
 **Document Classification**: Institutional Algorithmic Trading Architecture, Comparative Performance Review & Master Codebase Dossier  
-**Snapshot Date**: 2026-11-30 02:50:17 UTC  
+**Snapshot Date**: 2026-11-30 02:57:51 UTC  
 **Release Version**: DOMINUS v10.0 (`RISKLESS_PAA` / `SCALE` Tier Overhaul Edition)  
 **Repository Root**: `C:\Users\Anton\source\repos\Dominus`  
 **Execution Node**: `quant-pipeline-finland` (`europe-north1-b`, `MemorySwapMax=0B`)  
@@ -151,7 +151,7 @@ Below is the manifest of all 35 core production modules bundled in full within S
 | # | File Path | Lines | Size | Anchor Link | Description |
 | :-: | :--- | :-: | :-: | :--- | :--- |
 | 11 | `src/polymarket_research/alpha_124_shadow_daemon.py` | 18410 | 995.1 KB | [View Source](#module-src-polymarket_research-alpha_124_shadow_daemon-py) | Unified Multi-Vertical Alpha-124 Shadow Daemon (Crypto, Weather METAR/HKO, Pyth, Sports, UMA Bonds, Frontier v2/v3/v4). |
-| 12 | `src/polymarket_research/riskless_protocol_v2_expansion.py` | 35096 | 1814.6 KB | [View Source](#module-src-polymarket_research-riskless_protocol_v2_expansion-py) | Protocol V2 & Zero-Loss Frontier Expansion (NR_M1, RT_MONO1, BOND1/BOND2, LP_2A/LP_2B, Velocity Scorer). |
+| 12 | `src/polymarket_research/riskless_protocol_v2_expansion.py` | 35093 | 1814.6 KB | [View Source](#module-src-polymarket_research-riskless_protocol_v2_expansion-py) | Protocol V2 & Zero-Loss Frontier Expansion (NR_M1, RT_MONO1, BOND1/BOND2, LP_2A/LP_2B, Velocity Scorer). |
 | 13 | `src/polymarket_research/stage_c_zero_loss_velocity.py` | 3705 | 168.6 KB | [View Source](#module-src-polymarket_research-stage_c_zero_loss_velocity-py) | Stage C Pure-Riskless Velocity Recycler, Pre-Split Quarantine, and R1 Daily Loss Breaker. |
 | 14 | `src/polymarket_research/execution_control_plane.py` | 859 | 42.4 KB | [View Source](#module-src-polymarket_research-execution_control_plane-py) | Unified Execution Control Plane, Dynamic Sizing, and R0/R1 Policy Enforcement. |
 | 15 | `src/polymarket_research/sleeve_registry.py` | 212 | 7.7 KB | [View Source](#module-src-polymarket_research-sleeve_registry-py) | Canonical Disjoint Sleeve Registry and Riskless/Guarded Classification Metadata. |
@@ -178,7 +178,7 @@ Below is the manifest of all 35 core production modules bundled in full within S
 | 26 | `tests/test_polymarket_executor.py` | 916 | 36.2 KB | [View Source](#module-tests-test_polymarket_executor-py) | Master executor test suite verifying EIP-712 signing, order routing, fee math, and reconciliation invariants. |
 | 27 | `tests/test_polymarket_execution_parity.py` | 910 | 37.7 KB | [View Source](#module-tests-test_polymarket_execution_parity-py) | Execution parity suite testing identical fill logic between live CLOB and paper trading engines. |
 | 28 | `tests/test_polymarket_refinements_production.py` | 1171 | 47.2 KB | [View Source](#module-tests-test_polymarket_refinements_production-py) | Production refinements suite validating sweet-spot price bands, depth ratios, and slippage guards. |
-| 29 | `tests/test_m1_profitability_and_execution_fixes.py` | 1985 | 99.9 KB | [View Source](#module-tests-test_m1_profitability_and_execution_fixes-py) | M1 profitability, LP_2A/S2 pause, D1 sequential, async heartbeat, and R0 velocity unlock regression suite. |
+| 29 | `tests/test_m1_profitability_and_execution_fixes.py` | 1992 | 100.2 KB | [View Source](#module-tests-test_m1_profitability_and_execution_fixes-py) | M1 profitability, LP_2A/S2 pause, D1 sequential, async heartbeat, and R0 velocity unlock regression suite. |
 | 30 | `tests/test_polymarket_sleeve2_mutual_exclusion.py` | 210 | 7.6 KB | [View Source](#module-tests-test_polymarket_sleeve2_mutual_exclusion-py) | Mutual exclusion suite ensuring Sleeve 1 and Sleeve 2 cannot submit conflicting positions on identical markets. |
 | 31 | `tests/test_polymarket_post_loss_sizing_and_purge.py` | 196 | 7.2 KB | [View Source](#module-tests-test_polymarket_post_loss_sizing_and_purge-py) | Post-loss sizing recovery and stale order purging test suite. |
 | 32 | `tests/test_m2_policy_vm_cost_and_size_limit_removal.py` | 858 | 41.5 KB | [View Source](#module-tests-test_m2_policy_vm_cost_and_size_limit_removal-py) | M2 policy consistency, zero VM cost deduction, and bundle limit retirement regression suite. |
@@ -191,7 +191,7 @@ Below is the manifest of all 35 core production modules bundled in full within S
 | 34 | `systemd/polymarket-trader.service` | 21 | 0.7 KB | [View Source](#module-systemd-polymarket-trader-service) | Systemd unit managing paper trading daemon with continuous telemetry logging. |
 | 35 | `systemd/polymarket-recorder.service` | 31 | 1.2 KB | [View Source](#module-systemd-polymarket-recorder-service) | Systemd unit maintaining real-time orderbook and trades websocket recording. |
 
-**Total Curated Codebase Volume**: **104,239 lines of code** across **35 core modules**.
+**Total Curated Codebase Volume**: **104,243 lines of code** across **35 core modules**.
 
 ---
 
@@ -55996,7 +55996,7 @@ if __name__ == "__main__":
 <a id="module-src-polymarket_research-riskless_protocol_v2_expansion-py"></a>
 ### Module 12: `src/polymarket_research/riskless_protocol_v2_expansion.py`
 - **File Location**: `file://C:\Users\Anton\source\repos\Dominus\src\polymarket_research\riskless_protocol_v2_expansion.py`  
-- **Volume**: 35096 lines | 1814.6 KB  
+- **Volume**: 35093 lines | 1814.6 KB  
 - **Description**: Protocol V2 & Zero-Loss Frontier Expansion (NR_M1, RT_MONO1, BOND1/BOND2, LP_2A/LP_2B, Velocity Scorer).  
 
 ```python
@@ -69704,6 +69704,7 @@ def eval_sll_fresh_book_and_peg(
         and best_bid_pre >= 0.96
         and not _bbo_subcent_95
         and _subcent_95_usd < 1.0
+        and ((0.0001 <= _bk_explicit_tk < 0.01) or (not _caller_subcent_f))
     ):
         tk_wf = max(tk_wf, 0.01)
     bids_of = [
@@ -70134,11 +70135,7 @@ def eval_sll_live_book_poll(
         win_b_live >= 0.96
         and not _bbo_subcent_l
         and _subcent_l_usd < 1.0
-        and (
-            (0.0001 <= _bk_wc_explicit_tk < 0.01)
-            or (not _caller_subcent_l)
-            or (not asks_wc and abs(round(posted_px * 100.0) - posted_px * 100.0) <= 1e-6)
-        )
+        and ((0.0001 <= _bk_wc_explicit_tk < 0.01) or (not _caller_subcent_l))
     ):
         tk_wf = max(tk_wf, 0.01)
     if opp_b_live > opp_ceil_l or win_b_live < win_floor_l:
@@ -101413,7 +101410,7 @@ if __name__ == "__main__":
 <a id="module-tests-test_m1_profitability_and_execution_fixes-py"></a>
 ### Module 29: `tests/test_m1_profitability_and_execution_fixes.py`
 - **File Location**: `file://C:\Users\Anton\source\repos\Dominus\tests\test_m1_profitability_and_execution_fixes.py`  
-- **Volume**: 1985 lines | 99.9 KB  
+- **Volume**: 1992 lines | 100.2 KB  
 - **Description**: M1 profitability, LP_2A/S2 pause, D1 sequential, async heartbeat, and R0 velocity unlock regression suite.  
 
 ```python
@@ -103148,9 +103145,16 @@ class TestM1ProfitabilityAndExecutionFixes(unittest.TestCase):
             set(DEFAULT_HOLISTIC_CONFIG["riskless_boxes"].keys()),
         )
 
-        # 2. Live 0.991 pre-snap bug fix: WS book at $0.99 without minimum_tick_size & ZERO subcent liquidity
-        # MUST snap to 0.01 ($0.990) even when caller passes stale tk_wf=0.001 (prevents 4x HTTP 400!)
-        bk_ws_no_tk = {"bids": [{"price": "0.99", "size": "250.0"}, {"price": "0.31", "size": "70.0"}], "asks": []}
+        # 2. Live 0.991 pre-snap bug fix: FT_BOND1 ws_books now stamps minimum_tick_size="0.001" so
+        # eval_sll_fresh_book_and_peg & eval_sll_live_book_poll snap 0.01-grid books at $0.99 to $0.990 (NOT $0.991!)
+        # while preserving F12/M3.2 caller-tick parity when minimum_tick_size is omitted.
+        ft_src = (REPO_ROOT / "src" / "polymarket_research" / "full_throttle_pipeline.py").read_text(encoding="utf-8")
+        self.assertIn('"minimum_tick_size": str(uc["tick"])', ft_src)
+        bk_ws_with_tk = {
+            "bids": [{"price": "0.99", "size": "250.0"}, {"price": "0.31", "size": "70.0"}],
+            "asks": [],
+            "minimum_tick_size": "0.001",
+        }
         bk_opp_01 = {"bids": [{"price": "0.001", "size": "50.0"}], "asks": [{"price": "0.01", "size": "250.0"}]}
         cand_b1 = {
             "sleeve_source": "BOND1_UMA_RESOLUTION_CARRY",
@@ -103159,7 +103163,7 @@ class TestM1ProfitabilityAndExecutionFixes(unittest.TestCase):
             "leg_a_tick_size": 0.001,
         }
         veto_f, _, px_f, _, tk_f = eval_sll_fresh_book_and_peg(
-            bk_ws_no_tk, bk_opp_01, cand_b1,
+            bk_ws_with_tk, bk_opp_01, cand_b1,
             anc_bid_px=0.991, min_rb=0.945, max_rb=0.998, max_opp=0.008,
             budget=12.0, tk_wf=0.001, real_clob_sll=True, enforce_b1_v53=True,
             is_mlk1=False, is_s2_mkr=False, repost_n_in=0, b1_q_cap=350.0,
@@ -103169,7 +103173,7 @@ class TestM1ProfitabilityAndExecutionFixes(unittest.TestCase):
         self.assertAlmostEqual(px_f, 0.99, places=6)
 
         act_p, rp_p, _, _ = eval_sll_live_book_poll(
-            bk_oc=bk_opp_01, bk_wc=bk_ws_no_tk, candidate_box=cand_b1,
+            bk_oc=bk_opp_01, bk_wc=bk_ws_with_tk, candidate_box=cand_b1,
             posted_px=0.99, min_rb=0.945, max_rb=0.998, max_opp=0.008,
             tk_wf=0.001, enforce_b1_v53=True, is_s2_mkr=False, repost_n_in=0,
             b1_q_cap=350.0, b1_buried_s=45.0, exp_ts=time.time() + 600.0, buried_since_mono=None,
