@@ -117,7 +117,19 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     run_loop = bool(args.loop and not args.once)
     cycles = 0
     while True:
-        sc = ctrl.run_cycle()
+        try:
+            sc = ctrl.run_cycle()
+        except Exception as exc:
+            print(
+                f"[phase5_soak] {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S UTC')} | "
+                f"TRANSIENT ERROR ({type(exc).__name__}): {exc}",
+                flush=True,
+            )
+            if not run_loop:
+                return 1
+            print("[phase5_soak] Backing off 60s before retrying cycle ...", flush=True)
+            time.sleep(60.0)
+            continue
         cycles += 1
         st = sc["state"]
         print(

@@ -209,6 +209,47 @@ def fast_tick_path(asset: str) -> Path:
     return SHM_DIR / f"pm_fast_tick_{str(asset).upper()}.json"
 
 
+def _pid_is_alive(pid: int) -> bool:
+    if pid <= 0:
+        return False
+    if pid == os.getpid():
+        return True
+    if os.name != "nt":
+        return Path(f"/proc/{pid}").exists()
+    try:
+        os.kill(pid, 0)
+        return True
+    except OSError:
+        return False
+
+
+def cleanup_stale_shm_temp_files(shm_dir: Optional[Path] = None, *, max_age_sec: float = 300.0) -> int:
+    """Remove orphaned `pm_fast_tick_*.tmp.<pid>` / `pm_lead_state_*.tmp.<pid>` files left by dead/restarted PIDs."""
+    base = Path(shm_dir) if shm_dir is not None else SHM_DIR
+    if not base.is_dir():
+        return 0
+    now = time.time()
+    removed = 0
+    for pattern in ("pm_fast_tick_*.tmp.*", "pm_lead_state_*.tmp.*"):
+        try:
+            candidates = list(base.glob(pattern))
+        except Exception:
+            continue
+        for p in candidates:
+            try:
+                suffix = p.name.rsplit(".tmp.", 1)[-1]
+                pid = int(suffix) if suffix.isdigit() else -1
+                if pid > 0 and _pid_is_alive(pid):
+                    continue
+                if pid <= 0 and (now - float(p.stat().st_mtime)) < max_age_sec:
+                    continue
+                p.unlink(missing_ok=True)
+                removed += 1
+            except Exception:
+                continue
+    return removed
+
+
 # v3.4 BTC -> ETH cross-asset lead-state bridge (separate OS processes share BTC shock state via RAM)
 LEAD_STATE_MAX_AGE_MS = 1500.0
 LEAD_STATE_THROTTLE_SEC = 0.025
@@ -1263,6 +1304,11 @@ class PolymarketDualFeed1HRecorder:
         self.fast_tick_file: Path = fast_tick_path(self.asset)
         self._last_fast_tick_write: float = 0.0
         self._fast_tick_enabled: bool = SHM_DIR.is_dir()
+        if self._fast_tick_enabled:
+            try:
+                cleanup_stale_shm_temp_files(SHM_DIR)
+            except Exception:
+                pass
         self._last_exp306_eval: float = 0.0
 
         # v3.4 BTC -> ETH lead-state bridge
@@ -1711,6 +1757,8 @@ class PolymarketDualFeed1HRecorder:
             return FAST_TICK_THROTTLE_SEC
         if self._has_urgent_c1_arb_raw():
             return FAST_TICK_THROTTLE_SEC
+        if os.getenv("PM_RECORDER_DISABLE_S2_5M_WINDOW", "0") == "1":
+            return 0.15
         rem_5m = 300.0 - (now % 300.0)
         return 0.05 if (0.0 < rem_5m <= 45.0) else 0.15
 
@@ -1721,6 +1769,7 @@ class PolymarketDualFeed1HRecorder:
         now = time.time()
         elapsed = now - self._last_fast_tick_write
         urgent_arb = False
+        _s2_5m_on = os.getenv("PM_RECORDER_DISABLE_S2_5M_WINDOW", "0") != "1"
         if not force:
             if not self.riskless_bus_only:
                 min_th = FAST_TICK_THROTTLE_SEC
@@ -1730,7 +1779,7 @@ class PolymarketDualFeed1HRecorder:
                     min_th = FAST_TICK_THROTTLE_SEC
                 else:
                     rem_5m_t = 300.0 - (now % 300.0)
-                    min_th = 0.05 if (0.0 < rem_5m_t <= 45.0) else 0.15
+                    min_th = 0.05 if (_s2_5m_on and 0.0 < rem_5m_t <= 45.0) else 0.15
             if elapsed < min_th:
                 return False
         if self.riskless_bus_only:
@@ -1749,7 +1798,7 @@ class PolymarketDualFeed1HRecorder:
                 else 999.0
             )
             rem_5m = 300.0 - (now % 300.0)
-            in_final_twap = 0.0 < rem_5m <= 45.0
+            in_final_twap = bool(_s2_5m_on and 0.0 < rem_5m <= 45.0)
             if not force and tob_sig == getattr(self, "_last_shm_tob_sig", None) and elapsed < 0.85:
                 if spot_moved_bps < (1.5 if in_final_twap else 5.0):
                     return False
@@ -3361,7 +3410,7 @@ class PolymarketDualFeed1HRecorder:
         if hz == "15m":
             return rem_h <= 320.0 or rem_4h <= 960.0
         if hz == "5m":
-            if rem_h <= 60.0 or rem_4h <= 960.0:
+            if (rem_h <= 60.0 and os.getenv("PM_RECORDER_DISABLE_S2_5M_WINDOW", "0") != "1") or rem_4h <= 960.0:
                 return True
             m15 = getattr(self, "market_15m", None)
             if isinstance(m15, dict):

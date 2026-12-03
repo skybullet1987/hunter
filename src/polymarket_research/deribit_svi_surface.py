@@ -13,16 +13,40 @@ import json
 import logging
 import math
 import os
+import statistics
 import threading
 import time
 import urllib.request
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-import numpy as np
-from scipy.optimize import minimize
-from scipy.stats import norm
+_INV_SQRT2 = 0.7071067811865475
+
+
+def _norm_cdf(x: float) -> float:
+    """Exact standard normal CDF via stdlib math.erf (zero numpy/scipy overhead)."""
+    return 0.5 * (1.0 + math.erf(float(x) * _INV_SQRT2))
+
+
+def _linear_interp_at_zero(sorted_pairs: Sequence[Tuple[float, float]]) -> float:
+    """Pure-Python equivalent of np.interp(0.0, k_sorted, w_sorted) on non-empty sorted (k, w) pairs."""
+    if not sorted_pairs:
+        return 0.0
+    if 0.0 <= sorted_pairs[0][0]:
+        return float(sorted_pairs[0][1])
+    if 0.0 >= sorted_pairs[-1][0]:
+        return float(sorted_pairs[-1][1])
+    for idx in range(len(sorted_pairs) - 1):
+        k0, w0 = sorted_pairs[idx]
+        k1, w1 = sorted_pairs[idx + 1]
+        if k0 <= 0.0 <= k1:
+            span = k1 - k0
+            if span <= 1e-15:
+                return 0.5 * (w0 + w1)
+            frac = (0.0 - k0) / span
+            return w0 + frac * (w1 - w0)
+    return float(sorted_pairs[-1][1])
 
 logger = logging.getLogger("DeribitSVISurface")
 logging.getLogger("httpx").setLevel(logging.WARNING)
@@ -119,7 +143,7 @@ def black_scholes_call(F: float, K: float, T: float, sigma: float, r: float = 0.
     vol_sqrt_t = sigma * sqrt_t
     d1 = (math.log(F / K) + 0.5 * (sigma ** 2) * T) / vol_sqrt_t
     d2 = d1 - vol_sqrt_t
-    return math.exp(-r * T) * (F * float(norm.cdf(d1)) - K * float(norm.cdf(d2)))
+    return math.exp(-r * T) * (F * _norm_cdf(d1) - K * _norm_cdf(d2))
 
 
 def compute_breeden_litzenberger_digital(
@@ -152,7 +176,7 @@ def compute_breeden_litzenberger_digital(
     # Anchor check against local N(d2) so noisy OTM wing quotes never create >8c phantom skew arbitrage
     vol_sqrt_t = max(1e-6, sigma_mid * math.sqrt(T_eff))
     d2_mid = (math.log(F / K) + (r - 0.5 * (sigma_mid ** 2)) * T_eff) / vol_sqrt_t
-    p_bs_d2 = float(norm.cdf(d2_mid))
+    p_bs_d2 = _norm_cdf(d2_mid)
     p_bounded = max(p_bs_d2 - 0.08, min(p_bs_d2 + 0.08, float(p_rnd)))
     return max(0.0001, min(0.9999, p_bounded))
 
@@ -163,10 +187,10 @@ def fit_svi_slice(
     t_years: float,
     forward_price: float,
 ) -> SVIParams:
-    """Fits Gatheral SVI parameters (a, b, rho, m, sigma) with Roger Lee / butterfly no-arbitrage bounds."""
+    """Fits Gatheral SVI parameters (a, b, rho, m, sigma) with Roger Lee / butterfly no-arbitrage bounds (pure stdlib)."""
     t_eff = max(1e-5, float(t_years))
     if len(log_moneyness) < 4:
-        atm_iv = float(np.median(mark_ivs)) if mark_ivs else 0.55
+        atm_iv = float(statistics.median(mark_ivs)) if mark_ivs else 0.55
         w_atm = (atm_iv ** 2) * t_eff
         return SVIParams(
             a=w_atm * 0.85,
@@ -179,43 +203,183 @@ def fit_svi_slice(
             calibrated_at=time.time(),
         )
 
-    k_arr = np.array(log_moneyness, dtype=float)
-    w_obs = (np.array(mark_ivs, dtype=float) ** 2) * t_eff
-    order = np.argsort(k_arr)
-    w_atm_est = max(1e-7, float(np.interp(0.0, k_arr[order], w_obs[order])))
+    k_list = [float(k) for k in log_moneyness]
+    w_obs = [(float(iv) ** 2) * t_eff for iv in mark_ivs]
+    sorted_pairs = sorted(zip(k_list, w_obs), key=lambda pair: pair[0])
+    w_atm_est = max(1e-7, float(_linear_interp_at_zero(sorted_pairs)))
     # Gatheral no-butterfly-arbitrage wing bound scaled to slice tenor (prevents runaway 0DTE b/T slope)
     max_b_no_arb = min(0.50, max(1e-4, 3.5 * math.sqrt(w_atm_est * t_eff)))
+    weights = [math.exp(-4.0 * abs(k)) for k in k_list]
+    n_pts = len(k_list)
 
-    def loss(params: np.ndarray) -> float:
-        a, b, rho, m, sig = params
-        w_model = a + b * (rho * (k_arr - m) + np.sqrt((k_arr - m) ** 2 + sig ** 2))
-        weights = np.exp(-4.0 * np.abs(k_arr))
-        return float(np.sum(weights * ((w_model - w_obs) ** 2)))
+    a_lo, a_hi = 1e-7, max(1e-3, max(w_obs))
+    b_lo, b_hi = 1e-6, max_b_no_arb
+    rho_lo, rho_hi = -0.90, 0.90
+    m_lo, m_hi = -0.35, 0.35
+    sig_lo, sig_hi = 0.020, 0.50
 
-    x0 = np.array([
-        max(1e-6, w_atm_est * 0.85),
-        min(max_b_no_arb * 0.5, max(1e-5, w_atm_est * 0.4)),
-        -0.12,
-        0.0,
-        0.05,
-    ])
-    bounds = [
-        (1e-7, max(1e-3, float(np.max(w_obs)))),
-        (1e-6, max_b_no_arb),
-        (-0.90, 0.90),
-        (-0.35, 0.35),
-        (0.020, 0.50),
-    ]
+    def _loss_5(a: float, b: float, rho: float, m: float, sig: float) -> float:
+        total = 0.0
+        sig_sq = sig * sig
+        for i in range(n_pts):
+            dk = k_list[i] - m
+            w_model = a + b * (rho * dk + math.sqrt(dk * dk + sig_sq))
+            diff = w_model - w_obs[i]
+            total += weights[i] * diff * diff
+        return total
+
+    def _best_ab_for_rms(rho: float, m: float, sig: float) -> Tuple[float, float, float]:
+        """Exact box-constrained weighted least squares for linear (a, b) given (rho, m, sigma)."""
+        sig_sq = sig * sig
+        s0 = 0.0
+        sg = 0.0
+        sgg = 0.0
+        sy = 0.0
+        sgy = 0.0
+        g_vals: List[float] = [0.0] * n_pts
+        for i in range(n_pts):
+            dk = k_list[i] - m
+            gi = rho * dk + math.sqrt(dk * dk + sig_sq)
+            g_vals[i] = gi
+            wi = weights[i]
+            yi = w_obs[i]
+            s0 += wi
+            sg += wi * gi
+            sgg += wi * gi * gi
+            sy += wi * yi
+            sgy += wi * gi * yi
+
+        def _eval_ab(a_c: float, b_c: float) -> float:
+            err = 0.0
+            for i in range(n_pts):
+                d = (a_c + b_c * g_vals[i]) - w_obs[i]
+                err += weights[i] * d * d
+            return err
+
+        cands: List[Tuple[float, float]] = []
+        det = s0 * sgg - sg * sg
+        if det > 1e-24:
+            a_u = (sgg * sy - sg * sgy) / det
+            b_u = (s0 * sgy - sg * sy) / det
+            if a_lo <= a_u <= a_hi and b_lo <= b_u <= b_hi:
+                return _eval_ab(a_u, b_u), a_u, b_u
+            cands.append((max(a_lo, min(a_hi, a_u)), max(b_lo, min(b_hi, b_u))))
+        # Check optimal feasible points on the 4 edges of [a_lo, a_hi] x [b_lo, b_hi]
+        if s0 > 1e-24:
+            for b_edge in (b_lo, b_hi):
+                a_opt = max(a_lo, min(a_hi, (sy - b_edge * sg) / s0))
+                cands.append((a_opt, b_edge))
+        if sgg > 1e-24:
+            for a_edge in (a_lo, a_hi):
+                b_opt = max(b_lo, min(b_hi, (sgy - a_edge * sg) / sgg))
+                cands.append((a_edge, b_opt))
+        best_e = float("inf")
+        best_a = max(a_lo, min(a_hi, w_atm_est * 0.85))
+        best_b = max(b_lo, min(b_hi, w_atm_est * 0.30))
+        for a_c, b_c in cands:
+            e_c = _eval_ab(a_c, b_c)
+            if e_c < best_e:
+                best_e = e_c
+                best_a = a_c
+                best_b = b_c
+        return best_e, best_a, best_b
+
+    def _clamp_rms(pt: List[float]) -> List[float]:
+        return [
+            max(rho_lo, min(rho_hi, pt[0])),
+            max(m_lo, min(m_hi, pt[1])),
+            max(sig_lo, min(sig_hi, pt[2])),
+        ]
+
     try:
-        res = minimize(loss, x0, method="L-BFGS-B", bounds=bounds, options={"maxiter": 60})
-        if res.success:
-            a, b, rho, m, sig = res.x
+        # 3D bounded Nelder-Mead over (rho, m, sigma) with exact inner WLS for (a, b)
+        p0 = _clamp_rms([-0.12, 0.0, 0.05])
+        simplex: List[Tuple[float, List[float], float, float]] = []
+        init_pts = [
+            p0,
+            _clamp_rms([p0[0] + 0.25, p0[1], p0[2]]),
+            _clamp_rms([p0[0], p0[1] + 0.08, p0[2]]),
+            _clamp_rms([p0[0], p0[1], p0[2] + 0.06]),
+        ]
+        for pt in init_pts:
+            val, a_v, b_v = _best_ab_for_rms(pt[0], pt[1], pt[2])
+            simplex.append((val, pt, a_v, b_v))
+
+        for _ in range(90):
+            simplex.sort(key=lambda item: item[0])
+            if simplex[-1][0] - simplex[0][0] <= 1e-14:
+                break
+            c_rho = (simplex[0][1][0] + simplex[1][1][0] + simplex[2][1][0]) / 3.0
+            c_m = (simplex[0][1][1] + simplex[1][1][1] + simplex[2][1][1]) / 3.0
+            c_sig = (simplex[0][1][2] + simplex[1][1][2] + simplex[2][1][2]) / 3.0
+            worst = simplex[3][1]
+            # Reflection
+            r_pt = _clamp_rms([2.0 * c_rho - worst[0], 2.0 * c_m - worst[1], 2.0 * c_sig - worst[2]])
+            r_val, r_a, r_b = _best_ab_for_rms(r_pt[0], r_pt[1], r_pt[2])
+            if simplex[0][0] <= r_val < simplex[2][0]:
+                simplex[3] = (r_val, r_pt, r_a, r_b)
+                continue
+            if r_val < simplex[0][0]:
+                # Expansion
+                e_pt = _clamp_rms([c_rho + 2.0 * (r_pt[0] - c_rho), c_m + 2.0 * (r_pt[1] - c_m), c_sig + 2.0 * (r_pt[2] - c_sig)])
+                e_val, e_a, e_b = _best_ab_for_rms(e_pt[0], e_pt[1], e_pt[2])
+                if e_val < r_val:
+                    simplex[3] = (e_val, e_pt, e_a, e_b)
+                else:
+                    simplex[3] = (r_val, r_pt, r_a, r_b)
+                continue
+            # Contraction
+            if r_val < simplex[3][0]:
+                k_pt = _clamp_rms([c_rho + 0.5 * (r_pt[0] - c_rho), c_m + 0.5 * (r_pt[1] - c_m), c_sig + 0.5 * (r_pt[2] - c_sig)])
+            else:
+                k_pt = _clamp_rms([c_rho + 0.5 * (worst[0] - c_rho), c_m + 0.5 * (worst[1] - c_m), c_sig + 0.5 * (worst[2] - c_sig)])
+            k_val, k_a, k_b = _best_ab_for_rms(k_pt[0], k_pt[1], k_pt[2])
+            if k_val < min(r_val, simplex[3][0]):
+                simplex[3] = (k_val, k_pt, k_a, k_b)
+                continue
+            # Shrink toward best vertex
+            b_pt = simplex[0][1]
+            for idx in (1, 2, 3):
+                s_pt = _clamp_rms([
+                    b_pt[0] + 0.5 * (simplex[idx][1][0] - b_pt[0]),
+                    b_pt[1] + 0.5 * (simplex[idx][1][1] - b_pt[1]),
+                    b_pt[2] + 0.5 * (simplex[idx][1][2] - b_pt[2]),
+                ])
+                s_val, s_a, s_b = _best_ab_for_rms(s_pt[0], s_pt[1], s_pt[2])
+                simplex[idx] = (s_val, s_pt, s_a, s_b)
+
+        simplex.sort(key=lambda item: item[0])
+        best_val, best_rms, best_a, best_b = simplex[0]
+        # Brief 3D coordinate polish to eliminate any simplex boundary stagnation
+        steps = [0.05, 0.02, 0.02]
+        cur = list(best_rms)
+        for _ in range(12):
+            improved = False
+            for d_idx, (d_lo, d_hi) in enumerate(((rho_lo, rho_hi), (m_lo, m_hi), (sig_lo, sig_hi))):
+                st = steps[d_idx]
+                for sign in (1.0, -1.0):
+                    cand_v = max(d_lo, min(d_hi, cur[d_idx] + sign * st))
+                    if cand_v == cur[d_idx]:
+                        continue
+                    trial = list(cur)
+                    trial[d_idx] = cand_v
+                    t_val, t_a, t_b = _best_ab_for_rms(trial[0], trial[1], trial[2])
+                    if t_val < best_val:
+                        best_val, cur, best_a, best_b = t_val, trial, t_a, t_b
+                        improved = True
+                        break
+            if not improved:
+                steps = [s * 0.4 for s in steps]
+                if max(steps) < 1e-5:
+                    break
+
+        if math.isfinite(best_val):
             return SVIParams(
-                a=float(a),
-                b=float(b),
-                rho=float(rho),
-                m=float(m),
-                sigma=float(sig),
+                a=float(max(a_lo, min(a_hi, best_a))),
+                b=float(max(b_lo, min(b_hi, best_b))),
+                rho=float(max(rho_lo, min(rho_hi, cur[0]))),
+                m=float(max(m_lo, min(m_hi, cur[1]))),
+                sigma=float(max(sig_lo, min(sig_hi, cur[2]))),
                 t_years=t_eff,
                 forward_price=forward_price,
                 calibrated_at=time.time(),
@@ -345,8 +509,9 @@ class DeribitSVISurfaceEngine:
             pts = by_expiry[best_exp]
             k_list = [p[0] for p in pts]
             iv_list = [p[1] for p in pts]
-            fwd_px = float(np.median([p[2] for p in pts]))
-            idx_med = float(np.median([p[3] for p in pts if p[3] > 0])) if any(p[3] > 0 for p in pts) else fwd_px
+            fwd_px = float(statistics.median([p[2] for p in pts]))
+            idx_vals = [p[3] for p in pts if p[3] > 0]
+            idx_med = float(statistics.median(idx_vals)) if idx_vals else fwd_px
             t_years = max(1e-5, (best_exp - now_ts) / (365.25 * 86400.0))
 
             svi = fit_svi_slice(k_list, iv_list, t_years, fwd_px)
@@ -508,7 +673,7 @@ class DeribitSVISurfaceEngine:
             iv_annual = sigma_1h * math.sqrt(8760.0)
             if spot > 0 and strike > 0:
                 z = math.log(spot / strike) / max(1e-6, sigma_1h * math.sqrt(tau_hours))
-                p_above = float(norm.cdf(z))
+                p_above = _norm_cdf(z)
             else:
                 p_above = 0.5
             source = "FALLBACK_GAUSSIAN"

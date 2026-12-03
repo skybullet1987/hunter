@@ -74,6 +74,8 @@ HIT_SERIES = [
     ("BNB", "MONTHLY", "bnb-hit-price-monthly"),
     ("DOGE", "MONTHLY", "dogecoin-hit-price-monthly"),
     ("HYPE", "MONTHLY", "hyperliquid-hit-price-monthly"),
+    ("LINK", "MONTHLY", "chainlink-hit-price-monthly"),
+    ("ENA", "MONTHLY", "ethena-hit-price-monthly"),
     ("GOOGL", "MONTHLY", "googl-hit-price-monthly"),
     ("GOOGL", "WEEKLY", "google-hit-price-weekly"),
     ("PLTR", "MONTHLY", "pltr-hit-price-monthly"),
@@ -99,6 +101,8 @@ ASSET_BINANCE_SYMBOL = {
     "BNB": "BNBUSDT",
     "DOGE": "DOGEUSDT",
     "HYPE": "HYPEUSDT",
+    "LINK": "LINKUSDT",
+    "ENA": "ENAUSDT",
 }
 
 ASSET_BINANCE_FUTURES_ONLY = frozenset({"HYPE"})
@@ -111,6 +115,8 @@ ASSET_VOL_MULT_VS_BTC = {
     "BNB": 1.45,
     "DOGE": 2.10,
     "HYPE": 2.35,
+    "LINK": 1.85,
+    "ENA": 2.35,
 }
 
 
@@ -145,6 +151,10 @@ class BarrierRungSpec:
     desc_rule_sig: str = ""
     description: str = ""
     event_title: str = ""
+    volume_24hr: float = 0.0
+    volume_total: float = 0.0
+    volume_known: bool = False
+    order_version: Optional[int] = None
 
 
 _STRIKE_MULTS = {"k": 1e3, "m": 1e6, "mn": 1e6, "million": 1e6, "b": 1e9, "bn": 1e9, "billion": 1e9, "t": 1e12, "tn": 1e12, "trillion": 1e12}
@@ -293,7 +303,7 @@ def get_wing_implied_vol(
             iv_atm = float(svi.implied_vol(0.0, t_override=t_years))
             iv_bar = float(svi.implied_vol(k, t_override=t_years))
             return 0.5 * (iv_atm + iv_bar), "DERIBIT_SVI_WING"
-        if asset_u in ("SOL", "XRP"):
+        if asset_u in ("SOL", "XRP", "BNB", "DOGE", "HYPE", "LINK", "ENA"):
             btc_svi = GLOBAL_SVI_ENGINE.get_svi_params(
                 "BTC", allow_sync_if_empty=True, target_tte_sec=tte_seconds
             )

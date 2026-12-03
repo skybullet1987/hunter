@@ -1017,6 +1017,11 @@ class Tier1FeatureCoverageTests(unittest.IsolatedAsyncioTestCase):
                 "D1_SAME_ORACLE_DOMINANCE_BOX": {"closed": 0, "losses": 0, "win_rate_pct": 100.0},
                 "UNRELATED_SHADOW_SLEEVE": {"closed": 10, "losses": 5, "win_rate_pct": 50.0},
             }
+            rb_d1_synth = dict(_load_risk_cfg()["riskless_boxes"])
+            rb_d1_synth["paused_riskless_sleeves"] = [
+                s for s in (rb_d1_synth.get("paused_riskless_sleeves") or [])
+                if str(s).strip().upper() != "D1_SAME_ORACLE_DOMINANCE_BOX"
+            ]
             allowed, own_grad, reason = st_c.evaluate_d1_and_r0_box_graduation_gate(
                 h,
                 cand,
@@ -1030,7 +1035,7 @@ class Tier1FeatureCoverageTests(unittest.IsolatedAsyncioTestCase):
                 by_sl_map=by_sl,
                 by_da_map={},
                 exp_d1=set(),
-                rb_gov_m=_load_risk_cfg()["riskless_boxes"],
+                rb_gov_m=rb_d1_synth,
                 rcfg_b1={},
                 enforce_paused_rb=True,
                 riskless_only_mode=True,

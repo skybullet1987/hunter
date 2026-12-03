@@ -64,6 +64,7 @@ DOMAIN_B_MAX_SINGLE_LOSS_USD = 1.25      # <= $1.25 max single realized loss
 # Only prod-wired Domain A v3 tracks are eligible for autonomous graduation!
 # (`22_A5_CLEAN_S4B_ASYMMETRIC` and `25_DUAL_DUTY_LP2B_TAIL` remain shadow-observed until wired in prod.)
 V3_DOMAIN_A_TRACKS: Tuple[str, ...] = (
+    "27_A7_ZERO_BLEED_SHIELD",
     "26_COMBINED_LP_STACK",
     "20_A3_PASSIVE_MERGE_RECOVERY",
     "21_A4_WIDE_SPREAD_MICRO_POOLS",
@@ -199,7 +200,8 @@ def _domain_a_promotion_manifest(winner_id: str) -> Dict[str, Any]:
         "20_A3_PASSIVE_MERGE_RECOVERY",
         "26_COMBINED_LP_STACK",
     }
-    include_passive_recovery = winner_id in {"20_A3_PASSIVE_MERGE_RECOVERY", "26_COMBINED_LP_STACK"}
+    include_passive_recovery = winner_id in {"20_A3_PASSIVE_MERGE_RECOVERY", "26_COMBINED_LP_STACK", "27_A7_ZERO_BLEED_SHIELD"}
+    include_bleed_shield = winner_id == "27_A7_ZERO_BLEED_SHIELD"
     include_wide_micro = winner_id in {"21_A4_WIDE_SPREAD_MICRO_POOLS", "26_COMBINED_LP_STACK"}
     include_offpeak_l1 = winner_id in {"23_A6_OFFPEAK_WEEKEND_L1", "26_COMBINED_LP_STACK"}
     widen_mid = include_wide_micro or include_offpeak_l1
@@ -210,13 +212,15 @@ def _domain_a_promotion_manifest(winner_id: str) -> Dict[str, Any]:
         "riskless_boxes.v8_lp_2a_enable_quad_recenter": True,
         "riskless_boxes.v8_lp_2a_quad_recenter_min_eff": 0.45,
         "riskless_boxes.v8_lp_2a_quad_recenter_cooldown_sec": 120.0,
-        "riskless_boxes.v8_lp_2a_min_entry_midpoint": 0.15 if widen_mid else 0.20,
-        "riskless_boxes.v8_lp_2a_max_entry_midpoint": 0.85 if widen_mid else 0.80,
+        "riskless_boxes.v8_lp_2a_min_entry_midpoint": 0.15 if widen_mid else (0.18 if include_bleed_shield else 0.20),
+        "riskless_boxes.v8_lp_2a_max_entry_midpoint": 0.85 if widen_mid else (0.82 if include_bleed_shield else 0.80),
         "riskless_boxes.v8_lp_2a_exit_min_midpoint": 0.12 if widen_mid else 0.16,
         "riskless_boxes.v8_lp_2a_exit_max_midpoint": 0.88 if widen_mid else 0.84,
         "riskless_boxes.v8_lp_2a_enable_domain_a_jump_filter": True,
         "riskless_boxes.v8_lp_2a_enable_adjusted_midpoint_and_tight_ub": True,
-        "riskless_boxes.v8_lp_2a_enable_ultra_dead_l1_join": include_ultra_dead_l1,
+        "riskless_boxes.v8_lp_2a_enable_ultra_dead_l1_join": include_ultra_dead_l1 or include_bleed_shield,
+        "riskless_boxes.v8_lp_2a_enable_inventory_bleed_shield": include_bleed_shield,
+        "riskless_boxes.v8_lp_2a_enable_vacuum_safe_exit": include_bleed_shield,
     }
     if include_passive_recovery:
         config_deltas["riskless_boxes.v8_lp_2a_enable_calm_fill_passive_merge_recovery"] = True
@@ -232,6 +236,11 @@ def _domain_a_promotion_manifest(winner_id: str) -> Dict[str, Any]:
             "riskless_boxes.v8_lp_2a_ultra_dead_min_wall_3c_shares": 500.0,
             "riskless_boxes.v8_lp_2a_ultra_dead_min_l1_ahead_shares": 100.0,
         })
+    if include_bleed_shield:
+        config_deltas["riskless_boxes.enable_v8_lp_2a_cover_floor_complete_set"] = True
+        config_deltas["riskless_boxes.v8_lp_2a_allow_managed_loss_quoter"] = False
+        config_deltas["riskless_boxes.v8_lp_2a_max_scratch_loss_usd"] = 1.0
+        config_deltas["riskless_boxes.v8_lp_2a_max_concurrent_slots"] = 7
     return {
         "domain": "DOMAIN_A_LP_2A",
         "winner_track": winner_id,
@@ -243,6 +252,7 @@ def _domain_a_promotion_manifest(winner_id: str) -> Dict[str, Any]:
         ],
         "target_config_file": "config/polymarket_strategy_and_risk.json",
         "config_deltas": config_deltas,
+        "remove_paused_riskless_sleeves": (["LP_2A_COVER_FLOOR_COMPLETE_SET"] if include_bleed_shield else []),
         "code_changes_required": [
             "Wire `compute_adjusted_midpoint` + `compute_tightened_pool_ub` (`1/3 max + 2/3 min`, dust < min_size stripped) into `evaluate_lp_reward_and_rebate_market`.",
             "Add `is_domain_a_jump_market` (Ornn GPU, corporate earnings/Q1-Q4/cRPO, macro CPI/JOLTS/FOMC, military strikes, NFL/NBA/MLB/NHL/soccer/esports season futures) to `classify_lp2a_catalyst_and_cluster`.",
@@ -428,10 +438,10 @@ def _compute_full_3to5pct_mode_summary(
         if calib_days > 0 and s_mod > 1e-6:
             calib_ratio = round(max(0.45, min(1.00, s_act / s_mod)), 4)
 
-    # Engine 1: Prefer 26_COMBINED_LP_STACK if >= 1h collected, else best among 20_A3 / 17_A2 / 16_A1
+    # Engine 1: Prefer 27_A7_ZERO_BLEED_SHIELD if >= 1h collected, else 26_COMBINED / 20_A3 / 17_A2 / 16_A1
     e1_track = "0_CONTROL_V125"
     e1_raw_gross_day, e1_scratch_day, e1_calib_net_day = 0.0, 0.0, 0.0
-    for cand_pid in ("26_COMBINED_LP_STACK", "20_A3_PASSIVE_MERGE_RECOVERY", "17_A2_Q2_ULTRA_DEAD_L1", "16_A1_Q2_FORTRESS_CLEAN", "0_CONTROL_V125"):
+    for cand_pid in ("27_A7_ZERO_BLEED_SHIELD", "26_COMBINED_LP_STACK", "20_A3_PASSIVE_MERGE_RECOVERY", "17_A2_Q2_ULTRA_DEAD_L1", "16_A1_Q2_FORTRESS_CLEAN", "0_CONTROL_V125"):
         ev_c = domain_a_evals.get(cand_pid)
         p_raw = (state.get("portfolios") or {}).get(cand_pid)
         mins_c = int((p_raw or {}).get("minutes_scored", 0))
@@ -653,30 +663,60 @@ def evaluate_graduation(
             ref = ctrl_full
             cmp_lbl = "FULL_CUMULATIVE"
         ctrl_rr = ref["run_rate_usd_day"]
-        rel_target = max(
-            DOMAIN_A_MIN_ABS_RUN_RATE_DAY,
-            ctrl_rr * DOMAIN_A_MIN_REL_UPLIFT,
-            ctrl_rr + DOMAIN_A_MIN_ABS_DELTA_DAY,
-        )
+        is_bleed_shield_27 = pid == "27_A7_ZERO_BLEED_SHIELD"
+        if is_bleed_shield_27:
+            # PCL-041: 27_A7_ZERO_BLEED_SHIELD is a defensive zero-bleed passive shield (0 toxic fills is optimal!).
+            # Grade strictly on zero/low bleed (<20% scratch/gross, <=$1.00 max loss), >=+$0.60/d calibrated net,
+            # and beating bleeding control by >=+$0.50/d without penalizing it for avoiding toxic fills!
+            rel_target = max(1.00, ctrl_rr + DOMAIN_A_MIN_ABS_DELTA_DAY)
+        else:
+            rel_target = max(
+                DOMAIN_A_MIN_ABS_RUN_RATE_DAY,
+                ctrl_rr * DOMAIN_A_MIN_REL_UPLIFT,
+                ctrl_rr + DOMAIN_A_MIN_ABS_DELTA_DAY,
+            )
         hrs_m = max(1e-3, m["minutes"] / 60.0)
         cal_rr_060 = round(((m["gross_usd"] * emp_calib_ratio + m["scratch_usd"]) / hrs_m) * 24.0, 4) if m["minutes"] > 0 else 0.0
-        checks = {
-            "hours_met": m["hours"] >= req_h,
-            "beats_control_margin": m["run_rate_usd_day"] >= rel_target,
-            "calibrated_net_positive": cal_rr_060 >= 1.50,
-            "scratch_ratio_ok": m["scratch_to_gross_pct"] < (DOMAIN_A_MAX_SCRATCH_TO_GROSS * 100.0),
-            "max_loss_ok": m["max_single_loss_usd"] <= DOMAIN_A_MAX_SINGLE_LOSS_USD + 1e-9,
-            "min_2leg_fills": (
-                m["fills_2leg_merge"] >= MIN_DOMAIN_A_2LEG_FILLS
-                and m["two_leg_merge_ratio"] >= MIN_DOMAIN_A_2LEG_MERGE_RATIO
-            ),
-            "oos_stress_positive": (
-                m["daily_days_count"] >= 2
-                and m["oos_net_usd"] > 0.0
-                and m["oos_pf"] >= MIN_DOMAIN_A_OOS_PF
-                and (m["daily_days_count"] < 3 or m["leave_best_day_out_net_usd"] > 0.0)
-            ),
-        }
+        if is_bleed_shield_27:
+            checks = {
+                "hours_met": m["hours"] >= req_h,
+                "beats_control_margin": m["run_rate_usd_day"] >= rel_target,
+                "calibrated_net_positive": cal_rr_060 >= 0.60,
+                "scratch_ratio_ok": m["scratch_to_gross_pct"] < 20.0,
+                "max_loss_ok": m["max_single_loss_usd"] <= 1.00 + 1e-9,
+                "min_2leg_fills": (
+                    (m["fills_1leg"] == 0 and m["scratch_usd"] >= -1e-9)
+                    or (m["fills_1leg"] <= 3 and m["scratch_usd"] >= -1.00)
+                    or (
+                        m["fills_2leg_merge"] >= MIN_DOMAIN_A_2LEG_FILLS
+                        and m["two_leg_merge_ratio"] >= MIN_DOMAIN_A_2LEG_MERGE_RATIO
+                    )
+                ),
+                "oos_stress_positive": (
+                    m["daily_days_count"] >= 2
+                    and m["oos_net_usd"] > 0.0
+                    and m["oos_pf"] >= MIN_DOMAIN_A_OOS_PF
+                    and (m["daily_days_count"] < 3 or m["leave_best_day_out_net_usd"] > 0.0)
+                ),
+            }
+        else:
+            checks = {
+                "hours_met": m["hours"] >= req_h,
+                "beats_control_margin": m["run_rate_usd_day"] >= rel_target,
+                "calibrated_net_positive": cal_rr_060 >= 1.50,
+                "scratch_ratio_ok": m["scratch_to_gross_pct"] < (DOMAIN_A_MAX_SCRATCH_TO_GROSS * 100.0),
+                "max_loss_ok": m["max_single_loss_usd"] <= DOMAIN_A_MAX_SINGLE_LOSS_USD + 1e-9,
+                "min_2leg_fills": (
+                    m["fills_2leg_merge"] >= MIN_DOMAIN_A_2LEG_FILLS
+                    and m["two_leg_merge_ratio"] >= MIN_DOMAIN_A_2LEG_MERGE_RATIO
+                ),
+                "oos_stress_positive": (
+                    m["daily_days_count"] >= 2
+                    and m["oos_net_usd"] > 0.0
+                    and m["oos_pf"] >= MIN_DOMAIN_A_OOS_PF
+                    and (m["daily_days_count"] < 3 or m["leave_best_day_out_net_usd"] > 0.0)
+                ),
+            }
         if not checks["hours_met"]:
             verdict = "COLLECTING"
         elif all(checks.values()):

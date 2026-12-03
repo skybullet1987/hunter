@@ -491,7 +491,14 @@ class TestV106NonBond1R0Unlocks(unittest.TestCase):
             "SOL": {"closed": 25, "wins": 25, "losses": 0, "win_rate_pct": 100.0, "realized_pnl_t1000_usd": 142.12, "legging_adjusted_pnl_t1000_usd": 132.91},
             "BTC": {"closed": 32, "wins": 27, "losses": 5, "win_rate_pct": 84.38, "realized_pnl_t1000_usd": 209.14, "legging_adjusted_pnl_t1000_usd": 204.9},
         }
-        rb_no_mandate = {**rb, "standing_r0_mandate_graduation_enabled": False}
+        rb_no_mandate = {
+            **rb,
+            "standing_r0_mandate_graduation_enabled": False,
+            "paused_riskless_sleeves": [
+                s for s in (rb.get("paused_riskless_sleeves") or [])
+                if str(s).strip().upper() != "D1_SAME_ORACLE_DOMINANCE_BOX"
+            ],
+        }
         ok_sol, _, _ = evaluate_d1_and_r0_box_graduation_gate(
             harv, {"rule_verified": True}, box_type="DOMINANCE", sleeve_src="D1_SAME_ORACLE_DOMINANCE_BOX",
             cand_asset="SOL", zero_fee_box=True, zf_c1_merge_ok=False, zf1_cap=0.995, ft_cert_2l=False,

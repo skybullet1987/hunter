@@ -115,6 +115,8 @@ def test_executor_atomic_box_gross_shares_and_inflight_retry_and_fifo(monkeypatc
     ex.client.post_order = lambda signed, *a, **kw: {"orderID": f"OID_{signed['tok']}", "status": "matched", "takingAmount": str(signed["sz"])}
     ex.get_token_tick_size = lambda tok, **kw: 0.01
     ex.get_token_neg_risk = lambda tok, nr=None: False
+    ex.set_token_order_version("TOK_A", 2, verified=False)
+    ex.set_token_order_version("TOK_B", 2, verified=False)
 
     # 10 net pairs @ $0.47 (7% fee -> h=0.0371 -> gross 10.39 shares)
     res = ex.execute_atomic_dominance_box(
@@ -1584,8 +1586,8 @@ def test_v531_ws_tick_precedence_over_stale_rest_book_and_ladder_eviction(tmp_pa
     tok = "7171717171717171717171717171717171717171"
     opp = "8181818181818181818181818181818181818181"
     now_s = time.time()
-    ex.order_ladder_cache._cache[(tok, 96, 18, "0.01", False, 2)] = (now_s, "SIGNED_OLD_001")
-    ex.order_ladder_cache._cache[(tok, 96, 18, "0.001", False, 2)] = (now_s, "SIGNED_NEW_0001")
+    ex.order_ladder_cache._cache[(tok, 96, 18, "0.01", False, 3)] = (now_s, "SIGNED_OLD_001")
+    ex.order_ladder_cache._cache[(tok, 96, 18, "0.001", False, 3)] = (now_s, "SIGNED_NEW_0001")
 
     tracker = PolymarketClobMarketWsTracker(on_tick_size_change=ex.update_ws_tick_size)
     tracker.set_desired_tokens([tok])

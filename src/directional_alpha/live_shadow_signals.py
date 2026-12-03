@@ -400,6 +400,8 @@ class LiveDirectionalSignalSuite:
         self._cooldown_until: "OrderedDict[Tuple[str, str], float]" = OrderedDict()
         self._weather_forecasts: Dict[str, WeatherStationForecast] = {}
         self._clock_override_epoch: Optional[float] = None
+        self._http_session: Optional[Any] = None
+        self._http_session_loop: Optional[asyncio.AbstractEventLoop] = None
 
         self._sleeve_stats: Dict[str, Dict[str, Any]] = {
             sid: {
@@ -576,6 +578,41 @@ class LiveDirectionalSignalSuite:
         self._cold_bootstrapped_markets += seeded_markets
         return seeded_markets
 
+    async def get_http_session(self) -> Any:
+        """Returns a single persistent reused `aiohttp.ClientSession` (`TCPConnector(limit=8, ttl_dns_cache=300)`)."""
+        if _aiohttp is None:
+            return None
+        cur_loop = asyncio.get_running_loop()
+        sess = self._http_session
+        if sess is not None and not getattr(sess, "closed", False) and self._http_session_loop is cur_loop:
+            return sess
+        if sess is not None and not getattr(sess, "closed", False):
+            try:
+                await sess.close()
+            except Exception:
+                pass
+        conn = _aiohttp.TCPConnector(limit=8, ttl_dns_cache=300)
+        headers = {"User-Agent": "DominusShadowResearch/1.0", "Accept": "application/json"}
+        sess = _aiohttp.ClientSession(connector=conn, headers=headers, trust_env=False)
+        self._http_session = sess
+        self._http_session_loop = cur_loop
+        return sess
+
+    async def aclose_http_session(self) -> None:
+        """Cleanly closes the persistent `aiohttp.ClientSession` on daemon shutdown (C3)."""
+        sess = self._http_session
+        self._http_session = None
+        self._http_session_loop = None
+        if sess is not None and not getattr(sess, "closed", False):
+            try:
+                await sess.close()
+            except Exception:
+                pass
+
+    def ring_market_ids(self) -> set[str]:
+        """Returns active market IDs currently retained in the bounded LRU ring-buffer."""
+        return set(self._rings.keys())
+
     async def bootstrap_from_clob_prices_history(
         self,
         watchlist: Sequence[Mapping[str, Any]],
@@ -586,6 +623,7 @@ class LiveDirectionalSignalSuite:
         timeout_sec: float = 8.0,
         now_epoch: Optional[float] = None,
         fetcher: Optional[Callable[[str], Any]] = None,
+        session: Optional[Any] = None,
     ) -> Dict[str, Any]:
         """Cold-bootstraps bounded ring-buffers from public read-only `GET https://clob.polymarket.com/prices-history`.
 
@@ -621,24 +659,28 @@ class LiveDirectionalSignalSuite:
                         payloads[m_id] = res
 
             await asyncio.gather(*(_run_custom(m_id, u) for m_id, u in targets))
-        elif _aiohttp is not None:
-            conn = _aiohttp.TCPConnector(limit=max(2, min(10, int(concurrency))))
-            headers = {"User-Agent": "DominusShadowResearch/1.0", "Accept": "application/json"}
-            async with _aiohttp.ClientSession(connector=conn, headers=headers, trust_env=False) as session:
-                async def _fetch_aio(m_id: str, u: str) -> None:
-                    async with sem:
-                        assert_public_readonly_request("GET", u)
-                        try:
-                            async with session.get(u, timeout=_aiohttp.ClientTimeout(total=float(timeout_sec))) as resp:
-                                if resp.status == 200:
-                                    raw = await resp.read()
-                                    obj = _orjson.loads(raw) if _orjson is not None else json.loads(raw.decode("utf-8"))
-                                    if isinstance(obj, Mapping):
-                                        payloads[m_id] = obj
-                        except Exception:
-                            return
+        elif session is not None or _aiohttp is not None:
+            active_session = session if session is not None else await self.get_http_session()
+            req_timeout = (
+                _aiohttp.ClientTimeout(total=float(timeout_sec))
+                if _aiohttp is not None
+                else float(timeout_sec)
+            )
 
-                await asyncio.gather(*(_fetch_aio(m_id, u) for m_id, u in targets))
+            async def _fetch_aio(m_id: str, u: str) -> None:
+                async with sem:
+                    assert_public_readonly_request("GET", u)
+                    try:
+                        async with active_session.get(u, timeout=req_timeout) as resp:
+                            if resp.status == 200:
+                                raw = await resp.read()
+                                obj = _orjson.loads(raw) if _orjson is not None else json.loads(raw.decode("utf-8"))
+                                if isinstance(obj, Mapping):
+                                    payloads[m_id] = obj
+                    except Exception:
+                        return
+
+            await asyncio.gather(*(_fetch_aio(m_id, u) for m_id, u in targets))
         else:
             async def _fetch_urllib(m_id: str, u: str) -> None:
                 async with sem:
@@ -1129,6 +1171,36 @@ class LiveDirectionalSignalSuite:
         return best_px
 
     # ------------------------------------------------------------------
+    # PCL-051 Shared Sports / Live-Matchup Exclusion (P3 & P1)
+    # ------------------------------------------------------------------
+
+    _SPORTS_VS_RE = re.compile(r"\bvs\.?\b", re.IGNORECASE)
+    _SPORTS_MATCH_KEYWORDS = (
+        "atp", "wta", "challenger", "itf", "m15 ", "m25 ", "w15 ", "w25 ",
+        "tennis", "nba", "nfl", "nhl", "mlb", "ufc", "soccer", "esports",
+        "ncaab", "ncaaf", "bo3", "bo5", "moneyline", "over/under", " o/u ",
+        "set 1", "set 2", "map 1", "game 1", "premier league", "la liga",
+        "bundesliga", "serie a", "ligue 1", "champions league", "europa league",
+        "cricket", "boxing", "darts", "snooker", "grand prix",
+    )
+
+    @classmethod
+    def _is_sports_or_live_match_snap(cls, snap: Mapping[str, Any]) -> bool:
+        """Blocks sports/tennis/esports matchups from HOLD mean-reversion sleeves (P3, P1)."""
+        cat = str(snap.get("category") or "").strip().lower()
+        tag = str(snap.get("source_tag") or "").strip().lower()
+        if cat == "sports" or tag == "sports":
+            return True
+        if str(snap.get("sports_market_type") or snap.get("sportsMarketType") or "").strip():
+            return True
+        if str(snap.get("game_start_iso") or snap.get("gameStartTime") or "").strip():
+            return True
+        txt = f" {snap.get('question') or ''} {snap.get('slug') or ''} {snap.get('event_title') or ''} ".lower()
+        if cls._SPORTS_VS_RE.search(txt):
+            return True
+        return any(k in txt for k in cls._SPORTS_MATCH_KEYWORDS)
+
+    # ------------------------------------------------------------------
     # Sleeve 1: `P3_LIQUIDITY_SHOCK_SNAPBACK__HOLD` (`Tier 1 Validated`)
     # ------------------------------------------------------------------
 
@@ -1142,6 +1214,13 @@ class LiveDirectionalSignalSuite:
         cur_ep = self._now_epoch(snap)
         ok, _ = self._passes_common_market_gates(snap, cur_ep)
         if not ok:
+            self._sleeve_stats[sid]["rejected_safety_or_liquidity"] += 1
+            return []
+
+        # PCL-044 / PCL-051: Exclude ALL sports, tennis (ITF/ATP/WTA), esports & matchup markets
+        # from HOLD_TO_SETTLEMENT mean-reversion! Breaks-of-serve & injury scratches are permanent
+        # information jumps, never mean-reverting liquidity shocks.
+        if self._is_sports_or_live_match_snap(snap):
             self._sleeve_stats[sid]["rejected_safety_or_liquidity"] += 1
             return []
 
@@ -1193,6 +1272,12 @@ class LiveDirectionalSignalSuite:
         cur_ep = self._now_epoch(snap)
         ok, _ = self._passes_common_market_gates(snap, cur_ep)
         if not ok:
+            self._sleeve_stats[sid]["rejected_safety_or_liquidity"] += 1
+            return []
+
+        # PCL-051: Apply identical sports/tennis/esports matchup exclusion to P1!
+        # Previously P1 lacked any sports guard and took -$25.34 losses on live ITF tennis matches.
+        if self._is_sports_or_live_match_snap(snap):
             self._sleeve_stats[sid]["rejected_safety_or_liquidity"] += 1
             return []
 
@@ -1635,8 +1720,11 @@ class LiveDirectionalSignalSuite:
         tick_sz = resolve_tick_size(side_l2["mid_px"], float(snap.get("tick_size") or 0.01))
         pi_side_hat = p_yes_hat if side == "YES" else (1.0 - p_yes_hat)
 
-        # Hybrid Taker (tight <=2.0c book with >=1.8c immediate ask edge) vs Passive postOnly Maker
-        if spread_px <= 0.020 and (pi_side_hat - side_l2["best_ask"]) >= 0.018:
+        # Hybrid Taker (ONLY on actual >=3.5c dislocation snapback with tight <=2.0c book)
+        # vs Passive postOnly Maker (mandatory on Trigger B static OBI to avoid crossing the spread
+        # on flat long-dated markets and paying bid-ask spread twice on 4h timeout!).
+        is_dislocation_trigger = trigger_tag.startswith(("dip=", "spike="))
+        if is_dislocation_trigger and spread_px <= 0.020 and (pi_side_hat - side_l2["best_ask"]) >= 0.018:
             exec_mode = "TAKER"
             lim_px = None
             entry_ref = side_l2["best_ask"]

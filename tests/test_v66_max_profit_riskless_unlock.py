@@ -92,7 +92,16 @@ class TestV66MaxProfitRisklessUnlock(unittest.IsolatedAsyncioTestCase):
         self.assertIn("990001", daemon.uma_proposed_markets)
 
     def test_02_live_sleeve_attribution_remap_and_epoch_watermarks(self) -> None:
+        from src.polymarket_research.holistic_strategy_governance import GLOBAL_GOVERNANCE_MANAGER
         from src.polymarket_research.polymarket_live_harvester import PolymarketLiveHarvester
+
+        reset_ts = (GLOBAL_GOVERNANCE_MANAGER.snapshot.get("riskless_boxes") or {}).get("live_sleeve_reset_entry_ts") or {}
+        d1_reset_ts = float(reset_ts.get("D1_SAME_ORACLE_DOMINANCE_BOX", 1795045200.0) or 1795045200.0)
+        c1_reset_ts = float(reset_ts.get("ZEROFEE1_C1_COMPLETE_SET", 1794695000.0) or 1794695000.0)
+        wp_reset_ts = float(reset_ts.get("W_PRUNE1_DEAD_NO_BOND", 1794120000.0) or 1794120000.0)
+        self.assertGreater(d1_reset_ts, 20000.0)
+        self.assertGreater(c1_reset_ts, 20000.0)
+        self.assertGreater(wp_reset_ts, 20000.0)
 
         hv = PolymarketLiveHarvester.__new__(PolymarketLiveHarvester)
         hv.dry_run = True
@@ -100,7 +109,7 @@ class TestV66MaxProfitRisklessUnlock(unittest.IsolatedAsyncioTestCase):
         hv._refresh_global_halt = lambda: None
         hv.save_state = lambda: None
         hv.closed_positions = [
-            # True D1 wins
+            # True post-epoch D1 wins (anchored dynamically to current live_sleeve_reset_entry_ts)
             {
                 "trade_id": f"D1_BTC_{i}",
                 "box_id": f"DOMINANCE_LIVE_BTC_{i}",
@@ -110,10 +119,22 @@ class TestV66MaxProfitRisklessUnlock(unittest.IsolatedAsyncioTestCase):
                 "notional_usd": 18.0,
                 "net_pnl_usd": 3.36,
                 "won": True,
-                "entry_ts": 1795045201.0 + i,
+                "entry_ts": d1_reset_ts + 10.0 + i,
             }
             for i in range(4)
         ] + [
+            # Pre-reset D1 legacy loss must be excluded by live_sleeve_reset_entry_ts watermark
+            {
+                "trade_id": "D1_PRE_EPOCH_LEGACY_LOSS",
+                "box_id": "DOMINANCE_LIVE_XRP_PRE",
+                "box_type": "DOMINANCE",
+                "sleeve": "D1_SAME_ORACLE_DOMINANCE_BOX",
+                "status": "SETTLED",
+                "notional_usd": 5.0,
+                "net_pnl_usd": -1.87,
+                "won": False,
+                "entry_ts": d1_reset_ts - 10.0,
+            },
             # Pre-v6.6 C1_PAIR_* leg-outs mis-tagged under D1_SAME_ORACLE_DOMINANCE_BOX
             {
                 "trade_id": "C1_PAIR_6997741_UNK_2",
@@ -124,7 +145,7 @@ class TestV66MaxProfitRisklessUnlock(unittest.IsolatedAsyncioTestCase):
                 "notional_usd": 5.50,
                 "net_pnl_usd": -0.37,
                 "won": False,
-                "entry_ts": 1794680000.0,
+                "entry_ts": c1_reset_ts - 15000.0,
             },
             {
                 "trade_id": "C1_PAIR_6998266_UNK_2",
@@ -135,9 +156,9 @@ class TestV66MaxProfitRisklessUnlock(unittest.IsolatedAsyncioTestCase):
                 "notional_usd": 5.50,
                 "net_pnl_usd": -0.37,
                 "won": False,
-                "entry_ts": 1794685000.0,
+                "entry_ts": c1_reset_ts - 10000.0,
             },
-            # Pre-WU+METAR Nov 7 KMIA W_PRUNE1 loss (entry_ts < 1794120000.0)
+            # Pre-WU+METAR Nov 7 KMIA W_PRUNE1 loss (entry_ts < wp_reset_ts)
             {
                 "trade_id": "WS_SNIPE_Miami_KMIA_242960",
                 "sleeve": "W_PRUNE1_DEAD_NO_BOND",
@@ -145,7 +166,7 @@ class TestV66MaxProfitRisklessUnlock(unittest.IsolatedAsyncioTestCase):
                 "notional_usd": 11.40,
                 "net_pnl_usd": -11.40,
                 "won": False,
-                "entry_ts": 1794105000.0,
+                "entry_ts": wp_reset_ts - 15000.0,
             },
             # Post-fix W_PRUNE1 win
             {
@@ -155,7 +176,7 @@ class TestV66MaxProfitRisklessUnlock(unittest.IsolatedAsyncioTestCase):
                 "notional_usd": 7.00,
                 "net_pnl_usd": 0.21,
                 "won": True,
-                "entry_ts": 1794500000.0,
+                "entry_ts": wp_reset_ts + 380000.0,
             },
         ]
 
@@ -180,7 +201,7 @@ class TestV66MaxProfitRisklessUnlock(unittest.IsolatedAsyncioTestCase):
                 "notional_usd": 6.00,
                 "net_pnl_usd": -0.12,
                 "won": False,
-                "entry_ts": 1795000000.0,
+                "entry_ts": c1_reset_ts + 10.0,
             }
         )
         c1_c2, _, c1_l2, _ = hv._live_sleeve_graduation_stats("ZEROFEE1_C1_COMPLETE_SET")

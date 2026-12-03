@@ -37,6 +37,7 @@ from src.polymarket_research.market_math_and_ticks import (
 from src.polymarket_research.sleeve_registry import (
     DOMAIN_B_REBATE_MAKER_SLEEVES,
     FAML_LIQUIDITY_REWARDS_SLEEVES,
+    GRADUATED_TOURNAMENT_SLEEVES,
     GUARDED_R1_CANARY_SLEEVES,
     LEGACY_BOUNDED_CANARY_SLEEVES,
     MANAGED_BOUNDED_RISK_SLEEVES,
@@ -109,7 +110,7 @@ class TestInvariantsMathTicksFeesSleeves(unittest.TestCase):
         )
         self.assertEqual(
             MANAGED_BOUNDED_RISK_SLEEVES,
-            R1_AND_FAML_MANAGED_SLEEVES | LEGACY_BOUNDED_CANARY_SLEEVES,
+            R1_AND_FAML_MANAGED_SLEEVES | LEGACY_BOUNDED_CANARY_SLEEVES | GRADUATED_TOURNAMENT_SLEEVES,
         )
         for sl in PURE_R0_CORE_SLEEVES:
             self.assertEqual(classify_sleeve_regime(sl), "R0_PURE")

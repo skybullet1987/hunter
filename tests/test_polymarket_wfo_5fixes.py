@@ -2977,9 +2977,15 @@ def test_v42_d1_dominance_box_live_bridge_and_lifecycle(tmp_path, monkeypatch):
     if isinstance(getattr(h, "risk_config", None), dict):
         monkeypatch.setitem(h.risk_config, "enable_exp_d1_bridge", False)
     monkeypatch.setitem(harvester_mod.RISK_CONFIG, "enable_exp_d1_bridge", False)
-    res_doge = h.maybe_execute_graduated_d1_box({**cand_obj, "asset": "DOGE", "corridor_bps": 8.0, "dedupe_key": "D1_DOGE_TEST", "rule_verified": False})
+    res_doge = h.maybe_execute_graduated_d1_box({
+        **cand_obj, "asset": "DOGE", "corridor_bps": 8.0, "dedupe_key": "D1_DOGE_TEST",
+        "leg_a_market_id": "650091", "leg_b_market_id": "650092", "rule_verified": False,
+    })
     assert res_doge["executed"] is False and res_doge["reason"] == "EXPANSION_ASSET_NOT_YET_8_OF_8_GRADUATED:DOGE"
-    res_zec = h.maybe_execute_graduated_d1_box({**cand_obj, "asset": "ZEC", "corridor_bps": 8.0, "dedupe_key": "D1_ZEC_TEST", "rule_verified": False})
+    res_zec = h.maybe_execute_graduated_d1_box({
+        **cand_obj, "asset": "ZEC", "corridor_bps": 8.0, "dedupe_key": "D1_ZEC_TEST",
+        "leg_a_market_id": "650093", "leg_b_market_id": "650094", "rule_verified": False,
+    })
     assert res_zec["executed"] is False and res_zec["reason"] == "EXPANSION_ASSET_NOT_YET_8_OF_8_GRADUATED:ZEC"
     if isinstance(getattr(h, "risk_config", None), dict):
         monkeypatch.setitem(h.risk_config, "enable_exp_d1_bridge", True)
@@ -3006,7 +3012,11 @@ def test_v42_d1_dominance_box_live_bridge_and_lifecycle(tmp_path, monkeypatch):
     # Verify complement anti-box veto when complement best bids sum > 1.03 (e.g. 0.55 + 0.55 = 1.10)
     anti_books = {**eth_books, tok_15m_dn: {"bids": [{"price": "0.55", "size": "50"}]}, tok_5m_up: {"bids": [{"price": "0.55", "size": "50"}]}}
     h.executor.get_market_book = lambda tid: anti_books[tid]
-    res_comp_veto = h.maybe_execute_graduated_d1_box({**cand_obj, "asset": "ETH", "dedupe_key": "D1_ETH_ANTIBOX_VETO", "ts_unix": time.time(), "expiry_ts": time.time() + 180.0})
+    res_comp_veto = h.maybe_execute_graduated_d1_box({
+        **cand_obj, "asset": "ETH", "dedupe_key": "D1_ETH_ANTIBOX_VETO",
+        "leg_a_market_id": "650095", "leg_b_market_id": "650096",
+        "ts_unix": time.time(), "expiry_ts": time.time() + 180.0,
+    })
     assert res_comp_veto["executed"] is False and "ANTI_BOX_COMPLEMENT_VETO" in res_comp_veto["reason"]
 
     call_sequence.clear()
@@ -3042,6 +3052,8 @@ def test_v42_d1_dominance_box_live_bridge_and_lifecycle(tmp_path, monkeypatch):
         **cand_obj,
         "box_id": "D1_LIVE_ETH_1793037600_14389",
         "dedupe_key": "D1_ETH_6213180_6214389",
+        "leg_a_market_id": "6213180",
+        "leg_b_market_id": "6214389",
         "asset": "ETH",
         "ts_unix": time.time(),
         "expiry_ts": time.time() + 180.0,
@@ -3059,6 +3071,7 @@ def test_v42_d1_dominance_box_live_bridge_and_lifecycle(tmp_path, monkeypatch):
     assert inline_rec["net_pnl_usd"] == pytest.approx(-0.74, abs=0.01)
 
     # 6c. Reload harvester from disk -> seen_d1_box_keys survives restart and blocks duplicate attempt!
+    monkeypatch.setitem(GLOBAL_GOVERNANCE_MANAGER.snapshot.setdefault("riskless_boxes", {}), "d1_probation_breaker_enabled", False)
     h_reloaded = PolymarketLiveHarvester(
         dry_run=True, dynamic_sizing=True, hold_to_maturity=False, ticket_notional=12.0,
         max_exposure=60.0, max_concurrent=1, allowed_assets={"BTC", "ETH"},
@@ -3077,14 +3090,23 @@ def test_v42_d1_dominance_box_live_bridge_and_lifecycle(tmp_path, monkeypatch):
         "exit_time_unix": time.time(),
     })
     res_eth_cb = h.maybe_execute_graduated_d1_box({
-        **cand_obj, "asset": "ETH", "dedupe_key": "D1_ETH_CB_BLOCK", "ts_unix": time.time(), "expiry_ts": time.time() + 180.0,
+        **cand_obj, "asset": "ETH", "dedupe_key": "D1_ETH_CB_BLOCK",
+        "leg_a_market_id": "650099", "leg_b_market_id": "650100",
+        "ts_unix": time.time(), "expiry_ts": time.time() + 180.0,
     })
     assert res_eth_cb["executed"] is False and res_eth_cb["reason"] == "ASSET_LEGGING_COOLDOWN:ETH"
-    h.closed_positions.pop()
+    h.closed_positions = [p for p in h.closed_positions if p.get("won", True) is not False]
 
     # Graduated DOGE executes alongside an already-open BTC box (multi-box concurrency) & caps budget at $15.00
     mirror_grad = json.loads(mirror_path.read_text(encoding="utf-8"))
-    mirror_grad.setdefault("by_d1_asset", {})["DOGE"] = {"closed": 8, "win_rate_pct": 100.0, "realized_pnl_t1000_usd": 12.5}
+    mirror_grad.setdefault("by_d1_asset", {})["DOGE"] = {
+        "closed": 8,
+        "wins": 8,
+        "losses": 0,
+        "win_rate_pct": 100.0,
+        "realized_pnl_t1000_usd": 12.5,
+        "legging_adjusted_pnl_t1000_usd": 12.5,
+    }
     mirror_path.write_text(json.dumps(mirror_grad), encoding="utf-8")
     h._d1_grad_cache = None
     h._last_known_collateral = 120.00
@@ -3250,6 +3272,8 @@ def test_v42_d1_dominance_box_live_bridge_and_lifecycle(tmp_path, monkeypatch):
         **cand_obj,
         "box_id": "D1_NON_QUIET_9899",
         "dedupe_key": "D1_BTC_NON_QUIET_1",
+        "leg_a_market_id": "650101",
+        "leg_b_market_id": "650102",
         "is_quiet_book": True,
         "ts_unix": time.time(),
         "expiry_ts": time.time() + 180.0,
@@ -3292,6 +3316,8 @@ def test_v42_d1_dominance_box_live_bridge_and_lifecycle(tmp_path, monkeypatch):
         **cand_obj,
         "box_id": "D1_4H_LIVE_BTC_600S",
         "dedupe_key": "D1_BTC_4H_15M_RETRY_1",
+        "leg_a_market_id": "650103",
+        "leg_b_market_id": "650104",
         "pair_horizons": "4h_15m",
         "sleeve_source": "D1_4H_DOMINANCE_BOX",
         "leg_a_horizon": "4h",

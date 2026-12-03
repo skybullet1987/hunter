@@ -562,7 +562,12 @@ class ForwardShadowRunner:
         self.virtual_cash_usd = float(self.config.starting_virtual_bankroll_usd)
         self.realized_net_pnl_usd = 0.0
         self.cycles_completed_offset = 0
-        self.peak_rss_mib = measure_process_rss_mib()
+        init_rss = measure_process_rss_mib()
+        self.session_peak_rss_mib: float = init_rss
+        self.historical_peak_rss_mib: float = init_rss
+        self.peak_rss_mib: float = init_rss
+        self._http_session: Optional[Any] = None
+        self._http_session_loop: Optional[asyncio.AbstractEventLoop] = None
         self._history_by_market: Dict[str, List[Dict[str, Any]]] = {}
         self._last_level_sizes: Dict[Tuple[str, str, float], float] = {}
         self._pending_markout_fills: List[Tuple[str, str, str, float]] = []  # (fill_id, market_id, side_label, fill_px)
@@ -575,7 +580,7 @@ class ForwardShadowRunner:
 
     def _init_db(self) -> None:
         self._conn.executescript(
-            "PRAGMA busy_timeout=15000; PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA temp_store=MEMORY; PRAGMA cache_size=-4096; PRAGMA mmap_size=0; PRAGMA journal_size_limit=2097152; PRAGMA wal_autocheckpoint=250;\n"
+            "PRAGMA busy_timeout=15000; PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA temp_store=MEMORY; PRAGMA cache_size=-2048; PRAGMA mmap_size=0; PRAGMA journal_size_limit=2097152; PRAGMA wal_autocheckpoint=250;\n"
             + SCHEMA_SQL
         )
         cfg_dict = asdict(self.config)
@@ -592,7 +597,13 @@ class ForwardShadowRunner:
             if existing is not None:
                 self.run_id = str(existing["run_id"])
                 self.cycles_completed_offset = int(existing["cycles_completed"] or 0)
-                self.peak_rss_mib = max(self.peak_rss_mib, float(existing["peak_rss_mib"] or 0.0))
+                self.historical_peak_rss_mib = max(
+                    self.historical_peak_rss_mib,
+                    float(existing["peak_rss_mib"] or 0.0),
+                )
+                # Keep `session_peak_rss_mib` fresh per session (C4) so historical peaks
+                # persisted before a restart never permanently poison `memory_fence.budget_ok`.
+                self.peak_rss_mib = self.session_peak_rss_mib
                 last_m = self._conn.execute(
                     "SELECT virtual_cash_usd, realized_net_pnl_usd FROM shadow_cycle_metrics WHERE run_id = ? ORDER BY cycle_idx DESC LIMIT 1",
                     (self.run_id,),
@@ -608,16 +619,58 @@ class ForwardShadowRunner:
             INSERT OR REPLACE INTO shadow_runs (run_id, started_at_utc, starting_virtual_bankroll_usd, peak_rss_mib, isolation_verified, config_json)
             VALUES (?, ?, ?, ?, 1, ?)
             """,
-            (self.run_id, utc_now_iso(), self.virtual_cash_usd, self.peak_rss_mib, json.dumps(cfg_dict)),
+            (self.run_id, utc_now_iso(), self.virtual_cash_usd, self.historical_peak_rss_mib, json.dumps(cfg_dict)),
         )
         self._conn.commit()
 
+    async def get_http_session(self) -> Any:
+        """Returns a single persistent reused `aiohttp.ClientSession` (`TCPConnector(limit=8, ttl_dns_cache=300)`)."""
+        if _aiohttp is None:
+            return None
+        cur_loop = asyncio.get_running_loop()
+        sess = self._http_session
+        if sess is not None and not getattr(sess, "closed", False) and self._http_session_loop is cur_loop:
+            return sess
+        if sess is not None and not getattr(sess, "closed", False):
+            try:
+                await sess.close()
+            except Exception:
+                pass
+        conn = _aiohttp.TCPConnector(limit=8, ttl_dns_cache=300)
+        headers = {"User-Agent": "DominusShadowResearch/1.0", "Accept": "application/json"}
+        sess = _aiohttp.ClientSession(connector=conn, headers=headers, trust_env=False)
+        self._http_session = sess
+        self._http_session_loop = cur_loop
+        return sess
+
+    async def aclose_http_session(self) -> None:
+        """Cleanly closes the persistent `aiohttp.ClientSession` on daemon shutdown (C3)."""
+        sess = self._http_session
+        self._http_session = None
+        self._http_session_loop = None
+        if sess is not None and not getattr(sess, "closed", False):
+            try:
+                await sess.close()
+            except Exception:
+                pass
+
     def close(self, mark_completed: bool = True) -> None:
+        sess = self._http_session
+        sess_loop = self._http_session_loop
+        self._http_session = None
+        self._http_session_loop = None
+        if sess is not None and not getattr(sess, "closed", False):
+            try:
+                running_loop = asyncio.get_running_loop()
+                if running_loop is sess_loop:
+                    running_loop.create_task(sess.close())
+            except RuntimeError:
+                pass
         try:
             comp_ts = utc_now_iso() if mark_completed else None
             self._conn.execute(
                 "UPDATE shadow_runs SET completed_at_utc = ?, peak_rss_mib = ? WHERE run_id = ?",
-                (comp_ts, self.peak_rss_mib, self.run_id),
+                (comp_ts, self.historical_peak_rss_mib, self.run_id),
             )
             self._conn.commit()
         finally:
@@ -627,117 +680,264 @@ class ForwardShadowRunner:
     # Public Read-Only Market Discovery & L2 Book Ingestion
     # ------------------------------------------------------------------
 
+    @staticmethod
+    def _merge_keep_payloads(
+        seen: Dict[str, Dict[str, Any]],
+        existing_by_mid: Dict[str, Dict[str, Any]],
+        keep_mids: Sequence[str],
+        keep_payloads: Sequence[Any],
+    ) -> None:
+        """Merges a small chunk of Gamma `/markets/{mid}` payloads into slim `seen` entries."""
+        for mid_k, gm in zip(keep_mids, keep_payloads):
+            base_item = dict(existing_by_mid.get(mid_k) or {})
+            if isinstance(gm, dict) and str(gm.get("id") or "") == mid_k:
+                tids_k = gm.get("clobTokenIds")
+                if isinstance(tids_k, str):
+                    try:
+                        tids_k = json.loads(tids_k)
+                    except Exception:
+                        tids_k = []
+                if not isinstance(tids_k, list) or len(tids_k) < 2:
+                    tids_k = [base_item.get("yes_token_id", ""), base_item.get("no_token_id", "")]
+                sched_k = resolve_fee_schedule(market_meta=gm)
+                cat_k = base_item.get("category") or normalize_category_name(
+                    str(gm.get("category") or ""),
+                    f"{gm.get('slug', '')} {gm.get('question', '')}",
+                )
+                out_px_k = gm.get("outcomePrices")
+                seen[mid_k] = {
+                    **base_item,
+                    "market_id": mid_k,
+                    "condition_id": str(gm.get("conditionId") or base_item.get("condition_id") or ""),
+                    "event_id": str(base_item.get("event_id") or mid_k),
+                    "event_title": str(base_item.get("event_title") or "")[:110],
+                    "slug": str(gm.get("slug") or base_item.get("slug") or "")[:96],
+                    "question": str(gm.get("question") or base_item.get("question") or "")[:140],
+                    "category": cat_k,
+                    "game_start_iso": str(gm.get("gameStartTime") or base_item.get("game_start_iso") or "")[:32],
+                    "sports_market_type": str(gm.get("sportsMarketType") or base_item.get("sports_market_type") or "")[:32],
+                    "yes_token_id": str(tids_k[0]),
+                    "no_token_id": str(tids_k[1]),
+                    "fee_schedule": sched_k,
+                    "fees_enabled": sched_k.fees_enabled,
+                    "fee_type": sched_k.fee_type,
+                    "tick_size": float(gm.get("orderPriceMinTickSize") or base_item.get("tick_size") or 0.01),
+                    "liquidity_usd": float(gm.get("liquidityNum") or base_item.get("liquidity_usd") or 0.0),
+                    "volume_usd": float(gm.get("volumeNum") or gm.get("volume") or base_item.get("volume_usd") or 0.0),
+                    "volume_24h_usd": float(gm.get("volume24hr") or base_item.get("volume_24h_usd") or 0.0),
+                    "end_date_iso": str(gm.get("endDate") or base_item.get("end_date_iso") or "")[:32],
+                    "uma_resolution_status": str(gm.get("umaResolutionStatus") or "open"),
+                    "closed": bool(gm.get("closed")),
+                    "outcome_prices": list(out_px_k) if isinstance(out_px_k, list) else out_px_k,
+                }
+            elif base_item:
+                seen[mid_k] = base_item
+
+    @staticmethod
+    def _extract_slim_tag_candidates(
+        tag_slug: str,
+        raw_events: Any,
+        seen_mids: set[str],
+        cap: int,
+        enrich_gamma: Optional[Callable[[Dict[str, Any], Dict[str, Any]], Dict[str, Any]]],
+    ) -> List[Dict[str, Any]]:
+        """Immediately slims raw Gamma event dicts for a single tag so raw payloads can be freed before the next tag."""
+        if not isinstance(raw_events, list):
+            return []
+        ranked: List[Tuple[float, Dict[str, Any]]] = []
+        tag_seen: set[str] = set()
+        for ev in raw_events:
+            if not isinstance(ev, dict):
+                continue
+            ev_id = str(ev.get("id") or "")
+            ev_title = str(ev.get("title") or "")[:110]
+            ev_mkts_all = [
+                x for x in (ev.get("markets") or [])
+                if isinstance(x, dict) and x.get("active") and not x.get("closed")
+            ]
+            ev_mkt_cnt = len(ev_mkts_all)
+            ev_neg_risk = bool(ev.get("negRisk"))
+            ev_neg_aug = bool(ev.get("negRiskAugmented"))
+            per_ev_cap = 5 if (ev_neg_aug or ev_mkt_cnt >= 5) else 2
+            for m in ev_mkts_all[:per_ev_cap]:
+                if m.get("acceptingOrders") is False:
+                    continue
+                mid = str(m.get("id") or "")
+                if not mid or mid in seen_mids or mid in tag_seen or mid in FROZEN_KMIA_MARKET_IDS:
+                    continue
+                tids = m.get("clobTokenIds")
+                if isinstance(tids, str):
+                    try:
+                        tids = json.loads(tids)
+                    except Exception:
+                        tids = []
+                if not isinstance(tids, list) or len(tids) < 2:
+                    continue
+                sched = resolve_fee_schedule(market_meta=m)
+                cat = normalize_category_name(
+                    str(m.get("category") or tag_slug or ""),
+                    f"{m.get('slug', '')} {m.get('question', '')} {ev_title}",
+                )
+                vol_usd = float(m.get("volumeNum") or m.get("volume") or 0.0)
+                liq_usd = float(m.get("liquidityNum") or 0.0)
+                vol_24h = float(m.get("volume24hr") or 0.0)
+                extra_meta = enrich_gamma(m, ev) if enrich_gamma is not None else {}
+                _gs_iso = str(m.get("gameStartTime") or ev.get("startTime") or ev.get("gameStartTime") or "")[:32]
+                out_px = m.get("outcomePrices")
+                # Slim metadata only: NEVER retain multi-KB `description` strings (`F-01` / `C1`)
+                slim_item: Dict[str, Any] = {
+                    **extra_meta,
+                    "market_id": mid,
+                    "condition_id": str(m.get("conditionId") or ""),
+                    "event_id": ev_id or mid,
+                    "event_title": ev_title,
+                    "event_market_count": max(ev_mkt_cnt, int(extra_meta.get("event_market_count") or 0)),
+                    "neg_risk": bool(m.get("negRisk") or ev_neg_risk or extra_meta.get("neg_risk")),
+                    "neg_risk_augmented": bool(m.get("negRiskAugmented") or ev_neg_aug or extra_meta.get("neg_risk_augmented")),
+                    "group_item_title": str(m.get("groupItemTitle") or "")[:80],
+                    "slug": str(m.get("slug") or "")[:96],
+                    "question": str(m.get("question") or "")[:140],
+                    "category": cat,
+                    "source_tag": tag_slug,
+                    "game_start_iso": _gs_iso,
+                    "sports_market_type": str(m.get("sportsMarketType") or "")[:32],
+                    "yes_token_id": str(tids[0]),
+                    "no_token_id": str(tids[1]),
+                    "fee_schedule": sched,
+                    "fees_enabled": sched.fees_enabled,
+                    "fee_type": sched.fee_type,
+                    "tick_size": float(m.get("orderPriceMinTickSize") or 0.01),
+                    "liquidity_usd": liq_usd,
+                    "volume_usd": vol_usd,
+                    "volume_24h_usd": vol_24h,
+                    "end_date_iso": str(m.get("endDate") or "")[:32],
+                    "uma_resolution_status": str(m.get("umaResolutionStatus") or "open"),
+                    "closed": bool(m.get("closed")),
+                    "outcome_prices": list(out_px) if isinstance(out_px, list) else out_px,
+                }
+                tag_seen.add(mid)
+                ranked.append((max(liq_usd, vol_24h), slim_item))
+        ranked.sort(key=lambda item: -item[0])
+        return [item[1] for item in ranked[:cap]]
+
+    def prune_stale_market_history(self, active_watchlist: Sequence[Dict[str, Any]]) -> int:
+        """Evicts non-watchlist entries from `_history_by_market` on watchlist refresh and enforces cap (C4)."""
+        keep_ids = {str(m.get("market_id") or "") for m in active_watchlist if m.get("market_id")}
+        evicted = 0
+        for old_mid in list(self._history_by_market.keys()):
+            if old_mid not in keep_ids:
+                self._history_by_market.pop(old_mid, None)
+                evicted += 1
+        hist_cap = max(128, int(self.config.max_tracked_markets) + 32)
+        while len(self._history_by_market) > hist_cap:
+            oldest_mid = next(iter(self._history_by_market))
+            self._history_by_market.pop(oldest_mid, None)
+            evicted += 1
+        return evicted
+
     async def discover_live_watchlist(
         self,
         limit: Optional[int] = None,
         retain_existing: Optional[Sequence[Dict[str, Any]]] = None,
     ) -> List[Dict[str, Any]]:
-        """Discovers diverse active markets via public Gamma REST (slimming descriptions immediately for `<75 MiB` RAM)."""
+        """Discovers diverse active markets via public Gamma REST sequentially (slimming immediately for `<75 MiB` RAM)."""
         cap = min(180, int(limit or self.config.max_tracked_markets))
         per_tag = max(8, cap // 7)
-        urls = [
-            f"https://{GAMMA_HOST}/events?active=true&closed=false&tag_slug=politics&limit={per_tag}&order=volume24hr&ascending=false",
-            f"https://{GAMMA_HOST}/events?active=true&closed=false&tag_slug=geopolitics&limit={per_tag}&order=volume24hr&ascending=false",
-            f"https://{GAMMA_HOST}/events?active=true&closed=false&tag_slug=economics&limit={per_tag}&order=volume24hr&ascending=false",
-            f"https://{GAMMA_HOST}/events?active=true&closed=false&tag_slug=weather&limit={per_tag}&order=volume24hr&ascending=false",
-            f"https://{GAMMA_HOST}/events?active=true&closed=false&tag_slug=finance&limit={per_tag}&order=volume24hr&ascending=false",
-            f"https://{GAMMA_HOST}/events?active=true&closed=false&tag_slug=crypto&limit={per_tag}&order=volume24hr&ascending=false",
-            f"https://{GAMMA_HOST}/events?active=true&closed=false&tag_slug=sports&limit={per_tag}&order=volume24hr&ascending=false",
-            f"https://{GAMMA_HOST}/events?active=true&closed=false&tag_slug=tech&limit={max(6, per_tag // 2)}&order=volume24hr&ascending=false",
+        tag_urls = [
+            ("politics", f"https://{GAMMA_HOST}/events?active=true&closed=false&tag_slug=politics&limit={per_tag}&order=volume24hr&ascending=false"),
+            ("geopolitics", f"https://{GAMMA_HOST}/events?active=true&closed=false&tag_slug=geopolitics&limit={per_tag}&order=volume24hr&ascending=false"),
+            ("economics", f"https://{GAMMA_HOST}/events?active=true&closed=false&tag_slug=economics&limit={per_tag}&order=volume24hr&ascending=false"),
+            ("weather", f"https://{GAMMA_HOST}/events?active=true&closed=false&tag_slug=weather&limit={per_tag}&order=volume24hr&ascending=false"),
+            ("finance", f"https://{GAMMA_HOST}/events?active=true&closed=false&tag_slug=finance&limit={per_tag}&order=volume24hr&ascending=false"),
+            ("crypto", f"https://{GAMMA_HOST}/events?active=true&closed=false&tag_slug=crypto&limit={per_tag}&order=volume24hr&ascending=false"),
+            ("sports", f"https://{GAMMA_HOST}/events?active=true&closed=false&tag_slug=sports&limit={per_tag}&order=volume24hr&ascending=false"),
+            ("tech", f"https://{GAMMA_HOST}/events?active=true&closed=false&tag_slug=tech&limit={max(6, per_tag // 2)}&order=volume24hr&ascending=false"),
         ]
+        urls = [u for _, u in tag_urls]
         seen: Dict[str, Dict[str, Any]] = {}
-        # Always retain markets with open positions or resting orders across watchlist refreshes
+        # Always retain AND refresh from Gamma `/markets/{mid}` every market with an open/disputed
+        # position or resting order so terminal resolutions (`closed=True`, `outcomePrices`) settle
+        # immediately instead of dropping off `active=true&closed=false` queries!
+        must_keep = {
+            str(r[0])
+            for r in self._conn.execute(
+                """
+                SELECT market_id FROM shadow_positions WHERE run_id = ? AND status IN ('OPEN', 'DISPUTED_HAIRCUITED')
+                UNION
+                SELECT market_id FROM shadow_orders WHERE run_id = ? AND status IN ('RESTING', 'PARTIALLY_FILLED')
+                """,
+                (self.run_id, self.run_id),
+            ).fetchall()
+        } - set(FROZEN_KMIA_MARKET_IDS)
+        existing_by_mid: Dict[str, Dict[str, Any]] = {}
         if retain_existing:
-            must_keep = {
-                str(r[0])
-                for r in self._conn.execute(
-                    """
-                    SELECT market_id FROM shadow_positions WHERE run_id = ? AND status IN ('OPEN', 'DISPUTED_HAIRCUITED')
-                    UNION
-                    SELECT market_id FROM shadow_orders WHERE run_id = ? AND status IN ('RESTING', 'PARTIALLY_FILLED')
-                    """,
-                    (self.run_id, self.run_id),
-                ).fetchall()
-            }
             for item in retain_existing:
                 mid_keep = str(item.get("market_id") or "")
-                if mid_keep in must_keep and mid_keep not in FROZEN_KMIA_MARKET_IDS:
-                    seen[mid_keep] = dict(item)
+                if mid_keep in must_keep:
+                    existing_by_mid[mid_keep] = dict(item)
+
+        if must_keep:
+            keep_mids = sorted(must_keep)[:45]
+            keep_chunk_size = 5
+            for k_idx in range(0, len(keep_mids), keep_chunk_size):
+                chunk_mids = keep_mids[k_idx : k_idx + keep_chunk_size]
+                chunk_urls = [f"https://{GAMMA_HOST}/markets/{mid_k}" for mid_k in chunk_mids]
+                keep_payloads = await self._http_get_many_json(chunk_urls)
+                self._merge_keep_payloads(seen, existing_by_mid, chunk_mids, keep_payloads)
+                del keep_payloads
+                gc.collect(0)
 
         try:
             from directional_alpha.live_shadow_signals import enrich_watchlist_metadata_from_gamma as _enrich_gamma
         except Exception:
             _enrich_gamma = None
 
-        payloads = await self._http_get_many_json(urls)
-        for p in payloads:
-            if not isinstance(p, list):
-                continue
-            for ev in p:
-                if not isinstance(ev, dict):
-                    continue
-                ev_id = str(ev.get("id") or "")
-                ev_title = str(ev.get("title") or "")[:110]
-                ev_mkts_all = [x for x in (ev.get("markets") or []) if isinstance(x, dict) and x.get("active") and not x.get("closed")]
-                ev_mkt_cnt = len(ev_mkts_all)
-                ev_neg_risk = bool(ev.get("negRisk"))
-                ev_neg_aug = bool(ev.get("negRiskAugmented"))
-                per_ev_cap = 5 if (ev_neg_aug or ev_mkt_cnt >= 5) else 2
-                for m in ev_mkts_all[:per_ev_cap]:
-                    if m.get("acceptingOrders") is False:
-                        continue
-                    mid = str(m.get("id") or "")
-                    if not mid or mid in seen or mid in FROZEN_KMIA_MARKET_IDS:
-                        continue
-                    tids = m.get("clobTokenIds")
-                    if isinstance(tids, str):
-                        try:
-                            tids = json.loads(tids)
-                        except Exception:
-                            tids = []
-                    if not isinstance(tids, list) or len(tids) < 2:
-                        continue
-                    sched = resolve_fee_schedule(market_meta=m)
-                    cat = normalize_category_name(
-                        str(m.get("category") or ""),
-                        f"{m.get('slug', '')} {m.get('question', '')} {ev_title}",
-                    )
-                    vol_usd = float(m.get("volumeNum") or m.get("volume") or 0.0)
-                    extra_meta = _enrich_gamma(m, ev) if _enrich_gamma is not None else {}
-                    # Slim metadata only: NEVER retain multi-KB `description` strings (`F-01` lesson!)
-                    seen[mid] = {
-                        **extra_meta,
-                        "market_id": mid,
-                        "condition_id": str(m.get("conditionId") or ""),
-                        "event_id": ev_id or mid,
-                        "event_title": ev_title,
-                        "event_market_count": max(ev_mkt_cnt, int(extra_meta.get("event_market_count") or 0)),
-                        "neg_risk": bool(m.get("negRisk") or ev_neg_risk or extra_meta.get("neg_risk")),
-                        "neg_risk_augmented": bool(m.get("negRiskAugmented") or ev_neg_aug or extra_meta.get("neg_risk_augmented")),
-                        "group_item_title": str(m.get("groupItemTitle") or "")[:80],
-                        "slug": str(m.get("slug") or "")[:96],
-                        "question": str(m.get("question") or "")[:140],
-                        "category": cat,
-                        "yes_token_id": str(tids[0]),
-                        "no_token_id": str(tids[1]),
-                        "fee_schedule": sched,
-                        "fees_enabled": sched.fees_enabled,
-                        "fee_type": sched.fee_type,
-                        "tick_size": float(m.get("orderPriceMinTickSize") or 0.01),
-                        "liquidity_usd": float(m.get("liquidityNum") or 0.0),
-                        "volume_usd": vol_usd,
-                        "volume_24h_usd": float(m.get("volume24hr") or 0.0),
-                        "end_date_iso": str(m.get("endDate") or "")[:32],
-                        "uma_resolution_status": str(m.get("umaResolutionStatus") or "open"),
-                        "closed": bool(m.get("closed")),
-                        "outcome_prices": m.get("outcomePrices"),
-                    }
-                    if len(seen) >= cap:
-                        break
+        # Coverage audit (2026-11-30) + Swapless RAM Hardening C1 (2026-12-02):
+        # Fetch the 8 Gamma tag URLs SEQUENTIALLY (1 tag/step), immediately slimming each tag into
+        # lightweight market dicts and releasing `raw_events` via `del raw_events; gc.collect(0)`
+        # before fetching the next tag (prevents ~120 MiB VmHWM spike from 8 concurrent payloads),
+        # then interleave ranked per-tag candidates round-robin.
+        per_tag_cands: List[List[Dict[str, Any]]] = []
+        seen_mids_base = set(seen.keys())
+        custom_many = self.__dict__.get("_http_get_many_json")
+        raw_tag_payloads: Optional[List[Any]] = await custom_many(urls) if custom_many is not None else None
+        for tag_idx, (tag_slug, tag_url) in enumerate(tag_urls):
+            if raw_tag_payloads is not None:
+                raw_events = raw_tag_payloads[tag_idx] if tag_idx < len(raw_tag_payloads) else None
+                if tag_idx < len(raw_tag_payloads):
+                    raw_tag_payloads[tag_idx] = None
+            else:
+                raw_events = await self._http_get_one_json(tag_url)
+            tag_slim = self._extract_slim_tag_candidates(
+                tag_slug,
+                raw_events,
+                seen_mids_base,
+                cap,
+                _enrich_gamma,
+            )
+            per_tag_cands.append(tag_slim)
+            del raw_events
+            gc.collect(0)
+        del raw_tag_payloads
+
+        max_len = max((len(x) for x in per_tag_cands), default=0)
+        for i in range(max_len):
+            if len(seen) >= cap:
+                break
+            for tag_list in per_tag_cands:
                 if len(seen) >= cap:
                     break
+                if i < len(tag_list):
+                    slim_m = tag_list[i]
+                    mid = str(slim_m["market_id"])
+                    if mid not in seen and mid not in FROZEN_KMIA_MARKET_IDS:
+                        seen[mid] = slim_m
+        del per_tag_cands
+        result_watchlist = list(seen.values())[:cap]
+        if result_watchlist:
+            self.prune_stale_market_history(result_watchlist)
         reclaim_unused_heap()
-        return list(seen.values())[:cap]
+        return result_watchlist
 
     async def fetch_live_books_for_watchlist(
         self,
@@ -794,15 +994,20 @@ class ForwardShadowRunner:
             "min_order_size": float(raw_book.get("min_order_size") or 5.0),
         }
 
+    async def _http_get_one_json(self, url: str) -> Any:
+        assert_public_readonly_request("GET", url)
+        if _aiohttp is not None:
+            session = await self.get_http_session()
+            return await self._aio_get_one(session, url)
+        return await asyncio.to_thread(self._urllib_request_json, "GET", url, None)
+
     async def _http_get_many_json(self, urls: Sequence[str]) -> List[Any]:
         for u in urls:
             assert_public_readonly_request("GET", u)
         if _aiohttp is not None:
-            conn = _aiohttp.TCPConnector(limit=10)
-            headers = {"User-Agent": "DominusShadowResearch/1.0", "Accept": "application/json"}
-            async with _aiohttp.ClientSession(connector=conn, headers=headers, trust_env=False) as session:
-                tasks = [self._aio_get_one(session, u) for u in urls]
-                return await asyncio.gather(*tasks)
+            session = await self.get_http_session()
+            tasks = [self._aio_get_one(session, u) for u in urls]
+            return await asyncio.gather(*tasks)
         # Stdlib fallback for LibreOffice Python
         return [await asyncio.to_thread(self._urllib_request_json, "GET", u, None) for u in urls]
 
@@ -819,16 +1024,15 @@ class ForwardShadowRunner:
     async def _http_post_books_batch(self, url: str, body: List[Dict[str, str]]) -> Any:
         assert_public_readonly_request("POST", url)
         if _aiohttp is not None:
-            conn = _aiohttp.TCPConnector(limit=4)
-            headers = {"User-Agent": "DominusShadowResearch/1.0", "Accept": "application/json"}
-            async with _aiohttp.ClientSession(connector=conn, headers=headers, trust_env=False) as session:
-                try:
-                    async with session.post(url, json=body, timeout=_aiohttp.ClientTimeout(total=12.0)) as resp:
-                        if resp.status == 200:
-                            raw = await resp.read()
-                            return _orjson.loads(raw) if _orjson is not None else json.loads(raw.decode("utf-8"))
-                except Exception:
-                    return None
+            session = await self.get_http_session()
+            try:
+                async with session.post(url, json=body, timeout=_aiohttp.ClientTimeout(total=12.0)) as resp:
+                    if resp.status == 200:
+                        raw = await resp.read()
+                        return _orjson.loads(raw) if _orjson is not None else json.loads(raw.decode("utf-8"))
+            except Exception:
+                return None
+            return None
         return await asyncio.to_thread(self._urllib_request_json, "POST", url, body)
 
     @staticmethod
@@ -959,12 +1163,16 @@ class ForwardShadowRunner:
             if len(self._rtt_history_ms) > 128:
                 del self._rtt_history_ms[:-128]
 
-        # Evict stale in-memory market ring buffers if watchlist rotated beyond 512 markets
-        if len(self._history_by_market) > 512:
+        # Evict stale in-memory market ring buffers tightly (`C4`: `max(128, max_tracked_markets + 32)`)
+        hist_cap = max(128, int(self.config.max_tracked_markets) + 32)
+        if len(self._history_by_market) > hist_cap:
             keep_ids = {str(m["market_id"]) for m in watchlist}
             for old_mid in list(self._history_by_market.keys()):
-                if old_mid not in keep_ids and len(self._history_by_market) > 384:
+                if old_mid not in keep_ids and len(self._history_by_market) > hist_cap:
                     self._history_by_market.pop(old_mid, None)
+            while len(self._history_by_market) > hist_cap:
+                oldest_mid = next(iter(self._history_by_market))
+                self._history_by_market.pop(oldest_mid, None)
 
         # 1b. Update 1-cycle post-fill markout on fills from the previous cycle
         still_pending: List[Tuple[str, str, str, float]] = []
@@ -1048,7 +1256,9 @@ class ForwardShadowRunner:
 
         reclaim_unused_heap()
         rss_now = measure_process_rss_mib()
-        self.peak_rss_mib = max(self.peak_rss_mib, rss_now)
+        self.session_peak_rss_mib = max(self.session_peak_rss_mib, rss_now)
+        self.historical_peak_rss_mib = max(self.historical_peak_rss_mib, self.session_peak_rss_mib)
+        self.peak_rss_mib = self.session_peak_rss_mib
         wall_ms = round((time.perf_counter() - t0) * 1000.0, 2)
 
         self._conn.execute(
@@ -1069,7 +1279,7 @@ class ForwardShadowRunner:
         )
         self._conn.execute(
             "UPDATE shadow_runs SET cycles_completed = ?, peak_rss_mib = ? WHERE run_id = ?",
-            (cycle_idx + 1, self.peak_rss_mib, self.run_id),
+            (cycle_idx + 1, self.historical_peak_rss_mib, self.run_id),
         )
         self._conn.commit()
 
@@ -1092,7 +1302,9 @@ class ForwardShadowRunner:
             "unrealized_mtb_pnl_usd": round(unrealized_mtb_pnl, 5),
             "http_rtt_ms": (round(float(http_rtt_ms), 2) if http_rtt_ms is not None else None),
             "rss_mib": rss_now,
-            "peak_rss_mib": self.peak_rss_mib,
+            "peak_rss_mib": self.session_peak_rss_mib,
+            "session_peak_rss_mib": self.session_peak_rss_mib,
+            "historical_peak_rss_mib": self.historical_peak_rss_mib,
             "cycle_wall_ms": wall_ms,
         }
 
@@ -1595,6 +1807,19 @@ class ForwardShadowRunner:
                 event_exposure[ev_id] = event_exposure.get(ev_id, 0.0) + t_res.all_in_cash_flow_usd
                 open_count += 1
                 fills_count += 1
+                self._emit_live_graduated_signal(
+                    strategy_id=intent.strategy_id,
+                    market_id=target_mid,
+                    snap=snap,
+                    side_lbl=side_lbl,
+                    token_id=token_id,
+                    exec_mode="TAKER",
+                    limit_px=t_res.worst_px,
+                    model_p_yes_true=intent.model_p_yes_true,
+                    sched=sched,
+                    notional_usd=lot.quantized_notional_usd,
+                    now_ts=cur_epoch,
+                )
 
             else:
                 # MAKER_POST_ONLY
@@ -1660,8 +1885,82 @@ class ForwardShadowRunner:
                 )
                 active_strategy_mkt_pairs.add((intent.strategy_id, target_mid))
                 event_exposure[ev_id] = event_exposure.get(ev_id, 0.0) + m_sim.requested_notional_usd
+                self._emit_live_graduated_signal(
+                    strategy_id=intent.strategy_id,
+                    market_id=target_mid,
+                    snap=snap,
+                    side_lbl=side_lbl,
+                    token_id=token_id,
+                    exec_mode="MAKER_POST_ONLY",
+                    limit_px=m_sim.limit_price,
+                    model_p_yes_true=intent.model_p_yes_true,
+                    sched=sched,
+                    notional_usd=m_sim.requested_notional_usd,
+                    now_ts=cur_epoch,
+                )
 
         return orders_submitted, fills_count
+
+    def _emit_live_graduated_signal(
+        self,
+        *,
+        strategy_id: str,
+        market_id: str,
+        snap: Mapping[str, Any],
+        side_lbl: str,
+        token_id: str,
+        exec_mode: str,
+        limit_px: float,
+        model_p_yes_true: float,
+        sched: FeeSchedule,
+        notional_usd: float,
+        now_ts: float,
+    ) -> None:
+        """Writes isolated read-only IPC signal in `self.db_path.parent/live_graduated_signals.jsonl` for P3/P1."""
+        if strategy_id not in {
+            "P3_LIQUIDITY_SHOCK_SNAPBACK__HOLD",
+            "P1_SHORT_OVERREACTION_REVERSION__HOLD",
+        }:
+            return
+        sig_path = self.db_path.parent / "live_graduated_signals.jsonl"
+        assert_safe_shadow_db_path(sig_path)
+        rec = {
+            "source": "DIRECTIONAL",
+            "track_id": strategy_id,
+            "strategy_id": strategy_id,
+            "signal_id": f"DIR_{strategy_id}_{market_id}_{side_lbl}_{int(now_ts // 120)}",
+            "emitted_ts": round(float(now_ts), 3),
+            "ttl_sec": 90.0,
+            "market_id": str(market_id),
+            "condition_id": str(snap.get("condition_id") or ""),
+            "event_id": str(snap.get("event_id") or market_id),
+            "cluster_id": str(snap.get("event_id") or market_id),
+            "factor_key": f"DIR:{snap.get('event_id') or market_id}",
+            "question": str(snap.get("question") or "")[:140],
+            "side": str(side_lbl).upper(),
+            "token_id": str(token_id),
+            "neg_risk": bool(snap.get("neg_risk", False)),
+            "uma_status": str(snap.get("uma_resolution_status") or snap.get("uma_status") or snap.get("umaResolutionStatus") or ""),
+            "execution_mode": str(exec_mode).upper(),
+            "limit_px": round(float(limit_px), 4),
+            "model_p_yes_true": round(float(model_p_yes_true), 6),
+            "p_side_model": round(
+                float(model_p_yes_true) if str(side_lbl).upper() == "YES" else (1.0 - float(model_p_yes_true)),
+                6,
+            ),
+            "fee_rate": float(sched.fee_rate),
+            "fee_exponent": float(sched.fee_exponent),
+            "suggested_notional_usd": round(float(notional_usd), 2),
+        }
+        try:
+            sig_path.parent.mkdir(parents=True, exist_ok=True)
+            lines = sig_path.read_text(encoding="utf-8", errors="ignore").splitlines() if sig_path.exists() else []
+            lines.append(json.dumps(rec, sort_keys=True))
+            tmp_p = sig_path.with_suffix(".jsonl.tmp")
+            tmp_p.write_text("\n".join(lines[-200:]) + "\n", encoding="utf-8")
+            os.replace(tmp_p, sig_path)
+        except Exception:
+            pass
 
     async def run_live_cycles(
         self,
@@ -1670,16 +1969,19 @@ class ForwardShadowRunner:
         max_markets: Optional[int] = None,
     ) -> Dict[str, Any]:
         """Runs `num_cycles` forward read-only shadow evaluation cycles against live Polymarket L2 books."""
-        watchlist = await self.discover_live_watchlist(limit=max_markets)
-        cycle_summaries: List[Dict[str, Any]] = []
-        for offset in range(max(1, int(num_cycles))):
-            idx = self.cycles_completed_offset + offset
-            books, rtt_ms = await self.fetch_live_books_for_watchlist(watchlist)
-            summary = self.step_cycle(idx, watchlist, books, http_rtt_ms=rtt_ms)
-            cycle_summaries.append(summary)
-            if offset + 1 < num_cycles and cycle_interval_sec > 0:
-                await asyncio.sleep(float(cycle_interval_sec))
-        return self.generate_run_report(cycle_summaries)
+        try:
+            watchlist = await self.discover_live_watchlist(limit=max_markets)
+            cycle_summaries: List[Dict[str, Any]] = []
+            for offset in range(max(1, int(num_cycles))):
+                idx = self.cycles_completed_offset + offset
+                books, rtt_ms = await self.fetch_live_books_for_watchlist(watchlist)
+                summary = self.step_cycle(idx, watchlist, books, http_rtt_ms=rtt_ms)
+                cycle_summaries.append(summary)
+                if offset + 1 < num_cycles and cycle_interval_sec > 0:
+                    await asyncio.sleep(float(cycle_interval_sec))
+            return self.generate_run_report(cycle_summaries)
+        finally:
+            await self.aclose_http_session()
 
     def build_daemon_status_payload(
         self,
@@ -1836,9 +2138,11 @@ class ForwardShadowRunner:
             },
             "memory_fence": {
                 "rss_mib": latest_cycle_summary.get("rss_mib"),
-                "peak_rss_mib": self.peak_rss_mib,
+                "peak_rss_mib": self.session_peak_rss_mib,
+                "session_peak_rss_mib": self.session_peak_rss_mib,
+                "historical_peak_rss_mib": self.historical_peak_rss_mib,
                 "max_rss_mib_budget": self.config.max_rss_mib_budget,
-                "budget_ok": bool(self.peak_rss_mib <= self.config.max_rss_mib_budget),
+                "budget_ok": bool(self.session_peak_rss_mib <= self.config.max_rss_mib_budget),
             },
             "resting_maker_queue_count": int(latest_cycle_summary.get("resting_maker_orders", 0)),
             "resting_maker_queue": resting_maker_queue,
@@ -1890,8 +2194,10 @@ class ForwardShadowRunner:
         return {
             "run_id": self.run_id,
             "db_path": str(self.db_path),
-            "peak_rss_mib": self.peak_rss_mib,
-            "swapless_ram_budget_ok": bool(self.peak_rss_mib <= self.config.max_rss_mib_budget),
+            "peak_rss_mib": self.session_peak_rss_mib,
+            "session_peak_rss_mib": self.session_peak_rss_mib,
+            "historical_peak_rss_mib": self.historical_peak_rss_mib,
+            "swapless_ram_budget_ok": bool(self.session_peak_rss_mib <= self.config.max_rss_mib_budget),
             "book_observations_logged": obs_cnt,
             "fills_logged": fills_cnt,
             "orders_by_status": orders_by_status,

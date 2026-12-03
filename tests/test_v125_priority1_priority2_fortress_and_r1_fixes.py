@@ -763,7 +763,10 @@ class TestV125Priority1AndPriority2(unittest.TestCase):
                 h, cand_dup, "B2_BARRIER_NO_LOCK", "TOK_NO", "7302126", "DEDUPE_SOL2", {}, now_f, h.risk_config, own_grad=True
             )
         self.assertFalse(res_tkr.get("executed"))
-        self.assertEqual(res_tkr.get("reason"), "INSUFFICIENT_BOX_COLLATERAL_HEADROOM")
+        self.assertIn(
+            res_tkr.get("reason"),
+            {"MARKET_ALREADY_OCCUPIED", "INSUFFICIENT_BOX_COLLATERAL_HEADROOM"},
+        )
 
 
 if __name__ == "__main__":

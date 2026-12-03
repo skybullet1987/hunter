@@ -734,6 +734,7 @@ class TestV112LPRewardsMaximization(unittest.TestCase):
                     block_domain_a_jump_markets=False,
                     defensive_behind_l1_ticks=0,
                     min_bid_wall_3c_shares=100.0,
+                    enable_inventory_bleed_shield=False,
                     now_ts=now_f,
                 )
             doc_fast = json.loads(out_p.read_text(encoding="utf-8"))

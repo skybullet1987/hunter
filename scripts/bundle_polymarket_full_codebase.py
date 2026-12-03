@@ -61,6 +61,8 @@ CORE_V393_MODULES: List[Tuple[str, str]] = [
     ("src/polymarket_research/sleeve_registry.py", "Canonical Disjoint Sleeve Registry & Riskless/Guarded Classification Metadata"),
     ("src/polymarket_research/market_math_and_ticks.py", "Canonical V2 Taker Fee Curves, Maker Rebates & Tick Quantization Math"),
     ("src/polymarket_research/domain_b_rebate_maker_live.py", "Domain B Rebate Maker Live Adapter (Retired per PCL-039)"),
+    ("src/polymarket_research/tournament_graduation_evaluator.py", "v14.3 Wave B Barbell & Directional Alpha Shadow Graduation Gate Evaluators (PCL-041)"),
+    ("src/polymarket_research/graduated_tournament_live_executor.py", "v14.3 Live Execution Bridge for Auto-Graduated Barbell & Directional Winners (PCL-041)"),
     ("src/polymarket_research/synthetic_maker_quoter.py", "Stage D v5.9.0 Continuous #1 FIFO Synthetic Maker Quoter, Sub-50ms WS Shield & $0.50 Unwind Breaker"),
     ("src/polymarket_research/polymarket_terminal_recorder.py", "Sub-ms Binance/Coinbase/Chainlink-TWAP Shock & Authoritative openPrice SHM Recorder"),
     ("src/polymarket_research/deribit_svi_surface.py", "Deribit SVI Options Volatility Surface & Breeden-Litzenberger Density Engine"),

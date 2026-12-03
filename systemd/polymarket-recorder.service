@@ -12,6 +12,7 @@ Environment=UV_USE_IO_URING=0
 Environment=MALLOC_ARENA_MAX=2
 Environment=MALLOC_MMAP_THRESHOLD_=65536
 Environment=MALLOC_TRIM_THRESHOLD_=65536
+Environment=PM_RECORDER_DISABLE_S2_5M_WINDOW=1
 ExecStart=/home/skybullet1987/quant_pipeline/venv/bin/python3 src/polymarket_research/polymarket_terminal_recorder.py --asset BTC --co-assets ETH,SOL,XAU,XAG,XRP,BNB,DOGE,HYPE,ZEC --riskless-bus-only
 Restart=on-failure
 RestartSec=3

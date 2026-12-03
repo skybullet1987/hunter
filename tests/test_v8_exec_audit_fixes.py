@@ -1390,8 +1390,8 @@ class TestAlpha124MemoryAndDiscoveryArch(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("PYTHONMALLOC=malloc", svc_txt)
         for req_line in (
             "Environment=MALLOC_ARENA_MAX=2",
-            "Environment=MALLOC_MMAP_THRESHOLD_=65536",
-            "Environment=MALLOC_TRIM_THRESHOLD_=65536",
+            "Environment=MALLOC_MMAP_THRESHOLD_=16384",
+            "Environment=MALLOC_TRIM_THRESHOLD_=32768",
             "CPUWeight=50",
             "MemoryHigh=850M",
             "MemoryMax=1050M",

@@ -252,7 +252,20 @@ def normalize_category_name(raw_category: Optional[str], slug_or_question: str =
         return "weather"
     if "crypto" in s or any(k in s for k in ("bitcoin", "btc", "ethereum", "eth-", "solana", "xrp", "doge", "updown")):
         return "crypto"
-    if "sport" in s or any(k in s for k in ("nba", "nfl", "nhl", "mlb", "ufc", "dota", "cs2", "soccer", "league", "tennis")):
+    if (
+        "sport" in s
+        or " vs " in s
+        or " vs. " in s
+        or any(
+            k in s
+            for k in (
+                "nba", "nfl", "nhl", "mlb", "ufc", "dota", "cs2", "soccer", "league", "tennis",
+                "atp", "wta", "challenger", "itf", "ncaab", "ncaa", "cfb", "epl", "bundesliga",
+                "laliga", "serie a", "ligue 1", "mls", "valorant", "esports", "map 1", "map 2",
+                "m15 ", "m25 ", "w15 ", "w25 ", "moneyline", "spread", "o/u ",
+            )
+        )
+    ):
         return "sports"
     if "econom" in s or "macro" in s or any(k in s for k in ("fed ", "fed-", "interest rate", "cpi", "inflation", "gdp", "recession", "tariff")):
         return "economics"

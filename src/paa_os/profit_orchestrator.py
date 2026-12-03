@@ -659,13 +659,42 @@ class DominusOptimizationSupervisor:
         events, and returns an authoritative supervision snapshot.
         """
         now_u = float(time.time() if now_ts is None else now_ts)
+        remote_snap_path = self.state_dir / "last_remote_kraken_snapshot.json"
+        local_st_path = self.data_dir / "live_harvester_state.json"
         remote_snap = self.probe_remote_kraken_snapshot() if sync_remote else _read_json_safe(
-            self.state_dir / "last_remote_kraken_snapshot.json", None
+            remote_snap_path, None
         )
 
-        local_st = _read_json_safe(self.data_dir / "live_harvester_state.json", {})
-        active_source = "remote_kraken_finland" if isinstance(remote_snap, dict) else "local_workspace_telemetry"
-        eff_st = remote_snap if isinstance(remote_snap, dict) else local_st
+        local_st = _read_json_safe(local_st_path, {})
+
+        def _snap_ts(obj: Any, path_obj: Path) -> float:
+            if isinstance(obj, dict):
+                for _tk in ("queried_at_utc", "fetched_at_utc", "updated_at_utc", "last_saved_utc"):
+                    _raw_t = obj.get(_tk)
+                    if _raw_t:
+                        _dt = parse_iso(str(_raw_t))
+                        if _dt is not None:
+                            return float(_dt.timestamp())
+            try:
+                if path_obj.exists():
+                    return float(path_obj.stat().st_mtime)
+            except Exception:
+                pass
+            return 0.0
+
+        use_remote = isinstance(remote_snap, dict)
+        if (
+            not sync_remote
+            and use_remote
+            and isinstance(local_st, dict)
+            and local_st.get("live_bankroll") is not None
+        ):
+            if _snap_ts(local_st, local_st_path) > _snap_ts(remote_snap, remote_snap_path) + 5.0:
+                use_remote = False
+
+        active_source = "remote_kraken_finland" if use_remote else "local_workspace_telemetry"
+        eff_st = remote_snap if use_remote else local_st
+        remote_ctx = remote_snap if use_remote else {}
 
         free_cash = _sf(eff_st.get("live_bankroll"), 263.941518)
         active_pos = eff_st.get("active_positions") if isinstance(eff_st.get("active_positions"), dict) else {}
@@ -710,7 +739,7 @@ class DominusOptimizationSupervisor:
                     emitted_events.append(ev)
 
         # Domain check 2: Root PID-1 supervisor timer vs user supervisor timer
-        if isinstance(remote_snap, dict):
+        if use_remote and isinstance(remote_snap, dict):
             user_units = remote_snap.get("user_units") or {}
             inactive_user = [u for u, st_u in user_units.items() if st_u != "active"]
             if inactive_user:
@@ -749,7 +778,7 @@ class DominusOptimizationSupervisor:
 
         # Domain check 4: Optimizer & Shadow Graduation Check
         opt_summary = PAAOptimizer(self.repo_root, self.data_dir).run_hourly_optimization()
-        if isinstance(remote_snap, dict):
+        if use_remote and isinstance(remote_snap, dict):
             opt_summary["live_bankroll_usd"] = round(free_cash, 2)
         for near_sl in opt_summary.get("near_grad8_zero_loss_sleeves") or []:
             sl_nm = str(near_sl.get("sleeve") or "")
@@ -769,7 +798,10 @@ class DominusOptimizationSupervisor:
                 if is_new:
                     emitted_events.append(ev)
 
-        ver_fin = (remote_snap or {}).get("verified_financial_performance") or {}
+        local_dash = {} if use_remote else (_read_json_safe(self.data_dir / "paa" / "paa_dashboard.json", {}) or {})
+        local_rq = {} if use_remote else (_read_json_safe(self.data_dir / "relayer_v2_quota_state.json", {}) or {})
+        ver_fin = (remote_ctx.get("verified_financial_performance") or {}) if use_remote else (local_dash.get("verified_financial_performance") or {})
+        mon_health = (remote_ctx.get("monitoring_health") or {}) if use_remote else (local_dash.get("monitoring_health") or {})
         sim_bench = ver_fin.get("simulated_non_cash_benchmarks") or {}
         est_cum_pnl = round(-105.4398 + (book_equity - 264.023528), 4)
 
@@ -777,14 +809,14 @@ class DominusOptimizationSupervisor:
             "observed_at_utc": datetime.fromtimestamp(now_u, tz=timezone.utc).isoformat(),
             "telemetry_source": active_source,
             "live_24x7_services_verified": bool(
-                isinstance(remote_snap, dict)
-                and all(v == "active" for v in (remote_snap.get("user_units") or {}).values())
+                use_remote
+                and all(v == "active" for v in (remote_ctx.get("user_units") or {}).values())
             ),
-            "user_units": (remote_snap or {}).get("user_units") or {},
-            "root_system_supervisor_timer": (remote_snap or {}).get("root_system_supervisor_timer", "unverified_local"),
-            "relayer_quota_state": (remote_snap or {}).get("relayer_quota_state") or {},
-            "clob_orders_cache_age_sec": (remote_snap or {}).get("clob_orders_cache_age_sec"),
-            "stage_g_certified_live_hours": _sf((remote_snap or {}).get("stage_g_certified_live_hours"), 90.88),
+            "user_units": remote_ctx.get("user_units") or {},
+            "root_system_supervisor_timer": remote_ctx.get("root_system_supervisor_timer", "unverified_local"),
+            "relayer_quota_state": (remote_ctx.get("relayer_quota_state") or {}) if use_remote else local_rq,
+            "clob_orders_cache_age_sec": remote_ctx.get("clob_orders_cache_age_sec"),
+            "stage_g_certified_live_hours": _sf(remote_ctx.get("stage_g_certified_live_hours"), 90.88),
             "financial_metrics_live_only": {
                 "free_cash_pusd": round(free_cash, 6),
                 "deployed_capital_usd": round(deployed_usd, 6),
@@ -794,11 +826,11 @@ class DominusOptimizationSupervisor:
                 "capital_utilization_pct": util_pct,
                 "active_positions_count": len(active_pos),
                 "closed_positions_count": int(eff_st.get("closed_positions_count") or len(local_st.get("closed_positions") or [])),
-                "realized_onchain_net_pnl_usd": est_cum_pnl if isinstance(remote_snap, dict) else _sf(ver_fin.get("realized_onchain_net_pnl_usd"), -105.4398),
+                "realized_onchain_net_pnl_usd": est_cum_pnl if use_remote else _sf(ver_fin.get("realized_onchain_net_pnl_usd"), est_cum_pnl),
                 "realized_fees_usd": _sf(ver_fin.get("realized_fees_usd"), 13.4072),
                 "risk_halt": bool(eff_st.get("risk_halt", False)),
                 "accounting_safeguard_active": bool(
-                    ((remote_snap or {}).get("monitoring_health") or {}).get("accounting_safeguard_active", False)
+                    mon_health.get("accounting_safeguard_active", False)
                 ),
                 "vm_hurdle_bps_per_hr": 0.0,
             },

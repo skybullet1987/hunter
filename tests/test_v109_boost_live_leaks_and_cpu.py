@@ -1391,22 +1391,29 @@ class TestV109BoostLiveLeaksAndCpu(unittest.TestCase):
             state_p = td_p / "alpha124_shadow_state.json"
             now_live = time.time()
 
-            def _run_emit(asset: str, sleeve: str, px: float, sz: float) -> bool:
+            def _run_emit(asset: str, sleeve: str, px: float, sz: float, vol24: float | None = None) -> bool:
                 dm = SimpleNamespace(_token_tick_sizes={}, _last_d1_live_emit_ts={}, single_scan=False)
+                bk_w_in = {
+                    "bids": [{"price": str(px), "size": str(sz)}],
+                    "asks": [{"price": f"{min(1.00, px + 0.01):.2f}", "size": "50"}],
+                    "minimum_tick_size": "0.01",
+                }
+                if vol24 is not None:
+                    bk_w_in["_s2_meta"] = {"volume24hr": vol24, "total_volume_usd": vol24}
                 return bool(
                     emit_single_leg_maker_lock_cand_impl(
                         dm,
                         sleeve_source=sleeve,
                         asset=asset,
-                        dedupe_key=f"K_{asset}_{px}_{sz}",
-                        pair_dedupe_key=f"PK_{asset}_{px}_{sz}",
+                        dedupe_key=f"K_{asset}_{px}_{sz}_{vol24}",
+                        pair_dedupe_key=f"PK_{asset}_{px}_{sz}_{vol24}",
                         token_id="tok_w",
                         opp_token_id="tok_o",
                         market_id="m1",
                         condition_id="0xc1",
                         side_label="UP",
                         display_label=f"{asset} 5m UP",
-                        bk_win={"bids": [{"price": str(px), "size": str(sz)}], "asks": [{"price": f"{min(1.00, px + 0.01):.2f}", "size": "50"}], "minimum_tick_size": "0.01"},
+                        bk_win=bk_w_in,
                         bk_opp={"bids": [{"price": "0.01", "size": "50"}], "asks": [{"price": "0.02", "size": "50"}]},
                         neg_risk=False,
                         close_ts=now_live + (25.0 if "S2" in sleeve else 600.0),
@@ -1431,8 +1438,10 @@ class TestV109BoostLiveLeaksAndCpu(unittest.TestCase):
             self.assertFalse(_run_emit("BTC", "S2_RTDS_EXACT_TWAP_INTEGRATOR", 0.98, 6500.0))  # $6,370 > $6,000 REJECT
             self.assertFalse(_run_emit("BTC", "S2_RTDS_EXACT_TWAP_INTEGRATOR", 0.99, 4000.0))  # $3,960 > $3,500 at $0.99 REJECT
             self.assertFalse(_run_emit("ZEC", "S2_RTDS_EXACT_TWAP_INTEGRATOR", 0.98, 1500.0))  # Tier-3 > $1,200 REJECT
-            self.assertTrue(_run_emit("BTC", "BOND1_UMA_RESOLUTION_CARRY", 0.98, 500.0))       # v11.0 BOND1 <=2h $490 <= $750 OK
-            self.assertFalse(_run_emit("BTC", "BOND1_UMA_RESOLUTION_CARRY", 0.98, 900.0))      # v11.0 BOND1 > $750 REJECT
+            # PCL-046 Track 3: unknown-volume BOND1 fails closed at $350; liquid ($6k vol) <=2h scales up to $750
+            self.assertFalse(_run_emit("BTC", "BOND1_UMA_RESOLUTION_CARRY", 0.98, 500.0))
+            self.assertTrue(_run_emit("BTC", "BOND1_UMA_RESOLUTION_CARRY", 0.98, 500.0, vol24=6000.0))
+            self.assertFalse(_run_emit("BTC", "BOND1_UMA_RESOLUTION_CARRY", 0.98, 900.0, vol24=6000.0))
 
     def test_23_s2_0985_above_25s_and_b2_0994_under_20m_guard(self) -> None:
         from src.polymarket_research.alpha_124_shadow_daemon import Alpha124ShadowDaemon, BarrierRungSpec
@@ -1994,7 +2003,10 @@ class TestV109BoostLiveLeaksAndCpu(unittest.TestCase):
         sp_far = SimpleNamespace(asset="BTC", end_ts=now_f + 420.0, up_token="tok_btc_far_u", down_token="tok_btc_far_d")
         d.twap_candles = {"near": sp_near, "far": sp_far}
         d._dormant_opps_path = Path("__nonexistent_dormant_test__.json")
-        with patch("src.polymarket_research.alpha_124_shadow_daemon.is_shadow_sleeve_quarantined", return_value=False):
+        with (
+            patch("src.polymarket_research.alpha_124_shadow_daemon.is_shadow_sleeve_quarantined", return_value=False),
+            patch.object(d, "_s2_bridge_scanning_enabled", return_value=True),
+        ):
             toks = d._desired_d1_ws_tokens(now_f, max_cap=100)
         self.assertIn("tok_btc_near_u", toks)
         self.assertNotIn("tok_btc_far_u", toks)

@@ -232,6 +232,8 @@ DEPLOY_MANIFEST: Tuple[str, ...] = (
     "src/polymarket_research/market_math_and_ticks.py",
     "src/polymarket_research/execution_control_plane.py",
     "src/polymarket_research/domain_b_rebate_maker_live.py",
+    "src/polymarket_research/tournament_graduation_evaluator.py",
+    "src/polymarket_research/graduated_tournament_live_executor.py",
     "src/polymarket_research/execute_approvals.py",
     "src/polymarket_research/monitor_live_trades.py",
     "src/polymarket_research/setup_polymarket_account.py",
@@ -266,6 +268,7 @@ DEPLOY_MANIFEST: Tuple[str, ...] = (
     "scripts/polymarket_telemetry_compactor.py",
     "scripts/evaluate_shadow_rewards_graduation.py",
     "scripts/auto_graduate_shadow_winners.py",
+    "scripts/barbell_shadow_arena.py",
     "scripts/shadow_rewards_arena.py",
     "scripts/verify_prod_runtime_contracts.py",
     "scripts/reload_production_daemons.py",
@@ -455,9 +458,24 @@ DEPLOY_MANIFEST: Tuple[str, ...] = (
     "tests/test_v124_multisport_sp2_endgame.py",
     "tests/test_v12_8_5_bond1_dispute_guards.py",
     "tests/test_tier5_adversarial_hardening.py",
+    "tests/test_pcl040_r0_funnel_bond1_r1_caps.py",
+    "tests/test_pcl041_tournament_auto_promotion_and_live_bridge.py",
+    "tests/test_pcl044_r0_fill_unblock_graduation_and_memory_caps.py",
+    "tests/test_pcl046_d1_unblock_and_v3_plumbing.py",
+    "tests/test_b2_resting_self_starvation_fix.py",
+    "tests/test_track3_bond1_queue_and_wall_churn.py",
+    "tests/test_outbid_churn_d1_freshness_v3_and_cpu.py",
+    "tests/test_sp2_fill_conversion_audit_fixes.py",
+    "tests/test_pcl047_ram_hardening.py",
+    "tests/test_s2_permanent_retirement.py",
+    "tests/test_t2c_pregrad_readiness_and_v3_fixes.py",
+    "tests/test_d1_live_probation_circuit_breaker.py",
+    "tests/test_t2b_pregrad_hardening_and_d1_forensics.py",
+    "tests/test_b2_fill_conversion_fixes.py",
+    "tests/test_sp2_bond1_velocity_and_order_version.py",
 )
 
-# v13.0 Tier-0 local Windows/dev deployed-model comprehensive QA gate (23 critical suites).
+# v13.0 Tier-0 local Windows/dev deployed-model comprehensive QA gate (25 critical suites).
 # Runs BEFORE upload in `run_apply` (solving the D-010 swapless remote-pytest blindspot).
 LOCAL_DEPLOYED_MODELS_QA_GATE: Tuple[str, ...] = (
     "tests/test_invariants_math_ticks_fees_sleeves.py",
@@ -484,6 +502,21 @@ LOCAL_DEPLOYED_MODELS_QA_GATE: Tuple[str, ...] = (
     "tests/test_pcl037_profit_maximization_and_leak_fixes.py",
     "tests/test_pcl038_boost_kkt_rotation_and_nav_scaling.py",
     "tests/test_tier5_adversarial_hardening.py",
+    "tests/test_pcl040_r0_funnel_bond1_r1_caps.py",
+    "tests/test_pcl041_tournament_auto_promotion_and_live_bridge.py",
+    "tests/test_pcl044_r0_fill_unblock_graduation_and_memory_caps.py",
+    "tests/test_pcl046_d1_unblock_and_v3_plumbing.py",
+    "tests/test_b2_resting_self_starvation_fix.py",
+    "tests/test_track3_bond1_queue_and_wall_churn.py",
+    "tests/test_outbid_churn_d1_freshness_v3_and_cpu.py",
+    "tests/test_sp2_fill_conversion_audit_fixes.py",
+    "tests/test_pcl047_ram_hardening.py",
+    "tests/test_s2_permanent_retirement.py",
+    "tests/test_t2c_pregrad_readiness_and_v3_fixes.py",
+    "tests/test_d1_live_probation_circuit_breaker.py",
+    "tests/test_t2b_pregrad_hardening_and_d1_forensics.py",
+    "tests/test_b2_fill_conversion_fixes.py",
+    "tests/test_sp2_bond1_velocity_and_order_version.py",
 )
 
 REMOTE_PYTEST_GATE: Tuple[str, ...] = tuple(
@@ -568,6 +601,7 @@ USER_SYSTEMD_TUNING_DROPINS: Dict[str, str] = {
         "CPUAffinity=\n"
         "Nice=10\n"
         "CPUWeight=40\n"
+        "CPUQuota=40%\n"
         "IOWeight=100\n"
         "MemoryHigh=850M\n"
         "MemoryMax=1050M\n"

@@ -324,6 +324,9 @@ class NbaOutcomeLeg:
     threshold: float
     fee_rate: float = 0.0
     fee_exponent: float = 1.0
+    volume_24h_usd: Optional[float] = None
+    total_volume_usd: Optional[float] = None
+    order_version: Optional[int] = None
 
 
 @dataclass
@@ -1083,6 +1086,27 @@ def _is_half_integer(val: float) -> bool:
     return abs(scaled - round(scaled)) < 1e-4 and (int(round(scaled)) % 2 == 1)
 
 
+def _extract_gamma_vol_pair(m: Dict[str, Any]) -> Tuple[Optional[float], Optional[float]]:
+    """Extracts Gamma (volume_24h_usd, total_volume_usd) preserving explicit 0.0 and None when absent."""
+    vol24: Optional[float] = None
+    for k24 in ("volume24hr", "volume_24h_usd", "volume_24hr"):
+        if k24 in m and m.get(k24) not in (None, ""):
+            try:
+                vol24 = max(0.0, float(m.get(k24)))
+                break
+            except (TypeError, ValueError):
+                pass
+    tot_vol: Optional[float] = None
+    for kt in ("volumeNum", "volume", "total_volume_usd"):
+        if kt in m and m.get(kt) not in (None, ""):
+            try:
+                tot_vol = max(0.0, float(m.get(kt)))
+                break
+            except (TypeError, ValueError):
+                pass
+    return vol24, tot_vol
+
+
 def parse_nba_zero_fee_event(ev: Dict[str, Any], now_ts: Optional[float] = None) -> Optional[NbaGameSpec]:
     """
     Parses a full-game `zero_fees` NBA event (`nba-2026`) into canonical margin & total dominance legs.
@@ -1130,6 +1154,16 @@ def parse_nba_zero_fee_event(ev: Dict[str, Any], now_ts: Optional[float] = None)
         return None
     settle_est_ts = max(tip_ts + 3.25 * 3600.0, now + 1800.0)
 
+    def _infer_nba_ov(mkt_obj: Dict[str, Any]) -> Optional[int]:
+        try:
+            from src.polymarket_research.polymarket_live_executor import infer_market_order_version as _infer_ov_nba
+            ov_v = _infer_ov_nba(mkt_obj)
+            return int(ov_v) if ov_v in (2, 3) else None
+        except Exception:
+            return None
+
+    ml_v24, ml_tv = _extract_gamma_vol_pair(ml_mkt)
+    ml_ov = _infer_nba_ov(ml_mkt)
     margin_legs: List[NbaOutcomeLeg] = [
         NbaOutcomeLeg(
             market_id=str(ml_mkt.get("id") or ""),
@@ -1144,6 +1178,9 @@ def parse_nba_zero_fee_event(ev: Dict[str, Any], now_ts: Optional[float] = None)
             threshold=0.0,
             fee_rate=ml_fr,
             fee_exponent=ml_fe,
+            volume_24h_usd=ml_v24,
+            total_volume_usd=ml_tv,
+            order_version=ml_ov,
         ),
         NbaOutcomeLeg(
             market_id=str(ml_mkt.get("id") or ""),
@@ -1158,6 +1195,9 @@ def parse_nba_zero_fee_event(ev: Dict[str, Any], now_ts: Optional[float] = None)
             threshold=0.0,
             fee_rate=ml_fr,
             fee_exponent=ml_fe,
+            volume_24h_usd=ml_v24,
+            total_volume_usd=ml_tv,
+            order_version=ml_ov,
         ),
     ]
     total_legs: List[NbaOutcomeLeg] = []
@@ -1184,6 +1224,8 @@ def parse_nba_zero_fee_event(ev: Dict[str, Any], now_ts: Optional[float] = None)
         if any(bad in q_str.lower() for bad in ("1h ", "2h ", "1q ", "2q ", "3q ", "4q ", "half", "quarter")):
             continue
 
+        m_v24, m_tv = _extract_gamma_vol_pair(m)
+        m_ov = _infer_nba_ov(m)
         if smt == "spreads":
             m_sp = _SPREAD_FAV_RE.search(q_str)
             if not m_sp:
@@ -1196,12 +1238,12 @@ def parse_nba_zero_fee_event(ev: Dict[str, Any], now_ts: Optional[float] = None)
             out0, out1 = _norm_team(outs[0]), _norm_team(outs[1])
             if fav_team == norm_a and out0 == norm_a and out1 == norm_b:
                 # idx 0 = team_a -k_abs (wins iff M > +k_abs); idx 1 = team_b +k_abs (wins iff M < +k_abs)
-                margin_legs.append(NbaOutcomeLeg(str(m.get("id") or ""), str(m.get("conditionId") or ""), "spreads", toks[0], toks[1], 0, "YES", f"{team_a} -{k_abs:g}", "GT", k_abs, fr, fe))
-                margin_legs.append(NbaOutcomeLeg(str(m.get("id") or ""), str(m.get("conditionId") or ""), "spreads", toks[1], toks[0], 1, "NO", f"{team_b} +{k_abs:g}", "LT", k_abs, fr, fe))
+                margin_legs.append(NbaOutcomeLeg(str(m.get("id") or ""), str(m.get("conditionId") or ""), "spreads", toks[0], toks[1], 0, "YES", f"{team_a} -{k_abs:g}", "GT", k_abs, fr, fe, volume_24h_usd=m_v24, total_volume_usd=m_tv, order_version=m_ov))
+                margin_legs.append(NbaOutcomeLeg(str(m.get("id") or ""), str(m.get("conditionId") or ""), "spreads", toks[1], toks[0], 1, "NO", f"{team_b} +{k_abs:g}", "LT", k_abs, fr, fe, volume_24h_usd=m_v24, total_volume_usd=m_tv, order_version=m_ov))
             elif fav_team == norm_b and out0 == norm_b and out1 == norm_a:
                 # idx 0 = team_b -k_abs (wins iff M < -k_abs); idx 1 = team_a +k_abs (wins iff M > -k_abs)
-                margin_legs.append(NbaOutcomeLeg(str(m.get("id") or ""), str(m.get("conditionId") or ""), "spreads", toks[0], toks[1], 0, "YES", f"{team_b} -{k_abs:g}", "LT", -k_abs, fr, fe))
-                margin_legs.append(NbaOutcomeLeg(str(m.get("id") or ""), str(m.get("conditionId") or ""), "spreads", toks[1], toks[0], 1, "NO", f"{team_a} +{k_abs:g}", "GT", -k_abs, fr, fe))
+                margin_legs.append(NbaOutcomeLeg(str(m.get("id") or ""), str(m.get("conditionId") or ""), "spreads", toks[0], toks[1], 0, "YES", f"{team_b} -{k_abs:g}", "LT", -k_abs, fr, fe, volume_24h_usd=m_v24, total_volume_usd=m_tv, order_version=m_ov))
+                margin_legs.append(NbaOutcomeLeg(str(m.get("id") or ""), str(m.get("conditionId") or ""), "spreads", toks[1], toks[0], 1, "NO", f"{team_a} +{k_abs:g}", "GT", -k_abs, fr, fe, volume_24h_usd=m_v24, total_volume_usd=m_tv, order_version=m_ov))
 
         elif smt == "totals":
             raw_line = m.get("line")
@@ -1211,8 +1253,8 @@ def parse_nba_zero_fee_event(ev: Dict[str, Any], now_ts: Optional[float] = None)
             if t_line <= 50.0 or not _is_half_integer(t_line):
                 continue
             if _norm_team(outs[0]) == "over" and _norm_team(outs[1]) == "under":
-                total_legs.append(NbaOutcomeLeg(str(m.get("id") or ""), str(m.get("conditionId") or ""), "totals", toks[0], toks[1], 0, "YES", f"Over {t_line:g}", "OVER", t_line, fr, fe))
-                total_legs.append(NbaOutcomeLeg(str(m.get("id") or ""), str(m.get("conditionId") or ""), "totals", toks[1], toks[0], 1, "NO", f"Under {t_line:g}", "UNDER", t_line, fr, fe))
+                total_legs.append(NbaOutcomeLeg(str(m.get("id") or ""), str(m.get("conditionId") or ""), "totals", toks[0], toks[1], 0, "YES", f"Over {t_line:g}", "OVER", t_line, fr, fe, volume_24h_usd=m_v24, total_volume_usd=m_tv, order_version=m_ov))
+                total_legs.append(NbaOutcomeLeg(str(m.get("id") or ""), str(m.get("conditionId") or ""), "totals", toks[1], toks[0], 1, "NO", f"Under {t_line:g}", "UNDER", t_line, fr, fe, volume_24h_usd=m_v24, total_volume_usd=m_tv, order_version=m_ov))
 
     return NbaGameSpec(
         event_id=str(ev.get("id") or ""),

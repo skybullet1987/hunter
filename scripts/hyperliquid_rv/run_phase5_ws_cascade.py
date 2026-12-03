@@ -174,7 +174,12 @@ async def _run_daemon(args: argparse.Namespace) -> int:
         chunk = min(float(args.chunk_sec), rem) if rem < float("inf") else float(args.chunk_sec)
         if chunk <= 0.1:
             break
-        await ws_client.run_for_duration(subs, duration_sec=chunk, on_raw_message=_on_msg)
+        try:
+            await ws_client.run_for_duration(subs, duration_sec=chunk, on_raw_message=_on_msg)
+        except Exception as exc:
+            print(f"[phase5_ws] Transient WS/network error ({type(exc).__name__}): {exc}; retrying in 15s ...", flush=True)
+            await asyncio.sleep(min(15.0, max(1.0, chunk)))
+            continue
 
         # Force flush + final eval at end of each chunk
         now_ms = int(time.time() * 1000)

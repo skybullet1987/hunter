@@ -89,8 +89,8 @@ class ForwardSoakConfig:
     carry_hold_hours: int = 48
     min_24h_vol_usd: float = 2_400_000.0
     max_testnet_spread_bps: float = 120.0
-    alo_entry_wait_sec: float = 18.0
-    alo_exit_wait_sec: float = 10.0
+    alo_entry_wait_sec: float = 45.0
+    alo_exit_wait_sec: float = 15.0
     max_drawdown_halt_pct: float = 15.0
     shadow_equity_usd: float = 600.0
     mainnet_info_url: str = f"{MAINNET_API_URL}/info"
@@ -327,9 +327,11 @@ class Phase3ForwardSoakController:
         testnet_info_client: Optional[InfoClient] = None,
         sleep_fn: Callable[[float], None] = time.sleep,
         repo_root: Optional[Path] = None,
+        coordinator: Optional[Any] = None,
     ) -> None:
         self.cfg = cfg
         self.repo_root = Path(repo_root) if repo_root else Path(__file__).resolve().parents[3]
+        self.coordinator = coordinator
         self.account_address = str(account_address or "").strip()
         self.signer = signer
         self.execute_testnet = bool(execute_testnet)
@@ -377,6 +379,10 @@ class Phase3ForwardSoakController:
         _atomic_write_json(self.state_path, self.state)
 
     def is_halted(self) -> tuple[bool, str]:
+        if self.coordinator is not None:
+            c_halt, c_reason = self.coordinator.is_halted()
+            if c_halt:
+                return True, f"coordinator:{c_reason}"
         if self.halt_path.is_file():
             try:
                 h = json.loads(self.halt_path.read_text(encoding="utf-8"))
@@ -1221,6 +1227,8 @@ class Phase3ForwardSoakController:
                 }
                 self.state["closed_trades"].append(rec)
                 closed_this_cycle.append(rec)
+                if self.coordinator is not None:
+                    self.coordinator.release_slot(str(slot["slot_id"]), realized_pnl_usd=sh_net, now_ms=now_ms)
                 self.journal.append({"type": "PHASE3_SLOT_CLOSED", "ts_ms": now_ms, **rec})
             else:
                 remaining_slots.append(slot)
@@ -1286,6 +1294,18 @@ class Phase3ForwardSoakController:
                     if lc in used_coins or sc in used_coins:
                         continue
                     slot_id = f"p3s-{latest_bar_ts}-{lc}-{sc}"
+                    if self.coordinator is not None:
+                        alloc = self.coordinator.request_slot_allocation(
+                            engine_id="engine1_hourly",
+                            slot_id=slot_id,
+                            slot_type="cascade",
+                            target_weights={lc: 0.5, sc: -0.5},
+                            requested_notional_usd=slot_ntl,
+                            equity_usd=sizing_eq,
+                            now_ms=now_ms,
+                        )
+                        if not alloc.approved:
+                            continue
                     t_res: dict[str, Any] = {"executed": False, "reason": "shadow_only"}
                     if executor is not None:
                         t_res = self._execute_testnet_entry_pair(
@@ -1385,6 +1405,19 @@ class Phase3ForwardSoakController:
                     longs_c = [k for k, v in norm_w.items() if v > 0.0]
                     shorts_c = [k for k, v in norm_w.items() if v < 0.0]
                     slot_id = f"p5c-{latest_bar_ts}-{active_carry_target.pair_id}"
+                    if self.coordinator is not None:
+                        alloc_c = self.coordinator.request_slot_allocation(
+                            engine_id="engine1_hourly",
+                            slot_id=slot_id,
+                            slot_type="carry_overlay",
+                            target_weights=norm_w,
+                            requested_notional_usd=carry_ntl,
+                            equity_usd=sizing_eq,
+                            now_ms=now_ms,
+                        )
+                        if not alloc_c.approved:
+                            safe_basket = False
+                if safe_basket and min_leg_ok:
                     t_res = {"executed": False, "reason": "shadow_only"}
                     if executor is not None:
                         t_res = self._execute_testnet_entry_basket(

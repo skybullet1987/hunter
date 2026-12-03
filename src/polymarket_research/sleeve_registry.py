@@ -41,7 +41,37 @@ DOMAIN_B_REBATE_MAKER_SLEEVES: FrozenSet[str] = frozenset(
     }
 )
 
-# 4. Managed R1 + Fam L + Domain B Bounded-Risk Sleeves (non-zero bounded stop-loss variance expected)
+# 3b. Graduated Shadow Tournament Live Sleeves (Barbell Wave B + Directional Alpha P3/P1;
+#     strictly default-OFF until auto-graduated, bounded 3%->5% NAV canary clip, isolated UTC breaker)
+BARBELL_TRACK_TO_LIVE_SLEEVE = {
+    "T2B_SPORTS_SHARP_ANCHOR": "BARBELL_T2B_SPORTS_SHARP",
+    "T2C_DERIBIT_IV_AND_MACRO_LADDERS": "BARBELL_T2C_DERIBIT_IV",
+    "T2D_MENTIONS_AND_HAWKES_COUNTS": "BARBELL_T2D_MENTIONS_HAWKES",
+    "S4A_DISPUTED_COMPLETE_SET_MERGE": "BARBELL_S4A_DISPUTED_MERGE",
+    "T2E_EQUITY_COMMODITY_IV_NO": "BARBELL_T2E_EQUITY_IV",
+    "T2G_ALTCOIN_CONSERVATIVE_VOL_NO": "BARBELL_T2G_ALTCOIN_IV",
+    "T3A_GLOBAL_ENSEMBLE_WEATHER_NO": "BARBELL_T3A_GLOBAL_WEATHER_NO",
+    "T3C_SIBLING_LIQUIDITY_VACUUM": "BARBELL_T3C_LIQ_VACUUM",
+    "T3E_LIVE_METAR_WEATHER_LOCK": "BARBELL_T3E_METAR_LOCK",
+    "T4A_CRYPTO_RANGE_VS_ABOVE_PARITY": "BARBELL_T4A_RANGE_PARITY",
+    "T4B_STRIKE_LADDER_CONVEXITY_RV": "BARBELL_T4B_CONVEXITY_RV",
+    "T4C_MIDRANGE_DERIBIT_IV_SKEW": "BARBELL_T4C_DERIBIT_SKEW",
+    "T4D_FAVORITE_LONGSHOT_BIAS_NO": "BARBELL_T4D_FLB_NO",
+    "T4E_SPORTS_HEAVY_FAV_MAKER": "BARBELL_T4E_SPORTS_HFAV",
+    "T4F_LIVE_SCOREBOARD_WINPROB": "BARBELL_T4F_LIVE_WINPROB",
+    "T4G_ESPORTS_BO3_MATH_RV": "BARBELL_T4G_ESPORTS_BO3",
+    "T4H_KALSHI_ORACLE_LAG": "BARBELL_T4H_KALSHI_LAG",
+    "T4I_CLOSING_HOUR_DRIFT": "BARBELL_T4I_CLOSING_DRIFT",
+}
+DIRECTIONAL_SLEEVE_TO_LIVE_SLEEVE = {
+    "P3_LIQUIDITY_SHOCK_SNAPBACK__HOLD": "DIR_P3_LIQUIDITY_SHOCK_HOLD",
+    "P1_SHORT_OVERREACTION_REVERSION__HOLD": "DIR_P1_SHORT_OVERREACTION_HOLD",
+}
+GRADUATED_BARBELL_SLEEVES: FrozenSet[str] = frozenset(BARBELL_TRACK_TO_LIVE_SLEEVE.values())
+GRADUATED_DIRECTIONAL_SLEEVES: FrozenSet[str] = frozenset(DIRECTIONAL_SLEEVE_TO_LIVE_SLEEVE.values())
+GRADUATED_TOURNAMENT_SLEEVES: FrozenSet[str] = GRADUATED_BARBELL_SLEEVES | GRADUATED_DIRECTIONAL_SLEEVES
+
+# 4. Managed R1 + Fam L + Domain B Bounded-Risk Sleeves (disjoint from GRADUATED_TOURNAMENT_SLEEVES)
 R1_AND_FAML_MANAGED_SLEEVES: FrozenSet[str] = (
     GUARDED_R1_CANARY_SLEEVES
     | FAML_LIQUIDITY_REWARDS_SLEEVES
@@ -59,7 +89,7 @@ LEGACY_BOUNDED_CANARY_SLEEVES: FrozenSet[str] = frozenset(
 )
 
 MANAGED_BOUNDED_RISK_SLEEVES: FrozenSet[str] = (
-    R1_AND_FAML_MANAGED_SLEEVES | LEGACY_BOUNDED_CANARY_SLEEVES
+    R1_AND_FAML_MANAGED_SLEEVES | LEGACY_BOUNDED_CANARY_SLEEVES | GRADUATED_TOURNAMENT_SLEEVES
 )
 
 # 5. Retired / Hard-Blocked Directional R2 Sleeves (NEVER live under RISKLESS_PAA)
@@ -189,16 +219,21 @@ def is_guarded_r1_sleeve(sleeve: Any) -> bool:
     return normalize_sleeve_id(sleeve) in GUARDED_R1_CANARY_SLEEVES
 
 
+def is_graduated_tournament_sleeve(sleeve: Any) -> bool:
+    return normalize_sleeve_id(sleeve) in GRADUATED_TOURNAMENT_SLEEVES
+
+
 def is_managed_bounded_risk_sleeve(sleeve: Any) -> bool:
-    """Returns True for R1 / Fam L / Domain B sleeves with explicit bounded stop-loss variance."""
-    return normalize_sleeve_id(sleeve) in MANAGED_BOUNDED_RISK_SLEEVES
+    """Returns True for R1 / Fam L / Domain B / Graduated Tournament sleeves with bounded stop-loss variance."""
+    sl = normalize_sleeve_id(sleeve)
+    return sl in MANAGED_BOUNDED_RISK_SLEEVES or sl in GRADUATED_TOURNAMENT_SLEEVES
 
 
 def is_pure_r0_sleeve(sleeve: Any) -> bool:
     sl = normalize_sleeve_id(sleeve)
     if sl in PURE_R0_CORE_SLEEVES:
         return True
-    if sl in MANAGED_BOUNDED_RISK_SLEEVES or sl in RETIRED_DIRECTIONAL_SLEEVES:
+    if sl in MANAGED_BOUNDED_RISK_SLEEVES or sl in GRADUATED_TOURNAMENT_SLEEVES or sl in RETIRED_DIRECTIONAL_SLEEVES:
         return False
     return False
 
@@ -208,6 +243,8 @@ def classify_sleeve_regime(sleeve: Any) -> str:
     sl = normalize_sleeve_id(sleeve)
     if sl in DOMAIN_B_REBATE_MAKER_SLEEVES:
         return "DOMAIN_B_REBATE"
+    if sl in GRADUATED_TOURNAMENT_SLEEVES:
+        return "GRADUATED_TOURNAMENT"
     if sl in FAML_LIQUIDITY_REWARDS_SLEEVES:
         return "FAML_LP"
     if sl in GUARDED_R1_CANARY_SLEEVES:

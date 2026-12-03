@@ -9,8 +9,8 @@ Environment="PYTHONPATH=/home/skybullet1987/quant_pipeline"
 Environment="PYTHONDONTWRITEBYTECODE=1"
 Environment="PYTHONUNBUFFERED=1"
 Environment="MALLOC_ARENA_MAX=2"
-Environment="MALLOC_MMAP_THRESHOLD_=65536"
-Environment="MALLOC_TRIM_THRESHOLD_=65536"
+Environment="MALLOC_MMAP_THRESHOLD_=16384"
+Environment="MALLOC_TRIM_THRESHOLD_=32768"
 Environment="PATH=/home/skybullet1987/.local/bin:/home/skybullet1987/quant_pipeline/venv/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 Nice=15
 CPUWeight=25
@@ -21,4 +21,4 @@ MemoryMax=384M
 MemorySwapMax=0
 OOMScoreAdjust=550
 TimeoutStartSec=840
-ExecStart=/home/skybullet1987/quant_pipeline/venv/bin/python -u scripts/run_dominus_full_throttle.py --cycles 2 --emit-harvester-candidates
+ExecStart=/home/skybullet1987/quant_pipeline/venv/bin/python -u scripts/run_dominus_full_throttle.py --cycles 2 --emit-harvester-candidates --max-gamma-pages 350 --max-events 350 --max-book-tokens-discovery 750 --max-book-tokens-fast 450 --cold-rotation-tokens 150

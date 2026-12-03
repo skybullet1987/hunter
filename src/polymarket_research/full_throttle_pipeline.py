@@ -1672,13 +1672,56 @@ class DormantOpportunityStore:
                 tl_key = "_".join(sorted(ent_tids))
                 if tl_key not in seen_2l_keys:
                     seen_2l_keys.add(tl_key)
+                    _tl_mids = [str(m or "").strip() for m in ent.market_ids if str(m or "").strip()][:2]
+                    _tl_bk0 = bks_map.get(ent_tids[0])
+                    _tl_bk1 = bks_map.get(ent_tids[1])
+                    _tl_mm0 = meta_map.get(_tl_mids[0]) or {} if len(_tl_mids) >= 1 else {}
+                    _tl_mm1 = meta_map.get(_tl_mids[1]) or {} if len(_tl_mids) >= 2 else {}
+                    _tl_exp = 0.0
+                    for _mm_tl in (_tl_mm0, _tl_mm1):
+                        _ed_tl = str(_mm_tl.get("endDate") or "").strip()
+                        if _ed_tl:
+                            try:
+                                _ts_tl = datetime.fromisoformat(_ed_tl.replace("Z", "+00:00")).timestamp()
+                                _tl_exp = max(_tl_exp, _ts_tl)
+                            except Exception:
+                                pass
+                    _tl_fam = str(getattr(ent, "family_code", "") or "").strip().upper()
+                    _tl_sleeve = (
+                        "CAL1_DEADLINE_SURVIVAL_AND_SCALAR_LADDER_BOX"
+                        if _tl_fam == "E"
+                        else ("B3_BARRIER_MONO_BOX" if _tl_fam == "F" else ("M3_LADDER_MONO_BOX" if _tl_fam == "M" else "COND1_MACRO_PARTITION_BOX"))
+                    )
                     two_leg_box_specs.append(
                         {
                             "candidate_id": str(ent.candidate_id),
-                            "family_code": str(getattr(ent, "family_code", "") or ""),
+                            "family_code": _tl_fam,
                             "sub_type": str(getattr(ent, "sub_type", "") or ""),
-                            "market_ids": [str(m or "").strip() for m in ent.market_ids if str(m or "").strip()],
+                            "sleeve_source": _tl_sleeve,
+                            "market_ids": _tl_mids,
+                            "condition_ids": [
+                                str(getattr(_tl_bk0, "condition_id", "") or _tl_mm0.get("conditionId") or ""),
+                                str(getattr(_tl_bk1, "condition_id", "") or _tl_mm1.get("conditionId") or ""),
+                            ],
+                            "event_id": str(ent.event_ids[0]) if getattr(ent, "event_ids", None) else str(_tl_mm0.get("event_id") or ""),
                             "token_ids": ent_tids,
+                            "sides": [
+                                str(getattr(_tl_bk0, "outcome_label", "") or "YES").strip().upper()[:8],
+                                str(getattr(_tl_bk1, "outcome_label", "") or "NO").strip().upper()[:8],
+                            ],
+                            "fee_rates": [
+                                round(float(getattr(_tl_bk0, "fee_rate_bps", 0.0) or 0.0) / 10_000.0, 6),
+                                round(float(getattr(_tl_bk1, "fee_rate_bps", 0.0) or 0.0) / 10_000.0, 6),
+                            ],
+                            "fee_exponents": [
+                                float(getattr(_tl_bk0, "fee_exponent", 1.0) or 1.0),
+                                float(getattr(_tl_bk1, "fee_exponent", 1.0) or 1.0),
+                            ],
+                            "neg_risks": [
+                                bool(getattr(_tl_bk0, "neg_risk", False) or _tl_mm0.get("negRisk")),
+                                bool(getattr(_tl_bk1, "neg_risk", False) or _tl_mm1.get("negRisk")),
+                            ],
+                            "expiry_ts": round(_tl_exp, 3) if _tl_exp > 0.0 else 0.0,
                             "gap_bps": round(float(ent.gap_to_breakeven_bps), 2),
                         }
                     )
@@ -1980,34 +2023,53 @@ class DormantOpportunityStore:
         }
 
 
+_DORMANT_FAST_RESCAN_CACHE: Dict[str, Tuple[int, int, float, Tuple[str, ...]]] = {}
+
+
 def load_dormant_fast_rescan_tokens(
     max_age_sec: float = 1800.0,
     *,
     path: Optional[Path] = None,
     now_ts: Optional[float] = None,
 ) -> List[str]:
-    """Loads exported dormant fast-rescan token IDs if present and younger than `max_age_sec`."""
+    """Loads exported dormant fast-rescan token IDs if present and younger than `max_age_sec`.
+
+    PCL-044: Memoizes parsed tokens by `(path, mtime_ns, size)` so 1 Hz harvester loops do not
+    re-allocate and parse the ~417 KB JSON file on every tick.
+    """
     target = Path(path) if path is not None else Path("data/polymarket/dormant_fast_rescan_tokens.json")
-    if not target.exists():
+    try:
+        st = target.stat()
+    except OSError:
         return []
+    now_f = float(time.time() if now_ts is None else now_ts)
+    cache_key = str(target)
+    cached = _DORMANT_FAST_RESCAN_CACHE.get(cache_key)
+    if cached is not None and cached[0] == st.st_mtime_ns and cached[1] == st.st_size:
+        if (now_f - cached[2]) > max(0.0, float(max_age_sec)):
+            return []
+        return list(cached[3])
     try:
         raw_bytes = target.read_bytes()
         doc = _loads_json_bytes(raw_bytes)
         if not isinstance(doc, Mapping):
             return []
-        now_f = float(time.time() if now_ts is None else now_ts)
         updated_raw = doc.get("updated_at_unix")
         updated_ts = (
             float(updated_raw)
             if isinstance(updated_raw, (int, float)) and not isinstance(updated_raw, bool) and math.isfinite(float(updated_raw))
-            else float(target.stat().st_mtime)
+            else float(st.st_mtime)
         )
-        if (now_f - updated_ts) > max(0.0, float(max_age_sec)):
-            return []
         raw_tids = doc.get("token_ids") or ()
         if not isinstance(raw_tids, (list, tuple)):
             return []
-        return [str(x).strip() for x in dict.fromkeys(str(t).strip() for t in raw_tids) if x]
+        parsed = tuple(str(x).strip() for x in dict.fromkeys(str(t).strip() for t in raw_tids) if x)
+        if len(_DORMANT_FAST_RESCAN_CACHE) >= 16 and cache_key not in _DORMANT_FAST_RESCAN_CACHE:
+            _DORMANT_FAST_RESCAN_CACHE.pop(next(iter(_DORMANT_FAST_RESCAN_CACHE)), None)
+        _DORMANT_FAST_RESCAN_CACHE[cache_key] = (st.st_mtime_ns, st.st_size, updated_ts, parsed)
+        if (now_f - updated_ts) > max(0.0, float(max_age_sec)):
+            return []
+        return list(parsed)
     except Exception:
         return []
 
@@ -3339,8 +3401,25 @@ class HarvesterCandidateBridge:
             nrm_b = str(meta_b.get("negRiskMarketID") or meta_b.get("neg_risk_market_id") or "").strip().lower()
             hex_a = nrm_a[2:] if nrm_a.startswith("0x") else nrm_a
             hex_b = nrm_b[2:] if nrm_b.startswith("0x") else nrm_b
-            qi_a = meta_a.get("questionIndex")
-            qi_b = meta_b.get("questionIndex")
+            def _resolve_nr_qidx(meta_nr: Mapping[str, Any], expected_nrm_hex: str) -> Optional[int]:
+                raw_qi = meta_nr.get("questionIndex")
+                if raw_qi is not None:
+                    try:
+                        iv = int(raw_qi)
+                        return iv if iv >= 0 else None
+                    except Exception:
+                        pass
+                qid_s = str(meta_nr.get("questionID") or meta_nr.get("questionId") or "").strip().lower()
+                q_hex = qid_s[2:] if qid_s.startswith("0x") else qid_s
+                if len(q_hex) == 64 and len(expected_nrm_hex) == 64 and q_hex[:62] == expected_nrm_hex[:62]:
+                    try:
+                        return int(q_hex[62:], 16)
+                    except Exception:
+                        return None
+                return None
+
+            qi_a = _resolve_nr_qidx(meta_a, hex_a)
+            qi_b = _resolve_nr_qidx(meta_b, hex_b)
             tid0_nr = str(getattr(buy_legs[0], "instrument_id", ""))
             tid1_nr = str(getattr(buy_legs[1], "instrument_id", ""))
             lbl0_nr = str(getattr(buy_legs[0], "label", "") or (books[tid0_nr].outcome_label if tid0_nr in books else "")).strip().upper()
@@ -3608,6 +3687,13 @@ class HarvesterCandidateBridge:
             return None, "JIT_BOOK_REVERIFY_MISSING_DEPTH"
         bb_v = float(win_bk.bids[0].price)
         l1_usd = bb_v * float(win_bk.bids[0].size)
+        wall_0999_usd = sum(
+            float(lv.price) * float(lv.size)
+            for lv in win_bk.bids
+            if float(lv.price) >= 0.9985 - 1e-9 and float(lv.size) > 0.0
+        )
+        if max_bid_cap < 0.9985 - 1e-9 and wall_0999_usd > 15.0:
+            return None, "JIT_BOOK_REVERIFY_0999_WALL"
         ob_v = float(opp_bk.bids[0].price) if opp_bk.bids else 0.0
         ba_v = float(win_bk.asks[0].price) if win_bk.asks else 1.0
         if not (min_bid_floor <= bb_v <= max_bid_cap) or ob_v > max_opp_bid or l1_usd < 5.0:
@@ -4499,6 +4585,14 @@ class HarvesterCandidateBridge:
                 )
                 px0 = float(le0.worst_limit_price) if (le0 and le0.worst_limit_price > 0) else float(bk0.asks[0].price)
                 px1 = float(le1.worst_limit_price) if (le1 and le1.worst_limit_price > 0) else float(bk1.asks[0].price)
+                _qi0_em = m0_meta.get("questionIndex")
+                if _qi0_em is None:
+                    _q0h = str(m0_meta.get("questionID") or m0_meta.get("questionId") or "").strip().lower().replace("0x", "")
+                    _qi0_em = int(_q0h[62:], 16) if len(_q0h) == 64 else 0
+                _qi1_em = m1_meta.get("questionIndex")
+                if _qi1_em is None:
+                    _q1h = str(m1_meta.get("questionID") or m1_meta.get("questionId") or "").strip().lower().replace("0x", "")
+                    _qi1_em = int(_q1h[62:], 16) if len(_q1h) == 64 else 1
                 cand_dict = {
                     **base_common,
                     "convert_mode": "NR2_PURE_CASH_CONVERT",
@@ -4509,7 +4603,7 @@ class HarvesterCandidateBridge:
                             "token_id": str(lg0.instrument_id),
                             "market_id": str(bk0.market_id),
                             "condition_id": str(bk0.condition_id or m0_meta.get("conditionId") or ""),
-                            "question_index": int(m0_meta.get("questionIndex") or 0),
+                            "question_index": int(_qi0_em),
                             "label": str(getattr(lg0, "label", "") or bk0.outcome_label or "NO_0")[:48],
                             "limit_price": round(px0, 4),
                             "fee_rate": round(float(bk0.fee_rate_bps) / 10_000.0, 6),
@@ -4519,7 +4613,7 @@ class HarvesterCandidateBridge:
                             "token_id": str(lg1.instrument_id),
                             "market_id": str(bk1.market_id),
                             "condition_id": str(bk1.condition_id or m1_meta.get("conditionId") or ""),
-                            "question_index": int(m1_meta.get("questionIndex") or 1),
+                            "question_index": int(_qi1_em),
                             "label": str(getattr(lg1, "label", "") or bk1.outcome_label or "NO_1")[:48],
                             "limit_price": round(px1, 4),
                             "fee_rate": round(float(bk1.fee_rate_bps) / 10_000.0, 6),
@@ -4636,6 +4730,11 @@ class HarvesterCandidateBridge:
                 and self.candidates_jsonl_path.resolve().parent == self.live_harvester_state_path.resolve().parent
             )
             _ft_gov_b1_cap = 0.998
+            _rb_ft_g: Dict[str, Any] = {}
+            from src.polymarket_research.riskless_protocol_v2_expansion import (
+                classify_market_rule_dispute_risk as _ft_classify_dispute_risk,
+                resolve_sll_effective_join_queue_cap_usd as _ft_resolve_join_q_cap,
+            )
             if _is_live_prod_ft:
                 try:
                     from src.polymarket_research.holistic_strategy_governance import GLOBAL_GOVERNANCE_MANAGER
@@ -4647,6 +4746,7 @@ class HarvesterCandidateBridge:
                     )
                 except Exception:
                     _ft_gov_b1_cap = 0.998
+                    _rb_ft_g = {}
                 try:
                     if (time.time() - float(self.live_harvester_state_path.stat().st_mtime)) <= 900.0:
                         from src.polymarket_research.riskless_protocol_v2_expansion import extract_canonical_event_keys
@@ -4726,10 +4826,14 @@ class HarvesterCandidateBridge:
                     bk1_u = books.get(toks_u[1])
                     if bk0_u is None or bk1_u is None:
                         continue
+                    _risk_ft_u = _ft_classify_dispute_risk(m)
+                    _disp_risk_ft = bool(_risk_ft_u.get("dispute_risk"))
                     max_bid_cap = min(
                         0.998 if live_sec <= 3600.0 else (0.996 if eff_nav_usd < 150.0 else 0.997),
                         _ft_gov_b1_cap,
                     )
+                    if _disp_risk_ft:
+                        max_bid_cap = min(max_bid_cap, 0.996)
                     raw_gm_tk = float(m.get("orderPriceMinTickSize") or 0.0)
                     _has_any_vol_u = any(
                         k_v in m for k_v in ("volume24hr", "volumeNum", "volume")
@@ -4763,7 +4867,7 @@ class HarvesterCandidateBridge:
                         _is_zf_u = bool(_fee_bps_u <= 1e-9 and m.get("feesEnabled") is not True)
                         rem_u = max(300.0, min(live_sec, 7200.0))
                         _tte_hr_u = round(rem_u / 3600.0, 6)
-                        _snipe_cap_u = 0.998 if (_is_zf_u and rem_u <= 7200.0) else 0.996
+                        _snipe_cap_u = 0.998 if (_is_zf_u and rem_u <= 7200.0 and not _disp_risk_ft) else 0.996
                         _ask_depth_usd_u = sum(float(a.price) * float(a.size) for a in (win_bk.asks or ()))
                         _fee_rate_u = max(0.0, float(_fee_bps_u) / 10_000.0)
                         _eff_snipe_px_u = (
@@ -4812,12 +4916,21 @@ class HarvesterCandidateBridge:
                         else:
                             _ref_tail_px = float(win_bk.bids[0].price) if win_bk.bids else _best_ask_u
                             tk_u = 0.001 if _ref_tail_px >= 0.96 else 0.01
+                        _ft_q_cap_u = _ft_resolve_join_q_cap(
+                            "BOND1_UMA_RESOLUTION_CARRY",
+                            _rb_ft_g,
+                            volume_24h_usd=(_vol24_ft if _has_any_vol_u else None),
+                            total_volume_usd=(_vol_total_ft if _has_any_vol_u else None),
+                            ask_depth_usd=_ask_depth_usd_u,
+                            rem_tte_sec=rem_u,
+                        )
                         rest_bid, _q_stat = (
                             self._evaluate_bond1_maker_quote(
                                 win_bk,
                                 opp_bk,
                                 tk_u,
                                 max_bid_cap=max_bid_cap,
+                                max_join_l1_usd=_ft_q_cap_u,
                             )
                             if _has_win_bid_u
                             else (None, "NO_MAKER_BID")
@@ -4841,6 +4954,10 @@ class HarvesterCandidateBridge:
                             + (18.0 * math.log1p(_vol24_ft / 50.0) if _vol24_ft > 0.0 else 0.0)
                             + (25.0 if rem_u < 7200.0 and (_ask_depth_usd_u > 0.0 or _vol24_ft > 0.0) else 0.0)
                         )
+                        from src.polymarket_research.polymarket_live_executor import (
+                            infer_market_order_version as _ft_infer_ov,
+                        )
+                        _ov_ft_u = _ft_infer_ov(m) or _ft_infer_ov(ev)
                         uma_candidates_ranked.append(
                             (
                                 vel_bps_hr,
@@ -4860,6 +4977,7 @@ class HarvesterCandidateBridge:
                                     "live_sec": live_sec,
                                     "tick": tk_u,
                                     "max_bid_cap": max_bid_cap,
+                                    "dispute_risk": _disp_risk_ft,
                                     "snipe_cap": _snipe_cap_u,
                                     "snipe_ready": _snipe_ready_u,
                                     "standalone_snipe": _standalone_snipe_u,
@@ -4875,6 +4993,7 @@ class HarvesterCandidateBridge:
                                     "fee_exponent": float(_fee_exp_u),
                                     "is_zero_fee": _is_zf_u,
                                     "fees_enabled": bool(not _is_zf_u),
+                                    "order_version": _ov_ft_u,
                                 },
                             )
                         )
@@ -5005,7 +5124,8 @@ class HarvesterCandidateBridge:
                             "full_throttle_bridge": True,
                             "jit_reverified": jit_book_fetcher is not None,
                             "rule_verified": True,
-                            "deterministic_clinch_verified": True,
+                            "deterministic_clinch_verified": bool(not uc.get("dispute_risk")),
+                            **({"dispute_risk": True} if uc.get("dispute_risk") else {}),
                             "enable_partial_fak_single_leg_sweep": True,
                             "d001_verified_clean": True,
                             "d007_concentration_ok": True,
@@ -5068,6 +5188,11 @@ class HarvesterCandidateBridge:
                             "post_only": False,
                             "leg_a_neg_risk": uc["neg_risk"],
                             "leg_a_expiry_ts": close_m_ts,
+                            **(
+                                {"order_version": int(uc["order_version"]), "leg_a_order_version": int(uc["order_version"])}
+                                if uc.get("order_version") in (2, 3)
+                                else {}
+                            ),
                             "ws_books": ws_mkr,
                             "ws_books_ts": emit_m_ts,
                         }
@@ -5088,11 +5213,20 @@ class HarvesterCandidateBridge:
                     continue
 
                 if jit_book_fetcher is not None:
+                    _ft_q_cap_j = _ft_resolve_join_q_cap(
+                        "BOND1_UMA_RESOLUTION_CARRY",
+                        _rb_ft_g,
+                        volume_24h_usd=(float(uc["vol24"]) if uc.get("has_any_vol", True) else None),
+                        total_volume_usd=(float(uc.get("vol_total") or 0.0) if uc.get("has_any_vol", True) else None),
+                        ask_depth_usd=ask_depth_now,
+                        rem_tte_sec=float(uc["rem_sec"]),
+                    )
                     rest_j, jit_err_reason = self._evaluate_bond1_maker_quote(
                         eff_win_bk,
                         eff_opp_bk,
                         uc["tick"],
                         max_bid_cap=float(uc.get("max_bid_cap", 0.997)),
+                        max_join_l1_usd=_ft_q_cap_j,
                     )
                     if rest_j is None:
                         self.total_jit_rejected += 1
@@ -5121,7 +5255,8 @@ class HarvesterCandidateBridge:
                     "full_throttle_bridge": True,
                     "jit_reverified": jit_book_fetcher is not None,
                     "rule_verified": True,
-                    "deterministic_clinch_verified": True,
+                    "deterministic_clinch_verified": bool(not uc.get("dispute_risk")),
+                    **({"dispute_risk": True} if uc.get("dispute_risk") else {}),
                     "d001_verified_clean": True,
                     "d007_concentration_ok": True,
                     "reconciled_nav_usd": round(eff_nav_usd, 4),
@@ -5187,6 +5322,11 @@ class HarvesterCandidateBridge:
                     "post_only": True,
                     "leg_a_neg_risk": uc["neg_risk"],
                     "leg_a_expiry_ts": close_m_ts,
+                    **(
+                        {"order_version": int(uc["order_version"]), "leg_a_order_version": int(uc["order_version"])}
+                        if uc.get("order_version") in (2, 3)
+                        else {}
+                    ),
                     "ws_books": ws_mkr,
                     "ws_books_ts": emit_m_ts,
                 }
@@ -5643,7 +5783,7 @@ class PublicPolymarketScannerClient:
     def sweep_gamma_events_keyset(
         self,
         *,
-        page_limit: int = 32,
+        page_limit: int = 16,
         max_pages: int = 700,
         compact_fields: bool = True,
         max_retained_active_markets: int = 1_100,
@@ -5674,17 +5814,21 @@ class PublicPolymarketScannerClient:
         retained_heap: List[Tuple[float, int, int, Dict[str, Any]]] = []
         retained_eids_in_heap: Set[str] = set()
         max_heap_events = max(100, int(max_events)) if max_events is not None else 550
+        max_retained_active_markets = min(int(max_retained_active_markets), max(550, int(max_heap_events * 2)))
         heap_seq = 0
-        rw_lookup: Dict[str, Dict[str, float]] = {}
+        # Read rewards_by_cond directly when keys are already normalized lowercase to avoid
+        # copying ~9,172 reward pool dicts on every sweep.
         if isinstance(rewards_by_cond, Mapping):
-            for ck, cv in rewards_by_cond.items():
-                if not ck or not isinstance(cv, Mapping):
-                    continue
-                rw_lookup[str(ck).strip().lower()] = {
-                    "daily_pool_usd": float(cv.get("daily_pool_usd") or 0.0),
-                    "rewards_min_size": float(cv.get("rewards_min_size") or 0.0),
-                    "rewards_max_spread": float(cv.get("rewards_max_spread") or cv.get("rewards_max_spread_cents") or 0.0),
+            if all(isinstance(ck, str) and ck == ck.strip().lower() for ck in rewards_by_cond):
+                rw_lookup: Mapping[str, Mapping[str, Any]] = rewards_by_cond
+            else:
+                rw_lookup = {
+                    str(ck).strip().lower(): cv
+                    for ck, cv in rewards_by_cond.items()
+                    if ck and isinstance(cv, Mapping)
                 }
+        else:
+            rw_lookup = {}
         seen_event_ids: Set[str] = set()
         seen_stem_first_eid: Dict[str, str] = {}
         seen_stem_first_ev: Dict[str, Tuple[int, Dict[str, Any]]] = {}
@@ -5823,13 +5967,16 @@ class PublicPolymarketScannerClient:
                             cm_loc["rewardsDailyRate"] = round(rw_sum, 4)
                     except Exception:
                         pass
-                if rw_loc is not None:
-                    if float(cm_loc.get("rewardsDailyRate") or 0.0) <= 0.0 and rw_loc["daily_pool_usd"] > 0.0:
-                        cm_loc["rewardsDailyRate"] = round(rw_loc["daily_pool_usd"], 4)
-                    if float(cm_loc.get("rewardsMinSize") or 0.0) <= 0.0 and rw_loc["rewards_min_size"] > 0.0:
-                        cm_loc["rewardsMinSize"] = round(rw_loc["rewards_min_size"], 4)
-                    if float(cm_loc.get("rewardsMaxSpread") or 0.0) <= 0.0 and rw_loc["rewards_max_spread"] > 0.0:
-                        cm_loc["rewardsMaxSpread"] = round(rw_loc["rewards_max_spread"], 4)
+                if isinstance(rw_loc, Mapping):
+                    _rw_dp = float(rw_loc.get("daily_pool_usd") or 0.0)
+                    _rw_msz = float(rw_loc.get("rewards_min_size") or 0.0)
+                    _rw_msp = float(rw_loc.get("rewards_max_spread") or rw_loc.get("rewards_max_spread_cents") or 0.0)
+                    if float(cm_loc.get("rewardsDailyRate") or 0.0) <= 0.0 and _rw_dp > 0.0:
+                        cm_loc["rewardsDailyRate"] = round(_rw_dp, 4)
+                    if float(cm_loc.get("rewardsMinSize") or 0.0) <= 0.0 and _rw_msz > 0.0:
+                        cm_loc["rewardsMinSize"] = round(_rw_msz, 4)
+                    if float(cm_loc.get("rewardsMaxSpread") or 0.0) <= 0.0 and _rw_msp > 0.0:
+                        cm_loc["rewardsMaxSpread"] = round(_rw_msp, 4)
                 if "description" in cm_loc and isinstance(cm_loc["description"], str):
                     d_raw = cm_loc["description"]
                     if _norm_wx_desc_fn is not None and ("aviationweather.gov" in d_raw or "METAR" in d_raw):
@@ -6116,7 +6263,12 @@ class PublicPolymarketScannerClient:
                                     )
                                 if rw_lp_day > 0.0:
                                     rw_lp_sz = float((rw_lp_row or {}).get("rewards_min_size") or m.get("rewardsMinSize") or 0.0)
-                                    rw_lp_sp = float((rw_lp_row or {}).get("rewards_max_spread") or m.get("rewardsMaxSpread") or 0.0)
+                                    rw_lp_sp = float(
+                                        (rw_lp_row or {}).get("rewards_max_spread")
+                                        or (rw_lp_row or {}).get("rewards_max_spread_cents")
+                                        or m.get("rewardsMaxSpread")
+                                        or 0.0
+                                    )
                                     if rw_lp_sz > 0.0 and rw_lp_sp > 0.0:
                                         _em_lp = _get_end_m_ts()
                                         if _em_lp is not None and 300.0 < (_em_lp - now_epoch_s) <= (30.5 * 86400.0):
@@ -9157,6 +9309,7 @@ class PeerModuleBridge:
             0.0,
             float((lp2a_cfg or {}).get("v8_lp_2a_min_below_bid_3c_shares", 0.0) or 0.0),
         )
+        _eff_bleed_shield = bool((lp2a_cfg or {}).get("v8_lp_2a_enable_inventory_bleed_shield", False))
         min_floor_ps = max(0.0, float(min_unwind_floor_per_share))
         min_asum = max(1.002, float(min_ask_sum))
         eff_max_tte_days = max(0.0, float(max_tte_days))
@@ -9382,6 +9535,26 @@ class PeerModuleBridge:
                             liq_m_opt = round(_lf, 2)
                             break
 
+                    def _safe_signed_float_lp(raw_v: Any) -> Optional[float]:
+                        if raw_v is None or isinstance(raw_v, bool):
+                            return None
+                        try:
+                            fv = float(raw_v)
+                        except (TypeError, ValueError):
+                            return None
+                        return fv if math.isfinite(fv) else None
+
+                    vol1w_m_opt: Optional[float] = None
+                    for _v1w_raw in (m.get("volume1wk"), m.get("volume_1wk"), ev.get("volume1wk")):
+                        _v1wf = _safe_pos_float_lp(_v1w_raw)
+                        if _v1wf is not None:
+                            vol1w_m_opt = round(_v1wf, 2)
+                            break
+                    d1h_m_opt = _safe_signed_float_lp(m.get("oneHourPriceChange", m.get("one_hour_price_change")))
+                    d1d_m_opt = _safe_signed_float_lp(m.get("oneDayPriceChange", m.get("one_day_price_change")))
+                    d1w_m_opt = _safe_signed_float_lp(m.get("oneWeekPriceChange", m.get("one_week_price_change")))
+                    is_nr_pre = bool(ev_nr or m.get("negRisk") or m.get("enableNegRisk"))
+
                     start_ts_m = _parse_iso_ts_lp(
                         m.get("startDate") or m.get("createdAt") or ev.get("startDate") or ev.get("createdAt")
                     )
@@ -9474,6 +9647,13 @@ class PeerModuleBridge:
                                 tte_hours=_tte_hours_pre,
                                 use_adjusted_midpoint_and_tight_ub=_eff_adj_mid_tight_ub,
                                 allow_bid_sum_up_to_099=_is_l1_join_exp,
+                                enable_inventory_bleed_shield=_eff_bleed_shield,
+                                neg_risk=is_nr_pre,
+                                volume_1wk=vol1w_m_opt,
+                                one_hour_price_change=d1h_m_opt,
+                                one_day_price_change=d1d_m_opt,
+                                one_week_price_change=d1w_m_opt,
+                                bleed_shield_cfg=lp2a_cfg,
                             )
                         except TypeError:
                             try:
@@ -9813,6 +9993,10 @@ class PeerModuleBridge:
                             "dynamic_p_fill_scratch": round(dyn_pfill_v, 6),
                             "market_liquidity_usd": liq_m_opt,
                             "market_age_hours": age_hours_m,
+                            "volume_1wk": vol1w_m_opt,
+                            "one_hour_price_change": d1h_m_opt,
+                            "one_day_price_change": d1d_m_opt,
+                            "one_week_price_change": d1w_m_opt,
                             "yes_token_id": ytid,
                             "no_token_id": ntid,
                             "neg_risk": is_nr_mkt,
@@ -10270,7 +10454,7 @@ class FullThrottlePipeline:
             if isinstance(doc.get("last_universe_census"), dict):
                 self.last_universe_census = dict(doc["last_universe_census"])
             if isinstance(doc.get("cycle_reports"), list):
-                self.cycle_reports = list(doc["cycle_reports"])[-8:]
+                self.cycle_reports = [self._compact_cycle_report_for_history(r) for r in doc["cycle_reports"][-8:]]
             if isinstance(doc.get("hedged_maker_quoter"), Mapping):
                 self.hedged_maker_quoter.load_checkpoint_dict(doc["hedged_maker_quoter"])
             self.dormant_store.load()
@@ -10280,7 +10464,38 @@ class FullThrottlePipeline:
         except Exception:
             return False
 
+    @staticmethod
+    def _compact_cycle_report_for_history(rep: Any) -> Dict[str, Any]:
+        if not isinstance(rep, Mapping):
+            return {}
+        return {
+            "cycle_index": rep.get("cycle_index", 0),
+            "cycle_type": rep.get("cycle_type", "FAST_CYCLE"),
+            "timestamp_utc": rep.get("timestamp_utc", ""),
+            "cycle_wall_time_sec": rep.get("cycle_wall_time_sec", 0.0),
+            "rss_mib": rep.get("rss_mib", 0.0),
+            "token_poll_plan": {
+                "total_selected_tokens": int((rep.get("token_poll_plan") or {}).get("total_selected_tokens", 0))
+            },
+            "universe_coverage": {
+                "fresh_l2_book_tokens_this_cycle": int(
+                    (rep.get("universe_coverage") or {}).get("fresh_l2_book_tokens_this_cycle", 0)
+                )
+            },
+            "opportunity_summary": {
+                "total_candidates_evaluated": int(
+                    (rep.get("opportunity_summary") or {}).get("total_candidates_evaluated", 0)
+                ),
+                "class_counts": dict((rep.get("opportunity_summary") or {}).get("class_counts") or {}),
+            },
+            "dormant_store": {
+                "active_dormant_count": int((rep.get("dormant_store") or {}).get("active_dormant_count", 0))
+            },
+            "stage_timings_ms": dict(rep.get("stage_timings_ms") or {}),
+        }
+
     def save_checkpoint(self) -> None:
+        compact_reps = [self._compact_cycle_report_for_history(r) for r in self.cycle_reports[-8:]]
         payload = {
             "schema_version": "dominus_full_throttle_checkpoint_v1",
             "saved_at_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -10294,7 +10509,7 @@ class FullThrottlePipeline:
             "persistence_summary": self.forward_tracker.persistence_summary(current_cycle=self.cycle_counter),
             "hedged_maker_quoter": self.hedged_maker_quoter.to_checkpoint_dict(),
             "harvester_candidate_bridge": self.last_harvester_bridge_report,
-            "cycle_reports": self.cycle_reports[-8:],
+            "cycle_reports": compact_reps,
         }
         _atomic_write_json(self.checkpoint_path, payload)
 
@@ -11191,6 +11406,7 @@ class FullThrottlePipeline:
             reservoir = sweep_meta.get("cold_token_reservoir")
             if isinstance(reservoir, list) and reservoir:
                 self.cached_all_tradable_tokens = list(dict.fromkeys(reservoir))
+            _reclaim_process_memory()
         else:
             events = self.cached_events
             sweep_meta = {
@@ -11417,8 +11633,32 @@ class FullThrottlePipeline:
             run_full_mechanism_census=(cycle_type in (OperatingCycleType.DISCOVERY_CYCLE, OperatingCycleType.RESEARCH_CYCLE)),
         )
         if meta_k_to_n:
-            if isinstance(meta_k_to_n, dict) and isinstance(meta_k_to_n.get("research_backlog"), list):
-                meta_k_to_n["research_backlog"] = list(meta_k_to_n["research_backlog"])[:20]
+            if isinstance(meta_k_to_n, dict):
+                if isinstance(meta_k_to_n.get("research_backlog"), list):
+                    meta_k_to_n["research_backlog"] = list(meta_k_to_n["research_backlog"])[:20]
+                _curve = meta_k_to_n.get("portfolio_shadow_budget_curve")
+                if isinstance(_curve, dict) and _curve:
+                    _seen_rej_keys: Set[Tuple[str, str]] = set()
+                    for _b_lbl, _b_doc in _curve.items():
+                        if not isinstance(_b_doc, dict):
+                            continue
+                        _rc_list = _b_doc.get("rejected_candidates")
+                        if not isinstance(_rc_list, list) or not _rc_list:
+                            continue
+                        _dedup_rc: List[Any] = []
+                        for _rc in _rc_list:
+                            if isinstance(_rc, Mapping):
+                                _rk = (
+                                    str(_rc.get("candidate_id") or _rc.get("id") or ""),
+                                    str(_rc.get("reason") or _rc.get("reject_reason") or ""),
+                                )
+                            else:
+                                _rk = (str(_rc), "")
+                            if _rk not in _seen_rej_keys:
+                                _seen_rej_keys.add(_rk)
+                                _dedup_rc.append(_rc)
+                        _b_doc["rejected_candidates_total"] = len(_rc_list)
+                        _b_doc["rejected_candidates"] = _dedup_rc
             self.last_micro_portfolio_extras = meta_k_to_n
         raw_books.clear()
         del tokens_to_poll
@@ -11511,6 +11751,17 @@ class FullThrottlePipeline:
                         continue
                     mid = str(m.get("id") or m.get("market_id") or "").strip()
                     if mid in needed_mids:
+                        _nrm_mid_s = str(m.get("negRiskMarketID") or ev.get("negRiskMarketID") or "").strip().lower()
+                        _qid_mid_s = str(m.get("questionID") or m.get("questionId") or "").strip().lower()
+                        _qi_derived = m.get("questionIndex")
+                        if _qi_derived is None:
+                            _nrm_hx = _nrm_mid_s[2:] if _nrm_mid_s.startswith("0x") else _nrm_mid_s
+                            _qid_hx = _qid_mid_s[2:] if _qid_mid_s.startswith("0x") else _qid_mid_s
+                            if len(_nrm_hx) == 64 and len(_qid_hx) == 64 and _qid_hx[:62] == _nrm_hx[:62]:
+                                try:
+                                    _qi_derived = int(_qid_hx[62:], 16)
+                                except Exception:
+                                    _qi_derived = None
                         self.cached_market_by_id[mid] = {
                             "question": str(m.get("question") or m.get("groupItemTitle") or ev_title),
                             "groupItemTitle": str(m.get("groupItemTitle") or ""),
@@ -11519,7 +11770,8 @@ class FullThrottlePipeline:
                             "clobTokenIds": [str(x).strip() for x in _parse_json_list_safe(m.get("clobTokenIds")) if str(x).strip()],
                             "endDate": str(m.get("endDate") or ev.get("endDate") or ""),
                             "negRiskMarketID": str(m.get("negRiskMarketID") or ev.get("negRiskMarketID") or ""),
-                            "questionIndex": m.get("questionIndex"),
+                            "questionID": str(m.get("questionID") or m.get("questionId") or ""),
+                            "questionIndex": _qi_derived,
                             "negRisk": bool(m.get("negRisk") or ev.get("negRisk")),
                             "negRiskFeeBips": int(m.get("negRiskFeeBips") or ev.get("negRiskFeeBips") or 0),
                             "negRiskAugmented": bool(
@@ -11850,6 +12102,11 @@ class FullThrottlePipeline:
                 "out_path": str(lp_res.get("out_path") or lp2a_out),
                 "skipped_by_reason": dict(lp_res.get("skipped_by_reason") or {}),
             }
+            lp_events_eval.clear()
+            lp_books_eval.clear()
+            seen_pipe_rw_mkts.clear()
+            del lp_events_eval, lp_books_eval, seen_pipe_rw_mkts
+            _reclaim_process_memory()
         else:
             self.last_v8_lp_cover_floor_report = {
                 "enabled": False,
@@ -12043,15 +12300,15 @@ class FullThrottlePipeline:
         self.cycle_reports.append(cycle_summary)
         if len(self.cycle_reports) > 16:
             self.cycle_reports = self.cycle_reports[-16:]
-        for old_rep in self.cycle_reports[:-4]:
-            if isinstance(old_rep, dict):
-                old_rep.pop("top_class_c_opportunities", None)
-        self.save_checkpoint()
+        for idx_old in range(max(0, len(self.cycle_reports) - 1)):
+            self.cycle_reports[idx_old] = self._compact_cycle_report_for_history(self.cycle_reports[idx_old])
         typed_books.clear()
         all_records.clear()
         by_cid.clear()
         if len(self.graph.markets) > 1_800:
             self.graph = MarketPropositionGraph()
+        _reclaim_process_memory()
+        self.save_checkpoint()
         _reclaim_process_memory()
         return cycle_summary
 
@@ -12584,7 +12841,7 @@ def _fetch_supplementary_top_lp2a_reward_markets(
         if _liq_pages_n > 1:
             from concurrent.futures import ThreadPoolExecutor as _GammaLiqTPE
 
-            with _GammaLiqTPE(max_workers=min(4, _liq_pages_n)) as _gl_ex:
+            with _GammaLiqTPE(max_workers=min(2, _liq_pages_n)) as _gl_ex:
                 for l_batch in _gl_ex.map(_fetch_gamma_liq_page, range(_liq_pages_n)):
                     for lm_row in l_batch:
                         _consider_gamma_market(lm_row)
@@ -12628,7 +12885,7 @@ def _fetch_supplementary_top_lp2a_reward_markets(
         if len(cid_chunks) > 1:
             from concurrent.futures import ThreadPoolExecutor as _GammaTPE
 
-            with _GammaTPE(max_workers=min(8, len(cid_chunks))) as _g_ex:
+            with _GammaTPE(max_workers=min(2, len(cid_chunks))) as _g_ex:
                 for h_batch in _g_ex.map(_fetch_gamma_cid_chunk, cid_chunks):
                     for hm_row in h_batch:
                         _consider_gamma_market(hm_row)
@@ -12712,6 +12969,7 @@ def refresh_v8_lp_cover_floor_candidates_fast(
     block_domain_a_jump_markets: Optional[bool] = None,
     defensive_behind_l1_ticks: Optional[int] = None,
     min_bid_wall_3c_shares: Optional[float] = None,
+    enable_inventory_bleed_shield: Optional[bool] = None,
     now_ts: Optional[float] = None,
 ) -> Dict[str, Any]:
     """Standalone <4s top-reward LP_2A refresh helper that merges fresh calm fortress pools into LKG JSON."""
@@ -12831,6 +13089,8 @@ def refresh_v8_lp_cover_floor_candidates_fast(
         _fast_lp2a_cfg_eff["v8_lp_2a_defensive_behind_l1_ticks"] = int(eff_beh_l1_i)
         if int(eff_beh_l1_i) == 0:
             _fast_lp2a_cfg_eff["v8_lp_2a_min_below_bid_3c_shares"] = 0.0
+    if enable_inventory_bleed_shield is not None:
+        _fast_lp2a_cfg_eff["v8_lp_2a_enable_inventory_bleed_shield"] = bool(enable_inventory_bleed_shield)
     if block_domain_a_jump_markets is not None:
         _fast_lp2a_cfg_eff["v8_lp_2a_enable_domain_a_jump_filter"] = bool(eff_block_domain_a_b)
     if min_daily_pool_usd is not None:

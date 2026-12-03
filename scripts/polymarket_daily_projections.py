@@ -1050,7 +1050,9 @@ def simulate_single_day_net_pnl(
             )
 
         # 1. Event-Diversified 606-Market UMA BOND1 (18s independent loop, 0% maker + <1h taker) + BOND2 + W_PRUNE1
-        carry_pool = min(240.0, max(10.0, active_wc_pool - rw_notional - ps_lot - 0.50 * xv_lot)) * util_mult
+        _sll_tte_s = float(gates.get("sll_liquid_zero_ask_max_tte_sec") or 0.0) if enforce_gates else 0.0
+        _carry_tte_boost = 1.15 if _sll_tte_s >= 43200.0 else 1.0
+        carry_pool = min(240.0, max(10.0, active_wc_pool - rw_notional - ps_lot - 0.50 * xv_lot)) * min(1.0, util_mult * _carry_tte_boost)
         carry_time_share = 0.86  # 14% intraday duty-cycle deducted when <70ms Cancel-on-Arb preempts makers
         carry_turns = 1.85 * carry_time_share * maker_vel_mult * maker_capture_mult * (1.0 + 0.30 * (cmult - 1.0))
         cap_carry_r = {"P25_CONSERVATIVE": 7.5, "P50_BASE_FINLAND": 13.5, "P75_LONDON_UPSIDE": 22.0}[scenario]
@@ -1059,11 +1061,25 @@ def simulate_single_day_net_pnl(
             carry_pool * carry_turns * (0.0058 * _depth_decay(carry_pool * 0.20, knee_usd=85.0)),
         )
 
-        # 2. Live WS Clinch Sniper (MKR_LOCK1 / SP2 / CL1 on 5x250=1,250 WS tokens; paused S2 TWAP = $0)
+        # 2. Live WS Clinch Sniper & Guarded R1 Locks (B2_BARRIER_NO_LOCK / SP2_NBA_ENDGAME_LOCK / MKR_LOCK1; paused S2 TWAP = $0)
         t_clinch = min(65.0, max(6.5, equity_start * 0.24))
         clinch_fills = 1.65 * (0.50 * maker_vel_mult + 0.50 * taker_race_mult) * (1.0 + 0.25 * (cmult - 1.0))
         cap_s2 = {"P25_CONSERVATIVE": 6.5, "P50_BASE_FINLAND": 12.0, "P75_LONDON_UPSIDE": 21.0}[scenario]
         pnl_s2 = min(cap_s2, t_clinch * clinch_fills * (0.0105 * _depth_decay(t_clinch, knee_usd=70.0))) * s2_capture_mult
+        if enforce_gates and not s2_twap_enabled and bool(gates.get("guarded_r1_live_enabled", False)):
+            _r1_pct_g = min(0.05, max(0.01, float(gates.get("r1_max_nav_pct") or 0.03)))
+            _b2_cap_g = float(gates.get("b2_canary_clip_cap_usd") or 7.50)
+            _sp2_cap_g = float(gates.get("sp2_canary_clip_cap_usd") or 7.50)
+            _avg_r1_cap_g = 0.5 * (_b2_cap_g + _sp2_cap_g)
+            _eff_r1_clip = min(_avg_r1_cap_g, max(5.0, equity_start * _r1_pct_g))
+            if equity_start > 260.0:
+                _eff_r1_clip = min(max(_avg_r1_cap_g, equity_start * _r1_pct_g), max(5.0, equity_start * _r1_pct_g))
+            _r1_open_g = max(15.0, float(gates.get("r1_max_open_risk_usd") or 30.0))
+            _r1_conc_m = min(1.50, max(0.80, _r1_open_g / 30.0)) ** 0.40
+            _r1_fills_d = {"P25_CONSERVATIVE": 1.4, "P50_BASE_FINLAND": 2.4, "P75_LONDON_UPSIDE": 4.2}[scenario] * _r1_conc_m
+            _r1_ev_d = {"P25_CONSERVATIVE": 0.014, "P50_BASE_FINLAND": 0.022, "P75_LONDON_UPSIDE": 0.030}[scenario]
+            _pnl_r1_guarded = min(cap_s2, _eff_r1_clip * _r1_fills_d * _r1_ev_d * _depth_decay(_eff_r1_clip, knee_usd=55.0))
+            pnl_s2 = max(pnl_s2, _pnl_r1_guarded)
 
         # 3. D1 Same-Oracle & Quiet-Book Boxes (9 crypto + XAU/XAG with <70ms Selective Batch Cancel-on-Arb)
         d1_cap_r = 60.0 if equity_start < 98.0 else (120.0 if equity_start < 253.0 else (165.0 if equity_start < 1003.0 else 220.0))
@@ -1073,11 +1089,16 @@ def simulate_single_day_net_pnl(
         cap_d1_r = {"P25_CONSERVATIVE": 15.0, "P50_BASE_FINLAND": 28.5, "P75_LONDON_UPSIDE": 52.0}[scenario]
         pnl_d1_r = min(cap_d1_r, t_d1_r * d1_fills_r * (0.0215 * _depth_decay(t_d1_r, knee_usd=75.0)))
 
-        # 4. Full-Throttle CLASS_A/B 2-Leg Bridge (FT_DUP1, FT_STRIKE1, CAL1 71 ladders, COND1, NR2 m=2)
-        #    + 1,200 Zero-Fee General Binaries (>=15 bps C1/ZEROFEE1 + $0-gas Relayer V2 mergePositions)
+        # 4. Full-Throttle CLASS_A/B 2-Leg Bridge (FT_DUP1, FT_STRIKE1, CAL1 168h ladders, COND1, NR2 m=2)
+        #    + 1,200 Zero-Fee General Binaries (>=15 bps C1/ZEROFEE1 + passive maker-first + $0-gas Relayer V2 mergePositions)
         zf_cap_r = 55.0 if equity_start < 98.0 else (110.0 if equity_start < 253.0 else 165.0)
         t_zf_r = min(zf_cap_r, max(7.3, equity_start * 0.32)) * taker_util_mult
-        zf_capture_blend = (0.18 * maker_capture_mult + 0.82 * taker_capture_mult) if has_emp else 1.0
+        _pm_zf_w = (
+            0.30
+            if (enforce_gates and (bool(gates.get("c1_passive_maker_first_enabled", False)) or bool(gates.get("xm_passive_maker_canary_enabled", False))))
+            else 0.18
+        )
+        zf_capture_blend = (_pm_zf_w * maker_capture_mult + (1.0 - _pm_zf_w) * taker_capture_mult) if has_emp else 1.0
         zf_fills_r = 2.65 * (0.35 * maker_vel_mult + 0.65 * taker_race_mult) * zf_capture_blend * cmult
         cap_zf_r = {"P25_CONSERVATIVE": 12.0, "P50_BASE_FINLAND": 22.5, "P75_LONDON_UPSIDE": 38.0}[scenario]
         pnl_zf_r = min(cap_zf_r, t_zf_r * zf_fills_r * (0.0145 * _depth_decay(t_zf_r, knee_usd=80.0)))
@@ -2207,6 +2228,17 @@ def build_live_projections(
             and ("S2_EXACT_TWAP_LOCK" not in paused_riskless_set)
             and ("S2_RTDS_EXACT_TWAP_INTEGRATOR" not in paused_riskless_set)
         ),
+        "guarded_r1_live_enabled": bool(rb_cfg_top.get("enable_guarded_r1_canaries_live", False)),
+        "r1_max_nav_pct": float(rb_cfg_top.get("r1_max_nav_pct", 0.03) or 0.03),
+        "b2_canary_clip_cap_usd": float(rb_cfg_top.get("b2_canary_clip_cap_usd", 7.50) or 7.50),
+        "sp2_canary_clip_cap_usd": float(rb_cfg_top.get("sp2_canary_clip_cap_usd", 7.50) or 7.50),
+        "r1_max_open_risk_usd": float(rb_cfg_top.get("r1_max_open_risk_usd", 30.0) or 30.0),
+        "sll_liquid_zero_ask_max_tte_sec": float(rb_cfg_top.get("sll_liquid_zero_ask_max_tte_sec", 43200.0) or 43200.0),
+        "c1_passive_maker_first_enabled": bool(rb_cfg_top.get("enable_c1_passive_maker_first", False)),
+        "xm_passive_maker_canary_enabled": bool(rb_cfg_top.get("enable_xm_passive_maker_canary", False)),
+        "deterministic_zero_fee_box_max_lockup_hours": float(
+            rb_cfg_top.get("deterministic_zero_fee_box_max_lockup_hours", 168.0) or 168.0
+        ),
     }
     _w72_emp = empirical_rr.get("window_72h") or {}
     _w72_turn_ratio = round(
@@ -2481,10 +2513,30 @@ def build_live_projections(
                 "vm_cost_daily_usd": 0.0,
                 "total_net_after_vm_daily_usd": _tot_d,
             }
+    _w72_bk = (empirical_rr.get("window_72h") or {}).get("bucket_breakdown") or {}
+    _emp_r0_72h_d = float(_w72_bk.get("r0_avg_daily_usd") or 0.0)
+    _emp_r1_72h_d = float(_w72_bk.get("r1_avg_daily_usd") or 0.0)
+    _r1_clip_now = min(
+        0.5 * (float(live_config_gates["b2_canary_clip_cap_usd"]) + float(live_config_gates["sp2_canary_clip_cap_usd"])),
+        max(5.0, float(compounding_anchor_usd) * float(live_config_gates["r1_max_nav_pct"])),
+    )
+    _r1_clip_mult = round(max(1.0, _r1_clip_now / max(5.0, min(7.5, float(compounding_anchor_usd) * 0.03))), 3)
+    _r0_tte_mult = 1.25 if float(live_config_gates["sll_liquid_zero_ask_max_tte_sec"]) >= 43200.0 else 1.0
     r0_r1_rewards_attribution = {
         "empirical_windows": {
             wk: (empirical_rr.get(wk) or {}).get("bucket_breakdown") or {}
             for wk in ("window_24h", "window_72h", "window_7d")
+        },
+        "active_fleet_empirical_baseline": {
+            "note": "Active live engines only (R0 + Guarded R1 B2/SP2; strictly excludes paused LP_2A scratches and paused S2 TWAP).",
+            "observed_72h_active_r0_plus_r1_daily_usd": round(_emp_r0_72h_d + _emp_r1_72h_d, 4),
+            "r1_clip_now_usd": round(_r1_clip_now, 2),
+            "r1_clip_scale_mult": _r1_clip_mult,
+            "bond1_idle_window_mult": _r0_tte_mult,
+            "post_pcl040_empirical_scaled_daily_usd": round(
+                max(0.0, _emp_r0_72h_d) * _r0_tte_mult + max(0.0, _emp_r1_72h_d) * _r1_clip_mult,
+                4,
+            ),
         },
         "lp_rewards_ledger_summary": {
             "today_utc_date": lp_rew_doc.get("today_utc_date"),

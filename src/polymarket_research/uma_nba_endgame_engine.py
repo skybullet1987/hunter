@@ -1035,6 +1035,36 @@ _NON_FULL_GAME_MONEYLINE_VETO_RE = re.compile(
     re.IGNORECASE,
 )
 
+_NON_FULL_GAME_SPREAD_TOTAL_VETO_RE = re.compile(
+    r"(?:\bregulation\b|\bregulation\s+time\b|\bregular\s+time\b|\b60\s*min(?:ute)?s?\b"
+    r"|\b3[\s\-]?way\b|\bthree[\s\-]?way\b|\bdraw\b|\btie\b|\bend\s+in\s+a\s+tie\b"
+    r"|\bteam\s+total\b"
+    r"|\b1st\s+period\b|\b2nd\s+period\b|\b3rd\s+period\b|\bfirst\s+period\b|\bsecond\s+period\b|\bthird\s+period\b"
+    r"|\b1p\b|\b2p\b|\b3p\b|\b1st\s+half\b|\b2nd\s+half\b|\bfirst\s+half\b|\bsecond\s+half\b"
+    r"|\b1h\b|\b2h\b|\b1st\s+quarter\b|\b2nd\s+quarter\b|\b3rd\s+quarter\b|\b4th\s+quarter\b"
+    r"|\bfirst\s+quarter\b|\bsecond\s+quarter\b|\bthird\s+quarter\b|\bfourth\s+quarter\b"
+    r"|\b1q\b|\b2q\b|\b3q\b|\b4q\b|\bq1\b|\bq2\b|\bq3\b|\bq4\b|\bhalftime\b|\bhalf[\s\-]?time\b"
+    r"|\bchampion(?:ship)?\b|\bfinals\b|\bsuper\s+bowl\b|\bstanley\s+cup\b|\bplayoffs?\b"
+    r"|\bap\s+poll\b|\branked\b|\btop\s+\d+\b|\bseed\b|\bfinal\s+four\b|\bheisman\b|\bmvp\b"
+    r"|\brookie\s+of\s+the\s+year\b|\bcalder\b|\bcoach\s+of\s+the\s+year\b|\bdraft\b"
+    r"|\bseries\s+winner\b|\bmake\s+the\b|\badvance\s+to\b|\bconference\b|\bdivision\b"
+    r"|\bregular\s+season\b|\bmost\s+teams\b|\btouchdown\b|\brebounds\b|\bassists\b"
+    r"|\bshots\s+on\s+goal\b|\bsaves\b|\bpassing\s+yards\b|\brushing\s+yards\b|\breceiving\s+yards\b)",
+    re.IGNORECASE,
+)
+
+_MS_SPREAD_QUESTION_RE = re.compile(
+    r"^(?:(?:nhl|nfl|cfb|ncaab|ncaaf|cbb)\s*:\s*)?"
+    r"spread\s*:\s*(?P<fav>.+?)\s*\(\s*(?P<line>[+-]?\d+\.5)\s*\)\s*$",
+    re.IGNORECASE,
+)
+
+_MS_TOTAL_QUESTION_RE = re.compile(
+    r"^(?:(?:nhl|nfl|cfb|ncaab|ncaaf|cbb)\s*:\s*)?"
+    r"(?P<team_a>.+?)\s+(?:vs\.?|v\.?|@|at)\s+(?P<team_b>.+?)\s*:\s*o/u\s*(?P<line>\d+\.5)\s*$",
+    re.IGNORECASE,
+)
+
 _NON_FULL_GAME_DESC_VETO_RE = re.compile(
     r"(?:\bin\s+regulation\b|\bregulation\s+time\s+only\b|\bdoes\s+not\s+include\s+overtime\b"
     r"|\bexcluding\s+overtime\b|\bovertime\s+does\s+not\s+count\b|\b3[\s\-]?way\b|\bthree[\s\-]?way\b)",
@@ -1943,6 +1973,7 @@ def _parse_multisport_moneyline_market(
     )
     end_ts = _parse_iso_ts(market.get("endDate") or (ev_obj or {}).get("endDate")) or 0.0
     fee_rate, fee_exp = _extract_market_fee_rate(market)
+    vol_24h, tot_vol = _extract_ms_gamma_vol_pair(market)
 
     return {
         "sport": sport,
@@ -1964,6 +1995,259 @@ def _parse_multisport_moneyline_market(
         "fee_rate": fee_rate,
         "fee_exponent": fee_exp,
         "neg_risk": neg_risk,
+        "volume_24h_usd": vol_24h,
+        "total_volume_usd": tot_vol,
+        "order_version": _infer_ms_market_order_version(market),
+    }
+
+
+def _infer_ms_market_order_version(market: Dict[str, Any]) -> Optional[int]:
+    try:
+        from src.polymarket_research.polymarket_live_executor import infer_market_order_version as _infer_ov_ms
+        ov = _infer_ov_ms(market)
+        return int(ov) if ov in (2, 3) else None
+    except Exception:
+        return None
+
+
+def _extract_ms_gamma_vol_pair(market: Dict[str, Any]) -> Tuple[Optional[float], Optional[float]]:
+    """Extracts Gamma (volume_24h_usd, total_volume_usd) preserving explicit 0.0 and None when absent."""
+    vol24: Optional[float] = None
+    for k24 in ("volume24hr", "volume_24h_usd", "volume_24hr"):
+        if k24 in market and market.get(k24) not in (None, ""):
+            try:
+                vol24 = max(0.0, float(market.get(k24)))
+                break
+            except (TypeError, ValueError):
+                pass
+    tot_vol: Optional[float] = None
+    for kt in ("volumeNum", "volume", "total_volume_usd"):
+        if kt in market and market.get(kt) not in (None, ""):
+            try:
+                tot_vol = max(0.0, float(market.get(kt)))
+                break
+            except (TypeError, ValueError):
+                pass
+    return vol24, tot_vol
+
+
+def _is_half_point_line(val: float) -> bool:
+    if not math.isfinite(val):
+        return False
+    scaled = abs(val) * 2.0
+    return abs(scaled - round(scaled)) < 1e-4 and (int(round(scaled)) % 2 == 1)
+
+
+def _eval_non_nba_margin_p_model(sp: str, period: int, clock_sec: float, lead: int) -> Optional[float]:
+    t = float(clock_sec)
+    if lead <= 0 or t <= 0.0:
+        return None
+    if sp == "NHL":
+        if period == 3 and t <= 120.0:
+            if t <= 60.0 and lead >= 4:
+                return 0.995
+            if lead >= 3:
+                return 0.985
+            if t <= 45.0 and lead >= 2:
+                return 0.978
+    elif sp in ("NFL", "CFB"):
+        if period == 4 and t <= 180.0:
+            if (t <= 120.0 and lead >= 25) or (t <= 30.0 and lead >= 17):
+                return 0.995
+            if lead >= 17:
+                return 0.990
+            if t <= 40.0 and lead >= 9:
+                return 0.985
+            if t <= 90.0 and lead >= 10:
+                return 0.982
+    elif sp == "NCAAB":
+        if period == 2 and t <= 120.0:
+            if t <= 60.0 and lead >= 20:
+                return 0.995
+            if lead >= 15:
+                return 0.988
+            if t <= 30.0 and lead >= 8:
+                return 0.982
+            if t <= 60.0 and lead >= 11:
+                return 0.980
+    return None
+
+
+def _parse_multisport_spread_or_total_market(
+    market: Dict[str, Any],
+    event: Optional[Dict[str, Any]] = None,
+    sport_hint: str = "",
+) -> Optional[Dict[str, Any]]:
+    """
+    Strictly validates and parses full-game half-point (.5) `spreads` and `totals` markets for
+    non-NBA sports (`NHL`, `NFL`, `CFB`, `NCAAB`) — mirroring NBA SP2's zero-push, zero-OT-trap,
+    and 100%-clinched R0 Monotonic Over guarantees.
+    """
+    if not isinstance(market, dict):
+        return None
+    if market.get("closed") or market.get("archived") or market.get("acceptingOrders") is False:
+        return None
+
+    ev_obj = event
+    if ev_obj is None:
+        evs_raw = market.get("events")
+        if isinstance(evs_raw, list) and evs_raw and isinstance(evs_raw[0], dict):
+            ev_obj = evs_raw[0]
+        elif isinstance(market.get("_event"), dict):
+            ev_obj = market["_event"]
+    if isinstance(ev_obj, dict) and (ev_obj.get("closed") or ev_obj.get("archived")):
+        return None
+
+    sport = infer_multisport_tag(market, event=ev_obj, sport_hint=sport_hint)
+    if sport not in ("NHL", "NFL", "CFB", "NCAAB"):
+        return None
+
+    smt = str(market.get("sportsMarketType") or "").strip().lower()
+    if smt not in ("spreads", "totals"):
+        return None
+
+    neg_risk = bool(market.get("negRisk") or (ev_obj or {}).get("negRisk"))
+    if neg_risk:
+        return None
+
+    question = str(market.get("question") or "").strip()
+    group_title = str(market.get("groupItemTitle") or "").strip()
+    m_slug = str(market.get("slug") or "").strip()
+    ev_slug = str((ev_obj or {}).get("slug") or market.get("_ev_slug") or "").strip()
+    desc = str(market.get("description") or "").strip()
+
+    veto_blob = f"{question} {group_title} {m_slug}"
+    if _NON_FULL_GAME_SPREAD_TOTAL_VETO_RE.search(veto_blob):
+        return None
+    if desc and _NON_FULL_GAME_DESC_VETO_RE.search(desc):
+        return None
+
+    outs = [str(o).strip() for o in _parse_json_list(market.get("outcomes"))]
+    if len(outs) != 2:
+        return None
+    toks = _parse_clob_tokens(market)
+    if not toks or toks[0] == toks[1]:
+        return None
+
+    o0_c, o1_c = _canon_sport_team(outs[0]), _canon_sport_team(outs[1])
+    if not o0_c or not o1_c or o0_c == o1_c:
+        return None
+
+    raw_line = market.get("line")
+    mkt_line_f: Optional[float] = None
+    if raw_line not in (None, ""):
+        try:
+            mkt_line_f = float(raw_line)
+        except (TypeError, ValueError):
+            mkt_line_f = None
+
+    start_ts = (
+        _parse_iso_ts(
+            market.get("gameStartTime")
+            or market.get("startTime")
+            or (ev_obj or {}).get("startTime")
+        )
+        or 0.0
+    )
+    end_ts = _parse_iso_ts(market.get("endDate") or (ev_obj or {}).get("endDate")) or 0.0
+    fee_rate, fee_exp = _extract_market_fee_rate(market)
+
+    if smt == "spreads":
+        if any(x in ("yes", "no", "draw", "tie", "over", "under", "other", "placeholder") for x in (o0_c, o1_c)):
+            return None
+        m_sp = _MS_SPREAD_QUESTION_RE.match(question)
+        if not m_sp:
+            return None
+        fav_raw = m_sp.group("fav").strip()
+        try:
+            q_line = float(m_sp.group("line"))
+        except (TypeError, ValueError):
+            return None
+        if not _is_half_point_line(q_line) or q_line >= 0.0:
+            return None
+        if mkt_line_f is not None and abs(abs(mkt_line_f) - abs(q_line)) > 1e-4:
+            return None
+        fav_c = _canon_sport_team(fav_raw)
+        if not fav_c:
+            return None
+        # Polymarket puts the named favorite at outcomes[0]; verify exact match to prevent sign inversion!
+        if fav_c != o0_c and not (fav_c in o0_c or o0_c in fav_c):
+            return None
+        if fav_c == o1_c:
+            return None
+        vol_24h_sp, tot_vol_sp = _extract_ms_gamma_vol_pair(market)
+        return {
+            "market_kind": "spreads",
+            "sport": sport,
+            "event_id": str((ev_obj or {}).get("id") or market.get("event_id") or market.get("_event_id") or "").strip(),
+            "market_id": str(market.get("id") or market.get("market_id") or "").strip(),
+            "condition_id": str(market.get("conditionId") or market.get("condition_id") or "").strip(),
+            "slug": m_slug or ev_slug,
+            "question": question,
+            "outcomes": (outs[0], outs[1]),
+            "tokens": (toks[0], toks[1]),
+            "team_a_raw": outs[0],
+            "team_b_raw": outs[1],
+            "team_a_canon": o0_c,
+            "team_b_canon": o1_c,
+            "q_teams_canon": None,
+            "is_yes_no_format": False,
+            "line_signed": float(q_line),  # negative float applied to team_a (outcomes[0])
+            "start_ts": start_ts,
+            "end_ts": end_ts,
+            "fee_rate": fee_rate,
+            "fee_exponent": fee_exp,
+            "neg_risk": False,
+            "volume_24h_usd": vol_24h_sp,
+            "total_volume_usd": tot_vol_sp,
+            "order_version": _infer_ms_market_order_version(market),
+        }
+
+    # smt == "totals"
+    if (o0_c, o1_c) != ("over", "under"):
+        return None
+    m_tot = _MS_TOTAL_QUESTION_RE.match(question)
+    if not m_tot:
+        return None
+    try:
+        tot_line = float(m_tot.group("line"))
+    except (TypeError, ValueError):
+        return None
+    if tot_line <= 0.0 or not _is_half_point_line(tot_line):
+        return None
+    if mkt_line_f is not None and abs(mkt_line_f - tot_line) > 1e-4:
+        return None
+    ta_raw = m_tot.group("team_a").strip()
+    tb_raw = m_tot.group("team_b").strip()
+    ta_c, tb_c = _canon_sport_team(ta_raw), _canon_sport_team(tb_raw)
+    if not ta_c or not tb_c or ta_c == tb_c:
+        return None
+    vol_24h_tot, tot_vol_tot = _extract_ms_gamma_vol_pair(market)
+    return {
+        "market_kind": "totals",
+        "sport": sport,
+        "event_id": str((ev_obj or {}).get("id") or market.get("event_id") or market.get("_event_id") or "").strip(),
+        "market_id": str(market.get("id") or market.get("market_id") or "").strip(),
+        "condition_id": str(market.get("conditionId") or market.get("condition_id") or "").strip(),
+        "slug": m_slug or ev_slug,
+        "question": question,
+        "outcomes": (outs[0], outs[1]),
+        "tokens": (toks[0], toks[1]),
+        "team_a_raw": ta_raw,
+        "team_b_raw": tb_raw,
+        "team_a_canon": ta_c,
+        "team_b_canon": tb_c,
+        "q_teams_canon": (ta_c, tb_c),
+        "is_yes_no_format": False,
+        "total_line": float(tot_line),
+        "start_ts": start_ts,
+        "end_ts": end_ts,
+        "fee_rate": fee_rate,
+        "fee_exponent": fee_exp,
+        "neg_risk": False,
+        "volume_24h_usd": vol_24h_tot,
+        "total_volume_usd": tot_vol_tot,
+        "order_version": _infer_ms_market_order_version(market),
     }
 
 
@@ -2162,29 +2446,7 @@ def evaluate_single_sport_game_endgame_prob(
     if game.is_overtime:
         return None
 
-    p_model_opt: Optional[float] = None
-    if sp == "NHL":
-        if game.period == 3 and t <= 120.0:
-            if lead >= 3:
-                p_model_opt = 0.985
-            elif t <= 45.0 and lead >= 2:
-                p_model_opt = 0.978
-    elif sp in ("NFL", "CFB"):
-        if game.period == 4 and t <= 180.0:
-            if lead >= 17:
-                p_model_opt = 0.990
-            elif t <= 40.0 and lead >= 9:
-                p_model_opt = 0.985
-            elif t <= 90.0 and lead >= 10:
-                p_model_opt = 0.982
-    elif sp == "NCAAB":
-        if game.period == 2 and t <= 120.0:
-            if lead >= 15:
-                p_model_opt = 0.988
-            elif t <= 30.0 and lead >= 8:
-                p_model_opt = 0.982
-            elif t <= 60.0 and lead >= 11:
-                p_model_opt = 0.980
+    p_model_opt = _eval_non_nba_margin_p_model(sp, int(game.period), t, int(lead))
 
     if p_model_opt is None or p_model_opt < req_p:
         return None
@@ -2230,6 +2492,7 @@ def evaluate_multisport_endgame_locks(
     max_stale_sec: float = 90.0,
     allowed_sports: Optional[Sequence[str]] = None,
     sleeve: str = "SP2_NBA_ENDGAME_LOCK",
+    include_spreads_totals: bool = False,
 ) -> List[Dict[str, Any]]:
     """
     Evaluates multi-sport full-game moneyline endgame lock candidates across
@@ -2262,9 +2525,15 @@ def evaluate_multisport_endgame_locks(
 
     out: List[Dict[str, Any]] = []
     seen_keys: Set[str] = set()
+    req_p = max(0.955, min(0.999, float(min_p_lock or 0.965)))
 
     for mkt, ev_obj in _iter_expanded_markets(markets):
         parsed = _parse_multisport_moneyline_market(mkt, event=ev_obj)
+        mkt_kind = "moneyline"
+        if parsed is None and include_spreads_totals:
+            parsed = _parse_multisport_spread_or_total_market(mkt, event=ev_obj)
+            if parsed is not None:
+                mkt_kind = str(parsed.get("market_kind") or "")
         if parsed is None:
             continue
         sp = parsed["sport"]
@@ -2279,21 +2548,102 @@ def evaluate_multisport_endgame_locks(
             continue
         game, team_a_is_home = matched
 
-        prob_res = evaluate_single_sport_game_endgame_prob(game, min_p_lock=min_p_lock)
-        if prob_res is None:
-            continue
+        if mkt_kind == "moneyline":
+            prob_res = evaluate_single_sport_game_endgame_prob(game, min_p_lock=min_p_lock)
+            if prob_res is None:
+                continue
 
-        winner_is_home = prob_res["winner_side"] == "home"
-        team_a_won = (winner_is_home and team_a_is_home) or ((not winner_is_home) and (not team_a_is_home))
-        win_idx = 0 if team_a_won else 1
-        lose_idx = 1 - win_idx
+            winner_is_home = prob_res["winner_side"] == "home"
+            team_a_won = (winner_is_home and team_a_is_home) or ((not winner_is_home) and (not team_a_is_home))
+            win_idx = 0 if team_a_won else 1
+            lose_idx = 1 - win_idx
+            win_team_name = game.home_team if winner_is_home else game.away_team
+            lose_team_name = game.away_team if winner_is_home else game.home_team
+            win_outcome_name = parsed["outcomes"][win_idx]
+            display_label = f"{win_team_name} ML" if parsed["is_yes_no_format"] else f"{win_outcome_name} ML"
+            mode_out = str(prob_res["mode"])
+            p_model_out = float(prob_res["p_model"])
+            margin_out = int(prob_res["margin"])
+            clock_out = float(prob_res["clock_sec"])
+            is_final = bool(prob_res["is_final"])
+            z_endgame_opt = prob_res.get("z_endgame")
+        elif mkt_kind == "totals":
+            tot_line = float(parsed["total_line"])
+            tot_pts = float(game.home_score + game.away_score)
+            is_final = False
+            mode_out = ""
+            p_model_out = 0.0
+            win_idx = -1
+            if game.completed and game.state == "post" and game.status_name not in _ABORTED_OR_PAUSED_STATUS_NAMES:
+                if tot_pts >= tot_line + 0.5:
+                    win_idx, mode_out, p_model_out, is_final = 0, "POST_BUZZER_FINAL", 0.999, True
+                elif tot_pts <= tot_line - 0.5:
+                    win_idx, mode_out, p_model_out, is_final = 1, "POST_BUZZER_FINAL", 0.999, True
+            elif game.state == "in" and game.status_name not in _ABORTED_OR_PAUSED_STATUS_NAMES:
+                min_per_ov = 3 if sp in ("NFL", "CFB") else 2
+                ov_buf = 2.5 if sp == "NCAAB" else (1.5 if sp in ("NFL", "CFB") else 1.0)
+                if game.period >= min_per_ov and tot_pts >= tot_line + ov_buf:
+                    win_idx, mode_out, p_model_out, is_final = 0, "LIVE_TOTAL_OVER_LOCKED", 0.999, False
+            if win_idx < 0 or p_model_out < req_p:
+                continue
+            lose_idx = 1 - win_idx
+            win_outcome_name = parsed["outcomes"][win_idx]
+            win_team_name = win_outcome_name
+            lose_team_name = parsed["outcomes"][lose_idx]
+            display_label = f"{win_outcome_name} {tot_line:g}"
+            margin_out = int(round(abs(tot_pts - tot_line)))
+            clock_out = 0.0 if is_final else float(game.clock_sec)
+            z_endgame_opt = None
+        elif mkt_kind == "spreads":
+            line_signed = float(parsed["line_signed"])  # negative float for outcomes[0] (team_a)
+            sc_a = game.home_score if team_a_is_home else game.away_score
+            sc_b = game.away_score if team_a_is_home else game.home_score
+            raw_diff_a = float(sc_a - sc_b)
+            cush_0 = raw_diff_a + line_signed
+            cush_1 = -raw_diff_a - line_signed
+            is_final = False
+            mode_out = ""
+            p_model_out = 0.0
+            win_idx = -1
+            if game.completed and game.state == "post" and game.status_name not in _ABORTED_OR_PAUSED_STATUS_NAMES:
+                if cush_0 > 0.0:
+                    win_idx, mode_out, p_model_out, is_final = 0, "POST_BUZZER_FINAL", 0.999, True
+                elif cush_1 > 0.0:
+                    win_idx, mode_out, p_model_out, is_final = 1, "POST_BUZZER_FINAL", 0.999, True
+            elif (
+                game.state == "in"
+                and not game.is_overtime
+                and game.status_name not in _ABORTED_OR_PAUSED_STATUS_NAMES
+                and float(game.clock_sec) > 0.0
+            ):
+                cand_idx = 0 if cush_0 > 0.0 else (1 if cush_1 > 0.0 else -1)
+                cush_win = cush_0 if cand_idx == 0 else cush_1
+                if cand_idx >= 0 and cush_win >= 2.0:
+                    ot_band = 1.5 if sp == "NHL" else 8.5
+                    backed_raw = raw_diff_a if cand_idx == 0 else -raw_diff_a
+                    ot_safe_lead = 2.0 if sp == "NHL" else (9.0 if sp in ("NFL", "CFB") else 8.0)
+                    if abs(raw_diff_a) > ot_band or backed_raw >= ot_safe_lead:
+                        eff_lead = int(math.floor(cush_win))
+                        p_sp = _eval_non_nba_margin_p_model(sp, int(game.period), float(game.clock_sec), eff_lead)
+                        if p_sp is not None and p_sp >= req_p:
+                            win_idx, mode_out, p_model_out, is_final = cand_idx, "LIVE_SPREAD_ENDGAME_LOCK", float(p_sp), False
+            if win_idx < 0 or p_model_out < req_p:
+                continue
+            lose_idx = 1 - win_idx
+            win_outcome_name = parsed["outcomes"][win_idx]
+            win_team_name = win_outcome_name
+            lose_team_name = parsed["outcomes"][lose_idx]
+            line_lbl = f"{line_signed:+g}" if win_idx == 0 else f"{-line_signed:+g}"
+            display_label = f"{win_outcome_name} {line_lbl}"
+            margin_out = int(math.floor(cush_0 if win_idx == 0 else cush_1))
+            clock_out = 0.0 if is_final else float(game.clock_sec)
+            z_endgame_opt = None
+        else:
+            continue
 
         win_tok = parsed["tokens"][win_idx]
         lose_tok = parsed["tokens"][lose_idx]
-        win_outcome_name = parsed["outcomes"][win_idx]
         win_side_label = "YES" if win_idx == 0 else "NO"
-        win_team_name = game.home_team if winner_is_home else game.away_team
-        lose_team_name = game.away_team if winner_is_home else game.home_team
 
         ev_id = parsed["event_id"] or game.event_id
         mkt_id = parsed["market_id"] or win_tok[-12:]
@@ -2302,21 +2652,19 @@ def evaluate_multisport_endgame_locks(
             continue
         seen_keys.add(dk)
 
-        is_final = bool(prob_res["is_final"])
         if is_final:
             score_str = f"{sp} {game.home_team} {game.home_score}-{game.away_score} {game.away_team} (FINAL)"
-            display_label = f"{win_team_name} ML" if parsed["is_yes_no_format"] else f"{win_outcome_name} ML"
             close_ts = max(now_v + 600.0, float(parsed["end_ts"] or 0.0))
         else:
             per_tag = f"H{game.period}" if sp == "NCAAB" else f"P{game.period}"
-            score_str = f"{sp} {per_tag} {prob_res['clock_sec']:.0f}s {game.home_team} {game.home_score}-{game.away_score} {game.away_team}"
-            display_label = f"{win_team_name} ML" if parsed["is_yes_no_format"] else f"{win_outcome_name} ML"
+            score_str = f"{sp} {per_tag} {clock_out:.0f}s {game.home_team} {game.home_score}-{game.away_score} {game.away_team}"
             close_ts = max(now_v + 1200.0, float(parsed["end_ts"] or 0.0))
 
         cand: Dict[str, Any] = {
             "sleeve": sleeve,
             "sport": sp,
             "sport_tag": sp,
+            "market_kind": mkt_kind,
             "event_id": ev_id,
             "espn_event_id": game.event_id,
             "market_id": mkt_id,
@@ -2331,14 +2679,14 @@ def evaluate_multisport_endgame_locks(
             "losing_team": lose_team_name,
             "outcome_name": win_outcome_name,
             "display_label": display_label,
-            "mode": prob_res["mode"],
-            "p_model": float(prob_res["p_model"]),
-            "p_lock": float(prob_res["p_model"]),
-            "margin": int(prob_res["margin"]),
+            "mode": mode_out,
+            "p_model": p_model_out,
+            "p_lock": p_model_out,
+            "margin": margin_out,
             "home_score": int(game.home_score),
             "away_score": int(game.away_score),
-            "clock_sec": float(prob_res["clock_sec"]),
-            "period": int(prob_res["period"]),
+            "clock_sec": clock_out,
+            "period": int(game.period),
             "is_final": is_final,
             "is_overtime": bool(game.is_overtime),
             "score_str": score_str,
@@ -2348,8 +2696,14 @@ def evaluate_multisport_endgame_locks(
             "close_ts": close_ts,
             "dedupe_key": dk,
         }
-        if "z_endgame" in prob_res:
-            cand["z_endgame"] = prob_res["z_endgame"]
+        if z_endgame_opt is not None:
+            cand["z_endgame"] = z_endgame_opt
+        if parsed.get("volume_24h_usd") is not None:
+            cand["volume_24h_usd"] = float(parsed["volume_24h_usd"])
+        if parsed.get("total_volume_usd") is not None:
+            cand["total_volume_usd"] = float(parsed["total_volume_usd"])
+        if parsed.get("order_version") in (2, 3):
+            cand["order_version"] = int(parsed["order_version"])
         out.append(cand)
 
     return out

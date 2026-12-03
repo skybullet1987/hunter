@@ -34,7 +34,6 @@ def _get_macro_event_feed_client() -> Any:
                 _MACRO_FEED_CLIENT = False
         return None if _MACRO_FEED_CLIENT is False else _MACRO_FEED_CLIENT
 
-from src.polymarket_research.barrier_onetouch_svi_engine import first_passage_touch_prob
 from src.polymarket_research.tradfi_sports_zero_fee_engine import (
     _extract_market_fee_rate,
     _net_unit_ask,
@@ -840,7 +839,9 @@ def find_cross_event_bitmask_boxes(
         a1, g1, m1, l1 = priced[i]
         for j in range(i + 1, n):
             a2, g2, m2, l2 = priced[j]
-            if l1["market_id"] == l2["market_id"] or l1["event_group"] == l2["event_group"]:
+            _eg1 = l1.get("event_group")
+            _eg2 = l2.get("event_group")
+            if l1["market_id"] == l2["market_id"] or (_eg1 is not None and _eg1 != "" and _eg1 == _eg2):
                 continue
             if (m1 | m2) == all_states_mask:
                 cost = round(a1 + a2, 4)
@@ -1329,6 +1330,7 @@ def evaluate_pyth_catalyst_shock(
     min_jump = 0.0035 if asset == "SPY" else 0.0045
     if abs(ret) < min_jump:
         return {"eligible": False}
+    from src.polymarket_research.barrier_onetouch_svi_engine import first_passage_touch_prob
     eff_sec = (eff_session_hours / 1638.0) * (365.25 * 86400.0)
     p_before = first_passage_touch_prob(prev_spot, strike, eff_sec, sigma_session, direction, wick_vol_multiplier=1.10)
     p_after = first_passage_touch_prob(cur_spot, strike, eff_sec, sigma_session, direction, wick_vol_multiplier=1.10)

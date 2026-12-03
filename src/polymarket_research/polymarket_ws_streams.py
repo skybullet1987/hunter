@@ -488,6 +488,13 @@ class PolymarketUserWsCache:
             if len(self._seen_trade_stages) > 1000:
                 t_cut = now_m - 600.0
                 self._seen_trade_stages = {k: ts for k, ts in self._seen_trade_stages.items() if ts >= t_cut}
+            # PCL-044: Bound per-token fill timestamps & delta maps for multi-day uptime
+            if len(self._token_last_fill_ts) > 2048:
+                for _tk_old in list(self._token_last_fill_ts.keys())[: len(self._token_last_fill_ts) - 2048]:
+                    self._token_last_fill_ts.pop(_tk_old, None)
+            if len(self._confirmed_token_deltas) > 2048:
+                for _tk_old in list(self._confirmed_token_deltas.keys())[: len(self._confirmed_token_deltas) - 2048]:
+                    self._confirmed_token_deltas.pop(_tk_old, None)
 
             for item in items:
                 if not isinstance(item, dict):
@@ -956,10 +963,16 @@ class PolymarketChainlinkLiveStream:
                 dq_tw.append((ts_sec, px))
                 b_cand = int(round(ts_sec / 300.0) * 300)
                 if 0.0 <= abs(ts_sec - b_cand) <= 1.5:
-                    self._boundary_twaps[(asset, b_cand)] = px
+                    self._record_boundary_twap_locked(asset, b_cand, px)
             return True
         self.ingest_tick(asset, ts_sec, px)
         return True
+
+    def _record_boundary_twap_locked(self, asset: str, b_int: int, px: float) -> None:
+        self._boundary_twaps[(asset, b_int)] = float(px)
+        if len(self._boundary_twaps) > 140:
+            for _bk in sorted(self._boundary_twaps.keys(), key=lambda x: x[1])[: len(self._boundary_twaps) - 140]:
+                self._boundary_twaps.pop(_bk, None)
 
     def _compute_twap_locked(self, sym: str, boundary_ts: float, min_ticks: int = 52) -> Optional[float]:
         dq = self._ticks.get(sym)
@@ -992,7 +1005,7 @@ class PolymarketChainlinkLiveStream:
                 # Only cache once a tick at/after the boundary exists; earlier values may still change.
                 dq_b = self._ticks.get(sym)
                 if dq_b and float(dq_b[-1][0]) >= float(b_int):
-                    self._boundary_twaps[(sym, b_int)] = val
+                    self._record_boundary_twap_locked(sym, b_int, val)
             return val
 
     def get_latest_spot(self, asset: str, now_ts: Optional[float] = None, max_age_sec: float = 3.0) -> Optional[float]:
@@ -1075,7 +1088,7 @@ class PolymarketChainlinkLiveStream:
             dq_tw.append((ts_sec, float(price_usd)))
             b_cand = int(round(ts_sec / 300.0) * 300)
             if 0.0 <= abs(ts_sec - b_cand) <= 1.5:
-                self._boundary_twaps[(asset, b_cand)] = float(price_usd)
+                self._record_boundary_twap_locked(asset, b_cand, float(price_usd))
         return True
 
     def get_latest_official_twap_60s(self, asset: str, now_ts: Optional[float] = None, max_age_sec: float = 5.0) -> Optional[float]:
@@ -1375,7 +1388,13 @@ class PolymarketClobMarketWsTracker:
                 added = True
             self._desired_tokens_ordered = ordered
             self._desired_tokens = clean
-            for stale in list(set(self._books.keys()) | set(self._last_rx_by_aid.keys())):
+            _seeded_set = self.__dict__.get("_seeded_only_tokens")
+            for stale in list(
+                set(self._books.keys())
+                | set(self._raw_levels.keys())
+                | set(self._last_rx_by_aid.keys())
+                | set(self._tick_sizes.keys())
+            ):
                 if stale not in clean:
                     self._books.pop(stale, None)
                     self._raw_levels.pop(stale, None)
@@ -1384,6 +1403,9 @@ class PolymarketClobMarketWsTracker:
                     self._dirty_tokens.discard(stale)
                     self._last_rx_by_aid.pop(stale, None)
                     self._snapshot_tokens.discard(stale)
+                    self._tick_sizes.pop(stale, None)
+                    if isinstance(_seeded_set, set):
+                        _seeded_set.discard(stale)
         if added:
             self._signal_sub_wakeup()
 
@@ -1397,8 +1419,23 @@ class PolymarketClobMarketWsTracker:
                 added = True
             prev_ord = getattr(self, "_desired_tokens_ordered", None) or sorted(self._desired_tokens)
             merged = list(dict.fromkeys(urgent + list(prev_ord)))[:490]
+            clean_merged = set(merged)
+            displaced = self._desired_tokens - clean_merged
             self._desired_tokens_ordered = merged
-            self._desired_tokens = set(merged)
+            self._desired_tokens = clean_merged
+            if displaced:
+                _seeded_set = self.__dict__.get("_seeded_only_tokens")
+                for stale in displaced:
+                    self._books.pop(stale, None)
+                    self._raw_levels.pop(stale, None)
+                    self._numeric_books.pop(stale, None)
+                    self._l1_bbo.pop(stale, None)
+                    self._dirty_tokens.discard(stale)
+                    self._last_rx_by_aid.pop(stale, None)
+                    self._snapshot_tokens.discard(stale)
+                    self._tick_sizes.pop(stale, None)
+                    if isinstance(_seeded_set, set):
+                        _seeded_set.discard(stale)
         if added:
             self._signal_sub_wakeup()
 
@@ -1557,12 +1594,29 @@ class PolymarketClobMarketWsTracker:
                 ):
                     return False
             self._apply_snapshot_locked(tok, b_raw, a_raw, now_m)
-            self.__dict__.setdefault("_seeded_only_tokens", set()).add(tok)
+            _seeded_set = self.__dict__.setdefault("_seeded_only_tokens", set())
+            _seeded_set.add(tok)
             tk_s = _safe_float(book.get("minimum_tick_size") or book.get("tick_size"), 0.0)
             if 0.0001 <= tk_s <= 0.1:
                 self._tick_sizes.setdefault(tok, tk_s)
                 if tok in self._books:
                     self._books[tok][1]["minimum_tick_size"] = self._tick_sizes[tok]
+            # PCL-044: Bound non-desired seeded books so ad-hoc REST seeds cannot leak RAM
+            if len(self._books) > 540:
+                for _stale_s in list(self._books.keys()):
+                    if len(self._books) <= 520:
+                        break
+                    if _stale_s == tok or _stale_s in self._desired_tokens:
+                        continue
+                    self._books.pop(_stale_s, None)
+                    self._raw_levels.pop(_stale_s, None)
+                    self._numeric_books.pop(_stale_s, None)
+                    self._l1_bbo.pop(_stale_s, None)
+                    self._dirty_tokens.discard(_stale_s)
+                    self._last_rx_by_aid.pop(_stale_s, None)
+                    self._snapshot_tokens.discard(_stale_s)
+                    self._tick_sizes.pop(_stale_s, None)
+                    _seeded_set.discard(_stale_s)
             return True
 
     def process_ws_payload(self, raw_payload: Any) -> bool:
@@ -2149,7 +2203,9 @@ class PolymarketShardedClobMarketWsTracker:
             sh_idx = self._token_to_shard.get(tok)
             if sh_idx is None:
                 sh_idx = min(range(self.num_shards), key=lambda i: len(self._shards[i]._desired_tokens))
-                if len(tok) >= 15 and tok.isdigit():
+                # PCL-044: Only pin `_token_to_shard` when token is in `_desired_tokens`; otherwise
+                # temporary non-desired REST seeds strand entries forever while desired set is unchanged.
+                if tok in self._desired_tokens and len(tok) >= 15 and tok.isdigit():
                     self._token_to_shard[tok] = sh_idx
         return self._shards[sh_idx].seed_book(tok, book, max_existing_age_sec=max_existing_age_sec)
 

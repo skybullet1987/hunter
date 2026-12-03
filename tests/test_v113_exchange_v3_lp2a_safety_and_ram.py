@@ -109,6 +109,8 @@ class TestV113ExchangeV3LP2ASafetyAndRam(unittest.TestCase):
         ex = PolymarketLiveExecutor(dry_run=True)
         ex.order_ladder_cache.store_presigned_order("TOK_FLIP", 0.65, 10.0, {"sig": "OLD_V2"}, order_version=2)
         ex._presigned_maker_repeg_cache = {("TOK_FLIP", 6500, 10, "BUY", "0.01", False, 2): (1e9, {"sig": "OLD_RP"})}
+        self.assertEqual(ex.get_token_order_version("TOK_UNCACHED_DEFAULT"), 3)
+        ex.set_token_order_version("TOK_FLIP", 2, verified=False)
         self.assertEqual(ex.get_token_order_version("TOK_FLIP"), 2)
         ex.set_token_order_version("TOK_FLIP", 3)
         self.assertEqual(ex.get_token_order_version("TOK_FLIP"), 3)
@@ -161,7 +163,8 @@ class TestV113ExchangeV3LP2ASafetyAndRam(unittest.TestCase):
         ), patch(
             "src.polymarket_research.polymarket_live_executor.PostOrdersV2Args", _DummyPostOrdersArg
         ):
-            # 1. Sync post_maker_entry_order: fails with v2, auto-flips to v3, succeeds immediately, caches v3!
+            # 1. Sync post_maker_entry_order: seeded stale v2 fails, auto-flips to v3, succeeds immediately, caches v3!
+            ex.set_token_order_version("TOK_HYPE_V3", 2, verified=False)
             res_mkr = ex.post_maker_entry_order("TOK_HYPE_V3", 0.50, 5.05, side="BUY", neg_risk=False)
             self.assertTrue(res_mkr.get("success"), res_mkr)
             self.assertEqual(res_mkr.get("orderID"), "OID_V3_BUY")
@@ -187,6 +190,7 @@ class TestV113ExchangeV3LP2ASafetyAndRam(unittest.TestCase):
 
             ex._sign_and_post_async_zero_hop = _fake_zero_hop
             ex.get_token_metadata_async = lambda *a, **kw: asyncio.sleep(0)
+            ex.set_token_order_version("TOK_DOGE_V3", 2, verified=False)
             res_async = asyncio.run(ex.post_maker_entry_order_async("TOK_DOGE_V3", 0.55, 5.55, side="BUY", neg_risk=False))
             self.assertTrue(res_async.get("success"), res_async)
             self.assertEqual(res_async.get("orderID"), "OID_ASYNC_V3")
@@ -195,6 +199,8 @@ class TestV113ExchangeV3LP2ASafetyAndRam(unittest.TestCase):
 
             # 4. Batch Dual-BUY auto-flips failed V3 legs and succeeds!
             seen_versions.clear()
+            ex.set_token_order_version("TOK_BATCH_Y", 2, verified=False)
+            ex.set_token_order_version("TOK_BATCH_N", 2, verified=False)
             res_batch = ex.post_maker_entry_orders_batch([
                 {"token_id": "TOK_BATCH_Y", "price": 0.48, "size": 10.0, "side": "BUY"},
                 {"token_id": "TOK_BATCH_N", "price": 0.48, "size": 10.0, "side": "BUY"},
@@ -206,6 +212,7 @@ class TestV113ExchangeV3LP2ASafetyAndRam(unittest.TestCase):
 
             # 5. execute_unwind_order auto-flips V3 token immediately!
             seen_versions.clear()
+            ex.set_token_order_version("TOK_UNW_V3", 2, verified=False)
             res_unw = ex.execute_unwind_order("TOK_UNW_V3", size=10.0, side="SELL", min_price=0.50, neg_risk=False, strict_fok=True)
             self.assertTrue(res_unw.get("success"), res_unw)
             self.assertEqual(seen_versions, [2, 3])
@@ -764,6 +771,596 @@ class TestV113ExchangeV3LP2ASafetyAndRam(unittest.TestCase):
             self.assertIn(s_tok, d._token_tick_sizes)
             self.assertIn(s_tok, d._token_tick_boundary_ts)
             self.assertIn(s_tok, d._ws_last_reconciled_ts)
+
+    def test_12_v2_position_manager_onchain_and_clob_balance_fallback(self):
+        """Protocol V2 PositionManager (0x006F54...) tokens must be readable on-chain AND via
+        get_conditional_balance fallback when CLOB /balance-allowance only inspects V1 CTF and returns '0'."""
+        from src.polymarket_research.polymarket_live_executor import PolymarketLiveExecutor
+
+        ex = PolymarketLiveExecutor(dry_run=True)
+        ex.dry_run = False
+        ex.is_authenticated = True
+        ex.funder_address = "0x013A2474454fBd8738cff6a7f204eF1bc377F4e9"
+        tok_v2 = "817082359392800043702228499773769554034503980429791266535696523176963997696"
+
+        called_contracts = []
+
+        class _FakeResp:
+            def __init__(self, status_code: int, payload: dict):
+                self.status_code = status_code
+                self._payload = payload
+
+            def json(self):
+                return self._payload
+
+        class _FakeSess:
+            def __init__(self, mode: str = "v2_hit"):
+                self.mode = mode
+
+            def post(self, url, json=None, timeout=3.0):
+                to_addr = str(((json or {}).get("params") or [{}])[0].get("to") or "").lower()
+                called_contracts.append(to_addr)
+                if self.mode == "v2_hit":
+                    if to_addr == ex.POSITION_MANAGER_V2_ADDRESS.lower():
+                        return _FakeResp(200, {"jsonrpc": "2.0", "id": 1, "result": hex(11_687_500)})
+                    return _FakeResp(200, {"jsonrpc": "2.0", "id": 1, "result": "0x0"})
+                if self.mode == "v2_rpc_err":
+                    if to_addr == ex.POSITION_MANAGER_V2_ADDRESS.lower():
+                        return _FakeResp(502, {"error": "rpc_timeout"})
+                    return _FakeResp(200, {"jsonrpc": "2.0", "id": 1, "result": "0x0"})
+                return _FakeResp(200, {"jsonrpc": "2.0", "id": 1, "result": "0x0"})
+
+        # Case 1: uncached V2 token -> queries V1 CTF (0), falls back to V2 PositionManager -> 11.6875!
+        ex._sync_session = _FakeSess("v2_hit")
+        ex._order_version_cache = {}
+        bal = ex.get_onchain_erc1155_balance(tok_v2)
+        self.assertAlmostEqual(bal, 11.6875, places=6)
+        self.assertEqual(called_contracts, [ex.CTF_ADDRESS.lower(), ex.POSITION_MANAGER_V2_ADDRESS.lower()])
+
+        # Case 2: cached order_version == 3 -> queries V2 PositionManager FIRST in 1 RPC call!
+        called_contracts.clear()
+        ex._order_version_cache = {tok_v2: 3}
+        bal_v3 = ex.get_onchain_erc1155_balance(tok_v2)
+        self.assertAlmostEqual(bal_v3, 11.6875, places=6)
+        self.assertEqual(called_contracts, [ex.POSITION_MANAGER_V2_ADDRESS.lower()])
+
+        # Case 3: fail-closed -> if V1 returns 0x0 and V2 RPC fails, return None (NEVER false 0.0!)
+        called_contracts.clear()
+        ex._sync_session = _FakeSess("v2_rpc_err")
+        ex._order_version_cache = {}
+        self.assertIsNone(ex.get_onchain_erc1155_balance(tok_v2))
+
+        # Case 4: get_conditional_balance falls back to V2 PositionManager when CLOB /balance-allowance returns '0'
+        class _FakeClobV1Only:
+            def get_balance_allowance(self, params):
+                return {"balance": "0", "allowances": {}}
+
+            def update_balance_allowance(self, params):
+                return {}
+
+        called_contracts.clear()
+        ex._sync_session = _FakeSess("v2_hit")
+        ex.client = _FakeClobV1Only()
+        cond_bal = ex.get_conditional_balance(tok_v2)
+        self.assertAlmostEqual(cond_bal, 11.6875, places=6)
+        self.assertEqual(called_contracts, [ex.POSITION_MANAGER_V2_ADDRESS.lower()])
+
+    def test_13_v2_unresolved_balance_discrepancy_reconciles_and_unhalts_at_resolution(self):
+        """Exact regression for 2026-12-01 D1_WS_XRP_1796144400_77443_LEG_RESID deadlock:
+        expired losing V2 position stuck in UNRESOLVED_BALANCE_DISCREPANCY must reconcile once
+        V2 PositionManager balance is readable, close as MARKET_RESOLVED_LOSS, and clear risk_halt."""
+        import asyncio
+        import tempfile
+        import time as _t
+        from pathlib import Path
+        from src.polymarket_research.polymarket_live_harvester import ExecutionStatus, PolymarketLiveHarvester
+
+        with tempfile.TemporaryDirectory() as tmpd:
+            hv = PolymarketLiveHarvester(dry_run=True)
+            hv.state_path = Path(tmpd) / "st.json"
+            hv.dry_run = False
+            hv._startup_reconciled = True
+            now_ts = _t.time()
+            tid = "D1_WS_XRP_1796144400_77443_LEG_RESID"
+            tok = "817082359392800043702228499773769554034503980429791266535696523176963997696"
+            hv.active_positions[tid] = {
+                "trade_id": tid,
+                "box_id": "D1_WS_XRP_1796144400_77443",
+                "box_type": "DOMINANCE",
+                "is_dominance_box": False,
+                "is_legged_out_residual": True,
+                "sleeve": "D1_SAME_ORACLE_DOMINANCE_BOX",
+                "market_id": "7477696",
+                "token_id": tok,
+                "target_token": "UP",
+                "asset": "XRP",
+                "entry_price": 0.161346,
+                "entry_shares": 11.59,
+                "gross_entry_shares": 11.59,
+                "remaining_shares": 11.59,
+                "filled_exit_shares": 0.0,
+                "remaining_exit_shares": 11.59,
+                "remaining_cost_basis": 1.87,
+                "realized_exit_cash": 0.0,
+                "notional_usd": 1.87,
+                "fee_usd": 0.0157,
+                "entry_fee_cash_usd": 0.0,
+                "entry_fee_asset": "SHARES",
+                "entry_ts": now_ts - 600.0,
+                "candle_expiry_ts": now_ts - 480.0,
+                "unwind_attempt_ts": now_ts - 580.0,
+                "unwind_order_id": None,
+                "exit_order_id": None,
+                "status": ExecutionStatus.MATCHED_PENDING_SETTLEMENT,
+                "inventory_reconciled": False,
+                "exit_order_status": "UNRESOLVED_BALANCE_DISCREPANCY",
+                "resolved_winning_outcome": "DOWN",
+                "resolution_seen_at_ts": now_ts - 120.0,
+            }
+            hv._refresh_global_halt()
+            self.assertTrue(hv.risk_halt)
+
+            hv.executor.get_onchain_erc1155_balance = lambda _t_id: 11.6875
+            hv.executor.get_conditional_balance = lambda _t_id: 11.6875
+            hv.executor.get_account_fills = lambda *a, **kw: []
+
+            asyncio.run(hv._apply_market_resolution(tid, hv.active_positions[tid], "DOWN"))
+            hv._refresh_global_halt()
+            self.assertNotIn(tid, hv.active_positions)
+            self.assertFalse(hv.risk_halt, f"Expected global halt cleared, got {hv.global_halt_reasons}")
+            self.assertTrue(any(c.get("trade_id") == tid and c.get("won") is False for c in hv.closed_positions))
+
+    def test_14_d1_sequential_fok_blocked_live_and_v3_residual_pusd_fee(self):
+        """Live config blocks sequential FOK D1 leg-outs, and V3 residuals book fee in pUSD rather than shares."""
+        import json as _j
+        import tempfile
+        from src.polymarket_research.polymarket_live_harvester import PolymarketLiveHarvester
+
+        cfg = _j.loads(Path("config/polymarket_strategy_and_risk.json").read_text(encoding="utf-8"))
+        self.assertTrue(bool((cfg.get("riskless_boxes") or {}).get("d1_reject_sequential_fok_live", False)))
+
+        with tempfile.TemporaryDirectory() as tmpd:
+            hv = PolymarketLiveHarvester(dry_run=True)
+            hv.state_path = Path(tmpd) / "st.json"
+            hv.dry_run = False
+            hv.executor.client = object()
+            self.assertTrue(hv._should_block_sequential_d1_live({"box_type": "DOMINANCE"}, {"use_parallel_d1": False}))
+            self.assertFalse(hv._should_block_sequential_d1_live({"box_type": "DOMINANCE"}, {"use_parallel_d1": True}))
+            self.assertFalse(hv._should_block_sequential_d1_live({"box_type": "BARRIER_MONO"}, {"use_parallel_d1": False}))
+            cand = {
+                "box_id": "D1_TEST_V3_FEE",
+                "box_type": "DOMINANCE",
+                "sleeve": "D1_SAME_ORACLE_DOMINANCE_BOX",
+                "asset": "XRP",
+                "leg_a_market_id": "7477696",
+                "leg_a_token_id": "123456789",
+                "leg_b_token_id": "987654321",
+                "leg_a_side": "UP",
+                "leg_a_fee_rate": 0.07,
+                "leg_a_fee_exponent": 1.0,
+                "leg_a_order_version": 3,
+                "expiry_ts": 1_800_000_000.0,
+            }
+            resid = {
+                "token_id": "123456789",
+                "matched_shares": 11.6875,
+                "residual_shares": 11.6875,
+                "price": 0.16,
+                "unwind_outcome_unknown": False,
+                "unwind_result": {"success": False, "error": "FOK_REJECT"},
+            }
+            tids = hv._register_legged_out_d1_residual("D1_TEST_V3_FEE", cand, resid, 0.0, 0.0)
+            self.assertEqual(tids, ["D1_TEST_V3_FEE_LEG_RESID"])
+            rec = hv.active_positions["D1_TEST_V3_FEE_LEG_RESID"]
+            self.assertEqual(rec["entry_fee_asset"], "PUSD")
+            self.assertGreater(float(rec["entry_fee_cash_usd"]), 0.0)
+
+    def test_15_alpha124_gamma_order_version_propagation_for_b2_bond1_sp2(self):
+        """Gamma `version: v2` / `positionIds` markets must propagate order_version=3 into single-leg book meta."""
+        from src.polymarket_research.alpha_124_shadow_daemon import Alpha124ShadowDaemon
+
+        d = Alpha124ShadowDaemon.__new__(Alpha124ShadowDaemon)
+        d._market_order_version_by_id = {}
+        d._record_gamma_order_versions([
+            {"id": "7494424", "version": "v2", "positionIds": ["111", "222"]},
+            {"id": "7494425", "positionIds": ["333", "444"]},
+            {"id": "6000001", "version": "v1", "clobTokenIds": '["555", "666"]'},
+            {"id": "ev1", "markets": [{"id": "7494426", "version": "v2"}]},
+        ])
+        self.assertEqual(d._market_order_version_by_id.get("7494424"), 3)
+        self.assertEqual(d._market_order_version_by_id.get("7494425"), 3)
+        self.assertEqual(d._market_order_version_by_id.get("7494426"), 3)
+        self.assertEqual(d._market_order_version_by_id.get("6000001"), 2)
+
+        bk_v3 = d._enrich_single_leg_book_meta(
+            {"bids": [], "asks": [], "_s2_meta": {"market_id": "7494424"}},
+            market_id="7494424",
+            fee_rate=0.0,
+            close_ts=1_800_003_600.0,
+            now_ts=1_800_000_000.0,
+        )
+        self.assertEqual(bk_v3["_s2_meta"]["order_version"], 3)
+        self.assertEqual(bk_v3["_s2_meta"]["leg_a_order_version"], 3)
+
+        bk_v2 = d._enrich_single_leg_book_meta(
+            {"bids": [], "asks": [], "_s2_meta": {"market_id": "6000001"}},
+            market_id="6000001",
+            fee_rate=0.0,
+            close_ts=1_800_003_600.0,
+            now_ts=1_800_000_000.0,
+        )
+        self.assertEqual(bk_v2["_s2_meta"]["order_version"], 2)
+        self.assertEqual(bk_v2["_s2_meta"]["leg_a_order_version"], 2)
+
+    def test_16_recorder_cleanup_stale_shm_temp_files(self):
+        """Dead-PID `/dev/shm/pm_fast_tick_*.tmp.*` files are cleaned up while live-PID & real snapshots remain untouched."""
+        import os
+        import tempfile
+        from src.polymarket_research.polymarket_terminal_recorder import cleanup_stale_shm_temp_files
+
+        with tempfile.TemporaryDirectory() as tmpd:
+            td = Path(tmpd)
+            dead_tick = td / "pm_fast_tick_BTC.tmp.999999999"
+            dead_lead = td / "pm_lead_state_BTC.tmp.999999998"
+            live_tick = td / f"pm_fast_tick_ETH.tmp.{os.getpid()}"
+            real_json = td / "pm_fast_tick_BTC.json"
+            for p in (dead_tick, dead_lead, live_tick, real_json):
+                p.write_text("{}", encoding="utf-8")
+
+            removed = cleanup_stale_shm_temp_files(td)
+            self.assertEqual(removed, 2)
+            self.assertFalse(dead_tick.exists())
+            self.assertFalse(dead_lead.exists())
+            self.assertTrue(live_tick.exists())
+            self.assertTrue(real_json.exists())
+
+    def test_17_execution_control_plane_global_halt_reflects_risk_halt_and_reasons(self):
+        """UnifiedExecutionCoordinator oversight snapshot must reflect `risk_halt` / `global_halt_reasons` in `global_halt`."""
+        from types import SimpleNamespace
+        from src.polymarket_research.execution_control_plane import UnifiedExecutionCoordinator
+
+        hv = SimpleNamespace(
+            live_bankroll=210.30,
+            _last_known_collateral=210.30,
+            total_account_equity=210.30,
+            reconciled_nav_usd=210.30,
+            current_equity_tier="HYPER_GROWTH",
+            risk_halt=True,
+            global_halt_reasons=["ONCHAIN_SHARES_BELOW_LEDGER:TEST"],
+            active_positions={},
+            pending_entry_intents={},
+            _pending_order_ids={},
+        )
+        cp = UnifiedExecutionCoordinator(hv)
+        snap = cp.build_oversight_snapshot(rb_cfg={})
+        self.assertTrue(snap["risk_halt"])
+        self.assertTrue(snap["global_halt"])
+        self.assertEqual(snap["global_halt_reasons"], ["ONCHAIN_SHARES_BELOW_LEDGER:TEST"])
+
+        hv.risk_halt = False
+        hv.global_halt_reasons = []
+        snap2 = cp.build_oversight_snapshot(rb_cfg={})
+        self.assertFalse(snap2["risk_halt"])
+        self.assertFalse(snap2["global_halt"])
+        self.assertEqual(snap2["global_halt_reasons"], [])
+
+    def test_18_profit_orchestrator_prefers_fresher_local_state_over_stale_remote_snapshot(self):
+        """When `sync_remote=False`, fresher local `live_harvester_state.json` must beat stale `last_remote_kraken_snapshot.json`."""
+        import json as _j
+        import tempfile
+        from src.paa_os.profit_orchestrator import DominusOptimizationSupervisor
+        from src.paa_os.task_db import PAATaskDB
+
+        with tempfile.TemporaryDirectory() as tmpd:
+            td = Path(tmpd)
+            data_dir = td / "data" / "polymarket"
+            ops_dir = td / "ops" / "autonomy"
+            state_dir = ops_dir / "state"
+            (data_dir / "paa").mkdir(parents=True, exist_ok=True)
+            state_dir.mkdir(parents=True, exist_ok=True)
+
+            (state_dir / "last_remote_kraken_snapshot.json").write_text(
+                _j.dumps({
+                    "queried_at_utc": "2026-11-18T12:00:00+00:00",
+                    "live_bankroll": 271.27,
+                    "total_account_equity": 271.27,
+                    "active_positions": {},
+                    "user_units": {"polymarket-live-harvester.service": "inactive"},
+                }),
+                encoding="utf-8",
+            )
+            (data_dir / "live_harvester_state.json").write_text(
+                _j.dumps({
+                    "updated_at_utc": "2026-12-01T18:00:00+00:00",
+                    "live_bankroll": 210.30166,
+                    "total_account_equity": 210.30166,
+                    "reconciled_nav_usd": 210.30166,
+                    "risk_halt": False,
+                    "active_positions": {},
+                    "closed_positions": [],
+                }),
+                encoding="utf-8",
+            )
+            db = PAATaskDB(data_dir / "paa" / "paa.db")
+            sup = DominusOptimizationSupervisor(repo_root=td, autonomy_dir=ops_dir, data_dir=data_dir, db=db)
+            rep = sup.run_supervision_pass(sync_remote=False)
+            self.assertEqual(rep["telemetry_source"], "local_workspace_telemetry")
+            self.assertAlmostEqual(float(rep["financial_metrics_live_only"]["free_cash_pusd"]), 210.30166, places=4)
+            self.assertEqual(rep["new_events_emitted_count"], 0)
+
+    def test_19_infer_market_order_version_v1_beats_position_ids(self):
+        """Gamma `version: v1` with backfilled `positionIds` (e.g. market 7370215) MUST return 2, avoiding 3->2 POLY_1271 retries."""
+        self.assertEqual(
+            infer_market_order_version({
+                "id": "7370215",
+                "version": "v1",
+                "positionIds": ["871419552017505332930884977091832586093375470808362601901910477416012185600"],
+            }),
+            2,
+        )
+        self.assertEqual(
+            infer_market_order_version({"id": "7494424", "version": "v2", "positionIds": ["111", "222"]}),
+            3,
+        )
+        self.assertEqual(
+            infer_market_order_version({"positionIds": ["111", "222"]}),
+            3,
+        )
+
+    def test_20_full_throttle_checkpoint_compacts_historical_cycle_reports(self):
+        """Historical cycle_reports persisted to checkpoint_state.json strip heavy portfolio/class-C blobs while preserving telemetry."""
+        from src.polymarket_research.full_throttle_pipeline import FullThrottlePipeline
+
+        bloated = {
+            "cycle_index": 3747,
+            "cycle_type": "FAST_CYCLE",
+            "timestamp_utc": "2026-12-01T18:53:30Z",
+            "cycle_wall_time_sec": 85.656,
+            "rss_mib": 177.43,
+            "token_poll_plan": {"total_selected_tokens": 381, "extra_huge_list": ["x"] * 500},
+            "universe_coverage": {"fresh_l2_book_tokens_this_cycle": 381, "other": 99},
+            "opportunity_summary": {"total_candidates_evaluated": 570, "class_counts": {"CLASS_A": 0, "CLASS_C": 45}},
+            "dormant_store": {"active_dormant_count": 1200, "closest_near_misses": [{"a": 1}] * 50},
+            "stage_timings_ms": {"DISCOVER": 838.95},
+            "portfolio_allocation": {"huge_blob": ["y"] * 2000},
+            "top_class_c_opportunities": [{"huge": "z" * 500}] * 15,
+        }
+        compact = FullThrottlePipeline._compact_cycle_report_for_history(bloated)
+        self.assertNotIn("portfolio_allocation", compact)
+        self.assertNotIn("top_class_c_opportunities", compact)
+        self.assertEqual(compact["token_poll_plan"]["total_selected_tokens"], 381)
+        self.assertEqual(compact["universe_coverage"]["fresh_l2_book_tokens_this_cycle"], 381)
+        self.assertEqual(compact["opportunity_summary"]["total_candidates_evaluated"], 570)
+        self.assertEqual(compact["dormant_store"]["active_dormant_count"], 1200)
+
+    def test_21_sll_dust_outbid_filter_ignores_8usd_penny_jumper(self):
+        """Bug A: $8.31 penny-jumper above posted_px must NOT trigger REPEG/BURIED when _outbid_queue_ahead_usd=15.0."""
+        from src.polymarket_research.riskless_protocol_v2_expansion import eval_sll_live_book_poll
+
+        bk_opp = {"bids": [{"price": "0.02", "size": "200"}], "asks": [{"price": "0.03", "size": "200"}]}
+        bk_dust = {
+            "bids": [{"price": "0.973", "size": "8.54"}, {"price": "0.972", "size": "600.0"}],
+            "asks": [{"price": "0.985", "size": "100.0"}],
+            "minimum_tick_size": "0.001",
+        }
+        cand = {
+            "sleeve_source": "B2_BARRIER_NO_LOCK",
+            "p_model": 0.992,
+            "min_maker_edge": 0.004,
+            "_outbid_queue_ahead_usd": 15.0,
+            "_max_outbid_repegs": 4,
+        }
+        act_d, px_d, buried_d, _ = eval_sll_live_book_poll(
+            bk_opp, bk_dust, cand, 0.972, 0.94, 0.985, 0.06, 0.001, True, False, 0, 350.0, 35.0, 0.0, None
+        )
+        self.assertEqual(act_d, "OK")
+        self.assertIsNone(px_d)
+        self.assertIsNone(buried_d)
+
+        # Genuine competitive bid ($24.33 > $15.00) DOES trigger REPEG
+        bk_real = {
+            "bids": [{"price": "0.973", "size": "25.0"}, {"price": "0.972", "size": "600.0"}],
+            "asks": [{"price": "0.985", "size": "100.0"}],
+            "minimum_tick_size": "0.001",
+        }
+        act_r, px_r, _, _ = eval_sll_live_book_poll(
+            bk_opp, bk_real, cand, 0.972, 0.94, 0.985, 0.06, 0.001, True, False, 0, 350.0, 35.0, 0.0, None
+        )
+        self.assertEqual(act_r, "REPEG")
+        self.assertAlmostEqual(float(px_r), 0.974, places=4)
+
+    def test_22_sll_stalk_cap_disables_extra_repegs(self):
+        """Bug B: once prepare_sll_stalk_guard marks stalk/strike, _fast_rotate_extra_repegs=5 MUST NOT bypass stalk_repeg_cap."""
+        from types import SimpleNamespace
+        from src.polymarket_research.riskless_protocol_v2_expansion import (
+            eval_sll_live_book_poll,
+            prepare_sll_stalk_guard,
+        )
+
+        hv = SimpleNamespace(
+            _sll_stalk_strikes={"DK_STALK_1": (2, 1_800_000_000.0)},
+            _sll_event_stalk_until={},
+            _last_known_collateral=210.0,
+            live_bankroll=210.0,
+            total_account_equity=210.0,
+            active_positions={},
+            pending_entry_intents={},
+        )
+        cand = {
+            "sleeve_source": "BOND1_UMA_RESOLUTION_CARRY",
+            "p_model": 0.999,
+            "min_maker_edge": 0.002,
+            "_fast_rotate_extra_repegs": 5,
+            "_outbid_queue_ahead_usd": 15.0,
+        }
+        prepare_sll_stalk_guard(
+            hv, "DK_STALK_1", cand, 1, 5.0, 3, 45.0, 1_800_000_010.0, is_outbid_now=True, buried_since_mono=None
+        )
+        self.assertTrue(cand.get("_stalk_capped_active"))
+        self.assertEqual(cand.get("_max_outbid_repegs"), 1)
+        bk_opp = {"bids": [{"price": "0.001", "size": "50"}], "asks": [{"price": "0.005", "size": "50"}]}
+        bk_win = {"bids": [{"price": "0.994", "size": "50.0"}], "asks": [{"price": "0.998", "size": "50.0"}], "minimum_tick_size": "0.001"}
+        act, px, _, _ = eval_sll_live_book_poll(
+            bk_opp, bk_win, cand, 0.993, 0.94, 0.996, 0.01, 0.001, True, False, 1, 350.0, 30.0, 0.0, None
+        )
+        self.assertNotEqual(act, "REPEG", f"Stalk cap=1 must block repost_n_in=1 despite extra_repegs=5, got {act} {px}")
+
+    def test_23_sll_r1_per_market_busy_cap_and_control_plane_prepost_dict(self):
+        """Telemetry 1 & 2: B2 open notional honors R1 clip cap in is_market_busy_for_scaling, and control plane sums _prepost_sll_reserved_usd dict."""
+        from types import SimpleNamespace
+        from src.polymarket_research.execution_control_plane import UnifiedExecutionCoordinator
+        from src.polymarket_research.riskless_protocol_v2_expansion import (
+            is_d1_dedupe_blocked,
+            is_market_busy_for_scaling,
+        )
+
+        hv = SimpleNamespace(
+            live_bankroll=210.30,
+            _last_known_collateral=210.30,
+            total_account_equity=210.30,
+            reconciled_nav_usd=210.30,
+            active_positions={
+                "B2_POS_1": {
+                    "trade_id": "B2_POS_1",
+                    "market_id": "7441307",
+                    "sleeve": "B2_BARRIER_NO_LOCK",
+                    "notional_usd": 8.86,
+                    "remaining_cost_basis": 8.86,
+                    "hold_to_maturity_lock": True,
+                    "inventory_reconciled": True,
+                    "status": "OPEN",
+                }
+            },
+            pending_entry_intents={},
+            _pending_order_ids={},
+            _prepost_sll_reserved_usd={"intent_a": 12.5, "intent_b": 7.5},
+            _d1_async_reserved_usd=0.0,
+            _seen_d1_box_keys={"DK_B2_7441307"},
+            _seen_d1_box_ts={"DK_B2_7441307": 1_800_000_000.0},
+        )
+        self.assertTrue(is_market_busy_for_scaling(hv, "7441307"))
+        self.assertTrue(is_d1_dedupe_blocked(hv, "DK_B2_7441307", "", ["7441307"], 1_800_000_030.0))
+
+        cp = UnifiedExecutionCoordinator(hv)
+        res = cp.total_reserved_buy_cash_usd()
+        self.assertAlmostEqual(float(res["R0_PURE"]), 20.0, places=4)
+
+    def test_21_idle_harvester_runs_control_plane_snapshot_and_orphan_sweeper(self):
+        """When active_positions is empty, check_resolutions_and_manage_positions MUST still write execution_control_plane_status.json and sweep stale untracked orphans."""
+        import asyncio
+        import json
+        import tempfile
+        import time
+        from pathlib import Path
+        from types import SimpleNamespace
+        from unittest.mock import MagicMock
+
+        from src.polymarket_research.execution_control_plane import UnifiedExecutionCoordinator
+        from src.polymarket_research.polymarket_live_harvester import PolymarketLiveHarvester
+
+        with tempfile.TemporaryDirectory() as td:
+            st_path = Path(td) / "live_harvester_state.json"
+            cp_path = Path(td) / "execution_control_plane_status.json"
+            canceled = []
+
+            class _FakeExec:
+                auth_mode = "AUTHENTICATED_L2"
+
+                def get_open_orders(self):
+                    old_ts = time.time() - 120.0
+                    return [
+                        {"id": "0xtracked_bond1", "asset_id": "tok_a", "side": "BUY", "price": "0.993", "original_size": "31", "created_at": old_ts},
+                        {"id": "0xstale_orphan", "asset_id": "tok_b", "side": "BUY", "price": "0.50", "original_size": "10", "created_at": old_ts},
+                    ]
+
+                def cancel_order(self, oid):
+                    canceled.append(oid)
+                    return {"success": True, "outcome": "CANCELED"}
+
+            h = object.__new__(PolymarketLiveHarvester)
+            h.dry_run = False
+            h.state_file = st_path
+            h.active_positions = {}
+            h.pending_entry_intents = {
+                "BOND1_INTENT": {
+                    "market_id": "7338409",
+                    "token_id": "tok_a",
+                    "entry_order_id": "0xtracked_bond1",
+                    "sleeve": "BOND1_UMA_RESOLUTION_CARRY",
+                    "notional_usd": 30.783,
+                }
+            }
+            h.executor = _FakeExec()
+            h.live_bankroll = 210.30
+            h._last_known_collateral = 210.30
+            h.total_account_equity = 210.30
+            h.reconciled_nav_usd = 210.30
+            h.current_equity_tier = "HYPER_GROWTH"
+            h.risk_halt = False
+            h.global_halt = False
+            h.global_halt_reasons = []
+            h._last_cp_snapshot_ts = 0.0
+            h._last_idle_clob_cache_mono = time.monotonic()  # skip 5s cache helper
+            h._refresh_global_halt = MagicMock()
+            h.control_plane = UnifiedExecutionCoordinator(h)
+            h._pre_split_gun = SimpleNamespace(tick=lambda *a, **kw: asyncio.sleep(0))
+
+            asyncio.run(h.check_resolutions_and_manage_positions())
+
+            self.assertTrue(cp_path.exists(), "Idle check_resolutions_and_manage_positions must write execution_control_plane_status.json")
+            snap = json.loads(cp_path.read_text(encoding="utf-8"))
+            self.assertEqual(snap["schema"], "dominus_execution_control_plane_v1")
+            self.assertEqual(snap["pending_intents_count"], 1)
+            self.assertEqual(snap["tracked_order_ids_count"], 1)
+            self.assertEqual(canceled, ["0xstale_orphan"])
+            self.assertEqual(snap["rolling_health"]["orphans_canceled_total"], 1)
+
+    def test_22_collect_all_tracked_order_ids_covers_dual_buy_mode4b_presplit_and_maker_tp(self):
+        """collect_all_tracked_order_ids MUST protect Dual-Buy (order_id_yes/no), Mode 4B, Pre-Split, and maker_tp_order_id from orphan sweeps."""
+        from types import SimpleNamespace
+        from src.polymarket_research.execution_control_plane import collect_all_tracked_order_ids
+
+        h = SimpleNamespace(
+            active_positions={
+                "p1": {
+                    "market_id": "m1",
+                    "token_id": "t1",
+                    "sleeve": "BOND1_UMA_RESOLUTION_CARRY",
+                    "maker_tp_order_id": "0xmaker_tp",
+                }
+            },
+            pending_entry_intents={
+                "lp2a_db": {
+                    "market_id": "m2",
+                    "yes_token_id": "ty",
+                    "no_token_id": "tn",
+                    "sleeve": "LP_2A_COVER_FLOOR_COMPLETE_SET",
+                    "order_id_yes": "0xdb_yes",
+                    "order_id_no": "0xdb_no",
+                },
+                "both_keys": {
+                    "market_id": "m3",
+                    "token_id": "t3",
+                    "sleeve": "BOND1_UMA_RESOLUTION_CARRY",
+                    "order_id": "0xoid_a",
+                    "entry_order_id": "0xoid_b",
+                },
+            },
+            _mode_4b_active_slots={
+                "s4b": {"market_id": "m4", "leg1_token_id": "t4", "leg1_order_id": "0xmode4b_leg1"}
+            },
+            pre_split_inventory_state={
+                "market_id": "m5",
+                "up_token_id": "tup",
+                "down_token_id": "tdn",
+                "up_ask_oid": "0xps_up",
+                "dn_ask_oid": "0xps_dn",
+            },
+            _domain_b_state={},
+        )
+        tracked = collect_all_tracked_order_ids(h)
+        for expected_oid in ("0xmaker_tp", "0xdb_yes", "0xdb_no", "0xoid_a", "0xoid_b", "0xmode4b_leg1", "0xps_up", "0xps_dn"):
+            self.assertIn(expected_oid, tracked)
 
 
 _PM_DATA_ISO = None

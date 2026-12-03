@@ -9,8 +9,8 @@ against real live Polymarket two-sided L2 order books over Finland's native `~48
 Hard Operational & Safety Invariants (`AGENTS.md` / `D-001` / `D-009` / `D-010`):
   - STRICT RESEARCH ONLY: Zero live orders, zero `.env` loading, `PAA_SIGNING_DISABLED=1`.
   - `PERM_KMIA_D001_PROTECTED_LOCK`: Markets `6707502` & `6707503` are 100% excluded.
-  - Swapless Memory Fence (`MemoryHigh=110M`, `MemoryMax=140M`, `MemorySwapMax=0`):
-    Bounded SQLite cache (`4 MiB`), bounded `LiveDirectionalSignalSuite` ring-buffers,
+  - Swapless Memory Fence (`MemoryHigh=200M`, `MemoryMax=256M`, `MemorySwapMax=0`):
+    Bounded SQLite cache (`2 MiB`), bounded `LiveDirectionalSignalSuite` ring-buffers,
     periodic `shadow_book_observations` pruning, and `libc.malloc_trim(0)` every cycle.
 """
 
@@ -25,7 +25,7 @@ from pathlib import Path
 import signal
 import sys
 import time
-from typing import Any, Dict, List, Optional, Set
+from typing import Any, Dict, Iterable, List, Optional, Sequence, Set
 import urllib.request
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
@@ -77,6 +77,25 @@ WEATHER_STATION_COORDS: Dict[str, tuple[float, float]] = {
     "SAEZ": (-34.8222, -58.5358),
 }
 
+# Polymarket weather questions/slugs use city names ("New York City", "Dallas", etc.), not ICAO codes.
+WEATHER_STATION_ALIASES: Dict[str, tuple[str, ...]] = {
+    "KLGA": ("KLGA", "NEW YORK", "NYC", "LAGUARDIA", "LA GUARDIA"),
+    "KNYC": ("KNYC", "CENTRAL PARK"),
+    "KORD": ("KORD", "CHICAGO", "O'HARE", "OHARE"),
+    "KLAX": ("KLAX", "LOS ANGELES"),
+    "KDFW": ("KDFW", "DALLAS", "FORT WORTH"),
+    "KATL": ("KATL", "ATLANTA"),
+    "KDAL": ("KDAL", "LOVE FIELD"),
+    "KSEA": ("KSEA", "SEATTLE"),
+    "EGLL": ("EGLL", "LONDON", "HEATHROW"),
+    "EGLC": ("EGLC", "LONDON CITY"),
+    "LFPG": ("LFPG", "PARIS", "CHARLES DE GAULLE"),
+    "RKSI": ("RKSI", "SEOUL", "INCHEON"),
+    "RJTT": ("RJTT", "TOKYO", "HANEDA"),
+    "CYYZ": ("CYYZ", "TORONTO", "PEARSON"),
+    "SAEZ": ("SAEZ", "BUENOS AIRES", "EZEIZA"),
+}
+
 
 def atomic_write_json(target_path: Path, payload: Dict[str, Any]) -> None:
     """Writes JSON atomically via sibling `.tmp` + `os.replace` inside `data/directional_alpha/`."""
@@ -124,8 +143,11 @@ async def refresh_weather_station_forecasts_if_needed(
         if mid in FROZEN_KMIA_MARKET_IDS:
             continue
         blob = f"{m.get('question', '')} {m.get('slug', '')}".upper()
+        if "TEMPERATURE" not in blob and "°F" not in blob and "°C" not in blob and "WEATHER" not in blob:
+            continue
         for code in WEATHER_STATION_COORDS:
-            if code in blob or code.lower() in str(m.get("slug", "")).lower():
+            aliases = WEATHER_STATION_ALIASES.get(code, (code,))
+            if any(al in blob for al in aliases):
                 stations_seen.add(code)
     updated = 0
     for code in sorted(stations_seen)[:8]:
@@ -268,6 +290,33 @@ def _build_offline_fixture(cycle_offset: int, now_epoch: float) -> tuple[List[Di
     return watchlist, books, bootstrap_payloads
 
 
+def prune_bootstrapped_mids(
+    bootstrapped_mids: Set[str],
+    watchlist: Sequence[Dict[str, Any]],
+    ring_keys: Iterable[str],
+) -> Set[str]:
+    """Prunes `bootstrapped_mids` on watchlist refresh to active watchlist + ring-buffer keys (C4)."""
+    keep = {str(m.get("market_id") or "") for m in watchlist if m.get("market_id")} | {
+        str(k) for k in ring_keys if k
+    }
+    bootstrapped_mids.intersection_update(keep)
+    return bootstrapped_mids
+
+
+def build_live_signal_config(args: argparse.Namespace) -> LiveSignalConfig:
+    """Builds tightened swapless-RAM `LiveSignalConfig` for the Finland shadow daemon (C4)."""
+    return LiveSignalConfig(
+        virtual_bankroll_usd=float(args.bankroll_usd),
+        kelly_multiplier=0.25,
+        max_event_concentration_pct=0.15,
+        min_volume_usd=5000.0,
+        max_markets=max(120, int(args.max_markets) + 32),
+        max_obs_per_market=64,
+        max_events_tracked=128,
+        assumed_cycle_interval_sec=max(1.0, float(args.interval_sec)),
+    )
+
+
 async def run_daemon(args: argparse.Namespace) -> Dict[str, Any]:
     # Enforce zero-signing environment fence
     os.environ["PAA_SIGNING_DISABLED"] = "1"
@@ -284,16 +333,7 @@ async def run_daemon(args: argparse.Namespace) -> Dict[str, Any]:
         else (DEFAULT_PERSISTENT_RUN_ID if continuous_mode else None)
     )
 
-    sig_cfg = LiveSignalConfig(
-        virtual_bankroll_usd=float(args.bankroll_usd),
-        kelly_multiplier=0.25,
-        max_event_concentration_pct=0.15,
-        min_volume_usd=5000.0,
-        max_markets=max(160, int(args.max_markets) * 3),
-        max_obs_per_market=64,
-        max_events_tracked=250,
-        assumed_cycle_interval_sec=max(1.0, float(args.interval_sec)),
-    )
+    sig_cfg = build_live_signal_config(args)
     suite = LiveDirectionalSignalSuite(config=sig_cfg)
 
     runner_cfg = ShadowConfig(
@@ -343,13 +383,15 @@ async def run_daemon(args: argparse.Namespace) -> Dict[str, Any]:
     try:
         if not args.offline:
             watchlist = await runner.discover_live_watchlist(limit=int(args.max_markets))
+            http_session = await runner.get_http_session()
             bootstrap_summary = await suite.bootstrap_from_clob_prices_history(
                 watchlist,
                 interval="1d",
                 fidelity_min=15,
                 concurrency=8,
+                session=http_session,
             )
-            bootstrapped_mids.update(str(m["market_id"]) for m in watchlist)
+            bootstrapped_mids.update(str(m["market_id"]) for m in watchlist if m.get("market_id"))
             weather_stations_updated = await refresh_weather_station_forecasts_if_needed(suite, watchlist)
             last_weather_refresh_mono = time.monotonic()
             print(
@@ -381,15 +423,19 @@ async def run_daemon(args: argparse.Namespace) -> Dict[str, Any]:
                             limit=int(args.max_markets),
                             retain_existing=watchlist,
                         )
+                        prune_bootstrapped_mids(bootstrapped_mids, watchlist, suite.ring_market_ids())
                         unseeded = [m for m in watchlist if str(m.get("market_id") or "") not in bootstrapped_mids]
                         if unseeded:
+                            http_session = await runner.get_http_session()
                             add_boot = await suite.bootstrap_from_clob_prices_history(
                                 unseeded,
                                 interval="1d",
                                 fidelity_min=15,
                                 concurrency=6,
+                                session=http_session,
                             )
-                            bootstrapped_mids.update(str(m["market_id"]) for m in unseeded)
+                            bootstrapped_mids.update(str(m["market_id"]) for m in unseeded if m.get("market_id"))
+                            prune_bootstrapped_mids(bootstrapped_mids, watchlist, suite.ring_market_ids())
                             bootstrap_summary["seeded_markets"] = int(bootstrap_summary.get("seeded_markets", 0)) + int(
                                 add_boot.get("seeded_markets", 0)
                             )
@@ -400,8 +446,8 @@ async def run_daemon(args: argparse.Namespace) -> Dict[str, Any]:
                     try:
                         weather_stations_updated = await refresh_weather_station_forecasts_if_needed(suite, watchlist)
                         last_weather_refresh_mono = time.monotonic()
-                    except Exception:
-                        pass
+                    except Exception as exc:
+                        print(f"[{utc_now_iso()}] WARN weather forecast refresh error: {exc!r}", flush=True)
 
                 try:
                     books, rtt_ms = await runner.fetch_live_books_for_watchlist(watchlist)
@@ -474,6 +520,14 @@ async def run_daemon(args: argparse.Namespace) -> Dict[str, Any]:
             except asyncio.TimeoutError:
                 pass
     finally:
+        try:
+            await suite.aclose_http_session()
+        except Exception:
+            pass
+        try:
+            await runner.aclose_http_session()
+        except Exception:
+            pass
         if latest_status:
             latest_status["daemon_state"] = (
                 f"STOPPED_SIGNAL_{stop_signal_name[-1]}" if stop_signal_name else "COMPLETED_BOUNDED_RUN"

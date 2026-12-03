@@ -82,8 +82,22 @@ TRACK_IDS: Tuple[str, ...] = (
     "T2B_SPORTS_SHARP_ANCHOR",
     "T2C_DERIBIT_IV_AND_MACRO_LADDERS",
     "T2D_MENTIONS_AND_HAWKES_COUNTS",
+    "T2E_EQUITY_COMMODITY_IV_NO",
+    "T2G_ALTCOIN_CONSERVATIVE_VOL_NO",
     "T3A_HRRR_WEATHER_NO",
+    "T3A_GLOBAL_ENSEMBLE_WEATHER_NO",
     "T3B_P4_PREMATURE_UMA_PANIC",
+    "T3C_SIBLING_LIQUIDITY_VACUUM",
+    "T3E_LIVE_METAR_WEATHER_LOCK",
+    "T4A_CRYPTO_RANGE_VS_ABOVE_PARITY",
+    "T4B_STRIKE_LADDER_CONVEXITY_RV",
+    "T4C_MIDRANGE_DERIBIT_IV_SKEW",
+    "T4D_FAVORITE_LONGSHOT_BIAS_NO",
+    "T4E_SPORTS_HEAVY_FAV_MAKER",
+    "T4F_LIVE_SCOREBOARD_WINPROB",
+    "T4G_ESPORTS_BO3_MATH_RV",
+    "T4H_KALSHI_ORACLE_LAG",
+    "T4I_CLOSING_HOUR_DRIFT",
 )
 
 # Graduation gate requirements (`AGENTS.md` / Swarm Barbell Synthesis)
@@ -124,18 +138,143 @@ _SUBJECTIVE_DISPUTE_KEYWORDS = (
     "temperature",
     "highest temp",
     "weather",
+    # PCL-051: Block subjective AI/science/geopolitical claim markets that can resolve early on news
+    "solve",
+    "prove",
+    "ai ",
+    "agi",
+    "discover",
+    "breakthrough",
+    "claim",
+    "official",
+    "war",
+    "treaty",
+    "bankrupt",
+    "announce",
+    "launch",
+    "release",
+    "arrest",
+    "indict",
+)
+
+# PCL-051: Anytime-trigger phrasing excluded from T3B_P4 (a YES event CAN legitimately resolve
+# before endDate on "in 2026" / "by Dec 31" / touch-barrier markets -> NOT timestamp-provable P4!)
+_P4_ANYTIME_TRIGGER_PATTERNS = (
+    " in 202",
+    " by ",
+    " before ",
+    "hit ",
+    "reach ",
+    "touch ",
+    "dip ",
+    "ever ",
 )
 
 # US weather ICAO stations for 3km HRRR (`KMIA` explicitly excluded per D-001)
+#
+# Coverage audit (2026-11-30): Polymarket resolves Dallas on Dallas Love Field (`KDAL`, not `KDFW`),
+# Houston on William P. Hobby (`KHOU`) and Austin on Austin-Bergstrom (`KAUS`) per the live market
+# rules text, so the station grid now points at the actual resolution sources.
 HRRR_US_STATIONS: Dict[str, Tuple[float, float, Tuple[str, ...]]] = {
     "KLGA": (40.7769, -73.8740, ("new york", "nyc", "laguardia", "klga")),
     "KORD": (41.9742, -87.9073, ("chicago", "o'hare", "ohare", "kord")),
     "KLAX": (33.9416, -118.4085, ("los angeles", "lax", "klax")),
-    "KDFW": (32.8998, -97.0403, ("dallas", "dfw", "kdfw")),
+    "KDAL": (32.8471, -96.8518, ("dallas", "love field", "kdal")),
     "KATL": (33.6407, -84.4277, ("atlanta", "katl")),
     "KSEA": (47.4502, -122.3088, ("seattle", "ksea")),
     "KDEN": (39.8561, -104.6737, ("denver", "kden")),
     "KBOS": (42.3656, -71.0096, ("boston", "kbos")),
+    "KHOU": (29.6454, -95.2789, ("houston", "hobby", "khou")),
+    "KAUS": (30.1945, -97.6699, ("austin", "kaus")),
+}
+
+# Global Polymarket weather resolution stations verified against live Gamma descriptions
+# (2026-12-02 audit: London=EGLC London City, Paris=LFPB Le Bourget, Moscow=UUWW Vnukovo,
+# Panama City=MPMG Gelabert, Istanbul=LTFM, Hong Kong=HKO; KMIA permanently excluded per D-001).
+GLOBAL_WEATHER_STATIONS: Dict[str, Tuple[float, float, Tuple[str, ...]]] = {
+    **HRRR_US_STATIONS,
+    "EGLC": (51.5048, 0.0495, ("london", "eglc")),
+    "LFPB": (48.9694, 2.4414, ("paris", "le bourget", "lfpb")),
+    "LEMD": (40.4719, -3.5626, ("madrid", "barajas", "lemd")),
+    "RKSI": (37.4602, 126.4407, ("seoul", "incheon", "rksi")),
+    "CYYZ": (43.6777, -79.6248, ("toronto", "pearson", "cyyz")),
+    "EDDM": (48.3538, 11.7861, ("munich", "eddm")),
+    "LIMC": (45.6306, 8.7281, ("milan", "malpensa", "limc")),
+    "ZBAA": (40.0799, 116.6031, ("beijing", "zbaa")),
+    "RJTT": (35.5494, 139.7798, ("tokyo", "haneda", "rjtt")),
+    "NZWN": (-41.3272, 174.8052, ("wellington", "nzwn")),
+    "SAEZ": (-34.8222, -58.5358, ("buenos aires", "ezeiza", "saez")),
+    "SBGR": (-23.4356, -46.4731, ("sao paulo", "são paulo", "guarulhos", "sbgr")),
+    "LLBG": (32.0055, 34.8854, ("tel aviv", "ben gurion", "llbg")),
+    "ZSPD": (31.1443, 121.8083, ("shanghai", "pudong", "zspd")),
+    "EPWA": (52.1657, 20.9671, ("warsaw", "chopin", "epwa")),
+    "EHAM": (52.3105, 4.7683, ("amsterdam", "schiphol", "eham")),
+    "WSSS": (1.3644, 103.9915, ("singapore", "changi", "wsss")),
+    "LTFM": (41.2753, 28.7519, ("istanbul", "ltfm")),
+    "LTAC": (40.1281, 32.9951, ("ankara", "ltac")),
+    "EFHK": (60.3172, 24.9633, ("helsinki", "vantaa", "efhk")),
+    "FACT": (-33.9715, 18.6021, ("cape town", "fact")),
+    "MMMX": (19.4363, -99.0721, ("mexico city", "mmmx")),
+    "HKO": (22.3019, 114.1742, ("hong kong",)),
+    "RKPK": (35.1795, 128.9382, ("busan", "gimhae", "rkpk")),
+    "MPMG": (8.9733, -79.5556, ("panama city", "mpmg")),
+    "UUWW": (55.5915, 37.2615, ("moscow", "vnukovo", "uuww")),
+    "VILK": (26.7606, 80.8893, ("lucknow", "vilk")),
+    "OEJN": (21.6796, 39.1565, ("jeddah", "oejn")),
+    "ZHHH": (30.7838, 114.2081, ("wuhan", "zhhh")),
+    "ZGGG": (23.3924, 113.2988, ("guangzhou", "zggg")),
+}
+
+# Equities / ETFs / Commodities specs: canonical -> (yahoo_sym, min_vol_floor, ann_days, aliases)
+EQUITY_COMMODITY_TICKERS: Dict[str, Tuple[str, float, float, Tuple[str, ...]]] = {
+    "SPY": ("SPY", 0.14, 252.0, ("s&p 500", "(spy)", " spy ")),
+    "QQQ": ("QQQ", 0.18, 252.0, ("nasdaq 100", "nasdaq-100", "(qqq)", " qqq ")),
+    "NVDA": ("NVDA", 0.35, 252.0, ("nvidia", "(nvda)", " nvda ")),
+    "TSLA": ("TSLA", 0.45, 252.0, ("tesla", "(tsla)", " tsla ")),
+    "AAPL": ("AAPL", 0.20, 252.0, ("apple", "(aapl)", " aapl ")),
+    "MSFT": ("MSFT", 0.20, 252.0, ("microsoft", "(msft)", " msft ")),
+    "AMZN": ("AMZN", 0.25, 252.0, ("amazon", "(amzn)", " amzn ")),
+    "META": ("META", 0.28, 252.0, ("meta platforms", "(meta)", " meta ")),
+    "GOOGL": ("GOOGL", 0.24, 252.0, ("alphabet", "google", "(googl)", "(goog)")),
+    "AMD": ("AMD", 0.38, 252.0, ("(amd)", " amd ")),
+    "PLTR": ("PLTR", 0.48, 252.0, ("palantir", "(pltr)", " pltr ")),
+    "NFLX": ("NFLX", 0.28, 252.0, ("netflix", "(nflx)", " nflx ")),
+    "XAU": ("GC=F", 0.14, 252.0, ("gold (xauusd)", "gold (gc)", "xauusd", "will gold ")),
+    "XAG": ("SI=F", 0.24, 252.0, ("silver (xagusd)", "silver (si)", "xagusd", "will silver ")),
+    "CL": ("CL=F", 0.28, 252.0, ("crude oil", "wti crude", "(cl)")),
+}
+
+# Altcoin conservative volatility specs: asset -> (binance_sym, eth_iv_beta_mult, min_vol_floor, aliases)
+ALTCOIN_VOL_SPECS: Dict[str, Tuple[str, float, float, Tuple[str, ...]]] = {
+    "SOL": ("SOLUSDT", 1.20, 0.55, ("solana", "sol")),
+    "XRP": ("XRPUSDT", 1.30, 0.55, ("xrp", "ripple")),
+    "BNB": ("BNBUSDT", 1.10, 0.45, ("bnb", "binance coin")),
+    "DOGE": ("DOGEUSDT", 1.35, 0.65, ("dogecoin", "doge")),
+    "SUI": ("SUIUSDT", 1.35, 0.65, ("sui",)),
+    "AVAX": ("AVAXUSDT", 1.30, 0.60, ("avalanche", "avax")),
+    "LINK": ("LINKUSDT", 1.25, 0.55, ("chainlink", "link")),
+    "ADA": ("ADAUSDT", 1.30, 0.55, ("cardano", "ada")),
+}
+
+# PCL-050: Exact-airport Kalshi weather series -> Polymarket resolution ICAO station
+# (Strictly single-airport matches: NYC KNYC!=KLGA and CHI KMDW!=KORD excluded to avoid station basis!)
+KALSHI_EXACT_WEATHER_SERIES: Dict[str, str] = {
+    "KXHIGHLAX": "KLAX",
+    "KXHIGHAUS": "KAUS",
+    "KXHIGHDEN": "KDEN",
+    "KXHIGHTSEA": "KSEA",
+    "KXHIGHTATL": "KATL",
+    "KXHIGHTBOS": "KBOS",
+}
+
+# PCL-050: Stern (1994) Brownian-motion in-play win-prob specs:
+# league -> (n_reg_periods, period_sec, full_game_sigma_pts)
+STERN_LEAGUE_PARAMS: Dict[str, Tuple[int, float, float]] = {
+    "NBA": (4, 720.0, 12.0),
+    "NCAAB": (2, 1200.0, 10.5),
+    "NFL": (4, 900.0, 13.5),
+    "CFB": (4, 900.0, 14.5),
+    "NHL": (3, 1200.0, 2.45),
 }
 
 
@@ -173,6 +312,227 @@ def parse_iso_ts(val: Any) -> float:
 
 def norm_cdf(x: float) -> float:
     return 0.5 * (1.0 + math.erf(float(x) / math.sqrt(2.0)))
+
+
+def norm_ppf(p: float) -> float:
+    """
+    Pure-stdlib Acklam rational approximation to the standard normal inverse CDF `Phi^-1(p)`.
+    Max relative error `< 1.15e-9` on `(1e-12, 1 - 1e-12)`.
+    """
+    pf = max(1e-12, min(1.0 - 1e-12, float(p)))
+    a = (
+        -3.969683028665376e01,
+        2.209460984245205e02,
+        -2.759285104469687e02,
+        1.383577518672690e02,
+        -3.066479806614716e01,
+        2.506628277459239e00,
+    )
+    b = (
+        -5.447609879822406e01,
+        1.615858368580409e02,
+        -1.556989798598866e02,
+        6.680131188771972e01,
+        -1.328068155288572e01,
+    )
+    c = (
+        -7.784894002430293e-03,
+        -3.223964580411365e-01,
+        -2.400758277161838e00,
+        -2.549732539343734e00,
+        4.374664141464968e00,
+        2.938163982698783e00,
+    )
+    d = (
+        7.784695709041462e-03,
+        3.224671290700398e-01,
+        2.445134137142996e00,
+        3.754408661907416e00,
+    )
+    plow = 0.02425
+    phigh = 1.0 - plow
+    if pf < plow:
+        q = math.sqrt(-2.0 * math.log(pf))
+        num = (((((c[0] * q + c[1]) * q + c[2]) * q + c[3]) * q + c[4]) * q) + c[5]
+        den = ((((d[0] * q + d[1]) * q + d[2]) * q + d[3]) * q) + 1.0
+        return num / den
+    if pf <= phigh:
+        q = pf - 0.5
+        r = q * q
+        num = ((((((a[0] * r + a[1]) * r + a[2]) * r + a[3]) * r + a[4]) * r) + a[5]) * q
+        den = (((((b[0] * r + b[1]) * r + b[2]) * r + b[3]) * r + b[4]) * r) + 1.0
+        return num / den
+    q = math.sqrt(-2.0 * math.log(1.0 - pf))
+    num = (((((c[0] * q + c[1]) * q + c[2]) * q + c[3]) * q + c[4]) * q) + c[5]
+    den = ((((d[0] * q + d[1]) * q + d[2]) * q + d[3]) * q) + 1.0
+    return -(num / den)
+
+
+def invert_bo3_match_prob(p_match: float) -> Optional[float]:
+    """
+    Inverts stationary Best-of-3 match probability `P_match(q) = q^2 * (3 - 2q)` for per-map win prob `q`.
+    Strictly monotonic on `[0, 1]`. Returns `None` if `p_match` is outside `(0.001, 0.999)`.
+    """
+    pm = sf(p_match, -1.0)
+    if not (0.001 < pm < 0.999):
+        return None
+    lo, hi = 0.0, 1.0
+    for _ in range(44):
+        mid = 0.5 * (lo + hi)
+        val = (mid * mid) * (3.0 - 2.0 * mid)
+        if val < pm:
+            lo = mid
+        else:
+            hi = mid
+    return round(0.5 * (lo + hi), 6)
+
+
+def stern_live_win_prob(
+    *,
+    score_diff: float,
+    frac_remaining: float,
+    sigma_game: float,
+    sigma_safety_mult: float = 1.15,
+    pregame_p_home: Optional[float] = None,
+) -> float:
+    """
+    Stern (1994) Brownian-motion in-play win probability:
+      `Phi((score_diff + mu_pregame * f_rem) / (sigma_eff * sqrt(f_rem)))`
+    where `mu_pregame = sigma_game * Phi^-1(pregame_p_home)` adjusts for pre-game team strength
+    mismatch (zero drift when `pregame_p_home` is omitted or 0.50), and `sigma_safety_mult > 1.0`
+    inflates variance to conservatively price late-game comebacks.
+    """
+    f_rem = max(1e-5, min(1.0, float(frac_remaining)))
+    sig_base = max(0.25, float(sigma_game))
+    sig = sig_base * max(1.0, float(sigma_safety_mult))
+    mu_pre = 0.0
+    if pregame_p_home is not None:
+        p0 = sf(pregame_p_home, 0.5)
+        if 0.02 <= p0 <= 0.98:
+            mu_pre = sig_base * norm_ppf(p0)
+    z = (float(score_diff) + mu_pre * f_rem) / (sig * math.sqrt(f_rem))
+    return max(0.001, min(0.999, norm_cdf(z)))
+
+
+_MONTH_NAME_TO_NUM: Dict[str, int] = {
+    "jan": 1, "feb": 2, "mar": 3, "apr": 4, "may": 5, "jun": 6,
+    "jul": 7, "aug": 8, "sep": 9, "oct": 10, "nov": 11, "dec": 12,
+}
+
+
+def extract_question_date_ymd(
+    question: str,
+    fallback_end_date: str = "",
+    ref_ts: Optional[float] = None,
+) -> str:
+    """
+    Extracts target calendar date `YYYY-MM-DD` from question prose (e.g. `"on December 3"`),
+    solving UTC-midnight rollover mismatches for Asia/Pacific weather markets (Tokyo/Seoul/Wellington).
+    Falls back to `fallback_end_date[:10]`.
+    """
+    q = str(question or "")
+    m = re.search(
+        r"\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?(?:,?\s*(20\d{2}))?\b",
+        q,
+        flags=re.IGNORECASE,
+    )
+    if m:
+        mon = _MONTH_NAME_TO_NUM.get(m.group(1).lower()[:3], 0)
+        day = int(m.group(2))
+        if 1 <= mon <= 12 and 1 <= day <= 31:
+            if m.group(3):
+                yr = int(m.group(3))
+            else:
+                fb = str(fallback_end_date or "").strip()
+                if len(fb) >= 4 and fb[:4].isdigit():
+                    yr = int(fb[:4])
+                    fb_mon = int(fb[5:7]) if len(fb) >= 7 and fb[5:7].isdigit() else mon
+                    if mon == 12 and fb_mon == 1:
+                        yr -= 1
+                    elif mon == 1 and fb_mon == 12:
+                        yr += 1
+                else:
+                    ref_dt = datetime.fromtimestamp(ref_ts if ref_ts else 1796083200.0, tz=timezone.utc)
+                    yr = ref_dt.year
+                    if mon == 1 and ref_dt.month == 12:
+                        yr += 1
+                    elif mon == 12 and ref_dt.month == 1:
+                        yr -= 1
+            try:
+                return datetime(yr, mon, day, tzinfo=timezone.utc).strftime("%Y-%m-%d")
+            except ValueError:
+                pass
+    fb = str(fallback_end_date or "").strip()
+    return fb[:10] if len(fb) >= 10 else ""
+
+
+def parse_kalshi_event_ticker_date_ymd(event_ticker: str) -> str:
+    """
+    PCL-051: Extracts exact game calendar date `YYYY-MM-DD` from a Kalshi sports event ticker
+    (e.g. `KXNBAGAME-26DEC02BOSDET` -> `"2026-12-02"`). Prevents matching against Kalshi's
+    `close_time` (which sits +14d after game date) or cross-matching back-to-back team rematches!
+    """
+    tk = str(event_ticker or "").strip().upper()
+    m = re.search(r"-(\d{2})(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)(\d{2})", tk)
+    if not m:
+        return ""
+    yr = 2000 + int(m.group(1))
+    mon = _MONTH_NAME_TO_NUM.get(m.group(2).lower(), 0)
+    day = int(m.group(3))
+    if not (1 <= mon <= 12 and 1 <= day <= 31):
+        return ""
+    try:
+        return datetime(yr, mon, day, tzinfo=timezone.utc).strftime("%Y-%m-%d")
+    except ValueError:
+        return ""
+
+
+def parse_temp_bucket_with_tails_c(question: str) -> Optional[Tuple[float, float, bool, bool]]:
+    """
+    Parses weather temperature buckets including open-ended lower/upper tails for live METAR lock checks:
+      - Narrow `[lo, hi]` -> `(lo_c, hi_c, False, False)`
+      - Lower tail (`"50°F or below"` / `"10°C or below"`) -> `(-99.0, hi_c, True, False)`
+      - Upper tail (`"60°F or higher"` / `"15°C or higher"`) -> `(lo_c, 99.0, False, True)`
+    """
+    narrow = parse_temp_bucket_c(question)
+    if narrow is not None:
+        return narrow[0], narrow[1], False, False
+    q = str(question or "").lower()
+    m_lf = re.search(r"(-?\d{1,3})\s*°?f\s*(?:or below|or lower|or less|and below|or under)", q)
+    if m_lf:
+        return -99.0, (float(m_lf.group(1)) - 32.0) * 5.0 / 9.0, True, False
+    m_lc = re.search(r"(-?\d{1,2})\s*°?c\s*(?:or below|or lower|or less|and below|or under)", q)
+    if m_lc:
+        return -99.0, float(m_lc.group(1)), True, False
+    m_hf = re.search(r"(-?\d{1,3})\s*°?f\s*(?:or higher|or above|or more|and above)", q)
+    if m_hf:
+        return (float(m_hf.group(1)) - 32.0) * 5.0 / 9.0, 99.0, False, True
+    m_hc = re.search(r"(-?\d{1,2})\s*°?c\s*(?:or higher|or above|or more|and above)", q)
+    if m_hc:
+        return float(m_hc.group(1)), 99.0, False, True
+    return None
+
+
+def parse_temp_bucket_f(question: str) -> Optional[Tuple[Optional[float], Optional[float], str]]:
+    """
+    Parses US Fahrenheit weather brackets for exact Kalshi `between`/`less`/`greater` matching:
+      - `"between 69°F and 70°F"` / `"69-70°F"` -> `(69.0, 70.0, "between")`
+      - `"57°F or below"` -> `(None, 57.0, "less_eq")`
+      - `"84°F or higher"` -> `(84.0, None, "greater_eq")`
+    """
+    q = str(question or "").lower()
+    m_rng = re.search(r"(-?\d{1,3})\s*(?:°?f)?\s*(?:-|–|to|and)\s*(-?\d{1,3})\s*°?f", q)
+    if m_rng:
+        lo_f, hi_f = float(m_rng.group(1)), float(m_rng.group(2))
+        if 0.0 <= hi_f - lo_f <= 4.0:
+            return lo_f, hi_f, "between"
+    m_lo = re.search(r"(-?\d{1,3})\s*°?f\s*(?:or below|or lower|or less|and below)", q)
+    if m_lo:
+        return None, float(m_lo.group(1)), "less_eq"
+    m_hi = re.search(r"(-?\d{1,3})\s*°?f\s*(?:or higher|or above|or more|and above)", q)
+    if m_hi:
+        return float(m_hi.group(1)), None, "greater_eq"
+    return None
 
 
 def resolve_canonical_fee_params(
@@ -662,6 +1022,34 @@ def devig_two_way_power(p_home_raw: float, p_away_raw: float) -> Optional[Tuple[
     return round(ph / tot, 5), round(pa / tot, 5)
 
 
+def devig_multi_way_power(raw_probs: Sequence[float]) -> Optional[Tuple[float, ...]]:
+    """
+    Power de-vigging for N-way books (e.g. soccer `home / draw / away` 1X2 moneylines).
+    Same overround acceptance band as the two-way method (`0.98 <= sum <= 1.12`) so the
+    vig gate is never loosened when 3-way leagues are added to coverage.
+    """
+    ps = [sf(p, -1.0) for p in raw_probs]
+    if len(ps) < 2 or any(not (0.01 < p < 0.99) for p in ps):
+        return None
+    ov = sum(ps)
+    if ov < 0.98 or ov > 1.12:
+        return None
+    lo, hi = 0.5, 4.0
+    for _ in range(40):
+        mid = 0.5 * (lo + hi)
+        s = sum(p ** mid for p in ps)
+        if s > 1.0:
+            lo = mid
+        else:
+            hi = mid
+    k = 0.5 * (lo + hi)
+    adj = [p ** k for p in ps]
+    tot = sum(adj)
+    if tot <= 0.0:
+        return None
+    return tuple(round(a / tot, 5) for a in adj)
+
+
 def evaluate_t2b_sports_sharp_anchor(
     *,
     market_id: str,
@@ -669,7 +1057,7 @@ def evaluate_t2b_sports_sharp_anchor(
     question: str,
     team_name: str,
     p_sharp: float,
-    game_state: str,  # "PREGAME", "PAUSE", "LIVE"
+    game_state: str,  # "PREGAME" ONLY (PAUSE & LIVE permanently blocked per PCL-051!)
     yes_book: L2BookSnapshot,
     no_book: L2BookSnapshot,
     volume_usd: float,
@@ -679,16 +1067,21 @@ def evaluate_t2b_sports_sharp_anchor(
     factor_headroom_usd: Optional[float] = None,
     min_taker_edge: float = 0.025,
     min_maker_edge: float = 0.025,
+    max_edge_sanity: float = 0.10,
 ) -> Optional[Dict[str, Any]]:
     """
     Evaluates Sharp Sportsbook Anchor on Moneyline markets:
-      - Blocks live active play (`game_state == "LIVE"`): ONLY `PREGAME` or verified `PAUSE` (halftime/intermission).
-      - Checks both YES (team win) and NO (opponent win) for `HOLD_TO_SETTLEMENT` taker edge `>= +2.5c` net of V3 fees
-        OR pre-game `0%`-fee passive maker limit quote.
+      - PCL-051 HARDENING: Strictly `game_state == "PREGAME"` ONLY! Both `"LIVE"` AND `"PAUSE"`
+        (halftime/intermission) are permanently blocked because ESPN `comp["odds"][0]` displays
+        the STALE PRE-GAME CLOSING LINE during halftime (caused -$50.00 Coventry loss!).
+      - Enforces `max_edge_sanity = 0.10` (`<= 10c` max model edge) so sudden pre-tipoff star
+        injury/scratch news on Polymarket cannot bait a stale ESPN line.
+      - Checks both YES (team win) and NO (opponent win) for `HOLD_TO_SETTLEMENT` taker edge `>= +2.5c`
+        net of V3 fees OR pre-game `0%`-fee passive maker limit quote.
     """
     if str(market_id) in FROZEN_KMIA_MARKET_IDS:
         return None
-    if game_state not in ("PREGAME", "PAUSE"):
+    if game_state != "PREGAME":
         return None
     if volume_usd < 5000.0:
         return None
@@ -700,11 +1093,13 @@ def evaluate_t2b_sports_sharp_anchor(
     for side, p_true, bk in (("YES", p_sharp, yes_book), ("NO", 1.0 - p_sharp, no_book)):
         if not bk.asks or not bk.bids or bk.l1_ask_usd() < 30.0:
             continue
+        if abs(p_true - bk.midpoint) > (max_edge_sanity + 0.02):
+            continue
         eff_ask, _ = compute_buy_effective_price(
             bk.best_ask + 0.0015, fee_rate=rate, fee_exponent=exp, is_maker=False
         )
         taker_edge = p_true - eff_ask
-        if taker_edge >= min_taker_edge and 0.12 <= bk.best_ask <= 0.88:
+        if min_taker_edge <= taker_edge <= max_edge_sanity and 0.12 <= bk.best_ask <= 0.88:
             notional = upk_fractional_kelly_notional(
                 p_model=p_true,
                 eff_price=eff_ask,
@@ -717,7 +1112,7 @@ def evaluate_t2b_sports_sharp_anchor(
             fill = simulate_l2_buy_sweep(
                 bk, notional, fee_rate=rate, fee_exponent=exp, max_price=min(0.92, p_true - 0.015)
             )
-            if fill.filled and (p_true - fill.eff_px) >= min_taker_edge:
+            if fill.filled and min_taker_edge <= (p_true - fill.eff_px) <= max_edge_sanity:
                 cand = {
                     "track": "T2B_SPORTS_SHARP_ANCHOR",
                     "execution_mode": f"{game_state}_HOLD_TAKER",
@@ -744,7 +1139,7 @@ def evaluate_t2b_sports_sharp_anchor(
             lim_raw = min(bk.best_ask - canonical_tick_size(bk.best_ask), p_true - min_maker_edge)
             if lim_raw >= max(0.12, bk.best_bid):
                 lim_px, _ = snap_price_to_tick(lim_raw, "BUY")
-                if lim_px < bk.best_ask and (p_true - lim_px) >= min_maker_edge:
+                if lim_px < bk.best_ask and min_maker_edge <= (p_true - lim_px) <= max_edge_sanity:
                     notional = upk_fractional_kelly_notional(
                         p_model=p_true,
                         eff_price=lim_px,
@@ -823,6 +1218,33 @@ def lognormal_barrier_hit_prob(
         return max(0.0, min(1.0, 2.0 * (1.0 - norm_cdf(z))))
 
 
+def lognormal_range_expiry_prob(
+    *,
+    spot: float,
+    strike_lo: float,
+    strike_hi: float,
+    iv_annual: float,
+    tte_days: float,
+    vol_safety_mult: float = 1.08,
+) -> float:
+    """
+    Conservative (for `BUY NO`) expiry probability that `strike_lo < S_T < strike_hi`.
+    Evaluated at BOTH `sigma * mult` and `sigma / mult` and the LARGER YES-probability is returned,
+    so the implied NO probability is never overstated whether the bucket brackets spot or sits in a tail.
+    """
+    if spot <= 0.0 or strike_lo <= 0.0 or strike_hi <= strike_lo or iv_annual <= 0.01 or tte_days <= 0.0:
+        return 1.0
+    t_yr = max(1e-5, tte_days / 365.0)
+    best = 0.0
+    for mult in (vol_safety_mult, 1.0 / max(1e-6, vol_safety_mult)):
+        sigma = max(0.05, iv_annual * mult)
+        sig_rt = sigma * math.sqrt(t_yr)
+        d2_lo = (math.log(spot / strike_lo) - 0.5 * sigma * sigma * t_yr) / sig_rt
+        d2_hi = (math.log(spot / strike_hi) - 0.5 * sigma * sigma * t_yr) / sig_rt
+        best = max(best, norm_cdf(d2_lo) - norm_cdf(d2_hi))
+    return max(0.0, min(1.0, best))
+
+
 def evaluate_t2c_deribit_iv_crypto_no(
     *,
     market_id: str,
@@ -842,10 +1264,14 @@ def evaluate_t2c_deribit_iv_crypto_no(
     factor_headroom_usd: Optional[float] = None,
     min_no_ask: float = 0.88,
     min_edge: float = 0.020,
+    strike_hi: Optional[float] = None,
+    expiry_date_tag: str = "",
 ) -> Optional[Dict[str, Any]]:
     """
     Strictly `>= $0.88` `BUY NO` on `1d–14d` crypto strikes/barriers so canonical linear
     `crypto_fees_v2` (`720bps, exp=1.0`) stays `< 95 bps` of stake!
+    `strike_hi` (optional) switches to a bucket (`between $lo and $hi`) expiry model priced
+    conservatively via `lognormal_range_expiry_prob`.
     """
     if str(market_id) in FROZEN_KMIA_MARKET_IDS:
         return None
@@ -856,14 +1282,19 @@ def evaluate_t2c_deribit_iv_crypto_no(
     if no_book.best_ask < min_no_ask or no_book.best_ask > 0.965:
         return None
 
-    p_yes = lognormal_barrier_hit_prob(
-        spot=spot,
-        strike=strike,
-        iv_annual=iv_annual,
-        tte_days=tte_days,
-        direction=direction,
-        is_expiry_digital=is_expiry_digital,
-    )
+    if strike_hi is not None and strike_hi > strike:
+        p_yes = lognormal_range_expiry_prob(
+            spot=spot, strike_lo=strike, strike_hi=float(strike_hi), iv_annual=iv_annual, tte_days=tte_days,
+        )
+    else:
+        p_yes = lognormal_barrier_hit_prob(
+            spot=spot,
+            strike=strike,
+            iv_annual=iv_annual,
+            tte_days=tte_days,
+            direction=direction,
+            is_expiry_digital=is_expiry_digital,
+        )
     p_no = 1.0 - p_yes
     rate, exp, _, ft = resolve_canonical_fee_params(
         fees_enabled=fees_enabled, fee_type=fee_type, category="crypto"
@@ -887,11 +1318,12 @@ def evaluate_t2c_deribit_iv_crypto_no(
     if not fill.filled or (p_no - fill.eff_px) < min_edge:
         return None
 
+    _exp_tag = str(expiry_date_tag or "").strip()[:10] or f"T{max(1, int(round(tte_days)))}D"
     return {
         "track": "T2C_DERIBIT_IV_AND_MACRO_LADDERS",
         "sub_engine": "DERIBIT_IV_CRYPTO_NO_GE88C",
         "market_id": str(market_id),
-        "cluster_id": f"CRYPTO_IV:{asset.upper()}:{market_id}",
+        "cluster_id": f"CRYPTO_IV:{asset.upper()}:{_exp_tag}",
         "factor_key": f"CRYPTO:{asset.upper()}",
         "question": question[:100],
         "side": "NO",
@@ -899,6 +1331,7 @@ def evaluate_t2c_deribit_iv_crypto_no(
         "iv_annual": round(iv_annual, 4),
         "spot": round(spot, 2),
         "strike": round(strike, 2),
+        "strike_hi": round(float(strike_hi), 2) if strike_hi is not None else None,
         "tte_days": round(tte_days, 2),
         "fee_type": ft,
         "entry_px": fill.eff_px,
@@ -918,12 +1351,15 @@ def evaluate_t2c_zero_fee_deadline_ladder_rv(
     nav_usd: float = DEFAULT_VIRTUAL_NAV_USD,
     factor_headroom_usd: Optional[float] = None,
     min_edge: float = 0.035,
+    max_tte_days: float = 30.0,
+    max_edge_sanity: float = 0.18,
 ) -> Optional[Dict[str, Any]]:
     """
     Constant-hazard term-structure smoothness RV on `0%`-fee deadline ladders ($T_1 < T_2 < T_3$).
     Given endpoints $P(T_1)$ and $P(T_3)$, smooth hazard-interpolated survival predicts:
       `1 - P_hat(T_2) = (1 - P(T_1))^(1 - w) * (1 - P(T_3))^w`, `w = (T_2 - T_1)/(T_3 - T_1)`.
-    Triggers single-leg `0%`-fee `HOLD_TO_SETTLEMENT` whenever an interior rung deviates `>= +3.5c`.
+    Triggers single-leg `0%`-fee `HOLD_TO_SETTLEMENT` whenever an interior rung (`t2 <= max_tte_days`)
+    deviates `[min_edge, max_edge_sanity]` (rejecting >18c step-jump cliffs like statutory elections).
     """
     valid = [
         r for r in rungs
@@ -945,6 +1381,8 @@ def evaluate_t2c_zero_fee_deadline_ladder_rv(
         t1, t2, t3 = sf(r1["tte_days"]), sf(r2["tte_days"]), sf(r3["tte_days"])
         if t3 - t1 < 3.0 or t2 <= t1 + 0.5 or t3 <= t2 + 0.5:
             continue
+        if max_tte_days > 0.0 and t2 > max_tte_days:
+            continue
         p1 = max(0.01, min(0.99, r1["yes_book"].midpoint))
         p3 = max(0.01, min(0.99, r3["yes_book"].midpoint))
         if p3 < p1 - 0.01:
@@ -955,7 +1393,7 @@ def evaluate_t2c_zero_fee_deadline_ladder_rv(
 
         for side, p_true, bk in (("YES", p2_hat, r2["yes_book"]), ("NO", 1.0 - p2_hat, r2["no_book"])):
             edge = p_true - (bk.best_ask + 0.0015)
-            if edge < min_edge or not (0.10 <= bk.best_ask <= 0.90):
+            if edge < min_edge or edge > max_edge_sanity or not (0.10 <= bk.best_ask <= 0.90):
                 continue
             notional = upk_fractional_kelly_notional(
                 p_model=p_true,
@@ -977,6 +1415,7 @@ def evaluate_t2c_zero_fee_deadline_ladder_rv(
                     "question": str(r2.get("question", ""))[:100],
                     "side": side,
                     "p_model": round(p_true, 5),
+                    "tte_days": round(t2, 2),
                     "fee_type": "zero_fee",
                     "entry_px": fill.eff_px,
                     "entry_px_15x": fill.eff_px_15x_stress,
@@ -1069,6 +1508,39 @@ def parse_count_bucket_bounds(question: str) -> Optional[Tuple[int, Optional[int
     return None
 
 
+# PCL-051: Normalized 24-hour UTC circadian activity profile for Elon Musk posting
+# (06:00-13:00 UTC = 01:00-08:00 EST / 00:00-07:00 CST US overnight sleep trough at 0.25x;
+# remaining 17 awake hours at 22.25/17 = 1.3088235x -> exact 24h mean = 1.000000).
+_ELON_SLEEP_UTC_HOURS = frozenset({6, 7, 8, 9, 10, 11, 12})
+_ELON_SLEEP_WEIGHT: float = 0.25
+_ELON_AWAKE_WEIGHT: float = (24.0 - 7.0 * _ELON_SLEEP_WEIGHT) / 17.0
+
+
+def elon_effective_active_hours(start_ts: float, end_ts: float) -> float:
+    """
+    Integrates Elon's normalized UTC circadian posting weight across `[start_ts, end_ts]`.
+    Any exact 24h multiple evaluates to exactly `24.0 * k` effective hours, while overnight US
+    sleep windows (`06:00-13:00 UTC`) contribute `0.25` effective hours per clock hour.
+    """
+    t0 = float(start_ts)
+    t1 = float(end_ts)
+    if t1 <= t0:
+        return 0.0
+    total_h = (t1 - t0) / 3600.0
+    full_days = int(total_h // 24.0)
+    eff = full_days * 24.0
+    cur = t0 + full_days * 86400.0
+    while cur < t1 - 1e-6:
+        hr_idx = int(cur // 3600.0)
+        nxt = min(t1, (hr_idx + 1) * 3600.0)
+        dt_h = (nxt - cur) / 3600.0
+        utc_h = hr_idx % 24
+        w = _ELON_SLEEP_WEIGHT if utc_h in _ELON_SLEEP_UTC_HOURS else _ELON_AWAKE_WEIGHT
+        eff += dt_h * w
+        cur = nxt
+    return eff
+
+
 def evaluate_t2d_hawkes_count_bucket(
     *,
     event_id: str,
@@ -1086,11 +1558,17 @@ def evaluate_t2d_hawkes_count_bucket(
     nav_usd: float = DEFAULT_VIRTUAL_NAV_USD,
     factor_headroom_usd: Optional[float] = None,
     min_edge: float = 0.035,
+    window_start_ts: Optional[float] = None,
+    now_ts: Optional[float] = None,
+    window_end_ts: Optional[float] = None,
+    max_edge_sanity: float = 0.30,
 ) -> Optional[Dict[str, Any]]:
     """
     Shrinks empirical observed tweet pace toward a historical prior rate (`prior_weight = 24h`),
-    applies Negative-Binomial Hawkes overdispersion (`2.5x`), and shadows `BUY NO` / `BUY YES`
-    edges `>= +3.5c` net with `<= 10%` NAV per weekly event cluster.
+    applies UTC circadian sleep weighting (`elon_effective_active_hours`, PCL-051) when window
+    timestamps are supplied, applies Negative-Binomial Hawkes overdispersion (`2.5x`), and
+    shadows `BUY NO` / `BUY YES` edges in `[min_edge, max_edge_sanity]` net with `<= 10%` NAV
+    per weekly event cluster.
     """
     if str(market_id) in FROZEN_KMIA_MARKET_IDS:
         return None
@@ -1101,10 +1579,23 @@ def evaluate_t2d_hawkes_count_bucket(
         return None
     lo, hi = bounds
 
-    # Empirical Bayes shrinkage of observed pace toward baseline rate
+    # PCL-051: Use circadian-weighted active hours when window timestamps are available so evening
+    # bursts are never extrapolated linearly through 06:00-13:00 UTC US overnight sleep hours!
+    eff_elapsed = float(elapsed_hours)
+    eff_remaining = float(remaining_hours)
+    if (
+        window_start_ts is not None
+        and now_ts is not None
+        and window_end_ts is not None
+        and float(window_start_ts) < float(now_ts) < float(window_end_ts)
+    ):
+        eff_elapsed = max(1.0, elon_effective_active_hours(float(window_start_ts), float(now_ts)))
+        eff_remaining = max(0.25, elon_effective_active_hours(float(now_ts), float(window_end_ts)))
+
+    # Empirical Bayes shrinkage of observed active-hour pace toward baseline rate
     prior_h = 24.0
-    blended_rate = (current_count + prior_rate_per_hour * prior_h) / (elapsed_hours + prior_h)
-    exp_rem = blended_rate * remaining_hours
+    blended_rate = (current_count + prior_rate_per_hour * prior_h) / (eff_elapsed + prior_h)
+    exp_rem = blended_rate * eff_remaining
     p_yes = negbin_bucket_prob(
         current_count=current_count,
         expected_remaining=exp_rem,
@@ -1120,7 +1611,8 @@ def evaluate_t2d_hawkes_count_bucket(
         if not bk.asks or not bk.bids or not (0.12 <= bk.best_ask <= 0.92):
             continue
         eff_ask, _ = compute_buy_effective_price(bk.best_ask + 0.002, fee_rate=rate, fee_exponent=exp)
-        if (p_true - eff_ask) < min_edge:
+        edge = p_true - eff_ask
+        if edge < min_edge or edge > max_edge_sanity:
             continue
         notional = upk_fractional_kelly_notional(
             p_model=p_true,
@@ -1132,7 +1624,7 @@ def evaluate_t2d_hawkes_count_bucket(
             factor_headroom_usd=factor_headroom_usd,
         )
         fill = simulate_l2_buy_sweep(bk, notional, fee_rate=rate, fee_exponent=exp, max_price=p_true - 0.02)
-        if fill.filled and (p_true - fill.eff_px) >= min_edge:
+        if fill.filled and min_edge <= (p_true - fill.eff_px) <= max_edge_sanity:
             cand = {
                 "track": "T2D_MENTIONS_AND_HAWKES_COUNTS",
                 "market_id": str(market_id),
@@ -1165,6 +1657,8 @@ def evaluate_t2d_hawkes_count_bucket(
 def parse_temp_bucket_c(question: str) -> Optional[Tuple[float, float]]:
     """Extracts narrow temperature bracket in Celsius (`(lo_c, hi_c)`), rejecting open-ended tails."""
     q = question.lower()
+    if any(tok in q for tok in ("or below", "or lower", "or less", "or higher", "or above", "or more", "at least", "at most")):
+        return None
     # Fahrenheit range e.g. "between 54°F and 55°F" or "54-55°F"
     m_f = re.search(r"(\d{1,3})\s*(?:°?f)?\s*(?:-|to|and)\s*(\d{1,3})\s*°?f", q)
     if m_f:
@@ -1200,10 +1694,13 @@ def evaluate_t3a_hrrr_weather_no(
     factor_headroom_usd: Optional[float] = None,
     sigma_c: float = 1.15,
     min_edge: float = 0.035,
+    observed_max_c: Optional[float] = None,
 ) -> Optional[Dict[str, Any]]:
     """
     3km `ncep_hrrr_conus` peak-temp + `D-006` `±1.15C` uncertainty -> strictly `BUY NO`
     on narrow `1C/2F` weather brackets (`78c–95c`, `KMIA` permanently excluded).
+    PCL-051: Vetoes `BUY NO` if live airport `observed_max_c` is already approaching or
+    sitting inside `[lo_c - 1.5C, hi_c + 1.0C]` (contradicting a cold NWP forecast).
     """
     if str(market_id) in FROZEN_KMIA_MARKET_IDS or station.upper() == "KMIA":
         return None
@@ -1215,6 +1712,9 @@ def evaluate_t3a_hrrr_weather_no(
     if bounds is None:
         return None
     lo_c, hi_c = bounds
+    # PCL-051: Live METAR physical reality veto (never bet NO against an airport already at/near bucket!)
+    if observed_max_c is not None and (lo_c - 1.5) <= float(observed_max_c) <= (hi_c + 1.0):
+        return None
     # Must be at least 1.6*sigma away from the bracket to avoid boundary rounding flips (`D-006`)
     dist_c = min(abs(hrrr_max_c - lo_c), abs(hrrr_max_c - hi_c))
     if lo_c <= hrrr_max_c <= hi_c or dist_c < 1.6 * sigma_c:
@@ -1297,6 +1797,10 @@ def evaluate_t3b_p4_premature_uma_panic(
     ql = question.lower()
     if any(kw in ql for kw in _SUBJECTIVE_DISPUTE_KEYWORDS):
         return None
+    # PCL-051: Reject anytime-trigger ("in 2026", "by Dec 31", touch-barrier) markets where
+    # YES can legitimately resolve BEFORE endDate (only fixed-date terminal contracts prove P4!).
+    if any(pat in f" {ql} " for pat in _P4_ANYTIME_TRIGGER_PATTERNS):
+        return None
     if volume_usd < 10000.0:
         return None
 
@@ -1339,6 +1843,1639 @@ def evaluate_t3b_p4_premature_uma_panic(
                 "edge_bps": round((p_model - fill.eff_px) * 10000.0, 1),
                 "edge_15x_bps": round((p_model - fill.eff_px_15x_stress) * 10000.0, 1),
                 "obi": round(bk.top_k_obi(), 3),
+            }
+    return None
+
+
+# ---------------------------------------------------------------------------
+# Strategy 8 (Tier 3A-Global): 51-Member ECMWF Global Ensemble Weather `BUY NO`
+# ---------------------------------------------------------------------------
+
+def evaluate_t3a_global_ensemble_weather_no(
+    *,
+    station: str,
+    date_tag: str,
+    market_id: str,
+    question: str,
+    ensemble_max_c_members: Sequence[float],
+    no_book: L2BookSnapshot,
+    volume_usd: float,
+    fees_enabled: Optional[bool],
+    fee_type: Optional[str],
+    nav_usd: float = DEFAULT_VIRTUAL_NAV_USD,
+    factor_headroom_usd: Optional[float] = None,
+    min_sigma_c: float = 1.25,
+    min_edge: float = 0.035,
+    observed_max_c: Optional[float] = None,
+) -> Optional[Dict[str, Any]]:
+    """
+    Global 51-member ECMWF IFS ensemble daily-max temperature `BUY NO` on narrow `1C/2F`
+    brackets (`78c–96c`) across verified Polymarket resolution stations (`KMIA` blocked per D-001).
+    Uses the conservative maximum of (a) Laplace-smoothed empirical ensemble hit frequency and
+    (b) parametric Gaussian tail probability with `sigma_eff = max(1.15 * ens_std, min_sigma_c)`.
+    PCL-051: Vetoes `BUY NO` if live airport `observed_max_c` is already approaching or sitting
+    inside `[lo_c - 1.5C, hi_c + 1.0C]` (contradicting a cold NWP forecast).
+    """
+    st_u = str(station or "").strip().upper()
+    if str(market_id) in FROZEN_KMIA_MARKET_IDS or st_u == "KMIA" or "miami" in str(question or "").lower():
+        return None
+    if volume_usd < 2000.0 or not no_book.asks or not no_book.bids:
+        return None
+    if not (0.78 <= no_book.best_ask <= 0.96):
+        return None
+    bounds = parse_temp_bucket_c(question)
+    if bounds is None:
+        return None
+    members = [sf(v, -999.0) for v in ensemble_max_c_members]
+    members = [v for v in members if -85.0 <= v <= 65.0]
+    if len(members) < 3:
+        return None
+
+    lo_c, hi_c = bounds
+    # PCL-051: Live METAR physical reality veto
+    if observed_max_c is not None and (lo_c - 1.5) <= float(observed_max_c) <= (hi_c + 1.0):
+        return None
+    n_m = len(members)
+    ens_mean = sum(members) / n_m
+    ens_var = sum((x - ens_mean) ** 2 for x in members) / max(1, n_m - 1)
+    ens_std = math.sqrt(max(0.0, ens_var))
+    is_full_ens = n_m >= 15
+    if not is_full_ens:
+        # Multi-agency consensus mode (ECMWF + GFS + ICON + GEM): veto high-disagreement storm fronts
+        if (max(members) - min(members)) > 4.5:
+            return None
+        sigma_eff = max(ens_std * 1.35, max(float(min_sigma_c), 1.35))
+        min_sigma_mult = 1.75
+    else:
+        sigma_eff = max(ens_std * 1.15, float(min_sigma_c))
+        min_sigma_mult = 1.6
+
+    # Reject buckets inside or within min_sigma_mult*sigma_eff of the ensemble mean (D-006 rounding protection)
+    dist_c = min(abs(ens_mean - lo_c), abs(ens_mean - hi_c))
+    if lo_c <= ens_mean <= hi_c or dist_c < min_sigma_mult * sigma_eff:
+        return None
+
+    # Conservative upper bound on YES-hit probability
+    hits_emp = sum(1 for x in members if (lo_c - 0.5) <= x <= (hi_c + 0.5))
+    p_in_gauss = max(
+        0.0,
+        norm_cdf((hi_c + 0.5 - ens_mean) / sigma_eff) - norm_cdf((lo_c - 0.5 - ens_mean) / sigma_eff),
+    )
+    if is_full_ens:
+        p_in_emp = (hits_emp + 0.5) / (n_m + 1.0)
+        p_in = max(p_in_emp, p_in_gauss)
+    else:
+        # In 3-4 agency mode, also reject if ANY single agency lands inside the padded bracket
+        if hits_emp > 0:
+            return None
+        p_in = p_in_gauss
+    p_no = max(0.0, min(0.992, 1.0 - p_in))
+
+    rate, exp, _, ft = resolve_canonical_fee_params(
+        fees_enabled=fees_enabled, fee_type=fee_type, category="weather"
+    )
+    eff_ask, _ = compute_buy_effective_price(no_book.best_ask + 0.002, fee_rate=rate, fee_exponent=exp)
+    if (p_no - eff_ask) < min_edge:
+        return None
+
+    notional = upk_fractional_kelly_notional(
+        p_model=p_no,
+        eff_price=eff_ask,
+        nav_usd=nav_usd,
+        kelly_fraction=0.25,
+        prob_uncertainty_se=0.020,
+        max_single_clip_pct=0.04,
+        factor_headroom_usd=factor_headroom_usd,
+    )
+    fill = simulate_l2_buy_sweep(no_book, notional, fee_rate=rate, fee_exponent=exp, max_price=min(0.965, p_no - 0.02))
+    if not fill.filled or (p_no - fill.eff_px) < min_edge:
+        return None
+
+    return {
+        "track": "T3A_GLOBAL_ENSEMBLE_WEATHER_NO",
+        "sub_engine": "ECMWF_51M_GLOBAL_WEATHER_NO",
+        "market_id": str(market_id),
+        "cluster_id": f"WX_ENS:{st_u}:{date_tag}",
+        "factor_key": f"WX_ENS:{st_u}:{date_tag}",
+        "question": question[:100],
+        "side": "NO",
+        "station": st_u,
+        "ens_mean_c": round(ens_mean, 2),
+        "ens_std_c": round(ens_std, 2),
+        "ens_members": n_m,
+        "ens_hits": hits_emp,
+        "bucket_c": [round(lo_c, 2), round(hi_c, 2)],
+        "p_model": round(p_no, 5),
+        "fee_type": ft,
+        "entry_px": fill.eff_px,
+        "entry_px_15x": fill.eff_px_15x_stress,
+        "shares": fill.net_shares,
+        "notional_usd": fill.spent_usd,
+        "edge_bps": round((p_no - fill.eff_px) * 10000.0, 1),
+        "edge_15x_bps": round((p_no - fill.eff_px_15x_stress) * 10000.0, 1),
+        "obi": round(no_book.top_k_obi(), 3),
+    }
+
+
+# ---------------------------------------------------------------------------
+# Strategy 9 (Tier 2E) & Strategy 10 (Tier 2G): Realized/Conservative Vol `>= 88c` NO
+#   - `T2E_EQUITY_COMMODITY_IV_NO`: Equities/ETFs/Gold/Silver/Oil (Yahoo Finance OHLC + VIX floor)
+#   - `T2G_ALTCOIN_CONSERVATIVE_VOL_NO`: SOL/XRP/BNB/DOGE/SUI/AVAX/LINK/ADA (Binance + Deribit ETH-beta)
+# ---------------------------------------------------------------------------
+
+def compute_parkinson_and_cc_vol(
+    ohlc_bars: Sequence[Tuple[float, float, float]],  # [(high, low, close), ...]
+    *,
+    annualization_days: float = 252.0,
+) -> Optional[float]:
+    """
+    Returns conservative annualized volatility `max(Parkinson_HL_vol, Close_to_Close_vol)`
+    from daily `(high, low, close)` bars, clamped to `[0.08, 3.50]`.
+    """
+    valid = [(sf(h), sf(l), sf(c)) for h, l, c in ohlc_bars if sf(h) > 0.0 and sf(l) > 0.0 and sf(c) > 0.0 and sf(h) >= sf(l)]
+    if len(valid) < 5:
+        return None
+    hl_sq = [math.log(h / l) ** 2 for h, l, _ in valid if h > l]
+    pk_vol = 0.0
+    if hl_sq:
+        pk_var = sum(hl_sq) / (4.0 * math.log(2.0) * len(valid))
+        pk_vol = math.sqrt(max(0.0, pk_var) * float(annualization_days))
+    rets = [math.log(valid[i][2] / valid[i - 1][2]) for i in range(1, len(valid)) if valid[i - 1][2] > 0.0]
+    cc_vol = 0.0
+    if len(rets) >= 4:
+        mu = sum(rets) / len(rets)
+        cc_var = sum((r - mu) ** 2 for r in rets) / max(1, len(rets) - 1)
+        cc_vol = math.sqrt(max(0.0, cc_var) * float(annualization_days))
+    best = max(pk_vol, cc_vol)
+    if best <= 0.01:
+        return None
+    return round(max(0.08, min(3.50, best)), 4)
+
+
+_EQUITY_REJECT_KEYWORDS = (
+    "market cap", "valuation", "trillion", "billion", "up or down",
+    "best performance", "all-time high", "all time high", "ceo",
+    "resign", "rental", "dividend", "stock split", "earnings", "revenue",
+    "credit downgrade", "bankrupt", "acquire", "merger",
+)
+
+
+def parse_equity_commodity_question(
+    question: str,
+) -> Optional[Tuple[str, float, Optional[float], str, bool]]:
+    """
+    Parses Polymarket stock/ETF/commodity price strike, barrier, and close-range questions:
+      - "Will Apple (AAPL) close at $355-$360 on ..." -> ("AAPL", 355.0, 360.0, "UP", True)
+      - "Will Tesla (TSLA) close above $450 on Dec 2?" -> ("TSLA", 450.0, None, "UP", True)
+      - "Will S&P 500 (SPY) hit (LOW) $725 Week of Nov 30?" -> ("SPY", 725.0, None, "DOWN", False)
+      - "Will Gold (XAUUSD) hit (LOW) $3,550 Week of Nov 30?" -> ("XAU", 3550.0, None, "DOWN", False)
+    Returns `(canonical_ticker, strike_or_lo, strike_hi_or_None, direction, is_expiry_digital)`.
+    """
+    ql = str(question or "").lower()
+    if any(bad in ql for bad in _EQUITY_REJECT_KEYWORDS):
+        return None
+    padded = f" {ql} "
+    ticker: Optional[str] = None
+    for can, (_, _, _, aliases) in EQUITY_COMMODITY_TICKERS.items():
+        if any(al in padded for al in aliases):
+            ticker = can
+            break
+    if ticker is None:
+        return None
+
+    # 1. Range close bucket e.g. "$355-$360" or "between $400 and $420"
+    m_rng = re.search(
+        r"\$([\d,]+(?:\.\d+)?)\s*(?:-|–|—|to|and)\s*\$([\d,]+(?:\.\d+)?)\b",
+        ql,
+    )
+    if m_rng:
+        lo = sf(m_rng.group(1).replace(",", ""))
+        hi = sf(m_rng.group(2).replace(",", ""))
+        if 1.0 <= lo < hi <= 25000.0 and (hi / lo) <= 1.35:
+            return ticker, lo, hi, "UP", True
+
+    # 2. Single strike or one-touch barrier
+    m_px = re.search(r"\$([\d,]+(?:\.\d+)?)([tbm])?\b", ql)
+    if not m_px or m_px.group(2):
+        return None
+    val = sf(m_px.group(1).replace(",", ""))
+    if not (1.0 <= val <= 25000.0):
+        return None
+
+    if (
+        "(low)" in ql
+        or re.search(r"<\s*\$", ql)
+        or re.search(r"\b(dip|dips|drop|drops|fall|falls|below|under|less than|low|lower)\b", ql)
+    ):
+        direction = "DOWN"
+    else:
+        direction = "UP"
+
+    if re.search(r"\b(hit|reach|touch|dip|dips)\b", ql):
+        is_expiry = False
+    elif re.search(r"\b(close|closes|finish|finishes|above|below|end of)\b", ql) or re.search(r"[<>]\s*\$", ql):
+        is_expiry = True
+    else:
+        return None
+    return ticker, val, None, direction, is_expiry
+
+
+def evaluate_t2e_equity_commodity_iv_no(
+    *,
+    market_id: str,
+    ticker: str,
+    question: str,
+    spot: float,
+    strike: float,
+    vol_annual: float,
+    tte_days: float,
+    direction: str,
+    is_expiry_digital: bool,
+    no_book: L2BookSnapshot,
+    volume_usd: float,
+    fees_enabled: Optional[bool],
+    fee_type: Optional[str],
+    nav_usd: float = DEFAULT_VIRTUAL_NAV_USD,
+    factor_headroom_usd: Optional[float] = None,
+    min_no_ask: float = 0.88,
+    min_edge: float = 0.020,
+    strike_hi: Optional[float] = None,
+    expiry_date_tag: str = "",
+) -> Optional[Dict[str, Any]]:
+    """
+    Strictly `>= $0.88` `BUY NO` on `0.5d–14d` Polymarket equity/ETF/commodity barriers & closes.
+    Applies a single clean `1.10x` jump/earnings tail safety buffer over annualized realized/VIX vol.
+    """
+    if str(market_id) in FROZEN_KMIA_MARKET_IDS:
+        return None
+    if not (0.5 <= tte_days <= 14.0) or volume_usd < 300.0:
+        return None
+    if not no_book.asks or not no_book.bids:
+        return None
+    if no_book.best_ask < min_no_ask or no_book.best_ask > 0.965:
+        return None
+    if spot <= 0.0 or strike <= 0.0 or vol_annual <= 0.05:
+        return None
+
+    vol_eff = min(3.50, float(vol_annual))
+    if strike_hi is not None and strike_hi > strike:
+        p_yes = lognormal_range_expiry_prob(
+            spot=spot, strike_lo=strike, strike_hi=float(strike_hi),
+            iv_annual=vol_eff, tte_days=tte_days, vol_safety_mult=1.10,
+        )
+    else:
+        p_yes = lognormal_barrier_hit_prob(
+            spot=spot, strike=strike, iv_annual=vol_eff, tte_days=tte_days,
+            direction=direction, is_expiry_digital=is_expiry_digital, vol_safety_mult=1.10,
+        )
+    p_no = 1.0 - p_yes
+    rate, exp, _, ft = resolve_canonical_fee_params(
+        fees_enabled=fees_enabled, fee_type=fee_type, category="finance"
+    )
+    eff_ask, _ = compute_buy_effective_price(no_book.best_ask + 0.0015, fee_rate=rate, fee_exponent=exp)
+    if (p_no - eff_ask) < min_edge:
+        return None
+
+    notional = upk_fractional_kelly_notional(
+        p_model=p_no,
+        eff_price=eff_ask,
+        nav_usd=nav_usd,
+        kelly_fraction=0.25,
+        prob_uncertainty_se=0.015,
+        max_single_clip_pct=0.05,
+        factor_headroom_usd=factor_headroom_usd,
+    )
+    fill = simulate_l2_buy_sweep(
+        no_book, notional, fee_rate=rate, fee_exponent=exp, max_price=min(0.97, p_no - 0.012)
+    )
+    if not fill.filled or (p_no - fill.eff_px) < min_edge:
+        return None
+
+    _exp_tag = str(expiry_date_tag or "").strip()[:10] or f"T{max(1, int(round(tte_days)))}D"
+    return {
+        "track": "T2E_EQUITY_COMMODITY_IV_NO",
+        "sub_engine": "EQUITY_COMMODITY_RV_NO_GE88C",
+        "market_id": str(market_id),
+        "cluster_id": f"EQ_IV:{ticker.upper()}:{_exp_tag}",
+        "factor_key": f"EQ:{ticker.upper()}",
+        "question": question[:100],
+        "side": "NO",
+        "ticker": ticker.upper(),
+        "p_model": round(p_no, 5),
+        "vol_annual": round(vol_annual, 4),
+        "spot": round(spot, 3),
+        "strike": round(strike, 3),
+        "strike_hi": round(float(strike_hi), 3) if strike_hi is not None else None,
+        "tte_days": round(tte_days, 2),
+        "fee_type": ft,
+        "entry_px": fill.eff_px,
+        "entry_px_15x": fill.eff_px_15x_stress,
+        "shares": fill.net_shares,
+        "notional_usd": fill.spent_usd,
+        "edge_bps": round((p_no - fill.eff_px) * 10000.0, 1),
+        "edge_15x_bps": round((p_no - fill.eff_px_15x_stress) * 10000.0, 1),
+        "obi": round(no_book.top_k_obi(), 3),
+    }
+
+
+_ALTCOIN_REJECT_KEYWORDS = (
+    "up or down", "airdrop", "etf", "market cap", "fdv",
+    "all time high", "all-time high", "launch", "valuation", "staking",
+)
+
+
+def parse_altcoin_question(
+    question: str,
+) -> Optional[Tuple[str, float, Optional[float], str, bool]]:
+    """
+    Parses short-dated Polymarket altcoin strike, range, and touch-barrier questions
+    (SOL, XRP, BNB, DOGE, SUI, AVAX, LINK, ADA — including sub-$1 strikes like XRP `$0.90`).
+    Returns `(asset, strike_or_lo, strike_hi_or_None, direction, is_expiry_digital)`.
+    """
+    ql = str(question or "").lower()
+    if any(bad in ql for bad in _ALTCOIN_REJECT_KEYWORDS):
+        return None
+    asset: Optional[str] = None
+    for can, (_, _, _, aliases) in ALTCOIN_VOL_SPECS.items():
+        if any(re.search(rf"\b{re.escape(al)}\b", ql) for al in aliases):
+            asset = can
+            break
+    if asset is None:
+        return None
+
+    # 1. Range expiry e.g. "between $70 and $80" or "between $0.90 and $1.00"
+    m_rng = re.search(
+        r"\$([\d,]+(?:\.\d+)?)\s*(?:-|–|—|to|and)\s*\$([\d,]+(?:\.\d+)?)\b",
+        ql,
+    )
+    if m_rng:
+        lo = sf(m_rng.group(1).replace(",", ""))
+        hi = sf(m_rng.group(2).replace(",", ""))
+        if 0.0001 <= lo < hi <= 50000.0 and (hi / lo) <= 2.5:
+            return asset, lo, hi, "UP", True
+
+    # 2. Single strike / one-touch barrier
+    m_px = re.search(r"\$([\d,]+(?:\.\d+)?)([tbm])?\b", ql)
+    if not m_px or m_px.group(2):
+        return None
+    val = sf(m_px.group(1).replace(",", ""))
+    if not (0.0001 <= val <= 50000.0):
+        return None
+
+    if re.search(r"\b(dip|dips|drop|drops|fall|falls|below|under|less than|low|lower)\b", ql):
+        direction = "DOWN"
+    else:
+        direction = "UP"
+
+    if re.search(r"\b(hit|reach|touch|dip|dips)\b", ql):
+        is_expiry = False
+    elif re.search(r"\b(above|below|between|close|end of|greater than|less than)\b", ql):
+        is_expiry = True
+    else:
+        return None
+    return asset, val, None, direction, is_expiry
+
+
+def evaluate_t2g_altcoin_conservative_vol_no(
+    *,
+    market_id: str,
+    asset: str,
+    question: str,
+    spot: float,
+    strike: float,
+    rv_annual: float,
+    eth_iv_atm: Optional[float],
+    tte_days: float,
+    direction: str,
+    is_expiry_digital: bool,
+    no_book: L2BookSnapshot,
+    volume_usd: float,
+    fees_enabled: Optional[bool],
+    fee_type: Optional[str],
+    nav_usd: float = DEFAULT_VIRTUAL_NAV_USD,
+    factor_headroom_usd: Optional[float] = None,
+    min_no_ask: float = 0.88,
+    min_edge: float = 0.020,
+    strike_hi: Optional[float] = None,
+    expiry_date_tag: str = "",
+) -> Optional[Dict[str, Any]]:
+    """
+    Strictly `>= $0.88` `BUY NO` on `0.5d–14d` altcoin barriers/ranges using a conservative
+    upper-bound volatility floor: `sigma_eff = max(eth_iv_atm * beta, rv_annual * 1.12, floor)`
+    with a single `1.08x` jump safety buffer (matching T2C).
+    Honors canonical linear `crypto_fees` (`720bps, exp=1.0`).
+    """
+    if str(market_id) in FROZEN_KMIA_MARKET_IDS:
+        return None
+    au = str(asset or "").strip().upper()
+    spec = ALTCOIN_VOL_SPECS.get(au)
+    if spec is None:
+        return None
+    if not (0.5 <= tte_days <= 14.0) or volume_usd < 300.0:
+        return None
+    if not no_book.asks or not no_book.bids:
+        return None
+    if no_book.best_ask < min_no_ask or no_book.best_ask > 0.965:
+        return None
+    if spot <= 0.0 or strike <= 0.0:
+        return None
+
+    _, beta_mult, vol_floor, _ = spec
+    eth_scaled = (sf(eth_iv_atm) * beta_mult) if (eth_iv_atm is not None and sf(eth_iv_atm) > 0.05) else 0.0
+    rv_scaled = (sf(rv_annual) * 1.12) if sf(rv_annual) > 0.05 else 0.0
+    sigma_eff = max(eth_scaled, rv_scaled, vol_floor)
+    sigma_eff = min(3.50, sigma_eff)
+
+    if strike_hi is not None and strike_hi > strike:
+        p_yes = lognormal_range_expiry_prob(
+            spot=spot, strike_lo=strike, strike_hi=float(strike_hi),
+            iv_annual=sigma_eff, tte_days=tte_days, vol_safety_mult=1.08,
+        )
+    else:
+        p_yes = lognormal_barrier_hit_prob(
+            spot=spot, strike=strike, iv_annual=sigma_eff, tte_days=tte_days,
+            direction=direction, is_expiry_digital=is_expiry_digital, vol_safety_mult=1.08,
+        )
+    p_no = 1.0 - p_yes
+    rate, exp, _, ft = resolve_canonical_fee_params(
+        fees_enabled=fees_enabled, fee_type=fee_type, category="crypto"
+    )
+    eff_ask, _ = compute_buy_effective_price(no_book.best_ask + 0.0015, fee_rate=rate, fee_exponent=exp)
+    if (p_no - eff_ask) < min_edge:
+        return None
+
+    notional = upk_fractional_kelly_notional(
+        p_model=p_no,
+        eff_price=eff_ask,
+        nav_usd=nav_usd,
+        kelly_fraction=0.25,
+        prob_uncertainty_se=0.015,
+        max_single_clip_pct=0.05,
+        factor_headroom_usd=factor_headroom_usd,
+    )
+    fill = simulate_l2_buy_sweep(
+        no_book, notional, fee_rate=rate, fee_exponent=exp, max_price=min(0.97, p_no - 0.012)
+    )
+    if not fill.filled or (p_no - fill.eff_px) < min_edge:
+        return None
+
+    _exp_tag = str(expiry_date_tag or "").strip()[:10] or f"T{max(1, int(round(tte_days)))}D"
+    return {
+        "track": "T2G_ALTCOIN_CONSERVATIVE_VOL_NO",
+        "sub_engine": "ALTCOIN_CONSERVATIVE_VOL_NO_GE88C",
+        "market_id": str(market_id),
+        "cluster_id": f"ALT_IV:{au}:{_exp_tag}",
+        "factor_key": f"ALT:{au}",
+        "question": question[:100],
+        "side": "NO",
+        "asset": au,
+        "p_model": round(p_no, 5),
+        "sigma_eff": round(sigma_eff, 4),
+        "spot": round(spot, 4),
+        "strike": round(strike, 4),
+        "strike_hi": round(float(strike_hi), 4) if strike_hi is not None else None,
+        "tte_days": round(tte_days, 2),
+        "fee_type": ft,
+        "entry_px": fill.eff_px,
+        "entry_px_15x": fill.eff_px_15x_stress,
+        "shares": fill.net_shares,
+        "notional_usd": fill.spent_usd,
+        "edge_bps": round((p_no - fill.eff_px) * 10000.0, 1),
+        "edge_15x_bps": round((p_no - fill.eff_px_15x_stress) * 10000.0, 1),
+        "obi": round(no_book.top_k_obi(), 3),
+    }
+
+
+# ---------------------------------------------------------------------------
+# PCL-050 Mega-Expansion: 11 Orthogonal High-Signal Shadow Tournament Tracks
+# ---------------------------------------------------------------------------
+
+def evaluate_t3e_live_metar_weather_lock(
+    *,
+    station: str,
+    date_tag: str,
+    market_id: str,
+    question: str,
+    local_obs_max_c: float,
+    latest_temp_c: float,
+    local_hour: float,
+    obs_count: int,
+    no_book: L2BookSnapshot,
+    volume_usd: float,
+    fees_enabled: Optional[bool],
+    fee_type: Optional[str],
+    nav_usd: float = DEFAULT_VIRTUAL_NAV_USD,
+    factor_headroom_usd: Optional[float] = None,
+    min_local_hour: Optional[float] = None,
+    is_today: bool = True,
+    has_maintenance_flag: bool = False,
+) -> Optional[Dict[str, Any]]:
+    """
+    `T3E_LIVE_METAR_WEATHER_LOCK` — Intraday Physical Airport METAR Daily-High Lock (Same-Day Resolution!).
+    Uses live ASOS/METAR observations (`aviationweather.gov`) converted to station local calendar day:
+      - Sub-edge A (`METAR_EXCEEDED_FLOOR_NO`): Observed local-day max has ALREADY exceeded `hi_c + 1.0C`
+        (strict `D-006` rounding immunity for both °C and °F narrow & `"X or below"` lower tails) -> `p_no=0.992`.
+      - Sub-edge B (`METAR_POST_PEAK_COOLING_NO`): Strictly TODAY (`is_today=True`), observed through
+        afternoon solar peak (`min_local_hour <= 13.0`, `obs_count >= 4`, preventing partial-evening
+        yesterday traps!), past peak (`local_hour >= 16.0`), cooling `latest <= max - 1.5C`, and
+        `lo_c >= max + 2.0C` -> upper bucket unreachable (`p_no=0.970`).
+    Permanently blocks `KMIA` / Miami (`D-001`) and ASOS `$` maintenance sensors (`D-006`).
+    """
+    st_u = str(station or "").strip().upper()
+    ql = str(question or "").lower()
+    if str(market_id) in FROZEN_KMIA_MARKET_IDS or st_u == "KMIA" or "miami" in ql or "kmia" in ql:
+        return None
+    if has_maintenance_flag:
+        return None
+    if "lowest" in ql or "low temperature" in ql:
+        return None
+    if obs_count < 1 or volume_usd < 500.0 or not no_book.asks or not no_book.bids:
+        return None
+    parsed = parse_temp_bucket_with_tails_c(question)
+    if parsed is None:
+        return None
+    lo_c, hi_c, is_lower_tail, is_upper_tail = parsed
+
+    sub_engine = ""
+    p_no = 0.0
+    min_ask, max_ask, min_edge = 0.78, 0.96, 0.025
+    if (not is_upper_tail) and (local_obs_max_c >= hi_c + 1.0):
+        sub_engine = "METAR_EXCEEDED_FLOOR_NO"
+        p_no = 0.992
+        min_ask, max_ask, min_edge = 0.72, 0.980, 0.012
+    elif (
+        is_today
+        and (not is_lower_tail)
+        and local_hour >= 16.0
+        and obs_count >= 4
+        and (min_local_hour is None or float(min_local_hour) <= 13.0)
+        and latest_temp_c <= (local_obs_max_c - 1.5)
+        and lo_c >= (local_obs_max_c + 2.0)
+    ):
+        sub_engine = "METAR_POST_PEAK_COOLING_NO"
+        p_no = 0.970
+        min_ask, max_ask, min_edge = 0.78, 0.955, 0.025
+    else:
+        return None
+
+    if not (min_ask <= no_book.best_ask <= max_ask):
+        return None
+    rate, exp, _, ft = resolve_canonical_fee_params(
+        fees_enabled=fees_enabled, fee_type=fee_type, category="weather"
+    )
+    eff_ask, _ = compute_buy_effective_price(no_book.best_ask + 0.0015, fee_rate=rate, fee_exponent=exp)
+    if (p_no - eff_ask) < min_edge:
+        return None
+
+    notional = upk_fractional_kelly_notional(
+        p_model=p_no,
+        eff_price=eff_ask,
+        nav_usd=nav_usd,
+        kelly_fraction=0.25,
+        prob_uncertainty_se=0.012 if sub_engine == "METAR_EXCEEDED_FLOOR_NO" else 0.020,
+        max_single_clip_pct=0.05,
+        factor_headroom_usd=factor_headroom_usd,
+    )
+    fill = simulate_l2_buy_sweep(no_book, notional, fee_rate=rate, fee_exponent=exp, max_price=min(max_ask + 0.005, p_no - 0.010))
+    if not fill.filled or (p_no - fill.eff_px) < min_edge:
+        return None
+
+    return {
+        "track": "T3E_LIVE_METAR_WEATHER_LOCK",
+        "sub_engine": sub_engine,
+        "market_id": str(market_id),
+        "cluster_id": f"METAR:{st_u}:{date_tag}",
+        "factor_key": f"METAR:{st_u}:{date_tag}",
+        "question": question[:100],
+        "side": "NO",
+        "station": st_u,
+        "local_obs_max_c": round(local_obs_max_c, 2),
+        "latest_temp_c": round(latest_temp_c, 2),
+        "local_hour": round(local_hour, 2),
+        "obs_count": int(obs_count),
+        "bucket_c": [round(lo_c, 2), round(hi_c, 2)],
+        "p_model": round(p_no, 5),
+        "fee_type": ft,
+        "entry_px": fill.eff_px,
+        "entry_px_15x": fill.eff_px_15x_stress,
+        "shares": fill.net_shares,
+        "notional_usd": fill.spent_usd,
+        "edge_bps": round((p_no - fill.eff_px) * 10000.0, 1),
+        "edge_15x_bps": round((p_no - fill.eff_px_15x_stress) * 10000.0, 1),
+        "obi": round(no_book.top_k_obi(), 3),
+    }
+
+
+def evaluate_t4a_crypto_range_vs_above_parity(
+    *,
+    asset: str,
+    date_tag: str,
+    market_id: str,
+    question: str,
+    strike_lo: float,
+    strike_hi: float,
+    above_lo_book: L2BookSnapshot,
+    above_hi_book: L2BookSnapshot,
+    range_yes_book: L2BookSnapshot,
+    range_no_book: L2BookSnapshot,
+    volume_usd: float,
+    above_min_vol_usd: float,
+    tte_days: float,
+    fees_enabled: Optional[bool],
+    fee_type: Optional[str],
+    nav_usd: float = DEFAULT_VIRTUAL_NAV_USD,
+    factor_headroom_usd: Optional[float] = None,
+    min_edge: float = 0.030,
+    max_edge_sanity: float = 0.25,
+) -> Optional[Dict[str, Any]]:
+    """
+    `T4A_CRYPTO_RANGE_VS_ABOVE_PARITY` — Intra-Polymarket Conservation Identity RV (Zero External Oracle):
+      `P(K1 < S_T < K2) = P(S_T > K1) - P(S_T > K2)` on identical `(asset, expiry_ts)`.
+    Trades `YES` or `NO` on the range bucket when executable ask deviates `[min_edge, max_edge_sanity]`
+    after canonical linear `crypto_fees`.
+    """
+    if str(market_id) in FROZEN_KMIA_MARKET_IDS:
+        return None
+    if not (0.5 <= tte_days <= 14.0) or volume_usd < 500.0 or above_min_vol_usd < 1000.0:
+        return None
+    if not (above_lo_book.bids and above_lo_book.asks and above_hi_book.bids and above_hi_book.asks):
+        return None
+    if above_lo_book.spread > 0.04 or above_hi_book.spread > 0.04:
+        return None
+    p_lo = above_lo_book.midpoint
+    p_hi = above_hi_book.midpoint
+    p_implied = p_lo - p_hi
+    if not (0.02 <= p_implied <= 0.95):
+        return None
+
+    rate, exp, _, ft = resolve_canonical_fee_params(
+        fees_enabled=fees_enabled, fee_type=fee_type, category="crypto"
+    )
+    best: Optional[Dict[str, Any]] = None
+    for side, p_true, bk in (("YES", p_implied, range_yes_book), ("NO", 1.0 - p_implied, range_no_book)):
+        if not bk.bids or not bk.asks or not (0.12 <= bk.best_ask <= 0.96):
+            continue
+        eff_ask, _ = compute_buy_effective_price(bk.best_ask + 0.0015, fee_rate=rate, fee_exponent=exp)
+        edge = p_true - eff_ask
+        if edge < min_edge or edge > max_edge_sanity:
+            continue
+        notional = upk_fractional_kelly_notional(
+            p_model=p_true,
+            eff_price=eff_ask,
+            nav_usd=nav_usd,
+            kelly_fraction=0.25,
+            prob_uncertainty_se=0.025,
+            max_single_clip_pct=0.04,
+            factor_headroom_usd=factor_headroom_usd,
+        )
+        fill = simulate_l2_buy_sweep(bk, notional, fee_rate=rate, fee_exponent=exp, max_price=min(0.965, p_true - 0.02))
+        if fill.filled and min_edge <= (p_true - fill.eff_px) <= max_edge_sanity:
+            cand = {
+                "track": "T4A_CRYPTO_RANGE_VS_ABOVE_PARITY",
+                "sub_engine": "INTRA_POLY_RANGE_ABOVE_PARITY",
+                "market_id": str(market_id),
+                "cluster_id": f"PARITY:{asset.upper()}:{date_tag}",
+                "factor_key": f"PARITY:{asset.upper()}:{date_tag}",
+                "question": question[:100],
+                "asset": asset.upper(),
+                "side": side,
+                "strike_lo": round(strike_lo, 4),
+                "strike_hi": round(strike_hi, 4),
+                "p_above_lo": round(p_lo, 4),
+                "p_above_hi": round(p_hi, 4),
+                "p_model": round(p_true, 5),
+                "tte_days": round(tte_days, 2),
+                "fee_type": ft,
+                "entry_px": fill.eff_px,
+                "entry_px_15x": fill.eff_px_15x_stress,
+                "shares": fill.net_shares,
+                "notional_usd": fill.spent_usd,
+                "edge_bps": round((p_true - fill.eff_px) * 10000.0, 1),
+                "edge_15x_bps": round((p_true - fill.eff_px_15x_stress) * 10000.0, 1),
+                "obi": round(bk.top_k_obi(), 3),
+            }
+            if best is None or cand["edge_bps"] > best["edge_bps"]:
+                best = cand
+    return best
+
+
+def evaluate_t4b_strike_ladder_convexity_rv(
+    *,
+    asset: str,
+    date_tag: str,
+    rungs: Sequence[Dict[str, Any]],  # [{"market_id","question","strike","tte_days","yes_book","no_book","volume_usd","fees_enabled","fee_type","category"}]
+    nav_usd: float = DEFAULT_VIRTUAL_NAV_USD,
+    factor_headroom_usd: Optional[float] = None,
+    min_edge: float = 0.040,
+    max_edge_sanity: float = 0.20,
+) -> Optional[Dict[str, Any]]:
+    """
+    `T4B_STRIKE_LADDER_CONVEXITY_RV` — Vol-Free & Spot-Free Log-Strike Probit Convexity Butterfly RV.
+    On any cumulative `"above $K"` strike ladder (`K1 < K2 < K3` on same asset & expiry):
+      `w = ln(K2 / K1) / ln(K3 / K1)`
+      `z_hat(K2) = (1 - w) * Phi^-1(P1) + w * Phi^-1(P3)`
+      `P_hat(K2) = Phi(z_hat(K2))`
+    Works cleanly across crypto (`BTC/ETH/SOL/XRP`) and equities/commodities (`SPY/QQQ/NVDA/TSLA/Gold`).
+    """
+    valid = [
+        r for r in rungs
+        if str(r.get("market_id")) not in FROZEN_KMIA_MARKET_IDS
+        and sf(r.get("strike")) > 0.0
+        and 0.5 <= sf(r.get("tte_days")) <= 14.0
+        and sf(r.get("volume_usd")) >= 1000.0
+        and isinstance(r.get("yes_book"), L2BookSnapshot)
+        and isinstance(r.get("no_book"), L2BookSnapshot)
+        and r["yes_book"].bids and r["yes_book"].asks
+        and r["yes_book"].spread <= 0.045
+    ]
+    if len(valid) < 3:
+        return None
+    valid.sort(key=lambda x: sf(x["strike"]))
+    best: Optional[Dict[str, Any]] = None
+
+    for i in range(1, len(valid) - 1):
+        r1, r2, r3 = valid[i - 1], valid[i], valid[i + 1]
+        # PCL-051: Require liquid, tight wing anchors (`vol >= $1,500`, `spread <= 3.5c`)
+        # so thin far-OTM wings never distort probit interpolation of the interior strike!
+        if (
+            sf(r1.get("volume_usd")) < 1500.0
+            or sf(r3.get("volume_usd")) < 1500.0
+            or r1["yes_book"].spread > 0.035
+            or r3["yes_book"].spread > 0.035
+        ):
+            continue
+        k1, k2, k3 = sf(r1["strike"]), sf(r2["strike"]), sf(r3["strike"])
+        if not (k1 < k2 < k3) or (k3 / k1) < 1.01 or (k3 / k1) > 2.5:
+            continue
+        p1 = r1["yes_book"].midpoint
+        p3 = r3["yes_book"].midpoint
+        # Cumulative "above K" must be strictly decreasing with strike K
+        if not (0.03 <= p3 < p1 <= 0.97) or (p1 - p3) < 0.04:
+            continue
+        w = math.log(k2 / k1) / math.log(k3 / k1)
+        if not (0.10 <= w <= 0.90):
+            continue
+        z_hat = (1.0 - w) * norm_ppf(p1) + w * norm_ppf(p3)
+        p2_hat = max(0.01, min(0.99, norm_cdf(z_hat)))
+
+        rate, exp, _, ft = resolve_canonical_fee_params(
+            fees_enabled=r2.get("fees_enabled"),
+            fee_type=r2.get("fee_type"),
+            category=str(r2.get("category") or "crypto"),
+        )
+        for side, p_true, bk in (("YES", p2_hat, r2["yes_book"]), ("NO", 1.0 - p2_hat, r2["no_book"])):
+            if not bk.bids or not bk.asks or not (0.12 <= bk.best_ask <= 0.94):
+                continue
+            eff_ask, _ = compute_buy_effective_price(bk.best_ask + 0.0015, fee_rate=rate, fee_exponent=exp)
+            edge = p_true - eff_ask
+            if edge < min_edge or edge > max_edge_sanity:
+                continue
+            notional = upk_fractional_kelly_notional(
+                p_model=p_true,
+                eff_price=eff_ask,
+                nav_usd=nav_usd,
+                kelly_fraction=0.25,
+                prob_uncertainty_se=0.025,
+                max_single_clip_pct=0.04,
+                factor_headroom_usd=factor_headroom_usd,
+            )
+            fill = simulate_l2_buy_sweep(bk, notional, fee_rate=rate, fee_exponent=exp, max_price=min(0.95, p_true - 0.02))
+            if fill.filled and min_edge <= (p_true - fill.eff_px) <= max_edge_sanity:
+                cand = {
+                    "track": "T4B_STRIKE_LADDER_CONVEXITY_RV",
+                    "sub_engine": "LOG_STRIKE_PROBIT_CONVEXITY_RV",
+                    "market_id": str(r2["market_id"]),
+                    "cluster_id": f"CONVEX:{asset.upper()}:{date_tag}",
+                    "factor_key": f"CONVEX:{asset.upper()}:{date_tag}",
+                    "question": str(r2.get("question") or "")[:100],
+                    "asset": asset.upper(),
+                    "side": side,
+                    "strike": round(k2, 4),
+                    "wing_strikes": [round(k1, 4), round(k3, 4)],
+                    "p_model": round(p_true, 5),
+                    "tte_days": round(sf(r2.get("tte_days")), 2),
+                    "fee_type": ft,
+                    "entry_px": fill.eff_px,
+                    "entry_px_15x": fill.eff_px_15x_stress,
+                    "shares": fill.net_shares,
+                    "notional_usd": fill.spent_usd,
+                    "edge_bps": round((p_true - fill.eff_px) * 10000.0, 1),
+                    "edge_15x_bps": round((p_true - fill.eff_px_15x_stress) * 10000.0, 1),
+                    "obi": round(bk.top_k_obi(), 3),
+                }
+                if best is None or cand["edge_bps"] > best["edge_bps"]:
+                    best = cand
+    return best
+
+
+def evaluate_t4c_midrange_deribit_iv_skew(
+    *,
+    market_id: str,
+    asset: str,
+    question: str,
+    spot: float,
+    strike: float,
+    iv_annual: float,
+    tte_days: float,
+    direction: str,
+    yes_book: L2BookSnapshot,
+    no_book: L2BookSnapshot,
+    volume_usd: float,
+    fees_enabled: Optional[bool],
+    fee_type: Optional[str],
+    nav_usd: float = DEFAULT_VIRTUAL_NAV_USD,
+    factor_headroom_usd: Optional[float] = None,
+    min_edge: float = 0.040,
+    max_edge_sanity: float = 0.25,
+    strike_hi: Optional[float] = None,
+    expiry_date_tag: str = "",
+) -> Optional[Dict[str, Any]]:
+    """
+    `T4C_MIDRANGE_DERIBIT_IV_SKEW` — Belly (`0.18–0.85`) Deribit Smile-IV Pricing (YES & NO!).
+    Strictly expiry digitals and range buckets (no touch-barrier jump traps). Evaluates BOTH
+    `iv * 1.05` and `iv / 1.05` and uses the WORST-CASE (conservative lower bound) probability for
+    the chosen side so volatility error is penalized symmetrically on BOTH YES and NO!
+    """
+    if str(market_id) in FROZEN_KMIA_MARKET_IDS:
+        return None
+    if not (0.5 <= tte_days <= 14.0) or volume_usd < 2000.0:
+        return None
+    if spot <= 0.0 or strike <= 0.0 or iv_annual <= 0.05:
+        return None
+
+    t_yr = max(1e-5, tte_days / 365.0)
+    p_yes_vals: List[float] = []
+    for mult in (1.0, 1.05, 1.0 / 1.05):
+        sig = max(0.05, iv_annual * mult)
+        sig_rt = sig * math.sqrt(t_yr)
+        if strike_hi is not None and strike_hi > strike:
+            d2_lo = (math.log(spot / strike) - 0.5 * sig * sig * t_yr) / sig_rt
+            d2_hi = (math.log(spot / float(strike_hi)) - 0.5 * sig * sig * t_yr) / sig_rt
+            pv = max(0.0, min(1.0, norm_cdf(d2_lo) - norm_cdf(d2_hi)))
+        elif direction.upper() == "UP":
+            d2 = (math.log(spot / strike) - 0.5 * sig * sig * t_yr) / sig_rt
+            pv = max(0.0, min(1.0, norm_cdf(d2)))
+        else:
+            d2 = (math.log(strike / spot) + 0.5 * sig * sig * t_yr) / sig_rt
+            pv = max(0.0, min(1.0, norm_cdf(d2)))
+        p_yes_vals.append(pv)
+
+    p_yes_cons = min(p_yes_vals)
+    p_no_cons = 1.0 - max(p_yes_vals)
+    p_yes_mid = p_yes_vals[0]
+
+    rate, exp, _, ft = resolve_canonical_fee_params(
+        fees_enabled=fees_enabled, fee_type=fee_type, category="crypto"
+    )
+    best: Optional[Dict[str, Any]] = None
+    for side, p_cons, p_mid, bk in (
+        ("YES", p_yes_cons, p_yes_mid, yes_book),
+        ("NO", p_no_cons, 1.0 - p_yes_mid, no_book),
+    ):
+        if not bk.bids or not bk.asks or not (0.18 <= bk.best_ask <= 0.85):
+            continue
+        eff_ask, _ = compute_buy_effective_price(bk.best_ask + 0.0015, fee_rate=rate, fee_exponent=exp)
+        edge_cons = p_cons - eff_ask
+        if edge_cons < min_edge or (p_mid - eff_ask) > max_edge_sanity:
+            continue
+        notional = upk_fractional_kelly_notional(
+            p_model=p_cons,
+            eff_price=eff_ask,
+            nav_usd=nav_usd,
+            kelly_fraction=0.25,
+            prob_uncertainty_se=0.020,
+            max_single_clip_pct=0.04,
+            factor_headroom_usd=factor_headroom_usd,
+        )
+        fill = simulate_l2_buy_sweep(bk, notional, fee_rate=rate, fee_exponent=exp, max_price=min(0.86, p_cons - 0.03))
+        if fill.filled and (p_cons - fill.eff_px) >= min_edge:
+            _exp_tag = str(expiry_date_tag or "").strip()[:10] or f"T{max(1, int(round(tte_days)))}D"
+            cand = {
+                "track": "T4C_MIDRANGE_DERIBIT_IV_SKEW",
+                "sub_engine": "DERIBIT_SMILE_MIDRANGE_BELLY",
+                "market_id": str(market_id),
+                "cluster_id": f"DER_SKEW:{asset.upper()}:{_exp_tag}",
+                "factor_key": f"DER_SKEW:{asset.upper()}",
+                "question": question[:100],
+                "asset": asset.upper(),
+                "side": side,
+                "p_model": round(p_cons, 5),
+                "p_mid_iv": round(p_mid, 5),
+                "iv_annual": round(iv_annual, 4),
+                "spot": round(spot, 2),
+                "strike": round(strike, 2),
+                "strike_hi": round(float(strike_hi), 2) if strike_hi is not None else None,
+                "tte_days": round(tte_days, 2),
+                "fee_type": ft,
+                "entry_px": fill.eff_px,
+                "entry_px_15x": fill.eff_px_15x_stress,
+                "shares": fill.net_shares,
+                "notional_usd": fill.spent_usd,
+                "edge_bps": round((p_cons - fill.eff_px) * 10000.0, 1),
+                "edge_15x_bps": round((p_cons - fill.eff_px_15x_stress) * 10000.0, 1),
+                "obi": round(bk.top_k_obi(), 3),
+            }
+            if best is None or cand["edge_bps"] > best["edge_bps"]:
+                best = cand
+    return best
+
+
+def evaluate_t4d_favorite_longshot_bias_no(
+    *,
+    event_id: str,
+    title: str,
+    neg_risk: bool,
+    neg_risk_augmented: bool,
+    outcomes_data: Sequence[Dict[str, Any]],  # [{"market_id","question","yes_book","no_book","volume_usd","tte_days","fees_enabled","fee_type"}]
+    nav_usd: float = DEFAULT_VIRTUAL_NAV_USD,
+    factor_headroom_usd: Optional[float] = None,
+    gamma_flb: float = 1.12,
+    min_overround: float = 1.025,
+    min_edge: float = 0.018,
+) -> Optional[Dict[str, Any]]:
+    """
+    `T4D_FAVORITE_LONGSHOT_BIAS_NO` — Closed Multi-Outcome NegRisk Power-Law De-Vig Tail `BUY NO`.
+    On closed NegRisk slates (`4 <= N <= 25`, `0.5d <= TTE <= 21d`, `sum(YES_mid) >= 1.025`),
+    power-law de-vigging `p_fair_i = p_norm_i^gamma / sum(p_norm_j^gamma)` isolates retail-overpriced
+    `4c–16c` lottery tails (`0.84 <= NO_ask <= 0.96`) and buys `NO` on the best tail (`<= 1` per event).
+    """
+    if not neg_risk or neg_risk_augmented:
+        return None
+    n = len(outcomes_data)
+    if n < 4 or n > 25:
+        return None
+    if any(str(o.get("market_id")) in FROZEN_KMIA_MARKET_IDS for o in outcomes_data):
+        return None
+    mids: List[float] = []
+    for o in outcomes_data:
+        yb = o.get("yes_book")
+        nb = o.get("no_book")
+        if not isinstance(yb, L2BookSnapshot) or not isinstance(nb, L2BookSnapshot):
+            return None
+        if not yb.bids or not yb.asks or yb.spread > 0.06:
+            return None
+        mids.append(max(0.005, min(0.995, yb.midpoint)))
+    mid_sum = sum(mids)
+    if mid_sum < min_overround or mid_sum > 1.35:
+        return None
+
+    p_norms = [m / mid_sum for m in mids]
+    p_pow = [p ** float(gamma_flb) for p in p_norms]
+    pow_sum = sum(p_pow)
+    if pow_sum <= 1e-9:
+        return None
+    p_fairs = [p / pow_sum for p in p_pow]
+
+    best: Optional[Dict[str, Any]] = None
+    for o, p_fair_yes in zip(outcomes_data, p_fairs):
+        tte_d = sf(o.get("tte_days"))
+        vol = sf(o.get("volume_usd"))
+        nb: L2BookSnapshot = o["no_book"]
+        if not (0.5 <= tte_d <= 30.0) or vol < 1000.0:
+            continue
+        if not nb.bids or not nb.asks or not (0.84 <= nb.best_ask <= 0.96):
+            continue
+        p_no = max(0.0, min(0.992, 1.0 - p_fair_yes))
+        rate, exp, _, ft = resolve_canonical_fee_params(
+            fees_enabled=o.get("fees_enabled"), fee_type=o.get("fee_type"), category="general"
+        )
+        eff_ask, _ = compute_buy_effective_price(nb.best_ask + 0.0015, fee_rate=rate, fee_exponent=exp)
+        edge = p_no - eff_ask
+        if edge < min_edge or edge > 0.14:
+            continue
+        notional = upk_fractional_kelly_notional(
+            p_model=p_no,
+            eff_price=eff_ask,
+            nav_usd=nav_usd,
+            kelly_fraction=0.25,
+            prob_uncertainty_se=0.015,
+            max_single_clip_pct=0.04,
+            factor_headroom_usd=factor_headroom_usd,
+        )
+        fill = simulate_l2_buy_sweep(nb, notional, fee_rate=rate, fee_exponent=exp, max_price=min(0.965, p_no - 0.012))
+        if fill.filled and (p_no - fill.eff_px) >= min_edge:
+            cand = {
+                "track": "T4D_FAVORITE_LONGSHOT_BIAS_NO",
+                "sub_engine": "NEGRISK_FLB_POWER_DEVIG_NO",
+                "market_id": str(o["market_id"]),
+                "event_id": str(event_id),
+                "cluster_id": f"FLB_NR:{event_id}",
+                "factor_key": f"FLB_NR:{event_id}",
+                "question": str(o.get("question") or title)[:100],
+                "side": "NO",
+                "n_outcomes": n,
+                "slate_mid_sum": round(mid_sum, 4),
+                "p_model": round(p_no, 5),
+                "tte_days": round(tte_d, 2),
+                "fee_type": ft,
+                "entry_px": fill.eff_px,
+                "entry_px_15x": fill.eff_px_15x_stress,
+                "shares": fill.net_shares,
+                "notional_usd": fill.spent_usd,
+                "edge_bps": round((p_no - fill.eff_px) * 10000.0, 1),
+                "edge_15x_bps": round((p_no - fill.eff_px_15x_stress) * 10000.0, 1),
+                "obi": round(nb.top_k_obi(), 3),
+            }
+            if best is None or cand["edge_bps"] > best["edge_bps"]:
+                best = cand
+    return best
+
+
+def evaluate_t3c_sibling_liquidity_vacuum(
+    *,
+    event_id: str,
+    date_tag: str,
+    market_id: str,
+    question: str,
+    mid_prev: float,
+    yes_book: L2BookSnapshot,
+    sibling_abs_deltas: Sequence[float],
+    volume_usd: float,
+    tte_days: float,
+    fees_enabled: Optional[bool],
+    fee_type: Optional[str],
+    nav_usd: float = DEFAULT_VIRTUAL_NAV_USD,
+    factor_headroom_usd: Optional[float] = None,
+    min_drop: float = 0.08,
+    max_sibling_median_delta: float = 0.015,
+    min_edge: float = 0.045,
+) -> Optional[Dict[str, Any]]:
+    """
+    `T3C_SIBLING_LIQUIDITY_VACUUM` — Event-Sibling Dislocation Snapback (`HOLD_TO_SETTLEMENT`).
+    Upgrades single-market liquidity-shock snapback (`P3`) by requiring `>= 2` sibling markets in the
+    SAME multi-market event to remain calm (`median |delta| < 1.5c`), filtering out true news shocks.
+    """
+    if str(market_id) in FROZEN_KMIA_MARKET_IDS:
+        return None
+    if not (0.5 <= tte_days <= 14.0) or volume_usd < 2000.0:
+        return None
+    if not yes_book.bids or not yes_book.asks or yes_book.spread > 0.06:
+        return None
+    if mid_prev < 0.25 or mid_prev > 0.94:
+        return None
+    if not (0.15 <= yes_book.best_ask <= 0.82):
+        return None
+    drop = mid_prev - yes_book.midpoint
+    if drop < min_drop or drop > 0.35:
+        return None
+    sibs = sorted(abs(sf(d)) for d in sibling_abs_deltas)
+    if len(sibs) < 2:
+        return None
+    med_sib = sibs[len(sibs) // 2]
+    if med_sib > max_sibling_median_delta:
+        return None
+
+    p_model = max(0.10, min(0.92, mid_prev - 0.025))
+    rate, exp, _, ft = resolve_canonical_fee_params(
+        fees_enabled=fees_enabled, fee_type=fee_type, category="general"
+    )
+    eff_ask, _ = compute_buy_effective_price(yes_book.best_ask + 0.002, fee_rate=rate, fee_exponent=exp)
+    if (p_model - eff_ask) < min_edge:
+        return None
+
+    notional = upk_fractional_kelly_notional(
+        p_model=p_model,
+        eff_price=eff_ask,
+        nav_usd=nav_usd,
+        kelly_fraction=0.25,
+        prob_uncertainty_se=0.030,
+        max_single_clip_pct=0.04,
+        factor_headroom_usd=factor_headroom_usd,
+    )
+    fill = simulate_l2_buy_sweep(yes_book, notional, fee_rate=rate, fee_exponent=exp, max_price=min(0.84, p_model - 0.025))
+    if not fill.filled or (p_model - fill.eff_px) < min_edge:
+        return None
+
+    return {
+        "track": "T3C_SIBLING_LIQUIDITY_VACUUM",
+        "sub_engine": "EVENT_SIBLING_VACUUM_SNAPBACK",
+        "market_id": str(market_id),
+        "event_id": str(event_id),
+        "cluster_id": f"VACUUM:{event_id}:{date_tag}",
+        "factor_key": f"VACUUM:{event_id}",
+        "question": question[:100],
+        "side": "YES",
+        "mid_prev": round(mid_prev, 4),
+        "drop_cents": round(drop * 100.0, 2),
+        "sibling_med_delta_cents": round(med_sib * 100.0, 2),
+        "n_calm_siblings": len(sibs),
+        "p_model": round(p_model, 5),
+        "tte_days": round(tte_days, 2),
+        "fee_type": ft,
+        "entry_px": fill.eff_px,
+        "entry_px_15x": fill.eff_px_15x_stress,
+        "shares": fill.net_shares,
+        "notional_usd": fill.spent_usd,
+        "edge_bps": round((p_model - fill.eff_px) * 10000.0, 1),
+        "edge_15x_bps": round((p_model - fill.eff_px_15x_stress) * 10000.0, 1),
+        "obi": round(yes_book.top_k_obi(), 3),
+    }
+
+
+def evaluate_t4e_sports_heavy_fav_maker(
+    *,
+    market_id: str,
+    event_id: str,
+    question: str,
+    team_name: str,
+    p_sharp: float,
+    game_state: str,
+    three_way: bool,
+    yes_book: L2BookSnapshot,
+    no_book: L2BookSnapshot,
+    volume_usd: float,
+    fees_enabled: Optional[bool],
+    fee_type: Optional[str],
+    nav_usd: float = DEFAULT_VIRTUAL_NAV_USD,
+    factor_headroom_usd: Optional[float] = None,
+    min_fav_prob: float = 0.76,
+    min_maker_edge: float = 0.020,
+) -> Optional[Dict[str, Any]]:
+    """
+    `T4E_SPORTS_HEAVY_FAV_MAKER` — Strictly 2-Way Heavy-Favorite (`p_sharp >= 0.76`) `0%`-Fee Pre-Game
+    Passive Maker. Exploits retail underdog overbetting in NBA/NHL/NFL/NCAAB/CFB while paying `0%`
+    maker fees and cancelling resting bids cleanly at `T-120s` before tipoff.
+    """
+    if str(market_id) in FROZEN_KMIA_MARKET_IDS or three_way or game_state != "PREGAME":
+        return None
+    if volume_usd < 3000.0:
+        return None
+    rate, exp, _, ft = resolve_canonical_fee_params(
+        fees_enabled=fees_enabled, fee_type=fee_type, category="sports"
+    )
+    for side, p_true, bk in (("YES", p_sharp, yes_book), ("NO", 1.0 - p_sharp, no_book)):
+        if p_true < min_fav_prob or p_true > 0.96:
+            continue
+        if not bk.bids or not bk.asks or bk.l1_ask_usd() < 20.0:
+            continue
+        lim_raw = min(bk.best_ask - canonical_tick_size(bk.best_ask), p_true - min_maker_edge)
+        if lim_raw < max(0.68, bk.best_bid - 0.01):
+            continue
+        lim_px, _ = snap_price_to_tick(lim_raw, "BUY")
+        if lim_px >= bk.best_ask or (p_true - lim_px) < min_maker_edge:
+            continue
+        notional = upk_fractional_kelly_notional(
+            p_model=p_true,
+            eff_price=lim_px,
+            nav_usd=nav_usd,
+            kelly_fraction=0.25,
+            prob_uncertainty_se=0.015,
+            max_single_clip_pct=0.05,
+            factor_headroom_usd=factor_headroom_usd,
+        )
+        if notional < MIN_ORDER_SHARES * lim_px:
+            continue
+        queue_ahead = sum(sz for px, sz in bk.bids if px >= lim_px - 1e-9)
+        return {
+            "track": "T4E_SPORTS_HEAVY_FAV_MAKER",
+            "execution_mode": "PREGAME_PASSIVE_MAKER",
+            "market_id": str(market_id),
+            "cluster_id": f"HFAV:{event_id}",
+            "factor_key": f"HFAV:{event_id}",
+            "question": question[:100],
+            "team": team_name,
+            "side": side,
+            "p_model": round(p_true, 5),
+            "fee_type": ft,
+            "limit_px": lim_px,
+            "entry_px": lim_px,
+            "entry_px_15x": round(min(0.99, lim_px + 0.005), 5),
+            "shares": round(notional / lim_px, 4),
+            "notional_usd": round(notional, 2),
+            "queue_ahead_shares": round(queue_ahead, 2),
+            "edge_bps": round((p_true - lim_px) * 10000.0, 1),
+            "obi": round(bk.top_k_obi(), 3),
+        }
+    return None
+
+
+def evaluate_t4f_live_scoreboard_winprob(
+    *,
+    league: str,
+    market_id: str,
+    event_id: str,
+    question: str,
+    outcome0_is_home: bool,
+    home_score: int,
+    away_score: int,
+    period: int,
+    clock_sec: float,
+    yes_book: L2BookSnapshot,
+    no_book: L2BookSnapshot,
+    volume_usd: float,
+    fees_enabled: Optional[bool],
+    fee_type: Optional[str],
+    nav_usd: float = DEFAULT_VIRTUAL_NAV_USD,
+    factor_headroom_usd: Optional[float] = None,
+    min_model_prob: float = 0.82,
+    min_edge: float = 0.045,
+    pregame_p_home: Optional[float] = None,
+) -> Optional[Dict[str, Any]]:
+    """
+    `T4F_LIVE_SCOREBOARD_WINPROB` — In-Play Stern (1994) Brownian Scoreboard Win Probability.
+    Strictly regulation periods (`1 <= period <= n_reg_periods`, no OT), `0.02 <= f_rem <= 0.45`,
+    `clock_rem_total >= 45s`, `1.15x` variance safety buffer, pre-game strength drift adjustment
+    (`pregame_p_home`, PCL-051), `p_stern >= 0.82`, and `|p - mid| <= 0.18` stalled-feed guard!
+    """
+    if str(market_id) in FROZEN_KMIA_MARKET_IDS:
+        return None
+    lg = str(league or "").strip().upper()
+    params = STERN_LEAGUE_PARAMS.get(lg)
+    if params is None or volume_usd < 5000.0:
+        return None
+    n_periods, period_sec, sigma_game = params
+    if period < 1 or period > n_periods:
+        return None
+    clk = max(0.0, min(period_sec, float(clock_sec)))
+    rem_sec = (n_periods - period) * period_sec + clk
+    total_sec = n_periods * period_sec
+    f_rem = rem_sec / max(1.0, total_sec)
+    if rem_sec < 45.0 or not (0.02 <= f_rem <= 0.45):
+        return None
+
+    diff_home = float(home_score - away_score)
+    if abs(diff_home) < 1e-6:
+        return None
+    p_home_win = stern_live_win_prob(
+        score_diff=diff_home,
+        frac_remaining=f_rem,
+        sigma_game=sigma_game,
+        sigma_safety_mult=1.15,
+        pregame_p_home=pregame_p_home,
+    )
+    p_yes = p_home_win if outcome0_is_home else (1.0 - p_home_win)
+    rate, exp, _, ft = resolve_canonical_fee_params(
+        fees_enabled=fees_enabled, fee_type=fee_type, category="sports"
+    )
+    for side, p_true, bk in (("YES", p_yes, yes_book), ("NO", 1.0 - p_yes, no_book)):
+        if p_true < min_model_prob:
+            continue
+        if not bk.bids or not bk.asks or bk.spread > 0.05:
+            continue
+        if not (0.72 <= bk.best_ask <= 0.93):
+            continue
+        if abs(p_true - bk.midpoint) > 0.18:
+            continue
+        eff_ask, _ = compute_buy_effective_price(bk.best_ask + 0.002, fee_rate=rate, fee_exponent=exp)
+        edge = p_true - eff_ask
+        if edge < min_edge:
+            continue
+        notional = upk_fractional_kelly_notional(
+            p_model=p_true,
+            eff_price=eff_ask,
+            nav_usd=nav_usd,
+            kelly_fraction=0.25,
+            prob_uncertainty_se=0.020,
+            max_single_clip_pct=0.04,
+            factor_headroom_usd=factor_headroom_usd,
+        )
+        fill = simulate_l2_buy_sweep(bk, notional, fee_rate=rate, fee_exponent=exp, max_price=min(0.94, p_true - 0.025))
+        if fill.filled and (p_true - fill.eff_px) >= min_edge:
+            return {
+                "track": "T4F_LIVE_SCOREBOARD_WINPROB",
+                "sub_engine": f"STERN_LIVE_{lg}",
+                "market_id": str(market_id),
+                "cluster_id": f"LIVE_WP:{lg}:{event_id}",
+                "factor_key": f"LIVE_WP:{lg}:{event_id}",
+                "question": question[:100],
+                "league": lg,
+                "side": side,
+                "score": f"{home_score}-{away_score}",
+                "period": int(period),
+                "rem_sec": round(rem_sec, 1),
+                "p_model": round(p_true, 5),
+                "fee_type": ft,
+                "entry_px": fill.eff_px,
+                "entry_px_15x": fill.eff_px_15x_stress,
+                "shares": fill.net_shares,
+                "notional_usd": fill.spent_usd,
+                "edge_bps": round((p_true - fill.eff_px) * 10000.0, 1),
+                "edge_15x_bps": round((p_true - fill.eff_px_15x_stress) * 10000.0, 1),
+                "obi": round(bk.top_k_obi(), 3),
+            }
+    return None
+
+
+def evaluate_t4g_esports_bo3_math_rv(
+    *,
+    event_id: str,
+    match_p_team0: float,
+    sub_market_type: str,  # "HANDICAP_TEAM0_MINUS_1_5", "HANDICAP_TEAM1_MINUS_1_5", "TOTAL_OVER_2_5", "MAP1_WINNER"
+    market_id: str,
+    question: str,
+    yes_book: L2BookSnapshot,
+    no_book: L2BookSnapshot,
+    volume_usd: float,
+    fees_enabled: Optional[bool],
+    fee_type: Optional[str],
+    nav_usd: float = DEFAULT_VIRTUAL_NAV_USD,
+    factor_headroom_usd: Optional[float] = None,
+    min_edge: float = 0.035,
+    max_edge_sanity: float = 0.18,
+) -> Optional[Dict[str, Any]]:
+    """
+    `T4G_ESPORTS_BO3_MATH_RV` — Pre-Match Esports Best-of-3 Internal Mathematical Relative Value.
+    Inverts liquid Match Winner `P_match = q^2(3 - 2q)` to per-map win probability `q` and prices:
+      - `HANDICAP_TEAM0_MINUS_1_5`: `P(outcome0 = Team0 -1.5 / 2-0 sweep) = q^2`
+      - `HANDICAP_TEAM1_MINUS_1_5`: `P(outcome0 = Team0 +1.5) = 1 - (1 - q)^2`
+      - `TOTAL_OVER_2_5`: `P(outcome0 = Over 2.5 maps) = 2*q*(1 - q)`
+      - `MAP1_WINNER`: `P(outcome0 = Team0 wins Map 1) = q`
+    Caller MUST enforce pre-match (`game_start_ts > now_ts + 120s`) so in-play `1-0` series are excluded!
+    """
+    if str(market_id) in FROZEN_KMIA_MARKET_IDS:
+        return None
+    if not (0.20 <= match_p_team0 <= 0.80) or volume_usd < 500.0:
+        return None
+    q = invert_bo3_match_prob(match_p_team0)
+    if q is None:
+        return None
+
+    smt = str(sub_market_type or "").strip().upper()
+    if smt == "HANDICAP_TEAM0_MINUS_1_5":
+        p_out0 = q * q
+    elif smt == "HANDICAP_TEAM1_MINUS_1_5":
+        p_out0 = 1.0 - ((1.0 - q) * (1.0 - q))
+    elif smt == "TOTAL_OVER_2_5":
+        p_out0 = 2.0 * q * (1.0 - q)
+    elif smt == "MAP1_WINNER":
+        p_out0 = q
+    else:
+        return None
+
+    rate, exp, _, ft = resolve_canonical_fee_params(
+        fees_enabled=fees_enabled, fee_type=fee_type, category="sports"
+    )
+    best: Optional[Dict[str, Any]] = None
+    for side, p_true, bk in (("YES", p_out0, yes_book), ("NO", 1.0 - p_out0, no_book)):
+        if not bk.bids or not bk.asks or not (0.15 <= bk.best_ask <= 0.92):
+            continue
+        eff_ask, _ = compute_buy_effective_price(bk.best_ask + 0.002, fee_rate=rate, fee_exponent=exp)
+        edge = p_true - eff_ask
+        if edge < min_edge or edge > max_edge_sanity:
+            continue
+        notional = upk_fractional_kelly_notional(
+            p_model=p_true,
+            eff_price=eff_ask,
+            nav_usd=nav_usd,
+            kelly_fraction=0.25,
+            prob_uncertainty_se=0.025,
+            max_single_clip_pct=0.04,
+            factor_headroom_usd=factor_headroom_usd,
+        )
+        fill = simulate_l2_buy_sweep(bk, notional, fee_rate=rate, fee_exponent=exp, max_price=min(0.93, p_true - 0.02))
+        if fill.filled and min_edge <= (p_true - fill.eff_px) <= max_edge_sanity:
+            cand = {
+                "track": "T4G_ESPORTS_BO3_MATH_RV",
+                "sub_engine": f"BO3_{smt}",
+                "market_id": str(market_id),
+                "event_id": str(event_id),
+                "cluster_id": f"ESPORTS_BO3:{event_id}",
+                "factor_key": f"ESPORTS_BO3:{event_id}",
+                "question": question[:100],
+                "side": side,
+                "bo3_match_p0": round(match_p_team0, 4),
+                "bo3_map_q": round(q, 4),
+                "p_model": round(p_true, 5),
+                "fee_type": ft,
+                "entry_px": fill.eff_px,
+                "entry_px_15x": fill.eff_px_15x_stress,
+                "shares": fill.net_shares,
+                "notional_usd": fill.spent_usd,
+                "edge_bps": round((p_true - fill.eff_px) * 10000.0, 1),
+                "edge_15x_bps": round((p_true - fill.eff_px_15x_stress) * 10000.0, 1),
+                "obi": round(bk.top_k_obi(), 3),
+            }
+            if best is None or cand["edge_bps"] > best["edge_bps"]:
+                best = cand
+    return best
+
+
+def kalshi_weather_bracket_implied_bid_ask(
+    kalshi_day_rows: Sequence[Mapping[str, Any]],
+    *,
+    p_lo: Optional[float],
+    p_hi: Optional[float],
+    p_kind: str,
+) -> Optional[Tuple[float, float, str]]:
+    """
+    Computes Kalshi implied `(yes_bid, yes_ask, ticker_label)` for a Polymarket Fahrenheit bracket:
+      1. Exact bracket match (`between`, `less_eq` == `cap-1`, `greater_eq` == `floor+1`).
+      2. Shifted-by-1°F `between` interpolation (`Polymarket [70, 71]` = `0.5 * Kalshi[69, 70] + 0.5 * Kalshi[71, 72]`),
+         requiring BOTH adjacent Kalshi brackets to have tight spreads (`<= 0.05`), solving the
+         structural even-odd vs odd-even bracket offset between Polymarket and Kalshi!
+    """
+    # 1. Exact match first
+    for kr in kalshi_day_rows:
+        ks = str(kr.get("strike_type") or "")
+        kfl = kr.get("floor_strike")
+        kcp = kr.get("cap_strike")
+        if (
+            (p_kind == "between" and ks == "between" and kfl is not None and kcp is not None and abs(sf(kfl) - sf(p_lo)) <= 0.1 and abs(sf(kcp) - sf(p_hi)) <= 0.1)
+            or (p_kind == "less_eq" and ks == "less" and kcp is not None and abs((sf(kcp) - 1.0) - sf(p_hi)) <= 0.1)
+            or (p_kind == "greater_eq" and ks == "greater" and kfl is not None and abs((sf(kfl) + 1.0) - sf(p_lo)) <= 0.1)
+        ):
+            return sf(kr.get("yes_bid")), sf(kr.get("yes_ask")), str(kr.get("ticker") or "")
+
+    # 2. Exact half-step blend for 1°F-shifted 2-degree `between` brackets `[lo, lo+1]`
+    if p_kind == "between" and p_lo is not None and p_hi is not None and abs((p_hi - p_lo) - 1.0) <= 0.1:
+        left_r = next(
+            (
+                kr for kr in kalshi_day_rows
+                if str(kr.get("strike_type") or "") == "between"
+                and kr.get("floor_strike") is not None and kr.get("cap_strike") is not None
+                and abs(sf(kr["floor_strike"]) - (p_lo - 1.0)) <= 0.1
+                and abs(sf(kr["cap_strike"]) - p_lo) <= 0.1
+            ),
+            None,
+        )
+        right_r = next(
+            (
+                kr for kr in kalshi_day_rows
+                if str(kr.get("strike_type") or "") == "between"
+                and kr.get("floor_strike") is not None and kr.get("cap_strike") is not None
+                and abs(sf(kr["floor_strike"]) - p_hi) <= 0.1
+                and abs(sf(kr["cap_strike"]) - (p_hi + 1.0)) <= 0.1
+            ),
+            None,
+        )
+        if left_r is not None and right_r is not None:
+            lb, la = sf(left_r.get("yes_bid"), -1.0), sf(left_r.get("yes_ask"), -1.0)
+            rb, ra = sf(right_r.get("yes_bid"), -1.0), sf(right_r.get("yes_ask"), -1.0)
+            if 0.0 <= lb < la <= 1.0 and 0.0 <= rb < ra <= 1.0 and (la - lb) <= 0.05 and (ra - rb) <= 0.05:
+                bid_b = round(0.5 * (lb + rb), 4)
+                ask_b = round(0.5 * (la + ra), 4)
+                if 0.01 <= bid_b < ask_b <= 0.99 and (ask_b - bid_b) <= 0.045:
+                    return bid_b, ask_b, f"{left_r.get('ticker')}+/{right_r.get('ticker')}"
+    return None
+
+
+def evaluate_t4h_kalshi_oracle_lag(
+    *,
+    series_tag: str,
+    date_tag: str,
+    kalshi_ticker: str,
+    kalshi_yes_bid: float,
+    kalshi_yes_ask: float,
+    market_id: str,
+    question: str,
+    yes_book: L2BookSnapshot,
+    no_book: L2BookSnapshot,
+    volume_usd: float,
+    category: str,
+    fees_enabled: Optional[bool],
+    fee_type: Optional[str],
+    nav_usd: float = DEFAULT_VIRTUAL_NAV_USD,
+    factor_headroom_usd: Optional[float] = None,
+    min_edge: float = 0.045,
+    max_edge_sanity: float = 0.22,
+) -> Optional[Dict[str, Any]]:
+    """
+    `T4H_KALSHI_ORACLE_LAG` — CFTC-Regulated Kalshi Institutional Public Book as Read-Only Oracle
+    for 100% Polymarket Execution (`D-013`). Requires tight Kalshi spread (`<= 4.5c`) and trades the
+    lagging Polymarket book (`YES` or `NO`) when net edge is `[4.5c, 22c]` after Polymarket fees.
+    """
+    if str(market_id) in FROZEN_KMIA_MARKET_IDS or "miami" in str(question or "").lower():
+        return None
+    if volume_usd < 500.0:
+        return None
+    kb, ka = sf(kalshi_yes_bid, -1.0), sf(kalshi_yes_ask, -1.0)
+    if not (0.01 <= kb < ka <= 0.99) or (ka - kb) > 0.045:
+        return None
+    p_kalshi_yes = 0.5 * (kb + ka)
+
+    rate, exp, _, ft = resolve_canonical_fee_params(
+        fees_enabled=fees_enabled, fee_type=fee_type, category=category
+    )
+    best: Optional[Dict[str, Any]] = None
+    for side, p_true, bk in (("YES", p_kalshi_yes, yes_book), ("NO", 1.0 - p_kalshi_yes, no_book)):
+        if not bk.bids or not bk.asks or not (0.10 <= bk.best_ask <= 0.94):
+            continue
+        eff_ask, _ = compute_buy_effective_price(bk.best_ask + 0.0015, fee_rate=rate, fee_exponent=exp)
+        edge = p_true - eff_ask
+        if edge < min_edge or edge > max_edge_sanity:
+            continue
+        notional = upk_fractional_kelly_notional(
+            p_model=p_true,
+            eff_price=eff_ask,
+            nav_usd=nav_usd,
+            kelly_fraction=0.25,
+            prob_uncertainty_se=0.020,
+            max_single_clip_pct=0.04,
+            factor_headroom_usd=factor_headroom_usd,
+        )
+        fill = simulate_l2_buy_sweep(bk, notional, fee_rate=rate, fee_exponent=exp, max_price=min(0.95, p_true - 0.02))
+        if fill.filled and min_edge <= (p_true - fill.eff_px) <= max_edge_sanity:
+            cand = {
+                "track": "T4H_KALSHI_ORACLE_LAG",
+                "sub_engine": f"KALSHI_{series_tag.upper()}",
+                "market_id": str(market_id),
+                "cluster_id": f"KALSHI:{series_tag.upper()}:{date_tag}",
+                "factor_key": f"KALSHI:{series_tag.upper()}:{date_tag}",
+                "kalshi_ticker": str(kalshi_ticker),
+                "kalshi_mid": round(p_kalshi_yes, 4),
+                "kalshi_spread": round(ka - kb, 4),
+                "question": question[:100],
+                "side": side,
+                "p_model": round(p_true, 5),
+                "fee_type": ft,
+                "entry_px": fill.eff_px,
+                "entry_px_15x": fill.eff_px_15x_stress,
+                "shares": fill.net_shares,
+                "notional_usd": fill.spent_usd,
+                "edge_bps": round((p_true - fill.eff_px) * 10000.0, 1),
+                "edge_15x_bps": round((p_true - fill.eff_px_15x_stress) * 10000.0, 1),
+                "obi": round(bk.top_k_obi(), 3),
+            }
+            if best is None or cand["edge_bps"] > best["edge_bps"]:
+                best = cand
+    return best
+
+
+def evaluate_t4i_closing_hour_drift(
+    *,
+    event_id: str,
+    market_id: str,
+    question: str,
+    tte_hours: float,
+    uma_status: str,
+    yes_book: L2BookSnapshot,
+    no_book: L2BookSnapshot,
+    dp5m_yes: float,
+    dp5m_no: float,
+    volume_usd: float,
+    fees_enabled: Optional[bool],
+    fee_type: Optional[str],
+    nav_usd: float = DEFAULT_VIRTUAL_NAV_USD,
+    factor_headroom_usd: Optional[float] = None,
+    min_obi: float = 0.25,
+    min_edge: float = 0.020,
+    neg_risk: bool = False,
+) -> Optional[Dict[str, Any]]:
+    """
+    `T4I_CLOSING_HOUR_DRIFT` — Final `1h–72h` Standalone Binary High-Certainty Informed Drift.
+    PCL-051 HARDENING: Strictly standalone binary markets (`neg_risk == False`) ONLY! Multi-outcome
+    NegRisk buckets (like Elon tweet count slates where even the #1 modal bucket has `NO = $0.90`)
+    are permanently rejected. Buys dominant `0.84–0.95` side with tight spread (`<= 3c`), strong
+    bid-book imbalance (`OBI >= 0.25`), and non-negative observed 5-minute trend (`dp5m >= -0.005`).
+    """
+    if str(market_id) in FROZEN_KMIA_MARKET_IDS:
+        return None
+    if bool(neg_risk):
+        return None
+    ql = str(question or "").lower()
+    if any(w in ql for w in ("elon musk", "tweet", "tweets", "between ")):
+        return None
+    if str(uma_status or "").strip().lower() == "disputed":
+        return None
+    if not (1.0 <= tte_hours <= 72.0) or volume_usd < 3000.0:
+        return None
+
+    rate, exp, _, ft = resolve_canonical_fee_params(
+        fees_enabled=fees_enabled, fee_type=fee_type, category="general"
+    )
+    for side, bk, dp5m in (("YES", yes_book, dp5m_yes), ("NO", no_book, dp5m_no)):
+        if not bk.bids or not bk.asks or bk.spread > 0.03:
+            continue
+        if not (0.84 <= bk.best_ask <= 0.95):
+            continue
+        obi = bk.top_k_obi(k=5)
+        if obi < min_obi or dp5m < -0.005:
+            continue
+        p_model = min(0.978, bk.best_ask + 0.035)
+        eff_ask, _ = compute_buy_effective_price(bk.best_ask + 0.0015, fee_rate=rate, fee_exponent=exp)
+        if (p_model - eff_ask) < min_edge:
+            continue
+        notional = upk_fractional_kelly_notional(
+            p_model=p_model,
+            eff_price=eff_ask,
+            nav_usd=nav_usd,
+            kelly_fraction=0.20,
+            prob_uncertainty_se=0.018,
+            max_single_clip_pct=0.03,
+            factor_headroom_usd=factor_headroom_usd,
+        )
+        fill = simulate_l2_buy_sweep(bk, notional, fee_rate=rate, fee_exponent=exp, max_price=min(0.955, p_model - 0.015))
+        if fill.filled and (p_model - fill.eff_px) >= min_edge:
+            return {
+                "track": "T4I_CLOSING_HOUR_DRIFT",
+                "sub_engine": "CLOSING_36H_OBI_DRIFT",
+                "market_id": str(market_id),
+                "event_id": str(event_id),
+                "cluster_id": f"DRIFT:{event_id}",
+                "factor_key": f"DRIFT:{event_id}",
+                "question": question[:100],
+                "side": side,
+                "tte_hours": round(tte_hours, 2),
+                "dp5m": round(dp5m, 4),
+                "p_model": round(p_model, 5),
+                "fee_type": ft,
+                "entry_px": fill.eff_px,
+                "entry_px_15x": fill.eff_px_15x_stress,
+                "shares": fill.net_shares,
+                "notional_usd": fill.spent_usd,
+                "edge_bps": round((p_model - fill.eff_px) * 10000.0, 1),
+                "edge_15x_bps": round((p_model - fill.eff_px_15x_stress) * 10000.0, 1),
+                "obi": round(obi, 3),
             }
     return None
 

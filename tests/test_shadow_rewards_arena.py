@@ -330,7 +330,7 @@ class TestShadowRewardsArena(unittest.TestCase):
         src = (Path(__file__).resolve().parents[1] / "scripts" / "shadow_rewards_arena.py").read_text(encoding="utf-8")
         for forbidden in ("PRIVATE_KEY", "create_order", "post_order", "live_harvester_state.json", "relayer"):
             self.assertNotIn(forbidden, src)
-        self.assertEqual(len(LP_PORTFOLIO_IDS), 22)
+        self.assertEqual(len(LP_PORTFOLIO_IDS), 23)
         self.assertEqual(S7_PORTFOLIO_ID, "11_S7_MAKER_REBATES")
         self.assertEqual(Q3_PORTFOLIO_ID, "15_Q3_EDGE_REBATE_MAKER")
         self.assertEqual(B1_PORTFOLIO_ID, "18_B1_REBATE_POL_SPORTS_L1")

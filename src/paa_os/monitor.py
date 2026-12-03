@@ -362,6 +362,14 @@ class PAAMonitor:
                             if isinstance(aud_rec, dict) and aud_rec.get("verdict") not in (None, "HISTORICAL_BASELINE"):
                                 continue
                             forensic_hint = audit_losing_trades.classify_losing_trade_forensics(c_rec)
+                            # PCL-044 [P0-6]: Managed bounded-risk & graduated tournament statistical losses within
+                            # configured clip caps (`EXPECTED_VARIANCE_NO_CHANGE`) must NOT trigger P0 RISKLESS_ZERO_LOSS_BREACH!
+                            _slv_mon = str(c_rec.get("sleeve") or c_rec.get("sleeve_source") or "").strip().upper()
+                            if (
+                                _slv_mon in audit_losing_trades.MANAGED_R1_AND_FAML_SLEEVES
+                                and str((forensic_hint or {}).get("suggested_classification") or "") == "EXPECTED_VARIANCE_NO_CHANGE"
+                            ):
+                                continue
                             anomalies.append(f"RISKLESS_ZERO_LOSS_BREACH:{tid_c}:${pnl_c:.2f}")
                             _, created_b = self.db.enqueue_task(
                                 category="TRADE_FORENSICS",
@@ -505,9 +513,12 @@ class PAAMonitor:
             except Exception:
                 pass
         if sys.platform.startswith("linux") and (Path.home() / ".config/systemd/user/polymarket-shadow-rewards-arena.service").exists():
-            rc_sa, out_sa = _sh(["systemctl", "--user", "is-active", "polymarket-shadow-rewards-arena.service"], timeout=5.0)
-            if rc_sa != 0 or out_sa.strip() != "active":
-                anomalies.append(f"SHADOW_REWARDS_ARENA_INACTIVE:{out_sa.strip() or 'inactive'}")
+            # PCL-045: Only alert when `polymarket-shadow-rewards-arena.service` is actually enabled (retired/disabled unit stays silent).
+            rc_en, out_en = _sh(["systemctl", "--user", "is-enabled", "polymarket-shadow-rewards-arena.service"], timeout=5.0)
+            if rc_en == 0 and out_en.strip() == "enabled":
+                rc_sa, out_sa = _sh(["systemctl", "--user", "is-active", "polymarket-shadow-rewards-arena.service"], timeout=5.0)
+                if rc_sa != 0 or out_sa.strip() != "active":
+                    anomalies.append(f"SHADOW_REWARDS_ARENA_INACTIVE:{out_sa.strip() or 'inactive'}")
 
         # 6. Independent Check of PAA Director Heartbeat!
         hbs = self.db.get_heartbeats()

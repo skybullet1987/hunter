@@ -345,6 +345,7 @@ def collect_all_tracked_order_ids(harvester: Any) -> Dict[str, Dict[str, Any]]:
         _add(pos.get("opp_buy_order_id"), engine=eng, market_id=mid, token_id=tok_opp, side="BUY", key=f"pos:{tid}:opp_buy")
         _add(pos.get("lp2b_paired_bid_order_id"), engine="R0_PURE", market_id=mid, token_id=tok_main, side="BUY", key=f"pos:{tid}:lp2b_pb")
         _add(pos.get("entry_order_id"), engine=eng, market_id=mid, token_id=tok_main, side="BUY", key=f"pos:{tid}:entry")
+        _add(pos.get("maker_tp_order_id"), engine=eng, market_id=mid, token_id=tok_main, side="SELL", key=f"pos:{tid}:maker_tp")
 
     for iid, it in list((getattr(harvester, "pending_entry_intents", None) or {}).items()):
         if not isinstance(it, Mapping):
@@ -353,7 +354,25 @@ def collect_all_tracked_order_ids(harvester: Any) -> Dict[str, Dict[str, Any]]:
         eng = classify_sleeve_regime(sl)
         mid = str(it.get("market_id") or "")
         tok = str(it.get("token_id") or it.get("yes_token_id") or "")
-        _add(it.get("order_id") or it.get("entry_order_id"), engine=eng, market_id=mid, token_id=tok, side="BUY", key=f"intent:{iid}")
+        tok_y = str(it.get("yes_token_id") or tok)
+        tok_n = str(it.get("no_token_id") or it.get("opp_token_id") or "")
+        _add(it.get("order_id"), engine=eng, market_id=mid, token_id=tok, side="BUY", key=f"intent:{iid}")
+        _add(it.get("entry_order_id"), engine=eng, market_id=mid, token_id=tok, side="BUY", key=f"intent:{iid}:entry")
+        _add(it.get("order_id_yes"), engine=eng, market_id=mid, token_id=tok_y, side="BUY", key=f"intent:{iid}:yes")
+        _add(it.get("order_id_no"), engine=eng, market_id=mid, token_id=tok_n, side="BUY", key=f"intent:{iid}:no")
+
+    m4b_slots = getattr(harvester, "_mode_4b_active_slots", None)
+    if isinstance(m4b_slots, Mapping):
+        for sid, st in list(m4b_slots.items()):
+            if not isinstance(st, Mapping):
+                continue
+            _add(st.get("leg1_order_id"), engine="R0_PURE", market_id=str(st.get("market_id") or ""), token_id=str(st.get("leg1_token_id") or ""), side="BUY", key=f"mode4b:{sid}:leg1")
+
+    ps_st = getattr(harvester, "pre_split_inventory_state", None)
+    if isinstance(ps_st, Mapping):
+        ps_mid = str(ps_st.get("market_id") or "")
+        _add(ps_st.get("up_ask_oid"), engine="R0_PURE", market_id=ps_mid, token_id=str(ps_st.get("up_token_id") or ""), side="SELL", key="presplit:up_ask")
+        _add(ps_st.get("dn_ask_oid"), engine="R0_PURE", market_id=ps_mid, token_id=str(ps_st.get("down_token_id") or ""), side="SELL", key="presplit:dn_ask")
 
     db_st = getattr(harvester, "_domain_b_state", None)
     if isinstance(db_st, Mapping):
@@ -468,6 +487,7 @@ class UnifiedExecutionCoordinator:
         by_eng: Dict[str, float] = {
             "FAML_LP": 0.0,
             "DOMAIN_B_REBATE": 0.0,
+            "GRADUATED_TOURNAMENT": 0.0,
             "R0_PURE": 0.0,
             "R1_GUARDED": 0.0,
             "OTHER": 0.0,
@@ -501,7 +521,11 @@ class UnifiedExecutionCoordinator:
                             by_eng["DOMAIN_B_REBATE"] += opp_px * q_sh
 
             # In-flight pre-post async reserves (SLL & D1/C1)
-            by_eng["R0_PURE"] += max(0.0, _sf(getattr(self.harvester, "_prepost_sll_reserved_usd", 0.0), 0.0))
+            _pre_sll_raw = getattr(self.harvester, "_prepost_sll_reserved_usd", 0.0)
+            if isinstance(_pre_sll_raw, Mapping):
+                by_eng["R0_PURE"] += sum(max(0.0, _sf(v, 0.0)) for v in _pre_sll_raw.values())
+            else:
+                by_eng["R0_PURE"] += max(0.0, _sf(_pre_sll_raw, 0.0))
             by_eng["R0_PURE"] += max(0.0, _sf(getattr(self.harvester, "_d1_async_reserved_usd", 0.0), 0.0))
 
         return {k: round(v, 4) for k, v in by_eng.items()}
@@ -648,6 +672,13 @@ class UnifiedExecutionCoordinator:
         collat = _sf(getattr(self.harvester, "_last_known_collateral", getattr(self.harvester, "live_bankroll", 0.0)), 0.0)
         tot_eq = _sf(getattr(self.harvester, "total_account_equity", collat), collat)
         nav_for_env = max(collat, _sf(getattr(self.harvester, "reconciled_nav_usd", collat), collat))
+        _gh_reasons_raw = getattr(self.harvester, "global_halt_reasons", None)
+        _gh_reasons = [str(x) for x in _gh_reasons_raw] if isinstance(_gh_reasons_raw, (list, tuple, set)) else []
+        _risk_halt = bool(getattr(self.harvester, "risk_halt", False))
+        _global_halt = bool(getattr(self.harvester, "global_halt", False) or _risk_halt or _gh_reasons)
+        from src.polymarket_research.stage_c_zero_loss_velocity import evaluate_d1_live_probation_status
+
+        _d1_prob = evaluate_d1_live_probation_status(self.harvester, cfg, now_ts=now_f)
         return {
             "schema": "dominus_execution_control_plane_v1",
             "updated_at_utc": now_iso,
@@ -656,8 +687,12 @@ class UnifiedExecutionCoordinator:
             "live_bankroll_usd": round(_sf(getattr(self.harvester, "live_bankroll", collat), 0.0), 6),
             "total_account_equity_usd": round(tot_eq, 6),
             "nav_scaling_envelope": compute_nav_proportional_scaling_envelope(nav_for_env, cfg),
-            "global_halt": bool(getattr(self.harvester, "global_halt", False)),
-            "risk_halt": bool(getattr(self.harvester, "risk_halt", False)),
+            "global_halt": _global_halt,
+            "global_halt_reasons": _gh_reasons,
+            "risk_halt": _risk_halt,
+            "d1_probation_breaker_tripped": bool(_d1_prob["tripped"]),
+            "d1_probation_reason": str(_d1_prob["reason"] or ""),
+            "d1_probation_status": _d1_prob,
             "free_collateral_r0_usd": self.available_free_collateral_usd(for_engine="R0_PURE"),
             "free_collateral_lp_usd": self.available_free_collateral_usd(for_engine="FAML_LP"),
             "reserved_buy_cash_by_engine": res_map,
@@ -675,6 +710,8 @@ class UnifiedExecutionCoordinator:
                 "guarded_r1": bool(cfg.get("enable_guarded_r1_canaries_live", False)),
                 "s2_twap": bool(cfg.get("enable_s2_twap_lock_live", False)),
                 "ws_flash_overround": bool(cfg.get("enable_v8_ws_flash_split_overround", False)),
+                "barbell_graduated": bool(cfg.get("enable_barbell_graduated_live", False)),
+                "directional_graduated": bool(cfg.get("enable_directional_graduated_live", False)),
             },
             "rolling_health": {
                 "http_500_10m": self.recent_event_count("http_500", 600.0, now_f),

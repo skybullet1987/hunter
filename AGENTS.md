@@ -3,10 +3,11 @@
 **Campaign Standard:** DOMINUS v10.0 Supreme Profit & Operational Freedom (Overhaul Deliverable)  
 **Last Reconciled:** `2026-11-16 UTC`  
 **Governance Standard:** [LIVE_TRADING_MANDATE.md](file:///C:/Users/Anton/source/repos/Dominus/LIVE_TRADING_MANDATE.md) (Tier 0 Supreme Charter)  
-**Operating Mode:** `RISKLESS_PAA` (`directional.riskless_only_mode = true`, `standing_r0_live_promotion_authorized = true`, Equity Tier = `SCALE`, Jurisdiction Gate = `CA-ON`)  
+**Operating Mode:** `RISKLESS_PAA` (`directional.riskless_only_mode = true`, `standing_r0_live_promotion_authorized = true`, Equity Tier = `HYPER_GROWTH` ($100 <= NAV < $250; SCALE resumes at $250), Jurisdiction Gate = `CA-ON`)  
 **Local Workspace:** `C:\Users\Anton\source\repos\Dominus` (Local Python: `"C:\Program Files\LibreOffice\program\python.exe"`)  
 **Production Host:** `ssh kraken-finland` (`/home/skybullet1987/quant_pipeline`, GCP `europe-north1-b` Finland, `2` vCPU / `3,907 MiB` physical RAM, **`MemorySwapMax=0B`**)  
-**Reconciled Financial Anchor:** **`$263.941518` (~`$263.94`) Liquid `pUSD`** | `0` Open Positions | `0` Active Disputes | Converged NAV = **`$263.94`**
+**Reconciled Financial Anchor (`2026-12-01 03:12 UTC`, on-chain `balanceOf` verified):** **`$178.816641` Liquid `pUSD`** + `4` open `B2_BARRIER_NO_LOCK` NO positions (`$31.44` mark-to-bid) | `0` Active Disputes | Floor NAV = Mark-to-Bid NAV = **`$210.26`**, Book Equity `$209.94`.
+> Historical anchor `$263.94` (`2026-11-16`) is SUPERSEDED: net `-$53.65` since (LP_2A burst 11-22..24, D1 losses 11-18), no external flows after 11-15. Note: `execution_control_plane_status.json` reported wallet CASH as equity until the 2026-11-30 harvester attribute fix (see `scratch/nav_reconciliation.md`).
 
 ---
 
@@ -60,7 +61,7 @@ Real on-chain state strictly governs all accounting; never confuse simulated sha
   1. **True Worst-Case Guaranteed-Floor NAV:** **`$263.94`** (`$263.941518` liquid cash + `$0.00` haircuts across `0` open positions).
   2. **Mark-to-Bid Liquidation NAV:** **`$263.94`** (`$263.941518` liquid cash + `$0.00` mark-to-bid value across `0` open positions).
   3. **Persisted Book Equity (`total_account_equity`):** **`$263.94`** (`$263.941518`).
-- **Operating Equity Tier:** **`SCALE`** (Cleared `$100`, `$125`, `$140`, `$150` `M3.2`, and `$253` `Stage G` milestones at Day 0).
+- **Operating Equity Tier:** **`HYPER_GROWTH`** at `$210.26` NAV (fell below `$250` SCALE on 11-22; historical: cleared `$100`, `$125`, `$140`, `$150` `M3.2`, and `$253` `Stage G` milestones at Day 0).
 - **Closed-Ledger Historical Track Record:**
   - **Pure-Riskless Filled Trades:** `77W / 0L` (`100.0%` win rate), **`+$17.9281`** verified net P&L (`$0.5825` fees, `$867.79` notional).
   - **Retired Directional Sleeves:** `30W / 11L`, **`-$73.3385`** net P&L (`SLEEVE_1_SUBHOURLY_15M`, `SLEEVE_1_CORE_302`, `SOC2_EXACT_SCORE_2D_LATTICE` — all permanently disabled in live production).

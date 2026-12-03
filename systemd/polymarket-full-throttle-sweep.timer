@@ -1,9 +1,9 @@
 [Unit]
-Description=Run DOMINUS Full-Throttle Universe Sweep every 15m (staggered off paa-watchdog)
+Description=Run DOMINUS Full-Throttle Universe Sweep hourly (2-vCPU low-contention cadence, staggered off paa-watchdog)
 
 [Timer]
 OnStartupSec=95s
-OnCalendar=*:02,17,32,47:15
+OnCalendar=*:07:15
 AccuracySec=5s
 Persistent=true
 Unit=polymarket-full-throttle-sweep.service

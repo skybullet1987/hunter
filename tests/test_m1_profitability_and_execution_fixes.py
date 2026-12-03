@@ -291,7 +291,7 @@ class TestM1ProfitabilityAndExecutionFixes(unittest.TestCase):
 
         # R1 daily/clip breach -> PLUMBING_0_PARAM
         r_b2_breach = classify_losing_trade_forensics(
-            {"sleeve": "B2_BARRIER_NO_LOCK", "net_pnl_usd": -9.00, "exit_ts": 1800000000.0}
+            {"sleeve": "B2_BARRIER_NO_LOCK", "net_pnl_usd": -11.50, "exit_ts": 1800000000.0}
         )
         self.assertEqual(r_b2_breach["suggested_classification"], "PLUMBING_0_PARAM")
 
@@ -1427,6 +1427,12 @@ class TestM1ProfitabilityAndExecutionFixes(unittest.TestCase):
         ]
         GLOBAL_GOVERNANCE_MANAGER.maybe_reload(force=True)
         self.assertEqual(h_d1._live_sleeve_graduation_stats("D1_SAME_ORACLE_DOMINANCE_BOX"), (0, 0, 0, 0.0))
+        rb_d1_test = {
+            **rb,
+            "paused_riskless_sleeves": [
+                s for s in (rb.get("paused_riskless_sleeves") or []) if s != "D1_SAME_ORACLE_DOMINANCE_BOX"
+            ],
+        }
         ok_d1, _, rsn_d1 = evaluate_d1_and_r0_box_graduation_gate(
             h_d1,
             {"rule_verified": True},
@@ -1440,7 +1446,7 @@ class TestM1ProfitabilityAndExecutionFixes(unittest.TestCase):
             by_sl_map={"D1_SAME_ORACLE_DOMINANCE_BOX": {"closed": 164, "wins": 161, "losses": 3}},
             by_da_map={"BTC": {"closed": 27, "wins": 22, "losses": 5}},
             exp_d1={"BNB", "DOGE", "HYPE", "ZEC", "XAU", "XAG"},
-            rb_gov_m=rb,
+            rb_gov_m=rb_d1_test,
             rcfg_b1={},
             enforce_paused_rb=True,
             riskless_only_mode=True,
@@ -1471,7 +1477,7 @@ class TestM1ProfitabilityAndExecutionFixes(unittest.TestCase):
             by_sl_map={"D1_SAME_ORACLE_DOMINANCE_BOX": {"closed": 164, "wins": 161, "losses": 3}},
             by_da_map={"BTC": {"closed": 27, "wins": 22, "losses": 5}},
             exp_d1={"BNB", "DOGE", "HYPE", "ZEC", "XAU", "XAG"},
-            rb_gov_m=rb,
+            rb_gov_m=rb_d1_test,
             rcfg_b1={},
             enforce_paused_rb=True,
             riskless_only_mode=True,
@@ -1672,7 +1678,9 @@ class TestM1ProfitabilityAndExecutionFixes(unittest.TestCase):
             self.assertEqual(zf_out.get("B3_BARRIER_MONO_BOX"), "L1_ASK_SUM_ABOVE_PAR")
             self.assertEqual(zf_out.get("CM_B3_PYTH_BARRIER_BOX"), "L1_ASK_SUM_ABOVE_PAR")
 
-        # 6. R1 open-risk cap ($30) allows SP2 alongside $16.48 open B2 at $0 DD, blocks at >=$30, and halts at $7.50 realized DD
+        # 6. R1 open-risk cap allows SP2 alongside $16.48 open B2 at $0 DD, blocks at >= r1_max_open_risk_usd, and halts at realized daily DD cap
+        _open_cap_cfg = float(rb.get("r1_max_open_risk_usd", 30.0) or 30.0)
+        _daily_dd_cfg = float(rb.get("r1_max_daily_loss_usd", 7.50) or 7.50)
         h_r1 = types.SimpleNamespace(
             active_positions={
                 "B2_1": {"sleeve": "B2_BARRIER_NO_LOCK", "remaining_cost_basis": 5.90},
@@ -1689,11 +1697,16 @@ class TestM1ProfitabilityAndExecutionFixes(unittest.TestCase):
             )
         )
         veto_30 = evaluate_r1_and_faml_daily_loss_breaker(
-            h_r1, rb, sleeve="SP2_NBA_ENDGAME_LOCK", now_ts=now_u, include_open_risk=True, candidate_notional_usd=14.00
+            h_r1,
+            rb,
+            sleeve="SP2_NBA_ENDGAME_LOCK",
+            now_ts=now_u,
+            include_open_risk=True,
+            candidate_notional_usd=max(14.0, _open_cap_cfg - 16.0),
         )
         self.assertIn("R1_OPEN_RISK_PLUS_DD_CAP_REACHED", str(veto_30))
         h_r1.closed_positions.append(
-            {"sleeve": "B2_BARRIER_NO_LOCK", "net_pnl_usd": -7.60, "won": False, "exit_ts": now_u - 30.0}
+            {"sleeve": "B2_BARRIER_NO_LOCK", "net_pnl_usd": -(_daily_dd_cfg + 0.10), "won": False, "exit_ts": now_u - 30.0}
         )
         veto_dd = evaluate_r1_and_faml_daily_loss_breaker(
             h_r1, rb, sleeve="SP2_NBA_ENDGAME_LOCK", now_ts=now_u, include_open_risk=True, candidate_notional_usd=5.00
@@ -1838,9 +1851,20 @@ class TestM1ProfitabilityAndExecutionFixes(unittest.TestCase):
                 self.assertAlmostEqual(float(row_em["box_cost_net"]), 0.98, places=4)
                 self.assertLessEqual(int(row_em["shares"]) * float(row_em["box_cost_net"]), 12.0 + 1e-6)
 
-                # Reject: fee-bearing leg
-                leg_fee = dict(leg_a_ok, fee_rate=0.05)
-                self.assertFalse(dm.post_xm_passive_maker_anchor(sleeve_source="B3_BARRIER_MONO_BOX", asset="BTC", dedupe_key="XMP_FEE", leg_a=leg_fee, leg_b=leg_b_ok, bk_a=bk_anc_ok, bk_b=bk_hdg_ok, close_ts=now + 86400.0, now_ts=now))
+                # Reject: excessive fee (> xm_passive_maker_max_hedge_fee_rate = 0.075)
+                leg_fee_hi = dict(leg_a_ok, fee_rate=0.10)
+                self.assertFalse(dm.post_xm_passive_maker_anchor(sleeve_source="B3_BARRIER_MONO_BOX", asset="BTC", dedupe_key="XMP_FEE_HI", leg_a=leg_fee_hi, leg_b=leg_b_ok, bk_a=bk_anc_ok, bk_b=bk_hdg_ok, close_ts=now + 86400.0, now_ts=now))
+                # Reject: hedge-leg takerOnly fee (0.05 on both legs) pushing net pair_est (0.9927) above 0.990 cap
+                leg_a_f05 = dict(leg_a_ok, fee_rate=0.05)
+                leg_b_f05 = dict(leg_b_ok, fee_rate=0.05)
+                self.assertFalse(dm.post_xm_passive_maker_anchor(sleeve_source="B3_BARRIER_MONO_BOX", asset="BTC", dedupe_key="XMP_FEE_NET_OVER", leg_a=leg_a_f05, leg_b=leg_b_f05, bk_a=bk_anc_ok, bk_b=bk_hdg_ok, close_ts=now + 86400.0, now_ts=now))
+                # Accept: takerOnly politics_fees (0.01) when fee-inclusive pair_est (0.9825) <= 0.990
+                leg_a_f01 = dict(leg_a_ok, fee_rate=0.01)
+                leg_b_f01 = dict(leg_b_ok, fee_rate=0.01)
+                self.assertTrue(dm.post_xm_passive_maker_anchor(sleeve_source="CAL1_DEADLINE_SURVIVAL_AND_SCALAR_LADDER_BOX", asset="MACRO", dedupe_key="XMP_FEE_POL_OK", leg_a=leg_a_f01, leg_b=leg_b_f01, bk_a=bk_anc_ok, bk_b=bk_hdg_ok, close_ts=now + 86400.0, now_ts=now))
+                row_pol = json.loads(cand_p.read_text(encoding="utf-8").splitlines()[-1])
+                self.assertGreater(float(row_pol["box_cost_net"]), 0.980)
+                self.assertLessEqual(float(row_pol["box_cost_net"]), 0.990)
                 # Reject: wide hedge spread (> 0.05) on both candidate hedge legs
                 bk_wide_a = {"bids": [{"price": "0.49", "size": "80.0"}], "asks": [{"price": "0.57", "size": "60.0"}]}
                 bk_wide_hdg = {"bids": [{"price": "0.35", "size": "120.0"}], "asks": [{"price": "0.45", "size": "120.0"}]}

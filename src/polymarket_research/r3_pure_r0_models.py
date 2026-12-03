@@ -17,14 +17,10 @@ import math
 import re
 from types import SimpleNamespace
 import unicodedata
-from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Set, Tuple
+from typing import TYPE_CHECKING, Any, Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Set, Tuple
 
-from src.polymarket_research.barrier_onetouch_svi_engine import (
-    BarrierRungSpec,
-    HIT_SERIES,
-    parse_hit_event,
-    parse_strike_from_text,
-)
+if TYPE_CHECKING:
+    from src.polymarket_research.barrier_onetouch_svi_engine import BarrierRungSpec
 from src.polymarket_research.detectors_logical_and_specialized import (
     CanonicalBinaryMarket,
     ParsedStrikeContract,
@@ -101,6 +97,8 @@ _HIT_ASSET_HINTS: Tuple[Tuple[str, re.Pattern[str]], ...] = (
     ("BNB", re.compile(r"\b(?:bnb|binance\s+coin)\b", re.I)),
     ("DOGE", re.compile(r"\b(?:dogecoin|doge)\b", re.I)),
     ("HYPE", re.compile(r"\b(?:hyperliquid|hype)\b", re.I)),
+    ("LINK", re.compile(r"\b(?:chainlink|link)\b", re.I)),
+    ("ENA", re.compile(r"\b(?:ethena|ena)\b", re.I)),
 )
 
 
@@ -122,6 +120,7 @@ def _infer_hit_asset_and_horizon(ev: Mapping[str, Any]) -> Tuple[str, str, str]:
             asset = sym
             break
     if not asset:
+        from src.polymarket_research.barrier_onetouch_svi_engine import HIT_SERIES
         for s_sym, _hg, s_slug in (*HIT_SERIES, *EXTENDED_NON_CRYPTO_HIT_SERIES):
             if s_slug and s_slug in slug.lower():
                 asset = s_sym
@@ -182,6 +181,7 @@ def discover_hit_price_events_by_tag(
         asset, horizon, slug = _infer_hit_asset_and_horizon(ev)
         if not asset:
             continue
+        from src.polymarket_research.barrier_onetouch_svi_engine import parse_hit_event
         rungs = parse_hit_event(dict(ev), asset, horizon, slug or f"{asset.lower()}-hit-price")
         for r in rungs:
             if r.resolved_yes is not None or r.market_id in seen_mids:
@@ -397,7 +397,10 @@ def b3_parse_barrier_direction(question: str, group_label: str = "") -> Optional
     g = unicodedata.normalize("NFKC", _ZERO_WIDTH_RE.sub("", g_raw)).translate(_DASH_TRANS)
     q_l = q.lower()
     g_l = g.lower()
-    qg_l = f"{q_l} {g_l}"
+    # Polymarket sub-$1 crypto ladders format groupItemTitle as "↑ 0.20" / "↓ 0.08" without '$'.
+    # Normalize ONLY standalone arrow-prefixed group labels so bare decimals in question prose stay fail-closed.
+    g_l_chk = re.sub(r"^([↑↓])\s*(0\.\d+)$", r"\1 $\2", g_l.strip())
+    qg_l = f"{q_l} {g_l_chk}"
     if re.search(
         r"\b(?:not|never|no|none|unable|unlikely|impossible|neither|nor|if|unless|except|instead|provided|assuming|"
         r"contingent|subject\s+to|when|whenever|while|whilst|once|fail(?:s|ed|ing)?|without|avoid(?:s|ed|ing)?|"
@@ -487,7 +490,8 @@ _B3_ROW_ASSET_RE = tuple(
     (k, re.compile(rf"\b{p}\b", re.I)) for k, p in (
         ("BTC", "(?:bitcoin|btc)"), ("ETH", "(?:ethereum|eth)"), ("SOL", "(?:solana|sol)"),
         ("XRP", "(?:ripple|xrp)"), ("BNB", r"(?:bnb|binance\s+coin)"), ("DOGE", "(?:dogecoin|doge)"),
-        ("HYPE", "(?:hyperliquid|hype)"), ("GOOGL", "(?:googl|google|alphabet)"),
+        ("HYPE", "(?:hyperliquid|hype)"), ("LINK", "(?:chainlink|link)"), ("ENA", "(?:ethena|ena)"),
+        ("GOOGL", "(?:googl|google|alphabet)"),
         ("PLTR", "(?:pltr|palantir)"), ("NVDA", "(?:nvda|nvidia)"), ("AAPL", "(?:aapl|apple)"),
         ("TSLA", "(?:tsla|tesla)"), ("MSFT", "(?:msft|microsoft)"), ("AMZN", "(?:amzn|amazon)"),
         ("META", r"(?:meta\s+platforms|meta\s+stock|meta)"), ("COIN", r"(?:coinbase|(?<!binance\s)coin)"),
@@ -611,7 +615,7 @@ _B3_CANON_OUT_RE = r"(?:50[\s/-]*50|0\.50|['\"]?(?:yes|no)['\"]?)"
 _B3_CANON_CANCEL_OUT_RE = r"(?:50[\s/-]*50|0\.50|['\"]?(?:yes|no)['\"]?)"
 _B3_ASSET_WHITELIST_WORDS = frozenset({
     "btc", "bitcoin", "eth", "ethereum", "sol", "solana", "xrp", "ripple", "bnb", "doge", "dogecoin",
-    "hype", "hyperliquid", "googl", "google", "alphabet", "pltr", "palantir", "nvda", "nvidia",
+    "hype", "hyperliquid", "link", "chainlink", "ena", "ethena", "googl", "google", "alphabet", "pltr", "palantir", "nvda", "nvidia",
     "aapl", "apple", "tsla", "tesla", "msft", "microsoft", "amzn", "amazon", "meta", "platforms", "stock",
     "coin", "coinbase", "hood", "robinhood", "nflx", "netflix", "qqq", "ndx", "nasdaq",
     "open", "opendoor", "rklb", "rocket", "lab", "abnb", "airbnb", "mu", "micron", "mstr", "microstrategy",
@@ -622,7 +626,7 @@ _B3_ASSET_WHITELIST_WORDS = frozenset({
 _B3_WHITELIST_BASE_WORDS = _B3_ASSET_WHITELIST_WORDS | frozenset({
     "the", "this", "market", "resolves", "resolved", "resolve", "will", "to", "as", "yes", "if", "any",
     "official", "pyth", "network", "binance", "nyse", "cme", "reuters", "bloomberg",
-    "btcusdt", "ethusdt", "solusdt", "xrpusdt", "dogeusdt", "bnbusdt", "hypeusdt",
+    "btcusdt", "ethusdt", "solusdt", "xrpusdt", "dogeusdt", "bnbusdt", "hypeusdt", "linkusdt", "enausdt",
     "regular", "trading", "hours", "session", "feed", "spot", "1m", "candle",
     "high", "low", "intraday", "reaches", "hits", "touches", "dips", "drops", "target", "price", "prices",
     "from", "creation", "of", "on", "in", "at", "via", "per", "using", "based", "according",
@@ -769,13 +773,13 @@ def _b3_field_tpw_ok(
         gl_body = re.sub(r"\((?:high|low)\)", " ", work).strip()
         if gl_body:
             m_gl = re.match(
-                r"^(?:(?:↑|↓|>=|\u2265|<=|\u2264|>|<)\s*)?(\$?)\s*([0-9]{1,3}(?:,[0-9]{3})+|[0-9]+(?:\.[0-9]+)?)(?:\s*(million|billion|trillion|[kmbt]n?))?$",
+                r"^(?:(↑|↓)|(?:>=|\u2265|<=|\u2264|>|<))?\s*(\$?)\s*([0-9]{1,3}(?:,[0-9]{3})+|[0-9]+(?:\.[0-9]+)?)(?:\s*(million|billion|trillion|[kmbt]n?))?$",
                 gl_body,
             )
             if m_gl:
-                if not _check_strike_val(m_gl.group(2), m_gl.group(3) or ""):
+                if not _check_strike_val(m_gl.group(3), m_gl.group(4) or ""):
                     return False
-                if float(m_gl.group(2).replace(",", "")) < 1.0 and not m_gl.group(1):
+                if float(m_gl.group(3).replace(",", "")) < 1.0 and not (m_gl.group(2) or m_gl.group(1)):
                     return False
                 work = " "
     elif field_kind == "q":
@@ -871,8 +875,8 @@ def _b3_field_tpw_ok(
     return True
 
 
-_B3_PM_BINANCE_ASSET_TOK = r"(?:bitcoin|btc|ethereum|eth|solana|sol|ripple|xrp|bnb|binance\s+coin|dogecoin|doge|hyperliquid|hype)"
-_B3_PM_BINANCE_PAIR_TOK = r"(?:btc|eth|sol|xrp|bnb|doge|hype)/usdt"
+_B3_PM_BINANCE_ASSET_TOK = r"(?:bitcoin|btc|ethereum|eth|solana|sol|ripple|xrp|bnb|binance\s+coin|dogecoin|doge|hyperliquid|hype|chainlink|link|ethena|ena)"
+_B3_PM_BINANCE_PAIR_TOK = r"(?:btc|eth|sol|xrp|bnb|doge|hype|link|ena)/?usdt"
 
 
 def _b3_normalize_polymarket_binance_hit_desc(
@@ -935,7 +939,7 @@ def _b3_normalize_polymarket_binance_hit_desc(
         return desc_raw
     res_hl_pat = r'"?high"?\s+and\s+"?low"?' if matched_dual else rf'"?{hl_word}"?'
     for pat_b in (
-        r'otherwise,\s+this\s+market\s+will\s+resolve\s+to\s+"?no\.?"?\.?',
+        r'otherwise,\s+(?:this|the)\s+market\s+will\s+resolve\s+to\s+"?no\.?"?\.?',
         r"price\s+action\s+before\s+this\s+market's\s+creation\s+will\s+not\s+be\s+considered\.",
         rf'the\s+resolution\s+source\s+for\s+this\s+market\s+is\s+binance,\s+specifically\s+the\s+{_B3_PM_BINANCE_PAIR_TOK}\s+{res_hl_pat}\s+prices\s+available\s+at:?\s+https?://www\.binance\.com/\S+\s*,?\s+with\s+the\s+chart\s+settings\s+on\s+"?1m"?\s+(?:for\s+one\s*-\s*minute\s+candles|\(\s*one\s*-\s*minute\s+candles\s*\)|candles)\s+selected\s+on\s+the\s+top\s+bar\.',
         rf"please\s+note\s+that\s+the\s+outcome\s+of\s+this\s+market\s+depends\s+solely\s+on\s+the\s+price\s+data\s+from\s+the\s+binance\s+{_B3_PM_BINANCE_PAIR_TOK}\s+trading\s+pair\.",
@@ -1523,7 +1527,10 @@ def b3_parse_pyth_close_direction(question: str, group_label: str = "") -> Optio
     g = unicodedata.normalize("NFKC", _ZERO_WIDTH_RE.sub("", g_raw)).translate(_DASH_TRANS)
     q_l = q.lower()
     g_l = g.lower()
-    qg_l = f"{q_l} {g_l}"
+    # Polymarket sub-$1 crypto ladders format groupItemTitle as "↑ 0.20" / "↓ 0.08" without '$'.
+    # Normalize ONLY standalone arrow-prefixed group labels so bare decimals in question prose stay fail-closed.
+    g_l_chk = re.sub(r"^([↑↓])\s*(0\.\d+)$", r"\1 $\2", g_l.strip())
+    qg_l = f"{q_l} {g_l_chk}"
     qg_utc = _B3_UTC_OFFSET_RE.sub("utc", qg_l)
     if re.search(
         r"\b(?:not|never|no|none|unable|unlikely|impossible|neither|nor|if|unless|except|instead|provided|assuming|"
@@ -1661,6 +1668,7 @@ def _b3_window_dates_valid(
 def b3_enrich_pyth_rungs(ev: Mapping[str, Any], rungs: Sequence[Any], *, is_close: bool = False) -> List[Any]:
     if not rungs:
         return list(rungs)
+    from src.polymarket_research.barrier_onetouch_svi_engine import parse_strike_from_text
     by_mid = {str(m.get("id") or "").strip(): m for m in (ev.get("markets") or []) if isinstance(m, Mapping)}
     ev_nrm_id = str(ev.get("negRiskMarketID") or ev.get("negRiskMarketId") or ev.get("neg_risk_market_id") or "").strip()
     ev_title = str(ev.get("title") or "")
@@ -1804,6 +1812,7 @@ def b3_parse_hit_event_impl(
 
     rungs: List[Any] = []
     ev_nrm_id = str(ev.get("negRiskMarketID") or ev.get("negRiskMarketId") or ev.get("neg_risk_market_id") or "").strip()
+    from src.polymarket_research.barrier_onetouch_svi_engine import parse_strike_from_text
     for m in ev.get("markets") or []:
         if any(
             m.get(k) is True
@@ -1936,6 +1945,37 @@ def b3_parse_hit_event_impl(
             _rung_extra["description"] = _full_desc_raw
         if not isinstance(_rc_fields, Mapping) or "event_title" in _rc_fields:
             _rung_extra["event_title"] = ev_title_raw
+        _has_vol24_b3 = m.get("volume24hr") not in (None, "")
+        _has_voltot_b3 = (m.get("volumeNum") not in (None, "")) or (m.get("volume") not in (None, ""))
+        _has_gamma_vol_schema_b3 = any(
+            k in m for k in ("volume24hr", "volumeNum", "volume", "liquidityNum", "liquidityClob")
+        )
+        try:
+            _v24_b3 = max(0.0, float(m.get("volume24hr") or 0.0)) if _has_vol24_b3 else 0.0
+        except (TypeError, ValueError):
+            _v24_b3 = 0.0
+            _has_vol24_b3 = False
+        try:
+            _vtot_raw_b3 = m.get("volumeNum") if m.get("volumeNum") not in (None, "") else m.get("volume")
+            _vtot_b3 = max(_v24_b3, float(_vtot_raw_b3 or 0.0)) if _has_voltot_b3 else _v24_b3
+        except (TypeError, ValueError):
+            _vtot_b3 = _v24_b3
+            _has_voltot_b3 = False
+        _vol_known_b3 = bool(_has_vol24_b3 or _has_voltot_b3 or _has_gamma_vol_schema_b3)
+        if not isinstance(_rc_fields, Mapping) or "volume_24hr" in _rc_fields:
+            _rung_extra["volume_24hr"] = round(_v24_b3, 2)
+        if not isinstance(_rc_fields, Mapping) or "volume_total" in _rc_fields:
+            _rung_extra["volume_total"] = round(_vtot_b3, 2)
+        if not isinstance(_rc_fields, Mapping) or "volume_known" in _rc_fields:
+            _rung_extra["volume_known"] = _vol_known_b3
+        if not isinstance(_rc_fields, Mapping) or "order_version" in _rc_fields:
+            _ov_b3: Optional[int] = None
+            try:
+                from src.polymarket_research.polymarket_live_executor import infer_market_order_version as _infer_ov_b3
+                _ov_b3 = _infer_ov_b3(m)
+            except Exception:
+                _ov_b3 = None
+            _rung_extra["order_version"] = _ov_b3
         rungs.append(
             rung_cls(
                 event_id=str(ev.get("id") or ""),

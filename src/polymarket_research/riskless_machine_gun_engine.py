@@ -824,6 +824,144 @@ def wait_for_erc1155_delivery(
     return False
 
 
+def quantize_negrisk_convert_fok_buy_legs(
+    prep_legs: List[Dict[str, Any]],
+    sh_int: float,
+    max_no_cost_per_share: float,
+    *,
+    is_verified_m1: bool = False,
+    eff_mult: float = 1.0,
+) -> Tuple[Optional[float], Optional[List[Dict[str, Any]]], Optional[float], Optional[str]]:
+    """
+    Quantizes NegRisk convert FOK BUY legs so EVERY leg satisfies Polymarket CLOB's
+    market-buy precision rules (`makerAmount = size * price` strictly <= 2 decimals,
+    `takerAmount = size` strictly <= 2 decimals <= 4 max, `size >= 5.0`) while keeping
+    all legs strictly within `max_no_cost_per_share` (zero cap loosening).
+    """
+    from src.polymarket_research.polymarket_live_executor import quantize_fok_buy_leg_size
+
+    if not prep_legs or float(sh_int or 0.0) < 5.0 - 1e-9:
+        return None, None, None, "INVALID_NR_CONVERT_LEGS_OR_SHARES"
+
+    sh_base = int(math.floor(float(sh_int) + 1e-9))
+    if sh_base < 5:
+        return None, None, None, "INVALID_NR_CONVERT_LEGS_OR_SHARES"
+
+    def _is_clob_2dec_exact(sz: float, px: float) -> bool:
+        if sz < 5.0 - 1e-9 or px <= 0.0:
+            return False
+        sc = int(round(float(sz) * 100.0))
+        p_1e4 = int(round(float(px) * 10000.0))
+        return sc >= 500 and (sc * p_1e4) % 10000 == 0
+
+    def _recalc_leg(lg: Dict[str, Any], px_new: float, net_sh: float, gross_override: Optional[float] = None) -> Dict[str, Any]:
+        fr_i = float(lg.get("fee_rate", 0.0) or 0.0)
+        fe_i = float(lg.get("fee_exponent", 1.0) or 1.0)
+        fee_ps = fr_i * ((px_new * (1.0 - px_new)) ** fe_i) if fr_i > 0.0 else 0.0
+        h_i = min(0.25, max(0.0, fee_ps / max(px_new, 1e-6))) if fr_i > 0.0 else 0.0
+        if gross_override is not None:
+            gross_sh = float(gross_override)
+        elif h_i > 0.0:
+            raw_g = float(net_sh) / max(1.0 - h_i, 1e-6)
+            gross_sh = quantize_fok_buy_leg_size(raw_g, px_new, round_up=True, prefer_integer_on_cent_tick=True)
+        else:
+            gross_sh = float(net_sh)
+        return {
+            **lg,
+            "px": round(float(px_new), 4),
+            "fee_ps": fee_ps,
+            "share_haircut": h_i,
+            "gross_shares_req": round(float(gross_sh), 2),
+        }
+
+    def _check_caps(legs_try: List[Dict[str, Any]], net_sh: float) -> Tuple[bool, float]:
+        if net_sh < 5.0 - 1e-9:
+            return False, 0.0
+        w_cost = 0.0
+        for x in legs_try:
+            if not _is_clob_2dec_exact(float(x["gross_shares_req"]), float(x["px"])):
+                return False, 0.0
+            w_cost += (float(x["gross_shares_req"]) * float(x["px"])) / max(float(net_sh), 1e-6)
+        if w_cost > float(max_no_cost_per_share) + 1e-6:
+            return False, w_cost
+        if is_verified_m1 and w_cost >= (float(eff_mult) - 0.001):
+            return False, w_cost
+        return True, w_cost
+
+    all_zero_fee = all(float(x.get("share_haircut", 0.0) or 0.0) <= 1e-12 for x in prep_legs)
+    if all_zero_fee:
+        def _int_step(px_v: float) -> int:
+            p_1e4 = max(1, int(round(float(px_v) * 10000.0)))
+            return 100 // math.gcd(p_1e4, 100)
+
+        def _lcm_steps(pxs: Sequence[float]) -> int:
+            cur = 1
+            for pv in pxs:
+                st = _int_step(pv)
+                cur = (cur * st) // math.gcd(cur, st)
+            return cur
+
+        base_pxs = [float(x["px"]) for x in prep_legs]
+        lcm_base = _lcm_steps(base_pxs)
+        sh_aligned = (sh_base // lcm_base) * lcm_base
+        if sh_aligned >= 5:
+            out_legs = [_recalc_leg(x, float(x["px"]), float(sh_aligned), float(sh_aligned)) for x in prep_legs]
+            ok, w_cost = _check_caps(out_legs, float(sh_aligned))
+            if ok:
+                return float(sh_aligned), out_legs, w_cost, None
+
+        # Small lot (5..9 sh) with sub-cent ticks where lcm_step > sh_base (e.g. px=0.987, sh=7):
+        # Try stepping ONLY offending sub-cent leg limit price(s) up to the nearest feasible
+        # 0.001/0.01 grid point that enables sh_aligned >= 5 strictly inside max_no_cost_per_share.
+        best_sol: Optional[Tuple[float, int, float, List[Dict[str, Any]]]] = None
+        for target_step in (1, 2, 5):
+            cand_sh = (sh_base // target_step) * target_step
+            if cand_sh < 5:
+                continue
+            cand_pxs: List[float] = []
+            extra_cost = 0.0
+            feasible = True
+            for px0 in base_pxs:
+                if (cand_sh * int(round(px0 * 10000.0))) % 100 == 0:
+                    cand_pxs.append(px0)
+                    continue
+                found_px: Optional[float] = None
+                for d_milli in range(1, 10):
+                    px_try = round(px0 + d_milli * 0.001, 4)
+                    if px_try > 0.999 + 1e-9:
+                        break
+                    if (cand_sh * int(round(px_try * 10000.0))) % 100 == 0:
+                        found_px = px_try
+                        break
+                if found_px is None:
+                    feasible = False
+                    break
+                extra_cost += found_px - px0
+                cand_pxs.append(found_px)
+            if not feasible:
+                continue
+            out_legs = [_recalc_leg(x, px_c, float(cand_sh), float(cand_sh)) for x, px_c in zip(prep_legs, cand_pxs)]
+            ok, w_cost = _check_caps(out_legs, float(cand_sh))
+            if ok:
+                key_t = (round(extra_cost, 6), -cand_sh)
+                if best_sol is None or key_t < (best_sol[0], best_sol[1]):
+                    best_sol = (key_t[0], key_t[1], w_cost, out_legs)
+        if best_sol is not None:
+            return float(-best_sol[1]), best_sol[3], best_sol[2], None
+        return None, None, None, (
+            f"NR_CONVERT_PRECISION_QUANTIZATION_UNFEASIBLE (sh={sh_base}, pxs={[round(p, 4) for p in base_pxs]})"
+        )
+
+    # Fee-bearing path: quantize each leg's gross shares upward via quantize_fok_buy_leg_size
+    # and walk net sh downward if needed so every leg is <=2-decimal USD exact within cap.
+    for net_try in range(sh_base, 4, -1):
+        out_legs = [_recalc_leg(x, float(x["px"]), float(net_try)) for x in prep_legs]
+        ok, w_cost = _check_caps(out_legs, float(net_try))
+        if ok:
+            return float(net_try), out_legs, w_cost, None
+    return None, None, None, f"NR_CONVERT_PRECISION_QUANTIZATION_UNFEASIBLE (sh={sh_base})"
+
+
 def execute_negrisk_subset_convert_arb_impl(
     executor: Any,
     *,
@@ -906,6 +1044,7 @@ def execute_negrisk_subset_convert_arb_impl(
             "share_haircut": h_i,
             "gross_shares_req": gross_sh_i,
         })
+    eff_mult = 1.0 - max(0, int(fee_bips)) / 10000.0
     if worst_cost_ps > float(max_no_cost_per_share) + 1e-6:
         return {
             "success": False,
@@ -913,8 +1052,6 @@ def execute_negrisk_subset_convert_arb_impl(
             "legged_out": False,
             "outcome_unknown": False,
         }
-
-    eff_mult = 1.0 - max(0, int(fee_bips)) / 10000.0
     if is_verified_m1 and worst_cost_ps >= (eff_mult - 0.001):
         return {
             "success": False,
@@ -922,6 +1059,23 @@ def execute_negrisk_subset_convert_arb_impl(
             "legged_out": False,
             "outcome_unknown": False,
         }
+    q_sh_nr, q_legs_nr, q_cost_nr, q_err_nr = quantize_negrisk_convert_fok_buy_legs(
+        prep_legs,
+        sh_int,
+        float(max_no_cost_per_share),
+        is_verified_m1=is_verified_m1,
+        eff_mult=eff_mult,
+    )
+    if q_err_nr is not None or q_sh_nr is None or q_legs_nr is None or q_cost_nr is None:
+        return {
+            "success": False,
+            "error": str(q_err_nr or "NR_CONVERT_PRECISION_QUANTIZATION_UNFEASIBLE"),
+            "legged_out": False,
+            "outcome_unknown": False,
+        }
+    sh_int = float(q_sh_nr)
+    prep_legs = list(q_legs_nr)
+    worst_cost_ps = float(q_cost_nr)
     cash_from_convert_ps = float(len(prep_legs) - 1) * eff_mult
     if executor.dry_run:
         conv_r = executor.attempt_negrisk_convert_positions(neg_risk_market_id, q_indices, sh_int)
@@ -1193,6 +1347,12 @@ def execute_negrisk_subset_convert_arb_impl(
                 req_gross_ps = (spent_usd + 0.01) / max(minted_sh, 1e-6)
                 safe_lim = max(walk_floor_px, round(req_gross_ps + (y_fr * 0.25 if y_fr > 0 else 0.0), 4))
                 q_lim = executor.quantize_order_price(min(0.999, safe_lim), y_tok, rounding=ROUND_CEILING)
+                _sell_sh_y = float(minted_sh)
+                if int(round(float(q_lim) * 10000.0)) % 100 != 0:
+                    _sell_sh_1d = float(math.floor(_sell_sh_y * 10.0 + 1e-9) / 10.0)
+                    _fee_1d = _sell_sh_1d * y_fr * ((q_lim * (1.0 - q_lim)) ** y_fe) if y_fr > 0.0 else 0.0
+                    if _sell_sh_1d >= 5.0 - 1e-9 and (_sell_sh_1d * q_lim - _fee_1d) >= spent_usd + 0.01:
+                        _sell_sh_y = _sell_sh_1d
                 if walk_floor_px + 1e-9 >= q_lim:
                     try:
                         try:
@@ -1205,7 +1365,7 @@ def execute_negrisk_subset_convert_arb_impl(
                             _op_y = PartialCreateOrderOptions(tick_size=str(tk_y), neg_risk=True, version=int(_vy)) if PartialCreateOrderOptions else None
                             _sg_y = _safe_create_order(
                                 executor.client.create_order,
-                                OrderArgsV2(price=q_lim, size=minted_sh, side="SELL", token_id=y_tok),
+                                OrderArgsV2(price=q_lim, size=_sell_sh_y, side="SELL", token_id=y_tok),
                                 _op_y,
                             )
                             try:
@@ -1228,8 +1388,8 @@ def execute_negrisk_subset_convert_arb_impl(
                                 rx_y = _sign_and_post_surv_yes(int(_nv_ye))
                             else:
                                 raise
-                        m_y = executor._extract_fok_matched_shares(rx_y, minted_sh) if isinstance(rx_y, dict) else 0.0
-                        if m_y and float(m_y) >= minted_sh - 0.05:
+                        m_y = executor._extract_fok_matched_shares(rx_y, _sell_sh_y) if isinstance(rx_y, dict) else 0.0
+                        if m_y and float(m_y) >= _sell_sh_y - 0.05:
                             tk_u = float((rx_y or {}).get("takingAmount") or 0.0)
                             if tk_u >= 1e4:
                                 tk_u /= 1e6
@@ -3142,11 +3302,16 @@ def finish_nr2_subset_convert_arb(
     if _m1_verified:
         if worst_no_cost_ps >= (eff_mult - 0.001):
             return {"executed": False, "reason": f"FRESH_BOOK_WALK_REJECT:M1_COST_ABOVE_PAR:{worst_no_cost_ps:.4f}"}
-        from src.polymarket_research.holistic_strategy_governance import get_unleashed_v5_tier_profile
+        from src.polymarket_research.holistic_strategy_governance import (
+            GLOBAL_GOVERNANCE_MANAGER,
+            get_unleashed_v5_tier_profile,
+        )
         _eq_nr_m1 = float(getattr(harvester, "_last_known_collateral", None) or (200.0 if getattr(harvester, "dry_run", False) else max(25.0, budget))) + sum(
             float(p.get("notional_usd", 0.0) or 0.0) for p in getattr(harvester, "active_positions", {}).values()
         )
-        _max_m1_h = float(get_unleashed_v5_tier_profile(_eq_nr_m1)["max_lockup_hours"])
+        _rb_nr_m1 = (GLOBAL_GOVERNANCE_MANAGER.snapshot.get("riskless_boxes") or {}) if isinstance(GLOBAL_GOVERNANCE_MANAGER.snapshot, dict) else {}
+        _det_m1_h = float(_rb_nr_m1.get("deterministic_zero_fee_box_max_lockup_hours", 168.0) or 168.0)
+        _max_m1_h = max(float(get_unleashed_v5_tier_profile(_eq_nr_m1)["max_lockup_hours"]), _det_m1_h)
         if exp_ts > now_ts and (exp_ts - now_ts) > (_max_m1_h * 3600.0 + 1e-6):
             return {"executed": False, "reason": f"LOW_CAPITAL_VELOCITY_LONG_TTE:{(exp_ts - now_ts) / 3600.0:.2f}h>{_max_m1_h:.1f}h"}
     if _cm_nr == "NR5_NEGATIVE_COST_FREEROLL":

@@ -1047,6 +1047,8 @@ class TestV123AdversarialAudit(unittest.TestCase):
 
             ex_nr = _make_live_mock_executor(pathlib.Path(td))
             ex_nr.client = _V3OnlyNRClient()
+            ex_nr.set_token_order_version("TOK_NR_NO_1", 2, verified=False)
+            ex_nr.set_token_order_version("TOK_NR_NO_2", 2, verified=False)
             ex_nr._tick_size_cache["TOK_NR_NO_1"] = 0.01
             ex_nr._tick_size_cache["TOK_NR_NO_2"] = 0.01
             ex_nr._neg_risk_cache["TOK_NR_NO_1"] = True

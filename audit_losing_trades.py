@@ -103,13 +103,14 @@ _TUNE_VERBS = ("tighten", "widen", "raise", "lower", "increase", "decrease", "tu
 RISKLESS_PAA_LOCK_TS = 1793757900.0
 from src.polymarket_research.sleeve_registry import (
     ALWAYS_QUARANTINED_LIVE_SLEEVES as _CANON_ALWAYS_QUARANTINED_LIVE_SLEEVES,
+    GRADUATED_TOURNAMENT_SLEEVES as _CANON_GRADUATED_TOURNAMENT_SLEEVES,
     GUARDED_R1_CANARY_SLEEVES as _CANON_GUARDED_R1_CANARY_SLEEVES,
     MANAGED_BOUNDED_RISK_SLEEVES as _CANON_MANAGED_SLEEVES,
     RETIRED_DIRECTIONAL_SLEEVES as _CANON_RETIRED_DIRECTIONAL_SLEEVES,
 )
 
 LEGACY_DIRECTIONAL_SLEEVES = set(_CANON_RETIRED_DIRECTIONAL_SLEEVES)
-MANAGED_R1_AND_FAML_SLEEVES = set(_CANON_MANAGED_SLEEVES)
+MANAGED_R1_AND_FAML_SLEEVES = set(_CANON_MANAGED_SLEEVES) | set(_CANON_GRADUATED_TOURNAMENT_SLEEVES)
 MANAGED_BOUNDED_RISK_SLEEVES = MANAGED_R1_AND_FAML_SLEEVES
 ALWAYS_QUARANTINED_LIVE_SLEEVES = set(_CANON_ALWAYS_QUARANTINED_LIVE_SLEEVES)
 _RISK_ANOMALY_STATUSES = {"UNRESOLVED_BALANCE_DISCREPANCY", "ENTRY_OUTCOME_UNKNOWN", "EXIT_CANCEL_PENDING"}
@@ -354,6 +355,10 @@ def classify_losing_trade_forensics(
                 "rationale": f"Loss occurred in disabled/paused sleeve {slv_u}; inspect quarantine gate.",
             }
         max_r1_clip = _safe_float(rb_cfg.get("r1_max_daily_loss_usd"), 7.50)
+        if slv_u in _CANON_GRADUATED_TOURNAMENT_SLEEVES:
+            _gt_daily = _safe_float(rb_cfg.get("graduated_tournament_daily_net_loss_usd"), 7.50)
+            _gt_not = _safe_float(rec.get("notional_usd"), 0.0)
+            max_r1_clip = max(max_r1_clip, _gt_daily * 1.6, 12.0, min(50.0, _gt_not * 1.05))
         if loss_usd > max_r1_clip + 1e-6:
             return {
                 "suggested_classification": "PLUMBING_0_PARAM",

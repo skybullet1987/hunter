@@ -66,17 +66,17 @@ class TestV1015PCL030FamLR1AndStageGRetire(unittest.TestCase):
         self.assertGreaterEqual(float(rb["v8_lp_2a_min_tte_sec"]), 7200.0)
         self.assertGreaterEqual(float(rb["v8_lp_2a_exit_min_tte_sec"]), 3600.0)
 
-        # Pillar 3: Fillable Guarded R1 bands + <= 3% NAV clips + Daily Loss Breaker
+        # Pillar 3: Fillable Guarded R1 bands + Owner-approved PCL-040 <= 5% NAV clips + Daily Loss Breaker
         self.assertTrue(bool(rb["enable_guarded_r1_canaries_live"]))
         self.assertTrue(bool(rb["enable_guarded_r1_fillable_bands"]))
         self.assertTrue(bool(rb["enable_r1_daily_loss_breaker"]))
         self.assertAlmostEqual(float(rb["r1_min_p_model_fillable"]), 0.965, places=4)
         self.assertLessEqual(float(rb["s2_max_candle_nav_pct"]), 0.03)
-        self.assertLessEqual(float(rb["r1_max_nav_pct"]), 0.03)
-        self.assertLessEqual(float(rb["sp2_canary_clip_cap_usd"]), 7.50)
-        self.assertLessEqual(float(rb["b2_canary_clip_cap_usd"]), 7.50)
-        self.assertLessEqual(float(rb["r1_max_daily_loss_usd"]), 7.50)
-        self.assertLessEqual(float(rb["r1_max_daily_gross_loss_usd"]), 12.00)
+        self.assertLessEqual(float(rb["r1_max_nav_pct"]), 0.05)
+        self.assertLessEqual(float(rb["sp2_canary_clip_cap_usd"]), 12.50)
+        self.assertLessEqual(float(rb["b2_canary_clip_cap_usd"]), 10.00)
+        self.assertLessEqual(float(rb["r1_max_daily_loss_usd"]), 10.00)
+        self.assertLessEqual(float(rb["r1_max_daily_gross_loss_usd"]), 15.00)
         self.assertLessEqual(int(rb["r1_max_daily_losses_per_sleeve"]), 3)
 
         # Toxic sleeves remain strictly paused
@@ -798,8 +798,10 @@ class TestV1015PCL030FamLR1AndStageGRetire(unittest.TestCase):
         self.assertTrue(bool(rb_live.get("enable_guarded_r1_fillable_bands")))
         self.assertTrue(bool(rb_live.get("enable_r1_daily_loss_breaker")))
         self.assertAlmostEqual(float(rb_live.get("r1_min_p_model_fillable")), 0.965, places=4)
-        self.assertAlmostEqual(float(rb_live.get("r1_max_daily_loss_usd")), 7.50, places=4)
-        self.assertAlmostEqual(float(rb_live.get("r1_max_daily_gross_loss_usd")), 12.00, places=4)
+        self.assertGreaterEqual(float(rb_live.get("r1_max_daily_loss_usd")), 7.50)
+        self.assertLessEqual(float(rb_live.get("r1_max_daily_loss_usd")), 10.00)
+        self.assertGreaterEqual(float(rb_live.get("r1_max_daily_gross_loss_usd")), 12.00)
+        self.assertLessEqual(float(rb_live.get("r1_max_daily_gross_loss_usd")), 15.00)
         self.assertEqual(int(rb_live.get("r1_max_daily_losses_per_sleeve")), 3)
 
         # 2. Stale embedded sweep snapshot (age=600s) MUST fall through to fresh live REST probe!

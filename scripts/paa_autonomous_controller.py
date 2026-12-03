@@ -45,7 +45,7 @@ PAA_DIR = DATA_PM / "paa"
 
 GAMMA_URL = "https://gamma-api.polymarket.com"
 CLOB_URL = "https://clob.polymarket.com"
-USER_AGENT = "Mozilla/5.0 (compatible; DominusPAAController/1.0)"
+USER_AGENT = "Mozilla/5.0"
 
 
 def _utc_now_iso() -> str:
@@ -53,9 +53,17 @@ def _utc_now_iso() -> str:
 
 
 def _http_get_json(url: str, timeout: float = 8.0) -> Any:
-    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/json"})
+    import gzip
+
+    req = urllib.request.Request(
+        url,
+        headers={"User-Agent": USER_AGENT, "Accept": "*/*", "Accept-Encoding": "gzip"},
+    )
     with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return json.loads(resp.read().decode("utf-8"))
+        raw = resp.read()
+        if str(resp.headers.get("Content-Encoding") or "").lower() == "gzip":
+            raw = gzip.decompress(raw)
+        return json.loads(raw.decode("utf-8"))
 
 
 def _sh(cmd: str, timeout: float = 10.0) -> Tuple[int, str]:
@@ -361,8 +369,51 @@ def reconcile_authoritative_ledger(live_rpc_check: bool = True, data_dir: Option
     eff_data_dir = Path(data_dir) if data_dir is not None else DATA_PM
     st_path = eff_data_dir / "live_harvester_state.json"
     st = json.loads(st_path.read_text(encoding="utf-8")) if st_path.exists() else {}
-    closed = st.get("closed_positions") or []
+    state_closed = [c for c in (st.get("closed_positions") or []) if isinstance(c, dict)]
     active = st.get("active_positions") or {}
+
+    def _cp_dedupe_key(row: Dict[str, Any]) -> str:
+        return str(
+            row.get("trade_id")
+            or f"{row.get('market_id', '')}_{row.get('closed_at_ts', row.get('exit_ts', ''))}"
+        ).strip()
+
+    # PCL-043 Fix B2: Merge append-only `closed_positions_archive.jsonl` + `state.closed_positions`
+    # (state row wins on key collision so post-close amendments like migrated subcent wins are preserved).
+    state_by_key: Dict[str, Dict[str, Any]] = {}
+    state_unkeyed: List[Dict[str, Any]] = []
+    for _sc in state_closed:
+        _sk = _cp_dedupe_key(_sc)
+        if _sk:
+            state_by_key[_sk] = _sc
+        else:
+            state_unkeyed.append(_sc)
+
+    archive_evicted: List[Dict[str, Any]] = []
+    archive_seen: set[str] = set()
+    arch_path = eff_data_dir / "closed_positions_archive.jsonl"
+    if arch_path.exists():
+        try:
+            with open(arch_path, "r", encoding="utf-8", errors="ignore") as _af:
+                for _raw_ln in _af:
+                    _s_ln = _raw_ln.strip()
+                    if not _s_ln:
+                        continue
+                    try:
+                        _ar = json.loads(_s_ln)
+                    except Exception:
+                        continue
+                    if not isinstance(_ar, dict):
+                        continue
+                    _ak = _cp_dedupe_key(_ar)
+                    if not _ak or _ak in state_by_key or _ak in archive_seen:
+                        continue
+                    archive_seen.add(_ak)
+                    archive_evicted.append(_ar)
+        except Exception:
+            pass
+
+    closed = archive_evicted + list(state_by_key.values()) + state_unkeyed
 
     raw_ledger_pnl = 0.0
     verified_cash_pnl = 0.0
@@ -452,6 +503,76 @@ def reconcile_authoritative_ledger(live_rpc_check: bool = True, data_dir: Option
         elif pnl_g < -0.01:
             rec_g["losses"] += 1
 
+    # Fallback ONLY when `closed_positions_archive.jsonl` has not yet captured evicted rows
+    # (e.g., prior to one-time backfill or rotated archive): fold `archived_closed_pnl_rollup`
+    # so `verified_realized_net_profit_usd` stays strictly monotonic across 500-trade evictions.
+    rollup_st = st.get("archived_closed_pnl_rollup") if isinstance(st.get("archived_closed_pnl_rollup"), dict) else {}
+    rollup_cnt = int(rollup_st.get("archived_count", 0) or 0)
+    archived_evicted_count = len(archive_evicted)
+    if archived_evicted_count == 0 and rollup_cnt > 0:
+        r_raw = float(rollup_st.get("archived_net_pnl_usd", 0.0) or 0.0)
+        r_ver = float(rollup_st.get("archived_verified_net_pnl_usd", r_raw) or 0.0)
+        r_ph = float(rollup_st.get("archived_phantom_adjustment_usd", 0.0) or 0.0)
+        r_fee = float(rollup_st.get("archived_fees_usd", 0.0) or 0.0)
+        raw_ledger_pnl += r_raw
+        verified_cash_pnl += r_ver
+        phantom_unfilled_adjustment += r_ph
+        total_fees_usd += r_fee
+        archived_evicted_count = rollup_cnt
+        for sl_r, sl_d in (rollup_st.get("archived_by_sleeve") or {}).items():
+            if not isinstance(sl_d, dict):
+                continue
+            rec_r = by_sleeve_live.setdefault(str(sl_r), {
+                "sleeve": str(sl_r),
+                "real_trades": 0,
+                "wins": 0,
+                "losses": 0,
+                "flat_merges": 0,
+                "verified_net_pnl_usd": 0.0,
+                "raw_ledger_pnl_usd": 0.0,
+                "fees_usd": 0.0,
+                "notional_usd": 0.0,
+                "phantom_unfilled_ignored": 0,
+            })
+            r_sl_raw = float(sl_d.get("net_pnl_usd", 0.0) or 0.0)
+            r_sl_ver = float(sl_d.get("verified_net_pnl_usd", r_sl_raw) or 0.0)
+            rec_r["raw_ledger_pnl_usd"] = round(rec_r["raw_ledger_pnl_usd"] + r_sl_raw, 4)
+            rec_r["verified_net_pnl_usd"] = round(rec_r["verified_net_pnl_usd"] + r_sl_ver, 4)
+            rec_r["fees_usd"] = round(rec_r["fees_usd"] + float(sl_d.get("fees_usd", 0.0) or 0.0), 4)
+            rec_r["notional_usd"] = round(rec_r["notional_usd"] + float(sl_d.get("notional_usd", 0.0) or 0.0), 2)
+            rec_r["flat_merges"] = int(rec_r.get("flat_merges", 0) or 0) + int(sl_d.get("flat_merges", 0) or 0)
+            rec_r["real_trades"] = int(rec_r.get("real_trades", 0) or 0) + int(
+                sl_d.get("real_trades", int(sl_d.get("wins", 0) or 0) + int(sl_d.get("losses", 0) or 0)) or 0
+            )
+            rec_r["wins"] = int(rec_r.get("wins", 0) or 0) + int(sl_d.get("wins", 0) or 0)
+            rec_r["losses"] = int(rec_r.get("losses", 0) or 0) + int(sl_d.get("losses", 0) or 0)
+
+    # Surface Official Polymarket LP Rewards (`data/polymarket/lp_rewards_ledger.json`)
+    official_lp_rewards_usd = 0.0
+    lp_rw_path = eff_data_dir / "lp_rewards_ledger.json"
+    if lp_rw_path.exists():
+        try:
+            _lp_rw = json.loads(lp_rw_path.read_text(encoding="utf-8"))
+            if isinstance(_lp_rw, dict):
+                if _lp_rw.get("all_recorded_usd") is not None:
+                    official_lp_rewards_usd = max(0.0, float(_lp_rw.get("all_recorded_usd") or 0.0))
+                elif isinstance(_lp_rw.get("daily_entries"), dict):
+                    official_lp_rewards_usd = max(
+                        0.0,
+                        sum(
+                            float((v.get("usd", 0.0) if isinstance(v, dict) else v) or 0.0)
+                            for v in _lp_rw["daily_entries"].values()
+                        ),
+                    )
+        except Exception:
+            official_lp_rewards_usd = 0.0
+    if official_lp_rewards_usd > 0.0 and "LP_2A_COVER_FLOOR_COMPLETE_SET" in by_sleeve_live:
+        by_sleeve_live["LP_2A_COVER_FLOOR_COMPLETE_SET"]["official_lp_rewards_usd"] = round(official_lp_rewards_usd, 4)
+        by_sleeve_live["LP_2A_COVER_FLOOR_COMPLETE_SET"]["net_pnl_incl_lp_rewards_usd"] = round(
+            float(by_sleeve_live["LP_2A_COVER_FLOOR_COMPLETE_SET"]["verified_net_pnl_usd"]) + official_lp_rewards_usd, 4
+        )
+    lifetime_closed_count = len(state_by_key) + len(state_unkeyed) + archived_evicted_count
+
     onchain_pusd: Optional[float] = None
     onchain_pusd_only: Optional[float] = None
     onchain_usdce_only: Optional[float] = None
@@ -496,6 +617,12 @@ def reconcile_authoritative_ledger(live_rpc_check: bool = True, data_dir: Option
                         "params": [{"to": "0x4D97DCd97eC945f40cF65F87097ACe5EA0476045", "data": ctf_data}, "latest"],
                         "id": f"tok:{tok_s}",
                     })
+                    rpc_batch.append({
+                        "jsonrpc": "2.0",
+                        "method": "eth_call",
+                        "params": [{"to": "0x006F54F7f9A22e0000CC2AB60031000000ae9fEF", "data": ctf_data}, "latest"],
+                        "id": f"tok_v2:{tok_s}",
+                    })
                     tok_ids_seen.append(tok_s)
                 except Exception:
                     pass
@@ -517,8 +644,11 @@ def reconcile_authoritative_ledger(live_rpc_check: bool = True, data_dir: Option
                         onchain_pusd = onchain_pusd_only + onchain_usdce_only
                         for tk in tok_ids_seen:
                             r_hex = rmap.get(f"tok:{tk}", "")
-                            if r_hex.startswith("0x"):
-                                onchain_tok_balances[tk] = int(r_hex, 16) / 1e6
+                            r_v2_hex = rmap.get(f"tok_v2:{tk}", "")
+                            b_v1 = (int(r_hex, 16) / 1e6) if r_hex.startswith("0x") else None
+                            b_v2 = (int(r_v2_hex, 16) / 1e6) if r_v2_hex.startswith("0x") else None
+                            if b_v1 is not None or b_v2 is not None:
+                                onchain_tok_balances[tk] = max(b_v1 or 0.0, b_v2 or 0.0)
                         break
             except Exception as exc:
                 last_rpc_err = exc
@@ -670,12 +800,21 @@ def reconcile_authoritative_ledger(live_rpc_check: bool = True, data_dir: Option
     nav_resting_maker = round(cash_usd + resting_maker_exit_value, 4)
     nav_cost_basis = round(cash_usd + cost_basis_open, 4)
     _net_wd_pac = 0.0
+    _cf_pac: Dict[str, Any] = {}
     try:
         from src.polymarket_research.economic_attribution_ledger import load_external_cashflows_summary
         _cf_pac = load_external_cashflows_summary(PIPELINE_ROOT)
         _net_wd_pac = max(0.0, -float(_cf_pac.get("net_deposits_post_lock_usd") or 0.0))
     except Exception:
         _net_wd_pac = 0.0
+        _cf_pac = {}
+    _contrib_basis_usd = float(_cf_pac.get("contributed_capital_basis_usd") or 0.0)
+    _cashflow_net_pnl_usd = round(nav_mark_to_bid - _contrib_basis_usd, 4) if _contrib_basis_usd > 0.0 else None
+    _ledger_vs_cash_gap_usd = (
+        round((verified_cash_pnl + official_lp_rewards_usd) - _cashflow_net_pnl_usd, 4)
+        if _cashflow_net_pnl_usd is not None
+        else None
+    )
     _raw_hwm = float(st.get("high_water_mark_equity") or 0.0)
     hwm = max(nav_cost_basis, (_raw_hwm - _net_wd_pac) if _raw_hwm > 0.0 else nav_cost_basis)
     _pend_map_l = st.get("pending_entry_intents") or {}
@@ -738,6 +877,14 @@ def reconcile_authoritative_ledger(live_rpc_check: bool = True, data_dir: Option
         "drawdown_from_hwm_usd": round(nav_mark_to_bid - hwm, 4),
         "capital_utilization_pct": round(100.0 * cost_basis_open / max(0.01, nav_cost_basis), 2),
         "verified_realized_net_profit_usd": round(verified_cash_pnl, 4),
+        "verified_trading_realized_net_profit_usd": round(verified_cash_pnl, 4),
+        "official_lp_rewards_realized_usd": round(official_lp_rewards_usd, 4),
+        "verified_total_realized_pnl_incl_lp_rewards_usd": round(verified_cash_pnl + official_lp_rewards_usd, 4),
+        "contributed_capital_basis_usd": round(_contrib_basis_usd, 4) if _contrib_basis_usd > 0.0 else None,
+        "cashflow_reconciled_net_pnl_usd": _cashflow_net_pnl_usd,
+        "ledger_vs_cash_reconciliation_gap_usd": _ledger_vs_cash_gap_usd,
+        "closed_trades_lifetime_count": int(lifetime_closed_count),
+        "archived_evicted_count": int(archived_evicted_count),
         "raw_state_ledger_realized_pnl_usd": round(raw_ledger_pnl, 4),
         "non_cash_unfilled_artifact_adjustment_usd": round(phantom_unfilled_adjustment, 4),
         "total_realized_fees_paid_usd": round(total_fees_usd, 4),

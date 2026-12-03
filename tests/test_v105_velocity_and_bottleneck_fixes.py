@@ -336,6 +336,13 @@ class TestV105VelocityAndBottleneckFixes(unittest.TestCase):
                 "notional_usd": 2.06,
             },
         ]
+        rb_d1_synth = {
+            **rb,
+            "paused_riskless_sleeves": [
+                s for s in (rb.get("paused_riskless_sleeves") or [])
+                if str(s).strip().upper() != "D1_SAME_ORACLE_DOMINANCE_BOX"
+            ],
+        }
         d1_ok, _, d1_rsn = evaluate_d1_and_r0_box_graduation_gate(
             harv_pre,
             {"rule_verified": True, "box_cost_net": 0.985, "umaResolutionStatus": ""},
@@ -349,8 +356,8 @@ class TestV105VelocityAndBottleneckFixes(unittest.TestCase):
             by_sl_map={},
             by_da_map={},
             exp_d1=(),
-            rb_gov_m=rb,
-            rcfg_b1=rb,
+            rb_gov_m=rb_d1_synth,
+            rcfg_b1=rb_d1_synth,
             enforce_paused_rb=True,
             riskless_only_mode=True,
             now_ts=time.time(),

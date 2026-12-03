@@ -92,8 +92,8 @@ class WsCascadeConfig:
     cooldown_minutes_per_coin: int = 60
     eval_interval_sec: float = 15.0
     record_interval_sec: float = 30.0
-    alo_entry_wait_sec: float = 15.0
-    alo_exit_wait_sec: float = 10.0
+    alo_entry_wait_sec: float = 45.0
+    alo_exit_wait_sec: float = 15.0
     max_drawdown_halt_pct: float = 15.0
     shadow_equity_usd: float = 600.0
     tape_verify_alo_shadow: bool = False
@@ -662,9 +662,11 @@ class Phase5WsCascadeController:
         testnet_info_client: Optional[InfoClient] = None,
         sleep_fn: Callable[[float], None] = time.sleep,
         repo_root: Optional[Path] = None,
+        coordinator: Optional[Any] = None,
     ) -> None:
         self.cfg = cfg
         self.repo_root = Path(repo_root) if repo_root else Path(__file__).resolve().parents[3]
+        self.coordinator = coordinator
         self.account_address = str(account_address or "").strip()
         self.signer = signer
         self.execute_testnet = bool(execute_testnet)
@@ -766,6 +768,10 @@ class Phase5WsCascadeController:
         _atomic_write_json(self.state_path, self.state)
 
     def is_halted(self) -> tuple[bool, str]:
+        if self.coordinator is not None:
+            c_halt, c_reason = self.coordinator.is_halted()
+            if c_halt:
+                return True, f"coordinator:{c_reason}"
         if self.halt_path.is_file():
             try:
                 h = json.loads(self.halt_path.read_text(encoding="utf-8"))
@@ -1078,6 +1084,8 @@ class Phase5WsCascadeController:
             if not p["long_filled"] and not p["short_filled"]:
                 # Case C: Neither leg hit by real Mainnet tape -> strict no-chase skip (0 exposure, 0 fees)
                 self.state["shadow_missed_alo_pairs"] = int(self.state.get("shadow_missed_alo_pairs") or 0) + 1
+                if self.coordinator is not None:
+                    self.coordinator.release_slot(str(p["slot_id"]), realized_pnl_usd=0.0, now_ms=now_ms)
                 self.journal.append({
                     "type": "PHASE5_WS_ALO_MISSED_SKIP",
                     "ts_ms": now_ms,
@@ -1258,6 +1266,8 @@ class Phase5WsCascadeController:
                 }
                 self.state["closed_trades"].append(rec)
                 closed_now.append(rec)
+                if self.coordinator is not None:
+                    self.coordinator.release_slot(str(sl["slot_id"]), realized_pnl_usd=sh_net, now_ms=now_ms)
                 self.journal.append({"type": "PHASE5_WS_SLOT_CLOSED", "ts_ms": now_ms, **rec})
             else:
                 remaining.append(sl)
@@ -1281,6 +1291,18 @@ class Phase5WsCascadeController:
         if not halted and sizing_ok:
             for sig in sigs:
                 slot_id = f"ws5-{now_ms}-{sig.long_coin}-{sig.short_coin}"
+                if self.coordinator is not None:
+                    alloc = self.coordinator.request_slot_allocation(
+                        engine_id="engine2_ws",
+                        slot_id=slot_id,
+                        slot_type="ws_cascade",
+                        target_weights={sig.long_coin: 0.5, sig.short_coin: -0.5},
+                        requested_notional_usd=slot_ntl,
+                        equity_usd=eff_eq,
+                        now_ms=now_ms,
+                    )
+                    if not alloc.approved:
+                        continue
                 if self.cfg.tape_verify_alo_shadow and not self.execute_testnet:
                     # Enqueue zero-lookahead trade-tape Alo verification over alo_entry_wait_sec!
                     self.state["pending_shadow_alo"].append({

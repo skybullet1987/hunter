@@ -1236,8 +1236,8 @@ class TestV7BoostPreDeployFixes(unittest.TestCase):
     def test_boost_systemd_glibc_trim_and_alpha124_discovery_bridge_bounds(self) -> None:
         svc_txt = (REPO_ROOT / "systemd" / "polymarket-alpha124-shadow.service").read_text(encoding="utf-8")
         self.assertIn("Environment=MALLOC_ARENA_MAX=2", svc_txt)
-        self.assertIn("Environment=MALLOC_MMAP_THRESHOLD_=65536", svc_txt)
-        self.assertIn("Environment=MALLOC_TRIM_THRESHOLD_=65536", svc_txt)
+        self.assertIn("Environment=MALLOC_MMAP_THRESHOLD_=16384", svc_txt)
+        self.assertIn("Environment=MALLOC_TRIM_THRESHOLD_=32768", svc_txt)
 
         disc_src = inspect.getsource(a124_mod.Alpha124ShadowDaemon.discover_all_markets)
         self.assertIn(")[:180]", disc_src)

@@ -64,8 +64,16 @@ def group_closed_positions_by_box(
         rec = dict(raw)
         b_id = str(rec.get("box_id") or "").strip()
         partner_tid = str(rec.get("box_partner_trade_id") or "").strip()
+        tid_s = str(rec.get("trade_id") or "").strip()
+        pid_s = str(rec.get("position_id") or "").strip()
+        is_leg_resid = bool(
+            rec.get("is_legged_out_residual") is True
+            or "_LEG_RESID" in tid_s.upper()
+            or "_LEG_RESID" in pid_s.upper()
+        )
         is_box_leg = bool(
-            b_id
+            not is_leg_resid
+            and b_id
             and (
                 rec.get("is_dominance_box")
                 or rec.get("is_locked_arbitrage_box")

@@ -1008,6 +1008,15 @@ def test_riskless_paa_scorecard_shadow_pnl_fix_paused_disqualification_and_machi
     import scripts.paa_autonomous_controller as pac
 
     monkeypatch.setattr(pac, "DATA_PM", tmp_path)
+    _orig_gov_flags = pac._load_riskless_governance_flags
+    monkeypatch.setattr(
+        pac,
+        "_load_riskless_governance_flags",
+        lambda repo_root=None: (
+            _orig_gov_flags(repo_root)[0],
+            _orig_gov_flags(repo_root)[1] - {"D1_SAME_ORACLE_DOMINANCE_BOX"},
+        ),
+    )
     (tmp_path / "alpha124_shadow_state.json").write_text(
         json.dumps(
             {
@@ -1463,6 +1472,15 @@ def test_riskless_paa_uma_disputed_post_expiry_classification_and_machine_gun_sy
     assert "D1_SAME_ORACLE_DOMINANCE_BOX" in mg_doc["by_sleeve"]
     assert mg_doc["quarantined_engines"]["PRE_SPLIT_INVENTORY_GUN"] == "QUARANTINED_STRICT_ZERO_LEGGING_LOCK"
 
+    _orig_gov_flags_mg = pac._load_riskless_governance_flags
+    monkeypatch.setattr(
+        pac,
+        "_load_riskless_governance_flags",
+        lambda repo_root=None: (
+            _orig_gov_flags_mg(repo_root)[0],
+            _orig_gov_flags_mg(repo_root)[1] - {"D1_SAME_ORACLE_DOMINANCE_BOX"},
+        ),
+    )
     sc = pac.build_strategy_scorecard({"by_sleeve_live": {}}, data_dir=data_dir)
     assert "D1_SAME_ORACLE_DOMINANCE_BOX" in sc["machine_gun_sleeves_detected"]
     assert "D1_SAME_ORACLE_DOMINANCE_BOX" in sc["grad8_live_authorized_sleeves"]

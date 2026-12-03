@@ -97,11 +97,74 @@ def _is_disputed_kmia_position(pos: Dict[str, Any]) -> bool:
     return ("KMIA" in blob) and ("6707502" in blob or "6707503" in blob or "NOV 7" in blob or "DISPUT" in blob)
 
 
+def _summarize_closed_pure_riskless_positions(closed: Any) -> Optional[Dict[str, Any]]:
+    """Summarize pure-riskless closed ledger stats without retaining the full closed_positions list in RAM."""
+    if not isinstance(closed, list) or not closed:
+        return None
+    rl_w = 0
+    rl_l = 0
+    rl_pnl = 0.0
+    rl_fees = 0.0
+    for rec in closed:
+        if not isinstance(rec, dict):
+            continue
+        status_u = str(rec.get("status") or "").strip().upper()
+        if status_u in {"NOT_EXECUTED", "ZERO_FILL_IGNORED", "CANCELLED"}:
+            continue
+        sh_raw = rec.get("shares") if rec.get("shares") is not None else rec.get("filled_shares")
+        if sh_raw is not None and float(sh_raw or 0.0) <= 0.0:
+            continue
+        sid_u = str(
+            rec.get("strategy_id") or rec.get("sleeve") or rec.get("alpha_id") or rec.get("reason") or ""
+        ).upper()
+        if sid_u in _QUARANTINED_SLEEVES_SET or any(m in sid_u for m in _RETIRED_OR_NON_RL_MARKERS):
+            continue
+        mid = str(rec.get("market_id") or rec.get("condition_id") or "").strip()
+        rec_blob_u = " ".join(
+            str(rec.get(k) or "")
+            for k in ("question", "title", "slug", "reason", "umaResolutionStatus", "trade_id", "id")
+        ).upper()
+        if (
+            mid in _KMIA_FROZEN_MARKETS
+            or bool(rec.get("uma_disputed"))
+            or bool(rec.get("is_disputed_kmia"))
+            or ("DISPUT" in rec_blob_u and "KMIA" in rec_blob_u)
+            or ("KMIA" in rec_blob_u and ("NOV 7" in rec_blob_u or "6707502" in rec_blob_u or "6707503" in rec_blob_u))
+        ):
+            continue
+        pnl = float(
+            rec.get("net_pnl_usd")
+            or rec.get("realized_pnl_usd")
+            or rec.get("realized_pnl")
+            or rec.get("pnl_usd")
+            or 0.0
+        )
+        fees = float(
+            rec.get("fee_usd")
+            or rec.get("fees_paid_usd")
+            or rec.get("fees_usd")
+            or rec.get("realized_exit_fee")
+            or 0.0
+        )
+        if pnl > 1e-6:
+            rl_w += 1
+        elif pnl < -1e-6:
+            rl_l += 1
+        rl_pnl += pnl
+        rl_fees += fees
+    return {
+        "cumulative_pure_riskless_live_wins": rl_w,
+        "cumulative_pure_riskless_live_losses": rl_l,
+        "cumulative_pure_riskless_live_net_pnl_usd": round(rl_pnl, 6),
+        "cumulative_pure_riskless_fees_usd": round(rl_fees, 6),
+    }
+
+
 def resolve_live_portfolio_state(
     live_state_path: Optional[Path],
     reconciled_nav_override: Optional[float] = None,
 ) -> Tuple[Optional[Dict[str, Any]], float]:
-    """Load reconciled liquid wallet cash and KMIA quarantine state from harvester JSON."""
+    """Load reconciled liquid wallet cash and KMIA quarantine state from harvester JSON (slimmed for swapless RAM)."""
     raw: Optional[Dict[str, Any]] = None
     if live_state_path is not None:
         try:
@@ -157,17 +220,31 @@ def resolve_live_portfolio_state(
         if (reconciled_nav_override is not None and float(reconciled_nav_override) > 0.0)
         else floor_nav
     )
-    enriched = dict(raw)
-    enriched["liquid_pusd_cash_usd"] = round(cash_eff if cash > 0.0 else nav, 6)
-    enriched["reconciled_nav_usd"] = round(nav, 6)
-    enriched["worst_case_guaranteed_floor_nav_usd"] = round(nav, 6)
-    enriched["mark_to_bid_liquidation_nav_usd"] = round(
-        float(raw.get("mark_to_bid_liquidation_nav_usd") or nav),
-        6,
-    )
-    enriched["persisted_harvester_book_equity_usd"] = round(max(nav, book_eq), 6)
-    enriched["frozen_disputed_kmia_positions_count"] = int(frozen_cnt)
-    enriched["frozen_disputed_kmia_cost_basis_usd"] = round(frozen_cost, 6)
+    closed_summary = _summarize_closed_pure_riskless_positions(raw.get("closed_positions"))
+    # Retain ONLY active_positions + compact wallet/inventory metadata + summarized closed metrics
+    # (drops the multi-MB closed_positions history list so full-throttle stays well below 180 MiB).
+    enriched: Dict[str, Any] = {
+        "live_bankroll": round(cash, 6),
+        "total_account_equity": round(book_eq, 6),
+        "active_positions": act_raw if isinstance(act_raw, (dict, list)) else {},
+        "liquid_pusd_cash_usd": round(cash_eff if cash > 0.0 else nav, 6),
+        "reconciled_nav_usd": round(nav, 6),
+        "worst_case_guaranteed_floor_nav_usd": round(nav, 6),
+        "mark_to_bid_liquidation_nav_usd": round(
+            float(raw.get("mark_to_bid_liquidation_nav_usd") or nav),
+            6,
+        ),
+        "persisted_harvester_book_equity_usd": round(max(nav, book_eq), 6),
+        "frozen_disputed_kmia_positions_count": int(frozen_cnt),
+        "frozen_disputed_kmia_cost_basis_usd": round(frozen_cost, 6),
+    }
+    if raw.get("open_positions") is not None:
+        enriched["open_positions"] = raw.get("open_positions")
+    if raw.get("pre_split_inventory_state") is not None:
+        enriched["pre_split_inventory_state"] = raw.get("pre_split_inventory_state")
+    if closed_summary is not None:
+        enriched["closed_positions_summary"] = closed_summary
+    del raw
     return enriched, nav
 
 
@@ -218,63 +295,14 @@ def _refresh_dashboard_wallet_telemetry(
     col3["frozen_disputed_kmia_positions_count"] = frozen_cnt
     col3["frozen_disputed_kmia_cost_basis_usd"] = round(frozen_cost, 6)
 
-    closed = portfolio_state.get("closed_positions")
-    if isinstance(closed, list) and closed:
-        rl_w = 0
-        rl_l = 0
-        rl_pnl = 0.0
-        rl_fees = 0.0
-        for rec in closed:
-            if not isinstance(rec, dict):
-                continue
-            status_u = str(rec.get("status") or "").strip().upper()
-            if status_u in {"NOT_EXECUTED", "ZERO_FILL_IGNORED", "CANCELLED"}:
-                continue
-            sh_raw = rec.get("shares") if rec.get("shares") is not None else rec.get("filled_shares")
-            if sh_raw is not None and float(sh_raw or 0.0) <= 0.0:
-                continue
-            sid_u = str(
-                rec.get("strategy_id") or rec.get("sleeve") or rec.get("alpha_id") or rec.get("reason") or ""
-            ).upper()
-            if sid_u in _QUARANTINED_SLEEVES_SET or any(m in sid_u for m in _RETIRED_OR_NON_RL_MARKERS):
-                continue
-            mid = str(rec.get("market_id") or rec.get("condition_id") or "").strip()
-            rec_blob_u = " ".join(
-                str(rec.get(k) or "")
-                for k in ("question", "title", "slug", "reason", "umaResolutionStatus", "trade_id", "id")
-            ).upper()
-            if (
-                mid in _KMIA_FROZEN_MARKETS
-                or bool(rec.get("uma_disputed"))
-                or bool(rec.get("is_disputed_kmia"))
-                or ("DISPUT" in rec_blob_u and "KMIA" in rec_blob_u)
-                or ("KMIA" in rec_blob_u and ("NOV 7" in rec_blob_u or "6707502" in rec_blob_u or "6707503" in rec_blob_u))
-            ):
-                continue
-            pnl = float(
-                rec.get("net_pnl_usd")
-                or rec.get("realized_pnl_usd")
-                or rec.get("realized_pnl")
-                or rec.get("pnl_usd")
-                or 0.0
-            )
-            fees = float(
-                rec.get("fee_usd")
-                or rec.get("fees_paid_usd")
-                or rec.get("fees_usd")
-                or rec.get("realized_exit_fee")
-                or 0.0
-            )
-            if pnl > 1e-6:
-                rl_w += 1
-            elif pnl < -1e-6:
-                rl_l += 1
-            rl_pnl += pnl
-            rl_fees += fees
-        col3["cumulative_pure_riskless_live_wins"] = rl_w
-        col3["cumulative_pure_riskless_live_losses"] = rl_l
-        col3["cumulative_pure_riskless_live_net_pnl_usd"] = round(rl_pnl, 6)
-        col3["cumulative_pure_riskless_fees_usd"] = round(rl_fees, 6)
+    closed_summary = portfolio_state.get("closed_positions_summary")
+    if not isinstance(closed_summary, dict):
+        closed_summary = _summarize_closed_pure_riskless_positions(portfolio_state.get("closed_positions"))
+    if isinstance(closed_summary, dict):
+        col3["cumulative_pure_riskless_live_wins"] = int(closed_summary.get("cumulative_pure_riskless_live_wins") or 0)
+        col3["cumulative_pure_riskless_live_losses"] = int(closed_summary.get("cumulative_pure_riskless_live_losses") or 0)
+        col3["cumulative_pure_riskless_live_net_pnl_usd"] = float(closed_summary.get("cumulative_pure_riskless_live_net_pnl_usd") or 0.0)
+        col3["cumulative_pure_riskless_fees_usd"] = float(closed_summary.get("cumulative_pure_riskless_fees_usd") or 0.0)
 
     vm_monthly = 0.0
     vm_daily = 0.0

@@ -36,6 +36,7 @@ logging.basicConfig(
 logger = logging.getLogger("CTFRedemption")
 
 CTF_CONTRACT = "0x4D97DCd97eC945f40cF65F87097ACe5EA0476045"
+POSITION_MANAGER_V2 = "0x006F54F7f9A22e0000CC2AB60031000000ae9fEF"
 CTF_ADAPTER_V2 = "0xAdA100Db00Ca00073811820692005400218FcE1f"
 NEG_RISK_ADAPTER = "0xd91E80cF2E7be2e162c6513ceD06f1dD0dA35296"
 NEG_RISK_ADAPTER_V2 = "0xadA2005600Dec949baf300f4C6120000bDB6eAab"
@@ -62,23 +63,36 @@ def get_token_balance_onchain(funder_address: str, token_id: str) -> Optional[fl
         token_hex = hex(token_int)[2:].zfill(64)
         call_data = f"0x00fdd58e{addr_padded}{token_hex}"
 
-        payload = {
-            "jsonrpc": "2.0",
-            "method": "eth_call",
-            "params": [{"to": CTF_CONTRACT, "data": call_data}, "latest"],
-            "id": 1,
-        }
+        payload = [
+            {
+                "jsonrpc": "2.0",
+                "method": "eth_call",
+                "params": [{"to": CTF_CONTRACT, "data": call_data}, "latest"],
+                "id": 1,
+            },
+            {
+                "jsonrpc": "2.0",
+                "method": "eth_call",
+                "params": [{"to": POSITION_MANAGER_V2, "data": call_data}, "latest"],
+                "id": 2,
+            },
+        ]
         last_err = None
         for rpc_url in POLYGON_RPCS:
             try:
                 response = requests.post(rpc_url, json=payload, timeout=5)
                 response.raise_for_status()
                 resp = response.json()
+                if isinstance(resp, list):
+                    bals = []
+                    for item in resp:
+                        if not isinstance(item, dict) or item.get("error") or not isinstance(item.get("result"), str):
+                            raise RuntimeError(f"Invalid batch eth_call item: {item}")
+                        bals.append(int(item["result"], 16) / 1e6)
+                    return max(bals) if bals else 0.0
                 if resp.get("error") or not isinstance(resp.get("result"), str):
                     raise RuntimeError(f"Invalid eth_call response: {resp}")
-                result_hex = resp["result"]
-                raw_balance = int(result_hex, 16)
-                return raw_balance / 1e6
+                return int(resp["result"], 16) / 1e6
             except Exception as rpc_e:
                 last_err = rpc_e
         raise RuntimeError(f"All Polygon RPCs failed: {last_err}")

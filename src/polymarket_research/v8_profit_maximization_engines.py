@@ -783,6 +783,7 @@ def check_v8_market_safety_guard(
     return True, "OK"
 
 
+
 def compute_v8_reconciled_concentration_cap_usd(
     reconciled_nav_usd: float,
     *,
@@ -842,6 +843,7 @@ def verify_same_oracle_compatibility(
     if not ora_a or not ora_b or ora_a != ora_b:
         return False, f"ORACLE_MISMATCH:{ora_a}!={ora_b}"
     return True, "OK"
+
 
 
 _HEX64_RE = re.compile(r"^0x[0-9a-fA-F]{64}$")
@@ -919,6 +921,7 @@ def verify_closed_intact_negrisk_slate(
         if lbl_l in {"other", "others", "field", "none of the above", "any other"} or lbl_l.startswith("placeholder"):
             return False, f"IMPLICIT_OTHER_OR_PLACEHOLDER_BLOCKED:{o.label}"
     return True, "OK"
+
 
 
 # ============================================================================
@@ -1613,6 +1616,7 @@ def passes_lp2a_fortress_calm_hard_gate(
     """
     if not strict_calm_mode:
         return True, "OK"
+
     has_wall = (
         min_bid_wall_3c_shares is not None
         and not isinstance(min_bid_wall_3c_shares, bool)
@@ -1729,6 +1733,345 @@ def passes_lp2a_fortress_calm_hard_gate(
                 return False, f"LP2A_FORTRESS_HIGH_FEE_ACTIVE_LOW_POOL:{_fr_gate:.4f}:{_dp_hf:.1f}"
 
     return True, "OK"
+
+
+def evaluate_lp2a_inventory_bleed_shield(
+    yes_book: Optional[V8NormalizedBook],
+    no_book: Optional[V8NormalizedBook],
+    *,
+    bid_yes_px: float,
+    bid_no_px: float,
+    shares: float,
+    fee_spec: FeeScheduleSpec,
+    neg_risk: bool = False,
+    volume_24hr: Optional[float] = None,
+    volume_1wk: Optional[float] = None,
+    market_liquidity_usd: Optional[float] = None,
+    one_hour_price_change: Optional[float] = None,
+    one_day_price_change: Optional[float] = None,
+    one_week_price_change: Optional[float] = None,
+    rolling_1h_mid_range: Optional[float] = None,
+    is_l1_join: bool = False,
+    block_negrisk_markets: bool = False,
+    block_fee5_negrisk: bool = True,
+    max_fee5_vol_eff_usd: float = 600.0,
+    min_ahead_shares: float = 100.0,
+    min_shield_days: float = 0.15,
+    max_4x_sweep_drop: float = 0.035,
+    max_1h_price_change: float = 0.015,
+    max_1d_price_change: float = 0.030,
+    max_1w_price_change: float = 0.080,
+    max_rolling_1h_range: float = 0.025,
+    negrisk_min_liquidity_usd: float = 5000.0,
+    negrisk_max_1w_price_change: float = 0.050,
+    for_entry: bool = True,
+) -> Tuple[bool, str, Dict[str, float]]:
+    """
+    Canonical `LP_2A` Inventory-Bleed Structural Shield (v14.1):
+      Eliminates the 4 empirically proven root causes of LP rewards inventory bleed:
+        1. Fee x NegRisk toxicity (`5%`-fee NegRisk = 59.5% of post-Nov-25 live bleed; NegRisk = 81% of
+           shadow bleed due to atomic cross-outcome `NegRiskAdapter` sweeps).
+        2. Active trend/news repricing (`|d1h|`, `|d1d|`, `|d1w|`, live rolling 1h mid range, and effective
+           turnover `max(vol_24hr, vol_1wk / 7)` catching hidden weekly churn).
+        3. Unshielded front-of-book exposure (`ahead_shares` strictly above our bid & `shield_days`
+           = `ahead_usd / max($100, vol_eff)` — NOT total `wall_3c` which includes bids behind us).
+        4. Post-sweep air-pocket cliffs (`4 * shares` strict-below-bid L2 walk drop <= `max_4x_sweep_drop`).
+    """
+    metrics: Dict[str, float] = {
+        "y_ahead_sh": 0.0,
+        "n_ahead_sh": 0.0,
+        "min_ahead_sh": 0.0,
+        "min_ahead_usd": 0.0,
+        "vol_eff_usd": 0.0,
+        "shield_days": 0.0,
+        "max_sweep_4x_drop": 1.0,
+    }
+    if yes_book is None or no_book is None:
+        return False, "LP2A_BLEED_SHIELD_NO_BOOK", metrics
+
+    q_f = max(5.0, _safe_finite_float(shares, 20.0))
+    by_f = _safe_finite_float(bid_yes_px, 0.0)
+    bn_f = _safe_finite_float(bid_no_px, 0.0)
+    if not (0.01 <= by_f <= 0.99 and 0.01 <= bn_f <= 0.99):
+        return False, "LP2A_BLEED_SHIELD_INVALID_BIDS", metrics
+
+    fr = max(0.0, _safe_finite_float(getattr(fee_spec, "rate", 0.0), 0.0)) if getattr(fee_spec, "fees_enabled", False) else 0.0
+    v24 = max(0.0, _safe_finite_float(volume_24hr, 0.0)) if volume_24hr is not None else 0.0
+    v1w = max(0.0, _safe_finite_float(volume_1wk, 0.0)) if volume_1wk is not None else 0.0
+    vol_eff = max(v24, v1w / 7.0)
+    metrics["vol_eff_usd"] = round(vol_eff, 2)
+
+    # 1. Fee x NegRisk Structural Toxicity Gate
+    if bool(neg_risk):
+        if bool(block_negrisk_markets):
+            return False, "LP2A_BLEED_SHIELD_NEGRISK_BLOCKED", metrics
+        if bool(block_fee5_negrisk) and fr >= 0.04 - 1e-9:
+            return False, f"LP2A_BLEED_SHIELD_FEE5_NEGRISK:{fr:.4f}", metrics
+        if market_liquidity_usd is not None:
+            liq_f = _safe_finite_float(market_liquidity_usd, -1.0)
+            if 0.0 <= liq_f < float(negrisk_min_liquidity_usd) - 1e-6:
+                return False, f"LP2A_BLEED_SHIELD_NEGRISK_THIN_LIQ:{liq_f:.0f}", metrics
+    if fr >= 0.04 - 1e-9 and (volume_24hr is not None or volume_1wk is not None):
+        _eff_fee5_cap = float(max_fee5_vol_eff_usd) * (1.0 if bool(for_entry) else 1.5)
+        if vol_eff > _eff_fee5_cap + 1e-6:
+            return False, f"LP2A_BLEED_SHIELD_FEE5_ACTIVE:{fr:.4f}:{vol_eff:.0f}", metrics
+
+    # 2. Realized Price-Stability Gate (blocks trending / news-repricing regimes)
+    _hyst = 1.0 if bool(for_entry) else 1.35
+    if one_hour_price_change is not None and not isinstance(one_hour_price_change, bool):
+        d1h = abs(_safe_finite_float(one_hour_price_change, 0.0))
+        if d1h >= float(max_1h_price_change) * _hyst - 1e-9:
+            return False, f"LP2A_BLEED_SHIELD_UNSTABLE_1H:{d1h:.4f}", metrics
+    if one_day_price_change is not None and not isinstance(one_day_price_change, bool):
+        d1d = abs(_safe_finite_float(one_day_price_change, 0.0))
+        if d1d >= float(max_1d_price_change) * _hyst - 1e-9:
+            return False, f"LP2A_BLEED_SHIELD_UNSTABLE_1D:{d1d:.4f}", metrics
+    if one_week_price_change is not None and not isinstance(one_week_price_change, bool):
+        d1w = abs(_safe_finite_float(one_week_price_change, 0.0))
+        _d1w_lim = min(float(max_1w_price_change), float(negrisk_max_1w_price_change)) if bool(neg_risk) else float(max_1w_price_change)
+        if d1w >= _d1w_lim * _hyst - 1e-9:
+            return False, f"LP2A_BLEED_SHIELD_UNSTABLE_1W:{d1w:.4f}", metrics
+    if rolling_1h_mid_range is not None and not isinstance(rolling_1h_mid_range, bool):
+        r1h = abs(_safe_finite_float(rolling_1h_mid_range, 0.0))
+        if r1h >= float(max_rolling_1h_range) - 1e-9:
+            return False, f"LP2A_BLEED_SHIELD_ROLLING_1H_DRIFT:{r1h:.4f}", metrics
+
+    # 3. Strict Front-Shield Queue Depth Gate (external depth strictly ahead of our bid, or >= bid on L1-join)
+    def _ahead_stats(bk: V8NormalizedBook, b_px: float) -> Tuple[float, float]:
+        sh_tot = 0.0
+        usd_tot = 0.0
+        for lvl in (bk.bids or ()):
+            px = float(lvl[0]) if isinstance(lvl, (tuple, list)) else float(lvl.price)
+            sz = max(0.0, float(lvl[1]) if isinstance(lvl, (tuple, list)) else float(lvl.size))
+            if (px >= b_px - 1e-6) if is_l1_join else (px > b_px + 1e-6):
+                sh_tot += sz
+                usd_tot += px * sz
+        return sh_tot, usd_tot
+
+    y_ah_sh, y_ah_usd = _ahead_stats(yes_book, by_f)
+    n_ah_sh, n_ah_usd = _ahead_stats(no_book, bn_f)
+    min_ah_sh = min(y_ah_sh, n_ah_sh)
+    min_ah_usd = min(y_ah_usd, n_ah_usd)
+    shield_days = min_ah_usd / max(100.0, vol_eff)
+    metrics["y_ahead_sh"] = round(y_ah_sh, 2)
+    metrics["n_ahead_sh"] = round(n_ah_sh, 2)
+    metrics["min_ahead_sh"] = round(min_ah_sh, 2)
+    metrics["min_ahead_usd"] = round(min_ah_usd, 2)
+    metrics["shield_days"] = round(shield_days, 4)
+
+    _nr_mult = 2.0 if bool(neg_risk) else 1.0
+    _req_ah_sh = (
+        max(300.0, float(min_ahead_shares) * _nr_mult, 4.0 * q_f)
+        if is_l1_join
+        else max(float(min_ahead_shares) * _nr_mult, 4.0 * q_f)
+    )
+    if not bool(for_entry):
+        _req_ah_sh = max(50.0, 0.50 * _req_ah_sh, 2.0 * q_f)
+    if min_ah_sh + 1e-6 < _req_ah_sh:
+        return False, f"LP2A_BLEED_SHIELD_THIN_FRONT_QUEUE:{min_ah_sh:.1f}<{_req_ah_sh:.1f}", metrics
+
+    _req_sh_days = float(min_shield_days) * _nr_mult * (1.0 if bool(for_entry) else 0.50)
+    if (volume_24hr is not None or volume_1wk is not None) and min_ah_sh < 500.0 - 1e-6 and shield_days + 1e-9 < _req_sh_days:
+        return False, f"LP2A_BLEED_SHIELD_LOW_SHIELD_DAYS:{shield_days:.3f}<{_req_sh_days:.3f}", metrics
+
+    # 4. Post-Sweep Air-Pocket Immunity Gate (4x-clip L2 sweep strictly below our bid on BOTH sides)
+    _walk_q = 4.0 * q_f
+    _uy = walk_l2_sell_proceeds_for_shares(strip_l2_bids_above_price(yes_book, by_f, strict_below=True), _walk_q, fee_spec)
+    _un = walk_l2_sell_proceeds_for_shares(strip_l2_bids_above_price(no_book, bn_f, strict_below=True), _walk_q, fee_spec)
+    if _uy is None or _un is None:
+        return False, "LP2A_BLEED_SHIELD_AIR_POCKET_4X_DEPTH", metrics
+    drop_y = max(0.0, by_f - (_uy[0] / _walk_q))
+    drop_n = max(0.0, bn_f - (_un[0] / _walk_q))
+    max_swp = max(drop_y, drop_n)
+    metrics["max_sweep_4x_drop"] = round(max_swp, 6)
+    _eff_max_swp = float(max_4x_sweep_drop) * (0.80 if bool(neg_risk) else 1.0) * (1.0 if bool(for_entry) else 1.35)
+    if max_swp > _eff_max_swp + 1e-9:
+        return False, f"LP2A_BLEED_SHIELD_AIR_POCKET_SWEEP:{max_swp:.4f}>{_eff_max_swp:.4f}", metrics
+
+    return True, "OK", metrics
+
+
+def decide_lp2a_post_fill_inventory_action(
+    *,
+    fill_px: float,
+    shares: float,
+    best_bid: Optional[float],
+    best_ask: Optional[float],
+    tick_size: float = 0.01,
+    fee_rate: float = 0.0,
+    fee_exponent: float = 1.0,
+    elapsed_sec: float = 0.0,
+    max_scratch_ps: float = 0.025,
+    max_scratch_usd: float = 1.00,
+    prev_recovery_ask_px: float = 0.0,
+    vacuum_spread_threshold: float = 0.040,
+    vacuum_bid_drop_threshold: float = 0.035,
+    tight_reprice_cut_drop: float = 0.020,
+    calm_passive_wait_sec: float = 45.0,
+    high_fee_passive_wait_sec: float = 180.0,
+    vacuum_hold_be_sec: float = 180.0,
+    vacuum_max_workout_sec: float = 900.0,
+) -> Dict[str, Any]:
+    """
+    Canonical Spread-Gated Two-Regime Post-Fill Inventory Exit Machine (v14.1):
+      Cleanly separates TEMPORARY POST-SWEEP LIQUIDITY VACUUMS (`best_bid` plunged while `best_ask`
+      stayed near `fill_px` -> wide spread >= 4c) from CONFIRMED TIGHT-BOOK REPRICINGS (`best_bid`
+      and `best_ask` moved down together -> spread <= 3.5c):
+        1. `INSTANT_BE_OR_PROFIT_UNWIND`: live net bid after taker fee >= `fill_px` -> exit immediately.
+        2. `VACUUM_PASSIVE_WORKOUT` (`allow_taker_unwind=False`): NEVER panic-dump into a post-sweep
+           air pocket! Rest a `0%`-fee `postOnly` maker `SELL` inside the spread (continuing to earn
+           `Q_two / 3` LP rewards) until competing LP bots refill and spread compresses, stepping
+           monotonically toward live mid after `vacuum_hold_be_sec`.
+        3. `CALM_TIGHT_PASSIVE_BOUNCE` (`allow_taker_unwind=False`): on calm `<= 1.5c` fills on a tight
+           book, work a `0%`-fee `postOnly` maker `SELL` near `fill_px` for `45s` (`180s` on `>= 4%` fee)
+           to recover at `$0` / `+1c` without paying spread + taker fee.
+        4. `CONFIRMED_TIGHT_REPRICING_CUT` (`allow_taker_unwind=True`): when real two-sided liquidity is
+           intact (`spread <= 3.5c`) and price genuinely repriced `>= 2.0c` (or bounce window elapsed),
+           cut cleanly via bounded FOK/FAK before genuine trend drift compounds to `-15c..-35c`.
+    """
+    tk = max(0.001, _safe_finite_float(tick_size, 0.01))
+    fp = max(tk, min(1.0 - tk, _safe_finite_float(fill_px, 0.50)))
+    q = max(1.0, _safe_finite_float(shares, 20.0))
+    fr = max(0.0, _safe_finite_float(fee_rate, 0.0))
+    fe = max(0.5, _safe_finite_float(fee_exponent, 1.0))
+    age = max(0.0, _safe_finite_float(elapsed_sec, 0.0))
+    bb = _safe_finite_float(best_bid, -1.0) if best_bid is not None else -1.0
+    ba = _safe_finite_float(best_ask, -1.0) if best_ask is not None else -1.0
+    if not (0.0 < bb < 1.0):
+        bb = -1.0
+    if not (0.0 < ba < 1.0):
+        ba = -1.0
+
+    def _q_floor(px: float) -> float:
+        return round(max(tk, min(1.0 - tk, math.floor((px + 1e-9) / tk) * tk)), 4)
+
+    def _q_ceil(px: float) -> float:
+        return round(max(tk, min(1.0 - tk, math.ceil((px - 1e-9) / tk) * tk)), 4)
+
+    # 0. Missing bid -> never cross at $0; rest passive SELL below best_ask if ask exists
+    if bb <= 0.0:
+        target_ask = _q_floor(min(ba - tk, fp)) if ba > tk else _q_ceil(fp)
+        return {
+            "action": "VACUUM_PASSIVE_WORKOUT",
+            "allow_taker_unwind": False,
+            "is_vacuum": True,
+            "reason": "MISSING_BID_VACUUM",
+            "target_maker_ask_px": target_ask,
+            "taker_min_px": 0.0,
+            "spread_now": 1.0,
+            "bid_drop": fp,
+        }
+
+    eff_ba = ba if (ba > bb + 1e-9) else min(1.0 - tk, round(bb + tk, 4))
+    spread_now = round(max(0.0, eff_ba - bb), 6)
+    mid_now = round(0.5 * (bb + eff_ba), 6)
+    bid_drop = round(fp - bb, 6)
+    ask_drop = round(fp - eff_ba, 6)
+    fee_ps_at_bid = (fr * ((bb * (1.0 - bb)) ** fe)) if fr > 0.0 else 0.0
+    net_bid_ps = round(bb - fee_ps_at_bid, 6)
+
+    # 1. Instant breakeven or profitable unwind (net of exact taker fee!)
+    if net_bid_ps >= fp - 1e-6:
+        return {
+            "action": "INSTANT_BE_OR_PROFIT_UNWIND",
+            "allow_taker_unwind": True,
+            "is_vacuum": False,
+            "reason": "NET_BID_AT_OR_ABOVE_FILL",
+            "target_maker_ask_px": 0.0,
+            "taker_min_px": _q_floor(bb),
+            "spread_now": spread_now,
+            "bid_drop": bid_drop,
+        }
+
+    # 2. Post-Sweep Liquidity Vacuum Check:
+    # Wide spread (>= 4c) OR bid plunged >= 3.5c while ask stayed within < 3c of fill_px!
+    is_wide_vacuum = bool(
+        spread_now >= float(vacuum_spread_threshold) - 1e-9
+        or (bid_drop >= float(vacuum_bid_drop_threshold) - 1e-9 and ask_drop < 0.030 - 1e-9)
+    )
+    if is_wide_vacuum:
+        # After max workout window, ONLY permit taker cut if spread re-compressed <= 4.5c AND drop <= 6c
+        if (
+            age >= float(vacuum_max_workout_sec)
+            and spread_now <= 0.045 + 1e-9
+            and bb >= max(0.05, fp - 0.060) - 1e-9
+        ):
+            return {
+                "action": "CONFIRMED_TIGHT_REPRICING_CUT",
+                "allow_taker_unwind": True,
+                "is_vacuum": False,
+                "reason": "VACUUM_RECOMPRESSED_TIMEOUT_CUT",
+                "target_maker_ask_px": 0.0,
+                "taker_min_px": _q_floor(max(tk, bb - tk)),
+                "spread_now": spread_now,
+                "bid_drop": bid_drop,
+            }
+        # Otherwise NEVER panic-dump into a wide air pocket: work a 0%-fee postOnly maker SELL inside spread
+        comp_under = _q_floor(eff_ba - tk)
+        if age < float(vacuum_hold_be_sec):
+            raw_ask = min(comp_under, _q_ceil(fp))
+            raw_ask = max(raw_ask, _q_floor(max(bb + tk, fp - 0.025)))
+        elif age < float(vacuum_max_workout_sec):
+            frac = min(1.0, (age - float(vacuum_hold_be_sec)) / max(60.0, float(vacuum_max_workout_sec) - float(vacuum_hold_be_sec)))
+            anchor_p = fp * (1.0 - frac) + max(mid_now, bb + tk) * frac
+            raw_ask = min(comp_under, _q_floor(anchor_p))
+        else:
+            raw_ask = _q_floor(bb + tk)
+        target_ask = max(_q_ceil(bb + tk), min(_q_floor(1.0 - tk), raw_ask))
+        if prev_recovery_ask_px > 0.0:
+            target_ask = min(target_ask, round(prev_recovery_ask_px, 4))
+            target_ask = max(_q_ceil(bb + tk), target_ask)
+        return {
+            "action": "VACUUM_PASSIVE_WORKOUT",
+            "allow_taker_unwind": False,
+            "is_vacuum": True,
+            "reason": f"WIDE_VACUUM_SPREAD_{spread_now*100:.1f}C",
+            "target_maker_ask_px": round(target_ask, 4),
+            "taker_min_px": 0.0,
+            "spread_now": spread_now,
+            "bid_drop": bid_drop,
+        }
+
+    # 3. Intact Tight Book (`spread_now < 4c`):
+    # Calm <= 1.5c fill -> 0%-fee passive bounce window (45s on 0-1% fee; 180s on >=4% fee)
+    eff_wait = float(high_fee_passive_wait_sec) if fr >= 0.04 - 1e-9 else float(calm_passive_wait_sec)
+    eff_cut_drop = max(0.015, min(float(max_scratch_ps), float(tight_reprice_cut_drop)))
+    unreal_loss = max(0.0, (fp - net_bid_ps) * q)
+    if (
+        bid_drop < eff_cut_drop - 1e-9
+        and unreal_loss < max(0.25, float(max_scratch_usd)) - 1e-6
+        and age < eff_wait
+    ):
+        comp_under = _q_floor(eff_ba - tk) if eff_ba > bb + tk + 1e-9 else _q_ceil(bb + tk)
+        target_ask = max(_q_ceil(bb + tk), min(comp_under, _q_ceil(fp)))
+        if prev_recovery_ask_px > 0.0:
+            target_ask = max(_q_ceil(bb + tk), min(target_ask, round(prev_recovery_ask_px, 4)))
+        return {
+            "action": "CALM_TIGHT_PASSIVE_BOUNCE",
+            "allow_taker_unwind": False,
+            "is_vacuum": False,
+            "reason": f"TIGHT_BOUNCE_WINDOW_{age:.0f}S",
+            "target_maker_ask_px": round(target_ask, 4),
+            "taker_min_px": 0.0,
+            "spread_now": spread_now,
+            "bid_drop": bid_drop,
+        }
+
+    # 4. Confirmed Tight-Book Repricing or Bounce Window Elapsed -> Clean Bounded Taker Cut!
+    return {
+        "action": "CONFIRMED_TIGHT_REPRICING_CUT",
+        "allow_taker_unwind": True,
+        "is_vacuum": False,
+        "reason": (
+            f"TIGHT_REPRICE_DROP_{bid_drop*100:.1f}C"
+            if bid_drop >= eff_cut_drop - 1e-9
+            else f"TIGHT_BOUNCE_TIMEOUT_{age:.0f}S"
+        ),
+        "target_maker_ask_px": 0.0,
+        "taker_min_px": _q_floor(max(tk, bb - tk)),
+        "spread_now": spread_now,
+        "bid_drop": bid_drop,
+    }
 
 
 def compute_lp2a_dynamic_p_fill_scratch(
@@ -2108,6 +2451,13 @@ def evaluate_lp_reward_and_rebate_market(
     tte_hours: Optional[float] = None,
     use_adjusted_midpoint_and_tight_ub: bool = False,
     allow_bid_sum_up_to_099: bool = False,
+    enable_inventory_bleed_shield: bool = False,
+    neg_risk: bool = False,
+    volume_1wk: Optional[float] = None,
+    one_hour_price_change: Optional[float] = None,
+    one_day_price_change: Optional[float] = None,
+    one_week_price_change: Optional[float] = None,
+    bleed_shield_cfg: Optional[Mapping[str, Any]] = None,
 ) -> Optional[LPRewardEvaluation]:
     """
     Quantifies exact conservative LP reward + Holding reward yield across `$49.12`, `$150`, and `$500`
@@ -2405,6 +2755,20 @@ def evaluate_lp_reward_and_rebate_market(
             return cache_d[bid_px]
 
         _max_bid_sum_opt = 0.9901 if (allow_bid_sum_up_to_099 and q_mode_u == "DUAL_BUY" and _beh_ticks_eff == 0) else 0.98
+        _use_bleed_shield_opt = bool(enable_inventory_bleed_shield and q_mode_u == "DUAL_BUY")
+        _bs_cfg = bleed_shield_cfg if isinstance(bleed_shield_cfg, Mapping) else {}
+        _bs_min_ah = max(20.0, _safe_finite_float(_bs_cfg.get("v8_lp_2a_min_ahead_shares"), 100.0))
+        _bs_min_shd = max(0.0, _safe_finite_float(_bs_cfg.get("v8_lp_2a_min_shield_days"), 0.15))
+        _bs_max_swp = max(0.01, _safe_finite_float(_bs_cfg.get("v8_lp_2a_max_4x_sweep_drop"), 0.035))
+        _bs_blk_nr = bool(_bs_cfg.get("v8_lp_2a_block_negrisk_markets", False))
+        _bs_blk_f5nr = bool(_bs_cfg.get("v8_lp_2a_block_fee5_negrisk", True))
+        _bs_max_f5v = max(0.0, _safe_finite_float(_bs_cfg.get("v8_lp_2a_max_fee5_vol_eff_usd"), 600.0))
+        _bs_max_1h = max(0.005, _safe_finite_float(_bs_cfg.get("v8_lp_2a_max_1h_price_change"), 0.015))
+        _bs_max_1d = max(0.005, _safe_finite_float(_bs_cfg.get("v8_lp_2a_max_1d_price_change"), 0.030))
+        _bs_max_1w = max(0.010, _safe_finite_float(_bs_cfg.get("v8_lp_2a_max_1w_price_change"), 0.080))
+        _bs_nr_liq = max(1000.0, _safe_finite_float(_bs_cfg.get("v8_lp_2a_negrisk_min_liquidity_usd"), 5000.0))
+        _bs_nr_1w = max(0.010, _safe_finite_float(_bs_cfg.get("v8_lp_2a_negrisk_max_1w_price_change"), 0.050))
+        _fr_ev_opt = float(fee_spec.rate) if getattr(fee_spec, "fees_enabled", False) else 0.0
         for by_c, by_l1 in by_cands:
             ay_from_bn_lim = round(1.0 - (yes_bb + tk_yes), 4) if (q_mode_u == "SPLIT_SELL" and yes_bb is not None) else 0.99
             unw_y_c = _post_fill_unw_ps(yes_book, by_c, _db_unw_y_cache) if q_mode_u == "DUAL_BUY" else unw_y_ps
@@ -2433,13 +2797,51 @@ def evaluate_lp_reward_and_rebate_market(
                     continue
                 lp_day_c = float(daily_pool_usd) * (qm_c / max(qm_c, q_pool_ub + qm_c))
                 both_l1 = bool(by_l1 and bn_l1)
-                s_min_c = min(sy_c, sn_c)
-                p_fill_est = (0.10 if both_l1 else 0.30) * max(0.15, (v - s_min_c) / max(v, 1e-4))
-                ev_c = lp_day_c - (p_fill_est * max(0.0, -w1_c) * min_sz)
-                if _step_in_active:
-                    key_t: Tuple[Any, ...] = (round(ev_c, 6), 1 if both_l1 else 0, round(w1_c, 6), round(qm_c, 6))
+                if _use_bleed_shield_opt:
+                    _bs_ok, _, _bs_m = evaluate_lp2a_inventory_bleed_shield(
+                        yes_book,
+                        no_book,
+                        bid_yes_px=by_c,
+                        bid_no_px=bn_c,
+                        shares=min_sz,
+                        fee_spec=fee_spec,
+                        neg_risk=bool(neg_risk),
+                        volume_24hr=vol24_val,
+                        volume_1wk=volume_1wk,
+                        market_liquidity_usd=liq_clean,
+                        one_hour_price_change=one_hour_price_change,
+                        one_day_price_change=one_day_price_change,
+                        one_week_price_change=one_week_price_change,
+                        is_l1_join=bool(allow_bid_sum_up_to_099 and _beh_ticks_eff == 0),
+                        block_negrisk_markets=_bs_blk_nr,
+                        block_fee5_negrisk=_bs_blk_f5nr,
+                        max_fee5_vol_eff_usd=_bs_max_f5v,
+                        min_ahead_shares=_bs_min_ah,
+                        min_shield_days=_bs_min_shd,
+                        max_4x_sweep_drop=_bs_max_swp,
+                        max_1h_price_change=_bs_max_1h,
+                        max_1d_price_change=_bs_max_1d,
+                        max_1w_price_change=_bs_max_1w,
+                        negrisk_min_liquidity_usd=_bs_nr_liq,
+                        negrisk_max_1w_price_change=_bs_nr_1w,
+                        for_entry=True,
+                    )
+                    if not _bs_ok:
+                        continue
+                    _sh_d_c = max(0.05, float(_bs_m.get("shield_days") or 0.05))
+                    _swp_c = float(_bs_m.get("max_sweep_4x_drop") or 0.035)
+                    _lam_c = min(0.50, (0.025 / _sh_d_c) * (1.4 if bool(neg_risk) else 1.0))
+                    _fee_ps_c = _fr_ev_opt * ((mid * (1.0 - mid)) ** float(getattr(fee_spec, "exponent", 1.0)))
+                    _ev_net_c = (0.60 * lp_day_c) - (_lam_c * min_sz * (0.012 + _fee_ps_c + 0.35 * _swp_c))
+                    key_t = (1 if both_l1 else 0, round(_ev_net_c, 6), round(-_swp_c, 6), round(qm_c, 6))
                 else:
-                    key_t = (1 if both_l1 else 0, round(ev_c, 6), round(w1_c, 6), round(qm_c, 6))
+                    s_min_c = min(sy_c, sn_c)
+                    p_fill_est = (0.10 if both_l1 else 0.30) * max(0.15, (v - s_min_c) / max(v, 1e-4))
+                    ev_c = lp_day_c - (p_fill_est * max(0.0, -w1_c) * min_sz)
+                    if _step_in_active:
+                        key_t = (round(ev_c, 6), 1 if both_l1 else 0, round(w1_c, 6), round(qm_c, 6))
+                    else:
+                        key_t = (1 if both_l1 else 0, round(ev_c, 6), round(w1_c, 6), round(qm_c, 6))
                 if best_score_tuple is None or key_t > best_score_tuple:
                     best_score_tuple = key_t
                     best_pair = (by_c, bn_c, ay_c, an_c)
@@ -2447,7 +2849,7 @@ def evaluate_lp_reward_and_rebate_market(
         if best_pair is not None:
             bid_yes_px, bid_no_px, ask_yes_px, ask_no_px = best_pair
             found_tight_opt = True
-        elif _beh_ticks_eff >= 1:
+        elif _beh_ticks_eff >= 1 or _use_bleed_shield_opt:
             return None
 
     if not found_tight_opt:
@@ -5351,9 +5753,24 @@ async def _a124__scan_frontier_v3_sleeves(self: Any, opps_out: List[Dict[str, An
                 if not bka_c or not bkb_c:
                     continue
                 if float(cbx["box_cost_net"]) > 0.992:
+                    from src.polymarket_research.holistic_strategy_governance import GLOBAL_GOVERNANCE_MANAGER as _ggm_cal
+
+                    _cal_xm_max_fee = max(
+                        0.0,
+                        min(
+                            0.075,
+                            float(
+                                _ggm_cal.snapshot.get("riskless_boxes", {}).get(
+                                    "xm_passive_maker_max_hedge_fee_rate", 0.075
+                                )
+                                or 0.0
+                            ),
+                        ),
+                    )
+                    _cal_max_fr = max(float(la_c.get("fee_rate", 0.0)), float(lb_c.get("fee_rate", 0.0)))
                     if (
                         float(cbx["box_cost_net"]) <= 1.15
-                        and max(float(la_c.get("fee_rate", 0.0)), float(lb_c.get("fee_rate", 0.0))) == 0.0
+                        and _cal_max_fr <= (_cal_xm_max_fee + 1e-9)
                         and la_c.get("market_id") != lb_c.get("market_id")
                         and (float(cbx.get("early_leg_close_ts") or cbx["close_ts"]) - now) >= 65.0
                     ):
@@ -5386,7 +5803,7 @@ async def _a124__scan_frontier_v3_sleeves(self: Any, opps_out: List[Dict[str, An
                                 now_ts=now,
                                 prefetched_books=cal_bks,
                             )
-                        if float(cbx["box_cost_net"]) <= 1.035:
+                        if float(cbx["box_cost_net"]) <= 1.035 and _cal_max_fr == 0.0:
                             self.post_zero_fee_maker_anchor_box(
                                 "CAL1_LADDER",
                                 "MACRO",

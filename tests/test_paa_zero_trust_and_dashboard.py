@@ -506,6 +506,18 @@ def test_auto_redeemed_winner_reconciliation_flat_merges_and_live_order_latency(
                 "entry_time_utc": "2026-11-05T02:10:00+00:00",
                 "settled_at_utc": "2026-11-05T02:15:00+00:00",
             },
+            {
+                "trade_id": "BOND2_LIVE_SPORTS_WIN_1",
+                "sleeve": "BOND2_MOOV2_WHITELIST_FINAL_HOUR_CARRY",
+                "entry_shares": 10.0,
+                "notional_usd": 9.96,
+                "fee_usd": 0.0,
+                "net_pnl_usd": 0.04,
+                "won": True,
+                "close_reason": "HTM_PASSIVE_MAKER_RECYCLE_FILLED",
+                "entry_time_utc": "2026-11-05T02:20:00+00:00",
+                "settled_at_utc": "2026-11-05T02:25:00+00:00",
+            },
         ],
     }
     (data_dir / "live_harvester_state.json").write_text(json.dumps(state_payload), encoding="utf-8")
@@ -533,6 +545,7 @@ def test_auto_redeemed_winner_reconciliation_flat_merges_and_live_order_latency(
     accountant = PAAAccountant(db, budget, data_dir=data_dir, autonomy_cfg=cfg)
     snap = accountant.measure_and_record(live_rpc_check=False, ledger_override=ledger, state_override=state_payload)
     rl = snap["riskless_metrics"]
+    assert "D1_SAME_ORACLE_DOMINANCE_BOX" in rl["paused_riskless_sleeves"]
     assert rl["pure_riskless_live_wins"] == 2
     assert rl["pure_riskless_live_losses"] == 0
     assert rl["pure_riskless_flat_merges"] == 1

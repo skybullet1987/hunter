@@ -1182,20 +1182,33 @@ class TestV560FillRateAndProfitGrowth(unittest.TestCase):
                     max_concurrent=6,
                     allow_cli_concurrency=True,
                 )
-                h.dry_run = False  # Exercise real non-dry-run Seed equity ($75 < $95 -> 24h max_lockup_hours)
+                h.dry_run = False  # Exercise real non-dry-run Seed equity ($75 < $95) with PCL-040 168h deterministic zero-fee horizon
                 h._last_known_collateral = 75.0
                 h.executor.get_market_book = lambda tid: books.get(tid, {"asks": [], "bids": []})
                 h.executor.invalidate_collateral_cache = lambda: None
                 h.executor.release_inventory = lambda tid, sh: None
 
-                # (a) 48-hour lockup on $75 Seed equity (> 24h tier horizon) MUST be rejected!
-                slow_m1 = dict(base_m1_cand, expiry_ts=now_ts + 48.0 * 3600.0)
+                # (a) Lockup exceeding deterministic_zero_fee_box_max_lockup_hours (PCL-040: 168.0h) MUST be rejected!
+                from src.polymarket_research.holistic_strategy_governance import (
+                    GLOBAL_GOVERNANCE_MANAGER,
+                    get_unleashed_v5_tier_profile,
+                )
+
+                rb_nr = (
+                    (GLOBAL_GOVERNANCE_MANAGER.snapshot.get("riskless_boxes") or {})
+                    if isinstance(GLOBAL_GOVERNANCE_MANAGER.snapshot, dict)
+                    else {}
+                )
+                det_m1_h = float(rb_nr.get("deterministic_zero_fee_box_max_lockup_hours", 168.0) or 168.0)
+                self.assertAlmostEqual(det_m1_h, 168.0, places=1)
+                max_m1_h = max(float(get_unleashed_v5_tier_profile(75.0)["max_lockup_hours"]), det_m1_h)
+                slow_m1 = dict(base_m1_cand, expiry_ts=now_ts + (max_m1_h + 24.0) * 3600.0)
                 out_slow = finish_nr2_subset_convert_arb(
                     h,
                     slow_m1,
                     sleeve_src="W_PRUNE1_DEAD_NO_BOND",
                     nrm_id="0x" + "aa" * 32,
-                    dedupe_k="NRM1_SLOW_48H",
+                    dedupe_k="NRM1_SLOW_OVER_168H",
                     retry_cd={},
                     budget=15.0,
                     fee_bips=0,
@@ -1204,6 +1217,7 @@ class TestV560FillRateAndProfitGrowth(unittest.TestCase):
                 )
                 self.assertFalse(out_slow["executed"])
                 self.assertIn("LOW_CAPITAL_VELOCITY_LONG_TTE", str(out_slow["reason"]))
+                self.assertIn(f">{max_m1_h:.1f}h", str(out_slow["reason"]))
 
                 # (b) Complete-set fallback (`held_guaranteed_complete_set=True`) consolidates 3 surviving YES legs
                 #     into ONE winning MULTI_LEG_BUNDLE box (`+$0.30`, `won=True`, `0` forensic losses)!

@@ -18,6 +18,7 @@ import unittest
 from scripts.barbell_shadow_arena import (
     BarbellShadowArena,
     BarbellShadowIsolationError,
+    _slim_gamma_event,
     assert_public_readonly_url,
     assert_safe_output_path,
     match_xtracker_window,
@@ -169,14 +170,22 @@ class TestWaveBBarbellShadowArena(unittest.TestCase):
                 volume_usd=50000.0, fees_enabled=True, fee_type="sports_fees_v3",
             )
         )
-        # PAUSE or PREGAME with +6c edge triggers taker HOLD
+        # PAUSE (halftime) MUST be blocked per PCL-051 (ESPN comp["odds"][0] is stale pre-game line!)
+        self.assertIsNone(
+            evaluate_t2b_sports_sharp_anchor(
+                market_id="sp1", event_id="NBA_1", question="Lakers win?", team_name="Lakers",
+                p_sharp=0.60, game_state="PAUSE", yes_book=yb, no_book=nb,
+                volume_usd=50000.0, fees_enabled=True, fee_type="sports_fees_v3", nav_usd=1000.0,
+            )
+        )
+        # PREGAME with +6c edge triggers taker HOLD
         res = evaluate_t2b_sports_sharp_anchor(
             market_id="sp1", event_id="NBA_1", question="Lakers win?", team_name="Lakers",
-            p_sharp=0.60, game_state="PAUSE", yes_book=yb, no_book=nb,
+            p_sharp=0.60, game_state="PREGAME", yes_book=yb, no_book=nb,
             volume_usd=50000.0, fees_enabled=True, fee_type="sports_fees_v3", nav_usd=1000.0,
         )
         self.assertIsNotNone(res)
-        self.assertEqual(res["execution_mode"], "PAUSE_HOLD_TAKER")
+        self.assertEqual(res["execution_mode"], "PREGAME_HOLD_TAKER")
         self.assertEqual(res["side"], "YES")
 
     def test_t2c_deribit_iv_ge88c_and_deadline_ladder_rv(self) -> None:
@@ -286,11 +295,18 @@ class TestWaveBBarbellShadowArena(unittest.TestCase):
                 "feeType": "zero_fee", "clobTokenIds": '["tok_y", "tok_n"]', "outcomes": '["Yes", "No"]',
             }]
             books = {"tok_y": _mk_book("tok_y", 0.42, 0.45, sz=80.0), "tok_n": _mk_book("tok_n", 0.45, 0.48, sz=80.0)}
-            res = arena.run_cycle_with_data(
-                now_ts=now, top_events=[], newest_markets=[], disputed_markets=disputed,
-                books=books, deribit_snap={}, espn_games=[], xtracker_windows=[],
-                hrrr_max_c={}, reward_pools={}, clob_delays={},
-            )
+            import scripts.barbell_shadow_arena as _arena_mod
+            # S4A is retired (mirrored binary books make it structurally impossible): no trade by default
+            self.assertTrue(_arena_mod.S4A_RETIRED_STRUCTURAL)
+            _arena_mod.S4A_RETIRED_STRUCTURAL = False  # engine regression path still exercised
+            try:
+                res = arena.run_cycle_with_data(
+                    now_ts=now, top_events=[], newest_markets=[], disputed_markets=disputed,
+                    books=books, deribit_snap={}, espn_games=[], xtracker_windows=[],
+                    hrrr_max_c={}, reward_pools={}, clob_delays={},
+                )
+            finally:
+                _arena_mod.S4A_RETIRED_STRUCTURAL = True
             self.assertEqual(res["cycle"], 1)
             self.assertEqual(len(arena.state["tracks"]["S4A_DISPUTED_COMPLETE_SET_MERGE"]["closed_trades"]), 1)
             self.assertTrue((Path(td) / "BARBELL_SHADOW_SCOREBOARD.md").exists())
@@ -332,6 +348,82 @@ class TestWaveBBarbellShadowArena(unittest.TestCase):
         self.assertIsNotNone(m_2d)
         self.assertEqual(m_2d["count"], 41)
         self.assertIsNone(match_xtracker_window("Elon Musk # tweets November 29 - December 1, 2026?", 1_796_144_399.0, xt_wins))
+
+    def test_slim_gamma_event_and_single_market_dedupe(self) -> None:
+        huge_ev = {
+            "id": "ev1", "title": "Giants vs. Colts", "negRisk": False, "description": "X" * 5000,
+            "markets": (
+                [{"id": "ml1", "question": "Giants vs. Colts", "description": "Y" * 2000}]
+                + [{"id": f"p{i}", "question": f"Player {i} rushing yards > 50"} for i in range(60)]
+            ),
+        }
+        slim = _slim_gamma_event(huge_ev)
+        self.assertEqual(len(slim["markets"]), 1)
+        self.assertNotIn("description", slim)
+        self.assertNotIn("description", slim["markets"][0])
+
+        with tempfile.TemporaryDirectory() as td:
+            arena = BarbellShadowArena(out_dir=Path(td), nav_usd=1000.0)
+            c = {"market_id": "m_dup", "side": "YES", "notional_usd": 20.0, "obi": 0.0}
+            self.assertTrue(arena._open_shadow_position("T2B_SPORTS_SHARP_ANCHOR", "2B_m_dup", c, "tok", 0.5, 100.0))
+            self.assertFalse(arena._open_shadow_position("T2B_SPORTS_SHARP_ANCHOR", "2B_MK_m_dup", c, "tok", 0.5, 101.0))
+
+    def test_t2b_resting_quote_cancels_pre_tipoff_and_s2_zero_fill_merges_at_par(self) -> None:
+        """T2B pre-game passive maker quotes cancel at T-120s (never fill in-play), and S2 0-fill 6h timeouts book $0 merge PnL."""
+        from scripts.barbell_shadow_arena import BarbellShadowArena
+
+        with tempfile.TemporaryDirectory() as td:
+            arena = BarbellShadowArena(out_dir=Path(td), nav_usd=1000.0)
+            now_ts = 1_800_000_000.0
+            # T2B quote whose game starts in 60s (< 120s) MUST cancel even though ask <= limit_px
+            arena.state["tracks"]["T2B_SPORTS_SHARP_ANCHOR"]["resting_quotes"]["2B_Q_tip"] = {
+                "market_id": "m_tip",
+                "side": "YES",
+                "token_id": "tok_tip",
+                "limit_px": 0.55,
+                "notional_usd": 20.0,
+                "opened_ts": now_ts - 600.0,
+                "game_start_ts": now_ts + 60.0,
+            }
+            # S2 quote with 0 filled legs after 6h MUST close at $0.00 complete-set merge (not best_bid loss!)
+            arena.state["tracks"]["S2_NEGRISK_PRESPLIT_YES"]["resting_quotes"]["S2_ZERO"] = {
+                "event_id": "ev_s2_0",
+                "cluster_id": "S2_NR:ev_s2_0",
+                "opened_ts": now_ts - 6.1 * 3600.0,
+                "legs": [
+                    {"token_id": "s2_a", "target_sell_px": 0.40, "initial_bid": 0.30, "filled": False},
+                    {"token_id": "s2_b", "target_sell_px": 0.35, "initial_bid": 0.30, "filled": False},
+                    {"token_id": "s2_c", "target_sell_px": 0.30, "initial_bid": 0.30, "filled": False},
+                ],
+            }
+            # S2 quote with 1/3 partial fill after 6h STILL marks unsold legs to best_bid (true 1-leg adverse skew)
+            arena.state["tracks"]["S2_NEGRISK_PRESPLIT_YES"]["resting_quotes"]["S2_PART"] = {
+                "event_id": "ev_s2_p",
+                "cluster_id": "S2_NR:ev_s2_p",
+                "opened_ts": now_ts - 6.1 * 3600.0,
+                "legs": [
+                    {"token_id": "s2_pa", "target_sell_px": 0.40, "initial_bid": 0.35, "filled": True, "fill_px": 0.40},
+                    {"token_id": "s2_pb", "target_sell_px": 0.35, "initial_bid": 0.25, "filled": False},
+                    {"token_id": "s2_pc", "target_sell_px": 0.30, "initial_bid": 0.25, "filled": False},
+                ],
+            }
+            books = {
+                "tok_tip": L2BookSnapshot("tok_tip", [(0.50, 100.0)], [(0.52, 100.0)], 0.01),
+                "s2_a": L2BookSnapshot("s2_a", [(0.30, 100.0)], [(0.38, 100.0)], 0.01),
+                "s2_b": L2BookSnapshot("s2_b", [(0.30, 100.0)], [(0.34, 100.0)], 0.01),
+                "s2_c": L2BookSnapshot("s2_c", [(0.25, 100.0)], [(0.29, 100.0)], 0.01),
+                "s2_pb": L2BookSnapshot("s2_pb", [(0.25, 100.0)], [(0.34, 100.0)], 0.01),
+                "s2_pc": L2BookSnapshot("s2_pc", [(0.25, 100.0)], [(0.29, 100.0)], 0.01),
+            }
+            arena._process_resting_quotes(books, now_ts)
+            self.assertEqual(arena.state["tracks"]["T2B_SPORTS_SHARP_ANCHOR"]["resting_quotes"], {})
+            self.assertEqual(arena.state["tracks"]["T2B_SPORTS_SHARP_ANCHOR"]["open_positions"], {})
+            s2_closed = {c["event_id"]: c for c in arena.state["tracks"]["S2_NEGRISK_PRESPLIT_YES"]["closed_trades"]}
+            self.assertEqual(s2_closed["ev_s2_0"]["exit_reason"], "S2_6H_ZERO_FILL_MERGE")
+            self.assertEqual(s2_closed["ev_s2_0"]["realized_pnl_usd"], 0.0)
+            self.assertEqual(s2_closed["ev_s2_0"]["realized_pnl_15x_usd"], 0.0)
+            self.assertEqual(s2_closed["ev_s2_p"]["exit_reason"], "S2_6H_PARTIAL_MTM")
+            self.assertAlmostEqual(s2_closed["ev_s2_p"]["realized_pnl_usd"], -1.0, places=4)
 
 
 if __name__ == "__main__":

@@ -1948,6 +1948,42 @@ class Alpha124ShadowDaemon:
         if _bridge_cache_mode and len(self.closed_positions) > 400:
             ev_caches += len(self.closed_positions) - 400
             self.closed_positions = self.closed_positions[-400:]
+        _ov_mkt_ev = self.__dict__.get("_market_order_version_by_id")
+        if isinstance(_ov_mkt_ev, dict) and len(_ov_mkt_ev) > 2048:
+            _exc_ovm = len(_ov_mkt_ev) - 1600
+            for _ok_m in list(_ov_mkt_ev.keys())[:_exc_ovm]:
+                _ov_mkt_ev.pop(_ok_m, None)
+            ev_caches += _exc_ovm
+        _ov_tok_ev = self.__dict__.get("_token_order_version_by_id")
+        if isinstance(_ov_tok_ev, dict) and len(_ov_tok_ev) > 4096:
+            _exc_ovt = len(_ov_tok_ev) - 3200
+            for _ok_t in list(_ov_tok_ev.keys())[:_exc_ovt]:
+                _ov_tok_ev.pop(_ok_t, None)
+            ev_caches += _exc_ovt
+        for _ttl_map_k, _ttl_cap in (("_uma_poly_reject_ids", 1024), ("_uma_poly_disputed_ids", 1024)):
+            _tm_ev = self.__dict__.get(_ttl_map_k)
+            if isinstance(_tm_ev, dict) and _tm_ev:
+                for _tk_e, _tv_e in list(_tm_ev.items()):
+                    if float(_tv_e or 0.0) <= now:
+                        _tm_ev.pop(_tk_e, None)
+                        ev_caches += 1
+                if len(_tm_ev) > _ttl_cap:
+                    _exc_tm = len(_tm_ev) - (_ttl_cap // 2)
+                    for _tk_e in list(_tm_ev.keys())[:_exc_tm]:
+                        _tm_ev.pop(_tk_e, None)
+                    ev_caches += _exc_tm
+        _sp4_cf = getattr(self, "_sp4_confirm_tracker", None)
+        if isinstance(_sp4_cf, dict) and _sp4_cf:
+            for _sk_4, _sv_4 in list(_sp4_cf.items()):
+                _ts_4 = float(_sv_4[0]) if isinstance(_sv_4, (tuple, list)) and _sv_4 else 0.0
+                if (now - _ts_4) > 600.0:
+                    _sp4_cf.pop(_sk_4, None)
+                    ev_caches += 1
+            if len(_sp4_cf) > 512:
+                _exc_s4 = len(_sp4_cf) - 256
+                for _sk_4 in list(_sp4_cf.keys())[:_exc_s4]:
+                    _sp4_cf.pop(_sk_4, None)
+                ev_caches += _exc_s4
         _entered_cap_ev = 2500 if _bridge_cache_mode else 4000
         if len(self.entered_keys) > _entered_cap_ev:
             protected = (
@@ -2220,12 +2256,29 @@ class Alpha124ShadowDaemon:
         )
 
         self._ledger_hydrated_clean = False
+        self._ledger_hydrated_offset = 0
+        self._ledger_hydrated_inode = 0
+        self._ledger_hydrated_size = 0
         self._pre_tail_closed_rollups = {"by_sleeve": {}, "by_d1_asset": {}}
+        saved_ledger_offset = 0
+        saved_ledger_inode = 0
+        saved_ledger_size = 0
+        has_saved_rollups = False
         if STATE_FILE.exists():
             try:
                 st = _loads(STATE_FILE.read_bytes())
                 self.started_at = st.get("started_at", self.started_at)
                 self.cycle_count = int(st.get("cycle_count", self.cycle_count) or 0)
+                saved_ledger_offset = max(0, int(st.get("ledger_hydrated_offset") or 0))
+                saved_ledger_inode = max(0, int(st.get("ledger_hydrated_inode") or 0))
+                saved_ledger_size = max(0, int(st.get("ledger_hydrated_size") or 0))
+                _saved_rollups = st.get("_pre_tail_closed_rollups")
+                if isinstance(_saved_rollups, dict) and isinstance(_saved_rollups.get("by_sleeve"), dict) and isinstance(_saved_rollups.get("by_d1_asset"), dict):
+                    self._pre_tail_closed_rollups = {
+                        "by_sleeve": {str(k): dict(v) for k, v in _saved_rollups["by_sleeve"].items() if isinstance(v, dict)},
+                        "by_d1_asset": {str(k): dict(v) for k, v in _saved_rollups["by_d1_asset"].items() if isinstance(v, dict)},
+                    }
+                    has_saved_rollups = True
                 _lbt = st.get("live_bridge_telemetry")
                 if isinstance(_lbt, dict):
                     self._live_bridge_emits_total = int(_lbt.get("emitted_total") or 0)
@@ -2259,8 +2312,18 @@ class Alpha124ShadowDaemon:
                     if isinstance(m_ord, dict) and m_ord.get("order_id") and not self._is_leaked_unit_test_artifact(m_ord):
                         self.pending_maker_orders[m_ord["order_id"]] = m_ord
                         _add_ev_keys(m_ord)
+                _existing_cl_pids = {
+                    str(p.get("position_id"))
+                    for p in self.closed_positions
+                    if isinstance(p, dict) and p.get("position_id")
+                }
                 for p in st.get("recent_closed_positions", []):
                     if isinstance(p, dict) and not self._is_leaked_unit_test_artifact(p):
+                        _pid_rc = str(p.get("position_id") or "")
+                        if _pid_rc and _pid_rc in _existing_cl_pids:
+                            continue
+                        if _pid_rc:
+                            _existing_cl_pids.add(_pid_rc)
                         self.closed_positions.append(p)
                         _add_ev_keys(p)
             except Exception as exc:
@@ -2270,30 +2333,20 @@ class Alpha124ShadowDaemon:
         already_cancelled_oids: set[str] = set()
         if ledger_path.exists():
             try:
-                # Pass 1: collect terminal closed position_ids & cancelled order_ids so Pass 2 never
-                # allocates full dict copies for the >99% of historical entries already closed/cancelled.
-                ledger_closed_pids: set[str] = {
-                    str(p.get("position_id"))
-                    for p in self.closed_positions
-                    if isinstance(p, dict) and p.get("position_id")
-                }
-                with open(ledger_path, "rb") as fb_pre:
-                    for raw_ln in fb_pre:
-                        if b"SHADOW_CLOSE" in raw_ln:
-                            try:
-                                r0 = _loads(raw_ln)
-                            except Exception:
-                                continue
-                            if isinstance(r0, dict) and r0.get("event") == "SHADOW_CLOSE" and r0.get("position_id"):
-                                ledger_closed_pids.add(str(r0["position_id"]))
-                        elif b"SHADOW_MAKER_CANCEL" in raw_ln:
-                            try:
-                                r0 = _loads(raw_ln)
-                            except Exception:
-                                continue
-                            if isinstance(r0, dict) and r0.get("event") == "SHADOW_MAKER_CANCEL" and r0.get("order_id"):
-                                already_cancelled_oids.add(str(r0["order_id"]))
-
+                _st_led = ledger_path.stat()
+                _cur_inode = int(getattr(_st_led, "st_ino", 0) or 0)
+                _cur_size = int(_st_led.st_size)
+                _incremental_seek = bool(
+                    saved_ledger_offset > 0
+                    and saved_ledger_inode > 0
+                    and _cur_inode == saved_ledger_inode
+                    and _cur_size >= saved_ledger_offset
+                    and has_saved_rollups
+                )
+                if not _incremental_seek:
+                    # Cold replay (first boot, inode rotated, or ledger truncated): reset rollups so nothing double-counts
+                    self._pre_tail_closed_rollups = {"by_sleeve": {}, "by_d1_asset": {}}
+                _state_pending_oids = set(self.pending_maker_orders.keys())
                 ledger_open: Dict[str, Dict[str, Any]] = {}
                 ledger_maker: Dict[str, Dict[str, Any]] = {}
                 closed_ids = {
@@ -2307,8 +2360,11 @@ class Alpha124ShadowDaemon:
                     recent_full_tail.append(p_init)
 
                 with open(ledger_path, "rb") as fb:
+                    if _incremental_seek:
+                        fb.seek(saved_ledger_offset)
                     for raw_ln in fb:
-                        if not raw_ln.strip():
+                        # Single-pass fast byte prefilter: skips blank/non-shadow lines without allocating JSON dicts
+                        if b'"SHADOW_' not in raw_ln and b"SHADOW_" not in raw_ln:
                             continue
                         try:
                             r = _loads(raw_ln)
@@ -2333,7 +2389,7 @@ class Alpha124ShadowDaemon:
                                     recent_dk_ring.append(f"W2_EVENT_{ev_id}")
                                 elif r.get("sleeve") == "W2_MAKER_OVERROUND":
                                     recent_dk_ring.append(f"W2M_EVENT_{ev_id}")
-                            if pid and pid not in ledger_closed_pids:
+                            if pid and pid not in closed_ids:
                                 ledger_open[pid] = {k: v for k, v in r.items() if k != "event"}
                         elif ev == "SHADOW_CLOSE":
                             pid = str(r.get("position_id") or "")
@@ -2350,7 +2406,7 @@ class Alpha124ShadowDaemon:
                                         bound_alpha124_closed_positions(self, STRATEGY_EPOCH_MIN_TS, _is_pre_fix_uma_shock_or_expired_fill, max_keep=2500)
                         elif ev == "SHADOW_MAKER_POST":
                             oid = str(r.get("order_id") or "")
-                            if oid and oid not in already_cancelled_oids:
+                            if oid:
                                 ledger_maker[oid] = {k: v for k, v in r.items() if k != "event"}
                                 if r.get("dedupe_key"):
                                     recent_dk_ring.append(str(r["dedupe_key"]))
@@ -2360,6 +2416,8 @@ class Alpha124ShadowDaemon:
                         elif ev == "SHADOW_MAKER_CANCEL":
                             oid = str(r.get("order_id") or "")
                             if oid:
+                                if oid in _state_pending_oids:
+                                    already_cancelled_oids.add(oid)
                                 m_old = ledger_maker.pop(oid, None)
                                 self.pending_maker_orders.pop(oid, None)
                                 if m_old and m_old.get("dedupe_key"):
@@ -2367,6 +2425,9 @@ class Alpha124ShadowDaemon:
                                 ev_id = ((m_old or r).get("extra") or {}).get("event_id")
                                 if ev_id and (m_old or r).get("sleeve") == "W2_MAKER_OVERROUND":
                                     self.entered_keys.discard(f"W2M_EVENT_{ev_id}")
+                    self._ledger_hydrated_offset = int(fb.tell())
+                    self._ledger_hydrated_inode = _cur_inode
+                    self._ledger_hydrated_size = _cur_size
                     if hasattr(os, "posix_fadvise") and hasattr(os, "POSIX_FADV_DONTNEED"):
                         try:
                             os.posix_fadvise(fb.fileno(), 0, 0, os.POSIX_FADV_DONTNEED)
@@ -2393,6 +2454,7 @@ class Alpha124ShadowDaemon:
                 for oid, m_rec in ledger_maker.items():
                     if oid not in self.pending_maker_orders or float(m_rec.get("last_repeg_ts") or 0.0) > float(self.pending_maker_orders[oid].get("last_repeg_ts") or 0.0):
                         self.pending_maker_orders[oid] = m_rec
+                del ledger_open, ledger_maker, closed_ids, recent_dk_ring, recent_full_tail, tail_by_pid, _state_pending_oids
                 self._ledger_hydrated_clean = True
             except Exception as exc:
                 logger.warning(f"Ledger hydrate notice: {exc}")
@@ -2474,9 +2536,12 @@ class Alpha124ShadowDaemon:
         if asset not in ASSET_BINANCE_SYMBOL and asset != "HYPE":
             self.spots[asset] = price_usd
 
-    async def _fetch_series(self, slug: str, limit: int = 5, timeout: float = 5.0, end_date_min: str = "") -> Any:
+    async def _fetch_series(
+        self, slug: str, limit: int = 5, timeout: float = 5.0, end_date_min: str = "", offset: int = 0
+    ) -> Any:
         q = f"&end_date_min={end_date_min}&order=endDate&ascending=true" if end_date_min else ""
-        res = await self.fetch_json(f"{GAMMA_URL}/events?series_slug={slug}&closed=false{q}&limit={limit}", timeout=timeout)
+        off_q = f"&offset={int(offset)}" if int(offset or 0) > 0 else ""
+        res = await self.fetch_json(f"{GAMMA_URL}/events?series_slug={slug}&closed=false{q}&limit={limit}{off_q}", timeout=timeout)
         if isinstance(res, list):
             for _ev_s in res:
                 self._strip_gamma_bloat_inplace(_ev_s)
@@ -2531,8 +2596,8 @@ class Alpha124ShadowDaemon:
                                     rb_c = self.__dict__.setdefault("_rest_books_cache", {})
                                     rb_c[tok_q] = (time.time(), data_bk)
                                     self.__dict__.setdefault("_rest_empty_books_ts", {}).pop(tok_q, None)
-                                    _fj_cap = 4096 if _bridge_fj else 384
-                                    _fj_keep = 3400 if _bridge_fj else 320
+                                    _fj_cap = 1280 if _bridge_fj else 384
+                                    _fj_keep = 1024 if _bridge_fj else 320
                                     if len(rb_c) > _fj_cap:
                                         for k_ev_fj, _ in sorted(rb_c.items(), key=lambda kv: float(kv[1][0]))[:-_fj_keep]:
                                             rb_c.pop(k_ev_fj, None)
@@ -2546,8 +2611,15 @@ class Alpha124ShadowDaemon:
             async with sess.get(url, timeout=aiohttp.ClientTimeout(total=timeout)) as resp:
                 if resp.status == 200:
                     if _orjson is not None:
-                        return _orjson.loads(await resp.read())
-                    return await resp.json()
+                        _fj_data = _orjson.loads(await resp.read())
+                    else:
+                        _fj_data = await resp.json()
+                    if GAMMA_URL in str(url) and _fj_data is not None:
+                        try:
+                            self._record_gamma_order_versions(_fj_data)
+                        except Exception:
+                            pass
+                    return _fj_data
         except Exception:
             return None
         return None
@@ -2818,7 +2890,7 @@ class Alpha124ShadowDaemon:
             and not getattr(self, "single_scan", False)
             and ("fetch_json" not in self.__dict__)
         )
-        if not is_shadow_sleeve_quarantined("S2_EXACT_TWAP_LOCK"):
+        if self._s2_bridge_scanning_enabled():
             _shm_s2_assets = {"BTC", "ETH", "SOL", "XRP", "BNB", "DOGE", "HYPE", "ZEC"}
             for sp_tw in list(self.twap_candles.values()):
                 _rem_tw = float(sp_tw.end_ts) - now_ts
@@ -2873,11 +2945,11 @@ class Alpha124ShadowDaemon:
                 continue
             if _live_bridge_trim:
                 if sp_nrc.is_closed_convert_safe:
-                    if _rem_nrc > 604800.0 or _nrc_closed_cnt >= 6:
+                    if _rem_nrc > 1209600.0 or _nrc_closed_cnt >= 12:
                         continue
                     _nrc_closed_cnt += 1
                 else:
-                    if _rem_nrc > 172800.0 or _nrc_open_cnt >= 4:
+                    if _rem_nrc > 172800.0 or _nrc_open_cnt >= 6:
                         continue
                     _nrc_open_cnt += 1
             for b_c in sp_nrc.brackets:
@@ -3233,14 +3305,20 @@ class Alpha124ShadowDaemon:
                 for tk_c in (b_c.get("no_token"), b_c.get("yes_token")):
                     t_str = str(tk_c or "")
                     ws_ent = self._ws_books.get(t_str) if t_str else None
-                    if (
-                        ws_ent is None
-                        or t_str in self._ws_rest_seeded
-                        or (
-                            (now_ts - float(ws_ent[0])) > 2.5
-                            and not self._is_ws_book_live_on_healthy_shard(
-                                t_str, float(ws_ent[0]), now_ts, max_shard_silence_sec=5.0
-                            )
+                    if ws_ent is None:
+                        all_fresh = False
+                        break
+                    _age_nr = now_ts - float(ws_ent[0])
+                    if t_str in self._ws_rest_seeded:
+                        # Quiet/dead NegRisk brackets may stay REST-seeded between WS deltas; allow <=30s REST seed
+                        # for discovery (harvester always JIT-verifies fresh books before live submission).
+                        if _age_nr > 30.0:
+                            all_fresh = False
+                            break
+                    elif (
+                        _age_nr > 2.5
+                        and not self._is_ws_book_live_on_healthy_shard(
+                            t_str, float(ws_ent[0]), now_ts, max_shard_silence_sec=5.0
                         )
                     ):
                         all_fresh = False
@@ -3283,7 +3361,7 @@ class Alpha124ShadowDaemon:
                 )
                 if m1_ws is not None:
                     self.emit_live_negrisk_convert_candidate(
-                        sleeve_source="W_PRUNE1_DEAD_NO_BOND",
+                        sleeve_source="NR_M1_DEAD_SEED_OVERROUND",
                         spec=sp_nrc,
                         dedupe_key=f"NRM1_WS_{sp_nrc.event_id}_Q{m1_ws['dead_question_index']}",
                         arb_hit=m1_ws,
@@ -3612,8 +3690,8 @@ class Alpha124ShadowDaemon:
             await asyncio.gather(*(_fetch_chunk_limited(ch) for ch in chunks))
         else:
             await asyncio.gather(*(_fetch_chunk(ch) for ch in chunks))
-        _rb_cap_b = 4096 if _bridge_trim else 384
-        _rb_keep_b = 3400 if _bridge_trim else 320
+        _rb_cap_b = 1280 if _bridge_trim else 384
+        _rb_keep_b = 1024 if _bridge_trim else 320
         if len(rest_cache) > _rb_cap_b:
             for k_ev, _ in sorted(rest_cache.items(), key=lambda kv: float(kv[1][0]))[:-_rb_keep_b]:
                 rest_cache.pop(k_ev, None)
@@ -3729,7 +3807,8 @@ class Alpha124ShadowDaemon:
         zf_acc: Optional[Dict[str, Dict[str, Any]]] = {} if _en_zf else None
 
         _bridge_trim_disc = bool(getattr(self, "riskless_bridge_only", False) and not getattr(self, "single_scan", False))
-        _disc_sem = asyncio.Semaphore(8 if _bridge_trim_disc else 16)
+        _disc_sem = asyncio.Semaphore(2 if _bridge_trim_disc else 16)
+        _disc_chunk_sz = 3 if _bridge_trim_disc else 4
 
         async def _disc_fetch_stripped(coro: Any) -> Any:
             async with _disc_sem:
@@ -3821,29 +3900,37 @@ class Alpha124ShadowDaemon:
                             weather_found[sp.event_id] = sp
         self.weather_events = weather_found
 
-        # 2. Discover active Hit/Barrier series (#2) + dynamic `hit-price` tag discovery (2 pages = up to 100 events)
+        # 2. Discover active Hit/Barrier series (#2) + dynamic `hit-price` tag discovery (3 pages = up to 150 events)
         barrier_found: Dict[str, BarrierRungSpec] = {}
-        hit_res = await _disc_gather(
-            *(self._fetch_series(slug, 4, 5.5) for _, _, slug in HIT_SERIES),
-            self.fetch_json(f"{GAMMA_URL}/events?tag_slug=hit-price&active=true&closed=false&limit=50", timeout=5.5),
-            self.fetch_json(f"{GAMMA_URL}/events?tag_slug=hit-price&active=true&closed=false&limit=50&offset=50", timeout=5.5),
-        )
-        for (asset, h_grp, slug), evts in zip(HIT_SERIES, hit_res[: len(HIT_SERIES)]):
-            if isinstance(evts, list):
-                for ev in evts:
-                    for r in parse_hit_event(ev, asset, h_grp, slug):
-                        if r.resolved_yes is None and r.end_ts > time.time() + 60:
-                            barrier_found[r.market_id] = r
+        for _hi in range(0, len(HIT_SERIES), _disc_chunk_sz):
+            _hit_slice = HIT_SERIES[_hi : _hi + _disc_chunk_sz]
+            hit_res = await _disc_gather(*(self._fetch_series(slug, 4, 5.5) for _, _, slug in _hit_slice))
+            for (asset, h_grp, slug), evts in zip(_hit_slice, hit_res):
+                if isinstance(evts, list):
+                    self._record_gamma_order_versions(evts)
+                    for ev in evts:
+                        for r in parse_hit_event(ev, asset, h_grp, slug):
+                            if r.resolved_yes is None and r.end_ts > time.time() + 60:
+                                barrier_found[r.market_id] = r
+            del hit_res
+            await asyncio.sleep(0)
         _tag_hit_evs_raw: List[Dict[str, Any]] = []
         _seen_th_eids: Set[str] = set()
-        for _th_page in hit_res[len(HIT_SERIES) :]:
+        _tag_hit_pages = await _disc_gather(
+            self.fetch_json(f"{GAMMA_URL}/events?tag_slug=hit-price&active=true&closed=false&limit=50", timeout=5.5),
+            self.fetch_json(f"{GAMMA_URL}/events?tag_slug=hit-price&active=true&closed=false&limit=50&offset=50", timeout=5.5),
+            self.fetch_json(f"{GAMMA_URL}/events?tag_slug=hit-price&active=true&closed=false&limit=50&offset=100", timeout=5.5),
+        )
+        for _th_page in _tag_hit_pages:
             if isinstance(_th_page, list):
+                self._record_gamma_order_versions(_th_page)
                 for _ev_tp in _th_page:
                     if isinstance(_ev_tp, dict):
                         _eid_tp = str(_ev_tp.get("id") or _ev_tp.get("slug") or "")
                         if _eid_tp and _eid_tp not in _seen_th_eids:
                             _seen_th_eids.add(_eid_tp)
                             _tag_hit_evs_raw.append(_ev_tp)
+        del _tag_hit_pages
         try:
             from src.polymarket_research.r3_pure_r0_models import discover_hit_price_events_by_tag
             if _tag_hit_evs_raw:
@@ -3852,7 +3939,6 @@ class Alpha124ShadowDaemon:
                         barrier_found[r.market_id] = r
         except ImportError:
             pass
-        hit_res = []
         self.barrier_rungs = barrier_found
         _safe_libc_malloc_trim(self, full_gc=False)
 
@@ -3861,52 +3947,62 @@ class Alpha124ShadowDaemon:
         negrisk_found: Dict[str, List[NegRiskBracketSpec]] = {}
         updown_found: Dict[str, DailyUpDownSpec] = {}
         pyth_found: Dict[str, DailyUpDownSpec] = {}
-        _n_st = len(STRIKE_SERIES)
-        _n_nr = len(NEGRISK_SERIES)
-        _n_ud = len(DAILY_UPDOWN_SERIES)
-        _s34_res = await _disc_gather(
-            *(self._fetch_series(slug, 5, 6.0) for _, slug in STRIKE_SERIES),
-            *(self._fetch_series(slug, 4, 6.0) for _, slug in NEGRISK_SERIES),
-            *(self._fetch_series(slug, 3, 5.0) for _, slug in DAILY_UPDOWN_SERIES),
-            *(self._fetch_series(slug, 2, 5.0) for _, slug in ZERO_FEE_PYTH_DAILY_SERIES),
-        )
-        for (asset, slug), evts in zip(STRIKE_SERIES, _s34_res[:_n_st]):
-            if isinstance(evts, list):
-                for ev in evts:
-                    rungs = parse_multistrike_event(ev, asset, slug)
-                    if rungs and rungs[0].end_ts > time.time() + 60:
-                        strike_found[f"{asset}_{ev.get('id')}"] = rungs
-                    if isinstance(ev, dict):
-                        for cr_sp in parse_binance_terminal_close_event(ev):
-                            if cr_sp.close_ts > now_w_disc + 120:
-                                cry_cl_seen[cr_sp.market_id] = cr_sp
+        for _si in range(0, len(STRIKE_SERIES), _disc_chunk_sz):
+            _st_sl = STRIKE_SERIES[_si : _si + _disc_chunk_sz]
+            _st_batch = await _disc_gather(*(self._fetch_series(slug, 5, 6.0) for _, slug in _st_sl))
+            for (asset, slug), evts in zip(_st_sl, _st_batch):
+                if isinstance(evts, list):
+                    for ev in evts:
+                        rungs = parse_multistrike_event(ev, asset, slug)
+                        if rungs and rungs[0].end_ts > time.time() + 60:
+                            strike_found[f"{asset}_{ev.get('id')}"] = rungs
+                        if isinstance(ev, dict):
+                            for cr_sp in parse_binance_terminal_close_event(ev):
+                                if cr_sp.close_ts > now_w_disc + 120:
+                                    cry_cl_seen[cr_sp.market_id] = cr_sp
+            del _st_batch
+            await asyncio.sleep(0)
         self.strike_ladders = strike_found
 
-        for (asset, slug), evts_nr in zip(NEGRISK_SERIES, _s34_res[_n_st : _n_st + _n_nr]):
-            if isinstance(evts_nr, list):
-                for ev in evts_nr:
-                    brs = parse_negrisk_bracket_event(ev, asset, slug)
-                    if brs and brs[0].end_ts > time.time() + 60:
-                        negrisk_found[f"{asset}_{int(brs[0].end_ts)}"] = brs
+        for _ni in range(0, len(NEGRISK_SERIES), _disc_chunk_sz):
+            _nr_sl = NEGRISK_SERIES[_ni : _ni + _disc_chunk_sz]
+            _nr_batch = await _disc_gather(*(self._fetch_series(slug, 4, 6.0) for _, slug in _nr_sl))
+            for (asset, slug), evts_nr in zip(_nr_sl, _nr_batch):
+                if isinstance(evts_nr, list):
+                    for ev in evts_nr:
+                        brs = parse_negrisk_bracket_event(ev, asset, slug)
+                        if brs and brs[0].end_ts > time.time() + 60:
+                            negrisk_found[f"{asset}_{int(brs[0].end_ts)}"] = brs
+            del _nr_batch
+            await asyncio.sleep(0)
         self.negrisk_ladders = negrisk_found
 
         # 4. Discover active Daily Up/Down series (`U1_DAILY_UPDOWN_LOCK` + `0%`-fee Pyth FX/Metals `C1_BINARY_COMPLETE_SET`)
-        for (asset, slug), evts_ud in zip(DAILY_UPDOWN_SERIES, _s34_res[_n_st + _n_nr : _n_st + _n_nr + _n_ud]):
-            if isinstance(evts_ud, list):
-                for ev in evts_ud:
-                    sp_ud = parse_daily_updown_event(ev, asset, slug)
-                    if sp_ud is not None and sp_ud.end_ts > time.time() + 60:
-                        updown_found[sp_ud.market_id] = sp_ud
+        for _ui in range(0, len(DAILY_UPDOWN_SERIES), _disc_chunk_sz):
+            _ud_sl = DAILY_UPDOWN_SERIES[_ui : _ui + _disc_chunk_sz]
+            _ud_batch = await _disc_gather(*(self._fetch_series(slug, 3, 5.0) for _, slug in _ud_sl))
+            for (asset, slug), evts_ud in zip(_ud_sl, _ud_batch):
+                if isinstance(evts_ud, list):
+                    for ev in evts_ud:
+                        sp_ud = parse_daily_updown_event(ev, asset, slug)
+                        if sp_ud is not None and sp_ud.end_ts > time.time() + 60:
+                            updown_found[sp_ud.market_id] = sp_ud
+            del _ud_batch
+            await asyncio.sleep(0)
         self.daily_updown_markets = updown_found
 
-        for (asset, slug), evts_py in zip(ZERO_FEE_PYTH_DAILY_SERIES, _s34_res[_n_st + _n_nr + _n_ud :]):
-            if isinstance(evts_py, list):
-                for ev in evts_py:
-                    sp_py = parse_daily_updown_event(ev, asset, slug)
-                    if sp_py is not None and sp_py.end_ts > time.time() + 60:
-                        pyth_found[sp_py.market_id] = sp_py
+        for _pi in range(0, len(ZERO_FEE_PYTH_DAILY_SERIES), _disc_chunk_sz):
+            _py_sl = ZERO_FEE_PYTH_DAILY_SERIES[_pi : _pi + _disc_chunk_sz]
+            _py_batch = await _disc_gather(*(self._fetch_series(slug, 2, 5.0) for _, slug in _py_sl))
+            for (asset, slug), evts_py in zip(_py_sl, _py_batch):
+                if isinstance(evts_py, list):
+                    for ev in evts_py:
+                        sp_py = parse_daily_updown_event(ev, asset, slug)
+                        if sp_py is not None and sp_py.end_ts > time.time() + 60:
+                            pyth_found[sp_py.market_id] = sp_py
+            del _py_batch
+            await asyncio.sleep(0)
         self.pyth_daily_markets = pyth_found
-        _s34_res = []
 
         # 5. Discover Zero-Fee Pyth Commodities/Metals/Equities Hit & Close Ladders, NBA Games, and Zero-Fee NegRisk Slates
         pyth_hit_res = await _disc_gather(
@@ -3960,6 +4056,7 @@ class Alpha124ShadowDaemon:
         for nba_slug in NBA_SERIES_SLUGS:
             evts_nba = await self._fetch_series(nba_slug, 40, 6.5)
             if isinstance(evts_nba, list):
+                self._record_gamma_order_versions(evts_nba)
                 for ev in evts_nba:
                     sl_ev = str(ev.get("slug") or "").lower()
                     if sl_ev.endswith("-exact-margin"):
@@ -4014,52 +4111,114 @@ class Alpha124ShadowDaemon:
                 if _ms_sl not in _seen_sport_series and _ms_sl not in NBA_SERIES_SLUGS:
                     non_nba_sport_series.append((_ms_sl, _ms_sp))
                     _seen_sport_series.add(_ms_sl)
-        ms_res = await _disc_gather(
-            *(
-                self._fetch_series(sl_s, 60 if sp_t in ("NCAAB", "CFB") else 30, 5.5)
-                for sl_s, sp_t in non_nba_sport_series
-            ),
-            self.fetch_json(f"{GAMMA_URL}/events?tag_slug=sports&closed=false&order=volume24hr&ascending=false&limit=40", timeout=6.0),
-        )
+        _sp_end_min = datetime.fromtimestamp(max(0.0, now_disc - 6 * 3600.0), tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        _ms_fetch_specs: List[Tuple[str, str, int, int]] = []
+        for sl_s, sp_t in non_nba_sport_series:
+            lim_ms = 60 if sp_t in ("NCAAB", "CFB") else 30
+            _ms_fetch_specs.append((sl_s, sp_t, lim_ms, 0))
+            if sp_t == "NCAAB":
+                _ms_fetch_specs.append((sl_s, sp_t, 60, 60))
         nfl_em_found: Dict[str, Dict[str, Any]] = {}
         ms_raw_found: Dict[str, Tuple[str, Dict[str, Any]]] = {}
         sp2_ms_found: Dict[str, Tuple[str, Dict[str, Any]]] = {}
-        for (sl_src_ms, sp_tag), evts_ms in zip(non_nba_sport_series, ms_res[: len(non_nba_sport_series)]):
-            if isinstance(evts_ms, list):
-                for ev in evts_ms:
-                    if not isinstance(ev, dict):
+        from src.polymarket_research.uma_nba_endgame_engine import _NON_FULL_GAME_DESC_VETO_RE as _SP2_DESC_VETO_RE
+
+        def _strip_sp2_event_descriptions(ev_slim: Dict[str, Any]) -> Dict[str, Any]:
+            """Strips multi-KB prose descriptions from cached SP2 events while preserving non-full-game veto tags."""
+            if not isinstance(ev_slim, dict):
+                return ev_slim
+            out_e = dict(ev_slim)
+            out_e.pop("description", None)
+            mkts_e = out_e.get("markets")
+            if isinstance(mkts_e, list):
+                slim_mkts: List[Any] = []
+                for _m_sp in mkts_e:
+                    if not isinstance(_m_sp, dict):
                         continue
-                    sp_ms = parse_multi_sport_corridor_event(ev, sport_hint=sp_tag, now_ts=now_disc, skip_nba_fg_zero_fee=True)
-                    if sp_ms is not None:
-                        ms_found[sp_ms.event_id] = sp_ms
-                    ev_id_m = str(ev.get("id") or "")
-                    ev_sl_l = str(ev.get("slug") or "").strip().lower()
-                    ev_tt_l = str(ev.get("title") or "").strip().lower()
-                    _is_womens_cbb = bool(ev_sl_l.startswith("cwbb-") or " (w)" in ev_tt_l or "women's" in ev_tt_l or "womens" in ev_tt_l)
-                    slim_ev_ms = self._slim_raw_gamma_event(ev, keep_polytope_text=True)
-                    if sl_src_ms:
-                        slim_ev_ms.setdefault("seriesSlug", sl_src_ms)
-                    if sp_tag:
-                        slim_ev_ms.setdefault("sport_tag", sp_tag)
-                    if ev_id_m and (sp_tag in ("NFL", "CFB", "NHL", "SOC", "MMA", "UFC", "ESP") or len(ev.get("markets") or ()) >= 2):
-                        ms_raw_found[ev_id_m] = (sp_tag, slim_ev_ms)
-                    if ev_id_m and sp_tag in MULTISPORT_SUPPORTED_SPORTS and not _is_womens_cbb:
-                        sp2_ms_found[ev_id_m] = (sp_tag, slim_ev_ms)
-                    if sp_tag == "NFL":
-                        b_nfl = build_lp1_nfl_exact_margin_bundle(ev, now_ts=now_disc)
-                        if b_nfl is not None:
-                            _nfl_st = self._resolve_lp1_game_start_ts(ev)
-                            if _nfl_st > 0.0:
-                                b_nfl.setdefault("start_ts", _nfl_st)
-                            nfl_em_found[b_nfl["event_id"]] = b_nfl
+                    _m_copy = dict(_m_sp)
+                    _desc_s = str(_m_copy.pop("description", "") or "")
+                    if _desc_s:
+                        _m_veto = _SP2_DESC_VETO_RE.search(_desc_s)
+                        if _m_veto:
+                            _m_copy["description"] = _m_veto.group(0)
+                    slim_mkts.append(_m_copy)
+                out_e["markets"] = slim_mkts
+            return out_e
+
+        for _mi in range(0, len(_ms_fetch_specs), _disc_chunk_sz):
+            _ms_slice = _ms_fetch_specs[_mi : _mi + _disc_chunk_sz]
+            _ms_batch = await _disc_gather(
+                *(
+                    self._fetch_series(sl_s, lim_ms, 5.5, end_date_min=_sp_end_min, offset=off_ms)
+                    for sl_s, _, lim_ms, off_ms in _ms_slice
+                )
+            )
+            for (sl_src_ms, sp_tag, _, _), evts_ms in zip(_ms_slice, _ms_batch):
+                if isinstance(evts_ms, list):
+                    for ev in evts_ms:
+                        if not isinstance(ev, dict):
+                            continue
+                        sp_ms = parse_multi_sport_corridor_event(ev, sport_hint=sp_tag, now_ts=now_disc, skip_nba_fg_zero_fee=True)
+                        if sp_ms is not None:
+                            ms_found[sp_ms.event_id] = sp_ms
+                        ev_id_m = str(ev.get("id") or "")
+                        ev_sl_l = str(ev.get("slug") or "").strip().lower()
+                        ev_tt_l = str(ev.get("title") or "").strip().lower()
+                        _is_womens_cbb = bool(ev_sl_l.startswith("cwbb-") or " (w)" in ev_tt_l or "women's" in ev_tt_l or "womens" in ev_tt_l)
+                        slim_ev_ms = self._slim_raw_gamma_event(ev, keep_polytope_text=True)
+                        if sl_src_ms:
+                            slim_ev_ms.setdefault("seriesSlug", sl_src_ms)
+                        if sp_tag:
+                            slim_ev_ms.setdefault("sport_tag", sp_tag)
+                        if ev_id_m and (sp_tag in ("NFL", "CFB", "NHL", "SOC", "MMA", "UFC", "ESP") or len(ev.get("markets") or ()) >= 2):
+                            ms_raw_found[ev_id_m] = (sp_tag, slim_ev_ms)
+                        if ev_id_m and sp_tag in MULTISPORT_SUPPORTED_SPORTS and not _is_womens_cbb:
+                            sp2_ms_found[ev_id_m] = (sp_tag, _strip_sp2_event_descriptions(slim_ev_ms))
+                        if sp_tag == "NFL":
+                            b_nfl = build_lp1_nfl_exact_margin_bundle(ev, now_ts=now_disc)
+                            if b_nfl is not None:
+                                _nfl_st = self._resolve_lp1_game_start_ts(ev)
+                                if _nfl_st > 0.0:
+                                    b_nfl.setdefault("start_ts", _nfl_st)
+                                nfl_em_found[b_nfl["event_id"]] = b_nfl
+            del _ms_batch
+            await asyncio.sleep(0)
         self.lp1_nfl_em_bundles = nfl_em_found
+        _ms_tail_res = await _disc_gather(
+            self.fetch_json(f"{GAMMA_URL}/events?tag_slug=sports&closed=false&order=volume24hr&ascending=false&limit=40", timeout=6.0),
+            self.fetch_json(
+                f"{GAMMA_URL}/markets?sports_market_types=moneyline&active=true&closed=false&order=volume24hr&ascending=false&limit=100",
+                timeout=5.5,
+            ),
+        )
         extra_sport_evts = (
-            [self._slim_raw_gamma_event(e, keep_polytope_text=True) for e in ms_res[-1] if isinstance(e, dict)]
-            if isinstance(ms_res[-1], list)
+            [self._slim_raw_gamma_event(e, keep_polytope_text=True) for e in _ms_tail_res[0] if isinstance(e, dict)]
+            if len(_ms_tail_res) >= 1 and isinstance(_ms_tail_res[0], list)
             else []
         ) + extra_sport_evts_tv
-        ms_res = []
+        ml_direct_mkts = [m for m in _ms_tail_res[1] if isinstance(m, dict)] if (len(_ms_tail_res) >= 2 and isinstance(_ms_tail_res[1], list)) else []
+        del _ms_tail_res
         extra_sport_evts_tv = []
+        for _ml_m in ml_direct_mkts:
+            _ml_evs = _ml_m.get("events")
+            _ml_ev0 = _ml_evs[0] if isinstance(_ml_evs, list) and _ml_evs and isinstance(_ml_evs[0], dict) else {}
+            _ml_eid = str(_ml_ev0.get("id") or _ml_m.get("event_id") or "").strip()
+            if not _ml_eid or _ml_eid in sp2_ms_found:
+                continue
+            _ml_sp = infer_multisport_tag(_ml_m, event=_ml_ev0)
+            _ml_sl = str(_ml_ev0.get("slug") or _ml_m.get("slug") or "").strip().lower()
+            _ml_tt = str(_ml_ev0.get("title") or _ml_m.get("question") or "").strip().lower()
+            if _ml_sp in MULTISPORT_SUPPORTED_SPORTS and _ml_sp != "NBA" and not (
+                _ml_sl.startswith("cwbb-") or " (w)" in _ml_tt or "women's" in _ml_tt
+            ):
+                _wrap_ev = dict(_ml_ev0)
+                _wrap_ev["id"] = _ml_eid
+                _wrap_ev.setdefault("slug", _ml_sl)
+                _wrap_ev.setdefault("title", _ml_m.get("question") or _ml_tt)
+                _wrap_ev["markets"] = [_ml_m]
+                _slim_ml = self._slim_raw_gamma_event(_wrap_ev, keep_polytope_text=True)
+                _slim_ml.setdefault("sport_tag", _ml_sp)
+                sp2_ms_found[_ml_eid] = (_ml_sp, _strip_sp2_event_descriptions(_slim_ml))
         for ev in extra_sport_evts:
             ev_id_s = str(ev.get("id") or "")
             if ev_id_s and ev_id_s not in sp2_ms_found:
@@ -4069,7 +4228,7 @@ class Alpha124ShadowDaemon:
                 _is_w_ex = bool(_ev_sl_ex.startswith("cwbb-") or " (w)" in _ev_tt_ex or "women's" in _ev_tt_ex)
                 if _inferred_sp in MULTISPORT_SUPPORTED_SPORTS and _inferred_sp != "NBA" and not _is_w_ex:
                     ev.setdefault("sport_tag", _inferred_sp)
-                    sp2_ms_found[ev_id_s] = (_inferred_sp, ev)
+                    sp2_ms_found[ev_id_s] = (_inferred_sp, _strip_sp2_event_descriptions(ev))
             if ev_id_s and ev_id_s not in ms_raw_found and len(ev.get("markets") or ()) >= 2:
                 _t_l = f"{ev.get('slug') or ''} {ev.get('title') or ''}".lower()
                 _sp_h = "UFC" if ("ufc" in _t_l or "mma" in _t_l or "fight-night" in _t_l) else ("SOC" if "corner" in _t_l else "SPORTS")
@@ -4177,22 +4336,30 @@ class Alpha124ShadowDaemon:
 
         # 6B. Frontier v2 Discovery: Soccer Regulation Trees (`SOC1`), Esports BO3 (`API1`), & 2026 BOP x Chambers (`LP1-6C`)
         fv2_min_iso = datetime.fromtimestamp(now_disc - 4.0 * 3600.0, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-        fv2_res = await _disc_gather(
+        _fv2_soc_res = await _disc_gather(
             self.fetch_json(f"{GAMMA_URL}/events?tag_id=100350&active=true&closed=false&order=volume24hr&ascending=false&limit=100", timeout=5.5),
             self.fetch_json(f"{GAMMA_URL}/events?tag_id=100350&active=true&closed=false&end_date_min={fv2_min_iso}&order=endDate&ascending=true&limit=100", timeout=5.5),
-            self.fetch_json(f"{GAMMA_URL}/events?tag_id=64&active=true&closed=false&order=volume24hr&ascending=false&limit=100", timeout=5.5),
-            self.fetch_json(f"{GAMMA_URL}/events?tag_id=64&active=true&closed=false&end_date_min={fv2_min_iso}&order=endDate&ascending=true&limit=100", timeout=5.5),
-            *(self.fetch_json(f"{GAMMA_URL}/events?slug={sl_b}", timeout=5.0) for sl_b in BOP_2026_SLUGS),
         )
-        soc_pages = (fv2_res[0] if isinstance(fv2_res[0], list) else []) + (fv2_res[1] if isinstance(fv2_res[1], list) else [])
-        esp_pages = (fv2_res[2] if isinstance(fv2_res[2], list) else []) + (fv2_res[3] if isinstance(fv2_res[3], list) else [])
+        soc_pages = (_fv2_soc_res[0] if isinstance(_fv2_soc_res[0], list) else []) + (_fv2_soc_res[1] if isinstance(_fv2_soc_res[1], list) else [])
+        del _fv2_soc_res
         soc_raw = list({str(e.get("id")): e for e in soc_pages if isinstance(e, dict) and e.get("id")}.values())
-        esp_raw = list({str(e.get("id")): e for e in esp_pages if isinstance(e, dict) and e.get("id")}.values())
+        soc_pages = []
         self.soccer_trees = link_and_parse_soccer_regulation_trees(soc_raw, now_ts=now_disc)
         for ev_soc_r in soc_raw:
             _sid_r = str(ev_soc_r.get("id") or "")
             if _sid_r and len(ev_soc_r.get("markets") or ()) >= 2:
                 ms_raw_found.setdefault(_sid_r, ("SOC", self._slim_raw_gamma_event(ev_soc_r, keep_polytope_text=True)))
+        soc_raw = [] if _bridge_trim_disc else [self._slim_raw_gamma_event(e, keep_polytope_text=True, desc_limit=400) for e in soc_raw]
+        await asyncio.sleep(0)
+
+        _fv2_esp_res = await _disc_gather(
+            self.fetch_json(f"{GAMMA_URL}/events?tag_id=64&active=true&closed=false&order=volume24hr&ascending=false&limit=100", timeout=5.5),
+            self.fetch_json(f"{GAMMA_URL}/events?tag_id=64&active=true&closed=false&end_date_min={fv2_min_iso}&order=endDate&ascending=true&limit=100", timeout=5.5),
+        )
+        esp_pages = (_fv2_esp_res[0] if isinstance(_fv2_esp_res[0], list) else []) + (_fv2_esp_res[1] if isinstance(_fv2_esp_res[1], list) else [])
+        del _fv2_esp_res
+        esp_raw = list({str(e.get("id")): e for e in esp_pages if isinstance(e, dict) and e.get("id")}.values())
+        esp_pages = []
         for ev_esp_r in esp_raw:
             _eid_r = str(ev_esp_r.get("id") or "")
             if _eid_r and len(ev_esp_r.get("markets") or ()) >= 2:
@@ -4203,20 +4370,23 @@ class Alpha124ShadowDaemon:
             if sp_esp is not None:
                 esp_found[sp_esp.event_id] = sp_esp
         self.esports_bo3_specs = esp_found
+        del esp_raw
+        await asyncio.sleep(0)
+
         bop_by_slug: Dict[str, Dict[str, Any]] = {}
-        for sl_b, res_b in zip(BOP_2026_SLUGS, fv2_res[4:]):
-            if isinstance(res_b, list) and res_b:
-                bop_by_slug[sl_b] = res_b[0]
+        for _bi in range(0, len(BOP_2026_SLUGS), _disc_chunk_sz):
+            _bop_sl = BOP_2026_SLUGS[_bi : _bi + _disc_chunk_sz]
+            _bop_batch = await _disc_gather(*(self.fetch_json(f"{GAMMA_URL}/events?slug={sl_b}", timeout=5.0) for sl_b in _bop_sl))
+            for sl_b, res_b in zip(_bop_sl, _bop_batch):
+                if isinstance(res_b, list) and res_b:
+                    bop_by_slug[sl_b] = res_b[0]
+            del _bop_batch
         self.lp1_bop_legs = build_lp1_bop_2026_truth_legs(bop_by_slug)
         for ev_extra_nr in list(raw_nba_em.values()) + list(bop_by_slug.values()):
             sp_nrc_x = parse_negrisk_convert_event(ev_extra_nr)
             if sp_nrc_x is not None and sp_nrc_x.is_closed_convert_safe and sp_nrc_x.end_ts > now_disc + 60:
                 extra_nrc[sp_nrc_x.event_id] = sp_nrc_x
-        del esp_raw, raw_nba_em
-        soc_raw = [self._slim_raw_gamma_event(e, keep_polytope_text=True, desc_limit=400) for e in soc_raw]
-        fv2_res = []
-        soc_pages = []
-        esp_pages = []
+        del raw_nba_em
         if _bridge_trim_disc:
             _safe_libc_malloc_trim(self, full_gc=False)
         else:
@@ -4300,7 +4470,7 @@ class Alpha124ShadowDaemon:
         del oil_raw, ukr_raw, world_raw
         await asyncio.sleep(0)
 
-        self.lp2_events_by_slug = lp2_by_slug
+        self.lp2_events_by_slug = {} if _bridge_trim_disc else lp2_by_slug
 
         lp2_groups: List[Tuple[str, List[Dict[str, Any]]]] = []
         hs_legs = build_lp2_house_seats_truth_legs(lp2_by_slug)
@@ -4731,6 +4901,11 @@ class Alpha124ShadowDaemon:
         if is_shadow_sleeve_quarantined(sleeve):
             return False
         if (
+            str(sleeve or "").strip().upper() in {"S2_RTDS_EXACT_TWAP_INTEGRATOR", "S2_EXACT_TWAP_LOCK"}
+            and not self._s2_bridge_scanning_enabled()
+        ):
+            return False
+        if (
             getattr(self, "riskless_bridge_only", False)
             and not self.single_scan
             and ("fetch_json" not in self.__dict__)
@@ -4934,6 +5109,11 @@ class Alpha124ShadowDaemon:
         if is_shadow_sleeve_quarantined(sleeve):
             return False
         if (
+            str(sleeve or "").strip().upper() in {"S2_RTDS_EXACT_TWAP_INTEGRATOR", "S2_EXACT_TWAP_LOCK"}
+            and not self._s2_bridge_scanning_enabled()
+        ):
+            return False
+        if (
             getattr(self, "riskless_bridge_only", False)
             and not self.single_scan
             and ("fetch_json" not in self.__dict__)
@@ -5074,6 +5254,14 @@ class Alpha124ShadowDaemon:
     async def manage_pending_maker_orders(self) -> None:
         now = time.time()
         now_utc = datetime.now(timezone.utc)
+        if not self._s2_bridge_scanning_enabled():
+            for _oid_s2, _m_s2 in list(self.pending_maker_orders.items()):
+                if str((_m_s2 or {}).get("sleeve") or "").strip().upper() in {
+                    "S2_RTDS_EXACT_TWAP_INTEGRATOR",
+                    "S2_EXACT_TWAP_LOCK",
+                }:
+                    self.pending_maker_orders.pop(_oid_s2, None)
+                    self.entered_keys.discard(str((_m_s2 or {}).get("dedupe_key") or ""))
         if getattr(self, "riskless_bridge_only", False) and not self.single_scan and ("fetch_json" not in self.__dict__):
             _skip_pmo_sl = {
                 "MKR_REWARD_LOCKED_CARRY",
@@ -5259,6 +5447,7 @@ class Alpha124ShadowDaemon:
                                 now_ts=now,
                                 min_p_lock=0.965,
                                 allowed_sports=(_ms_sp_m,),
+                                include_spreads_totals=True,
                             )
                             if str(c.get("token_id") or "") == tok
                         ]
@@ -6368,7 +6557,11 @@ class Alpha124ShadowDaemon:
             if r.end_ts > now + 300:
                 by_event[r.event_id].append(r)
 
-        for ev_id, rungs in by_event.items():
+        for ev_id, rungs in sorted(
+            by_event.items(),
+            key=lambda kv: sum(max(float(getattr(rg, "volume_24hr", 0.0) or 0.0), float(getattr(rg, "volume_total", 0.0) or 0.0)) for rg in kv[1]),
+            reverse=True,
+        ):
             r0 = rungs[0]
             spot = self.spots.get(r0.asset, 0.0)
             ev_tte = r0.end_ts - now
@@ -6441,7 +6634,8 @@ class Alpha124ShadowDaemon:
 
                 near_rungs: List[BarrierRungSpec] = []
                 for r in rungs:
-                    if abs(math.log(r.strike / spot)) > 0.14:
+                    _max_log_dist = 0.25 if str(getattr(r, "horizon_group", "") or "").upper() == "MONTHLY" else 0.14
+                    if abs(math.log(r.strike / spot)) > _max_log_dist:
                         continue
                     ext_r = ext_by_start.get(int(r.start_ts // 60))
                     mh_r = max(spot, ext_r[0]) if ext_r else spot
@@ -6449,6 +6643,10 @@ class Alpha124ShadowDaemon:
                     if (r.direction == "UP" and mh_r >= r.strike) or (r.direction == "DOWN" and ml_r <= r.strike):
                         continue
                     near_rungs.append(r)
+                near_rungs.sort(
+                    key=lambda rg: max(float(getattr(rg, "volume_24hr", 0.0) or 0.0), float(getattr(rg, "volume_total", 0.0) or 0.0)),
+                    reverse=True,
+                )
                 b_bk_map = (
                     await self.fetch_books_batch(
                         [r.yes_token for r in near_rungs] + [r.no_token for r in near_rungs],
@@ -6465,7 +6663,7 @@ class Alpha124ShadowDaemon:
                 )
                 _b2_r1_fill_sc = bool(_b2_r1_live_sc and _rb_b2_sc.get("enable_guarded_r1_fillable_bands", False))
                 _b2_min_p_fill = max(0.950, min(0.995, float(_rb_b2_sc.get("r1_min_p_model_fillable", 0.965) or 0.965)))
-                _b2_bridge_max_tte = 36000.0 if _b2_r1_fill_sc else (14400.0 if _b2_r1_live_sc else 1500.0)
+                _b2_bridge_max_tte = 64800.0 if _b2_r1_fill_sc else (14400.0 if _b2_r1_live_sc else 1500.0)
                 for r in near_rungs:
                     tte = r.end_ts - now
                     bk_y_pref = b_bk_map.get(r.yes_token)
@@ -6499,12 +6697,38 @@ class Alpha124ShadowDaemon:
                         (60.0 <= tte <= 1200.0 and p_no >= 0.9992)
                         or (1200.0 < tte <= 14400.0 and p_no >= 0.9940)
                         or (_b2_r1_fill_sc and 60.0 <= tte <= 36000.0 and p_no >= _b2_min_p_fill)
+                        or (_b2_r1_fill_sc and 36000.0 < tte <= 64800.0 and p_no >= max(_b2_min_p_fill, 0.980))
                     )
                     if not self.single_scan and _b2_live_mkr_ok:
                         bk_n_ul = bk_n_pref or await self.fetch_json(f"{CLOB_URL}/book?token_id={r.no_token}", timeout=3.0)
                         bk_y_ul = bk_y_pref or await self.fetch_json(f"{CLOB_URL}/book?token_id={r.yes_token}", timeout=3.0)
                         if bk_n_ul and bk_y_ul:
                             _b2_fill_band_now = bool(_b2_r1_fill_sc and (p_no < 0.9940 or tte > 14400.0))
+                            _b2_tkr_ok = False
+                            _b2_bid_n_pre, _ = extract_best_bid(bk_n_ul.get("bids") or [])
+                            _b2_bid_y_pre, _ = extract_best_bid(bk_y_ul.get("bids") or [])
+                            _b2_asks_all_rows = [
+                                (float(a.get("price") or 0.0), float(a.get("size") or 0.0))
+                                for a in (bk_n_ul.get("asks") or [])
+                                if isinstance(a, dict) and 0.01 <= float(a.get("price") or 0.0) < 1.0 and float(a.get("size") or 0.0) > 0.0
+                            ]
+                            _b2_asks_raw = [px_a for px_a, _ in _b2_asks_all_rows if px_a <= 0.995]
+                            _b2_ask_n_live = min(_b2_asks_raw) if _b2_asks_raw else 0.0
+                            _b2_ask_n_any = min((px_a for px_a, _ in _b2_asks_all_rows), default=0.0)
+                            _b2_near_ask_ceil = min(0.9985, _b2_bid_n_pre + 0.020)
+                            _b2_near_ask_2c = sum(
+                                px_a * sz_a for px_a, sz_a in _b2_asks_all_rows if px_a <= _b2_near_ask_ceil + 1e-9
+                            )
+                            _b2_sprd = (_b2_ask_n_any - _b2_bid_n_pre) if (_b2_ask_n_any > 0.0 and _b2_bid_n_pre > 0.0) else 1.0
+                            _b2_vol_known = bool(getattr(r, "volume_known", False))
+                            _b2_vol24_r = max(0.0, float(getattr(r, "volume_24hr", 0.0) or 0.0))
+                            _b2_voltot_r = max(_b2_vol24_r, float(getattr(r, "volume_total", 0.0) or 0.0))
+                            _b2_ov_r = getattr(r, "order_version", None)
+                            _b2_ov_meta: Dict[str, Any] = (
+                                {"order_version": int(_b2_ov_r), "leg_a_order_version": int(_b2_ov_r)}
+                                if _b2_ov_r in (2, 3)
+                                else {}
+                            )
                             _b2_bk_meta = {
                                 **bk_n_ul,
                                 "_s2_meta": {
@@ -6512,29 +6736,58 @@ class Alpha124ShadowDaemon:
                                     "leg_a_market_fee_rate": float(r.fee_rate),
                                     "leg_a_fee_exponent": float(r.fee_exponent),
                                     "guarded_r1_band": _b2_fill_band_now,
+                                    "ask_depth_near_2c_usd": round(_b2_near_ask_2c, 2),
+                                    "book_spread": round(max(0.0, _b2_sprd), 4),
+                                    **_b2_ov_meta,
+                                    **(
+                                        {
+                                            "volume24hr": round(_b2_vol24_r, 2),
+                                            "volume_24h_usd": round(_b2_vol24_r, 2),
+                                            "total_volume_usd": round(_b2_voltot_r, 2),
+                                        }
+                                        if _b2_vol_known
+                                        else {"volume_source_missing": True}
+                                    ),
                                 },
                             }
-                            _b2_tkr_ok = False
-                            _b2_bid_n_pre, _ = extract_best_bid(bk_n_ul.get("bids") or [])
-                            _b2_bid_y_pre, _ = extract_best_bid(bk_y_ul.get("bids") or [])
-                            _b2_asks_raw = [
-                                float(a.get("price") or 0.0)
-                                for a in (bk_n_ul.get("asks") or [])
-                                if isinstance(a, dict) and 0.01 <= float(a.get("price") or 0.0) <= 0.99
-                            ]
-                            _b2_ask_n_live = min(_b2_asks_raw) if _b2_asks_raw else 0.0
-                            if (60.0 <= tte <= 1200.0 and p_no >= 0.9992) or (_b2_r1_fill_sc and 60.0 <= tte <= 36000.0 and p_no >= _b2_min_p_fill):
-                                _b2_tkr_edge = 0.004 if (tte <= 1200.0 and p_no >= 0.9992) else 0.018
-                                _b2_tkr_ceil = 0.993 if (tte <= 1200.0 and p_no >= 0.9992) else 0.978
+                            _b2_hi_4h_tkr = bool(60.0 <= tte <= 14400.0 and p_no >= 0.9992)
+                            _b2_r1_tkr_allowed = bool(
+                                _b2_r1_fill_sc
+                                and (
+                                    (60.0 <= tte <= 36000.0 and p_no >= _b2_min_p_fill)
+                                    or (36000.0 < tte <= 64800.0 and p_no >= max(_b2_min_p_fill, 0.980))
+                                )
+                            )
+                            _b2_ws_clinch_watch_ok = bool(
+                                60.0 <= tte <= 14400.0
+                                and p_no >= 0.9985
+                                and (not _b2_vol_known or max(_b2_vol24_r, _b2_voltot_r) >= 100.0)
+                            )
+                            if _b2_hi_4h_tkr or _b2_r1_tkr_allowed or _b2_ws_clinch_watch_ok:
+                                if _b2_hi_4h_tkr:
+                                    _b2_tkr_edge = 0.004 if tte <= 1200.0 else 0.005
+                                    _b2_tkr_ceil = 0.993
+                                elif tte <= 36000.0:
+                                    _b2_tkr_edge = 0.014
+                                    _b2_tkr_ceil = 0.985
+                                else:
+                                    _b2_tkr_edge = 0.018
+                                    _b2_tkr_ceil = 0.978
                                 _b2_tkr_max_eff = min(_b2_tkr_ceil, round(p_no - _b2_tkr_edge, 4))
                                 # Phase 0 P0-5 Market-Consensus Sanity Veto (prevents basis/stale-feed tail losses like ZEC -$6.08):
-                                _b2_tkr_max_opp = 0.020 if (tte <= 1200.0 and p_no >= 0.9992) else min(0.080, max(0.050, round(1.020 - _b2_tkr_max_eff, 3)))
+                                _b2_tkr_max_opp = 0.020 if _b2_hi_4h_tkr else min(0.080, max(0.050, round(1.020 - _b2_tkr_max_eff, 3)))
                                 _b2_cons_tkr_ok = (
-                                    _b2_ask_n_live >= 0.90
+                                    (_b2_hi_4h_tkr or _b2_r1_tkr_allowed)
+                                    and _b2_ask_n_live >= 0.90
                                     and (p_no - _b2_ask_n_live) <= 0.08 + 1e-9
                                     and _b2_bid_y_pre <= _b2_tkr_max_opp + 1e-9
                                 )
-                                if _b2_tkr_max_eff >= 0.90 and _b2_cons_tkr_ok:
+                                _b2_watch_only_tkr = bool(
+                                    _b2_ws_clinch_watch_ok
+                                    and _b2_ask_n_live == 0.0
+                                    and _b2_bid_y_pre <= _b2_tkr_max_opp + 1e-9
+                                )
+                                if _b2_tkr_max_eff >= 0.90 and (_b2_cons_tkr_ok or _b2_watch_only_tkr):
                                     _b2_tkr_ok = bool(self.emit_live_single_leg_lock_candidate(
                                         sleeve_source="B2_BARRIER_NO_LOCK", asset=r.asset, dedupe_key=f"B2LIVE_{r.market_id}",
                                         token_id=r.no_token, opp_token_id=r.yes_token, market_id=r.market_id, condition_id=r.condition_id,
@@ -6550,22 +6803,51 @@ class Alpha124ShadowDaemon:
                                     _b2_min_rb = 0.900
                                     _b2_max_rb = min(0.978, round(p_no - 0.015, 3))
                                     _b2_min_ed = 0.015
-                                else:
+                                elif tte <= 14400.0 and p_no >= 0.9992:
                                     _b2_min_rb = 0.940 if tte <= 1200.0 else 0.900
-                                    _b2_max_rb = (0.994 if p_no >= 0.9995 else 0.992) if tte <= 1200.0 else 0.985
-                                    _b2_min_ed = (0.005 if p_no >= 0.9995 else 0.006) if tte <= 1200.0 else 0.012
-                                _b2_max_ob = 0.020 if (tte <= 1200.0 and p_no >= 0.9992) else min(0.080, max(0.050, round(1.020 - _b2_bid_n, 3)))
+                                    _b2_max_rb = 0.994 if p_no >= 0.9995 else 0.992
+                                    _b2_min_ed = 0.005 if p_no >= 0.9995 else 0.006
+                                elif tte <= 36000.0 and p_no >= 0.9940:
+                                    _b2_min_rb = 0.900
+                                    _b2_max_rb = min(0.990, round(p_no - 0.012, 3))
+                                    _b2_min_ed = 0.012
+                                else:
+                                    _b2_min_rb = 0.900
+                                    _b2_max_rb = 0.985
+                                    _b2_min_ed = 0.012
+                                _b2_max_ob = 0.020 if (tte <= 14400.0 and p_no >= 0.9992) else min(0.080, max(0.050, round(1.020 - _b2_bid_n, 3)))
                                 if _b2_min_rb <= _b2_bid_n <= _b2_max_rb and _b2_bid_y <= _b2_max_ob and (p_no - _b2_bid_n) <= 0.08 + 1e-9:
-                                    _b2_reb = round(0.20 * float(r.fee_rate) * ((_b2_bid_n * (1.0 - _b2_bid_n)) ** float(r.fee_exponent)), 5) if float(r.fee_rate) > 0.0 else 0.0
-                                    self.emit_live_single_leg_maker_lock_candidate(
-                                        sleeve_source="B2_BARRIER_NO_LOCK", asset=r.asset, dedupe_key=f"B2LIVE_MKR_{r.market_id}",
-                                        pair_dedupe_key=f"B2LIVE_{r.market_id}", token_id=r.no_token, opp_token_id=r.yes_token,
-                                        market_id=r.market_id, condition_id=r.condition_id, side_label="NO",
-                                        display_label=f"{r.asset} Barrier NO Maker Lock: {r.question[:40]}",
-                                        bk_win=_b2_bk_meta, bk_opp=bk_y_ul, neg_risk=False, close_ts=r.end_ts, now_ts=now,
-                                        min_resting_bid=_b2_min_rb, max_resting_bid=_b2_max_rb, min_maker_edge=_b2_min_ed, max_opp_bid=_b2_max_ob,
-                                        hold_to_maturity=True, p_model=p_no, maker_rebate_ps=_b2_reb,
+                                    _b2_is_mock_emit = "fetch_json" in self.__dict__
+                                    _b2_tight_real_ask = bool(
+                                        _b2_ask_n_any > 0.0
+                                        and _b2_ask_n_any <= 0.992 + 1e-9
+                                        and (_b2_ask_n_any - _b2_bid_n) <= 0.010 + 1e-9
                                     )
+                                    _b2_empty_last_trade = bool(
+                                        isinstance(bk_n_ul, Mapping)
+                                        and ("last_trade_price" in bk_n_ul)
+                                        and not str(bk_n_ul.get("last_trade_price") or "").strip()
+                                    )
+                                    if (
+                                        not _b2_is_mock_emit
+                                        and not _b2_tight_real_ask
+                                        and (
+                                            (_b2_vol_known and max(_b2_vol24_r, _b2_voltot_r) < 100.0)
+                                            or _b2_empty_last_trade
+                                        )
+                                    ):
+                                        self._record_zero_fill_model_reason("B2_GHOST_LOW_VOLUME_BOOK", "B2_BARRIER_NO_LOCK")
+                                    else:
+                                        _b2_reb = round(0.20 * float(r.fee_rate) * ((_b2_bid_n * (1.0 - _b2_bid_n)) ** float(r.fee_exponent)), 5) if float(r.fee_rate) > 0.0 else 0.0
+                                        self.emit_live_single_leg_maker_lock_candidate(
+                                            sleeve_source="B2_BARRIER_NO_LOCK", asset=r.asset, dedupe_key=f"B2LIVE_MKR_{r.market_id}",
+                                            pair_dedupe_key=f"B2LIVE_{r.market_id}", token_id=r.no_token, opp_token_id=r.yes_token,
+                                            market_id=r.market_id, condition_id=r.condition_id, side_label="NO",
+                                            display_label=f"{r.asset} Barrier NO Maker Lock: {r.question[:40]}",
+                                            bk_win=_b2_bk_meta, bk_opp=bk_y_ul, neg_risk=False, close_ts=r.end_ts, now_ts=now,
+                                            min_resting_bid=_b2_min_rb, max_resting_bid=_b2_max_rb, min_maker_edge=_b2_min_ed, max_opp_bid=_b2_max_ob,
+                                            hold_to_maturity=True, p_model=p_no, maker_rebate_ps=_b2_reb,
+                                        )
                     if (not _is_bridge_only_b2) and 3600 <= tte <= 36000 and p_no >= 0.88:
                         bk_n = bk_n_pref or await self.fetch_json(f"{CLOB_URL}/book?token_id={r.no_token}", timeout=3.0)
                         if bk_n:
@@ -6643,7 +6925,19 @@ class Alpha124ShadowDaemon:
                     )
                 by_yes_t = {str(q["yes_token"]): q for q in barrier_quote_rows}
                 by_no_t = {str(q["no_token"]): q for q in barrier_quote_rows}
-                if float(r0.fee_rate or 0.0) == 0.0:
+                _b3_xm_max_fee = max(
+                    0.0,
+                    min(
+                        0.075,
+                        float(
+                            GLOBAL_GOVERNANCE_MANAGER.snapshot.get("riskless_boxes", {}).get(
+                                "xm_passive_maker_max_hedge_fee_rate", 0.075
+                            )
+                            or 0.0
+                        ),
+                    ),
+                )
+                if float(r0.fee_rate or 0.0) <= (_b3_xm_max_fee + 1e-9):
                     for ba_xm in [b for b in b3_diag if 0.995 < float(b["box_cost_net"]) <= 1.15][:6]:
                         qy_xm = by_yes_t.get(ba_xm["yes_token"])
                         qn_xm = by_no_t.get(ba_xm["no_token"])
@@ -8277,6 +8571,37 @@ class Alpha124ShadowDaemon:
                 return False
 
             now = time.time()
+            _parity_p: Optional[Dict[str, Any]] = None
+            try:
+                from src.polymarket_research.riskless_protocol_v2_expansion import (
+                    evaluate_shadow_live_walk_parity,
+                    record_shadow_live_parity_stat,
+                    resolve_shadow_d1_live_walk_cap,
+                )
+
+                _rb_p = GLOBAL_GOVERNANCE_MANAGER.snapshot.get("riskless_boxes", {}) or {}
+                _live_cap_p = resolve_shadow_d1_live_walk_cap(
+                    _rb_p,
+                    quiet_grad_ready=self.is_sleeve_grad8_ready("D1_QUIET_BOOK_BOX"),
+                    is_quiet=(sleeve_override == "D1_QUIET_BOOK_BOX"),
+                )
+                _parity_p = evaluate_shadow_live_walk_parity(
+                    self,
+                    bk_a=bk_a,
+                    bk_b=bk_b,
+                    tok_a=str(leg_a["token_id"]),
+                    tok_b=str(leg_b["token_id"]),
+                    fee_rate_a=float(leg_a["fee_rate"]),
+                    fee_rate_b=float(leg_b["fee_rate"]),
+                    fee_exponent_a=float(leg_a["fee_exponent"]),
+                    fee_exponent_b=float(leg_b["fee_exponent"]),
+                    live_cap=_live_cap_p,
+                    budget_usd=self._resolve_d1_live_clip_budget_usd(asset, is_4h_mixed=is_4h_mixed),
+                    now_ts=now,
+                )
+                record_shadow_live_parity_stat(self, sleeve_override, _parity_p)
+            except Exception:
+                _parity_p = None
             pos_id = f"{sleeve_override}_{int(now)}_{m5.market_id[-6:]}"
             title = f"{asset} {dom_info['regime']} [{dom_info['k_low']:.4f} .. {dom_info['k_high']:.4f}]"
             pos = {
@@ -8296,6 +8621,7 @@ class Alpha124ShadowDaemon:
                 "entry_vwap_t1000": w_ref["vwap"],
                 "realized_edge_t1000": w_ref["riskless_floor_per_pair"],
                 "legging_adjusted_edge_t1000": drag_ref["legging_adjusted_net_ev_per_pair"],
+                "would_pass_live_walk": (bool(_parity_p["would_pass_live_walk"]) if _parity_p is not None else None),
                 "entry_best_bid": round(bid_a + bid_b, 4),
                 "last_bid": round(bid_a + bid_b, 4),
                 "maker_tp_px": None,
@@ -8316,6 +8642,7 @@ class Alpha124ShadowDaemon:
                     "leg_b": leg_b,
                     "legging_drag_ref": drag_ref,
                     "legging_drag_usd_by_tier": legging_drag_by_tier,
+                    "live_walk_parity": _parity_p,
                 },
                 "status": "OPEN",
             }
@@ -8479,8 +8806,11 @@ class Alpha124ShadowDaemon:
         *,
         is_quiet_book: bool = False,
         sleeve_source: str = "D1_SAME_ORACLE_DOMINANCE_BOX",
+        bk_a: Optional[Dict[str, Any]] = None,
+        bk_b: Optional[Dict[str, Any]] = None,
     ) -> bool:
         pair_key = f"{m15.asset}_{m15.market_id}_{m5.market_id}"
+        dedupe_key_d1 = f"D1_{m15.asset}_{m15.market_id}_{m5.market_id}"
         pre = self._live_emit_preflight(pair_key, m5.end_ts, now_ts, min_rem=16.0, cooldown=10.0)
         if pre is None:
             return False
@@ -8513,6 +8843,23 @@ class Alpha124ShadowDaemon:
             self._record_zero_fill_model_reason("D1_LEGGING_EV_NONPOSITIVE", sleeve_source)
             return False
 
+        from src.polymarket_research.riskless_protocol_v2_expansion import (
+            R0_REEMIT_SUPPRESS_SLEEVES,
+            attach_ws_books_and_write_d1_cand,
+            get_r0_reemit_suppressor,
+            r0_l1_levels,
+            r0_l1_snapshot_hash,
+            stamp_detector_l1_fields,
+        )
+
+        _snap_h_d1 = ""
+        if bk_a is not None and bk_b is not None:
+            _snap_h_d1 = r0_l1_snapshot_hash((r0_l1_levels(bk_a), r0_l1_levels(bk_b)))
+            if str(sleeve_source) in R0_REEMIT_SUPPRESS_SLEEVES and get_r0_reemit_suppressor(self).should_suppress(
+                dedupe_key_d1, _snap_h_d1, now_ts, sleeve=sleeve_source
+            ):
+                return False
+
         self._last_d1_live_emit_ts[pair_key] = now_ts
         for k_old, ts_old in list(self._last_d1_live_emit_ts.items()):
             if (now_ts - ts_old) > 1200.0:
@@ -8534,7 +8881,7 @@ class Alpha124ShadowDaemon:
         )
         cand = {
             "box_id": f"{id_pfx}_{m15.asset}_{int(m5.end_ts)}_{m5.market_id[-5:]}",
-            "dedupe_key": f"D1_{m15.asset}_{m15.market_id}_{m5.market_id}",
+            "dedupe_key": dedupe_key_d1,
             "box_type": "DOMINANCE_BOX",
             "opportunity_class": "CLASS_A",
             "rule_verified": True,
@@ -8592,11 +8939,31 @@ class Alpha124ShadowDaemon:
             "leg_b_fee_exponent": float(leg_b["fee_exponent"]),
             "leg_b_neg_risk": bool(leg_b["neg_risk"]),
         }
-        from src.polymarket_research.riskless_protocol_v2_expansion import attach_ws_books_and_write_d1_cand
-        return self._record_live_bridge_emit(
-            sleeve_source,
-            attach_ws_books_and_write_d1_cand(self, cand, leg_a, leg_b, D1_LIVE_CANDIDATES_FILE, default_cand_path),
-        )
+        _ov_mkt_d1 = self.__dict__.get("_market_order_version_by_id") or {}
+        _ov_tok_d1 = self.__dict__.get("_token_order_version_by_id") or {}
+        _ov_a_d1 = leg_a.get("order_version") or _ov_mkt_d1.get(str(leg_a["market_id"])) or _ov_tok_d1.get(str(leg_a["token_id"]))
+        _ov_b_d1 = leg_b.get("order_version") or _ov_mkt_d1.get(str(leg_b["market_id"])) or _ov_tok_d1.get(str(leg_b["token_id"]))
+        if _ov_a_d1 in (2, 3):
+            cand["leg_a_order_version"] = int(_ov_a_d1)
+        if _ov_b_d1 in (2, 3):
+            cand["leg_b_order_version"] = int(_ov_b_d1)
+        if bk_a is not None and bk_b is not None:
+            _snap_h_d1 = stamp_detector_l1_fields(
+                self,
+                cand,
+                (("leg_a", str(leg_a["token_id"]), bk_a), ("leg_b", str(leg_b["token_id"]), bk_b)),
+                detect_ts=now_ts,
+                now_ts=now_ts,
+            )
+            from src.polymarket_research.riskless_protocol_v2_expansion import is_detector_book_fresh_for_live_d1
+            _d1_fresh_ok, _d1_fresh_rsn = is_detector_book_fresh_for_live_d1(cand, max_rest_age_ms=750.0)
+            if not _d1_fresh_ok:
+                self._record_zero_fill_model_reason(_d1_fresh_rsn, str(sleeve_source))
+                return False
+        _ok_d1 = attach_ws_books_and_write_d1_cand(self, cand, leg_a, leg_b, D1_LIVE_CANDIDATES_FILE, default_cand_path)
+        if _ok_d1 and _snap_h_d1 and str(sleeve_source) in R0_REEMIT_SUPPRESS_SLEEVES:
+            get_r0_reemit_suppressor(self).record_emit(dedupe_key_d1, _snap_h_d1, now_ts)
+        return self._record_live_bridge_emit(sleeve_source, _ok_d1)
 
     def _record_live_bridge_emit(self, sleeve_source: str, ok: bool) -> bool:
         if ok:
@@ -8745,6 +9112,19 @@ class Alpha124ShadowDaemon:
         )
         if not w_live.get("filled"):
             self._record_zero_fill_model_reason("2L_BOX_DEPTH_OR_CAP_NOT_MET", sleeve_source)
+            return False
+        from src.polymarket_research.riskless_protocol_v2_expansion import (
+            R0_REEMIT_SUPPRESS_SLEEVES,
+            get_r0_reemit_suppressor,
+            r0_l1_levels,
+            r0_l1_snapshot_hash,
+            stamp_detector_l1_fields,
+        )
+
+        _snap_h_2l = r0_l1_snapshot_hash((r0_l1_levels(bk_a), r0_l1_levels(bk_b)))
+        if str(sleeve_source) in R0_REEMIT_SUPPRESS_SLEEVES and get_r0_reemit_suppressor(self).should_suppress(
+            dedupe_key, _snap_h_2l, now_ts, sleeve=sleeve_source
+        ):
             return False
         if len(self._last_d1_live_emit_ts) > 256:
             self._last_d1_live_emit_ts = {k: v for k, v in self._last_d1_live_emit_ts.items() if (now_ts - float(v)) <= 1200.0}
@@ -8924,6 +9304,32 @@ class Alpha124ShadowDaemon:
                     for t_x in req_ws_2
                 }
                 cand["ws_books_ts"] = round(min(self._ws_books[t_x][0] for t_x in req_ws_2), 3)
+        _ov_mkt_2l = self.__dict__.get("_market_order_version_by_id") or {}
+        _ov_tok_2l = self.__dict__.get("_token_order_version_by_id") or {}
+        _ov_a_2l = leg_a.get("order_version") or _ov_mkt_2l.get(str(leg_a.get("market_id") or "")) or _ov_tok_2l.get(str(leg_a.get("token_id") or ""))
+        _ov_b_2l = leg_b.get("order_version") or _ov_mkt_2l.get(str(leg_b.get("market_id") or "")) or _ov_tok_2l.get(str(leg_b.get("token_id") or ""))
+        if _ov_a_2l in (2, 3):
+            cand["leg_a_order_version"] = int(_ov_a_2l)
+        if _ov_b_2l in (2, 3):
+            cand["leg_b_order_version"] = int(_ov_b_2l)
+        _snap_h_2l = stamp_detector_l1_fields(
+            self,
+            cand,
+            (("leg_a", str(leg_a["token_id"]), bk_a), ("leg_b", str(leg_b["token_id"]), bk_b)),
+            detect_ts=now_ts,
+            now_ts=now_ts,
+        )
+        if (
+            str(box_type) in {"DOMINANCE_BOX", "COMPLETE_SET", "NEGRISK_2LEG"}
+            or str(sleeve_source).startswith(("D1_", "C1_", "ZEROFEE1_C1"))
+            or str(sleeve_source) == "XV_SUBSET_NO_2LEG_BOX"
+        ):
+            from src.polymarket_research.riskless_protocol_v2_expansion import is_detector_book_fresh_for_live_d1
+            _2l_max_rest_ms = 1500.0 if (str(box_type) == "NEGRISK_2LEG" or str(sleeve_source) == "XV_SUBSET_NO_2LEG_BOX") else 750.0
+            _2l_fresh_ok, _2l_fresh_rsn = is_detector_book_fresh_for_live_d1(cand, max_rest_age_ms=_2l_max_rest_ms)
+            if not _2l_fresh_ok:
+                self._record_zero_fill_model_reason(_2l_fresh_rsn, str(sleeve_source))
+                return False
         try:
             try:
                 import orjson as _orj
@@ -8953,10 +9359,62 @@ class Alpha124ShadowDaemon:
             D1_LIVE_CANDIDATES_FILE.parent.mkdir(parents=True, exist_ok=True)
             with open(D1_LIVE_CANDIDATES_FILE, "a", encoding="utf-8") as fp:
                 fp.write(line_s)
+            if str(sleeve_source) in R0_REEMIT_SUPPRESS_SLEEVES:
+                get_r0_reemit_suppressor(self).record_emit(dedupe_key, _snap_h_2l, now_ts)
             return self._record_live_bridge_emit(sleeve_source, True)
         except Exception as exc:
             logger.debug(f"2-leg box live candidate write notice: {exc}")
             return False
+
+    def _record_gamma_order_versions(self, objs: Any) -> None:
+        """Caches explicit Gamma V2/V3 `order_version` by market_id and token_id (bounded <= 8192 / 16384 entries) so
+        single-leg & 2-leg emitters (`B2`, `BOND1`, `SP2`, `D1`, `C1`) sign Exchange V3 on the very first order."""
+        if not objs:
+            return
+        try:
+            from src.polymarket_research.polymarket_live_executor import infer_market_order_version as _infer_ov_g
+        except Exception:
+            return
+        ov_map: Dict[str, int] = self.__dict__.setdefault("_market_order_version_by_id", {})
+        tok_ov_map: Dict[str, int] = self.__dict__.setdefault("_token_order_version_by_id", {})
+        items = list(objs.values()) if isinstance(objs, Mapping) else (objs if isinstance(objs, (list, tuple)) else [objs])
+        for obj in items:
+            if not isinstance(obj, Mapping):
+                continue
+            mkts = obj.get("markets")
+            sub = mkts if isinstance(mkts, list) else [obj]
+            for m in sub:
+                if not isinstance(m, Mapping):
+                    continue
+                mid = str(m.get("id") or m.get("market_id") or "").strip()
+                ov = _infer_ov_g(m)
+                if ov not in (2, 3):
+                    continue
+                ov_i = int(ov)
+                if mid:
+                    ov_map.pop(mid, None)
+                    ov_map[mid] = ov_i
+                for tk_field in ("clobTokenIds", "positionIds", "position_ids"):
+                    raw_tks = m.get(tk_field)
+                    if isinstance(raw_tks, str) and raw_tks.strip().startswith("["):
+                        try:
+                            raw_tks = json.loads(raw_tks)
+                        except Exception:
+                            raw_tks = ()
+                    if isinstance(raw_tks, (list, tuple)):
+                        for tk_v in raw_tks:
+                            tk_s = str(tk_v or "").strip()
+                            if tk_s:
+                                tok_ov_map.pop(tk_s, None)
+                                tok_ov_map[tk_s] = ov_i
+        if len(ov_map) > 16384:
+            excess = len(ov_map) - 12800
+            for old_k in list(ov_map.keys())[:excess]:
+                ov_map.pop(old_k, None)
+        if len(tok_ov_map) > 32768:
+            excess_t = len(tok_ov_map) - 25600
+            for old_tk in list(tok_ov_map.keys())[:excess_t]:
+                tok_ov_map.pop(old_tk, None)
 
     def _enrich_single_leg_book_meta(
         self,
@@ -8982,19 +9440,30 @@ class Alpha124ShadowDaemon:
                 continue
             if 0.0 < px <= max(0.999, float(max_ask_cap) + 0.002) and sz > 0.0:
                 ask_depth += px * sz
-        vol24 = float(
-            meta_in.get("volume_24hr")
-            if meta_in.get("volume_24hr") is not None
-            else (
-                meta_in.get("volume24hr")
-                if meta_in.get("volume24hr") is not None
-                else (meta_in.get("volume_24h_usd") or 0.0)
-            )
-        )
-        if vol24 <= 0.0 and isinstance(getattr(self, "uma_proposed_markets", None), Mapping):
+        _raw_v24 = None
+        for _vk in ("volume24hr", "volume_24h_usd", "volume_24hr"):
+            if _vk in meta_in and meta_in.get(_vk) is not None:
+                _raw_v24 = meta_in.get(_vk)
+                break
+        _has_explicit_v24 = _raw_v24 is not None
+        vol24 = max(0.0, float(_raw_v24 or 0.0)) if _has_explicit_v24 else 0.0
+        _raw_tv = meta_in.get("total_volume_usd") if ("total_volume_usd" in meta_in and meta_in.get("total_volume_usd") is not None) else None
+        _has_explicit_tv = _raw_tv is not None
+        tot_vol = max(0.0, float(_raw_tv or 0.0)) if _has_explicit_tv else 0.0
+        if (not _has_explicit_v24 or vol24 <= 0.0) and isinstance(getattr(self, "uma_proposed_markets", None), Mapping):
             um_m = self.uma_proposed_markets.get(str(market_id))
             if isinstance(um_m, Mapping):
-                vol24 = max(0.0, float(um_m.get("volume24hr") or um_m.get("volumeNum") or um_m.get("volume") or 0.0))
+                _um_v24 = um_m.get("volume24hr")
+                _um_tv = um_m.get("volumeNum") if um_m.get("volumeNum") is not None else um_m.get("volume")
+                if _um_v24 is not None:
+                    vol24 = max(0.0, float(_um_v24 or 0.0))
+                    _has_explicit_v24 = True
+                elif _um_tv is not None and not _has_explicit_v24:
+                    vol24 = max(0.0, float(_um_tv or 0.0))
+                    _has_explicit_v24 = True
+                if _um_tv is not None and (not _has_explicit_tv or tot_vol <= 0.0):
+                    tot_vol = max(0.0, float(_um_tv or 0.0))
+                    _has_explicit_tv = True
         fr_f = max(
             0.0,
             float(
@@ -9012,12 +9481,33 @@ class Alpha124ShadowDaemon:
         tte_h = round(max(0.0, float(close_ts) - float(now_ts)) / 3600.0, 4)
         meta_in.setdefault("best_ask", round(best_ask, 4) if best_ask < 1.0 else 1.0)
         meta_in["ask_depth_usd"] = round(max(float(meta_in.get("ask_depth_usd") or 0.0), ask_depth), 2)
-        meta_in["volume_24hr"] = round(max(0.0, vol24), 2)
-        if vol24 > 0.0 and "volume24hr" not in meta_in:
-            meta_in["volume24hr"] = round(vol24, 2)
+        if _has_explicit_v24:
+            _v24_r = round(max(0.0, vol24), 2)
+            meta_in["volume_24hr"] = _v24_r
+            meta_in["volume24hr"] = _v24_r
+            meta_in["volume_24h_usd"] = _v24_r
+        if _has_explicit_tv:
+            meta_in["total_volume_usd"] = round(max(0.0, tot_vol), 2)
         meta_in.setdefault("is_zero_fee", not mkt_fees_en)
         meta_in.setdefault("fee_rate_bps", int(round(fr_f * 10000.0)))
         meta_in["tte_hours"] = tte_h
+        if meta_in.get("order_version") not in (2, 3, "2", "3") and meta_in.get("leg_a_order_version") not in (2, 3, "2", "3"):
+            _ov_enr = (self.__dict__.get("_market_order_version_by_id") or {}).get(str(market_id))
+            if _ov_enr not in (2, 3):
+                _aid_enr = str(bk_win.get("asset_id") or meta_in.get("leg_a_token_id") or "").strip()
+                if _aid_enr:
+                    _ov_enr = (self.__dict__.get("_token_order_version_by_id") or {}).get(_aid_enr)
+            if _ov_enr not in (2, 3) and isinstance(getattr(self, "uma_proposed_markets", None), Mapping):
+                _um_ov = self.uma_proposed_markets.get(str(market_id))
+                if isinstance(_um_ov, Mapping):
+                    try:
+                        from src.polymarket_research.polymarket_live_executor import infer_market_order_version as _infer_ov_enr
+                        _ov_enr = _infer_ov_enr(_um_ov)
+                    except Exception:
+                        _ov_enr = None
+            if _ov_enr in (2, 3):
+                meta_in["order_version"] = int(_ov_enr)
+                meta_in["leg_a_order_version"] = int(_ov_enr)
         out = dict(bk_win)
         out["_s2_meta"] = meta_in
         return out
@@ -9963,7 +10453,12 @@ class Alpha124ShadowDaemon:
         _xm_ok, _ = is_xm_passive_maker_permitted(sleeve_source, _rb_xm, riskless_only_mode=True)
         if not _xm_ok:
             return False
-        if float(leg_a.get("fee_rate", 0.0) or 0.0) > 0.0 or float(leg_b.get("fee_rate", 0.0) or 0.0) > 0.0:
+        max_xm_fee = max(0.0, min(0.075, float(_rb_xm.get("xm_passive_maker_max_hedge_fee_rate", 0.075) or 0.0)))
+        fr_a_xm = float(leg_a.get("fee_rate", 0.0) or 0.0)
+        fr_b_xm = float(leg_b.get("fee_rate", 0.0) or 0.0)
+        fe_a_xm = float(leg_a.get("fee_exponent", 1.0) or 1.0)
+        fe_b_xm = float(leg_b.get("fee_exponent", 1.0) or 1.0)
+        if max(fr_a_xm, fr_b_xm) > (max_xm_fee + 1e-9):
             return False
         mid_a = str(leg_a.get("market_id") or "")
         mid_b = str(leg_b.get("market_id") or "")
@@ -10004,10 +10499,10 @@ class Alpha124ShadowDaemon:
                 for px, sz in (b_lvls[:4] + a_lvls[:4])
             )
 
-        best_choice: Optional[Tuple[bool, float, float, float]] = None
-        for anc_is_a, b_lvls, a_lvls, h_bids, h_asks, d_hdg in (
-            (True, bids_a, asks_a, bids_b, asks_b, av_b_sh),
-            (False, bids_b, asks_b, bids_a, asks_a, av_a_sh),
+        best_choice: Optional[Tuple[bool, float, float, float, float]] = None
+        for anc_is_a, b_lvls, a_lvls, h_bids, h_asks, d_hdg, h_fr, h_fe in (
+            (True, bids_a, asks_a, bids_b, asks_b, av_b_sh, fr_b_xm, fe_b_xm),
+            (False, bids_b, asks_b, bids_a, asks_a, av_a_sh, fr_a_xm, fe_a_xm),
         ):
             b_anc, a_anc = b_lvls[0][0], a_lvls[0][0]
             b_hdg, a_hdg = h_bids[0][0], h_asks[0][0]
@@ -10022,7 +10517,8 @@ class Alpha124ShadowDaemon:
             q_px = round(b_anc + tk, 4) if (b_anc + tk) < a_anc - 1e-9 else round(b_anc, 4)
             if q_px >= a_anc - 1e-9 or q_px <= 0.0:
                 continue
-            pair_est = round(q_px + a_hdg, 4)
+            h_frac = min(0.95, h_fr * ((a_hdg * (1.0 - a_hdg)) ** h_fe) / max(1e-9, a_hdg)) if (h_fr > 0.0 and 0.0 < a_hdg < 1.0) else 0.0
+            pair_est = round(q_px + (a_hdg / max(0.05, 1.0 - h_frac)), 4)
             if not (min_pair <= pair_est <= max_pair + 1e-9):
                 continue
             vel_bps_hr = ((1.0 - pair_est) * 10000.0) / max(1.0, rem_sec / 3600.0)
@@ -10031,11 +10527,16 @@ class Alpha124ShadowDaemon:
             clip_sh = max(5.0, float(math.floor(max_clip_usd / max(min_pair, pair_est))))
             if d_hdg < max(15.0, min_hdg_mult * clip_sh):
                 continue
-            if best_choice is None or pair_est < (best_choice[1] + best_choice[2]):
-                best_choice = (anc_is_a, q_px, a_hdg, d_hdg)
+            if best_choice is None or pair_est < best_choice[4]:
+                best_choice = (anc_is_a, q_px, a_hdg, d_hdg, pair_est)
         if best_choice is None:
             return False
-        anc_is_a, q_px, a_hdg, _ = best_choice
+        anc_is_a, q_px, a_hdg, _, _pair_net_xm = best_choice
+        _ov_map_xm = self.__dict__.get("_market_order_version_by_id") or {}
+        if mid_a in _ov_map_xm and leg_a.get("order_version") not in (2, 3):
+            leg_a = dict(leg_a, order_version=int(_ov_map_xm[mid_a]))
+        if mid_b in _ov_map_xm and leg_b.get("order_version") not in (2, 3):
+            leg_b = dict(leg_b, order_version=int(_ov_map_xm[mid_b]))
         emitted_xm = self.emit_live_maker_anchor_box_candidate(
             sleeve_source=sleeve_source,
             box_type="ZERO_FEE_MAKER_ANCHOR",
@@ -10060,7 +10561,7 @@ class Alpha124ShadowDaemon:
         )
         if emitted_xm:
             logger.info(
-                f"[XM_PASSIVE_EMIT:{sleeve_source}] {title} | bid=${q_px:.3f} + hdg=${a_hdg:.3f} = ${q_px + a_hdg:.4f} (TTE={rem_sec/3600.0:.2f}h)"
+                f"[XM_PASSIVE_EMIT:{sleeve_source}] {title} | bid=${q_px:.3f} + hdg=${a_hdg:.3f} -> net=${_pair_net_xm:.4f} (TTE={rem_sec/3600.0:.2f}h)"
             )
         return emitted_xm
 
@@ -10295,6 +10796,25 @@ class Alpha124ShadowDaemon:
                     live_fok_emitted = False
                     max_rem_live = 898.0 if m5.horizon == "15m" else 298.0
                     if strikes_verified and 16.0 <= rem_live <= max_rem_live:
+                        from src.polymarket_research.riskless_protocol_v2_expansion import maybe_send_d1_ws_prewarm_reg
+
+                        maybe_send_d1_ws_prewarm_reg(
+                            self,
+                            f"{m15.asset}_{m15.market_id}_{m5.market_id}",
+                            m15.asset,
+                            leg_a,
+                            leg_b,
+                            m5.end_ts,
+                            eval_now,
+                            dom_info=dom_info,
+                            pair_horizons=f"{m15.horizon}_{m5.horizon}",
+                            volume_24hr=max(
+                                0.0,
+                                float(getattr(m15, "volume_24hr", 0.0) or 0.0),
+                                float(getattr(m5, "volume_24hr", 0.0) or 0.0),
+                            ),
+                            strike_sources_verified=True,
+                        )
                         _zf_d1 = max(float(leg_a["fee_rate"]), float(leg_b["fee_rate"])) == 0.0
                         live_emit_cap = self._d1_live_max_box_cost(zero_fee=_zf_d1, rem_tte_sec=rem_live)
                         quiet_grad = self.is_sleeve_grad8_ready("D1_QUIET_BOOK_BOX")
@@ -10320,6 +10840,8 @@ class Alpha124ShadowDaemon:
                                     eval_now,
                                     is_quiet_book=is_quiet_live,
                                     sleeve_source="D1_QUIET_BOOK_BOX" if is_quiet_live else "D1_SAME_ORACLE_DOMINANCE_BOX",
+                                    bk_a=bk_a,
+                                    bk_b=bk_b,
                                 )
 
                     w_scan = walk_equal_shares_dominance_box(
@@ -10619,6 +11141,25 @@ class Alpha124ShadowDaemon:
             strikes_4h_verified = self._strike_is_rest_verified(m4) and self._strike_is_rest_verified(m_short)
             live_4h_fok_emitted = False
             if strikes_4h_verified and 18.0 <= rem_4h_live <= max_rem:
+                from src.polymarket_research.riskless_protocol_v2_expansion import maybe_send_d1_ws_prewarm_reg
+
+                maybe_send_d1_ws_prewarm_reg(
+                    self,
+                    f"{m4.asset}_{m4.market_id}_{m_short.market_id}",
+                    m4.asset,
+                    leg_a,
+                    leg_b,
+                    m_short.end_ts,
+                    eval_4h_now,
+                    dom_info=dom_info,
+                    pair_horizons=f"{m4.horizon}_{m_short.horizon}",
+                    volume_24hr=max(
+                        0.0,
+                        float(getattr(m4, "volume_24hr", 0.0) or 0.0),
+                        float(getattr(m_short, "volume_24hr", 0.0) or 0.0),
+                    ),
+                    strike_sources_verified=True,
+                )
                 _zf_4h = max(float(leg_a["fee_rate"]), float(leg_b["fee_rate"])) == 0.0
                 live_4h_cap = self._d1_live_max_box_cost(zero_fee=_zf_4h, rem_tte_sec=rem_4h_live)
                 quiet_4h_grad = self.is_sleeve_grad8_ready("D1_QUIET_BOOK_BOX")
@@ -10644,6 +11185,8 @@ class Alpha124ShadowDaemon:
                             eval_4h_now,
                             is_quiet_book=is_quiet_4h,
                             sleeve_source="D1_QUIET_BOOK_BOX" if is_quiet_4h else "D1_4H_DOMINANCE_BOX",
+                            bk_a=bk_a,
+                            bk_b=bk_b,
                         )
             w_scan = walk_equal_shares_dominance_box(
                 bk_a.get("asks") or [],
@@ -11058,10 +11601,23 @@ class Alpha124ShadowDaemon:
                         return None
                 await asyncio.gather(*(_warm_strike_bounded(sp) for sp in warm_specs))
 
+    def _s2_bridge_scanning_enabled(self) -> bool:
+        """Gates off S2 polling/logging in --riskless-bridge-only when live S2 is paused/retired."""
+        if is_shadow_sleeve_quarantined("S2_EXACT_TWAP_LOCK"):
+            return False
+        if not getattr(self, "riskless_bridge_only", False) or getattr(self, "single_scan", False):
+            return True
+        rb = (GLOBAL_GOVERNANCE_MANAGER.snapshot or {}).get("riskless_boxes") or {}
+        paused = {str(x).strip().upper() for x in (rb.get("paused_riskless_sleeves") or ()) if str(x).strip()}
+        return bool(
+            (rb.get("enable_s2_twap_lock_live", False) or rb.get("enable_s2_twap_live", False))
+            and not ({"S2_EXACT_TWAP_LOCK", "S2_RTDS_EXACT_TWAP_INTEGRATOR"} <= paused)
+        )
+
     async def scan_exact_twap_locks(
         self, opps_out: List[Dict[str, Any]], now_ts: Optional[float] = None
     ) -> None:
-        if not self.single_scan and is_shadow_sleeve_quarantined("S2_EXACT_TWAP_LOCK"):
+        if not self.single_scan and not self._s2_bridge_scanning_enabled():
             if self.twap_candles:
                 self.twap_candles.clear()
             return
@@ -12174,7 +12730,7 @@ class Alpha124ShadowDaemon:
             # Throttle non-expiring 24h position book polls during final-55s S2 TWAP lock window
             if (
                 not self.single_scan
-                and not is_shadow_sleeve_quarantined("S2_EXACT_TWAP_LOCK")
+                and self._s2_bridge_scanning_enabled()
                 and self.is_in_exact_twap_lock_window(now)
                 and float(pos["close_ts"]) > now + 120.0
                 and (now - float(pos.get("_last_book_poll_ts") or 0.0)) < 20.0
@@ -12350,10 +12906,28 @@ class Alpha124ShadowDaemon:
 
     def write_state_files(self, opps: Optional[List[Dict[str, Any]]] = None) -> None:
         from src.polymarket_research.riskless_protocol_v2_expansion import (
+            accumulate_alpha124_pre_tail_rollups,
             bound_alpha124_closed_positions,
             build_alpha124_state_rollups,
         )
 
+        # Capture ledger stat BEFORE snapshotting in-memory positions so any line appended after this
+        # stat is guaranteed to be replayed cleanly on restart (race-free incremental hydration cursor).
+        _led_p_wr = self._resolve_ledger_path()
+        _wr_led_ino = int(getattr(self, "_ledger_hydrated_inode", 0) or 0)
+        _wr_led_off = int(getattr(self, "_ledger_hydrated_offset", 0) or 0)
+        _wr_led_sz = int(getattr(self, "_ledger_hydrated_size", 0) or 0)
+        if _led_p_wr.exists() and (getattr(self, "_ledger_hydrated_clean", False) or _wr_led_off == 0):
+            try:
+                _st_wr = _led_p_wr.stat()
+                _cur_ino_wr = int(getattr(_st_wr, "st_ino", 0) or 0)
+                _cur_sz_wr = int(_st_wr.st_size)
+                if getattr(self, "_ledger_hydrated_clean", False) or _cur_sz_wr == 0:
+                    _wr_led_ino = _cur_ino_wr
+                    _wr_led_off = _cur_sz_wr
+                    _wr_led_sz = _cur_sz_wr
+            except Exception:
+                pass
         opps_in = list(opps) if opps is not None else list(getattr(self, "top_opportunities", None) or [])
         bound_alpha124_closed_positions(self, STRATEGY_EPOCH_MIN_TS, _is_pre_fix_uma_shock_or_expired_fill, max_keep=2500)
         if len(getattr(self, "authoritative_strike_cache", {})) > 2000:
@@ -12423,12 +12997,20 @@ class Alpha124ShadowDaemon:
             _spots_snap = dict(self.spots.copy())
         except RuntimeError:
             _spots_snap = {}
+        _r0_sup_obj = self.__dict__.get("_r0_reemit_suppressor")
         live_bridge_telemetry = {
             "emitted_total": int(getattr(self, "_live_bridge_emits_total", 0) or 0),
             "emitted_by_sleeve": _emits_snap,
             "last_emit_ts": float(getattr(self, "_live_bridge_last_emit_ts", 0.0) or 0.0),
             "pending_maker_orders_count": len(_pmo_snap),
             "zero_fill_model_reasons": dict((getattr(self, "_zero_fill_model_reasons", None) or {}).copy()),
+            "r0_reemit_suppressor": (
+                _r0_sup_obj.telemetry()
+                if hasattr(_r0_sup_obj, "telemetry")
+                else {"suppressed_total": 0, "tracked_keys": 0, "suppressed_by_sleeve": {}}
+            ),
+            "d1_ws_prewarm_sent_total": int(self.__dict__.get("_d1_ws_prewarm_sent_total", 0) or 0),
+            "shadow_live_parity": dict((self.__dict__.get("_shadow_live_parity_stats") or {}).copy()),
         }
         live_nav_ref = self._resolve_gatling_starting_nav_usd()
         state = {
@@ -12484,6 +13066,31 @@ class Alpha124ShadowDaemon:
             "pending_maker_orders": [dict(x) for x in _pmo_snap if isinstance(x, dict)],
             "open_positions": open_snapshot,
             "recent_closed_positions": closed_snapshot[-30:],
+            "ledger_hydrated_offset": _wr_led_off,
+            "ledger_hydrated_inode": _wr_led_ino,
+            "ledger_hydrated_size": _wr_led_sz,
+            "_pre_tail_closed_rollups": (
+                lambda _base_r, _ev_tail: (
+                    accumulate_alpha124_pre_tail_rollups(
+                        _base_r, _ev_tail, STRATEGY_EPOCH_MIN_TS, _is_pre_fix_uma_shock_or_expired_fill
+                    ),
+                    _base_r,
+                )[1]
+            )(
+                {
+                    "by_sleeve": {
+                        str(k): dict(v)
+                        for k, v in ((getattr(self, "_pre_tail_closed_rollups", None) or {}).get("by_sleeve") or {}).items()
+                        if isinstance(v, dict)
+                    },
+                    "by_d1_asset": {
+                        str(k): dict(v)
+                        for k, v in ((getattr(self, "_pre_tail_closed_rollups", None) or {}).get("by_d1_asset") or {}).items()
+                        if isinstance(v, dict)
+                    },
+                },
+                closed_snapshot[:-30] if len(closed_snapshot) > 30 else [],
+            ),
             "v6_expansion": getattr(self, "_v6_expansion_stats", None),
         }
 
@@ -12594,6 +13201,14 @@ class Alpha124ShadowDaemon:
         """D-009 Invariant: prioritize reconciled/floor/liquid NAV over persisted book equity when KMIA is disputed."""
         if not isinstance(lh_d, dict):
             return 0.0
+        _nse = lh_d.get("nav_scaling_envelope")
+        if isinstance(_nse, Mapping) and _nse.get("reconciled_nav_usd") is not None:
+            try:
+                _fv_nse = float(_nse.get("reconciled_nav_usd"))
+                if _fv_nse > 0.0:
+                    return _fv_nse
+            except (TypeError, ValueError):
+                pass
         for _ek in (
             "reconciled_nav_usd",
             "locked_floor_equity",
@@ -12641,20 +13256,28 @@ class Alpha124ShadowDaemon:
         rem_5m = (math.ceil(float(now_ts) / 300.0) * 300.0) - float(now_ts)
         return rem_5m > 65.0
 
+    def _get_discovery_serial_lock(self) -> asyncio.Lock:
+        lk = self.__dict__.get("_discovery_serial_lock")
+        if lk is None:
+            lk = asyncio.Lock()
+            self.__dict__["_discovery_serial_lock"] = lk
+        return lk
+
     async def _run_bg_discovery(self) -> None:
         from src.polymarket_research.riskless_protocol_v2_expansion import (
             begin_alpha124_bg_discovery,
             end_alpha124_bg_discovery,
         )
 
-        begin_alpha124_bg_discovery(self, time.time())
-        try:
-            await self.discover_all_markets()
-            self._evict_stale_caches()
-        except Exception as exc:
-            logger.warning(f"Background discovery notice: {exc}")
-        finally:
-            end_alpha124_bg_discovery(self)
+        async with self._get_discovery_serial_lock():
+            begin_alpha124_bg_discovery(self, time.time())
+            try:
+                await self.discover_all_markets()
+                self._evict_stale_caches()
+            except Exception as exc:
+                logger.warning(f"Background discovery notice: {exc}")
+            finally:
+                end_alpha124_bg_discovery(self)
 
     async def _run_bg_mid_crypto(self) -> None:
         if getattr(self, "_bg_discovery_in_flight", False) and not self.single_scan:
@@ -13530,7 +14153,19 @@ class Alpha124ShadowDaemon:
                 lga_c, lgb_c = cb["leg_a"], cb["leg_b"]
                 max_fr_c = max(float(lga_c.fee_rate), float(lgb_c.fee_rate))
                 max_cap_c = 0.994 if max_fr_c == 0.0 else 0.990
-                if float(cb["box_cost_net"]) > (1.08 if max_fr_c == 0.0 else max_cap_c):
+                _sp3_xm_max_fee = max(
+                    0.0,
+                    min(
+                        0.075,
+                        float(
+                            GLOBAL_GOVERNANCE_MANAGER.snapshot.get("riskless_boxes", {}).get(
+                                "xm_passive_maker_max_hedge_fee_rate", 0.075
+                            )
+                            or 0.0
+                        ),
+                    ),
+                )
+                if float(cb["box_cost_net"]) > (1.08 if max_fr_c <= (_sp3_xm_max_fee + 1e-9) else max_cap_c):
                     continue
                 bk_ac, bk_bc = ms_bks.get(lga_c.token_id), ms_bks.get(lgb_c.token_id)
                 if not bk_ac or not bk_bc:
@@ -13551,21 +14186,21 @@ class Alpha124ShadowDaemon:
                 _sp3_start_ts = float(getattr(sp_ms, "start_ts", 0.0) or 0.0)
                 _sp3_in_play = bool(_sp3_start_ts > 0.0 and now >= (_sp3_start_ts - 60.0))
                 if float(cb["box_cost_net"]) > max_cap_c:
+                    if max_fr_c <= (_sp3_xm_max_fee + 1e-9) and not _sp3_in_play:
+                        self.post_xm_passive_maker_anchor(
+                            sleeve_source="SP3_SPORTS_CORRIDOR_DOMINANCE_BOX",
+                            asset=sp_ms.sport,
+                            dedupe_key=f"XMP_{dk_sp3}",
+                            leg_a=la_c,
+                            leg_b=lb_c,
+                            bk_a=bk_ac,
+                            bk_b=bk_bc,
+                            close_ts=float(cb["close_ts"]),
+                            title=f"{sp_ms.title} [{cb['label']}]",
+                            now_ts=now,
+                            prefetched_books=ms_bks,
+                        )
                     if max_fr_c == 0.0:
-                        if not _sp3_in_play:
-                            self.post_xm_passive_maker_anchor(
-                                sleeve_source="SP3_SPORTS_CORRIDOR_DOMINANCE_BOX",
-                                asset=sp_ms.sport,
-                                dedupe_key=f"XMP_{dk_sp3}",
-                                leg_a=la_c,
-                                leg_b=lb_c,
-                                bk_a=bk_ac,
-                                bk_b=bk_bc,
-                                close_ts=float(cb["close_ts"]),
-                                title=f"{sp_ms.title} [{cb['label']}]",
-                                now_ts=now,
-                                prefetched_books=ms_bks,
-                            )
                         self.post_zero_fee_maker_anchor_box(
                             "SP3_SPORTS", sp_ms.sport, f"ZFA_{dk_sp3}",
                             la_c, lb_c, bk_ac, bk_bc, float(cb["close_ts"]), f"{sp_ms.title} [{cb['label']}]", now,
@@ -15584,11 +16219,13 @@ class Alpha124ShadowDaemon:
                     if _yt_c and _nt_c:
                         _legs_dyn_c.append({
                             "token_id": _yt_c, "opp_token_id": _nt_c, "market_id": _mid_c, "condition_id": _cid_c,
+                            "event_group": f"{_ev_id_c}:{_mid_c}",
                             "side": "YES", "label": f"YES:{_lbl_c}", "mask": _bit_i, "end_ts": _end_nr_c,
                             "fee_rate": _fr_c, "fee_exponent": 1.0, "neg_risk": True,
                         })
                         _legs_dyn_c.append({
                             "token_id": _nt_c, "opp_token_id": _yt_c, "market_id": _mid_c, "condition_id": _cid_c,
+                            "event_group": f"{_ev_id_c}:{_mid_c}",
                             "side": "NO", "label": f"NO:{_lbl_c}", "mask": _m_all_c ^ _bit_i, "end_ts": _end_nr_c,
                             "fee_rate": _fr_c, "fee_exponent": 1.0, "neg_risk": True,
                         })
@@ -16124,6 +16761,10 @@ class Alpha124ShadowDaemon:
         return out
 
     async def discover_uma_proposed_markets(self, now_ts: float) -> None:
+        async with self._get_discovery_serial_lock():
+            await self._discover_uma_proposed_markets_impl(now_ts)
+
+    async def _discover_uma_proposed_markets_impl(self, now_ts: float) -> None:
         from src.polymarket_research.riskless_protocol_v2_expansion import (
             _safe_libc_malloc_trim,
             cap_and_slim_uma_proposed_markets,
@@ -16193,15 +16834,19 @@ class Alpha124ShadowDaemon:
         seen_this_pass: Set[str] = set()
         _disp_map_u: Dict[str, float] = self.__dict__.setdefault("_uma_poly_disputed_ids", {})
         _onchain_u = getattr(self, "uma_onchain_cache", None)
-        for idx_u in range(0, len(req_specs), 4):
-            if idx_u > 0 and (idx_u // 4) % 3 == 0 and not self.single_scan:
+        _uma_step = 1 if (getattr(self, "riskless_bridge_only", False) and not _is_mock_uma) else 4
+        for idx_u in range(0, len(req_specs), _uma_step):
+            if idx_u > 0 and (idx_u // _uma_step) % (6 if _uma_step == 1 else 3) == 0 and not self.single_scan:
                 batch_pages = []
                 if _do_deep_uma:
                     self._release_unused_heap_memory()
                 else:
                     _safe_libc_malloc_trim(self, full_gc=False)
-            batch_specs = req_specs[idx_u : idx_u + 4]
-            batch_pages = await asyncio.gather(*(self.fetch_json(u_s, timeout=t_s) for u_s, t_s in batch_specs))
+            batch_specs = req_specs[idx_u : idx_u + _uma_step]
+            if len(batch_specs) == 1:
+                batch_pages = [await self.fetch_json(batch_specs[0][0], timeout=batch_specs[0][1])]
+            else:
+                batch_pages = await asyncio.gather(*(self.fetch_json(u_s, timeout=t_s) for u_s, t_s in batch_specs))
             for pg in batch_pages:
                 if not isinstance(pg, list):
                     continue
@@ -16294,16 +16939,29 @@ class Alpha124ShadowDaemon:
             elif missing_reg:
                 hyd_ids = missing_reg[:160]
                 hyd_chunks = [hyd_ids[i : i + 40] for i in range(0, len(hyd_ids), 40)]
-                hyd_pages = await asyncio.gather(
-                    *(
-                        self.fetch_json(
-                            f"{GAMMA_URL}/markets?limit=50&" + "&".join(f"id={x}" for x in ch),
-                            timeout=4.5,
-                        )
-                        for ch in hyd_chunks
-                    ),
-                    return_exceptions=True,
-                )
+                if getattr(self, "riskless_bridge_only", False) and not _is_mock_uma:
+                    hyd_pages = []
+                    for ch in hyd_chunks:
+                        try:
+                            hyd_pages.append(
+                                await self.fetch_json(
+                                    f"{GAMMA_URL}/markets?limit=50&" + "&".join(f"id={x}" for x in ch),
+                                    timeout=4.5,
+                                )
+                            )
+                        except Exception:
+                            continue
+                else:
+                    hyd_pages = await asyncio.gather(
+                        *(
+                            self.fetch_json(
+                                f"{GAMMA_URL}/markets?limit=50&" + "&".join(f"id={x}" for x in ch),
+                                timeout=4.5,
+                            )
+                            for ch in hyd_chunks
+                        ),
+                        return_exceptions=True,
+                    )
                 for h_pg in hyd_pages:
                     if not isinstance(h_pg, list):
                         continue
@@ -16327,6 +16985,7 @@ class Alpha124ShadowDaemon:
         batch_pages = []
         _uma_disc_cap = 250 if (getattr(self, "riskless_bridge_only", False) and not self.single_scan) else 600
         cap_and_slim_uma_proposed_markets(found, max_items=_uma_disc_cap)
+        self._record_gamma_order_versions(found)
         self.uma_proposed_markets = found
         self.last_uma_discovery_ts = now_ts
         if not self.single_scan:
@@ -16493,12 +17152,16 @@ class Alpha124ShadowDaemon:
             _has_gamma_vol_b1 = any(k in m for k in ("volume24hr", "volumeNum", "volume", "liquidityNum", "acceptingOrders"))
             _tot_vol_b1 = max(0.0, float(m.get("volumeNum") or m.get("volume") or 0.0), float(m.get("volume24hr") or 0.0))
             _vol24_b1 = max(0.0, float(m.get("volume24hr") if m.get("volume24hr") is not None else _tot_vol_b1))
+            _b1_fr_meta = float(ver.get("fee_rate") or 0.0)
+            _b1_uma_st = str(m.get("umaResolutionStatus") or "").strip().lower()
             bk_w = {
                 **bk_w,
                 "_s2_meta": {
                     "proposal_age_sec": round(float(ver.get("proposal_age_sec") if ver.get("proposal_age_sec") is not None else _b1_age), 1),
                     "dispute_risk": bool(_risk_b1["dispute_risk"]),
                     "deterministic_clinch_verified": bool(not _risk_b1["dispute_risk"] and _db_cons_b1),
+                    "is_zero_fee": bool(_b1_fr_meta <= 1e-9),
+                    **({"umaResolutionStatus": _b1_uma_st} if _b1_uma_st else {}),
                     "enable_partial_fak_single_leg_sweep": True,
                     "reasons": list(_risk_b1["reasons"]),
                     "question": str(m.get("question") or "")[:120],
@@ -16585,7 +17248,16 @@ class Alpha124ShadowDaemon:
                     _b1_tkr_cap = 0.9960
             else:
                 _b1_tkr_cap = 0.9955
-            _b1_max_mkr = 0.9980 if (_is_live_uma_daemon and _b1_chal_rem_s <= 7200.0) else (0.9970 if (_is_live_uma_daemon and _b1_chal_rem_s <= 14400.0) else 0.9950)
+            _b1_fc_ok = bool(not _risk_b1["dispute_risk"] and (_db_cons_b1 or _b1_fr <= 1e-9))
+            _b1_max_mkr = (
+                0.9980
+                if (_is_live_uma_daemon and _b1_fc_ok and _b1_chal_rem_s <= 7200.0)
+                else (
+                    0.9970
+                    if (_is_live_uma_daemon and _b1_fc_ok and _b1_chal_rem_s <= 14400.0)
+                    else (0.9960 if _is_live_uma_daemon else 0.9950)
+                )
+            )
             _b1_min_ed = round(1.0 - _b1_max_mkr, 4)
             _b1_reb_ps = round(0.20 * _b1_fr * ((win_bid * (1.0 - win_bid)) ** _b1_fe), 5) if (_b1_fr > 0.0 and 0.0 < win_bid < 1.0) else 0.0
             _uma_r1_live_emitted = False
@@ -16721,34 +17393,51 @@ class Alpha124ShadowDaemon:
                         else {}
                     ),
                 }
-                _b1_mkr_emitted = bool(
-                    self.emit_live_single_leg_maker_lock_candidate(
-                        sleeve_source="MKR_REWARD_COMPLETE_SET_SHIELD" if _use_rw_shield_b1 else "BOND1_UMA_RESOLUTION_CARRY",
-                        asset=str(ver["domain"]),
-                        dedupe_key=f"MKR_RW_SHIELD_{mid}" if _use_rw_shield_b1 else f"BOND1_MKR_{mid}",
-                        pair_dedupe_key=dkey_b1,
-                        token_id=wtok,
-                        opp_token_id=ltok,
-                        market_id=mid,
-                        condition_id=str(m.get("conditionId") or ""),
-                        side_label=str(ver["win_label"]),
-                        display_label=f"{ver['domain']} {ver['win_outcome_name']}",
-                        bk_win=bk_w_mkr,
-                        bk_opp=bk_l,
-                        neg_risk=bool(m.get("negRisk")),
-                        close_ts=close_est,
-                        now_ts=now,
-                        min_resting_bid=0.940,
-                        max_resting_bid=_b1_max_mkr,
-                        min_maker_edge=_b1_min_ed,
-                        max_opp_bid=0.008,
-                        hold_to_maturity=True,
-                        p_model=1.0,
-                        maker_rebate_ps=_b1_reb_ps,
-                        event_id=_ev_id_b1,
+                _pl_za_skip_emit = False
+                if float(ver.get("rem_challenge_sec") or 0.0) <= 0.0 and _win_ask_u_b1 < 5.0:
+                    _pl_za_map = self.__dict__.setdefault("_b1_post_live_zero_ask_emit_ts", {})
+                    if len(_pl_za_map) > 512:
+                        _pl_za_map.clear()
+                    _pl_prev = _pl_za_map.get(mid)
+                    _wb_r4 = round(float(win_bid), 4)
+                    if (
+                        isinstance(_pl_prev, tuple)
+                        and len(_pl_prev) == 2
+                        and (now - float(_pl_prev[0])) < 180.0
+                        and abs(float(_pl_prev[1]) - _wb_r4) <= 1e-6
+                    ):
+                        _pl_za_skip_emit = True
+                    else:
+                        _pl_za_map[mid] = (float(now), _wb_r4)
+                if not _pl_za_skip_emit:
+                    _b1_mkr_emitted = bool(
+                        self.emit_live_single_leg_maker_lock_candidate(
+                            sleeve_source="MKR_REWARD_COMPLETE_SET_SHIELD" if _use_rw_shield_b1 else "BOND1_UMA_RESOLUTION_CARRY",
+                            asset=str(ver["domain"]),
+                            dedupe_key=f"MKR_RW_SHIELD_{mid}" if _use_rw_shield_b1 else f"BOND1_MKR_{mid}",
+                            pair_dedupe_key=dkey_b1,
+                            token_id=wtok,
+                            opp_token_id=ltok,
+                            market_id=mid,
+                            condition_id=str(m.get("conditionId") or ""),
+                            side_label=str(ver["win_label"]),
+                            display_label=f"{ver['domain']} {ver['win_outcome_name']}",
+                            bk_win=bk_w_mkr,
+                            bk_opp=bk_l,
+                            neg_risk=bool(m.get("negRisk")),
+                            close_ts=close_est,
+                            now_ts=now,
+                            min_resting_bid=0.940,
+                            max_resting_bid=_b1_max_mkr,
+                            min_maker_edge=_b1_min_ed,
+                            max_opp_bid=0.008,
+                            hold_to_maturity=True,
+                            p_model=1.0,
+                            maker_rebate_ps=_b1_reb_ps,
+                            event_id=_ev_id_b1,
+                        )
                     )
-                )
-                if _shadow_b1_free:
+                if _shadow_b1_free and (float(ver.get("expiration_ts") or 0.0) <= 0.0 or now < float(ver["expiration_ts"])):
                     posted_bond = await self.post_shadow_maker_entry(
                         sleeve="BOND1_UMA_RESOLUTION_CARRY",
                         dedupe_key=dkey_b1,
@@ -16856,7 +17545,12 @@ class Alpha124ShadowDaemon:
                                     tp_target_px=None,
                                     prefetched_book=bk_w,
                                 )
-                        elif _is_live_uma_daemon and not _b1_mkr_emitted and not _zero_supply_ghost_b1:
+                        elif (
+                            _is_live_uma_daemon
+                            and not _b1_mkr_emitted
+                            and (now - float(self._last_d1_live_emit_ts.get(f"BOND1_MKR_{mid}", 0.0) or 0.0)) >= 120.0
+                            and not _zero_supply_ghost_b1
+                        ):
                             self.emit_live_single_leg_maker_lock_candidate(
                                 sleeve_source="BOND2_MOOV2_WHITELIST_FINAL_HOUR_CARRY", asset=str(ver2["domain"]),
                                 dedupe_key=f"{dk_b2}_MKR", pair_dedupe_key=dk_b2, token_id=wtok, opp_token_id=ltok,
@@ -16866,7 +17560,12 @@ class Alpha124ShadowDaemon:
                                 min_resting_bid=0.950, max_resting_bid=0.9980, min_maker_edge=0.0020, max_opp_bid=0.006, p_model=1.0,
                                 event_id=_ev_id_b1,
                             )
-                    elif _is_live_uma_daemon and not _b1_mkr_emitted and not _zero_supply_ghost_b1:
+                    elif (
+                        _is_live_uma_daemon
+                        and not _b1_mkr_emitted
+                        and (now - float(self._last_d1_live_emit_ts.get(f"BOND1_MKR_{mid}", 0.0) or 0.0)) >= 120.0
+                        and not _zero_supply_ghost_b1
+                    ):
                         self.emit_live_single_leg_maker_lock_candidate(
                             sleeve_source="BOND2_MOOV2_WHITELIST_FINAL_HOUR_CARRY", asset=str(ver2["domain"]),
                             dedupe_key=f"{dk_b2}_MKR", pair_dedupe_key=dk_b2, token_id=wtok, opp_token_id=ltok,
@@ -16969,6 +17668,23 @@ class Alpha124ShadowDaemon:
         sp2_bks = await self.fetch_books_batch(sp2_toks, timeout=3.0)
         ref_tkt = BANKROLL_TICKETS["T1000"]["SP2_NBA_ENDGAME_LOCK"]
 
+        def _nba_cand_rank_key(item: Tuple[NbaGameSpec, Dict[str, Any]]) -> Tuple[int, int, float, float, float]:
+            _, _c_r = item
+            _lg_r = _c_r["leg"]
+            _bk_r = sp2_bks.get(_lg_r.token_id) or {}
+            _ba_r, _ = self._best_ask_sz(_bk_r)
+            _, _l1_b_r = extract_best_bid(_bk_r.get("bids") or [])
+            _has_ask_r = 1 if (0.0 < _ba_r < 0.999) else 0
+            _is_ml_r = 1 if str(getattr(_lg_r, "market_type", "") or "").lower() == "moneyline" else 0
+            _v24_r = float(getattr(_lg_r, "volume_24h_usd", None) or 0.0)
+            _tv_r = float(getattr(_lg_r, "total_volume_usd", None) or 0.0)
+            _vol_r = max(_v24_r, _tv_r)
+            _cush_r = abs(float(_c_r.get("cushion_pts") or 0.0))
+            return (_has_ask_r, _is_ml_r, _vol_r, -_cush_r, -_l1_b_r)
+
+        cand_rows.sort(key=_nba_cand_rank_key, reverse=True)
+        _nba_evt_mkr_emits: Dict[Tuple[str, str], int] = {}
+
         for sp_nba, c_lk in cand_rows:
             lg = c_lk["leg"]
             bk_win = sp2_bks.get(lg.token_id)
@@ -16981,16 +17697,17 @@ class Alpha124ShadowDaemon:
             win_bid_sp2, win_bid_usd_sp2 = extract_best_bid(bk_win.get("bids") or [])
             fr_sp2 = float(getattr(lg, "fee_rate", 0.0) or 0.0)
             fe_sp2 = float(getattr(lg, "fee_exponent", 1.0) or 1.0)
+            p_lk = float(c_lk["p_lock"])
+            _sp2_walk_max_px = 0.9885 if p_lk >= 0.999 else 0.9861
             w_sp2 = walk_l2_book_asks_depth_capped(
                 bk_win.get("asks") or [],
                 ref_tkt,
-                BANKROLL_TICKETS["T100"]["SP2_NBA_ENDGAME_LOCK"],
+                min(5.0, float(BANKROLL_TICKETS["T100"]["SP2_NBA_ENDGAME_LOCK"])),
                 fee_rate=fr_sp2,
-                min_l1_usd=18.0,
-                max_ask_px=0.9861,
+                min_l1_usd=5.0,
+                max_ask_px=_sp2_walk_max_px,
                 fee_exponent=fe_sp2,
             )
-            p_lk = float(c_lk["p_lock"])
             close_sp2 = max(now + 600.0, float(sp_nba.settle_est_ts))
             dk_sp2_k = f"SP2_{sp_nba.event_id}_{lg.market_id}_{lg.token_id[-8:]}"
             sp2_extra = {
@@ -17010,15 +17727,31 @@ class Alpha124ShadowDaemon:
             opened_sp2 = False
             _sp2_nr = bool(getattr(lg, "neg_risk", False))
             _sp2_final_proof = str(c_lk.get("mode") or "") == "POST_BUZZER_FINAL"
+            _lg_v24 = getattr(lg, "volume_24h_usd", None)
+            _lg_tv = getattr(lg, "total_volume_usd", None)
+            _lg_ov = getattr(lg, "order_version", None)
+            _sp2_vol_meta: Dict[str, Any] = {}
+            if _lg_v24 is not None:
+                _sp2_vol_meta["volume24hr"] = float(_lg_v24)
+                _sp2_vol_meta["volume_24h_usd"] = float(_lg_v24)
+                _sp2_vol_meta["volume_24hr"] = float(_lg_v24)
+            if _lg_tv is not None:
+                _sp2_vol_meta["total_volume_usd"] = float(_lg_tv)
+            if _lg_ov in (2, 3):
+                _sp2_vol_meta["order_version"] = int(_lg_ov)
+                _sp2_vol_meta["leg_a_order_version"] = int(_lg_ov)
             _sp2_bk_w = {
                 **bk_win,
                 "_s2_meta": {
                     **(bk_win.get("_s2_meta") or {}),
                     "sport": "NBA",
                     "sport_tag": "NBA",
+                    "market_kind": str(getattr(lg, "market_type", "") or "spreads"),
+                    "cushion_pts": float(c_lk.get("cushion_pts") or 0.0),
                     "leg_a_fee_rate": fr_sp2,
                     "leg_a_fee_exponent": fe_sp2,
                     "clinch_mode": str(c_lk.get("mode") or ""),
+                    **_sp2_vol_meta,
                     **({"is_final": True, "deterministic_clinch_verified": True} if _sp2_final_proof else {}),
                 },
             }
@@ -17038,7 +17771,8 @@ class Alpha124ShadowDaemon:
                     and 0.014 <= edg_sp2 <= 0.080 + 1e-9
                     and opp_bid <= min(0.080, max(0.050, round(1.020 - eff_sp2, 3)))
                 )
-                if opp_bid <= (1.0 - eff_sp2) + 0.025 and (0.78 <= eff_sp2 <= 0.986) and edg_sp2 >= 0.012:
+                _sp2_eff_hi = 0.988 if p_lk >= 0.999 else 0.986
+                if opp_bid <= (1.0 - eff_sp2) + 0.025 and (0.78 <= eff_sp2 <= _sp2_eff_hi) and edg_sp2 >= 0.012:
                     if _sp2_live_tkr_ok:
                         _sp2_tkr_max_px = 0.988 if p_lk >= 0.999 else min(0.985, round(p_lk - 0.014, 4))
                         _sp2_tkr_max_ob = 0.025 if p_lk >= 0.999 else min(0.080, max(0.050, round(1.020 - eff_sp2, 3)))
@@ -17103,8 +17837,10 @@ class Alpha124ShadowDaemon:
                 if _sp2_is_fill_mkr
                 else min(0.065, max(0.025, round(1.020 - win_bid_sp2, 3)))
             )
+            _nba_ev_k = ("NBA", str(sp_nba.event_id))
             if (
                 not opened_sp2
+                and _nba_evt_mkr_emits.get(_nba_ev_k, 0) < 4
                 and p_lk >= _sp2_min_p_m
                 and _sp2_mkr_min_rb <= win_bid_sp2 <= _sp2_mkr_max_rb
                 and opp_bid <= _sp2_mkr_max_ob
@@ -17112,7 +17848,7 @@ class Alpha124ShadowDaemon:
                 and ((not _sp2_is_fill_mkr) or (p_lk - win_bid_sp2) <= 0.080 + 1e-9)
             ):
                 _reb_sp2 = round(0.20 * fr_sp2 * ((win_bid_sp2 * (1.0 - win_bid_sp2)) ** fe_sp2), 5) if fr_sp2 > 0.0 else 0.0
-                self.emit_live_single_leg_maker_lock_candidate(
+                if self.emit_live_single_leg_maker_lock_candidate(
                     sleeve_source="SP2_NBA_ENDGAME_LOCK",
                     asset="NBA",
                     dedupe_key=f"{dk_sp2_k}_MKR",
@@ -17136,7 +17872,8 @@ class Alpha124ShadowDaemon:
                     p_model=p_lk,
                     maker_rebate_ps=_reb_sp2,
                     event_id=str(sp_nba.event_id),
-                )
+                ):
+                    _nba_evt_mkr_emits[_nba_ev_k] = _nba_evt_mkr_emits.get(_nba_ev_k, 0) + 1
             if (
                 not opened_sp2
                 and 0.72 <= win_bid_sp2 <= 0.985
@@ -17236,6 +17973,7 @@ class Alpha124ShadowDaemon:
                 fetch_espn_multisport_scoreboards_sync,
                 sports=active_sports,
                 timeout=4.5,
+                cache_ttl_sec=ms_poll_ttl,
                 now_ts=now,
             )
             if isinstance(fetched_boards, Mapping):
@@ -17290,6 +18028,7 @@ class Alpha124ShadowDaemon:
         ]
         if not ms_events_eval:
             return
+        self._record_gamma_order_versions(ms_events_eval)
 
         raw_ms_locks = evaluate_multisport_endgame_locks(
             ms_events_eval,
@@ -17298,6 +18037,7 @@ class Alpha124ShadowDaemon:
             min_p_lock=_ms_min_p_sc,
             allowed_sports=active_sports,
             sleeve="SP2_NBA_ENDGAME_LOCK",
+            include_spreads_totals=True,
         )
         if not raw_ms_locks:
             return
@@ -17328,6 +18068,21 @@ class Alpha124ShadowDaemon:
         ref_tkt = BANKROLL_TICKETS["T1000"]["SP2_NBA_ENDGAME_LOCK"]
         min_tkt = BANKROLL_TICKETS["T100"]["SP2_NBA_ENDGAME_LOCK"]
 
+        def _ms_cand_rank_key(c_r: Dict[str, Any]) -> Tuple[int, int, float, float, float]:
+            _bk_r = ms_bks.get(str(c_r.get("token_id") or "")) or {}
+            _ba_r, _ = self._best_ask_sz(_bk_r)
+            _, _l1_b_r = extract_best_bid(_bk_r.get("bids") or [])
+            _has_ask_r = 1 if (0.0 < _ba_r < 0.999) else 0
+            _is_ml_r = 1 if str(c_r.get("market_kind") or "moneyline").lower() == "moneyline" else 0
+            _v24_r = float(c_r.get("volume_24h_usd") or 0.0)
+            _tv_r = float(c_r.get("total_volume_usd") or 0.0)
+            _vol_r = max(_v24_r, _tv_r)
+            _cush_r = abs(float(c_r.get("margin") or 0.0))
+            return (_has_ask_r, _is_ml_r, _vol_r, -_cush_r, -_l1_b_r)
+
+        cand_ms_rows.sort(key=_ms_cand_rank_key, reverse=True)
+        _ms_evt_mkr_emits: Dict[Tuple[str, str], int] = {}
+
         for c_ms in cand_ms_rows:
             tok_w = str(c_ms["token_id"])
             tok_o = str(c_ms["opp_token_id"])
@@ -17357,13 +18112,14 @@ class Alpha124ShadowDaemon:
             dk_ms_k = str(c_ms.get("dedupe_key") or f"SP2_{sport_u}_{ev_id_ms}_{mkt_id_ms}_{tok_w[-8:]}")
             is_final_ms = bool(c_ms.get("is_final", False)) or mode_ms == "POST_BUZZER_FINAL"
 
+            _ms_walk_max_px = 0.9885 if p_lk >= 0.999 else 0.9861
             w_ms = walk_l2_book_asks_depth_capped(
                 bk_win.get("asks") or [],
                 ref_tkt,
-                min_tkt,
+                min(5.0, float(min_tkt)),
                 fee_rate=fr_ms,
-                min_l1_usd=18.0,
-                max_ask_px=0.9861,
+                min_l1_usd=5.0,
+                max_ask_px=_ms_walk_max_px,
                 fee_exponent=fe_ms,
             )
             ms_extra = {
@@ -17382,15 +18138,31 @@ class Alpha124ShadowDaemon:
                 "is_final": is_final_ms,
                 "fee_exponent": fe_ms,
             }
+            _ms_vol_meta: Dict[str, Any] = {}
+            if c_ms.get("volume_24h_usd") is not None:
+                _ms_v24_f = float(c_ms["volume_24h_usd"])
+                _ms_vol_meta["volume24hr"] = _ms_v24_f
+                _ms_vol_meta["volume_24h_usd"] = _ms_v24_f
+                _ms_vol_meta["volume_24hr"] = _ms_v24_f
+            if c_ms.get("total_volume_usd") is not None:
+                _ms_vol_meta["total_volume_usd"] = float(c_ms["total_volume_usd"])
+            _ms_ov = c_ms.get("order_version")
+            if _ms_ov in (2, 3):
+                _ms_vol_meta["order_version"] = int(_ms_ov)
+                _ms_vol_meta["leg_a_order_version"] = int(_ms_ov)
             _ms_bk_w = {
                 **bk_win,
                 "_s2_meta": {
                     **(bk_win.get("_s2_meta") or {}),
                     "sport": sport_u,
                     "sport_tag": sport_u,
+                    "market_kind": str(c_ms.get("market_kind") or "moneyline"),
+                    "margin": float(c_ms.get("margin", 0) or 0),
+                    "cushion_pts": float(c_ms.get("margin", 0) or 0),
                     "leg_a_fee_rate": fr_ms,
                     "leg_a_fee_exponent": fe_ms,
                     "clinch_mode": mode_ms,
+                    **_ms_vol_meta,
                     **({"is_final": True, "deterministic_clinch_verified": True} if is_final_ms else {}),
                 },
             }
@@ -17405,7 +18177,8 @@ class Alpha124ShadowDaemon:
                     and 0.014 <= edg_ms <= 0.080 + 1e-9
                     and opp_bid <= min(0.080, max(0.050, round(1.020 - eff_ms, 3)))
                 )
-                if opp_bid <= (1.0 - eff_ms) + 0.025 and (0.78 <= eff_ms <= 0.986) and edg_ms >= 0.012:
+                _ms_eff_hi = 0.988 if p_lk >= 0.999 else 0.986
+                if opp_bid <= (1.0 - eff_ms) + 0.025 and (0.78 <= eff_ms <= _ms_eff_hi) and edg_ms >= 0.012:
                     if _ms_live_tkr_ok:
                         _ms_tkr_max_px = 0.988 if p_lk >= 0.999 else min(0.985, round(p_lk - 0.014, 4))
                         _ms_tkr_max_ob = 0.025 if p_lk >= 0.999 else min(0.080, max(0.050, round(1.020 - eff_ms, 3)))
@@ -17461,15 +18234,22 @@ class Alpha124ShadowDaemon:
             _ms_min_p_m = _ms_min_p_sc if _ms_fill_sc else 0.999
             _ms_is_fill_mkr = bool(_ms_fill_sc and p_lk < 0.995)
             _ms_mkr_min_rb = 0.900
-            _ms_mkr_max_rb = min(0.985, round(p_lk - 0.015, 3)) if _ms_is_fill_mkr else 0.994
-            _ms_mkr_min_ed = 0.015 if _ms_is_fill_mkr else 0.005
+            _ms_is_r0_clinched_zf = bool(p_lk >= 0.999 and fr_ms == 0.0)
+            _ms_mkr_max_rb = (
+                min(0.985, round(p_lk - 0.015, 3))
+                if _ms_is_fill_mkr
+                else (0.996 if _ms_is_r0_clinched_zf else 0.994)
+            )
+            _ms_mkr_min_ed = 0.015 if _ms_is_fill_mkr else (0.003 if _ms_is_r0_clinched_zf else 0.005)
             _ms_mkr_max_ob = (
                 min(0.080, max(0.050, round(1.020 - win_bid_ms, 3)))
                 if _ms_is_fill_mkr
                 else min(0.065, max(0.025, round(1.020 - win_bid_ms, 3)))
             )
+            _ms_ev_k = (sport_u, ev_id_ms)
             if (
                 not opened_ms
+                and _ms_evt_mkr_emits.get(_ms_ev_k, 0) < 4
                 and p_lk >= _ms_min_p_m
                 and _ms_mkr_min_rb <= win_bid_ms <= _ms_mkr_max_rb
                 and opp_bid <= _ms_mkr_max_ob
@@ -17477,7 +18257,7 @@ class Alpha124ShadowDaemon:
                 and ((not _ms_is_fill_mkr) or (p_lk - win_bid_ms) <= 0.080 + 1e-9)
             ):
                 _reb_ms = round(0.20 * fr_ms * ((win_bid_ms * (1.0 - win_bid_ms)) ** fe_ms), 5) if fr_ms > 0.0 else 0.0
-                self.emit_live_single_leg_maker_lock_candidate(
+                if self.emit_live_single_leg_maker_lock_candidate(
                     sleeve_source="SP2_NBA_ENDGAME_LOCK",
                     asset=sport_u,
                     dedupe_key=f"{dk_ms_k}_MKR",
@@ -17496,12 +18276,13 @@ class Alpha124ShadowDaemon:
                     min_resting_bid=_ms_mkr_min_rb,
                     max_resting_bid=_ms_mkr_max_rb,
                     min_maker_edge=_ms_mkr_min_ed,
-                    max_opp_bid=max(0.050 if _ms_is_fill_mkr else 0.025, round(1.020 - win_bid_ms, 3)),
+                    max_opp_bid=_ms_mkr_max_ob,
                     hold_to_maturity=True,
                     p_model=p_lk,
                     maker_rebate_ps=_reb_ms,
                     event_id=ev_id_ms,
-                )
+                ):
+                    _ms_evt_mkr_emits[_ms_ev_k] = _ms_evt_mkr_emits.get(_ms_ev_k, 0) + 1
             if (
                 not opened_ms
                 and 0.72 <= win_bid_ms <= 0.985
@@ -17976,23 +18757,17 @@ class Alpha124ShadowDaemon:
             try:
                 now_f = time.time()
                 rem_5m = (math.ceil(now_f / 300.0) * 300.0) - now_f
-                if rem_5m <= 65.0 and (now_f - self.last_usd_sample_ts) >= 0.95:
-                    self.record_usd_spot_samples(now_f)
                 # 1. Sub-100ms S2 Exact 60s-TWAP Lock Zone (`3.6s <= rem_5m <= 39.0s` + pre-warm at `<= 92s`)
-                _rb_s2_fg = GLOBAL_GOVERNANCE_MANAGER.snapshot.get("riskless_boxes") or {}
-                _paused_s2_fg = {str(x).strip().upper() for x in (_rb_s2_fg.get("paused_riskless_sleeves") or ()) if str(x).strip()}
-                _s2_live_on = bool(
-                    not is_shadow_sleeve_quarantined("S2_EXACT_TWAP_LOCK")
-                    and "S2_EXACT_TWAP_LOCK" not in _paused_s2_fg
-                    and "S2_RTDS_EXACT_TWAP_INTEGRATOR" not in _paused_s2_fg
-                    and (_rb_s2_fg.get("enable_s2_twap_lock_live", False) or _rb_s2_fg.get("enable_s2_twap_live", False))
-                )
+                _s2_live_on = self._s2_bridge_scanning_enabled()
+                if _s2_live_on and rem_5m <= 65.0 and (now_f - self.last_usd_sample_ts) >= 0.95:
+                    self.record_usd_spot_samples(now_f)
                 _in_s2_hot = (3.6 <= rem_5m <= 39.0) and _s2_live_on
-                s2_gap = 0.25 if _in_s2_hot else (0.85 if (3.6 <= rem_5m <= 39.0) else 2.0)
-                if (3.6 <= rem_5m <= 92.0) and (now_f - last_s2_fast) >= s2_gap:
-                    last_s2_fast = now_f
-                    s2_fast_opps: List[Dict[str, Any]] = []
-                    await self.scan_exact_twap_locks(s2_fast_opps, now_ts=now_f)
+                if _s2_live_on:
+                    s2_gap = 0.25 if _in_s2_hot else (0.85 if (3.6 <= rem_5m <= 39.0) else 2.0)
+                    if (3.6 <= rem_5m <= 92.0) and (now_f - last_s2_fast) >= s2_gap:
+                        last_s2_fast = now_f
+                        s2_fast_opps: List[Dict[str, Any]] = []
+                        await self.scan_exact_twap_locks(s2_fast_opps, now_ts=now_f)
                 # 2. Sub-250ms D1 Same-Oracle Dominance overlap scan when outer Gamma/state cycle is busy (>0.75s)
                 _outer_busy = (time.monotonic() - float(self.__dict__.get("_last_main_loop_subscan_mono") or 0.0)) >= 0.75
                 if _outer_busy and self.is_in_same_oracle_overlap_window(now_f) and (now_f - last_d1_fast) >= 0.35:
@@ -18002,7 +18777,7 @@ class Alpha124ShadowDaemon:
                         async with d1_lock:
                             d1_fast_opps: List[Dict[str, Any]] = []
                             await self.scan_same_oracle_dominance_boxes(d1_fast_opps, now_ts=now_f)
-                await asyncio.sleep(0.12 if _in_s2_hot else 0.30)
+                await asyncio.sleep(0.12 if _in_s2_hot else (0.60 if (self.riskless_bridge_only and not _s2_live_on) else 0.30))
             except asyncio.CancelledError:
                 break
             except Exception as exc:
@@ -18103,13 +18878,28 @@ class Alpha124ShadowDaemon:
                 if not self.single_scan and (t0 - float(getattr(self, "_last_live_eq_poll_ts", 0.0) or 0.0)) >= 30.0:
                     self._last_live_eq_poll_ts = t0
                     try:
+                        _cp_st_p = LIVE_POLYMARKET_DIR / "execution_control_plane_status.json"
                         _lh_st_p = LIVE_POLYMARKET_DIR / "live_harvester_state.json"
-                        if _lh_st_p.exists() and (t0 - _lh_st_p.stat().st_mtime) <= 600.0:
-                            _lh_raw = _lh_st_p.read_bytes()
-                            _lh_d = _orjson.loads(_lh_raw) if _orjson is not None else json.loads(_lh_raw)
-                            _eq_v = self._extract_reconciled_live_equity_usd(_lh_d)
-                            if _eq_v > 0.0:
-                                self.live_account_equity_usd = _eq_v
+                        _eq_src_p = None
+                        if _cp_st_p.exists():
+                            _cp_mt = _cp_st_p.stat().st_mtime
+                            if (t0 - _cp_mt) <= 600.0:
+                                _eq_src_p = (_cp_st_p, _cp_mt)
+                        if _eq_src_p is None and _lh_st_p.exists():
+                            _lh_mt = _lh_st_p.stat().st_mtime
+                            if (t0 - _lh_mt) <= 600.0:
+                                _eq_src_p = (_lh_st_p, _lh_mt)
+                        if _eq_src_p is not None:
+                            _src_path, _src_mt = _eq_src_p
+                            _prev_eq_sig = self.__dict__.get("_last_live_eq_src_sig")
+                            _cur_eq_sig = (str(_src_path), _src_mt)
+                            if _cur_eq_sig != _prev_eq_sig:
+                                _lh_raw = _src_path.read_bytes()
+                                _lh_d = _orjson.loads(_lh_raw) if _orjson is not None else json.loads(_lh_raw)
+                                _eq_v = self._extract_reconciled_live_equity_usd(_lh_d)
+                                if _eq_v > 0.0:
+                                    self.live_account_equity_usd = _eq_v
+                                self.__dict__["_last_live_eq_src_sig"] = _cur_eq_sig
                     except Exception:
                         pass
                 await self.update_crypto_spots()
@@ -18139,7 +18929,15 @@ class Alpha124ShadowDaemon:
                 s5m_opps: List[Dict[str, Any]] = []
                 p1_opps: List[Dict[str, Any]] = []
                 await self.scan_same_oracle_dominance_boxes(dom_opps)
-                await self.scan_exact_twap_locks(twap_opps)
+                _s2_main_paused = bool(
+                    self.riskless_bridge_only
+                    and not self.single_scan
+                    and not self._s2_bridge_scanning_enabled()
+                )
+                if (not _s2_main_paused) or (t0 - float(self.__dict__.get("_last_paused_s2_scan_ts") or 0.0)) >= 30.0:
+                    if _s2_main_paused:
+                        self.__dict__["_last_paused_s2_scan_ts"] = t0
+                    await self.scan_exact_twap_locks(twap_opps)
                 if not self.riskless_bridge_only:
                     await self.scan_s5m_chainlink_sniper(s5m_opps)
                 if not self.riskless_bridge_only or self.pending_preopen_straddles:
@@ -18168,10 +18966,29 @@ class Alpha124ShadowDaemon:
                 else:
                     # Non-blocking background coroutines so S2 (3.0s) / D1 (3.5s) never stall
                     _rem_5m_bg = (math.ceil(t0 / 300.0) * 300.0) - t0
-                    _defer_bg_for_s2 = bool(self.riskless_bridge_only and (0.0 < _rem_5m_bg <= 42.0))
+                    _defer_bg_for_s2 = bool(
+                        self.riskless_bridge_only
+                        and self._s2_bridge_scanning_enabled()
+                        and (0.0 < _rem_5m_bg <= 42.0)
+                    )
                     _nba_any_in = any(getattr(g, "state", "") == "in" for g in (self.live_nba_board or ())) or any(
                         getattr(g, "state", "") == "in"
                         for _ms_bl in (getattr(self, "live_multisport_sp2_boards", None) or {}).values()
+                        for g in (_ms_bl or ())
+                    )
+                    _sp2_any_eg = any(
+                        getattr(g, "state", "") == "in"
+                        and int(getattr(g, "period", 0) or 0) >= 4
+                        and float(getattr(g, "clock_sec", 9999) or 9999) <= 185.0
+                        for g in (self.live_nba_board or ())
+                    ) or any(
+                        getattr(g, "state", "") == "in"
+                        and (
+                            (str(_sp_k_b).upper() in ("NBA", "NFL", "CFB") and int(getattr(g, "period", 0) or 0) >= 4 and float(getattr(g, "clock_sec", 9999) or 9999) <= 185.0)
+                            or (str(_sp_k_b).upper() == "NHL" and int(getattr(g, "period", 0) or 0) >= 3 and float(getattr(g, "clock_sec", 9999) or 9999) <= 130.0)
+                            or (str(_sp_k_b).upper() == "NCAAB" and int(getattr(g, "period", 0) or 0) >= 2 and float(getattr(g, "clock_sec", 9999) or 9999) <= 130.0)
+                        )
+                        for _sp_k_b, _ms_bl in (getattr(self, "live_multisport_sp2_boards", None) or {}).items()
                         for g in (_ms_bl or ())
                     )
                     _nba_board_fresh = bool(
@@ -18186,7 +19003,7 @@ class Alpha124ShadowDaemon:
                     elif self.riskless_bridge_only and _nba_board_fresh and not _nba_any_in:
                         nba_cadence = 30.0
                     else:
-                        nba_cadence = 6.0
+                        nba_cadence = 1.5 if _sp2_any_eg else 6.0
                     if not _defer_bg_for_s2 and (t0 - self.last_nba_endgame_scan_ts) >= nba_cadence and (
                         self._bg_nba_task is None or self._bg_nba_task.done()
                     ):
@@ -18282,7 +19099,7 @@ class Alpha124ShadowDaemon:
                 from src.polymarket_research.riskless_protocol_v2_expansion import compute_min_4h_boundary_rem_sec
 
                 rem_4h_end = compute_min_4h_boundary_rem_sec(now_end)
-                _s2_live_active = not is_shadow_sleeve_quarantined("S2_EXACT_TWAP_LOCK")
+                _s2_live_active = self._s2_bridge_scanning_enabled()
                 if _s2_live_active and self.is_in_exact_twap_lock_window(now_end):
                     target_cadence = 3.0
                 elif self.is_in_same_oracle_overlap_window(now_end):

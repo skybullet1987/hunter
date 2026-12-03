@@ -1142,6 +1142,11 @@ def infer_market_order_version(meta: Any) -> Optional[int]:
             return 3 if int(exp_v) == 3 else 2
         except (TypeError, ValueError):
             pass
+    ver_s = str(meta.get("version") or meta.get("market_version") or "").strip().lower()
+    if ver_s in {"v2", "3", "v3", "exchange_v3", "protocol_v2", "v2_position"}:
+        return 3
+    if ver_s in {"v1", "2", "ctf"}:
+        return 2
     for pk in ("positionIds", "position_ids"):
         pv = meta.get(pk)
         if isinstance(pv, (list, tuple)) and len(pv) > 0:
@@ -1150,11 +1155,6 @@ def infer_market_order_version(meta: Any) -> Optional[int]:
             ps = pv.strip()
             if ps and ps not in {"[]", "null", "None", "none"}:
                 return 3
-    ver_s = str(meta.get("version") or meta.get("market_version") or "").strip().lower()
-    if ver_s in {"v2", "3", "v3", "exchange_v3", "protocol_v2", "v2_position"}:
-        return 3
-    if ver_s in {"v1", "2", "ctf"}:
-        return 2
     return None
 
 
@@ -1604,7 +1604,7 @@ class PreSignedOrderLadderCache:
         price_cents: Optional[int] = None,
         tick_size: str = "0.01",
         neg_risk: bool = False,
-        order_version: int = 2,
+        order_version: int = 3,
     ) -> Optional[Tuple[str, int, int, str, bool, int]]:
         if price_cents is None:
             cents_f = float(price) * 100.0
@@ -1617,7 +1617,7 @@ class PreSignedOrderLadderCache:
         shares_int = int(round(shares_f))
         if shares_int <= 0 or abs(shares_f - shares_int) > 1e-9:
             return None  # fractional size: never served from the cache
-        return (str(token_id), p_cents, shares_int, str(tick_size or "0.01"), bool(neg_risk), int(order_version or 2))
+        return (str(token_id), p_cents, shares_int, str(tick_size or "0.01"), bool(neg_risk), int(order_version or 3))
 
     def get_presigned_order(
         self,
@@ -1627,7 +1627,7 @@ class PreSignedOrderLadderCache:
         price_cents: Optional[int] = None,
         tick_size: str = "0.01",
         neg_risk: bool = False,
-        order_version: int = 2,
+        order_version: int = 3,
     ) -> Optional[Any]:
         """Takes (pops) a fresh pre-signed order for an exact (token, price, shares, tick, neg_risk, order_version) match."""
         key = self._make_key(token_id, price, shares, price_cents, tick_size=tick_size, neg_risk=neg_risk, order_version=order_version)
@@ -1655,7 +1655,7 @@ class PreSignedOrderLadderCache:
         max_notional_usd: Optional[float] = None,
         tick_size: str = "0.01",
         neg_risk: bool = False,
-        order_version: int = 2,
+        order_version: int = 3,
     ) -> Optional[Tuple[Any, int]]:
         """
         Live hot-path fallback when elastic/Kelly sizing differs by 1..max_share_delta shares from the pre-signed rung.
@@ -1694,7 +1694,7 @@ class PreSignedOrderLadderCache:
         min_remaining_sec: float = 60.0,
         tick_size: str = "0.01",
         neg_risk: bool = False,
-        order_version: int = 2,
+        order_version: int = 3,
     ) -> bool:
         key = self._make_key(token_id, price, shares, tick_size=tick_size, neg_risk=neg_risk, order_version=order_version)
         if key is None:
@@ -1726,13 +1726,13 @@ class PreSignedOrderLadderCache:
         min_remaining_sec: float = 60.0,
         tick_size: str = "0.01",
         neg_risk: bool = False,
-        order_version: int = 2,
+        order_version: int = 3,
     ) -> List[Tuple[float, float]]:
         """Batch-checks freshness under a single lock acquisition to avoid per-key lock contention."""
         tok_s = str(token_id)
         tick_s = str(tick_size or "0.01")
         nr_flag = bool(neg_risk)
-        ver_i = int(order_version or 2)
+        ver_i = int(order_version or 3)
         max_age = self.ttl_seconds - min_remaining_sec
         now = time.time()
         missing: List[Tuple[float, float]] = []
@@ -1760,7 +1760,7 @@ class PreSignedOrderLadderCache:
         price_cents: Optional[int] = None,
         tick_size: str = "0.01",
         neg_risk: bool = False,
-        order_version: int = 2,
+        order_version: int = 3,
     ) -> bool:
         key = self._make_key(token_id, price, shares, price_cents, tick_size=tick_size, neg_risk=neg_risk, order_version=order_version)
         if key is None or signed_order is None:
@@ -2408,16 +2408,16 @@ class PolymarketLiveExecutor:
         return ver
 
     def get_token_order_version(self, token_id: str, explicit_version: Optional[int] = None) -> int:
-        """Returns cached Exchange signing version (`2` or `3`) for `token_id`, defaulting to `2`."""
+        """Returns cached Exchange signing version (`2` or `3`) for `token_id`, defaulting to `3` (Exchange V3)."""
         if explicit_version in (2, 3):
             return self.set_token_order_version(token_id, int(explicit_version), verified=False)
         tok_s = str(token_id or "").strip()
         if not tok_s:
-            return 2
+            return 3
         cache = self.__dict__.get("_order_version_cache")
         if isinstance(cache, dict) and tok_s in cache:
             return 3 if int(cache[tok_s]) == 3 else 2
-        return 2
+        return 3
 
     def _flip_order_version_on_sig_error(self, token_id: str, tried_version: int, err_obj: Any) -> Optional[int]:
         """
@@ -2474,7 +2474,7 @@ class PolymarketLiveExecutor:
         lp = getattr(self, "ledger_path", None)
         base_dir = Path(lp).parent if lp else (Path(__file__).resolve().parents[2] / "data" / "polymarket")
         out_p = base_dir / "order_version_cache.json"
-        payload = {str(k): (3 if int(v) == 3 else 2) for k, v in list(cache.items())[-2000:]}
+        payload = {str(k): (3 if int(v) == 3 else 2) for k, v in list(cache.items())[-8000:]}
         tmp = out_p.with_suffix(f".tmp.{os.getpid()}.{threading.get_ident()}")
         out_p.parent.mkdir(parents=True, exist_ok=True)
         tmp.write_text(json.dumps(payload, separators=(",", ":")), encoding="utf-8")
@@ -3714,6 +3714,8 @@ class PolymarketLiveExecutor:
             return book
         now_m = time.monotonic()
         raw_tk = book.get("minimum_tick_size")
+        if raw_tk in (None, ""):
+            raw_tk = book.get("tick_size")
         if raw_tk not in (None, "") and not isinstance(raw_tk, bool):
             try:
                 tv = float(raw_tk)
@@ -3739,6 +3741,9 @@ class PolymarketLiveExecutor:
                     self.client._ClobClient__neg_risk[tok_s] = nr_b
                 except Exception:
                     pass
+        _inf_ov = infer_market_order_version(book)
+        if _inf_ov in (2, 3):
+            self.set_token_order_version(tok_s, _inf_ov, verified=False)
         return book
 
     def get_market_fee_params(self, condition_id: str, token_id: Optional[str] = None) -> Tuple[float, float]:
@@ -4658,6 +4663,7 @@ class PolymarketLiveExecutor:
     # Round 9: verified on-chain redemption receipts (cash conservation)
     # ------------------------------------
     CTF_ADDRESS = "0x4D97DCd97eC945f40cF65F87097ACe5EA0476045"
+    POSITION_MANAGER_V2_ADDRESS = "0x006F54F7f9A22e0000CC2AB60031000000ae9fEF"
     PUSD_ADDRESS = "0xC011a7E12a19f7B1f670d46F03B03f3342E82DFB"
     USDC_E_ADDRESS = "0x2791Bca1f2de4661ED88A30C99A7a9449Aa84174"
     CTF_ADAPTER_V2_ADDRESS = "0xAdA100Db00Ca00073811820692005400218FcE1f"
@@ -10407,7 +10413,9 @@ class PolymarketLiveExecutor:
         return None
 
     @staticmethod
-    def _net_delivered_box_shares(gross_m: float, h_leg: float, explicit_gross: bool) -> float:
+    def _net_delivered_box_shares(gross_m: float, h_leg: float, explicit_gross: bool, order_version: int = 2) -> float:
+        if int(order_version or 2) == 3:
+            return float(gross_m)
         if not explicit_gross or h_leg <= 0.0:
             return float(gross_m)
         return math.floor(float(gross_m) * (1.0 - h_leg) * 100.0 + 1e-9) / 100.0
@@ -10657,6 +10665,8 @@ class PolymarketLiveExecutor:
         nr_2: bool,
         disp_mode: Optional[str] = None,
         skew_ms: Optional[float] = None,
+        ov_1: int = 2,
+        ov_2: int = 2,
     ) -> Dict[str, Any]:
         (tok_1, lbl_1, px_1, _, h_1, _), (tok_2, lbl_2, px_2, _, h_2, _) = ctx["legs"]
         paired_shares = min(m_1, m_2)
@@ -10664,6 +10674,8 @@ class PolymarketLiveExecutor:
         if abs(m_1 - m_2) > 0.05:
             excess_tok, excess_px, excess_nr = (tok_1, px_1, nr_1) if m_1 > m_2 else (tok_2, px_2, nr_2)
             excess_leg = {"token_id": excess_tok, "shares": round(abs(m_1 - m_2), 4), "price": excess_px, "neg_risk": excess_nr}
+        _fee_asset_1 = "PUSD" if (int(ov_1 or 2) == 3 and h_1 > 0.0) else ("SHARES" if (ctx["explicit_gross"] and h_1 > 0.0) else "USDC")
+        _fee_asset_2 = "PUSD" if (int(ov_2 or 2) == 3 and h_2 > 0.0) else ("SHARES" if (ctx["explicit_gross"] and h_2 > 0.0) else "USDC")
         out: Dict[str, Any] = {
             "success": True,
             "box_id": ctx["box_id"],
@@ -10677,12 +10689,12 @@ class PolymarketLiveExecutor:
             "excess_leg": excess_leg,
             "leg_1": {
                 "label": lbl_1, "token_id": tok_1, "price": px_1, "matched_shares": m_1,
-                "gross_shares": m_1_gross, "entry_fee_asset": ("SHARES" if (ctx["explicit_gross"] and h_1 > 0.0) else "USDC"),
+                "gross_shares": m_1_gross, "entry_fee_asset": _fee_asset_1,
                 "orderID": oid_1, "raw": resp_1,
             },
             "leg_2": {
                 "label": lbl_2, "token_id": tok_2, "price": px_2, "matched_shares": m_2,
-                "gross_shares": m_2_gross, "entry_fee_asset": ("SHARES" if (ctx["explicit_gross"] and h_2 > 0.0) else "USDC"),
+                "gross_shares": m_2_gross, "entry_fee_asset": _fee_asset_2,
                 "orderID": oid_2, "raw": resp_2,
             },
         }
@@ -10767,8 +10779,22 @@ class PolymarketLiveExecutor:
         if rem_u > 0.05 and not uw_unk and (not is_live_auth_u or avail_u is None or settled_after_1 >= 0.05):
             req_2 = (math.floor(min(rem_u, settled_after_1) * 100.0 + 1e-9) / 100.0) if (is_live_auth_u and avail_u is not None) else rem_u
             if req_2 >= 0.05:
+                stage2_px = max(0.01, round(px_u * 0.85, 2))
+                if is_live_auth_u and hasattr(self, "get_market_book"):
+                    try:
+                        _bk_uw = self.get_market_book(tok_u)
+                        _bids_uw = (_bk_uw or {}).get("bids") if isinstance(_bk_uw, dict) else None
+                        if _bids_uw:
+                            _top_b = max(
+                                float(b.get("price", 0.0) if isinstance(b, dict) else b[0])
+                                for b in _bids_uw
+                            )
+                            if _top_b > 0.01:
+                                stage2_px = min(stage2_px, max(0.01, round(_top_b - 0.02, 2)))
+                    except Exception:
+                        pass
                 uw_2 = self.execute_unwind_order(
-                    tok_u, size=req_2, side="SELL", min_price=max(0.01, round(px_u * 0.85, 2)), neg_risk=nr_u
+                    tok_u, size=req_2, side="SELL", min_price=stage2_px, neg_risk=nr_u
                 )
                 if isinstance(uw_2, dict):
                     uw_unk = bool(uw_2.get("outcome_unknown"))
@@ -10987,11 +11013,13 @@ class PolymarketLiveExecutor:
                         except Exception as _ex_r1:
                             resp_1, exc_1 = None, _ex_r1
                         st_1, m_1_gross, oid_1, err_s1 = _eval_leg(resp_1, exc_1, sz_1, tok_1)
-                m_1 = self._net_delivered_box_shares(m_1_gross, h_1, _explicit_gross)
-                m_2 = self._net_delivered_box_shares(m_2_gross, h_2, _explicit_gross)
+                _ov_p1 = self.get_token_order_version(tok_1)
+                _ov_p2 = self.get_token_order_version(tok_2)
+                m_1 = self._net_delivered_box_shares(m_1_gross, h_1, _explicit_gross, order_version=_ov_p1)
+                m_2 = self._net_delivered_box_shares(m_2_gross, h_2, _explicit_gross, order_version=_ov_p2)
                 if st_1 == "FILLED" and st_2 == "FILLED":
                     return self._build_atomic_box_success_dict(
-                        ctx, m_1, m_1_gross, oid_1, resp_1, nr_1, m_2, m_2_gross, oid_2, resp_2, nr_2, disp_mode, skew_ms
+                        ctx, m_1, m_1_gross, oid_1, resp_1, nr_1, m_2, m_2_gross, oid_2, resp_2, nr_2, disp_mode, skew_ms, ov_1=_ov_p1, ov_2=_ov_p2
                     )
                 if st_1 == "REJECTED" and st_2 == "REJECTED":
                     return {
@@ -11065,7 +11093,8 @@ class PolymarketLiveExecutor:
                 return {"success": False, "stage": "LEG_1_UNKNOWN", "reason": "LEG_1_UNKNOWN", "legged_out": False, "outcome_unknown": True, "leg_1_order_id": oid_1, "leg_1_token_id": tok_1, "error": f"LEG_1_NON_IMMEDIATE_STATUS ({resp_1.get('status')})", "raw_leg_1": resp_1}
             if matched_1_gross <= 0.0:
                 return {"success": False, "stage": "LEG_1_REJECTED", "reason": "LEG_1_REJECTED", "legged_out": False, "outcome_unknown": False, "error": "LEG_1_MATCHED_ZERO_SHARES", "raw_leg_1": resp_1}
-            matched_1 = self._net_delivered_box_shares(matched_1_gross, h_1, _explicit_gross)
+            _ov_s1 = self.get_token_order_version(tok_1)
+            matched_1 = self._net_delivered_box_shares(matched_1_gross, h_1, _explicit_gross, order_version=_ov_s1)
             if matched_1 < shares_int - 0.05:
                 _release_hot_d1()
                 unwind_res, resid_info = _unwind_legged_out(tok_1, lbl_1, matched_1, px_1, nr_1, oid_1, resp_1)
@@ -11108,11 +11137,12 @@ class PolymarketLiveExecutor:
                 if matched_2_gross <= 0.0:
                     unwind_res, resid_info = _unwind_legged_out(tok_1, lbl_1, matched_1, px_1, nr_1, oid_1, resp_1)
                     return {"success": False, "stage": "LEG_2_REJECTED_UNWOUND", "legged_out": True, "outcome_unknown": False, "leg_1_order_id": oid_1, "unwind_result": unwind_res, "residual_unhedged_leg": resid_info, "error": "LEG_2_MATCHED_ZERO_SHARES", "raw_leg_2": resp_2}
-                matched_2 = self._net_delivered_box_shares(matched_2_gross, h_2, _explicit_gross)
+                _ov_s2 = self.get_token_order_version(tok_2)
+                matched_2 = self._net_delivered_box_shares(matched_2_gross, h_2, _explicit_gross, order_version=_ov_s2)
                 paired_shares = min(matched_1, matched_2)
                 logger.info(f"[LIVE DOMINANCE BOX FILLED] {box_id} | {paired_shares:.2f} pairs @ worst_net=${worst_box_cost_net:.4f} ({lbl_1}={oid_1}, {lbl_2}={oid_2})")
                 return self._build_atomic_box_success_dict(
-                    ctx, matched_1, matched_1_gross, oid_1, resp_1, nr_1, matched_2, matched_2_gross, oid_2, resp_2, nr_2
+                    ctx, matched_1, matched_1_gross, oid_1, resp_1, nr_1, matched_2, matched_2_gross, oid_2, resp_2, nr_2, ov_1=_ov_s1, ov_2=_ov_s2
                 )
 
             if err_2 and self._is_deterministic_fok_rejection_resp(resp_2):
@@ -11295,11 +11325,13 @@ class PolymarketLiveExecutor:
                         signed_1 = _sign_single_box_leg_a(1)
                         resp_1, exc_1, _ = await _post_fok_native(signed_1)
                         st_1, m_1_gross, oid_1, err_s1 = await _eval_leg_async(resp_1, exc_1, sz_1, tok_1)
-                m_1 = self._net_delivered_box_shares(m_1_gross, h_1, _explicit_gross)
-                m_2 = self._net_delivered_box_shares(m_2_gross, h_2, _explicit_gross)
+                _ov_p1 = self.get_token_order_version(tok_1)
+                _ov_p2 = self.get_token_order_version(tok_2)
+                m_1 = self._net_delivered_box_shares(m_1_gross, h_1, _explicit_gross, order_version=_ov_p1)
+                m_2 = self._net_delivered_box_shares(m_2_gross, h_2, _explicit_gross, order_version=_ov_p2)
                 if st_1 == "FILLED" and st_2 == "FILLED":
                     return self._build_atomic_box_success_dict(
-                        ctx, m_1, m_1_gross, oid_1, resp_1, nr_1, m_2, m_2_gross, oid_2, resp_2, nr_2, disp_mode, skew_ms
+                        ctx, m_1, m_1_gross, oid_1, resp_1, nr_1, m_2, m_2_gross, oid_2, resp_2, nr_2, disp_mode, skew_ms, ov_1=_ov_p1, ov_2=_ov_p2
                     )
                 if st_1 == "REJECTED" and st_2 == "REJECTED":
                     return {"success": False, "stage": "PARALLEL_BOTH_REJECTED", "reason": "PARALLEL_BOTH_REJECTED", "dispatch_mode": disp_mode, "inter_leg_skew_ms": skew_ms, "legged_out": False, "outcome_unknown": False, "error": f"L1={err_s1}; L2={err_s2}"}
@@ -11329,7 +11361,8 @@ class PolymarketLiveExecutor:
                 return {"success": False, "stage": "LEG_1_REJECTED", "reason": "LEG_1_REJECTED", "legged_out": False, "outcome_unknown": False, "error": err_s1, "raw_leg_1": resp_1}
             if st_1 != "FILLED":
                 return {"success": False, "stage": "LEG_1_UNKNOWN", "reason": "LEG_1_UNKNOWN", "legged_out": False, "outcome_unknown": True, "leg_1_order_id": oid_1, "leg_1_token_id": tok_1, "error": err_s1, "raw_leg_1": resp_1}
-            matched_1 = self._net_delivered_box_shares(matched_1_gross, h_1, _explicit_gross)
+            _ov_a1 = self.get_token_order_version(tok_1)
+            matched_1 = self._net_delivered_box_shares(matched_1_gross, h_1, _explicit_gross, order_version=_ov_a1)
             if matched_1 < shares_int - 0.05:
                 _release_hot_d1()
                 uw, resid_info = await asyncio.to_thread(self._unwind_atomic_box_leg_sync, ctx, tok_1, lbl_1, matched_1, px_1, nr_1, oid_1, resp_1)
@@ -11353,10 +11386,11 @@ class PolymarketLiveExecutor:
 
             st_2, matched_2_gross, oid_2, err_s2 = await _eval_leg_async(resp_2, None, sz_2 if _explicit_gross else matched_1, tok_2)
             if st_2 == "FILLED":
-                matched_2 = self._net_delivered_box_shares(matched_2_gross, h_2, _explicit_gross)
+                _ov_a2 = self.get_token_order_version(tok_2)
+                matched_2 = self._net_delivered_box_shares(matched_2_gross, h_2, _explicit_gross, order_version=_ov_a2)
                 logger.info(f"[LIVE DOMINANCE BOX FILLED] {box_id} | {min(matched_1, matched_2):.2f} pairs @ worst_net=${ctx['worst_box_cost_net']:.4f} ({lbl_1}={oid_1}, {lbl_2}={oid_2})")
                 return self._build_atomic_box_success_dict(
-                    ctx, matched_1, matched_1_gross, oid_1, resp_1, nr_1, matched_2, matched_2_gross, oid_2, resp_2, nr_2
+                    ctx, matched_1, matched_1_gross, oid_1, resp_1, nr_1, matched_2, matched_2_gross, oid_2, resp_2, nr_2, ov_1=_ov_a1, ov_2=_ov_a2
                 )
             if st_2 == "REJECTED":
                 uw, resid_info = await asyncio.to_thread(self._unwind_atomic_box_leg_sync, ctx, tok_1, lbl_1, matched_1, px_1, nr_1, oid_1, resp_1)
@@ -11462,15 +11496,32 @@ class PolymarketLiveExecutor:
             uw_res = self.execute_unwind_order(anchor_token_id, size=req_u, side="SELL", min_price=max(0.01, round(px_anc - 0.02, 2)), neg_risk=nr_anc)
             uw_unk = bool(isinstance(uw_res, dict) and uw_res.get("outcome_unknown"))
             unw_sh = float(uw_res.get("matched_size") or 0.0) if (isinstance(uw_res, dict) and (uw_res.get("success") or uw_res.get("partial")) and not uw_unk) else 0.0
+            unw_taking = (
+                float(uw_res.get("taking_amount") or uw_res.get("notional_usd") or 0.0)
+                if (isinstance(uw_res, dict) and (uw_res.get("success") or uw_res.get("partial")) and not uw_unk and unw_sh > 0.0)
+                else 0.0
+            )
+            unw_fee = (
+                float(uw_res.get("fee_usd") or 0.0)
+                if (isinstance(uw_res, dict) and (uw_res.get("success") or uw_res.get("partial")) and not uw_unk and unw_sh > 0.0)
+                else 0.0
+            )
             rem_u = round(max(0.0, sh_anc - unw_sh), 4)
             if rem_u > 0.05 and not uw_unk:
                 uw_2 = self.execute_unwind_order(anchor_token_id, size=rem_u, side="SELL", min_price=max(0.01, round(px_anc * 0.85, 2)), neg_risk=nr_anc)
                 if isinstance(uw_2, dict):
                     uw_unk = bool(uw_2.get("outcome_unknown"))
                     if (uw_2.get("success") or uw_2.get("partial")) and not uw_unk:
-                        unw_sh += float(uw_2.get("matched_size") or 0.0)
+                        sh_2 = float(uw_2.get("matched_size") or 0.0)
+                        unw_sh += sh_2
+                        if sh_2 > 0.0:
+                            unw_taking += float(uw_2.get("taking_amount") or uw_2.get("notional_usd") or 0.0)
+                            unw_fee += float(uw_2.get("fee_usd") or 0.0)
                     uw_res = dict(uw_2)
-                    uw_res["matched_size"] = round(unw_sh, 4)
+                    if unw_sh > 0.0:
+                        uw_res["matched_size"] = round(unw_sh, 4)
+                        uw_res["taking_amount"] = round(unw_taking, 6)
+                        uw_res["fee_usd"] = round(unw_fee, 6)
             return uw_res, {
                 "token_id": anchor_token_id, "label": anchor_label, "price": px_anc, "is_maker_anchor": True,
                 "matched_shares": sh_anc, "unwound_shares": round(unw_sh, 4), "residual_shares": round(max(0.0, sh_anc - unw_sh), 4),
@@ -13667,6 +13718,21 @@ class PolymarketLiveExecutor:
             logger.warning(f"[PM-EXEC] Cannot query conditional balance for {token_id}: unauthenticated or client unavailable")
             return None
         try:
+            _checked_v2_fast = False
+            _ov_cache_cb = self.__dict__.get("_order_version_cache")
+            if (
+                self.funder_address
+                and getattr(self.client, "_mock_children", None) is None
+                and isinstance(_ov_cache_cb, dict)
+                and _ov_cache_cb.get(str(token_id)) == 3
+            ):
+                _checked_v2_fast = True
+                v2_fast = self.get_onchain_erc1155_balance(
+                    token_id,
+                    contract_address=self.POSITION_MANAGER_V2_ADDRESS,
+                )
+                if v2_fast is not None and v2_fast > 0.0:
+                    return float(v2_fast)
             params = BalanceAllowanceParams(asset_type=AssetType.CONDITIONAL, token_id=token_id, signature_type=self.signature_type)
             res = self.client.get_balance_allowance(params)
             if not isinstance(res, dict) or "balance" not in res:
@@ -13690,7 +13756,23 @@ class PolymarketLiveExecutor:
                             raw = float(res2.get("balance", "0"))
                     except Exception:
                         pass
-            return raw / 1e6
+            bal_shares = raw / 1e6
+            if (
+                not _checked_v2_fast
+                and bal_shares <= 0.0
+                and self.funder_address
+                and getattr(self.client, "_mock_children", None) is None
+            ):
+                # Polymarket CLOB /balance-allowance only inspects legacy V1 CTF contracts and returns '0'
+                # for Protocol V2 PositionManager (0x006F54...) tokens even after Polygon finality.
+                # Query PositionManager on-chain directly so Exchange V3 sells/unwinds are never false-blocked.
+                v2_bal = self.get_onchain_erc1155_balance(
+                    token_id,
+                    contract_address=self.POSITION_MANAGER_V2_ADDRESS,
+                )
+                if v2_bal is not None and v2_bal > 0.0:
+                    return float(v2_bal)
+            return bal_shares
         except Exception as e:
             logger.error(f"[PM-EXEC] Failed to query CLOB conditional balance for {token_id}: {e}")
             return None
@@ -14024,37 +14106,65 @@ class PolymarketLiveExecutor:
             reserved = float(self.reserved_inventory.get(token_id, 0.0))
         return max(0.0, round(bal - reserved, 4))
 
-    def get_onchain_erc1155_balance(self, token_id: str, account_address: Optional[str] = None) -> Optional[float]:
+    def get_onchain_erc1155_balance(
+        self,
+        token_id: str,
+        account_address: Optional[str] = None,
+        contract_address: Optional[str] = None,
+    ) -> Optional[float]:
         """
         P0 Invariant: Direct independent Polygon on-chain ERC-1155 balanceOf(account, id) read via JSON-RPC.
-        Target contract: Polymarket ConditionalTokens (0x4D97DCd97eC945f40cF65F87097ACe5EA0476045).
-        Queries node directly without relying on CLOB API. Returns verified token balance divided by 1e6.
+        Queries BOTH legacy Polymarket ConditionalTokens V1 (0x4D97DCd9...) and Protocol V2 PositionManager
+        (0x006F54F7...) unless a specific `contract_address` is requested.
+        Queries node directly without relying on CLOB API. Returns verified token balance divided by 1e6,
+        or None (UNKNOWN, fail-closed) if RPC verification cannot confirm the balance.
         """
         target_account = account_address or self.funder_address
         if not target_account or not token_id:
             return None
         try:
             rpc_url = os.getenv("POLYGON_RPC_URL", "https://polygon-bor-rpc.publicnode.com")
-            conditional_tokens = "0x4D97DCd97eC945f40cF65F87097ACe5EA0476045"
             selector = "00fdd58e"  # balanceOf(address,uint256)
             clean_addr = target_account[2:] if target_account.startswith("0x") else target_account
             addr_padded = clean_addr.lower().rjust(64, "0")
             token_id_int = int(token_id, 16) if str(token_id).startswith("0x") else int(token_id)
             id_hex = hex(token_id_int)[2:].rjust(64, "0")
             call_data = "0x" + selector + addr_padded + id_hex
-            payload = {
-                "jsonrpc": "2.0",
-                "id": 1,
-                "method": "eth_call",
-                "params": [{"to": conditional_tokens, "data": call_data}, "latest"],
-            }
             post_fn = requests.post if hasattr(requests.post, "mock_calls") else getattr(self, "_sync_session", requests).post
-            resp = post_fn(rpc_url, json=payload, timeout=3.0)
-            if resp.status_code == 200:
-                res_json = resp.json()
-                if "result" in res_json and res_json["result"] is not None:
-                    raw_int = int(res_json["result"], 16)
-                    return raw_int / 1e6
+
+            def _query_contract(c_addr: str) -> Optional[float]:
+                payload = {
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "method": "eth_call",
+                    "params": [{"to": c_addr, "data": call_data}, "latest"],
+                }
+                resp = post_fn(rpc_url, json=payload, timeout=3.0)
+                if resp.status_code == 200:
+                    res_json = resp.json()
+                    res_hex = res_json.get("result") if isinstance(res_json, dict) else None
+                    if isinstance(res_hex, str) and res_hex.startswith("0x"):
+                        return int(res_hex, 16) / 1e6
+                return None
+
+            if contract_address:
+                return _query_contract(contract_address)
+
+            ov_cache = getattr(self, "_order_version_cache", None)
+            is_v3_hint = bool(isinstance(ov_cache, dict) and int(ov_cache.get(str(token_id), 2) or 2) == 3)
+            contracts = (
+                (self.POSITION_MANAGER_V2_ADDRESS, self.CTF_ADDRESS)
+                if is_v3_hint
+                else (self.CTF_ADDRESS, self.POSITION_MANAGER_V2_ADDRESS)
+            )
+            first_bal = _query_contract(contracts[0])
+            if first_bal is not None and first_bal > 0.0:
+                return first_bal
+            second_bal = _query_contract(contracts[1])
+            if second_bal is not None and second_bal > 0.0:
+                return second_bal
+            if first_bal is not None and second_bal is not None:
+                return 0.0
             return None
         except Exception as e:
             logger.debug(f"On-chain ERC-1155 balanceOf query error for {token_id}: {e}")

@@ -11,12 +11,15 @@ Environment=PYTHONDONTWRITEBYTECODE=1
 Environment=PYTHONPATH=/home/skybullet1987/quant_pipeline/src
 Environment=PAA_SIGNING_DISABLED=1
 Environment=MALLOC_ARENA_MAX=2
+Environment=MALLOC_MMAP_THRESHOLD_=32768
+Environment=MALLOC_TRIM_THRESHOLD_=32768
 
 # Strict swapless Finland VM fence (D-010: 3,907 MiB RAM, MemorySwapMax=0B, sacrifice shadow first on pressure):
 MemoryHigh=200M
 MemoryMax=256M
 MemorySwapMax=0
 CPUWeight=40
+CPUQuota=15%
 IOWeight=50
 Nice=10
 OOMScoreAdjust=600

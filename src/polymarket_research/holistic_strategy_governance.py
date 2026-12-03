@@ -165,8 +165,16 @@ DEFAULT_HOLISTIC_CONFIG: Dict[str, Any] = {
             "LP_2A_COVER_FLOOR_COMPLETE_SET",
             "S2_RTDS_EXACT_TWAP_INTEGRATOR",
             "S2_EXACT_TWAP_LOCK",
+            "D1_SAME_ORACLE_DOMINANCE_BOX",
+            "D1_QUIET_BOOK_BOX",
+            "D1_4H_DOMINANCE_BOX",
         ],
         "d1_max_box_cost_net": 0.985,
+        "d1_reject_sequential_fok_live": True,
+        "d1_probation_breaker_enabled": True,
+        "d1_probation_max_post_reset_losses": 2,
+        "d1_probation_max_post_reset_net_loss_usd": 4.0,
+        "d1_probation_max_daily_net_loss_usd": 3.5,
         "cm_b3_max_walk_cap": 0.990,
         "d1_free_cash_pct_seed": 0.90,
         "d1_free_cash_pct_recovery": 0.90,
@@ -258,7 +266,7 @@ DEFAULT_HOLISTIC_CONFIG: Dict[str, Any] = {
         "live_sleeve_reset_entry_ts": {
             "W_PRUNE1_DEAD_NO_BOND": 1794120000.0,
             "ZEROFEE1_C1_COMPLETE_SET": 1794695000.0,
-            "D1_SAME_ORACLE_DOMINANCE_BOX": 1796000767.0,
+            "D1_SAME_ORACLE_DOMINANCE_BOX": 1796146500.0,
             "BOND2_MOOV2_WHITELIST_FINAL_HOUR_CARRY": 1795215600.0,
         },
         "enable_ungraduated_v3_math_live": False,
@@ -325,10 +333,28 @@ DEFAULT_HOLISTIC_CONFIG: Dict[str, Any] = {
         "v8_lp_2b_enable_paired_bid_for_qmin": False,
         "enable_v8_lp_2a_cover_floor_complete_set": False,
         "freeze_domain_a_auto_graduation": True,
+        "allow_graduated_v14_bleed_shield_domain_a_promotion": True,
+        "enable_barbell_graduated_live": False,
+        "barbell_graduated_tracks": [],
+        "barbell_canary_max_nav_pct": 0.030,
+        "barbell_max_open_nav_pct": 0.150,
+        "barbell_max_open_slots": 4,
+        "barbell_track_nav_pct_overrides": {},
+        "enable_directional_graduated_live": False,
+        "directional_graduated_sleeves": [],
+        "directional_canary_max_nav_pct": 0.030,
+        "directional_max_open_nav_pct": 0.150,
+        "directional_max_open_slots": 4,
+        "directional_sleeve_nav_pct_overrides": {},
+        "graduated_tournament_daily_net_loss_usd": 7.50,
+        "graduated_tournament_daily_gross_loss_usd": 12.00,
+        "graduated_tournament_max_daily_losses_per_sleeve": 3,
+        "graduated_tournament_signal_max_age_sec": 90.0,
         "enable_c1_passive_maker_first": True,
         "c1_passive_maker_ttl_sec": 15.0,
         "c1_passive_maker_min_net_edge": 0.008,
         "enable_xm_passive_maker_canary": True,
+        "xm_passive_maker_max_hedge_fee_rate": 0.075,
         "xm_passive_maker_max_clip_usd": 12.0,
         "xm_passive_maker_min_hedge_depth_mult": 3.0,
         "xm_passive_maker_max_pair_cost": 0.990,
@@ -362,6 +388,7 @@ DEFAULT_HOLISTIC_CONFIG: Dict[str, Any] = {
         "relayer_daily_entry_cap": 75,
         "v8_lp_2a_fast_refresh_interval_sec": 90.0,
         "bond1_short_tte_max_join_l1_usd": 750.0,
+        "bond1_liquid_max_join_queue_usd": 1200.0,
         "v8_lp_2a_allow_managed_loss_quoter": False,
         "v8_lp_2a_min_unwind_floor_per_share": 0.0012,
         "v8_lp_2a_managed_min_floor_per_share": -0.015,
@@ -392,6 +419,27 @@ DEFAULT_HOLISTIC_CONFIG: Dict[str, Any] = {
         "v8_lp_2a_enable_offpeak_weekend_l1": False,
         "v8_lp_2a_enable_calm_fill_passive_merge_recovery": False,
         "v8_lp_2a_enable_clean_s4b_asymmetric_q": False,
+        "v8_lp_2a_enable_inventory_bleed_shield": False,
+        "v8_lp_2a_enable_vacuum_safe_exit": False,
+        "v8_lp_2a_block_negrisk_markets": False,
+        "v8_lp_2a_block_fee5_negrisk": True,
+        "v8_lp_2a_max_fee5_vol_eff_usd": 600.0,
+        "v8_lp_2a_min_ahead_shares": 100.0,
+        "v8_lp_2a_min_shield_days": 0.15,
+        "v8_lp_2a_max_4x_sweep_drop": 0.035,
+        "v8_lp_2a_max_1h_price_change": 0.015,
+        "v8_lp_2a_max_1d_price_change": 0.030,
+        "v8_lp_2a_max_1w_price_change": 0.080,
+        "v8_lp_2a_max_rolling_1h_range": 0.025,
+        "v8_lp_2a_negrisk_min_liquidity_usd": 5000.0,
+        "v8_lp_2a_negrisk_max_1w_price_change": 0.050,
+        "v8_lp_2a_post_fill_market_cooldown_sec": 21600.0,
+        "v8_lp_2a_post_fill_severe_cooldown_sec": 86400.0,
+        "v8_lp_2a_post_fill_cluster_cooldown_sec": 7200.0,
+        "v8_lp_2a_vacuum_spread_threshold": 0.040,
+        "v8_lp_2a_vacuum_hold_be_sec": 180.0,
+        "v8_lp_2a_vacuum_max_workout_sec": 900.0,
+        "v8_lp_2a_calm_tight_bounce_sec": 45.0,
         "enable_domain_b_rebate_maker_live": False,
         "enable_nav_proportional_scaling": True,
         "domain_b_rebate_maker_cap_usd": 20.0,
@@ -428,6 +476,7 @@ DEFAULT_HOLISTIC_CONFIG: Dict[str, Any] = {
         "sll_liquid_zero_ask_min_vol24_usd": 1000.0,
         "sll_liquid_zero_ask_min_idle_cash_pct": 0.35,
         "sll_liquid_zero_ask_max_active_slots": 12,
+        "sll_liquid_zero_ask_max_tte_sec": 43200.0,
         "sll_active_ask_max_topup_usd": 32.0,
         "gatling_scale_fast_gun_reserve_max_usd": 22.0,
         "gatling_scale_fast_gun_reserve_nav_pct": 0.085,
@@ -513,7 +562,12 @@ def _deep_merge_validated(defaults: Dict[str, Any], raw: Dict[str, Any]) -> Dict
                         raise ValueError(f"{section}.{k} keys must be non-empty strings")
                     if not isinstance(dv, (int, float)) or isinstance(dv, bool) or not math.isfinite(float(dv)):
                         raise ValueError(f"{section}.{k}[{dk!r}] must be finite float")
-                    merged_d[dk.strip().upper()] = float(dv)
+                    dv_f = float(dv)
+                    if k == "barbell_track_nav_pct_overrides" and not (0.005 <= dv_f <= 0.08):
+                        raise ValueError(f"{section}.{k}[{dk!r}]={dv_f} out of safe [0.005, 0.08] range")
+                    if k == "directional_sleeve_nav_pct_overrides" and not (0.005 <= dv_f <= 0.06):
+                        raise ValueError(f"{section}.{k}[{dk!r}]={dv_f} out of safe [0.005, 0.06] range")
+                    merged_d[dk.strip().upper()] = dv_f
                 out[section][k] = merged_d
             elif isinstance(def_v, float):
                 if not isinstance(val, (int, float)) or isinstance(val, bool) or not math.isfinite(float(val)):
@@ -561,6 +615,13 @@ def _deep_merge_validated(defaults: Dict[str, Any], raw: Dict[str, Any]) -> Dict
         raise ValueError("riskless_boxes walk caps out of safe range")
     if not (15.0 <= b_cfg["d1_short_tte_threshold_sec"] <= 600.0):
         raise ValueError("riskless_boxes.d1_short_tte_threshold_sec must be in [15.0, 600.0]")
+    b_cfg["d1_probation_breaker_enabled"] = bool(b_cfg.get("d1_probation_breaker_enabled", True))
+    if not (1 <= int(b_cfg.get("d1_probation_max_post_reset_losses", 2)) <= 10):
+        raise ValueError("riskless_boxes.d1_probation_max_post_reset_losses must be in [1, 10]")
+    if not (0.50 <= float(b_cfg.get("d1_probation_max_post_reset_net_loss_usd", 4.0)) <= 25.0):
+        raise ValueError("riskless_boxes.d1_probation_max_post_reset_net_loss_usd must be in [0.50, 25.0]")
+    if not (0.50 <= float(b_cfg.get("d1_probation_max_daily_net_loss_usd", 3.5)) <= 25.0):
+        raise ValueError("riskless_boxes.d1_probation_max_daily_net_loss_usd must be in [0.50, 25.0]")
     if not (30.0 <= b_cfg["sll_sticky_fifo_rank1_min_hold_sec"] <= 3600.0):
         raise ValueError("riskless_boxes.sll_sticky_fifo_rank1_min_hold_sec must be in [30.0, 3600.0]")
     if not (1 <= int(b_cfg["bond1_max_outbid_repegs"]) <= 10):
@@ -638,6 +699,12 @@ def _deep_merge_validated(defaults: Dict[str, Any], raw: Dict[str, Any]) -> Dict
         raise ValueError("riskless_boxes.bond1_postonly_maker_fast_clinch_max_bid_px must be in [0.990, 0.999]")
     if not (300.0 <= float(b_cfg.get("bond1_fast_clinch_max_lockup_sec", 10800.0)) <= 14400.0):
         raise ValueError("riskless_boxes.bond1_fast_clinch_max_lockup_sec must be in [300.0, 14400.0]")
+    if not (100.0 <= float(b_cfg.get("bond1_max_join_queue_usd", 350.0)) <= 1000.0):
+        raise ValueError("riskless_boxes.bond1_max_join_queue_usd must be in [100.0, 1000.0]")
+    if not (350.0 <= float(b_cfg.get("bond1_short_tte_max_join_l1_usd", 750.0)) <= 2000.0):
+        raise ValueError("riskless_boxes.bond1_short_tte_max_join_l1_usd must be in [350.0, 2000.0]")
+    if not (350.0 <= float(b_cfg.get("bond1_liquid_max_join_queue_usd", 1200.0)) <= 2500.0):
+        raise ValueError("riskless_boxes.bond1_liquid_max_join_queue_usd must be in [350.0, 2500.0]")
     if not (0.0 <= float(b_cfg.get("sll_zero_ask_max_clip_usd", 13.0)) <= 250.0):
         raise ValueError("riskless_boxes.sll_zero_ask_max_clip_usd must be in [0.0, 250.0]")
     if not (0.0 <= float(b_cfg.get("sll_liquid_zero_ask_max_clip_usd", 32.0)) <= 500.0):
@@ -648,6 +715,8 @@ def _deep_merge_validated(defaults: Dict[str, Any], raw: Dict[str, Any]) -> Dict
         raise ValueError("riskless_boxes.sll_liquid_zero_ask_min_idle_cash_pct must be in [0.20, 0.80]")
     if not (1 <= int(b_cfg.get("sll_liquid_zero_ask_max_active_slots", 12)) <= 24):
         raise ValueError("riskless_boxes.sll_liquid_zero_ask_max_active_slots must be in [1, 24]")
+    if not (3600.0 <= float(b_cfg.get("sll_liquid_zero_ask_max_tte_sec", 43200.0)) <= 172800.0):
+        raise ValueError("riskless_boxes.sll_liquid_zero_ask_max_tte_sec must be in [3600.0, 172800.0]")
     if not (5.0 <= float(b_cfg.get("gatling_scale_fast_gun_reserve_max_usd", 22.0)) <= 100.0):
         raise ValueError("riskless_boxes.gatling_scale_fast_gun_reserve_max_usd must be in [5.0, 100.0]")
     if not (0.01 <= float(b_cfg.get("gatling_scale_fast_gun_reserve_nav_pct", 0.085)) <= 0.35):
@@ -706,6 +775,40 @@ def _deep_merge_validated(defaults: Dict[str, Any], raw: Dict[str, Any]) -> Dict
         raise ValueError("riskless_boxes.v8_lp_2a_quad_recenter_min_eff must be in [0.10, 0.85]")
     if not (30.0 <= float(b_cfg.get("v8_lp_2a_quad_recenter_cooldown_sec", 120.0)) <= 1800.0):
         raise ValueError("riskless_boxes.v8_lp_2a_quad_recenter_cooldown_sec must be in [30.0, 1800.0]")
+    if not (20.0 <= float(b_cfg.get("v8_lp_2a_min_ahead_shares", 100.0)) <= 5000.0):
+        raise ValueError("riskless_boxes.v8_lp_2a_min_ahead_shares must be in [20.0, 5000.0]")
+    if not (0.0 <= float(b_cfg.get("v8_lp_2a_min_shield_days", 0.15)) <= 10.0):
+        raise ValueError("riskless_boxes.v8_lp_2a_min_shield_days must be in [0.0, 10.0]")
+    if not (0.010 <= float(b_cfg.get("v8_lp_2a_max_4x_sweep_drop", 0.035)) <= 0.150):
+        raise ValueError("riskless_boxes.v8_lp_2a_max_4x_sweep_drop must be in [0.010, 0.150]")
+    if not (0.005 <= float(b_cfg.get("v8_lp_2a_max_1h_price_change", 0.015)) <= 0.100):
+        raise ValueError("riskless_boxes.v8_lp_2a_max_1h_price_change must be in [0.005, 0.100]")
+    if not (0.005 <= float(b_cfg.get("v8_lp_2a_max_1d_price_change", 0.030)) <= 0.200):
+        raise ValueError("riskless_boxes.v8_lp_2a_max_1d_price_change must be in [0.005, 0.200]")
+    if not (0.010 <= float(b_cfg.get("v8_lp_2a_max_1w_price_change", 0.080)) <= 0.300):
+        raise ValueError("riskless_boxes.v8_lp_2a_max_1w_price_change must be in [0.010, 0.300]")
+    if not (0.010 <= float(b_cfg.get("v8_lp_2a_max_rolling_1h_range", 0.025)) <= 0.150):
+        raise ValueError("riskless_boxes.v8_lp_2a_max_rolling_1h_range must be in [0.010, 0.150]")
+    if not (0.0 <= float(b_cfg.get("v8_lp_2a_max_fee5_vol_eff_usd", 600.0)) <= 25000.0):
+        raise ValueError("riskless_boxes.v8_lp_2a_max_fee5_vol_eff_usd must be in [0.0, 25000.0]")
+    if not (1000.0 <= float(b_cfg.get("v8_lp_2a_negrisk_min_liquidity_usd", 5000.0)) <= 100000.0):
+        raise ValueError("riskless_boxes.v8_lp_2a_negrisk_min_liquidity_usd must be in [1000.0, 100000.0]")
+    if not (0.010 <= float(b_cfg.get("v8_lp_2a_negrisk_max_1w_price_change", 0.050)) <= 0.250):
+        raise ValueError("riskless_boxes.v8_lp_2a_negrisk_max_1w_price_change must be in [0.010, 0.250]")
+    if not (300.0 <= float(b_cfg.get("v8_lp_2a_post_fill_market_cooldown_sec", 21600.0)) <= 172800.0):
+        raise ValueError("riskless_boxes.v8_lp_2a_post_fill_market_cooldown_sec must be in [300.0, 172800.0]")
+    if not (300.0 <= float(b_cfg.get("v8_lp_2a_post_fill_severe_cooldown_sec", 86400.0)) <= 259200.0):
+        raise ValueError("riskless_boxes.v8_lp_2a_post_fill_severe_cooldown_sec must be in [300.0, 259200.0]")
+    if not (300.0 <= float(b_cfg.get("v8_lp_2a_post_fill_cluster_cooldown_sec", 7200.0)) <= 86400.0):
+        raise ValueError("riskless_boxes.v8_lp_2a_post_fill_cluster_cooldown_sec must be in [300.0, 86400.0]")
+    if not (0.020 <= float(b_cfg.get("v8_lp_2a_vacuum_spread_threshold", 0.040)) <= 0.150):
+        raise ValueError("riskless_boxes.v8_lp_2a_vacuum_spread_threshold must be in [0.020, 0.150]")
+    if not (30.0 <= float(b_cfg.get("v8_lp_2a_vacuum_hold_be_sec", 180.0)) <= 1800.0):
+        raise ValueError("riskless_boxes.v8_lp_2a_vacuum_hold_be_sec must be in [30.0, 1800.0]")
+    if not (120.0 <= float(b_cfg.get("v8_lp_2a_vacuum_max_workout_sec", 900.0)) <= 7200.0):
+        raise ValueError("riskless_boxes.v8_lp_2a_vacuum_max_workout_sec must be in [120.0, 7200.0]")
+    if not (5.0 <= float(b_cfg.get("v8_lp_2a_calm_tight_bounce_sec", 45.0)) <= 600.0):
+        raise ValueError("riskless_boxes.v8_lp_2a_calm_tight_bounce_sec must be in [5.0, 600.0]")
     if not (5.0 <= float(b_cfg.get("domain_b_rebate_maker_cap_usd", 20.0)) <= 400.0):
         raise ValueError("riskless_boxes.domain_b_rebate_maker_cap_usd must be in [5.0, 400.0]")
     if not (1 <= int(b_cfg.get("domain_b_rebate_maker_max_slots", 2)) <= 8):
@@ -726,7 +829,30 @@ def _deep_merge_validated(defaults: Dict[str, Any], raw: Dict[str, Any]) -> Dict
         raise ValueError("riskless_boxes.domain_b_rebate_maker_max_daily_gross_loss_usd must be in [1.0, 20.0]")
     if not (1 <= int(b_cfg.get("domain_b_rebate_maker_max_daily_losses", 3)) <= 10):
         raise ValueError("riskless_boxes.domain_b_rebate_maker_max_daily_losses must be in [1, 10]")
+    if not (0.005 <= float(b_cfg.get("barbell_canary_max_nav_pct", 0.030)) <= 0.10):
+        raise ValueError("riskless_boxes.barbell_canary_max_nav_pct must be in [0.005, 0.10]")
+    if not (0.02 <= float(b_cfg.get("barbell_max_open_nav_pct", 0.150)) <= 0.45):
+        raise ValueError("riskless_boxes.barbell_max_open_nav_pct must be in [0.02, 0.45]")
+    if not (1 <= int(b_cfg.get("barbell_max_open_slots", 4)) <= 12):
+        raise ValueError("riskless_boxes.barbell_max_open_slots must be in [1, 12]")
+    if not (0.005 <= float(b_cfg.get("directional_canary_max_nav_pct", 0.030)) <= 0.10):
+        raise ValueError("riskless_boxes.directional_canary_max_nav_pct must be in [0.005, 0.10]")
+    if not (0.02 <= float(b_cfg.get("directional_max_open_nav_pct", 0.150)) <= 0.45):
+        raise ValueError("riskless_boxes.directional_max_open_nav_pct must be in [0.02, 0.45]")
+    if not (1 <= int(b_cfg.get("directional_max_open_slots", 4)) <= 12):
+        raise ValueError("riskless_boxes.directional_max_open_slots must be in [1, 12]")
+    if not (1.0 <= float(b_cfg.get("graduated_tournament_daily_net_loss_usd", 7.50)) <= 100.0):
+        raise ValueError("riskless_boxes.graduated_tournament_daily_net_loss_usd must be in [1.0, 100.0]")
+    if not (1.0 <= float(b_cfg.get("graduated_tournament_daily_gross_loss_usd", 12.00)) <= 150.0):
+        raise ValueError("riskless_boxes.graduated_tournament_daily_gross_loss_usd must be in [1.0, 150.0]")
+    if not (1 <= int(b_cfg.get("graduated_tournament_max_daily_losses_per_sleeve", 3)) <= 10):
+        raise ValueError("riskless_boxes.graduated_tournament_max_daily_losses_per_sleeve must be in [1, 10]")
+    if not (10.0 <= float(b_cfg.get("graduated_tournament_signal_max_age_sec", 90.0)) <= 600.0):
+        raise ValueError("riskless_boxes.graduated_tournament_signal_max_age_sec must be in [10.0, 600.0]")
     for _bk_bool in (
+        "allow_graduated_v14_bleed_shield_domain_a_promotion",
+        "enable_barbell_graduated_live",
+        "enable_directional_graduated_live",
         "v8_lp_2a_enable_tight_qmin_offset",
         "v8_lp_2a_enable_calm_in_spread_step_in",
         "v8_lp_2a_enable_quad_recenter",
@@ -737,6 +863,10 @@ def _deep_merge_validated(defaults: Dict[str, Any], raw: Dict[str, Any]) -> Dict
         "v8_lp_2a_enable_offpeak_weekend_l1",
         "v8_lp_2a_enable_calm_fill_passive_merge_recovery",
         "v8_lp_2a_enable_clean_s4b_asymmetric_q",
+        "v8_lp_2a_enable_inventory_bleed_shield",
+        "v8_lp_2a_enable_vacuum_safe_exit",
+        "v8_lp_2a_block_negrisk_markets",
+        "v8_lp_2a_block_fee5_negrisk",
         "enable_domain_b_rebate_maker_live",
         "domain_b_rebate_maker_enable_opposing_leg_merge_exit",
         "s2_disable_tier3_live_taker",
@@ -750,24 +880,57 @@ def _deep_merge_validated(defaults: Dict[str, Any], raw: Dict[str, Any]) -> Dict
 AUTO_GRAD_OVERLAY_PATH = PIPELINE_ROOT / "data/polymarket/auto_grad_config_overlay.json"
 
 
-def _apply_auto_grad_overlay_dict(base_raw: Dict[str, Any], overlay_raw: Dict[str, Any]) -> Dict[str, Any]:
+def _apply_auto_grad_overlay_dict(
+    base_raw: Dict[str, Any],
+    overlay_raw: Dict[str, Any],
+    *,
+    approvals_dir: Optional[Path] = None,
+) -> Dict[str, Any]:
     """Merges runtime auto-grad overlay (section dicts, dotted deltas, paused sleeve edits) onto base config."""
     merged = copy.deepcopy(base_raw)
     if not isinstance(overlay_raw, dict):
         return merged
     _base_rb = base_raw.get("riskless_boxes") if isinstance(base_raw.get("riskless_boxes"), dict) else {}
-    _freeze_dom_a = bool(_base_rb.get("freeze_domain_a_auto_graduation", False)) or bool(
-        overlay_raw.get("domain_a_frozen", False)
+    # PCL-041: Legacy Domain A tracks remain frozen by F1; ONLY `27_A7_ZERO_BLEED_SHIELD` may unfreeze
+    # when base config permits AND overlay explicitly names it AND PermissionGate finds valid human approval!
+    _v14_shield_unfreeze_ok = False
+    if (
+        bool(_base_rb.get("allow_graduated_v14_bleed_shield_domain_a_promotion", False))
+        and overlay_raw.get("domain_a_frozen") is False
+        and str(overlay_raw.get("domain_a_approved_winner_track") or "").strip() == "27_A7_ZERO_BLEED_SHIELD"
+    ):
+        try:
+            from src.paa_os.permissions import has_explicit_operator_approval
+
+            _ok_ap, _ = has_explicit_operator_approval(
+                "NEW_LIVE_TRADING_ACTIVATION",
+                approvals_dir=approvals_dir,
+            )
+            _v14_shield_unfreeze_ok = bool(_ok_ap)
+        except Exception:
+            _v14_shield_unfreeze_ok = False
+
+    _freeze_dom_a = (
+        False
+        if _v14_shield_unfreeze_ok
+        else (
+            bool(_base_rb.get("freeze_domain_a_auto_graduation", False))
+            or bool(overlay_raw.get("domain_a_frozen", False))
+        )
     )
     _base_paused = list(_base_rb.get("paused_riskless_sleeves") or [])
     _base_paused_upper = {str(x).strip().upper() for x in _base_paused if str(x).strip()}
     _lp2a_locked_disabled = (
-        _freeze_dom_a
-        or (_base_rb.get("enable_v8_lp_2a_cover_floor_complete_set") is False)
-        or ("LP_2A_COVER_FLOOR_COMPLETE_SET" in _base_paused_upper)
+        False
+        if _v14_shield_unfreeze_ok
+        else (
+            _freeze_dom_a
+            or (_base_rb.get("enable_v8_lp_2a_cover_floor_complete_set") is False)
+            or ("LP_2A_COVER_FLOOR_COMPLETE_SET" in _base_paused_upper)
+        )
     )
     _s2_locked_disabled = (
-        _freeze_dom_a
+        bool(_base_rb.get("freeze_domain_a_auto_graduation", False))
         or (_base_rb.get("enable_s2_twap_lock_live") is False)
         or bool({"S2_EXACT_TWAP_LOCK", "S2_RTDS_EXACT_TWAP_INTEGRATOR"} & _base_paused_upper)
     )
@@ -844,6 +1007,8 @@ def _apply_auto_grad_overlay_dict(base_raw: Dict[str, Any], overlay_raw: Dict[st
     rm_sl = overlay_raw.get("remove_paused_riskless_sleeves") or []
     if rm_sl:
         _protected_paused = set(_base_paused_upper)
+        if _v14_shield_unfreeze_ok:
+            _protected_paused.discard("LP_2A_COVER_FLOOR_COMPLETE_SET")
         if _lp2a_locked_disabled:
             _protected_paused.add("LP_2A_COVER_FLOOR_COMPLETE_SET")
         if _s2_locked_disabled:
