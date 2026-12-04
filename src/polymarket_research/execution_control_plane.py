@@ -115,12 +115,14 @@ def query_order_fill_state_unified(
             had_err = True
 
     # 2. Fallback: executor.get_order_status (only if summary unavailable/empty)
+    from src.polymarket_research.market_math_and_ticks import extract_order_avg_fill_price
+
     if callable(getattr(ex, "get_order_status", None)):
         try:
             oi = ex.get_order_status(oid)
             if isinstance(oi, Mapping):
                 m_sh = _sf(oi.get("size_matched", oi.get("matched_size")), 0.0)
-                avg_p = _sf(oi.get("associate_trades_avg_price", oi.get("price")), fallback_px)
+                avg_p = extract_order_avg_fill_price(oi, fallback_px)
                 g_cash = _sf(oi.get("taking_amount"), m_sh * avg_p)
                 fee_u = _sf(oi.get("fee_usd"), 0.0)
                 st_s = str(oi.get("status") or "").strip().upper()
@@ -134,7 +136,7 @@ def query_order_fill_state_unified(
             oi_m = ex.get_order(oid)
             if isinstance(oi_m, Mapping):
                 m_sh = _sf(oi_m.get("size_matched", oi_m.get("matched_size")), 0.0)
-                avg_p = _sf(oi_m.get("associate_trades_avg_price", oi_m.get("price")), fallback_px)
+                avg_p = extract_order_avg_fill_price(oi_m, fallback_px)
                 g_cash = _sf(oi_m.get("taking_amount"), m_sh * avg_p)
                 fee_u = _sf(oi_m.get("fee_usd"), 0.0)
                 st_s = str(oi_m.get("status") or "").strip().upper()

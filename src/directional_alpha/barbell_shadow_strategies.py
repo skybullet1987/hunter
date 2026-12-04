@@ -1650,6 +1650,7 @@ def evaluate_t2d_hawkes_count_bucket(
     return best
 
 
+
 # ---------------------------------------------------------------------------
 # Strategy 6 (Tier 3A): 3km HRRR Weather Narrow-Bracket `BUY NO` (`HYP-023` Ext.)
 # ---------------------------------------------------------------------------
@@ -2401,8 +2402,8 @@ def evaluate_t3e_live_metar_weather_lock(
     min_ask, max_ask, min_edge = 0.78, 0.96, 0.025
     if (not is_upper_tail) and (local_obs_max_c >= hi_c + 1.0):
         sub_engine = "METAR_EXCEEDED_FLOOR_NO"
-        p_no = 0.992
-        min_ask, max_ask, min_edge = 0.72, 0.980, 0.012
+        p_no = 0.994
+        min_ask, max_ask, min_edge = 0.72, 0.986, 0.006
     elif (
         is_today
         and (not is_lower_tail)
@@ -2418,52 +2419,96 @@ def evaluate_t3e_live_metar_weather_lock(
     else:
         return None
 
-    if not (min_ask <= no_book.best_ask <= max_ask):
-        return None
     rate, exp, _, ft = resolve_canonical_fee_params(
         fees_enabled=fees_enabled, fee_type=fee_type, category="weather"
     )
-    eff_ask, _ = compute_buy_effective_price(no_book.best_ask + 0.0015, fee_rate=rate, fee_exponent=exp)
-    if (p_no - eff_ask) < min_edge:
-        return None
+    if min_ask <= no_book.best_ask <= max_ask:
+        eff_ask, _ = compute_buy_effective_price(no_book.best_ask + 0.0015, fee_rate=rate, fee_exponent=exp)
+        if (p_no - eff_ask) >= min_edge:
+            notional = upk_fractional_kelly_notional(
+                p_model=p_no,
+                eff_price=eff_ask,
+                nav_usd=nav_usd,
+                kelly_fraction=0.25,
+                prob_uncertainty_se=0.012 if sub_engine == "METAR_EXCEEDED_FLOOR_NO" else 0.020,
+                max_single_clip_pct=0.05,
+                factor_headroom_usd=factor_headroom_usd,
+            )
+            fill = simulate_l2_buy_sweep(no_book, notional, fee_rate=rate, fee_exponent=exp, max_price=min(max_ask + 0.005, p_no - 0.005))
+            if fill.filled and (p_no - fill.eff_px) >= min_edge:
+                return {
+                    "track": "T3E_LIVE_METAR_WEATHER_LOCK",
+                    "sub_engine": sub_engine,
+                    "execution_mode": "TAKER",
+                    "market_id": str(market_id),
+                    "cluster_id": f"METAR:{st_u}:{date_tag}",
+                    "factor_key": f"METAR:{st_u}:{date_tag}",
+                    "question": question[:100],
+                    "side": "NO",
+                    "station": st_u,
+                    "local_obs_max_c": round(local_obs_max_c, 2),
+                    "latest_temp_c": round(latest_temp_c, 2),
+                    "local_hour": round(local_hour, 2),
+                    "obs_count": int(obs_count),
+                    "bucket_c": [round(lo_c, 2), round(hi_c, 2)],
+                    "p_model": round(p_no, 5),
+                    "fee_type": ft,
+                    "entry_px": fill.eff_px,
+                    "entry_px_15x": fill.eff_px_15x_stress,
+                    "shares": fill.net_shares,
+                    "notional_usd": fill.spent_usd,
+                    "edge_bps": round((p_no - fill.eff_px) * 10000.0, 1),
+                    "edge_15x_bps": round((p_no - fill.eff_px_15x_stress) * 10000.0, 1),
+                    "early_recycle_bid_px": 0.994,
+                    "obi": round(no_book.top_k_obi(), 3),
+                }
 
-    notional = upk_fractional_kelly_notional(
-        p_model=p_no,
-        eff_price=eff_ask,
-        nav_usd=nav_usd,
-        kelly_fraction=0.25,
-        prob_uncertainty_se=0.012 if sub_engine == "METAR_EXCEEDED_FLOOR_NO" else 0.020,
-        max_single_clip_pct=0.05,
-        factor_headroom_usd=factor_headroom_usd,
-    )
-    fill = simulate_l2_buy_sweep(no_book, notional, fee_rate=rate, fee_exponent=exp, max_price=min(max_ask + 0.005, p_no - 0.010))
-    if not fill.filled or (p_no - fill.eff_px) < min_edge:
-        return None
-
-    return {
-        "track": "T3E_LIVE_METAR_WEATHER_LOCK",
-        "sub_engine": sub_engine,
-        "market_id": str(market_id),
-        "cluster_id": f"METAR:{st_u}:{date_tag}",
-        "factor_key": f"METAR:{st_u}:{date_tag}",
-        "question": question[:100],
-        "side": "NO",
-        "station": st_u,
-        "local_obs_max_c": round(local_obs_max_c, 2),
-        "latest_temp_c": round(latest_temp_c, 2),
-        "local_hour": round(local_hour, 2),
-        "obs_count": int(obs_count),
-        "bucket_c": [round(lo_c, 2), round(hi_c, 2)],
-        "p_model": round(p_no, 5),
-        "fee_type": ft,
-        "entry_px": fill.eff_px,
-        "entry_px_15x": fill.eff_px_15x_stress,
-        "shares": fill.net_shares,
-        "notional_usd": fill.spent_usd,
-        "edge_bps": round((p_no - fill.eff_px) * 10000.0, 1),
-        "edge_15x_bps": round((p_no - fill.eff_px_15x_stress) * 10000.0, 1),
-        "obi": round(no_book.top_k_obi(), 3),
-    }
+    # Passive `0%`-fee `postOnly` maker fallback for physically locked METAR floor when ask already snapped > max_ask
+    if sub_engine == "METAR_EXCEEDED_FLOOR_NO" and 0.950 <= no_book.best_bid <= 0.988 and no_book.best_ask > no_book.best_bid:
+        tk_m = canonical_tick_size(no_book.best_bid)
+        lim_px, _ = snap_price_to_tick(min(0.988, no_book.best_bid, no_book.best_ask - tk_m), "BUY", tk_m)
+        if lim_px >= 0.950 and (p_no - lim_px) >= 0.005:
+            notional_m = upk_fractional_kelly_notional(
+                p_model=p_no,
+                eff_price=lim_px,
+                nav_usd=nav_usd,
+                kelly_fraction=0.25,
+                prob_uncertainty_se=0.010,
+                max_single_clip_pct=0.05,
+                factor_headroom_usd=factor_headroom_usd,
+            )
+            sh_m = round(notional_m / lim_px, 4)
+            if sh_m >= MIN_ORDER_SHARES:
+                return {
+                    "track": "T3E_LIVE_METAR_WEATHER_LOCK",
+                    "sub_engine": "METAR_EXCEEDED_FLOOR_MAKER_NO",
+                    "execution_mode": "POST_ONLY_MAKER",
+                    "market_id": str(market_id),
+                    "cluster_id": f"METAR:{st_u}:{date_tag}",
+                    "factor_key": f"METAR:{st_u}:{date_tag}",
+                    "question": question[:100],
+                    "side": "NO",
+                    "station": st_u,
+                    "local_obs_max_c": round(local_obs_max_c, 2),
+                    "latest_temp_c": round(latest_temp_c, 2),
+                    "local_hour": round(local_hour, 2),
+                    "obs_count": int(obs_count),
+                    "bucket_c": [round(lo_c, 2), round(hi_c, 2)],
+                    "p_model": round(p_no, 5),
+                    "fee_type": "zero_fee_maker",
+                    "limit_px": lim_px,
+                    "entry_px": lim_px,
+                    "entry_px_15x": round(min(0.993, lim_px + 0.002), 5),
+                    "shares": sh_m,
+                    "notional_usd": round(sh_m * lim_px, 4),
+                    "edge_bps": round((p_no - lim_px) * 10000.0, 1),
+                    "edge_15x_bps": round((p_no - min(0.993, lim_px + 0.002)) * 10000.0, 1),
+                    "quote_ttl_sec": 1800.0,
+                    "cancel_on_mid_drop": 0.020,
+                    "early_recycle_bid_px": 0.994,
+                    "obi": round(no_book.top_k_obi(), 3),
+                }
+    return None
 
 
 def evaluate_t4a_crypto_range_vs_above_parity(
@@ -2557,6 +2602,7 @@ def evaluate_t4a_crypto_range_vs_above_parity(
             if best is None or cand["edge_bps"] > best["edge_bps"]:
                 best = cand
     return best
+
 
 
 def evaluate_t4b_strike_ladder_convexity_rv(
@@ -2780,6 +2826,7 @@ def evaluate_t4c_midrange_deribit_iv_skew(
     return best
 
 
+
 def evaluate_t4d_favorite_longshot_bias_no(
     *,
     event_id: str,
@@ -2880,6 +2927,249 @@ def evaluate_t4d_favorite_longshot_bias_no(
                 best = cand
     return best
 
+
+
+_T4D_SUBJECTIVE_BLOCK_WORDS: Tuple[str, ...] = (
+    "disputed", "subjective", "announced by", "rumor", "any time", "sports",
+    "nfl", "nba", "nhl", "mlb", "ufc", "soccer", "football", "basketball", "tennis",
+)
+_T4D_ALLOWED_LOW_FEE_TYPES: frozenset[str] = frozenset({
+    "", "none", "zero_fee", "zero_fees",
+    "crypto_fees", "crypto_fees_v2",
+    "politics_fees", "culture_fees", "mentions_fees", "economics_fees",
+    "weather_fees", "weather_fees_v2",
+})
+
+
+def evaluate_t4d_maker_tail_no(
+    *,
+    event_id: str,
+    market_id: str,
+    question: str,
+    yes_book: L2BookSnapshot,
+    no_book: L2BookSnapshot,
+    volume_usd: float,
+    tte_days: float,
+    fees_enabled: Optional[bool],
+    fee_type: Optional[str],
+    uma_status: str = "",
+    recent_price_delta_5m: Optional[float] = None,
+    nav_usd: float = DEFAULT_VIRTUAL_NAV_USD,
+    factor_headroom_usd: Optional[float] = None,
+    longshot_haircut: float = 0.80,
+    min_edge: float = 0.010,
+    max_tte_days: float = 30.0,
+) -> Optional[Dict[str, Any]]:
+    """
+    `T4D_FAVORITE_LONGSHOT_BIAS_NO` (`POST_ONLY_MAKER` Upgrade) — 0%-Fee Retail Tail-NO Harvester.
+    Exploits Polymarket's documented sub-$0.10 retail longshot bias (`~19c/$1` overpayment) by
+    resting `0%`-fee `postOnly` NO bids (`$0.910–$0.970`) across calm, clear-rule `0%`/`1%`-fee
+    Geopolitics, Politics, Economics, Culture, Mentions, and Crypto markets (`<= 30d` TTE):
+      - Strictly excludes `KMIA` (`D-001`), `disputed`, `5%`-fee sports/elections, and subjective wording.
+      - Enforces calm-book & flow-toxicity veto (`spread <= 5c`, `obi >= -0.25`, `5m delta >= -1.5c`).
+      - Sizes conservatively (`<= 2.0%` NAV per clip, `<= 1` per event, `>= 5` shares) with cancel-on-rally
+        (`2c` YES jump) and early profit recycle at `$0.990`.
+    """
+    mid_s = str(market_id or "")
+    ql = str(question or "").lower()
+    if not mid_s or mid_s in FROZEN_KMIA_MARKET_IDS or "kmia" in ql or "miami" in ql:
+        return None
+    if str(uma_status or "").strip().lower() == "disputed":
+        return None
+    if any(w in ql for w in _T4D_SUBJECTIVE_BLOCK_WORDS):
+        return None
+    if not (0.5 <= float(tte_days) <= float(max_tte_days)) or float(volume_usd) < 2500.0:
+        return None
+    ft_low = str(fee_type or "").strip().lower()
+    if fees_enabled is True and ft_low not in _T4D_ALLOWED_LOW_FEE_TYPES:
+        return None
+    if not yes_book.bids or not yes_book.asks or not no_book.bids or not no_book.asks:
+        return None
+    if yes_book.spread > 0.05 or no_book.spread > 0.05:
+        return None
+    y_mid = yes_book.midpoint
+    if not (0.025 <= y_mid <= 0.095):
+        return None
+    if not (0.905 <= no_book.best_bid <= 0.970):
+        return None
+    if no_book.best_ask <= no_book.best_bid + 1e-9:
+        return None
+    obi = no_book.top_k_obi()
+    if obi < -0.25:
+        return None
+    if recent_price_delta_5m is not None and float(recent_price_delta_5m) < -0.015:
+        return None
+
+    tk = canonical_tick_size(no_book.best_bid)
+    # Post strictly passive (at best NO bid, or 1 tick inside spread if spread >= 2 ticks and <= 0.970)
+    raw_bid = no_book.best_bid + tk if (no_book.best_ask - no_book.best_bid) >= (2.0 * tk - 1e-9) else no_book.best_bid
+    limit_px, _ = snap_price_to_tick(min(0.970, raw_bid, no_book.best_ask - tk), "BUY", tk)
+    if not (0.910 <= limit_px <= 0.970):
+        return None
+
+    # Conservative retail longshot-bias fair NO prob (`18%–20%` discount on retail sub-10c YES flow)
+    p_no_fair = max(0.0, min(0.992, 1.0 - (y_mid * float(longshot_haircut))))
+    edge = p_no_fair - limit_px
+    if edge < float(min_edge) or edge > 0.08:
+        return None
+
+    # Strict tail-risk sizing: `<= 2.0%` NAV per market (respecting 5-share Polymarket min lot)
+    max_clip_u = max(0.0, float(nav_usd) * 0.020)
+    if factor_headroom_usd is not None:
+        max_clip_u = min(max_clip_u, max(0.0, float(factor_headroom_usd)))
+    notional = upk_fractional_kelly_notional(
+        p_model=p_no_fair,
+        eff_price=limit_px,
+        nav_usd=nav_usd,
+        kelly_fraction=0.20,
+        prob_uncertainty_se=0.012,
+        max_single_clip_pct=0.020,
+        factor_headroom_usd=max_clip_u,
+    )
+    sh = round(notional / limit_px, 4)
+    if sh < MIN_ORDER_SHARES:
+        return None
+    eff_15x = round(min(0.985, limit_px + 0.004), 5)
+    return {
+        "track": "T4D_FAVORITE_LONGSHOT_BIAS_NO",
+        "sub_engine": "FLB_POST_ONLY_MAKER_TAIL_NO",
+        "execution_mode": "POST_ONLY_MAKER",
+        "market_id": mid_s,
+        "event_id": str(event_id),
+        "cluster_id": f"FLB_NR:{event_id}",
+        "factor_key": f"FLB_NR:{event_id}",
+        "question": str(question)[:100],
+        "side": "NO",
+        "yes_mid": round(y_mid, 4),
+        "p_model": round(p_no_fair, 5),
+        "tte_days": round(float(tte_days), 2),
+        "fee_type": "zero_fee_maker",
+        "limit_px": limit_px,
+        "entry_px": limit_px,
+        "entry_px_15x": eff_15x,
+        "shares": sh,
+        "notional_usd": round(sh * limit_px, 4),
+        "edge_bps": round(edge * 10000.0, 1),
+        "edge_15x_bps": round((p_no_fair - eff_15x) * 10000.0, 1),
+        "quote_ttl_sec": 3600.0,
+        "cancel_on_mid_drop": 0.020,
+        "early_recycle_bid_px": 0.990,
+        "obi": round(obi, 3),
+    }
+
+
+def evaluate_t4b_calendar_monotone_maker_rv(
+    *,
+    event_id: str,
+    rungs: Sequence[Dict[str, Any]],  # [{"market_id","question","tte_days","yes_book","no_book","volume_usd","fees_enabled","fee_type"}]
+    nav_usd: float = DEFAULT_VIRTUAL_NAV_USD,
+    factor_headroom_usd: Optional[float] = None,
+    min_edge: float = 0.015,
+    max_tte_days: float = 30.0,
+) -> Optional[Dict[str, Any]]:
+    """
+    `T4B_STRIKE_LADDER_CONVEXITY_RV` (`CALENDAR_MONOTONE_MAKER_RV` Sub-Engine) —
+    Pure Polymarket-Only `0%`-Fee `postOnly` Maker Calendar/Deadline Monotonicity RV.
+    On cumulative `"by <date>?"` deadline ladders (`0%`-fee Geopolitics or `1%`-fee Macro/Crypto,
+    `t1 < t2`, `t1 <= 30d` TTE): `P(YES by t1) <= P(YES by t2)` mathematically, so
+    `P(NO by t1) >= 1 - P(YES by t2)`. Whenever an earlier rung trades above or crowds a later
+    rung (`yes_mid_1 >= yes_mid_2 + 0.012` OR `no_bid_1 + yes_ask_2 <= 0.980`), posts a `0%`-fee
+    `postOnly` NO bid on the overpriced earlier deadline with early `$0.990` recycle.
+    """
+    valid = []
+    for r in rungs:
+        mid_r = str(r.get("market_id") or "")
+        if not mid_r or mid_r in FROZEN_KMIA_MARKET_IDS:
+            continue
+        tte_d = sf(r.get("tte_days"))
+        vol = sf(r.get("volume_usd"))
+        yb, nb = r.get("yes_book"), r.get("no_book")
+        if tte_d < 0.5 or vol < 2000.0:
+            continue
+        if not isinstance(yb, L2BookSnapshot) or not isinstance(nb, L2BookSnapshot):
+            continue
+        if not yb.bids or not yb.asks or not nb.bids or not nb.asks:
+            continue
+        if yb.spread > 0.05 or nb.spread > 0.05:
+            continue
+        ft_low = str(r.get("fee_type") or "").strip().lower()
+        if r.get("fees_enabled") is True and ft_low not in _T4D_ALLOWED_LOW_FEE_TYPES:
+            continue
+        valid.append((tte_d, r))
+    if len(valid) < 2:
+        return None
+    valid.sort(key=lambda x: x[0])
+
+    best: Optional[Dict[str, Any]] = None
+    for i in range(len(valid) - 1):
+        tte_1, r1 = valid[i]
+        if tte_1 > float(max_tte_days):
+            continue
+        yb1: L2BookSnapshot = r1["yes_book"]
+        nb1: L2BookSnapshot = r1["no_book"]
+        if not (0.15 <= nb1.best_bid <= 0.975) or nb1.best_ask <= nb1.best_bid + 1e-9:
+            continue
+        # Compare against the tightest valid later deadline (`t2 >= t1 + 1.0d`)
+        for j in range(i + 1, len(valid)):
+            tte_2, r2 = valid[j]
+            if (tte_2 - tte_1) < 1.0:
+                continue
+            yb2: L2BookSnapshot = r2["yes_book"]
+            # Cumulative monotonicity bound: P(YES by t1) <= P(YES by t2) -> P(NO by t1) >= 1 - P(YES by t2)
+            violation = yb1.midpoint - yb2.midpoint
+            box_sum = nb1.best_bid + yb2.best_ask
+            if violation < 0.012 and box_sum > 0.980:
+                continue
+            tk = canonical_tick_size(nb1.best_bid)
+            lim_px, _ = snap_price_to_tick(min(0.975, nb1.best_bid, nb1.best_ask - tk), "BUY", tk)
+            p_no_bound = max(0.05, min(0.990, 1.0 - yb2.midpoint))
+            edge = p_no_bound - lim_px
+            if edge < float(min_edge) or edge > 0.18:
+                continue
+            notional = upk_fractional_kelly_notional(
+                p_model=p_no_bound,
+                eff_price=lim_px,
+                nav_usd=nav_usd,
+                kelly_fraction=0.25,
+                prob_uncertainty_se=0.018,
+                max_single_clip_pct=0.030,
+                factor_headroom_usd=factor_headroom_usd,
+            )
+            sh = round(notional / lim_px, 4)
+            if sh < MIN_ORDER_SHARES:
+                continue
+            eff_15x = round(min(0.985, lim_px + 0.004), 5)
+            cand = {
+                "track": "T4B_STRIKE_LADDER_CONVEXITY_RV",
+                "sub_engine": "CALENDAR_MONOTONE_MAKER_RV",
+                "execution_mode": "POST_ONLY_MAKER",
+                "market_id": str(r1["market_id"]),
+                "event_id": str(event_id),
+                "later_market_id": str(r2["market_id"]),
+                "cluster_id": f"CONVEX:CAL:{event_id}",
+                "factor_key": f"CONVEX:CAL:{event_id}",
+                "question": str(r1.get("question") or "")[:100],
+                "side": "NO",
+                "p_model": round(p_no_bound, 5),
+                "tte_days": round(tte_1, 2),
+                "later_tte_days": round(tte_2, 2),
+                "calendar_box_sum": round(box_sum, 4),
+                "fee_type": "zero_fee_maker",
+                "limit_px": lim_px,
+                "entry_px": lim_px,
+                "entry_px_15x": eff_15x,
+                "shares": sh,
+                "notional_usd": round(sh * lim_px, 4),
+                "edge_bps": round(edge * 10000.0, 1),
+                "edge_15x_bps": round((p_no_bound - eff_15x) * 10000.0, 1),
+                "quote_ttl_sec": 3600.0,
+                "cancel_on_mid_drop": 0.020,
+                "early_recycle_bid_px": 0.990,
+                "obi": round(nb1.top_k_obi(), 3),
+            }
+            if best is None or cand["edge_bps"] > best["edge_bps"]:
+                best = cand
+    return best
 
 def evaluate_t3c_sibling_liquidity_vacuum(
     *,
@@ -3250,6 +3540,7 @@ def evaluate_t4g_esports_bo3_math_rv(
     return best
 
 
+
 def kalshi_weather_bracket_implied_bid_ask(
     kalshi_day_rows: Sequence[Mapping[str, Any]],
     *,
@@ -3389,6 +3680,7 @@ def evaluate_t4h_kalshi_oracle_lag(
             if best is None or cand["edge_bps"] > best["edge_bps"]:
                 best = cand
     return best
+
 
 
 def evaluate_t4i_closing_hour_drift(

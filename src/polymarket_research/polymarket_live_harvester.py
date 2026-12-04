@@ -2217,7 +2217,10 @@ class PolymarketLiveHarvester:
             maker_px = round(min(max_allowed_price, first_ask - 0.01), 2)
             if maker_px < 0.54:
                 return
-            r_rebate = 0.20 * 0.07
+            from src.polymarket_research.market_math_and_ticks import account_maker_rebate_tier_rate as _acct_reb_rate
+
+            _sh_fee_r = float((shock.get("fee_metadata") or {}).get("fee_rate_market", 0.01) or 0.01)
+            r_rebate = _acct_reb_rate() * _sh_fee_r
             maker_eff_cost = round(maker_px - r_rebate * maker_px * (1.0 - maker_px), 5)
 
             # Idea #1 diagnostic: check available L1/limit depth for $16.50 / $12.00 pre-signed rungs
@@ -3436,6 +3439,14 @@ class PolymarketLiveHarvester:
             reasons.append("RESERVATIONS_UNTRUSTED")
         if not self.dry_run:
             try:
+                from src.polymarket_research.market_math_and_ticks import is_scheduled_polymarket_maintenance_window
+
+                _in_maint, _maint_lbl = is_scheduled_polymarket_maintenance_window(_now_gh2)
+                if _in_maint:
+                    reasons.append(f"SCHEDULED_EXCHANGE_MAINTENANCE:{_maint_lbl}")
+            except Exception:
+                pass
+            try:
                 from src.polymarket_research.riskless_protocol_v2_expansion import check_harvester_fail_closed_accounting_halt
 
                 reasons.extend(check_harvester_fail_closed_accounting_halt(self, default_state_file=STATE_FILE))
@@ -3974,7 +3985,8 @@ class PolymarketLiveHarvester:
                     except Exception:
                         c_res = {}
                     if not (c_res or {}).get("is_canceled"):
-                        if _resolved_purged_zero_fill((c_res or {}).get("not_canceled_reason"), matched, info.get("associate_trades")):
+                        from src.polymarket_research.market_math_and_ticks import extract_order_fill_ids as _extr_fids_1
+                        if _resolved_purged_zero_fill((c_res or {}).get("not_canceled_reason"), matched, _extr_fids_1(info)):
                             self.executor.release_inventory(reservation_id=str(entry_order_id))
                             out["verdict"] = "NOT_EXECUTED"
                             out["proof"] = "RESOLVED_MARKET_PURGED_ORDER_ZERO_FILL"
@@ -4036,7 +4048,8 @@ class PolymarketLiveHarvester:
                                     c_b = {}
                                 _b_matched = max(self._num((c_b or {}).get("matched")) or 0.0, self._num((o_b or {}).get("size_matched")) or 0.0)
                                 if not (c_b or {}).get("is_canceled") or _b_matched > 1e-4:
-                                    if not _resolved_purged_zero_fill((c_b or {}).get("not_canceled_reason"), _b_matched, (o_b or {}).get("associate_trades")):
+                                    from src.polymarket_research.market_math_and_ticks import extract_order_fill_ids as _extr_fids_2
+                                    if not _resolved_purged_zero_fill((c_b or {}).get("not_canceled_reason"), _b_matched, _extr_fids_2(o_b)):
                                         return out
                                     self.executor.release_inventory(reservation_id=o_bid)
             out["verdict"] = "NOT_EXECUTED"
@@ -12498,7 +12511,8 @@ class PolymarketLiveHarvester:
                     self.record_fill_and_update_position(
                         pos, exit_oid, order_matched, total_order_taking, fee_usd=raw_fee, cash_is_estimated=is_taking_estimated
                     )
-                    f_ids = [str(x) for x in (order_info.get("fill_ids") or order_info.get("associate_trades") or []) if x]
+                    from src.polymarket_research.market_math_and_ticks import extract_order_fill_ids as _extr_fids_3
+                    f_ids = _extr_fids_3(order_info)
                     if f_ids:
                         pos["exit_fill_ids"] = sorted(set(pos.get("exit_fill_ids") or []) | set(f_ids))
 
@@ -13769,6 +13783,15 @@ class PolymarketLiveHarvester:
                             if tte_rem <= 30.0 or _is_dom_box:
                                 pos["terminal_policy"] = "DETERMINISTIC_TERMINAL_HOLD"
                                 continue
+                            try:
+                                from src.polymarket_research.market_math_and_ticks import is_scheduled_polymarket_maintenance_window as _is_pm_maint
+
+                                _in_m_lc, _ = _is_pm_maint(now_ts)
+                                if _in_m_lc:
+                                    pos.pop("zero_bid_detected_ts", None)
+                                    continue
+                            except Exception:
+                                pass
                             zero_bid_start = pos.get("zero_bid_detected_ts")
                             if zero_bid_start is None:
                                 pos["zero_bid_detected_ts"] = now_ts

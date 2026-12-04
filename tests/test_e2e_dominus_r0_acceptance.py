@@ -1885,7 +1885,7 @@ class Tier1FeatureCoverageTests(unittest.IsolatedAsyncioTestCase):
         dmp = _import_mod("src.polymarket_research.detectors_microstructure_and_portfolio")
         spec = dmp.FeeScheduleSpec.from_market({"feeType": "weather_fees", "feesEnabled": True})
         self.assertTrue(spec.fees_enabled)
-        self.assertAlmostEqual(spec.rate, 0.05, places=6)
+        self.assertAlmostEqual(spec.rate, 0.01, places=6)
         self.assertAlmostEqual(spec.exponent, 1.0, places=6)
 
     # --- F10: PermissionGate & Deploy Manifest ---
@@ -2212,7 +2212,7 @@ class Tier2BoundaryCornerTests(unittest.IsolatedAsyncioTestCase):
     def test_t2_f4_04_fee_schedule_ignores_taker_base_fee_1000_ceiling(self) -> None:
         dmp = _import_mod("src.polymarket_research.detectors_microstructure_and_portfolio")
         spec = dmp.FeeScheduleSpec.from_market({"feesEnabled": True, "takerBaseFee": 1000, "feeType": "finance_prices_fees"})
-        self.assertAlmostEqual(spec.rate, 0.04, places=6)
+        self.assertAlmostEqual(spec.rate, 0.05, places=6)
 
     def test_t2_f4_05_uma_ready1_window_boundaries_and_disputed_rejection(self) -> None:
         rp = _import_mod("src.polymarket_research.riskless_protocol_v2_expansion")
@@ -3190,7 +3190,7 @@ class Tier4RealWorldScenarioTests(unittest.IsolatedAsyncioTestCase):
         st_c = _import_mod("src.polymarket_research.stage_c_zero_loss_velocity")
         now_s = time.time()
         fee_spec = dmp.FeeScheduleSpec.from_market({"feesEnabled": True, "takerBaseFee": 1000, "feeType": "finance_prices_fees"})
-        self.assertAlmostEqual(fee_spec.rate, 0.04, places=6)
+        self.assertAlmostEqual(fee_spec.rate, 0.05, places=6)
         rows = [
             {"direction": "UP", "strike": 350.0, "market_id": "googl_350", "yes_token": "yg_350", "no_token": "ng_350", "ask_yes": 0.012, "ask_no": 0.990, "start_ts": now_s - 3600.0, "fee_rate": fee_spec.rate},
             {"direction": "UP", "strike": 360.0, "market_id": "googl_360", "yes_token": "yg_360", "no_token": "ng_360", "ask_yes": 0.060, "ask_no": 0.950, "start_ts": now_s - 3600.0, "fee_rate": fee_spec.rate},
@@ -3256,7 +3256,7 @@ class Tier4RealWorldScenarioTests(unittest.IsolatedAsyncioTestCase):
         v7m = _import_mod("src.polymarket_research.v7_models_frechet_and_ladders")
         v8 = _import_mod("src.polymarket_research.v8_profit_maximization_engines")
         fee_spec = dmp.FeeScheduleSpec.from_market({"feeType": "crypto_fees_v2", "feesEnabled": True})
-        self.assertAlmostEqual(fee_spec.rate, 0.07, places=6)
+        self.assertAlmostEqual(fee_spec.rate, 0.01, places=6)
         now_s = time.time()
         d5 = _dyn_date_label(now_s, 5)
         # 2-leg Range-vs-Above NO([84k, 86k)) + YES(>82k) (OTM leg via SYNTH_SPLIT_ROUTER, 0.01 tick)
@@ -3390,7 +3390,7 @@ class Tier4RealWorldScenarioTests(unittest.IsolatedAsyncioTestCase):
         dmp = _import_mod("src.polymarket_research.detectors_microstructure_and_portfolio")
         uav = _import_mod("src.polymarket_research.universal_arb_verifier")
         fee_spec = dmp.FeeScheduleSpec.from_market({"feeType": "weather_fees", "feesEnabled": True})
-        self.assertAlmostEqual(fee_spec.rate, 0.05, places=6)
+        self.assertAlmostEqual(fee_spec.rate, 0.01, places=6)
         now_s = time.time()
         d5 = _dyn_date_label(now_s, 5)
         markets = []

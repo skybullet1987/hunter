@@ -15,40 +15,110 @@ Replaces divergent inline copies across 67 tick sites and 37 fee/rebate sites.
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 import math
-from typing import Any, Optional, Tuple
+import os
+import time
+from typing import Any, Mapping, Optional, Tuple
 
-# Canonical Protocol V2/V3 Polymarket fee schedules (verified Nov 2026)
-DEFAULT_CRYPTO_FEE_RATE: float = 0.072
+# Scheduled Polymarket exchange maintenance windows (UTC ISO pairs, 10m pre/post buffer)
+# Official Dec 14, 2026 Nex matching-engine cutover: 01:00-03:05 AM ET = 06:00-08:05 UTC.
+SCHEDULED_POLYMARKET_MAINTENANCE_WINDOWS_UTC: Tuple[Tuple[str, str, str], ...] = (
+    ("NEX_ENGINE_CUTOVER_2026_12_14", "2026-12-14T05:55:00Z", "2026-12-14T08:15:00Z"),
+)
+
+
+def _parse_utc_iso_ts(iso_s: str) -> float:
+    s = str(iso_s or "").strip()
+    if not s:
+        return 0.0
+    try:
+        if s.endswith("Z"):
+            s = s[:-1] + "+00:00"
+        dt = datetime.fromisoformat(s)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return float(dt.timestamp())
+    except Exception:
+        return 0.0
+
+
+def is_scheduled_polymarket_maintenance_window(now_ts: Optional[float] = None) -> Tuple[bool, str]:
+    """
+    Returns `(True, label)` when `now_ts` falls inside a scheduled Polymarket exchange
+    maintenance window (e.g. Dec 14, 2026 Nex cutover or `PM_MAINTENANCE_WINDOWS_UTC` env
+    formatted as `label=start_iso..end_iso,start2..end2`). Used to pause new entries cleanly
+    without tripping sticky `LIQUIDITY_CRISIS` / `CLOB_HTTP_500_SPIKE` halts.
+    """
+    ts = float(time.time() if now_ts is None else now_ts)
+    if not math.isfinite(ts) or ts <= 0.0:
+        return False, ""
+    windows: list[Tuple[str, float, float]] = [
+        (lbl, _parse_utc_iso_ts(s_iso), _parse_utc_iso_ts(e_iso))
+        for lbl, s_iso, e_iso in SCHEDULED_POLYMARKET_MAINTENANCE_WINDOWS_UTC
+    ]
+    env_raw = str(os.environ.get("PM_MAINTENANCE_WINDOWS_UTC", "") or "").strip()
+    if env_raw:
+        for idx, tok in enumerate(env_raw.split(","), 1):
+            part = tok.strip()
+            if ".." not in part:
+                continue
+            lbl = f"ENV_MAINT_{idx}"
+            if "=" in part.split("..", 1)[0]:
+                lbl_raw, part = part.split("=", 1)
+                if lbl_raw.strip():
+                    lbl = lbl_raw.strip()
+            s_raw, e_raw = part.split("..", 1)
+            s_ts, e_ts = _parse_utc_iso_ts(s_raw), _parse_utc_iso_ts(e_raw)
+            if s_ts > 0.0 and e_ts > s_ts:
+                windows.append((lbl, s_ts, e_ts))
+    for lbl, s_ts, e_ts in windows:
+        if s_ts > 0.0 and e_ts > s_ts and s_ts <= ts <= e_ts:
+            return True, lbl
+    return False, ""
+
+# Canonical Protocol V2/V3 Polymarket fee schedules (verified post-Nov 20, 2026)
+DEFAULT_CRYPTO_FEE_RATE: float = 0.010
 DEFAULT_CRYPTO_FEE_EXPONENT: float = 1.0
-DEFAULT_SPORTS_FEE_RATE: float = 0.030
+DEFAULT_SPORTS_FEE_RATE: float = 0.050
 DEFAULT_SPORTS_FEE_EXPONENT: float = 1.0
-DEFAULT_POLITICS_ELECTIONS_FEE_RATE: float = 0.040
+DEFAULT_POLITICS_ELECTIONS_FEE_RATE: float = 0.050
 DEFAULT_POLITICS_ELECTIONS_FEE_EXPONENT: float = 1.0
 
+# Polymarket 2026 Tiered Maker Rebates Program: 0% below $200,000 30-day maker weighted volume (wV)
+MAKER_REBATE_MIN_30D_WV_USD: float = 200_000.0
+MAKER_REBATE_ACCOUNT_TIERS_30D_WV: Tuple[Tuple[float, float], ...] = (
+    (10_000_000.0, 0.15),
+    (4_000_000.0, 0.10),
+    (1_000_000.0, 0.07),
+    (200_000.0, 0.03),
+)
+
 CANONICAL_FEE_SCHEDULES_BPS = {
-    "crypto_fees": (720.0, 1.0),
-    "crypto_fees_v2": (700.0, 1.0),
+    "crypto_btc_5m_15m_fees": (500.0, 1.0),
+    "crypto_fees": (100.0, 1.0),
+    "crypto_fees_v2": (100.0, 1.0),
     "crypto_15_min": (2500.0, 2.0),
     "sports_fees": (200.0, 1.0),
     "sports_fees_v2": (300.0, 1.0),
     "sports_fees_nfl_cfb_oct26": (300.0, 1.0),
     "sports_fees_v3": (500.0, 1.0),
-    "politics_elections_fees": (400.0, 1.0),
-    "politics_fees": (400.0, 1.0),
-    "finance_prices_fees": (400.0, 1.0),
-    "tech_fees": (400.0, 1.0),
-    "mentions_fees": (400.0, 1.0),
-    "culture_fees": (500.0, 1.0),
-    "economics_fees": (500.0, 1.0),
+    "politics_elections_fees": (500.0, 1.0),
+    "politics_fees": (100.0, 1.0),
+    "finance_prices_fees": (500.0, 1.0),
+    "tech_fees": (500.0, 1.0),
+    "mentions_fees": (100.0, 1.0),
+    "culture_fees": (100.0, 1.0),
+    "economics_fees": (100.0, 1.0),
     "general_fees": (500.0, 1.0),
-    "weather_fees": (500.0, 1.0),
-    "weather_fees_v2": (500.0, 1.0),
+    "weather_fees": (100.0, 1.0),
+    "weather_fees_v2": (100.0, 1.0),
 }
 
 CANONICAL_REBATE_RATES = {
     "zero_fees": 0.0,
     "zero_fee": 0.0,
+    "crypto_btc_5m_15m_fees": 0.20,
     "crypto_fees": 0.20,
     "crypto_fees_v2": 0.20,
     "crypto_15_min": 0.20,
@@ -56,7 +126,7 @@ CANONICAL_REBATE_RATES = {
     "sports_fees_v2": 0.25,
     "sports_fees_nfl_cfb_oct26": 0.15,
     "sports_fees_v3": 0.15,
-    "politics_elections_fees": 0.20,
+    "politics_elections_fees": 0.25,
     "politics_fees": 0.25,
     "finance_prices_fees": 0.25,
     "economics_fees": 0.25,
@@ -67,6 +137,73 @@ CANONICAL_REBATE_RATES = {
     "weather_fees": 0.25,
     "weather_fees_v2": 0.25,
 }
+
+
+def configured_account_30d_maker_wv_usd() -> float:
+    """Returns configured account 30-day maker weighted volume in USD (defaults to 0.0 = sub-$200k 0% rebate)."""
+    try:
+        raw = os.environ.get("PM_ACCOUNT_30D_MAKER_WV_USD", "0.0")
+        val = float(raw or 0.0)
+        return max(0.0, val) if math.isfinite(val) else 0.0
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def account_maker_rebate_tier_rate(rolling_30d_maker_wv_usd: Optional[float] = None) -> float:
+    """
+    Polymarket 2026 Maker Rebates Program account-tier rate:
+      - < $200,000 30d maker weighted volume -> 0.0 (0% rebate)
+      - $200k .. <$1M -> 0.03 (3%)
+      - $1M .. <$4M -> 0.07 (7%)
+      - $4M .. <$10M -> 0.10 (10%)
+      - >= $10M -> 0.15 (15%)
+    """
+    wv = configured_account_30d_maker_wv_usd() if rolling_30d_maker_wv_usd is None else float(rolling_30d_maker_wv_usd or 0.0)
+    if not math.isfinite(wv) or wv < MAKER_REBATE_MIN_30D_WV_USD:
+        return 0.0
+    for min_wv, tier_rate in MAKER_REBATE_ACCOUNT_TIERS_30D_WV:
+        if wv >= min_wv:
+            return float(tier_rate)
+    return 0.0
+
+
+def extract_order_fill_ids(order_info: Optional[Mapping[str, Any]]) -> list[str]:
+    """
+    Dec 14, 2026 Nex-safe order fill ID extractor:
+    Prefers `fill_ids` / `trades` / `trade_ids`, keeping deprecated `associate_trades` only as legacy fallback.
+    """
+    if not isinstance(order_info, Mapping):
+        return []
+    for k in ("fill_ids", "trades", "trade_ids", "associate_trades"):
+        raw = order_info.get(k)
+        if isinstance(raw, (list, tuple)) and len(raw) > 0:
+            out = [str(x).strip() for x in raw if x is not None and str(x).strip()]
+            if out:
+                return out
+    return []
+
+
+def extract_order_avg_fill_price(order_info: Optional[Mapping[str, Any]], fallback_px: float = 0.0) -> float:
+    """
+    Dec 14, 2026 Nex-safe average fill price extractor:
+    Prefers `avg_fill_price` / `fill_avg_price` / `trades_avg_price`, falling back to legacy
+    `associate_trades_avg_price`, then `price`, then `fallback_px`.
+    """
+    if isinstance(order_info, Mapping):
+        for k in ("avg_fill_price", "fill_avg_price", "trades_avg_price", "associate_trades_avg_price", "price"):
+            v = order_info.get(k)
+            if v not in (None, ""):
+                try:
+                    f = float(v)
+                    if math.isfinite(f) and f > 0.0:
+                        return f
+                except (TypeError, ValueError):
+                    pass
+    try:
+        fb = float(fallback_px)
+        return fb if math.isfinite(fb) else 0.0
+    except (TypeError, ValueError):
+        return 0.0
 
 
 def canonical_tick_size(
@@ -245,15 +382,22 @@ def compute_v2_maker_rebate_per_share(
     rebate_rate: Optional[float] = None,
     fee_type: Any = None,
     fee_rate_bps: Optional[float] = None,
+    rolling_30d_maker_wv_usd: Optional[float] = None,
 ) -> float:
     """
     Exact Polymarket Protocol V2 maker rebate per filled share:
       `rebate_rate * r * (p * (1 - p))^exp`
-    (Fixes the legacy extra `* p` bug in `full_throttle_pipeline.py`.)
+    When `rolling_30d_maker_wv_usd` is supplied, enforces the 2026 `$200,000` 30-day maker
+    weighted volume floor (`0.0` below `$200k`, `3%..15%` tiered above).
     """
     fee_ps = compute_v2_taker_fee_per_share(price, fee_rate, fee_exponent)
     if fee_ps <= 0.0:
         return 0.0
+    if rolling_30d_maker_wv_usd is not None:
+        tier_rr = account_maker_rebate_tier_rate(rolling_30d_maker_wv_usd)
+        if tier_rr <= 0.0:
+            return 0.0
+        return float(tier_rr * fee_ps)
     rr = canonical_rebate_rate_for_fee_type(
         fee_type,
         fee_rate_bps=fee_rate_bps,
@@ -263,19 +407,32 @@ def compute_v2_maker_rebate_per_share(
     return float(rr * fee_ps)
 
 
-def estimate_maker_rebate_share_frac(fee_rate_bps: float, fee_exponent: float = 1.0) -> float:
-    """Wrapper returning Polymarket V2 maker rebate share fraction (`0.0` when `fee_rate_bps <= 0`)."""
+def estimate_maker_rebate_share_frac(
+    fee_rate_bps: float,
+    fee_exponent: float = 1.0,
+    *,
+    rolling_30d_maker_wv_usd: Optional[float] = None,
+) -> float:
+    """Wrapper returning Polymarket V2 maker rebate share fraction (`0.0` when `fee_rate_bps <= 0` or sub-`$200k` 30d wV)."""
     try:
         bps = float(fee_rate_bps)
     except (TypeError, ValueError):
         return 0.0
     if not math.isfinite(bps) or bps <= 0.0:
         return 0.0
+    if rolling_30d_maker_wv_usd is not None:
+        return account_maker_rebate_tier_rate(rolling_30d_maker_wv_usd)
     return canonical_rebate_rate_for_fee_type(fee_rate_bps=bps, fee_exponent=fee_exponent)
 
 
-def estimate_maker_rebate_per_share(price: float, fee_rate_bps: float, fee_exponent: float = 1.0) -> float:
-    """Wrapper returning Polymarket V2 maker rebate per share (`0.0` when `fee_rate_bps <= 0`)."""
+def estimate_maker_rebate_per_share(
+    price: float,
+    fee_rate_bps: float,
+    fee_exponent: float = 1.0,
+    *,
+    rolling_30d_maker_wv_usd: Optional[float] = None,
+) -> float:
+    """Wrapper returning Polymarket V2 maker rebate per share (`0.0` when `fee_rate_bps <= 0` or sub-`$200k` 30d wV)."""
     try:
         bps = float(fee_rate_bps)
         px = float(price)
@@ -283,7 +440,11 @@ def estimate_maker_rebate_per_share(price: float, fee_rate_bps: float, fee_expon
         return 0.0
     if not math.isfinite(bps) or bps <= 0.0 or not (0.0 < px < 1.0):
         return 0.0
-    share_frac = estimate_maker_rebate_share_frac(fee_rate_bps=bps, fee_exponent=fee_exponent)
+    share_frac = estimate_maker_rebate_share_frac(
+        fee_rate_bps=bps,
+        fee_exponent=fee_exponent,
+        rolling_30d_maker_wv_usd=rolling_30d_maker_wv_usd,
+    )
     return compute_v2_maker_rebate_per_share(
         price=px,
         fee_rate=bps / 10_000.0,

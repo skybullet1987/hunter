@@ -91,13 +91,16 @@ class TestWaveBBarbellShadowArena(unittest.TestCase):
 
     def test_canonical_linear_crypto_fee_and_min_lot_no_roundup(self) -> None:
         rate, exp, _, ft = resolve_canonical_fee_params(fees_enabled=True, fee_type="crypto_fees")
-        self.assertAlmostEqual(rate, 0.072, places=6)
+        self.assertAlmostEqual(rate, 0.01, places=6)
         self.assertAlmostEqual(exp, 1.0, places=6)
         self.assertEqual(ft, "crypto_fees")
-        # At p=0.75 linear crypto fee: fee_ps = 0.072 * 0.75 * 0.25 = 0.0135 -> eff_px = 0.75 / (1 - 0.018) = 0.76375
+        # At p=0.75 post-Nov-20 linear 1% crypto fee: fee_ps = 0.01 * 0.75 * 0.25 = 0.001875 -> eff_px = 0.75 / (1 - 0.0025) = 0.75188
         eff, fee_ps = compute_buy_effective_price(0.75, fee_rate=rate, fee_exponent=exp)
-        self.assertAlmostEqual(fee_ps, 0.0135, places=5)
-        self.assertGreater(eff, 0.763)
+        self.assertAlmostEqual(fee_ps, 0.001875, places=6)
+        self.assertGreater(eff, 0.7518)
+        r_btc, e_btc, _, _ = resolve_canonical_fee_params(fees_enabled=True, fee_type="crypto_btc_5m_15m_fees")
+        self.assertAlmostEqual(r_btc, 0.05, places=6)
+        self.assertAlmostEqual(e_btc, 1.0, places=6)
 
         # Zero-fee honored strictly & unknown fee fallback never raises KeyError
         r0, _, _, ft0 = resolve_canonical_fee_params(fees_enabled=False, fee_type="crypto_fees")

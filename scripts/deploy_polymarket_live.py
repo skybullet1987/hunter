@@ -473,6 +473,8 @@ DEPLOY_MANIFEST: Tuple[str, ...] = (
     "tests/test_t2b_pregrad_hardening_and_d1_forensics.py",
     "tests/test_b2_fill_conversion_fixes.py",
     "tests/test_sp2_bond1_velocity_and_order_version.py",
+    "tests/test_nov20_fees_sub200k_rebate_and_dec14_api.py",
+    "tests/test_tier1_tier2_nex_t4d_t4b_t2d_t3e_pruning.py",
 )
 
 # v13.0 Tier-0 local Windows/dev deployed-model comprehensive QA gate (25 critical suites).
@@ -517,6 +519,8 @@ LOCAL_DEPLOYED_MODELS_QA_GATE: Tuple[str, ...] = (
     "tests/test_t2b_pregrad_hardening_and_d1_forensics.py",
     "tests/test_b2_fill_conversion_fixes.py",
     "tests/test_sp2_bond1_velocity_and_order_version.py",
+    "tests/test_nov20_fees_sub200k_rebate_and_dec14_api.py",
+    "tests/test_tier1_tier2_nex_t4d_t4b_t2d_t3e_pruning.py",
 )
 
 REMOTE_PYTEST_GATE: Tuple[str, ...] = tuple(

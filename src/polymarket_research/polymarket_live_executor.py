@@ -3783,7 +3783,8 @@ class PolymarketLiveExecutor:
         if self.dry_run or self.client is None:
             return _store_fee(0.07, 1.0)
 
-        # Resolve real hex condition_id if numeric market_id was supplied
+        # Resolve real hex condition_id if numeric market_id was supplied (also capture Gamma `feeSchedule`)
+        gamma_sched_fee: Optional[Tuple[float, float]] = None
         if not condition_id.startswith("0x"):
             _g_neg = self.__dict__.setdefault("_gamma_cid_neg_until", {})
             _g_map = self.__dict__.setdefault("_gamma_cid_map", {})
@@ -3798,7 +3799,16 @@ class PolymarketLiveExecutor:
                         if (_orjson is not None and isinstance(getattr(resp_g, "content", None), (bytes, bytearray)))
                         else resp_g.json()
                     )
-                    if r.get("conditionId"):
+                    if isinstance(r, dict):
+                        if r.get("feesEnabled") is False or str(r.get("feeType") or "").strip().lower() == "zero_fees":
+                            gamma_sched_fee = (0.0, 1.0)
+                        else:
+                            _fs_g = r.get("feeSchedule")
+                            if isinstance(_fs_g, dict) and _fs_g.get("rate") is not None:
+                                _gr = float(_fs_g["rate"])
+                                _ge = max(0.5, float(_fs_g.get("exponent") or 1.0))
+                                gamma_sched_fee = (_gr / 10000.0 if _gr >= 1.0 else _gr, _ge)
+                    if isinstance(r, dict) and r.get("conditionId"):
                         real_cid = str(r["conditionId"])
                         if len(_g_map) > 2048:
                             _g_map.clear()
@@ -3815,7 +3825,7 @@ class PolymarketLiveExecutor:
                     logger.debug(f"Gamma lookup for {condition_id} notice: {gamma_err}")
 
         try:
-            # 1. Authoritative CLOB market info path
+            # 1. Authoritative CLOB market info path (`/clob-markets/{cid}` -> exact live `fd.r`, `fd.e`)
             if hasattr(self.client, "get_clob_market_info"):
                 m_info = self.client.get_clob_market_info(real_cid)
                 if isinstance(m_info, dict):
@@ -3825,11 +3835,16 @@ class PolymarketLiveExecutor:
                     if raw_r is not None and raw_e is not None:
                         return _store_fee(float(raw_r), float(raw_e))
 
-            # 2. Token-level SDK fallback if token_id is available
+            # 1b. Authoritative Gamma `feeSchedule` fallback (beats `base_fee=1000` signing cap placeholder!)
+            if gamma_sched_fee is not None:
+                return _store_fee(gamma_sched_fee[0], gamma_sched_fee[1])
+
+            # 2. Token-level SDK fallback if token_id is available (guard against Protocol V2 `1000 bps` placeholder)
             if token_id and hasattr(self.client, "get_fee_rate_bps") and hasattr(self.client, "get_fee_exponent"):
-                bps = self.client.get_fee_rate_bps(token_id)
-                exp = self.client.get_fee_exponent(token_id)
-                return _store_fee(float(bps) / 10000.0, float(exp))
+                bps = float(self.client.get_fee_rate_bps(token_id) or 0.0)
+                exp = float(self.client.get_fee_exponent(token_id) or 1.0)
+                if bps < 1000.0:
+                    return _store_fee(bps / 10000.0, exp)
 
             # 3. Market dict path
             if hasattr(self.client, "get_market"):
@@ -3840,24 +3855,26 @@ class PolymarketLiveExecutor:
                         return _store_fee(float(fd["r"]), float(fd["e"]))
                     raw_taker = m_info.get("taker_base_fee")
                     if raw_taker is not None:
-                        fee_rate = float(raw_taker) / 10000.0 if float(raw_taker) > 1.0 else float(raw_taker)
-                        fee_exponent = float(m_info.get("fee_exponent", 1.0))
-                        return _store_fee(fee_rate, fee_exponent)
+                        raw_t_f = float(raw_taker)
+                        if raw_t_f < 1000.0:
+                            fee_rate = raw_t_f / 10000.0 if raw_t_f > 1.0 else raw_t_f
+                            fee_exponent = float(m_info.get("fee_exponent", 1.0))
+                            return _store_fee(fee_rate, fee_exponent)
 
             if not self.dry_run and self.is_authenticated:
                 raise RuntimeError(f"AUTHORITATIVE_FEE_METADATA_UNAVAILABLE: CLOB returned no fee metadata for {real_cid}")
 
-            # Fallback to standard crypto V2 fee rate (0.072)
-            logger.warning(f"CLOB returned no specific fee schedule for {real_cid}; applying standard 0.072 crypto rate.")
-            return _store_fee(0.072, 1.0)
+            # Fallback to conservative post-Nov-20 max taker fee rate (0.05)
+            logger.warning(f"CLOB returned no specific fee schedule for {real_cid}; applying conservative 0.05 rate.")
+            return _store_fee(0.05, 1.0)
 
         except RuntimeError:
             raise
         except Exception as e:
             if not self.dry_run and self.is_authenticated:
                 raise RuntimeError(f"AUTHORITATIVE_FEE_METADATA_UNAVAILABLE: {e}")
-            logger.warning(f"Notice fetching authoritative CLOB fee metadata for {condition_id} ({real_cid}): {e}. Applying default 0.072.")
-            return _store_fee(0.072, 1.0)
+            logger.warning(f"Notice fetching authoritative CLOB fee metadata for {condition_id} ({real_cid}): {e}. Applying default 0.05.")
+            return _store_fee(0.05, 1.0)
 
     async def get_market_fee_params_async(self, condition_id: str, token_id: Optional[str] = None) -> Tuple[float, float]:
         """Non-blocking async fee metadata resolver (0ms cache hit, else persistent async HTTP / background fallback)."""
@@ -4072,7 +4089,12 @@ class PolymarketLiveExecutor:
     async def resolve_token_fee_rate_async(
         self, token_id: str, condition_id: str = ""
     ) -> Optional[Tuple[float, float]]:
-        """Asynchronously resolves and caches `(fee_rate, fee_exponent)` via `/fee-rate` HTTP/2 pool."""
+        """
+        Asynchronously resolves and caches exact economic `(fee_rate, fee_exponent)`.
+        Prefers `/clob-markets/{cid}` (`fd.r`, `fd.e`) when hex `condition_id` is available, and guards
+        `/fee-rate` against Protocol V2's `base_fee=1000` signing-cap placeholder (which is NOT a 10%
+        economic taker fee; `base_fee=0` still fast-paths to `(0.0, 1.0)`).
+        """
         cached = self.peek_cached_fee_params(condition_id, token_id)
         if cached is not None:
             return cached
@@ -4084,6 +4106,21 @@ class PolymarketLiveExecutor:
             try:
                 cli = self.get_async_client()
                 host = str(getattr(self.client, "host", None) or self.CLOB_HOST).rstrip("/")
+                if cid_s.startswith("0x"):
+                    resp_cm = await cli.get(f"{host}/clob-markets/{cid_s}")
+                    if resp_cm.status_code == 200:
+                        cm_data = (
+                            _orjson.loads(resp_cm.content)
+                            if (_orjson is not None and isinstance(getattr(resp_cm, "content", None), (bytes, bytearray)))
+                            else resp_cm.json()
+                        )
+                        fd_cm = cm_data.get("fd") if isinstance(cm_data, dict) else None
+                        if isinstance(fd_cm, dict) and fd_cm.get("r") is not None:
+                            pair_cm = (float(fd_cm["r"]), max(0.5, float(fd_cm.get("e", 1.0) or 1.0)))
+                            self._fee_cache[tid_s] = pair_cm
+                            self._fee_cache[cid_s] = pair_cm
+                            self._sync_sdk_fee_cache(tid_s, pair_cm[0], pair_cm[1], cid_s)
+                            return pair_cm
                 resp = await cli.get(f"{host}/fee-rate?token_id={tid_s}")
                 if resp.status_code == 200:
                     data = (
@@ -4093,14 +4130,16 @@ class PolymarketLiveExecutor:
                     )
                     if isinstance(data, dict) and data.get("base_fee") is not None:
                         raw_bps = float(data["base_fee"])
-                        fr = (raw_bps / 10000.0) if raw_bps >= 1.0 or raw_bps == 0.0 else raw_bps
-                        fe = float(data.get("fee_exponent", 1.0) or 1.0)
-                        pair = (float(fr), float(fe))
-                        self._fee_cache[tid_s] = pair
-                        if cid_s:
-                            self._fee_cache[cid_s] = pair
-                        self._sync_sdk_fee_cache(tid_s, pair[0], pair[1], cid_s)
-                        return pair
+                        if raw_bps < 1000.0:
+                            fr = (raw_bps / 10000.0) if raw_bps >= 1.0 or raw_bps == 0.0 else raw_bps
+                            fe = float(data.get("fee_exponent", 1.0) or 1.0)
+                            pair = (float(fr), float(fe))
+                            self._fee_cache[tid_s] = pair
+                            if cid_s:
+                                self._fee_cache[cid_s] = pair
+                            self._sync_sdk_fee_cache(tid_s, pair[0], pair[1], cid_s)
+                            return pair
+                        # Protocol V2 `base_fee >= 1000` is the 1000 bps signing cap placeholder, NOT 10% economic fee!
             except Exception:
                 pass
         if cid_s:

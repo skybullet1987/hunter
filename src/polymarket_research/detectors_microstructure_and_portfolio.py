@@ -421,30 +421,24 @@ class FeeScheduleSpec:
                 rebate_rate=reb,
             )
 
-        # Known live Polymarket `feeType` schedules when `feeSchedule` dict was stripped upstream
-        known_map: Dict[str, Tuple[float, float, float]] = {
-            "crypto_15_min": (0.25, 2.0, 0.20),
-            "crypto_fees": (0.072, 1.0, 0.20),
-            "crypto_fees_v2": (0.07, 1.0, 0.20),
-            "sports_fees": (0.02, 1.0, 0.15),
-            "sports_fees_v2": (0.03, 1.0, 0.25),
-            "sports_fees_nfl_cfb_oct26": (0.03, 1.0, 0.15),
-            "sports_fees_v3": (0.05, 1.0, 0.15),
-            "politics_elections_fees": (0.04, 1.0, 0.20),
-            "politics_fees": (0.04, 1.0, 0.25),
-            "finance_prices_fees": (0.04, 1.0, 0.25),
-            "tech_fees": (0.04, 1.0, 0.25),
-            "mentions_fees": (0.04, 1.0, 0.25),
-            "culture_fees": (0.05, 1.0, 0.25),
-            "economics_fees": (0.05, 1.0, 0.25),
-            "general_fees": (0.05, 1.0, 0.25),
-            "weather_fees": (0.05, 1.0, 0.25),
-            "weather_fees_v2": (0.05, 1.0, 0.25),
-        }
+        # Known live Polymarket `feeType` schedules (Single Source of Truth from `market_math_and_ticks`)
+        from src.polymarket_research.market_math_and_ticks import (
+            CANONICAL_FEE_SCHEDULES_BPS as _CAN_FEE_BPS,
+            CANONICAL_REBATE_RATES as _CAN_REB,
+        )
+
         ft_low = fee_type.lower()
-        if ft_low in known_map:
-            r, exp, reb = known_map[ft_low]
-            return cls(fee_type=fee_type, fees_enabled=True, rate=r, exponent=exp, taker_only=True, rebate_rate=reb)
+        if ft_low in _CAN_FEE_BPS:
+            bps_c, exp_c = _CAN_FEE_BPS[ft_low]
+            reb_c = float(_CAN_REB.get(ft_low, 0.20))
+            return cls(
+                fee_type=fee_type,
+                fees_enabled=True,
+                rate=float(bps_c) / 10_000.0,
+                exponent=float(exp_c),
+                taker_only=True,
+                rebate_rate=reb_c,
+            )
 
         # Explicit `fee_rate` or `fee_rate_bps` (NOTE: never use Gamma `takerBaseFee=1000` without `feeSchedule` unless `feesEnabled=True` and no schedule exists)
         exp_fr = _get_field(market, "fee_rate", "feeRate", default=None)

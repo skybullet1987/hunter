@@ -129,10 +129,10 @@ class TestP0DynamicFeeUnblinding(unittest.TestCase):
         cases = [
             ({"feesEnabled": True, "feeType": "sports_fees_v3"}, 0.05, 1.0),
             ({"feesEnabled": True, "feeType": "sports_fees_nfl_cfb_oct26"}, 0.03, 1.0),
-            ({"feesEnabled": True, "feeType": "politics_fees"}, 0.04, 1.0),
-            ({"feesEnabled": True, "feeType": "weather_fees"}, 0.05, 1.0),
-            ({"feesEnabled": True, "feeType": "economics_fees"}, 0.05, 1.0),
-            ({"feesEnabled": True, "feeType": "finance_prices_fees"}, 0.04, 1.0),
+            ({"feesEnabled": True, "feeType": "politics_fees"}, 0.01, 1.0),
+            ({"feesEnabled": True, "feeType": "weather_fees"}, 0.01, 1.0),
+            ({"feesEnabled": True, "feeType": "economics_fees"}, 0.01, 1.0),
+            ({"feesEnabled": True, "feeType": "finance_prices_fees"}, 0.05, 1.0),
             ({"feesEnabled": False, "feeType": "sports_fees_v3"}, 0.0, 1.0),
             ({"feesEnabled": True, "takerBaseFee": 300}, 0.03, 1.0),
         ]
@@ -231,7 +231,7 @@ class TestP0DynamicFeeUnblinding(unittest.TestCase):
         self.assertAlmostEqual(list(p_sl.props_by_player_stat.values())[0][0].fee_rate, 0.05)
         self.assertAlmostEqual(s_sl.subperiod_markets[0].fee_rate, 0.05)
 
-        # 3. Counting (`TW1`) & Pyth (`finance_prices_fees = 0.04`)
+        # 3. Counting (`TW1`, post-Nov-20 `culture_fees = 0.01`) & Pyth (`finance_prices_fees = 0.05`)
         cnt_ev = {
             "id": "ev_cnt",
             "slug": "elon-musk-of-tweets-november-1-november-8",
@@ -248,7 +248,7 @@ class TestP0DynamicFeeUnblinding(unittest.TestCase):
         cnt_sl = parse_counting_slate_event(cnt_ev, "elon-tweets", "elonmusk")
         self.assertIsNotNone(cnt_sl)
         assert cnt_sl is not None
-        self.assertAlmostEqual(cnt_sl.brackets[0].fee_rate, 0.05)
+        self.assertAlmostEqual(cnt_sl.brackets[0].fee_rate, 0.01)
 
         pyth_ev = {
             "id": "ev_pyth",
@@ -261,7 +261,7 @@ class TestP0DynamicFeeUnblinding(unittest.TestCase):
         }
         p_rungs = parse_pyth_hit_event(pyth_ev, "SPY", "WEEKLY", "spy-hit")
         self.assertEqual(len(p_rungs), 1)
-        self.assertAlmostEqual(p_rungs[0].fee_rate, 0.04)
+        self.assertAlmostEqual(p_rungs[0].fee_rate, 0.05)
 
         # 4. Barrier monotonicity box with dynamic fee_exponent
         b1 = BarrierRungSpec(

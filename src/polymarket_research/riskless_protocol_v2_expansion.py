@@ -2246,7 +2246,9 @@ def hydrate_fast_s2_from_shm(daemon: Any, now_ts: float) -> Dict[str, Dict[str, 
 
                                 _st_iso = datetime.fromtimestamp(float(st_i), tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
                                 _en_iso = datetime.fromtimestamp(float(round(exp_f)), tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-                                _fr_shm = max(0.07, float(mh.get("fee_rate_market") or 0.07))
+                                _raw_fr_shm = mh.get("fee_rate_market")
+                                _def_fr_shm = 0.05 if (asset_sym == "BTC" and hz_lbl in {"5m", "15m"}) else 0.01
+                                _fr_shm = max(0.0, float(_raw_fr_shm)) if _raw_fr_shm is not None else _def_fr_shm
                                 twap_map[spec_k] = _ShmTwapSpec(
                                     asset=asset_sym,
                                     horizon=hz_lbl,
@@ -2898,7 +2900,9 @@ def maybe_emit_s2_live_locks(
                 and float(s2_mk["req_adverse_avg_move_bps"]) >= req_adv_mk
             ):
                 p_mk = float(s2_mk["p_model"])
-                reb_ps = round(0.20 * float(spec.fee_rate) * ((win_bid * (1.0 - win_bid)) ** float(spec.fee_exponent)), 5) if float(spec.fee_rate) > 0.0 else 0.0
+                from src.polymarket_research.market_math_and_ticks import account_maker_rebate_tier_rate as _s2_acct_reb
+                _s2_reb_tier = _s2_acct_reb()
+                reb_ps = round(_s2_reb_tier * float(spec.fee_rate) * ((win_bid * (1.0 - win_bid)) ** float(spec.fee_exponent)), 5) if (_s2_reb_tier > 0.0 and float(spec.fee_rate) > 0.0) else 0.0
                 bk_opp_eff = bk_opp if isinstance(bk_opp, dict) else {"bids": [], "asks": []}
                 _is_fill_band_mk = bool(_s2_t1_fill and p_mk < 0.995)
                 max_rb_s2 = 0.985 if _is_fill_band_mk else (0.994 if win_bid <= 0.993 else 0.997)
@@ -11056,7 +11060,9 @@ async def run_protocol_v2_daemon_scan(
                                 if 0.940 <= nb_w <= max_rb_w and nb_u_w >= 5.0 and yb_w <= 0.006:
                                     fr_w = max(0.0, float(getattr(b_sp, "fee_rate", 0.0) or 0.0))
                                     fe_w = max(1.0, float(getattr(b_sp, "fee_exponent", 1.0) or 1.0))
-                                    reb_w = round(0.25 * fr_w * ((nb_w * (1.0 - nb_w)) ** fe_w), 5) if fr_w > 0.0 else 0.0
+                                    from src.polymarket_research.market_math_and_ticks import account_maker_rebate_tier_rate as _wx_acct_reb
+                                    _wx_reb_tier = _wx_acct_reb()
+                                    reb_w = round(_wx_reb_tier * fr_w * ((nb_w * (1.0 - nb_w)) ** fe_w), 5) if (_wx_reb_tier > 0.0 and fr_w > 0.0) else 0.0
                                     daemon.emit_live_single_leg_maker_lock_candidate(
                                         sleeve_source="W_PRUNE1_DEAD_NO_BOND",
                                         asset=sp_w.icao,
@@ -15797,10 +15803,12 @@ def is_verified_zero_fill_cancel_purge(
     still present in wallet). Stays fail-closed (`False`) if fills exist, inventory moved,
     or a required probe returns None / non-numeric.
     """
+    from src.polymarket_research.market_math_and_ticks import extract_order_fill_ids as _extr_fids_purged
+
     nc_low = str(not_canceled_reason or "").lower()
     if (
         matched > 1e-6
-        or bool((order_info or {}).get("associate_trades"))
+        or bool(_extr_fids_purged(order_info))
         or ("already canceled or matched" not in nc_low and "market is closed" not in nc_low)
     ):
         return False
@@ -24003,13 +24011,16 @@ def maybe_emit_recorder_fast_riskless_ipc(
     cm1h = getattr(recorder, "current_market", None)
     if isinstance(cm1h, Mapping) and isinstance(snap.get("UP"), Mapping) and isinstance(snap.get("DOWN"), Mapping):
         exp_1h = cm1h["end_dt"].timestamp() if "end_dt" in cm1h else float(snap.get("expiry_ts_1h") or 0.0)
-        fr_1h = float(getattr(recorder, "fee_rate_market", 0.072) or 0.072)
+        _raw_fr_1h = getattr(recorder, "fee_rate_market", None)
+        fr_1h = float(_raw_fr_1h) if _raw_fr_1h is not None else (0.0 if asset in {"XAU", "XAG"} else 0.01)
         slices.append(("1h", str(cm1h.get("condition_id") or ""), {"market_id": cm1h.get("market_id"), "expiry_ts": exp_1h, "UP": snap["UP"], "DOWN": snap["DOWN"]}, fr_1h))
     for hz_lbl, attr_n, sk in (("5m", "market_5m", "m5"), ("15m", "market_15m", "m15"), ("4h", "market_4h", "h4")):
         mh_s = snap.get(sk)
         mh_r = getattr(recorder, attr_n, None)
         if isinstance(mh_s, Mapping) and isinstance(mh_s.get("UP"), Mapping) and isinstance(mh_s.get("DOWN"), Mapping):
-            fr_m = float((mh_r or {}).get("fee_metadata", {}).get("fee_rate_market", 0.072) if isinstance(mh_r, Mapping) else 0.072)
+            _raw_fr_m = (mh_r or {}).get("fee_metadata", {}).get("fee_rate_market") if isinstance(mh_r, Mapping) else None
+            _def_fr_m = 0.0 if asset in {"XAU", "XAG"} else (0.05 if (asset == "BTC" and hz_lbl in {"5m", "15m"}) else 0.01)
+            fr_m = float(_raw_fr_m) if _raw_fr_m is not None else _def_fr_m
             slices.append((hz_lbl, str(mh_s.get("condition_id") or (mh_r or {}).get("condition_id") or ""), mh_s, fr_m))
 
     for hz_lbl, cid_s, mh_d, fr_raw in slices:
@@ -24040,7 +24051,8 @@ def maybe_emit_recorder_fast_riskless_ipc(
         d_sz = float(dn_b.get("ask_size_l1") or 0.0)
         if min(u_sz, d_sz) < 5.0:
             continue
-        fr = 0.0 if asset in {"XAU", "XAG"} else max(0.0, float(fr_raw or 0.072))
+        _def_c1_fr = 0.05 if (asset == "BTC" and hz_lbl in {"5m", "15m"}) else 0.01
+        fr = 0.0 if asset in {"XAU", "XAG"} else max(0.0, float(fr_raw) if fr_raw is not None else _def_c1_fr)
         ded_u = (fr * (1.0 - ya)) if (fr > 0.0 and 0.0 < ya < 1.0) else 0.0
         ded_d = (fr * (1.0 - na)) if (fr > 0.0 and 0.0 < na < 1.0) else 0.0
         if ded_u >= 0.50 or ded_d >= 0.50:
@@ -24159,8 +24171,11 @@ def maybe_emit_recorder_fast_riskless_ipc(
             m15_s, m15_r = snap.get("m15"), getattr(recorder, "market_15m", None)
             m5_s, m5_r = snap.get("m5"), getattr(recorder, "market_5m", None)
             if isinstance(m15_s, Mapping) and isinstance(m5_s, Mapping):
-                fr_15 = float((m15_r or {}).get("fee_metadata", {}).get("fee_rate_market", 0.072) if isinstance(m15_r, Mapping) else 0.072)
-                fr_5 = float((m5_r or {}).get("fee_metadata", {}).get("fee_rate_market", 0.072) if isinstance(m5_r, Mapping) else 0.072)
+                _def_15_5 = 0.05 if asset == "BTC" else 0.01
+                _raw_fr_15 = (m15_r or {}).get("fee_metadata", {}).get("fee_rate_market") if isinstance(m15_r, Mapping) else None
+                _raw_fr_5 = (m5_r or {}).get("fee_metadata", {}).get("fee_rate_market") if isinstance(m5_r, Mapping) else None
+                fr_15 = float(_raw_fr_15) if _raw_fr_15 is not None else _def_15_5
+                fr_5 = float(_raw_fr_5) if _raw_fr_5 is not None else _def_15_5
                 hz_pairs.append(("15m", m15_s, m15_r or {}, fr_15, "5m", m5_s, m5_r or {}, fr_5))
 
         for hz_l, sl_l, mr_l, fr_l_raw, hz_s, sl_s, mr_s, fr_s_raw in hz_pairs:
@@ -24223,8 +24238,9 @@ def maybe_emit_recorder_fast_riskless_ipc(
             sz_b = float(bk_b.get("ask_size_l1") or 0.0)
             if min(sz_a, sz_b) < 5.0:
                 continue
-            fr_a = 0.0 if asset in {"XAU", "XAG"} else max(0.0, float(fr_a_r or 0.072))
-            fr_b = 0.0 if asset in {"XAU", "XAG"} else max(0.0, float(fr_b_r or 0.072))
+            _def_d1_fr = 0.05 if asset == "BTC" else 0.01
+            fr_a = 0.0 if asset in {"XAU", "XAG"} else max(0.0, float(fr_a_r) if fr_a_r is not None else _def_d1_fr)
+            fr_b = 0.0 if asset in {"XAU", "XAG"} else max(0.0, float(fr_b_r) if fr_b_r is not None else _def_d1_fr)
             ded_a = (fr_a * (1.0 - pa)) if (fr_a > 0.0 and 0.0 < pa < 1.0) else 0.0
             ded_b = (fr_b * (1.0 - pb)) if (fr_b > 0.0 and 0.0 < pb < 1.0) else 0.0
             if ded_a >= 0.50 or ded_b >= 0.50:
@@ -27275,8 +27291,9 @@ def _v8_query_order_fill_state(
         try:
             oi = ex.get_order_status(str(order_id))
             if isinstance(oi, Mapping):
+                from src.polymarket_research.market_math_and_ticks import extract_order_avg_fill_price as _extr_avg_px
                 m_sh = _sf(oi.get("size_matched", oi.get("matched_size")), 0.0)
-                avg_p = _sf(oi.get("associate_trades_avg_price", oi.get("price")), fallback_px)
+                avg_p = _extr_avg_px(oi, fallback_px)
                 g_cash = _sf(oi.get("taking_amount"), m_sh * avg_p)
                 fee_u = _sf(oi.get("fee_usd"), 0.0)
                 st_s = str(oi.get("status") or "").strip().upper()

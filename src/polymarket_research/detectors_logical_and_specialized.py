@@ -190,25 +190,11 @@ def resolve_tz(iana_or_abbr: str) -> tzinfo:
         return _TZ_FALLBACKS.get(key, timezone.utc)
 
 
+from src.polymarket_research.market_math_and_ticks import CANONICAL_FEE_SCHEDULES_BPS as _CANONICAL_FEE_SCHEDULES_BPS
+
 _FEE_TYPE_FALLBACK_BPS: Dict[str, Tuple[float, float]] = {
     "zero_fees": (0.0, 1.0),
-    "sports_fees": (200.0, 1.0),
-    "sports_fees_nfl_cfb_oct26": (300.0, 1.0),
-    "sports_fees_v2": (300.0, 1.0),
-    "sports_fees_v3": (500.0, 1.0),
-    "crypto_fees": (720.0, 1.0),
-    "crypto_fees_v2": (700.0, 1.0),
-    "crypto_15_min": (2500.0, 2.0),
-    "politics_elections_fees": (400.0, 1.0),
-    "politics_fees": (400.0, 1.0),
-    "weather_fees": (500.0, 1.0),
-    "weather_fees_v2": (500.0, 1.0),
-    "culture_fees": (500.0, 1.0),
-    "economics_fees": (500.0, 1.0),
-    "finance_prices_fees": (400.0, 1.0),
-    "tech_fees": (400.0, 1.0),
-    "mentions_fees": (400.0, 1.0),
-    "general_fees": (500.0, 1.0),
+    **{k: (float(bps), float(exp)) for k, (bps, exp) in _CANONICAL_FEE_SCHEDULES_BPS.items()},
 }
 
 

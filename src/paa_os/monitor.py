@@ -502,7 +502,14 @@ class PAAMonitor:
                 if isinstance(cp_doc, dict):
                     cp_health = cp_doc
                     ec_map = cp_doc.get("error_counters") or {}
-                    if int(ec_map.get("http_500_10m", 0) or 0) >= 10:
+                    _in_sched_maint = False
+                    try:
+                        from src.polymarket_research.market_math_and_ticks import is_scheduled_polymarket_maintenance_window
+
+                        _in_sched_maint, _ = is_scheduled_polymarket_maintenance_window()
+                    except Exception:
+                        _in_sched_maint = False
+                    if int(ec_map.get("http_500_10m", 0) or 0) >= 10 and not _in_sched_maint:
                         anomalies.append(f"CLOB_HTTP_500_SPIKE:{ec_map.get('http_500_10m')}/10m")
                     if int(ec_map.get("poly_1271_10m", 0) or 0) >= 5:
                         anomalies.append(f"POLY_1271_SIG_SPIKE:{ec_map.get('poly_1271_10m')}/10m")

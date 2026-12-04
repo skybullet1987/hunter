@@ -2613,25 +2613,7 @@ def parse_polymarket_gamma_market(
             raw_sched = None
     fee_sched = raw_sched if isinstance(raw_sched, Mapping) else {}
     fee_type = str(raw.get("feeType") or fee_sched.get("feeType") or fee_sched.get("type") or "").strip().lower()
-    _poly_fee_type_map: Dict[str, Tuple[float, float]] = {
-        "crypto_15_min": (2500.0, 2.0),
-        "crypto_fees": (720.0, 1.0),
-        "crypto_fees_v2": (700.0, 1.0),
-        "sports_fees": (200.0, 1.0),
-        "sports_fees_v2": (300.0, 1.0),
-        "sports_fees_nfl_cfb_oct26": (300.0, 1.0),
-        "sports_fees_v3": (500.0, 1.0),
-        "politics_elections_fees": (400.0, 1.0),
-        "politics_fees": (400.0, 1.0),
-        "finance_prices_fees": (400.0, 1.0),
-        "tech_fees": (400.0, 1.0),
-        "mentions_fees": (400.0, 1.0),
-        "culture_fees": (500.0, 1.0),
-        "economics_fees": (500.0, 1.0),
-        "general_fees": (500.0, 1.0),
-        "weather_fees": (500.0, 1.0),
-        "weather_fees_v2": (500.0, 1.0),
-    }
+    from src.polymarket_research.market_math_and_ticks import CANONICAL_FEE_SCHEDULES_BPS as _poly_fee_type_map
     fee_exp = 1.0
     if fee_rate_bps_override is not None:
         fee_bps = float(fee_rate_bps_override)

@@ -163,7 +163,7 @@ class TestPCL041TournamentAutoPromotionAndLiveBridge(unittest.TestCase):
         from scripts.evaluate_shadow_rewards_graduation import evaluate_graduation
         from src.polymarket_research.holistic_strategy_governance import _apply_auto_grad_overlay_dict
 
-        now_ts = time.time()
+        now_ts = 1_796_210_000.0  # Fixed mid-day UTC anchor (immune to 21:55 UTC midnight rollover flake)
         arena = _make_27_a7_arena_state(now_ts=now_ts, hours=49.0, gross_usd=2.80, scratch_usd=0.0, fills_1leg=0)
         rep = evaluate_graduation(arena, now_ts=now_ts)
         self.assertEqual(rep["domain_a"]["status"], "READY_FOR_LIVE_GRADUATION")
@@ -259,7 +259,7 @@ class TestPCL041TournamentAutoPromotionAndLiveBridge(unittest.TestCase):
             evaluate_directional_alpha_graduation,
         )
 
-        now_ts = time.time()
+        now_ts = 1_796_210_000.0  # Fixed mid-day UTC anchor (immune to 21:55 UTC midnight rollover flake)
         # Small sample (1 cluster) MUST remain COLLECTING
         small_bb = _make_barbell_state(now_ts=now_ts, t2c_clusters=1, t2b_clusters=3)
         ev_small = evaluate_barbell_tournament_graduation(small_bb, now_ts=now_ts)
@@ -352,7 +352,7 @@ class TestPCL041TournamentAutoPromotionAndLiveBridge(unittest.TestCase):
         from src.polymarket_research.graduated_tournament_live_executor import step_v14_graduated_tournament_orchestrator
         from src.polymarket_research.stage_c_zero_loss_velocity import evaluate_r1_and_faml_daily_loss_breaker
 
-        now_ts = time.time()
+        now_ts = 1_796_210_000.0  # Fixed mid-day UTC anchor (immune to 21:55 UTC midnight rollover flake)
 
         class _StubExec:
             def __init__(self) -> None:

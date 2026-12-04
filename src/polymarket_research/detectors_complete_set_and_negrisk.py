@@ -232,25 +232,11 @@ def audit_existing_complete_set_and_negrisk_gaps() -> Dict[str, Any]:
 # 2. Microstructure, Fee, Placeholder & D-001 Safety Helpers
 # ---------------------------------------------------------------------------
 
+from src.polymarket_research.market_math_and_ticks import CANONICAL_FEE_SCHEDULES_BPS as _CANONICAL_FEE_SCHEDULES_BPS
+
 _FEE_TYPE_FALLBACK_RATES: Dict[str, Tuple[float, float]] = {
     "zero_fees": (0.0, 1.0),
-    "crypto_fees": (0.072, 1.0),
-    "crypto_fees_v2": (0.07, 1.0),
-    "crypto_15_min": (0.25, 2.0),
-    "sports_fees": (0.02, 1.0),
-    "sports_fees_v2": (0.03, 1.0),
-    "sports_fees_nfl_cfb_oct26": (0.03, 1.0),
-    "sports_fees_v3": (0.05, 1.0),
-    "politics_elections_fees": (0.04, 1.0),
-    "politics_fees": (0.04, 1.0),
-    "finance_prices_fees": (0.04, 1.0),
-    "tech_fees": (0.04, 1.0),
-    "mentions_fees": (0.04, 1.0),
-    "culture_fees": (0.05, 1.0),
-    "economics_fees": (0.05, 1.0),
-    "general_fees": (0.05, 1.0),
-    "weather_fees": (0.05, 1.0),
-    "weather_fees_v2": (0.05, 1.0),
+    **{k: (float(bps) / 10_000.0, float(exp)) for k, (bps, exp) in _CANONICAL_FEE_SCHEDULES_BPS.items()},
 }
 
 _PLACEHOLDER_LABEL_RE = re.compile(

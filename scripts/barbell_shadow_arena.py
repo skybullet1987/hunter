@@ -69,9 +69,11 @@ from src.directional_alpha.barbell_shadow_strategies import (  # noqa: E402
     evaluate_t3c_sibling_liquidity_vacuum,
     evaluate_t3e_live_metar_weather_lock,
     evaluate_t4a_crypto_range_vs_above_parity,
+    evaluate_t4b_calendar_monotone_maker_rv,
     evaluate_t4b_strike_ladder_convexity_rv,
     evaluate_t4c_midrange_deribit_iv_skew,
     evaluate_t4d_favorite_longshot_bias_no,
+    evaluate_t4d_maker_tail_no,
     evaluate_t4e_sports_heavy_fav_maker,
     evaluate_t4f_live_scoreboard_winprob,
     evaluate_t4g_esports_bo3_math_rv,
@@ -96,6 +98,37 @@ DEFAULT_OUT_DIR = REPO_ROOT / "data" / "barbell_shadow_arena"
 
 # S4A is structurally impossible on Polymarket's mirrored binary books (see run_cycle_with_data §2).
 S4A_RETIRED_STRUCTURAL: bool = True
+
+# Tier 2 live-arena pruning: pause structurally negative-EV or 0-signal shadow tracks in production
+# `main()` runtime to eliminate Open-Meteo/live-sports HTTP waste while preserving all unit tests
+# and continuing to settle any pre-existing open positions cleanly.
+PAUSED_LIVE_SHADOW_TRACKS: FrozenSet[str] = frozenset({
+    "S1_INPLAY_DELAY_MM",
+    "S3_IPO_ANCHORED_FIRST_PRICER",
+    "S4A_DISPUTED_COMPLETE_SET_MERGE",
+    "T3A_HRRR_WEATHER_NO",
+    "T3A_GLOBAL_ENSEMBLE_WEATHER_NO",
+    "T4E_SPORTS_HEAVY_FAV_MAKER",
+    "T4F_LIVE_SCOREBOARD_WINPROB",
+})
+
+# Static fallback UTC offsets (seconds) for `GLOBAL_WEATHER_STATIONS` so `T3E_LIVE_METAR_WEATHER_LOCK`
+# operates with ZERO Open-Meteo dependency even when `T3A_GLOBAL_ENSEMBLE_WEATHER_NO` is paused.
+_STATIC_STATION_TZ_OFFSETS: Dict[str, int] = {
+    code: int(round(lon / 15.0)) * 3600
+    for code, (_lat, lon, _al) in GLOBAL_WEATHER_STATIONS.items()
+}
+_STATIC_STATION_TZ_OFFSETS.update({
+    "KLGA": -18000, "KJFK": -18000, "KATL": -18000, "KORD": -21600, "KDAL": -21600,
+    "KDFW": -21600, "KHOU": -21600, "KAUS": -21600, "KDEN": -25200, "KSEA": -28800,
+    "KLAX": -28800, "KSFO": -28800, "KMIA": -18000, "CYYZ": -18000, "MMMX": -21600,
+    "MPMG": -18000, "SAEZ": -10800, "SBGR": -10800, "EGLC": 0, "LFPB": 3600,
+    "LEMD": 3600, "EDDM": 3600, "LIMC": 3600, "EPWA": 3600, "EHAM": 3600,
+    "EFHK": 7200, "LLBG": 7200, "FACT": 7200, "LTFM": 10800, "LTAC": 10800,
+    "UUWW": 10800, "OEJN": 10800, "VILK": 19800, "WSSS": 28800, "HKO": 28800,
+    "ZBAA": 28800, "ZSPD": 28800, "ZHHH": 28800, "ZGGG": 28800, "RKSI": 32400,
+    "RKPK": 32400, "RJTT": 32400, "NZWN": 46800,
+})
 
 ALLOWED_PUBLIC_HOSTS = frozenset({
     "gamma-api.polymarket.com",
@@ -575,43 +608,68 @@ def match_game_to_event_title(title: str, game: Mapping[str, Any]) -> bool:
 
 
 def fetch_xtracker_elon_trackings(now_ts: float) -> List[Dict[str, Any]]:
-    """Fetches active Elon Musk XTracker windows and cumulative tweet counts (`$0/mo`)."""
+    """
+    Fetches ALL active Polymarket XTracker count windows (Elon Musk X tweets, Donald Trump
+    Truth Social posts, and any future official xTracker handle) in one primary query (`$0/mo`),
+    falling back to `/api/users/elonmusk/trackings`.
+    """
     out: List[Dict[str, Any]] = []
+    rows: List[Any] = []
     try:
-        doc = _http_json("https://xtracker.polymarket.com/api/users/elonmusk/trackings", timeout=8.0)
-        rows = doc.get("data") if isinstance(doc, Mapping) else []
-        for tr in (rows or [])[:16]:
-            if not isinstance(tr, Mapping):
-                continue
-            tid = str(tr.get("id") or "")
-            s_ts = parse_iso_ts(tr.get("startDate"))
-            e_ts = parse_iso_ts(tr.get("endDate"))
-            if not tid or s_ts <= 0.0 or e_ts <= now_ts or s_ts > now_ts:
-                continue
-            # Fetch detail endpoint for live count
-            cnt: Optional[int] = None
-            try:
-                det = _http_json(f"https://xtracker.polymarket.com/api/trackings/{tid}?includeStats=true", timeout=6.0)
-                dd = det.get("data") if isinstance(det, Mapping) else det
-                if isinstance(dd, Mapping):
-                    stats = dd.get("stats") if isinstance(dd.get("stats"), Mapping) else {}
-                    raw_c = stats.get("total", dd.get("total", dd.get("count")))
-                    if raw_c is not None:
-                        cnt = int(sf(raw_c, -1))
-            except Exception:
-                cnt = None
-            if cnt is not None and cnt >= 0:
-                out.append({
-                    "id": tid,
-                    "title": str(tr.get("title") or ""),
-                    "start_ts": s_ts,
-                    "end_ts": e_ts,
-                    "count": cnt,
-                    "elapsed_h": (now_ts - s_ts) / 3600.0,
-                    "remaining_h": (e_ts - now_ts) / 3600.0,
-                })
+        doc = _http_json("https://xtracker.polymarket.com/api/trackings?active=true", timeout=8.0)
+        raw_rows = doc.get("data") if isinstance(doc, Mapping) else (doc if isinstance(doc, list) else [])
+        if isinstance(raw_rows, list) and raw_rows:
+            rows = raw_rows
     except Exception:
-        pass
+        rows = []
+    if not rows:
+        try:
+            doc_fb = _http_json("https://xtracker.polymarket.com/api/users/elonmusk/trackings", timeout=8.0)
+            raw_fb = doc_fb.get("data") if isinstance(doc_fb, Mapping) else []
+            if isinstance(raw_fb, list):
+                rows = raw_fb
+        except Exception:
+            rows = []
+
+    for tr in (rows or [])[:24]:
+        if not isinstance(tr, Mapping):
+            continue
+        tid = str(tr.get("id") or "")
+        s_ts = parse_iso_ts(tr.get("startDate"))
+        e_ts = parse_iso_ts(tr.get("endDate"))
+        if not tid or s_ts <= 0.0 or e_ts <= now_ts or s_ts > now_ts:
+            continue
+        u_meta = tr.get("user") if isinstance(tr.get("user"), Mapping) else {}
+        handle = str(u_meta.get("handle") or tr.get("handle") or "").strip().lower()
+        platform = str(u_meta.get("platform") or tr.get("platform") or "").strip().upper()
+        title_s = str(tr.get("title") or "")
+        if not handle:
+            tl_x = title_s.lower()
+            handle = "realdonaldtrump" if ("trump" in tl_x or "truth social" in tl_x) else "elonmusk"
+        # Fetch detail endpoint for live count
+        cnt: Optional[int] = None
+        try:
+            det = _http_json(f"https://xtracker.polymarket.com/api/trackings/{tid}?includeStats=true", timeout=6.0)
+            dd = det.get("data") if isinstance(det, Mapping) else det
+            if isinstance(dd, Mapping):
+                stats = dd.get("stats") if isinstance(dd.get("stats"), Mapping) else {}
+                raw_c = stats.get("total", dd.get("total", dd.get("count")))
+                if raw_c is not None:
+                    cnt = int(sf(raw_c, -1))
+        except Exception:
+            cnt = None
+        if cnt is not None and cnt >= 0:
+            out.append({
+                "id": tid,
+                "handle": handle,
+                "platform": platform or ("TRUTH_SOCIAL" if "trump" in handle else "X"),
+                "title": title_s,
+                "start_ts": s_ts,
+                "end_ts": e_ts,
+                "count": cnt,
+                "elapsed_h": (now_ts - s_ts) / 3600.0,
+                "remaining_h": (e_ts - now_ts) / 3600.0,
+            })
     return out
 
 
@@ -1835,21 +1893,38 @@ def _extract_month_day_tokens(text: str) -> List[Tuple[str, int]]:
     return [(m, int(d)) for m, d in matches]
 
 
+def _xtracker_subject_key(text: str, handle: str = "") -> str:
+    """Canonical subject key preventing cross-handle collisions (e.g. Elon X vs Trump Truth Social)."""
+    h_l = str(handle or "").strip().lower()
+    t_l = str(text or "").strip().lower()
+    if "trump" in h_l or "trump" in t_l or "truth social" in t_l:
+        return "realdonaldtrump"
+    if "elon" in h_l or "elon musk" in t_l:
+        return "elonmusk"
+    return h_l
+
+
 def match_xtracker_window(
     event_title: str,
     event_end_ts: float,
     xtracker_windows: Sequence[Mapping[str, Any]],
 ) -> Optional[Mapping[str, Any]]:
     """
-    Matches a Polymarket Elon tweet event strictly to the exact XTracker window by
+    Matches a Polymarket XTracker count event (Elon Musk tweets, Donald Trump Truth Social posts, etc.)
+    strictly to the exact XTracker window by subject (`elonmusk` vs `realdonaldtrump`),
     date-range tokens (`(month, day)` list equality) AND end-timestamp proximity (`<= 24h`),
-    preventing cross-window contamination (e.g. Nov 27-Dec 4 vs Nov 28-Nov 30).
+    preventing cross-handle and cross-window contamination.
     """
     ev_dates = _extract_month_day_tokens(event_title)
     if not ev_dates:
         return None
+    ev_subj = _xtracker_subject_key(event_title)
     for x in xtracker_windows:
-        x_dates = _extract_month_day_tokens(str(x.get("title") or ""))
+        x_title = str(x.get("title") or "")
+        x_subj = _xtracker_subject_key(x_title, str(x.get("handle") or ""))
+        if ev_subj and x_subj and ev_subj != x_subj:
+            continue
+        x_dates = _extract_month_day_tokens(x_title)
         if x_dates != ev_dates:
             continue
         x_end = sf(x.get("end_ts"))
@@ -1980,9 +2055,11 @@ class BarbellShadowArena:
         *,
         out_dir: Path = DEFAULT_OUT_DIR,
         nav_usd: float = DEFAULT_VIRTUAL_NAV_USD,
+        paused_tracks: Optional[Sequence[str]] = None,
     ) -> None:
         self.out_dir = Path(out_dir)
         self.nav_usd = float(nav_usd)
+        self.paused_tracks: FrozenSet[str] = frozenset(str(x) for x in (paused_tracks or ()))
         self.state_path = self.out_dir / "barbell_shadow_state.json"
         self.events_path = self.out_dir / "barbell_shadow_events.jsonl"
         self.scoreboard_path = self.out_dir / "BARBELL_SHADOW_SCOREBOARD.md"
@@ -1995,7 +2072,7 @@ class BarbellShadowArena:
         self._xtracker_cache: Tuple[float, List[Dict[str, Any]]] = (0.0, [])
         self._hrrr_cache: Tuple[float, Dict[str, Dict[str, float]]] = (0.0, {})
         self._global_wx_ens_cache: Tuple[float, Dict[str, Dict[str, List[float]]]] = (0.0, {})
-        self._station_tz_offsets: Dict[str, int] = {}
+        self._station_tz_offsets: Dict[str, int] = dict(_STATIC_STATION_TZ_OFFSETS)
         self._metar_cache: Tuple[float, Dict[str, Dict[str, Dict[str, Any]]]] = (0.0, {})
         self._kalshi_cache: Tuple[float, Dict[str, List[Dict[str, Any]]]] = (0.0, {"weather": [], "price": []})
         self._esports_cache: Tuple[float, List[Dict[str, Any]]] = (0.0, [])
@@ -2076,7 +2153,7 @@ class BarbellShadowArena:
 
     def _emit_live_graduated_signal(self, track_id: str, payload: Mapping[str, Any], now_ts: float) -> None:
         """Writes a read-only candidate signal into `data/barbell_shadow_arena/live_graduated_signals.jsonl`."""
-        if track_id not in BARBELL_TRACK_TO_LIVE_SLEEVE:
+        if self._is_track_paused(track_id) or track_id not in BARBELL_TRACK_TO_LIVE_SLEEVE:
             return
         sig_p = self.out_dir / "live_graduated_signals.jsonl"
         assert_safe_output_path(sig_p, self.out_dir)
@@ -2199,6 +2276,45 @@ class BarbellShadowArena:
             self._sibling_mid_hist[token_id] = (now_ts, mid)
         return prev_mid, delta
 
+    def _is_track_paused(self, track_id: str) -> bool:
+        return str(track_id) in self.paused_tracks
+
+    def _post_maker_shadow_quote(
+        self,
+        track_id: str,
+        quote_key: str,
+        cand: Dict[str, Any],
+        token_id: str,
+        now_ts: float,
+        *,
+        max_resting: int = 15,
+    ) -> bool:
+        """Queues a `0%`-fee `POST_ONLY_MAKER` resting shadow quote (deduped by market & cluster)."""
+        if self._is_track_paused(track_id):
+            return False
+        tr = self.state["tracks"].get(track_id)
+        if not isinstance(tr, dict):
+            return False
+        mid = str(cand.get("market_id") or "")
+        cid_c = str(cand.get("cluster_id") or "")
+        if (
+            quote_key in tr["resting_quotes"]
+            or len(tr["resting_quotes"]) >= max_resting
+            or (mid and mid in _open_market_ids(tr))
+            or any(c.get("market_id") == mid for c in tr["closed_trades"][-200:])
+        ):
+            return False
+        if cid_c and (
+            any(str(op.get("cluster_id") or "") == cid_c for op in tr["open_positions"].values())
+            or any(str(rq.get("cluster_id") or "") == cid_c for rq in tr["resting_quotes"].values())
+        ):
+            return False
+        q_rec = dict(cand)
+        q_rec["token_id"] = str(token_id)
+        q_rec["opened_ts"] = float(now_ts)
+        tr["resting_quotes"][quote_key] = q_rec
+        return True
+
     def _open_shadow_position(
         self,
         track_id: str,
@@ -2208,6 +2324,8 @@ class BarbellShadowArena:
         mid_now: float,
         now_ts: float,
     ) -> bool:
+        if self._is_track_paused(track_id):
+            return False
         tr = self.state["tracks"][track_id]
         if pos_key in tr["open_positions"]:
             return False
@@ -2491,6 +2609,70 @@ class BarbellShadowArena:
                     self._open_shadow_position(mk_tid, f"{mk_pfx}_{q['market_id']}_{q['side']}", pos, tid, bk.midpoint, now_ts)
                     del tr_mk["resting_quotes"][qk]
 
+        # 1b. Polymarket-Native 0%-Fee `POST_ONLY_MAKER` FIFO + Cancel-on-Adverse-Move (`T4D`, `T4B`, `T3E`)
+        for mk_tid, mk_pfx in (
+            ("T4D_FAVORITE_LONGSHOT_BIAS_NO", "4D_MK"),
+            ("T4B_STRIKE_LADDER_CONVEXITY_RV", "4B_MK"),
+            ("T3E_LIVE_METAR_WEATHER_LOCK", "3E_MK"),
+        ):
+            tr_m2 = self.state["tracks"].get(mk_tid)
+            if not isinstance(tr_m2, dict):
+                continue
+            for qk in list(tr_m2["resting_quotes"].keys()):
+                q = tr_m2["resting_quotes"][qk]
+                tid = str(q.get("token_id") or "")
+                bk = books.get(tid)
+                age_s = now_ts - sf(q.get("opened_ts"), now_ts)
+                ttl_s = sf(q.get("quote_ttl_sec"), 3600.0)
+                if age_s > ttl_s:
+                    del tr_m2["resting_quotes"][qk]
+                    continue
+                if bk is None or not bk.asks or not bk.bids:
+                    continue
+                lim_px = sf(q.get("limit_px"), sf(q.get("entry_px")))
+                drop_lim = sf(q.get("cancel_on_mid_drop"), 0.020)
+                # Adverse-selection protection: cancel BEFORE fill check if midpoint dropped >= 2c (YES rallied!)
+                if bk.midpoint <= (lim_px - drop_lim):
+                    del tr_m2["resting_quotes"][qk]
+                    continue
+                if bk.best_ask <= lim_px + 1e-9:
+                    pos = dict(q)
+                    pos["entry_px"] = lim_px
+                    pos["entry_px_15x"] = round(min(0.993, lim_px + 0.004), 5)
+                    self._open_shadow_position(mk_tid, f"{mk_pfx}_{q['market_id']}_{q['side']}", pos, tid, bk.midpoint, now_ts)
+                    del tr_m2["resting_quotes"][qk]
+
+            # Early Profit Recycle (`$0.990+` / `$0.994+`): lock 75%-90% of gain & recycle cash before settlement!
+            for pk in list(tr_m2["open_positions"].keys()):
+                pos = tr_m2["open_positions"][pk]
+                rec_px = sf(pos.get("early_recycle_bid_px"), 0.0)
+                if rec_px <= 0.0:
+                    continue
+                tid = str(pos.get("token_id") or "")
+                bk = books.get(tid)
+                if bk is None or not bk.bids or bk.best_bid < rec_px - 1e-9:
+                    continue
+                exit_px = float(bk.best_bid)
+                shares = sf(pos.get("shares"))
+                spent = sf(pos.get("notional_usd"))
+                if shares <= 0.0 or spent <= 0.0:
+                    continue
+                eff_15x = sf(pos.get("entry_px_15x"), sf(pos.get("entry_px"), 0.5))
+                sh_15x = spent / max(1e-6, eff_15x)
+                pnl = round(shares * exit_px - spent, 4)
+                pnl_15x = round(sh_15x * max(0.0, exit_px - 0.002) - spent, 4)
+                rec = dict(pos)
+                rec["closed_ts"] = now_ts
+                rec["closed_utc"] = _utc_iso(now_ts)
+                rec["exit_reason"] = f"EARLY_RECYCLE_{int(round(rec_px * 1000)):04d}"
+                rec["exit_px"] = round(exit_px, 4)
+                rec["outcome"] = 1.0 if pnl > 0.0 else 0.0
+                rec["realized_pnl_usd"] = pnl
+                rec["realized_pnl_15x_usd"] = pnl_15x
+                tr_m2["closed_trades"].append(rec)
+                del tr_m2["open_positions"][pk]
+                self._record_event({"event": "EARLY_RECYCLE", "ts": round(now_ts, 2), **rec})
+
         # 2. S1 In-Play Delay MM Markout Audit
         tr_s1 = self.state["tracks"]["S1_INPLAY_DELAY_MM"]
         for qk in list(tr_s1["resting_quotes"].keys()):
@@ -2754,6 +2936,58 @@ class BarbellShadowArena:
                         "yes_token": yt,
                         "no_token": nt,
                     })
+        # 2. T4B Pure-Polymarket `0%`-Fee `postOnly` Maker Calendar/Deadline Monotonicity RV (`<= 30d` TTE)
+        cal_rungs: List[Dict[str, Any]] = []
+        for m in mkts:
+            yt, nt = extract_yes_no_tokens(m)
+            tte_d = (parse_iso_ts(m.get("endDate")) - now_ts) / 86400.0
+            if yt and nt and yt in books and nt in books and tte_d >= 0.5:
+                cal_rungs.append({
+                    "market_id": str(m.get("id") or ""),
+                    "question": str(m.get("question") or ""),
+                    "tte_days": tte_d,
+                    "yes_book": books[yt],
+                    "no_book": books[nt],
+                    "volume_usd": sf(m.get("volumeNum", m.get("volume"))),
+                    "fees_enabled": m.get("feesEnabled"),
+                    "fee_type": m.get("feeType"),
+                    "yes_token": yt,
+                    "no_token": nt,
+                    "m": m,
+                })
+        if len(cal_rungs) >= 2 and not self._is_track_paused("T4B_STRIKE_LADDER_CONVEXITY_RV"):
+            fkey_cal = f"CONVEX:CAL:{eid}"
+            hr_cal = max(0.0, self.nav_usd * 0.12 - self._factor_exposure_usd(fkey_cal))
+            c_cal = evaluate_t4b_calendar_monotone_maker_rv(
+                event_id=eid,
+                rungs=cal_rungs,
+                nav_usd=self.nav_usd,
+                factor_headroom_usd=hr_cal,
+                max_tte_days=30.0,
+            )
+            if c_cal:
+                rm_c = next((r for r in cal_rungs if r["market_id"] == c_cal["market_id"]), None)
+                if rm_c:
+                    self._bump_track_diag("T4B", "cal_maker_passed")
+                    if self._post_maker_shadow_quote(
+                        "T4B_STRIKE_LADDER_CONVEXITY_RV",
+                        f"4B_CAL_{c_cal['market_id']}",
+                        c_cal,
+                        rm_c["no_token"],
+                        now_ts,
+                    ):
+                        self._emit_generic_barbell_live_signal(
+                            "T4B_STRIKE_LADDER_CONVEXITY_RV",
+                            sig_prefix="BB_T4B_CAL",
+                            cand=c_cal,
+                            m=rm_c["m"],
+                            eid=eid,
+                            tok=rm_c["no_token"],
+                            category="politics",
+                            now_ts=now_ts,
+                            execution_mode="POST_ONLY_MAKER",
+                        )
+
         if len(zero_fee_rungs) >= 3:
             fkey = f"LADDER:{eid}"
             headroom = max(0.0, self.nav_usd * 0.15 - self._factor_exposure_usd(fkey))
@@ -3253,7 +3487,10 @@ class BarbellShadowArena:
             )
             if c_m:
                 self._bump_track_diag("T3E", "passed")
-                self._open_shadow_position("T3E_LIVE_METAR_WEATHER_LOCK", f"3E_{mid}", c_m, nt, nb.midpoint, now_ts)
+                if str(c_m.get("execution_mode") or "").upper() == "POST_ONLY_MAKER":
+                    self._post_maker_shadow_quote("T3E_LIVE_METAR_WEATHER_LOCK", f"3E_Q_{mid}", c_m, nt, now_ts)
+                else:
+                    self._open_shadow_position("T3E_LIVE_METAR_WEATHER_LOCK", f"3E_{mid}", c_m, nt, nb.midpoint, now_ts)
             else:
                 self._bump_track_diag("T3E", "no_lock_or_edge")
             c_m_live = c_m
@@ -3562,46 +3799,64 @@ class BarbellShadowArena:
         books: Mapping[str, L2BookSnapshot],
         now_ts: float,
     ) -> None:
-        """PCL-050: Closed Multi-Outcome NegRisk Favorite-Longshot-Bias Power-Law De-Vig `BUY NO`."""
+        """
+        T4D Favorite-Longshot-Bias NO Harvester:
+          1. Closed Multi-Outcome NegRisk Power-Law De-Vig Taker `BUY NO` (original PCL-050 path).
+          2. Tier-2 Upgrade: `0%`-Fee `POST_ONLY_MAKER` Retail Tail-NO (`$0.91–$0.97` NO bids)
+             across BOTH binary & NegRisk calm `0%`/`1%`-fee Geopolitics, Politics, Economics,
+             Culture, Mentions, and Crypto markets (`<= 30d` TTE, `<= 2%` NAV, early `$0.990` recycle).
+        """
+        if self._is_track_paused("T4D_FAVORITE_LONGSHOT_BIAS_NO"):
+            return
         eid = str(ev.get("id") or "")
         title = str(ev.get("title") or "")
-        if not eid or ev.get("negRisk") is not True or bool(ev.get("negRiskAugmented")):
-            return
-        if any(w in title.lower() for w in _FLB_EXCL_WORDS):
+        if not eid:
             return
         mkts = [m for m in (ev.get("markets") or []) if isinstance(m, Mapping) and not m.get("closed")]
-        if not (4 <= len(mkts) <= 25):
+        if not mkts:
             return
-        outcomes_data: List[Dict[str, Any]] = []
-        tok_by_mid: Dict[str, Tuple[str, Mapping[str, Any]]] = {}
-        for m in mkts:
-            mid = str(m.get("id") or "")
-            yt, nt = extract_yes_no_tokens(m)
-            if not mid or not yt or not nt or yt not in books or nt not in books:
-                return  # Need complete slate to measure true overround
-            tte_d = (parse_iso_ts(m.get("endDate")) - now_ts) / 86400.0
-            outcomes_data.append({
-                "market_id": mid,
-                "question": str(m.get("question") or ""),
-                "yes_book": books[yt],
-                "no_book": books[nt],
-                "volume_usd": sf(m.get("volumeNum", m.get("volume"))),
-                "tte_days": tte_d,
-                "fees_enabled": m.get("feesEnabled"),
-                "fee_type": m.get("feeType"),
-            })
-            tok_by_mid[mid] = (nt, m)
         fkey = f"FLB_NR:{eid}"
         headroom = max(0.0, self.nav_usd * 0.12 - self._factor_exposure_usd(fkey))
-        c_4d = evaluate_t4d_favorite_longshot_bias_no(
-            event_id=eid,
-            title=title,
-            neg_risk=True,
-            neg_risk_augmented=False,
-            outcomes_data=outcomes_data,
-            nav_usd=self.nav_usd,
-            factor_headroom_usd=headroom,
-        )
+
+        # Path A: Closed non-augmented NegRisk slate taker power-law de-vig
+        c_4d: Optional[Dict[str, Any]] = None
+        tok_by_mid: Dict[str, Tuple[str, Mapping[str, Any]]] = {}
+        if (
+            ev.get("negRisk") is True
+            and not bool(ev.get("negRiskAugmented"))
+            and not any(w in title.lower() for w in _FLB_EXCL_WORDS)
+            and (4 <= len(mkts) <= 25)
+        ):
+            outcomes_data: List[Dict[str, Any]] = []
+            complete_slate = True
+            for m in mkts:
+                mid = str(m.get("id") or "")
+                yt, nt = extract_yes_no_tokens(m)
+                if not mid or not yt or not nt or yt not in books or nt not in books:
+                    complete_slate = False
+                    break
+                tte_d = (parse_iso_ts(m.get("endDate")) - now_ts) / 86400.0
+                outcomes_data.append({
+                    "market_id": mid,
+                    "question": str(m.get("question") or ""),
+                    "yes_book": books[yt],
+                    "no_book": books[nt],
+                    "volume_usd": sf(m.get("volumeNum", m.get("volume"))),
+                    "tte_days": tte_d,
+                    "fees_enabled": m.get("feesEnabled"),
+                    "fee_type": m.get("feeType"),
+                })
+                tok_by_mid[mid] = (nt, m)
+            if complete_slate and outcomes_data:
+                c_4d = evaluate_t4d_favorite_longshot_bias_no(
+                    event_id=eid,
+                    title=title,
+                    neg_risk=True,
+                    neg_risk_augmented=False,
+                    outcomes_data=outcomes_data,
+                    nav_usd=self.nav_usd,
+                    factor_headroom_usd=headroom,
+                )
         if c_4d:
             self._bump_track_diag("T4D", "passed")
             nt, m_hit = tok_by_mid[c_4d["market_id"]]
@@ -3618,6 +3873,55 @@ class BarbellShadowArena:
                 category="general",
                 now_ts=now_ts,
             )
+            return
+
+        # Path B: `0%`-Fee `POST_ONLY_MAKER` Retail Tail-NO (`$0.91–$0.97` bids, binary & NegRisk, `<= 1` per event)
+        best_mkr: Optional[Tuple[Dict[str, Any], str, Mapping[str, Any]]] = None
+        for m in mkts:
+            mid = str(m.get("id") or "")
+            yt, nt = extract_yes_no_tokens(m)
+            if not mid or not yt or not nt or yt not in books or nt not in books:
+                continue
+            tte_d = (parse_iso_ts(m.get("endDate")) - now_ts) / 86400.0
+            dp5 = self._update_price_delta_5m(nt, books[nt].midpoint, now_ts)
+            cand_m = evaluate_t4d_maker_tail_no(
+                event_id=eid,
+                market_id=mid,
+                question=str(m.get("question") or title),
+                yes_book=books[yt],
+                no_book=books[nt],
+                volume_usd=sf(m.get("volumeNum", m.get("volume"))),
+                tte_days=tte_d,
+                fees_enabled=m.get("feesEnabled"),
+                fee_type=m.get("feeType"),
+                uma_status=str(m.get("umaResolutionStatus") or ""),
+                recent_price_delta_5m=dp5,
+                nav_usd=self.nav_usd,
+                factor_headroom_usd=headroom,
+            )
+            if cand_m and (best_mkr is None or sf(cand_m.get("edge_bps")) > sf(best_mkr[0].get("edge_bps"))):
+                best_mkr = (cand_m, nt, m)
+        if best_mkr is not None:
+            cm_hit, nt_hit, m_hit = best_mkr
+            self._bump_track_diag("T4D", "maker_passed")
+            if self._post_maker_shadow_quote(
+                "T4D_FAVORITE_LONGSHOT_BIAS_NO",
+                f"4D_Q_{cm_hit['market_id']}",
+                cm_hit,
+                nt_hit,
+                now_ts,
+            ):
+                self._emit_generic_barbell_live_signal(
+                    "T4D_FAVORITE_LONGSHOT_BIAS_NO",
+                    sig_prefix="BB_T4D_MKR",
+                    cand=cm_hit,
+                    m=m_hit,
+                    eid=eid,
+                    tok=nt_hit,
+                    category="general",
+                    now_ts=now_ts,
+                    execution_mode="POST_ONLY_MAKER",
+                )
         else:
             self._bump_track_diag("T4D", "overround_or_edge")
 
@@ -4683,7 +4987,7 @@ class BarbellShadowArena:
                             self._update_price_delta_5m(nt, nb.midpoint, _t2b_eval_ts)
 
                         # PCL-050: T4E 2-Way Heavy-Favorite (`p_sharp >= 0.76`) 0%-Fee Pre-Game Passive Maker
-                        if g.get("game_state") == "PREGAME" and not bool(g.get("three_way")):
+                        if (not self._is_track_paused("T4E_SPORTS_HEAVY_FAV_MAKER")) and g.get("game_state") == "PREGAME" and not bool(g.get("three_way")):
                             fkey_4e = f"HFAV:{g['event_id']}"
                             hr_4e = max(0.0, self.nav_usd * 0.15 - self._factor_exposure_usd(fkey_4e))
                             c_4e = evaluate_t4e_sports_heavy_fav_maker(
@@ -4775,11 +5079,15 @@ class BarbellShadowArena:
             self._eval_t2c_ladder_event(eid=eid, mkts=mkts, books=books, now_ts=now_ts)
             ladder_done.add(eid)
 
-            # 5c. T2D Elon XTracker Hawkes Count Pacing (strict date-window match!)
-            if "elon musk" in etitle.lower() and "tweet" in etitle.lower():
+            # 5c. T2D Multi-Handle XTracker Hawkes Count Pacing (Elon Musk X tweets + Donald Trump Truth Social posts!)
+            _tl_2d = etitle.lower()
+            _is_elon_2d = ("elon musk" in _tl_2d and "tweet" in _tl_2d)
+            _is_trump_2d = ("trump" in _tl_2d and ("truth social" in _tl_2d or "post" in _tl_2d))
+            if _is_elon_2d or _is_trump_2d:
                 ev_end_ts = parse_iso_ts(ev.get("endDate")) or (parse_iso_ts(mkts[0].get("endDate")) if mkts else 0.0)
                 matched_xt = match_xtracker_window(etitle, ev_end_ts, xtracker_windows)
                 if matched_xt:
+                    _prior_r_2d = 2.2 if _is_elon_2d else 1.1
                     fkey = f"COUNT:{eid}"
                     headroom = max(0.0, self.nav_usd * 0.10 - self._factor_exposure_usd(fkey))
                     for m in mkts:
@@ -4794,7 +5102,7 @@ class BarbellShadowArena:
                             current_count=int(matched_xt["count"]),
                             elapsed_hours=sf(matched_xt["elapsed_h"]),
                             remaining_hours=sf(matched_xt["remaining_h"]),
-                            prior_rate_per_hour=2.2,
+                            prior_rate_per_hour=_prior_r_2d,
                             yes_book=books[yt],
                             no_book=books[nt],
                             volume_usd=sf(m.get("volumeNum", m.get("volume"))),
@@ -4955,10 +5263,11 @@ class BarbellShadowArena:
                     m, eid=str(m.get("_event_id") or mid_4c), books=books, deribit_snap=deribit_snap, now_ts=now_ts
                 )
 
-        # T4D Closed NegRisk Favorite-Longshot-Bias Power-Law De-Vig NO & T3C Event-Sibling Liquidity Vacuum
+        # T4D Favorite-Longshot-Bias NO (Taker NegRisk + 0%-Fee Maker Tail-NO across binary/NegRisk/geopolitics)
+        # & T3C Event-Sibling Liquidity Vacuum
         flb_done: Set[str] = set()
         sib_done: Set[str] = set()
-        for ev in list(flb_events) + list(top_events):
+        for ev in list(flb_events) + list(ladder_events) + list(top_events):
             eid_ev = str(ev.get("id") or "")
             if not eid_ev:
                 continue
@@ -5041,13 +5350,13 @@ class BarbellShadowArena:
                 pass
         if now_ts - self._xtracker_cache[0] >= 300.0:
             self._xtracker_cache = (now_ts, fetch_xtracker_elon_trackings(now_ts))
-        if now_ts - self._hrrr_cache[0] >= 1800.0:
+        if (not self._is_track_paused("T3A_HRRR_WEATHER_NO")) and (now_ts - self._hrrr_cache[0] >= 1800.0):
             _hrrr_new = fetch_hrrr_station_max_c()
             if _hrrr_new:
                 self._hrrr_cache = (now_ts, _hrrr_new)
             else:
                 self._hrrr_cache = (now_ts - 1500.0, self._hrrr_cache[1])
-        if now_ts - self._global_wx_ens_cache[0] >= 3600.0:
+        if (not self._is_track_paused("T3A_GLOBAL_ENSEMBLE_WEATHER_NO")) and (now_ts - self._global_wx_ens_cache[0] >= 3600.0):
             try:
                 _gwx_new = fetch_global_weather_ensemble_max_c(tz_offsets_out=self._station_tz_offsets)
                 if _gwx_new:
@@ -5140,8 +5449,9 @@ class BarbellShadowArena:
             ("https://gamma-api.polymarket.com/events?active=true&closed=false&tag_slug=crypto&limit=50&offset=50&order=volume24hr&ascending=false", 0, "crypto_p2"),
             ("https://gamma-api.polymarket.com/events?active=true&closed=false&tag_slug=stocks&limit=30&order=volume24hr&ascending=false", 0, "stocks"),
             ("https://gamma-api.polymarket.com/events?active=true&closed=false&tag_slug=commodities&limit=25&order=volume24hr&ascending=false", 0, "commodities"),
-            ("https://gamma-api.polymarket.com/events?active=true&closed=false&tag_slug=politics&limit=40&order=volume24hr&ascending=false", 0, "flb_pol"),
-            ("https://gamma-api.polymarket.com/events?active=true&closed=false&tag_slug=pop-culture&limit=30&order=volume24hr&ascending=false", 0, "flb_pop"),
+            ("https://gamma-api.polymarket.com/events?active=true&closed=false&tag_slug=politics&limit=40&order=volume24hr&ascending=false", 12, "flb_pol"),
+            ("https://gamma-api.polymarket.com/events?active=true&closed=false&tag_slug=pop-culture&limit=30&order=volume24hr&ascending=false", 10, "flb_pop"),
+            ("https://gamma-api.polymarket.com/events?active=true&closed=false&tag_slug=culture&limit=25&order=volume24hr&ascending=false", 10, "flb_cult"),
         )
         # PCL-051: Stream selectors per query and free raw Gamma event payloads IMMEDIATELY
         # (never accumulate 150+ multi-KB raw dicts across queries -> trims steady RSS by ~25-30 MiB!).
@@ -5537,6 +5847,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--nav-usd", type=float, default=DEFAULT_VIRTUAL_NAV_USD)
     parser.add_argument("--interval-sec", type=float, default=120.0)
     parser.add_argument("--max-cycles", type=int, default=0, help="0 = run forever; >0 = run N cycles and exit")
+    parser.add_argument("--enable-all-tracks", action="store_true", help="Run all tracks including paused/losing tracks")
     args = parser.parse_args(argv)
 
     stop_requested = False
@@ -5548,7 +5859,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     signal.signal(signal.SIGTERM, _on_sig)
     signal.signal(signal.SIGINT, _on_sig)
 
-    arena = BarbellShadowArena(out_dir=Path(args.out_dir), nav_usd=float(args.nav_usd))
+    arena = BarbellShadowArena(
+        out_dir=Path(args.out_dir),
+        nav_usd=float(args.nav_usd),
+        paused_tracks=() if args.enable_all_tracks else PAUSED_LIVE_SHADOW_TRACKS,
+    )
     ran = 0
     while not stop_requested:
         t0 = time.monotonic()
