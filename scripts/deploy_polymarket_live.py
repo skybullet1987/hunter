@@ -269,6 +269,7 @@ DEPLOY_MANIFEST: Tuple[str, ...] = (
     "scripts/evaluate_shadow_rewards_graduation.py",
     "scripts/auto_graduate_shadow_winners.py",
     "scripts/barbell_shadow_arena.py",
+    "scripts/evaluate_barbell_graduation.py",
     "scripts/shadow_rewards_arena.py",
     "scripts/verify_prod_runtime_contracts.py",
     "scripts/reload_production_daemons.py",
@@ -475,6 +476,7 @@ DEPLOY_MANIFEST: Tuple[str, ...] = (
     "tests/test_sp2_bond1_velocity_and_order_version.py",
     "tests/test_nov20_fees_sub200k_rebate_and_dec14_api.py",
     "tests/test_tier1_tier2_nex_t4d_t4b_t2d_t3e_pruning.py",
+    "tests/test_pcl056_t5_tournament_expansion.py",
 )
 
 # v13.0 Tier-0 local Windows/dev deployed-model comprehensive QA gate (25 critical suites).
@@ -521,6 +523,7 @@ LOCAL_DEPLOYED_MODELS_QA_GATE: Tuple[str, ...] = (
     "tests/test_sp2_bond1_velocity_and_order_version.py",
     "tests/test_nov20_fees_sub200k_rebate_and_dec14_api.py",
     "tests/test_tier1_tier2_nex_t4d_t4b_t2d_t3e_pruning.py",
+    "tests/test_pcl056_t5_tournament_expansion.py",
 )
 
 REMOTE_PYTEST_GATE: Tuple[str, ...] = tuple(
