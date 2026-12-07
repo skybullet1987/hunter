@@ -645,7 +645,11 @@ class TestPCL077R0ShadowTournament32Models(unittest.TestCase):
         soc_pair = {
             "event_id": "ev_rm", "title": "Real Madrid vs. Getafe", "home_team": "Real Madrid", "away_team": "Getafe",
             "game_start_ts": now_ts + 86400.0,
-            "ml_markets": [_mkt("rm_ml", "Will Real Madrid win?", "yrm", "nrm")],
+            "ml_markets": [
+                _mkt("rm_ml", "Will Real Madrid win?", "yrm", "nrm"),
+                _mkt("rm_drw", "Will Real Madrid vs. Getafe end in a draw?", "yrm_d", "nrm_d"),
+                _mkt("rm_aw", "Will Getafe win?", "yrm_a", "nrm_a"),
+            ],
             "submarkets": [
                 _mkt("rm_h05", "Spread: Real Madrid (-0.5)", "yrm_h", "nrm_h", outcomes=["Real Madrid", "Getafe"], smt="spreads"),
                 _mkt("rm_btts", "Both Teams to Score", "yrm_b", "nrm_b", outcomes=["Yes", "No"], smt="both_teams_to_score"),
@@ -653,8 +657,10 @@ class TestPCL077R0ShadowTournament32Models(unittest.TestCase):
             ],
         }
         books.update({
-            "yrm": _bk("yrm", 0.45, 0.47), "nrm": _bk("nrm", 0.51, 0.53),
-            "yrm_h": _bk("yrm_h", 0.51, 0.53), "nrm_h": _bk("nrm_h", 0.45, 0.47),
+            "yrm": _bk("yrm", 0.51, 0.53), "nrm": _bk("nrm", 0.45, 0.47),
+            "yrm_d": _bk("yrm_d", 0.24, 0.26), "nrm_d": _bk("nrm_d", 0.74, 0.76),
+            "yrm_a": _bk("yrm_a", 0.20, 0.22), "nrm_a": _bk("nrm_a", 0.78, 0.80),
+            "yrm_h": _bk("yrm_h", 0.45, 0.47), "nrm_h": _bk("nrm_h", 0.51, 0.53),
             "yrm_b": _bk("yrm_b", 0.51, 0.53), "nrm_b": _bk("nrm_b", 0.45, 0.47),
             "yrm_o": _bk("yrm_o", 0.45, 0.47), "nrm_o": _bk("nrm_o", 0.51, 0.53),
         })
@@ -673,15 +679,15 @@ class TestPCL077R0ShadowTournament32Models(unittest.TestCase):
             "id": "esp_live", "title": "Valorant: Sentinels vs Fnatic (BO3)", "_is_inplay": True,
             "markets": [
                 _mkt("el_m1", "Map 1 Winner", "yel1", "nel1", outcomes=["Sentinels", "Fnatic"], closed=True, uma="resolved", outcome_prices=[1.0, 0.0]),
-                _mkt("el_m2", "Map 2 Winner", "yel2", "nel2", outcomes=["Sentinels", "Fnatic"]),
+                _mkt("el_hc", "Map Handicap: Sentinels (-1.5)", "yel2", "nel2", outcomes=["Sentinels", "Fnatic"], smt="map_handicap"),
                 _mkt("el_ov", "Total Maps O/U 2.5", "yelo", "nelo", outcomes=["Over", "Under"], smt="totals"),
             ],
         }
         books.update({
             "yep_m": _bk("yep_m", 0.45, 0.47), "nep_m": _bk("nep_m", 0.51, 0.53),
             "yep_h": _bk("yep_h", 0.51, 0.53), "nep_h": _bk("nep_h", 0.45, 0.47),
-            "yel2": _bk("yel2", 0.45, 0.47), "nel2": _bk("nel2", 0.51, 0.53),
-            "yelo": _bk("yelo", 0.45, 0.47), "nelo": _bk("nelo", 0.51, 0.53),
+            "yel2": _bk("yel2", 0.51, 0.53), "nel2": _bk("nel2", 0.45, 0.47),
+            "yelo": _bk("yelo", 0.51, 0.53), "nelo": _bk("nelo", 0.45, 0.47),
         })
         esp_res = evaluate_r0_esports_boxes([ev_esp_pre, ev_esp_live], books, now_ts=now_ts, parse_json_list_fn=_parse_jlist, extract_tokens_fn=_extract_toks)
         self.assertEqual(len(esp_res["R0_24_ESPORTS_BO3_BO5_MATCH_VS_HANDICAP_DOMINANCE"]), 1)

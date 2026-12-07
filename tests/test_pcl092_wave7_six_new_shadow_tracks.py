@@ -168,9 +168,10 @@ class TestPCL092Wave7SixNewShadowTracks(unittest.TestCase):
             self.assertEqual(SCORECARD_TRACK_SPECS[tid]["required_feeds"], ("core",))
 
     def test_02_r0_33_tennis_dominance_and_adversarial_guards(self) -> None:
-        # 1. Bo3 A -1.5 subset A Match Winner: YES(A ML)=0.55 + NO(A -1.5)=0.40 = 0.95 < 0.992
-        ml = _pm_mkt("101", "ATP Challenger: Kasidit Samrej vs Luca Castelnuovo", ["Kasidit Samrej", "Luca Castelnuovo"], "ty1", "tn1", "moneyline")
-        hc = _pm_mkt("102", "Set Handicap: Kasidit Samrej (-1.5)", ["Kasidit Samrej", "Luca Castelnuovo"], "ty2", "tn2", "tennis_set_handicap")
+        # 1. Bo3 A -1.5 subset A Match Winner: ONLY allowed when BOTH carry explicit identical retirement rules (`PCL-094`)
+        _same_ret = "If a player retires after 1 point, the advancing player wins."
+        ml = _pm_mkt("101", "ATP Challenger: Kasidit Samrej vs Luca Castelnuovo", ["Kasidit Samrej", "Luca Castelnuovo"], "ty1", "tn1", "moneyline", desc=_same_ret)
+        hc = _pm_mkt("102", "Set Handicap: Kasidit Samrej (-1.5)", ["Kasidit Samrej", "Luca Castelnuovo"], "ty2", "tn2", "tennis_set_handicap", desc=_same_ret)
         tot = _pm_mkt("103", "Total Sets: O/U 2.5", ["Over", "Under"], "ty3", "tn3", "tennis_set_totals")
         books = {
             "ty1": _bk("ty1", 0.53, 0.55), "tn1": _bk("tn1", 0.45, 0.47),
@@ -185,22 +186,26 @@ class TestPCL092Wave7SixNewShadowTracks(unittest.TestCase):
         self.assertEqual(res[0]["track_id"], "R0_33_TENNIS_BO3_MATCH_VS_HANDICAP_DOMINANCE")
         self.assertEqual(res[0]["sub_engine"], "TENNIS_MATCH_DOM_SET_HANDICAP")
 
-        # 1b. Confirmed Bo3 disjoint sweep: NO(A -1.5)=0.40 + NO(Over 2.5)=0.48 = 0.88
+        # 1b. Confirmed Bo3 disjoint sweep: NO(A -1.5)=0.40 + NO(Over 2.5)=0.48 = 0.88 (safe even with empty desc!)
         res_sw = evaluate_r0_33_tennis_set_dominance_boxes(
-            [{"id": "TEN_SW", "title": "ATP Challenger: Kasidit Samrej vs Luca Castelnuovo", "markets": [hc, tot]}],
+            [{"id": "TEN_SW", "title": "ATP Challenger: Kasidit Samrej vs Luca Castelnuovo", "markets": [dict(hc, description=""), tot]}],
             books, now_ts=NOW_TS, parse_json_list_fn=_parse_json_list_field, extract_tokens_fn=extract_yes_no_tokens,
         )
         self.assertEqual(len(res_sw), 1)
         self.assertEqual(res_sw[0]["sub_engine"], "TENNIS_BO3_SWEEP_DISJOINT_O25")
 
-        # 2. Adversarial: conflicting retirement rules (`void` vs `advance`) MUST reject!
-        ml_r = dict(ml, description="If a player retires after 1 point, the advancing player wins.")
+        # 2. Adversarial: conflicting OR missing retirement rules on Match ML vs Set Handicap MUST reject (`PCL-094`)!
+        ml_r = dict(ml, description="If a player retires after 1 point, the advancing player wins. If walkover, 50-50.")
         hc_r = dict(hc, description="If a player retires, this market is void and refunded 50-50.")
         res_ret = evaluate_r0_33_tennis_set_dominance_boxes(
             [{"id": "TEN_RET", "title": "ATP Challenger: Kasidit Samrej vs Luca Castelnuovo", "markets": [ml_r, hc_r]}],
             books, now_ts=NOW_TS, parse_json_list_fn=_parse_json_list_field, extract_tokens_fn=extract_yes_no_tokens,
         )
         self.assertEqual(res_ret, [])
+        self.assertEqual(evaluate_r0_33_tennis_set_dominance_boxes(
+            [{"id": "TEN_EMPTY", "title": "ATP Challenger: Kasidit Samrej vs Luca Castelnuovo", "markets": [dict(ml, description=""), dict(hc, description="")]}],
+            books, now_ts=NOW_TS, parse_json_list_fn=_parse_json_list_field, extract_tokens_fn=extract_yes_no_tokens,
+        ), [])
 
         # 3. Adversarial: Wimbledon (potential men's Bo5!) MUST NOT apply Bo3 `-1.5 disjoint Over 2.5`!
         books_disj = {
@@ -223,8 +228,8 @@ class TestPCL092Wave7SixNewShadowTracks(unittest.TestCase):
         )
         self.assertEqual(res_dbl, [])
 
-        # 5. Bo3 `+1.5` complement: YES(B ML)=0.47 + YES(A +1.5)=0.48 = 0.95
-        hc_plus = _pm_mkt("106", "Set Handicap: Kasidit Samrej (+1.5)", ["Kasidit Samrej", "Luca Castelnuovo"], "ty6", "tn6", "tennis_set_handicap")
+        # 5. Bo3 `+1.5` complement (with explicit retirement rule parity): YES(B ML)=0.47 + YES(A +1.5)=0.48 = 0.95
+        hc_plus = _pm_mkt("106", "Set Handicap: Kasidit Samrej (+1.5)", ["Kasidit Samrej", "Luca Castelnuovo"], "ty6", "tn6", "tennis_set_handicap", desc=_same_ret)
         books_p = {"ty1": _bk("ty1", 0.52, 0.54), "tn1": _bk("tn1", 0.45, 0.47), "ty6": _bk("ty6", 0.46, 0.48), "tn6": _bk("tn6", 0.52, 0.54)}
         res_p = evaluate_r0_33_tennis_set_dominance_boxes(
             [{"id": "TEN_P", "title": "ATP Challenger: Kasidit Samrej vs Luca Castelnuovo", "markets": [ml, hc_plus]}],
@@ -238,17 +243,20 @@ class TestPCL092Wave7SixNewShadowTracks(unittest.TestCase):
         ml_h = _pm_mkt("201", "Will Arsenal FC win on 2026-12-08?", ["Yes", "No"], "h_y", "h_n", "moneyline")
         ml_d = _pm_mkt("202", "Will Arsenal FC vs. Chelsea FC end in a draw?", ["Yes", "No"], "d_y", "d_n", "moneyline")
         ml_a = _pm_mkt("203", "Will Chelsea FC win on 2026-12-08?", ["Yes", "No"], "a_y", "a_n", "moneyline")
+        _awd_stands = "If a result is awarded, this market will resolve based on the awarded result, regardless of the score as played."
+        _awd_5050 = "In any other case, including a result awarded that differs from the score as played, this market will resolve 50-50."
         dc_1x = _pm_mkt("204", "Double Chance: Arsenal FC or Draw (1X)", ["Yes", "No"], "dc_y", "dc_n", "double_chance")
-        cs_h = _pm_mkt("205", "Will Arsenal FC keep a clean sheet?", ["Yes", "No"], "cs_y", "cs_n", "clean_sheet")
-        btts = _pm_mkt("206", "Both Teams to Score?", ["Yes", "No"], "bt_y", "bt_n", "both_teams_to_score")
-        tt_a = _pm_mkt("207", "Chelsea FC Team Total: O/U 0.5", ["Over", "Under"], "ta_y", "ta_n", "soccer_team_totals")
+        cs_h = _pm_mkt("205", "Will Arsenal FC keep a clean sheet?", ["Yes", "No"], "cs_y", "cs_n", "clean_sheet", desc=_awd_stands)
+        cs_h_5050 = _pm_mkt("205b", "Will Arsenal FC keep a clean sheet?", ["Yes", "No"], "cs_y", "cs_n", "clean_sheet", desc=_awd_5050)
+        btts = _pm_mkt("206", "Both Teams to Score?", ["Yes", "No"], "bt_y", "bt_n", "both_teams_to_score", desc=_awd_5050)
+        tt_a = _pm_mkt("207", "Chelsea FC Team Total: O/U 0.5", ["Over", "Under"], "ta_y", "ta_n", "soccer_team_totals", desc=_awd_stands)
 
-        # 1X (0.68) + Away Win (0.27) = 0.95 < 0.992!
+        # Cancellation-safe `NO(1X)` (0.27) + `NO(Away Win)` (0.68) = 0.95 < 0.992 (`$1.50` on cancel!)
         books = {
             "h_y": _bk("h_y", 0.45, 0.47), "h_n": _bk("h_n", 0.53, 0.55),
             "d_y": _bk("d_y", 0.25, 0.27), "d_n": _bk("d_n", 0.73, 0.75),
-            "a_y": _bk("a_y", 0.25, 0.27), "a_n": _bk("a_n", 0.73, 0.75),
-            "dc_y": _bk("dc_y", 0.66, 0.68), "dc_n": _bk("dc_n", 0.32, 0.34),
+            "a_y": _bk("a_y", 0.30, 0.32), "a_n": _bk("a_n", 0.66, 0.68),
+            "dc_y": _bk("dc_y", 0.71, 0.73), "dc_n": _bk("dc_n", 0.25, 0.27),
             "cs_y": _bk("cs_y", 0.36, 0.38), "cs_n": _bk("cs_n", 0.62, 0.64),
             "bt_y": _bk("bt_y", 0.52, 0.54), "bt_n": _bk("bt_n", 0.46, 0.48),
             "ta_y": _bk("ta_y", 0.62, 0.64), "ta_n": _bk("ta_n", 0.36, 0.38),
@@ -265,13 +273,17 @@ class TestPCL092Wave7SixNewShadowTracks(unittest.TestCase):
         self.assertEqual(res[0]["track_id"], "R0_34_SOCCER_DOUBLE_CHANCE_AND_CLEAN_SHEET_BOX")
         self.assertEqual(res[0]["sub_engine"], "SOCCER_DC_1X_VS_AWAY_PARITY")
 
-        # Clean sheet vs BTTS mutual exclusion: NO(BTTS)=0.46 + NO(CS)=0.49 = 0.95
+        # Clean sheet vs BTTS mutual exclusion (requires matching `_abandon_award_rule` per `PCL-094` `B1`!):
         books_cs = {
             "cs_y": _bk("cs_y", 0.50, 0.52), "cs_n": _bk("cs_n", 0.47, 0.49),
             "bt_y": _bk("bt_y", 0.53, 0.55), "bt_n": _bk("bt_n", 0.44, 0.46),
         }
-        res_cs = evaluate_r0_34_soccer_dc_and_clean_sheet_boxes(
+        self.assertEqual(evaluate_r0_34_soccer_dc_and_clean_sheet_boxes(
             [{**pair, "ml_markets": [], "submarkets": [cs_h, btts]}],
+            books_cs, now_ts=NOW_TS, parse_json_list_fn=_parse_json_list_field, extract_tokens_fn=extract_yes_no_tokens,
+        ), [])
+        res_cs = evaluate_r0_34_soccer_dc_and_clean_sheet_boxes(
+            [{**pair, "ml_markets": [], "submarkets": [cs_h_5050, btts]}],
             books_cs, now_ts=NOW_TS, parse_json_list_fn=_parse_json_list_field, extract_tokens_fn=extract_yes_no_tokens,
         )
         self.assertEqual(len(res_cs), 1)

@@ -3083,14 +3083,22 @@ _SOCCER_SUBMKT_TYPES = frozenset({
 })
 
 
-def fetch_gamma_soccer_paired_events(now_ts: float, *, max_pairs: int = 12) -> List[Dict[str, Any]]:
+def fetch_gamma_soccer_paired_events(
+    now_ts: float,
+    *,
+    max_pairs: int = 12,
+    max_ml_only: int = 0,
+    horizon_days: float = 10.0,
+) -> List[Dict[str, Any]]:
     """
-    PCL-073 (`T6A`): Fetches upcoming pre-game Soccer 3-Way Moneyline events and pairs them with
-    their companion `<Match> - More Markets` derivative events (`spreads`, `totals`, `both_teams_to_score`,
-    `soccer_team_totals`). Uses `end_date_min` because on Polymarket Soccer `startTime == endDate == kickoff_utc`!
+    PCL-073 (`T6A`) + PCL-094 (`T8C` / `R0_18`): Fetches upcoming pre-game Soccer 3-Way Moneyline events
+    and pairs them with their companion `<Match> - More Markets` derivative events (`spreads`, `totals`,
+    `both_teams_to_score`, `soccer_team_totals`, `double_chance`, `clean_sheet`). When `max_ml_only > 0`,
+    also appends standalone 3-way `1X2` fixtures (`submarkets=[]`, `_ml_only=True`) from the same HTTP
+    response (`0` extra HTTP calls) so `T8C` 3-way Kalshi de-vigged ML and `R0_18` cover full 10-day slates.
     """
     min_iso = datetime.fromtimestamp(float(now_ts) + 180.0, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    max_iso = datetime.fromtimestamp(float(now_ts) + 5.0 * 86400.0, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    max_iso = datetime.fromtimestamp(float(now_ts) + max(1.0, float(horizon_days)) * 86400.0, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     raw_all: List[Mapping[str, Any]] = []
     for off in (0, 60):
         try:
@@ -3130,7 +3138,7 @@ def fetch_gamma_soccer_paired_events(now_ts: float, *, max_pairs: int = 12) -> L
                     gs_ev = parse_game_start_ts(m0.get("gameStartTime") or m0.get("endDate"))
                     if gs_ev > 0.0:
                         break
-        if gs_ev <= float(now_ts) + 180.0 or (gs_ev - float(now_ts)) > 5.0 * 86400.0:
+        if gs_ev <= float(now_ts) + 180.0 or (gs_ev - float(now_ts)) > max(1.0, float(horizon_days)) * 86400.0:
             continue
         day_tag = datetime.fromtimestamp(gs_ev, tz=timezone.utc).strftime("%Y-%m-%d")
         pair_k = (nh, na, day_tag)
@@ -3186,8 +3194,16 @@ def fetch_gamma_soccer_paired_events(now_ts: float, *, max_pairs: int = 12) -> L
                 slot["submarkets"].append(sm_slim)
 
     paired: List[Dict[str, Any]] = []
+    ml_only: List[Dict[str, Any]] = []
     for slot in sorted(by_key.values(), key=lambda s: -sf(s.get("vol24"), 0.0)):
-        if not slot["id"] or len(slot["ml_markets"]) < 3 or (not slot["submarkets"] and not slot["t7b_submarkets"]):
+        if not slot["id"] or len(slot["ml_markets"]) < 3:
+            continue
+        if not slot["submarkets"] and not slot["t7b_submarkets"]:
+            if int(max_ml_only) > 0 and len(slot["ml_markets"]) == 3 and len(ml_only) < int(max_ml_only):
+                slot["_ml_only"] = True
+                ml_only.append(slot)
+            continue
+        if len(paired) >= max(2, int(max_pairs)):
             continue
         # Prioritize O/U 2.5 first (calibration anchor), then highest volume full-game submarkets (<= 12)
         subs_sorted = sorted(
@@ -3203,9 +3219,9 @@ def fetch_gamma_soccer_paired_events(now_ts: float, *, max_pairs: int = 12) -> L
             key=lambda sm: -sf(sm.get("volumeNum", sm.get("volume")), 0.0),
         )[:10]
         paired.append(slot)
-        if len(paired) >= max(2, int(max_pairs)):
+        if len(paired) >= max(2, int(max_pairs)) and (int(max_ml_only) <= 0 or len(ml_only) >= int(max_ml_only)):
             break
-    return paired
+    return paired + ml_only
 
 
 def fetch_gamma_hit_price_barrier_events(now_ts: float, *, max_events: int = 16) -> List[Dict[str, Any]]:
@@ -4215,6 +4231,12 @@ def fetch_gamma_sports_player_prop_markets(
             continue
         if not isinstance(res, list):
             continue
+        # PCL-094 (`R0_35` Multi-Rung Prop Ladder Retention, `0` extra HTTP calls):
+        # Parse all valid pregame prop rows in `res` once so we retain BOTH Kalshi-matched lines (`T5B`/`T7C`)
+        # AND any multi-threshold Gamma player-prop ladder (`>= 2` distinct `ou_ln` rungs for the same
+        # `(league, event_id, player_norm, stat_type)`) required by `R0_35_PLAYER_PROP_MILESTONE_MONOTONICITY_BOX`.
+        staged_rows: List[Tuple[str, str, str, str, str, float, Mapping[str, Any]]] = []
+        ladder_lines: Dict[Tuple[str, str, str, str, str], Set[float]] = {}
         for m in res:
             if not isinstance(m, Mapping) or m.get("closed") or m.get("acceptingOrders") is False:
                 continue
@@ -4228,13 +4250,29 @@ def fetch_gamma_sports_player_prop_markets(
             if parsed is None:
                 continue
             p_norm, st_type, ou_ln = parsed
-            if wanted_keys is not None and (league, p_norm, st_type, round(ou_ln, 2)) not in wanted_keys:
-                continue
-            seen.add(mid)
-            sm = _slim_gamma_market(m)
+            outs_p = [str(x).strip().lower() for x in _parse_json_list_field(m.get("outcomes"))]
+            out_style = "OU" if outs_p == ["over", "under"] else "YN"
             evs = m.get("events") or []
             ev0 = evs[0] if evs and isinstance(evs[0], Mapping) else {}
-            sm["_event_id"] = str(ev0.get("id") or mid)
+            ev_id = str(ev0.get("id") or mid)
+            ln_r = round(ou_ln, 2)
+            staged_rows.append((mid, ev_id, p_norm, st_type, out_style, ln_r, m))
+            if ev0.get("id"):
+                ladder_lines.setdefault((league, ev_id, p_norm, st_type, out_style), set()).add(ln_r)
+        max_r0_only_per_smt = max(16, int(max_markets) // 5)
+        r0_only_added = 0
+        for mid, ev_id, p_norm, st_type, out_style, ln_r, m in staged_rows:
+            if mid in seen:
+                continue
+            is_kalshi_match = wanted_keys is None or (league, p_norm, st_type, ln_r) in wanted_keys
+            is_r0_ladder = len(ladder_lines.get((league, ev_id, p_norm, st_type, out_style), ())) >= 2
+            if not is_kalshi_match:
+                if not is_r0_ladder or r0_only_added >= max_r0_only_per_smt:
+                    continue
+                r0_only_added += 1
+            seen.add(mid)
+            sm = _slim_gamma_market(m)
+            sm["_event_id"] = ev_id
             sm["_league_hint"] = league
             out.append(sm)
             if len(out) >= max(1, int(max_markets)):
@@ -5197,6 +5235,23 @@ def _slim_gamma_market(m: Mapping[str, Any]) -> Dict[str, Any]:
             if _okw in dn:
                 out["_desc_oracle"] = _okw
                 break
+        if "retir" in dn:
+            for _sent in re.split(r"(?<=[.!?])\s+|\n+", raw_desc):
+                _sl = _sent.lower()
+                if not re.search(r"\bretir(?:e|ed|ement|es)\b", _sl):
+                    continue
+                if re.search(r"\b(?:void(?:ed)?|refund(?:ed)?|cancel(?:ed|led)?|50[\s/\-]+50|resolved\s+50)\b", _sl) or re.search(
+                    r"\b(?:unequivocally|unconditionally)\s+determined\b", _sl
+                ):
+                    out["_retire_rule"] = "VOID_50_50"
+                    break
+                if re.search(r"\b(?:advanc(?:e|es|ing)|winner|wins)\b", _sl):
+                    out["_retire_rule"] = "ADVANCE_WINS"
+                    break
+        if "result awarded that differs from the score as played" in dn:
+            out["_abandon_award_rule"] = "DIFFERS_50_50"
+        elif "based on the awarded result, regardless of the score as played" in dn:
+            out["_abandon_award_rule"] = "AWARDED_STANDS"
     return out
 
 
@@ -11519,7 +11574,7 @@ class BarbellShadowArena:
             h_team = str(pair.get("home_team") or "").strip()
             a_team = str(pair.get("away_team") or "").strip()
             gs_ts = sf(pair.get("game_start_ts"), 0.0)
-            if not eid or not h_team or not a_team:
+            if not eid or not h_team or not a_team or not pair.get("submarkets"):
                 continue
             if gs_ts > 0.0 and (gs_ts - now_ts) < 180.0:
                 continue
@@ -14095,6 +14150,7 @@ class BarbellShadowArena:
             "T5F": {}, "T5G": {}, "T5H": {}, "T5I": {}, "T5J": {},
             "T6A": {}, "T6B": {}, "T6C": {}, "T6D": {}, "T6E": {},
             "T7A": {}, "T7B": {}, "T7C": {}, "T7D": {}, "T7E": {}, "T7F": {},
+            "T8A": {}, "T8B": {}, "T8C": {}, "T8D": {},
         }
 
         # Pre-build deduplicated sports events and current ESPN fair probabilities so resting T2B
@@ -15610,7 +15666,7 @@ class BarbellShadowArena:
         if now_ts - self._soccer_paired_cache[0] >= 120.0:
             self._check_coop_stop(should_stop)
             try:
-                _soc_new = fetch_gamma_soccer_paired_events(now_ts, max_pairs=12)
+                _soc_new = fetch_gamma_soccer_paired_events(now_ts, max_pairs=16, max_ml_only=14, horizon_days=10.0)
                 if _soc_new or not self._soccer_paired_cache[1]:
                     self._soccer_paired_cache = (now_ts, _soc_new)
                 else:
@@ -15972,9 +16028,21 @@ class BarbellShadowArena:
                 if yt and nt:
                     alt_tree_toks.extend([yt, nt])
         soccer_paired_events = list(self._soccer_paired_cache[1])
+        # PCL-094 (`B3`): Breadth-first 3-pass token hydration so ALL 30 paired + `_ml_only` 3-way `ml_markets`
+        # (`<= 180` tokens) are hydrated ahead of submarkets (`T6A: missing_3way_books == 0` & full `T8C`/`R0_18` coverage).
         soccer_tree_toks: List[str] = []
-        for sp_ev in soccer_paired_events[:10]:
-            for m in list(sp_ev.get("ml_markets") or [])[:3] + list(sp_ev.get("submarkets") or [])[:10] + list(sp_ev.get("t7b_submarkets") or [])[:8]:
+        for sp_ev in soccer_paired_events[:30]:
+            for m in list(sp_ev.get("ml_markets") or [])[:3]:
+                yt, nt = extract_yes_no_tokens(m)
+                if yt and nt:
+                    soccer_tree_toks.extend([yt, nt])
+        for sp_ev in soccer_paired_events[:30]:
+            for m in list(sp_ev.get("submarkets") or [])[:7]:
+                yt, nt = extract_yes_no_tokens(m)
+                if yt and nt:
+                    soccer_tree_toks.extend([yt, nt])
+        for sp_ev in soccer_paired_events[:30]:
+            for m in list(sp_ev.get("t7b_submarkets") or [])[:5]:
                 yt, nt = extract_yes_no_tokens(m)
                 if yt and nt:
                     soccer_tree_toks.extend([yt, nt])
@@ -16062,7 +16130,7 @@ class BarbellShadowArena:
             + ornn_toks[:100]
             + macro_toks[:90]
             + alt_tree_toks[:260]
-            + soccer_tree_toks[:280]
+            + soccer_tree_toks[:440]
             + hit_bar_toks[:160]
             + t7d_toks[:160]
             + t7e_toks[:160]

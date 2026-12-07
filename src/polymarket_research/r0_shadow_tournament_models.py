@@ -2468,6 +2468,77 @@ _MATCH_TOTAL_SUFFIX_WITH_PTS_RE = re.compile(
     r"^(?:total(?:\s+(?:points|goals|runs))?\s+)?(?:o/u|over/under)\s*[0-9]+(?:\.[0-9]+)?$",
     re.I,
 )
+_SOCCER_FRIENDLY_BAD_RE = re.compile(
+    r"\b(?:friendly|friendlies|exhibition|club\s+friendly)\b",
+    re.I,
+)
+
+
+def _has_healthy_three_way_soccer_ml(
+    ml_home: Optional[Mapping[str, Any]],
+    ml_draw: Optional[Mapping[str, Any]],
+    ml_away: Optional[Mapping[str, Any]],
+) -> bool:
+    """
+    Fail-closed 3-way regulation `1X2` check (`PCL-094` `B4`):
+    Requires all 3 legs (`Home`, `Draw`, `Away`) present with active `Draw` bids and implied
+    `Draw` probability `< 0.52` (preventing 2-way ET/PK knockout mis-pairing and postponed `Draw -> $1` traps).
+    """
+    if ml_home is None or ml_draw is None or ml_away is None:
+        return False
+    yb = ml_draw.get("yb")
+    nb = ml_draw.get("nb")
+    if yb is None or not getattr(yb, "bids", None):
+        return False
+    nb_asks = getattr(nb, "asks", None) if nb is not None else None
+    imp_from_no = (1.0 - float(nb.best_ask)) if nb_asks else 1.0
+    draw_px = max(float(yb.best_bid or 0.0), float(yb.midpoint or 0.0), imp_from_no)
+    return draw_px < 0.52
+
+
+def _classify_soccer_abandon_award_rule(m: Mapping[str, Any]) -> Optional[str]:
+    """Classifies Gamma soccer mid-match abandonment + awarded-forfeit resolution template (`PCL-094` `B1`)."""
+    slim_tag = str(m.get("_abandon_award_rule") or "").strip().upper()
+    if slim_tag in ("DIFFERS_50_50", "AWARDED_STANDS"):
+        return slim_tag
+    dl = " ".join(str(m.get("description") or "").lower().split())
+    if not dl:
+        return None
+    if "result awarded that differs from the score as played" in dl:
+        return "DIFFERS_50_50"
+    if "based on the awarded result, regardless of the score as played" in dl:
+        return "AWARDED_STANDS"
+    return None
+
+
+def _soccer_abandon_award_rules_compatible(m_a: Mapping[str, Any], m_b: Mapping[str, Any]) -> bool:
+    ra = _classify_soccer_abandon_award_rule(m_a)
+    rb = _classify_soccer_abandon_award_rule(m_b)
+    if ra is None or rb is None:
+        return False
+    return ra == rb
+
+
+def _esports_abbrev_matches_team(abbr: str, full_team: str) -> bool:
+    """Matches abbreviated Dota2/CS2 handicap tags (`'GL'` -> `'GamerLegion'`, `'Nem'` -> `'Team Nemesis'`)."""
+    if _team_eq(abbr, full_team):
+        return True
+    ab_clean = re.sub(r"[^A-Za-z0-9]", "", str(abbr or "")).strip()
+    ft_raw = str(full_team or "").strip()
+    if len(ab_clean) < 2 or not ft_raw:
+        return False
+    ab_low = ab_clean.lower()
+    words = [w for w in re.split(r"[^A-Za-z0-9]+", ft_raw) if w]
+    sig_words = [w for w in words if w.lower() not in ("team", "esports", "esport", "gaming", "club", "clan")]
+    if len(ab_low) >= 3 and any(w.lower().startswith(ab_low) for w in (sig_words or words)):
+        return True
+    # Acronym from CamelCase capitals (`GamerLegion` -> `GL`) or multi-word initials (`Team Liquid` -> `TL`)
+    caps = "".join(ch for w in (sig_words or words) for ch in w if ch.isupper())
+    if len(caps) >= 2 and caps.lower() == ab_low:
+        return True
+    inits = "".join(w[0] for w in words if w)
+    sig_inits = "".join(w[0] for w in sig_words if w)
+    return (len(inits) >= 2 and inits.lower() == ab_low) or (len(sig_inits) >= 2 and sig_inits.lower() == ab_low)
 
 
 def _is_full_game_match_total_question(
@@ -2794,7 +2865,7 @@ def evaluate_r0_soccer_paired_trees(
     for pair in soccer_paired_events:
         eid = str(pair.get("event_id") or pair.get("id") or pair.get("ml_event_id") or "").strip()
         title = str(pair.get("title") or "")
-        if not eid or _SUBPERIOD_BAD_RE.search(title):
+        if not eid or _SUBPERIOD_BAD_RE.search(title) or _SOCCER_FRIENDLY_BAD_RE.search(title):
             continue
         gs_ts = _sf(pair.get("game_start_ts"), 0.0)
         if gs_ts <= 0.0 or (gs_ts - now_ts) < 180.0:
@@ -2806,6 +2877,7 @@ def evaluate_r0_soccer_paired_trees(
 
         ml_home: Optional[Dict[str, Any]] = None
         ml_away: Optional[Dict[str, Any]] = None
+        ml_draw: Optional[Dict[str, Any]] = None
         h_norm, a_norm = _norm_team(h_team), _norm_team(a_team)
         if h_norm == a_norm:
             continue
@@ -2813,10 +2885,14 @@ def evaluate_r0_soccer_paired_trees(
             if not isinstance(m, Mapping) or not is_clean_r0_market(m):
                 continue
             q = str(m.get("question") or "")
-            if _SUBPERIOD_BAD_RE.search(q) or _SPORTS_PROP_BAD_RE.search(q) or "draw" in q.lower() or "tie" in q.lower():
+            ql_m = q.lower()
+            if _SUBPERIOD_BAD_RE.search(q) or _SPORTS_PROP_BAD_RE.search(q):
                 continue
             yt, nt = extract_verified_yes_no_tokens(m, extract_tokens_fn)
             if not yt or not nt or yt not in books or nt not in books:
+                continue
+            if re.search(r"\b(?:draw|tie)\b", ql_m):
+                ml_draw = {"m": m, "mid": str(m.get("id") or ""), "cid": str(m.get("conditionId") or ""), "q": q, "yt": yt, "nt": nt, "yb": books[yt], "nb": books[nt], "ov": infer_r0_order_version(m)}
                 continue
             ish = _question_subject_matches_team(q, h_team, a_team)
             isa = _question_subject_matches_team(q, a_team, h_team)
@@ -2882,31 +2958,34 @@ def evaluate_r0_soccer_paired_trees(
                 "order_version": r["ov"], "end_ts": gs_ts + 7200.0, "tte_days": max(0.05, (gs_ts - now_ts) / 86400.0),
             }
 
-        # R0_22: 1X2 vs Asian .5 Handicap Parity & Corridor
+        # R0_22 (`PCL-094` Cancellation/Postponement Settlement-Parity Hardening):
+        # On Polymarket Soccer, postponed/canceled/abandoned fixtures resolve 3-way NegRisk `1X2` to
+        # `Draw = YES ($1.00)` / `Home = NO ($0.00)` / `Away = NO ($0.00)`, whereas companion 2-way binary
+        # Spreads resolve `50-50` (`$0.50` / `$0.50`). Thus `YES(Team ML) + NO(Team -k.5)` and
+        # `YES(Opp ML) + YES(Team +0.5)` pay `$0.00 + $0.50 = $0.50 < $1.00` on cancellation and are BANNED.
+        # Only `NO(Team ML) + YES(Team -0.5)` and `NO(Opp ML) + NO(Team +0.5)` pay `$1.00` played AND
+        # `$1.50` (`$1.00 + $0.50`) on cancellation; fail closed unless all 3 `1X2` legs exist & `Draw < 0.52`.
         fk_22 = f"R0_SOCAH:{eid}"
         best_22: Optional[Dict[str, Any]] = None
-        for hc in handicaps:
-            ml_ref = ml_home if hc["is_home"] else ml_away
-            ml_opp = ml_away if hc["is_home"] else ml_home
-            cand_pairs: List[Tuple[str, List[Dict[str, Any]]]] = []
-            if ml_ref is not None and abs(hc["line"] - (-0.5)) < 1e-6:
-                cand_pairs.append(("SOCCER_ML_EQ_MINUS05_A", [_sleg(ml_ref, "YES", eid), _sleg(hc, "NO", hc["eid"])]))
-                cand_pairs.append(("SOCCER_ML_EQ_MINUS05_B", [_sleg(ml_ref, "NO", eid), _sleg(hc, "YES", hc["eid"])]))
-            elif ml_ref is not None and hc["line"] <= -1.5 + 1e-6:
-                cand_pairs.append(("SOCCER_ML_DOM_MINUS15", [_sleg(ml_ref, "YES", eid), _sleg(hc, "NO", hc["eid"])]))
-            elif ml_opp is not None and abs(hc["line"] - 0.5) < 1e-6:
-                # `Team +0.5` == `Draw OR Team` == `NOT(Opponent ML)`!
-                cand_pairs.append(("SOCCER_PLUS05_COMP_OPP_ML_A", [_sleg(ml_opp, "YES", eid), _sleg(hc, "YES", hc["eid"])]))
-                cand_pairs.append(("SOCCER_PLUS05_COMP_OPP_ML_B", [_sleg(ml_opp, "NO", eid), _sleg(hc, "NO", hc["eid"])]))
-            for sub_n, lpair in cand_pairs:
-                c22 = evaluate_r0_multi_leg_box(
-                    track_id="R0_22_SOCCER_1X2_VS_ASIAN_05_HANDICAP_PARITY",
-                    sub_engine=sub_n, cluster_id=fk_22, factor_key=fk_22, event_id=eid,
-                    legs_spec=lpair, nav_usd=nav_usd, factor_headroom_usd=_hr(fk_22), game_start_ts=gs_ts,
-                    extra_fields={"league": "SOCCER"},
-                )
-                if _r0_better(c22, best_22):
-                    best_22 = c22
+        if _has_healthy_three_way_soccer_ml(ml_home, ml_draw, ml_away):
+            for hc in handicaps:
+                ml_ref = ml_home if hc["is_home"] else ml_away
+                ml_opp = ml_away if hc["is_home"] else ml_home
+                cand_pairs: List[Tuple[str, List[Dict[str, Any]]]] = []
+                if ml_ref is not None and abs(hc["line"] - (-0.5)) < 1e-6:
+                    cand_pairs.append(("SOCCER_ML_EQ_MINUS05_B", [_sleg(ml_ref, "NO", eid), _sleg(hc, "YES", hc["eid"])]))
+                elif ml_opp is not None and abs(hc["line"] - 0.5) < 1e-6:
+                    # `Team +0.5` == `Draw OR Team` == `NOT(Opponent ML)`; `NO(Opp ML) + NO(Team +0.5)` pays >= $1.00 in all 4 states!
+                    cand_pairs.append(("SOCCER_PLUS05_COMP_OPP_ML_B", [_sleg(ml_opp, "NO", eid), _sleg(hc, "NO", hc["eid"])]))
+                for sub_n, lpair in cand_pairs:
+                    c22 = evaluate_r0_multi_leg_box(
+                        track_id="R0_22_SOCCER_1X2_VS_ASIAN_05_HANDICAP_PARITY",
+                        sub_engine=sub_n, cluster_id=fk_22, factor_key=fk_22, event_id=eid,
+                        legs_spec=lpair, nav_usd=nav_usd, factor_headroom_usd=_hr(fk_22), game_start_ts=gs_ts,
+                        extra_fields={"league": "SOCCER"},
+                    )
+                    if _r0_better(c22, best_22):
+                        best_22 = c22
         if best_22 is not None:
             out["R0_22_SOCCER_1X2_VS_ASIAN_05_HANDICAP_PARITY"].append(best_22)
 
@@ -3030,21 +3109,52 @@ def evaluate_r0_esports_boxes(
             if re.search(r"\b(?:map|game)\s*2\s+winner\b", ql) and outs[0].lower() not in ("yes", "no", "over", "under"):
                 map2_ml = {"m": m, "mid": str(m.get("id") or ""), "cid": str(m.get("conditionId") or ""), "q": q, "outs": outs, "yt": yt, "nt": nt, "yb": books[yt], "nb": books[nt], "ov": ov, "end_ts": end_ts}
             elif (
-                ("map handicap" in ql or smt == "map_handicap" or ("map" in ql and ("handicap" in ql or "spread" in ql)))
+                (
+                    "map handicap" in ql
+                    or "game handicap" in ql
+                    or smt in ("map_handicap", "game_handicap")
+                    or (any(w in ql for w in ("map", "maps", "game", "games")) and ("handicap" in ql or "spread" in ql))
+                )
                 and not re.search(r"\b(?:map|game)\s*[1-5]\b|\b(?:rounds?|kills?|towers?|dragons?|barons?|inhibitors?|first)\b", ql)
             ):
-                m_hc = re.search(r"(?:handicap|spread):\s*(.+?)\s*\(([+-]?\d+(?:\.\d+)?)\)", q, re.I)
+                m_hc = re.search(
+                    r"(?:handicap|spread):\s*(.+?)\s*\(([+-]?\d+(?:\.\d+)?)\)(?:\s*vs\.?\s*(.+?)\s*\([+-]?\d+(?:\.\d+)?\))?",
+                    q,
+                    re.I,
+                )
                 if m_hc:
                     tm_h, ln_h = m_hc.group(1).strip(), _sf(m_hc.group(2), 0.0)
-                    if _is_half_hook(ln_h) and abs(ln_h) in (1.5, 2.5) and _team_eq(tm_h, outs[0]):
+                    tm_opp_q = (m_hc.group(3) or "").strip()
+                    hc_match_0 = _team_eq(tm_h, outs[0]) or (
+                        bool(tm_opp_q)
+                        and _team_eq(tm_opp_q, outs[1])
+                        and not _team_eq(tm_h, outs[1])
+                        and _esports_abbrev_matches_team(tm_h, outs[0])
+                    )
+                    if _is_half_hook(ln_h) and abs(ln_h) in (1.5, 2.5) and hc_match_0:
                         map_spreads.append({"m": m, "mid": str(m.get("id") or ""), "cid": str(m.get("conditionId") or ""), "q": q, "team": outs[0], "opp": outs[1], "line": ln_h, "yt": yt, "nt": nt, "yb": books[yt], "nb": books[nt], "ov": ov, "end_ts": end_ts})
-            elif ("total maps" in ql or ("maps" in ql and "o/u" in ql)) and outs[0].lower() == "over" and outs[1].lower() == "under" and not re.search(r"\b(?:map|game)\s*[1-5]\b|\b(?:rounds?|kills?|towers?|dragons?|barons?|inhibitors?|first)\b", ql):
+            elif (
+                (
+                    "total maps" in ql
+                    or "maps total" in ql
+                    or "total games" in ql
+                    or "games total" in ql
+                    or (any(w in ql for w in ("maps", "games")) and ("o/u" in ql or "over/under" in ql))
+                )
+                and outs[0].lower() == "over"
+                and outs[1].lower() == "under"
+                and not re.search(r"\b(?:map|game)\s*[1-5]\b|\b(?:rounds?|kills?|towers?|dragons?|barons?|inhibitors?|first)\b", ql)
+            ):
                 m_tot = re.search(r"([234]\.5)", ql)
                 if m_tot:
                     ln_t = float(m_tot.group(1))
                     map_totals[ln_t] = {"m": m, "mid": str(m.get("id") or ""), "cid": str(m.get("conditionId") or ""), "q": q, "line": ln_t, "yt": yt, "nt": nt, "yb": books[yt], "nb": books[nt], "ov": ov, "end_ts": end_ts}
             elif smt == "moneyline" and not re.search(r"\b(?:map|game)\s*[1-5]\b", ql) and outs[0].lower() not in ("yes", "no", "over", "under"):
                 match_ml = {"m": m, "mid": str(m.get("id") or ""), "cid": str(m.get("conditionId") or ""), "q": q, "outs": outs, "yt": yt, "nt": nt, "yb": books[yt], "nb": books[nt], "ov": ov, "end_ts": end_ts}
+
+        # Market-level Bo5 veto: if any market offers +/-2.5 maps or O/U 3.5/4.5, never treat series as Bo3 (`B5`)!
+        if any(abs(s["line"]) >= 2.4 for s in map_spreads) or (3.5 in map_totals) or (4.5 in map_totals):
+            is_bo3 = False
 
         def _eleg(r: Mapping[str, Any], side: str, tte_override: Optional[float] = None) -> Dict[str, Any]:
             isy = side == "YES"
@@ -3097,41 +3207,37 @@ def evaluate_r0_esports_boxes(
             if best_24 is not None:
                 out["R0_24_ESPORTS_BO3_BO5_MATCH_VS_HANDICAP_DOMINANCE"].append(best_24)
 
-        # 2. R0_25: In-Play BO3 Post-Map-1 Exact Algebraic Equivalence Box (Taker-only so zero in-play resting maker!)
-        if is_bo3 and map1_settled_winner and map2_ml is not None:
-            w0 = _team_eq(map1_settled_winner, map2_ml["outs"][0])
-            w1 = _team_eq(map1_settled_winner, map2_ml["outs"][1])
-            if w0 != w1:
-                m2_win_side = "YES" if w0 else "NO"
-                m2_lose_side = "NO" if w0 else "YES"
-                fk_25 = f"R0_PM1:{eid}"
-                best_25: Optional[Dict[str, Any]] = None
-                cand_25_specs: List[Tuple[str, List[Dict[str, Any]]]] = []
-
-                # Identity A: `Over 2.5 Maps <=> Map1Winner loses Map 2` -> `YES(Over 2.5) + YES(W wins Map 2) == $1.00`!
-                tot25 = map_totals.get(2.5)
-                if tot25 is not None:
-                    cand_25_specs.append(("POSTM1_OVER25_PARITY_A", [_eleg(tot25, "YES", 0.15), _eleg(map2_ml, m2_win_side, 0.15)]))
-                    cand_25_specs.append(("POSTM1_OVER25_PARITY_B", [_eleg(tot25, "NO", 0.15), _eleg(map2_ml, m2_lose_side, 0.15)]))
-
-                # Identity B: `Map1Winner -1.5 <=> Map1Winner wins Map 2`!
-                for sp in map_spreads:
-                    if abs(sp["line"] - (-1.5)) < 1e-6 and _team_eq(sp["team"], map1_settled_winner):
-                        cand_25_specs.append(("POSTM1_HANDICAP_PARITY_A", [_eleg(sp, "YES", 0.15), _eleg(map2_ml, m2_lose_side, 0.15)]))
-                        cand_25_specs.append(("POSTM1_HANDICAP_PARITY_B", [_eleg(sp, "NO", 0.15), _eleg(map2_ml, m2_win_side, 0.15)]))
-
-                for sub_25, lgs_25 in cand_25_specs:
-                    c25 = evaluate_r0_multi_leg_box(
-                        track_id="R0_25_ESPORTS_INPLAY_POSTMAP1_EXACT_EQUIVALENCE_BOX",
-                        sub_engine=sub_25, cluster_id=fk_25, factor_key=fk_25, event_id=eid,
-                        legs_spec=lgs_25, nav_usd=nav_usd, factor_headroom_usd=_hr(fk_25),
-                        allow_maker_anchor=False, allow_inplay=True,
-                        extra_fields={"league": "ESPORTS"},
-                    )
-                    if _r0_better(c25, best_25):
-                        best_25 = c25
-                if best_25 is not None:
-                    out["R0_25_ESPORTS_INPLAY_POSTMAP1_EXACT_EQUIVALENCE_BOX"].append(best_25)
+        # 2. R0_25 (`PCL-094` Inter-Map Forfeit Parity Hardening):
+        # Single-map `Game 2 Winner` resolves `50-50` (`$0.50`) on inter-map / pick-ban forfeiture while
+        # series markets (`-1.5` & `Over 2.5`) award remaining maps (`2-0` or `1-2`), creating a `$0.50` basis hole.
+        # Pairing the TWO series-level contracts after Map 1 (`umaResolutionStatus == "resolved"`) is 100%
+        # forfeit- and suspension-safe: once `W` won Map 1 (`1-0`), `W covers -1.5 (2-0) <=> NOT(Over 2.5 Maps)`
+        # across all played outcomes (`2-0`, `2-1`, `1-2`), all post-Map-1 forfeits, and 14d suspensions (`$0.50+$0.50=$1.00`)!
+        tot25 = map_totals.get(2.5)
+        if is_bo3 and map1_settled_winner and tot25 is not None and map_spreads:
+            fk_25 = f"R0_PM1:{eid}"
+            best_25: Optional[Dict[str, Any]] = None
+            cand_25_specs: List[Tuple[str, List[Dict[str, Any]]]] = []
+            for sp in map_spreads:
+                if abs(sp["line"] - (-1.5)) < 1e-6:
+                    if _team_eq(sp["team"], map1_settled_winner):
+                        # `NO(W -1.5) + NO(Over 2.5)` pays >= $1.00 across `2-0`, `2-1`, `1-2`, 14d `50-50` suspension,
+                        # AND both Gamma forfeit interpretations (`"count as won"` = $1.00; `"<3 games played"` = $2.00)!
+                        cand_25_specs.append(("POSTM1_SERIES_HC_OVER25_PARITY_B", [_eleg(sp, "NO", 0.15), _eleg(tot25, "NO", 0.15)]))
+                    elif _team_eq(sp["opp"], map1_settled_winner):
+                        continue
+            for sub_25, lgs_25 in cand_25_specs:
+                c25 = evaluate_r0_multi_leg_box(
+                    track_id="R0_25_ESPORTS_INPLAY_POSTMAP1_EXACT_EQUIVALENCE_BOX",
+                    sub_engine=sub_25, cluster_id=fk_25, factor_key=fk_25, event_id=eid,
+                    legs_spec=lgs_25, nav_usd=nav_usd, factor_headroom_usd=_hr(fk_25),
+                    allow_maker_anchor=False, allow_inplay=True,
+                    extra_fields={"league": "ESPORTS"},
+                )
+                if _r0_better(c25, best_25):
+                    best_25 = c25
+            if best_25 is not None:
+                out["R0_25_ESPORTS_INPLAY_POSTMAP1_EXACT_EQUIVALENCE_BOX"].append(best_25)
 
     return out
 
@@ -3930,18 +4036,38 @@ def _tennis_player_eq(a: str, b: str) -> bool:
     return fa == fb or fa.startswith(fb) or fb.startswith(fa)
 
 
-def _tennis_retirement_rules_compatible(m_a: Mapping[str, Any], m_b: Mapping[str, Any]) -> bool:
-    """Rejects tennis box legs when explicit descriptions conflict on retirement void vs advance settlement."""
-    da = str(m_a.get("description") or "").strip()
-    db = str(m_b.get("description") or "").strip()
-    if not da or not db:
-        return True
-    ra, rb = bool(_RETIRE_WORD_RE.search(da)), bool(_RETIRE_WORD_RE.search(db))
-    if not (ra or rb):
-        return True
-    va = bool(_RETIRE_VOID_RE.search(da)) if ra else None
-    vb = bool(_RETIRE_VOID_RE.search(db)) if rb else None
-    if va is not None and vb is not None and va != vb:
+def _classify_tennis_retirement_rule(m: Mapping[str, Any]) -> Optional[str]:
+    """
+    Classifies ONLY the mid-match `retire/retirement` sentence(s) of a tennis market (never pre-match
+    `walkover` or `canceled` 50-50 sentences!) into `'VOID_50_50'` or `'ADVANCE_WINS'`, honoring
+    slimmed `_retire_rule` metadata when `description` was stripped.
+    """
+    slim_tag = str(m.get("_retire_rule") or "").strip().upper()
+    if slim_tag in ("VOID_50_50", "ADVANCE_WINS"):
+        return slim_tag
+    desc = str(m.get("description") or "").strip()
+    if not desc:
+        return None
+    for sent in re.split(r"(?<=[.!?])\s+|\n+", desc):
+        sl = sent.lower()
+        if not re.search(r"\bretir(?:e|ed|ement|es)\b", sl):
+            continue
+        if _RETIRE_VOID_RE.search(sent) or re.search(r"\b(?:unequivocally|unconditionally)\s+determined\b", sl):
+            return "VOID_50_50"
+        if re.search(r"\b(?:advanc(?:e|es|ing)|winner|wins)\b", sl):
+            return "ADVANCE_WINS"
+    return None
+
+
+def _tennis_retirement_rules_compatible(m_a: Mapping[str, Any], m_b: Mapping[str, Any], *, require_explicit: bool = False) -> bool:
+    """Rejects tennis box legs when retirement settlement rules conflict (or are missing when `require_explicit=True`)."""
+    ra = _classify_tennis_retirement_rule(m_a)
+    rb = _classify_tennis_retirement_rule(m_b)
+    if require_explicit and (ra is None or rb is None):
+        return False
+    if "ADVANCE_WINS" in (ra, rb) and ra != rb:
+        return False
+    if ra is not None and rb is not None and ra != rb:
         return False
     return True
 
@@ -4084,7 +4210,11 @@ def evaluate_r0_33_tennis_set_dominance_boxes(
 
         for sp in set_spreads:
             ln = float(sp["line"])
-            if match_ml is not None and _tennis_retirement_rules_compatible(match_ml["m"], sp["m"]):
+            # PCL-094: Polymarket Tennis `moneyline` resolves mid-match retirement to the advancing player (`$1/$0`)
+            # whereas `tennis_set_handicap` resolves mid-match Set-1 retirement `50-50` (`$0.50`), paying `$0.50 < $1.00`!
+            # Require explicit, identical retirement rule classification (`require_explicit=True`) before EVER pairing
+            # `Match ML` with `Set Handicap` (fail-closed when descriptions conflict or were stripped without parity).
+            if match_ml is not None and _tennis_retirement_rules_compatible(match_ml["m"], sp["m"], require_explicit=True):
                 a_is_0 = _tennis_player_eq(sp["team"], match_ml["outs"][0])
                 a_is_1 = _tennis_player_eq(sp["team"], match_ml["outs"][1])
                 if a_is_0 != a_is_1:
@@ -4093,11 +4223,9 @@ def evaluate_r0_33_tennis_set_dominance_boxes(
                         if not _tennis_player_eq(sp["opp"], opp_exp):
                             continue
                     if ln <= -1.5 + 1e-6:
-                        # A -1.5 (or -2.5) subset A Match Winner => YES(A ML) + NO(A -k.5) >= $1.00
                         legs_m = [_tleg(match_ml, "YES" if a_is_0 else "NO"), _tleg(sp, "NO")]
                         sub_tag = "TENNIS_MATCH_DOM_SET_HANDICAP"
                     else:
-                        # NO(A +1.5/+2.5) == B -1.5/-2.5 subset B Match Winner => YES(B ML) + YES(A +k.5) >= $1.00
                         legs_m = [_tleg(match_ml, "NO" if a_is_0 else "YES"), _tleg(sp, "YES")]
                         sub_tag = "TENNIS_MATCH_DOM_PLUS_SET_HANDICAP"
                     cand = evaluate_r0_multi_leg_box(
@@ -4190,7 +4318,7 @@ def evaluate_r0_34_soccer_dc_and_clean_sheet_boxes(
             continue
         eid = str(pair.get("event_id") or pair.get("id") or pair.get("ml_event_id") or "").strip()
         title = str(pair.get("title") or "")
-        if not eid or _SUBPERIOD_BAD_RE.search(title) or _SOCCER_NON_90M_BAD_RE.search(title):
+        if not eid or _SUBPERIOD_BAD_RE.search(title) or _SOCCER_NON_90M_BAD_RE.search(title) or _SOCCER_FRIENDLY_BAD_RE.search(title):
             continue
         gs_ts = _sf(pair.get("game_start_ts"), 0.0)
         if gs_ts <= 0.0 or (gs_ts - float(now_ts)) < 180.0:
@@ -4340,25 +4468,27 @@ def evaluate_r0_34_soccer_dc_and_clean_sheet_boxes(
             if _r0_better(c, best):
                 best = c
 
-        # 1. Double Chance exact equivalence
-        for dc_key, opp_ml, sub_nm in (
-            ("1X", ml_away, "SOCCER_DC_1X_VS_AWAY_PARITY"),
-            ("X2", ml_home, "SOCCER_DC_X2_VS_HOME_PARITY"),
-            ("12", ml_draw, "SOCCER_DC_12_VS_DRAW_PARITY"),
-        ):
-            dc_r = dc_rows.get(dc_key)
-            _try_pair(dc_r, "YES", opp_ml, "YES", sub_nm)
-            _try_pair(dc_r, "NO", opp_ml, "NO", sub_nm)
+        # 1. Double Chance exact equivalence (`PCL-094` Cancellation/Postponement Parity Hardening):
+        # On match cancellation/postponement, 3-way NegRisk `1X2` resolves `Home=NO`, `Away=NO`, `Draw=YES`,
+        # whereas 2-way `Double Chance` resolves `50-50` (`$0.50`). Fail closed unless all 3 `1X2` legs exist & `Draw < 0.52`.
+        if _has_healthy_three_way_soccer_ml(ml_home, ml_draw, ml_away):
+            _try_pair(dc_rows.get("1X"), "NO", ml_away, "NO", "SOCCER_DC_1X_VS_AWAY_PARITY")
+            _try_pair(dc_rows.get("X2"), "NO", ml_home, "NO", "SOCCER_DC_X2_VS_HOME_PARITY")
+            _try_pair(dc_rows.get("12"), "YES", ml_draw, "YES", "SOCCER_DC_12_VS_DRAW_PARITY")
 
-        # 2. Clean Sheet exact equivalence vs opponent team total Over 0.5
-        _try_pair(cs_home, "YES", tt_away_05, "YES", "SOCCER_CS_VS_OPP_O05_PARITY")
-        _try_pair(cs_home, "NO", tt_away_05, "NO", "SOCCER_CS_VS_OPP_O05_PARITY")
-        _try_pair(cs_away, "YES", tt_home_05, "YES", "SOCCER_CS_VS_OPP_O05_PARITY")
-        _try_pair(cs_away, "NO", tt_home_05, "NO", "SOCCER_CS_VS_OPP_O05_PARITY")
+        # 2. Clean Sheet exact equivalence vs opponent team total Over 0.5 (`B1`: require identical awarded-forfeit rule!)
+        if cs_home is not None and tt_away_05 is not None and _soccer_abandon_award_rules_compatible(cs_home["m"], tt_away_05["m"]):
+            _try_pair(cs_home, "YES", tt_away_05, "YES", "SOCCER_CS_VS_OPP_O05_PARITY")
+            _try_pair(cs_home, "NO", tt_away_05, "NO", "SOCCER_CS_VS_OPP_O05_PARITY")
+        if cs_away is not None and tt_home_05 is not None and _soccer_abandon_award_rules_compatible(cs_away["m"], tt_home_05["m"]):
+            _try_pair(cs_away, "YES", tt_home_05, "YES", "SOCCER_CS_VS_OPP_O05_PARITY")
+            _try_pair(cs_away, "NO", tt_home_05, "NO", "SOCCER_CS_VS_OPP_O05_PARITY")
 
-        # 3. Clean Sheet vs BTTS mutual exclusion (`NO(BTTS) + NO(CS) >= $1.00`)
-        _try_pair(btts_row, "NO", cs_home, "NO", "SOCCER_BTTS_DISJOINT_CLEAN_SHEET")
-        _try_pair(btts_row, "NO", cs_away, "NO", "SOCCER_BTTS_DISJOINT_CLEAN_SHEET")
+        # 3. Clean Sheet vs BTTS mutual exclusion (`NO(BTTS) + NO(CS) >= $1.00`; `B1`: require identical awarded-forfeit rule!)
+        if btts_row is not None and cs_home is not None and _soccer_abandon_award_rules_compatible(btts_row["m"], cs_home["m"]):
+            _try_pair(btts_row, "NO", cs_home, "NO", "SOCCER_BTTS_DISJOINT_CLEAN_SHEET")
+        if btts_row is not None and cs_away is not None and _soccer_abandon_award_rules_compatible(btts_row["m"], cs_away["m"]):
+            _try_pair(btts_row, "NO", cs_away, "NO", "SOCCER_BTTS_DISJOINT_CLEAN_SHEET")
 
         # 4. Match Under 0.5 (`0-0`) subset Clean Sheet (`YES(Match O0.5) + YES(CS) >= $1.00`)
         _try_pair(match_o05, "YES", cs_home, "YES", "SOCCER_U05_IMPLIES_CLEAN_SHEET")

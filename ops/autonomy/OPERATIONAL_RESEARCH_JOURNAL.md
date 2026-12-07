@@ -1,6 +1,6 @@
 # DOMINUS — Persistent Operational & Research Journal (`OPERATIONAL_RESEARCH_JOURNAL.md`)
 
-**Updated UTC:** `2026-12-07T19:09:59.630640+00:00` | **Latest Entry:** `JRN-0011` (`6h_autonomy_cycle`) | **Git HEAD:** `4b09ff7`  
+**Updated UTC:** `2026-12-07T21:28:42.299717+00:00` | **Latest Entry:** `JRN-0012` (`6h_autonomy_cycle`) | **Git HEAD:** `e52e22e`  
 **JSON Backing Store:** `ops/autonomy/state/operational_research_journal.json`
 
 > [!IMPORTANT]
@@ -11,8 +11,8 @@
 ## SYSTEM HEALTH
 
 - **24/7 Production Services Verified (`kraken-finland`):** `True`
-- **Monitor Heartbeat Status (`1m`):** `OK` at `2026-12-07T16:37:12.199214+00:00` | **Accounting OK:** `True`
-- **CLOB REST RTT / Hot-Loop Latency (`p50` / `p95`):** `104.86 ms` | `79.44 ms / 453.52 ms`
+- **Monitor Heartbeat Status (`1m`):** `OK` at `2026-12-07T21:28:14.968372+00:00` | **Accounting OK:** `True`
+- **CLOB REST RTT / Hot-Loop Latency (`p50` / `p95`):** `207.1 ms` | `78.07 ms / 394.93 ms`
 - **Relayer V2 Daily Quota Used:** `0 / 100`
 - **PAA Heartbeats Tracked:** `3` (`director=N/A`, `monitor=N/A`)
 - **Linux User Systemd Services & Timers (`1m`, `2m`, `5m`, `15m`, `1h`, `2h`, `6h`, `24h`, `7d`):**
@@ -40,7 +40,7 @@
 ## BUGS DISCOVERED
 
 - **Monitor Anomalies (`0`):** `NONE`
-- **`D1` Probation Breaker Tripped:** `True` (`D1_PROBATION_BREAKER_TRIPPED:POST_RESET_LOSS_COUNT:losses=2/2:net=-1.59:rst=1796146500`) | **Forensic Audit Stats:** `{"profits_skipped": 579, "expected_losses_ok": 137, "bugs_fixed_and_redeployed": 46, "total_redeployments": 73, "param_wfo_queued": 1}`
+- **`D1` Probation Breaker Tripped:** `True` (`D1_PROBATION_BREAKER_TRIPPED:POST_RESET_LOSS_COUNT:losses=2/2:net=-1.59:rst=1796146500`) | **Forensic Audit Stats:** `{"profits_skipped": 620, "expected_losses_ok": 139, "bugs_fixed_and_redeployed": 47, "total_redeployments": 73, "param_wfo_queued": 1}`
 - **[RESOLVED/HISTORICAL — was CRITICAL] `SERVICE_HEALTH:INACTIVE_USER_UNITS:polymarket-shadow-rewards-arena.service`** (2026-12-04T06:24:09.725343+00:00): Inactive production user systemd units detected: ['polymarket-shadow-rewards-arena.service'] *(retired unit)*
 - **[RESOLVED/HISTORICAL — was HIGH] `CAPITAL_LOCKUP:RELAYER_QUOTA:LP2A_LIVE_6367372_1794799546`** (2026-11-16T11:13:11.905858+00:00): Complete-set LP2A_LIVE_6367372_1794799546 ($50.00) awaiting Relayer V2 quota reset (12.8h remaining) *(position closed/settled)*
 
@@ -51,43 +51,43 @@
 ### 1. Realized On-Chain Cash Performance (`is_real_money = True`)
 | Metric | Verified Value | Notes |
 | :--- | :---: | :--- |
-| **Free Wallet Cash (`pUSD + USDC.e`)** | **`$147.265178`** | On-chain Safe `0x013A2474454fBd8738cff6a7f204eF1bc377F4e9` |
+| **Free Wallet Cash (`pUSD + USDC.e`)** | **`$132.331978`** | On-chain Safe `0x013A2474454fBd8738cff6a7f204eF1bc377F4e9` |
 | **Operating Equity Tier** | **`HYPER_GROWTH`** | `SCALE` resumes at `>= $250.00` NAV |
-| **All-Time Verified Realized Trading PnL (`731` closed)** | **`$-232.7242`** | Includes pre-lock (`-$72.39`) & post-lock (`-$162.79`) |
+| **All-Time Verified Realized Trading PnL (`740` closed)** | **`$-237.7468`** | Includes pre-lock (`-$72.39`) & post-lock (`-$162.79`) |
 | **Official LP Rewards Realized** | **`$+39.9617`** | From `lp_rewards_ledger.json` |
-| **Total Verified Realized PnL (Incl. LP Rewards)** | **`$-192.7625`** | All-time realized trading + LP rewards |
-| **Cashflow-Reconciled Post-Lock Net PnL** | **`$-126.3043`** | `Mark-to-Bid NAV - Contributed Basis ($297.74)` |
-| **Ledger-vs-Cash Reconciliation Gap** | **`$-66.4582`** | Decomposes into pre-lock losses (`-$72.39`) + open MTB flip (`+$27.36..+$27.69`) + post-11-16 residual (`-$13.70`) |
-| **Total Realized Fees Paid** | **`$17.6211`** | Historical `GTRN_*` closed rows omitted fee fields prior to M2 fee persistence fix |
-| **Drawdown from High-Water Mark** | **`$-131.5788`** | Never masked or excluded |
+| **Total Verified Realized PnL (Incl. LP Rewards)** | **`$-197.7851`** | All-time realized trading + LP rewards |
+| **Cashflow-Reconciled Post-Lock Net PnL** | **`$-124.5264`** | `Mark-to-Bid NAV - Contributed Basis ($297.74)` |
+| **Ledger-vs-Cash Reconciliation Gap** | **`$-73.2587`** | Decomposes into pre-lock losses (`-$72.39`) + open MTB flip (`+$27.36..+$27.69`) + post-11-16 residual (`-$13.70`) |
+| **Total Realized Fees Paid** | **`$17.6842`** | Historical `GTRN_*` closed rows omitted fee fields prior to M2 fee persistence fix |
+| **Drawdown from High-Water Mark** | **`$-129.8009`** | Never masked or excluded |
 
 ### 2. Unrealized Open Position Marks (`is_real_money = True`, NOT Realized Cash)
-- **Active Open Positions:** `12` | **Open Cost Basis:** `$43.9436`
-- **Mark-to-Bid Liquidation NAV:** `$171.4357` | **Book Equity:** `$191.2088`
-- **Unrealized PnL (Mark-to-Bid):** `$-19.7731`
+- **Active Open Positions:** `12` | **Open Cost Basis:** `$53.8542`
+- **Mark-to-Bid Liquidation NAV:** `$173.2136` | **Book Equity:** `$186.1862`
+- **Unrealized PnL (Mark-to-Bid):** `$-12.9726`
 
 ### 3. Strictly Segregated Simulated & Shadow Benchmarks (`is_real_money = False`, Non-Cash)
-- **`alpha124` Zero-Loss `T1000` Shadow:** `$+353.23` (`177W / 0L`, virtual non-cash)
-- **`barbell_shadow_arena` (`$1,000` virtual NAV):** `cycles=5887`, `uptime_hours=203.99`, `auto_grad_barbell_status=None`, `ready_tracks=None`
+- **`alpha124` Zero-Loss `T1000` Shadow:** `$+357.02` (`178W / 0L`, virtual non-cash)
+- **`barbell_shadow_arena` (`$1,000` virtual NAV):** `cycles=5941`, `uptime_hours=208.85`, `auto_grad_barbell_status=None`, `ready_tracks=None`
 - **Paper OOS Validation Benchmark:** `$+2057.23` (`is_real_money = False`)
 
 ---
 
 ## OPTIMIZATION
 
-- **Last Completed Orchestrator Cycle:** `CYCLE-0025` | **Latest 6h QA:** `mode=SWAPLESS_SMOKE_CHECK`, `passed=True`
+- **Last Completed Orchestrator Cycle:** `CYCLE-0026` | **Latest 6h QA:** `mode=SWAPLESS_SMOKE_CHECK`, `passed=True`
 - **Top Ranked Backlog Items (`IMPROVEMENT_BACKLOG.md`):**
 
 | Rank | ID | Regime | Status | Score | Est. Net EV | Objective |
 | :---: | :--- | :---: | :--- | :---: | :---: | :--- |
-| 1 | `OPT-018` | `R0` | `CHECKPOINTED` | 4.9500 | `+$1.65/d` | Shadow-to-Live Graduation & Prod Merge for Winning Domain A LP_2A Profile (16_A1/17_A2/13_Q2: Adjusted Mid + Tightened UB + $5+ Discovery + Behind-L1 Recenter/Upsize + Expanded Jump Filter) |
-| 2 | `OPT-019` | `R1` | `CHECKPOINTED` | 2.4000 | `+$2.00/d` | Domain B Active Maker Rebates 48h Auto-Graduation Gate (24_B3 2h Passive/MERGE + 18_B1/19_B2: politics_elections_fees + pre-game sports_fees_v3 ONLY) -> $20->$40 Canary OR Permanent Retirement |
-| 3 | `OPT-006` | `R1` | `CHECKPOINTED` | 0.2044 | `+$0.45/d` | Stage G 168h Cross-Venue Read-Only Shadow Completion & Ontario-Compliant Venue Fee/Slippage Audit (ForecastEx / STX) |
-| 4 | `OPT-016` | `R0` | `VERIFIED_COMPLETE` | 6.2075 | `+$3.15/d` | Eliminate 13s-20s Maker self-cancel & repeg poisoning, Recorder TCP backpressure stalls, and HTM best_bid SCALE tier drop (PCL-017) |
-| 5 | `OPT-017` | `R0` | `VERIFIED_COMPLETE` | 5.3078 | `+$2.85/d` | Owner-Authorized Multi-Sleeve R0 & <=5% NAV Guarded R1 Fleet Activation (S2 TWAP Lock, SP1/SP3/SP4/N1/FED1/LP1 2-Leg Boxes, Multi-Slate NR_M1/NR2 Convert, SP2 Endgame, B2 Barrier NO & Hedged MKR_REWARD_COMPLETE_SET_SHIELD — PCL-018) |
-| 6 | `OPT-002` | `R0` | `VERIFIED_COMPLETE` | 5.1677 | `+$3.07/d` | Promote Synced v10.0 R0 Bundle (CAL1/COND1 Allowlist + Persistent 45/100 Relayer Quota Guard + Full KMIA Unblock) to kraken-finland |
-| 7 | `OPT-009` | `R0` | `VERIFIED_COMPLETE` | 5.0457 | `+$2.85/d` | Remove Noisy Shadow Grad-8 Blockade on Verified R0 & MOOV2 Post-Clinch Sleeves (BOND2, MKR_LOCK1, D1, C1, CAL1, COND1, NR2) |
-| 8 | `OPT-015` | `R0` | `VERIFIED_COMPLETE` | 4.8668 | `+$2.65/d` | Pure-R0 Fill-Frequency & Book-Presence Upgrade (Elastic D1 Unwind-Depth Down-Snapping, 0.01-Tick/Ample-Cash SLL Queue Persistence, Authorized Re-Peg Stalk Exemption & Integer oo_state UMA Fast-Seasoning) |
+| 1 | `OPT-016` | `R0` | `VERIFIED_COMPLETE` | 6.2075 | `+$3.15/d` | Eliminate 13s-20s Maker self-cancel & repeg poisoning, Recorder TCP backpressure stalls, and HTM best_bid SCALE tier drop (PCL-017) |
+| 2 | `OPT-017` | `R0` | `VERIFIED_COMPLETE` | 5.3078 | `+$2.85/d` | Owner-Authorized Multi-Sleeve R0 & <=5% NAV Guarded R1 Fleet Activation (S2 TWAP Lock, SP1/SP3/SP4/N1/FED1/LP1 2-Leg Boxes, Multi-Slate NR_M1/NR2 Convert, SP2 Endgame, B2 Barrier NO & Hedged MKR_REWARD_COMPLETE_SET_SHIELD — PCL-018) |
+| 3 | `OPT-002` | `R0` | `VERIFIED_COMPLETE` | 5.1677 | `+$3.07/d` | Promote Synced v10.0 R0 Bundle (CAL1/COND1 Allowlist + Persistent 45/100 Relayer Quota Guard + Full KMIA Unblock) to kraken-finland |
+| 4 | `OPT-009` | `R0` | `VERIFIED_COMPLETE` | 5.0457 | `+$2.85/d` | Remove Noisy Shadow Grad-8 Blockade on Verified R0 & MOOV2 Post-Clinch Sleeves (BOND2, MKR_LOCK1, D1, C1, CAL1, COND1, NR2) |
+| 5 | `OPT-018` | `R0` | `RETIRED_BY_OWNER` | 4.9500 | `+$1.65/d` | Shadow-to-Live Graduation & Prod Merge for Winning Domain A LP_2A Profile (16_A1/17_A2/13_Q2: Adjusted Mid + Tightened UB + $5+ Discovery + Behind-L1 Recenter/Upsize + Expanded Jump Filter) |
+| 6 | `OPT-015` | `R0` | `VERIFIED_COMPLETE` | 4.8668 | `+$2.65/d` | Pure-R0 Fill-Frequency & Book-Presence Upgrade (Elastic D1 Unwind-Depth Down-Snapping, 0.01-Tick/Ample-Cash SLL Queue Persistence, Authorized Re-Peg Stalk Exemption & Integer oo_state UMA Fast-Seasoning) |
+| 7 | `OPT-011` | `R0` | `VERIFIED_COMPLETE` | 3.1799 | `+$2.20/d` | Break 99.4% V2 Taker-Fee Wall via Inventory-Backed postOnly Maker Completion + Exact V2 Haircut 1,200-Token 10s-12s WS Pair Hydration |
+| 8 | `EVT-687639` | `INFRA` | `VERIFIED_COMPLETE` | 3.0524 | `+$3.99/d` | Inactive production user systemd units detected: ['polymarket-shadow-rewards-arena.service'] |
 
 ---
 
@@ -101,11 +101,12 @@
 ## TRADING READINESS
 
 - **Verdict:** **`LIVE`** *(Allowed values: `LIVE`, `SHADOW ONLY`, `NO-GO`)*
-- **Rationale:** Operating mode RISKLESS_PAA (HYPER_GROWTH); NAV(MTB)=$171.44 > floor $30.00; no master stop, kill switch, risk halt, or accounting safeguard; monitor=OK
+- **Rationale:** Operating mode RISKLESS_PAA (HYPER_GROWTH); NAV(MTB)=$173.21 > floor $30.00; no master stop, kill switch, risk halt, or accounting safeguard; monitor=OK
 
 ### Recent Timestamped Journal Entries
 | Entry | Timestamp UTC | Cadence | Readiness | NAV (MTB) | Realized PnL | Shadow T1000 (Sim) | Note |
 | :--- | :--- | :--- | :---: | :---: | :---: | :---: | :--- |
+| `JRN-0012` | `2026-12-07T21:28:42.299717+00:00` | `6h_autonomy_cycle` | **`LIVE`** | `$173.21` | `$-237.75` | `$+357.02` (sim) | PCL-094 deployed (80/80 Tier-0 QA + Challenger B1-B5/W1-W4 verified): sealed R0_22/R0_34/R0_33/R0_25 void/retirement/forfeit asymmetries, fixed T4C less-than (mkt=7561343) & Wave-7 T8A-T8D Scenario Wall routing (James Kent Trotter), unlocked 0-HTTP R0_35 prop ladders & T8C 10d breadth-first 3-way EU soccer hydration; entering 48h-72h live harvester FIFO freeze |
 | `JRN-0011` | `2026-12-07T19:09:59.630640+00:00` | `6h_autonomy_cycle` | **`LIVE`** | `$171.44` | `$-232.72` | `$+353.23` (sim) | PCL-090: Owner-authorized T5H 3.0% tightening, T5B sub-engine Purged-WFO clip-weight split (Esports 6.8% vs Sports/Macro/Props 3.0%), and Antigravity 2.0 config.json sidecar status sync |
 | `JRN-0010` | `2026-12-07T16:37:58.924046+00:00` | `6h_autonomy_cycle` | **`LIVE`** | `$171.44` | `$-232.72` | `$+353.23` (sim) | PCL-089: fix post-only SELL exit HTTP 400 crosses-book dynamic tick/options reprice, T4G p_yes_fair complement anti-churn, and Wave-6 R0 Soccer/Totals/UFC/zero-ask/zero-fee bugs (34/34 targeted + 75/75 local QA gate + 5 live R0_26 UFC OOS candidates) |
 | `JRN-0009` | `2026-12-07T10:58:42.178076+00:00` | `6h_autonomy_cycle` | **`LIVE`** | `$168.23` | `$-221.41` | `$+353.23` (sim) | PCL-086: Hardened live graduated executor (in-place RESTING_TP_TTL_RENEWED via tp_ttl_renewed_ts + T3E 0.001 eff_tk, side-isolated _grad_tourn_buried_backoff, sub-5sh partial-TP slot exemption + Phase 1 umaResolutionStatus persistence) & barbell_shadow_arena.py T5B/T7E filters (KALSHI_WEATHER_0FEE_MAKER + resting quote purge, >14.5d Macro cap, >=250bps US Sports maker floor, UPDOWN_INTRADAY_BS_DRIFT pause) + test_pcl069/072 offline Gamma isolation; LOCAL_QA_GATE_OK 72/72, PermissionGate (True, []), deploy --check 0/462 diffs, ALL_GOOD on kraken-finland. |

@@ -3157,10 +3157,19 @@ _NON_WEATHER_4CHAR_WORDS = frozenset({
     "KXNB", "KXNH", "KXNF", "KXCP", "KXFE", "KXCF", "KXWT", "KXML", "KILT", "KISS", "KITE",
 })
 _NON_R0_Q_UP_RE = re.compile(
-    r"(?:\b(?:ABOVE|OVER|REACH|HIT|TOUCH|EXCEED|AT\s+OR\s+ABOVE|HIGHER\s+THAN|RISE\s+TO|SURPASS|BREAK\s+ABOVE|HIKE|RAISE|HAWKISH)\b|↑|\(HIGH\)|>=|>)"
+    r"(?:\b(?:NO|NOT)\s+(?:BE\s+)?(?:LESS|FEWER|LOWER)\s+THAN\b"
+    r"|(?<!\bNO )(?<!\bNOT )(?<!\bNOT BE )\b(?:ABOVE|OVER|REACH|HIT|TOUCH|EXCEED|AT\s+OR\s+ABOVE|HIGHER\s+THAN|GREATER\s+THAN|MORE\s+THAN|AT\s+LEAST|RISE\s+TO|SURPASS|BREAK\s+ABOVE|HIKE|RAISE|HAWKISH)\b"
+    r"|↑|\(HIGH\)|>=|>)"
 )
 _NON_R0_Q_DOWN_RE = re.compile(
-    r"(?:\b(?:BELOW|UNDER|DIP|DROP\s+TO|FALL\s+TO|LOWER\s+THAN|AT\s+OR\s+BELOW|CUT|DOVISH)\b|↓|\(LOW\)|<=|<)"
+    r"(?:\b(?:NO|NOT)\s+(?:BE\s+)?(?:MORE|GREATER|HIGHER)\s+THAN\b"
+    r"|(?<!\bNO )(?<!\bNOT )(?<!\bNOT BE )\b(?:BELOW|UNDER|DIP|DROP\s+TO|FALL\s+TO|LOWER\s+THAN|LESS\s+THAN|FEWER\s+THAN|AT\s+MOST|AT\s+OR\s+BELOW|CUT|DOVISH)\b"
+    r"|↓|\(LOW\)|<=|<)"
+)
+_NON_R0_Q_GEN_NEG_RE = re.compile(
+    r"(?:\b(?:NEVER|WITHOUT|FAIL(?:S|ED|ING)?\s+TO)\b"
+    r"|\b(?:NO|NOT)\s+(?:BE\s+)?(?!MORE\s+THAN\b|GREATER\s+THAN\b|HIGHER\s+THAN\b|LESS\s+THAN\b|FEWER\s+THAN\b|LOWER\s+THAN\b)"
+    r"(?:ABOVE|OVER|BELOW|UNDER|REACH|HIT|TOUCH|EXCEED|AT\s+LEAST|AT\s+MOST|AT\s+OR\s+ABOVE|AT\s+OR\s+BELOW|DIP|DROP|FALL|RISE|SURPASS|BREAK|HIKE|RAISE|CUT)\b)"
 )
 
 
@@ -3321,22 +3330,48 @@ def resolve_non_r0_macro_factor_direction(
             "T7A_ESPORTS_LIVE_MAP1_AND_SERIES_TRIANGLE_RV",
             "T7B_SPORTS_HALFTIME_AND_TEAM_TOTAL_TREE_RV",
             "T7C_KALSHI_EXTENDED_PROPS_1H_AND_EU_SOCCER_ORACLE",
+            "T8A_KALSHI_EXTENDED_ESPORTS_ORACLE",
+            "T8B_KALSHI_TENNIS_SHARP_ORACLE",
+            "T8C_KALSHI_EU_SOCCER_EXTENDED_AND_3WAY_ORACLE",
+            "T8D_TENNIS_HANDICAP_BO5_AND_POSTSET1_TREE_RV",
         }
         or sl_u.startswith((
             "BARBELL_T2B", "BARBELL_T4G", "BARBELL_T5C", "BARBELL_T5H",
             "BARBELL_T4E", "BARBELL_T4F", "BARBELL_T6A", "BARBELL_T6D",
             "BARBELL_T7A", "BARBELL_T7B", "BARBELL_T7C",
+            "BARBELL_T8A", "BARBELL_T8B", "BARBELL_T8C", "BARBELL_T8D",
         ))
-        or bool(rec.get("sport") or rec.get("sport_tag") or rec.get("espn_event_id"))
-        or fk_u.startswith(("SPORT:", "ESPORT:", "SOCCER_DC:", "ML_SPR:", "KEXT:"))
-        or cl_u.startswith(("SPORT:", "ESPORT:", "SOCCER_DC:", "ML_SPR:", "ESP_LIVE:", "SUB_TREE:", "KEXT:"))
+        or bool(rec.get("sport") or rec.get("sport_tag") or rec.get("espn_event_id") or rec.get("tour"))
+        or fk_u.startswith(("SPORT:", "ESPORT:", "SOCCER:", "SOCCER_DC:", "ML_SPR:", "KEXT:", "KCOD:", "KMAP:", "KSPR_ESP:", "KTEN:", "KTEN_SET:", "KSOC3:", "KSOC_EXT:", "TEN_TREE:", "TENNIS:"))
+        or cl_u.startswith(("SPORT:", "ESPORT:", "SOCCER:", "SOCCER_DC:", "ML_SPR:", "ESP_LIVE:", "SUB_TREE:", "KEXT:", "KCOD:", "KMAP:", "KSPR_ESP:", "KTEN:", "KTEN_SET:", "KSOC3:", "KSOC_EXT:", "TEN_TREE:", "TENNIS:"))
     )
     if _is_sports:
-        _sport_toks = ("NCAAB", "NCAAW", "NBA", "NFL", "NHL", "CFB", "MLB", "EPL", "UCL", "LALIGA", "SERIEA", "BUNDESLIGA", "SOCCER", "CS2", "LOL", "DOTA", "VALORANT", "ESPORTS")
-        league = str(rec.get("sport") or rec.get("sport_tag") or rec.get("league") or "").strip().upper()
-        if not league and (tr_u == "T6A_SOCCER_DIXON_COLES_3WAY_TREE_RV" or sl_u.startswith("BARBELL_T6A") or fk_u.startswith("SOCCER_DC:")):
+        _sport_toks = (
+            "NCAAB", "NCAAW", "NBA", "NFL", "NHL", "CFB", "MLB",
+            "EPL", "UCL", "UEL", "LALIGA", "SERIEA", "BUNDESLIGA", "LIGUE1", "SOCCER",
+            "TENNIS", "ATP", "WTA",
+            "CS2", "LOL", "DOTA2", "DOTA", "VALORANT", "COD", "ESPORTS",
+        )
+        league = str(rec.get("sport") or rec.get("sport_tag") or rec.get("league") or rec.get("game") or rec.get("tour") or "").strip().upper()
+        if league == "ATP_CH":
+            league = "TENNIS"
+        if not league and (
+            tr_u in {"T6A_SOCCER_DIXON_COLES_3WAY_TREE_RV", "T8C_KALSHI_EU_SOCCER_EXTENDED_AND_3WAY_ORACLE"}
+            or sl_u.startswith(("BARBELL_T6A", "BARBELL_T8C"))
+            or fk_u.startswith(("SOCCER:", "SOCCER_DC:", "KSOC3:", "KSOC_EXT:"))
+        ):
             league = "SOCCER"
-        if not league and (tr_u == "T7A_ESPORTS_LIVE_MAP1_AND_SERIES_TRIANGLE_RV" or sl_u.startswith("BARBELL_T7A") or cl_u.startswith("ESP_LIVE:")):
+        if not league and (
+            tr_u in {"T8B_KALSHI_TENNIS_SHARP_ORACLE", "T8D_TENNIS_HANDICAP_BO5_AND_POSTSET1_TREE_RV"}
+            or sl_u.startswith(("BARBELL_T8B", "BARBELL_T8D"))
+            or fk_u.startswith(("KTEN:", "KTEN_SET:", "TEN_TREE:", "TENNIS:"))
+        ):
+            league = "TENNIS"
+        if not league and (
+            tr_u in {"T7A_ESPORTS_LIVE_MAP1_AND_SERIES_TRIANGLE_RV", "T8A_KALSHI_EXTENDED_ESPORTS_ORACLE"}
+            or sl_u.startswith(("BARBELL_T7A", "BARBELL_T8A"))
+            or cl_u.startswith(("ESP_LIVE:", "KCOD:", "KMAP:", "KSPR_ESP:"))
+        ):
             league = "ESPORTS"
         if not league:
             _ast_sp = str(rec.get("asset") or "").strip().upper()
@@ -3385,13 +3420,16 @@ def resolve_non_r0_macro_factor_direction(
         or bool(re.search(r"\b(FED|FOMC|SOFR|CPI|PCE|INFLATION|RATE\s+CUT|RATE\s+HIKE|TREASURY|INTEREST\s+RATE)\b", all_txt_u))
     )
     if _is_rates:
-        _up_m = bool(_NON_R0_Q_UP_RE.search(all_txt_u))
-        _dn_m = bool(_NON_R0_Q_DOWN_RE.search(all_txt_u))
+        _q_norm_m = " ".join(q_txt.upper().split())
+        _all_norm_m = " ".join(all_txt_u.split())
+        _neg_m = bool(_NON_R0_Q_GEN_NEG_RE.search(_q_norm_m))
+        _up_m = (not _neg_m) and bool(_NON_R0_Q_UP_RE.search(_all_norm_m))
+        _dn_m = (not _neg_m) and bool(_NON_R0_Q_DOWN_RE.search(_all_norm_m))
         if _up_m and not _dn_m and raw_side in {"YES", "NO"}:
             return "RATES_MACRO", _flip_macro_dir_for_side("UP", raw_side)
         if _dn_m and not _up_m and raw_side in {"YES", "NO"}:
             return "RATES_MACRO", _flip_macro_dir_for_side("DOWN", raw_side)
-        if raw_side in {"YES", "NO"}:
+        if not _neg_m and raw_side in {"YES", "NO"}:
             return "RATES_MACRO", raw_side
         return "RATES_MACRO", "UNKNOWN"
 
@@ -3454,12 +3492,14 @@ def resolve_non_r0_macro_factor_direction(
                 if t_cln:
                     q_dir = _normalize_b2_barrier_direction(_b3_pdir_nr0(t_cln))
         if not q_dir and not _has_range_strikes and not _has_between_q:
-            _up_q = bool(_NON_R0_Q_UP_RE.search(q_txt.upper()))
-            _dn_q = bool(_NON_R0_Q_DOWN_RE.search(q_txt.upper()))
-            if _up_q and not _dn_q:
-                q_dir = "UP"
-            elif _dn_q and not _up_q:
-                q_dir = "DOWN"
+            _qu_nr0 = " ".join(q_txt.upper().split())
+            if not _NON_R0_Q_GEN_NEG_RE.search(_qu_nr0):
+                _up_q = bool(_NON_R0_Q_UP_RE.search(_qu_nr0))
+                _dn_q = bool(_NON_R0_Q_DOWN_RE.search(_qu_nr0))
+                if _up_q and not _dn_q:
+                    q_dir = "UP"
+                elif _dn_q and not _up_q:
+                    q_dir = "DOWN"
 
         _is_range_mkt = bool(
             _has_range_strikes
@@ -3485,7 +3525,7 @@ def resolve_non_r0_macro_factor_direction(
 
 
 _SPORTS_ESPORTS_LEAGUES: frozenset[str] = frozenset(
-    {"CS2", "LOL", "DOTA", "DOTA2", "VALORANT", "ESPORTS"}
+    {"CS2", "LOL", "DOTA", "DOTA2", "VALORANT", "COD", "ESPORTS"}
 )
 _SPORTS_GENERIC_OUTCOMES: frozenset[str] = frozenset(
     {"", "YES", "NO", "OVER", "UNDER", "DRAW", "TIE", "UNKNOWN", "NONE", "NULL", "EVEN", "ODD"}

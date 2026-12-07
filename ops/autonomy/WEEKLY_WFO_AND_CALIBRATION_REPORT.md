@@ -50,7 +50,7 @@
 | `BARBELL_T3E_METAR_LOCK` | **LIVE** | `2W/0L` (`1`) | `+$0.51` | `2W/0L` (`+$0.51`) | `n<2` | `--` | `3W/0L`, `2/20`, `+$13.72`, `PF >=99`, `BSS +0.979` | Small `N` |
 | `MKR_LOCK1_POST_CLINCH` | **LIVE** | `3W/0L` (`3`) | `+$0.05` | `2W/0L` (`+$0.04`) | `[+$0.03, +$0.06]` | `+$0.03` | Core `R0` maker (n/a) | OK |
 | `BARBELL_T5B_KALSHI_MACRO_MKR` | **LIVE** | `31W/9L` (`29`) | **`-$8.06`** | `30W/9L` (`-$8.12`) | `[-$47.74, +$26.77]` | `-$19.08` | `6W/15L`, `17/20`, `-$174.94`, `PF 0.19` (`FAIL_DD`) | **See split below** |
-| `B2_BARRIER_NO_LOCK` | **LIVE (`R1`)** | `35W/3L` (`38`) | **`-$12.90`** | `9W/3L` (`-$17.35`) | `[-$37.97, +$6.94]` | `-$13.24` | Core guarded `R1` (n/a) | **REVIEW (`N=38`, neg EV)** |
+| `B2_BARRIER_NO_LOCK` | PAUSED (`paused_riskless_sleeves`) | `35W/3L` (`38`) | **`-$12.90`** | `9W/3L` (`-$17.35`) | `[-$37.97, +$6.94]` | `-$13.24` | Core guarded `R1` (n/a) | Keep paused (`N=38`, neg EV) |
 | `BARBELL_T4B_CONVEXITY_RV` | PAUSED | `2W/3L` (`3`) | `-$3.86` | `2W/3L` (`-$3.86`) | `[-$6.88, -$1.80]` | `-$3.26` | `9W/1L`, `10/20`, `+$386.33`, `PF 27.96` | Keep paused (huge live-vs-shadow gap) |
 | `BARBELL_T2B_SPORTS_SHARP` | PAUSED | `0W/1L` (`1`) | `-$8.55` | `0W/1L` (`-$8.55`) | `n<2` | `--` | `5W/4L`, `9/25`, `-$6.77`, `PF 0.89` | Keep paused |
 | `D1_SAME_ORACLE_DOMINANCE_BOX` | PAUSED | `4W/8L` (`9`) | `-$34.65` | `0W/3L` (`-$3.46`) | `[-$73.81, -$2.30]` | `-$36.48` | Core `D1` (paused `PCL-049`) | Keep paused |
@@ -91,8 +91,8 @@
 
 ## 6. Owner-Approval Proposal Checklist (`0` Live Changes Applied)
 
-1. **`B2_BARRIER_NO_LOCK` Negative Rolling EV Review (`35W/3L`, `-$12.90` cumulative / `-$17.35` 7d, `CI95 [-$37.97, +$6.94]`):** Consider reducing `B2` clip cap or pausing pending a local Purged WFO audit of the 3 tail losses (each loss wiped out ~12 small wins).
-2. **`R0_22` Cross-Event Fixture Guard (`1499890` vs `1504855`):** Inspect `7555705` and `7571957` market descriptions on Gamma to verify `R0_22` isn't pairing mismatched fixtures/opponents across distinct `event_id`s.
+1. **`B2_BARRIER_NO_LOCK` Negative Rolling EV Verification (`35W/3L`, `-$12.90` cumulative / `-$17.35` 7d, `CI95 [-$37.97, +$6.94]`):** Verified already hard-paused in `config/polymarket_strategy_and_risk.json` (`paused_riskless_sleeves`); keep paused pending local Purged WFO on jump-touch risk.
+2. **`R0_22` / `R0_34` / `R0_33` / `R0_25` Settlement-Rule Asymmetry Guard (`1499890` vs `1504855` — RESOLVED via `PCL-094`):** Gamma audit confirmed `7555705` (3-way NegRisk ML: `Cancel -> Draw=$1, Team=$0`) vs `7571957` (2-way binary spread: `Cancel -> 50-50 = $0.50`) pays `$0.50 < $1.00` on postponed games; sealed in `PCL-094` across `R0_22`, `R0_34`, `R0_33`, and `R0_25`.
 3. **Optional `wfo_hypothesis_queue.jsonl` Status Hygiene:** Mark the 3 `D1` Nov-2026 rows `ARCHIVED_SLEEVE_PAUSED` on `kraken-finland` so future weekly scans start clean.
 4. **Update Stale Header Anchors:** Refresh `AGENTS.md` (currently shows `$263.94` / `$210.26`) and `ops/autonomy/BLOCKERS_AND_DEPENDENCIES.md` (Stage G retired per `D-014`).
 5. **Confirm Stray Dirs:** Confirm whether `META-INF/` and `com/` at repo root can be removed.

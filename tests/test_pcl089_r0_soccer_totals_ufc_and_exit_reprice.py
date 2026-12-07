@@ -175,10 +175,10 @@ class TestPcl089R0SoccerTotalsUfcAndExitReprice(unittest.TestCase):
             ],
         }
         books.update({
-            "yv_ml": _bk("yv_ml", 0.43, 0.45), "nv_ml": _bk("nv_ml", 0.55, 0.57),
+            "yv_ml": _bk("yv_ml", 0.51, 0.53), "nv_ml": _bk("nv_ml", 0.45, 0.47),
             "yd_ml": _bk("yd_ml", 0.25, 0.27), "nd_ml": _bk("nd_ml", 0.73, 0.75),
-            "ys_ml": _bk("ys_ml", 0.28, 0.30), "ns_ml": _bk("ns_ml", 0.70, 0.72),
-            "yah": _bk("yah", 0.46, 0.48), "nah": _bk("nah", 0.50, 0.52),      # YES(Ven ML) 0.45 + NO(Ven -0.5) 0.52 = 0.97
+            "ys_ml": _bk("ys_ml", 0.20, 0.22), "ns_ml": _bk("ns_ml", 0.78, 0.80),
+            "yah": _bk("yah", 0.48, 0.50), "nah": _bk("nah", 0.48, 0.50),      # NO(Ven ML) 0.47 + YES(Ven -0.5) 0.50 = 0.97 (cancel-safe $1.50!)
             "ybtts": _bk("ybtts", 0.50, 0.52), "nbtts": _bk("nbtts", 0.45, 0.47),  # NO(BTTS) 0.47 + YES(Over 1.5) 0.49 = 0.96
             "y15": _bk("y15", 0.47, 0.49), "n15": _bk("n15", 0.49, 0.51),
             "yt15": _bk("yt15", 0.05, 0.07), "nt15": _bk("nt15", 0.89, 0.91),
