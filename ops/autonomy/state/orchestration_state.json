@@ -1,10 +1,10 @@
 {
   "schema_version": "1.0.0",
-  "updated_at_utc": "2026-11-18T20:58:22.315246+00:00",
-  "last_completed_cycle_id": "CYCLE-0013",
-  "last_completed_cycle_number": 13,
+  "updated_at_utc": "2026-12-07T20:21:32.059361+00:00",
+  "last_completed_cycle_id": "CYCLE-0025",
+  "last_completed_cycle_number": 25,
   "current_phase": "IDLE_AWAITING_NEXT_6H_OR_EVENT_TRIGGER",
-  "git_head": "d4f9ce4",
+  "git_head": "4b09ff7",
   "lock_reclaimed_on_last_run": false,
   "recovered_db_tasks": {
     "reclaimed_crashed": [],
@@ -13,16 +13,14 @@
     "promoted_retries": []
   },
   "enqueued_db_tasks": 0,
-  "active_and_ready_backlog_ids": [
-    "OPT-006"
-  ],
+  "active_and_ready_backlog_ids": [],
   "next_scheduled_cadence": "Every 6 hours (CRON_TZ=America/Toronto 0 */6 * * *)",
   "supervision_summary": {
     "telemetry_source": "remote_kraken_finland",
     "live_24x7_services_verified": true,
-    "total_book_equity_usd": 272.371997,
-    "free_cash_pusd": 248.541997,
-    "deployed_capital_usd": 24.827,
-    "active_positions_count": 2
+    "total_book_equity_usd": 191.208778,
+    "free_cash_pusd": 147.265178,
+    "deployed_capital_usd": 43.8478,
+    "active_positions_count": 12
   }
 }

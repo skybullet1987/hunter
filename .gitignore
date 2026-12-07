@@ -46,4 +46,5 @@ backups/
 !ops/autonomy/state/decisions.json
 !ops/autonomy/state/orchestration_state.json
 !ops/autonomy/state/performance_baseline.json
+!.agents/environment.json
 .venv/
