@@ -173,6 +173,12 @@ class TestPCL041TournamentAutoPromotionAndLiveBridge(unittest.TestCase):
         self.assertIn("LP_2A_COVER_FLOOR_COMPLETE_SET", pm["remove_paused_riskless_sleeves"])
 
         base_cfg = json.loads((REPO_ROOT / "config" / "polymarket_strategy_and_risk.json").read_text(encoding="utf-8"))
+        # Isolate legacy PCL-041 T2C/P3 graduation test from production Wave 1 / P3 unpromoted guards
+        base_cfg.setdefault("riskless_boxes", {}).update({
+            "graduated_unpromoted_directional_sleeves": [],
+            "graduated_wave1_allowed_barbell_tracks": [],
+            "wave2_deferred_barbell_tracks": [],
+        })
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             lab_dir = root / "shadow_rewards_lab"
@@ -274,6 +280,12 @@ class TestPCL041TournamentAutoPromotionAndLiveBridge(unittest.TestCase):
         self.assertIn("T2B_SPORTS_SHARP_ANCHOR", ev_full["ready_tracks"])
 
         base_cfg = json.loads((REPO_ROOT / "config" / "polymarket_strategy_and_risk.json").read_text(encoding="utf-8"))
+        # Isolate legacy PCL-041 T2C/P3 graduation test from production Wave 1 / P3 unpromoted guards
+        base_cfg.setdefault("riskless_boxes", {}).update({
+            "graduated_unpromoted_directional_sleeves": [],
+            "graduated_wave1_allowed_barbell_tracks": [],
+            "wave2_deferred_barbell_tracks": [],
+        })
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             lab_dir = root / "shadow_rewards_lab"
@@ -397,6 +409,7 @@ class TestPCL041TournamentAutoPromotionAndLiveBridge(unittest.TestCase):
         harv._riskless_boxes_cfg.update({
             "enable_barbell_graduated_live": True,
             "barbell_graduated_tracks": ["T2B_SPORTS_SHARP_ANCHOR"],
+            "graduated_wave1_allowed_barbell_tracks": ["T2B_SPORTS_SHARP_ANCHOR"],
             "barbell_canary_max_nav_pct": 0.030,
             "enable_directional_graduated_live": True,
             "directional_graduated_sleeves": ["P3_LIQUIDITY_SHOCK_SNAPBACK__HOLD"],
@@ -470,8 +483,11 @@ class TestPCL041TournamentAutoPromotionAndLiveBridge(unittest.TestCase):
         self.assertTrue(ok_diff, f"PermissionGate rejected diff: {viols}")
         self.assertEqual(viols, [])
 
-        # Default config MUST fail-closed on BARBELL_* and DIR_P3_* at live executor boundary!
+        # Live executor boundary MUST allow Owner-promoted PCL-070 tracks (e.g. T2E, T4G) while
+        # continuing to fail-closed on unpromoted/demoted Barbell tracks (`T2B`, `T5A`) and Directional (`DIR_P3_*`)!
         live_ex = types.SimpleNamespace(dry_run=False)
+        self.assertIsNone(check_executor_strict_r0_sleeve_impl(live_ex, "BARBELL_T2E_EQUITY_IV"))
+        self.assertIsNone(check_executor_strict_r0_sleeve_impl(live_ex, "BARBELL_T4G_ESPORTS_BO3"))
         self.assertIsNotNone(check_executor_strict_r0_sleeve_impl(live_ex, "BARBELL_T2B_SPORTS_SHARP"))
         self.assertIsNotNone(check_executor_strict_r0_sleeve_impl(live_ex, "DIR_P3_LIQUIDITY_SHOCK_HOLD"))
 

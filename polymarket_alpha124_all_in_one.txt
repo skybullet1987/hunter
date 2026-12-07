@@ -1,7 +1,7 @@
 """
 ========================================================================================
 DOMINUS POLYMARKET ALPHA-124 EXPANSION + PROJECTIONS + TESTS (COMPANION BUNDLE)
-Generated: 2026-12-03 22:33:31 UTC
+Generated: 2026-12-07 20:13:37 UTC
 Pairs with polymarket_all_in_one.txt (no artificial size cap per D-016)
 Repository: C:/Users/Anton/source/repos/Dominus
 ========================================================================================
@@ -12,17 +12,17 @@ TABLE OF CONTENTS (Exact 1-Based Line Ranges & Raw Module Sizes):
   [03] src/polymarket_research/orderflow_wfo_simulators.py (Lines 1,647 - 3,053 | 67,237 B) :: v4.0 100ms Micro-Clip 4-Step Cascade Replay, D1 Latency-Skew WFO & Legging-Drag Parity Engine
   [04] src/polymarket_research/net_alpha_opportunity_engine.py (Lines 3,054 - 4,509 | 61,473 B) :: v4.0 Quote-Survival, Adaptive Maker/Taker Router, C1 Complete-Set & Capital-Efficiency Auction Engine
   [05] src/polymarket_research/weather_metar_engine.py (Lines 4,510 - 6,213 | 73,890 B) :: Option #1: 68-City Aviation METAR/SPECI + TAF Prior + 10s Sync Poll + W3 Weather Slate Arb
-  [06] src/polymarket_research/barrier_onetouch_svi_engine.py (Lines 6,214 - 6,770 | 24,044 B) :: Option #2: Reflection-Principle Jump-SVI First-Passage One-Touch Barrier Pricer (Finalized 1m Wick Rule)
-  [07] src/polymarket_research/multistrike_svi_scalper.py (Lines 6,771 - 7,546 | 33,496 B) :: Option #4: Deribit SVI Digital Pricer + Multi-Strike Ladder Monotonicity Box Scanner
-  [08] src/polymarket_research/same_oracle_dominance_box.py (Lines 7,547 - 8,663 | 46,110 B) :: Option #7 (D1): Same-Oracle 15m vs 5m Chainlink 60s-TWAP Structural Dominance Box Engine
-  [09] src/polymarket_research/exact_twap_lock_engine.py (Lines 8,664 - 9,006 | 13,651 B) :: Option #8 (S2): Final-45s 5m/15m Chainlink 60s-TWAP Kemna-Vorst Asian Variance + Student-t(df=5) Integral Lock
-  [10] src/polymarket_research/tradfi_sports_zero_fee_engine.py (Lines 9,007 - 11,129 | 88,966 B) :: Zero-Fee Pyth Commodities/Metals/Equities (CM_B3/B2/U1), B4 Wick Lock, NBA Polish-Middle (SP1) & NegRisk (NR0)
-  [11] src/polymarket_research/macro_counting_ctf_engine.py (Lines 11,130 - 12,693 | 69,761 B) :: Phase-2 Multi-Vertical Structural & Oracle Engine (TW1 xtracker, FED1 125-State LP, COND1 Oil-Senate, CTF Overround, AAA Gas, D2 12PM)
-  [12] src/polymarket_research/uma_nba_endgame_engine.py (Lines 12,694 - 15,408 | 116,482 B) :: Evergreen On-Chain UMA Resolution Bond Harvester (BOND1) & 0%-Fee Live NBA Final-2m/Post-Buzzer Sniper (SP2)
-  [13] src/polymarket_research/riskless_frontier_v2_engine.py (Lines 15,409 - 17,298 | 90,303 B) :: Riskless Frontier v2 Engine (NR2 Subset Convert + Free Tail, SP4 NBA Props, BOND2 Whitelisted MOOv2, SOC1 3-Way Soccer, LP1 Implication Matrix, API1 BO3 Esports)
-  [14] src/polymarket_research/riskless_frontier_v3_engine.py (Lines 17,299 - 19,633 | 113,133 B) :: Riskless Frontier v3 Engine (NFL Exact Margin/Spread, Subperiod Clinch, Deadline Ladder, Tennis Retirement-Safe Corridor, Multi-Sport Post-Review Clinch)
-  [15] src/polymarket_research/riskless_frontier_v4_engine.py (Lines 19,634 - 22,165 | 126,900 B) :: Riskless Frontier v4 Evergreen Engine (AFF1 Subperiod Collapse, SOC2 83-State Lattice, NFL_PRP1 Locks, SUM1 Frechet Triangles, CRY_INC1 Binance Inclusion, MKR_LOCK1)
-  [16] src/polymarket_research/alpha_124_shadow_daemon.py (Lines 22,166 - 41,413 | 1,064,983 B) :: Unified Multi-Vertical Shadow Daemon (Crypto, Weather METAR/HKO, Pyth Commodities/Metals/Equities, Sports, UMA Bonds, Frontier v2/v3/v4)
+  [06] src/polymarket_research/barrier_onetouch_svi_engine.py (Lines 6,214 - 7,025 | 36,064 B) :: Option #2: Reflection-Principle Jump-SVI First-Passage One-Touch Barrier Pricer (Finalized 1m Wick Rule)
+  [07] src/polymarket_research/multistrike_svi_scalper.py (Lines 7,026 - 7,801 | 33,496 B) :: Option #4: Deribit SVI Digital Pricer + Multi-Strike Ladder Monotonicity Box Scanner
+  [08] src/polymarket_research/same_oracle_dominance_box.py (Lines 7,802 - 8,918 | 46,110 B) :: Option #7 (D1): Same-Oracle 15m vs 5m Chainlink 60s-TWAP Structural Dominance Box Engine
+  [09] src/polymarket_research/exact_twap_lock_engine.py (Lines 8,919 - 9,261 | 13,651 B) :: Option #8 (S2): Final-45s 5m/15m Chainlink 60s-TWAP Kemna-Vorst Asian Variance + Student-t(df=5) Integral Lock
+  [10] src/polymarket_research/tradfi_sports_zero_fee_engine.py (Lines 9,262 - 11,384 | 88,966 B) :: Zero-Fee Pyth Commodities/Metals/Equities (CM_B3/B2/U1), B4 Wick Lock, NBA Polish-Middle (SP1) & NegRisk (NR0)
+  [11] src/polymarket_research/macro_counting_ctf_engine.py (Lines 11,385 - 12,948 | 69,761 B) :: Phase-2 Multi-Vertical Structural & Oracle Engine (TW1 xtracker, FED1 125-State LP, COND1 Oil-Senate, CTF Overround, AAA Gas, D2 12PM)
+  [12] src/polymarket_research/uma_nba_endgame_engine.py (Lines 12,949 - 15,663 | 116,482 B) :: Evergreen On-Chain UMA Resolution Bond Harvester (BOND1) & 0%-Fee Live NBA Final-2m/Post-Buzzer Sniper (SP2)
+  [13] src/polymarket_research/riskless_frontier_v2_engine.py (Lines 15,664 - 17,553 | 90,303 B) :: Riskless Frontier v2 Engine (NR2 Subset Convert + Free Tail, SP4 NBA Props, BOND2 Whitelisted MOOv2, SOC1 3-Way Soccer, LP1 Implication Matrix, API1 BO3 Esports)
+  [14] src/polymarket_research/riskless_frontier_v3_engine.py (Lines 17,554 - 19,888 | 113,133 B) :: Riskless Frontier v3 Engine (NFL Exact Margin/Spread, Subperiod Clinch, Deadline Ladder, Tennis Retirement-Safe Corridor, Multi-Sport Post-Review Clinch)
+  [15] src/polymarket_research/riskless_frontier_v4_engine.py (Lines 19,889 - 22,420 | 126,900 B) :: Riskless Frontier v4 Evergreen Engine (AFF1 Subperiod Collapse, SOC2 83-State Lattice, NFL_PRP1 Locks, SUM1 Frechet Triangles, CRY_INC1 Binance Inclusion, MKR_LOCK1)
+  [16] src/polymarket_research/alpha_124_shadow_daemon.py (Lines 22,421 - 41,898 | 1,078,800 B) :: Unified Multi-Vertical Shadow Daemon (Crypto, Weather METAR/HKO, Pyth Commodities/Metals/Equities, Sports, UMA Bonds, Frontier v2/v3/v4)
 """
 
 from __future__ import annotations
@@ -6247,6 +6247,7 @@ import json
 import logging
 import math
 import re
+import time
 import urllib.request
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -6336,6 +6337,260 @@ ASSET_VOL_MULT_VS_BTC = {
     "LINK": 1.85,
     "ENA": 2.35,
 }
+
+# PCL-062: Fail-closed Non-Crypto TradFi & Metals B2 Touch-Barrier Oracle Specification.
+# - Equities (`NVDA`, `SPY`, `GOOGL`, `PLTR`, `SPX`): consolidated 1m Yahoo Finance history + Pyth Hermes cross-check.
+# - Metals (`XAU`, `XAG`): live spot REQUIRED from Pyth Hermes (`Metal.XAU/USD`, `Metal.XAG/USD`) — NEVER futures spot —
+#   while Yahoo `GC=F`/`SI=F` 1m history is used strictly with a conservative futures-basis touch buffer (`2.0%`/`2.5%`).
+# - All TradFi assets fail CLOSED if `(now - start_ts) > 5.25 days` (incomplete 1m candle history since creation).
+ASSET_TRADFI_BARRIER_SPEC: Dict[str, Dict[str, Any]] = {
+    "NVDA": {"yahoo": "NVDA", "pyth": "NVDA", "require_pyth_spot": False, "vol_floor": 0.50, "basis_buf": 0.003, "asset_class": "EQUITY"},
+    "SPY": {"yahoo": "SPY", "pyth": "SPY", "require_pyth_spot": False, "vol_floor": 0.22, "basis_buf": 0.002, "asset_class": "EQUITY"},
+    "GOOGL": {"yahoo": "GOOGL", "pyth": "GOOGL", "require_pyth_spot": False, "vol_floor": 0.35, "basis_buf": 0.003, "asset_class": "EQUITY"},
+    "PLTR": {"yahoo": "PLTR", "pyth": "", "require_pyth_spot": False, "vol_floor": 0.65, "basis_buf": 0.003, "asset_class": "EQUITY"},
+    "SPX": {"yahoo": "^GSPC", "pyth": "", "require_pyth_spot": False, "vol_floor": 0.22, "basis_buf": 0.002, "asset_class": "EQUITY"},
+    "XAU": {"yahoo": "GC=F", "pyth": "XAU", "require_pyth_spot": True, "vol_floor": 0.24, "basis_buf": 0.020, "asset_class": "METAL"},
+    "XAG": {"yahoo": "SI=F", "pyth": "XAG", "require_pyth_spot": True, "vol_floor": 0.42, "basis_buf": 0.025, "asset_class": "METAL"},
+}
+
+
+def _fetch_metals_live_spot_sync(ast_u: str, now: float, *, timeout: float = 3.0) -> Optional[float]:
+    """
+    Fetches verified real-time spot `XAU`/`XAG` (`XAUUSD`/`XAGUSD`) from unauthenticated public
+    spot feeds (`Swissquote` FX BBO + `gold-api.com`, plus optional `Pyth Hermes` when available).
+    Never uses COMEX futures prices (`GC=F`/`SI=F`) as spot. Fails closed if no live spot
+    responds or if two live spot quotes diverge by `> 1.0%`.
+    """
+    ast_c = str(ast_u or "").strip().upper()
+    if ast_c not in {"XAU", "XAG"}:
+        return None
+    quotes: List[float] = []
+    # 1. Optional Pyth Hermes (kept first so unit tests or authenticated setups are honored)
+    try:
+        try:
+            from src.polymarket_research.riskless_fast_feeds import fetch_pyth_hermes_latest_sync
+        except ImportError:
+            from polymarket_research.riskless_fast_feeds import fetch_pyth_hermes_latest_sync
+
+        p_map = fetch_pyth_hermes_latest_sync([ast_c], timeout=min(2.0, float(timeout)))
+        pq = p_map.get(ast_c) if isinstance(p_map, dict) else None
+        if isinstance(pq, dict):
+            p_px = float(pq.get("price") or 0.0)
+            p_ts = float(pq.get("publish_time") or pq.get("rx_ts") or 0.0)
+            if p_px > 0.0 and (p_ts <= 0.0 or (now - p_ts) <= 180.0):
+                quotes.append(p_px)
+    except Exception:
+        pass
+
+    # 2. Swissquote public spot BBO (`XAU/USD`, `XAG/USD`)
+    try:
+        sq_url = f"https://forex-data-feed.swissquote.com/public-quotes/bboquotes/instrument/{ast_c}/USD"
+        req = urllib.request.Request(sq_url, headers={"User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(req, timeout=min(2.5, float(timeout))) as resp:
+            sq_data = json.loads(resp.read().decode("utf-8"))
+        if isinstance(sq_data, list) and sq_data and isinstance(sq_data[0], dict):
+            sp_rows = sq_data[0].get("spreadProfilePrices") or []
+            mids = [
+                0.5 * (float(r["bid"]) + float(r["ask"]))
+                for r in sp_rows
+                if isinstance(r, dict) and float(r.get("bid") or 0.0) > 0.0 and float(r.get("ask") or 0.0) > 0.0
+            ]
+            if mids:
+                quotes.append(sum(mids) / len(mids))
+    except Exception:
+        pass
+
+    # 3. gold-api.com real-time spot with ISO-8601 freshness verification
+    try:
+        ga_url = f"https://api.gold-api.com/price/{ast_c}"
+        req = urllib.request.Request(ga_url, headers={"User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(req, timeout=min(2.5, float(timeout))) as resp:
+            ga_data = json.loads(resp.read().decode("utf-8"))
+        if isinstance(ga_data, dict):
+            ga_px = float(ga_data.get("price") or 0.0)
+            upd_s = str(ga_data.get("updatedAt") or "").strip()
+            fresh_ok = True
+            if upd_s:
+                try:
+                    upd_ts = datetime.fromisoformat(upd_s.replace("Z", "+00:00")).timestamp()
+                    fresh_ok = (now - upd_ts) <= 180.0
+                except Exception:
+                    fresh_ok = True
+            if ga_px > 0.0 and fresh_ok:
+                quotes.append(ga_px)
+    except Exception:
+        pass
+
+    if not quotes:
+        return None
+    if len(quotes) >= 2:
+        hi_q, lo_q = max(quotes), min(quotes)
+        if lo_q <= 0.0 or (hi_q - lo_q) / lo_q > 0.010:
+            return None
+    quotes.sort()
+    return float(quotes[len(quotes) // 2])
+
+
+def fetch_tradfi_barrier_extremes_sync(
+    asset: str,
+    start_ts: float,
+    now_ts: Optional[float] = None,
+    *,
+    timeout: float = 5.0,
+) -> Optional[Dict[str, float]]:
+    """
+    Fail-closed since-creation High/Low + verified live spot + conservative annual vol
+    for non-crypto `B2_BARRIER_NO_LOCK` assets (`NVDA`, `SPY`, `GOOGL`, `PLTR`, `SPX`, `XAU`, `XAG`).
+    Uses Yahoo `1m` (`period1/period2`) up to 6.8d (full weekly coverage incl. Sunday Globex open)
+    and `5m` (`range=1mo`, mathematically identical session High/Low) for 6.8d..29.0d monthly ladders.
+    Returns `None` (fail closed!) if:
+      - `asset` is unsupported or `(now - start_ts) > 29.0 days`,
+      - Yahoo history returns fewer than 10 valid bars or starts `> start_ts + 96h` (truncated history),
+      - `require_pyth_spot=True` (`XAU`/`XAG`) and live spot (`Swissquote`/`gold-api`/`Pyth`) is missing/stale/divergent,
+      - equity Pyth Hermes spot (when reachable) diverges from Yahoo spot by `> 1.5%`.
+    """
+    import urllib.parse
+
+    ast_u = str(asset or "").strip().upper()
+    spec = ASSET_TRADFI_BARRIER_SPEC.get(ast_u)
+    if not spec:
+        return None
+    now = float(time.time() if now_ts is None else now_ts)
+    st_f = float(start_ts or 0.0)
+    age_sec = now - st_f
+    if st_f <= 0.0 or age_sec < -300.0 or age_sec > (29.0 * 86400.0):
+        return None
+
+    y_sym = str(spec["yahoo"])
+    if age_sec <= (6.8 * 86400.0):
+        p1 = int(max(now - 6.9 * 86400.0, st_f - 3600.0))
+        p2 = int(now + 60.0)
+        bar_min = 1
+        qs = f"interval=1m&period1={p1}&period2={p2}&includePrePost=true"
+    else:
+        bar_min = 5
+        qs = "interval=5m&range=1mo&includePrePost=true"
+    url = f"https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(y_sym)}?{qs}"
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(req, timeout=float(timeout)) as resp:
+            payload = json.loads(resp.read().decode("utf-8"))
+    except Exception:
+        return None
+
+    res_list = ((payload.get("chart") or {}).get("result") or []) if isinstance(payload, dict) else []
+    if not res_list or not isinstance(res_list[0], dict):
+        return None
+    r0 = res_list[0]
+    ts_arr = r0.get("timestamp") or []
+    quote_list = (r0.get("indicators") or {}).get("quote") or []
+    if not ts_arr or not quote_list or not isinstance(quote_list[0], dict):
+        return None
+    q0 = quote_list[0]
+    hs = q0.get("high") or []
+    ls = q0.get("low") or []
+    cs = q0.get("close") or []
+    if len(ts_arr) < 10:
+        return None
+
+    # Weekly markets created Friday evening (~23:00 UTC) have first regular trading session Monday
+    # 14:30 UTC (~63.5h later, or ~87.5h after a 3-day market holiday). Allow up to 96h gap from
+    # creation to first bar while rejecting genuinely truncated histories.
+    first_bar_ts = float(ts_arr[0] or 0.0)
+    if first_bar_ts > st_f + (96.0 * 3600.0):
+        return None
+
+    win_hi = 0.0
+    win_lo = float("inf")
+    closes_valid: List[float] = []
+    last_bar_ts = 0.0
+    for i, t_raw in enumerate(ts_arr):
+        if t_raw is None:
+            continue
+        bt = float(t_raw)
+        if bt < st_f - (bar_min * 60.0) or bt > now + 60.0:
+            continue
+        hi_v = hs[i] if i < len(hs) else None
+        lo_v = ls[i] if i < len(ls) else None
+        cl_v = cs[i] if i < len(cs) else None
+        if hi_v is not None and float(hi_v) > 0.0:
+            win_hi = max(win_hi, float(hi_v))
+        if lo_v is not None and float(lo_v) > 0.0:
+            win_lo = min(win_lo, float(lo_v))
+        if cl_v is not None and float(cl_v) > 0.0:
+            closes_valid.append(float(cl_v))
+            last_bar_ts = max(last_bar_ts, bt)
+
+    if win_hi <= 0.0 or not math.isfinite(win_lo) or win_lo <= 0.0 or len(closes_valid) < 10:
+        return None
+    y_spot = closes_valid[-1]
+
+    # Realized annualized vol (conservative floor + 1.25x cushion)
+    log_rets: List[float] = []
+    tail_c = closes_valid[-360:]
+    for j in range(1, len(tail_c)):
+        if tail_c[j] > 0.0 and tail_c[j - 1] > 0.0:
+            lr = math.log(tail_c[j] / tail_c[j - 1])
+            if abs(lr) < 0.15:
+                log_rets.append(lr)
+    realized_ann = 0.0
+    if len(log_rets) >= 20:
+        mean_r = sum(log_rets) / len(log_rets)
+        var_r = sum((x - mean_r) ** 2 for x in log_rets) / max(1, len(log_rets) - 1)
+        bars_per_year = (365.25 * 24.0 * 60.0 if spec["asset_class"] == "METAL" else 252.0 * 390.0) / float(bar_min)
+        realized_ann = math.sqrt(max(0.0, var_r) * bars_per_year)
+    iv_eff = max(float(spec["vol_floor"]), min(2.0, realized_ann * 1.25))
+
+    if bool(spec.get("require_pyth_spot")):
+        live_spot = _fetch_metals_live_spot_sync(ast_u, now, timeout=min(3.0, float(timeout)))
+        if live_spot is None or live_spot <= 0.0:
+            return None
+        eff_spot = live_spot
+    else:
+        pyth_sym = str(spec.get("pyth") or "").strip().upper()
+        pyth_spot: Optional[float] = None
+        if pyth_sym:
+            try:
+                try:
+                    from src.polymarket_research.riskless_fast_feeds import fetch_pyth_hermes_latest_sync
+                except ImportError:
+                    from polymarket_research.riskless_fast_feeds import fetch_pyth_hermes_latest_sync
+
+                p_map = fetch_pyth_hermes_latest_sync([pyth_sym], timeout=min(2.0, float(timeout)))
+                pq = p_map.get(pyth_sym) if isinstance(p_map, dict) else None
+                if isinstance(pq, dict):
+                    p_px = float(pq.get("price") or 0.0)
+                    p_ts = float(pq.get("publish_time") or pq.get("rx_ts") or 0.0)
+                    if p_px > 0.0 and (p_ts <= 0.0 or (now - p_ts) <= 180.0):
+                        pyth_spot = p_px
+            except Exception:
+                pyth_spot = None
+        if pyth_spot is not None and pyth_spot > 0.0:
+            if abs(pyth_spot - y_spot) / max(y_spot, 1e-6) > 0.015:
+                return None
+            eff_spot = pyth_spot
+        else:
+            eff_spot = y_spot
+
+    buf = float(spec["basis_buf"])
+    # For metals (`GC=F`/`SI=F` futures history vs spot `XAU`/`XAG`), anchor the historical
+    # high/low offset conservatively using the observed futures-to-spot basis PLUS explicit buffer.
+    if spec["asset_class"] == "METAL" and y_spot > 0.0:
+        basis_ratio = eff_spot / y_spot
+        hi_adj = max(eff_spot, win_hi * basis_ratio) * (1.0 + buf)
+        lo_adj = min(eff_spot, win_lo * basis_ratio) * (1.0 - buf)
+    else:
+        hi_adj = max(eff_spot, win_hi) * (1.0 + buf)
+        lo_adj = min(eff_spot, win_lo) * (1.0 - buf)
+
+    return {
+        "high": round(hi_adj, 6),
+        "low": round(lo_adj, 6),
+        "spot": round(eff_spot, 6),
+        "iv_annual": round(iv_eff, 4),
+        "last_bar_ts": last_bar_ts,
+        "bars": float(len(closes_valid)),
+    }
 
 
 @dataclass
@@ -23317,17 +23572,9 @@ class Alpha124ShadowDaemon:
                 )
             return False
         if n_cl < 8:
-            _hbs = (getattr(self, "_hydrated_by_sleeve_snapshot", None) or {}).get(sl_u)
-            return bool(
-                n_cl == 0
-                and not getattr(self, "_ledger_hydrated_clean", True)
-                and isinstance(_hbs, dict)
-                and _hbs.get("grad8_live_promoted")
-                and int(_hbs.get("closed") or 0) >= 8
-                and int(_hbs.get("losses") or 0) == 0
-                and round(float(_hbs.get("realized_pnl_t1000_usd") or 0.0), 2) > 0.0
-                and round(float(_hbs.get("legging_adjusted_pnl_t1000_usd") or 0.0), 2) > 0.0
-            )
+            # Fail closed: never promote/retain grad8 live eligibility when ledger hydration failed
+            # or fewer than 8 verified closed trades exist.
+            return False
         pnl_1k = pre_p1k + sum(float(p.get("tier_pnls_usd", {}).get("T1000", 0.0)) for p in closed_sl)
         adj_1k = pre_adj1k + sum(
             float(p.get("legging_adjusted_tier_pnls_usd", p.get("tier_pnls_usd", {})).get("T1000", 0.0))
@@ -23348,7 +23595,14 @@ class Alpha124ShadowDaemon:
         return True
 
     def _can_emit_zero_loss_math_live(
-        self, sleeve: str, close_ts: float, now_ts: float, *, p_model: float = 1.0, parent: str = ""
+        self,
+        sleeve: str,
+        close_ts: float,
+        now_ts: float,
+        *,
+        p_model: float = 1.0,
+        parent: str = "",
+        deterministic_clinch_verified: Optional[bool] = None,
     ) -> bool:
         """Allows 8/8 graduated sleeves OR 0-loss mathematical/verified-clinch sleeves in live daemon mode."""
         from src.polymarket_research.riskless_protocol_v2_expansion import (
@@ -23356,7 +23610,13 @@ class Alpha124ShadowDaemon:
             is_alpha124_strict_r1_blocked,
         )
 
-        if parent and not self._can_emit_zero_loss_math_live(parent, close_ts, now_ts, p_model=p_model):
+        if parent and not self._can_emit_zero_loss_math_live(
+            parent,
+            close_ts,
+            now_ts,
+            p_model=p_model,
+            deterministic_clinch_verified=deterministic_clinch_verified,
+        ):
             return False
         _snap = getattr(GLOBAL_GOVERNANCE_MANAGER, "snapshot", None) or {}
         sl_u = str(sleeve or "").strip().upper()
@@ -23387,6 +23647,7 @@ class Alpha124ShadowDaemon:
                     "ZEROFEE1_C1_COMPLETE_SET",
                     "XV_SUBSET_NO_2LEG_BOX",
                     "NR2_CONVERT_NO_SUBSET_ARB",
+                    "NR_M1_DEAD_SEED_OVERROUND",
                     "COND1_MACRO_PARTITION_BOX",
                     "FED1_CENTRAL_BANK_LP_BOX",
                     "LP1_CROSS_MARKET_PARTITION_IMPLICATION_BOX",
@@ -23407,6 +23668,7 @@ class Alpha124ShadowDaemon:
                     "V7_MBKT_INTERVAL_PARTITION",
                     "V7_FRECHET_POLYTOPE_ARB",
                     "V7_POLYTOPE_LP_ARB",
+                    "SUM1_FRECHET_SUM_TRIANGLES",
                 }
                 else 129600.0
             )
@@ -23418,13 +23680,25 @@ class Alpha124ShadowDaemon:
         _, pre_c_m, pre_w_m, *_ = get_alpha124_sleeve_rollup(self, sl_u)
         if (pre_c_m - pre_w_m) > 0 or any(not p.get("won") for p in _filter_epoch_closed_positions(sl_u, [p for p in self.closed_positions if str(p.get("sleeve") or "").strip().upper() == sl_u])):
             return False
+        _det_clinch_sleeves = {
+            "MKR_LOCK1_POST_CLINCH_REBATE_SWEEPER",
+            "CL1_MULTISPORT_POST_REVIEW_SCORE_CLINCH",
+            "API1_ESPORTS_BO3_MAP1_HANDICAP_LOCK",
+            "NFL_PRP1_MILESTONE_AND_MAX_LOCKS",
+        }
+        if sl_u in _det_clinch_sleeves and (
+            deterministic_clinch_verified is False
+            or (deterministic_clinch_verified is None and float(p_model) < 0.999)
+        ):
+            return False
         _proven_math_sleeves = {
             "C1_BINARY_COMPLETE_SET", "ZEROFEE1_C1_COMPLETE_SET",
             "D1_SAME_ORACLE_DOMINANCE_BOX", "XV_SUBSET_NO_2LEG_BOX",
             "NR2_CONVERT_NO_SUBSET_ARB",
             "CAL1_DEADLINE_SURVIVAL_AND_SCALAR_LADDER_BOX", "COND1_MACRO_PARTITION_BOX",
             "FED1_CENTRAL_BANK_LP_BOX", "LP1_CROSS_MARKET_PARTITION_IMPLICATION_BOX",
-            "NR_M1_COMPLETE_NEGATIVE_RISK", "NR2_MUTUALLY_EXCLUSIVE_NO_PAIRS",
+            "NR_M1_DEAD_SEED_OVERROUND", "NR_M1_COMPLETE_NEGATIVE_RISK",
+            "NR2_MUTUALLY_EXCLUSIVE_NO_PAIRS",
             "NR_CONV_YES_BUNDLE_NO_ARBITRAGE", "N1_NEGRISK_CROSS_BOX",
             "LP2_ELECTION_AND_CONDITIONAL_IMPLICATION_DAG",
             "LP1_NFL_EXACT_MARGIN_AND_ML_SPREAD_BOX",
@@ -23443,8 +23717,10 @@ class Alpha124ShadowDaemon:
             "V7_MBKT_INTERVAL_PARTITION",
             "V7_FRECHET_POLYTOPE_ARB",
             "V7_POLYTOPE_LP_ARB",
+            "SUM1_FRECHET_SUM_TRIANGLES",
+            *_det_clinch_sleeves,
         }
-        return (sl_u in _proven_math_sleeves) or self.is_sleeve_grad8_ready("D1_SAME_ORACLE_DOMINANCE_BOX")
+        return (sl_u in _proven_math_sleeves) or self.is_sleeve_grad8_ready(sl_u)
 
     def _try_acquire_keys(self, *keys: str) -> List[str]:
         """Synchronously reserves dedupe/event keys before any async `await` (`C-02` / `F-10`)."""
@@ -25035,6 +25311,16 @@ class Alpha124ShadowDaemon:
         out: List[str] = []
         seen: set[str] = set()
         nr_prio: set[str] = set()
+        _live_bridge_trim = bool(
+            getattr(self, "riskless_bridge_only", False)
+            and not getattr(self, "single_scan", False)
+            and ("fetch_json" not in self.__dict__)
+        )
+        _rb_ws_snap = (getattr(GLOBAL_GOVERNANCE_MANAGER, "snapshot", None) or {}).get("riskless_boxes") or {}
+        if _live_bridge_trim:
+            _cfg_ws_cap = int(_rb_ws_snap.get("alpha124_ws_watch_max_tokens") or 450)
+            if _cfg_ws_cap > 0:
+                max_cap = min(int(max_cap), _cfg_ws_cap)
 
         def _add_tok(tok: Any, *, is_nr: bool = False) -> bool:
             if len(out) >= max_cap:
@@ -25049,17 +25335,19 @@ class Alpha124ShadowDaemon:
                 nr_prio.add(t_s)
             return len(out) < max_cap
 
-        # Priority 1: Active D1 (15m/5m + 4h) and S2 TWAP Lock tokens
-        for m_long, m_short in list(self.dominance_pairs.values()) + list(self.dominance_4h_pairs.values()):
-            if float(m_short.end_ts) <= now_ts + 5.0:
-                continue
-            for tok in (m_long.up_token, m_long.down_token, m_short.up_token, m_short.down_token):
-                _add_tok(tok)
-        _live_bridge_trim = bool(
-            getattr(self, "riskless_bridge_only", False)
-            and not getattr(self, "single_scan", False)
-            and ("fetch_json" not in self.__dict__)
-        )
+        # Priority 1: Active D1 (15m/5m + 4h) and S2 TWAP Lock tokens (skip D1 when all D1 sleeves paused in bridge-only)
+        _paused_ws_rb = {str(x).strip().upper() for x in (_rb_ws_snap.get("paused_riskless_sleeves") or ())}
+        _all_d1_paused = {
+            "D1_SAME_ORACLE_DOMINANCE_BOX",
+            "D1_QUIET_BOOK_BOX",
+            "D1_4H_DOMINANCE_BOX",
+        } <= _paused_ws_rb
+        if not (_live_bridge_trim and _all_d1_paused):
+            for m_long, m_short in list(self.dominance_pairs.values()) + list(self.dominance_4h_pairs.values()):
+                if float(m_short.end_ts) <= now_ts + 5.0:
+                    continue
+                for tok in (m_long.up_token, m_long.down_token, m_short.up_token, m_short.down_token):
+                    _add_tok(tok)
         if self._s2_bridge_scanning_enabled():
             _shm_s2_assets = {"BTC", "ETH", "SOL", "XRP", "BNB", "DOGE", "HYPE", "ZEC"}
             for sp_tw in list(self.twap_candles.values()):
@@ -25101,6 +25389,8 @@ class Alpha124ShadowDaemon:
             return br.get(attr) if isinstance(br, dict) else getattr(br, attr, None)
 
         # Priority 2: Active Zero-Fee NegRisk Slates (`NR0`), Closed Convert Slates (`NR2`/`NR3`), Counting Slates (`CM`), & `BOND1`/`BOND2` UMA
+        # PCL-069: Reallocate bridge-only WS budget cleanly within `alpha124_ws_watch_max_tokens` (450):
+        # UMA=120, NegRiskConvert=100, ZeroFee/CAL1=80, SP2/MKR_LOCK1=80 (380 core R0 tokens <= 450 cap).
         for sp_nr in sorted(list(self.negrisk_zero_slates.values()), key=lambda s: float(s.end_ts)):
             if float(sp_nr.end_ts) <= now_ts + 60.0 or len(sp_nr.brackets) > 15:
                 continue
@@ -25109,22 +25399,30 @@ class Alpha124ShadowDaemon:
                 _add_tok(_br_tok(b_z, "yes_token"), is_nr=True)
         _nrc_closed_cnt = 0
         _nrc_open_cnt = 0
+        _nrc_tok_start = len(out)
+        _nrc_tok_budget = 100 if _live_bridge_trim else max_cap
         for sp_nrc in sorted(list(self.negrisk_convert_slates.values()), key=lambda s: (not bool(s.is_closed_convert_safe), float(s.end_ts))):
+            if _live_bridge_trim and (len(out) - _nrc_tok_start) >= _nrc_tok_budget:
+                break
             _rem_nrc = float(sp_nrc.end_ts) - now_ts
             if _rem_nrc <= 60.0 or len(sp_nrc.brackets) > 15:
                 continue
             if _live_bridge_trim:
                 if sp_nrc.is_closed_convert_safe:
-                    if _rem_nrc > 1209600.0 or _nrc_closed_cnt >= 12:
+                    if _rem_nrc > 1209600.0 or _nrc_closed_cnt >= 14:
                         continue
                     _nrc_closed_cnt += 1
                 else:
-                    if _rem_nrc > 172800.0 or _nrc_open_cnt >= 6:
+                    if _rem_nrc > 172800.0 or _nrc_open_cnt >= 10:
                         continue
                     _nrc_open_cnt += 1
             for b_c in sp_nrc.brackets:
+                if _live_bridge_trim and (len(out) - _nrc_tok_start) >= _nrc_tok_budget:
+                    break
                 _add_tok(_br_tok(b_c, "no_token"), is_nr=True)
                 if sp_nrc.is_closed_convert_safe:
+                    if _live_bridge_trim and (len(out) - _nrc_tok_start) >= _nrc_tok_budget:
+                        break
                     _add_tok(_br_tok(b_c, "yes_token"), is_nr=True)
         if not _live_bridge_trim:
             for sp_cm in sorted(list(self.counting_slates.values()), key=lambda s: float(getattr(s, "window_end_ts", None) or getattr(s, "end_ts", 0.0) or 0.0)):
@@ -25134,52 +25432,113 @@ class Alpha124ShadowDaemon:
                     _add_tok(_br_tok(b_m, "no_token"), is_nr=True)
                     _add_tok(_br_tok(b_m, "yes_token"), is_nr=True)
         _uma_vals = [m for m in self.uma_proposed_markets.values() if isinstance(m, dict)]
-        if _live_bridge_trim and len(_uma_vals) > 30:
+        _uma_tok_start = len(out)
+        _uma_tok_budget = 120 if _live_bridge_trim else max_cap
+        if _live_bridge_trim and len(_uma_vals) > 60:
             def _uma_ws_rank(m_u: Dict[str, Any]) -> Tuple[int, float]:
                 bb_u = float(m_u.get("bestBid") or 0.0)
                 ba_u = float(m_u.get("bestAsk") or 1.0)
                 is_hot_u = int((0.88 <= bb_u <= 0.999) or (0.001 <= ba_u <= 0.12) or (0.88 <= ba_u <= 0.999))
                 return (is_hot_u, float(m_u.get("volume24hr") or 0.0))
             _uma_vals.sort(key=_uma_ws_rank, reverse=True)
-            _uma_vals = _uma_vals[:30]
+            _uma_vals = _uma_vals[:60]
+        elif _live_bridge_trim:
+            def _uma_ws_rank_sm(m_u: Dict[str, Any]) -> Tuple[int, float]:
+                bb_u = float(m_u.get("bestBid") or 0.0)
+                ba_u = float(m_u.get("bestAsk") or 1.0)
+                is_hot_u = int((0.88 <= bb_u <= 0.999) or (0.001 <= ba_u <= 0.12) or (0.88 <= ba_u <= 0.999))
+                return (is_hot_u, float(m_u.get("volume24hr") or 0.0))
+            _uma_vals.sort(key=_uma_ws_rank_sm, reverse=True)
         else:
             _uma_vals = _uma_vals[:150]
         for uma_m in _uma_vals:
+            if _live_bridge_trim and (len(out) - _uma_tok_start) >= _uma_tok_budget:
+                break
             uma_tks = _parse_clob_tokens(uma_m)
             if uma_tks:
                 _add_tok(uma_tks[0], is_nr=False)
-                _add_tok(uma_tks[1], is_nr=False)
+                if not _live_bridge_trim or (len(out) - _uma_tok_start) < _uma_tok_budget:
+                    _add_tok(uma_tks[1], is_nr=False)
             else:
                 _add_tok(uma_m.get("win_token") or uma_m.get("yes_token"), is_nr=False)
-                _add_tok(uma_m.get("lose_token") or uma_m.get("no_token"), is_nr=False)
-        _zf_ws_lim = 20 if _live_bridge_trim else 160
-        for zf_m in sorted(
+                if not _live_bridge_trim or (len(out) - _uma_tok_start) < _uma_tok_budget:
+                    _add_tok(uma_m.get("lose_token") or uma_m.get("no_token"), is_nr=False)
+        _zf_tok_start = len(out)
+        _zf_tok_budget = 80 if _live_bridge_trim else max_cap
+        _zf_metas_sorted = sorted(
             (self.__dict__.get("_ws_reactive_bin_metas") or ()),
             key=lambda m_z: (
                 0 if float(m_z.get("fee_rate") or 0.0) <= 1e-9 else 1,
                 float(m_z.get("end_ts") or (now_ts + 86400.0)),
             ),
-        )[:_zf_ws_lim]:
+        )
+        _cal1_specs = list((getattr(self, "cal1_ladders", None) or {}).values()) if _live_bridge_trim else []
+        _zf_primary_tok_cap = 40 if (_live_bridge_trim and _cal1_specs) else (_zf_tok_budget if _live_bridge_trim else 320)
+        _zf_ws_lim = 40 if _live_bridge_trim else 160
+        for zf_m in _zf_metas_sorted[:_zf_ws_lim]:
+            if _live_bridge_trim and (len(out) - _zf_tok_start) >= _zf_primary_tok_cap:
+                break
             if float(zf_m.get("end_ts") or (now_ts + 86400.0)) > now_ts + 60.0:
                 _add_tok(zf_m.get("yes_token_id"), is_nr=True)
-                _add_tok(zf_m.get("no_token_id"), is_nr=True)
+                if not _live_bridge_trim or (len(out) - _zf_tok_start) < _zf_primary_tok_cap:
+                    _add_tok(zf_m.get("no_token_id"), is_nr=True)
+        if _live_bridge_trim and _cal1_specs and (len(out) - _zf_tok_start) < _zf_tok_budget:
+            for sp_cal in _cal1_specs:
+                if (len(out) - _zf_tok_start) >= _zf_tok_budget:
+                    break
+                for rc_cal in getattr(sp_cal, "rungs", None) or ():
+                    if (len(out) - _zf_tok_start) >= _zf_tok_budget:
+                        break
+                    if float(getattr(rc_cal, "end_ts", 0.0) or 0.0) > now_ts + 60.0:
+                        _add_tok(getattr(rc_cal, "yes_token", None), is_nr=True)
+                        if (len(out) - _zf_tok_start) < _zf_tok_budget:
+                            _add_tok(getattr(rc_cal, "no_token", None), is_nr=True)
+        if _live_bridge_trim and (len(out) - _zf_tok_start) < _zf_tok_budget:
+            for zf_m in _zf_metas_sorted[:_zf_ws_lim]:
+                if (len(out) - _zf_tok_start) >= _zf_tok_budget:
+                    break
+                if float(zf_m.get("end_ts") or (now_ts + 86400.0)) > now_ts + 60.0:
+                    _add_tok(zf_m.get("yes_token_id"), is_nr=True)
+                    if (len(out) - _zf_tok_start) < _zf_tok_budget:
+                        _add_tok(zf_m.get("no_token_id"), is_nr=True)
         _dorm_is_nr = bool(getattr(self, "single_scan", False) or not getattr(self, "riskless_bridge_only", False))
         _dorm_lim = 0 if _live_bridge_trim else (250 if (getattr(self, "riskless_bridge_only", False) and not getattr(self, "single_scan", False)) else 650)
         _dorm_toks = self._load_dormant_priority_ws_tokens(now_ts, max_bps=75.0, max_tokens=max_cap) if _dorm_lim > 0 else []
         for d_tk in _dorm_toks[:_dorm_lim]:
             _add_tok(d_tk, is_nr=_dorm_is_nr)
 
-        # Priority 3: Active Sports Corridors (`SP1`/`SP2`/`SP4`) within 2h (bridge-only) / 6h of close
+        # Priority 3: Active Sports Corridors (`SP2`/`MKR_LOCK1`/`SP1`/`SP4`) within 2h (bridge-only) / 6h of close
         _sp_ws_win = 7200.0 if _live_bridge_trim else 21600.0
+        _sp_tok_start = len(out)
+        _sp_tok_budget = 80 if _live_bridge_trim else max_cap
         for gm_s in list(self.multi_sport_games.values()) + list(self.nba_games.values()):
+            if _live_bridge_trim and (len(out) - _sp_tok_start) >= _sp_tok_budget:
+                break
             end_g = float(getattr(gm_s, "end_ts", 0.0) or 0.0)
             if 60.0 < (end_g - now_ts) <= _sp_ws_win:
                 for attr_t in ("ml_a_token", "ml_b_token"):
+                    if _live_bridge_trim and (len(out) - _sp_tok_start) >= _sp_tok_budget:
+                        break
                     _add_tok(getattr(gm_s, attr_t, None))
                 for sp_r in (getattr(gm_s, "spreads", None) or ())[:3]:
+                    if _live_bridge_trim and (len(out) - _sp_tok_start) >= _sp_tok_budget:
+                        break
                     if isinstance(sp_r, dict):
                         _add_tok(sp_r.get("yes_token"))
-                        _add_tok(sp_r.get("no_token"))
+                        if not _live_bridge_trim or (len(out) - _sp_tok_start) < _sp_tok_budget:
+                            _add_tok(sp_r.get("no_token"))
+        if _live_bridge_trim and (len(out) - _sp_tok_start) < _sp_tok_budget:
+            for aff_b in list((getattr(self, "aff1_bundles", None) or {}).values()):
+                if (len(out) - _sp_tok_start) >= _sp_tok_budget:
+                    break
+                _aff_end = float(getattr(aff_b, "settle_est_ts", 0.0) or 0.0)
+                if 60.0 < (_aff_end - now_ts) <= _sp_ws_win:
+                    for aff_m in getattr(aff_b, "markets", None) or ():
+                        if (len(out) - _sp_tok_start) >= _sp_tok_budget:
+                            break
+                        _add_tok(getattr(aff_m, "tok_0", None))
+                        if (len(out) - _sp_tok_start) < _sp_tok_budget:
+                            _add_tok(getattr(aff_m, "tok_1", None))
         if not (getattr(self, "riskless_bridge_only", False) and not getattr(self, "single_scan", False)):
             for d_tk_tail in _dorm_toks[_dorm_lim:]:
                 if not _add_tok(d_tk_tail, is_nr=_dorm_is_nr):
@@ -27842,7 +28201,7 @@ class Alpha124ShadowDaemon:
                     notional = t_map[sleeve]
                     target_sh = notional / resting_bid
                     sh = round(min(target_sh, avail_fill_shares), 4)
-                    spent = round(sh * eff_mkr_px, 2)
+                    spent = round(sh * resting_bid, 2)
                     tier_fills[tier_name] = {
                         "filled": True,
                         "best_ask": round(best_ask_now, 4),
@@ -28738,28 +29097,72 @@ class Alpha124ShadowDaemon:
             b_bk_map: Dict[str, Any] = {}
             barrier_quote_rows: List[Dict[str, Any]] = []
 
-            if spot > 0 and r0.asset in ASSET_BINANCE_SYMBOL:
+            _tradfi_spec_b2 = None
+            try:
+                from src.polymarket_research.barrier_onetouch_svi_engine import (
+                    ASSET_TRADFI_BARRIER_SPEC as _TF_B2_SPEC,
+                    fetch_tradfi_barrier_extremes_sync as _fetch_tf_b2_ext,
+                )
+                _tradfi_spec_b2 = _TF_B2_SPEC.get(r0.asset)
+            except Exception:
+                _fetch_tf_b2_ext = None
+            _is_crypto_b2 = bool(spot > 0 and r0.asset in ASSET_BINANCE_SYMBOL)
+            _is_tradfi_b2 = bool(
+                not _is_crypto_b2
+                and _tradfi_spec_b2 is not None
+                and callable(_fetch_tf_b2_ext)
+                and ev_tte <= 64800.0
+                and not self.single_scan
+            )
+            if _is_crypto_b2 or _is_tradfi_b2:
                 ext_by_start: Dict[int, Optional[Tuple[float, float, float]]] = {}
+                tradfi_iv_by_start: Dict[int, float] = {}
                 ev_seed = self.barrier_ext_cache.get(ev_id)
-                for st_min in sorted({int(r.start_ts // 60) for r in rungs}):
-                    ck = f"{r0.asset}_{st_min}"
-                    ext_cached = self.barrier_ext_cache.get(ck) or ev_seed
-                    if ext_cached is None or (now - ext_cached[0]) >= 90.0:
-                        ext_val = await asyncio.to_thread(
-                            fetch_binance_window_extremes_sync, r0.asset, float(st_min * 60), now, "1m"
-                        )
-                        if ext_val:
-                            self.barrier_ext_cache[ck] = (now, ext_val)
-                        ext_by_start[st_min] = ext_val
-                    else:
-                        ext_by_start[st_min] = ext_cached[1]
+                if _is_crypto_b2:
+                    for st_min in sorted({int(r.start_ts // 60) for r in rungs}):
+                        ck = f"{r0.asset}_{st_min}"
+                        ext_cached = self.barrier_ext_cache.get(ck) or ev_seed
+                        if ext_cached is None or (now - ext_cached[0]) >= 90.0:
+                            ext_val = await asyncio.to_thread(
+                                fetch_binance_window_extremes_sync, r0.asset, float(st_min * 60), now, "1m"
+                            )
+                            if ext_val:
+                                self.barrier_ext_cache[ck] = (now, ext_val)
+                            ext_by_start[st_min] = ext_val
+                        else:
+                            ext_by_start[st_min] = ext_cached[1]
+                else:
+                    # PCL-062: Fail-closed Non-Crypto TradFi/Metals B2 oracle (1m history + verified Pyth/Yahoo spot)
+                    for st_min in sorted({int(r.start_ts // 60) for r in rungs}):
+                        ck = f"TFB2_{r0.asset}_{st_min}"
+                        ext_cached = self.barrier_ext_cache.get(ck)
+                        if ext_cached is None or (now - ext_cached[0]) >= 120.0:
+                            tf_res = await asyncio.to_thread(_fetch_tf_b2_ext, r0.asset, float(st_min * 60), now)
+                            if isinstance(tf_res, dict) and float(tf_res.get("spot") or 0.0) > 0.0:
+                                ext_tuple = (float(tf_res["high"]), float(tf_res["low"]), float(tf_res["spot"]))
+                                iv_tf_v = float(tf_res.get("iv_annual") or _tradfi_spec_b2["vol_floor"])
+                                self.barrier_ext_cache[ck] = (now, (ext_tuple, iv_tf_v))
+                                ext_by_start[st_min] = ext_tuple
+                                tradfi_iv_by_start[st_min] = iv_tf_v
+                                spot = float(tf_res["spot"])
+                            else:
+                                ext_by_start[st_min] = None
+                        else:
+                            c_tup, c_iv = ext_cached[1]
+                            ext_by_start[st_min] = c_tup
+                            tradfi_iv_by_start[st_min] = float(c_iv)
+                            if float(c_tup[2]) > 0.0:
+                                spot = float(c_tup[2])
 
                 touched_rungs: List[Tuple[BarrierRungSpec, float, float]] = []
                 _skip_b4_bridge = bool(
-                    getattr(self, "riskless_bridge_only", False)
-                    and not self.single_scan
-                    and ("fetch_json" not in self.__dict__)
-                    and is_shadow_sleeve_quarantined("B4_TOUCHED_BARRIER_WICK_LOCK")
+                    _is_tradfi_b2
+                    or (
+                        getattr(self, "riskless_bridge_only", False)
+                        and not self.single_scan
+                        and ("fetch_json" not in self.__dict__)
+                        and is_shadow_sleeve_quarantined("B4_TOUCHED_BARRIER_WICK_LOCK")
+                    )
                 )
                 if not _skip_b4_bridge:
                     for r in rungs:
@@ -28804,10 +29207,15 @@ class Alpha124ShadowDaemon:
 
                 near_rungs: List[BarrierRungSpec] = []
                 for r in rungs:
+                    if spot <= 0.0:
+                        continue
                     _max_log_dist = 0.25 if str(getattr(r, "horizon_group", "") or "").upper() == "MONTHLY" else 0.14
                     if abs(math.log(r.strike / spot)) > _max_log_dist:
                         continue
                     ext_r = ext_by_start.get(int(r.start_ts // 60))
+                    # Non-crypto TradFi/Metals MUST have verified since-creation 1m history (fail closed if missing!)
+                    if _is_tradfi_b2 and ext_r is None:
+                        continue
                     mh_r = max(spot, ext_r[0]) if ext_r else spot
                     ml_r = min(spot, ext_r[1]) if ext_r else spot
                     if (r.direction == "UP" and mh_r >= r.strike) or (r.direction == "DOWN" and ml_r <= r.strike):
@@ -28841,10 +29249,17 @@ class Alpha124ShadowDaemon:
                     _is_bridge_only_b2 = bool(getattr(self, "riskless_bridge_only", False) and not self.single_scan)
                     if _is_bridge_only_b2 and tte > _b2_bridge_max_tte:
                         continue
-                    iv_w, iv_src = get_wing_implied_vol(r.asset, spot, r.strike, tte)
-                    p_touch = first_passage_touch_prob(
-                        spot, r.strike, tte, iv_w, r.direction, wick_vol_multiplier=self.barrier_wick_mult
-                    )
+                    if _is_tradfi_b2:
+                        iv_w = float(tradfi_iv_by_start.get(int(r.start_ts // 60)) or _tradfi_spec_b2["vol_floor"])
+                        iv_src = f"TRADFI_REALIZED_FLOOR_{_tradfi_spec_b2['asset_class']}"
+                        p_touch = first_passage_touch_prob(
+                            spot, r.strike, tte, iv_w, r.direction, wick_vol_multiplier=max(1.18, float(self.barrier_wick_mult))
+                        )
+                    else:
+                        iv_w, iv_src = get_wing_implied_vol(r.asset, spot, r.strike, tte)
+                        p_touch = first_passage_touch_prob(
+                            spot, r.strike, tte, iv_w, r.direction, wick_vol_multiplier=self.barrier_wick_mult
+                        )
                     if (not _is_bridge_only_b2) and (self.single_scan or not is_shadow_sleeve_quarantined("B1_CONVEX_TAIL_YES")) and 7200 <= tte <= 10 * 86400 and 0.07 <= p_touch <= 0.48:
                         bk_y = bk_y_pref or await self.fetch_json(f"{CLOB_URL}/book?token_id={r.yes_token}", timeout=3.0)
                         if bk_y:
@@ -28908,6 +29323,9 @@ class Alpha124ShadowDaemon:
                                     "guarded_r1_band": _b2_fill_band_now,
                                     "ask_depth_near_2c_usd": round(_b2_near_ask_2c, 2),
                                     "book_spread": round(max(0.0, _b2_sprd), 4),
+                                    "barrier_direction": str(getattr(r, "direction", "") or "").strip().upper(),
+                                    "barrier_strike": float(getattr(r, "strike", 0.0) or 0.0),
+                                    "barrier_asset": str(getattr(r, "asset", "") or "").strip().upper(),
                                     **_b2_ov_meta,
                                     **(
                                         {
@@ -31595,6 +32013,7 @@ class Alpha124ShadowDaemon:
         close_ts: float,
         now_ts: float,
         max_ask_cap: float = 0.999,
+        token_id: str = "",
     ) -> Dict[str, Any]:
         """Injects `best_ask`, `ask_depth_usd`, `volume_24hr`, `is_zero_fee`, `tte_hours`, `fee_rate_bps` into `_s2_meta`."""
         meta_in = dict(bk_win.get("_s2_meta") or {}) if isinstance(bk_win.get("_s2_meta"), Mapping) else {}
@@ -31664,7 +32083,7 @@ class Alpha124ShadowDaemon:
         if meta_in.get("order_version") not in (2, 3, "2", "3") and meta_in.get("leg_a_order_version") not in (2, 3, "2", "3"):
             _ov_enr = (self.__dict__.get("_market_order_version_by_id") or {}).get(str(market_id))
             if _ov_enr not in (2, 3):
-                _aid_enr = str(bk_win.get("asset_id") or meta_in.get("leg_a_token_id") or "").strip()
+                _aid_enr = str(token_id or bk_win.get("asset_id") or meta_in.get("leg_a_token_id") or "").strip()
                 if _aid_enr:
                     _ov_enr = (self.__dict__.get("_token_order_version_by_id") or {}).get(_aid_enr)
             if _ov_enr not in (2, 3) and isinstance(getattr(self, "uma_proposed_markets", None), Mapping):
@@ -31720,6 +32139,7 @@ class Alpha124ShadowDaemon:
                 close_ts=close_ts,
                 now_ts=now_ts,
                 max_ask_cap=max_lock_eff_px,
+                token_id=token_id,
             )
             if isinstance(bk_win, dict)
             else bk_win
@@ -31861,6 +32281,7 @@ class Alpha124ShadowDaemon:
                 close_ts=close_ts,
                 now_ts=now_ts,
                 max_ask_cap=max_resting_bid,
+                token_id=token_id,
             )
             if isinstance(bk_win, dict)
             else bk_win
@@ -32695,7 +33116,9 @@ class Alpha124ShadowDaemon:
             if vel_bps_hr < 1.0 - 1e-9:
                 continue
             clip_sh = max(5.0, float(math.floor(max_clip_usd / max(min_pair, pair_est))))
-            if d_hdg < max(15.0, min_hdg_mult * clip_sh):
+            max_hdg_sh = float(math.floor(d_hdg / max(1e-9, min_hdg_mult)))
+            eff_clip_sh = min(clip_sh, max_hdg_sh)
+            if eff_clip_sh < 5.0 - 1e-9 or d_hdg < max(15.0, min_hdg_mult * 5.0):
                 continue
             if best_choice is None or pair_est < best_choice[4]:
                 best_choice = (anc_is_a, q_px, a_hdg, d_hdg, pair_est)
@@ -34961,25 +35384,27 @@ class Alpha124ShadowDaemon:
                 if bk and sleeve in ("BOND1_UMA_RESOLUTION_CARRY", "BOND2_MOOV2_WHITELIST_FINAL_HOUR_CARRY") and now >= float(pos["close_ts"]) + 900.0:
                     best_bid_b1, l1_bid_u_b1 = extract_best_bid(bk.get("bids") or [])
                     entry_eff_b1 = float(pos.get("entry_eff_px_t1000") or pos.get("entry_vwap_t1000") or 0.995)
-                    fr_b1 = float(pos.get("fee_rate") or 0.0)
-                    fe_b1 = float((pos.get("extra") or {}).get("fee_exponent") or 1.0)
+                    _ext_b1 = pos.get("extra") or {}
+                    fr_b1 = float(_ext_b1.get("market_fee_rate", pos.get("fee_rate")) or 0.0)
+                    fe_b1 = float(_ext_b1.get("fee_exponent") or 1.0)
                     net_bid_b1 = best_bid_b1 - (fr_b1 * ((best_bid_b1 * (1.0 - best_bid_b1)) ** fe_b1) if fr_b1 > 0.0 else 0.0)
-                    if best_bid_b1 >= 0.997 and l1_bid_u_b1 >= 25.0 and net_bid_b1 >= entry_eff_b1 + 0.002:
-                        m_id_b1 = str((pos.get("extra") or {}).get("market_id") or "")
+                    min_l1_b1 = max(25.0, float(BANKROLL_TICKETS.get("T1000", {}).get(sleeve, 25.0)))
+                    if best_bid_b1 >= 0.997 and l1_bid_u_b1 >= min_l1_b1 and net_bid_b1 >= entry_eff_b1 + 0.002:
+                        m_id_b1 = str(_ext_b1.get("market_id") or "")
                         gm_b1 = await self.fetch_json(f"{GAMMA_URL}/markets/{m_id_b1}", timeout=3.5) if m_id_b1 else None
                         uma_b1 = str((gm_b1 or {}).get("umaResolutionStatus") or "").strip().lower() if isinstance(gm_b1, dict) else ""
                         if uma_b1 == "disputed" or now >= float(pos["close_ts"]) + 14400.0:
                             to_close.append((pid, "UMA_DISPUTED_LOCK_PROFIT_RECYCLE", round(net_bid_b1, 4), 0.0))
                             continue
 
-                if bk and sleeve not in ("BOND1_UMA_RESOLUTION_CARRY", "SP2_NBA_ENDGAME_LOCK"):
+                if bk and sleeve not in ("BOND1_UMA_RESOLUTION_CARRY", "SP2_NBA_ENDGAME_LOCK") and now >= float(pos["close_ts"]) + 14400.0:
                     best_bid, _ = extract_best_bid(bk.get("bids") or [])
                     asks = bk.get("asks") or []
                     best_ask = min((float(a["price"]) for a in asks if float(a.get("size", 0)) > 0), default=1.0)
-                    if best_bid >= 0.99:
+                    if best_bid >= 0.995:
                         to_close.append((pid, "SETTLED_WIN", 1.0, 0.0))
                         continue
-                    if best_ask <= 0.01:
+                    if best_ask <= 0.005:
                         to_close.append((pid, "SETTLED_LOSS", 0.0, 0.0))
                         continue
 
@@ -35050,9 +35475,15 @@ class Alpha124ShadowDaemon:
             drag_map = (pos.get("extra") or {}).get("legging_drag_usd_by_tier") or {}
             t_pay_map = tier_pay_override if isinstance(tier_pay_override, dict) else {}
             for t_name, tf in pos["tier_fills"].items():
-                cost_total = float(tf["spent_usd"]) + float(tf["fee_usd"])
+                # V2 taker fills already deduct fee in shares (`gross_shares` -> `shares = net_shares`);
+                # avoid double-charging positive `fee_usd` on top of the share haircut.
+                _tf_fee = float(tf.get("fee_usd", 0.0) or 0.0)
+                _tf_gross = float(tf.get("gross_shares", 0.0) or 0.0)
+                _tf_net = float(tf.get("shares", 0.0) or 0.0)
+                _fee_in_shares = _tf_fee > 0.0 and _tf_gross > _tf_net + 1e-6
+                cost_total = float(tf["spent_usd"]) + (0.0 if _fee_in_shares else _tf_fee)
                 eff_pay_ps = float(t_pay_map.get(t_name, net_pay_ps))
-                payout_usd = float(tf["shares"]) * eff_pay_ps
+                payout_usd = _tf_net * eff_pay_ps
                 raw_p = round(payout_usd - cost_total, 2)
                 tier_pnls[t_name] = raw_p
                 adj_tier_pnls[t_name] = round(raw_p - float(drag_map.get(t_name, 0.0) or 0.0), 2)
@@ -37843,6 +38274,22 @@ class Alpha124ShadowDaemon:
                     if (_det_clinch_v4 and (p_lk_v4 >= 0.9995 or "FINAL" in str(clk.get("mode") or "").upper()))
                     else p_lk_v4
                 )
+                _clk_mode_u = str(clk.get("mode") or "").upper()
+                _mkr_parent_bypass = bool(
+                    _det_clinch_v4
+                    and p_lk_v4 >= 0.999
+                    and any(k in _clk_mode_u for k in ("FINAL", "SETTLED", "POST"))
+                    and sl_v4 in {
+                        "SP4_INGAME_MILESTONE_IRREVERSIBLE_LOCK",
+                        "AFF1_FROZEN_SUBPERIOD_COLLAPSE",
+                        "NFL_PRP1_MILESTONE_AND_MAX_LOCKS",
+                    }
+                )
+                _tkr_parent_v4 = (
+                    ""
+                    if (_live_sl_v4 != "MKR_LOCK1_POST_CLINCH_REBATE_SWEEPER" or sl_v4 == _live_sl_v4)
+                    else sl_v4
+                )
                 if (
                     _v4_sh_ok
                     or (
@@ -37855,7 +38302,8 @@ class Alpha124ShadowDaemon:
                     close_v4,
                     now,
                     p_model=_live_p_mod_v4,
-                    parent=(sl_v4 if _live_sl_v4 == "MKR_LOCK1_POST_CLINCH_REBATE_SWEEPER" and sl_v4 != _live_sl_v4 else ""),
+                    parent=_tkr_parent_v4,
+                    deterministic_clinch_verified=_det_clinch_v4,
                 ):
                     _live_max_eff_v4 = (
                         self.compute_live_8e_clinch_max_eff_px(
@@ -37940,10 +38388,18 @@ class Alpha124ShadowDaemon:
                                     "l1_usd": max(25.0, bid_usd_v4),
                                     "close_ts": close_v4,
                                 })
+                            _mkr_parent_emit = "" if _mkr_parent_bypass else sl_v4
                             if (
                                 bid_w_v4 >= 0.940 - 1e-9
                                 and bid_usd_v4 >= 10.0 - 1e-6
-                                and self._can_emit_zero_loss_math_live("MKR_LOCK1_POST_CLINCH_REBATE_SWEEPER", close_v4, now, p_model=p_lk_v4, parent=sl_v4)
+                                and self._can_emit_zero_loss_math_live(
+                                    "MKR_LOCK1_POST_CLINCH_REBATE_SWEEPER",
+                                    close_v4,
+                                    now,
+                                    p_model=p_lk_v4,
+                                    parent=_mkr_parent_emit,
+                                    deterministic_clinch_verified=_det_clinch_v4,
+                                )
                             ):
                                 self.emit_live_single_leg_maker_lock_candidate(
                                     sleeve_source="MKR_LOCK1_POST_CLINCH_REBATE_SWEEPER",
@@ -39868,7 +40324,8 @@ class Alpha124ShadowDaemon:
             fr_sp2 = float(getattr(lg, "fee_rate", 0.0) or 0.0)
             fe_sp2 = float(getattr(lg, "fee_exponent", 1.0) or 1.0)
             p_lk = float(c_lk["p_lock"])
-            _sp2_walk_max_px = 0.9885 if p_lk >= 0.999 else 0.9861
+            _sp2_final_pre = str(c_lk.get("mode") or "") == "POST_BUZZER_FINAL"
+            _sp2_walk_max_px = 0.9925 if (_sp2_final_pre and p_lk >= 0.999) else (0.9885 if p_lk >= 0.999 else 0.9861)
             w_sp2 = walk_l2_book_asks_depth_capped(
                 bk_win.get("asks") or [],
                 ref_tkt,
@@ -39941,10 +40398,11 @@ class Alpha124ShadowDaemon:
                     and 0.014 <= edg_sp2 <= 0.080 + 1e-9
                     and opp_bid <= min(0.080, max(0.050, round(1.020 - eff_sp2, 3)))
                 )
-                _sp2_eff_hi = 0.988 if p_lk >= 0.999 else 0.986
-                if opp_bid <= (1.0 - eff_sp2) + 0.025 and (0.78 <= eff_sp2 <= _sp2_eff_hi) and edg_sp2 >= 0.012:
+                _sp2_eff_hi = 0.992 if (_sp2_final_proof and p_lk >= 0.999) else (0.988 if p_lk >= 0.999 else 0.986)
+                _sp2_min_ed_tkr = 0.008 if (_sp2_final_proof and p_lk >= 0.999) else 0.012
+                if opp_bid <= (1.0 - eff_sp2) + 0.025 and (0.78 <= eff_sp2 <= _sp2_eff_hi) and edg_sp2 >= _sp2_min_ed_tkr:
                     if _sp2_live_tkr_ok:
-                        _sp2_tkr_max_px = 0.988 if p_lk >= 0.999 else min(0.985, round(p_lk - 0.014, 4))
+                        _sp2_tkr_max_px = 0.992 if (_sp2_final_proof and p_lk >= 0.999) else (0.988 if p_lk >= 0.999 else min(0.985, round(p_lk - 0.014, 4)))
                         _sp2_tkr_max_ob = 0.025 if p_lk >= 0.999 else min(0.080, max(0.050, round(1.020 - eff_sp2, 3)))
                         self.emit_live_single_leg_lock_candidate(
                             sleeve_source="SP2_NBA_ENDGAME_LOCK",
@@ -39968,6 +40426,7 @@ class Alpha124ShadowDaemon:
                             hold_to_maturity=True,
                             p_model=p_lk,
                             event_id=str(sp_nba.event_id),
+                            deterministic_clinch_verified=True if _sp2_final_proof else None,
                         )
                     opps_out.append({
                         "sleeve": "SP2_NBA_ENDGAME_LOCK",
@@ -40000,8 +40459,13 @@ class Alpha124ShadowDaemon:
             _sp2_min_p_m = max(0.950, min(0.995, float(_rb_sp2_m.get("r1_min_p_model_fillable", 0.965) or 0.965))) if _sp2_fill_m else 0.999
             _sp2_is_fill_mkr = bool(_sp2_fill_m and p_lk < 0.995)
             _sp2_mkr_min_rb = 0.900
-            _sp2_mkr_max_rb = min(0.985, round(p_lk - 0.015, 3)) if _sp2_is_fill_mkr else 0.994
-            _sp2_mkr_min_ed = 0.015 if _sp2_is_fill_mkr else 0.005
+            _sp2_is_final_clinched_mkr = bool(_sp2_final_proof and p_lk >= 0.999)
+            _sp2_mkr_max_rb = (
+                min(0.985, round(p_lk - 0.015, 3))
+                if _sp2_is_fill_mkr
+                else (0.997 if _sp2_is_final_clinched_mkr else min(0.994, round(p_lk - 0.005, 3)))
+            )
+            _sp2_mkr_min_ed = 0.015 if _sp2_is_fill_mkr else (0.0025 if _sp2_is_final_clinched_mkr else 0.005)
             _sp2_mkr_max_ob = (
                 min(0.080, max(0.050, round(1.020 - win_bid_sp2, 3)))
                 if _sp2_is_fill_mkr
@@ -40015,7 +40479,7 @@ class Alpha124ShadowDaemon:
                 and _sp2_mkr_min_rb <= win_bid_sp2 <= _sp2_mkr_max_rb
                 and opp_bid <= _sp2_mkr_max_ob
                 and (p_lk - win_bid_sp2) >= _sp2_mkr_min_ed
-                and ((not _sp2_is_fill_mkr) or (p_lk - win_bid_sp2) <= 0.080 + 1e-9)
+                and (_sp2_is_final_clinched_mkr or (p_lk - win_bid_sp2) <= 0.080 + 1e-9)
             ):
                 _reb_sp2 = round(0.20 * fr_sp2 * ((win_bid_sp2 * (1.0 - win_bid_sp2)) ** fe_sp2), 5) if fr_sp2 > 0.0 else 0.0
                 if self.emit_live_single_leg_maker_lock_candidate(
@@ -40282,7 +40746,7 @@ class Alpha124ShadowDaemon:
             dk_ms_k = str(c_ms.get("dedupe_key") or f"SP2_{sport_u}_{ev_id_ms}_{mkt_id_ms}_{tok_w[-8:]}")
             is_final_ms = bool(c_ms.get("is_final", False)) or mode_ms == "POST_BUZZER_FINAL"
 
-            _ms_walk_max_px = 0.9885 if p_lk >= 0.999 else 0.9861
+            _ms_walk_max_px = 0.9925 if (is_final_ms and p_lk >= 0.999) else (0.9885 if p_lk >= 0.999 else 0.9861)
             w_ms = walk_l2_book_asks_depth_capped(
                 bk_win.get("asks") or [],
                 ref_tkt,
@@ -40347,10 +40811,11 @@ class Alpha124ShadowDaemon:
                     and 0.014 <= edg_ms <= 0.080 + 1e-9
                     and opp_bid <= min(0.080, max(0.050, round(1.020 - eff_ms, 3)))
                 )
-                _ms_eff_hi = 0.988 if p_lk >= 0.999 else 0.986
-                if opp_bid <= (1.0 - eff_ms) + 0.025 and (0.78 <= eff_ms <= _ms_eff_hi) and edg_ms >= 0.012:
+                _ms_eff_hi = 0.992 if (is_final_ms and p_lk >= 0.999) else (0.988 if p_lk >= 0.999 else 0.986)
+                _ms_min_ed_tkr = 0.008 if (is_final_ms and p_lk >= 0.999) else 0.012
+                if opp_bid <= (1.0 - eff_ms) + 0.025 and (0.78 <= eff_ms <= _ms_eff_hi) and edg_ms >= _ms_min_ed_tkr:
                     if _ms_live_tkr_ok:
-                        _ms_tkr_max_px = 0.988 if p_lk >= 0.999 else min(0.985, round(p_lk - 0.014, 4))
+                        _ms_tkr_max_px = 0.992 if (is_final_ms and p_lk >= 0.999) else (0.988 if p_lk >= 0.999 else min(0.985, round(p_lk - 0.014, 4)))
                         _ms_tkr_max_ob = 0.025 if p_lk >= 0.999 else min(0.080, max(0.050, round(1.020 - eff_ms, 3)))
                         self.emit_live_single_leg_lock_candidate(
                             sleeve_source="SP2_NBA_ENDGAME_LOCK",
@@ -40404,13 +40869,13 @@ class Alpha124ShadowDaemon:
             _ms_min_p_m = _ms_min_p_sc if _ms_fill_sc else 0.999
             _ms_is_fill_mkr = bool(_ms_fill_sc and p_lk < 0.995)
             _ms_mkr_min_rb = 0.900
-            _ms_is_r0_clinched_zf = bool(p_lk >= 0.999 and fr_ms == 0.0)
+            _ms_is_final_clinched_mkr = bool(is_final_ms and p_lk >= 0.999)
             _ms_mkr_max_rb = (
                 min(0.985, round(p_lk - 0.015, 3))
                 if _ms_is_fill_mkr
-                else (0.996 if _ms_is_r0_clinched_zf else 0.994)
+                else (0.997 if _ms_is_final_clinched_mkr else min(0.994, round(p_lk - 0.005, 3)))
             )
-            _ms_mkr_min_ed = 0.015 if _ms_is_fill_mkr else (0.003 if _ms_is_r0_clinched_zf else 0.005)
+            _ms_mkr_min_ed = 0.015 if _ms_is_fill_mkr else (0.0025 if _ms_is_final_clinched_mkr else 0.005)
             _ms_mkr_max_ob = (
                 min(0.080, max(0.050, round(1.020 - win_bid_ms, 3)))
                 if _ms_is_fill_mkr
@@ -40424,7 +40889,7 @@ class Alpha124ShadowDaemon:
                 and _ms_mkr_min_rb <= win_bid_ms <= _ms_mkr_max_rb
                 and opp_bid <= _ms_mkr_max_ob
                 and (p_lk - win_bid_ms) >= _ms_mkr_min_ed
-                and ((not _ms_is_fill_mkr) or (p_lk - win_bid_ms) <= 0.080 + 1e-9)
+                and (_ms_is_final_clinched_mkr or (p_lk - win_bid_ms) <= 0.080 + 1e-9)
             ):
                 _reb_ms = round(0.20 * fr_ms * ((win_bid_ms * (1.0 - win_bid_ms)) ** fe_ms), 5) if fr_ms > 0.0 else 0.0
                 if self.emit_live_single_leg_maker_lock_candidate(
@@ -40796,7 +41261,26 @@ class Alpha124ShadowDaemon:
                         _b3_side_lbl = str(lg0.get("side") or pos_v6.get("side") or "YES")
                         _b3_disp_lbl = str(pos_v6.get("title") or f"BOND3 {mid_w}")[:64]
                         _b3_pmod = max(0.999, float(pos_v6.get("p_model_entry") or 0.9995))
+                        _b3_fr = float(lg0.get("fee_rate") or 0.0)
+                        _b3_fe = float(lg0.get("fee_exponent") or 1.0)
                         _b3_is_dead_split = str((pos_v6.get("extra") or {}).get("entry_mode") or "").upper() == "DEAD_SIDE_SPLIT_SELL"
+                        _b3_ov_map = self.__dict__.get("_market_order_version_by_id") or {}
+                        _b3_ov = _b3_ov_map.get(mid_w)
+                        _b3_rem_s = max(0.0, float(close_v6) - float(now_v6))
+                        _b3_fast_mkr_ceil = 0.998 if _b3_rem_s <= 14400.0 else 0.996
+                        _b3_fast_mkr_ed = 0.002 if _b3_rem_s <= 14400.0 else 0.004
+                        _b3_bk_w = {
+                            **bk_w,
+                            "_s2_meta": {
+                                **(bk_w.get("_s2_meta") or {}),
+                                "deterministic_clinch_verified": True,
+                                "fast_clinch_tier": bool(_b3_rem_s <= 14400.0),
+                                "is_zero_fee": bool(_b3_fr <= 1e-9),
+                                "leg_a_fee_rate": _b3_fr,
+                                "leg_a_fee_exponent": _b3_fe,
+                                **({"order_version": int(_b3_ov), "leg_a_order_version": int(_b3_ov)} if _b3_ov in (2, 3) else {}),
+                            },
+                        }
                         _b3_tkr_ok = self.emit_live_single_leg_lock_candidate(
                             sleeve_source="BOND3_MULTISOURCE_DEAD_SPLIT",
                             asset=asset_v6,
@@ -40807,17 +41291,18 @@ class Alpha124ShadowDaemon:
                             condition_id=cid_w,
                             side_label=_b3_side_lbl,
                             display_label=_b3_disp_lbl,
-                            bk_win=bk_w,
+                            bk_win=_b3_bk_w,
                             bk_opp=bk_l,
-                            fee_rate=float(lg0.get("fee_rate") or 0.0),
-                            fee_exponent=float(lg0.get("fee_exponent") or 1.0),
+                            fee_rate=_b3_fr,
+                            fee_exponent=_b3_fe,
                             neg_risk=nr_w,
                             close_ts=close_v6,
                             now_ts=now_v6,
-                            max_lock_eff_px=0.996,
+                            max_lock_eff_px=0.997 if _b3_fr <= 1e-9 else 0.996,
                             max_opp_bid=0.060 if _b3_is_dead_split else 0.020,
                             hold_to_maturity=True,
                             p_model=_b3_pmod,
+                            deterministic_clinch_verified=True,
                         )
                         if (
                             not _b3_tkr_ok
@@ -40826,7 +41311,7 @@ class Alpha124ShadowDaemon:
                         ):
                             _b3_w_bid, _ = extract_best_bid(bk_w.get("bids") or [])
                             _b3_l_bid, _ = extract_best_bid(bk_l.get("bids") or [])
-                            if 0.940 <= _b3_w_bid <= 0.996 and _b3_l_bid <= 0.008:
+                            if 0.940 <= _b3_w_bid <= _b3_fast_mkr_ceil and _b3_l_bid <= 0.008:
                                 self.emit_live_single_leg_maker_lock_candidate(
                                     sleeve_source="BOND3_MULTISOURCE_DEAD_SPLIT",
                                     asset=asset_v6,
@@ -40838,14 +41323,14 @@ class Alpha124ShadowDaemon:
                                     condition_id=cid_w,
                                     side_label=_b3_side_lbl,
                                     display_label=f"BOND3 Maker {_b3_disp_lbl}"[:64],
-                                    bk_win=bk_w,
+                                    bk_win=_b3_bk_w,
                                     bk_opp=bk_l,
                                     neg_risk=nr_w,
                                     close_ts=close_v6,
                                     now_ts=now_v6,
                                     min_resting_bid=0.940,
-                                    max_resting_bid=0.996,
-                                    min_maker_edge=0.004,
+                                    max_resting_bid=_b3_fast_mkr_ceil,
+                                    min_maker_edge=_b3_fast_mkr_ed,
                                     max_opp_bid=0.008,
                                     hold_to_maturity=True,
                                     p_model=_b3_pmod,

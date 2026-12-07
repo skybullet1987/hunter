@@ -89,10 +89,10 @@ DOMAIN_A_V14_ROLLBACK_MIN_LOSSES = 2
 B4_ROLLBACK_MAX_LOSSES = 2
 B4_ROLLBACK_NET_DD_USD = -8.00
 
-# PCL-041: Wave B Barbell & Directional Alpha Live Canary Scaling & Rollback Thresholds
-TOURNAMENT_CANARY_SCALE_HOURS = 168.0  # 7 days live canary before 3% -> 5% NAV scale-up
+# PCL-041 / R4: Wave B Barbell & Directional Alpha Live Canary Scaling (3% -> 5% -> 7% NAV) & Rollback Thresholds
+TOURNAMENT_CANARY_SCALE_HOURS = 168.0  # 7 days live canary before 3% -> 5% -> 7% NAV scale-up
 TOURNAMENT_CANARY_SCALE_MIN_TRADES = 10
-TOURNAMENT_CANARY_SCALE_MIN_PF = 1.30
+TOURNAMENT_CANARY_SCALE_MIN_PF = 1.35
 TOURNAMENT_ROLLBACK_NET_DD_USD = -10.00
 TOURNAMENT_ROLLBACK_MIN_TRADES_PF = 10
 TOURNAMENT_ROLLBACK_MIN_PF = 0.95
@@ -170,6 +170,7 @@ def _apply_validated_config_mutation(
     write_base_config: bool = True,
     domain_tag: str = "all",
     overlay_extra: Optional[Mapping[str, Any]] = None,
+    clear_overlay_keys: Sequence[str] = (),
 ) -> Tuple[Dict[str, Any], Dict[str, Any], Optional[str]]:
     """
     Validates & (when `dry_run=False`) atomically updates runtime overlay (`auto_grad_config_overlay.json`)
@@ -235,10 +236,11 @@ def _apply_validated_config_mutation(
         if overlay_path is not None:
             ov_out = copy.deepcopy(existing_ov) if isinstance(existing_ov, dict) else {}
             ov_deltas = dict(ov_out.get("set_deltas") or {})
+            for ck in clear_overlay_keys:
+                ov_deltas.pop(str(ck), None)
             for dk, dv in set_deltas.items():
                 ov_deltas[str(dk)] = copy.deepcopy(dv)
             ov_out["schema"] = "dominus_auto_grad_config_overlay_v1"
-            ov_out["updated_at_utc"] = datetime.fromtimestamp(now_ts, tz=timezone.utc).isoformat()
             ov_out["set_deltas"] = ov_deltas
             rm_list = list(ov_out.get("remove_paused_riskless_sleeves") or [])
             add_list = list(ov_out.get("add_paused_riskless_sleeves") or [])
@@ -257,10 +259,61 @@ def _apply_validated_config_mutation(
             if isinstance(overlay_extra, Mapping):
                 for ek, ev in overlay_extra.items():
                     ov_out[str(ek)] = copy.deepcopy(ev)
-            _atomic_write_json(overlay_path, ov_out)
+            _ov_sem_old = (
+                {k: v for k, v in existing_ov.items() if k != "updated_at_utc"}
+                if isinstance(existing_ov, dict)
+                else None
+            )
+            _ov_sem_new = {k: v for k, v in ov_out.items() if k != "updated_at_utc"}
+            if (not overlay_path.exists()) or (_ov_sem_new != _ov_sem_old):
+                ov_out["updated_at_utc"] = datetime.fromtimestamp(now_ts, tz=timezone.utc).isoformat()
+                _atomic_write_json(overlay_path, ov_out)
         if write_base_config:
             _atomic_write_json(config_path, new_cfg)
     return prev_vals, applied, bak_str
+
+
+def _emergency_kill_overlay(
+    overlay_path: Optional[Path],
+    *,
+    set_deltas: Mapping[str, Any],
+    add_paused_sleeves: Sequence[str] = (),
+    clear_overlay_keys: Sequence[str] = (),
+    now_ts: float,
+) -> bool:
+    """Fail-safe minimal kill write directly to runtime overlay when full validated rollback raises."""
+    if overlay_path is None:
+        return False
+    try:
+        ov_out: Dict[str, Any] = {}
+        if overlay_path.exists():
+            try:
+                loaded = json.loads(overlay_path.read_text(encoding="utf-8"))
+                if isinstance(loaded, dict):
+                    ov_out = loaded
+            except Exception:
+                ov_out = {}
+        ov_deltas = dict(ov_out.get("set_deltas") or {})
+        for ck in clear_overlay_keys:
+            ov_deltas.pop(str(ck), None)
+        for dk, dv in set_deltas.items():
+            ov_deltas[str(dk)] = copy.deepcopy(dv)
+        ov_out["schema"] = "dominus_auto_grad_config_overlay_v1"
+        ov_out["set_deltas"] = ov_deltas
+        rm_list = list(ov_out.get("remove_paused_riskless_sleeves") or [])
+        add_list = list(ov_out.get("add_paused_riskless_sleeves") or [])
+        for s_add in add_paused_sleeves:
+            s_u = str(s_add).strip()
+            rm_list = [x for x in rm_list if str(x).strip().upper() != s_u.upper()]
+            if s_u and s_u.upper() not in {str(x).strip().upper() for x in add_list}:
+                add_list.append(s_u)
+        ov_out["remove_paused_riskless_sleeves"] = rm_list
+        ov_out["add_paused_riskless_sleeves"] = add_list
+        ov_out["updated_at_utc"] = datetime.fromtimestamp(now_ts, tz=timezone.utc).isoformat()
+        _atomic_write_json(overlay_path, ov_out)
+        return True
+    except Exception:
+        return False
 
 
 def _post_grad_live_stats(
@@ -278,18 +331,22 @@ def _post_grad_live_stats(
     seen_tids: set[str] = set()
     if archive_path is not None and archive_path.exists():
         try:
-            for ln in archive_path.read_text(encoding="utf-8", errors="ignore").splitlines():
-                ln_s = ln.strip()
-                if not ln_s:
-                    continue
-                obj = json.loads(ln_s)
-                if isinstance(obj, Mapping):
-                    tk = str(obj.get("trade_id") or "").strip()
-                    if tk:
-                        seen_tids.add(tk)
-                    rows.append(obj)
+            _arch_lines = archive_path.read_text(encoding="utf-8", errors="ignore").splitlines()
         except Exception:
-            pass
+            _arch_lines = []
+        for ln in _arch_lines:
+            ln_s = ln.strip()
+            if not ln_s:
+                continue
+            try:
+                obj = json.loads(ln_s)
+            except Exception:
+                continue
+            if isinstance(obj, Mapping):
+                tk = str(obj.get("trade_id") or "").strip()
+                if tk:
+                    seen_tids.add(tk)
+                rows.append(obj)
     if isinstance(live_harvester_state, Mapping):
         for tr in (live_harvester_state.get("closed_positions") or []):
             if not isinstance(tr, Mapping):
@@ -316,7 +373,7 @@ def _post_grad_live_stats(
                 or _parse_ts(tr.get("closed_ts"))
                 or _parse_ts(tr.get("entry_ts"))
             )
-        if ts < float(since_ts) - 1e-6:
+        if ts > 0.0 and ts < float(since_ts) - 1e-6:
             continue
         if prefer_cash_pnl and tr.get("realized_cash_pnl_usd") is not None:
             pnl = _sf(tr.get("realized_cash_pnl_usd"), 0.0)
@@ -361,6 +418,7 @@ def run_auto_graduation_cycle(
     barbell_state_path: Optional[Path] = None,
     directional_db_path: Optional[Path] = None,
     apply: bool = False,
+    manual_graduation_only: bool = False,
     max_arena_age_sec: float = 1800.0,
     now_ts: Optional[float] = None,
 ) -> Dict[str, Any]:
@@ -433,7 +491,50 @@ def run_auto_graduation_cycle(
             safety_halt_reasons.append("LIVE_HARVESTER_RISK_HALT")
         if bool(live_st.get("accounting_safeguard_active")):
             safety_halt_reasons.append("LIVE_HARVESTER_ACCOUNTING_SAFEGUARD")
-    promotions_blocked = len(safety_halt_reasons) > 0
+
+    # Owner manual-graduation-only directive: blocks ALL Phase A canary auto-scale-ups & ALL Phase B
+    # auto-promotions while still generating fresh scorecards/reports and running Phase A safety rollbacks.
+    overlay_path_pre = Path(prod_data_dir) / "auto_grad_config_overlay.json"
+    _ov_pre = _load_json(overlay_path_pre) or {}
+    manual_only_reasons: List[str] = []
+    if bool(manual_graduation_only):
+        manual_only_reasons.append("CLI_MANUAL_GRADUATION_ONLY")
+    has_sentinel_manual = False
+    for _m_path in (
+        Path(prod_data_dir) / "MANUAL_GRADUATION_ONLY",
+        Path(prod_data_dir) / "paa" / "MANUAL_GRADUATION_ONLY",
+    ):
+        if _m_path.exists():
+            has_sentinel_manual = True
+            manual_only_reasons.append(f"SENTINEL_FILE:{_m_path}")
+    if bool(_ov_pre.get("manual_graduation_only", False)):
+        manual_only_reasons.append("OVERLAY_MANUAL_GRADUATION_ONLY")
+    is_manual_graduation_only = len(manual_only_reasons) > 0
+    promotions_blocked = (len(safety_halt_reasons) > 0) or is_manual_graduation_only
+    # PCL-082: Selective opt-in auto-canary (`default: False`!) allowing ONLY statistically graduated
+    # Wave-6 `R0_01..R0_32` (`<= 2.5%` NAV) or Barbell (`<= 3.0%` NAV) tracks while keeping
+    # Domain A (`LP_2A`/`S2`), Domain B, B4 & directional sleeves strictly frozen under
+    # `manual_graduation_only: true`. Emergency CLI flag or sentinel file ALWAYS overrides!
+    _hard_manual_override = bool(manual_graduation_only) or has_sentinel_manual
+    allow_r0_selective_canary = bool(
+        (not _hard_manual_override)
+        and (not safety_halt_reasons)
+        and bool(_ov_pre.get("allow_r0_tournament_auto_canary", False))
+    )
+    allow_barbell_selective_canary = bool(
+        (not _hard_manual_override)
+        and (not safety_halt_reasons)
+        and bool(_ov_pre.get("allow_barbell_auto_canary", False))
+    )
+    _sel_r0_cap_pct = min(0.025, max(0.010, float(_ov_pre.get("selective_r0_canary_max_nav_pct", 0.025) or 0.025)))
+    _sel_bb_cap_pct = min(0.030, max(0.010, float(_ov_pre.get("selective_barbell_canary_max_nav_pct", 0.030) or 0.030)))
+    _sel_bb_allowlist = {
+        str(x).strip().upper()
+        for x in (_ov_pre.get("selective_barbell_allowlist") or ())
+        if str(x).strip()
+    }
+    _selective_promoted_tracks: List[str] = []
+    _selective_awaiting_tracks: List[str] = []
 
     if not arena_stale and arena_state is not None:
         report = evaluate_graduation(
@@ -547,8 +648,9 @@ def run_auto_graduation_cycle(
                 _add_ov.append("LP_2A_COVER_FLOOR_COMPLETE_SET")
             _ov_clean["remove_paused_riskless_sleeves"] = _rm_ov
             _ov_clean["add_paused_riskless_sleeves"] = _add_ov
-            _atomic_write_json(overlay_path, _ov_clean)
-            _log_event({"ts": round(now_f, 2), "utc": now_iso, "domain": "domain_a", "action": "STRIPPED_STALE_DOMAIN_A_OVERLAY"})
+            if _ov_clean != _ov_cur:
+                _atomic_write_json(overlay_path, _ov_clean)
+                _log_event({"ts": round(now_f, 2), "utc": now_iso, "domain": "domain_a", "action": "STRIPPED_STALE_DOMAIN_A_OVERLAY"})
     _domb_rb_max_loss = DOMAIN_B_ROLLBACK_MAX_LOSS_USD
     _domb_rb_net_dd = DOMAIN_B_ROLLBACK_NET_DD_USD
     _domb_canary_max_loss = 1.25
@@ -588,13 +690,29 @@ def run_auto_graduation_cycle(
                 rb_rsn = f"REALIZED_PF_{st_b['pf']:.2f}<1.00_OVER_{st_b['closed']}_TRADES"
             if rb_rsn:
                 rev_deltas = dict(db_rec.get("previous_config_values") or {})
+                clear_none_b = [k for k, v in rev_deltas.items() if v is None]
                 rev_deltas["riskless_boxes.enable_domain_b_rebate_maker_live"] = False
                 rev_clean = {k: v for k, v in rev_deltas.items() if v is not None}
-                _, applied_rb, bak_rb = _apply_validated_config_mutation(
-                    strategy_config_path, set_deltas=rev_clean, backup_dir=backup_dir, dry_run=(not apply),
-                    now_ts=now_f, approvals_dir=eff_approvals_dir, enforce_permission_gate=False,
-                    overlay_path=overlay_path, write_base_config=write_base_cfg, domain_tag="domain_b_rb",
-                )
+                try:
+                    _, applied_rb, bak_rb = _apply_validated_config_mutation(
+                        strategy_config_path, set_deltas=rev_clean, backup_dir=backup_dir, dry_run=(not apply),
+                        now_ts=now_f, approvals_dir=eff_approvals_dir, enforce_permission_gate=False,
+                        overlay_path=overlay_path, write_base_config=write_base_cfg, domain_tag="domain_b_rb",
+                        clear_overlay_keys=clear_none_b,
+                    )
+                except Exception as _rb_err_b:
+                    if apply:
+                        _emergency_kill_overlay(
+                            overlay_path,
+                            set_deltas={"riskless_boxes.enable_domain_b_rebate_maker_live": False},
+                            clear_overlay_keys=clear_none_b,
+                            now_ts=now_f,
+                        )
+                        db_rec["status"] = "ROLLED_BACK"
+                        db_rec["rollback_reason"] = f"{rb_rsn}|EMERGENCY_KILL:{_rb_err_b}"
+                        db_rec["rollback_at_utc"] = now_iso
+                        db_rec["rollback_live_stats"] = st_b
+                    raise
                 if apply:
                     db_rec["status"] = "ROLLED_BACK"
                     db_rec["rollback_reason"] = rb_rsn
@@ -645,26 +763,47 @@ def run_auto_graduation_cycle(
             elif st_a["losses"] >= eff_da_min_l and st_a["net_pnl"] <= eff_da_net_dd - 1e-9:
                 rb_rsn = f"LP2A_SCRATCH_DD_{st_a['net_pnl']:.2f}_OVER_{st_a['losses']}_LOSSES"
             if rb_rsn:
-                rev_a = {k: v for k, v in (da_rec.get("previous_config_values") or {}).items() if v is not None}
+                _prev_a = dict(da_rec.get("previous_config_values") or {})
+                clear_none_a = [k for k, v in _prev_a.items() if v is None]
+                rev_a = {k: v for k, v in _prev_a.items() if v is not None}
                 rev_a.pop("riskless_boxes.paused_riskless_sleeves", None)
                 rev_a["riskless_boxes.v8_lp_2a_enable_domain_a_jump_filter"] = True  # Wave 0 stays permanently armed!
                 if is_v14_shield_rec:
                     rev_a["riskless_boxes.enable_v8_lp_2a_cover_floor_complete_set"] = False
                     rev_a["riskless_boxes.v8_lp_2a_allow_managed_loss_quoter"] = False
-                _, applied_ra, bak_ra = _apply_validated_config_mutation(
-                    strategy_config_path,
-                    set_deltas=rev_a,
-                    add_paused_sleeves=(["LP_2A_COVER_FLOOR_COMPLETE_SET"] if is_v14_shield_rec else ()),
-                    backup_dir=backup_dir,
-                    dry_run=(not apply),
-                    now_ts=now_f,
-                    approvals_dir=eff_approvals_dir,
-                    enforce_permission_gate=False,
-                    overlay_path=overlay_path,
-                    write_base_config=write_base_cfg,
-                    domain_tag="domain_a_rb",
-                    overlay_extra=({"domain_a_frozen": True, "domain_a_approved_winner_track": ""} if is_v14_shield_rec else None),
-                )
+                try:
+                    _, applied_ra, bak_ra = _apply_validated_config_mutation(
+                        strategy_config_path,
+                        set_deltas=rev_a,
+                        add_paused_sleeves=(["LP_2A_COVER_FLOOR_COMPLETE_SET"] if is_v14_shield_rec else ()),
+                        backup_dir=backup_dir,
+                        dry_run=(not apply),
+                        now_ts=now_f,
+                        approvals_dir=eff_approvals_dir,
+                        enforce_permission_gate=False,
+                        overlay_path=overlay_path,
+                        write_base_config=write_base_cfg,
+                        domain_tag="domain_a_rb",
+                        overlay_extra=({"domain_a_frozen": True, "domain_a_approved_winner_track": ""} if is_v14_shield_rec else None),
+                        clear_overlay_keys=clear_none_a,
+                    )
+                except Exception as _rb_err_a:
+                    if apply:
+                        _emergency_kill_overlay(
+                            overlay_path,
+                            set_deltas={
+                                "riskless_boxes.enable_v8_lp_2a_cover_floor_complete_set": False,
+                                "riskless_boxes.v8_lp_2a_allow_managed_loss_quoter": False,
+                            },
+                            add_paused_sleeves=["LP_2A_COVER_FLOOR_COMPLETE_SET"],
+                            clear_overlay_keys=clear_none_a,
+                            now_ts=now_f,
+                        )
+                        da_rec["status"] = "ROLLED_BACK"
+                        da_rec["rollback_reason"] = f"{rb_rsn}|EMERGENCY_KILL:{_rb_err_a}"
+                        da_rec["rollback_at_utc"] = now_iso
+                        da_rec["rollback_live_stats"] = st_a
+                    raise
                 if apply:
                     da_rec["status"] = "ROLLED_BACK"
                     da_rec["rollback_reason"] = rb_rsn
@@ -689,12 +828,26 @@ def run_auto_graduation_cycle(
             elif st_b4["net_pnl"] <= _b4_rb_net_dd - 1e-9:
                 rb_rsn = f"B4_NET_DD_{st_b4['net_pnl']:.2f}<={_b4_rb_net_dd:.2f}"
             if rb_rsn:
-                _, applied_r4, bak_r4 = _apply_validated_config_mutation(
-                    strategy_config_path, set_deltas={}, add_paused_sleeves=["B4_TOUCHED_BARRIER_WICK_LOCK"],
-                    backup_dir=backup_dir, dry_run=(not apply), now_ts=now_f, approvals_dir=eff_approvals_dir,
-                    enforce_permission_gate=False, overlay_path=overlay_path, write_base_config=write_base_cfg,
-                    domain_tag="b4_rb",
-                )
+                try:
+                    _, applied_r4, bak_r4 = _apply_validated_config_mutation(
+                        strategy_config_path, set_deltas={}, add_paused_sleeves=["B4_TOUCHED_BARRIER_WICK_LOCK"],
+                        backup_dir=backup_dir, dry_run=(not apply), now_ts=now_f, approvals_dir=eff_approvals_dir,
+                        enforce_permission_gate=False, overlay_path=overlay_path, write_base_config=write_base_cfg,
+                        domain_tag="b4_rb",
+                    )
+                except Exception as _rb_err_4:
+                    if apply:
+                        _emergency_kill_overlay(
+                            overlay_path,
+                            set_deltas={},
+                            add_paused_sleeves=["B4_TOUCHED_BARRIER_WICK_LOCK"],
+                            now_ts=now_f,
+                        )
+                        b4_rec["status"] = "ROLLED_BACK"
+                        b4_rec["rollback_reason"] = f"{rb_rsn}|EMERGENCY_KILL:{_rb_err_4}"
+                        b4_rec["rollback_at_utc"] = now_iso
+                        b4_rec["rollback_live_stats"] = st_b4
+                    raise
                 if apply:
                     b4_rec["status"] = "ROLLED_BACK"
                     b4_rec["rollback_reason"] = rb_rsn
@@ -765,11 +918,20 @@ def run_auto_graduation_cycle(
                     _new_tracks = [str(x) for x in (_cur_rb.get(_sub_list_k) or []) if str(x) != str(_tid)]
                     _new_ov = dict(_cur_rb.get(_sub_ov_k) or {})
                     _new_ov.pop(str(_tid), None)
-                    _mut = {
+                    _mut: Dict[str, Any] = {
                         _list_k: _new_tracks,
                         _enable_k: bool(len(_new_tracks) > 0),
                         _ov_map_k: _new_ov,
                     }
+                    if _dom_key == "barbell_tracks":
+                        _cur_w1_rb = [
+                            str(x) for x in (_cur_rb.get("graduated_wave1_allowed_barbell_tracks") or []) if str(x).strip()
+                        ]
+                        if _cur_w1_rb:
+                            _tid_rb_u = str(_tid).strip().upper()
+                            _new_w1_rb = [x for x in _cur_w1_rb if x.strip().upper() != _tid_rb_u]
+                            if _new_w1_rb and len(_new_w1_rb) != len(_cur_w1_rb):
+                                _mut["riskless_boxes.graduated_wave1_allowed_barbell_tracks"] = _new_w1_rb
                     _, _app_rb, _bak_rb = _apply_validated_config_mutation(
                         strategy_config_path, set_deltas=_mut, backup_dir=backup_dir, dry_run=(not apply),
                         now_ts=now_f, approvals_dir=eff_approvals_dir, enforce_permission_gate=False,
@@ -786,13 +948,14 @@ def run_auto_graduation_cycle(
                     and _trec.get("status") == "GRADUATED_CANARY"
                     and (now_f - _g_ts) >= TOURNAMENT_CANARY_SCALE_HOURS * 3600.0
                     and _st_t["closed"] >= TOURNAMENT_CANARY_SCALE_MIN_TRADES
-                    and _st_t["net_pnl"] >= 0.0
+                    and _st_t["net_pnl"] > 0.0
                     and _st_t["pf"] >= TOURNAMENT_CANARY_SCALE_MIN_PF
                 ):
                     _cur_rb = _read_active_rb_cfg()
                     _sub_ov_k = _ov_map_k.split(".", 1)[1]
                     _new_ov = dict(_cur_rb.get(_sub_ov_k) or {})
-                    _new_ov[str(_tid)] = float(_trec.get("scaled_nav_pct") or 0.050)
+                    _target_5pct = float(_trec.get("scaled_nav_pct") or 0.050)
+                    _new_ov[str(_tid)] = _target_5pct
                     _, _app_sc, _bak_sc = _apply_validated_config_mutation(
                         strategy_config_path, set_deltas={_ov_map_k: _new_ov}, backup_dir=backup_dir,
                         dry_run=(not apply), now_ts=now_f, approvals_dir=eff_approvals_dir,
@@ -800,9 +963,44 @@ def run_auto_graduation_cycle(
                     )
                     if apply:
                         _trec["status"] = "GRADUATED"
+                        _trec["current_nav_pct"] = _target_5pct
+                        _trec["scaled_to_5pct_at_ts"] = now_f
                         _trec["canary_scaled_at_utc"] = now_iso
                         _trec["canary_scale_live_stats"] = _st_t
                     _log_event({"ts": round(now_f, 2), "utc": now_iso, "domain": _dom_key, "track": _tid, "action": "CANARY_SCALED_5PCT" if apply else "WOULD_SCALE_CANARY", "live_stats": _st_t, "backup": _bak_sc, "applied": _app_sc})
+                elif (
+                    not promotions_blocked
+                    and _trec.get("status") == "GRADUATED"
+                ):
+                    _cur_rb = _read_active_rb_cfg()
+                    _sub_ov_k = _ov_map_k.split(".", 1)[1]
+                    _cur_ov_map = dict(_cur_rb.get(_sub_ov_k) or {})
+                    _cur_pct = _sf(_trec.get("current_nav_pct"), _sf(_cur_ov_map.get(str(_tid)), 0.050))
+                    _max_stage2_pct = 0.070 if _dom_key == "barbell_tracks" else 0.060
+                    if _cur_pct < _max_stage2_pct - 1e-6:
+                        _s5_ts = _sf(_trec.get("scaled_to_5pct_at_ts"), _g_ts + TOURNAMENT_CANARY_SCALE_HOURS * 3600.0)
+                        _st_5 = _post_grad_live_stats(
+                            live_st, sleeve_match=_live_slv, since_ts=_s5_ts,
+                            archive_path=archive_path, use_entry_ts=True,
+                        )
+                        if (
+                            (now_f - _s5_ts) >= TOURNAMENT_CANARY_SCALE_HOURS * 3600.0
+                            and _st_5["closed"] >= TOURNAMENT_CANARY_SCALE_MIN_TRADES
+                            and _st_5["net_pnl"] > 0.0
+                            and _st_5["pf"] >= TOURNAMENT_CANARY_SCALE_MIN_PF
+                        ):
+                            _cur_ov_map[str(_tid)] = _max_stage2_pct
+                            _, _app_sc2, _bak_sc2 = _apply_validated_config_mutation(
+                                strategy_config_path, set_deltas={_ov_map_k: _cur_ov_map}, backup_dir=backup_dir,
+                                dry_run=(not apply), now_ts=now_f, approvals_dir=eff_approvals_dir,
+                                overlay_path=overlay_path, write_base_config=write_base_cfg, domain_tag=f"{_dom_key}_scale7",
+                            )
+                            if apply:
+                                _trec["current_nav_pct"] = _max_stage2_pct
+                                _trec["scaled_to_7pct_at_ts"] = now_f
+                                _trec["scaled_7pct_at_utc"] = now_iso
+                                _trec["scaled_7pct_live_stats"] = _st_5
+                            _log_event({"ts": round(now_f, 2), "utc": now_iso, "domain": _dom_key, "track": _tid, "action": "CANARY_SCALED_7PCT" if apply else "WOULD_SCALE_7PCT", "live_stats": _st_5, "backup": _bak_sc2, "applied": _app_sc2})
             except Exception as _exc_ta:
                 _log_event({"ts": round(now_f, 2), "utc": now_iso, "domain": _dom_key, "track": _tid, "action": "ERROR_PHASE_A", "error": str(_exc_ta)})
 
@@ -973,15 +1171,33 @@ def run_auto_graduation_cycle(
             except Exception as _exc_b4_b:
                 _log_event({"ts": round(now_f, 2), "utc": now_iso, "domain": "b4_wick_lock", "action": "ERROR_PHASE_B", "error": str(_exc_b4_b)})
 
-        # 4. PCL-041: Wave B Barbell (`T2B`, `T2C`, `S4A`) Auto-Promotion to Stage-1 Canary
+        # 4. PCL-041 / R4: Wave B Barbell Auto-Promotion to Stage-1 Canary (enforcing Wave 1 allowlist & Wave 2 deferral)
         if isinstance(barbell_eval, Mapping) and not bool(barbell_eval.get("stale", False)):
             bb_dom = domains.setdefault("barbell_tracks", {})
+            _cur_rb_bb = _read_active_rb_cfg()
+            _w1_allow_bb = {
+                str(x).strip().upper()
+                for x in (_cur_rb_bb.get("graduated_wave1_allowed_barbell_tracks") or ())
+                if str(x).strip()
+            }
+            _w2_defer_bb = {
+                str(x).strip().upper()
+                for x in (_cur_rb_bb.get("wave2_deferred_barbell_tracks") or ())
+                if str(x).strip()
+            }
             for tid in (barbell_eval.get("ready_tracks") or []):
                 ev_t = (barbell_eval.get("tracks") or {}).get(tid) or {}
                 pm_t = ev_t.get("promotion_manifest")
                 cur_t_st = (bb_dom.get(tid) or {}).get("status", "COLLECTING")
                 if not pm_t or cur_t_st in {"GRADUATED_CANARY", "GRADUATED", "ROLLED_BACK"}:
                     continue
+                if tid != "S4A_DISPUTED_COMPLETE_SET_MERGE":
+                    if tid.upper() in _w2_defer_bb:
+                        _log_event({"ts": round(now_f, 2), "utc": now_iso, "domain": "barbell_tracks", "track": tid, "action": "SKIPPED_WAVE2_DEFERRED"})
+                        continue
+                    if _w1_allow_bb and tid.upper() not in _w1_allow_bb:
+                        _log_event({"ts": round(now_f, 2), "utc": now_iso, "domain": "barbell_tracks", "track": tid, "action": "SKIPPED_OUTSIDE_WAVE1_ALLOWLIST"})
+                        continue
                 try:
                     cur_rb = _read_active_rb_cfg()
                     active_bb = list(dict.fromkeys([str(x) for x in (cur_rb.get("barbell_graduated_tracks") or [])] + [str(tid)]))
@@ -1014,14 +1230,23 @@ def run_auto_graduation_cycle(
                 except Exception as _exc_bb_b:
                     _log_event({"ts": round(now_f, 2), "utc": now_iso, "domain": "barbell_tracks", "track": tid, "action": "ERROR_PHASE_B", "error": str(_exc_bb_b)})
 
-        # 5. PCL-041: Directional Alpha (`P3`, `P1`) Auto-Promotion to Stage-1 Canary
+        # 5. PCL-041 / R2: Directional Alpha Auto-Promotion to Stage-1 Canary (respecting unpromoted guard)
         if isinstance(directional_eval, Mapping) and not bool(directional_eval.get("stale", False)):
             dir_dom = domains.setdefault("directional_sleeves", {})
+            _cur_rb_dir = _read_active_rb_cfg()
+            _unprom_dir = {
+                str(x).strip().upper()
+                for x in (_cur_rb_dir.get("graduated_unpromoted_directional_sleeves") or ())
+                if str(x).strip()
+            }
             for sid in (directional_eval.get("ready_sleeves") or []):
                 ev_s = (directional_eval.get("sleeves") or {}).get(sid) or {}
                 pm_s = ev_s.get("promotion_manifest")
                 cur_s_st = (dir_dom.get(sid) or {}).get("status", "COLLECTING")
                 if not pm_s or cur_s_st in {"GRADUATED_CANARY", "GRADUATED", "ROLLED_BACK"}:
+                    continue
+                if sid.upper() in _unprom_dir:
+                    _log_event({"ts": round(now_f, 2), "utc": now_iso, "domain": "directional_sleeves", "sleeve": sid, "action": "SKIPPED_UNPROMOTED_DIRECTIONAL_SLEEVE"})
                     continue
                 try:
                     cur_rb = _read_active_rb_cfg()
@@ -1055,8 +1280,136 @@ def run_auto_graduation_cycle(
                 except Exception as _exc_dir_b:
                     _log_event({"ts": round(now_f, 2), "utc": now_iso, "domain": "directional_sleeves", "sleeve": sid, "action": "ERROR_PHASE_B", "error": str(_exc_dir_b)})
 
+    if is_manual_graduation_only and not safety_halt_reasons:
+        _selective_enabled_any = allow_r0_selective_canary or allow_barbell_selective_canary
+        _paused_bb_shadow: set[str] = set()
+        if _selective_enabled_any:
+            try:
+                from scripts.barbell_shadow_arena import PAUSED_LIVE_SHADOW_TRACKS as _PS_BB
+                _paused_bb_shadow = {str(x).strip().upper() for x in _PS_BB}
+            except Exception:
+                _paused_bb_shadow = set()
+            _cur_rb_sel = _read_active_rb_cfg()
+            _w2_defer_sel = {
+                str(x).strip().upper()
+                for x in (_cur_rb_sel.get("wave2_deferred_barbell_tracks") or ())
+                if str(x).strip()
+            }
+            bb_dom_sel = domains.setdefault("barbell_tracks", {})
+        for _ready_bb in list((barbell_eval or {}).get("ready_tracks") or []):
+            _tid_s = str(_ready_bb)
+            _tid_u = _tid_s.strip().upper()
+            _is_r0_tid = _tid_u.startswith("R0_")
+            _eligible_sel = bool(
+                _selective_enabled_any
+                and isinstance(barbell_eval, Mapping)
+                and not bool(barbell_eval.get("stale", False))
+                and _tid_u != "S4A_DISPUTED_COMPLETE_SET_MERGE"
+                and (
+                    (_is_r0_tid and (allow_r0_selective_canary or allow_barbell_selective_canary))
+                    or ((not _is_r0_tid) and allow_barbell_selective_canary)
+                )
+            )
+            if _eligible_sel:
+                if _tid_u in _paused_bb_shadow or _tid_u in _w2_defer_sel:
+                    _selective_awaiting_tracks.append(_tid_s)
+                    _log_event({"ts": round(now_f, 2), "utc": now_iso, "domain": "barbell_tracks", "track": _tid_s, "action": "SKIPPED_SELECTIVE_PAUSED_OR_DEFERRED"})
+                    continue
+                if (not _is_r0_tid) and _sel_bb_allowlist and _tid_u not in _sel_bb_allowlist:
+                    _selective_awaiting_tracks.append(_tid_s)
+                    _log_event({"ts": round(now_f, 2), "utc": now_iso, "domain": "barbell_tracks", "track": _tid_s, "action": "READY_AWAITING_OWNER_DECISION", "reasons": list(manual_only_reasons) + ["OUTSIDE_SELECTIVE_BARBELL_ALLOWLIST"]})
+                    continue
+                ev_t_sel = (barbell_eval.get("tracks") or {}).get(_tid_s) or {}
+                pm_t_sel = ev_t_sel.get("promotion_manifest")
+                cur_t_sel = (bb_dom_sel.get(_tid_s) or {}).get("status", "COLLECTING")
+                if pm_t_sel and cur_t_sel not in {"GRADUATED_CANARY", "GRADUATED", "ROLLED_BACK"}:
+                    try:
+                        cur_rb_s = _read_active_rb_cfg()
+                        active_bb_s = list(dict.fromkeys([str(x) for x in (cur_rb_s.get("barbell_graduated_tracks") or [])] + [_tid_s]))
+                        ov_pcts_s = dict(cur_rb_s.get("barbell_track_nav_pct_overrides") or {})
+                        _raw_cp = float(pm_t_sel.get("canary_nav_pct", _sel_r0_cap_pct if _is_r0_tid else _sel_bb_cap_pct))
+                        _capped_cp = round(min(_raw_cp, _sel_r0_cap_pct if _is_r0_tid else _sel_bb_cap_pct), 4)
+                        ov_pcts_s[_tid_s] = _capped_cp
+                        deltas_sel: Dict[str, Any] = {
+                            "riskless_boxes.enable_barbell_graduated_live": True,
+                            "riskless_boxes.barbell_graduated_tracks": active_bb_s,
+                            "riskless_boxes.barbell_track_nav_pct_overrides": ov_pcts_s,
+                        }
+                        if not _is_r0_tid:
+                            _cur_w1_s = [
+                                str(x) for x in (cur_rb_s.get("graduated_wave1_allowed_barbell_tracks") or []) if str(x).strip()
+                            ]
+                            if _cur_w1_s and _tid_u not in {x.strip().upper() for x in _cur_w1_s}:
+                                deltas_sel["riskless_boxes.graduated_wave1_allowed_barbell_tracks"] = list(
+                                    dict.fromkeys(_cur_w1_s + [_tid_s])
+                                )
+                        prev_vs, app_vs, bak_ps = _apply_validated_config_mutation(
+                            strategy_config_path, set_deltas=deltas_sel, backup_dir=backup_dir, dry_run=(not apply),
+                            now_ts=now_f, approvals_dir=eff_approvals_dir, enforce_permission_gate=True,
+                            overlay_path=overlay_path, write_base_config=write_base_cfg, domain_tag=f"sel_canary_{_tid_s}",
+                        )
+                        if apply:
+                            bb_dom_sel[_tid_s] = {
+                                "status": "GRADUATED_CANARY",
+                                "track_id": _tid_s,
+                                "live_sleeve": pm_t_sel["live_sleeve"],
+                                "canary_nav_pct": _capped_cp,
+                                "scaled_nav_pct": float(pm_t_sel.get("scaled_nav_pct", 0.050)),
+                                "selective_mode": "R0_AUTO_CANARY" if _is_r0_tid else "BARBELL_AUTO_CANARY",
+                                "graduated_at_ts": now_f,
+                                "graduated_at_utc": now_iso,
+                                "previous_config_values": prev_vs,
+                                "applied_config_deltas": app_vs,
+                                "backup_path": bak_ps,
+                            }
+                        _selective_promoted_tracks.append(_tid_s)
+                        _log_event({
+                            "ts": round(now_f, 2),
+                            "utc": now_iso,
+                            "domain": "barbell_tracks",
+                            "track": _tid_s,
+                            "action": "GRADUATED_CANARY" if apply else "WOULD_GRADUATE_CANARY",
+                            "selective_mode": "R0_AUTO_CANARY" if _is_r0_tid else "BARBELL_AUTO_CANARY",
+                            "canary_nav_pct": _capped_cp,
+                            "live_sleeve": pm_t_sel["live_sleeve"],
+                            "backup": bak_ps,
+                            "applied": app_vs,
+                        })
+                    except Exception as _exc_sel:
+                        _log_event({"ts": round(now_f, 2), "utc": now_iso, "domain": "barbell_tracks", "track": _tid_s, "action": "ERROR_SELECTIVE_CANARY", "error": str(_exc_sel)})
+                continue
+            _selective_awaiting_tracks.append(_tid_s)
+            _log_event({
+                "ts": round(now_f, 2),
+                "utc": now_iso,
+                "domain": "barbell_tracks",
+                "track": _tid_s,
+                "action": "READY_AWAITING_OWNER_DECISION",
+                "reasons": list(manual_only_reasons),
+            })
+        for _ready_dir in list((directional_eval or {}).get("ready_sleeves") or []):
+            _log_event({
+                "ts": round(now_f, 2),
+                "utc": now_iso,
+                "domain": "directional_sleeves",
+                "sleeve": str(_ready_dir),
+                "action": "READY_AWAITING_OWNER_DECISION",
+                "reasons": list(manual_only_reasons),
+            })
+
     ag_state["last_checked_utc"] = now_iso
     ag_state["last_checked_ts"] = round(now_f, 3)
+    ag_state["manual_graduation_only"] = is_manual_graduation_only
+    ag_state["manual_graduation_reasons"] = manual_only_reasons
+    ag_state["selective_auto_canary"] = {
+        "allow_r0_tournament_auto_canary": bool(allow_r0_selective_canary),
+        "allow_barbell_auto_canary": bool(allow_barbell_selective_canary),
+        "hard_manual_override": bool(_hard_manual_override),
+        "canary_cap_r0_nav_pct": round(_sel_r0_cap_pct, 4),
+        "canary_cap_barbell_nav_pct": round(_sel_bb_cap_pct, 4),
+        "promoted_this_cycle": list(_selective_promoted_tracks),
+        "awaiting_owner_tracks": list(_selective_awaiting_tracks),
+    }
     ag_state["safety_halt_reasons"] = safety_halt_reasons
     ag_state["last_report_summary"] = {
         "domain_a_status": da["status"],
@@ -1083,6 +1436,7 @@ def run_auto_graduation_cycle(
             ov_d = _load_json(overlay_path)
             uni_p = lab_dir / "UNIFIED_STATUS_AND_TOURNAMENTS.md"
             tmp_uni = uni_p.with_suffix(".md.tmp")
+            _rb_uni = _read_active_rb_cfg()
             tmp_uni.write_text(
                 render_unified_status_and_tournaments_markdown(
                     now_iso=now_iso,
@@ -1093,6 +1447,7 @@ def run_auto_graduation_cycle(
                     cp_status=cp_st,
                     proj_doc=proj_d,
                     overlay_doc=ov_d,
+                    strategy_rb_cfg=_rb_uni,
                 ),
                 encoding="utf-8",
             )
@@ -1100,8 +1455,13 @@ def run_auto_graduation_cycle(
         except Exception:
             pass
 
-    if promotions_blocked and not actions:
+    if safety_halt_reasons and not actions:
         top_status = "SKIPPED_PROMOTION_SAFETY_HALT"
+    elif is_manual_graduation_only and not any(
+        a.get("action") in ("ROLLED_BACK", "WOULD_ROLLBACK", "GRADUATED_CANARY", "WOULD_GRADUATE_CANARY")
+        for a in actions
+    ):
+        top_status = "MANUAL_GRADUATION_ONLY_REPORT_ONLY"
     elif apply and actions:
         top_status = "APPLIED"
     elif actions:
@@ -1113,6 +1473,9 @@ def run_auto_graduation_cycle(
         "status": top_status,
         "evaluated_utc": now_iso,
         "apply": apply,
+        "manual_graduation_only": is_manual_graduation_only,
+        "manual_graduation_reasons": manual_only_reasons,
+        "selective_auto_canary": ag_state["selective_auto_canary"],
         "safety_halt_reasons": safety_halt_reasons,
         "domains_state": domains,
         "report_summary": ag_state["last_report_summary"],
@@ -1130,6 +1493,7 @@ def render_unified_status_and_tournaments_markdown(
     cp_status: Optional[Mapping[str, Any]] = None,
     proj_doc: Optional[Mapping[str, Any]] = None,
     overlay_doc: Optional[Mapping[str, Any]] = None,
+    strategy_rb_cfg: Optional[Mapping[str, Any]] = None,
 ) -> str:
     """Renders ONE combined live-status + NAV-scaling + Domain A/B/B4 shadow tournament report."""
     lines: List[str] = [
@@ -1168,17 +1532,44 @@ def render_unified_status_and_tournaments_markdown(
     b3 = _as_map.get("b3_passive_merge_pol_sports") if isinstance(_as_map.get("b3_passive_merge_pol_sports"), Mapping) else {}
     b3_st = _sf(b3.get("rt_started_ts"), 0.0)
     eta48 = datetime.fromtimestamp(b3_st + 48.0 * 3600.0, tz=timezone.utc).strftime("%Y-%m-%d %H:%M UTC") if b3_st > 1e9 else "computing"
+    grad_mode = "MANUAL_ONLY (owner decides)" if bool(ag_state.get("manual_graduation_only", False)) else "AUTO_PROMOTE"
     lines.extend([
         "",
-        "## 2. Unified Shadow Tournaments & Auto-Graduation",
-        f"- **Single 48h Decision ETA:** `{eta48}` | **Auto-Grad Last Check:** `{ag_state.get('last_checked_utc', now_iso)}` | **Active Overlay Keys:** `{ov_keys}`",
+        "## 2. Unified Shadow Tournaments & Graduation Monitor",
+        f"- **Graduation Mode:** `{grad_mode}` | **Single 48h Decision ETA:** `{eta48}` | **Last Check:** `{ag_state.get('last_checked_utc', now_iso)}` | **Active Overlay Keys:** `{ov_keys}`",
         "",
         render_graduation_markdown(report),
     ])
+    _rb_s = strategy_rb_cfg if isinstance(strategy_rb_cfg, Mapping) else {}
+    _w1_allow_u = {str(x).strip().upper() for x in (_rb_s.get("graduated_wave1_allowed_barbell_tracks") or ()) if str(x).strip()}
+    _w2_defer_u = {str(x).strip().upper() for x in (_rb_s.get("wave2_deferred_barbell_tracks") or ()) if str(x).strip()}
+    _live_bb_trks = (
+        [
+            str(x).strip()
+            for x in (_rb_s.get("barbell_graduated_tracks") or ())
+            if str(x).strip()
+            and str(x).strip().upper() not in _w2_defer_u
+            and (not _w1_allow_u or str(x).strip().upper() in _w1_allow_u or str(x).strip().upper() == "S4A_DISPUTED_COMPLETE_SET_MERGE")
+        ]
+        if bool(_rb_s.get("enable_barbell_graduated_live", False))
+        else ()
+    )
+    _unprom_dir_u = {str(x).strip().upper() for x in (_rb_s.get("graduated_unpromoted_directional_sleeves") or ()) if str(x).strip()}
+    _live_dir_slvs = (
+        [
+            str(x).strip()
+            for x in (_rb_s.get("directional_graduated_sleeves") or ())
+            if str(x).strip() and str(x).strip().upper() not in _unprom_dir_u
+        ]
+        if bool(_rb_s.get("enable_directional_graduated_live", False))
+        else ()
+    )
     ext_md = render_extended_tournaments_markdown(
         report.get("barbell_wave_b"),
         report.get("directional_alpha"),
         ag_state.get("domains") if isinstance(ag_state, Mapping) else None,
+        active_live_barbell_tracks=_live_bb_trks,
+        active_live_directional_sleeves=_live_dir_slvs,
     )
     if ext_md:
         lines.append(ext_md)
@@ -1188,6 +1579,11 @@ def render_unified_status_and_tournaments_markdown(
 def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="Dominus 48h Shadow-to-Prod Auto-Graduator & Rollback Watchdog")
     parser.add_argument("--apply", action="store_true", help="Apply validated config promotions/rollbacks (default is dry-run)")
+    parser.add_argument(
+        "--manual-graduation-only",
+        action="store_true",
+        help="Owner manual-graduation mode: block all auto-promotions and canary auto-scale-ups while still updating reports and running Phase A safety rollbacks.",
+    )
     parser.add_argument("--lab-dir", type=str, default=str(DEFAULT_LAB_DIR))
     parser.add_argument("--prod-data-dir", type=str, default=str(DEFAULT_PROD_DATA_DIR))
     parser.add_argument("--config-path", type=str, default=str(DEFAULT_STRATEGY_CONFIG_PATH))
@@ -1199,6 +1595,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         prod_data_dir=Path(args.prod_data_dir),
         strategy_config_path=Path(args.config_path),
         apply=bool(args.apply),
+        manual_graduation_only=bool(args.manual_graduation_only),
         max_arena_age_sec=float(args.max_arena_age_sec),
     )
     print(json.dumps(res, indent=2, sort_keys=True))

@@ -109,7 +109,7 @@ class TestV113ExchangeV3LP2ASafetyAndRam(unittest.TestCase):
         ex = PolymarketLiveExecutor(dry_run=True)
         ex.order_ladder_cache.store_presigned_order("TOK_FLIP", 0.65, 10.0, {"sig": "OLD_V2"}, order_version=2)
         ex._presigned_maker_repeg_cache = {("TOK_FLIP", 6500, 10, "BUY", "0.01", False, 2): (1e9, {"sig": "OLD_RP"})}
-        self.assertEqual(ex.get_token_order_version("TOK_UNCACHED_DEFAULT"), 3)
+        self.assertEqual(ex.get_token_order_version("TOK_UNCACHED_DEFAULT"), 2)
         ex.set_token_order_version("TOK_FLIP", 2, verified=False)
         self.assertEqual(ex.get_token_order_version("TOK_FLIP"), 2)
         ex.set_token_order_version("TOK_FLIP", 3)

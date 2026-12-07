@@ -284,6 +284,12 @@ class TestOrderManagementAndAccountingSync(unittest.TestCase):
         # while FAML_LP preserves fast_arb_reserve ($100 - $20 - $20 = $60).
         self.assertAlmostEqual(cp.available_free_collateral_usd(for_engine="R0_PURE", fast_arb_reserve_usd=20.0, cash_floor_reserve_usd=10.0), 70.0, places=2)
         self.assertAlmostEqual(cp.available_free_collateral_usd(for_engine="FAML_LP", fast_arb_reserve_usd=20.0, cash_floor_reserve_usd=10.0), 60.0, places=2)
+        # PCL-055 regression: LP_2B and DOMAIN_B_REBATE callers pass rb_cfg=v8_cfg without TypeError,
+        # honoring configured gatling_fast_gun_reserve_usd (and defaulting to $20.0 when absent).
+        self.assertAlmostEqual(cp.available_free_collateral_usd(for_engine="FAML_LP", rb_cfg={}), 60.0, places=2)
+        self.assertAlmostEqual(cp.available_free_collateral_usd(for_engine="FAML_LP", rb_cfg={"gatling_fast_gun_reserve_usd": 25.0}), 55.0, places=2)
+        self.assertAlmostEqual(cp.available_free_collateral_usd(for_engine="DOMAIN_B_REBATE", rb_cfg={"gatling_fast_gun_reserve_usd": 22.0}), 58.0, places=2)
+        self.assertAlmostEqual(cp.available_free_collateral_usd(for_engine="FAML_LP", fast_arb_reserve_usd=18.0, rb_cfg={"gatling_fast_gun_reserve_usd": 25.0}), 62.0, places=2)
 
         # Runtime orphan sweep cancels ONLY the unknown stale order, never tracked orders or fresh <20s orders
         sw = cp.reconcile_runtime_orphan_orders(
@@ -418,6 +424,73 @@ class TestOrderManagementAndAccountingSync(unittest.TestCase):
         })
         self.assertIn("Control Plane v13", cli_s)
         self.assertIn("Shadow Tournaments", cli_s)
+
+    def test_06_oversight_snapshot_active_oid_count_excludes_orphan_shielded_filled_entries(self) -> None:
+        h = SimpleNamespace(
+            dry_run=False,
+            _last_known_collateral=150.0,
+            live_bankroll=150.0,
+            total_account_equity=180.0,
+            reconciled_nav_usd=180.0,
+            active_positions={
+                "P_ACT_1": {
+                    "market_id": "m_act1",
+                    "token_id": "t_act1",
+                    "sleeve": "BOND1_UMA_RESOLUTION_CARRY",
+                    "entry_order_id": "oid_filled_entry_1",
+                    "notional_usd": 10.0,
+                },
+                "P_ACT_2": {
+                    "market_id": "m_act2",
+                    "token_id": "t_act2",
+                    "sleeve": "BARBELL_T4B_CONVEXITY_RV",
+                    "box_type": "GRADUATED_TOURNAMENT",
+                    "entry_order_id": "oid_filled_entry_2",
+                    "exit_order_id": "oid_tp_resting_1",
+                    "exit_order_status": "RESTING_TP_MAKER",
+                    "notional_usd": 8.0,
+                },
+            },
+            pending_entry_intents={
+                "GTRN_Q_m_q1": {
+                    "market_id": "m_q1",
+                    "token_id": "t_q1",
+                    "box_type": "GRADUATED_TOURNAMENT",
+                    "order_id": "oid_open_quote_1",
+                    "notional_usd": 5.0,
+                }
+            },
+            _grad_tourn_active_quotes={
+                "m_q1": {
+                    "market_id": "m_q1",
+                    "token_id": "t_q1",
+                    "order_id": "oid_open_quote_1",
+                    "notional_usd": 5.0,
+                }
+            },
+            _grad_tourn_open_positions={
+                "m_act2": {
+                    "market_id": "m_act2",
+                    "token_id": "t_act2",
+                    "entry_order_id": "oid_filled_entry_2",
+                    "exit_order_id": "oid_tp_resting_1",
+                    "exit_order_status": "RESTING_TP_MAKER",
+                }
+            },
+        )
+        tracked = collect_all_tracked_order_ids(h)
+        # Orphan-sweep protection MUST still cover filled entry_order_ids
+        self.assertIn("oid_filled_entry_1", tracked)
+        self.assertIn("oid_filled_entry_2", tracked)
+        self.assertIn("oid_tp_resting_1", tracked)
+        self.assertIn("oid_open_quote_1", tracked)
+
+        cp = UnifiedExecutionCoordinator(h)
+        snap = cp.build_oversight_snapshot(rb_cfg={}, now_ts=1_800_000_000.0)
+        # Oversight telemetry counts ONLY active/unfilled orders (2: oid_tp_resting_1 + oid_open_quote_1)
+        self.assertEqual(snap["tracked_order_ids_count"], 2)
+        self.assertEqual(snap["orphan_shielded_order_ids_count"], 2)
+        self.assertEqual(snap["tracked_order_ids_by_engine"], {"GRADUATED_TOURNAMENT": 2})
 
 
 _PM_DATA_ISO = None

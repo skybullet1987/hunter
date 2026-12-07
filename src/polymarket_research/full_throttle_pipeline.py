@@ -1591,7 +1591,21 @@ class DormantOpportunityStore:
                     is_zf_tight = -1
             return (is_shallow, is_zf_tight, float(e.gap_to_breakeven_bps), str(e.candidate_id))
 
-        for ent in sorted(self.entries.values(), key=_dorm_sort_key):
+        _sorted_dorm = sorted(self.entries.values(), key=_dorm_sort_key)
+        _has_multi_r0_dorm = any(
+            ent.status == "DORMANT"
+            and not self._is_speculative_mm_entry(ent)
+            and float(ent.gap_to_breakeven_bps) <= float(max_gap_bps) + 1e-9
+            and (
+                str(getattr(ent, "family_code", "") or "").strip().upper() in {"B", "C", "E", "F", "H", "K", "M"}
+                or len(getattr(ent, "market_ids", ()) or ()) >= 2
+            )
+            for ent in _sorted_dorm
+        )
+        _fam_a_tok_cap = max(2, int(max(1, int(max_tokens)) * 0.70)) if _has_multi_r0_dorm else max(1, int(max_tokens))
+        _fam_a_tok_added = 0
+
+        for ent in _sorted_dorm:
             if ent.status != "DORMANT" or self._is_speculative_mm_entry(ent):
                 continue
             if float(ent.gap_to_breakeven_bps) > float(max_gap_bps) + 1e-9:
@@ -1672,20 +1686,102 @@ class DormantOpportunityStore:
                 tl_key = "_".join(sorted(ent_tids))
                 if tl_key not in seen_2l_keys:
                     seen_2l_keys.add(tl_key)
-                    _tl_mids = [str(m or "").strip() for m in ent.market_ids if str(m or "").strip()][:2]
-                    _tl_bk0 = bks_map.get(ent_tids[0])
-                    _tl_bk1 = bks_map.get(ent_tids[1])
-                    _tl_mm0 = meta_map.get(_tl_mids[0]) or {} if len(_tl_mids) >= 1 else {}
-                    _tl_mm1 = meta_map.get(_tl_mids[1]) or {} if len(_tl_mids) >= 2 else {}
+                    _tl_sdict = ent.structure_dict if isinstance(ent.structure_dict, Mapping) else {}
+                    _tl_slegs = _tl_sdict.get("legs") if isinstance(_tl_sdict.get("legs"), list) else []
+                    _tl_leg_by_tid = {
+                        str(lg.get("instrument_id") or "").strip(): lg
+                        for lg in _tl_slegs
+                        if isinstance(lg, Mapping) and str(lg.get("instrument_id") or "").strip()
+                    }
+                    _fallback_mids = [str(m or "").strip() for m in ent.market_ids if str(m or "").strip()]
+                    _tl_mids: List[str] = []
+                    _tl_cids: List[str] = []
+                    _tl_sides: List[str] = []
+                    _tl_frs: List[Optional[float]] = []
+                    _tl_fes: List[float] = []
+                    _tl_nrs: List[bool] = []
                     _tl_exp = 0.0
-                    for _mm_tl in (_tl_mm0, _tl_mm1):
-                        _ed_tl = str(_mm_tl.get("endDate") or "").strip()
+                    _tl_ev_id = str(ent.event_ids[0]) if getattr(ent, "event_ids", None) else ""
+                    for _ti_2l, _tid_2l in enumerate(ent_tids[:2]):
+                        _lg_2l = _tl_leg_by_tid.get(_tid_2l) or {}
+                        _bk_2l = bks_map.get(_tid_2l)
+                        _mid_2l = str(
+                            _lg_2l.get("market_id")
+                            or (getattr(_bk_2l, "market_id", "") if _bk_2l is not None else "")
+                            or (_fallback_mids[_ti_2l] if _ti_2l < len(_fallback_mids) else "")
+                        ).strip()
+                        _mm_2l = meta_map.get(_mid_2l) or {} if _mid_2l else {}
+                        _cid_2l = str(
+                            (getattr(_bk_2l, "condition_id", "") if _bk_2l is not None else "")
+                            or _mm_2l.get("conditionId")
+                            or _mm_2l.get("condition_id")
+                            or _lg_2l.get("condition_id")
+                            or _lg_2l.get("conditionId")
+                            or ""
+                        ).strip()
+                        _raw_lbl_2l = str(
+                            (getattr(_bk_2l, "outcome_label", "") if _bk_2l is not None else "")
+                            or _lg_2l.get("label")
+                            or ""
+                        ).strip().upper()
+                        _lbl_pref_2l = _raw_lbl_2l.split("[", 1)[0]
+                        if _raw_lbl_2l in {"YES", "NO"}:
+                            _side_2l = _raw_lbl_2l
+                        elif "BUY NO" in _raw_lbl_2l or "SELL NO" in _raw_lbl_2l:
+                            _side_2l = "NO"
+                        elif "BUY YES" in _raw_lbl_2l or "SELL YES" in _raw_lbl_2l:
+                            _side_2l = "YES"
+                        elif re.search(r"\bNO\b", _lbl_pref_2l):
+                            _side_2l = "NO"
+                        elif re.search(r"\bYES\b", _lbl_pref_2l):
+                            _side_2l = "YES"
+                        elif re.search(r"\bNO\b", _raw_lbl_2l) and not re.search(r"\bYES\b", _raw_lbl_2l):
+                            _side_2l = "NO"
+                        elif re.search(r"\bYES\b", _raw_lbl_2l) and not re.search(r"\bNO\b", _raw_lbl_2l):
+                            _side_2l = "YES"
+                        else:
+                            _side_2l = "YES" if _ti_2l == 0 else "NO"
+                        _tl_mids.append(_mid_2l)
+                        _tl_cids.append(_cid_2l)
+                        _tl_sides.append(_side_2l)
+                        _bk_bps_raw = getattr(_bk_2l, "fee_rate_bps", None) if _bk_2l is not None else None
+                        _mm_bps_raw = _mm_2l.get("feeRateBps", _mm_2l.get("fee_rate_bps"))
+                        _ent_bps_val = float(getattr(ent, "fee_rate_bps", 0.0) or 0.0)
+                        _fees_en_2l = (
+                            bool(getattr(_bk_2l, "fees_enabled", False)) if (_bk_2l is not None and getattr(_bk_2l, "fees_enabled", None) is not None)
+                            else _mm_2l.get("feesEnabled", _mm_2l.get("fees_enabled"))
+                        )
+                        _fr_2l_out: Optional[float]
+                        if _bk_bps_raw is not None:
+                            _bps_2l = float(_bk_bps_raw or 0.0)
+                            _fr_2l_out = 0.07 if (_fees_en_2l is True and _bps_2l <= 1e-9) else round(max(0.0, _bps_2l) / 10_000.0, 6)
+                        elif _mm_bps_raw is not None:
+                            _bps_2l = float(_mm_bps_raw or 0.0)
+                            _fr_2l_out = 0.07 if (_fees_en_2l is True and _bps_2l <= 1e-9) else round(max(0.0, _bps_2l) / 10_000.0, 6)
+                        elif _ent_bps_val > 1e-9:
+                            _fr_2l_out = round(_ent_bps_val / 10_000.0, 6)
+                        elif _fees_en_2l is True:
+                            _fr_2l_out = 0.07
+                        elif _fees_en_2l is False:
+                            _fr_2l_out = 0.0
+                        else:
+                            # Unknown fee rate (typed_books missed token and metadata lacks fee flags):
+                            # emit None so Harvester resolves live fee rates instead of assuming 0%.
+                            _fr_2l_out = None
+                        _tl_frs.append(_fr_2l_out)
+                        _tl_fes.append(float(getattr(_bk_2l, "fee_exponent", 1.0) or 1.0))
+                        _tl_nrs.append(bool(getattr(_bk_2l, "neg_risk", False) or _mm_2l.get("negRisk")))
+                        if not _tl_ev_id and _mm_2l.get("event_id"):
+                            _tl_ev_id = str(_mm_2l.get("event_id") or "")
+                        _ed_tl = str(_mm_2l.get("endDate") or "").strip()
                         if _ed_tl:
                             try:
                                 _ts_tl = datetime.fromisoformat(_ed_tl.replace("Z", "+00:00")).timestamp()
                                 _tl_exp = max(_tl_exp, _ts_tl)
                             except Exception:
                                 pass
+                    if _tl_exp <= 0.0:
+                        _tl_exp = float(getattr(ent, "expiry_ts", 0.0) or 0.0)
                     _tl_fam = str(getattr(ent, "family_code", "") or "").strip().upper()
                     _tl_sleeve = (
                         "CAL1_DEADLINE_SURVIVAL_AND_SCALAR_LADDER_BOX"
@@ -1699,28 +1795,13 @@ class DormantOpportunityStore:
                             "sub_type": str(getattr(ent, "sub_type", "") or ""),
                             "sleeve_source": _tl_sleeve,
                             "market_ids": _tl_mids,
-                            "condition_ids": [
-                                str(getattr(_tl_bk0, "condition_id", "") or _tl_mm0.get("conditionId") or ""),
-                                str(getattr(_tl_bk1, "condition_id", "") or _tl_mm1.get("conditionId") or ""),
-                            ],
-                            "event_id": str(ent.event_ids[0]) if getattr(ent, "event_ids", None) else str(_tl_mm0.get("event_id") or ""),
-                            "token_ids": ent_tids,
-                            "sides": [
-                                str(getattr(_tl_bk0, "outcome_label", "") or "YES").strip().upper()[:8],
-                                str(getattr(_tl_bk1, "outcome_label", "") or "NO").strip().upper()[:8],
-                            ],
-                            "fee_rates": [
-                                round(float(getattr(_tl_bk0, "fee_rate_bps", 0.0) or 0.0) / 10_000.0, 6),
-                                round(float(getattr(_tl_bk1, "fee_rate_bps", 0.0) or 0.0) / 10_000.0, 6),
-                            ],
-                            "fee_exponents": [
-                                float(getattr(_tl_bk0, "fee_exponent", 1.0) or 1.0),
-                                float(getattr(_tl_bk1, "fee_exponent", 1.0) or 1.0),
-                            ],
-                            "neg_risks": [
-                                bool(getattr(_tl_bk0, "neg_risk", False) or _tl_mm0.get("negRisk")),
-                                bool(getattr(_tl_bk1, "neg_risk", False) or _tl_mm1.get("negRisk")),
-                            ],
+                            "condition_ids": _tl_cids,
+                            "event_id": _tl_ev_id,
+                            "token_ids": ent_tids[:2],
+                            "sides": _tl_sides,
+                            "fee_rates": _tl_frs,
+                            "fee_exponents": _tl_fes,
+                            "neg_risks": _tl_nrs,
                             "expiry_ts": round(_tl_exp, 3) if _tl_exp > 0.0 else 0.0,
                             "gap_bps": round(float(ent.gap_to_breakeven_bps), 2),
                         }
@@ -1761,13 +1842,26 @@ class DormantOpportunityStore:
                                     "gap_bps": round(float(ent.gap_to_breakeven_bps), 2),
                                 }
                             )
-            for tid_s in ent_tids:
-                if tid_s and tid_s not in seen:
-                    seen.add(tid_s)
-                    out_tokens.append(tid_s)
-                    if len(out_tokens) >= max(1, int(max_tokens)):
+            _is_static_fam_a = (
+                str(getattr(ent, "family_code", "") or "").strip().upper() == "A"
+                and len(getattr(ent, "market_ids", ()) or ()) <= 1
+            )
+            if len(out_tokens) < max(1, int(max_tokens)):
+                for tid_s in ent_tids:
+                    if _is_static_fam_a and _fam_a_tok_added >= _fam_a_tok_cap:
                         break
-            if len(out_tokens) >= max(1, int(max_tokens)):
+                    if tid_s and tid_s not in seen:
+                        seen.add(tid_s)
+                        out_tokens.append(tid_s)
+                        if _is_static_fam_a:
+                            _fam_a_tok_added += 1
+                        if len(out_tokens) >= max(1, int(max_tokens)):
+                            break
+            if (
+                len(out_tokens) >= max(1, int(max_tokens))
+                and len(two_leg_box_specs) >= 200
+                and len(negrisk_specs) >= 150
+            ):
                 break
         _atomic_write_json(
             target_path,
@@ -3114,6 +3208,7 @@ class HarvesterCandidateBridge:
         self.enable_bounded_floor_maker_bridge = bool(enable_bounded_floor_maker_bridge)
         self.bounded_floor_maker_min_edge_bps = max(5.0, float(bounded_floor_maker_min_edge_bps))
         self._dedupe_cache: Dict[str, Dict[str, Any]] = {}
+        self._uma_onchain_cache: Dict[str, Tuple[float, Dict[str, Any]]] = {}
         self.total_emitted: int = 0
         self.total_dedupe_suppressed: int = 0
         self.total_jit_verified: int = 0
@@ -3715,6 +3810,49 @@ class HarvesterCandidateBridge:
             return None, "JIT_BOOK_REVERIFY_EDGE_DECAYED"
         return rest_px, "OK"
 
+    def _verify_ft_uma_proposal_cached(
+        self,
+        raw_m: Mapping[str, Any],
+        verifier_fn: Callable[[Mapping[str, Any]], Mapping[str, Any]],
+        now_f: float,
+        *,
+        budget_rem: List[int],
+    ) -> Optional[Dict[str, Any]]:
+        """Bounded-TTL cache wrapper around UMA on-chain proposal verification."""
+        mid_k = str(raw_m.get("id") or raw_m.get("market_id") or "").strip()
+        cached = self._uma_onchain_cache.get(mid_k) if mid_k else None
+        if cached is not None:
+            exp_ts, res_c = cached
+            if now_f < exp_ts:
+                return dict(res_c)
+        if budget_rem[0] <= 0:
+            return None
+        budget_rem[0] -= 1
+        try:
+            res_raw = verifier_fn(raw_m)
+        except Exception as exc:
+            res_raw = {"verified": False, "reason": f"VERIFIER_EXC:{type(exc).__name__}"}
+        if not isinstance(res_raw, Mapping):
+            return None
+        res_d = dict(res_raw)
+        if mid_k:
+            rsn_u = str(res_d.get("reason") or "")
+            is_transient = rsn_u.startswith(("RPC_ERR", "VERIFIER_EXC"))
+            if is_transient:
+                ttl_c = 20.0
+            elif not res_d.get("verified", True):
+                ttl_c = 120.0
+            elif int(res_d.get("oo_state") or 0) == 3:
+                ttl_c = 120.0
+            else:
+                ttl_c = 35.0
+            self._uma_onchain_cache[mid_k] = (now_f + ttl_c, res_d)
+            if len(self._uma_onchain_cache) > 512:
+                self._uma_onchain_cache = {
+                    k: v for k, v in self._uma_onchain_cache.items() if v[0] > now_f
+                }
+        return res_d
+
     def emit_verified_candidates(
         self,
         records: Sequence[PipelineOpportunityRecord],
@@ -3731,6 +3869,7 @@ class HarvesterCandidateBridge:
         max_maker_locks_per_cycle: int = 10,
         fallback_reconciled_nav_usd: float = DEFAULT_LIVE_RECONCILED_NAV_USD,
         utilization_frac: Optional[float] = None,
+        uma_proposal_verifier: Optional[Callable[[Mapping[str, Any]], Mapping[str, Any]]] = None,
         now_ts: Optional[float] = None,
     ) -> Dict[str, Any]:
         now_f = float(time.time() if now_ts is None else now_ts)
@@ -4828,6 +4967,30 @@ class HarvesterCandidateBridge:
                         continue
                     _risk_ft_u = _ft_classify_dispute_risk(m)
                     _disp_risk_ft = bool(_risk_ft_u.get("dispute_risk"))
+                    _req_age_ft = (
+                        max(1800.0, float(_risk_ft_u.get("min_proposal_age_sec") or 1800.0))
+                        if _disp_risk_ft
+                        else 0.0
+                    )
+                    _uma_onchain_m = m.get("_uma_onchain") if isinstance(m.get("_uma_onchain"), Mapping) else {}
+                    _prop_age_pre = m.get("proposal_age_sec")
+                    if _prop_age_pre is None and _uma_onchain_m:
+                        _prop_age_pre = _uma_onchain_m.get("proposal_age_sec")
+                    _eff_live_pre = m.get("eff_liveness_sec")
+                    if _eff_live_pre is None and _uma_onchain_m:
+                        _eff_live_pre = _uma_onchain_m.get("eff_liveness_sec")
+                    _rem_ch_pre = m.get("rem_challenge_sec")
+                    if _rem_ch_pre is None and _uma_onchain_m:
+                        _rem_ch_pre = _uma_onchain_m.get("rem_challenge_sec")
+                    _oo_st_pre = m.get("oo_state")
+                    if _oo_st_pre is None and _uma_onchain_m:
+                        _oo_st_pre = _uma_onchain_m.get("oo_state")
+                    _has_explicit_uma = bool(_prop_age_pre is not None or _uma_onchain_m)
+                    if _prop_age_pre is None and _rem_ch_pre is not None:
+                        try:
+                            _prop_age_pre = max(0.0, float(_eff_live_pre or live_sec) - float(_rem_ch_pre))
+                        except Exception:
+                            _prop_age_pre = None
                     max_bid_cap = min(
                         0.998 if live_sec <= 3600.0 else (0.996 if eff_nav_usd < 150.0 else 0.997),
                         _ft_gov_b1_cap,
@@ -4865,7 +5028,11 @@ class HarvesterCandidateBridge:
                         _opp_bid_u = float(opp_bk.bids[0].price) if opp_bk.bids else 0.0
                         _fee_bps_u, _fee_exp_u = _extract_market_fee_spec(m)
                         _is_zf_u = bool(_fee_bps_u <= 1e-9 and m.get("feesEnabled") is not True)
-                        rem_u = max(300.0, min(live_sec, 7200.0))
+                        rem_u = (
+                            max(300.0, float(_rem_ch_pre))
+                            if _rem_ch_pre is not None
+                            else max(300.0, min(live_sec, 7200.0))
+                        )
                         _tte_hr_u = round(rem_u / 3600.0, 6)
                         _snipe_cap_u = 0.998 if (_is_zf_u and rem_u <= 7200.0 and not _disp_risk_ft) else 0.996
                         _ask_depth_usd_u = sum(float(a.price) * float(a.size) for a in (win_bk.asks or ()))
@@ -4978,6 +5145,19 @@ class HarvesterCandidateBridge:
                                     "tick": tk_u,
                                     "max_bid_cap": max_bid_cap,
                                     "dispute_risk": _disp_risk_ft,
+                                    "req_prop_age_sec": _req_age_ft,
+                                    "proposal_age_sec": float(_prop_age_pre) if _prop_age_pre is not None else None,
+                                    "eff_liveness_sec": (
+                                        int(float(_eff_live_pre))
+                                        if _eff_live_pre is not None
+                                        else round(float(live_sec), 2)
+                                    ),
+                                    "rem_challenge_sec": float(_rem_ch_pre) if _rem_ch_pre is not None else None,
+                                    "oo_state": int(_oo_st_pre) if _oo_st_pre is not None else None,
+                                    "min_vel_req": _min_vel_ft,
+                                    "min_snipe_vel_req": self.min_velocity_bps_per_hr,
+                                    "_has_explicit_uma": _has_explicit_uma,
+                                    "_raw_market": m,
                                     "snipe_cap": _snipe_cap_u,
                                     "snipe_ready": _snipe_ready_u,
                                     "standalone_snipe": _standalone_snipe_u,
@@ -5008,6 +5188,7 @@ class HarvesterCandidateBridge:
             )
             seen_maker_ev_counts: Counter[str] = Counter()
             max_maker_per_ev = 3 if eff_nav_usd >= 150.0 else 1
+            uma_rpc_budget_rem = [8]
             for vel_u, uc in uma_candidates_ranked:
                 is_snipe_cand = bool(uc.get("standalone_snipe"))
                 if not is_snipe_cand and maker_locks_this_cycle >= max_maker_locks_per_cycle:
@@ -5026,6 +5207,52 @@ class HarvesterCandidateBridge:
                 if prev_m is not None and (now_f - float(prev_m.get("emitted_ts", 0.0))) < _ded_ttl_m:
                     skipped_reasons["DEDUPE_TTL_ACTIVE"] += 1
                     continue
+
+                if not uc.get("_has_explicit_uma") and uma_proposal_verifier is not None and isinstance(uc.get("_raw_market"), Mapping):
+                    v_uma = self._verify_ft_uma_proposal_cached(
+                        uc["_raw_market"],
+                        uma_proposal_verifier,
+                        now_f,
+                        budget_rem=uma_rpc_budget_rem,
+                    )
+                    if isinstance(v_uma, Mapping):
+                        if not bool(v_uma.get("verified")):
+                            rsn_uma = str(v_uma.get("reason") or "")
+                            if not rsn_uma.startswith(("RPC_ERR", "VERIFIER_EXC")):
+                                skipped_reasons["UMA_ONCHAIN_INVALID_OR_DISPUTED"] += 1
+                                continue
+                        else:
+                            v_wtok = str(v_uma.get("win_token") or "").strip()
+                            if v_wtok and v_wtok != str(uc.get("win_tid") or ""):
+                                skipped_reasons["UMA_ONCHAIN_OUTCOME_MISMATCH"] += 1
+                                continue
+                            if v_uma.get("proposal_age_sec") is not None:
+                                uc["proposal_age_sec"] = round(float(v_uma["proposal_age_sec"]), 1)
+                            if v_uma.get("eff_liveness_sec") is not None:
+                                _eff_lv_v = int(float(v_uma["eff_liveness_sec"]))
+                                uc["eff_liveness_sec"] = _eff_lv_v
+                                uc["live_sec"] = max(float(uc["live_sec"]), float(_eff_lv_v))
+                            if v_uma.get("rem_challenge_sec") is not None:
+                                _rem_ch_v = max(0.0, float(v_uma["rem_challenge_sec"]))
+                                uc["rem_challenge_sec"] = round(_rem_ch_v, 1)
+                                _eff_rem_v = max(300.0, _rem_ch_v)
+                                uc["rem_sec"] = _eff_rem_v
+                                uc["tte_hours"] = round(_eff_rem_v / 3600.0, 6)
+                            if v_uma.get("oo_state") is not None:
+                                uc["oo_state"] = int(v_uma["oo_state"])
+
+                if uc.get("dispute_risk"):
+                    _req_age_uc = max(1800.0, float(uc.get("req_prop_age_sec") or 1800.0))
+                    _age_uc = uc.get("proposal_age_sec")
+                    if _age_uc is None and uc.get("rem_challenge_sec") is not None:
+                        _age_uc = max(0.0, float(uc.get("eff_liveness_sec") or uc.get("live_sec") or 7200.0) - float(uc["rem_challenge_sec"]))
+                    if _age_uc is not None:
+                        if float(_age_uc) < _req_age_uc:
+                            skipped_reasons["BOND1_DISPUTE_UNSEASONED"] += 1
+                            continue
+                    elif uma_proposal_verifier is not None:
+                        skipped_reasons["BOND1_DISPUTE_AGE_UNVERIFIED"] += 1
+                        continue
 
                 win_tid = uc["win_tid"]
                 opp_tid = uc["opp_tid"]
@@ -5115,6 +5342,9 @@ class HarvesterCandidateBridge:
                     if sh_snipe * best_ask_now >= DEFAULT_MIN_MARKETABLE_BUY_USD - 1e-6:
                         net_edge_s = round(max(0.0005, 1.0 - eff_ask_px_now), 6)
                         vel_s = round((net_edge_s * 10_000.0) / max(0.05, float(uc["tte_hours"])), 4)
+                        if (vel_s + 1e-6) < float(uc.get("min_snipe_vel_req") or self.min_velocity_bps_per_hr):
+                            skipped_reasons["BOND1_POST_RPC_VELOCITY_BELOW_HURDLE"] += 1
+                            continue
                         snipe_dict: Dict[str, Any] = {
                             "box_id": f"SINGLE_LEG_LOCK_FTBOND1_{int(close_m_ts)}_{uc['mid'][-5:]}",
                             "dedupe_key": dedupe_m,
@@ -5140,6 +5370,10 @@ class HarvesterCandidateBridge:
                             "question": str(uc.get("question") or ""),
                             "umaResolutionStatus": "proposed",
                             "custom_liveness_sec": round(float(uc.get("live_sec", uc["rem_sec"])), 2),
+                            **({"proposal_age_sec": float(uc["proposal_age_sec"])} if uc.get("proposal_age_sec") is not None else {}),
+                            **({"eff_liveness_sec": int(uc["eff_liveness_sec"])} if uc.get("eff_liveness_sec") is not None else {}),
+                            **({"rem_challenge_sec": float(uc["rem_challenge_sec"])} if uc.get("rem_challenge_sec") is not None else {}),
+                            **({"oo_state": int(uc["oo_state"])} if uc.get("oo_state") is not None else {}),
                             "regime": f"SINGLE_LEG_LOCK_{uc['disp_lbl'][:40]}",
                             "pair_horizons": "single_leg_lock",
                             "sleeve_source": "BOND1_UMA_RESOLUTION_CARRY",
@@ -5247,6 +5481,10 @@ class HarvesterCandidateBridge:
                     continue
                 bb_cur = float(eff_win_bk.bids[0].price)
                 l1_cur = bb_cur * float(eff_win_bk.bids[0].size)
+                vel_mkr_u = round(((1.0 - rest_px) * 10_000.0) / max(0.05, float(uc["tte_hours"])), 4)
+                if (vel_mkr_u + 1e-6) < float(uc.get("min_vel_req") or self.min_velocity_bps_per_hr):
+                    skipped_reasons["BOND1_POST_RPC_VELOCITY_BELOW_HURDLE"] += 1
+                    continue
                 mkr_dict: Dict[str, Any] = {
                     "box_id": f"MKR_LOCK1_LIVE_FTBOND1_{int(close_m_ts)}_{uc['mid'][-5:]}",
                     "dedupe_key": dedupe_m,
@@ -5260,7 +5498,7 @@ class HarvesterCandidateBridge:
                     "d001_verified_clean": True,
                     "d007_concentration_ok": True,
                     "reconciled_nav_usd": round(eff_nav_usd, 4),
-                    "capital_efficiency_bps_per_hr": round(vel_u, 4),
+                    "capital_efficiency_bps_per_hr": vel_mkr_u,
                     "ts_unix": emit_m_ts,
                     "asset": "FT_K",
                     "event_id": uc["ev_id"],
@@ -5268,6 +5506,10 @@ class HarvesterCandidateBridge:
                     "question": str(uc.get("question") or ""),
                     "umaResolutionStatus": "proposed",
                     "custom_liveness_sec": round(float(uc.get("live_sec", uc["rem_sec"])), 2),
+                    **({"proposal_age_sec": float(uc["proposal_age_sec"])} if uc.get("proposal_age_sec") is not None else {}),
+                    **({"eff_liveness_sec": int(uc["eff_liveness_sec"])} if uc.get("eff_liveness_sec") is not None else {}),
+                    **({"rem_challenge_sec": float(uc["rem_challenge_sec"])} if uc.get("rem_challenge_sec") is not None else {}),
+                    **({"oo_state": int(uc["oo_state"])} if uc.get("oo_state") is not None else {}),
                     "regime": f"SINGLE_LEG_MAKER_LOCK_{uc['disp_lbl'][:40]}",
                     "pair_horizons": "single_leg_maker_lock",
                     "sleeve_source": "BOND1_UMA_RESOLUTION_CARRY",
@@ -10850,6 +11092,7 @@ class FullThrottlePipeline:
             uma_fast_ranked: List[Tuple[Tuple[int, int, float, float], str, str]] = []
             uma_other_ranked: List[Tuple[Tuple[int, int, int, float, float], str, str]] = []
             lp2a_ranked: List[Tuple[Tuple[int, int, float, int, float], str, str]] = []
+            nr_slates_ranked: List[Tuple[float, List[str]]] = []
             zero_fee_and_tight: List[Tuple[float, str, str]] = []
             dyn_fee_maker_ranked: List[Tuple[float, str, str]] = []
             liq_ranked: List[Tuple[float, str, str]] = []
@@ -10866,8 +11109,23 @@ class FullThrottlePipeline:
                     and not m.get("archived")
                     and m.get("enableOrderBook") is not False
                 ]
-                is_compact_nr = bool(ev.get("negRisk") and not ev.get("negRiskAugmented") and 2 <= len(ev_mkts) <= 10)
+                is_compact_nr = bool(ev.get("negRisk") and not ev.get("negRiskAugmented") and 2 <= len(ev_mkts) <= 12)
                 nr_liq = sum(float(m.get("liquidityClob") or m.get("liquidity") or 0.0) for m in ev_mkts) if is_compact_nr else 0.0
+                if is_compact_nr and nr_liq >= 100.0:
+                    _nr_ev_toks: List[str] = []
+                    _nr_ev_ok = True
+                    for _nm in ev_mkts:
+                        _nmid = str(_nm.get("id") or _nm.get("market_id") or "").strip()
+                        if _nmid in FROZEN_DISPUTED_MARKET_IDS or str(_nm.get("umaResolutionStatus") or "").strip().lower() == "disputed":
+                            _nr_ev_ok = False
+                            break
+                        _ntoks = [str(x).strip() for x in _parse_json_list_safe(_nm.get("clobTokenIds")) if str(x).strip()]
+                        if len(_ntoks) != 2:
+                            _nr_ev_ok = False
+                            break
+                        _nr_ev_toks.extend(_ntoks)
+                    if _nr_ev_ok and len(_nr_ev_toks) == 2 * len(ev_mkts):
+                        nr_slates_ranked.append((nr_liq, _nr_ev_toks))
 
                 for m in ev_mkts:
                     mid = str(m.get("id") or m.get("market_id") or "").strip()
@@ -10986,7 +11244,8 @@ class FullThrottlePipeline:
                             liq_ranked.append((liq, t0, t1))
 
             # Expand every `d_to_i` token into its full `(YES, NO)` market pair and interleave round-robin across `D..I`!
-            fam_order = ("D", "H", "I", "E", "F", "G")
+            # PCL-069: Put Temporal E (`CAL1`) and Weather H FIRST ahead of static binary polls.
+            fam_order = ("E", "H", "D", "F", "I", "G")
             fam_queues: List[List[str]] = []
             for fk in fam_order:
                 ftoks = d_to_i_map.get(fk) or []
@@ -11061,15 +11320,30 @@ class FullThrottlePipeline:
 
             lp2a_ranked.sort(key=lambda x: x[0])
             lp2a_priority_tokens: List[str] = []
-            for _, l0, l1 in lp2a_ranked[: max(50, min(110, max_budget // 10))]:
+            for _, l0, l1 in lp2a_ranked[: max(30, min(60, max_budget // 16))]:
                 lp2a_priority_tokens.extend((l0, l1))
+
+            nr_slates_ranked.sort(key=lambda x: -x[0])
+            nr_slate_cap = max(96, int(max_budget * 0.24))
+            nr_slates_grouped: List[List[str]] = []
+            nr_slate_tokens: List[str] = []
+            for _, _sl_toks in nr_slates_ranked:
+                if nr_slate_tokens and (len(nr_slate_tokens) + len(_sl_toks)) > nr_slate_cap:
+                    continue
+                if len(_sl_toks) <= nr_slate_cap:
+                    nr_slates_grouped.append(list(_sl_toks))
+                    nr_slate_tokens.extend(_sl_toks)
+                if len(nr_slate_tokens) >= nr_slate_cap - 4:
+                    break
 
             self._cached_uma_fast_tokens = list(dict.fromkeys(uma_fast_2h))
             self._cached_lp2a_tokens = list(dict.fromkeys(lp2a_priority_tokens))
+            self._cached_nr_slates = nr_slates_grouped
+            self._cached_nr_slate_tokens = list(dict.fromkeys(nr_slate_tokens))
             self._cached_zipped_tier1_tokens = list(dict.fromkeys(zipped_tier1))
             self._cached_uma_other_tokens = list(dict.fromkeys(uma_other_proposed[:400]))
             self._cached_tier1_and_tier2_tokens = list(
-                dict.fromkeys([*uma_fast_2h, *self._cached_lp2a_tokens, *zipped_tier1, *uma_other_proposed[:400]])
+                dict.fromkeys([*uma_fast_2h, *self._cached_nr_slate_tokens, *self._cached_lp2a_tokens, *zipped_tier1, *uma_other_proposed[:400]])
             )
             zf_head_cap = max(64, int(max_budget * 0.08))
             self._cached_tier4_and_liq_tokens = list(
@@ -11081,6 +11355,7 @@ class FullThrottlePipeline:
 
         tier1_and_2 = list(dict.fromkeys([*inv_pair_tokens, *getattr(self, "_cached_tier1_and_tier2_tokens", self.hot_priority_tokens[: max_budget // 2])]))
         uma_fast_pool = list(dict.fromkeys([*inv_pair_tokens, *getattr(self, "_cached_uma_fast_tokens", [])]))
+        nr_slates_pool: List[List[str]] = list(getattr(self, "_cached_nr_slates", []) or [])
         lp2a_pool = getattr(self, "_cached_lp2a_tokens", [])
         zipped_t1_pool = getattr(self, "_cached_zipped_tier1_tokens", [])
         uma_other_pool = getattr(self, "_cached_uma_other_tokens", [])
@@ -11120,18 +11395,40 @@ class FullThrottlePipeline:
                         ordered_hot_list.append(tok)
                         added += 1
 
+            def _take_whole_slates(slates: Sequence[Sequence[str]], target_add: int) -> None:
+                added = 0
+                for sl in slates:
+                    unseen_sl = [t for t in sl if t not in seen_hot]
+                    if not unseen_sl:
+                        continue
+                    if (added + len(unseen_sl)) > target_add or (len(ordered_hot_list) + len(unseen_sl)) > hot_cap:
+                        continue
+                    for tok in unseen_sl:
+                        seen_hot.add(tok)
+                        ordered_hot_list.append(tok)
+                    added += len(unseen_sl)
+
+            # PCL-069: Prioritize high-yield R0 families (UMA K, NegRisk C, Temporal E / CAL1, Weather H)
+            # ahead of mirrored static binary Fam A (`tier4_and_liq`) and paused LP_2A (`lp2a_pool`).
             pool_budgets = (
-                (uma_fast_pool, max(min(len(uma_fast_pool), 2), int(hot_cap * 0.16))),
-                (lp2a_pool, max(min(len(lp2a_pool), 2), int(hot_cap * 0.14)) if lp2a_pool else 0),
-                (tier3_dynamic, max(min(len(tier3_dynamic), 2), int(hot_cap * 0.20))),
-                (zipped_t1_pool, max(min(len(zipped_t1_pool), 2), int(hot_cap * 0.29))),
-                (tier4_and_liq, max(min(len(tier4_and_liq), 2), int(hot_cap * 0.13))),
+                (uma_fast_pool, max(min(len(uma_fast_pool), 2), int(hot_cap * 0.20))),
+                (zipped_t1_pool, max(min(len(zipped_t1_pool), 2), int(hot_cap * 0.28))),
                 (uma_other_pool, max(min(len(uma_other_pool), 2), int(hot_cap * 0.08))),
+                (tier3_dynamic, max(min(len(tier3_dynamic), 2), int(hot_cap * 0.12))),
+                (tier4_and_liq, max(min(len(tier4_and_liq), 2), int(hot_cap * 0.08))),
+                (lp2a_pool, max(min(len(lp2a_pool), 2), int(hot_cap * 0.02)) if lp2a_pool else 0),
             )
-            for p_seq, p_cap in pool_budgets:
+            # Reserve whole-event compact NegRisk slates atomically right after `uma_fast_pool` so NO event is ever split mid-slate!
+            if uma_fast_pool and len(ordered_hot_list) < hot_cap:
+                _take_from_pool(uma_fast_pool, max(min(len(uma_fast_pool), 2), int(hot_cap * 0.20)))
+            if nr_slates_pool and len(ordered_hot_list) < hot_cap:
+                _take_whole_slates(nr_slates_pool, max(20, int(hot_cap * 0.22)))
+            for p_seq, p_cap in pool_budgets[1:]:
                 if p_seq and p_cap > 0 and len(ordered_hot_list) < hot_cap:
                     _take_from_pool(p_seq, p_cap)
-            # Backfill any unused headroom to 100% of `hot_cap`
+            # Backfill any unused headroom to 100% of `hot_cap` (whole NegRisk slates first, then remaining R0 pools)
+            if nr_slates_pool and len(ordered_hot_list) < hot_cap:
+                _take_whole_slates(nr_slates_pool, hot_cap - len(ordered_hot_list))
             for p_seq, _ in pool_budgets:
                 if p_seq and len(ordered_hot_list) < hot_cap:
                     _take_from_pool(p_seq, hot_cap - len(ordered_hot_list))
@@ -11915,6 +12212,26 @@ class FullThrottlePipeline:
             _batched_mocked = "Mock" in type(self.rest_client.fetch_clob_books_batched).__name__
             _jit_mocked = "Mock" in type(self.rest_client.fetch_jit_bridge_books).__name__
             _use_live_jit = synthetic_raw_books is None and (not _batched_mocked or _jit_mocked)
+            _live_uma_verifier = None
+            if (
+                _use_live_jit
+                and not _jit_mocked
+                and isinstance(self.rest_client, PublicPolymarketScannerClient)
+            ):
+                def _live_uma_verifier_fn(m_uma: Mapping[str, Any]) -> Mapping[str, Any]:
+                    from src.polymarket_research.uma_nba_endgame_engine import (
+                        verify_uma_onchain_proposal_sync as _ft_verify_uma_sync,
+                    )
+                    m_chk = dict(m_uma)
+                    if "acceptingOrders" not in m_chk:
+                        m_chk["acceptingOrders"] = True
+                    return _ft_verify_uma_sync(
+                        m_chk,
+                        min_proposal_age_sec=0.0,
+                        max_rem_challenge_sec=7500.0,
+                        timeout=2.5,
+                    )
+                _live_uma_verifier = _live_uma_verifier_fn
             self.last_harvester_bridge_report = self.harvester_bridge.emit_verified_candidates(
                 all_records,
                 typed_books,
@@ -11925,6 +12242,7 @@ class FullThrottlePipeline:
                 verifier=verifier,
                 max_maker_locks_per_cycle=14,
                 fallback_reconciled_nav_usd=self.config.reconciled_nav_usd,
+                uma_proposal_verifier=_live_uma_verifier,
                 now_ts=(None if _use_live_jit else eval_now_ts),
             )
         else:

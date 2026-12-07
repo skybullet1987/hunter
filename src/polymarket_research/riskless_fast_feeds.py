@@ -129,6 +129,8 @@ DEFAULT_PYTH_FEED_ALIASES: Dict[str, str] = {
     "FX.USD/CAD": "USDCAD",
     "USD/CAD": "USDCAD",
 }
+# Backward-compatible export expected by tradfi_sports_zero_fee_engine.fetch_pyth_intraday_or_spot_sync
+PYTH_FEED_IDS: Dict[str, str] = DEFAULT_PYTH_FEED_IDS
 
 
 def _fast_loads(raw: Any) -> Any:

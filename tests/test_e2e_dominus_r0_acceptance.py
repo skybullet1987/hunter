@@ -1057,7 +1057,7 @@ class Tier1FeatureCoverageTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn(must_pause, paused)
         if bool(rb.get("enable_guarded_r1_canaries_live", False)):
             self.assertLessEqual(float(rb.get("s2_max_candle_nav_pct", 1.0)), 0.05)
-            self.assertLessEqual(float(rb.get("r1_max_nav_pct", 1.0)), 0.05)
+            self.assertLessEqual(float(rb.get("r1_max_nav_pct", 1.0)), 0.06)
             if bool(rb.get("enable_s2_twap_lock_live", False)):
                 self.assertNotIn("S2_EXACT_TWAP_LOCK", paused)
                 self.assertNotIn("S2_RTDS_EXACT_TWAP_INTEGRATOR", paused)
@@ -2928,9 +2928,9 @@ class Tier3CrossFeatureCombinationTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("config/polymarket_strategy_and_risk.json", digests)
         if bool(rb.get("enable_guarded_r1_canaries_live", False)):
             self.assertLessEqual(float(rb.get("s2_max_candle_nav_pct", 1.0)), 0.05)
-            self.assertLessEqual(float(rb.get("r1_max_nav_pct", 1.0)), 0.05)
+            self.assertLessEqual(float(rb.get("r1_max_nav_pct", 1.0)), 0.06)
             self.assertLessEqual(float(rb.get("sp2_canary_clip_cap_usd", 99.0)), 12.50)
-            self.assertLessEqual(float(rb.get("b2_canary_clip_cap_usd", 99.0)), 10.00)
+            self.assertLessEqual(float(rb.get("b2_canary_clip_cap_usd", 99.0)), 12.50)
             self.assertIn("GAS1_AAA_GASOLINE_LOCK", paused)
             self.assertIn("W_SOLAR1_POST_2351_LOCK", paused)
             self.assertIn("W1_SOLAR_PEAK_LOCK", st_c.PURE_RISKLESS_BLOCKED_SLEEVES)
@@ -3543,7 +3543,7 @@ class Tier4RealWorldScenarioTests(unittest.IsolatedAsyncioTestCase):
         paused = {str(s).upper() for s in cfg["riskless_boxes"].get("paused_riskless_sleeves") or []}
         if bool(cfg["riskless_boxes"].get("enable_guarded_r1_canaries_live", False)):
             self.assertLessEqual(float(cfg["riskless_boxes"].get("s2_max_candle_nav_pct", 1.0)), 0.05)
-            self.assertLessEqual(float(cfg["riskless_boxes"].get("r1_max_nav_pct", 1.0)), 0.05)
+            self.assertLessEqual(float(cfg["riskless_boxes"].get("r1_max_nav_pct", 1.0)), 0.06)
             self.assertIn("GAS1_AAA_GASOLINE_LOCK", paused)
             self.assertIn("W_SOLAR1_POST_2351_LOCK", paused)
             self.assertIn("W1_SOLAR_PEAK_LOCK", st_c.PURE_RISKLESS_BLOCKED_SLEEVES)

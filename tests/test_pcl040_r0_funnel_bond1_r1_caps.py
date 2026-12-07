@@ -238,10 +238,10 @@ class TestPCL040R0FunnelBond1AndR1Caps(unittest.TestCase):
         cfg_p = REPO_ROOT / "config" / "polymarket_strategy_and_risk.json"
         cfg = json.loads(cfg_p.read_text(encoding="utf-8"))
         rb = cfg["riskless_boxes"]
-        self.assertAlmostEqual(float(rb["r1_max_nav_pct"]), 0.048, places=6)
-        self.assertAlmostEqual(float(rb["b2_canary_clip_cap_usd"]), 9.6, places=6)
-        self.assertAlmostEqual(float(rb["sp2_canary_clip_cap_usd"]), 11.5, places=6)
-        self.assertAlmostEqual(float(rb["r1_max_open_risk_usd"]), 45.0, places=6)
+        self.assertAlmostEqual(float(rb["r1_max_nav_pct"]), 0.058, places=6)
+        self.assertAlmostEqual(float(rb["b2_canary_clip_cap_usd"]), 12.0, places=6)
+        self.assertAlmostEqual(float(rb["sp2_canary_clip_cap_usd"]), 12.0, places=6)
+        self.assertAlmostEqual(float(rb["r1_max_open_risk_usd"]), 60.0, places=6)
         self.assertAlmostEqual(float(rb["r1_max_daily_loss_usd"]), 10.0, places=6)
         self.assertAlmostEqual(float(rb["r1_max_daily_gross_loss_usd"]), 15.0, places=6)
         # Paused engines stay strictly paused
@@ -254,9 +254,9 @@ class TestPCL040R0FunnelBond1AndR1Caps(unittest.TestCase):
 
         # HotReloadConfigManager validates the updated config cleanly
         mgr = HotReloadConfigManager(config_path=cfg_p, poll_interval_sec=0.0)
-        self.assertAlmostEqual(float(mgr.snapshot["riskless_boxes"]["r1_max_nav_pct"]), 0.048, places=6)
+        self.assertAlmostEqual(float(mgr.snapshot["riskless_boxes"]["r1_max_nav_pct"]), 0.058, places=6)
 
-        # B2 & SP2 clips at $209 NAV lift from $6.27 -> $9.60 / $10.03
+        # Live config enforces Owner-authorized Turbo Pre-Trade Scenario Wall ($12.00 / 6.5% NAV -> $12.00 at $209 NAV)
         fake_h = types.SimpleNamespace(enforce_gatling_sizing=True, active_positions={}, pending_entry_intents={}, closed_positions=[])
         b2_bud = compute_sll_and_carry_gatling_budget(
             fake_h, 40.0, 203.21, 5.79, "SINGLE_LEG_MAKER_LOCK", "B2_BARRIER_NO_LOCK", True, rb, rem_tte_sec=1800.0, cap_usd=45.0
@@ -264,8 +264,25 @@ class TestPCL040R0FunnelBond1AndR1Caps(unittest.TestCase):
         sp2_bud = compute_sll_and_carry_gatling_budget(
             fake_h, 40.0, 203.21, 5.79, "SINGLE_LEG_MAKER_LOCK", "SP2_NBA_ENDGAME_LOCK", True, rb, rem_tte_sec=180.0, cap_usd=45.0
         )
-        self.assertAlmostEqual(b2_bud, 9.6, places=2)
-        self.assertAlmostEqual(sp2_bud, 10.03, places=2)
+        self.assertAlmostEqual(b2_bud, 12.0, places=2)
+        self.assertAlmostEqual(sp2_bud, 12.0, places=2)
+
+        # With Scenario Wall overrides disabled (0.0), legacy PCL-059 Phase 2 / PCL-062 $12.00 cap applies at $209 NAV
+        rb_no_wall = {
+            **rb,
+            "non_r0_max_per_factor_direction_usd": 0.0,
+            "non_r0_max_per_factor_direction_nav_pct": 0.0,
+            "non_r0_max_total_open_exposure_usd": 0.0,
+            "non_r0_max_total_open_exposure_nav_pct": 0.0,
+        }
+        b2_bud_legacy = compute_sll_and_carry_gatling_budget(
+            fake_h, 40.0, 203.21, 5.79, "SINGLE_LEG_MAKER_LOCK", "B2_BARRIER_NO_LOCK", True, rb_no_wall, rem_tte_sec=1800.0, cap_usd=45.0
+        )
+        sp2_bud_legacy = compute_sll_and_carry_gatling_budget(
+            fake_h, 40.0, 203.21, 5.79, "SINGLE_LEG_MAKER_LOCK", "SP2_NBA_ENDGAME_LOCK", True, rb_no_wall, rem_tte_sec=180.0, cap_usd=45.0
+        )
+        self.assertAlmostEqual(b2_bud_legacy, 12.0, places=2)
+        self.assertAlmostEqual(sp2_bud_legacy, 12.0, places=2)
 
         # PermissionGate passes with zero violations
         baseline_cfg = json.loads(json.dumps(cfg))

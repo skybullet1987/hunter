@@ -2,6 +2,8 @@
 Description=Dominus Wave B Barbell Multi-Strategy Read-Only Shadow Arena (Zero Credentials, Swapless Safe)
 After=network-online.target
 Wants=network-online.target
+StartLimitIntervalSec=600
+StartLimitBurst=5
 
 [Service]
 Type=simple
@@ -14,12 +16,13 @@ Environment=MALLOC_ARENA_MAX=2
 Environment=MALLOC_MMAP_THRESHOLD_=32768
 Environment=MALLOC_TRIM_THRESHOLD_=32768
 
-# Strict swapless Finland VM fence (D-010: sacrifice shadow first on RAM pressure):
-MemoryHigh=180M
-MemoryMax=240M
+# Strict swapless Finland VM fence (D-010: sacrifice shadow first on RAM pressure;
+# PCL-078: raised from 180M/240M/22% after 77,494 __mem_cgroup_handle_over_high stalls stretched 45s cycles to 7-15m):
+MemoryHigh=340M
+MemoryMax=450M
 MemorySwapMax=0
 CPUWeight=25
-CPUQuota=15%
+CPUQuota=38%
 IOWeight=30
 Nice=15
 OOMScoreAdjust=650
@@ -34,13 +37,13 @@ ReadWritePaths=/home/skybullet1987/quant_pipeline/data/barbell_shadow_arena
 StandardOutput=append:/home/skybullet1987/quant_pipeline/data/barbell_shadow_arena/barbell_shadow.log
 StandardError=append:/home/skybullet1987/quant_pipeline/data/barbell_shadow_arena/barbell_shadow.log
 
-ExecStart=/home/skybullet1987/quant_pipeline/venv/bin/python scripts/barbell_shadow_arena.py --nav-usd 1000 --interval-sec 120
+ExecStart=/home/skybullet1987/quant_pipeline/venv/bin/python scripts/barbell_shadow_arena.py --nav-usd 1000 --interval-sec 45
 Restart=on-failure
 RestartSec=20
 RestartPreventExitStatus=78
 KillSignal=SIGTERM
 KillMode=process
-TimeoutStopSec=15s
+TimeoutStopSec=45
 
 [Install]
 WantedBy=default.target

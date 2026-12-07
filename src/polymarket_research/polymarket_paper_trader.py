@@ -1060,6 +1060,26 @@ class PolymarketForwardPaperTrader:
         if raw_vwap is None:
             raw_vwap = eff_px
 
+        # Walk actual L2 raw_top_asks when ticket exceeds $50 so large tickets are never underpriced at $50 VWAP
+        raw_asks_t0 = token_features.get("raw_top_asks") or []
+        if ticket_notional > TICKET_NOTIONAL + 1e-6 and raw_asks_t0:
+            _rem_u = float(ticket_notional)
+            _sh_w = 0.0
+            _sp_w = 0.0
+            for _lvl_a in sorted(raw_asks_t0, key=lambda x: float(x[0])):
+                _apx, _asz = float(_lvl_a[0]), float(_lvl_a[1])
+                if _apx <= 0.0 or _asz <= 0.0:
+                    continue
+                _tk_u = min(_rem_u, _apx * _asz)
+                _sh_w += _tk_u / _apx
+                _sp_w += _tk_u
+                _rem_u -= _tk_u
+                if _rem_u <= 1e-6:
+                    break
+            if _rem_u > 1e-3 or _sh_w <= 0.0:
+                return False
+            raw_vwap = round(_sp_w / _sh_w, 4)
+
         # v3.2 Cushion-to-Price Matrix Price Band Enforcement on VWAP & p_max
         if raw_vwap < min_allowed_price or raw_vwap > max_allowed_price:
             return False
@@ -1069,8 +1089,9 @@ class PolymarketForwardPaperTrader:
         # Explicit Fee Metadata Enforcement (STRICT FAIL-CLOSED)
         fee_meta = shock.get("fee_metadata", {})
         fee_rate = fee_meta.get("fee_rate_market")
-        if fee_rate is None or float(fee_rate) <= 0.0:
-            fee_rate = 0.07
+        if fee_rate is None:
+            return False
+        fee_rate = max(0.0, float(fee_rate))
 
         fee_exponent = float(fee_meta.get("fee_exponent", 1.0))
 
@@ -1136,7 +1157,7 @@ class PolymarketForwardPaperTrader:
                     exec_eff_px = max(exec_eff_px, float(post_eff) if post_eff is not None else post_ask_f)
 
         shares = ticket_notional / float(exec_price)
-        if fill_fee is not None:
+        if fill_fee is not None and adverse_slippage_cents <= 0.0 and ticket_notional <= TICKET_NOTIONAL + 1e-6:
             taker_fee = float(fill_fee) * (ticket_notional / TICKET_NOTIONAL)
         else:
             _, taker_fee = calculate_taker_fee(ticket_notional, float(exec_price), fee_rate, fee_exponent)

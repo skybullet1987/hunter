@@ -139,13 +139,22 @@ class PAATaskDB:
         self._init_schema()
 
     @contextmanager
-    def _connect(self, immediate: bool = False) -> Iterator[sqlite3.Connection]:
-        conn = sqlite3.connect(str(self.db_path), timeout=15.0, isolation_level=None)
+    def _connect(
+        self,
+        immediate: bool = False,
+        busy_timeout_ms: Optional[int] = None,
+    ) -> Iterator[sqlite3.Connection]:
+        eff_busy_ms = max(50, int(busy_timeout_ms)) if busy_timeout_ms is not None else 10000
+        conn = sqlite3.connect(
+            str(self.db_path),
+            timeout=max(0.25, eff_busy_ms / 1000.0 + 0.5) if busy_timeout_ms is not None else 15.0,
+            isolation_level=None,
+        )
         conn.row_factory = sqlite3.Row
         try:
+            conn.execute(f"PRAGMA busy_timeout={eff_busy_ms};")
             conn.execute("PRAGMA journal_mode=WAL;")
             conn.execute("PRAGMA synchronous=NORMAL;")
-            conn.execute("PRAGMA busy_timeout=10000;")
             conn.execute("PRAGMA foreign_keys=ON;")
             if immediate:
                 conn.execute("BEGIN IMMEDIATE;")
@@ -176,6 +185,23 @@ class PAATaskDB:
                 conn.close()
         except Exception as exc:
             return False, f"SQLITE_ERROR:{exc}"
+
+    def check_quick_integrity(self) -> Tuple[bool, str]:
+        """Fast 60s integrity check (`PRAGMA quick_check`), falling back to full `check_integrity()` on failure."""
+        if not self.db_path.exists():
+            return False, "DB_FILE_MISSING"
+        try:
+            conn = sqlite3.connect(str(self.db_path), timeout=5.0)
+            try:
+                row = conn.execute("PRAGMA quick_check;").fetchone()
+                msg = str(row[0]) if row else "EMPTY"
+                if msg.lower() == "ok":
+                    return True, msg
+            finally:
+                conn.close()
+        except Exception:
+            pass
+        return self.check_integrity()
 
     def _init_schema(self) -> None:
         with self._connect(immediate=True) as conn:
@@ -1843,3 +1869,313 @@ class PAATaskDB:
             },
             "task_states": t_counts,
         }
+
+    def prune_and_compact(
+        self,
+        snapshot_retention_days: int = 7,
+        event_retention_days: int = 14,
+        terminal_task_retention_days: int = 30,
+        batch_size: int = 1000,
+        dry_run: bool = False,
+        max_chunks_per_table: Optional[int] = None,
+        max_wall_sec: float = 0.0,
+        checkpoint_mode: str = "TRUNCATE",
+        checkpoint_busy_timeout_ms: int = 10000,
+    ) -> Dict[str, Any]:
+        """
+        Idempotently prunes expired historical rows from `financial_snapshots`, `task_events`,
+        and terminal `paa_tasks` (plus orphaned `session_runs`) via short batched `DELETE`
+        transactions and bounded `PRAGMA wal_checkpoint(...)`.
+
+        Preserves:
+          - The latest `financial_snapshots` row
+          - All open/active/checkpointed/blocked/escalated `paa_tasks` and any task referenced
+            as a dependency of a non-prunable task
+          - All `verified_facts`, `deployments`, `research_findings`, `heartbeats`, `budget_ledger`, `execution_locks`
+        Never invokes `VACUUM` in live loops (`MemorySwapMax=0B` & writer-lock safety).
+        """
+        t_start = time.monotonic()
+        snap_days = max(1, int(snapshot_retention_days))
+        ev_days = max(1, int(event_retention_days))
+        task_days = max(1, int(terminal_task_retention_days))
+        bsz = max(1, int(batch_size))
+        max_chunks = (
+            max(1, int(max_chunks_per_table))
+            if (max_chunks_per_table is not None and int(max_chunks_per_table) > 0)
+            else None
+        )
+        wall_budget = max(0.0, float(max_wall_sec or 0.0))
+        deadline = (t_start + wall_budget) if wall_budget > 0.0 else None
+
+        now_dt = utc_now()
+        snap_cutoff = (now_dt - timedelta(days=snap_days)).isoformat()
+        ev_cutoff = (now_dt - timedelta(days=ev_days)).isoformat()
+        task_cutoff = (now_dt - timedelta(days=task_days)).isoformat()
+
+        prunable_states = (
+            "VERIFIED_COMPLETE",
+            "COMPLETED",
+            "FAILED",
+            "FAILED_PERMANENT",
+            "BLOCKED",
+            "REJECTED",
+            "CANCELLED",
+        )
+        prunable_ph = ",".join("?" for _ in prunable_states)
+
+        size_before = int(self.db_path.stat().st_size) if self.db_path.exists() else 0
+
+        def _bounded_busy_ms() -> Optional[int]:
+            base_ms = int(checkpoint_busy_timeout_ms) if int(checkpoint_busy_timeout_ms) > 0 else 500
+            if deadline is None:
+                return base_ms if base_ms != 10000 else None
+            rem_ms = max(50, int((deadline - time.monotonic()) * 1000.0))
+            return max(50, min(base_ms, rem_ms))
+
+        def _is_sqlite_lock_err(exc: BaseException) -> bool:
+            msg_l = str(exc).lower()
+            return ("locked" in msg_l) or ("busy" in msg_l)
+
+        deleted_snaps = 0
+        deleted_events = 0
+        deleted_tasks = 0
+        deleted_sessions = 0
+        wal_ckpt: Optional[Dict[str, Any]] = None
+        hit_budget = False
+        lock_contention_err: Optional[str] = None
+        prunable_task_ids: List[str] = []
+        would_delete = {
+            "financial_snapshots": 0,
+            "task_events": 0,
+            "paa_tasks": 0,
+            "session_runs": 0,
+        }
+
+        try:
+            with self._connect(immediate=False, busy_timeout_ms=_bounded_busy_ms()) as conn:
+                protected_dep_ids: Set[str] = set()
+                non_term_rows = conn.execute(
+                    f"SELECT dependencies_json FROM paa_tasks WHERE execution_state NOT IN ({prunable_ph})",
+                    prunable_states,
+                ).fetchall()
+                for r in non_term_rows:
+                    try:
+                        for dep_id in json.loads(r["dependencies_json"] or "[]"):
+                            if dep_id:
+                                protected_dep_ids.add(str(dep_id))
+                    except Exception:
+                        continue
+
+                latest_snap_row = conn.execute(
+                    "SELECT snapshot_id FROM financial_snapshots ORDER BY recorded_at_utc DESC, snapshot_id DESC LIMIT 1"
+                ).fetchone()
+                latest_snap_id = int(latest_snap_row["snapshot_id"]) if latest_snap_row is not None else -1
+
+                task_lim_sql = ""
+                task_params: Tuple[Any, ...] = (*prunable_states, task_cutoff)
+                if (not dry_run) and (max_chunks is not None):
+                    task_lim_sql = " LIMIT ?"
+                    task_params = (*prunable_states, task_cutoff, int(max_chunks * bsz + len(protected_dep_ids)))
+
+                cand_task_rows = conn.execute(
+                    f"""
+                    SELECT task_id FROM paa_tasks
+                    WHERE execution_state IN ({prunable_ph})
+                      AND COALESCE(NULLIF(completed_at_utc, ''), updated_at_utc, created_at_utc) < ?
+                    ORDER BY updated_at_utc ASC, created_at_utc ASC{task_lim_sql}
+                    """,
+                    task_params,
+                ).fetchall()
+                prunable_task_ids = [
+                    str(r["task_id"]) for r in cand_task_rows if str(r["task_id"]) not in protected_dep_ids
+                ]
+
+                if dry_run or max_chunks is None:
+                    snap_cand_cnt = int(
+                        conn.execute(
+                            "SELECT COUNT(*) FROM financial_snapshots WHERE recorded_at_utc < ? AND snapshot_id != ?",
+                            (snap_cutoff, latest_snap_id),
+                        ).fetchone()[0]
+                    )
+                    ev_cand_cnt = int(
+                        conn.execute(
+                            "SELECT COUNT(*) FROM task_events WHERE timestamp_utc < ?",
+                            (ev_cutoff,),
+                        ).fetchone()[0]
+                    )
+                    sr_cand_cnt = 0
+                    if prunable_task_ids:
+                        for i in range(0, len(prunable_task_ids), bsz):
+                            chunk = prunable_task_ids[i : i + bsz]
+                            c_ph = ",".join("?" for _ in chunk)
+                            sr_cand_cnt += int(
+                                conn.execute(
+                                    f"SELECT COUNT(*) FROM session_runs WHERE task_id IN ({c_ph})",
+                                    tuple(chunk),
+                                ).fetchone()[0]
+                            )
+                else:
+                    snap_cand_cnt = 0
+                    ev_cand_cnt = 0
+                    sr_cand_cnt = 0
+
+            would_delete = {
+                "financial_snapshots": snap_cand_cnt,
+                "task_events": ev_cand_cnt,
+                "paa_tasks": len(prunable_task_ids),
+                "session_runs": sr_cand_cnt,
+            }
+
+            if not dry_run:
+                snap_chunks = 0
+                while True:
+                    if deadline is not None and time.monotonic() >= deadline:
+                        hit_budget = True
+                        break
+                    with self._connect(immediate=True, busy_timeout_ms=_bounded_busy_ms()) as conn:
+                        cur = conn.execute(
+                            """
+                            DELETE FROM financial_snapshots
+                            WHERE snapshot_id IN (
+                                SELECT snapshot_id FROM financial_snapshots
+                                WHERE recorded_at_utc < ? AND snapshot_id != ?
+                                ORDER BY snapshot_id ASC
+                                LIMIT ?
+                            )
+                            """,
+                            (snap_cutoff, latest_snap_id, bsz),
+                        )
+                        n = int(cur.rowcount or 0)
+                    deleted_snaps += n
+                    snap_chunks += 1
+                    if n < bsz:
+                        break
+                    if (max_chunks is not None and snap_chunks >= max_chunks) or (
+                        deadline is not None and time.monotonic() >= deadline
+                    ):
+                        hit_budget = True
+                        break
+
+                ev_chunks = 0
+                while True:
+                    if deadline is not None and time.monotonic() >= deadline:
+                        hit_budget = True
+                        break
+                    with self._connect(immediate=True, busy_timeout_ms=_bounded_busy_ms()) as conn:
+                        cur = conn.execute(
+                            """
+                            DELETE FROM task_events
+                            WHERE event_id IN (
+                                SELECT event_id FROM task_events
+                                WHERE timestamp_utc < ?
+                                ORDER BY event_id ASC
+                                LIMIT ?
+                            )
+                            """,
+                            (ev_cutoff, bsz),
+                        )
+                        n = int(cur.rowcount or 0)
+                    deleted_events += n
+                    ev_chunks += 1
+                    if n < bsz:
+                        break
+                    if (max_chunks is not None and ev_chunks >= max_chunks) or (
+                        deadline is not None and time.monotonic() >= deadline
+                    ):
+                        hit_budget = True
+                        break
+
+                task_chunks = 0
+                for i in range(0, len(prunable_task_ids), bsz):
+                    if (max_chunks is not None and task_chunks >= max_chunks) or (
+                        deadline is not None and time.monotonic() >= deadline
+                    ):
+                        hit_budget = True
+                        break
+                    chunk = prunable_task_ids[i : i + bsz]
+                    c_ph = ",".join("?" for _ in chunk)
+                    with self._connect(immediate=True, busy_timeout_ms=_bounded_busy_ms()) as conn:
+                        cur_sr = conn.execute(f"DELETE FROM session_runs WHERE task_id IN ({c_ph})", tuple(chunk))
+                        deleted_sessions += int(cur_sr.rowcount or 0)
+                        cur_tk = conn.execute(f"DELETE FROM paa_tasks WHERE task_id IN ({c_ph})", tuple(chunk))
+                        deleted_tasks += int(cur_tk.rowcount or 0)
+                    task_chunks += 1
+                if max_chunks is not None and len(prunable_task_ids) >= max_chunks * bsz:
+                    hit_budget = True
+
+                ckpt_mode_u = str(checkpoint_mode or "PASSIVE").strip().upper()
+                if ckpt_mode_u in {"NONE", "SKIP", "OFF"}:
+                    wal_ckpt = {"skipped": True, "reason": "CHECKPOINT_DISABLED", "mode": ckpt_mode_u}
+                elif deadline is not None and time.monotonic() >= deadline:
+                    wal_ckpt = {"skipped": True, "reason": "WALL_BUDGET_EXCEEDED", "mode": ckpt_mode_u}
+                else:
+                    if ckpt_mode_u not in {"PASSIVE", "FULL", "RESTART", "TRUNCATE"}:
+                        ckpt_mode_u = "PASSIVE"
+                    busy_ms = _bounded_busy_ms() or max(50, int(checkpoint_busy_timeout_ms))
+                    ckpt_conn = sqlite3.connect(
+                        str(self.db_path),
+                        timeout=max(0.25, busy_ms / 1000.0 + 0.5),
+                        isolation_level=None,
+                    )
+                    try:
+                        ckpt_conn.execute(f"PRAGMA busy_timeout={busy_ms};")
+                        row = ckpt_conn.execute(f"PRAGMA wal_checkpoint({ckpt_mode_u});").fetchone()
+                        if row is not None and len(row) >= 3:
+                            wal_ckpt = {
+                                "busy": int(row[0]),
+                                "log_frames": int(row[1]),
+                                "checkpointed_frames": int(row[2]),
+                                "mode": ckpt_mode_u,
+                            }
+                    except sqlite3.OperationalError as exc_ckpt:
+                        wal_ckpt = {
+                            "busy": 1,
+                            "log_frames": -1,
+                            "checkpointed_frames": 0,
+                            "mode": ckpt_mode_u,
+                            "error": str(exc_ckpt),
+                        }
+                    finally:
+                        ckpt_conn.close()
+        except sqlite3.OperationalError as exc_op:
+            if not _is_sqlite_lock_err(exc_op):
+                raise
+            hit_budget = True
+            lock_contention_err = str(exc_op)
+            wal_ckpt = {
+                "skipped": True,
+                "reason": "DB_LOCK_CONTENTION",
+                "error": lock_contention_err,
+            }
+
+        size_after = int(self.db_path.stat().st_size) if self.db_path.exists() else 0
+        deleted_map = {
+            "financial_snapshots": deleted_snaps,
+            "task_events": deleted_events,
+            "paa_tasks": deleted_tasks,
+            "session_runs": deleted_sessions,
+        }
+        out_res: Dict[str, Any] = {
+            "dry_run": bool(dry_run),
+            "db_path": str(self.db_path),
+            "cutoffs": {
+                "snapshot_cutoff_utc": snap_cutoff,
+                "event_cutoff_utc": ev_cutoff,
+                "terminal_task_cutoff_utc": task_cutoff,
+            },
+            "would_delete": would_delete,
+            "deleted": deleted_map,
+            "total_would_delete": sum(would_delete.values()),
+            "total_deleted": sum(deleted_map.values()),
+            "partial": bool(hit_budget),
+            "elapsed_ms": round((time.monotonic() - t_start) * 1000.0, 2),
+            "wal_checkpoint": wal_ckpt,
+            "db_bytes_before": size_before,
+            "db_bytes_after": size_after,
+            "vacuum_executed": False,
+        }
+        if lock_contention_err is not None:
+            out_res["status"] = "DEFERRED_LOCK_CONTENTION"
+            out_res["lock_contention"] = True
+            out_res["lock_error"] = lock_contention_err
+        return out_res

@@ -327,7 +327,7 @@ class TestOutbidChurnD1FreshnessV3AndCpu(unittest.TestCase):
         a124_file = (PROJECT_ROOT / "systemd/polymarket-alpha124-shadow.service.d/90-v50-tuning.conf").read_text(encoding="utf-8")
         self.assertIn("CPUQuota=40%", a124_file)
         self.assertIn("CPUQuota=40%", dep.USER_SYSTEMD_TUNING_DROPINS["polymarket-alpha124-shadow.service"])
-        self.assertIn("CPUQuota=15%", (PROJECT_ROOT / "systemd/polymarket-barbell-shadow-arena.service").read_text(encoding="utf-8"))
+        self.assertIn("CPUQuota=38%", (PROJECT_ROOT / "systemd/polymarket-barbell-shadow-arena.service").read_text(encoding="utf-8"))
         self.assertIn("CPUQuota=15%", (PROJECT_ROOT / "systemd/polymarket-directional-alpha-shadow.service").read_text(encoding="utf-8"))
 
     def test_07_nr2_convert_fok_buy_precision_quantization(self) -> None:

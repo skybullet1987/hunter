@@ -12,12 +12,17 @@ real `PolymarketLiveExecutor` method contracts, `UnifiedExecutionCoordinator`, `
 
 from __future__ import annotations
 
+import argparse
+import gc
+import importlib.metadata
+import importlib.util
 import json
 import os
 from pathlib import Path
 import sys
 import tempfile
 import time
+from typing import Dict, Optional
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
@@ -25,19 +30,85 @@ if str(REPO_ROOT) not in sys.path:
 
 
 def _rss_mib() -> float:
+    """Returns peak resident set size (`VmHWM`, fallback `VmRSS`) in MiB on Linux, or 0.0 on Windows."""
     try:
-        if Path("/proc/self/status").exists():
-            for ln in Path("/proc/self/status").read_text(encoding="utf-8").splitlines():
-                if ln.startswith("VmRSS:"):
-                    return round(int(ln.split()[1]) / 1024.0, 2)
+        status_p = Path("/proc/self/status")
+        if status_p.exists():
+            vm_hwm: Optional[float] = None
+            vm_rss: Optional[float] = None
+            for ln in status_p.read_text(encoding="utf-8").splitlines():
+                if ln.startswith("VmHWM:"):
+                    vm_hwm = round(int(ln.split()[1]) / 1024.0, 2)
+                elif ln.startswith("VmRSS:"):
+                    vm_rss = round(int(ln.split()[1]) / 1024.0, 2)
+            if vm_hwm is not None:
+                return vm_hwm
+            if vm_rss is not None:
+                return vm_rss
     except Exception:
         pass
     return 0.0
 
 
-def verify_all_contracts() -> dict:
+def _maybe_reexec_linux_venv(argv: list[str]) -> None:
+    """
+    If invoked on Linux via system python (missing prod SDK deps) and `./venv/bin/python`
+    exists, transparently re-exec into the project venv with swapless-safe allocator settings.
+    No-op on non-Linux hosts or when already inside the project venv.
+    """
+    if not sys.platform.startswith("linux"):
+        return
+    if os.environ.get("_DOMINUS_CONTRACTS_REEXEC") == "1":
+        return
+    venv_py = REPO_ROOT / "venv" / "bin" / "python"
+    if not venv_py.is_file():
+        return
+    try:
+        # Note: venv/bin/python is typically a symlink to /usr/bin/python3.x, so compare
+        # abspath(sys.executable) and sys.prefix rather than realpath(sys.executable).
+        if os.path.abspath(sys.executable) == os.path.abspath(str(venv_py)):
+            return
+        if os.path.realpath(sys.prefix) == os.path.realpath(str(REPO_ROOT / "venv")):
+            return
+    except OSError:
+        return
+    missing = [
+        pkg
+        for pkg in ("py_clob_client_v2", "web3", "coincurve")
+        if importlib.util.find_spec(pkg) is None
+    ]
+    if not missing:
+        return
+    env = dict(os.environ)
+    env["_DOMINUS_CONTRACTS_REEXEC"] = "1"
+    env.setdefault("PYTHONDONTWRITEBYTECODE", "1")
+    env.setdefault("MALLOC_ARENA_MAX", "2")
+    cur_pp = env.get("PYTHONPATH", "")
+    repo_s = str(REPO_ROOT)
+    if repo_s not in [p for p in cur_pp.split(os.pathsep) if p]:
+        env["PYTHONPATH"] = f"{repo_s}{os.pathsep}{cur_pp}" if cur_pp else repo_s
+    os.execve(str(venv_py), [str(venv_py), str(Path(__file__).resolve()), *argv], env)
+
+
+def _check_dist_and_origin(pkg_name: str, required_subfiles: tuple[str, ...] = ()) -> str:
+    """
+    Verifies a distribution's metadata and module files exist in the active interpreter
+    without importing multi-dozen-MiB transitive graphs (eth_account/pydantic/web3) in-process.
+    """
+    spec = importlib.util.find_spec(pkg_name)
+    if spec is None or not spec.origin:
+        raise ImportError(f"{pkg_name} not found in {sys.executable}")
+    pkg_dir = Path(spec.origin).parent
+    for sub in required_subfiles:
+        if not (pkg_dir / sub).is_file():
+            raise ImportError(f"{pkg_name} missing required submodule file: {pkg_dir / sub}")
+    ver = importlib.metadata.version(pkg_name)
+    return ver
+
+
+def verify_all_contracts(*, enforce_rss_ceiling_mib: float = 180.0) -> dict:
     t0 = time.perf_counter()
-    checks: dict[str, str] = {}
+    checks: Dict[str, str] = {}
 
     # 1. Governance config + overlay merge + safety floors
     from src.polymarket_research.holistic_strategy_governance import (
@@ -117,13 +188,45 @@ def verify_all_contracts() -> dict:
     assert "crypto_fees" in CANONICAL_FEE_SCHEDULES_BPS
     checks["market_math_and_ticks"] = "OK"
 
-    # 3. Real PolymarketLiveExecutor method & cache contracts (dry_run=True, zero network)
-    from src.polymarket_research.polymarket_live_executor import PolymarketLiveExecutor
-    from src.polymarket_research.execution_control_plane import (
-        UnifiedExecutionCoordinator,
-        cancel_order_and_reconcile_unified,
-        query_order_fill_state_unified,
+    # 3. Zero-Trust PermissionGate invariants (lightweight, runs before executor import)
+    from src.paa_os.permissions import PermissionGate, load_autonomy_config
+
+    gate = PermissionGate(load_autonomy_config())
+    ok_clean, v_clean = gate.inspect_candidate_diff(["src/polymarket_research/sleeve_registry.py"], "")
+    assert ok_clean and not v_clean, f"Clean diff unexpectedly blocked: {v_clean}"
+    bad_cfg = json.loads(json.dumps(base_cfg))
+    bad_cfg.setdefault("riskless_boxes", {})["v8_lp_2a_enable_domain_a_jump_filter"] = False
+    ok_bad, v_bad = gate.inspect_candidate_diff(
+        ["config/polymarket_strategy_and_risk.json"],
+        "",
+        baseline_cfg=base_cfg,
+        candidate_cfg=bad_cfg,
     )
+    assert not ok_bad and v_bad, "PermissionGate failed to block disabling Domain A jump filter!"
+    del base_cfg, merged, bad_cfg
+    checks["permission_gate"] = "OK"
+
+    # 4. Real PolymarketLiveExecutor method & cache contracts (dry_run=True, zero network).
+    # Mask unimported multi-dozen-MiB transitive network/signing SDKs (`httpx`/`requests`/`py_clob_client_v2`)
+    # during dry-run import to keep standalone verifier peak RSS <50 MiB (D-010 / D-016), restoring cleanly after.
+    _exec_mod_name = "src.polymarket_research.polymarket_live_executor"
+    _masked_sdks: list[str] = []
+    if _exec_mod_name not in sys.modules:
+        for _sdk in ("httpx", "requests", "py_clob_client_v2"):
+            if _sdk not in sys.modules:
+                sys.modules[_sdk] = None  # type: ignore[assignment]
+                _masked_sdks.append(_sdk)
+    try:
+        from src.polymarket_research.polymarket_live_executor import PolymarketLiveExecutor
+        from src.polymarket_research.execution_control_plane import (
+            UnifiedExecutionCoordinator,
+            cancel_order_and_reconcile_unified,
+            query_order_fill_state_unified,
+        )
+    finally:
+        for _sdk in _masked_sdks:
+            if sys.modules.get(_sdk) is None:
+                sys.modules.pop(_sdk, None)
 
     with tempfile.TemporaryDirectory() as td:
         ex = PolymarketLiveExecutor(dry_run=True, ledger_path=str(Path(td) / "orders.jsonl"))
@@ -147,50 +250,45 @@ def verify_all_contracts() -> dict:
         assert isinstance(q_res, tuple) and len(q_res) == 4
         c_res = cancel_order_and_reconcile_unified(ex, "", "tok_nr_1", side="BUY")
         assert c_res.is_canceled is True
+        assert UnifiedExecutionCoordinator is not None
     checks["executor_and_control_plane"] = "OK"
 
-    # 4. Zero-Trust PermissionGate invariants
-    from src.paa_os.permissions import PermissionGate, load_autonomy_config
-
-    gate = PermissionGate(load_autonomy_config())
-    ok_clean, v_clean = gate.inspect_candidate_diff(["src/polymarket_research/sleeve_registry.py"], "")
-    assert ok_clean and not v_clean, f"Clean diff unexpectedly blocked: {v_clean}"
-    bad_cfg = json.loads(json.dumps(base_cfg))
-    bad_cfg.setdefault("riskless_boxes", {})["v8_lp_2a_enable_domain_a_jump_filter"] = False
-    ok_bad, v_bad = gate.inspect_candidate_diff(
-        ["config/polymarket_strategy_and_risk.json"],
-        "",
-        baseline_cfg=base_cfg,
-        candidate_cfg=bad_cfg,
-    )
-    assert not ok_bad and v_bad, "PermissionGate failed to block disabling Domain A jump filter!"
-    checks["permission_gate"] = "OK"
-
-    # 5. Production Linux SDK & FastV2OrderSigner EIP-712 / POLY_1271 parity (when installed)
+    # 5. Production Linux SDK & C-crypto verification (D-016 <50 MiB RSS safe)
+    _venv_hint = f"Run via {REPO_ROOT / 'venv' / 'bin' / 'python'} {Path(__file__).name}"
     try:
-        import py_clob_client_v2  # type: ignore
-        import importlib.metadata
-
-        sdk_ver = importlib.metadata.version("py_clob_client_v2")
+        sdk_ver = _check_dist_and_origin("py_clob_client_v2", ("client.py", "clob_types.py"))
+        _check_dist_and_origin("eth_account")
+        _check_dist_and_origin("httpx")
         checks["py_clob_client_v2"] = f"OK({sdk_ver})"
     except Exception as exc:
         if sys.platform.startswith("linux"):
-            raise RuntimeError(f"py_clob_client_v2 missing on Linux production host: {exc}") from exc
+            raise RuntimeError(f"py_clob_client_v2 missing/incomplete in {sys.executable}: {exc} ({_venv_hint})") from exc
         checks["py_clob_client_v2"] = "SKIPPED_NON_LINUX_DEV"
 
     try:
-        import web3  # type: ignore
-
-        checks["web3"] = f"OK({getattr(web3, '__version__', 'installed')})"
+        w3_ver = _check_dist_and_origin("web3", ("main.py",))
+        checks["web3"] = f"OK({w3_ver})"
     except Exception as exc:
         if sys.platform.startswith("linux"):
-            raise RuntimeError(f"web3 missing on Linux production host: {exc}") from exc
+            raise RuntimeError(f"web3 missing/incomplete in {sys.executable}: {exc} ({_venv_hint})") from exc
         checks["web3"] = "SKIPPED_NON_LINUX_DEV"
 
+    try:
+        import coincurve  # type: ignore
+
+        assert callable(getattr(coincurve, "PrivateKey", None)), "coincurve.PrivateKey missing"
+        cc_ver = importlib.metadata.version("coincurve")
+        checks["coincurve"] = f"OK({cc_ver})"
+    except Exception as exc:
+        if sys.platform.startswith("linux"):
+            raise RuntimeError(f"coincurve missing/broken in {sys.executable}: {exc} ({_venv_hint})") from exc
+        checks["coincurve"] = "SKIPPED_NON_LINUX_DEV"
+
+    gc.collect()
     elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
     rss = _rss_mib()
-    if rss > 180.0:
-        raise RuntimeError(f"Contract verifier RSS exceeded safety ceiling: {rss:.1f} MiB")
+    if rss > enforce_rss_ceiling_mib:
+        raise RuntimeError(f"Contract verifier peak RSS exceeded ceiling ({enforce_rss_ceiling_mib:.1f} MiB): {rss:.1f} MiB")
     return {
         "status": "PROD_RUNTIME_CONTRACTS_OK",
         "elapsed_ms": elapsed_ms,
@@ -199,12 +297,32 @@ def verify_all_contracts() -> dict:
     }
 
 
-def main() -> int:
-    res = verify_all_contracts()
-    print(
-        f"{res['status']}: {len(res['checks'])} contracts verified in "
-        f"{res['elapsed_ms']:.1f}ms (RSS={res['rss_mib']:.1f} MiB) | {json.dumps(res['checks'])}"
+def main(argv: Optional[list[str]] = None) -> int:
+    raw_argv = list(sys.argv[1:] if argv is None else argv)
+    ap = argparse.ArgumentParser(
+        description="Tier-1 production runtime contract verifier (<3s, <50 MiB peak RSS)."
     )
+    ap.add_argument(
+        "--json",
+        action="store_true",
+        help="Emit pure JSON output instead of human-readable summary line.",
+    )
+    ap.add_argument(
+        "--max-rss-mib",
+        type=float,
+        default=50.0,
+        help="Peak RSS safety ceiling in MiB on Linux (default: 50.0).",
+    )
+    args = ap.parse_args(raw_argv)
+    _maybe_reexec_linux_venv(raw_argv)
+    res = verify_all_contracts(enforce_rss_ceiling_mib=float(args.max_rss_mib))
+    if args.json:
+        print(json.dumps(res))
+    else:
+        print(
+            f"{res['status']}: {len(res['checks'])} contracts verified in "
+            f"{res['elapsed_ms']:.1f}ms (RSS={res['rss_mib']:.1f} MiB) | {json.dumps(res['checks'])}"
+        )
     return 0
 
 

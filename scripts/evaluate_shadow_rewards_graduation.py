@@ -64,6 +64,7 @@ DOMAIN_B_MAX_SINGLE_LOSS_USD = 1.25      # <= $1.25 max single realized loss
 # Only prod-wired Domain A v3 tracks are eligible for autonomous graduation!
 # (`22_A5_CLEAN_S4B_ASYMMETRIC` and `25_DUAL_DUTY_LP2B_TAIL` remain shadow-observed until wired in prod.)
 V3_DOMAIN_A_TRACKS: Tuple[str, ...] = (
+    "28_A8_WIDE_5C_CATALYST_PULLER",
     "27_A7_ZERO_BLEED_SHIELD",
     "26_COMBINED_LP_STACK",
     "20_A3_PASSIVE_MERGE_RECOVERY",
@@ -200,8 +201,14 @@ def _domain_a_promotion_manifest(winner_id: str) -> Dict[str, Any]:
         "20_A3_PASSIVE_MERGE_RECOVERY",
         "26_COMBINED_LP_STACK",
     }
-    include_passive_recovery = winner_id in {"20_A3_PASSIVE_MERGE_RECOVERY", "26_COMBINED_LP_STACK", "27_A7_ZERO_BLEED_SHIELD"}
-    include_bleed_shield = winner_id == "27_A7_ZERO_BLEED_SHIELD"
+    include_passive_recovery = winner_id in {
+        "20_A3_PASSIVE_MERGE_RECOVERY",
+        "26_COMBINED_LP_STACK",
+        "27_A7_ZERO_BLEED_SHIELD",
+        "28_A8_WIDE_5C_CATALYST_PULLER",
+    }
+    include_bleed_shield = winner_id in {"27_A7_ZERO_BLEED_SHIELD", "28_A8_WIDE_5C_CATALYST_PULLER"}
+    include_wide_5c_catalyst = winner_id == "28_A8_WIDE_5C_CATALYST_PULLER"
     include_wide_micro = winner_id in {"21_A4_WIDE_SPREAD_MICRO_POOLS", "26_COMBINED_LP_STACK"}
     include_offpeak_l1 = winner_id in {"23_A6_OFFPEAK_WEEKEND_L1", "26_COMBINED_LP_STACK"}
     widen_mid = include_wide_micro or include_offpeak_l1
@@ -218,7 +225,7 @@ def _domain_a_promotion_manifest(winner_id: str) -> Dict[str, Any]:
         "riskless_boxes.v8_lp_2a_exit_max_midpoint": 0.88 if widen_mid else 0.84,
         "riskless_boxes.v8_lp_2a_enable_domain_a_jump_filter": True,
         "riskless_boxes.v8_lp_2a_enable_adjusted_midpoint_and_tight_ub": True,
-        "riskless_boxes.v8_lp_2a_enable_ultra_dead_l1_join": include_ultra_dead_l1 or include_bleed_shield,
+        "riskless_boxes.v8_lp_2a_enable_ultra_dead_l1_join": include_ultra_dead_l1 or (include_bleed_shield and not include_wide_5c_catalyst),
         "riskless_boxes.v8_lp_2a_enable_inventory_bleed_shield": include_bleed_shield,
         "riskless_boxes.v8_lp_2a_enable_vacuum_safe_exit": include_bleed_shield,
     }
@@ -328,18 +335,30 @@ def _evaluate_b4_shadow_graduation(
     open_cnt, settled, wins, losses = 0, 0, 0, 0
     wr_pct, pnl_1k = 0.0, 0.0
     if isinstance(alpha124_shadow_state, Mapping):
+        has_closed_list = isinstance(alpha124_shadow_state.get("closed_positions"), list)
+        raw_rows = alpha124_shadow_state.get("closed_positions") if has_closed_list else (alpha124_shadow_state.get("recent_closed") or [])
         rows = [
-            r for r in (alpha124_shadow_state.get("closed_positions") or [])
+            r for r in (raw_rows or [])
             if isinstance(r, Mapping)
             and str(r.get("sleeve") or "").upper() == "B4_TOUCHED_BARRIER_WICK_LOCK"
             and (_parse_ts(r.get("entry_ts")) or _parse_ts(r.get("closed_ts"))) >= float(unquarantine_ts) - 1e-6
         ]
-        if rows:
+        if rows or has_closed_list:
             settled = len(rows)
-            wins = sum(1 for r in rows if _f(r.get("pnl_usd")) > 0.0)
-            losses = settled - wins
+            row_pnls_1k: List[float] = []
+            for r in rows:
+                t_adj = r.get("legging_adjusted_tier_pnls_usd")
+                t_raw = r.get("tier_pnls_usd")
+                if isinstance(t_adj, Mapping) and "T1000" in t_adj:
+                    row_pnls_1k.append(_f(t_adj.get("T1000")))
+                elif isinstance(t_raw, Mapping) and "T1000" in t_raw:
+                    row_pnls_1k.append(_f(t_raw.get("T1000")))
+                else:
+                    row_pnls_1k.append(_f(r.get("pnl_usd")) * (1000.0 / max(1.0, _f(r.get("notional_usd"), 100.0))))
+            wins = sum(1 for p in row_pnls_1k if p > 0.0)
+            losses = sum(1 for p in row_pnls_1k if p <= 0.0)
             wr_pct = round((100.0 * wins / settled), 2) if settled > 0 else 0.0
-            pnl_1k = round(sum(_f(r.get("pnl_usd")) * (1000.0 / max(1.0, _f(r.get("notional_usd"), 100.0))) for r in rows), 4)
+            pnl_1k = round(sum(row_pnls_1k), 4)
         else:
             b4_sum = (alpha124_shadow_state.get("by_sleeve") or {}).get("B4_TOUCHED_BARRIER_WICK_LOCK")
             if isinstance(b4_sum, Mapping):
@@ -438,10 +457,10 @@ def _compute_full_3to5pct_mode_summary(
         if calib_days > 0 and s_mod > 1e-6:
             calib_ratio = round(max(0.45, min(1.00, s_act / s_mod)), 4)
 
-    # Engine 1: Prefer 27_A7_ZERO_BLEED_SHIELD if >= 1h collected, else 26_COMBINED / 20_A3 / 17_A2 / 16_A1
+    # Engine 1: Prefer 28_A8 / 27_A7 if >= 1h collected, else 26_COMBINED / 20_A3 / 17_A2 / 16_A1
     e1_track = "0_CONTROL_V125"
     e1_raw_gross_day, e1_scratch_day, e1_calib_net_day = 0.0, 0.0, 0.0
-    for cand_pid in ("27_A7_ZERO_BLEED_SHIELD", "26_COMBINED_LP_STACK", "20_A3_PASSIVE_MERGE_RECOVERY", "17_A2_Q2_ULTRA_DEAD_L1", "16_A1_Q2_FORTRESS_CLEAN", "0_CONTROL_V125"):
+    for cand_pid in ("28_A8_WIDE_5C_CATALYST_PULLER", "27_A7_ZERO_BLEED_SHIELD", "26_COMBINED_LP_STACK", "20_A3_PASSIVE_MERGE_RECOVERY", "17_A2_Q2_ULTRA_DEAD_L1", "16_A1_Q2_FORTRESS_CLEAN", "0_CONTROL_V125"):
         ev_c = domain_a_evals.get(cand_pid)
         p_raw = (state.get("portfolios") or {}).get(cand_pid)
         mins_c = int((p_raw or {}).get("minutes_scored", 0))
@@ -663,7 +682,7 @@ def evaluate_graduation(
             ref = ctrl_full
             cmp_lbl = "FULL_CUMULATIVE"
         ctrl_rr = ref["run_rate_usd_day"]
-        is_bleed_shield_27 = pid == "27_A7_ZERO_BLEED_SHIELD"
+        is_bleed_shield_27 = pid in {"27_A7_ZERO_BLEED_SHIELD", "28_A8_WIDE_5C_CATALYST_PULLER"}
         if is_bleed_shield_27:
             # PCL-041: 27_A7_ZERO_BLEED_SHIELD is a defensive zero-bleed passive shield (0 toxic fills is optimal!).
             # Grade strictly on zero/low bleed (<20% scratch/gross, <=$1.00 max loss), >=+$0.60/d calibrated net,

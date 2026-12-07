@@ -36,7 +36,7 @@ import math
 import re
 import statistics
 import time
-from typing import Any, Callable, Deque, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Callable, Deque, Dict, FrozenSet, Iterable, List, Mapping, Optional, Sequence, Tuple
 import urllib.parse
 import urllib.request
 
@@ -112,6 +112,14 @@ LOCKED_SLEEVE_IDS: Tuple[str, ...] = (
     SLEEVE_HYP018_POLARITY_HOLD,
     SLEEVE_ZERO_FEE_L2_OBI_PRE_EXIT,
 )
+
+# R2 Shadow Pruning: pause the 3 empirically negative-EV directional sleeves in daemon runtime
+# while preserving all 7 `LOCKED_SLEEVE_IDS` and keeping `P3_LIQUIDITY_SHOCK_SNAPBACK__HOLD` active.
+PAUSED_DIRECTIONAL_SHADOW_SLEEVES: FrozenSet[str] = frozenset({
+    SLEEVE_P1_OVERREACTION_HOLD,
+    SLEEVE_HYP007R_AUGMENTED_NO_HOLD,
+    SLEEVE_ZERO_FEE_L2_OBI_PRE_EXIT,
+})
 
 # Category depth-concavity optimal clip caps Q_cap* from Deliverable G (`portfolio_allocation_results.json`)
 CATEGORY_CLIP_CAP_USD: Dict[str, float] = {
@@ -370,6 +378,7 @@ class LiveSignalConfig:
     per_market_cooldown_sec: float = 1800.0
     assumed_cycle_interval_sec: float = 60.0
     allow_liquidity_volume_proxy_when_missing: bool = True
+    paused_sleeves: Tuple[str, ...] | FrozenSet[str] = ()
 
 
 # ==============================================================================
@@ -402,6 +411,7 @@ class LiveDirectionalSignalSuite:
         self._clock_override_epoch: Optional[float] = None
         self._http_session: Optional[Any] = None
         self._http_session_loop: Optional[asyncio.AbstractEventLoop] = None
+        self._paused_sleeves: FrozenSet[str] = frozenset(str(s) for s in (self.config.paused_sleeves or ()))
 
         self._sleeve_stats: Dict[str, Dict[str, Any]] = {
             sid: {
@@ -1210,6 +1220,8 @@ class LiveDirectionalSignalSuite:
         history: List[Dict[str, Any]],
     ) -> List[ShadowSignalIntent]:
         sid = SLEEVE_P3_SHOCK_HOLD
+        if sid in self._paused_sleeves:
+            return []
         self._sleeve_stats[sid]["evaluated"] += 1
         cur_ep = self._now_epoch(snap)
         ok, _ = self._passes_common_market_gates(snap, cur_ep)
@@ -1268,6 +1280,8 @@ class LiveDirectionalSignalSuite:
         history: List[Dict[str, Any]],
     ) -> List[ShadowSignalIntent]:
         sid = SLEEVE_P1_OVERREACTION_HOLD
+        if sid in self._paused_sleeves:
+            return []
         self._sleeve_stats[sid]["evaluated"] += 1
         cur_ep = self._now_epoch(snap)
         ok, _ = self._passes_common_market_gates(snap, cur_ep)
@@ -1334,6 +1348,8 @@ class LiveDirectionalSignalSuite:
         history: List[Dict[str, Any]],
     ) -> List[ShadowSignalIntent]:
         sid = SLEEVE_HYP012R_UPSPIKE_HOLD
+        if sid in self._paused_sleeves:
+            return []
         self._sleeve_stats[sid]["evaluated"] += 1
         cur_ep = self._now_epoch(snap)
         ok, _ = self._passes_common_market_gates(snap, cur_ep)
@@ -1390,6 +1406,8 @@ class LiveDirectionalSignalSuite:
         history: List[Dict[str, Any]],
     ) -> List[ShadowSignalIntent]:
         sid = SLEEVE_HYP007R_AUGMENTED_NO_HOLD
+        if sid in self._paused_sleeves:
+            return []
         self._sleeve_stats[sid]["evaluated"] += 1
         cur_ep = self._now_epoch(snap)
         ok, _ = self._passes_common_market_gates(snap, cur_ep)
@@ -1486,6 +1504,8 @@ class LiveDirectionalSignalSuite:
         history: List[Dict[str, Any]],
     ) -> List[ShadowSignalIntent]:
         sid = SLEEVE_HYP023_WEATHER_HOLD
+        if sid in self._paused_sleeves:
+            return []
         self._sleeve_stats[sid]["evaluated"] += 1
         cur_ep = self._now_epoch(snap)
         ok, _ = self._passes_common_market_gates(snap, cur_ep)
@@ -1595,6 +1615,8 @@ class LiveDirectionalSignalSuite:
         history: List[Dict[str, Any]],
     ) -> List[ShadowSignalIntent]:
         sid = SLEEVE_HYP018_POLARITY_HOLD
+        if sid in self._paused_sleeves:
+            return []
         self._sleeve_stats[sid]["evaluated"] += 1
         cur_ep = self._now_epoch(snap)
         ok, _ = self._passes_common_market_gates(snap, cur_ep)
@@ -1648,6 +1670,8 @@ class LiveDirectionalSignalSuite:
         history: List[Dict[str, Any]],
     ) -> List[ShadowSignalIntent]:
         sid = SLEEVE_ZERO_FEE_L2_OBI_PRE_EXIT
+        if sid in self._paused_sleeves:
+            return []
         self._sleeve_stats[sid]["evaluated"] += 1
         cur_ep = self._now_epoch(snap)
         ok, _ = self._passes_common_market_gates(snap, cur_ep)
@@ -1810,9 +1834,12 @@ class LiveDirectionalSignalSuite:
 
     def get_sleeve_telemetry(self) -> Dict[str, Any]:
         """Returns lightweight per-sleeve telemetry for `directional_shadow_status.json`."""
+        cfg_d = asdict(self.config)
+        cfg_d["paused_sleeves"] = sorted(self._paused_sleeves)
         return {
             "locked_sleeve_count": len(LOCKED_SLEEVE_IDS),
             "locked_sleeves": list(LOCKED_SLEEVE_IDS),
+            "paused_sleeves": sorted(self._paused_sleeves),
             "ring_buffer_markets": len(self._rings),
             "ring_buffer_max_markets": self._max_markets,
             "ring_buffer_max_obs_per_market": self._max_obs,
@@ -1821,5 +1848,5 @@ class LiveDirectionalSignalSuite:
             "tracked_events": len(self._event_slates),
             "estimated_suite_buffer_kib": self.estimated_buffer_memory_kib(),
             "per_sleeve": {sid: dict(stats) for sid, stats in self._sleeve_stats.items()},
-            "config": asdict(self.config),
+            "config": cfg_d,
         }

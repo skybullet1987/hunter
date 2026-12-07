@@ -763,9 +763,9 @@ class TestB2RestingSelfStarvationFix(unittest.TestCase):
     def test_permission_gate_and_existing_invariants(self) -> None:
         cfg = json.loads(Path("config/polymarket_strategy_and_risk.json").read_text(encoding="utf-8"))
         rb = cfg["riskless_boxes"]
-        self.assertAlmostEqual(float(rb["r1_max_open_risk_usd"]), 45.0, places=2)
-        self.assertAlmostEqual(float(rb["b2_canary_clip_cap_usd"]), 9.6, places=2)
-        self.assertAlmostEqual(float(rb["sp2_canary_clip_cap_usd"]), 11.5, places=2)
+        self.assertAlmostEqual(float(rb["r1_max_open_risk_usd"]), 60.0, places=2)
+        self.assertAlmostEqual(float(rb["b2_canary_clip_cap_usd"]), 12.0, places=2)
+        self.assertAlmostEqual(float(rb["sp2_canary_clip_cap_usd"]), 12.0, places=2)
         pg = PermissionGate()
         ok, reasons = pg.inspect_candidate_diff(
             [

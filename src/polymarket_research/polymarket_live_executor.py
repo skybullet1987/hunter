@@ -816,7 +816,7 @@ def _resolve_partial_fak_market_buy_fallback(
         if allow_partial_fak and shares_to_buy < eff_min_sh - 1e-6:
             return 0.0, None
         return shares_to_buy, None
-    if shares_to_buy >= max(5.0, eff_min_sh) - 1e-6:
+    if shares_to_buy >= max(5.0, eff_min_sh) - 1e-6 and round(shares_to_buy * float(worst_acceptable_px), 6) >= 1.0 - 1e-9:
         return shares_to_buy, None
     spend_cap_usd = min(
         float(raw_cap_usd),
@@ -1604,7 +1604,7 @@ class PreSignedOrderLadderCache:
         price_cents: Optional[int] = None,
         tick_size: str = "0.01",
         neg_risk: bool = False,
-        order_version: int = 3,
+        order_version: int = 2,
     ) -> Optional[Tuple[str, int, int, str, bool, int]]:
         if price_cents is None:
             cents_f = float(price) * 100.0
@@ -1617,7 +1617,7 @@ class PreSignedOrderLadderCache:
         shares_int = int(round(shares_f))
         if shares_int <= 0 or abs(shares_f - shares_int) > 1e-9:
             return None  # fractional size: never served from the cache
-        return (str(token_id), p_cents, shares_int, str(tick_size or "0.01"), bool(neg_risk), int(order_version or 3))
+        return (str(token_id), p_cents, shares_int, str(tick_size or "0.01"), bool(neg_risk), int(order_version or 2))
 
     def get_presigned_order(
         self,
@@ -1627,22 +1627,29 @@ class PreSignedOrderLadderCache:
         price_cents: Optional[int] = None,
         tick_size: str = "0.01",
         neg_risk: bool = False,
-        order_version: int = 3,
+        order_version: Optional[int] = None,
     ) -> Optional[Any]:
         """Takes (pops) a fresh pre-signed order for an exact (token, price, shares, tick, neg_risk, order_version) match."""
-        key = self._make_key(token_id, price, shares, price_cents, tick_size=tick_size, neg_risk=neg_risk, order_version=order_version)
-        if key is None:
+        _ver_try = (int(order_version),) if order_version is not None else (2, 3)
+        keys = [
+            self._make_key(token_id, price, shares, price_cents, tick_size=tick_size, neg_risk=neg_risk, order_version=_v)
+            for _v in _ver_try
+        ]
+        if all(k is None for k in keys):
             with self._lock:
                 self.misses += 1
             return None
         now = time.time()
         with self._lock:
-            entry = self._cache.pop(key, None)
-            if entry:
-                created_ts, signed_order = entry
-                if (now - created_ts) <= self.ttl_seconds:
-                    self.hits += 1
-                    return signed_order
+            for key in keys:
+                if key is None:
+                    continue
+                entry = self._cache.pop(key, None)
+                if entry:
+                    created_ts, signed_order = entry
+                    if (now - created_ts) <= self.ttl_seconds:
+                        self.hits += 1
+                        return signed_order
             self.misses += 1
             return None
 
@@ -1655,7 +1662,7 @@ class PreSignedOrderLadderCache:
         max_notional_usd: Optional[float] = None,
         tick_size: str = "0.01",
         neg_risk: bool = False,
-        order_version: int = 3,
+        order_version: int = 2,
     ) -> Optional[Tuple[Any, int]]:
         """
         Live hot-path fallback when elastic/Kelly sizing differs by 1..max_share_delta shares from the pre-signed rung.
@@ -1694,7 +1701,7 @@ class PreSignedOrderLadderCache:
         min_remaining_sec: float = 60.0,
         tick_size: str = "0.01",
         neg_risk: bool = False,
-        order_version: int = 3,
+        order_version: int = 2,
     ) -> bool:
         key = self._make_key(token_id, price, shares, tick_size=tick_size, neg_risk=neg_risk, order_version=order_version)
         if key is None:
@@ -1726,13 +1733,13 @@ class PreSignedOrderLadderCache:
         min_remaining_sec: float = 60.0,
         tick_size: str = "0.01",
         neg_risk: bool = False,
-        order_version: int = 3,
+        order_version: int = 2,
     ) -> List[Tuple[float, float]]:
         """Batch-checks freshness under a single lock acquisition to avoid per-key lock contention."""
         tok_s = str(token_id)
         tick_s = str(tick_size or "0.01")
         nr_flag = bool(neg_risk)
-        ver_i = int(order_version or 3)
+        ver_i = int(order_version or 2)
         max_age = self.ttl_seconds - min_remaining_sec
         now = time.time()
         missing: List[Tuple[float, float]] = []
@@ -1760,7 +1767,7 @@ class PreSignedOrderLadderCache:
         price_cents: Optional[int] = None,
         tick_size: str = "0.01",
         neg_risk: bool = False,
-        order_version: int = 3,
+        order_version: int = 2,
     ) -> bool:
         key = self._make_key(token_id, price, shares, price_cents, tick_size=tick_size, neg_risk=neg_risk, order_version=order_version)
         if key is None or signed_order is None:
@@ -2014,6 +2021,7 @@ class OrderResult:
     confirmed_onchain: bool = False
     details: Dict[str, Any] = field(default_factory=dict)
     error: Optional[str] = None
+    order_version: Optional[int] = None
 
 class CancelOrderResult(dict):
     """
@@ -2195,11 +2203,29 @@ class PolymarketLiveExecutor:
             if not cache_p.exists():
                 return
             raw = json.loads(cache_p.read_text(encoding="utf-8"))
+            ver_p = POLYMARKET_DATA_DIR / "order_version_verified.json"
+            verified_from_sidecar: Optional[Set[str]] = None
+            if ver_p.exists():
+                try:
+                    raw_ver = json.loads(ver_p.read_text(encoding="utf-8"))
+                    if isinstance(raw_ver, list):
+                        verified_from_sidecar = {str(x or "").strip() for x in raw_ver if str(x or "").strip()}
+                except Exception:
+                    verified_from_sidecar = None
             if isinstance(raw, Mapping):
+                verified_set = self.__dict__.setdefault("_order_version_verified_tokens", set())
                 for tk_k, v_val in raw.items():
                     tk_s = str(tk_k or "").strip()
-                    if tk_s and v_val in (2, 3, "2", "3"):
+                    if not tk_s:
+                        continue
+                    if isinstance(v_val, Mapping) and v_val.get("v") in (2, 3, "2", "3"):
+                        self._order_version_cache[tk_s] = 3 if int(v_val["v"]) == 3 else 2
+                        if v_val.get("verified"):
+                            verified_set.add(tk_s)
+                    elif v_val in (2, 3, "2", "3"):
                         self._order_version_cache[tk_s] = 3 if int(v_val) == 3 else 2
+                        if verified_from_sidecar is None or tk_s in verified_from_sidecar:
+                            verified_set.add(tk_s)
         except Exception:
             pass
 
@@ -2359,13 +2385,19 @@ class PolymarketLiveExecutor:
                 raise ValueError(f"ASSET ROUTING ERROR: Invalid position_id '{asset_id}' for Exchange V3 route.")
 
     def set_token_order_version(
-        self, token_id: str, order_version: int, *, verified: bool = False
+        self,
+        token_id: str,
+        order_version: int,
+        *,
+        verified: bool = False,
+        authoritative: bool = False,
     ) -> int:
         """Caches Polymarket CLOB order signing version (`2` = CTF Exchange V2, `3` = Exchange V3) for `token_id`.
 
-        When `verified=True` (set by CLOB `POLY_1271` auto-flip), locks the token's cached version so
-        subsequent metadata hints (`verified=False`, e.g. default `2` on repegs/re-emits) can never
-        clobber a CLOB-confirmed signing version back to the wrong exchange domain.
+        When `verified=True` (set by CLOB `POLY_1271` auto-flip or restored verified disk state), locks
+        the token's cached version so subsequent metadata hints (`verified=False`) can never clobber
+        a CLOB-confirmed signing version. When `verified=False`, unverified downgrades `3 -> 2` are
+        ignored unless `authoritative=True` (explicit Gamma/CLOB `"version": "v1"`).
         """
         ver = 3 if int(order_version or 2) == 3 else 2
         tok_s = str(token_id or "").strip()
@@ -2375,7 +2407,7 @@ class PolymarketLiveExecutor:
         verified_set = self.__dict__.setdefault("_order_version_verified_tokens", set())
         if not verified and tok_s in cache:
             cur_v = 3 if int(cache[tok_s]) == 3 else 2
-            if tok_s in verified_set or (cur_v == 3 and ver == 2):
+            if tok_s in verified_set or (cur_v == 3 and ver == 2 and not authoritative):
                 return cur_v
         prev = cache.get(tok_s)
         if len(cache) >= 4096 and tok_s not in cache:
@@ -2408,16 +2440,16 @@ class PolymarketLiveExecutor:
         return ver
 
     def get_token_order_version(self, token_id: str, explicit_version: Optional[int] = None) -> int:
-        """Returns cached Exchange signing version (`2` or `3`) for `token_id`, defaulting to `3` (Exchange V3)."""
+        """Returns cached Exchange signing version (`2` or `3`) for `token_id`, defaulting to `2` (PCL-069 P0-7)."""
         if explicit_version in (2, 3):
             return self.set_token_order_version(token_id, int(explicit_version), verified=False)
         tok_s = str(token_id or "").strip()
         if not tok_s:
-            return 3
+            return 2
         cache = self.__dict__.get("_order_version_cache")
         if isinstance(cache, dict) and tok_s in cache:
             return 3 if int(cache[tok_s]) == 3 else 2
-        return 3
+        return 2
 
     def _flip_order_version_on_sig_error(self, token_id: str, tried_version: int, err_obj: Any) -> Optional[int]:
         """
@@ -2465,7 +2497,7 @@ class PolymarketLiveExecutor:
         return new_v
 
     def _persist_order_version_cache_safe(self) -> None:
-        """Persists verified `order_version` mappings (`2`/`3`) so restarts never re-trigger POLY_1271."""
+        """Persists verified `order_version` mappings (`2`/`3`) and verified-lock set so restarts never re-trigger POLY_1271."""
         if getattr(self, "dry_run", False):
             return
         cache = self.__dict__.get("_order_version_cache")
@@ -2474,11 +2506,19 @@ class PolymarketLiveExecutor:
         lp = getattr(self, "ledger_path", None)
         base_dir = Path(lp).parent if lp else (Path(__file__).resolve().parents[2] / "data" / "polymarket")
         out_p = base_dir / "order_version_cache.json"
-        payload = {str(k): (3 if int(v) == 3 else 2) for k, v in list(cache.items())[-8000:]}
+        keys_kept = list(cache.keys())[-8000:]
+        payload = {str(k): (3 if int(cache[k]) == 3 else 2) for k in keys_kept}
         tmp = out_p.with_suffix(f".tmp.{os.getpid()}.{threading.get_ident()}")
         out_p.parent.mkdir(parents=True, exist_ok=True)
         tmp.write_text(json.dumps(payload, separators=(",", ":")), encoding="utf-8")
         os.replace(tmp, out_p)
+        verified_set = self.__dict__.get("_order_version_verified_tokens")
+        if isinstance(verified_set, set):
+            ver_p = base_dir / "order_version_verified.json"
+            ver_list = [str(k) for k in keys_kept if k in verified_set]
+            ver_tmp = ver_p.with_suffix(f".tmp.{os.getpid()}.{threading.get_ident()}")
+            ver_tmp.write_text(json.dumps(ver_list, separators=(",", ":")), encoding="utf-8")
+            os.replace(ver_tmp, ver_p)
 
     def prewarm_token_market_cache(
         self,
@@ -2487,10 +2527,11 @@ class PolymarketLiveExecutor:
         neg_risk: Optional[bool] = None,
         fee_rate_bps: int = 0,
         condition_id: Optional[str] = None,
-        fee_rate: float = 0.072,
+        fee_rate: Optional[float] = None,
         fee_exponent: float = 1.0,
         preserve_fee_cache: bool = False,
         order_version: Optional[int] = None,
+        fee_type: Optional[str] = None,
     ) -> None:
         """
         Pre-warms py-clob-client internal cache dictionaries (_ClobClient__tick_sizes,
@@ -2531,15 +2572,39 @@ class PolymarketLiveExecutor:
         if neg_risk is not None:
             self._neg_risk_cache[token_id] = bool(neg_risk)
 
-        eff_fr, eff_fe = float(fee_rate), float(fee_exponent)
-        if preserve_fee_cache and eff_fr <= 0.0:
+        _bps_i = int(fee_rate_bps or 0)
+        _explicit_fr = fee_rate is not None
+        eff_fe = max(0.5, float(fee_exponent or 1.0))
+        _fee_known = False
+        if _explicit_fr:
+            eff_fr = max(0.0, float(fee_rate))
+            _fee_known = True
+        elif _bps_i > 0 and _bps_i != 1000:
+            eff_fr = float(_bps_i) / 10000.0
+            _fee_known = True
+        elif fee_type:
+            from src.polymarket_research.market_math_and_ticks import CANONICAL_FEE_SCHEDULES_BPS
+            _ft_l = str(fee_type).strip().lower()
+            if _ft_l in ("zero_fees", "zero_fee"):
+                eff_fr, eff_fe, _fee_known = 0.0, 1.0, True
+            elif _ft_l in CANONICAL_FEE_SCHEDULES_BPS:
+                _cbps, _cexp = CANONICAL_FEE_SCHEDULES_BPS[_ft_l]
+                eff_fr, eff_fe, _fee_known = float(_cbps) / 10000.0, float(_cexp), True
+                fee_rate_bps = int(round(_cbps))
+            else:
+                eff_fr = 0.0
+        else:
+            eff_fr = 0.0
+
+        if (preserve_fee_cache or not _fee_known) and eff_fr <= 0.0:
             ex_fc = self._fee_cache.get(str(condition_id or "")) or self._fee_cache.get(str(token_id))
             if ex_fc and float(ex_fc[0]) > 0.0:
                 eff_fr, eff_fe = float(ex_fc[0]), float(ex_fc[1])
                 fee_rate_bps = int(round(eff_fr * 10000.0))
+                _fee_known = True
 
         cond = condition_id or "0x0000000000000000000000000000000000000000000000000000000000000000"
-        if cond and (not preserve_fee_cache or eff_fr > 0.0):
+        if cond and _fee_known and (not preserve_fee_cache or eff_fr > 0.0):
             self._fee_cache[cond] = (eff_fr, eff_fe)
 
         if self.client is not None:
@@ -2552,8 +2617,8 @@ class PolymarketLiveExecutor:
                 if neg_risk is not None and hasattr(self.client, "_ClobClient__neg_risk"):
                     self.client._ClobClient__neg_risk[token_id] = bool(neg_risk)
                 
-                # 3. Fee rate in basis points
-                if hasattr(self.client, "_ClobClient__fee_rates"):
+                # 3. Fee rate in basis points (never poison with stale 0.072 default when fee_rate=None!)
+                if _fee_known and hasattr(self.client, "_ClobClient__fee_rates"):
                     if not preserve_fee_cache or eff_fr > 0.0 or token_id not in self.client._ClobClient__fee_rates:
                         self.client._ClobClient__fee_rates[token_id] = int(fee_rate_bps)
 
@@ -2572,14 +2637,14 @@ class PolymarketLiveExecutor:
                 if valid_hex_cond and hasattr(self.client, "_ClobClient__token_condition_map"):
                     self.client._ClobClient__token_condition_map[token_id] = cond_s
 
-                if hasattr(self.client, "_ClobClient__fee_infos"):
+                if _fee_known and hasattr(self.client, "_ClobClient__fee_infos"):
                     if not preserve_fee_cache or eff_fr > 0.0 or token_id not in self.client._ClobClient__fee_infos:
                         if FeeInfo is not None:
                             fi = FeeInfo(rate=eff_fr, exponent=eff_fe)
                         else:
                             fi = type("FeeInfoObj", (), {"rate": eff_fr, "exponent": eff_fe})()
                         self.client._ClobClient__fee_infos[token_id] = fi
-                if not preserve_fee_cache or eff_fr > 0.0:
+                if _fee_known and (not preserve_fee_cache or eff_fr > 0.0):
                     self._fee_cache[cond] = (eff_fr, eff_fe)
                     self._fee_cache[str(token_id)] = (eff_fr, eff_fe)
             except Exception as e:
@@ -3034,21 +3099,22 @@ class PolymarketLiveExecutor:
         req_path = f"/builder/trades?builder_code={eff_bcode}&limit={max(1, int(limit))}"
         session = getattr(self, "_sync_session", requests)
         relayer_ok: Optional[bool] = None
+        relayer_auth_mode = "UNCONFIGURED"
         if check_relayer:
             funder_addr = str(getattr(self, "funder_address", "") or "").strip()
             if funder_addr:
                 try:
                     rel_path = f"/deployed?address={funder_addr}"
-                    rel_hdrs = self.build_relayer_builder_headers(
-                        api_key=b_creds[0],
-                        secret=b_creds[1],
-                        passphrase=b_creds[2],
+                    rel_hdrs, relayer_auth_mode = self.build_relayer_v2_headers(
                         method="GET",
                         request_path=rel_path,
                         body=None,
                     )
-                    rel_r = session.get(f"https://relayer-v2.polymarket.com{rel_path}", headers=rel_hdrs, timeout=5.0)
-                    relayer_ok = rel_r.status_code == 200
+                    if rel_hdrs:
+                        rel_r = session.get(f"https://relayer-v2.polymarket.com{rel_path}", headers=rel_hdrs, timeout=5.0)
+                        relayer_ok = rel_r.status_code == 200
+                    else:
+                        relayer_ok = False
                 except Exception:
                     relayer_ok = False
         try:
@@ -3785,6 +3851,25 @@ class PolymarketLiveExecutor:
 
         # Resolve real hex condition_id if numeric market_id was supplied (also capture Gamma `feeSchedule`)
         gamma_sched_fee: Optional[Tuple[float, float]] = None
+
+        def _parse_gamma_fee_doc(doc: Any) -> Optional[Tuple[float, float]]:
+            if not isinstance(doc, dict):
+                return None
+            ft_l = str(doc.get("feeType") or "").strip().lower()
+            if doc.get("feesEnabled") is False or ft_l in ("zero_fees", "zero_fee"):
+                return (0.0, 1.0)
+            fs_g = doc.get("feeSchedule")
+            if isinstance(fs_g, dict) and fs_g.get("rate") is not None:
+                gr = float(fs_g["rate"])
+                ge = max(0.5, float(fs_g.get("exponent") or 1.0))
+                return (gr / 10000.0 if gr >= 1.0 else gr, ge)
+            if ft_l:
+                from src.polymarket_research.market_math_and_ticks import CANONICAL_FEE_SCHEDULES_BPS
+                if ft_l in CANONICAL_FEE_SCHEDULES_BPS:
+                    cbps, cexp = CANONICAL_FEE_SCHEDULES_BPS[ft_l]
+                    return (float(cbps) / 10000.0, float(cexp))
+            return None
+
         if not condition_id.startswith("0x"):
             _g_neg = self.__dict__.setdefault("_gamma_cid_neg_until", {})
             _g_map = self.__dict__.setdefault("_gamma_cid_map", {})
@@ -3800,14 +3885,16 @@ class PolymarketLiveExecutor:
                         else resp_g.json()
                     )
                     if isinstance(r, dict):
-                        if r.get("feesEnabled") is False or str(r.get("feeType") or "").strip().lower() == "zero_fees":
-                            gamma_sched_fee = (0.0, 1.0)
-                        else:
-                            _fs_g = r.get("feeSchedule")
-                            if isinstance(_fs_g, dict) and _fs_g.get("rate") is not None:
-                                _gr = float(_fs_g["rate"])
-                                _ge = max(0.5, float(_fs_g.get("exponent") or 1.0))
-                                gamma_sched_fee = (_gr / 10000.0 if _gr >= 1.0 else _gr, _ge)
+                        gamma_sched_fee = _parse_gamma_fee_doc(r)
+                        if token_id:
+                            _g_ov = infer_market_order_version(r)
+                            if _g_ov in (2, 3):
+                                self.set_token_order_version(
+                                    str(token_id),
+                                    int(_g_ov),
+                                    verified=False,
+                                    authoritative=bool(r.get("version") or r.get("market_version")),
+                                )
                     if isinstance(r, dict) and r.get("conditionId"):
                         real_cid = str(r["conditionId"])
                         if len(_g_map) > 2048:
@@ -3829,11 +3916,57 @@ class PolymarketLiveExecutor:
             if hasattr(self.client, "get_clob_market_info"):
                 m_info = self.client.get_clob_market_info(real_cid)
                 if isinstance(m_info, dict):
+                    if token_id:
+                        _m_ov = infer_market_order_version(m_info)
+                        if _m_ov in (2, 3):
+                            self.set_token_order_version(
+                                str(token_id),
+                                int(_m_ov),
+                                verified=False,
+                                authoritative=bool(m_info.get("version") or m_info.get("market_version")),
+                            )
                     fd = m_info.get("fd") or {}
                     raw_r = fd.get("r")
                     raw_e = fd.get("e")
                     if raw_r is not None and raw_e is not None:
                         return _store_fee(float(raw_r), float(raw_e))
+
+            # 1a. PCL-069 (P1-2): When hex `condition_id` was passed directly and `/clob-markets` lacked `fd`,
+            #     query Gamma by `condition_ids={real_cid}` so `feeSchedule`/`feeType` resolves cleanly!
+            if gamma_sched_fee is None and str(real_cid).startswith("0x"):
+                _g_neg_hex = self.__dict__.setdefault("_gamma_cid_neg_until", {})
+                if time.monotonic() >= float(_g_neg_hex.get(real_cid, 0.0) or 0.0):
+                    try:
+                        get_fn = requests.get if hasattr(requests.get, "mock_calls") else getattr(self, "_sync_session", requests).get
+                        resp_gh = get_fn(
+                            f"https://gamma-api.polymarket.com/markets?condition_ids={real_cid}",
+                            timeout=2.0,
+                        )
+                        rh = (
+                            _orjson.loads(resp_gh.content)
+                            if (_orjson is not None and isinstance(getattr(resp_gh, "content", None), (bytes, bytearray)))
+                            else resp_gh.json()
+                        )
+                        doc_h = rh[0] if (isinstance(rh, list) and rh and isinstance(rh[0], dict)) else (rh if isinstance(rh, dict) else None)
+                        if isinstance(doc_h, dict) and token_id:
+                            _gh_ov = infer_market_order_version(doc_h)
+                            if _gh_ov in (2, 3):
+                                self.set_token_order_version(
+                                    str(token_id),
+                                    int(_gh_ov),
+                                    verified=False,
+                                    authoritative=bool(doc_h.get("version") or doc_h.get("market_version")),
+                                )
+                        gamma_sched_fee = _parse_gamma_fee_doc(doc_h)
+                        if gamma_sched_fee is None:
+                            if len(_g_neg_hex) > 2048:
+                                _g_neg_hex.clear()
+                            _g_neg_hex[real_cid] = time.monotonic() + 30.0
+                    except Exception as gamma_hex_err:
+                        if len(_g_neg_hex) > 2048:
+                            _g_neg_hex.clear()
+                        _g_neg_hex[real_cid] = time.monotonic() + 30.0
+                        logger.debug(f"Gamma condition_ids lookup for {real_cid} notice: {gamma_hex_err}")
 
             # 1b. Authoritative Gamma `feeSchedule` fallback (beats `base_fee=1000` signing cap placeholder!)
             if gamma_sched_fee is not None:
@@ -4114,6 +4247,15 @@ class PolymarketLiveExecutor:
                             if (_orjson is not None and isinstance(getattr(resp_cm, "content", None), (bytes, bytearray)))
                             else resp_cm.json()
                         )
+                        if isinstance(cm_data, dict):
+                            _cm_ov = infer_market_order_version(cm_data)
+                            if _cm_ov in (2, 3):
+                                self.set_token_order_version(
+                                    tid_s,
+                                    int(_cm_ov),
+                                    verified=False,
+                                    authoritative=bool(cm_data.get("version") or cm_data.get("market_version")),
+                                )
                         fd_cm = cm_data.get("fd") if isinstance(cm_data, dict) else None
                         if isinstance(fd_cm, dict) and fd_cm.get("r") is not None:
                             pair_cm = (float(fd_cm["r"]), max(0.5, float(fd_cm.get("e", 1.0) or 1.0)))
@@ -4768,6 +4910,91 @@ class PolymarketLiveExecutor:
         from eth_utils import keccak
         return "0x" + keccak(text="PayoutRedemption(address,bytes32,uint256[],uint256)").hex().replace("0x", "")
 
+    def resolve_personal_relayer_api_key_creds(
+        self, *, signer_address: Optional[str] = None
+    ) -> Optional[Tuple[str, str]]:
+        """
+        PCL-063: Resolves Polymarket personal Relayer V2 API key credentials (`RELAYER_API_KEY` +
+        `RELAYER_API_KEY_ADDRESS`), unlocking high-throughput daily gasless transactions beyond the
+        100 tx/day unverified Builder Program tier while retaining Cloudflare's 24/min burst guard.
+        Accepts `POLY_RELAYER_API_KEY` or `RELAYER_API_KEY` (and optional `POLY_RELAYER_API_KEY_ADDRESS`
+        / `RELAYER_API_KEY_ADDRESS`, auto-deriving the signer EOA address if omitted).
+        """
+        rel_key = (os.getenv("POLY_RELAYER_API_KEY") or os.getenv("RELAYER_API_KEY") or "").strip()
+        if not rel_key:
+            return None
+        rel_addr = (
+            os.getenv("POLY_RELAYER_API_KEY_ADDRESS")
+            or os.getenv("RELAYER_API_KEY_ADDRESS")
+            or str(signer_address or "").strip()
+            or str(getattr(self, "_fast_l2_signer_addr", "") or "").strip()
+        )
+        if not rel_addr:
+            _cli_sgn = getattr(getattr(self, "client", None), "signer", None)
+            if _cli_sgn is not None and callable(getattr(_cli_sgn, "address", None)):
+                try:
+                    rel_addr = str(_cli_sgn.address() or "").strip()
+                except Exception:
+                    rel_addr = ""
+        if not rel_addr:
+            pk = str(getattr(self, "private_key", "") or "").strip()
+            if pk:
+                try:
+                    from eth_account import Account
+
+                    rel_addr = str(Account.from_key(pk).address)
+                except Exception:
+                    rel_addr = ""
+        if not rel_addr:
+            rel_addr = str(getattr(self, "funder_address", "") or "").strip()
+        if not rel_addr:
+            return None
+        return (rel_key, rel_addr)
+
+    def has_relayer_v2_auth(self) -> bool:
+        """Returns True if either personal `RELAYER_API_KEY` or `POLY_BUILDER_API_KEY` is configured."""
+        if self.resolve_personal_relayer_api_key_creds() is not None:
+            return True
+        return bool((os.getenv("POLY_BUILDER_API_KEY") or os.getenv("BUILDER_API_KEY") or "").strip())
+
+    def build_relayer_v2_headers(
+        self,
+        *,
+        method: str,
+        request_path: str,
+        body: Any = None,
+        signer_address: Optional[str] = None,
+    ) -> Tuple[Optional[Dict[str, str]], str]:
+        """
+        Builds Relayer V2 authentication headers, prioritizing personal `RELAYER_API_KEY` +
+        `RELAYER_API_KEY_ADDRESS` over Builder HMAC headers (`POLY_BUILDER_*`).
+        """
+        p_creds = self.resolve_personal_relayer_api_key_creds(signer_address=signer_address)
+        if p_creds is not None:
+            return (
+                {
+                    "RELAYER_API_KEY": p_creds[0],
+                    "RELAYER_API_KEY_ADDRESS": p_creds[1],
+                },
+                "PERSONAL_RELAYER_API_KEY",
+            )
+        b_key = (os.getenv("POLY_BUILDER_API_KEY") or os.getenv("BUILDER_API_KEY") or "").strip()
+        b_sec = (os.getenv("POLY_BUILDER_" + "SECRET") or os.getenv("BUILDER_SECRET") or "").strip()
+        b_pass = (os.getenv("POLY_BUILDER_PASSPHRASE") or os.getenv("BUILDER_PASS_PHRASE") or "").strip()
+        if b_key and b_sec and b_pass:
+            return (
+                self.build_relayer_builder_headers(
+                    api_key=b_key,
+                    secret=b_sec,
+                    passphrase=b_pass,
+                    method=method,
+                    request_path=request_path,
+                    body=body,
+                ),
+                "BUILDER_HMAC",
+            )
+        return None, "UNCONFIGURED"
+
     @staticmethod
     def build_relayer_builder_headers(
         api_key: str,
@@ -5164,13 +5391,22 @@ class PolymarketLiveExecutor:
         return False, 0.0, "OK"
 
     def get_relayer_daily_entry_cap(self) -> int:
-        """Resolves daily Relayer V2 entry cap (reserves >=8 emergency exits out of 100/day)."""
+        """
+        Resolves daily Relayer V2 entry cap:
+          - Personal `RELAYER_API_KEY` configured -> `10,000`/day (lifts 100/day Builder tier ceiling;
+            24/min Cloudflare burst rate limiter & 429 circuit breaker remain strictly active).
+          - Builder HMAC tier -> reserves >=8 emergency exits out of 100/day (`[10, 92]`, default `75`).
+        """
         explicit_cap = self.__dict__.get("_relayer_daily_entry_cap")
         if explicit_cap is not None:
             try:
-                return max(10, min(92, int(explicit_cap)))
+                _ec_i = int(explicit_cap)
+                if _ec_i > 0:
+                    return max(10, min(10000, _ec_i))
             except (TypeError, ValueError):
                 pass
+        if self.resolve_personal_relayer_api_key_creds() is not None:
+            return 10000
         try:
             from src.polymarket_research.holistic_strategy_governance import GLOBAL_GOVERNANCE_MANAGER as _GGM_RL
             rb_rl = (_GGM_RL.snapshot or {}).get("riskless_boxes") or {}
@@ -5227,12 +5463,16 @@ class PolymarketLiveExecutor:
     def _submit_deposit_wallet_relayer_redemption(
         self, *, pk: str, funder_cs: str, nonce: int, calls: List[Dict[str, str]], condition_id: str,
     ) -> Optional[str]:
-        """Submits gasless DepositWallet (sig_type=3) batch via Relayer V2 with wire-byte HMAC & 429/4xx circuit breaker."""
-        b_key = (os.getenv("POLY_BUILDER_API_KEY") or os.getenv("BUILDER_API_KEY") or "").strip()
-        b_sec = (os.getenv("POLY_BUILDER_SECRET") or os.getenv("BUILDER_SECRET") or "").strip()
-        b_pass = (os.getenv("POLY_BUILDER_PASSPHRASE") or os.getenv("BUILDER_PASS_PHRASE") or "").strip()
-        if not (b_key and b_sec and b_pass):
+        """Submits gasless DepositWallet (sig_type=3) batch via Relayer V2 (personal RELAYER_API_KEY or Builder HMAC)."""
+        if not self.has_relayer_v2_auth():
             return None
+        # Ensure Builder HMAC is complete when personal key is absent
+        if self.resolve_personal_relayer_api_key_creds() is None:
+            b_key = (os.getenv("POLY_BUILDER_API_KEY") or os.getenv("BUILDER_API_KEY") or "").strip()
+            b_sec = (os.getenv("POLY_BUILDER_" + "SECRET") or os.getenv("BUILDER_SECRET") or "").strip()
+            b_pass = (os.getenv("POLY_BUILDER_PASSPHRASE") or os.getenv("BUILDER_PASS_PHRASE") or "").strip()
+            if not (b_key and b_sec and b_pass):
+                return None
         is_recycle_op = str(condition_id or "").startswith(("nrconv:", "nr3:", "split:", "merge:", "batch_merge:", "wrap:", "wrap_pusd"))
         cooldown_map = getattr(self, "_relayer_redemption_cooldown", None)
         if cooldown_map is None:
@@ -5292,9 +5532,12 @@ class PolymarketLiveExecutor:
                 private_key=pk, wallet_address=funder_cs, nonce=nonce, deadline=int(now_s) + 300, calls=calls, chain_id=self.CHAIN_ID,
             )
             body_json = json.dumps(req_dict, separators=(",", ":"))
-            headers = self.build_relayer_builder_headers(
-                api_key=b_key, secret=b_sec, passphrase=b_pass, method="POST", request_path="/submit", body=body_json,
+            signer_addr_req = str(req_dict.get("from") or "").strip() or None
+            headers, _rel_auth_mode = self.build_relayer_v2_headers(
+                method="POST", request_path="/submit", body=body_json, signer_address=signer_addr_req,
             )
+            if not headers:
+                return None
             headers["Content-Type"] = "application/json"
             resp = session.post(f"{relayer_base}/submit", headers=headers, data=body_json.encode("utf-8"), timeout=8.0)
             if resp.status_code != 200:
@@ -5352,13 +5595,12 @@ class PolymarketLiveExecutor:
             return None
         if self.should_defer_relayer_v2_op(condition_id)[0]:
             return None
-        b_key = (os.getenv("POLY_BUILDER_API_KEY") or os.getenv("BUILDER_API_KEY") or "").strip()
-        if sig_type == 3 and not b_key:
+        if sig_type == 3 and not self.has_relayer_v2_auth():
             self._funder_is_gnosis_safe = False
             now_warn = time.time()
             if (now_warn - float(getattr(self, "_last_missing_builder_key_warn_ts", 0.0))) >= 3600.0:
                 self._last_missing_builder_key_warn_ts = now_warn
-                logger.warning(f"[REDEMPTION] DepositWallet ({self.funder_address}) requires POLY_BUILDER_API_KEY for Relayer V2.")
+                logger.warning(f"[REDEMPTION] DepositWallet ({self.funder_address}) requires RELAYER_API_KEY or POLY_BUILDER_API_KEY for Relayer V2.")
             return None
         if sig_type == 2 and getattr(self, "_funder_is_gnosis_safe", None) is False:
             return None
@@ -5551,8 +5793,7 @@ class PolymarketLiveExecutor:
         pk = (os.getenv("POLYGON_PRIVATE_KEY") or self.private_key or "").strip()
         if sig_type not in (0, 1, 2, 3) or not pk or not self.funder_address:
             return {"wrapped": False, "amount_usd": 0.0, "tx_hash": None, "reason": "UNCONFIGURED"}
-        b_key = (os.getenv("POLY_BUILDER_API_KEY") or os.getenv("BUILDER_API_KEY") or "").strip()
-        if sig_type == 3 and not b_key:
+        if sig_type == 3 and not self.has_relayer_v2_auth():
             return {"wrapped": False, "amount_usd": 0.0, "tx_hash": None, "reason": "MISSING_BUILDER_KEY"}
         if sig_type == 2 and getattr(self, "_funder_is_gnosis_safe", None) is False:
             return {"wrapped": False, "amount_usd": 0.0, "tx_hash": None, "reason": "NOT_GNOSIS_SAFE"}
@@ -5721,8 +5962,7 @@ class PolymarketLiveExecutor:
         merge_tag = f"merge:{condition_id.lower()}"
         if self.should_defer_relayer_v2_op(merge_tag)[0]:
             return None
-        b_key = (os.getenv("POLY_BUILDER_API_KEY") or os.getenv("BUILDER_API_KEY") or "").strip()
-        if sig_type == 3 and not b_key:
+        if sig_type == 3 and not self.has_relayer_v2_auth():
             return None
         if sig_type == 2 and getattr(self, "_funder_is_gnosis_safe", None) is False:
             return None
@@ -5843,8 +6083,7 @@ class PolymarketLiveExecutor:
             return None
         if self.should_defer_relayer_v2_op("batch_merge:precheck")[0]:
             return None
-        b_key = (os.getenv("POLY_BUILDER_API_KEY") or os.getenv("BUILDER_API_KEY") or "").strip()
-        if sig_type == 3 and not b_key:
+        if sig_type == 3 and not self.has_relayer_v2_auth():
             return None
         if sig_type == 2 and getattr(self, "_funder_is_gnosis_safe", None) is False:
             return None
@@ -6029,8 +6268,7 @@ class PolymarketLiveExecutor:
         sig_type = 1 if getattr(self, "signature_type", None) is None else int(self.signature_type)
         if self.should_defer_relayer_v2_op(f"nrconv:{market_id.lower()}")[0]:
             return {"success": False, "tx_hash": None, "error": "RELAYER_DEFERRED", "call": call}
-        b_key = (os.getenv("POLY_BUILDER_API_KEY") or os.getenv("BUILDER_API_KEY") or "").strip()
-        if sig_type == 3 and not b_key:
+        if sig_type == 3 and not self.has_relayer_v2_auth():
             return {"success": False, "tx_hash": None, "error": "MISSING_BUILDER_API_KEY_FOR_RELAYER_V2", "call": call}
         pk = (os.getenv("POLYGON_PRIVATE_KEY") or self.private_key or "").strip()
         if sig_type not in (0, 1, 2, 3) or not pk or not self.funder_address:
@@ -7376,6 +7614,14 @@ class PolymarketLiveExecutor:
         _r0_res = self._r0_veto_order_result(sleeve_source, trade_id, token_id, target_token, side, target_price, notional_usd, t0)
         if _r0_res is not None:
             return _r0_res
+        if str(side or "").strip().upper() != "BUY":
+            return OrderResult(
+                success=False, order_id=None, trade_id=trade_id, token_id=token_id, target_token=target_token,
+                side=str(side), price=float(target_price or 0.0), size=0.0, notional_usd=float(notional_usd or 0.0),
+                fee_usd=0.0, latency_ms=(time.perf_counter() - t0) * 1000.0, mode=self.auth_mode,
+                execution_status=ExecutionStatus.REJECTED, confirmed_onchain=False,
+                error=f"SNIPE_BUY_ONLY_REJECTED: unsupported side={side}",
+            )
         _trace = _CURRENT_TRACE.get() if _CURRENT_TRACE is not None else None
         if _trace is not None:
             _trace.stamp("exec_enter")
@@ -7438,7 +7684,7 @@ class PolymarketLiveExecutor:
                     opp_book=prefetched_opp_book,
                     fee_rate=float(market_fee_rate if market_fee_rate is not None else 0.07),
                     fee_exponent=float(market_fee_exponent if market_fee_exponent is not None else 1.0),
-                    neg_risk=bool(neg_risk),
+                    neg_risk=self.get_token_neg_risk(token_id, neg_risk),
                     max_notional_usd=caller_budget_limit_usd,
                     sleeve_source=sleeve_source,
                 )
@@ -7818,6 +8064,12 @@ class PolymarketLiveExecutor:
                 )
                 if market_amount_usd is not None:
                     notional_usd = market_amount_usd
+            # PCL-072: Enforce Polymarket CLOB $1.00 minimum marketable BUY notional before POST /order
+            # (prevents HTTP 400 `invalid amount for a marketable BUY order ($0.87), min size: 1` after floor()).
+            if shares_to_buy > 0.0 and market_amount_usd is None and round(shares_to_buy * worst_acceptable_px, 6) < 1.0 - 1e-9:
+                _below_amt = round(shares_to_buy * worst_acceptable_px, 4)
+                logger.debug(f"[{trade_id}] Skipping marketable BUY below CLOB $1.00 min size (${_below_amt:.2f} = {shares_to_buy:g}sh @ ${worst_acceptable_px:.4f})")
+                shares_to_buy = 0.0
 
         if shares_to_buy <= 0:
             err = f"Calculated shares_to_buy ({shares_to_buy}) <= 0 for notional ${notional_usd:.2f} at limit ${worst_acceptable_px:.4f}"
@@ -8027,6 +8279,7 @@ class PolymarketLiveExecutor:
                     _flip_v1 = self._flip_order_version_on_sig_error(token_id, eff_ord_ver, _sn_e1)
                     if _flip_v1 is not None:
                         eff_ord_ver = _flip_v1
+                        eff_neg_risk = self.get_token_neg_risk(token_id)
                         create_options = PartialCreateOrderOptions(tick_size=tick_size_str, neg_risk=eff_neg_risk, version=eff_ord_ver) if PartialCreateOrderOptions else None
                         dispatch_stage = {"submitted": False}
                         hop = _run_snipe_hop_once(create_options)
@@ -8037,6 +8290,7 @@ class PolymarketLiveExecutor:
                     _flip_v1r = self._flip_order_version_on_sig_error(token_id, eff_ord_ver, _sn_r1)
                     if _flip_v1r is not None:
                         eff_ord_ver = _flip_v1r
+                        eff_neg_risk = self.get_token_neg_risk(token_id)
                         create_options = PartialCreateOrderOptions(tick_size=tick_size_str, neg_risk=eff_neg_risk, version=eff_ord_ver) if PartialCreateOrderOptions else None
                         dispatch_stage = {"submitted": False}
                         hop = _run_snipe_hop_once(create_options)
@@ -8246,6 +8500,8 @@ class PolymarketLiveExecutor:
                     actual_shares = float(taking_amt)
                 except (ValueError, TypeError) as parse_err:
                     raise RuntimeError(f"MALFORMED_CLOB_RESPONSE: Invalid takingAmount={taking_amt}: {parse_err}")
+            elif making_amt not in (None, "") and exec_price > 0.0:
+                actual_shares = round(actual_notional / max(exec_price, 1e-4), 4)
             else:
                 actual_shares = shares_to_buy
 
@@ -8293,6 +8549,7 @@ class PolymarketLiveExecutor:
                 confirmed_onchain=confirmed_onchain,
                 details={
                     "raw_response": post_resp,
+                    "order_version": int(eff_ord_ver),
                     "depth_ratio": depth_ratio,
                     "timestamp_utc": now_utc,
                     "confirmed_onchain": confirmed_onchain,
@@ -8307,6 +8564,7 @@ class PolymarketLiveExecutor:
                         "total_trigger_to_ack_ms": total_trigger_to_ack_ms,
                     },
                 },
+                order_version=int(eff_ord_ver),
             )
             self._log_order(res)
             return res
@@ -8449,6 +8707,14 @@ class PolymarketLiveExecutor:
         _r0_res = self._r0_veto_order_result(sleeve_source, trade_id, token_id, target_token, side, target_price, notional_usd, t0)
         if _r0_res is not None:
             return _r0_res
+        if str(side or "").strip().upper() != "BUY":
+            return OrderResult(
+                success=False, order_id=None, trade_id=trade_id, token_id=token_id, target_token=target_token,
+                side=str(side), price=float(target_price or 0.0), size=0.0, notional_usd=float(notional_usd or 0.0),
+                fee_usd=0.0, latency_ms=(time.perf_counter() - t0) * 1000.0, mode=self.auth_mode,
+                execution_status=ExecutionStatus.REJECTED, confirmed_onchain=False,
+                error=f"SNIPE_BUY_ONLY_REJECTED: unsupported side={side}",
+            )
         _trace = _CURRENT_TRACE.get() if _CURRENT_TRACE is not None else None
         if _trace is not None:
             _trace.stamp("exec_enter")
@@ -8514,7 +8780,7 @@ class PolymarketLiveExecutor:
                     opp_book=prefetched_opp_book,
                     fee_rate=float(market_fee_rate if market_fee_rate is not None else 0.07),
                     fee_exponent=float(market_fee_exponent if market_fee_exponent is not None else 1.0),
-                    neg_risk=bool(neg_risk),
+                    neg_risk=self.get_token_neg_risk(token_id, neg_risk),
                     max_notional_usd=caller_budget_limit_usd,
                     sleeve_source=sleeve_source,
                 )
@@ -8892,6 +9158,12 @@ class PolymarketLiveExecutor:
                 )
                 if market_amount_usd is not None:
                     notional_usd = market_amount_usd
+            # PCL-072: Enforce Polymarket CLOB $1.00 minimum marketable BUY notional before POST /order
+            # (prevents HTTP 400 `invalid amount for a marketable BUY order ($0.87), min size: 1` after floor()).
+            if shares_to_buy > 0.0 and market_amount_usd is None and round(shares_to_buy * worst_acceptable_px, 6) < 1.0 - 1e-9:
+                _below_amt = round(shares_to_buy * worst_acceptable_px, 4)
+                logger.debug(f"[{trade_id}] Skipping marketable BUY below CLOB $1.00 min size (${_below_amt:.2f} = {shares_to_buy:g}sh @ ${worst_acceptable_px:.4f})")
+                shares_to_buy = 0.0
 
         if shares_to_buy <= 0:
             err = f"Calculated shares_to_buy ({shares_to_buy}) <= 0 for notional ${notional_usd:.2f} at limit ${worst_acceptable_px:.4f}"
@@ -9359,6 +9631,8 @@ class PolymarketLiveExecutor:
                     actual_shares = float(taking_amt)
                 except (ValueError, TypeError) as parse_err:
                     raise RuntimeError(f"MALFORMED_CLOB_RESPONSE: Invalid takingAmount={taking_amt}: {parse_err}")
+            elif making_amt not in (None, "") and exec_price > 0.0:
+                actual_shares = round(actual_notional / max(exec_price, 1e-4), 4)
             else:
                 actual_shares = shares_to_buy
             if (making_amt not in (None, "") or taking_amt not in (None, "")) and actual_shares <= 0.0:
@@ -9401,6 +9675,7 @@ class PolymarketLiveExecutor:
                 confirmed_onchain=False,
                 details={
                     "raw_response": post_resp,
+                    "order_version": int(eff_ord_ver),
                     "depth_ratio": depth_ratio,
                     "timestamp_utc": now_utc,
                     "confirmed_onchain": False,
@@ -9415,6 +9690,7 @@ class PolymarketLiveExecutor:
                         "total_trigger_to_ack_ms": total_trigger_to_ack_ms,
                     },
                 },
+                order_version=int(eff_ord_ver),
             )
             self._log_order(res)
             return res
@@ -9800,7 +10076,8 @@ class PolymarketLiveExecutor:
         if not math.isfinite(notional_f) or notional_f <= 0 or not math.isfinite(price_f) or price_f <= 0:
             return {"success": False, "orderID": None, "error": "NON_POSITIVE_MAKER_ENTRY_INPUTS", "retryable": False}
 
-        quantized_price = self.quantize_order_price(price_f, token_id, rounding=ROUND_FLOOR)
+        _mkr_rnd = ROUND_FLOOR if str(side).upper() == "BUY" else ROUND_CEILING
+        quantized_price = self.quantize_order_price(price_f, token_id, rounding=_mkr_rnd)
         if quantized_price < min_price_floor or quantized_price > max_price_ceiling:
             return {
                 "success": False,
@@ -9809,7 +10086,7 @@ class PolymarketLiveExecutor:
                 "retryable": False,
             }
 
-        shares_int = float(math.floor(notional_f / quantized_price))
+        shares_int = float(math.floor(notional_f / quantized_price + 1e-9))
         if shares_int < 5.0:
             return {
                 "success": False,
@@ -9888,6 +10165,7 @@ class PolymarketLiveExecutor:
                 _flip_vm = self._flip_order_version_on_sig_error(token_id, eff_ord_ver, has_err)
                 if _flip_vm is not None:
                     eff_ord_ver = _flip_vm
+                    eff_neg_risk = self.get_token_neg_risk(token_id)
                     create_opts = (
                         PartialCreateOrderOptions(tick_size=str(tick_sz), neg_risk=eff_neg_risk, version=eff_ord_ver)
                         if PartialCreateOrderOptions
@@ -10028,7 +10306,8 @@ class PolymarketLiveExecutor:
                     mode="LIVE_MAKER_ENTRY",
                     execution_status=ExecutionStatus.SUBMITTED,
                     confirmed_onchain=False,
-                    details={"post_only": True},
+                    details={"post_only": True, "order_version": int(eff_ord_ver)},
+                    order_version=int(eff_ord_ver),
                 ))
                 return {
                     "success": True,
@@ -10271,7 +10550,8 @@ class PolymarketLiveExecutor:
                     target_token="", side=side, price=quantized_price, size=actual_sh,
                     notional_usd=round(actual_sh * quantized_price, 4), fee_usd=0.0, latency_ms=m_lat_ms,
                     mode="LIVE_MAKER_ENTRY", execution_status=ExecutionStatus.SUBMITTED, confirmed_onchain=False,
-                    details={"post_only": True, "post_ms": zh.get("post_ms"), "sign_ms": zh.get("sign_ms"), "zero_hop": True, "presign_cache_hit": bool(stage.get("cache_hit"))},
+                    details={"post_only": True, "order_version": int(eff_ord_ver), "post_ms": zh.get("post_ms"), "sign_ms": zh.get("sign_ms"), "zero_hop": True, "presign_cache_hit": bool(stage.get("cache_hit"))},
+                    order_version=int(eff_ord_ver),
                 ))
                 return {
                     "success": True, "orderID": order_id, "post_only": True, "price": quantized_price,
@@ -10871,7 +11151,7 @@ class PolymarketLiveExecutor:
         fee_exponent: float = 1.0,
         leg_a_avail_shares: Optional[float] = None,
         leg_b_avail_shares: Optional[float] = None,
-        neg_risk: bool = False,
+        neg_risk: Optional[bool] = None,
         fee_rate_a: Optional[float] = None,
         fee_rate_b: Optional[float] = None,
         fee_exponent_a: Optional[float] = None,
@@ -10883,6 +11163,8 @@ class PolymarketLiveExecutor:
         leg_a_shares: Optional[float] = None,
         leg_b_shares: Optional[float] = None,
         sleeve_source: Optional[str] = None,
+        neg_risk_a: Optional[bool] = None,
+        neg_risk_b: Optional[bool] = None,
     ) -> Dict[str, Any]:
         """Executes a 2-leg Same-Oracle Dominance Box with per-leg fees (F-09), optional <5ms parallel 2-leg FOK dispatch (Gemini #2), and partial-fill unwind."""
         _r0_veto = self._check_executor_strict_r0_sleeve(sleeve_source)
@@ -10891,7 +11173,7 @@ class PolymarketLiveExecutor:
         early_res, ctx = self._prepare_atomic_dominance_box_ctx(
             box_id, leg_a_token_id, leg_a_label, leg_a_limit_price,
             leg_b_token_id, leg_b_label, leg_b_limit_price, shares, max_box_cost_net,
-            fee_rate, fee_exponent, leg_a_avail_shares, leg_b_avail_shares, neg_risk,
+            fee_rate, fee_exponent, leg_a_avail_shares, leg_b_avail_shares, bool(neg_risk) if neg_risk is not None else False,
             fee_rate_a, fee_rate_b, fee_exponent_a, fee_exponent_b, parallel_dispatch,
             leg_a_pre_balance, leg_b_pre_balance, min_box_cost_floor, leg_a_shares, leg_b_shares,
         )
@@ -10904,13 +11186,18 @@ class PolymarketLiveExecutor:
         _explicit_gross = ctx["explicit_gross"]
         tick_1 = self.get_token_tick_size(tok_1)
         tick_2 = self.get_token_tick_size(tok_2)
-        nr_1 = self.get_token_neg_risk(tok_1, neg_risk)
-        nr_2 = self.get_token_neg_risk(tok_2, neg_risk)
+        _nr_hint_1 = (neg_risk_a if tok_1 == leg_a_token_id else neg_risk_b)
+        _nr_hint_2 = (neg_risk_b if tok_2 == leg_b_token_id else neg_risk_a)
+        nr_1 = self.get_token_neg_risk(tok_1, _nr_hint_1 if _nr_hint_1 is not None else neg_risk)
+        nr_2 = self.get_token_neg_risk(tok_2, _nr_hint_2 if _nr_hint_2 is not None else neg_risk)
         v1_init = self.get_token_order_version(tok_1)
         v2_init = self.get_token_order_version(tok_2)
         signed_1, signed_2 = self._sign_atomic_dominance_box_legs(ctx, tick_1, nr_1, tick_2, nr_2)
 
         def _sign_single_box_leg(leg_idx: int) -> Any:
+            nonlocal nr_1, nr_2
+            nr_1 = self.get_token_neg_risk(tok_1)
+            nr_2 = self.get_token_neg_risk(tok_2)
             s_a, s_b = self._sign_atomic_dominance_box_legs(ctx, tick_1, nr_1, tick_2, nr_2)
             return s_a if leg_idx == 1 else s_b
 
@@ -11207,7 +11494,7 @@ class PolymarketLiveExecutor:
         fee_exponent: float = 1.0,
         leg_a_avail_shares: Optional[float] = None,
         leg_b_avail_shares: Optional[float] = None,
-        neg_risk: bool = False,
+        neg_risk: Optional[bool] = None,
         fee_rate_a: Optional[float] = None,
         fee_rate_b: Optional[float] = None,
         fee_exponent_a: Optional[float] = None,
@@ -11219,6 +11506,8 @@ class PolymarketLiveExecutor:
         leg_a_shares: Optional[float] = None,
         leg_b_shares: Optional[float] = None,
         sleeve_source: Optional[str] = None,
+        neg_risk_a: Optional[bool] = None,
+        neg_risk_b: Optional[bool] = None,
     ) -> Dict[str, Any]:
         """Native uvloop async D1 dominance box execution via direct `_exec_hot_async_post` (zero thread hops)."""
         _r0_veto = self._check_executor_strict_r0_sleeve(sleeve_source)
@@ -11236,13 +11525,13 @@ class PolymarketLiveExecutor:
                 neg_risk, fee_rate_a, fee_rate_b, fee_exponent_a, fee_exponent_b,
                 parallel_dispatch, leg_a_pre_balance, leg_b_pre_balance,
                 min_box_cost_floor, leg_a_shares, leg_b_shares,
-                sleeve_source=sleeve_source,
+                sleeve_source=sleeve_source, neg_risk_a=neg_risk_a, neg_risk_b=neg_risk_b,
             )
 
         early_res, ctx = self._prepare_atomic_dominance_box_ctx(
             box_id, leg_a_token_id, leg_a_label, leg_a_limit_price,
             leg_b_token_id, leg_b_label, leg_b_limit_price, shares, max_box_cost_net,
-            fee_rate, fee_exponent, leg_a_avail_shares, leg_b_avail_shares, neg_risk,
+            fee_rate, fee_exponent, leg_a_avail_shares, leg_b_avail_shares, bool(neg_risk) if neg_risk is not None else False,
             fee_rate_a, fee_rate_b, fee_exponent_a, fee_exponent_b, parallel_dispatch,
             leg_a_pre_balance, leg_b_pre_balance, min_box_cost_floor, leg_a_shares, leg_b_shares,
         )
@@ -11252,19 +11541,26 @@ class PolymarketLiveExecutor:
         (tok_1, lbl_1, px_1, _, h_1, sz_1), (tok_2, lbl_2, px_2, _, h_2, sz_2) = ctx["legs"]
         shares_int = ctx["shares_int"]
         _explicit_gross = ctx["explicit_gross"]
+        _nr_hint_1 = (neg_risk_a if tok_1 == leg_a_token_id else neg_risk_b)
+        _nr_hint_2 = (neg_risk_b if tok_2 == leg_b_token_id else neg_risk_a)
+        _nr_eff_1 = _nr_hint_1 if _nr_hint_1 is not None else neg_risk
+        _nr_eff_2 = _nr_hint_2 if _nr_hint_2 is not None else neg_risk
         if "get_token_tick_size" in getattr(self, "__dict__", {}) or "get_token_neg_risk" in getattr(self, "__dict__", {}):
             tick_1, tick_2 = self.get_token_tick_size(tok_1), self.get_token_tick_size(tok_2)
-            nr_1, nr_2 = self.get_token_neg_risk(tok_1, neg_risk), self.get_token_neg_risk(tok_2, neg_risk)
+            nr_1, nr_2 = self.get_token_neg_risk(tok_1, _nr_eff_1), self.get_token_neg_risk(tok_2, _nr_eff_2)
         else:
             (tick_1, nr_1), (tick_2, nr_2) = await asyncio.gather(
-                self.get_token_metadata_async(tok_1, price_hint=px_1, explicit_neg_risk=neg_risk),
-                self.get_token_metadata_async(tok_2, price_hint=px_2, explicit_neg_risk=neg_risk),
+                self.get_token_metadata_async(tok_1, price_hint=px_1, explicit_neg_risk=_nr_eff_1),
+                self.get_token_metadata_async(tok_2, price_hint=px_2, explicit_neg_risk=_nr_eff_2),
             )
         v1_init = self.get_token_order_version(tok_1)
         v2_init = self.get_token_order_version(tok_2)
         signed_1, signed_2 = self._sign_atomic_dominance_box_legs(ctx, tick_1, nr_1, tick_2, nr_2)
 
         def _sign_single_box_leg_a(leg_idx: int) -> Any:
+            nonlocal nr_1, nr_2
+            nr_1 = self.get_token_neg_risk(tok_1)
+            nr_2 = self.get_token_neg_risk(tok_2)
             s_a, s_b = self._sign_atomic_dominance_box_legs(ctx, tick_1, nr_1, tick_2, nr_2)
             return s_a if leg_idx == 1 else s_b
 
@@ -11603,7 +11899,8 @@ class PolymarketLiveExecutor:
                 tick_h = self.get_token_tick_size(hedge_token_id)
             eff_ver_h = self.get_token_order_version(hedge_token_id)
             def _sign_and_post_hedge_fok(ver_use: int) -> Any:
-                opts_h = PartialCreateOrderOptions(tick_size=str(tick_h), neg_risk=nr_hdg, version=ver_use) if PartialCreateOrderOptions else None
+                _nr_h_cur = self.get_token_neg_risk(hedge_token_id)
+                opts_h = PartialCreateOrderOptions(tick_size=str(tick_h), neg_risk=_nr_h_cur, version=ver_use) if PartialCreateOrderOptions else None
                 with _UrgentSignPriority():
                     signed_h = _safe_create_order(self.client.create_order, OrderArgsV2(price=px_hdg, size=hedge_gross_sh, side="BUY", token_id=hedge_token_id), opts_h)
                 try:
@@ -11852,8 +12149,14 @@ class PolymarketLiveExecutor:
                 pool = _get_hot_io_pool()
                 fa = pool.submit(_post_sell_fok, s_a)
                 fb = pool.submit(_post_sell_fok, s_b)
-                r_a, e_a = fa.result(timeout=6.0)
-                r_b, e_b = fb.result(timeout=6.0)
+                try:
+                    r_a, e_a = fa.result(timeout=10.0)
+                except Exception as exc_fa:
+                    r_a, e_a = None, exc_fa
+                try:
+                    r_b, e_b = fb.result(timeout=10.0)
+                except Exception as exc_fb:
+                    r_b, e_b = None, exc_fb
                 return r_a, e_a, r_b, e_b
 
             ra, ea, rb, eb = _dispatch_overround_pair(sg_a, sg_b)
@@ -11862,17 +12165,21 @@ class PolymarketLiveExecutor:
             _ov_fb = self._flip_order_version_on_sig_error(leg_b_token_id, ver_b, eb if eb is not None else (rb if isinstance(rb, dict) and not (rb.get("orderID") or rb.get("id")) else None))
             if _ov_fa is not None and _ov_fb is not None:
                 ver_a, ver_b = _ov_fa, _ov_fb
+                nr_a = self.get_token_neg_risk(leg_a_token_id)
+                nr_b = self.get_token_neg_risk(leg_b_token_id)
                 with _UrgentSignPriority():
                     sg_a = _sign_sell_leg_ov(leg_a_token_id, px_a, tk_a, nr_a, ver_a)
                     sg_b = _sign_sell_leg_ov(leg_b_token_id, px_b, tk_b, nr_b, ver_b)
                 ra, ea, rb, eb = _dispatch_overround_pair(sg_a, sg_b)
             elif _ov_fa is not None:
                 ver_a = _ov_fa
+                nr_a = self.get_token_neg_risk(leg_a_token_id)
                 with _UrgentSignPriority():
                     sg_a = _sign_sell_leg_ov(leg_a_token_id, px_a, tk_a, nr_a, ver_a)
                 ra, ea = _post_sell_fok(sg_a)
             elif _ov_fb is not None:
                 ver_b = _ov_fb
+                nr_b = self.get_token_neg_risk(leg_b_token_id)
                 with _UrgentSignPriority():
                     sg_b = _sign_sell_leg_ov(leg_b_token_id, px_b, tk_b, nr_b, ver_b)
                 rb, eb = _post_sell_fok(sg_b)
@@ -11950,6 +12257,162 @@ class PolymarketLiveExecutor:
         finally:
             _HOT_DISPATCH_ACTIVE.leave()
 
+    def _reprice_crossed_maker_sell_once(
+        self,
+        *,
+        token_id: str,
+        side: str,
+        quantized_price: float,
+        quantized_size: float,
+        tick_sz: float,
+        create_opts: Any,
+        has_lockfree_fast_signer: bool,
+        err_text: Any,
+        raw_resp: Any = None,
+        neg_risk_flag: bool = False,
+        order_version: int = 2,
+    ) -> Optional[Dict[str, Any]]:
+        """
+        Handles `post_only` SELL rejection (`order crosses book`) identically across both JSON error
+        responses and raised HTTP 400 `PolyApiException`s by fetching best_bid, dynamically refreshing
+        tick size/create_opts across the 0.96 zone boundary, and repricing `best_bid + tick`.
+        """
+        err_l = str(err_text or "").lower()
+        if str(side).upper() != "SELL" or not any(k in err_l for k in ("crosses book", "post only", "post-only")):
+            return None
+        try:
+            bk = self.get_market_book(token_id)
+            b_list = bk.get("bids", []) if isinstance(bk, dict) else []
+            best_b = max((float(b.get("price", 0.0)) for b in b_list if float(b.get("size", 0.0)) > 0), default=0.0)
+            if best_b >= 0.96 or best_b <= 0.04:
+                b_map = getattr(self, "_boundary_tick_recheck_ts", None)
+                if isinstance(b_map, dict):
+                    b_map.pop(token_id, None)
+            try:
+                tick_sz_2 = float(self.get_token_tick_size(token_id, price_hint=best_b))
+            except TypeError:
+                tick_sz_2 = float(self.get_token_tick_size(token_id))
+            max_valid_px = float(Decimal("1") - Decimal(str(tick_sz_2)))
+            if best_b >= max_valid_px - 1e-9:
+                return {
+                    "success": False,
+                    "orderID": None,
+                    "outcome_unknown": False,
+                    "retryable": True,
+                    "crossed_at_max_tick": True,
+                    "best_bid": best_b,
+                    "error": str(err_text),
+                    **({"raw": raw_resp} if raw_resp is not None else {}),
+                }
+            if best_b < quantized_price - 1e-9:
+                return None
+            step_sz = tick_sz_2
+            if best_b >= 0.959 and tick_sz_2 > 0.001:
+                try:
+                    tick_hi = float(self.get_token_tick_size(token_id, price_hint=min(0.999, best_b + 0.001)))
+                except TypeError:
+                    tick_hi = tick_sz_2
+                if tick_hi <= 0.001 + 1e-9:
+                    step_sz = 0.001
+            improved_px = self.quantize_order_price(min(max_valid_px, best_b + step_sz), token_id, rounding=ROUND_CEILING)
+            if improved_px >= 0.96 or improved_px <= 0.04:
+                b_map = getattr(self, "_boundary_tick_recheck_ts", None)
+                if isinstance(b_map, dict):
+                    b_map.pop(token_id, None)
+            try:
+                tick_sz_final = float(self.get_token_tick_size(token_id, price_hint=improved_px))
+            except TypeError:
+                tick_sz_final = tick_sz_2
+            max_valid_final = float(Decimal("1") - Decimal(str(tick_sz_final)))
+            if best_b >= max_valid_final - 1e-9:
+                return {
+                    "success": False,
+                    "orderID": None,
+                    "outcome_unknown": False,
+                    "retryable": True,
+                    "crossed_at_max_tick": True,
+                    "best_bid": best_b,
+                    "error": str(err_text),
+                    **({"raw": raw_resp} if raw_resp is not None else {}),
+                }
+            if improved_px <= max(quantized_price, best_b) + 1e-9:
+                return None
+            create_opts_2 = (
+                PartialCreateOrderOptions(tick_size=str(tick_sz_final), neg_risk=bool(neg_risk_flag), version=int(order_version))
+                if PartialCreateOrderOptions
+                else create_opts
+            )
+            logger.info(f"[POST-ONLY PRICE IMPROVEMENT] Best bid ${best_b:.4f} >= target ${quantized_price:.4f}. Repricing maker sell to ${improved_px:.4f}!")
+            order_args_2 = OrderArgsV2(price=improved_px, size=quantized_size, side=side, token_id=token_id)
+            if has_lockfree_fast_signer:
+                signed_2 = _safe_create_order(self.client.create_order, order_args_2, create_opts_2)
+            else:
+                with _UrgentSignPriority():
+                    signed_2 = _safe_create_order(self.client.create_order, order_args_2, create_opts_2)
+            try:
+                resp_2 = self._post_signed_order_bridge_or_sync(signed_2, OrderType.GTC, post_only=True, defer_exec=True)
+            except Exception as post_err_2:
+                sc_2 = getattr(post_err_2, "status_code", None)
+                msg_2 = str(getattr(post_err_2, "error_message", "") or str(post_err_2))
+                if (sc_2 and int(sc_2) in {400, 401, 403, 404, 422}) or any(
+                    k in msg_2.lower() for k in ("not enough balance", "allowance", "invalid order", "crosses book", "post only", "post-only")
+                ):
+                    if sc_2 and int(sc_2) in {400, 401, 403, 404, 422}:
+                        self._evict_tick_size_if_tick_err(token_id, msg_2)
+                    return {"success": False, "orderID": None, "outcome_unknown": False, "retryable": True, "error": msg_2}
+                res_id = f"EXCEPTION_REPRICE_{int(time.time()*1000)}"
+                try:
+                    self.reserve_inventory(token_id, quantized_size, reservation_id=res_id)
+                except Exception as _rsv_e:
+                    logger.critical(f"[MAKER REPRICE RESERVE ERR] {token_id}: {_rsv_e}")
+                return {"success": False, "orderID": None, "outcome_unknown": True, "retryable": False, "reservation_id": res_id, "error": msg_2}
+            if not isinstance(resp_2, dict):
+                res_id = f"AMBIGUOUS_REPRICE_{int(time.time()*1000)}"
+                try:
+                    self.reserve_inventory(token_id, quantized_size, reservation_id=res_id)
+                except Exception as _rsv_e:
+                    logger.critical(f"[MAKER REPRICE RESERVE ERR] {token_id}: {_rsv_e}")
+                return {
+                    "success": False,
+                    "orderID": None,
+                    "outcome_unknown": True,
+                    "retryable": False,
+                    "reservation_id": res_id,
+                    "error": "INVALID_MAKER_REPRICE_RESP",
+                    "raw": resp_2,
+                }
+            err_2 = resp_2.get("errorMsg") or resp_2.get("error")
+            oid_2 = resp_2.get("orderID") or resp_2.get("id")
+            if err_2 and oid_2:
+                try:
+                    self.reserve_inventory(token_id, quantized_size, reservation_id=oid_2)
+                except Exception as _rsv_e:
+                    logger.critical(f"[MAKER REPRICE RESERVE ERR] {token_id}: {_rsv_e}")
+                return {"success": False, "orderID": oid_2, "outcome_unknown": True, "retryable": False, "error": f"CONTRADICTORY_RESPONSE: {err_2}", "raw": resp_2}
+            if oid_2 and not err_2:
+                try:
+                    matched_2 = float(resp_2.get("size_matched", resp_2.get("matched_size", resp_2.get("sizeMatched", 0.0))) or 0.0)
+                except (TypeError, ValueError):
+                    matched_2 = 0.0
+                rem_2 = max(0.0, quantized_size - matched_2)
+                if rem_2 > 0.0:
+                    try:
+                        self.reserve_inventory(token_id, rem_2, reservation_id=oid_2)
+                    except Exception as _rsv_e:
+                        logger.critical(f"[MAKER REPRICE RESERVE ERR] order={oid_2} live on book but reservation failed: {_rsv_e}")
+                return {"success": True, "orderID": oid_2, "post_only": True, "price": improved_px, "raw": resp_2, "matched_size": matched_2}
+            if not oid_2 and not err_2:
+                res_id = f"AMBIGUOUS_POST_{int(time.time()*1000)}"
+                try:
+                    self.reserve_inventory(token_id, quantized_size, reservation_id=res_id)
+                except Exception as _rsv_e:
+                    logger.critical(f"[MAKER REPRICE RESERVE ERR] {token_id}: {_rsv_e}")
+                return {"success": False, "orderID": None, "outcome_unknown": True, "retryable": False, "reservation_id": res_id, "error": "MISSING_ORDER_ID_IN_MAKER_REPRICE", "raw": resp_2}
+            return {"success": False, "orderID": None, "outcome_unknown": False, "retryable": True, "error": str(err_2), "raw": resp_2}
+        except Exception as repr_err:
+            logger.debug(f"Post-only price improvement book/sign skipped: {repr_err}")
+            return None
+
     def post_maker_exit_order(
         self,
         token_id: str,
@@ -12006,6 +12469,11 @@ class PolymarketLiveExecutor:
 
         order_submitted = False
         tick_sz = 0.01
+        quantized_price = float(price)
+        eff_neg_risk = bool(neg_risk) if neg_risk is not None else False
+        eff_ord_ver = 2
+        create_opts = None
+        has_lockfree_fast_signer = False
         try:
             # Dynamically quantize price to token-specific tick size (ceiling rounding for maker sell)
             quantized_price = self.quantize_order_price(price, token_id, rounding=ROUND_CEILING)
@@ -12048,6 +12516,7 @@ class PolymarketLiveExecutor:
                 _flip_ve = self._flip_order_version_on_sig_error(token_id, eff_ord_ver, ex_p1)
                 if _flip_ve is not None:
                     eff_ord_ver = _flip_ve
+                    eff_neg_risk = self.get_token_neg_risk(token_id)
                     create_opts = PartialCreateOrderOptions(tick_size=str(tick_sz), neg_risk=eff_neg_risk, version=eff_ord_ver) if PartialCreateOrderOptions else None
                     order_submitted = False
                     resp = _sign_and_post_exit(create_opts)
@@ -12059,6 +12528,7 @@ class PolymarketLiveExecutor:
                 _flip_ver = self._flip_order_version_on_sig_error(token_id, eff_ord_ver, has_err)
                 if _flip_ver is not None:
                     eff_ord_ver = _flip_ver
+                    eff_neg_risk = self.get_token_neg_risk(token_id)
                     create_opts = PartialCreateOrderOptions(tick_size=str(tick_sz), neg_risk=eff_neg_risk, version=eff_ord_ver) if PartialCreateOrderOptions else None
                     order_submitted = False
                     resp = _sign_and_post_exit(create_opts)
@@ -12079,55 +12549,24 @@ class PolymarketLiveExecutor:
                 }
             if has_err:
                 self._evict_tick_size_if_tick_err(token_id, has_err)
-                if str(side).upper() == "SELL" and ("crosses book" in str(has_err).lower() or "post only" in str(has_err).lower() or "post-only" in str(has_err).lower()):
-                    best_b = 0.0
-                    max_valid_px = float(Decimal("1") - Decimal(str(tick_sz)))
-                    signed_2 = None
-                    improved_px = quantized_price
-                    try:
-                        bk = self.get_market_book(token_id)
-                        b_list = bk.get("bids", []) if isinstance(bk, dict) else []
-                        best_b = max((float(b.get("price", 0.0)) for b in b_list if float(b.get("size", 0.0)) > 0), default=0.0)
-                        if best_b >= max_valid_px - 1e-9:
-                            return {
-                                "success": False,
-                                "orderID": None,
-                                "outcome_unknown": False,
-                                "retryable": True,
-                                "crossed_at_max_tick": True,
-                                "best_bid": best_b,
-                                "error": str(has_err),
-                                "raw": resp,
-                            }
-                        if best_b >= quantized_price:
-                            improved_px = self.quantize_order_price(min(max_valid_px, best_b + tick_sz), token_id, rounding=ROUND_CEILING)
-                            if improved_px > max(quantized_price, best_b) + 1e-9:
-                                logger.info(f"[POST-ONLY PRICE IMPROVEMENT] Best bid ${best_b:.4f} >= target ${quantized_price:.4f}. Repricing maker sell to ${improved_px:.4f}!")
-                                order_args_2 = OrderArgsV2(price=improved_px, size=quantized_size, side=side, token_id=token_id)
-                                if has_lockfree_fast_signer:
-                                    signed_2 = _safe_create_order(self.client.create_order, order_args_2, create_opts)
-                                else:
-                                    with _UrgentSignPriority():
-                                        signed_2 = _safe_create_order(self.client.create_order, order_args_2, create_opts)
-                    except Exception as repr_err:
-                        logger.debug(f"Post-only price improvement book/sign skipped: {repr_err}")
-                    if signed_2 is not None:
-                        order_submitted = True
-                        resp_2 = self._post_signed_order_bridge_or_sync(signed_2, OrderType.GTC, post_only=True, defer_exec=True)
-                        err_2 = resp_2.get("errorMsg") or resp_2.get("error") if isinstance(resp_2, dict) else "INVALID_MAKER_REPRICE_RESP"
-                        oid_2 = (resp_2.get("orderID") or resp_2.get("id")) if isinstance(resp_2, dict) else None
-                        if err_2 and oid_2:
-                            self.reserve_inventory(token_id, quantized_size, reservation_id=oid_2)
-                            return {"success": False, "orderID": oid_2, "outcome_unknown": True, "retryable": False, "error": f"CONTRADICTORY_RESPONSE: {err_2}", "raw": resp_2}
-                        if oid_2 and not err_2:
-                            self.reserve_inventory(token_id, quantized_size, reservation_id=oid_2)
-                            return {"success": True, "orderID": oid_2, "post_only": True, "price": improved_px, "raw": resp_2, "matched_size": 0.0}
-                        if not oid_2 and not err_2:
-                            res_id = f"AMBIGUOUS_POST_{int(time.time()*1000)}"
-                            self.reserve_inventory(token_id, quantized_size, reservation_id=res_id)
-                            return {"success": False, "orderID": None, "outcome_unknown": True, "retryable": False, "reservation_id": res_id, "error": "MISSING_ORDER_ID_IN_MAKER_REPRICE", "raw": resp_2}
-                        has_err = err_2
-                        resp = resp_2
+                reprice_res = self._reprice_crossed_maker_sell_once(
+                    token_id=token_id,
+                    side=side,
+                    quantized_price=quantized_price,
+                    quantized_size=quantized_size,
+                    tick_sz=tick_sz,
+                    create_opts=create_opts,
+                    has_lockfree_fast_signer=has_lockfree_fast_signer,
+                    err_text=has_err,
+                    raw_resp=resp,
+                    neg_risk_flag=eff_neg_risk,
+                    order_version=eff_ord_ver,
+                )
+                if reprice_res is not None:
+                    if reprice_res.get("success") or reprice_res.get("outcome_unknown") or reprice_res.get("crossed_at_max_tick"):
+                        return reprice_res
+                    has_err = reprice_res.get("error") or has_err
+                    resp = reprice_res.get("raw") or resp
                 logger.error(f"Failed to post maker exit order (rejected): {resp}")
                 return {"success": False, "orderID": None, "outcome_unknown": False, "retryable": True, "error": str(has_err), "raw": resp}
             if order_id:
@@ -12157,24 +12596,22 @@ class PolymarketLiveExecutor:
                 is_client_err = True
 
             if not order_submitted or is_client_err:
-                if side.upper() == "SELL" and any(k in err_msg.lower() for k in ("crosses book", "post only", "post-only")):
-                    max_valid_px = round(1.0 - float(tick_sz), 4)
-                    try:
-                        bk = self.get_market_book(token_id)
-                        b_list = bk.get("bids", []) if isinstance(bk, dict) else []
-                        best_b = max((float(b.get("price", 0.0)) for b in b_list if float(b.get("size", 0.0)) > 0), default=0.0)
-                        if best_b >= max_valid_px - 1e-9:
-                            return {
-                                "success": False,
-                                "orderID": None,
-                                "outcome_unknown": False,
-                                "retryable": True,
-                                "crossed_at_max_tick": True,
-                                "best_bid": best_b,
-                                "error": err_msg,
-                            }
-                    except Exception:
-                        pass
+                reprice_ex = self._reprice_crossed_maker_sell_once(
+                    token_id=token_id,
+                    side=side,
+                    quantized_price=quantized_price,
+                    quantized_size=quantized_size,
+                    tick_sz=tick_sz,
+                    create_opts=create_opts,
+                    has_lockfree_fast_signer=has_lockfree_fast_signer,
+                    err_text=err_msg,
+                    neg_risk_flag=eff_neg_risk,
+                    order_version=eff_ord_ver,
+                )
+                if reprice_ex is not None:
+                    if reprice_ex.get("success") or reprice_ex.get("outcome_unknown") or reprice_ex.get("crossed_at_max_tick"):
+                        return reprice_ex
+                    err_msg = str(reprice_ex.get("error") or err_msg)
                 logger.warning(f"Maker exit order rejected by exchange before matching (no open order): {e}")
                 return {
                     "success": False,
@@ -12242,13 +12679,13 @@ class PolymarketLiveExecutor:
                 side_d = str(s.get("side") or def_side).upper()
                 raw_px_d = float(s.get("price") or 0.0)
                 q_px_d = (
-                    self.quantize_order_price(raw_px_d, tok_d, rounding=(ROUND_FLOOR if (is_entry or side_d == "BUY") else ROUND_CEILING))
+                    self.quantize_order_price(raw_px_d, tok_d, rounding=(ROUND_FLOOR if side_d == "BUY" else ROUND_CEILING))
                     if (is_entry and tok_d and raw_px_d > 0.0 and callable(getattr(self, "quantize_order_price", None)))
                     else raw_px_d
                 )
                 sz_raw_d = float(s.get("size") or 0.0)
                 if sz_raw_d <= 0.0 and float(s.get("notional_usd") or 0.0) > 0.0 and q_px_d > 0.0:
-                    sz_raw_d = float(math.floor(float(s["notional_usd"]) / q_px_d))
+                    sz_raw_d = float(math.floor(float(s["notional_usd"]) / q_px_d + 1e-9))
                 req = Decimal(str(sz_raw_d)).quantize(lot, rounding=ROUND_FLOOR)
                 if req <= Decimal("0.00") or (is_entry and req < min_sh_dec):
                     err_d = "MAKER_ENTRY_MIN_SHARES_REJECTED" if is_entry else "NON_POSITIVE_EXIT_SIZE"
@@ -12306,11 +12743,11 @@ class PolymarketLiveExecutor:
             tok = str(s.get("token_id") or "").strip()
             side = str(s.get("side") or def_side).upper()
             px = float(s.get("price") or 0.0)
-            q_rnd = ROUND_FLOOR if (is_entry or side == "BUY") else ROUND_CEILING
+            q_rnd = ROUND_FLOOR if side == "BUY" else ROUND_CEILING
             q_px = self.quantize_order_price(px, tok, rounding=q_rnd) if (tok and px > 0.0) else 0.0
             sz_raw = float(s.get("size") or 0.0)
             if sz_raw <= 0.0 and float(s.get("notional_usd") or 0.0) > 0.0 and q_px > 0.0:
-                sz_raw = float(math.floor(float(s["notional_usd"]) / q_px))
+                sz_raw = float(math.floor(float(s["notional_usd"]) / q_px + 1e-9))
             req = Decimal(str(sz_raw)).quantize(lot, rounding=ROUND_FLOOR)
             if not tok or q_px <= 0.0 or req <= Decimal("0.00") or (is_entry and req < min_sh_dec):
                 err_p = "MAKER_ENTRY_MIN_SHARES_REJECTED" if is_entry else "NON_POSITIVE_EXIT_SIZE"
@@ -12445,8 +12882,13 @@ class PolymarketLiveExecutor:
                             batch_resp = list(batch_resp)
                             for _ri, _rr in zip(retry_indices, _retry_resp):
                                 batch_resp[_ri] = _rr
-                    except Exception:
-                        pass
+                    except Exception as _re_exc:
+                        batch_resp = list(batch_resp)
+                        for _ri in retry_indices:
+                            _it_r = prepared[_ri]
+                            if _it_r["side"] != "BUY":
+                                self.reserve_inventory(_it_r["token_id"], _it_r["quantized_size"], reservation_id=f"AMBIGUOUS_BATCH_RETRY_{int(time.time()*1000)}_{_it_r['idx']}")
+                            batch_resp[_ri] = {"error": f"BATCH_RETRY_EXCEPTION:{_re_exc}", "outcome_unknown": True}
 
             if not isinstance(batch_resp, list) or len(batch_resp) != len(prepared):
                 logger.critical(f"[PM-EXEC BATCH MAKER] Unexpected batch response shape: {type(batch_resp).__name__}")
@@ -12721,8 +13163,9 @@ class PolymarketLiveExecutor:
             selected_order_type = OrderType.FOK if strict_fok else getattr(OrderType, "FAK", OrderType.FOK)
             def _sign_and_post_unwind(ver_use: int) -> Any:
                 nonlocal order_submitted
+                _nr_uw_cur = self.get_token_neg_risk(token_id)
                 c_opts = (
-                    PartialCreateOrderOptions(tick_size=str(tick_sz), neg_risk=eff_neg_risk, version=ver_use)
+                    PartialCreateOrderOptions(tick_size=str(tick_sz), neg_risk=_nr_uw_cur, version=ver_use)
                     if PartialCreateOrderOptions
                     else None
                 )
@@ -12889,7 +13332,10 @@ class PolymarketLiveExecutor:
                 if outcome_unknown:
                     # The order may still be matching (e.g. 'delayed'): commit the shares until reconciled.
                     res_id = str(order_id or f"AMBIGUOUS_UNWIND_{int(time.time()*1000)}")
-                    self.reserve_inventory(token_id, quantized_size, reservation_id=res_id)
+                    try:
+                        self.reserve_inventory(token_id, quantized_size, reservation_id=res_id)
+                    except Exception as _rsv_u:
+                        logger.critical(f"[LIVE UNWIND RESERVE ERR] {token_id}: {_rsv_u}")
                 return {
                     "success": False,
                     "orderID": order_id,
@@ -12918,7 +13364,10 @@ class PolymarketLiveExecutor:
                     "error": str(e),
                 }
             res_id = f"EXCEPTION_UNWIND_{int(time.time()*1000)}"
-            self.reserve_inventory(token_id, quantized_size, reservation_id=res_id)
+            try:
+                self.reserve_inventory(token_id, quantized_size, reservation_id=res_id)
+            except Exception as _rsv_ue:
+                logger.critical(f"[LIVE UNWIND EXC RESERVE ERR] {token_id}: {_rsv_ue}")
             return {
                 "success": False,
                 "orderID": None,
@@ -13027,14 +13476,17 @@ class PolymarketLiveExecutor:
 
     def cancel_all_orders(self) -> Dict[str, Any]:
         """Emergency kill-switch: cancels all open orders on CLOB."""
-        if self.dry_run or not self.is_authenticated or self.client is None:
+        if self.dry_run:
             return {"canceled_all": True}
+        if not self.is_authenticated or self.client is None:
+            logger.critical("[KILL-SWITCH] Cannot cancel_all_orders in LIVE mode: executor is unauthenticated!")
+            return {"canceled_all": False, "success": False, "error": "NOT_AUTHENTICATED_LIVE_CANCEL_ALL"}
         try:
             logger.warning("[KILL-SWITCH] Canceling all open CLOB orders...")
             return self.client.cancel_all()
         except Exception as e:
             logger.error(f"Failed to cancel all orders: {e}")
-            return {"error": str(e)}
+            return {"canceled_all": False, "success": False, "error": str(e)}
 
     def cancel_orders_batch(self, order_ids: List[str]) -> Dict[str, Any]:
         clean = list(dict.fromkeys(str(o).strip() for o in (order_ids or []) if o and str(o).strip()))
@@ -13079,7 +13531,16 @@ class PolymarketLiveExecutor:
                 pass
         pool = _get_hot_io_pool()
         futs = {oid: pool.submit(self.cancel_order, oid) for oid in clean}
-        return {oid: f.result(timeout=6.0) for oid, f in futs.items()}
+        out_batch: Dict[str, Any] = {}
+        for oid, f in futs.items():
+            try:
+                out_batch[oid] = f.result(timeout=10.0)
+            except Exception as exc_cb:
+                logger.warning(f"[CANCEL BATCH] Future error/timeout for {oid}: {exc_cb}")
+                out_batch[oid] = CancelOrderResult(
+                    {"error": str(exc_cb)}, order_id=oid, outcome="UNKNOWN", is_canceled=False, matched=0.0, canceled=[], raw={"error": str(exc_cb)}
+                )
+        return out_batch
 
     def cancel_order(
         self,
@@ -14249,6 +14710,14 @@ class PolymarketLiveExecutor:
     def _log_order(self, res: OrderResult):
         """Appends order execution event to immutable JSONL audit ledger (async off-hot-path in live prod)."""
         try:
+            _ov_log = getattr(res, "order_version", None)
+            if _ov_log is None and isinstance(res.details, dict):
+                _ov_log = res.details.get("order_version")
+            if _ov_log is None and res.token_id:
+                try:
+                    _ov_log = int(self.get_token_order_version(res.token_id))
+                except Exception:
+                    _ov_log = None
             entry = {
                 "timestamp_utc": datetime.now(timezone.utc).isoformat(),
                 "success": res.success,
@@ -14261,6 +14730,7 @@ class PolymarketLiveExecutor:
                 "size": res.size,
                 "notional_usd": res.notional_usd,
                 "fee_usd": res.fee_usd,
+                "order_version": (int(_ov_log) if _ov_log in (2, 3) else _ov_log),
                 "latency_ms": res.latency_ms,
                 "mode": res.mode,
                 "error": res.error,

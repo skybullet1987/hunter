@@ -16,8 +16,10 @@ and Acceptance Test #6 (Monitoring Failure Test):
 from __future__ import annotations
 
 import json
+import logging
 import os
 import shutil
+import sqlite3
 import subprocess
 import sys
 import time
@@ -39,6 +41,7 @@ from src.paa_os.task_db import PAATaskDB, parse_iso, utc_now, utc_now_iso
 PIPELINE_ROOT = Path(__file__).resolve().parents[2]
 DATA_PM = PIPELINE_ROOT / "data" / "polymarket"
 PAA_DIR = DATA_PM / "paa"
+logger = logging.getLogger(__name__)
 
 
 def _sh(cmd: List[str], timeout: float = 10.0) -> Tuple[int, str]:
@@ -181,6 +184,8 @@ class PAAMonitor:
             "polymarket-paa-daily-report.timer",
             "polymarket-paa-weekly-review.timer",
             "polymarket-telemetry-compactor.timer",
+            "polymarket-shadow-auto-graduator.timer",
+            "polymarket-full-throttle-sweep.timer",
         )
         for u in expected_units:
             if not (user_unit_dir / u).exists():
@@ -235,6 +240,80 @@ class PAAMonitor:
                 failed_paa.append(parts[0])
         return failed_paa
 
+    def _maybe_prune_task_db(
+        self,
+        now_ts: Optional[float] = None,
+        *,
+        cycle_elapsed_sec: float = 0.0,
+    ) -> Optional[Dict[str, Any]]:
+        if not hasattr(self.db, "prune_and_compact"):
+            return None
+        if not bool(self.mon_cfg.get("db_prune_in_monitor", True)):
+            return None
+        now_u = float(time.time() if now_ts is None else now_ts)
+        interval_sec = float(self.mon_cfg.get("db_prune_interval_sec", 3600.0))
+        marker_p = self.paa_dir / "db_retention_last_run.json"
+        last_ts = 0.0
+        if marker_p.exists():
+            try:
+                doc = json.loads(marker_p.read_text(encoding="utf-8"))
+                if isinstance(doc, dict):
+                    last_ts = float(doc.get("last_pruned_ts", 0.0) or 0.0)
+            except Exception:
+                last_ts = 0.0
+        if last_ts > 0.0 and (now_u - last_ts) < interval_sec:
+            return None
+        max_elapsed_guard = float(self.mon_cfg.get("db_prune_skip_if_cycle_elapsed_sec", 15.0))
+        if float(cycle_elapsed_sec) > max_elapsed_guard:
+            return {
+                "skipped": "CYCLE_BUDGET_GUARD",
+                "cycle_elapsed_sec": round(float(cycle_elapsed_sec), 2),
+            }
+        try:
+            try:
+                res = self.db.prune_and_compact(
+                    snapshot_retention_days=int(self.mon_cfg.get("db_snapshot_retention_days", 7)),
+                    event_retention_days=int(self.mon_cfg.get("db_event_retention_days", 14)),
+                    terminal_task_retention_days=int(self.mon_cfg.get("db_terminal_task_retention_days", 30)),
+                    batch_size=int(self.mon_cfg.get("db_prune_batch_size", 500)),
+                    dry_run=False,
+                    max_chunks_per_table=int(self.mon_cfg.get("db_prune_max_chunks", 3)),
+                    max_wall_sec=float(self.mon_cfg.get("db_prune_max_wall_sec", 3.5)),
+                    checkpoint_mode=str(self.mon_cfg.get("db_prune_checkpoint_mode", "PASSIVE")),
+                    checkpoint_busy_timeout_ms=int(self.mon_cfg.get("db_prune_busy_timeout_ms", 500)),
+                )
+            except TypeError:
+                # Backwards compatibility for test doubles mocking prune_and_compact with the legacy signature
+                res = self.db.prune_and_compact(
+                    snapshot_retention_days=int(self.mon_cfg.get("db_snapshot_retention_days", 7)),
+                    event_retention_days=int(self.mon_cfg.get("db_event_retention_days", 14)),
+                    terminal_task_retention_days=int(self.mon_cfg.get("db_terminal_task_retention_days", 30)),
+                    batch_size=int(self.mon_cfg.get("db_prune_batch_size", 500)),
+                    dry_run=False,
+                )
+        except sqlite3.OperationalError as exc_op:
+            logger.warning(f"[PAAMonitor] DB compaction skipped due to SQLite contention: {exc_op}")
+            return {
+                "skipped": "DB_LOCK_CONTENTION",
+                "partial": True,
+                "error": str(exc_op),
+            }
+        partial = bool(isinstance(res, dict) and res.get("partial", False))
+        next_marker_ts = (
+            round(now_u - max(0.0, interval_sec - float(self.mon_cfg.get("db_prune_partial_cooldown_sec", 300.0))), 2)
+            if partial
+            else round(now_u, 2)
+        )
+        _atomic_write_json(
+            marker_p,
+            {
+                "last_pruned_ts": next_marker_ts,
+                "last_pruned_utc": utc_now_iso(),
+                "last_result": res,
+            },
+        )
+        return res
+
     def run_monitor_cycle(
         self,
         live_rpc_check: bool = True,
@@ -242,6 +321,7 @@ class PAAMonitor:
         check_network: bool = True,
     ) -> Dict[str, Any]:
         """Executes a complete 1-minute independent watchdog & reconciliation cycle."""
+        cycle_t0 = time.monotonic()
         if self.master_stop_file.exists():
             hb = {"checked_at_utc": utc_now_iso(), "status": "PAUSED_BY_MASTER_STOP"}
             _atomic_write_json(self.monitor_heartbeat_file, hb)
@@ -250,8 +330,12 @@ class PAAMonitor:
         anomalies: List[str] = []
         event_wakeup_reasons: List[str] = []
 
-        # 1. SQLite task state integrity check + Anti-Stall worker/dependency recovery
-        db_ok, db_msg = self.db.check_integrity()
+        # 1. SQLite task state integrity check (fast PRAGMA quick_check on 60s tick) + Anti-Stall worker/dependency recovery
+        db_ok, db_msg = (
+            self.db.check_quick_integrity()
+            if hasattr(self.db, "check_quick_integrity")
+            else self.db.check_integrity()
+        )
         if not db_ok:
             anomalies.append(f"TASK_DB_INTEGRITY_ERROR:{db_msg}")
         recovery = self.db.recover_interrupted_tasks(
@@ -281,6 +365,44 @@ class PAAMonitor:
                         next_action="VERIFY_OPEN_POSITIONS_AND_RESTART_IF_SAFE",
                     )
                     event_wakeup_reasons.append("LIVE_HARVESTER_INACTIVE")
+
+        # 2b. Unhandled Daemon Runtime Traceback & Critical Log Bug Watchdog
+        cleared_bugs_map: Dict[str, Any] = {}
+        aud_state_p = self.data_dir / "forensic_audit_state.json"
+        if aud_state_p.exists():
+            try:
+                cleared_bugs_map = (json.loads(aud_state_p.read_text(encoding="utf-8")) or {}).get("cleared_bug_signatures") or {}
+            except Exception:
+                cleared_bugs_map = {}
+        for bug_al in (op_status.get("runtime_bug_alerts") or []):
+            if not isinstance(bug_al, dict):
+                continue
+            b_sig = str(bug_al.get("signature") or "").strip()
+            if not b_sig:
+                continue
+            cleared_entry = cleared_bugs_map.get(b_sig)
+            if isinstance(cleared_entry, dict):
+                cleared_ts = float(cleared_entry.get("cleared_ts", 0.0) or 0.0)
+                if cleared_ts >= float(bug_al.get("timestamp_epoch", 0.0) or 0.0) - 2.0:
+                    continue
+            b_comp = str(bug_al.get("component") or "unknown")
+            b_exc = str(bug_al.get("exception") or "runtime_error")
+            anomalies.append(f"RUNTIME_BUG_DETECTED:{b_comp}:{b_sig}")
+            _, created_bug = self.db.enqueue_task(
+                category="TRADE_FORENSICS",
+                priority_label="P1",
+                expected_net_ev_usd_per_day=8.0,
+                dedupe_key=f"RUNTIME_BUG:{b_sig}",
+                title=f"Diagnose & Fix Runtime Bug {b_sig} in {b_comp}: {b_exc[:80]}",
+                financial_impact_hypothesis="Eliminate unhandled daemon exceptions before they degrade execution or miss fills.",
+                evidence=bug_al,
+                required_permission_class=PermissionClass.AUTOMATICALLY_PERMITTED.value,
+                payload=bug_al,
+                next_action="DIAGNOSE_AND_PATCH_DETERMINISTIC_BUG",
+                dedupe_include_terminal=True,
+            )
+            if created_bug:
+                event_wakeup_reasons.append(f"RUNTIME_BUG_DETECTED:{b_sig}")
 
         # 3. Connectivity check
         conn_ok, rtt_ms, conn_msg = self._check_connectivity() if check_network else (True, 0.0, "SKIPPED_OFFLINE")
@@ -361,7 +483,10 @@ class PAAMonitor:
                             aud_rec = _audit_map.get(tid_c)
                             if isinstance(aud_rec, dict) and aud_rec.get("verdict") not in (None, "HISTORICAL_BASELINE"):
                                 continue
-                            forensic_hint = audit_losing_trades.classify_losing_trade_forensics(c_rec)
+                            forensic_hint = audit_losing_trades.classify_losing_trade_forensics(
+                                c_rec,
+                                data_dir=self.data_dir,
+                            )
                             # PCL-044 [P0-6]: Managed bounded-risk & graduated tournament statistical losses within
                             # configured clip caps (`EXPECTED_VARIANCE_NO_CHANGE`) must NOT trigger P0 RISKLESS_ZERO_LOSS_BREACH!
                             _slv_mon = str(c_rec.get("sleeve") or c_rec.get("sleeve_source") or "").strip().upper()
@@ -417,21 +542,27 @@ class PAAMonitor:
                     if check_network and mid_tokens:
                         uma_pending_probe: Optional[Dict[str, Any]] = None
                         for mid_tok in mid_tokens:
-                            g_probe = self._probe_gamma_market_settlement(mid_tok)
-                            if isinstance(g_probe, dict) and not bool(g_probe.get("closed", False)):
-                                g_uma = str(g_probe.get("uma_resolution_status") or "").lower()
-                                if g_uma in {"disputed", "proposed", "pending"} or not bool(
-                                    g_probe.get("accepting_orders", True)
-                                ):
+                            try:
+                                g_probe = self._probe_gamma_market_settlement(mid_tok)
+                            except Exception:
+                                g_probe = None
+                            if isinstance(g_probe, dict):
+                                g_uma = str(g_probe.get("uma_resolution_status") or "").strip().lower()
+                                if not bool(g_probe.get("closed", False)) and g_uma != "resolved":
                                     uma_pending_probe = g_probe
                                     break
                         if uma_pending_probe is not None:
-                            g_uma = str(uma_pending_probe.get("uma_resolution_status") or "").lower()
+                            g_uma = str(uma_pending_probe.get("uma_resolution_status") or "").strip().lower()
+                            g_acc = bool(uma_pending_probe.get("accepting_orders", True))
                             pending_uma_settlement.append(
                                 {
                                     "trade_id": tid_a,
                                     "market_id": mid_a,
-                                    "uma_resolution_status": g_uma or "awaiting_settlement",
+                                    "uma_resolution_status": (
+                                        g_uma
+                                        if g_uma in {"disputed", "proposed", "pending"}
+                                        else ("market_still_open" if g_acc else (g_uma or "awaiting_settlement"))
+                                    ),
                                     "closed": False,
                                 }
                             )
@@ -501,7 +632,7 @@ class PAAMonitor:
                 cp_doc = json.loads(cp_status_p.read_text(encoding="utf-8"))
                 if isinstance(cp_doc, dict):
                     cp_health = cp_doc
-                    ec_map = cp_doc.get("error_counters") or {}
+                    ec_map = cp_doc.get("rolling_health") or cp_doc.get("error_counters") or {}
                     _in_sched_maint = False
                     try:
                         from src.polymarket_research.market_math_and_ticks import is_scheduled_polymarket_maintenance_window
@@ -556,6 +687,12 @@ class PAAMonitor:
         if event_wakeup_reasons:
             self.trigger_director_event_wakeup(";".join(event_wakeup_reasons))
 
+        db_retention_res: Optional[Dict[str, Any]] = None
+        try:
+            db_retention_res = self._maybe_prune_task_db(cycle_elapsed_sec=(time.monotonic() - cycle_t0))
+        except Exception:
+            db_retention_res = None
+
         summary = {
             "checked_at_utc": utc_now_iso(),
             "status": "OK" if not anomalies else "ANOMALIES_DETECTED",
@@ -571,6 +708,7 @@ class PAAMonitor:
             "new_service_incidents": new_incidents,
             "director_heartbeat_stale": director_stale,
             "event_wakeups_emitted": event_wakeup_reasons,
+            "db_retention": db_retention_res,
         }
         _atomic_write_json(self.monitor_heartbeat_file, summary)
         _atomic_write_json(self.paa_dir / "operational_status.json", {**op_status, "monitor_summary": summary})

@@ -43,6 +43,7 @@ import sqlite3
 import time
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
+from src.polymarket_research.r0_shadow_tournament_models import R0_TOURNAMENT_TRACK_IDS
 from src.polymarket_research.sleeve_registry import (
     BARBELL_TRACK_TO_LIVE_SLEEVE,
     DIRECTIONAL_SLEEVE_TO_LIVE_SLEEVE,
@@ -302,6 +303,156 @@ BARBELL_LIVE_ELIGIBLE_SPECS: Dict[str, Dict[str, Any]] = {
         "require_lbo_positive": True,
         "canary_nav_pct": 0.030,
         "scaled_nav_pct": 0.050,
+    },
+    "T6A_SOCCER_DIXON_COLES_3WAY_TREE_RV": {
+        "min_clusters": 20,
+        "min_pf": 1.35,
+        "min_bss": 0.03,
+        "require_zero_losses": False,
+        "require_lbo_positive": True,
+        "canary_nav_pct": 0.030,
+        "scaled_nav_pct": 0.050,
+    },
+    "T6B_TOUCH_BARRIER_SURFACE_AND_TERM_RV": {
+        "min_clusters": 20,
+        "min_pf": 1.35,
+        "min_bss": 0.03,
+        "require_zero_losses": False,
+        "require_lbo_positive": True,
+        "canary_nav_pct": 0.030,
+        "scaled_nav_pct": 0.050,
+    },
+    "T6C_ORNN_COMPUTE_LADDER_AND_TERM_RV": {
+        "min_clusters": 20,
+        "min_pf": 1.35,
+        "min_bss": 0.03,
+        "require_zero_losses": False,
+        "require_lbo_positive": True,
+        "canary_nav_pct": 0.030,
+        "scaled_nav_pct": 0.050,
+    },
+    "T6D_US_SPORTS_ML_SPREAD_TRIANGLE_RV": {
+        "min_clusters": 20,
+        "min_pf": 1.35,
+        "min_bss": 0.03,
+        "require_zero_losses": False,
+        "require_lbo_positive": True,
+        "canary_nav_pct": 0.030,
+        "scaled_nav_pct": 0.050,
+    },
+    "T6E_PARTITION_CDF_PROBIT_SPLINE_RV": {
+        "min_clusters": 20,
+        "min_pf": 1.35,
+        "min_bss": 0.03,
+        "require_zero_losses": False,
+        "require_lbo_positive": True,
+        "canary_nav_pct": 0.030,
+        "scaled_nav_pct": 0.050,
+    },
+    # PCL-074 Wave-5 Creative High-Velocity Profit-Maximizing Tournament Expansion
+    "T7A_ESPORTS_LIVE_MAP1_AND_SERIES_TRIANGLE_RV": {
+        "min_clusters": 20,
+        "min_pf": 1.35,
+        "min_bss": 0.03,
+        "require_zero_losses": False,
+        "require_lbo_positive": True,
+        "canary_nav_pct": 0.030,
+        "scaled_nav_pct": 0.050,
+    },
+    "T7B_SPORTS_HALFTIME_AND_TEAM_TOTAL_TREE_RV": {
+        "min_clusters": 20,
+        "min_pf": 1.35,
+        "min_bss": 0.03,
+        "require_zero_losses": False,
+        "require_lbo_positive": True,
+        "canary_nav_pct": 0.030,
+        "scaled_nav_pct": 0.050,
+    },
+    "T7C_KALSHI_EXTENDED_PROPS_1H_AND_EU_SOCCER_ORACLE": {
+        "min_clusters": 20,
+        "min_pf": 1.35,
+        "min_bss": 0.03,
+        "require_zero_losses": False,
+        "require_lbo_positive": True,
+        "canary_nav_pct": 0.030,
+        "scaled_nav_pct": 0.050,
+    },
+    "T7D_SURVIVAL_HAZARD_AND_FDV_SURFACE_RV": {
+        "min_clusters": 20,
+        "min_pf": 1.35,
+        "min_bss": 0.03,
+        "require_zero_losses": False,
+        "require_lbo_positive": True,
+        "canary_nav_pct": 0.030,
+        "scaled_nav_pct": 0.050,
+    },
+    "T7E_CRYPTO_UPDOWN_INTRADAY_DRIFT_AND_PARTITION_RV": {
+        "min_clusters": 20,
+        "min_pf": 1.35,
+        "min_bss": 0.03,
+        "require_zero_losses": False,
+        "require_lbo_positive": True,
+        "canary_nav_pct": 0.030,
+        "scaled_nav_pct": 0.050,
+    },
+    "T7F_CROSS_ASSET_BTC_CALIBRATED_CRYPTO_SURFACE_RV": {
+        "min_clusters": 20,
+        "min_pf": 1.35,
+        "min_bss": 0.03,
+        "require_zero_losses": False,
+        "require_lbo_positive": True,
+        "canary_nav_pct": 0.030,
+        "scaled_nav_pct": 0.050,
+    },
+    # PCL-091 Wave-7 Uncorrelated Kalshi Extended & Tennis Tree Shadow Expansion (4 tracks)
+    "T8A_KALSHI_EXTENDED_ESPORTS_ORACLE": {
+        "min_clusters": 20,
+        "min_pf": 1.35,
+        "min_bss": 0.03,
+        "require_zero_losses": False,
+        "require_lbo_positive": True,
+        "canary_nav_pct": 0.030,
+        "scaled_nav_pct": 0.050,
+    },
+    "T8B_KALSHI_TENNIS_SHARP_ORACLE": {
+        "min_clusters": 20,
+        "min_pf": 1.35,
+        "min_bss": 0.03,
+        "require_zero_losses": False,
+        "require_lbo_positive": True,
+        "canary_nav_pct": 0.030,
+        "scaled_nav_pct": 0.050,
+    },
+    "T8C_KALSHI_EU_SOCCER_EXTENDED_AND_3WAY_ORACLE": {
+        "min_clusters": 20,
+        "min_pf": 1.35,
+        "min_bss": 0.03,
+        "require_zero_losses": False,
+        "require_lbo_positive": True,
+        "canary_nav_pct": 0.030,
+        "scaled_nav_pct": 0.050,
+    },
+    "T8D_TENNIS_HANDICAP_BO5_AND_POSTSET1_TREE_RV": {
+        "min_clusters": 20,
+        "min_pf": 1.35,
+        "min_bss": 0.03,
+        "require_zero_losses": False,
+        "require_lbo_positive": True,
+        "canary_nav_pct": 0.030,
+        "scaled_nav_pct": 0.050,
+    },
+    # PCL-077 Wave-6 + PCL-091 Wave-7 Pure-R0 Riskless Arbitrage Shadow Expansion (`0` losses required!)
+    **{
+        _r0_tid: {
+            "min_clusters": 15,
+            "min_pf": 99.0,
+            "min_bss": -1.0,
+            "require_zero_losses": True,
+            "require_lbo_positive": True,
+            "canary_nav_pct": 0.040,
+            "scaled_nav_pct": 0.070,
+        }
+        for _r0_tid in R0_TOURNAMENT_TRACK_IDS
     },
 }
 
@@ -737,12 +888,17 @@ def render_extended_tournaments_markdown(
     barbell_eval: Optional[Mapping[str, Any]],
     directional_eval: Optional[Mapping[str, Any]],
     domains_state: Optional[Mapping[str, Any]] = None,
+    *,
+    active_live_barbell_tracks: Optional[Sequence[str]] = None,
+    active_live_directional_sleeves: Optional[Sequence[str]] = None,
 ) -> str:
     """Renders Wave B Barbell & Directional Alpha graduation progress tables for Unified Report."""
     lines: List[str] = []
     ds = domains_state if isinstance(domains_state, Mapping) else {}
     bb_live = ds.get("barbell_tracks") if isinstance(ds.get("barbell_tracks"), Mapping) else {}
     dir_live = ds.get("directional_sleeves") if isinstance(ds.get("directional_sleeves"), Mapping) else {}
+    bb_cfg_live = {str(x).strip() for x in (active_live_barbell_tracks or ()) if str(x).strip()}
+    dir_cfg_live = {str(x).strip() for x in (active_live_directional_sleeves or ()) if str(x).strip()}
 
     if isinstance(barbell_eval, Mapping):
         lines.extend([
@@ -755,7 +911,13 @@ def render_extended_tournaments_markdown(
             "| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |",
         ])
         for tid, ev in sorted((barbell_eval.get("tracks") or {}).items()):
-            lv_st = str((bb_live.get(tid) or {}).get("status") or ("ARMED_WAITING" if ev.get("live_wired") else "SHADOW_ONLY"))
+            dom_st_b = str((bb_live.get(tid) or {}).get("status") or "").strip()
+            if dom_st_b in {"GRADUATED", "GRADUATED_CANARY"}:
+                lv_st = dom_st_b
+            elif tid in bb_cfg_live:
+                lv_st = "LIVE_OWNER_PROMOTED"
+            else:
+                lv_st = dom_st_b or ("ARMED_WAITING" if ev.get("live_wired") else "SHADOW_ONLY")
             lines.append(
                 f"| `{tid}` | `{'YES' if ev.get('live_wired') else 'NO'}` | `{ev.get('n_clusters', 0)}/{ev.get('required_clusters', 50)}` "
                 f"| `{ev.get('wins', 0)}W/{ev.get('losses', 0)}L` | `${_sf(ev.get('realized_pnl_usd')):+.2f}` "
@@ -775,7 +937,13 @@ def render_extended_tournaments_markdown(
             "| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |",
         ])
         for sid, ev in sorted((directional_eval.get("sleeves") or {}).items()):
-            lv_st = str((dir_live.get(sid) or {}).get("status") or ("ARMED_WAITING" if ev.get("live_wired") else "EXCLUDED"))
+            dom_st_d = str((dir_live.get(sid) or {}).get("status") or "").strip()
+            if dom_st_d in {"GRADUATED", "GRADUATED_CANARY"}:
+                lv_st = dom_st_d
+            elif sid in dir_cfg_live:
+                lv_st = "LIVE_OWNER_PROMOTED"
+            else:
+                lv_st = dom_st_d or ("ARMED_WAITING" if ev.get("live_wired") else "EXCLUDED")
             lines.append(
                 f"| `{sid}` | `{'YES' if ev.get('live_wired') else 'NO'}` | `{ev.get('closed_trades', 0)}/{ev.get('required_closed', 25)} ({ev.get('distinct_markets', 0)}/{ev.get('required_markets', 10)})` "
                 f"| `{ev.get('wins', 0)}W/{ev.get('losses', 0)}L` | `${_sf(ev.get('realized_net_pnl_usd')):+.2f}` "

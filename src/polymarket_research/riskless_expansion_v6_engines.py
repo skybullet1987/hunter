@@ -3187,12 +3187,71 @@ async def run_v6_expansion_alpha124_scan(
                             cat_u = "nba"
                     except Exception:
                         pass
+                if len(obs_list) < 2 and isinstance(um, dict) and "win_index" in oc:
+                    _ms_boards_b3 = getattr(daemon, "live_multisport_sp2_boards", None) or getattr(daemon, "multisport_espn_boards", None)
+                    if isinstance(_ms_boards_b3, Mapping) and _ms_boards_b3:
+                        try:
+                            from src.polymarket_research.uma_nba_endgame_engine import _canon_sport_team as _ntn_b3
+
+                            _outs_u = um.get("outcomes")
+                            if isinstance(_outs_u, str):
+                                try:
+                                    import json as _json_b3
+
+                                    _outs_u = _json_b3.loads(_outs_u)
+                                except Exception:
+                                    _outs_u = []
+                            _wi_u = int(oc["win_index"])
+                            _w_team_u = _ntn_b3(str(_outs_u[_wi_u])) if (isinstance(_outs_u, list) and 0 <= _wi_u < len(_outs_u)) else ""
+                            _l_team_u = _ntn_b3(str(_outs_u[1 - _wi_u])) if (isinstance(_outs_u, list) and len(_outs_u) == 2 and _wi_u in (0, 1)) else ""
+                            if _w_team_u and _l_team_u and _w_team_u not in {"yes", "no", "over", "under"}:
+                                for _sp_k_b3, _g_lst_b3 in _ms_boards_b3.items():
+                                    if str(_sp_k_b3).strip().upper() == "NBA" or not _g_lst_b3:
+                                        continue
+                                    for _gm_b3 in _g_lst_b3:
+                                        if not (getattr(_gm_b3, "completed", False) or str(getattr(_gm_b3, "state", "")).lower() == "post"):
+                                            continue
+                                        _ht_b3 = _ntn_b3(str(getattr(_gm_b3, "home_team", "") or ""))
+                                        _at_b3 = _ntn_b3(str(getattr(_gm_b3, "away_team", "") or ""))
+                                        _hs_b3 = int(getattr(_gm_b3, "home_score", 0) or 0)
+                                        _as_b3 = int(getattr(_gm_b3, "away_score", 0) or 0)
+                                        if not _ht_b3 or not _at_b3 or _hs_b3 == _as_b3:
+                                            continue
+                                        _gm_win_t = _ht_b3 if _hs_b3 > _as_b3 else _at_b3
+                                        _gm_los_t = _at_b3 if _hs_b3 > _as_b3 else _ht_b3
+                                        if (
+                                            (_w_team_u in _gm_win_t or _gm_win_t in _w_team_u)
+                                            and (_l_team_u in _gm_los_t or _gm_los_t in _l_team_u)
+                                            and not any(x in q_low for x in ("spread", "over", "under", "total", "handicap", "draw", "tie"))
+                                        ):
+                                            obs_list.append(
+                                                PrimaryOracleObservation(
+                                                    source_name=f"espn_{str(_sp_k_b3).strip().lower()}_official_final_boxscore",
+                                                    is_terminal_final=True,
+                                                    winning_outcome=win_lbl,
+                                                    post_final_elapsed_sec=prop_age,
+                                                )
+                                            )
+                                            cat_u = str(_sp_k_b3).strip().lower()
+                                            break
+                                    if len(obs_list) >= 2:
+                                        break
+                        except Exception:
+                            pass
                 if len(obs_list) < 2 and spots_map and prop_age >= 900.0 and not any(w in q_low for w in ("reach", "hit", "touch", "dip")):
                     import re as _re_b3
 
-                    m_k = _re_b3.search(r"\b(bitcoin|btc|ethereum|eth|solana|sol)\b.*?\$([0-9]{2,6}(?:,[0-9]{3})*(?:\.[0-9]+)?)", q_low)
+                    m_k = _re_b3.search(r"\b(bitcoin|btc|ethereum|eth|solana|sol|xrp|ripple|dogecoin|doge|bnb|hyperliquid|hype)\b.*?\$([0-9]{1,6}(?:,[0-9]{3})*(?:\.[0-9]+)?)", q_low)
                     if m_k and any(w in q_low for w in ("above", "greater than")):
-                        sym_k = {"bitcoin": "BTC", "btc": "BTC", "ethereum": "ETH", "eth": "ETH", "solana": "SOL", "sol": "SOL"}[m_k.group(1)]
+                        sym_k = {
+                            "bitcoin": "BTC", "btc": "BTC",
+                            "ethereum": "ETH", "eth": "ETH",
+                            "solana": "SOL", "sol": "SOL",
+                            "xrp": "XRP", "ripple": "XRP",
+                            "dogecoin": "DOGE", "doge": "DOGE",
+                            "bnb": "BNB",
+                            "hyperliquid": "HYPE", "hype": "HYPE",
+                        }[m_k.group(1)]
                         k_val = float(m_k.group(2).replace(",", ""))
                         spot_now = float(spots_map.get(sym_k) or 0.0)
                         if spot_now > 0.0 and k_val > 0.0 and abs(spot_now - k_val) / k_val >= 0.025:

@@ -104,13 +104,31 @@ def query_order_fill_state_unified(
         try:
             sm = ex.get_order_fill_summary(oid, str(token_id or ""))
             if isinstance(sm, Mapping):
-                m_sh = _sf(sm.get("matched_size", sm.get("matched", sm.get("filled_shares", sm.get("size_matched")))), 0.0)
+                m_sh = _sf(
+                    sm.get("matched_size", sm.get("matched", sm.get("matched_shares", sm.get("filled_shares", sm.get("size_matched"))))),
+                    0.0,
+                )
                 avg_p = _sf(sm.get("avg_fill_price", sm.get("avg_price", sm.get("price"))), fallback_px)
                 g_cash = _sf(sm.get("gross_cash", sm.get("cash", sm.get("taking_amount"))), m_sh * avg_p)
-                fee_u = _sf(sm.get("fee_usd"), 0.0)
+                fee_u = _sf(sm.get("fee_usd", sm.get("total_fee_usd")), 0.0)
                 st_s = str(sm.get("status") or "").strip().upper()
-                if st_s not in {"", "UNKNOWN", "QUERY_ERROR"} or m_sh > 0.0:
+                if st_s not in {"", "UNKNOWN", "QUERY_ERROR"}:
                     return m_sh, g_cash, fee_u, st_s
+                if m_sh > 0.0:
+                    # Summary has matched qty but omitted status; peek get_order_status for exact status if available
+                    _st_peek = ""
+                    if callable(getattr(ex, "get_order_status", None)):
+                        try:
+                            _oi_p = ex.get_order_status(oid)
+                            if isinstance(_oi_p, Mapping):
+                                _st_peek = str(_oi_p.get("status") or "").strip().upper()
+                                _m_p = _sf(_oi_p.get("size_matched", _oi_p.get("matched_size", _oi_p.get("matched", _oi_p.get("filled_size")))), 0.0)
+                                if _m_p > m_sh:
+                                    m_sh = _m_p
+                                    g_cash = max(g_cash, m_sh * avg_p)
+                        except Exception:
+                            pass
+                    return m_sh, g_cash, fee_u, _st_peek
         except Exception:
             had_err = True
 
@@ -121,7 +139,7 @@ def query_order_fill_state_unified(
         try:
             oi = ex.get_order_status(oid)
             if isinstance(oi, Mapping):
-                m_sh = _sf(oi.get("size_matched", oi.get("matched_size")), 0.0)
+                m_sh = _sf(oi.get("size_matched", oi.get("matched_size", oi.get("matched", oi.get("filled_size")))), 0.0)
                 avg_p = extract_order_avg_fill_price(oi, fallback_px)
                 g_cash = _sf(oi.get("taking_amount"), m_sh * avg_p)
                 fee_u = _sf(oi.get("fee_usd"), 0.0)
@@ -135,7 +153,7 @@ def query_order_fill_state_unified(
         try:
             oi_m = ex.get_order(oid)
             if isinstance(oi_m, Mapping):
-                m_sh = _sf(oi_m.get("size_matched", oi_m.get("matched_size")), 0.0)
+                m_sh = _sf(oi_m.get("size_matched", oi_m.get("matched_size", oi_m.get("matched", oi_m.get("filled_size")))), 0.0)
                 avg_p = extract_order_avg_fill_price(oi_m, fallback_px)
                 g_cash = _sf(oi_m.get("taking_amount"), m_sh * avg_p)
                 fee_u = _sf(oi_m.get("fee_usd"), 0.0)
@@ -317,9 +335,20 @@ def collect_all_tracked_order_ids(harvester: Any) -> Dict[str, Dict[str, Any]]:
     if harvester is None:
         return tracked
 
-    def _add(oid_raw: Any, *, engine: str, market_id: str, token_id: str, side: str, key: str) -> None:
+    def _add(
+        oid_raw: Any,
+        *,
+        engine: str,
+        market_id: str,
+        token_id: str,
+        side: str,
+        key: str,
+        orphan_shield_only: bool = False,
+    ) -> None:
         oid = str(oid_raw or "").strip()
         if oid:
+            prev = tracked.get(oid)
+            eff_shield = bool(orphan_shield_only) and (prev is None or bool(prev.get("orphan_shield_only", False)))
             tracked[oid] = {
                 "order_id": oid,
                 "engine": engine,
@@ -327,7 +356,10 @@ def collect_all_tracked_order_ids(harvester: Any) -> Dict[str, Dict[str, Any]]:
                 "token_id": str(token_id or ""),
                 "side": side,
                 "source_key": key,
+                "orphan_shield_only": eff_shield,
             }
+
+    _TERM_EXIT_STATUSES = {"AWAITING_REDEMPTION", "FILLED", "MATCHED", "CANCELED", "CANCELLED", "EXPIRED"}
 
     for tid, pos in list((getattr(harvester, "active_positions", None) or {}).items()):
         if not isinstance(pos, Mapping):
@@ -339,15 +371,21 @@ def collect_all_tracked_order_ids(harvester: Any) -> Dict[str, Dict[str, Any]]:
         tok_y = str(pos.get("yes_token_id") or tok_main)
         tok_n = str(pos.get("no_token_id") or "")
         tok_opp = str(pos.get("opp_token_id") or "")
-        _add(pos.get("exit_order_id"), engine=eng, market_id=mid, token_id=tok_main, side="SELL", key=f"pos:{tid}:exit")
-        _add(pos.get("unwind_order_id"), engine=eng, market_id=mid, token_id=tok_main, side="SELL", key=f"pos:{tid}:unwind")
-        _add(pos.get("ask_yes_order_id"), engine=eng, market_id=mid, token_id=tok_y, side="SELL", key=f"pos:{tid}:ask_yes")
-        _add(pos.get("ask_no_order_id"), engine=eng, market_id=mid, token_id=tok_n, side="SELL", key=f"pos:{tid}:ask_no")
-        _add(pos.get("recovery_ask_order_id"), engine=eng, market_id=mid, token_id=tok_main, side="SELL", key=f"pos:{tid}:rec_ask")
-        _add(pos.get("opp_buy_order_id"), engine=eng, market_id=mid, token_id=tok_opp, side="BUY", key=f"pos:{tid}:opp_buy")
-        _add(pos.get("lp2b_paired_bid_order_id"), engine="R0_PURE", market_id=mid, token_id=tok_main, side="BUY", key=f"pos:{tid}:lp2b_pb")
-        _add(pos.get("entry_order_id"), engine=eng, market_id=mid, token_id=tok_main, side="BUY", key=f"pos:{tid}:entry")
-        _add(pos.get("maker_tp_order_id"), engine=eng, market_id=mid, token_id=tok_main, side="SELL", key=f"pos:{tid}:maker_tp")
+        _pos_st = str(pos.get("status") or "").strip().upper()
+        _ex_st = str(pos.get("exit_order_status") or "").strip().upper()
+        _exit_inactive = (
+            _pos_st in {"AWAITING_REDEMPTION", "AWAITING_ONCHAIN_SETTLEMENT", "SETTLED", "CLOSED"}
+            or _ex_st in _TERM_EXIT_STATUSES
+        )
+        _add(pos.get("exit_order_id"), engine=eng, market_id=mid, token_id=tok_main, side="SELL", key=f"pos:{tid}:exit", orphan_shield_only=_exit_inactive)
+        _add(pos.get("unwind_order_id"), engine=eng, market_id=mid, token_id=tok_main, side="SELL", key=f"pos:{tid}:unwind", orphan_shield_only=_exit_inactive)
+        _add(pos.get("ask_yes_order_id"), engine=eng, market_id=mid, token_id=tok_y, side="SELL", key=f"pos:{tid}:ask_yes", orphan_shield_only=_exit_inactive)
+        _add(pos.get("ask_no_order_id"), engine=eng, market_id=mid, token_id=tok_n, side="SELL", key=f"pos:{tid}:ask_no", orphan_shield_only=_exit_inactive)
+        _add(pos.get("recovery_ask_order_id"), engine=eng, market_id=mid, token_id=tok_main, side="SELL", key=f"pos:{tid}:rec_ask", orphan_shield_only=_exit_inactive)
+        _add(pos.get("opp_buy_order_id"), engine=eng, market_id=mid, token_id=tok_opp, side="BUY", key=f"pos:{tid}:opp_buy", orphan_shield_only=_exit_inactive)
+        _add(pos.get("lp2b_paired_bid_order_id"), engine="R0_PURE", market_id=mid, token_id=tok_main, side="BUY", key=f"pos:{tid}:lp2b_pb", orphan_shield_only=_exit_inactive)
+        _add(pos.get("entry_order_id"), engine=eng, market_id=mid, token_id=tok_main, side="BUY", key=f"pos:{tid}:entry", orphan_shield_only=True)
+        _add(pos.get("maker_tp_order_id"), engine=eng, market_id=mid, token_id=tok_main, side="SELL", key=f"pos:{tid}:maker_tp", orphan_shield_only=_exit_inactive)
 
     for iid, it in list((getattr(harvester, "pending_entry_intents", None) or {}).items()):
         if not isinstance(it, Mapping):
@@ -389,6 +427,26 @@ def collect_all_tracked_order_ids(harvester: Any) -> Dict[str, Dict[str, Any]]:
             _add(inv.get("sell_oid"), engine="DOMAIN_B_REBATE", market_id=str(mid), token_id=str(inv.get("filled_token") or ""), side="SELL", key=f"domb_inv:{mid}:sell")
             _add(inv.get("opp_oid"), engine="DOMAIN_B_REBATE", market_id=str(mid), token_id=str(inv.get("opp_token") or ""), side="BUY", key=f"domb_inv:{mid}:opp")
 
+    gt_q = getattr(harvester, "_grad_tourn_active_quotes", None)
+    if isinstance(gt_q, Mapping):
+        for gmid, qr in list(gt_q.items()):
+            if not isinstance(qr, Mapping):
+                continue
+            _add(qr.get("order_id"), engine="GRADUATED_TOURNAMENT", market_id=str(gmid), token_id=str(qr.get("token_id") or ""), side="BUY", key=f"gtrn_q:{gmid}")
+    gt_p = getattr(harvester, "_grad_tourn_open_positions", None)
+    if isinstance(gt_p, Mapping):
+        for gmid, pr in list(gt_p.items()):
+            if not isinstance(pr, Mapping):
+                continue
+            _gt_st = str(pr.get("status") or "").strip().upper()
+            _gt_ex_st = str(pr.get("exit_order_status") or "").strip().upper()
+            _gt_exit_inactive = (
+                _gt_st in {"AWAITING_REDEMPTION", "AWAITING_ONCHAIN_SETTLEMENT", "SETTLED", "CLOSED"}
+                or _gt_ex_st in _TERM_EXIT_STATUSES
+            )
+            _add(pr.get("exit_order_id"), engine="GRADUATED_TOURNAMENT", market_id=str(gmid), token_id=str(pr.get("token_id") or ""), side="SELL", key=f"gtrn_p:{gmid}:exit", orphan_shield_only=_gt_exit_inactive)
+            _add(pr.get("entry_order_id"), engine="GRADUATED_TOURNAMENT", market_id=str(gmid), token_id=str(pr.get("token_id") or ""), side="BUY", key=f"gtrn_p:{gmid}:entry", orphan_shield_only=True)
+
     return tracked
 
 
@@ -418,6 +476,57 @@ class UnifiedExecutionCoordinator:
         self._last_status_write_ts: float = 0.0
         self._total_orphans_canceled: int = 0
         self._total_orphan_raced_fills: int = 0
+        # PCL-069 (P0-4): 90s ring buffer of recently filled/canceled order IDs so lagging CLOB
+        # `/data/orders` snapshots never misclassify just-closed orders as orphans!
+        self.recently_closed_order_ids: Dict[str, float] = {}
+        self._recently_closed_order_ring: Deque[Tuple[float, str]] = deque(maxlen=500)
+
+    def record_closed_order_id(
+        self,
+        order_id: str,
+        now_ts: Optional[float] = None,
+        *,
+        grace_sec: float = 90.0,
+    ) -> None:
+        """Records a recently filled/canceled order ID into the 90s orphan-sweep grace ring buffer."""
+        oid = str(order_id or "").strip()
+        if not oid:
+            return
+        now_f = float(time.time() if now_ts is None else now_ts)
+        cut = now_f - max(1.0, float(grace_sec))
+        with self.state_lock:
+            self.recently_closed_order_ids[oid] = now_f
+            self._recently_closed_order_ring.append((now_f, oid))
+            while self._recently_closed_order_ring and self._recently_closed_order_ring[0][0] < cut:
+                old_ts, old_oid = self._recently_closed_order_ring.popleft()
+                if self.recently_closed_order_ids.get(old_oid, 0.0) <= old_ts + 1e-6:
+                    self.recently_closed_order_ids.pop(old_oid, None)
+            if len(self.recently_closed_order_ids) > 512:
+                stale = [k for k, v in self.recently_closed_order_ids.items() if v < cut]
+                for k in stale:
+                    self.recently_closed_order_ids.pop(k, None)
+
+    def is_recently_closed_order_id(
+        self,
+        order_id: str,
+        now_ts: Optional[float] = None,
+        *,
+        grace_sec: float = 90.0,
+    ) -> bool:
+        """Returns True if `order_id` was recorded closed within the last `grace_sec` seconds."""
+        oid = str(order_id or "").strip()
+        if not oid:
+            return False
+        now_f = float(time.time() if now_ts is None else now_ts)
+        cut = now_f - max(1.0, float(grace_sec))
+        with self.state_lock:
+            ts_closed = self.recently_closed_order_ids.get(oid)
+            if ts_closed is None:
+                return False
+            if ts_closed < cut:
+                self.recently_closed_order_ids.pop(oid, None)
+                return False
+            return True
 
     def record_event(self, kind: str, now_ts: Optional[float] = None) -> None:
         now_f = float(time.time() if now_ts is None else now_ts)
@@ -469,6 +578,19 @@ class UnifiedExecutionCoordinator:
                     m_s = str(mid or "").strip()
                     if m_s:
                         out.setdefault(m_s, set()).add("DOMAIN_B_REBATE")
+            # PCL-069 (P0-4): Inspect live Graduated Tournament quotes & positions directly (zero pre-mirror gap!)
+            gt_q = getattr(self.harvester, "_grad_tourn_active_quotes", None)
+            if isinstance(gt_q, Mapping):
+                for gmid in list(gt_q.keys()):
+                    m_s = str(gmid or "").strip()
+                    if m_s:
+                        out.setdefault(m_s, set()).add("GRADUATED_TOURNAMENT")
+            gt_p = getattr(self.harvester, "_grad_tourn_open_positions", None)
+            if isinstance(gt_p, Mapping):
+                for gmid in list(gt_p.keys()):
+                    m_s = str(gmid or "").strip()
+                    if m_s:
+                        out.setdefault(m_s, set()).add("GRADUATED_TOURNAMENT")
         return out
 
     def is_market_locked_by_other_engine(self, market_id: str, requesting_engine: str) -> bool:
@@ -536,16 +658,28 @@ class UnifiedExecutionCoordinator:
         self,
         *,
         for_engine: str = "R0_PURE",
-        fast_arb_reserve_usd: float = 20.0,
-        cash_floor_reserve_usd: float = 10.0,
+        fast_arb_reserve_usd: Optional[float] = None,
+        cash_floor_reserve_usd: Optional[float] = None,
+        rb_cfg: Optional[Mapping[str, Any]] = None,
     ) -> float:
         """
         Single authoritative free-cash calculation across all engines:
           - `R0_PURE` (instant-merge C1/NR2/D1 & fast-clinch locks): may draw from `fast_arb_reserve_usd`
             down to `cash_floor_reserve_usd` (eliminates the `$20 - $20 = $0` Double-Reserve Deadlock!).
-          - `FAML_LP` (`LP_2A`) and `DOMAIN_B_REBATE`: strictly preserve `fast_arb_reserve_usd` untouched
-            for instant R0 opportunities.
+          - `FAML_LP` (`LP_2A`/`LP_2B`), `DOMAIN_B_REBATE`, and `GRADUATED_TOURNAMENT`: strictly preserve
+            `fast_arb_reserve_usd` untouched for instant R0 opportunities.
+          - Optional `rb_cfg` (passed by `LP_2B` and `DOMAIN_B_REBATE` callers) supplies configured
+            `gatling_fast_gun_reserve_usd` when `fast_arb_reserve_usd` is not explicitly provided.
         """
+        if fast_arb_reserve_usd is None:
+            if isinstance(rb_cfg, Mapping) and rb_cfg.get("gatling_fast_gun_reserve_usd") is not None:
+                _fast_res = max(0.0, _sf(rb_cfg.get("gatling_fast_gun_reserve_usd"), 20.0))
+            else:
+                _fast_res = 20.0
+        else:
+            _fast_res = max(0.0, _sf(fast_arb_reserve_usd, 20.0))
+        _cash_flr = 10.0 if cash_floor_reserve_usd is None else max(0.0, _sf(cash_floor_reserve_usd, 10.0))
+
         collat = max(0.0, _sf(getattr(self.harvester, "_last_known_collateral", 0.0), 0.0))
         if collat <= 0.0:
             collat = max(0.0, _sf(getattr(self.harvester, "live_bankroll", 0.0), 0.0))
@@ -553,9 +687,9 @@ class UnifiedExecutionCoordinator:
         total_res = sum(res_map.values())
         eng_u = str(for_engine or "R0_PURE").strip().upper()
         if eng_u == "R0_PURE":
-            floor_u = max(0.0, float(cash_floor_reserve_usd))
+            floor_u = _cash_flr
         else:
-            floor_u = max(float(cash_floor_reserve_usd), float(fast_arb_reserve_usd))
+            floor_u = max(_cash_flr, _fast_res)
         return round(max(0.0, collat - total_res - floor_u), 4)
 
     def reconcile_runtime_orphan_orders(
@@ -594,6 +728,20 @@ class UnifiedExecutionCoordinator:
             oid = str(ord_row.get("id") or ord_row.get("orderID") or ord_row.get("order_id") or "").strip()
             if not oid or oid in tracked:
                 continue
+            # PCL-069 (P0-4): Skip orders already recorded closed within 90s OR already terminal/fully-matched!
+            if self.is_recently_closed_order_id(oid, now_ts=now_f, grace_sec=90.0):
+                continue
+            ord_st_u = str(ord_row.get("status") or "").strip().upper()
+            if ord_st_u in {"MATCHED", "FILLED", "CANCELLED", "CANCELED", "EXPIRED", "INVALID"} or ord_st_u.startswith(
+                ("CANCEL", "MATCH", "FILL")
+            ):
+                self.record_closed_order_id(oid, now_ts=now_f)
+                continue
+            sz = _sf(ord_row.get("original_size", ord_row.get("size")), 0.0)
+            sz_m = _sf(ord_row.get("size_matched", ord_row.get("matched_size")), 0.0)
+            if sz > 0.0 and sz_m >= (sz - 1e-6):
+                self.record_closed_order_id(oid, now_ts=now_f)
+                continue
             # Avoid racing brand-new orders mid-flight (< min_orphan_age_sec)
             cr_ts = _sf(ord_row.get("created_at"), 0.0)
             if cr_ts > 1e12:
@@ -605,11 +753,12 @@ class UnifiedExecutionCoordinator:
             tok = str(ord_row.get("asset_id") or ord_row.get("token_id") or "").strip()
             side = str(ord_row.get("side") or "BUY").strip().upper()
             px = _sf(ord_row.get("price"), 0.50)
-            sz = _sf(ord_row.get("original_size", ord_row.get("size")), 0.0)
             if ex is not None and not bool(getattr(self.harvester, "dry_run", True)):
                 res = cancel_order_and_reconcile_unified(
                     ex, oid, tok, side=side, fallback_px=px, expected_shares=sz
                 )
+                if res.is_canceled or res.outcome in {"FILLED", "MATCHED", "CANCELED", "CANCELLED", "EXPIRED"}:
+                    self.record_closed_order_id(oid, now_ts=now_f)
                 if res.is_canceled:
                     orphans_canceled += 1
                     self._total_orphans_canceled += 1
@@ -667,7 +816,13 @@ class UnifiedExecutionCoordinator:
             )
 
         by_engine_oids: Dict[str, int] = {}
+        active_tracked_count = 0
+        orphan_shielded_count = 0
         for meta in tracked.values():
+            if bool(meta.get("orphan_shield_only", False)):
+                orphan_shielded_count += 1
+                continue
+            active_tracked_count += 1
             eng = str(meta.get("engine") or "OTHER")
             by_engine_oids[eng] = by_engine_oids.get(eng, 0) + 1
 
@@ -695,13 +850,14 @@ class UnifiedExecutionCoordinator:
             "d1_probation_breaker_tripped": bool(_d1_prob["tripped"]),
             "d1_probation_reason": str(_d1_prob["reason"] or ""),
             "d1_probation_status": _d1_prob,
-            "free_collateral_r0_usd": self.available_free_collateral_usd(for_engine="R0_PURE"),
-            "free_collateral_lp_usd": self.available_free_collateral_usd(for_engine="FAML_LP"),
+            "free_collateral_r0_usd": self.available_free_collateral_usd(for_engine="R0_PURE", rb_cfg=cfg),
+            "free_collateral_lp_usd": self.available_free_collateral_usd(for_engine="FAML_LP", rb_cfg=cfg),
             "reserved_buy_cash_by_engine": res_map,
             "open_positions_by_engine": by_engine_pos,
             "open_cost_basis_by_engine": by_engine_cost,
-            "tracked_order_ids_count": len(tracked),
+            "tracked_order_ids_count": active_tracked_count,
             "tracked_order_ids_by_engine": by_engine_oids,
+            "orphan_shielded_order_ids_count": orphan_shielded_count,
             "pending_intents_count": len(pi),
             "locked_markets_count": len(locked),
             "cross_engine_market_collisions": sum(1 for owners in locked.values() if len(owners) > 1),
@@ -778,7 +934,7 @@ def compute_nav_proportional_scaling_envelope(
 
     d007_pct = min(0.15, max(0.01, _sf(rb.get("max_correlated_oracle_event_nav_pct"), 0.15)))
     inst_pct = min(0.35, max(0.15, _sf(rb.get("instant_merge_r0_max_nav_pct"), 0.35)))
-    r1_nav_pct = min(0.05, max(0.01, _sf(rb.get("r1_max_nav_pct"), 0.03)))
+    r1_nav_pct = min(0.06, max(0.01, _sf(rb.get("r1_max_nav_pct"), 0.03)))
 
     d007_cap = round(nav * d007_pct, 2)
     inst_cap = round(nav * inst_pct, 2)
@@ -787,10 +943,17 @@ def compute_nav_proportional_scaling_envelope(
     base_liq = max(0.0, _sf(rb.get("sll_liquid_zero_ask_max_clip_usd"), 32.0))
     base_topup = max(15.0, _sf(rb.get("sll_active_ask_max_topup_usd"), 32.0))
     base_b1_mkt = max(45.0, _sf(rb.get("bond1_per_market_cap_usd_growth"), 120.0))
+    base_b1_subj_cap = max(0.0, _sf(rb.get("bond1_subjective_max_per_market_usd"), 0.0))
+    aw_nav_pct = max(0.0, min(0.05, _sf(rb.get("r1_anti_wipeout_max_nav_pct"), 0.0)))
+    aw_hard_clip = max(0.0, _sf(rb.get("r1_anti_wipeout_hard_clip_usd"), 0.0))
     base_sp2 = max(5.0, _sf(rb.get("sp2_canary_clip_cap_usd"), 7.50))
     base_b2 = max(5.0, _sf(rb.get("b2_canary_clip_cap_usd"), 7.50))
     base_r1_net = max(1.0, _sf(rb.get("r1_max_daily_loss_usd"), 7.50))
     base_r1_gross = max(base_r1_net, _sf(rb.get("r1_max_daily_gross_loss_usd"), 12.00))
+    base_r1_open_raw = rb.get("r1_max_open_risk_usd")
+    base_r1_open = max(base_r1_gross, _sf(base_r1_open_raw, base_r1_gross)) if base_r1_open_raw is not None else max(base_r1_gross, 30.0)
+    base_b2_ad = max(0.0, _sf(rb.get("b2_max_per_asset_direction_usd"), 0.0))
+    base_b2_md = max(0.0, _sf(rb.get("b2_max_same_direction_crypto_usd"), 0.0))
     base_faml_net = max(1.0, _sf(rb.get("faml_max_daily_loss_usd"), base_r1_net))
     base_faml_gross = max(base_faml_net, _sf(rb.get("faml_max_daily_gross_loss_usd"), base_r1_gross))
     base_domb_net = max(1.0, _sf(rb.get("domain_b_rebate_maker_max_daily_loss_usd"), 4.00))
@@ -808,10 +971,14 @@ def compute_nav_proportional_scaling_envelope(
         eff_liq = round(base_liq, 2)
         eff_topup = round(base_topup, 2)
         eff_b1_mkt = round(base_b1_mkt, 2)
+        eff_b1_subj_mkt = round(min(eff_b1_mkt, base_b1_subj_cap), 2) if base_b1_subj_cap > 0.0 else eff_b1_mkt
         eff_sp2 = round(base_sp2, 2)
         eff_b2 = round(base_b2, 2)
         eff_r1_net = round(base_r1_net, 2)
         eff_r1_gross = round(base_r1_gross, 2)
+        eff_r1_open = round(base_r1_open, 2)
+        eff_b2_ad = round(base_b2_ad, 2)
+        eff_b2_md = round(base_b2_md, 2)
         eff_faml_net = round(base_faml_net, 2)
         eff_faml_gross = round(base_faml_gross, 2)
         eff_domb_net = round(base_domb_net, 2)
@@ -829,13 +996,29 @@ def compute_nav_proportional_scaling_envelope(
         eff_liq = round(min(max(base_liq, d007_cap), max(base_liq, base_liq * (r ** 0.78))), 2) if base_liq > 0.0 else 0.0
         eff_topup = round(min(max(base_topup, d007_cap), max(base_topup, base_topup * (r ** 0.78))), 2)
         eff_b1_mkt = round(max(base_b1_mkt, d007_cap), 2)
-        # Concave R1 clip scaling strictly <= r1_max_nav_pct (3% NAV)
+        # PCL-063 Anti-Dispute Hard Cap on generic subjective BOND1 UMA carries (objective BOND3/BOND2 keep full D-007 15% cap)
+        eff_b1_subj_mkt = round(min(eff_b1_mkt, base_b1_subj_cap), 2) if base_b1_subj_cap > 0.0 else eff_b1_mkt
+        # Concave R1 clip scaling strictly <= r1_max_nav_pct, plus PCL-063 Anti-Wipeout ceiling at NAV >= $1,000
         r1_nav_lim = max(5.0, round(nav * r1_nav_pct, 2))
         eff_sp2 = round(min(r1_nav_lim, max(base_sp2, base_sp2 * (r ** 0.80))), 2)
         eff_b2 = round(min(r1_nav_lim, max(base_b2, base_b2 * (r ** 0.80))), 2)
-        # NAV-proportional UTC daily loss circuit breakers (3.0% / 4.8% R1 & FamL; 1.6% / 2.4% Domain B)
+        # NAV-proportional UTC daily loss circuit breakers & R1/B2 open-risk / direction caps
         eff_r1_net = round(max(base_r1_net, nav * 0.030), 2)
         eff_r1_gross = round(max(base_r1_gross, eff_r1_net * 1.60, nav * 0.048), 2)
+        eff_r1_open = round(min(nav * 0.30, max(base_r1_open, eff_r1_gross, base_r1_open * (r ** 0.80))), 2)
+        if nav >= 1000.0 and (aw_nav_pct > 0.0 or aw_hard_clip > 0.0):
+            # Cap negative-skew B2/SP2 clips to <= 1.0% NAV (floor $22 at $1k) & hard ceiling ($100 at $20k)
+            # so a single freak wick/comeback loss can NEVER wipe out weeks of Pure-R0 gains!
+            aw_lim = round(max(22.0, nav * aw_nav_pct), 2) if aw_nav_pct > 0.0 else 1e9
+            if aw_hard_clip > 0.0:
+                aw_lim = min(aw_lim, round(aw_hard_clip, 2))
+            eff_sp2 = round(min(eff_sp2, aw_lim), 2)
+            eff_b2 = round(min(eff_b2, aw_lim), 2)
+            eff_r1_open = round(min(eff_r1_open, max(base_r1_open, round(max(eff_b2, eff_sp2) * 5.0, 2))), 2)
+            eff_r1_net = round(min(eff_r1_net, max(base_r1_net, round(max(eff_b2, eff_sp2) * 1.50, 2))), 2)
+            eff_r1_gross = round(min(eff_r1_gross, max(base_r1_gross, round(eff_r1_net * 1.60, 2))), 2)
+        eff_b2_ad = round(min(eff_b2, max(base_b2_ad, base_b2_ad * (r ** 0.80))), 2) if base_b2_ad > 0.0 else 0.0
+        eff_b2_md = round(min(round(eff_b2 * 2.0, 2), max(base_b2_md, base_b2_md * (r ** 0.80))), 2) if base_b2_md > 0.0 else 0.0
         eff_faml_net = round(max(base_faml_net, nav * 0.030), 2)
         eff_faml_gross = round(max(base_faml_gross, eff_faml_net * 1.60, nav * 0.048), 2)
         eff_domb_net = round(max(base_domb_net, nav * 0.016), 2)
@@ -876,10 +1059,14 @@ def compute_nav_proportional_scaling_envelope(
         "sll_liquid_zero_ask_max_clip_usd": eff_liq,
         "sll_active_ask_max_topup_usd": eff_topup,
         "bond1_per_market_cap_usd": eff_b1_mkt,
+        "bond1_subjective_per_market_cap_usd": eff_b1_subj_mkt,
         "sp2_clip_cap_usd": eff_sp2,
         "b2_clip_cap_usd": eff_b2,
         "r1_daily_net_loss_usd": eff_r1_net,
         "r1_daily_gross_loss_usd": eff_r1_gross,
+        "r1_max_open_risk_usd": eff_r1_open,
+        "b2_max_per_asset_direction_usd": eff_b2_ad,
+        "b2_max_same_direction_crypto_usd": eff_b2_md,
         "faml_daily_net_loss_usd": eff_faml_net,
         "faml_daily_gross_loss_usd": eff_faml_gross,
         "domain_b_daily_net_loss_usd": eff_domb_net,

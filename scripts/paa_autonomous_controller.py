@@ -17,8 +17,10 @@ Durable scheduled controller implementing the PAA Continuous Improvement & Owner
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -89,11 +91,122 @@ def _is_riskless_only_config(cfg_path: Optional[Path] = None) -> bool:
         return False
 
 
+_LOG_UTC_TS_RE = re.compile(r"^\[(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})(?:[.,]\d+)? UTC\]")
+
+
+def scan_recent_daemon_runtime_bugs(
+    data_pm: Optional[Path] = None,
+    *,
+    lookback_sec: float = 900.0,
+    now_ts: Optional[float] = None,
+    max_tail_bytes: int = 65536,
+) -> List[Dict[str, Any]]:
+    """
+    Bounded (<64 KB per file) log-tail scanner for unhandled Python Tracebacks and [CRITICAL]
+    runtime errors across core live, recorder, and shadow-arena daemons within `lookback_sec`.
+    """
+    now_f = float(time.time() if now_ts is None else now_ts)
+    eff_pm = Path(data_pm) if data_pm is not None else DATA_PM
+    log_targets: List[Tuple[str, Path]] = [
+        ("live_harvester", eff_pm / "live_harvester.log"),
+        ("live_harvester_stdout", eff_pm / "live_harvester_stdout.log"),
+        ("recorder", eff_pm / "recorder.log"),
+        ("barbell_shadow_arena", eff_pm.parent / "barbell_shadow_arena" / "barbell_shadow.log"),
+    ]
+    alerts: List[Dict[str, Any]] = []
+    seen_sigs: set[str] = set()
+
+    for comp, lpath in log_targets:
+        if not lpath.is_file():
+            continue
+        try:
+            st_stat = lpath.stat()
+            file_mtime = float(st_stat.st_mtime)
+            if (now_f - file_mtime) > max(lookback_sec * 2.0, 1800.0):
+                continue
+            with lpath.open("rb") as fh:
+                sz = int(st_stat.st_size)
+                if sz > max_tail_bytes:
+                    fh.seek(sz - max_tail_bytes, os.SEEK_SET)
+                    _ = fh.readline()
+                tail_txt = fh.read().decode("utf-8", errors="replace")
+        except Exception:
+            continue
+
+        lines = tail_txt.splitlines()
+        last_line_ts: Optional[float] = None
+        any_ts_in_file = False
+        idx = 0
+        n_lines = len(lines)
+        while idx < n_lines:
+            ln = lines[idx]
+            m_ts = _LOG_UTC_TS_RE.match(ln)
+            if m_ts:
+                any_ts_in_file = True
+                try:
+                    dt_u = datetime.strptime(m_ts.group(1), "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc)
+                    last_line_ts = dt_u.timestamp()
+                except Exception:
+                    pass
+
+            if "Traceback (most recent call last):" in ln:
+                ev_ts = last_line_ts if last_line_ts is not None else (file_mtime if not any_ts_in_file else 0.0)
+                tb_lines = [ln.strip()]
+                j = idx + 1
+                while j < n_lines and len(tb_lines) < 16:
+                    nxt = lines[j]
+                    if _LOG_UTC_TS_RE.match(nxt):
+                        break
+                    if nxt.strip():
+                        tb_lines.append(nxt.rstrip())
+                    j += 1
+                exc_summary = tb_lines[-1].strip() if tb_lines else "Traceback"
+                loc_line = next((x.strip() for x in reversed(tb_lines[:-1]) if 'File "' in x), "")
+                if ev_ts > 0.0 and (now_f - ev_ts) <= lookback_sec:
+                    raw_key = f"{comp}|{loc_line}|{exc_summary[:120]}"
+                    sig_id = "bug_" + hashlib.sha1(raw_key.encode("utf-8", errors="ignore")).hexdigest()[:12]
+                    if sig_id not in seen_sigs:
+                        seen_sigs.add(sig_id)
+                        alerts.append({
+                            "signature": sig_id,
+                            "component": comp,
+                            "kind": "UNHANDLED_TRACEBACK",
+                            "timestamp_epoch": round(ev_ts, 3),
+                            "age_sec": round(max(0.0, now_f - ev_ts), 1),
+                            "exception": exc_summary[:200],
+                            "location": loc_line[:200],
+                            "snippet": "\n".join(tb_lines[-6:])[:600],
+                        })
+                idx = max(idx + 1, j)
+                continue
+
+            if "[CRITICAL]" in ln:
+                ev_ts = last_line_ts if last_line_ts is not None else (file_mtime if not any_ts_in_file else 0.0)
+                if ev_ts > 0.0 and (now_f - ev_ts) <= lookback_sec:
+                    msg_body = re.sub(r"^\[[^\]]+\]\s*", "", ln).strip()
+                    raw_key = f"{comp}|CRITICAL|{msg_body[:120]}"
+                    sig_id = "bug_" + hashlib.sha1(raw_key.encode("utf-8", errors="ignore")).hexdigest()[:12]
+                    if sig_id not in seen_sigs:
+                        seen_sigs.add(sig_id)
+                        alerts.append({
+                            "signature": sig_id,
+                            "component": comp,
+                            "kind": "CRITICAL_LOG",
+                            "timestamp_epoch": round(ev_ts, 3),
+                            "age_sec": round(max(0.0, now_f - ev_ts), 1),
+                            "exception": msg_body[:200],
+                            "location": str(lpath.name),
+                            "snippet": ln[:400],
+                        })
+            idx += 1
+    return alerts
+
+
 def check_operational_status(
     auto_recover_safe: bool = True,
     riskless_only: Optional[bool] = None,
 ) -> Tuple[Dict[str, Any], List[Dict[str, Any]]]:
-    """Audits VM resources, systemd units, SHM feed freshness, and executes safe non-live recovery."""
+    """Audits VM resources, systemd units, SHM feed freshness, runtime bugs, and executes safe non-live recovery."""
     now = time.time()
     new_incidents: List[Dict[str, Any]] = []
     rl_only = _is_riskless_only_config() if riskless_only is None else bool(riskless_only)
@@ -107,6 +220,12 @@ def check_operational_status(
         "polymarket-alpha124-shadow.service",
         "polymarket-recorder.service",
     }
+    if (
+        sys.platform.startswith("linux")
+        and (Path.home() / ".config" / "systemd" / "user" / "polymarket-barbell-shadow-arena.service").exists()
+    ):
+        units.append("polymarket-barbell-shadow-arena.service")
+        safe_auto_restart_units.add("polymarket-barbell-shadow-arena.service")
     if (
         os.getenv("DOMINUS_ENABLE_CROSS_VENUE_SHADOW") == "1"
         and sys.platform.startswith("linux")
@@ -156,22 +275,51 @@ def check_operational_status(
                     pass
 
     btc_shm_age = shm_freshness.get("pm_fast_tick_BTC.json")
+    eth_shm_age = shm_freshness.get("pm_fast_tick_ETH.json")
+    sol_shm_age = shm_freshness.get("pm_fast_tick_SOL.json")
+    stale_bus_reasons: List[str] = []
+    if btc_shm_age is not None and btc_shm_age > 30.0:
+        stale_bus_reasons.append(f"pm_fast_tick_BTC.json stale ({btc_shm_age:.1f}s > 30.0s)")
+    if eth_shm_age is not None and eth_shm_age > 45.0:
+        stale_bus_reasons.append(f"pm_fast_tick_ETH.json stale ({eth_shm_age:.1f}s > 45.0s)")
+    if sol_shm_age is not None and sol_shm_age > 45.0:
+        stale_bus_reasons.append(f"pm_fast_tick_SOL.json stale ({sol_shm_age:.1f}s > 45.0s)")
     if (
-        auto_recover_safe
+        not stale_bus_reasons
+        and btc_shm_age is None
         and sys.platform.startswith("linux")
-        and btc_shm_age is not None
-        and btc_shm_age > 30.0
+        and shm_dir.exists()
+        and unit_states.get("polymarket-recorder.service") == "active"
     ):
-        _sh("systemctl --user restart polymarket-recorder.service", timeout=15.0)
-        new_incidents.append({
-            "timestamp_utc": _utc_now_iso(),
-            "incident_id": f"STALE_SHM_RECORDER_RESTART_{int(now)}",
-            "severity": "WARN",
-            "component": "polymarket-recorder.service",
-            "root_cause": f"pm_fast_tick_BTC.json stale ({btc_shm_age:.1f}s > 30.0s).",
-            "action_taken": "Restarted consolidated polymarket-recorder.service safely.",
-            "status": "VERIFIED COMPLETE",
-        })
+        _, rec_pid = _sh("systemctl --user show -p MainPID --value polymarket-recorder.service", timeout=5.0)
+        if rec_pid.strip().isdigit() and int(rec_pid.strip()) > 0:
+            _, rec_et = _sh(f"ps -o etimes= -p {int(rec_pid.strip())}", timeout=5.0)
+            if rec_et.strip().isdigit() and float(rec_et.strip()) >= 120.0:
+                stale_bus_reasons.append("pm_fast_tick_BTC.json missing after >=120s recorder uptime")
+
+    if auto_recover_safe and sys.platform.startswith("linux") and stale_bus_reasons:
+        bus_cd_path = PAA_DIR / "recorder_bus_restart_last.json"
+        last_bus_rst = 0.0
+        if bus_cd_path.exists():
+            try:
+                last_bus_rst = float((json.loads(bus_cd_path.read_text(encoding="utf-8")) or {}).get("restarted_ts", 0.0) or 0.0)
+            except Exception:
+                last_bus_rst = 0.0
+        if (now - last_bus_rst) >= 180.0:
+            _sh("systemctl --user restart polymarket-recorder.service", timeout=15.0)
+            try:
+                _atomic_write_json(bus_cd_path, {"restarted_ts": round(now, 2), "reasons": stale_bus_reasons})
+            except Exception:
+                pass
+            new_incidents.append({
+                "timestamp_utc": _utc_now_iso(),
+                "incident_id": f"STALE_SHM_RECORDER_RESTART_{int(now)}",
+                "severity": "WARN",
+                "component": "polymarket-recorder.service",
+                "root_cause": "; ".join(stale_bus_reasons),
+                "action_taken": "Restarted consolidated polymarket-recorder.service safely (180s cooldown armed).",
+                "status": "VERIFIED COMPLETE",
+            })
 
     bond1_exec_telemetry = {"maker_posted": 0, "outbid_repeg": 0, "buried_cancel": 0, "maker_filled": 0, "pre_kickoff_stepdown": 0}
     harv_log = DATA_PM / "live_harvester_stdout.log"
@@ -219,6 +367,35 @@ def check_operational_status(
                 "status": "VERIFIED COMPLETE",
             })
 
+    barbell_state_path = DATA_PM.parent / "barbell_shadow_arena" / "barbell_shadow_state.json"
+    barbell_age_s = round(now - barbell_state_path.stat().st_mtime, 2) if barbell_state_path.exists() else None
+    if (
+        auto_recover_safe
+        and sys.platform.startswith("linux")
+        and barbell_age_s is not None
+        and barbell_age_s > 900.0
+        and unit_states.get("polymarket-barbell-shadow-arena.service") == "active"
+    ):
+        bb_uptime_s: Optional[float] = None
+        _, bb_pid_str = _sh("systemctl --user show -p MainPID --value polymarket-barbell-shadow-arena.service", timeout=5.0)
+        if bb_pid_str.strip().isdigit() and int(bb_pid_str.strip()) > 0:
+            _, bb_et_str = _sh(f"ps -o etimes= -p {int(bb_pid_str.strip())}", timeout=5.0)
+            if bb_et_str.strip().isdigit():
+                bb_uptime_s = float(bb_et_str.strip())
+        if bb_uptime_s is None or bb_uptime_s >= 600.0:
+            _sh("systemctl --user restart polymarket-barbell-shadow-arena.service", timeout=15.0)
+            new_incidents.append({
+                "timestamp_utc": _utc_now_iso(),
+                "incident_id": f"STALE_BARBELL_ARENA_RESTART_{int(now)}",
+                "severity": "WARN",
+                "component": "polymarket-barbell-shadow-arena.service",
+                "root_cause": f"barbell_shadow_state.json stale ({barbell_age_s:.1f}s > 900s, unit_uptime={bb_uptime_s}s).",
+                "action_taken": "Restarted polymarket-barbell-shadow-arena.service safely (zero impact on live CLOB orders).",
+                "status": "VERIFIED COMPLETE",
+            })
+
+    runtime_bug_alerts = scan_recent_daemon_runtime_bugs(data_pm=DATA_PM, now_ts=now)
+
     _, load_str = _sh("uptime") if sys.platform.startswith("linux") else (0, "windows_local")
     _, mem_str = _sh("free -m") if sys.platform.startswith("linux") else (0, "")
     _, disk_str = _sh("df -h / /dev/shm") if sys.platform.startswith("linux") else (0, "")
@@ -231,7 +408,9 @@ def check_operational_status(
         "disk": disk_str,
         "systemd_units": unit_states,
         "alpha124_state_age_sec": a124_age_s,
+        "barbell_state_age_sec": barbell_age_s,
         "shm_feed_ages_sec": shm_freshness,
+        "runtime_bug_alerts": runtime_bug_alerts,
         "bond1_recent_execution_telemetry": bond1_exec_telemetry,
         "all_core_units_active": all(v == "active" for v in unit_states.values()) if unit_states else True,
     }, new_incidents
@@ -427,7 +606,12 @@ def reconcile_authoritative_ledger(live_rpc_check: bool = True, data_dir: Option
         tid = str(c.get("trade_id") or "")
         sl = str(c.get("sleeve") or "UNKNOWN")
         c_norm, pnl, raw_pnl_c, was_reconciled = reconcile_closed_position_record(c)
-        fee = float(c.get("entry_fee_cash_usd", c.get("fee_usd", 0.0)) or 0.0) + float(c.get("realized_exit_fee", 0.0) or 0.0)
+        if "entry_fee_cash_usd" in c and c.get("entry_fee_cash_usd") is not None:
+            fee = float(c.get("entry_fee_cash_usd") or 0.0) + float(
+                c.get("realized_exit_fee") if c.get("realized_exit_fee") is not None else (c.get("exit_fee_usd") or 0.0)
+            )
+        else:
+            fee = float(c.get("fee_usd") or 0.0) + float(c.get("realized_exit_fee") or 0.0)
         notional = float(c.get("notional_usd", 0.0) or 0.0)
         raw_ledger_pnl += raw_pnl_c
 
@@ -688,9 +872,14 @@ def reconcile_authoritative_ledger(live_rpc_check: bool = True, data_dir: Option
         tok = str(pos.get("token_id") or "").strip()
         sh = float(pos.get("remaining_shares", pos.get("entry_shares", 0.0)) or 0.0)
         cost_u = float(pos.get("remaining_cost_basis", pos.get("notional_usd", 0.0)) or 0.0)
-        tp_px = float(pos.get("target_exit_price", 0.99) or 0.99)
         exp_ts = float(pos.get("candle_expiry_ts", 0.0) or 0.0)
-        exit_oid = str(pos.get("exit_order_id") or "")
+        exit_oid = str(pos.get("exit_order_id") or "").strip()
+        raw_tp_px = pos.get("target_exit_price")
+        tp_px: Optional[float] = (
+            float(raw_tp_px if raw_tp_px not in (None, "", 0, 0.0) else 0.99)
+            if exit_oid
+            else None
+        )
 
         onchain_sh = onchain_tok_balances.get(tok) if tok else None
         unk_eff_sh = _effective_unknown_entry_shares(pos, onchain_sh)
@@ -706,9 +895,10 @@ def reconcile_authoritative_ledger(live_rpc_check: bool = True, data_dir: Option
             bids = sorted([float(b["price"]) for b in (bk.get("bids") or []) if float(b.get("size", 0)) > 0], reverse=True)
             asks_raw = [(float(a["price"]), float(a.get("size", 0))) for a in (bk.get("asks") or []) if float(a.get("size", 0)) > 0]
             asks = sorted([p for p, _ in asks_raw])
-            for p_a, s_a in asks_raw:
-                if abs(p_a - tp_px) <= 1e-4:
-                    ask_sz_at_tp += s_a
+            if tp_px is not None:
+                for p_a, s_a in asks_raw:
+                    if abs(p_a - tp_px) <= 1e-4:
+                        ask_sz_at_tp += s_a
             if bids:
                 best_bid = bids[0]
             if asks:
@@ -735,7 +925,7 @@ def reconcile_authoritative_ledger(live_rpc_check: bool = True, data_dir: Option
         else:
             eff_sh = 0.0 if is_pre_redeemed else sh_ledger_eff
         bid_val = round(eff_sh * best_bid, 4)
-        mkr_val = round(eff_sh * tp_px, 4)
+        mkr_val = round(eff_sh * tp_px, 4) if tp_px is not None else bid_val
         mark_to_bid_value += bid_val
         resting_maker_exit_value += mkr_val
 
@@ -743,12 +933,14 @@ def reconcile_authoritative_ledger(live_rpc_check: bool = True, data_dir: Option
         if ord_visible_on_book:
             verified_resting_orders += 1
         matched_exit = float(pos.get("filled_exit_shares", 0.0) or 0.0)
-        is_sole_top_ask = (best_ask <= tp_px + 1e-6) and (best_ask >= tp_px - 1e-6)
+        is_sole_top_ask = bool(
+            exit_oid and tp_px is not None and (best_ask <= tp_px + 1e-6) and (best_ask >= tp_px - 1e-6)
+        )
 
         # Pre-kickoff check for Champions League SOCCER_1793736000 legs (kickoff = 1793736000 = 20:00 UTC)
         kickoff_ts = 1793736000.0 if "1793736000" in tid else exp_ts
         mins_to_kickoff = round((kickoff_ts - now) / 60.0, 1) if kickoff_ts > 0 else None
-        if best_ask < tp_px - 1e-4:
+        if exit_oid and tp_px is not None and best_ask < tp_px - 1e-4:
             watchdog_alerts.append(f"ASK_UNDERCUT:{tid}:best_ask={best_ask:.3f}<our_tp={tp_px:.3f}")
         if mins_to_kickoff is not None and 0.0 < mins_to_kickoff <= 45.0 and eff_sh >= 1.0:
             watchdog_alerts.append(f"PRE_KICKOFF_UNHEDGED_WARNING:{tid}:{mins_to_kickoff:.1f}m_to_kickoff_unsold={eff_sh:.2f}sh")

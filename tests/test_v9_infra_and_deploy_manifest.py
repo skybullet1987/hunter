@@ -565,6 +565,77 @@ class TestV9InfraAndDeployManifest(unittest.TestCase):
                 )
             )
 
+    def test_07_barbell_shadow_arena_manifest_qa_gate_and_restart_guard(self) -> None:
+        manifest_set = set(deploy_mod.DEPLOY_MANIFEST)
+        qa_set = set(deploy_mod.LOCAL_DEPLOYED_MODELS_QA_GATE)
+        self.assertEqual(len(deploy_mod.DEPLOY_MANIFEST), len(manifest_set))
+        self.assertEqual(len(deploy_mod.LOCAL_DEPLOYED_MODELS_QA_GATE), len(qa_set))
+
+        self.assertIn("systemd/polymarket-barbell-shadow-arena.service", manifest_set)
+        self.assertIn("polymarket-barbell-shadow-arena.service", deploy_mod.ALWAYS_SYNC_SYSTEMD_UNITS)
+        self.assertNotIn("polymarket-barbell-shadow-arena.service", deploy_mod.PROTECTED_UPTIME_UNITS)
+        self.assertNotIn("polymarket-barbell-shadow-arena.service", deploy_mod.RETIRED_AUTO_ENABLE_SYSTEMD_UNITS)
+
+        for suite_rel in (
+            "tests/test_paa_autonomy_os.py",
+            "tests/test_dominus_profit_orchestrator.py",
+            "tests/test_m1_monitor_lifecycle_and_db_retention.py",
+            "tests/test_m2_early_tp_s2nr3_and_r0_fixes.py",
+        ):
+            self.assertIn(suite_rel, manifest_set)
+            self.assertIn(suite_rel, qa_set)
+
+        base_hashes = {rel: "sha_old" for rel in deploy_mod.DEPLOY_MANIFEST}
+        self.assertFalse(
+            deploy_mod.compute_barbell_code_changed(deploy_mod.DEPLOY_MANIFEST, base_hashes, dict(base_hashes))
+        )
+        changed_script = dict(base_hashes)
+        changed_script["scripts/barbell_shadow_arena.py"] = "sha_new"
+        self.assertTrue(
+            deploy_mod.compute_barbell_code_changed(deploy_mod.DEPLOY_MANIFEST, base_hashes, changed_script)
+        )
+
+        extended_manifest = deploy_mod.DEPLOY_MANIFEST + ("src/directional_alpha/barbell_shadow_strategies.py",)
+        ext_base = {rel: "sha_old" for rel in extended_manifest}
+        ext_changed = dict(ext_base)
+        ext_changed["src/directional_alpha/barbell_shadow_strategies.py"] = "sha_new"
+        self.assertTrue(
+            deploy_mod.compute_barbell_code_changed(extended_manifest, ext_base, ext_changed)
+        )
+
+        self.assertFalse(
+            deploy_mod.should_restart_barbell_shadow(
+                barbell_changed=False,
+                changed_units=set(),
+                unit_exists=True,
+            )
+        )
+        self.assertFalse(
+            deploy_mod.should_restart_barbell_shadow(
+                barbell_changed=True,
+                changed_units={"polymarket-barbell-shadow-arena.service"},
+                unit_exists=False,
+            )
+        )
+        self.assertTrue(
+            deploy_mod.should_restart_barbell_shadow(
+                barbell_changed=True,
+                changed_units=set(),
+                unit_exists=True,
+            )
+        )
+        self.assertTrue(
+            deploy_mod.should_restart_barbell_shadow(
+                barbell_changed=False,
+                changed_units={"polymarket-barbell-shadow-arena.service"},
+                unit_exists=True,
+            )
+        )
+
+        deploy_src = (PROJECT_ROOT / "scripts/deploy_polymarket_live.py").read_text(encoding="utf-8")
+        self.assertIn("should_restart_barbell_shadow", deploy_src)
+        self.assertIn("'barbell_shadow_arena': s7", deploy_src)
+
 
 _PM_DATA_ISO = None
 

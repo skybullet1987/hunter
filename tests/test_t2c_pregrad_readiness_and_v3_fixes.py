@@ -335,6 +335,8 @@ class TestT2CPregradReadinessAndV3Fixes(unittest.TestCase):
         rb_ov = {
             "enable_barbell_graduated_live": True,
             "barbell_graduated_tracks": ["T2C_DERIBIT_IV_AND_MACRO_LADDERS"],
+            "graduated_wave1_allowed_barbell_tracks": [],
+            "wave2_deferred_barbell_tracks": [],
             "barbell_canary_max_nav_pct": 0.05,
             "barbell_max_open_nav_pct": 0.25,
             "barbell_max_open_slots": 4,
@@ -369,9 +371,21 @@ class TestT2CPregradReadinessAndV3Fixes(unittest.TestCase):
             self.assertAlmostEqual(ex._tick_size_cache.get("tok_p2_v3", 0.0), 0.001, places=6)
             self.assertEqual(ex.get_token_order_version("tok_p2_v3"), 3)
 
-            # Stub execute_snipe_order returning gross 10sh @ 0.90 = $9.00, fee = $0.0648
+            # Stub execute_snipe_order returning gross 10sh @ 0.90 = $9.00, fee = $0.0648.
+            # Under PCL-069 (P0-1), V2 defaults to PUSD gross shares unless explicit on-chain `balance_delta`
+            # confirms legacy net-share deduction (simulated on `tok_v2_no` only).
             hv.executor.execute_snipe_order = lambda **kw: types.SimpleNamespace(
-                success=True, size=10.0, price=0.90, notional_usd=9.00, fee_usd=0.0648
+                success=True,
+                order_id=f"OID_{kw.get('token_id')}",
+                size=10.0,
+                price=0.90,
+                notional_usd=9.00,
+                fee_usd=0.0648,
+                details=(
+                    {"balance_delta": round(10.0 - 0.0648 / 0.90, 4)}
+                    if kw.get("token_id") == "tok_v2_no"
+                    else {}
+                ),
             )
 
             sig_v3 = {
@@ -414,11 +428,31 @@ class TestT2CPregradReadinessAndV3Fixes(unittest.TestCase):
                 "emitted_ts": now_f,
                 "_override_book": book_v2,
             }
+            sig_v2_pusd = {
+                "source": "BARBELL",
+                "track_id": "T2C_DERIBIT_IV_AND_MACRO_LADDERS",
+                "signal_id": "SIG_V2_PUSD_1",
+                "market_id": "7350053",
+                "condition_id": "0xv2cond_pusd",
+                "event_id": "ev_v2_pusd",
+                "side": "NO",
+                "token_id": "tok_v2_pusd_no",
+                "neg_risk": True,
+                "execution_mode": "TAKER",
+                "p_side_model": 0.96,
+                "fee_rate": 0.072,
+                "fee_exponent": 1.0,
+                "tte_days": 3.0,
+                "end_ts": now_f + 3.0 * 86400.0,
+                "suggested_notional_usd": 9.0,
+                "emitted_ts": now_f,
+                "_override_book": book_v2,
+            }
             hv._riskless_boxes_cfg = rb_ov
             res = step_v14_graduated_tournament_orchestrator(
-                hv, now_ts=now_f, signals_override=[sig_v3, sig_v2]
+                hv, now_ts=now_f, signals_override=[sig_v3, sig_v2, sig_v2_pusd]
             )
-            self.assertEqual(res["open_positions"], 2)
+            self.assertEqual(res["open_positions"], 3)
 
             # Exchange V3 assertions: gross shares (10.0), PUSD fee, exact realized PnL (NO double-subtraction!)
             p_v3 = hv._grad_tourn_open_positions["7525277"]
@@ -432,7 +466,7 @@ class TestT2CPregradReadinessAndV3Fixes(unittest.TestCase):
             pnl_v3 = PolymarketLiveHarvester.calculate_realized_cash_pnl(mir_v3, 10.0, 0.0)
             self.assertAlmostEqual(pnl_v3, round(10.0 - 9.00 - 0.0648, 2), places=2)
 
-            # Exchange V2 assertions: net shares (10.0 - 0.0648/0.90 = 9.928), SHARES fee, cost=$9.00, exact PnL!
+            # Exchange V2 (explicit on-chain net balance_delta): net shares (9.928), SHARES fee, cost=$9.00!
             p_v2 = hv._grad_tourn_open_positions["7350052"]
             self.assertEqual(p_v2["order_version"], 2)
             self.assertEqual(p_v2["entry_fee_asset"], "SHARES")
@@ -442,6 +476,14 @@ class TestT2CPregradReadinessAndV3Fixes(unittest.TestCase):
             mir_v2 = hv.active_positions[p_v2["slot_id"]]
             pnl_v2 = PolymarketLiveHarvester.calculate_realized_cash_pnl(mir_v2, p_v2["shares"], 0.0)
             self.assertAlmostEqual(pnl_v2, round(p_v2["shares"] - 9.00, 2), places=2)
+
+            # Exchange V2 default (no net balance_delta): Protocol V2 PUSD gross shares (10.0), cost=$9.0648!
+            p_v2p = hv._grad_tourn_open_positions["7350053"]
+            self.assertEqual(p_v2p["order_version"], 2)
+            self.assertEqual(p_v2p["entry_fee_asset"], "PUSD")
+            self.assertAlmostEqual(p_v2p["shares"], 10.0, places=4)
+            self.assertAlmostEqual(p_v2p["cost_usd"], 9.0648, places=4)
+            self.assertAlmostEqual(p_v2p["entry_fee_cash_usd"], 0.0648, places=6)
 
             # P2 ExecutionControlPlane: GRADUATED_TOURNAMENT bucket & engines_enabled visibility
             cp = UnifiedExecutionCoordinator(hv)
@@ -504,6 +546,8 @@ class TestT2CPregradReadinessAndV3Fixes(unittest.TestCase):
             rb_ov = {
                 "enable_barbell_graduated_live": True,
                 "barbell_graduated_tracks": ["T2C_DERIBIT_IV_AND_MACRO_LADDERS"],
+                "graduated_wave1_allowed_barbell_tracks": [],
+                "wave2_deferred_barbell_tracks": [],
                 "barbell_canary_max_nav_pct": 0.03,
                 "barbell_max_open_nav_pct": 0.15,
                 "barbell_max_open_slots": 4,

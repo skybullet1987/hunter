@@ -423,6 +423,7 @@ class TestT2BPregradHardeningAndD1Forensics(unittest.TestCase):
             hv._riskless_boxes_cfg = {
                 "enable_barbell_graduated_live": True,
                 "barbell_graduated_tracks": ["T2B_SPORTS_SHARP_ANCHOR"],
+                "graduated_wave1_allowed_barbell_tracks": ["T2B_SPORTS_SHARP_ANCHOR"],
                 "barbell_canary_max_nav_pct": 0.03,
                 "barbell_max_open_nav_pct": 0.15,
                 "barbell_max_open_slots": 4,
@@ -728,6 +729,7 @@ class TestT2BPregradHardeningAndD1Forensics(unittest.TestCase):
             hv._riskless_boxes_cfg = {
                 "enable_barbell_graduated_live": True,
                 "barbell_graduated_tracks": ["T2B_SPORTS_SHARP_ANCHOR"],
+                "graduated_wave1_allowed_barbell_tracks": ["T2B_SPORTS_SHARP_ANCHOR"],
                 "barbell_canary_max_nav_pct": 0.03,
                 "barbell_max_open_nav_pct": 0.15,
                 "barbell_max_open_slots": 4,

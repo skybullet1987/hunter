@@ -214,8 +214,9 @@ def canonical_tick_size(
 ) -> float:
     """
     Returns canonical Polymarket CLOB tick size for `price`.
-    - When `explicit_tick` is valid (`0.001`, `0.01`, `0.1`) and `enforce_explicit_coarse=True`,
+    - When `explicit_tick` is valid (`0.0001`, `0.001`, `0.01`, `0.1`) and `enforce_explicit_coarse=True`,
       an explicit `0.01` override from CLOB `/tick-size` or 400 rejection is NEVER downgraded to `0.001`.
+    - Preserves `0.0001` sub-millicent tick markets cleanly (`PCL-069`).
     - Otherwise applies Polymarket's standard extreme-price boundary:
       `price >= 0.96 - 1e-9 or price <= 0.04 + 1e-9` -> `0.001`, else `0.01`.
     """
@@ -224,6 +225,8 @@ def canonical_tick_size(
         try:
             et = float(explicit_tick)
             if et > 0.0 and math.isfinite(et):
+                if et <= 0.00015:
+                    return 0.0001
                 if et <= 0.0015:
                     return 0.001
                 if et >= 0.095:
@@ -250,8 +253,11 @@ def snap_price_to_tick(
     - `SELL`: rounds UP (`math.ceil`) to avoid accidental crossing / underpricing.
     Returns `(snapped_price, tick_used)`.
     """
-    p = max(0.001, min(0.999, float(price)))
-    tk = canonical_tick_size(p, explicit_tick=tick_size, enforce_explicit_coarse=enforce_explicit_coarse)
+    p_raw = float(price)
+    tk = canonical_tick_size(p_raw, explicit_tick=tick_size, enforce_explicit_coarse=enforce_explicit_coarse)
+    lo_bound = 0.0001 if tk <= 0.00015 else 0.001
+    hi_bound = round(1.0 - lo_bound, 4)
+    p = max(lo_bound, min(hi_bound, p_raw))
     inv = round(1.0 / tk)
     side_u = str(side or "BUY").strip().upper()
     if side_u == "SELL":

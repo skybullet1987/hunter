@@ -932,7 +932,7 @@ def test_strict_riskless_only_mode_and_paused_fee_sports_sleeves(tmp_path, monke
     for s2_sl in ("S2_RTDS_EXACT_TWAP_INTEGRATOR", "S2_EXACT_TWAP_LOCK"):
         assert s2_sl in snap["riskless_boxes"]["paused_riskless_sleeves"]
     if bool(snap["riskless_boxes"].get("enable_guarded_r1_canaries_live", False)):
-        assert float(snap["riskless_boxes"].get("r1_max_nav_pct", 1.0)) <= 0.05
+        assert float(snap["riskless_boxes"].get("r1_max_nav_pct", 1.0)) <= 0.06
     else:
         for r1_sl in ("SP2_NBA_ENDGAME_LOCK", "B2_BARRIER_NO_LOCK"):
             assert r1_sl in snap["riskless_boxes"]["paused_riskless_sleeves"]

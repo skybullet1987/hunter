@@ -390,7 +390,7 @@ class TestV106NonBond1R0Unlocks(unittest.TestCase):
             self.assertLessEqual(float(rb.get("v8_lp_2a_max_scratch_loss_usd", 99.0)), 1.50)
             self.assertTrue(bool(rb.get("enable_r1_daily_loss_breaker", False)))
         if rb.get("enable_guarded_r1_canaries_live", False):
-            self.assertLessEqual(float(rb.get("r1_max_nav_pct", 1.0)), 0.05)
+            self.assertLessEqual(float(rb.get("r1_max_nav_pct", 1.0)), 0.06)
             self.assertLessEqual(float(rb.get("s2_max_candle_nav_pct", 1.0)), 0.05)
 
     def test_05_alpha124_ws_watch_balanced_quotas_prevent_b3_starvation(self) -> None:

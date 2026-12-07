@@ -181,6 +181,7 @@ DEFAULT_HOLISTIC_CONFIG: Dict[str, Any] = {
         "d1_free_cash_pct_growth": 0.90,
         "d1_free_cash_pct_scale": 0.90,
         "bond1_free_cash_pct_seed": 0.78,
+        "bond1_free_cash_pct_recovery": 0.90,
         "seed_zero_loss_focus_bond1_pool_pct": 0.92,
         "bond1_velocity_preempt_mult": 1.80,
         "bond1_free_cash_pct_growth": 0.88,
@@ -200,6 +201,7 @@ DEFAULT_HOLISTIC_CONFIG: Dict[str, Any] = {
         "bond1_max_join_queue_usd": 350.0,
         "bond1_buried_cancel_sec": 15.0,
         "bridged_zero_fee_cap_usd_seed": 60.0,
+        "bridged_zero_fee_cap_usd_recovery": 120.0,
         "bridged_zero_fee_cap_usd_growth": 120.0,
         "enable_reward_locked_carry_live_bridge": False,
         "reward_harvester_cap_usd_seed": 12.0,
@@ -258,6 +260,8 @@ DEFAULT_HOLISTIC_CONFIG: Dict[str, Any] = {
         "r1_max_daily_loss_usd": 7.5,
         "r1_max_daily_gross_loss_usd": 12.0,
         "r1_max_open_risk_usd": 30.0,
+        "b2_max_per_asset_direction_usd": 0.0,
+        "b2_max_same_direction_crypto_usd": 0.0,
         "r1_max_daily_losses_per_sleeve": 3,
         "enable_mkr_reward_complete_set_shield": True,
         "c1_parallel_fok_max_box_cost_net": 0.991,
@@ -339,6 +343,14 @@ DEFAULT_HOLISTIC_CONFIG: Dict[str, Any] = {
         "barbell_canary_max_nav_pct": 0.030,
         "barbell_max_open_nav_pct": 0.150,
         "barbell_max_open_slots": 4,
+        "barbell_max_resting_quotes": 8,
+        "barbell_t5b_max_resting_quotes": 6,
+        "enable_barbell_t5b_weather_live": True,
+        "barbell_t5b_weather_max_nav_pct": 0.035,
+        "barbell_t5b_sports_max_nav_pct": 0.030,
+        "barbell_t5b_macro_max_nav_pct": 0.030,
+        "barbell_t5b_props_max_nav_pct": 0.030,
+        "graduated_max_weather_positions_per_city_day": 1,
         "barbell_track_nav_pct_overrides": {},
         "enable_directional_graduated_live": False,
         "directional_graduated_sleeves": [],
@@ -499,7 +511,33 @@ DEFAULT_HOLISTIC_CONFIG: Dict[str, Any] = {
         "enable_v10_bounded_floor_maker_completion": False,
         "v10_bounded_floor_maker_min_edge_bps": 12.0,
         "dormant_ws_rescan_max_tokens": 1200,
+        "dormant_fast_rescan_max_age_sec": 5400.0,
         "alpha124_ws_watch_max_tokens": 1000,
+        "r1_anti_wipeout_max_nav_pct": 0.0,
+        "r1_anti_wipeout_hard_clip_usd": 0.0,
+        "bond1_subjective_max_per_market_usd": 0.0,
+        "non_r0_max_per_factor_direction_usd": 0.0,
+        "non_r0_max_per_factor_direction_nav_pct": 0.0,
+        "non_r0_max_total_open_exposure_usd": 0.0,
+        "non_r0_max_total_open_exposure_nav_pct": 0.0,
+        "non_r0_max_per_macro_factor_usd": 0.0,
+        "enable_s2_negrisk_presplit_yes_live": False,
+        "s2_negrisk_presplit_yes_min_ask_sum": 1.045,
+        "s2_negrisk_presplit_yes_min_bid_sum": 1.015,
+        "s2_negrisk_presplit_yes_max_clip_usd": 15.0,
+        "graduated_unpromoted_directional_sleeves": [],
+        "graduated_wave1_allowed_barbell_tracks": [],
+        "wave2_deferred_barbell_tracks": [],
+        "barbell_t5_max_tte_days": 30.5,
+        "barbell_crypto_convex_max_tte_days": 14.5,
+        "graduated_track_fast_fail_max_drawdown_usd": 10.0,
+        "graduated_track_fast_fail_max_consecutive_losses": 3,
+        "enable_graduated_early_tp_recycling": False,
+        "graduated_early_tp_min_roi": 0.40,
+        "graduated_early_tp_min_gain_px": 0.08,
+        "graduated_early_tp_fair_edge_margin": 0.02,
+        "graduated_early_tp_near_par_bid": 0.92,
+        "graduated_early_tp_quote_ttl_sec": 600.0,
     },
     "shadow_governance": {
         "enable_btc_5m_sniper_shadow": False,
@@ -684,6 +722,26 @@ def _deep_merge_validated(defaults: Dict[str, Any], raw: Dict[str, Any]) -> Dict
         raise ValueError("riskless_boxes.r1_min_p_model_fillable must be in [0.950, 0.999]")
     if not (1.0 <= float(b_cfg.get("r1_max_daily_loss_usd", 7.50)) <= 250.0):
         raise ValueError("riskless_boxes.r1_max_daily_loss_usd must be in [1.0, 250.0]")
+    if b_cfg.get("b2_max_per_asset_direction_usd") is not None and not (
+        0.0 <= float(b_cfg.get("b2_max_per_asset_direction_usd", 0.0)) <= 100.0
+    ):
+        raise ValueError("riskless_boxes.b2_max_per_asset_direction_usd must be in [0.0, 100.0]")
+    if b_cfg.get("b2_max_same_direction_crypto_usd") is not None and not (
+        0.0 <= float(b_cfg.get("b2_max_same_direction_crypto_usd", 0.0)) <= 200.0
+    ):
+        raise ValueError("riskless_boxes.b2_max_same_direction_crypto_usd must be in [0.0, 200.0]")
+    if b_cfg.get("r1_anti_wipeout_max_nav_pct") is not None and not (
+        0.0 <= float(b_cfg.get("r1_anti_wipeout_max_nav_pct", 0.0)) <= 0.05
+    ):
+        raise ValueError("riskless_boxes.r1_anti_wipeout_max_nav_pct must be in [0.0, 0.05]")
+    if b_cfg.get("r1_anti_wipeout_hard_clip_usd") is not None and not (
+        0.0 <= float(b_cfg.get("r1_anti_wipeout_hard_clip_usd", 0.0)) <= 500.0
+    ):
+        raise ValueError("riskless_boxes.r1_anti_wipeout_hard_clip_usd must be in [0.0, 500.0]")
+    if b_cfg.get("bond1_subjective_max_per_market_usd") is not None and not (
+        0.0 <= float(b_cfg.get("bond1_subjective_max_per_market_usd", 0.0)) <= 1000.0
+    ):
+        raise ValueError("riskless_boxes.bond1_subjective_max_per_market_usd must be in [0.0, 1000.0]")
     if not (1 <= int(b_cfg.get("mkr_lock1_max_concurrent_slots", 12)) <= 40):
         raise ValueError("riskless_boxes.mkr_lock1_max_concurrent_slots must be in [1, 40]")
     if not (4 <= int(b_cfg.get("sll_maker_max_concurrent_slots", 22)) <= 48):
@@ -741,6 +799,16 @@ def _deep_merge_validated(defaults: Dict[str, Any], raw: Dict[str, Any]) -> Dict
         raise ValueError("riskless_boxes.v10_bounded_floor_maker_min_edge_bps must be in [5.0, 100.0]")
     if not (64 <= int(b_cfg.get("dormant_ws_rescan_max_tokens", 1200)) <= 2400):
         raise ValueError("riskless_boxes.dormant_ws_rescan_max_tokens must be in [64, 2400]")
+    if b_cfg.get("bond1_free_cash_pct_recovery") is not None and not (
+        0.50 <= float(b_cfg.get("bond1_free_cash_pct_recovery", 0.90)) <= 0.95
+    ):
+        raise ValueError("riskless_boxes.bond1_free_cash_pct_recovery must be in [0.50, 0.95]")
+    if b_cfg.get("bridged_zero_fee_cap_usd_recovery") is not None and not (
+        20.0 <= float(b_cfg.get("bridged_zero_fee_cap_usd_recovery", 120.0)) <= 500.0
+    ):
+        raise ValueError("riskless_boxes.bridged_zero_fee_cap_usd_recovery must be in [20.0, 500.0]")
+    if not (300.0 <= float(b_cfg.get("dormant_fast_rescan_max_age_sec", 5400.0)) <= 14400.0):
+        raise ValueError("riskless_boxes.dormant_fast_rescan_max_age_sec must be in [300.0, 14400.0]")
     if not (64 <= int(b_cfg.get("alpha124_ws_watch_max_tokens", 1000)) <= 1500):
         raise ValueError("riskless_boxes.alpha124_ws_watch_max_tokens must be in [64, 1500]")
     if not (10 <= int(b_cfg.get("relayer_daily_entry_cap", 75)) <= 92):
@@ -831,10 +899,12 @@ def _deep_merge_validated(defaults: Dict[str, Any], raw: Dict[str, Any]) -> Dict
         raise ValueError("riskless_boxes.domain_b_rebate_maker_max_daily_losses must be in [1, 10]")
     if not (0.005 <= float(b_cfg.get("barbell_canary_max_nav_pct", 0.030)) <= 0.10):
         raise ValueError("riskless_boxes.barbell_canary_max_nav_pct must be in [0.005, 0.10]")
-    if not (0.02 <= float(b_cfg.get("barbell_max_open_nav_pct", 0.150)) <= 0.45):
-        raise ValueError("riskless_boxes.barbell_max_open_nav_pct must be in [0.02, 0.45]")
-    if not (1 <= int(b_cfg.get("barbell_max_open_slots", 4)) <= 12):
-        raise ValueError("riskless_boxes.barbell_max_open_slots must be in [1, 12]")
+    if not (0.02 <= float(b_cfg.get("barbell_max_open_nav_pct", 0.150)) <= 0.70):
+        raise ValueError("riskless_boxes.barbell_max_open_nav_pct must be in [0.02, 0.70]")
+    if not (1 <= int(b_cfg.get("barbell_max_open_slots", 4)) <= 16):
+        raise ValueError("riskless_boxes.barbell_max_open_slots must be in [1, 16]")
+    if not (1 <= int(b_cfg.get("barbell_max_resting_quotes", 8)) <= 20):
+        raise ValueError("riskless_boxes.barbell_max_resting_quotes must be in [1, 20]")
     if not (0.005 <= float(b_cfg.get("directional_canary_max_nav_pct", 0.030)) <= 0.10):
         raise ValueError("riskless_boxes.directional_canary_max_nav_pct must be in [0.005, 0.10]")
     if not (0.02 <= float(b_cfg.get("directional_max_open_nav_pct", 0.150)) <= 0.45):
@@ -849,10 +919,59 @@ def _deep_merge_validated(defaults: Dict[str, Any], raw: Dict[str, Any]) -> Dict
         raise ValueError("riskless_boxes.graduated_tournament_max_daily_losses_per_sleeve must be in [1, 10]")
     if not (10.0 <= float(b_cfg.get("graduated_tournament_signal_max_age_sec", 90.0)) <= 600.0):
         raise ValueError("riskless_boxes.graduated_tournament_signal_max_age_sec must be in [10.0, 600.0]")
+    if not (0.0 <= float(b_cfg.get("non_r0_max_per_factor_direction_usd", 0.0)) <= 1000.0):
+        raise ValueError("riskless_boxes.non_r0_max_per_factor_direction_usd must be in [0.0, 1000.0]")
+    if not (0.0 <= float(b_cfg.get("non_r0_max_per_factor_direction_nav_pct", 0.0)) <= 0.50):
+        raise ValueError("riskless_boxes.non_r0_max_per_factor_direction_nav_pct must be in [0.0, 0.50]")
+    if not (0.0 <= float(b_cfg.get("non_r0_max_total_open_exposure_usd", 0.0)) <= 5000.0):
+        raise ValueError("riskless_boxes.non_r0_max_total_open_exposure_usd must be in [0.0, 5000.0]")
+    if not (0.0 <= float(b_cfg.get("non_r0_max_total_open_exposure_nav_pct", 0.0)) <= 0.80):
+        raise ValueError("riskless_boxes.non_r0_max_total_open_exposure_nav_pct must be in [0.0, 0.80]")
+    if not (0.0 <= float(b_cfg.get("non_r0_max_per_macro_factor_usd", 0.0)) <= 2000.0):
+        raise ValueError("riskless_boxes.non_r0_max_per_macro_factor_usd must be in [0.0, 2000.0]")
+    if not (1.00 <= float(b_cfg.get("s2_negrisk_presplit_yes_min_ask_sum", 1.045)) <= 1.50):
+        raise ValueError("riskless_boxes.s2_negrisk_presplit_yes_min_ask_sum must be in [1.00, 1.50]")
+    if not (0.95 <= float(b_cfg.get("s2_negrisk_presplit_yes_min_bid_sum", 1.015)) <= 1.50):
+        raise ValueError("riskless_boxes.s2_negrisk_presplit_yes_min_bid_sum must be in [0.95, 1.50]")
+    if not (1.0 <= float(b_cfg.get("s2_negrisk_presplit_yes_max_clip_usd", 15.0)) <= 500.0):
+        raise ValueError("riskless_boxes.s2_negrisk_presplit_yes_max_clip_usd must be in [1.0, 500.0]")
+    if not (1.0 <= float(b_cfg.get("barbell_t5_max_tte_days", 30.5)) <= 90.0):
+        raise ValueError("riskless_boxes.barbell_t5_max_tte_days must be in [1.0, 90.0]")
+    if not (1.0 <= float(b_cfg.get("barbell_crypto_convex_max_tte_days", 14.5)) <= 30.5):
+        raise ValueError("riskless_boxes.barbell_crypto_convex_max_tte_days must be in [1.0, 30.5]")
+    if not (1.0 <= float(b_cfg.get("graduated_track_fast_fail_max_drawdown_usd", 10.0)) <= 250.0):
+        raise ValueError("riskless_boxes.graduated_track_fast_fail_max_drawdown_usd must be in [1.0, 250.0]")
+    if not (1 <= int(b_cfg.get("graduated_track_fast_fail_max_consecutive_losses", 3)) <= 10):
+        raise ValueError("riskless_boxes.graduated_track_fast_fail_max_consecutive_losses must be in [1, 10]")
+    if not (0.10 <= float(b_cfg.get("graduated_early_tp_min_roi", 0.40)) <= 3.00):
+        raise ValueError("riskless_boxes.graduated_early_tp_min_roi must be in [0.10, 3.00]")
+    if not (0.02 <= float(b_cfg.get("graduated_early_tp_min_gain_px", 0.08)) <= 0.50):
+        raise ValueError("riskless_boxes.graduated_early_tp_min_gain_px must be in [0.02, 0.50]")
+    if not (0.005 <= float(b_cfg.get("graduated_early_tp_fair_edge_margin", 0.02)) <= 0.20):
+        raise ValueError("riskless_boxes.graduated_early_tp_fair_edge_margin must be in [0.005, 0.20]")
+    if not (0.80 <= float(b_cfg.get("graduated_early_tp_near_par_bid", 0.92)) <= 0.99):
+        raise ValueError("riskless_boxes.graduated_early_tp_near_par_bid must be in [0.80, 0.99]")
+    if not (60.0 <= float(b_cfg.get("graduated_early_tp_quote_ttl_sec", 600.0)) <= 3600.0):
+        raise ValueError("riskless_boxes.graduated_early_tp_quote_ttl_sec must be in [60.0, 3600.0]")
+    if not (1 <= int(b_cfg.get("barbell_t5b_max_resting_quotes", 6)) <= 16):
+        raise ValueError("riskless_boxes.barbell_t5b_max_resting_quotes must be in [1, 16]")
+    if not (0.01 <= float(b_cfg.get("barbell_t5b_weather_max_nav_pct", 0.035)) <= 0.10):
+        raise ValueError("riskless_boxes.barbell_t5b_weather_max_nav_pct must be in [0.01, 0.10]")
+    for _t5b_se_k in (
+        "barbell_t5b_sports_max_nav_pct",
+        "barbell_t5b_macro_max_nav_pct",
+        "barbell_t5b_props_max_nav_pct",
+    ):
+        if not (0.005 <= float(b_cfg.get(_t5b_se_k, 0.030)) <= 0.08):
+            raise ValueError(f"riskless_boxes.{_t5b_se_k} must be in [0.005, 0.08]")
+    if not (1 <= int(b_cfg.get("graduated_max_weather_positions_per_city_day", 1)) <= 6):
+        raise ValueError("riskless_boxes.graduated_max_weather_positions_per_city_day must be in [1, 6]")
     for _bk_bool in (
         "allow_graduated_v14_bleed_shield_domain_a_promotion",
         "enable_barbell_graduated_live",
         "enable_directional_graduated_live",
+        "enable_s2_negrisk_presplit_yes_live",
+        "enable_graduated_early_tp_recycling",
         "v8_lp_2a_enable_tight_qmin_offset",
         "v8_lp_2a_enable_calm_in_spread_step_in",
         "v8_lp_2a_enable_quad_recenter",

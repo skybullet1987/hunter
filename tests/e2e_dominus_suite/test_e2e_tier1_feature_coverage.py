@@ -408,7 +408,11 @@ class Tier1FeatureCoverageTests(E2ENetworkIsolatedTestCase):
                     },
                 },
             )
-            rb_cfg = load_repo_json("config/polymarket_strategy_and_risk.json").get("riskless_boxes") or {}
+            rb_cfg = dict(load_repo_json("config/polymarket_strategy_and_risk.json").get("riskless_boxes") or {})
+            rb_cfg["non_r0_max_per_factor_direction_usd"] = 0.0
+            rb_cfg["non_r0_max_per_factor_direction_nav_pct"] = 0.0
+            rb_cfg["non_r0_max_total_open_exposure_usd"] = 0.0
+            rb_cfg["non_r0_max_total_open_exposure_nav_pct"] = 0.0
             veto = sc.evaluate_r1_and_faml_daily_loss_breaker(
                 hv, rb_cfg, sleeve="SP2_NBA_ENDGAME_LOCK", include_open_risk=True, candidate_notional_usd=5.0,
             )

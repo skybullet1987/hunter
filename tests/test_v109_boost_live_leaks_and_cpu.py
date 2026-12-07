@@ -1526,7 +1526,7 @@ class TestV109BoostLiveLeaksAndCpu(unittest.TestCase):
 
         cfg = json.loads(Path("config/polymarket_strategy_and_risk.json").read_text(encoding="utf-8"))
         val = _deep_merge_validated(DEFAULT_HOLISTIC_CONFIG, cfg)
-        self.assertEqual(int(val["riskless_boxes"]["dormant_ws_rescan_max_tokens"]), 400)
+        self.assertEqual(int(val["riskless_boxes"]["dormant_ws_rescan_max_tokens"]), 600)
         self.assertEqual(int(val["riskless_boxes"]["alpha124_ws_watch_max_tokens"]), 450)
         with self.assertRaises(ValueError):
             _deep_merge_validated(DEFAULT_HOLISTIC_CONFIG, {"riskless_boxes": {"alpha124_ws_watch_max_tokens": 32}})

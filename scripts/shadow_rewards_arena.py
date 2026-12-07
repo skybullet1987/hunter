@@ -65,6 +65,7 @@ from src.polymarket_research.v8_profit_maximization_engines import (
     compute_polymarket_q_min,
     compute_polymarket_quadratic_spread_score,
     decide_lp2a_post_fill_inventory_action,
+    evaluate_lp2a_catalyst_pull_window,
     evaluate_lp2a_inventory_bleed_shield,
     evaluate_lp_reward_and_rebate_market,
     is_domain_a_jump_market,
@@ -108,6 +109,7 @@ LP_PORTFOLIO_IDS: Tuple[str, ...] = (
     "25_DUAL_DUTY_LP2B_TAIL",
     "26_COMBINED_LP_STACK",
     "27_A7_ZERO_BLEED_SHIELD",
+    "28_A8_WIDE_5C_CATALYST_PULLER",
 )
 RECENTER_PORTFOLIO_IDS = frozenset({
     "13_Q2_BEHIND_L1_RECENTER",
@@ -121,14 +123,20 @@ RECENTER_PORTFOLIO_IDS = frozenset({
     "25_DUAL_DUTY_LP2B_TAIL",
     "26_COMBINED_LP_STACK",
     "27_A7_ZERO_BLEED_SHIELD",
+    "28_A8_WIDE_5C_CATALYST_PULLER",
 })
 PASSIVE_RECOVERY_PORTFOLIO_IDS = frozenset({
     "20_A3_PASSIVE_MERGE_RECOVERY",
     "26_COMBINED_LP_STACK",
     "27_A7_ZERO_BLEED_SHIELD",
+    "28_A8_WIDE_5C_CATALYST_PULLER",
 })
 VACUUM_SAFE_PORTFOLIO_IDS = frozenset({
     "27_A7_ZERO_BLEED_SHIELD",
+    "28_A8_WIDE_5C_CATALYST_PULLER",
+})
+CATALYST_PULLER_PORTFOLIO_IDS = frozenset({
+    "28_A8_WIDE_5C_CATALYST_PULLER",
 })
 S7_PORTFOLIO_ID = "11_S7_MAKER_REBATES"
 Q3_PORTFOLIO_ID = "15_Q3_EDGE_REBATE_MAKER"
@@ -1270,6 +1278,124 @@ def build_lp_candidate_zero_bleed_shield(
     return best_cand
 
 
+def build_lp_candidate_wide_5c_catalyst_puller(
+    meta: Mapping[str, Any],
+    yb: V8NormalizedBook,
+    nb: V8NormalizedBook,
+    ltp_y: Optional[float],
+    now_ts: float,
+    *,
+    tag: str = "A8_WIDE_5C_CATALYST_PULLER",
+) -> Optional[Dict[str, Any]]:
+    """
+    Track `28_A8_WIDE_5C_CATALYST_PULLER` candidate builder (`PCL-063`, strictly SHADOW-ONLY):
+      Tests whether wide-band (`v >= 5.0c`) + `0.00`/`0.01`-fee calm pools + strict `2..3`-tick
+      behind-L1 quoting (NEVER `k=0` L1-join and NEVER `1`-tick behind) + scheduled macro/expiry/
+      intraday-vol catalyst quote-pulling can cut Finland adverse-selection bleed below `<40%`
+      of gross rewards before ever risking live capital.
+    """
+    if safe_float(meta.get("rewards_max_spread_cents")) < 5.0 - 1e-6:
+        return None
+    if safe_float(meta.get("daily_pool_usd")) < 20.0 - 1e-6:
+        return None
+    if is_domain_a_jump_market(meta.get("question", ""), meta.get("slug", ""), meta.get("description", "")):
+        return None
+    fspec = _fee_spec_from_meta(meta)
+    # Strictly restrict to 0.00 / 0.01-fee calm categories (never 0.05 sports/elections/finance/BTC-5m!)
+    if bool(fspec.fees_enabled) and safe_float(fspec.rate) > 0.015 + 1e-9:
+        return None
+    should_pull, _ = evaluate_lp2a_catalyst_pull_window(
+        str(meta.get("question") or ""),
+        str(meta.get("slug") or ""),
+        str(meta.get("description") or ""),
+        now_ts=now_ts,
+        end_ts=meta.get("end_ts"),
+        game_start_ts=meta.get("game_start_ts"),
+        one_hour_price_change=meta.get("one_hour_price_change"),
+        one_day_price_change=meta.get("one_day_price_change"),
+    )
+    if should_pull:
+        return None
+
+    v24 = safe_float(meta.get("volume_24hr"))
+    v1w = safe_float(meta.get("volume_1wk")) if meta.get("volume_1wk") is not None else None
+    liq = safe_float(meta.get("liquidity_usd"))
+    d1h = meta.get("one_hour_price_change")
+    d1d = meta.get("one_day_price_change")
+    d1w = meta.get("one_week_price_change")
+    neg_r = bool(meta.get("neg_risk", False))
+    _, _, cl_key = classify_lp2a_catalyst_and_cluster(
+        str(meta.get("question") or ""),
+        str(meta.get("slug") or ""),
+        strict_calm_mode=True,
+        block_weather_markets=True,
+        description=str(meta.get("description") or ""),
+    )
+
+    v_band = safe_float(meta.get("rewards_max_spread_cents")) / 100.0
+    best_cand: Optional[Dict[str, Any]] = None
+    best_score = -1e18
+    # Strictly deep behind-L1 (2..3 ticks behind L1; zero L1-join, zero 1-tick front exposure)
+    for beh in (2, 3):
+        cand = build_lp_candidate_dual_buy(
+            meta, yb, nb, ltp_y, now_ts,
+            tag=f"{tag}_B{beh}",
+            behind_l1=beh,
+            allow_99_dead=False,
+            min_mid=0.18,
+            max_mid=0.82,
+            min_pool=20.0,
+            min_wall_3c=400.0,
+            use_adj_mid=True,
+            use_tightened_ub=True,
+        )
+        if cand is None:
+            continue
+        m_ref = safe_float(cand.get("midpoint"))
+        by_p = safe_float(cand.get("bid_yes_px"))
+        bn_p = safe_float(cand.get("bid_no_px"))
+        dist_y = abs(m_ref - by_p)
+        dist_n = abs((1.0 - bn_p) - m_ref)
+        # Guarantee genuine >= 2.0c distance from midpoint while staying cleanly inside (v - 0.5c)
+        if min(dist_y, dist_n) < 0.020 - 1e-6 or max(dist_y, dist_n) > (v_band - 0.005) + 1e-6:
+            continue
+        q_chk = float(max(5, int(cand.get("min_shares") or 20)))
+        ok_bs, _, bs_met = evaluate_lp2a_inventory_bleed_shield(
+            yb,
+            nb,
+            bid_yes_px=by_p,
+            bid_no_px=bn_p,
+            shares=q_chk,
+            fee_spec=fspec,
+            neg_risk=neg_r,
+            volume_24hr=v24,
+            volume_1wk=v1w,
+            market_liquidity_usd=liq,
+            one_hour_price_change=(safe_float(d1h) if d1h is not None else None),
+            one_day_price_change=(safe_float(d1d) if d1d is not None else None),
+            one_week_price_change=(safe_float(d1w) if d1w is not None else None),
+            max_1h_price_change=0.010,
+            max_1d_price_change=0.020,
+            is_l1_join=False,
+            for_entry=True,
+        )
+        if not ok_bs:
+            continue
+        pool_d = safe_float(cand.get("eff_daily_pool_usd"), safe_float(cand.get("daily_pool_usd")))
+        k_eff = max(1.0, safe_float(cand.get("k_eff"), 100.0))
+        gross_est = pool_d * (q_chk / (k_eff + q_chk))
+        scr_est = safe_float(cand.get("p_fill_scratch")) * abs(safe_float(cand.get("worst_1leg_ps"))) * q_chk
+        net_est = gross_est - scr_est
+        if net_est > best_score:
+            best_score = net_est
+            cand["entry_ahead_shares"] = float(bs_met.get("min_ahead_sh", 0.0))
+            cand["shield_days"] = float(bs_met.get("shield_days", 0.0))
+            cand["max_sweep_4x_drop"] = float(bs_met.get("max_sweep_4x_drop", 0.0))
+            cand["cluster_key"] = str(cl_key or "")
+            best_cand = cand
+    return best_cand
+
+
 def build_lp_candidate_cheap_single_sided(
     meta: Mapping[str, Any],
     yb: V8NormalizedBook,
@@ -2217,6 +2343,7 @@ class ShadowRewardsArena:
             "prefill_shock_cancels": 0,
             "cliff_cancels": 0,
             "weather_blackout_cancels": 0,
+            "catalyst_pull_cancels": 0,
             "ws_outage_cancels": 0,
             "quad_recenters": 0,
             "dynamic_upsizes": 0,
@@ -2654,6 +2781,7 @@ class ShadowRewardsArena:
         cand_a5_clean_s4b: List[Dict[str, Any]] = []
         cand_a6_offpeak_l1: List[Dict[str, Any]] = []
         cand_a7_zero_bleed: List[Dict[str, Any]] = []
+        cand_a8_wide_5c: List[Dict[str, Any]] = []
         cand_25_dual_duty: List[Dict[str, Any]] = []
         offpeak_active = is_offpeak_or_weekend_utc(now_ts)
 
@@ -2722,6 +2850,9 @@ class ShadowRewardsArena:
                 c_a7 = build_lp_candidate_zero_bleed_shield(meta, yb, nb, ltp_y, now_ts)
                 if c_a7:
                     cand_a7_zero_bleed.append(c_a7)
+                c_a8 = build_lp_candidate_wide_5c_catalyst_puller(meta, yb, nb, ltp_y, now_ts)
+                if c_a8:
+                    cand_a8_wide_5c.append(c_a8)
 
             c3 = build_lp_candidate_cheap_single_sided(
                 meta, yb, nb, ltp_y, now_ts, tag="S1_CHEAP_1SIDED", behind_l1=1, max_shares_cap=55,
@@ -2820,6 +2951,7 @@ class ShadowRewardsArena:
                 slot_usd,
             ),
             ("27_A7_ZERO_BLEED_SHIELD", cand_a7_zero_bleed, base_slots, slot_usd),
+            ("28_A8_WIDE_5C_CATALYST_PULLER", cand_a8_wide_5c, base_slots, slot_usd),
         ]
 
         for pid, raw_cands, m_slots, eff_slot_u in portfolio_specs:
@@ -3838,11 +3970,20 @@ class ShadowRewardsArena:
         )
         if is_sell:
             pnl = round((fill_px - safe_float(sl.get("basis_px"), 0.996)) * q + reb, 6)
+            self._book_realized_lp_pnl(p_st, pnl, now_ts, is_2leg=False)
+            p_st["active_slots"].pop(mid, None)
+            p_st["cooldown_until"][mid] = now_ts + 900.0
         else:
-            pnl = round((1.0 - fill_px) * q + reb, 6)
-        self._book_realized_lp_pnl(p_st, pnl, now_ts, is_2leg=False)
-        p_st["active_slots"].pop(mid, None)
-        p_st["cooldown_until"][mid] = now_ts + 900.0
+            # Avoid look-ahead bias: do NOT realize `$1.00` payout on a passive BUY before resolution!
+            # Realize only earned maker rebate now and hold inventory until market settlement/exit.
+            pnl = round(reb, 6)
+            if reb > 0.0:
+                self._book_realized_lp_pnl(p_st, pnl, now_ts, is_2leg=False)
+            sl["filled_buy_px"] = float(fill_px)
+            sl["basis_px"] = float(fill_px)
+            sl["lp2b_holding_to_resolution"] = True
+            sl["filled_buy_ts"] = float(now_ts)
+            p_st["cooldown_until"][mid] = now_ts + 900.0
         self._append_jsonl(self.events_path, {
             "ts": round(now_ts, 3), "type": "LP2B_FILL", "portfolio_id": pid,
             "market_id": mid, "is_sell": is_sell, "shares": q, "fill_px": fill_px, "pnl_usd": pnl, "reason": reason,
@@ -4515,6 +4656,25 @@ class ShadowRewardsArena:
                     p_st["weather_blackout_cancels"] = int(p_st.get("weather_blackout_cancels", 0)) + 1
                     cancels += 1
                     continue
+                # 0B. PCL-063 Scheduled macro/expiry/pre-event/intraday-vol catalyst quote-puller (`28_A8`)
+                if pid in CATALYST_PULLER_PORTFOLIO_IDS:
+                    _meta_cp = self.metas.get(mid, {})
+                    _pull_cp, _ = evaluate_lp2a_catalyst_pull_window(
+                        str(_meta_cp.get("question") or sl.get("question") or ""),
+                        str(_meta_cp.get("slug") or ""),
+                        str(_meta_cp.get("description") or ""),
+                        now_ts=now_f,
+                        end_ts=_meta_cp.get("end_ts"),
+                        game_start_ts=_meta_cp.get("game_start_ts"),
+                        one_hour_price_change=_meta_cp.get("one_hour_price_change"),
+                        one_day_price_change=_meta_cp.get("one_day_price_change"),
+                    )
+                    if _pull_cp:
+                        del active[mid]
+                        p_st["catalyst_pull_cancels"] = int(p_st.get("catalyst_pull_cancels", 0)) + 1
+                        p_st["cooldown_until"][mid] = now_f + 300.0
+                        cancels += 1
+                        continue
                 st_y = self.books.get(sl["yes_token"])
                 st_n = self.books.get(sl["no_token"])
                 if st_y is None or st_n is None:
@@ -4867,9 +5027,9 @@ class ShadowRewardsArena:
                 f"| `{pid}` | `{n_sl}` (`${al_u:.0f}`) | `{p.get('minutes_scored', 0)}` | `${gr:.4f}` | `${sc:+.4f}` | `${rr_net:.2f}/d` | **`${cal_rr:+.2f}/d` (`{cal_pct:+.2f}%`)** | {d_str} | `{p['fills_1leg']}/{p['fills_2leg_merge']}` | `{canc}` | `{rec_up}` | `${max_l:.2f}` | {gate} |"
             )
 
-        # Passive-merge recovery diagnostic line for 20_A3, 26_COMBINED, and 27_A7_ZERO_BLEED_SHIELD
+        # Passive-merge recovery diagnostic line for 20_A3, 26_COMBINED, 27_A7, and 28_A8
         rec_notes = []
-        for rpid in ("20_A3_PASSIVE_MERGE_RECOVERY", "26_COMBINED_LP_STACK", "27_A7_ZERO_BLEED_SHIELD"):
+        for rpid in ("20_A3_PASSIVE_MERGE_RECOVERY", "26_COMBINED_LP_STACK", "27_A7_ZERO_BLEED_SHIELD", "28_A8_WIDE_5C_CATALYST_PULLER"):
             rp = self.state["portfolios"][rpid]
             rec_notes.append(
                 f"`{rpid}`: opened=`{rp.get('passive_recoveries_opened',0)}` open=`{len(rp.get('passive_recoveries') or {})}` "
@@ -4988,6 +5148,7 @@ class ShadowRewardsArena:
             ("17_A2_Q2_ULTRA_DEAD_L1", "Current Domain A `17_A2_Q2_ULTRA_DEAD_L1` Active Virtual Slots"),
             ("26_COMBINED_LP_STACK", "Current Engine 1 `26_COMBINED_LP_STACK` Active Virtual Slots"),
             ("27_A7_ZERO_BLEED_SHIELD", "Current Domain A `27_A7_ZERO_BLEED_SHIELD` Active Virtual Slots"),
+            ("28_A8_WIDE_5C_CATALYST_PULLER", "Current Domain A `28_A8_WIDE_5C_CATALYST_PULLER` Active Virtual Slots"),
         ), start=4):
             fs_slots = sorted(
                 self.state["portfolios"][slot_pid]["active_slots"].values(),

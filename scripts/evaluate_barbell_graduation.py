@@ -73,9 +73,35 @@ except Exception:  # pragma: no cover - defensive fallback for standalone execut
     )
 
 try:
-    from scripts.barbell_shadow_arena import S4A_RETIRED_STRUCTURAL
+    from scripts.barbell_shadow_arena import PAUSED_LIVE_SHADOW_TRACKS, S4A_RETIRED_STRUCTURAL
 except Exception:  # pragma: no cover - defensive fallback
     S4A_RETIRED_STRUCTURAL = True
+    PAUSED_LIVE_SHADOW_TRACKS = frozenset({
+        "S1_INPLAY_DELAY_MM",
+        "S2_NEGRISK_PRESPLIT_YES",
+        "S3_IPO_ANCHORED_FIRST_PRICER",
+        "S4A_DISPUTED_COMPLETE_SET_MERGE",
+        "T2D_MENTIONS_AND_HAWKES_COUNTS",
+        "T2G_ALTCOIN_CONSERVATIVE_VOL_NO",
+        "T3A_HRRR_WEATHER_NO",
+        "T3A_GLOBAL_ENSEMBLE_WEATHER_NO",
+        "T3B_P4_PREMATURE_UMA_PANIC",
+        "T3C_SIBLING_LIQUIDITY_VACUUM",
+        "T4B_STRIKE_LADDER_CONVEXITY_RV",
+        "T4D_FAVORITE_LONGSHOT_BIAS_NO",
+        "T4E_SPORTS_HEAVY_FAV_MAKER",
+        "T4F_LIVE_SCOREBOARD_WINPROB",
+        "T4H_KALSHI_ORACLE_LAG",
+    })
+
+try:
+    from src.polymarket_research.r0_shadow_tournament_models import (
+        R0_TOURNAMENT_TRACK_IDS,
+        R0_TRACK_REQUIRED_FEEDS,
+    )
+except Exception:  # pragma: no cover - defensive fallback
+    R0_TOURNAMENT_TRACK_IDS = ()
+    R0_TRACK_REQUIRED_FEEDS = {}
 
 try:
     from src.polymarket_research.sleeve_registry import BARBELL_TRACK_TO_LIVE_SLEEVE
@@ -478,6 +504,187 @@ TRACK_SPECS: Dict[str, Dict[str, Any]] = {
         "retired_structural": False,
         "required_feeds": ("core",),
     },
+    "T6A_SOCCER_DIXON_COLES_3WAY_TREE_RV": {
+        "tier": "Tier-6 RV",
+        "min_clusters": 20,
+        "sample_unit": "clusters",
+        "min_pf": DEFAULT_MIN_PROFIT_FACTOR,
+        "require_bss": True,
+        "min_bss": DEFAULT_MIN_BSS_R2,
+        "require_zero_losses": False,
+        "retired_structural": False,
+        "required_feeds": ("core",),
+    },
+    "T6B_TOUCH_BARRIER_SURFACE_AND_TERM_RV": {
+        "tier": "Tier-6 RV",
+        "min_clusters": 20,
+        "sample_unit": "clusters",
+        "min_pf": DEFAULT_MIN_PROFIT_FACTOR,
+        "require_bss": True,
+        "min_bss": DEFAULT_MIN_BSS_R2,
+        "require_zero_losses": False,
+        "retired_structural": False,
+        "required_feeds": ("core",),
+    },
+    "T6C_ORNN_COMPUTE_LADDER_AND_TERM_RV": {
+        "tier": "Tier-6 RV",
+        "min_clusters": 20,
+        "sample_unit": "clusters",
+        "min_pf": DEFAULT_MIN_PROFIT_FACTOR,
+        "require_bss": True,
+        "min_bss": DEFAULT_MIN_BSS_R2,
+        "require_zero_losses": False,
+        "retired_structural": False,
+        "required_feeds": ("core",),
+    },
+    "T6D_US_SPORTS_ML_SPREAD_TRIANGLE_RV": {
+        "tier": "Tier-6 RV",
+        "min_clusters": 20,
+        "sample_unit": "clusters",
+        "min_pf": DEFAULT_MIN_PROFIT_FACTOR,
+        "require_bss": True,
+        "min_bss": DEFAULT_MIN_BSS_R2,
+        "require_zero_losses": False,
+        "retired_structural": False,
+        "required_feeds": ("core",),
+    },
+    "T6E_PARTITION_CDF_PROBIT_SPLINE_RV": {
+        "tier": "Tier-6 RV",
+        "min_clusters": 20,
+        "sample_unit": "clusters",
+        "min_pf": DEFAULT_MIN_PROFIT_FACTOR,
+        "require_bss": True,
+        "min_bss": DEFAULT_MIN_BSS_R2,
+        "require_zero_losses": False,
+        "retired_structural": False,
+        "required_feeds": ("core",),
+    },
+    "T7A_ESPORTS_LIVE_MAP1_AND_SERIES_TRIANGLE_RV": {
+        "tier": "Tier-7 RV",
+        "min_clusters": 20,
+        "sample_unit": "clusters",
+        "min_pf": DEFAULT_MIN_PROFIT_FACTOR,
+        "require_bss": True,
+        "min_bss": DEFAULT_MIN_BSS_R2,
+        "require_zero_losses": False,
+        "retired_structural": False,
+        "required_feeds": ("core",),
+    },
+    "T7B_SPORTS_HALFTIME_AND_TEAM_TOTAL_TREE_RV": {
+        "tier": "Tier-7 RV",
+        "min_clusters": 20,
+        "sample_unit": "clusters",
+        "min_pf": DEFAULT_MIN_PROFIT_FACTOR,
+        "require_bss": True,
+        "min_bss": DEFAULT_MIN_BSS_R2,
+        "require_zero_losses": False,
+        "retired_structural": False,
+        "required_feeds": ("core",),
+    },
+    "T7C_KALSHI_EXTENDED_PROPS_1H_AND_EU_SOCCER_ORACLE": {
+        "tier": "Tier-7 RV",
+        "min_clusters": 20,
+        "sample_unit": "clusters",
+        "min_pf": DEFAULT_MIN_PROFIT_FACTOR,
+        "require_bss": True,
+        "min_bss": DEFAULT_MIN_BSS_R2,
+        "require_zero_losses": False,
+        "retired_structural": False,
+        "required_feeds": ("core",),
+    },
+    "T7D_SURVIVAL_HAZARD_AND_FDV_SURFACE_RV": {
+        "tier": "Tier-7 RV",
+        "min_clusters": 20,
+        "sample_unit": "clusters",
+        "min_pf": DEFAULT_MIN_PROFIT_FACTOR,
+        "require_bss": True,
+        "min_bss": DEFAULT_MIN_BSS_R2,
+        "require_zero_losses": False,
+        "retired_structural": False,
+        "required_feeds": ("core",),
+    },
+    "T7E_CRYPTO_UPDOWN_INTRADAY_DRIFT_AND_PARTITION_RV": {
+        "tier": "Tier-7 RV",
+        "min_clusters": 20,
+        "sample_unit": "clusters",
+        "min_pf": DEFAULT_MIN_PROFIT_FACTOR,
+        "require_bss": True,
+        "min_bss": DEFAULT_MIN_BSS_R2,
+        "require_zero_losses": False,
+        "retired_structural": False,
+        "required_feeds": ("core", "deribit"),
+    },
+    "T7F_CROSS_ASSET_BTC_CALIBRATED_CRYPTO_SURFACE_RV": {
+        "tier": "Tier-7 RV",
+        "min_clusters": 20,
+        "sample_unit": "clusters",
+        "min_pf": DEFAULT_MIN_PROFIT_FACTOR,
+        "require_bss": True,
+        "min_bss": DEFAULT_MIN_BSS_R2,
+        "require_zero_losses": False,
+        "retired_structural": False,
+        "required_feeds": ("core", "deribit"),
+    },
+    # PCL-091 Wave-7 Uncorrelated Kalshi Extended & Tennis Tree Shadow Expansion (4 tracks)
+    "T8A_KALSHI_EXTENDED_ESPORTS_ORACLE": {
+        "tier": "Tier-8 RV",
+        "min_clusters": 20,
+        "sample_unit": "clusters",
+        "min_pf": DEFAULT_MIN_PROFIT_FACTOR,
+        "require_bss": True,
+        "min_bss": DEFAULT_MIN_BSS_R2,
+        "require_zero_losses": False,
+        "retired_structural": False,
+        "required_feeds": ("core",),
+    },
+    "T8B_KALSHI_TENNIS_SHARP_ORACLE": {
+        "tier": "Tier-8 RV",
+        "min_clusters": 20,
+        "sample_unit": "clusters",
+        "min_pf": DEFAULT_MIN_PROFIT_FACTOR,
+        "require_bss": True,
+        "min_bss": DEFAULT_MIN_BSS_R2,
+        "require_zero_losses": False,
+        "retired_structural": False,
+        "required_feeds": ("core",),
+    },
+    "T8C_KALSHI_EU_SOCCER_EXTENDED_AND_3WAY_ORACLE": {
+        "tier": "Tier-8 RV",
+        "min_clusters": 20,
+        "sample_unit": "clusters",
+        "min_pf": DEFAULT_MIN_PROFIT_FACTOR,
+        "require_bss": True,
+        "min_bss": DEFAULT_MIN_BSS_R2,
+        "require_zero_losses": False,
+        "retired_structural": False,
+        "required_feeds": ("core",),
+    },
+    "T8D_TENNIS_HANDICAP_BO5_AND_POSTSET1_TREE_RV": {
+        "tier": "Tier-8 RV",
+        "min_clusters": 20,
+        "sample_unit": "clusters",
+        "min_pf": DEFAULT_MIN_PROFIT_FACTOR,
+        "require_bss": True,
+        "min_bss": DEFAULT_MIN_BSS_R2,
+        "require_zero_losses": False,
+        "retired_structural": False,
+        "required_feeds": ("core",),
+    },
+    # PCL-077 Wave-6 + PCL-091 Wave-7 Pure-R0 Riskless Arbitrage Shadow Expansion (35 tracks)
+    **{
+        _r0_tid: {
+            "tier": "Tier-1 R0",
+            "min_clusters": S4A_GRAD_MIN_EVENTS,
+            "sample_unit": "clusters",
+            "min_pf": DEFAULT_MIN_PROFIT_FACTOR,
+            "require_bss": False,
+            "min_bss": 0.0,
+            "require_zero_losses": True,
+            "retired_structural": False,
+            "required_feeds": R0_TRACK_REQUIRED_FEEDS.get(_r0_tid, ("core",)),
+        }
+        for _r0_tid in R0_TOURNAMENT_TRACK_IDS
+    },
 }
 
 _LEGACY_CRYPTO_CLUSTER_RE = re.compile(r"^CRYPTO_IV:([A-Za-z0-9]+):(\d+)$")
@@ -832,6 +1039,21 @@ def evaluate_feed_health(
     hrrr_stations = _si(fh_map.get("hrrr_stations"), 0)
     reward_pools = _si(fh_map.get("reward_pools"), 0)
 
+    raw_paused = fh_map.get("paused_tracks")
+    if raw_paused is None:
+        raw_paused = state.get("paused_tracks")
+    if isinstance(raw_paused, Sequence) and not isinstance(raw_paused, (str, bytes)):
+        paused_set = {str(x).strip() for x in raw_paused if str(x).strip()} & set(PAUSED_LIVE_SHADOW_TRACKS)
+    else:
+        paused_set = set(PAUSED_LIVE_SHADOW_TRACKS)
+
+    active_required_feeds = {"core"}
+    for _tid, _sp in TRACK_SPECS.items():
+        if _tid in paused_set or bool(_sp.get("retired_structural")):
+            continue
+        for _fk in (_sp.get("required_feeds") or ()):
+            active_required_feeds.add(str(_fk))
+
     feeds_ok = {
         "core": len(core_issues) == 0,
         "espn": espn_games > 0,
@@ -840,6 +1062,7 @@ def evaluate_feed_health(
         "hrrr": hrrr_stations > 0,
         "reward_pools": reward_pools > 0,
     }
+    pruned_feeds = sorted(fk for fk in feeds_ok.keys() if fk not in active_required_feeds)
     feed_issues = {
         "core": list(core_issues),
         "espn": [] if feeds_ok["espn"] else ["ESPN_GAMES_ZERO"],
@@ -848,9 +1071,10 @@ def evaluate_feed_health(
         "hrrr": [] if feeds_ok["hrrr"] else ["HRRR_STATIONS_ZERO"],
         "reward_pools": [] if feeds_ok["reward_pools"] else ["REWARD_POOLS_ZERO"],
     }
+    active_feeds_ok = all(feeds_ok[fk] for fk in sorted(active_required_feeds) if fk in feeds_ok)
 
     return {
-        "ok": all(feeds_ok.values()),
+        "ok": active_feeds_ok,
         "core_ok": feeds_ok["core"],
         "stale": stale,
         "updated_age_sec": updated_age_sec,
@@ -860,6 +1084,9 @@ def evaluate_feed_health(
         "books_fetched": books_fetched,
         "books_requested": books_req,
         "feeds_ok": feeds_ok,
+        "active_required_feeds": sorted(active_required_feeds),
+        "pruned_feeds": pruned_feeds,
+        "paused_tracks": sorted(paused_set),
         "feed_issues": feed_issues,
         "raw": dict(fh_map),
     }
@@ -1197,10 +1424,14 @@ def evaluate_track(
     else:
         gate_bss_status = "PASS" if bss >= float(spec["min_bss"]) else "FAIL"
 
-    # Feed health gate for this track's required feeds
+    # Feed health gate for this track's required feeds (skipping pruned feeds ONLY for canonical paused tracks)
     track_feed_issues: List[str] = []
     f_issues_map = feed_eval.get("feed_issues") if isinstance(feed_eval.get("feed_issues"), Mapping) else {}
+    _paused_fh = set(feed_eval.get("paused_tracks") or ()) & set(PAUSED_LIVE_SHADOW_TRACKS)
+    _pruned_fh = set(feed_eval.get("pruned_feeds") or ())
     for fk in spec["required_feeds"]:
+        if (track_id in PAUSED_LIVE_SHADOW_TRACKS) and (track_id in _paused_fh) and (str(fk) in _pruned_fh):
+            continue
         for iss in f_issues_map.get(fk, ()):
             if iss not in track_feed_issues:
                 track_feed_issues.append(str(iss))

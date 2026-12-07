@@ -1,6 +1,6 @@
 # Hyperliquid RV — Mainnet Pre-Flight Readiness & Capital Feasibility Checklist
 
-- **Generated (UTC):** `2026-12-02T15:51:55.296660+00:00` | **Mainnet `/exchange` Calls:** `0` (strictly read-only)
+- **Generated (UTC):** `2026-12-04T04:22:15.401419+00:00` | **Mainnet `/exchange` Calls:** `0` (strictly read-only)
 - **Target Account:** `0x9703B71686219D34869e8FB89a93263f9e0d50A5` | **Live Mainnet Balance:** `$8.80 USDC` | **Testnet Balance:** `$604.88 USDC`
 - **Overall Pre-Flight Verdict:** **`HOLD_SHADOW_AND_FUNDING`**
 
@@ -11,10 +11,10 @@
 | `G1_MAINNET_SAFETY_LOCK` | Config Mainnet Read-Only Safety Lock Active | **`PASS`** | live_trading_enabled=False, mainnet.read_only=True |
 | `G2_MAINNET_EXCHANGE_SPECS` | Live Mainnet Perp Specs & API Connectivity | **`PASS`** | Loaded 235 live Mainnet perp specs cleanly (read-only /info) |
 | `G3_TESTNET_ACCOUNT_FLAT` | Testnet Account Verified Clean & Flat | **`PASS`** | Testnet equity=$604.88, open_pos=0, open_orders=0 |
-| `G4_SHADOW_DAEMON_ZERO_ERRORS` | Live Mainnet Shadow Engines Zero Runtime Errors | **`PASS`** | Engine 1 bars=182, Engine 2 frames=21,464,937, combined_errors=0 |
-| `G5_MICROSTRUCTURE_TELEMETRY` | Live Mainnet Microstructure SQLite Depth (>= 1M rows) | **`PASS`** | Recorded 1,572,987 live Mainnet L2/Ctx/1mTrade rows (optimal Alo TTL=60s) |
-| `G6_LIVE_SHADOW_PNL_POSITIVE` | Live Mainnet Shadow Realized PnL Positive | **`PASS`** | Combined realized=$+186.1009 across 15 closed trades (WS maker share=62.5%) |
-| `G7_LIVE_CASCADE_SAMPLE_SIZE` | Live Mainnet Cascade Sample Size (>= 10 live cascades recommended) | **`HOLD_BUILDING_SAMPLE`** | 6/10 closed live Mainnet cascades (Engine 1: 2, Engine 2: 4) |
+| `G4_SHADOW_DAEMON_ZERO_ERRORS` | Live Mainnet Shadow Engines Zero Runtime Errors | **`FAIL`** | Engine 1 bars=219, Engine 2 frames=26,777,001, combined_errors=1 |
+| `G5_MICROSTRUCTURE_TELEMETRY` | Live Mainnet Microstructure SQLite Depth (>= 1M rows) | **`PASS`** | Recorded 1,865,194 live Mainnet L2/Ctx/1mTrade rows (optimal Alo TTL=60s) |
+| `G6_LIVE_SHADOW_PNL_POSITIVE` | Live Mainnet Shadow Realized PnL Positive | **`HOLD`** | Combined realized=$-309.5746 across 20 closed trades (WS maker share=71.4%) |
+| `G7_LIVE_CASCADE_SAMPLE_SIZE` | Live Mainnet Cascade Sample Size (>= 10 live cascades recommended) | **`PASS`** | 11/10 closed live Mainnet cascades (Engine 1: 4, Engine 2: 7) |
 | `G8_MAINNET_WALLET_CAPITAL` | Mainnet Account Funded >= $100 Min Pilot Capital | **`BLOCKED_NEEDS_FUNDING`** | Account 0x9703B716...50A5 holds $8.80 USDC (unifiedAccount; min $100-$300 required) |
 | `G9_MAINNET_API_KEY_ENV` | Withdrawal-Disabled Mainnet API Wallet Env Configured | **`BLOCKED_NOT_CONFIGURED`** | HL_MAINNET_ACCOUNT_ADDRESS=False, HL_MAINNET_SECRET_KEY=False (never stored in repo) |
 | `G10_UNIFIED_COORDINATOR_READY` | Single-Account Engine 1+2 Coordinator & Kill-Switch Module Ready | **`PASS`** | Process-locked margin budget, coin-conflict guard, exchange reconciler, and auto-halt kill-switch verified |

@@ -20,6 +20,7 @@ Supports all scheduled systemd cadences, event-driven wakeups, status dashboards
 from __future__ import annotations
 
 import argparse
+import gc
 import json
 import os
 import py_compile
@@ -83,6 +84,29 @@ def _ensure_systemd_user_env() -> None:
         os.environ.setdefault("DBUS_SESSION_BUS_ADDRESS", f"unix:path=/run/user/{uid}/bus")
 
 
+def _update_r5_journal_nonblocking(director: PAADirector, *, cadence: str, note: str = "") -> Optional[Dict[str, Any]]:
+    try:
+        if (director.paa_dir / "PAA_MASTER_STOP").exists():
+            return None
+        from src.paa_os.profit_orchestrator import DominusProfitOrchestrator
+
+        dir_paa_p = Path(director.paa_dir).resolve()
+        pipe_root_p = PIPELINE_ROOT.resolve()
+        is_isolated_paa = not dir_paa_p.is_relative_to(pipe_root_p)
+        orch_kw: Dict[str, Any] = {"db": director.db, "autonomy_cfg": director.cfg}
+        if is_isolated_paa:
+            orch_kw["autonomy_dir"] = dir_paa_p / "autonomy"
+            orch_kw["data_dir"] = Path(director.data_dir)
+        return DominusProfitOrchestrator(PIPELINE_ROOT, **orch_kw).update_operational_research_journal(
+            cadence=cadence,
+            sync_remote=False,
+            note=note,
+            non_blocking_lock=True,
+        )
+    except Exception:
+        return None
+
+
 def cmd_director_cycle(args: argparse.Namespace) -> int:
     _ensure_systemd_user_env()
     director = PAADirector()
@@ -91,6 +115,11 @@ def cmd_director_cycle(args: argparse.Namespace) -> int:
         allow_headless_ai=not args.no_ai,
         run_proactive_research_if_idle=not args.no_proactive_research,
         live_rpc_check=args.live_rpc,
+    )
+    _update_r5_journal_nonblocking(
+        director,
+        cadence="15m_director",
+        note=f"Director 15m cycle status={out.get('status', 'OK')}.",
     )
     print(json.dumps(out, indent=2, default=str))
     return 0
@@ -108,6 +137,7 @@ def cmd_monitor_cycle(args: argparse.Namespace) -> int:
         auto_recover_safe=not args.no_recover,
         check_network=not args.offline,
     )
+    gc.collect()
     # Refresh dashboard snapshot lightly so external observers always see fresh 1m telemetry
     PAADirector(db=db, autonomy_cfg=cfg).generate_dashboard_and_report()
     print(json.dumps(out, indent=2, default=str))
@@ -227,6 +257,11 @@ def cmd_hourly_opt(args: argparse.Namespace) -> int:
     _atomic_write_json(director.paa_dir / "hourly_optimization_summary.json", summary)
     director.db.record_heartbeat("paa_hourly_opt", status="OK", details=summary)
     director.generate_dashboard_and_report()
+    _update_r5_journal_nonblocking(
+        director,
+        cadence="1h_hourly_opt",
+        note=f"Hourly opt realized=${fin.get('verified_realized_net_pnl_usd', 0.0):+.2f}, p95={p95_ms:.1f}ms.",
+    )
     print(json.dumps(summary, indent=2, default=str))
     return 0
 
@@ -442,6 +477,11 @@ def cmd_daily_report(args: argparse.Namespace) -> int:
     ]
     (rep_dir / f"daily_profit_report_{day_str}.md").write_text("\n".join(md) + "\n", encoding="utf-8")
     director.db.record_heartbeat("paa_daily_report", status="OK", details={"report_date_utc": day_str})
+    _update_r5_journal_nonblocking(
+        director,
+        cadence="24h_daily_report",
+        note=f"Daily report ({day_str}) NAV(MTB)=${vf.get('nav_mark_to_bid_usd', 0.0):.2f}.",
+    )
     print(json.dumps(report_payload, indent=2, default=str))
     return 0
 
@@ -482,6 +522,11 @@ def cmd_weekly_review(args: argparse.Namespace) -> int:
     }
     _atomic_write_json(rep_dir / f"weekly_architecture_review_{day_str}.json", payload)
     director.db.record_heartbeat("paa_weekly_review", status="OK", details={"promoted": wfo_out.get("promoted_candidates", [])})
+    _update_r5_journal_nonblocking(
+        director,
+        cadence="7d_weekly_review",
+        note=f"Weekly WFO/CPCV governance review ({day_str}).",
+    )
     print(json.dumps({"status": "OK", "review_date_utc": day_str, "wfo": wfo_out}, indent=2, default=str))
     return 0
 
@@ -1072,6 +1117,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_ast = sub.add_parser("autonomy-status", help="Inspect ops/autonomy/ persistent mission state, lock & top EV backlog")
     p_ast.set_defaults(func=cmd_autonomy_status)
 
+    p_jrn = sub.add_parser("journal-update", help="Update R5 persistent ops/autonomy/OPERATIONAL_RESEARCH_JOURNAL.md & JSON state")
+    p_jrn.add_argument("--cadence", default="manual", help="Cadence tag (e.g. 15m_director, 1h_hourly_opt, 6h_eval, 24h_daily_report, 7d_weekly_review, manual)")
+    p_jrn.add_argument("--sync-remote", action="store_true", help="Read-only SSH snapshot from kraken-finland before rendering journal")
+    p_jrn.add_argument("--note", default="", help="Journal entry summary note")
+    p_jrn.set_defaults(func=cmd_journal_update)
+
     return p
 
 
@@ -1096,6 +1147,24 @@ def cmd_autonomy_status(args: argparse.Namespace) -> int:
     orch = DominusProfitOrchestrator(PIPELINE_ROOT)
     print(json.dumps(orch.get_status(), indent=2, default=str))
     return 0
+
+
+def cmd_journal_update(args: argparse.Namespace) -> int:
+    _ensure_systemd_user_env()
+    from src.paa_os.profit_orchestrator import ConcurrentOrchestratorLockError, DominusProfitOrchestrator
+
+    orch = DominusProfitOrchestrator(PIPELINE_ROOT)
+    try:
+        out = orch.update_operational_research_journal(
+            cadence=str(getattr(args, "cadence", "manual") or "manual"),
+            sync_remote=bool(getattr(args, "sync_remote", False)),
+            note=str(getattr(args, "note", "") or ""),
+        )
+        print(json.dumps(out, indent=2, default=str))
+        return 0
+    except ConcurrentOrchestratorLockError as exc:
+        print(json.dumps({"status": "LOCKED_CONCURRENT_RUN_SKIPPED", "reason": str(exc)}, indent=2))
+        return 3
 
 
 def main() -> int:

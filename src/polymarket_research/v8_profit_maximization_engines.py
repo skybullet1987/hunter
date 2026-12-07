@@ -45,6 +45,7 @@ Implements 6 mathematically verified `v8` profit-maximization engines:
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
+from datetime import datetime, timezone
 import heapq
 import math
 import re
@@ -1889,6 +1890,124 @@ def evaluate_lp2a_inventory_bleed_shield(
         return False, f"LP2A_BLEED_SHIELD_AIR_POCKET_SWEEP:{max_swp:.4f}>{_eff_max_swp:.4f}", metrics
 
     return True, "OK", metrics
+
+
+_LP2A_MACRO_CATALYST_PATTERNS: Tuple[str, ...] = (
+    r"\bfed\b",
+    r"\bfomc\b",
+    r"\bpowell\b",
+    r"\brate cut\b",
+    r"\brate hike\b",
+    r"\binterest rate\b",
+    r"\bcpi\b",
+    r"\binflation\b",
+    r"\bpce\b",
+    r"\bppi\b",
+    r"\bgdp\b",
+    r"\bpayroll\b",
+    r"\bnonfarm\b",
+    r"\bunemployment\b",
+    r"\bjobs report\b",
+    r"\bjobless\b",
+    r"\brecession\b",
+    r"\btariff\b",
+    r"\bbitcoin\b",
+    r"\bbtc\b",
+    r"\bethereum\b",
+    r"\beth\b",
+    r"\bsolana\b",
+    r"\bcrypto\b",
+    r"\bs&p\b",
+    r"\bnasdaq\b",
+    r"\btreasury\b",
+    r"\byield\b",
+    r"\beconom",
+    r"\btrump\b",
+    r"\bwhite house\b",
+    r"\bcongress\b",
+    r"\bsenate\b",
+    r"\bshutdown\b",
+)
+_LP2A_MACRO_CATALYST_RE = re.compile("|".join(_LP2A_MACRO_CATALYST_PATTERNS), re.IGNORECASE)
+# Scheduled US macro release centers in minutes-since-00:00 UTC (covers both EDT and EST):
+#   12:30 / 13:30 UTC = 08:30 AM ET (CPI, NFP, PPI, GDP, Retail Sales, Jobless Claims)
+#   14:00 / 15:00 UTC = 10:00 AM ET (ISM, JOLTS, Consumer Sentiment)
+#   18:00 / 19:00 UTC = 02:00 PM ET (FOMC statement & press conference)
+_LP2A_SCHEDULED_MACRO_CENTERS_MIN_UTC: Tuple[int, ...] = (
+    12 * 60 + 30,
+    13 * 60 + 30,
+    14 * 60,
+    15 * 60,
+    18 * 60,
+    19 * 60,
+)
+
+
+def evaluate_lp2a_catalyst_pull_window(
+    question: str,
+    slug: str = "",
+    description: str = "",
+    *,
+    now_ts: float,
+    end_ts: Optional[float] = None,
+    game_start_ts: Optional[float] = None,
+    one_hour_price_change: Optional[float] = None,
+    one_day_price_change: Optional[float] = None,
+    expiry_blackout_sec: float = 86400.0,
+    pre_event_blackout_sec: float = 900.0,
+    macro_half_window_min: int = 20,
+    max_1h_vol_pull: float = 0.010,
+    max_1d_vol_pull: float = 0.020,
+) -> Tuple[bool, str]:
+    """
+    Canonical `PCL-063` Wide-Band (`v >= 5.0c`) `LP_2A` Scheduled Catalyst & Intraday-Vol Quote Puller.
+
+    Returns `(should_pull, reason)`:
+      1. `FINAL_24H_EXPIRY_BLACKOUT`: market expires within `expiry_blackout_sec` (`24h`) or past expiry.
+      2. `PRE_EVENT_START_15M_BLACKOUT`: scheduled `game_start_ts` / event start within `pre_event_blackout_sec` (`15m`),
+         or event already underway (`-4h <= start - now <= 15m`).
+      3. `INTRADAY_VOL_SPIKE_PULL_*`: `|1h change| >= 1.0c` or `|1d change| >= 2.0c` so quotes pull BEFORE
+         news-driven flow sweeps through the behind-L1 protective wall.
+      4. `SCHEDULED_MACRO_BLACKOUT`: Mon-Fri `+/-20m` around 08:30/10:00/14:00 ET (both EDT & EST UTC offsets)
+         on macro/economics/Fed/crypto/finance/US-policy sensitive markets.
+    """
+    now_f = _safe_finite_float(now_ts, 0.0)
+    if end_ts is not None and not isinstance(end_ts, bool):
+        end_f = _safe_finite_float(end_ts, 0.0)
+        if end_f > 0.0:
+            rem_end = end_f - now_f
+            if rem_end <= float(expiry_blackout_sec):
+                return True, f"FINAL_24H_EXPIRY_BLACKOUT:{rem_end/3600.0:.2f}h"
+
+    if game_start_ts is not None and not isinstance(game_start_ts, bool):
+        gs_f = _safe_finite_float(game_start_ts, 0.0)
+        if gs_f > 0.0:
+            rem_gs = gs_f - now_f
+            if -14400.0 <= rem_gs <= float(pre_event_blackout_sec):
+                return True, f"PRE_EVENT_START_15M_BLACKOUT:{rem_gs/60.0:.1f}m"
+
+    if one_hour_price_change is not None and not isinstance(one_hour_price_change, bool):
+        d1h = abs(_safe_finite_float(one_hour_price_change, 0.0))
+        if d1h >= float(max_1h_vol_pull) - 1e-9:
+            return True, f"INTRADAY_VOL_SPIKE_PULL_1H:{d1h:.4f}"
+
+    if one_day_price_change is not None and not isinstance(one_day_price_change, bool):
+        d1d = abs(_safe_finite_float(one_day_price_change, 0.0))
+        if d1d >= float(max_1d_vol_pull) - 1e-9:
+            return True, f"INTRADAY_VOL_SPIKE_PULL_1D:{d1d:.4f}"
+
+    if now_f > 0.0:
+        dt = datetime.fromtimestamp(now_f, tz=timezone.utc)
+        if dt.weekday() < 5:
+            blob = f"{question or ''} {slug or ''} {description or ''}"
+            if _LP2A_MACRO_CATALYST_RE.search(blob):
+                cur_min = dt.hour * 60 + dt.minute
+                hw = max(1, int(macro_half_window_min))
+                for ctr in _LP2A_SCHEDULED_MACRO_CENTERS_MIN_UTC:
+                    if abs(cur_min - ctr) <= hw:
+                        return True, f"SCHEDULED_MACRO_BLACKOUT:{ctr//60:02d}:{ctr%60:02d}UTC"
+
+    return False, "OK"
 
 
 def decide_lp2a_post_fill_inventory_action(

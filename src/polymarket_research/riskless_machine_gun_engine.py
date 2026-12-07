@@ -847,28 +847,75 @@ def quantize_negrisk_convert_fok_buy_legs(
     if sh_base < 5:
         return None, None, None, "INVALID_NR_CONVERT_LEGS_OR_SHARES"
 
-    def _is_clob_2dec_exact(sz: float, px: float) -> bool:
+    def _tick_decimals(tk_val: Optional[float], px_fallback: float) -> int:
+        if tk_val is not None and float(tk_val) > 0.0:
+            tk_f = float(tk_val)
+            if tk_f >= 0.1 - 1e-9:
+                return 1
+            if tk_f >= 0.01 - 1e-9:
+                return 2
+            if tk_f >= 0.001 - 1e-9:
+                return 3
+            return 4
+        p_1e4 = int(round(float(px_fallback) * 10000.0))
+        if p_1e4 % 100 == 0:
+            return 2
+        if p_1e4 % 10 == 0:
+            return 3
+        return 4
+
+    def _leg_tick_step(lg: Dict[str, Any]) -> Tuple[float, int]:
+        raw_tk = lg.get("tick_size")
+        if raw_tk is not None:
+            try:
+                tk_f = float(raw_tk)
+                if tk_f > 0.0:
+                    return tk_f, _tick_decimals(tk_f, float(lg.get("px", 0.0) or 0.0))
+            except (TypeError, ValueError):
+                pass
+        px_v = float(lg.get("px", 0.0) or 0.0)
+        p_1e4 = int(round(px_v * 10000.0))
+        if p_1e4 % 100 == 0:
+            return 0.01, 2
+        return 0.001, 3
+
+    def _snap_px_to_tick(px_val: float, tk_step: float, px_dec: int) -> float:
+        if tk_step <= 0.0:
+            return round(float(px_val), px_dec)
+        snapped = math.ceil((float(px_val) / tk_step) - 1e-12) * tk_step
+        return round(min(1.0 - tk_step, max(tk_step, snapped)), px_dec)
+
+    def _is_clob_2dec_exact(sz: float, px: float, px_dec: Optional[int] = None) -> bool:
         if sz < 5.0 - 1e-9 or px <= 0.0:
             return False
+        px_ob = round(float(px), px_dec) if px_dec is not None else float(px)
+        if abs(float(px) - px_ob) > 1e-9:
+            return False
         sc = int(round(float(sz) * 100.0))
-        p_1e4 = int(round(float(px) * 10000.0))
-        return sc >= 500 and (sc * p_1e4) % 10000 == 0
+        p_1e4 = int(round(px_ob * 10000.0))
+        return sc >= 500 and (sc % 25) == 0 and (sc * p_1e4) % 10000 == 0
 
     def _recalc_leg(lg: Dict[str, Any], px_new: float, net_sh: float, gross_override: Optional[float] = None) -> Dict[str, Any]:
+        tk_step, px_dec = _leg_tick_step(lg)
+        px_eff = _snap_px_to_tick(float(px_new), tk_step, px_dec)
         fr_i = float(lg.get("fee_rate", 0.0) or 0.0)
         fe_i = float(lg.get("fee_exponent", 1.0) or 1.0)
-        fee_ps = fr_i * ((px_new * (1.0 - px_new)) ** fe_i) if fr_i > 0.0 else 0.0
-        h_i = min(0.25, max(0.0, fee_ps / max(px_new, 1e-6))) if fr_i > 0.0 else 0.0
+        ord_ver_i = int(lg.get("order_version") or 2)
+        fee_ps = fr_i * ((px_eff * (1.0 - px_eff)) ** fe_i) if fr_i > 0.0 else 0.0
+        # Exchange V3 charges fees in PUSD (no token share haircut), whereas legacy V2 deducts shares on BUY.
+        h_i = 0.0 if ord_ver_i == 3 else (min(0.25, max(0.0, fee_ps / max(px_eff, 1e-6))) if fr_i > 0.0 else 0.0)
         if gross_override is not None:
             gross_sh = float(gross_override)
         elif h_i > 0.0:
             raw_g = float(net_sh) / max(1.0 - h_i, 1e-6)
-            gross_sh = quantize_fok_buy_leg_size(raw_g, px_new, round_up=True, prefer_integer_on_cent_tick=True)
+            gross_sh = quantize_fok_buy_leg_size(raw_g, px_eff, round_up=True, prefer_integer_on_cent_tick=True)
         else:
             gross_sh = float(net_sh)
         return {
             **lg,
-            "px": round(float(px_new), 4),
+            "px": px_eff,
+            "tick_size": tk_step,
+            "tick_decimals": px_dec,
             "fee_ps": fee_ps,
             "share_haircut": h_i,
             "gross_shares_req": round(float(gross_sh), 2),
@@ -879,14 +926,24 @@ def quantize_negrisk_convert_fok_buy_legs(
             return False, 0.0
         w_cost = 0.0
         for x in legs_try:
-            if not _is_clob_2dec_exact(float(x["gross_shares_req"]), float(x["px"])):
+            _, px_dec_x = _leg_tick_step(x)
+            if not _is_clob_2dec_exact(float(x["gross_shares_req"]), float(x["px"]), px_dec=px_dec_x):
                 return False, 0.0
-            w_cost += (float(x["gross_shares_req"]) * float(x["px"])) / max(float(net_sh), 1e-6)
+            pusd_fee_x = float(x.get("fee_ps", 0.0) or 0.0) if int(x.get("order_version") or 2) == 3 else 0.0
+            w_cost += (float(x["gross_shares_req"]) * (float(x["px"]) + pusd_fee_x)) / max(float(net_sh), 1e-6)
         if w_cost > float(max_no_cost_per_share) + 1e-6:
             return False, w_cost
         if is_verified_m1 and w_cost >= (float(eff_mult) - 0.001):
             return False, w_cost
         return True, w_cost
+
+    # Pre-snap all input prices onto their authoritative tick_size grid BEFORE step/LCM math so
+    # OrderBuilder's round_normal(price, round_config.price) can NEVER alter a price after quantization.
+    snapped_input_legs: List[Dict[str, Any]] = []
+    for lg0 in prep_legs:
+        tk0, dec0 = _leg_tick_step(lg0)
+        snapped_input_legs.append(_recalc_leg(lg0, _snap_px_to_tick(float(lg0["px"]), tk0, dec0), float(sh_base), float(lg0.get("gross_shares_req") or sh_base)))
+    prep_legs = snapped_input_legs
 
     all_zero_fee = all(float(x.get("share_haircut", 0.0) or 0.0) <= 1e-12 for x in prep_legs)
     if all_zero_fee:
@@ -911,8 +968,8 @@ def quantize_negrisk_convert_fok_buy_legs(
                 return float(sh_aligned), out_legs, w_cost, None
 
         # Small lot (5..9 sh) with sub-cent ticks where lcm_step > sh_base (e.g. px=0.987, sh=7):
-        # Try stepping ONLY offending sub-cent leg limit price(s) up to the nearest feasible
-        # 0.001/0.01 grid point that enables sh_aligned >= 5 strictly inside max_no_cost_per_share.
+        # Step ONLY offending leg limit price(s) along each leg's OWN valid tick grid (`tk_step`)
+        # strictly inside max_no_cost_per_share so OrderBuilder never rounds price off-grid.
         best_sol: Optional[Tuple[float, int, float, List[Dict[str, Any]]]] = None
         for target_step in (1, 2, 5):
             cand_sh = (sh_base // target_step) * target_step
@@ -921,14 +978,15 @@ def quantize_negrisk_convert_fok_buy_legs(
             cand_pxs: List[float] = []
             extra_cost = 0.0
             feasible = True
-            for px0 in base_pxs:
+            for lg_b, px0 in zip(prep_legs, base_pxs):
+                tk_b, dec_b = _leg_tick_step(lg_b)
                 if (cand_sh * int(round(px0 * 10000.0))) % 100 == 0:
                     cand_pxs.append(px0)
                     continue
                 found_px: Optional[float] = None
-                for d_milli in range(1, 10):
-                    px_try = round(px0 + d_milli * 0.001, 4)
-                    if px_try > 0.999 + 1e-9:
+                for d_tk in range(1, 11):
+                    px_try = round(px0 + d_tk * tk_b, dec_b)
+                    if px_try > (1.0 - tk_b) + 1e-9:
                         break
                     if (cand_sh * int(round(px_try * 10000.0))) % 100 == 0:
                         found_px = px_try
@@ -948,18 +1006,92 @@ def quantize_negrisk_convert_fok_buy_legs(
                     best_sol = (key_t[0], key_t[1], w_cost, out_legs)
         if best_sol is not None:
             return float(-best_sol[1]), best_sol[3], best_sol[2], None
+        # Fallback sweep across all integer share lots & wider tick increments (handles 0.0001 ticks / sh=6,7,9)
+        for cand_sh in range(sh_base, max(4, sh_base - 30) - 1, -1):
+            if cand_sh < 5:
+                break
+            cand_pxs_fb: List[float] = []
+            extra_cost_fb = 0.0
+            feasible_fb = True
+            for lg_b, px0 in zip(prep_legs, base_pxs):
+                tk_b, dec_b = _leg_tick_step(lg_b)
+                if (cand_sh * int(round(px0 * 10000.0))) % 100 == 0:
+                    cand_pxs_fb.append(px0)
+                    continue
+                found_px_fb: Optional[float] = None
+                for d_tk in range(1, 26):
+                    px_try = round(px0 + d_tk * tk_b, dec_b)
+                    if px_try > (1.0 - tk_b) + 1e-9:
+                        break
+                    if (cand_sh * int(round(px_try * 10000.0))) % 100 == 0:
+                        found_px_fb = px_try
+                        break
+                if found_px_fb is None:
+                    feasible_fb = False
+                    break
+                extra_cost_fb += found_px_fb - px0
+                cand_pxs_fb.append(found_px_fb)
+            if not feasible_fb:
+                continue
+            out_legs_fb = [_recalc_leg(x, px_c, float(cand_sh), float(cand_sh)) for x, px_c in zip(prep_legs, cand_pxs_fb)]
+            ok_fb, w_cost_fb = _check_caps(out_legs_fb, float(cand_sh))
+            if ok_fb:
+                key_t_fb = (round(extra_cost_fb, 6), -cand_sh)
+                if best_sol is None or key_t_fb < (best_sol[0], best_sol[1]):
+                    best_sol = (key_t_fb[0], key_t_fb[1], w_cost_fb, out_legs_fb)
+        if best_sol is not None:
+            return float(-best_sol[1]), best_sol[3], best_sol[2], None
         return None, None, None, (
             f"NR_CONVERT_PRECISION_QUANTIZATION_UNFEASIBLE (sh={sh_base}, pxs={[round(p, 4) for p in base_pxs]})"
         )
 
     # Fee-bearing path: quantize each leg's gross shares upward via quantize_fok_buy_leg_size
-    # and walk net sh downward if needed so every leg is <=2-decimal USD exact within cap.
+    # using the leg's already tick-snapped price so OrderBuilder is guaranteed <=2-decimal USD exact.
     for net_try in range(sh_base, 4, -1):
         out_legs = [_recalc_leg(x, float(x["px"]), float(net_try)) for x in prep_legs]
         ok, w_cost = _check_caps(out_legs, float(net_try))
         if ok:
             return float(net_try), out_legs, w_cost, None
     return None, None, None, f"NR_CONVERT_PRECISION_QUANTIZATION_UNFEASIBLE (sh={sh_base})"
+
+
+def quantize_negrisk_convert_fok_sell_leg(raw_shares: float, price: float, *, min_shares: float = 5.0) -> float:
+    """
+    Quantizes a NegRisk convert FOK/FAK SELL leg share size so Polymarket CLOB's
+    `makerAmount = size` (<= 2 decimals, IEEE-754 exact `round_down(size, 2)`) and
+    `takerAmount = size * price` (<= 4 decimals, preferring <= 2 decimals within 0.10sh)
+    are satisfied without triggering `invalid amounts`.
+    """
+    sh_f = float(raw_shares or 0.0)
+    px_f = float(price or 0.0)
+    if sh_f < float(min_shares) - 1e-9 or px_f <= 0.0:
+        return 0.0
+    max_c = int(math.floor(sh_f * 100.0 + 1e-9))
+    min_c = max(1, int(math.ceil(float(min_shares) * 100.0 - 1e-9)))
+    if max_c < min_c:
+        return 0.0
+    p_1e4 = max(1, int(round(px_f * 10000.0)))
+    best_4d: Optional[int] = None
+    best_2d: Optional[int] = None
+    for sc in range(max_c, max(min_c - 1, max_c - 200), -1):
+        sz_cand = round(sc / 100.0, 2)
+        if int(math.floor(sz_cand * 100.0)) != sc:
+            continue
+        prod = sc * p_1e4
+        if prod % 10000 == 0 and best_2d is None:
+            best_2d = sc
+        if prod % 100 == 0 and best_4d is None:
+            best_4d = sc
+        if best_2d is not None and (max_c - best_2d) <= 10:
+            return round(best_2d / 100.0, 2)
+        if best_4d is not None and best_2d is not None:
+            break
+    if best_4d is not None:
+        return round(best_4d / 100.0, 2)
+    if best_2d is not None:
+        return round(best_2d / 100.0, 2)
+    int_sh = float(int(math.floor(sh_f + 1e-9)))
+    return int_sh if int_sh >= float(min_shares) - 1e-9 else 0.0
 
 
 def execute_negrisk_subset_convert_arb_impl(
@@ -1022,15 +1154,43 @@ def execute_negrisk_subset_convert_arb_impl(
 
     prep_legs: List[Dict[str, Any]] = []
     worst_cost_ps = 0.0
+    _get_ov_nr_pre = getattr(executor, "get_token_order_version", None)
+    _get_tk_nr_pre = getattr(executor, "get_token_tick_size", None)
     for lg in m_legs:
         tok_i = str(lg["token_id"])
-        px_i = executor.quantize_order_price(float(lg["limit_price"]), tok_i, rounding=ROUND_CEILING)
+        raw_lim_i = float(lg["limit_price"])
+        tk_i_val: Optional[float] = None
+        if callable(_get_tk_nr_pre):
+            try:
+                _tk_res = _get_tk_nr_pre(tok_i, price_hint=raw_lim_i)
+            except TypeError:
+                try:
+                    _tk_res = _get_tk_nr_pre(tok_i)
+                except Exception:
+                    _tk_res = None
+            except Exception:
+                _tk_res = None
+            try:
+                if _tk_res is not None and float(_tk_res) > 0.0:
+                    tk_i_val = float(_tk_res)
+            except (TypeError, ValueError):
+                tk_i_val = None
+        px_i = executor.quantize_order_price(raw_lim_i, tok_i, rounding=ROUND_CEILING)
+        if tk_i_val is not None and tk_i_val > 0.0:
+            _dec_i = 1 if tk_i_val >= 0.1 - 1e-9 else (2 if tk_i_val >= 0.01 - 1e-9 else (3 if tk_i_val >= 0.001 - 1e-9 else 4))
+            px_i = round(min(1.0 - tk_i_val, max(tk_i_val, math.ceil((px_i / tk_i_val) - 1e-12) * tk_i_val)), _dec_i)
+        _raw_lg_ov = lg.get("order_version")
+        if _raw_lg_ov in (2, 3, "2", "3"):
+            ver_i_pre = 3 if int(_raw_lg_ov) == 3 else 2
+        else:
+            ver_i_pre = int(_get_ov_nr_pre(tok_i)) if callable(_get_ov_nr_pre) else 2
         fr_i = float(lg.get("fee_rate", 0.0) or 0.0)
         fe_i = float(lg.get("fee_exponent", 1.0) or 1.0)
         fee_ps = fr_i * ((px_i * (1.0 - px_i)) ** fe_i) if fr_i > 0.0 else 0.0
-        h_i = min(0.25, max(0.0, fee_ps / max(px_i, 1e-6))) if fr_i > 0.0 else 0.0
+        h_i = 0.0 if ver_i_pre == 3 else (min(0.25, max(0.0, fee_ps / max(px_i, 1e-6))) if fr_i > 0.0 else 0.0)
         gross_sh_i = float(math.ceil((sh_int / max(1.0 - h_i, 1e-6)) * 100.0 - 1e-9) / 100.0) if h_i > 0.0 else float(sh_int)
-        worst_cost_ps += (gross_sh_i * px_i) / max(sh_int, 1e-6)
+        pusd_fee_i = fee_ps if ver_i_pre == 3 else 0.0
+        worst_cost_ps += (gross_sh_i * (px_i + pusd_fee_i)) / max(sh_int, 1e-6)
         prep_legs.append({
             "token_id": tok_i,
             "market_id": str(lg.get("market_id") or ""),
@@ -1038,6 +1198,8 @@ def execute_negrisk_subset_convert_arb_impl(
             "question_index": int(lg["question_index"]),
             "label": str(lg.get("label") or f"NO_{lg['question_index']}"),
             "px": px_i,
+            **({"tick_size": tk_i_val} if tk_i_val is not None else {}),
+            "order_version": ver_i_pre,
             "fee_rate": fr_i,
             "fee_exponent": fe_i,
             "fee_ps": fee_ps,
@@ -1151,12 +1313,23 @@ def execute_negrisk_subset_convert_arb_impl(
         with _UrgentSignPriority():
             for lg_p in prep_legs:
                 tok_i = lg_p["token_id"]
-                try:
-                    tk_i = executor.get_token_tick_size(tok_i, price_hint=lg_p["px"])
-                except TypeError:
-                    tk_i = executor.get_token_tick_size(tok_i)
+                _pre_tk = lg_p.get("tick_size")
+                if _pre_tk is not None and float(_pre_tk) > 0.0:
+                    _tk_f = float(_pre_tk)
+                    tk_i = (
+                        "0.1" if abs(_tk_f - 0.1) < 1e-9
+                        else ("0.01" if abs(_tk_f - 0.01) < 1e-9
+                              else ("0.005" if abs(_tk_f - 0.005) < 1e-9
+                                    else ("0.0025" if abs(_tk_f - 0.0025) < 1e-9
+                                          else ("0.001" if abs(_tk_f - 0.001) < 1e-9 else "0.0001"))))
+                    )
+                else:
+                    try:
+                        tk_i = executor.get_token_tick_size(tok_i, price_hint=lg_p["px"])
+                    except TypeError:
+                        tk_i = executor.get_token_tick_size(tok_i)
                 executor.get_token_neg_risk(tok_i, True)
-                ver_i = int(_get_ov_nr(tok_i)) if callable(_get_ov_nr) else 2
+                ver_i = int(lg_p.get("order_version") or (_get_ov_nr(tok_i) if callable(_get_ov_nr) else 2))
                 op_i = PartialCreateOrderOptions(tick_size=str(tk_i), neg_risk=True, version=ver_i) if PartialCreateOrderOptions else None
                 sg_i = _safe_create_order(
                     executor.client.create_order,
@@ -1347,13 +1520,14 @@ def execute_negrisk_subset_convert_arb_impl(
                 req_gross_ps = (spent_usd + 0.01) / max(minted_sh, 1e-6)
                 safe_lim = max(walk_floor_px, round(req_gross_ps + (y_fr * 0.25 if y_fr > 0 else 0.0), 4))
                 q_lim = executor.quantize_order_price(min(0.999, safe_lim), y_tok, rounding=ROUND_CEILING)
-                _sell_sh_y = float(minted_sh)
-                if int(round(float(q_lim) * 10000.0)) % 100 != 0:
-                    _sell_sh_1d = float(math.floor(_sell_sh_y * 10.0 + 1e-9) / 10.0)
-                    _fee_1d = _sell_sh_1d * y_fr * ((q_lim * (1.0 - q_lim)) ** y_fe) if y_fr > 0.0 else 0.0
-                    if _sell_sh_1d >= 5.0 - 1e-9 and (_sell_sh_1d * q_lim - _fee_1d) >= spent_usd + 0.01:
-                        _sell_sh_y = _sell_sh_1d
-                if walk_floor_px + 1e-9 >= q_lim:
+                _sell_sh_q = quantize_negrisk_convert_fok_sell_leg(minted_sh, q_lim, min_shares=5.0)
+                _sell_sh_y = float(_sell_sh_q) if _sell_sh_q >= 5.0 - 1e-9 else float(minted_sh)
+                _fee_sell_y = _sell_sh_y * y_fr * ((q_lim * (1.0 - q_lim)) ** y_fe) if y_fr > 0.0 else 0.0
+                if (
+                    walk_floor_px + 1e-9 >= q_lim
+                    and _sell_sh_q >= 5.0 - 1e-9
+                    and (_sell_sh_y * q_lim - _fee_sell_y) >= spent_usd + 0.01
+                ):
                     try:
                         try:
                             tk_y = executor.get_token_tick_size(y_tok, price_hint=q_lim)
@@ -1434,7 +1608,15 @@ def execute_negrisk_subset_convert_arb_impl(
                 if not y_tok:
                     continue
                 min_b = max(0.01, round(float(yl.get("min_bid_price") or yl.get("bid_vwap") or 0.02) - 0.01, 2))
-                ys_r = executor.execute_unwind_order(y_tok, size=paired_sh, side="SELL", min_price=min_b, neg_risk=True)
+                if callable(getattr(executor, "quantize_order_price", None)):
+                    try:
+                        min_b = max(0.01, float(executor.quantize_order_price(min_b, y_tok, rounding=ROUND_FLOOR)))
+                    except Exception:
+                        pass
+                _sell_sz_ys = quantize_negrisk_convert_fok_sell_leg(paired_sh, min_b, min_shares=5.0)
+                if _sell_sz_ys < 5.0 - 1e-9:
+                    _sell_sz_ys = float(paired_sh)
+                ys_r = executor.execute_unwind_order(y_tok, size=_sell_sz_ys, side="SELL", min_price=min_b, neg_risk=True)
                 if isinstance(ys_r, dict) and (ys_r.get("success") or ys_r.get("partial")) and not ys_r.get("outcome_unknown"):
                     m_y = float(ys_r.get("matched_size") or 0.0)
                     p_y = float(ys_r.get("price") or min_b)
@@ -1985,15 +2167,89 @@ def execute_nr3_synthetic_all_yes_overround(
                     _UrgentSignPriority,
                 )
 
+                # PCL-072: Re-verify FRESH post-mint CLOB bids after the 20-35s Polygon receipt delay!
+                # Never blindly dump minted complete sets at stale pre-mint `bid - 0.01` into moved live books.
+                # If fresh sum(net_bids) <= mint_cost_ps, keep ALL minted legs as a zero-loss 1.00 complete set!
+                _fresh_bids: List[float] = []
+                _fresh_net_sum = 0.0
+                _fresh_net_minus1_sum = 0.0
+                _fresh_ok = True
+                _get_bk_nr3 = getattr(executor, "get_order_book", None)
+                if callable(_get_bk_nr3):
+                    for yl in y_legs:
+                        yt = str(yl["yes_token"])
+                        fb = 0.0
+                        try:
+                            _bk_f = _get_bk_nr3(yt)
+                            _bl_f = _bk_f.get("bids") if isinstance(_bk_f, dict) else getattr(_bk_f, "bids", None)
+                            for _lvl_f in (_bl_f or ()):
+                                _px_f = float(_lvl_f.get("price") if isinstance(_lvl_f, dict) else getattr(_lvl_f, "price", 0.0))
+                                _sz_f = float(_lvl_f.get("size") if isinstance(_lvl_f, dict) else getattr(_lvl_f, "size", 0.0))
+                                if _px_f > fb and _sz_f > 0.0:
+                                    fb = _px_f
+                        except Exception:
+                            fb = 0.0
+                        if fb <= 0.0:
+                            _fresh_ok = False
+                            break
+                        fr_y = float(yl.get("fee_rate", 0.0) or 0.0)
+                        fe_y = float(yl.get("fee_exponent", 1.0) or 1.0)
+                        _fee_fb = fr_y * ((fb * (1.0 - fb)) ** fe_y) if fr_y > 0.0 else 0.0
+                        _fb_m1 = max(0.001, round(fb - 0.01, 4))
+                        _fee_m1 = fr_y * ((_fb_m1 * (1.0 - _fb_m1)) ** fe_y) if fr_y > 0.0 else 0.0
+                        _fresh_bids.append(fb)
+                        _fresh_net_sum += max(0.0, fb - _fee_fb)
+                        _fresh_net_minus1_sum += max(0.0, _fb_m1 - _fee_m1)
+                else:
+                    _fresh_ok = False
+
+                if _fresh_ok and _fresh_net_sum <= mint_cost_ps + 1e-6:
+                    # Complete-set capital preservation: hold all N legs (exact $1.00 guaranteed payoff per share!)
+                    _cs_px = round(spent_usd / max(1.0, sh_int * len(y_legs)), 4)
+                    _cs_holds = [
+                        {
+                            "token_id": str(yl["yes_token"]),
+                            "market_id": str(yl.get("market_id") or ""),
+                            "condition_id": str(yl.get("condition_id") or ""),
+                            "label": str(yl.get("label") or "YES"),
+                            "matched_shares": sh_int,
+                            "price": _cs_px,
+                            "orderID": None,
+                            "complete_set_held_post_mint_drift": True,
+                        }
+                        for yl in y_legs
+                    ]
+                    return {
+                        "success": True,
+                        "convert_id": convert_id,
+                        "shares": sh_int,
+                        "m_no_legs": 2,
+                        "n_yes_legs": len(y_legs),
+                        "spent_usd": spent_usd,
+                        "converted_cash_usd": 0.0,
+                        "yes_sell_net_usd": 0.0,
+                        "net_profit_usd": 0.0,
+                        "convert_executed": False,
+                        "complete_set_preserved": True,
+                        "post_mint_net_bid_sum": round(_fresh_net_sum, 4),
+                        "convert_tx_hash": tx_h,
+                        "adapter_used": chosen_adapter,
+                        "leg_fills": _cs_holds,
+                        "legged_out": False,
+                        "outcome_unknown": False,
+                    }
+
+                _allow_minus1 = bool(_fresh_ok and _fresh_net_minus1_sum > mint_cost_ps + 1e-6)
                 signed_sells: List[Any] = []
                 sell_mins: List[float] = []
                 sell_sign_meta: List[Tuple[str, str, int]] = []
                 _get_ov_nr3 = getattr(executor, "get_token_order_version", None)
                 _flip_ov_nr3 = getattr(executor, "_flip_order_version_on_sig_error", None)
                 with _UrgentSignPriority():
-                    for yl in y_legs:
+                    for _yi, yl in enumerate(y_legs):
                         yt = str(yl["yes_token"])
-                        min_b = max(0.01, round(float(yl.get("min_bid_price") or yl.get("bid_vwap") or 0.02) - 0.01, 2))
+                        _base_b = _fresh_bids[_yi] if _fresh_ok else float(yl.get("min_bid_price") or yl.get("bid_vwap") or 0.02)
+                        min_b = max(0.001, round(_base_b - (0.01 if _allow_minus1 else 0.0), 4))
                         min_q = executor.quantize_order_price(min_b, yt, rounding=ROUND_FLOOR)
                         tk = executor.get_token_tick_size(yt, price_hint=min_q)
                         ver_y = int(_get_ov_nr3(yt)) if callable(_get_ov_nr3) else 2
@@ -2040,17 +2296,71 @@ def execute_nr3_synthetic_all_yes_overround(
                         _nr3_retry_res = batch_post_fok_orders(executor, _nr3_retry_signed, fak_type, post_one_fallback=_post_sell_one)
                         for _si, _spair in zip(_nr3_retry_idx, _nr3_retry_res):
                             sell_resps[_si] = _spair
+
+                # PCL-072: Poll delayed sports CLOB orders (`status == "delayed"` returns takingAmount=0 initially)
+                # and cross-check actual on-chain ERC-1155 balances so sold legs are NEVER booked as phantom inventory!
+                _get_ord_st = getattr(executor, "get_order_status", None)
+                _get_erc_bal = getattr(executor, "get_onchain_erc1155_balance", None)
+                _delayed_indices = [
+                    _di
+                    for _di, (rx, ex_s) in enumerate(sell_resps)
+                    if ex_s is None
+                    and isinstance(rx, dict)
+                    and (rx.get("orderID") or rx.get("id"))
+                    and (
+                        str(rx.get("status") or "").strip().lower() in ("delayed", "pending", "live", "unmatched")
+                        or float(executor._extract_fok_matched_shares(rx, sh_int) or 0.0) <= 0.0
+                    )
+                ]
+                if _delayed_indices and callable(_get_ord_st):
+                    _poll_deadline = time.monotonic() + 4.5
+                    _pending_set = set(_delayed_indices)
+                    while _pending_set and time.monotonic() < _poll_deadline:
+                        time.sleep(0.6)
+                        for _di in list(_pending_set):
+                            _rx_d = sell_resps[_di][0]
+                            _oid_d = str((_rx_d or {}).get("orderID") or (_rx_d or {}).get("id") or "")
+                            if not _oid_d:
+                                _pending_set.discard(_di)
+                                continue
+                            try:
+                                _st_info = _get_ord_st(_oid_d)
+                            except Exception:
+                                _st_info = None
+                            if isinstance(_st_info, dict) and _st_info:
+                                _st_l = str(_st_info.get("status") or "").strip().lower()
+                                _merged_rx = dict(_rx_d)
+                                _merged_rx.update(_st_info)
+                                sell_resps[_di] = (_merged_rx, None)
+                                if _st_l not in ("delayed", "pending"):
+                                    _pending_set.discard(_di)
+
                 yes_net_usd = 0.0
                 unfilled_holds: List[Dict[str, Any]] = []
-                for yl, min_q, (rx, ex_s) in zip(y_legs, sell_mins, sell_resps):
+                for _yi, (yl, min_q, (rx, ex_s)) in enumerate(zip(y_legs, sell_mins, sell_resps)):
+                    yt = str(yl["yes_token"])
                     m_sz = executor._extract_fok_matched_shares(rx, sh_int) if isinstance(rx, dict) and ex_s is None else 0.0
                     m_f = float(m_sz or 0.0)
+                    if m_f <= 0.0 and isinstance(rx, dict) and ex_s is None:
+                        _sm_raw = float(rx.get("size_matched") or rx.get("sizeMatched") or 0.0)
+                        if _sm_raw > 0.0:
+                            m_f = min(sh_int, _sm_raw)
                     rem_y = round(max(0.0, sh_int - m_f), 4)
+                    # Authoritative ERC-1155 reconciliation: if shares left the wallet, NEVER leave phantom ledger rows!
+                    if rem_y > 0.05 and callable(_get_erc_bal) and yt.isdigit() and len(yt) >= 20:
+                        try:
+                            _oc_b = _get_erc_bal(yt)
+                            if _oc_b is not None and math.isfinite(float(_oc_b)) and float(_oc_b) < rem_y - 0.05:
+                                rem_y = round(max(0.0, float(_oc_b)), 4)
+                                m_f = round(max(m_f, sh_int - rem_y), 4)
+                        except Exception:
+                            pass
                     if m_f > 0.0:
                         tk_amt = float((rx or {}).get("takingAmount") or 0.0)
                         if tk_amt >= 1e4:
                             tk_amt /= 1e6
-                        gross_y = tk_amt if tk_amt > 0.0 else (m_f * float(yl.get("bid_vwap") or min_q))
+                        _ref_px_y = _fresh_bids[_yi] if _fresh_ok else float(yl.get("bid_vwap") or min_q)
+                        gross_y = tk_amt if tk_amt > 0.0 else (m_f * max(min_q, _ref_px_y))
                         fr_y = float(yl.get("fee_rate", 0.0) or 0.0)
                         fe_y = float(yl.get("fee_exponent", 1.0) or 1.0)
                         px_eff = gross_y / max(m_f, 1e-6)
@@ -2058,14 +2368,23 @@ def execute_nr3_synthetic_all_yes_overround(
                         yes_net_usd += max(0.0, gross_y - fee_y)
                     if rem_y > 0.05:
                         unfilled_holds.append({
-                            "token_id": str(yl["yes_token"]),
+                            "token_id": yt,
                             "market_id": str(yl.get("market_id") or ""),
                             "condition_id": str(yl.get("condition_id") or ""),
                             "label": str(yl.get("label") or "YES"),
                             "matched_shares": rem_y,
                             "price": round(1.0 / len(y_legs), 4),
-                            "orderID": (rx or {}).get("orderID") if isinstance(rx, dict) else None,
+                            "sell_limit_price": round(float(min_q), 4),
+                            "orderID": ((rx or {}).get("orderID") or (rx or {}).get("id")) if isinstance(rx, dict) else None,
                         })
+                # PCL-072: Allocate exact residual cost basis `(spent_usd - yes_net_usd)` across held legs!
+                if unfilled_holds:
+                    _tot_rem_sh = sum(float(u["matched_shares"]) for u in unfilled_holds)
+                    _resid_cost = max(0.01, spent_usd - yes_net_usd)
+                    if _tot_rem_sh > 0.0:
+                        _resid_px = round(_resid_cost / _tot_rem_sh, 4)
+                        for _uh in unfilled_holds:
+                            _uh["price"] = _resid_px
                 return {
                     "success": True,
                     "convert_id": convert_id,
@@ -3509,8 +3828,16 @@ def attempt_onchain_batch_redemptions_impl(
         return None
     if executor.should_defer_relayer_v2_op("batch_redeem:precheck")[0]:
         return None
-    b_key = (os.getenv("POLY_BUILDER_API_KEY") or os.getenv("BUILDER_API_KEY") or "").strip()
-    if sig_type == 3 and not b_key:
+    _has_rel_auth_fn = getattr(executor, "has_relayer_v2_auth", None)
+    _has_rel_auth = (
+        bool(_has_rel_auth_fn())
+        if callable(_has_rel_auth_fn)
+        else (
+            bool((os.getenv("RELAYER_API_KEY") or "").strip() and (os.getenv("RELAYER_API_KEY_ADDRESS") or "").strip())
+            or bool((os.getenv("POLY_BUILDER_API_KEY") or os.getenv("BUILDER_API_KEY") or "").strip())
+        )
+    )
+    if sig_type == 3 and not _has_rel_auth:
         return None
     if sig_type == 2 and getattr(executor, "_funder_is_gnosis_safe", None) is False:
         return None

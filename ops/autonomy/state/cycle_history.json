@@ -416,5 +416,391 @@
     "unresolved_tasks_preserved_count": 1,
     "next_top_priority": "OPT-006",
     "note": "CYCLE-0012 (v10.4 / PCL-018 Challenger Remediation): Enforce unconditional R1 auto-disarm on shadow/live loss, MKR_REWARD_COMPLETE_SET_SHIELD opp-token fallback, 7d FED1 Harvester TTE, and 5% S2 reserve alignment"
+  },
+  {
+    "cycle_id": "CYCLE-0014",
+    "cycle_number": 14,
+    "completed_at_utc": "2026-12-04T06:24:11.612775+00:00",
+    "duration_sec": 1.896,
+    "git_head": "4b09ff7",
+    "stages_completed": [
+      "OBSERVE",
+      "DISCOVER",
+      "RESEARCH",
+      "PRIORITIZE",
+      "IMPLEMENT",
+      "CHALLENGE",
+      "VERIFY",
+      "MEASURE",
+      "REPEAT"
+    ],
+    "reclaimed_stale_lock": false,
+    "telemetry_source": "remote_kraken_finland",
+    "equity_usd": 211.564632,
+    "equity_delta_vs_baseline_usd": -52.458896,
+    "realized_pnl_delta_vs_baseline_usd": -52.4589,
+    "new_supervisor_events": 1,
+    "promoted_backlog_items": [
+      "EVT-687639"
+    ],
+    "implemented_changes": [],
+    "verification": {
+      "permission_gate_clean": true
+    },
+    "unresolved_tasks_preserved_count": 3,
+    "next_top_priority": "OPT-018",
+    "note": "OPT-031 & OPT-032 deployed and verified live: BOND1 recovered (220W/0L), Family C 6->28 (4.7x), 5400s 24/7 dormant WS hydration, post-only 0.998 sports clinch parity, bounded hot-reload & MIN_SHARES cooldown"
+  },
+  {
+    "cycle_id": "CYCLE-0015",
+    "cycle_number": 15,
+    "completed_at_utc": "2026-12-06T15:27:08.918320+00:00",
+    "duration_sec": 2.023,
+    "git_head": "4b09ff7",
+    "stages_completed": [
+      "OBSERVE",
+      "DISCOVER",
+      "RESEARCH",
+      "PRIORITIZE",
+      "IMPLEMENT",
+      "CHALLENGE",
+      "VERIFY",
+      "MEASURE",
+      "REPEAT"
+    ],
+    "reclaimed_stale_lock": false,
+    "telemetry_source": "remote_kraken_finland",
+    "equity_usd": 189.990726,
+    "equity_delta_vs_baseline_usd": -74.032802,
+    "realized_pnl_delta_vs_baseline_usd": -74.0328,
+    "new_supervisor_events": 0,
+    "promoted_backlog_items": [],
+    "implemented_changes": [],
+    "verification": {
+      "permission_gate_clean": true
+    },
+    "unresolved_tasks_preserved_count": 4,
+    "next_top_priority": "OPT-018",
+    "note": "Bounded optimization, bug-fix, and monitoring verification pass (M1+M2+M3)"
+  },
+  {
+    "cycle_id": "CYCLE-0016",
+    "cycle_number": 16,
+    "completed_at_utc": "2026-12-06T17:10:01.667811+00:00",
+    "duration_sec": 2.265,
+    "git_head": "4b09ff7",
+    "stages_completed": [
+      "OBSERVE",
+      "DISCOVER",
+      "RESEARCH",
+      "PRIORITIZE",
+      "IMPLEMENT",
+      "CHALLENGE",
+      "VERIFY",
+      "MEASURE",
+      "REPEAT"
+    ],
+    "reclaimed_stale_lock": false,
+    "telemetry_source": "remote_kraken_finland",
+    "equity_usd": 191.698546,
+    "equity_delta_vs_baseline_usd": -72.324982,
+    "realized_pnl_delta_vs_baseline_usd": -72.325,
+    "new_supervisor_events": 0,
+    "promoted_backlog_items": [],
+    "implemented_changes": [],
+    "verification": {
+      "permission_gate_clean": true
+    },
+    "unresolved_tasks_preserved_count": 3,
+    "next_top_priority": "OPT-018",
+    "note": "PCL-074: Pause live T5B forecast weather (CLI vs hourly METAR bias), D+0 & shifted-bracket guards, 0.999 NEAR_PAR_TAKER_LOCK recycle (+0.2069 realized on 7572143), BOND1 FIFO fix, honest mark-to-bid NAV & retired-unit EVT-687639 cleanup"
+  },
+  {
+    "cycle_id": "CYCLE-0017",
+    "cycle_number": 17,
+    "completed_at_utc": "2026-12-06T18:44:43.640588+00:00",
+    "duration_sec": 2.086,
+    "git_head": "4b09ff7",
+    "stages_completed": [
+      "OBSERVE",
+      "DISCOVER",
+      "RESEARCH",
+      "PRIORITIZE",
+      "IMPLEMENT",
+      "CHALLENGE",
+      "VERIFY",
+      "MEASURE",
+      "REPEAT"
+    ],
+    "reclaimed_stale_lock": false,
+    "telemetry_source": "remote_kraken_finland",
+    "equity_usd": 190.294246,
+    "equity_delta_vs_baseline_usd": -73.729282,
+    "realized_pnl_delta_vs_baseline_usd": -73.7293,
+    "new_supervisor_events": 0,
+    "promoted_backlog_items": [],
+    "implemented_changes": [],
+    "verification": {
+      "permission_gate_clean": true
+    },
+    "unresolved_tasks_preserved_count": 3,
+    "next_top_priority": "OPT-018",
+    "note": "Post-deploy verification after Dominus audit/repair campaign (PCL-075)"
+  },
+  {
+    "cycle_id": "CYCLE-0018",
+    "cycle_number": 18,
+    "completed_at_utc": "2026-12-07T01:44:38.359993+00:00",
+    "duration_sec": 2.252,
+    "git_head": "4b09ff7",
+    "stages_completed": [
+      "OBSERVE",
+      "DISCOVER",
+      "RESEARCH",
+      "PRIORITIZE",
+      "IMPLEMENT",
+      "CHALLENGE",
+      "VERIFY",
+      "MEASURE",
+      "REPEAT"
+    ],
+    "reclaimed_stale_lock": false,
+    "telemetry_source": "remote_kraken_finland",
+    "equity_usd": 202.088232,
+    "equity_delta_vs_baseline_usd": -61.935296,
+    "realized_pnl_delta_vs_baseline_usd": -61.9353,
+    "new_supervisor_events": 0,
+    "promoted_backlog_items": [],
+    "implemented_changes": [],
+    "verification": {
+      "permission_gate_clean": true
+    },
+    "unresolved_tasks_preserved_count": 3,
+    "next_top_priority": "OPT-018",
+    "note": "PCL-077/078 deployed (0/455 diffs, 66/66 Tier-0 QA, 10 Challenger P0/P1/P2 fixes): fixed concurrent entry delta double-count & prepost_sll_events race, self-healed mkt=7511365 (+0.0185/+0.0185, MKR_LOCK1 0L unblocked from 907 skips), raised barbell-shadow-arena cgroup to 340M/450M/38% + StartLimit (memory high stalls 77494->0, cycles 7-15m->38-64s), added SLL < dust-tail release & post-kickoff 0.999 NEAR_PAR_TAKER_LOCK (+11.02 realized on 7595028/7595032/7595042), completed Wave-6 R0_01..R0_32 shadow parity + missing import json in stage_c. Backup: backups/polymarket_predeploy_20261207_014202.tar.gz."
+  },
+  {
+    "cycle_id": "CYCLE-0019",
+    "cycle_number": 19,
+    "completed_at_utc": "2026-12-07T03:11:22.789917+00:00",
+    "duration_sec": 2.226,
+    "git_head": "4b09ff7",
+    "stages_completed": [
+      "OBSERVE",
+      "DISCOVER",
+      "RESEARCH",
+      "PRIORITIZE",
+      "IMPLEMENT",
+      "CHALLENGE",
+      "VERIFY",
+      "MEASURE",
+      "REPEAT"
+    ],
+    "reclaimed_stale_lock": false,
+    "telemetry_source": "remote_kraken_finland",
+    "equity_usd": 200.553442,
+    "equity_delta_vs_baseline_usd": -63.470086,
+    "realized_pnl_delta_vs_baseline_usd": -63.4701,
+    "new_supervisor_events": 0,
+    "promoted_backlog_items": [],
+    "implemented_changes": [],
+    "verification": {
+      "permission_gate_clean": true
+    },
+    "unresolved_tasks_preserved_count": 3,
+    "next_top_priority": "OPT-018",
+    "note": "PCL-079 deployed (0/456 diffs, 67/67 Tier-0 QA, 0/16 protected files): killed 0.9s-7.8s early-TP self-cancel churn (15s profit-take rest floor, urgent NEG_EV_SALVAGE & boundary drop instant), preserved harvester _last_htm_* RPC throttle clocks across state mirror sync, marked fresh live TAKER GTRN_* entries MATCHED_PENDING_SETTLEMENT (45s/on-chain grace), exempted sub-5sh >=0.998 near-par dust slots, added TAKER 15c vacuum-spread & 1.5c adverse-drift vetoes, added same-game same-team sports spread stacking cap, throttled pure-MtM state saves to 15s, fixed R5 journal D1 probation breaker + RESOLVED/HISTORICAL labels, and fixed T7C EU soccer rollover + team-less TOTAL guard + diag. Backup: backups/polymarket_predeploy_20261207_030902.tar.gz."
+  },
+  {
+    "cycle_id": "CYCLE-0020",
+    "cycle_number": 20,
+    "completed_at_utc": "2026-12-07T03:51:03.884869+00:00",
+    "duration_sec": 0.077,
+    "git_head": "4b09ff7",
+    "stages_completed": [
+      "OBSERVE",
+      "DISCOVER",
+      "RESEARCH",
+      "PRIORITIZE",
+      "IMPLEMENT",
+      "CHALLENGE",
+      "VERIFY",
+      "MEASURE",
+      "REPEAT"
+    ],
+    "reclaimed_stale_lock": false,
+    "telemetry_source": "remote_kraken_finland",
+    "equity_usd": 200.553442,
+    "equity_delta_vs_baseline_usd": -63.470086,
+    "realized_pnl_delta_vs_baseline_usd": -63.4701,
+    "new_supervisor_events": 0,
+    "promoted_backlog_items": [],
+    "implemented_changes": [],
+    "verification": {
+      "permission_gate_clean": true
+    },
+    "unresolved_tasks_preserved_count": 3,
+    "next_top_priority": "OPT-018",
+    "note": "PCL-081 (0/16 protected files; 0 free params): (1) Distinguished bounded crypto range contracts (between/shorthand/strike_hi) from single-strike thresholds in CROSS_DATE_SAME_STRIKE_CAP (unblocking T4C range markets like mkt=7505511 against single-strike 7477735/7505457 while preserving identical-range cross-date caps); (2) Populated hedge_leg on R0_MAKER_ANCHOR_BOX and fixed ExactNetShareSweep fields (eff_px/eff_px_15x/vwap_px/spent_usd/fee_usd), max_box_cost_net cap, and vanished-hedge R0_ANCHOR_UNHEDGED_UNWIND accounting in BarbellShadowArena; (3) Propagated cached UMA on-chain proposal_age_sec/eff_liveness_sec/rem_challenge_sec/oo_state and win_token cross-checks on FT_BOND1 while filtering unseasoned/disputed proposals upstream without relaxing check_sll_cand_dispute_guard. Verified: test_pcl081 (3/3), LOCAL_QA_GATE (69/69 in 285.56s), PermissionGate==(True,[]), pure LF + rebuilt bundles, deploy --check==0/458, verify_prod_runtime_contracts (237.38ms, 35.79 MiB), audit_losing_trades --check==ALL_GOOD."
+  },
+  {
+    "cycle_id": "CYCLE-0021",
+    "cycle_number": 21,
+    "completed_at_utc": "2026-12-07T05:01:42.838476+00:00",
+    "duration_sec": 2.121,
+    "git_head": "4b09ff7",
+    "stages_completed": [
+      "OBSERVE",
+      "DISCOVER",
+      "RESEARCH",
+      "PRIORITIZE",
+      "IMPLEMENT",
+      "CHALLENGE",
+      "VERIFY",
+      "MEASURE",
+      "REPEAT"
+    ],
+    "reclaimed_stale_lock": false,
+    "telemetry_source": "remote_kraken_finland",
+    "equity_usd": 200.535442,
+    "equity_delta_vs_baseline_usd": -63.488086,
+    "realized_pnl_delta_vs_baseline_usd": -63.4881,
+    "new_supervisor_events": 0,
+    "promoted_backlog_items": [],
+    "implemented_changes": [],
+    "verification": {
+      "permission_gate_clean": true
+    },
+    "unresolved_tasks_preserved_count": 3,
+    "next_top_priority": "OPT-018",
+    "note": "Bootstrap observation pass"
+  },
+  {
+    "cycle_id": "CYCLE-0022",
+    "cycle_number": 22,
+    "completed_at_utc": "2026-12-07T05:59:35.971743+00:00",
+    "duration_sec": 1.978,
+    "git_head": "4b09ff7",
+    "stages_completed": [
+      "OBSERVE",
+      "DISCOVER",
+      "RESEARCH",
+      "PRIORITIZE",
+      "IMPLEMENT",
+      "CHALLENGE",
+      "VERIFY",
+      "MEASURE",
+      "REPEAT"
+    ],
+    "reclaimed_stale_lock": false,
+    "telemetry_source": "remote_kraken_finland",
+    "equity_usd": 202.526074,
+    "equity_delta_vs_baseline_usd": -61.497454,
+    "realized_pnl_delta_vs_baseline_usd": -61.4975,
+    "new_supervisor_events": 0,
+    "promoted_backlog_items": [],
+    "implemented_changes": [],
+    "verification": {
+      "permission_gate_clean": true
+    },
+    "unresolved_tasks_preserved_count": 3,
+    "next_top_priority": "OPT-018",
+    "note": "PCL-083 & PCL-085 verified/deployed (71 local Tier-0 QA suites + Adversarial QA PASS; "
+  },
+  {
+    "cycle_id": "CYCLE-0023",
+    "cycle_number": 23,
+    "completed_at_utc": "2026-12-07T10:58:42.122560+00:00",
+    "duration_sec": 0.092,
+    "git_head": "4b09ff7",
+    "stages_completed": [
+      "OBSERVE",
+      "DISCOVER",
+      "RESEARCH",
+      "PRIORITIZE",
+      "IMPLEMENT",
+      "CHALLENGE",
+      "VERIFY",
+      "MEASURE",
+      "REPEAT"
+    ],
+    "reclaimed_stale_lock": false,
+    "telemetry_source": "remote_kraken_finland",
+    "equity_usd": 202.526074,
+    "equity_delta_vs_baseline_usd": -61.497454,
+    "realized_pnl_delta_vs_baseline_usd": -61.4975,
+    "new_supervisor_events": 0,
+    "promoted_backlog_items": [],
+    "implemented_changes": [],
+    "verification": {
+      "permission_gate_clean": true
+    },
+    "unresolved_tasks_preserved_count": 3,
+    "next_top_priority": "OPT-018",
+    "note": "PCL-086: Hardened live graduated executor (in-place RESTING_TP_TTL_RENEWED via tp_ttl_renewed_ts + T3E 0.001 eff_tk, side-isolated _grad_tourn_buried_backoff, sub-5sh partial-TP slot exemption + Phase 1 umaResolutionStatus persistence) & barbell_shadow_arena.py T5B/T7E filters (KALSHI_WEATHER_0FEE_MAKER + resting quote purge, >14.5d Macro cap, >=250bps US Sports maker floor, UPDOWN_INTRADAY_BS_DRIFT pause) + test_pcl069/072 offline Gamma isolation; LOCAL_QA_GATE_OK 72/72, PermissionGate (True, []), deploy --check 0/462 diffs, ALL_GOOD on kraken-finland."
+  },
+  {
+    "cycle_id": "CYCLE-0024",
+    "cycle_number": 24,
+    "completed_at_utc": "2026-12-07T16:37:58.874191+00:00",
+    "duration_sec": 2.349,
+    "git_head": "4b09ff7",
+    "stages_completed": [
+      "OBSERVE",
+      "DISCOVER",
+      "RESEARCH",
+      "PRIORITIZE",
+      "IMPLEMENT",
+      "CHALLENGE",
+      "VERIFY",
+      "MEASURE",
+      "REPEAT"
+    ],
+    "reclaimed_stale_lock": false,
+    "telemetry_source": "remote_kraken_finland",
+    "equity_usd": 191.208778,
+    "equity_delta_vs_baseline_usd": -72.81475,
+    "realized_pnl_delta_vs_baseline_usd": -72.8147,
+    "new_supervisor_events": 0,
+    "promoted_backlog_items": [],
+    "implemented_changes": [],
+    "verification": {
+      "permission_gate_clean": true
+    },
+    "unresolved_tasks_preserved_count": 3,
+    "next_top_priority": "OPT-018",
+    "note": "PCL-089: fix post-only SELL exit HTTP 400 crosses-book dynamic tick/options reprice, T4G p_yes_fair complement anti-churn, and Wave-6 R0 Soccer/Totals/UFC/zero-ask/zero-fee bugs (34/34 targeted + 75/75 local QA gate + 5 live R0_26 UFC OOS candidates)"
+  },
+  {
+    "cycle_id": "CYCLE-0025",
+    "cycle_number": 25,
+    "completed_at_utc": "2026-12-07T19:09:59.567317+00:00",
+    "duration_sec": 0.094,
+    "git_head": "4b09ff7",
+    "stages_completed": [
+      "OBSERVE",
+      "DISCOVER",
+      "RESEARCH",
+      "PRIORITIZE",
+      "IMPLEMENT",
+      "CHALLENGE",
+      "VERIFY",
+      "MEASURE",
+      "REPEAT"
+    ],
+    "reclaimed_stale_lock": false,
+    "telemetry_source": "remote_kraken_finland",
+    "equity_usd": 191.208778,
+    "equity_delta_vs_baseline_usd": -72.81475,
+    "realized_pnl_delta_vs_baseline_usd": -72.8147,
+    "new_supervisor_events": 0,
+    "promoted_backlog_items": [],
+    "implemented_changes": [],
+    "verification": {
+      "permission_gate_clean": true
+    },
+    "unresolved_tasks_preserved_count": 3,
+    "next_top_priority": "OPT-018",
+    "note": "PCL-090: Owner-authorized T5H 3.0% tightening, T5B sub-engine Purged-WFO clip-weight split (Esports 6.8% vs Sports/Macro/Props 3.0%), and Antigravity 2.0 config.json sidecar status sync"
   }
 ]

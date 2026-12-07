@@ -7,7 +7,7 @@ DOMINUS — Tier 1 & Tier 2 Upgrade Verification Suite
   3. Tier 2 `T4B` `CALENDAR_MONOTONE_MAKER_RV` (`0%`/`1%`-fee `<= 30d` deadline monotonicity maker).
   4. Tier 2 Multi-handle `T2D` xTracker subject matching (`elonmusk` vs `realdonaldtrump` zero collision).
   5. Tier 2 `T3E` Live METAR `POST_ONLY_MAKER` fallback + static station TZ offsets (zero Open-Meteo dep).
-  6. Tier 2 `PAUSED_LIVE_SHADOW_TRACKS` pruning (blocks all 7 dead/losing tracks while settling open trades).
+  6. Tier 2 `PAUSED_LIVE_SHADOW_TRACKS` pruning (blocks dead/losing tracks while settling open trades).
 """
 
 from __future__ import annotations
@@ -192,9 +192,14 @@ class TestTier1AndTier2Upgrades(unittest.TestCase):
             self.assertIn("LFPB", arena._station_tz_offsets)
             self.assertTrue(arena._is_track_paused("T3A_HRRR_WEATHER_NO"))
             self.assertTrue(arena._is_track_paused("T4F_LIVE_SCOREBOARD_WINPROB"))
-            self.assertFalse(arena._is_track_paused("T4D_FAVORITE_LONGSHOT_BIAS_NO"))
+            self.assertTrue(arena._is_track_paused("T4D_FAVORITE_LONGSHOT_BIAS_NO"))
+            self.assertTrue(arena._is_track_paused("T2G_ALTCOIN_CONSERVATIVE_VOL_NO"))
+            self.assertTrue(arena._is_track_paused("T4H_KALSHI_ORACLE_LAG"))
+            self.assertTrue(arena._is_track_paused("T2D_MENTIONS_AND_HAWKES_COUNTS"))
             self.assertFalse(arena._is_track_paused("T3E_LIVE_METAR_WEATHER_LOCK"))
-            self.assertFalse(arena._is_track_paused("T2D_MENTIONS_AND_HAWKES_COUNTS"))
+            self.assertFalse(arena._is_track_paused("T2B_SPORTS_SHARP_ANCHOR"))
+            self.assertFalse(arena._is_track_paused("T4G_ESPORTS_BO3_MATH_RV"))
+            self.assertFalse(arena._is_track_paused("T5J_ZERO_FEE_UPSPIKE_FADE_AND_POLARITY"))
             self.assertFalse(
                 arena._open_shadow_position(
                     "T3A_HRRR_WEATHER_NO", "3A_BLK", {"market_id": "m1", "side": "NO", "obi": 0.0}, "t1", 0.9, 1_796_250_000.0

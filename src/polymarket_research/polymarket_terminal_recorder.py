@@ -250,6 +250,52 @@ def cleanup_stale_shm_temp_files(shm_dir: Optional[Path] = None, *, max_age_sec:
     return removed
 
 
+def cleanup_orphaned_shm_fast_ticks(
+    active_assets: Any,
+    shm_dir: Optional[Path] = None,
+    *,
+    max_age_sec: float = 120.0,
+) -> int:
+    """Remove orphaned `pm_fast_tick_<ASSET>.json` snapshots for inactive assets whose PID is gone.
+
+    Fail-closed safety: never deletes files belonging to `active_assets`, files fresher than
+    `max_age_sec`, or files whose `recorder_<asset>.pid` belongs to a running process.
+    """
+    base = Path(shm_dir) if shm_dir is not None else SHM_DIR
+    if not base.is_dir():
+        return 0
+    active_set = {str(a or "").strip().upper() for a in (active_assets or ()) if str(a or "").strip()}
+    now = time.time()
+    removed = 0
+    try:
+        candidates = list(base.glob("pm_fast_tick_*.json"))
+    except Exception:
+        return 0
+    for p in candidates:
+        try:
+            stem = p.name[len("pm_fast_tick_"):-len(".json")]
+            asset_u = stem.strip().upper()
+            if not asset_u or asset_u in active_set:
+                continue
+            age = now - float(p.stat().st_mtime)
+            if age < float(max_age_sec):
+                continue
+            pid_p = DATA_DIR / f"recorder_{asset_u.lower()}.pid"
+            if pid_p.exists():
+                try:
+                    pid_txt = pid_p.read_text(encoding="utf-8").strip()
+                    pid_v = int(pid_txt) if pid_txt.isdigit() else -1
+                    if pid_v > 0 and _pid_is_alive(pid_v):
+                        continue
+                except Exception:
+                    pass
+            p.unlink(missing_ok=True)
+            removed += 1
+        except Exception:
+            continue
+    return removed
+
+
 # v3.4 BTC -> ETH cross-asset lead-state bridge (separate OS processes share BTC shock state via RAM)
 LEAD_STATE_MAX_AGE_MS = 1500.0
 LEAD_STATE_THROTTLE_SEC = 0.025
@@ -1109,12 +1155,14 @@ class L2OrderBook:
                         cur_rem_sz -= shares
 
                 if shares_bought > 0:
+                    depth_sufficient = bool(dollar_spent >= notional - 1e-3)
                     vwap_val = round(dollar_spent / shares_bought, 4)
                     effective_px = round((dollar_spent + total_fees) / shares_bought, 4)
                     crossing_cost = round(effective_px - q_mid, 4)
                     if vwap_val < best_ask - 1e-4:
                         vwap_val = round(best_ask, 4)
                     execution_surface[f"vwap_${int(notional)}"] = vwap_val
+                    execution_surface[f"depth_sufficient_${int(notional)}"] = depth_sufficient
                     if not compact:
                         execution_surface[f"effective_price_${int(notional)}"] = effective_px
                         execution_surface[f"crossing_cost_${int(notional)}"] = crossing_cost
@@ -2587,6 +2635,7 @@ class PolymarketDualFeed1HRecorder:
                                     await asyncio.wait_for(pong_waiter, timeout=10.0)
                                 idle_timeouts = 0
                                 reconnect_backoff = 2.0
+                                self._maybe_write_fast_tick()
                             except Exception:
                                 raise
                             continue
@@ -2664,6 +2713,7 @@ class PolymarketDualFeed1HRecorder:
                                     await asyncio.wait_for(pong_waiter, timeout=10.0)
                                 idle_timeouts = 0
                                 reconnect_backoff = 2.0
+                                self._maybe_write_fast_tick()
                             except Exception:
                                 raise
                             continue
@@ -3727,14 +3777,14 @@ class PolymarketDualFeed1HRecorder:
 
                         try:
                             msg_str = await asyncio.wait_for(ws.recv(), timeout=1.0)
-                            last_ws_msg_ts = time.time()
-                            self.last_clob_ws_msg_ts = last_ws_msg_ts
                         except asyncio.TimeoutError:
                             self._maybe_emit_boundary_lock_trigger()
                             continue
 
                         frames_c = await _drain_ws_frames(ws, msg_str, max_batch=128 if self.riskless_bus_only else 32)
+                        rx_now_ts = time.time()
                         saw_book_frame = False
+                        saw_valid_json_frame = False
                         prev_tob_sum = sum(b.tob_version for b in self.books.values()) if self.riskless_bus_only else 0
                         batch_pcs: Dict[str, List[Dict[str, Any]]] = {}
 
@@ -3750,7 +3800,7 @@ class PolymarketDualFeed1HRecorder:
                             batch_pcs.clear()
 
                         for frame_c in frames_c:
-                            if not frame_c or frame_c in ("PONG", "pong", b"PONG", b"pong"):
+                            if not frame_c or frame_c in ("PONG", "pong", "PING", "ping", b"PONG", b"pong", b"PING", b"ping"):
                                 continue
                             _f0 = frame_c.lstrip() if isinstance(frame_c, (str, bytes, bytearray)) else ""
                             if not _f0 or (
@@ -3759,6 +3809,7 @@ class PolymarketDualFeed1HRecorder:
                             ):
                                 logger.debug(f"[CLOB WS] Ignored non-JSON control frame: {str(_f0)[:48]}")
                                 continue
+                            saw_valid_json_frame = True
                             if self.riskless_bus_only:
                                 if isinstance(_f0, str):
                                     if _f0[0] == "{" and '"price_change"' not in _f0 and '"book"' not in _f0:
@@ -3805,17 +3856,22 @@ class PolymarketDualFeed1HRecorder:
                                                 bb_w = float(data.get("best_bid") or 0.0)
                                                 ba_w = float(data.get("best_ask") or 1.0)
                                                 if abs(bb_w - bk_bbo.prev_best_bid[0]) < 1e-6 and abs(ba_w - bk_bbo.prev_best_ask[0]) < 1e-6:
-                                                    bk_bbo.last_book_update_ts = last_ws_msg_ts
+                                                    bk_bbo.last_book_update_ts = rx_now_ts
+                                                    last_ws_msg_ts = rx_now_ts
+                                                    self.last_clob_ws_msg_ts = rx_now_ts
                                             except (TypeError, ValueError):
                                                 pass
                         _flush_batch_pcs()
+                        if saw_book_frame or (saw_valid_json_frame and not self.books):
+                            last_ws_msg_ts = rx_now_ts
+                            self.last_clob_ws_msg_ts = rx_now_ts
 
                         # HIGH-02: single 25ms-throttled writer (complete schema incl. raw_top_bids/asks).
                         if saw_book_frame:
                             if (
                                 not self.riskless_bus_only
                                 or sum(b.tob_version for b in self.books.values()) != prev_tob_sum
-                                or (last_ws_msg_ts - self._last_fast_tick_write) >= 0.85
+                                or (rx_now_ts - self._last_fast_tick_write) >= 0.85
                             ):
                                 self._maybe_write_fast_tick()
                         self._maybe_emit_boundary_lock_trigger()
@@ -4332,6 +4388,14 @@ class PolymarketDualFeed1HRecorder:
                 if now_mem_chk - self.last_clock_sync_ts > clock_sync_iv:
                     asyncio.create_task(self.calibrate_binance_clock_offset())
 
+                # Heartbeat fast-tick refresh during quiet / off-window periods so SHM does not drift stale.
+                if (now_mem_chk - float(getattr(self, "_last_fast_tick_write", 0.0) or 0.0)) >= 9.0 and (
+                    float(getattr(self, "spot_price", 0.0) or 0.0) > 0.0
+                    or float(getattr(self, "futures_price", 0.0) or 0.0) > 0.0
+                    or bool(getattr(self, "books", None))
+                ):
+                    self._maybe_write_fast_tick()
+
                 await asyncio.sleep(10.0)
             except Exception as e:
                 logger.error(f"Error in telemetry loop: {e}", exc_info=True)
@@ -4429,6 +4493,7 @@ if __name__ == "__main__":
     ]
 
     async def _run_multi_recorders() -> None:
+        cleanup_orphaned_shm_fast_ticks([r.asset for r in recorders])
         await asyncio.gather(*(r.run() for r in recorders))
 
     try:

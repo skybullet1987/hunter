@@ -61,7 +61,8 @@ DEPLOY_MANIFEST: Tuple[str, ...] = (
     "DECISIONS.md",
     "DEPLOYMENT_STATUS.md",
     "EXPERIMENT_REGISTRY.md",
-    "FULL_THROTTLE_DASHBOARD.md",
+    # "FULL_THROTTLE_DASHBOARD.md" is regenerated every 15m on kraken-finland by
+    # polymarket-full-throttle-sweep.timer; excluded to preserve live telemetry and prevent false drift.
     "FULL_THROTTLE_STRATEGY_AND_PROJECTIONS_REPORT.md",
     "LATENCY_BASELINE.md",
     "OWNER_CONTROL_MATRIX.md",
@@ -137,6 +138,7 @@ DEPLOY_MANIFEST: Tuple[str, ...] = (
     "systemd/polymarket-full-throttle-sweep.service",
     "systemd/polymarket-full-throttle-sweep.timer",
     "systemd/polymarket-shadow-rewards-arena.service",
+    "systemd/polymarket-barbell-shadow-arena.service",
     "systemd/polymarket-shadow-auto-graduator.service",
     "systemd/polymarket-shadow-auto-graduator.timer",
     "systemd/polymarket-live-harvester.service.d/90-v50-tuning.conf",
@@ -214,6 +216,7 @@ DEPLOY_MANIFEST: Tuple[str, ...] = (
     "src/polymarket_research/net_alpha_opportunity_engine.py",
     "src/polymarket_research/polymarket_paper_trader.py",
     "src/polymarket_research/r3_pure_r0_models.py",
+    "src/polymarket_research/r0_shadow_tournament_models.py",
     "src/polymarket_research/universal_arb_verifier.py",
     "src/polymarket_research/check_polymarket_balance.py",
     "src/polymarket_research/redeem_settled_positions.py",
@@ -291,6 +294,7 @@ DEPLOY_MANIFEST: Tuple[str, ...] = (
     "scripts/ontario_viability_collector.py",
     "scripts/scan_v8_live_profit_opportunities.py",
     "scripts/watch_and_reload_post_settlement.py",
+    "scripts/workspace_lock.py",
     "scripts/deploy_polymarket_live.py",
     "tests/__init__.py",
     "tests/conftest.py",
@@ -477,9 +481,44 @@ DEPLOY_MANIFEST: Tuple[str, ...] = (
     "tests/test_nov20_fees_sub200k_rebate_and_dec14_api.py",
     "tests/test_tier1_tier2_nex_t4d_t4b_t2d_t3e_pruning.py",
     "tests/test_pcl056_t5_tournament_expansion.py",
+    "tests/test_pcl057_t5_and_t4h_fixes.py",
+    "tests/test_pcl058_utilization_and_t5_schema_fixes.py",
+    "tests/test_pcl059_b2_direction_correlation_guard.py",
+    "tests/test_pcl062_r0_leaks_phase2_sp2_tradfi_b2.py",
+    "tests/test_pcl063_anti_wipeout_relayer_key_and_a8_lp.py",
+    "tests/test_r1_t4c_skew_and_shadow_pruning.py",
+    "tests/test_r1_r2_graduated_bridge_and_scenario_wall.py",
+    "tests/test_r3_r0_unlock_s2_presplit_and_lp2b_hardening.py",
+    "tests/test_turbo_early_tp_t2b_spreads_and_config.py",
+    "tests/test_pcl069_exec_accounting_kelly_ev_exit.py",
+    "tests/test_pcl069_r0_unblocks_sp2_and_scenario_wall.py",
+    "tests/test_pcl069_barbell_zero_signal_and_alpha_feeds.py",
+    "tests/test_pcl070_profit_multipliers_esports_metar_t4c_t5a.py",
+    "tests/test_pcl072_s2_nr3_hardening_and_weather_cap.py",
+    "tests/test_pcl073_t6_tournament_expansion.py",
+    "tests/test_m1_monitor_lifecycle_and_db_retention.py",
+    "tests/test_m2_early_tp_s2nr3_and_r0_fixes.py",
+    "tests/test_pcl074_weather_oracle_early_tp_bond1_and_accounting.py",
+    "tests/test_dominus_audit_repairs_20261206.py",
+    "tests/test_pcl076_t7_creative_tournament_expansion.py",
+    "tests/test_pcl077_r0_shadow_tournament_32_models.py",
+    "tests/test_pcl078_r0_entry_double_count_and_velocity.py",
+    "tests/test_pcl079_tp_churn_settlement_taker_and_telemetry.py",
+    "tests/test_pcl080_t4c_bl_fair_prob_and_track_isolation.py",
+    "tests/test_pcl081_cross_date_range_r0_anchor_and_ft_uma.py",
+    "tests/test_pcl082_workspace_lock_and_selective_canary.py",
+    "tests/test_pcl083_maker_churn_zero_fees_and_r0_final.py",
+    "tests/test_pcl086_tp_renewal_buried_backoff_and_shadow_leaks.py",
+    "tests/test_pcl087_legacy_paused_settlement_breaker_isolation.py",
+    "tests/test_pcl088_t7c_matching_prop_budget_and_t2_fair_probs.py",
+    "tests/test_pcl089_r0_soccer_totals_ufc_and_exit_reprice.py",
+    "tests/test_pcl090_t5b_subengine_wfo_and_t5h_tightening.py",
+    "tests/test_pcl091_auto_canary_wave1_allowlist_and_promoted_sync.py",
+    "tests/test_pcl091_r0_maker_anchor_hygiene_and_signal_dedup.py",
+    "tests/test_pcl092_wave7_six_new_shadow_tracks.py",
 )
 
-# v13.0 Tier-0 local Windows/dev deployed-model comprehensive QA gate (25 critical suites).
+# v13.0 Tier-0 local Windows/dev deployed-model comprehensive QA gate (62+ suites).
 # Runs BEFORE upload in `run_apply` (solving the D-010 swapless remote-pytest blindspot).
 LOCAL_DEPLOYED_MODELS_QA_GATE: Tuple[str, ...] = (
     "tests/test_invariants_math_ticks_fees_sleeves.py",
@@ -524,6 +563,43 @@ LOCAL_DEPLOYED_MODELS_QA_GATE: Tuple[str, ...] = (
     "tests/test_nov20_fees_sub200k_rebate_and_dec14_api.py",
     "tests/test_tier1_tier2_nex_t4d_t4b_t2d_t3e_pruning.py",
     "tests/test_pcl056_t5_tournament_expansion.py",
+    "tests/test_pcl057_t5_and_t4h_fixes.py",
+    "tests/test_pcl058_utilization_and_t5_schema_fixes.py",
+    "tests/test_pcl059_b2_direction_correlation_guard.py",
+    "tests/test_pcl062_r0_leaks_phase2_sp2_tradfi_b2.py",
+    "tests/test_pcl063_anti_wipeout_relayer_key_and_a8_lp.py",
+    "tests/test_r1_t4c_skew_and_shadow_pruning.py",
+    "tests/test_r1_r2_graduated_bridge_and_scenario_wall.py",
+    "tests/test_r3_r0_unlock_s2_presplit_and_lp2b_hardening.py",
+    "tests/test_turbo_early_tp_t2b_spreads_and_config.py",
+    "tests/test_pcl069_exec_accounting_kelly_ev_exit.py",
+    "tests/test_pcl069_r0_unblocks_sp2_and_scenario_wall.py",
+    "tests/test_pcl069_barbell_zero_signal_and_alpha_feeds.py",
+    "tests/test_pcl070_profit_multipliers_esports_metar_t4c_t5a.py",
+    "tests/test_pcl072_s2_nr3_hardening_and_weather_cap.py",
+    "tests/test_pcl073_t6_tournament_expansion.py",
+    "tests/test_paa_autonomy_os.py",
+    "tests/test_dominus_profit_orchestrator.py",
+    "tests/test_m1_monitor_lifecycle_and_db_retention.py",
+    "tests/test_m2_early_tp_s2nr3_and_r0_fixes.py",
+    "tests/test_pcl074_weather_oracle_early_tp_bond1_and_accounting.py",
+    "tests/test_dominus_audit_repairs_20261206.py",
+    "tests/test_pcl076_t7_creative_tournament_expansion.py",
+    "tests/test_pcl077_r0_shadow_tournament_32_models.py",
+    "tests/test_pcl078_r0_entry_double_count_and_velocity.py",
+    "tests/test_pcl079_tp_churn_settlement_taker_and_telemetry.py",
+    "tests/test_pcl080_t4c_bl_fair_prob_and_track_isolation.py",
+    "tests/test_pcl081_cross_date_range_r0_anchor_and_ft_uma.py",
+    "tests/test_pcl082_workspace_lock_and_selective_canary.py",
+    "tests/test_pcl083_maker_churn_zero_fees_and_r0_final.py",
+    "tests/test_pcl086_tp_renewal_buried_backoff_and_shadow_leaks.py",
+    "tests/test_pcl087_legacy_paused_settlement_breaker_isolation.py",
+    "tests/test_pcl088_t7c_matching_prop_budget_and_t2_fair_probs.py",
+    "tests/test_pcl089_r0_soccer_totals_ufc_and_exit_reprice.py",
+    "tests/test_pcl090_t5b_subengine_wfo_and_t5h_tightening.py",
+    "tests/test_pcl091_auto_canary_wave1_allowlist_and_promoted_sync.py",
+    "tests/test_pcl091_r0_maker_anchor_hygiene_and_signal_dedup.py",
+    "tests/test_pcl092_wave7_six_new_shadow_tracks.py",
 )
 
 REMOTE_PYTEST_GATE: Tuple[str, ...] = tuple(
@@ -698,6 +774,7 @@ ALWAYS_SYNC_SYSTEMD_UNITS: Tuple[str, ...] = (
     "polymarket-full-throttle-sweep.service",
     "polymarket-full-throttle-sweep.timer",
     "polymarket-shadow-rewards-arena.service",
+    "polymarket-barbell-shadow-arena.service",
     "polymarket-shadow-auto-graduator.service",
     "polymarket-shadow-auto-graduator.timer",
 )
@@ -727,6 +804,42 @@ def should_restart_cross_venue_shadow(
     its actual runtime code (`CROSS_VENUE_RUNTIME_PATHS`) changed.
     """
     return bool(cv_changed) and bool(cv_is_active) and bool(unit_exists)
+
+
+BARBELL_RUNTIME_PATHS: Tuple[str, ...] = (
+    "scripts/barbell_shadow_arena.py",
+    "src/directional_alpha/barbell_shadow_strategies.py",
+)
+
+
+def compute_barbell_code_changed(
+    manifest: Tuple[str, ...],
+    pre_hashes: Dict[str, object],
+    local_digests: Dict[str, str],
+) -> bool:
+    """Returns True when barbell shadow runtime code changed."""
+    bb_runtime_set = set(BARBELL_RUNTIME_PATHS)
+    return any(
+        rel in bb_runtime_set and pre_hashes.get(rel) != local_digests.get(rel)
+        for rel in manifest
+    )
+
+
+def should_restart_barbell_shadow(
+    *,
+    barbell_changed: bool,
+    changed_units: set[str] | Tuple[str, ...] | List[str],
+    unit_exists: bool,
+) -> bool:
+    """
+    Restarts `polymarket-barbell-shadow-arena.service` cleanly whenever its runtime code
+    or synced unit/drop-in changed, while respecting `PROTECTED_UPTIME_UNITS` and
+    `RETIRED_AUTO_ENABLE_SYSTEMD_UNITS`.
+    """
+    unit_name = "polymarket-barbell-shadow-arena.service"
+    if unit_name in PROTECTED_UPTIME_UNITS or unit_name in RETIRED_AUTO_ENABLE_SYSTEMD_UNITS:
+        return False
+    return bool(unit_exists) and (bool(barbell_changed) or unit_name in set(changed_units))
 
 
 def sync_remote_systemd_base_units(
@@ -977,7 +1090,7 @@ def inspect_remote_state(host: str, remote_root: str, manifest: Tuple[str, ...])
         "            dropin_drift.append(f'{u_n}.d/90-v50-tuning.conf')\n"
         "env = {**os.environ, 'XDG_RUNTIME_DIR': f'/run/user/{os.getuid()}'}\n"
         "svcs = {}\n"
-        "for s in ('polymarket-live-harvester.service', 'polymarket-alpha124-shadow.service', 'polymarket-directional-alpha-shadow.service', 'polymarket-recorder.service', 'polymarket-cross-venue-shadow.service', 'polymarket-full-throttle-sweep.timer'):\n"
+        "for s in ('polymarket-live-harvester.service', 'polymarket-alpha124-shadow.service', 'polymarket-directional-alpha-shadow.service', 'polymarket-barbell-shadow-arena.service', 'polymarket-recorder.service', 'polymarket-cross-venue-shadow.service', 'polymarket-full-throttle-sweep.timer'):\n"
         "    r = subprocess.run(['systemctl', '--user', 'is-active', s], env=env, capture_output=True, text=True)\n"
         "    svcs[s] = r.stdout.strip() or r.stderr.strip()\n"
         "st_p = root / 'data/polymarket/live_harvester_state.json'\n"
@@ -1032,7 +1145,118 @@ def run_check(host: str, remote_root: str) -> int:
     return 0
 
 
+def summarize_harvester_restart_hygiene(
+    pre_state: Dict[str, object],
+    post_state: Dict[str, object],
+) -> Dict[str, object]:
+    """
+    Gate 7 post-restart verification helper:
+      1. Confirms all pre-restart open `GTRN_*` / `GRADUATED_TOURNAMENT` positions re-hydrated
+         (or cleanly moved to `closed_positions` if settled during restart).
+      2. Confirms resting Early-TP `SELL` (`exit_order_id`) orders on open `GTRN_*` positions
+         were preserved rather than stripped.
+      3. Confirms zero pre-restart `GTRN_Q_*` BUY `(intent_id, order_id)` pairs remained orphaned
+         across the graceful shutdown boundary.
+    """
+    pre_act = pre_state.get("active_positions") if isinstance(pre_state.get("active_positions"), dict) else {}
+    post_act = post_state.get("active_positions") if isinstance(post_state.get("active_positions"), dict) else {}
+    post_closed_raw = post_state.get("closed_positions") if isinstance(post_state.get("closed_positions"), list) else []
+    post_closed_ids = {
+        str(rec.get("trade_id") or "").strip()
+        for rec in post_closed_raw
+        if isinstance(rec, dict) and str(rec.get("trade_id") or "").strip()
+    }
+
+    def _is_gtrn_pos(k: object, v: object) -> bool:
+        if str(k).startswith("GTRN_"):
+            return True
+        return isinstance(v, dict) and str(v.get("box_type") or "").strip().upper() == "GRADUATED_TOURNAMENT"
+
+    pre_gtrn = {str(k): v for k, v in pre_act.items() if _is_gtrn_pos(k, v)}
+    post_gtrn = {str(k): v for k, v in post_act.items() if _is_gtrn_pos(k, v)}
+
+    missing_gtrn_ids = sorted(set(pre_gtrn.keys()) - set(post_gtrn.keys()) - post_closed_ids)
+
+    pre_exit_oids = {
+        k: str(v.get("exit_order_id") or "").strip()
+        for k, v in pre_gtrn.items()
+        if isinstance(v, dict) and str(v.get("exit_order_id") or "").strip()
+    }
+    post_exit_oids = {
+        k: str(v.get("exit_order_id") or "").strip()
+        for k, v in post_gtrn.items()
+        if isinstance(v, dict) and str(v.get("exit_order_id") or "").strip()
+    }
+    missing_exit_oids = sorted(
+        f"{k}:{oid}"
+        for k, oid in pre_exit_oids.items()
+        if k in post_gtrn and not post_exit_oids.get(k)
+    )
+
+    def _gtrn_q_pairs(st_obj: Dict[str, object]) -> set[tuple[str, str]]:
+        pend = st_obj.get("pending_entry_intents") if isinstance(st_obj.get("pending_entry_intents"), dict) else {}
+        out: set[tuple[str, str]] = set()
+        for pk, pv in pend.items():
+            if not isinstance(pv, dict):
+                continue
+            if str(pk).startswith("GTRN_Q_") or (
+                str(pv.get("box_type") or "").strip().upper() == "GRADUATED_TOURNAMENT"
+                and bool(pv.get("graduated_quote_inflight"))
+            ):
+                oid = str(pv.get("order_id") or "").strip()
+                if oid:
+                    out.add((str(pk), oid))
+        return out
+
+    pre_q_pairs = _gtrn_q_pairs(pre_state)
+    post_q_pairs = _gtrn_q_pairs(post_state)
+    orphaned_pre_restart_gtrn_q = sorted(f"{k}:{oid}" for k, oid in (pre_q_pairs & post_q_pairs))
+
+    ok = (not missing_gtrn_ids) and (not missing_exit_oids) and (not orphaned_pre_restart_gtrn_q)
+    return {
+        "ok": ok,
+        "pre_gtrn_count": len(pre_gtrn),
+        "post_gtrn_count": len(post_gtrn),
+        "missing_gtrn_ids": missing_gtrn_ids,
+        "pre_exit_order_count": len(pre_exit_oids),
+        "post_exit_order_count": len(post_exit_oids),
+        "missing_exit_oids": missing_exit_oids,
+        "pre_gtrn_q_count": len(pre_q_pairs),
+        "post_gtrn_q_count": len(post_q_pairs),
+        "orphaned_pre_restart_gtrn_q": orphaned_pre_restart_gtrn_q,
+    }
+
+
 def run_apply(
+    host: str,
+    remote_root: str,
+    *,
+    force_restart: bool = False,
+    skip_remote_pytest: bool = False,
+    skip_local_qa: bool = False,
+    lock_wait_sec: float = 300.0,
+    lock_owner: str = "deploy_polymarket_live",
+) -> int:
+    try:
+        from scripts.workspace_lock import workspace_deploy_lock
+    except ModuleNotFoundError:
+        from workspace_lock import workspace_deploy_lock  # type: ignore[no-redef]
+
+    with workspace_deploy_lock(
+        owner=lock_owner,
+        reason=f"deploy --apply to {host}:{remote_root}",
+        wait_sec=float(lock_wait_sec),
+    ):
+        return _run_apply_unlocked(
+            host,
+            remote_root,
+            force_restart=force_restart,
+            skip_remote_pytest=skip_remote_pytest,
+            skip_local_qa=skip_local_qa,
+        )
+
+
+def _run_apply_unlocked(
     host: str,
     remote_root: str,
     *,
@@ -1062,6 +1286,7 @@ def run_apply(
         and pre_hashes.get(rel) != local_digests.get(rel)
         for rel in DEPLOY_MANIFEST
     )
+    barbell_code_changed = compute_barbell_code_changed(DEPLOY_MANIFEST, pre_hashes, local_digests)
     tar_bytes = build_manifest_tar_gz(DEPLOY_MANIFEST)
     ts_tag = time.strftime("%Y%m%d_%H%M%S", time.gmtime())
     deploy_release_tag = f"v50_deploy_{ts_tag}"
@@ -1128,6 +1353,7 @@ def run_apply(
         f"cd {remote_root} && "
         f"python3 -c \"import base64,zlib; print(zlib.decompress(base64.b64decode('{_dm_z_b64}')).decode())\" "
         f"| tar -czf {backup_tar} --ignore-failed-read -T -; "
+        f"test -s {backup_tar} && tar -tzf {backup_tar} >/dev/null; "
         f"tar -xzf - -C {remote_root}"
     )
     subprocess.run(["ssh", host, install_cmd], input=tar_bytes, timeout=60, check=True)
@@ -1142,12 +1368,15 @@ def run_apply(
         "    ALWAYS_SYNC_SYSTEMD_UNITS,\n"
         "    RETIRED_AUTO_ENABLE_SYSTEMD_UNITS,\n"
         "    reconcile_user_systemd_dropins,\n"
+        "    should_restart_barbell_shadow,\n"
         "    should_restart_cross_venue_shadow,\n"
+        "    summarize_harvester_restart_hygiene,\n"
         "    sync_remote_systemd_base_units,\n"
         ")\n"
         f"force = {bool(force_restart)!r}\n"
         f"rec_changed = {bool(rec_code_changed)!r}\n"
         f"cv_changed = {bool(cv_code_changed)!r}\n"
+        f"barbell_changed = {bool(barbell_code_changed)!r}\n"
         "env = {**os.environ, 'XDG_RUNTIME_DIR': f'/run/user/{os.getuid()}'}\n"
         "user_sysd = pathlib.Path.home() / '.config/systemd/user'\n"
         "r_cv = subprocess.run(['systemctl', '--user', 'is-active', 'polymarket-cross-venue-shadow.service'], env=env, capture_output=True, text=True)\n"
@@ -1170,18 +1399,20 @@ def run_apply(
         f"    reconciled_dropins = reconcile_user_systemd_dropins(user_sysd, backup_dir=pathlib.Path({dropin_backup_dir!r}))\n"
         "    changed_units.update(reconciled_dropins)\n"
         "    subprocess.run(['systemctl', '--user', 'daemon-reload'], env=env, check=True)\n"
+        "    _paa_master_stop = (root / 'data/polymarket/paa/PAA_MASTER_STOP').exists() or (root / 'PAA_MASTER_STOP').exists()\n"
         "    retired_auto = set(RETIRED_AUTO_ENABLE_SYSTEMD_UNITS)\n"
-        "    for t_name in sorted(x for x in always_sync if x.endswith(('.timer', '.path')) and x not in retired_auto):\n"
-        "        if not (user_sysd / t_name).exists():\n"
-        "            continue\n"
-        "        r_sh = subprocess.run(['systemctl', '--user', 'show', '-p', 'ActiveState,SubState', '--value', t_name], env=env, capture_output=True, text=True)\n"
-        "        pts = [x.strip() for x in r_sh.stdout.splitlines() if x.strip()]\n"
-        "        a_st = pts[0] if len(pts) >= 1 else ''\n"
-        "        s_st = pts[1] if len(pts) >= 2 else ''\n"
-        "        if a_st != 'active':\n"
-        "            subprocess.run(['systemctl', '--user', 'enable', '--now', t_name], env=env, check=False)\n"
-        "        elif t_name in changed_units or (t_name.endswith('.timer') and s_st == 'elapsed'):\n"
-        "            subprocess.run(['systemctl', '--user', 'restart', t_name], env=env, check=False)\n"
+        "    if not _paa_master_stop:\n"
+        "        for t_name in sorted(x for x in always_sync if x.endswith(('.timer', '.path')) and x not in retired_auto):\n"
+        "            if not (user_sysd / t_name).exists():\n"
+        "                continue\n"
+        "            r_sh = subprocess.run(['systemctl', '--user', 'show', '-p', 'ActiveState,SubState', '--value', t_name], env=env, capture_output=True, text=True)\n"
+        "            pts = [x.strip() for x in r_sh.stdout.splitlines() if x.strip()]\n"
+        "            a_st = pts[0] if len(pts) >= 1 else ''\n"
+        "            s_st = pts[1] if len(pts) >= 2 else ''\n"
+        "            if a_st != 'active':\n"
+        "                subprocess.run(['systemctl', '--user', 'enable', '--now', t_name], env=env, check=False)\n"
+        "            elif t_name in changed_units or (t_name.endswith('.timer') and s_st == 'elapsed'):\n"
+        "                subprocess.run(['systemctl', '--user', 'restart', t_name], env=env, check=False)\n"
         "    if rec_changed or 'polymarket-recorder.service' in changed_units:\n"
         "        subprocess.run(['systemctl', '--user', 'restart', 'polymarket-recorder.service'], env=env, check=True)\n"
         "    if 'polymarket-exp316-shadow.service' in changed_units:\n"
@@ -1199,14 +1430,28 @@ def run_apply(
         "if (da_changed and r_da.stdout.strip() == 'active') or 'polymarket-directional-alpha-shadow.service' in changed_units:\n"
         "    if (user_sysd / 'polymarket-directional-alpha-shadow.service').exists():\n"
         "        subprocess.run(['systemctl', '--user', 'restart', 'polymarket-directional-alpha-shadow.service'], env=env, check=True)\n"
+        "if should_restart_barbell_shadow(\n"
+        "    barbell_changed=barbell_changed,\n"
+        "    changed_units=changed_units,\n"
+        "    unit_exists=(user_sysd / 'polymarket-barbell-shadow-arena.service').exists(),\n"
+        "):\n"
+        "    subprocess.run(['systemctl', '--user', 'restart', 'polymarket-barbell-shadow-arena.service'], env=env, check=True)\n"
         "subprocess.run(['systemctl', '--user', 'restart', 'polymarket-alpha124-shadow.service'], env=env, check=True)\n"
         "st_p = root / 'data/polymarket/live_harvester_state.json'\n"
         "st = json.loads(st_p.read_text(encoding='utf-8')) if st_p.exists() else {}\n"
         "act = st.get('active_positions') or {}\n"
         "from scripts.paa_flat_harvester_redeploy_once import _safe_to_restart\n"
-        "if force or _safe_to_restart(st):\n"
+        "restart_hygiene = None\n"
+        "_kill_switch_on = (root / 'data/polymarket/KILL_SWITCH').exists() or (root / 'KILL_SWITCH').exists()\n"
+        "if _kill_switch_on:\n"
+        "    mode = 'SKIPPED_KILL_SWITCH_ACTIVE'\n"
+        "elif force or _safe_to_restart(st):\n"
         "    subprocess.run(['systemctl', '--user', 'restart', 'polymarket-live-harvester.service'], env=env, check=True)\n"
-        "    time.sleep(3.0)\n"
+        "    time.sleep(3.5)\n"
+        "    post_st = json.loads(st_p.read_text(encoding='utf-8')) if st_p.exists() else {}\n"
+        "    restart_hygiene = summarize_harvester_restart_hygiene(st, post_st)\n"
+        "    if not restart_hygiene.get('ok'):\n"
+        "        raise RuntimeError(f'Post-restart GTRN hygiene failed: {restart_hygiene}')\n"
         "    mode = 'RESTARTED_IMMEDIATELY'\n"
         "else:\n"
         f"    subprocess.Popen([str(root / 'venv/bin/python'), str(root / 'scripts/paa_flat_harvester_redeploy_once.py'), {deploy_release_tag!r}], "
@@ -1214,11 +1459,14 @@ def run_apply(
         "    mode = f'ARMED_FLAT_BOOK_WATCHER(active_positions={len(act)})'\n"
         "s1 = subprocess.run(['systemctl', '--user', 'is-active', 'polymarket-alpha124-shadow.service'], env=env, capture_output=True, text=True).stdout.strip()\n"
         "s2 = subprocess.run(['systemctl', '--user', 'is-active', 'polymarket-live-harvester.service'], env=env, capture_output=True, text=True).stdout.strip()\n"
+        "if mode == 'RESTARTED_IMMEDIATELY' and s2 != 'active':\n"
+        "    raise RuntimeError(f'polymarket-live-harvester.service not active post-restart: {s2}')\n"
         "s3 = subprocess.run(['systemctl', '--user', 'is-active', 'polymarket-recorder.service'], env=env, capture_output=True, text=True).stdout.strip()\n"
         "s4 = subprocess.run(['systemctl', '--user', 'is-active', 'polymarket-cross-venue-shadow.service'], env=env, capture_output=True, text=True).stdout.strip()\n"
         "s5 = subprocess.run(['systemctl', '--user', 'is-active', 'polymarket-full-throttle-sweep.timer'], env=env, capture_output=True, text=True).stdout.strip()\n"
         "s6 = subprocess.run(['systemctl', '--user', 'is-active', 'polymarket-directional-alpha-shadow.service'], env=env, capture_output=True, text=True).stdout.strip()\n"
-        "print(json.dumps({'harvester_deploy_mode': mode, 'alpha124_shadow': s1, 'live_harvester': s2, 'recorder': s3, 'cross_venue_shadow': s4, 'full_throttle_timer': s5, 'directional_alpha_shadow': s6, 'changed_units': sorted(changed_units), 'reconciled_dropins': reconciled_dropins, 'backup': "
+        "s7 = subprocess.run(['systemctl', '--user', 'is-active', 'polymarket-barbell-shadow-arena.service'], env=env, capture_output=True, text=True).stdout.strip()\n"
+        "print(json.dumps({'harvester_deploy_mode': mode, 'alpha124_shadow': s1, 'live_harvester': s2, 'recorder': s3, 'cross_venue_shadow': s4, 'full_throttle_timer': s5, 'directional_alpha_shadow': s6, 'barbell_shadow_arena': s7, 'changed_units': sorted(changed_units), 'reconciled_dropins': reconciled_dropins, 'harvester_restart_hygiene': restart_hygiene, 'backup': "
         f"{backup_tar!r}"
         "}))\n"
     )
@@ -1234,18 +1482,98 @@ def run_apply(
     return 0
 
 
+def run_rollback(
+    host: str,
+    remote_root: str,
+    *,
+    backup_tar: str,
+    force_restart: bool = False,
+) -> int:
+    """
+    Gate 7 atomic rollback from a remote `backups/polymarket_predeploy_*.tar.gz` archive.
+    Verifies archive readability, restores files, executes Tier-1 `verify_prod_runtime_contracts.py`,
+    reloads systemd user units, and restarts harvester safely with GTRN hygiene verification.
+    """
+    b_path = str(backup_tar or "").strip()
+    if not b_path or not b_path.endswith(".tar.gz"):
+        raise ValueError(f"Invalid rollback backup tarball path: {backup_tar!r}")
+    q_tar = shlex.quote(b_path if b_path.startswith("/") else f"{remote_root}/{b_path}")
+    print(f"[1/3] Verifying & restoring rollback tarball {q_tar} on {host}:{remote_root}...")
+    restore_cmd = (
+        f"set -e; cd {shlex.quote(remote_root)} && "
+        f"test -s {q_tar} && tar -tzf {q_tar} >/dev/null && "
+        f"tar -xzf {q_tar} -C {shlex.quote(remote_root)} && "
+        f"PYTHONDONTWRITEBYTECODE=1 {shlex.quote(remote_root)}/venv/bin/python scripts/verify_prod_runtime_contracts.py"
+    )
+    chk = subprocess.run(["ssh", host, restore_cmd], capture_output=True, text=True, timeout=60, check=True)
+    print(f"      {(chk.stdout or '').strip()}")
+
+    print("[2/3] Reloading systemd user units & safely restarting services...")
+    rb_py = (
+        "import json, os, pathlib, subprocess, sys, time\n"
+        f"root = pathlib.Path({remote_root!r})\n"
+        "sys.path.insert(0, str(root))\n"
+        "from scripts.deploy_polymarket_live import (\n"
+        "    ALWAYS_SYNC_SYSTEMD_UNITS,\n"
+        "    reconcile_user_systemd_dropins,\n"
+        "    summarize_harvester_restart_hygiene,\n"
+        "    sync_remote_systemd_base_units,\n"
+        ")\n"
+        "from scripts.paa_flat_harvester_redeploy_once import _safe_to_restart\n"
+        f"force = {bool(force_restart)!r}\n"
+        "env = {**os.environ, 'XDG_RUNTIME_DIR': f'/run/user/{os.getuid()}'}\n"
+        "user_sysd = pathlib.Path.home() / '.config/systemd/user'\n"
+        "if user_sysd.exists():\n"
+        "    sync_remote_systemd_base_units(root / 'systemd', user_sysd, always_sync=ALWAYS_SYNC_SYSTEMD_UNITS)\n"
+        "    reconcile_user_systemd_dropins(user_sysd)\n"
+        "    subprocess.run(['systemctl', '--user', 'daemon-reload'], env=env, check=True)\n"
+        "subprocess.run(['systemctl', '--user', 'restart', 'polymarket-alpha124-shadow.service'], env=env, check=True)\n"
+        "st_p = root / 'data/polymarket/live_harvester_state.json'\n"
+        "st = json.loads(st_p.read_text(encoding='utf-8')) if st_p.exists() else {}\n"
+        "hygiene = None\n"
+        "_kill_switch_on = (root / 'data/polymarket/KILL_SWITCH').exists() or (root / 'KILL_SWITCH').exists()\n"
+        "if _kill_switch_on:\n"
+        "    mode = 'SKIPPED_KILL_SWITCH_ACTIVE'\n"
+        "elif force or _safe_to_restart(st):\n"
+        "    subprocess.run(['systemctl', '--user', 'restart', 'polymarket-live-harvester.service'], env=env, check=True)\n"
+        "    time.sleep(3.5)\n"
+        "    post_st = json.loads(st_p.read_text(encoding='utf-8')) if st_p.exists() else {}\n"
+        "    hygiene = summarize_harvester_restart_hygiene(st, post_st)\n"
+        "    mode = 'RESTARTED_IMMEDIATELY'\n"
+        "else:\n"
+        "    subprocess.Popen([str(root / 'venv/bin/python'), str(root / 'scripts/paa_flat_harvester_redeploy_once.py'), 'rollback'], "
+        "env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)\n"
+        "    mode = 'ARMED_FLAT_BOOK_WATCHER'\n"
+        "s2 = subprocess.run(['systemctl', '--user', 'is-active', 'polymarket-live-harvester.service'], env=env, capture_output=True, text=True).stdout.strip()\n"
+        "print(json.dumps({'rollback_mode': mode, 'live_harvester': s2, 'harvester_restart_hygiene': hygiene}))\n"
+    )
+    rb_res = subprocess.run(["ssh", host, f"{remote_root}/venv/bin/python -"], input=rb_py, capture_output=True, text=True, timeout=60, check=True)
+    print(f"[3/3] Rollback complete: {rb_res.stdout.strip()}")
+    return 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="Safe atomic deployer for Dominus Polymarket production services.")
     grp = ap.add_mutually_exclusive_group()
     grp.add_argument("--check", "--dry-run", dest="check", action="store_true", help="Read-only preflight validation and remote SHA-256 diff (default).")
     grp.add_argument("--apply", action="store_true", help="Stage, swap-aware gate, backup, install, and gracefully reload services.")
+    grp.add_argument("--rollback", metavar="REMOTE_BACKUP_TAR", help="Restore a verified backups/polymarket_predeploy_*.tar.gz archive on the remote host.")
     ap.add_argument("--host", default=DEFAULT_REMOTE_HOST, help="SSH host alias (default: kraken-finland).")
     ap.add_argument("--remote-root", default=DEFAULT_REMOTE_ROOT, help="Remote pipeline directory.")
     ap.add_argument("--force-restart", action="store_true", help="Restart live harvester immediately even if positions are open.")
     ap.add_argument("--skip-remote-pytest", action="store_true", help="Force lightweight syntax/JSON stage gate instead of remote pytest.")
     ap.add_argument("--skip-local-qa", action="store_true", help="Skip local Tier-0 deployed-models unittest gate (emergency rollback only).")
+    ap.add_argument("--lock-wait-sec", type=float, default=300.0, help="Seconds to wait for ops/autonomy/state/workspace_deploy.lock before failing (default: 300).")
+    ap.add_argument("--lock-owner", default="deploy_polymarket_live", help="Logical owner label written into workspace_deploy.lock.")
     args = ap.parse_args()
 
+    if args.rollback:
+        return run_rollback(
+            args.host,
+            args.remote_root,
+            backup_tar=args.rollback,
+            force_restart=args.force_restart,
+        )
     if args.apply:
         return run_apply(
             args.host,
@@ -1253,6 +1581,8 @@ def main() -> int:
             force_restart=args.force_restart,
             skip_remote_pytest=args.skip_remote_pytest,
             skip_local_qa=args.skip_local_qa,
+            lock_wait_sec=args.lock_wait_sec,
+            lock_owner=args.lock_owner,
         )
     return run_check(args.host, args.remote_root)
 

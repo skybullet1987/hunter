@@ -26,6 +26,28 @@
 
 ---
 
+## 1B. Archived Fake, Phantom-Edge, Markout-Mirage & Retired Tournament Models (`PCL-084`, `2026-12-07 UTC`)
+
+Full machine-readable snapshot (preserving `100%` of raw closed shadow trades — zero destructive deletion) is archived at:
+- [ARCHIVED_TOURNAMENT_MODELS_2026_12_07.json](file:///C:/Users/Anton/source/repos/Dominus/archive/fake_and_retired_tournaments/ARCHIVED_TOURNAMENT_MODELS_2026_12_07.json)
+- [ARCHIVED_TOURNAMENT_MODELS_2026_12_07.md](file:///C:/Users/Anton/source/repos/Dominus/archive/fake_and_retired_tournaments/ARCHIVED_TOURNAMENT_MODELS_2026_12_07.md)
+
+| System / Track | Classification | Frozen Shadow Metric | Real Live Metric | Root Cause / Do-Not-Retry Gate |
+| :--- | :--- | :--- | :--- | :--- |
+| **`S4A_DISPUTED_COMPLETE_SET_MERGE`** | `FAKE_STRUCTURAL_ARB` | `0` fills (`192.7h`) | `$0.00` | Polymarket binary books are mirrored (`NO_ask == 1 - YES_bid`); `YES_ask + NO_ask < 0.985` is mathematically impossible on consistent snapshots. |
+| **`S2_NEGRISK_PRESPLIT_YES`** *(newly archived `PCL-084`)* | `FAKE_ZERO_FILL_MTM_AND_NON_ATOMIC` | `+$0.85` @ 1.5x (`4` zero-fill MTM rows, `20/22` partial) | `-$2.57` (`0W/1L`, `Elche CF`) | `20–35s` Polygon mint delay makes sequential post-mint FAK sells non-atomic; flagged `S2_ZERO_FILL_MTM_TRADES:4`. Paused in `PAUSED_LIVE_SHADOW_TRACKS` (`PCL-084`); live OFF (`PCL-072`). |
+| **`T4B_STRIKE_LADDER_CONVEXITY_RV`** *(newly archived `PCL-084`)* | `CONTAMINATED_PRE_FIX_AND_LIVE_BLEEDER` | `+$309.87` (`+$291.09` @ 1.5x, `6W/1L`, **pre-fix**) | `-$0.21` real + `-$11.24` open ETH NO | `7/7` closed trades were opened pre-`PCL-069`/`075` wing-veto (`5/6` wins = one-way Dec 2–5 crash `NO` bets). Paused in shadow to block selective auto-canary re-promotion off tainted history; backup & reset to `0/20` before any fresh re-test. |
+| **`T3C_SIBLING_LIQUIDITY_VACUUM`** *(newly archived `PCL-084`)* | `PROVEN_NEGATIVE_EV` | `-$51.99` 1x / `-$61.79` 1.5x (`6W/9L`, `PF 0.72`) | `$0.00` | Structurally negative EV across `13` clusters (`BSS -0.023`, `12.0%` MaxDD). |
+| **`T3B_P4_PREMATURE_UMA_PANIC`** *(newly archived `PCL-084`)* | `STALE_PRE_FIX_ZERO_SIGNAL` | `0` closed (`192.7h`), `1` pre-`PCL-051` open | `$0.00` | Hardcoded `p_model=0.85`, unwired; sole open trade was a pre-`PCL-051` `"in 2026"` anytime-trigger bug (`0` signals since). |
+| **`T2D`, `T4H`, `T4D`, `T4F`, `T2G`, `T4E`, `T3A_*`, `S1`, `S3`** *(10 pre-paused Barbell tracks)* | `FAKE_HEATER` / `NEGATIVE_EV` / `ZERO_SIGNAL` | `T2D` `BSS -0.164`, `T4H` `BSS -0.148`, `T4D` `-$64.23` (`CI95 < 0`), `T4F` `-$53.49`, `T2G` `-$43.49`, `T4E` `-$34.86`, `T3A` `-$20.65` | `$0.00` | All paused inside `PAUSED_LIVE_SHADOW_TRACKS` (`PCL-054`/`064`). |
+| **`15_Q3_EDGE_REBATE_MAKER` & `19_B2_OBI_POL_SPORTS`** *(Rewards Arena, stopped `PCL-045`)* | `FAKE_MARKOUT_MIRAGE` | `+$33.20/d` & `+$17.19/d` (`+30s` markout) vs **`-$18.19/d` realized** | `$0.00` | Naive `+30s` OBI mid-price markout masked realized round-trip losses (`19_B2` `-$86.28`, `PF 0.45`). Domain B permanently retired (`18_B1` `-$152.96`, `24_B3` `-$70.93`). |
+| **All `23` Domain A `LP_2A` Tracks** *(Rewards Arena, stopped `PCL-045`)* | `NEGATIVE_EV` / `VACUOUS_PASS` | `-$0.90/d` to `-$19.89/d` (`7_S6`/`12_Q1` `0` fills) | `-$80.96` trade + `+$39.96` rew = `-$41.00` | Severe 1-leg adverse-selection scratch bleed (`154.6%–293.1%` scratch/gross) from Finland. |
+| **`D1_*` & `S2_*` in `alpha124`** | `FAKE_ZERO_LATENCY_ATOMIC` / `ZERO_QUEUE` | `D1_*` `+$4,461.85` `T1000`; `S2_*` `+$136.71` `T1000` | `D1_*` `-$18.64`; `S2` `-$5.47` | Independent `POST /orders` FOK legs leg-out from Finland (`~70–85ms` RTT); `S2` loses to `$17k` median L1 queue adverse selection (`0` passing WFO configs). |
+| **Directional Alpha `6/7` Sleeves** *(unit stopped `2026-12-06`)* | `NEGATIVE_EV` / `PORTED` | `P1` `-$19.77`, `HYP_007R` `-$13.44`, `OBI` `-$8.72` | `$0.00` | `HYP_012R`/`018` ported to `T5J`; `P3` (`+$83.31`, `PF 3.50`) remains dormant unpromoted (not fake). |
+| **Hyperliquid RV Perps** | `SHORT_GAMMA_ARCHIVED` | `-$309.57` (`12W/8L`) | `$0.00` | Archived `2026-12-04` ([ARCHIVE_POSTMORTEM_2026_12_03.md](file:///C:/Users/Anton/source/repos/Dominus/docs/hyperliquid_rv/ARCHIVE_POSTMORTEM_2026_12_03.md)). |
+
+---
+
 ## 2. Active Shadow Trading Roster (Clean Post-Purge Portfolio)
 
 ### A. Proven / Near-Graduation Sleeves (Accumulating Sample Size)

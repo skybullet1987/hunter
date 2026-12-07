@@ -29,6 +29,7 @@ import json
 import logging
 import math
 import re
+import time
 import urllib.request
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -118,6 +119,260 @@ ASSET_VOL_MULT_VS_BTC = {
     "LINK": 1.85,
     "ENA": 2.35,
 }
+
+# PCL-062: Fail-closed Non-Crypto TradFi & Metals B2 Touch-Barrier Oracle Specification.
+# - Equities (`NVDA`, `SPY`, `GOOGL`, `PLTR`, `SPX`): consolidated 1m Yahoo Finance history + Pyth Hermes cross-check.
+# - Metals (`XAU`, `XAG`): live spot REQUIRED from Pyth Hermes (`Metal.XAU/USD`, `Metal.XAG/USD`) — NEVER futures spot —
+#   while Yahoo `GC=F`/`SI=F` 1m history is used strictly with a conservative futures-basis touch buffer (`2.0%`/`2.5%`).
+# - All TradFi assets fail CLOSED if `(now - start_ts) > 5.25 days` (incomplete 1m candle history since creation).
+ASSET_TRADFI_BARRIER_SPEC: Dict[str, Dict[str, Any]] = {
+    "NVDA": {"yahoo": "NVDA", "pyth": "NVDA", "require_pyth_spot": False, "vol_floor": 0.50, "basis_buf": 0.003, "asset_class": "EQUITY"},
+    "SPY": {"yahoo": "SPY", "pyth": "SPY", "require_pyth_spot": False, "vol_floor": 0.22, "basis_buf": 0.002, "asset_class": "EQUITY"},
+    "GOOGL": {"yahoo": "GOOGL", "pyth": "GOOGL", "require_pyth_spot": False, "vol_floor": 0.35, "basis_buf": 0.003, "asset_class": "EQUITY"},
+    "PLTR": {"yahoo": "PLTR", "pyth": "", "require_pyth_spot": False, "vol_floor": 0.65, "basis_buf": 0.003, "asset_class": "EQUITY"},
+    "SPX": {"yahoo": "^GSPC", "pyth": "", "require_pyth_spot": False, "vol_floor": 0.22, "basis_buf": 0.002, "asset_class": "EQUITY"},
+    "XAU": {"yahoo": "GC=F", "pyth": "XAU", "require_pyth_spot": True, "vol_floor": 0.24, "basis_buf": 0.020, "asset_class": "METAL"},
+    "XAG": {"yahoo": "SI=F", "pyth": "XAG", "require_pyth_spot": True, "vol_floor": 0.42, "basis_buf": 0.025, "asset_class": "METAL"},
+}
+
+
+def _fetch_metals_live_spot_sync(ast_u: str, now: float, *, timeout: float = 3.0) -> Optional[float]:
+    """
+    Fetches verified real-time spot `XAU`/`XAG` (`XAUUSD`/`XAGUSD`) from unauthenticated public
+    spot feeds (`Swissquote` FX BBO + `gold-api.com`, plus optional `Pyth Hermes` when available).
+    Never uses COMEX futures prices (`GC=F`/`SI=F`) as spot. Fails closed if no live spot
+    responds or if two live spot quotes diverge by `> 1.0%`.
+    """
+    ast_c = str(ast_u or "").strip().upper()
+    if ast_c not in {"XAU", "XAG"}:
+        return None
+    quotes: List[float] = []
+    # 1. Optional Pyth Hermes (kept first so unit tests or authenticated setups are honored)
+    try:
+        try:
+            from src.polymarket_research.riskless_fast_feeds import fetch_pyth_hermes_latest_sync
+        except ImportError:
+            from polymarket_research.riskless_fast_feeds import fetch_pyth_hermes_latest_sync
+
+        p_map = fetch_pyth_hermes_latest_sync([ast_c], timeout=min(2.0, float(timeout)))
+        pq = p_map.get(ast_c) if isinstance(p_map, dict) else None
+        if isinstance(pq, dict):
+            p_px = float(pq.get("price") or 0.0)
+            p_ts = float(pq.get("publish_time") or pq.get("rx_ts") or 0.0)
+            if p_px > 0.0 and (p_ts <= 0.0 or (now - p_ts) <= 180.0):
+                quotes.append(p_px)
+    except Exception:
+        pass
+
+    # 2. Swissquote public spot BBO (`XAU/USD`, `XAG/USD`)
+    try:
+        sq_url = f"https://forex-data-feed.swissquote.com/public-quotes/bboquotes/instrument/{ast_c}/USD"
+        req = urllib.request.Request(sq_url, headers={"User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(req, timeout=min(2.5, float(timeout))) as resp:
+            sq_data = json.loads(resp.read().decode("utf-8"))
+        if isinstance(sq_data, list) and sq_data and isinstance(sq_data[0], dict):
+            sp_rows = sq_data[0].get("spreadProfilePrices") or []
+            mids = [
+                0.5 * (float(r["bid"]) + float(r["ask"]))
+                for r in sp_rows
+                if isinstance(r, dict) and float(r.get("bid") or 0.0) > 0.0 and float(r.get("ask") or 0.0) > 0.0
+            ]
+            if mids:
+                quotes.append(sum(mids) / len(mids))
+    except Exception:
+        pass
+
+    # 3. gold-api.com real-time spot with ISO-8601 freshness verification
+    try:
+        ga_url = f"https://api.gold-api.com/price/{ast_c}"
+        req = urllib.request.Request(ga_url, headers={"User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(req, timeout=min(2.5, float(timeout))) as resp:
+            ga_data = json.loads(resp.read().decode("utf-8"))
+        if isinstance(ga_data, dict):
+            ga_px = float(ga_data.get("price") or 0.0)
+            upd_s = str(ga_data.get("updatedAt") or "").strip()
+            fresh_ok = True
+            if upd_s:
+                try:
+                    upd_ts = datetime.fromisoformat(upd_s.replace("Z", "+00:00")).timestamp()
+                    fresh_ok = (now - upd_ts) <= 180.0
+                except Exception:
+                    fresh_ok = True
+            if ga_px > 0.0 and fresh_ok:
+                quotes.append(ga_px)
+    except Exception:
+        pass
+
+    if not quotes:
+        return None
+    if len(quotes) >= 2:
+        hi_q, lo_q = max(quotes), min(quotes)
+        if lo_q <= 0.0 or (hi_q - lo_q) / lo_q > 0.010:
+            return None
+    quotes.sort()
+    return float(quotes[len(quotes) // 2])
+
+
+def fetch_tradfi_barrier_extremes_sync(
+    asset: str,
+    start_ts: float,
+    now_ts: Optional[float] = None,
+    *,
+    timeout: float = 5.0,
+) -> Optional[Dict[str, float]]:
+    """
+    Fail-closed since-creation High/Low + verified live spot + conservative annual vol
+    for non-crypto `B2_BARRIER_NO_LOCK` assets (`NVDA`, `SPY`, `GOOGL`, `PLTR`, `SPX`, `XAU`, `XAG`).
+    Uses Yahoo `1m` (`period1/period2`) up to 6.8d (full weekly coverage incl. Sunday Globex open)
+    and `5m` (`range=1mo`, mathematically identical session High/Low) for 6.8d..29.0d monthly ladders.
+    Returns `None` (fail closed!) if:
+      - `asset` is unsupported or `(now - start_ts) > 29.0 days`,
+      - Yahoo history returns fewer than 10 valid bars or starts `> start_ts + 96h` (truncated history),
+      - `require_pyth_spot=True` (`XAU`/`XAG`) and live spot (`Swissquote`/`gold-api`/`Pyth`) is missing/stale/divergent,
+      - equity Pyth Hermes spot (when reachable) diverges from Yahoo spot by `> 1.5%`.
+    """
+    import urllib.parse
+
+    ast_u = str(asset or "").strip().upper()
+    spec = ASSET_TRADFI_BARRIER_SPEC.get(ast_u)
+    if not spec:
+        return None
+    now = float(time.time() if now_ts is None else now_ts)
+    st_f = float(start_ts or 0.0)
+    age_sec = now - st_f
+    if st_f <= 0.0 or age_sec < -300.0 or age_sec > (29.0 * 86400.0):
+        return None
+
+    y_sym = str(spec["yahoo"])
+    if age_sec <= (6.8 * 86400.0):
+        p1 = int(max(now - 6.9 * 86400.0, st_f - 3600.0))
+        p2 = int(now + 60.0)
+        bar_min = 1
+        qs = f"interval=1m&period1={p1}&period2={p2}&includePrePost=true"
+    else:
+        bar_min = 5
+        qs = "interval=5m&range=1mo&includePrePost=true"
+    url = f"https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(y_sym)}?{qs}"
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(req, timeout=float(timeout)) as resp:
+            payload = json.loads(resp.read().decode("utf-8"))
+    except Exception:
+        return None
+
+    res_list = ((payload.get("chart") or {}).get("result") or []) if isinstance(payload, dict) else []
+    if not res_list or not isinstance(res_list[0], dict):
+        return None
+    r0 = res_list[0]
+    ts_arr = r0.get("timestamp") or []
+    quote_list = (r0.get("indicators") or {}).get("quote") or []
+    if not ts_arr or not quote_list or not isinstance(quote_list[0], dict):
+        return None
+    q0 = quote_list[0]
+    hs = q0.get("high") or []
+    ls = q0.get("low") or []
+    cs = q0.get("close") or []
+    if len(ts_arr) < 10:
+        return None
+
+    # Weekly markets created Friday evening (~23:00 UTC) have first regular trading session Monday
+    # 14:30 UTC (~63.5h later, or ~87.5h after a 3-day market holiday). Allow up to 96h gap from
+    # creation to first bar while rejecting genuinely truncated histories.
+    first_bar_ts = float(ts_arr[0] or 0.0)
+    if first_bar_ts > st_f + (96.0 * 3600.0):
+        return None
+
+    win_hi = 0.0
+    win_lo = float("inf")
+    closes_valid: List[float] = []
+    last_bar_ts = 0.0
+    for i, t_raw in enumerate(ts_arr):
+        if t_raw is None:
+            continue
+        bt = float(t_raw)
+        if bt < st_f - (bar_min * 60.0) or bt > now + 60.0:
+            continue
+        hi_v = hs[i] if i < len(hs) else None
+        lo_v = ls[i] if i < len(ls) else None
+        cl_v = cs[i] if i < len(cs) else None
+        if hi_v is not None and float(hi_v) > 0.0:
+            win_hi = max(win_hi, float(hi_v))
+        if lo_v is not None and float(lo_v) > 0.0:
+            win_lo = min(win_lo, float(lo_v))
+        if cl_v is not None and float(cl_v) > 0.0:
+            closes_valid.append(float(cl_v))
+            last_bar_ts = max(last_bar_ts, bt)
+
+    if win_hi <= 0.0 or not math.isfinite(win_lo) or win_lo <= 0.0 or len(closes_valid) < 10:
+        return None
+    y_spot = closes_valid[-1]
+
+    # Realized annualized vol (conservative floor + 1.25x cushion)
+    log_rets: List[float] = []
+    tail_c = closes_valid[-360:]
+    for j in range(1, len(tail_c)):
+        if tail_c[j] > 0.0 and tail_c[j - 1] > 0.0:
+            lr = math.log(tail_c[j] / tail_c[j - 1])
+            if abs(lr) < 0.15:
+                log_rets.append(lr)
+    realized_ann = 0.0
+    if len(log_rets) >= 20:
+        mean_r = sum(log_rets) / len(log_rets)
+        var_r = sum((x - mean_r) ** 2 for x in log_rets) / max(1, len(log_rets) - 1)
+        bars_per_year = (365.25 * 24.0 * 60.0 if spec["asset_class"] == "METAL" else 252.0 * 390.0) / float(bar_min)
+        realized_ann = math.sqrt(max(0.0, var_r) * bars_per_year)
+    iv_eff = max(float(spec["vol_floor"]), min(2.0, realized_ann * 1.25))
+
+    if bool(spec.get("require_pyth_spot")):
+        live_spot = _fetch_metals_live_spot_sync(ast_u, now, timeout=min(3.0, float(timeout)))
+        if live_spot is None or live_spot <= 0.0:
+            return None
+        eff_spot = live_spot
+    else:
+        pyth_sym = str(spec.get("pyth") or "").strip().upper()
+        pyth_spot: Optional[float] = None
+        if pyth_sym:
+            try:
+                try:
+                    from src.polymarket_research.riskless_fast_feeds import fetch_pyth_hermes_latest_sync
+                except ImportError:
+                    from polymarket_research.riskless_fast_feeds import fetch_pyth_hermes_latest_sync
+
+                p_map = fetch_pyth_hermes_latest_sync([pyth_sym], timeout=min(2.0, float(timeout)))
+                pq = p_map.get(pyth_sym) if isinstance(p_map, dict) else None
+                if isinstance(pq, dict):
+                    p_px = float(pq.get("price") or 0.0)
+                    p_ts = float(pq.get("publish_time") or pq.get("rx_ts") or 0.0)
+                    if p_px > 0.0 and (p_ts <= 0.0 or (now - p_ts) <= 180.0):
+                        pyth_spot = p_px
+            except Exception:
+                pyth_spot = None
+        if pyth_spot is not None and pyth_spot > 0.0:
+            if abs(pyth_spot - y_spot) / max(y_spot, 1e-6) > 0.015:
+                return None
+            eff_spot = pyth_spot
+        else:
+            eff_spot = y_spot
+
+    buf = float(spec["basis_buf"])
+    # For metals (`GC=F`/`SI=F` futures history vs spot `XAU`/`XAG`), anchor the historical
+    # high/low offset conservatively using the observed futures-to-spot basis PLUS explicit buffer.
+    if spec["asset_class"] == "METAL" and y_spot > 0.0:
+        basis_ratio = eff_spot / y_spot
+        hi_adj = max(eff_spot, win_hi * basis_ratio) * (1.0 + buf)
+        lo_adj = min(eff_spot, win_lo * basis_ratio) * (1.0 - buf)
+    else:
+        hi_adj = max(eff_spot, win_hi) * (1.0 + buf)
+        lo_adj = min(eff_spot, win_lo) * (1.0 - buf)
+
+    return {
+        "high": round(hi_adj, 6),
+        "low": round(lo_adj, 6),
+        "spot": round(eff_spot, 6),
+        "iv_annual": round(iv_eff, 4),
+        "last_bar_ts": last_bar_ts,
+        "bars": float(len(closes_valid)),
+    }
 
 
 @dataclass

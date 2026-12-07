@@ -510,9 +510,16 @@ class TestProtocolV2Upgrades(unittest.TestCase):
         cands = extract_rb_n5_cumulative_cal1_candidates(evts, now_ts=now)
         self.assertEqual(len(cands), 1)
         self.assertEqual(cands[0]["event_id"], "ev_cum_1")
-        books = {
+        # Reversed non-riskless pair YES(early)+NO(late) < 1 must NOT trigger (loses $0 if event occurs between deadlines)
+        non_arb_books = {
             "y_early": {"asks": [{"price": "0.45", "size": "20"}]},
             "n_late": {"asks": [{"price": "0.52", "size": "20"}]},
+        }
+        self.assertEqual(detect_rb_n5_cumulative_cal1_opportunities(cands, non_arb_books, now_ts=now), [])
+        # Strictly riskless dominance pair: NO(early) + YES(late) <= 1 - edge (pays $1 or $2 in every state)
+        books = {
+            "n_early": {"asks": [{"price": "0.45", "size": "20"}]},
+            "y_late": {"asks": [{"price": "0.52", "size": "20"}]},
         }
         hits = detect_rb_n5_cumulative_cal1_opportunities(cands, books, now_ts=now)
         self.assertEqual(len(hits), 1)

@@ -21,6 +21,7 @@ import math
 import os
 import socket
 import subprocess
+import sys
 import time
 import uuid
 from dataclasses import asdict, dataclass, field
@@ -68,6 +69,19 @@ REGIME_MULTIPLIERS: Dict[str, float] = {
     "R2": 0.25,
     "INFRA": 1.15,
 }
+
+PROBED_USER_SYSTEMD_UNITS: Tuple[str, ...] = (
+    "polymarket-live-harvester.service",
+    "polymarket-alpha124-shadow.service",
+    "polymarket-recorder.service",
+    "polymarket-barbell-shadow-arena.service",
+    "polymarket-shadow-auto-graduator.timer",
+    "polymarket-full-throttle-sweep.timer",
+    "polymarket-paa-monitor.timer",
+    "polymarket-paa-supervisor.timer",
+    "polymarket-paa-director.timer",
+    "polymarket-paa-6h-eval.timer",
+)
 
 
 class ConcurrentOrchestratorLockError(RuntimeError):
@@ -471,6 +485,33 @@ class DominusOptimizationSupervisor:
         self.db.log_event("optimization_supervisor", "SUPERVISOR_EVENT_EMITTED", asdict(ev_obj))
         return True, ev_obj
 
+    def _probe_local_systemd_units(self) -> Tuple[Dict[str, str], str]:
+        if not sys.platform.startswith("linux"):
+            return {}, "unverified_local"
+        u_st: Dict[str, str] = {}
+        for u in PROBED_USER_SYSTEMD_UNITS:
+            try:
+                r = subprocess.run(["systemctl", "--user", "is-active", u], capture_output=True, text=True, timeout=3.0)
+                out_s = (r.stdout or "").strip()
+                err_s = (r.stderr or "").strip().lower()
+                if r.returncode != 0 and not out_s and ("bus" in err_s or "systemd" in err_s):
+                    return {}, "unverified_local"
+                u_st[u] = out_s or ("active" if r.returncode == 0 else "inactive")
+            except Exception:
+                return {}, "unverified_local"
+        root_timer = "inactive"
+        try:
+            r_sys = subprocess.run(
+                ["systemctl", "is-active", "paa-system-supervisor.timer"],
+                capture_output=True,
+                text=True,
+                timeout=3.0,
+            )
+            root_timer = (r_sys.stdout or "").strip() or ("active" if r_sys.returncode == 0 else "inactive")
+        except Exception:
+            root_timer = "unverified_local"
+        return u_st, root_timer
+
     def probe_remote_kraken_snapshot(self, remote_host: str = "kraken-finland", timeout_sec: float = 8.0) -> Optional[Dict[str, Any]]:
         """Read-only telemetry snapshot from local fresh `kraken-finland` state (if co-located) or SSH (zero mutations, <5 MiB overhead)."""
         # v11.0 Fix: When running directly on `kraken-finland` (or when local live state is fresh <= 600s),
@@ -485,15 +526,25 @@ class DominusOptimizationSupervisor:
                     dash_l = _read_json_safe(self.data_dir / "paa/paa_dashboard.json", {}) or {}
                     rq_l = _read_json_safe(self.data_dir / "relayer_v2_quota_state.json", {}) or {}
                     lp_l = _read_json_safe(self.data_dir / "lp_rewards_ledger.json", {}) or {}
+                    cp_l = _read_json_safe(self.data_dir / "execution_control_plane_status.json", {}) or {}
+                    afl_l = _read_json_safe(self.paa_dir / "authoritative_financial_ledger.json", None) or _read_json_safe(
+                        self.data_dir / "authoritative_financial_ledger.json", {}
+                    ) or {}
                     ord_c_l = Path("/tmp/dominus_clob_open_orders_cache.json")
                     if isinstance(st_l, dict) and st_l:
+                        local_units, local_root_timer = self._probe_local_systemd_units()
                         snap_l: Dict[str, Any] = {
                             "source": "local-live-state-direct",
                             "fetched_at_utc": st_l.get("updated_at_utc") or dash_l.get("generated_at_utc"),
                             "queried_at_utc": utc_now_iso(),
+                            "user_units": local_units,
+                            "root_system_supervisor_timer": local_root_timer,
                             "live_bankroll": st_l.get("live_bankroll"),
                             "total_account_equity": st_l.get("total_account_equity"),
                             "reconciled_nav_usd": st_l.get("reconciled_nav_usd"),
+                            "portfolio_nav_mark_to_bid_usd": afl_l.get("portfolio_nav_mark_to_bid_usd") if isinstance(afl_l, dict) else None,
+                            "open_mark_to_bid_usd": afl_l.get("open_mark_to_bid_usd") if isinstance(afl_l, dict) else None,
+                            "unrealized_pnl_mark_to_bid_usd": afl_l.get("unrealized_pnl_mark_to_bid_usd") if isinstance(afl_l, dict) else None,
                             "current_equity_tier": st_l.get("current_equity_tier"),
                             "risk_halt": st_l.get("risk_halt"),
                             "active_positions": st_l.get("active_positions") or {},
@@ -506,6 +557,16 @@ class DominusOptimizationSupervisor:
                             "official_lp_rewards_trailing_7d_usd": float(lp_l.get("trailing_7d_usd", 0.0) or 0.0),
                             "lp_rewards_ledger": lp_l if isinstance(lp_l, dict) else {},
                             "monitoring_health": dash_l.get("monitoring_health") or {},
+                            "execution_control_plane_status": {
+                                "d1_probation_breaker_tripped": bool(cp_l.get("d1_probation_breaker_tripped", False)),
+                                "d1_probation_reason": str(cp_l.get("d1_probation_reason") or ""),
+                                "global_halt": bool(cp_l.get("global_halt", False)),
+                                "global_halt_reasons": list(cp_l.get("global_halt_reasons") or []),
+                                "risk_halt": bool(cp_l.get("risk_halt", False)),
+                                "cross_engine_market_collisions": int(cp_l.get("cross_engine_market_collisions") or 0),
+                                "rolling_health": cp_l.get("rolling_health") or {},
+                                "updated_at_utc": cp_l.get("updated_at_utc"),
+                            } if isinstance(cp_l, dict) and cp_l else {},
                             "director_heartbeat": dash_l.get("director_heartbeat"),
                             "verified_financial_performance": dash_l.get("verified_financial_performance") or {},
                         }
@@ -523,6 +584,16 @@ class DominusOptimizationSupervisor:
             "rq_p = root / 'data/polymarket/relayer_v2_quota_state.json'\n"
             "lp_p = root / 'data/polymarket/lp_rewards_ledger.json'\n"
             "cp_p = root / 'data/polymarket/execution_control_plane_status.json'\n"
+            "afl_p = root / 'data/polymarket/paa/authoritative_financial_ledger.json'\n"
+            "if not afl_p.exists(): afl_p = root / 'data/polymarket/authoritative_financial_ledger.json'\n"
+            "mon_p = root / 'data/polymarket/paa/monitor_heartbeat.json'\n"
+            "fa_p = root / 'data/polymarket/forensic_audit_state.json'\n"
+            "bsh_p = root / 'data/barbell_shadow_arena/barbell_shadow_state.json'\n"
+            "ash_p = root / 'data/polymarket/alpha124_shadow_state.json'\n"
+            "ag_p = root / 'data/shadow_rewards_lab/auto_graduation_state.json'\n"
+            "hr_p = root / 'data/polymarket/paa/hourly_optimization_summary.json'\n"
+            "s6_p = root / 'data/polymarket/paa/six_hour_evaluation_summary.json'\n"
+            "dh_p = root / 'data/polymarket/paa/deployment_history.json'\n"
             "ord_c = pathlib.Path('/tmp/dominus_clob_open_orders_cache.json')\n"
             "st = json.loads(st_p.read_text()) if st_p.exists() else {}\n"
             "dash = json.loads(dash_p.read_text()) if dash_p.exists() else {}\n"
@@ -530,12 +601,17 @@ class DominusOptimizationSupervisor:
             "rq = json.loads(rq_p.read_text()) if rq_p.exists() else {}\n"
             "lp_r = json.loads(lp_p.read_text()) if lp_p.exists() else {}\n"
             "cp_st = json.loads(cp_p.read_text()) if cp_p.exists() else {}\n"
+            "afl = json.loads(afl_p.read_text()) if afl_p.exists() else {}\n"
+            "mon_hb = json.loads(mon_p.read_text()) if mon_p.exists() else {}\n"
+            "fa_st = json.loads(fa_p.read_text()) if fa_p.exists() else {}\n"
+            "bsh = json.loads(bsh_p.read_text()) if bsh_p.exists() else {}\n"
+            "ash = json.loads(ash_p.read_text()) if ash_p.exists() else {}\n"
+            "ag_st = json.loads(ag_p.read_text()) if ag_p.exists() else {}\n"
+            "hr_sum = json.loads(hr_p.read_text()) if hr_p.exists() else {}\n"
+            "s6_sum = json.loads(s6_p.read_text()) if s6_p.exists() else {}\n"
+            "dh_list = json.loads(dh_p.read_text()) if dh_p.exists() else []\n"
             "pm_v = ((cert.get('venues') or {}).get('polymarket') or {})\n"
-            "units = ['polymarket-live-harvester.service','polymarket-alpha124-shadow.service',"
-            "'polymarket-recorder.service','polymarket-shadow-rewards-arena.service',"
-            "'polymarket-shadow-auto-graduator.timer','polymarket-full-throttle-sweep.timer',"
-            "'polymarket-paa-monitor.timer','polymarket-paa-supervisor.timer',"
-            "'polymarket-paa-director.timer','polymarket-paa-6h-eval.timer']\n"
+            f"units = {list(dict.fromkeys([*PROBED_USER_SYSTEMD_UNITS, 'polymarket-paa-watchdog.timer', 'polymarket-paa-hourly-opt.timer', 'polymarket-paa-daily-report.timer', 'polymarket-paa-weekly-review.timer', 'polymarket-telemetry-compactor.timer']))!r}\n"
             "u_st = {}\n"
             "for u in units:\n"
             "    r = subprocess.run(['systemctl','--user','is-active',u], capture_output=True, text=True)\n"
@@ -549,6 +625,9 @@ class DominusOptimizationSupervisor:
             "  'live_bankroll': st.get('live_bankroll'),\n"
             "  'total_account_equity': st.get('total_account_equity'),\n"
             "  'reconciled_nav_usd': st.get('reconciled_nav_usd'),\n"
+            "  'portfolio_nav_mark_to_bid_usd': afl.get('portfolio_nav_mark_to_bid_usd'),\n"
+            "  'open_mark_to_bid_usd': afl.get('open_mark_to_bid_usd'),\n"
+            "  'unrealized_pnl_mark_to_bid_usd': afl.get('unrealized_pnl_mark_to_bid_usd'),\n"
             "  'current_equity_tier': st.get('current_equity_tier'),\n"
             "  'risk_halt': st.get('risk_halt'),\n"
             "  'active_positions': st.get('active_positions') or {},\n"
@@ -562,7 +641,18 @@ class DominusOptimizationSupervisor:
             "  'lp_rewards_ledger': lp_r,\n"
             "  'stage_g_certified_live_hours': pm_v.get('certified_live_hours'),\n"
             "  'stage_g_double_zero_incidents': pm_v.get('double_zero_incidents', 0),\n"
+            "  'risk_state': st.get('risk_state') or {},\n"
+            "  'execution_control_plane_status': {'d1_probation_breaker_tripped': bool(cp_st.get('d1_probation_breaker_tripped', False)), 'd1_probation_reason': str(cp_st.get('d1_probation_reason') or ''), 'global_halt': bool(cp_st.get('global_halt', False)), 'global_halt_reasons': list(cp_st.get('global_halt_reasons') or []), 'risk_halt': bool(cp_st.get('risk_halt', False)), 'cross_engine_market_collisions': int(cp_st.get('cross_engine_market_collisions') or 0), 'rolling_health': cp_st.get('rolling_health') or {}, 'updated_at_utc': cp_st.get('updated_at_utc')} if isinstance(cp_st, dict) and cp_st else {},\n"
             "  'monitoring_health': dash.get('monitoring_health') or {},\n"
+            "  'monitor_heartbeat': mon_hb,\n"
+            "  'forensic_audit_stats': fa_st.get('stats') if isinstance(fa_st, dict) else {},\n"
+            "  'barbell_shadow_summary': {'cycles': bsh.get('cycle_count', bsh.get('cycles')), 'uptime_hours': round((float(bsh.get('updated_ts') or 0) - float(bsh.get('started_ts') or 0)) / 3600.0, 2) if bsh.get('started_ts') else bsh.get('uptime_hours'), 'virtual_nav_usd': bsh.get('nav_usd', bsh.get('virtual_nav_usd')), 'rss_mib': bsh.get('rss_mib')} if isinstance(bsh, dict) else {},\n"
+            "  'alpha124_shadow_summary': {'zero_loss_t1000_pnl_usd': ash.get('zero_loss_t1000_pnl_usd'), 'zero_loss_wins': ash.get('zero_loss_wins')} if isinstance(ash, dict) else {},\n"
+            "  'auto_graduation_state': {'barbell_status': ag_st.get('barbell_status'), 'barbell_ready_tracks': ag_st.get('barbell_ready_tracks')} if isinstance(ag_st, dict) else {},\n"
+            "  'hourly_optimization_summary': {'latency_p50_ms': hr_sum.get('latency_p50_ms'), 'latency_p95_ms': hr_sum.get('latency_p95_ms')} if isinstance(hr_sum, dict) else {},\n"
+            "  'six_hour_evaluation_summary': {'qa_mode': s6_sum.get('qa_mode'), 'qa_passed': s6_sum.get('qa_passed'), 'active_staging_pointer': s6_sum.get('active_staging_pointer')} if isinstance(s6_sum, dict) else {},\n"
+            "  'deployment_history': dh_list[-5:] if isinstance(dh_list, list) else [],\n"
+            "  'authoritative_financial_ledger': {k: v for k, v in afl.items() if k not in ('open_positions', 'closed_positions', 'phantom_unfilled_records', 'live_by_sleeve')} if isinstance(afl, dict) else {},\n"
             "  'director_heartbeat': dash.get('director_heartbeat'),\n"
             "  'verified_financial_performance': dash.get('verified_financial_performance') or {},\n"
             "}, default=str))\n"
@@ -805,14 +895,56 @@ class DominusOptimizationSupervisor:
         sim_bench = ver_fin.get("simulated_non_cash_benchmarks") or {}
         est_cum_pnl = round(-105.4398 + (book_equity - 264.023528), 4)
 
+        user_units_ctx = remote_ctx.get("user_units") if isinstance(remote_ctx.get("user_units"), dict) else {}
+        # PCL-074: Honest mark-to-bid NAV — prefer live `free_cash + sum(shares * best_bid)` from active positions
+        # or `authoritative_financial_ledger.json["portfolio_nav_mark_to_bid_usd"]`; NEVER mask unrealized loss
+        # by copying book equity (`reconciled_nav_usd`) when live `best_bid` marks exist!
+        _computed_mtb_nav: Optional[float] = None
+        if isinstance(active_pos, dict):
+            if not active_pos:
+                _computed_mtb_nav = round(free_cash, 4)
+            elif any(isinstance(p, dict) and p.get("best_bid") is not None for p in active_pos.values()):
+                _open_mtb_sum = 0.0
+                for _pv in active_pos.values():
+                    if not isinstance(_pv, dict):
+                        continue
+                    _bb_v = _pv.get("best_bid")
+                    _sh_raw = (
+                        _pv.get("shares")
+                        if _pv.get("shares") is not None
+                        else (_pv.get("remaining_shares") if _pv.get("remaining_shares") is not None else _pv.get("entry_shares"))
+                    )
+                    _sh_v = _sf(_sh_raw, 0.0)
+                    _cb_v = _sf(_pv.get("cost_usd") if _pv.get("cost_usd") is not None else _pv.get("notional_usd"), 0.0)
+                    if _bb_v is not None and _sh_v > 0.0:
+                        _open_mtb_sum += max(0.0, _sh_v * max(0.0, _sf(_bb_v, 0.0)))
+                    else:
+                        _open_mtb_sum += max(0.0, _cb_v)
+                _computed_mtb_nav = round(free_cash + _open_mtb_sum, 4)
+        _afl_mtb = remote_ctx.get("portfolio_nav_mark_to_bid_usd") if use_remote else None
+        if _afl_mtb is None and not use_remote:
+            _loc_afl = _read_json_safe(self.data_dir / "authoritative_financial_ledger.json", {}) or {}
+            if isinstance(_loc_afl, dict):
+                _afl_mtb = _loc_afl.get("portfolio_nav_mark_to_bid_usd")
+        if _computed_mtb_nav is not None:
+            _honest_mtb_nav = _computed_mtb_nav
+        elif _afl_mtb is not None and _sf(_afl_mtb, -1.0) >= 0.0:
+            _honest_mtb_nav = round(_sf(_afl_mtb), 4)
+        elif ver_fin.get("nav_mark_to_bid_usd") is not None:
+            _honest_mtb_nav = round(_sf(ver_fin.get("nav_mark_to_bid_usd")), 4)
+        else:
+            _honest_mtb_nav = round(_sf(eff_st.get("reconciled_nav_usd"), book_equity), 4)
+        _unrl_mtb_usd = round(_honest_mtb_nav - book_equity, 4)
         report = {
             "observed_at_utc": datetime.fromtimestamp(now_u, tz=timezone.utc).isoformat(),
             "telemetry_source": active_source,
             "live_24x7_services_verified": bool(
                 use_remote
-                and all(v == "active" for v in (remote_ctx.get("user_units") or {}).values())
+                and bool(user_units_ctx)
+                and set(PROBED_USER_SYSTEMD_UNITS).issubset(user_units_ctx.keys())
+                and all(user_units_ctx.get(u) == "active" for u in PROBED_USER_SYSTEMD_UNITS)
             ),
-            "user_units": remote_ctx.get("user_units") or {},
+            "user_units": user_units_ctx,
             "root_system_supervisor_timer": remote_ctx.get("root_system_supervisor_timer", "unverified_local"),
             "relayer_quota_state": (remote_ctx.get("relayer_quota_state") or {}) if use_remote else local_rq,
             "clob_orders_cache_age_sec": remote_ctx.get("clob_orders_cache_age_sec"),
@@ -821,7 +953,8 @@ class DominusOptimizationSupervisor:
                 "free_cash_pusd": round(free_cash, 6),
                 "deployed_capital_usd": round(deployed_usd, 6),
                 "total_book_equity_usd": round(book_equity, 6),
-                "nav_mark_to_bid_usd": _sf(eff_st.get("reconciled_nav_usd", ver_fin.get("nav_mark_to_bid_usd")), round(book_equity, 4)),
+                "nav_mark_to_bid_usd": _honest_mtb_nav,
+                "unrealized_pnl_mark_to_bid_usd": _unrl_mtb_usd,
                 "nav_resting_maker_usd": _sf(ver_fin.get("nav_resting_maker_usd"), round(book_equity, 4)),
                 "capital_utilization_pct": util_pct,
                 "active_positions_count": len(active_pos),
@@ -852,6 +985,28 @@ class DominusOptimizationSupervisor:
             details={"source": active_source, "new_events": len(emitted_events), "equity_usd": round(book_equity, 2)},
         )
         return report
+
+
+def _detect_antigravity_sidecar_enabled(
+    sidecar_id: str = "dominus-profit-orchestrator",
+    gemini_cfg_dir: Optional[Path] = None,
+) -> Tuple[bool, Path]:
+    """
+    Read-only check of Antigravity sidecar enabled state across Antigravity 2.0 (`config.json`)
+    and legacy Antigravity 1.x (`user_config.json`). Never mutates any file in `.gemini/config`.
+    """
+    base_dir = Path(gemini_cfg_dir) if gemini_cfg_dir is not None else (Path.home() / ".gemini" / "config")
+    v2_path = base_dir / "config.json"
+    v1_path = base_dir / "user_config.json"
+    for cand_p in (v2_path, v1_path):
+        if not cand_p.exists():
+            continue
+        doc = _read_json_safe(cand_p, {})
+        if isinstance(doc, dict) and isinstance(doc.get("sidecars"), dict) and sidecar_id in doc["sidecars"]:
+            sc_entry = doc["sidecars"].get(sidecar_id) or {}
+            return bool(isinstance(sc_entry, dict) and sc_entry.get("enabled") is True), cand_p
+    active_p = v2_path if v2_path.exists() else v1_path
+    return False, active_p
 
 
 class DominusProfitOrchestrator:
@@ -1519,6 +1674,64 @@ class DominusProfitOrchestrator:
             decisions.append(entry)
         _atomic_write_json_lf(dec_path, decisions)
 
+    def _maybe_prune_task_db(self, now_ts: Optional[float] = None) -> Optional[Dict[str, Any]]:
+        if not hasattr(self.db, "prune_and_compact"):
+            return None
+        mon_cfg = self.cfg.get("monitoring") or {}
+        interval_sec = float(mon_cfg.get("db_prune_interval_sec", 3600.0))
+        now_u = float(time.time() if now_ts is None else now_ts)
+        marker_p = self.paa_dir / "db_retention_last_run.json"
+        last_doc = _read_json_safe(marker_p, {})
+        last_ts = float(last_doc.get("last_pruned_ts", 0.0) or 0.0) if isinstance(last_doc, dict) else 0.0
+        if last_ts > 0.0 and (now_u - last_ts) < interval_sec:
+            return None
+        try:
+            res = self.db.prune_and_compact(
+                snapshot_retention_days=int(mon_cfg.get("db_snapshot_retention_days", 7)),
+                event_retention_days=int(mon_cfg.get("db_event_retention_days", 14)),
+                terminal_task_retention_days=int(mon_cfg.get("db_terminal_task_retention_days", 30)),
+                batch_size=int(mon_cfg.get("db_prune_batch_size", 500)),
+                dry_run=False,
+                max_chunks_per_table=int(mon_cfg.get("db_prune_max_chunks_orchestrator", 8)),
+                max_wall_sec=float(mon_cfg.get("db_prune_max_wall_sec_orchestrator", 5.0)),
+                checkpoint_mode=str(mon_cfg.get("db_prune_checkpoint_mode_orchestrator", "PASSIVE")),
+                checkpoint_busy_timeout_ms=int(mon_cfg.get("db_prune_busy_timeout_ms", 500)),
+            )
+            partial = bool(isinstance(res, dict) and res.get("partial", False))
+            next_ts = (
+                round(now_u - max(0.0, interval_sec - float(mon_cfg.get("db_prune_partial_cooldown_sec", 300.0))), 2)
+                if partial
+                else round(now_u, 2)
+            )
+            _atomic_write_json_lf(
+                marker_p,
+                {
+                    "last_pruned_ts": next_ts,
+                    "last_pruned_utc": utc_now_iso(),
+                    "last_result": res,
+                },
+            )
+            return res
+        except TypeError:
+            res = self.db.prune_and_compact(
+                snapshot_retention_days=int(mon_cfg.get("db_snapshot_retention_days", 7)),
+                event_retention_days=int(mon_cfg.get("db_event_retention_days", 14)),
+                terminal_task_retention_days=int(mon_cfg.get("db_terminal_task_retention_days", 30)),
+                batch_size=int(mon_cfg.get("db_prune_batch_size", 1000)),
+                dry_run=False,
+            )
+            _atomic_write_json_lf(
+                marker_p,
+                {
+                    "last_pruned_ts": round(now_u, 2),
+                    "last_pruned_utc": utc_now_iso(),
+                    "last_result": res,
+                },
+            )
+            return res
+        except Exception:
+            return None
+
     def run_cycle(
         self,
         *,
@@ -1546,11 +1759,46 @@ class DominusProfitOrchestrator:
 
             # 1. OBSERVE: Recover unfinished tasks & run 24/7 Optimization Supervisor telemetry pass
             recovered_db = self.db.recover_interrupted_tasks(kill_hung_local_worker=False)
+            self._maybe_prune_task_db()
             sup_report = self.supervisor.run_supervision_pass(sync_remote=sync_remote)
             baseline = self._ensure_baseline_initialized(sup_report)
 
             # 2. DISCOVER & 3. RESEARCH: Convert newly emitted supervisor events into candidate backlog items
+            # PCL-074: Auto-resolve ONLY stale `EVT-*` inactive-unit items whose listed unit(s) are ALL
+            # retired (NOT in `PROBED_USER_SYSTEMD_UNITS`, e.g. `polymarket-shadow-rewards-arena.service`).
+            # NEVER wipe real crash/OOM outage tickets for active production units!
             backlog = self.load_backlog()
+            if bool(sup_report.get("live_24x7_services_verified")):
+                import ast as _ast_bl
+                _active_probed_set = set(PROBED_USER_SYSTEMD_UNITS)
+                _bl_changed = False
+                for _bi in backlog:
+                    _bid = str(_bi.get("item_id") or "")
+                    _bt = str(_bi.get("title") or "")
+                    if (
+                        _bid.startswith("EVT-")
+                        and str(_bi.get("status") or "") in {"READY", "IN_PROGRESS", "CHECKPOINTED"}
+                        and "Inactive production user systemd units detected:" in _bt
+                    ):
+                        _tail = _bt.split("Inactive production user systemd units detected:", 1)[1].strip()
+                        try:
+                            _listed_units = _ast_bl.literal_eval(_tail)
+                        except Exception:
+                            _listed_units = None
+                        if (
+                            isinstance(_listed_units, (list, tuple, set))
+                            and len(_listed_units) > 0
+                            and all(isinstance(u, str) and u.strip() and (u.strip() not in _active_probed_set) for u in _listed_units)
+                        ):
+                            _bi["status"] = "VERIFIED_COMPLETE"
+                            _bi["checkpoint_notes"] = (
+                                f"Auto-resolved retired unit(s) {list(_listed_units)}: not in active PROBED_USER_SYSTEMD_UNITS, "
+                                f"and all {len(_active_probed_set)} probed 24/7 services verified active."
+                            )
+                            _bi["updated_at_utc"] = utc_now_iso()
+                            _bl_changed = True
+                if _bl_changed:
+                    _atomic_write_json_lf(self.state_dir / "backlog.json", backlog)
             unresolved_preserved = [
                 x["item_id"] for x in backlog if str(x.get("status")) in {"READY", "IN_PROGRESS", "CHECKPOINTED", "READY_AWAITING_OWNER_DEPLOY_AUTH"}
             ]
@@ -1680,6 +1928,14 @@ class DominusProfitOrchestrator:
             }
             _atomic_write_json_lf(self.state_dir / "orchestration_state.json", orch_state)
             self._render_all_markdown_registries(orch_state, backlog, agents, baseline, hist, sup_report)
+            self.write_operational_research_journal(
+                cadence=str(ver_dict.get("cadence") or "6h_autonomy_cycle"),
+                sup_report=sup_report,
+                orch_state=orch_state,
+                backlog=backlog,
+                note=cycle_entry["note"],
+                verification_summary=ver_dict,
+            )
             self.db.record_heartbeat("dominus_profit_orchestrator", status="OK", details={"cycle_id": cycle_id, "duration_sec": dur_s})
             return {
                 "status": "OK",
@@ -1694,12 +1950,7 @@ class DominusProfitOrchestrator:
         sup_snap = _read_json_safe(self.state_dir / "latest_supervision_snapshot.json", {})
         docs_status = {name: (self.autonomy_dir / name).exists() for name in REQUIRED_AUTONOMY_DOCS}
         sidecar_path = Path.home() / ".gemini" / "config" / "sidecars" / "dominus-profit-orchestrator" / "sidecar.json"
-        user_cfg_path = Path.home() / ".gemini" / "config" / "user_config.json"
-        user_cfg = _read_json_safe(user_cfg_path, {})
-        sidecar_enabled = bool(
-            isinstance(user_cfg, dict)
-            and ((user_cfg.get("sidecars") or {}).get("dominus-profit-orchestrator") or {}).get("enabled") is True
-        )
+        sidecar_enabled, _ = _detect_antigravity_sidecar_enabled("dominus-profit-orchestrator")
         return {
             "checked_at_utc": utc_now_iso(),
             "autonomy_dir": str(self.autonomy_dir),
@@ -1864,8 +2115,8 @@ Any fresh scheduled or interactive agent resuming Dominus optimization MUST exec
 | **Total Reconciled Book Equity (`USD`)** | `${_sf(bl_live['total_book_equity_usd']):.6f}` | `${fin['total_book_equity_usd']:.6f}` | `${fin['total_book_equity_usd'] - _sf(bl_live['total_book_equity_usd']):+.6f}` |
 | **Liquid Free Collateral (`pUSD`)** | `${_sf(bl_live['free_cash_pusd']):.6f}` | `${fin['free_cash_pusd']:.6f}` | `${fin['free_cash_pusd'] - _sf(bl_live['free_cash_pusd']):+.6f}` |
 | **Deployed R0 Complete-Set / Box Capital (`USD`)** | `${_sf(bl_live['deployed_capital_usd']):.2f}` | `${fin['deployed_capital_usd']:.2f}` | `${fin['deployed_capital_usd'] - _sf(bl_live['deployed_capital_usd']):+.2f}` |
-| **Mark-to-Bid Liquidation NAV (`USD`)** | `${_sf(bl_live['nav_mark_to_bid_usd']):.4f}` | `${fin['nav_mark_to_bid_usd']:.4f}` | `${fin['nav_mark_to_bid_usd'] - _sf(bl_live['nav_mark_to_bid_usd']):+.4f}` |
-| **Pure-Riskless Live Track Record** | `{bl_live['pure_riskless_closed_wins']}W / {bl_live['pure_riskless_closed_losses']}L (100.0%)` | `{fin['closed_positions_count']} total closed` | `0 losses post-lock` |
+| **Mark-to-Bid Liquidation NAV (`USD`)** | `${_sf(bl_live['nav_mark_to_bid_usd']):.4f}` | `${fin['nav_mark_to_bid_usd']:.4f}` | `${fin['nav_mark_to_bid_usd'] - _sf(bl_live['nav_mark_to_bid_usd']):+.4f}` (`unrl=${fin['nav_mark_to_bid_usd'] - fin['total_book_equity_usd']:+.2f}`) |
+| **Closed Trade Count & Realized Status** | `{bl_live['pure_riskless_closed_wins']}W / {bl_live['pure_riskless_closed_losses']}L (100.0%)` | `{fin['closed_positions_count']} total closed` | `See authoritative ledger & forensics` |
 | **Cumulative All-Time Realized P&L (`USD`)** | `${_sf(bl_live['cumulative_all_time_realized_pnl_usd']):.4f}` | `${fin['realized_onchain_net_pnl_usd']:.4f}` | `${fin['realized_onchain_net_pnl_usd'] - _sf(bl_live['cumulative_all_time_realized_pnl_usd']):+.4f}` |
 | **Hot-Loop Latency (`p50` / `p95`)** | `{_sf(bl_live['cpu_hot_loop_p50_ms']):.2f}ms / {_sf(bl_live['cpu_hot_loop_p95_ms']):.2f}ms` | `{micro['latency_p50_ms']:.2f}ms / {micro['latency_p95_ms']:.2f}ms` | `Sub-ms vs 200ms speedbump` |
 
@@ -1919,10 +2170,11 @@ Any fresh scheduled or interactive agent resuming Dominus optimization MUST exec
 
         # 9. BLOCKERS_AND_DEPENDENCIES.md
         sidecar_path = Path.home() / ".gemini" / "config" / "sidecars" / "dominus-profit-orchestrator" / "sidecar.json"
-        user_cfg = _read_json_safe(Path.home() / ".gemini" / "config" / "user_config.json", {})
-        sidecar_enabled = bool(
-            isinstance(user_cfg, dict)
-            and ((user_cfg.get("sidecars") or {}).get("dominus-profit-orchestrator") or {}).get("enabled") is True
+        sidecar_enabled, sidecar_cfg_file = _detect_antigravity_sidecar_enabled("dominus-profit-orchestrator")
+        sidecar_action_line = (
+            f"- **Operational Status:** Active & scheduled in Antigravity Automations (`enabled = True` in `{sidecar_cfg_file.name}`), running alongside 24/7 `kraken-finland` `systemd` timers (`polymarket-paa-6h-eval.timer`, `polymarket-paa-director.timer`, `polymarket-paa-monitor.timer`)."
+            if sidecar_enabled
+            else "- **Required Human Action:** Per Antigravity security boundaries, agents cannot modify `config.json` / `user_config.json` to self-enable scheduled sidecars. Enable **\"Dominus Autonomous Profit Maximization Orchestrator\"** in the Antigravity **Automations** dashboard (`sidecar://dashboard`). Note: On `kraken-finland`, `polymarket-paa-6h-eval.timer` + `polymarket-paa-director.timer` + `polymarket-paa-monitor.timer` are **already active 24/7**."
         )
         stg_hrs = _sf(sup_report.get("stage_g_certified_live_hours"), 90.88)
         rq_cnt = int(((sup_report.get("relayer_quota_state") or {}).get("daily_submit_count")) or 0)
@@ -1941,7 +2193,7 @@ Any fresh scheduled or interactive agent resuming Dominus optimization MUST exec
 - **Component:** `Dominus Autonomous Profit Maximization Orchestrator` (`dominus-profit-orchestrator`)
 - **Config File:** `{sidecar_path.as_posix()}` (`configured = {sidecar_path.exists()}`)
 - **Dashboard Enabled Status:** **`{sidecar_enabled}`**
-- **Required Human Action:** Per Antigravity security boundaries, agents cannot modify `user_config.json` to self-enable scheduled sidecars. Enable **"Dominus Autonomous Profit Maximization Orchestrator"** in the Antigravity **Automations** dashboard (`sidecar://dashboard`). Note: On `kraken-finland`, `polymarket-paa-6h-eval.timer` + `polymarket-paa-director.timer` + `polymarket-paa-monitor.timer` are **already active 24/7**.
+{sidecar_action_line}
 
 ## 2. Live Production Deployment & Relayer V2 Quota Status (`OPT-001`..`OPT-005` Active)
 - **Factual State:** Validated `v10.0` R0 bundle (`PCL-001`..`PCL-010`, persistent `45/100` Relayer V2 quota governor, atomic multi-condition redemption/merge batching `OPT-001`, 10s open-orders cache heartbeat `OPT-004`, `SCALE` depth-adaptive R0 clip sizer `OPT-005`, and GTC zero-`taking_amount` phantom-loss self-healer `PCL-009`) — {sync_status_clause}.
@@ -1954,3 +2206,555 @@ Any fresh scheduled or interactive agent resuming Dominus optimization MUST exec
 - **Factual State:** Read-only `Stage G` shadow telemetry active (**`{stg_hrs:.2f}h / 168.0h`** accumulated, `99.93%` uptime, `0` Double-Zero incidents, ETA `2026-11-21T08:09Z`); live trading remains `CROSS_VENUE_LIVE_EXECUTION_ENABLED = false` pending `168h` completion, verified `CA-ON` account onboarding, and explicit Owner venue authorization.
 """
         _atomic_write_text_lf(self.autonomy_dir / "BLOCKERS_AND_DEPENDENCIES.md", blk_md)
+
+    def _compute_trading_readiness(
+        self,
+        *,
+        fin_metrics: Mapping[str, Any],
+        strat_cfg: Mapping[str, Any],
+        user_units: Mapping[str, str],
+        monitor_hb: Mapping[str, Any],
+    ) -> Tuple[str, List[str]]:
+        """
+        Determines R5 Trading Readiness strictly in {`LIVE`, `SHADOW ONLY`, `NO-GO`}
+        from fail-closed safety, accounting, and equity-floor invariants.
+        """
+        reasons: List[str] = []
+        master_stop = (self.paa_dir / "PAA_MASTER_STOP").exists()
+        kill_switch = (self.data_dir / "KILL_SWITCH").exists()
+        safeguard_active = bool(fin_metrics.get("accounting_safeguard_active")) or (
+            self.paa_dir / "ACCOUNTING_SAFEGUARD_ACTIVE.json"
+        ).exists()
+        risk_halt = bool(fin_metrics.get("risk_halt", False))
+        nav_mtb = _sf(fin_metrics.get("nav_mark_to_bid_usd"), _sf(fin_metrics.get("total_book_equity_usd"), 0.0))
+        dir_cfg = strat_cfg.get("directional") or {}
+        rb_cfg = strat_cfg.get("riskless_boxes") or {}
+        riskless_only = bool(dir_cfg.get("riskless_only_mode", True))
+        ruin_floor = (
+            _sf(rb_cfg.get("riskless_hard_ruin_floor_usd"), 30.0)
+            if riskless_only
+            else _sf(dir_cfg.get("hard_ruin_floor_usd"), 42.0)
+        )
+        harv_unit_state = str(user_units.get("polymarket-live-harvester.service") or "").strip().lower()
+
+        if master_stop:
+            reasons.append("PAA_MASTER_STOP engaged")
+        if kill_switch:
+            reasons.append("KILL_SWITCH engaged")
+        if safeguard_active:
+            reasons.append("ACCOUNTING_SAFEGUARD_ACTIVE latched")
+        if risk_halt:
+            reasons.append("Live harvester risk_halt=True")
+        if harv_unit_state and harv_unit_state not in {"active", "not_applicable_non_linux"}:
+            reasons.append(f"polymarket-live-harvester.service={harv_unit_state}")
+        if nav_mtb > 0.0 and nav_mtb <= ruin_floor:
+            reasons.append(f"Mark-to-bid NAV ${nav_mtb:.2f} <= ruin floor ${ruin_floor:.2f}")
+
+        if reasons:
+            return "NO-GO", reasons
+
+        paused_all_live = bool(rb_cfg) and (
+            not bool(rb_cfg.get("enable_barbell_graduated_live", True))
+            and not bool(rb_cfg.get("enable_guarded_r1_canaries_live", True))
+            and bool(rb_cfg.get("pause_all_r0_entries", False))
+        )
+        if paused_all_live:
+            return "SHADOW ONLY", ["All live R0 and graduated entries paused in config"]
+
+        mode_lbl = "RISKLESS_PAA" if riskless_only else "HYBRID_PAA"
+        tier_lbl = "SCALE" if nav_mtb >= 250.0 else "HYPER_GROWTH"
+        mon_st = str(monitor_hb.get("status") or "UNKNOWN")
+        reasons.append(
+            f"Operating mode {mode_lbl} ({tier_lbl}); NAV(MTB)=${nav_mtb:.2f} > floor ${ruin_floor:.2f}; "
+            f"no master stop, kill switch, risk halt, or accounting safeguard; monitor={mon_st}"
+        )
+        return "LIVE", reasons
+
+    def write_operational_research_journal(
+        self,
+        *,
+        cadence: str = "manual",
+        sup_report: Optional[Mapping[str, Any]] = None,
+        orch_state: Optional[Mapping[str, Any]] = None,
+        backlog: Optional[List[Dict[str, Any]]] = None,
+        note: str = "",
+        verification_summary: Optional[Mapping[str, Any]] = None,
+    ) -> Dict[str, Any]:
+        """
+        R5 Persistent Operational & Research Journal generator targeting
+        `ops/autonomy/OPERATIONAL_RESEARCH_JOURNAL.md` (backed by
+        `ops/autonomy/state/operational_research_journal.json`).
+
+        Strictly separates realized on-chain cash performance from unrealized open
+        mark-to-bid values and simulated/shadow benchmarks (`is_real_money = False`),
+        never suppresses negative results or errors, and never touches `POLICY_CHANGE_LEDGER.md`.
+        """
+        now_iso = utc_now_iso()
+        sup_snap = dict(sup_report) if isinstance(sup_report, Mapping) else (
+            _read_json_safe(self.state_dir / "latest_supervision_snapshot.json", {}) or {}
+        )
+        rem_snap = _read_json_safe(self.state_dir / "last_remote_kraken_snapshot.json", {}) or {}
+        orch_st = dict(orch_state) if isinstance(orch_state, Mapping) else (
+            _read_json_safe(self.state_dir / "orchestration_state.json", {}) or {}
+        )
+        bl_items = list(backlog) if isinstance(backlog, list) else self.load_backlog()
+
+        use_remote = str(sup_snap.get("telemetry_source") or "") == "remote_kraken_finland"
+        if use_remote and isinstance(rem_snap, dict) and rem_snap:
+            afl = (
+                rem_snap.get("authoritative_financial_ledger")
+                or _read_json_safe(self.paa_dir / "authoritative_financial_ledger.json", None)
+                or _read_json_safe(self.data_dir / "authoritative_financial_ledger.json", None)
+                or {}
+            )
+            harv_st = rem_snap
+            mon_hb = rem_snap.get("monitor_heartbeat") or _read_json_safe(self.paa_dir / "monitor_heartbeat.json", {}) or {}
+            hourly_sum = rem_snap.get("hourly_optimization_summary") or _read_json_safe(self.paa_dir / "hourly_optimization_summary.json", {}) or {}
+            six_hr_sum = rem_snap.get("six_hour_evaluation_summary") or _read_json_safe(self.paa_dir / "six_hour_evaluation_summary.json", {}) or {}
+            fa_stats = rem_snap.get("forensic_audit_stats") or {}
+            dep_hist = rem_snap.get("deployment_history") or _read_json_safe(self.paa_dir / "deployment_history.json", None)
+        else:
+            afl = (
+                _read_json_safe(self.paa_dir / "authoritative_financial_ledger.json", None)
+                or _read_json_safe(self.data_dir / "authoritative_financial_ledger.json", None)
+                or (rem_snap.get("authoritative_financial_ledger") if isinstance(rem_snap, dict) else None)
+                or {}
+            )
+            harv_st = _read_json_safe(self.data_dir / "live_harvester_state.json", {}) or {}
+            mon_hb = _read_json_safe(self.paa_dir / "monitor_heartbeat.json", {}) or {}
+            hourly_sum = _read_json_safe(self.paa_dir / "hourly_optimization_summary.json", {}) or {}
+            six_hr_sum = _read_json_safe(self.paa_dir / "six_hour_evaluation_summary.json", {}) or {}
+            fa_st = _read_json_safe(self.data_dir / "forensic_audit_state.json", {}) or {}
+            fa_stats = (fa_st.get("stats") if isinstance(fa_st, dict) and fa_st.get("stats") else None) or {}
+            dep_hist = _read_json_safe(self.paa_dir / "deployment_history.json", None)
+        strat_cfg = _read_json_safe(self.repo_root / "config" / "polymarket_strategy_and_risk.json", {}) or {}
+        db_deploys = self.db.list_deployments(limit=10)
+        hbs = self.db.get_heartbeats()
+
+        fin_sup = sup_snap.get("financial_metrics_live_only") or {}
+        shadow_sup = sup_snap.get("shadow_benchmarks_non_cash") or {}
+        micro_sup = sup_snap.get("microstructure_and_funnel") or {}
+
+        # Realized & Unrealized live financial metrics (prefer authoritative ledger -> supervision -> harvester state)
+        free_cash = _sf(
+            afl.get("free_cash_pusd"),
+            _sf(fin_sup.get("free_cash_pusd"), _sf(harv_st.get("live_bankroll"), 0.0)),
+        )
+        open_cost = _sf(
+            afl.get("open_cost_basis_usd"),
+            _sf(fin_sup.get("deployed_capital_usd"), 0.0),
+        )
+        nav_mtb = _sf(
+            afl.get("portfolio_nav_mark_to_bid_usd"),
+            _sf(rem_snap.get("portfolio_nav_mark_to_bid_usd"), _sf(fin_sup.get("nav_mark_to_bid_usd"), free_cash)),
+        )
+        nav_book = _sf(
+            afl.get("portfolio_nav_book_usd"),
+            _sf(fin_sup.get("total_book_equity_usd"), round(free_cash + open_cost, 4)),
+        )
+        unrl_mtb = _sf(
+            afl.get("unrealized_pnl_mark_to_bid_usd"),
+            round(nav_mtb - nav_book, 4),
+        )
+        realized_trading_pnl = _sf(
+            afl.get("verified_realized_net_profit_usd"),
+            _sf(fin_sup.get("realized_onchain_net_pnl_usd"), 0.0),
+        )
+        lp_rewards_usd = _sf(afl.get("official_lp_rewards_realized_usd"), 0.0)
+        realized_incl_lp = _sf(
+            afl.get("verified_total_realized_pnl_incl_lp_rewards_usd"),
+            round(realized_trading_pnl + lp_rewards_usd, 4),
+        )
+        contrib_basis = afl.get("contributed_capital_basis_usd")
+        cashflow_net_pnl = afl.get("cashflow_reconciled_net_pnl_usd")
+        reconcil_gap = afl.get("ledger_vs_cash_reconciliation_gap_usd")
+        realized_fees = _sf(
+            afl.get("total_realized_fees_paid_usd"),
+            _sf(fin_sup.get("realized_fees_usd"), 0.0),
+        )
+        drawdown_hwm = _sf(afl.get("drawdown_from_hwm_usd"), 0.0)
+        active_pos_cnt = int(
+            fin_sup.get("active_positions_count")
+            or len(harv_st.get("active_positions") or {})
+            or len(rem_snap.get("active_positions") or {})
+        )
+        closed_cnt = int(
+            afl.get("closed_trades_lifetime_count")
+            or fin_sup.get("closed_positions_count")
+            or len(harv_st.get("closed_positions") or [])
+        )
+
+        # Strictly segregated non-cash shadow / simulated telemetry
+        if use_remote and isinstance(rem_snap, dict):
+            bsh_sum = rem_snap.get("barbell_shadow_summary") or {}
+            ag_sum = rem_snap.get("auto_graduation_state") or {}
+            alpha_sh_file = rem_snap.get("alpha124_shadow_summary") or {}
+        else:
+            bsh_raw = _read_json_safe(self.data_dir.parent / "barbell_shadow_arena" / "barbell_shadow_state.json", {}) or {}
+            bsh_sum = (
+                {
+                    "cycles": bsh_raw.get("cycle_count", bsh_raw.get("cycles")),
+                    "uptime_hours": (
+                        round((_sf(bsh_raw.get("updated_ts")) - _sf(bsh_raw.get("started_ts"))) / 3600.0, 2)
+                        if bsh_raw.get("started_ts")
+                        else bsh_raw.get("uptime_hours")
+                    ),
+                    "virtual_nav_usd": bsh_raw.get("nav_usd", bsh_raw.get("virtual_nav_usd")),
+                }
+                if isinstance(bsh_raw, dict) and bsh_raw
+                else {}
+            )
+            ag_sum = _read_json_safe(self.data_dir.parent / "shadow_rewards_lab" / "auto_graduation_state.json", {}) or {}
+            alpha_sh_file = _read_json_safe(self.data_dir / "alpha124_shadow_state.json", {}) or {}
+        alpha_t1000 = _sf(
+            alpha_sh_file.get("zero_loss_t1000_pnl_usd"),
+            _sf(shadow_sup.get("zero_loss_shadow_t1000_pnl_usd"), 0.0),
+        )
+        alpha_wins = int(
+            alpha_sh_file.get("zero_loss_wins")
+            or shadow_sup.get("zero_loss_shadow_wins")
+            or 0
+        )
+        paper_oos = _sf(shadow_sup.get("paper_oos_validation_pnl_usd"), 0.0)
+
+        # System health & scheduler status
+        user_units = (
+            sup_snap.get("user_units")
+            or rem_snap.get("user_units")
+            or {}
+        )
+        root_sup_timer = str(
+            sup_snap.get("root_system_supervisor_timer")
+            or rem_snap.get("root_system_supervisor_timer")
+            or "inactive"
+        )
+        sidecar_path = Path.home() / ".gemini" / "config" / "sidecars" / "dominus-profit-orchestrator" / "sidecar.json"
+        sidecar_enabled, sidecar_cfg_file = _detect_antigravity_sidecar_enabled("dominus-profit-orchestrator")
+        rq = sup_snap.get("relayer_quota_state") or rem_snap.get("relayer_quota_state") or _read_json_safe(
+            self.data_dir / "relayer_v2_quota_state.json", {}
+        ) or {}
+        rq_used = int(rq.get("daily_submit_count") or 0)
+        lat_p50 = _sf(hourly_sum.get("latency_p50_ms"), _sf(micro_sup.get("latency_p50_ms"), 0.0))
+        lat_p95 = _sf(hourly_sum.get("latency_p95_ms"), _sf(micro_sup.get("latency_p95_ms"), 0.0))
+        clob_rtt = mon_hb.get("clob_rtt_ms")
+
+        # Bugs / anomalies / supervisor events
+        recent_events: List[Dict[str, Any]] = []
+        ev_file = self.state_dir / "supervisor_events.jsonl"
+        if ev_file.exists():
+            for ln in ev_file.read_text(encoding="utf-8", errors="ignore").splitlines()[-20:]:
+                if not ln.strip():
+                    continue
+                try:
+                    ev_obj = json.loads(ln)
+                    if isinstance(ev_obj, dict):
+                        recent_events.append(ev_obj)
+                except Exception:
+                    continue
+        mon_anomalies = list(mon_hb.get("anomalies") or [])
+        cp_status_j = (
+            (rem_snap.get("execution_control_plane_status") if use_remote and isinstance(rem_snap, dict) else None)
+            or sup_snap.get("execution_control_plane_status")
+            or (_read_json_safe(self.data_dir / "execution_control_plane_status.json", {}) if not use_remote else {})
+            or {}
+        )
+        if not isinstance(cp_status_j, dict):
+            cp_status_j = {}
+        if "d1_probation_breaker_tripped" in cp_status_j:
+            d1_prob_tripped = bool(cp_status_j.get("d1_probation_breaker_tripped"))
+        else:
+            d1_prob_tripped = bool(((harv_st.get("risk_state") or {}).get("d1_probation_breaker_tripped")) or False)
+        d1_prob_reason = str(cp_status_j.get("d1_probation_reason") or "").strip() if d1_prob_tripped else ""
+
+        # Trading readiness
+        readiness, readiness_reasons = self._compute_trading_readiness(
+            fin_metrics={
+                **fin_sup,
+                "nav_mark_to_bid_usd": nav_mtb,
+                "total_book_equity_usd": nav_book,
+            },
+            strat_cfg=strat_cfg,
+            user_units=user_units,
+            monitor_hb=mon_hb,
+        )
+
+        # Persist JSON journal state (bounded 200 entries)
+        journal_json_p = self.state_dir / "operational_research_journal.json"
+        j_state = _read_json_safe(journal_json_p, {})
+        if not isinstance(j_state, dict):
+            j_state = {}
+        entries = list(j_state.get("entries") or [])
+        entry_id = f"JRN-{len(entries) + 1:04d}"
+        entry_rec = {
+            "entry_id": entry_id,
+            "recorded_at_utc": now_iso,
+            "cadence": str(cadence or "manual"),
+            "git_head": self._current_git_sha(),
+            "trading_readiness": readiness,
+            "readiness_reasons": readiness_reasons,
+            "realized_live": {
+                "is_real_money": True,
+                "free_cash_pusd": round(free_cash, 6),
+                "verified_realized_net_profit_usd": round(realized_trading_pnl, 4),
+                "official_lp_rewards_realized_usd": round(lp_rewards_usd, 4),
+                "verified_total_realized_pnl_incl_lp_rewards_usd": round(realized_incl_lp, 4),
+                "cashflow_reconciled_net_pnl_usd": cashflow_net_pnl,
+                "ledger_vs_cash_reconciliation_gap_usd": reconcil_gap,
+                "total_realized_fees_paid_usd": round(realized_fees, 4),
+            },
+            "unrealized_live": {
+                "is_real_money": True,
+                "active_positions_count": active_pos_cnt,
+                "open_cost_basis_usd": round(open_cost, 4),
+                "portfolio_nav_mark_to_bid_usd": round(nav_mtb, 4),
+                "portfolio_nav_book_usd": round(nav_book, 4),
+                "unrealized_pnl_mark_to_bid_usd": round(unrl_mtb, 4),
+            },
+            "simulated_non_cash": {
+                "is_real_money": False,
+                "zero_loss_shadow_t1000_pnl_usd": round(alpha_t1000, 2),
+                "zero_loss_shadow_wins": alpha_wins,
+                "paper_oos_validation_pnl_usd": round(paper_oos, 2),
+                "barbell_shadow_cycles": bsh_sum.get("cycles"),
+                "barbell_shadow_virtual_nav_usd": bsh_sum.get("virtual_nav_usd"),
+            },
+            "system_health": {
+                "live_24x7_services_verified": bool(sup_snap.get("live_24x7_services_verified", False)),
+                "monitor_status": mon_hb.get("status"),
+                "clob_rtt_ms": clob_rtt,
+                "latency_p50_ms": lat_p50,
+                "latency_p95_ms": lat_p95,
+                "relayer_quota_used": rq_used,
+                "root_system_supervisor_timer": root_sup_timer,
+                "antigravity_sidecar_enabled": sidecar_enabled,
+                "anomalies_count": len(mon_anomalies),
+                "d1_probation_breaker_tripped": d1_prob_tripped,
+                "d1_probation_reason": d1_prob_reason,
+            },
+            "note": note or f"Automated R5 journal snapshot ({cadence}).",
+        }
+        entries.append(entry_rec)
+        entries = entries[-200:]
+        j_payload = {
+            "schema_version": "1.0.0",
+            "updated_at_utc": now_iso,
+            "latest_entry": entry_rec,
+            "entries": entries,
+        }
+        _atomic_write_json_lf(journal_json_p, j_payload)
+
+        # Render Markdown with all 6 mandatory R5 sections
+        unit_lines = "\n".join(
+            f"  - `{u}`: `{st}`" for u, st in sorted(user_units.items())
+        ) if user_units else "  - *No live systemd unit probe cached in this local run (use `--sync-remote` to refresh).*"
+        _d1_reason_sfx = f" (`{d1_prob_reason}`)" if d1_prob_reason else ""
+        bug_lines = [
+            f"- **Monitor Anomalies (`{len(mon_anomalies)}`):** `{mon_anomalies or 'NONE'}`",
+            f"- **`D1` Probation Breaker Tripped:** `{d1_prob_tripped}`{_d1_reason_sfx} | **Forensic Audit Stats:** `{json.dumps(fa_stats, default=str)}`",
+        ]
+        _open_act_ids = set(
+            str(k)
+            for k in (
+                (rem_snap.get("active_positions") if use_remote and isinstance(rem_snap, dict) else None)
+                or harv_st.get("active_positions")
+                or {}
+            ).keys()
+        )
+        _probed_units_set = set(PROBED_USER_SYSTEMD_UNITS)
+        for ev in reversed(recent_events[-5:]):
+            _dk = str(ev.get("dedupe_key") or "EVENT")
+            _sev = str(ev.get("severity") or "INFO")
+            _resolved_note = ""
+            if _dk.startswith("SERVICE_HEALTH:INACTIVE_USER_UNITS:"):
+                _ev_units = [u.strip() for u in _dk.split(":", 2)[2].split(",") if u.strip()]
+                if _ev_units and all(u not in _probed_units_set for u in _ev_units):
+                    _resolved_note = " *(retired unit)*"
+                    _sev = f"RESOLVED/HISTORICAL — was {_sev}"
+                elif _ev_units and user_units and all(str(user_units.get(u) or "") == "active" for u in _ev_units):
+                    _resolved_note = " *(now active)*"
+                    _sev = f"RESOLVED/HISTORICAL — was {_sev}"
+            elif _dk.startswith("CAPITAL_LOCKUP:RELAYER_QUOTA:"):
+                _ev_tid = _dk.split(":", 2)[2].strip()
+                if _ev_tid and _ev_tid not in _open_act_ids:
+                    _resolved_note = " *(position closed/settled)*"
+                    _sev = f"RESOLVED/HISTORICAL — was {_sev}"
+            bug_lines.append(
+                f"- **[{_sev}] `{_dk}`** ({ev.get('observed_at_utc', '')}): {ev.get('title', '')}{_resolved_note}"
+            )
+        if not recent_events:
+            bug_lines.append("- No new `supervisor_events.jsonl` anomalies recorded in this workspace state.")
+
+        top_opt_rows = []
+        for idx, item in enumerate(bl_items[:8], 1):
+            top_opt_rows.append(
+                f"| {idx} | `{item.get('item_id')}` | `{item.get('strategy_regime')}` | `{item.get('status')}` | "
+                f"{_sf(item.get('priority_score')):.4f} | `+${_sf(item.get('expected_net_ev_usd_per_day')):.2f}/d` | {item.get('title')} |"
+            )
+        opt_table = "\n".join(top_opt_rows) if top_opt_rows else "| 1 | `NONE` | `R0` | `IDLE` | 0.0000 | `$0.00/d` | No backlog items |"
+
+        dep_lines: List[str] = []
+        for d in db_deploys[:5]:
+            dep_lines.append(
+                f"- **`{d.get('release_id')}`**: state=`{d.get('state')}`, rolled_back=`{bool(d.get('rolled_back'))}`, updated=`{d.get('updated_at_utc', '')}`"
+            )
+        if isinstance(dep_hist, list):
+            for dh in dep_hist[-3:]:
+                if isinstance(dh, dict):
+                    dep_lines.append(
+                        f"- **History `{dh.get('release_id', dh.get('tag', 'deploy'))}`**: `{dh.get('status', dh.get('mode', 'RECORDED'))}` at `{dh.get('deployed_at_utc', dh.get('timestamp_utc', ''))}`"
+                    )
+        if verification_summary:
+            dep_lines.append(f"- **Latest Verification Summary:** `{json.dumps(dict(verification_summary), default=str)}`")
+        if not dep_lines:
+            dep_lines.append("- No deployment records in local `PAATaskDB`; production parity verified via `scripts/deploy_polymarket_live.py --check`.")
+
+        hist_rows = []
+        for je in reversed(entries[-20:]):
+            rl_j = je.get("realized_live") or {}
+            ur_j = je.get("unrealized_live") or {}
+            sm_j = je.get("simulated_non_cash") or {}
+            hist_rows.append(
+                f"| `{je.get('entry_id')}` | `{je.get('recorded_at_utc')}` | `{je.get('cadence')}` | **`{je.get('trading_readiness')}`** | "
+                f"`${_sf(ur_j.get('portfolio_nav_mark_to_bid_usd')):.2f}` | `${_sf(rl_j.get('verified_realized_net_profit_usd')):+.2f}` | "
+                f"`${_sf(sm_j.get('zero_loss_shadow_t1000_pnl_usd')):+.2f}` (sim) | {je.get('note')} |"
+            )
+
+        tier_lbl = "SCALE" if nav_mtb >= 250.0 else "HYPER_GROWTH"
+        cf_net_s = f"${float(cashflow_net_pnl):+.4f}" if cashflow_net_pnl is not None else "N/A"
+        cf_basis_s = f"${float(contrib_basis):.2f}" if contrib_basis is not None else "N/A"
+        gap_s = f"${float(reconcil_gap):+.4f}" if reconcil_gap is not None else "N/A"
+        qa_mode_s = str(six_hr_sum.get("qa_mode") or "N/A")
+        qa_ok_s = str(six_hr_sum.get("qa_passed")) if "qa_passed" in six_hr_sum else "N/A"
+
+        journal_md = f"""# DOMINUS — Persistent Operational & Research Journal (`OPERATIONAL_RESEARCH_JOURNAL.md`)
+
+**Updated UTC:** `{now_iso}` | **Latest Entry:** `{entry_id}` (`{cadence}`) | **Git HEAD:** `{entry_rec['git_head']}`  
+**JSON Backing Store:** `ops/autonomy/state/operational_research_journal.json`
+
+> [!IMPORTANT]
+> Realized on-chain `pUSD` performance (`is_real_money = True`) is strictly separated from open mark-to-bid unrealized marks and simulated/shadow benchmarks (`is_real_money = False`). Negative results, losses, and unactivated schedulers are always reported transparently.
+
+---
+
+## SYSTEM HEALTH
+
+- **24/7 Production Services Verified (`kraken-finland`):** `{bool(sup_snap.get('live_24x7_services_verified', False))}`
+- **Monitor Heartbeat Status (`1m`):** `{mon_hb.get('status', 'UNKNOWN')}` at `{mon_hb.get('checked_at_utc', 'N/A')}` | **Accounting OK:** `{mon_hb.get('accounting_ok', 'N/A')}`
+- **CLOB REST RTT / Hot-Loop Latency (`p50` / `p95`):** `{clob_rtt if clob_rtt is not None else 'N/A'} ms` | `{lat_p50:.2f} ms / {lat_p95:.2f} ms`
+- **Relayer V2 Daily Quota Used:** `{rq_used} / 100`
+- **PAA Heartbeats Tracked:** `{len(hbs)}` (`director={((hbs.get('paa_director') or {}).get('status', 'N/A'))}`, `monitor={((hbs.get('paa_monitor') or {}).get('status', 'N/A'))}`)
+- **Linux User Systemd Services & Timers (`1m`, `2m`, `5m`, `15m`, `1h`, `2h`, `6h`, `24h`, `7d`):**
+{unit_lines}
+- **Unactivated / Human-Gated Schedulers (Explicit R5 Disclosure):**
+  1. **Root PID-1 Supervisor Timer (`/etc/systemd/system/paa-system-supervisor.timer`):** `{root_sup_timer}` (requires `sudo systemctl enable --now paa-system-supervisor.timer`; user-level `polymarket-paa-supervisor.timer` 2m is active).
+  2. **Windows Antigravity Sidecar (`dominus-profit-orchestrator`):** `configured={sidecar_path.exists()}`, `dashboard_enabled={sidecar_enabled}` ({f"active via `{sidecar_cfg_file.name}` alongside `kraken-finland` 15m/1h/6h/24h/7d timers" if sidecar_enabled else "blocked by Antigravity UI human toggle; `kraken-finland` 15m/1h/6h/24h/7d timers run autonomously"}).
+
+---
+
+## BUGS DISCOVERED
+
+{chr(10).join(bug_lines)}
+
+---
+
+## PROFITABILITY
+
+### 1. Realized On-Chain Cash Performance (`is_real_money = True`)
+| Metric | Verified Value | Notes |
+| :--- | :---: | :--- |
+| **Free Wallet Cash (`pUSD + USDC.e`)** | **`${free_cash:.6f}`** | On-chain Safe `0x013A2474454fBd8738cff6a7f204eF1bc377F4e9` |
+| **Operating Equity Tier** | **`{tier_lbl}`** | `SCALE` resumes at `>= $250.00` NAV |
+| **All-Time Verified Realized Trading PnL (`{closed_cnt}` closed)** | **`${realized_trading_pnl:+.4f}`** | Includes pre-lock (`-$72.39`) & post-lock (`-$162.79`) |
+| **Official LP Rewards Realized** | **`${lp_rewards_usd:+.4f}`** | From `lp_rewards_ledger.json` |
+| **Total Verified Realized PnL (Incl. LP Rewards)** | **`${realized_incl_lp:+.4f}`** | All-time realized trading + LP rewards |
+| **Cashflow-Reconciled Post-Lock Net PnL** | **`{cf_net_s}`** | `Mark-to-Bid NAV - Contributed Basis ({cf_basis_s})` |
+| **Ledger-vs-Cash Reconciliation Gap** | **`{gap_s}`** | Decomposes into pre-lock losses (`-$72.39`) + open MTB flip (`+$27.36..+$27.69`) + post-11-16 residual (`-$13.70`) |
+| **Total Realized Fees Paid** | **`${realized_fees:.4f}`** | Historical `GTRN_*` closed rows omitted fee fields prior to M2 fee persistence fix |
+| **Drawdown from High-Water Mark** | **`${drawdown_hwm:+.4f}`** | Never masked or excluded |
+
+### 2. Unrealized Open Position Marks (`is_real_money = True`, NOT Realized Cash)
+- **Active Open Positions:** `{active_pos_cnt}` | **Open Cost Basis:** `${open_cost:.4f}`
+- **Mark-to-Bid Liquidation NAV:** `${nav_mtb:.4f}` | **Book Equity:** `${nav_book:.4f}`
+- **Unrealized PnL (Mark-to-Bid):** `${unrl_mtb:+.4f}`
+
+### 3. Strictly Segregated Simulated & Shadow Benchmarks (`is_real_money = False`, Non-Cash)
+- **`alpha124` Zero-Loss `T1000` Shadow:** `${alpha_t1000:+.2f}` (`{alpha_wins}W / 0L`, virtual non-cash)
+- **`barbell_shadow_arena` (`$1,000` virtual NAV):** `cycles={bsh_sum.get('cycles', 'N/A')}`, `uptime_hours={bsh_sum.get('uptime_hours', 'N/A')}`, `auto_grad_barbell_status={ag_sum.get('barbell_status', 'N/A')}`, `ready_tracks={ag_sum.get('barbell_ready_tracks', [])}`
+- **Paper OOS Validation Benchmark:** `${paper_oos:+.2f}` (`is_real_money = False`)
+
+---
+
+## OPTIMIZATION
+
+- **Last Completed Orchestrator Cycle:** `{orch_st.get('last_completed_cycle_id', 'N/A')}` | **Latest 6h QA:** `mode={qa_mode_s}`, `passed={qa_ok_s}`
+- **Top Ranked Backlog Items (`IMPROVEMENT_BACKLOG.md`):**
+
+| Rank | ID | Regime | Status | Score | Est. Net EV | Objective |
+| :---: | :--- | :---: | :--- | :---: | :---: | :--- |
+{opt_table}
+
+---
+
+## DEPLOYMENTS
+
+- **Active Staging Pointer:** `{json.dumps(six_hr_sum.get('active_staging_pointer') or 'baseline', default=str)}`
+{chr(10).join(dep_lines)}
+
+---
+
+## TRADING READINESS
+
+- **Verdict:** **`{readiness}`** *(Allowed values: `LIVE`, `SHADOW ONLY`, `NO-GO`)*
+- **Rationale:** {'; '.join(readiness_reasons)}
+
+### Recent Timestamped Journal Entries
+| Entry | Timestamp UTC | Cadence | Readiness | NAV (MTB) | Realized PnL | Shadow T1000 (Sim) | Note |
+| :--- | :--- | :--- | :---: | :---: | :---: | :---: | :--- |
+{chr(10).join(hist_rows)}
+"""
+        _atomic_write_text_lf(self.autonomy_dir / "OPERATIONAL_RESEARCH_JOURNAL.md", journal_md)
+        return entry_rec
+
+    def update_operational_research_journal(
+        self,
+        *,
+        cadence: str = "manual",
+        sync_remote: bool = False,
+        note: str = "",
+        non_blocking_lock: bool = False,
+        verification_summary: Optional[Mapping[str, Any]] = None,
+    ) -> Dict[str, Any]:
+        """
+        Runnable lock-protected entrypoint for updating `ops/autonomy/OPERATIONAL_RESEARCH_JOURNAL.md`
+        and `ops/autonomy/state/operational_research_journal.json` across 15m/1h/6h/24h/7d timers
+        without touching `POLICY_CHANGE_LEDGER.md`.
+        """
+        lock = AtomicMissionLock(self.lock_file, ttl_sec=1800.0, db=self.db)
+        try:
+            lock.acquire()
+        except ConcurrentOrchestratorLockError as exc:
+            if non_blocking_lock:
+                return {"status": "SKIPPED_CONCURRENT_LOCK", "reason": str(exc)}
+            raise
+        try:
+            if sync_remote:
+                self.supervisor.probe_remote_kraken_snapshot()
+            sup_snap = _read_json_safe(self.state_dir / "latest_supervision_snapshot.json", None)
+            if not isinstance(sup_snap, dict) or not sup_snap:
+                sup_snap = self.supervisor.run_supervision_pass(sync_remote=sync_remote)
+            elif sync_remote:
+                sup_snap = self.supervisor.run_supervision_pass(sync_remote=False)
+            entry = self.write_operational_research_journal(
+                cadence=cadence,
+                sup_report=sup_snap,
+                note=note,
+                verification_summary=verification_summary,
+            )
+            return {
+                "status": "OK",
+                "journal_path": str(self.autonomy_dir / "OPERATIONAL_RESEARCH_JOURNAL.md"),
+                "state_path": str(self.state_dir / "operational_research_journal.json"),
+                "entry": entry,
+            }
+        finally:
+            lock.release()

@@ -367,12 +367,18 @@ class TestDominusProfitOrchestrator(unittest.TestCase):
             self.assertNotIn("(*)", g, f"Wildcard grant forbidden: {g}")
             self.assertNotIn("apply", g, f"Live deploy --apply must remain owner-gated: {g}")
 
-        # Verify zero overlapping Dominus schedule sidecars
+        # Verify zero duplicate orchestrator sidecars & zero overlapping Dominus cron schedules
         dominus_sidecars = [
             p for p in sidecar_dir.glob("*/sidecar.json")
             if "dominus" in p.parent.name.lower()
         ]
-        self.assertEqual(len(dominus_sidecars), 1)
+        orch_sidecars = [p for p in dominus_sidecars if "orchestrator" in p.parent.name.lower()]
+        self.assertEqual(len(orch_sidecars), 1)
+        dominus_crons = [
+            str(((json.loads(p.read_text(encoding="utf-8")).get("args") or [""])[0])).strip()
+            for p in dominus_sidecars
+        ]
+        self.assertEqual(len(dominus_crons), len(set(dominus_crons)), f"Overlapping Dominus crons: {dominus_crons}")
 
     def test_08_zero_byte_lock_reclaim_and_socket_gethostname_consistency(self) -> None:
         import socket
@@ -1998,9 +2004,10 @@ class TestDominusProfitOrchestrator(unittest.TestCase):
         self.assertLessEqual(float(rb["s2_max_candle_nav_pct"]), 0.05)
         self.assertIn("MKR_REWARD_LOCKED_CARRY", rb["paused_riskless_sleeves"])
         if bool(rb.get("enable_guarded_r1_canaries_live", False)):
-            self.assertLessEqual(float(rb["r1_max_nav_pct"]), 0.05)
+            self.assertLessEqual(float(rb["r1_max_nav_pct"]), 0.06)
             self.assertNotIn("SP2_NBA_ENDGAME_LOCK", rb["paused_riskless_sleeves"])
-            self.assertNotIn("B2_BARRIER_NO_LOCK", rb["paused_riskless_sleeves"])
+            # PCL-056: B2_BARRIER_NO_LOCK is independently paused pending Purged WFO
+            self.assertIn("B2_BARRIER_NO_LOCK", rb["paused_riskless_sleeves"])
         else:
             self.assertIn("SP2_NBA_ENDGAME_LOCK", rb["paused_riskless_sleeves"])
             self.assertIn("B2_BARRIER_NO_LOCK", rb["paused_riskless_sleeves"])
@@ -2120,8 +2127,8 @@ class TestDominusProfitOrchestrator(unittest.TestCase):
             )
         )
 
-        # 4. Guarded R1 sleeves blocked when enforce_paused_rb=True/strict_pure_riskless_mode=True; <=5% NAV caps + auto-disarm under non-strict sandbox!
-        for sl_r1, cap_max in (("S2_RTDS_EXACT_TWAP_INTEGRATOR", 13.62), ("SP2_NBA_ENDGAME_LOCK", 12.50), ("B2_BARRIER_NO_LOCK", 10.00)):
+        # 4. Guarded R1 sleeves blocked when enforce_paused_rb=True/strict_pure_riskless_mode=True; <=6% NAV caps + auto-disarm under non-strict sandbox!
+        for sl_r1, cap_max in (("S2_RTDS_EXACT_TWAP_INTEGRATOR", 13.62), ("SP2_NBA_ENDGAME_LOCK", 12.50), ("B2_BARRIER_NO_LOCK", 12.50)):
             clip_u = maybe_cap_gatling_budget_sync(live_hv, 40.0, 250.0, 22.37, "SINGLE_LEG_LOCK", sl_r1, True, rb)
             self.assertLessEqual(clip_u, cap_max + 0.01, f"{sl_r1} exceeded 5% NAV / canary cap: {clip_u}")
 

@@ -101,6 +101,10 @@ _TYPE2_PARAM_TOKENS = (
 )
 _TUNE_VERBS = ("tighten", "widen", "raise", "lower", "increase", "decrease", "tune", "adjust threshold")
 RISKLESS_PAA_LOCK_TS = 1793757900.0
+PCL074_T5B_WEATHER_PAUSE_TS = 1796576510.0  # 2026-12-06T17:01:50Z when enable_barbell_t5b_weather_live=False deployed
+DEFAULT_BARBELL_TRACK_PAUSE_TS: Dict[str, float] = {
+    "T4B_STRIKE_LADDER_CONVEXITY_RV": 1796578900.0,  # 2026-12-06T17:41:40Z M4 pause (legacy GTRN_7477735/7505457 entered prior)
+}
 from src.polymarket_research.sleeve_registry import (
     ALWAYS_QUARANTINED_LIVE_SLEEVES as _CANON_ALWAYS_QUARANTINED_LIVE_SLEEVES,
     GRADUATED_TOURNAMENT_SLEEVES as _CANON_GRADUATED_TOURNAMENT_SLEEVES,
@@ -238,9 +242,68 @@ def _is_disputed_uma(rec: Any) -> bool:
     )
 
 
+def _load_recent_barbell_signals(data_dir: Optional[Path] = None, max_bytes: int = 524288) -> List[Dict[str, Any]]:
+    base_data = Path(data_dir) if data_dir is not None else Path(DATA_DIR)
+    candidates = [
+        base_data.parent / "barbell_shadow_arena" / "live_graduated_signals.jsonl",
+        REPO_DIR / "data" / "barbell_shadow_arena" / "live_graduated_signals.jsonl",
+        base_data / "live_graduated_signals.jsonl",
+    ]
+    seen_p: set[Path] = set()
+    out: List[Dict[str, Any]] = []
+    for p in candidates:
+        try:
+            rp = p.resolve()
+        except Exception:
+            rp = p
+        if rp in seen_p or not p.is_file():
+            continue
+        seen_p.add(rp)
+        try:
+            sz = p.stat().st_size
+            with open(p, "rb") as fh:
+                if sz > max_bytes:
+                    fh.seek(sz - max_bytes)
+                    _ = fh.readline()  # discard partial leading line
+                raw_txt = fh.read().decode("utf-8", errors="ignore")
+            for ln in raw_txt.splitlines():
+                ln_s = ln.strip()
+                if not ln_s:
+                    continue
+                try:
+                    obj = json.loads(ln_s)
+                    if isinstance(obj, dict):
+                        out.append(obj)
+                except Exception:
+                    continue
+            if out:
+                return out
+        except Exception:
+            continue
+    return out
+
+
+def _is_forecast_weather_barbell_record(rec: Dict[str, Any], slv_u: str, tr_u: str) -> bool:
+    if tr_u == "T3E_LIVE_METAR_WEATHER_LOCK" or slv_u == "BARBELL_T3E_METAR_LOCK":
+        return False
+    if not (slv_u.startswith("BARBELL_T5B") or tr_u.startswith("T5B")):
+        return False
+    fk_u = str(rec.get("factor_key") or "").strip().upper()
+    cl_u = str(rec.get("cluster_id") or "").strip().upper()
+    q_u = str(rec.get("question") or rec.get("title") or "").strip().upper()
+    if fk_u.startswith(("WX:", "WEATHER:")) or cl_u.startswith(("WX:", "WEATHER:")) or "KXHIGH" in fk_u or "KXHIGH" in cl_u:
+        return True
+    if "°F" in q_u or "°C" in q_u:
+        return True
+    return bool(re.search(r"\b(TEMPERATURE|HIGHEST\s+TEMP|LOWEST\s+TEMP|HIGH\s+TEMP|LOW\s+TEMP|RAINFALL|SNOWFALL)\b", q_u))
+
+
 def classify_losing_trade_forensics(
     rec: Dict[str, Any],
     strategy_cfg: Optional[Dict[str, Any]] = None,
+    *,
+    barbell_signals: Optional[List[Dict[str, Any]]] = None,
+    data_dir: Optional[Path] = None,
 ) -> Dict[str, str]:
     def _safe_float(val: Any, default: float = 0.0) -> float:
         try:
@@ -364,6 +427,136 @@ def classify_losing_trade_forensics(
                 "suggested_classification": "PLUMBING_0_PARAM",
                 "rationale": f"Managed R1 loss ${loss_usd:.2f} exceeded bounded daily/clip guardrail ${max_r1_clip:.2f}.",
             }
+        if slv_u in _CANON_GRADUATED_TOURNAMENT_SLEEVES or slv_u.startswith("BARBELL_"):
+            entry_ts_f = max(
+                _parse_ts(rec.get("entry_ts")),
+                _parse_ts(rec.get("opened_at_ts")),
+                _parse_ts(rec.get("entry_time_utc")),
+            )
+            exit_ts_f = max(
+                _parse_ts(rec.get("exit_ts")),
+                _parse_ts(rec.get("closed_at_ts")),
+                _parse_ts(rec.get("settled_at_utc")),
+            )
+            tr_u = str(rec.get("track_id") or rec.get("strategy_id") or "").strip().upper()
+            mid_s = str(rec.get("market_id") or "").strip()
+            side_u = str(rec.get("side") or rec.get("target_token") or "").strip().upper()
+            reset_map = {
+                str(k).strip().upper(): _parse_ts(v)
+                for k, v in (rb_cfg.get("live_sleeve_reset_entry_ts") or {}).items()
+                if str(k).strip()
+            }
+
+            # 1. Paused sub-engine check (strictly gated on entry_ts >= pause_effective_ts so legacy open
+            #    pre-PCL-074 T5B weather positions are NOT falsely flagged upon settlement).
+            if (
+                _is_forecast_weather_barbell_record(rec, slv_u, tr_u)
+                and bool(rb_cfg)
+                and not bool(rb_cfg.get("enable_barbell_t5b_weather_live", True))
+            ):
+                pause_eff_ts = max(
+                    _safe_float(rec.get("pause_effective_ts"), 0.0),
+                    _safe_float(rb_cfg.get("barbell_t5b_weather_pause_effective_ts"), 0.0),
+                    reset_map.get("BARBELL_T5B_WEATHER", 0.0),
+                    PCL074_T5B_WEATHER_PAUSE_TS,
+                )
+                if entry_ts_f > 0.0 and entry_ts_f >= pause_eff_ts:
+                    return {
+                        "suggested_classification": "PLUMBING_0_PARAM",
+                        "rationale": (
+                            f"Paused T5B weather sub-engine violation: entry_ts={entry_ts_f:.0f} >= "
+                            f"pause_effective_ts={pause_eff_ts:.0f} while enable_barbell_t5b_weather_live=False."
+                        ),
+                    }
+
+            # 2. Paused Barbell track check (strictly gated on entry_ts >= track_pause_effective_ts)
+            grad_tracks = {str(x).strip().upper() for x in (rb_cfg.get("barbell_graduated_tracks") or []) if str(x).strip()}
+            wave1_tracks = {
+                str(x).strip().upper()
+                for x in (rb_cfg.get("graduated_wave1_allowed_barbell_tracks") or [])
+                if str(x).strip()
+            }
+            if tr_u and grad_tracks and (tr_u not in grad_tracks) and (tr_u not in wave1_tracks):
+                track_pause_map = rb_cfg.get("barbell_track_pause_effective_ts") or {}
+                tr_pause_ts = max(
+                    _safe_float(rec.get("pause_effective_ts"), 0.0),
+                    reset_map.get(tr_u, 0.0),
+                    reset_map.get(slv_u, 0.0),
+                    _safe_float(track_pause_map.get(tr_u) if isinstance(track_pause_map, dict) else 0.0, 0.0),
+                    _safe_float(DEFAULT_BARBELL_TRACK_PAUSE_TS.get(tr_u), 0.0),
+                )
+                if tr_pause_ts > 0.0 and entry_ts_f > 0.0 and entry_ts_f >= tr_pause_ts:
+                    return {
+                        "suggested_classification": "PLUMBING_0_PARAM",
+                        "rationale": (
+                            f"Paused Barbell track {tr_u} entered at entry_ts={entry_ts_f:.0f} >= "
+                            f"pause_effective_ts={tr_pause_ts:.0f}; inspect graduation gate."
+                        ),
+                    }
+
+            # 3. Veto invariant check (explicit veto flag or Deribit probability-scaled wing violation)
+            if bool(rec.get("veto_invariant_violated")) or bool(rec.get("deribit_wing_veto_violated")):
+                return {
+                    "suggested_classification": "PLUMBING_0_PARAM",
+                    "rationale": f"Veto invariant violated on {slv_u} ({tr_u or mid_s}); inspect pre-trade veto gate.",
+                }
+            if rec.get("deribit_p_side") is not None and rec.get("p_side_model") is not None:
+                _dp = _safe_float(rec.get("deribit_p_side"), -1.0)
+                _mp = _safe_float(rec.get("p_side_model"), -1.0)
+                _veto_eff = _safe_float(rec.get("veto_effective_ts"), _safe_float(rb_cfg.get("barbell_veto_effective_ts"), 0.0))
+                if 0.0 < _dp < 1.0 and 0.0 < _mp < 1.0 and (_veto_eff <= 0.0 or (entry_ts_f > 0.0 and entry_ts_f >= _veto_eff)):
+                    _max_wing_gap = min(0.05, 0.30 * min(_dp, 1.0 - _dp))
+                    if abs(_mp - _dp) > _max_wing_gap + 1e-9:
+                        return {
+                            "suggested_classification": "PLUMBING_0_PARAM",
+                            "rationale": (
+                                f"Deribit wing veto invariant violated on {tr_u or slv_u}: "
+                                f"|p_model={_mp:.4f}-p_deribit={_dp:.4f}| > {_max_wing_gap:.4f}."
+                            ),
+                        }
+
+            # 4. Contradictory BARBELL signal on the same market
+            if (
+                bool(rec.get("contradictory_barbell_signal"))
+                or bool(rec.get("contradictory_signal"))
+                or bool(rec.get("opposite_barbell_signal"))
+            ):
+                return {
+                    "suggested_classification": "PLUMBING_0_PARAM",
+                    "rationale": f"Contradictory BARBELL signal recorded on same market {mid_s or tid} ({tr_u or slv_u}).",
+                }
+            if mid_s and side_u in {"YES", "NO"}:
+                sigs = list(barbell_signals) if barbell_signals is not None else _load_recent_barbell_signals(data_dir=data_dir)
+                for sig in sigs:
+                    if not isinstance(sig, dict):
+                        continue
+                    if str(sig.get("market_id") or "").strip() != mid_s:
+                        continue
+                    s_side = str(sig.get("side") or "").strip().upper()
+                    if s_side not in {"YES", "NO"} or s_side == side_u:
+                        continue
+                    s_tr = str(sig.get("track_id") or sig.get("strategy_id") or "").strip().upper()
+                    s_src = str(sig.get("source") or "BARBELL").strip().upper()
+                    if "BARBELL" not in s_src and not s_tr.startswith(("T2", "T3", "T4", "T5", "T6")):
+                        continue
+                    s_ts = max(
+                        _parse_ts(sig.get("emitted_ts")),
+                        _parse_ts(sig.get("ts")),
+                        _parse_ts(sig.get("timestamp_utc")),
+                    )
+                    if entry_ts_f > 0.0 and s_ts > 0.0:
+                        if s_ts < entry_ts_f - 21600.0:
+                            continue
+                        if exit_ts_f > 0.0 and s_ts > exit_ts_f + 60.0:
+                            continue
+                    return {
+                        "suggested_classification": "PLUMBING_0_PARAM",
+                        "rationale": (
+                            f"Contradictory BARBELL signal on mkt={mid_s}: position={tr_u or slv_u}:{side_u} "
+                            f"vs signal={s_tr or 'BARBELL'}:{s_side} (p={_safe_float(sig.get('p_side_model'), 0.0):.4f})."
+                        ),
+                    }
+
         return {
             "suggested_classification": "EXPECTED_VARIANCE_NO_CHANGE",
             "rationale": "Owner-authorized bounded-risk R1/Fam-L variance within configured scratch/clip caps; record EXPECTED_LOSS and preserve R0 operation.",
@@ -408,6 +601,30 @@ def fetch_kraken_live_state() -> Dict[str, Any]:
         )
         svc_line = (res.stdout or "").strip().splitlines()
         svc_status = svc_line[0].strip() if svc_line else "unknown"
+        core_units = (
+            "polymarket-live-harvester.service",
+            "polymarket-recorder.service",
+            "polymarket-alpha124-shadow.service",
+            "polymarket-barbell-shadow-arena.service",
+        )
+        u_map: Dict[str, str] = {}
+        for u_n in core_units:
+            r_u = subprocess.run(["systemctl", "--user", "is-active", u_n], capture_output=True, text=True, timeout=5.0)
+            u_l = (r_u.stdout or "").strip().splitlines()
+            u_map[u_n] = u_l[0].strip() if u_l else ("active" if r_u.returncode == 0 else "inactive")
+        now_l = time.time()
+        shm_ages: Dict[str, float] = {}
+        for tk_fn in ("pm_fast_tick_BTC.json", "pm_fast_tick_ETH.json", "pm_fast_tick_SOL.json", "pm_fast_tick_XRP.json", "pm_fast_tick_HYPE.json"):
+            sp = Path("/dev/shm") / tk_fn
+            if sp.is_file():
+                shm_ages[tk_fn] = round(now_l - sp.stat().st_mtime, 2)
+        bb_st = local_root / "data" / "barbell_shadow_arena" / "barbell_shadow_state.json"
+        bb_age = round(now_l - bb_st.stat().st_mtime, 2) if bb_st.is_file() else None
+        try:
+            from scripts.paa_autonomous_controller import scan_recent_daemon_runtime_bugs
+            rt_bugs = scan_recent_daemon_runtime_bugs(data_pm=local_root / "data" / "polymarket", now_ts=now_l)
+        except Exception:
+            rt_bugs = []
         sg_p = local_root / "data" / "polymarket" / "paa" / "ACCOUNTING_SAFEGUARD_ACTIVE.json"
         return {
             "service_status": svc_status,
@@ -416,21 +633,50 @@ def fetch_kraken_live_state() -> Dict[str, Any]:
             "safeguard_active": sg_p.exists(),
             "safeguard": _read_optional_json(sg_p),
             "strategy_cfg": _read_optional_json(local_root / "config" / "polymarket_strategy_and_risk.json"),
+            "barbell_signals": _load_recent_barbell_signals(data_dir=local_root / "data" / "polymarket"),
+            "bus_and_daemons": {
+                "core_units": u_map,
+                "shm_bus_ages_sec": shm_ages,
+                "barbell_state_age_sec": bb_age,
+                "runtime_bug_alerts": rt_bugs,
+            },
         }
     remote_py = (
-        "import json, pathlib, subprocess; "
+        "import json, pathlib, subprocess, sys, time; "
         "r = pathlib.Path('/home/skybullet1987/quant_pipeline'); "
-        "svc = subprocess.run(['systemctl', '--user', 'is-active', 'polymarket-live-harvester.service'], capture_output=True, text=True).stdout.strip().splitlines(); "
+        "sys.path.insert(0, str(r)); "
+        "now_r = time.time(); "
+        "core_u = ('polymarket-live-harvester.service', 'polymarket-recorder.service', 'polymarket-alpha124-shadow.service', 'polymarket-barbell-shadow-arena.service'); "
+        "u_map = {u: ((subprocess.run(['systemctl', '--user', 'is-active', u], capture_output=True, text=True).stdout.strip().splitlines() or ['inactive'])[0].strip()) for u in core_u}; "
+        "shm_ages = {fn: round(now_r - (pathlib.Path('/dev/shm') / fn).stat().st_mtime, 2) for fn in ('pm_fast_tick_BTC.json', 'pm_fast_tick_ETH.json', 'pm_fast_tick_SOL.json', 'pm_fast_tick_XRP.json', 'pm_fast_tick_HYPE.json') if (pathlib.Path('/dev/shm') / fn).is_file()}; "
+        "bb_p = r / 'data/barbell_shadow_arena/barbell_shadow_state.json'; "
+        "bb_age = round(now_r - bb_p.stat().st_mtime, 2) if bb_p.is_file() else None; "
+        "rt_bugs = []; "
+        "\ntry:\n"
+        "  from scripts.paa_autonomous_controller import scan_recent_daemon_runtime_bugs\n"
+        "  rt_bugs = scan_recent_daemon_runtime_bugs(data_pm=r / 'data/polymarket', now_ts=now_r)\n"
+        "except Exception: pass\n"
         "rd = lambda p: json.loads(p.read_text(encoding='utf-8')) if p.exists() else None; "
+        "st = json.loads((r / 'data/polymarket/live_harvester_state.json').read_text(encoding='utf-8')); "
+        "mids = {str(c.get('market_id') or '').strip() for c in (st.get('closed_positions') or []) if isinstance(c, dict) and c.get('market_id')} | {str(p.get('market_id') or '').strip() for p in (st.get('active_positions') or {}).values() if isinstance(p, dict) and p.get('market_id')}; "
+        "sig_p = r / 'data/barbell_shadow_arena/live_graduated_signals.jsonl'; "
+        "sigs = []; "
+        "\nfor _ln in (sig_p.read_text(encoding='utf-8', errors='ignore').splitlines()[-2500:] if sig_p.exists() else []):\n"
+        "  try:\n"
+        "    _obj = json.loads(_ln) if _ln.strip() else None\n"
+        "    if isinstance(_obj, dict) and str(_obj.get('market_id') or '').strip() in mids: sigs.append(_obj)\n"
+        "  except Exception: pass\n"
         "sg_p = r / 'data/polymarket/paa/ACCOUNTING_SAFEGUARD_ACTIVE.json'; "
         "print(json.dumps({"
-        "'service_status': (svc[0].strip() if svc else 'unknown'), "
-        "'state': json.loads((r / 'data/polymarket/live_harvester_state.json').read_text(encoding='utf-8')), "
+        "'service_status': u_map.get('polymarket-live-harvester.service', 'unknown'), "
+        "'state': st, "
         "'ledger': rd(r / 'data/polymarket/paa/authoritative_financial_ledger.json'), "
         "'safeguard_active': sg_p.exists(), "
         "'safeguard': rd(sg_p), "
         "'strategy_cfg': rd(r / 'config/polymarket_strategy_and_risk.json'), "
-        "'remote_audit_state': rd(r / 'data/polymarket/forensic_audit_state.json')"
+        "'remote_audit_state': rd(r / 'data/polymarket/forensic_audit_state.json'), "
+        "'barbell_signals': sigs, "
+        "'bus_and_daemons': {'core_units': u_map, 'shm_bus_ages_sec': shm_ages, 'barbell_state_age_sec': bb_age, 'runtime_bug_alerts': rt_bugs}"
         "}))"
     )
     cmd = [
@@ -462,6 +708,8 @@ def fetch_kraken_live_state() -> Dict[str, Any]:
         "safeguard": payload.get("safeguard"),
         "strategy_cfg": payload.get("strategy_cfg"),
         "remote_audit_state": payload.get("remote_audit_state"),
+        "barbell_signals": payload.get("barbell_signals"),
+        "bus_and_daemons": payload.get("bus_and_daemons"),
     }
 
 
@@ -708,7 +956,222 @@ def inspect_live_riskless_invariants(
                 "detail": f"Pending intent {iid} belongs to quarantined/disabled sleeve {islv}",
                 "suggested_classification": "PLUMBING_0_PARAM",
             })
+    mtm_info = summarize_open_near_zero_mtm_positions(state, strategy_cfg=strategy_cfg)
+    _rb_mtm = (
+        strategy_cfg.get("riskless_boxes")
+        if isinstance(strategy_cfg, dict) and isinstance(strategy_cfg.get("riskless_boxes"), dict)
+        else (strategy_cfg if isinstance(strategy_cfg, dict) else {})
+    )
+    try:
+        _gt_daily_cap = float(_rb_mtm.get("graduated_tournament_daily_net_loss_usd", 18.0) or 18.0)
+    except (TypeError, ValueError):
+        _gt_daily_cap = 18.0
+    if _gt_daily_cap > 0.0 and float(mtm_info["open_near_zero_active_loss_usd"]) >= _gt_daily_cap - 1e-9:
+        anomalies.append({
+            "code": "OPEN_NEAR_ZERO_MTM_BREACH",
+            "severity": "HIGH",
+            "detail": (
+                f"Active non-legacy GRAD_TOURN open near-zero MTM loss "
+                f"${mtm_info['open_near_zero_active_loss_usd']:.2f} >= daily cap ${_gt_daily_cap:.2f} "
+                f"(total near-zero=${mtm_info['open_near_zero_mtm_loss_usd']:.2f} across "
+                f"{mtm_info['open_near_zero_mtm_count']} positions)"
+            ),
+            "suggested_classification": "PLUMBING_0_PARAM",
+        })
     return anomalies
+
+
+def summarize_open_near_zero_mtm_positions(
+    state: Dict[str, Any],
+    *,
+    strategy_cfg: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """
+    Summarizes honest mark-to-bid open equity and identifies unsettled near-zero open
+    `GRADUATED_TOURNAMENT` positions (`best_bid <= 0.05`, `entry_price >= 0.15`,
+    `best_bid <= 0.25 * entry_price`, non-disputed per `D-001`) so `--check` never masks
+    severe unrealized drawdowns behind cost-basis `total_account_equity`.
+    """
+    def _sf_local(val: Any, default: float = 0.0) -> float:
+        try:
+            f = float(val)
+            return f if f == f else default
+        except (TypeError, ValueError):
+            return default
+
+    act_pos = state.get("active_positions") if isinstance(state.get("active_positions"), dict) else {}
+    rb_cfg = (
+        strategy_cfg.get("riskless_boxes")
+        if isinstance(strategy_cfg, dict) and isinstance(strategy_cfg.get("riskless_boxes"), dict)
+        else (strategy_cfg if isinstance(strategy_cfg, dict) else {})
+    )
+    wx_paused = not bool(rb_cfg.get("enable_barbell_t5b_weather_live", True))
+    reset_map = rb_cfg.get("live_sleeve_reset_entry_ts") if isinstance(rb_cfg.get("live_sleeve_reset_entry_ts"), dict) else {}
+    wx_pause_ts = max(
+        _sf_local(rb_cfg.get("barbell_t5b_weather_pause_effective_ts"), 0.0),
+        _sf_local(reset_map.get("BARBELL_T5B_WEATHER"), 0.0),
+        PCL074_T5B_WEATHER_PAUSE_TS,
+    )
+    live_tracks_raw = rb_cfg.get("barbell_graduated_tracks")
+    live_tracks = {str(x).strip().upper() for x in live_tracks_raw} if isinstance(live_tracks_raw, list) else None
+
+    total_cost = 0.0
+    total_bid_val = 0.0
+    near_zero_rows: List[Dict[str, Any]] = []
+    nz_total_loss = 0.0
+    nz_active_loss = 0.0
+    nz_legacy_loss = 0.0
+
+    for pid, pos in act_pos.items():
+        if not isinstance(pos, dict):
+            continue
+        sh = _sf_local(pos.get("remaining_shares", pos.get("shares", pos.get("entry_shares"))), 0.0)
+        cost = _sf_local(
+            pos.get("remaining_cost_basis", pos.get("cost_basis_usd", pos.get("cost_usd", pos.get("collateral_usd")))),
+            0.0,
+        )
+        raw_bb = pos.get("best_bid")
+        has_bb = raw_bb is not None and not isinstance(raw_bb, bool)
+        bb = _sf_local(raw_bb, -1.0) if has_bb else -1.0
+        total_cost += max(0.0, cost)
+        if has_bb and bb >= 0.0 and sh > 0.0:
+            total_bid_val += sh * bb
+        else:
+            total_bid_val += max(0.0, cost)
+
+        slv_u = str(pos.get("sleeve") or pos.get("sleeve_source") or pos.get("live_sleeve") or "").strip().upper()
+        tr_u = str(pos.get("track_id") or pos.get("strategy_id") or "").strip().upper()
+        if slv_u not in _CANON_GRADUATED_TOURNAMENT_SLEEVES:
+            continue
+        if _is_disputed_uma(pos) or not has_bb or not (0.0 <= bb <= 0.05 + 1e-9):
+            continue
+        ep = _sf_local(pos.get("entry_price", pos.get("entry_px")), 0.0)
+        if ep < 0.15 - 1e-9 or bb > (0.25 * ep + 1e-9):
+            continue
+        if sh <= 0.0 or cost <= 0.01:
+            continue
+        bid_val = sh * bb
+        loss_usd = max(0.0, cost - bid_val)
+        if loss_usd <= 0.01:
+            continue
+        ent_ts = _parse_ts(pos.get("entry_ts") or pos.get("opened_at_ts") or pos.get("entry_time_utc"))
+        is_legacy_paused = False
+        if wx_paused and _is_forecast_weather_barbell_record(pos, slv_u, tr_u):
+            if 0.0 < ent_ts < wx_pause_ts:
+                is_legacy_paused = True
+        elif tr_u and tr_u in DEFAULT_BARBELL_TRACK_PAUSE_TS:
+            tr_paused = (live_tracks is None) or (tr_u not in live_tracks)
+            if tr_paused and 0.0 < ent_ts < _sf_local(DEFAULT_BARBELL_TRACK_PAUSE_TS.get(tr_u), 0.0):
+                is_legacy_paused = True
+        nz_total_loss += loss_usd
+        if is_legacy_paused:
+            nz_legacy_loss += loss_usd
+        else:
+            nz_active_loss += loss_usd
+        near_zero_rows.append({
+            "trade_id": str(pos.get("trade_id") or pid),
+            "sleeve": slv_u,
+            "track_id": tr_u,
+            "market_id": str(pos.get("market_id") or ""),
+            "side": str(pos.get("side") or ""),
+            "shares": round(sh, 4),
+            "entry_price": round(ep, 4),
+            "best_bid": round(bb, 4),
+            "cost_basis_usd": round(cost, 4),
+            "bid_value_usd": round(bid_val, 4),
+            "unrealized_loss_usd": round(loss_usd, 4),
+            "pre_pause_legacy": bool(is_legacy_paused),
+        })
+
+    cash = _sf_local(state.get("live_bankroll"), 0.0)
+    raw_rec_nav = state.get("reconciled_nav_usd")
+    rec_nav = _sf_local(raw_rec_nav, cash + total_bid_val) if raw_rec_nav is not None else (cash + total_bid_val)
+    return {
+        "reconciled_nav_usd": round(rec_nav, 2),
+        "open_cost_basis_usd": round(total_cost, 2),
+        "open_mark_to_bid_usd": round(total_bid_val, 2),
+        "open_unrealized_pnl_bid_usd": round(total_bid_val - total_cost, 2),
+        "open_near_zero_mtm_count": len(near_zero_rows),
+        "open_near_zero_mtm_loss_usd": round(nz_total_loss, 2),
+        "open_near_zero_active_loss_usd": round(nz_active_loss, 2),
+        "open_near_zero_legacy_loss_usd": round(nz_legacy_loss, 2),
+        "open_near_zero_mtm_positions": sorted(
+            near_zero_rows, key=lambda r: float(r["unrealized_loss_usd"]), reverse=True
+        ),
+    }
+
+
+def evaluate_bus_and_runtime_alerts(
+    bus_and_daemons: Optional[Dict[str, Any]],
+    *,
+    cleared_bug_signatures: Optional[Dict[str, Any]] = None,
+) -> List[Dict[str, Any]]:
+    """Evaluates /dev/shm market-data bus freshness, core systemd daemons, and unhandled runtime tracebacks."""
+    if not isinstance(bus_and_daemons, dict):
+        return []
+    alerts: List[Dict[str, Any]] = []
+    core_units = bus_and_daemons.get("core_units")
+    if isinstance(core_units, dict):
+        for u_name, u_st in core_units.items():
+            if str(u_st or "").strip() != "active":
+                alerts.append({
+                    "code": "CORE_DAEMON_INACTIVE",
+                    "severity": "CRITICAL" if u_name == "polymarket-live-harvester.service" else "HIGH",
+                    "component": u_name,
+                    "detail": f"Required production/shadow daemon {u_name} is {u_st}",
+                    "suggested_classification": "PLUMBING_0_PARAM",
+                })
+    shm_ages = bus_and_daemons.get("shm_bus_ages_sec")
+    if isinstance(shm_ages, dict):
+        btc_age = shm_ages.get("pm_fast_tick_BTC.json")
+        if btc_age is not None and float(btc_age) > 90.0:
+            alerts.append({
+                "code": "RECORDER_SHM_BUS_STALE",
+                "severity": "HIGH",
+                "component": "polymarket-recorder.service",
+                "detail": f"/dev/shm/pm_fast_tick_BTC.json stale ({float(btc_age):.1f}s > 90s)",
+                "suggested_classification": "PLUMBING_0_PARAM",
+            })
+        for tk_alt in ("pm_fast_tick_ETH.json", "pm_fast_tick_SOL.json"):
+            alt_age = shm_ages.get(tk_alt)
+            if alt_age is not None and float(alt_age) > 120.0:
+                alerts.append({
+                    "code": "RECORDER_SHM_BUS_STALE",
+                    "severity": "HIGH",
+                    "component": "polymarket-recorder.service",
+                    "detail": f"/dev/shm/{tk_alt} stale ({float(alt_age):.1f}s > 120s)",
+                    "suggested_classification": "PLUMBING_0_PARAM",
+                })
+    bb_age = bus_and_daemons.get("barbell_state_age_sec")
+    if bb_age is not None and float(bb_age) > 1200.0:
+        alerts.append({
+            "code": "BARBELL_ARENA_STALLED",
+            "severity": "HIGH",
+            "component": "polymarket-barbell-shadow-arena.service",
+            "detail": f"barbell_shadow_state.json stale ({float(bb_age):.1f}s > 1200s)",
+            "suggested_classification": "PLUMBING_0_PARAM",
+        })
+
+    cleared_map = cleared_bug_signatures if isinstance(cleared_bug_signatures, dict) else {}
+    for rt_b in (bus_and_daemons.get("runtime_bug_alerts") or []):
+        if not isinstance(rt_b, dict):
+            continue
+        sig = str(rt_b.get("signature") or "").strip()
+        if sig and isinstance(cleared_map.get(sig), dict):
+            cl_ts = float(cleared_map[sig].get("cleared_ts", 0.0) or 0.0)
+            if cl_ts >= float(rt_b.get("timestamp_epoch", 0.0) or 0.0) - 2.0:
+                continue
+        alerts.append({
+            "code": "UNHANDLED_RUNTIME_TRACEBACK",
+            "severity": "HIGH",
+            "signature": sig,
+            "component": rt_b.get("component"),
+            "timestamp_epoch": rt_b.get("timestamp_epoch"),
+            "detail": f"{rt_b.get('component')}: {rt_b.get('exception')} ({rt_b.get('location')})",
+            "snippet": rt_b.get("snippet"),
+            "suggested_classification": "PLUMBING_0_PARAM",
+        })
+    return alerts
 
 
 def scan_trades(remote_override: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
@@ -757,6 +1220,17 @@ def scan_trades(remote_override: Optional[Dict[str, Any]] = None) -> Dict[str, A
                 ):
                     audited[r_tid] = dict(r_rec)
                     synced_from_remote += 1
+        if isinstance(rem_audit, dict) and isinstance(rem_audit.get("cleared_bug_signatures"), dict):
+            local_cl = audit_st.setdefault("cleared_bug_signatures", {})
+            for b_sig, b_rec in rem_audit["cleared_bug_signatures"].items():
+                if isinstance(b_rec, dict) and b_sig not in local_cl:
+                    local_cl[b_sig] = dict(b_rec)
+                    synced_from_remote += 1
+        bus_and_daemons_info = remote.get("bus_and_daemons") if isinstance(remote, dict) else None
+        bus_runtime_alerts = evaluate_bus_and_runtime_alerts(
+            bus_and_daemons_info,
+            cleared_bug_signatures=audit_st.get("cleared_bug_signatures"),
+        )
         uninspected_losses: List[Dict[str, Any]] = []
         newly_skipped_wins = 0
 
@@ -837,6 +1311,7 @@ def scan_trades(remote_override: Optional[Dict[str, Any]] = None) -> Dict[str, A
                 rec_enriched["forensic_classification_hint"] = classify_losing_trade_forensics(
                     rec,
                     strategy_cfg=remote.get("strategy_cfg"),
+                    barbell_signals=remote.get("barbell_signals"),
                 )
                 uninspected_losses.append(rec_enriched)
 
@@ -846,6 +1321,7 @@ def scan_trades(remote_override: Optional[Dict[str, Any]] = None) -> Dict[str, A
         if synced_from_remote > 0:
             stats_snapshot["synced_from_remote"] = synced_from_remote
 
+    open_mtm_summary = summarize_open_near_zero_mtm_positions(st, strategy_cfg=remote.get("strategy_cfg"))
     health = {
         "mode": "LIVE_REAL_MONEY_KRAKEN_FINLAND",
         "healthy": healthy,
@@ -855,23 +1331,41 @@ def scan_trades(remote_override: Optional[Dict[str, Any]] = None) -> Dict[str, A
         "halt_reason": (st.get("risk_state") or {}).get("halt_reason", ""),
         "live_bankroll_usd": round(float(st.get("live_bankroll") or 0.0), 2),
         "total_account_equity_usd": round(float(st.get("total_account_equity") or 0.0), 2),
+        "reconciled_nav_usd": open_mtm_summary["reconciled_nav_usd"],
+        "open_unrealized_pnl_bid_usd": open_mtm_summary["open_unrealized_pnl_bid_usd"],
+        "open_near_zero_mtm_count": open_mtm_summary["open_near_zero_mtm_count"],
+        "open_near_zero_mtm_loss_usd": open_mtm_summary["open_near_zero_mtm_loss_usd"],
         "open_positions_count": st.get("active_positions_count", 0),
         "open_position_ids": st.get("active_position_ids", []),
         "closed_positions_count": st.get("closed_positions_count", 0),
         "trades_this_hour": st.get("trades_this_hour", 0),
     }
 
-    status_code = "ACTION_REQUIRED" if (uninspected_losses or live_anomalies or not healthy) else "ALL_GOOD"
-    return {
+    status_code = (
+        "ACTION_REQUIRED"
+        if (uninspected_losses or live_anomalies or bus_runtime_alerts or not healthy)
+        else "ALL_GOOD"
+    )
+    out_doc: Dict[str, Any] = {
         "status": status_code,
         "daemon_health": health,
+        "open_mtm_summary": open_mtm_summary,
         "newly_cleared_wins": newly_skipped_wins,
         "uninspected_losses_count": len(uninspected_losses),
         "uninspected_losses": uninspected_losses,
         "live_riskless_anomalies_count": len(live_anomalies),
         "live_riskless_anomalies": live_anomalies,
+        "bus_and_runtime_alerts_count": len(bus_runtime_alerts),
+        "bus_and_runtime_alerts": bus_runtime_alerts,
         "audit_stats": stats_snapshot,
     }
+    if isinstance(bus_and_daemons_info, dict):
+        out_doc["bus_and_daemons"] = {
+            "core_units": bus_and_daemons_info.get("core_units"),
+            "shm_bus_ages_sec": bus_and_daemons_info.get("shm_bus_ages_sec"),
+            "barbell_state_age_sec": bus_and_daemons_info.get("barbell_state_age_sec"),
+        }
+    return out_doc
 
 
 def check_losses(remote_override: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
@@ -1004,12 +1498,47 @@ def _is_restart_safe_frozen_uma_lock(pos: Dict[str, Any], now_ts: Optional[float
         return False
 
 
+def _is_restart_safe_graduated_htm_position(pos: Dict[str, Any]) -> bool:
+    """
+    PCL-069 (P0-3): Confirmed `GRADUATED_TOURNAMENT` hold-to-maturity positions (`Barbell` /
+    `Directional` multi-day tracks) persist & re-hydrate cleanly across graceful SIGTERM
+    restarts (`_hydrate_graduated_state` + `reconcile_with_exchange`), while SIGTERM cancels
+    resting `GTRN_Q_*` entry BUY quotes and preserves resting Early-TP SELL exits.
+    Non-confirmed, unhedged, liquidating, or pending-unwind positions remain strictly unsafe.
+    """
+    if not isinstance(pos, dict):
+        return False
+    bt_u = str(pos.get("box_type") or "").strip().upper()
+    if bt_u != "GRADUATED_TOURNAMENT":
+        return False
+    st_u = str(pos.get("status") or "").strip().upper()
+    if st_u != "POSITION_CONFIRMED" or st_u in _RISK_ANOMALY_STATUSES:
+        return False
+    if not bool(pos.get("hold_to_maturity_lock", False)):
+        return False
+    if bool(pos.get("is_liquidating")) or bool(pos.get("unwind_order_id")) or bool(pos.get("is_legged_out_residual")):
+        return False
+    eos_u = str(pos.get("exit_order_status") or "").strip().upper()
+    if eos_u in (
+        "UNWIND_RETRY_REQUIRED",
+        "UNWIND_EXECUTION_OUTCOME_UNKNOWN",
+        "PARTIAL_UNWIND_REMAINING",
+        "EXIT_CANCEL_PENDING",
+        "ENTRY_OUTCOME_UNKNOWN",
+        "UNRESOLVED_BALANCE_DISCREPANCY",
+    ):
+        return False
+    return True
+
+
 def is_harvester_state_restart_safe(st: Dict[str, Any], now_ts: Optional[float] = None) -> tuple[bool, List[str]]:
     """
     Evaluates whether `live_harvester_state.json` is safe for a graceful `systemctl --user restart`:
       - Allows restart when `active_positions` is empty OR consists solely of post-expiry frozen UMA locks
-        (such as the 4 disputed `KMIA` positions with `exit_order_id=None`, `unwind_order_id=None`).
-      - Fails closed on any pre-expiry trade, active exit/unwind order, `pre_split_inventory_state.active`,
+        (such as the 4 disputed `KMIA` positions with `exit_order_id=None`, `unwind_order_id=None`)
+        OR confirmed `GRADUATED_TOURNAMENT` HTM positions (`status=="POSITION_CONFIRMED"`,
+        `hold_to_maturity_lock==True`, not liquidating, no `unwind_order_id`).
+      - Fails closed on any other pre-expiry trade, active unwind order, `pre_split_inventory_state.active`,
         `_prepost_sll_reserved_usd > 0`, non-maker `pending_entry_intents`, or missing position detail.
     """
     if not isinstance(st, dict):
@@ -1023,7 +1552,7 @@ def is_harvester_state_restart_safe(st: Dict[str, Any], now_ts: Optional[float] 
     pend = st.get("pending_entry_intents") or {}
     if isinstance(pend, dict):
         for pk, pv in pend.items():
-            if isinstance(pv, dict) and not pv.get("live_maker_anchor_inflight"):
+            if isinstance(pv, dict) and not (pv.get("live_maker_anchor_inflight") or pv.get("graduated_quote_inflight")):
                 blocking.append(f"PENDING_ENTRY_INTENT:{pk}")
 
     act = st.get("active_positions")
@@ -1037,7 +1566,7 @@ def is_harvester_state_restart_safe(st: Dict[str, Any], now_ts: Optional[float] 
         blocking.extend(fallback_ids)
     elif isinstance(act, dict):
         for pid, pos in act.items():
-            if not _is_restart_safe_frozen_uma_lock(pos, now_f):
+            if not (_is_restart_safe_frozen_uma_lock(pos, now_f) or _is_restart_safe_graduated_htm_position(pos)):
                 blocking.append(str(pid))
 
     return (len(blocking) == 0), blocking
@@ -1087,11 +1616,34 @@ def redeploy_daemon(force: bool = False) -> None:
     print(json.dumps({"redeployed": True, "daemon_health": scan_res["daemon_health"]}, indent=2))
 
 
+def clear_runtime_bug(signature: str, notes: str, data_dir: Optional[Path] = None) -> Dict[str, Any]:
+    sig = str(signature or "").strip()
+    if not sig:
+        raise ValueError("Bug signature must be non-empty.")
+    now_f = time.time()
+    now_str = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+    with _audit_state_lock(data_dir=data_dir):
+        audit_st = load_audit_state(data_dir=data_dir)
+        cleared = audit_st.setdefault("cleared_bug_signatures", {})
+        rec = {
+            "signature": sig,
+            "cleared_ts": round(now_f, 3),
+            "cleared_at_utc": now_str,
+            "notes": notes or "Deterministic runtime bug patched and verified.",
+        }
+        cleared[sig] = rec
+        save_audit_state(audit_st, data_dir=data_dir)
+        append_audit_ledger({"timestamp": now_str, "event": "RUNTIME_BUG_CLEARED", **rec}, data_dir=data_dir)
+    print(json.dumps({"ok": True, "cleared_bug": rec}, indent=2))
+    return rec
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Autonomous Post-Trade Forensic Auditor (Real-Money Live Harvester)")
-    parser.add_argument("--check", action="store_true", help="Scan for uninspected real-money losing trades and live harvester health")
+    parser.add_argument("--check", action="store_true", help="Scan for uninspected real-money losing trades, bus health, and runtime bugs")
     parser.add_argument("--sync-remote", action="store_true", help="Sync audited verdicts from kraken-finland into local forensic_audit_state.json and run check")
     parser.add_argument("--mark-audited", type=str, help="Trade ID to mark as audited")
+    parser.add_argument("--clear-bug", type=str, help="Runtime bug signature (bug_...) to mark cleared after deterministic fix")
     parser.add_argument("--verdict", type=str, choices=["EXPECTED_LOSS", "BUG_FIXED", "PARAM_WFO_REQUIRED", "PROFIT_OK"], default="EXPECTED_LOSS")
     parser.add_argument("--classification", type=str, choices=list(AUDIT_CLASSIFICATIONS), default=None, help="Structured Type 0 / Type 1 / Type 2 forensic classification")
     parser.add_argument("--wfo-grid", type=str, default="", help="Optional Purged WFO grid specification routed to wfo_hypothesis_queue.jsonl")
@@ -1100,7 +1652,9 @@ def main() -> None:
     parser.add_argument("--force-redeploy", action="store_true", help="Override open-position safety lock during emergency recovery")
     args = parser.parse_args()
 
-    if args.mark_audited:
+    if args.clear_bug:
+        clear_runtime_bug(args.clear_bug, args.notes)
+    elif args.mark_audited:
         mark_audited(args.mark_audited, args.verdict, args.notes, classification=args.classification, wfo_grid=args.wfo_grid)
     elif args.redeploy:
         redeploy_daemon(force=args.force_redeploy)

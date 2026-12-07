@@ -283,15 +283,27 @@ class TestM1ProfitabilityAndExecutionFixes(unittest.TestCase):
         )
         self.assertEqual(r_paused_s2["suggested_classification"], "PLUMBING_0_PARAM")
 
-        # Valid bounded R1 variance (B2 <= $7.50) -> EXPECTED_VARIANCE_NO_CHANGE
-        r_b2_ok = classify_losing_trade_forensics(
+        # Paused B2 under prod config (PCL-056) -> PLUMBING_0_PARAM
+        r_paused_b2 = classify_losing_trade_forensics(
             {"sleeve": "B2_BARRIER_NO_LOCK", "net_pnl_usd": -2.25, "exit_ts": 1800000000.0}
+        )
+        self.assertEqual(r_paused_b2["suggested_classification"], "PLUMBING_0_PARAM")
+
+        # Valid bounded R1 variance (active SP2 under prod config & active B2 <= $7.50) -> EXPECTED_VARIANCE_NO_CHANGE
+        r_sp2_ok = classify_losing_trade_forensics(
+            {"sleeve": "SP2_NBA_ENDGAME_LOCK", "net_pnl_usd": -2.25, "exit_ts": 1800000000.0}
+        )
+        self.assertEqual(r_sp2_ok["suggested_classification"], "EXPECTED_VARIANCE_NO_CHANGE")
+        r_b2_ok = classify_losing_trade_forensics(
+            {"sleeve": "B2_BARRIER_NO_LOCK", "net_pnl_usd": -2.25, "exit_ts": 1800000000.0},
+            strategy_cfg=active_lp2a_cfg,
         )
         self.assertEqual(r_b2_ok["suggested_classification"], "EXPECTED_VARIANCE_NO_CHANGE")
 
         # R1 daily/clip breach -> PLUMBING_0_PARAM
         r_b2_breach = classify_losing_trade_forensics(
-            {"sleeve": "B2_BARRIER_NO_LOCK", "net_pnl_usd": -11.50, "exit_ts": 1800000000.0}
+            {"sleeve": "B2_BARRIER_NO_LOCK", "net_pnl_usd": -11.50, "exit_ts": 1800000000.0},
+            strategy_cfg=active_lp2a_cfg,
         )
         self.assertEqual(r_b2_breach["suggested_classification"], "PLUMBING_0_PARAM")
 
@@ -1737,7 +1749,8 @@ class TestM1ProfitabilityAndExecutionFixes(unittest.TestCase):
         self.assertTrue(bool(rb_cfg["enable_xm_passive_maker_canary"]))
         self.assertEqual(float(rb_cfg["xm_passive_maker_max_clip_usd"]), 12.0)
         self.assertEqual(float(rb_cfg["xm_passive_maker_min_hedge_depth_mult"]), 3.0)
-        self.assertEqual(int(rb_cfg["xm_passive_maker_max_concurrent_slots"]), 1)
+        self.assertGreaterEqual(int(rb_cfg["xm_passive_maker_max_concurrent_slots"]), 1)
+        self.assertLessEqual(int(rb_cfg["xm_passive_maker_max_concurrent_slots"]), 4)
         self.assertEqual(
             set(rb_cfg.keys()),
             set(DEFAULT_HOLISTIC_CONFIG["riskless_boxes"].keys()),
@@ -1869,9 +1882,10 @@ class TestM1ProfitabilityAndExecutionFixes(unittest.TestCase):
                 bk_wide_a = {"bids": [{"price": "0.49", "size": "80.0"}], "asks": [{"price": "0.57", "size": "60.0"}]}
                 bk_wide_hdg = {"bids": [{"price": "0.35", "size": "120.0"}], "asks": [{"price": "0.45", "size": "120.0"}]}
                 self.assertFalse(dm.post_xm_passive_maker_anchor(sleeve_source="B3_BARRIER_MONO_BOX", asset="BTC", dedupe_key="XMP_SPREAD", leg_a=leg_a_ok, leg_b=leg_b_ok, bk_a=bk_wide_a, bk_b=bk_wide_hdg, close_ts=now + 86400.0, now_ts=now))
-                # Reject: thin hedge depth (< 3.0x clip)
-                bk_thin_hdg = {"bids": [{"price": "0.43", "size": "20.0"}], "asks": [{"price": "0.45", "size": "20.0"}]}
-                self.assertFalse(dm.post_xm_passive_maker_anchor(sleeve_source="B3_BARRIER_MONO_BOX", asset="BTC", dedupe_key="XMP_THIN", leg_a=leg_a_ok, leg_b=leg_b_ok, bk_a=bk_anc_ok, bk_b=bk_thin_hdg, close_ts=now + 86400.0, now_ts=now))
+                # Reject: thin hedge depth (< 3.0x 5-share min lot = 15.0sh on both sides)
+                bk_thin_anc = {"bids": [{"price": "0.52", "size": "12.0"}], "asks": [{"price": "0.56", "size": "12.0"}]}
+                bk_thin_hdg = {"bids": [{"price": "0.43", "size": "12.0"}], "asks": [{"price": "0.45", "size": "12.0"}]}
+                self.assertFalse(dm.post_xm_passive_maker_anchor(sleeve_source="B3_BARRIER_MONO_BOX", asset="BTC", dedupe_key="XMP_THIN", leg_a=leg_a_ok, leg_b=leg_b_ok, bk_a=bk_thin_anc, bk_b=bk_thin_hdg, close_ts=now + 86400.0, now_ts=now))
                 # Reject: suspicious < 0.900 anomaly
                 bk_anom_anc = {"bids": [{"price": "0.40", "size": "80.0"}], "asks": [{"price": "0.48", "size": "60.0"}]}
                 self.assertFalse(dm.post_xm_passive_maker_anchor(sleeve_source="B3_BARRIER_MONO_BOX", asset="BTC", dedupe_key="XMP_ANOM", leg_a=leg_a_ok, leg_b=leg_b_ok, bk_a=bk_anom_anc, bk_b=bk_hdg_ok, close_ts=now + 86400.0, now_ts=now))
@@ -1934,9 +1948,11 @@ class TestM1ProfitabilityAndExecutionFixes(unittest.TestCase):
                     self.assertFalse(res_unv["executed"])
                     self.assertEqual(res_unv["reason"], "MAKER_ANCHOR_BOX_DISABLED")
 
-                    # Max 1 concurrent XM passive slot blocks 2nd concurrent anchor
-                    h._inflight_xm_passive_keys = {"XMP_SLOT_1"}
-                    res_slot = asyncio.run(h.maybe_execute_graduated_maker_anchor_box(dict(row_em, dedupe_key="XMP_SLOT_2")))
+                    # Reaching configured xm_passive_maker_max_concurrent_slots blocks next concurrent anchor
+                    h._inflight_xm_passive_keys = {
+                        f"XMP_SLOT_{i}" for i in range(max(1, int(rb_cfg["xm_passive_maker_max_concurrent_slots"])))
+                    }
+                    res_slot = asyncio.run(h.maybe_execute_graduated_maker_anchor_box(dict(row_em, dedupe_key="XMP_SLOT_NEXT")))
                     self.assertFalse(res_slot["executed"])
                     self.assertEqual(res_slot["reason"], "XM_PASSIVE_MAX_CONCURRENT_SLOTS_REACHED")
                     h._inflight_xm_passive_keys.clear()

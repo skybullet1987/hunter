@@ -3992,13 +3992,38 @@ def _select_priority_tokens_for_clob_scan(
             elif liq > 250.0:
                 dyn_fee_mkts.append((liq, m))
 
+    # Reserve up to 30% of `max_tokens` for Tier 2 closed `negRisk` whole-event slates BEFORE
+    # Tier 1 individual `0`-fee binaries can saturate `max_tokens` (prevents Family C starvation!).
+    nr_reserve_cap = max(0, int(max_tokens * 0.30))
+    nr_added_toks = 0
+    nr_deferred_events: List[Dict[str, Any]] = []
+    for _, ev in sorted(closed_nr_events, key=lambda x: -x[0]):
+        if ev["id"] in seen_ev_ids:
+            continue
+        _ev_needed = 0
+        for _nm in ev.get("markets", ()):
+            if not _nm["closed"] and _nm["active"] and _nm["enableOrderBook"]:
+                _nyt, _nnt, _ = extract_binary_token_pair(_nm)
+                if _nyt and _nyt not in seen_toks:
+                    _ev_needed += 1
+                if _nnt and _nnt not in seen_toks:
+                    _ev_needed += 1
+        before_n = len(selected_tokens)
+        if (nr_added_toks + _ev_needed) <= nr_reserve_cap and _add_event(ev):
+            counts["tier2_closed_negrisk_events"] += 1
+            nr_added_toks += len(selected_tokens) - before_n
+        else:
+            nr_deferred_events.append(ev)
+
     # Add Tier 1: All `0`-fee active orderbook markets (sorted by liquidity)
     for _, m in sorted(zero_fee_mkts, key=lambda x: -x[0]):
         if _add_mkt(m):
             counts["tier1_zero_fee_markets"] += 1
 
-    # Add Tier 2: Closed `negRisk` multi-outcome slates (sorted by liquidity)
-    for _, ev in sorted(closed_nr_events, key=lambda x: -x[0]):
+    # Add any remaining Tier 2 closed `negRisk` multi-outcome slates if headroom remains
+    for ev in nr_deferred_events:
+        if ev["id"] in seen_ev_ids:
+            continue
         if _add_event(ev):
             counts["tier2_closed_negrisk_events"] += 1
 

@@ -418,15 +418,15 @@ class TestLiveStrategyConfigGovernanceAlignment(unittest.TestCase):
         self.assertFalse(rb.get("enable_s2_twap_lock_live", True))
         self.assertIn("S2_RTDS_EXACT_TWAP_INTEGRATOR", paused)
         self.assertIn("S2_EXACT_TWAP_LOCK", paused)
-        # Guarded R1 (SP2 / B2) is decoupled from S2
+        # Guarded R1 (SP2 / B2) is decoupled from S2; PCL-056 independently pauses B2 pending Purged WFO
         if rb.get("enable_guarded_r1_canaries_live", False):
             self.assertNotIn("SP2_NBA_ENDGAME_LOCK", paused)
-            self.assertNotIn("B2_BARRIER_NO_LOCK", paused)
+            self.assertIn("B2_BARRIER_NO_LOCK", paused)
         else:
             self.assertIn("SP2_NBA_ENDGAME_LOCK", paused)
             self.assertIn("B2_BARRIER_NO_LOCK", paused)
         self.assertLessEqual(float(rb.get("s2_max_candle_nav_pct", 1.0)), 0.05)
-        self.assertLessEqual(float(rb.get("r1_max_nav_pct", 1.0)), 0.05)
+        self.assertLessEqual(float(rb.get("r1_max_nav_pct", 1.0)), 0.06)
         self.assertGreaterEqual(float((strat.get("risk_controller") or {}).get("hard_ruin_floor_usd", 0.0)), 42.0)
 
         gate = PermissionGate()

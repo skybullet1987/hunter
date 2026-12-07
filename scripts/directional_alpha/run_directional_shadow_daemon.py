@@ -38,6 +38,7 @@ if str(SRC_DIR) not in sys.path:
 from directional_alpha.execution_microstructure import resolve_fee_schedule
 from directional_alpha.live_shadow_signals import (
     LOCKED_SLEEVE_IDS,
+    PAUSED_DIRECTIONAL_SHADOW_SLEEVES,
     LiveDirectionalSignalSuite,
     LiveSignalConfig,
 )
@@ -305,6 +306,7 @@ def prune_bootstrapped_mids(
 
 def build_live_signal_config(args: argparse.Namespace) -> LiveSignalConfig:
     """Builds tightened swapless-RAM `LiveSignalConfig` for the Finland shadow daemon (C4)."""
+    paused = () if getattr(args, "no_prune_losers", False) else PAUSED_DIRECTIONAL_SHADOW_SLEEVES
     return LiveSignalConfig(
         virtual_bankroll_usd=float(args.bankroll_usd),
         kelly_multiplier=0.25,
@@ -314,6 +316,7 @@ def build_live_signal_config(args: argparse.Namespace) -> LiveSignalConfig:
         max_obs_per_market=64,
         max_events_tracked=128,
         assumed_cycle_interval_sec=max(1.0, float(args.interval_sec)),
+        paused_sleeves=paused,
     )
 
 
@@ -558,6 +561,7 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     ap.add_argument("--run-id", type=str, default="", help="Optional explicit run_id override")
     ap.add_argument("--resume", action="store_true", help="Resume existing persistent run_id if present")
     ap.add_argument("--offline", action="store_true", help="Run deterministic offline multi-sleeve check without network")
+    ap.add_argument("--no-prune-losers", action="store_true", help="Evaluate all 7 sleeves including pruned losing sleeves")
     return ap.parse_args(argv)
 
 

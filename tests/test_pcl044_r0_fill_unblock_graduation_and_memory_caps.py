@@ -372,6 +372,8 @@ class TestPCL044Bundle2GraduationReadiness(unittest.TestCase):
                     "graduated_tournament_daily_net_loss_usd": 15.0,
                     "graduated_tournament_max_concurrent_positions": 4,
                     "barbell_t2c_max_tte_days": 30.0,
+                    "graduated_wave1_allowed_barbell_tracks": [],
+                    "wave2_deferred_barbell_tracks": [],
                 },
                 save_state=lambda: None,
             )
@@ -388,7 +390,9 @@ class TestPCL044Bundle2GraduationReadiness(unittest.TestCase):
             self.assertAlmostEqual(maker_calls[0][1], 0.44, places=4)
             self.assertGreater(maker_calls[0][2], 5.0)
             intent_id = next(iter(hv.pending_entry_intents))
-            self.assertTrue(hv.pending_entry_intents[intent_id]["live_maker_anchor_inflight"])
+            # PCL-069 (P0-6): GTRN_Q_* uses isolated graduated_quote_inflight flag (never steals BOND1 SLL budget!)
+            self.assertTrue(hv.pending_entry_intents[intent_id]["graduated_quote_inflight"])
+            self.assertFalse(hv.pending_entry_intents[intent_id]["live_maker_anchor_inflight"])
 
             # Step 2: Maker order fills -> canonical active_positions fields populated!
             res2 = step_v14_graduated_tournament_orchestrator(

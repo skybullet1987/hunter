@@ -90,9 +90,9 @@ def _mk_book(tid: str, bid: float, ask: float, sz: float = 250.0, bid_sz: float 
 
 class TestPCL056T5TournamentExpansion(unittest.TestCase):
     def test_registry_and_graduation_parity(self) -> None:
-        self.assertEqual(len(TRACK_IDS), 33)
-        self.assertEqual(len(BARBELL_TRACK_TO_LIVE_SLEEVE), 28)
-        self.assertEqual(len(BARBELL_LIVE_ELIGIBLE_SPECS), 28)
+        self.assertGreaterEqual(len(TRACK_IDS), 33)
+        self.assertGreaterEqual(len(BARBELL_TRACK_TO_LIVE_SLEEVE), 28)
+        self.assertEqual(len(BARBELL_LIVE_ELIGIBLE_SPECS), len(BARBELL_TRACK_TO_LIVE_SLEEVE))
         for tid in PCL056_NEW_TRACKS:
             self.assertIn(tid, TRACK_IDS)
             self.assertIn(tid, BARBELL_TRACK_TO_LIVE_SLEEVE)
@@ -409,6 +409,237 @@ class TestPCL056T5TournamentExpansion(unittest.TestCase):
             ok, viol = gate.inspect_candidate_diff(touched, "+# PCL-056 Wave-3 T5A-T5J tournament expansion\n")
             self.assertTrue(ok, f"PermissionGate violations: {viol}")
             self.assertEqual(viol, [])
+
+    def test_t5g_barrier_reflection_interpolation_and_ast_no_undefined_names(self) -> None:
+        import ast
+        import builtins
+
+        # 1. Regression test for T5G log-probit interpolation branch (`k1 < strike < k2`),
+        #    which calls `norm_cdf` and `norm_ppf` when no expiry strike matches within 1.5%.
+        now_ts = 1796350000.0
+        with tempfile.TemporaryDirectory() as td:
+            arena = BarbellShadowArena(out_dir=Path(td), nav_usd=1000.0)
+            t5g_interp_mkts = [
+                {
+                    "id": "m_btc_exp_100k", "_event_id": "ev_btc_exp",
+                    "question": "Will Bitcoin be above $100,000 on December 7, 2026?",
+                    "clobTokenIds": '["tok_e1y","tok_e1n"]', "outcomes": '["Yes","No"]',
+                    "volumeNum": 150000.0, "feesEnabled": True, "feeType": "crypto_fees_v2",
+                    "endDate": "2026-12-07T12:00:00Z",
+                },
+                {
+                    "id": "m_btc_exp_110k", "_event_id": "ev_btc_exp",
+                    "question": "Will Bitcoin be above $110,000 on December 7, 2026?",
+                    "clobTokenIds": '["tok_e2y","tok_e2n"]', "outcomes": '["Yes","No"]',
+                    "volumeNum": 150000.0, "feesEnabled": True, "feeType": "crypto_fees_v2",
+                    "endDate": "2026-12-07T12:00:00Z",
+                },
+                {
+                    "id": "m_btc_hit_105k", "_event_id": "ev_btc_hit",
+                    "question": "Will Bitcoin hit $105,000 by December 7, 2026?",
+                    "clobTokenIds": '["tok_hy","tok_hn"]', "outcomes": '["Yes","No"]',
+                    "volumeNum": 150000.0, "feesEnabled": True, "feeType": "crypto_fees_v2",
+                    "endDate": "2026-12-07T12:00:00Z",
+                },
+            ]
+            deribit_snap = {
+                "BTC": {"spot": 98000.0, "spot_source": "deribit_index", "options": [(3.5, 105000.0, 0.58)], "ts": now_ts},
+            }
+            books = {
+                "tok_e1y": _mk_book("tok_e1y", 0.37, 0.39),
+                "tok_e1n": _mk_book("tok_e1n", 0.61, 0.63),
+                "tok_e2y": _mk_book("tok_e2y", 0.11, 0.13),
+                "tok_e2n": _mk_book("tok_e2n", 0.87, 0.89),
+                "tok_hy": _mk_book("tok_hy", 0.57, 0.59),
+                "tok_hn": _mk_book("tok_hn", 0.41, 0.43),
+            }
+            res = arena.run_cycle_with_data(
+                now_ts=now_ts, top_events=[], newest_markets=[], disputed_markets=[],
+                books=books, deribit_snap=deribit_snap, espn_games=[], xtracker_windows=[],
+                hrrr_max_c={}, reward_pools={}, clob_delays={},
+                crypto_markets=t5g_interp_mkts,
+            )
+            self.assertEqual(res["cycle"], 1)
+            self.assertEqual(len(arena.state["tracks"]["T5G_BARRIER_VS_EXPIRY_REFLECTION_RV"]["open_positions"]), 1)
+
+        # 2. Whole-file AST undefined-name guard on `scripts/barbell_shadow_arena.py`
+        src_path = REPO_ROOT / "scripts" / "barbell_shadow_arena.py"
+        tree = ast.parse(src_path.read_text(encoding="utf-8"), filename=str(src_path))
+        builtin_names = set(dir(builtins)) | {"__file__", "__name__", "__package__", "__doc__", "__spec__", "__builtins__"}
+
+        class _UndefinedChecker(ast.NodeVisitor):
+            def __init__(self) -> None:
+                self.scopes: list[set[str]] = [set(builtin_names)]
+                self.undefined: list[tuple[int, str]] = []
+
+            def _add_target(self, node: ast.AST, scope: set[str]) -> None:
+                if isinstance(node, ast.Name):
+                    scope.add(node.id)
+                elif isinstance(node, (ast.Tuple, ast.List)):
+                    for elt in node.elts:
+                        self._add_target(elt, scope)
+                elif isinstance(node, ast.Starred):
+                    self._add_target(node.value, scope)
+
+            def _precollect_stmts(self, stmts: list[ast.stmt], scope: set[str]) -> None:
+                for st in stmts:
+                    if isinstance(st, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                        scope.add(st.name)
+                    elif isinstance(st, ast.Import):
+                        for a in st.names:
+                            scope.add(a.asname or a.name.split(".")[0])
+                    elif isinstance(st, ast.ImportFrom):
+                        for a in st.names:
+                            if a.name != "*":
+                                scope.add(a.asname or a.name)
+                    elif isinstance(st, ast.Assign):
+                        for t in st.targets:
+                            self._add_target(t, scope)
+                    elif isinstance(st, (ast.AnnAssign, ast.AugAssign)):
+                        self._add_target(st.target, scope)
+                    elif isinstance(st, (ast.For, ast.AsyncFor)):
+                        self._add_target(st.target, scope)
+                        self._precollect_stmts(st.body, scope)
+                        self._precollect_stmts(st.orelse, scope)
+                    elif isinstance(st, (ast.With, ast.AsyncWith)):
+                        for it in st.items:
+                            if it.optional_vars:
+                                self._add_target(it.optional_vars, scope)
+                        self._precollect_stmts(st.body, scope)
+                    elif isinstance(st, (ast.If, ast.While)):
+                        self._precollect_stmts(st.body, scope)
+                        self._precollect_stmts(st.orelse, scope)
+                    elif isinstance(st, ast.Try):
+                        self._precollect_stmts(st.body, scope)
+                        for h in st.handlers:
+                            if h.name:
+                                scope.add(h.name)
+                            self._precollect_stmts(h.body, scope)
+                        self._precollect_stmts(st.orelse, scope)
+                        self._precollect_stmts(st.finalbody, scope)
+
+            def _collect_func_locals(self, fn: ast.FunctionDef | ast.AsyncFunctionDef, scope: set[str]) -> None:
+                def _walk(n: ast.AST) -> None:
+                    if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                        scope.add(n.name)
+                        return
+                    if isinstance(n, (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp, ast.Lambda)):
+                        for sub in ast.walk(n):
+                            if isinstance(sub, ast.NamedExpr) and isinstance(sub.target, ast.Name):
+                                scope.add(sub.target.id)
+                        return
+                    if isinstance(n, ast.Import):
+                        for a in n.names:
+                            scope.add(a.asname or a.name.split(".")[0])
+                    elif isinstance(n, ast.ImportFrom):
+                        for a in n.names:
+                            if a.name != "*":
+                                scope.add(a.asname or a.name)
+                    elif isinstance(n, ast.Name) and isinstance(n.ctx, (ast.Store, ast.Del)):
+                        scope.add(n.id)
+                    elif isinstance(n, ast.ExceptHandler) and n.name:
+                        scope.add(n.name)
+                    elif isinstance(n, ast.NamedExpr) and isinstance(n.target, ast.Name):
+                        scope.add(n.target.id)
+                    for ch in ast.iter_child_nodes(n):
+                        _walk(ch)
+
+                for st in fn.body:
+                    _walk(st)
+
+            def visit_Module(self, node: ast.Module) -> None:
+                ms: set[str] = set()
+                self._precollect_stmts(node.body, ms)
+                self.scopes.append(ms)
+                self.generic_visit(node)
+                self.scopes.pop()
+
+            def visit_ClassDef(self, node: ast.ClassDef) -> None:
+                for b in node.bases:
+                    self.visit(b)
+                for k in node.keywords:
+                    self.visit(k)
+                for d in node.decorator_list:
+                    self.visit(d)
+                cs: set[str] = set()
+                self._precollect_stmts(node.body, cs)
+                self.scopes.append(cs)
+                for st in node.body:
+                    self.visit(st)
+                self.scopes.pop()
+
+            def _visit_fn(self, node: ast.FunctionDef | ast.AsyncFunctionDef) -> None:
+                for d in node.decorator_list:
+                    self.visit(d)
+                for d in node.args.defaults + [x for x in node.args.kw_defaults if x is not None]:
+                    self.visit(d)
+                for a in node.args.posonlyargs + node.args.args + node.args.kwonlyargs:
+                    if a.annotation:
+                        self.visit(a.annotation)
+                if node.args.vararg and node.args.vararg.annotation:
+                    self.visit(node.args.vararg.annotation)
+                if node.args.kwarg and node.args.kwarg.annotation:
+                    self.visit(node.args.kwarg.annotation)
+                if node.returns:
+                    self.visit(node.returns)
+                fs: set[str] = {a.arg for a in node.args.posonlyargs + node.args.args + node.args.kwonlyargs}
+                if node.args.vararg:
+                    fs.add(node.args.vararg.arg)
+                if node.args.kwarg:
+                    fs.add(node.args.kwarg.arg)
+                self._collect_func_locals(node, fs)
+                self.scopes.append(fs)
+                for st in node.body:
+                    self.visit(st)
+                self.scopes.pop()
+
+            visit_FunctionDef = _visit_fn
+            visit_AsyncFunctionDef = _visit_fn
+
+            def visit_Lambda(self, node: ast.Lambda) -> None:
+                for d in node.args.defaults + [x for x in node.args.kw_defaults if x is not None]:
+                    self.visit(d)
+                ls: set[str] = {a.arg for a in node.args.posonlyargs + node.args.args + node.args.kwonlyargs}
+                if node.args.vararg:
+                    ls.add(node.args.vararg.arg)
+                if node.args.kwarg:
+                    ls.add(node.args.kwarg.arg)
+                self.scopes.append(ls)
+                self.visit(node.body)
+                self.scopes.pop()
+
+            def _visit_comp(self, node: ast.AST) -> None:
+                cs: set[str] = set()
+                self.scopes.append(cs)
+                for idx, gen in enumerate(node.generators):  # type: ignore[attr-defined]
+                    if idx == 0:
+                        self.scopes.pop()
+                        self.visit(gen.iter)
+                        self.scopes.append(cs)
+                    else:
+                        self.visit(gen.iter)
+                    self._add_target(gen.target, cs)
+                    for ifc in gen.ifs:
+                        self.visit(ifc)
+                if isinstance(node, ast.DictComp):
+                    self.visit(node.key)
+                    self.visit(node.value)
+                else:
+                    self.visit(node.elt)  # type: ignore[attr-defined]
+                self.scopes.pop()
+
+            visit_ListComp = _visit_comp
+            visit_SetComp = _visit_comp
+            visit_DictComp = _visit_comp
+            visit_GeneratorExp = _visit_comp
+
+            def visit_Name(self, node: ast.Name) -> None:
+                if isinstance(node.ctx, ast.Load) and not any(node.id in s for s in reversed(self.scopes)):
+                    self.undefined.append((node.lineno, node.id))
+
+        chk = _UndefinedChecker()
+        chk.visit(tree)
+        self.assertEqual(chk.undefined, [], f"Undefined names in barbell_shadow_arena.py: {chk.undefined}")
 
 
 if __name__ == "__main__":

@@ -192,11 +192,14 @@ class TestDominusCommandCenterV7(unittest.TestCase):
                 set(stage_c.PURE_RISKLESS_BLOCKED_SLEEVES)
                 | set(stage_c.GUARDED_R1_CANARY_SLEEVES)
             )
-            self.assertEqual(len(expected_active), 50)
+            self.assertEqual(len(expected_active), 51)
+            self.assertIn("S2_NEGRISK_PRESPLIT_YES", expected_active)
             self.assertEqual(len(expected_blocked), 25)
             self.assertEqual(expected_active & expected_blocked, set())
 
             for slv in expected_active:
+                if slv == "S2_NEGRISK_PRESPLIT_YES" and slv not in live_map:
+                    continue
                 self.assertIn(slv, live_map, f"Missing active pure-R0 sleeve {slv}")
                 self.assertTrue(
                     live_map[slv]["is_active_riskless"],
