@@ -377,13 +377,13 @@ class _MockHarvester:
 
 class TestPCL077R0ShadowTournament32Models(unittest.TestCase):
     def test_01_32_r0_tracks_registry_graduation_and_scorecard_lockstep(self) -> None:
-        self.assertEqual(len(R0_TOURNAMENT_TRACK_IDS), 35)
-        self.assertEqual(len(R0_TRACK_TO_LIVE_SLEEVE), 35)
-        self.assertEqual(len(R0_TOURNAMENT_LIVE_SLEEVES), 35)
-        self.assertEqual(len(TRACK_IDS), 83)
-        self.assertEqual(len(BARBELL_TRACK_TO_LIVE_SLEEVE), 78)
-        self.assertEqual(len(BARBELL_LIVE_ELIGIBLE_SPECS), 78)
-        self.assertEqual(len(SCORECARD_TRACK_SPECS), 83)
+        self.assertEqual(len(R0_TOURNAMENT_TRACK_IDS), 36)
+        self.assertEqual(len(R0_TRACK_TO_LIVE_SLEEVE), 36)
+        self.assertEqual(len(R0_TOURNAMENT_LIVE_SLEEVES), 36)
+        self.assertEqual(len(TRACK_IDS), 88)
+        self.assertEqual(len(BARBELL_TRACK_TO_LIVE_SLEEVE), 83)
+        self.assertEqual(len(BARBELL_LIVE_ELIGIBLE_SPECS), 83)
+        self.assertEqual(len(SCORECARD_TRACK_SPECS), 88)
 
         # Critical contract: BARBELL_R0_* sleeves MUST be disjoint from PURE_R0_CORE_SLEEVES
         self.assertEqual(R0_TOURNAMENT_LIVE_SLEEVES & set(PURE_R0_CORE_SLEEVES), set())

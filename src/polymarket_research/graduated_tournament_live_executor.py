@@ -4563,6 +4563,18 @@ def step_v14_graduated_tournament_orchestrator(
             elif tid == "T8D_TENNIS_HANDICAP_BO5_AND_POSTSET1_TREE_RV":
                 if _sig_tte_d > min(3.1, _t5_global_cap_d):
                     continue
+            elif tid == "T9E_KALSHI_MOVIES_TECH_NDX_ORACLE":
+                if (not _has_explicit_tte and _sig_end_ts <= 0.0) or _sig_tte_d > 45.5:
+                    continue
+            elif tid == "T9J_EQUITY_COMMODITY_MIDRANGE_SKEW_RV":
+                if (not _has_explicit_tte and _sig_end_ts <= 0.0) or _sig_tte_d > min(14.5, _t5_global_cap_d):
+                    continue
+            elif tid == "T9K_MULTI_VENUE_CRYPTO_SMILE_CONSENSUS":
+                if (not _has_explicit_tte and _sig_end_ts <= 0.0) or _sig_tte_d > min(14.5, _t5_global_cap_d, _crypto_conv_cap_d):
+                    continue
+            elif tid == "T9L_SIBLING_VALIDATED_LIQUIDITY_SNAPBACK":
+                if _sig_tte_d > max(35.0, _t5_global_cap_d):
+                    continue
             elif tid in R0_TOURNAMENT_TRACK_SET:
                 if tid == "R0_25_ESPORTS_INPLAY_POSTMAP1_EXACT_EQUIVALENCE_BOX":
                     if _sig_tte_d > 0.35:

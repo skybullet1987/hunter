@@ -95,6 +95,8 @@ R0_TRACK_TO_LIVE_SLEEVE: Dict[str, str] = {
     "R0_33_TENNIS_BO3_MATCH_VS_HANDICAP_DOMINANCE": "BARBELL_R0_33_TENNIS_SET_DOM",
     "R0_34_SOCCER_DOUBLE_CHANCE_AND_CLEAN_SHEET_BOX": "BARBELL_R0_34_SOCCER_DC_CS_BOX",
     "R0_35_PLAYER_PROP_MILESTONE_MONOTONICITY_BOX": "BARBELL_R0_35_PROP_LADDER_DOM",
+    # PCL-095 Wave-8 Pure-R0 Post-Event Official Actuals Deterministic Lock (1)
+    "R0_36_BOX_OFFICE_AND_STEAM_POST_CLINCH_LOCK": "BARBELL_R0_36_BO_STEAM_LOCK",
 }
 
 R0_TOURNAMENT_TRACK_IDS: Tuple[str, ...] = tuple(R0_TRACK_TO_LIVE_SLEEVE.keys())
@@ -4618,4 +4620,348 @@ def evaluate_r0_35_player_prop_monotonicity_boxes(
                     best = cand
         if best is not None:
             results.append(best)
+    return results
+
+
+# ---------------------------------------------------------------------------
+# PCL-095 Wave-8 Pure-R0 Post-Clinch Box Office Mojo & Steam Peak Lock (`R0_36`)
+# ---------------------------------------------------------------------------
+
+_BOM_MONEY_RE = re.compile(r"\$\s*([0-9][0-9,]*(?:\.[0-9]+)?)\s*(million|m|billion|b|k)?\b", re.IGNORECASE)
+_BOM_NUM_RE = re.compile(
+    r"\b([0-9][0-9,]*(?:\.[0-9]+)?)\s*(million|m|k)?\s+(?:(?:peak|concurrent|simultaneous|active|live|online)\s+){0,3}players?\b",
+    re.IGNORECASE,
+)
+_BOM_ABOVE_RE = re.compile(r"\b(?:above|over|more\s+than|at\s+least|exceed|>\s*|gross\s+over)\b", re.IGNORECASE)
+_BOM_BELOW_RE = re.compile(r"\b(?:below|under|less\s+than|fewer\s+than|<\s*)\b", re.IGNORECASE)
+_BOM_ROW_RE = re.compile(
+    r'class="[^"]*mojo-field-type-release[^"]*"[^>]*>\s*<a[^>]*>([^<]+)</a>.*?'
+    r'class="[^"]*mojo-field-type-money[^"]*"[^>]*>\s*\$([0-9][0-9,]*)\s*<',
+    re.IGNORECASE | re.DOTALL,
+)
+
+
+def _norm_media_title(s: str) -> str:
+    txt = str(s or "").lower()
+    txt = re.sub(r"[^a-z0-9\s]+", " ", txt)
+    toks = [t for t in txt.split() if t and t not in ("the", "a", "an", "movie", "film")]
+    return " ".join(toks)
+
+
+def parse_box_office_mojo_weekend_html(
+    html_text: str,
+    *,
+    require_actuals: bool = True,
+) -> Dict[str, Any]:
+    """
+    Parses official Box Office Mojo weekend table (`pure stdlib`).
+    Strictly fail-closed against studio estimates (`mojo-annotation-isEstimated` rows,
+    `<h1>`/title/selected-option or non-`<select>` text mentioning `estimate`/`preliminary`).
+    On live BOM actuals pages (e.g. `/weekend/2026W48/`), finalized rows are plain `<tr>`
+    without `mojo-annotation-isEstimated`, while individual delayed indie rows carry that
+    class and are individually skipped; if `>= 25%` of top-10 rows or `>= 50%` of total rows
+    are still marked estimated, the entire chart is rejected as unfinalized.
+    """
+    raw = str(html_text or "")
+    h1_m = re.search(r"<h1[^>]*>(.*?)</h1>", raw, re.IGNORECASE | re.DOTALL)
+    heading = re.sub(r"<[^>]+>", " ", h1_m.group(1)).strip() if h1_m else ""
+    heading = re.sub(r"\s+", " ", heading)
+    title_m = re.search(r"<title[^>]*>(.*?)</title>", raw, re.IGNORECASE | re.DOTALL)
+    page_title = re.sub(r"<[^>]+>", " ", title_m.group(1)).strip() if title_m else ""
+    # Strip `<select>...</select>` dropdown options (BOM nav always includes a link to `/estimates/`)
+    # plus `<script>`/`<style>` blocks before scanning visible text for estimate/preliminary banners.
+    no_nav = re.sub(r"<(select|script|style)\b[^>]*>.*?</\1>", " ", raw, flags=re.IGNORECASE | re.DOTALL)
+    sel_opt_est = bool(
+        re.search(
+            r"<option\b[^>]*\bselected\b[^>]*>[^<]*(?:estimates?|preliminary)[^<]*</option>",
+            raw,
+            re.IGNORECASE | re.DOTALL,
+        )
+    )
+    visible_txt = re.sub(r"<[^>]+>", " ", no_nav)
+    banner_est = (
+        sel_opt_est
+        or bool(re.search(r"\bestimates?\b|\bpreliminary\b", heading, re.IGNORECASE))
+        or bool(re.search(r"\bestimates?\b|\bpreliminary\b", page_title, re.IGNORECASE))
+        or bool(re.search(r"\b(?:studio\s+estimates?|weekend\s+estimates?|preliminary|estimated\s+gross)\b", visible_txt, re.IGNORECASE))
+    )
+    # Row-level parsing (`<tr>...</tr>`) checks `mojo-annotation-isEstimated` directly on each row.
+    tr_blocks = re.findall(r"<tr([^>]*)>(.*?)</tr>", raw, re.IGNORECASE | re.DOTALL)
+    total_data_rows = 0
+    est_data_rows = 0
+    top10_data_rows = 0
+    top10_est_rows = 0
+    rows: List[Dict[str, Any]] = []
+    seen: set[str] = set()
+    if tr_blocks:
+        for tr_attrs, tr_body in tr_blocks:
+            m = _BOM_ROW_RE.search(tr_body)
+            if not m:
+                continue
+            total_data_rows += 1
+            row_is_est = (
+                "mojo-annotation-isestimated" in str(tr_attrs or "").lower()
+                or bool(re.search(r"\b(?:estimate|estimated|preliminary)\b", re.sub(r"<[^>]+>", " ", tr_body), re.IGNORECASE))
+            )
+            if total_data_rows <= 10:
+                top10_data_rows += 1
+                if row_is_est:
+                    top10_est_rows += 1
+            if row_is_est:
+                est_data_rows += 1
+                if require_actuals:
+                    continue
+            title_raw = re.sub(r"\s+", " ", m.group(1)).strip()
+            title_raw = title_raw.replace("&amp;", "&").replace("&#x27;", "'").replace("&quot;", '"')
+            tnorm = _norm_media_title(title_raw)
+            if not tnorm or len(tnorm) < 3 or tnorm in seen:
+                continue
+            gross = _sf(m.group(2).replace(",", ""), 0.0)
+            if gross <= 0.0:
+                continue
+            # Extract BOM `weeks in release` count when the standard 3+ money-column table layout is present
+            # so `opening weekend` markets never match a week-2/week-3 weekend gross for the same film.
+            wk_m = re.findall(
+                r'class="[^"]*mojo-field-type-positive_integer[^"]*"[^>]*>\s*([0-9,]+)\s*<',
+                tr_body,
+                re.IGNORECASE,
+            )
+            weeks_in_release: Optional[int] = None
+            if len(wk_m) >= 3:
+                try:
+                    w_val = int(wk_m[-1].replace(",", ""))
+                    if 1 <= w_val <= 200:
+                        weeks_in_release = w_val
+                except ValueError:
+                    pass
+            seen.add(tnorm)
+            row_rec: Dict[str, Any] = {
+                "title": title_raw[:90],
+                "title_norm": tnorm,
+                "weekend_gross_usd": round(gross, 2),
+                "is_estimated": bool(row_is_est),
+            }
+            if weeks_in_release is not None:
+                row_rec["weeks_in_release"] = weeks_in_release
+            rows.append(row_rec)
+            if len(rows) >= 40:
+                break
+    else:
+        for m in _BOM_ROW_RE.finditer(no_nav):
+            total_data_rows += 1
+            title_raw = re.sub(r"\s+", " ", m.group(1)).strip()
+            title_raw = title_raw.replace("&amp;", "&").replace("&#x27;", "'").replace("&quot;", '"')
+            tnorm = _norm_media_title(title_raw)
+            if not tnorm or len(tnorm) < 3 or tnorm in seen:
+                continue
+            gross = _sf(m.group(2).replace(",", ""), 0.0)
+            if gross <= 0.0:
+                continue
+            seen.add(tnorm)
+            rows.append({
+                "title": title_raw[:90],
+                "title_norm": tnorm,
+                "weekend_gross_usd": round(gross, 2),
+                "is_estimated": False,
+            })
+            if len(rows) >= 40:
+                break
+
+    chart_mostly_est = (
+        total_data_rows == 0
+        or (top10_data_rows > 0 and (top10_est_rows / top10_data_rows) >= 0.25)
+        or (est_data_rows / max(1, total_data_rows)) >= 0.50
+    )
+    has_est = bool(banner_est or est_data_rows > 0)
+    is_actual = bool((not banner_est) and (not chart_mostly_est) and len(rows) > 0)
+    if require_actuals and not is_actual:
+        return {
+            "is_actual": False,
+            "has_estimate": has_est,
+            "est_rows": est_data_rows,
+            "total_rows": total_data_rows,
+            "heading": heading[:80],
+            "rows": [],
+        }
+    return {
+        "is_actual": is_actual,
+        "has_estimate": has_est,
+        "est_rows": est_data_rows,
+        "total_rows": total_data_rows,
+        "heading": heading[:80],
+        "rows": rows,
+    }
+
+
+def _parse_money_threshold_usd(question: str) -> Optional[float]:
+    m = _BOM_MONEY_RE.search(str(question or ""))
+    if not m:
+        return None
+    val = _sf(m.group(1).replace(",", ""), -1.0)
+    if val <= 0.0:
+        return None
+    unit = (m.group(2) or "").lower()
+    if unit in ("billion", "b"):
+        return val * 1e9
+    if unit in ("million", "m"):
+        return val * 1e6
+    if unit == "k":
+        return val * 1e3
+    return val if val >= 100_000.0 else None
+
+
+def evaluate_r0_36_box_office_and_steam_locks(
+    markets: Sequence[Mapping[str, Any]],
+    box_office_snap: Mapping[str, Any],
+    steam_counts: Mapping[str, int],
+    books: Mapping[str, Any],
+    *,
+    now_ts: float,
+    extract_tokens_fn: Any,
+    nav_usd: float = DEFAULT_R0_VIRTUAL_NAV_USD,
+    headroom_fn: Any = None,
+    safety_buffer_pct: float = 0.02,
+) -> List[Dict[str, Any]]:
+    """
+    `R0_36_BOX_OFFICE_AND_STEAM_POST_CLINCH_LOCK` (PCL-095, Pure-R0 Deterministic Post-Clinch):
+      1. **Box Office Mojo Official Weekend Actuals** (`is_actual == True`, zero estimates!):
+         Matches Polymarket weekend domestic box-office binary markets citing `Box Office Mojo`
+         after `endDate` (or explicit weekend actual publication) with a mandatory `>= 2%` revision buffer:
+           * `actual_gross >= K * 1.02` -> lock `YES` (for `over`/`above`) or `NO` (for `under`/`below`).
+           * `actual_gross <= K * 0.98` -> lock `NO` (for `over`/`above`) or `YES` (for `under`/`below`).
+      2. **Steam Live Concurrent Players Monotonic Peak Lock** (`api.steampowered.com`):
+         Because all-time/monthly/weekly peak concurrent players is monotone non-decreasing, once
+         observed `current_players >= K * 1.02`, an `"exceed/reach/over K peak concurrent players"` market
+         is irreversibly clinched `YES`! (NEVER locks `NO` on live count prior to window close.)
+    """
+    buf = max(0.01, float(safety_buffer_pct))
+    bo_actual = bool((box_office_snap or {}).get("is_actual"))
+    bo_rows = list((box_office_snap or {}).get("rows") or ()) if bo_actual else []
+    steam_norm = {_norm_media_title(k): int(v) for k, v in (steam_counts or {}).items() if int(v or 0) > 0}
+    if not bo_rows and not steam_norm:
+        return []
+
+    results: List[Dict[str, Any]] = []
+    seen_mids: set[str] = set()
+    for m in markets:
+        if not isinstance(m, Mapping) or not is_clean_r0_market(m):
+            continue
+        mid = str(m.get("id") or "").strip()
+        cid = str(m.get("conditionId") or "").strip()
+        if not mid or not cid or mid in seen_mids:
+            continue
+        q = str(m.get("question") or "").strip()
+        ql = q.lower()
+        desc_l = str(m.get("description") or "").lower()
+        src_tag = str(m.get("_official_source_tag") or "").lower()
+        if not q or "between" in ql or "worldwide" in ql or "international" in ql or "global" in ql:
+            continue
+        yt, nt = extract_verified_yes_no_tokens(m, extract_tokens_fn)
+        if not yt or not nt or yt not in books or nt not in books:
+            continue
+        end_ts = parse_iso_ts_r0(m.get("endDate"))
+        tte_d = max(0.02, ((end_ts - float(now_ts)) / 86400.0) if end_ts > float(now_ts) else 0.15)
+        eid = str(m.get("_event_id") or mid)
+        ov = infer_r0_order_version(m)
+        q_norm = _norm_media_title(q)
+
+        # 1. Box Office Mojo official weekend actuals (`>= 2%` buffer; requires explicit BOM source proof)
+        if bo_rows and ("box office" in ql or "opening weekend" in ql or "gross" in ql):
+            has_bom_src = ("box office mojo" in ql) or ("boxofficemojo" in desc_l) or ("box office mojo" in desc_l) or (src_tag == "box_office_mojo")
+            if has_bom_src and ("weekend" in ql):
+                # Require weekend period ended (allow up to 14d post-end settlement window)
+                if end_ts > 0.0 and float(now_ts) < (end_ts - 6.0 * 3600.0):
+                    pass
+                else:
+                    k_usd = _parse_money_threshold_usd(q)
+                    is_abv = bool(_BOM_ABOVE_RE.search(q))
+                    is_bel = bool(_BOM_BELOW_RE.search(q))
+                    if k_usd and k_usd >= 1_000_000.0 and (is_abv != is_bel):
+                        matched_rows = [
+                            r for r in bo_rows
+                            if len(r["title_norm"]) >= 4 and f" {r['title_norm']} " in f" {q_norm} "
+                        ]
+                        if len(matched_rows) == 1:
+                            mr0 = matched_rows[0]
+                            wks_rel = mr0.get("weeks_in_release")
+                            if "opening weekend" in ql and wks_rel is not None and int(wks_rel) > 1:
+                                continue
+                            act_usd = float(mr0["weekend_gross_usd"])
+                            win_side = ""
+                            if act_usd >= k_usd * (1.0 + buf):
+                                win_side = "YES" if is_abv else "NO"
+                            elif act_usd <= k_usd * (1.0 - buf):
+                                win_side = "NO" if is_abv else "YES"
+                            if win_side:
+                                fk = f"R0_BOM:{eid}"
+                                hr = headroom_fn(fk) if callable(headroom_fn) else None
+                                c = evaluate_r0_deterministic_single_leg_lock(
+                                    track_id="R0_36_BOX_OFFICE_AND_STEAM_POST_CLINCH_LOCK",
+                                    sub_engine="BOX_OFFICE_MOJO_ACTUAL_LOCK",
+                                    market=m,
+                                    event_id=eid,
+                                    cluster_id=fk,
+                                    factor_key=fk,
+                                    side=win_side,
+                                    token_id=yt if win_side == "YES" else nt,
+                                    book=books[yt if win_side == "YES" else nt],
+                                    category="culture",
+                                    now_ts=now_ts,
+                                    nav_usd=nav_usd,
+                                    factor_headroom_usd=hr,
+                                    max_taker_eff_px=0.992,
+                                    max_maker_px=0.993,
+                                    min_edge_bps=50.0,
+                                    extra_fields={
+                                        "proof_detail": f"bom_actual=${act_usd:,.0f} vs K=${k_usd:,.0f}",
+                                        "bom_actual_usd": round(act_usd, 2),
+                                        "threshold_usd": round(k_usd, 2),
+                                        "tte_days": round(tte_d, 3),
+                                    },
+                                )
+                                if c is not None:
+                                    seen_mids.add(mid)
+                                    results.append(c)
+                                continue
+
+        # 2. Steam concurrent player monotonic peak YES lock (`current >= K * 1.02`)
+        if steam_norm and "steam" in ql and ("concurrent" in ql or "peak" in ql) and "player" in ql:
+            if not _BOM_BELOW_RE.search(q) and (_BOM_ABOVE_RE.search(q) or "hit" in ql or "reach" in ql):
+                mn = _BOM_NUM_RE.search(q)
+                if mn:
+                    val = _sf(mn.group(1).replace(",", ""), 0.0)
+                    u = (mn.group(2) or "").lower()
+                    k_pl = val * (1e6 if u in ("million", "m") else (1e3 if u == "k" else 1.0))
+                    if k_pl >= 1000.0:
+                        hits = [cnt for gn, cnt in steam_norm.items() if len(gn) >= 4 and f" {gn} " in f" {q_norm} "]
+                        if len(hits) == 1 and float(hits[0]) >= k_pl * (1.0 + buf):
+                            fk = f"R0_STEAM:{eid}"
+                            hr = headroom_fn(fk) if callable(headroom_fn) else None
+                            c = evaluate_r0_deterministic_single_leg_lock(
+                                track_id="R0_36_BOX_OFFICE_AND_STEAM_POST_CLINCH_LOCK",
+                                sub_engine="STEAM_PEAK_EXCEEDED_YES_LOCK",
+                                market=m,
+                                event_id=eid,
+                                cluster_id=fk,
+                                factor_key=fk,
+                                side="YES",
+                                token_id=yt,
+                                book=books[yt],
+                                category="culture",
+                                now_ts=now_ts,
+                                nav_usd=nav_usd,
+                                factor_headroom_usd=hr,
+                                max_taker_eff_px=0.992,
+                                max_maker_px=0.993,
+                                min_edge_bps=50.0,
+                                extra_fields={
+                                    "proof_detail": f"steam_cur={hits[0]} >= K={k_pl:.0f}*(1+{buf:.2f})",
+                                    "steam_current_players": int(hits[0]),
+                                    "threshold_players": round(k_pl, 2),
+                                    "tte_days": round(tte_d, 3),
+                                },
+                            )
+                            if c is not None:
+                                seen_mids.add(mid)
+                                results.append(c)
     return results

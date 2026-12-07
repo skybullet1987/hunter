@@ -460,7 +460,7 @@ class TestR1R2GraduatedBridgeAndScenarioWall(unittest.TestCase):
         self.assertIn("S2_NEGRISK_PRESPLIT_YES", NEAR_R0_PRESPLIT_SLEEVES)
         self.assertTrue(is_pure_r0_sleeve("S2_NEGRISK_PRESPLIT_YES"))
         self.assertEqual(classify_sleeve_regime("S2_NEGRISK_PRESPLIT_YES"), "R0_PURE")
-        self.assertEqual(len(BARBELL_TRACK_TO_LIVE_SLEEVE), 78)
+        self.assertEqual(len(BARBELL_TRACK_TO_LIVE_SLEEVE), 83)
 
         def _mk_s2_sig(bid_each: float = 0.35, ask_each: float = 0.36):
             legs = []

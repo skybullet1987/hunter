@@ -441,6 +441,43 @@ BARBELL_LIVE_ELIGIBLE_SPECS: Dict[str, Dict[str, Any]] = {
         "canary_nav_pct": 0.030,
         "scaled_nav_pct": 0.050,
     },
+    # PCL-095 Wave-8 High-ROI Uncorrelated Shadow Expansion (4 tracks; shadow-only until promoted)
+    "T9E_KALSHI_MOVIES_TECH_NDX_ORACLE": {
+        "min_clusters": 20,
+        "min_pf": 1.35,
+        "min_bss": 0.03,
+        "require_zero_losses": False,
+        "require_lbo_positive": True,
+        "canary_nav_pct": 0.030,
+        "scaled_nav_pct": 0.050,
+    },
+    "T9J_EQUITY_COMMODITY_MIDRANGE_SKEW_RV": {
+        "min_clusters": 20,
+        "min_pf": 1.35,
+        "min_bss": 0.03,
+        "require_zero_losses": False,
+        "require_lbo_positive": True,
+        "canary_nav_pct": 0.030,
+        "scaled_nav_pct": 0.050,
+    },
+    "T9K_MULTI_VENUE_CRYPTO_SMILE_CONSENSUS": {
+        "min_clusters": 20,
+        "min_pf": 1.35,
+        "min_bss": 0.03,
+        "require_zero_losses": False,
+        "require_lbo_positive": True,
+        "canary_nav_pct": 0.030,
+        "scaled_nav_pct": 0.050,
+    },
+    "T9L_SIBLING_VALIDATED_LIQUIDITY_SNAPBACK": {
+        "min_clusters": 20,
+        "min_pf": 1.35,
+        "min_bss": 0.03,
+        "require_zero_losses": False,
+        "require_lbo_positive": True,
+        "canary_nav_pct": 0.030,
+        "scaled_nav_pct": 0.050,
+    },
     # PCL-077 Wave-6 + PCL-091 Wave-7 Pure-R0 Riskless Arbitrage Shadow Expansion (`0` losses required!)
     **{
         _r0_tid: {

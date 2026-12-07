@@ -670,7 +670,52 @@ TRACK_SPECS: Dict[str, Dict[str, Any]] = {
         "retired_structural": False,
         "required_feeds": ("core",),
     },
-    # PCL-077 Wave-6 + PCL-091 Wave-7 Pure-R0 Riskless Arbitrage Shadow Expansion (35 tracks)
+    # PCL-095 Wave-8 High-ROI Uncorrelated Shadow Tracks (4 Barbell tracks; R0_36 auto-added below)
+    "T9E_KALSHI_MOVIES_TECH_NDX_ORACLE": {
+        "tier": "Tier-9 RV",
+        "min_clusters": 20,
+        "sample_unit": "clusters",
+        "min_pf": DEFAULT_MIN_PROFIT_FACTOR,
+        "require_bss": True,
+        "min_bss": DEFAULT_MIN_BSS_R2,
+        "require_zero_losses": False,
+        "retired_structural": False,
+        "required_feeds": ("core",),
+    },
+    "T9J_EQUITY_COMMODITY_MIDRANGE_SKEW_RV": {
+        "tier": "Tier-9 RV",
+        "min_clusters": 20,
+        "sample_unit": "clusters",
+        "min_pf": DEFAULT_MIN_PROFIT_FACTOR,
+        "require_bss": True,
+        "min_bss": DEFAULT_MIN_BSS_R2,
+        "require_zero_losses": False,
+        "retired_structural": False,
+        "required_feeds": ("core",),
+    },
+    "T9K_MULTI_VENUE_CRYPTO_SMILE_CONSENSUS": {
+        "tier": "Tier-9 RV",
+        "min_clusters": 20,
+        "sample_unit": "clusters",
+        "min_pf": DEFAULT_MIN_PROFIT_FACTOR,
+        "require_bss": True,
+        "min_bss": DEFAULT_MIN_BSS_R2,
+        "require_zero_losses": False,
+        "retired_structural": False,
+        "required_feeds": ("core", "deribit"),
+    },
+    "T9L_SIBLING_VALIDATED_LIQUIDITY_SNAPBACK": {
+        "tier": "Tier-9 RV",
+        "min_clusters": 20,
+        "sample_unit": "clusters",
+        "min_pf": DEFAULT_MIN_PROFIT_FACTOR,
+        "require_bss": True,
+        "min_bss": DEFAULT_MIN_BSS_R2,
+        "require_zero_losses": False,
+        "retired_structural": False,
+        "required_feeds": ("core",),
+    },
+    # PCL-077 Wave-6 + PCL-091/092/095 Pure-R0 Riskless Arbitrage Shadow Expansion (36 tracks)
     **{
         _r0_tid: {
             "tier": "Tier-1 R0",
@@ -1092,6 +1137,338 @@ def evaluate_feed_health(
     }
 
 
+REGIME_MIN_OPEN_SPAN_HOURS: float = 48.0
+_EULER_MASCHERONI: float = 0.5772156649015329
+
+
+def _std_norm_cdf(x: float) -> float:
+    return 0.5 * (1.0 + math.erf(float(x) / math.sqrt(2.0)))
+
+
+def _std_norm_ppf(p: float) -> float:
+    """Acklam's rational approximation to inverse standard normal CDF (max err < 1.15e-9)."""
+    pf = max(1e-12, min(1.0 - 1e-12, float(p)))
+    a = (
+        -3.969683028665376e01,
+        2.209460984245205e02,
+        -2.759285104469687e02,
+        1.383577518672690e02,
+        -3.066479806614716e01,
+        2.506628277459239e00,
+    )
+    b = (
+        -5.447609879822406e01,
+        1.615858368580409e02,
+        -1.556989798598866e02,
+        6.680131188771972e01,
+        -1.328068155288572e01,
+    )
+    c = (
+        -7.784894002430293e-03,
+        -3.223964580411365e-01,
+        -2.400758277161838e00,
+        -2.549732539343734e00,
+        4.374664141464968e00,
+        2.938163982698783e00,
+    )
+    d = (
+        7.784695709041462e-03,
+        3.224671290700398e-01,
+        2.445134137142996e00,
+        3.754408661907416e00,
+    )
+    p_low = 0.02425
+    p_high = 1.0 - p_low
+    if pf < p_low:
+        q = math.sqrt(-2.0 * math.log(pf))
+        return (((((c[0] * q + c[1]) * q + c[2]) * q + c[3]) * q + c[4]) * q + c[5]) / (
+            (((d[0] * q + d[1]) * q + d[2]) * q + d[3]) * q + 1.0
+        )
+    if pf <= p_high:
+        q = pf - 0.5
+        r = q * q
+        return (
+            (((((a[0] * r + a[1]) * r + a[2]) * r + a[3]) * r + a[4]) * r + a[5])
+            * q
+            / (((((b[0] * r + b[1]) * r + b[2]) * r + b[3]) * r + b[4]) * r + 1.0)
+        )
+    q = math.sqrt(-2.0 * math.log(1.0 - pf))
+    return -(((((c[0] * q + c[1]) * q + c[2]) * q + c[3]) * q + c[4]) * q + c[5]) / (
+        (((d[0] * q + d[1]) * q + d[2]) * q + d[3]) * q + 1.0
+    )
+
+
+def compute_regime_split_holdout(
+    clusters: Sequence[Mapping[str, Any]],
+    *,
+    min_clusters: int = 4,
+    min_open_span_hours: float = REGIME_MIN_OPEN_SPAN_HOURS,
+) -> Dict[str, Any]:
+    """
+    Chronological 50/50 out-of-sample regime-split holdout (`PCL-095`):
+      - Orders independent clusters by earliest **`min_opened_ts`** (fallback `max_closed_ts`),
+        NOT `max_closed_ts`, so staggered-expiry trades opened during one crash burst
+        (e.g. `T4C` Dec 2–4) cannot bleed into both halves!
+      - Requires `>= min_clusters` (default `4`) to evaluate (`available=False` -> `PENDING`).
+      - Passes iff BOTH `first_half_15x_usd > 0` AND `second_half_15x_usd > 0`.
+      - Flags `single_regime_burst_warning=True` when `>= min_clusters` clusters all have positive
+        `min_opened_ts` spanning strictly less than `min_open_span_hours` (`48h`).
+    """
+    items = [c for c in (clusters or ()) if isinstance(c, Mapping)]
+    n = len(items)
+    if n < max(2, int(min_clusters)):
+        return {
+            "available": False,
+            "n_clusters": n,
+            "first_half_n": 0,
+            "second_half_n": 0,
+            "first_half_15x_usd": None,
+            "second_half_15x_usd": None,
+            "both_halves_positive": False,
+            "opened_span_hours": 0.0,
+            "single_regime_burst_warning": False,
+        }
+
+    def _sort_key(c: Mapping[str, Any]) -> Tuple[float, float, str]:
+        o_ts = _sf(c.get("min_opened_ts"), 0.0)
+        c_ts = _sf(c.get("max_closed_ts"), 0.0)
+        primary = o_ts if o_ts > 0.0 else c_ts
+        return (primary, c_ts, str(c.get("cluster_id") or ""))
+
+    ordered = sorted(items, key=_sort_key)
+    mid = n // 2
+    first = ordered[:mid]
+    second = ordered[mid:]
+    p1 = round(sum(_sf(c.get("pnl_15x"), 0.0) for c in first), 4)
+    p2 = round(sum(_sf(c.get("pnl_15x"), 0.0) for c in second), 4)
+    open_ts_vals = [_sf(c.get("min_opened_ts"), 0.0) for c in ordered if _sf(c.get("min_opened_ts"), 0.0) > 0.0]
+    if len(open_ts_vals) >= 2:
+        span_h = round(max(0.0, (max(open_ts_vals) - min(open_ts_vals)) / 3600.0), 2)
+        burst_warn = span_h < float(min_open_span_hours)
+    else:
+        span_h = 0.0
+        burst_warn = False
+    return {
+        "available": True,
+        "n_clusters": n,
+        "first_half_n": len(first),
+        "second_half_n": len(second),
+        "first_half_15x_usd": p1,
+        "second_half_15x_usd": p2,
+        "both_halves_positive": bool(p1 > 0.0 and p2 > 0.0),
+        "opened_span_hours": span_h,
+        "single_regime_burst_warning": bool(burst_warn),
+    }
+
+
+def _expected_max_sr(n_trials: int, sr_var: float) -> float:
+    """Bailey & López de Prado (2014) expected maximum Sharpe across `M` independent trials."""
+    m = max(1, int(n_trials))
+    v = max(0.0, float(sr_var))
+    if m <= 1 or v <= 0.0:
+        return 0.0
+    z1 = _std_norm_ppf(1.0 - 1.0 / float(m))
+    z2 = _std_norm_ppf(1.0 - 1.0 / (float(m) * math.e))
+    return math.sqrt(v) * ((1.0 - _EULER_MASCHERONI) * z1 + _EULER_MASCHERONI * z2)
+
+
+def _dsr_from_moments(
+    sr: float,
+    n: int,
+    skew: float,
+    kurt: float,
+    n_trials: int,
+    sr_var: float,
+) -> Tuple[float, float, float]:
+    sr0 = _expected_max_sr(n_trials, sr_var)
+    rad = max(0.05, 1.0 - skew * sr + 0.25 * (kurt - 1.0) * sr * sr)
+    z_dsr = ((sr - sr0) * math.sqrt(max(1.0, float(n - 1)))) / math.sqrt(rad)
+    z_dsr = max(-12.0, min(12.0, z_dsr))
+    return (round(sr0, 5), round(z_dsr, 4), round(_std_norm_cdf(z_dsr), 5))
+
+
+def _one_sided_t_pvalue(t_stat: float, df: int) -> float:
+    """Conservative Wallace/Peizer-Pratt Student-t one-sided upper-tail p-value (`H0: mean <= 0`)."""
+    t = float(t_stat)
+    d = max(1.0, float(df))
+    if not math.isfinite(t):
+        return 0.0 if t > 0 else 1.0
+    if abs(t) < 1e-12:
+        return 0.5
+    sign = 1.0 if t >= 0.0 else -1.0
+    ta = abs(t)
+    # Exact df=1 Cauchy & df=2 closed form; accurate Wallace transform for df >= 3
+    if df <= 1:
+        p_upper = 0.5 - math.atan(ta) / math.pi
+    elif df == 2:
+        p_upper = 0.5 * (1.0 - ta / math.sqrt(ta * ta + 2.0))
+    else:
+        z_eff = math.sqrt(d * math.log1p((ta * ta) / d)) * (1.0 - 1.0 / (4.0 * d))
+        p_upper = 1.0 - _std_norm_cdf(z_eff)
+    return max(1e-12, min(1.0, p_upper if sign > 0 else (1.0 - p_upper)))
+
+
+def compute_deflated_sharpe_ratio(
+    cluster_pnls: Sequence[float],
+    *,
+    n_trials: int = 1,
+    cross_trial_sr_var: Optional[float] = None,
+) -> Dict[str, Any]:
+    """
+    Bailey & López de Prado (2014) **Deflated Sharpe Ratio (`DSR`)** on independent cluster
+    1.5x-stressed PnLs, correcting for non-normal skewness/kurtosis and `M = n_trials` selection bias.
+    """
+    vals = [_sf(v, float("nan")) for v in (cluster_pnls or ())]
+    vals = [v for v in vals if math.isfinite(v)]
+    n = len(vals)
+    m = max(1, int(n_trials))
+    if n < 4:
+        return {
+            "available": False,
+            "n_clusters": n,
+            "n_trials": m,
+            "sample_sr_15x": None,
+            "skew_15x": None,
+            "kurt_15x": None,
+            "sr_var_used": None,
+            "sr0_benchmark": None,
+            "dsr_z": None,
+            "dsr_prob": None,
+            "dsr_pass_95": False,
+            "t_stat_15x": None,
+            "bh_p_value": None,
+            "bh_threshold": None,
+            "bh_rank": None,
+            "bh_fdr_pass": False,
+            "zero_variance": False,
+        }
+    mean_x = sum(vals) / float(n)
+    var_x = sum((v - mean_x) ** 2 for v in vals) / float(n - 1)
+    null_sr_var = 1.0 / float(max(1, n - 1))
+    sr_var = max(null_sr_var, float(cross_trial_sr_var)) if cross_trial_sr_var is not None else null_sr_var
+    if var_x <= 1e-12:
+        sr = 8.0 if mean_x > 1e-12 else (-8.0 if mean_x < -1e-12 else 0.0)
+        skew = 0.0
+        kurt = 3.0
+        zero_var = True
+    else:
+        sd = math.sqrt(var_x)
+        sr = max(-10.0, min(10.0, mean_x / sd))
+        z_scores = [(v - mean_x) / sd for v in vals]
+        skew = max(-5.0, min(5.0, sum(z ** 3 for z in z_scores) / float(n)))
+        kurt = max(1.0, min(20.0, sum(z ** 4 for z in z_scores) / float(n)))
+        zero_var = False
+
+    sr0, z_dsr, dsr_prob = _dsr_from_moments(sr, n, skew, kurt, m, sr_var)
+    t_stat = max(-50.0, min(50.0, sr * math.sqrt(float(n))))
+    p_val = _one_sided_t_pvalue(t_stat, n - 1)
+    return {
+        "available": True,
+        "n_clusters": n,
+        "n_trials": m,
+        "sample_sr_15x": round(sr, 5),
+        "skew_15x": round(skew, 4),
+        "kurt_15x": round(kurt, 4),
+        "sr_var_used": round(sr_var, 6),
+        "sr0_benchmark": sr0,
+        "dsr_z": z_dsr,
+        "dsr_prob": dsr_prob,
+        "dsr_pass_95": bool(dsr_prob >= 0.95),
+        "t_stat_15x": round(t_stat, 4),
+        "bh_p_value": round(p_val, 8),
+        "bh_threshold": None,
+        "bh_rank": None,
+        "bh_fdr_pass": False,
+        "zero_variance": zero_var,
+    }
+
+
+def apply_multiple_testing_controls(
+    tracks_out: Dict[str, Dict[str, Any]],
+    *,
+    n_trials: int,
+    alpha: float = 0.05,
+) -> Dict[str, Any]:
+    """
+    Updates every track's `multiple_testing` block in-place with:
+      1. Cross-track empirical SR variance floor for **Bailey-LdP DSR** (`n_trials = M` tracks).
+      2. **Benjamini-Hochberg FDR** step-up control (`alpha = 0.05`, denominator `max(n_trials, eligible)`).
+    Returns a compact `multiple_testing_summary` dict for top-level scorecard reporting.
+    """
+    m = max(1, int(n_trials), len(tracks_out))
+    a = max(1e-6, min(0.5, float(alpha)))
+    eligible_srs: List[float] = []
+    eligible_rows: List[Tuple[float, str, Dict[str, Any]]] = []
+    for tid, tdoc in tracks_out.items():
+        if not isinstance(tdoc, dict):
+            continue
+        mt = tdoc.get("multiple_testing")
+        if not isinstance(mt, dict) or not mt.get("available"):
+            continue
+        sr_v = mt.get("sample_sr_15x")
+        p_v = mt.get("bh_p_value")
+        if sr_v is not None and math.isfinite(float(sr_v)):
+            eligible_srs.append(float(sr_v))
+        if p_v is not None and math.isfinite(float(p_v)):
+            eligible_rows.append((float(p_v), str(tid), mt))
+
+    emp_sr_var: Optional[float] = None
+    if len(eligible_srs) >= 4:
+        mu_sr = sum(eligible_srs) / float(len(eligible_srs))
+        emp_sr_var = sum((x - mu_sr) ** 2 for x in eligible_srs) / float(len(eligible_srs) - 1)
+
+    dsr_pass_tracks: List[str] = []
+    for tid, tdoc in tracks_out.items():
+        if not isinstance(tdoc, dict):
+            continue
+        mt = tdoc.get("multiple_testing")
+        if not isinstance(mt, dict) or not mt.get("available"):
+            continue
+        n_c = max(4, _si(mt.get("n_clusters"), 4))
+        null_var = 1.0 / float(max(1, n_c - 1))
+        var_use = max(null_var, emp_sr_var) if emp_sr_var is not None else null_var
+        sr0, z_dsr, dsr_prob = _dsr_from_moments(
+            float(mt["sample_sr_15x"]),
+            n_c,
+            float(mt.get("skew_15x") or 0.0),
+            float(mt.get("kurt_15x") or 3.0),
+            m,
+            var_use,
+        )
+        mt["n_trials"] = m
+        mt["sr_var_used"] = round(var_use, 6)
+        mt["sr0_benchmark"] = sr0
+        mt["dsr_z"] = z_dsr
+        mt["dsr_prob"] = dsr_prob
+        mt["dsr_pass_95"] = bool(dsr_prob >= 0.95)
+        if mt["dsr_pass_95"]:
+            dsr_pass_tracks.append(str(tid))
+
+    eligible_rows.sort(key=lambda r: (r[0], r[1]))
+    max_pass_rank = 0
+    for rank, (pval, _tid, mt) in enumerate(eligible_rows, start=1):
+        thr = (float(rank) / float(m)) * a
+        mt["bh_rank"] = rank
+        mt["bh_threshold"] = round(thr, 8)
+        mt["bh_fdr_pass"] = False
+        if pval <= thr + 1e-12:
+            max_pass_rank = rank
+    bh_pass_tracks: List[str] = []
+    for rank, (_pval, tid, mt) in enumerate(eligible_rows, start=1):
+        if rank <= max_pass_rank:
+            mt["bh_fdr_pass"] = True
+            bh_pass_tracks.append(tid)
+
+    return {
+        "n_trials": m,
+        "alpha_fdr": a,
+        "eligible_tracks_n": len(eligible_rows),
+        "empirical_sr_var": round(emp_sr_var, 6) if emp_sr_var is not None else None,
+        "dsr_pass_95_tracks": sorted(dsr_pass_tracks),
+        "bh_fdr_pass_tracks": sorted(bh_pass_tracks),
+    }
+
+
 def build_canary_sizing_envelope(
     track_id: str,
     *,
@@ -1365,6 +1742,15 @@ def evaluate_track(
     lbo_15x = round(net_pnl_15x - max(cluster_pnls_15x), 4) if n_clusters >= 2 else None
     bss = compute_brier_skill_score(brier_rows)
 
+    # PCL-095: Regime-Split Holdout (ordered by earliest `opened_ts` so staggered-expiry
+    # single-crash cohorts like Dec 2-4 stay in the same half!) & Deflated Sharpe diagnostics.
+    regime_split = compute_regime_split_holdout(list(cluster_agg.values()))
+    if regime_split["single_regime_burst_warning"]:
+        warnings.append(
+            f"SINGLE_REGIME_OPEN_BURST:{regime_split['opened_span_hours']:.1f}h<{REGIME_MIN_OPEN_SPAN_HOURS:.0f}h"
+        )
+    dsr_info = compute_deflated_sharpe_ratio(cluster_pnls_15x, n_trials=max(1, len(TRACK_IDS)))
+
     track_seed = _derive_track_seed(bootstrap_seed, track_id)
     boot = stationary_cluster_bootstrap_ci(
         cluster_pnls_1x,
@@ -1423,6 +1809,13 @@ def evaluate_track(
         gate_bss_status = "PENDING"
     else:
         gate_bss_status = "PASS" if bss >= float(spec["min_bss"]) else "FAIL"
+
+    if not regime_split["available"]:
+        gate_regime_status = "PENDING"
+    elif regime_split["both_halves_positive"]:
+        gate_regime_status = "PASS"
+    else:
+        gate_regime_status = "FAIL"
 
     # Feed health gate for this track's required feeds (skipping pruned feeds ONLY for canonical paused tracks)
     track_feed_issues: List[str] = []
@@ -1521,6 +1914,15 @@ def evaluate_track(
             "retired_structural": retired_structural,
             "reason": "S4A_RETIRED_STRUCTURAL_MIRRORED_BINARY_BOOKS" if retired_structural else "ACTIVE",
         },
+        "regime_split_holdout_15x": {
+            "status": gate_regime_status,
+            "available": bool(regime_split["available"]),
+            "first_half_n": int(regime_split["first_half_n"]),
+            "second_half_n": int(regime_split["second_half_n"]),
+            "first_half_15x_usd": regime_split["first_half_15x_usd"],
+            "second_half_15x_usd": regime_split["second_half_15x_usd"],
+            "opened_span_hours": regime_split["opened_span_hours"],
+        },
     }
 
     all_gates_pass = all(g["status"] == "PASS" for g in gates.values())
@@ -1590,6 +1992,8 @@ def evaluate_track(
         "veto_flagged_n": veto_flagged_n,
         "veto_flagged_pnl_1x_usd": round(veto_flagged_pnl_1x, 4),
         "bootstrap_ci95": boot,
+        "regime_split_15x": regime_split,
+        "multiple_testing": dsr_info,
         "gates": gates,
         "gate_counts": {"pass": pass_cnt, "pending": pending_cnt, "fail": fail_cnt, "total": len(gates)},
         "all_gates_pass": all_gates_pass,
@@ -1677,6 +2081,9 @@ def evaluate_barbell_graduation(
             normalize_legacy_crypto=normalize_legacy_crypto,
         )
 
+    # PCL-095: Cross-track empirical SR variance DSR update & Benjamini-Hochberg FDR control (`alpha = 0.05`)
+    mt_summary = apply_multiple_testing_controls(tracks_out, n_trials=max(1, len(ordered_ids)), alpha=0.05)
+
     # Select AT MOST ONE capped live canary among live-wired tracks passing all gates
     passing_live = [t for t in tracks_out.values() if t["verdict"] == "PASS_GRADUATION_READY"]
     passing_shadow_only = [t["track_id"] for t in tracks_out.values() if t["verdict"] == "PASS_NEEDS_LIVE_ADAPTER"]
@@ -1747,6 +2154,7 @@ def evaluate_barbell_graduation(
             "normalize_legacy_crypto": bool(normalize_legacy_crypto),
         },
         "feed_health": feed_eval,
+        "multiple_testing_summary": mt_summary,
         "portfolio_decision": portfolio_decision,
         "selected_canary": selected_canary,
         "standby_passing_tracks": standby_tracks,
@@ -1837,8 +2245,8 @@ def render_scorecard_markdown(report: Mapping[str, Any]) -> str:
         "",
         "## 2. Per-Gate Checklist (`P`=PASS, `.`=PENDING, `X`=FAIL)",
         "",
-        "| Track | Time (7d) | Clusters | 1x>0 | 1.5x>0 | PF>=1.35 | CI95>0 (1x&1.5x) | LBO>0 | BSS>=0.05 | MaxDD<=15% | Feed | Active | Pass/Pend/Fail |",
-        "| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |",
+        "| Track | Time (7d) | Clusters | 1x>0 | 1.5x>0 | PF>=1.35 | CI95>0 (1x&1.5x) | LBO>0 | Regime | BSS>=0.05 | MaxDD<=15% | Feed | Active | Pass/Pend/Fail |",
+        "| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |",
     ])
     for tid, t in tracks.items():
         g = t.get("gates") or {}
@@ -1851,6 +2259,7 @@ def render_scorecard_markdown(report: Mapping[str, Any]) -> str:
             f"`{_gate_badge(g['profit_factor_15x']['status'])}` | "
             f"`{_gate_badge(g['bootstrap_ci95_positive']['status'])}` | "
             f"`{_gate_badge(g['leave_best_cluster_out_15x']['status'])}` | "
+            f"`{_gate_badge((g.get('regime_split_holdout_15x') or {}).get('status', 'PENDING'))}` | "
             f"`{_gate_badge(g['brier_skill_score']['status'])}` | "
             f"`{_gate_badge(g['drawdown_bound']['status'])}` | "
             f"`{_gate_badge(g['feed_health']['status'])}` | "

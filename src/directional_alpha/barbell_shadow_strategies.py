@@ -127,6 +127,11 @@ TRACK_IDS: Tuple[str, ...] = (
     "T8B_KALSHI_TENNIS_SHARP_ORACLE",
     "T8C_KALSHI_EU_SOCCER_EXTENDED_AND_3WAY_ORACLE",
     "T8D_TENNIS_HANDICAP_BO5_AND_POSTSET1_TREE_RV",
+    # PCL-095 Wave-8 High-ROI Uncorrelated Shadow Expansion (4 Barbell tracks)
+    "T9E_KALSHI_MOVIES_TECH_NDX_ORACLE",
+    "T9J_EQUITY_COMMODITY_MIDRANGE_SKEW_RV",
+    "T9K_MULTI_VENUE_CRYPTO_SMILE_CONSENSUS",
+    "T9L_SIBLING_VALIDATED_LIQUIDITY_SNAPBACK",
     # PCL-077 Wave-6 Pure-R0 Riskless Arbitrage Shadow Tournament Expansion (32 tracks)
     "R0_01_CRYPTO_STRICT_STRIKE_LADDER_DOMINANCE",
     "R0_02_EQUITY_COMMODITY_STRIKE_LADDER_DOMINANCE",
@@ -164,6 +169,8 @@ TRACK_IDS: Tuple[str, ...] = (
     "R0_33_TENNIS_BO3_MATCH_VS_HANDICAP_DOMINANCE",
     "R0_34_SOCCER_DOUBLE_CHANCE_AND_CLEAN_SHEET_BOX",
     "R0_35_PLAYER_PROP_MILESTONE_MONOTONICITY_BOX",
+    # PCL-095 Wave-8 Pure-R0 Post-Event Official Actuals Deterministic Lock (1 track)
+    "R0_36_BOX_OFFICE_AND_STEAM_POST_CLINCH_LOCK",
 )
 
 # Graduation gate requirements (`AGENTS.md` / Swarm Barbell Synthesis)
@@ -330,6 +337,7 @@ ALTCOIN_VOL_SPECS: Dict[str, Tuple[str, float, float, Tuple[str, ...]]] = {
     "HYPE": ("HYPEUSDT", 1.40, 0.70, ("hyperliquid", "hype")),
     "LINK": ("LINKUSDT", 1.25, 0.55, ("chainlink", "link")),
     "ADA": ("ADAUSDT", 1.30, 0.55, ("cardano", "ada")),
+    "TRX": ("TRXUSDT", 1.15, 0.50, ("tron", "trx")),
 }
 
 # PCL-050 / PCL-069: Exact-airport Kalshi weather series -> Polymarket resolution ICAO station
@@ -9924,5 +9932,549 @@ def evaluate_t8d_tennis_tree_rv(
             "uncertainty_hw": round(hw, 5),
             "volume_usd": round(float(volume_usd), 2),
             "game_start_ts": round(float(game_start_ts), 3),
+        },
+    )
+
+
+# ---------------------------------------------------------------------------
+# PCL-095 Wave-8 High-ROI Uncorrelated Shadow Strategies (`T9E`, `T9J`, `T9K`, `T9L`)
+# ---------------------------------------------------------------------------
+
+def skew_index_to_gamma1(cboe_skew_idx: float, *, max_abs_gamma1: float = 0.55) -> float:
+    """
+    Maps CBOE `^SKEW` index (~100 = symmetric normal, ~140-150 = strong left crash tail)
+    conservatively to standardized log-return skewness `gamma1 <= 0` bounded inside the
+    monotone Cornish-Fisher domain `[-max_abs_gamma1, +max_abs_gamma1]`.
+    """
+    sk = sf(cboe_skew_idx, 100.0)
+    if not (70.0 <= sk <= 220.0):
+        return 0.0
+    raw = -(sk - 100.0) / 100.0
+    cap = max(0.05, min(0.65, float(max_abs_gamma1)))
+    return max(-cap, min(cap, raw))
+
+
+def _cf_quantile_poly(z: float, g1: float, g2: float) -> float:
+    z2 = z * z
+    z3 = z2 * z
+    return (
+        z
+        + (g1 / 6.0) * (z2 - 1.0)
+        + (g2 / 24.0) * (z3 - 3.0 * z)
+        - (g1 * g1 / 36.0) * (2.0 * z3 - 5.0 * z)
+    )
+
+
+def _cf_poly_is_monotone(g1: float, g2: float, *, z_bound: float = 4.5) -> bool:
+    """Verifies derivative `g'(z) > 0.05` across `[-z_bound, +z_bound]` so inversion is exact & unique."""
+    steps = 36
+    for i in range(steps + 1):
+        z = -z_bound + (2.0 * z_bound) * (i / steps)
+        z2 = z * z
+        deriv = (
+            1.0
+            + (g1 / 3.0) * z
+            + (g2 / 24.0) * (3.0 * z2 - 3.0)
+            - (g1 * g1 / 36.0) * (6.0 * z2 - 5.0)
+        )
+        if deriv <= 0.05:
+            return False
+    return True
+
+
+def cornish_fisher_digital_above_prob(
+    *,
+    spot: float,
+    strike: float,
+    iv_annual: float,
+    tte_days: float,
+    skew_gamma1: float = 0.0,
+    excess_kurt_gamma2: float = 0.0,
+    drift_annual: float = 0.0,
+) -> Optional[float]:
+    """
+    Exact monotone **inverse Cornish-Fisher** digital survival probability `P(S_T > K)`:
+      Under Black-Scholes, `S_T > K  <=>  Z > -d2`, where `d2 = (ln(S/K) + (mu - 0.5*sig^2)*T) / (sig*sqrt(T))`.
+      For standardized skewness `g1` and excess kurtosis `g2`, the Cornish-Fisher expansion maps a
+      standard-normal quantile `z` to skewed quantile `x = g(z)`. We damp `(g1, g2)` if needed to
+      guarantee strict monotonicity `g'(z) > 0.05`, invert `g(z*) = -d2` via deterministic 48-step
+      bisection, and return `P(Z_cf > -d2) = 1 - Phi(z*) = Phi(-z*)`.
+      Exact limit: when `g1 == g2 == 0`, `z* = -d2` => returns `Phi(+d2)` identically!
+    """
+    s0, k0 = sf(spot, -1.0), sf(strike, -1.0)
+    sig, tte = sf(iv_annual, -1.0), sf(tte_days, -1.0)
+    if s0 <= 0.0 or k0 <= 0.0 or not (0.03 <= sig <= 3.50) or tte <= 0.0:
+        return None
+    t_yr = max(1e-6, tte / 365.0)
+    sd = sig * math.sqrt(t_yr)
+    if sd <= 1e-8:
+        return 1.0 if s0 > k0 else 0.0
+    d2 = (math.log(s0 / k0) + (float(drift_annual) - 0.5 * sig * sig) * t_yr) / sd
+    target = -d2
+    g1 = max(-0.60, min(0.60, sf(skew_gamma1, 0.0)))
+    g2 = max(0.0, min(1.50, sf(excess_kurt_gamma2, 0.0)))
+    if abs(g1) < 1e-6 and abs(g2) < 1e-6:
+        return max(0.0005, min(0.9995, norm_cdf(d2)))
+    # Auto-damp (g1, g2) if polynomial loses strict monotonicity on [-4.5, 4.5]
+    scale = 1.0
+    while scale > 0.05 and not _cf_poly_is_monotone(g1 * scale, g2 * scale):
+        scale *= 0.75
+    if scale <= 0.05:
+        return max(0.0005, min(0.9995, norm_cdf(d2)))
+    g1_e, g2_e = g1 * scale, g2 * scale
+    lo, hi = -4.5, 4.5
+    if target <= _cf_quantile_poly(lo, g1_e, g2_e):
+        return 0.9995
+    if target >= _cf_quantile_poly(hi, g1_e, g2_e):
+        return 0.0005
+    for _ in range(48):
+        mid = 0.5 * (lo + hi)
+        if _cf_quantile_poly(mid, g1_e, g2_e) < target:
+            lo = mid
+        else:
+            hi = mid
+    z_star = 0.5 * (lo + hi)
+    return max(0.0005, min(0.9995, norm_cdf(-z_star)))
+
+
+def _is_equity_commodity_weekend_closed(now_ts: float) -> bool:
+    """Blocks stale Yahoo vol quoting between Fri 21:00 UTC (4pm EST) and Sun 23:00 UTC (6pm EST)."""
+    if now_ts <= 0.0:
+        return False
+    dt = datetime.fromtimestamp(float(now_ts), tz=timezone.utc)
+    wd = dt.weekday()  # Mon=0 .. Fri=4, Sat=5, Sun=6
+    if wd == 5:
+        return True
+    if wd == 4 and dt.hour >= 21:
+        return True
+    if wd == 6 and dt.hour < 23:
+        return True
+    return False
+
+
+def evaluate_t9j_equity_commodity_midrange_skew_rv(
+    *,
+    asset: str,
+    factor_bucket: str,  # "EQUITY_INDEX" | "GOLD_COMMODITY" | "SILVER_COMMODITY" | "OIL_COMMODITY" | "SINGLE_STOCK"
+    event_id: str,
+    market_id: str,
+    question: str,
+    expiry_date_tag: str,
+    spot: float,
+    strike: float,
+    iv_annual: float,
+    tte_days: float,
+    direction: str,  # "UP" | "DOWN" | "RANGE"
+    yes_book: L2BookSnapshot,
+    no_book: L2BookSnapshot,
+    volume_usd: float,
+    fees_enabled: Optional[bool],
+    fee_type: Optional[str],
+    strike_hi: Optional[float] = None,
+    skew_gamma1: float = 0.0,
+    excess_kurt_gamma2: float = 0.25,
+    is_expiry_digital: bool = True,
+    now_ts: float = 0.0,
+    uma_status: str = "",
+    nav_usd: float = DEFAULT_VIRTUAL_NAV_USD,
+    factor_headroom_usd: Optional[float] = None,
+    min_maker_edge: float = 0.035,
+    max_edge_sanity: float = 0.22,
+    check_weekend_hours: bool = True,
+) -> Optional[Dict[str, Any]]:
+    """
+    `T9J_EQUITY_COMMODITY_MIDRANGE_SKEW_RV` (PCL-095) — Two-sided (`YES` & `NO`) `$0.18–$0.85`
+    belly expiry-digital & range pricer using asset-matched Yahoo `v8` implied vol indices
+    (`^VIX`, `^VXN`, `^GVZ`, `^OVX`, `^SKEW`) + exact monotone inverse Cornish-Fisher skewness.
+    Strictly bans touch barriers (`hit`/`reach`/`dip`) and `>= $0.88` blind short-gamma tails.
+    """
+    if str(market_id) in FROZEN_KMIA_MARKET_IDS or str(uma_status or "").strip().lower() == "disputed":
+        return None
+    if not is_expiry_digital:
+        return None
+    ql = str(question or "").lower()
+    if any(w in ql for w in ("hit ", "reach ", "dip to", "touch ", "all-time high", "all time high", "earnings")):
+        return None
+    if check_weekend_hours and _is_equity_commodity_weekend_closed(now_ts):
+        return None
+    if not (0.5 <= sf(tte_days, -1.0) <= 14.0) or float(volume_usd) < 500.0:
+        return None
+    if not yes_book.bids or not yes_book.asks or not no_book.bids or not no_book.asks:
+        return None
+    # Strictly belly `$0.18-$0.85` (avoid steamroller tails!)
+    if not (0.18 <= yes_book.midpoint <= 0.85):
+        return None
+
+    def _p_yes(sig_mult: float) -> Optional[float]:
+        sig_e = sf(iv_annual, 0.0) * sig_mult
+        if strike_hi is not None and strike_hi > strike:
+            p_lo_k = cornish_fisher_digital_above_prob(
+                spot=spot, strike=strike, iv_annual=sig_e, tte_days=tte_days,
+                skew_gamma1=skew_gamma1, excess_kurt_gamma2=excess_kurt_gamma2,
+            )
+            p_hi_k = cornish_fisher_digital_above_prob(
+                spot=spot, strike=strike_hi, iv_annual=sig_e, tte_days=tte_days,
+                skew_gamma1=skew_gamma1, excess_kurt_gamma2=excess_kurt_gamma2,
+            )
+            if p_lo_k is None or p_hi_k is None:
+                return None
+            return max(0.005, min(0.995, p_lo_k - p_hi_k))
+        p_abv = cornish_fisher_digital_above_prob(
+            spot=spot, strike=strike, iv_annual=sig_e, tte_days=tte_days,
+            skew_gamma1=skew_gamma1, excess_kurt_gamma2=excess_kurt_gamma2,
+        )
+        if p_abv is None:
+            return None
+        return (1.0 - p_abv) if str(direction or "").upper() == "DOWN" else p_abv
+
+    p_mid = _p_yes(1.0)
+    p_vlo = _p_yes(0.92)
+    p_vhi = _p_yes(1.08)
+    if p_mid is None or p_vlo is None or p_vhi is None:
+        return None
+    p_yes_lo = max(0.01, min(p_mid, p_vlo, p_vhi) - 0.010)
+    p_yes_hi = min(0.99, max(p_mid, p_vlo, p_vhi) + 0.010)
+    au = str(asset or "EQ").strip().upper()
+    fb = str(factor_bucket or "EQUITY_INDEX").strip().upper()
+    return _score_taker_or_maker_candidate(
+        track="T9J_EQUITY_COMMODITY_MIDRANGE_SKEW_RV",
+        sub_engine=f"EQCF_{fb}_{au}",
+        market_id=market_id,
+        event_id=event_id,
+        cluster_id=f"EQCF:{fb}:{expiry_date_tag or event_id}",
+        factor_key=f"MACRO_{fb}:{au}",
+        question=question,
+        p_yes_lo=p_yes_lo,
+        p_yes_hi=p_yes_hi,
+        yes_book=yes_book,
+        no_book=no_book,
+        fees_enabled=fees_enabled,
+        fee_type=fee_type,
+        category="finance",
+        nav_usd=nav_usd,
+        factor_headroom_usd=factor_headroom_usd,
+        min_maker_edge=min_maker_edge,
+        min_taker_edge=0.99,
+        max_edge_sanity=max_edge_sanity,
+        quote_ttl_sec=600.0,
+        max_single_clip_pct=0.032,
+        prob_uncertainty_se=0.025,
+        allow_taker=False,
+        max_spread=0.07,
+        extra_fields={
+            "asset": au,
+            "factor_bucket": fb,
+            "spot": round(sf(spot), 4),
+            "strike": round(sf(strike), 4),
+            "iv_annual": round(sf(iv_annual), 4),
+            "skew_gamma1": round(sf(skew_gamma1), 4),
+            "p_yes_fair": round(p_mid, 5),
+            "tte_days": round(sf(tte_days), 3),
+            "volume_usd": round(float(volume_usd), 2),
+        },
+    )
+
+
+def compute_multi_venue_bl_consensus(
+    probs_by_venue: Mapping[str, float],
+    *,
+    min_venues: int = 2,
+    max_dispersion: float = 0.08,
+) -> Optional[Dict[str, Any]]:
+    """
+    Aggregates Breeden-Litzenberger digital fair probabilities across options venues
+    (`DERIBIT`, `OKX`, `BYBIT`). Returns exact median, cross-venue dispersion `max - min`,
+    and conservative uncertainty half-width `max(0.025, 0.75 * dispersion)`.
+    Hard-vetoes if `len(valid) < min_venues` or `dispersion > max_dispersion`.
+    """
+    clean: Dict[str, float] = {}
+    for vn, pv in (probs_by_venue or {}).items():
+        pf = sf(pv, -1.0)
+        if 0.005 <= pf <= 0.995:
+            clean[str(vn).upper()] = pf
+    if len(clean) < max(1, int(min_venues)):
+        return None
+    vals = sorted(clean.values())
+    n = len(vals)
+    med = vals[n // 2] if (n % 2 == 1) else 0.5 * (vals[n // 2 - 1] + vals[n // 2])
+    disp = vals[-1] - vals[0]
+    if disp > float(max_dispersion) + 1e-9:
+        return None
+    hw = max(0.025, 0.75 * disp)
+    return {
+        "p_median": round(med, 5),
+        "dispersion": round(disp, 5),
+        "half_width": round(hw, 5),
+        "venues": sorted(clean.keys()),
+        "n_venues": n,
+    }
+
+
+def evaluate_t9k_multi_venue_crypto_smile_consensus(
+    *,
+    asset: str,
+    event_id: str,
+    market_id: str,
+    question: str,
+    expiry_date_tag: str,
+    tte_days: float,
+    probs_by_venue: Mapping[str, float],
+    yes_book: L2BookSnapshot,
+    no_book: L2BookSnapshot,
+    volume_usd: float,
+    fees_enabled: Optional[bool],
+    fee_type: Optional[str],
+    min_venues: int = 2,
+    max_dispersion: float = 0.08,
+    uma_status: str = "",
+    nav_usd: float = DEFAULT_VIRTUAL_NAV_USD,
+    factor_headroom_usd: Optional[float] = None,
+    min_maker_edge: float = 0.030,
+    max_edge_sanity: float = 0.22,
+) -> Optional[Dict[str, Any]]:
+    """
+    `T9K_MULTI_VENUE_CRYPTO_SMILE_CONSENSUS` (PCL-095) — Multi-exchange (`Deribit` + `OKX` + `Bybit`)
+    Breeden-Litzenberger smile median + dispersion filter (`TRX_USDC` supported when `min_venues=1`
+    with `>= 3` straddling two-sided Deribit quotes). Strictly `$0.18–$0.85` belly, `0%` maker.
+    """
+    if str(market_id) in FROZEN_KMIA_MARKET_IDS or str(uma_status or "").strip().lower() == "disputed":
+        return None
+    if not (0.5 <= sf(tte_days, -1.0) <= 14.0) or float(volume_usd) < 1000.0:
+        return None
+    if not yes_book.bids or not yes_book.asks or not no_book.bids or not no_book.asks:
+        return None
+    if not (0.18 <= yes_book.midpoint <= 0.85):
+        return None
+    cons = compute_multi_venue_bl_consensus(
+        probs_by_venue, min_venues=min_venues, max_dispersion=max_dispersion,
+    )
+    if cons is None:
+        return None
+    p_med = cons["p_median"]
+    hw = cons["half_width"]
+    au = str(asset or "BTC").strip().upper()
+    return _score_taker_or_maker_candidate(
+        track="T9K_MULTI_VENUE_CRYPTO_SMILE_CONSENSUS",
+        sub_engine=f"MVSMILE_{au}_{cons['n_venues']}V",
+        market_id=market_id,
+        event_id=event_id,
+        cluster_id=f"MVSMILE:{au}:{expiry_date_tag or event_id}",
+        factor_key=f"MVSMILE:{au}",
+        question=question,
+        p_yes_lo=max(0.01, p_med - hw),
+        p_yes_hi=min(0.99, p_med + hw),
+        yes_book=yes_book,
+        no_book=no_book,
+        fees_enabled=fees_enabled,
+        fee_type=fee_type,
+        category="crypto",
+        nav_usd=nav_usd,
+        factor_headroom_usd=factor_headroom_usd,
+        min_maker_edge=min_maker_edge,
+        min_taker_edge=0.99,
+        max_edge_sanity=max_edge_sanity,
+        quote_ttl_sec=480.0,
+        max_single_clip_pct=0.032,
+        prob_uncertainty_se=0.025,
+        allow_taker=False,
+        max_spread=0.07,
+        extra_fields={
+            "asset": au,
+            "venues": cons["venues"],
+            "n_venues": cons["n_venues"],
+            "dispersion": cons["dispersion"],
+            "p_yes_fair": p_med,
+            "tte_days": round(sf(tte_days), 3),
+            "volume_usd": round(float(volume_usd), 2),
+        },
+    )
+
+
+_T9L_ALLOWED_FEE_TYPES = frozenset({
+    "", "none", "zero_fee", "zero_fees",
+    "politics_fees", "mentions_fees", "culture_fees", "economics_fees",
+    "crypto_fees", "crypto_fees_v2",
+})
+
+
+def evaluate_t9l_sibling_validated_liquidity_snapback(
+    *,
+    event_id: str,
+    market_id: str,
+    question: str,
+    hour_tag: str,
+    mid_prev: float,
+    mid_now: float,
+    sibling_abs_moves: Sequence[float],
+    yes_book: L2BookSnapshot,
+    no_book: L2BookSnapshot,
+    volume_delta_usd: float,
+    volume_24h_usd: float,
+    tte_hours: float,
+    fees_enabled: Optional[bool],
+    fee_type: Optional[str],
+    category: str = "politics",
+    uma_status: str = "",
+    nav_usd: float = DEFAULT_VIRTUAL_NAV_USD,
+    factor_headroom_usd: Optional[float] = None,
+    min_shock_abs: float = 0.08,
+    max_sibling_move: float = 0.015,
+    min_siblings: int = 2,
+    max_vol_surge_mult: float = 5.0,
+    reversion_frac: float = 0.65,
+    min_maker_edge: float = 0.030,
+) -> Optional[Dict[str, Any]]:
+    """
+    `T9L_SIBLING_VALIDATED_LIQUIDITY_SNAPBACK` (PCL-095) — Revives dormant `P3` (`+$83.31`, `PF 3.50`)
+    as a zero-extra-HTTP `0%`-fee `POST_ONLY_MAKER` mean-reversion engine:
+      - Requires single-market shock `|mid_now - mid_prev| >= 8c`.
+      - Requires `>= 2` event siblings ALL moving `< 1.5c` (distinguishes fat-finger sweep from news!).
+      - Volume-spike news veto: rejects if `volume_delta > 5x` hourly average `vol_24h / 24`.
+      - Strictly excludes touch barriers, disputed markets, markets `< 2h` to end, and high-fee `500 bps` tiers.
+    """
+    if str(market_id) in FROZEN_KMIA_MARKET_IDS or str(uma_status or "").strip().lower() == "disputed":
+        return None
+    ft_l = str(fee_type or "").strip().lower()
+    if ft_l not in _T9L_ALLOWED_FEE_TYPES:
+        return None
+    if sf(tte_hours, 0.0) < 2.0:
+        return None
+    ql = str(question or "").lower()
+    if any(k in ql for k in _BARRIER_KEYWORDS):
+        return None
+    mp, mn = sf(mid_prev, -1.0), sf(mid_now, -1.0)
+    if not (0.08 <= mp <= 0.92 and 0.06 <= mn <= 0.94):
+        return None
+    dp = mn - mp
+    if abs(dp) < float(min_shock_abs) - 1e-9 or abs(dp) > 0.45:
+        return None
+    sibs = [abs(sf(x, 1.0)) for x in (sibling_abs_moves or ())]
+    if len(sibs) < int(min_siblings) or max(sibs) >= float(max_sibling_move):
+        return None
+    hourly_avg = max(100.0, sf(volume_24h_usd, 0.0) / 24.0)
+    if sf(volume_delta_usd, 0.0) > float(max_vol_surge_mult) * hourly_avg:
+        return None
+    if not yes_book.bids or not yes_book.asks or not no_book.bids or not no_book.asks:
+        return None
+    if max(yes_book.spread, no_book.spread) < 0.03:
+        return None
+    p_fair = max(0.03, min(0.97, mn - float(reversion_frac) * dp))
+    hw = 0.030
+    return _score_taker_or_maker_candidate(
+        track="T9L_SIBLING_VALIDATED_LIQUIDITY_SNAPBACK",
+        sub_engine="SNAPBACK_DOWN_FADE" if dp < 0 else "SNAPBACK_UP_FADE",
+        market_id=market_id,
+        event_id=event_id,
+        cluster_id=f"SNAP:{event_id}:{hour_tag}",
+        factor_key=f"MICRO_SNAP:{event_id}",
+        question=question,
+        p_yes_lo=max(0.01, p_fair - hw),
+        p_yes_hi=min(0.99, p_fair + hw),
+        yes_book=yes_book,
+        no_book=no_book,
+        fees_enabled=fees_enabled,
+        fee_type=fee_type,
+        category=str(category or "politics"),
+        nav_usd=nav_usd,
+        factor_headroom_usd=factor_headroom_usd,
+        min_maker_edge=min_maker_edge,
+        min_taker_edge=0.99,
+        max_edge_sanity=0.30,
+        quote_ttl_sec=180.0,
+        max_single_clip_pct=0.025,
+        prob_uncertainty_se=0.030,
+        allow_taker=False,
+        max_spread=0.20,
+        extra_fields={
+            "mid_prev": round(mp, 4),
+            "mid_now": round(mn, 4),
+            "shock_dp": round(dp, 4),
+            "n_siblings": len(sibs),
+            "max_sibling_move": round(max(sibs), 4),
+            "p_yes_fair": round(p_fair, 5),
+            "tte_days": round(sf(tte_hours) / 24.0, 3),
+        },
+    )
+
+
+def evaluate_t9e_kalshi_movies_tech_ndx_oracle(
+    *,
+    sub_domain: str,  # "RT_SCORE" | "NDX_CLOSE" | "TSLA_DELIV"
+    date_tag: str,
+    event_id: str,
+    market_id: str,
+    question: str,
+    kalshi_ticker: str,
+    kalshi_yes_bid: float,
+    kalshi_yes_ask: float,
+    yes_book: L2BookSnapshot,
+    no_book: L2BookSnapshot,
+    volume_usd: float,
+    tte_days: float,
+    fees_enabled: Optional[bool],
+    fee_type: Optional[str],
+    uma_status: str = "",
+    nav_usd: float = DEFAULT_VIRTUAL_NAV_USD,
+    factor_headroom_usd: Optional[float] = None,
+    min_maker_edge: float = 0.028,
+    max_kalshi_spread: float = 0.055,
+    max_edge_sanity: float = 0.22,
+    max_tte_days: float = 45.0,
+) -> Optional[Dict[str, Any]]:
+    """
+    `T9E_KALSHI_MOVIES_TECH_NDX_ORACLE` (PCL-095) — Selective unwired Kalshi oracle
+    (`KXRT` Rotten Tomatoes Tomatometer, `KXNASDAQ100` 4pm ET close, `KXTSLA` deliveries).
+    Skips dead FX (`$1k`/24h). Strict `0%`-fee `POST_ONLY_MAKER`, TTE-capped `<= 45d`.
+    """
+    dom_u = str(sub_domain or "").strip().upper()
+    if dom_u not in ("RT_SCORE", "NDX_CLOSE", "TSLA_DELIV"):
+        return None
+    if str(market_id) in FROZEN_KMIA_MARKET_IDS or str(uma_status or "").strip().lower() == "disputed":
+        return None
+    if not (0.05 <= sf(tte_days, -1.0) <= float(max_tte_days)):
+        return None
+    ql = str(question or "").lower()
+    if dom_u == "RT_SCORE" and any(w in ql for w in ("audience", "popcornmeter", "top critics", "metacritic", "imdb")):
+        return None
+    kb, ka = sf(kalshi_yes_bid, -1.0), sf(kalshi_yes_ask, -1.0)
+    if not (0.04 <= kb < ka <= 0.96) or (ka - kb) > float(max_kalshi_spread) + 1e-9:
+        return None
+    k_mid = 0.5 * (kb + ka)
+    k_sp = ka - kb
+    hw = max(0.008, 0.25 * k_sp)
+    cat = "culture" if dom_u == "RT_SCORE" else "finance"
+    return _score_taker_or_maker_candidate(
+        track="T9E_KALSHI_MOVIES_TECH_NDX_ORACLE",
+        sub_engine=f"KW8_{dom_u}",
+        market_id=market_id,
+        event_id=event_id,
+        cluster_id=f"KW8:{dom_u}:{date_tag}:{event_id}",
+        factor_key=f"KW8_{dom_u}:{event_id}",
+        question=question,
+        p_yes_lo=max(0.01, k_mid - hw),
+        p_yes_hi=min(0.99, k_mid + hw),
+        yes_book=yes_book,
+        no_book=no_book,
+        fees_enabled=fees_enabled,
+        fee_type=fee_type,
+        category=cat,
+        nav_usd=nav_usd,
+        factor_headroom_usd=factor_headroom_usd,
+        min_maker_edge=min_maker_edge,
+        min_taker_edge=0.99,
+        max_edge_sanity=max_edge_sanity,
+        quote_ttl_sec=900.0,
+        max_single_clip_pct=0.030,
+        prob_uncertainty_se=0.022,
+        allow_taker=False,
+        max_spread=0.07,
+        extra_fields={
+            "sub_domain": dom_u,
+            "kalshi_ticker": str(kalshi_ticker),
+            "kalshi_mid": round(k_mid, 5),
+            "kalshi_spread": round(k_sp, 4),
+            "p_yes_fair": round(k_mid, 5),
+            "tte_days": round(sf(tte_days), 3),
+            "volume_usd": round(float(volume_usd), 2),
         },
     )
