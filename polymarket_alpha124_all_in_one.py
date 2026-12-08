@@ -1,7 +1,7 @@
 """
 ========================================================================================
 DOMINUS POLYMARKET ALPHA-124 EXPANSION + PROJECTIONS + TESTS (COMPANION BUNDLE)
-Generated: 2026-12-08 17:19:22 UTC
+Generated: 2026-12-08 19:05:34 UTC
 Pairs with polymarket_all_in_one.txt (no artificial size cap per D-016)
 Repository: C:/Users/Anton/source/repos/Dominus
 ========================================================================================

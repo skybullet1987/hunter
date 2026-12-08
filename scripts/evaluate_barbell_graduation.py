@@ -139,7 +139,46 @@ DEFAULT_REMOTE_STATE_PATH = "/home/skybullet1987/quant_pipeline/data/barbell_sha
 
 # Canonical default graduation thresholds (aligned with Day-7 horizon & barbell_shadow_strategies.py)
 DEFAULT_MIN_ELAPSED_HOURS: float = 168.0  # 7.0 full calendar days
+DEFAULT_SILENCE_SOAK_HOURS: float = 72.0  # 3.0d grace window for newly launched tracks
+DEFAULT_SILENCE_AUDIT_HOURS: float = 168.0  # 7.0d clean zero-signal -> Stage 3 AUDIT_PARSER
+DEFAULT_SILENCE_PAUSE_HOURS: float = 336.0  # 14.0d clean zero-signal -> Stage 5 PAUSE_CANDIDATE
 DEFAULT_MIN_PROFIT_FACTOR: float = 1.35
+
+# PCL-112: Verified UTC launch dates for post-boot shadow waves so newly launched tracks report
+# honest `track_elapsed_hours` (`SOAKING` when < 72h) instead of false `AUDIT_PARSER` alerts from
+# the global arena `started_ts`. Applied ONLY when `tr["first_seen_ts"]` is absent AND
+# `started_ts < introduced_ts <= updated_ts` (never distorts synthetic unit-test timestamps!).
+_WAVE4_UTC = "2026-12-06T00:00:00Z"  # PCL-073 (T6A..T6E)
+_WAVE5_UTC = "2026-12-06T00:00:00Z"  # PCL-076 (T7A..T7F)
+_WAVE6_UTC = "2026-12-07T00:00:00Z"  # PCL-077 (R0_01..R0_32)
+_WAVE7_UTC = "2026-12-07T20:22:24Z"  # PCL-092 (R0_33..R0_35, T8A..T8D)
+_WAVE8_UTC = "2026-12-07T23:08:33Z"  # PCL-095 (R0_36, T9E/T9J/T9K/T9L)
+_WAVE9_UTC = "2026-12-08T17:26:00Z"  # PCL-110 (T10A/T10C/T11G/T12C)
+TRACK_INTRODUCED_UTC: Dict[str, str] = {
+    **{tid: _WAVE4_UTC for tid in _STRATEGY_TRACK_IDS if tid.startswith("T6")},
+    **{tid: _WAVE5_UTC for tid in _STRATEGY_TRACK_IDS if tid.startswith("T7")},
+    **{
+        tid: _WAVE6_UTC
+        for tid in _STRATEGY_TRACK_IDS
+        if tid.startswith("R0_") and tid[:5] not in ("R0_33", "R0_34", "R0_35", "R0_36")
+    },
+    "R0_33_TENNIS_BO3_MATCH_VS_HANDICAP_DOMINANCE": _WAVE7_UTC,
+    "R0_34_SOCCER_DOUBLE_CHANCE_AND_CLEAN_SHEET_BOX": _WAVE7_UTC,
+    "R0_35_PLAYER_PROP_MILESTONE_MONOTONICITY_BOX": _WAVE7_UTC,
+    "T8A_KALSHI_EXTENDED_ESPORTS_ORACLE": _WAVE7_UTC,
+    "T8B_KALSHI_TENNIS_SHARP_ORACLE": _WAVE7_UTC,
+    "T8C_KALSHI_EU_SOCCER_EXTENDED_AND_3WAY_ORACLE": _WAVE7_UTC,
+    "T8D_TENNIS_HANDICAP_BO5_AND_POSTSET1_TREE_RV": _WAVE7_UTC,
+    "R0_36_BOX_OFFICE_AND_STEAM_POST_CLINCH_LOCK": _WAVE8_UTC,
+    "T9E_KALSHI_MOVIES_TECH_NDX_ORACLE": _WAVE8_UTC,
+    "T9J_EQUITY_COMMODITY_MIDRANGE_SKEW_RV": _WAVE8_UTC,
+    "T9K_MULTI_VENUE_CRYPTO_SMILE_CONSENSUS": _WAVE8_UTC,
+    "T9L_SIBLING_VALIDATED_LIQUIDITY_SNAPBACK": _WAVE8_UTC,
+    "T10A_PINNACLE_MULTI_SPORT_SHARP_MAKER": _WAVE9_UTC,
+    "T10C_KALSHI_LONGTAIL_LOWFEE_ORACLE": _WAVE9_UTC,
+    "T11G_WEATHER_CLI_VS_METAR_BASIS_ARBITRAGE": _WAVE9_UTC,
+    "T12C_META_ENSEMBLE_AND_CONTRADICTION_VETO_TRACK": _WAVE9_UTC,
+}
 DEFAULT_MIN_BSS_R2: float = float(GRAD_MIN_BSS)  # >= 0.05 for directional R2/T3 tracks
 DEFAULT_MAX_DRAWDOWN_PCT_NAV: float = 15.0
 DEFAULT_MAX_STALE_SEC: float = 1800.0
@@ -1597,6 +1636,139 @@ def _count_collection(obj: Any) -> Tuple[int, bool]:
     return 0, True
 
 
+def _parse_utc_iso_ts(raw: Optional[str]) -> float:
+    s = str(raw or "").strip()
+    if not s:
+        return 0.0
+    try:
+        dt = datetime.fromisoformat(s.replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return float(dt.timestamp())
+    except Exception:
+        return 0.0
+
+
+def classify_track_silence_ttl(
+    *,
+    track_id: str,
+    raw_track: Mapping[str, Any],
+    is_paused: bool,
+    retired_structural: bool,
+    elapsed_hours: float,
+    started_ts: float = 0.0,
+    updated_ts: float = 0.0,
+    open_n: int = 0,
+    resting_n: int = 0,
+    closed_n: int = 0,
+    signals_seen: int = 0,
+    ttl_renewals: int = 0,
+    soak_hours: float = DEFAULT_SILENCE_SOAK_HOURS,
+    audit_hours: float = DEFAULT_SILENCE_AUDIT_HOURS,
+    pause_hours: float = DEFAULT_SILENCE_PAUSE_HOURS,
+) -> Dict[str, Any]:
+    """
+    PCL-112: Strictly additive advisory silence TTL classifier (NEVER alters graduation gates,
+    verdicts, or `DSR` `n_trials = len(TRACK_IDS)`). Separates brand-new soaking tracks,
+    signal-without-fill bottlenecks (`R0` funnel), parser-audit silence (`>=7d`), and Stage-5
+    pause candidates (`>=14d`).
+    """
+    soak_h = max(0.0, float(soak_hours))
+    audit_h = max(soak_h, float(audit_hours))
+    pause_h = max(audit_h, float(pause_hours))
+
+    eff_start_ts = float(started_ts) if started_ts > 0.0 else 0.0
+    first_seen = _sf(raw_track.get("first_seen_ts"), 0.0)
+    if first_seen > 0.0 and (updated_ts <= 0.0 or first_seen <= updated_ts):
+        eff_start_ts = max(eff_start_ts, first_seen)
+    else:
+        intro_ts = _parse_utc_iso_ts(TRACK_INTRODUCED_UTC.get(track_id))
+        if intro_ts > 0.0 and started_ts > 0.0 and started_ts < intro_ts <= updated_ts:
+            eff_start_ts = intro_ts
+
+    if eff_start_ts > 0.0 and updated_ts >= eff_start_ts:
+        track_elapsed_h = (updated_ts - eff_start_ts) / 3600.0
+    else:
+        track_elapsed_h = max(0.0, float(elapsed_hours))
+
+    last_act_ts = _sf(raw_track.get("last_activity_ts"), 0.0)
+    raw_closed = raw_track.get("closed_trades")
+    if isinstance(raw_closed, list):
+        for c in raw_closed:
+            if isinstance(c, Mapping):
+                last_act_ts = max(last_act_ts, _sf(c.get("closed_ts"), 0.0), _sf(c.get("opened_ts"), 0.0))
+    for coll_k in ("open_positions", "resting_quotes"):
+        coll = raw_track.get(coll_k)
+        if isinstance(coll, Mapping):
+            for rec in coll.values():
+                if isinstance(rec, Mapping):
+                    last_act_ts = max(last_act_ts, _sf(rec.get("opened_ts"), 0.0))
+
+    if open_n > 0 or resting_n > 0:
+        silent_h = 0.0
+    elif last_act_ts > 0.0 and updated_ts >= last_act_ts:
+        silent_h = (updated_ts - last_act_ts) / 3600.0
+    else:
+        silent_h = track_elapsed_h
+
+    has_signal_activity = (signals_seen > 0) or (ttl_renewals > 0) or (resting_n > 0)
+    if retired_structural:
+        status = "RETIRED_STRUCTURAL"
+        action = "RETIRED"
+    elif is_paused:
+        status = "PAUSED_DRAINING" if open_n > 0 else "PAUSED"
+        action = "KEEP_PAUSED"
+    elif open_n > 0:
+        status = "ACTIVE"
+        action = "NONE"
+    elif closed_n > 0:
+        if silent_h >= pause_h:
+            status = "STALE_PAUSE_CANDIDATE"
+            action = "PAUSE_TRACK_STAGE5"
+        elif silent_h >= audit_h:
+            status = "STALE_AUDIT"
+            action = "AUDIT_PARSER_STAGE3"
+        else:
+            status = "ACTIVE"
+            action = "NONE"
+    elif has_signal_activity:
+        if track_elapsed_h >= audit_h:
+            status = "SIGNALS_NO_FILLS_AUDIT"
+            action = "CHECK_FILL_MODEL_OR_LIQUIDITY"
+        else:
+            status = "SIGNALS_NO_FILLS"
+            action = "NONE"
+    else:
+        if silent_h >= pause_h:
+            status = "PAUSE_CANDIDATE"
+            action = "PAUSE_TRACK_STAGE5"
+        elif silent_h >= audit_h:
+            status = "AUDIT_PARSER"
+            action = "AUDIT_PARSER_STAGE3"
+        elif track_elapsed_h < soak_h:
+            status = "SOAKING"
+            action = "WAIT_SOAK"
+        else:
+            status = "OK_QUIET"
+            action = "NONE"
+
+    return {
+        "status": status,
+        "recommended_ttl_action": action,
+        "track_elapsed_hours": round(track_elapsed_h, 2),
+        "track_elapsed_days": round(track_elapsed_h / 24.0, 2),
+        "silent_hours": round(silent_h, 2),
+        "silent_days": round(silent_h / 24.0, 2),
+        "last_activity_ts": round(last_act_ts, 3) if last_act_ts > 0.0 else None,
+        "last_activity_utc": _utc_iso(last_act_ts) if last_act_ts > 0.0 else None,
+        "soak_hours": round(soak_h, 1),
+        "audit_hours": round(audit_h, 1),
+        "pause_hours": round(pause_h, 1),
+        "is_paused": bool(is_paused),
+        "dsr_counted": True,
+    }
+
+
 def evaluate_track(
     track_id: str,
     raw_track: Any,
@@ -1611,6 +1783,11 @@ def evaluate_track(
     bootstrap_seed: int = DEFAULT_BOOTSTRAP_SEED,
     bootstrap_block_len: Optional[float] = None,
     normalize_legacy_crypto: bool = True,
+    started_ts: float = 0.0,
+    updated_ts: float = 0.0,
+    silence_soak_hours: float = DEFAULT_SILENCE_SOAK_HOURS,
+    silence_audit_hours: float = DEFAULT_SILENCE_AUDIT_HOURS,
+    silence_pause_hours: float = DEFAULT_SILENCE_PAUSE_HOURS,
 ) -> Dict[str, Any]:
     """Evaluates a single Barbell track and returns complete metrics + gate checklist."""
     spec = TRACK_SPECS.get(
@@ -2012,6 +2189,42 @@ def evaluate_track(
     pending_cnt = sum(1 for g in gates.values() if g["status"] == "PENDING")
     fail_cnt = sum(1 for g in gates.values() if g["status"] == "FAIL")
 
+    sig_seen_i = _si(tr.get("signals_seen"), 0)
+    ttl_ren_i = _si(tr.get("ttl_renewals"), 0)
+    unfilled_map = (
+        {str(k): _si(v, 0) for k, v in (tr.get("unfilled_reasons") or {}).items()}
+        if isinstance(tr.get("unfilled_reasons"), Mapping)
+        else {}
+    )
+    tape_diag_map = (
+        {str(k): _si(v, 0) for k, v in (tr.get("r0_tape_diag") or {}).items()}
+        if isinstance(tr.get("r0_tape_diag"), Mapping)
+        else {}
+    )
+    fill_sources_map = (
+        {str(k): _si(v, 0) for k, v in (tr.get("fill_sources") or {}).items()}
+        if isinstance(tr.get("fill_sources"), Mapping)
+        else {}
+    )
+    is_paused_flag = bool(track_id in PAUSED_LIVE_SHADOW_TRACKS and track_id in _paused_fh)
+    silence_ttl = classify_track_silence_ttl(
+        track_id=track_id,
+        raw_track=tr,
+        is_paused=is_paused_flag,
+        retired_structural=retired_structural,
+        elapsed_hours=elapsed_hours,
+        started_ts=started_ts,
+        updated_ts=updated_ts,
+        open_n=open_n,
+        resting_n=resting_n,
+        closed_n=n_trades,
+        signals_seen=sig_seen_i,
+        ttl_renewals=ttl_ren_i,
+        soak_hours=silence_soak_hours,
+        audit_hours=silence_audit_hours,
+        pause_hours=silence_pause_hours,
+    )
+
     return {
         "track_id": track_id,
         "tier": str(spec["tier"]),
@@ -2022,7 +2235,12 @@ def evaluate_track(
         "elapsed_days": elapsed_days,
         "open_positions": open_n,
         "resting_quotes": resting_n,
-        "signals_seen": _si(tr.get("signals_seen"), 0),
+        "signals_seen": sig_seen_i,
+        "ttl_renewals": ttl_ren_i,
+        "unfilled_reasons": unfilled_map,
+        "r0_tape_diag": tape_diag_map,
+        "fill_sources": fill_sources_map,
+        "silence_ttl": silence_ttl,
         "observations": _si(tr.get("observations"), 0),
         "closed_trades": n_trades,
         "wins": wins,
@@ -2089,6 +2307,9 @@ def evaluate_barbell_graduation(
     bootstrap_block_len: Optional[float] = None,
     normalize_legacy_crypto: bool = True,
     source_label: str = "in_memory",
+    silence_soak_hours: float = DEFAULT_SILENCE_SOAK_HOURS,
+    silence_audit_hours: float = DEFAULT_SILENCE_AUDIT_HOURS,
+    silence_pause_hours: float = DEFAULT_SILENCE_PAUSE_HOURS,
 ) -> Dict[str, Any]:
     """
     Evaluates all Barbell shadow tracks and selects AT MOST ONE capped live canary
@@ -2150,7 +2371,56 @@ def evaluate_barbell_graduation(
             bootstrap_seed=bootstrap_seed,
             bootstrap_block_len=bootstrap_block_len,
             normalize_legacy_crypto=normalize_legacy_crypto,
+            started_ts=started_ts,
+            updated_ts=updated_ts,
+            silence_soak_hours=silence_soak_hours,
+            silence_audit_hours=silence_audit_hours,
+            silence_pause_hours=silence_pause_hours,
         )
+
+    # PCL-112: Aggregate advisory silence TTL triage summary (preserves DSR `n_trials = len(ordered_ids)`)
+    ttl_counts: Dict[str, int] = {}
+    audit_parser_tracks: List[str] = []
+    pause_candidate_tracks: List[str] = []
+    stale_audit_tracks: List[str] = []
+    stale_pause_tracks: List[str] = []
+    sig_nofill_audit_tracks: List[str] = []
+    soaking_tracks: List[str] = []
+    r0_fill_sources_tot: Dict[str, int] = {}
+    r0_tape_diag_tot: Dict[str, int] = {}
+    for _tid_s, _to in tracks_out.items():
+        _sttl = _to.get("silence_ttl") or {}
+        _sv = str(_sttl.get("status") or "UNKNOWN")
+        ttl_counts[_sv] = int(ttl_counts.get(_sv, 0)) + 1
+        if _sv == "AUDIT_PARSER":
+            audit_parser_tracks.append(_tid_s)
+        elif _sv == "PAUSE_CANDIDATE":
+            pause_candidate_tracks.append(_tid_s)
+        elif _sv == "STALE_AUDIT":
+            stale_audit_tracks.append(_tid_s)
+        elif _sv == "STALE_PAUSE_CANDIDATE":
+            stale_pause_tracks.append(_tid_s)
+        elif _sv == "SIGNALS_NO_FILLS_AUDIT":
+            sig_nofill_audit_tracks.append(_tid_s)
+        elif _sv == "SOAKING":
+            soaking_tracks.append(_tid_s)
+        if _tid_s.startswith("R0_"):
+            for _fk_s, _fv_s in (_to.get("fill_sources") or {}).items():
+                r0_fill_sources_tot[_fk_s] = int(r0_fill_sources_tot.get(_fk_s, 0)) + int(_fv_s)
+            for _dk_s, _dv_s in (_to.get("r0_tape_diag") or {}).items():
+                r0_tape_diag_tot[_dk_s] = int(r0_tape_diag_tot.get(_dk_s, 0)) + int(_dv_s)
+    silence_ttl_summary = {
+        "counts_by_status": dict(sorted(ttl_counts.items())),
+        "audit_parser_tracks": audit_parser_tracks,
+        "pause_candidate_tracks": pause_candidate_tracks,
+        "stale_audit_tracks": stale_audit_tracks,
+        "stale_pause_candidate_tracks": stale_pause_tracks,
+        "signals_no_fills_audit_tracks": sig_nofill_audit_tracks,
+        "soaking_tracks": soaking_tracks,
+        "r0_fill_sources_total": dict(sorted(r0_fill_sources_tot.items())),
+        "r0_tape_diag_total": dict(sorted(r0_tape_diag_tot.items())),
+        "dsr_n_trials": max(1, len(ordered_ids)),
+    }
 
     # PCL-095: Cross-track empirical SR variance DSR update & Benjamini-Hochberg FDR control (`alpha = 0.05`)
     mt_summary = apply_multiple_testing_controls(tracks_out, n_trials=max(1, len(ordered_ids)), alpha=0.05)
@@ -2223,9 +2493,13 @@ def evaluate_barbell_graduation(
             "bootstrap_seed": int(bootstrap_seed),
             "bootstrap_block_len": bootstrap_block_len,
             "normalize_legacy_crypto": bool(normalize_legacy_crypto),
+            "silence_soak_hours": round(float(silence_soak_hours), 1),
+            "silence_audit_hours": round(float(silence_audit_hours), 1),
+            "silence_pause_hours": round(float(silence_pause_hours), 1),
         },
         "feed_health": feed_eval,
         "multiple_testing_summary": mt_summary,
+        "silence_ttl_summary": silence_ttl_summary,
         "portfolio_decision": portfolio_decision,
         "selected_canary": selected_canary,
         "standby_passing_tracks": standby_tracks,
@@ -2387,6 +2661,38 @@ def render_scorecard_markdown(report: Mapping[str, Any]) -> str:
         for n in notes:
             lines.append(f"- **Note:** {n}")
 
+    sttl_sum = report.get("silence_ttl_summary")
+    if isinstance(sttl_sum, Mapping):
+        c_map = sttl_sum.get("counts_by_status") or {}
+        lines.extend([
+            "",
+            "## 4. Silence TTL & R0 Fill Funnel Triage (Advisory — `DSR` `n_trials` Preserved)",
+            (
+                f"- **Thresholds:** soak `<{cfg.get('silence_soak_hours', DEFAULT_SILENCE_SOAK_HOURS):.0f}h` | "
+                f"`AUDIT_PARSER` `>={cfg.get('silence_audit_hours', DEFAULT_SILENCE_AUDIT_HOURS):.0f}h` (7d) | "
+                f"`PAUSE_CANDIDATE` `>={cfg.get('silence_pause_hours', DEFAULT_SILENCE_PAUSE_HOURS):.0f}h` (14d) | "
+                f"`dsr_n_trials={sttl_sum.get('dsr_n_trials', len(tracks))}`"
+            ),
+            f"- **Counts:** `{json.dumps(c_map, sort_keys=True)}`",
+        ])
+        for _lbl, _key in (
+            ("Stage-5 `PAUSE_CANDIDATE` (`>=14d` zero-signal)", "pause_candidate_tracks"),
+            ("Stage-3 `AUDIT_PARSER` (`7–14d` zero-signal)", "audit_parser_tracks"),
+            ("`STALE_PAUSE_CANDIDATE` (`>=14d` since last trade)", "stale_pause_candidate_tracks"),
+            ("`STALE_AUDIT` (`7–14d` since last trade)", "stale_audit_tracks"),
+            ("`SIGNALS_NO_FILLS_AUDIT` (fill/liquidity bottleneck)", "signals_no_fills_audit_tracks"),
+            ("`SOAKING` (`<72h` since launch)", "soaking_tracks"),
+        ):
+            _arr = sttl_sum.get(_key) or []
+            if _arr:
+                lines.append(f"- **{_lbl} (`{len(_arr)}`):** `{', '.join(_arr)}`")
+        if sttl_sum.get("r0_fill_sources_total") or sttl_sum.get("r0_tape_diag_total"):
+            lines.append(
+                f"- **R0 Intracycle Tape Telemetry:** "
+                f"`fill_sources={json.dumps(sttl_sum.get('r0_fill_sources_total') or {}, sort_keys=True)}` | "
+                f"`tape_diag={json.dumps(sttl_sum.get('r0_tape_diag_total') or {}, sort_keys=True)}`"
+            )
+
     return "\n".join(lines) + "\n"
 
 
@@ -2452,6 +2758,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--ssh-timeout", type=float, default=20.0)
     parser.add_argument("--live-nav-usd", type=float, default=DEFAULT_LIVE_NAV_USD)
     parser.add_argument("--min-hours", type=float, default=DEFAULT_MIN_ELAPSED_HOURS)
+    parser.add_argument("--silence-soak-hours", type=float, default=DEFAULT_SILENCE_SOAK_HOURS)
+    parser.add_argument("--silence-audit-hours", type=float, default=DEFAULT_SILENCE_AUDIT_HOURS)
+    parser.add_argument("--silence-pause-hours", type=float, default=DEFAULT_SILENCE_PAUSE_HOURS)
     parser.add_argument("--min-clusters", type=int, default=None)
     parser.add_argument("--max-drawdown-pct", type=float, default=DEFAULT_MAX_DRAWDOWN_PCT_NAV)
     parser.add_argument("--max-stale-sec", type=float, default=DEFAULT_MAX_STALE_SEC)
@@ -2507,6 +2816,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         bootstrap_block_len=args.bootstrap_block_len,
         normalize_legacy_crypto=not bool(args.no_legacy_crypto_normalize),
         source_label=src_label,
+        silence_soak_hours=float(args.silence_soak_hours),
+        silence_audit_hours=float(args.silence_audit_hours),
+        silence_pause_hours=float(args.silence_pause_hours),
     )
 
     md_text = render_scorecard_markdown(report)

@@ -493,6 +493,235 @@ def _http_text(url: str, *, timeout: float = 8.0) -> str:
         return raw.decode("utf-8", errors="replace")
 
 
+_SAFE_CONDITION_ID_RE = re.compile(r"^0x[0-9a-fA-F]{8,128}$")
+
+
+def compute_bid_queue_ahead_shares(
+    book: Optional[L2BookSnapshot],
+    limit_px: float,
+) -> Optional[float]:
+    """
+    PCL-112: Conservative FIFO queue-ahead size (shares resting on the BUY book at `>= limit_px`)
+    measured at quote-posting time. Returns `None` if no book snapshot is available (caller then
+    disallows at-limit FIFO touch fills and permits only strict trade-through `eff_px < limit_px`).
+    """
+    if book is None or limit_px <= 0.0 or limit_px >= 1.0:
+        return None
+    ahead = 0.0
+    for lvl in (book.bids or ()):
+        if not isinstance(lvl, (tuple, list)) or len(lvl) < 2:
+            continue
+        b_px = sf(lvl[0], 0.0)
+        b_sz = sf(lvl[1], 0.0)
+        if b_sz > 0.0 and b_px >= (limit_px - 1e-9):
+            ahead += b_sz
+    return round(max(0.0, ahead), 4)
+
+
+def evaluate_resting_buy_tape_fill(
+    *,
+    quote_token_id: str,
+    condition_id: str,
+    limit_px: float,
+    target_shares: float,
+    queue_ahead_shares: Optional[float],
+    opened_ts: float,
+    cutoff_ts: float,
+    condition_trades: Sequence[Mapping[str, Any]],
+    allow_fifo_touch: bool = True,
+) -> Dict[str, Any]:
+    """
+    PCL-112: Zero-lookahead, queue-aware intracycle fill evaluator for a resting `0%`-fee
+    `POST_ONLY_MAKER` BUY limit quote using actual Polymarket public CLOB trades (`/v2/trades`).
+
+    Strict anti-Goodhart invariants:
+      1. Only trades strictly AFTER `opened_ts` (`t_ts > opened_ts + 1e-6`, rejecting ambiguous
+         same-second integer prints!) and `<= cutoff_ts` (`min(now_ts, opened_ts + ttl, pregame)`)
+         are eligible.
+      2. Direct token match (`t_tok == quote_token_id`): `eff_px = t_px`; `side == "SELL"` directly
+         hits resting BUY bids (`hits_bid_queue = True`). `side == "BUY"` never drains our bid queue
+         at exact `limit_px`, counting ONLY as strict trade-through when `t_px < limit_px - 1e-6`.
+      3. Unified binary CLOB complement mint-match (`t_cond == condition_id` and `t_tok != quote_token_id`):
+         `eff_px = 1.0 - t_px`; taker `BUY` on complement at `t_px` matches resting `BUY` on our token
+         at `1.0 - t_px` (`hits_bid_queue = True`). Complement `SELL` only counts on strict trade-through.
+      4. Duplicate rows (`transaction_hash`, `token_id`, `side`, `price`, `size`) are deduplicated so
+         repeated 45s fast-refresh polls are 100% idempotent and never double-count volume.
+      5. Legacy quotes without recorded `queue_ahead_shares` (`None`) NEVER assume zero queue; they
+         can fill ONLY on strict `TAPE_TRADE_THROUGH` (`eff_px < limit_px - 1e-6`).
+    """
+    out: Dict[str, Any] = {
+        "filled": False,
+        "fill_source": "",
+        "fill_event_ts": 0.0,
+        "trades_in_window": 0,
+        "min_eff_px": None,
+        "trade_through_shares": 0.0,
+        "queue_drain_shares": 0.0,
+        "diag_bucket": "TAPE_ZERO_VOL",
+    }
+    q_tok = str(quote_token_id or "").strip()
+    q_cond = str(condition_id or "").strip().lower()
+    if not q_tok or limit_px <= 0.0 or limit_px >= 1.0 or cutoff_ts <= opened_ts + 1e-6:
+        return out
+    if not condition_trades:
+        return out
+
+    seen_rows: Set[Tuple[str, str, str, float, float, float]] = set()
+    valid_events: List[Tuple[float, float, float, bool]] = []  # (ts, eff_px, size, hits_bid_queue)
+    for row in condition_trades:
+        if not isinstance(row, Mapping):
+            continue
+        t_ts = sf(row.get("timestamp"), 0.0)
+        if t_ts <= opened_ts + 1e-6 or t_ts > cutoff_ts + 1e-6:
+            continue
+        t_px = sf(row.get("price"), -1.0)
+        t_sz = sf(row.get("size"), 0.0)
+        if not (0.0 < t_px < 1.0) or t_sz <= 0.0:
+            continue
+        t_tok = str(row.get("token_id") or "").strip()
+        t_cond = str(row.get("condition_id") or q_cond).strip().lower()
+        t_side = str(row.get("side") or "").strip().upper()
+        tx_h = str(row.get("tx_hash") or row.get("transaction_hash") or "").strip().lower()
+        if tx_h:
+            dedup_k = (tx_h, t_tok, t_side, round(t_px, 6), round(t_sz, 6), round(t_ts, 3))
+            if dedup_k in seen_rows:
+                continue
+            seen_rows.add(dedup_k)
+
+        if t_tok == q_tok:
+            eff_px = t_px
+            hits_queue = (t_side == "SELL")
+        elif q_cond and t_cond == q_cond and t_tok and t_tok != q_tok:
+            eff_px = 1.0 - t_px
+            if not (0.0 < eff_px < 1.0):
+                continue
+            hits_queue = (t_side == "BUY")
+        else:
+            continue
+        valid_events.append((t_ts, eff_px, t_sz, hits_queue))
+
+    if not valid_events:
+        return out
+
+    valid_events.sort(key=lambda x: x[0])
+    out["trades_in_window"] = len(valid_events)
+    min_px = min(ev[1] for ev in valid_events)
+    out["min_eff_px"] = round(min_px, 5)
+
+    req_fifo = (
+        (max(0.0, float(queue_ahead_shares)) + max(0.0, float(target_shares)))
+        if (allow_fifo_touch and queue_ahead_shares is not None and float(queue_ahead_shares) >= 0.0)
+        else None
+    )
+    through_sh = 0.0
+    drain_sh = 0.0
+    first_through_ts = 0.0
+    first_fifo_ts = 0.0
+    for t_ts, eff_px, t_sz, hits_queue in valid_events:
+        if eff_px < (limit_px - 1e-6):
+            through_sh += t_sz
+            if first_through_ts <= 0.0:
+                first_through_ts = t_ts
+        if hits_queue and eff_px <= (limit_px + 1e-6):
+            drain_sh += t_sz
+            if req_fifo is not None and first_fifo_ts <= 0.0 and drain_sh >= (req_fifo - 1e-9):
+                first_fifo_ts = t_ts
+
+    out["trade_through_shares"] = round(through_sh, 4)
+    out["queue_drain_shares"] = round(drain_sh, 4)
+
+    if first_through_ts > 0.0 and (first_fifo_ts <= 0.0 or first_through_ts <= first_fifo_ts):
+        out["filled"] = True
+        out["fill_source"] = "TAPE_TRADE_THROUGH"
+        out["fill_event_ts"] = round(first_through_ts, 3)
+        out["diag_bucket"] = "TAPE_TRADE_THROUGH"
+    elif first_fifo_ts > 0.0:
+        out["filled"] = True
+        out["fill_source"] = "TAPE_FIFO_QUEUE"
+        out["fill_event_ts"] = round(first_fifo_ts, 3)
+        out["diag_bucket"] = "TAPE_FIFO_QUEUE"
+    elif drain_sh > 0.0:
+        out["diag_bucket"] = "TAPE_PARTIAL_QUEUE"
+    else:
+        out["diag_bucket"] = "TAPE_ABOVE_LIMIT"
+    return out
+
+
+def fetch_clob_recent_trades_by_condition(
+    condition_ids: Sequence[str],
+    *,
+    chunk_size: int = 4,
+    limit_per_call: int = 100,
+    max_conditions: int = 24,
+    timeout: float = 4.0,
+) -> Dict[str, List[Dict[str, Any]]]:
+    """
+    PCL-112: Lightweight batch fetcher for public read-only `data-api.polymarket.com/v2/trades`
+    filtered by active `R0` resting-quote `condition_id`s. Makes zero HTTP calls when empty,
+    caps chunk/condition count for swapless 2-vCPU `kraken-finland`, and fails soft on error.
+    """
+    cleaned: List[str] = []
+    seen_c: Set[str] = set()
+    for raw_c in condition_ids:
+        cs = str(raw_c or "").strip().lower()
+        if not cs or cs in seen_c or not _SAFE_CONDITION_ID_RE.match(cs):
+            continue
+        seen_c.add(cs)
+        cleaned.append(cs)
+        if len(cleaned) >= max(1, int(max_conditions)):
+            break
+    if not cleaned:
+        return {}
+
+    out: Dict[str, List[Dict[str, Any]]] = {c: [] for c in cleaned}
+    step = max(1, min(8, int(chunk_size)))
+    lim = max(10, min(200, int(limit_per_call)))
+    for i in range(0, len(cleaned), step):
+        batch = cleaned[i : i + step]
+        batch_set = set(batch)
+        q_param = urllib.parse.quote(",".join(batch), safe=",")
+        url = f"https://data-api.polymarket.com/v2/trades?condition={q_param}&limit={lim}"
+        try:
+            doc = _http_json(url, timeout=timeout)
+        except BarbellStopRequested:
+            raise
+        except Exception:
+            continue
+        rows = doc.get("data") if isinstance(doc, Mapping) else (doc if isinstance(doc, list) else None)
+        if not isinstance(rows, list):
+            continue
+        dedup_batch: Set[Tuple[str, str, str, float, float, float]] = set()
+        for row in rows:
+            if not isinstance(row, Mapping):
+                continue
+            rc = str(row.get("condition_id") or "").strip().lower()
+            if rc not in batch_set:
+                continue
+            rtok = str(row.get("token_id") or "").strip()
+            rside = str(row.get("side") or "").strip().upper()
+            rpx = sf(row.get("price"), -1.0)
+            rsz = sf(row.get("size"), 0.0)
+            rts = sf(row.get("timestamp"), 0.0)
+            rtx = str(row.get("transaction_hash") or row.get("tx_hash") or "").strip().lower()
+            if not rtok or not (0.0 < rpx < 1.0) or rsz <= 0.0 or rts <= 0.0:
+                continue
+            if rtx:
+                dk = (rtx, rtok, rside, round(rpx, 6), round(rsz, 6), round(rts, 3))
+                if dk in dedup_batch:
+                    continue
+                dedup_batch.add(dk)
+            out[rc].append({
+                "condition_id": rc,
+                "token_id": rtok,
+                "side": rside,
+                "price": rpx,
+                "size": rsz,
+                "timestamp": rts,
+                "tx_hash": rtx,
+            })
+    return out
+
+
 # ---------------------------------------------------------------------------
 # Public Live Feed Clients (`$0/mo`, Strict Read-Only Allowlist)
 # ---------------------------------------------------------------------------
@@ -7314,14 +7543,21 @@ class BarbellShadowArena:
         self._iowa_cli_cache: Tuple[float, Dict[str, Dict[str, Any]]] = (0.0, {})
         self._wave9_gamma_ev_cache: Tuple[float, List[Dict[str, Any]]] = (0.0, [])
         self._pinnacle_fair_prob_map: Dict[str, Tuple[float, float]] = {}  # market_id -> (p_yes_sharp, ts)
+        # PCL-112: Polite cache for active `R0` resting-quote `/v2/trades` intracycle fill tape
+        self._r0_trades_cache: Tuple[float, Dict[str, List[Dict[str, Any]]]] = (0.0, {})
 
     def _load_or_init_state(self) -> Dict[str, Any]:
         if self.state_path.exists():
             try:
                 loaded = json.loads(self.state_path.read_text(encoding="utf-8"))
                 if isinstance(loaded, dict) and loaded.get("schema") == "dominus_barbell_shadow_v1":
+                    tracks_obj = loaded.setdefault("tracks", {})
+                    add_ts = round(time.time(), 3)
                     for tid in TRACK_IDS:
-                        loaded.setdefault("tracks", {}).setdefault(tid, self._empty_track_state())
+                        if tid not in tracks_obj:
+                            new_tr = self._empty_track_state()
+                            new_tr["first_seen_ts"] = add_ts
+                            tracks_obj[tid] = new_tr
                     loaded.setdefault("s1_delay_histogram", {})
                     return loaded
             except Exception:
@@ -7967,6 +8203,7 @@ class BarbellShadowArena:
         q_rec["token_id"] = str(token_id)
         q_rec["opened_ts"] = float(now_ts)
         tr["resting_quotes"][quote_key] = q_rec
+        tr["last_activity_ts"] = round(max(sf(tr.get("last_activity_ts"), 0.0), float(now_ts)), 3)
         return True
 
     def _open_shadow_position(
@@ -8053,6 +8290,7 @@ class BarbellShadowArena:
         pos["veto_reason"] = veto_rsn
         tr["open_positions"][pos_key] = pos
         tr["signals_seen"] = int(tr.get("signals_seen", 0)) + 1
+        tr["last_activity_ts"] = round(max(sf(tr.get("last_activity_ts"), 0.0), float(now_ts)), 3)
         if veto_flag:
             tr["veto_flagged_signals"] = int(tr.get("veto_flagged_signals", 0)) + 1
         self._record_event({"event": "OPEN", "ts": round(now_ts, 2), "utc": _utc_iso(now_ts), **pos})
@@ -8298,6 +8536,298 @@ class BarbellShadowArena:
                     return (p_team if side == "YES" else (1.0 - p_team)), ""
         return None, ""
 
+    def _collect_r0_resting_tokens_and_conditions(
+        self,
+        *,
+        max_tokens: int = 40,
+        max_conditions: int = 24,
+    ) -> Tuple[List[str], List[str]]:
+        """PCL-112: Returns bounded unique `(token_ids, condition_ids)` for currently active `R0` resting quotes."""
+        toks: List[str] = []
+        seen_t: Set[str] = set()
+        conds: List[str] = []
+        seen_c: Set[str] = set()
+        tracks_obj = self.state.get("tracks") or {}
+        for r0_tid in R0_TOURNAMENT_TRACK_IDS:
+            tr_r0 = tracks_obj.get(r0_tid)
+            if not isinstance(tr_r0, Mapping):
+                continue
+            for q in (tr_r0.get("resting_quotes") or {}).values():
+                if not isinstance(q, Mapping):
+                    continue
+                for tv_raw in (q.get("token_id"),):
+                    tv = str(tv_raw or "").strip()
+                    if tv and tv not in seen_t and len(toks) < max_tokens:
+                        seen_t.add(tv)
+                        toks.append(tv)
+                h_raw = q.get("hedge_leg")
+                if isinstance(h_raw, Mapping):
+                    hv = str(h_raw.get("token_id") or "").strip()
+                    if hv and hv not in seen_t and len(toks) < max_tokens:
+                        seen_t.add(hv)
+                        toks.append(hv)
+                for lg in (q.get("legs") or ()):
+                    if isinstance(lg, Mapping):
+                        lv = str(lg.get("token_id") or "").strip()
+                        if lv and lv not in seen_t and len(toks) < max_tokens:
+                            seen_t.add(lv)
+                            toks.append(lv)
+                cid_raw = str(q.get("condition_id") or "").strip().lower()
+                if cid_raw and cid_raw not in seen_c and _SAFE_CONDITION_ID_RE.match(cid_raw) and len(conds) < max_conditions:
+                    seen_c.add(cid_raw)
+                    conds.append(cid_raw)
+        return toks, conds
+
+    def _process_r0_resting_quotes(
+        self,
+        books: Mapping[str, L2BookSnapshot],
+        now_ts: float,
+        *,
+        trades_by_condition: Optional[Mapping[str, Sequence[Mapping[str, Any]]]] = None,
+    ) -> Dict[str, Any]:
+        """
+        PCL-112: Shared Pure-`R0` resting-quote processor invoked on BOTH full cycles (Section 1c)
+        and 45s `run_live_fast_refresh()` ticks. Combines live L2 `best_ask <= limit_px` with honest
+        zero-lookahead intracycle `/v2/trades` checks (`TAPE_TRADE_THROUGH` + queue-aware FIFO
+        `TAPE_FIFO_QUEUE`), checking valid prints strictly inside `(opened_ts, cutoff_ts]` BEFORE
+        dropping an expired quote so slow full cycles cannot blind intracycle fills.
+        """
+        stats: Dict[str, Any] = {
+            "checked": 0,
+            "fills": 0,
+            "unwinds": 0,
+            "expired": 0,
+            "canceled": 0,
+            "fill_sources": {},
+        }
+        tracks_obj = self.state.get("tracks") or {}
+        for r0_tid in R0_TOURNAMENT_TRACK_IDS:
+            tr_r0 = tracks_obj.get(r0_tid)
+            if not isinstance(tr_r0, dict):
+                continue
+            rquotes = tr_r0.get("resting_quotes")
+            if not isinstance(rquotes, dict) or not rquotes:
+                continue
+            for qk in list(rquotes.keys()):
+                q = rquotes[qk]
+                stats["checked"] += 1
+                a_tok = str(q.get("token_id") or "")
+                a_bk = books.get(a_tok)
+                opened_ts = sf(q.get("opened_ts"), now_ts)
+                ttl_s = sf(q.get("quote_ttl_sec"), 900.0)
+                age_s = now_ts - opened_ts
+                gs_ts_r0 = sf(q.get("game_start_ts"), 0.0)
+                pregame_cut_ts = (gs_ts_r0 - 120.0) if (gs_ts_r0 > 0.0 and not bool(q.get("allow_inplay"))) else 0.0
+                is_pregame_cut = bool(pregame_cut_ts > 0.0 and now_ts >= pregame_cut_ts)
+                is_ttl_expired = bool(age_s > ttl_s)
+                is_expired = is_pregame_cut or is_ttl_expired
+                cutoff_ts = min(now_ts, opened_ts + ttl_s)
+                if pregame_cut_ts > 0.0:
+                    cutoff_ts = min(cutoff_ts, pregame_cut_ts)
+
+                lim_px = sf(q.get("limit_px"), sf(q.get("entry_px")))
+                target_q = sf(q.get("shares"), 5.0)
+                q_cond = str(q.get("condition_id") or "").strip().lower()
+                raw_qa = q.get("queue_ahead_shares")
+                qa_val: Optional[float] = (sf(raw_qa, -1.0) if raw_qa is not None else None)
+                if qa_val is not None and qa_val < 0.0:
+                    qa_val = None
+
+                tape_res: Optional[Dict[str, Any]] = None
+                if trades_by_condition is not None and q_cond and q_cond in trades_by_condition:
+                    tape_res = evaluate_resting_buy_tape_fill(
+                        quote_token_id=a_tok,
+                        condition_id=q_cond,
+                        limit_px=lim_px,
+                        target_shares=target_q,
+                        queue_ahead_shares=qa_val,
+                        opened_ts=opened_ts,
+                        cutoff_ts=cutoff_ts,
+                        condition_trades=trades_by_condition.get(q_cond) or (),
+                        allow_fifo_touch=(qa_val is not None),
+                    )
+                    q["last_fill_check_ts"] = round(float(now_ts), 3)
+
+                l2_cross = bool((not is_expired) and a_bk is not None and a_bk.asks and a_bk.best_ask <= lim_px + 1e-9)
+                tape_hit = bool(tape_res is not None and tape_res.get("filled"))
+
+                fill_source = ""
+                if tape_hit:
+                    fill_source = str(tape_res.get("fill_source") or "TAPE_TRADE_THROUGH")
+                elif l2_cross:
+                    fill_source = "L2_ASK_CROSS"
+
+                # If expired/pregame-cut with NO intracycle tape fill (or missing live book to hedge/mark), expire cleanly.
+                if is_expired and (not tape_hit or a_bk is None or not a_bk.asks):
+                    _u_rsn = "PREGAME_CUTOFF" if is_pregame_cut else "TTL_EXPIRED"
+                    _ur = tr_r0.setdefault("unfilled_reasons", {})
+                    _ur[_u_rsn] = int(_ur.get(_u_rsn, 0)) + 1
+                    if tape_res is not None:
+                        _td = tr_r0.setdefault("r0_tape_diag", {})
+                        _db = str(tape_res.get("diag_bucket") or "TAPE_ZERO_VOL")
+                        _td[_db] = int(_td.get(_db, 0)) + 1
+                    del rquotes[qk]
+                    stats["expired"] += 1
+                    continue
+
+                if a_bk is None or not a_bk.asks:
+                    continue
+
+                hedge_leg_raw = q.get("hedge_leg")
+                if not isinstance(hedge_leg_raw, Mapping):
+                    legs_q = q.get("legs")
+                    if isinstance(legs_q, list) and len(legs_q) >= 2 and isinstance(legs_q[1], Mapping):
+                        hedge_leg_raw = legs_q[1]
+                is_anchor_box = (
+                    str(q.get("r0_structure") or "") == "MULTI_LEG_BOX"
+                    and isinstance(hedge_leg_raw, Mapping)
+                )
+                if not is_anchor_box:
+                    drop_lim_r0 = sf(q.get("cancel_on_mid_drop"), 0.020)
+                    # Only cancel on midpoint drop if we were NOT already filled on real trade tape!
+                    if (not tape_hit) and a_bk.bids and a_bk.midpoint <= (lim_px - drop_lim_r0):
+                        _ur = tr_r0.setdefault("unfilled_reasons", {})
+                        _ur["MID_DROP_CANCEL"] = int(_ur.get("MID_DROP_CANCEL", 0)) + 1
+                        del rquotes[qk]
+                        stats["canceled"] += 1
+                        continue
+                    if fill_source:
+                        pos_r0 = dict(q)
+                        pos_r0["entry_px"] = lim_px
+                        pos_r0["entry_px_15x"] = round(min(0.996, lim_px + 0.002), 5)
+                        pos_r0["fill_source"] = fill_source
+                        if tape_res is not None:
+                            pos_r0["tape_queue_drain_shares"] = tape_res["queue_drain_shares"]
+                            pos_r0["tape_trade_through_shares"] = tape_res["trade_through_shares"]
+                            if tape_res["fill_event_ts"] > 0.0:
+                                pos_r0["fill_event_ts"] = tape_res["fill_event_ts"]
+                        opened_ok = self._open_shadow_position(
+                            r0_tid,
+                            f"R0MK_{q.get('market_id')}_{q.get('side')}",
+                            pos_r0,
+                            a_tok,
+                            a_bk.midpoint,
+                            now_ts,
+                        )
+                        if opened_ok:
+                            _fs = tr_r0.setdefault("fill_sources", {})
+                            _fs[fill_source] = int(_fs.get(fill_source, 0)) + 1
+                            stats["fills"] += 1
+                            stats["fill_sources"][fill_source] = int(stats["fill_sources"].get(fill_source, 0)) + 1
+                        del rquotes[qk]
+                    continue
+
+                h_leg = dict(hedge_leg_raw)
+                h_tok = str(h_leg.get("token_id") or "")
+                h_bk = books.get(h_tok)
+                max_box_c = sf(q.get("max_box_cost_net"), sf(q.get("max_box_cost"), 0.985))
+                if not fill_source:
+                    if h_bk is None or not h_bk.asks:
+                        _ur = tr_r0.setdefault("unfilled_reasons", {})
+                        _ur["HEDGE_BOOK_MISSING"] = int(_ur.get("HEDGE_BOOK_MISSING", 0)) + 1
+                        del rquotes[qk]
+                        stats["canceled"] += 1
+                        continue
+                    h_rate = sf(h_leg.get("fee_rate"), 0.0)
+                    h_exp = sf(h_leg.get("fee_exponent"), 1.0)
+                    h_eff_now, _ = compute_r0_buy_eff_px(
+                        h_bk.best_ask, fee_rate=h_rate, fee_exponent=h_exp, is_maker=False, cost_stress_mult=1.0
+                    )
+                    if lim_px + h_eff_now > max_box_c + 0.002:
+                        _ur = tr_r0.setdefault("unfilled_reasons", {})
+                        _ur["BOX_COST_EXCEEDED"] = int(_ur.get("BOX_COST_EXCEEDED", 0)) + 1
+                        del rquotes[qk]
+                        stats["canceled"] += 1
+                    continue
+
+                h_sweep = None
+                if h_bk is not None and h_bk.asks:
+                    h_rate = sf(h_leg.get("fee_rate"), 0.0)
+                    h_exp = sf(h_leg.get("fee_exponent"), 1.0)
+                    h_sweep = simulate_l2_buy_exact_net_shares(
+                        h_bk,
+                        target_q,
+                        fee_rate=h_rate,
+                        fee_exponent=h_exp,
+                        max_price=0.995,
+                        latency_drift_cents=0.15,
+                    )
+                box_cap_fill = min(0.998, max_box_c + 0.002)
+                if (
+                    h_sweep is not None
+                    and h_sweep.filled
+                    and (lim_px + h_sweep.eff_px) <= box_cap_fill + 1e-9
+                    and (lim_px + 0.003 + h_sweep.eff_px_15x) < 1.0
+                ):
+                    box_px = round(lim_px + h_sweep.eff_px, 5)
+                    box_px_15x = round(lim_px + 0.003 + h_sweep.eff_px_15x, 5)
+                    spent_tot = round(target_q * lim_px + h_sweep.spent_usd, 4)
+                    pos_box = dict(q)
+                    pos_box["entry_px"] = box_px
+                    pos_box["entry_px_15x"] = box_px_15x
+                    pos_box["notional_usd"] = spent_tot
+                    pos_box["edge_bps"] = round((1.0 - box_px) * 10000.0, 1)
+                    pos_box["fill_source"] = fill_source
+                    if tape_res is not None:
+                        pos_box["tape_queue_drain_shares"] = tape_res["queue_drain_shares"]
+                        pos_box["tape_trade_through_shares"] = tape_res["trade_through_shares"]
+                        if tape_res["fill_event_ts"] > 0.0:
+                            pos_box["fill_event_ts"] = tape_res["fill_event_ts"]
+                    legs_upd = [dict(lg) for lg in (q.get("legs") or [])]
+                    if len(legs_upd) >= 2:
+                        legs_upd[1]["entry_px"] = round(h_sweep.eff_px, 5)
+                        legs_upd[1]["entry_px_15x"] = round(h_sweep.eff_px_15x, 5)
+                        legs_upd[1]["vwap_px"] = round(h_sweep.vwap_px, 5)
+                        legs_upd[1]["gross_shares"] = round(h_sweep.gross_shares, 4)
+                        legs_upd[1]["spent_usd"] = round(h_sweep.spent_usd, 4)
+                        legs_upd[1]["fee_usd"] = round(h_sweep.fee_usd, 5)
+                        if isinstance(pos_box.get("hedge_leg"), dict):
+                            pos_box["hedge_leg"] = dict(legs_upd[1])
+                    pos_box["legs"] = legs_upd
+                    opened_box = self._open_shadow_position(
+                        r0_tid,
+                        f"R0AB_{q.get('cluster_id')}_{q.get('market_id')}",
+                        pos_box,
+                        a_tok,
+                        a_bk.midpoint,
+                        now_ts,
+                    )
+                    if opened_box:
+                        _fs = tr_r0.setdefault("fill_sources", {})
+                        _fs[fill_source] = int(_fs.get(fill_source, 0)) + 1
+                        stats["fills"] += 1
+                        stats["fill_sources"][fill_source] = int(stats["fill_sources"].get(fill_source, 0)) + 1
+                else:
+                    # Honest legged-execution unwind if hedge evaporated on the exact anchor-fill tick!
+                    unwind_bid = float(a_bk.best_bid) if a_bk.bids else max(0.01, lim_px - 0.03)
+                    pnl_u = round(target_q * (unwind_bid - lim_px), 4)
+                    pnl_u_15x = round(target_q * (max(0.0, unwind_bid - 0.005) - lim_px), 4)
+                    rec_u = dict(q)
+                    rec_u["entry_px"] = lim_px
+                    rec_u["exit_px"] = unwind_bid
+                    rec_u["notional_usd"] = round(target_q * lim_px, 4)
+                    rec_u["closed_ts"] = now_ts
+                    rec_u["closed_utc"] = _utc_iso(now_ts)
+                    rec_u["exit_reason"] = "R0_ANCHOR_UNHEDGED_UNWIND"
+                    rec_u["fill_source"] = fill_source
+                    if tape_res is not None:
+                        rec_u["tape_queue_drain_shares"] = tape_res["queue_drain_shares"]
+                        rec_u["tape_trade_through_shares"] = tape_res["trade_through_shares"]
+                        if tape_res["fill_event_ts"] > 0.0:
+                            rec_u["fill_event_ts"] = tape_res["fill_event_ts"]
+                    rec_u["outcome"] = 1.0 if pnl_u >= 0.0 else 0.0
+                    rec_u["realized_pnl_usd"] = pnl_u
+                    rec_u["realized_pnl_15x_usd"] = pnl_u_15x
+                    tr_r0["closed_trades"].append(rec_u)
+                    tr_r0["last_activity_ts"] = round(max(sf(tr_r0.get("last_activity_ts"), 0.0), float(now_ts)), 3)
+                    _fs = tr_r0.setdefault("fill_sources", {})
+                    _fs[fill_source] = int(_fs.get(fill_source, 0)) + 1
+                    stats["unwinds"] += 1
+                    stats["fill_sources"][fill_source] = int(stats["fill_sources"].get(fill_source, 0)) + 1
+                    self._record_event({"event": "R0_UNWIND", "ts": round(now_ts, 2), **rec_u})
+                del rquotes[qk]
+        return stats
+
     def _process_resting_quotes(
         self,
         books: Mapping[str, L2BookSnapshot],
@@ -8306,6 +8836,7 @@ class BarbellShadowArena:
         t2b_fair_probs: Optional[Mapping[str, float]] = None,
         espn_games: Sequence[Mapping[str, Any]] = (),
         meta_by_mid: Optional[Mapping[str, Mapping[str, Any]]] = None,
+        r0_trades_by_condition: Optional[Mapping[str, Sequence[Mapping[str, Any]]]] = None,
     ) -> None:
         """
         Updates FIFO resting maker quotes for:
@@ -8473,144 +9004,7 @@ class BarbellShadowArena:
                 self._record_event({"event": "EARLY_RECYCLE", "ts": round(now_ts, 2), **rec})
 
         # 1c. Pure-R0 Shadow Tournament Resting Quotes (`POST_ONLY_MAKER` + 2-Leg `R0_MAKER_ANCHOR_BOX`)
-        for r0_tid in R0_TOURNAMENT_TRACK_IDS:
-            tr_r0 = self.state["tracks"].get(r0_tid)
-            if not isinstance(tr_r0, dict):
-                continue
-            for qk in list(tr_r0["resting_quotes"].keys()):
-                q = tr_r0["resting_quotes"][qk]
-                a_tok = str(q.get("token_id") or "")
-                a_bk = books.get(a_tok)
-                age_s = now_ts - sf(q.get("opened_ts"), now_ts)
-                ttl_s = sf(q.get("quote_ttl_sec"), 900.0)
-                gs_ts_r0 = sf(q.get("game_start_ts"), 0.0)
-                if age_s > ttl_s or (gs_ts_r0 > 0.0 and not bool(q.get("allow_inplay")) and now_ts >= gs_ts_r0 - 120.0):
-                    _u_rsn = "PREGAME_CUTOFF" if (gs_ts_r0 > 0.0 and not bool(q.get("allow_inplay")) and now_ts >= gs_ts_r0 - 120.0) else "TTL_EXPIRED"
-                    _ur = tr_r0.setdefault("unfilled_reasons", {})
-                    _ur[_u_rsn] = int(_ur.get(_u_rsn, 0)) + 1
-                    del tr_r0["resting_quotes"][qk]
-                    continue
-                if a_bk is None or not a_bk.asks:
-                    continue
-                lim_px = sf(q.get("limit_px"), sf(q.get("entry_px")))
-                hedge_leg_raw = q.get("hedge_leg")
-                if not isinstance(hedge_leg_raw, Mapping):
-                    legs_q = q.get("legs")
-                    if isinstance(legs_q, list) and len(legs_q) >= 2 and isinstance(legs_q[1], Mapping):
-                        hedge_leg_raw = legs_q[1]
-                is_anchor_box = (
-                    str(q.get("r0_structure") or "") == "MULTI_LEG_BOX"
-                    and isinstance(hedge_leg_raw, Mapping)
-                )
-                if not is_anchor_box:
-                    drop_lim_r0 = sf(q.get("cancel_on_mid_drop"), 0.020)
-                    if a_bk.bids and a_bk.midpoint <= (lim_px - drop_lim_r0):
-                        _ur = tr_r0.setdefault("unfilled_reasons", {})
-                        _ur["MID_DROP_CANCEL"] = int(_ur.get("MID_DROP_CANCEL", 0)) + 1
-                        del tr_r0["resting_quotes"][qk]
-                        continue
-                    if a_bk.best_ask <= lim_px + 1e-9:
-                        pos_r0 = dict(q)
-                        pos_r0["entry_px"] = lim_px
-                        pos_r0["entry_px_15x"] = round(min(0.996, lim_px + 0.002), 5)
-                        self._open_shadow_position(
-                            r0_tid,
-                            f"R0MK_{q.get('market_id')}_{q.get('side')}",
-                            pos_r0,
-                            a_tok,
-                            a_bk.midpoint,
-                            now_ts,
-                        )
-                        del tr_r0["resting_quotes"][qk]
-                    continue
-
-                h_leg = dict(hedge_leg_raw)
-                h_tok = str(h_leg.get("token_id") or "")
-                h_bk = books.get(h_tok)
-                max_box_c = sf(q.get("max_box_cost_net"), sf(q.get("max_box_cost"), 0.985))
-                anchor_hit = (a_bk.best_ask <= lim_px + 1e-9)
-                if not anchor_hit:
-                    if h_bk is None or not h_bk.asks:
-                        _ur = tr_r0.setdefault("unfilled_reasons", {})
-                        _ur["HEDGE_BOOK_MISSING"] = int(_ur.get("HEDGE_BOOK_MISSING", 0)) + 1
-                        del tr_r0["resting_quotes"][qk]
-                        continue
-                    h_rate = sf(h_leg.get("fee_rate"), 0.0)
-                    h_exp = sf(h_leg.get("fee_exponent"), 1.0)
-                    h_eff_now, _ = compute_r0_buy_eff_px(
-                        h_bk.best_ask, fee_rate=h_rate, fee_exponent=h_exp, is_maker=False, cost_stress_mult=1.0
-                    )
-                    if lim_px + h_eff_now > max_box_c + 0.002:
-                        _ur = tr_r0.setdefault("unfilled_reasons", {})
-                        _ur["BOX_COST_EXCEEDED"] = int(_ur.get("BOX_COST_EXCEEDED", 0)) + 1
-                        del tr_r0["resting_quotes"][qk]
-                    continue
-
-                target_q = sf(q.get("shares"), 5.0)
-                h_sweep = None
-                if h_bk is not None and h_bk.asks:
-                    h_rate = sf(h_leg.get("fee_rate"), 0.0)
-                    h_exp = sf(h_leg.get("fee_exponent"), 1.0)
-                    h_sweep = simulate_l2_buy_exact_net_shares(
-                        h_bk,
-                        target_q,
-                        fee_rate=h_rate,
-                        fee_exponent=h_exp,
-                        max_price=0.995,
-                        latency_drift_cents=0.15,
-                    )
-                box_cap_fill = min(0.998, max_box_c + 0.002)
-                if (
-                    h_sweep is not None
-                    and h_sweep.filled
-                    and (lim_px + h_sweep.eff_px) <= box_cap_fill + 1e-9
-                    and (lim_px + 0.003 + h_sweep.eff_px_15x) < 1.0
-                ):
-                    box_px = round(lim_px + h_sweep.eff_px, 5)
-                    box_px_15x = round(lim_px + 0.003 + h_sweep.eff_px_15x, 5)
-                    spent_tot = round(target_q * lim_px + h_sweep.spent_usd, 4)
-                    pos_box = dict(q)
-                    pos_box["entry_px"] = box_px
-                    pos_box["entry_px_15x"] = box_px_15x
-                    pos_box["notional_usd"] = spent_tot
-                    pos_box["edge_bps"] = round((1.0 - box_px) * 10000.0, 1)
-                    legs_upd = [dict(lg) for lg in (q.get("legs") or [])]
-                    if len(legs_upd) >= 2:
-                        legs_upd[1]["entry_px"] = round(h_sweep.eff_px, 5)
-                        legs_upd[1]["entry_px_15x"] = round(h_sweep.eff_px_15x, 5)
-                        legs_upd[1]["vwap_px"] = round(h_sweep.vwap_px, 5)
-                        legs_upd[1]["gross_shares"] = round(h_sweep.gross_shares, 4)
-                        legs_upd[1]["spent_usd"] = round(h_sweep.spent_usd, 4)
-                        legs_upd[1]["fee_usd"] = round(h_sweep.fee_usd, 5)
-                        if isinstance(pos_box.get("hedge_leg"), dict):
-                            pos_box["hedge_leg"] = dict(legs_upd[1])
-                    pos_box["legs"] = legs_upd
-                    self._open_shadow_position(
-                        r0_tid,
-                        f"R0AB_{q.get('cluster_id')}_{q.get('market_id')}",
-                        pos_box,
-                        a_tok,
-                        a_bk.midpoint,
-                        now_ts,
-                    )
-                else:
-                    # Honest legged-execution unwind if hedge evaporated on the exact anchor-fill tick!
-                    unwind_bid = float(a_bk.best_bid) if a_bk.bids else max(0.01, lim_px - 0.03)
-                    pnl_u = round(target_q * (unwind_bid - lim_px), 4)
-                    pnl_u_15x = round(target_q * (max(0.0, unwind_bid - 0.005) - lim_px), 4)
-                    rec_u = dict(q)
-                    rec_u["entry_px"] = lim_px
-                    rec_u["exit_px"] = unwind_bid
-                    rec_u["notional_usd"] = round(target_q * lim_px, 4)
-                    rec_u["closed_ts"] = now_ts
-                    rec_u["closed_utc"] = _utc_iso(now_ts)
-                    rec_u["exit_reason"] = "R0_ANCHOR_UNHEDGED_UNWIND"
-                    rec_u["outcome"] = 1.0 if pnl_u >= 0.0 else 0.0
-                    rec_u["realized_pnl_usd"] = pnl_u
-                    rec_u["realized_pnl_15x_usd"] = pnl_u_15x
-                    tr_r0["closed_trades"].append(rec_u)
-                    self._record_event({"event": "R0_UNWIND", "ts": round(now_ts, 2), **rec_u})
-                del tr_r0["resting_quotes"][qk]
+        self._process_r0_resting_quotes(books, now_ts, trades_by_condition=r0_trades_by_condition)
 
         # 2. S1 In-Play Delay MM Markout Audit
         tr_s1 = self.state["tracks"]["S1_INPLAY_DELAY_MM"]
@@ -9489,7 +9883,17 @@ class BarbellShadowArena:
             q_rec["track_id"] = track_id
             q_rec["opened_ts"] = now_ts
             q_rec["opened_utc"] = _utc_iso(now_ts)
+            _lim_post = sf(q_rec.get("limit_px"), sf(q_rec.get("entry_px")))
+            _qa_post = compute_bid_queue_ahead_shares(bk, _lim_post)
+            if _qa_post is not None:
+                q_rec["queue_ahead_shares"] = _qa_post
+            if bk is not None:
+                if bk.bids:
+                    q_rec["initial_best_bid"] = round(float(bk.best_bid), 5)
+                if bk.asks:
+                    q_rec["initial_best_ask"] = round(float(bk.best_ask), 5)
             tr["resting_quotes"][qk] = q_rec
+            tr["last_activity_ts"] = round(max(sf(tr.get("last_activity_ts"), 0.0), float(now_ts)), 3)
             # PCL-091: Deduplicate `signals_seen` by `(cluster_id, market_id, side)` per UTC day so
             # 15m TTL expirations / 1c hedge-tick renewals do not artificially inflate R0 signal counts.
             day_utc = datetime.fromtimestamp(float(now_ts), tz=timezone.utc).strftime("%Y-%m-%d")
@@ -17344,6 +17748,7 @@ class BarbellShadowArena:
         kalshi_wave9_snap: Optional[Mapping[str, Sequence[Mapping[str, Any]]]] = None,
         iowa_cli_stats: Optional[Mapping[str, Mapping[str, Any]]] = None,
         wave9_gamma_events: Sequence[Mapping[str, Any]] = (),
+        r0_trades_by_condition: Optional[Mapping[str, Sequence[Mapping[str, Any]]]] = None,
     ) -> Dict[str, Any]:
         """Pure cycle processor (separated from network I/O so unit tests run 100% deterministically)."""
         meta_by_mid: Dict[str, Mapping[str, Any]] = {}
@@ -17489,6 +17894,7 @@ class BarbellShadowArena:
             t2b_fair_probs=t2b_fair_probs,
             espn_games=espn_games,
             meta_by_mid=meta_by_mid,
+            r0_trades_by_condition=r0_trades_by_condition,
         )
         settled_cnt = self._settle_open_positions(now_ts, meta_by_mid)
 
@@ -18796,6 +19202,7 @@ class BarbellShadowArena:
         should_stop: Optional[Callable[[], bool]] = None,
         http_timeout_cap_sec: float = 5.0,
         books_override: Optional[Mapping[str, L2BookSnapshot]] = None,
+        r0_trades_override: Optional[Mapping[str, Sequence[Mapping[str, Any]]]] = None,
     ) -> Dict[str, Any]:
         """
         PCL-095 / PCL-103 (`#1` Fast-Loop Live Decoupling): Sub-10s lightweight refresh strictly for the
@@ -19053,6 +19460,18 @@ class BarbellShadowArena:
                     if tv:
                         toks_req.append(tv)
             toks_uniq = list(dict.fromkeys(t for t in toks_req if t))[:650]
+            # PCL-112: Append active `R0` resting anchor+hedge tokens strictly AFTER the `650` promoted
+            # live token slice (<=40 extra tokens, never displacing a single live slot!) so 900s R0
+            # maker quotes are checked every ~45s instead of once per ~8-10m full cycle.
+            _r0_fast_toks, _r0_fast_conds = self._collect_r0_resting_tokens_and_conditions(
+                max_tokens=40, max_conditions=24
+            )
+            if _r0_fast_toks:
+                _live_tok_set = set(toks_uniq)
+                for _rt in _r0_fast_toks:
+                    if _rt not in _live_tok_set:
+                        toks_uniq.append(_rt)
+                        _live_tok_set.add(_rt)
             self._check_coop_stop(should_stop)
             eval_ts = time.time()
             fast_books = (
@@ -19071,6 +19490,27 @@ class BarbellShadowArena:
                     "elapsed_sec": round(time.monotonic() - t0, 2),
                     "rss_mib": measure_rss_mib(),
                 }
+
+            _r0_fast_stats = {"checked": 0, "fills": 0, "unwinds": 0, "expired": 0, "canceled": 0, "fill_sources": {}}
+            if _r0_fast_toks:
+                _r0_fast_trades: Optional[Mapping[str, Sequence[Mapping[str, Any]]]] = r0_trades_override
+                if _r0_fast_trades is None and books_override is None and _r0_fast_conds:
+                    _prev_ts, _prev_map = self._r0_trades_cache
+                    if (eval_ts - _prev_ts) >= 40.0 or any(c not in _prev_map for c in _r0_fast_conds):
+                        self._check_coop_stop(should_stop)
+                        _fetched_tr = fetch_clob_recent_trades_by_condition(
+                            _r0_fast_conds, chunk_size=4, limit_per_call=100, max_conditions=24, timeout=3.5
+                        )
+                        if _fetched_tr:
+                            self._r0_trades_cache = (eval_ts, _fetched_tr)
+                            _r0_fast_trades = _fetched_tr
+                        elif _prev_map:
+                            _r0_fast_trades = _prev_map
+                    else:
+                        _r0_fast_trades = _prev_map
+                _r0_fast_stats = self._process_r0_resting_quotes(
+                    fast_books, eval_ts, trades_by_condition=_r0_fast_trades
+                )
 
             der_snap = self._deribit_cache[1]
             eq_snap = self._equity_vol_cache[1]
@@ -19193,6 +19633,9 @@ class BarbellShadowArena:
                 "cycle": int(self.state.get("cycle_count", 0)),
                 "books_requested": len(toks_uniq),
                 "books_fetched": len(fast_books),
+                "r0_quotes_checked": int(_r0_fast_stats["checked"]),
+                "r0_fills": int(_r0_fast_stats["fills"]),
+                "r0_unwinds": int(_r0_fast_stats["unwinds"]),
                 "elapsed_sec": round(time.monotonic() - t0, 2),
                 "rss_mib": measure_rss_mib(),
             }
@@ -20338,6 +20781,22 @@ class BarbellShadowArena:
         # so multi-minute HTTP stalls can NEVER leak stale top-of-cycle `now_ts` into T2B or signals!
         eval_ts = time.time()
         self.state["feed_health"]["espn_age_sec"] = round(max(0.0, eval_ts - espn_fetched_ts), 2)
+        # PCL-112: Fetch bounded public `/v2/trades` tape ONLY for currently active `R0` resting quotes
+        _, _r0_cyc_conds = self._collect_r0_resting_tokens_and_conditions(max_tokens=40, max_conditions=24)
+        _r0_cyc_trades: Optional[Dict[str, List[Dict[str, Any]]]] = None
+        if _r0_cyc_conds:
+            _prev_rts, _prev_rmap = self._r0_trades_cache
+            if (eval_ts - _prev_rts) < 25.0 and all(c in _prev_rmap for c in _r0_cyc_conds):
+                _r0_cyc_trades = _prev_rmap
+            else:
+                _fetched_cyc = fetch_clob_recent_trades_by_condition(
+                    _r0_cyc_conds, chunk_size=4, limit_per_call=100, max_conditions=24, timeout=4.0
+                )
+                if _fetched_cyc:
+                    self._r0_trades_cache = (eval_ts, _fetched_cyc)
+                    _r0_cyc_trades = _fetched_cyc
+        self.state["feed_health"]["r0_tape_conditions"] = len(_r0_cyc_conds)
+        self.state["feed_health"]["r0_tape_rows"] = sum(len(v) for v in (_r0_cyc_trades or {}).values())
         res = self.run_cycle_with_data(
             now_ts=eval_ts,
             top_events=top_events,
@@ -20397,6 +20856,7 @@ class BarbellShadowArena:
             kalshi_wave9_snap=self._kalshi_wave9_cache[1],
             iowa_cli_stats=self._iowa_cli_cache[1],
             wave9_gamma_events=wave9_gamma_events,
+            r0_trades_by_condition=_r0_cyc_trades,
         )
         # PCL-095 / PCL-099: Save compact slim-market context for sub-10s `run_live_fast_refresh()` between full cycles,
         # pinning any active live-harvester open position ahead of pool slices & token caps so `fair_probs` stays <= 50s!
