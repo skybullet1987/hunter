@@ -7190,6 +7190,102 @@ def _pin_events_by_market_ids(
     return pinned + rest[:rem]
 
 
+_PINNED_ESPORTS_RE = re.compile(
+    r"\b(?:dota\s*2|dota|counter[\s-]?strike|cs2|cs:go|league\s+of\s+legends|valorant|esports?|call\s+of\s+duty|rocket\s+league|overwatch|rainbow\s+six|honor\s+of\s+kings|mobile\s+legends)\b"
+    r"|(?:^|[\s:/-])(?:lol|cs2|dota|cod|val):",
+    re.IGNORECASE,
+)
+_PINNED_ESPORTS_SLUG_RE = re.compile(
+    r"(?:^|[-_/])(?:dota2?|cs2|csgo|lol|valorant|cod|esports?|rl|ow)(?:[-_/0-9]|$)",
+    re.IGNORECASE,
+)
+_PINNED_MACRO_RE = re.compile(
+    r"\b(?:cpi|inflation|fed|fomc|federal\s+reserve|interest\s+rate|rate\s+cut|rate\s+hike|gdp|unemployment|nonfarm|payrolls?|recession|tariff|treasury|yield|pce|opec|election|presidential|senate|congress|supreme\s+court|white\s+house|trump|biden|harris|desantis|haley|coinbase|nasdaq|nyse)\b",
+    re.IGNORECASE,
+)
+_PINNED_SPORTS_RE = re.compile(
+    r"\b(?:nba|nfl|nhl|mlb|ncaa|ncaab|ncaaf|wnba|cfb|ufc|atp|wta|epl|mls|pga|lpga|nascar|formula\s*1|f1|premier\s+league|champions\s+league|la\s+liga|serie\s+a|bundesliga|ligue\s+1|tennis|soccer|basketball|baseball|hockey|football|golf|boxing|mma|total\s+sets|moneyline|handicap|over/under)\b"
+    r"|(?:^|\b)(?:spread|o/u)\s*:|\b(?:spread|totals?)\s*\(",
+    re.IGNORECASE,
+)
+_PINNED_VS_RE = re.compile(r"\bvs\.?(?=\s|$)", re.IGNORECASE)
+
+
+def _route_pinned_non_crypto_market(
+    rm: Mapping[str, Any],
+    *,
+    esports_events: List[Dict[str, Any]],
+    sports_events: List[Dict[str, Any]],
+    macro_events: List[Dict[str, Any]],
+    prop_markets: List[Dict[str, Any]],
+    esports_toks: List[str],
+    sports_toks: List[str],
+    macro_toks: List[str],
+    prop_toks: List[str],
+) -> str:
+    """
+    PCL-113: Routes non-crypto/non-equity pinned markets returned by `fetch_missing_live_pinned_markets`
+    into `esports_events`, `sports_events`, or `macro_events` + `prop_markets` (and appends deduplicated
+    CLOB tokens) using word-boundary patterns so low-volume live quotes/positions continue receiving
+    fresh `live_graduated_signals.jsonl` & `barbell_live_fair_probs.json` pricing without false positives.
+    """
+    mid = str(rm.get("id") or "").strip()
+    q_raw = str(rm.get("question") or "").strip()
+    yt, nt = extract_yes_no_tokens(rm)
+    raw_evs = rm.get("events")
+    ev_meta = raw_evs[0] if (isinstance(raw_evs, list) and raw_evs and isinstance(raw_evs[0], Mapping)) else {}
+    eid = str(ev_meta.get("id") or rm.get("event_id") or rm.get("_event_id") or mid).strip()
+    head_q = q_raw.split(" - ", 1)[0].strip()
+    synth_title = head_q if (" vs" in head_q.lower() or len(head_q) >= 8) else q_raw
+    ev_title = str(ev_meta.get("title") or synth_title or f"Pinned {mid}").strip()
+    ev_slug = str(ev_meta.get("slug") or rm.get("slug") or "").strip()
+    ev_obj: Dict[str, Any] = {
+        "id": eid,
+        "title": ev_title,
+        "slug": ev_slug,
+        "startDate": ev_meta.get("startDate") or rm.get("gameStartTime") or rm.get("startDate"),
+        "endDate": ev_meta.get("endDate") or rm.get("endDate"),
+        "markets": [dict(rm)],
+    }
+
+    def _merge_ev(target_evs: List[Dict[str, Any]]) -> None:
+        for idx, ex_ev in enumerate(target_evs):
+            if not isinstance(ex_ev, dict):
+                continue
+            ex_mkts = ex_ev.get("markets")
+            if isinstance(ex_mkts, list) and any(isinstance(em, Mapping) and str(em.get("id") or "") == mid for em in ex_mkts):
+                return
+            if str(ex_ev.get("id") or "") == eid and isinstance(ex_mkts, list):
+                ev_copy = dict(ex_ev)
+                ev_copy["markets"] = list(ex_mkts) + [dict(rm)]
+                target_evs[idx] = ev_copy
+                return
+        target_evs.append(ev_obj)
+
+    def _append_pair_unique(target_toks: List[str]) -> None:
+        if yt and nt:
+            if yt not in target_toks:
+                target_toks.append(yt)
+            if nt not in target_toks:
+                target_toks.append(nt)
+
+    if _PINNED_ESPORTS_RE.search(q_raw) or _PINNED_ESPORTS_SLUG_RE.search(ev_slug):
+        _merge_ev(esports_events)
+        _append_pair_unique(esports_toks)
+        return "ESPORTS"
+    _is_macro_q = bool(_PINNED_MACRO_RE.search(q_raw))
+    if bool(rm.get("sportsMarketType")) or _PINNED_SPORTS_RE.search(q_raw) or (not _is_macro_q and _PINNED_VS_RE.search(q_raw)):
+        _merge_ev(sports_events)
+        _append_pair_unique(sports_toks)
+        return "SPORTS"
+    _merge_ev(macro_events)
+    if not any(isinstance(pm, Mapping) and str(pm.get("id") or "") == mid for pm in prop_markets):
+        prop_markets.append(dict(rm))
+    _append_pair_unique(macro_toks)
+    _append_pair_unique(prop_toks)
+    return "MACRO"
+
+
 def _collect_pinned_market_tokens(
     *,
     markets: Sequence[Mapping[str, Any]] = (),
@@ -20597,6 +20693,31 @@ class BarbellShadowArena:
                         altcoin_markets.append(_rm)
                         if _ryt and _rnt:
                             alt_toks.extend([_ryt, _rnt])
+                    else:
+                        _rcat = _route_pinned_non_crypto_market(
+                            _rm,
+                            esports_events=esports_events,
+                            sports_events=sports_events,
+                            macro_events=macro_events,
+                            prop_markets=prop_markets,
+                            esports_toks=esports_toks,
+                            sports_toks=sports_toks,
+                            macro_toks=macro_toks,
+                            prop_toks=prop_toks,
+                        )
+                        if _rcat == "ESPORTS" and _ryt and _rnt:
+                            for _pt in (_ryt, _rnt):
+                                if _pt not in _fast_esports_toks:
+                                    _fast_esports_toks.append(_pt)
+                        elif _rcat == "MACRO":
+                            macro_prio = sorted(
+                                macro_events,
+                                key=lambda ev_m: (
+                                    0 if any(k in str(ev_m.get("title") or "").lower() for k in ("fed decision", "cpi", "unemployment")) else 1,
+                                    -len(ev_m.get("markets") or []),
+                                ),
+                            )
+                            _interleaved_props = _interleave_markets_by_type(prop_markets, now_ts=now_ts)
         _live_pinned_pair_toks = (
             _collect_pinned_market_tokens(
                 markets=(

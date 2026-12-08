@@ -42,6 +42,7 @@ from __future__ import annotations
 
 import asyncio
 from collections import OrderedDict
+from collections.abc import Mapping, Sequence
 from datetime import datetime, timezone
 import json
 import logging
@@ -50,7 +51,7 @@ from pathlib import Path
 import re
 import threading
 import time
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple, Union
+from typing import Any, Dict, List, Optional, Tuple, Union
 import urllib.request
 
 try:
@@ -70,6 +71,7 @@ from src.polymarket_research.r0_shadow_tournament_models import (
 from src.polymarket_research.sleeve_registry import (
     BARBELL_TRACK_TO_LIVE_SLEEVE,
     DIRECTIONAL_SLEEVE_TO_LIVE_SLEEVE,
+    GRADUATED_TOURNAMENT_SLEEVES,
     is_pure_r0_sleeve,
 )
 
@@ -2835,11 +2837,13 @@ def step_v14_graduated_tournament_orchestrator(
         is_market_busy_for_scaling,
     )
     from src.polymarket_research.stage_c_zero_loss_velocity import (
+        _build_scenario_wall_portfolio_snapshot,
         _collect_pledged_partner_token_ids,
         _compute_pretrade_scenario_wall_state,
+        _compute_scenario_wall_state_from_portfolio,
+        _evaluate_scenario_wall_from_state,
+        _scenario_wall_headroom_from_state,
         check_strict_pure_riskless_candidate_gate,
-        compute_pretrade_scenario_wall_headroom_usd,
-        evaluate_pretrade_correlated_scenario_wall,
         evaluate_r1_and_faml_daily_loss_breaker,
         resolve_non_r0_macro_factor_direction,
     )
@@ -4811,6 +4815,49 @@ def step_v14_graduated_tournament_orchestrator(
         )
 
         _step_ff_s_cache: Dict[Tuple[str, str, int], Optional[Dict[str, Any]]] = {}
+        _step_dlb_cache: Dict[Tuple[str, str, int, str, int, int], Optional[str]] = {}
+        _dlb_enabled_step = bool(v8_cfg.get("enable_r1_daily_loss_breaker", True))
+        _t5b_dom_iso_step = bool(v8_cfg.get("graduated_isolate_t5b_subdomain_breakers", False))
+        _sw_mut_gen = 0
+        _step_sw_snap_key: Optional[Tuple[int, int, int, int, int, int, float]] = None
+        _step_sw_snap: Optional[Dict[str, Any]] = None
+        _SW_CAND_KEYS: Tuple[str, ...] = (
+            "asset", "barrier_asset", "barrier_direction", "box_id", "box_type", "cluster_id",
+            "deterministic_clinch_verified", "direction", "dispute_risk", "espn_event_id",
+            "event_id", "factor_key", "game", "game_start_ts", "is_r0", "league", "leg_a_label",
+            "leg_a_side", "live_sleeve", "macro_direction", "macro_factor", "market_id", "n_legs",
+            "outcomes", "question", "r0_structure", "side", "sleeve", "sleeve_source", "sport",
+            "sport_tag", "strategy_id", "strike", "strike_hi", "strike_high", "strike_lo",
+            "strike_low", "sub_domain", "target_token", "title", "tour", "track_id", "trade_id",
+            "uma_status",
+        )
+        _step_sw_sig_cache: Dict[Tuple[Any, ...], Optional[Dict[str, Any]]] = {}
+
+        def _get_step_sw_state(slv_arg: str, cand_arg: Mapping[str, Any]) -> Optional[Dict[str, Any]]:
+            nonlocal _step_sw_snap_key, _step_sw_snap
+            _act_m = getattr(harvester, "active_positions", None) or {}
+            _pi_m = getattr(harvester, "pending_entry_intents", None) or {}
+            _pp_m = getattr(harvester, "_prepost_r1_reserved_usd", None) or {}
+            _lb_k = round(_sf(getattr(harvester, "live_bankroll", None), 0.0), 4)
+            skey = (len(_act_m), len(positions), len(_pi_m), len(quotes), len(_pp_m), _sw_mut_gen, _lb_k)
+            if skey != _step_sw_snap_key:
+                _step_sw_snap = _build_scenario_wall_portfolio_snapshot(harvester, v8_cfg, now_ts=now_f)
+                _step_sw_snap_key = skey
+                _step_sw_sig_cache.clear()
+            if _step_sw_snap is None:
+                return None
+            ck = (slv_arg,) + tuple(
+                (v if isinstance(v, (str, int, float, bool, type(None))) else repr(v))
+                for k in _SW_CAND_KEYS
+                for v in (cand_arg.get(k),)
+            )
+            if ck not in _step_sw_sig_cache:
+                _step_sw_sig_cache[ck] = _compute_scenario_wall_state_from_portfolio(
+                    _step_sw_snap,
+                    sleeve=slv_arg,
+                    candidate_box=cand_arg,
+                )
+            return _step_sw_sig_cache[ck]
         for sig in ordered_signals:
             src = str(sig.get("source") or "").strip().upper()
             tid = str(sig.get("track_id") or sig.get("strategy_id") or "").strip()
@@ -4877,17 +4924,39 @@ def step_v14_graduated_tournament_orchestrator(
                         "reason": str(_ff_pause.get("reason") or ""),
                     })
                     continue
-                brk_v = (
-                    evaluate_r1_and_faml_daily_loss_breaker(
+                if not _dlb_enabled_step:
+                    brk_v = None
+                elif live_slv in GRADUATED_TOURNAMENT_SLEEVES:
+                    _dlb_cand_box = {**dict(sig), "track_id": tid, "live_sleeve": live_slv}
+                    _dlb_sub_dom = (
+                        _classify_t5b_subengine_domain(_dlb_cand_box)
+                        if (_t5b_dom_iso_step and live_slv == "BARBELL_T5B_KALSHI_MACRO_MKR")
+                        else ""
+                    )
+                    _cp_list_dlb = getattr(harvester, "closed_positions", None) or ()
+                    _cp_tail_tid = str((_cp_list_dlb[-1] or {}).get("trade_id") or "") if (_cp_list_dlb and isinstance(_cp_list_dlb[-1], Mapping)) else ""
+                    _dlb_ck = (live_slv, _dlb_sub_dom, len(_cp_list_dlb), _cp_tail_tid, len(positions), _sw_mut_gen)
+                    if _dlb_ck not in _step_dlb_cache:
+                        _step_dlb_cache[_dlb_ck] = evaluate_r1_and_faml_daily_loss_breaker(
+                            harvester,
+                            v8_cfg,
+                            sleeve=live_slv,
+                            now_ts=now_f,
+                            include_open_risk=False,
+                            candidate_box=_dlb_cand_box,
+                        )
+                    brk_v = _step_dlb_cache[_dlb_ck]
+                    if brk_v is None:
+                        _dlb_sw_st = _get_step_sw_state(live_slv, _dlb_cand_box)
+                        brk_v = _evaluate_scenario_wall_from_state(_dlb_sw_st, candidate_notional_usd=0.0)
+                else:
+                    brk_v = evaluate_r1_and_faml_daily_loss_breaker(
                         harvester,
                         v8_cfg,
                         sleeve=live_slv,
                         now_ts=now_f,
                         candidate_box={**dict(sig), "track_id": tid, "live_sleeve": live_slv},
                     )
-                    if bool(v8_cfg.get("enable_r1_daily_loss_breaker", True))
-                    else None
-                )
                 if brk_v is not None:
                     _brk_log_ts = harvester.__dict__.setdefault("_grad_tourn_sw_log_ts", {})
                     _brk_lk = ("DAILY_BREAKER", str(live_slv), str(brk_v).split(":", 1)[0])
@@ -5274,6 +5343,7 @@ def step_v14_graduated_tournament_orchestrator(
                                 if _u_sell_lim > 0.0:
                                     _pos_s2_rec["target_exit_price"] = round(_u_sell_lim, 4)
                             positions[u_mid] = _pos_s2_rec
+                            _sw_mut_gen += 1
                             # PCL-069 (P0-2): Do NOT call ex.reserve_inventory on held unfilled YES shares
                             # (no resting SELL order exists — reserving permanently locks shares from ever selling!).
                         _v8_sync_harvester_collateral(harvester, ex, delta_dry_run=-_held_cost_tot)
@@ -5618,6 +5688,7 @@ def step_v14_graduated_tournament_orchestrator(
                     cost_la = round(_sf(getattr(r_la, "notional_usd", gross_a * ask_a)) + max(0.0, _sf(getattr(r_la, "fee_usd", 0.0))), 4)
                     cost_lb = round(_sf(getattr(r_lb, "notional_usd", gross_b * ask_b)) + max(0.0, _sf(getattr(r_lb, "fee_usd", 0.0))), 4)
                     box_id_r0 = f"GTRN_R0BX_{mid_a}_{mid_b}_{int(now_f)}"
+                    _sw_mut_gen += 1
                     positions[mid_a] = {
                         "slot_id": f"{box_id_r0}_A", "r0_box_id": box_id_r0, "is_r0_box_leg": True, "r0_partner_market_id": mid_b,
                         "entry_order_id": oid_la, "market_id": mid_a, "condition_id": cid_a,
@@ -5679,6 +5750,7 @@ def step_v14_graduated_tournament_orchestrator(
                         actions.append({"market_id": mid_a, "sleeve": live_slv, "action": "R0_BOX_LEG1_UNWOUND", "net_pnl_usd": round(_pnl_r0u, 4)})
                     else:
                         _rf_a = min(1.0, rem_a / max(1e-6, sh_a_got))
+                        _sw_mut_gen += 1
                         positions[mid_a] = {
                             "slot_id": f"GTRN_R0RESID_{mid_a}_{int(now_f)}", "entry_order_id": oid_la,
                             "market_id": mid_a, "condition_id": cid_a, "event_id": str(sig.get("event_id") or mid_a),
@@ -5793,6 +5865,7 @@ def step_v14_graduated_tournament_orchestrator(
                             ("NO", "NO", n_tok, n_sz, n_px_f, n_fee_f),
                         ):
                             if _s4_sh > 1e-4:
+                                _sw_mut_gen += 1
                                 positions[f"{mid}_S4A_{_s4_sfx}"] = {
                                     "slot_id": f"GTRN_S4A_HOLD_{_s4_sfx}_{mid}_{int(now_f)}",
                                     "market_id": mid, "condition_id": cid, "event_id": str(sig.get("event_id") or mid),
@@ -5886,6 +5959,7 @@ def step_v14_graduated_tournament_orchestrator(
                                 _ord_v_y = 3 if int(ex.get_token_order_version(y_tok)) == 3 else 2
                             except Exception:
                                 _ord_v_y = 2
+                        _sw_mut_gen += 1
                         positions[mid] = {
                             "slot_id": f"GTRN_S4A_RESID_{mid}_{int(now_f)}",
                             "entry_order_id": y_oid,
@@ -5932,20 +6006,14 @@ def step_v14_graduated_tournament_orchestrator(
             _mf_sig, _md_sig = resolve_non_r0_macro_factor_direction(_sig_cand_sw, fallback_id=mid)
             _sig_cand_sw["macro_factor"] = _mf_sig
             _sig_cand_sw["macro_direction"] = _md_sig
-            _sw_st_pre = _compute_pretrade_scenario_wall_state(
-                harvester, v8_cfg, sleeve=live_slv, candidate_box=_sig_cand_sw
-            )
+            _sw_st_pre = _get_step_sw_state(live_slv, _sig_cand_sw)
             if isinstance(_sw_st_pre, Mapping):
                 _fd_hr_pre = (float(_sw_st_pre["fd_cap"]) - float(_sw_st_pre["cur_fd"])) if float(_sw_st_pre["fd_cap"]) > 0.0 else float("inf")
                 _mf_hr_pre = (float(_sw_st_pre["mf_cap"]) - float(_sw_st_pre["cur_mf"])) if float(_sw_st_pre["mf_cap"]) > 0.0 else float("inf")
                 if min(_fd_hr_pre, _mf_hr_pre) < MIN_ORDER_NOTIONAL_USD:
-                    _sw_veto_pre = evaluate_pretrade_correlated_scenario_wall(
-                        harvester,
-                        v8_cfg,
-                        sleeve=live_slv,
-                        candidate_box=_sig_cand_sw,
+                    _sw_veto_pre = _evaluate_scenario_wall_from_state(
+                        _sw_st_pre,
                         candidate_notional_usd=MIN_ORDER_NOTIONAL_USD,
-                        now_ts=now_f,
                     )
                     _sw_r_pre = _sw_veto_pre or "SCENARIO_WALL_FACTOR_FULL"
                     if _should_log_scenario_wall_rejection(
@@ -6531,6 +6599,7 @@ def step_v14_graduated_tournament_orchestrator(
                         # PCL-069 (P0-2): Never pop victim quote on failed cancel unless confirmed fully matched!
                         if _ok_vp or (_v_orig_sh > 0.0 and _mc_vp >= _v_orig_sh - 0.05):
                             quotes.pop(_vmid_pick, None)
+                            _sw_mut_gen += 1
                             _record_cp_closed_oid(harvester, _void, now_f)
                             state_dirty = True
                             if _mc_vp >= 0.05:
@@ -6601,9 +6670,7 @@ def step_v14_graduated_tournament_orchestrator(
                                     cp_fc = cp_gt.available_free_collateral_usd(for_engine="GRADUATED_TOURNAMENT")
                                 if cp_fc is not None:
                                     free_collat = min(free_collat, max(0.0, float(cp_fc)))
-                            _sw_st_now = _compute_pretrade_scenario_wall_state(
-                                harvester, v8_cfg, sleeve=live_slv, candidate_box=_sig_cand_sw
-                            )
+                            _sw_st_now = _get_step_sw_state(live_slv, _sig_cand_sw)
                             _sw_tot_hr_now = (
                                 max(0.0, float(_sw_st_now["tot_cap"]) - float(_sw_st_now["tot_open"]))
                                 if isinstance(_sw_st_now, Mapping) and float(_sw_st_now["tot_cap"]) > 0.0
@@ -6645,13 +6712,8 @@ def step_v14_graduated_tournament_orchestrator(
             clip_usd = round(clip_usd, 2)
 
             # Final Cross-track Pre-Trade Correlated Scenario Wall clamp + hard veto
-            _sw_hr = compute_pretrade_scenario_wall_headroom_usd(
-                harvester,
-                v8_cfg,
-                sleeve=live_slv,
-                candidate_box=_sig_cand_sw,
-                now_ts=now_f,
-            )
+            _sw_st_post = _get_step_sw_state(live_slv, _sig_cand_sw)
+            _sw_hr = _scenario_wall_headroom_from_state(_sw_st_post)
             _ref_px_sw = lim_px if "MAKER" in exec_mode else live_ask
             if not (0.02 <= _ref_px_sw <= 0.995):
                 _ref_px_sw = 0.50
@@ -6676,13 +6738,9 @@ def step_v14_graduated_tournament_orchestrator(
                 continue
             if _sw_hr is not None and _sw_hr >= _min_fillable_sw:
                 clip_usd = round(min(clip_usd, float(_sw_hr)), 2)
-            _sw_veto_gt = evaluate_pretrade_correlated_scenario_wall(
-                harvester,
-                v8_cfg,
-                sleeve=live_slv,
-                candidate_box=_sig_cand_sw,
+            _sw_veto_gt = _evaluate_scenario_wall_from_state(
+                _sw_st_post,
                 candidate_notional_usd=clip_usd,
-                now_ts=now_f,
             )
             if _sw_veto_gt is not None:
                 if _should_log_scenario_wall_rejection(
@@ -6761,6 +6819,7 @@ def step_v14_graduated_tournament_orchestrator(
                     _eff_m_sh = _sf((m_res or {}).get("shares"), float(q_sh)) if isinstance(m_res, Mapping) else float(q_sh)
                     _def_drop_sub = 0.015 if tid == "T2B_SPORTS_SHARP_ANCHOR" else 0.020
                     _drop_lim_sub = min(0.10, max(0.005, _sf(sig.get("cancel_on_mid_drop"), _def_drop_sub)))
+                    _sw_mut_gen += 1
                     quotes[mid] = {
                         "order_id": oid,
                         "market_id": mid,
@@ -6907,6 +6966,7 @@ def step_v14_graduated_tournament_orchestrator(
                             if (_is_live_tkr_fill and not _tkr_bal_settled)
                             else "POSITION_CONFIRMED"
                         )
+                        _sw_mut_gen += 1
                         positions[mid] = {
                             "slot_id": f"GTRN_{mid}_{int(now_f)}",
                             "status": _init_tkr_status,

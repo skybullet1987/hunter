@@ -18,14 +18,16 @@ Implements 100% Zero-Loss (`RISKLESS_PAA`) Stage C upgrades with ZERO directiona
 
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
 from datetime import datetime, timezone
 from decimal import Decimal, ROUND_CEILING
+from functools import lru_cache
 import json
 import logging
 import math
 import re
 import time
-from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 logger = logging.getLogger("StageCZeroLossVelocity")
 
@@ -2615,6 +2617,17 @@ _FORECAST_WEATHER_Q_RE = re.compile(
 )
 
 
+@lru_cache(maxsize=64)
+def _utc_day_bounds_ts(day_str: str) -> Optional[Tuple[float, float]]:
+    if len(day_str) != 10:
+        return None
+    try:
+        start_ts = datetime.strptime(day_str, "%Y-%m-%d").replace(tzinfo=timezone.utc).timestamp()
+        return (start_ts, start_ts + 86400.0)
+    except ValueError:
+        return None
+
+
 def is_pre_pause_legacy_grad_tourn_record(
     rec: Mapping[str, Any],
     rb_cfg: Optional[Mapping[str, Any]],
@@ -2643,12 +2656,18 @@ def is_pre_pause_legacy_grad_tourn_record(
     if ent_ts <= 0.0:
         return False
     if require_prior_utc_day_for:
-        try:
-            ent_day = datetime.fromtimestamp(ent_ts, tz=timezone.utc).strftime("%Y-%m-%d")
-        except (OSError, OverflowError, ValueError):
-            return False
-        if not ent_day or ent_day >= str(require_prior_utc_day_for):
-            return False
+        req_day = str(require_prior_utc_day_for)
+        bounds = _utc_day_bounds_ts(req_day)
+        if bounds is not None:
+            if ent_ts >= bounds[0]:
+                return False
+        else:
+            try:
+                ent_day = datetime.fromtimestamp(ent_ts, tz=timezone.utc).strftime("%Y-%m-%d")
+            except (OSError, OverflowError, ValueError):
+                return False
+            if not ent_day or ent_day >= req_day:
+                return False
 
     slv_u = str(rec.get("sleeve") or rec.get("sleeve_source") or rec.get("live_sleeve") or "").strip().upper()
     tr_u = str(rec.get("track_id") or rec.get("strategy_id") or "").strip().upper()
@@ -3875,25 +3894,15 @@ def normalize_sports_scenario_wall_factor_direction(
     return norm_mf, f"AGAINST:{cy}"
 
 
-def _compute_pretrade_scenario_wall_state(
+def _build_scenario_wall_portfolio_snapshot(
     harvester: Any,
     rb_cfg: Optional[Mapping[str, Any]],
     *,
-    sleeve: str = "",
-    candidate_box: Optional[Mapping[str, Any]] = None,
-    barrier_asset: str = "",
-    barrier_direction: str = "",
     now_ts: Optional[float] = None,
 ) -> Optional[Dict[str, Any]]:
-    """Shared Pre-Trade Correlated Scenario Wall state & headroom calculator (single source of truth)."""
+    """Pre-computes open non-R0 portfolio exposure snapshot once per orchestrator step."""
     cfg = rb_cfg if isinstance(rb_cfg, Mapping) else {}
     now_f = float(time.time() if now_ts is None else now_ts)
-    cand = dict(candidate_box) if isinstance(candidate_box, Mapping) else {}
-    sl_eff = str(
-        sleeve or cand.get("live_sleeve") or cand.get("sleeve") or cand.get("sleeve_source") or ""
-    ).strip().upper()
-    if not _is_non_r0_scenario_wall_sleeve(sl_eff, cand):
-        return None
 
     nav_usd = max(
         _sf(getattr(harvester, "reconciled_nav_usd", None), 0.0),
@@ -3922,13 +3931,7 @@ def _compute_pretrade_scenario_wall_state(
     if fd_cap <= 0.0 and tot_cap <= 0.0 and mf_cap <= 0.0:
         return None
 
-    if barrier_asset and not cand.get("barrier_asset") and not cand.get("asset"):
-        cand["barrier_asset"] = barrier_asset
-    if barrier_direction and not cand.get("barrier_direction"):
-        cand["barrier_direction"] = barrier_direction
-    if sl_eff and not cand.get("live_sleeve") and not cand.get("sleeve"):
-        cand["live_sleeve"] = sl_eff
-
+    deferred_prepost: List[Tuple[Optional[Mapping[str, Any]], float, str]] = []
     by_fd: Dict[Tuple[str, str], float] = {}
     by_factor: Dict[str, float] = {}
     unknown_by_factor: Dict[str, float] = {}
@@ -4033,31 +4036,30 @@ def _compute_pretrade_scenario_wall_state(
                 continue
             pp_sl = str(prepost_sl_map.get(pp_id) or "").strip().upper() if isinstance(prepost_sl_map, Mapping) else ""
             pp_meta = prepost_meta_map.get(pp_id) if isinstance(prepost_meta_map, Mapping) else None
+            pp_meta_m = pp_meta if isinstance(pp_meta, Mapping) else None
             if not pp_sl and any(tag in str(pp_id).upper() for tag in ("B2", "SP2", "S2", "LP2A", "DOMB", "GTRN")):
-                pp_sl = sl_eff
-            if _is_non_r0_scenario_wall_sleeve(pp_sl, pp_meta if isinstance(pp_meta, Mapping) else None):
-                _accum_exposure(pp_meta if isinstance(pp_meta, Mapping) else None, pp_usd, str(pp_id), tot_weight=1.0)
+                u_dp = max(0.0, _sf(pp_usd, 0.0))
+                if u_dp > 1e-9:
+                    deferred_prepost.append((pp_meta_m, u_dp, str(pp_id)))
+            elif _is_non_r0_scenario_wall_sleeve(pp_sl, pp_meta_m):
+                _accum_exposure(pp_meta_m, pp_usd, str(pp_id), tot_weight=1.0)
 
-    cand_base_mf, cand_base_md = resolve_non_r0_macro_factor_direction(cand)
-
-    # Event-scoped team-side context across all open positions, resting quotes, and candidate
-    # so opposite-signed spreads (`Cavaliers (-3.5) NO` vs `Magic (-2.5) YES`) & moneylines
-    # unify under the exact team backed (`TEAM:MAGIC`), while game totals isolate (`TOTAL:OVER`).
     sports_raw_teams: Dict[str, List[str]] = {}
-    for _rec_e, _, _bmf_e, _ in raw_entries:
+    sports_raw_team_sets: Dict[str, frozenset[str]] = {}
+    sports_entries_by_cmf: Dict[str, List[Tuple[Optional[Mapping[str, Any]], float, str, str]]] = {}
+    for _rec_e, _u_e, _bmf_e, _bmd_e in raw_entries:
         _cmf_e = _canonical_sports_macro_factor(_bmf_e)
-        if _cmf_e.startswith("SPORTS:") and isinstance(_rec_e, Mapping):
-            _, _, _, _mt_e = _parse_sports_market_teams_and_kind(_rec_e)
-            if _mt_e:
-                sports_raw_teams.setdefault(_cmf_e, []).extend(_mt_e)
-    _cand_cmf = _canonical_sports_macro_factor(cand_base_mf)
-    if _cand_cmf.startswith("SPORTS:"):
-        _, _, _, _mt_c = _parse_sports_market_teams_and_kind(cand)
-        if _mt_c:
-            sports_raw_teams.setdefault(_cand_cmf, []).extend(_mt_c)
+        if _cmf_e.startswith("SPORTS:"):
+            sports_entries_by_cmf.setdefault(_cmf_e, []).append((_rec_e, _u_e, _bmf_e, _bmd_e))
+            if isinstance(_rec_e, Mapping):
+                _, _, _, _mt_e = _parse_sports_market_teams_and_kind(_rec_e)
+                if _mt_e:
+                    sports_raw_teams.setdefault(_cmf_e, []).extend(_mt_e)
     sports_team_ctxs: Dict[str, Tuple[Dict[str, str], Tuple[str, ...]]] = {
         _k: _build_sports_event_team_alias_map(_v) for _k, _v in sports_raw_teams.items()
     }
+    for _k_st, _v_st in sports_raw_teams.items():
+        sports_raw_team_sets[_k_st] = frozenset(_v_st)
 
     for _rec_e, _u_e, _bmf_e, _bmd_e in raw_entries:
         _cmf_e = _canonical_sports_macro_factor(_bmf_e)
@@ -4070,25 +4072,165 @@ def _compute_pretrade_scenario_wall_state(
         else:
             by_fd[(mf_n, md_n)] = by_fd.get((mf_n, md_n), 0.0) + _u_e
 
-    cand_mf, cand_md = normalize_sports_scenario_wall_factor_direction(
-        cand, cand_base_mf, cand_base_md, sports_team_ctxs.get(_cand_cmf)
-    )
-    _unk_u = unknown_by_factor.get(cand_mf, 0.0)
-    if cand_md == "UNKNOWN":
-        _dir_vals = [v for (f_k, d_k), v in by_fd.items() if f_k == cand_mf and d_k != "RANGE"]
-        cur_fd = (max(_dir_vals) if _dir_vals else 0.0) + _unk_u
-    elif cand_md == "RANGE":
-        cur_fd = by_fd.get((cand_mf, "RANGE"), 0.0)
+    return {
+        "fd_cap": fd_cap,
+        "tot_cap": tot_cap,
+        "mf_cap": mf_cap,
+        "range_fd_cap": range_fd_cap,
+        "range_mf_mult": max(1.0, _sf(cfg.get("non_r0_range_macro_factor_mult"), 2.0)),
+        "tot_open": tot_open,
+        "raw_entries": raw_entries,
+        "deferred_prepost": deferred_prepost,
+        "sports_raw_teams": sports_raw_teams,
+        "sports_raw_team_sets": sports_raw_team_sets,
+        "sports_entries_by_cmf": sports_entries_by_cmf,
+        "sports_team_ctxs": sports_team_ctxs,
+        "by_fd": by_fd,
+        "by_factor": by_factor,
+        "unknown_by_factor": unknown_by_factor,
+    }
+
+
+def _compute_scenario_wall_state_from_portfolio(
+    snapshot: Optional[Mapping[str, Any]],
+    *,
+    sleeve: str = "",
+    candidate_box: Optional[Mapping[str, Any]] = None,
+    barrier_asset: str = "",
+    barrier_direction: str = "",
+) -> Optional[Dict[str, Any]]:
+    """Evaluates candidate Scenario Wall state in O(1) against a pre-built portfolio snapshot."""
+    if not isinstance(snapshot, Mapping):
+        return None
+    cand = dict(candidate_box) if isinstance(candidate_box, Mapping) else {}
+    sl_eff = str(
+        sleeve or cand.get("live_sleeve") or cand.get("sleeve") or cand.get("sleeve_source") or ""
+    ).strip().upper()
+    if not _is_non_r0_scenario_wall_sleeve(sl_eff, cand):
+        return None
+    if barrier_asset and not cand.get("barrier_asset") and not cand.get("asset"):
+        cand["barrier_asset"] = barrier_asset
+    if barrier_direction and not cand.get("barrier_direction"):
+        cand["barrier_direction"] = barrier_direction
+    if sl_eff and not cand.get("live_sleeve") and not cand.get("sleeve"):
+        cand["live_sleeve"] = sl_eff
+
+    fd_cap = float(snapshot["fd_cap"])
+    tot_cap = float(snapshot["tot_cap"])
+    mf_cap = float(snapshot["mf_cap"])
+    range_fd_cap = float(snapshot["range_fd_cap"])
+    tot_open = float(snapshot["tot_open"])
+
+    cand_base_mf, cand_base_md = resolve_non_r0_macro_factor_direction(cand)
+    _cand_cmf = _canonical_sports_macro_factor(cand_base_mf)
+    _mt_c: Tuple[str, ...] = ()
+    if _cand_cmf.startswith("SPORTS:"):
+        _, _, _, _mt_c = _parse_sports_market_teams_and_kind(cand)
+
+    deferred_pp = snapshot["deferred_prepost"]
+    existing_sets = snapshot["sports_raw_team_sets"]
+    cand_adds_teams = bool(_mt_c and not (frozenset(_mt_c) <= existing_sets.get(_cand_cmf, frozenset())))
+
+    if not deferred_pp:
+        by_fd = snapshot["by_fd"]
+        by_factor = snapshot["by_factor"]
+        unknown_by_factor = snapshot["unknown_by_factor"]
+        if cand_adds_teams:
+            ext_teams = list(snapshot["sports_raw_teams"].get(_cand_cmf, ()))
+            ext_teams.extend(_mt_c)
+            cand_ctx = _build_sports_event_team_alias_map(ext_teams)
+            # Re-normalize only entries within this single sports event factor; all others are invariant
+            local_fd: Dict[Tuple[str, str], float] = {}
+            local_mf_sum = 0.0
+            local_unk_sum = 0.0
+            for _rec_e, _u_e, _bmf_e, _bmd_e in snapshot["sports_entries_by_cmf"].get(_cand_cmf, ()):
+                mf_n, md_n = normalize_sports_scenario_wall_factor_direction(_rec_e, _bmf_e, _bmd_e, cand_ctx)
+                if mf_n == cand_base_mf or mf_n == _cand_cmf:
+                    local_mf_sum += _u_e
+                    if md_n == "UNKNOWN":
+                        local_unk_sum += _u_e
+                    else:
+                        local_fd[(mf_n, md_n)] = local_fd.get((mf_n, md_n), 0.0) + _u_e
+            cand_mf, cand_md = normalize_sports_scenario_wall_factor_direction(cand, cand_base_mf, cand_base_md, cand_ctx)
+            # Check if candidate normalized to same canonical sports factor
+            _unk_u = local_unk_sum if cand_mf == _cand_cmf else unknown_by_factor.get(cand_mf, 0.0)
+            if cand_mf == _cand_cmf:
+                if cand_md == "UNKNOWN":
+                    _dir_vals = [v for (f_k, d_k), v in local_fd.items() if f_k == cand_mf and d_k != "RANGE"]
+                    cur_fd = (max(_dir_vals) if _dir_vals else 0.0) + _unk_u
+                elif cand_md == "RANGE":
+                    cur_fd = local_fd.get((cand_mf, "RANGE"), 0.0)
+                else:
+                    cur_fd = local_fd.get((cand_mf, cand_md), 0.0) + _unk_u
+                cur_mf = local_mf_sum
+                has_range = local_fd.get((cand_mf, "RANGE"), 0.0) > 1e-9
+            else:
+                _unk_u = unknown_by_factor.get(cand_mf, 0.0)
+                if cand_md == "UNKNOWN":
+                    _dir_vals = [v for (f_k, d_k), v in by_fd.items() if f_k == cand_mf and d_k != "RANGE"]
+                    cur_fd = (max(_dir_vals) if _dir_vals else 0.0) + _unk_u
+                elif cand_md == "RANGE":
+                    cur_fd = by_fd.get((cand_mf, "RANGE"), 0.0)
+                else:
+                    cur_fd = by_fd.get((cand_mf, cand_md), 0.0) + _unk_u
+                cur_mf = by_factor.get(cand_mf, 0.0)
+                has_range = by_fd.get((cand_mf, "RANGE"), 0.0) > 1e-9
+        else:
+            cand_ctx = snapshot["sports_team_ctxs"].get(_cand_cmf) if _cand_cmf.startswith("SPORTS:") else None
+            cand_mf, cand_md = normalize_sports_scenario_wall_factor_direction(cand, cand_base_mf, cand_base_md, cand_ctx)
+            _unk_u = unknown_by_factor.get(cand_mf, 0.0)
+            if cand_md == "UNKNOWN":
+                _dir_vals = [v for (f_k, d_k), v in by_fd.items() if f_k == cand_mf and d_k != "RANGE"]
+                cur_fd = (max(_dir_vals) if _dir_vals else 0.0) + _unk_u
+            elif cand_md == "RANGE":
+                cur_fd = by_fd.get((cand_mf, "RANGE"), 0.0)
+            else:
+                cur_fd = by_fd.get((cand_mf, cand_md), 0.0) + _unk_u
+            cur_mf = by_factor.get(cand_mf, 0.0)
+            has_range = by_fd.get((cand_mf, "RANGE"), 0.0) > 1e-9
     else:
-        cur_fd = by_fd.get((cand_mf, cand_md), 0.0) + _unk_u
-    cur_mf = by_factor.get(cand_mf, 0.0)
+        raw_all = list(snapshot["raw_entries"])
+        sports_teams_mut: Dict[str, List[str]] = {k: list(v) for k, v in snapshot["sports_raw_teams"].items()}
+        for pp_meta_m, u_dp, pp_id_s in deferred_pp:
+            if _is_non_r0_scenario_wall_sleeve(sl_eff, pp_meta_m):
+                tot_open += u_dp
+                mf_dp, md_dp = resolve_non_r0_macro_factor_direction(pp_meta_m, fallback_id=pp_id_s)
+                raw_all.append((pp_meta_m, u_dp, mf_dp, md_dp))
+                _cmf_dp = _canonical_sports_macro_factor(mf_dp)
+                if _cmf_dp.startswith("SPORTS:") and isinstance(pp_meta_m, Mapping):
+                    _, _, _, _mt_dp = _parse_sports_market_teams_and_kind(pp_meta_m)
+                    if _mt_dp:
+                        sports_teams_mut.setdefault(_cmf_dp, []).extend(_mt_dp)
+        if _mt_c:
+            sports_teams_mut.setdefault(_cand_cmf, []).extend(_mt_c)
+        st_ctxs = {_k: _build_sports_event_team_alias_map(_v) for _k, _v in sports_teams_mut.items()}
+        by_fd_mut: Dict[Tuple[str, str], float] = {}
+        by_factor_mut: Dict[str, float] = {}
+        unk_mut: Dict[str, float] = {}
+        for _rec_e, _u_e, _bmf_e, _bmd_e in raw_all:
+            _cmf_e = _canonical_sports_macro_factor(_bmf_e)
+            mf_n, md_n = normalize_sports_scenario_wall_factor_direction(_rec_e, _bmf_e, _bmd_e, st_ctxs.get(_cmf_e))
+            by_factor_mut[mf_n] = by_factor_mut.get(mf_n, 0.0) + _u_e
+            if md_n == "UNKNOWN":
+                unk_mut[mf_n] = unk_mut.get(mf_n, 0.0) + _u_e
+            else:
+                by_fd_mut[(mf_n, md_n)] = by_fd_mut.get((mf_n, md_n), 0.0) + _u_e
+        cand_mf, cand_md = normalize_sports_scenario_wall_factor_direction(cand, cand_base_mf, cand_base_md, st_ctxs.get(_cand_cmf))
+        _unk_u = unk_mut.get(cand_mf, 0.0)
+        if cand_md == "UNKNOWN":
+            _dir_vals = [v for (f_k, d_k), v in by_fd_mut.items() if f_k == cand_mf and d_k != "RANGE"]
+            cur_fd = (max(_dir_vals) if _dir_vals else 0.0) + _unk_u
+        elif cand_md == "RANGE":
+            cur_fd = by_fd_mut.get((cand_mf, "RANGE"), 0.0)
+        else:
+            cur_fd = by_fd_mut.get((cand_mf, cand_md), 0.0) + _unk_u
+        cur_mf = by_factor_mut.get(cand_mf, 0.0)
+        has_range = by_fd_mut.get((cand_mf, "RANGE"), 0.0) > 1e-9
+
     eff_fd_cap = range_fd_cap if (cand_md == "RANGE" and range_fd_cap > 0.0) else fd_cap
     eff_mf_cap = mf_cap
-    if eff_mf_cap <= 0.0 and fd_cap > 0.0 and (
-        cand_md == "RANGE" or by_fd.get((cand_mf, "RANGE"), 0.0) > 1e-9
-    ):
-        _range_mf_mult = max(1.0, _sf(cfg.get("non_r0_range_macro_factor_mult"), 2.0))
-        eff_mf_cap = round(_range_mf_mult * fd_cap, 2)
+    if eff_mf_cap <= 0.0 and fd_cap > 0.0 and (cand_md == "RANGE" or has_range):
+        eff_mf_cap = round(float(snapshot["range_mf_mult"]) * fd_cap, 2)
     return {
         "cand_mf": cand_mf,
         "cand_md": cand_md,
@@ -4101,6 +4243,82 @@ def _compute_pretrade_scenario_wall_state(
         "tot_cap": tot_cap,
         "tot_open": tot_open,
     }
+
+
+def _compute_pretrade_scenario_wall_state(
+    harvester: Any,
+    rb_cfg: Optional[Mapping[str, Any]],
+    *,
+    sleeve: str = "",
+    candidate_box: Optional[Mapping[str, Any]] = None,
+    barrier_asset: str = "",
+    barrier_direction: str = "",
+    now_ts: Optional[float] = None,
+) -> Optional[Dict[str, Any]]:
+    """Shared Pre-Trade Correlated Scenario Wall state & headroom calculator (single source of truth)."""
+    cand = candidate_box if isinstance(candidate_box, Mapping) else {}
+    sl_eff = str(
+        sleeve or cand.get("live_sleeve") or cand.get("sleeve") or cand.get("sleeve_source") or ""
+    ).strip().upper()
+    if not _is_non_r0_scenario_wall_sleeve(sl_eff, cand):
+        return None
+    snap = _build_scenario_wall_portfolio_snapshot(harvester, rb_cfg, now_ts=now_ts)
+    if snap is None:
+        return None
+    return _compute_scenario_wall_state_from_portfolio(
+        snap,
+        sleeve=sleeve,
+        candidate_box=candidate_box,
+        barrier_asset=barrier_asset,
+        barrier_direction=barrier_direction,
+    )
+
+
+def _scenario_wall_headroom_from_state(st: Optional[Mapping[str, Any]]) -> Optional[float]:
+    if st is None:
+        return None
+    caps: List[float] = []
+    if st["fd_cap"] > 0.0:
+        caps.append(max(0.0, float(st["fd_cap"]) - float(st["cur_fd"])))
+    if st["mf_cap"] > 0.0:
+        caps.append(max(0.0, float(st["mf_cap"]) - float(st["cur_mf"])))
+    if st["tot_cap"] > 0.0:
+        caps.append(max(0.0, float(st["tot_cap"]) - float(st["tot_open"])))
+    if not caps:
+        return None
+    return round(min(caps), 2)
+
+
+def _evaluate_scenario_wall_from_state(
+    st: Optional[Mapping[str, Any]],
+    candidate_notional_usd: float = 0.0,
+) -> Optional[str]:
+    if st is None:
+        return None
+    add_u = max(0.0, _sf(candidate_notional_usd, 0.0))
+    tot_open = float(st["tot_open"])
+    cand_mf = str(st["cand_mf"])
+    cand_md = str(st["cand_md"])
+    fd_cap = float(st["fd_cap"])
+    mf_cap = float(st["mf_cap"])
+    tot_cap = float(st["tot_cap"])
+
+    if fd_cap > 0.0 and (add_u > 0.0 or tot_open > 0.0):
+        proj_fd = float(st["cur_fd"]) + add_u
+        if proj_fd > fd_cap + 1e-9:
+            return f"SCENARIO_WALL_FACTOR_DIRECTION_CAP:{cand_mf}:{cand_md}:proj={proj_fd:.2f}/cap={fd_cap:.2f}"
+
+    if mf_cap > 0.0 and (add_u > 0.0 or tot_open > 0.0):
+        proj_mf = float(st["cur_mf"]) + add_u
+        if proj_mf > mf_cap + 1e-9:
+            return f"SCENARIO_WALL_MACRO_FACTOR_CAP:{cand_mf}:proj={proj_mf:.2f}/cap={mf_cap:.2f}"
+
+    if tot_cap > 0.0 and (add_u > 0.0 or tot_open > 0.0):
+        proj_tot = tot_open + add_u
+        if proj_tot > tot_cap + 1e-9:
+            return f"SCENARIO_WALL_TOTAL_NON_R0_CAP:proj={proj_tot:.2f}/cap={tot_cap:.2f}"
+
+    return None
 
 
 def compute_pretrade_scenario_wall_headroom_usd(
@@ -4127,18 +4345,7 @@ def compute_pretrade_scenario_wall_headroom_usd(
         barrier_direction=barrier_direction,
         now_ts=now_ts,
     )
-    if st is None:
-        return None
-    caps: List[float] = []
-    if st["fd_cap"] > 0.0:
-        caps.append(max(0.0, float(st["fd_cap"]) - float(st["cur_fd"])))
-    if st["mf_cap"] > 0.0:
-        caps.append(max(0.0, float(st["mf_cap"]) - float(st["cur_mf"])))
-    if st["tot_cap"] > 0.0:
-        caps.append(max(0.0, float(st["tot_cap"]) - float(st["tot_open"])))
-    if not caps:
-        return None
-    return round(min(caps), 2)
+    return _scenario_wall_headroom_from_state(st)
 
 
 def evaluate_pretrade_correlated_scenario_wall(
@@ -4169,33 +4376,7 @@ def evaluate_pretrade_correlated_scenario_wall(
         barrier_direction=barrier_direction,
         now_ts=now_ts,
     )
-    if st is None:
-        return None
-
-    add_u = max(0.0, _sf(candidate_notional_usd, 0.0))
-    tot_open = float(st["tot_open"])
-    cand_mf = str(st["cand_mf"])
-    cand_md = str(st["cand_md"])
-    fd_cap = float(st["fd_cap"])
-    mf_cap = float(st["mf_cap"])
-    tot_cap = float(st["tot_cap"])
-
-    if fd_cap > 0.0 and (add_u > 0.0 or tot_open > 0.0):
-        proj_fd = float(st["cur_fd"]) + add_u
-        if proj_fd > fd_cap + 1e-9:
-            return f"SCENARIO_WALL_FACTOR_DIRECTION_CAP:{cand_mf}:{cand_md}:proj={proj_fd:.2f}/cap={fd_cap:.2f}"
-
-    if mf_cap > 0.0 and (add_u > 0.0 or tot_open > 0.0):
-        proj_mf = float(st["cur_mf"]) + add_u
-        if proj_mf > mf_cap + 1e-9:
-            return f"SCENARIO_WALL_MACRO_FACTOR_CAP:{cand_mf}:proj={proj_mf:.2f}/cap={mf_cap:.2f}"
-
-    if tot_cap > 0.0 and (add_u > 0.0 or tot_open > 0.0):
-        proj_tot = tot_open + add_u
-        if proj_tot > tot_cap + 1e-9:
-            return f"SCENARIO_WALL_TOTAL_NON_R0_CAP:proj={proj_tot:.2f}/cap={tot_cap:.2f}"
-
-    return None
+    return _evaluate_scenario_wall_from_state(st, candidate_notional_usd=candidate_notional_usd)
 
 
 def compute_open_b2_direction_exposures(
@@ -4475,6 +4656,7 @@ def evaluate_r1_and_faml_daily_loss_breaker(
             _cand_t5b_dom = _classify_t5b_fn(candidate_box)
         except Exception:
             _isolate_t5b_dom = False
+    _today_bounds = _utc_day_bounds_ts(today_utc)
     for cp in (getattr(harvester, "closed_positions", None) or ()):
         if not isinstance(cp, Mapping):
             continue
@@ -4488,6 +4670,21 @@ def evaluate_r1_and_faml_daily_loss_breaker(
             or ("notional_usd" in cp and cp.get("notional_usd") is not None and _sf(cp.get("notional_usd"), 0.0) <= 0.01)
         ):
             continue
+        if _today_bounds is not None:
+            _num_ts = 0.0
+            for _tk_cp in ("exit_ts", "closed_at_ts", "closed_ts", "settled_ts", "entry_ts"):
+                _tv_cp = _sf(cp.get(_tk_cp), 0.0)
+                if _tv_cp > 1_000_000_000.0:
+                    _num_ts = _tv_cp
+                    break
+            if _num_ts > 1_000_000_000.0:
+                if not (_today_bounds[0] <= _num_ts < _today_bounds[1]):
+                    continue
+            elif _closed_record_utc_date_and_ts(cp)[0] != today_utc:
+                continue
+        else:
+            if _closed_record_utc_date_and_ts(cp)[0] != today_utc:
+                continue
         rst_ts = _sf(rst_map.get(cp_sl), 0.0)
         ent_ts = _sf(cp.get("entry_ts"), 0.0)
         if rst_ts > 0.0 and 0.0 < ent_ts < rst_ts:
@@ -4499,9 +4696,6 @@ def evaluate_r1_and_faml_daily_loss_breaker(
             require_prior_utc_day_for=today_utc,
             requesting_sleeve=sl_u,
         ):
-            continue
-        rec_day, _ = _closed_record_utc_date_and_ts(cp)
-        if rec_day != today_utc:
             continue
         pnl = _sf(cp.get("net_pnl_usd"), 0.0)
         daily_net_pnl += pnl

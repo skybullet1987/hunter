@@ -1,6 +1,6 @@
 # DOMINUS — Factual Blockers, Dependencies & Authorization Gates (`BLOCKERS_AND_DEPENDENCIES.md`)
 
-**Last Verified UTC:** `2026-12-08T14:39:02.022097+00:00`
+**Last Verified UTC:** `2026-12-08T20:55:00.908677+00:00`
 
 ---
 
@@ -12,7 +12,7 @@
 
 ## 2. Live Production Deployment & Relayer V2 Quota Status (`OPT-001`..`OPT-005` Active)
 - **Factual State:** Validated `v10.0` R0 bundle (`PCL-001`..`PCL-010`, persistent `45/100` Relayer V2 quota governor, atomic multi-condition redemption/merge batching `OPT-001`, 10s open-orders cache heartbeat `OPT-004`, `SCALE` depth-adaptive R0 clip sizer `OPT-005`, and GTC zero-`taking_amount` phantom-loss self-healer `PCL-009`) — validated locally (`PermissionGate == (True, [])`); verify live parity via `deploy_polymarket_live.py --check`.
-- **Relayer V2 Daily Quota Usage:** `0/100` Builder `/submit` calls used today (`45/100` entry cap preserving a `55-tx` daily exit reserve). Earlier Nov 16 `LP2A_LIVE_6367372_1794799546` lockup resolved cleanly at `$0.00` loss.
+- **Relayer V2 Daily Quota Usage:** `1/100` Builder `/submit` calls used today (`45/100` entry cap preserving a `55-tx` daily exit reserve). Earlier Nov 16 `LP2A_LIVE_6367372_1794799546` lockup resolved cleanly at `$0.00` loss.
 
 ## 3. Optional Root PID-1 Supervisor Timer on `kraken-finland`
 - **Factual State:** All 8 user-level PAA systemd timers (`polymarket-paa-monitor.timer`, `polymarket-paa-supervisor.timer`, `polymarket-paa-director.timer`, `polymarket-paa-6h-eval.timer`, etc.) are **`active`**, whereas `/etc/systemd/system/paa-system-supervisor.timer` (optional root PID-1 fallback) is currently `inactive` (`sudo systemctl enable --now paa-system-supervisor.timer` if root-level dual supervision is desired).

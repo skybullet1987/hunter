@@ -533,6 +533,7 @@ DEPLOY_MANIFEST: Tuple[str, ...] = (
     "tests/test_pcl108_inv_comp_merge_and_gtrn_pledge_guard.py",
     "tests/test_pcl109_wave9_pinnacle_kalshi_cli_meta_and_clv.py",
     "tests/test_pcl112_r0_intracycle_fill_and_silence_ttl.py",
+    "tests/test_pcl113_hotpath_cpu_and_pinned_noncrypto_hydration.py",
 )
 
 # v13.0 Tier-0 local Windows/dev deployed-model comprehensive QA gate (62+ suites).
@@ -634,6 +635,7 @@ LOCAL_DEPLOYED_MODELS_QA_GATE: Tuple[str, ...] = (
     "tests/test_pcl108_inv_comp_merge_and_gtrn_pledge_guard.py",
     "tests/test_pcl109_wave9_pinnacle_kalshi_cli_meta_and_clv.py",
     "tests/test_pcl112_r0_intracycle_fill_and_silence_ttl.py",
+    "tests/test_pcl113_hotpath_cpu_and_pinned_noncrypto_hydration.py",
 )
 
 REMOTE_PYTEST_GATE: Tuple[str, ...] = tuple(

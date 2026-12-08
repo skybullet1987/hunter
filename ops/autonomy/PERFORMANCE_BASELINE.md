@@ -1,7 +1,7 @@
 # DOMINUS — Authoritative Performance Baseline & Live-vs-Shadow Ledger (`PERFORMANCE_BASELINE.md`)
 
 **Baseline Established UTC:** `2026-11-16T11:13:13.991170+00:00` (Git `419d152`)  
-**Latest Measurement UTC:** `2026-12-08T14:38:59.604302+00:00` (`remote_kraken_finland`)
+**Latest Measurement UTC:** `2026-12-08T20:54:58.825153+00:00` (`remote_kraken_finland`)
 
 > [!IMPORTANT]
 > Simulated and shadow benchmarks (`is_real_money = False`) are strictly segregated from realized on-chain `pUSD` performance and may NEVER be reported as realized profit.
@@ -12,12 +12,12 @@
 
 | Metric | Baseline Value | Latest Measured Value | Delta |
 | :--- | :---: | :---: | :---: |
-| **Total Reconciled Book Equity (`USD`)** | `$264.023528` | `$182.296396` | `$-81.727132` |
-| **Liquid Free Collateral (`pUSD`)** | `$214.023528` | `$91.451796` | `$-122.571732` |
-| **Deployed R0 Complete-Set / Box Capital (`USD`)** | `$50.00` | `$90.61` | `$+40.61` |
-| **Mark-to-Bid Liquidation NAV (`USD`)** | `$260.5235` | `$156.9649` | `$-103.5586` (`unrl=$-25.33`) |
+| **Total Reconciled Book Equity (`USD`)** | `$264.023528` | `$168.984506` | `$-95.039022` |
+| **Liquid Free Collateral (`pUSD`)** | `$214.023528` | `$84.596306` | `$-129.427222` |
+| **Deployed R0 Complete-Set / Box Capital (`USD`)** | `$50.00` | `$84.31` | `$+34.31` |
+| **Mark-to-Bid Liquidation NAV (`USD`)** | `$260.5235` | `$167.9762` | `$-92.5473` (`unrl=$-1.01`) |
 | **Closed Trade Count & Realized Status** | `78W / 0L (100.0%)` | `500 total closed` | `See authoritative ledger & forensics` |
-| **Cumulative All-Time Realized P&L (`USD`)** | `$-105.4398` | `$-187.1669` | `$-81.7271` |
+| **Cumulative All-Time Realized P&L (`USD`)** | `$-105.4398` | `$-200.4788` | `$-95.0390` |
 | **Hot-Loop Latency (`p50` / `p95`)** | `0.56ms / 1.85ms` | `2.03ms / 14.13ms` | `Sub-ms vs 200ms speedbump` |
 
 ---

@@ -42,10 +42,11 @@ import re
 import threading
 import time
 import urllib.request
+from collections.abc import Mapping, Sequence
 from datetime import datetime, timedelta, timezone, tzinfo
 from decimal import Decimal, ROUND_CEILING, ROUND_FLOOR, ROUND_HALF_UP
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Callable, Dict, List, Mapping, Optional, Sequence, Set, Tuple
+from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Set, Tuple
 from zoneinfo import ZoneInfo
 
 try:
@@ -3613,6 +3614,42 @@ _WEATHER_CITY_ALIASES: Tuple[Tuple[re.Pattern[str], str], ...] = tuple(
 )
 
 
+_WX_ICAO_LOOKUP_CACHE: Tuple[Any, ...] = ()
+_NON_WX_TICKERS: frozenset[str] = frozenset({"GOLD", "SILV", "XAUU", "XAGU", "SP50", "NDX1", "CLIN", "HYPE", "DOGE", "USDT", "USDC"})
+_WX_BLOB_FIELDS: Tuple[str, ...] = (
+    "event_slug", "slug", "market_slug", "series_slug", "question", "title", "leg_a_label", "trade_id", "box_id", "event_id"
+)
+
+
+def _get_weather_icao_lookup() -> Tuple[frozenset[str], Tuple[Tuple[str, str], ...], Optional[re.Pattern[str]]]:
+    global _WX_ICAO_LOOKUP_CACHE
+    try:
+        from src.polymarket_research.weather_metar_engine import STATION_CATALOG as _WX_CAT, _SERIES_TO_ICAO as _WX_SERIES
+    except Exception:
+        _WX_CAT, _WX_SERIES = {}, {}
+    sig = (
+        id(_WX_CAT),
+        len(_WX_CAT),
+        id(_WX_SERIES),
+        len(_WX_SERIES),
+        len(WUNDERGROUND_INTL_INTEGER_STATIONS),
+    )
+    cached = _WX_ICAO_LOOKUP_CACHE
+    if cached and cached[0] == sig:
+        return cached[1], cached[2], cached[3]
+    known_icaos = frozenset(set(_WX_CAT.keys()) | set(_WX_SERIES.values()) | set(WUNDERGROUND_INTL_INTEGER_STATIONS) | {"HKO"})
+    series_items = tuple((str(k).lower(), str(v)) for k, v in _WX_SERIES.items() if k)
+    long_icaos = sorted((str(c).upper() for c in known_icaos if len(str(c)) >= 3), key=lambda x: (-len(x), x))
+    joined_icaos = "|".join(re.escape(c) for c in long_icaos)
+    icao_re = (
+        re.compile(rf"(?<![A-Z0-9])(?:{joined_icaos})(?![A-Z0-9])")
+        if joined_icaos
+        else None
+    )
+    _WX_ICAO_LOOKUP_CACHE = (sig, known_icaos, series_items, icao_re)
+    return known_icaos, series_items, icao_re
+
+
 def _extract_weather_icao_key(cand: Mapping[str, Any]) -> str:
     """
     Extracts canonical `EVTWX:<ICAO>:<12h_bucket>` across ALL sleeves unconditionally so weather
@@ -3622,37 +3659,29 @@ def _extract_weather_icao_key(cand: Mapping[str, Any]) -> str:
     exp_i = int(float(cand.get("expiry_ts") or cand.get("leg_a_expiry_ts") or cand.get("candle_expiry_ts") or 0.0))
     sl_u = str(cand.get("sleeve_source") or cand.get("sleeve") or "").strip().upper()
     ast_s = str(cand.get("asset") or "").strip().upper()
-    non_wx_tickers = {"GOLD", "SILV", "XAUU", "XAGU", "SP50", "NDX1", "CLIN", "HYPE", "DOGE", "USDT", "USDC"}
-    try:
-        from src.polymarket_research.weather_metar_engine import STATION_CATALOG as _WX_CAT, _SERIES_TO_ICAO as _WX_SERIES
-    except Exception:
-        _WX_CAT, _WX_SERIES = {}, {}
-    known_icaos = set(_WX_CAT.keys()) | set(_WX_SERIES.values()) | set(WUNDERGROUND_INTL_INTEGER_STATIONS) | {"HKO"}
+    known_icaos, series_items, icao_re = _get_weather_icao_lookup()
 
     m_any = _ICAO_ANY_SUFFIX_RE.match(ast_s)
     if m_any:
         st_c = m_any.group(1)
-        if st_c in known_icaos and st_c not in non_wx_tickers:
+        if st_c in known_icaos and st_c not in _NON_WX_TICKERS:
             return f"EVTWX:{st_c}:{exp_i // 43200}"
     m_ic = _ICAO_SUFFIX_RE.match(ast_s)
-    if m_ic and m_ic.group(1) not in non_wx_tickers:
+    if m_ic and m_ic.group(1) not in _NON_WX_TICKERS:
         if m_ic.group(1) in known_icaos or sl_u.startswith(("W_PRUNE", "W1_", "W_SOLAR")) or "_" in ast_s or len(ast_s) == 4:
             return f"EVTWX:{m_ic.group(1)}:{exp_i // 43200}"
 
-    blob_parts = [
-        str(cand.get(f) or "")
-        for f in ("event_slug", "slug", "market_slug", "series_slug", "question", "title", "leg_a_label", "trade_id", "box_id", "event_id")
-    ]
-    blob = " | ".join(p for p in blob_parts if p)
+    blob = " | ".join(str(v) for f in _WX_BLOB_FIELDS if (v := cand.get(f)))
     if not blob:
         return ""
     blob_low = blob.lower()
-    for ser_slug, ser_icao in _WX_SERIES.items():
+    for ser_slug, ser_icao in series_items:
         if ser_slug in blob_low:
             return f"EVTWX:{ser_icao}:{exp_i // 43200}"
-    for icao_cand in known_icaos:
-        if len(icao_cand) >= 3 and re.search(rf"(?:^|[^A-Z0-9]){re.escape(icao_cand)}(?:[^A-Z0-9]|$)", blob.upper()):
-            return f"EVTWX:{icao_cand}:{exp_i // 43200}"
+    if icao_re is not None:
+        m_icao = icao_re.search(blob.upper())
+        if m_icao is not None:
+            return f"EVTWX:{m_icao.group(0)}:{exp_i // 43200}"
     if sl_u.startswith(("W_PRUNE", "W1_", "W_SOLAR")) or "WEATHER" in sl_u or "METAR" in sl_u or _WEATHER_CONTEXT_RE.search(blob):
         for pat_city, city_icao in _WEATHER_CITY_ALIASES:
             if pat_city.search(blob):
@@ -28084,7 +28113,13 @@ def _v8_fetch_live_book_with_age(
             fn = getattr(mkt_ws, meth_n, None)
             if callable(fn):
                 try:
-                    res = fn(str(token_id))
+                    if meth_n == "get_book" and max_ws_age_sec is not None:
+                        try:
+                            res = fn(str(token_id), max_age_sec=float(max_ws_age_sec))
+                        except TypeError:
+                            res = fn(str(token_id))
+                    else:
+                        res = fn(str(token_id))
                     if isinstance(res, tuple) and len(res) >= 2 and isinstance(res[0], Mapping):
                         ws_bk_found, ws_age_found = res[0], _sf(res[1], 0.0)
                         break

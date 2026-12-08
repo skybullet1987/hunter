@@ -36,7 +36,8 @@ import hashlib
 import json
 import math
 import time
-from typing import Any, Dict, FrozenSet, Iterable, Iterator, List, Mapping, Optional, Sequence, Set, Tuple
+from collections.abc import Iterable, Iterator, Mapping, Sequence
+from typing import Any, Dict, FrozenSet, List, Optional, Set, Tuple
 
 from src.polymarket_research.universal_arb_verifier import (
     DEFAULT_D007_MULTILEG_NAV_FLOOR_USD,
