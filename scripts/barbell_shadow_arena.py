@@ -234,6 +234,10 @@ PAUSED_LIVE_SHADOW_TRACKS: FrozenSet[str] = frozenset({
     "T4E_SPORTS_HEAVY_FAV_MAKER",
     "T4F_LIVE_SCOREBOARD_WINPROB",
     "T4H_KALSHI_ORACLE_LAG",
+    "T5C_SPORTS_ALT_LINE_CURVE_RV",
+    "T5I_NEGRISK_ELIMINATION_SPILLOVER",
+    "T6B_TOUCH_BARRIER_SURFACE_AND_TERM_RV",
+    "T6E_PARTITION_CDF_PROBIT_SPLINE_RV",
 })
 
 # PCL-086: Sub-engines disabled in production `main()` due to verified structural oracle/latency basis:
@@ -4519,6 +4523,127 @@ _UPDOWN_BINANCE_MAP: Dict[str, str] = {
 }
 
 
+_T7E_LT_RE = re.compile(r"(?:less than|below|under|<)\s*\$\s*([0-9][0-9,]*(?:\.[0-9]+)?)", re.IGNORECASE)
+_T7E_UT_RE = re.compile(r"(?:above|over|more than|greater than|>)\s*\$\s*([0-9][0-9,]*(?:\.[0-9]+)?)", re.IGNORECASE)
+_T7E_BW_RE = re.compile(r"\$\s*([0-9][0-9,]*(?:\.[0-9]+)?)\s*(?:and|to|-|–|—)\s*\$\s*([0-9][0-9,]*(?:\.[0-9]+)?)", re.IGNORECASE)
+_T7E_OTHER_TOK_RE = re.compile(r"\b(?:other|placeholder|unnamed)\b", re.IGNORECASE)
+
+
+def is_verified_closed_crypto_price_partition(raw_markets: Sequence[Mapping[str, Any]]) -> bool:
+    """
+    PCL-107 (`T7E`): Returns True strictly when ALL unfiltered markets in a Polymarket
+    `"<Asset> price on <Date>?"` NegRisk event form a complete, contiguous real-line partition
+    `(-inf, K_1] U [K_1, K_2] U ... U [K_{n-1}, +inf)` with `5 <= N <= 18`, zero closed/disabled
+    legs, and ZERO `"Other"` / placeholder slots (even when Gamma flags `negRiskAugmented=True`).
+    """
+    if not isinstance(raw_markets, Sequence) or not (5 <= len(raw_markets) <= 18):
+        return False
+    lower_tails: List[float] = []
+    upper_tails: List[float] = []
+    interiors: List[Tuple[float, float]] = []
+    for m in raw_markets:
+        if not isinstance(m, Mapping):
+            return False
+        if bool(m.get("closed")) or m.get("acceptingOrders") is False:
+            return False
+        if bool(m.get("negRiskOther")) or bool(m.get("isPlaceholder")):
+            return False
+        q = str(m.get("question") or "")
+        git = str(m.get("groupItemTitle") or "")
+        if _T7E_OTHER_TOK_RE.search(q) or _T7E_OTHER_TOK_RE.search(git):
+            return False
+        mbw = _T7E_BW_RE.search(q)
+        mlt = _T7E_LT_RE.search(q)
+        mut = _T7E_UT_RE.search(q)
+        if mbw:
+            lo_v = sf(mbw.group(1).replace(",", ""), 0.0)
+            hi_v = sf(mbw.group(2).replace(",", ""), 0.0)
+            if not (0.0 < lo_v < hi_v):
+                return False
+            interiors.append((lo_v, hi_v))
+        elif mlt and not mut:
+            hi_v = sf(mlt.group(1).replace(",", ""), 0.0)
+            if hi_v <= 0.0:
+                return False
+            lower_tails.append(hi_v)
+        elif mut and not mlt:
+            lo_v = sf(mut.group(1).replace(",", ""), 0.0)
+            if lo_v <= 0.0:
+                return False
+            upper_tails.append(lo_v)
+        else:
+            return False
+    if len(lower_tails) != 1 or len(upper_tails) != 1 or len(interiors) != (len(raw_markets) - 2):
+        return False
+    interiors.sort(key=lambda x: (x[0], x[1]))
+    prev_hi = lower_tails[0]
+    for lo_v, hi_v in interiors:
+        tol = max(1e-6, 1e-4 * max(prev_hi, lo_v))
+        if abs(lo_v - prev_hi) > tol:
+            return False
+        prev_hi = hi_v
+    up_lo = upper_tails[0]
+    tol_u = max(1e-6, 1e-4 * max(prev_hi, up_lo))
+    return abs(up_lo - prev_hi) <= tol_u
+
+
+def fetch_missing_live_pinned_markets(
+    missing_mids: Sequence[str],
+    *,
+    cache: Dict[str, Tuple[float, Optional[Dict[str, Any]]]],
+    now_ts: float,
+    ttl_sec: float = 120.0,
+    max_fetch: int = 10,
+) -> List[Dict[str, Any]]:
+    """
+    PCL-107: Bounded Gamma `/markets?id=<mid>` fallback strictly for active live-harvester
+    held/quoted market IDs that dropped out of top-N `volume24hr` tag queries (e.g. `T9J` `7591011`).
+    Makes ZERO HTTP calls when `missing_mids` is empty or cached within `ttl_sec`.
+    """
+    out: List[Dict[str, Any]] = []
+    if not missing_mids:
+        return out
+    now_f = float(now_ts)
+    ttl_f = max(10.0, float(ttl_sec))
+    fetched = 0
+    seen: Set[str] = set()
+    for raw_mid in missing_mids:
+        mid = str(raw_mid or "").strip()
+        if not mid or mid in seen or not mid.isdigit():
+            continue
+        seen.add(mid)
+        hit = cache.get(mid)
+        if hit is not None and (now_f - float(hit[0])) < ttl_f:
+            if hit[1] is not None:
+                out.append(dict(hit[1]))
+            continue
+        if fetched >= max(1, int(max_fetch)):
+            continue
+        fetched += 1
+        slim: Optional[Dict[str, Any]] = None
+        try:
+            doc = _http_json(
+                f"https://gamma-api.polymarket.com/markets?id={urllib.parse.quote(mid)}",
+                timeout=6.0,
+            )
+            m_obj = doc[0] if (isinstance(doc, list) and doc and isinstance(doc[0], Mapping)) else (doc if isinstance(doc, Mapping) else None)
+            if isinstance(m_obj, Mapping) and str(m_obj.get("id") or "") == mid:
+                if not bool(m_obj.get("closed")) and m_obj.get("acceptingOrders") is not False:
+                    slim = _slim_gamma_market(m_obj)
+                    evs_m = m_obj.get("events")
+                    if isinstance(evs_m, list) and evs_m and isinstance(evs_m[0], Mapping) and evs_m[0].get("id"):
+                        slim["_event_id"] = str(evs_m[0]["id"])
+        except Exception:
+            continue
+        while len(cache) >= 64:
+            oldest_k = min(cache.items(), key=lambda kv: float(kv[1][0]))[0]
+            cache.pop(oldest_k, None)
+        cache[mid] = (now_f, slim)
+        if slim is not None:
+            out.append(dict(slim))
+    return out
+
+
 def fetch_t7e_updown_and_crypto_partitions(
     now_ts: float,
     open_bar_cache: Dict[Tuple[str, int], Tuple[float, float]],
@@ -4533,10 +4658,12 @@ def fetch_t7e_updown_and_crypto_partitions(
     seen_ud: Set[str] = set()
     seen_pe: Set[str] = set()
 
-    for slug, lim in (("up-or-down", 35), ("crypto", 50)):
+    for slug, lim, off in (("up-or-down", 35, 0), ("crypto", 50, 0), ("crypto", 50, 50)):
+        if slug == "crypto" and off > 0 and len(part_events) >= 6:
+            continue
         try:
             res = _http_json(
-                f"https://gamma-api.polymarket.com/events?active=true&closed=false&tag_slug={slug}&limit={lim}&order=volume24hr&ascending=false",
+                f"https://gamma-api.polymarket.com/events?active=true&closed=false&tag_slug={slug}&limit={lim}&offset={off}&order=volume24hr&ascending=false",
                 timeout=9.0,
             )
         except Exception:
@@ -4603,13 +4730,21 @@ def fetch_t7e_updown_and_crypto_partitions(
                 continue
 
             # 2. Closed NegRisk Crypto Price Range Partitions (`"Bitcoin price on December 7?"`)
+            # PCL-107: Polymarket flags `"<Asset> price on <Date>?"` events `negRiskAugmented=True`
+            # even with 11 strict contiguous real-line brackets and zero `"Other"` placeholders.
+            # Admit augmented events strictly when `is_verified_closed_crypto_price_partition` passes,
+            # while preserving raw `negRiskAugmented` so downstream `R0_13` all-YES stays fail-closed.
             if (
                 eid not in seen_pe
                 and len(part_events) < 8
                 and bool(ev.get("negRisk"))
-                and not bool(ev.get("negRiskAugmented"))
                 and " price on " in tl
             ):
+                is_aug_ev = bool(ev.get("negRiskAugmented"))
+                raw_ev_mkts = ev.get("markets") or []
+                verified_closed_part = is_verified_closed_crypto_price_partition(raw_ev_mkts)
+                if is_aug_ev and not verified_closed_part:
+                    continue
                 p_asset = ""
                 for acode, toks in (
                     ("BTC", ("bitcoin", "btc")),
@@ -4628,7 +4763,7 @@ def fetch_t7e_updown_and_crypto_partitions(
                     continue
                 p_mkts = [
                     _slim_gamma_market(m)
-                    for m in (ev.get("markets") or [])
+                    for m in raw_ev_mkts
                     if isinstance(m, Mapping) and not m.get("closed") and m.get("acceptingOrders") is not False
                 ]
                 if 5 <= len(p_mkts) <= 18:
@@ -4639,7 +4774,8 @@ def fetch_t7e_updown_and_crypto_partitions(
                         "asset": p_asset,
                         "endDate": ev.get("endDate"),
                         "negRisk": True,
-                        "negRiskAugmented": False,
+                        "negRiskAugmented": is_aug_ev,
+                        "_verified_closed_brackets": bool(verified_closed_part),
                         "markets": p_mkts,
                     })
 
@@ -6769,6 +6905,7 @@ class BarbellShadowArena:
         self._rolling_mid_hist_4h: Dict[str, Tuple[float, float]] = {}  # token_id -> (ts_base, mid_base)
         self._live_fair_probs_cache: Dict[str, Dict[str, Any]] = {}  # market_id -> {"p_yes", "ts", "track_id"}
         self._cycle_t4c_views: Dict[str, Dict[str, Any]] = {}  # market_id / (asset,strike) -> T4C Deribit IV priority view
+        self._pinned_gamma_cache: Dict[str, Tuple[float, Optional[Dict[str, Any]]]] = {}  # PCL-107 bounded held-mkt fallback
 
     def _load_or_init_state(self) -> Dict[str, Any]:
         if self.state_path.exists():
@@ -7910,6 +8047,9 @@ class BarbellShadowArena:
                 ttl_s = sf(q.get("quote_ttl_sec"), 900.0)
                 gs_ts_r0 = sf(q.get("game_start_ts"), 0.0)
                 if age_s > ttl_s or (gs_ts_r0 > 0.0 and not bool(q.get("allow_inplay")) and now_ts >= gs_ts_r0 - 120.0):
+                    _u_rsn = "PREGAME_CUTOFF" if (gs_ts_r0 > 0.0 and not bool(q.get("allow_inplay")) and now_ts >= gs_ts_r0 - 120.0) else "TTL_EXPIRED"
+                    _ur = tr_r0.setdefault("unfilled_reasons", {})
+                    _ur[_u_rsn] = int(_ur.get(_u_rsn, 0)) + 1
                     del tr_r0["resting_quotes"][qk]
                     continue
                 if a_bk is None or not a_bk.asks:
@@ -7927,6 +8067,8 @@ class BarbellShadowArena:
                 if not is_anchor_box:
                     drop_lim_r0 = sf(q.get("cancel_on_mid_drop"), 0.020)
                     if a_bk.bids and a_bk.midpoint <= (lim_px - drop_lim_r0):
+                        _ur = tr_r0.setdefault("unfilled_reasons", {})
+                        _ur["MID_DROP_CANCEL"] = int(_ur.get("MID_DROP_CANCEL", 0)) + 1
                         del tr_r0["resting_quotes"][qk]
                         continue
                     if a_bk.best_ask <= lim_px + 1e-9:
@@ -7951,6 +8093,8 @@ class BarbellShadowArena:
                 anchor_hit = (a_bk.best_ask <= lim_px + 1e-9)
                 if not anchor_hit:
                     if h_bk is None or not h_bk.asks:
+                        _ur = tr_r0.setdefault("unfilled_reasons", {})
+                        _ur["HEDGE_BOOK_MISSING"] = int(_ur.get("HEDGE_BOOK_MISSING", 0)) + 1
                         del tr_r0["resting_quotes"][qk]
                         continue
                     h_rate = sf(h_leg.get("fee_rate"), 0.0)
@@ -7959,6 +8103,8 @@ class BarbellShadowArena:
                         h_bk.best_ask, fee_rate=h_rate, fee_exponent=h_exp, is_maker=False, cost_stress_mult=1.0
                     )
                     if lim_px + h_eff_now > max_box_c + 0.002:
+                        _ur = tr_r0.setdefault("unfilled_reasons", {})
+                        _ur["BOX_COST_EXCEEDED"] = int(_ur.get("BOX_COST_EXCEEDED", 0)) + 1
                         del tr_r0["resting_quotes"][qk]
                     continue
 
@@ -9892,12 +10038,20 @@ class BarbellShadowArena:
         if not isinstance(ds, Mapping):
             return
         yt, nt = extract_yes_no_tokens(m)
-        if not yt or not nt or yt not in books or nt not in books:
-            return
         end_ts = parse_iso_ts(m.get("endDate"))
         tte_d = (end_ts - now_ts) / 86400.0
-        if not (0.5 <= tte_d <= 14.0):
-            return
+        _live_open_mids_4c, _ = self._load_live_open_market_and_token_ids()
+        _is_live_open_4c = bool(mid in _live_open_mids_4c)
+        _has_books_4c = bool(yt and nt and yt in books and nt in books)
+        # PCL-104: Keep recording Deribit Breeden-Litzenberger fair probs inside T-12h (`0.005 <= tte_d < 0.5`,
+        # ~7m..12h) strictly for held live open positions (`T4C` & paused legacy `T4B` salvage fallback),
+        # without ever emitting sub-12h entry signals or requiring Polymarket L2 books to be present.
+        _open_fp_only_4c = bool(_is_live_open_4c and (0.005 <= tte_d <= 14.0) and (tte_d < 0.5 or not _has_books_4c))
+        if not _open_fp_only_4c:
+            if not _has_books_4c:
+                return
+            if not (0.5 <= tte_d <= 14.0):
+                return
         if strike_hi is not None:
             iv, d_sigma_dk, iv_lo, iv_hi, dk_usd = lookup_deribit_iv_and_skew(ds, strike, tte_d)
             iv_u, d_sigma_dk_u, iv_u_lo, iv_u_hi, dk_usd_u = lookup_deribit_iv_and_skew(ds, strike_hi, tte_d)
@@ -9948,7 +10102,10 @@ class BarbellShadowArena:
                 else:
                     _p_yes_4c = max(0.001, min(0.999, 1.0 - _p_abv_lo))
                 _p_yes_4c_val = _p_yes_4c
-                self._record_live_fair_prob(mid, _p_yes_4c, now_ts, "T4C_MIDRANGE_DERIBIT_IV_SKEW")
+                if str(m.get("umaResolutionStatus") or "").strip().lower() != "disputed":
+                    self._record_live_fair_prob(mid, _p_yes_4c, now_ts, "T4C_MIDRANGE_DERIBIT_IV_SKEW")
+        if _open_fp_only_4c:
+            return
         _exp_tag_4c = extract_question_date_ymd(q, str(m.get("endDate") or ""), ref_ts=now_ts)
         fkey = f"DER_SKEW:{asset}"
         headroom = max(0.0, self.nav_usd * 0.15 - self._factor_exposure_usd(fkey))
@@ -12662,6 +12819,7 @@ class BarbellShadowArena:
     ) -> None:
         if self._is_track_paused("T5J_ZERO_FEE_UPSPIKE_FADE_AND_POLARITY"):
             return
+        _live_open_mids_5j, _ = self._load_live_open_market_and_token_ids()
         eid = str(ev.get("id") or "")
         mkts = ev.get("markets") or []
         if not eid or not mkts:
@@ -12733,6 +12891,21 @@ class BarbellShadowArena:
                     _, _side_v, _pside_v, _ = view_5j
                     self._record_live_fair_prob(
                         mid, _pside_v if _side_v == "YES" else (1.0 - _pside_v), now_ts,
+                        "T5J_ZERO_FEE_UPSPIKE_FADE_AND_POLARITY",
+                    )
+                elif (
+                    mid in _live_open_mids_5j
+                    and str(m.get("umaResolutionStatus") or "").strip().lower() != "disputed"
+                    and yb.spread <= 0.05
+                    and nb.spread <= 0.05
+                    and 0.005 < yb.midpoint < 0.995
+                ):
+                    # PCL-105: Once a T5J upspike mean-reverts below +10c (or post-restart 4h history resets),
+                    # fair value on a tight non-disputed book has converged to live midpoint `yb.midpoint`.
+                    # Strictly unlocks `CONVERGED_PROFIT_TAKE` (bid >= entry + 2c) for held live positions;
+                    # mathematically cannot trigger spurious `NEG_EV_SALVAGE` because `net_bid < mid`.
+                    self._record_live_fair_prob(
+                        mid, yb.midpoint, now_ts,
                         "T5J_ZERO_FEE_UPSPIKE_FADE_AND_POLARITY",
                     )
                 if not _ev_emitted_5j:
@@ -14341,13 +14514,18 @@ class BarbellShadowArena:
                 )
 
         # 2. Closed NegRisk Crypto Price Partitions (`"<Asset> price on <Date>?"`)
-        _lt_re = re.compile(r"(?:less than|below|under|<\s*)\$\s*([0-9][0-9,]*(?:\.[0-9]+)?)", re.IGNORECASE)
-        _ut_re = re.compile(r"(?:above|over|more than|greater than|>\s*)\$\s*([0-9][0-9,]*(?:\.[0-9]+)?)", re.IGNORECASE)
-        _bw_re = re.compile(r"\$\s*([0-9][0-9,]*(?:\.[0-9]+)?)\s*(?:and|to|-|–|—)\s*\$\s*([0-9][0-9,]*(?:\.[0-9]+)?)", re.IGNORECASE)
+        _lt_re = _T7E_LT_RE
+        _ut_re = _T7E_UT_RE
+        _bw_re = _T7E_BW_RE
         for ev in (t7e_snap.get("crypto_partitions") or []):
             eid = str(ev.get("id") or "")
             asset = str(ev.get("asset") or "").upper()
             if not eid or asset not in deribit_snap:
+                continue
+            if bool(ev.get("negRiskAugmented")) and not (
+                bool(ev.get("_verified_closed_brackets"))
+                and is_verified_closed_crypto_price_partition(ev.get("markets") or ())
+            ):
                 continue
             ds = deribit_snap[asset]
             spot_v = sf(ds.get("spot"), 0.0)
@@ -14530,10 +14708,12 @@ class BarbellShadowArena:
         opp_bid: float,
         opp_ask: float,
         max_spread: float,
+        min_px: float = 0.04,
+        max_px: float = 0.96,
     ) -> Tuple[float, float]:
         """Returns aligned `(bid, ask)` for outcome 0, allowing complement only when both legs agree within 6c."""
-        d_ok = 0.04 <= direct_bid < direct_ask <= 0.96 and (direct_ask - direct_bid) <= max_spread + 1e-9
-        o_ok = 0.04 <= opp_bid < opp_ask <= 0.96 and (opp_ask - opp_bid) <= max_spread + 1e-9
+        d_ok = min_px <= direct_bid < direct_ask <= max_px and (direct_ask - direct_bid) <= max_spread + 1e-9
+        o_ok = min_px <= opp_bid < opp_ask <= max_px and (opp_ask - opp_bid) <= max_spread + 1e-9
         if d_ok and o_ok:
             if abs((0.5 * (direct_bid + direct_ask) + 0.5 * (opp_bid + opp_ask)) - 1.0) > 0.06:
                 return (-1.0, -1.0)
@@ -14553,9 +14733,14 @@ class BarbellShadowArena:
         esports_events: Sequence[Mapping[str, Any]],
         books: Mapping[str, L2BookSnapshot],
         now_ts: float,
+        fair_prob_only: bool = False,
     ) -> None:
         tid_8a = "T8A_KALSHI_EXTENDED_ESPORTS_ORACLE"
-        if not kalshi_wave7_snap or not esports_events or self._is_track_paused(tid_8a):
+        if not kalshi_wave7_snap or not esports_events:
+            return
+        _t8a_paused = self._is_track_paused(tid_8a) or bool(fair_prob_only)
+        _live_open_mids_8a, _ = self._load_live_open_market_and_token_ids()
+        if _t8a_paused and not _live_open_mids_8a:
             return
         k_cod = list(kalshi_wave7_snap.get("esports_cod") or [])
         k_maps = list(kalshi_wave7_snap.get("esports_maps") or [])
@@ -14566,7 +14751,15 @@ class BarbellShadowArena:
         _hc_re = re.compile(r"(?:handicap|spread)\s*:\s*(.+?)\s*\(([+-]?\d+(?:\.\d+)?)\)", re.IGNORECASE)
         matched = 0
         for ev in esports_events:
-            if not isinstance(ev, Mapping) or bool(ev.get("_is_inplay", False)):
+            if not isinstance(ev, Mapping):
+                continue
+            _ev_inplay_8a = bool(ev.get("_is_inplay", False))
+            _ev_pinned_fp_8a = bool(ev.get("_pinned_fair_prob_only", False))
+            ev_mkts_8a = [mm for mm in (ev.get("markets") or []) if isinstance(mm, Mapping)]
+            _ev_has_live_open_8a = bool(
+                _live_open_mids_8a and any(str(mm.get("id") or "").strip() in _live_open_mids_8a for mm in ev_mkts_8a)
+            )
+            if (_ev_inplay_8a or _ev_pinned_fp_8a or _t8a_paused) and not _ev_has_live_open_8a:
                 continue
             eid = str(ev.get("id") or "").strip()
             tl = str(ev.get("title") or "").lower()
@@ -14578,21 +14771,39 @@ class BarbellShadowArena:
                 else ("DOTA2" if "dota" in tl
                 else ("LOL" if ("league of legends" in tl or "lol:" in tl) else "")))
             )
-            for m in (ev.get("markets") or []):
-                if not isinstance(m, Mapping):
-                    continue
+            for m in ev_mkts_8a:
                 mid = str(m.get("id") or "").strip()
                 smt = str(m.get("sportsMarketType") or "").strip().lower()
                 q = str(m.get("question") or "").strip()
                 outs = [str(x).strip() for x in _parse_json_list_field(m.get("outcomes"))]
                 yt, nt = extract_yes_no_tokens(m)
                 gs_ts = parse_game_start_ts(m.get("gameStartTime") or ev.get("startTime") or ev.get("gameStartTime"))
-                if len(outs) != 2 or not mid or not yt or not nt or yt not in books or nt not in books:
-                    continue
-                if gs_ts <= 0.0 or (gs_ts - now_ts) < 180.0:
+                if len(outs) != 2 or not mid or gs_ts <= 0.0:
                     continue
                 if outs[0].lower() in ("over", "under"):
                     continue
+                _pregame_8a_ok = bool(
+                    (not _t8a_paused)
+                    and (not _ev_inplay_8a)
+                    and (not _ev_pinned_fp_8a)
+                    and (gs_ts - now_ts) >= 180.0
+                )
+                # PCL-104: Mirror PCL-099/100 in-play Kalshi fair-prob continuity strictly for held open
+                # live positions (`T8A` and fallback salvage for `T4G` map/spread holdings); NEVER emits
+                # in-play entry signals!
+                _inplay_8a_fp_ok = bool(
+                    (not _pregame_8a_ok)
+                    and (mid in _live_open_mids_8a)
+                    and (gs_ts - now_ts) >= -12.0 * 3600.0
+                    and ((gs_ts - now_ts) < 180.0 or _ev_inplay_8a or _ev_pinned_fp_8a or _t8a_paused)
+                )
+                if not _pregame_8a_ok and not _inplay_8a_fp_ok:
+                    continue
+                _has_books_8a = bool(yt and nt and yt in books and nt in books)
+                if _pregame_8a_ok and not _has_books_8a and (mid not in _live_open_mids_8a):
+                    continue
+                _k_min_px = 0.01 if (mid in _live_open_mids_8a) else 0.04
+                _k_max_px = 0.99 if (mid in _live_open_mids_8a) else 0.96
 
                 # 1. CoD Match Winner (`KXCODGAME`)
                 if smt == "moneyline" and k_cod and ev_gc in ("COD", ""):
@@ -14610,12 +14821,16 @@ class BarbellShadowArena:
                             opp_bid=sf(kr["t1_bid"] if m_fwd else kr["t0_bid"], -1.0),
                             opp_ask=sf(kr["t1_ask"] if m_fwd else kr["t0_ask"], -1.0),
                             max_spread=0.060,
+                            min_px=_k_min_px,
+                            max_px=_k_max_px,
                         )
                         if kb < 0.0:
                             continue
                         matched += 1
                         if str(m.get("umaResolutionStatus") or "").strip().lower() != "disputed":
                             self._record_live_fair_prob(mid, 0.5 * (kb + ka), now_ts, tid_8a)
+                        if not _pregame_8a_ok or not _has_books_8a or not (0.04 <= kb < ka <= 0.96):
+                            break
                         fkey = f"ESPORT:COD:{eid}"
                         hr = max(0.0, self.nav_usd * 0.10 - self._factor_exposure_usd(fkey))
                         c = evaluate_t8a_kalshi_extended_esports_oracle(
@@ -14663,12 +14878,16 @@ class BarbellShadowArena:
                             opp_bid=sf(kr["t1_bid"] if m_fwd else kr["t0_bid"], -1.0),
                             opp_ask=sf(kr["t1_ask"] if m_fwd else kr["t0_ask"], -1.0),
                             max_spread=0.060,
+                            min_px=_k_min_px,
+                            max_px=_k_max_px,
                         )
                         if kb < 0.0:
                             continue
                         matched += 1
                         if str(m.get("umaResolutionStatus") or "").strip().lower() != "disputed":
                             self._record_live_fair_prob(mid, 0.5 * (kb + ka), now_ts, tid_8a)
+                        if not _pregame_8a_ok or not _has_books_8a or not (0.04 <= kb < ka <= 0.96):
+                            break
                         fkey = f"ESPORT:{ev_gc}:{eid}"
                         hr = max(0.0, self.nav_usd * 0.10 - self._factor_exposure_usd(fkey))
                         c = evaluate_t8a_kalshi_extended_esports_oracle(
@@ -14722,6 +14941,25 @@ class BarbellShadowArena:
                         q_is_o0 = team_label_matches(tm_h, [outs[0]], allow_word_contains=True)
                         q_is_o1 = team_label_matches(tm_h, [outs[1]], allow_word_contains=True)
                         if q_is_o0 == q_is_o1:
+                            # PCL-105: Handle abbreviated Polymarket CS2 tags (e.g. `NEM (-1.5) vs Inner Circle Academy (+1.5)`)
+                            # via unambiguous opposite-half `vs` match or unique >=3-char token prefix!
+                            _vs_parts = re.split(r"\bvs\.?\b", q, maxsplit=1, flags=re.IGNORECASE)
+                            if len(_vs_parts) == 2:
+                                _opp_h = re.sub(r"\([+-]?\d+(?:\.\d+)?\)", "", _vs_parts[1]).strip()
+                                _opp_o0 = bool(_opp_h) and team_label_matches(_opp_h, [outs[0]], allow_word_contains=True)
+                                _opp_o1 = bool(_opp_h) and team_label_matches(_opp_h, [outs[1]], allow_word_contains=True)
+                                if _opp_o0 != _opp_o1:
+                                    q_is_o0, q_is_o1 = (not _opp_o0), (not _opp_o1)
+                        if q_is_o0 == q_is_o1:
+                            _tag_alnum = re.sub(r"[^a-z0-9]+", "", tm_h.lower())
+                            if len(_tag_alnum) >= 3:
+                                _w0 = [re.sub(r"[^a-z0-9]+", "", w.lower()) for w in outs[0].split()]
+                                _w1 = [re.sub(r"[^a-z0-9]+", "", w.lower()) for w in outs[1].split()]
+                                _p0 = any(w.startswith(_tag_alnum) for w in _w0 if len(w) >= len(_tag_alnum))
+                                _p1 = any(w.startswith(_tag_alnum) for w in _w1 if len(w) >= len(_tag_alnum))
+                                if _p0 != _p1:
+                                    q_is_o0, q_is_o1 = _p0, _p1
+                        if q_is_o0 == q_is_o1:
                             continue
                         o0_line = ln_h if q_is_o0 else -ln_h
                         if is_o0_fav and abs(o0_line - pm_ln_k) <= 0.02:
@@ -14730,11 +14968,13 @@ class BarbellShadowArena:
                             kb, ka = round(1.0 - sf(kr["yes_ask"], 1.0), 4), round(1.0 - sf(kr["yes_bid"], 0.0), 4)
                         else:
                             continue
-                        if not (0.04 <= kb < ka <= 0.96) or (ka - kb) > 0.060:
+                        if not (_k_min_px <= kb < ka <= _k_max_px) or (ka - kb) > 0.060:
                             continue
                         matched += 1
                         if str(m.get("umaResolutionStatus") or "").strip().lower() != "disputed":
                             self._record_live_fair_prob(mid, 0.5 * (kb + ka), now_ts, tid_8a)
+                        if not _pregame_8a_ok or not _has_books_8a or not (0.04 <= kb < ka <= 0.96):
+                            break
                         fkey = f"ESPORT:CS2:{eid}"
                         hr = max(0.0, self.nav_usd * 0.10 - self._factor_exposure_usd(fkey))
                         c = evaluate_t8a_kalshi_extended_esports_oracle(
@@ -15232,9 +15472,14 @@ class BarbellShadowArena:
         yahoo_vol_indices: Mapping[str, float],
         books: Mapping[str, L2BookSnapshot],
         now_ts: float,
+        fair_prob_only: bool = False,
     ) -> None:
         tid_9j = "T9J_EQUITY_COMMODITY_MIDRANGE_SKEW_RV"
-        if self._is_track_paused(tid_9j) or (not equity_vol_snap and not yahoo_vol_indices):
+        if not equity_vol_snap and not yahoo_vol_indices:
+            return
+        _t9j_paused = self._is_track_paused(tid_9j) or bool(fair_prob_only)
+        _live_open_mids_9j, _ = self._load_live_open_market_and_token_ids()
+        if _t9j_paused and not _live_open_mids_9j:
             return
         vix = sf((yahoo_vol_indices or {}).get("VIX"), 0.0) / 100.0
         vxn = sf((yahoo_vol_indices or {}).get("VXN"), 0.0) / 100.0
@@ -15283,29 +15528,44 @@ class BarbellShadowArena:
                 self._bump_track_diag("T9J", "bad_iv")
                 continue
             yt, nt = extract_yes_no_tokens(m)
-            if not yt or not nt or yt not in books or nt not in books:
-                self._bump_track_diag("T9J", "missing_book")
-                continue
             end_ts = parse_iso_ts(m.get("endDate"))
             tte_d = (end_ts - now_ts) / 86400.0
-            if not (0.5 <= tte_d <= 14.0):
-                self._bump_track_diag("T9J", "tte_out")
-                continue
+            _is_live_open_9j = bool(mid in _live_open_mids_9j)
+            _has_books_9j = bool(yt and nt and yt in books and nt in books)
+            # PCL-105: Mirror PCL-104 T4C continuity — keep recording Cornish-Fisher fair probs for held
+            # live open positions even when inside T-12h (`0.005 <= tte_d < 0.5`), missing L2 books, or
+            # track paused, while strictly returning before entry evaluation (0 sub-12h/paused entries).
+            _open_fp_only_9j = bool(
+                _is_live_open_9j
+                and (0.005 <= tte_d <= 14.0)
+                and (_t9j_paused or tte_d < 0.5 or not _has_books_9j)
+            )
+            if not _open_fp_only_9j:
+                if _t9j_paused:
+                    continue
+                if not _has_books_9j:
+                    self._bump_track_diag("T9J", "missing_book")
+                    continue
+                if not (0.5 <= tte_d <= 14.0):
+                    self._bump_track_diag("T9J", "tte_out")
+                    continue
             p_abv = cornish_fisher_digital_above_prob(
                 spot=spot, strike=strike, iv_annual=iv_use, tte_days=tte_d,
                 skew_gamma1=g1_use, excess_kurt_gamma2=0.25,
             )
-            if p_abv is not None:
+            if p_abv is not None and str(m.get("umaResolutionStatus") or "").strip().lower() != "disputed":
                 if strike_hi is not None and strike_hi > strike:
                     p_hi = cornish_fisher_digital_above_prob(
                         spot=spot, strike=strike_hi, iv_annual=iv_use, tte_days=tte_d,
                         skew_gamma1=g1_use, excess_kurt_gamma2=0.25,
                     )
                     if p_hi is not None:
-                        self._record_live_fair_prob(mid, max(0.005, min(0.995, p_abv - p_hi)), now_ts, tid_9j)
+                        self._record_live_fair_prob(mid, max(0.001, min(0.999, p_abv - p_hi)), now_ts, tid_9j)
                 else:
-                    p_rec = (1.0 - p_abv) if str(direction).upper() == "DOWN" else p_abv
+                    p_rec = max(0.001, min(0.999, (1.0 - p_abv) if str(direction).upper() == "DOWN" else p_abv))
                     self._record_live_fair_prob(mid, p_rec, now_ts, tid_9j)
+            if _open_fp_only_9j:
+                continue
             eid = str(m.get("_event_id") or mid)
             d_tag = _crypto_event_date_ymd(q, m.get("endDate"), end_ts, now_ts) or eid
             fk = f"MACRO_{fb}:{tu}"
@@ -15338,9 +15598,12 @@ class BarbellShadowArena:
         multi_venue_opt_snap: Mapping[str, Mapping[str, Mapping[str, Any]]],
         books: Mapping[str, L2BookSnapshot],
         now_ts: float,
+        fair_prob_only: bool = False,
     ) -> None:
         tid_9k = "T9K_MULTI_VENUE_CRYPTO_SMILE_CONSENSUS"
-        if self._is_track_paused(tid_9k):
+        _t9k_paused = self._is_track_paused(tid_9k) or bool(fair_prob_only)
+        _live_open_mids_9k, _ = self._load_live_open_market_and_token_ids()
+        if _t9k_paused and not _live_open_mids_9k:
             return
         okx_map = (multi_venue_opt_snap or {}).get("OKX") or {}
         bybit_map = (multi_venue_opt_snap or {}).get("BYBIT") or {}
@@ -15354,21 +15617,28 @@ class BarbellShadowArena:
             if not mid or mid in seen or mid in FROZEN_KMIA_MARKET_IDS:
                 continue
             seen.add(mid)
+            _is_live_open_9k = bool(mid in _live_open_mids_9k)
+            if _t9k_paused and not _is_live_open_9k:
+                continue
             q = str(m.get("question") or "")
             parsed = _parse_deribit_crypto_market(q)
             if parsed is None or not parsed[4]:
                 continue
             asset, strike, strike_hi, direction, _ = parsed
             yt, nt = extract_yes_no_tokens(m)
-            if not yt or not nt or yt not in books or nt not in books:
-                continue
+            _has_books_9k = bool(yt and nt and yt in books and nt in books)
             end_ts = parse_iso_ts(m.get("endDate"))
             tte_d = (end_ts - now_ts) / 86400.0
-            if not (0.5 <= tte_d <= 14.0):
-                continue
-            yb = books[yt]
-            if not yb.bids or not yb.asks or not (0.18 <= yb.midpoint <= 0.85):
-                continue
+            yb = books[yt] if _has_books_9k else None
+            _mid_in_band_9k = bool(yb is not None and yb.bids and yb.asks and (0.18 <= yb.midpoint <= 0.85))
+            _open_fp_only_9k = bool(
+                _is_live_open_9k
+                and (0.005 <= tte_d <= 14.0)
+                and (_t9k_paused or tte_d < 0.5 or not _has_books_9k or not _mid_in_band_9k)
+            )
+            if not _open_fp_only_9k:
+                if _t9k_paused or not _has_books_9k or not (0.5 <= tte_d <= 14.0) or not _mid_in_band_9k:
+                    continue
             venue_probs: Dict[str, float] = {}
             for vname, vsnap in (
                 ("DERIBIT", (deribit_snap or {}).get(asset)),
@@ -15409,7 +15679,10 @@ class BarbellShadowArena:
             if cons is None:
                 self._bump_track_diag("T9K", "insufficient_venues_or_disp")
                 continue
-            self._record_live_fair_prob(mid, cons["p_median"], now_ts, tid_9k)
+            if str(m.get("umaResolutionStatus") or "").strip().lower() != "disputed":
+                self._record_live_fair_prob(mid, cons["p_median"], now_ts, tid_9k)
+            if _open_fp_only_9k:
+                continue
             eid = str(m.get("_event_id") or mid)
             d_tag = _crypto_event_date_ymd(q, m.get("endDate"), end_ts, now_ts) or eid
             fk = f"MVSMILE:{asset}"
@@ -17288,13 +17561,18 @@ class BarbellShadowArena:
                     except Exception:
                         if self._kalshi_t5b_cache[1]:
                             self._kalshi_t5b_cache = (now_ts - 45.0, self._kalshi_t5b_cache[1])
-                # PCL-103: Politely refresh Wave-7/8 live-promoted oracles between slow 88-track cycles
+                # PCL-103 / PCL-106: Politely refresh Wave-7/8 oracles between slow 88-track cycles
                 # (only when already initialized `ts > 0` so unseeded unit tests make zero extra HTTP calls).
+                # PCL-106: Even when T8A/T9J/T9K are paused back to shadow-only, keep their initialized
+                # oracle caches fresh while live open positions exist so held positions retain salvage/TP feeds.
+                _open_pre_mids, _, _ = self._load_live_open_and_quoted_market_and_token_ids()
+                _has_live_open_pre = bool(_open_pre_mids)
                 if (
                     self._equity_vol_cache[0] > 0.0
                     and (
                         "T2E_EQUITY_COMMODITY_IV_NO" in prom_tracks
                         or "T9J_EQUITY_COMMODITY_MIDRANGE_SKEW_RV" in prom_tracks
+                        or _has_live_open_pre
                     )
                     and (now_ts - self._equity_vol_cache[0] >= 300.0)
                 ):
@@ -17311,13 +17589,16 @@ class BarbellShadowArena:
                         self._equity_vol_cache = (now_ts - 180.0, self._equity_vol_cache[1])
                 if (
                     self._kalshi_wave7_cache[0] > 0.0
-                    and any(
-                        t in prom_tracks
-                        for t in (
-                            "T8A_KALSHI_EXTENDED_ESPORTS_ORACLE",
-                            "T8B_KALSHI_TENNIS_SHARP_ORACLE",
-                            "T8C_KALSHI_EU_SOCCER_EXTENDED_AND_3WAY_ORACLE",
+                    and (
+                        any(
+                            t in prom_tracks
+                            for t in (
+                                "T8A_KALSHI_EXTENDED_ESPORTS_ORACLE",
+                                "T8B_KALSHI_TENNIS_SHARP_ORACLE",
+                                "T8C_KALSHI_EU_SOCCER_EXTENDED_AND_3WAY_ORACLE",
+                            )
                         )
+                        or _has_live_open_pre
                     )
                     and (now_ts - self._kalshi_wave7_cache[0] >= 180.0)
                 ):
@@ -17348,7 +17629,7 @@ class BarbellShadowArena:
                         self._kalshi_wave7_cache = (now_ts - 90.0, self._kalshi_wave7_cache[1])
                 if (
                     self._mv_opt_cache[0] > 0.0
-                    and "T9K_MULTI_VENUE_CRYPTO_SMILE_CONSENSUS" in prom_tracks
+                    and ("T9K_MULTI_VENUE_CRYPTO_SMILE_CONSENSUS" in prom_tracks or _has_live_open_pre)
                     and (now_ts - self._mv_opt_cache[0] >= 180.0)
                 ):
                     self._check_coop_stop(should_stop)
@@ -17367,7 +17648,7 @@ class BarbellShadowArena:
                         self._mv_opt_cache = (now_ts - 90.0, self._mv_opt_cache[1])
                 if (
                     self._yahoo_vol_idx_cache[0] > 0.0
-                    and "T9J_EQUITY_COMMODITY_MIDRANGE_SKEW_RV" in prom_tracks
+                    and ("T9J_EQUITY_COMMODITY_MIDRANGE_SKEW_RV" in prom_tracks or _has_live_open_pre)
                     and (now_ts - self._yahoo_vol_idx_cache[0] >= 180.0)
                 ):
                     self._check_coop_stop(should_stop)
@@ -17556,13 +17837,18 @@ class BarbellShadowArena:
                     self._eval_t5j_behavioral_maker(ev_j, books=fast_books, now_ts=eval_ts)
             # PCL-103: Refresh all 6 PCL-102 live canary tracks in intermediate 45s fast-refresh ticks
             # so working quotes & fair probs never suffer >120s signal expiry or >300s purge gaps!
+            _has_live_open_eval = bool(_open_fast_mids)
             if "T7A_ESPORTS_LIVE_MAP1_AND_SERIES_TRIANGLE_RV" in prom_tracks and _esp_fast:
                 self._eval_t7a_esports_live_triangles(
                     esports_events=_esp_fast, books=fast_books, now_ts=eval_ts,
                 )
-            if "T8A_KALSHI_EXTENDED_ESPORTS_ORACLE" in prom_tracks and kal_w7 and _esp_fast:
+            if ("T8A_KALSHI_EXTENDED_ESPORTS_ORACLE" in prom_tracks or _has_live_open_eval) and kal_w7 and _esp_fast:
                 self._eval_t8a_kalshi_extended_esports(
-                    kalshi_wave7_snap=kal_w7, esports_events=_esp_fast, books=fast_books, now_ts=eval_ts,
+                    kalshi_wave7_snap=kal_w7,
+                    esports_events=_esp_fast,
+                    books=fast_books,
+                    now_ts=eval_ts,
+                    fair_prob_only=("T8A_KALSHI_EXTENDED_ESPORTS_ORACLE" not in prom_tracks),
                 )
             if "T8B_KALSHI_TENNIS_SHARP_ORACLE" in prom_tracks and kal_w7 and _ten_fast:
                 self._eval_t8b_kalshi_tennis(
@@ -17572,7 +17858,7 @@ class BarbellShadowArena:
                 self._eval_t8d_tennis_tree_rv(
                     tennis_events=_ten_fast, books=fast_books, now_ts=eval_ts,
                 )
-            if "T9J_EQUITY_COMMODITY_MIDRANGE_SKEW_RV" in prom_tracks and (eq_snap or yv_idx):
+            if ("T9J_EQUITY_COMMODITY_MIDRANGE_SKEW_RV" in prom_tracks or _has_live_open_eval) and (eq_snap or yv_idx):
                 _t9j_pool_fast = list(_eq_fast) + _t9j_extra
                 if _t9j_pool_fast:
                     self._eval_t9j_equity_commodity_skew(
@@ -17581,8 +17867,9 @@ class BarbellShadowArena:
                         yahoo_vol_indices=yv_idx or {},
                         books=fast_books,
                         now_ts=eval_ts,
+                        fair_prob_only=("T9J_EQUITY_COMMODITY_MIDRANGE_SKEW_RV" not in prom_tracks),
                     )
-            if "T9K_MULTI_VENUE_CRYPTO_SMILE_CONSENSUS" in prom_tracks and (der_snap or mv_opt):
+            if ("T9K_MULTI_VENUE_CRYPTO_SMILE_CONSENSUS" in prom_tracks or _has_live_open_eval) and (der_snap or mv_opt):
                 _t9k_pool_fast = list(_crp_fast) + _t9k_extra
                 if _t9k_pool_fast:
                     self._eval_t9k_multi_venue_crypto_smile(
@@ -17591,6 +17878,7 @@ class BarbellShadowArena:
                         multi_venue_opt_snap=mv_opt or {},
                         books=fast_books,
                         now_ts=eval_ts,
+                        fair_prob_only=("T9K_MULTI_VENUE_CRYPTO_SMILE_CONSENSUS" not in prom_tracks),
                     )
 
             self._persist_live_fair_probs(eval_ts)
@@ -18461,6 +18749,50 @@ class BarbellShadowArena:
             self._load_live_open_and_quoted_market_and_token_ids()
         )
         _live_pinned_mids_cyc = _live_open_mids_cyc | _live_quote_mids_cyc
+        _hydrated_pinned_mkts: List[Dict[str, Any]] = []
+        if _live_pinned_mids_cyc:
+            _present_pool_mids: Set[str] = {
+                str(m.get("id") or "")
+                for m in (
+                    list(crypto_ladder_markets) + list(crypto_markets) + list(crypto_barrier_markets)
+                    + list(equity_ladder_markets) + list(equity_markets) + list(altcoin_markets)
+                    + list(metar_weather_markets) + list(prop_markets) + list(closing_markets)
+                )
+                if isinstance(m, Mapping) and m.get("id")
+            }
+            for _ev_chk in (
+                list(top_events) + list(esports_events) + list(sports_events) + list(macro_events)
+                + list(sports_tree_snap.get("ufc") or ()) + list(sports_tree_snap.get("tennis") or ())
+                + list(flb_events) + list(ladder_events) + list(movie_events)
+            ):
+                if isinstance(_ev_chk, Mapping):
+                    for _mc_chk in (_ev_chk.get("markets") or ()):
+                        if isinstance(_mc_chk, Mapping) and _mc_chk.get("id"):
+                            _present_pool_mids.add(str(_mc_chk["id"]))
+            _missing_pinned_mids = sorted(m for m in _live_pinned_mids_cyc if m and m not in _present_pool_mids)
+            if _missing_pinned_mids:
+                _hydrated_pinned_mkts = fetch_missing_live_pinned_markets(
+                    _missing_pinned_mids,
+                    cache=self._pinned_gamma_cache,
+                    now_ts=now_ts,
+                    ttl_sec=120.0,
+                    max_fetch=10,
+                )
+                for _rm in _hydrated_pinned_mkts:
+                    _rq = str(_rm.get("question") or "")
+                    _ryt, _rnt = extract_yes_no_tokens(_rm)
+                    if parse_equity_commodity_question(_rq) is not None:
+                        equity_markets.append(_rm)
+                        if _ryt and _rnt:
+                            eq_toks.extend([_ryt, _rnt])
+                    elif _parse_deribit_crypto_market(_rq) is not None:
+                        crypto_markets.append(_rm)
+                        if _ryt and _rnt:
+                            crypto_toks.extend([_ryt, _rnt])
+                    elif parse_altcoin_question(_rq) is not None:
+                        altcoin_markets.append(_rm)
+                        if _ryt and _rnt:
+                            alt_toks.extend([_ryt, _rnt])
         _live_pinned_pair_toks = (
             _collect_pinned_market_tokens(
                 markets=(
@@ -18591,6 +18923,7 @@ class BarbellShadowArena:
             "t7d_surface_events": len(t7d_events),
             "t7e_updown_markets": len(t7e_snap.get("updown_markets") or []),
             "t7e_crypto_partitions": len(t7e_snap.get("crypto_partitions") or []),
+            "pinned_gamma_hydrated": len(_hydrated_pinned_mkts),
             "ufc_events": len(sports_tree_snap.get("ufc") or []),
             "tennis_events": len(sports_tree_snap.get("tennis") or []),
             "esports_bo3_events": len(esports_events),

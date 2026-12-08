@@ -315,6 +315,7 @@ class TestTurboEarlyProfitTakingAndConfig(unittest.TestCase):
                     "T5B_KALSHI_MACRO_AND_MAKER_ORACLE", "T4B_STRIKE_LADDER_CONVEXITY_RV",
                     "T4C_MIDRANGE_DERIBIT_IV_SKEW", "T5G_BARRIER_VS_EXPIRY_REFLECTION_RV",
                 ],
+                "barbell_canary_max_nav_pct": 0.06,
                 "barbell_crypto_convex_max_tte_days": 3.5,
                 "non_r0_max_per_factor_direction_usd": 12.0,
                 "non_r0_max_per_factor_direction_nav_pct": 0.065,
@@ -371,7 +372,7 @@ class TestTurboEarlyProfitTakingAndConfig(unittest.TestCase):
                 "source": "BARBELL", "track_id": "T4G_ESPORTS_BO3_MATH_RV",
                 "signal_id": "sig_4g_1", "emitted_ts": now_f,
                 "market_id": "M_4G_1", "condition_id": "C_4G_1", "event_id": "EV_CS2_1",
-                "factor_key": "ESP:CS2_1", "question": "CS2 Map 1 Winner: Vitality vs G2", "side": "YES",
+                "factor_key": "ESP:CS2_1", "question": "Map Handicap: Vitality (-1.5) vs G2 (+1.5)", "side": "YES",
                 "token_id": "TOK_4G_1", "p_side_model": 0.65, "execution_mode": "TAKER",
                 "game_start_ts": now_f + 3600.0, "end_ts": now_f + 6 * 3600.0,
                 "suggested_notional_usd": 10.0, "_override_book": good_bk,
@@ -634,6 +635,7 @@ class TestTurboEarlyProfitTakingAndConfig(unittest.TestCase):
             rb_override={
                 "barbell_graduated_tracks": ["T4B_STRIKE_LADDER_CONVEXITY_RV"],
                 "graduated_wave1_allowed_barbell_tracks": ["T4B_STRIKE_LADDER_CONVEXITY_RV"],
+                "barbell_canary_max_nav_pct": 0.06,
                 "non_r0_max_per_factor_direction_usd": 12.0,
                 "non_r0_max_per_factor_direction_nav_pct": 0.065,
             },
@@ -1025,8 +1027,8 @@ class TestTurboEarlyProfitTakingAndConfig(unittest.TestCase):
         disk_cfg = json.loads((REPO_ROOT / "config" / "polymarket_strategy_and_risk.json").read_text(encoding="utf-8"))
         rb = disk_cfg["riskless_boxes"]
         self.assertAlmostEqual(rb["barbell_crypto_convex_max_tte_days"], 7.5, places=2)
-        self.assertAlmostEqual(rb["non_r0_max_per_factor_direction_usd"], 38.0, places=2)  # PCL-102 (was 14.0)
-        self.assertAlmostEqual(rb["non_r0_max_per_factor_direction_nav_pct"], 0.220, places=3)  # PCL-102 (was 0.075)
+        self.assertAlmostEqual(rb["non_r0_max_per_factor_direction_usd"], 15.0, places=2)  # PCL-106 (was 38.0 in PCL-102)
+        self.assertAlmostEqual(rb["non_r0_max_per_factor_direction_nav_pct"], 0.100, places=3)  # PCL-106 (was 0.220 in PCL-102)
         ok_env2, vio2 = PermissionGate().inspect_config_envelope(DEFAULT_HOLISTIC_CONFIG, disk_cfg)
         self.assertTrue(ok_env2, f"PermissionGate rejected PCL-068 config: {vio2}")
 

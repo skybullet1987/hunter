@@ -526,6 +526,10 @@ DEPLOY_MANIFEST: Tuple[str, ...] = (
     "tests/test_pcl101_pending_quote_pinning_and_cycle_signal_freshness.py",
     "tests/test_pcl102_profit_accelerator_kelly_breaker_runner_and_canaries.py",
     "tests/test_pcl103_fast_refresh_pcl102_canaries_and_fair_probs.py",
+    "tests/test_pcl104_t4g_map_pause_oracle_salvage_and_disagree_veto.py",
+    "tests/test_pcl105_t8a_cs2_tags_t5j_t9j_fp_and_sports_event_cap.py",
+    "tests/test_pcl106_high_sharpe_scaleback_and_salvage_delayed_reconcile.py",
+    "tests/test_pcl107_shadow_pruning_pinned_gamma_t7e_and_tp_backoff.py",
 )
 
 # v13.0 Tier-0 local Windows/dev deployed-model comprehensive QA gate (62+ suites).
@@ -620,6 +624,10 @@ LOCAL_DEPLOYED_MODELS_QA_GATE: Tuple[str, ...] = (
     "tests/test_pcl101_pending_quote_pinning_and_cycle_signal_freshness.py",
     "tests/test_pcl102_profit_accelerator_kelly_breaker_runner_and_canaries.py",
     "tests/test_pcl103_fast_refresh_pcl102_canaries_and_fair_probs.py",
+    "tests/test_pcl104_t4g_map_pause_oracle_salvage_and_disagree_veto.py",
+    "tests/test_pcl105_t8a_cs2_tags_t5j_t9j_fp_and_sports_event_cap.py",
+    "tests/test_pcl106_high_sharpe_scaleback_and_salvage_delayed_reconcile.py",
+    "tests/test_pcl107_shadow_pruning_pinned_gamma_t7e_and_tp_backoff.py",
 )
 
 REMOTE_PYTEST_GATE: Tuple[str, ...] = tuple(

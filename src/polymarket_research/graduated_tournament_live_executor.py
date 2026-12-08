@@ -1144,6 +1144,220 @@ def _is_explicit_t5b_sports_signal(
     return False
 
 
+_T4G_MAP_WINNER_Q_RE = re.compile(r"\b(?:map|game)\s*[1-5]\s*(?:[:\-]\s*)?winner\b", re.IGNORECASE)
+_T4G_MAP_WINNER_SE_TOKENS: Tuple[str, ...] = (
+    "MAP1_WINNER",
+    "MAP2_WINNER",
+    "MAP3_WINNER",
+    "MAP4_WINNER",
+    "MAP5_WINNER",
+    "GAME1_WINNER",
+    "GAME2_WINNER",
+    "GAME3_WINNER",
+    "GAME4_WINNER",
+    "GAME5_WINNER",
+)
+
+# PCL-104: Directional whitelist mapping synthetic/paused/lower-tier tracks to sharper
+# institutional exchange oracles (Deribit IV / Kalshi) used STRICTLY for:
+#   1. `NEG_EV_SALVAGE_*` exit fallback when own-track fair prob is absent/stale (e.g. paused
+#      `T4B` legacy holdings or in-play `T4G` pregame-only math positions).
+#   2. Pre-entry / resting-quote disagreement veto when a fresh institutional oracle prices
+#      the side at/below `limit_px` with `>= 4c` disagreement vs the synthetic model.
+# Institutional/physical tracks (`T4C`, `T5B`, `T8A`, `T8B`, `T9J`, `T9K`, `T3E`, `R0_*`) are
+# intentionally omitted as keys so `PCL-080` own-track isolation holds strictly for them.
+_INSTITUTIONAL_SALVAGE_ORACLE_FALLBACKS: Dict[str, Tuple[str, ...]] = {
+    "T4B_STRIKE_LADDER_CONVEXITY_RV": (
+        "T4C_MIDRANGE_DERIBIT_IV_SKEW",
+        "T9K_MULTI_VENUE_CRYPTO_SMILE_CONSENSUS",
+        "T2C_DERIBIT_IV_AND_MACRO_LADDERS",
+    ),
+    "T4A_CRYPTO_RANGE_VS_ABOVE_PARITY": (
+        "T4C_MIDRANGE_DERIBIT_IV_SKEW",
+        "T9K_MULTI_VENUE_CRYPTO_SMILE_CONSENSUS",
+        "T2C_DERIBIT_IV_AND_MACRO_LADDERS",
+    ),
+    "T5G_BARRIER_VS_EXPIRY_REFLECTION_RV": (
+        "T4C_MIDRANGE_DERIBIT_IV_SKEW",
+        "T9K_MULTI_VENUE_CRYPTO_SMILE_CONSENSUS",
+        "T2C_DERIBIT_IV_AND_MACRO_LADDERS",
+    ),
+    "T7F_CROSS_ASSET_BTC_CALIBRATED_CRYPTO_SURFACE_RV": (
+        "T4C_MIDRANGE_DERIBIT_IV_SKEW",
+        "T9K_MULTI_VENUE_CRYPTO_SMILE_CONSENSUS",
+        "T2C_DERIBIT_IV_AND_MACRO_LADDERS",
+    ),
+    "T4G_ESPORTS_BO3_MATH_RV": (
+        "T8A_KALSHI_EXTENDED_ESPORTS_ORACLE",
+        "T5B_KALSHI_MACRO_AND_MAKER_ORACLE",
+    ),
+    "T5H_ESPORTS_POSTMAP1_AND_COMBAT_TREES": (
+        "T8A_KALSHI_EXTENDED_ESPORTS_ORACLE",
+        "T5B_KALSHI_MACRO_AND_MAKER_ORACLE",
+    ),
+    "T7A_ESPORTS_LIVE_MAP1_AND_SERIES_TRIANGLE_RV": (
+        "T8A_KALSHI_EXTENDED_ESPORTS_ORACLE",
+        "T5B_KALSHI_MACRO_AND_MAKER_ORACLE",
+    ),
+    "T8D_TENNIS_HANDICAP_BO5_AND_POSTSET1_TREE_RV": (
+        "T8B_KALSHI_TENNIS_SHARP_ORACLE",
+    ),
+    "T2B_SPORTS_SHARP_ANCHOR": (
+        "T5B_KALSHI_MACRO_AND_MAKER_ORACLE",
+        "T7C_KALSHI_EXTENDED_PROPS_1H_AND_EU_SOCCER_ORACLE",
+        "T8C_KALSHI_EU_SOCCER_EXTENDED_AND_3WAY_ORACLE",
+    ),
+    "T5C_SPORTS_ALT_LINE_CURVE_RV": (
+        "T5B_KALSHI_MACRO_AND_MAKER_ORACLE",
+        "T7C_KALSHI_EXTENDED_PROPS_1H_AND_EU_SOCCER_ORACLE",
+    ),
+    "T6D_US_SPORTS_ML_SPREAD_TRIANGLE_RV": (
+        "T5B_KALSHI_MACRO_AND_MAKER_ORACLE",
+        "T7C_KALSHI_EXTENDED_PROPS_1H_AND_EU_SOCCER_ORACLE",
+    ),
+    "T7B_SPORTS_HALFTIME_AND_TEAM_TOTAL_TREE_RV": (
+        "T5B_KALSHI_MACRO_AND_MAKER_ORACLE",
+        "T7C_KALSHI_EXTENDED_PROPS_1H_AND_EU_SOCCER_ORACLE",
+        "T8C_KALSHI_EU_SOCCER_EXTENDED_AND_3WAY_ORACLE",
+    ),
+    "T6A_SOCCER_DIXON_COLES_3WAY_TREE_RV": (
+        "T8C_KALSHI_EU_SOCCER_EXTENDED_AND_3WAY_ORACLE",
+        "T7C_KALSHI_EXTENDED_PROPS_1H_AND_EU_SOCCER_ORACLE",
+        "T5B_KALSHI_MACRO_AND_MAKER_ORACLE",
+    ),
+    "T5J_ZERO_FEE_UPSPIKE_FADE_AND_POLARITY": (
+        "T4C_MIDRANGE_DERIBIT_IV_SKEW",
+        "T9K_MULTI_VENUE_CRYPTO_SMILE_CONSENSUS",
+        "T5B_KALSHI_MACRO_AND_MAKER_ORACLE",
+        "T8A_KALSHI_EXTENDED_ESPORTS_ORACLE",
+        "T8B_KALSHI_TENNIS_SHARP_ORACLE",
+        "T9J_EQUITY_COMMODITY_MIDRANGE_SKEW_RV",
+    ),
+    "T9L_SIBLING_VALIDATED_LIQUIDITY_SNAPBACK": (
+        "T4C_MIDRANGE_DERIBIT_IV_SKEW",
+        "T9K_MULTI_VENUE_CRYPTO_SMILE_CONSENSUS",
+        "T5B_KALSHI_MACRO_AND_MAKER_ORACLE",
+        "T8A_KALSHI_EXTENDED_ESPORTS_ORACLE",
+        "T8B_KALSHI_TENNIS_SHARP_ORACLE",
+        "T9J_EQUITY_COMMODITY_MIDRANGE_SKEW_RV",
+    ),
+    "T3C_SIBLING_LIQUIDITY_VACUUM": (
+        "T4C_MIDRANGE_DERIBIT_IV_SKEW",
+        "T5B_KALSHI_MACRO_AND_MAKER_ORACLE",
+        "T8A_KALSHI_EXTENDED_ESPORTS_ORACLE",
+    ),
+    "T4D_FAVORITE_LONGSHOT_BIAS_NO": (
+        "T4C_MIDRANGE_DERIBIT_IV_SKEW",
+        "T5B_KALSHI_MACRO_AND_MAKER_ORACLE",
+        "T8A_KALSHI_EXTENDED_ESPORTS_ORACLE",
+    ),
+}
+
+_ORACLE_DISAGREE_MIN_GAP = 0.04
+
+
+def _is_explicit_t4g_map_winner_signal(rec: Mapping[str, Any]) -> bool:
+    """
+    PCL-104: Returns True strictly for `T4G` single-map winner sub-markets (`MAP1_WINNER`..`MAP5_WINNER`
+    / `GAME1_WINNER`..`GAME5_WINNER`, which fall back to symmetric i.i.d. cubic math and ignore CS2
+    map-pick veto asymmetry). Preserves asymmetric `HANDICAP` and `TOTAL` sub-engines untouched.
+    """
+    if not isinstance(rec, Mapping):
+        return False
+    se_u = str(rec.get("sub_engine") or "").strip().upper()
+    if se_u:
+        if "HANDICAP" in se_u or "TOTAL" in se_u:
+            return False
+        if any(tok in se_u for tok in _T4G_MAP_WINNER_SE_TOKENS):
+            return True
+    q_l = " ".join(str(rec.get(k) or "") for k in ("question", "market_title", "title") if rec.get(k)).lower()
+    if not q_l:
+        return False
+    if any(kw in q_l for kw in ("handicap", " o/u ", "over/under", "games total", "maps total", "total maps", "total games")):
+        return False
+    return bool(_T4G_MAP_WINNER_Q_RE.search(q_l))
+
+
+def _extract_sports_event_stack_key(rec: Mapping[str, Any]) -> Optional[str]:
+    """
+    PCL-105: Returns canonical `"SPORTS_EVENT:<event_id>"` for non-R0 sports/esports/tennis/combat
+    records so cross-track stacking on the exact same match (`T4G` + `T5B` + `T8A` + `T5H` + `T7A` +
+    `T8B` + `T8D`, e.g. `SPORTS:ESPORTS:1525117` + `SPORTS:CS2:1525117`) is strictly capped.
+    Pure-R0 arbitrage boxes and non-sports markets return `None`.
+    """
+    if not isinstance(rec, Mapping):
+        return None
+    if bool(rec.get("is_r0_box_leg", False)):
+        return None
+    tid_u = str(rec.get("track_id") or "").strip().upper()
+    slv_u = str(rec.get("live_sleeve") or rec.get("sleeve") or "").strip().upper()
+    if tid_u.startswith("R0_") or slv_u.startswith("BARBELL_R0_"):
+        return None
+    eid = str(rec.get("event_id") or "").strip()
+    if not eid:
+        mf_s = str(rec.get("macro_factor") or "").strip()
+        if mf_s.upper().startswith("SPORTS:"):
+            parts = mf_s.split(":")
+            if len(parts) >= 3 and parts[2].strip():
+                eid = parts[2].strip()
+    if not eid:
+        return None
+    mf_u = str(rec.get("macro_factor") or "").strip().upper()
+    fk_u = f"{rec.get('factor_key') or ''} {rec.get('cluster_id') or ''}".upper()
+    se_u = str(rec.get("sub_engine") or "").strip().upper()
+    is_sp = bool(
+        mf_u.startswith("SPORTS:")
+        or any(
+            tid_u.startswith(p)
+            for p in ("T2B_", "T4E_", "T4F_", "T4G_", "T5C_", "T5H_", "T6A_", "T6D_", "T7A_", "T7B_", "T8A_", "T8B_", "T8C_", "T8D_")
+        )
+        or any(k in fk_u for k in ("ESPORT", "SPORT", "KESP:", "TENNIS", "SOCCER", "UFC", "MMA", "NBA", "NHL", "NFL", "CS2", "DOTA", "LOL", "COD"))
+        or any(k in se_u for k in ("ESPORT", "SPORT", "BO3_", "BO5_", "KESP_", "TENNIS", "SOCCER", "UFC"))
+    )
+    if not is_sp:
+        return None
+    return f"SPORTS_EVENT:{eid}"
+
+
+def _find_sports_event_stack_conflicts(
+    harvester: Any,
+    positions: Mapping[str, Mapping[str, Any]],
+    quotes: Mapping[str, Mapping[str, Any]],
+    event_key: str,
+    *,
+    exclude_mid: str = "",
+    min_cost_usd: float = 2.0,
+) -> List[str]:
+    """Returns distinct other market_ids currently holding or quoting `>= min_cost_usd` on `event_key`."""
+    conflicts: List[str] = []
+    seen: set[str] = set()
+    ex_m = str(exclude_mid or "").strip()
+    for mid_p, p in (positions or {}).items():
+        mp = str(p.get("market_id") or mid_p or "").strip()
+        if not mp or mp == ex_m or mp in seen:
+            continue
+        cost_p = _sf(p.get("cost_usd"), _sf(p.get("cost_basis_usd"), _sf(p.get("notional_usd"), 0.0)))
+        if cost_p < min_cost_usd - 1e-9:
+            continue
+        if _extract_sports_event_stack_key(p) == event_key:
+            seen.add(mp)
+            conflicts.append(mp)
+    for mid_q, q in (quotes or {}).items():
+        mq = str(q.get("market_id") or mid_q or "").strip()
+        if not mq or mq == ex_m or mq in seen:
+            continue
+        cost_q = _sf(
+            q.get("notional_usd"),
+            _sf(q.get("cost_usd"), _sf(q.get("shares"), 0.0) * _sf(q.get("limit_px"), 0.0)),
+        )
+        if cost_q < min_cost_usd - 1e-9:
+            continue
+        if _extract_sports_event_stack_key(q) == event_key:
+            seen.add(mq)
+            conflicts.append(mq)
+    return conflicts
+
+
 _WEATHER_SERIES_IANA_TZ: Dict[str, str] = {
     "KXHIGHTBOS": "America/New_York", "KXLOWTBOS": "America/New_York",
     "KXHIGHTATL": "America/New_York", "KXLOWTATL": "America/New_York",
@@ -2114,6 +2328,69 @@ def _extract_side_live_fair_prob(
     return (py_live if side_u == "YES" else (1.0 - py_live)), True
 
 
+def _extract_institutional_salvage_fair_prob(
+    live_fair_probs_cat: Mapping[str, Any],
+    market_id: str,
+    track_id: str,
+    side: Any,
+) -> Tuple[Optional[float], bool, str]:
+    """
+    PCL-104: Resolves a fresh institutional exchange oracle fair probability (`Deribit IV` / `Kalshi`)
+    mapped to `side` for whitelisted synthetic/paused tracks ONLY. Never substitutes legacy untagged
+    records or weaker synthetic models.
+    """
+    mid_s = str(market_id or "").strip()
+    tid_u = str(track_id or "").strip().upper()
+    if not mid_s or not tid_u or not isinstance(live_fair_probs_cat, Mapping):
+        return None, False, ""
+    fallbacks = _INSTITUTIONAL_SALVAGE_ORACLE_FALLBACKS.get(tid_u)
+    if not fallbacks:
+        return None, False, ""
+    bt_map = live_fair_probs_cat.get("by_track")
+    m_tracks = bt_map.get(mid_s) if isinstance(bt_map, Mapping) else None
+    prim = live_fair_probs_cat.get("primary")
+    prim_entry = prim.get(mid_s) if isinstance(prim, Mapping) else None
+    side_u = str(side or "YES").strip().upper()
+    for o_tid in fallbacks:
+        py_live: Optional[float] = None
+        if isinstance(m_tracks, Mapping) and o_tid in m_tracks:
+            py_live = _sf(m_tracks[o_tid][0], -1.0)
+        elif prim_entry is not None and str(prim_entry[2] or "").strip().upper() == o_tid:
+            py_live = _sf(prim_entry[0], -1.0)
+        if py_live is not None and 0.0 < py_live < 1.0:
+            return (py_live if side_u == "YES" else (1.0 - py_live)), True, o_tid
+    return None, False, ""
+
+
+def _check_institutional_oracle_disagreement_veto(
+    live_fair_probs_cat: Mapping[str, Any],
+    *,
+    market_id: str,
+    track_id: str,
+    side: Any,
+    limit_px: float,
+    p_side_model: float = 0.0,
+    min_disagree: float = _ORACLE_DISAGREE_MIN_GAP,
+) -> Optional[Tuple[str, float]]:
+    """
+    PCL-104: Returns `(oracle_track_id, p_oracle_side)` when a fresh institutional exchange oracle
+    on the same `market_id` prices `side` at/below `limit_px` (non-positive EV vs oracle) AND
+    disagrees with the synthetic model by at least `min_disagree` (default `4c`).
+    """
+    if limit_px <= 0.0 or limit_px >= 1.0:
+        return None
+    p_ora, ok_ora, ora_tid = _extract_institutional_salvage_fair_prob(
+        live_fair_probs_cat, market_id, track_id, side
+    )
+    if not ok_ora or p_ora is None or not ora_tid:
+        return None
+    if p_ora <= float(limit_px) + 1e-9 and (
+        float(p_side_model) <= 0.0 or (float(p_side_model) - float(p_ora)) >= float(min_disagree) - 1e-9
+    ):
+        return ora_tid, float(p_ora)
+    return None
+
+
 def _should_renew_resting_tp_ttl_in_place(
     *,
     pos: Mapping[str, Any],
@@ -2734,9 +3011,15 @@ def step_v14_graduated_tournament_orchestrator(
                 reason = "SETTLED_WIN" if payout >= 0.95 else "SETTLED_LOSS"
             sh = _sf(pos.get("shares"))
             cost = _sf(pos.get("cost_usd"))
-            # Cancel any resting early-TP maker exit before settling/redeeming, and check race-fill!
+            # PCL-106: Defer Phase 1 terminal settlement while a delayed taker exit (e.g. sports
+            # 1s speedbump `SALVAGE_DELAYED_PENDING`) awaits Phase 1.5 CLOB / ERC-1155 reconciliation,
+            # so already-sold shares are booked at real fill proceeds instead of bogus `SETTLED_LOSS`.
             _tp_oid_s = str(pos.get("exit_order_id") or "").strip()
-            if _tp_oid_s and str(pos.get("exit_order_status") or "").upper() == "RESTING_TP_MAKER":
+            _ex_st_s = str(pos.get("exit_order_status") or "").upper()
+            if _ex_st_s in {"FAK_DELAYED_PENDING", "NEAR_PAR_DELAYED_PENDING", "SALVAGE_DELAYED_PENDING"}:
+                continue
+            # Cancel any resting early-TP maker exit before settling/redeeming, and check race-fill!
+            if _tp_oid_s and _ex_st_s == "RESTING_TP_MAKER":
                 _tp_px_s = _sf(pos.get("target_exit_price"), _sf(pos.get("tp_trigger_bid"), 0.50))
                 _ok_tp_s, _tp_mc = _cancel_order_safe(
                     ex,
@@ -2924,7 +3207,7 @@ def step_v14_graduated_tournament_orchestrator(
     )
     _live_fair_probs_cat = (
         _load_barbell_live_fair_probs_catalog(now_f, primary_path=_fp_primary, max_age_sec=300.0)
-        if positions
+        if (positions or quotes or bb_enabled or fair_probs_path is not None)
         else {"primary": {}, "by_track": {}}
     )
 
@@ -2946,16 +3229,39 @@ def step_v14_graduated_tournament_orchestrator(
         _ex_oid = str(pos.get("exit_order_id") or "").strip()
         _ex_st = str(pos.get("exit_order_status") or "").upper()
 
-        # Fail-closed delayed-fill & on-chain ERC-1155 reconciliation for S2_NEGRISK_PRESPLIT_YES FAK exits
-        # and NEAR_PAR_TAKER_LOCK outcome_unknown exits (preserving/releasing reserved_inventory cleanly!).
+        # Fail-closed delayed-fill & on-chain ERC-1155 reconciliation for S2_NEGRISK_PRESPLIT_YES FAK exits,
+        # NEAR_PAR_TAKER_LOCK outcome_unknown exits, and PCL-106 NEG_EV_SALVAGE_TAKER delayed sports exits
+        # (preserving/releasing reserved_inventory cleanly!).
         _is_s2_delayed = (_pos_tid == "S2_NEGRISK_PRESPLIT_YES" and _ex_st == "FAK_DELAYED_PENDING")
         _is_par_delayed = (_ex_st == "NEAR_PAR_DELAYED_PENDING")
-        if _is_s2_delayed or _is_par_delayed:
+        _is_slv_delayed = (_ex_st == "SALVAGE_DELAYED_PENDING")
+        if _is_s2_delayed or _is_par_delayed or _is_slv_delayed:
             _ex_res_id = str(pos.get("exit_reservation_id") or _ex_oid or "").strip()
-            _rsn_full_d = "NEAR_PAR_TAKER_LOCK" if _is_par_delayed else "S2_NR3_DELAYED_FAK_FILLED"
-            _rsn_part_d = "NEAR_PAR_TAKER_LOCK_PARTIAL" if _is_par_delayed else "S2_NR3_DELAYED_FAK_PARTIAL"
-            _rsn_erc_d = "NEAR_PAR_TAKER_LOCK" if _is_par_delayed else "S2_NR3_DELAYED_ERC1155_RECONCILED"
-            _act_erc_d = "NEAR_PAR_TAKER_LOCK_ERC1155_RECONCILED" if _is_par_delayed else "S2_NR3_DELAYED_ERC1155_RECONCILED"
+            _rsn_full_d = (
+                "NEG_EV_SALVAGE_TAKER"
+                if _is_slv_delayed
+                else ("NEAR_PAR_TAKER_LOCK" if _is_par_delayed else "S2_NR3_DELAYED_FAK_FILLED")
+            )
+            _rsn_part_d = (
+                "NEG_EV_SALVAGE_TAKER_PARTIAL"
+                if _is_slv_delayed
+                else ("NEAR_PAR_TAKER_LOCK_PARTIAL" if _is_par_delayed else "S2_NR3_DELAYED_FAK_PARTIAL")
+            )
+            _rsn_erc_d = (
+                "NEG_EV_SALVAGE_TAKER"
+                if _is_slv_delayed
+                else ("NEAR_PAR_TAKER_LOCK" if _is_par_delayed else "S2_NR3_DELAYED_ERC1155_RECONCILED")
+            )
+            _act_full_d = (
+                "NEG_EV_SALVAGE_TAKER_FILLED"
+                if _is_slv_delayed
+                else ("NEAR_PAR_TAKER_LOCK_FILLED" if _is_par_delayed else "S2_NR3_DELAYED_FAK_FILLED")
+            )
+            _act_erc_d = (
+                "NEG_EV_SALVAGE_TAKER_ERC1155_RECONCILED"
+                if _is_slv_delayed
+                else ("NEAR_PAR_TAKER_LOCK_ERC1155_RECONCILED" if _is_par_delayed else "S2_NR3_DELAYED_ERC1155_RECONCILED")
+            )
             _fak_ref_px = _sf(pos.get("target_exit_price"), _sf(pos.get("best_bid"), _epx_p))
             _st_fak = "UNKNOWN"
             _m_fak = 0.0
@@ -2981,7 +3287,7 @@ def step_v14_graduated_tournament_orchestrator(
                     _st_fak = str(_st_fb_f or "UNKNOWN").strip().upper()
                     _m_fak = max(_m_fak, _sf(_m_fb_f, 0.0))
 
-            if _st_fak in {"MATCHED", "FILLED"}:
+            if _st_fak in {"MATCHED", "FILLED", "CONFIRMED", "MINED"}:
                 _fill_sh_fak = min(_sh_p, _m_fak if _m_fak >= 0.05 else _sh_p)
                 if _fill_sh_fak >= max(0.05, _sh_p - 0.05):
                     _gross_fak = _cash_fak if _cash_fak > 0.0 else (_fill_sh_fak * _fak_ref_px)
@@ -3008,7 +3314,7 @@ def step_v14_graduated_tournament_orchestrator(
                     actions.append({
                         "market_id": mid,
                         "sleeve": pos.get("live_sleeve"),
-                        "action": "NEAR_PAR_TAKER_LOCK_FILLED" if _is_par_delayed else "S2_NR3_DELAYED_FAK_FILLED",
+                        "action": _act_full_d,
                         "shares": round(_fill_sh_fak, 4),
                         "net_pnl_usd": round(_net_pnl_fak, 4),
                     })
@@ -3062,7 +3368,7 @@ def step_v14_graduated_tournament_orchestrator(
                     state_dirty = True
 
             # Fail-closed on-chain ERC-1155 balance verification past post-submission grace window
-            if _ex_st in {"FAK_DELAYED_PENDING", "NEAR_PAR_DELAYED_PENDING"}:
+            if _ex_st in {"FAK_DELAYED_PENDING", "NEAR_PAR_DELAYED_PENDING", "SALVAGE_DELAYED_PENDING"}:
                 _fak_sub_ts = _sf(pos.get("exit_submitted_ts"), _sf(pos.get("entry_ts"), now_f))
                 _fak_age_s = now_f - _fak_sub_ts
                 _get_erc_fak = getattr(ex, "get_onchain_erc1155_balance", None)
@@ -3106,7 +3412,7 @@ def step_v14_graduated_tournament_orchestrator(
                                 "net_pnl_usd": round(_net_pnl_oc, 4),
                             })
                             continue
-                        if _is_par_delayed and _oc_f < (_sh_p - 0.05):
+                        if (_is_par_delayed or _is_slv_delayed) and _oc_f < (_sh_p - 0.05):
                             _sold_oc = round(_sh_p - _oc_f, 4)
                             _frac_oc = min(1.0, _sold_oc / max(1e-6, _sh_p))
                             _cost_oc = round(_cost_p * _frac_oc, 4)
@@ -3119,11 +3425,12 @@ def step_v14_graduated_tournament_orchestrator(
                             if _ex_oid:
                                 _record_cp_closed_oid(harvester, _ex_oid, now_f)
                             _v8_sync_harvester_collateral(harvester, ex, delta_dry_run=_proc_oc)
+                            _oc_slot_sfx = "_SLV_OC" if _is_slv_delayed else "_PAR_OC"
                             _record_graduated_close(
                                 harvester,
                                 pos={
                                     **dict(pos),
-                                    "slot_id": f"{pos.get('slot_id') or mid}_PAR_OC",
+                                    "slot_id": f"{pos.get('slot_id') or mid}{_oc_slot_sfx}",
                                     "shares": _sold_oc,
                                     "cost_usd": _cost_oc,
                                     "fee_usd": _fu_oc,
@@ -3159,7 +3466,7 @@ def step_v14_graduated_tournament_orchestrator(
                                 "shares": _sold_oc,
                                 "net_pnl_usd": round(_pnl_oc, 4),
                             })
-                        elif _st_fak in {"CANCELED", "CANCELLED", "EXPIRED", "REJECTED", "INVALID"}:
+                        elif _st_fak in {"CANCELED", "CANCELLED", "EXPIRED", "REJECTED", "INVALID", "UNMATCHED"}:
                             if _ex_res_id:
                                 _release_inv_safe(ex, _ex_res_id)
                             if _ex_oid:
@@ -3168,7 +3475,12 @@ def step_v14_graduated_tournament_orchestrator(
                             pos.pop("exit_order_status", None)
                             pos.pop("exit_reservation_id", None)
                             pos.pop("exit_submitted_ts", None)
-                            if _is_par_delayed:
+                            if _is_slv_delayed:
+                                pos.pop("target_exit_price", None)
+                                pos.pop("tp_reason", None)
+                                pos["_salvage_retry_after_ts"] = now_f + 15.0
+                                tp_cancel_cd[mid] = max(_sf(tp_cancel_cd.get(mid), 0.0), now_f + 15.0)
+                            elif _is_par_delayed:
                                 tp_cancel_cd[mid] = now_f + 120.0
                             _ex_oid = ""
                             _ex_st = ""
@@ -3542,7 +3854,7 @@ def step_v14_graduated_tournament_orchestrator(
             or _pos_st_u == "MATCHED_PENDING_SETTLEMENT"
             or bool(pos.get("is_r0_box_leg", False))
             or _ex_oid
-            or _ex_st in {"RESTING_TP_MAKER", "FAK_DELAYED_PENDING", "NEAR_PAR_DELAYED_PENDING"}
+            or _ex_st in {"RESTING_TP_MAKER", "FAK_DELAYED_PENDING", "NEAR_PAR_DELAYED_PENDING", "SALVAGE_DELAYED_PENDING"}
             or _sh_p < MIN_ORDER_SHARES
             or not _tok_p
             or (_past_tp_cutoff and not _is_par_bid_0999)
@@ -3583,26 +3895,57 @@ def step_v14_graduated_tournament_orchestrator(
         _p_curr_val, _p_curr_fresh = _extract_side_live_fair_prob(
             _live_fair_probs_cat, mid, _pos_tid, pos.get("side")
         )
+        _tp_oracle_fallback = ""
         _pos_runner_stage = max(0, int(_sf(pos.get("tp_runner_stage"), 0.0)))
         if _tp_trig is None and _bk_p.best_ask is not None and not _past_tp_cutoff:
-            _tp_trig = evaluate_early_tp_trigger(
-                entry_px=_epx_p,
-                live_bid=_cur_bid_p,
-                live_ask=_cur_ask_p,
-                tick_size=_tk_p,
-                p_side_model=_sf(pos.get("p_side_model"), 0.0),
-                p_curr=_p_curr_val,
-                p_curr_fresh=_p_curr_fresh,
-                fee_per_share=_fee_ps_p,
-                min_roi=_tp_min_roi,
-                min_gain_px=_tp_min_gain,
-                fair_edge_margin=_tp_fair_margin,
-                near_par_bid=_tp_near_par,
-                track_id=_pos_tid,
-                sleeve=str(pos.get("live_sleeve") or ""),
-                runner_stage=_pos_runner_stage,
-                runner_salvage_edge=_tp_runner_salv_edge,
-            )
+            # PCL-104: When own-track fair prob is absent/stale (paused legacy track like T4B or in-play
+            # pregame-only math track like T4G), consult whitelisted sharper institutional exchange oracle
+            # (Deribit IV / Kalshi) STRICTLY for `NEG_EV_SALVAGE_*` exits — never `CONVERGED_PROFIT_TAKE`!
+            if not _p_curr_fresh:
+                _fb_p_curr, _fb_fresh, _fb_ora_tid = _extract_institutional_salvage_fair_prob(
+                    _live_fair_probs_cat, mid, _pos_tid, pos.get("side")
+                )
+                if _fb_fresh and _fb_p_curr is not None:
+                    _fb_trig = evaluate_early_tp_trigger(
+                        entry_px=_epx_p,
+                        live_bid=_cur_bid_p,
+                        live_ask=_cur_ask_p,
+                        tick_size=_tk_p,
+                        p_side_model=_sf(pos.get("p_side_model"), 0.0),
+                        p_curr=_fb_p_curr,
+                        p_curr_fresh=True,
+                        fee_per_share=_fee_ps_p,
+                        min_roi=_tp_min_roi,
+                        min_gain_px=_tp_min_gain,
+                        fair_edge_margin=_tp_fair_margin,
+                        near_par_bid=_tp_near_par,
+                        track_id=_pos_tid,
+                        sleeve=str(pos.get("live_sleeve") or ""),
+                        runner_stage=_pos_runner_stage,
+                        runner_salvage_edge=_tp_runner_salv_edge,
+                    )
+                    if _fb_trig is not None and _fb_trig[1] in ("NEG_EV_SALVAGE_TAKER", "NEG_EV_SALVAGE_MAKER"):
+                        _tp_trig = _fb_trig
+                        _tp_oracle_fallback = _fb_ora_tid
+            if _tp_trig is None:
+                _tp_trig = evaluate_early_tp_trigger(
+                    entry_px=_epx_p,
+                    live_bid=_cur_bid_p,
+                    live_ask=_cur_ask_p,
+                    tick_size=_tk_p,
+                    p_side_model=_sf(pos.get("p_side_model"), 0.0),
+                    p_curr=_p_curr_val,
+                    p_curr_fresh=_p_curr_fresh,
+                    fee_per_share=_fee_ps_p,
+                    min_roi=_tp_min_roi,
+                    min_gain_px=_tp_min_gain,
+                    fair_edge_margin=_tp_fair_margin,
+                    near_par_bid=_tp_near_par,
+                    track_id=_pos_tid,
+                    sleeve=str(pos.get("live_sleeve") or ""),
+                    runner_stage=_pos_runner_stage,
+                    runner_salvage_edge=_tp_runner_salv_edge,
+                )
         if _tp_trig is None:
             continue
         _sell_px_new, _tp_reason_new = _tp_trig
@@ -3752,6 +4095,8 @@ def step_v14_graduated_tournament_orchestrator(
 
         # Immediate taker salvage exit when fresh p_curr collapses deeply below bid (lb - fee >= p_curr + 0.06)
         if _tp_reason_new == "NEG_EV_SALVAGE_TAKER" and callable(getattr(ex, "execute_unwind_order", None)):
+            if now_f < _sf(pos.get("_salvage_retry_after_ts"), 0.0):
+                continue
             _propagate_graduated_order_version_and_prewarm(
                 ex,
                 _tok_p,
@@ -3778,20 +4123,82 @@ def step_v14_graduated_tournament_orchestrator(
             except Exception as _exc_unw:
                 logger.debug(f"[V14 SALVAGE TAKER] execute_unwind_order failed for {mid}: {_exc_unw}")
                 _unw_res = None
-            if isinstance(_unw_res, Mapping) and bool(_unw_res.get("success", False)):
-                _u_sh = min(_sh_p, _sf(_unw_res.get("matched_size", _unw_res.get("size")), _sell_sz_new))
+            _unw_is_map = isinstance(_unw_res, Mapping)
+            _unw_raw_st = str(
+                (_unw_res.get("status") if _unw_is_map else "")
+                or (
+                    (_unw_res.get("raw") or {}).get("status")
+                    if (_unw_is_map and isinstance(_unw_res.get("raw"), Mapping))
+                    else ""
+                )
+                or ""
+            ).strip().upper()
+            _unw_outcome_unk = bool(
+                _unw_is_map
+                and (
+                    bool(_unw_res.get("outcome_unknown", False))
+                    or _unw_raw_st in {"DELAYED", "LIVE", "PENDING", "OPEN", "UNCONFIRMED"}
+                )
+            )
+            if _unw_outcome_unk:
+                # PCL-106: Sports/esports CLOB 1s speedbump returns `status: "delayed"` (`outcome_unknown=True`).
+                # Persist order/reservation IDs and defer cleanly to Phase 1.5 fail-closed reconciliation
+                # instead of falling through to `post_maker_exit_order` and spamming INSUFFICIENT_UNRESERVED_BALANCE.
+                _unk_oid_s = str(_unw_res.get("orderID") or _unw_res.get("order_id") or "").strip()
+                _unk_rid_s = str(_unw_res.get("reservation_id") or _unk_oid_s).strip()
+                if _unk_oid_s:
+                    pos["exit_order_id"] = _unk_oid_s
+                if _unk_rid_s:
+                    pos["exit_reservation_id"] = _unk_rid_s
+                pos["exit_order_status"] = "SALVAGE_DELAYED_PENDING"
+                pos["target_exit_price"] = round(_cur_bid_p, 4)
+                pos["exit_submitted_ts"] = now_f
+                pos["tp_reason"] = "NEG_EV_SALVAGE_TAKER"
+                pos.pop("_salvage_retry_after_ts", None)
+                state_dirty = True
+                actions.append({
+                    "market_id": mid,
+                    "sleeve": pos.get("live_sleeve"),
+                    "action": "NEG_EV_SALVAGE_TAKER_DELAYED",
+                    "order_id": _unk_oid_s,
+                    "shares": round(_sell_sz_new, 4),
+                    "ref_bid": round(_cur_bid_p, 4),
+                })
+                logger.warning(
+                    f"[V14 SALVAGE TAKER DELAYED] mkt={mid} oid={_unk_oid_s or '-'} res_id={_unk_rid_s or '-'} "
+                    f"bid={_cur_bid_p:.4f}; deferring to fail-closed ERC-1155/order reconciliation."
+                )
+                continue
+            _unw_has_sz_key = bool(_unw_is_map and ("matched_size" in _unw_res or "size" in _unw_res))
+            _unw_matched_raw = (
+                _sf(_unw_res.get("matched_size", _unw_res.get("size")), 0.0)
+                if _unw_has_sz_key
+                else (_sell_sz_new if (_unw_is_map and bool(_unw_res.get("success", False))) else 0.0)
+            )
+            _unw_filled_ok = bool(
+                _unw_is_map
+                and (bool(_unw_res.get("success", False)) or (bool(_unw_res.get("partial", False)) and _unw_matched_raw >= 0.05))
+            )
+            if _unw_filled_ok:
+                _u_sh = min(_sh_p, _unw_matched_raw)
                 if _u_sh >= 0.05:
-                    _u_px = _sf(_unw_res.get("avg_price", _unw_res.get("price")), _cur_bid_p)
+                    _ta_slv = _sf(_unw_res.get("taking_amount"), 0.0)
+                    _u_px = (
+                        (_ta_slv / _u_sh)
+                        if _ta_slv > 0.0
+                        else _sf(_unw_res.get("avg_price", _unw_res.get("price")), _cur_bid_p)
+                    )
                     _u_fee = max(0.0, _sf(_unw_res.get("fee_usd"), _u_sh * _fee_ps_p))
-                    _u_proc = round(max(0.0, _u_sh * _u_px - _u_fee), 6)
+                    _u_proc = round(max(0.0, (_ta_slv if _ta_slv > 0.0 else (_u_sh * _u_px)) - _u_fee), 6)
                     _u_oid = str(_unw_res.get("orderID") or _unw_res.get("order_id") or "")
                     _record_cp_closed_oid(harvester, _u_oid, now_f)
                     _v8_sync_harvester_collateral(harvester, ex, delta_dry_run=_u_proc)
+                    pos.pop("_salvage_retry_after_ts", None)
                     if (_sh_p - _u_sh) < 0.05:
                         _u_net = round(_u_proc - _cost_p, 6)
                         _record_graduated_close(
                             harvester, pos=pos, exit_reason="NEG_EV_SALVAGE_TAKER",
-                            net_pnl_usd=_u_net, payout_per_share=_u_px, now_f=now_f,
+                            net_pnl_usd=_u_net, payout_per_share=round(_u_px, 4), now_f=now_f,
                             exit_fee_usd=_u_fee,
                         )
                         positions.pop(mid, None)
@@ -3812,7 +4219,7 @@ def step_v14_graduated_tournament_orchestrator(
                                 "fee_usd": _u_fu_part,
                                 "entry_fee_cash_usd": _u_efc_part,
                             },
-                            exit_reason="NEG_EV_SALVAGE_TAKER_PARTIAL", net_pnl_usd=_u_net, payout_per_share=_u_px, now_f=now_f,
+                            exit_reason="NEG_EV_SALVAGE_TAKER_PARTIAL", net_pnl_usd=_u_net, payout_per_share=round(_u_px, 4), now_f=now_f,
                             exit_fee_usd=_u_fee,
                         )
                         _rem_sh_u = round(_sh_p - _u_sh, 4)
@@ -3835,6 +4242,24 @@ def step_v14_graduated_tournament_orchestrator(
                         "net_pnl_usd": round(_u_net, 4),
                     })
                     continue
+            _unw_err_u = str(_unw_res.get("error") or "").upper() if _unw_is_map else ""
+            if any(
+                _inv_tok in _unw_err_u
+                for _inv_tok in (
+                    "SELL_INVENTORY_RECONCILIATION_REQUIRED",
+                    "INSUFFICIENT_UNRESERVED_BALANCE",
+                    "INSUFFICIENT_CONDITIONAL_BALANCE",
+                )
+            ):
+                # PCL-106: Do not fall through to post_maker_exit_order or spam 4x/sec when wallet
+                # conditional inventory is insufficient/already sold; back off 60s between checks.
+                pos["_salvage_retry_after_ts"] = now_f + 60.0
+                tp_cancel_cd[mid] = max(_sf(tp_cancel_cd.get(mid), 0.0), now_f + 60.0)
+                logger.warning(
+                    f"[V14 SALVAGE TAKER INVENTORY BACKOFF] mkt={mid} err={_unw_res.get('error')}; "
+                    f"pausing salvage retries 60s pending reconciliation."
+                )
+                continue
 
         if now_f < _sf(tp_cancel_cd.get(mid), 0.0):
             continue
@@ -3885,7 +4310,7 @@ def step_v14_graduated_tournament_orchestrator(
             else:
                 pos.pop("tp_is_runner_tp1", None)
             state_dirty = True
-            actions.append({
+            _tp_act_row: Dict[str, Any] = {
                 "market_id": mid,
                 "sleeve": pos.get("live_sleeve"),
                 "action": "EARLY_TP_MAKER_POSTED",
@@ -3893,11 +4318,33 @@ def step_v14_graduated_tournament_orchestrator(
                 "shares": _sell_sz_new,
                 "sell_px": _eff_tp_px,
                 "live_bid": round(_cur_bid_p, 4),
-            })
+            }
+            if _tp_oracle_fallback:
+                _tp_act_row["oracle_fallback"] = _tp_oracle_fallback
+            actions.append(_tp_act_row)
+            _fb_log_sfx = f" oracle_fallback={_tp_oracle_fallback}" if _tp_oracle_fallback else ""
             logger.info(
                 f"[V14 EARLY TP POSTED] sleeve={pos.get('live_sleeve')} mkt={mid} reason={_tp_reason_new} "
-                f"sh={_sell_sz_new:.2f} entry={_epx_p:.4f} bid={_cur_bid_p:.4f} ask_tp={_eff_tp_px:.4f}"
+                f"sh={_sell_sz_new:.2f} entry={_epx_p:.4f} bid={_cur_bid_p:.4f} ask_tp={_eff_tp_px:.4f}{_fb_log_sfx}"
             )
+        elif isinstance(_tp_res, Mapping):
+            _tp_err_u = str(_tp_res.get("error") or "").upper()
+            if any(
+                _inv_tok in _tp_err_u
+                for _inv_tok in (
+                    "SELL_INVENTORY_RECONCILIATION_REQUIRED",
+                    "INSUFFICIENT_UNRESERVED_BALANCE",
+                    "INSUFFICIENT_CONDITIONAL_BALANCE",
+                )
+            ):
+                # PCL-107: Mirror PCL-106 60s backoff on post_maker_exit_order so a sold/shortfall
+                # position cannot spam synchronous CLOB balance REST queries 3-4x/sec pending reconciliation.
+                pos["_salvage_retry_after_ts"] = max(_sf(pos.get("_salvage_retry_after_ts"), 0.0), now_f + 60.0)
+                tp_cancel_cd[mid] = max(_sf(tp_cancel_cd.get(mid), 0.0), now_f + 60.0)
+                logger.warning(
+                    f"[V14 EARLY TP INVENTORY BACKOFF] mkt={mid} reason={_tp_reason_new} "
+                    f"err={_tp_res.get('error')}; pausing maker exit retries 60s pending reconciliation."
+                )
 
     # Pre-load fresh signals once so Phase 2 can detect T2B side-flips/repricing on resting quotes
     # and Phase 3 can reuse the exact same list without double disk I/O (PCL-052).
@@ -3982,6 +4429,12 @@ def step_v14_graduated_tournament_orchestrator(
                     tid == "T5B_KALSHI_MACRO_AND_MAKER_ORACLE"
                     and not bool(v8_cfg.get("enable_barbell_t5b_sports_live", True))
                     and _is_explicit_t5b_sports_signal({**dict(qr), "track_id": tid, "live_sleeve": q_live_slv}, weather_key=_q_wkey)
+                ):
+                    still_allowed = False
+                elif (
+                    tid == "T4G_ESPORTS_BO3_MATH_RV"
+                    and not bool(v8_cfg.get("enable_barbell_t4g_map_winner_live", True))
+                    and _is_explicit_t4g_map_winner_signal({**dict(qr), "track_id": tid, "live_sleeve": q_live_slv})
                 ):
                     still_allowed = False
         gs_ts = _sf(qr.get("game_start_ts"), 0.0)
@@ -4141,6 +4594,18 @@ def step_v14_graduated_tournament_orchestrator(
                     _fs_lim = _sf(_fs.get("limit_px"), qr_lim)
                     if abs(_fs_lim - qr_lim) <= 0.01 + 1e-9:
                         _confirming_same_px = True
+            if not adverse_maker_cancel and qr_lim > 0.0:
+                _q_ora_veto = _check_institutional_oracle_disagreement_veto(
+                    _live_fair_probs_cat,
+                    market_id=mid,
+                    track_id=tid,
+                    side=qr_side,
+                    limit_px=qr_lim,
+                    p_side_model=_sf(qr.get("p_side_model"), 0.0),
+                )
+                if _q_ora_veto is not None:
+                    adverse_maker_cancel = True
+                    _cancel_reason = f"ADVERSE_ORACLE_DISAGREE:{_q_ora_veto[0]}"
             if not adverse_maker_cancel and qr_lim > 0.0:
                 if _q_tok_p2:
                     _bk_q, _st_q = _get_norm_book(_q_tok_p2, qr.get("_override_book"))
@@ -5536,6 +6001,64 @@ def step_v14_graduated_tournament_orchestrator(
                     })
                     continue
 
+            # PCL-104: Pause T4G single-map winner live entries (symmetric i.i.d. cubic ignores CS2 map-pick veto)
+            # while keeping asymmetric HANDICAP / TOTAL live sub-engines untouched.
+            if tid == "T4G_ESPORTS_BO3_MATH_RV" and not bool(v8_cfg.get("enable_barbell_t4g_map_winner_live", True)):
+                if _is_explicit_t4g_map_winner_signal({**dict(sig), "track_id": tid, "live_sleeve": live_slv}):
+                    _mw_log_ts = harvester.__dict__.setdefault("_grad_tourn_sw_log_ts", {})
+                    if len(_mw_log_ts) > 256:
+                        _mw_log_ts.clear()
+                    _mw_plk = (mid, "BARBELL_T4G_MAP_WINNER_LIVE_DISABLED")
+                    if (now_f - _sf(_mw_log_ts.get(_mw_plk), 0.0)) >= 600.0:
+                        _mw_log_ts[_mw_plk] = now_f
+                        logger.info(
+                            f"[V14 T4G_MAP_WINNER_PAUSED] sleeve={live_slv} track={tid} mkt={mid} "
+                            f"sub_engine={sig.get('sub_engine') or ''} reason=BARBELL_T4G_MAP_WINNER_LIVE_DISABLED"
+                        )
+                    actions.append({
+                        "market_id": mid,
+                        "track_id": tid,
+                        "sleeve": live_slv,
+                        "action": "T4G_MAP_WINNER_PAUSED",
+                        "reason": "BARBELL_T4G_MAP_WINNER_LIVE_DISABLED",
+                    })
+                    continue
+
+            # PCL-104: Cross-track institutional exchange oracle disagreement veto for synthetic tracks
+            # (blocks e.g. T4G entering at/above Kalshi T8A/T5B fair prob with >=4c model disagreement).
+            _sig_lim_chk = _sf(sig.get("limit_px"), _sf(sig.get("entry_px"), 0.0))
+            _sig_pm_chk = _sf(sig.get("p_side_model"), 0.0)
+            _ora_veto = _check_institutional_oracle_disagreement_veto(
+                _live_fair_probs_cat,
+                market_id=mid,
+                track_id=tid,
+                side=side,
+                limit_px=_sig_lim_chk,
+                p_side_model=_sig_pm_chk,
+            )
+            if _ora_veto is not None:
+                _ora_tid, _ora_p_side = _ora_veto
+                _ov_log_ts = harvester.__dict__.setdefault("_grad_tourn_sw_log_ts", {})
+                if len(_ov_log_ts) > 256:
+                    _ov_log_ts.clear()
+                _ov_lk = (mid, f"ORACLE_DISAGREE:{_ora_tid}")
+                if (now_f - _sf(_ov_log_ts.get(_ov_lk), 0.0)) >= 300.0:
+                    _ov_log_ts[_ov_lk] = now_f
+                    logger.info(
+                        f"[V14 ORACLE_DISAGREE_VETO] sleeve={live_slv} track={tid} mkt={mid} side={side} "
+                        f"lim={_sig_lim_chk:.4f} p_model={_sig_pm_chk:.4f} oracle={_ora_tid} p_oracle={_ora_p_side:.4f}"
+                    )
+                actions.append({
+                    "market_id": mid,
+                    "track_id": tid,
+                    "sleeve": live_slv,
+                    "action": "ORACLE_DISAGREE_VETO",
+                    "reason": f"ORACLE_DISAGREE:{_ora_tid}",
+                    "oracle_track_id": _ora_tid,
+                    "oracle_p_side": round(_ora_p_side, 5),
+                })
+                continue
+
             if _cand_wkey is not None:
                 if not bool(v8_cfg.get("enable_barbell_t5b_weather_live", True)):
                     _wx_log_ts = harvester.__dict__.setdefault("_grad_tourn_sw_log_ts", {})
@@ -5623,6 +6146,37 @@ def step_v14_graduated_tournament_orchestrator(
                         "existing_market_ids": _sp_conflicts,
                     })
                     continue
+
+            # PCL-105: Cross-track single-match sports/esports stacking cap (prevents 3-way pile-ons like
+            # event_id=1525117 across T4G + T5B + T8A while exempting R0 pure-arb boxes & <$2.00 dust stubs).
+            _max_ev_slots = int(_sf(v8_cfg.get("graduated_max_slots_per_sports_event"), 0.0))
+            if _max_ev_slots > 0 and tid not in R0_TOURNAMENT_TRACK_SET:
+                _cand_ev_key = _extract_sports_event_stack_key({**dict(sig), "track_id": tid, "live_sleeve": live_slv})
+                if _cand_ev_key is not None:
+                    _ev_conflicts = _find_sports_event_stack_conflicts(
+                        harvester, positions, quotes, _cand_ev_key, exclude_mid=mid, min_cost_usd=2.0
+                    )
+                    if len(_ev_conflicts) >= _max_ev_slots:
+                        _ev_reason = f"SPORTS_EVENT_STACK_CAP:{_cand_ev_key}"
+                        _ev_log_ts = harvester.__dict__.setdefault("_grad_tourn_sw_log_ts", {})
+                        if len(_ev_log_ts) > 256:
+                            _ev_log_ts.clear()
+                        _ev_lk = (mid, _ev_reason)
+                        if (now_f - _sf(_ev_log_ts.get(_ev_lk), 0.0)) >= 300.0:
+                            _ev_log_ts[_ev_lk] = now_f
+                            logger.info(
+                                f"[V14 SPORTS_EVENT_STACK_CAP] sleeve={live_slv} track={tid} mkt={mid} "
+                                f"event_key={_cand_ev_key} existing={_ev_conflicts} cap={_max_ev_slots}"
+                            )
+                        actions.append({
+                            "market_id": mid,
+                            "track_id": tid,
+                            "sleeve": live_slv,
+                            "action": "SPORTS_EVENT_STACK_CAP",
+                            "reason": _ev_reason,
+                            "existing_market_ids": _ev_conflicts,
+                        })
+                        continue
 
             # Fresh Live CLOB L2 Book & Net Edge Verification BEFORE any smart quote preemption!
             bk, stale_b = _get_norm_book(tok, sig.get("_override_book"))

@@ -92,6 +92,10 @@ except Exception:  # pragma: no cover - defensive fallback
         "T4E_SPORTS_HEAVY_FAV_MAKER",
         "T4F_LIVE_SCOREBOARD_WINPROB",
         "T4H_KALSHI_ORACLE_LAG",
+        "T5C_SPORTS_ALT_LINE_CURVE_RV",
+        "T5I_NEGRISK_ELIMINATION_SPILLOVER",
+        "T6B_TOUCH_BARRIER_SURFACE_AND_TERM_RV",
+        "T6E_PARTITION_CDF_PROBIT_SPLINE_RV",
     })
 
 try:

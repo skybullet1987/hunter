@@ -516,7 +516,7 @@ class TestPCL079(unittest.TestCase):
         self.assertIsNone(k_r0)
 
         now = 1796610000.0
-        hv, ex = _mk_harv()
+        hv, ex = _mk_harv(rb_extra={"graduated_max_slots_per_sports_event": 0})
         hv._grad_tourn_open_positions["7598465"] = {
             "slot_id": "GTRN_7598465_1",
             "market_id": "7598465",
