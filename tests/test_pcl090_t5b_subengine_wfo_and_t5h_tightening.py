@@ -117,7 +117,7 @@ class TestPcl090T5bSubengineWfoAndT5hTightening(unittest.TestCase):
         ov = rb["barbell_track_nav_pct_overrides"]
 
         self.assertAlmostEqual(ov["T5H_ESPORTS_POSTMAP1_AND_COMBAT_TREES"], 0.030, places=4)
-        self.assertAlmostEqual(ov["T5B_KALSHI_MACRO_AND_MAKER_ORACLE"], 0.135, places=4)  # PCL-102 (was 0.068)
+        self.assertAlmostEqual(ov["T5B_KALSHI_MACRO_AND_MAKER_ORACLE"], 0.060, places=4)  # PCL-106 (was 0.135)
         self.assertAlmostEqual(rb["barbell_t5b_sports_max_nav_pct"], 0.030, places=4)
         self.assertAlmostEqual(rb["barbell_t5b_macro_max_nav_pct"], 0.030, places=4)
         self.assertAlmostEqual(rb["barbell_t5b_props_max_nav_pct"], 0.030, places=4)
@@ -310,8 +310,8 @@ class TestPcl090T5bSubengineWfoAndT5hTightening(unittest.TestCase):
             meta_fetcher=lambda _mid: {"closed": False},
         )
         by_mid = {p["market_id"]: p["notional_usd"] for p in ex.posted_maker}
-        self.assertGreaterEqual(by_mid["M_T5B_ESP"], 12.50)
-        self.assertLessEqual(by_mid["M_T5B_ESP"], 27.00 + 1e-6)  # PCL-102: 13.5% * $200 = $27.00
+        self.assertGreaterEqual(by_mid["M_T5B_ESP"], 7.00)  # PCL-106: 3.5%..6.0% * $200 = $7..$12
+        self.assertLessEqual(by_mid["M_T5B_ESP"], 12.00 + 1e-6)  # PCL-106: 6.0% * $200 = $12.00
         self.assertNotIn("M_T5B_SPT", by_mid)  # PCL-102: enable_barbell_t5b_sports_live=False pauses NBA/NHL sports
         self.assertLessEqual(by_mid["M_T5B_MAC"], 6.00 + 1e-6)
         self.assertLessEqual(by_mid["M_T5B_PRP"], 6.00 + 1e-6)

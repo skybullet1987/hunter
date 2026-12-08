@@ -18890,13 +18890,28 @@ async def maybe_merge_live_complete_sets_impl(self: Any, now_ts: float, exec_sta
     if sig_t == 3 and not (_os.getenv("POLY_BUILDER_API_KEY") or _os.getenv("BUILDER_API_KEY")) and _os.getenv("PM_ENABLE_ONCHAIN_MERGE", "0") != "1":
         return
     seen_boxes: set[str] = set()
+    seen_tids: set[str] = set()
     merge_cd = self.__dict__.setdefault("_c1_merge_attempt_ts", {})
     merge_fail_cnt = self.__dict__.setdefault("_c1_merge_fail_count", {})
     ready_c1_entries: List[Dict[str, Any]] = []
     clinch_split_unmerged: List[Tuple[str, Dict[str, Any], float]] = []
     nr_convert_groups: Dict[str, List[Tuple[str, Dict[str, Any]]]] = {}
+
+    def _is_disputed_merge_pos(d: Mapping[str, Any]) -> bool:
+        return (
+            str(d.get("umaResolutionStatus") or d.get("uma_resolution_status") or "").strip().lower() == "disputed"
+            or "DISPUTED" in str(d.get("status") or "").strip().upper()
+        )
+
+    def _entry_cash_fee_merge(d: Mapping[str, Any]) -> float:
+        efa = str(d.get("entry_fee_asset") or "").strip().upper()
+        raw_ecf = d.get("entry_fee_cash_usd")
+        if efa == "SHARES":
+            return max(0.0, float(raw_ecf or 0.0))
+        return max(0.0, float(raw_ecf if raw_ecf is not None else (d.get("fee_usd") or 0.0)))
+
     for tid, pos in list(self.active_positions.items()):
-        if tid not in self.active_positions or not isinstance(pos, dict):
+        if tid not in self.active_positions or tid in seen_tids or not isinstance(pos, dict):
             continue
         pos_bt_u = str(pos.get("box_type") or "").upper()
         pos_sl_u = str(pos.get("sleeve") or pos.get("sleeve_source") or "").upper()
@@ -18910,38 +18925,117 @@ async def maybe_merge_live_complete_sets_impl(self: Any, now_ts: float, exec_sta
             nr_convert_groups.setdefault(nr_b, []).append((tid, pos))
             continue
         is_comp_resid_pair = bool(pos.get("_comp_merge_pending_resid")) or str(tid).startswith("COMP_RESID_")
-        if pos_bt_u != "COMPLETE_SET" and pos_sl_u != "C1_BINARY_COMPLETE_SET" and not is_comp_resid_pair:
-            continue
-        b_id = str(pos.get("box_id") or "")
-        p_tid = str(pos.get("box_partner_trade_id") or "")
-        partner = self.active_positions.get(p_tid)
-        cid = str(pos.get("condition_id") or "")
+        _p_held_tok = str(pos.get("partner_held_token_id") or "").strip()
+        is_inv_comp_pair = bool(
+            pos.get("inventory_backed_completion")
+            and _p_held_tok
+            and not str(pos.get("box_partner_trade_id") or "").strip()
+        )
         if (
-            not b_id
-            or b_id in seen_boxes
-            or not isinstance(partner, dict)
-            or not cid
-            or cid != str(partner.get("condition_id") or "")
-            or str(pos.get("token_id") or "") == str(partner.get("token_id") or "")
+            pos_bt_u != "COMPLETE_SET"
+            and pos_sl_u != "C1_BINARY_COMPLETE_SET"
+            and not is_comp_resid_pair
+            and not is_inv_comp_pair
         ):
             continue
+        cid = str(pos.get("condition_id") or "")
+        if is_inv_comp_pair:
+            if not cid or _is_disputed_merge_pos(pos) or pos.get("resolved_winning_outcome") is not None:
+                continue
+            _pos_tok_s = str(pos.get("token_id") or "").strip()
+            if not _pos_tok_s or _pos_tok_s == _p_held_tok:
+                continue
+            _best_cand: Optional[Tuple[float, str, Dict[str, Any]]] = None
+            for _ctid in sorted(self.active_positions.keys()):
+                if _ctid == tid or _ctid in seen_tids:
+                    continue
+                _cp = self.active_positions.get(_ctid)
+                if not isinstance(_cp, dict) or bool(_cp.get("inventory_backed_completion")):
+                    continue
+                if str(_cp.get("condition_id") or "") != cid:
+                    continue
+                if str(_cp.get("token_id") or "").strip() != _p_held_tok:
+                    continue
+                if bool(_cp.get("neg_risk")) != bool(pos.get("neg_risk")):
+                    continue
+                if _is_disputed_merge_pos(_cp) or _cp.get("resolved_winning_outcome") is not None:
+                    continue
+                _cst_u = str(_cp.get("status") or "").strip().upper()
+                if _cst_u in {
+                    "AWAITING_ONCHAIN_SETTLEMENT",
+                    "AWAITING_REDEMPTION",
+                    "UNRESOLVED_SETTLEMENT",
+                    "ENTRY_OUTCOME_UNKNOWN",
+                    "NOT_EXECUTED",
+                    "MATCHED_PENDING_SETTLEMENT",
+                }:
+                    continue
+                _cex_st = str(_cp.get("exit_order_status") or "").strip().upper()
+                if _cex_st in {"FAK_DELAYED_PENDING", "NEAR_PAR_DELAYED_PENDING", "SALVAGE_DELAYED_PENDING"}:
+                    continue
+                _c_sh = float(_cp.get("remaining_shares", _cp.get("shares", 0.0)) or 0.0)
+                if _c_sh < 5.0:
+                    continue
+                if _best_cand is None or _c_sh > _best_cand[0]:
+                    _best_cand = (_c_sh, _ctid, _cp)
+            if _best_cand is None:
+                continue
+            p_tid, partner = _best_cand[1], _best_cand[2]
+            b_id = f"INVCOMP_{tid}_{p_tid}"
+            if b_id in seen_boxes:
+                continue
+            # Defer while a GRADUATED_TOURNAMENT partner still has a resting exit order so its own
+            # pledged-partner cancel path (PCL-108) releases runner/partial-TP accounting cleanly first.
+            if str(partner.get("box_type") or "").upper() == "GRADUATED_TOURNAMENT" and partner.get("exit_order_id"):
+                continue
+        else:
+            b_id = str(pos.get("box_id") or "")
+            p_tid = str(pos.get("box_partner_trade_id") or "")
+            partner = self.active_positions.get(p_tid)
+            if (
+                not b_id
+                or b_id in seen_boxes
+                or p_tid in seen_tids
+                or not isinstance(partner, dict)
+                or not cid
+                or cid != str(partner.get("condition_id") or "")
+                or str(pos.get("token_id") or "") == str(partner.get("token_id") or "")
+            ):
+                continue
         seen_boxes.add(b_id)
+        seen_tids.add(tid)
+        seen_tids.add(p_tid)
         if (now_ts - float(merge_cd.get(b_id, 0.0) or 0.0)) < 2.5:
             continue
-        if not (pos.get("inventory_reconciled") and partner.get("inventory_reconciled")):
+        _partner_bt_u = str(partner.get("box_type") or "").upper()
+        _partner_rec_ok = bool(partner.get("inventory_reconciled")) or (
+            is_inv_comp_pair
+            and _partner_bt_u == "GRADUATED_TOURNAMENT"
+            and str(partner.get("status") or "").strip().upper() == "POSITION_CONFIRMED"
+        )
+        if not (pos.get("inventory_reconciled") and _partner_rec_ok):
             continue
-        sh_1 = float(pos.get("remaining_shares", 0.0) or 0.0)
-        sh_2 = float(partner.get("remaining_shares", 0.0) or 0.0)
+        sh_1 = float(pos.get("remaining_shares", pos.get("shares", 0.0)) or 0.0)
+        sh_2 = float(partner.get("remaining_shares", partner.get("shares", 0.0)) or 0.0)
         if min(sh_1, sh_2) < 5.0 or float(pos.get("filled_exit_shares", 0.0) or 0.0) > 0.01 or float(partner.get("filled_exit_shares", 0.0) or 0.0) > 0.01:
             continue
+        _oc_pairs_cap: Optional[float] = None
         if getattr(getattr(self.executor, "client", None), "_mock_children", None) is None and getattr(self.executor, "_mock_children", None) is None:
             wb_1, wb_2 = await _aio.gather(
                 _aio.to_thread(self._wallet_token_balance, pos.get("token_id")),
                 _aio.to_thread(self._wallet_token_balance, partner.get("token_id")),
             )
-            if wb_1[1] == self.ONCHAIN_SOURCE and wb_2[1] == self.ONCHAIN_SOURCE and min(float(wb_1[0] or 0.0), float(wb_2[0] or 0.0)) < 5.0:
+            _both_onchain = (wb_1[1] == self.ONCHAIN_SOURCE and wb_2[1] == self.ONCHAIN_SOURCE)
+            if is_inv_comp_pair and not bool(partner.get("inventory_reconciled")) and not _both_onchain:
                 merge_cd[b_id] = now_ts
                 continue
+            if _both_onchain:
+                _oc_min = min(float(wb_1[0] or 0.0), float(wb_2[0] or 0.0))
+                if _oc_min < 5.0:
+                    merge_cd[b_id] = now_ts
+                    continue
+                if is_inv_comp_pair:
+                    _oc_pairs_cap = _oc_min
         merge_cd[b_id] = now_ts
         cancel_aborted = False
         any_exit_canceled = False
@@ -18972,11 +19066,20 @@ async def maybe_merge_live_complete_sets_impl(self: Any, now_ts: float, exec_sta
             if any_exit_canceled:
                 await _aio.to_thread(self.save_state)
             continue
-        sh_1 = float(pos.get("remaining_shares", 0.0) or 0.0)
-        sh_2 = float(partner.get("remaining_shares", 0.0) or 0.0)
+        sh_1 = float(pos.get("remaining_shares", pos.get("shares", 0.0)) or 0.0)
+        sh_2 = float(partner.get("remaining_shares", partner.get("shares", 0.0)) or 0.0)
+        _eff_pairs = min(sh_1, sh_2)
+        if _oc_pairs_cap is not None:
+            _eff_pairs = min(_eff_pairs, _oc_pairs_cap)
+        if _eff_pairs < 5.0:
+            if any_exit_canceled:
+                await _aio.to_thread(self.save_state)
+            continue
         ready_c1_entries.append({
             "key": b_id, "tid": tid, "pos": pos, "p_tid": p_tid, "partner": partner,
-            "cid": cid, "pairs": min(sh_1, sh_2), "neg_risk": pos.get("neg_risk"), "any_exit_canceled": any_exit_canceled,
+            "cid": cid, "pairs": _eff_pairs, "sh_1": sh_1, "sh_2": sh_2,
+            "is_inv_comp_pair": is_inv_comp_pair,
+            "neg_risk": pos.get("neg_risk"), "any_exit_canceled": any_exit_canceled,
         })
 
     batch_merged_map: Dict[str, Tuple[str, float]] = {}
@@ -19008,15 +19111,150 @@ async def maybe_merge_live_complete_sets_impl(self: Any, now_ts: float, exec_sta
         if isinstance(m_res, tuple) and len(m_res) == 2 and m_res[0] and float(m_res[1]) >= 4.99:
             tx_h, pairs_m = str(m_res[0]), float(m_res[1])
             merge_fail_cnt.pop(b_id, None)
-            tot_c = max(0.01, float(pos.get("notional_usd", 0.0)) + float(partner.get("notional_usd", 0.0)))
-            for lg_tid, lg_p in ((tid, pos), (p_tid, partner)):
-                lg_p.pop("_comp_merge_pending_resid", None)
-                share_w = float(lg_p.get("notional_usd", 0.0)) / tot_c
-                cash_leg = round(pairs_m * share_w, 4)
-                lg_p["merge_tx_hash"] = tx_h
-                self.record_fill_and_update_position(lg_p, f"MERGE_{tx_h}_{lg_tid}", pairs_m, cash_leg, 0.0, cash_is_estimated=False)
-                if float(lg_p.get("remaining_shares", 0.0) or 0.0) <= 0.02:
-                    self._close_position(lg_tid, lg_p, exec_status_cls.SETTLED, "COMPLETE_SET_ONCHAIN_MERGED", won=True)
+            if ent.get("is_inv_comp_pair"):
+                # PCL-108: Exact proportional cost-basis allocation & GRADUATED_TOURNAMENT mirror sync
+                # for `inventory_backed_completion` complete-set merges (supports full & partial merges).
+                sh_1_pre = max(1e-6, float(ent.get("sh_1") or pos.get("remaining_shares") or pairs_m))
+                sh_2_pre = max(1e-6, float(ent.get("sh_2") or partner.get("remaining_shares") or partner.get("shares") or pairs_m))
+                c1_tot_basis = float(pos.get("notional_usd", 0.0) or 0.0) + _entry_cash_fee_merge(pos)
+                _p_is_gtrn = str(partner.get("box_type") or "").upper() == "GRADUATED_TOURNAMENT"
+                _p_raw_cost = float(partner.get("cost_usd", 0.0) or 0.0)
+                p_tot_basis = _p_raw_cost if (_p_is_gtrn and _p_raw_cost > 0.0) else (float(partner.get("notional_usd", 0.0) or 0.0) + _entry_cash_fee_merge(partner))
+                c1_cost_m = c1_tot_basis * min(1.0, pairs_m / sh_1_pre)
+                p_cost_m = p_tot_basis * min(1.0, pairs_m / sh_2_pre)
+                tot_cm = max(0.01, c1_cost_m + p_cost_m)
+                cash_1 = round(pairs_m * (c1_cost_m / tot_cm), 4)
+                cash_2 = round(max(0.0, pairs_m - cash_1), 4)
+
+                pos.pop("_comp_merge_pending_resid", None)
+                pos["merge_tx_hash"] = tx_h
+                self.record_fill_and_update_position(pos, f"MERGE_{tx_h}_{tid}", pairs_m, cash_1, 0.0, cash_is_estimated=False)
+                if float(pos.get("remaining_shares", 0.0) or 0.0) <= 0.02:
+                    self._close_position(tid, pos, exec_status_cls.SETTLED, "COMPLETE_SET_ONCHAIN_MERGED", won=(cash_1 >= c1_cost_m - 1e-6))
+
+                partner.pop("_comp_merge_pending_resid", None)
+                _gt_open = self.__dict__.get("_grad_tourn_open_positions")
+                _gt_cd = self.__dict__.get("_grad_tourn_tp_cancel_cd")
+                _p_mid = str(partner.get("market_id") or "").strip()
+                if _p_is_gtrn and (sh_2_pre - pairs_m) > 0.02:
+                    from datetime import datetime as _dt_m, timezone as _tz_m
+                    _rem_p = round(max(0.0, sh_2_pre - pairs_m), 4)
+                    _frac_m = min(1.0, pairs_m / sh_2_pre)
+                    _old_cost = p_tot_basis
+                    _old_rnot = float(partner.get("raw_notional_usd", partner.get("notional_usd", _old_cost)) or 0.0)
+                    _old_fu = float(partner.get("fee_usd", 0.0) or 0.0)
+                    _old_efc = float(partner.get("entry_fee_cash_usd", 0.0) or 0.0)
+                    _part_cost = round(_old_cost * _frac_m, 4)
+                    _part_rnot = round(_old_rnot * _frac_m, 4)
+                    _part_fu = round(_old_fu * _frac_m, 6)
+                    _part_efc = round(_old_efc * _frac_m, 6)
+                    _part_pnl = round(cash_2 - _part_cost, 4)
+                    _part_rec = {
+                        **dict(partner),
+                        "trade_id": f"{p_tid}_MERGE_PART_{int(now_ts)}",
+                        "slot_id": f"{p_tid}_MERGE_PART_{int(now_ts)}",
+                        "status": exec_status_cls.SETTLED,
+                        "close_reason": "COMPLETE_SET_ONCHAIN_MERGED_PARTIAL",
+                        "shares": round(pairs_m, 4),
+                        "entry_shares": round(pairs_m, 4),
+                        "gross_entry_shares": round(pairs_m, 4),
+                        "remaining_shares": 0.0,
+                        "remaining_exit_shares": 0.0,
+                        "remaining_cost_basis": 0.0,
+                        "filled_exit_shares": round(pairs_m, 4),
+                        "notional_usd": _part_rnot,
+                        "raw_notional_usd": _part_rnot,
+                        "cost_usd": _part_cost,
+                        "cost_basis_usd": _part_cost,
+                        "collateral_usd": _part_cost,
+                        "fee_usd": _part_fu,
+                        "entry_fee_cash_usd": _part_efc,
+                        "payout_usd": cash_2,
+                        "confirmed_realized_cash": cash_2,
+                        "realized_exit_cash": cash_2,
+                        "gross_exit_cash": cash_2,
+                        "estimated_exit_cash": 0.0,
+                        "exit_cash_estimated": False,
+                        "realized_exit_fee": 0.0,
+                        "average_exit_price": round(cash_2 / max(1e-6, pairs_m), 4),
+                        "exit_price": round(cash_2 / max(1e-6, pairs_m), 4),
+                        "net_pnl_usd": _part_pnl,
+                        "realized_cash_pnl_usd": _part_pnl,
+                        "won": bool(cash_2 >= _part_cost - 1e-6),
+                        "merge_tx_hash": tx_h,
+                        "closed_at_ts": now_ts,
+                        "exit_ts": now_ts,
+                        "settled_at_utc": _dt_m.now(_tz_m.utc).isoformat(),
+                        "exit_decomposition_bucket": "PROFIT_RATCHET" if _part_pnl >= 0.0 else "TERMINAL_LOSS",
+                    }
+                    partner.setdefault("orig_entry_shares", round(sh_2_pre, 4))
+                    _new_cost = round(max(0.0, _old_cost - _part_cost), 4)
+                    _new_rnot = round(max(0.0, _old_rnot - _part_rnot), 4)
+                    _new_fu = round(max(0.0, _old_fu - _part_fu), 6)
+                    _new_efc = round(max(0.0, _old_efc - _part_efc), 6)
+                    partner["shares"] = _rem_p
+                    partner["entry_shares"] = _rem_p
+                    partner["gross_entry_shares"] = _rem_p
+                    partner["remaining_shares"] = _rem_p
+                    partner["remaining_exit_shares"] = _rem_p
+                    partner["cost_usd"] = _new_cost
+                    partner["cost_basis_usd"] = _new_cost
+                    partner["remaining_cost_basis"] = _new_cost
+                    partner["collateral_usd"] = _new_cost
+                    partner["notional_usd"] = _new_rnot
+                    partner["raw_notional_usd"] = _new_rnot
+                    partner["fee_usd"] = _new_fu
+                    partner["entry_fee_cash_usd"] = _new_efc
+                    partner["partially_tp_exited"] = True
+                    partner["last_merge_tx_hash"] = tx_h
+                    if isinstance(_gt_open, dict) and _p_mid in _gt_open:
+                        _gt_row = _gt_open.get(_p_mid)
+                        if isinstance(_gt_row, dict) and str(_gt_row.get("slot_id") or f"GTRN_{_p_mid}") == p_tid:
+                            _gt_row.setdefault("orig_entry_shares", round(sh_2_pre, 4))
+                            _gt_row["shares"] = _rem_p
+                            _gt_row["entry_shares"] = _rem_p
+                            _gt_row["gross_entry_shares"] = _rem_p
+                            _gt_row["remaining_shares"] = _rem_p
+                            _gt_row["cost_usd"] = _new_cost
+                            _gt_row["cost_basis_usd"] = _new_cost
+                            _gt_row["remaining_cost_basis"] = _new_cost
+                            _gt_row["collateral_usd"] = _new_cost
+                            _gt_row["notional_usd"] = _new_rnot
+                            _gt_row["raw_notional_usd"] = _new_rnot
+                            _gt_row["fee_usd"] = _new_fu
+                            _gt_row["entry_fee_cash_usd"] = _new_efc
+                            _gt_row["partially_tp_exited"] = True
+                            _gt_row["last_merge_tx_hash"] = tx_h
+                    self.closed_positions.append(_part_rec)
+                    _rc_m = getattr(self, "risk_controller", None)
+                    if _rc_m is not None and callable(getattr(_rc_m, "record_trade_pnl", None)):
+                        _rc_m.record_trade_pnl(_part_pnl, is_non_directional=True)
+                    if not getattr(self, "dry_run", True) and getattr(self, "_last_known_collateral", None) is not None and cash_2 > 0.0:
+                        self._last_known_collateral = float(self._last_known_collateral) + cash_2
+                else:
+                    if _p_is_gtrn and float(partner.get("entry_shares", 0.0) or 0.0) <= 0.0:
+                        partner["entry_shares"] = sh_2_pre
+                    partner["merge_tx_hash"] = tx_h
+                    self.record_fill_and_update_position(partner, f"MERGE_{tx_h}_{p_tid}", pairs_m, cash_2, 0.0, cash_is_estimated=False)
+                    if float(partner.get("remaining_shares", 0.0) or 0.0) <= 0.02:
+                        self._close_position(p_tid, partner, exec_status_cls.SETTLED, "COMPLETE_SET_ONCHAIN_MERGED", won=(cash_2 >= p_cost_m - 1e-6))
+                        if _p_is_gtrn and p_tid not in self.active_positions:
+                            if isinstance(_gt_open, dict) and _p_mid in _gt_open:
+                                _gt_row = _gt_open.get(_p_mid)
+                                if not isinstance(_gt_row, dict) or str(_gt_row.get("slot_id") or f"GTRN_{_p_mid}") == p_tid:
+                                    _gt_open.pop(_p_mid, None)
+                            if isinstance(_gt_cd, dict) and _p_mid:
+                                _gt_cd.pop(_p_mid, None)
+            else:
+                tot_c = max(0.01, float(pos.get("notional_usd", 0.0)) + float(partner.get("notional_usd", 0.0)))
+                for lg_tid, lg_p in ((tid, pos), (p_tid, partner)):
+                    lg_p.pop("_comp_merge_pending_resid", None)
+                    share_w = float(lg_p.get("notional_usd", 0.0)) / tot_c
+                    cash_leg = round(pairs_m * share_w, 4)
+                    lg_p["merge_tx_hash"] = tx_h
+                    self.record_fill_and_update_position(lg_p, f"MERGE_{tx_h}_{lg_tid}", pairs_m, cash_leg, 0.0, cash_is_estimated=False)
+                    if float(lg_p.get("remaining_shares", 0.0) or 0.0) <= 0.02:
+                        self._close_position(lg_tid, lg_p, exec_status_cls.SETTLED, "COMPLETE_SET_ONCHAIN_MERGED", won=True)
             from src.polymarket_research.riskless_machine_gun_engine import release_recycled_box_dedupe_keys
             release_recycled_box_dedupe_keys(self, pos, partner, cooldown_sec=2.0)
             self._pending_collateral_refresh = True

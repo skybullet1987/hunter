@@ -2835,6 +2835,7 @@ def step_v14_graduated_tournament_orchestrator(
         is_market_busy_for_scaling,
     )
     from src.polymarket_research.stage_c_zero_loss_velocity import (
+        _collect_pledged_partner_token_ids,
         _compute_pretrade_scenario_wall_state,
         check_strict_pure_riskless_candidate_gate,
         compute_pretrade_scenario_wall_headroom_usd,
@@ -3214,6 +3215,10 @@ def step_v14_graduated_tournament_orchestrator(
     _tp_cancel_cd_sec = max(5.0, _sf(v8_cfg.get("graduated_early_tp_cancel_cooldown_sec"), 15.0))
     _tp_drift_min_rest_sec = max(0.0, _sf(v8_cfg.get("graduated_early_tp_drift_min_rest_sec"), 15.0))
     _fak_reconcile_grace_sec = max(1.0, _sf(v8_cfg.get("s2_nr3_fak_reconcile_grace_sec"), 5.0))
+    # PCL-108: Mirror BUG-W3-MP-2C pledged-partner protection onto GRADUATED_TOURNAMENT exits so
+    # early-TP / salvage SELL orders never un-hedge an active, resting, or pre-post C1
+    # `inventory_backed_completion` complete set before on-chain `mergePositions` settles it.
+    _pledged_partner_toks = _collect_pledged_partner_token_ids(harvester)
 
     for mid in list(positions.keys()):
         pos = positions[mid]
@@ -3225,6 +3230,7 @@ def step_v14_graduated_tournament_orchestrator(
         _cost_p = _sf(pos.get("cost_usd"))
         _epx_p = _sf(pos.get("entry_px"))
         _tok_p = str(pos.get("token_id") or "")
+        _is_pledged_partner_tok = bool(_tok_p and _tok_p in _pledged_partner_toks)
         _end_p = _sf(pos.get("end_ts"), 0.0)
         _ex_oid = str(pos.get("exit_order_id") or "").strip()
         _ex_st = str(pos.get("exit_order_status") or "").upper()
@@ -3746,7 +3752,14 @@ def step_v14_graduated_tournament_orchestrator(
                         "rem_shares": _sh_p,
                         "limit_px": _sell_px_p,
                     })
-            if (not _tp_enabled) or _tp_ttl_age >= _tp_ttl or _near_exp_tp or _drift_cancel_tp or _is_term_tp_st:
+            if (
+                (not _tp_enabled)
+                or _is_pledged_partner_tok
+                or _tp_ttl_age >= _tp_ttl
+                or _near_exp_tp
+                or _drift_cancel_tp
+                or _is_term_tp_st
+            ):
                 _ok_c_tp, _mc_tp = _cancel_order_safe(
                     ex, _ex_oid, harvester=harvester, token_id=_tok_p, fallback_px=_sell_px_p, side="SELL"
                 )
@@ -3851,6 +3864,7 @@ def step_v14_graduated_tournament_orchestrator(
         _past_tp_cutoff = bool(_end_p > 0.0 and (_end_p - now_f) <= 300.0 and not _is_wx_placeholder_open)
         if (
             not _tp_enabled
+            or _is_pledged_partner_tok
             or _pos_st_u == "MATCHED_PENDING_SETTLEMENT"
             or bool(pos.get("is_r0_box_leg", False))
             or _ex_oid

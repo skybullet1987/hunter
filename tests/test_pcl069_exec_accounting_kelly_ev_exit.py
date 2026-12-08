@@ -1394,7 +1394,10 @@ class TestPCL069ExecAccountingKellyEvExit(unittest.TestCase):
 
         # T3E physical lock (5.2% base, no per-track override) scales up to 10% NAV (~$20 on $200 NAV)!
         harv_3es, ex_3es = _mk_harv(
-            now_ts=now_f, bankroll=200.0, dry_run=True, rb_override={"barbell_canary_max_nav_pct": 0.052}
+            now_ts=now_f,
+            bankroll=200.0,
+            dry_run=True,
+            rb_override={"barbell_canary_max_nav_pct": 0.052, "barbell_track_nav_pct_overrides": {}},
         )
         sig_3es = {
             "source": "BARBELL",
