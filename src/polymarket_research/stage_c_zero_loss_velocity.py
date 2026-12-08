@@ -3424,34 +3424,58 @@ def resolve_non_r0_macro_factor_direction(
         ev_part = ev_u or cl_u or mid_u or "GEN"
         return f"SPORTS:{league}:{ev_part}", (raw_side if raw_side in {"YES", "NO"} else "UNKNOWN")
 
-    # 1b. PCL-095 Wave-8 Culture / Rotten Tomatoes (`T9E` RT_SCORE) — never misroute into weather ICAO or metals
+    # 1b. PCL-095 Wave-8 Culture / Rotten Tomatoes (`T9E` RT_SCORE) & PCL-109 Wave-9 Awards/Mentions (`T10C`)
     if (
-        fk_u.startswith(("KW8_RT_SCORE:", "R0_BOM:", "R0_STEAM:"))
-        or cl_u.startswith("KW8:RT_SCORE:")
+        fk_u.startswith(("KW8_RT_SCORE:", "KW9_AWARDS:", "KW9_MENTIONS:", "R0_BOM:", "R0_STEAM:"))
+        or cl_u.startswith(("KW8:RT_SCORE:", "KW9:AWARDS:", "KW9:MENTIONS:"))
         or (tr_u == "T9E_KALSHI_MOVIES_TECH_NDX_ORACLE" and str(rec.get("sub_domain") or "").strip().upper() == "RT_SCORE")
+        or (tr_u == "T10C_KALSHI_LONGTAIL_LOWFEE_ORACLE" and str(rec.get("sub_domain") or "").strip().upper() in {"AWARDS", "MENTIONS"})
     ):
         ev_part = ev_u or cl_u or mid_u or "GEN"
         return f"CULTURE:MEDIA:{ev_part}", (raw_side if raw_side in {"YES", "NO"} else "UNKNOWN")
+
+    # 1c. PCL-109 Wave-9 Pinnacle sharp multi-sport (`T10A`) & Kalshi Valorant (`T10C` ESPORTS_VAL)
+    if (
+        tr_u == "T10A_PINNACLE_MULTI_SPORT_SHARP_MAKER"
+        or sl_u.startswith("BARBELL_T10A")
+        or fk_u.startswith("PIN_")
+        or fk_u.startswith("KW9_ESPORTS_VAL:")
+        or cl_u.startswith(("PIN:", "KW9:ESPORTS_VAL:"))
+    ):
+        _sp_w9 = str(rec.get("sport") or "").strip().upper()
+        if not _sp_w9 and fk_u.startswith("PIN_") and ":" in fk_u:
+            _sp_w9 = fk_u[4:].split(":", 1)[0].strip()
+        if not _sp_w9 and (fk_u.startswith("KW9_ESPORTS_VAL:") or cl_u.startswith("KW9:ESPORTS_VAL:")):
+            _sp_w9 = "ESPORTS"
+        ev_part = ev_u or cl_u or mid_u or "GEN"
+        return f"SPORTS:{_sp_w9 or 'SPORTS'}:{ev_part}", (raw_side if raw_side in {"YES", "NO"} else "UNKNOWN")
 
     # 2. Weather (exclude non-weather 4-letter words like `KMKR` / `KING` / `KX*` Kalshi series prefixes!)
     _icao_cand = _NON_R0_ICAO_RE.search(all_txt_u)
     _icao_code = _icao_cand.group(1) if (_icao_cand and _icao_cand.group(1) not in _NON_WEATHER_4CHAR_WORDS) else ""
     if (
-        fk_u.startswith(("KMKR:", "KW8_", "MICRO_SNAP:", "MACRO_", "MVSMILE:", "R0_BOM:", "R0_STEAM:"))
+        fk_u.startswith(("KMKR:", "KW8_", "KW9_", "PIN_", "META_ENS:", "MICRO_SNAP:", "MACRO_", "MVSMILE:", "R0_BOM:", "R0_STEAM:"))
         or tr_u in {
             "T9E_KALSHI_MOVIES_TECH_NDX_ORACLE",
             "T9J_EQUITY_COMMODITY_MIDRANGE_SKEW_RV",
             "T9K_MULTI_VENUE_CRYPTO_SMILE_CONSENSUS",
             "T9L_SIBLING_VALIDATED_LIQUIDITY_SNAPBACK",
+            "T10A_PINNACLE_MULTI_SPORT_SHARP_MAKER",
+            "T10C_KALSHI_LONGTAIL_LOWFEE_ORACLE",
+            "T12C_META_ENSEMBLE_AND_CONTRADICTION_VETO_TRACK",
             "R0_36_BOX_OFFICE_AND_STEAM_POST_CLINCH_LOCK",
         }
     ) and not any(w in all_txt_u for w in ("TEMP", "WEATHER", "METAR", "HRRR", "RAIN", "SNOW", "HIGH", "LOW")):
         _icao_code = ""
     _is_weather = (
-        tr_u in {"T3E_LIVE_METAR_WEATHER_LOCK", "T3A_GLOBAL_ENSEMBLE_WEATHER_NO"}
-        or sl_u.startswith(("BARBELL_T3E", "BARBELL_T3A"))
-        or fk_u.startswith(("WX:", "WEATHER:", "METAR:"))
-        or cl_u.startswith(("WX:", "WEATHER:", "METAR:"))
+        tr_u in {
+            "T3E_LIVE_METAR_WEATHER_LOCK",
+            "T3A_GLOBAL_ENSEMBLE_WEATHER_NO",
+            "T11G_WEATHER_CLI_VS_METAR_BASIS_ARBITRAGE",
+        }
+        or sl_u.startswith(("BARBELL_T3E", "BARBELL_T3A", "BARBELL_T11G"))
+        or fk_u.startswith(("WX:", "WX_CLIMETAR:", "WEATHER:", "METAR:"))
+        or cl_u.startswith(("WX:", "CLIMETAR:", "WEATHER:", "METAR:"))
         or bool(_icao_code)
         or bool(re.search(r"\b(METAR|HRRR|TEMPERATURE|HIGH\s+TEMP|LOW\s+TEMP|RAINFALL|SNOWFALL)\b", all_txt_u))
     )

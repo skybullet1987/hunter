@@ -96,6 +96,22 @@ except Exception:  # pragma: no cover - defensive fallback
         "T5I_NEGRISK_ELIMINATION_SPILLOVER",
         "T6B_TOUCH_BARRIER_SURFACE_AND_TERM_RV",
         "T6E_PARTITION_CDF_PROBIT_SPLINE_RV",
+        "R0_07_DOWN_BARRIER_MONOTONICITY_BOX",
+        "R0_09_CROSS_HORIZON_BARRIER_INCLUSION_BOX",
+        "R0_10_EARTHQUAKE_COUNT_THRESHOLD_LADDER_BOX",
+        "R0_12_MACRO_RATE_THRESHOLD_DOMINANCE_BOX",
+        "R0_13_NEGRISK_EXHAUSTIVE_ALL_YES_COMPLETE_SET",
+        "R0_14_NEGRISK_TWO_LEG_NO_MUTUAL_EXCLUSION_BOX",
+        "R0_15_FED_DECISION_PARTITION_COMPLETE_BOX",
+        "R0_17_COUNT_PARTITION_DISJOINT_NO_PAIR_BOX",
+        "R0_18_THREE_WAY_SOCCER_1X2_COMPLETE_PARITY",
+        "R0_23_SOCCER_BTTS_IMPLIES_OVER_15_GOALS_BOX",
+        "R0_24_ESPORTS_BO3_BO5_MATCH_VS_HANDICAP_DOMINANCE",
+        "R0_25_ESPORTS_INPLAY_POSTMAP1_EXACT_EQUIVALENCE_BOX",
+        "R0_27_ORNN_SETTLED_SUM_ARITHMETIC_FLOOR_LOCK",
+        "R0_28_USGS_REVIEWED_QUAKE_EXCEEDED_COUNT_LOCK",
+        "R0_29_XTRACKER_EXCEEDED_POST_COUNT_FLOOR_LOCK",
+        "R0_32_EXACT_CROSS_EVENT_DUPLICATE_PARITY_BOX",
     })
 
 try:
@@ -710,6 +726,51 @@ TRACK_SPECS: Dict[str, Dict[str, Any]] = {
     },
     "T9L_SIBLING_VALIDATED_LIQUIDITY_SNAPBACK": {
         "tier": "Tier-9 RV",
+        "min_clusters": 20,
+        "sample_unit": "clusters",
+        "min_pf": DEFAULT_MIN_PROFIT_FACTOR,
+        "require_bss": True,
+        "min_bss": DEFAULT_MIN_BSS_R2,
+        "require_zero_losses": False,
+        "retired_structural": False,
+        "required_feeds": ("core",),
+    },
+    # PCL-109 Wave-9 High-EV Orthogonal Shadow Expansion (4 tracks)
+    "T10A_PINNACLE_MULTI_SPORT_SHARP_MAKER": {
+        "tier": "Tier-10 RV",
+        "min_clusters": 20,
+        "sample_unit": "clusters",
+        "min_pf": DEFAULT_MIN_PROFIT_FACTOR,
+        "require_bss": True,
+        "min_bss": DEFAULT_MIN_BSS_R2,
+        "require_zero_losses": False,
+        "retired_structural": False,
+        "required_feeds": ("core",),
+    },
+    "T10C_KALSHI_LONGTAIL_LOWFEE_ORACLE": {
+        "tier": "Tier-10 RV",
+        "min_clusters": 20,
+        "sample_unit": "clusters",
+        "min_pf": DEFAULT_MIN_PROFIT_FACTOR,
+        "require_bss": True,
+        "min_bss": DEFAULT_MIN_BSS_R2,
+        "require_zero_losses": False,
+        "retired_structural": False,
+        "required_feeds": ("core",),
+    },
+    "T11G_WEATHER_CLI_VS_METAR_BASIS_ARBITRAGE": {
+        "tier": "Tier-11 RV",
+        "min_clusters": 20,
+        "sample_unit": "clusters",
+        "min_pf": DEFAULT_MIN_PROFIT_FACTOR,
+        "require_bss": True,
+        "min_bss": DEFAULT_MIN_BSS_R2,
+        "require_zero_losses": False,
+        "retired_structural": False,
+        "required_feeds": ("core",),
+    },
+    "T12C_META_ENSEMBLE_AND_CONTRADICTION_VETO_TRACK": {
+        "tier": "Tier-12 Meta",
         "min_clusters": 20,
         "sample_unit": "clusters",
         "min_pf": DEFAULT_MIN_PROFIT_FACTOR,
@@ -1649,6 +1710,7 @@ def evaluate_track(
             "outcome": _sf_opt(item.get("outcome")),
             "p_model": _sf_opt(item.get("p_model")),
             "entry_px": _sf_opt(item.get("entry_px")),
+            "clv_bps": _sf_opt(item.get("clv_bps")),
         })
 
     dup_market_extras = sum(cnt - 1 for cnt in market_counts.values() if cnt > 1)
@@ -1745,6 +1807,9 @@ def evaluate_track(
     lbo_1x = round(net_pnl_1x - max(cluster_pnls_1x), 4) if n_clusters >= 2 else None
     lbo_15x = round(net_pnl_15x - max(cluster_pnls_15x), 4) if n_clusters >= 2 else None
     bss = compute_brier_skill_score(brier_rows)
+    _clv_vals = [float(r["clv_bps"]) for r in parsed_trades if r.get("clv_bps") is not None]
+    clv_n = len(_clv_vals)
+    avg_clv_bps = round(sum(_clv_vals) / clv_n, 2) if clv_n > 0 else None
 
     # PCL-095: Regime-Split Holdout (ordered by earliest `opened_ts` so staggered-expiry
     # single-crash cohorts like Dec 2-4 stay in the same half!) & Deflated Sharpe diagnostics.
@@ -1993,6 +2058,8 @@ def evaluate_track(
         "leave_best_cluster_out_1x_usd": lbo_1x,
         "leave_best_cluster_out_15x_usd": lbo_15x,
         "bss": bss,
+        "clv_n": clv_n,
+        "avg_clv_bps": avg_clv_bps,
         "veto_flagged_n": veto_flagged_n,
         "veto_flagged_pnl_1x_usd": round(veto_flagged_pnl_1x, 4),
         "bootstrap_ci95": boot,

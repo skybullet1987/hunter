@@ -127,6 +127,14 @@ from src.directional_alpha.barbell_shadow_strategies import (  # noqa: E402
     evaluate_t9j_equity_commodity_midrange_skew_rv,
     evaluate_t9k_multi_venue_crypto_smile_consensus,
     evaluate_t9l_sibling_validated_liquidity_snapback,
+    TRACK_ORACLE_FAMILY,
+    american_odds_to_implied_prob,
+    compute_clv_bps,
+    devig_power_probabilities,
+    evaluate_t10a_pinnacle_multi_sport_sharp_maker,
+    evaluate_t10c_kalshi_longtail_lowfee_oracle,
+    evaluate_t11g_weather_cli_vs_metar_basis_arb,
+    evaluate_t12c_meta_ensemble_consensus,
     extract_question_date_ymd,
     extract_question_deadline_ymd,
     grade_barbell_track,
@@ -218,6 +226,30 @@ DERIBIT_USDC_LINEAR_ASSETS: FrozenSet[str] = frozenset({"SOL", "XRP", "HYPE", "A
 # negative-EV, or 0-signal shadow tracks in production `main()` runtime to eliminate HTTP/CPU waste and
 # block selective auto-canary promotion off tainted pre-fix shadow data, while preserving all unit tests
 # and continuing to settle any pre-existing open positions cleanly.
+# PCL-109: 16 Wave-6 Pure-R0 tracks with strictly `0` signals_seen AND `0` ttl_renewals across
+# 227.8h (`9.5` days, cycle 6104) paused in default production `main()` runtime to reclaim 2-vCPU
+# budget (net `-12` active tracks even after adding Wave-9 `T10A`/`T10C`/`T11G`/`T12C`, and also
+# disabling idle `xtracker` polling while both `T2D` and `R0_29` are paused). Active 14 R0 tracks
+# plus `R0_30`/`R0_31` and newer Wave-7/8 `R0_33..R0_36` remain enabled!
+PAUSED_ZERO_SIGNAL_R0_TRACKS: FrozenSet[str] = frozenset({
+    "R0_07_DOWN_BARRIER_MONOTONICITY_BOX",
+    "R0_09_CROSS_HORIZON_BARRIER_INCLUSION_BOX",
+    "R0_10_EARTHQUAKE_COUNT_THRESHOLD_LADDER_BOX",
+    "R0_12_MACRO_RATE_THRESHOLD_DOMINANCE_BOX",
+    "R0_13_NEGRISK_EXHAUSTIVE_ALL_YES_COMPLETE_SET",
+    "R0_14_NEGRISK_TWO_LEG_NO_MUTUAL_EXCLUSION_BOX",
+    "R0_15_FED_DECISION_PARTITION_COMPLETE_BOX",
+    "R0_17_COUNT_PARTITION_DISJOINT_NO_PAIR_BOX",
+    "R0_18_THREE_WAY_SOCCER_1X2_COMPLETE_PARITY",
+    "R0_23_SOCCER_BTTS_IMPLIES_OVER_15_GOALS_BOX",
+    "R0_24_ESPORTS_BO3_BO5_MATCH_VS_HANDICAP_DOMINANCE",
+    "R0_25_ESPORTS_INPLAY_POSTMAP1_EXACT_EQUIVALENCE_BOX",
+    "R0_27_ORNN_SETTLED_SUM_ARITHMETIC_FLOOR_LOCK",
+    "R0_28_USGS_REVIEWED_QUAKE_EXCEEDED_COUNT_LOCK",
+    "R0_29_XTRACKER_EXCEEDED_POST_COUNT_FLOOR_LOCK",
+    "R0_32_EXACT_CROSS_EVENT_DUPLICATE_PARITY_BOX",
+})
+
 PAUSED_LIVE_SHADOW_TRACKS: FrozenSet[str] = frozenset({
     "S1_INPLAY_DELAY_MM",
     "S2_NEGRISK_PRESPLIT_YES",
@@ -238,7 +270,7 @@ PAUSED_LIVE_SHADOW_TRACKS: FrozenSet[str] = frozenset({
     "T5I_NEGRISK_ELIMINATION_SPILLOVER",
     "T6B_TOUCH_BARRIER_SURFACE_AND_TERM_RV",
     "T6E_PARTITION_CDF_PROBIT_SPLINE_RV",
-})
+}) | PAUSED_ZERO_SIGNAL_R0_TRACKS
 
 # PCL-086: Sub-engines disabled in production `main()` due to verified structural oracle/latency basis:
 #   - `KALSHI_WEATHER_{ORACLE_TAKER,0FEE_MAKER,ORACLE_MAKER}`: Kalshi NWS CLI 1m peak vs Polymarket :53 METAR (`0W/8L -$183.41` shadow, matching PCL-074 live off)
@@ -289,6 +321,9 @@ ALLOWED_PUBLIC_HOSTS = frozenset({
     "api.bybit.com",
     "www.boxofficemojo.com",
     "api.steampowered.com",
+    # PCL-109 Wave-9 unauthenticated public read-only feeds (HTTP 200 verified from europe-north1-b)
+    "guest.api.arcadia.pinnacle.com",
+    "mesonet.agron.iastate.edu",
 })
 
 FORBIDDEN_PATH_SUBSTRINGS = (
@@ -4346,6 +4381,370 @@ def fetch_kalshi_wave8_movies_tech_ndx_snapshot(
     }
 
 
+_PINNACLE_WAVE9_SPORTS: Tuple[Tuple[int, str], ...] = (
+    (12, "ESPORTS"),
+    (33, "TENNIS"),
+    (19, "HOCKEY"),
+    (4, "BASKETBALL"),
+    (15, "FOOTBALL"),
+    (8, "CRICKET"),
+    (22, "MMA"),
+    (6, "BOXING"),
+    (10, "DARTS"),
+)
+
+_KALSHI_WAVE9_SERIES: Tuple[Tuple[str, str], ...] = (
+    # Non-Fed Central Banks (1% PM `economics_fees`)
+    ("KXCBDECISIONCANADA", "CENTRAL_BANK"),
+    ("KXCBDECISIONENGLAND", "CENTRAL_BANK"),
+    ("KXCBDECISIONEU", "CENTRAL_BANK"),
+    ("KXCBDECISIONJAPAN", "CENTRAL_BANK"),
+    ("KXCBDECISIONAUSTRALIA", "CENTRAL_BANK"),
+    ("KXCBDECISIONMEXICO", "CENTRAL_BANK"),
+    ("KXCBDECISIONBRAZIL", "CENTRAL_BANK"),
+    ("KXCBDECISIONNZ", "CENTRAL_BANK"),
+    ("KXCBDSWEDEN", "CENTRAL_BANK"),
+    ("KXCBDCOLOMBIA", "CENTRAL_BANK"),
+    ("KXCBDECISIONRUSSIA", "CENTRAL_BANK"),
+    # Awards (1% PM `culture_fees`)
+    ("KXTIME", "AWARDS"),
+    ("KXGAMEAWARDS", "AWARDS"),
+    ("KXGAMEAWARDSBGD", "AWARDS"),
+    ("KXOSCARPIC", "AWARDS"),
+    ("KXOSCARACTR", "AWARDS"),
+    ("KXHEISMAN", "AWARDS"),
+    # Extended Macro (1% PM `economics_fees`)
+    ("KXPAYROLLS", "MACRO_EXT"),
+    ("KXPCECORE", "MACRO_EXT"),
+    ("KXRECSSNBER", "MACRO_EXT"),
+    ("KXRATECUT", "MACRO_EXT"),
+    # AI Models & Valorant Esports
+    ("KXTOPAI", "AI_MODEL"),
+    ("KXVALORANTGAME", "ESPORTS_VAL"),
+)
+
+
+def fetch_pinnacle_sharp_snapshot(
+    now_ts: float,
+    *,
+    prev_snap: Optional[Mapping[str, List[Dict[str, Any]]]] = None,
+    sleep_sec: float = 0.08,
+) -> Dict[str, List[Dict[str, Any]]]:
+    """
+    PCL-109 (`T10A`): Lightweight, swapless-safe read-only fetcher for Pinnacle's public guest API
+    (`Accept-Encoding: gzip`, `?primaryOnly=true`). Fetches 9 compact sports sequentially (`del` raw
+    payloads per sport to keep peak RSS `< 8 MiB`; intentionally skips bulk 49 MB Soccer `id=29`!).
+    Retains strictly pregame `period == 0`, non-alternate `moneyline`, `.5` `spread`, and `.5` `total`.
+    """
+    _prev = prev_snap if isinstance(prev_snap, Mapping) else {}
+    out: Dict[str, List[Dict[str, Any]]] = {}
+    for sid, sp_name in _PINNACLE_WAVE9_SPORTS:
+        if sleep_sec > 0.0:
+            time.sleep(float(sleep_sec))
+        try:
+            mu_raw = _http_json(
+                f"https://guest.api.arcadia.pinnacle.com/0.1/sports/{sid}/matchups",
+                timeout=8.0,
+            )
+            mk_raw = _http_json(
+                f"https://guest.api.arcadia.pinnacle.com/0.1/sports/{sid}/markets/straight?primaryOnly=true",
+                timeout=8.0,
+            )
+        except BarbellStopRequested:
+            raise
+        except Exception:
+            out[sp_name] = list(_prev.get(sp_name) or ())
+            continue
+        if not isinstance(mu_raw, list) or not isinstance(mk_raw, list):
+            out[sp_name] = list(_prev.get(sp_name) or ())
+            continue
+        mu_map: Dict[int, Dict[str, Any]] = {}
+        for m in mu_raw:
+            if not isinstance(m, Mapping):
+                continue
+            if m.get("parentId") is not None or bool(m.get("isLive")):
+                continue
+            parts = m.get("participants") or []
+            if not isinstance(parts, list) or len(parts) != 2:
+                continue
+            st_iso = str(m.get("startTime") or "")
+            st_ts = parse_iso_ts(st_iso)
+            if st_ts <= now_ts + 120.0 or (st_ts - now_ts) > 10.5 * 86400.0:
+                continue
+            p0 = parts[0] if isinstance(parts[0], Mapping) else {}
+            p1 = parts[1] if isinstance(parts[1], Mapping) else {}
+            a0 = str(p0.get("alignment") or "").lower()
+            home_n = str(p0.get("name") or "") if a0 != "away" else str(p1.get("name") or "")
+            away_n = str(p1.get("name") or "") if a0 != "away" else str(p0.get("name") or "")
+            if not home_n or not away_n:
+                continue
+            lg_obj = m.get("league") if isinstance(m.get("league"), Mapping) else {}
+            mid_i = int(sf(m.get("id"), 0))
+            if mid_i > 0:
+                mu_map[mid_i] = {
+                    "home": home_n[:64],
+                    "away": away_n[:64],
+                    "start_ts": round(st_ts, 1),
+                    "date_ymd": st_iso[:10] if len(st_iso) >= 10 else "",
+                    "league": str(lg_obj.get("name") or sp_name)[:48],
+                }
+        del mu_raw
+        rows: List[Dict[str, Any]] = []
+        for x in mk_raw:
+            if not isinstance(x, Mapping):
+                continue
+            if int(sf(x.get("period"), -1)) != 0 or bool(x.get("isAlternate")):
+                continue
+            mtype = str(x.get("type") or "").lower()
+            if mtype not in ("moneyline", "spread", "total"):
+                continue
+            mid_i = int(sf(x.get("matchupId"), 0))
+            info = mu_map.get(mid_i)
+            if info is None:
+                continue
+            prices = x.get("prices") or []
+            if not isinstance(prices, list) or len(prices) != 2:
+                continue
+            lims = [sf(l.get("amount"), 0.0) for l in (x.get("limits") or ()) if isinstance(l, Mapping)]
+            lim_u = max(lims) if lims else 0.0
+            min_l = 450.0 if sp_name in ("HOCKEY", "BASKETBALL", "FOOTBALL") else 125.0
+            if lim_u < min_l:
+                continue
+            pr0, pr1 = prices[0], prices[1]
+            if not (isinstance(pr0, Mapping) and isinstance(pr1, Mapping)):
+                continue
+            d0 = str(pr0.get("designation") or "").lower()
+            d1 = str(pr1.get("designation") or "").lower()
+            if mtype == "moneyline" and {d0, d1} == {"home", "away"}:
+                oh = sf(pr0.get("price") if d0 == "home" else pr1.get("price"), 0.0)
+                oa = sf(pr1.get("price") if d0 == "home" else pr0.get("price"), 0.0)
+                rows.append({
+                    "sport": sp_name,
+                    "kind": "MONEYLINE",
+                    "matchup_id": str(mid_i),
+                    "home": info["home"],
+                    "away": info["away"],
+                    "league": info["league"],
+                    "start_ts": info["start_ts"],
+                    "date_ymd": info["date_ymd"],
+                    "odds_home": oh,
+                    "odds_away": oa,
+                    "limit_usd": round(lim_u, 2),
+                })
+            elif mtype == "spread" and {d0, d1} == {"home", "away"}:
+                ph = pr0 if d0 == "home" else pr1
+                pa = pr1 if d0 == "home" else pr0
+                pts = sf(ph.get("points"), 0.0)
+                if abs((abs(pts) * 2.0) - round(abs(pts) * 2.0)) > 1e-6 or int(round(abs(pts) * 2.0)) % 2 == 0:
+                    continue
+                rows.append({
+                    "sport": sp_name,
+                    "kind": "SPREAD",
+                    "matchup_id": str(mid_i),
+                    "home": info["home"],
+                    "away": info["away"],
+                    "league": info["league"],
+                    "start_ts": info["start_ts"],
+                    "date_ymd": info["date_ymd"],
+                    "home_points": round(pts, 2),
+                    "odds_home": sf(ph.get("price"), 0.0),
+                    "odds_away": sf(pa.get("price"), 0.0),
+                    "limit_usd": round(lim_u, 2),
+                })
+            elif mtype == "total" and {d0, d1} == {"over", "under"}:
+                po = pr0 if d0 == "over" else pr1
+                pu = pr1 if d0 == "over" else pr0
+                pts = sf(po.get("points"), 0.0)
+                if pts <= 0.0 or abs((pts * 2.0) - round(pts * 2.0)) > 1e-6 or int(round(pts * 2.0)) % 2 == 0:
+                    continue
+                rows.append({
+                    "sport": sp_name,
+                    "kind": "TOTAL",
+                    "matchup_id": str(mid_i),
+                    "home": info["home"],
+                    "away": info["away"],
+                    "league": info["league"],
+                    "start_ts": info["start_ts"],
+                    "date_ymd": info["date_ymd"],
+                    "total_points": round(pts, 2),
+                    "odds_over": sf(po.get("price"), 0.0),
+                    "odds_under": sf(pu.get("price"), 0.0),
+                    "limit_usd": round(lim_u, 2),
+                })
+        del mk_raw, mu_map
+        out[sp_name] = rows[:350]
+    return out
+
+
+def fetch_kalshi_wave9_longtail_snapshot(
+    now_ts: float,
+    *,
+    prev_snap: Optional[Mapping[str, List[Dict[str, Any]]]] = None,
+    sleep_sec: float = 0.08,
+) -> Dict[str, List[Dict[str, Any]]]:
+    """
+    PCL-109 (`T10C`): Fetches verified tight-spread open Kalshi v2 series outside the original 74
+    (`300s` TTL, fail-soft HTTP `429` cache retention) targeting low-fee (`0%–1%`) Polymarket
+    verticals: foreign central banks, awards, extended macro, AI models, and Valorant esports.
+    """
+    _prev = prev_snap if isinstance(prev_snap, Mapping) else {}
+    buckets: Dict[str, List[Dict[str, Any]]] = {
+        "CENTRAL_BANK": [],
+        "AWARDS": [],
+        "MACRO_EXT": [],
+        "AI_MODEL": [],
+        "ESPORTS_VAL": [],
+    }
+    rate_limited = False
+    fetched_domains: Set[str] = set()
+    for series, domain in _KALSHI_WAVE9_SERIES:
+        if rate_limited:
+            continue
+        if sleep_sec > 0.0:
+            time.sleep(float(sleep_sec))
+        try:
+            doc = _http_json(
+                f"https://api.elections.kalshi.com/trade-api/v2/markets?series_ticker={series}&status=open&limit=40",
+                timeout=6.0,
+            )
+            rows = [m for m in (doc.get("markets") or []) if isinstance(m, Mapping)] if isinstance(doc, Mapping) else []
+            fetched_domains.add(domain)
+        except urllib.error.HTTPError as he:
+            if int(getattr(he, "code", 0) or 0) == 429:
+                rate_limited = True
+            continue
+        except BarbellStopRequested:
+            raise
+        except Exception:
+            continue
+        for m in rows:
+            yb = sf(m.get("yes_bid_dollars"), -1.0)
+            ya = sf(m.get("yes_ask_dollars"), -1.0)
+            if not (0.03 <= yb < ya <= 0.97) or (ya - yb) > 0.070:
+                continue
+            tk = str(m.get("ticker") or "").strip()
+            ttl = str(m.get("title") or "").strip()
+            if not tk or not ttl:
+                continue
+            ev_tk = str(m.get("event_ticker") or "").strip()
+            ct = str(m.get("close_time") or "")
+            gd = parse_kalshi_event_ticker_date_ymd(ev_tk) or (ct[:10] if len(ct) >= 10 else "")
+            fl = sf(m.get("floor_strike"), -999999.0)
+            cp = sf(m.get("cap_strike"), -999999.0)
+            buckets[domain].append({
+                "series": series,
+                "domain": domain,
+                "ticker": tk,
+                "event_ticker": ev_tk,
+                "title": ttl[:160],
+                "sub_title": str(m.get("yes_sub_title") or "").strip()[:80],
+                "yes_bid": round(yb, 4),
+                "yes_ask": round(ya, 4),
+                "floor_strike": (round(fl, 4) if fl > -900000.0 else None),
+                "cap_strike": (round(cp, 4) if cp > -900000.0 else None),
+                "close_time": ct,
+                "date_ymd": gd,
+            })
+    for dom in list(buckets.keys()):
+        if not buckets[dom] and dom not in fetched_domains:
+            buckets[dom] = list(_prev.get(dom) or ())
+        else:
+            buckets[dom] = buckets[dom][:180]
+    return buckets
+
+
+def fetch_gamma_wave9_niche_events(
+    now_ts: float,
+    *,
+    max_events_per_tag: int = 8,
+) -> List[Dict[str, Any]]:
+    """
+    PCL-109: Lightweight cached (`600s` TTL) Gamma hydration for previously unqueried verticals
+    (`awards`, `cricket`, `boxing`, `darts`), strictly slimmed (`<= 16` markets/event) for RSS safety.
+    """
+    seen: Set[str] = set()
+    out: List[Dict[str, Any]] = []
+    for slug in ("awards", "cricket", "boxing", "darts"):
+        try:
+            evs = _http_json(
+                f"https://gamma-api.polymarket.com/events?active=true&closed=false&tag_slug={slug}"
+                f"&order=volume24hr&ascending=false&limit={int(max_events_per_tag)}",
+                timeout=7.0,
+            )
+        except BarbellStopRequested:
+            raise
+        except Exception:
+            continue
+        if not isinstance(evs, list):
+            continue
+        for ev in evs:
+            if not isinstance(ev, Mapping):
+                continue
+            eid = str(ev.get("id") or "")
+            if not eid or eid in seen:
+                continue
+            seen.add(eid)
+            slim = _slim_gamma_event(ev)
+            if isinstance(slim.get("markets"), list) and len(slim["markets"]) > 16:
+                slim["markets"] = slim["markets"][:16]
+            slim["_wave9_tag"] = slug
+            out.append(slim)
+    return out[:32]
+
+
+def fetch_iowa_mesonet_cli_stats(
+    now_ts: float,
+    *,
+    prev_snap: Optional[Mapping[str, Dict[str, Any]]] = None,
+) -> Dict[str, Dict[str, Any]]:
+    """
+    PCL-109 (`T11G`): Slow-cached (`21600s` = 6h) official NWS Daily Climate Report (`CLI`) summary
+    from Iowa Environmental Mesonet (`mesonet.agron.iastate.edu/json/cli.py`). Stores only tiny
+    per-station summary dicts (`< 2 KB` total RAM) for the 7 US `KALSHI_EXACT_WEATHER_SERIES` airports.
+    """
+    _prev = prev_snap if isinstance(prev_snap, Mapping) else {}
+    yr = datetime.fromtimestamp(float(now_ts), tz=timezone.utc).year
+    out: Dict[str, Dict[str, Any]] = {}
+    for st_code in sorted(set(KALSHI_EXACT_WEATHER_SERIES.values())):
+        if st_code in ("KMIA", "HKO"):
+            continue
+        try:
+            doc = _http_json(
+                f"https://mesonet.agron.iastate.edu/json/cli.py?station={st_code}&year={yr}",
+                timeout=8.0,
+            )
+            rows = (doc.get("results") or []) if isinstance(doc, Mapping) else []
+            valid_rows = [r for r in rows if isinstance(r, Mapping) and r.get("high") not in (None, "", "M")]
+            if valid_rows:
+                last_r = valid_rows[-1]
+                # Empirical conservative intraday 1m-vs-:53 peak probability discount (`[0.010, 0.025]`)
+                hi_vals = [sf(r.get("high"), 0.0) for r in valid_rows[-30:] if r.get("high") not in (None, "", "M")]
+                lo_vals = [sf(r.get("low"), 0.0) for r in valid_rows[-30:] if r.get("low") not in (None, "", "M")]
+                avg_diurnal = (
+                    sum(max(0.0, h - l) for h, l in zip(hi_vals, lo_vals)) / max(1, len(hi_vals))
+                    if (hi_vals and lo_vals)
+                    else 15.0
+                )
+                # Wider diurnal range stations (e.g. KDEN/KAUS) exhibit larger 1m-vs-:53 intrahour peaks
+                disc = round(max(0.010, min(0.025, 0.008 + 0.0006 * avg_diurnal)), 4)
+                out[st_code] = {
+                    "rows_ytd": len(valid_rows),
+                    "latest_valid": str(last_r.get("valid") or ""),
+                    "latest_high_f": sf(last_r.get("high"), 0.0),
+                    "avg_diurnal_f": round(avg_diurnal, 2),
+                    "prob_discount": disc,
+                }
+            elif st_code in _prev:
+                out[st_code] = dict(_prev[st_code])
+            del doc, rows
+        except BarbellStopRequested:
+            raise
+        except Exception:
+            if st_code in _prev:
+                out[st_code] = dict(_prev[st_code])
+    return out
+
+
 def fetch_box_office_mojo_actuals(
     now_ts: float,
     *,
@@ -6906,6 +7305,15 @@ class BarbellShadowArena:
         self._live_fair_probs_cache: Dict[str, Dict[str, Any]] = {}  # market_id -> {"p_yes", "ts", "track_id"}
         self._cycle_t4c_views: Dict[str, Dict[str, Any]] = {}  # market_id / (asset,strike) -> T4C Deribit IV priority view
         self._pinned_gamma_cache: Dict[str, Tuple[float, Optional[Dict[str, Any]]]] = {}  # PCL-107 bounded held-mkt fallback
+        # PCL-109 Wave-9 bounded caches (`T10A` Pinnacle gzip, `T10C` Kalshi long-tail, `T11G` Iowa CLI, niche Gamma)
+        self._pinnacle_cache: Tuple[float, Dict[str, List[Dict[str, Any]]]] = (0.0, {})
+        self._kalshi_wave9_cache: Tuple[float, Dict[str, List[Dict[str, Any]]]] = (
+            0.0,
+            {"CENTRAL_BANK": [], "AWARDS": [], "MACRO_EXT": [], "AI_MODEL": [], "ESPORTS_VAL": []},
+        )
+        self._iowa_cli_cache: Tuple[float, Dict[str, Dict[str, Any]]] = (0.0, {})
+        self._wave9_gamma_ev_cache: Tuple[float, List[Dict[str, Any]]] = (0.0, [])
+        self._pinnacle_fair_prob_map: Dict[str, Tuple[float, float]] = {}  # market_id -> (p_yes_sharp, ts)
 
     def _load_or_init_state(self) -> Dict[str, Any]:
         if self.state_path.exists():
@@ -7803,6 +8211,14 @@ class BarbellShadowArena:
                 rec["outcome"] = outcome_bin
                 rec["realized_pnl_usd"] = pnl
                 rec["realized_pnl_15x_usd"] = pnl_15x
+                # PCL-109: Stamp Closing Line Value (`CLV`) relative to latest pre-settlement sharp probability
+                _clv_p = pos.get("clv_close_p_side")
+                if _clv_p is not None:
+                    _ep_clv = sf(pos.get("entry_px"), -1.0)
+                    _cb = compute_clv_bps(_ep_clv, sf(_clv_p, -1.0))
+                    if _cb is not None:
+                        rec["clv_close_p_side"] = round(sf(_clv_p), 5)
+                        rec["clv_bps"] = _cb
                 tr["closed_trades"].append(rec)
                 del tr["open_positions"][pk]
                 self._record_event({"event": "SETTLE", "ts": round(now_ts, 2), **rec})
@@ -7940,10 +8356,14 @@ class BarbellShadowArena:
                     self._open_shadow_position(mk_tid, f"{mk_pfx}_{q['market_id']}_{q['side']}", pos, tid, bk.midpoint, now_ts)
                     del tr_mk["resting_quotes"][qk]
 
-        # 1b. Polymarket-Native 0%-Fee `POST_ONLY_MAKER` FIFO + Cancel-on-Adverse-Move (`T4D`, `T4B`, `T3E`, `T5*`, `T6*`)
+        # 1b. Polymarket-Native 0%-Fee `POST_ONLY_MAKER` FIFO + Cancel-on-Adverse-Move (`T4*`, `T3E`, `T5*`..`T12*`)
         for mk_tid, mk_pfx in (
             ("T4D_FAVORITE_LONGSHOT_BIAS_NO", "4D_MK"),
             ("T4B_STRIKE_LADDER_CONVEXITY_RV", "4B_MK"),
+            # PCL-109 bugfix: `T4C` & `T4G` post `POST_ONLY_MAKER` quotes via `_post_maker_shadow_quote`
+            # and were previously omitted here (leaving 5 T4C and 15/15 maxed T4G quotes permanently orphaned!)
+            ("T4C_MIDRANGE_DERIBIT_IV_SKEW", "4C_MK"),
+            ("T4G_ESPORTS_BO3_MATH_RV", "4G_MK"),
             ("T3E_LIVE_METAR_WEATHER_LOCK", "3E_MK"),
             ("T5A_SMART_MONEY_COHORT_FLOW", "5A_MK"),
             ("T5B_KALSHI_MACRO_AND_MAKER_ORACLE", "5B_MK"),
@@ -7969,6 +8389,11 @@ class BarbellShadowArena:
             ("T9J_EQUITY_COMMODITY_MIDRANGE_SKEW_RV", "9J_MK"),
             ("T9K_MULTI_VENUE_CRYPTO_SMILE_CONSENSUS", "9K_MK"),
             ("T9L_SIBLING_VALIDATED_LIQUIDITY_SNAPBACK", "9L_MK"),
+            # PCL-109 Wave-9 shadow-only tracks
+            ("T10A_PINNACLE_MULTI_SPORT_SHARP_MAKER", "10A_MK"),
+            ("T10C_KALSHI_LONGTAIL_LOWFEE_ORACLE", "10C_MK"),
+            ("T11G_WEATHER_CLI_VS_METAR_BASIS_ARBITRAGE", "11G_MK"),
+            ("T12C_META_ENSEMBLE_AND_CONTRADICTION_VETO_TRACK", "12C_MK"),
         ):
             tr_m2 = self.state["tracks"].get(mk_tid)
             if not isinstance(tr_m2, dict):
@@ -7991,6 +8416,19 @@ class BarbellShadowArena:
                 if bk is None or not bk.asks or not bk.bids:
                     continue
                 lim_px = sf(q.get("limit_px"), sf(q.get("entry_px")))
+                # PCL-109: Pinnacle sharp steam-protection cancel for resting `T10A` quotes
+                if mk_tid == "T10A_PINNACLE_MULTI_SPORT_SHARP_MAKER":
+                    _pfm = getattr(self, "_pinnacle_fair_prob_map", None)
+                    if isinstance(_pfm, Mapping):
+                        _pent = _pfm.get(str(q.get("market_id") or ""))
+                        if _pent is not None and (now_ts - sf(_pent[1], 0.0)) <= 600.0:
+                            _py_pin = sf(_pent[0], -1.0)
+                            if 0.0 < _py_pin < 1.0:
+                                _sd_q = str(q.get("side") or "YES").upper()
+                                _ps_now = _py_pin if _sd_q == "YES" else (1.0 - _py_pin)
+                                if (_ps_now - lim_px) < 0.015:
+                                    del tr_m2["resting_quotes"][qk]
+                                    continue
                 drop_lim = sf(q.get("cancel_on_mid_drop"), 0.020)
                 # Adverse-selection protection: cancel BEFORE fill check if midpoint dropped >= 2c (YES rallied!)
                 if bk.midpoint <= (lim_px - drop_lim):
@@ -16035,6 +16473,816 @@ class BarbellShadowArena:
                         self._bump_track_diag("T9E", "tsla_no_edge")
                     break
 
+    # ------------------------------------------------------------------
+    # PCL-109 Wave-9 Evaluators (`T10A`, `T10C`, `T11G`, `T12C`) + CLV
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _norm_w9_entity(text: str) -> str:
+        t = re.sub(r"[^a-z0-9\s]+", " ", str(text or "").lower())
+        stop = {"fc", "sc", "cf", "ac", "esports", "esport", "gaming", "team", "club", "the", "cs", "cs2", "gg", "dota", "lol", "val"}
+        toks = [w for w in t.split() if w and w not in stop]
+        return "".join(toks) if toks else re.sub(r"[^a-z0-9]+", "", str(text or "").lower())
+
+    @classmethod
+    def _w9_team_matches(cls, pm_name: str, pin_name: str, *, allow_surname: bool = False) -> bool:
+        a = cls._norm_w9_entity(pm_name)
+        b = cls._norm_w9_entity(pin_name)
+        if not a or not b or a in ("yes", "no", "over", "under", "draw", "tie"):
+            return False
+        if a == b:
+            return True
+        if min(len(a), len(b)) >= 4 and (a in b or b in a):
+            return True
+        if allow_surname:
+            pa = [w for w in re.sub(r"[^a-z\s]+", " ", str(pm_name or "").lower()).split() if len(w) >= 4]
+            pb = [w for w in re.sub(r"[^a-z\s]+", " ", str(pin_name or "").lower()).split() if len(w) >= 4]
+            if pa and pb and pa[-1] == pb[-1] and len(pa[-1]) >= 5:
+                # Require matching first-name initial when both provide first names (fail-closed!)
+                fa = re.sub(r"[^a-z\s]+", " ", str(pm_name or "").lower()).split()
+                fb = re.sub(r"[^a-z\s]+", " ", str(pin_name or "").lower()).split()
+                if len(fa) >= 2 and len(fb) >= 2:
+                    return fa[0][0] == fb[0][0]
+                return True
+        return False
+
+    def _eval_t10a_pinnacle_multi_sport(
+        self,
+        *,
+        pinnacle_snap: Mapping[str, Sequence[Mapping[str, Any]]],
+        events: Sequence[Mapping[str, Any]],
+        books: Mapping[str, L2BookSnapshot],
+        now_ts: float,
+    ) -> None:
+        tid_10a = "T10A_PINNACLE_MULTI_SPORT_SHARP_MAKER"
+        if self._is_track_paused(tid_10a) or not pinnacle_snap:
+            return
+        pfm = getattr(self, "_pinnacle_fair_prob_map", None)
+        if not isinstance(pfm, dict):
+            pfm = {}
+            self._pinnacle_fair_prob_map = pfm
+        if len(pfm) > 1500:
+            cutoff_p = float(now_ts) - 1800.0
+            pfm = {k: v for k, v in pfm.items() if sf(v[1], 0.0) >= cutoff_p}
+            self._pinnacle_fair_prob_map = pfm
+
+        _subperiod_kw = (
+            "map 1", "map 2", "map 3", "map 4", "map 5", "set 1", "set 2", "set 3",
+            "1st half", "2nd half", "first half", "second half", " 1h", " 2h",
+            "1st quarter", "2nd quarter", "3rd quarter", "4th quarter", " q1", " q2", " q3", " q4",
+            "1st period", "2nd period", "3rd period", "score first", "first blood", "first to ",
+            "most kills", "total kills", "total rounds", "rebounds", "assists", "threes", "yards",
+            "touchdown", "both teams", "clean sheet", "exact score", "method of victory", "go the distance",
+            "inning", "winner of game", "game 1", "game 2", "game 3",
+        )
+        _spread_re = re.compile(r"([+-]\d+\.5)\b")
+        _total_re = re.compile(r"\b(?:o/u|over/under|total(?:\s+(?:maps|games|goals|points|runs|sets))?)\s*[:\-]?\s*(\d+\.5)\b", re.IGNORECASE)
+        _indiv_sports = {"TENNIS", "MMA", "BOXING", "DARTS"}
+
+        # Flatten active rows once grouped by sport
+        by_sport: Dict[str, List[Mapping[str, Any]]] = {}
+        for sp_k, rows in pinnacle_snap.items():
+            if rows:
+                by_sport[str(sp_k).upper()] = list(rows)
+        if not by_sport:
+            return
+
+        seen_mids: Set[str] = set()
+        for ev in events or ():
+            if not isinstance(ev, Mapping):
+                continue
+            eid = str(ev.get("id") or "")
+            et_l = str(ev.get("title") or "").lower()
+            w9_tag = str(ev.get("_wave9_tag") or "").lower()
+            # Restrict candidate sports cheaply by event title/tag hint to keep CPU O(1) per event
+            cand_sports: List[str] = []
+            if w9_tag in ("cricket", "boxing", "darts"):
+                cand_sports = [w9_tag.upper()]
+            elif any(w in et_l for w in ("counter-strike", "cs2", "dota", "league of legends", "lol:", "valorant", "rocket league", "call of duty", "rainbow six", "bo3", "bo5")):
+                cand_sports = ["ESPORTS"]
+            elif any(w in et_l for w in ("ufc", "mma", "fight night")):
+                cand_sports = ["MMA"]
+            elif "boxing" in et_l:
+                cand_sports = ["BOXING"]
+            elif any(w in et_l for w in ("cricket", "t20", "odi", "ipl", "bbl")):
+                cand_sports = ["CRICKET"]
+            elif "darts" in et_l:
+                cand_sports = ["DARTS"]
+            else:
+                cand_sports = [s for s in ("TENNIS", "HOCKEY", "BASKETBALL", "FOOTBALL", "ESPORTS", "MMA", "BOXING", "CRICKET", "DARTS") if s in by_sport]
+            cand_sports = [s for s in cand_sports if s in by_sport]
+            if not cand_sports:
+                continue
+
+            for m in (ev.get("markets") or ()):
+                if not isinstance(m, Mapping):
+                    continue
+                mid = str(m.get("id") or "")
+                if not mid or mid in seen_mids or mid in FROZEN_KMIA_MARKET_IDS:
+                    continue
+                seen_mids.add(mid)
+                q = str(m.get("question") or "")
+                ql = q.lower()
+                if any(kw in ql for kw in _subperiod_kw):
+                    continue
+                outs = [str(x).strip() for x in _parse_json_list_field(m.get("outcomes"))]
+                if len(outs) != 2:
+                    continue
+                yt, nt = extract_yes_no_tokens(m)
+                if not yt or not nt or yt not in books or nt not in books:
+                    continue
+                yb, nb = books[yt], books[nt]
+                if not yb.bids or not yb.asks or not nb.bids or not nb.asks:
+                    continue
+                o0, o1 = outs[0], outs[1]
+                o0_l, o1_l = o0.lower(), o1.lower()
+
+                is_spread_q = ("spread" in ql or "handicap" in ql) and bool(_spread_re.search(q))
+                is_total_q = (o0_l == "over" and o1_l == "under" and bool(_total_re.search(q)))
+                is_ml_q = (
+                    (not is_spread_q)
+                    and (not is_total_q)
+                    and o0_l not in ("yes", "no", "over", "under")
+                    and o1_l not in ("yes", "no", "over", "under")
+                    and not any(w in ql for w in ("spread", "handicap", "o/u", "over/under", "total "))
+                )
+                if not (is_ml_q or is_spread_q or is_total_q):
+                    continue
+
+                matched_row: Optional[Tuple[str, Mapping[str, Any], float, float, Optional[float]]] = None
+                for sp_name in cand_sports:
+                    allow_sn = sp_name in _indiv_sports
+                    for r in by_sport[sp_name]:
+                        rk = str(r.get("kind") or "")
+                        rh = str(r.get("home") or "")
+                        ra = str(r.get("away") or "")
+                        if is_ml_q and rk == "MONEYLINE":
+                            if self._w9_team_matches(o0, rh, allow_surname=allow_sn) and self._w9_team_matches(o1, ra, allow_surname=allow_sn):
+                                matched_row = (sp_name, r, sf(r.get("odds_home")), sf(r.get("odds_away")), None)
+                                break
+                            if self._w9_team_matches(o0, ra, allow_surname=allow_sn) and self._w9_team_matches(o1, rh, allow_surname=allow_sn):
+                                matched_row = (sp_name, r, sf(r.get("odds_away")), sf(r.get("odds_home")), None)
+                                break
+                        elif is_spread_q and rk == "SPREAD":
+                            sm = _spread_re.search(q)
+                            if not sm:
+                                continue
+                            pm_pts = sf(sm.group(1), 0.0)
+                            hp = sf(r.get("home_points"), 0.0)
+                            if (self._w9_team_matches(o0, rh, allow_surname=allow_sn) or self._w9_team_matches(o0, ra, allow_surname=allow_sn)) and (
+                                self._w9_team_matches(et_l, rh, allow_surname=allow_sn) or self._w9_team_matches(o1, ra, allow_surname=allow_sn) or self._w9_team_matches(o1, rh, allow_surname=allow_sn)
+                            ):
+                                if self._w9_team_matches(o0, rh, allow_surname=allow_sn) and self._w9_team_matches(o1, ra, allow_surname=allow_sn):
+                                    if abs(pm_pts - hp) <= 1e-6:
+                                        matched_row = (sp_name, r, sf(r.get("odds_home")), sf(r.get("odds_away")), pm_pts)
+                                        break
+                                elif self._w9_team_matches(o0, ra, allow_surname=allow_sn) and self._w9_team_matches(o1, rh, allow_surname=allow_sn):
+                                    if abs(pm_pts - (-hp)) <= 1e-6:
+                                        matched_row = (sp_name, r, sf(r.get("odds_away")), sf(r.get("odds_home")), pm_pts)
+                                        break
+                        elif is_total_q and rk == "TOTAL":
+                            tm = _total_re.search(q)
+                            if not tm:
+                                continue
+                            pm_tot = sf(tm.group(1), 0.0)
+                            if abs(pm_tot - sf(r.get("total_points"), -1.0)) > 1e-6:
+                                continue
+                            # Require BOTH teams present in event title / question
+                            if "vs" in et_l:
+                                vs_p = re.split(r"\bvs\.?\b", et_l, maxsplit=1)
+                                if len(vs_p) == 2 and (
+                                    (self._w9_team_matches(vs_p[0], rh, allow_surname=allow_sn) and self._w9_team_matches(vs_p[1], ra, allow_surname=allow_sn))
+                                    or (self._w9_team_matches(vs_p[0], ra, allow_surname=allow_sn) and self._w9_team_matches(vs_p[1], rh, allow_surname=allow_sn))
+                                ):
+                                    matched_row = (sp_name, r, sf(r.get("odds_over")), sf(r.get("odds_under")), pm_tot)
+                                    break
+                    if matched_row is not None:
+                        break
+                if matched_row is None:
+                    continue
+
+                sp_name, row, oy, on, lpts = matched_row
+                st_ts = sf(row.get("start_ts"), 0.0)
+                if st_ts <= now_ts + 120.0:
+                    continue
+                self._bump_track_diag("T10A", "matched")
+                # Always record fresh sharp de-vigged fair prob for CLV, T12C meta-ensemble & steam-cancel
+                py_r = american_odds_to_implied_prob(oy)
+                pn_r = american_odds_to_implied_prob(on)
+                if py_r is not None and pn_r is not None:
+                    dv_p = devig_power_probabilities((py_r, pn_r), max_overround=0.09)
+                    if dv_p is not None:
+                        pfm[mid] = (round(float(dv_p[0]), 5), now_ts)
+                        self._record_live_fair_prob(mid, float(dv_p[0]), now_ts, tid_10a)
+
+                tte_d = (st_ts - now_ts) / 86400.0
+                d_tag = str(row.get("date_ymd") or datetime.fromtimestamp(st_ts, tz=timezone.utc).strftime("%Y-%m-%d"))
+                fk = f"PIN_{sp_name}:{eid or mid}"
+                hr = max(0.0, self.nav_usd * 0.12 - self._factor_exposure_usd(fk))
+                c = evaluate_t10a_pinnacle_multi_sport_sharp_maker(
+                    sport=sp_name,
+                    market_kind=str(row.get("kind") or "MONEYLINE"),
+                    league_name=str(row.get("league") or sp_name),
+                    date_tag=d_tag,
+                    event_id=eid or mid,
+                    market_id=mid,
+                    question=q,
+                    pinnacle_matchup_id=str(row.get("matchup_id") or ""),
+                    pinnacle_odds_yes=oy,
+                    pinnacle_odds_no=on,
+                    pinnacle_limit_usd=sf(row.get("limit_usd"), 0.0),
+                    yes_book=yb,
+                    no_book=nb,
+                    tte_days=tte_d,
+                    fees_enabled=m.get("feesEnabled"),
+                    fee_type=m.get("feeType"),
+                    is_live=False,
+                    game_start_ts=st_ts,
+                    line_points=lpts,
+                    uma_status=str(m.get("umaResolutionStatus") or ""),
+                    nav_usd=self.nav_usd,
+                    factor_headroom_usd=hr,
+                )
+                if c:
+                    self._route_t7_candidate(
+                        track_id=tid_10a, short_code="T10A", sig_prefix="BB_T10A", cand=c,
+                        m=m, eid=eid or mid, yt=yt, nt=nt, books=books, category="sports",
+                        now_ts=now_ts, live_max_tte_days=10.0,
+                    )
+                else:
+                    self._bump_track_diag("T10A", "no_edge")
+
+    def _eval_t10c_kalshi_longtail(
+        self,
+        *,
+        kalshi_wave9_snap: Mapping[str, Sequence[Mapping[str, Any]]],
+        events: Sequence[Mapping[str, Any]],
+        books: Mapping[str, L2BookSnapshot],
+        now_ts: float,
+    ) -> None:
+        tid_10c = "T10C_KALSHI_LONGTAIL_LOWFEE_ORACLE"
+        if self._is_track_paused(tid_10c) or not kalshi_wave9_snap:
+            return
+        cb_rows = list(kalshi_wave9_snap.get("CENTRAL_BANK") or ())
+        aw_rows = list(kalshi_wave9_snap.get("AWARDS") or ())
+        mc_rows = list(kalshi_wave9_snap.get("MACRO_EXT") or ())
+        ai_rows = list(kalshi_wave9_snap.get("AI_MODEL") or ())
+        vl_rows = list(kalshi_wave9_snap.get("ESPORTS_VAL") or ())
+        if not (cb_rows or aw_rows or mc_rows or ai_rows or vl_rows):
+            return
+
+        _cb_series_to_bank = {
+            "KXCBDECISIONCANADA": "canada",
+            "KXCBDECISIONENGLAND": "england",
+            "KXCBDECISIONEU": "ecb",
+            "KXCBDECISIONJAPAN": "japan",
+            "KXCBDECISIONAUSTRALIA": "australia",
+            "KXCBDECISIONMEXICO": "mexico",
+            "KXCBDECISIONBRAZIL": "brazil",
+            "KXCBDECISIONNZ": "new_zealand",
+            "KXCBDSWEDEN": "sweden",
+            "KXCBDCOLOMBIA": "colombia",
+            "KXCBDECISIONRUSSIA": "russia",
+        }
+        _months = ("january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december")
+
+        def _detect_cb_action(txt_l: str) -> str:
+            if any(w in txt_l for w in ("no change", "maintain", "hold ", "unchanged", "leave interest")):
+                return "HOLD"
+            is_hike = any(w in txt_l for w in ("hike", "increase", "raise"))
+            is_cut = any(w in txt_l for w in ("cut", "decrease", "lower", "reduce"))
+            if not (is_hike or is_cut) or (is_hike and is_cut):
+                return ""
+            bm = re.search(r"\b(25|50|75|100)\s*(?:\+|or\s+more)?\s*(?:bps|basis)", txt_l)
+            if not bm:
+                return ""
+            bps = int(bm.group(1))
+            plus = bool(re.search(rf"\b{bps}\s*(?:\+|or\s+more|more\s+than)\b", txt_l)) or ("more than 25" in txt_l and bps == 25)
+            kind = "HIKE" if is_hike else "CUT"
+            if plus and bps == 25:
+                return f"{kind}_50P"
+            return f"{kind}_{bps}{'P' if plus else ''}"
+
+        def _detect_month(txt_l: str) -> str:
+            for mo in _months:
+                if mo in txt_l:
+                    return mo[:3]
+            return ""
+
+        def _detect_bank(txt_l: str) -> str:
+            if "bank of canada" in txt_l or " boc " in f" {txt_l} ":
+                return "canada"
+            if "bank of england" in txt_l or " boe " in f" {txt_l} ":
+                return "england"
+            if "european central bank" in txt_l or " ecb " in f" {txt_l} ":
+                return "ecb"
+            if "bank of japan" in txt_l or " boj " in f" {txt_l} ":
+                return "japan"
+            if "reserve bank of australia" in txt_l or " rba " in f" {txt_l} ":
+                return "australia"
+            if "bank of mexico" in txt_l or "banxico" in txt_l:
+                return "mexico"
+            if "central bank of brazil" in txt_l or "copom" in txt_l:
+                return "brazil"
+            if "reserve bank of new zealand" in txt_l or "rbnz" in txt_l:
+                return "new_zealand"
+            if "riksbank" in txt_l:
+                return "sweden"
+            if "banco de la rep" in txt_l or "colombia" in txt_l:
+                return "colombia"
+            if "bank of russia" in txt_l:
+                return "russia"
+            return ""
+
+        # Pre-index Central Bank rows: (bank, month, action) -> row
+        cb_idx: Dict[Tuple[str, str, str], Mapping[str, Any]] = {}
+        for r in cb_rows:
+            bk_k = _cb_series_to_bank.get(str(r.get("series") or "").upper(), "")
+            tl = f"{r.get('title','')} {r.get('sub_title','')}".lower()
+            act = _detect_cb_action(tl)
+            mo = _detect_month(tl)
+            if bk_k and act and mo:
+                cb_idx[(bk_k, mo, act)] = r
+
+        # Pre-index AI top model rows: company -> row
+        _ai_cos = ("openai", "anthropic", "google", "xai", "meta", "deepseek", "alibaba", "bytedance", "mistral", "cohere")
+        ai_idx: Dict[Tuple[str, str], Mapping[str, Any]] = {}
+        for r in ai_rows:
+            tl = f"{r.get('title','')} {r.get('sub_title','')}".lower()
+            yr = "2026" if ("2026" in tl or "before 2027" in tl) else ("2027" if "2027" in tl else "")
+            for co in _ai_cos:
+                if re.search(rf"\b{co}\b", tl) and yr:
+                    ai_idx[(co, yr)] = r
+                    break
+
+        # Pre-index Awards rows: (award_kind, year, norm_entity) -> row
+        def _award_kind_and_yr(tl: str, series: str = "") -> Tuple[str, str]:
+            su = series.upper()
+            yr = "2026" if "2026" in tl else ("2027" if "2027" in tl else "")
+            if su == "KXTIME" or "person of the year" in tl:
+                return "TIME_POTY", yr or "2026"
+            if su == "KXHEISMAN" or "heisman" in tl:
+                return "HEISMAN", yr or "2026"
+            if su == "KXOSCARPIC" or ("oscar" in tl and "best picture" in tl):
+                return "OSCAR_PIC", yr or "2027"
+            if su == "KXOSCARACTR" or ("oscar" in tl and "best actress" in tl):
+                return "OSCAR_ACTR", yr or "2027"
+            if su == "KXGAMEAWARDS" or "game award" in tl:
+                if "game of the year" in tl:
+                    return "TGA_GOTY", yr or "2026"
+                if "most anticipated" in tl:
+                    return "TGA_MAG", yr or "2026"
+            if su == "KXGAMEAWARDSBGD" or ("game award" in tl and "best game direction" in tl):
+                return "TGA_DIR", yr or "2026"
+            return "", ""
+
+        def _extract_will_entity(ttl: str, sub: str = "") -> str:
+            if sub and sub.lower() not in ("yes", "no"):
+                return re.sub(r"[^a-z0-9]+", "", sub.lower())
+            mm = re.match(r"^\s*will\s+(.+?)\s+(?:win|be\s+(?:named\s+)?)\b", str(ttl or ""), re.IGNORECASE)
+            if mm:
+                ent = re.sub(r"^(?:the|a|an)\s+", "", mm.group(1).strip(), flags=re.IGNORECASE)
+                return re.sub(r"[^a-z0-9]+", "", ent.lower())
+            return ""
+
+        aw_idx: Dict[Tuple[str, str, str], Mapping[str, Any]] = {}
+        for r in aw_rows:
+            tl = str(r.get("title") or "").lower()
+            ak, yr = _award_kind_and_yr(tl, str(r.get("series") or ""))
+            ent = _extract_will_entity(str(r.get("title") or ""), str(r.get("sub_title") or ""))
+            if ak and ent and len(ent) >= 4:
+                aw_idx[(ak, yr, ent)] = r
+
+        seen_mids: Set[str] = set()
+        for ev in events or ():
+            if not isinstance(ev, Mapping):
+                continue
+            eid = str(ev.get("id") or "")
+            et_l = str(ev.get("title") or "").lower()
+            for m in (ev.get("markets") or ()):
+                if not isinstance(m, Mapping):
+                    continue
+                mid = str(m.get("id") or "")
+                if not mid or mid in seen_mids or mid in FROZEN_KMIA_MARKET_IDS:
+                    continue
+                seen_mids.add(mid)
+                q = str(m.get("question") or "")
+                ql = q.lower()
+                comb_l = f"{et_l} {ql}"
+                yt, nt = extract_yes_no_tokens(m)
+                if not yt or not nt or yt not in books or nt not in books:
+                    continue
+                yb, nb = books[yt], books[nt]
+                if not yb.bids or not yb.asks or not nb.bids or not nb.asks:
+                    continue
+                end_ts = parse_iso_ts(m.get("endDate"))
+                tte_d = ((end_ts - now_ts) / 86400.0) if end_ts > now_ts else -1.0
+                if not (0.01 <= tte_d <= 65.0):
+                    continue
+
+                hit_dom = ""
+                hit_row: Optional[Mapping[str, Any]] = None
+
+                # (1) Foreign Central Banks
+                if cb_idx:
+                    bk_k = _detect_bank(comb_l)
+                    if bk_k:
+                        act = _detect_cb_action(ql)
+                        mo = _detect_month(comb_l)
+                        if act and mo and (bk_k, mo, act) in cb_idx:
+                            hit_dom = "CENTRAL_BANK"
+                            hit_row = cb_idx[(bk_k, mo, act)]
+
+                # (2) Awards (TIME / Game Awards / Heisman / Oscars)
+                if hit_row is None and aw_idx:
+                    ak, yr = _award_kind_and_yr(comb_l)
+                    if ak:
+                        git = str(m.get("groupItemTitle") or "").strip()
+                        ent = re.sub(r"[^a-z0-9]+", "", git.lower()) if git else _extract_will_entity(q)
+                        if ent and len(ent) >= 4 and (ak, yr, ent) in aw_idx:
+                            hit_dom = "AWARDS"
+                            hit_row = aw_idx[(ak, yr, ent)]
+
+                # (3) AI Top Model
+                if hit_row is None and ai_idx and ("best ai model" in comb_l or "top-ranked ai model" in comb_l):
+                    yr = "2026" if ("2026" in comb_l or "before 2027" in comb_l) else ("2027" if "2027" in comb_l else "")
+                    git_l = str(m.get("groupItemTitle") or "").lower()
+                    for co in _ai_cos:
+                        if (re.search(rf"\b{co}\b", ql) or co == git_l.strip()) and (co, yr) in ai_idx:
+                            hit_dom = "AI_MODEL"
+                            hit_row = ai_idx[(co, yr)]
+                            break
+
+                # (4) Extended Macro (`KXRECSSNBER`, `KXRATECUT`, `KXPCECORE`, `KXPAYROLLS`)
+                if hit_row is None and mc_rows:
+                    if "recession" in ql and ("u.s." in ql or "us " in ql) and "2026" in ql:
+                        hit_row = next((r for r in mc_rows if r.get("series") == "KXRECSSNBER" and "2026" in str(r.get("title",""))), None)
+                        if hit_row is not None:
+                            hit_dom = "MACRO_EXT"
+                    elif "core pce" in comb_l:
+                        mo = _detect_month(comb_l)
+                        pm_num = re.search(r"\b(?:above|over|more\s+than)\s+(-?\d+(?:\.\d+)?)\s*%", ql)
+                        if mo and pm_num:
+                            sv = sf(pm_num.group(1), -999.0)
+                            for r in mc_rows:
+                                if r.get("series") == "KXPCECORE" and mo in str(r.get("title","")).lower():
+                                    fl = r.get("floor_strike")
+                                    if fl is not None and abs(sf(fl) - sv) <= 0.01:
+                                        hit_dom = "MACRO_EXT"
+                                        hit_row = r
+                                        break
+                    elif "jobs" in comb_l or "nonfarm" in comb_l or "payroll" in comb_l:
+                        mo = _detect_month(comb_l)
+                        pm_num = re.search(r"\b(?:above|over|more\s+than)\s+(-?\d{1,3}(?:,\d{3})+|-?\d+k)\b", ql)
+                        if mo and pm_num:
+                            raw_s = pm_num.group(1).replace(",", "").lower()
+                            sv = sf(raw_s[:-1]) * 1000.0 if raw_s.endswith("k") else sf(raw_s)
+                            for r in mc_rows:
+                                if r.get("series") == "KXPAYROLLS" and mo in str(r.get("title","")).lower():
+                                    fl = r.get("floor_strike")
+                                    if fl is not None and abs(sf(fl) - sv) <= 100.0:
+                                        hit_dom = "MACRO_EXT"
+                                        hit_row = r
+                                        break
+
+                # (5) Valorant Esports ML (`KXVALORANTGAME`)
+                if hit_row is None and vl_rows and "valorant" in comb_l and not any(w in ql for w in ("map ", "handicap", "spread", "o/u", "total")):
+                    outs = [str(x).strip() for x in _parse_json_list_field(m.get("outcomes"))]
+                    if len(outs) == 2 and outs[0].lower() not in ("yes", "no"):
+                        for r in vl_rows:
+                            rt = str(r.get("title") or "")
+                            rsub = str(r.get("sub_title") or "")
+                            if self._w9_team_matches(outs[0], rsub or rt.replace(" wins", "")):
+                                hit_dom = "ESPORTS_VAL"
+                                hit_row = r
+                                break
+
+                if hit_row is None or not hit_dom:
+                    continue
+
+                self._bump_track_diag("T10C", "matched")
+                kb = sf(hit_row.get("yes_bid"), -1.0)
+                ka = sf(hit_row.get("yes_ask"), -1.0)
+                if 0.0 < kb < ka < 1.0:
+                    self._record_live_fair_prob(mid, 0.5 * (kb + ka), now_ts, tid_10c)
+                d_tag = str(hit_row.get("date_ymd") or datetime.fromtimestamp(now_ts, tz=timezone.utc).strftime("%Y-%m-%d"))
+                fk = f"KW9_{hit_dom}:{eid or mid}"
+                hr = max(0.0, self.nav_usd * 0.12 - self._factor_exposure_usd(fk))
+                c = evaluate_t10c_kalshi_longtail_lowfee_oracle(
+                    sub_domain=hit_dom,
+                    series_ticker=str(hit_row.get("series") or ""),
+                    date_tag=d_tag,
+                    event_id=eid or mid,
+                    market_id=mid,
+                    question=q,
+                    kalshi_ticker=str(hit_row.get("ticker") or ""),
+                    kalshi_yes_bid=kb,
+                    kalshi_yes_ask=ka,
+                    yes_book=yb,
+                    no_book=nb,
+                    volume_usd=sf(m.get("volumeNum", m.get("volume")), 0.0),
+                    tte_days=tte_d,
+                    fees_enabled=m.get("feesEnabled"),
+                    fee_type=m.get("feeType"),
+                    uma_status=str(m.get("umaResolutionStatus") or ""),
+                    nav_usd=self.nav_usd,
+                    factor_headroom_usd=hr,
+                )
+                if c:
+                    self._route_t7_candidate(
+                        track_id=tid_10c, short_code="T10C", sig_prefix="BB_T10C", cand=c,
+                        m=m, eid=eid or mid, yt=yt, nt=nt, books=books,
+                        category=("culture" if hit_dom == "AWARDS" else ("sports" if hit_dom == "ESPORTS_VAL" else "economics")),
+                        now_ts=now_ts, live_max_tte_days=65.0,
+                    )
+                else:
+                    self._bump_track_diag("T10C", "no_edge")
+
+    def _eval_t11g_weather_cli_vs_metar(
+        self,
+        *,
+        kalshi_weather_rows: Sequence[Mapping[str, Any]],
+        weather_pool: Sequence[Mapping[str, Any]],
+        metar_obs: Mapping[str, Mapping[str, Mapping[str, Any]]],
+        iowa_cli_stats: Mapping[str, Mapping[str, Any]],
+        books: Mapping[str, L2BookSnapshot],
+        now_ts: float,
+    ) -> None:
+        tid_11g = "T11G_WEATHER_CLI_VS_METAR_BASIS_ARBITRAGE"
+        if self._is_track_paused(tid_11g) or not kalshi_weather_rows:
+            return
+        _upper_f_re1 = re.compile(r"(-?\d{1,3})\s*°?\s*f\s*(?:or\s+(?:higher|above|more|warmer)|and\s+above|\+)", re.IGNORECASE)
+        _upper_f_re2 = re.compile(r"\b(?:at\s+least|above|over|>=?)\s*(-?\d{1,3})\s*°?\s*f\b", re.IGNORECASE)
+        _city_to_icao = {
+            "los angeles": "KLAX", "austin": "KAUS", "denver": "KDEN",
+            "seattle": "KSEA", "atlanta": "KATL", "boston": "KBOS",
+            "houston": "KHOU", "chicago": "KORD", "new york": "KLGA",
+            "dallas": "KDAL", "san francisco": "KSFO",
+        }
+        # Index upper-tail Kalshi CLI rows: (station, date_ymd, strike_ge_f) -> row
+        k_idx: Dict[Tuple[str, str, int], Mapping[str, Any]] = {}
+        for kr in kalshi_weather_rows:
+            if not isinstance(kr, Mapping):
+                continue
+            st_c = str(kr.get("station") or "").upper()
+            d_ymd = str(kr.get("date_ymd") or "")
+            stype = str(kr.get("strike_type") or "").lower()
+            fl = kr.get("floor_strike")
+            cp = kr.get("cap_strike")
+            if not st_c or st_c in ("KMIA", "HKO") or not d_ymd or fl is None or cp is not None:
+                continue
+            if stype not in ("greater", "greater_or_equal", ""):
+                continue
+            # For strict `greater` (T > floor), integer equivalent is `T >= floor + 1`
+            k_ge = int(round(sf(fl))) + (1 if stype == "greater" else 0)
+            k_idx[(st_c, d_ymd, k_ge)] = kr
+        if not k_idx:
+            return
+
+        seen_mids: Set[str] = set()
+        for m in weather_pool or ():
+            if not isinstance(m, Mapping):
+                continue
+            mid = str(m.get("id") or "")
+            if not mid or mid in seen_mids or mid in FROZEN_KMIA_MARKET_IDS:
+                continue
+            seen_mids.add(mid)
+            q = str(m.get("question") or "")
+            ql = q.lower()
+            if "highest temp" not in ql and "high temp" not in ql and "maximum temp" not in ql:
+                continue
+            if any(w in ql for w in ("between ", "or below", "or lower", "under ", "less than", "°c", "celsius")):
+                continue
+            um = _upper_f_re1.search(q) or _upper_f_re2.search(q)
+            if not um:
+                continue
+            pm_k_f = int(um.group(1))
+            if "above " in ql or "over " in ql:
+                if "or above" not in ql and "and above" not in ql:
+                    pm_k_f += 1
+            st_c = ""
+            for cname, icao in _city_to_icao.items():
+                if cname in ql:
+                    st_c = icao
+                    break
+            if not st_c or st_c in ("KMIA", "HKO"):
+                continue
+            d_ymd = extract_question_date_ymd(q, str(m.get("endDate") or ""), ref_ts=now_ts)
+            if not d_ymd:
+                continue
+            kr = k_idx.get((st_c, d_ymd, pm_k_f))
+            if kr is None:
+                # Conservative domination: P(CLI >= pm_k_f - 1) >= P(CLI >= pm_k_f) >= P(METAR >= pm_k_f)
+                kr = k_idx.get((st_c, d_ymd, pm_k_f - 1))
+            if kr is None:
+                continue
+            yt, nt = extract_yes_no_tokens(m)
+            if not yt or not nt or yt not in books or nt not in books:
+                continue
+            end_ts = parse_iso_ts(m.get("endDate"))
+            tte_h = ((end_ts - now_ts) / 3600.0) if end_ts > now_ts else 12.0
+            self._bump_track_diag("T11G", "matched")
+            obs_day = ((metar_obs.get(st_c) or {}).get(d_ymd)) if isinstance(metar_obs, Mapping) else None
+            obs_max_f: Optional[float] = None
+            has_maint = False
+            if isinstance(obs_day, Mapping):
+                mc = obs_day.get("max_c")
+                if mc is not None:
+                    obs_max_f = float(mc) * 9.0 / 5.0 + 32.0
+                has_maint = bool(obs_day.get("has_maintenance") or obs_day.get("has_maintenance_indicator"))
+            st_stats = (iowa_cli_stats.get(st_c) or {}) if isinstance(iowa_cli_stats, Mapping) else {}
+            disc = sf(st_stats.get("prob_discount"), 0.015)
+            eid = str(m.get("_event_id") or m.get("event_id") or mid)
+            fk = f"WX_CLIMETAR:{st_c}"
+            hr = max(0.0, self.nav_usd * 0.10 - self._factor_exposure_usd(fk))
+            c = evaluate_t11g_weather_cli_vs_metar_basis_arb(
+                station_code=st_c,
+                date_tag=d_ymd,
+                event_id=eid,
+                market_id=mid,
+                question=q,
+                strike_f=float(pm_k_f),
+                kalshi_ticker=str(kr.get("ticker") or ""),
+                kalshi_cli_yes_bid=sf(kr.get("yes_bid"), -1.0),
+                kalshi_cli_yes_ask=sf(kr.get("yes_ask"), -1.0),
+                yes_book=books[yt],
+                no_book=books[nt],
+                tte_hours=tte_h,
+                fees_enabled=m.get("feesEnabled"),
+                fee_type=m.get("feeType"),
+                metar_obs_max_f=obs_max_f,
+                metar_has_maintenance=has_maint,
+                is_upper_tail_cumulative=True,
+                cli_basis_prob_discount=disc,
+                uma_status=str(m.get("umaResolutionStatus") or ""),
+                nav_usd=self.nav_usd,
+                factor_headroom_usd=hr,
+            )
+            if c:
+                # Strictly shadow-only resting quote (does NOT publish KXHIGH* to live signal bridge)
+                self._post_maker_shadow_quote(tid_11g, f"11G_Q_{mid}_NO", c, nt, now_ts)
+                self._bump_track_diag("T11G", "passed")
+            else:
+                self._bump_track_diag("T11G", "no_edge")
+
+    def _eval_t12c_meta_ensemble_consensus(
+        self,
+        *,
+        meta_by_mid: Mapping[str, Mapping[str, Any]],
+        books: Mapping[str, L2BookSnapshot],
+        now_ts: float,
+    ) -> None:
+        """
+        PCL-109 (`T12C`, `0` HTTP calls): Aggregates fresh per-track fair probabilities grouped by
+        independent `TRACK_ORACLE_FAMILY`, emits unanimous `>= 2`-family maker quotes, and logs
+        cross-family contradictions (e.g. `INTERNAL_TREE YES` vs `KALSHI_BOOK/PINNACLE_BOOK NO`).
+        """
+        tid_12c = "T12C_META_ENSEMBLE_AND_CONTRADICTION_VETO_TRACK"
+        if self._is_track_paused(tid_12c):
+            return
+        by_track = getattr(self, "_live_fair_probs_by_track", None)
+        if not isinstance(by_track, Mapping) or not by_track:
+            return
+        _fam_weights: Dict[str, float] = {
+            "PINNACLE_BOOK": 1.50,
+            "KALSHI_BOOK": 1.40,
+            "DERIBIT_SMILE": 1.40,
+            "CME_FED_FUTURES": 1.30,
+            "METAR_OBS": 1.30,
+            "YAHOO_VOL": 1.20,
+            "ORNN_INDEX": 1.20,
+            "IOWA_CLI_BASIS": 1.10,
+            "USGS_OBS": 1.10,
+            "ESPN_BOOK": 0.90,
+            "ONCHAIN_FLOW": 0.85,
+            "BEHAVIORAL": 0.80,
+            "INTERNAL_TREE": 0.75,
+        }
+        d_tag = datetime.fromtimestamp(float(now_ts), tz=timezone.utc).strftime("%Y-%m-%d")
+        for mid, tmap in list(by_track.items()):
+            if not isinstance(tmap, Mapping) or len(tmap) < 2:
+                continue
+            m = meta_by_mid.get(str(mid))
+            if not isinstance(m, Mapping):
+                continue
+            fam_probs: Dict[str, List[float]] = {}
+            for src_tid, ent in tmap.items():
+                if src_tid == tid_12c or not isinstance(ent, Mapping):
+                    continue
+                if (now_ts - sf(ent.get("ts"), 0.0)) > 600.0:
+                    continue
+                py = sf(ent.get("p_yes"), -1.0)
+                if not (0.005 <= py <= 0.995):
+                    continue
+                fam = TRACK_ORACLE_FAMILY.get(str(src_tid))
+                if not fam:
+                    continue
+                fam_probs.setdefault(fam, []).append(py)
+            if len(fam_probs) < 2:
+                continue
+            fam_views: Dict[str, Tuple[float, float]] = {}
+            for fam, vals in fam_probs.items():
+                vs = sorted(vals)
+                med = vs[len(vs) // 2] if (len(vs) % 2 == 1) else 0.5 * (vs[len(vs) // 2 - 1] + vs[len(vs) // 2])
+                fam_views[fam] = (med, _fam_weights.get(fam, 1.0))
+            yt, nt = extract_yes_no_tokens(m)
+            if not yt or not nt or yt not in books or nt not in books:
+                continue
+            eid = str(m.get("_event_id") or m.get("event_id") or mid)
+            end_ts = parse_iso_ts(m.get("endDate"))
+            tte_d = ((end_ts - now_ts) / 86400.0) if end_ts > now_ts else 1.0
+            fk = f"META_ENS:{eid}"
+            hr = max(0.0, self.nav_usd * 0.12 - self._factor_exposure_usd(fk))
+            c, rsn = evaluate_t12c_meta_ensemble_consensus(
+                event_id=eid,
+                market_id=str(mid),
+                question=str(m.get("question") or ""),
+                date_tag=d_tag,
+                family_views=fam_views,
+                yes_book=books[yt],
+                no_book=books[nt],
+                fees_enabled=m.get("feesEnabled"),
+                fee_type=m.get("feeType"),
+                tte_days=tte_d,
+                uma_status=str(m.get("umaResolutionStatus") or ""),
+                nav_usd=self.nav_usd,
+                factor_headroom_usd=hr,
+            )
+            if c is not None:
+                self._route_t7_candidate(
+                    track_id=tid_12c, short_code="T12C", sig_prefix="BB_T12C", cand=c,
+                    m=m, eid=eid, yt=yt, nt=nt, books=books, category="other",
+                    now_ts=now_ts, live_max_tte_days=35.0,
+                )
+            else:
+                self._bump_track_diag("T12C", rsn)
+
+    def _refresh_open_positions_clv(
+        self,
+        books: Mapping[str, L2BookSnapshot],
+        now_ts: float,
+    ) -> None:
+        """
+        PCL-109: Continuously refreshes pre-settlement sharp closing probability (`clv_close_p_side`)
+        and live `clv_bps_live` on all open binary shadow positions using the highest-priority fresh
+        external oracle (`PINNACLE_BOOK > KALSHI_BOOK > DERIBIT_SMILE > YAHOO_VOL > CME_FED > own > mid`).
+        """
+        _prio: Tuple[str, ...] = (
+            "PINNACLE_BOOK", "KALSHI_BOOK", "DERIBIT_SMILE", "CME_FED_FUTURES", "YAHOO_VOL", "ORNN_INDEX",
+        )
+        by_track = getattr(self, "_live_fair_probs_by_track", None)
+        for tid, tr in (self.state.get("tracks") or {}).items():
+            if not isinstance(tr, Mapping):
+                continue
+            ops = tr.get("open_positions")
+            if not isinstance(ops, Mapping):
+                continue
+            for pos in ops.values():
+                if not isinstance(pos, dict) or pos.get("r0_structure") == "MULTI_LEG_BOX":
+                    continue
+                mid = str(pos.get("market_id") or "")
+                side = str(pos.get("side") or "YES").upper()
+                ep = sf(pos.get("entry_px"), -1.0)
+                if not mid or not (0.001 <= ep <= 0.999) or side not in ("YES", "NO"):
+                    continue
+                best_py: Optional[float] = None
+                best_src = ""
+                tmap = by_track.get(mid) if isinstance(by_track, Mapping) else None
+                if isinstance(tmap, Mapping):
+                    by_fam: Dict[str, List[float]] = {}
+                    for stid, ent in tmap.items():
+                        if isinstance(ent, Mapping) and (now_ts - sf(ent.get("ts"), 0.0)) <= 600.0:
+                            py = sf(ent.get("p_yes"), -1.0)
+                            if 0.01 <= py <= 0.99:
+                                fam = TRACK_ORACLE_FAMILY.get(str(stid), "")
+                                if fam:
+                                    by_fam.setdefault(fam, []).append(py)
+                    for pfam in _prio:
+                        if pfam in by_fam:
+                            vs = sorted(by_fam[pfam])
+                            best_py = vs[len(vs) // 2]
+                            best_src = pfam
+                            break
+                if best_py is None:
+                    tok = str(pos.get("token_id") or "")
+                    bk = books.get(tok) if tok else None
+                    if bk is not None and bk.bids and bk.asks and 0.015 <= bk.midpoint <= 0.985:
+                        p_side = bk.midpoint
+                        cb = compute_clv_bps(ep, p_side)
+                        if cb is not None:
+                            pos["clv_close_p_side"] = round(p_side, 5)
+                            pos["clv_close_source"] = "BOOK_MID"
+                            pos["clv_bps_live"] = cb
+                            pos["clv_updated_ts"] = round(float(now_ts), 1)
+                    continue
+                p_side = best_py if side == "YES" else (1.0 - best_py)
+                cb = compute_clv_bps(ep, p_side)
+                if cb is not None:
+                    pos["clv_close_p_side"] = round(p_side, 5)
+                    pos["clv_close_source"] = best_src
+                    pos["clv_bps_live"] = cb
+                    pos["clv_updated_ts"] = round(float(now_ts), 1)
+
     def run_cycle_with_data(
         self,
         *,
@@ -16092,6 +17340,10 @@ class BarbellShadowArena:
         box_office_snap: Optional[Mapping[str, Any]] = None,
         steam_counts: Optional[Mapping[str, int]] = None,
         movie_events: Sequence[Mapping[str, Any]] = (),
+        pinnacle_snap: Optional[Mapping[str, Sequence[Mapping[str, Any]]]] = None,
+        kalshi_wave9_snap: Optional[Mapping[str, Sequence[Mapping[str, Any]]]] = None,
+        iowa_cli_stats: Optional[Mapping[str, Mapping[str, Any]]] = None,
+        wave9_gamma_events: Sequence[Mapping[str, Any]] = (),
     ) -> Dict[str, Any]:
         """Pure cycle processor (separated from network I/O so unit tests run 100% deterministically)."""
         meta_by_mid: Dict[str, Mapping[str, Any]] = {}
@@ -17370,6 +18622,57 @@ class BarbellShadowArena:
                 now_ts=now_ts,
             )
 
+        # 5n. PCL-109 Wave-9 Orthogonal Shadow Expansion (`T10A`, `T10C`, `T11G`, `T12C`) + CLV Refresh
+        if wave9_gamma_events:
+            for _wev in wave9_gamma_events:
+                _weid = str(_wev.get("id") or "")
+                for _wm in (_wev.get("markets") or ()):
+                    if isinstance(_wm, Mapping):
+                        _wmid = str(_wm.get("id") or "")
+                        if _wmid and _wmid not in meta_by_mid:
+                            _wmc = dict(_wm) if "_event_id" not in _wm else _wm
+                            if isinstance(_wmc, dict) and _weid:
+                                _wmc["_event_id"] = _weid
+                            meta_by_mid[_wmid] = _wmc
+        if pinnacle_snap:
+            _pin_ev_pool = (
+                list(esports_events)
+                + list(sports_events)
+                + list((sports_tree_snap or {}).get("tennis") or ())
+                + list((sports_tree_snap or {}).get("ufc") or ())
+                + list((sports_tree_snap or {}).get("alt_trees") or ())
+                + list(wave9_gamma_events)
+                + list(top_events)
+            )
+            self._eval_t10a_pinnacle_multi_sport(
+                pinnacle_snap=pinnacle_snap,
+                events=_pin_ev_pool,
+                books=books,
+                now_ts=now_ts,
+            )
+        if kalshi_wave9_snap:
+            self._eval_t10c_kalshi_longtail(
+                kalshi_wave9_snap=kalshi_wave9_snap,
+                events=list(macro_events) + list(wave9_gamma_events) + list(esports_events) + list(flb_events) + list(top_events),
+                books=books,
+                now_ts=now_ts,
+            )
+        if kalshi_snap and kalshi_snap.get("weather"):
+            self._eval_t11g_weather_cli_vs_metar(
+                kalshi_weather_rows=kalshi_snap.get("weather") or (),
+                weather_pool=list(metar_weather_markets) + list(weather_markets) + list(global_weather_markets),
+                metar_obs=metar_obs or {},
+                iowa_cli_stats=iowa_cli_stats or {},
+                books=books,
+                now_ts=now_ts,
+            )
+        self._eval_t12c_meta_ensemble_consensus(
+            meta_by_mid=meta_by_mid,
+            books=books,
+            now_ts=now_ts,
+        )
+        self._refresh_open_positions_clv(books=books, now_ts=now_ts)
+
         _bo_ev_mkts: List[Mapping[str, Any]] = []
         for _mev in movie_events or ():
             _meid = str(_mev.get("id") or "")
@@ -18183,6 +19486,64 @@ class BarbellShadowArena:
                 raise
             except Exception:
                 self._movie_ev_cache = (now_ts - 300.0, self._movie_ev_cache[1])
+        # PCL-109 Wave-9 bounded public caches (gzip, RSS-safe, zero API keys)
+        if (not self._is_track_paused("T10A_PINNACLE_MULTI_SPORT_SHARP_MAKER")) and (now_ts - self._pinnacle_cache[0] >= 180.0):
+            self._check_coop_stop(should_stop)
+            try:
+                _pin_new = fetch_pinnacle_sharp_snapshot(now_ts, prev_snap=self._pinnacle_cache[1])
+                if any(_pin_new.values()):
+                    self._pinnacle_cache = (now_ts, _pin_new)
+                else:
+                    self._pinnacle_cache = (now_ts - 90.0, self._pinnacle_cache[1])
+            except BarbellStopRequested:
+                raise
+            except Exception:
+                self._pinnacle_cache = (now_ts - 90.0, self._pinnacle_cache[1])
+        if (not self._is_track_paused("T10C_KALSHI_LONGTAIL_LOWFEE_ORACLE")) and (now_ts - self._kalshi_wave9_cache[0] >= 300.0):
+            self._check_coop_stop(should_stop)
+            try:
+                _kw9_new = fetch_kalshi_wave9_longtail_snapshot(now_ts, prev_snap=self._kalshi_wave9_cache[1])
+                if any(_kw9_new.values()):
+                    self._kalshi_wave9_cache = (now_ts, _kw9_new)
+                else:
+                    self._kalshi_wave9_cache = (now_ts - 150.0, self._kalshi_wave9_cache[1])
+            except BarbellStopRequested:
+                raise
+            except Exception:
+                self._kalshi_wave9_cache = (now_ts - 150.0, self._kalshi_wave9_cache[1])
+        if (not self._is_track_paused("T11G_WEATHER_CLI_VS_METAR_BASIS_ARBITRAGE")) and (now_ts - self._iowa_cli_cache[0] >= 21600.0):
+            self._check_coop_stop(should_stop)
+            try:
+                _cli_new = fetch_iowa_mesonet_cli_stats(now_ts, prev_snap=self._iowa_cli_cache[1])
+                if _cli_new:
+                    self._iowa_cli_cache = (now_ts, _cli_new)
+                else:
+                    self._iowa_cli_cache = (now_ts - 18000.0, self._iowa_cli_cache[1])
+            except BarbellStopRequested:
+                raise
+            except Exception:
+                self._iowa_cli_cache = (now_ts - 18000.0, self._iowa_cli_cache[1])
+        if (
+            not (
+                self._is_track_paused("T10A_PINNACLE_MULTI_SPORT_SHARP_MAKER")
+                and self._is_track_paused("T10C_KALSHI_LONGTAIL_LOWFEE_ORACLE")
+            )
+            and (now_ts - self._wave9_gamma_ev_cache[0] >= 600.0)
+        ):
+            self._check_coop_stop(should_stop)
+            try:
+                self._wave9_gamma_ev_cache = (now_ts, fetch_gamma_wave9_niche_events(now_ts, max_events_per_tag=8))
+            except BarbellStopRequested:
+                raise
+            except Exception:
+                self._wave9_gamma_ev_cache = (now_ts - 300.0, self._wave9_gamma_ev_cache[1])
+        wave9_gamma_events = self._wave9_gamma_ev_cache[1]
+        wave9_toks: List[str] = []
+        for _wev_t in wave9_gamma_events[:24]:
+            for _wm_t in (_wev_t.get("markets") or ())[:8]:
+                _wyt, _wnt = extract_yes_no_tokens(_wm_t)
+                if _wyt and _wnt:
+                    wave9_toks.extend([_wyt, _wnt])
         if now_ts - self._prop_mkts_cache[0] >= 120.0:
             self._check_coop_stop(should_stop)
             try:
@@ -18828,6 +20189,7 @@ class BarbellShadowArena:
             + ufc_toks[:64]
             + tennis_toks[:128]
             + movie_toks[:80]
+            + wave9_toks[:120]
             + crypto_lad_toks[:150]
             + crypto_bar_toks[:80]
             + eq_lad_toks[:70]
@@ -18913,6 +20275,11 @@ class BarbellShadowArena:
             "kalshi_w8_rt": len(self._kalshi_wave8_cache[1].get("rt_score") or []),
             "kalshi_w8_ndx": len(self._kalshi_wave8_cache[1].get("ndx_close") or []),
             "kalshi_w8_tsla": len(self._kalshi_wave8_cache[1].get("tsla_deliv") or []),
+            "pinnacle_lines": sum(len(v) for v in self._pinnacle_cache[1].values()),
+            "pinnacle_sports": sorted([k for k, v in self._pinnacle_cache[1].items() if v]),
+            "kalshi_w9_rows": sum(len(v) for v in self._kalshi_wave9_cache[1].values()),
+            "iowa_cli_stations": len(self._iowa_cli_cache[1]),
+            "wave9_gamma_events": len(wave9_gamma_events),
             "bom_is_actual": bool(self._bom_cache[1].get("is_actual")),
             "bom_rows": len(self._bom_cache[1].get("rows") or []),
             "steam_games": len(self._steam_cache[1]),
@@ -19026,6 +20393,10 @@ class BarbellShadowArena:
             box_office_snap=self._bom_cache[1],
             steam_counts=self._steam_cache[1],
             movie_events=movie_events,
+            pinnacle_snap=self._pinnacle_cache[1],
+            kalshi_wave9_snap=self._kalshi_wave9_cache[1],
+            iowa_cli_stats=self._iowa_cli_cache[1],
+            wave9_gamma_events=wave9_gamma_events,
         )
         # PCL-095 / PCL-099: Save compact slim-market context for sub-10s `run_live_fast_refresh()` between full cycles,
         # pinning any active live-harvester open position ahead of pool slices & token caps so `fair_probs` stays <= 50s!

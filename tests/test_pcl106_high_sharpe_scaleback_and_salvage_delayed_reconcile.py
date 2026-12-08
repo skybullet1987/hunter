@@ -223,8 +223,8 @@ class TestPCL106ScalebackAndSalvageDelayed(unittest.TestCase):
             self.assertNotIn(c, rb["graduated_wave1_allowed_barbell_tracks"])
 
         self.assertAlmostEqual(rb["barbell_canary_max_nav_pct"], 0.040, places=4)
-        self.assertAlmostEqual(rb["barbell_max_open_nav_pct"], 0.650, places=4)
-        self.assertAlmostEqual(rb["non_r0_max_total_open_exposure_nav_pct"], 0.650, places=4)
+        self.assertAlmostEqual(rb["barbell_max_open_nav_pct"], 0.720, places=4)
+        self.assertAlmostEqual(rb["non_r0_max_total_open_exposure_nav_pct"], 0.720, places=4)
         self.assertAlmostEqual(rb["non_r0_max_per_macro_factor_usd"], 30.0, places=2)
         self.assertAlmostEqual(rb["non_r0_max_per_factor_direction_usd"], 15.0, places=2)
         self.assertAlmostEqual(rb["non_r0_max_per_factor_direction_nav_pct"], 0.100, places=4)
@@ -234,8 +234,8 @@ class TestPCL106ScalebackAndSalvageDelayed(unittest.TestCase):
         self.assertAlmostEqual(rb["gatling_fast_gun_reserve_usd"], 20.0, places=2)
         self.assertAlmostEqual(rb["graduated_kelly_mult"], 0.45, places=4)
         self.assertAlmostEqual(rb["graduated_kelly_min_nav_pct_default"], 0.025, places=4)
-        self.assertAlmostEqual(rb["graduated_tournament_daily_net_loss_usd"], 18.0, places=2)
-        self.assertAlmostEqual(rb["graduated_tournament_daily_gross_loss_usd"], 28.0, places=2)
+        self.assertAlmostEqual(rb["graduated_tournament_daily_net_loss_usd"], 24.0, places=2)
+        self.assertAlmostEqual(rb["graduated_tournament_daily_gross_loss_usd"], 38.0, places=2)
         self.assertEqual(rb["graduated_tournament_max_daily_losses_per_sleeve"], 4)
         self.assertAlmostEqual(rb["graduated_track_fast_fail_max_drawdown_usd"], 18.0, places=2)
 

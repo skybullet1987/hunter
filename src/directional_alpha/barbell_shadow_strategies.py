@@ -132,6 +132,11 @@ TRACK_IDS: Tuple[str, ...] = (
     "T9J_EQUITY_COMMODITY_MIDRANGE_SKEW_RV",
     "T9K_MULTI_VENUE_CRYPTO_SMILE_CONSENSUS",
     "T9L_SIBLING_VALIDATED_LIQUIDITY_SNAPBACK",
+    # PCL-109 Wave-9 High-EV Orthogonal Shadow Expansion (4 Barbell tracks)
+    "T10A_PINNACLE_MULTI_SPORT_SHARP_MAKER",
+    "T10C_KALSHI_LONGTAIL_LOWFEE_ORACLE",
+    "T11G_WEATHER_CLI_VS_METAR_BASIS_ARBITRAGE",
+    "T12C_META_ENSEMBLE_AND_CONTRADICTION_VETO_TRACK",
     # PCL-077 Wave-6 Pure-R0 Riskless Arbitrage Shadow Tournament Expansion (32 tracks)
     "R0_01_CRYPTO_STRICT_STRIKE_LADDER_DOMINANCE",
     "R0_02_EQUITY_COMMODITY_STRIKE_LADDER_DOMINANCE",
@@ -10478,3 +10483,614 @@ def evaluate_t9e_kalshi_movies_tech_ndx_oracle(
             "volume_usd": round(float(volume_usd), 2),
         },
     )
+
+
+# ---------------------------------------------------------------------------
+# PCL-109 Wave-9 High-EV Orthogonal Shadow Strategies + Power De-Vig + CLV
+# ---------------------------------------------------------------------------
+
+TRACK_ORACLE_FAMILY: Mapping[str, str] = {
+    # External sharp sportsbook
+    "T10A_PINNACLE_MULTI_SPORT_SHARP_MAKER": "PINNACLE_BOOK",
+    # CFTC Kalshi prediction exchange (grouped as ONE family so correlated tracks never double-count)
+    "T4H_KALSHI_ORACLE_LAG": "KALSHI_BOOK",
+    "T5B_KALSHI_MACRO_AND_MAKER_ORACLE": "KALSHI_BOOK",
+    "T7C_KALSHI_EXTENDED_PROPS_1H_AND_EU_SOCCER_ORACLE": "KALSHI_BOOK",
+    "T8A_KALSHI_EXTENDED_ESPORTS_ORACLE": "KALSHI_BOOK",
+    "T8B_KALSHI_TENNIS_SHARP_ORACLE": "KALSHI_BOOK",
+    "T8C_KALSHI_EU_SOCCER_EXTENDED_AND_3WAY_ORACLE": "KALSHI_BOOK",
+    "T9E_KALSHI_MOVIES_TECH_NDX_ORACLE": "KALSHI_BOOK",
+    "T10C_KALSHI_LONGTAIL_LOWFEE_ORACLE": "KALSHI_BOOK",
+    # Institutional crypto options smiles
+    "T2C_DERIBIT_IV_AND_MACRO_LADDERS": "DERIBIT_SMILE",
+    "T4C_MIDRANGE_DERIBIT_IV_SKEW": "DERIBIT_SMILE",
+    "T5G_BARRIER_VS_EXPIRY_REFLECTION_RV": "DERIBIT_SMILE",
+    "T7F_CROSS_ASSET_BTC_CALIBRATED_CRYPTO_SURFACE_RV": "DERIBIT_SMILE",
+    "T9K_MULTI_VENUE_CRYPTO_SMILE_CONSENSUS": "DERIBIT_SMILE",
+    # Equity / commodity vol indices & spot OHLC
+    "T2E_EQUITY_COMMODITY_IV_NO": "YAHOO_VOL",
+    "T9J_EQUITY_COMMODITY_MIDRANGE_SKEW_RV": "YAHOO_VOL",
+    "T5E_FED_SOFR_AND_SUM_CONVOLUTION": "CME_FED_FUTURES",
+    # ESPN / US sportsbooks
+    "T2B_SPORTS_SHARP_ANCHOR": "ESPN_BOOK",
+    "T4E_SPORTS_HEAVY_FAV_MAKER": "ESPN_BOOK",
+    "T4F_LIVE_SCOREBOARD_WINPROB": "ESPN_BOOK",
+    # Deterministic / physical observation feeds
+    "T3E_LIVE_METAR_WEATHER_LOCK": "METAR_OBS",
+    "T11G_WEATHER_CLI_VS_METAR_BASIS_ARBITRAGE": "IOWA_CLI_BASIS",
+    "T5D_ORNN_ASIAN_AVG_COMPUTE": "ORNN_INDEX",
+    "T6C_ORNN_COMPUTE_LADDER_AND_TERM_RV": "ORNN_INDEX",
+    "T5F_MULTI_VERTICAL_ACCUMULATORS": "USGS_OBS",
+    # On-chain / behavioral / internal trees
+    "T5A_SMART_MONEY_COHORT_FLOW": "ONCHAIN_FLOW",
+    "T4I_CLOSING_HOUR_DRIFT": "BEHAVIORAL",
+    "T5J_ZERO_FEE_UPSPIKE_FADE_AND_POLARITY": "BEHAVIORAL",
+    "T9L_SIBLING_VALIDATED_LIQUIDITY_SNAPBACK": "BEHAVIORAL",
+    "T4A_CRYPTO_RANGE_VS_ABOVE_PARITY": "INTERNAL_TREE",
+    "T4B_STRIKE_LADDER_CONVEXITY_RV": "INTERNAL_TREE",
+    "T4G_ESPORTS_BO3_MATH_RV": "INTERNAL_TREE",
+    "T5H_ESPORTS_POSTMAP1_AND_COMBAT_TREES": "INTERNAL_TREE",
+    "T6A_SOCCER_DIXON_COLES_3WAY_TREE_RV": "INTERNAL_TREE",
+    "T6D_US_SPORTS_ML_SPREAD_TRIANGLE_RV": "INTERNAL_TREE",
+    "T7A_ESPORTS_LIVE_MAP1_AND_SERIES_TRIANGLE_RV": "INTERNAL_TREE",
+    "T7B_SPORTS_HALFTIME_AND_TEAM_TOTAL_TREE_RV": "INTERNAL_TREE",
+    "T7D_SURVIVAL_HAZARD_AND_FDV_SURFACE_RV": "INTERNAL_TREE",
+    "T7E_CRYPTO_UPDOWN_INTRADAY_DRIFT_AND_PARTITION_RV": "INTERNAL_TREE",
+    "T8D_TENNIS_HANDICAP_BO5_AND_POSTSET1_TREE_RV": "INTERNAL_TREE",
+}
+
+_PINNACLE_PROP_TRAP_PHRASES: Tuple[str, ...] = (
+    "team to score first",
+    "score first",
+    "first blood",
+    "first to ",
+    "first kill",
+    "first tower",
+    "first dragon",
+    "first baron",
+    "most kills",
+    "both teams to score",
+    "clean sheet",
+    "exact score",
+    "method of victory",
+    "go the distance",
+    "overtime",
+    "player ",
+    "anytime touchdown",
+    "triple double",
+    "double double",
+)
+
+_PINNACLE_MAJOR_SPORTS = frozenset({"HOCKEY", "BASKETBALL", "FOOTBALL"})
+_PINNACLE_ALLOWED_SPORTS = frozenset({
+    "ESPORTS", "TENNIS", "HOCKEY", "BASKETBALL", "FOOTBALL",
+    "CRICKET", "MMA", "BOXING", "DARTS", "VOLLEYBALL", "HANDBALL", "SOCCER",
+})
+_T10C_ALLOWED_DOMAINS = frozenset({
+    "CENTRAL_BANK", "AWARDS", "MACRO_EXT", "AI_MODEL", "ESPORTS_VAL", "MENTIONS",
+})
+
+
+def american_odds_to_implied_prob(odds: float) -> Optional[float]:
+    """Converts American moneyline odds (e.g. `-119`, `+102`) to raw implied probability in `(0, 1)`."""
+    try:
+        o = float(odds)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(o) or abs(o) < 100.0 - 1e-9:
+        return None
+    if o > 0.0:
+        p = 100.0 / (o + 100.0)
+    else:
+        p = (-o) / (-o + 100.0)
+    return p if (0.0005 < p < 0.9995) else None
+
+
+def devig_power_probabilities(
+    raw_probs: Sequence[float],
+    *,
+    max_overround: float = 0.15,
+    min_overround: float = -0.02,
+) -> Optional[Tuple[float, ...]]:
+    """
+    Exact Power-Method de-vig (bisection for unique `k > 0` such that `sum(p_i ** k) == 1.0`).
+    Superior to proportional normalization on favorites/underdogs because it removes bookmaker
+    favorite-longshot bias cleanly for both 2-way and 3-way straight lines.
+    """
+    if not raw_probs or len(raw_probs) < 2:
+        return None
+    ps: List[float] = []
+    for x in raw_probs:
+        try:
+            v = float(x)
+        except (TypeError, ValueError):
+            return None
+        if not math.isfinite(v) or not (0.0005 < v < 0.9995):
+            return None
+        ps.append(v)
+    overround = sum(ps) - 1.0
+    if overround > float(max_overround) + 1e-9 or overround < float(min_overround) - 1e-9:
+        return None
+    if abs(overround) <= 1e-9:
+        s = sum(ps)
+        return tuple(v / s for v in ps)
+    lo, hi = 0.05, 10.0
+    # f(k) = sum(p_i ** k) is strictly decreasing in k since 0 < p_i < 1
+    if sum(v ** lo for v in ps) < 1.0 or sum(v ** hi for v in ps) > 1.0:
+        s = sum(ps)
+        return tuple(v / s for v in ps)
+    for _ in range(48):
+        mid = 0.5 * (lo + hi)
+        val = sum(v ** mid for v in ps)
+        if val > 1.0:
+            lo = mid
+        else:
+            hi = mid
+    k_star = 0.5 * (lo + hi)
+    out = [v ** k_star for v in ps]
+    s_out = sum(out)
+    if s_out <= 0.0:
+        return None
+    return tuple(v / s_out for v in out)
+
+
+def compute_clv_bps(entry_px: float, closing_prob_side: float) -> Optional[float]:
+    """
+    Computes Closing Line Value (`CLV`) in basis points: `(p_close_side - entry_px) * 10_000`.
+    Detects genuine `+EV` edge in ~30 trades with far lower variance than binary `0/1` outcomes.
+    """
+    ep = sf(entry_px, -1.0)
+    pc = sf(closing_prob_side, -1.0)
+    if not (0.001 <= ep <= 0.999 and 0.0 <= pc <= 1.0):
+        return None
+    return round((pc - ep) * 10000.0, 2)
+
+
+def evaluate_t10a_pinnacle_multi_sport_sharp_maker(
+    *,
+    sport: str,
+    market_kind: str,  # "MONEYLINE" | "SPREAD" | "TOTAL"
+    league_name: str,
+    date_tag: str,
+    event_id: str,
+    market_id: str,
+    question: str,
+    pinnacle_matchup_id: str,
+    pinnacle_odds_yes: float,
+    pinnacle_odds_no: float,
+    pinnacle_limit_usd: float,
+    yes_book: L2BookSnapshot,
+    no_book: L2BookSnapshot,
+    tte_days: float,
+    fees_enabled: Optional[bool],
+    fee_type: Optional[str],
+    is_live: bool = False,
+    game_start_ts: float = 0.0,
+    line_points: Optional[float] = None,
+    uma_status: str = "",
+    nav_usd: float = DEFAULT_VIRTUAL_NAV_USD,
+    factor_headroom_usd: Optional[float] = None,
+    min_maker_edge: float = 0.025,
+    max_edge_sanity: float = 0.18,
+    max_tte_days: float = 10.0,
+) -> Optional[Dict[str, Any]]:
+    """
+    `T10A_PINNACLE_MULTI_SPORT_SHARP_MAKER` (PCL-109 Wave-9) — Replicates the proven
+    `T5B | ESPORTS` formula (`sharp external oracle + 0%-fee POST_ONLY_MAKER`) using Pinnacle's
+    public zero-key guest API (`maxRiskStake`-weighted Power-Method de-vig) across Esports
+    (incl. Valorant/R6/RL/LoL/CS2), ITF/Challenger/ATP/WTA Tennis, NHL/KHL/SHL Hockey,
+    NBA/NCAAB/Euroleague/CBA Basketball, Football, Cricket, MMA, Boxing, and Darts.
+    Strictly pregame (`is_live=False`), `0%` maker only (`allow_taker=False`), prop-trap gated.
+    """
+    sp_u = str(sport or "").strip().upper()
+    mk_u = str(market_kind or "MONEYLINE").strip().upper()
+    if sp_u not in _PINNACLE_ALLOWED_SPORTS or mk_u not in ("MONEYLINE", "SPREAD", "TOTAL"):
+        return None
+    if is_live:
+        return None
+    if str(market_id) in FROZEN_KMIA_MARKET_IDS or str(uma_status or "").strip().lower() == "disputed":
+        return None
+    if not (0.002 <= sf(tte_days, -1.0) <= float(max_tte_days)):
+        return None
+    ql = str(question or "").lower()
+    if any(p in ql for p in _PINNACLE_PROP_TRAP_PHRASES):
+        return None
+    if mk_u in ("SPREAD", "TOTAL") and line_points is not None:
+        lp = sf(line_points, 0.0)
+        # Strict `.5`-hook only to eliminate integer push / void settlement mismatch
+        if abs((abs(lp) * 2.0) - round(abs(lp) * 2.0)) > 1e-6 or int(round(abs(lp) * 2.0)) % 2 == 0:
+            return None
+    lim_u = sf(pinnacle_limit_usd, 0.0)
+    is_major = sp_u in _PINNACLE_MAJOR_SPORTS
+    min_lim = 500.0 if is_major else 150.0
+    max_vig = 0.055 if is_major else 0.080
+    if lim_u < min_lim - 1e-9:
+        return None
+    py_raw = american_odds_to_implied_prob(pinnacle_odds_yes)
+    pn_raw = american_odds_to_implied_prob(pinnacle_odds_no)
+    if py_raw is None or pn_raw is None:
+        return None
+    vig = (py_raw + pn_raw) - 1.0
+    if vig < -0.01 or vig > max_vig + 1e-9:
+        return None
+    dv = devig_power_probabilities((py_raw, pn_raw), max_overround=max_vig)
+    if dv is None:
+        return None
+    p_yes_sharp = float(dv[0])
+    if not (0.08 <= p_yes_sharp <= 0.92):
+        return None
+    hw = max(0.006, 0.25 * max(0.0, vig) + (0.006 if lim_u < 500.0 else 0.002))
+    extra: Dict[str, Any] = {
+        "sport": sp_u,
+        "league": str(league_name or sp_u)[:48],
+        "market_kind": mk_u,
+        "pinnacle_matchup_id": str(pinnacle_matchup_id),
+        "pinnacle_odds_yes": float(pinnacle_odds_yes),
+        "pinnacle_odds_no": float(pinnacle_odds_no),
+        "pinnacle_vig": round(vig, 5),
+        "pinnacle_limit_usd": round(lim_u, 2),
+        "p_yes_fair": round(p_yes_sharp, 5),
+        "tte_days": round(sf(tte_days), 4),
+    }
+    if game_start_ts > 0.0:
+        extra["game_start_ts"] = round(float(game_start_ts), 1)
+    if line_points is not None:
+        extra["line_points"] = round(float(line_points), 2)
+    return _score_taker_or_maker_candidate(
+        track="T10A_PINNACLE_MULTI_SPORT_SHARP_MAKER",
+        sub_engine=f"PIN_{sp_u}_{mk_u}",
+        market_id=market_id,
+        event_id=event_id,
+        cluster_id=f"PIN:{sp_u}:{date_tag}:{event_id}",
+        factor_key=f"PIN_{sp_u}:{event_id}",
+        question=question,
+        p_yes_lo=max(0.01, p_yes_sharp - hw),
+        p_yes_hi=min(0.99, p_yes_sharp + hw),
+        yes_book=yes_book,
+        no_book=no_book,
+        fees_enabled=fees_enabled,
+        fee_type=fee_type,
+        category="sports",
+        nav_usd=nav_usd,
+        factor_headroom_usd=factor_headroom_usd,
+        min_maker_edge=min_maker_edge,
+        min_taker_edge=0.99,
+        max_edge_sanity=max_edge_sanity,
+        quote_ttl_sec=900.0,
+        max_single_clip_pct=0.030,
+        prob_uncertainty_se=max(0.014, hw * 1.15),
+        allow_taker=False,
+        max_spread=0.08,
+        extra_fields=extra,
+    )
+
+
+def evaluate_t10c_kalshi_longtail_lowfee_oracle(
+    *,
+    sub_domain: str,  # "CENTRAL_BANK" | "AWARDS" | "MACRO_EXT" | "AI_MODEL" | "ESPORTS_VAL" | "MENTIONS"
+    series_ticker: str,
+    date_tag: str,
+    event_id: str,
+    market_id: str,
+    question: str,
+    kalshi_ticker: str,
+    kalshi_yes_bid: float,
+    kalshi_yes_ask: float,
+    yes_book: L2BookSnapshot,
+    no_book: L2BookSnapshot,
+    volume_usd: float,
+    tte_days: float,
+    fees_enabled: Optional[bool],
+    fee_type: Optional[str],
+    game_start_ts: float = 0.0,
+    uma_status: str = "",
+    nav_usd: float = DEFAULT_VIRTUAL_NAV_USD,
+    factor_headroom_usd: Optional[float] = None,
+    min_maker_edge: float = 0.028,
+    max_kalshi_spread: float = 0.065,
+    max_edge_sanity: float = 0.22,
+    max_tte_days: float = 65.0,
+) -> Optional[Dict[str, Any]]:
+    """
+    `T10C_KALSHI_LONGTAIL_LOWFEE_ORACLE` (PCL-109 Wave-9) — Unlocks verified open tight-spread
+    Kalshi v2 series outside the original 74 across low-fee (`0%–1%`) Polymarket verticals:
+    non-Fed Central Banks (BoC/BoE/ECB/BoJ/RBA/Banxico/BCB/RBNZ), Awards (TIME/Game Awards/
+    Oscars/Heisman), extended Macro (`KXPAYROLLS`/`KXPCECORE`/`KXRECSSNBER`/`KXRATECUT`),
+    AI models (`KXTOPAI`), and Valorant esports (`KXVALORANTGAME`). Strict `0%` maker only.
+    """
+    dom_u = str(sub_domain or "").strip().upper()
+    if dom_u not in _T10C_ALLOWED_DOMAINS:
+        return None
+    if str(market_id) in FROZEN_KMIA_MARKET_IDS or str(uma_status or "").strip().lower() == "disputed":
+        return None
+    if not (0.01 <= sf(tte_days, -1.0) <= float(max_tte_days)):
+        return None
+    kb, ka = sf(kalshi_yes_bid, -1.0), sf(kalshi_yes_ask, -1.0)
+    if not (0.03 <= kb < ka <= 0.97) or (ka - kb) > float(max_kalshi_spread) + 1e-9:
+        return None
+    k_mid = 0.5 * (kb + ka)
+    k_sp = ka - kb
+    hw = max(0.008, 0.30 * k_sp)
+    cat_map = {
+        "CENTRAL_BANK": "economics",
+        "MACRO_EXT": "economics",
+        "AWARDS": "culture",
+        "MENTIONS": "mentions",
+        "AI_MODEL": "tech",
+        "ESPORTS_VAL": "sports",
+    }
+    extra: Dict[str, Any] = {
+        "sub_domain": dom_u,
+        "series_ticker": str(series_ticker or "").upper(),
+        "kalshi_ticker": str(kalshi_ticker),
+        "kalshi_mid": round(k_mid, 5),
+        "kalshi_spread": round(k_sp, 4),
+        "p_yes_fair": round(k_mid, 5),
+        "tte_days": round(sf(tte_days), 3),
+        "volume_usd": round(float(volume_usd), 2),
+    }
+    if game_start_ts > 0.0:
+        extra["game_start_ts"] = round(float(game_start_ts), 1)
+    return _score_taker_or_maker_candidate(
+        track="T10C_KALSHI_LONGTAIL_LOWFEE_ORACLE",
+        sub_engine=f"KW9_{dom_u}",
+        market_id=market_id,
+        event_id=event_id,
+        cluster_id=f"KW9:{dom_u}:{date_tag}:{event_id}",
+        factor_key=f"KW9_{dom_u}:{event_id}",
+        question=question,
+        p_yes_lo=max(0.01, k_mid - hw),
+        p_yes_hi=min(0.99, k_mid + hw),
+        yes_book=yes_book,
+        no_book=no_book,
+        fees_enabled=fees_enabled,
+        fee_type=fee_type,
+        category=cat_map.get(dom_u, "economics"),
+        nav_usd=nav_usd,
+        factor_headroom_usd=factor_headroom_usd,
+        min_maker_edge=min_maker_edge,
+        min_taker_edge=0.99,
+        max_edge_sanity=max_edge_sanity,
+        quote_ttl_sec=900.0,
+        max_single_clip_pct=0.030,
+        prob_uncertainty_se=0.022,
+        allow_taker=False,
+        max_spread=0.08,
+        extra_fields=extra,
+    )
+
+
+def evaluate_t11g_weather_cli_vs_metar_basis_arb(
+    *,
+    station_code: str,
+    date_tag: str,
+    event_id: str,
+    market_id: str,
+    question: str,
+    strike_f: float,
+    kalshi_ticker: str,
+    kalshi_cli_yes_bid: float,
+    kalshi_cli_yes_ask: float,
+    yes_book: L2BookSnapshot,
+    no_book: L2BookSnapshot,
+    tte_hours: float,
+    fees_enabled: Optional[bool],
+    fee_type: Optional[str],
+    metar_obs_max_f: Optional[float] = None,
+    metar_has_maintenance: bool = False,
+    is_upper_tail_cumulative: bool = True,
+    cli_basis_prob_discount: float = 0.015,
+    uma_status: str = "",
+    nav_usd: float = DEFAULT_VIRTUAL_NAV_USD,
+    factor_headroom_usd: Optional[float] = None,
+    min_maker_edge: float = 0.030,
+    max_kalshi_spread: float = 0.07,
+    max_no_entry_px: float = 0.91,
+    min_no_entry_px: float = 0.18,
+) -> Optional[Dict[str, Any]]:
+    """
+    `T11G_WEATHER_CLI_VS_METAR_BASIS_ARBITRAGE` (PCL-109 Wave-9) — Exploits strict first-order
+    stochastic dominance between Kalshi's NWS `CLI` (1-min instantaneous peak) and Polymarket's
+    routine `:53` hourly METAR resolution source: because `:53` obs are a subset of the continuous
+    daily peak, `CLI_max >= METAR_:53_max`, hence `P(METAR_:53 >= K) <= P(CLI >= K)` for upper-tail
+    cumulative thresholds (`"K°F or higher"`). Flips the historical `T5B | WEATHER` basis loss
+    into a `NO`-only `0%`-fee `POST_ONLY_MAKER` edge whenever Polymarket prices its upper tail
+    *above* Kalshi's tight `CLI` ask (vetoing `KMIA`/`HKO`, ASOS `$` maintenance, `>91c` tails,
+    and any station whose observed METAR max is within `1.5°F` of `strike_f`).
+    """
+    st_u = str(station_code or "").strip().upper()
+    if not st_u or st_u in ("KMIA", "HKO") or metar_has_maintenance:
+        return None
+    if not is_upper_tail_cumulative:
+        return None
+    if str(market_id) in FROZEN_KMIA_MARKET_IDS or str(uma_status or "").strip().lower() == "disputed":
+        return None
+    if not (0.5 <= sf(tte_hours, -1.0) <= 60.0):
+        return None
+    if metar_obs_max_f is not None and sf(metar_obs_max_f, -999.0) >= float(strike_f) - 1.5:
+        return None
+    kb, ka = sf(kalshi_cli_yes_bid, -1.0), sf(kalshi_cli_yes_ask, -1.0)
+    if not (0.02 <= kb < ka <= 0.90) or (ka - kb) > float(max_kalshi_spread) + 1e-9:
+        return None
+    if not yes_book.bids or not yes_book.asks or not no_book.bids or not no_book.asks:
+        return None
+    # Conservative basis discount capped `[0.0, 0.035]`, and require raw PM mid strictly > Kalshi CLI mid
+    disc = max(0.0, min(0.035, sf(cli_basis_prob_discount, 0.0)))
+    k_mid = 0.5 * (kb + ka)
+    if yes_book.midpoint <= k_mid + 0.010:
+        return None
+    # Upper-bound on true `P(METAR_:53 >= K)` uses conservative Kalshi `ask` minus shrunk discount
+    p_yes_upper = max(0.01, min(0.95, ka - disc))
+    p_yes_lo = max(0.01, p_yes_upper - 0.02)
+    cand = _score_taker_or_maker_candidate(
+        track="T11G_WEATHER_CLI_VS_METAR_BASIS_ARBITRAGE",
+        sub_engine="CLI_METAR_DOMINANCE_NO",
+        market_id=market_id,
+        event_id=event_id,
+        cluster_id=f"CLIMETAR:{st_u}:{date_tag}",
+        factor_key=f"WX_CLIMETAR:{st_u}",
+        question=question,
+        p_yes_lo=p_yes_lo,
+        p_yes_hi=p_yes_upper,
+        yes_book=yes_book,
+        no_book=no_book,
+        fees_enabled=fees_enabled,
+        fee_type=fee_type,
+        category="weather",
+        nav_usd=nav_usd,
+        factor_headroom_usd=factor_headroom_usd,
+        min_maker_edge=min_maker_edge,
+        min_taker_edge=0.99,
+        max_edge_sanity=0.25,
+        quote_ttl_sec=600.0,
+        max_single_clip_pct=0.025,
+        prob_uncertainty_se=0.025,
+        allow_taker=False,
+        max_spread=0.09,
+        extra_fields={
+            "station_code": st_u,
+            "strike_f": round(float(strike_f), 1),
+            "kalshi_ticker": str(kalshi_ticker),
+            "kalshi_cli_yes_bid": round(kb, 4),
+            "kalshi_cli_yes_ask": round(ka, 4),
+            "cli_basis_prob_discount": round(disc, 4),
+            "metar_obs_max_f": (round(float(metar_obs_max_f), 2) if metar_obs_max_f is not None else None),
+            "p_yes_fair": round(p_yes_upper, 5),
+            "tte_days": round(sf(tte_hours) / 24.0, 3),
+        },
+    )
+    if cand is None:
+        return None
+    # Strictly NO-only (stochastic dominance only bounds upper tail from ABOVE!) & block steamroller tails
+    if str(cand.get("side") or "").upper() != "NO":
+        return None
+    lim_px = sf(cand.get("limit_px", cand.get("entry_px")), 0.0)
+    if not (float(min_no_entry_px) <= lim_px <= float(max_no_entry_px)):
+        return None
+    return cand
+
+
+def _logit_clipped(p: float, eps: float = 0.01) -> float:
+    pc = max(eps, min(1.0 - eps, float(p)))
+    return math.log(pc / (1.0 - pc))
+
+
+def _sigmoid(x: float) -> float:
+    if x >= 35.0:
+        return 1.0
+    if x <= -35.0:
+        return 0.0
+    return 1.0 / (1.0 + math.exp(-x))
+
+
+def evaluate_t12c_meta_ensemble_consensus(
+    *,
+    event_id: str,
+    market_id: str,
+    question: str,
+    date_tag: str,
+    family_views: Mapping[str, Tuple[float, float]],  # oracle_family -> (p_yes, weight)
+    yes_book: L2BookSnapshot,
+    no_book: L2BookSnapshot,
+    fees_enabled: Optional[bool],
+    fee_type: Optional[str],
+    category: str = "other",
+    tte_days: float = 1.0,
+    game_start_ts: float = 0.0,
+    uma_status: str = "",
+    nav_usd: float = DEFAULT_VIRTUAL_NAV_USD,
+    factor_headroom_usd: Optional[float] = None,
+    min_families: int = 2,
+    min_family_edge: float = 0.015,
+    max_family_dispersion: float = 0.20,
+    min_maker_edge: float = 0.030,
+    max_edge_sanity: float = 0.22,
+    allow_steamroller_tails: bool = False,
+) -> Tuple[Optional[Dict[str, Any]], str]:
+    """
+    `T12C_META_ENSEMBLE_AND_CONTRADICTION_VETO_TRACK` (PCL-109 Wave-9, `0` HTTP calls!) —
+    Combines fair probabilities grouped by *independent* `oracle_family` via weighted Bayesian
+    log-odds pooling (`logit(p_meta) = sum(w_f * logit(p_f)) / sum(w_f)`).
+    Emits a `0%`-fee `POST_ONLY_MAKER` candidate ONLY when `>= 2` orthogonal families agree
+    unanimously on the same side relative to market mid with **zero contradicting family**
+    (directly preventing intra-fleet contradictions like `T4G YES` vs `T8A NO` on `GTRN_7666253`).
+    Returns `(candidate_or_None, reason_code)`.
+    """
+    if str(market_id) in FROZEN_KMIA_MARKET_IDS or str(uma_status or "").strip().lower() == "disputed":
+        return None, "blocked_market"
+    if not yes_book.bids or not yes_book.asks or not no_book.bids or not no_book.asks:
+        return None, "empty_book"
+    clean: List[Tuple[str, float, float]] = []
+    for fam, pair in (family_views or {}).items():
+        if not fam or not isinstance(pair, (tuple, list)) or len(pair) < 2:
+            continue
+        pf = sf(pair[0], -1.0)
+        wf = sf(pair[1], 0.0)
+        if 0.005 <= pf <= 0.995 and wf > 0.0:
+            clean.append((str(fam), pf, wf))
+    if len(clean) < int(min_families):
+        return None, "lt_min_families"
+    mid_y = yes_book.midpoint
+    yes_votes = [x for x in clean if (x[1] - mid_y) >= float(min_family_edge)]
+    no_votes = [x for x in clean if (mid_y - x[1]) >= float(min_family_edge)]
+    if yes_votes and no_votes:
+        return None, "contradiction_veto"
+    if len(yes_votes) < int(min_families) and len(no_votes) < int(min_families):
+        return None, "insufficient_unanimous_votes"
+    active = yes_votes if len(yes_votes) >= int(min_families) else no_votes
+    ps = sorted(x[1] for x in active)
+    disp = ps[-1] - ps[0]
+    if disp > float(max_family_dispersion) + 1e-9:
+        return None, "high_dispersion"
+    w_sum = sum(x[2] for x in active)
+    if w_sum <= 0.0:
+        return None, "zero_weight"
+    p_meta = _sigmoid(sum(x[2] * _logit_clipped(x[1]) for x in active) / w_sum)
+    p_med = ps[len(ps) // 2] if (len(ps) % 2 == 1) else 0.5 * (ps[len(ps) // 2 - 1] + ps[len(ps) // 2])
+    if not allow_steamroller_tails and not (0.12 <= p_meta <= 0.88):
+        return None, "tail_steamroller_veto"
+    hw = max(0.008, 0.35 * disp)
+    p_lo = max(0.01, min(p_meta, p_med) - hw)
+    p_hi = min(0.99, max(p_meta, p_med) + hw)
+    fams_sorted = sorted(x[0] for x in active)
+    extra: Dict[str, Any] = {
+        "oracle_families": fams_sorted,
+        "n_families": len(active),
+        "family_dispersion": round(disp, 5),
+        "p_yes_meta": round(p_meta, 5),
+        "p_yes_median": round(p_med, 5),
+        "p_yes_fair": round(p_meta, 5),
+        "tte_days": round(sf(tte_days, 1.0), 3),
+    }
+    if game_start_ts > 0.0:
+        extra["game_start_ts"] = round(float(game_start_ts), 1)
+    cand = _score_taker_or_maker_candidate(
+        track="T12C_META_ENSEMBLE_AND_CONTRADICTION_VETO_TRACK",
+        sub_engine=f"META_{len(active)}FAM_" + ("YES" if active is yes_votes else "NO"),
+        market_id=market_id,
+        event_id=event_id,
+        cluster_id=f"META:{date_tag}:{event_id}",
+        factor_key=f"META_ENS:{event_id}",
+        question=question,
+        p_yes_lo=p_lo,
+        p_yes_hi=p_hi,
+        yes_book=yes_book,
+        no_book=no_book,
+        fees_enabled=fees_enabled,
+        fee_type=fee_type,
+        category=str(category or "other"),
+        nav_usd=nav_usd,
+        factor_headroom_usd=factor_headroom_usd,
+        min_maker_edge=min_maker_edge,
+        min_taker_edge=0.99,
+        max_edge_sanity=max_edge_sanity,
+        quote_ttl_sec=600.0,
+        max_single_clip_pct=0.030,
+        prob_uncertainty_se=max(0.015, hw),
+        allow_taker=False,
+        max_spread=0.08,
+        extra_fields=extra,
+    )
+    if cand is None:
+        return None, "no_maker_edge"
+    return cand, "ok"

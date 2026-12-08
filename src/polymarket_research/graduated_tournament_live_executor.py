@@ -5476,6 +5476,18 @@ def step_v14_graduated_tournament_orchestrator(
             elif tid == "T9L_SIBLING_VALIDATED_LIQUIDITY_SNAPBACK":
                 if _sig_tte_d > max(35.0, _t5_global_cap_d):
                     continue
+            elif tid == "T10A_PINNACLE_MULTI_SPORT_SHARP_MAKER":
+                if (not _has_explicit_tte and _sig_end_ts <= 0.0) or _sig_tte_d > min(10.1, _t5_global_cap_d):
+                    continue
+            elif tid == "T10C_KALSHI_LONGTAIL_LOWFEE_ORACLE":
+                if (not _has_explicit_tte and _sig_end_ts <= 0.0) or _sig_tte_d > 65.5:
+                    continue
+            elif tid == "T11G_WEATHER_CLI_VS_METAR_BASIS_ARBITRAGE":
+                if (not _has_explicit_tte and _sig_end_ts <= 0.0) or _sig_tte_d > 2.6:
+                    continue
+            elif tid == "T12C_META_ENSEMBLE_AND_CONTRADICTION_VETO_TRACK":
+                if (not _has_explicit_tte and _sig_end_ts <= 0.0) or _sig_tte_d > max(35.0, _t5_global_cap_d):
+                    continue
             elif tid in R0_TOURNAMENT_TRACK_SET:
                 if tid == "R0_25_ESPORTS_INPLAY_POSTMAP1_EXACT_EQUIVALENCE_BOX":
                     if _sig_tte_d > 0.35:

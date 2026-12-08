@@ -460,7 +460,7 @@ class TestR1R2GraduatedBridgeAndScenarioWall(unittest.TestCase):
         self.assertIn("S2_NEGRISK_PRESPLIT_YES", NEAR_R0_PRESPLIT_SLEEVES)
         self.assertTrue(is_pure_r0_sleeve("S2_NEGRISK_PRESPLIT_YES"))
         self.assertEqual(classify_sleeve_regime("S2_NEGRISK_PRESPLIT_YES"), "R0_PURE")
-        self.assertEqual(len(BARBELL_TRACK_TO_LIVE_SLEEVE), 83)
+        self.assertEqual(len(BARBELL_TRACK_TO_LIVE_SLEEVE), 87)
 
         def _mk_s2_sig(bid_each: float = 0.35, ask_each: float = 0.36):
             legs = []
@@ -566,7 +566,7 @@ class TestR1R2GraduatedBridgeAndScenarioWall(unittest.TestCase):
         self.assertNotIn("T4B_STRIKE_LADDER_CONVEXITY_RV", rb.get("barbell_track_nav_pct_overrides") or {})
         self.assertEqual(set(rb["wave2_deferred_barbell_tracks"]), set())
         self.assertTrue(rb["enable_graduated_early_tp_recycling"])
-        self.assertAlmostEqual(rb["barbell_max_open_nav_pct"], 0.65, places=3)  # PCL-106 (was 0.92 in PCL-102)
+        self.assertAlmostEqual(rb["barbell_max_open_nav_pct"], 0.72, places=3)  # PCL-109 (was 0.65 in PCL-106)
         self.assertEqual(rb["barbell_max_open_slots"], 18)  # PCL-106 (was 28 in PCL-102)
         self.assertEqual(rb["barbell_max_resting_quotes"], 12)  # PCL-106 (was 22 in PCL-102)
         self.assertAlmostEqual(rb["non_r0_max_per_factor_direction_usd"], 15.0, places=2)  # PCL-106 (was 38.0)

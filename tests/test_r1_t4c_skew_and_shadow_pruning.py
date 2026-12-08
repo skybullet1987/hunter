@@ -348,9 +348,9 @@ class TestR1T4CSkewAndShadowPruning(unittest.TestCase):
             self.assertGreater(pos["skew_adj_bps"], 0.0)
 
     def test_04_10_track_shadow_pruning_keeps_p3_active_and_contracts_intact(self) -> None:
-        # Registry invariants preserved (`83 + 5` PCL-095 Wave-8 shadow tracks)
-        self.assertEqual(len(TRACK_IDS), 88)
-        self.assertEqual(len(BARBELL_TRACK_TO_LIVE_SLEEVE), 83)
+        # Registry invariants preserved (`88 + 4` PCL-109 Wave-9 shadow tracks)
+        self.assertEqual(len(TRACK_IDS), 92)
+        self.assertEqual(len(BARBELL_TRACK_TO_LIVE_SLEEVE), 87)
         self.assertEqual(len(LOCKED_SLEEVE_IDS), 7)
 
         # 7 Barbell prune targets in PAUSED_LIVE_SHADOW_TRACKS; Wave 1 tracks remain active

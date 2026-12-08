@@ -136,9 +136,9 @@ class TestPCL102ProfitAccelerator(unittest.TestCase):
         merged = _deep_merge_validated(DEFAULT_HOLISTIC_CONFIG, disk_cfg)
         rb = merged["riskless_boxes"]
 
-        # PCL-106 superseded PCL-102 aggressive live disk sizing/canaries (high-Sharpe scale-back)
+        # PCL-106/PCL-109 superseded PCL-102 aggressive live disk sizing/canaries (high-Sharpe non-crypto unlock)
         self.assertAlmostEqual(rb["gatling_fast_gun_reserve_usd"], 20.0, places=2)
-        self.assertAlmostEqual(rb["barbell_max_open_nav_pct"], 0.650, places=4)
+        self.assertAlmostEqual(rb["barbell_max_open_nav_pct"], 0.720, places=4)
         self.assertEqual(rb["barbell_max_open_slots"], 18)
         self.assertEqual(rb["barbell_max_resting_quotes"], 12)
         self.assertEqual(rb["barbell_t5b_max_resting_quotes"], 8)
@@ -151,12 +151,12 @@ class TestPCL102ProfitAccelerator(unittest.TestCase):
         self.assertAlmostEqual(rb["graduated_minor_salvage_strike_exempt_usd"], 1.00, places=2)
         self.assertTrue(rb["graduated_isolate_t5b_subdomain_breakers"])
         self.assertTrue(rb["graduated_enable_partial_tp_runner"])
-        self.assertAlmostEqual(rb["graduated_tournament_daily_net_loss_usd"], 18.0, places=2)
-        self.assertAlmostEqual(rb["graduated_tournament_daily_gross_loss_usd"], 28.0, places=2)
+        self.assertAlmostEqual(rb["graduated_tournament_daily_net_loss_usd"], 24.0, places=2)
+        self.assertAlmostEqual(rb["graduated_tournament_daily_gross_loss_usd"], 38.0, places=2)
         self.assertEqual(rb["graduated_tournament_max_daily_losses_per_sleeve"], 4)
         self.assertAlmostEqual(rb["non_r0_max_per_macro_factor_usd"], 30.0, places=2)
         self.assertAlmostEqual(rb["non_r0_max_per_factor_direction_usd"], 15.0, places=2)
-        self.assertAlmostEqual(rb["non_r0_max_total_open_exposure_nav_pct"], 0.650, places=4)
+        self.assertAlmostEqual(rb["non_r0_max_total_open_exposure_nav_pct"], 0.720, places=4)
 
         # Every track override strictly honors D-007 15.0% single-event ceiling (PCL-106 <= 6.0%)
         for k, v in (rb.get("barbell_track_nav_pct_overrides") or {}).items():

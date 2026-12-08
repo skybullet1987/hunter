@@ -380,10 +380,10 @@ class TestPCL077R0ShadowTournament32Models(unittest.TestCase):
         self.assertEqual(len(R0_TOURNAMENT_TRACK_IDS), 36)
         self.assertEqual(len(R0_TRACK_TO_LIVE_SLEEVE), 36)
         self.assertEqual(len(R0_TOURNAMENT_LIVE_SLEEVES), 36)
-        self.assertEqual(len(TRACK_IDS), 88)
-        self.assertEqual(len(BARBELL_TRACK_TO_LIVE_SLEEVE), 83)
-        self.assertEqual(len(BARBELL_LIVE_ELIGIBLE_SPECS), 83)
-        self.assertEqual(len(SCORECARD_TRACK_SPECS), 88)
+        self.assertEqual(len(TRACK_IDS), 92)
+        self.assertEqual(len(BARBELL_TRACK_TO_LIVE_SLEEVE), 87)
+        self.assertEqual(len(BARBELL_LIVE_ELIGIBLE_SPECS), 87)
+        self.assertEqual(len(SCORECARD_TRACK_SPECS), 92)
 
         # Critical contract: BARBELL_R0_* sleeves MUST be disjoint from PURE_R0_CORE_SLEEVES
         self.assertEqual(R0_TOURNAMENT_LIVE_SLEEVES & set(PURE_R0_CORE_SLEEVES), set())
@@ -401,7 +401,12 @@ class TestPCL077R0ShadowTournament32Models(unittest.TestCase):
             self.assertIn(slv, GRADUATED_BARBELL_SLEEVES)
             self.assertIn(tid, BARBELL_LIVE_ELIGIBLE_SPECS)
             self.assertIn(tid, SCORECARD_TRACK_SPECS)
-            self.assertNotIn(tid, PAUSED_LIVE_SHADOW_TRACKS)
+            # PCL-109 paused 16 strictly zero-signal Wave-6 R0 tracks (0 sig / 0 ren across 227.8h)
+            from scripts.barbell_shadow_arena import PAUSED_ZERO_SIGNAL_R0_TRACKS
+            if tid in PAUSED_ZERO_SIGNAL_R0_TRACKS:
+                self.assertIn(tid, PAUSED_LIVE_SHADOW_TRACKS)
+            else:
+                self.assertNotIn(tid, PAUSED_LIVE_SHADOW_TRACKS)
             self.assertNotIn(tid, PROMOTED_LIVE_BARBELL_TRACKS)
             self.assertNotIn(tid, live_grad_cfg)
 

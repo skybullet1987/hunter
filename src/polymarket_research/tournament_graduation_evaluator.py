@@ -478,6 +478,43 @@ BARBELL_LIVE_ELIGIBLE_SPECS: Dict[str, Dict[str, Any]] = {
         "canary_nav_pct": 0.030,
         "scaled_nav_pct": 0.050,
     },
+    # PCL-109 Wave-9 High-EV Orthogonal Shadow Expansion (4 tracks; shadow-only until promoted)
+    "T10A_PINNACLE_MULTI_SPORT_SHARP_MAKER": {
+        "min_clusters": 20,
+        "min_pf": 1.35,
+        "min_bss": 0.03,
+        "require_zero_losses": False,
+        "require_lbo_positive": True,
+        "canary_nav_pct": 0.030,
+        "scaled_nav_pct": 0.050,
+    },
+    "T10C_KALSHI_LONGTAIL_LOWFEE_ORACLE": {
+        "min_clusters": 20,
+        "min_pf": 1.35,
+        "min_bss": 0.03,
+        "require_zero_losses": False,
+        "require_lbo_positive": True,
+        "canary_nav_pct": 0.030,
+        "scaled_nav_pct": 0.050,
+    },
+    "T11G_WEATHER_CLI_VS_METAR_BASIS_ARBITRAGE": {
+        "min_clusters": 20,
+        "min_pf": 1.35,
+        "min_bss": 0.03,
+        "require_zero_losses": False,
+        "require_lbo_positive": True,
+        "canary_nav_pct": 0.025,
+        "scaled_nav_pct": 0.040,
+    },
+    "T12C_META_ENSEMBLE_AND_CONTRADICTION_VETO_TRACK": {
+        "min_clusters": 20,
+        "min_pf": 1.35,
+        "min_bss": 0.03,
+        "require_zero_losses": False,
+        "require_lbo_positive": True,
+        "canary_nav_pct": 0.030,
+        "scaled_nav_pct": 0.050,
+    },
     # PCL-077 Wave-6 + PCL-091 Wave-7 Pure-R0 Riskless Arbitrage Shadow Expansion (`0` losses required!)
     **{
         _r0_tid: {
