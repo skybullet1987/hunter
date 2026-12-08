@@ -518,6 +518,8 @@ DEPLOY_MANIFEST: Tuple[str, ...] = (
     "tests/test_pcl092_wave7_six_new_shadow_tracks.py",
     "tests/test_pcl094_r0_settlement_parity_and_wave7_unlocks.py",
     "tests/test_pcl095_top5_fastloop_dsr_and_wave8_tracks.py",
+    "tests/test_pcl096_hydration_horizon_priority_and_token_quota.py",
+    "tests/test_pcl097_deploy_shadow_no_harvester_restart.py",
 )
 
 # v13.0 Tier-0 local Windows/dev deployed-model comprehensive QA gate (62+ suites).
@@ -604,6 +606,8 @@ LOCAL_DEPLOYED_MODELS_QA_GATE: Tuple[str, ...] = (
     "tests/test_pcl092_wave7_six_new_shadow_tracks.py",
     "tests/test_pcl094_r0_settlement_parity_and_wave7_unlocks.py",
     "tests/test_pcl095_top5_fastloop_dsr_and_wave8_tracks.py",
+    "tests/test_pcl096_hydration_horizon_priority_and_token_quota.py",
+    "tests/test_pcl097_deploy_shadow_no_harvester_restart.py",
 )
 
 REMOTE_PYTEST_GATE: Tuple[str, ...] = tuple(
@@ -844,6 +848,146 @@ def should_restart_barbell_shadow(
     if unit_name in PROTECTED_UPTIME_UNITS or unit_name in RETIRED_AUTO_ENABLE_SYSTEMD_UNITS:
         return False
     return bool(unit_exists) and (bool(barbell_changed) or unit_name in set(changed_units))
+
+
+_NON_LIVE_RUNTIME_PREFIXES: Tuple[str, ...] = (
+    "tests/",
+    "docs/",
+    "paa_staging/",
+    ".agents/",
+    "src/directional_alpha/",
+    "src/ontario_viability/",
+    "ops/",
+)
+
+_NON_LIVE_RUNTIME_EXACT: frozenset[str] = frozenset({
+    "pytest.ini",
+    "polymarket_all_in_one.py",
+    "scripts/barbell_shadow_arena.py",
+    "scripts/evaluate_barbell_graduation.py",
+    "scripts/shadow_rewards_arena.py",
+    "scripts/evaluate_shadow_rewards_graduation.py",
+    "scripts/deploy_polymarket_live.py",
+    "scripts/workspace_lock.py",
+    "scripts/bundle_polymarket_all_in_one.py",
+    "scripts/bundle_polymarket_full_codebase.py",
+    "scripts/shadow_cross_venue_riskless_probe.py",
+    "scripts/deploy_cross_venue_shadow.py",
+    "scripts/ontario_viability_collector.py",
+    "scripts/dominus_command_center.py",
+    "scripts/polymarket_scorecard_snapshot.py",
+    "scripts/generate_full_throttle_dashboard.py",
+    "scripts/launch_finland_browser.ps1",
+    "scripts/gcp_nl_cost_and_latency_cutover.sh",
+})
+
+_HARVESTER_NON_RUNTIME_EXACT: frozenset[str] = _NON_LIVE_RUNTIME_EXACT | frozenset({
+    "scripts/polymarket_daily_projections.py",
+    "scripts/alpha124_status.py",
+    "scripts/backtest_alpha_124.py",
+})
+
+
+def _compute_service_code_changed(
+    manifest: Tuple[str, ...],
+    pre_hashes: Dict[str, object],
+    local_digests: Dict[str, str],
+    *,
+    non_runtime_prefixes: Tuple[str, ...],
+    non_runtime_exact: frozenset[str],
+    owned_systemd_prefixes: Tuple[str, ...],
+) -> bool:
+    """
+    Fail-closed change detector: returns True unless every changed manifest path is
+    strictly within the explicitly proven non-runtime set for the target service.
+    """
+    for rel in manifest:
+        if pre_hashes.get(rel) == local_digests.get(rel):
+            continue
+        if rel.endswith((".md", ".txt")):
+            continue
+        if any(rel.startswith(pfx) for pfx in non_runtime_prefixes):
+            continue
+        if rel in non_runtime_exact:
+            continue
+        if rel.startswith("systemd/"):
+            if any(rel.startswith(opfx) for opfx in owned_systemd_prefixes):
+                return True
+            continue
+        return True
+    return False
+
+
+def compute_harvester_code_changed(
+    manifest: Tuple[str, ...],
+    pre_hashes: Dict[str, object],
+    local_digests: Dict[str, str],
+) -> bool:
+    """Returns True unless every changed manifest path is proven outside live harvester runtime."""
+    return _compute_service_code_changed(
+        manifest,
+        pre_hashes,
+        local_digests,
+        non_runtime_prefixes=_NON_LIVE_RUNTIME_PREFIXES,
+        non_runtime_exact=_HARVESTER_NON_RUNTIME_EXACT,
+        owned_systemd_prefixes=(
+            "systemd/polymarket-live-harvester.service",
+            "systemd/polymarket-live-harvester.service.d/",
+        ),
+    )
+
+
+def compute_alpha124_code_changed(
+    manifest: Tuple[str, ...],
+    pre_hashes: Dict[str, object],
+    local_digests: Dict[str, str],
+) -> bool:
+    """Returns True unless every changed manifest path is proven outside alpha-124 runtime."""
+    return _compute_service_code_changed(
+        manifest,
+        pre_hashes,
+        local_digests,
+        non_runtime_prefixes=_NON_LIVE_RUNTIME_PREFIXES,
+        non_runtime_exact=_NON_LIVE_RUNTIME_EXACT,
+        owned_systemd_prefixes=(
+            "systemd/polymarket-alpha124-shadow.service",
+            "systemd/polymarket-alpha124-shadow.service.d/",
+        ),
+    )
+
+
+def should_restart_alpha124_shadow(
+    *,
+    alpha124_changed: bool,
+    changed_units: set[str] | Tuple[str, ...] | List[str],
+    unit_exists: bool,
+    force_restart: bool = False,
+    is_active: bool = True,
+) -> bool:
+    """Restarts `polymarket-alpha124-shadow.service` only when runtime code/unit changed, inactive, or forced."""
+    unit_name = "polymarket-alpha124-shadow.service"
+    if not unit_exists or unit_name in RETIRED_AUTO_ENABLE_SYSTEMD_UNITS:
+        return False
+    return bool(force_restart) or (not bool(is_active)) or bool(alpha124_changed) or (unit_name in set(changed_units))
+
+
+def should_restart_live_harvester(
+    *,
+    harvester_changed: bool,
+    changed_units: set[str] | Tuple[str, ...] | List[str],
+    force_restart: bool = False,
+    is_active: bool = True,
+) -> bool:
+    """
+    Restarts `polymarket-live-harvester.service` (or arms flat-book watcher) only when
+    live harvester/config/shared runtime code or its systemd unit changed, inactive, or forced.
+    """
+    return (
+        bool(force_restart)
+        or (not bool(is_active))
+        or bool(harvester_changed)
+        or ("polymarket-live-harvester.service" in set(changed_units))
+    )
 
 
 def sync_remote_systemd_base_units(
@@ -1291,6 +1435,8 @@ def _run_apply_unlocked(
         for rel in DEPLOY_MANIFEST
     )
     barbell_code_changed = compute_barbell_code_changed(DEPLOY_MANIFEST, pre_hashes, local_digests)
+    harvester_code_changed = compute_harvester_code_changed(DEPLOY_MANIFEST, pre_hashes, local_digests)
+    alpha124_code_changed = compute_alpha124_code_changed(DEPLOY_MANIFEST, pre_hashes, local_digests)
     tar_bytes = build_manifest_tar_gz(DEPLOY_MANIFEST)
     ts_tag = time.strftime("%Y%m%d_%H%M%S", time.gmtime())
     deploy_release_tag = f"v50_deploy_{ts_tag}"
@@ -1372,8 +1518,10 @@ def _run_apply_unlocked(
         "    ALWAYS_SYNC_SYSTEMD_UNITS,\n"
         "    RETIRED_AUTO_ENABLE_SYSTEMD_UNITS,\n"
         "    reconcile_user_systemd_dropins,\n"
+        "    should_restart_alpha124_shadow,\n"
         "    should_restart_barbell_shadow,\n"
         "    should_restart_cross_venue_shadow,\n"
+        "    should_restart_live_harvester,\n"
         "    summarize_harvester_restart_hygiene,\n"
         "    sync_remote_systemd_base_units,\n"
         ")\n"
@@ -1381,6 +1529,8 @@ def _run_apply_unlocked(
         f"rec_changed = {bool(rec_code_changed)!r}\n"
         f"cv_changed = {bool(cv_code_changed)!r}\n"
         f"barbell_changed = {bool(barbell_code_changed)!r}\n"
+        f"harvester_changed = {bool(harvester_code_changed)!r}\n"
+        f"alpha124_changed = {bool(alpha124_code_changed)!r}\n"
         "env = {**os.environ, 'XDG_RUNTIME_DIR': f'/run/user/{os.getuid()}'}\n"
         "user_sysd = pathlib.Path.home() / '.config/systemd/user'\n"
         "r_cv = subprocess.run(['systemctl', '--user', 'is-active', 'polymarket-cross-venue-shadow.service'], env=env, capture_output=True, text=True)\n"
@@ -1440,16 +1590,34 @@ def _run_apply_unlocked(
         "    unit_exists=(user_sysd / 'polymarket-barbell-shadow-arena.service').exists(),\n"
         "):\n"
         "    subprocess.run(['systemctl', '--user', 'restart', 'polymarket-barbell-shadow-arena.service'], env=env, check=True)\n"
-        "subprocess.run(['systemctl', '--user', 'restart', 'polymarket-alpha124-shadow.service'], env=env, check=True)\n"
+        "_kill_switch_on = (root / 'data/polymarket/KILL_SWITCH').exists() or (root / 'KILL_SWITCH').exists()\n"
+        "s1_pre = subprocess.run(['systemctl', '--user', 'is-active', 'polymarket-alpha124-shadow.service'], env=env, capture_output=True, text=True).stdout.strip()\n"
+        "alpha124_restarted = False\n"
+        "if (not _kill_switch_on) and should_restart_alpha124_shadow(\n"
+        "    alpha124_changed=alpha124_changed,\n"
+        "    changed_units=changed_units,\n"
+        "    unit_exists=(user_sysd / 'polymarket-alpha124-shadow.service').exists(),\n"
+        "    force_restart=force,\n"
+        "    is_active=(s1_pre == 'active'),\n"
+        "):\n"
+        "    subprocess.run(['systemctl', '--user', 'restart', 'polymarket-alpha124-shadow.service'], env=env, check=True)\n"
+        "    alpha124_restarted = True\n"
         "st_p = root / 'data/polymarket/live_harvester_state.json'\n"
         "st = json.loads(st_p.read_text(encoding='utf-8')) if st_p.exists() else {}\n"
         "act = st.get('active_positions') or {}\n"
         "from scripts.paa_flat_harvester_redeploy_once import _safe_to_restart\n"
         "restart_hygiene = None\n"
-        "_kill_switch_on = (root / 'data/polymarket/KILL_SWITCH').exists() or (root / 'KILL_SWITCH').exists()\n"
+        "s2_pre = subprocess.run(['systemctl', '--user', 'is-active', 'polymarket-live-harvester.service'], env=env, capture_output=True, text=True).stdout.strip()\n"
         "if _kill_switch_on:\n"
         "    mode = 'SKIPPED_KILL_SWITCH_ACTIVE'\n"
-        "elif force or _safe_to_restart(st):\n"
+        "elif not should_restart_live_harvester(\n"
+        "    harvester_changed=harvester_changed,\n"
+        "    changed_units=changed_units,\n"
+        "    force_restart=force,\n"
+        "    is_active=(s2_pre == 'active'),\n"
+        "):\n"
+        "    mode = 'SKIPPED_NO_HARVESTER_CODE_CHANGE'\n"
+        "elif force or (s2_pre != 'active') or _safe_to_restart(st):\n"
         "    subprocess.run(['systemctl', '--user', 'restart', 'polymarket-live-harvester.service'], env=env, check=True)\n"
         "    time.sleep(3.5)\n"
         "    post_st = json.loads(st_p.read_text(encoding='utf-8')) if st_p.exists() else {}\n"
@@ -1463,14 +1631,14 @@ def _run_apply_unlocked(
         "    mode = f'ARMED_FLAT_BOOK_WATCHER(active_positions={len(act)})'\n"
         "s1 = subprocess.run(['systemctl', '--user', 'is-active', 'polymarket-alpha124-shadow.service'], env=env, capture_output=True, text=True).stdout.strip()\n"
         "s2 = subprocess.run(['systemctl', '--user', 'is-active', 'polymarket-live-harvester.service'], env=env, capture_output=True, text=True).stdout.strip()\n"
-        "if mode == 'RESTARTED_IMMEDIATELY' and s2 != 'active':\n"
+        "if mode in ('RESTARTED_IMMEDIATELY', 'SKIPPED_NO_HARVESTER_CODE_CHANGE') and s2 != 'active':\n"
         "    raise RuntimeError(f'polymarket-live-harvester.service not active post-restart: {s2}')\n"
         "s3 = subprocess.run(['systemctl', '--user', 'is-active', 'polymarket-recorder.service'], env=env, capture_output=True, text=True).stdout.strip()\n"
         "s4 = subprocess.run(['systemctl', '--user', 'is-active', 'polymarket-cross-venue-shadow.service'], env=env, capture_output=True, text=True).stdout.strip()\n"
         "s5 = subprocess.run(['systemctl', '--user', 'is-active', 'polymarket-full-throttle-sweep.timer'], env=env, capture_output=True, text=True).stdout.strip()\n"
         "s6 = subprocess.run(['systemctl', '--user', 'is-active', 'polymarket-directional-alpha-shadow.service'], env=env, capture_output=True, text=True).stdout.strip()\n"
         "s7 = subprocess.run(['systemctl', '--user', 'is-active', 'polymarket-barbell-shadow-arena.service'], env=env, capture_output=True, text=True).stdout.strip()\n"
-        "print(json.dumps({'harvester_deploy_mode': mode, 'alpha124_shadow': s1, 'live_harvester': s2, 'recorder': s3, 'cross_venue_shadow': s4, 'full_throttle_timer': s5, 'directional_alpha_shadow': s6, 'barbell_shadow_arena': s7, 'changed_units': sorted(changed_units), 'reconciled_dropins': reconciled_dropins, 'harvester_restart_hygiene': restart_hygiene, 'backup': "
+        "print(json.dumps({'harvester_deploy_mode': mode, 'harvester_code_changed': harvester_changed, 'alpha124_code_changed': alpha124_changed, 'alpha124_restarted': alpha124_restarted, 'alpha124_shadow': s1, 'live_harvester': s2, 'recorder': s3, 'cross_venue_shadow': s4, 'full_throttle_timer': s5, 'directional_alpha_shadow': s6, 'barbell_shadow_arena': s7, 'changed_units': sorted(changed_units), 'reconciled_dropins': reconciled_dropins, 'harvester_restart_hygiene': restart_hygiene, 'backup': "
         f"{backup_tar!r}"
         "}))\n"
     )

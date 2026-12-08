@@ -2946,21 +2946,55 @@ def fetch_gamma_markets_by_condition_ids(condition_ids: Sequence[str], *, max_ma
     return out
 
 
+def _kickoff_horizon_tier(gs_ts: float, now_ts: float) -> int:
+    """
+    Deterministic imminent-kickoff priority tier (`PCL-096` `0`-parameter hydration plumbing):
+      - Tier 0 (`<= 18h`): Tonight / overnight APAC, EU morning & West-Coast slates (plus valid post-Set-1 live)
+      - Tier 1 (`18h..36h`): Next-day slates
+      - Tier 2 (`gs_ts <= 0` or `now_ts <= 0`): Unknown kickoff timestamp (preserves synthetic fixture ordering)
+      - Tier 3 (`36h..48h`): Day+2 slates
+      - Tier 4 (`> 48h`): Multi-day-out weekend/NFL slates (never allowed to starve `<= 36h` slates)
+    """
+    if gs_ts <= 0.0 or now_ts <= 0.0:
+        return 2
+    dt_h = (float(gs_ts) - float(now_ts)) / 3600.0
+    if dt_h <= 18.0:
+        return 0
+    if dt_h <= 36.0:
+        return 1
+    if dt_h <= 48.0:
+        return 3
+    return 4
+
+
 def fetch_gamma_sports_alt_trees_and_combat(now_ts: float) -> Dict[str, List[Dict[str, Any]]]:
     """
-    PCL-056/PCL-057 (`T5C` + `T5H`): Fetches bounded tight-book PREGAME alt-spread/total sports game trees
-    (NBA/NFL/NHL/NCAAB, `<= 16` tight full-game lines/event) plus UFC (`tag_slug=ufc`) and
-    Tennis (`tag_slug=tennis`) internal probability trees (`< 120` total markets).
+    PCL-056/PCL-057/PCL-096 (`T5C` + `T5H` + `T6D` + `T7B` + `T8B` + `T8D` + `R0_19..21/26/33`):
+    Fetches bounded tight-book PREGAME alt-spread/total sports game trees (NBA/NHL/NCAAB/CFB/NFL,
+    prioritized by imminent kickoff tier `<=18h -> 18-36h -> >36h` and round-robined across leagues so
+    weekend NFL never starves tonight/tomorrow NBA/NHL/NCAAB), plus UFC (`tag_slug=ufc`) and tradeable
+    imminent-first Tennis (`tag_slug=tennis`) trees.
     """
     alt_trees: List[Dict[str, Any]] = []
     ufc_evs: List[Dict[str, Any]] = []
     tennis_evs: List[Dict[str, Any]] = []
 
-    # 1. High-volume PREGAME pro sports game trees (skip already-started games BEFORE capping at 8;
-    #    supplement generic `games` with dedicated NBA/NFL/NHL/NCAAB queries and balance spreads + totals per event!)
+    # 1. High-volume PREGAME pro sports game trees: query daily leagues (`nba`, `nhl`, `ncaab`, `college-football`,
+    #    `nfl`) before generic `games` so multi-day-out Sunday NFL `volume24hr` never short-circuits at 16 ahead
+    #    of tonight/tomorrow `<= 36h` slates (`PCL-096`).
     seen_alt_eids: Set[str] = set()
-    for _alt_slug, _alt_lim in (("games", 40), ("nba", 16), ("nfl", 16), ("nhl", 16), ("ncaab", 16), ("college-football", 12)):
-        if len(alt_trees) >= 16:
+    staged_alt: List[Tuple[int, str, int, Dict[str, Any]]] = []
+    for _alt_slug, _alt_lim in (
+        ("nba", 16),
+        ("nhl", 16),
+        ("ncaab", 16),
+        ("college-football", 12),
+        ("nfl", 16),
+        ("games", 30),
+    ):
+        if _alt_slug == "games" and sum(1 for t_k, _, _, _ in staged_alt if t_k <= 1) >= 16:
+            break
+        if len(staged_alt) >= 90:
             break
         try:
             res = _http_json(
@@ -2970,7 +3004,7 @@ def fetch_gamma_sports_alt_trees_and_combat(now_ts: float) -> Dict[str, List[Dic
         except Exception:
             continue
         for ev in res if isinstance(res, list) else []:
-            if not isinstance(ev, Mapping) or len(alt_trees) >= 16:
+            if not isinstance(ev, Mapping) or len(staged_alt) >= 90:
                 continue
             eid = str(ev.get("id") or "")
             title = str(ev.get("title") or "")
@@ -2993,6 +3027,7 @@ def fetch_gamma_sports_alt_trees_and_combat(now_ts: float) -> Dict[str, List[Dic
             total_cands: List[Tuple[float, Dict[str, Any]]] = []
             ml_cands: List[Dict[str, Any]] = []
             t7b_cands: List[Tuple[float, Dict[str, Any]]] = []
+            ev_gs_ts: float = 0.0
             _t7b_us_smts = frozenset({
                 "first_half_moneyline", "first_half_spreads", "first_half_totals",
                 "team_totals", "first_half_team_totals",
@@ -3003,6 +3038,8 @@ def fetch_gamma_sports_alt_trees_and_combat(now_ts: float) -> Dict[str, List[Dic
                 gs_m = parse_game_start_ts(m.get("gameStartTime"))
                 if gs_m > 0.0 and (gs_m - float(now_ts)) < 180.0:
                     continue
+                if gs_m > 0.0:
+                    ev_gs_ts = gs_m if ev_gs_ts <= 0.0 else min(ev_gs_ts, gs_m)
                 smt = str(m.get("sportsMarketType") or "").strip().lower()
                 bb, ba = sf(m.get("bestBid"), 0.0), sf(m.get("bestAsk"), 0.0)
                 if smt in _t7b_us_smts:
@@ -3029,6 +3066,8 @@ def fetch_gamma_sports_alt_trees_and_combat(now_ts: float) -> Dict[str, List[Dic
                     total_cands.append((mid_dist, slim_m))
                 elif ckind == "SPREAD":
                     spread_by_team.setdefault(albl, []).append((mid_dist, slim_m))
+            if ev_gs_ts <= 0.0:
+                ev_gs_ts = parse_game_start_ts(ev.get("startTime") or ev.get("gameStartTime"))
             kept_spreads: List[Dict[str, Any]] = []
             if spread_by_team:
                 ranked_teams = sorted(spread_by_team.values(), key=lambda rows_t: -len(rows_t))
@@ -3040,15 +3079,49 @@ def fetch_gamma_sports_alt_trees_and_combat(now_ts: float) -> Dict[str, List[Dic
             kept = kept_spreads + kept_totals + ml_cands[:1]
             if len(kept) >= 4 or len(kept_spreads) >= 3 or len(kept_totals) >= 3 or (ml_cands and (kept_spreads or kept_t7b)):
                 seen_alt_eids.add(eid)
-                alt_trees.append({
-                    "id": eid,
-                    "title": title[:140],
-                    "league": league,
-                    "endDate": ev.get("endDate"),
-                    "negRisk": bool(ev.get("negRisk")),
-                    "markets": kept,
-                    "t7b_submarkets": kept_t7b,
-                })
+                t_tier = _kickoff_horizon_tier(ev_gs_ts, float(now_ts))
+                staged_alt.append((
+                    t_tier,
+                    league,
+                    len(staged_alt),
+                    {
+                        "id": eid,
+                        "title": title[:140],
+                        "league": league,
+                        "endDate": ev.get("endDate"),
+                        "game_start_ts": round(ev_gs_ts, 3) if ev_gs_ts > 0.0 else 0.0,
+                        "negRisk": bool(ev.get("negRisk")),
+                        "markets": kept,
+                        "t7b_submarkets": kept_t7b,
+                    },
+                ))
+
+    # Prioritize imminent kickoff tiers (`<=18h -> 18-36h -> unk -> 36-48h -> >48h`) and round-robin across leagues
+    for tier_k in (0, 1, 2, 3, 4):
+        if len(alt_trees) >= 16:
+            break
+        lg_buckets: Dict[str, List[Dict[str, Any]]] = {}
+        lg_order: List[str] = []
+        for t_k, lg_k, _ord_k, ev_obj in staged_alt:
+            if t_k != tier_k:
+                continue
+            if lg_k not in lg_buckets:
+                lg_buckets[lg_k] = []
+                lg_order.append(lg_k)
+            lg_buckets[lg_k].append(ev_obj)
+        r_idx = 0
+        while len(alt_trees) < 16 and lg_order:
+            progressed = False
+            for lg_k in lg_order:
+                rows_lg = lg_buckets[lg_k]
+                if r_idx < len(rows_lg):
+                    alt_trees.append(rows_lg[r_idx])
+                    progressed = True
+                    if len(alt_trees) >= 16:
+                        break
+            if not progressed:
+                break
+            r_idx += 1
 
     # 2. UFC fight partition trees (`moneyline`, `ufc_go_the_distance`, `ufc_method_of_victory`, `ufc_method_of_finish`)
     #    Omit unused `totals` (round O/U) so 5-round main events never push `ufc_method_of_finish` past `[:10]`.
@@ -3092,20 +3165,27 @@ def fetch_gamma_sports_alt_trees_and_combat(now_ts: float) -> Dict[str, List[Dic
         pass
 
     # 3. Tennis BO3/BO5 match trees (`moneyline` required to exclude tournament futures like Australian Open Winner)
-    #    PCL-091: Keep up to 8 prioritized markets (incl. set handicap & set 2 winner), capture authoritative
-    #    UMA-resolved Set-1 markets (`_resolved_set1_markets`) for `T8D` post-Set-1 parity, and retain single-ML
-    #    Challenger/ATP matches (`len(kept) >= 1`) for `T8B` Kalshi Tennis oracle (`0` extra HTTP calls).
+    #    PCL-091 + PCL-096: Keep up to 8 prioritized markets (incl. set handicap & set 2 winner), capture authoritative
+    #    UMA-resolved Set-1 markets (`_resolved_set1_markets`) for `T8D` post-Set-1 parity, retain pre-match single-ML
+    #    Challenger/ATP matches (`len(kept) >= 1`) for `T8B`, drop un-tradeable `_is_inplay` events lacking both
+    #    resolved Set-1 and a derivative leg, and sort by imminent kickoff tier (`<=18h -> 18-36h -> >36h`) so
+    #    tonight's APAC/EU Challenger slates are never pushed past `[:16]` (`0` extra HTTP calls).
     _tennis_smts = frozenset({
         "moneyline", "tennis_first_set_winner", "tennis_set_winner",
         "tennis_set_totals", "tennis_set_handicap", "totals", "spreads",
     })
     try:
         res = _http_json(
-            "https://gamma-api.polymarket.com/events?active=true&closed=false&tag_slug=tennis&limit=18&order=volume24hr&ascending=false",
+            "https://gamma-api.polymarket.com/events?active=true&closed=false&tag_slug=tennis&limit=32&order=volume24hr&ascending=false",
             timeout=9.0,
         )
+        staged_tennis: List[Tuple[int, int, int, Dict[str, Any]]] = []
         for ev in res if isinstance(res, list) else []:
             if not isinstance(ev, Mapping) or not ev.get("id"):
+                continue
+            title_t = str(ev.get("title") or "").strip()
+            tl_t = title_t.lower()
+            if "doubles" in tl_t or "mixed" in tl_t or "/" in title_t:
                 continue
             raw_t_mkts = [m for m in (ev.get("markets") or []) if isinstance(m, Mapping)]
             resolved_set1: List[Dict[str, Any]] = []
@@ -3113,7 +3193,13 @@ def fetch_gamma_sports_alt_trees_and_combat(now_ts: float) -> Dict[str, List[Dic
                 smt_r = str(m_r.get("sportsMarketType") or "").strip().lower()
                 ql_r = str(m_r.get("question") or "").lower()
                 if (
-                    (smt_r == "tennis_first_set_winner" or "set 1" in ql_r or "1st set" in ql_r)
+                    (
+                        smt_r == "tennis_first_set_winner"
+                        or (
+                            ("set 1" in ql_r or "1st set" in ql_r)
+                            and not any(bad_k in ql_r for bad_k in ("total", "games", "o/u", "handicap", "spread"))
+                        )
+                    )
                     and str(m_r.get("umaResolutionStatus") or "").strip().lower() == "resolved"
                     and len(resolved_set1) < 2
                 ):
@@ -3127,6 +3213,7 @@ def fetch_gamma_sports_alt_trees_and_combat(now_ts: float) -> Dict[str, List[Dic
             if ml_t is None:
                 continue
             ml_gs_t = parse_game_start_ts(ml_t.get("gameStartTime") or ev.get("startTime") or ev.get("gameStartTime"))
+            is_inplay_t = bool(ml_gs_t > 0.0 and (ml_gs_t - float(now_ts)) < 120.0)
             def _t_prio(m_obj: Mapping[str, Any]) -> Tuple[int, int]:
                 smt_t = str(m_obj.get("sportsMarketType") or "").strip().lower()
                 ql_t = str(m_obj.get("question") or "").lower()
@@ -3143,17 +3230,31 @@ def fetch_gamma_sports_alt_trees_and_combat(now_ts: float) -> Dict[str, List[Dic
                 if str(m.get("sportsMarketType") or "").strip().lower() in _tennis_smts
                 or any(k in str(m.get("question") or "").lower() for k in ("set 1", "1st set", "set 2", "2nd set", "total sets", "set handicap", "set spread"))
             ][:8]
+            # PCL-096: Already-started tennis matches without an authoritative UMA-resolved Set-1 AND a derivative
+            # leg are rejected by all tennis tracks (`T5H`, `T8B`, `T8D`, `R0_33`); skip them so they never squat slots.
+            if is_inplay_t and (not resolved_set1 or len(kept) < 2):
+                continue
             if len(kept) >= 1:
-                tennis_evs.append({
-                    "id": str(ev["id"]),
-                    "title": str(ev.get("title") or "")[:140],
-                    "endDate": ev.get("endDate"),
-                    "startTime": ev.get("startTime") or ev.get("gameStartTime"),
-                    "negRisk": bool(ev.get("negRisk")),
-                    "_is_inplay": bool(ml_gs_t > 0.0 and (ml_gs_t - float(now_ts)) < 120.0),
-                    "_resolved_set1_markets": resolved_set1,
-                    "markets": kept,
-                })
+                t_tier = 0 if is_inplay_t else _kickoff_horizon_tier(ml_gs_t, float(now_ts))
+                is_single_ml_only = 0 if len(kept) >= 2 else 1
+                staged_tennis.append((
+                    t_tier,
+                    is_single_ml_only,
+                    len(staged_tennis),
+                    {
+                        "id": str(ev["id"]),
+                        "title": str(ev.get("title") or "")[:140],
+                        "endDate": ev.get("endDate"),
+                        "startTime": ev.get("startTime") or ev.get("gameStartTime"),
+                        "game_start_ts": round(ml_gs_t, 3) if ml_gs_t > 0.0 else 0.0,
+                        "negRisk": bool(ev.get("negRisk")),
+                        "_is_inplay": is_inplay_t,
+                        "_resolved_set1_markets": resolved_set1,
+                        "markets": kept,
+                    },
+                ))
+        staged_tennis.sort(key=lambda row_t: (row_t[0], row_t[1], row_t[2]))
+        tennis_evs = [row_t[3] for row_t in staged_tennis]
     except Exception:
         pass
 
@@ -4680,7 +4781,8 @@ def fetch_gamma_sports_player_prop_markets(
         if not wanted_keys:
             return []
 
-    out: List[Dict[str, Any]] = []
+    cap_mkts = max(1, int(max_markets))
+    per_smt_rows: List[List[Tuple[int, Dict[str, Any]]]] = []
     seen: Set[str] = set()
     for league, tag_id, smt, st_code in (
         ("NBA", 745, "points", "PTS"),
@@ -4690,8 +4792,6 @@ def fetch_gamma_sports_player_prop_markets(
         ("NFL", 450, "passing_yards", "PASS_YDS"),
         ("NFL", 450, "receiving_yards", "REC_YDS"),
     ):
-        if len(out) >= max(1, int(max_markets)):
-            break
         if wanted_keys is not None and not any(k[0] == league and k[2] == st_code for k in wanted_keys):
             continue
         url = (
@@ -4704,11 +4804,11 @@ def fetch_gamma_sports_player_prop_markets(
             continue
         if not isinstance(res, list):
             continue
-        # PCL-094 (`R0_35` Multi-Rung Prop Ladder Retention, `0` extra HTTP calls):
-        # Parse all valid pregame prop rows in `res` once so we retain BOTH Kalshi-matched lines (`T5B`/`T7C`)
-        # AND any multi-threshold Gamma player-prop ladder (`>= 2` distinct `ou_ln` rungs for the same
-        # `(league, event_id, player_norm, stat_type)`) required by `R0_35_PLAYER_PROP_MILESTONE_MONOTONICITY_BOX`.
-        staged_rows: List[Tuple[str, str, str, str, str, float, Mapping[str, Any]]] = []
+        # PCL-094 + PCL-096 (`R0_35` Multi-Rung Prop Ladder Retention + Imminent Kickoff Priority, `0` extra HTTP calls):
+        # Parse all valid pregame prop rows in `res` once, sort by imminent kickoff tier (`<=18h -> 18-36h -> >36h`)
+        # before selecting `R0_35` multi-threshold ladders, and interleave tier-first across stat types so multi-day-out
+        # weekend NFL props never crowd out tonight/tomorrow `<= 36h` NBA/NFL props!
+        staged_rows: List[Tuple[int, int, str, str, str, str, str, float, Mapping[str, Any]]] = []
         ladder_lines: Dict[Tuple[str, str, str, str, str], Set[float]] = {}
         for m in res:
             if not isinstance(m, Mapping) or m.get("closed") or m.get("acceptingOrders") is False:
@@ -4729,12 +4829,15 @@ def fetch_gamma_sports_player_prop_markets(
             ev0 = evs[0] if evs and isinstance(evs[0], Mapping) else {}
             ev_id = str(ev0.get("id") or mid)
             ln_r = round(ou_ln, 2)
-            staged_rows.append((mid, ev_id, p_norm, st_type, out_style, ln_r, m))
+            t_tier = _kickoff_horizon_tier(gs_ts, float(now_ts))
+            staged_rows.append((t_tier, len(staged_rows), mid, ev_id, p_norm, st_type, out_style, ln_r, m))
             if ev0.get("id"):
                 ladder_lines.setdefault((league, ev_id, p_norm, st_type, out_style), set()).add(ln_r)
-        max_r0_only_per_smt = max(16, int(max_markets) // 5)
+        staged_rows.sort(key=lambda r_p: (r_p[0], r_p[1]))
+        max_r0_only_per_smt = max(16, cap_mkts // 5)
         r0_only_added = 0
-        for mid, ev_id, p_norm, st_type, out_style, ln_r, m in staged_rows:
+        smt_kept: List[Tuple[int, Dict[str, Any]]] = []
+        for t_tier, _ord_p, mid, ev_id, p_norm, st_type, out_style, ln_r, m in staged_rows:
             if mid in seen:
                 continue
             is_kalshi_match = wanted_keys is None or (league, p_norm, st_type, ln_r) in wanted_keys
@@ -4747,10 +4850,32 @@ def fetch_gamma_sports_player_prop_markets(
             sm = _slim_gamma_market(m)
             sm["_event_id"] = ev_id
             sm["_league_hint"] = league
-            out.append(sm)
-            if len(out) >= max(1, int(max_markets)):
-                break
+            smt_kept.append((t_tier, sm))
+        if smt_kept:
+            per_smt_rows.append(smt_kept)
         del res
+
+    out: List[Dict[str, Any]] = []
+    for tier_k in (0, 1, 2, 3, 4):
+        if len(out) >= cap_mkts:
+            break
+        tier_buckets: List[List[Dict[str, Any]]] = []
+        for rows_s in per_smt_rows:
+            b_tier = [sm for t_row, sm in rows_s if t_row == tier_k]
+            if b_tier:
+                tier_buckets.append(b_tier)
+        r_idx = 0
+        while len(out) < cap_mkts and tier_buckets:
+            progressed = False
+            for b_s in tier_buckets:
+                if r_idx < len(b_s):
+                    out.append(b_s[r_idx])
+                    progressed = True
+                    if len(out) >= cap_mkts:
+                        break
+            if not progressed:
+                break
+            r_idx += 1
     return out
 
 
@@ -6027,28 +6152,38 @@ def _interleave_markets_by_type(
     markets: Sequence[Mapping[str, Any]],
     *,
     type_field: str = "sportsMarketType",
+    now_ts: float = 0.0,
 ) -> List[Mapping[str, Any]]:
-    """Round-robin interleaves markets across `type_field` buckets so early feeds never starve later ones."""
-    buckets: Dict[str, List[Mapping[str, Any]]] = {}
-    order: List[str] = []
-    for m in markets:
-        k = str(m.get(type_field) or "").strip().lower()
-        if k not in buckets:
-            buckets[k] = []
-            order.append(k)
-        buckets[k].append(m)
+    """
+    Round-robin interleaves markets across `type_field` buckets so early feeds never starve later ones.
+    When `now_ts > 0`, drains imminent kickoff tiers (`<=18h -> 18-36h -> unk -> 36-48h -> >48h`) first.
+    """
+    tiers: Tuple[int, ...] = (0, 1, 2, 3, 4) if float(now_ts) > 0.0 else (0,)
     out: List[Mapping[str, Any]] = []
-    idx = 0
-    while True:
-        added = False
-        for k in order:
-            b = buckets[k]
-            if idx < len(b):
-                out.append(b[idx])
-                added = True
-        if not added:
-            break
-        idx += 1
+    for tier_k in tiers:
+        buckets: Dict[str, List[Mapping[str, Any]]] = {}
+        order: List[str] = []
+        for m in markets:
+            if float(now_ts) > 0.0:
+                gs_m = parse_game_start_ts(m.get("gameStartTime"))
+                if _kickoff_horizon_tier(gs_m, float(now_ts)) != tier_k:
+                    continue
+            k = str(m.get(type_field) or "").strip().lower()
+            if k not in buckets:
+                buckets[k] = []
+                order.append(k)
+            buckets[k].append(m)
+        idx = 0
+        while order:
+            added = False
+            for k in order:
+                b = buckets[k]
+                if idx < len(b):
+                    out.append(b[idx])
+                    added = True
+            if not added:
+                break
+            idx += 1
     return out
 
 
@@ -17205,7 +17340,11 @@ class BarbellShadowArena:
                 if isinstance(q.get("hedge_leg"), Mapping) and q["hedge_leg"].get("token_id"):
                     toks_needed.append(str(q["hedge_leg"]["token_id"]))
 
-        for m in disputed_markets[:20] + newest_markets[:20]:
+        _disputed_active = not (
+            self._is_track_paused("S4A_DISPUTED_COMPLETE_SET_MERGE")
+            and self._is_track_paused("T3B_P4_PREMATURE_UMA_PANIC")
+        )
+        for m in (disputed_markets[:20] if _disputed_active else []) + newest_markets[:20]:
             yt, nt = extract_yes_no_tokens(m)
             if yt and nt:
                 toks_needed.extend([yt, nt])
@@ -17254,10 +17393,18 @@ class BarbellShadowArena:
             if yt and nt:
                 crypto_toks.extend([yt, nt])
         weather_toks: List[str] = []
-        for m in weather_markets:
-            yt, nt = extract_yes_no_tokens(m)
-            if yt and nt:
-                weather_toks.extend([yt, nt])
+        _us_wx_active = not (
+            self._is_track_paused("T3A_HRRR_WEATHER_NO")
+            and self._is_track_paused("T4H_KALSHI_ORACLE_LAG")
+            and self._is_subengine_paused("KALSHI_WEATHER_0FEE_MAKER")
+            and self._is_subengine_paused("KALSHI_WEATHER_ORACLE_MAKER")
+            and self._is_subengine_paused("KALSHI_WEATHER_ORACLE_TAKER")
+        )
+        if _us_wx_active:
+            for m in weather_markets:
+                yt, nt = extract_yes_no_tokens(m)
+                if yt and nt:
+                    weather_toks.extend([yt, nt])
         ladder_events = list(self._ladder_cache[1])
         ladder_toks: List[str] = []
         for lev in ladder_events:
@@ -17299,8 +17446,9 @@ class BarbellShadowArena:
             if yt and nt:
                 crypto_bar_toks.extend([yt, nt])
         prop_markets = list(self._prop_mkts_cache[1])
+        _interleaved_props = _interleave_markets_by_type(prop_markets, now_ts=now_ts)
         prop_toks: List[str] = []
-        for m in _interleave_markets_by_type(prop_markets)[:90]:
+        for m in _interleaved_props[:90]:
             yt, nt = extract_yes_no_tokens(m)
             if yt and nt:
                 prop_toks.extend([yt, nt])
@@ -17403,15 +17551,24 @@ class BarbellShadowArena:
                     t7d_toks.extend([yt, nt])
         t7e_snap = self._t7e_ev_cache[1]
         t7e_toks: List[str] = []
-        for m_u in list(t7e_snap.get("updown_markets") or [])[:12]:
-            yt, nt = extract_yes_no_tokens(m_u)
-            if yt and nt:
-                t7e_toks.extend([yt, nt])
-        for ev_cp in list(t7e_snap.get("crypto_partitions") or [])[:6]:
-            for m in (ev_cp.get("markets") or [])[:14]:
-                yt, nt = extract_yes_no_tokens(m)
+        if not (
+            self._is_subengine_paused("UPDOWN_INTRADAY_BS_DRIFT")
+            or self._is_track_paused("T7E_CRYPTO_UPDOWN_INTRADAY_DRIFT_AND_PARTITION_RV")
+        ):
+            for m_u in list(t7e_snap.get("updown_markets") or [])[:12]:
+                yt, nt = extract_yes_no_tokens(m_u)
                 if yt and nt:
                     t7e_toks.extend([yt, nt])
+        if not (
+            self._is_track_paused("T7E_CRYPTO_UPDOWN_INTRADAY_DRIFT_AND_PARTITION_RV")
+            and self._is_track_paused("R0_13_NEGRISK_EXHAUSTIVE_ALL_YES_COMPLETE_SET")
+            and self._is_track_paused("R0_14_NEGRISK_TWO_LEG_NO_MUTUAL_EXCLUSION_BOX")
+        ):
+            for ev_cp in list(t7e_snap.get("crypto_partitions") or [])[:6]:
+                for m in (ev_cp.get("markets") or [])[:14]:
+                    yt, nt = extract_yes_no_tokens(m)
+                    if yt and nt:
+                        t7e_toks.extend([yt, nt])
         partition_toks: List[str] = []
         for p_ev in list(top_events) + list(flb_events) + list(quake_events):
             if len(partition_toks) >= 180:
@@ -17435,7 +17592,7 @@ class BarbellShadowArena:
                 if yt and nt:
                     ufc_toks.extend([yt, nt])
         tennis_toks: List[str] = []
-        for ev_t in list(sports_tree_snap.get("tennis") or [])[:12]:
+        for ev_t in list(sports_tree_snap.get("tennis") or [])[:16]:
             for m in (ev_t.get("markets") or [])[:8]:
                 yt, nt = extract_yes_no_tokens(m)
                 if yt and nt:
@@ -17478,6 +17635,9 @@ class BarbellShadowArena:
             + eq_toks[:100]
             + alt_toks[:100]
             + esports_toks[:220]
+            + ufc_toks[:64]
+            + tennis_toks[:128]
+            + movie_toks[:80]
             + crypto_lad_toks[:150]
             + crypto_bar_toks[:80]
             + eq_lad_toks[:70]
@@ -17487,17 +17647,14 @@ class BarbellShadowArena:
             + closing_toks[:70]
             + ornn_toks[:100]
             + macro_toks[:90]
-            + alt_tree_toks[:260]
-            + soccer_tree_toks[:440]
+            + alt_tree_toks[:230]
+            + soccer_tree_toks[:400]
             + hit_bar_toks[:160]
             + t7d_toks[:160]
             + t7e_toks[:160]
             + partition_toks[:180]
-            + ufc_toks[:64]
-            + tennis_toks[:128]
             + quake_toks[:40]
             + sm_toks[:80]
-            + movie_toks[:80]
         ))[:2950]
 
         self._check_coop_stop(should_stop)
@@ -17687,10 +17844,13 @@ class BarbellShadowArena:
         ]
         _fast_eq = list(equity_ladder_markets)[:30] + list(equity_markets)[:40]
         _fast_metar = list(metar_weather_markets)[:50]
+        _fast_matched_sport_evs = [ev for _g, ev in matched_pairs][:16]
+        # Sum of slices = 88+68+40+36+44+80+76+40+36+36+32+24 = 600 exact ceiling (zero tail truncation!)
         _fast_toks = list(dict.fromkeys(
-            crypto_lad_toks[:120] + crypto_toks[:100] + crypto_bar_toks[:60]
-            + eq_lad_toks[:50] + eq_toks[:60] + metar_wx_toks[:100]
-            + esports_toks[:100] + macro_toks[:50]
+            crypto_lad_toks[:88] + crypto_toks[:68] + crypto_bar_toks[:40]
+            + eq_lad_toks[:36] + eq_toks[:44] + metar_wx_toks[:80]
+            + esports_toks[:76] + sports_toks[:40] + prop_toks[:36]
+            + macro_toks[:36] + tennis_toks[:32] + ufc_toks[:24]
         ))[:600]
         self._last_live_refresh_ctx = {
             "saved_ts": eval_ts,
@@ -17702,9 +17862,9 @@ class BarbellShadowArena:
             "esports_events": list(esports_events)[:12],
             "ufc_events": list(sports_tree_snap.get("ufc") or [])[:4],
             "tennis_events": list(sports_tree_snap.get("tennis") or [])[:6],
-            "macro_events": list(macro_events)[:8],
-            "sport_evs": list(sports_events)[:16],
-            "prop_markets": list(prop_markets)[:40],
+            "macro_events": list(macro_prio)[:8],
+            "sport_evs": _fast_matched_sport_evs if _fast_matched_sport_evs else list(sports_events)[:16],
+            "prop_markets": list(_interleaved_props)[:40],
             "t5j_events": list(flb_events)[:10] + list(ladder_events)[:8],
         }
         if len(self._delay_cache) > 128:
