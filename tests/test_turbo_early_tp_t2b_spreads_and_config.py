@@ -914,11 +914,11 @@ class TestTurboEarlyProfitTakingAndConfig(unittest.TestCase):
                     mf_r, _ = resolve_non_r0_macro_factor_direction(r)
                     self.assertTrue(mf_r.startswith("SPORTS:NHL:"), f"Bad T5B spread/total factor: {mf_r}")
 
-        # 5. Faster Early TP trigger (`28%` ROI / `6c` gain) under updated Turbo disk config
+        # 5. Faster Early TP trigger (`20%` ROI / `4c` gain) under updated PCL-111 disk config
         disk_cfg = json.loads((REPO_ROOT / "config" / "polymarket_strategy_and_risk.json").read_text(encoding="utf-8"))
         rb = disk_cfg["riskless_boxes"]
-        self.assertAlmostEqual(rb["graduated_early_tp_min_roi"], 0.28, places=3)
-        self.assertAlmostEqual(rb["graduated_early_tp_min_gain_px"], 0.06, places=3)
+        self.assertAlmostEqual(rb["graduated_early_tp_min_roi"], 0.20, places=3)
+        self.assertAlmostEqual(rb["graduated_early_tp_min_gain_px"], 0.04, places=3)
         hit_28 = evaluate_early_tp_trigger(
             entry_px=0.20, live_bid=0.265, live_ask=0.28, p_side_model=0.35,
             min_roi=rb["graduated_early_tp_min_roi"], min_gain_px=rb["graduated_early_tp_min_gain_px"],
@@ -1027,8 +1027,8 @@ class TestTurboEarlyProfitTakingAndConfig(unittest.TestCase):
         disk_cfg = json.loads((REPO_ROOT / "config" / "polymarket_strategy_and_risk.json").read_text(encoding="utf-8"))
         rb = disk_cfg["riskless_boxes"]
         self.assertAlmostEqual(rb["barbell_crypto_convex_max_tte_days"], 7.5, places=2)
-        self.assertAlmostEqual(rb["non_r0_max_per_factor_direction_usd"], 15.0, places=2)  # PCL-106 (was 38.0 in PCL-102)
-        self.assertAlmostEqual(rb["non_r0_max_per_factor_direction_nav_pct"], 0.100, places=3)  # PCL-106 (was 0.220 in PCL-102)
+        self.assertAlmostEqual(rb["non_r0_max_per_factor_direction_usd"], 24.0, places=2)  # PCL-111 (was 15.0 in PCL-106)
+        self.assertAlmostEqual(rb["non_r0_max_per_factor_direction_nav_pct"], 0.140, places=3)  # PCL-111 (was 0.100 in PCL-106)
         ok_env2, vio2 = PermissionGate().inspect_config_envelope(DEFAULT_HOLISTIC_CONFIG, disk_cfg)
         self.assertTrue(ok_env2, f"PermissionGate rejected PCL-068 config: {vio2}")
 
