@@ -206,17 +206,17 @@ class TestPCL072S2NR3HardeningAndWeatherCap(unittest.TestCase):
         self.assertFalse(rb["enable_s2_negrisk_presplit_yes_live"])
         self.assertEqual(rb["graduated_max_weather_positions_per_city_day"], 1)
         self.assertAlmostEqual(rb["barbell_t5b_weather_max_nav_pct"], 0.035, places=4)
-        self.assertEqual(rb["barbell_t5b_max_resting_quotes"], 8)
+        self.assertEqual(rb["barbell_t5b_max_resting_quotes"], 14)  # PCL-102 (was 8)
         ov = rb["barbell_track_nav_pct_overrides"]
-        self.assertAlmostEqual(ov["T5B_KALSHI_MACRO_AND_MAKER_ORACLE"], 0.068, places=4)
-        self.assertAlmostEqual(ov["T4G_ESPORTS_BO3_MATH_RV"], 0.068, places=4)
+        self.assertAlmostEqual(ov["T5B_KALSHI_MACRO_AND_MAKER_ORACLE"], 0.135, places=4)  # PCL-102 (was 0.068)
+        self.assertAlmostEqual(ov["T4G_ESPORTS_BO3_MATH_RV"], 0.115, places=4)  # PCL-102 (was 0.068)
         self.assertAlmostEqual(ov["T5H_ESPORTS_POSTMAP1_AND_COMBAT_TREES"], 0.030, places=4)
         self.assertAlmostEqual(rb["barbell_t5b_sports_max_nav_pct"], 0.030, places=4)
         self.assertAlmostEqual(rb["barbell_t5b_macro_max_nav_pct"], 0.030, places=4)
         self.assertAlmostEqual(rb["barbell_t5b_props_max_nav_pct"], 0.030, places=4)
         for k, v in ov.items():
             self.assertGreaterEqual(v, 0.005, k)
-            self.assertLessEqual(v, 0.075, k)
+            self.assertLessEqual(v, 0.150, k)  # D-007 15.0% single-event ceiling (PCL-102)
         ok_env, vio = PermissionGate().inspect_config_envelope(DEFAULT_HOLISTIC_CONFIG, disk_cfg)
         self.assertTrue(ok_env, f"PermissionGate rejected PCL-072 config: {vio}")
 

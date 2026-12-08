@@ -98,6 +98,9 @@ from src.directional_alpha.barbell_shadow_strategies import (  # noqa: E402
     evaluate_t5g_barrier_vs_expiry_reflection_rv,
     evaluate_t5h_esports_postmap1_and_combat_trees,
     evaluate_t5i_negrisk_elimination_spillover,
+    _T4D_ALLOWED_LOW_FEE_TYPES,
+    _T4D_SUBJECTIVE_BLOCK_WORDS,
+    is_t5j_hyp012r_fundamental_excluded,
     evaluate_t5j_zero_fee_upspike_fade_and_polarity,
     compute_btc_polymarket_vol_ratio,
     evaluate_t6a_soccer_dixon_coles_tree_rv,
@@ -2090,18 +2093,26 @@ def fetch_gamma_esports_bo3_events(
     *,
     max_events: int = 15,
     include_inplay_max: int = 0,
+    pinned_market_ids: Optional[FrozenSet[str]] = None,
 ) -> List[Dict[str, Any]]:
     """
-    PCL-050 / PCL-069 / PCL-070: Fetches active high-volume Polymarket Esports BO3 & BO5 events
+    PCL-050 / PCL-069 / PCL-070 / PCL-099: Fetches active high-volume Polymarket Esports BO3 & BO5 events
     (`tag_slug=esports`, `limit=40`).
       - Keeps up to `max_events` pre-match BO3/BO5 events (`(ml_gs_ts - now_ts) >= 120s`) for `T4G`
         and `T5B` Kalshi Esports.
       - When `include_inplay_max > 0`, ALSO collects up to `include_inplay_max` already-started
         in-play BO3 events (tagged `"_is_inplay": True`) so `T5H_ESPORTS_POSTMAP1_AND_COMBAT_TREES`
         receives live Post-Map-1 series without consuming pregame `T4G` slots!
+      - When `pinned_market_ids` is provided (active live-harvester open positions), retains any
+        matching open event even past `max_events`/`include_inplay_max` or `_ml_done`/`_m2_done`
+        (tagging late in-play overflow with `"_pinned_fair_prob_only": True`) so `T5B` Bellman
+        exit fair-probs stay live without consuming discovery slots.
     """
     pregame_out: List[Dict[str, Any]] = []
     inplay_out: List[Dict[str, Any]] = []
+    pinned_out: List[Dict[str, Any]] = []
+    _pinned_set: FrozenSet[str] = frozenset(str(x) for x in (pinned_market_ids or ()) if str(x))
+    _pinned_seen: Set[str] = set()
     max_pre = max(1, int(max_events))
     max_inplay = max(0, int(include_inplay_max))
     fetch_lim = max(50 if max_inplay > 0 else 40, max_pre + max_inplay)
@@ -2117,7 +2128,11 @@ def fetch_gamma_esports_bo3_events(
     for ev in res:
         if not isinstance(ev, Mapping):
             continue
-        if len(pregame_out) >= max_pre and len(inplay_out) >= max_inplay:
+        if (
+            len(pregame_out) >= max_pre
+            and len(inplay_out) >= max_inplay
+            and (not _pinned_set or _pinned_set.issubset(_pinned_seen))
+        ):
             break
         eid = str(ev.get("id") or "")
         title = str(ev.get("title") or "")
@@ -2172,7 +2187,9 @@ def fetch_gamma_esports_bo3_events(
         if ml_gs_ts <= 0.0:
             ml_gs_ts = parse_game_start_ts(ev.get("startTime") or ev.get("gameStartTime"))
         is_inplay = bool(ml_gs_ts > 0.0 and (ml_gs_ts - float(now_ts)) < 120.0)
-        if not (any(str(x.get("sportsMarketType") or "").lower() == "moneyline" for x in kept) and len(kept) >= 2):
+        _ev_pinned = {str(x.get("id") or "") for x in kept if _pinned_set and str(x.get("id") or "") in _pinned_set}
+        _has_ml_kept = any(str(x.get("sportsMarketType") or "").lower() == "moneyline" for x in kept)
+        if not (_has_ml_kept and (len(kept) >= 2 or _ev_pinned)):
             continue
         rec_ev = {
             "id": eid,
@@ -2189,6 +2206,7 @@ def fetch_gamma_esports_bo3_events(
         if is_inplay:
             # PCL-071 / PCL-074: Filter out ALREADY-FINISHED / SETTLED in-play BO3/BO5 matches
             # BEFORE consuming `include_inplay_max` slots so live active Map-1/Map-2/BO5 series ALWAYS reach `T5H` & `T7A`!
+            _added_ip = False
             if (is_bo3 or is_bo5) and len(inplay_out) < max_inplay:
                 _ml_m_ip = next((x for x in kept if str(x.get("sportsMarketType") or "").lower() == "moneyline"), None)
                 _m2_m_ip = next((x for x in kept if str(x.get("sportsMarketType") or "").lower() == "child_moneyline" and any(k in str(x.get("question") or "").lower() for k in ("map 2", "game 2"))), None)
@@ -2198,10 +2216,21 @@ def fetch_gamma_esports_bo3_events(
                 _m2_done = is_bo3 and _m2_p_ip is not None and (_m2_p_ip >= 0.96 or _m2_p_ip <= 0.04)
                 if (not _ml_done) and (not _m2_done):
                     inplay_out.append(rec_ev)
+                    _added_ip = True
+            if _ev_pinned:
+                _pinned_seen.update(_ev_pinned)
+                if not _added_ip:
+                    rec_ev["_pinned_fair_prob_only"] = True
+                    pinned_out.append(rec_ev)
         else:
             if len(pregame_out) < max_pre:
                 pregame_out.append(rec_ev)
-    return pregame_out + inplay_out
+                if _ev_pinned:
+                    _pinned_seen.update(_ev_pinned)
+            elif _ev_pinned:
+                _pinned_seen.update(_ev_pinned)
+                pinned_out.append(rec_ev)
+    return pregame_out + inplay_out + pinned_out
 
 
 # ---------------------------------------------------------------------------
@@ -6337,6 +6366,282 @@ def _esports_game_family_matches(k_game: str, ev_title: str, q_txt: str) -> bool
 # Stateful Wave B Barbell Shadow Arena Engine
 # ---------------------------------------------------------------------------
 
+def _pin_markets_by_ids(
+    items: Sequence[Mapping[str, Any]],
+    cap: int,
+    pinned_mids: FrozenSet[str],
+) -> List[Mapping[str, Any]]:
+    """PCL-099: Keep active live-position markets ahead of slice `cap` (preserving order & zero duplicates)."""
+    lim = max(0, int(cap))
+    if not pinned_mids:
+        return list(items)[:lim]
+    pinned: List[Mapping[str, Any]] = []
+    rest: List[Mapping[str, Any]] = []
+    seen: Set[str] = set()
+    for m in items:
+        if not isinstance(m, Mapping):
+            continue
+        mid = str(m.get("id") or "")
+        if mid:
+            if mid in seen:
+                continue
+            seen.add(mid)
+        if mid and mid in pinned_mids:
+            pinned.append(m)
+        else:
+            rest.append(m)
+    rem = max(0, lim - len(pinned))
+    return pinned + rest[:rem]
+
+
+def _pin_events_by_market_ids(
+    events: Sequence[Mapping[str, Any]],
+    cap: int,
+    pinned_mids: FrozenSet[str],
+) -> List[Mapping[str, Any]]:
+    """PCL-099: Keep events containing any active live-position `market_id` ahead of slice `cap`."""
+    lim = max(0, int(cap))
+    if not pinned_mids:
+        return list(events)[:lim]
+    pinned: List[Mapping[str, Any]] = []
+    rest: List[Mapping[str, Any]] = []
+    seen: Set[str] = set()
+    for ev in events:
+        if not isinstance(ev, Mapping):
+            continue
+        eid = str(ev.get("id") or "")
+        if eid:
+            if eid in seen:
+                continue
+            seen.add(eid)
+        has_pin = any(
+            isinstance(m, Mapping) and str(m.get("id") or "") in pinned_mids
+            for m in (ev.get("markets") or ())
+        )
+        if has_pin:
+            pinned.append(ev)
+        else:
+            rest.append(ev)
+    rem = max(0, lim - len(pinned))
+    return pinned + rest[:rem]
+
+
+def _collect_pinned_market_tokens(
+    *,
+    markets: Sequence[Mapping[str, Any]] = (),
+    events: Sequence[Mapping[str, Any]] = (),
+    pinned_mids: FrozenSet[str] = frozenset(),
+    extra_tokens: Sequence[str] = (),
+    max_tokens: int = 128,
+    include_event_siblings: bool = False,
+) -> List[str]:
+    """
+    PCL-099 / PCL-101: Extract unique YES+NO CLOB token pairs for active live open & quoted `market_id`s.
+    When `include_event_siblings=True`, also prioritizes matched-event `moneyline` / `child_moneyline`
+    (then bounded sibling markets) so event-math models like `T4G`/`T5H`/`T5J` stay pricing-ready on fast ticks.
+    """
+    out: List[str] = []
+    seen: Set[str] = set()
+    sibling_ev_mkts: List[Mapping[str, Any]] = []
+
+    def _add(tv: str) -> None:
+        if tv and tv not in seen and len(out) < max_tokens:
+            seen.add(tv)
+            out.append(tv)
+
+    if pinned_mids:
+        for m in markets:
+            if isinstance(m, Mapping) and str(m.get("id") or "") in pinned_mids:
+                yt, nt = extract_yes_no_tokens(m)
+                _add(yt)
+                _add(nt)
+        for ev in events:
+            if not isinstance(ev, Mapping):
+                continue
+            ev_mkts = [m for m in (ev.get("markets") or ()) if isinstance(m, Mapping)]
+            ev_has_pin = False
+            for m in ev_mkts:
+                if str(m.get("id") or "") in pinned_mids:
+                    ev_has_pin = True
+                    yt, nt = extract_yes_no_tokens(m)
+                    _add(yt)
+                    _add(nt)
+            if include_event_siblings and ev_has_pin:
+                pri_sibs = [
+                    m for m in ev_mkts
+                    if str(m.get("id") or "") not in pinned_mids
+                    and str(m.get("sportsMarketType") or "").strip().lower() in ("moneyline", "child_moneyline")
+                ]
+                other_sibs = [
+                    m for m in ev_mkts
+                    if str(m.get("id") or "") not in pinned_mids
+                    and str(m.get("sportsMarketType") or "").strip().lower() not in ("moneyline", "child_moneyline")
+                ]
+                sibling_ev_mkts.extend((pri_sibs + other_sibs)[:10])
+    for tv in extra_tokens:
+        _add(str(tv or "").strip())
+    for m in sibling_ev_mkts:
+        yt, nt = extract_yes_no_tokens(m)
+        _add(yt)
+        _add(nt)
+    return out
+
+
+def _compute_t5j_behavioral_view(
+    *,
+    market_id: str,
+    question: str,
+    yes_book: L2BookSnapshot,
+    no_book: L2BookSnapshot,
+    volume_usd: float,
+    tte_days: float,
+    fees_enabled: Optional[bool],
+    fee_type: Optional[str],
+    uma_status: str = "",
+    neg_risk_augmented: bool = False,
+    event_market_count: int = 1,
+    event_yes_mid_sum: float = 1.0,
+    spike_delta_4h: Optional[float] = None,
+    dp5m_yes: Optional[float] = None,
+    max_tte_days: float = 30.0,
+) -> Optional[Tuple[str, str, float, float]]:
+    """
+    PCL-103: Self-contained `DEPLOY_MANIFEST`-atomic behavioral T5J fair-view helper (`HYP-012R`,
+    `HYP-007R`, `HYP-018`) matching `evaluate_t5j_zero_fee_upspike_fade_and_polarity` 1:1 for continuous
+    Bellman `p_curr` refresh on non-entry cycles.
+    """
+    mid_s = str(market_id or "")
+    ql = str(question or "").lower()
+    if not mid_s or mid_s in FROZEN_KMIA_MARKET_IDS or "kmia" in ql or "miami" in ql:
+        return None
+    if str(uma_status or "").strip().lower() == "disputed":
+        return None
+    if any(w in ql for w in _T4D_SUBJECTIVE_BLOCK_WORDS):
+        return None
+    if not (0.5 <= float(tte_days) <= float(max_tte_days)) or float(volume_usd) < 3500.0:
+        return None
+    ft_low = str(fee_type or "").strip().lower()
+    if fees_enabled is True and ft_low not in _T4D_ALLOWED_LOW_FEE_TYPES:
+        return None
+    if not yes_book.bids or not yes_book.asks or not no_book.bids or not no_book.asks:
+        return None
+    if yes_book.spread > 0.05 or no_book.spread > 0.05:
+        return None
+
+    y_mid = yes_book.midpoint
+    if (
+        (not is_t5j_hyp012r_fundamental_excluded(question))
+        and spike_delta_4h is not None
+        and float(spike_delta_4h) >= 0.10
+        and (dp5m_yes is None or float(dp5m_yes) <= 0.005)
+        and yes_book.top_k_obi() <= 0.15
+        and 0.18 <= y_mid <= 0.78
+    ):
+        p_yes_hat = max(0.05, y_mid - 0.35 * max(0.0, float(spike_delta_4h) - 0.06))
+        return ("HYP012R_UPSPIKE_FADE_MAKER", "NO", 1.0 - p_yes_hat, 0.030)
+
+    if (
+        neg_risk_augmented
+        and int(event_market_count) >= 5
+        and float(event_yes_mid_sum) >= 1.06
+        and 0.08 <= y_mid <= 0.28
+        and "other" not in ql
+    ):
+        p_yes_hat = y_mid / max(1.06, float(event_yes_mid_sum))
+        return ("HYP007R_AUGMENTED_NO_MAKER", "NO", max(0.70, min(0.96, 1.0 - p_yes_hat)), 0.025)
+
+    if has_negation_polarity(question) and 0.84 <= y_mid <= 0.96:
+        p_no_mkt = 1.0 - y_mid
+        p_yes_hat = max(0.85, min(0.990, 1.0 - 0.80 * p_no_mkt))
+        return ("HYP018_POLARITY_YES_MAKER", "YES", p_yes_hat, 0.025)
+
+    return None
+
+
+def _compute_t7a_esports_live_bands(
+    *,
+    series_format: str,
+    map_probs_team0: Mapping[int, Tuple[float, float, float]],
+) -> Optional[Dict[str, Tuple[float, float, str]]]:
+    """
+    PCL-103: Self-contained `DEPLOY_MANIFEST`-atomic Team0-perspective `[lo, hi]` triangle/Fréchet
+    fair-prob band helper matching `evaluate_t7a_esports_live_map1_and_series_triangle_rv` 1:1.
+    """
+    fmt = str(series_format or "bo3").strip().lower()
+    if fmt not in ("bo3", "bo5"):
+        return None
+    m1 = map_probs_team0.get(1)
+    m2 = map_probs_team0.get(2)
+    m3 = map_probs_team0.get(3)
+    m4 = map_probs_team0.get(4)
+    if m1 is None or m2 is None:
+        return None
+
+    p1, s1, v1 = sf(m1[0], -1.0), sf(m1[1], 1.0), sf(m1[2], 0.0)
+    p2, s2, v2 = sf(m2[0], -1.0), sf(m2[1], 1.0), sf(m2[2], 0.0)
+    bands_t0: Dict[str, Tuple[float, float, str]] = {}
+
+    if fmt == "bo3":
+        if 0.06 <= p1 <= 0.94 and s1 <= 0.05 and v1 >= 1000.0 and 0.14 <= p2 <= 0.86 and s2 <= 0.05 and (v2 >= 150.0 or s2 <= 0.03):
+            p1_g = (max(0.03, p1 - 0.5 * s1), min(0.97, p1 + 0.5 * s1))
+            p2_g = (max(0.10, p2 - 0.5 * s2), min(0.90, p2 + 0.5 * s2))
+            if m3 is not None and 0.12 <= sf(m3[0]) <= 0.88 and sf(m3[1], 1.0) <= 0.05:
+                q3_g = (max(0.10, sf(m3[0]) - 0.5 * sf(m3[1]) - 0.02), min(0.90, sf(m3[0]) + 0.5 * sf(m3[1]) + 0.02))
+            else:
+                q3_g = (max(0.15, p2_g[0] - 0.10), min(0.85, p2_g[1] + 0.10))
+            hc_m15 = [a * b for a in p1_g for b in p2_g]
+            hc_p15 = [1.0 - (1.0 - a) * (1.0 - b) for a in p1_g for b in p2_g]
+            ov_25 = [a * (1.0 - b) + (1.0 - a) * b for a in p1_g for b in p2_g]
+            mw_vals = [
+                a * b + (a * (1.0 - b) + (1.0 - a) * b) * q3
+                for a in p1_g for b in p2_g for q3 in q3_g
+            ]
+            bands_t0["HANDICAP_TEAM0_MINUS_1_5"] = (min(hc_m15), max(hc_m15), "BO3_LIVE_M1_HC_M15")
+            bands_t0["HANDICAP_TEAM1_MINUS_1_5"] = (min(hc_p15), max(hc_p15), "BO3_LIVE_M1_HC_P15")
+            bands_t0["TOTAL_OVER_2_5"] = (min(ov_25), max(ov_25), "BO3_LIVE_M1_OVER25")
+            bands_t0["MATCH_WINNER"] = (min(mw_vals), max(mw_vals), "BO3_LIVE_M1_MATCH")
+        elif (p1 >= 0.96 or p1 <= 0.04) and 0.06 <= p2 <= 0.94 and s2 <= 0.05 and v2 >= 500.0:
+            t0_won_m1 = p1 >= 0.96
+            p2_g = (max(0.03, p2 - 0.5 * s2), min(0.97, p2 + 0.5 * s2))
+            if m3 is not None and 0.10 <= sf(m3[0]) <= 0.90 and sf(m3[1], 1.0) <= 0.05:
+                q3_g = (max(0.08, sf(m3[0]) - 0.5 * sf(m3[1]) - 0.02), min(0.92, sf(m3[0]) + 0.5 * sf(m3[1]) + 0.02))
+            else:
+                q3_g = (0.18, 0.82)
+            mw_vals = []
+            for b in p2_g:
+                for q3 in q3_g:
+                    mw_vals.append(b + (1.0 - b) * q3 if t0_won_m1 else b * q3)
+            bands_t0["MATCH_WINNER"] = (min(mw_vals), max(mw_vals), "BO3_POST_M1_MATCH")
+    elif fmt == "bo5":
+        m1_done = p1 >= 0.96 or p1 <= 0.04
+        m2_done = p2 >= 0.96 or p2 <= 0.04
+        if m1_done and m2_done and m3 is not None:
+            p3, s3, v3 = sf(m3[0], -1.0), sf(m3[1], 1.0), sf(m3[2], 0.0)
+            if 0.06 <= p3 <= 0.94 and s3 <= 0.05 and v3 >= 400.0:
+                p3_g = (max(0.03, p3 - 0.5 * s3), min(0.97, p3 + 0.5 * s3))
+                wins_t0 = (1 if p1 >= 0.96 else 0) + (1 if p2 >= 0.96 else 0)
+                if wins_t0 == 2:
+                    bands_t0["HANDICAP_TEAM0_MINUS_2_5"] = (p3_g[0], p3_g[1], "BO5_2_0_HC_M25")
+                    bands_t0["TOTAL_OVER_3_5"] = (1.0 - p3_g[1], 1.0 - p3_g[0], "BO5_2_0_OVER35")
+                elif wins_t0 == 0:
+                    bands_t0["HANDICAP_TEAM1_MINUS_2_5"] = (p3_g[0], p3_g[1], "BO5_0_2_HC_P25")
+                    bands_t0["TOTAL_OVER_3_5"] = (p3_g[0], p3_g[1], "BO5_0_2_OVER35")
+                elif wins_t0 == 1 and m4 is not None:
+                    p4, s4, v4 = sf(m4[0], -1.0), sf(m4[1], 1.0), sf(m4[2], 0.0)
+                    if 0.14 <= p4 <= 0.86 and s4 <= 0.05 and (v4 >= 100.0 or s4 <= 0.03):
+                        p4_g = (max(0.10, p4 - 0.5 * s4), min(0.90, p4 + 0.5 * s4))
+                        q5_g = (max(0.15, p4_g[0] - 0.10), min(0.85, p4_g[1] + 0.10))
+                        hc_m15 = [a * b for a in p3_g for b in p4_g]
+                        hc_p15 = [1.0 - (1.0 - a) * (1.0 - b) for a in p3_g for b in p4_g]
+                        ov_45 = [a * (1.0 - b) + (1.0 - a) * b for a in p3_g for b in p4_g]
+                        mw_5 = [a * b + (a * (1.0 - b) + (1.0 - a) * b) * q5 for a in p3_g for b in p4_g for q5 in q5_g]
+                        bands_t0["HANDICAP_TEAM0_MINUS_1_5"] = (min(hc_m15), max(hc_m15), "BO5_1_1_HC_M15")
+                        bands_t0["HANDICAP_TEAM1_MINUS_1_5"] = (min(hc_p15), max(hc_p15), "BO5_1_1_HC_P15")
+                        bands_t0["TOTAL_OVER_4_5"] = (min(ov_45), max(ov_45), "BO5_1_1_OVER45")
+                        bands_t0["MATCH_WINNER"] = (min(mw_5), max(mw_5), "BO5_1_1_MATCH")
+    return bands_t0 or None
+
+
 class BarbellShadowArena:
     """
     Stateful read-only shadow runner persisting exclusively under `out_dir`.
@@ -6354,6 +6659,7 @@ class BarbellShadowArena:
         fail_closed_missing_macro_tte: bool = False,
         strategy_config_path: Optional[Path] = None,
         overlay_path: Optional[Path] = None,
+        live_state_path: Optional[Path] = None,
     ) -> None:
         self.out_dir = Path(out_dir)
         self.nav_usd = float(nav_usd)
@@ -6381,6 +6687,14 @@ class BarbellShadowArena:
             self._overlay_path = REPO_ROOT / "data" / "polymarket" / "auto_grad_config_overlay.json"
         else:
             self._overlay_path = None
+        if live_state_path is not None:
+            self._live_state_path: Optional[Path] = Path(live_state_path)
+        elif _is_default_out:
+            self._live_state_path = REPO_ROOT / "data" / "polymarket" / "live_harvester_state.json"
+        else:
+            self._live_state_path = None
+        self._live_open_cache_sig: Tuple[int, int, int] = (-1, -1, -1)
+        self._live_open_cache_val: Tuple[FrozenSet[str], Tuple[str, ...]] = (frozenset(), ())
         self._promoted_tracks_cache_sig: Tuple[int, int, int, int] = (-2, -2, -2, -2)
         self._promoted_tracks_cached: Optional[FrozenSet[str]] = None
         self._cycle_meta_by_mid: Mapping[str, Mapping[str, Any]] = {}
@@ -6447,6 +6761,8 @@ class BarbellShadowArena:
         self._last_live_refresh_ctx: Optional[Dict[str, Any]] = None
         self._fast_refresh_count: int = 0
         self._last_fast_refresh_ts: float = 0.0
+        self._last_live_signals_eval_ts: float = 0.0
+        self._in_midcycle_fast_refresh: bool = False
         self._t7d_ev_cache: Tuple[float, List[Dict[str, Any]]] = (0.0, [])
         self._t7e_ev_cache: Tuple[float, Dict[str, List[Dict[str, Any]]]] = (0.0, {"updown_markets": [], "crypto_partitions": []})
         self._updown_open_bar_cache: Dict[Tuple[str, int], Tuple[float, float]] = {}
@@ -6623,9 +6939,124 @@ class BarbellShadowArena:
                 return
         cache[mid] = {"p_yes": py_c, "ts": ts_c, "track_id": tid_s}
 
+    @staticmethod
+    def _extract_live_state_ids_and_tokens(
+        raw_coll: Any,
+        *,
+        token_cap: int = 128,
+        prioritized_key_prefixes: Tuple[str, ...] = (),
+    ) -> Tuple[FrozenSet[str], Tuple[str, ...]]:
+        if isinstance(raw_coll, Mapping):
+            entries = list(raw_coll.items())
+            if prioritized_key_prefixes:
+                entries.sort(
+                    key=lambda kv: (
+                        0
+                        if (
+                            any(str(kv[0]).startswith(px) for px in prioritized_key_prefixes)
+                            or (
+                                isinstance(kv[1], Mapping)
+                                and str(kv[1].get("box_type") or "").strip().upper() == "GRADUATED_TOURNAMENT"
+                            )
+                        )
+                        else 1
+                    )
+                )
+            items = [v for _, v in entries]
+        elif isinstance(raw_coll, list):
+            items = list(raw_coll)
+        else:
+            items = []
+        mids: Set[str] = set()
+        toks: List[str] = []
+        seen_t: Set[str] = set()
+        for pos in items[:128]:
+            if not isinstance(pos, Mapping):
+                continue
+            mid = str(pos.get("market_id") or "").strip()
+            if mid:
+                mids.add(mid)
+            for tk_k in ("token_id", "target_token", "yes_token", "no_token"):
+                tv = str(pos.get(tk_k) or "").strip()
+                if tv and tv not in seen_t and len(toks) < token_cap:
+                    seen_t.add(tv)
+                    toks.append(tv)
+        return (frozenset(mids), tuple(toks))
+
+    def _load_live_harvester_state_ids(
+        self,
+    ) -> Tuple[FrozenSet[str], Tuple[str, ...], FrozenSet[str], Tuple[str, ...]]:
+        """
+        PCL-099 / PCL-101: Strictly read-only, single-read `(mtime_ns, size, ino)`-memoized reader
+        extracting BOTH held `active_positions` AND working `pending_entry_intents` (`GTRN_Q_*` BUY
+        maker quotes) from `live_harvester_state.json`. Disabled in isolated temp-dir unit tests
+        unless `live_state_path` is explicitly supplied. Zero credentials, zero writes.
+        """
+        default_val: Tuple[FrozenSet[str], Tuple[str, ...], FrozenSet[str], Tuple[str, ...]] = (
+            frozenset(),
+            (),
+            frozenset(),
+            (),
+        )
+        sp = getattr(self, "_live_state_path", None)
+        if sp is None:
+            return default_val
+        try:
+            st = sp.stat()
+            sig = (int(st.st_mtime_ns), int(st.st_size), int(st.st_ino))
+        except OSError:
+            self._live_open_cache_sig = (-1, -1, -1)
+            self._live_open_cache_val = default_val
+            return default_val
+        if sig == getattr(self, "_live_open_cache_sig", (-1, -1, -1)):
+            prev_cached = getattr(self, "_live_open_cache_val", default_val)
+            if isinstance(prev_cached, tuple) and len(prev_cached) == 4:
+                return prev_cached
+        try:
+            doc = json.loads(sp.read_text(encoding="utf-8"))
+        except Exception:
+            prev_cached = getattr(self, "_live_open_cache_val", default_val)
+            return prev_cached if (isinstance(prev_cached, tuple) and len(prev_cached) == 4) else default_val
+        if not isinstance(doc, Mapping):
+            self._live_open_cache_sig = sig
+            self._live_open_cache_val = default_val
+            return default_val
+        open_mids, open_toks = self._extract_live_state_ids_and_tokens(
+            doc.get("active_positions"),
+            token_cap=128,
+        )
+        quote_mids, quote_toks = self._extract_live_state_ids_and_tokens(
+            doc.get("pending_entry_intents"),
+            token_cap=128,
+            prioritized_key_prefixes=("GTRN_Q_",),
+        )
+        res_val = (open_mids, open_toks, quote_mids, quote_toks)
+        self._live_open_cache_sig = sig
+        self._live_open_cache_val = res_val
+        return res_val
+
+    def _load_live_open_market_and_token_ids(self) -> Tuple[FrozenSet[str], Tuple[str, ...]]:
+        """
+        PCL-099: Backward-compatible reader returning ONLY active held positions (`active_positions`)
+        so in-play Bellman fair-prob exemptions NEVER treat un-filled pregame working quotes as open holdings.
+        """
+        open_mids, open_toks, _, _ = self._load_live_harvester_state_ids()
+        return (open_mids, open_toks)
+
+    def _load_live_open_and_quoted_market_and_token_ids(
+        self,
+    ) -> Tuple[FrozenSet[str], FrozenSet[str], Tuple[str, ...]]:
+        """
+        PCL-101: Return `(open_mids, quote_mids, combined_unique_tokens)` across both `active_positions`
+        and `pending_entry_intents` (`GTRN_Q_*`) so resting maker quotes never get dropped or TTL-starved.
+        """
+        open_mids, open_toks, quote_mids, quote_toks = self._load_live_harvester_state_ids()
+        combined = tuple(dict.fromkeys(list(open_toks) + list(quote_toks)))[:200]
+        return (open_mids, quote_mids, combined)
+
     def _persist_live_fair_probs(self, now_ts: float) -> None:
         """
-        PCL-069 / PCL-080: Atomically persists `self.out_dir / "barbell_live_fair_probs.json"`
+        PCL-069 / PCL-080 / PCL-099: Atomically persists `self.out_dir / "barbell_live_fair_probs.json"`
         (strictly inside Zero-Trust sandbox!), capped to <= 500 evaluated markets and < 80 KB.
         Preserves exact `{"p_yes", "ts", "track_id"}` entry schema inside `"markets"` and attaches
         compact top-level `"markets_by_track"` ONLY for markets with `>= 2` fresh distinct tracks.
@@ -6641,10 +7072,13 @@ class BarbellShadowArena:
             if isinstance(rec, Mapping) and sf(rec.get("ts"), 0.0) >= cutoff
         }
         prom_tracks = self._active_promoted_live_tracks()
-        # Prioritize promoted live tracks and newest timestamps, capping strictly at 500 markets
+        _live_open_fp, _live_quote_fp, _ = self._load_live_open_and_quoted_market_and_token_ids()
+        live_open_mids = _live_open_fp | _live_quote_fp
+        # Prioritize active live open + quoted positions, then promoted live tracks, then newest timestamps (cap <= 500)
         ranked = sorted(
             fresh.items(),
             key=lambda kv: (
+                0 if kv[0] in live_open_mids else 1,
                 0 if str(kv[1].get("track_id") or "") in prom_tracks else 1,
                 -sf(kv[1].get("ts"), 0.0),
                 kv[0],
@@ -6751,9 +7185,15 @@ class BarbellShadowArena:
             existing = sig_p.read_text(encoding="utf-8", errors="ignore").splitlines() if sig_p.exists() else []
             sig_id = str(rec.get("signal_id") or "")
             if sig_id:
-                for tail_line in existing[-120:]:
+                for tail_line in existing:
                     if f'"signal_id": "{sig_id}"' in tail_line or f'"signal_id":"{sig_id}"' in tail_line:
-                        return
+                        try:
+                            _prev_rec = json.loads(tail_line)
+                            _prev_ets = sf(_prev_rec.get("emitted_ts"), float(now_ts))
+                        except Exception:
+                            _prev_ets = float(now_ts)
+                        if (float(now_ts) - _prev_ets) < 10.0:
+                            return
             # PCL-071: Deduplicate by `(track_id, market_id)` so when a track flips sides (`NO -> YES`),
             # the new signal cleanly replaces the stale opposite-side record instead of causing 0.8s cancel churn!
             dedup_key = (
@@ -10606,6 +11046,7 @@ class BarbellShadowArena:
     ) -> None:
         if self._is_track_paused("T5B_KALSHI_MACRO_AND_MAKER_ORACLE"):
             return
+        _live_open_mids, _ = self._load_live_open_market_and_token_ids()
         _mon_codes = (
             ("january", "JAN"), ("february", "FEB"), ("march", "MAR"), ("april", "APR"),
             ("may", "MAY"), ("june", "JUN"), ("july", "JUL"), ("august", "AUG"),
@@ -10920,10 +11361,19 @@ class BarbellShadowArena:
                 k_gdate = str(kr.get("game_date_ymd") or parse_kalshi_event_ticker_date_ymd(str(kr.get("event_ticker") or "")))
                 k_day_ts = parse_iso_ts(f"{k_gdate}T12:00:00Z") if len(k_gdate) == 10 else 0.0
                 for g in espn_games:
-                    if str(g.get("league") or "").upper() != lg or g.get("game_state") != "PREGAME":
+                    if str(g.get("league") or "").upper() != lg:
                         continue
+                    g_state = str(g.get("game_state") or "").upper()
                     gs_ts = sf(g.get("start_ts"), 0.0)
-                    if gs_ts <= 0.0 or (gs_ts - now_ts) < 180.0:
+                    _pregame_ml_ok = bool(g_state == "PREGAME" and gs_ts > 0.0 and (gs_ts - now_ts) >= 180.0)
+                    _inplay_ml_fp_ok = bool(
+                        (not _pregame_ml_ok)
+                        and _live_open_mids
+                        and g_state in ("PREGAME", "LIVE")
+                        and gs_ts > 0.0
+                        and (-12.0 * 3600.0 <= (gs_ts - now_ts) < 180.0)
+                    )
+                    if not _pregame_ml_ok and not _inplay_ml_fp_ok:
                         continue
                     if k_day_ts > 0.0 and abs(k_day_ts - gs_ts) > 36.0 * 3600.0:
                         continue
@@ -10948,8 +11398,10 @@ class BarbellShadowArena:
                             if pm_gs > 0.0 and abs(pm_gs - gs_ts) > 18.0 * 3600.0:
                                 continue
                             mid = str(m.get("id") or "")
-                            yt, nt = extract_yes_no_tokens(m)
-                            if not mid or not yt or not nt or yt not in books or nt not in books:
+                            if not mid:
+                                continue
+                            _is_pinned_mid = mid in _live_open_mids
+                            if (not _pregame_ml_ok) and (not _is_pinned_mid):
                                 continue
                             pol = resolve_sports_outcome0_sharp_prob(
                                 outcomes=_parse_json_list_field(m.get("outcomes")),
@@ -10961,6 +11413,13 @@ class BarbellShadowArena:
                             if pol is None:
                                 continue
                             kb0, ka0, tk0 = (hb, ha, htk) if pol[0] > 0.5 else (ab, aa, atk)
+                            if _is_pinned_mid:
+                                _record_t5b_fair_prob(mid, kb0, ka0)
+                            if not _pregame_ml_ok:
+                                continue
+                            yt, nt = extract_yes_no_tokens(m)
+                            if not yt or not nt or yt not in books or nt not in books:
+                                continue
                             _record_t5b_fair_prob(mid, kb0, ka0)
                             fkey = f"KMKR:{kr.get('series')}:{g['event_id']}"
                             hr = max(0.0, self.nav_usd * 0.12 - self._factor_exposure_usd(fkey))
@@ -11012,14 +11471,29 @@ class BarbellShadowArena:
                     k_gdate = str(kr.get("game_date_ymd") or parse_kalshi_event_ticker_date_ymd(str(kr.get("event_ticker") or "")))
                     k_day_ts = parse_iso_ts(f"{k_gdate}T12:00:00Z") if len(k_gdate) == 10 else 0.0
                     kb0, ka0 = sf(kr.get("yes_bid"), -1.0), sf(kr.get("yes_ask"), -1.0)
-                    if not (0.05 <= kb0 < ka0 <= 0.95) or (ka0 - kb0) > 0.05:
+                    _st_entry_px_ok = bool(0.05 <= kb0 < ka0 <= 0.95 and (ka0 - kb0) <= 0.05)
+                    _st_fp_px_ok = bool(
+                        (0.01 <= kb0 < ka0 <= 0.99 and (ka0 - kb0) <= 0.05 + 1e-9)
+                        or (0.0 <= kb0 < ka0 <= 1.0 and (ka0 - kb0) <= 0.01 + 1e-9)
+                    )
+                    if not _st_entry_px_ok and not (_live_open_mids and _st_fp_px_ok):
                         continue
                     wc_st = (lg == "EPL")
                     for g in espn_games:
-                        if str(g.get("league") or "").upper() != lg or g.get("game_state") != "PREGAME" or (bool(g.get("three_way")) and not wc_st):
+                        if str(g.get("league") or "").upper() != lg or (bool(g.get("three_way")) and not wc_st):
                             continue
+                        g_state_st = str(g.get("game_state") or "").upper()
                         gs_ts = sf(g.get("start_ts"), 0.0)
-                        if gs_ts <= 0.0 or (gs_ts - now_ts) < 180.0:
+                        _pregame_st_ok = bool(_st_entry_px_ok and g_state_st == "PREGAME" and gs_ts > 0.0 and (gs_ts - now_ts) >= 180.0)
+                        _inplay_st_fp_ok = bool(
+                            (not _pregame_st_ok)
+                            and _live_open_mids
+                            and _st_fp_px_ok
+                            and g_state_st in ("PREGAME", "LIVE")
+                            and gs_ts > 0.0
+                            and (-12.0 * 3600.0 <= (gs_ts - now_ts) < 180.0 or (not _st_entry_px_ok and (gs_ts - now_ts) >= 180.0))
+                        )
+                        if not _pregame_st_ok and not _inplay_st_fp_ok:
                             continue
                         if k_day_ts > 0.0 and abs(k_day_ts - gs_ts) > 36.0 * 3600.0:
                             continue
@@ -11088,8 +11562,14 @@ class BarbellShadowArena:
                                     if abs(q_ou - sf(kr.get("ou_line"), -999.0)) > 0.05 or not _is_half_point_line(q_ou):
                                         continue
                                 mid = str(m.get("id") or "")
+                                if not mid:
+                                    continue
+                                if mid in _live_open_mids:
+                                    _record_t5b_fair_prob(mid, kb0, ka0)
+                                if not _pregame_st_ok:
+                                    continue
                                 yt, nt = extract_yes_no_tokens(m)
-                                if not mid or not yt or not nt or yt not in books or nt not in books:
+                                if not yt or not nt or yt not in books or nt not in books:
                                     continue
                                 _record_t5b_fair_prob(mid, kb0, ka0)
                                 fkey = f"KMKR:{kr.get('series')}:{g['event_id']}"
@@ -11280,7 +11760,18 @@ class BarbellShadowArena:
                     if not _esports_game_family_matches(k_game, etitle_e, q_e):
                         continue
                     gs_e = parse_game_start_ts(ml_m.get("gameStartTime") or ev.get("startTime"))
-                    if gs_e <= 0.0 or (gs_e - now_ts) < 180.0:
+                    _is_pinned_fp_only = bool(ev.get("_pinned_fair_prob_only"))
+                    _pregame_e_ok = bool(gs_e > 0.0 and (gs_e - now_ts) >= 180.0 and not _is_pinned_fp_only)
+                    # PCL-100: Permit `_pinned_fair_prob_only` overflow events even if Gamma rescheduled
+                    # `gameStartTime >= now + 180s` (prevents both booleans turning False and blinding T5B).
+                    _inplay_e_fp_ok = bool(
+                        (not _pregame_e_ok)
+                        and (mid_e in _live_open_mids)
+                        and gs_e > 0.0
+                        and (gs_e - now_ts) >= -12.0 * 3600.0
+                        and ((gs_e - now_ts) < 180.0 or _is_pinned_fp_only)
+                    )
+                    if not _pregame_e_ok and not _inplay_e_fp_ok:
                         continue
                     if k_day_ts > 0.0 and abs(k_day_ts - gs_e) > 36.0 * 3600.0:
                         continue
@@ -11295,6 +11786,11 @@ class BarbellShadowArena:
                         kb_e, ka_e, tk_e = sf(kr["t1_bid"]), sf(kr["t1_ask"]), str(kr["t1_ticker"])
                     else:
                         continue
+                    if mid_e in _live_open_mids:
+                        _record_t5b_fair_prob(mid_e, kb_e, ka_e)
+                    if not _pregame_e_ok:
+                        seen_esp_mids.add(mid_e)
+                        break
                     yt, nt = extract_yes_no_tokens(ml_m)
                     if not yt or not nt or yt not in books or nt not in books:
                         continue
@@ -11348,7 +11844,14 @@ class BarbellShadowArena:
                 if not mid_p or mid_p in seen_prop_mids or mid_p in FROZEN_KMIA_MARKET_IDS:
                     continue
                 gs_p = parse_game_start_ts(m.get("gameStartTime"))
-                if gs_p <= 0.0 or (gs_p - now_ts) < 180.0:
+                _pregame_p_ok = bool(gs_p > 0.0 and (gs_p - now_ts) >= 180.0)
+                _inplay_p_fp_ok = bool(
+                    (not _pregame_p_ok)
+                    and (mid_p in _live_open_mids)
+                    and gs_p > 0.0
+                    and (-12.0 * 3600.0 <= (gs_p - now_ts) < 180.0)
+                )
+                if not _pregame_p_ok and not _inplay_p_fp_ok:
                     continue
                 q_p = str(m.get("question") or "")
                 parsed_pp = parse_pm_player_prop_question(q_p, str(m.get("sportsMarketType") or ""))
@@ -11372,11 +11875,16 @@ class BarbellShadowArena:
                     break
                 if matched_kp is None:
                     continue
+                kb_p, ka_p = sf(matched_kp.get("yes_bid")), sf(matched_kp.get("yes_ask"))
+                if mid_p in _live_open_mids:
+                    _record_t5b_fair_prob(mid_p, kb_p, ka_p)
+                if not _pregame_p_ok:
+                    seen_prop_mids.add(mid_p)
+                    continue
                 yt, nt = extract_yes_no_tokens(m)
                 if not yt or not nt or yt not in books or nt not in books:
                     continue
                 seen_prop_mids.add(mid_p)
-                kb_p, ka_p = sf(matched_kp.get("yes_bid")), sf(matched_kp.get("yes_ask"))
                 _record_t5b_fair_prob(mid_p, kb_p, ka_p)
                 eid_p = str(m.get("_event_id") or mid_p)
                 ser_p = str(matched_kp.get("series") or "KXPROP")
@@ -11849,6 +12357,8 @@ class BarbellShadowArena:
         if self._is_track_paused("T5H_ESPORTS_POSTMAP1_AND_COMBAT_TREES"):
             return
         for ev in esports_events:
+            if ev.get("_pinned_fair_prob_only"):
+                continue
             eid = str(ev.get("id") or "")
             tl_e = str(ev.get("title") or "").lower()
             if str(ev.get("_series_format") or "").lower() == "bo5" or ("bo5" in tl_e and "bo3" not in tl_e):
@@ -12163,6 +12673,7 @@ class BarbellShadowArena:
             yt, _ = extract_yes_no_tokens(m)
             if yt and yt in books and books[yt].bids and books[yt].asks:
                 yes_sum += books[yt].midpoint
+        _ev_emitted_5j = False
         for m in mkts:
             mid = str(m.get("id") or "")
             yt, nt = extract_yes_no_tokens(m)
@@ -12175,16 +12686,21 @@ class BarbellShadowArena:
             tte_d = (end_ts - now_ts) / 86400.0 if end_ts > 0.0 else 0.0
             spike_4h = self._update_4h_spike_delta(yt, yb.midpoint, now_ts)
             dp5m_y = self._peek_price_delta_5m(yt, yb.midpoint)
-            c_5j = evaluate_t5j_zero_fee_upspike_fade_and_polarity(
-                event_id=eid, market_id=mid, question=str(m.get("question") or ""),
-                yes_book=yb, no_book=nb, volume_usd=sf(m.get("volumeNum", m.get("volume"))),
-                tte_days=tte_d, fees_enabled=m.get("feesEnabled"), fee_type=m.get("feeType"),
-                uma_status=str(m.get("umaResolutionStatus") or ""),
-                neg_risk_augmented=is_aug, event_market_count=n_mkts, event_yes_mid_sum=yes_sum,
-                spike_delta_4h=spike_4h, dp5m_yes=dp5m_y, nav_usd=self.nav_usd,
-                max_tte_days=7.5,
+            c_5j = (
+                None
+                if _ev_emitted_5j
+                else evaluate_t5j_zero_fee_upspike_fade_and_polarity(
+                    event_id=eid, market_id=mid, question=str(m.get("question") or ""),
+                    yes_book=yb, no_book=nb, volume_usd=sf(m.get("volumeNum", m.get("volume"))),
+                    tte_days=tte_d, fees_enabled=m.get("feesEnabled"), fee_type=m.get("feeType"),
+                    uma_status=str(m.get("umaResolutionStatus") or ""),
+                    neg_risk_augmented=is_aug, event_market_count=n_mkts, event_yes_mid_sum=yes_sum,
+                    spike_delta_4h=spike_4h, dp5m_yes=dp5m_y, nav_usd=self.nav_usd,
+                    max_tte_days=7.5,
+                )
             )
             if c_5j:
+                _ev_emitted_5j = True
                 fkey = str(c_5j.get("factor_key") or f"BEHAV:{eid}")
                 self._bump_track_diag("T5J", f"passed_{c_5j['sub_engine'][:7]}")
                 tok = yt if c_5j["side"] == "YES" else nt
@@ -12204,9 +12720,23 @@ class BarbellShadowArena:
                     )
                 else:
                     self._bump_track_diag("T5J", "live_buried_filtered")
-                break
             else:
-                self._bump_track_diag("T5J", "no_signal")
+                view_5j = _compute_t5j_behavioral_view(
+                    market_id=mid, question=str(m.get("question") or ""),
+                    yes_book=yb, no_book=nb, volume_usd=sf(m.get("volumeNum", m.get("volume"))),
+                    tte_days=tte_d, fees_enabled=m.get("feesEnabled"), fee_type=m.get("feeType"),
+                    uma_status=str(m.get("umaResolutionStatus") or ""),
+                    neg_risk_augmented=is_aug, event_market_count=n_mkts, event_yes_mid_sum=yes_sum,
+                    spike_delta_4h=spike_4h, dp5m_yes=dp5m_y, max_tte_days=7.5,
+                )
+                if view_5j is not None:
+                    _, _side_v, _pside_v, _ = view_5j
+                    self._record_live_fair_prob(
+                        mid, _pside_v if _side_v == "YES" else (1.0 - _pside_v), now_ts,
+                        "T5J_ZERO_FEE_UPSPIKE_FADE_AND_POLARITY",
+                    )
+                if not _ev_emitted_5j:
+                    self._bump_track_diag("T5J", "no_signal")
 
     def _eval_t6a_soccer_trees(
         self,
@@ -13096,6 +13626,27 @@ class BarbellShadowArena:
                 tok_lookup[mid] = (m, yt, nt)
 
             if not targets:
+                continue
+            bands_7a = _compute_t7a_esports_live_bands(series_format=fmt, map_probs_team0=map_probs)
+            if bands_7a:
+                for _tgt in targets:
+                    if str(_tgt.get("uma_status") or "").strip().lower() == "disputed":
+                        continue
+                    _tk = str(_tgt.get("target_kind") or "").strip().upper()
+                    if _tk not in bands_7a:
+                        continue
+                    _lo0, _hi0, _ = bands_7a[_tk]
+                    if bool(_tgt.get("flipped", False)) and _tk == "MATCH_WINNER":
+                        _plo, _phi = 1.0 - _hi0, 1.0 - _lo0
+                    else:
+                        _plo, _phi = _lo0, _hi0
+                    self._record_live_fair_prob(
+                        str(_tgt.get("market_id") or ""),
+                        0.5 * (_plo + _phi),
+                        now_ts,
+                        "T7A_ESPORTS_LIVE_MAP1_AND_SERIES_TRIANGLE_RV",
+                    )
+            if ev.get("_pinned_fair_prob_only"):
                 continue
             fkey = f"ESPORT:LIVE:{eid}"
             hr = max(0.0, self.nav_usd * 0.10 - self._factor_exposure_usd(fkey))
@@ -16403,6 +16954,10 @@ class BarbellShadowArena:
             self._eval_t5i_negrisk_spillover(ev, books=books, now_ts=now_ts)
             self._eval_t5j_behavioral_maker(ev, books=books, now_ts=now_ts)
 
+        # PCL-098: Mid-cycle flush once all promoted live tracks (T2C..T5J) finish evaluating on fresh
+        # books so live Bellman exits do not wait behind slow shadow-only T6*..T9*/R0_* tracks (0 extra HTTP).
+        self._persist_live_fair_probs(now_ts)
+
         # 5j. PCL-073 Wave-4 Orthogonal Zero-Parameter Surface & Tree Tracks (`T6A` .. `T6E`)
         if soccer_paired_events:
             self._eval_t6a_soccer_trees(soccer_paired_events=soccer_paired_events, books=books, now_ts=now_ts)
@@ -16667,15 +17222,16 @@ class BarbellShadowArena:
         books_override: Optional[Mapping[str, L2BookSnapshot]] = None,
     ) -> Dict[str, Any]:
         """
-        PCL-095 (`#1` Fast-Loop Live Decoupling): Sub-10s lightweight refresh strictly for the
-        promoted live-graduated tracks (`PROMOTED_LIVE_BARBELL_TRACKS`), executed on intermediate
-        `--interval-sec 45` ticks between full `88`-track shadow cycles (`--full-cycle-interval-sec 180`).
-          - Refreshes fast live oracles (`Deribit >= 35s`, `Kalshi core >= 40s`) only when stale.
+        PCL-095 / PCL-103 (`#1` Fast-Loop Live Decoupling): Sub-10s lightweight refresh strictly for the
+        dynamically promoted live-graduated tracks (`self._active_promoted_live_tracks()`, including Wave-7/8
+        canaries `T7A`/`T8A`/`T8B`/`T8D`/`T9J`/`T9K`), executed on `--interval-sec 45` ticks between full cycles.
+          - Refreshes fast live oracles (`Deribit >= 35s`, `Kalshi core >= 40s`, `Kalshi T5B >= 75s`) and any
+            already-initialized (`cache_ts > 0`) promoted Wave-7/8 oracle caches (`Kalshi Wave7 >= 180s`,
+            `Multi-Venue Crypto >= 180s`, `Yahoo Vol Indices >= 180s`, `Equity/Commodity Vol >= 300s`).
           - Fetches ONLY live-track + open/resting position CLOB tokens (`chunk_size=100`, `max_workers=3`).
           - Atomically updates `barbell_live_fair_probs.json` (fresh Bellman exit `p_curr`!) and emits
-            any new live-track signals into `live_graduated_signals.jsonl`.
-          - Does NOT evaluate slow shadow-only tracks (`T6*`/`T7*`/`T8*`/`T9*`/`R0_*`), does NOT
-            rewrite full `barbell_shadow_state.json`, and does NOT increment `cycle_count`.
+            any new promoted-track signals into `live_graduated_signals.jsonl` so 120s TTLs never expire.
+          - Does NOT evaluate unpromoted shadow-only tracks or rewrite full `barbell_shadow_state.json`.
         """
         ctx = getattr(self, "_last_live_refresh_ctx", None)
         if not isinstance(ctx, Mapping) or not ctx.get("live_tokens"):
@@ -16694,6 +17250,7 @@ class BarbellShadowArena:
         try:
             self._check_coop_stop(should_stop)
             now_ts = time.time()
+            prom_tracks = self._active_promoted_live_tracks()
             if books_override is None:
                 if now_ts - self._deribit_cache[0] >= 35.0:
                     self._check_coop_stop(should_stop)
@@ -16715,9 +17272,191 @@ class BarbellShadowArena:
                         raise
                     except Exception:
                         pass
+                # PCL-098: Keep live T5B macro / ext_sports / props oracle fresh between full cycles (>=75s polite TTL).
+                if now_ts - self._kalshi_t5b_cache[0] >= 75.0:
+                    self._check_coop_stop(should_stop)
+                    try:
+                        _kt5_fast = fetch_kalshi_t5b_macro_and_ext_sports(now_ts)
+                        if _kt5_fast and any(
+                            _kt5_fast.get(k) for k in ("macro", "ext_sports", "ext_spreads", "ext_totals", "props")
+                        ):
+                            self._kalshi_t5b_cache = (now_ts, _kt5_fast)
+                        elif self._kalshi_t5b_cache[1]:
+                            self._kalshi_t5b_cache = (now_ts - 45.0, self._kalshi_t5b_cache[1])
+                    except BarbellStopRequested:
+                        raise
+                    except Exception:
+                        if self._kalshi_t5b_cache[1]:
+                            self._kalshi_t5b_cache = (now_ts - 45.0, self._kalshi_t5b_cache[1])
+                # PCL-103: Politely refresh Wave-7/8 live-promoted oracles between slow 88-track cycles
+                # (only when already initialized `ts > 0` so unseeded unit tests make zero extra HTTP calls).
+                if (
+                    self._equity_vol_cache[0] > 0.0
+                    and (
+                        "T2E_EQUITY_COMMODITY_IV_NO" in prom_tracks
+                        or "T9J_EQUITY_COMMODITY_MIDRANGE_SKEW_RV" in prom_tracks
+                    )
+                    and (now_ts - self._equity_vol_cache[0] >= 300.0)
+                ):
+                    self._check_coop_stop(should_stop)
+                    try:
+                        _eq_new = fetch_yahoo_equity_commodity_vol_snapshot()
+                        if _eq_new:
+                            self._equity_vol_cache = (now_ts, _eq_new)
+                        else:
+                            self._equity_vol_cache = (now_ts - 180.0, self._equity_vol_cache[1])
+                    except BarbellStopRequested:
+                        raise
+                    except Exception:
+                        self._equity_vol_cache = (now_ts - 180.0, self._equity_vol_cache[1])
+                if (
+                    self._kalshi_wave7_cache[0] > 0.0
+                    and any(
+                        t in prom_tracks
+                        for t in (
+                            "T8A_KALSHI_EXTENDED_ESPORTS_ORACLE",
+                            "T8B_KALSHI_TENNIS_SHARP_ORACLE",
+                            "T8C_KALSHI_EU_SOCCER_EXTENDED_AND_3WAY_ORACLE",
+                        )
+                    )
+                    and (now_ts - self._kalshi_wave7_cache[0] >= 180.0)
+                ):
+                    self._check_coop_stop(should_stop)
+                    try:
+                        _kw7_new = fetch_kalshi_wave7_oracle_snapshot(
+                            now_ts,
+                            prev_snap=self._kalshi_wave7_cache[1],
+                        )
+                        if any(
+                            _kw7_new.get(k)
+                            for k in (
+                                "esports_cod",
+                                "esports_maps",
+                                "esports_spreads",
+                                "tennis_ml",
+                                "tennis_sets",
+                                "eu_soccer_ext",
+                                "eu_soccer_3way",
+                            )
+                        ):
+                            self._kalshi_wave7_cache = (now_ts, _kw7_new)
+                        else:
+                            self._kalshi_wave7_cache = (now_ts - 90.0, self._kalshi_wave7_cache[1])
+                    except BarbellStopRequested:
+                        raise
+                    except Exception:
+                        self._kalshi_wave7_cache = (now_ts - 90.0, self._kalshi_wave7_cache[1])
+                if (
+                    self._mv_opt_cache[0] > 0.0
+                    and "T9K_MULTI_VENUE_CRYPTO_SMILE_CONSENSUS" in prom_tracks
+                    and (now_ts - self._mv_opt_cache[0] >= 180.0)
+                ):
+                    self._check_coop_stop(should_stop)
+                    try:
+                        _mv_new = fetch_multi_venue_crypto_options_snapshot(
+                            now_ts,
+                            prev_snap=self._mv_opt_cache[1],
+                        )
+                        if _mv_new.get("OKX") or _mv_new.get("BYBIT"):
+                            self._mv_opt_cache = (now_ts, _mv_new)
+                        else:
+                            self._mv_opt_cache = (now_ts - 90.0, self._mv_opt_cache[1])
+                    except BarbellStopRequested:
+                        raise
+                    except Exception:
+                        self._mv_opt_cache = (now_ts - 90.0, self._mv_opt_cache[1])
+                if (
+                    self._yahoo_vol_idx_cache[0] > 0.0
+                    and "T9J_EQUITY_COMMODITY_MIDRANGE_SKEW_RV" in prom_tracks
+                    and (now_ts - self._yahoo_vol_idx_cache[0] >= 180.0)
+                ):
+                    self._check_coop_stop(should_stop)
+                    try:
+                        _yv_new = fetch_yahoo_macro_vol_indices(
+                            now_ts,
+                            prev_snap=self._yahoo_vol_idx_cache[1],
+                        )
+                        if _yv_new:
+                            self._yahoo_vol_idx_cache = (now_ts, _yv_new)
+                        else:
+                            self._yahoo_vol_idx_cache = (now_ts - 90.0, self._yahoo_vol_idx_cache[1])
+                    except BarbellStopRequested:
+                        raise
+                    except Exception:
+                        self._yahoo_vol_idx_cache = (now_ts - 90.0, self._yahoo_vol_idx_cache[1])
+            _open_fast_mids, _quote_fast_mids, _live_open_raw_toks = (
+                self._load_live_open_and_quoted_market_and_token_ids()
+            )
+            _pinned_fast_mids = _open_fast_mids | _quote_fast_mids
 
-            prom_tracks = self._active_promoted_live_tracks()
-            toks_req: List[str] = list(ctx.get("live_tokens") or ())
+            def _merge_pinned_pool(
+                base_items: Sequence[Mapping[str, Any]],
+                extra_items: Sequence[Mapping[str, Any]],
+                cap: int,
+                *,
+                is_event: bool,
+            ) -> List[Mapping[str, Any]]:
+                base_list = list(base_items)
+                if not _pinned_fast_mids or not extra_items:
+                    return base_list
+                if is_event:
+                    base_eids = {str(x.get("id") or "") for x in base_list if isinstance(x, Mapping)}
+                    matched_extra = [
+                        ev for ev in extra_items
+                        if isinstance(ev, Mapping)
+                        and str(ev.get("id") or "") not in base_eids
+                        and any(
+                            isinstance(m, Mapping) and str(m.get("id") or "") in _pinned_fast_mids
+                            for m in (ev.get("markets") or ())
+                        )
+                    ]
+                    if not matched_extra:
+                        return base_list
+                    eff_cap = max(int(cap), len(base_list))
+                    return _pin_events_by_market_ids(matched_extra + base_list, eff_cap, _pinned_fast_mids)
+                base_mids = {str(x.get("id") or "") for x in base_list if isinstance(x, Mapping)}
+                matched_extra_m = [
+                    m for m in extra_items
+                    if isinstance(m, Mapping)
+                    and str(m.get("id") or "") in _pinned_fast_mids
+                    and str(m.get("id") or "") not in base_mids
+                ]
+                if not matched_extra_m:
+                    return base_list
+                eff_cap = max(int(cap), len(base_list))
+                return _pin_markets_by_ids(matched_extra_m + base_list, eff_cap, _pinned_fast_mids)
+
+            _esp_fast = _merge_pinned_pool(ctx.get("esports_events") or (), self._esports_cache[1], 14, is_event=True)
+            _ufc_fast = _merge_pinned_pool(ctx.get("ufc_events") or (), (self._sports_tree_cache[1] or {}).get("ufc") or (), 6, is_event=True)
+            _ten_fast = _merge_pinned_pool(ctx.get("tennis_events") or (), (self._sports_tree_cache[1] or {}).get("tennis") or (), 10, is_event=True)
+            _mac_fast = _merge_pinned_pool(ctx.get("macro_events") or (), self._macro_ev_cache[1], 10, is_event=True)
+            _spt_fast = _merge_pinned_pool(ctx.get("sport_evs") or (), self._sports_cache[1], 18, is_event=True)
+            _prp_fast = _merge_pinned_pool(ctx.get("prop_markets") or (), self._prop_mkts_cache[1], 44, is_event=False)
+            _t5j_fast = _merge_pinned_pool(ctx.get("t5j_events") or (), self._ladder_cache[1], 20, is_event=True)
+            _crp_fast = _merge_pinned_pool(ctx.get("crypto_pool") or (), ctx.get("extra_crypto_mkts") or (), 130, is_event=False)
+            _cbar_fast = _merge_pinned_pool(ctx.get("crypto_barrier_markets") or (), ctx.get("extra_crypto_bar_mkts") or (), 40, is_event=False)
+            _eq_fast = _merge_pinned_pool(ctx.get("equity_pool") or (), ctx.get("extra_equity_mkts") or (), 70, is_event=False)
+            _met_fast = _merge_pinned_pool(ctx.get("metar_pool") or (), ctx.get("extra_metar_mkts") or (), 50, is_event=False)
+            _t9k_extra = list(ctx.get("t9k_extra_mkts") or ())
+            _t9j_extra = list(ctx.get("t9j_extra_mkts") or ())
+
+            _dyn_pinned_toks: List[str] = (
+                _collect_pinned_market_tokens(
+                    markets=_crp_fast + _cbar_fast + _eq_fast + _met_fast + _prp_fast + _t9k_extra + _t9j_extra,
+                    events=_esp_fast + _spt_fast + _mac_fast + _ufc_fast + _ten_fast + _t5j_fast,
+                    pinned_mids=_pinned_fast_mids,
+                    max_tokens=200,
+                    include_event_siblings=True,
+                )
+                if _pinned_fast_mids
+                else []
+            )
+            toks_req: List[str] = (
+                list(ctx.get("live_open_tokens") or ())
+                + list(_live_open_raw_toks)
+                + _dyn_pinned_toks
+                + list(ctx.get("live_tokens") or ())
+            )
             for ptid in prom_tracks:
                 ptr = (self.state.get("tracks") or {}).get(ptid) or {}
                 for pos in (ptr.get("open_positions") or {}).values():
@@ -16755,42 +17494,42 @@ class BarbellShadowArena:
             kal_snap = self._kalshi_cache[1]
             kal_t5b = self._kalshi_t5b_cache[1]
             espn_g = self._espn_cache[1]
+            kal_w7 = self._kalshi_wave7_cache[1]
+            mv_opt = self._mv_opt_cache[1]
+            yv_idx = self._yahoo_vol_idx_cache[1]
 
             if "T3E_LIVE_METAR_WEATHER_LOCK" in prom_tracks and met_obs:
-                for m in ctx.get("metar_pool") or ():
+                for m in _met_fast:
                     mid_m = str(m.get("id") or "")
                     if mid_m:
                         self._eval_t3e_metar_market(m, eid=str(m.get("_event_id") or mid_m), books=fast_books, metar_obs=met_obs, now_ts=eval_ts)
             if "T4C_MIDRANGE_DERIBIT_IV_SKEW" in prom_tracks and der_snap:
-                for m in ctx.get("crypto_pool") or ():
+                for m in _crp_fast:
                     mid_c = str(m.get("id") or "")
                     if mid_c:
                         self._eval_t4c_midrange_deribit_market(m, eid=str(m.get("_event_id") or mid_c), books=fast_books, deribit_snap=der_snap, now_ts=eval_ts)
             if "T2C_DERIBIT_IV_AND_MACRO_LADDERS" in prom_tracks and der_snap:
-                for m in ctx.get("crypto_pool") or ():
+                for m in _crp_fast:
                     mid_c = str(m.get("id") or "")
                     if mid_c:
                         self._eval_t2c_iv_and_t3a_market(m, eid=str(m.get("_event_id") or mid_c), books=fast_books, deribit_snap=der_snap, hrrr_max_c={}, now_ts=eval_ts, metar_obs=met_obs)
             if "T2E_EQUITY_COMMODITY_IV_NO" in prom_tracks and eq_snap:
-                for m in ctx.get("equity_pool") or ():
+                for m in _eq_fast:
                     mid_e = str(m.get("id") or "")
                     if mid_e:
                         self._eval_t2e_equity_market(m, eid=str(m.get("_event_id") or mid_e), books=fast_books, equity_vol_snap=eq_snap, now_ts=eval_ts)
             if "T4G_ESPORTS_BO3_MATH_RV" in prom_tracks:
-                for e_ev in ctx.get("esports_events") or ():
+                for e_ev in _esp_fast:
                     self._eval_t4g_esports_bo3_event(e_ev, books=fast_books, now_ts=eval_ts)
             if "T5G_BARRIER_VS_EXPIRY_REFLECTION_RV" in prom_tracks and der_snap:
                 self._eval_t5g_barrier_reflection(
-                    crypto_markets=list(ctx.get("crypto_barrier_markets") or ()) + list(ctx.get("crypto_pool") or ()),
+                    crypto_markets=list(_cbar_fast) + list(_crp_fast),
                     deribit_snap=der_snap, books=fast_books, now_ts=eval_ts,
                 )
             if "T5H_ESPORTS_POSTMAP1_AND_COMBAT_TREES" in prom_tracks:
-                esp_evs = list(ctx.get("esports_events") or ())
-                ufc_evs = list(ctx.get("ufc_events") or ())
-                ten_evs = list(ctx.get("tennis_events") or ())
-                if esp_evs or ufc_evs or ten_evs:
+                if _esp_fast or _ufc_fast or _ten_fast:
                     self._eval_t5h_combat_and_esports_trees(
-                        esports_events=esp_evs, ufc_events=ufc_evs, tennis_events=ten_evs,
+                        esports_events=_esp_fast, ufc_events=_ufc_fast, tennis_events=_ten_fast,
                         books=fast_books, now_ts=eval_ts,
                     )
             if "T5B_KALSHI_MACRO_AND_MAKER_ORACLE" in prom_tracks:
@@ -16803,18 +17542,56 @@ class BarbellShadowArena:
                 if km or ks or ksp or kto or kesp or kpr:
                     self._eval_t5b_kalshi_macro_and_maker(
                         kalshi_macro=km, kalshi_sports=ks,
-                        macro_events=list(ctx.get("macro_events") or ()),
-                        sports_events=list(ctx.get("sport_evs") or ()),
+                        macro_events=_mac_fast,
+                        sports_events=_spt_fast,
                         espn_games=espn_g, books=fast_books, now_ts=eval_ts,
                         kalshi_spreads=ksp, kalshi_totals=kto, kalshi_weather=[],
                         weather_markets=[], kalshi_esports=kesp,
-                        esports_events=list(ctx.get("esports_events") or ()),
-                        kalshi_props=kpr, prop_markets=list(ctx.get("prop_markets") or ()),
-                        commodity_markets=list(ctx.get("equity_pool") or ()),
+                        esports_events=_esp_fast,
+                        kalshi_props=kpr, prop_markets=_prp_fast,
+                        commodity_markets=_eq_fast,
                     )
             if "T5J_ZERO_FEE_UPSPIKE_FADE_AND_POLARITY" in prom_tracks:
-                for ev_j in ctx.get("t5j_events") or ():
+                for ev_j in _t5j_fast:
                     self._eval_t5j_behavioral_maker(ev_j, books=fast_books, now_ts=eval_ts)
+            # PCL-103: Refresh all 6 PCL-102 live canary tracks in intermediate 45s fast-refresh ticks
+            # so working quotes & fair probs never suffer >120s signal expiry or >300s purge gaps!
+            if "T7A_ESPORTS_LIVE_MAP1_AND_SERIES_TRIANGLE_RV" in prom_tracks and _esp_fast:
+                self._eval_t7a_esports_live_triangles(
+                    esports_events=_esp_fast, books=fast_books, now_ts=eval_ts,
+                )
+            if "T8A_KALSHI_EXTENDED_ESPORTS_ORACLE" in prom_tracks and kal_w7 and _esp_fast:
+                self._eval_t8a_kalshi_extended_esports(
+                    kalshi_wave7_snap=kal_w7, esports_events=_esp_fast, books=fast_books, now_ts=eval_ts,
+                )
+            if "T8B_KALSHI_TENNIS_SHARP_ORACLE" in prom_tracks and kal_w7 and _ten_fast:
+                self._eval_t8b_kalshi_tennis(
+                    kalshi_wave7_snap=kal_w7, tennis_events=_ten_fast, books=fast_books, now_ts=eval_ts,
+                )
+            if "T8D_TENNIS_HANDICAP_BO5_AND_POSTSET1_TREE_RV" in prom_tracks and _ten_fast:
+                self._eval_t8d_tennis_tree_rv(
+                    tennis_events=_ten_fast, books=fast_books, now_ts=eval_ts,
+                )
+            if "T9J_EQUITY_COMMODITY_MIDRANGE_SKEW_RV" in prom_tracks and (eq_snap or yv_idx):
+                _t9j_pool_fast = list(_eq_fast) + _t9j_extra
+                if _t9j_pool_fast:
+                    self._eval_t9j_equity_commodity_skew(
+                        equity_pool=_t9j_pool_fast,
+                        equity_vol_snap=eq_snap or {},
+                        yahoo_vol_indices=yv_idx or {},
+                        books=fast_books,
+                        now_ts=eval_ts,
+                    )
+            if "T9K_MULTI_VENUE_CRYPTO_SMILE_CONSENSUS" in prom_tracks and (der_snap or mv_opt):
+                _t9k_pool_fast = list(_crp_fast) + _t9k_extra
+                if _t9k_pool_fast:
+                    self._eval_t9k_multi_venue_crypto_smile(
+                        crypto_pool=_t9k_pool_fast,
+                        deribit_snap=der_snap or {},
+                        multi_venue_opt_snap=mv_opt or {},
+                        books=fast_books,
+                        now_ts=eval_ts,
+                    )
 
             self._persist_live_fair_probs(eval_ts)
             self._fast_refresh_count = int(getattr(self, "_fast_refresh_count", 0)) + 1
@@ -16838,6 +17615,43 @@ class BarbellShadowArena:
         finally:
             _COOP_STOP_CHECK_CTX.reset(tok_stop)
             _HTTP_TIMEOUT_CAP_CTX.reset(tok_tcap)
+            trim_memory()
+
+    def _maybe_run_midcycle_fast_refresh(
+        self,
+        *,
+        should_stop: Optional[Callable[[], bool]] = None,
+        min_age_sec: float = 35.0,
+    ) -> Optional[Dict[str, Any]]:
+        """
+        PCL-101: Keep promoted live maker signals (`live_graduated_signals.jsonl`) and Bellman fair
+        probs fresh during slow 140s-200s full 88-track cycles so resting `GTRN_Q_*` quotes NEVER
+        miss `_confirming_same_px` (`<= 120s`) and churn Rank #1 FIFO queue priority.
+        """
+        if getattr(self, "_in_midcycle_fast_refresh", False):
+            return None
+        if self._is_stop_requested(should_stop):
+            return None
+        ctx = getattr(self, "_last_live_refresh_ctx", None)
+        if not isinstance(ctx, Mapping) or not ctx.get("live_tokens"):
+            return None
+        last_live_ts = max(
+            sf(getattr(self, "_last_fast_refresh_ts", 0.0), 0.0),
+            sf(getattr(self, "_last_live_signals_eval_ts", 0.0), 0.0),
+        )
+        if last_live_ts <= 0.0:
+            return None
+        if (time.time() - last_live_ts) < max(10.0, float(min_age_sec)):
+            return None
+        self._in_midcycle_fast_refresh = True
+        try:
+            res_mc = self.run_live_fast_refresh(should_stop=should_stop)
+        finally:
+            self._in_midcycle_fast_refresh = False
+        if isinstance(res_mc, Mapping) and res_mc.get("stopped"):
+            self._check_coop_stop(should_stop)
+            raise BarbellStopRequested()
+        return res_mc
 
     def _run_live_cycle_impl(
         self,
@@ -16908,10 +17722,16 @@ class BarbellShadowArena:
                     self._kalshi_cache = (now_ts - 30.0, self._kalshi_cache[1])
             except Exception:
                 self._kalshi_cache = (now_ts - 30.0, self._kalshi_cache[1])
+        _live_open_mids_esp, _live_quote_mids_esp, _ = self._load_live_open_and_quoted_market_and_token_ids()
+        _live_pinned_mids_esp = _live_open_mids_esp | _live_quote_mids_esp
         if now_ts - self._esports_cache[0] >= 60.0:
             self._check_coop_stop(should_stop)
             try:
-                _esp_new = fetch_gamma_esports_bo3_events(now_ts, max_events=18, include_inplay_max=8)
+                _esp_new = (
+                    fetch_gamma_esports_bo3_events(now_ts, max_events=18, include_inplay_max=8, pinned_market_ids=_live_pinned_mids_esp)
+                    if _live_pinned_mids_esp
+                    else fetch_gamma_esports_bo3_events(now_ts, max_events=18, include_inplay_max=8)
+                )
                 if _esp_new:
                     self._esports_cache = (now_ts, _esp_new)
                 elif not self._esports_cache[1]:
@@ -17179,6 +17999,8 @@ class BarbellShadowArena:
                     self._t7e_ev_cache = (now_ts - 30.0, self._t7e_ev_cache[1])
             except Exception:
                 pass
+
+        self._maybe_run_midcycle_fast_refresh(should_stop=should_stop, min_age_sec=35.0)
 
         top_events: List[Dict[str, Any]] = []
         seen_ev_ids: Set[str] = set()
@@ -17454,11 +18276,21 @@ class BarbellShadowArena:
                 prop_toks.extend([yt, nt])
         esports_events = list(self._esports_cache[1])
         esports_toks: List[str] = []
+        _esp_pre_toks: List[str] = []
+        _esp_inp_toks: List[str] = []
         for eev in esports_events:
+            _is_inp_ev = bool(eev.get("_is_inplay"))
+            _is_pin_only_ev = bool(eev.get("_pinned_fair_prob_only"))
             for m in (eev.get("markets") or []):
                 yt, nt = extract_yes_no_tokens(m)
                 if yt and nt:
                     esports_toks.extend([yt, nt])
+                    if _is_inp_ev:
+                        if not _is_pin_only_ev:
+                            _esp_inp_toks.extend([yt, nt])
+                    else:
+                        _esp_pre_toks.extend([yt, nt])
+        _fast_esports_toks = list(dict.fromkeys(_esp_pre_toks[:52] + _esp_inp_toks[:24] + esports_toks))[:76]
         crypto_lad_toks: List[str] = []
         for m in crypto_ladder_markets:
             yt, nt = extract_yes_no_tokens(m)
@@ -17625,8 +18457,34 @@ class BarbellShadowArena:
                 raise
             except Exception:
                 self._steam_cache = (now_ts - 300.0, self._steam_cache[1])
+        _live_open_mids_cyc, _live_quote_mids_cyc, _live_open_toks_cyc = (
+            self._load_live_open_and_quoted_market_and_token_ids()
+        )
+        _live_pinned_mids_cyc = _live_open_mids_cyc | _live_quote_mids_cyc
+        _live_pinned_pair_toks = (
+            _collect_pinned_market_tokens(
+                markets=(
+                    list(crypto_ladder_markets) + list(crypto_markets) + list(crypto_barrier_markets)
+                    + list(equity_ladder_markets) + list(equity_markets) + list(altcoin_markets)
+                    + list(metar_weather_markets) + list(prop_markets)
+                ),
+                events=(
+                    list(esports_events) + list(sports_events) + list(macro_events)
+                    + list(sports_tree_snap.get("ufc") or ()) + list(sports_tree_snap.get("tennis") or ())
+                    + list(flb_events) + list(ladder_events)
+                ),
+                pinned_mids=_live_pinned_mids_cyc,
+                extra_tokens=_live_open_toks_cyc,
+                max_tokens=200,
+                include_event_siblings=True,
+            )
+            if (_live_pinned_mids_cyc or _live_open_toks_cyc)
+            else []
+        )
         all_toks = list(dict.fromkeys(
-            toks_needed[:360]
+            list(_live_open_toks_cyc)
+            + _live_pinned_pair_toks
+            + toks_needed[:360]
             + sports_toks[:300]
             + crypto_toks[:120]
             + weather_toks[:60]
@@ -17657,6 +18515,7 @@ class BarbellShadowArena:
             + sm_toks[:80]
         ))[:2950]
 
+        self._maybe_run_midcycle_fast_refresh(should_stop=should_stop, min_age_sec=35.0)
         self._check_coop_stop(should_stop)
         books_ts = time.time()
         books = fetch_clob_books_batch(all_toks, books_ts)
@@ -17835,38 +18694,158 @@ class BarbellShadowArena:
             steam_counts=self._steam_cache[1],
             movie_events=movie_events,
         )
-        # PCL-095: Save compact slim-market context for sub-10s `run_live_fast_refresh()` between full cycles
-        _fast_crypto = list(crypto_ladder_markets)[:50] + list(crypto_markets)[:50] + [
+        # PCL-095 / PCL-099: Save compact slim-market context for sub-10s `run_live_fast_refresh()` between full cycles,
+        # pinning any active live-harvester open position ahead of pool slices & token caps so `fair_probs` stays <= 50s!
+        _fast_alt_pool = [
             m for m in altcoin_markets[:30]
             if (lambda _p: _p is not None and _p[0] in DERIBIT_USDC_LINEAR_ASSETS and _p[0] != "TRX")(
                 parse_altcoin_question(str(m.get("question") or ""))
             )
         ]
-        _fast_eq = list(equity_ladder_markets)[:30] + list(equity_markets)[:40]
-        _fast_metar = list(metar_weather_markets)[:50]
-        _fast_matched_sport_evs = [ev for _g, ev in matched_pairs][:16]
-        # Sum of slices = 88+68+40+36+44+80+76+40+36+36+32+24 = 600 exact ceiling (zero tail truncation!)
+        self._last_live_signals_eval_ts = float(eval_ts)
+        _fast_crypto = (
+            _pin_markets_by_ids(crypto_ladder_markets, 50, _live_pinned_mids_cyc)
+            + _pin_markets_by_ids(crypto_markets, 50, _live_pinned_mids_cyc)
+            + _fast_alt_pool
+        )
+        _fast_crypto_ids = {str(m.get("id") or "") for m in _fast_crypto}
+        _extra_crypto_mkts = [
+            m for m in (list(crypto_ladder_markets) + list(crypto_markets))
+            if str(m.get("id") or "") and str(m.get("id") or "") not in _fast_crypto_ids
+        ][:80]
+        _fast_cbar = _pin_markets_by_ids(crypto_barrier_markets, 40, _live_pinned_mids_cyc)
+        _fast_cbar_ids = {str(m.get("id") or "") for m in _fast_cbar}
+        _extra_cbar_mkts = [
+            m for m in crypto_barrier_markets
+            if str(m.get("id") or "") and str(m.get("id") or "") not in _fast_cbar_ids
+        ][:30]
+        _fast_eq = (
+            _pin_markets_by_ids(equity_ladder_markets, 30, _live_pinned_mids_cyc)
+            + _pin_markets_by_ids(equity_markets, 40, _live_pinned_mids_cyc)
+        )
+        _fast_eq_ids = {str(m.get("id") or "") for m in _fast_eq}
+        _extra_eq_mkts = [
+            m for m in (list(equity_ladder_markets) + list(equity_markets))
+            if str(m.get("id") or "") and str(m.get("id") or "") not in _fast_eq_ids
+        ][:50]
+        _fast_metar = _pin_markets_by_ids(metar_weather_markets, 50, _live_pinned_mids_cyc)
+        _fast_metar_ids = {str(m.get("id") or "") for m in _fast_metar}
+        _extra_metar_mkts = [
+            m for m in metar_weather_markets
+            if str(m.get("id") or "") and str(m.get("id") or "") not in _fast_metar_ids
+        ][:40]
+        _fast_matched_sport_evs = [ev for _g, ev in matched_pairs]
+        _fast_sport_pool = (
+            _pin_events_by_market_ids(
+                _fast_matched_sport_evs + list(sports_events), 16, _live_pinned_mids_cyc
+            )
+            if _live_pinned_mids_cyc
+            else (_fast_matched_sport_evs[:16] if _fast_matched_sport_evs else list(sports_events)[:16])
+        )
+        # PCL-103: Keep TRX + top_events crypto/equity matchable markets isolated for fast-refresh T9K/T9J
+        # (never leaking TRX into T2C/T4C/T5G) and retain non-pinned active in-play esports for T7A/T5H.
+        _t9k_trx_mkts: List[Mapping[str, Any]] = []
+        for _am in altcoin_markets:
+            _pa_am = parse_altcoin_question(str(_am.get("question") or ""))
+            if _pa_am is not None and _pa_am[0] == "TRX":
+                _mid_am = str(_am.get("id") or "")
+                if _mid_am and _mid_am not in _fast_crypto_ids:
+                    _t9k_trx_mkts.append(_am)
+                    if len(_t9k_trx_mkts) >= 15:
+                        break
+        _t9k_top_mkts: List[Mapping[str, Any]] = []
+        _t9j_top_mkts: List[Mapping[str, Any]] = []
+        for _tev in top_events:
+            _teid = str(_tev.get("id") or "")
+            for _tm in (_tev.get("markets") or ()):
+                if not isinstance(_tm, Mapping):
+                    continue
+                _tmid = str(_tm.get("id") or "")
+                if not _tmid:
+                    continue
+                _tq = str(_tm.get("question") or "")
+                if (
+                    len(_t9k_top_mkts) < 25
+                    and _tmid not in _fast_crypto_ids
+                    and _parse_deribit_crypto_market(_tq) is not None
+                ):
+                    _mc = dict(_tm) if ("_event_id" not in _tm and _teid) else _tm
+                    if _mc is not _tm:
+                        _mc["_event_id"] = _teid
+                    _t9k_top_mkts.append(_mc)
+                if (
+                    len(_t9j_top_mkts) < 25
+                    and _tmid not in _fast_eq_ids
+                    and parse_equity_commodity_question(_tq) is not None
+                ):
+                    _mcj = dict(_tm) if ("_event_id" not in _tm and _teid) else _tm
+                    if _mcj is not _tm:
+                        _mcj["_event_id"] = _teid
+                    _t9j_top_mkts.append(_mcj)
+        _t9k_extra_mkts = _pin_markets_by_ids(_t9k_trx_mkts + _t9k_top_mkts, 25, _live_pinned_mids_cyc)
+        _t9j_extra_mkts = _pin_markets_by_ids(_t9j_top_mkts, 25, _live_pinned_mids_cyc)
+        _t9k_trx_toks: List[str] = []
+        for _txm in _t9k_extra_mkts:
+            _pa_tx = _parse_deribit_crypto_market(str(_txm.get("question") or ""))
+            if _pa_tx is not None and _pa_tx[0] == "TRX":
+                _yt_tx, _nt_tx = extract_yes_no_tokens(_txm)
+                if _yt_tx and _nt_tx:
+                    _t9k_trx_toks.extend([_yt_tx, _nt_tx])
+        _t9_crypto_slot = list(dict.fromkeys(_t9k_trx_toks[:8] + crypto_toks))[:68]
+        _t9_tail_toks: List[str] = []
+        for _tm_tok in list(_t9k_extra_mkts) + list(_t9j_extra_mkts):
+            _yt_t9, _nt_t9 = extract_yes_no_tokens(_tm_tok)
+            if _yt_t9 and _nt_t9:
+                _t9_tail_toks.extend([_yt_t9, _nt_t9])
+        _esp_pre_evs = [eev for eev in esports_events if not bool(eev.get("_is_inplay"))]
+        _esp_inp_evs = [
+            eev for eev in esports_events
+            if bool(eev.get("_is_inplay")) and not bool(eev.get("_pinned_fair_prob_only"))
+        ]
+        _esp_seen_ids: Set[str] = set()
+        _esp_dedup_evs: List[Mapping[str, Any]] = []
+        for _eev in list(_esp_pre_evs[:9]) + list(_esp_inp_evs[:3]) + list(esports_events):
+            _eeid = str(_eev.get("id") or "")
+            if _eeid and _eeid in _esp_seen_ids:
+                continue
+            if _eeid:
+                _esp_seen_ids.add(_eeid)
+            _esp_dedup_evs.append(_eev)
+        # Sum of core slices = 88+68(crypto+_t9k_trx<=8)+40+36+44+80+76+40+36+36+32+24 = 600 exact ceiling
+        # (zero tail truncation on macro/tennis/ufc!), while slack under 600 also hydrates `top_events` extras.
         _fast_toks = list(dict.fromkeys(
-            crypto_lad_toks[:88] + crypto_toks[:68] + crypto_bar_toks[:40]
+            crypto_lad_toks[:88] + _t9_crypto_slot + crypto_bar_toks[:40]
             + eq_lad_toks[:36] + eq_toks[:44] + metar_wx_toks[:80]
-            + esports_toks[:76] + sports_toks[:40] + prop_toks[:36]
+            + _fast_esports_toks + sports_toks[:40] + prop_toks[:36]
             + macro_toks[:36] + tennis_toks[:32] + ufc_toks[:24]
+            + _t9_tail_toks
         ))[:600]
         self._last_live_refresh_ctx = {
             "saved_ts": eval_ts,
+            "live_open_tokens": _live_pinned_pair_toks,
             "live_tokens": _fast_toks,
             "crypto_pool": _fast_crypto,
-            "crypto_barrier_markets": list(crypto_barrier_markets)[:40],
+            "extra_crypto_mkts": _extra_crypto_mkts,
+            "crypto_barrier_markets": _fast_cbar,
+            "extra_crypto_bar_mkts": _extra_cbar_mkts,
             "equity_pool": _fast_eq,
+            "extra_equity_mkts": _extra_eq_mkts,
+            "t9k_extra_mkts": _t9k_extra_mkts,
+            "t9j_extra_mkts": _t9j_extra_mkts,
             "metar_pool": _fast_metar,
-            "esports_events": list(esports_events)[:12],
-            "ufc_events": list(sports_tree_snap.get("ufc") or [])[:4],
-            "tennis_events": list(sports_tree_snap.get("tennis") or [])[:6],
-            "macro_events": list(macro_prio)[:8],
-            "sport_evs": _fast_matched_sport_evs if _fast_matched_sport_evs else list(sports_events)[:16],
-            "prop_markets": list(_interleaved_props)[:40],
-            "t5j_events": list(flb_events)[:10] + list(ladder_events)[:8],
+            "extra_metar_mkts": _extra_metar_mkts,
+            "esports_events": _pin_events_by_market_ids(_esp_dedup_evs, 12, _live_pinned_mids_cyc),
+            "ufc_events": _pin_events_by_market_ids(sports_tree_snap.get("ufc") or (), 4, _live_pinned_mids_cyc),
+            "tennis_events": _pin_events_by_market_ids(sports_tree_snap.get("tennis") or (), 10, _live_pinned_mids_cyc),
+            "macro_events": _pin_events_by_market_ids(macro_prio, 8, _live_pinned_mids_cyc),
+            "sport_evs": _fast_sport_pool,
+            "prop_markets": _pin_markets_by_ids(_interleaved_props, 40, _live_pinned_mids_cyc),
+            "t5j_events": (
+                _pin_events_by_market_ids(flb_events, 10, _live_pinned_mids_cyc)
+                + _pin_events_by_market_ids(ladder_events, 8, _live_pinned_mids_cyc)
+            ),
         }
+        self._maybe_run_midcycle_fast_refresh(should_stop=should_stop, min_age_sec=50.0)
         if len(self._delay_cache) > 128:
             self._delay_cache = {k: v for k, v in self._delay_cache.items() if (eval_ts - v[0]) < 900.0}
         for tr in self.state["tracks"].values():
@@ -17982,6 +18961,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             if args.max_cycles > 0 and ran >= args.max_cycles:
                 break
         else:
+            _since_fast = time.time() - float(getattr(arena, "_last_fast_refresh_ts", 0.0) or 0.0)
+            if 0.0 <= _since_fast < 15.0:
+                sleep_s = max(1.0, float(args.interval_sec) - _since_fast)
+                end_t = time.monotonic() + sleep_s
+                while not stop_requested and time.monotonic() < end_t:
+                    time.sleep(min(0.25, max(0.05, end_t - time.monotonic())))
+                continue
             fres = arena.run_live_fast_refresh(should_stop=lambda: stop_requested)
             if fres.get("stopped"):
                 print(

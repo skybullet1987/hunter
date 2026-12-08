@@ -41,15 +41,22 @@ Hard Safety, Isolation & Accounting Invariants:
 from __future__ import annotations
 
 import asyncio
+from collections import OrderedDict
 from datetime import datetime, timezone
 import json
 import logging
 import math
 from pathlib import Path
 import re
+import threading
 import time
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple, Union
 import urllib.request
+
+try:
+    import orjson as _orjson  # type: ignore[import-not-found]
+except Exception:  # pragma: no cover
+    _orjson = None
 
 from src.polymarket_research.market_math_and_ticks import (
     compute_v2_buy_effective_price,
@@ -128,30 +135,179 @@ def _parse_json_list(val: Any) -> List[Any]:
     return []
 
 
-def _read_recent_signals(path: Path, *, now_ts: float, max_age_sec: float) -> List[Dict[str, Any]]:
-    """Reads fresh JSONL signal candidates written by isolated shadow daemons (strictly read-only)."""
-    if not path.exists():
-        return []
-    out: List[Dict[str, Any]] = []
+_IO_CACHE_LOCK = threading.RLock()
+_IO_CACHE_MAX_ENTRIES = 16
+_SIGNAL_FILE_TAIL_CACHE: "OrderedDict[str, Tuple[Tuple[int, int, int], Tuple[Dict[str, Any], ...]]]" = OrderedDict()
+_FAIR_PROBS_FILE_CACHE: "OrderedDict[str, Tuple[Tuple[int, int, int], Mapping[str, Any]]]" = OrderedDict()
+_CLOSED_ARCHIVE_TAIL_CACHE: "OrderedDict[str, Tuple[Tuple[int, int, int, int], Tuple[Dict[str, Any], ...]]]" = OrderedDict()
+
+
+def _fast_json_loads_bytes(raw: bytes) -> Any:
+    if _orjson is not None:
+        try:
+            return _orjson.loads(raw)
+        except Exception:
+            pass
+    return json.loads(raw.decode("utf-8", errors="ignore"))
+
+
+def _bounded_cache_put(cache: "OrderedDict[str, Any]", key: str, value: Any) -> None:
+    cache[key] = value
+    cache.move_to_end(key)
+    while len(cache) > _IO_CACHE_MAX_ENTRIES:
+        cache.popitem(last=False)
+
+
+_SW_PORTFOLIO_CAP_PREFIXES: Tuple[str, ...] = (
+    "SCENARIO_WALL_MACRO_FACTOR_CAP",
+    "SCENARIO_WALL_DIRECTION_CAP",
+    "SCENARIO_WALL_FACTOR_FULL",
+    "SCENARIO_WALL_SAME_DIR",
+)
+_SW_LOG_INTERVAL_SEC: float = 600.0
+_SW_LOG_CACHE_MAX_ENTRIES: int = 256
+
+
+def _should_log_scenario_wall_rejection(
+    harvester: Any,
+    *,
+    live_sleeve: str,
+    track_id: str,
+    market_id: str,
+    macro_factor: str,
+    reason: str,
+    now_ts: float,
+    interval_sec: float = _SW_LOG_INTERVAL_SEC,
+) -> bool:
+    """
+    PCL-099: Pure logging throttle for `[V14 SCENARIO_WALL_REJECTED]` (zero effect on veto logic
+    or returned `actions`). Coalesces portfolio-wide factor-cap vetoes (e.g. 12+ `T4C` markets
+    blocked by identical `CRYPTO_BETA:proj=28.50/cap=28.00`) to once per `600s` per
+    `(sleeve, track, factor, reason)` while still logging immediately whenever `proj`/`cap` changes.
+    Keeps per-harvester timestamp map bounded (`<= 256` entries, `D-010`).
+    """
+    sw_log_ts = harvester.__dict__.setdefault("_grad_tourn_sw_log_ts", {})
+    rs = str(reason or "")
+    if rs.startswith(_SW_PORTFOLIO_CAP_PREFIXES):
+        key: Tuple[str, ...] = (str(live_sleeve or ""), str(track_id or ""), str(macro_factor or ""), rs)
+    else:
+        key = (str(market_id or ""), rs)
+    prev = _sf(sw_log_ts.get(key), 0.0)
+    win = max(1.0, float(interval_sec))
+    if prev > 0.0 and (float(now_ts) - prev) < win:
+        return False
+    sw_log_ts[key] = float(now_ts)
+    if len(sw_log_ts) > _SW_LOG_CACHE_MAX_ENTRIES:
+        stale_cut = float(now_ts) - max(3.0 * win, 1800.0)
+        for old_k in [k for k, v in list(sw_log_ts.items()) if _sf(v, 0.0) < stale_cut]:
+            sw_log_ts.pop(old_k, None)
+        while len(sw_log_ts) > _SW_LOG_CACHE_MAX_ENTRIES:
+            oldest_k = min(sw_log_ts.items(), key=lambda kv: _sf(kv[1], 0.0))[0]
+            sw_log_ts.pop(oldest_k, None)
+    return True
+
+
+def _should_log_slot_cap_skip(
+    harvester: Any,
+    *,
+    source: str,
+    eng_pos_slots: int,
+    eng_max_slots: int,
+    now_ts: float,
+    interval_sec: float = _SW_LOG_INTERVAL_SEC,
+) -> bool:
+    """PCL-100: Pure 600s-throttled diagnostic log gate for `[V14 SLOT_CAP_REACHED]` (bounded `<= 64`, `D-010`)."""
+    sc_log_ts = harvester.__dict__.setdefault("_grad_tourn_slot_cap_log_ts", {})
+    key = (str(source or ""), int(eng_pos_slots), int(eng_max_slots))
+    prev = _sf(sc_log_ts.get(key), 0.0)
+    win = max(1.0, float(interval_sec))
+    if prev > 0.0 and (float(now_ts) - prev) < win:
+        return False
+    sc_log_ts[key] = float(now_ts)
+    if len(sc_log_ts) > 64:
+        while len(sc_log_ts) > 64:
+            oldest_k = min(sc_log_ts.items(), key=lambda kv: _sf(kv[1], 0.0))[0]
+            sc_log_ts.pop(oldest_k, None)
+    return True
+
+
+def _load_closed_archive_tail_cached(arch_p: Path, limit: int = 500) -> Tuple[Dict[str, Any], ...]:
+    """
+    PCL-098: Memoizes parsed `closed_positions_archive.jsonl` tail dicts by `(path, mtime_ns, size, ino, limit)`
+    so 1 Hz fast-fail checks do not re-read & decode multi-MB archive files on unchanged disk state.
+    """
     try:
-        lines = path.read_text(encoding="utf-8", errors="ignore").splitlines()
+        st = arch_p.stat()
+    except OSError:
+        return ()
+    key = str(arch_p)
+    sig = (int(st.st_mtime_ns), int(st.st_size), int(getattr(st, "st_ino", 0)), int(limit))
+    with _IO_CACHE_LOCK:
+        hit = _CLOSED_ARCHIVE_TAIL_CACHE.get(key)
+        if hit is not None and hit[0] == sig:
+            _CLOSED_ARCHIVE_TAIL_CACHE.move_to_end(key)
+            return hit[1]
+    parsed: List[Dict[str, Any]] = []
+    try:
+        raw_lines = arch_p.read_bytes().splitlines()[-max(1, int(limit)):]
     except Exception:
-        return []
-    for ln in lines[-600:]:
-        s = ln.strip()
-        if not s:
+        return ()
+    for ln_b in raw_lines:
+        s_b = ln_b.strip()
+        if not s_b:
             continue
         try:
-            rec = json.loads(s)
+            rec = _fast_json_loads_bytes(s_b)
         except Exception:
             continue
-        if not isinstance(rec, dict):
-            continue
+        if isinstance(rec, dict):
+            parsed.append(rec)
+    tup = tuple(parsed)
+    with _IO_CACHE_LOCK:
+        _bounded_cache_put(_CLOSED_ARCHIVE_TAIL_CACHE, key, (sig, tup))
+    return tup
+
+
+def _read_recent_signals(path: Path, *, now_ts: float, max_age_sec: float) -> List[Dict[str, Any]]:
+    """Reads fresh JSONL signal candidates written by isolated shadow daemons (strictly read-only, mtime-cached)."""
+    try:
+        st = path.stat()
+    except OSError:
+        return []
+    key = str(path)
+    sig = (int(st.st_mtime_ns), int(st.st_size), int(getattr(st, "st_ino", 0)))
+    cached_rows: Optional[Tuple[Dict[str, Any], ...]] = None
+    with _IO_CACHE_LOCK:
+        hit = _SIGNAL_FILE_TAIL_CACHE.get(key)
+        if hit is not None and hit[0] == sig:
+            _SIGNAL_FILE_TAIL_CACHE.move_to_end(key)
+            cached_rows = hit[1]
+    if cached_rows is None:
+        parsed_rows: List[Dict[str, Any]] = []
+        try:
+            raw_lines = path.read_bytes().splitlines()[-600:]
+        except Exception:
+            return []
+        for ln_b in raw_lines:
+            s_b = ln_b.strip()
+            if not s_b:
+                continue
+            try:
+                rec = _fast_json_loads_bytes(s_b)
+            except Exception:
+                continue
+            if isinstance(rec, dict):
+                parsed_rows.append(rec)
+        cached_rows = tuple(parsed_rows)
+        with _IO_CACHE_LOCK:
+            _bounded_cache_put(_SIGNAL_FILE_TAIL_CACHE, key, (sig, cached_rows))
+    out: List[Dict[str, Any]] = []
+    for rec in cached_rows:
         em_ts = _sf(rec.get("emitted_ts"), 0.0)
         sig_ttl = min(float(max_age_sec), _sf(rec.get("ttl_sec"), max_age_sec))
         if em_ts <= 0.0 or (now_ts - em_ts) > max(5.0, sig_ttl) or (em_ts - now_ts) > 120.0:
             continue
-        out.append(rec)
+        out.append(dict(rec))
     return out
 
 
@@ -162,10 +318,10 @@ def _load_barbell_live_fair_probs_catalog(
     max_age_sec: float = 300.0,
 ) -> Dict[str, Any]:
     """
-    PCL-069 / PCL-080: Loads live refreshed `p_yes` probabilities written by
-    `barbell_shadow_arena.py` preserving optional `track_id` attribution AND top-level
-    `markets_by_track` per-track records so `NEG_EV_SALVAGE` / `CONVERGED_PROFIT_TAKE`
-    exits only evaluate a position against its OWN model track (or legacy untagged dicts).
+    PCL-069 / PCL-080 / PCL-098: Loads live refreshed `p_yes` probabilities written by
+    `barbell_shadow_arena.py` (with `(path, mtime_ns, size, ino)` memoization) preserving optional
+    `track_id` attribution AND top-level `markets_by_track` per-track records so `NEG_EV_SALVAGE` /
+    `CONVERGED_PROFIT_TAKE` exits only evaluate a position against its OWN model track (or legacy untagged dicts).
     """
     candidates: List[Path] = []
     if primary_path is not None:
@@ -178,13 +334,29 @@ def _load_barbell_live_fair_probs_catalog(
     doc: Any = None
     for cand_p in candidates:
         try:
-            if cand_p.exists():
-                parsed = json.loads(cand_p.read_text(encoding="utf-8", errors="ignore"))
-                if isinstance(parsed, Mapping):
-                    doc = parsed
-                    break
-        except Exception:
+            st = cand_p.stat()
+        except OSError:
             continue
+        ck = str(cand_p)
+        csig = (int(st.st_mtime_ns), int(st.st_size), int(getattr(st, "st_ino", 0)))
+        parsed: Any = None
+        with _IO_CACHE_LOCK:
+            hit = _FAIR_PROBS_FILE_CACHE.get(ck)
+            if hit is not None and hit[0] == csig:
+                _FAIR_PROBS_FILE_CACHE.move_to_end(ck)
+                parsed = hit[1]
+        if parsed is None:
+            try:
+                loaded = _fast_json_loads_bytes(cand_p.read_bytes())
+                if isinstance(loaded, Mapping):
+                    parsed = loaded
+                    with _IO_CACHE_LOCK:
+                        _bounded_cache_put(_FAIR_PROBS_FILE_CACHE, ck, (csig, loaded))
+            except Exception:
+                continue
+        if isinstance(parsed, Mapping):
+            doc = parsed
+            break
     if not isinstance(doc, Mapping):
         return {"primary": {}, "by_track": {}}
 
@@ -942,6 +1114,36 @@ def _classify_t5b_subengine_domain(
     return "SPORTS"
 
 
+def _is_explicit_t5b_sports_signal(
+    rec: Mapping[str, Any],
+    *,
+    weather_key: Optional[str] = None,
+) -> bool:
+    """
+    PCL-102: Returns True strictly when a `T5B` signal/quote classifies as `"SPORTS"` AND carries
+    an explicit non-esports sports marker (`sub_engine`, Kalshi sports series token, `category`,
+    or matchup title). Untagged synthetic records still fail closed to `"SPORTS"` (`3.0%` Kelly cap)
+    in `_classify_t5b_subengine_domain()` without triggering false pause cancellations.
+    """
+    if not isinstance(rec, Mapping):
+        return False
+    if _classify_t5b_subengine_domain(rec, weather_key=weather_key) != "SPORTS":
+        return False
+    se_u = str(rec.get("sub_engine") or "").strip().upper()
+    if "SPORT" in se_u and "ESPORT" not in se_u:
+        return True
+    fk_blob = f"{rec.get('factor_key') or ''} {rec.get('cluster_id') or ''} {rec.get('kalshi_ticker') or ''}".upper()
+    if any(tok in fk_blob for tok in _T5B_NON_ESPORTS_SPORTS_TOKENS):
+        return True
+    cat_l = str(rec.get("category") or "").strip().lower()
+    if cat_l in ("sports", "basketball", "hockey", "football", "baseball", "soccer", "tennis", "mma", "ufc", "golf"):
+        return True
+    q_l = " ".join(str(rec.get(k) or "") for k in ("question", "market_title", "title") if rec.get(k)).lower()
+    if any(kw in q_l for kw in (" vs. ", " o/u ", "spread:", "nba", "nhl", "nfl", "mlb", "ncaa")):
+        return True
+    return False
+
+
 _WEATHER_SERIES_IANA_TZ: Dict[str, str] = {
     "KXHIGHTBOS": "America/New_York", "KXLOWTBOS": "America/New_York",
     "KXHIGHTATL": "America/New_York", "KXLOWTATL": "America/New_York",
@@ -1094,10 +1296,13 @@ def _is_locked_near_par_settlement_receivable(pos: Mapping[str, Any]) -> bool:
     if _uma_l == "disputed":
         return False
     _sh_f = _sf(pos.get("shares"), _sf(pos.get("remaining_shares"), _sf(pos.get("entry_shares"), 0.0)))
-    # PCL-086: Unsellable sub-minimum (< 5 sh) partial-TP residuals (e.g. `7580430` 0.89 sh left after
-    # `EARLY_TP_MAKER_PARTIAL`) cannot be exited on CLOB at any price; exempt from active open-slot
-    # caps while continuing to count `cost_usd` inside `eng_used` and Scenario Wall factor limits.
-    if 0.0 < _sh_f < (MIN_ORDER_SHARES - 1e-9) and bool(pos.get("partially_tp_exited")):
+    # PCL-086 / PCL-100: Any non-disputed unsellable sub-minimum (< 5 sh) position — whether a
+    # post-PCL-086 partial-TP residual, a legacy pre-PCL-086 partial-TP residual (e.g. `7580430` 0.89 sh),
+    # or a canceled partial-entry fill (e.g. `7650929` 4.33 sh, `7668230` 1.89 sh, `7668226` 4.08 sh) —
+    # cannot be exited via a new CLOB order at any price. Exempt from active open-slot caps while
+    # continuing to count `cost_usd` inside `eng_used` and Scenario Wall factor limits (disputed
+    # positions remain non-exempt per D-001 check above!).
+    if 0.0 < _sh_f < (MIN_ORDER_SHARES - 1e-9):
         return True
     bb_f = _sf(pos.get("best_bid"), 0.0)
     if bb_f < 0.995 - 1e-9:
@@ -1750,7 +1955,22 @@ def _evaluate_track_fast_fail_auto_pause(
     max_dd = max(1.0, _sf(cfg.get("graduated_track_fast_fail_max_drawdown_usd"), 10.0))
     max_consec = max(1, int(_sf(cfg.get("graduated_track_fast_fail_max_consecutive_losses"), 3.0)))
 
-    from src.polymarket_research.stage_c_zero_loss_velocity import is_pre_pause_legacy_grad_tourn_record
+    from src.polymarket_research.stage_c_zero_loss_velocity import (
+        is_minor_grad_tourn_salvage_scratch,
+        is_pre_pause_legacy_grad_tourn_record,
+    )
+    _ff_nav_f = max(
+        _sf(getattr(harvester, "reconciled_nav_usd", None), 0.0),
+        _sf(getattr(harvester, "total_account_equity", None), 0.0),
+        _sf(getattr(harvester, "_last_known_collateral", None), 0.0),
+        _sf(getattr(harvester, "live_bankroll", None), 0.0),
+    )
+    _ff_skip_paused_t5b_sports = bool(
+        tid == "T5B_KALSHI_MACRO_AND_MAKER_ORACLE"
+        and bool(cfg.get("graduated_isolate_t5b_subdomain_breakers", False))
+        and ("enable_barbell_t5b_sports_live" in cfg)
+        and (not bool(cfg.get("enable_barbell_t5b_sports_live", True)))
+    )
 
     rows: List[Tuple[float, Mapping[str, Any]]] = []
     seen_tids: set[str] = set()
@@ -1790,15 +2010,8 @@ def _evaluate_track_fast_fail_auto_pause(
     st_p_raw = getattr(harvester, "state_path", None) or getattr(harvester, "state_file", None)
     if st_p_raw is not None:
         arch_p = Path(st_p_raw).parent / "closed_positions_archive.jsonl"
-        if arch_p.exists():
-            try:
-                for ln in arch_p.read_text(encoding="utf-8", errors="ignore").splitlines()[-500:]:
-                    ln_s = ln.strip()
-                    if not ln_s:
-                        continue
-                    _collect_rec(json.loads(ln_s))
-            except Exception:
-                pass
+        for arch_rec in _load_closed_archive_tail_cached(arch_p, limit=500):
+            _collect_rec(arch_rec)
     for cp in (getattr(harvester, "closed_positions", None) or ()):
         _collect_rec(cp)
 
@@ -1821,6 +2034,13 @@ def _evaluate_track_fast_fail_auto_pause(
             continue
         is_loss = bool(pnl < -1e-6 or (rec.get("won") is False and abs(pnl) > 1e-6 and not _is_void_rec))
         if is_loss:
+            # PCL-102: Minor NEG_EV_SALVAGE scratches (< max($1.00, 0.75% NAV)) still deduct from
+            # cumulative `cum_net` above, but never increment consecutive binary-loss strikes;
+            # paused T5B SPORTS subdomain carryover losses also never pause active T5B ESPORTS.
+            if is_minor_grad_tourn_salvage_scratch(rec, pnl, cfg, nav_usd=_ff_nav_f):
+                continue
+            if _ff_skip_paused_t5b_sports and _classify_t5b_subengine_domain(rec) == "SPORTS":
+                continue
             consec_losses += 1
         else:
             consec_losses = 0
@@ -1912,6 +2132,7 @@ def _should_renew_resting_tp_ttl_in_place(
     drift_cancel_tp: bool,
     is_salvage_tp: bool,
     status_tp: str,
+    runner_salvage_edge: float = 0.025,
 ) -> bool:
     """
     PCL-086: Renews `tp_posted_ts` in place when `_tp_ttl` (600s) elapses on a healthy,
@@ -1957,6 +2178,8 @@ def _should_renew_resting_tp_ttl_in_place(
         near_par_bid=near_par_bid_cfg,
         track_id=str(pos.get("track_id") or ""),
         sleeve=str(pos.get("live_sleeve") or ""),
+        runner_stage=max(0, int(_sf(pos.get("tp_runner_stage"), 0.0))),
+        runner_salvage_edge=float(runner_salvage_edge),
     )
     if reval_tp is None:
         return False
@@ -1982,6 +2205,8 @@ def evaluate_early_tp_trigger(
     near_par_bid: float = 0.92,
     track_id: str = "",
     sleeve: str = "",
+    runner_stage: int = 0,
+    runner_salvage_edge: float = 0.025,
 ) -> Optional[Tuple[float, str]]:
     """
     PCL-069 (Tier-2 Model-Aware Bellman EV Exit + Phase 3B Deterministic Near-Par Lock Protection):
@@ -2049,7 +2274,12 @@ def evaluate_early_tp_trigger(
         else:
             if lb <= ep + 1e-9 and _model_dropped_6c and net_bid >= p_eff + 0.06 - 1e-9:
                 return round(lb, 4), "NEG_EV_SALVAGE_TAKER"
-            if net_bid >= p_eff + 0.04 - 1e-9 and maker_sell_px > lb + 1e-9:
+            _salv_mkr_edge = (
+                min(0.04, max(0.01, float(runner_salvage_edge)))
+                if (int(runner_stage) >= 1 and p_eff <= (ep + 0.01 + 1e-9))
+                else 0.04
+            )
+            if net_bid >= p_eff + _salv_mkr_edge - 1e-9 and maker_sell_px > lb + 1e-9:
                 return maker_sell_px, "NEG_EV_SALVAGE_MAKER"
 
     if is_det_near_par_lock:
@@ -2085,6 +2315,7 @@ def evaluate_early_tp_trigger(
         reason = "FAIR_OVERSHOOT_LOCK"
     if (
         not reason
+        and int(runner_stage) == 0
         and has_live_p_curr
         and maker_sell_px >= (p_eff - 0.005 - 1e-9)
         and lb >= (ep + 0.02 - 1e-9)
@@ -2677,6 +2908,14 @@ def step_v14_graduated_tournament_orchestrator(
     _tp_fair_margin = max(0.005, _sf(v8_cfg.get("graduated_early_tp_fair_edge_margin"), 0.02))
     _tp_near_par = max(0.80, min(0.99, _sf(v8_cfg.get("graduated_early_tp_near_par_bid"), 0.92)))
     _tp_ttl = max(60.0, _sf(v8_cfg.get("graduated_early_tp_quote_ttl_sec"), 600.0))
+    _tp_runner_enabled = bool(v8_cfg.get("graduated_enable_partial_tp_runner", False))
+    _tp_runner_frac = max(0.25, min(0.80, _sf(v8_cfg.get("graduated_partial_tp_runner_tp1_frac"), 0.50)))
+    _tp_runner_salv_edge = max(0.01, min(0.08, _sf(v8_cfg.get("graduated_partial_tp_runner_salvage_edge"), 0.025)))
+    _tp_runner_tracks = {
+        str(x).strip().upper()
+        for x in (v8_cfg.get("graduated_partial_tp_runner_tracks") or ())
+        if str(x).strip()
+    }
 
     _fp_primary = (
         Path(fair_probs_path)
@@ -2942,11 +3181,17 @@ def step_v14_graduated_tournament_orchestrator(
             )
             _prev_bk_tp = _sf(pos.get("tp_booked_partial_shares"), 0.0)
             _orig_sh_tp = _sh_p + _prev_bk_tp
+            _ord_sz_tp = _sf(pos.get("tp_order_shares"), 0.0)
+            if _ord_sz_tp <= 0.0:
+                _ord_sz_tp = _orig_sh_tp
+            _ord_rem_tp = max(0.0, _ord_sz_tp - _prev_bk_tp)
+            _is_runner_tp1_ord = bool(pos.get("tp_is_runner_tp1", False))
             _unbk_tp = max(0.0, _m_tp - _prev_bk_tp)
             _is_salvage_tp = str(pos.get("tp_reason") or "").startswith("NEG_EV_SALVAGE")
             _tp_full_reason = "NEG_EV_SALVAGE_MAKER" if _is_salvage_tp else "EARLY_TP_MAKER_FILLED"
             _tp_part_reason = "NEG_EV_SALVAGE_MAKER_PARTIAL" if _is_salvage_tp else "EARLY_TP_MAKER_PARTIAL"
-            if _st_tp in {"MATCHED", "FILLED", "CONFIRMED"} or _unbk_tp >= max(0.05, _sh_p - 0.05):
+            _ord_complete_thr = max(0.05, min(_sh_p, _ord_rem_tp) - 0.05)
+            if _st_tp in {"MATCHED", "FILLED", "CONFIRMED"} or _unbk_tp >= _ord_complete_thr:
                 _ok_f_tp = True
                 if _st_tp not in {"MATCHED", "FILLED", "CONFIRMED"}:
                     _ok_f_tp, _mc_f_tp = _cancel_order_safe(
@@ -2954,13 +3199,76 @@ def step_v14_graduated_tournament_orchestrator(
                     )
                     _m_tp = max(_m_tp, _mc_f_tp)
                     _unbk_tp = max(0.0, _m_tp - _prev_bk_tp)
-                if not _ok_f_tp and _unbk_tp < max(0.05, _sh_p - 0.05):
+                if not _ok_f_tp and _unbk_tp < _ord_complete_thr:
                     continue
                 # PCL-069 (P0-2): Release SELL inventory reservation on confirmed terminal TP fill!
                 _release_inv_safe(ex, _ex_oid)
                 _record_cp_closed_oid(harvester, _ex_oid, now_f)
                 pos.pop("tp_booked_partial_shares", None)
-                _fill_sh_tp = min(_sh_p, _unbk_tp if _unbk_tp > 0.0 else _sh_p)
+                pos.pop("tp_order_shares", None)
+                pos.pop("tp_is_runner_tp1", None)
+                _default_fill_tp = min(_sh_p, _ord_rem_tp) if _is_runner_tp1_ord else _sh_p
+                _fill_sh_tp = min(_sh_p, _unbk_tp if _unbk_tp > 0.0 else _default_fill_tp)
+                _rem_after_tp = round(max(0.0, _sh_p - _fill_sh_tp), 4)
+                if _rem_after_tp >= 0.05 and _is_runner_tp1_ord:
+                    # PCL-102: Intentional 50/50 Partial-TP Runner TP1 order filled completely while
+                    # the second half (`>= 5.0 sh`) stays open on-chain! Keep exact ERC-1155 parity.
+                    pos.setdefault("orig_entry_shares", round(_sh_p, 4))
+                    _r_frac = min(1.0, _fill_sh_tp / max(1e-6, _sh_p))
+                    _r_cost = round(_cost_p * _r_frac, 4)
+                    _r_fu = round(_sf(pos.get("fee_usd"), 0.0) * _r_frac, 6)
+                    _r_efc = round(_sf(pos.get("entry_fee_cash_usd"), 0.0) * _r_frac, 6)
+                    _r_proc = round(_fill_sh_tp * _sell_px_p, 6)
+                    _r_net = round(_r_proc - _r_cost, 6)
+                    _v8_sync_harvester_collateral(harvester, ex, delta_dry_run=_r_proc)
+                    _record_graduated_close(
+                        harvester,
+                        pos={
+                            **dict(pos),
+                            "slot_id": f"{pos.get('slot_id') or mid}_TP_R1_{int(now_f)}",
+                            "shares": round(_fill_sh_tp, 4),
+                            "cost_usd": _r_cost,
+                            "fee_usd": _r_fu,
+                            "entry_fee_cash_usd": _r_efc,
+                        },
+                        exit_reason="EARLY_TP_RUNNER_TP1_FILLED",
+                        net_pnl_usd=_r_net,
+                        payout_per_share=_sell_px_p,
+                        now_f=now_f,
+                    )
+                    _rem_cost_r = round(max(0.0, _cost_p - _r_cost), 4)
+                    pos["shares"] = _rem_after_tp
+                    pos["gross_entry_shares"] = _rem_after_tp
+                    pos["cost_usd"] = _rem_cost_r
+                    pos["collateral_usd"] = _rem_cost_r
+                    pos["notional_usd"] = _rem_cost_r
+                    pos["raw_notional_usd"] = _rem_cost_r
+                    pos["fee_usd"] = round(max(0.0, _sf(pos.get("fee_usd"), 0.0) - _r_fu), 6)
+                    pos["entry_fee_cash_usd"] = round(max(0.0, _sf(pos.get("entry_fee_cash_usd"), 0.0) - _r_efc), 6)
+                    pos["partially_tp_exited"] = True
+                    pos["tp_runner_stage"] = max(1, int(_sf(pos.get("tp_runner_stage"), 0.0)) + 1)
+                    pos.pop("exit_order_id", None)
+                    pos.pop("exit_order_status", None)
+                    pos.pop("target_exit_price", None)
+                    pos.pop("tp_posted_ts", None)
+                    pos.pop("tp_ttl_renewed_ts", None)
+                    pos.pop("tp_trigger_bid", None)
+                    pos.pop("tp_reason", None)
+                    state_dirty = True
+                    actions.append({
+                        "market_id": mid,
+                        "sleeve": pos.get("live_sleeve"),
+                        "action": "EARLY_TP_RUNNER_TP1_FILLED",
+                        "sold_shares": round(_fill_sh_tp, 2),
+                        "rem_shares": round(_rem_after_tp, 2),
+                        "exit_px": round(_sell_px_p, 4),
+                        "net_pnl_usd": round(_r_net, 4),
+                    })
+                    logger.info(
+                        f"[V14 EARLY TP RUNNER TP1] sleeve={pos.get('live_sleeve')} mkt={mid} "
+                        f"sold={_fill_sh_tp:.2f}@{_sell_px_p:.4f} rem_runner={_rem_after_tp:.2f}sh net=${_r_net:+.4f}"
+                    )
+                    continue
                 _proc_tp = round(_fill_sh_tp * _sell_px_p, 6)
                 _net_tp = round(_proc_tp - _cost_p, 6)
                 _v8_sync_harvester_collateral(harvester, ex, delta_dry_run=_proc_tp)
@@ -3012,6 +3320,7 @@ def step_v14_graduated_tournament_orchestrator(
                     payout_per_share=_sell_px_p,
                     now_f=now_f,
                 )
+                pos.setdefault("orig_entry_shares", round(_sh_p, 4))
                 _sh_p = round(max(0.0, _sh_p - _inc_sh), 4)
                 _cost_p = round(max(0.0, _cost_p - _inc_cost), 4)
                 _prev_bk_tp = round(_prev_bk_tp + _inc_sh, 4)
@@ -3088,6 +3397,7 @@ def step_v14_graduated_tournament_orchestrator(
                             drift_cancel_tp=_drift_cancel_tp,
                             is_salvage_tp=_is_salvage_tp,
                             status_tp=_st_tp,
+                            runner_salvage_edge=_tp_runner_salv_edge,
                         ):
                             pos["tp_ttl_renewed_ts"] = now_f
                             _tp_ttl_age = 0.0
@@ -3098,7 +3408,33 @@ def step_v14_graduated_tournament_orchestrator(
                                 "action": "RESTING_TP_TTL_RENEWED",
                                 "limit_px": _sell_px_p,
                             })
-            if (not _tp_enabled) or _tp_ttl_age >= _tp_ttl or _near_exp_tp or _drift_cancel_tp or _st_tp.startswith(("CANCEL", "EXPIRED", "REJECTED", "INVALID")):
+            _is_term_tp_st = _st_tp.startswith(("CANCEL", "EXPIRED", "REJECTED", "INVALID"))
+            # PCL-100: If an active resting TP SELL order has already been partially filled leaving
+            # `< MIN_ORDER_SHARES` (`5.0`), canceling it permanently strands the residual because
+            # Polymarket CLOB forbids submitting a new order below 5 shares. Keep the live remainder
+            # working on the book until filled, T-300s expiry, disable, or exchange termination.
+            _live_ord_rem_tp = max(0.0, _ord_sz_tp - _prev_bk_tp) if _is_runner_tp1_ord else _sh_p
+            if (
+                _tp_enabled
+                and not _near_exp_tp
+                and not _is_term_tp_st
+                and _prev_bk_tp >= 0.05
+                and 0.0 < _live_ord_rem_tp < (MIN_ORDER_SHARES - 1e-9)
+                and _sell_px_p > 0.0
+            ):
+                _drift_cancel_tp = False
+                if _tp_ttl_age >= _tp_ttl:
+                    pos["tp_ttl_renewed_ts"] = now_f
+                    _tp_ttl_age = 0.0
+                    state_dirty = True
+                    actions.append({
+                        "market_id": mid,
+                        "sleeve": pos.get("live_sleeve"),
+                        "action": "RESTING_TP_SUB5_REMAINDER_HELD",
+                        "rem_shares": _sh_p,
+                        "limit_px": _sell_px_p,
+                    })
+            if (not _tp_enabled) or _tp_ttl_age >= _tp_ttl or _near_exp_tp or _drift_cancel_tp or _is_term_tp_st:
                 _ok_c_tp, _mc_tp = _cancel_order_safe(
                     ex, _ex_oid, harvester=harvester, token_id=_tok_p, fallback_px=_sell_px_p, side="SELL"
                 )
@@ -3116,6 +3452,8 @@ def step_v14_graduated_tournament_orchestrator(
                     pos.pop("tp_trigger_bid", None)
                     pos.pop("tp_reason", None)
                     pos.pop("tp_booked_partial_shares", None)
+                    pos.pop("tp_order_shares", None)
+                    pos.pop("tp_is_runner_tp1", None)
                     state_dirty = True
                     if _unbk_c >= 0.05:
                         _sold_sh = min(_sh_p, round(_unbk_c, 4))
@@ -3149,11 +3487,14 @@ def step_v14_graduated_tournament_orchestrator(
                                 },
                                 exit_reason=_tp_part_reason, net_pnl_usd=_net_p, payout_per_share=_sell_px_p, now_f=now_f,
                             )
+                            pos.setdefault("orig_entry_shares", round(_sh_p, 4))
                             _rem_sh = round(_sh_p - _sold_sh, 4)
                             _rem_cost = round(max(0.0, _cost_p - _sold_cost), 4)
                             pos["shares"] = _rem_sh
                             pos["gross_entry_shares"] = _rem_sh
                             pos["partially_tp_exited"] = True
+                            if _is_runner_tp1_ord and (_prev_bk_tp + _sold_sh) >= max(MIN_ORDER_SHARES, 0.50 * _ord_sz_tp) - 1e-6:
+                                pos["tp_runner_stage"] = max(1, int(_sf(pos.get("tp_runner_stage"), 0.0)) + 1)
                             pos["cost_usd"] = _rem_cost
                             pos["collateral_usd"] = _rem_cost
                             pos["notional_usd"] = _rem_cost
@@ -3242,6 +3583,7 @@ def step_v14_graduated_tournament_orchestrator(
         _p_curr_val, _p_curr_fresh = _extract_side_live_fair_prob(
             _live_fair_probs_cat, mid, _pos_tid, pos.get("side")
         )
+        _pos_runner_stage = max(0, int(_sf(pos.get("tp_runner_stage"), 0.0)))
         if _tp_trig is None and _bk_p.best_ask is not None and not _past_tp_cutoff:
             _tp_trig = evaluate_early_tp_trigger(
                 entry_px=_epx_p,
@@ -3258,11 +3600,30 @@ def step_v14_graduated_tournament_orchestrator(
                 near_par_bid=_tp_near_par,
                 track_id=_pos_tid,
                 sleeve=str(pos.get("live_sleeve") or ""),
+                runner_stage=_pos_runner_stage,
+                runner_salvage_edge=_tp_runner_salv_edge,
             )
         if _tp_trig is None:
             continue
         _sell_px_new, _tp_reason_new = _tp_trig
-        _sell_sz_new = _par_sell_sz if _tp_reason_new == "NEAR_PAR_TAKER_LOCK" else (math.floor(_sh_p * 100.0) / 100.0)
+        _post_is_runner_tp1 = False
+        if _tp_reason_new == "NEAR_PAR_TAKER_LOCK":
+            _sell_sz_new = _par_sell_sz
+        else:
+            _full_sell_sz = math.floor(_sh_p * 100.0) / 100.0
+            _sell_sz_new = _full_sell_sz
+            if (
+                _tp_runner_enabled
+                and _pos_runner_stage == 0
+                and _tp_reason_new == "CONVERGED_PROFIT_TAKE"
+                and (not _tp_runner_tracks or _pos_tid.upper() in _tp_runner_tracks)
+                and _sh_p >= (2.0 * MIN_ORDER_SHARES - 1e-9)
+            ):
+                _half_sz = math.floor(_sh_p * _tp_runner_frac * 100.0) / 100.0
+                _half_sz = max(MIN_ORDER_SHARES, min(_half_sz, math.floor((_sh_p - MIN_ORDER_SHARES) * 100.0) / 100.0))
+                if _half_sz >= MIN_ORDER_SHARES - 1e-9 and (_sh_p - _half_sz) >= MIN_ORDER_SHARES - 1e-9:
+                    _sell_sz_new = _half_sz
+                    _post_is_runner_tp1 = True
         if _sell_sz_new < MIN_ORDER_SHARES:
             continue
 
@@ -3518,6 +3879,11 @@ def step_v14_graduated_tournament_orchestrator(
             pos["tp_posted_ts"] = now_f
             pos.pop("tp_ttl_renewed_ts", None)
             pos["tp_reason"] = _tp_reason_new
+            pos["tp_order_shares"] = round(_sell_sz_new, 4)
+            if _post_is_runner_tp1:
+                pos["tp_is_runner_tp1"] = True
+            else:
+                pos.pop("tp_is_runner_tp1", None)
             state_dirty = True
             actions.append({
                 "market_id": mid,
@@ -3563,6 +3929,7 @@ def step_v14_graduated_tournament_orchestrator(
     # ------------------------------------------------------------------
     # Phase 2: Reconcile Resting Passive Maker Entry Quotes
     # ------------------------------------------------------------------
+    _step_ff_q_cache: Dict[Tuple[str, str, int], Optional[Dict[str, Any]]] = {}
     for mid in list(quotes.keys()):
         qr = quotes[mid]
         oid = str(qr.get("order_id") or "")
@@ -3598,7 +3965,10 @@ def step_v14_graduated_tournament_orchestrator(
             or (tid == "S2_NEGRISK_PRESPLIT_YES" and s2_presplit_enabled)
         )
         if still_allowed and tid not in {"S4A_DISPUTED_COMPLETE_SET_MERGE", "S2_NEGRISK_PRESPLIT_YES"}:
-            if _evaluate_track_fast_fail_auto_pause(harvester, tid, q_live_slv, v8_cfg, now_ts=now_f) is not None:
+            _ff_qk = (tid, q_live_slv, len(getattr(harvester, "closed_positions", None) or ()))
+            if _ff_qk not in _step_ff_q_cache:
+                _step_ff_q_cache[_ff_qk] = _evaluate_track_fast_fail_auto_pause(harvester, tid, q_live_slv, v8_cfg, now_ts=now_f)
+            if _step_ff_q_cache[_ff_qk] is not None:
                 still_allowed = False
             else:
                 # PCL-074: Cancel resting forecast-weather quote when live weather sub-engine is paused OR entering D+0 local midnight!
@@ -3606,6 +3976,12 @@ def step_v14_graduated_tournament_orchestrator(
                 if _q_wkey is not None and (
                     not bool(v8_cfg.get("enable_barbell_t5b_weather_live", True))
                     or _is_same_day_forecast_weather_oracle_basis(_q_wkey, qr, now_f) is not None
+                ):
+                    still_allowed = False
+                elif (
+                    tid == "T5B_KALSHI_MACRO_AND_MAKER_ORACLE"
+                    and not bool(v8_cfg.get("enable_barbell_t5b_sports_live", True))
+                    and _is_explicit_t5b_sports_signal({**dict(qr), "track_id": tid, "live_sleeve": q_live_slv}, weather_key=_q_wkey)
                 ):
                     still_allowed = False
         gs_ts = _sf(qr.get("game_start_ts"), 0.0)
@@ -3810,6 +4186,27 @@ def step_v14_graduated_tournament_orchestrator(
                 expired = False
                 state_dirty = True
                 actions.append({"market_id": mid, "sleeve": qr.get("live_sleeve"), "action": "MAKER_QUOTE_TTL_RENEWED", "limit_px": qr_lim})
+            elif (
+                expired
+                and (not adverse_maker_cancel)
+                and (not buried_maker_cancel)
+                and 0.05 <= matched < (MIN_ORDER_SHARES - 1e-9)
+                and int(_sf(qr.get("sub5_partial_ttl_renewals"), 0.0)) < 2
+            ):
+                # PCL-100: Avoid amputating a top-of-book BUY quote with 0.05..4.99 sh already matched
+                # into an unsellable < 5 sh stub on routine TTL expiry (bounded to 2 in-place renewals;
+                # never overrides adverse, buried, pregame, or disallowed cancels).
+                qr["quoted_ts"] = now_f
+                qr["sub5_partial_ttl_renewals"] = int(_sf(qr.get("sub5_partial_ttl_renewals"), 0.0)) + 1
+                expired = False
+                state_dirty = True
+                actions.append({
+                    "market_id": mid,
+                    "sleeve": qr.get("live_sleeve"),
+                    "action": "MAKER_QUOTE_SUB5_PARTIAL_TTL_RENEWED",
+                    "matched_shares": round(matched, 4),
+                    "limit_px": qr_lim,
+                })
 
         if (not still_allowed) or pregame_cutoff or expired or adverse_maker_cancel or buried_maker_cancel or st_u.startswith(("CANCEL", "EXPIRED", "REJECTED", "INVALID")):
             ok_c, m_c = _cancel_order_safe(
@@ -3848,6 +4245,8 @@ def step_v14_graduated_tournament_orchestrator(
                         "neg_risk": bool(qr.get("neg_risk", False)),
                         "shares": fill_sh_c,
                         "gross_entry_shares": fill_sh_c,
+                        "orig_entry_shares": fill_sh_c,
+                        **({"sub_min_entry_partial": True} if 0.0 < fill_sh_c < (MIN_ORDER_SHARES - 1e-9) else {}),
                         "entry_px": fill_px,
                         "p_side_model": round(_sf(qr.get("p_side_model"), 0.0), 6),
                         "raw_notional_usd": raw_not_c,
@@ -3932,6 +4331,7 @@ def step_v14_graduated_tournament_orchestrator(
             reverse=True,
         )
 
+        _step_ff_s_cache: Dict[Tuple[str, str, int], Optional[Dict[str, Any]]] = {}
         for sig in ordered_signals:
             src = str(sig.get("source") or "").strip().upper()
             tid = str(sig.get("track_id") or sig.get("strategy_id") or "").strip()
@@ -3965,7 +4365,8 @@ def step_v14_graduated_tournament_orchestrator(
                         continue
                 live_slv = BARBELL_TRACK_TO_LIVE_SLEEVE[tid]
                 _has_track_ov = tid in bb_ov_pcts
-                track_nav_pct = min(0.08, max(0.005, _sf(bb_ov_pcts.get(tid), _sf(v8_cfg.get("barbell_canary_max_nav_pct"), 0.030))))
+                # PCL-102: Honor D-007 single-event 15.0% ceiling while unlocking owner-authorized Barbell clips up to 0.15.
+                track_nav_pct = min(0.15, max(0.005, _sf(bb_ov_pcts.get(tid), _sf(v8_cfg.get("barbell_canary_max_nav_pct"), 0.030))))
                 eng_cap_usd = bb_open_cap_usd
                 eng_max_slots = bb_max_slots
             elif src == "DIRECTIONAL":
@@ -3983,7 +4384,10 @@ def step_v14_graduated_tournament_orchestrator(
 
             # Isolated GRAD_TOURN daily loss circuit breaker + per-track fast-fail auto-pause (non-R0 only)
             if not is_pure_r0_sleeve(live_slv) and tid not in {"S4A_DISPUTED_COMPLETE_SET_MERGE", "S2_NEGRISK_PRESPLIT_YES"} and tid not in R0_TOURNAMENT_TRACK_SET:
-                _ff_pause = _evaluate_track_fast_fail_auto_pause(harvester, tid, live_slv, v8_cfg, now_ts=now_f)
+                _ff_sk = (tid, live_slv, len(getattr(harvester, "closed_positions", None) or ()))
+                if _ff_sk not in _step_ff_s_cache:
+                    _step_ff_s_cache[_ff_sk] = _evaluate_track_fast_fail_auto_pause(harvester, tid, live_slv, v8_cfg, now_ts=now_f)
+                _ff_pause = _step_ff_s_cache[_ff_sk]
                 if _ff_pause is not None:
                     seen_sigs[sig_id] = now_f
                     actions.append({
@@ -3995,7 +4399,13 @@ def step_v14_graduated_tournament_orchestrator(
                     })
                     continue
                 brk_v = (
-                    evaluate_r1_and_faml_daily_loss_breaker(harvester, v8_cfg, sleeve=live_slv, now_ts=now_f)
+                    evaluate_r1_and_faml_daily_loss_breaker(
+                        harvester,
+                        v8_cfg,
+                        sleeve=live_slv,
+                        now_ts=now_f,
+                        candidate_box={**dict(sig), "track_id": tid, "live_sleeve": live_slv},
+                    )
                     if bool(v8_cfg.get("enable_r1_daily_loss_breaker", True))
                     else None
                 )
@@ -4412,6 +4822,18 @@ def step_v14_graduated_tournament_orchestrator(
             eng_max_q_slots = bb_max_resting_quotes if src == "BARBELL" else eng_max_slots
             _is_mkr_cand_slot = "MAKER" in str(sig.get("execution_mode") or sig.get("exec_mode") or "TAKER").strip().upper()
             if eng_pos_slots >= eng_max_slots:
+                if _should_log_slot_cap_skip(
+                    harvester, source=src, eng_pos_slots=eng_pos_slots, eng_max_slots=eng_max_slots, now_ts=now_f
+                ):
+                    _exempt_cnt = sum(
+                        1
+                        for p in positions.values()
+                        if p.get("source") == src and _is_locked_near_par_settlement_receivable(p)
+                    )
+                    logger.info(
+                        f"[V14 SLOT_CAP_REACHED] source={src} active_slots={eng_pos_slots}/{eng_max_slots} "
+                        f"exempt={_exempt_cnt} used=${eng_used:.2f}/${eng_cap_usd:.2f} (sample track={tid} mkt={mid})"
+                    )
                 continue
 
             # D-007 per-event/factor concentration check
@@ -5035,10 +5457,15 @@ def step_v14_graduated_tournament_orchestrator(
                         now_ts=now_f,
                     )
                     _sw_r_pre = _sw_veto_pre or "SCENARIO_WALL_FACTOR_FULL"
-                    _sw_log_ts = harvester.__dict__.setdefault("_grad_tourn_sw_log_ts", {})
-                    _sw_lk = (mid, _sw_r_pre)
-                    if (now_f - _sf(_sw_log_ts.get(_sw_lk), 0.0)) >= 60.0:
-                        _sw_log_ts[_sw_lk] = now_f
+                    if _should_log_scenario_wall_rejection(
+                        harvester,
+                        live_sleeve=live_slv,
+                        track_id=tid,
+                        market_id=mid,
+                        macro_factor=_mf_sig,
+                        reason=_sw_r_pre,
+                        now_ts=now_f,
+                    ):
                         logger.info(
                             f"[V14 SCENARIO_WALL_REJECTED] sleeve={live_slv} track={tid} mkt={mid} "
                             f"factor={_mf_sig}:{_md_sig} reason={_sw_r_pre}"
@@ -5090,6 +5517,25 @@ def step_v14_graduated_tournament_orchestrator(
             # Prevents double-stacking correlated brackets on the same city-day (e.g. Houston 76-77F NO + 78-79F YES).
             # Deterministic physical T3E METAR locks return None and remain exempt.
             _cand_wkey = _extract_weather_city_day_key({**dict(sig), "track_id": tid, "live_sleeve": live_slv})
+            if tid == "T5B_KALSHI_MACRO_AND_MAKER_ORACLE" and _cand_wkey is None and not bool(v8_cfg.get("enable_barbell_t5b_sports_live", True)):
+                if _is_explicit_t5b_sports_signal({**dict(sig), "track_id": tid, "live_sleeve": live_slv}, weather_key=None):
+                    _sp_log_ts = harvester.__dict__.setdefault("_grad_tourn_sw_log_ts", {})
+                    _sp_plk = (mid, "BARBELL_T5B_SPORTS_LIVE_DISABLED")
+                    if (now_f - _sf(_sp_log_ts.get(_sp_plk), 0.0)) >= 600.0:
+                        _sp_log_ts[_sp_plk] = now_f
+                        logger.info(
+                            f"[V14 SPORTS_SUBENGINE_PAUSED] sleeve={live_slv} track={tid} mkt={mid} "
+                            f"reason=BARBELL_T5B_SPORTS_LIVE_DISABLED"
+                        )
+                    actions.append({
+                        "market_id": mid,
+                        "track_id": tid,
+                        "sleeve": live_slv,
+                        "action": "SPORTS_SUBENGINE_PAUSED",
+                        "reason": "BARBELL_T5B_SPORTS_LIVE_DISABLED",
+                    })
+                    continue
+
             if _cand_wkey is not None:
                 if not bool(v8_cfg.get("enable_barbell_t5b_weather_live", True)):
                     _wx_log_ts = harvester.__dict__.setdefault("_grad_tourn_sw_log_ts", {})
@@ -5398,7 +5844,17 @@ def step_v14_graduated_tournament_orchestrator(
                 elif _t5b_dom == "PROPS":
                     _pr_max_pct = max(0.005, _sf(v8_cfg.get("barbell_t5b_props_max_nav_pct"), 0.030))
                     _kelly_max_pct = min(_kelly_max_pct, _pr_max_pct)
-            _kelly_min_pct = min(0.025, _kelly_max_pct)
+            _k_min_ov_map = (
+                v8_cfg.get("graduated_kelly_min_nav_pct_overrides")
+                if isinstance(v8_cfg.get("graduated_kelly_min_nav_pct_overrides"), Mapping)
+                else {}
+            )
+            _k_min_def = max(0.005, min(0.15, _sf(v8_cfg.get("graduated_kelly_min_nav_pct_default"), 0.025)))
+            _kelly_min_pct = min(max(0.005, min(0.15, _sf(_k_min_ov_map.get(tid), _k_min_def))), _kelly_max_pct)
+            _k_mult_cfg = max(0.05, min(1.00, _sf(v8_cfg.get("graduated_kelly_mult"), 0.32)))
+            _k_shrink_cfg = max(0.25, min(1.00, _sf(v8_cfg.get("graduated_kelly_edge_shrinkage"), 0.80)))
+            _k_rho_cfg = max(0.0, min(2.00, _sf(v8_cfg.get("graduated_kelly_corr_rho"), 0.60)))
+            _ignore_sig_notional = bool(v8_cfg.get("graduated_ignore_shadow_suggested_notional_cap", False))
             _ref_cost_kelly = lim_px if "MAKER" in exec_mode else eff_ask
             _n_same_fac = sum(
                 1
@@ -5415,17 +5871,25 @@ def step_v14_graduated_tournament_orchestrator(
                     p_model=p_side_model,
                     entry_cost_px=_ref_cost_kelly,
                     n_same_factor=_n_same_fac,
+                    kelly_mult=_k_mult_cfg,
+                    edge_shrinkage=_k_shrink_cfg,
+                    corr_rho=_k_rho_cfg,
                     min_nav_pct=_kelly_min_pct,
                     max_nav_pct=_kelly_max_pct,
                 )
             else:
                 _kelly_clip_usd = round(nav_f * _kelly_max_pct, 2)
 
+            _sig_notional_cap = (
+                _kelly_clip_usd
+                if _ignore_sig_notional
+                else _sf(sig.get("suggested_notional_usd"), _kelly_clip_usd)
+            )
             # Smart Far-Dated Quote Preemption (up to 3 victims when capacity OR free_collat OR slots are tight!)
             _want_clip_usd = min(
                 _kelly_clip_usd,
                 max(0.0, _sf(_ev_headroom, _kelly_clip_usd)),
-                _sf(sig.get("suggested_notional_usd"), _kelly_clip_usd),
+                _sig_notional_cap,
             )
             if isinstance(_sw_st_pre, Mapping):
                 if float(_sw_st_pre["fd_cap"]) > 0.0:
@@ -5587,7 +6051,7 @@ def step_v14_graduated_tournament_orchestrator(
                 eng_cap_usd - eng_used,
                 free_collat,
                 max(0.0, _sf(_ev_headroom, _kelly_clip_usd)),
-                _sf(sig.get("suggested_notional_usd"), _kelly_clip_usd),
+                _sig_notional_cap,
             )
             _sw_fd_u = max(0.0, _sf(v8_cfg.get("non_r0_max_per_factor_direction_usd"), 0.0))
             _sw_fd_p = max(0.0, _sf(v8_cfg.get("non_r0_max_per_factor_direction_nav_pct"), 0.0))
@@ -5619,7 +6083,11 @@ def step_v14_graduated_tournament_orchestrator(
                     eng_cap_usd - eng_used,
                     free_collat,
                     max(0.0, _sf(_ev_headroom, nav_f * 0.15)),
-                    _sf(sig.get("suggested_notional_usd"), round(nav_f * _kelly_max_pct, 2)),
+                    (
+                        round(nav_f * _kelly_max_pct, 2)
+                        if _ignore_sig_notional
+                        else _sf(sig.get("suggested_notional_usd"), round(nav_f * _kelly_max_pct, 2))
+                    ),
                     float(_sw_hr) if _sw_hr is not None else float("inf"),
                 )
                 if _min_fillable_sw <= _hard_cap_5sh + 1e-6:
@@ -5637,10 +6105,15 @@ def step_v14_graduated_tournament_orchestrator(
                 now_ts=now_f,
             )
             if _sw_veto_gt is not None:
-                _sw_log_ts = harvester.__dict__.setdefault("_grad_tourn_sw_log_ts", {})
-                _sw_lk = (mid, str(_sw_veto_gt))
-                if (now_f - _sf(_sw_log_ts.get(_sw_lk), 0.0)) >= 60.0:
-                    _sw_log_ts[_sw_lk] = now_f
+                if _should_log_scenario_wall_rejection(
+                    harvester,
+                    live_sleeve=live_slv,
+                    track_id=tid,
+                    market_id=mid,
+                    macro_factor=_mf_sig,
+                    reason=str(_sw_veto_gt),
+                    now_ts=now_f,
+                ):
                     logger.info(
                         f"[V14 SCENARIO_WALL_REJECTED] sleeve={live_slv} track={tid} mkt={mid} "
                         f"clip=${clip_usd:.2f} factor={_mf_sig}:{_md_sig} reason={_sw_veto_gt}"

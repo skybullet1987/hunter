@@ -2707,6 +2707,40 @@ def is_pre_pause_legacy_grad_tourn_record(
     return False
 
 
+def is_minor_grad_tourn_salvage_scratch(
+    rec: Mapping[str, Any],
+    pnl_usd: float,
+    rb_cfg: Optional[Mapping[str, Any]],
+    *,
+    nav_usd: float = 0.0,
+) -> bool:
+    """
+    PCL-102: Returns True when a closed `GRADUATED_TOURNAMENT` record is a small risk-reducing
+    `NEG_EV_SALVAGE` maker/taker scratch whose dollar loss sits strictly below the configured
+    exemption threshold (`max(graduated_minor_salvage_strike_exempt_usd, nav_usd * pct)`).
+    Minor scratches STILL count 100% toward `daily_net_pnl`, `daily_gross_loss`, and fast-fail
+    cumulative drawdown — they are only excluded from binary loss-count strikes so a `-$0.40`
+    or `-$0.08` salvage exit cannot lock out an active high-Sharpe sleeve for 12+ hours.
+    Disabled (`False`) whenever both config keys are `0.0` / unset.
+    """
+    if not isinstance(rec, Mapping) or float(pnl_usd) >= -1e-9:
+        return False
+    cfg = rb_cfg if isinstance(rb_cfg, Mapping) else {}
+    ex_usd = max(0.0, _sf(cfg.get("graduated_minor_salvage_strike_exempt_usd"), 0.0))
+    ex_pct = max(0.0, _sf(cfg.get("graduated_minor_salvage_strike_exempt_nav_pct"), 0.0))
+    if ex_usd <= 0.0 and ex_pct <= 0.0:
+        return False
+    thresh = max(ex_usd, round(max(0.0, float(nav_usd)) * ex_pct, 4) if float(nav_usd) > 0.0 else 0.0)
+    if thresh <= 0.0:
+        return False
+    reason_blob = " ".join(
+        str(rec.get(k) or "") for k in ("exit_reason", "close_reason", "tp_reason", "status")
+    ).upper()
+    if "NEG_EV_SALVAGE" not in reason_blob:
+        return False
+    return abs(float(pnl_usd)) < (thresh - 1e-9)
+
+
 SP2_MULTISPORT_TAGS: frozenset[str] = frozenset({"NBA", "NHL", "NFL", "CFB", "NCAAB"})
 _SP2_SPORT_SCAN_ORDER: Tuple[str, ...] = ("NCAAB", "NBA", "NHL", "NFL", "CFB")
 
@@ -4401,6 +4435,22 @@ def evaluate_r1_and_faml_daily_loss_breaker(
     daily_net_pnl = 0.0
     daily_gross_loss = 0.0
     losses_by_sleeve: Dict[str, int] = {}
+    _isolate_t5b_dom = bool(
+        is_grad_tourn_req
+        and sl_u == "BARBELL_T5B_KALSHI_MACRO_MKR"
+        and bool(cfg.get("graduated_isolate_t5b_subdomain_breakers", False))
+        and isinstance(candidate_box, Mapping)
+    )
+    _classify_t5b_fn = None
+    _cand_t5b_dom = ""
+    if _isolate_t5b_dom:
+        try:
+            from src.polymarket_research.graduated_tournament_live_executor import (
+                _classify_t5b_subengine_domain as _classify_t5b_fn,
+            )
+            _cand_t5b_dom = _classify_t5b_fn(candidate_box)
+        except Exception:
+            _isolate_t5b_dom = False
     for cp in (getattr(harvester, "closed_positions", None) or ()):
         if not isinstance(cp, Mapping):
             continue
@@ -4437,7 +4487,20 @@ def evaluate_r1_and_faml_daily_loss_breaker(
             # while only severe LP_2A scratches (<=-$1.25) count toward the 3-strike sleeve kill so normal ~$0.60
             # unwind scratches never halt 24/7 $200-$500/day reward harvesting. Directional R1 (S2/SP2/B2) stays strict.
             if cp_sl != "LP_2A_COVER_FLOOR_COMPLETE_SET" or pnl <= -_lp_sev_strike_usd:
-                losses_by_sleeve[cp_sl] = losses_by_sleeve.get(cp_sl, 0) + 1
+                _skip_gt_strike = False
+                if is_grad_tourn_req:
+                    if is_minor_grad_tourn_salvage_scratch(cp, pnl, cfg, nav_usd=_nav_brk_f):
+                        _skip_gt_strike = True
+                    elif (
+                        _isolate_t5b_dom
+                        and cp_sl == "BARBELL_T5B_KALSHI_MACRO_MKR"
+                        and _classify_t5b_fn is not None
+                        and _cand_t5b_dom
+                        and _classify_t5b_fn(cp) != _cand_t5b_dom
+                    ):
+                        _skip_gt_strike = True
+                if not _skip_gt_strike:
+                    losses_by_sleeve[cp_sl] = losses_by_sleeve.get(cp_sl, 0) + 1
 
     # v11.7 / v12.3: Credit verified same-UTC-day official Polymarket LP rewards into isolated Fam L net PnL
     # (LP_2A revenue is paid via Polymarket LP rewards while closed_positions captures inventory scratches;

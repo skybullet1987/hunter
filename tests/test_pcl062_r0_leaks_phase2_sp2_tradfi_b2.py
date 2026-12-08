@@ -462,12 +462,12 @@ class TestPCL062Track2Phase2AndNavScaling(unittest.TestCase):
         rb_live = json.loads((REPO_ROOT / "config" / "polymarket_strategy_and_risk.json").read_text(encoding="utf-8"))[
             "riskless_boxes"
         ]
-        # Verify live config carries Owner-authorized PCL-069 Scenario Wall ($14.00 / 7.5% factor-dir, $125.00 / 65% total non-R0)
-        self.assertAlmostEqual(rb_live["non_r0_max_per_factor_direction_usd"], 14.0, places=2)
-        self.assertAlmostEqual(rb_live["non_r0_max_per_factor_direction_nav_pct"], 0.075, places=4)
-        self.assertAlmostEqual(rb_live["non_r0_max_total_open_exposure_usd"], 125.0, places=2)
-        self.assertAlmostEqual(rb_live["non_r0_max_total_open_exposure_nav_pct"], 0.650, places=4)
-        self.assertAlmostEqual(rb_live["non_r0_max_per_macro_factor_usd"], 28.0, places=2)
+        # Verify live config carries Owner-authorized PCL-102 Scenario Wall ($38.00 / 22% factor-dir, $500.00 / 92% total non-R0, $75.00 macro factor)
+        self.assertAlmostEqual(rb_live["non_r0_max_per_factor_direction_usd"], 38.0, places=2)
+        self.assertAlmostEqual(rb_live["non_r0_max_per_factor_direction_nav_pct"], 0.220, places=4)
+        self.assertAlmostEqual(rb_live["non_r0_max_total_open_exposure_usd"], 500.0, places=2)
+        self.assertAlmostEqual(rb_live["non_r0_max_total_open_exposure_nav_pct"], 0.920, places=4)
+        self.assertAlmostEqual(rb_live["non_r0_max_per_macro_factor_usd"], 75.0, places=2)
 
         # Isolate Phase-2 $45/$24 B2 fallback assertions with non_r0_max_* = 0.0 overrides
         rb = dict(rb_live)
@@ -491,12 +491,13 @@ class TestPCL062Track2Phase2AndNavScaling(unittest.TestCase):
             },
             pending_entry_intents={},
         )
-        # With live Scenario Wall ($18/$125), $12 SOL DOWN + $7 XRP DOWN = $19 > $18 blocks CRYPTO_BETA:DOWN!
+        # With live PCL-102 Scenario Wall ($38/22% factor-dir, $75 macro, $500/92% total),
+        # $12 SOL DOWN + $27 XRP DOWN = $39 > $38 blocks CRYPTO_BETA:DOWN!
         reason_sw_live = evaluate_r1_and_faml_daily_loss_breaker(
             harv,
-            rb_live,
+            {**rb_live, "r1_max_open_risk_usd": 120.0, "b2_max_per_asset_direction_usd": 50.0, "b2_max_same_direction_crypto_usd": 80.0},
             sleeve="B2_BARRIER_NO_LOCK",
-            candidate_notional_usd=7.0,
+            candidate_notional_usd=27.0,
             barrier_asset="XRP",
             barrier_direction="DOWN",
         )
@@ -663,11 +664,12 @@ class TestPCL062Track3SP2AndTradFiB2(unittest.TestCase):
             },
             pending_entry_intents={},
         )
+        _rb_eq_sw = {**rb_live, "r1_max_open_risk_usd": 120.0, "b2_max_per_asset_direction_usd": 50.0, "b2_max_same_direction_crypto_usd": 80.0}
         veto_nvda_eq = evaluate_r1_and_faml_daily_loss_breaker(
             harv_eq,
-            rb_live,
+            _rb_eq_sw,
             sleeve="B2_BARRIER_NO_LOCK",
-            candidate_notional_usd=3.0,
+            candidate_notional_usd=27.0,
             barrier_asset="NVDA",
             barrier_direction="UP",
         )
@@ -676,9 +678,9 @@ class TestPCL062Track3SP2AndTradFiB2(unittest.TestCase):
         self.assertIsNone(
             evaluate_r1_and_faml_daily_loss_breaker(
                 harv_eq,
-                rb_live,
+                _rb_eq_sw,
                 sleeve="B2_BARRIER_NO_LOCK",
-                candidate_notional_usd=2.0,
+                candidate_notional_usd=25.0,
                 barrier_asset="NVDA",
                 barrier_direction="UP",
             )

@@ -932,7 +932,7 @@ class TestDominusAuditRepairs20261206(unittest.TestCase):
         self.assertNotIn("T4B_STRIKE_LADDER_CONVEXITY_RV", rb["barbell_graduated_tracks"])
         self.assertNotIn("T4B_STRIKE_LADDER_CONVEXITY_RV", rb["graduated_wave1_allowed_barbell_tracks"])
         self.assertNotIn("T4B_STRIKE_LADDER_CONVEXITY_RV", rb.get("barbell_track_nav_pct_overrides") or {})
-        self.assertAlmostEqual(float(rb["non_r0_max_per_macro_factor_usd"]), 28.0, places=4)
+        self.assertAlmostEqual(float(rb["non_r0_max_per_macro_factor_usd"]), 75.0, places=4)  # PCL-102 owner-authorized Tier C (was 28.0)
         self.assertNotIn("T4B_STRIKE_LADDER_CONVEXITY_RV", bsa.PROMOTED_LIVE_BARBELL_TRACKS)
 
         # Auto-graduator with 24 passing T4B clusters skips T4B via SKIPPED_OUTSIDE_WAVE1_ALLOWLIST

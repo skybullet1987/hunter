@@ -550,27 +550,34 @@ class TestR1R2GraduatedBridgeAndScenarioWall(unittest.TestCase):
         disk_cfg = json.loads((REPO_ROOT / "config" / "polymarket_strategy_and_risk.json").read_text(encoding="utf-8"))
         merged = _deep_merge_validated(DEFAULT_HOLISTIC_CONFIG, disk_cfg)
         rb = merged["riskless_boxes"]
-        expected_active_9 = {
+        expected_active_15 = {
             "T2C_DERIBIT_IV_AND_MACRO_LADDERS", "T2E_EQUITY_COMMODITY_IV_NO",
             "T4G_ESPORTS_BO3_MATH_RV",
             "T5B_KALSHI_MACRO_AND_MAKER_ORACLE",
             "T4C_MIDRANGE_DERIBIT_IV_SKEW", "T5G_BARRIER_VS_EXPIRY_REFLECTION_RV",
             "T5H_ESPORTS_POSTMAP1_AND_COMBAT_TREES",
             "T5J_ZERO_FEE_UPSPIKE_FADE_AND_POLARITY", "T3E_LIVE_METAR_WEATHER_LOCK",
+            # PCL-102 owner-authorized Tier-B 0%-fee maker canaries
+            "T7A_ESPORTS_LIVE_MAP1_AND_SERIES_TRIANGLE_RV",
+            "T8A_KALSHI_EXTENDED_ESPORTS_ORACLE",
+            "T8B_KALSHI_TENNIS_SHARP_ORACLE",
+            "T8D_TENNIS_HANDICAP_BO5_AND_POSTSET1_TREE_RV",
+            "T9J_EQUITY_COMMODITY_MIDRANGE_SKEW_RV",
+            "T9K_MULTI_VENUE_CRYPTO_SMILE_CONSENSUS",
         }
         self.assertTrue(rb["enable_barbell_graduated_live"])
-        self.assertEqual(set(rb["barbell_graduated_tracks"]), expected_active_9)
-        self.assertEqual(set(rb["graduated_wave1_allowed_barbell_tracks"]), expected_active_9)
+        self.assertEqual(set(rb["barbell_graduated_tracks"]), expected_active_15)
+        self.assertEqual(set(rb["graduated_wave1_allowed_barbell_tracks"]), expected_active_15)
         self.assertNotIn("T4B_STRIKE_LADDER_CONVEXITY_RV", rb["barbell_graduated_tracks"])
         self.assertNotIn("T4B_STRIKE_LADDER_CONVEXITY_RV", rb["graduated_wave1_allowed_barbell_tracks"])
         self.assertNotIn("T4B_STRIKE_LADDER_CONVEXITY_RV", rb.get("barbell_track_nav_pct_overrides") or {})
         self.assertEqual(set(rb["wave2_deferred_barbell_tracks"]), set())
         self.assertTrue(rb["enable_graduated_early_tp_recycling"])
-        self.assertAlmostEqual(rb["barbell_max_open_nav_pct"], 0.65, places=3)
-        self.assertEqual(rb["barbell_max_open_slots"], 16)
-        self.assertEqual(rb["barbell_max_resting_quotes"], 12)
-        self.assertAlmostEqual(rb["non_r0_max_per_factor_direction_usd"], 14.0, places=2)
-        self.assertAlmostEqual(rb["non_r0_max_per_macro_factor_usd"], 28.0, places=2)
+        self.assertAlmostEqual(rb["barbell_max_open_nav_pct"], 0.92, places=3)  # PCL-102 (was 0.65)
+        self.assertEqual(rb["barbell_max_open_slots"], 28)  # PCL-102 (was 16)
+        self.assertEqual(rb["barbell_max_resting_quotes"], 22)  # PCL-102 (was 12)
+        self.assertAlmostEqual(rb["non_r0_max_per_factor_direction_usd"], 38.0, places=2)  # PCL-102 (was 14.0)
+        self.assertAlmostEqual(rb["non_r0_max_per_macro_factor_usd"], 75.0, places=2)  # PCL-102 (was 28.0)
         self.assertAlmostEqual(rb["barbell_crypto_convex_max_tte_days"], 7.5, places=2)
         self.assertFalse(rb["enable_directional_graduated_live"])
         self.assertEqual(rb["directional_graduated_sleeves"], [])

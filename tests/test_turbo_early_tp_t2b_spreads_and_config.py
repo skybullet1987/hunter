@@ -55,6 +55,8 @@ from src.polymarket_research.holistic_strategy_governance import (
 
 def _mk_turbo_harv(*, now_ts: float, bankroll: float = 200.0, rb_override: dict | None = None):
     disk_cfg = json.loads((REPO_ROOT / "config" / "polymarket_strategy_and_risk.json").read_text(encoding="utf-8"))
+    disk_cfg["riskless_boxes"]["enable_barbell_t5b_sports_live"] = True  # legacy fixture uses sports T5B mocks
+    disk_cfg["riskless_boxes"]["graduated_enable_partial_tp_runner"] = False  # legacy fixture tests full TP exit
     if rb_override:
         disk_cfg["riskless_boxes"].update(rb_override)
     merged = _deep_merge_validated(DEFAULT_HOLISTIC_CONFIG, disk_cfg)
@@ -396,10 +398,10 @@ class TestTurboEarlyProfitTakingAndConfig(unittest.TestCase):
         self.assertIn("M_4G_1", harv._grad_tourn_open_positions)
         self.assertIn("M_5B_1", harv._grad_tourn_open_positions)
 
-        # 3. Turbo per-track fast-fail auto-pause (-$15.00 DD or 4 consecutive losses)
+        # 3. Turbo per-track fast-fail auto-pause (-$28.00 DD or 5 consecutive losses per PCL-102)
         harv.closed_positions = [
             {"trade_id": f"l{i}", "sleeve": "BARBELL_T4C_DERIBIT_IV", "track_id": "T4C_MIDRANGE_DERIBIT_IV_SKEW", "entry_ts": now_f - 100.0 + i, "exit_ts": now_f - 50.0 + i, "net_pnl_usd": -2.0, "won": False}
-            for i in range(4)
+            for i in range(5)
         ]
         pause_rec = _evaluate_track_fast_fail_auto_pause(
             harv,
@@ -1023,8 +1025,8 @@ class TestTurboEarlyProfitTakingAndConfig(unittest.TestCase):
         disk_cfg = json.loads((REPO_ROOT / "config" / "polymarket_strategy_and_risk.json").read_text(encoding="utf-8"))
         rb = disk_cfg["riskless_boxes"]
         self.assertAlmostEqual(rb["barbell_crypto_convex_max_tte_days"], 7.5, places=2)
-        self.assertAlmostEqual(rb["non_r0_max_per_factor_direction_usd"], 14.0, places=2)
-        self.assertAlmostEqual(rb["non_r0_max_per_factor_direction_nav_pct"], 0.075, places=3)
+        self.assertAlmostEqual(rb["non_r0_max_per_factor_direction_usd"], 38.0, places=2)  # PCL-102 (was 14.0)
+        self.assertAlmostEqual(rb["non_r0_max_per_factor_direction_nav_pct"], 0.220, places=3)  # PCL-102 (was 0.075)
         ok_env2, vio2 = PermissionGate().inspect_config_envelope(DEFAULT_HOLISTIC_CONFIG, disk_cfg)
         self.assertTrue(ok_env2, f"PermissionGate rejected PCL-068 config: {vio2}")
 

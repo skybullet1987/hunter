@@ -108,12 +108,17 @@ class TestPCL095Top5FastLoopDsrAndWave8Tracks(unittest.TestCase):
         self.assertEqual(set(PURE_R0_CORE_SLEEVES) & set(MANAGED_BOUNDED_RISK_SLEEVES), set())
         cfg = json.loads((REPO_ROOT / "config" / "polymarket_strategy_and_risk.json").read_text(encoding="utf-8"))
         live_grad = set(((cfg.get("riskless_boxes") or {}).get("barbell_graduated_tracks") or []))
+        _pcl102_owner_canaries = {
+            "T9J_EQUITY_COMMODITY_MIDRANGE_SKEW_RV",
+            "T9K_MULTI_VENUE_CRYPTO_SMILE_CONSENSUS",
+        }
         for tid in NEW_BARBELL_TRACKS + (NEW_R0_TRACK,):
             self.assertIn(tid, TRACK_IDS)
             self.assertIn(tid, BARBELL_TRACK_TO_LIVE_SLEEVE)
             self.assertIn(tid, BARBELL_LIVE_ELIGIBLE_SPECS)
             self.assertIn(tid, SCORECARD_TRACK_SPECS)
-            self.assertNotIn(tid, live_grad)
+            if tid not in _pcl102_owner_canaries:
+                self.assertNotIn(tid, live_grad)
 
         # RT-10 isolation invariant preserved (src/directional_alpha/* stays out of DEPLOY_MANIFEST;
         # BARBELL_RUNTIME_PATHS tracks barbell_shadow_strategies.py) & QA gate registration

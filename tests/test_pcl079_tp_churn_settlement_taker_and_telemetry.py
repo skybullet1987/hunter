@@ -113,6 +113,9 @@ def _mk_harv(*, dry_run: bool = False, bal_delta: float | None = None, rb_extra:
         "barbell_max_open_slots": 16,
         "barbell_max_resting_quotes": 12,
         "enable_graduated_early_tp_recycling": True,
+        "enable_barbell_t5b_sports_live": True,  # legacy PCL-079 fixture tests sports spread stack cap
+        "graduated_ignore_shadow_suggested_notional_cap": False,  # legacy fixture sets bal_delta=10.0 sh
+        "graduated_enable_partial_tp_runner": False,
         "graduated_early_tp_min_roi": 0.28,
         "graduated_early_tp_min_gain_px": 0.06,
         "graduated_early_tp_cancel_cooldown_sec": 15.0,

@@ -37,7 +37,7 @@ ReadWritePaths=/home/skybullet1987/quant_pipeline/data/barbell_shadow_arena
 StandardOutput=append:/home/skybullet1987/quant_pipeline/data/barbell_shadow_arena/barbell_shadow.log
 StandardError=append:/home/skybullet1987/quant_pipeline/data/barbell_shadow_arena/barbell_shadow.log
 
-ExecStart=/home/skybullet1987/quant_pipeline/venv/bin/python scripts/barbell_shadow_arena.py --nav-usd 1000 --interval-sec 45
+ExecStart=/home/skybullet1987/quant_pipeline/venv/bin/python scripts/barbell_shadow_arena.py --nav-usd 1000 --interval-sec 45 --full-cycle-interval-sec 300
 Restart=on-failure
 RestartSec=20
 RestartPreventExitStatus=78

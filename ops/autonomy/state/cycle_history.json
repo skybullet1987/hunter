@@ -866,5 +866,69 @@
     "unresolved_tasks_preserved_count": 0,
     "next_top_priority": "OPT-016",
     "note": "PCL-097 deployed + PCL-096 adversarial P1s fixed (83/83 local QA + 8/8 prod contracts + PermissionGate clean + 0/473 deploy diffs): added fail-closed harvester/alpha124 deploy restart guards (SKIPPED_NO_HARVESTER_CODE_CHANGE, alpha124_restarted=False preserving live harvester FIFO queues), fixed PCL-096 _fast_toks 672->600 macro_toks/macro_prio parity, NFL staged_alt 56->90, and Set-1 Winner filter; audit_losing_trades=ALL_GOOD, NAV=.14"
+  },
+  {
+    "cycle_id": "CYCLE-0028",
+    "cycle_number": 28,
+    "completed_at_utc": "2026-12-08T08:50:58.919000+00:00",
+    "duration_sec": 2.338,
+    "git_head": "6a40623",
+    "stages_completed": [
+      "OBSERVE",
+      "DISCOVER",
+      "RESEARCH",
+      "PRIORITIZE",
+      "IMPLEMENT",
+      "CHALLENGE",
+      "VERIFY",
+      "MEASURE",
+      "REPEAT"
+    ],
+    "reclaimed_stale_lock": false,
+    "telemetry_source": "remote_kraken_finland",
+    "equity_usd": 183.072254,
+    "equity_delta_vs_baseline_usd": -80.951274,
+    "realized_pnl_delta_vs_baseline_usd": -80.9513,
+    "new_supervisor_events": 0,
+    "promoted_backlog_items": [],
+    "implemented_changes": [],
+    "verification": {
+      "permission_gate_clean": true
+    },
+    "unresolved_tasks_preserved_count": 0,
+    "next_top_priority": "OPT-016",
+    "note": "PCL-101 deployed (0/477 diffs, 87/87 LOCAL_QA_GATE, PermissionGate=(True,[]), adversarial APPROVE): fixed 0/57 MAKER_QUOTE_TTL_RENEWED root cause via separated pending_entry_intents GTRN_Q_* reader, sibling moneyline/child_moneyline hydration with extra_tokens non-starvation, same-bucket >=10s signal emitted_ts refresh, and mid-cycle fast_refresh checkpoints; harvester_deploy_mode=SKIPPED_NO_HARVESTER_CODE_CHANGE (live harvester & working FIFO queues uninterrupted); audit_losing_trades=ALL_GOOD, NAV=183.07."
+  },
+  {
+    "cycle_id": "CYCLE-0029",
+    "cycle_number": 29,
+    "completed_at_utc": "2026-12-08T14:39:02.022097+00:00",
+    "duration_sec": 2.459,
+    "git_head": "6a40623",
+    "stages_completed": [
+      "OBSERVE",
+      "DISCOVER",
+      "RESEARCH",
+      "PRIORITIZE",
+      "IMPLEMENT",
+      "CHALLENGE",
+      "VERIFY",
+      "MEASURE",
+      "REPEAT"
+    ],
+    "reclaimed_stale_lock": false,
+    "telemetry_source": "remote_kraken_finland",
+    "equity_usd": 182.296396,
+    "equity_delta_vs_baseline_usd": -81.727132,
+    "realized_pnl_delta_vs_baseline_usd": -81.7271,
+    "new_supervisor_events": 0,
+    "promoted_backlog_items": [],
+    "implemented_changes": [],
+    "verification": {
+      "permission_gate_clean": true
+    },
+    "unresolved_tasks_preserved_count": 0,
+    "next_top_priority": "OPT-016",
+    "note": "PCL-103 deployed (0/479 diffs, 89/89 LOCAL_QA_GATE, 8/8 prod contracts, PermissionGate=(True,[]), adversarial audit findings fixed): activated all 6 PCL-102 Wave-7/8 Maker canaries (T7A/T8A/T8B/T8D/T9J/T9K) and initialized Wave-7/8 cache refreshes inside 45s run_live_fast_refresh(), partitioned in-play vs pregame esports slots, bumped tennis_events cap 6->10, isolated TRX<=8 tokens inside 156-crypto quota for T9K, added RT-10-atomic T7A/T5J fair-prob parity + T5J non-break sibling refresh, and verified harvester_deploy_mode=SKIPPED_NO_HARVESTER_CODE_CHANGE with audit_losing_trades=ALL_GOOD."
   }
 ]

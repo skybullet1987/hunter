@@ -1727,6 +1727,7 @@ class PolymarketClobMarketWsTracker:
                             changed_l1_aids.add(aid)
                         if want_num_cb:
                             changed_numeric_aids.append(aid)
+                            changed_l1_aids.add(aid)
                         if bb >= self._recycle_bid_trigger:
                             urgent_hits.append((aid, bb))
                 elif ev == "price_change" or "price_changes" in item:
@@ -1746,10 +1747,12 @@ class PolymarketClobMarketWsTracker:
                                 changed_l1_aids.add(aid)
                         if want_num_cb and aid in self._last_rx_by_aid:
                             changed_numeric_aids.append(aid)
+                            if _l1_chg:
+                                changed_l1_aids.add(aid)
                         if bb >= self._recycle_bid_trigger:
                             urgent_hits.append((aid, bb))
+            _bk_filt = getattr(self, "_book_change_filter", None)
             if want_full_cb and changed_aids:
-                _bk_filt = getattr(self, "_book_change_filter", None)
                 for aid in dict.fromkeys(changed_aids):
                     if _bk_filt is not None:
                         if aid not in changed_l1_aids:
@@ -1764,6 +1767,14 @@ class PolymarketClobMarketWsTracker:
                         changed_books.append((aid, bk_m))
             if want_num_cb and changed_numeric_aids:
                 for aid in dict.fromkeys(changed_numeric_aids):
+                    if _bk_filt is not None:
+                        if aid not in changed_l1_aids:
+                            continue
+                        try:
+                            if not _bk_filt(aid):
+                                continue
+                        except Exception:
+                            pass
                     self._materialize_book_locked(aid, build_dict=False)
                     num_e = self._numeric_books.get(aid)
                     l1_e = self._l1_bbo.get(aid)

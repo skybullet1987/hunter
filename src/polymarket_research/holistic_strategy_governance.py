@@ -346,12 +346,19 @@ DEFAULT_HOLISTIC_CONFIG: Dict[str, Any] = {
         "barbell_max_resting_quotes": 8,
         "barbell_t5b_max_resting_quotes": 6,
         "enable_barbell_t5b_weather_live": True,
+        "enable_barbell_t5b_sports_live": True,
         "barbell_t5b_weather_max_nav_pct": 0.035,
         "barbell_t5b_sports_max_nav_pct": 0.030,
         "barbell_t5b_macro_max_nav_pct": 0.030,
         "barbell_t5b_props_max_nav_pct": 0.030,
         "graduated_max_weather_positions_per_city_day": 1,
         "barbell_track_nav_pct_overrides": {},
+        "graduated_kelly_mult": 0.32,
+        "graduated_kelly_edge_shrinkage": 0.80,
+        "graduated_kelly_corr_rho": 0.60,
+        "graduated_kelly_min_nav_pct_default": 0.025,
+        "graduated_kelly_min_nav_pct_overrides": {},
+        "graduated_ignore_shadow_suggested_notional_cap": False,
         "enable_directional_graduated_live": False,
         "directional_graduated_sleeves": [],
         "directional_canary_max_nav_pct": 0.030,
@@ -361,6 +368,9 @@ DEFAULT_HOLISTIC_CONFIG: Dict[str, Any] = {
         "graduated_tournament_daily_net_loss_usd": 7.50,
         "graduated_tournament_daily_gross_loss_usd": 12.00,
         "graduated_tournament_max_daily_losses_per_sleeve": 3,
+        "graduated_minor_salvage_strike_exempt_usd": 0.0,
+        "graduated_minor_salvage_strike_exempt_nav_pct": 0.0,
+        "graduated_isolate_t5b_subdomain_breakers": False,
         "graduated_tournament_signal_max_age_sec": 90.0,
         "enable_c1_passive_maker_first": True,
         "c1_passive_maker_ttl_sec": 15.0,
@@ -538,6 +548,10 @@ DEFAULT_HOLISTIC_CONFIG: Dict[str, Any] = {
         "graduated_early_tp_fair_edge_margin": 0.02,
         "graduated_early_tp_near_par_bid": 0.92,
         "graduated_early_tp_quote_ttl_sec": 600.0,
+        "graduated_enable_partial_tp_runner": False,
+        "graduated_partial_tp_runner_tp1_frac": 0.50,
+        "graduated_partial_tp_runner_salvage_edge": 0.025,
+        "graduated_partial_tp_runner_tracks": [],
     },
     "shadow_governance": {
         "enable_btc_5m_sniper_shadow": False,
@@ -601,8 +615,8 @@ def _deep_merge_validated(defaults: Dict[str, Any], raw: Dict[str, Any]) -> Dict
                     if not isinstance(dv, (int, float)) or isinstance(dv, bool) or not math.isfinite(float(dv)):
                         raise ValueError(f"{section}.{k}[{dk!r}] must be finite float")
                     dv_f = float(dv)
-                    if k == "barbell_track_nav_pct_overrides" and not (0.005 <= dv_f <= 0.08):
-                        raise ValueError(f"{section}.{k}[{dk!r}]={dv_f} out of safe [0.005, 0.08] range")
+                    if k in ("barbell_track_nav_pct_overrides", "graduated_kelly_min_nav_pct_overrides") and not (0.005 <= dv_f <= 0.15):
+                        raise ValueError(f"{section}.{k}[{dk!r}]={dv_f} out of safe [0.005, 0.15] range")
                     if k == "directional_sleeve_nav_pct_overrides" and not (0.005 <= dv_f <= 0.06):
                         raise ValueError(f"{section}.{k}[{dk!r}]={dv_f} out of safe [0.005, 0.06] range")
                     merged_d[dk.strip().upper()] = dv_f
@@ -897,14 +911,14 @@ def _deep_merge_validated(defaults: Dict[str, Any], raw: Dict[str, Any]) -> Dict
         raise ValueError("riskless_boxes.domain_b_rebate_maker_max_daily_gross_loss_usd must be in [1.0, 20.0]")
     if not (1 <= int(b_cfg.get("domain_b_rebate_maker_max_daily_losses", 3)) <= 10):
         raise ValueError("riskless_boxes.domain_b_rebate_maker_max_daily_losses must be in [1, 10]")
-    if not (0.005 <= float(b_cfg.get("barbell_canary_max_nav_pct", 0.030)) <= 0.10):
-        raise ValueError("riskless_boxes.barbell_canary_max_nav_pct must be in [0.005, 0.10]")
-    if not (0.02 <= float(b_cfg.get("barbell_max_open_nav_pct", 0.150)) <= 0.70):
-        raise ValueError("riskless_boxes.barbell_max_open_nav_pct must be in [0.02, 0.70]")
-    if not (1 <= int(b_cfg.get("barbell_max_open_slots", 4)) <= 16):
-        raise ValueError("riskless_boxes.barbell_max_open_slots must be in [1, 16]")
-    if not (1 <= int(b_cfg.get("barbell_max_resting_quotes", 8)) <= 20):
-        raise ValueError("riskless_boxes.barbell_max_resting_quotes must be in [1, 20]")
+    if not (0.005 <= float(b_cfg.get("barbell_canary_max_nav_pct", 0.030)) <= 0.15):
+        raise ValueError("riskless_boxes.barbell_canary_max_nav_pct must be in [0.005, 0.15]")
+    if not (0.02 <= float(b_cfg.get("barbell_max_open_nav_pct", 0.150)) <= 0.95):
+        raise ValueError("riskless_boxes.barbell_max_open_nav_pct must be in [0.02, 0.95]")
+    if not (1 <= int(b_cfg.get("barbell_max_open_slots", 4)) <= 36):
+        raise ValueError("riskless_boxes.barbell_max_open_slots must be in [1, 36]")
+    if not (1 <= int(b_cfg.get("barbell_max_resting_quotes", 8)) <= 30):
+        raise ValueError("riskless_boxes.barbell_max_resting_quotes must be in [1, 30]")
     if not (0.005 <= float(b_cfg.get("directional_canary_max_nav_pct", 0.030)) <= 0.10):
         raise ValueError("riskless_boxes.directional_canary_max_nav_pct must be in [0.005, 0.10]")
     if not (0.02 <= float(b_cfg.get("directional_max_open_nav_pct", 0.150)) <= 0.45):
@@ -925,8 +939,8 @@ def _deep_merge_validated(defaults: Dict[str, Any], raw: Dict[str, Any]) -> Dict
         raise ValueError("riskless_boxes.non_r0_max_per_factor_direction_nav_pct must be in [0.0, 0.50]")
     if not (0.0 <= float(b_cfg.get("non_r0_max_total_open_exposure_usd", 0.0)) <= 5000.0):
         raise ValueError("riskless_boxes.non_r0_max_total_open_exposure_usd must be in [0.0, 5000.0]")
-    if not (0.0 <= float(b_cfg.get("non_r0_max_total_open_exposure_nav_pct", 0.0)) <= 0.80):
-        raise ValueError("riskless_boxes.non_r0_max_total_open_exposure_nav_pct must be in [0.0, 0.80]")
+    if not (0.0 <= float(b_cfg.get("non_r0_max_total_open_exposure_nav_pct", 0.0)) <= 0.95):
+        raise ValueError("riskless_boxes.non_r0_max_total_open_exposure_nav_pct must be in [0.0, 0.95]")
     if not (0.0 <= float(b_cfg.get("non_r0_max_per_macro_factor_usd", 0.0)) <= 2000.0):
         raise ValueError("riskless_boxes.non_r0_max_per_macro_factor_usd must be in [0.0, 2000.0]")
     if not (1.00 <= float(b_cfg.get("s2_negrisk_presplit_yes_min_ask_sum", 1.045)) <= 1.50):
@@ -953,8 +967,29 @@ def _deep_merge_validated(defaults: Dict[str, Any], raw: Dict[str, Any]) -> Dict
         raise ValueError("riskless_boxes.graduated_early_tp_near_par_bid must be in [0.80, 0.99]")
     if not (60.0 <= float(b_cfg.get("graduated_early_tp_quote_ttl_sec", 600.0)) <= 3600.0):
         raise ValueError("riskless_boxes.graduated_early_tp_quote_ttl_sec must be in [60.0, 3600.0]")
-    if not (1 <= int(b_cfg.get("barbell_t5b_max_resting_quotes", 6)) <= 16):
-        raise ValueError("riskless_boxes.barbell_t5b_max_resting_quotes must be in [1, 16]")
+    if not (1 <= int(b_cfg.get("barbell_t5b_max_resting_quotes", 6)) <= 20):
+        raise ValueError("riskless_boxes.barbell_t5b_max_resting_quotes must be in [1, 20]")
+    if not (0.05 <= float(b_cfg.get("graduated_kelly_mult", 0.32)) <= 1.00):
+        raise ValueError("riskless_boxes.graduated_kelly_mult must be in [0.05, 1.00]")
+    if not (0.25 <= float(b_cfg.get("graduated_kelly_edge_shrinkage", 0.80)) <= 1.00):
+        raise ValueError("riskless_boxes.graduated_kelly_edge_shrinkage must be in [0.25, 1.00]")
+    if not (0.0 <= float(b_cfg.get("graduated_kelly_corr_rho", 0.60)) <= 2.00):
+        raise ValueError("riskless_boxes.graduated_kelly_corr_rho must be in [0.0, 2.00]")
+    if not (0.005 <= float(b_cfg.get("graduated_kelly_min_nav_pct_default", 0.025)) <= 0.15):
+        raise ValueError("riskless_boxes.graduated_kelly_min_nav_pct_default must be in [0.005, 0.15]")
+    _k_min_ov = b_cfg.get("graduated_kelly_min_nav_pct_overrides")
+    if isinstance(_k_min_ov, dict):
+        for _km_k, _km_v in _k_min_ov.items():
+            if not (0.005 <= float(_km_v) <= 0.15):
+                raise ValueError(f"riskless_boxes.graduated_kelly_min_nav_pct_overrides[{_km_k}] must be in [0.005, 0.15]")
+    if not (0.0 <= float(b_cfg.get("graduated_minor_salvage_strike_exempt_usd", 0.0)) <= 25.0):
+        raise ValueError("riskless_boxes.graduated_minor_salvage_strike_exempt_usd must be in [0.0, 25.0]")
+    if not (0.0 <= float(b_cfg.get("graduated_minor_salvage_strike_exempt_nav_pct", 0.0)) <= 0.05):
+        raise ValueError("riskless_boxes.graduated_minor_salvage_strike_exempt_nav_pct must be in [0.0, 0.05]")
+    if not (0.25 <= float(b_cfg.get("graduated_partial_tp_runner_tp1_frac", 0.50)) <= 0.80):
+        raise ValueError("riskless_boxes.graduated_partial_tp_runner_tp1_frac must be in [0.25, 0.80]")
+    if not (0.01 <= float(b_cfg.get("graduated_partial_tp_runner_salvage_edge", 0.025)) <= 0.08):
+        raise ValueError("riskless_boxes.graduated_partial_tp_runner_salvage_edge must be in [0.01, 0.08]")
     if not (0.01 <= float(b_cfg.get("barbell_t5b_weather_max_nav_pct", 0.035)) <= 0.10):
         raise ValueError("riskless_boxes.barbell_t5b_weather_max_nav_pct must be in [0.01, 0.10]")
     for _t5b_se_k in (
@@ -972,6 +1007,9 @@ def _deep_merge_validated(defaults: Dict[str, Any], raw: Dict[str, Any]) -> Dict
         "enable_directional_graduated_live",
         "enable_s2_negrisk_presplit_yes_live",
         "enable_graduated_early_tp_recycling",
+        "graduated_ignore_shadow_suggested_notional_cap",
+        "graduated_isolate_t5b_subdomain_breakers",
+        "graduated_enable_partial_tp_runner",
         "v8_lp_2a_enable_tight_qmin_offset",
         "v8_lp_2a_enable_calm_in_spread_step_in",
         "v8_lp_2a_enable_quad_recenter",

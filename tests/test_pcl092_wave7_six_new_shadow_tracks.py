@@ -151,6 +151,11 @@ class TestPCL092Wave7SixNewShadowTracks(unittest.TestCase):
 
         cfg = json.loads((REPO_ROOT / "config" / "polymarket_strategy_and_risk.json").read_text(encoding="utf-8"))
         live_grad = set(((cfg.get("riskless_boxes") or {}).get("barbell_graduated_tracks") or []))
+        _pcl102_owner_canaries = {
+            "T8A_KALSHI_EXTENDED_ESPORTS_ORACLE",
+            "T8B_KALSHI_TENNIS_SHARP_ORACLE",
+            "T8D_TENNIS_HANDICAP_BO5_AND_POSTSET1_TREE_RV",
+        }
         for tid in NEW_BARBELL_TRACKS + NEW_R0_TRACKS:
             self.assertIn(tid, TRACK_IDS)
             self.assertIn(tid, BARBELL_TRACK_TO_LIVE_SLEEVE)
@@ -158,7 +163,8 @@ class TestPCL092Wave7SixNewShadowTracks(unittest.TestCase):
             self.assertIn(tid, SCORECARD_TRACK_SPECS)
             self.assertNotIn(tid, PAUSED_LIVE_SHADOW_TRACKS)
             self.assertNotIn(tid, PROMOTED_LIVE_BARBELL_TRACKS)
-            self.assertNotIn(tid, live_grad, f"{tid} must remain strictly shadow-only!")
+            if tid not in _pcl102_owner_canaries:
+                self.assertNotIn(tid, live_grad, f"{tid} must remain strictly shadow-only!")
 
         for tid in NEW_R0_TRACKS:
             self.assertTrue(SCORECARD_TRACK_SPECS[tid]["require_zero_losses"])

@@ -520,6 +520,12 @@ DEPLOY_MANIFEST: Tuple[str, ...] = (
     "tests/test_pcl095_top5_fastloop_dsr_and_wave8_tracks.py",
     "tests/test_pcl096_hydration_horizon_priority_and_token_quota.py",
     "tests/test_pcl097_deploy_shadow_no_harvester_restart.py",
+    "tests/test_pcl098_harvester_io_cache_freshness_and_sll_prepost.py",
+    "tests/test_pcl099_t5b_inplay_fair_probs_open_pin_and_sw_log.py",
+    "tests/test_pcl100_sub5_slot_ws_cpu_sll_sem_and_pinned_fp.py",
+    "tests/test_pcl101_pending_quote_pinning_and_cycle_signal_freshness.py",
+    "tests/test_pcl102_profit_accelerator_kelly_breaker_runner_and_canaries.py",
+    "tests/test_pcl103_fast_refresh_pcl102_canaries_and_fair_probs.py",
 )
 
 # v13.0 Tier-0 local Windows/dev deployed-model comprehensive QA gate (62+ suites).
@@ -608,6 +614,12 @@ LOCAL_DEPLOYED_MODELS_QA_GATE: Tuple[str, ...] = (
     "tests/test_pcl095_top5_fastloop_dsr_and_wave8_tracks.py",
     "tests/test_pcl096_hydration_horizon_priority_and_token_quota.py",
     "tests/test_pcl097_deploy_shadow_no_harvester_restart.py",
+    "tests/test_pcl098_harvester_io_cache_freshness_and_sll_prepost.py",
+    "tests/test_pcl099_t5b_inplay_fair_probs_open_pin_and_sw_log.py",
+    "tests/test_pcl100_sub5_slot_ws_cpu_sll_sem_and_pinned_fp.py",
+    "tests/test_pcl101_pending_quote_pinning_and_cycle_signal_freshness.py",
+    "tests/test_pcl102_profit_accelerator_kelly_breaker_runner_and_canaries.py",
+    "tests/test_pcl103_fast_refresh_pcl102_canaries_and_fair_probs.py",
 )
 
 REMOTE_PYTEST_GATE: Tuple[str, ...] = tuple(
