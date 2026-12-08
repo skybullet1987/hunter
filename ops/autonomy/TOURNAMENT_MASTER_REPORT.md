@@ -97,7 +97,7 @@ Active graduated tracks under `PCL-106` (`9` core tracks in `config/polymarket_s
 
 ## 4. Wave-6/7 Pure-`R0` Funnel (`R0_01..R0_36`, `is_real_money=False`)
 
-- **Totals across all 36 `R0` tracks:** **`0` closed, `0` open fills (`0` losses)**; **`14` tracks** generated **`105` unique `signals_seen`** and **`281` `ttl_renewals`** (`cycle=6099` snapshot).
+- **Totals across all 36 `R0` tracks:** **`0` closed, `0` open fills (`0` losses)**; **`14` tracks** generated **`104` unique `signals_seen`** and **`281` `ttl_renewals`** (`cycle=6099` snapshot).
 - **Active `R0` Tracks (`signals_seen` vs `ttl_renewals` per `PCL-091`):**
   - `R0_26_COMBAT_UFC_DISTANCE_VS_DECISION_DOMINANCE`: `52` sig / `265` ren (`4` resting quotes; samples: `R0Q_R0_UFC:1485633_7482926_NO` @ `0.39` `edge15=132.3 bps`, `R0Q_R0_UFC:1485634_7482954_NO` @ `0.58` `edge15=34.4 bps`)
   - `R0_19_US_SPORTS_ML_VS_FAVORITE_SPREAD_CORRIDOR`: `18` sig / `0` ren
@@ -134,7 +134,7 @@ Active graduated tracks under `PCL-106` (`9` core tracks in `config/polymarket_s
 
 ### 5.2 Remaining Non-Blocking Feed Diagnostics
 - **`T8C` `ext2w_unmatched: 1`:** Dec 12–13 Kalshi Ligue 1 (`180` rows) sits outside top-16 paired volume slice occupied by Dec 8–10 UCL/UEL/Championship fixtures; deferred to keep CLOB token hydration tight while 15m load `>= 2.0`.
-- **`barbell_live_fair_probs.json` Isolation:** `markets=381..445`, `markets_by_track=107..139` cleanly isolating multi-track strikes (`7537870`, `7537898`). First post-`PCL-107` full cycle (`#6103`, started `16:15:13 UTC`) is in flight and will populate `paused_tracks` (`19`), `t7e_crypto_partitions > 0`, and `pinned_gamma_hydrated` (`7591011`).
+- **`barbell_live_fair_probs.json` Isolation:** `markets=381..445`, `markets_by_track=107..139` cleanly isolating multi-track strikes (`7537870`, `7537898`). First post-`PCL-107` full cycle (**`#6103`**, persisted **`2026-12-08 16:16:36 UTC`**, `rss=133.99 MiB`) verified live: **`paused_tracks=19`**, **`t7e_crypto_partitions=8`** (`0 -> 8`), **`pinned_gamma_hydrated=1`**, and **`7591011` fair prob restored** (`p_yes=0.86146`, `track_id=T2E_EQUITY_COMMODITY_IV_NO`, `ts=1796746761.779`; `loadavg=2.07 2.24 2.21`).
 
 ---
 
