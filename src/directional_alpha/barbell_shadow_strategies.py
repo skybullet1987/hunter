@@ -4380,17 +4380,21 @@ def evaluate_t4i_closing_hour_drift(
     min_obi: float = 0.25,
     min_edge: float = 0.020,
     neg_risk: bool = False,
+    allow_negrisk_yes_only: bool = False,
 ) -> Optional[Dict[str, Any]]:
     """
     `T4I_CLOSING_HOUR_DRIFT` — Final `1h–72h` Standalone Binary High-Certainty Informed Drift.
-    PCL-051 HARDENING: Strictly standalone binary markets (`neg_risk == False`) ONLY! Multi-outcome
-    NegRisk buckets (like Elon tweet count slates where even the #1 modal bucket has `NO = $0.90`)
-    are permanently rejected. Buys dominant `0.84–0.95` side with tight spread (`<= 3c`), strong
-    bid-book imbalance (`OBI >= 0.25`), and non-negative observed 5-minute trend (`dp5m >= -0.005`).
+    PCL-051 HARDENING: Strictly standalone binary markets (`neg_risk == False`) by default so
+    multi-outcome NegRisk buckets (like Elon tweet count slates where even the #1 modal bucket
+    has `NO = $0.90`) are permanently rejected.
+    PCL-115 SHADOW OPT-IN: When `allow_negrisk_yes_only=True` on a `neg_risk=True` market,
+    evaluates strictly the dominant `YES` side (`0.84–0.95`, never multi-bucket `NO`) and stamps
+    `shadow_experiment_only=True` so canonical `T4I` graduation & live emission stay 1:1.
     """
     if str(market_id) in FROZEN_KMIA_MARKET_IDS:
         return None
-    if bool(neg_risk):
+    is_nr_yes_exp = bool(neg_risk) and bool(allow_negrisk_yes_only)
+    if bool(neg_risk) and not is_nr_yes_exp:
         return None
     ql = str(question or "").lower()
     if any(w in ql for w in ("elon musk", "tweet", "tweets", "between ")):
@@ -4403,7 +4407,8 @@ def evaluate_t4i_closing_hour_drift(
     rate, exp, _, ft = resolve_canonical_fee_params(
         fees_enabled=fees_enabled, fee_type=fee_type, category="general"
     )
-    for side, bk, dp5m in (("YES", yes_book, dp5m_yes), ("NO", no_book, dp5m_no)):
+    sides_to_scan = (("YES", yes_book, dp5m_yes),) if is_nr_yes_exp else (("YES", yes_book, dp5m_yes), ("NO", no_book, dp5m_no))
+    for side, bk, dp5m in sides_to_scan:
         if not bk.bids or not bk.asks or bk.spread > 0.03:
             continue
         if not (0.84 <= bk.best_ask <= 0.95):
@@ -4426,12 +4431,12 @@ def evaluate_t4i_closing_hour_drift(
         )
         fill = simulate_l2_buy_sweep(bk, notional, fee_rate=rate, fee_exponent=exp, max_price=min(0.955, p_model - 0.015))
         if fill.filled and (p_model - fill.eff_px) >= min_edge:
-            return {
+            out_4i: Dict[str, Any] = {
                 "track": "T4I_CLOSING_HOUR_DRIFT",
-                "sub_engine": "CLOSING_36H_OBI_DRIFT",
+                "sub_engine": "CLOSING_36H_NEGRISK_YES_SHADOW" if is_nr_yes_exp else "CLOSING_36H_OBI_DRIFT",
                 "market_id": str(market_id),
                 "event_id": str(event_id),
-                "cluster_id": f"DRIFT:{event_id}",
+                "cluster_id": f"DRIFT_NR:{event_id}" if is_nr_yes_exp else f"DRIFT:{event_id}",
                 "factor_key": f"DRIFT:{event_id}",
                 "question": question[:100],
                 "side": side,
@@ -4447,6 +4452,10 @@ def evaluate_t4i_closing_hour_drift(
                 "edge_15x_bps": round((p_model - fill.eff_px_15x_stress) * 10000.0, 1),
                 "obi": round(obi, 3),
             }
+            if is_nr_yes_exp:
+                out_4i["shadow_experiment_only"] = True
+                out_4i["neg_risk"] = True
+            return out_4i
     return None
 
 
@@ -5753,6 +5762,7 @@ def evaluate_t5g_barrier_vs_expiry_reflection_rv(
     max_edge_sanity: float = 0.22,
     tte_barrier_sec: Optional[float] = None,
     tte_expiry_sec: Optional[float] = None,
+    max_horizon_diff_days: float = 1.25,
 ) -> Optional[Dict[str, Any]]:
     """
     `T5G_BARRIER_VS_EXPIRY_REFLECTION_RV` — Midrange (`0.18–0.82`) Crypto Touch-Barrier vs.
@@ -5775,7 +5785,7 @@ def evaluate_t5g_barrier_vs_expiry_reflection_rv(
         return None
     if not (0.20 <= tte_bar_d <= 14.0) or not (0.08 <= tte_exp_d <= 14.5):
         return None
-    if abs(tte_bar_d - tte_exp_d) > 1.25:
+    if abs(tte_bar_d - tte_exp_d) > float(max_horizon_diff_days):
         return None
     # Strictly OTM barriers (already-breached barriers are handled by R0/B4 engines)
     if direction == "UP" and spot >= strike * 0.992:
@@ -5818,11 +5828,15 @@ def evaluate_t5g_barrier_vs_expiry_reflection_rv(
     raw_ratio = p_hit_mid / p_exp_bs
     if abs(tte_bar_d - tte_exp_d) <= 1e-6:
         refl_ratio = max(1.45, min(2.02, raw_ratio))
+        p_refl_pm = max(p_exp_pm + 0.015, min(0.96, p_exp_pm * refl_ratio))
     else:
-        lo_cap = 1.10 if tte_bar_d < tte_exp_d else 1.45
+        lo_cap = (0.25 if float(max_horizon_diff_days) > 1.25 else 1.10) if tte_bar_d < tte_exp_d else 1.45
         hi_cap = 2.02 if tte_bar_d <= tte_exp_d else min(4.0, 2.02 * ((tte_bar_d / max(0.08, tte_exp_d)) ** 0.75))
         refl_ratio = max(lo_cap, min(hi_cap, raw_ratio))
-    p_refl_pm = max(p_exp_pm + 0.015, min(0.96, p_exp_pm * refl_ratio))
+        if tte_bar_d < tte_exp_d and float(max_horizon_diff_days) > 1.25:
+            p_refl_pm = max(0.02, min(0.96, p_exp_pm * refl_ratio))
+        else:
+            p_refl_pm = max(p_exp_pm + 0.015, min(0.96, p_exp_pm * refl_ratio))
 
     # Conservative consensus across BOTH Polymarket reflection anchor AND Deribit IV band!
     p_yes_cons = min(p_refl_pm, p_hit_lo)
@@ -11094,3 +11108,599 @@ def evaluate_t12c_meta_ensemble_consensus(
     if cand is None:
         return None, "no_maker_edge"
     return cand, "ok"
+
+
+# ---------------------------------------------------------------------------
+# PCL-115 Shadow-Only Expansion Evaluators (Zero Live Emission / Isolated Graduation)
+# ---------------------------------------------------------------------------
+
+def evaluate_t9j_equity_commodity_barrier_shadow(
+    *,
+    asset: str,
+    factor_bucket: str,
+    event_id: str,
+    market_id: str,
+    question: str,
+    expiry_date_tag: str,
+    spot: float,
+    strike: float,
+    iv_annual: float,
+    tte_days: float,
+    direction: str,  # "UP" | "DOWN"
+    yes_book: L2BookSnapshot,
+    no_book: L2BookSnapshot,
+    volume_usd: float,
+    fees_enabled: Optional[bool],
+    fee_type: Optional[str],
+    now_ts: float = 0.0,
+    uma_status: str = "",
+    nav_usd: float = DEFAULT_VIRTUAL_NAV_USD,
+    factor_headroom_usd: Optional[float] = None,
+    min_maker_edge: float = 0.045,
+    max_edge_sanity: float = 0.22,
+    check_weekend_hours: bool = True,
+) -> Optional[Dict[str, Any]]:
+    """
+    PCL-115 Shadow-Only (`T9J` weekly touch-barrier companion):
+    Prices single-strike equity/commodity one-touch barrier contracts (`hit`/`reach`/`dip`) using
+    exact continuous reflection math (`lognormal_barrier_hit_prob(..., is_expiry_digital=False)`)
+    across `[0.92 * iv, 1.00 * iv, 1.08 * iv]` + `±1.5c` band pad, strictly `0%`-fee `POST_ONLY_MAKER`
+    in belly `$0.18–$0.85`. Reuses the 15 already-polled Yahoo/CBOE vol tickers (`0` new HTTP calls).
+    Always stamps `shadow_experiment_only=True`; callers MUST never emit live signals or overwrite
+    `barbell_live_fair_probs.json`.
+    """
+    if str(market_id) in FROZEN_KMIA_MARKET_IDS or str(uma_status or "").strip().lower() == "disputed":
+        return None
+    dir_u = str(direction or "").strip().upper()
+    if dir_u not in ("UP", "DOWN"):
+        return None
+    ql = str(question or "").lower()
+    if any(w in ql for w in ("all-time high", "all time high", "earnings")):
+        return None
+    if check_weekend_hours and _is_equity_commodity_weekend_closed(now_ts):
+        return None
+    spot_f = sf(spot, 0.0)
+    strike_f = sf(strike, 0.0)
+    iv_f = sf(iv_annual, 0.0)
+    tte_f = sf(tte_days, -1.0)
+    if spot_f <= 0.0 or strike_f <= 0.0 or not (0.05 <= iv_f <= 3.0):
+        return None
+    if not (0.5 <= tte_f <= 14.0) or float(volume_usd) < 500.0:
+        return None
+    # Strictly OTM touch barriers (already-touched barriers belong to R0 clinch locks)
+    if dir_u == "UP" and spot_f >= strike_f * 0.992:
+        return None
+    if dir_u == "DOWN" and spot_f <= strike_f * 1.008:
+        return None
+    if not yes_book.bids or not yes_book.asks or not no_book.bids or not no_book.asks:
+        return None
+    if not (0.18 <= yes_book.midpoint <= 0.85):
+        return None
+
+    p_lo_iv = lognormal_barrier_hit_prob(
+        spot=spot_f, strike=strike_f, iv_annual=iv_f * 0.92, tte_days=tte_f,
+        direction=dir_u, is_expiry_digital=False, vol_safety_mult=1.0,
+    )
+    p_mid = lognormal_barrier_hit_prob(
+        spot=spot_f, strike=strike_f, iv_annual=iv_f, tte_days=tte_f,
+        direction=dir_u, is_expiry_digital=False, vol_safety_mult=1.0,
+    )
+    p_hi_iv = lognormal_barrier_hit_prob(
+        spot=spot_f, strike=strike_f, iv_annual=iv_f * 1.08, tte_days=tte_f,
+        direction=dir_u, is_expiry_digital=False, vol_safety_mult=1.0,
+    )
+    p_yes_lo = max(0.01, min(p_mid, p_lo_iv, p_hi_iv) - 0.015)
+    p_yes_hi = min(0.99, max(p_mid, p_lo_iv, p_hi_iv) + 0.015)
+    au = str(asset or "EQ").strip().upper()
+    fb = str(factor_bucket or "EQUITY_INDEX").strip().upper()
+    return _score_taker_or_maker_candidate(
+        track="T9J_EQUITY_COMMODITY_MIDRANGE_SKEW_RV",
+        sub_engine="EQ_ONETOUCH_BARRIER_SHADOW",
+        market_id=market_id,
+        event_id=event_id,
+        cluster_id=f"EQBAR:{fb}:{expiry_date_tag or event_id}",
+        factor_key=f"MACRO_{fb}:{au}",
+        question=question,
+        p_yes_lo=p_yes_lo,
+        p_yes_hi=p_yes_hi,
+        yes_book=yes_book,
+        no_book=no_book,
+        fees_enabled=fees_enabled,
+        fee_type=fee_type,
+        category="finance",
+        nav_usd=nav_usd,
+        factor_headroom_usd=factor_headroom_usd,
+        min_maker_edge=min_maker_edge,
+        min_taker_edge=0.99,
+        max_edge_sanity=max_edge_sanity,
+        quote_ttl_sec=600.0,
+        max_single_clip_pct=0.028,
+        prob_uncertainty_se=0.030,
+        allow_taker=False,
+        max_spread=0.07,
+        extra_fields={
+            "shadow_experiment_only": True,
+            "barrier_detail": f"{fb}_{au}_{dir_u}",
+            "asset": au,
+            "factor_bucket": fb,
+            "spot": round(spot_f, 4),
+            "strike": round(strike_f, 4),
+            "iv_annual": round(iv_f, 4),
+            "p_yes_fair": round(p_mid, 5),
+            "tte_days": round(tte_f, 3),
+            "volume_usd": round(float(volume_usd), 2),
+        },
+    )
+
+
+_PCL115_SUBPERIOD_BAD_RE = re.compile(
+    r"\b(?:1st|2nd|3rd|4th|first|second|third|fourth)\s*(?:half|quarter|period|inning|set|map|qtr)|"
+    r"\b(?:1h|2h|1q|2q|3q|4q|q1|q2|q3|q4|f5|halftime|overtime|ot\s+yes|in\s+regulation|both\s+teams\s+to\s+score)\b",
+    re.I,
+)
+_PCL115_PROP_BAD_RE = re.compile(
+    r"\b(?:points\s+by|rebounds|assists|touchdown|passing\s+yards|rushing\s+yards|receiving\s+yards|"
+    r"strikeouts|home\s+run|3-?pointers|steals|blocks|saves|shots\s+on\s+goal|goals\s+by|mvp|player)\b",
+    re.I,
+)
+_PCL115_TOTAL_RE = re.compile(r"(?:o/u|over/under|totals?|total\s+points|total\s+goals)\s*:?\s*(\d+(?:\.\d+)?)", re.I)
+_PCL115_SPREAD_RE = re.compile(r"spread\s*:\s*([A-Za-z0-9 .'\-&]+?)\s*\(([+-]?\d+(?:\.\d+)?)\)", re.I)
+
+
+def _pcl115_norm_name(txt: str) -> str:
+    return " ".join(re.sub(r"[^a-z0-9\s]+", " ", str(txt or "").lower()).split())
+
+
+def _pcl115_is_half_hook(line_val: float) -> bool:
+    return abs(abs(float(line_val) * 2.0) - round(abs(float(line_val) * 2.0))) < 1e-6 and (
+        abs(float(line_val) - round(float(line_val))) > 0.40
+    )
+
+
+def evaluate_post_clinch_espn_bond_998_shadow(
+    espn_games: Sequence[Mapping[str, Any]],
+    sport_events: Sequence[Mapping[str, Any]],
+    books: Mapping[str, L2BookSnapshot],
+    *,
+    now_ts: float,
+    final_seen_ts: Mapping[str, float],
+    match_game_fn: Any,
+    resolve_pol_fn: Any,
+    parse_json_list_fn: Any,
+    extract_tokens_fn: Any,
+    nav_usd: float = DEFAULT_VIRTUAL_NAV_USD,
+    headroom_fn: Any = None,
+    max_maker_px: float = 0.998,
+    min_edge_bps: float = 20.0,
+    min_final_confirm_sec: float = 150.0,
+    max_lockup_sec: float = 14400.0,
+    max_opp_bid: float = 0.005,
+) -> List[Dict[str, Any]]:
+    """
+    PCL-115 Tier-2 Shadow-Only (`<4h` Post-Clinch `BOND1` Locks via `espn_games`, `$0.998` ceiling):
+    Uses already-polled official ESPN `STATUS_FINAL` games (`0` new HTTP calls; `pinnacle_lines` is
+    strictly pre-game and never used for post-clinch confirmation) with `>= 150s` sustained FINAL
+    confirmation against stat corrections, `abs(margin) >= 2`, `|pm_gs - gs_ts| <= 2700s`,
+    `rem_tte <= 14400s` (`<4h`), complement-book veto (`opp_bid <= 0.005`), and covers moneyline,
+    `.5` totals, and `.5` point spreads. Emits `0%`-fee `POST_ONLY_MAKER` shadow candidates tagged
+    `shadow_experiment_only=True` under `R0_31_OFFICIAL_FINAL_SCOREBOARD_SETTLEMENT_BOND`.
+    """
+    if not espn_games or not sport_events:
+        return []
+    out: List[Dict[str, Any]] = []
+    seen_mids: set[str] = set()
+    allowed_leagues = ("NBA", "NFL", "NHL", "MLB", "NCAAB", "NCAAW", "CFB")
+
+    for g in espn_games:
+        if str(g.get("game_state") or "").upper() != "FINAL" or bool(g.get("three_way")):
+            continue
+        lg = str(g.get("league") or "").upper()
+        if lg not in allowed_leagues:
+            continue
+        gid = str(g.get("event_id") or g.get("id") or "")
+        first_fin = sf(final_seen_ts.get(f"{lg}:{gid}") if gid else 0.0, 0.0)
+        if first_fin <= 0.0 or (float(now_ts) - first_fin) < float(min_final_confirm_sec):
+            continue
+        gs_ts = sf(g.get("start_ts"), 0.0)
+        if gs_ts <= 0.0 or (float(now_ts) - gs_ts) < 2.0 * 3600.0 or (float(now_ts) - gs_ts) > 36.0 * 3600.0:
+            continue
+        if g.get("home_score") is None or g.get("away_score") is None:
+            continue
+        hs, as_ = int(g["home_score"]), int(g["away_score"])
+        if abs(hs - as_) < 2:
+            continue
+
+        h_names = {
+            _pcl115_norm_name(x)
+            for x in [g.get("home_short"), g.get("home_name"), *(g.get("home_aliases") or ())]
+            if _pcl115_norm_name(x)
+        }
+        a_names = {
+            _pcl115_norm_name(x)
+            for x in [g.get("away_short"), g.get("away_name"), *(g.get("away_aliases") or ())]
+            if _pcl115_norm_name(x)
+        }
+        for ev in sport_events:
+            if not isinstance(ev, Mapping) or not match_game_fn(str(ev.get("title") or ""), g):
+                continue
+            eid = str(ev.get("id") or "")
+            for m in (ev.get("markets") or ()):
+                if not isinstance(m, Mapping) or m.get("closed"):
+                    continue
+                if str(m.get("umaResolutionStatus") or "").strip().lower() == "disputed":
+                    continue
+                mid = str(m.get("id") or "")
+                if not mid or mid in seen_mids or mid in FROZEN_KMIA_MARKET_IDS:
+                    continue
+                q = str(m.get("question") or "").strip()
+                if not q or _PCL115_SUBPERIOD_BAD_RE.search(q) or _PCL115_PROP_BAD_RE.search(q):
+                    continue
+                pm_gs = parse_iso_ts(m.get("gameStartTime"))
+                if pm_gs <= 0.0 or abs(pm_gs - gs_ts) > 2700.0:
+                    continue
+                end_ts = parse_iso_ts(m.get("endDate"))
+                if end_ts > 0.0:
+                    rem_tte = end_ts - float(now_ts)
+                    if rem_tte > float(max_lockup_sec):
+                        continue
+                smt = str(m.get("sportsMarketType") or "").strip().lower()
+                outs = [str(x).strip() for x in parse_json_list_fn(m.get("outcomes"))]
+                yt, nt = extract_tokens_fn(m)
+                if len(outs) != 2 or not yt or not nt:
+                    continue
+
+                win_side = ""
+                mkt_kind = ""
+                ql = q.lower()
+                if (
+                    smt == "moneyline"
+                    and " vs" in ql
+                    and "o/u" not in ql
+                    and "spread" not in ql
+                    and outs[0].lower() not in ("yes", "no", "over", "under")
+                ):
+                    pol = resolve_pol_fn(
+                        outcomes=outs, question=q,
+                        home_short=str(g.get("home_short") or ""), home_name=str(g.get("home_name") or ""),
+                        away_short=str(g.get("away_short") or ""), away_name=str(g.get("away_name") or ""),
+                        p_home=0.80, p_away=0.20,
+                        home_aliases=g.get("home_aliases"), away_aliases=g.get("away_aliases"),
+                        three_way=False,
+                    )
+                    if pol is not None:
+                        out0_is_home = pol[0] > 0.5
+                        win_side = "YES" if (out0_is_home == (hs > as_)) else "NO"
+                        mkt_kind = "ML"
+                elif smt == "totals" and lg != "MLB" and outs[0].lower() == "over" and outs[1].lower() == "under":
+                    if ":" in q and not ql.startswith(("totals:", "total:", "over/under:")):
+                        continue
+                    qn_tot = f" {_pcl115_norm_name(q)} "
+                    if any(len(tn) >= 3 and f" {tn} " in qn_tot for tn in (h_names | a_names)):
+                        continue
+                    mt = _PCL115_TOTAL_RE.search(q)
+                    if mt:
+                        ln = sf(mt.group(1), 0.0)
+                        tot_pts = hs + as_
+                        if _pcl115_is_half_hook(ln) and abs(tot_pts - ln) >= 2.0:
+                            win_side = "YES" if tot_pts > ln else "NO"
+                            mkt_kind = "TOTAL"
+                elif smt == "spreads" and lg != "MLB":
+                    ms = _PCL115_SPREAD_RE.search(q)
+                    if ms:
+                        t_raw = _pcl115_norm_name(ms.group(1))
+                        sp_ln = sf(ms.group(2), 0.0)
+                        if t_raw and _pcl115_is_half_hook(sp_ln):
+                            is_h = any(t_raw == hn or (len(t_raw) >= 4 and (t_raw in hn or hn in t_raw)) for hn in h_names)
+                            is_a = any(t_raw == an or (len(t_raw) >= 4 and (t_raw in an or an in t_raw)) for an in a_names)
+                            if is_h != is_a:
+                                team_adj = ((hs - as_) if is_h else (as_ - hs)) + sp_ln
+                                if abs(team_adj) >= 2.0:
+                                    # Match outcomes[0] to named team (or "Yes")
+                                    o0_n = _pcl115_norm_name(outs[0])
+                                    o0_matches = (
+                                        o0_n == "yes"
+                                        or any(o0_n == x or (len(o0_n) >= 4 and (o0_n in x or x in o0_n)) for x in (h_names if is_h else a_names))
+                                    )
+                                    o1_n = _pcl115_norm_name(outs[1])
+                                    o1_matches = (
+                                        o1_n == "no"
+                                        or any(o1_n == x or (len(o1_n) >= 4 and (o1_n in x or x in o1_n)) for x in (a_names if is_h else h_names))
+                                    )
+                                    if o0_matches and o1_matches:
+                                        win_side = "YES" if team_adj > 0.0 else "NO"
+                                        mkt_kind = "SPREAD"
+
+                if not win_side:
+                    continue
+                win_tok = yt if win_side == "YES" else nt
+                opp_tok = nt if win_side == "YES" else yt
+                wb = books.get(win_tok)
+                ob = books.get(opp_tok)
+                if wb is None or not wb.bids or not wb.asks:
+                    continue
+                # Double-verification safeguard: complement bid must already reflect near-zero probability
+                if ob is not None and ob.bids and float(ob.best_bid) > float(max_opp_bid) + 1e-9:
+                    continue
+                if float(wb.best_bid) < 0.90:
+                    continue
+                tick_u = 0.001 if (wb.best_bid >= 0.96 or wb.best_ask >= 0.96) else 0.01
+                if float(wb.best_ask) <= float(max_maker_px) + 1e-9:
+                    lim_px = round(min(float(max_maker_px), max(float(wb.best_bid), float(wb.best_ask) - tick_u)), 4)
+                else:
+                    lim_px = round(min(float(max_maker_px), float(wb.best_bid)), 4)
+                if lim_px <= 0.90 or lim_px >= float(wb.best_ask) - 1e-9 or lim_px > float(max_maker_px) + 1e-9:
+                    continue
+                edge_bps = (1.0 - lim_px) * 10000.0
+                if edge_bps < float(min_edge_bps) - 1e-6:
+                    continue
+                fkey = f"R0_FINAL_998:{lg}:{gid or eid}"
+                hr = headroom_fn(fkey) if callable(headroom_fn) else None
+                cap_u = float(nav_usd) * 0.15
+                if hr is not None:
+                    cap_u = min(cap_u, max(0.0, float(hr)))
+                notional = round(min(cap_u, max(0.0, float(nav_usd) * 0.04)), 2)
+                if notional < 5.0 * lim_px:
+                    continue
+                shares = round(notional / lim_px, 4)
+                seen_mids.add(mid)
+                out.append({
+                    "track": "R0_31_OFFICIAL_FINAL_SCOREBOARD_SETTLEMENT_BOND",
+                    "track_id": "R0_31_OFFICIAL_FINAL_SCOREBOARD_SETTLEMENT_BOND",
+                    "sub_engine": "ESPN_POST_FINAL_BOND_998_SHADOW",
+                    "shadow_experiment_only": True,
+                    "r0_structure": "SINGLE_LEG_LOCK",
+                    "execution_mode": "POST_ONLY_MAKER",
+                    "market_id": mid,
+                    "condition_id": str(m.get("conditionId") or ""),
+                    "event_id": eid,
+                    "cluster_id": fkey,
+                    "factor_key": fkey,
+                    "question": q[:110],
+                    "side": win_side,
+                    "token_id": win_tok,
+                    "neg_risk": bool(m.get("negRisk", False)),
+                    "limit_px": lim_px,
+                    "entry_px": lim_px,
+                    "entry_px_15x": round(min(0.9995, lim_px + 0.002), 5),
+                    "shares": shares,
+                    "notional_usd": round(shares * lim_px, 4),
+                    "p_model": 0.9995,
+                    "edge_bps": round(edge_bps, 1),
+                    "edge_15x_bps": round(max(0.0, (1.0 - min(0.9995, lim_px + 0.002)) * 10000.0), 1),
+                    "fee_type": "zero_fee_maker",
+                    "quote_ttl_sec": 900.0,
+                    "cancel_on_mid_drop": 0.008,
+                    "league": lg,
+                    "market_kind": mkt_kind,
+                    "final_score": f"{hs}-{as_}",
+                    "final_confirm_sec": round(float(now_ts) - first_fin, 1),
+                    "end_ts": round(end_ts, 3) if end_ts > 0.0 else 0.0,
+                })
+    return out
+
+
+def evaluate_delta_neutral_crypto_smile_pairs(
+    candidates: Sequence[Mapping[str, Any]],
+    *,
+    nav_usd: float = DEFAULT_VIRTUAL_NAV_USD,
+    min_pair_edge_bps: float = 250.0,
+    max_net_delta_ratio: float = 0.10,
+    max_pair_notional_pct: float = 0.04,
+) -> List[Dict[str, Any]]:
+    """
+    PCL-115 Tier-2 Shadow-Only (Delta-Neutral Crypto Smile Pairs — Vertical RV Spreads):
+    Pairs an underpriced belly digital leg (`0%`-fee maker anchor at `best_bid`) with an
+    opposing-delta hedge leg (realistic conservative L2 ask sweep + canonical fee) on a
+    distinct strike of the same `(asset, d_ymd)` expiry, delta-matched via exact BS digital
+    spot delta `q2 / q1 = |Delta_1 / Delta_2|` (`ratio in [0.33, 3.0]`, residual normalized
+    `|net_delta| <= 0.10`). Reuses already-fetched `deribit_snap` & `crypto_pool` (`0` new HTTP).
+    Always stamps `shadow_experiment_only=True` and `delta_neutral_pair=True` so settlement
+    grades exact per-leg shares atomically and canonical `T4C` graduation stays untouched.
+    """
+    by_group: Dict[Tuple[str, str], List[Dict[str, Any]]] = {}
+    for row in candidates or ():
+        if not isinstance(row, Mapping):
+            continue
+        asset = str(row.get("asset") or "").strip().upper()
+        d_ymd = str(row.get("d_ymd") or "").strip()
+        dir_u = str(row.get("direction") or "").strip().upper()
+        if not asset or not d_ymd or dir_u not in ("UP", "DOWN"):
+            continue
+        spot = sf(row.get("spot"), 0.0)
+        strike = sf(row.get("strike"), 0.0)
+        iv_ann = sf(row.get("iv_annual"), 0.0)
+        tte_d = sf(row.get("tte_days"), 0.0)
+        if spot <= 0.0 or strike <= 0.0 or not (0.10 <= iv_ann <= 4.0) or not (0.5 <= tte_d <= 14.0):
+            continue
+        if sf(row.get("volume_usd"), 0.0) < 1500.0:
+            continue
+        if str(row.get("uma_status") or "").strip().lower() == "disputed":
+            continue
+        yb = row.get("yes_book")
+        nb = row.get("no_book")
+        if not isinstance(yb, L2BookSnapshot) or not isinstance(nb, L2BookSnapshot):
+            continue
+        if not (yb.bids and yb.asks and nb.bids and nb.asks):
+            continue
+        if yb.spread > 0.06 or nb.spread > 0.06 or not (0.18 <= yb.midpoint <= 0.82):
+            continue
+        iv_eff = iv_ann * (0.88 if bool(row.get("is_weekend_utc")) else 1.0)
+        t_yr = max(1e-5, tte_d / 365.0)
+        denom = iv_eff * math.sqrt(t_yr)
+        if denom <= 1e-6:
+            continue
+        d2 = (math.log(spot / strike) - 0.5 * iv_eff * iv_eff * t_yr) / denom
+        pdf_d2 = norm_pdf(d2)
+        if pdf_d2 <= 1e-5:
+            continue
+        delta_yes = (1.0 if dir_u == "UP" else -1.0) * pdf_d2 / (spot * denom)
+        p_vals = [
+            lognormal_barrier_hit_prob(
+                spot=spot, strike=strike, iv_annual=iv_eff * mult, tte_days=tte_d,
+                direction=dir_u, is_expiry_digital=True, vol_safety_mult=1.0,
+            )
+            for mult in (0.93, 1.00, 1.07)
+        ]
+        p_yes_lo = max(0.01, min(p_vals) - 0.008)
+        p_yes_mid = p_vals[1]
+        p_yes_hi = min(0.99, max(p_vals) + 0.008)
+        rate, exp, _, ft = resolve_canonical_fee_params(
+            fees_enabled=row.get("fees_enabled"), fee_type=row.get("fee_type"), category="crypto"
+        )
+        by_group.setdefault((asset, d_ymd), []).append({
+            **dict(row),
+            "asset": asset,
+            "d_ymd": d_ymd,
+            "direction": dir_u,
+            "strike": strike,
+            "delta_yes": delta_yes,
+            "p_yes_lo": p_yes_lo,
+            "p_yes_mid": p_yes_mid,
+            "p_yes_hi": p_yes_hi,
+            "fee_rate": rate,
+            "fee_exponent": exp,
+            "fee_type": ft,
+        })
+
+    out: List[Dict[str, Any]] = []
+    pair_budget = max(0.0, float(nav_usd) * float(max_pair_notional_pct))
+    if pair_budget < 10.0:
+        return out
+
+    for (asset, d_ymd), items in sorted(by_group.items()):
+        if len(items) < 2:
+            continue
+        best_pair: Optional[Tuple[float, Dict[str, Any]]] = None
+        # Generate directional leg options `(item, side, signed_delta, p_cons, p_mid_side, book, token_id)`
+        leg_opts: List[Tuple[Dict[str, Any], str, float, float, float, L2BookSnapshot, str]] = []
+        for it in items:
+            leg_opts.append((it, "YES", it["delta_yes"], it["p_yes_lo"], it["p_yes_mid"], it["yes_book"], str(it.get("yes_token") or "")))
+            leg_opts.append((it, "NO", -it["delta_yes"], 1.0 - it["p_yes_hi"], 1.0 - it["p_yes_mid"], it["no_book"], str(it.get("no_token") or "")))
+
+        for i in range(len(leg_opts)):
+            it1, s1, d1, pc1, pm1, bk1, tok1 = leg_opts[i]
+            if not tok1:
+                continue
+            lim1 = float(bk1.best_bid)
+            if not (0.15 <= lim1 <= 0.85) or (pc1 - lim1) < 0.025:
+                continue
+            for j in range(len(leg_opts)):
+                if i == j:
+                    continue
+                it2, s2, d2_s, pc2, pm2, bk2, tok2 = leg_opts[j]
+                if not tok2 or str(it1.get("market_id")) == str(it2.get("market_id")):
+                    continue
+                if abs(float(it1["strike"]) - float(it2["strike"])) / max(1e-6, float(it1["strike"])) < 0.005:
+                    continue
+                if d1 * d2_s >= 0.0:
+                    continue  # Must be strictly opposing spot deltas!
+                ratio = abs(d1) / max(1e-12, abs(d2_s))
+                if not (0.33 <= ratio <= 3.0):
+                    continue
+                ask2_est, _ = compute_buy_effective_price(
+                    float(bk2.best_ask), fee_rate=float(it2["fee_rate"]), fee_exponent=float(it2["fee_exponent"]), is_maker=False
+                )
+                unit_cost = lim1 + ratio * ask2_est
+                if unit_cost <= 0.0:
+                    continue
+                q1 = round(pair_budget / unit_cost, 3)
+                q2 = round(q1 * ratio, 3)
+                if q1 < 5.0 or q2 < 5.0:
+                    continue
+                # Conservative taker L2 sweep on Leg 2 (realistic maker-anchor + taker-hedge cost)
+                fill2 = simulate_l2_buy_sweep(
+                    bk2, q2 * float(bk2.best_ask) * 1.05,
+                    fee_rate=float(it2["fee_rate"]), fee_exponent=float(it2["fee_exponent"]),
+                    max_price=min(0.95, float(bk2.best_ask) + 0.02),
+                )
+                if not fill2.filled or fill2.net_shares < 5.0:
+                    continue
+                if fill2.net_shares < q2:
+                    q2_eff = round(fill2.net_shares, 3)
+                    q1_eff = round(q2_eff / ratio, 3)
+                    if q1_eff < 5.0:
+                        continue
+                else:
+                    q1_eff, q2_eff = q1, q2
+                net_delta_norm = abs(q1_eff * d1 + q2_eff * d2_s) / max(1e-12, q1_eff * abs(d1) + q2_eff * abs(d2_s))
+                if net_delta_norm > float(max_net_delta_ratio):
+                    continue
+                px1_15x = min(0.99, lim1 + 0.004)
+                spent_1x = q1_eff * lim1 + q2_eff * float(fill2.eff_px)
+                spent_15x = q1_eff * px1_15x + q2_eff * float(fill2.eff_px_15x_stress)
+                ev_cons_1x = (q1_eff * pc1 + q2_eff * pc2) - spent_1x
+                ev_cons_15x = (q1_eff * pc1 + q2_eff * pc2) - spent_15x
+                edge_bps_1x = (ev_cons_1x / max(1e-6, spent_1x)) * 10000.0
+                edge_bps_15x = (ev_cons_15x / max(1e-6, spent_15x)) * 10000.0
+                if edge_bps_1x < float(min_pair_edge_bps) or edge_bps_15x <= 50.0:
+                    continue
+                k_lo, k_hi = sorted([float(it1["strike"]), float(it2["strike"])])
+                m1_id = str(it1.get("market_id") or "")
+                m2_id = str(it2.get("market_id") or "")
+                pair_key = f"DN_SMILE:{asset}:{d_ymd}:{int(round(k_lo))}_{int(round(k_hi))}"
+                rec = {
+                    "track": "T4C_MIDRANGE_DERIBIT_IV_SKEW",
+                    "sub_engine": "DELTA_NEUTRAL_CRYPTO_SMILE_PAIR_SHADOW",
+                    "shadow_experiment_only": True,
+                    "r0_structure": "MULTI_LEG_BOX",
+                    "delta_neutral_pair": True,
+                    "execution_mode": "PAIR_MAKER_ANCHOR_TAKER_HEDGE",
+                    "asset": asset,
+                    "date_tag": d_ymd,
+                    "market_id": f"{m1_id}+{m2_id}",
+                    "event_id": str(it1.get("event_id") or m1_id),
+                    "cluster_id": f"DN_SMILE:{asset}:{d_ymd}",
+                    "factor_key": f"DN_SMILE:{asset}:{d_ymd}",
+                    "pair_key": pair_key,
+                    "question": f"DN-Smile {asset} {d_ymd}: {s1}@{int(round(float(it1['strike'])))} vs {s2}@{int(round(float(it2['strike'])))}",
+                    "side": s1,
+                    "token_id": tok1,
+                    "limit_px": round(lim1, 5),
+                    "quote_ttl_sec": 900.0,
+                    "cancel_on_mid_drop": 0.025,
+                    "shares": round(q1_eff + q2_eff, 4),
+                    "entry_px": round(spent_1x / max(1e-6, q1_eff + q2_eff), 5),
+                    "entry_px_15x": round(spent_15x / max(1e-6, q1_eff + q2_eff), 5),
+                    "notional_usd": round(spent_1x, 4),
+                    "notional_15x_usd": round(spent_15x, 4),
+                    "p_model": round((q1_eff * pm1 + q2_eff * pm2) / max(1e-6, q1_eff + q2_eff), 5),
+                    "edge_bps": round(edge_bps_1x, 1),
+                    "edge_15x_bps": round(edge_bps_15x, 1),
+                    "net_delta_ratio": round(net_delta_norm, 5),
+                    "hedge_ratio": round(ratio, 4),
+                    "tte_days": round(float(it1["tte_days"]), 3),
+                    "fee_type": str(it2["fee_type"]),
+                    "legs": [
+                        {
+                            "market_id": m1_id,
+                            "condition_id": str(it1.get("condition_id") or ""),
+                            "token_id": tok1,
+                            "side": s1,
+                            "strike": float(it1["strike"]),
+                            "shares": round(q1_eff, 4),
+                            "entry_px": round(lim1, 5),
+                            "entry_px_15x": round(px1_15x, 5),
+                            "delta": round(d1, 8),
+                            "p_cons": round(pc1, 5),
+                            "role": "MAKER_ANCHOR",
+                        },
+                        {
+                            "market_id": m2_id,
+                            "condition_id": str(it2.get("condition_id") or ""),
+                            "token_id": tok2,
+                            "side": s2,
+                            "strike": float(it2["strike"]),
+                            "shares": round(q2_eff, 4),
+                            "entry_px": round(float(fill2.eff_px), 5),
+                            "entry_px_15x": round(float(fill2.eff_px_15x_stress), 5),
+                            "delta": round(d2_s, 8),
+                            "p_cons": round(pc2, 5),
+                            "role": "TAKER_HEDGE",
+                        },
+                    ],
+                }
+                if best_pair is None or edge_bps_15x > best_pair[0]:
+                    best_pair = (edge_bps_15x, rec)
+        if best_pair is not None:
+            out.append(best_pair[1])
+    return out

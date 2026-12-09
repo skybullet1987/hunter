@@ -1695,13 +1695,13 @@ def classify_track_silence_ttl(
     raw_closed = raw_track.get("closed_trades")
     if isinstance(raw_closed, list):
         for c in raw_closed:
-            if isinstance(c, Mapping):
+            if isinstance(c, Mapping) and not bool(c.get("shadow_experiment_only")):
                 last_act_ts = max(last_act_ts, _sf(c.get("closed_ts"), 0.0), _sf(c.get("opened_ts"), 0.0))
     for coll_k in ("open_positions", "resting_quotes"):
         coll = raw_track.get(coll_k)
         if isinstance(coll, Mapping):
             for rec in coll.values():
-                if isinstance(rec, Mapping):
+                if isinstance(rec, Mapping) and not bool(rec.get("shadow_experiment_only")):
                     last_act_ts = max(last_act_ts, _sf(rec.get("opened_ts"), 0.0))
 
     if open_n > 0 or resting_n > 0:
@@ -1813,8 +1813,18 @@ def evaluate_track(
     else:
         tr = raw_track
 
-    open_n, open_bad = _count_collection(tr.get("open_positions"))
-    resting_n, rest_bad = _count_collection(tr.get("resting_quotes"))
+    raw_open = tr.get("open_positions")
+    if isinstance(raw_open, Mapping):
+        open_n = sum(1 for v in raw_open.values() if not (isinstance(v, Mapping) and bool(v.get("shadow_experiment_only"))))
+        open_bad = False
+    else:
+        open_n, open_bad = _count_collection(raw_open)
+    raw_rest = tr.get("resting_quotes")
+    if isinstance(raw_rest, Mapping):
+        resting_n = sum(1 for v in raw_rest.values() if not (isinstance(v, Mapping) and bool(v.get("shadow_experiment_only"))))
+        rest_bad = False
+    else:
+        resting_n, rest_bad = _count_collection(raw_rest)
     if open_bad:
         warnings.append("MALFORMED_OPEN_POSITIONS")
     if rest_bad:
@@ -1824,7 +1834,10 @@ def evaluate_track(
     if raw_closed is None:
         closed_list: List[Any] = []
     elif isinstance(raw_closed, list):
-        closed_list = raw_closed
+        closed_list = [
+            it for it in raw_closed
+            if not (isinstance(it, Mapping) and bool(it.get("shadow_experiment_only")))
+        ]
     else:
         closed_list = []
         warnings.append(f"MALFORMED_CLOSED_TRADES:{type(raw_closed).__name__}")
@@ -2465,6 +2478,84 @@ def evaluate_barbell_graduation(
 
     day7_target_ts = started_ts + float(min_elapsed_hours) * 3600.0 if started_ts > 0.0 else None
 
+    # PCL-115: Additive isolated summary for `shadow_experiment_only=True` sub-engines
+    # (excluded from parent track canonical graduation metrics to guarantee 1:1 live parity).
+    shadow_exp_agg: Dict[str, Dict[str, Any]] = {}
+    for _tid_e in ordered_ids:
+        _tr_e = tracks_map.get(_tid_e)
+        if not isinstance(_tr_e, Mapping):
+            continue
+        _op_e = _tr_e.get("open_positions")
+        if isinstance(_op_e, Mapping):
+            for _ov in _op_e.values():
+                if isinstance(_ov, Mapping) and bool(_ov.get("shadow_experiment_only")):
+                    _se_k = str(_ov.get("sub_engine") or f"{_tid_e}:EXPERIMENT")
+                    _b = shadow_exp_agg.setdefault(_se_k, {
+                        "sub_engine": _se_k, "parent_track": _tid_e, "closed_trades": 0,
+                        "wins": 0, "losses": 0, "net_pnl_usd": 0.0, "net_pnl_15x_usd": 0.0,
+                        "gross_win_15x": 0.0, "gross_loss_15x": 0.0, "clusters": set(),
+                        "open_positions": 0, "resting_quotes": 0,
+                    })
+                    _b["open_positions"] += 1
+        _rq_e = _tr_e.get("resting_quotes")
+        if isinstance(_rq_e, Mapping):
+            for _rv in _rq_e.values():
+                if isinstance(_rv, Mapping) and bool(_rv.get("shadow_experiment_only")):
+                    _se_k = str(_rv.get("sub_engine") or f"{_tid_e}:EXPERIMENT")
+                    _b = shadow_exp_agg.setdefault(_se_k, {
+                        "sub_engine": _se_k, "parent_track": _tid_e, "closed_trades": 0,
+                        "wins": 0, "losses": 0, "net_pnl_usd": 0.0, "net_pnl_15x_usd": 0.0,
+                        "gross_win_15x": 0.0, "gross_loss_15x": 0.0, "clusters": set(),
+                        "open_positions": 0, "resting_quotes": 0,
+                    })
+                    _b["resting_quotes"] += 1
+        _cl_e = _tr_e.get("closed_trades")
+        if isinstance(_cl_e, list):
+            for _ci, _cv in enumerate(_cl_e):
+                if isinstance(_cv, Mapping) and bool(_cv.get("shadow_experiment_only")):
+                    _p1, _p15, _ = resolve_trade_pnls(_cv)
+                    if _p1 is None or _p15 is None:
+                        continue
+                    _se_k = str(_cv.get("sub_engine") or f"{_tid_e}:EXPERIMENT")
+                    _b = shadow_exp_agg.setdefault(_se_k, {
+                        "sub_engine": _se_k, "parent_track": _tid_e, "closed_trades": 0,
+                        "wins": 0, "losses": 0, "net_pnl_usd": 0.0, "net_pnl_15x_usd": 0.0,
+                        "gross_win_15x": 0.0, "gross_loss_15x": 0.0, "clusters": set(),
+                        "open_positions": 0, "resting_quotes": 0,
+                    })
+                    _b["closed_trades"] += 1
+                    if _p1 > 0.0:
+                        _b["wins"] += 1
+                    elif _p1 < 0.0:
+                        _b["losses"] += 1
+                    _b["net_pnl_usd"] += float(_p1)
+                    _b["net_pnl_15x_usd"] += float(_p15)
+                    if _p15 > 0.0:
+                        _b["gross_win_15x"] += float(_p15)
+                    elif _p15 < 0.0:
+                        _b["gross_loss_15x"] += abs(float(_p15))
+                    _b["clusters"].add(str(_cv.get("cluster_id") or _cv.get("market_id") or _ci))
+    shadow_experiments_summary: Dict[str, Dict[str, Any]] = {}
+    for _se_k in sorted(shadow_exp_agg.keys()):
+        _b = shadow_exp_agg[_se_k]
+        _nt = int(_b["closed_trades"])
+        _gl = float(_b["gross_loss_15x"])
+        _gw = float(_b["gross_win_15x"])
+        shadow_experiments_summary[_se_k] = {
+            "sub_engine": _se_k,
+            "parent_track": _b["parent_track"],
+            "closed_trades": _nt,
+            "wins": int(_b["wins"]),
+            "losses": int(_b["losses"]),
+            "win_rate_pct": round((100.0 * _b["wins"] / _nt), 1) if _nt > 0 else 0.0,
+            "net_pnl_usd": round(float(_b["net_pnl_usd"]), 4),
+            "net_pnl_15x_usd": round(float(_b["net_pnl_15x_usd"]), 4),
+            "profit_factor_15x": round(_gw / _gl, 3) if _gl > 1e-9 else (99.0 if _gw > 0.0 else 0.0),
+            "clusters": len(_b["clusters"]),
+            "open_positions": int(_b["open_positions"]),
+            "resting_quotes": int(_b["resting_quotes"]),
+        }
+
     return {
         "schema": SCORECARD_SCHEMA,
         "source": source_label,
@@ -2500,6 +2591,7 @@ def evaluate_barbell_graduation(
         "feed_health": feed_eval,
         "multiple_testing_summary": mt_summary,
         "silence_ttl_summary": silence_ttl_summary,
+        "shadow_experiments_summary": shadow_experiments_summary,
         "portfolio_decision": portfolio_decision,
         "selected_canary": selected_canary,
         "standby_passing_tracks": standby_tracks,
@@ -2691,6 +2783,24 @@ def render_scorecard_markdown(report: Mapping[str, Any]) -> str:
                 f"- **R0 Intracycle Tape Telemetry:** "
                 f"`fill_sources={json.dumps(sttl_sum.get('r0_fill_sources_total') or {}, sort_keys=True)}` | "
                 f"`tape_diag={json.dumps(sttl_sum.get('r0_tape_diag_total') or {}, sort_keys=True)}`"
+            )
+
+    sh_exp = report.get("shadow_experiments_summary")
+    if isinstance(sh_exp, Mapping) and sh_exp:
+        lines.extend([
+            "",
+            "## 5. Isolated Shadow-Only Experiment Lanes (Excluded from Parent Graduation)",
+            "| Sub-Engine | Parent Track | Closed (W/L) | Clusters | Net PnL (1x) | Net PnL (1.5x) | PF 1.5x | Open | Resting |",
+            "| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |",
+        ])
+        for _sek in sorted(sh_exp.keys()):
+            _ev = sh_exp[_sek]
+            lines.append(
+                f"| `{_sek}` | `{_ev.get('parent_track')}` | "
+                f"`{_ev.get('closed_trades', 0)}` (`{_ev.get('wins', 0)}/{_ev.get('losses', 0)}`) | "
+                f"`{_ev.get('clusters', 0)}` | `${_sf(_ev.get('net_pnl_usd')):+.2f}` | "
+                f"`${_sf(_ev.get('net_pnl_15x_usd')):+.2f}` | `{_sf(_ev.get('profit_factor_15x')):.2f}` | "
+                f"`{_ev.get('open_positions', 0)}` | `{_ev.get('resting_quotes', 0)}` |"
             )
 
     return "\n".join(lines) + "\n"
