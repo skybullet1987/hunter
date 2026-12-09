@@ -358,7 +358,7 @@ class TestPCL112R0IntracycleFillAndSilenceTTL(unittest.TestCase):
             "feed_health": {
                 "books_requested": 100,
                 "books_fetched": 100,
-                "paused_tracks": sorted(ebg.PAUSED_LIVE_SHADOW_TRACKS),
+                "paused_tracks": sorted(ebg.PAUSED_LIVE_SHADOW_TRACKS - {"T4A_CRYPTO_RANGE_VS_ABOVE_PARITY"}),
             },
             "tracks": {
                 # Wave-9 track launched 2026-12-08 17:26Z (~1.6h old) -> MUST be SOAKING, NOT AUDIT_PARSER!

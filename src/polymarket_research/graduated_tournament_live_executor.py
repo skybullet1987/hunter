@@ -5635,7 +5635,10 @@ def step_v14_graduated_tournament_orchestrator(
             elif tid == "T9L_SIBLING_VALIDATED_LIQUIDITY_SNAPBACK":
                 if _sig_tte_d > max(35.0, _t5_global_cap_d):
                     continue
-            elif tid == "T10A_PINNACLE_MULTI_SPORT_SHARP_MAKER":
+            elif tid in {
+                "T10A_PINNACLE_MULTI_SPORT_SHARP_MAKER",
+                "T10B_PINNACLE_SOCCER_3WAY_AND_TOTAL_MAKER",
+            }:
                 if (not _has_explicit_tte and _sig_end_ts <= 0.0) or _sig_tte_d > min(10.1, _t5_global_cap_d):
                     continue
             elif tid == "T10C_KALSHI_LONGTAIL_LOWFEE_ORACLE":

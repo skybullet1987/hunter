@@ -214,7 +214,7 @@ class TestPCL103FastRefreshPCL102CanariesAndFairProbs(unittest.TestCase):
             cfg_p = _write_promoted_cfg(td_p)
             arena = bsa.BarbellShadowArena(
                 out_dir=td_p,
-                paused_tracks=bsa.PAUSED_LIVE_SHADOW_TRACKS,
+                paused_tracks=bsa.PAUSED_LIVE_SHADOW_TRACKS - {"T7A_ESPORTS_LIVE_MAP1_AND_SERIES_TRIANGLE_RV"},
                 paused_subengines=bsa.PAUSED_LIVE_SHADOW_SUBENGINES,
                 strategy_config_path=cfg_p,
             )
@@ -625,7 +625,7 @@ class TestPCL103FastRefreshPCL102CanariesAndFairProbs(unittest.TestCase):
             td_p = Path(td)
             arena = bsa.BarbellShadowArena(
                 out_dir=td_p,
-                paused_tracks=bsa.PAUSED_LIVE_SHADOW_TRACKS,
+                paused_tracks=bsa.PAUSED_LIVE_SHADOW_TRACKS - {"T7A_ESPORTS_LIVE_MAP1_AND_SERIES_TRIANGLE_RV"},
                 paused_subengines=bsa.PAUSED_LIVE_SHADOW_SUBENGINES,
             )
             ev_live, books = _make_live_t7a_event("ev_noedge")

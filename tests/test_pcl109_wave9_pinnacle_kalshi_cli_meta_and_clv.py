@@ -79,11 +79,11 @@ def _pair(yt: str, nt: str, y_bid: float, y_ask: float, sz: float = 250.0, ts: f
 
 class TestPCL109Wave9TournamentExpansion(unittest.TestCase):
     def test_01_lockstep_registries_shadow_isolation_and_r0_pruning(self) -> None:
-        self.assertEqual(len(TRACK_IDS), 92)
-        self.assertEqual(len(set(TRACK_IDS)), 92)
-        self.assertEqual(len(BARBELL_TRACK_TO_LIVE_SLEEVE), 87)
-        self.assertEqual(len(BARBELL_LIVE_ELIGIBLE_SPECS), 87)
-        self.assertEqual(len(ebg.TRACK_SPECS), 92)
+        self.assertEqual(len(TRACK_IDS), 93)
+        self.assertEqual(len(set(TRACK_IDS)), 93)
+        self.assertEqual(len(BARBELL_TRACK_TO_LIVE_SLEEVE), 88)
+        self.assertEqual(len(BARBELL_LIVE_ELIGIBLE_SPECS), 88)
+        self.assertEqual(len(ebg.TRACK_SPECS), 93)
         self.assertIn("guest.api.arcadia.pinnacle.com", bsa.ALLOWED_PUBLIC_HOSTS)
         self.assertIn("mesonet.agron.iastate.edu", bsa.ALLOWED_PUBLIC_HOSTS)
 

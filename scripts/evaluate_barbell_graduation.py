@@ -112,6 +112,24 @@ except Exception:  # pragma: no cover - defensive fallback
         "R0_28_USGS_REVIEWED_QUAKE_EXCEEDED_COUNT_LOCK",
         "R0_29_XTRACKER_EXCEEDED_POST_COUNT_FLOOR_LOCK",
         "R0_32_EXACT_CROSS_EVENT_DUPLICATE_PARITY_BOX",
+        "T2B_SPORTS_SHARP_ANCHOR",
+        "T4A_CRYPTO_RANGE_VS_ABOVE_PARITY",
+        "T5A_SMART_MONEY_COHORT_FLOW",
+        "T5D_ORNN_ASIAN_AVG_COMPUTE",
+        "T5E_FED_SOFR_AND_SUM_CONVOLUTION",
+        "T5F_MULTI_VERTICAL_ACCUMULATORS",
+        "T6A_SOCCER_DIXON_COLES_3WAY_TREE_RV",
+        "T6C_ORNN_COMPUTE_LADDER_AND_TERM_RV",
+        "T6D_US_SPORTS_ML_SPREAD_TRIANGLE_RV",
+        "T7A_ESPORTS_LIVE_MAP1_AND_SERIES_TRIANGLE_RV",
+        "T7B_SPORTS_HALFTIME_AND_TEAM_TOTAL_TREE_RV",
+        "T7C_KALSHI_EXTENDED_PROPS_1H_AND_EU_SOCCER_ORACLE",
+        "T7D_SURVIVAL_HAZARD_AND_FDV_SURFACE_RV",
+        "T7E_CRYPTO_UPDOWN_INTRADAY_DRIFT_AND_PARTITION_RV",
+        "T7F_CROSS_ASSET_BTC_CALIBRATED_CRYPTO_SURFACE_RV",
+        "R0_02_EQUITY_COMMODITY_STRIKE_LADDER_DOMINANCE",
+        "R0_08_CUMULATIVE_DEADLINE_SURVIVAL_BOX",
+        "R0_11_ORNN_COMPUTE_STRIKE_MONOTONICITY_BOX",
     })
 
 try:
@@ -154,6 +172,7 @@ _WAVE6_UTC = "2026-12-07T00:00:00Z"  # PCL-077 (R0_01..R0_32)
 _WAVE7_UTC = "2026-12-07T20:22:24Z"  # PCL-092 (R0_33..R0_35, T8A..T8D)
 _WAVE8_UTC = "2026-12-07T23:08:33Z"  # PCL-095 (R0_36, T9E/T9J/T9K/T9L)
 _WAVE9_UTC = "2026-12-08T17:26:00Z"  # PCL-110 (T10A/T10C/T11G/T12C)
+_WAVE10_UTC = "2026-12-09T04:15:00Z"  # PCL-116 (T10B Compact Pinnacle Global Soccer)
 TRACK_INTRODUCED_UTC: Dict[str, str] = {
     **{tid: _WAVE4_UTC for tid in _STRATEGY_TRACK_IDS if tid.startswith("T6")},
     **{tid: _WAVE5_UTC for tid in _STRATEGY_TRACK_IDS if tid.startswith("T7")},
@@ -175,6 +194,7 @@ TRACK_INTRODUCED_UTC: Dict[str, str] = {
     "T9K_MULTI_VENUE_CRYPTO_SMILE_CONSENSUS": _WAVE8_UTC,
     "T9L_SIBLING_VALIDATED_LIQUIDITY_SNAPBACK": _WAVE8_UTC,
     "T10A_PINNACLE_MULTI_SPORT_SHARP_MAKER": _WAVE9_UTC,
+    "T10B_PINNACLE_SOCCER_3WAY_AND_TOTAL_MAKER": _WAVE10_UTC,
     "T10C_KALSHI_LONGTAIL_LOWFEE_ORACLE": _WAVE9_UTC,
     "T11G_WEATHER_CLI_VS_METAR_BASIS_ARBITRAGE": _WAVE9_UTC,
     "T12C_META_ENSEMBLE_AND_CONTRADICTION_VETO_TRACK": _WAVE9_UTC,
@@ -774,8 +794,19 @@ TRACK_SPECS: Dict[str, Dict[str, Any]] = {
         "retired_structural": False,
         "required_feeds": ("core",),
     },
-    # PCL-109 Wave-9 High-EV Orthogonal Shadow Expansion (4 tracks)
+    # PCL-109 Wave-9 High-EV Orthogonal Shadow Expansion + PCL-116 Compact Pinnacle Soccer (5 tracks)
     "T10A_PINNACLE_MULTI_SPORT_SHARP_MAKER": {
+        "tier": "Tier-10 RV",
+        "min_clusters": 20,
+        "sample_unit": "clusters",
+        "min_pf": DEFAULT_MIN_PROFIT_FACTOR,
+        "require_bss": True,
+        "min_bss": DEFAULT_MIN_BSS_R2,
+        "require_zero_losses": False,
+        "retired_structural": False,
+        "required_feeds": ("core",),
+    },
+    "T10B_PINNACLE_SOCCER_3WAY_AND_TOTAL_MAKER": {
         "tier": "Tier-10 RV",
         "min_clusters": 20,
         "sample_unit": "clusters",
@@ -2001,6 +2032,36 @@ def evaluate_track(
     clv_n = len(_clv_vals)
     avg_clv_bps = round(sum(_clv_vals) / clv_n, 2) if clv_n > 0 else None
 
+    # PCL-116: Additive live-parity Early-TP / Salvage mirror & open pre-kickoff CLV telemetry
+    _open_clv_vals: List[float] = []
+    _mirror_resting_n = 0
+    if isinstance(tr.get("open_positions"), Mapping):
+        for _op_v in tr["open_positions"].values():
+            if not isinstance(_op_v, Mapping) or bool(_op_v.get("shadow_experiment_only")):
+                continue
+            _cbl = _sf_opt(_op_v.get("clv_bps_live"))
+            if _cbl is not None:
+                _open_clv_vals.append(_cbl)
+            if isinstance(_op_v.get("_mirror_exit_quote"), Mapping):
+                _mirror_resting_n += 1
+    open_clv_n = len(_open_clv_vals)
+    avg_open_clv_bps = round(sum(_open_clv_vals) / open_clv_n, 2) if open_clv_n > 0 else None
+    _mirror_rows = tr.get("live_parity_mirror_closed") if isinstance(tr.get("live_parity_mirror_closed"), list) else []
+    _m_pnls_1x = [_sf(r.get("mirror_pnl_usd"), 0.0) for r in _mirror_rows if isinstance(r, Mapping)]
+    _m_pnls_15x = [_sf(r.get("mirror_pnl_15x_usd"), 0.0) for r in _mirror_rows if isinstance(r, Mapping)]
+    _m_wins = sum(1 for v in _m_pnls_1x if v > 0.0)
+    _m_losses = sum(1 for v in _m_pnls_1x if v < 0.0)
+    live_parity_mirror = {
+        "exits": len(_m_pnls_1x),
+        "wins": _m_wins,
+        "losses": _m_losses,
+        "resting_exit_quotes": _mirror_resting_n,
+        "net_pnl_1x_usd": round(sum(_m_pnls_1x), 4),
+        "net_pnl_15x_usd": round(sum(_m_pnls_15x), 4),
+        "open_clv_n": open_clv_n,
+        "avg_open_clv_bps": avg_open_clv_bps,
+    }
+
     # PCL-095: Regime-Split Holdout (ordered by earliest `opened_ts` so staggered-expiry
     # single-crash cohorts like Dec 2-4 stay in the same half!) & Deflated Sharpe diagnostics.
     regime_split = compute_regime_split_holdout(list(cluster_agg.values()))
@@ -2291,6 +2352,9 @@ def evaluate_track(
         "bss": bss,
         "clv_n": clv_n,
         "avg_clv_bps": avg_clv_bps,
+        "open_clv_n": open_clv_n,
+        "avg_open_clv_bps": avg_open_clv_bps,
+        "live_parity_mirror": live_parity_mirror,
         "veto_flagged_n": veto_flagged_n,
         "veto_flagged_pnl_1x_usd": round(veto_flagged_pnl_1x, 4),
         "bootstrap_ci95": boot,
@@ -2801,6 +2865,33 @@ def render_scorecard_markdown(report: Mapping[str, Any]) -> str:
                 f"`{_ev.get('clusters', 0)}` | `${_sf(_ev.get('net_pnl_usd')):+.2f}` | "
                 f"`${_sf(_ev.get('net_pnl_15x_usd')):+.2f}` | `{_sf(_ev.get('profit_factor_15x')):.2f}` | "
                 f"`{_ev.get('open_positions', 0)}` | `{_ev.get('resting_quotes', 0)}` |"
+            )
+
+    mirror_rows_md: List[Tuple[str, Mapping[str, Any], Mapping[str, Any]]] = []
+    for _mtid, _mt in tracks.items():
+        _mobj = _mt.get("live_parity_mirror") if isinstance(_mt, Mapping) else None
+        if isinstance(_mobj, Mapping) and (
+            _si(_mobj.get("exits")) > 0
+            or _si(_mobj.get("resting_exit_quotes")) > 0
+            or _si(_mobj.get("open_clv_n")) > 0
+            or _si(_mt.get("clv_n")) > 0
+        ):
+            mirror_rows_md.append((_mtid, _mt, _mobj))
+    if mirror_rows_md:
+        lines.extend([
+            "",
+            "## 6. Live-Parity Early-TP / Salvage Mirror & Pre-Kickoff CLV Telemetry (Additive)",
+            "| Track | Mirror Exits (W/L) | Resting Exit Quotes | Mirror 1x PnL | Mirror 1.5x PnL | Open CLV (`N`) | Settled CLV (`N`) |",
+            "| :--- | :---: | :---: | :---: | :---: | :---: | :---: |",
+        ])
+        for _mtid, _mt, _mobj in mirror_rows_md:
+            _oclv = f"{_sf(_mobj.get('avg_open_clv_bps')):+.1f} bps" if _mobj.get("avg_open_clv_bps") is not None else "--"
+            _sclv = f"{_sf(_mt.get('avg_clv_bps')):+.1f} bps" if _mt.get("avg_clv_bps") is not None else "--"
+            lines.append(
+                f"| `{_mtid}` | `{_si(_mobj.get('exits'))}` (`{_si(_mobj.get('wins'))}/{_si(_mobj.get('losses'))}`) | "
+                f"`{_si(_mobj.get('resting_exit_quotes'))}` | `${_sf(_mobj.get('net_pnl_1x_usd')):+.2f}` | "
+                f"`${_sf(_mobj.get('net_pnl_15x_usd')):+.2f}` | `{_oclv}` (`{_si(_mobj.get('open_clv_n'))}`) | "
+                f"`{_sclv}` (`{_si(_mt.get('clv_n'))}`) |"
             )
 
     return "\n".join(lines) + "\n"

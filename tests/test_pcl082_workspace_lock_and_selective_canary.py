@@ -19,6 +19,7 @@ if str(REPO_ROOT) not in sys.path:
 import tests  # noqa: E402, F401
 
 import scripts.auto_graduate_shadow_winners as ag  # noqa: E402
+import scripts.barbell_shadow_arena as bsa  # noqa: E402
 import scripts.workspace_lock as wl  # noqa: E402
 from src.paa_os.permissions import PermissionGate  # noqa: E402
 
@@ -144,6 +145,7 @@ class TestPCL082WorkspaceLockAndSelectiveCanary(unittest.TestCase):
             "S4A_DISPUTED_COMPLETE_SET_MERGE",
             "T4H_KALSHI_ORACLE_LAG",  # in PAUSED_LIVE_SHADOW_TRACKS -> must be skipped!
         ])
+        unpaused_t6d = bsa.PAUSED_LIVE_SHADOW_TRACKS - {"T6D_US_SPORTS_ML_SPREAD_TRIANGLE_RV"}
 
         # A) Default manual_graduation_only=True with both selective flags omitted/False -> blocks ALL
         with tempfile.TemporaryDirectory() as td:
@@ -153,7 +155,10 @@ class TestPCL082WorkspaceLockAndSelectiveCanary(unittest.TestCase):
                 "domain_a_frozen": True,
                 "set_deltas": {"riskless_boxes.enable_domain_b_rebate_maker_live": False},
             })
-            with mock.patch.object(ag, "evaluate_barbell_tournament_graduation", return_value=fake_eval):
+            with (
+                mock.patch.object(ag, "evaluate_barbell_tournament_graduation", return_value=fake_eval),
+                mock.patch.object(bsa, "PAUSED_LIVE_SHADOW_TRACKS", unpaused_t6d),
+            ):
                 res_a = ag.run_auto_graduation_cycle(apply=True, now_ts=now_f, **env_a["kwargs"])
             self.assertEqual(res_a["status"], "MANUAL_GRADUATION_ONLY_REPORT_ONLY")
             self.assertEqual(res_a["selective_auto_canary"]["promoted_this_cycle"], [])
@@ -171,7 +176,10 @@ class TestPCL082WorkspaceLockAndSelectiveCanary(unittest.TestCase):
                     "riskless_boxes.enable_v8_lp_2a_cover_floor_complete_set": False,
                 },
             })
-            with mock.patch.object(ag, "evaluate_barbell_tournament_graduation", return_value=fake_eval):
+            with (
+                mock.patch.object(ag, "evaluate_barbell_tournament_graduation", return_value=fake_eval),
+                mock.patch.object(bsa, "PAUSED_LIVE_SHADOW_TRACKS", unpaused_t6d),
+            ):
                 res_b = ag.run_auto_graduation_cycle(apply=True, now_ts=now_f, **env_b["kwargs"])
             self.assertEqual(res_b["status"], "APPLIED")
             self.assertEqual(res_b["selective_auto_canary"]["promoted_this_cycle"], ["R0_16_CROSS_DATE_BOX"])
@@ -197,7 +205,10 @@ class TestPCL082WorkspaceLockAndSelectiveCanary(unittest.TestCase):
                 "allow_barbell_auto_canary": True,
                 "set_deltas": {"riskless_boxes.enable_domain_b_rebate_maker_live": False},
             })
-            with mock.patch.object(ag, "evaluate_barbell_tournament_graduation", return_value=fake_eval):
+            with (
+                mock.patch.object(ag, "evaluate_barbell_tournament_graduation", return_value=fake_eval),
+                mock.patch.object(bsa, "PAUSED_LIVE_SHADOW_TRACKS", unpaused_t6d),
+            ):
                 res_c = ag.run_auto_graduation_cycle(apply=True, now_ts=now_f, **env_c["kwargs"])
             self.assertEqual(
                 set(res_c["selective_auto_canary"]["promoted_this_cycle"]),
@@ -225,7 +236,10 @@ class TestPCL082WorkspaceLockAndSelectiveCanary(unittest.TestCase):
                 )
                 if mode == "sentinel":
                     (env_d["prod_data_dir"] / "MANUAL_GRADUATION_ONLY").write_text("STOP\n", encoding="utf-8")
-                with mock.patch.object(ag, "evaluate_barbell_tournament_graduation", return_value=fake_eval):
+                with (
+                    mock.patch.object(ag, "evaluate_barbell_tournament_graduation", return_value=fake_eval),
+                    mock.patch.object(bsa, "PAUSED_LIVE_SHADOW_TRACKS", unpaused_t6d),
+                ):
                     res_d = ag.run_auto_graduation_cycle(
                         apply=True,
                         now_ts=now_f,

@@ -348,12 +348,12 @@ class TestR1T4CSkewAndShadowPruning(unittest.TestCase):
             self.assertGreater(pos["skew_adj_bps"], 0.0)
 
     def test_04_10_track_shadow_pruning_keeps_p3_active_and_contracts_intact(self) -> None:
-        # Registry invariants preserved (`88 + 4` PCL-109 Wave-9 shadow tracks)
-        self.assertEqual(len(TRACK_IDS), 92)
-        self.assertEqual(len(BARBELL_TRACK_TO_LIVE_SLEEVE), 87)
+        # Registry invariants preserved (`88 + 4` PCL-109 Wave-9 + `1` PCL-116 T10B shadow tracks)
+        self.assertEqual(len(TRACK_IDS), 93)
+        self.assertEqual(len(BARBELL_TRACK_TO_LIVE_SLEEVE), 88)
         self.assertEqual(len(LOCKED_SLEEVE_IDS), 7)
 
-        # 7 Barbell prune targets in PAUSED_LIVE_SHADOW_TRACKS; Wave 1 tracks remain active
+        # 7 Barbell prune targets in PAUSED_LIVE_SHADOW_TRACKS; promoted core tracks remain active
         for pruned in (
             "T2G_ALTCOIN_CONSERVATIVE_VOL_NO",
             "T4D_FAVORITE_LONGSHOT_BIAS_NO",
@@ -366,7 +366,7 @@ class TestR1T4CSkewAndShadowPruning(unittest.TestCase):
         ):
             self.assertIn(pruned, PAUSED_LIVE_SHADOW_TRACKS)
         for wave1 in (
-            "T2B_SPORTS_SHARP_ANCHOR",
+            "T2C_DERIBIT_IV_AND_MACRO_LADDERS",
             "T4G_ESPORTS_BO3_MATH_RV",
             "T5J_ZERO_FEE_UPSPIKE_FADE_AND_POLARITY",
             "T3E_LIVE_METAR_WEATHER_LOCK",

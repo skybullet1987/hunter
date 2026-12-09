@@ -478,8 +478,17 @@ BARBELL_LIVE_ELIGIBLE_SPECS: Dict[str, Dict[str, Any]] = {
         "canary_nav_pct": 0.030,
         "scaled_nav_pct": 0.050,
     },
-    # PCL-109 Wave-9 High-EV Orthogonal Shadow Expansion (4 tracks; shadow-only until promoted)
+    # PCL-109 Wave-9 High-EV Orthogonal Shadow Expansion + PCL-116 Compact Pinnacle Soccer (5 tracks; shadow-only until promoted)
     "T10A_PINNACLE_MULTI_SPORT_SHARP_MAKER": {
+        "min_clusters": 20,
+        "min_pf": 1.35,
+        "min_bss": 0.03,
+        "require_zero_losses": False,
+        "require_lbo_positive": True,
+        "canary_nav_pct": 0.030,
+        "scaled_nav_pct": 0.050,
+    },
+    "T10B_PINNACLE_SOCCER_3WAY_AND_TOTAL_MAKER": {
         "min_clusters": 20,
         "min_pf": 1.35,
         "min_bss": 0.03,

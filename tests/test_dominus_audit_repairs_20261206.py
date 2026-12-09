@@ -1161,7 +1161,7 @@ class TestDominusAuditRepairs20261206(unittest.TestCase):
             "T4C_MIDRANGE_DERIBIT_IV_SKEW",
             "T2C_DERIBIT_IV_AND_MACRO_LADDERS",
             "T5G_CRYPTO_BOUNDARY_AND_TAIL",
-            "T2B_SPORTS_SHARP_ANCHOR",
+            "R0_31_OFFICIAL_FINAL_SCOREBOARD_SETTLEMENT_BOND",
             "T4E_SPORTS_HEAVY_FAV_MAKER",
             "T4F_LIVE_SCOREBOARD_WINPROB",
             "S1_INPLAY_DELAY_MM",
@@ -1188,7 +1188,7 @@ class TestDominusAuditRepairs20261206(unittest.TestCase):
             "T4C_MIDRANGE_DERIBIT_IV_SKEW",
             "T2C_DERIBIT_IV_AND_MACRO_LADDERS",
             "T5G_CRYPTO_BOUNDARY_AND_TAIL",
-            "T2B_SPORTS_SHARP_ANCHOR",
+            "R0_31_OFFICIAL_FINAL_SCOREBOARD_SETTLEMENT_BOND",
         ):
             self.assertNotIn(active_tid, fh_bad["paused_tracks"])
         self.assertIn("deribit", fh_bad["active_required_feeds"])
@@ -1218,7 +1218,7 @@ class TestDominusAuditRepairs20261206(unittest.TestCase):
         self.assertEqual(ev_t2c["verdict"], "FAIL_FEED_UNHEALTHY")
 
         ev_t2b = ebg.evaluate_track(
-            "T2B_SPORTS_SHARP_ANCHOR",
+            "R0_31_OFFICIAL_FINAL_SCOREBOARD_SETTLEMENT_BOND",
             {"open_positions": {}, "resting_quotes": {}, "closed_trades": passing_clusters},
             elapsed_hours=200.0,
             virtual_nav_usd=1000.0,

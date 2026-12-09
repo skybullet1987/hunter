@@ -132,6 +132,7 @@ class TestPCL091AutoCanaryWave1AllowlistAndPromotedSync(unittest.TestCase):
         t7c = "T7C_KALSHI_EXTENDED_PROPS_1H_AND_EU_SOCCER_ORACLE"
         r0_19 = "R0_19_US_SPORTS_ML_VS_FAVORITE_SPREAD_CORRIDOR"
         fake_eval = _fake_bb_eval([r0_19, t6d, t7c])
+        unpaused_ag = bsa.PAUSED_LIVE_SHADOW_TRACKS - {t6d, t7c}
 
         with tempfile.TemporaryDirectory() as td:
             env = _seed_env(Path(td), {
@@ -142,7 +143,10 @@ class TestPCL091AutoCanaryWave1AllowlistAndPromotedSync(unittest.TestCase):
                 "allow_barbell_auto_canary": True,
                 "set_deltas": {"riskless_boxes.enable_domain_b_rebate_maker_live": False},
             })
-            with mock.patch.object(ag, "evaluate_barbell_tournament_graduation", return_value=fake_eval):
+            with (
+                mock.patch.object(ag, "evaluate_barbell_tournament_graduation", return_value=fake_eval),
+                mock.patch.object(bsa, "PAUSED_LIVE_SHADOW_TRACKS", unpaused_ag),
+            ):
                 res = ag.run_auto_graduation_cycle(apply=True, now_ts=now_f, **env["kwargs"])
             self.assertEqual(set(res["selective_auto_canary"]["promoted_this_cycle"]), {r0_19, t6d, t7c})
 
@@ -229,7 +233,10 @@ class TestPCL091AutoCanaryWave1AllowlistAndPromotedSync(unittest.TestCase):
                 }),
                 encoding="utf-8",
             )
-            with mock.patch.object(ag, "evaluate_barbell_tournament_graduation", return_value=_fake_bb_eval([])):
+            with (
+                mock.patch.object(ag, "evaluate_barbell_tournament_graduation", return_value=_fake_bb_eval([])),
+                mock.patch.object(bsa, "PAUSED_LIVE_SHADOW_TRACKS", unpaused_ag),
+            ):
                 res_rb = ag.run_auto_graduation_cycle(apply=True, now_ts=now_f + 180.0, **env["kwargs"])
             self.assertTrue(any(a.get("action") == "ROLLED_BACK" and a.get("track") == t6d for a in res_rb["actions"]))
             ov_after = json.loads(env["overlay_path"].read_text(encoding="utf-8"))
@@ -248,7 +255,10 @@ class TestPCL091AutoCanaryWave1AllowlistAndPromotedSync(unittest.TestCase):
                 },
                 empty_wave1=True,
             )
-            with mock.patch.object(ag, "evaluate_barbell_tournament_graduation", return_value=_fake_bb_eval([t6d])):
+            with (
+                mock.patch.object(ag, "evaluate_barbell_tournament_graduation", return_value=_fake_bb_eval([t6d])),
+                mock.patch.object(bsa, "PAUSED_LIVE_SHADOW_TRACKS", unpaused_ag),
+            ):
                 ag.run_auto_graduation_cycle(apply=True, now_ts=now_f, **env_empty["kwargs"])
             ov_emp = json.loads(env_empty["overlay_path"].read_text(encoding="utf-8"))
             self.assertNotIn("riskless_boxes.graduated_wave1_allowed_barbell_tracks", ov_emp["set_deltas"])
@@ -272,7 +282,7 @@ class TestPCL091AutoCanaryWave1AllowlistAndPromotedSync(unittest.TestCase):
             arena = bsa.BarbellShadowArena(
                 out_dir=td_p / "arena",
                 nav_usd=1000.0,
-                paused_tracks=bsa.PAUSED_LIVE_SHADOW_TRACKS,
+                paused_tracks=bsa.PAUSED_LIVE_SHADOW_TRACKS - {t6d, "T5D_ORNN_ASIAN_AVG_COMPUTE"},
                 strategy_config_path=cfg_p,
                 overlay_path=ov_p,
             )

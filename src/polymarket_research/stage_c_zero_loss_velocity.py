@@ -3453,15 +3453,21 @@ def resolve_non_r0_macro_factor_direction(
         ev_part = ev_u or cl_u or mid_u or "GEN"
         return f"CULTURE:MEDIA:{ev_part}", (raw_side if raw_side in {"YES", "NO"} else "UNKNOWN")
 
-    # 1c. PCL-109 Wave-9 Pinnacle sharp multi-sport (`T10A`) & Kalshi Valorant (`T10C` ESPORTS_VAL)
+    # 1c. PCL-109 Wave-9 Pinnacle sharp multi-sport (`T10A`), PCL-116 Pinnacle Soccer (`T10B`), & Kalshi Valorant (`T10C` ESPORTS_VAL)
     if (
-        tr_u == "T10A_PINNACLE_MULTI_SPORT_SHARP_MAKER"
-        or sl_u.startswith("BARBELL_T10A")
+        tr_u in {"T10A_PINNACLE_MULTI_SPORT_SHARP_MAKER", "T10B_PINNACLE_SOCCER_3WAY_AND_TOTAL_MAKER"}
+        or sl_u.startswith(("BARBELL_T10A", "BARBELL_T10B"))
         or fk_u.startswith("PIN_")
         or fk_u.startswith("KW9_ESPORTS_VAL:")
-        or cl_u.startswith(("PIN:", "KW9:ESPORTS_VAL:"))
+        or cl_u.startswith(("PIN:", "PIN_SOC:", "KW9:ESPORTS_VAL:"))
     ):
         _sp_w9 = str(rec.get("sport") or "").strip().upper()
+        if not _sp_w9 and (
+            tr_u == "T10B_PINNACLE_SOCCER_3WAY_AND_TOTAL_MAKER"
+            or sl_u.startswith("BARBELL_T10B")
+            or cl_u.startswith("PIN_SOC:")
+        ):
+            _sp_w9 = "SOCCER"
         if not _sp_w9 and fk_u.startswith("PIN_") and ":" in fk_u:
             _sp_w9 = fk_u[4:].split(":", 1)[0].strip()
         if not _sp_w9 and (fk_u.startswith("KW9_ESPORTS_VAL:") or cl_u.startswith("KW9:ESPORTS_VAL:")):
@@ -3480,6 +3486,7 @@ def resolve_non_r0_macro_factor_direction(
             "T9K_MULTI_VENUE_CRYPTO_SMILE_CONSENSUS",
             "T9L_SIBLING_VALIDATED_LIQUIDITY_SNAPBACK",
             "T10A_PINNACLE_MULTI_SPORT_SHARP_MAKER",
+            "T10B_PINNACLE_SOCCER_3WAY_AND_TOTAL_MAKER",
             "T10C_KALSHI_LONGTAIL_LOWFEE_ORACLE",
             "T12C_META_ENSEMBLE_AND_CONTRADICTION_VETO_TRACK",
             "R0_36_BOX_OFFICE_AND_STEAM_POST_CLINCH_LOCK",

@@ -115,17 +115,16 @@ class TestPCL107ShadowPruningPinnedGammaT7EAndTPBackoff(unittest.TestCase):
             self.assertIn(f'"{tid}"', ebg_src, f"Missing fallback paused track {tid}")
         # Active / fixture tracks remain unpaused
         for keep_tid in (
-            "T2B_SPORTS_SHARP_ANCHOR",
             "T2C_DERIBIT_IV_AND_MACRO_LADDERS",
             "T4C_MIDRANGE_DERIBIT_IV_SKEW",
             "T4G_ESPORTS_BO3_MATH_RV",
             "T5B_KALSHI_MACRO_AND_MAKER_ORACLE",
-            "T6A_SOCCER_DIXON_COLES_3WAY_TREE_RV",
-            "T6C_ORNN_COMPUTE_LADDER_AND_TERM_RV",
-            "T6D_US_SPORTS_ML_SPREAD_TRIANGLE_RV",
-            "T7E_CRYPTO_UPDOWN_INTRADAY_DRIFT_AND_PARTITION_RV",
+            "T8A_KALSHI_EXTENDED_ESPORTS_ORACLE",
+            "T8B_KALSHI_TENNIS_SHARP_ORACLE",
             "T9J_EQUITY_COMMODITY_MIDRANGE_SKEW_RV",
             "T9K_MULTI_VENUE_CRYPTO_SMILE_CONSENSUS",
+            "T10A_PINNACLE_MULTI_SPORT_SHARP_MAKER",
+            "T10B_PINNACLE_SOCCER_3WAY_AND_TOTAL_MAKER",
         ):
             self.assertNotIn(keep_tid, bsa.PAUSED_LIVE_SHADOW_TRACKS)
 

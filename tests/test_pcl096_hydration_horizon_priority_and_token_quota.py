@@ -237,7 +237,7 @@ class TestPCL096HydrationHorizonPriorityAndTokenQuota(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             arena = bsa.BarbellShadowArena(
                 out_dir=Path(td),
-                paused_tracks=bsa.PAUSED_LIVE_SHADOW_TRACKS,
+                paused_tracks=bsa.PAUSED_LIVE_SHADOW_TRACKS - {"T7E_CRYPTO_UPDOWN_INTRADAY_DRIFT_AND_PARTITION_RV"},
                 paused_subengines=bsa.PAUSED_LIVE_SHADOW_SUBENGINES,
             )
             # Pre-seed fresh caches so `run_live_cycle` only runs main Gamma event loop (which we mock)

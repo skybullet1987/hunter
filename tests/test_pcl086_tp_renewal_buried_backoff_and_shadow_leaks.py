@@ -558,7 +558,7 @@ class TestPCL086TPBackoffSlotsAndShadowLeaks(unittest.TestCase):
             arena = BarbellShadowArena(
                 out_dir=Path(td),
                 nav_usd=1000.0,
-                paused_tracks=PAUSED_LIVE_SHADOW_TRACKS,
+                paused_tracks=PAUSED_LIVE_SHADOW_TRACKS - {"T7E_CRYPTO_UPDOWN_INTRADAY_DRIFT_AND_PARTITION_RV"},
                 paused_subengines=PAUSED_LIVE_SHADOW_SUBENGINES,
                 max_t5b_macro_tte_days=14.5,
                 min_t5b_sports_maker_edge_bps=250.0,

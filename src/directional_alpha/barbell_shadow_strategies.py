@@ -48,6 +48,7 @@ from datetime import datetime, timezone
 import math
 import random
 import re
+import unicodedata
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 try:
@@ -132,8 +133,9 @@ TRACK_IDS: Tuple[str, ...] = (
     "T9J_EQUITY_COMMODITY_MIDRANGE_SKEW_RV",
     "T9K_MULTI_VENUE_CRYPTO_SMILE_CONSENSUS",
     "T9L_SIBLING_VALIDATED_LIQUIDITY_SNAPBACK",
-    # PCL-109 Wave-9 High-EV Orthogonal Shadow Expansion (4 Barbell tracks)
+    # PCL-109 Wave-9 High-EV Orthogonal Shadow Expansion + PCL-116 Compact Pinnacle Soccer (5 Barbell tracks)
     "T10A_PINNACLE_MULTI_SPORT_SHARP_MAKER",
+    "T10B_PINNACLE_SOCCER_3WAY_AND_TOTAL_MAKER",
     "T10C_KALSHI_LONGTAIL_LOWFEE_ORACLE",
     "T11G_WEATHER_CLI_VS_METAR_BASIS_ARBITRAGE",
     "T12C_META_ENSEMBLE_AND_CONTRADICTION_VETO_TRACK",
@@ -9477,13 +9479,23 @@ def grade_barbell_track(
 # PCL-091 Wave-7 Uncorrelated Shadow Strategies (`T8A`, `T8B`, `T8C`, `T8D`)
 # ---------------------------------------------------------------------------
 
+def deaccent_ascii_text(text: str) -> str:
+    """Normalizes accented Latin characters (`Atlético` -> `Atletico`, `Plzeň` -> `Plzen`, `Bodø` -> `Bodo`)."""
+    s = str(text or "")
+    if not s:
+        return ""
+    s = s.replace("ø", "o").replace("Ø", "O").replace("ł", "l").replace("Ł", "L").replace("ß", "ss").replace("æ", "ae").replace("Æ", "AE")
+    return unicodedata.normalize("NFKD", s).encode("ascii", "ignore").decode("ascii")
+
+
 def tennis_player_name_matches(name_a: str, name_b: str) -> bool:
     """
     Fail-closed singles tennis player name matcher requiring exact normalized surname
     AND compatible first name/initial (prevents Challenger surname homonym mismatches).
+    Applies NFKD ASCII de-accenting so `Menšík`/`Mensik` and `Báez`/`Baez` match cleanly.
     Rejects doubles (`/`).
     """
-    sa, sb = str(name_a or "").strip(), str(name_b or "").strip()
+    sa, sb = deaccent_ascii_text(str(name_a or "").strip()), deaccent_ascii_text(str(name_b or "").strip())
     if not sa or not sb or "/" in sa or "/" in sb:
         return False
     ta = [t for t in re.sub(r"[^a-z0-9\s]+", " ", sa.lower()).split() if t and t not in ("jr", "sr", "ii", "iii")]
@@ -10506,6 +10518,7 @@ def evaluate_t9e_kalshi_movies_tech_ndx_oracle(
 TRACK_ORACLE_FAMILY: Mapping[str, str] = {
     # External sharp sportsbook
     "T10A_PINNACLE_MULTI_SPORT_SHARP_MAKER": "PINNACLE_BOOK",
+    "T10B_PINNACLE_SOCCER_3WAY_AND_TOTAL_MAKER": "PINNACLE_BOOK",
     # CFTC Kalshi prediction exchange (grouped as ONE family so correlated tracks never double-count)
     "T4H_KALSHI_ORACLE_LAG": "KALSHI_BOOK",
     "T5B_KALSHI_MACRO_AND_MAKER_ORACLE": "KALSHI_BOOK",
@@ -10660,6 +10673,112 @@ def compute_clv_bps(entry_px: float, closing_prob_side: float) -> Optional[float
     return round((pc - ep) * 10000.0, 2)
 
 
+def evaluate_shadow_live_parity_tp_trigger(
+    *,
+    entry_px: float,
+    live_bid: float,
+    live_ask: float,
+    tick_size: float = 0.01,
+    p_side_model: float = 0.0,
+    p_curr: Optional[float] = None,
+    p_curr_fresh: bool = False,
+    fee_per_share: float = 0.0,
+    min_roi: float = 0.20,
+    min_gain_px: float = 0.04,
+    fair_edge_margin: float = 0.015,
+    near_par_bid: float = 0.92,
+    track_id: str = "",
+) -> Optional[Tuple[float, str]]:
+    """
+    PCL-116: Pure stdlib mirror of `graduated_tournament_live_executor.evaluate_early_tp_trigger`
+    configured with live production thresholds (`min_roi=0.20`, `min_gain_px=0.04`,
+    `fair_edge_margin=0.015`, `near_par_bid=0.92`) for additive shadow-vs-live parity telemetry.
+    Never mutates canonical hold-to-settlement `closed_trades`.
+    """
+    ep = sf(entry_px, -1.0)
+    lb = sf(live_bid, -1.0)
+    la = sf(live_ask, -1.0)
+    tk = max(0.0001, sf(tick_size, 0.01))
+    tid_u = str(track_id or "").strip().upper()
+    is_det_near_par_lock = bool((ep >= 0.88 - 1e-9) or ("T3E" in tid_u) or ("METAR" in tid_u))
+    eff_tk = min(tk, 0.001) if (is_det_near_par_lock and lb >= 0.99 - 1e-9) else tk
+    hi_cap = 0.99 if eff_tk >= 0.01 - 1e-9 else round(1.0 - eff_tk, 4)
+    if ep <= 0.001 or ep >= 0.99 or lb <= 0.0 or lb >= 0.999 or la <= lb:
+        return None
+    has_live_p_curr = bool(p_curr is not None and 0.0 < sf(p_curr, -1.0) < 1.0)
+    p_eff = float(p_curr) if has_live_p_curr else sf(p_side_model, 0.0)
+    raw_maker = min(la - eff_tk, lb + eff_tk) if (la - lb) > (eff_tk + 1e-9) else la
+    raw_maker = max(raw_maker, lb + eff_tk)
+    maker_sell_px = round(math.ceil((raw_maker - 1e-9) / eff_tk) * eff_tk, 4)
+    if maker_sell_px > hi_cap:
+        maker_sell_px = hi_cap
+
+    if p_curr_fresh and has_live_p_curr and lb >= 0.05 - 1e-9:
+        net_bid = lb - max(0.0, sf(fee_per_share, 0.0))
+        model_dropped_6c = bool(sf(p_side_model, 0.0) <= 0.0 or p_eff <= (sf(p_side_model, 0.0) - 0.06 + 1e-9))
+        if is_det_near_par_lock:
+            if p_eff < 0.85 - 1e-9 and net_bid >= p_eff + 0.08 - 1e-9:
+                if lb <= ep + 1e-9 and model_dropped_6c:
+                    return round(lb, 4), "NEG_EV_SALVAGE_TAKER"
+                if maker_sell_px > lb + 1e-9:
+                    return maker_sell_px, "NEG_EV_SALVAGE_MAKER"
+        else:
+            if lb <= ep + 1e-9 and model_dropped_6c and net_bid >= p_eff + 0.06 - 1e-9:
+                return round(lb, 4), "NEG_EV_SALVAGE_TAKER"
+            if net_bid >= p_eff + 0.04 - 1e-9 and maker_sell_px > lb + 1e-9:
+                return maker_sell_px, "NEG_EV_SALVAGE_MAKER"
+
+    if is_det_near_par_lock:
+        if ep <= 0.01 or ep >= 0.989 or lb >= 0.999:
+            return None
+        gain = lb - ep
+        if lb >= 0.992 - 1e-9 and gain >= 0.01 - 1e-9:
+            raw_sell = max(raw_maker, lb + eff_tk, ep + 0.01)
+            sell_px = round(math.ceil((raw_sell - 1e-9) / eff_tk) * eff_tk, 4)
+            if sell_px > hi_cap:
+                sell_px = hi_cap
+            if sell_px > lb + 1e-9 and sell_px >= ep + 0.01 - 1e-9:
+                return sell_px, "NEAR_PAR_LOCK"
+        return None
+
+    if ep <= 0.01 or ep >= 0.97 or lb >= 0.995:
+        return None
+    gain = lb - ep
+    roi = gain / max(0.01, ep)
+    reason = ""
+    min_sell_gain = 0.03
+    if ep < 0.88 - 1e-9 and lb >= float(near_par_bid) - 1e-9 and gain >= 0.03 - 1e-9:
+        reason = "NEAR_PAR_LOCK"
+    elif roi >= float(min_roi) - 1e-9 and gain >= float(min_gain_px) - 1e-9:
+        if has_live_p_curr and p_eff > (lb + 0.05 + 1e-9) and roi < (0.60 - 1e-9):
+            reason = ""
+        else:
+            reason = "CONVEX_ROI_LOCK"
+    if not reason and p_eff > 0.0 and lb >= (p_eff + float(fair_edge_margin) - 1e-9) and gain >= 0.05 - 1e-9:
+        reason = "FAIR_OVERSHOOT_LOCK"
+    if (
+        not reason
+        and has_live_p_curr
+        and maker_sell_px >= (p_eff - 0.005 - 1e-9)
+        and lb >= (ep + 0.02 - 1e-9)
+        and maker_sell_px > lb + 1e-9
+    ):
+        reason = "CONVERGED_PROFIT_TAKE"
+        min_sell_gain = 0.02
+
+    if not reason:
+        return None
+    if min_sell_gain >= 0.03 - 1e-9 and lb <= ep + 0.025:
+        return None
+    raw_sell = max(raw_maker, lb + eff_tk, ep + min_sell_gain)
+    sell_px = round(math.ceil((raw_sell - 1e-9) / eff_tk) * eff_tk, 4)
+    if sell_px > hi_cap:
+        sell_px = hi_cap
+    if sell_px <= lb + 1e-9 or sell_px <= ep + (min_sell_gain - 0.005):
+        return None
+    return sell_px, reason
+
+
 def evaluate_t10a_pinnacle_multi_sport_sharp_maker(
     *,
     sport: str,
@@ -10733,7 +10852,9 @@ def evaluate_t10a_pinnacle_multi_sport_sharp_maker(
     p_yes_sharp = float(dv[0])
     if not (0.08 <= p_yes_sharp <= 0.92):
         return None
-    hw = max(0.006, 0.25 * max(0.0, vig) + (0.006 if lim_u < 500.0 else 0.002))
+    # PCL-116: `p_yes_sharp` is ALREADY Power-devigged (`devig_power_probabilities`), so use only
+    # residual de-vig standard error rather than double-subtracting `0.25 * vig + 60bps` on top of `min_maker_edge`.
+    hw = 0.002 if lim_u >= 500.0 else 0.004
     extra: Dict[str, Any] = {
         "sport": sp_u,
         "league": str(league_name or sp_u)[:48],
@@ -10757,6 +10878,177 @@ def evaluate_t10a_pinnacle_multi_sport_sharp_maker(
         event_id=event_id,
         cluster_id=f"PIN:{sp_u}:{date_tag}:{event_id}",
         factor_key=f"PIN_{sp_u}:{event_id}",
+        question=question,
+        p_yes_lo=max(0.01, p_yes_sharp - hw),
+        p_yes_hi=min(0.99, p_yes_sharp + hw),
+        yes_book=yes_book,
+        no_book=no_book,
+        fees_enabled=fees_enabled,
+        fee_type=fee_type,
+        category="sports",
+        nav_usd=nav_usd,
+        factor_headroom_usd=factor_headroom_usd,
+        min_maker_edge=min_maker_edge,
+        min_taker_edge=0.99,
+        max_edge_sanity=max_edge_sanity,
+        quote_ttl_sec=900.0,
+        max_single_clip_pct=0.030,
+        prob_uncertainty_se=max(0.014, hw * 1.15),
+        allow_taker=False,
+        max_spread=0.08,
+        extra_fields=extra,
+    )
+
+
+_PINNACLE_SOCCER_KNOCKOUT_TRAP_PHRASES: Tuple[str, ...] = (
+    "advance",
+    "qualify",
+    "to progress",
+    "next round",
+    "lift the trophy",
+    "win the cup",
+    "win the final",
+    "win the tournament",
+    "extra time",
+    "penalties",
+    "penalty shootout",
+    "1st half",
+    "first half",
+    "2nd half",
+    "second half",
+)
+
+
+def evaluate_t10b_pinnacle_soccer_3way_and_total_maker(
+    *,
+    market_kind: str,  # "SOCCER_3WAY_ML" | "TOTAL" | "SPREAD"
+    league_name: str,
+    date_tag: str,
+    event_id: str,
+    market_id: str,
+    question: str,
+    pinnacle_matchup_id: str,
+    pinnacle_limit_usd: float,
+    yes_book: L2BookSnapshot,
+    no_book: L2BookSnapshot,
+    tte_days: float,
+    fees_enabled: Optional[bool],
+    fee_type: Optional[str],
+    target_outcome: str = "",  # "HOME" | "DRAW" | "AWAY" for SOCCER_3WAY_ML
+    pinnacle_odds_home: Optional[float] = None,
+    pinnacle_odds_draw: Optional[float] = None,
+    pinnacle_odds_away: Optional[float] = None,
+    pinnacle_odds_yes: Optional[float] = None,
+    pinnacle_odds_no: Optional[float] = None,
+    line_points: Optional[float] = None,
+    event_title: str = "",
+    is_live: bool = False,
+    game_start_ts: float = 0.0,
+    now_ts: float = 0.0,
+    uma_status: str = "",
+    nav_usd: float = DEFAULT_VIRTUAL_NAV_USD,
+    factor_headroom_usd: Optional[float] = None,
+    min_limit_usd: float = 250.0,
+    max_vig: float = 0.075,
+    min_maker_edge: float = 0.025,
+    max_edge_sanity: float = 0.18,
+    max_tte_days: float = 10.0,
+) -> Optional[Dict[str, Any]]:
+    """
+    `T10B_PINNACLE_SOCCER_3WAY_AND_TOTAL_MAKER` (PCL-116) — Compact Pinnacle Global Soccer
+    (`sports/29/matchups?withSpecials=false` + `markets/straight?primaryOnly=true`) 90-minute
+    regulation 3-Way Moneyline (`HOME` / `DRAW` / `AWAY`) and strict `.5`-hook Total / Handicap
+    `0%`-fee `POST_ONLY_MAKER` shadow strategy.
+    Enforces exact 90m regulation settlement parity (rejects advance/qualify/extra-time/cup-tie
+    ambiguities and integer/quarter push lines).
+    """
+    mk_u = str(market_kind or "").strip().upper()
+    if mk_u not in ("SOCCER_3WAY_ML", "TOTAL", "SPREAD"):
+        return None
+    if is_live:
+        return None
+    if str(market_id) in FROZEN_KMIA_MARKET_IDS or str(uma_status or "").strip().lower() == "disputed":
+        return None
+    if not (0.002 <= sf(tte_days, -1.0) <= float(max_tte_days)):
+        return None
+    if game_start_ts > 0.0 and now_ts > 0.0 and (float(game_start_ts) - float(now_ts)) < 180.0:
+        return None
+    ql = str(question or "").lower()
+    etl = str(event_title or "").lower()
+    comb_l = f"{ql} {etl}"
+    if any(p in comb_l for p in _PINNACLE_PROP_TRAP_PHRASES):
+        return None
+    if any(p in comb_l for p in _PINNACLE_SOCCER_KNOCKOUT_TRAP_PHRASES):
+        return None
+    lim_u = sf(pinnacle_limit_usd, 0.0)
+    if lim_u < float(min_limit_usd) - 1e-9:
+        return None
+
+    extra: Dict[str, Any] = {
+        "sport": "SOCCER",
+        "league": str(league_name or "SOCCER")[:48],
+        "market_kind": mk_u,
+        "pinnacle_matchup_id": str(pinnacle_matchup_id),
+        "pinnacle_limit_usd": round(lim_u, 2),
+        "tte_days": round(sf(tte_days), 4),
+    }
+    if mk_u == "SOCCER_3WAY_ML":
+        tout_u = str(target_outcome or "").strip().upper()
+        if tout_u not in ("HOME", "DRAW", "AWAY"):
+            return None
+        ph = american_odds_to_implied_prob(sf(pinnacle_odds_home, 0.0))
+        pd = american_odds_to_implied_prob(sf(pinnacle_odds_draw, 0.0))
+        pa = american_odds_to_implied_prob(sf(pinnacle_odds_away, 0.0))
+        if ph is None or pd is None or pa is None:
+            return None
+        vig = (ph + pd + pa) - 1.0
+        if vig < -0.01 or vig > float(max_vig) + 1e-9:
+            return None
+        dv3 = devig_power_probabilities((ph, pd, pa), max_overround=float(max_vig))
+        if dv3 is None or len(dv3) != 3:
+            return None
+        idx_map = {"HOME": 0, "DRAW": 1, "AWAY": 2}
+        p_yes_sharp = float(dv3[idx_map[tout_u]])
+        extra["target_outcome"] = tout_u
+        extra["pinnacle_odds_home"] = float(sf(pinnacle_odds_home))
+        extra["pinnacle_odds_draw"] = float(sf(pinnacle_odds_draw))
+        extra["pinnacle_odds_away"] = float(sf(pinnacle_odds_away))
+    else:
+        if line_points is None:
+            return None
+        lp = sf(line_points, 0.0)
+        # Strict `.5`-hook only (rejects integer `2.0`/`3.0` and quarter Asian `2.25`/`2.75` lines)
+        if abs((abs(lp) * 2.0) - round(abs(lp) * 2.0)) > 1e-6 or int(round(abs(lp) * 2.0)) % 2 == 0:
+            return None
+        py = american_odds_to_implied_prob(sf(pinnacle_odds_yes, 0.0))
+        pn = american_odds_to_implied_prob(sf(pinnacle_odds_no, 0.0))
+        if py is None or pn is None:
+            return None
+        vig = (py + pn) - 1.0
+        if vig < -0.01 or vig > float(max_vig) + 1e-9:
+            return None
+        dv2 = devig_power_probabilities((py, pn), max_overround=float(max_vig))
+        if dv2 is None or len(dv2) != 2:
+            return None
+        p_yes_sharp = float(dv2[0])
+        extra["line_points"] = round(float(lp), 2)
+        extra["pinnacle_odds_yes"] = float(sf(pinnacle_odds_yes))
+        extra["pinnacle_odds_no"] = float(sf(pinnacle_odds_no))
+
+    if not (0.06 <= p_yes_sharp <= 0.94):
+        return None
+    hw = 0.002 if lim_u >= 1000.0 else 0.0035
+    extra["pinnacle_vig"] = round(vig, 5)
+    extra["p_yes_fair"] = round(p_yes_sharp, 5)
+    if game_start_ts > 0.0:
+        extra["game_start_ts"] = round(float(game_start_ts), 1)
+    return _score_taker_or_maker_candidate(
+        track="T10B_PINNACLE_SOCCER_3WAY_AND_TOTAL_MAKER",
+        sub_engine=f"PINSOC_{mk_u}",
+        market_id=market_id,
+        event_id=event_id,
+        cluster_id=f"PIN_SOC:{date_tag}:{event_id}",
+        factor_key=f"PIN_SOCCER:{event_id}",
         question=question,
         p_yes_lo=max(0.01, p_yes_sharp - hw),
         p_yes_hi=min(0.99, p_yes_sharp + hw),

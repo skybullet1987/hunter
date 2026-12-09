@@ -130,8 +130,11 @@ from src.directional_alpha.barbell_shadow_strategies import (  # noqa: E402
     TRACK_ORACLE_FAMILY,
     american_odds_to_implied_prob,
     compute_clv_bps,
+    deaccent_ascii_text,
     devig_power_probabilities,
+    evaluate_shadow_live_parity_tp_trigger,
     evaluate_t10a_pinnacle_multi_sport_sharp_maker,
+    evaluate_t10b_pinnacle_soccer_3way_and_total_maker,
     evaluate_t10c_kalshi_longtail_lowfee_oracle,
     evaluate_t11g_weather_cli_vs_metar_basis_arb,
     evaluate_t12c_meta_ensemble_consensus,
@@ -253,36 +256,65 @@ PAUSED_ZERO_SIGNAL_R0_TRACKS: FrozenSet[str] = frozenset({
     "R0_32_EXACT_CROSS_EVENT_DUPLICATE_PARITY_BOX",
 })
 
-PAUSED_LIVE_SHADOW_TRACKS: FrozenSet[str] = frozenset({
-    "S1_INPLAY_DELAY_MM",
-    "S2_NEGRISK_PRESPLIT_YES",
-    "S3_IPO_ANCHORED_FIRST_PRICER",
-    "S4A_DISPUTED_COMPLETE_SET_MERGE",
-    "T2D_MENTIONS_AND_HAWKES_COUNTS",
-    "T2G_ALTCOIN_CONSERVATIVE_VOL_NO",
-    "T3A_HRRR_WEATHER_NO",
-    "T3A_GLOBAL_ENSEMBLE_WEATHER_NO",
-    "T3B_P4_PREMATURE_UMA_PANIC",
-    "T3C_SIBLING_LIQUIDITY_VACUUM",
-    "T4B_STRIKE_LADDER_CONVEXITY_RV",
-    "T4D_FAVORITE_LONGSHOT_BIAS_NO",
-    "T4E_SPORTS_HEAVY_FAV_MAKER",
-    "T4F_LIVE_SCOREBOARD_WINPROB",
-    "T4H_KALSHI_ORACLE_LAG",
-    "T5C_SPORTS_ALT_LINE_CURVE_RV",
-    "T5I_NEGRISK_ELIMINATION_SPILLOVER",
-    "T6B_TOUCH_BARRIER_SURFACE_AND_TERM_RV",
-    "T6E_PARTITION_CDF_PROBIT_SPLINE_RV",
-}) | PAUSED_ZERO_SIGNAL_R0_TRACKS
+# PCL-116: 18 confirmed negative-EV no-oracle internal-tree/stale-feed tracks & dead 239h 0-fill tracks
+# paused in production `main()` runtime (never deleted from `TRACK_IDS` so DSR `n_trials` stays 100% honest).
+PAUSED_PCL116_SHADOW_TRACKS: FrozenSet[str] = frozenset({
+    "T2B_SPORTS_SHARP_ANCHOR",
+    "T4A_CRYPTO_RANGE_VS_ABOVE_PARITY",
+    "T5A_SMART_MONEY_COHORT_FLOW",
+    "T5D_ORNN_ASIAN_AVG_COMPUTE",
+    "T5E_FED_SOFR_AND_SUM_CONVOLUTION",
+    "T5F_MULTI_VERTICAL_ACCUMULATORS",
+    "T6A_SOCCER_DIXON_COLES_3WAY_TREE_RV",
+    "T6C_ORNN_COMPUTE_LADDER_AND_TERM_RV",
+    "T6D_US_SPORTS_ML_SPREAD_TRIANGLE_RV",
+    "T7A_ESPORTS_LIVE_MAP1_AND_SERIES_TRIANGLE_RV",
+    "T7B_SPORTS_HALFTIME_AND_TEAM_TOTAL_TREE_RV",
+    "T7C_KALSHI_EXTENDED_PROPS_1H_AND_EU_SOCCER_ORACLE",
+    "T7D_SURVIVAL_HAZARD_AND_FDV_SURFACE_RV",
+    "T7E_CRYPTO_UPDOWN_INTRADAY_DRIFT_AND_PARTITION_RV",
+    "T7F_CROSS_ASSET_BTC_CALIBRATED_CRYPTO_SURFACE_RV",
+    "R0_02_EQUITY_COMMODITY_STRIKE_LADDER_DOMINANCE",
+    "R0_08_CUMULATIVE_DEADLINE_SURVIVAL_BOX",
+    "R0_11_ORNN_COMPUTE_STRIKE_MONOTONICITY_BOX",
+})
 
-# PCL-086: Sub-engines disabled in production `main()` due to verified structural oracle/latency basis:
+PAUSED_LIVE_SHADOW_TRACKS: FrozenSet[str] = (
+    frozenset({
+        "S1_INPLAY_DELAY_MM",
+        "S2_NEGRISK_PRESPLIT_YES",
+        "S3_IPO_ANCHORED_FIRST_PRICER",
+        "S4A_DISPUTED_COMPLETE_SET_MERGE",
+        "T2D_MENTIONS_AND_HAWKES_COUNTS",
+        "T2G_ALTCOIN_CONSERVATIVE_VOL_NO",
+        "T3A_HRRR_WEATHER_NO",
+        "T3A_GLOBAL_ENSEMBLE_WEATHER_NO",
+        "T3B_P4_PREMATURE_UMA_PANIC",
+        "T3C_SIBLING_LIQUIDITY_VACUUM",
+        "T4B_STRIKE_LADDER_CONVEXITY_RV",
+        "T4D_FAVORITE_LONGSHOT_BIAS_NO",
+        "T4E_SPORTS_HEAVY_FAV_MAKER",
+        "T4F_LIVE_SCOREBOARD_WINPROB",
+        "T4H_KALSHI_ORACLE_LAG",
+        "T5C_SPORTS_ALT_LINE_CURVE_RV",
+        "T5I_NEGRISK_ELIMINATION_SPILLOVER",
+        "T6B_TOUCH_BARRIER_SURFACE_AND_TERM_RV",
+        "T6E_PARTITION_CDF_PROBIT_SPLINE_RV",
+    })
+    | PAUSED_ZERO_SIGNAL_R0_TRACKS
+    | PAUSED_PCL116_SHADOW_TRACKS
+)
+
+# PCL-086 / PCL-116: Sub-engines disabled in production `main()` due to verified structural oracle/latency basis:
 #   - `KALSHI_WEATHER_{ORACLE_TAKER,0FEE_MAKER,ORACLE_MAKER}`: Kalshi NWS CLI 1m peak vs Polymarket :53 METAR (`0W/8L -$183.41` shadow, matching PCL-074 live off)
 #   - `UPDOWN_INTRADAY_BS_DRIFT`: 45s-lagged Binance REST + 1d IV vs sub-second Chainlink streams (`0W/9L -$124.40`, `BSS=-0.620`)
+#   - `T4G_ESPORTS_MAP_WINNER`: Shadow parity with live `PCL-106` `enable_barbell_t4g_map_winner_live=false`
 PAUSED_LIVE_SHADOW_SUBENGINES: FrozenSet[str] = frozenset({
     "KALSHI_WEATHER_ORACLE_TAKER",
     "KALSHI_WEATHER_0FEE_MAKER",
     "KALSHI_WEATHER_ORACLE_MAKER",
     "UPDOWN_INTRADAY_BS_DRIFT",
+    "T4G_ESPORTS_MAP_WINNER",
 })
 
 # Static fallback UTC offsets (seconds) for `GLOBAL_WEATHER_STATIONS` so `T3E_LIVE_METAR_WEATHER_LOCK`
@@ -1564,12 +1596,15 @@ def fetch_espn_sports_snapshot(
 # Sports team-name matching (exact normalized side equality; no loose substrings)
 # ---------------------------------------------------------------------------
 
-_TEAM_STOPWORDS = frozenset({"fc", "cf", "afc", "sc", "ac", "the", "club", "cd", "rcd", "ssc", "as", "fk", "sk"})
+_TEAM_STOPWORDS = frozenset({
+    "fc", "cf", "afc", "sc", "ac", "the", "club", "cd", "rcd", "ssc", "as", "fk", "sk",
+    "de", "da", "do", "di", "del",
+})
 _TEAM_ALIAS_CANON = {"uconn": "connecticut"}
 
 
 def normalize_team_label(label: str, *, strip_club_tokens: bool = False) -> str:
-    s = str(label or "").lower().replace("&", " ").replace("'", "").replace("’", "")
+    s = deaccent_ascii_text(str(label or "")).lower().replace("&", " ").replace("'", "").replace("’", "")
     s = re.sub(r"[^a-z0-9()]+", " ", s)
     toks = [t for t in s.split() if t]
     toks = [_TEAM_ALIAS_CANON.get(t, t) for t in toks]
@@ -4808,6 +4843,172 @@ def fetch_pinnacle_sharp_snapshot(
     return out
 
 
+def fetch_pinnacle_soccer_primary_snapshot(
+    now_ts: float,
+    *,
+    prev_snap: Optional[Sequence[Dict[str, Any]]] = None,
+    min_limit_usd: float = 250.0,
+) -> List[Dict[str, Any]]:
+    """
+    PCL-116 (`T10B`): Compact Pinnacle Global Soccer (`sportId=29`) pregame primary snapshot.
+    Uses `?withSpecials=false` (`~154 KB` gzip vs `27.6 MB` raw with specials!) and
+    `markets/straight?primaryOnly=true` (`~752 KB` gzip), deleting raw JSON immediately (`D-010`).
+    Extracts `period == 0` 90m regulation 3-way moneylines (`HOME`/`DRAW`/`AWAY`) and strict
+    `.5`-hook `TOTAL` / `SPREAD` markets with `maxRiskStake >= $250`.
+    """
+    _prev = list(prev_snap or ())
+    try:
+        mu_raw = _http_json(
+            "https://guest.api.arcadia.pinnacle.com/0.1/sports/29/matchups?withSpecials=false",
+            timeout=10.0,
+        )
+        mk_raw = _http_json(
+            "https://guest.api.arcadia.pinnacle.com/0.1/sports/29/markets/straight?primaryOnly=true",
+            timeout=10.0,
+        )
+    except BarbellStopRequested:
+        raise
+    except Exception:
+        return _prev
+    if not isinstance(mu_raw, list) or not isinstance(mk_raw, list):
+        return _prev
+
+    mu_map: Dict[int, Dict[str, Any]] = {}
+    for m in mu_raw:
+        if not isinstance(m, Mapping):
+            continue
+        if m.get("parentId") is not None or bool(m.get("isLive")):
+            continue
+        if str(m.get("type") or "matchup").lower() != "matchup":
+            continue
+        parts = m.get("participants") or []
+        if not isinstance(parts, list) or len(parts) != 2:
+            continue
+        st_iso = str(m.get("startTime") or "")
+        st_ts = parse_iso_ts(st_iso)
+        if st_ts <= now_ts + 120.0 or (st_ts - now_ts) > 10.5 * 86400.0:
+            continue
+        p0 = parts[0] if isinstance(parts[0], Mapping) else {}
+        p1 = parts[1] if isinstance(parts[1], Mapping) else {}
+        a0 = str(p0.get("alignment") or "").lower()
+        home_n = str(p0.get("name") or "") if a0 != "away" else str(p1.get("name") or "")
+        away_n = str(p1.get("name") or "") if a0 != "away" else str(p0.get("name") or "")
+        if not home_n or not away_n:
+            continue
+        lg_obj = m.get("league") if isinstance(m.get("league"), Mapping) else {}
+        lg_name = str(lg_obj.get("name") or "SOCCER")
+        if any(bad in lg_name.lower() for bad in ("esoccer", "e-soccer", "simulated", "srl", "corners", "bookings")):
+            continue
+        mid_i = int(sf(m.get("id"), 0))
+        if mid_i > 0:
+            mu_map[mid_i] = {
+                "home": home_n[:64],
+                "away": away_n[:64],
+                "start_ts": round(st_ts, 1),
+                "date_ymd": st_iso[:10] if len(st_iso) >= 10 else "",
+                "league": lg_name[:48],
+            }
+    del mu_raw
+
+    rows: List[Dict[str, Any]] = []
+    for x in mk_raw:
+        if not isinstance(x, Mapping):
+            continue
+        if int(sf(x.get("period"), -1)) != 0 or bool(x.get("isAlternate")):
+            continue
+        mtype = str(x.get("type") or "").lower()
+        if mtype not in ("moneyline", "spread", "total"):
+            continue
+        mid_i = int(sf(x.get("matchupId"), 0))
+        info = mu_map.get(mid_i)
+        if info is None:
+            continue
+        lims = [sf(l.get("amount"), 0.0) for l in (x.get("limits") or ()) if isinstance(l, Mapping)]
+        lim_u = max(lims) if lims else 0.0
+        if lim_u < float(min_limit_usd) - 1e-9:
+            continue
+        prices = x.get("prices") or []
+        if not isinstance(prices, list):
+            continue
+        if mtype == "moneyline" and len(prices) == 3:
+            pmap: Dict[str, float] = {}
+            for pr in prices:
+                if isinstance(pr, Mapping):
+                    des = str(pr.get("designation") or "").lower()
+                    if des in ("home", "away", "draw"):
+                        pmap[des] = sf(pr.get("price"), 0.0)
+            if len(pmap) == 3:
+                rows.append({
+                    "sport": "SOCCER",
+                    "kind": "SOCCER_3WAY_ML",
+                    "matchup_id": str(mid_i),
+                    "home": info["home"],
+                    "away": info["away"],
+                    "league": info["league"],
+                    "start_ts": info["start_ts"],
+                    "date_ymd": info["date_ymd"],
+                    "odds_home": pmap["home"],
+                    "odds_draw": pmap["draw"],
+                    "odds_away": pmap["away"],
+                    "limit_usd": round(lim_u, 2),
+                })
+        elif mtype == "total" and len(prices) == 2:
+            pr0, pr1 = prices[0], prices[1]
+            if not (isinstance(pr0, Mapping) and isinstance(pr1, Mapping)):
+                continue
+            d0, d1 = str(pr0.get("designation") or "").lower(), str(pr1.get("designation") or "").lower()
+            if {d0, d1} != {"over", "under"}:
+                continue
+            po = pr0 if d0 == "over" else pr1
+            pu = pr1 if d0 == "over" else pr0
+            pts = sf(po.get("points"), 0.0)
+            if pts <= 0.0 or abs((pts * 2.0) - round(pts * 2.0)) > 1e-6 or int(round(pts * 2.0)) % 2 == 0:
+                continue
+            rows.append({
+                "sport": "SOCCER",
+                "kind": "TOTAL",
+                "matchup_id": str(mid_i),
+                "home": info["home"],
+                "away": info["away"],
+                "league": info["league"],
+                "start_ts": info["start_ts"],
+                "date_ymd": info["date_ymd"],
+                "total_points": round(pts, 2),
+                "odds_over": sf(po.get("price"), 0.0),
+                "odds_under": sf(pu.get("price"), 0.0),
+                "limit_usd": round(lim_u, 2),
+            })
+        elif mtype == "spread" and len(prices) == 2:
+            pr0, pr1 = prices[0], prices[1]
+            if not (isinstance(pr0, Mapping) and isinstance(pr1, Mapping)):
+                continue
+            d0, d1 = str(pr0.get("designation") or "").lower(), str(pr1.get("designation") or "").lower()
+            if {d0, d1} != {"home", "away"}:
+                continue
+            ph = pr0 if d0 == "home" else pr1
+            pa = pr1 if d0 == "home" else pr0
+            pts = sf(ph.get("points"), 0.0)
+            if abs((abs(pts) * 2.0) - round(abs(pts) * 2.0)) > 1e-6 or int(round(abs(pts) * 2.0)) % 2 == 0:
+                continue
+            rows.append({
+                "sport": "SOCCER",
+                "kind": "SPREAD",
+                "matchup_id": str(mid_i),
+                "home": info["home"],
+                "away": info["away"],
+                "league": info["league"],
+                "start_ts": info["start_ts"],
+                "date_ymd": info["date_ymd"],
+                "home_points": round(pts, 2),
+                "odds_home": sf(ph.get("price"), 0.0),
+                "odds_away": sf(pa.get("price"), 0.0),
+                "limit_usd": round(lim_u, 2),
+            })
+    del mk_raw, mu_map
+    rows.sort(key=lambda r: (-sf(r.get("limit_usd"), 0.0), sf(r.get("start_ts"), 0.0)))
+    return rows[:900]
+
+
 def fetch_kalshi_wave9_longtail_snapshot(
     now_ts: float,
     *,
@@ -4891,12 +5092,14 @@ def fetch_gamma_wave9_niche_events(
     max_events_per_tag: int = 8,
 ) -> List[Dict[str, Any]]:
     """
-    PCL-109: Lightweight cached (`600s` TTL) Gamma hydration for previously unqueried verticals
-    (`awards`, `cricket`, `boxing`, `darts`), strictly slimmed (`<= 16` markets/event) for RSS safety.
+    PCL-109 / PCL-116: Lightweight cached (`600s` TTL) Gamma hydration for previously unqueried
+    verticals (`awards`, `cricket`, `boxing`, `darts`, `interest-rates`, `central-banks`), strictly
+    slimmed (`<= 16` markets/event) for RSS safety so foreign central bank decisions (`BoC`, `SNB`,
+    `BoE`, `ECB`, `BoJ`) reach `T10C`.
     """
     seen: Set[str] = set()
     out: List[Dict[str, Any]] = []
-    for slug in ("awards", "cricket", "boxing", "darts"):
+    for slug in ("awards", "cricket", "boxing", "darts", "interest-rates", "central-banks"):
         try:
             evs = _http_json(
                 f"https://gamma-api.polymarket.com/events?active=true&closed=false&tag_slug={slug}"
@@ -4921,7 +5124,7 @@ def fetch_gamma_wave9_niche_events(
                 slim["markets"] = slim["markets"][:16]
             slim["_wave9_tag"] = slug
             out.append(slim)
-    return out[:32]
+    return out[:48]
 
 
 def fetch_iowa_mesonet_cli_stats(
@@ -7689,9 +7892,12 @@ class BarbellShadowArena:
         )
         self._iowa_cli_cache: Tuple[float, Dict[str, Dict[str, Any]]] = (0.0, {})
         self._wave9_gamma_ev_cache: Tuple[float, List[Dict[str, Any]]] = (0.0, [])
+        self._pinnacle_soccer_cache: Tuple[float, List[Dict[str, Any]]] = (0.0, [])  # PCL-116 T10B compact soccer
         self._pinnacle_fair_prob_map: Dict[str, Tuple[float, float]] = {}  # market_id -> (p_yes_sharp, ts)
-        # PCL-112: Polite cache for active `R0` resting-quote `/v2/trades` intracycle fill tape
+        # PCL-112 / PCL-116: Polite cache for active `R0` resting-quote `/v2/trades` intracycle fill tape + 2-strike dead-book cooldown
         self._r0_trades_cache: Tuple[float, Dict[str, List[Dict[str, Any]]]] = (0.0, {})
+        self._r0_zero_vol_strikes: Dict[str, int] = {}
+        self._r0_zero_vol_cooldown_until: Dict[str, float] = {}
 
     def _load_or_init_state(self) -> Dict[str, Any]:
         if self.state_path.exists():
@@ -8361,8 +8567,25 @@ class BarbellShadowArena:
         q_rec["token_id"] = str(token_id)
         q_rec["opened_ts"] = float(now_ts)
         tr["resting_quotes"][quote_key] = q_rec
-        if not is_exp_c:
+        if is_exp_c:
+            tr["shadow_experiment_signals_seen"] = int(tr.get("shadow_experiment_signals_seen", 0)) + 1
+        else:
             tr["last_activity_ts"] = round(max(sf(tr.get("last_activity_ts"), 0.0), float(now_ts)), 3)
+            # PCL-116: Deduplicate maker `signals_seen` per UTC day by `(cluster_id, market_id, side)`
+            # so maker tracks (`T8A`, `T10A`, `T10B`, `T10C`, `T11G`) never falsely report `0` signals while resting!
+            day_utc_q = datetime.fromtimestamp(float(now_ts), tz=timezone.utc).strftime("%Y-%m-%d")
+            sig_dedup_q = f"{cid_c or mid}|{mid}|{str(cand.get('side') or '').strip().upper()}"
+            if tr.get("seen_signal_day") != day_utc_q or not isinstance(tr.get("seen_signal_keys"), list):
+                tr["seen_signal_day"] = day_utc_q
+                tr["seen_signal_keys"] = []
+            seen_q: List[str] = tr["seen_signal_keys"]
+            if sig_dedup_q in seen_q:
+                tr["ttl_renewals"] = int(tr.get("ttl_renewals", 0)) + 1
+            else:
+                seen_q.append(sig_dedup_q)
+                if len(seen_q) > 256:
+                    del seen_q[:-256]
+                tr["signals_seen"] = int(tr.get("signals_seen", 0)) + 1
         return True
 
     def _open_shadow_position(
@@ -8403,7 +8626,7 @@ class BarbellShadowArena:
             "LADDER:", "PARITY:", "CONVEX:", "FLB_NR:", "VACUUM:",
             "HFAV:", "LIVE_WP:", "ESPORTS_BO3:", "DRIFT:", "DRIFT_NR:",
             "SMFLOW:", "SPCURVE:", "CTREE:", "SPILL:", "BEHAV:",
-            "SOCCER_DC:", "ML_SPR:", "R0_", "DN_SMILE:",
+            "SOCCER_DC:", "ML_SPR:", "R0_", "DN_SMILE:", "PIN:", "PIN_SOC:",
         )
         _pair_cluster_prefixes = (
             "WX_ENS:", "METAR:", "DER_SKEW:", "KALSHI:", "KMKR:",
@@ -8461,7 +8684,15 @@ class BarbellShadowArena:
         if is_exp_c:
             tr["shadow_experiment_signals_seen"] = int(tr.get("shadow_experiment_signals_seen", 0)) + 1
         else:
-            tr["signals_seen"] = int(tr.get("signals_seen", 0)) + 1
+            _mid_op = str(cand.get("market_id") or "")
+            _day_op = datetime.fromtimestamp(float(now_ts), tz=timezone.utc).strftime("%Y-%m-%d")
+            _dedup_op = f"{_cid_op or _mid_op}|{_mid_op}|{str(cand.get('side') or '').strip().upper()}"
+            if not (
+                tr.get("seen_signal_day") == _day_op
+                and isinstance(tr.get("seen_signal_keys"), list)
+                and _dedup_op in tr["seen_signal_keys"]
+            ):
+                tr["signals_seen"] = int(tr.get("signals_seen", 0)) + 1
             tr["last_activity_ts"] = round(max(sf(tr.get("last_activity_ts"), 0.0), float(now_ts)), 3)
             if veto_flag:
                 tr["veto_flagged_signals"] = int(tr.get("veto_flagged_signals", 0)) + 1
@@ -8839,6 +9070,10 @@ class BarbellShadowArena:
                 elif l2_cross:
                     fill_source = "L2_ASK_CROSS"
 
+                if fill_source and q_cond:
+                    getattr(self, "_r0_zero_vol_strikes", {}).pop(q_cond, None)
+                    getattr(self, "_r0_zero_vol_cooldown_until", {}).pop(q_cond, None)
+
                 # If expired/pregame-cut with NO intracycle tape fill (or missing live book to hedge/mark), expire cleanly.
                 if is_expired and (not tape_hit or a_bk is None or not a_bk.asks):
                     _u_rsn = "PREGAME_CUTOFF" if is_pregame_cut else "TTL_EXPIRED"
@@ -8848,6 +9083,22 @@ class BarbellShadowArena:
                         _td = tr_r0.setdefault("r0_tape_diag", {})
                         _db = str(tape_res.get("diag_bucket") or "TAPE_ZERO_VOL")
                         _td[_db] = int(_td.get(_db, 0)) + 1
+                        # PCL-116: 2 consecutive `TAPE_ZERO_VOL` TTL expirations -> 6h dead-condition cooldown
+                        if q_cond and _u_rsn == "TTL_EXPIRED":
+                            _zv_map = getattr(self, "_r0_zero_vol_strikes", None)
+                            _cd_map = getattr(self, "_r0_zero_vol_cooldown_until", None)
+                            if isinstance(_zv_map, dict) and isinstance(_cd_map, dict):
+                                if _db == "TAPE_ZERO_VOL":
+                                    _strikes = int(_zv_map.get(q_cond, 0)) + 1
+                                    _zv_map[q_cond] = _strikes
+                                    if len(_zv_map) > 1024:
+                                        _zv_map.pop(next(iter(_zv_map)))
+                                    if _strikes >= 2:
+                                        _cd_map[q_cond] = float(now_ts) + 21600.0
+                                        if len(_cd_map) > 1024:
+                                            _cd_map.pop(next(iter(_cd_map)))
+                                else:
+                                    _zv_map.pop(q_cond, None)
                     del rquotes[qk]
                     stats["expired"] += 1
                     continue
@@ -9102,8 +9353,9 @@ class BarbellShadowArena:
             ("T9J_EQUITY_COMMODITY_MIDRANGE_SKEW_RV", "9J_MK"),
             ("T9K_MULTI_VENUE_CRYPTO_SMILE_CONSENSUS", "9K_MK"),
             ("T9L_SIBLING_VALIDATED_LIQUIDITY_SNAPBACK", "9L_MK"),
-            # PCL-109 Wave-9 shadow-only tracks
+            # PCL-109 Wave-9 + PCL-116 Compact Pinnacle Soccer shadow-only tracks
             ("T10A_PINNACLE_MULTI_SPORT_SHARP_MAKER", "10A_MK"),
+            ("T10B_PINNACLE_SOCCER_3WAY_AND_TOTAL_MAKER", "10B_MK"),
             ("T10C_KALSHI_LONGTAIL_LOWFEE_ORACLE", "10C_MK"),
             ("T11G_WEATHER_CLI_VS_METAR_BASIS_ARBITRAGE", "11G_MK"),
             ("T12C_META_ENSEMBLE_AND_CONTRADICTION_VETO_TRACK", "12C_MK"),
@@ -9129,8 +9381,8 @@ class BarbellShadowArena:
                 if bk is None or not bk.asks or not bk.bids:
                     continue
                 lim_px = sf(q.get("limit_px"), sf(q.get("entry_px")))
-                # PCL-109: Pinnacle sharp steam-protection cancel for resting `T10A` quotes
-                if mk_tid == "T10A_PINNACLE_MULTI_SPORT_SHARP_MAKER":
+                # PCL-109 / PCL-116: Pinnacle sharp steam-protection cancel for resting `T10A` / `T10B` quotes
+                if mk_tid in ("T10A_PINNACLE_MULTI_SPORT_SHARP_MAKER", "T10B_PINNACLE_SOCCER_3WAY_AND_TOTAL_MAKER"):
                     _pfm = getattr(self, "_pinnacle_fair_prob_map", None)
                     if isinstance(_pfm, Mapping):
                         _pent = _pfm.get(str(q.get("market_id") or ""))
@@ -10080,6 +10332,24 @@ class BarbellShadowArena:
 
         is_exp_r0 = bool(cand.get("shadow_experiment_only"))
         if "MAKER" in exec_mode:
+            # PCL-116: Filter R0 maker anchor quotes away from `TAPE_ZERO_VOL` dead books (`124/125` expirations):
+            # 1) Honor 6h cooldown after 2 consecutive `TAPE_ZERO_VOL` TTL expirations on the condition.
+            # 2) When explicit Gamma `volume24hr` metadata is present and `< $100`, skip dead-book posting.
+            _cond_r0_m = str(cand.get("condition_id") or "").strip().lower()
+            _cd_until = sf((getattr(self, "_r0_zero_vol_cooldown_until", None) or {}).get(_cond_r0_m), 0.0) if _cond_r0_m else 0.0
+            if _cd_until > float(now_ts):
+                _td_cd = tr.setdefault("r0_tape_diag", {})
+                _td_cd["ZERO_VOL_COOLDOWN_SKIP"] = int(_td_cd.get("ZERO_VOL_COOLDOWN_SKIP", 0)) + 1
+                return False
+            _v24_raw: Any = cand.get("volume24hr")
+            if _v24_raw is None and mid:
+                _m_r0_meta = (getattr(self, "_cycle_meta_by_mid", None) or {}).get(mid)
+                if isinstance(_m_r0_meta, Mapping) and "volume24hr" in _m_r0_meta:
+                    _v24_raw = _m_r0_meta.get("volume24hr")
+            if _v24_raw is not None and sf(_v24_raw, 0.0) < 100.0 - 1e-9:
+                _td_v = tr.setdefault("r0_tape_diag", {})
+                _td_v["ZERO_VOL_PREFILTER_SKIP"] = int(_td_v.get("ZERO_VOL_PREFILTER_SKIP", 0)) + 1
+                return False
             cand_mids: Set[str] = {mid} if mid else set()
             for _lg in (cand.get("legs") or ()):
                 if isinstance(_lg, Mapping) and _lg.get("market_id"):
@@ -11681,6 +11951,8 @@ class BarbellShadowArena:
                         sub_type = "MAP3_WINNER"
 
             if not sub_type:
+                continue
+            if sub_type in ("MAP1_WINNER", "MAP2_WINNER", "MAP3_WINNER") and self._is_subengine_paused("T4G_ESPORTS_MAP_WINNER"):
                 continue
 
             if not is_bo5:
@@ -17373,28 +17645,65 @@ class BarbellShadowArena:
 
     @staticmethod
     def _norm_w9_entity(text: str) -> str:
-        t = re.sub(r"[^a-z0-9\s]+", " ", str(text or "").lower())
-        stop = {"fc", "sc", "cf", "ac", "esports", "esport", "gaming", "team", "club", "the", "cs", "cs2", "gg", "dota", "lol", "val"}
+        raw = deaccent_ascii_text(str(text or ""))
+        raw = re.sub(r"\([+-]?\d+(?:\.\d+)?\)", " ", raw)
+        t = re.sub(r"[^a-z0-9\s]+", " ", raw.lower())
+        stop = {
+            "fc", "sc", "cf", "ac", "afc", "cd", "rcd", "ssc", "as", "fk", "sk",
+            "de", "da", "do", "di", "del",
+            "esports", "esport", "gaming", "team", "club", "the", "cs", "cs2", "gg", "dota", "lol", "val",
+        }
         toks = [w for w in t.split() if w and w not in stop]
-        return "".join(toks) if toks else re.sub(r"[^a-z0-9]+", "", str(text or "").lower())
+        return "".join(toks) if toks else re.sub(r"[^a-z0-9]+", "", raw.lower())
+
+    @staticmethod
+    def _same_squad_tier(name_a: str, name_b: str) -> bool:
+        """Fail-closed guard preventing Women's / Youth / Reserve teams from matching senior squads."""
+        la = f" {deaccent_ascii_text(str(name_a or '')).lower()} "
+        lb = f" {deaccent_ascii_text(str(name_b or '')).lower()} "
+        for tag_grp in (
+            ("(w)", " women", " ladies", " fem "),
+            (" u19", " u-19"),
+            (" u20", " u-20"),
+            (" u21", " u-21"),
+            (" u23", " u-23"),
+            (" academy", " youth", " reserve"),
+        ):
+            ha = any(t in la for t in tag_grp)
+            hb = any(t in lb for t in tag_grp)
+            if ha != hb:
+                return False
+        return True
 
     @classmethod
-    def _w9_team_matches(cls, pm_name: str, pin_name: str, *, allow_surname: bool = False) -> bool:
-        a = cls._norm_w9_entity(pm_name)
-        b = cls._norm_w9_entity(pin_name)
+    def _w9_team_matches(cls, pm_name: str, pin_name: str, *, allow_surname: bool = False, sport: str = "") -> bool:
+        pm_clean = re.sub(r"\([+-]?\d+(?:\.\d+)?\)", " ", str(pm_name or "")).strip()
+        pin_clean = str(pin_name or "").strip()
+        if not pm_clean or not pin_clean:
+            return False
+        if not cls._same_squad_tier(pm_clean, pin_clean):
+            return False
+        if str(sport or "").upper() == "TENNIS" and tennis_player_name_matches(pm_clean, pin_clean):
+            return True
+        a = cls._norm_w9_entity(pm_clean)
+        b = cls._norm_w9_entity(pin_clean)
         if not a or not b or a in ("yes", "no", "over", "under", "draw", "tie"):
             return False
         if a == b:
             return True
+        if not allow_surname and team_label_matches(pm_clean, (pin_clean,), allow_word_contains=True):
+            return True
         if min(len(a), len(b)) >= 4 and (a in b or b in a):
             return True
         if allow_surname:
-            pa = [w for w in re.sub(r"[^a-z\s]+", " ", str(pm_name or "").lower()).split() if len(w) >= 4]
-            pb = [w for w in re.sub(r"[^a-z\s]+", " ", str(pin_name or "").lower()).split() if len(w) >= 4]
+            pa_str = deaccent_ascii_text(pm_clean).lower()
+            pb_str = deaccent_ascii_text(pin_clean).lower()
+            pa = [w for w in re.sub(r"[^a-z\s]+", " ", pa_str).split() if len(w) >= 4]
+            pb = [w for w in re.sub(r"[^a-z\s]+", " ", pb_str).split() if len(w) >= 4]
             if pa and pb and pa[-1] == pb[-1] and len(pa[-1]) >= 5:
                 # Require matching first-name initial when both provide first names (fail-closed!)
-                fa = re.sub(r"[^a-z\s]+", " ", str(pm_name or "").lower()).split()
-                fb = re.sub(r"[^a-z\s]+", " ", str(pin_name or "").lower()).split()
+                fa = re.sub(r"[^a-z\s]+", " ", pa_str).split()
+                fb = re.sub(r"[^a-z\s]+", " ", pb_str).split()
                 if len(fa) >= 2 and len(fb) >= 2:
                     return fa[0][0] == fb[0][0]
                 return True
@@ -17490,12 +17799,18 @@ class BarbellShadowArena:
                     continue
                 o0, o1 = outs[0], outs[1]
                 o0_l, o1_l = o0.lower(), o1.lower()
+                smt = str(m.get("sportsMarketType") or "").strip().lower()
 
-                is_spread_q = ("spread" in ql or "handicap" in ql) and bool(_spread_re.search(q))
-                is_total_q = (o0_l == "over" and o1_l == "under" and bool(_total_re.search(q)))
+                is_spread_q = (smt in ("spreads", "handicap") or "spread" in ql or "handicap" in ql) and bool(_spread_re.search(q))
+                is_total_q = (
+                    o0_l == "over"
+                    and o1_l == "under"
+                    and (bool(_total_re.search(q)) or (smt == "totals" and bool(re.search(r"(\d+\.5)\b", q))))
+                )
                 is_ml_q = (
                     (not is_spread_q)
                     and (not is_total_q)
+                    and smt not in ("spreads", "totals", "handicap")
                     and o0_l not in ("yes", "no", "over", "under")
                     and o1_l not in ("yes", "no", "over", "under")
                     and not any(w in ql for w in ("spread", "handicap", "o/u", "over/under", "total "))
@@ -17511,42 +17826,49 @@ class BarbellShadowArena:
                         rh = str(r.get("home") or "")
                         ra = str(r.get("away") or "")
                         if is_ml_q and rk == "MONEYLINE":
-                            if self._w9_team_matches(o0, rh, allow_surname=allow_sn) and self._w9_team_matches(o1, ra, allow_surname=allow_sn):
+                            if self._w9_team_matches(o0, rh, allow_surname=allow_sn, sport=sp_name) and self._w9_team_matches(o1, ra, allow_surname=allow_sn, sport=sp_name):
                                 matched_row = (sp_name, r, sf(r.get("odds_home")), sf(r.get("odds_away")), None)
                                 break
-                            if self._w9_team_matches(o0, ra, allow_surname=allow_sn) and self._w9_team_matches(o1, rh, allow_surname=allow_sn):
+                            if self._w9_team_matches(o0, ra, allow_surname=allow_sn, sport=sp_name) and self._w9_team_matches(o1, rh, allow_surname=allow_sn, sport=sp_name):
                                 matched_row = (sp_name, r, sf(r.get("odds_away")), sf(r.get("odds_home")), None)
                                 break
                         elif is_spread_q and rk == "SPREAD":
                             sm = _spread_re.search(q)
                             if not sm:
                                 continue
-                            pm_pts = sf(sm.group(1), 0.0)
+                            pm_pts_raw = sf(sm.group(1), 0.0)
+                            # Resolve which outcome (`o0` vs `o1`) owns `pm_pts_raw` when question names `"Spread: <Team> (-4.5)"`
+                            sp_tm_m = re.search(r"(?:spread|handicap)\s*[:\-]?\s*(.+?)\s*\(?[+-]\d+\.5\)?", q, re.IGNORECASE)
+                            sp_tm = sp_tm_m.group(1).strip() if sp_tm_m else ""
+                            o0_pts = pm_pts_raw
+                            if sp_tm:
+                                m_o0 = self._w9_team_matches(sp_tm, o0, allow_surname=allow_sn, sport=sp_name)
+                                m_o1 = self._w9_team_matches(sp_tm, o1, allow_surname=allow_sn, sport=sp_name)
+                                if m_o1 and not m_o0:
+                                    o0_pts = -pm_pts_raw
                             hp = sf(r.get("home_points"), 0.0)
-                            if (self._w9_team_matches(o0, rh, allow_surname=allow_sn) or self._w9_team_matches(o0, ra, allow_surname=allow_sn)) and (
-                                self._w9_team_matches(et_l, rh, allow_surname=allow_sn) or self._w9_team_matches(o1, ra, allow_surname=allow_sn) or self._w9_team_matches(o1, rh, allow_surname=allow_sn)
-                            ):
-                                if self._w9_team_matches(o0, rh, allow_surname=allow_sn) and self._w9_team_matches(o1, ra, allow_surname=allow_sn):
-                                    if abs(pm_pts - hp) <= 1e-6:
-                                        matched_row = (sp_name, r, sf(r.get("odds_home")), sf(r.get("odds_away")), pm_pts)
-                                        break
-                                elif self._w9_team_matches(o0, ra, allow_surname=allow_sn) and self._w9_team_matches(o1, rh, allow_surname=allow_sn):
-                                    if abs(pm_pts - (-hp)) <= 1e-6:
-                                        matched_row = (sp_name, r, sf(r.get("odds_away")), sf(r.get("odds_home")), pm_pts)
-                                        break
+                            if self._w9_team_matches(o0, rh, allow_surname=allow_sn, sport=sp_name) and self._w9_team_matches(o1, ra, allow_surname=allow_sn, sport=sp_name):
+                                if abs(o0_pts - hp) <= 1e-6:
+                                    matched_row = (sp_name, r, sf(r.get("odds_home")), sf(r.get("odds_away")), o0_pts)
+                                    break
+                            elif self._w9_team_matches(o0, ra, allow_surname=allow_sn, sport=sp_name) and self._w9_team_matches(o1, rh, allow_surname=allow_sn, sport=sp_name):
+                                if abs(o0_pts - (-hp)) <= 1e-6:
+                                    matched_row = (sp_name, r, sf(r.get("odds_away")), sf(r.get("odds_home")), o0_pts)
+                                    break
                         elif is_total_q and rk == "TOTAL":
-                            tm = _total_re.search(q)
+                            tm = _total_re.search(q) or re.search(r"(\d+\.5)\b", q)
                             if not tm:
                                 continue
                             pm_tot = sf(tm.group(1), 0.0)
                             if abs(pm_tot - sf(r.get("total_points"), -1.0)) > 1e-6:
                                 continue
                             # Require BOTH teams present in event title / question
-                            if "vs" in et_l:
-                                vs_p = re.split(r"\bvs\.?\b", et_l, maxsplit=1)
-                                if len(vs_p) == 2 and (
-                                    (self._w9_team_matches(vs_p[0], rh, allow_surname=allow_sn) and self._w9_team_matches(vs_p[1], ra, allow_surname=allow_sn))
-                                    or (self._w9_team_matches(vs_p[0], ra, allow_surname=allow_sn) and self._w9_team_matches(vs_p[1], rh, allow_surname=allow_sn))
+                            sides_ev = split_matchup_title(str(ev.get("title") or ""))
+                            if sides_ev is not None:
+                                s_a, s_b = sides_ev
+                                if (
+                                    (self._w9_team_matches(s_a, rh, allow_surname=allow_sn, sport=sp_name) and self._w9_team_matches(s_b, ra, allow_surname=allow_sn, sport=sp_name))
+                                    or (self._w9_team_matches(s_a, ra, allow_surname=allow_sn, sport=sp_name) and self._w9_team_matches(s_b, rh, allow_surname=allow_sn, sport=sp_name))
                                 ):
                                     matched_row = (sp_name, r, sf(r.get("odds_over")), sf(r.get("odds_under")), pm_tot)
                                     break
@@ -17606,6 +17928,295 @@ class BarbellShadowArena:
                 else:
                     self._bump_track_diag("T10A", "no_edge")
 
+    def _eval_t10b_pinnacle_soccer(
+        self,
+        *,
+        pinnacle_soccer_rows: Sequence[Mapping[str, Any]],
+        soccer_paired_events: Sequence[Mapping[str, Any]],
+        books: Mapping[str, L2BookSnapshot],
+        now_ts: float,
+    ) -> None:
+        """
+        PCL-116 (`T10B`): Evaluates compact Pinnacle Global Soccer (`period=0` 90m regulation
+        3-Way `HOME`/`DRAW`/`AWAY` + `.5`-hook `TOTAL`/`SPREAD`, `limit_usd >= $250`) against
+        Polymarket `soccer_paired_events`, publishing fresh `PINNACLE_BOOK` fair probs for `CLV`,
+        `T12C`, and resting-quote steam cancellation.
+        """
+        tid_10b = "T10B_PINNACLE_SOCCER_3WAY_AND_TOTAL_MAKER"
+        if self._is_track_paused(tid_10b) or not pinnacle_soccer_rows or not soccer_paired_events:
+            return
+        pfm = getattr(self, "_pinnacle_fair_prob_map", None)
+        if not isinstance(pfm, dict):
+            pfm = {}
+            self._pinnacle_fair_prob_map = pfm
+
+        # Group Pinnacle rows by `matchup_id` so 1 team-pair match unlocks ML + Totals + Spreads in O(1)
+        by_mu: Dict[str, List[Mapping[str, Any]]] = {}
+        mu_meta: List[Tuple[str, str, str, float]] = []
+        seen_mu: Set[str] = set()
+        for r in pinnacle_soccer_rows:
+            if not isinstance(r, Mapping):
+                continue
+            mu_id = str(r.get("matchup_id") or "")
+            if not mu_id:
+                continue
+            by_mu.setdefault(mu_id, []).append(r)
+            if mu_id not in seen_mu:
+                seen_mu.add(mu_id)
+                mu_meta.append((mu_id, str(r.get("home") or ""), str(r.get("away") or ""), sf(r.get("start_ts"), 0.0)))
+        if not mu_meta:
+            return
+
+        _spread_re = re.compile(r"([+-]\d+\.5)\b")
+        _total_re = re.compile(r"\b(?:o/u|over/under|total(?:\s+goals)?)\s*[:\-]?\s*(\d+\.5)\b", re.IGNORECASE)
+        seen_mids: Set[str] = set()
+
+        for sp_ev in soccer_paired_events or ():
+            if not isinstance(sp_ev, Mapping):
+                continue
+            eid = str(sp_ev.get("id") or sp_ev.get("event_id") or "")
+            ev_title = str(sp_ev.get("title") or "")
+            sides_ev = split_matchup_title(ev_title)
+            if sides_ev is None:
+                ht_ev = str(sp_ev.get("home_team") or "").strip()
+                at_ev = str(sp_ev.get("away_team") or "").strip()
+                if not (ht_ev and at_ev):
+                    continue
+                sides_ev = (ht_ev, at_ev)
+            pm_a, pm_b = sides_ev
+
+            matched_mu_id = ""
+            for mu_id, pin_h, pin_a, st_ts in mu_meta:
+                if st_ts <= now_ts + 180.0:
+                    continue
+                if (
+                    (self._w9_team_matches(pm_a, pin_h, sport="SOCCER") and self._w9_team_matches(pm_b, pin_a, sport="SOCCER"))
+                    or (self._w9_team_matches(pm_a, pin_a, sport="SOCCER") and self._w9_team_matches(pm_b, pin_h, sport="SOCCER"))
+                ):
+                    matched_mu_id = mu_id
+                    break
+            if not matched_mu_id:
+                continue
+
+            mu_rows = by_mu.get(matched_mu_id) or []
+            ml_row = next((r for r in mu_rows if r.get("kind") == "SOCCER_3WAY_ML"), None)
+            tot_rows = [r for r in mu_rows if r.get("kind") == "TOTAL"]
+            spr_rows = [r for r in mu_rows if r.get("kind") == "SPREAD"]
+            ref_row = ml_row or (tot_rows[0] if tot_rows else (spr_rows[0] if spr_rows else None))
+            if ref_row is None:
+                continue
+            pin_h = str(ref_row.get("home") or "")
+            pin_a = str(ref_row.get("away") or "")
+            st_ts = sf(ref_row.get("start_ts"), 0.0)
+            if st_ts <= now_ts + 180.0:
+                continue
+            tte_d = (st_ts - now_ts) / 86400.0
+            d_tag = str(ref_row.get("date_ymd") or datetime.fromtimestamp(st_ts, tz=timezone.utc).strftime("%Y-%m-%d"))
+            lg_name = str(ref_row.get("league") or "SOCCER")
+            fk = f"PIN_SOCCER:{eid or matched_mu_id}"
+
+            # (A) 3-Way Regulation Moneyline legs (`HOME`, `DRAW`, `AWAY`)
+            if ml_row is not None:
+                oh = sf(ml_row.get("odds_home"), 0.0)
+                od = sf(ml_row.get("odds_draw"), 0.0)
+                oa = sf(ml_row.get("odds_away"), 0.0)
+                ph_r = american_odds_to_implied_prob(oh)
+                pd_r = american_odds_to_implied_prob(od)
+                pa_r = american_odds_to_implied_prob(oa)
+                dv3 = (
+                    devig_power_probabilities((ph_r, pd_r, pa_r), max_overround=0.085)
+                    if (ph_r is not None and pd_r is not None and pa_r is not None)
+                    else None
+                )
+                for m in (sp_ev.get("ml_markets") or ()):
+                    if not isinstance(m, Mapping):
+                        continue
+                    mid = str(m.get("id") or "")
+                    if not mid or mid in seen_mids or mid in FROZEN_KMIA_MARKET_IDS:
+                        continue
+                    yt, nt = extract_yes_no_tokens(m)
+                    if not yt or not nt or yt not in books or nt not in books:
+                        continue
+                    yb, nb = books[yt], books[nt]
+                    if not yb.bids or not yb.asks or not nb.bids or not nb.asks:
+                        continue
+                    q = str(m.get("question") or "")
+                    ql = q.lower()
+                    git = str(m.get("groupItemTitle") or "").strip()
+                    git_l = git.lower()
+                    tout = ""
+                    if "draw" in git_l or "tie" in git_l or "end in a draw" in ql or "end in a tie" in ql:
+                        tout = "DRAW"
+                    else:
+                        cand_lbl = git
+                        if not cand_lbl:
+                            wm = re.match(r"^\s*will\s+(.+?)\s+win\b", q, re.IGNORECASE)
+                            cand_lbl = wm.group(1).strip() if wm else ""
+                        if cand_lbl:
+                            is_h = self._w9_team_matches(cand_lbl, pin_h, sport="SOCCER")
+                            is_a = self._w9_team_matches(cand_lbl, pin_a, sport="SOCCER")
+                            if is_h and not is_a:
+                                tout = "HOME"
+                            elif is_a and not is_h:
+                                tout = "AWAY"
+                    if not tout:
+                        continue
+                    seen_mids.add(mid)
+                    self._bump_track_diag("T10B", "matched")
+                    if dv3 is not None and len(dv3) == 3:
+                        p_leg = float(dv3[{"HOME": 0, "DRAW": 1, "AWAY": 2}[tout]])
+                        pfm[mid] = (round(p_leg, 5), now_ts)
+                        self._record_live_fair_prob(mid, p_leg, now_ts, tid_10b)
+                    hr = max(0.0, self.nav_usd * 0.12 - self._factor_exposure_usd(fk))
+                    c = evaluate_t10b_pinnacle_soccer_3way_and_total_maker(
+                        market_kind="SOCCER_3WAY_ML",
+                        league_name=lg_name,
+                        date_tag=d_tag,
+                        event_id=eid or mid,
+                        market_id=mid,
+                        question=q,
+                        event_title=ev_title,
+                        pinnacle_matchup_id=matched_mu_id,
+                        pinnacle_limit_usd=sf(ml_row.get("limit_usd"), 0.0),
+                        target_outcome=tout,
+                        pinnacle_odds_home=oh,
+                        pinnacle_odds_draw=od,
+                        pinnacle_odds_away=oa,
+                        yes_book=yb,
+                        no_book=nb,
+                        tte_days=tte_d,
+                        fees_enabled=m.get("feesEnabled"),
+                        fee_type=m.get("feeType"),
+                        is_live=False,
+                        game_start_ts=st_ts,
+                        now_ts=now_ts,
+                        uma_status=str(m.get("umaResolutionStatus") or ""),
+                        nav_usd=self.nav_usd,
+                        factor_headroom_usd=hr,
+                    )
+                    if c:
+                        self._route_t7_candidate(
+                            track_id=tid_10b, short_code="T10B", sig_prefix="BB_T10B", cand=c,
+                            m=m, eid=eid or mid, yt=yt, nt=nt, books=books, category="sports",
+                            now_ts=now_ts, live_max_tte_days=10.0,
+                        )
+                    else:
+                        self._bump_track_diag("T10B", "no_edge")
+
+            # (B) Strict `.5`-Hook Totals & Spreads in `submarkets`
+            for m in (sp_ev.get("submarkets") or ()):
+                if not isinstance(m, Mapping):
+                    continue
+                mid = str(m.get("id") or "")
+                if not mid or mid in seen_mids or mid in FROZEN_KMIA_MARKET_IDS:
+                    continue
+                yt, nt = extract_yes_no_tokens(m)
+                if not yt or not nt or yt not in books or nt not in books:
+                    continue
+                yb, nb = books[yt], books[nt]
+                if not yb.bids or not yb.asks or not nb.bids or not nb.asks:
+                    continue
+                q = str(m.get("question") or "")
+                ql = q.lower()
+                outs = [str(x).strip() for x in _parse_json_list_field(m.get("outcomes"))]
+                if len(outs) != 2:
+                    continue
+                o0, o1 = outs[0], outs[1]
+                o0_l, o1_l = o0.lower(), o1.lower()
+                smt = str(m.get("sportsMarketType") or "").strip().lower()
+
+                sub_kind = ""
+                oy_s = 0.0
+                on_s = 0.0
+                lpts_s = 0.0
+                lim_s = 0.0
+                if o0_l == "over" and o1_l == "under" and tot_rows:
+                    tm = _total_re.search(q) or (re.search(r"(\d+\.5)\b", q) if smt == "totals" else None)
+                    if tm:
+                        pm_tot = sf(tm.group(1), 0.0)
+                        tr_hit = next((r for r in tot_rows if abs(pm_tot - sf(r.get("total_points"), -1.0)) <= 1e-6), None)
+                        if tr_hit is not None:
+                            sub_kind = "TOTAL"
+                            oy_s = sf(tr_hit.get("odds_over"), 0.0)
+                            on_s = sf(tr_hit.get("odds_under"), 0.0)
+                            lpts_s = pm_tot
+                            lim_s = sf(tr_hit.get("limit_usd"), 0.0)
+                elif (smt in ("spreads", "handicap") or "spread" in ql or "handicap" in ql) and spr_rows:
+                    sm = _spread_re.search(q)
+                    if sm:
+                        pm_pts_raw = sf(sm.group(1), 0.0)
+                        sp_tm_m = re.search(r"(?:spread|handicap)\s*[:\-]?\s*(.+?)\s*\(?[+-]\d+\.5\)?", q, re.IGNORECASE)
+                        sp_tm = sp_tm_m.group(1).strip() if sp_tm_m else ""
+                        o0_pts = pm_pts_raw
+                        if sp_tm:
+                            m_o0 = self._w9_team_matches(sp_tm, o0, sport="SOCCER")
+                            m_o1 = self._w9_team_matches(sp_tm, o1, sport="SOCCER")
+                            if m_o1 and not m_o0:
+                                o0_pts = -pm_pts_raw
+                        o0_is_h = self._w9_team_matches(o0, pin_h, sport="SOCCER") and self._w9_team_matches(o1, pin_a, sport="SOCCER")
+                        o0_is_a = self._w9_team_matches(o0, pin_a, sport="SOCCER") and self._w9_team_matches(o1, pin_h, sport="SOCCER")
+                        for sr in spr_rows:
+                            hp = sf(sr.get("home_points"), 0.0)
+                            if o0_is_h and abs(o0_pts - hp) <= 1e-6:
+                                sub_kind = "SPREAD"
+                                oy_s = sf(sr.get("odds_home"), 0.0)
+                                on_s = sf(sr.get("odds_away"), 0.0)
+                                lpts_s = o0_pts
+                                lim_s = sf(sr.get("limit_usd"), 0.0)
+                                break
+                            if o0_is_a and abs(o0_pts - (-hp)) <= 1e-6:
+                                sub_kind = "SPREAD"
+                                oy_s = sf(sr.get("odds_away"), 0.0)
+                                on_s = sf(sr.get("odds_home"), 0.0)
+                                lpts_s = o0_pts
+                                lim_s = sf(sr.get("limit_usd"), 0.0)
+                                break
+                if not sub_kind:
+                    continue
+                seen_mids.add(mid)
+                self._bump_track_diag("T10B", "matched")
+                py_r = american_odds_to_implied_prob(oy_s)
+                pn_r = american_odds_to_implied_prob(on_s)
+                if py_r is not None and pn_r is not None:
+                    dv2 = devig_power_probabilities((py_r, pn_r), max_overround=0.085)
+                    if dv2 is not None:
+                        pfm[mid] = (round(float(dv2[0]), 5), now_ts)
+                        self._record_live_fair_prob(mid, float(dv2[0]), now_ts, tid_10b)
+                hr = max(0.0, self.nav_usd * 0.12 - self._factor_exposure_usd(fk))
+                c = evaluate_t10b_pinnacle_soccer_3way_and_total_maker(
+                    market_kind=sub_kind,
+                    league_name=lg_name,
+                    date_tag=d_tag,
+                    event_id=eid or mid,
+                    market_id=mid,
+                    question=q,
+                    event_title=ev_title,
+                    pinnacle_matchup_id=matched_mu_id,
+                    pinnacle_limit_usd=lim_s,
+                    pinnacle_odds_yes=oy_s,
+                    pinnacle_odds_no=on_s,
+                    line_points=lpts_s,
+                    yes_book=yb,
+                    no_book=nb,
+                    tte_days=tte_d,
+                    fees_enabled=m.get("feesEnabled"),
+                    fee_type=m.get("feeType"),
+                    is_live=False,
+                    game_start_ts=st_ts,
+                    now_ts=now_ts,
+                    uma_status=str(m.get("umaResolutionStatus") or ""),
+                    nav_usd=self.nav_usd,
+                    factor_headroom_usd=hr,
+                )
+                if c:
+                    self._route_t7_candidate(
+                        track_id=tid_10b, short_code="T10B", sig_prefix="BB_T10B", cand=c,
+                        m=m, eid=eid or mid, yt=yt, nt=nt, books=books, category="sports",
+                        now_ts=now_ts, live_max_tte_days=10.0,
+                    )
+                else:
+                    self._bump_track_diag("T10B", "no_edge")
+
     def _eval_t10c_kalshi_longtail(
         self,
         *,
@@ -17637,11 +18248,13 @@ class BarbellShadowArena:
             "KXCBDSWEDEN": "sweden",
             "KXCBDCOLOMBIA": "colombia",
             "KXCBDECISIONRUSSIA": "russia",
+            "KXCBDECISIONSWITZ": "switzerland",
+            "KXCBDSWITZ": "switzerland",
         }
         _months = ("january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december")
 
         def _detect_cb_action(txt_l: str) -> str:
-            if any(w in txt_l for w in ("no change", "maintain", "hold ", "unchanged", "leave interest")):
+            if any(w in txt_l for w in ("no change", "maintain", "hold ", "holds ", "unchanged", "leave interest", "keep interest")):
                 return "HOLD"
             is_hike = any(w in txt_l for w in ("hike", "increase", "raise"))
             is_cut = any(w in txt_l for w in ("cut", "decrease", "lower", "reduce"))
@@ -17686,6 +18299,8 @@ class BarbellShadowArena:
                 return "colombia"
             if "bank of russia" in txt_l:
                 return "russia"
+            if "swiss national bank" in txt_l or " snb " in f" {txt_l} ":
+                return "switzerland"
             return ""
 
         # Pre-index Central Bank rows: (bank, month, action) -> row
@@ -17945,15 +18560,25 @@ class BarbellShadowArena:
             ql = q.lower()
             if "highest temp" not in ql and "high temp" not in ql and "maximum temp" not in ql:
                 continue
-            if any(w in ql for w in ("between ", "or below", "or lower", "under ", "less than", "°c", "celsius")):
+            if any(w in ql for w in ("or below", "or lower", "under ", "less than", "°c", "celsius")):
                 continue
-            um = _upper_f_re1.search(q) or _upper_f_re2.search(q)
-            if not um:
+            pm_k_f: Optional[int] = None
+            if "between " in ql:
+                bw_m = re.search(r"\bbetween\s+(-?\d{1,3})\s*(?:-|–|—|to|and)\s*(-?\d{1,3})\s*°?\s*f\b", ql)
+                if bw_m:
+                    bw_lo, bw_hi = int(bw_m.group(1)), int(bw_m.group(2))
+                    # Exact first-order dominance: {METAR in [K, K+1]} subseteq {METAR >= K} subseteq {CLI >= K}
+                    if bw_lo <= bw_hi <= bw_lo + 3:
+                        pm_k_f = bw_lo
+            else:
+                um = _upper_f_re1.search(q) or _upper_f_re2.search(q)
+                if um:
+                    pm_k_f = int(um.group(1))
+                    if "above " in ql or "over " in ql:
+                        if "or above" not in ql and "and above" not in ql:
+                            pm_k_f += 1
+            if pm_k_f is None:
                 continue
-            pm_k_f = int(um.group(1))
-            if "above " in ql or "over " in ql:
-                if "or above" not in ql and "and above" not in ql:
-                    pm_k_f += 1
             st_c = ""
             for cname, icao in _city_to_icao.items():
                 if cname in ql:
@@ -18117,9 +18742,12 @@ class BarbellShadowArena:
         now_ts: float,
     ) -> None:
         """
-        PCL-109: Continuously refreshes pre-settlement sharp closing probability (`clv_close_p_side`)
-        and live `clv_bps_live` on all open binary shadow positions using the highest-priority fresh
-        external oracle (`PINNACLE_BOOK > KALSHI_BOOK > DERIBIT_SMILE > YAHOO_VOL > CME_FED > own > mid`).
+        PCL-109 / PCL-116: Continuously refreshes pre-settlement sharp closing probability (`clv_close_p_side`)
+        and live `clv_bps_live` on open binary shadow positions using the highest-priority fresh external oracle
+        (`PINNACLE_BOOK > KALSHI_BOOK > DERIBIT_SMILE > CME_FED > YAHOO_VOL > ORNN_INDEX > BOOK_MID`),
+        FREEZING `clv_close_p_side` strictly before game kickoff (`game_start_ts - 60s`) or market expiry
+        (`end_ts - 900s`) so in-play / post-clinch terminal `$0.01`/`$0.99` collapses never corrupt `CLV`!
+        Also stamps one-time `+1h` pre-cutoff `markout_1h_bps` and runs the additive live-parity early-TP mirror.
         """
         _prio: Tuple[str, ...] = (
             "PINNACLE_BOOK", "KALSHI_BOOK", "DERIBIT_SMILE", "CME_FED_FUTURES", "YAHOO_VOL", "ORNN_INDEX",
@@ -18139,6 +18767,17 @@ class BarbellShadowArena:
                 ep = sf(pos.get("entry_px"), -1.0)
                 if not mid or not (0.001 <= ep <= 0.999) or side not in ("YES", "NO"):
                     continue
+                # PCL-116: Hard pre-kickoff / pre-expiry CLV cutoff so closing line value measures true
+                # pre-event closing odds rather than post-kickoff in-play / resolved binary outcomes.
+                gs_ts = sf(pos.get("game_start_ts"), 0.0)
+                end_ts = sf(pos.get("end_ts"), 0.0)
+                if gs_ts > 0.0 and float(now_ts) > (gs_ts - 60.0):
+                    pos["clv_frozen"] = True
+                    continue
+                if gs_ts <= 0.0 and end_ts > 0.0 and float(now_ts) > (end_ts - 900.0):
+                    pos["clv_frozen"] = True
+                    continue
+
                 best_py: Optional[float] = None
                 best_src = ""
                 tmap = by_track.get(mid) if isinstance(by_track, Mapping) else None
@@ -18157,25 +18796,176 @@ class BarbellShadowArena:
                             best_py = vs[len(vs) // 2]
                             best_src = pfam
                             break
+
+                p_side_now: Optional[float] = None
                 if best_py is None:
                     tok = str(pos.get("token_id") or "")
                     bk = books.get(tok) if tok else None
-                    if bk is not None and bk.bids and bk.asks and 0.015 <= bk.midpoint <= 0.985:
-                        p_side = bk.midpoint
-                        cb = compute_clv_bps(ep, p_side)
-                        if cb is not None:
-                            pos["clv_close_p_side"] = round(p_side, 5)
-                            pos["clv_close_source"] = "BOOK_MID"
-                            pos["clv_bps_live"] = cb
-                            pos["clv_updated_ts"] = round(float(now_ts), 1)
+                    # Require `[0.05, 0.95]` midpoint for `BOOK_MID` fallback so un-flagged post-clinch books never overwrite CLV
+                    if bk is not None and bk.bids and bk.asks and 0.05 <= bk.midpoint <= 0.95:
+                        p_side_now = bk.midpoint
+                        best_src = "BOOK_MID"
+                else:
+                    p_side_now = best_py if side == "YES" else (1.0 - best_py)
+
+                if p_side_now is None:
                     continue
-                p_side = best_py if side == "YES" else (1.0 - best_py)
-                cb = compute_clv_bps(ep, p_side)
+                cb = compute_clv_bps(ep, p_side_now)
                 if cb is not None:
-                    pos["clv_close_p_side"] = round(p_side, 5)
+                    pos["clv_close_p_side"] = round(p_side_now, 5)
                     pos["clv_close_source"] = best_src
                     pos["clv_bps_live"] = cb
                     pos["clv_updated_ts"] = round(float(now_ts), 1)
+                    op_ts = sf(pos.get("opened_ts"), 0.0)
+                    if op_ts > 0.0 and float(now_ts) >= (op_ts + 3600.0) and pos.get("markout_1h_bps") is None:
+                        pos["markout_1h_bps"] = cb
+                        pos["markout_1h_source"] = best_src
+
+        self._refresh_live_parity_tp_mirror(books=books, now_ts=now_ts)
+
+    def _refresh_live_parity_tp_mirror(
+        self,
+        books: Mapping[str, L2BookSnapshot],
+        now_ts: float,
+    ) -> None:
+        """
+        PCL-116: Additive live-parity `EARLY_TP_MAKER` / `NEG_EV_SALVAGE_*` telemetry mirror.
+        Stages passive maker sell quotes (`_mirror_exit_quote`) on open binary shadow positions using
+        `evaluate_shadow_live_parity_tp_trigger` and fills them ONLY when a *strictly subsequent*
+        cycle's live L2 `best_bid >= sell_px` (zero instant-fill Goodhart!). Canonical `open_positions`
+        and `closed_trades` still hold to Gamma `$0`/`$1` settlement so `BSS`/`CI95`/`DSR` stay pure.
+        """
+        by_track = getattr(self, "_live_fair_probs_by_track", None)
+        for tid, tr in (self.state.get("tracks") or {}).items():
+            if not isinstance(tr, dict) or tid in R0_TOURNAMENT_TRACK_SET:
+                continue
+            ops = tr.get("open_positions")
+            if not isinstance(ops, Mapping) or not ops:
+                continue
+            for pos in ops.values():
+                if (
+                    not isinstance(pos, dict)
+                    or bool(pos.get("shadow_experiment_only"))
+                    or pos.get("r0_structure") == "MULTI_LEG_BOX"
+                    or bool(pos.get("mirror_exit_filled"))
+                ):
+                    continue
+                tok = str(pos.get("token_id") or "")
+                bk = books.get(tok) if tok else None
+                if bk is None or not bk.bids:
+                    continue
+                ep = sf(pos.get("entry_px"), -1.0)
+                shares = sf(pos.get("shares"), 0.0)
+                spent = sf(pos.get("notional_usd"), 0.0)
+                if not (0.01 < ep < 0.99) or shares <= 0.0 or spent <= 0.0:
+                    continue
+                eff_15x = sf(pos.get("entry_px_15x"), min(0.995, ep + 0.004))
+                sh_15x = spent / max(1e-6, eff_15x)
+
+                # 1. Check resting passive maker exit quote staged on a PRIOR cycle (`order_ts < now_ts`)
+                mq = pos.get("_mirror_exit_quote")
+                if isinstance(mq, Mapping):
+                    ord_ts = sf(mq.get("order_ts"), float(now_ts))
+                    sell_px_q = sf(mq.get("sell_px"), 1.0)
+                    rsn_q = str(mq.get("reason") or "EARLY_TP_MAKER")
+                    if (float(now_ts) - ord_ts) > 600.0:
+                        pos.pop("_mirror_exit_quote", None)
+                    elif ord_ts < (float(now_ts) - 1e-6) and bk.best_bid >= (sell_px_q - 1e-9):
+                        pnl_m = round(shares * sell_px_q - spent, 4)
+                        pnl_m_15x = round(sh_15x * max(0.0, sell_px_q - 0.002) - spent, 4)
+                        pos.pop("_mirror_exit_quote", None)
+                        pos["mirror_exit_filled"] = True
+                        pos["mirror_exit_ts"] = round(float(now_ts), 2)
+                        pos["mirror_exit_px"] = round(sell_px_q, 4)
+                        pos["mirror_exit_reason"] = rsn_q
+                        pos["mirror_pnl_usd"] = pnl_m
+                        pos["mirror_pnl_15x_usd"] = pnl_m_15x
+                        m_list = tr.setdefault("live_parity_mirror_closed", [])
+                        if isinstance(m_list, list):
+                            m_list.append({
+                                "market_id": str(pos.get("market_id") or ""),
+                                "cluster_id": str(pos.get("cluster_id") or ""),
+                                "side": str(pos.get("side") or "YES"),
+                                "opened_ts": round(sf(pos.get("opened_ts"), 0.0), 2),
+                                "mirror_exit_ts": round(float(now_ts), 2),
+                                "entry_px": round(ep, 5),
+                                "mirror_exit_px": round(sell_px_q, 4),
+                                "mirror_exit_reason": rsn_q,
+                                "mirror_pnl_usd": pnl_m,
+                                "mirror_pnl_15x_usd": pnl_m_15x,
+                            })
+                            if len(m_list) > 500:
+                                del m_list[:-500]
+                        continue
+                    else:
+                        continue
+
+                if not bk.asks:
+                    continue
+                end_ts = sf(pos.get("end_ts"), 0.0)
+                if end_ts > 0.0 and (end_ts - float(now_ts)) <= 300.0:
+                    continue
+
+                # 2. Evaluate fresh own-track fair prob (`<= 600s`) for Bellman early-TP / salvage trigger
+                mid = str(pos.get("market_id") or "")
+                side = str(pos.get("side") or "YES").upper()
+                p_curr: Optional[float] = None
+                p_fresh = False
+                tmap = by_track.get(mid) if (mid and isinstance(by_track, Mapping)) else None
+                own_ent = tmap.get(tid) if isinstance(tmap, Mapping) else None
+                if isinstance(own_ent, Mapping) and (float(now_ts) - sf(own_ent.get("ts"), 0.0)) <= 600.0:
+                    py_own = sf(own_ent.get("p_yes"), -1.0)
+                    if 0.0 < py_own < 1.0:
+                        p_curr = py_own if side == "YES" else (1.0 - py_own)
+                        p_fresh = True
+
+                p_model_side = sf(pos.get("p_side_model", pos.get("p_model")), 0.0)
+                trig = evaluate_shadow_live_parity_tp_trigger(
+                    entry_px=ep,
+                    live_bid=float(bk.best_bid),
+                    live_ask=float(bk.best_ask),
+                    tick_size=0.01,
+                    p_side_model=p_model_side,
+                    p_curr=p_curr,
+                    p_curr_fresh=p_fresh,
+                    track_id=tid,
+                )
+                if trig is None:
+                    continue
+                sell_px_new, rsn_new = trig
+                if rsn_new == "NEG_EV_SALVAGE_TAKER":
+                    fill_px = float(bk.best_bid)
+                    pnl_t = round(shares * fill_px - spent, 4)
+                    pnl_t_15x = round(sh_15x * max(0.01, fill_px - 0.005) - spent, 4)
+                    pos["mirror_exit_filled"] = True
+                    pos["mirror_exit_ts"] = round(float(now_ts), 2)
+                    pos["mirror_exit_px"] = round(fill_px, 4)
+                    pos["mirror_exit_reason"] = rsn_new
+                    pos["mirror_pnl_usd"] = pnl_t
+                    pos["mirror_pnl_15x_usd"] = pnl_t_15x
+                    m_list = tr.setdefault("live_parity_mirror_closed", [])
+                    if isinstance(m_list, list):
+                        m_list.append({
+                            "market_id": mid,
+                            "cluster_id": str(pos.get("cluster_id") or ""),
+                            "side": side,
+                            "opened_ts": round(sf(pos.get("opened_ts"), 0.0), 2),
+                            "mirror_exit_ts": round(float(now_ts), 2),
+                            "entry_px": round(ep, 5),
+                            "mirror_exit_px": round(fill_px, 4),
+                            "mirror_exit_reason": rsn_new,
+                            "mirror_pnl_usd": pnl_t,
+                            "mirror_pnl_15x_usd": pnl_t_15x,
+                        })
+                        if len(m_list) > 500:
+                            del m_list[:-500]
+                else:
+                    # Passive maker sell quote: must rest until a SUBSEQUENT cycle's live bid crosses `sell_px_new`!
+                    pos["_mirror_exit_quote"] = {
+                        "sell_px": round(float(sell_px_new), 4),
+                        "reason": str(rsn_new),
+                        "order_ts": round(float(now_ts), 3),
+                    }
 
     def run_cycle_with_data(
         self,
@@ -18236,6 +19026,7 @@ class BarbellShadowArena:
         movie_events: Sequence[Mapping[str, Any]] = (),
         gaming_events: Sequence[Mapping[str, Any]] = (),
         pinnacle_snap: Optional[Mapping[str, Sequence[Mapping[str, Any]]]] = None,
+        pinnacle_soccer_rows: Sequence[Mapping[str, Any]] = (),
         kalshi_wave9_snap: Optional[Mapping[str, Sequence[Mapping[str, Any]]]] = None,
         iowa_cli_stats: Optional[Mapping[str, Mapping[str, Any]]] = None,
         wave9_gamma_events: Sequence[Mapping[str, Any]] = (),
@@ -18267,7 +19058,8 @@ class BarbellShadowArena:
         for ev in (
             list(top_events) + list(sports_events) + list(ladder_events)
             + list(esports_events) + list(flb_events) + list(ornn_events)
-            + list(macro_events) + list(earthquake_events) + list(hit_barrier_events) + list(movie_events) + _st_alt + _st_ufc + _st_ten
+            + list(macro_events) + list(earthquake_events) + list(hit_barrier_events)
+            + list(movie_events) + list(wave9_gamma_events) + _st_alt + _st_ufc + _st_ten
         ):
             _ev_id_m = str(ev.get("id") or "")
             _ev_end_m = ev.get("endDate")
@@ -19556,6 +20348,13 @@ class BarbellShadowArena:
                 books=books,
                 now_ts=now_ts,
             )
+        if pinnacle_soccer_rows:
+            self._eval_t10b_pinnacle_soccer(
+                pinnacle_soccer_rows=pinnacle_soccer_rows,
+                soccer_paired_events=soccer_paired_events,
+                books=books,
+                now_ts=now_ts,
+            )
         if kalshi_wave9_snap:
             self._eval_t10c_kalshi_longtail(
                 kalshi_wave9_snap=kalshi_wave9_snap,
@@ -20354,10 +21153,14 @@ class BarbellShadowArena:
                     self._altcoin_vol_cache = (now_ts - 90.0, self._altcoin_vol_cache[1])
             except Exception:
                 self._altcoin_vol_cache = (now_ts - 90.0, self._altcoin_vol_cache[1])
-        if now_ts - self._rewards_cache[0] >= 600.0:
+        if (not self._is_track_paused("S3_IPO_ANCHORED_FIRST_PRICER")) and (now_ts - self._rewards_cache[0] >= 600.0):
             self._check_coop_stop(should_stop)
             self._rewards_cache = (now_ts, fetch_sampling_reward_pools())
-        if now_ts - self._disputed_cache[0] >= 1800.0:
+        _disputed_feed_active = not (
+            self._is_track_paused("S4A_DISPUTED_COMPLETE_SET_MERGE")
+            and self._is_track_paused("T3B_P4_PREMATURE_UMA_PANIC")
+        )
+        if _disputed_feed_active and (now_ts - self._disputed_cache[0] >= 1800.0):
             self._check_coop_stop(should_stop)
             try:
                 self._disputed_cache = (now_ts, fetch_gamma_disputed_markets())
@@ -20369,8 +21172,8 @@ class BarbellShadowArena:
                 self._ladder_cache = (now_ts, fetch_zero_fee_deadline_ladder_events(now_ts))
             except Exception:
                 pass
-        # PCL-056/PCL-057 Wave-3 cached read-only public feeds (`$0/mo`, swapless RAM-safe)
-        if now_ts - self._smart_money_cache[0] >= 900.0:
+        # PCL-056/PCL-057 Wave-3 cached read-only public feeds (`$0/mo`, swapless RAM-safe; PCL-116 orphan-gated)
+        if (not self._is_track_paused("T5A_SMART_MONEY_COHORT_FLOW")) and (now_ts - self._smart_money_cache[0] >= 900.0):
             self._check_coop_stop(should_stop)
             try:
                 _sm_new = fetch_smart_money_cohort_signals(now_ts)
@@ -20402,7 +21205,7 @@ class BarbellShadowArena:
                     self._kalshi_t5b_cache = (now_ts - 30.0, self._kalshi_t5b_cache[1])
             except Exception:
                 self._kalshi_t5b_cache = (now_ts - 30.0, self._kalshi_t5b_cache[1])
-        if now_ts - self._kalshi_t7c_cache[0] >= 60.0:
+        if (not self._is_track_paused("T7C_KALSHI_EXTENDED_PROPS_1H_AND_EU_SOCCER_ORACLE")) and (now_ts - self._kalshi_t7c_cache[0] >= 60.0):
             self._check_coop_stop(should_stop)
             try:
                 _kt7_new = fetch_kalshi_t7c_extended_oracle_snapshot(
@@ -20503,6 +21306,18 @@ class BarbellShadowArena:
                 raise
             except Exception:
                 self._pinnacle_cache = (now_ts - 90.0, self._pinnacle_cache[1])
+        if (not self._is_track_paused("T10B_PINNACLE_SOCCER_3WAY_AND_TOTAL_MAKER")) and (now_ts - self._pinnacle_soccer_cache[0] >= 180.0):
+            self._check_coop_stop(should_stop)
+            try:
+                _psoc_new = fetch_pinnacle_soccer_primary_snapshot(now_ts, prev_snap=self._pinnacle_soccer_cache[1])
+                if _psoc_new:
+                    self._pinnacle_soccer_cache = (now_ts, _psoc_new)
+                else:
+                    self._pinnacle_soccer_cache = (now_ts - 90.0, self._pinnacle_soccer_cache[1])
+            except BarbellStopRequested:
+                raise
+            except Exception:
+                self._pinnacle_soccer_cache = (now_ts - 90.0, self._pinnacle_soccer_cache[1])
         if (not self._is_track_paused("T10C_KALSHI_LONGTAIL_LOWFEE_ORACLE")) and (now_ts - self._kalshi_wave9_cache[0] >= 300.0):
             self._check_coop_stop(should_stop)
             try:
@@ -20543,7 +21358,7 @@ class BarbellShadowArena:
                 self._wave9_gamma_ev_cache = (now_ts - 300.0, self._wave9_gamma_ev_cache[1])
         wave9_gamma_events = self._wave9_gamma_ev_cache[1]
         wave9_toks: List[str] = []
-        for _wev_t in wave9_gamma_events[:24]:
+        for _wev_t in wave9_gamma_events[:40]:
             for _wm_t in (_wev_t.get("markets") or ())[:8]:
                 _wyt, _wnt = extract_yes_no_tokens(_wm_t)
                 if _wyt and _wnt:
@@ -20558,7 +21373,13 @@ class BarbellShadowArena:
                     self._prop_mkts_cache = (now_ts - 60.0, self._prop_mkts_cache[1])
             except Exception:
                 self._prop_mkts_cache = (now_ts - 60.0, self._prop_mkts_cache[1])
-        if now_ts - self._ornn_cache[0] >= 1800.0:
+        _ornn_feed_active = not (
+            self._is_track_paused("T5D_ORNN_ASIAN_AVG_COMPUTE")
+            and self._is_track_paused("T6C_ORNN_COMPUTE_LADDER_AND_TERM_RV")
+            and self._is_track_paused("R0_11_ORNN_COMPUTE_STRIKE_MONOTONICITY_BOX")
+            and self._is_track_paused("R0_27_ORNN_SETTLED_SUM_ARITHMETIC_FLOOR_LOCK")
+        )
+        if _ornn_feed_active and (now_ts - self._ornn_cache[0] >= 1800.0):
             self._check_coop_stop(should_stop)
             try:
                 _orn_new = fetch_ornn_index_snapshot()
@@ -20568,7 +21389,7 @@ class BarbellShadowArena:
                     self._ornn_cache = (now_ts - 1200.0, self._ornn_cache[1])
             except Exception:
                 self._ornn_cache = (now_ts - 1200.0, self._ornn_cache[1])
-        if now_ts - self._fed_futures_cache[0] >= 900.0:
+        if (not self._is_track_paused("T5E_FED_SOFR_AND_SUM_CONVOLUTION")) and (now_ts - self._fed_futures_cache[0] >= 900.0):
             self._check_coop_stop(should_stop)
             try:
                 _ff_new = fetch_yahoo_fed_funds_futures()
@@ -20578,7 +21399,12 @@ class BarbellShadowArena:
                     self._fed_futures_cache = (now_ts - 600.0, self._fed_futures_cache[1])
             except Exception:
                 self._fed_futures_cache = (now_ts - 600.0, self._fed_futures_cache[1])
-        if now_ts - self._usgs_cache[0] >= 600.0:
+        _quake_feed_active = not (
+            self._is_track_paused("T5F_MULTI_VERTICAL_ACCUMULATORS")
+            and self._is_track_paused("R0_10_EARTHQUAKE_COUNT_THRESHOLD_LADDER_BOX")
+            and self._is_track_paused("R0_28_USGS_REVIEWED_QUAKE_EXCEEDED_COUNT_LOCK")
+        )
+        if _quake_feed_active and (now_ts - self._usgs_cache[0] >= 600.0):
             self._check_coop_stop(should_stop)
             try:
                 _uq_new = fetch_usgs_earthquakes_snapshot(now_ts)
@@ -20588,13 +21414,13 @@ class BarbellShadowArena:
                     self._usgs_cache = (now_ts - 300.0, self._usgs_cache[1])
             except Exception:
                 self._usgs_cache = (now_ts - 300.0, self._usgs_cache[1])
-        if now_ts - self._quake_ev_cache[0] >= 600.0:
+        if _quake_feed_active and (now_ts - self._quake_ev_cache[0] >= 600.0):
             self._check_coop_stop(should_stop)
             try:
                 self._quake_ev_cache = (now_ts, fetch_gamma_earthquake_events(now_ts))
             except Exception:
                 pass
-        if now_ts - self._ornn_ev_cache[0] >= 600.0:
+        if _ornn_feed_active and (now_ts - self._ornn_ev_cache[0] >= 600.0):
             self._check_coop_stop(should_stop)
             try:
                 self._ornn_ev_cache = (now_ts, fetch_gamma_ornn_events(now_ts))
@@ -20632,7 +21458,11 @@ class BarbellShadowArena:
                     self._hit_barrier_ev_cache = (now_ts - 90.0, self._hit_barrier_ev_cache[1])
             except Exception:
                 pass
-        if now_ts - self._t7d_ev_cache[0] >= 300.0:
+        _t7d_feed_active = not (
+            self._is_track_paused("T7D_SURVIVAL_HAZARD_AND_FDV_SURFACE_RV")
+            and self._is_track_paused("R0_08_CUMULATIVE_DEADLINE_SURVIVAL_BOX")
+        )
+        if _t7d_feed_active and (now_ts - self._t7d_ev_cache[0] >= 300.0):
             self._check_coop_stop(should_stop)
             try:
                 _t7d_new = fetch_t7d_survival_and_fdv_events(now_ts, max_events=18)
@@ -20642,7 +21472,12 @@ class BarbellShadowArena:
                     self._t7d_ev_cache = (now_ts - 180.0, self._t7d_ev_cache[1])
             except Exception:
                 pass
-        if now_ts - self._t7e_ev_cache[0] >= 60.0:
+        _t7e_feed_active = not (
+            self._is_track_paused("T7E_CRYPTO_UPDOWN_INTRADAY_DRIFT_AND_PARTITION_RV")
+            and self._is_track_paused("R0_13_NEGRISK_EXHAUSTIVE_ALL_YES_COMPLETE_SET")
+            and self._is_track_paused("R0_14_NEGRISK_TWO_LEG_NO_MUTUAL_EXCLUSION_BOX")
+        )
+        if _t7e_feed_active and (now_ts - self._t7e_ev_cache[0] >= 60.0):
             self._check_coop_stop(should_stop)
             try:
                 _t7e_new = fetch_t7e_updown_and_crypto_partitions(now_ts, self._updown_open_bar_cache)
@@ -20725,7 +21560,12 @@ class BarbellShadowArena:
                         _merge_slim_mkts(crypto_ladder_markets, select_crypto_belly_and_ladder_markets(raw_evs, now_ts), 90)
                         _merge_slim_mkts(crypto_barrier_markets, select_crypto_midrange_barrier_markets(raw_evs, now_ts), 60)
                     elif role == "weather":
-                        weather_markets = select_us_weather_candidate_markets(raw_evs)
+                        _t11g_live_wx = not self._is_track_paused("T11G_WEATHER_CLI_VS_METAR_BASIS_ARBITRAGE")
+                        weather_markets = select_us_weather_candidate_markets(
+                            raw_evs,
+                            max_markets=(60 if _t11g_live_wx else 40),
+                            yes_px_band=((0.03, 0.85) if _t11g_live_wx else (0.03, 0.24)),
+                        )
                         global_weather_markets = select_global_weather_candidate_markets(raw_evs)
                         metar_weather_markets = select_metar_today_weather_markets(
                             raw_evs, now_ts, max_markets=75, station_tz_offsets=self._station_tz_offsets
@@ -20787,25 +21627,27 @@ class BarbellShadowArena:
                     if str(m.get("id")) not in seen_dm:
                         disputed_markets.append(m)
                         seen_dm.add(str(m.get("id")))
-        self._check_coop_stop(should_stop)
-        try:
-            dm_res = _http_json(
-                "https://gamma-api.polymarket.com/markets?active=true&closed=false&limit=45&order=updatedAt&ascending=false",
-                timeout=10.0,
-            )
-            if isinstance(dm_res, list):
-                for m in dm_res:
-                    if isinstance(m, dict) and str(m.get("umaResolutionStatus") or "").lower() == "disputed":
-                        if str(m.get("id")) not in seen_dm:
-                            disputed_markets.append(_slim_gamma_market(m))
-                            seen_dm.add(str(m.get("id")))
-            del dm_res
-        except Exception:
-            pass
+        if _disputed_feed_active:
+            self._check_coop_stop(should_stop)
+            try:
+                dm_res = _http_json(
+                    "https://gamma-api.polymarket.com/markets?active=true&closed=false&limit=45&order=updatedAt&ascending=false",
+                    timeout=10.0,
+                )
+                if isinstance(dm_res, list):
+                    for m in dm_res:
+                        if isinstance(m, dict) and str(m.get("umaResolutionStatus") or "").lower() == "disputed":
+                            if str(m.get("id")) not in seen_dm:
+                                disputed_markets.append(_slim_gamma_market(m))
+                                seen_dm.add(str(m.get("id")))
+                del dm_res
+            except Exception:
+                pass
 
         # Collect bounded token set for batch CLOB /books fetch (max 360 tokens -> low RAM & full vertical coverage)
         toks_needed: List[str] = []
-        for tr in self.state["tracks"].values():
+        shadow_open_toks: List[str] = []
+        for _tid_tk, tr in self.state["tracks"].items():
             for q in (tr.get("resting_quotes") or {}).values():
                 if q.get("token_id"):
                     toks_needed.append(str(q["token_id"]))
@@ -20814,6 +21656,13 @@ class BarbellShadowArena:
                         toks_needed.append(str(lg["token_id"]))
                 if isinstance(q.get("hedge_leg"), Mapping) and q["hedge_leg"].get("token_id"):
                     toks_needed.append(str(q["hedge_leg"]["token_id"]))
+            # PCL-116: Hydrate active/draining open shadow binary tokens (`<= 120`) for CLV & live-parity TP mirror
+            if len(shadow_open_toks) < 120:
+                for op in (tr.get("open_positions") or {}).values():
+                    if isinstance(op, Mapping) and op.get("token_id") and op.get("r0_structure") != "MULTI_LEG_BOX":
+                        shadow_open_toks.append(str(op["token_id"]))
+                        if len(shadow_open_toks) >= 120:
+                            break
 
         _disputed_active = not (
             self._is_track_paused("S4A_DISPUTED_COMPLETE_SET_MERGE")
@@ -20871,6 +21720,7 @@ class BarbellShadowArena:
         _us_wx_active = not (
             self._is_track_paused("T3A_HRRR_WEATHER_NO")
             and self._is_track_paused("T4H_KALSHI_ORACLE_LAG")
+            and self._is_track_paused("T11G_WEATHER_CLI_VS_METAR_BASIS_ARBITRAGE")
             and self._is_subengine_paused("KALSHI_WEATHER_0FEE_MAKER")
             and self._is_subengine_paused("KALSHI_WEATHER_ORACLE_MAKER")
             and self._is_subengine_paused("KALSHI_WEATHER_ORACLE_TAKER")
@@ -20996,14 +21846,16 @@ class BarbellShadowArena:
                 if yt and nt:
                     macro_toks.extend([yt, nt])
         alt_tree_toks: List[str] = []
+        _t7b_active = not self._is_track_paused("T7B_SPORTS_HALFTIME_AND_TEAM_TOTAL_TREE_RV")
         for ev_a in list(sports_tree_snap.get("alt_trees") or [])[:14]:
-            for m in list(ev_a.get("markets") or [])[:15] + list(ev_a.get("t7b_submarkets") or [])[:8]:
+            _ev_a_mkts = list(ev_a.get("markets") or [])[:15] + (list(ev_a.get("t7b_submarkets") or [])[:8] if _t7b_active else [])
+            for m in _ev_a_mkts:
                 yt, nt = extract_yes_no_tokens(m)
                 if yt and nt:
                     alt_tree_toks.extend([yt, nt])
         soccer_paired_events = list(self._soccer_paired_cache[1])
         # PCL-094 (`B3`): Breadth-first 3-pass token hydration so ALL 30 paired + `_ml_only` 3-way `ml_markets`
-        # (`<= 180` tokens) are hydrated ahead of submarkets (`T6A: missing_3way_books == 0` & full `T8C`/`R0_18` coverage).
+        # (`<= 180` tokens) are hydrated ahead of submarkets (`T6A: missing_3way_books == 0` & full `T8C`/`T10B`/`R0_18` coverage).
         soccer_tree_toks: List[str] = []
         for sp_ev in soccer_paired_events[:30]:
             for m in list(sp_ev.get("ml_markets") or [])[:3]:
@@ -21015,11 +21867,12 @@ class BarbellShadowArena:
                 yt, nt = extract_yes_no_tokens(m)
                 if yt and nt:
                     soccer_tree_toks.extend([yt, nt])
-        for sp_ev in soccer_paired_events[:30]:
-            for m in list(sp_ev.get("t7b_submarkets") or [])[:5]:
-                yt, nt = extract_yes_no_tokens(m)
-                if yt and nt:
-                    soccer_tree_toks.extend([yt, nt])
+        if _t7b_active:
+            for sp_ev in soccer_paired_events[:30]:
+                for m in list(sp_ev.get("t7b_submarkets") or [])[:5]:
+                    yt, nt = extract_yes_no_tokens(m)
+                    if yt and nt:
+                        soccer_tree_toks.extend([yt, nt])
         hit_barrier_events = list(self._hit_barrier_ev_cache[1])
         hit_bar_toks: List[str] = []
         for hb_ev in hit_barrier_events[:12]:
@@ -21216,9 +22069,10 @@ class BarbellShadowArena:
             list(_live_open_toks_cyc)
             + _live_pinned_pair_toks
             + toks_needed[:360]
+            + shadow_open_toks[:120]
             + sports_toks[:300]
             + crypto_toks[:120]
-            + weather_toks[:60]
+            + weather_toks[:80]
             + ladder_toks[:100]
             + global_wx_toks[:120]
             + eq_toks[:100]
@@ -21228,7 +22082,7 @@ class BarbellShadowArena:
             + tennis_toks[:128]
             + movie_toks[:80]
             + gaming_toks[:24]
-            + wave9_toks[:120]
+            + wave9_toks[:180]
             + crypto_lad_toks[:150]
             + crypto_bar_toks[:80]
             + eq_lad_toks[:70]
@@ -21236,16 +22090,16 @@ class BarbellShadowArena:
             + prop_toks[:180]
             + flb_toks[:120]
             + closing_toks[:70]
-            + ornn_toks[:100]
+            + (ornn_toks[:100] if _ornn_feed_active else [])
             + macro_toks[:90]
             + alt_tree_toks[:230]
             + soccer_tree_toks[:400]
             + hit_bar_toks[:160]
-            + t7d_toks[:160]
+            + (t7d_toks[:160] if _t7d_feed_active else [])
             + t7e_toks[:160]
             + partition_toks[:180]
-            + quake_toks[:40]
-            + sm_toks[:80]
+            + (quake_toks[:40] if _quake_feed_active else [])
+            + (sm_toks[:80] if not self._is_track_paused("T5A_SMART_MONEY_COHORT_FLOW") else [])
         ))[:2950]
 
         self._maybe_run_midcycle_fast_refresh(should_stop=should_stop, min_age_sec=35.0)
@@ -21316,6 +22170,7 @@ class BarbellShadowArena:
             "kalshi_w8_tsla": len(self._kalshi_wave8_cache[1].get("tsla_deliv") or []),
             "pinnacle_lines": sum(len(v) for v in self._pinnacle_cache[1].values()),
             "pinnacle_sports": sorted([k for k, v in self._pinnacle_cache[1].items() if v]),
+            "pinnacle_soccer_lines": len(self._pinnacle_soccer_cache[1]),
             "kalshi_w9_rows": sum(len(v) for v in self._kalshi_wave9_cache[1].values()),
             "iowa_cli_stations": len(self._iowa_cli_cache[1]),
             "wave9_gamma_events": len(wave9_gamma_events),
@@ -21349,16 +22204,17 @@ class BarbellShadowArena:
             "paused_subengines": sorted(self.paused_subengines),
         }
 
-        # Query CLOB `seconds_delay` for up to 5 live ESPN games (cached 15m per condition_id)
+        # Query CLOB `seconds_delay` for up to 5 live ESPN games (cached 15m per condition_id; skipped when S1 paused)
         clob_delays: Dict[str, float] = {}
         live_cids: List[str] = []
-        for g, ev in matched_pairs:
-            if g.get("game_state") != "LIVE":
-                continue
-            for m in (ev.get("markets") or [])[:2]:
-                cid = str(m.get("conditionId") or "")
-                if cid:
-                    live_cids.append(cid)
+        if not self._is_track_paused("S1_INPLAY_DELAY_MM"):
+            for g, ev in matched_pairs:
+                if g.get("game_state") != "LIVE":
+                    continue
+                for m in (ev.get("markets") or [])[:2]:
+                    cid = str(m.get("conditionId") or "")
+                    if cid:
+                        live_cids.append(cid)
         for cid in list(dict.fromkeys(live_cids))[:5]:
             self._check_coop_stop(should_stop)
             cached = self._delay_cache.get(cid)
@@ -21451,6 +22307,7 @@ class BarbellShadowArena:
             movie_events=movie_events,
             gaming_events=gaming_events,
             pinnacle_snap=self._pinnacle_cache[1],
+            pinnacle_soccer_rows=self._pinnacle_soccer_cache[1],
             kalshi_wave9_snap=self._kalshi_wave9_cache[1],
             iowa_cli_stats=self._iowa_cli_cache[1],
             wave9_gamma_events=wave9_gamma_events,

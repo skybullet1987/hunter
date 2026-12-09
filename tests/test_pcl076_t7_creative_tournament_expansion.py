@@ -277,7 +277,8 @@ class TestPCL076T7CreativeTournamentExpansion(unittest.TestCase):
             self.assertIn(tid, BARBELL_LIVE_ELIGIBLE_SPECS)
             self.assertIn(BARBELL_TRACK_TO_LIVE_SLEEVE[tid], GRADUATED_BARBELL_SLEEVES)
             self.assertIn(tid, SCORECARD_TRACK_SPECS)
-            self.assertNotIn(tid, PAUSED_LIVE_SHADOW_TRACKS)
+            # PCL-116 paused all 6 T7 tracks (T7A/T7B/T7C/T7E negative-EV/contaminated; T7D/T7F 0 fills in 239h)
+            self.assertIn(tid, PAUSED_LIVE_SHADOW_TRACKS)
             self.assertNotIn(tid, PROMOTED_LIVE_BARBELL_TRACKS)
 
         cfg = json.loads((REPO_ROOT / "config" / "polymarket_strategy_and_risk.json").read_text(encoding="utf-8"))
