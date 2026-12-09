@@ -103,6 +103,9 @@ _PRESERVED_ACT_RUNTIME_KEYS: Tuple[str, ...] = (
     "entry_inventory_source",
     "umaResolutionStatus",
     "uma_status",
+    "pending_redemption_tx_hash",
+    "pending_redemption_submitted_ts",
+    "resolution_block",
 )
 _SPORTS_SPREAD_STACK_RE = re.compile(
     r"\bspread\s*:\s*([A-Za-z0-9 .'\-&]+?)\s*\(([+-]?\d+(?:\.\d+)?)\)",
@@ -521,7 +524,10 @@ def _hydrate_graduated_state(
             if str(pk).startswith("GTRN_Q_") or str(pv.get("box_type") or "").upper() == "GRADUATED_TOURNAMENT":
                 mid = str(pv.get("market_id") or "").strip()
                 if mid and mid not in quotes:
-                    quotes[mid] = dict(pv)
+                    rec_q = dict(pv)
+                    if _sf(rec_q.get("first_quoted_ts"), 0.0) <= 0.0 and _sf(rec_q.get("quoted_ts"), 0.0) > 0.0:
+                        rec_q["first_quoted_ts"] = _sf(rec_q.get("quoted_ts"), 0.0)
+                    quotes[mid] = rec_q
 
     act = getattr(harvester, "active_positions", None)
     if isinstance(act, dict):
@@ -2315,6 +2321,21 @@ def compute_correlated_kelly_clip_usd(
     return round(nav * f_clamped, 2)
 
 
+def _extract_side_live_fair_prob_with_ts(
+    live_fair_probs_cat: Mapping[str, Any],
+    market_id: str,
+    track_id: str,
+    side: Any,
+) -> Tuple[Optional[float], bool, float]:
+    """Resolves fresh own-track fair probability mapped to `side` (`YES` or `NO`) plus its `ts`."""
+    fp_entry = _resolve_live_fair_prob_for_track(live_fair_probs_cat, market_id, track_id)
+    if fp_entry is None:
+        return None, False, 0.0
+    py_live, ets = fp_entry
+    side_u = str(side or "YES").strip().upper()
+    return (py_live if side_u == "YES" else (1.0 - py_live)), True, float(ets or 0.0)
+
+
 def _extract_side_live_fair_prob(
     live_fair_probs_cat: Mapping[str, Any],
     market_id: str,
@@ -2322,12 +2343,8 @@ def _extract_side_live_fair_prob(
     side: Any,
 ) -> Tuple[Optional[float], bool]:
     """Resolves fresh own-track fair probability mapped to position `side` (`YES` or `NO`)."""
-    fp_entry = _resolve_live_fair_prob_for_track(live_fair_probs_cat, market_id, track_id)
-    if fp_entry is None:
-        return None, False
-    py_live, _ = fp_entry
-    side_u = str(side or "YES").strip().upper()
-    return (py_live if side_u == "YES" else (1.0 - py_live)), True
+    p_side, fresh, _ = _extract_side_live_fair_prob_with_ts(live_fair_probs_cat, market_id, track_id, side)
+    return p_side, fresh
 
 
 def _extract_institutional_salvage_fair_prob(
@@ -3110,6 +3127,15 @@ def step_v14_graduated_tournament_orchestrator(
                 pos["expected_terminal_payout_usd"] = proceeds
                 pos["redemption_receivable_usd"] = proceeds
                 pos["resolved_winning_outcome"] = side
+                if pos.get("resolution_block") is None and ex is not None:
+                    _gcb = getattr(ex, "get_current_block_number", None)
+                    if callable(_gcb):
+                        try:
+                            _hb_p1 = _gcb()
+                            if isinstance(_hb_p1, int) and not isinstance(_hb_p1, bool) and _hb_p1 > 0:
+                                pos["resolution_block"] = max(0, int(_hb_p1) - 2500)
+                        except Exception:
+                            pass
                 if tx_red:
                     pos["pending_redemption_tx_hash"] = str(tx_red)
                     pos["pending_redemption_submitted_ts"] = now_f
@@ -4544,11 +4570,15 @@ def step_v14_graduated_tournament_orchestrator(
         ):
             qr_side = str(qr.get("side") or "YES").strip().upper()
             qr_lim = _sf(qr.get("limit_px"), 0.0)
+            if _sf(qr.get("first_quoted_ts"), 0.0) <= 0.0:
+                qr["first_quoted_ts"] = _sf(qr.get("quoted_ts"), now_f)
+                state_dirty = True
             min_edge_req = 0.015 if tid == "T2B_SPORTS_SHARP_ANCHOR" else MIN_LIVE_EDGE_NET
             _def_drop_m = 0.015 if tid == "T2B_SPORTS_SHARP_ANCHOR" else 0.020
             drop_lim = min(0.10, max(0.005, _sf(qr.get("cancel_on_mid_drop"), _def_drop_m)))
             _cand_fs = fresh_sigs_by_track_mid.get((tid, mid)) or fresh_sigs_by_mid.get(mid, ())
             _qr_q_ts = _sf(qr.get("quoted_ts"), 0.0)
+            _same_track_scored_ets = -1.0
             for _fs in _cand_fs:
                 _fs_side = str(_fs.get("side") or "").strip().upper()
                 _fs_tid = str(_fs.get("track_id") or "")
@@ -4604,7 +4634,9 @@ def step_v14_graduated_tournament_orchestrator(
                     _fs_py = _sf(_fs.get("model_p_yes_true"), _sf(_fs.get("p_model"), 0.0))
                     if _fs_py > 0.0:
                         _fs_pm = _fs_py if qr_side == "YES" else (1.0 - _fs_py)
-                if _fs_side == qr_side and _fs_pm > 0.0 and qr_lim > 0.0:
+                _same_tid_sig = (not _fs_tid) or (not tid) or (_fs_tid == tid)
+                if _fs_side == qr_side and _fs_pm > 0.0 and qr_lim > 0.0 and _same_tid_sig:
+                    _same_track_scored_ets = max(_same_track_scored_ets, _fs_ets if _fs_ets > 0.0 else now_f)
                     if (_fs_pm - qr_lim) < min_edge_req:
                         adverse_maker_cancel = True
                         _cancel_reason = "ADVERSE_EDGE_DECAY"
@@ -4612,6 +4644,29 @@ def step_v14_graduated_tournament_orchestrator(
                     _fs_lim = _sf(_fs.get("limit_px"), qr_lim)
                     if abs(_fs_lim - qr_lim) <= 0.01 + 1e-9:
                         _confirming_same_px = True
+            _q_fp_val: Optional[float] = None
+            _q_fp_fresh = False
+            _q_fp_ets = 0.0
+            _eff_q_min_edge = float(min_edge_req)
+            if tid != "T2B_SPORTS_SHARP_ANCHOR" and tid not in R0_TOURNAMENT_TRACK_SET:
+                _q_fp_val, _q_fp_fresh, _q_fp_ets = _extract_side_live_fair_prob_with_ts(_live_fair_probs_cat, mid, tid, qr_side)
+                if tid == "T3E_LIVE_METAR_WEATHER_LOCK" and _q_fp_val is not None and float(_q_fp_val) >= 0.985 - 1e-9:
+                    _eff_q_min_edge = 0.005
+                _fp_not_prequote = bool(_q_fp_ets <= 0.0 or _qr_q_ts <= 0.0 or _q_fp_ets >= (_qr_q_ts - 5.0))
+                _fp_beats_sig = bool(_same_track_scored_ets < 0.0 or (_q_fp_ets > 0.0 and _q_fp_ets > _same_track_scored_ets))
+                if (
+                    not adverse_maker_cancel
+                    and not _opp_complement_keep
+                    and qr_lim > 0.0
+                    and _q_fp_fresh
+                    and _q_fp_val is not None
+                    and 0.0 < float(_q_fp_val) < 1.0
+                    and _fp_not_prequote
+                    and _fp_beats_sig
+                    and (float(_q_fp_val) - qr_lim) < (_eff_q_min_edge - 1e-9)
+                ):
+                    adverse_maker_cancel = True
+                    _cancel_reason = "ADVERSE_EDGE_DECAY"
             if not adverse_maker_cancel and qr_lim > 0.0:
                 _q_ora_veto = _check_institutional_oracle_disagreement_veto(
                     _live_fair_probs_cat,
@@ -4624,6 +4679,8 @@ def step_v14_graduated_tournament_orchestrator(
                 if _q_ora_veto is not None:
                     adverse_maker_cancel = True
                     _cancel_reason = f"ADVERSE_ORACLE_DISAGREE:{_q_ora_veto[0]}"
+            _bk_q = None
+            _st_q = True
             if not adverse_maker_cancel and qr_lim > 0.0:
                 if _q_tok_p2:
                     _bk_q, _st_q = _get_norm_book(_q_tok_p2, qr.get("_override_book"))
@@ -4664,6 +4721,38 @@ def step_v14_graduated_tournament_orchestrator(
                                 _cancel_reason = f"BURIED_STALE_{int(_q_age_b)}S"
                         else:
                             qr.pop("buried_1tick_since_ts", None)
+            _q_book_top_ok = bool(
+                (not _st_q)
+                and _bk_q is not None
+                and _bk_q.best_bid is not None
+                and _bk_q.best_ask is not None
+                and qr_lim >= float(_bk_q.best_bid) - 1e-9
+                and qr_lim < float(_bk_q.best_ask) - 1e-9
+            )
+            _q_end_ts_p2 = _sf(qr.get("end_ts"), 0.0)
+            _q_first_ts_p2 = _sf(qr.get("first_quoted_ts"), 0.0) or _sf(qr.get("quoted_ts"), now_f)
+            _fp_renew_recent = bool(_q_fp_ets > 0.0 and (_qr_q_ts <= 0.0 or _q_fp_ets >= (_qr_q_ts - 30.0)))
+            if (
+                expired
+                and not adverse_maker_cancel
+                and not buried_maker_cancel
+                and not _confirming_same_px
+                and not _opp_complement_keep
+                and tid != "T2B_SPORTS_SHARP_ANCHOR"
+                and tid not in R0_TOURNAMENT_TRACK_SET
+                and _q_fp_fresh
+                and _fp_renew_recent
+                and _q_fp_val is not None
+                and 0.0 < float(_q_fp_val) < 1.0
+                and qr_lim > 0.0
+                and (float(_q_fp_val) - qr_lim) >= (_eff_q_min_edge - 1e-9)
+                and _q_book_top_ok
+                and (_q_end_ts_p2 <= 0.0 or (_q_end_ts_p2 - now_f) > 300.0)
+                and (now_f - _q_first_ts_p2) < 14400.0
+            ):
+                _confirming_same_px = True
+                qr["p_side_model"] = round(float(_q_fp_val), 6)
+                qr["edge_bps"] = round(max(0.0, (float(_q_fp_val) - qr_lim) * 10000.0), 1)
             if expired and (not adverse_maker_cancel) and (not buried_maker_cancel) and (_confirming_same_px or _opp_complement_keep):
                 qr["quoted_ts"] = now_f
                 expired = False
@@ -6850,6 +6939,7 @@ def step_v14_graduated_tournament_orchestrator(
                         "notional_usd": round(_eff_m_sh * _eff_m_px, 4),
                         "game_start_ts": gs_ts,
                         "end_ts": _sig_end_ts,
+                        "first_quoted_ts": now_f,
                         "quoted_ts": now_f,
                         "quote_ttl_sec": min(
                             900.0 if tid == "T2B_SPORTS_SHARP_ANCHOR" else 7200.0,

@@ -4854,6 +4854,7 @@ class PolymarketLiveExecutor:
     AUTOREDEEMER_ADDRESS = "0xa1200000d0002264c9a1698e001292d00e1b00af"
     AUTO_REDEEM_CTF_TOPIC0 = "0xb434294b5904213c83a167af0068ab82637c6fd4fac945e2abc74ed8d3f4d52a"
     AUTO_REDEEM_NEGRISK_TOPIC0 = "0x74a51ebefec30281ec6849b727ec7916f9b1a3e5e148d6771d98315215b38b96"
+    AUTO_REDEEM_PUSD_TOPIC0 = "0xeebddeddf4ae1ee54a48517af27958e7666d69c7ba2e3e7c2b0ff87ef5f4491e"
     V2_ADAPTER_REDEMPTION_TOPIC0 = "0x1daec0b1f629de29b749a189499f43104a80df46a9f34d9ccf73aa59b85fc0c0"
     NEG_RISK_WRAPPED_COLLATERAL = "0x3A3BD7bb9528E159577F7C2e685CC81A765002E2"
     DEPOSIT_WALLET_FACTORY = "0x00000000000Fb5C9ADea0298D729A0CB3823Cc07"
@@ -5122,18 +5123,47 @@ class PolymarketLiveExecutor:
         for u in (primary, "https://polygon-bor-rpc.publicnode.com", "https://polygon-rpc.com", "https://1rpc.io/matic"):
             if u and u not in rpcs:
                 rpcs.append(u)
+        now_ts = time.time()
+        cd_lock = self.__dict__.setdefault("_rpc_cooldown_lock", threading.Lock())
+        with cd_lock:
+            cd_map: Dict[str, float] = self.__dict__.setdefault("_rpc_cooldown_until", {})
+            for k, exp in list(cd_map.items()):
+                exp_f = float(exp or 0.0)
+                if exp_f <= now_ts or exp_f > now_ts + 300.0:
+                    cd_map.pop(k, None)
+            if len(cd_map) > 32:
+                cd_map.clear()
+            candidates = [u for u in rpcs if float(cd_map.get(u, 0.0) or 0.0) <= now_ts] or list(rpcs)
         session = getattr(self, "_sync_session", requests)
-        for rpc_url in rpcs:
+        for rpc_url in candidates:
             try:
                 resp = session.post(rpc_url, json={"jsonrpc": "2.0", "id": 1, "method": method, "params": params}, timeout=4.0)
-                if resp.status_code != 200:
+                st_code = int(getattr(resp, "status_code", 0) or 0)
+                if st_code != 200:
+                    if st_code in (401, 403):
+                        with cd_lock:
+                            cd_map[rpc_url] = now_ts + 300.0
+                    elif st_code == 429:
+                        with cd_lock:
+                            cd_map[rpc_url] = now_ts + 60.0
                     continue
                 body = resp.json()
                 if not isinstance(body, dict) or "error" in body:
+                    err = body.get("error") if isinstance(body, dict) else None
+                    err_code = err.get("code") if isinstance(err, dict) else None
+                    err_msg = str(err.get("message") or "").lower() if isinstance(err, dict) else ""
+                    if err_code == -32001 or "disabled" in err_msg or "usage limit" in err_msg or "apikey" in err_msg or "api key" in err_msg:
+                        with cd_lock:
+                            cd_map[rpc_url] = now_ts + 300.0
+                    elif "rate limit" in err_msg or "too many requests" in err_msg or ("quota" in err_msg and "exceed" in err_msg):
+                        with cd_lock:
+                            cd_map[rpc_url] = now_ts + 60.0
                     continue
                 res = body.get("result")
                 if res is None:
                     continue
+                with cd_lock:
+                    cd_map.pop(rpc_url, None)
                 return res
             except Exception as e:
                 logger.debug(f"RPC {method} via {rpc_url} failed: {e}")
@@ -5157,7 +5187,11 @@ class PolymarketLiveExecutor:
         nr_topic0 = self._neg_risk_payout_redemption_topic().lower()
         v2_topic0 = self.V2_ADAPTER_REDEMPTION_TOPIC0.lower()
         v2_addrs = {self.CTF_ADAPTER_V2_ADDRESS.lower(), self.NEG_RISK_ADAPTER_V2_ADDRESS.lower()}
-        ar_topics = {self.AUTO_REDEEM_CTF_TOPIC0.lower(), self.AUTO_REDEEM_NEGRISK_TOPIC0.lower()}
+        ar_topics = {
+            self.AUTO_REDEEM_CTF_TOPIC0.lower(),
+            self.AUTO_REDEEM_NEGRISK_TOPIC0.lower(),
+            self.AUTO_REDEEM_PUSD_TOPIC0.lower(),
+        }
         me = str(self.funder_address or "").lower().replace("0x", "").rjust(64, "0")
         cond = str(condition_id or "").lower().replace("0x", "").rjust(64, "0")
         seen_keys: set = set()
@@ -5240,7 +5274,11 @@ class PolymarketLiveExecutor:
         raw_logs: List[Dict[str, Any]] = []
         me_topic = "0x" + str(self.funder_address).lower().replace("0x", "").rjust(64, "0")
         cond_topic = "0x" + str(condition_id).lower().replace("0x", "").rjust(64, "0")
-        ar_topic0_or = [self.AUTO_REDEEM_CTF_TOPIC0, self.AUTO_REDEEM_NEGRISK_TOPIC0]
+        ar_topic0_or = [
+            self.AUTO_REDEEM_CTF_TOPIC0,
+            self.AUTO_REDEEM_NEGRISK_TOPIC0,
+            self.AUTO_REDEEM_PUSD_TOPIC0,
+        ]
         cursor = start
         while cursor <= head:
             end = min(head, cursor + chunk_span)

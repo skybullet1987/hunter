@@ -5613,16 +5613,26 @@ class PolymarketLiveHarvester:
         logger.info(f"✓ ON-CHAIN REDEMPTION VERIFIED: {trade_id} | tx={tx} | USDC=${attributed:.2f} | Net PnL=${net_pnl:+.2f}")
         return True
 
-    def poll_onchain_redemptions(self, force: bool = False) -> int:
+    def poll_onchain_redemptions(self, force: bool = False, *, respect_item_backoff: bool = False) -> int:
         """Periodically verifies redemptions for resolved winning receivables every 60s. Returns count settled."""
         red_lock = self.__dict__.setdefault("_redemption_poll_lock", threading.Lock())
         if not red_lock.acquire(blocking=bool(force)):
             return 0
+        _did_poll_run = False
         try:
             now = time.time()
             if not force and (now - self._last_redemption_poll) < REDEMPTION_POLL_INTERVAL_S:
                 return 0
+            _did_poll_run = True
             self._last_redemption_poll = now
+            backoff_map: Dict[str, float] = self.__dict__.setdefault("_redemption_backoff_until", {})
+            for _bk, _bv in list(backoff_map.items()):
+                _bf = float(_bv or 0.0)
+                if _bf <= now or _bf > now + 60.0:
+                    backoff_map.pop(_bk, None)
+            if len(backoff_map) > 256:
+                backoff_map.clear()
+            _use_item_backoff = (not force) or bool(respect_item_backoff)
             settled = 0
             submitted_tx_by_cond: Dict[str, str] = {}
             if not self.dry_run:
@@ -5633,6 +5643,14 @@ class PolymarketLiveHarvester:
                 ap_snap = [(tid, dict(pos)) for tid, pos in self.active_positions.items() if isinstance(pos, dict)]
             for tid, pos in ap_snap:
                 if position_is_settlement_receivable(pos) and float(pos.get("winning_shares_held", 0.0) or 0.0) > 0.0:
+                    _pend_tx_snap = str(pos.get("pending_redemption_tx_hash") or "").strip()
+                    _now_item = time.time()
+                    _item_exp = float(backoff_map.get(tid, 0.0) or 0.0)
+                    if _item_exp > _now_item + 60.0:
+                        backoff_map.pop(tid, None)
+                        _item_exp = 0.0
+                    if _use_item_backoff and not _pend_tx_snap and _now_item < _item_exp:
+                        continue
                     try:
                         m_id_str = str(pos.get("market_id") or "")
                         if not self.dry_run and m_id_str.isdigit() and int(m_id_str) >= 100000:
@@ -5704,8 +5722,33 @@ class PolymarketLiveHarvester:
                                 if live_pos is not None:
                                     live_pos["pending_redemption_tx_hash"] = str(sub_tx)
                                     live_pos["pending_redemption_submitted_ts"] = now
-                        if self.confirm_onchain_redemption(tid, tx_hash=sub_tx or pos.get("pending_redemption_tx_hash")):
+                        _eff_pend_tx = sub_tx or pos.get("pending_redemption_tx_hash")
+                        _eff_pend_ts = now if sub_tx else float(pos.get("pending_redemption_submitted_ts", 0.0) or 0.0)
+                        if (not sub_tx) and _eff_pend_tx and _eff_pend_ts <= 0.0:
+                            with st_lock:
+                                live_pos = self.active_positions.get(tid)
+                                if live_pos is not None:
+                                    live_pos["pending_redemption_submitted_ts"] = now
+                            _eff_pend_ts = now
+                        if self.confirm_onchain_redemption(tid, tx_hash=_eff_pend_tx):
+                            backoff_map.pop(tid, None)
                             settled += 1
+                        elif not sub_tx:
+                            _now_post = time.time()
+                            if _eff_pend_tx and _eff_pend_ts > 0.0 and (_now_post - _eff_pend_ts) >= 180.0:
+                                logger.warning(f"[REDEMPTION] Clearing stale pending tx {str(_eff_pend_tx)[:14]} for {tid} after {int(_now_post - _eff_pend_ts)}s to allow log/balance re-scan.")
+                                with st_lock:
+                                    live_pos = self.active_positions.get(tid)
+                                    if live_pos is not None:
+                                        live_pos.pop("pending_redemption_tx_hash", None)
+                                        live_pos.pop("pending_redemption_submitted_ts", None)
+                                    _gt_open = self.__dict__.get("_grad_tourn_open_positions")
+                                    if isinstance(_gt_open, dict) and m_id_str and isinstance(_gt_open.get(m_id_str), dict):
+                                        _gt_open[m_id_str].pop("pending_redemption_tx_hash", None)
+                                        _gt_open[m_id_str].pop("pending_redemption_submitted_ts", None)
+                                backoff_map[tid] = _now_post + 60.0
+                            elif not _eff_pend_tx:
+                                backoff_map[tid] = _now_post + 60.0
                     except Exception as e:
                         logger.error(f"[REDEMPTION] Verification error for {tid}: {e}")
             _auto_wrap_on = bool(
@@ -5756,6 +5799,8 @@ class PolymarketLiveHarvester:
                     pass
             return settled
         finally:
+            if _did_poll_run:
+                self._last_redemption_poll = time.time()
             red_lock.release()
 
     def get_condition_id(self, market_id: str) -> Optional[str]:
@@ -13781,10 +13826,19 @@ class PolymarketLiveHarvester:
         # 1b. Verified on-chain redemption receipts for resolved winning receivables
         if not self.dry_run:
             try:
-                _force_red = (
-                    any(position_is_settlement_receivable(p) for p in list(self.active_positions.values()))
-                    and (time.time() - float(getattr(self, "_last_redemption_poll", 0.0) or 0.0)) >= 2.5
-                )
+                _now_red = time.time()
+                _elapsed_red = _now_red - float(getattr(self, "_last_redemption_poll", 0.0) or 0.0)
+                _has_tx_red = False
+                for _rp in list(self.active_positions.values()):
+                    if not position_is_settlement_receivable(_rp) or float(_rp.get("winning_shares_held", 0.0) or 0.0) <= 0.0:
+                        continue
+                    if not _rp.get("pending_redemption_tx_hash"):
+                        continue
+                    _pt_ts = float(_rp.get("pending_redemption_submitted_ts", 0.0) or 0.0)
+                    if _pt_ts > 0.0 and 0.0 <= (_now_red - _pt_ts) <= 120.0:
+                        _has_tx_red = True
+                        break
+                _force_red = bool(_has_tx_red and _elapsed_red >= 5.0)
                 _is_live_unmocked_red = (
                     "poll_onchain_redemptions" not in getattr(self, "__dict__", {})
                     and getattr(getattr(self.executor, "client", None), "_mock_children", None) is None
@@ -13796,7 +13850,7 @@ class PolymarketLiveHarvester:
 
                         async def _run_redemption_bg(force_flag: bool = _force_red) -> None:
                             try:
-                                await asyncio.to_thread(self.poll_onchain_redemptions, force_flag)
+                                await asyncio.to_thread(self.poll_onchain_redemptions, force_flag, respect_item_backoff=True)
                             except Exception as _red_bg_exc:
                                 logger.error(f"[REDEMPTION] Background poll error: {_red_bg_exc}")
                             finally:
