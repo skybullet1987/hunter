@@ -9570,10 +9570,10 @@ class BarbellShadowArena:
         if not mid or mid in FROZEN_KMIA_MARKET_IDS:
             return False
         yt, nt = extract_yes_no_tokens(m)
-        if not yt or not nt or nt not in books:
-            return False
-        nb = books[nt]
+        _has_no_book = bool(yt and nt and nt in books)
+        nb = books[nt] if _has_no_book else None
         vol = sf(m.get("volumeNum", m.get("volume")))
+        _open_fp_only_2c_hit = False
 
         # Deribit IV crypto barrier/strike/bucket check
         parsed_rng = parse_crypto_range_question(q)
@@ -9589,7 +9589,13 @@ class BarbellShadowArena:
                 iv_strike = strike
             ds = deribit_snap.get(asset)
             tte_d = (parse_iso_ts(m.get("endDate")) - now_ts) / 86400.0
-            if ds and 0.5 <= tte_d <= 14.0:
+            _live_open_mids_2c, _ = self._load_live_open_market_and_token_ids()
+            _is_live_open_2c = bool(mid in _live_open_mids_2c)
+            # PCL-118: Keep T2C own-track fair probs refreshed inside T-12h (`0.005 <= tte_d < 0.5`)
+            # or when L2 books temporarily drop out strictly for held live positions (0 sub-12h entries).
+            _open_fp_only_2c = bool(_is_live_open_2c and (0.005 <= tte_d <= 14.0) and (tte_d < 0.5 or not _has_no_book))
+            _open_fp_only_2c_hit = _open_fp_only_2c
+            if ds and ((_has_no_book and 0.5 <= tte_d <= 14.0) or _open_fp_only_2c):
                 iv = lookup_deribit_iv(ds, iv_strike, tte_d)
                 if iv is not None:
                     _spot_2c = sf(ds.get("spot"))
@@ -9602,42 +9608,13 @@ class BarbellShadowArena:
                         direction=direction,
                         is_expiry_digital=is_exp,
                     )
-                    if _p_yes_2c is not None:
+                    if _p_yes_2c is not None and str(m.get("umaResolutionStatus") or "").strip().lower() != "disputed":
                         self._record_live_fair_prob(mid, _p_yes_2c, now_ts, "T2C_DERIBIT_IV_AND_MACRO_LADDERS")
-                    fkey = f"CRYPTO:{asset}"
-                    headroom = max(0.0, self.nav_usd * 0.15 - self._factor_exposure_usd(fkey))
-                    _iv_end_ts = parse_iso_ts(m.get("endDate"))
-                    c_iv = evaluate_t2c_deribit_iv_crypto_no(
-                        market_id=mid,
-                        asset=asset,
-                        question=q,
-                        spot=sf(ds.get("spot")),
-                        strike=strike,
-                        iv_annual=iv,
-                        tte_days=tte_d,
-                        direction=direction,
-                        is_expiry_digital=is_exp,
-                        no_book=nb,
-                        volume_usd=vol,
-                        fees_enabled=m.get("feesEnabled"),
-                        fee_type=m.get("feeType"),
-                        nav_usd=self.nav_usd,
-                        factor_headroom_usd=headroom,
-                        strike_hi=strike_hi,
-                        expiry_date_tag=str(m.get("endDate") or "")[:10],
-                    )
-                    if c_iv:
-                        self._bump_track_diag("T2C", "passed")
-                        self._open_shadow_position(
-                            "T2C_DERIBIT_IV_AND_MACRO_LADDERS", f"2C_IV_{mid}", c_iv, nt, nb.midpoint, now_ts
-                        )
-                    else:
-                        self._bump_track_diag("T2C", self._classify_ge88c_reject(nb, vol, 5000.0))
-                    # PCL-048 [P1-4]: Decouple live graduated signal emission from shadow virtual factor cap
-                    # and re-emit while edge holds (Harvester deduplicates via seen_sigs / active positions).
-                    c_iv_live = c_iv
-                    if c_iv_live is None and headroom < (self.nav_usd * 0.05):
-                        c_iv_live = evaluate_t2c_deribit_iv_crypto_no(
+                    if (not _open_fp_only_2c) and nb is not None:
+                        fkey = f"CRYPTO:{asset}"
+                        headroom = max(0.0, self.nav_usd * 0.15 - self._factor_exposure_usd(fkey))
+                        _iv_end_ts = parse_iso_ts(m.get("endDate"))
+                        c_iv = evaluate_t2c_deribit_iv_crypto_no(
                             market_id=mid,
                             asset=asset,
                             question=q,
@@ -9652,45 +9629,75 @@ class BarbellShadowArena:
                             fees_enabled=m.get("feesEnabled"),
                             fee_type=m.get("feeType"),
                             nav_usd=self.nav_usd,
-                            factor_headroom_usd=None,
+                            factor_headroom_usd=headroom,
                             strike_hi=strike_hi,
                             expiry_date_tag=str(m.get("endDate") or "")[:10],
                         )
-                    if c_iv_live:
-                        _t2c_rate, _t2c_exp, _, _ = resolve_canonical_fee_params(
-                            fees_enabled=m.get("feesEnabled"), fee_type=m.get("feeType"), category="crypto"
-                        )
-                        self._emit_live_graduated_signal(
-                            "T2C_DERIBIT_IV_AND_MACRO_LADDERS",
-                            {
-                                "signal_id": f"BB_T2C_IV_{mid}_NO_{int(now_ts // 120)}",
-                                "market_id": mid,
-                                "condition_id": str(m.get("conditionId") or ""),
-                                "event_id": eid,
-                                "cluster_id": str(c_iv_live.get("cluster_id") or fkey),
-                                "factor_key": fkey,
-                                "question": q[:140],
-                                "side": "NO",
-                                "token_id": nt,
-                                "neg_risk": bool(m.get("negRisk", False)),
-                                "order_version": _infer_signal_order_version(m),
-                                "uma_status": str(m.get("umaResolutionStatus") or ""),
-                                "execution_mode": "TAKER",
-                                "limit_px": sf(c_iv_live.get("entry_px")),
-                                "p_side_model": sf(c_iv_live.get("p_model")),
-                                "edge_bps": sf(c_iv_live.get("edge_bps")),
-                                "tte_days": round(tte_d, 2),
-                                "end_ts": round(_iv_end_ts, 3),
-                                "fee_rate": _t2c_rate,
-                                "fee_exponent": _t2c_exp,
-                                "suggested_notional_usd": sf(c_iv_live.get("notional_usd"), 10.0),
-                            },
-                            now_ts,
-                        )
+                        if c_iv:
+                            self._bump_track_diag("T2C", "passed")
+                            self._open_shadow_position(
+                                "T2C_DERIBIT_IV_AND_MACRO_LADDERS", f"2C_IV_{mid}", c_iv, nt, nb.midpoint, now_ts
+                            )
+                        else:
+                            self._bump_track_diag("T2C", self._classify_ge88c_reject(nb, vol, 5000.0))
+                        # PCL-048 [P1-4]: Decouple live graduated signal emission from shadow virtual factor cap
+                        # and re-emit while edge holds (Harvester deduplicates via seen_sigs / active positions).
+                        c_iv_live = c_iv
+                        if c_iv_live is None and headroom < (self.nav_usd * 0.05):
+                            c_iv_live = evaluate_t2c_deribit_iv_crypto_no(
+                                market_id=mid,
+                                asset=asset,
+                                question=q,
+                                spot=sf(ds.get("spot")),
+                                strike=strike,
+                                iv_annual=iv,
+                                tte_days=tte_d,
+                                direction=direction,
+                                is_expiry_digital=is_exp,
+                                no_book=nb,
+                                volume_usd=vol,
+                                fees_enabled=m.get("feesEnabled"),
+                                fee_type=m.get("feeType"),
+                                nav_usd=self.nav_usd,
+                                factor_headroom_usd=None,
+                                strike_hi=strike_hi,
+                                expiry_date_tag=str(m.get("endDate") or "")[:10],
+                            )
+                        if c_iv_live:
+                            _t2c_rate, _t2c_exp, _, _ = resolve_canonical_fee_params(
+                                fees_enabled=m.get("feesEnabled"), fee_type=m.get("feeType"), category="crypto"
+                            )
+                            self._emit_live_graduated_signal(
+                                "T2C_DERIBIT_IV_AND_MACRO_LADDERS",
+                                {
+                                    "signal_id": f"BB_T2C_IV_{mid}_NO_{int(now_ts // 120)}",
+                                    "market_id": mid,
+                                    "condition_id": str(m.get("conditionId") or ""),
+                                    "event_id": eid,
+                                    "cluster_id": str(c_iv_live.get("cluster_id") or fkey),
+                                    "factor_key": fkey,
+                                    "question": q[:140],
+                                    "side": "NO",
+                                    "token_id": nt,
+                                    "neg_risk": bool(m.get("negRisk", False)),
+                                    "order_version": _infer_signal_order_version(m),
+                                    "uma_status": str(m.get("umaResolutionStatus") or ""),
+                                    "execution_mode": "TAKER",
+                                    "limit_px": sf(c_iv_live.get("entry_px")),
+                                    "p_side_model": sf(c_iv_live.get("p_model")),
+                                    "edge_bps": sf(c_iv_live.get("edge_bps")),
+                                    "tte_days": round(tte_d, 2),
+                                    "end_ts": round(_iv_end_ts, 3),
+                                    "fee_rate": _t2c_rate,
+                                    "fee_exponent": _t2c_exp,
+                                    "suggested_notional_usd": sf(c_iv_live.get("notional_usd"), 10.0),
+                                },
+                                now_ts,
+                            )
 
         # HRRR 3km weather narrow-bracket BUY NO (daily MAX only: `lowest temperature` markets excluded)
         ql = q.lower()
-        if (not self._is_track_paused("T3A_HRRR_WEATHER_NO")) and ("temperature" in ql or "°f" in ql or "°c" in ql) and "lowest" not in ql and "low temperature" not in ql:
+        if _has_no_book and nb is not None and (not self._is_track_paused("T3A_HRRR_WEATHER_NO")) and ("temperature" in ql or "°f" in ql or "°c" in ql) and "lowest" not in ql and "low temperature" not in ql:
             for icao, (_, _, aliases) in HRRR_US_STATIONS.items():
                 if any(al in ql for al in aliases):
                     d_map = hrrr_max_c.get(icao) or {}
@@ -9721,7 +9728,7 @@ class BarbellShadowArena:
                                 "T3A_HRRR_WEATHER_NO", f"3A_{mid}", c_wx, nt, nb.midpoint, now_ts
                             )
                     break
-        return True
+        return bool(_has_no_book or _open_fp_only_2c_hit)
 
     def _eval_t2c_ladder_event(
         self,
@@ -9987,13 +9994,17 @@ class BarbellShadowArena:
         if not isinstance(es, Mapping):
             return
         yt, nt = extract_yes_no_tokens(m)
-        if not yt or not nt or nt not in books:
-            return
         end_ts = parse_iso_ts(m.get("endDate"))
         tte_d = (end_ts - now_ts) / 86400.0
-        if not (0.5 <= tte_d <= 14.0):
-            return
-        nb = books[nt]
+        _live_open_mids_2e, _ = self._load_live_open_market_and_token_ids()
+        _is_live_open_2e = bool(mid in _live_open_mids_2e)
+        _has_no_book_2e = bool(yt and nt and nt in books)
+        # PCL-118: Keep T2E own-track fair probs refreshed inside T-12h (`0.005 <= tte_d < 0.5`)
+        # or when L2 books temporarily drop out strictly for held live positions (0 sub-12h entries).
+        _open_fp_only_2e = bool(_is_live_open_2e and (0.005 <= tte_d <= 14.0) and (tte_d < 0.5 or not _has_no_book_2e))
+        if not _open_fp_only_2e:
+            if not _has_no_book_2e or not (0.5 <= tte_d <= 14.0):
+                return
         vol_usd = sf(m.get("volumeNum", m.get("volume")))
         _spot_2e = sf(es.get("spot"))
         _vol_2e = sf(es.get("vol_annual"))
@@ -10007,8 +10018,11 @@ class BarbellShadowArena:
             is_expiry_digital=is_exp,
             vol_safety_mult=1.10,
         )
-        if _p_yes_2e is not None:
+        if _p_yes_2e is not None and str(m.get("umaResolutionStatus") or "").strip().lower() != "disputed":
             self._record_live_fair_prob(mid, _p_yes_2e, now_ts, "T2E_EQUITY_COMMODITY_IV_NO")
+        if _open_fp_only_2e or not _has_no_book_2e:
+            return
+        nb = books[nt]
         fkey = f"EQ:{ticker}"
         headroom = max(0.0, self.nav_usd * 0.15 - self._factor_exposure_usd(fkey))
         c_eq = evaluate_t2e_equity_commodity_iv_no(
