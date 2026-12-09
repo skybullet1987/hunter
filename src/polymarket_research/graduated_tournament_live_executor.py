@@ -43,6 +43,7 @@ from __future__ import annotations
 import asyncio
 from collections import OrderedDict
 from collections.abc import Mapping, Sequence
+import contextlib
 from datetime import datetime, timezone
 import json
 import logging
@@ -506,6 +507,46 @@ def _fetch_gamma_market_meta(market_id: str, timeout: float = 5.0) -> Optional[D
         return None
 
 
+def _get_harvester_state_lock(harvester: Any) -> Any:
+    st_lock = getattr(harvester, "_state_save_lock", None)
+    if st_lock is not None:
+        return st_lock
+    cp = getattr(harvester, "control_plane", None)
+    return getattr(cp, "state_lock", None) if cp is not None else None
+
+
+def _collect_finalized_graduated_slot_ids(harvester: Any) -> set[str]:
+    """Returns slot_ids already definitively closed/redeemed so stale RAM mirrors never resurrect them."""
+    finalized: set[str] = set()
+    if harvester is None:
+        return finalized
+    tomb = getattr(harvester, "__dict__", {}).get("_grad_tourn_closed_sids")
+    if isinstance(tomb, (dict, set, list, tuple)):
+        for sid_t in tomb:
+            s_val = str(sid_t or "").strip()
+            if s_val:
+                finalized.add(s_val)
+    r_hashes = {str(h) for h in (getattr(harvester, "redeemed_tx_hashes", None) or ()) if h}
+    for h in r_hashes:
+        if h.startswith("EXTERNAL_REDEMPTION_"):
+            s_ext = h[len("EXTERNAL_REDEMPTION_"):].strip()
+            if s_ext:
+                finalized.add(s_ext)
+    for cp in (getattr(harvester, "closed_positions", None) or ()):
+        if not isinstance(cp, Mapping):
+            continue
+        tid_c = str(cp.get("trade_id") or "").strip()
+        if not tid_c:
+            continue
+        st_c = str(cp.get("status") or "").strip().upper()
+        cr_c = str(cp.get("close_reason") or "").strip().upper()
+        if st_c == "SETTLED" and cr_c in {"ONCHAIN_REDEMPTION_CONFIRMED", "MARKET_RESOLVED_LOSS"}:
+            r_tx = str(cp.get("redemption_tx_hash") or "").strip()
+            if cr_c == "MARKET_RESOLVED_LOSS" or not r_hashes or (r_tx and r_tx in r_hashes):
+                finalized.add(tid_c)
+    return finalized
+
+
 def _hydrate_graduated_state(
     harvester: Any,
     quotes: Dict[str, Dict[str, Any]],
@@ -531,19 +572,26 @@ def _hydrate_graduated_state(
 
     act = getattr(harvester, "active_positions", None)
     if isinstance(act, dict):
-        for ak, av in list(act.items()):
-            if not isinstance(av, Mapping):
-                continue
-            if (
-                str(av.get("box_type") or "").upper() == "GRADUATED_TOURNAMENT"
-                or str(ak).startswith("GTRN_S2NR3_")
-                or str(av.get("track_id") or "") == "S2_NEGRISK_PRESPLIT_YES"
-            ):
-                mid = str(av.get("market_id") or "").strip()
-                if mid and mid not in positions:
-                    rec = dict(av)
-                    rec.setdefault("slot_id", str(ak))
-                    positions[mid] = rec
+        st_lock = _get_harvester_state_lock(harvester)
+        with (st_lock if st_lock is not None else contextlib.nullcontext()):
+            finalized_sids = _collect_finalized_graduated_slot_ids(harvester)
+            for ak, av in list(act.items()):
+                if not isinstance(av, Mapping):
+                    continue
+                if (
+                    str(av.get("box_type") or "").upper() == "GRADUATED_TOURNAMENT"
+                    or str(ak).startswith("GTRN_S2NR3_")
+                    or str(av.get("track_id") or "") == "S2_NEGRISK_PRESPLIT_YES"
+                ):
+                    if str(ak) in finalized_sids:
+                        if str(av.get("status") or "").strip().upper() == "AWAITING_REDEMPTION":
+                            act.pop(ak, None)
+                        continue
+                    mid = str(av.get("market_id") or "").strip()
+                    if mid and mid not in positions:
+                        rec = dict(av)
+                        rec.setdefault("slot_id", str(ak))
+                        positions[mid] = rec
 
 
 def _sync_graduated_state_mirrors(
@@ -586,107 +634,115 @@ def _sync_graduated_state_mirrors(
 
     act = getattr(harvester, "active_positions", None)
     if isinstance(act, dict):
-        wanted_p: set[str] = set()
-        for mid, pr in positions.items():
-            sid = str(pr.get("slot_id") or f"GTRN_{mid}")
-            wanted_p.add(sid)
-            _sh_m = round(_sf(pr.get("shares"), _sf(pr.get("remaining_shares"), _sf(pr.get("entry_shares")))), 4)
-            _epx_m = round(_sf(pr.get("entry_px"), _sf(pr.get("entry_price"))), 4)
-            _cost_m = round(_sf(pr.get("cost_usd"), _sf(pr.get("notional_usd"), _sh_m * _epx_m)), 4)
-            _efa_m = str(pr.get("entry_fee_asset") or "").strip().upper()
-            _ef_cash_m = round(_sf(pr.get("entry_fee_cash_usd"), 0.0), 6)
-            _fee_m = round(_sf(pr.get("fee_usd"), _ef_cash_m), 6)
-            if _efa_m == "PUSD" and _ef_cash_m > 0.0:
-                _not_m = round(_sf(pr.get("raw_notional_usd"), max(0.0, _cost_m - _ef_cash_m)), 4)
-            else:
-                _not_m = round(_sf(pr.get("raw_notional_usd"), _cost_m), 4)
-            _side_m = str(pr.get("side") or pr.get("target_token") or "YES").strip().upper()
-            _st_m = str(pr.get("status") or "POSITION_CONFIRMED").strip().upper()
-            _prev_act_rec = act.get(sid)
-            _prev_inv_rec = bool(isinstance(_prev_act_rec, Mapping) and _prev_act_rec.get("inventory_reconciled"))
-            _prev_conf = bool(
-                isinstance(_prev_act_rec, Mapping)
-                and str(_prev_act_rec.get("status") or "").strip().upper() == "POSITION_CONFIRMED"
-            )
-            if _st_m == "MATCHED_PENDING_SETTLEMENT":
-                _ets_m = _sf(pr.get("entry_ts"), 0.0)
-                _dry_h = bool(getattr(harvester, "dry_run", False))
-                if (
-                    _dry_h
-                    or _prev_inv_rec
-                    or _prev_conf
-                    or (_ets_m > 0.0 and (now_f - _ets_m) >= GTRN_TAKER_SETTLEMENT_GRACE_SEC)
-                ):
-                    _st_m = "POSITION_CONFIRMED"
-                    promoted_any = True
-                    if isinstance(pr, dict):
-                        pr["status"] = "POSITION_CONFIRMED"
-                        if _prev_inv_rec:
-                            pr["inventory_reconciled"] = True
-            _ex_st_m = str(
-                pr.get("exit_order_status") or ("AWAITING_REDEMPTION" if _st_m == "AWAITING_REDEMPTION" else "")
-            ).strip().upper()
-            _exp_m = _sf(pr.get("end_ts"), _sf(pr.get("candle_expiry_ts"), _sf(pr.get("expiry_ts"), 0.0)))
-            _mir = {
-                **dict(pr),
-                "trade_id": sid,
-                "slot_id": sid,
-                "box_type": "GRADUATED_TOURNAMENT",
-                "status": _st_m,
-                "sleeve": str(pr.get("live_sleeve") or ""),
-                "sleeve_source": str(pr.get("live_sleeve") or ""),
-                "target_token": _side_m,
-                "side": _side_m,
-                "shares": _sh_m,
-                "entry_shares": _sh_m,
-                "remaining_shares": _sh_m,
-                "entry_px": _epx_m,
-                "entry_price": _epx_m,
-                "cost_usd": _cost_m,
-                "notional_usd": _not_m,
-                "cost_basis_usd": _cost_m,
-                "remaining_cost_basis": _cost_m,
-                "collateral_usd": _cost_m,
-                "best_bid": round(_sf(pr.get("best_bid"), _epx_m), 4),
-                "candle_expiry_ts": _exp_m,
-                "hold_to_maturity_lock": True,
-                "last_updated_ts": now_f,
-            }
-            if _ex_st_m:
-                _mir["exit_order_status"] = _ex_st_m
-            if _efa_m:
-                _mir["entry_fee_asset"] = _efa_m
-            if "fee_usd" in pr or _fee_m > 0.0:
-                _mir["fee_usd"] = _fee_m
-            if "fee_rate_applied" in pr and pr.get("fee_rate_applied") is not None:
-                _mir["fee_rate_applied"] = round(_sf(pr.get("fee_rate_applied"), 0.0), 6)
-            if "fee_exponent_applied" in pr and pr.get("fee_exponent_applied") is not None:
-                _mir["fee_exponent_applied"] = round(_sf(pr.get("fee_exponent_applied"), 1.0), 4)
-            if "entry_fee_cash_usd" in pr or _ef_cash_m > 0.0 or _efa_m in {"PUSD", "SHARES", "USDC"}:
-                _mir["entry_fee_cash_usd"] = _ef_cash_m
-            if pr.get("order_version") is not None:
-                _mir["order_version"] = int(pr["order_version"])
-            # PCL-079: Preserve harvester-managed RPC throttle & on-chain reconciliation timestamps
-            # so mirroring doesn't reset `_last_htm_prereed_chk` to 0.0 every cycle (12x RPC/CPU cut).
-            # Take `max()` on monotonic `_last_*` clocks in case `pr` carried an older hydrated timestamp.
-            if isinstance(_prev_act_rec, Mapping):
-                for _rk in _PRESERVED_ACT_RUNTIME_KEYS:
-                    if _rk not in _prev_act_rec:
-                        continue
-                    if _rk.startswith("_last_"):
-                        _mir[_rk] = max(_sf(_mir.get(_rk), 0.0), _sf(_prev_act_rec.get(_rk), 0.0))
-                    elif _rk in {"_pre_redeemed_onchain", "inventory_reconciled"}:
-                        _mir[_rk] = bool(_mir.get(_rk)) or bool(_prev_act_rec.get(_rk))
-                    elif _rk not in _mir:
-                        _mir[_rk] = _prev_act_rec[_rk]
-            act[sid] = _mir
-        for stale_p in [
-            k for k, v in list(act.items())
-            if isinstance(v, Mapping)
-            and str(v.get("box_type") or "").upper() == "GRADUATED_TOURNAMENT"
-            and k not in wanted_p
-        ]:
-            act.pop(stale_p, None)
+        st_lock = _get_harvester_state_lock(harvester)
+        with (st_lock if st_lock is not None else contextlib.nullcontext()):
+            finalized_sids = _collect_finalized_graduated_slot_ids(harvester)
+            wanted_p: set[str] = set()
+            for mid, pr in list(positions.items()):
+                sid = str(pr.get("slot_id") or f"GTRN_{mid}")
+                if sid in finalized_sids:
+                    if isinstance(positions, dict):
+                        positions.pop(mid, None)
+                    act.pop(sid, None)
+                    continue
+                wanted_p.add(sid)
+                _sh_m = round(_sf(pr.get("shares"), _sf(pr.get("remaining_shares"), _sf(pr.get("entry_shares")))), 4)
+                _epx_m = round(_sf(pr.get("entry_px"), _sf(pr.get("entry_price"))), 4)
+                _cost_m = round(_sf(pr.get("cost_usd"), _sf(pr.get("notional_usd"), _sh_m * _epx_m)), 4)
+                _efa_m = str(pr.get("entry_fee_asset") or "").strip().upper()
+                _ef_cash_m = round(_sf(pr.get("entry_fee_cash_usd"), 0.0), 6)
+                _fee_m = round(_sf(pr.get("fee_usd"), _ef_cash_m), 6)
+                if _efa_m == "PUSD" and _ef_cash_m > 0.0:
+                    _not_m = round(_sf(pr.get("raw_notional_usd"), max(0.0, _cost_m - _ef_cash_m)), 4)
+                else:
+                    _not_m = round(_sf(pr.get("raw_notional_usd"), _cost_m), 4)
+                _side_m = str(pr.get("side") or pr.get("target_token") or "YES").strip().upper()
+                _st_m = str(pr.get("status") or "POSITION_CONFIRMED").strip().upper()
+                _prev_act_rec = act.get(sid)
+                _prev_inv_rec = bool(isinstance(_prev_act_rec, Mapping) and _prev_act_rec.get("inventory_reconciled"))
+                _prev_conf = bool(
+                    isinstance(_prev_act_rec, Mapping)
+                    and str(_prev_act_rec.get("status") or "").strip().upper() == "POSITION_CONFIRMED"
+                )
+                if _st_m == "MATCHED_PENDING_SETTLEMENT":
+                    _ets_m = _sf(pr.get("entry_ts"), 0.0)
+                    _dry_h = bool(getattr(harvester, "dry_run", False))
+                    if (
+                        _dry_h
+                        or _prev_inv_rec
+                        or _prev_conf
+                        or (_ets_m > 0.0 and (now_f - _ets_m) >= GTRN_TAKER_SETTLEMENT_GRACE_SEC)
+                    ):
+                        _st_m = "POSITION_CONFIRMED"
+                        promoted_any = True
+                        if isinstance(pr, dict):
+                            pr["status"] = "POSITION_CONFIRMED"
+                            if _prev_inv_rec:
+                                pr["inventory_reconciled"] = True
+                _ex_st_m = str(
+                    pr.get("exit_order_status") or ("AWAITING_REDEMPTION" if _st_m == "AWAITING_REDEMPTION" else "")
+                ).strip().upper()
+                _exp_m = _sf(pr.get("end_ts"), _sf(pr.get("candle_expiry_ts"), _sf(pr.get("expiry_ts"), 0.0)))
+                _mir = {
+                    **dict(pr),
+                    "trade_id": sid,
+                    "slot_id": sid,
+                    "box_type": "GRADUATED_TOURNAMENT",
+                    "status": _st_m,
+                    "sleeve": str(pr.get("live_sleeve") or ""),
+                    "sleeve_source": str(pr.get("live_sleeve") or ""),
+                    "target_token": _side_m,
+                    "side": _side_m,
+                    "shares": _sh_m,
+                    "entry_shares": _sh_m,
+                    "remaining_shares": _sh_m,
+                    "entry_px": _epx_m,
+                    "entry_price": _epx_m,
+                    "cost_usd": _cost_m,
+                    "notional_usd": _not_m,
+                    "cost_basis_usd": _cost_m,
+                    "remaining_cost_basis": _cost_m,
+                    "collateral_usd": _cost_m,
+                    "best_bid": round(_sf(pr.get("best_bid"), _epx_m), 4),
+                    "candle_expiry_ts": _exp_m,
+                    "hold_to_maturity_lock": True,
+                    "last_updated_ts": now_f,
+                }
+                if _ex_st_m:
+                    _mir["exit_order_status"] = _ex_st_m
+                if _efa_m:
+                    _mir["entry_fee_asset"] = _efa_m
+                if "fee_usd" in pr or _fee_m > 0.0:
+                    _mir["fee_usd"] = _fee_m
+                if "fee_rate_applied" in pr and pr.get("fee_rate_applied") is not None:
+                    _mir["fee_rate_applied"] = round(_sf(pr.get("fee_rate_applied"), 0.0), 6)
+                if "fee_exponent_applied" in pr and pr.get("fee_exponent_applied") is not None:
+                    _mir["fee_exponent_applied"] = round(_sf(pr.get("fee_exponent_applied"), 1.0), 4)
+                if "entry_fee_cash_usd" in pr or _ef_cash_m > 0.0 or _efa_m in {"PUSD", "SHARES", "USDC"}:
+                    _mir["entry_fee_cash_usd"] = _ef_cash_m
+                if pr.get("order_version") is not None:
+                    _mir["order_version"] = int(pr["order_version"])
+                # PCL-079: Preserve harvester-managed RPC throttle & on-chain reconciliation timestamps
+                # so mirroring doesn't reset `_last_htm_prereed_chk` to 0.0 every cycle (12x RPC/CPU cut).
+                # Take `max()` on monotonic `_last_*` clocks in case `pr` carried an older hydrated timestamp.
+                if isinstance(_prev_act_rec, Mapping):
+                    for _rk in _PRESERVED_ACT_RUNTIME_KEYS:
+                        if _rk not in _prev_act_rec:
+                            continue
+                        if _rk.startswith("_last_"):
+                            _mir[_rk] = max(_sf(_mir.get(_rk), 0.0), _sf(_prev_act_rec.get(_rk), 0.0))
+                        elif _rk in {"_pre_redeemed_onchain", "inventory_reconciled"}:
+                            _mir[_rk] = bool(_mir.get(_rk)) or bool(_prev_act_rec.get(_rk))
+                        elif _rk not in _mir:
+                            _mir[_rk] = _prev_act_rec[_rk]
+                act[sid] = _mir
+            for stale_p in [
+                k for k, v in list(act.items())
+                if isinstance(v, Mapping)
+                and str(v.get("box_type") or "").upper() == "GRADUATED_TOURNAMENT"
+                and k not in wanted_p
+            ]:
+                act.pop(stale_p, None)
     return promoted_any
 
 
@@ -2971,7 +3027,9 @@ def step_v14_graduated_tournament_orchestrator(
     _act_map_p1 = getattr(harvester, "active_positions", None)
     if isinstance(_act_map_p1, Mapping):
         for mid in list(positions.keys()):
-            _pos_r = positions[mid]
+            _pos_r = positions.get(mid)
+            if not isinstance(_pos_r, dict):
+                continue
             _sid_r = str(_pos_r.get("slot_id") or f"GTRN_{mid}")
             if str(_pos_r.get("status") or "").upper() == "AWAITING_REDEMPTION" and _sid_r not in _act_map_p1:
                 positions.pop(mid, None)
@@ -2982,7 +3040,9 @@ def step_v14_graduated_tournament_orchestrator(
     if positions and (meta_fetcher is not None or (now_f - last_settle_poll) >= 60.0):
         harvester.__dict__["_grad_tourn_last_settle_poll_ts"] = now_f
         for mid in list(positions.keys()):
-            pos = positions[mid]
+            pos = positions.get(mid)
+            if not isinstance(pos, dict):
+                continue
             if str(pos.get("status") or "").upper() == "AWAITING_REDEMPTION":
                 continue
             gm = fetch_meta_fn(mid)
@@ -3251,7 +3311,9 @@ def step_v14_graduated_tournament_orchestrator(
     _pledged_partner_toks = _collect_pledged_partner_token_ids(harvester)
 
     for mid in list(positions.keys()):
-        pos = positions[mid]
+        pos = positions.get(mid)
+        if not isinstance(pos, dict):
+            continue
         _pos_st_u = str(pos.get("status") or "").upper()
         _pos_tid = str(pos.get("track_id") or "")
         if _pos_st_u == "AWAITING_REDEMPTION" or _pos_tid == "S4A_DISPUTED_COMPLETE_SET_MERGE":

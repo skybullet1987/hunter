@@ -849,13 +849,15 @@ def quantize_negrisk_convert_fok_buy_legs(
 
     def _tick_decimals(tk_val: Optional[float], px_fallback: float) -> int:
         if tk_val is not None and float(tk_val) > 0.0:
-            tk_f = float(tk_val)
-            if tk_f >= 0.1 - 1e-9:
-                return 1
-            if tk_f >= 0.01 - 1e-9:
-                return 2
-            if tk_f >= 0.001 - 1e-9:
-                return 3
+            tk_1e4 = int(round(float(tk_val) * 10000.0))
+            if tk_1e4 > 0:
+                if tk_1e4 % 1000 == 0:
+                    return 1
+                if tk_1e4 % 100 == 0:
+                    return 2
+                if tk_1e4 % 10 == 0:
+                    return 3
+                return 4
             return 4
         p_1e4 = int(round(float(px_fallback) * 10000.0))
         if p_1e4 % 100 == 0:
@@ -1041,6 +1043,41 @@ def quantize_negrisk_convert_fok_buy_legs(
                     best_sol = (key_t_fb[0], key_t_fb[1], w_cost_fb, out_legs_fb)
         if best_sol is not None:
             return float(-best_sol[1]), best_sol[3], best_sol[2], None
+        # Quarter-share exact 2-decimal fallback (`sc % 25 == 0`, `(sc * p_1e4) % 10000 == 0`):
+        # unlocks fractional lots (e.g. 5.25, 5.50, 7.50 sh) for small-NAV budgets when integer lots fail.
+        sc_max = int(math.floor(float(sh_int) * 4.0 + 1e-9)) * 25
+        sc_min = max(500, sc_max - 400)
+        for sc_try in range(sc_max, sc_min - 1, -25):
+            if sc_try < 500 or (sc_try % 100) == 0:
+                continue
+            cand_sh_q = sc_try / 100.0
+            cand_pxs_q: List[float] = []
+            extra_cost_q = 0.0
+            feasible_q = True
+            for lg_b, px0 in zip(prep_legs, base_pxs):
+                tk_b, dec_b = _leg_tick_step(lg_b)
+                if (sc_try * int(round(px0 * 10000.0))) % 10000 == 0:
+                    cand_pxs_q.append(px0)
+                    continue
+                found_px_q: Optional[float] = None
+                for d_tk in range(1, 16):
+                    px_try = round(px0 + d_tk * tk_b, dec_b)
+                    if px_try > (1.0 - tk_b) + 1e-9:
+                        break
+                    if (sc_try * int(round(px_try * 10000.0))) % 10000 == 0:
+                        found_px_q = px_try
+                        break
+                if found_px_q is None:
+                    feasible_q = False
+                    break
+                extra_cost_q += found_px_q - px0
+                cand_pxs_q.append(found_px_q)
+            if not feasible_q:
+                continue
+            out_legs_q = [_recalc_leg(x, px_c, cand_sh_q, cand_sh_q) for x, px_c in zip(prep_legs, cand_pxs_q)]
+            ok_q, w_cost_q = _check_caps(out_legs_q, cand_sh_q)
+            if ok_q:
+                return float(cand_sh_q), out_legs_q, w_cost_q, None
         return None, None, None, (
             f"NR_CONVERT_PRECISION_QUANTIZATION_UNFEASIBLE (sh={sh_base}, pxs={[round(p, 4) for p in base_pxs]})"
         )
@@ -1177,7 +1214,12 @@ def execute_negrisk_subset_convert_arb_impl(
                 tk_i_val = None
         px_i = executor.quantize_order_price(raw_lim_i, tok_i, rounding=ROUND_CEILING)
         if tk_i_val is not None and tk_i_val > 0.0:
-            _dec_i = 1 if tk_i_val >= 0.1 - 1e-9 else (2 if tk_i_val >= 0.01 - 1e-9 else (3 if tk_i_val >= 0.001 - 1e-9 else 4))
+            _tk_i_1e4 = int(round(float(tk_i_val) * 10000.0))
+            _dec_i = (
+                1 if (_tk_i_1e4 > 0 and _tk_i_1e4 % 1000 == 0)
+                else (2 if (_tk_i_1e4 > 0 and _tk_i_1e4 % 100 == 0)
+                      else (3 if (_tk_i_1e4 > 0 and _tk_i_1e4 % 10 == 0) else 4))
+            )
             px_i = round(min(1.0 - tk_i_val, max(tk_i_val, math.ceil((px_i / tk_i_val) - 1e-12) * tk_i_val)), _dec_i)
         _raw_lg_ov = lg.get("order_version")
         if _raw_lg_ov in (2, 3, "2", "3"):
@@ -1426,11 +1468,21 @@ def execute_negrisk_subset_convert_arb_impl(
             residuals: List[Dict[str, Any]] = []
             for ev in leg_evals:
                 if ev.get("filled") and float(ev["matched_shares"] or 0.0) > 0.01:
+                    _uw_px_raw = max(0.001, float(ev["px"]) - 0.03)
+                    if callable(getattr(executor, "quantize_order_price", None)):
+                        try:
+                            _uw_px = max(0.001, float(executor.quantize_order_price(_uw_px_raw, ev["token_id"], rounding=ROUND_FLOOR)))
+                        except Exception:
+                            _uw_px = max(0.01, round(_uw_px_raw, 2))
+                    else:
+                        _uw_px = max(0.01, round(_uw_px_raw, 2))
+                    _uw_sz_q = quantize_negrisk_convert_fok_sell_leg(float(ev["matched_shares"]), _uw_px, min_shares=5.0)
+                    _uw_sz = float(_uw_sz_q) if _uw_sz_q >= 5.0 - 1e-9 else float(math.floor(float(ev["matched_shares"]) * 100.0 + 1e-9) / 100.0)
                     uw = executor.execute_unwind_order(
                         ev["token_id"],
-                        size=float(ev["matched_shares"]),
+                        size=_uw_sz,
                         side="SELL",
-                        min_price=max(0.01, round(float(ev["px"]) - 0.03, 2)),
+                        min_price=_uw_px,
                         neg_risk=True,
                     )
                     uw_ok = bool(isinstance(uw, dict) and (uw.get("success") or uw.get("partial")) and not uw.get("outcome_unknown"))
@@ -1607,15 +1659,18 @@ def execute_negrisk_subset_convert_arb_impl(
                 y_tok = str(yl.get("yes_token") or yl.get("token_id") or "")
                 if not y_tok:
                     continue
-                min_b = max(0.01, round(float(yl.get("min_bid_price") or yl.get("bid_vwap") or 0.02) - 0.01, 2))
+                _min_b_raw = max(0.001, float(yl.get("min_bid_price") or yl.get("bid_vwap") or 0.02) - 0.01)
                 if callable(getattr(executor, "quantize_order_price", None)):
                     try:
-                        min_b = max(0.01, float(executor.quantize_order_price(min_b, y_tok, rounding=ROUND_FLOOR)))
+                        min_b = max(0.001, float(executor.quantize_order_price(_min_b_raw, y_tok, rounding=ROUND_FLOOR)))
                     except Exception:
-                        pass
+                        min_b = max(0.01, round(_min_b_raw, 2))
+                else:
+                    min_b = max(0.01, round(_min_b_raw, 2))
                 _sell_sz_ys = quantize_negrisk_convert_fok_sell_leg(paired_sh, min_b, min_shares=5.0)
                 if _sell_sz_ys < 5.0 - 1e-9:
-                    _sell_sz_ys = float(paired_sh)
+                    yes_sell_results.append({"token_id": y_tok, "skipped": "DUST_OR_UNQUANTIZABLE_SELL_SIZE", "paired_sh": paired_sh, "min_b": min_b})
+                    continue
                 ys_r = executor.execute_unwind_order(y_tok, size=_sell_sz_ys, side="SELL", min_price=min_b, neg_risk=True)
                 if isinstance(ys_r, dict) and (ys_r.get("success") or ys_r.get("partial")) and not ys_r.get("outcome_unknown"):
                     m_y = float(ys_r.get("matched_size") or 0.0)
@@ -3537,15 +3592,22 @@ def finish_nr2_subset_convert_arb(
 
     from decimal import ROUND_CEILING
 
+    _upd_tk = getattr(harvester.executor, "update_ws_tick_size", None)
     _tick_cache = getattr(harvester.executor, "_tick_size_cache", None)
-    if isinstance(_tick_cache, dict):
+    if callable(_upd_tk) or isinstance(_tick_cache, dict):
         for _t_bk, _bk_d in bk_map.items():
             _raw_mt = (_bk_d or {}).get("minimum_tick_size") if isinstance(_bk_d, dict) else None
             if _raw_mt is not None:
                 try:
                     _tv = float(_raw_mt)
                     if any(abs(_tv - _vt) < 1e-9 for _vt in (0.1, 0.01, 0.005, 0.0025, 0.001, 0.0001)):
-                        _tick_cache[str(_t_bk)] = _tv
+                        if callable(_upd_tk):
+                            try:
+                                _upd_tk(str(_t_bk), _tv, respect_clob_400=True)
+                            except TypeError:
+                                _upd_tk(str(_t_bk), _tv)
+                        elif isinstance(_tick_cache, dict):
+                            _tick_cache[str(_t_bk)] = _tv
                 except Exception:
                     pass
 

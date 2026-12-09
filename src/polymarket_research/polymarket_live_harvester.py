@@ -4506,6 +4506,7 @@ class PolymarketLiveHarvester:
                     )
                     self.risk_controller.record_trade_pnl(net_pnl, is_non_directional=_is_nd)
                 self.active_positions.pop(tid, None)
+                self._evict_graduated_open_position(tid, pos)
                 from src.polymarket_research.riskless_protocol_v2_expansion import clear_d1_dedupe_on_close
                 clear_d1_dedupe_on_close(self, pos)
                 collat_after = getattr(self, "_last_known_collateral", None)
@@ -5448,6 +5449,117 @@ class PolymarketLiveHarvester:
 
         return rec
 
+    def _evict_graduated_open_position(
+        self,
+        trade_id: str,
+        pos: Optional[Mapping[str, Any]] = None,
+    ) -> None:
+        """Evicts closed/redeemed graduated slots from in-memory mirror maps and records a bounded tombstone."""
+        sid_s = str(trade_id or "").strip()
+        if sid_s:
+            tomb = self.__dict__.setdefault("_grad_tourn_closed_sids", {})
+            if isinstance(tomb, dict):
+                tomb[sid_s] = time.time()
+                while len(tomb) > 1024:
+                    tomb.pop(next(iter(tomb)), None)
+            elif isinstance(tomb, set):
+                tomb.add(sid_s)
+        gt_open = self.__dict__.get("_grad_tourn_open_positions")
+        if not isinstance(gt_open, dict):
+            return
+        tp_cd = self.__dict__.get("_grad_tourn_tp_cancel_cd")
+        mid_hint = str((pos or {}).get("market_id") or "").strip() if isinstance(pos, Mapping) else ""
+        for mk in list(gt_open.keys()):
+            pv = gt_open.get(mk)
+            pv_sid = str(pv.get("slot_id") or "").strip() if isinstance(pv, Mapping) else ""
+            if (sid_s and pv_sid == sid_s) or (
+                mid_hint and mk == mid_hint and (not pv_sid or pv_sid == sid_s or pv_sid == f"GTRN_{mid_hint}")
+            ):
+                gt_open.pop(mk, None)
+                if isinstance(tp_cd, dict):
+                    tp_cd.pop(mk, None)
+
+    def _has_authoritative_redeemed_close(
+        self,
+        trade_id: str,
+        redeemed_set: Optional[Set[str]] = None,
+    ) -> bool:
+        """Returns True iff `trade_id` already completed final redemption/closeout (safe against partial TP suffix)."""
+        tid_s = str(trade_id or "").strip()
+        if not tid_s:
+            return False
+        tomb = self.__dict__.get("_grad_tourn_closed_sids")
+        if isinstance(tomb, (dict, set)) and tid_s in tomb:
+            return True
+        rset = (
+            redeemed_set
+            if redeemed_set is not None
+            else {str(h) for h in (getattr(self, "redeemed_tx_hashes", None) or ()) if h}
+        )
+        if f"EXTERNAL_REDEMPTION_{tid_s}" in rset:
+            return True
+        for cp in (getattr(self, "closed_positions", None) or ()):
+            if not isinstance(cp, Mapping):
+                continue
+            if str(cp.get("trade_id") or "").strip() != tid_s:
+                continue
+            st_c = str(cp.get("status") or "").strip().upper()
+            cr_c = str(cp.get("close_reason") or "").strip().upper()
+            if st_c == "SETTLED" and cr_c in {"ONCHAIN_REDEMPTION_CONFIRMED", "MARKET_RESOLVED_LOSS"}:
+                r_tx = str(cp.get("redemption_tx_hash") or "").strip()
+                if cr_c == "MARKET_RESOLVED_LOSS" or not rset or (r_tx and r_tx in rset):
+                    return True
+        return False
+
+    def _try_reconcile_already_redeemed_resurrected_receivable(
+        self,
+        trade_id: str,
+        pos: Optional[Mapping[str, Any]] = None,
+        *,
+        verified_zero_balance: bool = False,
+    ) -> bool:
+        """Reconciles a resurrected AWAITING_REDEMPTION duplicate without duplicate PnL/collateral credits."""
+        st_lock = getattr(self, "_state_save_lock", None) or self._GLOBAL_STATE_SAVE_LOCK
+        with st_lock:
+            cur = self.active_positions.get(trade_id) if isinstance(getattr(self, "active_positions", None), dict) else None
+            ref = cur if isinstance(cur, Mapping) else pos
+            if not isinstance(ref, Mapping) or not position_is_settlement_receivable(dict(ref)):
+                return False
+            redeemed = {str(h) for h in (getattr(self, "redeemed_tx_hashes", None) or ()) if h}
+            if not self._has_authoritative_redeemed_close(trade_id, redeemed):
+                return False
+            tok_r = str(ref.get("token_id") or "").strip()
+            ext_tx = f"EXTERNAL_REDEMPTION_{trade_id}"
+            already_ext = ext_tx in redeemed
+        if not verified_zero_balance and not getattr(self, "dry_run", True):
+            ex_obj = getattr(self, "executor", None)
+            bal_fn = getattr(ex_obj, "get_onchain_erc1155_balance", None) if ex_obj is not None else None
+            if tok_r and callable(bal_fn):
+                try:
+                    bal_r = bal_fn(tok_r)
+                except Exception:
+                    bal_r = None
+                if bal_r is None or float(bal_r) > 0.0001:
+                    return False
+            elif not already_ext:
+                return False
+        with st_lock:
+            popped = self.active_positions.pop(trade_id, None) if isinstance(getattr(self, "active_positions", None), dict) else None
+            self._evict_graduated_open_position(trade_id, popped or ref)
+            self.save_state()
+        ex_obj = getattr(self, "executor", None)
+        inv_fn = getattr(ex_obj, "invalidate_collateral_cache", None) if ex_obj is not None else None
+        if callable(inv_fn):
+            try:
+                inv_fn()
+            except Exception:
+                pass
+        logger.info(
+            f"[REDEMPTION RECONCILE] {trade_id}: evicted resurrected duplicate receivable "
+            "(already finalized in closed_positions/redeemed_tx_hashes; zero duplicate PnL/collateral credit)."
+        )
+        return True
+
     def confirm_onchain_redemption(
         self,
         trade_id: str,
@@ -5496,11 +5608,18 @@ class PolymarketLiveHarvester:
                     except Exception:
                         bal_r = None
                 if bal_r is not None and float(bal_r) <= 0.0001:
+                    ext_tx_r = f"EXTERNAL_REDEMPTION_{trade_id}"
+                    if (
+                        ext_tx_r in redeemed or self._has_authoritative_redeemed_close(trade_id, redeemed)
+                    ) and self._try_reconcile_already_redeemed_resurrected_receivable(
+                        trade_id, verified_zero_balance=True
+                    ):
+                        return True
                     logger.info(
                         f"[REDEMPTION EXTERNAL] {trade_id}: winning token balance is 0 on-chain -> settling "
                         f"{win_shares:.2f} sh receivable as redeemed outside the harvester."
                     )
-                    receipts = [{"transaction_hash": f"EXTERNAL_REDEMPTION_{trade_id}", "payout_usd": win_shares}]
+                    receipts = [{"transaction_hash": ext_tx_r, "payout_usd": win_shares}]
             if receipts is None:
                 with st_lock:
                     pos = self.active_positions.get(trade_id)
@@ -5528,6 +5647,8 @@ class PolymarketLiveHarvester:
                 and (float(r.get("payout_usd") or 0.0) - float(consumed_snap.get(str(r["transaction_hash"]), 0.0) or 0.0)) > 0.005
             ]
             if not fresh:
+                if self._try_reconcile_already_redeemed_resurrected_receivable(trade_id):
+                    return True
                 return False
             receipt = fresh[0]
             payout = float(receipt["payout_usd"])
@@ -5560,7 +5681,10 @@ class PolymarketLiveHarvester:
             net_pnl = self.calculate_realized_cash_pnl(pos, cum_cash, cum_exit_fee)
 
             pos["status"] = ExecutionStatus.SETTLED
+            _now_red_ts = time.time()
             pos["settled_at_utc"] = datetime.now(timezone.utc).isoformat()
+            pos.setdefault("closed_at_ts", _now_red_ts)
+            pos.setdefault("closed_at_utc", pos["settled_at_utc"])
             pos["won"] = (net_pnl >= -1e-6) if attributed > 0.0 else (net_pnl > 0.0)
             pos["payout_usd"] = round(cum_cash, 4)
             pos["net_pnl_usd"] = round(net_pnl, 4)
@@ -5607,6 +5731,7 @@ class PolymarketLiveHarvester:
             )
             self.risk_controller.record_trade_pnl(net_pnl, is_non_directional=_is_nd_red)
             self.active_positions.pop(trade_id, None)
+            self._evict_graduated_open_position(trade_id, pos)
             self.save_state()
         self.executor.invalidate_collateral_cache()
         self._pending_collateral_refresh = True
@@ -5652,6 +5777,9 @@ class PolymarketLiveHarvester:
                     if _use_item_backoff and not _pend_tx_snap and _now_item < _item_exp:
                         continue
                     try:
+                        if self._try_reconcile_already_redeemed_resurrected_receivable(tid, pos):
+                            backoff_map.pop(tid, None)
+                            continue
                         m_id_str = str(pos.get("market_id") or "")
                         if not self.dry_run and m_id_str.isdigit() and int(m_id_str) >= 100000:
                             try:
