@@ -10346,9 +10346,11 @@ class BarbellShadowArena:
 
         is_exp_r0 = bool(cand.get("shadow_experiment_only"))
         if "MAKER" in exec_mode:
-            # PCL-116: Filter R0 maker anchor quotes away from `TAPE_ZERO_VOL` dead books (`124/125` expirations):
+            # PCL-116 / PCL-121: Filter R0 maker anchor quotes away from `TAPE_ZERO_VOL` dead books:
             # 1) Honor 6h cooldown after 2 consecutive `TAPE_ZERO_VOL` TTL expirations on the condition.
-            # 2) When explicit Gamma `volume24hr` metadata is present and `< $100`, skip dead-book posting.
+            # 2) When Gamma metadata is loaded (or `volume24hr` key is explicitly present on `cand`),
+            #    treat omitted/`None` `volume24hr` as `0.0` (Gamma omits `volume24hr` on never-traded
+            #    markets such as zero-volume UFC/NBA stubs) so `< $100` skips fail closed.
             _cond_r0_m = str(cand.get("condition_id") or "").strip().lower()
             _cd_until = sf((getattr(self, "_r0_zero_vol_cooldown_until", None) or {}).get(_cond_r0_m), 0.0) if _cond_r0_m else 0.0
             if _cd_until > float(now_ts):
@@ -10356,11 +10358,13 @@ class BarbellShadowArena:
                 _td_cd["ZERO_VOL_COOLDOWN_SKIP"] = int(_td_cd.get("ZERO_VOL_COOLDOWN_SKIP", 0)) + 1
                 return False
             _v24_raw: Any = cand.get("volume24hr")
+            _has_v24_meta = "volume24hr" in cand
             if _v24_raw is None and mid:
                 _m_r0_meta = (getattr(self, "_cycle_meta_by_mid", None) or {}).get(mid)
-                if isinstance(_m_r0_meta, Mapping) and "volume24hr" in _m_r0_meta:
+                if isinstance(_m_r0_meta, Mapping):
+                    _has_v24_meta = True
                     _v24_raw = _m_r0_meta.get("volume24hr")
-            if _v24_raw is not None and sf(_v24_raw, 0.0) < 100.0 - 1e-9:
+            if _has_v24_meta and sf(_v24_raw, 0.0) < 100.0 - 1e-9:
                 _td_v = tr.setdefault("r0_tape_diag", {})
                 _td_v["ZERO_VOL_PREFILTER_SKIP"] = int(_td_v.get("ZERO_VOL_PREFILTER_SKIP", 0)) + 1
                 return False

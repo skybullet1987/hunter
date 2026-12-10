@@ -859,8 +859,8 @@ class TestPCL077R0ShadowTournament32Models(unittest.TestCase):
                 _mkt("c95", "Will Bitcoin be above $95,000 on December 10?", "yc95", "nc95"),
             ]
             eq_mkts = [
-                _mkt("nv140", "Will NVIDIA (NVDA) close above $140 on December 10?", "yn140", "nn140", res_src="https://www.nasdaq.com"),
-                _mkt("nv150", "Will NVIDIA (NVDA) close above $150 on December 10?", "yn150", "nn150", res_src="https://www.nasdaq.com"),
+                {**_mkt("nv140", "Will NVIDIA (NVDA) close above $140 on December 10?", "yn140", "nn140", res_src="https://www.nasdaq.com"), "volume24hr": 500.0},
+                {**_mkt("nv150", "Will NVIDIA (NVDA) close above $150 on December 10?", "yn150", "nn150", res_src="https://www.nasdaq.com"), "volume24hr": 500.0},
             ]
             books_c1 = {
                 "yc90": _bk("yc90", 0.45, 0.47), "nc90": _bk("nc90", 0.51, 0.53),
