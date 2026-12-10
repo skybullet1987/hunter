@@ -10590,6 +10590,8 @@ class PolymarketLiveHarvester:
                                     _pos_sw["barrier_direction"] = str(candidate_box.get("barrier_direction")).strip().upper()
                                 if candidate_box.get("barrier_strike") not in (None, "", 0, 0.0):
                                     _pos_sw["barrier_strike"] = float(candidate_box.get("barrier_strike"))
+                                from src.polymarket_research.stage_c_zero_loss_velocity import extract_sp2_live_total_over_meta as _ext_sp2_ov_sw
+                                _pos_sw.update(_ext_sp2_ov_sw(candidate_box))
                                 self._record_ft_candidate_funnel(candidate_box, stage="TAKER_EXECUTED", executed=True)
                                 _wl_ok = self.__dict__.get("_clinched_ws_watchlist")
                                 if isinstance(_wl_ok, dict):
@@ -10774,6 +10776,7 @@ class PolymarketLiveHarvester:
                     return {"executed": False, "reason": _r1_pre_veto}
                 _prepost_r1_res[intent_id] = _r1_cand_not
                 _prepost_r1_sleeves[intent_id] = sleeve_src.upper()
+                from src.polymarket_research.stage_c_zero_loss_velocity import extract_sp2_live_total_over_meta as _ext_sp2_ov_pp
                 _prepost_r1_meta[intent_id] = {
                     "sleeve_source": sleeve_src.upper(),
                     "asset": str(cand_asset or "").strip().upper(),
@@ -10790,6 +10793,7 @@ class PolymarketLiveHarvester:
                         or candidate_box.get("uma_status")
                         or ""
                     ).strip(),
+                    **_ext_sp2_ov_pp(candidate_box),
                 }
             _orig_post_ts = float(candidate_box.get("_bond1_first_post_ts") or now_int_ts)
             _init_fifo_r1 = bool(candidate_box.get("queue_front") and float(candidate_box.get("queue_ahead_usd") or 0.0) <= 5.0)
@@ -10915,6 +10919,7 @@ class PolymarketLiveHarvester:
             _now_p = time.time()
             _posted_nom_vel = round(((1.0 - posted_px) * 10000.0) / max(uma_floor_h, (exp_ts - _now_p) / 3600.0), 2) if exp_ts > _now_p else 0.0
             # Publish pending_entry_intents BEFORE popping _prepost_mkts/_prepost_evts to close cross-thread visibility gap.
+            from src.polymarket_research.stage_c_zero_loss_velocity import extract_sp2_live_total_over_meta as _ext_sp2_ov_pi
             self.pending_entry_intents[intent_id] = {
                 "trade_id": intent_id, "market_id": mid_a, "token_id": tok_a, "opp_token_id": opp_a, "anchor_bid_px": posted_px,
                 "asset": cand_asset, "direction": side_s, "entry_order_id": maker_oid, "posted_shares": posted_sh,
@@ -10922,6 +10927,7 @@ class PolymarketLiveHarvester:
                 "matched_notional_usd": 0.0, "collat_drop_usd": 0.0,
                 "ts": _orig_post_ts, "heartbeat_ts": _now_p, "_last_persist_ts": _now_p,
                 "live_maker_anchor_inflight": True, "inflight_key": inflight_key, "sleeve": sleeve_src, "sleeve_source": sleeve_src, "box_type": "SINGLE_LEG_MAKER_LOCK", "event_group_key": evt_k,
+                **_ext_sp2_ov_pi(candidate_box),
                 **({"inventory_backed_completion": True, "partner_held_token_id": _partner_tok_mkr, "partner_avg_cost_ps": round(_partner_cost_ps_mkr, 4)} if _is_inv_comp_mkr else {}),
                 **({"event_id": str(candidate_box.get("event_id"))} if candidate_box.get("event_id") else {}),
                 **({"leg_a_label": str(candidate_box.get("leg_a_label"))[:64]} if candidate_box.get("leg_a_label") else {}),
@@ -11820,6 +11826,7 @@ class PolymarketLiveHarvester:
                     _pos_ok["barrier_direction"] = str(candidate_box.get("barrier_direction")).strip().upper()
                 if candidate_box.get("barrier_strike") not in (None, "", 0, 0.0):
                     _pos_ok["barrier_strike"] = float(candidate_box.get("barrier_strike"))
+                _pos_ok.update(_ext_sp2_ov_pi(candidate_box))
                 if _is_inv_comp_mkr:
                     _pos_ok["inventory_backed_completion"] = True
                     _pos_ok["partner_held_token_id"] = _partner_tok_mkr

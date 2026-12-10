@@ -3262,9 +3262,138 @@ def _is_expired_dead_non_r0_position(rec: Optional[Mapping[str, Any]], now_ts: f
     return False
 
 
-def _is_non_r0_scenario_wall_sleeve(sleeve: Any, rec: Optional[Mapping[str, Any]] = None) -> bool:
+_SP2_MONOTONIC_OVER_BASKETBALL_SPORTS: frozenset[str] = frozenset({"NBA", "NCAAB", "NCAAW"})
+
+
+def extract_sp2_live_total_over_meta(rec: Optional[Mapping[str, Any]]) -> Dict[str, Any]:
+    """Extracts explicit numeric & identity fields for SP2 LIVE_TOTAL_OVER_LOCKED Scenario Wall checks."""
+    if not isinstance(rec, Mapping):
+        return {}
+    out: Dict[str, Any] = {}
+    cm = str(rec.get("clinch_mode") or rec.get("mode") or "").strip().upper()
+    if cm:
+        out["clinch_mode"] = cm
+    sp = str(rec.get("sport") or rec.get("sport_tag") or "").strip().upper()
+    if sp:
+        out["sport"] = sp
+    mk = str(rec.get("market_kind") or "").strip().lower()
+    if mk:
+        out["market_kind"] = mk
+    for src_k, dst_k in (
+        ("score_sum", "score_sum"),
+        ("live_total_score_sum", "score_sum"),
+        ("total_line", "total_line"),
+        ("live_total_line", "total_line"),
+    ):
+        if dst_k in out:
+            continue
+        raw_v = rec.get(src_k)
+        if raw_v is not None and not isinstance(raw_v, bool):
+            try:
+                fv = float(raw_v)
+                if math.isfinite(fv):
+                    out[dst_k] = fv
+            except (TypeError, ValueError):
+                pass
+    if bool(rec.get("dispute_risk", False)):
+        out["dispute_risk"] = True
+    uma_s = str(
+        rec.get("umaResolutionStatus") or rec.get("uma_resolution_status") or rec.get("uma_status") or ""
+    ).strip()
+    if uma_s:
+        out["uma_status"] = uma_s
+    return out
+
+
+def _is_verified_live_total_over_locked_r0(
+    rec: Optional[Mapping[str, Any]],
+    *,
+    sleeve: str = "",
+    min_margin_pts: float = 0.0,
+) -> bool:
+    """True strictly for monotonic basketball SP2 LIVE_TOTAL_OVER_LOCKED with score_sum - total_line >= min_margin_pts.
+
+    Scoped strictly to the non-R0 Scenario Wall (never sets `deterministic_clinch_verified` or unlocks
+    post-FINAL `$0.998` maker / taker caps). Fails closed whenever `min_margin_pts <= 0.0` or explicit
+    numeric `score_sum` / `total_line` are missing.
+    """
+    if isinstance(min_margin_pts, bool):
+        return False
+    try:
+        min_m = float(min_margin_pts or 0.0)
+    except (TypeError, ValueError):
+        return False
+    if not math.isfinite(min_m) or min_m <= 0.0:
+        return False
+    if not isinstance(rec, Mapping):
+        return False
+    sl_u = str(
+        sleeve or rec.get("live_sleeve") or rec.get("sleeve") or rec.get("sleeve_source") or ""
+    ).strip().upper()
+    if sl_u != "SP2_NBA_ENDGAME_LOCK":
+        return False
+    mode_u = str(rec.get("clinch_mode") or rec.get("mode") or "").strip().upper()
+    if mode_u != "LIVE_TOTAL_OVER_LOCKED":
+        return False
+    sp_u = str(rec.get("sport") or rec.get("sport_tag") or rec.get("league") or rec.get("asset") or "").strip().upper()
+    if sp_u not in _SP2_MONOTONIC_OVER_BASKETBALL_SPORTS:
+        return False
+    for _spk in ("sport", "sport_tag", "league", "asset"):
+        _sv = str(rec.get(_spk) or "").strip().upper()
+        if _sv and _sv not in _SP2_MONOTONIC_OVER_BASKETBALL_SPORTS:
+            return False
+    mk_u = str(rec.get("market_kind") or "").strip().lower()
+    if mk_u and mk_u != "totals":
+        return False
+    score_raw = rec.get("score_sum")
+    if score_raw is None:
+        score_raw = rec.get("live_total_score_sum")
+    line_raw = rec.get("total_line")
+    if line_raw is None:
+        line_raw = rec.get("live_total_line")
+    if score_raw is None or line_raw is None or isinstance(score_raw, bool) or isinstance(line_raw, bool):
+        return False
+    try:
+        score_f = float(score_raw)
+        line_f = float(line_raw)
+    except (TypeError, ValueError):
+        return False
+    if not (math.isfinite(score_f) and math.isfinite(line_f)) or line_f <= 0.0:
+        return False
+    if (score_f - line_f) < (min_m - 1e-9):
+        return False
+    side_raw = None
+    for _sdk in ("leg_a_side", "side_label", "direction", "target_token", "side"):
+        if rec.get(_sdk) is not None and str(rec.get(_sdk)).strip():
+            side_raw = rec.get(_sdk)
+            break
+    side_u = str(side_raw or "").strip().upper()
+    if side_u and side_u not in {"YES", "OVER"}:
+        return False
+    if bool(rec.get("dispute_risk", False)):
+        return False
+    uma_s = str(
+        rec.get("umaResolutionStatus") or rec.get("uma_resolution_status") or rec.get("uma_status") or ""
+    ).strip().lower()
+    if uma_s == "disputed":
+        return False
+    return True
+
+
+def _is_non_r0_scenario_wall_sleeve(
+    sleeve: Any,
+    rec: Optional[Mapping[str, Any]] = None,
+    *,
+    rb_cfg: Optional[Mapping[str, Any]] = None,
+) -> bool:
     if _is_verified_post_final_clinch_r0(rec):
         return False
+    if isinstance(rb_cfg, Mapping):
+        _ov_min_m = rb_cfg.get("exempt_sp2_live_total_over_locked_margin_pts")
+        if _ov_min_m is not None and _is_verified_live_total_over_locked_r0(
+            rec, sleeve=str(sleeve or ""), min_margin_pts=_ov_min_m
+        ):
+            return False
     sl_u = str(sleeve or "").strip().upper()
     if not sl_u and isinstance(rec, Mapping):
         tr_u = str(rec.get("track_id") or rec.get("strategy_id") or "").strip().upper()
@@ -3970,7 +4099,7 @@ def _build_scenario_wall_portfolio_snapshot(
         if not isinstance(ap, Mapping):
             continue
         ap_sl = str(ap.get("sleeve") or ap.get("sleeve_source") or ap.get("live_sleeve") or "").strip().upper()
-        if not _is_non_r0_scenario_wall_sleeve(ap_sl, ap):
+        if not _is_non_r0_scenario_wall_sleeve(ap_sl, ap, rb_cfg=cfg):
             continue
         seen_pos_ids.add(str(pid))
         if ap.get("slot_id"):
@@ -3990,7 +4119,7 @@ def _build_scenario_wall_portfolio_snapshot(
         if gsid in seen_pos_ids or f"GTRN_{gmid}" in seen_pos_ids or str(gmid) in seen_pos_mids:
             continue
         gp_sl = str(gp.get("live_sleeve") or gp.get("sleeve") or "").strip().upper()
-        if not _is_non_r0_scenario_wall_sleeve(gp_sl, gp):
+        if not _is_non_r0_scenario_wall_sleeve(gp_sl, gp, rb_cfg=cfg):
             continue
         if _is_expired_dead_non_r0_position(gp, now_f):
             continue
@@ -4004,7 +4133,7 @@ def _build_scenario_wall_portfolio_snapshot(
         if not isinstance(pi, Mapping):
             continue
         pi_sl = str(pi.get("sleeve") or pi.get("sleeve_source") or pi.get("live_sleeve") or "").strip().upper()
-        if not _is_non_r0_scenario_wall_sleeve(pi_sl, pi):
+        if not _is_non_r0_scenario_wall_sleeve(pi_sl, pi, rb_cfg=cfg):
             continue
         seen_q_ids.add(str(iid))
         if pi.get("market_id"):
@@ -4027,7 +4156,7 @@ def _build_scenario_wall_portfolio_snapshot(
         if qpk in seen_q_ids or str(qmid) in seen_q_mids:
             continue
         gq_sl = str(gq.get("live_sleeve") or gq.get("sleeve") or "").strip().upper()
-        if not _is_non_r0_scenario_wall_sleeve(gq_sl, gq):
+        if not _is_non_r0_scenario_wall_sleeve(gq_sl, gq, rb_cfg=cfg):
             continue
         gq_matched_u = _sf(gq.get("matched_notional_usd"), 0.0)
         u_gq = max(
@@ -4051,7 +4180,7 @@ def _build_scenario_wall_portfolio_snapshot(
                 u_dp = max(0.0, _sf(pp_usd, 0.0))
                 if u_dp > 1e-9:
                     deferred_prepost.append((pp_meta_m, u_dp, str(pp_id)))
-            elif _is_non_r0_scenario_wall_sleeve(pp_sl, pp_meta_m):
+            elif _is_non_r0_scenario_wall_sleeve(pp_sl, pp_meta_m, rb_cfg=cfg):
                 _pp_rec: Dict[str, Any] = dict(pp_meta_m) if isinstance(pp_meta_m, Mapping) else {}
                 if pp_sl and not (_pp_rec.get("sleeve_source") or _pp_rec.get("sleeve") or _pp_rec.get("live_sleeve")):
                     _pp_rec["sleeve_source"] = pp_sl
@@ -4086,6 +4215,7 @@ def _build_scenario_wall_portfolio_snapshot(
             by_fd[(mf_n, md_n)] = by_fd.get((mf_n, md_n), 0.0) + _u_e
 
     return {
+        "rb_cfg": cfg,
         "fd_cap": fd_cap,
         "tot_cap": tot_cap,
         "mf_cap": mf_cap,
@@ -4119,7 +4249,8 @@ def _compute_scenario_wall_state_from_portfolio(
     sl_eff = str(
         sleeve or cand.get("live_sleeve") or cand.get("sleeve") or cand.get("sleeve_source") or ""
     ).strip().upper()
-    if not _is_non_r0_scenario_wall_sleeve(sl_eff, cand):
+    _snap_cfg = snapshot.get("rb_cfg") if isinstance(snapshot.get("rb_cfg"), Mapping) else None
+    if not _is_non_r0_scenario_wall_sleeve(sl_eff, cand, rb_cfg=_snap_cfg):
         return None
     if barrier_asset and not cand.get("barrier_asset") and not cand.get("asset"):
         cand["barrier_asset"] = barrier_asset
@@ -4205,7 +4336,7 @@ def _compute_scenario_wall_state_from_portfolio(
         raw_all = list(snapshot["raw_entries"])
         sports_teams_mut: Dict[str, List[str]] = {k: list(v) for k, v in snapshot["sports_raw_teams"].items()}
         for pp_meta_m, u_dp, pp_id_s in deferred_pp:
-            if _is_non_r0_scenario_wall_sleeve(sl_eff, pp_meta_m):
+            if _is_non_r0_scenario_wall_sleeve(sl_eff, pp_meta_m, rb_cfg=_snap_cfg):
                 tot_open += u_dp
                 mf_dp, md_dp = resolve_non_r0_macro_factor_direction(pp_meta_m, fallback_id=pp_id_s)
                 raw_all.append((pp_meta_m, u_dp, mf_dp, md_dp))
@@ -4273,7 +4404,7 @@ def _compute_pretrade_scenario_wall_state(
     sl_eff = str(
         sleeve or cand.get("live_sleeve") or cand.get("sleeve") or cand.get("sleeve_source") or ""
     ).strip().upper()
-    if not _is_non_r0_scenario_wall_sleeve(sl_eff, cand):
+    if not _is_non_r0_scenario_wall_sleeve(sl_eff, cand, rb_cfg=rb_cfg):
         return None
     snap = _build_scenario_wall_portfolio_snapshot(harvester, rb_cfg, now_ts=now_ts)
     if snap is None:

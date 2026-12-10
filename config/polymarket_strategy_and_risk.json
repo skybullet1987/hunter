@@ -193,6 +193,8 @@
     "max_concurrent_boxes_per_event": 4,
     "max_concurrent_intents_per_event": 3,
     "sp2_max_concurrent_intents_per_event": 3,
+    "graduated_crypto_max_concurrent_intents_per_event": 3,
+    "exempt_sp2_live_total_over_locked_margin_pts": 3.0,
     "seed_max_lockup_hours": 24.0,
     "seed_min_bps_per_hour": 7.5,
     "recovery_max_lockup_hours": 48.0,

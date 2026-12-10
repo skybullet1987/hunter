@@ -3149,6 +3149,14 @@ def compute_r1_scenario_wall_clip_cap_usd(
     ):
         return None
     rb = rb_cfg if isinstance(rb_cfg, Mapping) else {}
+    _ov_min_m_clip = rb.get("exempt_sp2_live_total_over_locked_margin_pts")
+    _is_sp2_over_r0_fn = None
+    if _ov_min_m_clip is not None:
+        from src.polymarket_research.stage_c_zero_loss_velocity import (
+            _is_verified_live_total_over_locked_r0 as _is_sp2_over_r0_fn,
+        )
+        if _is_sp2_over_r0_fn(candidate_box, sleeve=sl_u, min_margin_pts=_ov_min_m_clip):
+            return None
     cfg_fd_usd = max(0.0, float(rb.get("non_r0_max_per_factor_direction_usd") or 0.0))
     cfg_fd_pct = max(0.0, float(rb.get("non_r0_max_per_factor_direction_nav_pct") or 0.0))
     cfg_tot_usd = max(0.0, float(rb.get("non_r0_max_total_open_exposure_usd") or 0.0))
@@ -3229,7 +3237,12 @@ def compute_r1_scenario_wall_clip_cap_usd(
 
         now_f_sw = float(time.time() if now_ts is None else now_ts)
 
-        def _is_r0_post_final_clinch(rec: Mapping[str, Any]) -> bool:
+        def _is_r0_post_final_clinch(rec: Mapping[str, Any], *, sleeve_hint: str = "") -> bool:
+            if (
+                _is_sp2_over_r0_fn is not None
+                and _is_sp2_over_r0_fn(rec, sleeve=sleeve_hint, min_margin_pts=_ov_min_m_clip)
+            ):
+                return True
             if rec.get("deterministic_clinch_verified") is not True:
                 return False
             if bool(rec.get("dispute_risk", False)):
@@ -3379,8 +3392,10 @@ def compute_r1_scenario_wall_clip_cap_usd(
                 r_sl = str(pp_sl.get(rk) or "").strip().upper()
                 if r_sl and (is_pure_r0_sleeve(r_sl) or r_sl == "S4A_DISPUTED_COMPLETE_SET_MERGE"):
                     continue
-                tot_open += amt
                 rm = pp_meta.get(rk)
+                if isinstance(rm, Mapping) and _is_r0_post_final_clinch(rm, sleeve_hint=r_sl):
+                    continue
+                tot_open += amt
                 if isinstance(rm, Mapping) and _is_same_fd(rm, r_sl, str(rk)):
                     fd_open += amt
 
@@ -4301,6 +4316,47 @@ def check_per_event_concentration_cap(
             max_slots = max(1, int(rb_cfg.get("sp2_max_concurrent_intents_per_event") or 1))
         else:
             max_slots = max(max_slots, 6)
+    _crypto_grad_slot_sleeves = frozenset(
+        {
+            "BARBELL_T2C_DERIBIT_IV",
+            "BARBELL_T4C_DERIBIT_SKEW",
+            "BARBELL_T5G_BARRIER_REFL",
+            "BARBELL_T9K_MULTI_SMILE_RV",
+            "BARBELL_T4A_RANGE_PARITY",
+            "BARBELL_T4A_CRYPTO_PARITY",
+            "BARBELL_T4B_CONVEXITY_RV",
+        }
+    )
+    _crypto_ev_cap = int(rb_cfg.get("graduated_crypto_max_concurrent_intents_per_event") or 0)
+    if _crypto_ev_cap > 0 and not has_wx_key and sl_src.upper() in _crypto_grad_slot_sleeves:
+        _non_crypto_asset_tags = frozenset(
+            {
+                "NBA", "NCAAB", "NCAAW", "NFL", "CFB", "NHL", "MLB", "MLS", "EPL", "UCL",
+                "SOCCER", "TENNIS", "ATP", "WTA", "UFC", "MMA", "CS2", "CSGO", "LOL", "DOTA",
+                "DOTA2", "VALORANT", "ESPORTS", "F1", "GOLF", "PGA", "WEATHER", "POLITICS",
+                "ELECTION", "ELECTIONS", "FOMC", "CPI", "FED",
+            }
+        )
+        _cand_asset_tags = {
+            str(cand.get(k) or "").strip().upper()
+            for k in ("asset", "sport", "sport_tag", "league")
+            if str(cand.get(k) or "").strip()
+        }
+        _cand_mf_u = str(cand.get("macro_factor") or "").strip().upper()
+        _has_non_crypto_key = any(
+            str(k).upper().startswith(("EVTMATCH:", "EVTSPORT:", "SPORTS:", "ESPORTS:", "POLITICS:", "WEATHER:"))
+            for k in cand_keys
+        ) or (bool(_cand_mf_u) and not _cand_mf_u.startswith("CRYPTO"))
+        _q_txt_c = str(cand.get("question") or cand.get("title") or "").strip().lower()
+        _has_non_crypto_q = bool(_q_txt_c) and any(
+            tok in _q_txt_c
+            for tok in (
+                "temperature", "highest temp", "lowest temp", "precipitation", "rainfall", "snowfall",
+                "election", "president", "senate", "governor", " vs. ", " vs ", "moneyline", "over/under", "o/u ",
+            )
+        )
+        if not (_cand_asset_tags & _non_crypto_asset_tags) and not _has_non_crypto_key and not _has_non_crypto_q:
+            max_slots = max(max_slots, min(6, _crypto_ev_cap))
     max_evt_usd = float(caps.get("max_event_notional_usd", 25.0) or 25.0)
     _cm_conc = str(cand.get("convert_mode") or "").strip().upper()
     _sl_conc = str(cand.get("sleeve_source") or "").strip().upper()

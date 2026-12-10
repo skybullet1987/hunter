@@ -5869,7 +5869,15 @@ def step_v14_graduated_tournament_orchestrator(
             _ev_id_chk = str(sig.get("event_id") or mid)
             _ev_ok, _ev_reason, _ev_headroom, _ = check_per_event_concentration_cap(
                 harvester,
-                {"market_id": mid, "event_id": _ev_id_chk, "box_type": "SINGLE_LEG_LOCK", "sleeve_source": live_slv},
+                {
+                    "market_id": mid,
+                    "event_id": _ev_id_chk,
+                    "box_type": "SINGLE_LEG_LOCK",
+                    "sleeve_source": live_slv,
+                    **({"asset": sig.get("asset")} if sig.get("asset") else {}),
+                    **({"question": sig.get("question")} if sig.get("question") else {}),
+                    **({"macro_factor": sig.get("macro_factor")} if sig.get("macro_factor") else {}),
+                },
                 market_ids=[mid],
                 now_ts=now_f,
                 min_headroom_usd=MIN_ORDER_NOTIONAL_USD,

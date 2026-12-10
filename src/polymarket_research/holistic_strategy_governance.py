@@ -211,6 +211,8 @@ DEFAULT_HOLISTIC_CONFIG: Dict[str, Any] = {
         "max_concurrent_boxes_per_event": 4,
         "max_concurrent_intents_per_event": 3,
         "sp2_max_concurrent_intents_per_event": 3,
+        "graduated_crypto_max_concurrent_intents_per_event": 0,
+        "exempt_sp2_live_total_over_locked_margin_pts": 0.0,
         "seed_max_lockup_hours": 24.0,
         "seed_min_bps_per_hour": 7.5,
         "recovery_max_lockup_hours": 48.0,
@@ -856,6 +858,12 @@ def _deep_merge_validated(defaults: Dict[str, Any], raw: Dict[str, Any]) -> Dict
         raise ValueError("riskless_boxes.v8_lp_2a_min_below_bid_3c_shares must be in [0.0, 5000.0]")
     if not (1 <= int(b_cfg.get("sp2_max_concurrent_intents_per_event", 3)) <= 12):
         raise ValueError("riskless_boxes.sp2_max_concurrent_intents_per_event must be in [1, 12]")
+    _grad_crypto_evt = b_cfg.get("graduated_crypto_max_concurrent_intents_per_event", 0)
+    if isinstance(_grad_crypto_evt, bool) or not (0 <= int(_grad_crypto_evt) <= 6):
+        raise ValueError("riskless_boxes.graduated_crypto_max_concurrent_intents_per_event must be in [0, 6]")
+    _sp2_over_margin = b_cfg.get("exempt_sp2_live_total_over_locked_margin_pts", 0.0)
+    if isinstance(_sp2_over_margin, bool) or not (math.isfinite(float(_sp2_over_margin)) and 0.0 <= float(_sp2_over_margin) <= 20.0):
+        raise ValueError("riskless_boxes.exempt_sp2_live_total_over_locked_margin_pts must be in [0.0, 20.0]")
     if not (500.0 <= float(b_cfg.get("v8_lp_2a_min_liquidity_hard_usd", 1000.0)) <= 50000.0):
         raise ValueError("riskless_boxes.v8_lp_2a_min_liquidity_hard_usd must be in [500.0, 50000.0]")
     if not (0.10 <= float(b_cfg.get("v8_lp_2a_quad_recenter_min_eff", 0.45)) <= 0.85):

@@ -886,6 +886,8 @@ def evaluate_nba_endgame_locks(
                     "leg": lg,
                     "mode": "LIVE_TOTAL_OVER_LOCKED",
                     "p_lock": 0.999,
+                    "score_sum": float(total_pts),
+                    "total_line": float(lg.threshold),
                     "cushion_pts": round(total_pts - lg.threshold, 1),
                     "clock_sec": round(game.clock_sec, 1),
                     "period": game.period,
@@ -2548,6 +2550,8 @@ def evaluate_multisport_endgame_locks(
             continue
         game, team_a_is_home = matched
 
+        score_sum_opt: Optional[float] = None
+        total_line_opt: Optional[float] = None
         if mkt_kind == "moneyline":
             prob_res = evaluate_single_sport_game_endgame_prob(game, min_p_lock=min_p_lock)
             if prob_res is None:
@@ -2570,6 +2574,8 @@ def evaluate_multisport_endgame_locks(
         elif mkt_kind == "totals":
             tot_line = float(parsed["total_line"])
             tot_pts = float(game.home_score + game.away_score)
+            score_sum_opt = tot_pts
+            total_line_opt = tot_line
             is_final = False
             mode_out = ""
             p_model_out = 0.0
@@ -2698,6 +2704,10 @@ def evaluate_multisport_endgame_locks(
         }
         if z_endgame_opt is not None:
             cand["z_endgame"] = z_endgame_opt
+        if score_sum_opt is not None:
+            cand["score_sum"] = score_sum_opt
+        if total_line_opt is not None:
+            cand["total_line"] = total_line_opt
         if parsed.get("volume_24h_usd") is not None:
             cand["volume_24h_usd"] = float(parsed["volume_24h_usd"])
         if parsed.get("total_volume_usd") is not None:
