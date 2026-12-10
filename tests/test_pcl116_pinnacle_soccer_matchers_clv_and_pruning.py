@@ -127,9 +127,9 @@ class TestPCL116PinnacleSoccerMatchersCLVAndPruning(unittest.TestCase):
     def test_02_18_track_pruning_honest_dsr_and_t4g_subengine_parity(self) -> None:
         self.assertEqual(len(bsa.PAUSED_ZERO_SIGNAL_R0_TRACKS), 16)
         self.assertEqual(len(bsa.PAUSED_PCL116_SHADOW_TRACKS), 18)
-        self.assertEqual(len(bsa.PAUSED_LIVE_SHADOW_TRACKS), 53)
+        self.assertEqual(len(bsa.PAUSED_LIVE_SHADOW_TRACKS), 54)  # 53 PCL-116 + T5B (PCL-130)
         active_n = len(TRACK_IDS) - len(bsa.PAUSED_LIVE_SHADOW_TRACKS)
-        self.assertEqual(active_n, 40)
+        self.assertEqual(active_n, 39)
 
         ebg_src = (REPO_ROOT / "scripts" / "evaluate_barbell_graduation.py").read_text(encoding="utf-8")
         for tid in bsa.PAUSED_PCL116_SHADOW_TRACKS:

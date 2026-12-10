@@ -276,9 +276,9 @@ class TestPCL098HarvesterIoCacheFreshnessAndSllPrepost(unittest.TestCase):
         mid_slice = bsa_txt[idx_t5j:idx_t6a]
         self.assertIn("self._persist_live_fair_probs(now_ts)", mid_slice)
 
-        # 5b. run_live_fast_refresh refreshes _kalshi_t5b_cache when >= 75s stale, skips when fresh, backs off on error
+        # 5b. run_live_fast_refresh refreshes _kalshi_t5b_cache when >= 75s stale (with T5B unpaused), skips when fresh, backs off on error
         with tempfile.TemporaryDirectory() as tmp:
-            arena = bsa.BarbellShadowArena(out_dir=Path(tmp))
+            arena = bsa.BarbellShadowArena(out_dir=Path(tmp), paused_tracks=bsa.PAUSED_LIVE_SHADOW_TRACKS - {"T5B_KALSHI_MACRO_AND_MAKER_ORACLE"})
             now_f = 1_800_000_000.0
             arena._deribit_cache = (now_f, {"BTC": {"spot": 100000.0, "options": []}})
             arena._kalshi_cache = (now_f, {"sports": [{"ticker": "K1"}]})

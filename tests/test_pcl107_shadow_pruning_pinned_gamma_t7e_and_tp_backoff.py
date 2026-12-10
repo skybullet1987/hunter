@@ -118,7 +118,6 @@ class TestPCL107ShadowPruningPinnedGammaT7EAndTPBackoff(unittest.TestCase):
             "T2C_DERIBIT_IV_AND_MACRO_LADDERS",
             "T4C_MIDRANGE_DERIBIT_IV_SKEW",
             "T4G_ESPORTS_BO3_MATH_RV",
-            "T5B_KALSHI_MACRO_AND_MAKER_ORACLE",
             "T8A_KALSHI_EXTENDED_ESPORTS_ORACLE",
             "T8B_KALSHI_TENNIS_SHARP_ORACLE",
             "T9J_EQUITY_COMMODITY_MIDRANGE_SKEW_RV",

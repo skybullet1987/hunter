@@ -300,6 +300,7 @@ PAUSED_LIVE_SHADOW_TRACKS: FrozenSet[str] = (
         "T5I_NEGRISK_ELIMINATION_SPILLOVER",
         "T6B_TOUCH_BARRIER_SURFACE_AND_TERM_RV",
         "T6E_PARTITION_CDF_PROBIT_SPLINE_RV",
+        "T5B_KALSHI_MACRO_AND_MAKER_ORACLE",
     })
     | PAUSED_ZERO_SIGNAL_R0_TRACKS
     | PAUSED_PCL116_SHADOW_TRACKS
@@ -8475,6 +8476,13 @@ class BarbellShadowArena:
 
     def _is_subengine_paused(self, sub_engine: Any) -> bool:
         return str(sub_engine or "").strip().upper() in self.paused_subengines
+
+    def _needs_kalshi_t5b_feed(self) -> bool:
+        """PCL-130: Only poll 16+ Kalshi T5B macro/ext_sports/props endpoints when T5B or T2B is unpaused."""
+        return not (
+            self._is_track_paused("T5B_KALSHI_MACRO_AND_MAKER_ORACLE")
+            and self._is_track_paused("T2B_SPORTS_SHARP_ANCHOR")
+        )
 
     def _resolve_candidate_end_ts_and_tte_days(
         self,
@@ -20572,8 +20580,8 @@ class BarbellShadowArena:
                         raise
                     except Exception:
                         pass
-                # PCL-098: Keep live T5B macro / ext_sports / props oracle fresh between full cycles (>=75s polite TTL).
-                if now_ts - self._kalshi_t5b_cache[0] >= 75.0:
+                # PCL-098 / PCL-130: Keep T5B Kalshi oracle fresh between full cycles when unpaused; skip all 16+ Kalshi T5B HTTP endpoints when paused.
+                if self._needs_kalshi_t5b_feed() and (now_ts - self._kalshi_t5b_cache[0] >= 75.0):
                     self._check_coop_stop(should_stop)
                     try:
                         _kt5_fast = fetch_kalshi_t5b_macro_and_ext_sports(now_ts)
@@ -21207,22 +21215,24 @@ class BarbellShadowArena:
                     self._smart_money_meta_cache = (now_ts, [])
             except Exception:
                 self._smart_money_cache = (now_ts - 600.0, self._smart_money_cache[1])
-        if now_ts - self._kalshi_t5b_cache[0] >= 55.0:
-            self._check_coop_stop(should_stop)
-            try:
-                _kt5_new = fetch_kalshi_t5b_macro_and_ext_sports(now_ts)
-                if (
-                    _kt5_new.get("macro")
-                    or _kt5_new.get("ext_sports")
-                    or _kt5_new.get("ext_spreads")
-                    or _kt5_new.get("ext_totals")
-                    or _kt5_new.get("props")
-                ):
-                    self._kalshi_t5b_cache = (now_ts, _kt5_new)
-                else:
+        # PCL-130: Gate T5B Kalshi feed polling behind active-track check while preserving literal 55s TTL check.
+        if self._needs_kalshi_t5b_feed():
+            if now_ts - self._kalshi_t5b_cache[0] >= 55.0:
+                self._check_coop_stop(should_stop)
+                try:
+                    _kt5_new = fetch_kalshi_t5b_macro_and_ext_sports(now_ts)
+                    if (
+                        _kt5_new.get("macro")
+                        or _kt5_new.get("ext_sports")
+                        or _kt5_new.get("ext_spreads")
+                        or _kt5_new.get("ext_totals")
+                        or _kt5_new.get("props")
+                    ):
+                        self._kalshi_t5b_cache = (now_ts, _kt5_new)
+                    else:
+                        self._kalshi_t5b_cache = (now_ts - 30.0, self._kalshi_t5b_cache[1])
+                except Exception:
                     self._kalshi_t5b_cache = (now_ts - 30.0, self._kalshi_t5b_cache[1])
-            except Exception:
-                self._kalshi_t5b_cache = (now_ts - 30.0, self._kalshi_t5b_cache[1])
         if (not self._is_track_paused("T7C_KALSHI_EXTENDED_PROPS_1H_AND_EU_SOCCER_ORACLE")) and (now_ts - self._kalshi_t7c_cache[0] >= 60.0):
             self._check_coop_stop(should_stop)
             try:

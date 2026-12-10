@@ -130,6 +130,7 @@ except Exception:  # pragma: no cover - defensive fallback
         "R0_02_EQUITY_COMMODITY_STRIKE_LADDER_DOMINANCE",
         "R0_08_CUMULATIVE_DEADLINE_SURVIVAL_BOX",
         "R0_11_ORNN_COMPUTE_STRIKE_MONOTONICITY_BOX",
+        "T5B_KALSHI_MACRO_AND_MAKER_ORACLE",
     })
 
 try:
