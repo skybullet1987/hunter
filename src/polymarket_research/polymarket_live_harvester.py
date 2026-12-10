@@ -10741,9 +10741,21 @@ class PolymarketLiveHarvester:
                 _prepost_r1_res[intent_id] = _r1_cand_not
                 _prepost_r1_sleeves[intent_id] = sleeve_src.upper()
                 _prepost_r1_meta[intent_id] = {
+                    "sleeve_source": sleeve_src.upper(),
                     "asset": str(cand_asset or "").strip().upper(),
                     "barrier_direction": str(candidate_box.get("barrier_direction") or "").strip().upper(),
                     "leg_a_label": str(candidate_box.get("leg_a_label") or "")[:64],
+                    "direction": str(side_s or candidate_box.get("leg_a_side") or candidate_box.get("direction") or "").strip().upper(),
+                    "event_id": str(candidate_box.get("event_id") or "").strip(),
+                    "market_id": str(mid_a or candidate_box.get("leg_a_market_id") or "").strip(),
+                    "deterministic_clinch_verified": bool(candidate_box.get("deterministic_clinch_verified") is True),
+                    "dispute_risk": bool(candidate_box.get("dispute_risk", False)),
+                    "uma_status": str(
+                        candidate_box.get("umaResolutionStatus")
+                        or candidate_box.get("uma_resolution_status")
+                        or candidate_box.get("uma_status")
+                        or ""
+                    ).strip(),
                 }
             _orig_post_ts = float(candidate_box.get("_bond1_first_post_ts") or now_int_ts)
             _init_fifo_r1 = bool(candidate_box.get("queue_front") and float(candidate_box.get("queue_ahead_usd") or 0.0) <= 5.0)
@@ -11187,8 +11199,9 @@ class PolymarketLiveHarvester:
                                 _last_good_bk_mono = time.monotonic()
                                 _prev_tk_wf = _tk_wf
                                 _tk_wf = sync_harvester_sll_enforced_tick(self.executor, mkt_ws_s, tok_a, _tk_wf, bk_wc=bk_wc)
-                                _c400_live = getattr(self.executor, "_clob_400_tick_until", None)
-                                _c400_pinned = isinstance(_c400_live, dict) and tok_a in _c400_live and time.monotonic() < float(_c400_live[tok_a][1])
+                                from src.polymarket_research.riskless_protocol_v2_expansion import _has_active_coarse_01_tick_override as _has_c01_ov
+
+                                _c400_pinned = _has_c01_ov(self.executor, tok_a)
                                 if not _c400_pinned and (_tk_wf <= 0.0 or _tk_wf >= 0.01):
                                     _ws_tk_now = float(mkt_ws_s.get_tick_size(tok_a) or 0.0) if (mkt_ws_s is not None and hasattr(mkt_ws_s, "get_tick_size")) else 0.0
                                     if 0.0001 <= _ws_tk_now < 0.01:
@@ -11478,6 +11491,8 @@ class PolymarketLiveHarvester:
                         if _mkt_cd_k:
                             retry_cd.pop(_mkt_cd_k, None)
                         _rp_px_target = float(outbid_repeg_px)
+                        _rp_posted_px_snap = float(posted_px or 0.0)
+                        _rp_tk_snap = float(_tk_wf or 0.0)
                         self._sll_repeg_count = int(getattr(self, "_sll_repeg_count", 0) or 0) + 1
 
                         _prev_sll_t = asyncio.current_task()
@@ -11520,12 +11535,31 @@ class PolymarketLiveHarvester:
                                 if (_rp_cap_guard > 0 and (candidate_box.get("_fast_stalk_detected") or candidate_box.get("_stalk_capped_active")))
                                 else max(int(_base_max_outbid_rp), _rp_cap_guard)
                             )
+                            from src.polymarket_research.riskless_protocol_v2_expansion import _has_active_coarse_01_tick_override
+
+                            _rp_c400_pin = _has_active_coarse_01_tick_override(self.executor, tok_a)
+                            if _rp_c400_pin:
+                                _rp_base.pop("_subcent_outbid_verified", None)
+                                _rp_base["leg_a_tick_size"] = 0.01
+                            _rp_subcent_target = bool(abs(round(_rp_px_target * 100.0) - _rp_px_target * 100.0) > 1e-6)
+                            _rp_subcent_posted = bool(abs(round(_rp_posted_px_snap * 100.0) - _rp_posted_px_snap * 100.0) > 1e-6)
+                            # Require genuine sub-cent price evidence (target or previous posted quote) so integer-grid
+                            # 0.94->0.95->0.96 repegs with stale CDN 0.001 metadata never bypass the integer-grid guard.
+                            _rp_subcent_ok = bool(
+                                (not _rp_c400_pin)
+                                and (_rp_subcent_target or _rp_subcent_posted)
+                            )
                             _sp_ok = self._spawn_live_maker_anchor_box_task(
                                 {
                                     **_rp_base,
                                     "expiry_ts": _next_exp_rp,
                                     "anchor_bid_px": _rp_px_target,
                                     "box_cost_net": _rp_px_target,
+                                    **(
+                                        {"leg_a_tick_size": (round(_rp_tk_snap, 4) if 0.0001 <= _rp_tk_snap < 0.01 else 0.001), "_subcent_outbid_verified": True}
+                                        if _rp_subcent_ok
+                                        else ({"leg_a_tick_size": 0.01, "_subcent_outbid_verified": False} if _rp_c400_pin else {"_subcent_outbid_verified": False})
+                                    ),
                                     **({"max_box_cost_net": max(float(candidate_box.get("max_box_cost_net") or max_rb), min(0.998, _rp_px_target))} if not _is_inv_comp_mkr else {}),
                                     **({"leg_a_max_price": max_rb} if (_is_inv_comp_mkr and not candidate_box.get("leg_a_max_price")) else {}),
                                     "ws_books": ({tok_a: _rp_w, opp_a: _rp_o} if (_rp_w and _rp_o) else None),

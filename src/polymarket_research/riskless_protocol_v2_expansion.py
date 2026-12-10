@@ -15152,6 +15152,12 @@ def eval_sll_fresh_book_and_peg(
         if px >= 0.95 and abs(round(px * 100.0) - px * 100.0) > 1e-6
     )
     _caller_subcent_f = bool(0.0001 <= float(tk_wf or 0.0) < 0.01)
+    _outbid_subcent_verified = bool(
+        (not _pin_c400)
+        and int(repost_n_in or 0) > 0
+        and isinstance(candidate_box, Mapping)
+        and candidate_box.get("_subcent_outbid_verified")
+    )
     if _pin_c400 or _bk_explicit_tk >= 0.01 - 1e-9:
         tk_wf = max(tk_wf, _bk_explicit_tk if _bk_explicit_tk >= 0.01 - 1e-9 else 0.01)
     elif 0.0001 <= _bk_explicit_tk < 0.01:
@@ -15166,11 +15172,14 @@ def eval_sll_fresh_book_and_peg(
         tk_wf = 0.001
     elif tk_wf <= 0.0:
         tk_wf = 0.01
+    # PCL-123: Preserve verified 0.001 outbid repegs when competing sub-cent level momentarily flickers
+    # between cancel and repost while keeping initial entry (repost_n_in=0) & CLOB-400 overrides untouched.
     if (
         real_clob_sll
         and best_bid_pre >= 0.96
         and not _bbo_subcent_95
         and _subcent_95_usd < 1.0
+        and not _outbid_subcent_verified
         and ((0.0001 <= _bk_explicit_tk < 0.01) or (not _caller_subcent_f))
     ):
         tk_wf = max(tk_wf, 0.01)
@@ -15201,7 +15210,11 @@ def eval_sll_fresh_book_and_peg(
     ):
         return f"DUAL_BOOK_CONSENSUS_VETO:bid={best_bid_f:.4f},opp_bid={opp_bid_f:.4f}", 0.0, anc_bid_px, 0, tk_wf
     if enforce_b1_v53:
-        _sub_tk_f = _bk_explicit_tk if (0.0001 <= _bk_explicit_tk < 0.01 and not _pin_c400) else 0.0
+        _sub_tk_f = (
+            _bk_explicit_tk
+            if (0.0001 <= _bk_explicit_tk < 0.01 and not _pin_c400)
+            else (tk_wf if (_outbid_subcent_verified and 0.0001 <= tk_wf < 0.01) else 0.0)
+        )
         tb_f = max(_sub_tk_f if _sub_tk_f > 0.0 else (0.001 if best_bid_f >= 0.96 else 0.01), tk_wf if tk_wf >= 0.01 else 0.0)
         ta_f = max(_sub_tk_f if _sub_tk_f > 0.0 else (0.001 if best_ask_f > 0.96 else 0.01), tk_wf if tk_wf >= 0.01 else 0.0)
         step_f = round(best_bid_f + tb_f, 4) if (best_ask_f - best_bid_f) >= (2.0 * tb_f - 1e-9) else best_bid_f

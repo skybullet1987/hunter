@@ -982,7 +982,7 @@ def _find_cross_date_same_strike_conflicts(
     matched_mids: List[str] = []
     seen_mids: set[str] = set()
 
-    def _check_rec(mid_hint: str, rec: Mapping[str, Any]) -> None:
+    def _check_rec(mid_hint: str, rec: Mapping[str, Any], *, is_held_position: bool = False) -> None:
         if not isinstance(rec, Mapping):
             return
         st_u = str(rec.get("status") or "").strip().upper()
@@ -991,6 +991,28 @@ def _find_cross_date_same_strike_conflicts(
         m_id = str(rec.get("market_id") or mid_hint or "").strip()
         if not m_id or m_id == ex_mid or m_id in seen_mids:
             return
+        if is_held_position:
+            # PCL-123: Unsellable partial-TP residual dust (< MIN_ORDER_SHARES=5.0, <= $2.50 cost basis)
+            # cannot be exited on CLOB and must not permanently block cross-date strike opportunities
+            # (dollar exposure still counts against Scenario Wall caps).
+            _rem_sh_raw = rec.get("remaining_shares")
+            if _rem_sh_raw is None:
+                _rem_sh_raw = rec.get("shares")
+            _rem_sh_f = _sf(_rem_sh_raw, 0.0)
+            _rem_cost_raw = rec.get("remaining_cost_basis")
+            if _rem_cost_raw is None:
+                _rem_cost_raw = rec.get("cost_usd")
+            if _rem_cost_raw is None:
+                _rem_cost_raw = rec.get("cost_basis_usd")
+            if _rem_cost_raw is None:
+                _rem_cost_raw = rec.get("notional_usd")
+            _rem_cost_f = _sf(_rem_cost_raw, 0.0)
+            if (
+                st_u != "MATCHED_PENDING_SETTLEMENT"
+                and 0.0 < _rem_sh_f < (MIN_ORDER_SHARES - 1e-9)
+                and 0.0 < _rem_cost_f <= (2.50 + 1e-9)
+            ):
+                return
         rk = _extract_crypto_strike_contract(rec)
         if rk is None:
             return
@@ -1008,15 +1030,15 @@ def _find_cross_date_same_strike_conflicts(
         matched_mids.append(m_id)
 
     for m_k, pos_r in (positions or {}).items():
-        _check_rec(str(m_k), pos_r)
+        _check_rec(str(m_k), pos_r, is_held_position=True)
     for m_k, q_r in (quotes or {}).items():
-        _check_rec(str(m_k), q_r)
+        _check_rec(str(m_k), q_r, is_held_position=False)
 
     act = getattr(harvester, "active_positions", None)
     if isinstance(act, Mapping):
         for ak, av in act.items():
             if isinstance(av, Mapping) and str(av.get("box_type") or "").upper() == "GRADUATED_TOURNAMENT":
-                _check_rec(str(av.get("market_id") or ak), av)
+                _check_rec(str(av.get("market_id") or ak), av, is_held_position=True)
     pend = getattr(harvester, "pending_entry_intents", None)
     if isinstance(pend, Mapping):
         for pk, pv in pend.items():
