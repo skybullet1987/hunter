@@ -206,11 +206,16 @@ class TestPCL072S2NR3HardeningAndWeatherCap(unittest.TestCase):
         self.assertFalse(rb["enable_s2_negrisk_presplit_yes_live"])
         self.assertEqual(rb["graduated_max_weather_positions_per_city_day"], 1)
         self.assertAlmostEqual(rb["barbell_t5b_weather_max_nav_pct"], 0.035, places=4)
-        self.assertEqual(rb["barbell_t5b_max_resting_quotes"], 12)  # PCL-111 (was 8 in PCL-106, 14 in PCL-102)
+        self.assertEqual(rb["barbell_t5b_max_resting_quotes"], 4)  # PCL-119 (was 12 in PCL-111)
         ov = rb["barbell_track_nav_pct_overrides"]
-        self.assertAlmostEqual(ov["T5B_KALSHI_MACRO_AND_MAKER_ORACLE"], 0.105, places=4)  # PCL-111 (was 0.060)
-        self.assertAlmostEqual(ov["T4G_ESPORTS_BO3_MATH_RV"], 0.090, places=4)  # PCL-111 (was 0.050)
-        self.assertAlmostEqual(ov["T5H_ESPORTS_POSTMAP1_AND_COMBAT_TREES"], 0.035, places=4)  # PCL-111 (was 0.030)
+        # PCL-119: T5B, T4G, T5H demoted from live overrides and locked in wave2_deferred_barbell_tracks
+        for demoted in (
+            "T5B_KALSHI_MACRO_AND_MAKER_ORACLE",
+            "T4G_ESPORTS_BO3_MATH_RV",
+            "T5H_ESPORTS_POSTMAP1_AND_COMBAT_TREES",
+        ):
+            self.assertNotIn(demoted, ov)
+            self.assertIn(demoted, rb["wave2_deferred_barbell_tracks"])
         self.assertAlmostEqual(rb["barbell_t5b_sports_max_nav_pct"], 0.030, places=4)
         self.assertAlmostEqual(rb["barbell_t5b_macro_max_nav_pct"], 0.030, places=4)
         self.assertAlmostEqual(rb["barbell_t5b_props_max_nav_pct"], 0.030, places=4)

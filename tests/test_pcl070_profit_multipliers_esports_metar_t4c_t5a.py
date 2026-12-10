@@ -566,12 +566,19 @@ class TestPCL070ProfitMultipliers(unittest.TestCase):
         for promoted in (
             "T2C_DERIBIT_IV_AND_MACRO_LADDERS",
             "T2E_EQUITY_COMMODITY_IV_NO",
-            "T5H_ESPORTS_POSTMAP1_AND_COMBAT_TREES",
         ):
             self.assertIn(promoted, rb["barbell_graduated_tracks"])
             self.assertIn(promoted, rb["graduated_wave1_allowed_barbell_tracks"])
             self.assertIn(promoted, bsa.PROMOTED_LIVE_BARBELL_TRACKS)
-        self.assertEqual(rb["wave2_deferred_barbell_tracks"], [])
+        # PCL-119: Bleeding esports tracks paused & locked in wave2_deferred_barbell_tracks
+        for paused_esp in (
+            "T4G_ESPORTS_BO3_MATH_RV",
+            "T5B_KALSHI_MACRO_AND_MAKER_ORACLE",
+            "T5H_ESPORTS_POSTMAP1_AND_COMBAT_TREES",
+        ):
+            self.assertNotIn(paused_esp, rb["barbell_graduated_tracks"])
+            self.assertNotIn(paused_esp, rb["graduated_wave1_allowed_barbell_tracks"])
+            self.assertIn(paused_esp, rb["wave2_deferred_barbell_tracks"])
         # Hard-blocked sleeves remain OFF
         self.assertFalse(rb["enable_s2_twap_lock_live"])
         self.assertFalse(rb["enable_v8_lp_2a_cover_floor_complete_set"])
@@ -625,6 +632,7 @@ class TestPCL070ProfitMultipliers(unittest.TestCase):
                 "enable_barbell_graduated_live": True,
                 "barbell_graduated_tracks": ["T5B_KALSHI_MACRO_AND_MAKER_ORACLE"],
                 "graduated_wave1_allowed_barbell_tracks": ["T5B_KALSHI_MACRO_AND_MAKER_ORACLE"],
+                "wave2_deferred_barbell_tracks": [],
             },
         )
         harv._grad_tourn_active_quotes = {

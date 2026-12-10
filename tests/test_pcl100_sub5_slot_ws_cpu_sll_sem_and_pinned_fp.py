@@ -109,6 +109,12 @@ def _mk_harv(positions: dict | None = None, quotes: dict | None = None, max_slot
                     "T4C_MIDRANGE_DERIBIT_IV_SKEW",
                     "T4G_ESPORTS_BO3_MATH_RV",
                 ],
+                "graduated_wave1_allowed_barbell_tracks": [
+                    "T5B_KALSHI_MACRO_AND_MAKER_ORACLE",
+                    "T4C_MIDRANGE_DERIBIT_IV_SKEW",
+                    "T4G_ESPORTS_BO3_MATH_RV",
+                ],
+                "wave2_deferred_barbell_tracks": [],
                 "barbell_max_open_slots": max_slots,
                 "barbell_max_open_nav_pct": 0.65,
                 "barbell_max_resting_quotes": 8,
@@ -122,6 +128,7 @@ def _mk_harv(positions: dict | None = None, quotes: dict | None = None, max_slot
         },
         save_state=lambda: None,
     )
+    h._riskless_boxes_cfg = h.risk_config["riskless_boxes"]
     return h, ex
 
 

@@ -81,6 +81,7 @@ def _mk_harvester(now_ts: float, td: str, *, t4g_map_live: bool = False) -> tupl
             "T4G_ESPORTS_BO3_MATH_RV",
             "T4C_MIDRANGE_DERIBIT_IV_SKEW",
         ],
+        "wave2_deferred_barbell_tracks": [],
         "barbell_max_open_slots": 16,
         "barbell_max_open_nav_pct": 0.90,
         "barbell_max_resting_quotes": 12,

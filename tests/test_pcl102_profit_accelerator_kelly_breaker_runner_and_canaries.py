@@ -136,12 +136,12 @@ class TestPCL102ProfitAccelerator(unittest.TestCase):
         merged = _deep_merge_validated(DEFAULT_HOLISTIC_CONFIG, disk_cfg)
         rb = merged["riskless_boxes"]
 
-        # PCL-111 pure-winner high-velocity Kelly upgrade (9 proven core tracks only; all PCL-106 loser quarantines intact)
+        # PCL-120 owner-authorized T4C/T2C pure-winner concentrated aggression (6 non-esports core tracks; esports locked out)
         self.assertAlmostEqual(rb["gatling_fast_gun_reserve_usd"], 20.0, places=2)
-        self.assertAlmostEqual(rb["barbell_max_open_nav_pct"], 0.840, places=4)
-        self.assertEqual(rb["barbell_max_open_slots"], 24)
-        self.assertEqual(rb["barbell_max_resting_quotes"], 18)
-        self.assertEqual(rb["barbell_t5b_max_resting_quotes"], 12)
+        self.assertAlmostEqual(rb["barbell_max_open_nav_pct"], 0.800, places=4)
+        self.assertEqual(rb["barbell_max_open_slots"], 20)
+        self.assertEqual(rb["barbell_max_resting_quotes"], 16)
+        self.assertEqual(rb["barbell_t5b_max_resting_quotes"], 4)
         self.assertFalse(rb["enable_barbell_t5b_weather_live"])
         self.assertFalse(rb["enable_barbell_t5b_sports_live"])
         self.assertAlmostEqual(rb["graduated_kelly_mult"], 0.65, places=4)
@@ -151,17 +151,17 @@ class TestPCL102ProfitAccelerator(unittest.TestCase):
         self.assertAlmostEqual(rb["graduated_minor_salvage_strike_exempt_usd"], 1.00, places=2)
         self.assertTrue(rb["graduated_isolate_t5b_subdomain_breakers"])
         self.assertTrue(rb["graduated_enable_partial_tp_runner"])
-        self.assertAlmostEqual(rb["graduated_tournament_daily_net_loss_usd"], 28.0, places=2)
-        self.assertAlmostEqual(rb["graduated_tournament_daily_gross_loss_usd"], 44.0, places=2)
-        self.assertEqual(rb["graduated_tournament_max_daily_losses_per_sleeve"], 5)
-        self.assertAlmostEqual(rb["non_r0_max_per_macro_factor_usd"], 48.0, places=2)
+        self.assertAlmostEqual(rb["graduated_tournament_daily_net_loss_usd"], 12.0, places=2)
+        self.assertAlmostEqual(rb["graduated_tournament_daily_gross_loss_usd"], 20.0, places=2)
+        self.assertEqual(rb["graduated_tournament_max_daily_losses_per_sleeve"], 3)
+        self.assertAlmostEqual(rb["non_r0_max_per_macro_factor_usd"], 42.0, places=2)
         self.assertAlmostEqual(rb["non_r0_max_per_factor_direction_usd"], 24.0, places=2)
-        self.assertAlmostEqual(rb["non_r0_max_total_open_exposure_nav_pct"], 0.840, places=4)
+        self.assertAlmostEqual(rb["non_r0_max_total_open_exposure_nav_pct"], 0.800, places=4)
 
-        # Every track override strictly honors D-007 15.0% single-event ceiling (PCL-111 <= 10.5%)
+        # Every track override strictly honors D-007 15.0% single-event ceiling (PCL-120 <= 12.0%)
         for k, v in (rb.get("barbell_track_nav_pct_overrides") or {}).items():
             self.assertGreaterEqual(float(v), 0.005, k)
-            self.assertLessEqual(float(v), 0.105, k)
+            self.assertLessEqual(float(v), 0.120, k)
 
         # Toxic / weather / tail-risk tracks remain strictly paused/excluded
         for blocked in (
@@ -283,6 +283,7 @@ class TestPCL102ProfitAccelerator(unittest.TestCase):
             "enable_barbell_graduated_live": True,
             "barbell_graduated_tracks": ["T5B_KALSHI_MACRO_AND_MAKER_ORACLE"],
             "graduated_wave1_allowed_barbell_tracks": ["T5B_KALSHI_MACRO_AND_MAKER_ORACLE"],
+            "wave2_deferred_barbell_tracks": [],
             "barbell_max_open_nav_pct": 0.92,
             "barbell_max_open_slots": 28,
             "barbell_max_resting_quotes": 22,

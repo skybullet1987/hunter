@@ -57,6 +57,12 @@ def _mk_turbo_harv(*, now_ts: float, bankroll: float = 200.0, rb_override: dict 
     disk_cfg = json.loads((REPO_ROOT / "config" / "polymarket_strategy_and_risk.json").read_text(encoding="utf-8"))
     disk_cfg["riskless_boxes"]["enable_barbell_t5b_sports_live"] = True  # legacy fixture uses sports T5B mocks
     disk_cfg["riskless_boxes"]["graduated_enable_partial_tp_runner"] = False  # legacy fixture tests full TP exit
+    disk_cfg["riskless_boxes"]["wave2_deferred_barbell_tracks"] = []  # isolate legacy fixture from live PCL-119 esports pause
+    for _lt in ("T4G_ESPORTS_BO3_MATH_RV", "T5B_KALSHI_MACRO_AND_MAKER_ORACLE"):
+        if _lt not in disk_cfg["riskless_boxes"]["barbell_graduated_tracks"]:
+            disk_cfg["riskless_boxes"]["barbell_graduated_tracks"].append(_lt)
+        if _lt not in disk_cfg["riskless_boxes"]["graduated_wave1_allowed_barbell_tracks"]:
+            disk_cfg["riskless_boxes"]["graduated_wave1_allowed_barbell_tracks"].append(_lt)
     if rb_override:
         disk_cfg["riskless_boxes"].update(rb_override)
     merged = _deep_merge_validated(DEFAULT_HOLISTIC_CONFIG, disk_cfg)
@@ -399,10 +405,10 @@ class TestTurboEarlyProfitTakingAndConfig(unittest.TestCase):
         self.assertIn("M_4G_1", harv._grad_tourn_open_positions)
         self.assertIn("M_5B_1", harv._grad_tourn_open_positions)
 
-        # 3. Turbo per-track fast-fail auto-pause (-$28.00 DD or 5 consecutive losses per PCL-102)
+        # 3. Turbo per-track fast-fail auto-pause (-$8.00 DD or 3 consecutive losses per PCL-119)
         harv.closed_positions = [
-            {"trade_id": f"l{i}", "sleeve": "BARBELL_T4C_DERIBIT_IV", "track_id": "T4C_MIDRANGE_DERIBIT_IV_SKEW", "entry_ts": now_f - 100.0 + i, "exit_ts": now_f - 50.0 + i, "net_pnl_usd": -2.0, "won": False}
-            for i in range(5)
+            {"trade_id": f"l{i}", "sleeve": "BARBELL_T4C_DERIBIT_IV", "track_id": "T4C_MIDRANGE_DERIBIT_IV_SKEW", "entry_ts": now_f - 100.0 + i, "exit_ts": now_f - 50.0 + i, "net_pnl_usd": -1.5, "won": False}
+            for i in range(3)
         ]
         pause_rec = _evaluate_track_fast_fail_auto_pause(
             harv,
@@ -1027,8 +1033,8 @@ class TestTurboEarlyProfitTakingAndConfig(unittest.TestCase):
         disk_cfg = json.loads((REPO_ROOT / "config" / "polymarket_strategy_and_risk.json").read_text(encoding="utf-8"))
         rb = disk_cfg["riskless_boxes"]
         self.assertAlmostEqual(rb["barbell_crypto_convex_max_tte_days"], 7.5, places=2)
-        self.assertAlmostEqual(rb["non_r0_max_per_factor_direction_usd"], 24.0, places=2)  # PCL-111 (was 15.0 in PCL-106)
-        self.assertAlmostEqual(rb["non_r0_max_per_factor_direction_nav_pct"], 0.140, places=3)  # PCL-111 (was 0.100 in PCL-106)
+        self.assertAlmostEqual(rb["non_r0_max_per_factor_direction_usd"], 24.0, places=2)  # PCL-120 (was 12.0 in PCL-119)
+        self.assertAlmostEqual(rb["non_r0_max_per_factor_direction_nav_pct"], 0.140, places=3)  # PCL-120 (was 0.080 in PCL-119)
         ok_env2, vio2 = PermissionGate().inspect_config_envelope(DEFAULT_HOLISTIC_CONFIG, disk_cfg)
         self.assertTrue(ok_env2, f"PermissionGate rejected PCL-068 config: {vio2}")
 

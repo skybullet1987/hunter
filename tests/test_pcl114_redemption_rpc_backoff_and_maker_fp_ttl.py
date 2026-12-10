@@ -51,6 +51,9 @@ def _make_harvester_stub(
     rb_cfg = dict(merged["riskless_boxes"])
     rb_cfg["enable_barbell_graduated_live"] = True
     rb_cfg["graduated_tournament_signal_max_age_sec"] = 120.0
+    rb_cfg["wave2_deferred_barbell_tracks"] = []
+    rb_cfg["barbell_graduated_tracks"] = list(dict.fromkeys(list(rb_cfg.get("barbell_graduated_tracks") or []) + ["T4G_ESPORTS_BO3_MATH_RV"]))
+    rb_cfg["graduated_wave1_allowed_barbell_tracks"] = list(rb_cfg["barbell_graduated_tracks"])
 
     class _StubEx:
         def __init__(self) -> None:

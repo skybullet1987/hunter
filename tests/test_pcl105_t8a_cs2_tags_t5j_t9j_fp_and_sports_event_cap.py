@@ -274,6 +274,7 @@ class TestPCL105Guards(unittest.TestCase):
                 "graduated_max_slots_per_sports_event": 1,
                 "barbell_graduated_tracks": ["T4G_ESPORTS_BO3_MATH_RV", "T5B_KALSHI_MACRO_AND_MAKER_ORACLE"],
                 "graduated_wave1_allowed_barbell_tracks": ["T4G_ESPORTS_BO3_MATH_RV", "T5B_KALSHI_MACRO_AND_MAKER_ORACLE"],
+                "wave2_deferred_barbell_tracks": [],
                 "barbell_max_open_slots": 20,
                 "barbell_max_open_nav_pct": 0.92,
                 "barbell_max_resting_quotes": 15,

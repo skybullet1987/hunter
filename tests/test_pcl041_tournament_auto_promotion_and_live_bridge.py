@@ -483,11 +483,13 @@ class TestPCL041TournamentAutoPromotionAndLiveBridge(unittest.TestCase):
         self.assertTrue(ok_diff, f"PermissionGate rejected diff: {viols}")
         self.assertEqual(viols, [])
 
-        # Live executor boundary MUST allow Owner-promoted PCL-070 tracks (e.g. T2E, T4G) while
-        # continuing to fail-closed on unpromoted/demoted Barbell tracks (`T2B`, `T5A`) and Directional (`DIR_P3_*`)!
+        # Live executor boundary MUST allow active core tracks (e.g. T2E, T4C) while
+        # continuing to fail-closed on demoted Barbell tracks (`T2B`, `T4G`, `T5B`) and Directional (`DIR_P3_*`)!
         live_ex = types.SimpleNamespace(dry_run=False)
         self.assertIsNone(check_executor_strict_r0_sleeve_impl(live_ex, "BARBELL_T2E_EQUITY_IV"))
-        self.assertIsNone(check_executor_strict_r0_sleeve_impl(live_ex, "BARBELL_T4G_ESPORTS_BO3"))
+        self.assertIsNone(check_executor_strict_r0_sleeve_impl(live_ex, "BARBELL_T4C_DERIBIT_SKEW"))
+        self.assertIsNotNone(check_executor_strict_r0_sleeve_impl(live_ex, "BARBELL_T4G_ESPORTS_BO3"))
+        self.assertIsNotNone(check_executor_strict_r0_sleeve_impl(live_ex, "BARBELL_T5B_KALSHI_MACRO_MKR"))
         self.assertIsNotNone(check_executor_strict_r0_sleeve_impl(live_ex, "BARBELL_T2B_SPORTS_SHARP"))
         self.assertIsNotNone(check_executor_strict_r0_sleeve_impl(live_ex, "DIR_P3_LIQUIDITY_SHOCK_HOLD"))
 

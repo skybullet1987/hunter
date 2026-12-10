@@ -90,6 +90,28 @@ def _mk_harvester(now_ts: float, bankroll: float = 200.0):
     rb_cfg["barbell_max_open_slots"] = 16
     rb_cfg["barbell_max_resting_quotes"] = 16
     rb_cfg["barbell_t5b_max_resting_quotes"] = 12
+    # Isolate PCL-090 subengine-split unit fixture from live PCL-119 esports pause
+    rb_cfg["wave2_deferred_barbell_tracks"] = []
+    rb_cfg["barbell_graduated_tracks"] = list(dict.fromkeys(list(rb_cfg.get("barbell_graduated_tracks") or []) + [
+        "T5B_KALSHI_MACRO_AND_MAKER_ORACLE",
+        "T5H_ESPORTS_POSTMAP1_AND_COMBAT_TREES",
+    ]))
+    rb_cfg["graduated_wave1_allowed_barbell_tracks"] = list(rb_cfg["barbell_graduated_tracks"])
+    _ov = dict(rb_cfg.get("barbell_track_nav_pct_overrides") or {})
+    _ov["T5B_KALSHI_MACRO_AND_MAKER_ORACLE"] = 0.105
+    _ov["T5H_ESPORTS_POSTMAP1_AND_COMBAT_TREES"] = 0.035
+    rb_cfg["barbell_track_nav_pct_overrides"] = _ov
+    _mov = dict(rb_cfg.get("graduated_kelly_min_nav_pct_overrides") or {})
+    _mov["T5B_KALSHI_MACRO_AND_MAKER_ORACLE"] = 0.055
+    _mov["T5H_ESPORTS_POSTMAP1_AND_COMBAT_TREES"] = 0.025
+    rb_cfg["graduated_kelly_min_nav_pct_overrides"] = _mov
+    rb_cfg["graduated_kelly_mult"] = 0.65
+    rb_cfg["non_r0_max_per_factor_direction_usd"] = 24.0
+    rb_cfg["non_r0_max_per_factor_direction_nav_pct"] = 0.14
+    rb_cfg["non_r0_max_per_macro_factor_usd"] = 48.0
+    rb_cfg["non_r0_max_total_open_exposure_nav_pct"] = 0.84
+    rb_cfg["barbell_max_open_nav_pct"] = 0.84
+    merged["riskless_boxes"] = rb_cfg
     harv = SimpleNamespace(
         dry_run=True,
         executor=ex,
@@ -99,6 +121,7 @@ def _mk_harvester(now_ts: float, bankroll: float = 200.0):
         _last_known_collateral=bankroll,
         holistic_config=merged,
         v8_config=rb_cfg,
+        _riskless_boxes_cfg=rb_cfg,
         closed_positions=[],
         active_boxes={},
         _grad_tourn_open_positions={},
@@ -116,8 +139,11 @@ class TestPcl090T5bSubengineWfoAndT5hTightening(unittest.TestCase):
         rb = merged["riskless_boxes"]
         ov = rb["barbell_track_nav_pct_overrides"]
 
-        self.assertAlmostEqual(ov["T5H_ESPORTS_POSTMAP1_AND_COMBAT_TREES"], 0.035, places=4)  # PCL-111 (was 0.030)
-        self.assertAlmostEqual(ov["T5B_KALSHI_MACRO_AND_MAKER_ORACLE"], 0.105, places=4)  # PCL-111 (was 0.060)
+        # PCL-119: T5H & T5B demoted from live overrides and locked in wave2_deferred_barbell_tracks
+        self.assertNotIn("T5H_ESPORTS_POSTMAP1_AND_COMBAT_TREES", ov)
+        self.assertNotIn("T5B_KALSHI_MACRO_AND_MAKER_ORACLE", ov)
+        self.assertIn("T5H_ESPORTS_POSTMAP1_AND_COMBAT_TREES", rb["wave2_deferred_barbell_tracks"])
+        self.assertIn("T5B_KALSHI_MACRO_AND_MAKER_ORACLE", rb["wave2_deferred_barbell_tracks"])
         self.assertAlmostEqual(rb["barbell_t5b_sports_max_nav_pct"], 0.030, places=4)
         self.assertAlmostEqual(rb["barbell_t5b_macro_max_nav_pct"], 0.030, places=4)
         self.assertAlmostEqual(rb["barbell_t5b_props_max_nav_pct"], 0.030, places=4)

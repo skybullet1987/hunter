@@ -201,16 +201,16 @@ class TestPCL106ScalebackAndSalvageDelayed(unittest.TestCase):
             "T2E_EQUITY_COMMODITY_IV_NO",
             "T3E_LIVE_METAR_WEATHER_LOCK",
             "T4C_MIDRANGE_DERIBIT_IV_SKEW",
-            "T4G_ESPORTS_BO3_MATH_RV",
-            "T5B_KALSHI_MACRO_AND_MAKER_ORACLE",
             "T5G_BARRIER_VS_EXPIRY_REFLECTION_RV",
-            "T5H_ESPORTS_POSTMAP1_AND_COMBAT_TREES",
             "T5J_ZERO_FEE_UPSPIKE_FADE_AND_POLARITY",
         }
         self.assertEqual(set(rb["barbell_graduated_tracks"]), expected_core)
         self.assertEqual(set(rb["graduated_wave1_allowed_barbell_tracks"]), expected_core)
 
         paused_canaries = (
+            "T4G_ESPORTS_BO3_MATH_RV",
+            "T5B_KALSHI_MACRO_AND_MAKER_ORACLE",
+            "T5H_ESPORTS_POSTMAP1_AND_COMBAT_TREES",
             "T7A_ESPORTS_LIVE_MAP1_AND_SERIES_TRIANGLE_RV",
             "T8A_KALSHI_EXTENDED_ESPORTS_ORACLE",
             "T8B_KALSHI_TENNIS_SHARP_ORACLE",
@@ -222,29 +222,29 @@ class TestPCL106ScalebackAndSalvageDelayed(unittest.TestCase):
             self.assertNotIn(c, rb["barbell_graduated_tracks"])
             self.assertNotIn(c, rb["graduated_wave1_allowed_barbell_tracks"])
 
-        self.assertAlmostEqual(rb["barbell_canary_max_nav_pct"], 0.040, places=4)
-        self.assertAlmostEqual(rb["barbell_max_open_nav_pct"], 0.840, places=4)
-        self.assertAlmostEqual(rb["non_r0_max_total_open_exposure_nav_pct"], 0.840, places=4)
-        self.assertAlmostEqual(rb["non_r0_max_per_macro_factor_usd"], 48.0, places=2)
+        self.assertAlmostEqual(rb["barbell_canary_max_nav_pct"], 0.030, places=4)
+        self.assertAlmostEqual(rb["barbell_max_open_nav_pct"], 0.800, places=4)
+        self.assertAlmostEqual(rb["non_r0_max_total_open_exposure_nav_pct"], 0.800, places=4)
+        self.assertAlmostEqual(rb["non_r0_max_per_macro_factor_usd"], 42.0, places=2)
         self.assertAlmostEqual(rb["non_r0_max_per_factor_direction_usd"], 24.0, places=2)
         self.assertAlmostEqual(rb["non_r0_max_per_factor_direction_nav_pct"], 0.140, places=4)
-        self.assertEqual(rb["barbell_max_open_slots"], 24)
-        self.assertEqual(rb["barbell_max_resting_quotes"], 18)
-        self.assertEqual(rb["barbell_t5b_max_resting_quotes"], 12)
+        self.assertEqual(rb["barbell_max_open_slots"], 20)
+        self.assertEqual(rb["barbell_max_resting_quotes"], 16)
+        self.assertEqual(rb["barbell_t5b_max_resting_quotes"], 4)
         self.assertAlmostEqual(rb["gatling_fast_gun_reserve_usd"], 20.0, places=2)
         self.assertAlmostEqual(rb["graduated_kelly_mult"], 0.65, places=4)
         self.assertAlmostEqual(rb["graduated_kelly_min_nav_pct_default"], 0.030, places=4)
-        self.assertAlmostEqual(rb["graduated_tournament_daily_net_loss_usd"], 28.0, places=2)
-        self.assertAlmostEqual(rb["graduated_tournament_daily_gross_loss_usd"], 44.0, places=2)
-        self.assertEqual(rb["graduated_tournament_max_daily_losses_per_sleeve"], 5)
-        self.assertAlmostEqual(rb["graduated_track_fast_fail_max_drawdown_usd"], 22.0, places=2)
+        self.assertAlmostEqual(rb["graduated_tournament_daily_net_loss_usd"], 12.0, places=2)
+        self.assertAlmostEqual(rb["graduated_tournament_daily_gross_loss_usd"], 20.0, places=2)
+        self.assertEqual(rb["graduated_tournament_max_daily_losses_per_sleeve"], 3)
+        self.assertAlmostEqual(rb["graduated_track_fast_fail_max_drawdown_usd"], 8.0, places=2)
 
         ov = rb["barbell_track_nav_pct_overrides"]
         min_ov = rb["graduated_kelly_min_nav_pct_overrides"]
         for tid in expected_core:
             self.assertIn(tid, ov)
-            self.assertLessEqual(float(ov[tid]), 0.105, tid)
-            self.assertGreaterEqual(float(ov[tid]), 0.035, tid)
+            self.assertLessEqual(float(ov[tid]), 0.120, tid)
+            self.assertGreaterEqual(float(ov[tid]), 0.050, tid)
             self.assertLessEqual(float(min_ov[tid]), float(ov[tid]), tid)
 
         # Prior guardrails & locked safety invariants intact
