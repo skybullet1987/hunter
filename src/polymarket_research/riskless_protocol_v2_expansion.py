@@ -4381,6 +4381,31 @@ def check_per_event_concentration_cap(
         if not (cand_keys & p_keys):
             continue
         used_evt_usd += max(0.0, float(p.get("notional_usd", 0.0) or 0.0))
+        # PCL-128 (parity with PCL-123 cross-date exemption in graduated_tournament_live_executor.py):
+        # Skip confirmed unsellable residual dust stubs (< 5.0 shares, <= $2.50 cost basis) from
+        # per-event slot counts while strictly keeping their notional_usd in used_evt_usd above.
+        _p_st_u = str(p.get("status") or "").strip().upper()
+        _rem_sh_raw = p.get("remaining_shares")
+        if _rem_sh_raw is None:
+            _rem_sh_raw = p.get("shares")
+        _rem_sh_f = _sf(_rem_sh_raw, 0.0)
+        _rem_cost_raw = p.get("remaining_cost_basis")
+        if _rem_cost_raw is None:
+            _rem_cost_raw = p.get("cost_usd")
+        if _rem_cost_raw is None:
+            _rem_cost_raw = p.get("cost_basis_usd")
+        if _rem_cost_raw is None:
+            _rem_cost_raw = p.get("notional_usd")
+        _rem_cost_f = _sf(_rem_cost_raw, 0.0)
+        if (
+            _p_st_u not in {"MATCHED_PENDING_SETTLEMENT", "PENDING", "PENDING_FILL", "PENDING_SETTLEMENT", "SUBMITTED", "OPEN_ORDER"}
+            and not bool(p.get("pending_settlement"))
+            and not is_disputed_or_frozen_uma_position(p, now_f)
+            and 0.0 < _rem_sh_f < (5.0 - 1e-9)
+            and _rem_cost_raw is not None
+            and 0.0 <= _rem_cost_f <= (2.50 + 1e-9)
+        ):
+            continue
         if (
             _partner_complete_tok
             and str(p.get("token_id") or "").strip() == _partner_complete_tok
@@ -14932,6 +14957,37 @@ def resolve_sll_effective_join_queue_cap_usd(
     return round(min(short_cap, scaled), 2)
 
 
+def is_verified_sp2_post_buzzer_final(
+    candidate: Optional[Mapping[str, Any]],
+    *,
+    sleeve_source: str = "",
+) -> bool:
+    """True strictly for post-buzzer FINAL, deterministically clinched, undisputed SP2 locks."""
+    if not isinstance(candidate, Mapping):
+        return False
+    sl_u = str(sleeve_source or candidate.get("sleeve_source") or candidate.get("sleeve") or "").strip().upper()
+    if sl_u != "SP2_NBA_ENDGAME_LOCK":
+        return False
+    if candidate.get("is_final") is not True:
+        return False
+    if candidate.get("deterministic_clinch_verified") is not True:
+        return False
+    if bool(candidate.get("dispute_risk", False)):
+        return False
+    uma_st = str(
+        candidate.get("umaResolutionStatus")
+        or candidate.get("uma_resolution_status")
+        or candidate.get("uma_status")
+        or ""
+    ).strip().lower()
+    if uma_st == "disputed":
+        return False
+    cm_raw = candidate.get("clinch_mode") or candidate.get("mode")
+    if cm_raw is not None and str(cm_raw).strip().upper() != "POST_BUZZER_FINAL":
+        return False
+    return True
+
+
 def resolve_sll_effective_max_bid_px(
     candidate: Optional[Mapping[str, Any]],
     rb_cfg: Optional[Mapping[str, Any]] = None,
@@ -14947,7 +15003,7 @@ def resolve_sll_effective_max_bid_px(
 
     Preserves `bond1_max_resting_bid_px` (`0.996`) on generic `BOND1` `proposed` Maker bids (`>= 40 bps`
     UMA dispute cushion), while unlocking `bond1_fast_clinch_zerofee_max_bid_px` (`$0.997-$0.998`) ONLY when:
-      1. Sleeve is in `{BOND1_UMA_RESOLUTION_CARRY, BOND2_MOOV2_WHITELIST_FINAL_HOUR_CARRY, MKR_LOCK1_POST_CLINCH_REBATE_SWEEPER}`,
+      1. Sleeve is in `{BOND1_UMA_RESOLUTION_CARRY, BOND2_MOOV2_WHITELIST_FINAL_HOUR_CARRY, MKR_LOCK1_POST_CLINCH_REBATE_SWEEPER}` (or strictly verified `POST_BUZZER_FINAL` `SP2_NBA_ENDGAME_LOCK` for PostOnly maker bids),
       2. Explicit verified zero fee (`abs(fee_rate) <= 1e-9`, `feeRateBps == 0`, `feesEnabled != True`),
       3. Remaining horizon is `0.0 < rem_tte_sec <= bond1_fast_clinch_max_lockup_sec` (`10,800s` = `<= 3.0h`),
       4. Post-clinch verified (`deterministic_clinch_verified is True`, `umaResolutionStatus == "resolved"`, or `p_model >= 0.999` on `MKR_LOCK1` / `BOND2` / verified `0%`-fee `BOND1`),
@@ -14958,7 +15014,12 @@ def resolve_sll_effective_max_bid_px(
     rb = rb_cfg if isinstance(rb_cfg, Mapping) else {}
     base_cap = min(0.999, max(0.0, float(rb.get("bond1_max_resting_bid_px", 0.996) or 0.996)))
     sl_u = str(sleeve_source or cand.get("sleeve_source") or "").strip().upper()
-    if sl_u not in {
+    _sp2_post_final_mkr = bool(
+        sl_u == "SP2_NBA_ENDGAME_LOCK"
+        and not for_taker_sweep
+        and is_verified_sp2_post_buzzer_final(cand, sleeve_source=sl_u)
+    )
+    if not _sp2_post_final_mkr and sl_u not in {
         "BOND1_UMA_RESOLUTION_CARRY",
         "BOND2_MOOV2_WHITELIST_FINAL_HOUR_CARRY",
         "BOND3_MULTISOURCE_DEAD_SPLIT",
@@ -15057,11 +15118,15 @@ def resolve_sll_effective_max_bid_px(
         return base_cap
 
     p_mod_c = float(cand.get("p_model") or 0.0)
-    clinch_ok = bool(
-        cand.get("deterministic_clinch_verified") is True
-        or uma_st == "resolved"
-        or (sl_u in {"MKR_LOCK1_POST_CLINCH_REBATE_SWEEPER", "BOND2_MOOV2_WHITELIST_FINAL_HOUR_CARRY", "BOND3_MULTISOURCE_DEAD_SPLIT"} and p_mod_c >= 0.999)
-        or ((cand.get("rule_verified") is True or cand.get("is_zero_fee") is True) and p_mod_c >= 0.999)
+    clinch_ok = (
+        _sp2_post_final_mkr
+        if sl_u == "SP2_NBA_ENDGAME_LOCK"
+        else bool(
+            cand.get("deterministic_clinch_verified") is True
+            or uma_st == "resolved"
+            or (sl_u in {"MKR_LOCK1_POST_CLINCH_REBATE_SWEEPER", "BOND2_MOOV2_WHITELIST_FINAL_HOUR_CARRY", "BOND3_MULTISOURCE_DEAD_SPLIT"} and p_mod_c >= 0.999)
+            or ((cand.get("rule_verified") is True or cand.get("is_zero_fee") is True) and p_mod_c >= 0.999)
+        )
     )
     if not clinch_ok:
         return base_cap
@@ -15226,10 +15291,14 @@ def eval_sll_fresh_book_and_peg(
         _raw_pm_f = float(candidate_box.get("p_model") or 0.9985)
         _raw_ed_f = float(candidate_box.get("min_maker_edge") or 0.004)
         if max_rb >= 0.995 - 1e-9 and (
-            bool(candidate_box.get("deterministic_clinch_verified"))
-            or (
-                _sl_cand_u in {"MKR_LOCK1_POST_CLINCH_REBATE_SWEEPER", "BOND2_MOOV2_WHITELIST_FINAL_HOUR_CARRY"}
-                and _raw_pm_f >= 0.999
+            is_verified_sp2_post_buzzer_final(candidate_box, sleeve_source=_sl_cand_u)
+            if _sl_cand_u == "SP2_NBA_ENDGAME_LOCK"
+            else (
+                bool(candidate_box.get("deterministic_clinch_verified"))
+                or (
+                    _sl_cand_u in {"MKR_LOCK1_POST_CLINCH_REBATE_SWEEPER", "BOND2_MOOV2_WHITELIST_FINAL_HOUR_CARRY"}
+                    and _raw_pm_f >= 0.999
+                )
             )
         ):
             from src.polymarket_research.holistic_strategy_governance import GLOBAL_GOVERNANCE_MANAGER as _GGM_PEG
@@ -15734,10 +15803,14 @@ def eval_sll_live_book_poll(
             _raw_pm_l = float(candidate_box.get("p_model") or 0.9985)
             _raw_ed_l = float(candidate_box.get("min_maker_edge") or 0.004)
             if max_rb >= 0.995 - 1e-9 and (
-                bool(candidate_box.get("deterministic_clinch_verified"))
-                or (
-                    _sl_poll_u in {"MKR_LOCK1_POST_CLINCH_REBATE_SWEEPER", "BOND2_MOOV2_WHITELIST_FINAL_HOUR_CARRY", "BOND3_MULTISOURCE_DEAD_SPLIT"}
-                    and _raw_pm_l >= 0.999
+                is_verified_sp2_post_buzzer_final(candidate_box, sleeve_source=_sl_poll_u)
+                if _sl_poll_u == "SP2_NBA_ENDGAME_LOCK"
+                else (
+                    bool(candidate_box.get("deterministic_clinch_verified"))
+                    or (
+                        _sl_poll_u in {"MKR_LOCK1_POST_CLINCH_REBATE_SWEEPER", "BOND2_MOOV2_WHITELIST_FINAL_HOUR_CARRY", "BOND3_MULTISOURCE_DEAD_SPLIT"}
+                        and _raw_pm_l >= 0.999
+                    )
                 )
             ):
                 from src.polymarket_research.holistic_strategy_governance import GLOBAL_GOVERNANCE_MANAGER as _GGM_POLL
@@ -37333,6 +37406,226 @@ async def refresh_idle_clob_open_orders_cache_async(harvester: Any, logger_obj: 
             logger_obj.debug(f"[CLOB-CACHE IDLE WARN] Open-orders cache refresh skipped: {oo_idle_err}")
 
 
+def _parse_retry_cd_entry(raw_val: Any) -> Tuple[float, Optional[float]]:
+    """Defensively decodes either a legacy float timestamp or a `(expiry_ts, cap_px)` pair."""
+    if isinstance(raw_val, (tuple, list)) and len(raw_val) >= 2:
+        try:
+            exp_f = float(raw_val[0] or 0.0)
+        except (TypeError, ValueError):
+            exp_f = 0.0
+        try:
+            cap_f = None if raw_val[1] is None else float(raw_val[1])
+        except (TypeError, ValueError):
+            cap_f = None
+        return exp_f, cap_f
+    try:
+        return float(raw_val or 0.0), None
+    except (TypeError, ValueError):
+        return 0.0, None
+
+
+def parse_outbid_above_cap_px(veto_reason: Any, fallback_cap: Optional[float] = None) -> Optional[float]:
+    """Extracts the rejecting effective cap price from a `BOND1_OUTBID_ABOVE_CAP:<bid>><cap>` reason."""
+    rs = str(veto_reason or "").strip()
+    if not rs.startswith("BOND1_OUTBID_ABOVE_CAP:"):
+        return None
+    if ">" in rs:
+        try:
+            cap_v = float(rs.rsplit(">", 1)[1].strip())
+            if math.isfinite(cap_v) and 0.0 < cap_v <= 1.0:
+                return round(cap_v, 4)
+        except (TypeError, ValueError):
+            pass
+    if fallback_cap is not None:
+        try:
+            fb_v = float(fallback_cap)
+            if math.isfinite(fb_v) and 0.0 < fb_v <= 1.0:
+                return round(fb_v, 4)
+        except (TypeError, ValueError):
+            pass
+    return None
+
+
+def record_mkt_sll_cooldown(
+    harvester: Any,
+    retry_cd: Dict[str, Any],
+    mkt_cd_k: str,
+    expiry_ts: float,
+    *,
+    cap_px: Optional[float] = None,
+    now_ts: Optional[float] = None,
+) -> None:
+    """Records a float timestamp in `retry_cd[mkt_cd_k]` plus optional cap scope on `harvester`.
+
+    When `cap_px` is supplied (for `BOND1_OUTBID_ABOVE_CAP`), only candidates whose effective max bid
+    cap is `<= cap_px` are suppressed during that TTL; higher-capped sleeves (e.g., `BOND1` or
+    verified `POST_BUZZER_FINAL` `SP2` at `$0.998`) remain unblocked. `cap_px=None` records an
+    unconditional cooldown blocking all caps.
+    """
+    if not mkt_cd_k:
+        return
+    exp_f = float(expiry_ts or 0.0)
+    now_f = float(time.time() if now_ts is None else now_ts)
+    prev_exp, prev_inline_cap = _parse_retry_cd_entry(retry_cd.get(mkt_cd_k))
+    cap_map = (
+        harvester.__dict__.setdefault("_d1_mkt_sll_cd_cap", {})
+        if (harvester is not None and hasattr(harvester, "__dict__"))
+        else None
+    )
+    entries: Dict[float, float] = {}
+    if prev_exp > now_f:
+        if prev_inline_cap is not None:
+            entries[round(prev_inline_cap, 4)] = prev_exp
+        elif isinstance(cap_map, dict):
+            meta = cap_map.get(mkt_cd_k)
+            if (
+                isinstance(meta, tuple)
+                and len(meta) == 3
+                and meta[2] == id(retry_cd)
+                and abs(float(meta[0]) - prev_exp) <= 1e-6
+                and isinstance(meta[1], dict)
+            ):
+                entries = {c: v for c, v in meta[1].items() if float(v or 0.0) > now_f}
+            else:
+                entries[float("inf")] = prev_exp
+        else:
+            entries[float("inf")] = prev_exp
+    cap_key = float("inf") if cap_px is None else round(float(cap_px), 4)
+    if exp_f > now_f:
+        entries[cap_key] = max(entries.get(cap_key, 0.0), exp_f)
+    if not entries:
+        retry_cd.pop(mkt_cd_k, None)
+        if isinstance(cap_map, dict):
+            cap_map.pop(mkt_cd_k, None)
+        return
+    new_max_exp = max(entries.values())
+    retry_cd[mkt_cd_k] = new_max_exp
+    if isinstance(cap_map, dict):
+        if len(entries) == 1 and float("inf") in entries:
+            cap_map.pop(mkt_cd_k, None)
+        else:
+            cap_map[mkt_cd_k] = (new_max_exp, entries, id(retry_cd))
+            if len(cap_map) > 2048:
+                for ck in [k for k, m in list(cap_map.items()) if float(m[0] or 0.0) <= now_f]:
+                    cap_map.pop(ck, None)
+
+
+def is_mkt_sll_cooldown_blocked(
+    harvester: Any,
+    retry_cd: Mapping[str, Any],
+    mkt_cd_k: str,
+    now_ts: float,
+    *,
+    candidate_cap_px: Optional[float] = None,
+) -> bool:
+    """Checks `retry_cd[mkt_cd_k]`, respecting optional cap scope while treating legacy floats as unconditional."""
+    if not mkt_cd_k:
+        return False
+    raw_val = retry_cd.get(mkt_cd_k)
+    if raw_val is None:
+        return False
+    raw_exp, inline_cap = _parse_retry_cd_entry(raw_val)
+    cap_map = harvester.__dict__.get("_d1_mkt_sll_cd_cap") if (harvester is not None and hasattr(harvester, "__dict__")) else None
+    if raw_exp <= now_ts:
+        if isinstance(cap_map, dict):
+            cap_map.pop(mkt_cd_k, None)
+        return False
+    if inline_cap is not None:
+        return True if candidate_cap_px is None else (float(candidate_cap_px) <= inline_cap + 1e-6)
+    if not isinstance(cap_map, dict):
+        return True
+    meta = cap_map.get(mkt_cd_k)
+    if not (
+        isinstance(meta, tuple)
+        and len(meta) == 3
+        and meta[2] == id(retry_cd)
+        and abs(float(meta[0]) - raw_exp) <= 1e-6
+        and isinstance(meta[1], dict)
+    ):
+        return True
+    if candidate_cap_px is None:
+        return any(float(v or 0.0) > now_ts for v in meta[1].values())
+    cand_c = float(candidate_cap_px)
+    return any(float(v or 0.0) > now_ts and cand_c <= float(c) + 1e-6 for c, v in meta[1].items())
+
+
+def clear_mkt_sll_cooldown(harvester: Any, retry_cd: Dict[str, Any], mkt_cd_k: str) -> None:
+    """Removes `mkt_cd_k` and any companion cap-scope entry."""
+    if not mkt_cd_k:
+        return
+    retry_cd.pop(mkt_cd_k, None)
+    cap_map = harvester.__dict__.get("_d1_mkt_sll_cd_cap") if (harvester is not None and hasattr(harvester, "__dict__")) else None
+    if isinstance(cap_map, dict):
+        cap_map.pop(mkt_cd_k, None)
+
+
+def compute_ws_precheck_effective_max_bid_px(
+    candidate_box: Mapping[str, Any],
+    sleeve_src: str,
+    rb_inf: Mapping[str, Any],
+    now_ts: float,
+) -> float:
+    """Computes effective PostOnly maker max bid cap for pre-spawn WS outbid checks and `MKT_SLL_CD` scoping."""
+    sl_u = str(sleeve_src or candidate_box.get("sleeve_source") or "").strip().upper()
+    raw_max_ws = float(candidate_box.get("max_box_cost_net", 0.998) or 0.998)
+    rb = rb_inf if isinstance(rb_inf, Mapping) else {}
+    is_sp2_final = is_verified_sp2_post_buzzer_final(candidate_box, sleeve_source=sl_u)
+    is_zf_pre = bool(candidate_box.get("is_zero_fee")) or float(
+        candidate_box.get("leg_a_fee_rate", candidate_box.get("fee_rate_bps", 0.0)) or 0.0
+    ) <= 0.0
+    postonly_fc_raw = rb.get("bond1_postonly_maker_fast_clinch_max_bid_px")
+    postonly_fc_cap = min(0.999, float(postonly_fc_raw)) if postonly_fc_raw is not None else 0.0
+    zf_fc_cap = float(rb.get("bond1_fast_clinch_zerofee_max_bid_px", 0.0) or 0.0)
+    exp_pre_ws = float(candidate_box.get("expiry_ts") or candidate_box.get("leg_a_expiry_ts") or 0.0)
+    rem_pre_ws = (exp_pre_ws - float(now_ts)) if exp_pre_ws > float(now_ts) else float(candidate_box.get("rem_sec") or 0.0)
+    max_lockup_ws = max(900.0, float(rb.get("bond1_fast_clinch_max_lockup_sec", 14400.0) or 14400.0))
+    fast_clinch_sleeve = (
+        sl_u in {
+            "BOND1_UMA_RESOLUTION_CARRY",
+            "BOND2_MOOV2_WHITELIST_FINAL_HOUR_CARRY",
+            "BOND3_MULTISOURCE_DEAD_SPLIT",
+            "MKR_LOCK1_POST_CLINCH_REBATE_SWEEPER",
+        }
+        or is_sp2_final
+    )
+    if fast_clinch_sleeve and 0.0 < rem_pre_ws <= max_lockup_ws:
+        if is_zf_pre:
+            max_rb_ws = min(0.998, max(raw_max_ws, float(rb.get("bond1_max_resting_bid_px", 0.998) or 0.998)))
+        else:
+            max_rb_ws = min(0.998, raw_max_ws)
+        if postonly_fc_cap > max_rb_ws + 1e-9 or (is_zf_pre and zf_fc_cap > max_rb_ws + 1e-9):
+            dyn_ws_cap = resolve_sll_effective_max_bid_px(
+                candidate_box,
+                rb,
+                sleeve_source=sl_u,
+                rem_tte_sec=rem_pre_ws,
+                for_taker_sweep=False,
+            )
+            if dyn_ws_cap > max_rb_ws + 1e-9:
+                max_rb_ws = min(0.998, dyn_ws_cap)
+    else:
+        max_rb_ws = min(0.998, raw_max_ws)
+    if sl_u == "SP2_NBA_ENDGAME_LOCK":
+        _pm_sp2_ws = candidate_box.get("p_model")
+        _ed_sp2_ws = candidate_box.get("min_maker_edge")
+        if _pm_sp2_ws is not None and _ed_sp2_ws is not None:
+            try:
+                _raw_pm_w = float(_pm_sp2_ws)
+                _raw_ed_w = float(_ed_sp2_ws)
+                if is_sp2_final and max_rb_ws > 0.996 + 1e-9:
+                    _eff_pm_w = max(_raw_pm_w, 1.0 if _raw_pm_w >= 0.999 else _raw_pm_w)
+                    _eff_ed_w = min(_raw_ed_w, max(0.001, round(1.0 - max_rb_ws, 4)))
+                    _reb_w = max(0.0, float(candidate_box.get("maker_rebate_ps") or 0.0))
+                    _fair_sp2_cap = round(_eff_pm_w + _reb_w - _eff_ed_w, 4)
+                else:
+                    _fair_sp2_cap = round(_raw_pm_w - _raw_ed_w, 4)
+                if 0.50 <= _fair_sp2_cap < max_rb_ws:
+                    max_rb_ws = _fair_sp2_cap
+            except (TypeError, ValueError):
+                pass
+    return round(max_rb_ws, 4)
+
+
 def check_ws_precheck_dust_outbid_impl(
     harvester: Any,
     candidate_box: Dict[str, Any],
@@ -37344,30 +37637,7 @@ def check_ws_precheck_dust_outbid_impl(
     now_ts: float,
 ) -> Optional[Dict[str, Any]]:
     """Checks pre-spawn WS top-bid cap, allowing `<= sll_outbid_queue_ahead_usd` dust queue joins."""
-    raw_max_ws = float(candidate_box.get("max_box_cost_net", 0.998) or 0.998)
-    is_zf_pre = bool(candidate_box.get("is_zero_fee")) or float(
-        candidate_box.get("leg_a_fee_rate", candidate_box.get("fee_rate_bps", 0.0)) or 0.0
-    ) <= 0.0
-    exp_pre_ws = float(candidate_box.get("expiry_ts") or candidate_box.get("leg_a_expiry_ts") or 0.0)
-    if (
-        is_zf_pre
-        and exp_pre_ws > now_ts
-        and (exp_pre_ws - now_ts) <= 14400.0
-        and sleeve_src in {"BOND1_UMA_RESOLUTION_CARRY", "BOND2_MOOV2_WHITELIST_FINAL_HOUR_CARRY", "MKR_LOCK1_POST_CLINCH_REBATE_SWEEPER"}
-    ):
-        max_rb_ws = min(0.998, max(raw_max_ws, float(rb_inf.get("bond1_max_resting_bid_px", 0.998) or 0.998)))
-    else:
-        max_rb_ws = min(0.998, raw_max_ws)
-    if str(sleeve_src or "").strip().upper() == "SP2_NBA_ENDGAME_LOCK":
-        _pm_sp2_ws = candidate_box.get("p_model")
-        _ed_sp2_ws = candidate_box.get("min_maker_edge")
-        if _pm_sp2_ws is not None and _ed_sp2_ws is not None:
-            try:
-                _fair_sp2_cap = round(float(_pm_sp2_ws) - float(_ed_sp2_ws), 4)
-                if 0.50 <= _fair_sp2_cap < max_rb_ws:
-                    max_rb_ws = _fair_sp2_cap
-            except (TypeError, ValueError):
-                pass
+    max_rb_ws = compute_ws_precheck_effective_max_bid_px(candidate_box, sleeve_src, rb_inf, now_ts)
     top_b_ws = 0.0
     above_ws_u = 0.0
     mkt_ws_pre = harvester._pos_market_ws
@@ -37397,7 +37667,14 @@ def check_ws_precheck_dust_outbid_impl(
                 retry_cd[dedupe_k] = now_ts + _ws_cd_s
             mid_ws = str(candidate_box.get("leg_a_market_id") or "").strip()
             if mid_ws:
-                retry_cd[f"MKT_SLL_CD:{mid_ws}"] = now_ts + _ws_cd_s
+                record_mkt_sll_cooldown(
+                    harvester,
+                    retry_cd,
+                    f"MKT_SLL_CD:{mid_ws}",
+                    now_ts + _ws_cd_s,
+                    cap_px=max_rb_ws,
+                    now_ts=now_ts,
+                )
             return {"executed": False, "reason": f"BOND1_OUTBID_ABOVE_CAP:{top_b_ws:.4f}>{max_rb_ws:.4f}"}
     return None
 

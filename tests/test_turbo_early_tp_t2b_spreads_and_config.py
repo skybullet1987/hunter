@@ -323,6 +323,7 @@ class TestTurboEarlyProfitTakingAndConfig(unittest.TestCase):
                 ],
                 "barbell_canary_max_nav_pct": 0.06,
                 "barbell_crypto_convex_max_tte_days": 3.5,
+                "barbell_t5_max_tte_days": 7.5,
                 "non_r0_max_per_factor_direction_usd": 12.0,
                 "non_r0_max_per_factor_direction_nav_pct": 0.065,
             },
@@ -1032,7 +1033,9 @@ class TestTurboEarlyProfitTakingAndConfig(unittest.TestCase):
         # 5. Live disk config PCL-068 values & PermissionGate check
         disk_cfg = json.loads((REPO_ROOT / "config" / "polymarket_strategy_and_risk.json").read_text(encoding="utf-8"))
         rb = disk_cfg["riskless_boxes"]
-        self.assertAlmostEqual(rb["barbell_crypto_convex_max_tte_days"], 7.5, places=2)
+        self.assertAlmostEqual(rb["barbell_crypto_convex_max_tte_days"], 2.0, places=2)  # PCL-127 (was 7.5)
+        self.assertAlmostEqual(rb["barbell_t5_max_tte_days"], 2.0, places=2)  # PCL-127 (was 7.5)
+        self.assertAlmostEqual(rb["barbell_t2c_max_tte_days"], 2.0, places=2)  # PCL-127 (was default 14.0)
         self.assertAlmostEqual(rb["non_r0_max_per_factor_direction_usd"], 38.0, places=2)  # PCL-122 (was 24.0 in PCL-120)
         self.assertAlmostEqual(rb["non_r0_max_per_factor_direction_nav_pct"], 0.250, places=3)  # PCL-122 (was 0.140 in PCL-120)
         ok_env2, vio2 = PermissionGate().inspect_config_envelope(DEFAULT_HOLISTIC_CONFIG, disk_cfg)

@@ -540,6 +540,7 @@ DEFAULT_HOLISTIC_CONFIG: Dict[str, Any] = {
         "graduated_unpromoted_directional_sleeves": [],
         "graduated_wave1_allowed_barbell_tracks": [],
         "wave2_deferred_barbell_tracks": [],
+        "barbell_t2c_max_tte_days": 14.0,
         "barbell_t5_max_tte_days": 30.5,
         "barbell_crypto_convex_max_tte_days": 14.5,
         "graduated_track_fast_fail_max_drawdown_usd": 10.0,
@@ -553,7 +554,9 @@ DEFAULT_HOLISTIC_CONFIG: Dict[str, Any] = {
         "graduated_enable_partial_tp_runner": False,
         "graduated_partial_tp_runner_tp1_frac": 0.50,
         "graduated_partial_tp_runner_salvage_edge": 0.025,
+        "graduated_partial_tp_runner_max_entry_px": 1.0,
         "graduated_partial_tp_runner_tracks": [],
+        "graduated_post_early_tp_lockout_sec": 86400.0,
     },
     "shadow_governance": {
         "enable_btc_5m_sniper_shadow": False,
@@ -951,6 +954,8 @@ def _deep_merge_validated(defaults: Dict[str, Any], raw: Dict[str, Any]) -> Dict
         raise ValueError("riskless_boxes.s2_negrisk_presplit_yes_min_bid_sum must be in [0.95, 1.50]")
     if not (1.0 <= float(b_cfg.get("s2_negrisk_presplit_yes_max_clip_usd", 15.0)) <= 500.0):
         raise ValueError("riskless_boxes.s2_negrisk_presplit_yes_max_clip_usd must be in [1.0, 500.0]")
+    if not (1.0 <= float(b_cfg.get("barbell_t2c_max_tte_days", 14.0)) <= 90.0):
+        raise ValueError("riskless_boxes.barbell_t2c_max_tte_days must be in [1.0, 90.0]")
     if not (1.0 <= float(b_cfg.get("barbell_t5_max_tte_days", 30.5)) <= 90.0):
         raise ValueError("riskless_boxes.barbell_t5_max_tte_days must be in [1.0, 90.0]")
     if not (1.0 <= float(b_cfg.get("barbell_crypto_convex_max_tte_days", 14.5)) <= 30.5):
@@ -992,6 +997,10 @@ def _deep_merge_validated(defaults: Dict[str, Any], raw: Dict[str, Any]) -> Dict
         raise ValueError("riskless_boxes.graduated_partial_tp_runner_tp1_frac must be in [0.25, 0.80]")
     if not (0.01 <= float(b_cfg.get("graduated_partial_tp_runner_salvage_edge", 0.025)) <= 0.08):
         raise ValueError("riskless_boxes.graduated_partial_tp_runner_salvage_edge must be in [0.01, 0.08]")
+    if not (0.10 <= float(b_cfg.get("graduated_partial_tp_runner_max_entry_px", 1.0)) <= 1.00):
+        raise ValueError("riskless_boxes.graduated_partial_tp_runner_max_entry_px must be in [0.10, 1.00]")
+    if not (300.0 <= float(b_cfg.get("graduated_post_early_tp_lockout_sec", 86400.0)) <= 172800.0):
+        raise ValueError("riskless_boxes.graduated_post_early_tp_lockout_sec must be in [300.0, 172800.0]")
     if not (0.01 <= float(b_cfg.get("barbell_t5b_weather_max_nav_pct", 0.035)) <= 0.10):
         raise ValueError("riskless_boxes.barbell_t5b_weather_max_nav_pct must be in [0.01, 0.10]")
     for _t5b_se_k in (

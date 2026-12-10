@@ -338,7 +338,7 @@
       "T3E_LIVE_METAR_WEATHER_LOCK"
     ],
     "barbell_canary_max_nav_pct": 0.03,
-    "barbell_max_open_nav_pct": 0.8,
+    "barbell_max_open_nav_pct": 0.85,
     "barbell_max_open_slots": 20,
     "barbell_max_resting_quotes": 16,
     "barbell_t5b_max_resting_quotes": 4,
@@ -539,7 +539,7 @@
     "non_r0_max_per_factor_direction_usd": 38.0,
     "non_r0_max_per_factor_direction_nav_pct": 0.25,
     "non_r0_max_total_open_exposure_usd": 500.0,
-    "non_r0_max_total_open_exposure_nav_pct": 0.8,
+    "non_r0_max_total_open_exposure_nav_pct": 0.85,
     "non_r0_max_per_macro_factor_usd": 80.0,
     "enable_s2_negrisk_presplit_yes_live": false,
     "s2_negrisk_presplit_yes_min_ask_sum": 1.045,
@@ -561,8 +561,9 @@
       "T5H_ESPORTS_POSTMAP1_AND_COMBAT_TREES",
       "T2E_EQUITY_COMMODITY_IV_NO"
     ],
-    "barbell_t5_max_tte_days": 7.5,
-    "barbell_crypto_convex_max_tte_days": 7.5,
+    "barbell_t2c_max_tte_days": 2.0,
+    "barbell_t5_max_tte_days": 2.0,
+    "barbell_crypto_convex_max_tte_days": 2.0,
     "graduated_track_fast_fail_max_drawdown_usd": 8.0,
     "graduated_track_fast_fail_max_consecutive_losses": 3,
     "enable_graduated_early_tp_recycling": true,
@@ -574,6 +575,8 @@
     "graduated_enable_partial_tp_runner": true,
     "graduated_partial_tp_runner_tp1_frac": 0.65,
     "graduated_partial_tp_runner_salvage_edge": 0.025,
+    "graduated_partial_tp_runner_max_entry_px": 0.50,
+    "graduated_post_early_tp_lockout_sec": 7200.0,
     "graduated_partial_tp_runner_tracks": [
       "T4C_MIDRANGE_DERIBIT_IV_SKEW",
       "T5B_KALSHI_MACRO_AND_MAKER_ORACLE",

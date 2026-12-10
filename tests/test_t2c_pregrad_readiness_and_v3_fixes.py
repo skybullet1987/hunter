@@ -340,6 +340,7 @@ class TestT2CPregradReadinessAndV3Fixes(unittest.TestCase):
             "barbell_canary_max_nav_pct": 0.05,
             "barbell_max_open_nav_pct": 0.25,
             "barbell_max_open_slots": 4,
+            "barbell_t2c_max_tte_days": 14.0,
             "enable_r1_daily_loss_breaker": False,
         }
         book_v3 = {

@@ -9035,11 +9035,13 @@ class PolymarketLiveHarvester:
             check_per_event_concentration_cap,
             check_s2_live_adverse_move_cancel,
             check_sll_cand_dispute_guard,
+            clear_mkt_sll_cooldown,
             compute_d1_per_market_notional_cap,
             compute_dynamic_riskless_tier_caps,
             compute_open_b2_subcap_exposure_usd,
             compute_sll_entry_budget,
             compute_sll_maker_keep_and_renew,
+            compute_ws_precheck_effective_max_bid_px,
             debit_sll_collateral_after_fill,
             eval_sll_fresh_book_and_peg,
             eval_sll_live_book_poll,
@@ -9052,7 +9054,11 @@ class PolymarketLiveHarvester:
             maybe_preempt_idle_carry_for_priority_r1,
             maybe_preempt_mlk1_if_bond1_starved,
             maybe_preempt_stale_b2_for_subcap_challenger,
+            is_mkt_sll_cooldown_blocked,
+            is_verified_sp2_post_buzzer_final,
+            parse_outbid_above_cap_px,
             prepare_sll_stalk_guard,
+            record_mkt_sll_cooldown,
             record_sll_exit_cooldown,
             release_sll_pending_intent,
             resolve_harvester_sll_tick_size,
@@ -9193,7 +9199,18 @@ class PolymarketLiveHarvester:
         if (
             is_d1_dedupe_blocked(self, dedupe_k, pair_dedupe_k, [mid_a], now_ts)
             or (dedupe_k and float(retry_cd.get(dedupe_k, 0.0) or 0.0) > now_ts)
-            or (_repost_n_in == 0 and _mkt_cd_k and float(retry_cd.get(_mkt_cd_k, 0.0) or 0.0) > now_ts)
+            or (
+                _repost_n_in == 0
+                and _mkt_cd_k
+                and retry_cd.get(_mkt_cd_k) is not None
+                and is_mkt_sll_cooldown_blocked(
+                    self,
+                    retry_cd,
+                    _mkt_cd_k,
+                    now_ts,
+                    candidate_cap_px=compute_ws_precheck_effective_max_bid_px(candidate_box, sleeve_src, _rb_inf, now_ts),
+                )
+            )
         ):
             return {"executed": False, "reason": "ALREADY_SEEN_OR_COOLDOWN"}
         if (
@@ -9715,6 +9732,8 @@ class PolymarketLiveHarvester:
             max_rb = min(0.998, float(candidate_box.get("max_box_cost_net", _dft_box_cost) or _dft_box_cost))
             if sleeve_src in {"BOND1_UMA_RESOLUTION_CARRY", "BOND2_MOOV2_WHITELIST_FINAL_HOUR_CARRY"}:
                 max_rb = min(max_rb, _fc_maker_cap)
+            elif _fc_maker_0998_ok and is_verified_sp2_post_buzzer_final(candidate_box, sleeve_source=sleeve_src):
+                max_rb = min(0.998, max(max_rb, _fc_maker_cap))
             if candidate_box.get("p_model") is not None and float(candidate_box["p_model"]) < min_rb:
                 _prepost_evts.pop(intent_id, None)
                 return {"executed": False, "reason": f"P_MODEL_BELOW_MIN_BID:{float(candidate_box['p_model']):.4f}"}
@@ -9800,7 +9819,8 @@ class PolymarketLiveHarvester:
                     if dedupe_k:
                         retry_cd[dedupe_k] = time.time() + 300.0
                     if _mkt_cd_k:
-                        retry_cd[_mkt_cd_k] = time.time() + 300.0
+                        _now_b2g = time.time()
+                        record_mkt_sll_cooldown(self, retry_cd, _mkt_cd_k, _now_b2g + 300.0, cap_px=None, now_ts=_now_b2g)
                     return {"executed": False, "reason": "B2_GHOST_LOW_VOLUME_BOOK"}
             _cand_vel_supply_mult = 1.0
             if sleeve_src == "B2_BARRIER_NO_LOCK":
@@ -10337,7 +10357,14 @@ class PolymarketLiveHarvester:
                             _now_vcd = time.time()
                             retry_cd[dedupe_k] = _now_vcd + _cd_s
                             if _mkt_cd_k and str(_veto_r).startswith(("BOND1_OUTBID_ABOVE_CAP:", "BOND1_QUEUE_TOO_DEEP:")):
-                                retry_cd[_mkt_cd_k] = _now_vcd + _cd_s
+                                record_mkt_sll_cooldown(
+                                    self,
+                                    retry_cd,
+                                    _mkt_cd_k,
+                                    _now_vcd + _cd_s,
+                                    cap_px=parse_outbid_above_cap_px(_veto_r, fallback_cap=max_rb),
+                                    now_ts=_now_vcd,
+                                )
                             if len(retry_cd) > 2048:
                                 for _rc_k in [k for k, v in list(retry_cd.items()) if float(v or 0.0) <= _now_vcd]:
                                     retry_cd.pop(_rc_k, None)
@@ -10546,7 +10573,7 @@ class PolymarketLiveHarvester:
                                         retry_cd.pop(dk_done, None)
                                         self._record_seen_d1_box_key(dk_done)
                                 if _mkt_cd_k:
-                                    retry_cd.pop(_mkt_cd_k, None)
+                                    clear_mkt_sll_cooldown(self, retry_cd, _mkt_cd_k)
                                 _pos_sw = self._make_single_leg_lock_pos(
                                     _lid_sw, "SINGLE_LEG_MAKER_LOCK", sleeve_src, cand_asset, "taker_sweep_1leg",
                                     mid_a, cid_a, tok_a, side_s, bool(nr_a), _f_sh_sw, _not_sw, _fee_sw, 0.0, 1.0,
@@ -10622,7 +10649,14 @@ class PolymarketLiveHarvester:
                     if dedupe_k:
                         retry_cd[dedupe_k] = _now_dcd + _deferred_maker_cd_s
                     if _mkt_cd_k and str(_deferred_maker_veto).startswith(("BOND1_OUTBID_ABOVE_CAP:", "BOND1_QUEUE_TOO_DEEP:")):
-                        retry_cd[_mkt_cd_k] = _now_dcd + _deferred_maker_cd_s
+                        record_mkt_sll_cooldown(
+                            self,
+                            retry_cd,
+                            _mkt_cd_k,
+                            _now_dcd + _deferred_maker_cd_s,
+                            cap_px=parse_outbid_above_cap_px(_deferred_maker_veto, fallback_cap=max_rb),
+                            now_ts=_now_dcd,
+                        )
                     if len(retry_cd) > 2048:
                         for _rc_k in [k for k, v in list(retry_cd.items()) if float(v or 0.0) <= _now_dcd]:
                             retry_cd.pop(_rc_k, None)
@@ -11489,7 +11523,7 @@ class PolymarketLiveHarvester:
                     if outbid_repeg_px is not None and not self.dry_run and not getattr(self, "_shutdown_requested", False):
                         retry_cd.pop(dedupe_k, None)
                         if _mkt_cd_k:
-                            retry_cd.pop(_mkt_cd_k, None)
+                            clear_mkt_sll_cooldown(self, retry_cd, _mkt_cd_k)
                         _rp_px_target = float(outbid_repeg_px)
                         _rp_posted_px_snap = float(posted_px or 0.0)
                         _rp_tk_snap = float(_tk_wf or 0.0)
@@ -11717,7 +11751,7 @@ class PolymarketLiveHarvester:
                         )
                         retry_cd[dedupe_k] = _now_cd + _cd_exit_s
                         if _mkt_cd_k:
-                            retry_cd[_mkt_cd_k] = _now_cd + _cd_exit_s
+                            record_mkt_sll_cooldown(self, retry_cd, _mkt_cd_k, _now_cd + _cd_exit_s, cap_px=None, now_ts=_now_cd)
                         if len(retry_cd) > 2048:
                             for _rc_k in [k for k, v in list(retry_cd.items()) if float(v or 0.0) <= _now_cd]:
                                 retry_cd.pop(_rc_k, None)
@@ -11770,7 +11804,7 @@ class PolymarketLiveHarvester:
                         retry_cd.pop(dk_done, None)
                         self._record_seen_d1_box_key(dk_done)
                 if _mkt_cd_k:
-                    retry_cd.pop(_mkt_cd_k, None)
+                    clear_mkt_sll_cooldown(self, retry_cd, _mkt_cd_k)
                 _pos_ok = self._make_single_leg_lock_pos(
                     lid, "SINGLE_LEG_MAKER_LOCK", sleeve_src, cand_asset, "maker_lock_1leg",
                     mid_a, cid_a, tok_a, side_s, bool(nr_a), f_sh, not_u, fee_u, 0.0, 1.0,

@@ -237,6 +237,35 @@ def _should_log_slot_cap_skip(
     return True
 
 
+def _should_log_throttled_skip(
+    harvester: Any,
+    *,
+    bucket: str,
+    key: Tuple[Any, ...],
+    now_ts: float,
+    interval_sec: float = 300.0,
+    max_entries: int = 256,
+) -> bool:
+    """PCL-128: Bounded per-key throttled diagnostic log gate (D-010)."""
+    hd = getattr(harvester, "__dict__", None)
+    if not isinstance(hd, dict):
+        return False
+    log_ts = hd.setdefault(bucket, {})
+    if not isinstance(log_ts, dict):
+        log_ts = {}
+        hd[bucket] = log_ts
+    prev = _sf(log_ts.get(key), 0.0)
+    win = max(1.0, float(interval_sec))
+    if prev > 0.0 and (float(now_ts) - prev) < win:
+        return False
+    log_ts[key] = float(now_ts)
+    cap = max(8, int(max_entries))
+    while len(log_ts) > cap:
+        oldest_k = min(log_ts.items(), key=lambda kv: _sf(kv[1], 0.0))[0]
+        log_ts.pop(oldest_k, None)
+    return True
+
+
 def _load_closed_archive_tail_cached(arch_p: Path, limit: int = 500) -> Tuple[Dict[str, Any], ...]:
     """
     PCL-098: Memoizes parsed `closed_positions_archive.jsonl` tail dicts by `(path, mtime_ns, size, ino, limit)`
@@ -753,6 +782,10 @@ _EARLY_EXIT_REASON_TOKENS: Tuple[str, ...] = (
     "NEAR_PAR_LOCK",
     "NEAR_PAR_TAKER_LOCK",
     "CONVEX_ROI_LOCK",
+    "NEG_EV_SALVAGE",
+    "SALVAGE",
+)
+_SALVAGE_EXIT_REASON_TOKENS: Tuple[str, ...] = (
     "NEG_EV_SALVAGE",
     "SALVAGE",
 )
@@ -1802,6 +1835,28 @@ def _is_early_exit_reason(reason: Any) -> bool:
     return any(tok in s for tok in _EARLY_EXIT_REASON_TOKENS)
 
 
+def _is_salvage_exit_reason(reason: Any) -> bool:
+    s = str(reason or "").strip().upper()
+    if not s:
+        return False
+    return any(tok in s for tok in _SALVAGE_EXIT_REASON_TOKENS)
+
+
+def _is_profitable_early_tp_record(rec: Mapping[str, Any]) -> bool:
+    """PCL-128: True strictly for profitable `EARLY_TP_*` exits (never salvage, scratch, or loss)."""
+    reasons = (
+        str(rec.get("close_reason") or "").strip().upper(),
+        str(rec.get("exit_reason") or "").strip().upper(),
+        str(rec.get("tp_reason") or "").strip().upper(),
+    )
+    if any(_is_salvage_exit_reason(r) for r in reasons):
+        return False
+    if not any("EARLY_TP" in r for r in reasons):
+        return False
+    pnl_v = _sf(rec.get("net_pnl_usd", rec.get("realized_cash_pnl_usd")), 0.0)
+    return pnl_v > 0.0
+
+
 def _parse_iso_utc_ts(val: Any) -> float:
     if isinstance(val, (int, float)):
         f = float(val)
@@ -1827,6 +1882,7 @@ def _record_early_exit_lockout(
     now_f: float,
     *,
     lockout_sec: float = POST_EARLY_EXIT_LOCKOUT_SEC,
+    is_profitable_early_tp: bool = False,
 ) -> None:
     mid_s = str(market_id or "").strip()
     side_s = str(side or "YES").strip().upper()
@@ -1839,10 +1895,30 @@ def _record_early_exit_lockout(
     if not isinstance(lock_map, dict):
         lock_map = {}
         hd["_grad_tourn_tp_closed_mids"] = lock_map
-    lock_map[(mid_s, side_s)] = float(now_f)
-    cutoff = float(now_f) - float(lockout_sec)
+    kind_map = hd.setdefault("_grad_tourn_tp_lockout_kinds", {})
+    if not isinstance(kind_map, dict):
+        kind_map = {}
+        hd["_grad_tourn_tp_lockout_kinds"] = kind_map
+    k_pair = (mid_s, side_s)
+    prev_ts = _sf(lock_map.get(k_pair), 0.0)
+    prev_kind = str(kind_map.get(k_pair) or "").upper()
+    new_ts = float(now_f)
+    new_kind = "EARLY_TP" if is_profitable_early_tp else "SALVAGE"
+    # Never downgrade an active salvage/loss lockout to the shorter profitable EARLY_TP window.
+    if (
+        is_profitable_early_tp
+        and prev_ts > 0.0
+        and prev_kind == "SALVAGE"
+        and (new_ts - prev_ts) < float(lockout_sec)
+    ):
+        pass
+    else:
+        lock_map[k_pair] = max(prev_ts, new_ts) if prev_kind == new_kind else new_ts
+        kind_map[k_pair] = new_kind
+    cutoff = max(float(now_f), new_ts) - float(lockout_sec)
     for k in [k for k, ts_v in list(lock_map.items()) if _sf(ts_v, 0.0) < cutoff]:
         lock_map.pop(k, None)
+        kind_map.pop(k, None)
 
 
 def _is_locked_out_after_early_exit(
@@ -1852,23 +1928,32 @@ def _is_locked_out_after_early_exit(
     now_f: float,
     *,
     lockout_sec: float = POST_EARLY_EXIT_LOCKOUT_SEC,
+    early_tp_lockout_sec: Optional[float] = None,
 ) -> bool:
     """
-    PCL-069 (Phase 3B Live Bug #2): Persistent 24-hour same-market, same-side lockout after ANY
-    Early-TP or Negative-EV Salvage exit. Prevents dumping a winner early and re-buying the same
-    token 1.6s later at a higher ask, surviving harvester restarts via `closed_positions[-120:]`.
+    PCL-069 / PCL-128: Persistent same-market, same-side lockout surviving harvester restarts via
+    `closed_positions[-120:]`. Profitable `EARLY_TP_*` exits may use the shorter
+    `early_tp_lockout_sec` window (when provided), while `NEG_EV_SALVAGE` / non-profitable /
+    other early exits strictly enforce the full `lockout_sec` (default 24h).
     """
     mid_s = str(market_id or "").strip()
     side_s = str(side or "YES").strip().upper()
     if not mid_s:
         return False
+    salv_win = float(lockout_sec)
+    tp_win = salv_win if early_tp_lockout_sec is None else min(salv_win, max(0.0, float(early_tp_lockout_sec)))
     hd = getattr(harvester, "__dict__", None)
     lock_map = hd.get("_grad_tourn_tp_closed_mids") if isinstance(hd, dict) else None
+    kind_map = hd.get("_grad_tourn_tp_lockout_kinds") if isinstance(hd, dict) else None
     if isinstance(lock_map, dict):
-        ts_mem = _sf(lock_map.get((mid_s, side_s)), 0.0)
+        k_pair = (mid_s, side_s)
+        ts_mem = _sf(lock_map.get(k_pair), 0.0)
+        kind_mem = str(kind_map.get(k_pair) or "").upper() if isinstance(kind_map, dict) else ""
         if ts_mem <= 0.0:
             ts_mem = _sf(lock_map.get(f"{mid_s}:{side_s}"), 0.0)
-        if ts_mem > 0.0 and (float(now_f) - ts_mem) < float(lockout_sec):
+            kind_mem = str(kind_map.get(f"{mid_s}:{side_s}") or "").upper() if isinstance(kind_map, dict) else ""
+        mem_win = tp_win if kind_mem == "EARLY_TP" else salv_win
+        if ts_mem > 0.0 and (float(now_f) - ts_mem) < mem_win:
             return True
     closed_list = getattr(harvester, "closed_positions", None)
     if isinstance(closed_list, Sequence) and not isinstance(closed_list, (str, bytes)):
@@ -1893,8 +1978,17 @@ def _is_locked_out_after_early_exit(
                 _parse_iso_utc_ts(rec.get("closed_at_utc")),
                 _parse_iso_utc_ts(rec.get("settled_at_utc")),
             )
-            if r_ts > 0.0 and (float(now_f) - r_ts) < float(lockout_sec):
-                _record_early_exit_lockout(harvester, mid_s, side_s, r_ts, lockout_sec=lockout_sec)
+            is_prof_tp = _is_profitable_early_tp_record(rec)
+            rec_win = tp_win if is_prof_tp else salv_win
+            if r_ts > 0.0 and (float(now_f) - r_ts) < rec_win:
+                _record_early_exit_lockout(
+                    harvester,
+                    mid_s,
+                    side_s,
+                    r_ts,
+                    lockout_sec=salv_win,
+                    is_profitable_early_tp=is_prof_tp,
+                )
                 return True
     return False
 
@@ -1954,10 +2048,16 @@ def _record_graduated_close(
     if isinstance(closed_list, list):
         closed_list.append(rec)
     if _is_early_exit:
-        _record_early_exit_lockout(harvester, rec["market_id"], rec["side"], now_f)
+        _record_early_exit_lockout(
+            harvester,
+            rec["market_id"],
+            rec["side"],
+            now_f,
+            is_profitable_early_tp=_is_profitable_early_tp_record(rec),
+        )
     logger.info(
         f"[V14 GRADUATED CLOSED] sleeve={live_slv} mkt={rec['market_id']} reason={exit_reason} "
-        f"sh={rec['entry_shares']:.2f}@{rec['entry_price']:.4f} net=${rec['net_pnl_usd']:+.4f}"
+        f"sh={rec['entry_shares']:.2f}@{rec['entry_price']:.4f} exit={rec['exit_price']:.4f} net=${rec['net_pnl_usd']:+.4f}"
     )
     return rec
 
@@ -2556,6 +2656,26 @@ def _should_renew_resting_tp_ttl_in_place(
         runner_salvage_edge=float(runner_salvage_edge),
     )
     if reval_tp is None:
+        # PCL-128: Add 0.01 hysteresis strictly on `CONVERGED_PROFIT_TAKE` renewal when live `p_curr_val`
+        # is present (keeps stale/missing fair_probs fail-closed and never delays salvage or drift cancels).
+        _raw_mkr_r = (
+            min(float(cur_ask_tp) - eff_tk, float(cur_bid_tp) + eff_tk)
+            if (float(cur_ask_tp) - float(cur_bid_tp)) > (eff_tk + 1e-9)
+            else float(cur_ask_tp)
+        )
+        _raw_mkr_r = max(_raw_mkr_r, float(cur_bid_tp) + eff_tk)
+        _mkr_px_r = round(math.ceil((_raw_mkr_r - 1e-9) / eff_tk) * eff_tk, 4)
+        _has_live_p_r = bool(p_curr_val is not None and 0.0 < float(p_curr_val) < 1.0)
+        if (
+            str(pos.get("tp_reason") or "").strip().upper() == "CONVERGED_PROFIT_TAKE"
+            and not _is_det_r
+            and int(_sf(pos.get("tp_runner_stage"), 0.0)) == 0
+            and _has_live_p_r
+            and float(cur_bid_tp) >= (ep_p + 0.02 - 1e-9)
+            and float(sell_px_p) >= (float(p_curr_val) - 0.015 - 1e-9)
+            and abs(_mkr_px_r - float(sell_px_p)) <= (eff_tk + 1e-9)
+        ):
+            return True
         return False
     reval_px, reval_reason = reval_tp
     if str(reval_reason).startswith("NEG_EV_SALVAGE"):
@@ -3307,6 +3427,10 @@ def step_v14_graduated_tournament_orchestrator(
     _tp_runner_enabled = bool(v8_cfg.get("graduated_enable_partial_tp_runner", False))
     _tp_runner_frac = max(0.25, min(0.80, _sf(v8_cfg.get("graduated_partial_tp_runner_tp1_frac"), 0.50)))
     _tp_runner_salv_edge = max(0.01, min(0.08, _sf(v8_cfg.get("graduated_partial_tp_runner_salvage_edge"), 0.025)))
+    _tp_runner_max_ep = max(0.10, min(1.0, _sf(v8_cfg.get("graduated_partial_tp_runner_max_entry_px"), 1.0)))
+    _tp_post_lockout_sec = max(
+        300.0, min(172800.0, _sf(v8_cfg.get("graduated_post_early_tp_lockout_sec"), POST_EARLY_EXIT_LOCKOUT_SEC))
+    )
     _tp_runner_tracks = {
         str(x).strip().upper()
         for x in (v8_cfg.get("graduated_partial_tp_runner_tracks") or ())
@@ -3684,6 +3808,7 @@ def step_v14_graduated_tournament_orchestrator(
                     pos.pop("target_exit_price", None)
                     pos.pop("tp_posted_ts", None)
                     pos.pop("tp_ttl_renewed_ts", None)
+                    pos.pop("_tp_stale_ttl_renewals", None)
                     pos.pop("tp_trigger_bid", None)
                     pos.pop("tp_reason", None)
                     state_dirty = True
@@ -3782,13 +3907,39 @@ def step_v14_graduated_tournament_orchestrator(
             _near_exp_tp = bool(_end_p > 0.0 and (_end_p - now_f) <= 300.0 and not _is_open_weather_placeholder_end(pos, now_f))
             _drift_cancel_tp = False
             _boundary_or_ask_drift_cancel = False
+            _hit_trig_retrace = False
+            _hit_boundary_drop = False
+            _hit_ask_drift = False
+            _salvage_preempt_cancel = False
+            _st_bk_tp = False
+            _cur_b_tp_log: Optional[float] = None
+            _cur_a_tp_log: Optional[float] = None
+            _p_curr_log: Optional[float] = None
             if _tok_p and not _near_exp_tp and not _st_tp.startswith(("CANCEL", "EXPIRED", "REJECTED", "INVALID")):
                 _bk_tp, _st_bk_tp = _get_norm_book(_tok_p, pos.get("_override_tp_book"))
+                # PCL-128: When a non-salvage profit-TP reaches TTL on a stale/quiet WS book cache,
+                # retry with `rest_book_fresh=True` before deciding whether to renew or cancel.
+                if not _is_salvage_tp and _tp_ttl_age >= _tp_ttl and (_st_bk_tp or _bk_tp is None):
+                    _raw_fr, _age_fr = _v8_fetch_live_book_with_age(
+                        harvester,
+                        _tok_p,
+                        now_ts=now_f,
+                        override_book=pos.get("_override_tp_book"),
+                        max_ws_age_sec=max_ws_age,
+                        allow_rest_fallback=True,
+                        rest_book_fresh=True,
+                    )
+                    if isinstance(_raw_fr, Mapping) and (_age_fr is None or _age_fr <= max_ws_age):
+                        _bk_tp = normalize_l2_book(_raw_fr, token_id=_tok_p)
+                        _st_bk_tp = False
                 if not _st_bk_tp and _bk_tp is not None:
+                    pos.pop("_tp_stale_ttl_renewals", None)
                     _cur_b_tp = float(_bk_tp.best_bid) if _bk_tp.best_bid is not None else 0.0
                     pos["best_bid"] = round(_cur_b_tp, 4)
                     _trig_b = _sf(pos.get("tp_trigger_bid"), _cur_b_tp)
                     _cur_a_tp = float(_bk_tp.best_ask) if _bk_tp.best_ask is not None else 1.0
+                    _cur_b_tp_log = _cur_b_tp
+                    _cur_a_tp_log = _cur_a_tp
                     _tk_tp = max(0.0001, _sf(getattr(_bk_tp, "tick_size", None), 0.01))
                     # PCL-069: Immediately cancel/repeg buried TP ask if target_exit_price > live_ask + tick!
                     _is_det_tp_pos = bool(
@@ -3805,13 +3956,61 @@ def step_v14_graduated_tournament_orchestrator(
                     _hit_trig_retrace = _tp_past_drift_rest and ((_trig_b - _cur_b_tp) >= 0.03 - 1e-9)
                     _hit_boundary_drop = (not _is_salvage_tp) and (_cur_b_tp < (_tp_min_bid_keep - 1e-9))
                     _hit_ask_drift = _tp_past_drift_rest and (_cur_a_tp < 1.0 and _sell_px_p > (_cur_a_tp + _tk_tp + 1e-9))
-                    if _hit_trig_retrace or _hit_boundary_drop or _hit_ask_drift:
-                        _drift_cancel_tp = True
-                        _boundary_or_ask_drift_cancel = bool(_hit_boundary_drop or _hit_ask_drift or _hit_trig_retrace)
-                    elif _tp_ttl_age >= _tp_ttl:
+                    _p_curr_r: Optional[float] = None
+                    _p_fresh_r = False
+                    if not _is_salvage_tp:
                         _p_curr_r, _p_fresh_r = _extract_side_live_fair_prob(
                             _live_fair_probs_cat, mid, _pos_tid, pos.get("side")
                         )
+                        _p_curr_log = _p_curr_r
+                        # PCL-128: Pre-empt stale resting profit TP immediately (0s wait, no cancel cooldown)
+                        # if fresh model collapses into `NEG_EV_SALVAGE_TAKER` territory (`net_bid >= p_curr + 0.06`,
+                        # `bid <= entry`). Evaluated even when `_hit_boundary_drop` fires so salvage fallback isn't
+                        # delayed by `tp_cancel_cd`.
+                        _slv_p_chk, _slv_f_chk = _p_curr_r, _p_fresh_r
+                        if not _slv_f_chk:
+                            _slv_fb_p, _slv_fb_f, _ = _extract_institutional_salvage_fair_prob(
+                                _live_fair_probs_cat, mid, _pos_tid, pos.get("side")
+                            )
+                            if _slv_fb_f and _slv_fb_p is not None:
+                                _slv_p_chk, _slv_f_chk = _slv_fb_p, True
+                        if _slv_f_chk and _slv_p_chk is not None and _cur_b_tp <= (_epx_p + 1e-9):
+                            _fee_ps_tp_chk = compute_v2_taker_fee_per_share(
+                                _cur_b_tp,
+                                _sf(pos.get("fee_rate_applied"), 0.0),
+                                _sf(pos.get("fee_exponent_applied"), 1.0),
+                            )
+                            _preempt_trig = evaluate_early_tp_trigger(
+                                entry_px=_epx_p,
+                                live_bid=_cur_b_tp,
+                                live_ask=_cur_a_tp,
+                                tick_size=_tk_tp,
+                                p_side_model=_sf(pos.get("p_side_model"), 0.0),
+                                p_curr=_slv_p_chk,
+                                p_curr_fresh=True,
+                                fee_per_share=_fee_ps_tp_chk,
+                                min_roi=_tp_min_roi,
+                                min_gain_px=_tp_min_gain,
+                                fair_edge_margin=_tp_fair_margin,
+                                near_par_bid=_tp_near_par,
+                                track_id=_pos_tid,
+                                sleeve=str(pos.get("live_sleeve") or ""),
+                                runner_stage=max(0, int(_sf(pos.get("tp_runner_stage"), 0.0))),
+                                runner_salvage_edge=_tp_runner_salv_edge,
+                            )
+                            if _preempt_trig is not None and _preempt_trig[1] == "NEG_EV_SALVAGE_TAKER":
+                                _salvage_preempt_cancel = True
+                    if _hit_trig_retrace or _hit_boundary_drop or _hit_ask_drift or _salvage_preempt_cancel:
+                        _drift_cancel_tp = True
+                        _boundary_or_ask_drift_cancel = (not _salvage_preempt_cancel) and bool(
+                            _hit_boundary_drop or _hit_ask_drift or _hit_trig_retrace
+                        )
+                    elif _tp_ttl_age >= _tp_ttl:
+                        if _is_salvage_tp:
+                            _p_curr_r, _p_fresh_r = _extract_side_live_fair_prob(
+                                _live_fair_probs_cat, mid, _pos_tid, pos.get("side")
+                            )
+                            _p_curr_log = _p_curr_r
                         if _should_renew_resting_tp_ttl_in_place(
                             pos=pos,
                             sell_px_p=_sell_px_p,
@@ -3840,6 +4039,45 @@ def step_v14_graduated_tournament_orchestrator(
                                 "action": "RESTING_TP_TTL_RENEWED",
                                 "limit_px": _sell_px_p,
                             })
+                elif (
+                    _tp_enabled
+                    and not _is_pledged_partner_tok
+                    and not _is_salvage_tp
+                    and _bk_tp is not None
+                    and _st_bk_tp
+                    and _tp_ttl_age >= _tp_ttl
+                    and _sell_px_p > 0.0
+                    and int(_sf(pos.get("_tp_stale_ttl_renewals"), 0.0)) < 3
+                ):
+                    # PCL-128: Preserve resting profit-TP FIFO priority across transient quiet/stale book
+                    # snapshots (bounded to 3 renewals) unless fresh fair prob indicates taker salvage collapse.
+                    _p_curr_st, _p_fresh_st = _extract_side_live_fair_prob(
+                        _live_fair_probs_cat, mid, _pos_tid, pos.get("side")
+                    )
+                    _p_curr_log = _p_curr_st
+                    _ref_b_st = _sf(pos.get("best_bid"), _sf(pos.get("tp_trigger_bid"), 0.0))
+                    _fee_st = compute_v2_taker_fee_per_share(
+                        _ref_b_st,
+                        _sf(pos.get("fee_rate_applied"), 0.0),
+                        _sf(pos.get("fee_exponent_applied"), 1.0),
+                    )
+                    _st_salv_urg = bool(
+                        _p_fresh_st
+                        and _p_curr_st is not None
+                        and _ref_b_st <= (_epx_p + 1e-9)
+                        and (_ref_b_st - _fee_st) >= (float(_p_curr_st) + 0.06 - 1e-9)
+                    )
+                    if not _st_salv_urg:
+                        pos["tp_ttl_renewed_ts"] = now_f
+                        pos["_tp_stale_ttl_renewals"] = int(_sf(pos.get("_tp_stale_ttl_renewals"), 0.0)) + 1
+                        _tp_ttl_age = 0.0
+                        state_dirty = True
+                        actions.append({
+                            "market_id": mid,
+                            "sleeve": pos.get("live_sleeve"),
+                            "action": "RESTING_TP_TTL_RENEWED",
+                            "limit_px": _sell_px_p,
+                        })
             _is_term_tp_st = _st_tp.startswith(("CANCEL", "EXPIRED", "REJECTED", "INVALID"))
             # PCL-100: If an active resting TP SELL order has already been partially filled leaving
             # `< MIN_ORDER_SHARES` (`5.0`), canceling it permanently strands the residual because
@@ -3888,8 +4126,9 @@ def step_v14_graduated_tournament_orchestrator(
                     pos.pop("target_exit_price", None)
                     pos.pop("tp_posted_ts", None)
                     pos.pop("tp_ttl_renewed_ts", None)
+                    pos.pop("_tp_stale_ttl_renewals", None)
                     pos.pop("tp_trigger_bid", None)
-                    pos.pop("tp_reason", None)
+                    _prev_tp_rsn_log = str(pos.pop("tp_reason", "") or "")
                     pos.pop("tp_booked_partial_shares", None)
                     pos.pop("tp_order_shares", None)
                     pos.pop("tp_is_runner_tp1", None)
@@ -3946,6 +4185,34 @@ def step_v14_graduated_tournament_orchestrator(
                     else:
                         if _boundary_or_ask_drift_cancel:
                             tp_cancel_cd[mid] = now_f + _tp_cancel_cd_sec
+                        if not _tp_enabled:
+                            _tp_canc_cause = "DISABLED"
+                        elif _is_pledged_partner_tok:
+                            _tp_canc_cause = "PLEDGED_PARTNER"
+                        elif _near_exp_tp:
+                            _tp_canc_cause = "NEAR_EXPIRY"
+                        elif _is_term_tp_st:
+                            _tp_canc_cause = f"TERM_STATUS:{_st_tp}"
+                        elif _salvage_preempt_cancel:
+                            _tp_canc_cause = "SALVAGE_PREEMPT"
+                        elif _hit_boundary_drop:
+                            _tp_canc_cause = "BOUNDARY_DROP"
+                        elif _hit_ask_drift:
+                            _tp_canc_cause = "ASK_DRIFT"
+                        elif _hit_trig_retrace:
+                            _tp_canc_cause = "TRIG_RETRACE"
+                        elif _st_bk_tp:
+                            _tp_canc_cause = "TTL_STALE_BOOK"
+                        else:
+                            _tp_canc_cause = "TTL_EXPIRED"
+                        _cb_s = f"{_cur_b_tp_log:.4f}" if _cur_b_tp_log is not None else "-"
+                        _ca_s = f"{_cur_a_tp_log:.4f}" if _cur_a_tp_log is not None else "-"
+                        _pc_s = f"{_p_curr_log:.4f}" if _p_curr_log is not None else "-"
+                        logger.info(
+                            f"[V14 EARLY TP CANCELED] sleeve={pos.get('live_sleeve')} mkt={mid} "
+                            f"reason={_tp_canc_cause} tp_reason={_prev_tp_rsn_log or '-'} age_s={_tp_age:.1f} "
+                            f"sell_px={_sell_px_p:.4f} bid={_cb_s} ask={_ca_s} p_curr={_pc_s} stale={int(bool(_st_bk_tp))}"
+                        )
                         actions.append({"market_id": mid, "sleeve": pos.get("live_sleeve"), "action": "EARLY_TP_MAKER_CANCELED"})
             continue
 
@@ -4024,6 +4291,8 @@ def step_v14_graduated_tournament_orchestrator(
             _live_fair_probs_cat, mid, _pos_tid, pos.get("side")
         )
         _tp_oracle_fallback = ""
+        _eval_p_curr: Optional[float] = _p_curr_val
+        _eval_p_fresh = bool(_p_curr_fresh)
         _pos_runner_stage = max(0, int(_sf(pos.get("tp_runner_stage"), 0.0)))
         if _tp_trig is None and _bk_p.best_ask is not None and not _past_tp_cutoff:
             # PCL-104: When own-track fair prob is absent/stale (paused legacy track like T4B or in-play
@@ -4055,6 +4324,8 @@ def step_v14_graduated_tournament_orchestrator(
                     if _fb_trig is not None and _fb_trig[1] in ("NEG_EV_SALVAGE_TAKER", "NEG_EV_SALVAGE_MAKER"):
                         _tp_trig = _fb_trig
                         _tp_oracle_fallback = _fb_ora_tid
+                        _eval_p_curr = float(_fb_p_curr)
+                        _eval_p_fresh = True
             if _tp_trig is None:
                 _tp_trig = evaluate_early_tp_trigger(
                     entry_px=_epx_p,
@@ -4075,8 +4346,27 @@ def step_v14_graduated_tournament_orchestrator(
                     runner_salvage_edge=_tp_runner_salv_edge,
                 )
         if _tp_trig is None:
+            if "_last_salvage_bid" in pos and (
+                _cur_bid_p > (_epx_p + 1e-9)
+                or (_p_curr_fresh and _p_curr_val is not None and (_cur_bid_p - _fee_ps_p) < (float(_p_curr_val) + 0.02 - 1e-9))
+            ):
+                pos.pop("_last_salvage_bid", None)
             continue
         _sell_px_new, _tp_reason_new = _tp_trig
+        # PCL-128: Escalate to taker salvage strictly on repeat `NEG_EV_SALVAGE_MAKER` when the prior
+        # passive salvage went unfilled and `cur_bid` fell further (`cur_bid < _last_salvage_bid <= entry`).
+        _prev_salv_bid = _sf(pos.get("_last_salvage_bid"), 0.0)
+        if (
+            _tp_reason_new == "NEG_EV_SALVAGE_MAKER"
+            and _prev_salv_bid > 0.0
+            and _cur_bid_p < (_prev_salv_bid - 1e-9)
+            and _cur_bid_p <= (_epx_p + 1e-9)
+            and _eval_p_fresh
+            and _eval_p_curr is not None
+            and (_cur_bid_p - _fee_ps_p) >= (float(_eval_p_curr) + 0.04 - 1e-9)
+        ):
+            _sell_px_new = round(_cur_bid_p, 4)
+            _tp_reason_new = "NEG_EV_SALVAGE_TAKER"
         _post_is_runner_tp1 = False
         if _tp_reason_new == "NEAR_PAR_TAKER_LOCK":
             _sell_sz_new = _par_sell_sz
@@ -4086,6 +4376,7 @@ def step_v14_graduated_tournament_orchestrator(
             if (
                 _tp_runner_enabled
                 and _pos_runner_stage == 0
+                and _epx_p < (_tp_runner_max_ep - 1e-9)
                 and _tp_reason_new == "CONVERGED_PROFIT_TAKE"
                 and (not _tp_runner_tracks or _pos_tid.upper() in _tp_runner_tracks)
                 and _sh_p >= (2.0 * MIN_ORDER_SHARES - 1e-9)
@@ -4431,7 +4722,12 @@ def step_v14_graduated_tournament_orchestrator(
             pos["tp_trigger_bid"] = round(_cur_bid_p, 4)
             pos["tp_posted_ts"] = now_f
             pos.pop("tp_ttl_renewed_ts", None)
+            pos.pop("_tp_stale_ttl_renewals", None)
             pos["tp_reason"] = _tp_reason_new
+            if _tp_reason_new == "NEG_EV_SALVAGE_MAKER":
+                pos["_last_salvage_bid"] = round(_cur_bid_p, 4)
+            else:
+                pos.pop("_last_salvage_bid", None)
             pos["tp_order_shares"] = round(_sell_sz_new, 4)
             if _post_is_runner_tp1:
                 pos["tp_is_runner_tp1"] = True
@@ -5152,8 +5448,19 @@ def step_v14_graduated_tournament_orchestrator(
             if mid in positions or mid in quotes:
                 continue
             if tid not in {"S4A_DISPUTED_COMPLETE_SET_MERGE", "S2_NEGRISK_PRESPLIT_YES"} and _is_locked_out_after_early_exit(
-                harvester, mid, side, now_f
+                harvester, mid, side, now_f, early_tp_lockout_sec=_tp_post_lockout_sec
             ):
+                if _should_log_throttled_skip(
+                    harvester,
+                    bucket="_grad_tourn_early_exit_lo_log_ts",
+                    key=(tid, mid, side),
+                    now_ts=now_f,
+                    interval_sec=300.0,
+                ):
+                    logger.info(
+                        f"[V14 POST_EARLY_EXIT_LOCKOUT] sleeve={live_slv} track={tid} mkt={mid} side={side} "
+                        f"tp_lockout_s={_tp_post_lockout_sec:.0f} salvage_lockout_s={POST_EARLY_EXIT_LOCKOUT_SEC:.0f}"
+                    )
                 continue
             if cp_gt is not None and cp_gt.is_market_locked_by_other_engine(mid, "GRADUATED_TOURNAMENT"):
                 continue
@@ -5559,14 +5866,27 @@ def step_v14_graduated_tournament_orchestrator(
                 continue
 
             # D-007 per-event/factor concentration check
-            _ev_ok, _, _ev_headroom, _ = check_per_event_concentration_cap(
+            _ev_id_chk = str(sig.get("event_id") or mid)
+            _ev_ok, _ev_reason, _ev_headroom, _ = check_per_event_concentration_cap(
                 harvester,
-                {"market_id": mid, "event_id": str(sig.get("event_id") or mid), "box_type": "SINGLE_LEG_LOCK", "sleeve_source": live_slv},
+                {"market_id": mid, "event_id": _ev_id_chk, "box_type": "SINGLE_LEG_LOCK", "sleeve_source": live_slv},
                 market_ids=[mid],
                 now_ts=now_f,
                 min_headroom_usd=MIN_ORDER_NOTIONAL_USD,
             )
             if not _ev_ok:
+                _ev_rsn_s = str(_ev_reason or "PER_EVENT_CAP_REACHED")
+                if _should_log_throttled_skip(
+                    harvester,
+                    bucket="_grad_tourn_event_cap_log_ts",
+                    key=(tid, _ev_id_chk, mid, _ev_rsn_s),
+                    now_ts=now_f,
+                    interval_sec=300.0,
+                ):
+                    logger.info(
+                        f"[V14 MAX_CONCURRENT_PER_EVENT_REACHED] sleeve={live_slv} track={tid} mkt={mid} "
+                        f"event_id={_ev_id_chk} reason={_ev_rsn_s} headroom=${_sf(_ev_headroom, 0.0):.2f}"
+                    )
                 continue
 
             # Pre-game kickoff buffer check for pregame sports/esports tracks (fail-closed if game_start_ts missing!)
@@ -6702,7 +7022,7 @@ def step_v14_graduated_tournament_orchestrator(
                     max_nav_pct=_kelly_max_pct,
                 )
             else:
-                _kelly_clip_usd = round(nav_f * _kelly_max_pct, 2)
+                _kelly_clip_usd = round(nav_f * _kelly_min_pct, 2)
 
             _sig_notional_cap = (
                 _kelly_clip_usd

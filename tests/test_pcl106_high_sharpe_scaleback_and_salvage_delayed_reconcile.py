@@ -223,8 +223,8 @@ class TestPCL106ScalebackAndSalvageDelayed(unittest.TestCase):
             self.assertNotIn(c, rb["graduated_wave1_allowed_barbell_tracks"])
 
         self.assertAlmostEqual(rb["barbell_canary_max_nav_pct"], 0.030, places=4)
-        self.assertAlmostEqual(rb["barbell_max_open_nav_pct"], 0.800, places=4)
-        self.assertAlmostEqual(rb["non_r0_max_total_open_exposure_nav_pct"], 0.800, places=4)
+        self.assertAlmostEqual(rb["barbell_max_open_nav_pct"], 0.850, places=4)
+        self.assertAlmostEqual(rb["non_r0_max_total_open_exposure_nav_pct"], 0.850, places=4)
         self.assertAlmostEqual(rb["non_r0_max_per_macro_factor_usd"], 80.0, places=2)
         self.assertAlmostEqual(rb["non_r0_max_per_factor_direction_usd"], 38.0, places=2)
         self.assertAlmostEqual(rb["non_r0_max_per_factor_direction_nav_pct"], 0.250, places=4)

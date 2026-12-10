@@ -462,11 +462,11 @@ class TestPCL062Track2Phase2AndNavScaling(unittest.TestCase):
         rb_live = json.loads((REPO_ROOT / "config" / "polymarket_strategy_and_risk.json").read_text(encoding="utf-8"))[
             "riskless_boxes"
         ]
-        # Verify live config carries Owner-authorized PCL-122 Scenario Wall ($38.00 / 25% factor-dir, $500.00 / 80% total non-R0, $80.00 macro factor)
+        # Verify live config carries Owner-authorized PCL-122/127 Scenario Wall ($38.00 / 25% factor-dir, $500.00 / 85% total non-R0, $80.00 macro factor)
         self.assertAlmostEqual(rb_live["non_r0_max_per_factor_direction_usd"], 38.0, places=2)
         self.assertAlmostEqual(rb_live["non_r0_max_per_factor_direction_nav_pct"], 0.250, places=4)
         self.assertAlmostEqual(rb_live["non_r0_max_total_open_exposure_usd"], 500.0, places=2)
-        self.assertAlmostEqual(rb_live["non_r0_max_total_open_exposure_nav_pct"], 0.800, places=4)
+        self.assertAlmostEqual(rb_live["non_r0_max_total_open_exposure_nav_pct"], 0.850, places=4)
         self.assertAlmostEqual(rb_live["non_r0_max_per_macro_factor_usd"], 80.0, places=2)
 
         # Isolate Phase-2 $45/$24 B2 fallback assertions with non_r0_max_* = 0.0 overrides

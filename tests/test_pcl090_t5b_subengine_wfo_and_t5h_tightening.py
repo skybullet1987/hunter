@@ -111,6 +111,7 @@ def _mk_harvester(now_ts: float, bankroll: float = 200.0):
     rb_cfg["non_r0_max_per_macro_factor_usd"] = 48.0
     rb_cfg["non_r0_max_total_open_exposure_nav_pct"] = 0.84
     rb_cfg["barbell_max_open_nav_pct"] = 0.84
+    rb_cfg["barbell_t5_max_tte_days"] = 7.5
     merged["riskless_boxes"] = rb_cfg
     harv = SimpleNamespace(
         dry_run=True,

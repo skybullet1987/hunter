@@ -138,7 +138,7 @@ class TestPCL102ProfitAccelerator(unittest.TestCase):
 
         # PCL-120 owner-authorized T4C/T2C pure-winner concentrated aggression (6 non-esports core tracks; esports locked out)
         self.assertAlmostEqual(rb["gatling_fast_gun_reserve_usd"], 20.0, places=2)
-        self.assertAlmostEqual(rb["barbell_max_open_nav_pct"], 0.800, places=4)
+        self.assertAlmostEqual(rb["barbell_max_open_nav_pct"], 0.850, places=4)
         self.assertEqual(rb["barbell_max_open_slots"], 20)
         self.assertEqual(rb["barbell_max_resting_quotes"], 16)
         self.assertEqual(rb["barbell_t5b_max_resting_quotes"], 4)
@@ -156,7 +156,7 @@ class TestPCL102ProfitAccelerator(unittest.TestCase):
         self.assertEqual(rb["graduated_tournament_max_daily_losses_per_sleeve"], 3)
         self.assertAlmostEqual(rb["non_r0_max_per_macro_factor_usd"], 80.0, places=2)
         self.assertAlmostEqual(rb["non_r0_max_per_factor_direction_usd"], 38.0, places=2)
-        self.assertAlmostEqual(rb["non_r0_max_total_open_exposure_nav_pct"], 0.800, places=4)
+        self.assertAlmostEqual(rb["non_r0_max_total_open_exposure_nav_pct"], 0.850, places=4)
 
         # Every track override strictly honors D-007 15.0% single-event ceiling (PCL-120 <= 12.0%)
         for k, v in (rb.get("barbell_track_nav_pct_overrides") or {}).items():
@@ -391,6 +391,7 @@ class TestPCL102ProfitAccelerator(unittest.TestCase):
             "graduated_enable_partial_tp_runner": True,
             "graduated_partial_tp_runner_tp1_frac": 0.50,
             "graduated_partial_tp_runner_salvage_edge": 0.025,
+            "graduated_partial_tp_runner_max_entry_px": 1.0,
             "graduated_partial_tp_runner_tracks": ["T5B_KALSHI_MACRO_AND_MAKER_ORACLE"],
         }
         fp_path = ROOT / "tests" / "_tmp_pcl102_fp.json"

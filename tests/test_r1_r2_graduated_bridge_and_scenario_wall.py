@@ -272,6 +272,8 @@ class TestR1R2GraduatedBridgeAndScenarioWall(unittest.TestCase):
             "non_r0_max_total_open_exposure_usd": 30.00,
             "non_r0_max_total_open_exposure_nav_pct": 0.150,
             "non_r0_max_per_macro_factor_usd": 0.0,
+            "barbell_t5_max_tte_days": 7.5,
+            "barbell_crypto_convex_max_tte_days": 7.5,
         }
         harv, ex = _mk_stub_harv(now_ts=now_f, bankroll=200.0, rb_cfg=rb_wall)
         # Existing mirrored T4C BTC UP position ($4.00) in BOTH active_positions and _grad_tourn_open_positions -> must count ONCE ($4.00)!
@@ -569,12 +571,14 @@ class TestR1R2GraduatedBridgeAndScenarioWall(unittest.TestCase):
         self.assertNotIn("T4B_STRIKE_LADDER_CONVEXITY_RV", rb.get("barbell_track_nav_pct_overrides") or {})
         self.assertEqual(set(rb["wave2_deferred_barbell_tracks"]), expected_deferred_4)
         self.assertTrue(rb["enable_graduated_early_tp_recycling"])
-        self.assertAlmostEqual(rb["barbell_max_open_nav_pct"], 0.80, places=3)  # PCL-120/121
+        self.assertAlmostEqual(rb["barbell_max_open_nav_pct"], 0.85, places=3)  # PCL-127 (was 0.80)
         self.assertEqual(rb["barbell_max_open_slots"], 20)  # PCL-120/121
         self.assertEqual(rb["barbell_max_resting_quotes"], 16)  # PCL-120/121
         self.assertAlmostEqual(rb["non_r0_max_per_factor_direction_usd"], 38.0, places=2)  # PCL-122 (was 24.0)
         self.assertAlmostEqual(rb["non_r0_max_per_macro_factor_usd"], 80.0, places=2)  # PCL-122 (was 42.0)
-        self.assertAlmostEqual(rb["barbell_crypto_convex_max_tte_days"], 7.5, places=2)
+        self.assertAlmostEqual(rb["barbell_crypto_convex_max_tte_days"], 2.0, places=2)  # PCL-127 (was 7.5)
+        self.assertAlmostEqual(rb["barbell_t5_max_tte_days"], 2.0, places=2)  # PCL-127 (was 7.5)
+        self.assertAlmostEqual(rb["barbell_t2c_max_tte_days"], 2.0, places=2)  # PCL-127 (was default 14.0)
         self.assertFalse(rb["enable_directional_graduated_live"])
         self.assertEqual(rb["directional_graduated_sleeves"], [])
         self.assertFalse(rb["enable_s2_twap_lock_live"])

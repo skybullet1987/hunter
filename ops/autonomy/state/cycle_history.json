@@ -1122,5 +1122,37 @@
     "unresolved_tasks_preserved_count": 0,
     "next_top_priority": "OPT-016",
     "note": "Deployed PCL-126 whole-cent floor on Scenario Wall & R1 headroom plus 5-share +0.05 dead-zone fix; immediately unblocked T2C 7650815 ($7.23 fill) and CRYPTO_BETA:RANGE quoting ($6.72); 107 local QA suites, 0/497 diffs, ALL_GOOD."
+  },
+  {
+    "cycle_id": "CYCLE-0036",
+    "cycle_number": 36,
+    "completed_at_utc": "2026-12-10T14:10:44.714384+00:00",
+    "duration_sec": 2.183,
+    "git_head": "e0c0e20",
+    "stages_completed": [
+      "OBSERVE",
+      "DISCOVER",
+      "RESEARCH",
+      "PRIORITIZE",
+      "IMPLEMENT",
+      "CHALLENGE",
+      "VERIFY",
+      "MEASURE",
+      "REPEAT"
+    ],
+    "reclaimed_stale_lock": false,
+    "telemetry_source": "remote_kraken_finland",
+    "equity_usd": 160.250259,
+    "equity_delta_vs_baseline_usd": -103.773269,
+    "realized_pnl_delta_vs_baseline_usd": -103.7733,
+    "new_supervisor_events": 0,
+    "promoted_backlog_items": [],
+    "implemented_changes": [],
+    "verification": {
+      "permission_gate_clean": true
+    },
+    "unresolved_tasks_preserved_count": 0,
+    "next_top_priority": "OPT-016",
+    "note": "Observation-only zero-deploy pass: verified kraken-finland 100% parity (0/499 deploy diffs), audit_losing_trades ALL_GOOD (0 uninspected losses/anomalies), 8/8 runtime contracts, PermissionGate=(True,[]), and 103/103 targeted unit tests OK; avoided unnecessary live harvester FIFO restart."
   }
 ]

@@ -1494,6 +1494,7 @@ class TestPCL069ExecAccountingKellyEvExit(unittest.TestCase):
                 "non_r0_max_per_factor_direction_nav_pct": 0.30,
                 "non_r0_max_per_macro_factor_usd": 80.0,
                 "non_r0_max_per_macro_factor_nav_pct": 0.40,
+                "barbell_crypto_convex_max_tte_days": 7.5,
             },
         )
         bk_eth = {"bids": [{"price": "0.18", "size": "200"}], "asks": [{"price": "0.20", "size": "200"}], "_ws_ts": now_f}

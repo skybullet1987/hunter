@@ -138,6 +138,7 @@ def _mk_stub_harv(now_ts: float = 1_800_000_000.0, bankroll: float = 250.0) -> t
         "non_r0_max_total_open_exposure_usd": 160.0,
         "gatling_fast_gun_reserve_usd": 15.0,
         "graduated_max_cross_date_same_strike_slots": 1,
+        "barbell_crypto_convex_max_tte_days": 7.5,
     }
     harv = types.SimpleNamespace(
         dry_run=True,
