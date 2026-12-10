@@ -462,12 +462,12 @@ class TestPCL062Track2Phase2AndNavScaling(unittest.TestCase):
         rb_live = json.loads((REPO_ROOT / "config" / "polymarket_strategy_and_risk.json").read_text(encoding="utf-8"))[
             "riskless_boxes"
         ]
-        # Verify live config carries Owner-authorized PCL-120 Scenario Wall ($24.00 / 14% factor-dir, $500.00 / 80% total non-R0, $42.00 macro factor)
-        self.assertAlmostEqual(rb_live["non_r0_max_per_factor_direction_usd"], 24.0, places=2)
-        self.assertAlmostEqual(rb_live["non_r0_max_per_factor_direction_nav_pct"], 0.140, places=4)
+        # Verify live config carries Owner-authorized PCL-122 Scenario Wall ($38.00 / 25% factor-dir, $500.00 / 80% total non-R0, $80.00 macro factor)
+        self.assertAlmostEqual(rb_live["non_r0_max_per_factor_direction_usd"], 38.0, places=2)
+        self.assertAlmostEqual(rb_live["non_r0_max_per_factor_direction_nav_pct"], 0.250, places=4)
         self.assertAlmostEqual(rb_live["non_r0_max_total_open_exposure_usd"], 500.0, places=2)
         self.assertAlmostEqual(rb_live["non_r0_max_total_open_exposure_nav_pct"], 0.800, places=4)
-        self.assertAlmostEqual(rb_live["non_r0_max_per_macro_factor_usd"], 42.0, places=2)
+        self.assertAlmostEqual(rb_live["non_r0_max_per_macro_factor_usd"], 80.0, places=2)
 
         # Isolate Phase-2 $45/$24 B2 fallback assertions with non_r0_max_* = 0.0 overrides
         rb = dict(rb_live)
@@ -492,12 +492,12 @@ class TestPCL062Track2Phase2AndNavScaling(unittest.TestCase):
             pending_entry_intents={},
         )
         # With live PCL-111 Scenario Wall ($24/14% factor-dir, $48 macro, $500/84% total),
-        # $12 SOL DOWN + $13 XRP DOWN = $25 > $24 blocks CRYPTO_BETA:DOWN (and $49 > $48 macro)!
+        # $12 SOL DOWN + $27 XRP DOWN = $39 > $38 blocks CRYPTO_BETA:DOWN under PCL-122!
         reason_sw_live = evaluate_r1_and_faml_daily_loss_breaker(
             harv,
             {**rb_live, "r1_max_open_risk_usd": 120.0, "b2_max_per_asset_direction_usd": 50.0, "b2_max_same_direction_crypto_usd": 80.0},
             sleeve="B2_BARRIER_NO_LOCK",
-            candidate_notional_usd=13.0,
+            candidate_notional_usd=27.0,
             barrier_asset="XRP",
             barrier_direction="DOWN",
         )
@@ -660,7 +660,7 @@ class TestPCL062Track3SP2AndTradFiB2(unittest.TestCase):
             closed_positions_history=[],
             active_positions={
                 **harv.active_positions,
-                "e1": {"sleeve": "B2_BARRIER_NO_LOCK", "asset": "AAPL", "title": "Will AAPL hit $300 (HIGH)?", "notional_usd": 12.0},
+                "e1": {"sleeve": "B2_BARRIER_NO_LOCK", "asset": "AAPL", "title": "Will AAPL hit $300 (HIGH)?", "notional_usd": 20.0},
             },
             pending_entry_intents={},
         )
@@ -669,7 +669,7 @@ class TestPCL062Track3SP2AndTradFiB2(unittest.TestCase):
             harv_eq,
             _rb_eq_sw,
             sleeve="B2_BARRIER_NO_LOCK",
-            candidate_notional_usd=13.0,  # PCL-120: $12 AAPL + $13 NVDA = $25 > $24 EQUITY_BETA cap
+            candidate_notional_usd=19.0,  # PCL-122: $20 AAPL + $19 NVDA = $39 > $38 EQUITY_BETA cap
             barrier_asset="NVDA",
             barrier_direction="UP",
         )
@@ -680,7 +680,7 @@ class TestPCL062Track3SP2AndTradFiB2(unittest.TestCase):
                 harv_eq,
                 _rb_eq_sw,
                 sleeve="B2_BARRIER_NO_LOCK",
-                candidate_notional_usd=11.0,  # PCL-120: $12 AAPL + $11 NVDA = $23 <= $24 cap
+                candidate_notional_usd=17.0,  # PCL-122: $20 AAPL + $17 NVDA = $37 <= $38 cap
                 barrier_asset="NVDA",
                 barrier_direction="UP",
             )

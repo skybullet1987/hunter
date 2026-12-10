@@ -3368,9 +3368,18 @@ def resolve_non_r0_macro_factor_direction(
             or _sf(rec.get("game_start_ts"), 0.0) > 0.0
         )
     )
+    _sport_toks = (
+        "NCAAB", "NCAAW", "NBA", "NFL", "NHL", "CFB", "MLB",
+        "EPL", "UCL", "UEL", "LALIGA", "SERIEA", "BUNDESLIGA", "LIGUE1", "SOCCER",
+        "TENNIS", "ATP", "WTA",
+        "CS2", "LOL", "DOTA2", "DOTA", "VALORANT", "COD", "ESPORTS",
+        "UFC", "MMA",
+    )
+    _ast_raw_sp = str(rec.get("asset") or "").strip().upper()
     _is_sports = (
         sl_u == "SP2_NBA_ENDGAME_LOCK"
         or _is_kalshi_sports
+        or _ast_raw_sp in _sport_toks
         or tr_u in {
             "T2B_SPORTS_SHARP_ANCHOR",
             "T4G_ESPORTS_BO3_MATH_RV",
@@ -3399,12 +3408,6 @@ def resolve_non_r0_macro_factor_direction(
         or cl_u.startswith(("SPORT:", "ESPORT:", "SOCCER:", "SOCCER_DC:", "ML_SPR:", "ESP_LIVE:", "SUB_TREE:", "KEXT:", "KCOD:", "KMAP:", "KSPR_ESP:", "KTEN:", "KTEN_SET:", "KSOC3:", "KSOC_EXT:", "TEN_TREE:", "TENNIS:"))
     )
     if _is_sports:
-        _sport_toks = (
-            "NCAAB", "NCAAW", "NBA", "NFL", "NHL", "CFB", "MLB",
-            "EPL", "UCL", "UEL", "LALIGA", "SERIEA", "BUNDESLIGA", "LIGUE1", "SOCCER",
-            "TENNIS", "ATP", "WTA",
-            "CS2", "LOL", "DOTA2", "DOTA", "VALORANT", "COD", "ESPORTS",
-        )
         league = str(rec.get("sport") or rec.get("sport_tag") or rec.get("league") or rec.get("game") or rec.get("tour") or "").strip().upper()
         if league == "ATP_CH":
             league = "TENNIS"
@@ -4049,7 +4052,10 @@ def _build_scenario_wall_portfolio_snapshot(
                 if u_dp > 1e-9:
                     deferred_prepost.append((pp_meta_m, u_dp, str(pp_id)))
             elif _is_non_r0_scenario_wall_sleeve(pp_sl, pp_meta_m):
-                _accum_exposure(pp_meta_m, pp_usd, str(pp_id), tot_weight=1.0)
+                _pp_rec: Dict[str, Any] = dict(pp_meta_m) if isinstance(pp_meta_m, Mapping) else {}
+                if pp_sl and not (_pp_rec.get("sleeve_source") or _pp_rec.get("sleeve") or _pp_rec.get("live_sleeve")):
+                    _pp_rec["sleeve_source"] = pp_sl
+                _accum_exposure(_pp_rec, pp_usd, str(pp_id), tot_weight=1.0)
 
     sports_raw_teams: Dict[str, List[str]] = {}
     sports_raw_team_sets: Dict[str, frozenset[str]] = {}
@@ -4293,7 +4299,12 @@ def _scenario_wall_headroom_from_state(st: Optional[Mapping[str, Any]]) -> Optio
         caps.append(max(0.0, float(st["tot_cap"]) - float(st["tot_open"])))
     if not caps:
         return None
-    return round(min(caps), 2)
+    raw_min = max(0.0, min(caps))
+    # PCL-126: Floor headroom to whole cents (never round >= $0.005 up) so clamped notionals never exceed caps.
+    hr = round(math.floor(raw_min * 100.0 + 1e-9) / 100.0, 2)
+    if hr > 0.0 and _evaluate_scenario_wall_from_state(st, candidate_notional_usd=hr) is not None:
+        hr = round(max(0.0, hr - 0.01), 2)
+    return hr
 
 
 def _evaluate_scenario_wall_from_state(

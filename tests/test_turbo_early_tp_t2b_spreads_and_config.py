@@ -1033,8 +1033,8 @@ class TestTurboEarlyProfitTakingAndConfig(unittest.TestCase):
         disk_cfg = json.loads((REPO_ROOT / "config" / "polymarket_strategy_and_risk.json").read_text(encoding="utf-8"))
         rb = disk_cfg["riskless_boxes"]
         self.assertAlmostEqual(rb["barbell_crypto_convex_max_tte_days"], 7.5, places=2)
-        self.assertAlmostEqual(rb["non_r0_max_per_factor_direction_usd"], 24.0, places=2)  # PCL-120 (was 12.0 in PCL-119)
-        self.assertAlmostEqual(rb["non_r0_max_per_factor_direction_nav_pct"], 0.140, places=3)  # PCL-120 (was 0.080 in PCL-119)
+        self.assertAlmostEqual(rb["non_r0_max_per_factor_direction_usd"], 38.0, places=2)  # PCL-122 (was 24.0 in PCL-120)
+        self.assertAlmostEqual(rb["non_r0_max_per_factor_direction_nav_pct"], 0.250, places=3)  # PCL-122 (was 0.140 in PCL-120)
         ok_env2, vio2 = PermissionGate().inspect_config_envelope(DEFAULT_HOLISTIC_CONFIG, disk_cfg)
         self.assertTrue(ok_env2, f"PermissionGate rejected PCL-068 config: {vio2}")
 

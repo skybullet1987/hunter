@@ -1,6 +1,6 @@
 """
 POLYMARKET COMPLETE UNIFIED SYSTEM CODEBASE (ALL-IN-ONE BUNDLE)
-Generated: 2026-12-10 04:30:29 UTC | Repo: C:/Users/Anton/source/repos/Dominus
+Generated: 2026-12-10 08:24:07 UTC | Repo: C:/Users/Anton/source/repos/Dominus
 TABLE OF CONTENTS (Exact 1-Based Line Ranges):
   - [config/polymarket_risk_config.json] (L18-21 | 1,832B) :: Centralized Risk & Sizing Limits (Backward-Compatible Floor/Caps)
   - [config/polymarket_strategy_and_risk.json] (L22-25 | 24,169B) :: v5.0 Unified Hot-Reloadable Strategy, Routing & Dual-Budget Config

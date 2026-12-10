@@ -13057,6 +13057,127 @@ class PolymarketLiveExecutor:
         """v11.2 Atomic Single-RTT Batch `POST /orders` (`post_only=True, defer_exec=True`) for Dual-`BUY` `LP_2A` entries."""
         return self._post_maker_orders_batch_impl(orders_spec, is_entry=True)
 
+    def _resolve_unwind_fee_params(
+        self,
+        token_id: str,
+        condition_id: Optional[str] = None,
+    ) -> Tuple[float, float]:
+        """
+        PCL-124: Resolves exact economic `(fee_rate, fee_exponent)` for `execute_unwind_order`
+        without ever accepting or caching Polymarket Protocol V2's `1000 bps` (`0.10`) EIP-712
+        signing-cap placeholder (which caused exact `2.0x` fee over-estimates on `0.05`
+        `sports_fees_v3` markets).
+        """
+        _tok_k = str(token_id or "").strip()
+        _cid_k = str(condition_id or "").strip()
+        fee_cache = getattr(self, "_fee_cache", None)
+        if not isinstance(fee_cache, dict):
+            fee_cache = {}
+            self._fee_cache = fee_cache
+
+        def _valid_pair(pair: Any) -> Optional[Tuple[float, float]]:
+            if not (isinstance(pair, (tuple, list)) and len(pair) >= 2):
+                return None
+            try:
+                r_v = float(pair[0])
+                e_v = max(0.5, float(pair[1]))
+            except (TypeError, ValueError):
+                return None
+            # Reject Protocol V2 1000 bps (`0.10`) signing-cap placeholder and invalid negatives
+            if 0.0 <= r_v < 0.0999:
+                return (r_v, e_v)
+            return None
+
+        for _ck in (_tok_k, token_id, _cid_k):
+            if _ck and _ck in fee_cache:
+                _vp = _valid_pair(fee_cache[_ck])
+                if _vp is not None:
+                    return _vp
+
+        if self.dry_run or self.client is None or getattr(self.client, "_mock_children", None) is not None:
+            return (0.05, 1.0)
+
+        # 1. Resolve via `get_market_fee_params` when condition_id is passed or mapped on SDK client
+        if not _cid_k:
+            _tcm = getattr(self.client, "_ClobClient__token_condition_map", None)
+            if isinstance(_tcm, dict) and _tok_k in _tcm:
+                _cid_k = str(_tcm.get(_tok_k) or "").strip()
+        if _cid_k:
+            try:
+                _mp = _valid_pair(self.get_market_fee_params(_cid_k, token_id=_tok_k))
+                if _mp is not None:
+                    return _mp
+            except Exception:
+                pass
+
+        # 2. Authoritative Gamma `clob_token_ids` lookup (`feeSchedule` / `feeType` / `feesEnabled`)
+        _g_tok_neg = self.__dict__.setdefault("_gamma_tok_fee_neg_until", {})
+        if _tok_k and time.monotonic() >= float(_g_tok_neg.get(_tok_k, 0.0) or 0.0):
+            try:
+                get_fn = (
+                    requests.get
+                    if hasattr(requests.get, "mock_calls")
+                    else getattr(self, "_sync_session", requests).get
+                )
+                resp_gt = get_fn(
+                    f"https://gamma-api.polymarket.com/markets?clob_token_ids={_tok_k}",
+                    timeout=2.0,
+                )
+                rt = (
+                    _orjson.loads(resp_gt.content)
+                    if (_orjson is not None and isinstance(getattr(resp_gt, "content", None), (bytes, bytearray)))
+                    else resp_gt.json()
+                )
+                doc_t = rt[0] if (isinstance(rt, list) and rt and isinstance(rt[0], dict)) else (rt if isinstance(rt, dict) else None)
+                if isinstance(doc_t, dict):
+                    ft_l = str(doc_t.get("feeType") or "").strip().lower()
+                    _gp: Optional[Tuple[float, float]] = None
+                    if doc_t.get("feesEnabled") is False or ft_l in ("zero_fees", "zero_fee"):
+                        _gp = (0.0, 1.0)
+                    else:
+                        fs_g = doc_t.get("feeSchedule")
+                        if isinstance(fs_g, dict) and fs_g.get("rate") is not None:
+                            gr = float(fs_g["rate"])
+                            ge = max(0.5, float(fs_g.get("exponent") or 1.0))
+                            _gp = _valid_pair((gr / 10000.0 if gr >= 1.0 else gr, ge))
+                        if _gp is None and ft_l:
+                            from src.polymarket_research.market_math_and_ticks import CANONICAL_FEE_SCHEDULES_BPS
+                            if ft_l in CANONICAL_FEE_SCHEDULES_BPS:
+                                cbps, cexp = CANONICAL_FEE_SCHEDULES_BPS[ft_l]
+                                _gp = _valid_pair((float(cbps) / 10000.0, float(cexp)))
+                    if _gp is not None:
+                        fee_cache[_tok_k] = _gp
+                        _doc_cid = str(doc_t.get("conditionId") or "").strip()
+                        if _doc_cid:
+                            fee_cache[_doc_cid] = _gp
+                        return _gp
+                if len(_g_tok_neg) > 2048:
+                    _g_tok_neg.clear()
+                _g_tok_neg[_tok_k] = time.monotonic() + 30.0
+            except Exception:
+                if len(_g_tok_neg) > 2048:
+                    _g_tok_neg.clear()
+                _g_tok_neg[_tok_k] = time.monotonic() + 30.0
+
+        # 3. SDK fallback strictly guarded against Protocol V2 `1000 bps` signing-cap placeholder
+        try:
+            if hasattr(self.client, "get_fee_rate_bps"):
+                _bps_u = float(self.client.get_fee_rate_bps(_tok_k) or 0.0)
+                _exp_u = (
+                    float(self.client.get_fee_exponent(_tok_k) or 1.0)
+                    if hasattr(self.client, "get_fee_exponent")
+                    else 1.0
+                )
+                if 0.0 <= _bps_u < 1000.0:
+                    _sp = (round(_bps_u / 10000.0, 8), max(0.5, _exp_u))
+                    fee_cache[_tok_k] = _sp
+                    return _sp
+        except Exception:
+            pass
+
+        # 4. Conservative post-Nov-20 default (`0.05`) without poisoning `_fee_cache`
+        return (0.05, 1.0)
+
     def execute_unwind_order(
         self,
         token_id: str,
@@ -13065,6 +13186,7 @@ class PolymarketLiveExecutor:
         min_price: float = 0.01,
         neg_risk: Optional[bool] = None,
         strict_fok: bool = False,
+        condition_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
         Executes an immediate aggressive FOK sell order on the CLOB matching engine.
@@ -13075,10 +13197,7 @@ class PolymarketLiveExecutor:
         if self.dry_run:
             mock_id = f"MOCK_UNWIND_{int(time.time()*1000)}"
             logger.info(f"[DRY-RUN UNWIND] Executed simulated {side} unwind: {size:.2f} shares @ min ${min_price:.4f}")
-            unwind_r = 0.07
-            unwind_e = 1.0
-            if token_id in self._fee_cache:
-                unwind_r, unwind_e = self._fee_cache[token_id]
+            unwind_r, unwind_e = self._resolve_unwind_fee_params(str(token_id), condition_id=condition_id)
             taking_amt = size * min_price
             avg_px = min(0.999, max(0.001, min_price))
             fee_usd = round(size * unwind_r * ((avg_px * (1.0 - avg_px)) ** unwind_e), 5)
@@ -13277,21 +13396,7 @@ class PolymarketLiveExecutor:
                     0.999,
                     max(0.001, taking_amt / max(matched_size, 1e-9)),
                 )
-                unwind_r = 0.07
-                unwind_e = 1.0
-                _tok_k = str(token_id)
-                if _tok_k not in self._fee_cache and not self.dry_run and self.client is not None and getattr(self.client, "_mock_children", None) is None:
-                    try:
-                        if hasattr(self.client, "get_fee_rate_bps"):
-                            _bps_u = float(self.client.get_fee_rate_bps(_tok_k) or 0.0)
-                            _exp_u = float(self.client.get_fee_exponent(_tok_k) or 1.0) if hasattr(self.client, "get_fee_exponent") else 1.0
-                            self._fee_cache[_tok_k] = (_bps_u / 10000.0, max(1.0, _exp_u))
-                    except Exception:
-                        pass
-                if _tok_k in self._fee_cache:
-                    unwind_r, unwind_e = self._fee_cache[_tok_k]
-                elif token_id in self._fee_cache:
-                    unwind_r, unwind_e = self._fee_cache[token_id]
+                unwind_r, unwind_e = self._resolve_unwind_fee_params(str(token_id), condition_id=condition_id)
                 estimated_fee = round(
                     matched_size
                     * unwind_r

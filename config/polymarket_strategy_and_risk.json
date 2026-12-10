@@ -332,7 +332,6 @@
     "enable_barbell_graduated_live": true,
     "barbell_graduated_tracks": [
       "T2C_DERIBIT_IV_AND_MACRO_LADDERS",
-      "T2E_EQUITY_COMMODITY_IV_NO",
       "T4C_MIDRANGE_DERIBIT_IV_SKEW",
       "T5G_BARRIER_VS_EXPIRY_REFLECTION_RV",
       "T5J_ZERO_FEE_UPSPIKE_FADE_AND_POLARITY",
@@ -357,8 +356,7 @@
       "T2C_DERIBIT_IV_AND_MACRO_LADDERS": 0.09,
       "T3E_LIVE_METAR_WEATHER_LOCK": 0.075,
       "T5J_ZERO_FEE_UPSPIKE_FADE_AND_POLARITY": 0.075,
-      "T5G_BARRIER_VS_EXPIRY_REFLECTION_RV": 0.06,
-      "T2E_EQUITY_COMMODITY_IV_NO": 0.05
+      "T5G_BARRIER_VS_EXPIRY_REFLECTION_RV": 0.06
     },
     "graduated_kelly_mult": 0.65,
     "graduated_kelly_edge_shrinkage": 0.85,
@@ -369,8 +367,7 @@
       "T2C_DERIBIT_IV_AND_MACRO_LADDERS": 0.04,
       "T3E_LIVE_METAR_WEATHER_LOCK": 0.035,
       "T5J_ZERO_FEE_UPSPIKE_FADE_AND_POLARITY": 0.035,
-      "T5G_BARRIER_VS_EXPIRY_REFLECTION_RV": 0.03,
-      "T2E_EQUITY_COMMODITY_IV_NO": 0.025
+      "T5G_BARRIER_VS_EXPIRY_REFLECTION_RV": 0.03
     },
     "graduated_ignore_shadow_suggested_notional_cap": true,
     "enable_directional_graduated_live": false,
@@ -539,11 +536,11 @@
     "r1_anti_wipeout_max_nav_pct": 0.01,
     "r1_anti_wipeout_hard_clip_usd": 100.0,
     "bond1_subjective_max_per_market_usd": 150.0,
-    "non_r0_max_per_factor_direction_usd": 24.0,
-    "non_r0_max_per_factor_direction_nav_pct": 0.14,
+    "non_r0_max_per_factor_direction_usd": 38.0,
+    "non_r0_max_per_factor_direction_nav_pct": 0.25,
     "non_r0_max_total_open_exposure_usd": 500.0,
     "non_r0_max_total_open_exposure_nav_pct": 0.8,
-    "non_r0_max_per_macro_factor_usd": 42.0,
+    "non_r0_max_per_macro_factor_usd": 80.0,
     "enable_s2_negrisk_presplit_yes_live": false,
     "s2_negrisk_presplit_yes_min_ask_sum": 1.045,
     "s2_negrisk_presplit_yes_min_bid_sum": 1.015,
@@ -553,7 +550,6 @@
     ],
     "graduated_wave1_allowed_barbell_tracks": [
       "T2C_DERIBIT_IV_AND_MACRO_LADDERS",
-      "T2E_EQUITY_COMMODITY_IV_NO",
       "T4C_MIDRANGE_DERIBIT_IV_SKEW",
       "T5G_BARRIER_VS_EXPIRY_REFLECTION_RV",
       "T5J_ZERO_FEE_UPSPIKE_FADE_AND_POLARITY",
@@ -562,7 +558,8 @@
     "wave2_deferred_barbell_tracks": [
       "T4G_ESPORTS_BO3_MATH_RV",
       "T5B_KALSHI_MACRO_AND_MAKER_ORACLE",
-      "T5H_ESPORTS_POSTMAP1_AND_COMBAT_TREES"
+      "T5H_ESPORTS_POSTMAP1_AND_COMBAT_TREES",
+      "T2E_EQUITY_COMMODITY_IV_NO"
     ],
     "barbell_t5_max_tte_days": 7.5,
     "barbell_crypto_convex_max_tte_days": 7.5,

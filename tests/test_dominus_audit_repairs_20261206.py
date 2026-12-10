@@ -932,7 +932,7 @@ class TestDominusAuditRepairs20261206(unittest.TestCase):
         self.assertNotIn("T4B_STRIKE_LADDER_CONVEXITY_RV", rb["barbell_graduated_tracks"])
         self.assertNotIn("T4B_STRIKE_LADDER_CONVEXITY_RV", rb["graduated_wave1_allowed_barbell_tracks"])
         self.assertNotIn("T4B_STRIKE_LADDER_CONVEXITY_RV", rb.get("barbell_track_nav_pct_overrides") or {})
-        self.assertAlmostEqual(float(rb["non_r0_max_per_macro_factor_usd"]), 42.0, places=4)  # PCL-120 T4C/T2C pure-winner aggression (was 24.0 in PCL-119)
+        self.assertAlmostEqual(float(rb["non_r0_max_per_macro_factor_usd"]), 80.0, places=4)  # PCL-122 CRYPTO_BETA unclog for T4C/T2C/T5J (was 42.0 in PCL-120)
         self.assertNotIn("T4B_STRIKE_LADDER_CONVEXITY_RV", bsa.PROMOTED_LIVE_BARBELL_TRACKS)
 
         # Auto-graduator with 24 passing T4B clusters skips T4B via SKIPPED_OUTSIDE_WAVE1_ALLOWLIST

@@ -154,8 +154,8 @@ class TestPCL102ProfitAccelerator(unittest.TestCase):
         self.assertAlmostEqual(rb["graduated_tournament_daily_net_loss_usd"], 12.0, places=2)
         self.assertAlmostEqual(rb["graduated_tournament_daily_gross_loss_usd"], 20.0, places=2)
         self.assertEqual(rb["graduated_tournament_max_daily_losses_per_sleeve"], 3)
-        self.assertAlmostEqual(rb["non_r0_max_per_macro_factor_usd"], 42.0, places=2)
-        self.assertAlmostEqual(rb["non_r0_max_per_factor_direction_usd"], 24.0, places=2)
+        self.assertAlmostEqual(rb["non_r0_max_per_macro_factor_usd"], 80.0, places=2)
+        self.assertAlmostEqual(rb["non_r0_max_per_factor_direction_usd"], 38.0, places=2)
         self.assertAlmostEqual(rb["non_r0_max_total_open_exposure_nav_pct"], 0.800, places=4)
 
         # Every track override strictly honors D-007 15.0% single-event ceiling (PCL-120 <= 12.0%)

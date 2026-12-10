@@ -198,7 +198,6 @@ class TestPCL106ScalebackAndSalvageDelayed(unittest.TestCase):
 
         expected_core = {
             "T2C_DERIBIT_IV_AND_MACRO_LADDERS",
-            "T2E_EQUITY_COMMODITY_IV_NO",
             "T3E_LIVE_METAR_WEATHER_LOCK",
             "T4C_MIDRANGE_DERIBIT_IV_SKEW",
             "T5G_BARRIER_VS_EXPIRY_REFLECTION_RV",
@@ -208,6 +207,7 @@ class TestPCL106ScalebackAndSalvageDelayed(unittest.TestCase):
         self.assertEqual(set(rb["graduated_wave1_allowed_barbell_tracks"]), expected_core)
 
         paused_canaries = (
+            "T2E_EQUITY_COMMODITY_IV_NO",
             "T4G_ESPORTS_BO3_MATH_RV",
             "T5B_KALSHI_MACRO_AND_MAKER_ORACLE",
             "T5H_ESPORTS_POSTMAP1_AND_COMBAT_TREES",
@@ -225,9 +225,9 @@ class TestPCL106ScalebackAndSalvageDelayed(unittest.TestCase):
         self.assertAlmostEqual(rb["barbell_canary_max_nav_pct"], 0.030, places=4)
         self.assertAlmostEqual(rb["barbell_max_open_nav_pct"], 0.800, places=4)
         self.assertAlmostEqual(rb["non_r0_max_total_open_exposure_nav_pct"], 0.800, places=4)
-        self.assertAlmostEqual(rb["non_r0_max_per_macro_factor_usd"], 42.0, places=2)
-        self.assertAlmostEqual(rb["non_r0_max_per_factor_direction_usd"], 24.0, places=2)
-        self.assertAlmostEqual(rb["non_r0_max_per_factor_direction_nav_pct"], 0.140, places=4)
+        self.assertAlmostEqual(rb["non_r0_max_per_macro_factor_usd"], 80.0, places=2)
+        self.assertAlmostEqual(rb["non_r0_max_per_factor_direction_usd"], 38.0, places=2)
+        self.assertAlmostEqual(rb["non_r0_max_per_factor_direction_nav_pct"], 0.250, places=4)
         self.assertEqual(rb["barbell_max_open_slots"], 20)
         self.assertEqual(rb["barbell_max_resting_quotes"], 16)
         self.assertEqual(rb["barbell_t5b_max_resting_quotes"], 4)

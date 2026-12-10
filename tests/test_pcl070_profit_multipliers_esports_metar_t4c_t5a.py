@@ -565,16 +565,16 @@ class TestPCL070ProfitMultipliers(unittest.TestCase):
         self.assertNotIn("T2B_SPORTS_SHARP_ANCHOR", rb["graduated_wave1_allowed_barbell_tracks"])
         for promoted in (
             "T2C_DERIBIT_IV_AND_MACRO_LADDERS",
-            "T2E_EQUITY_COMMODITY_IV_NO",
         ):
             self.assertIn(promoted, rb["barbell_graduated_tracks"])
             self.assertIn(promoted, rb["graduated_wave1_allowed_barbell_tracks"])
             self.assertIn(promoted, bsa.PROMOTED_LIVE_BARBELL_TRACKS)
-        # PCL-119: Bleeding esports tracks paused & locked in wave2_deferred_barbell_tracks
+        # PCL-119/PCL-122: Bleeding esports + slow weekly T2E paused & locked in wave2_deferred_barbell_tracks
         for paused_esp in (
             "T4G_ESPORTS_BO3_MATH_RV",
             "T5B_KALSHI_MACRO_AND_MAKER_ORACLE",
             "T5H_ESPORTS_POSTMAP1_AND_COMBAT_TREES",
+            "T2E_EQUITY_COMMODITY_IV_NO",
         ):
             self.assertNotIn(paused_esp, rb["barbell_graduated_tracks"])
             self.assertNotIn(paused_esp, rb["graduated_wave1_allowed_barbell_tracks"])

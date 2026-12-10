@@ -6893,7 +6893,10 @@ def step_v14_graduated_tournament_orchestrator(
             _ref_px_sw = lim_px if "MAKER" in exec_mode else live_ask
             if not (0.02 <= _ref_px_sw <= 0.995):
                 _ref_px_sw = 0.50
-            _min_fillable_sw = max(MIN_ORDER_NOTIONAL_USD, round(MIN_ORDER_SHARES * _ref_px_sw + 0.05, 2))
+            _min_fillable_sw = max(
+                MIN_ORDER_NOTIONAL_USD,
+                round(math.ceil(MIN_ORDER_SHARES * _ref_px_sw * 100.0 - 1e-9) / 100.0, 2),
+            )
             # Respect 5-share floor when Kelly clip is narrowly below 5 * ref_px yet strictly inside ALL hard risk caps!
             if clip_usd < _min_fillable_sw:
                 _hard_cap_5sh = min(
@@ -6958,7 +6961,7 @@ def step_v14_graduated_tournament_orchestrator(
                     meta_fetcher=fetch_meta_fn,
                     now_ts=now_f,
                 )
-                q_sh = math.floor(clip_usd / max(0.02, lim_px))
+                q_sh = math.floor(clip_usd / max(0.02, lim_px) + 1e-9)
                 if q_sh < MIN_ORDER_SHARES:
                     continue
                 notional_mkr = round(float(q_sh) * lim_px, 4)
@@ -7049,7 +7052,7 @@ def step_v14_graduated_tournament_orchestrator(
                     if (p_side_model - compute_v2_buy_effective_price(max_ask_lim, eff_fr, eff_fe)) < (_min_live_edge_req - 1e-9):
                         continue
                 _eff_book_buf = min(0.015, max(0.001, round(max_ask_lim - live_ask, 4)))
-                if (clip_usd / max(0.02, live_ask)) < MIN_ORDER_SHARES:
+                if (clip_usd / max(0.02, live_ask) + 1e-9) < MIN_ORDER_SHARES:
                     continue
                 seen_sigs[sig_id] = now_f
                 _propagate_graduated_order_version_and_prewarm(

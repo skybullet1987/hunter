@@ -3389,7 +3389,10 @@ def compute_r1_scenario_wall_clip_cap_usd(
         rem_caps.append(max(0.0, fd_cap - fd_open))
     if tot_cap is not None:
         rem_caps.append(max(0.0, tot_cap - tot_open))
-    return round(min(rem_caps), 2) if rem_caps else None
+    if not rem_caps:
+        return None
+    # PCL-126: Floor R1 Scenario Wall headroom to whole cents so clamped clips never self-veto.
+    return round(math.floor(max(0.0, min(rem_caps)) * 100.0 + 1e-9) / 100.0, 2)
 
 
 def maybe_cap_gatling_budget_sync(
