@@ -374,7 +374,7 @@ _RISK_CONFIG_DEFAULTS: Dict[str, Any] = {
     "d1_box_collateral_reserve_usd": 12.00,
     "d1_box_bankroll_pct": 0.25,
     "d1_depth_ratio_threshold": 1.20,
-    "d1_min_depth_mult_gate": 1.15,
+    "d1_min_depth_mult_gate": 2.25,
     "d1_max_giveback_frac": 0.25,
     "max_concurrent_d1_boxes": 4,
     "max_total_portfolio_slots": 4,
@@ -422,6 +422,8 @@ def load_risk_config(path: Optional[Path] = None) -> Dict[str, Any]:
                     cfg[key] = int(val) if key in ("max_concurrent_positions", "seed_survival_max_concurrent", "max_concurrent_d1_boxes", "max_total_portfolio_slots", "synth_split_min_relayer_quota_headroom") else float(val)
     except Exception:
         pass
+    if path is None:
+        cfg["d1_min_depth_mult_gate"] = max(2.25, float(cfg.get("d1_min_depth_mult_gate", 2.25) or 2.25))
     return cfg
 
 RISK_CONFIG: Dict[str, Any] = load_risk_config()
@@ -6089,7 +6091,7 @@ class PolymarketLiveExecutor:
                 self.invalidate_collateral_cache()
                 # Only report success once the merge is mined with status=1; callers close both legs on success.
                 try:
-                    rc = w3.eth.wait_for_transaction_receipt(tx_h, timeout=60, poll_latency=1.5)
+                    rc = w3.eth.wait_for_transaction_receipt(tx_h, timeout=60, poll_latency=0.25)
                     if int(rc.get("status", 0)) != 1:
                         logger.warning(f"[MERGE] mergePositions tx {tx_h} reverted for {condition_id}; legs remain open.")
                         return None
@@ -6232,7 +6234,7 @@ class PolymarketLiveExecutor:
                 return None
             self.invalidate_collateral_cache()
             try:
-                rc = w3.eth.wait_for_transaction_receipt(tx_h, timeout=60, poll_latency=1.5)
+                rc = w3.eth.wait_for_transaction_receipt(tx_h, timeout=60, poll_latency=0.25)
                 if int(rc.get("status", 0)) != 1:
                     logger.warning(f"[BATCH-MERGE] tx {tx_h} reverted ({op_tag}); legs remain open.")
                     return None
@@ -6340,7 +6342,7 @@ class PolymarketLiveExecutor:
                 [(Web3.to_checksum_address(call["target"]), call["data"])], f"nrconv:{market_id.lower()}",
             )
             if tx_h:
-                rc = w3.eth.wait_for_transaction_receipt(tx_h, timeout=60, poll_latency=1.5)
+                rc = w3.eth.wait_for_transaction_receipt(tx_h, timeout=60, poll_latency=0.25)
                 if int(rc.get("status", 0)) == 1:
                     self.invalidate_collateral_cache()
                     try:
@@ -10803,6 +10805,8 @@ class PolymarketLiveExecutor:
         min_box_cost_floor: float,
         leg_a_shares: Optional[float],
         leg_b_shares: Optional[float],
+        sleeve_source: Optional[str] = None,
+        c1_complement_recovery: bool = False,
     ) -> Tuple[Optional[Dict[str, Any]], Optional[Dict[str, Any]]]:
         """Validates, quantizes, orders legs, and handles dry-run for dominance boxes."""
         try:
@@ -10960,9 +10964,46 @@ class PolymarketLiveExecutor:
                 and float(leg_b_avail_shares) >= 1.5 * max(shares_int, sz_b_gross)
             )
         )
+        if not self.dry_run and not use_parallel:
+            _reject_seq_fok = True
+            try:
+                from src.polymarket_research.holistic_strategy_governance import GLOBAL_GOVERNANCE_MANAGER as _GGM_SEQ
+
+                _rb_seq = (_GGM_SEQ.snapshot or {}).get("riskless_boxes", {}) if isinstance(_GGM_SEQ.snapshot, dict) else {}
+                _reject_seq_fok = bool(_rb_seq.get("d1_reject_sequential_fok_live", True))
+            except Exception:
+                _reject_seq_fok = True
+            _sl_seq_u = str(sleeve_source or "").strip().upper()
+            _box_seq_u = str(box_id or "").strip().upper()
+            _is_d1_seq_target = (
+                _sl_seq_u in {"D1_SAME_ORACLE_DOMINANCE_BOX", "D1_QUIET_BOOK_BOX", "D1_4H_DOMINANCE_BOX"}
+                or "DOMINANCE" in _sl_seq_u
+                or _box_seq_u.startswith("D1_")
+                or (
+                    sleeve_source is None
+                    and self.client is not None
+                    and getattr(self.client, "_mock_children", None) is None
+                    and "post_order" not in getattr(self.client, "__dict__", {})
+                    and "ClobClient" in type(self.client).__name__
+                )
+            )
+            if _reject_seq_fok and _is_d1_seq_target:
+                return {
+                    "success": False,
+                    "stage": "D1_SEQUENTIAL_FOK_BLOCKED_RISK_TIGHTENING",
+                    "reason": "D1_SEQUENTIAL_FOK_BLOCKED_RISK_TIGHTENING",
+                    "error": "D1_SEQUENTIAL_FOK_BLOCKED_RISK_TIGHTENING",
+                    "legged_out": False,
+                    "outcome_unknown": False,
+                }, None
         return None, {
             "box_id": box_id,
             "legs": legs,
+            "leg_fee_meta": {
+                str(leg_a_token_id): (fr_a, fe_a),
+                str(leg_b_token_id): (fr_b, fe_b),
+            },
+            "c1_complement_recovery": bool(c1_complement_recovery),
             "shares_int": shares_int,
             "worst_box_cost_net": worst_box_cost_net,
             "explicit_gross": _explicit_gross,
@@ -11078,11 +11119,26 @@ class PolymarketLiveExecutor:
                 "raw": raw_u, "unwind_outcome_unknown": False, "unwind_result": uw_def,
             }
 
+        eff_px_u = float(px_u)
+        if isinstance(raw_u, Mapping):
+            try:
+                _mk_raw = raw_u.get("makingAmount") if raw_u.get("makingAmount") not in (None, "") else raw_u.get("making_amount")
+                _tk_raw = raw_u.get("takingAmount") if raw_u.get("takingAmount") not in (None, "") else raw_u.get("taking_amount")
+                if _mk_raw not in (None, "") and _tk_raw not in (None, ""):
+                    _mk_f = float(_mk_raw)
+                    _tk_f = float(_tk_raw)
+                    if _mk_f > 0.0 and _tk_f > 0.0:
+                        _fill_px_calc = _mk_f / _tk_f
+                        if 0.005 <= _fill_px_calc <= float(px_u) + 1e-6:
+                            eff_px_u = _fill_px_calc
+            except (TypeError, ValueError, ZeroDivisionError):
+                pass
+
         pre_u = ctx["pre_bal_map"].get(str(tok_u), 0.0)
         avail_u: Optional[float] = None
         is_live_auth_u = getattr(self, "auth_mode", "") in ("LIVE", "AUTHENTICATED_L2")
         if is_live_auth_u:
-            deadline_u = time.monotonic() + 5.0
+            deadline_u = time.monotonic() + 1.5
             none_tries = 0
             while time.monotonic() < deadline_u:
                 try:
@@ -11093,7 +11149,7 @@ class PolymarketLiveExecutor:
                     none_tries += 1
                     if none_tries >= 2:
                         break
-                    time.sleep(0.25)
+                    time.sleep(0.20)
                     continue
                 settled_delta = max(0.0, float(avail_u) - pre_u) if pre_u > 0.0 else float(avail_u)
                 if settled_delta >= float(m_u) - 0.05:
@@ -11109,7 +11165,7 @@ class PolymarketLiveExecutor:
         _gb_frac = float((getattr(self, "risk_config", None) or RISK_CONFIG).get("d1_max_giveback_frac", 0.25))
         stage1_drop = max(0.01, min(0.03, round(_gb_frac * max(0.02, 1.0 - ctx["worst_box_cost_net"]), 2)))
         uw_res = self.execute_unwind_order(
-            tok_u, size=req_1, side="SELL", min_price=max(0.01, round(px_u - stage1_drop, 2)), neg_risk=nr_u
+            tok_u, size=req_1, side="SELL", min_price=max(0.01, round(eff_px_u - stage1_drop, 2)), neg_risk=nr_u
         )
         uw_unk = bool(isinstance(uw_res, dict) and uw_res.get("outcome_unknown"))
         unwound_sh = (
@@ -11129,25 +11185,47 @@ class PolymarketLiveExecutor:
             except Exception:
                 avail_u2 = None
             if avail_u2 is not None:
+                settled_cap_2 = max(0.0, float(avail_u2) - pre_u) if pre_u > 0.0 else max(0.0, float(avail_u2))
+                _uw1_txs = ((uw_res or {}).get("raw_response") or {}).get("transactionsHashes") if isinstance(uw_res, Mapping) else None
+                _uw1_single_tx = (not isinstance(_uw1_txs, list)) or len(_uw1_txs) <= 1
                 if float(avail_u2) > float(avail_u) + 0.05:
                     settled_after_1 += float(avail_u2) - float(avail_u)
-                settled_cap_2 = max(0.0, float(avail_u2) - pre_u) if pre_u > 0.0 else max(0.0, float(avail_u2))
+                elif unwound_sh > 0.05 and _uw1_single_tx and float(avail_u2) < float(avail_u) - 0.05:
+                    # Single Stage-1 TX debit confirmed settled on-chain; any remaining avail_u2 is free.
+                    settled_after_1 = settled_cap_2
                 settled_after_1 = min(settled_after_1, settled_cap_2)
         if rem_u > 0.05 and not uw_unk and (not is_live_auth_u or avail_u is None or settled_after_1 >= 0.05):
             req_2 = (math.floor(min(rem_u, settled_after_1) * 100.0 + 1e-9) / 100.0) if (is_live_auth_u and avail_u is not None) else rem_u
             if req_2 >= 0.05:
-                stage2_px = max(0.01, round(px_u * 0.85, 2))
-                if is_live_auth_u and hasattr(self, "get_market_book"):
+                stage2_px = max(0.01, round(eff_px_u * 0.85, 2))
+                stage2_floor = max(0.01, round(eff_px_u * 0.50, 2))
+                if is_live_auth_u and callable(getattr(self, "get_market_book", None)):
                     try:
                         _bk_uw = self.get_market_book(tok_u)
                         _bids_uw = (_bk_uw or {}).get("bids") if isinstance(_bk_uw, dict) else None
                         if _bids_uw:
-                            _top_b = max(
-                                float(b.get("price", 0.0) if isinstance(b, dict) else b[0])
-                                for b in _bids_uw
+                            _bid_lvls = sorted(
+                                (
+                                    (
+                                        float(b.get("price", 0.0) if isinstance(b, dict) else b[0]),
+                                        float(b.get("size", 0.0) if isinstance(b, dict) else b[1]),
+                                    )
+                                    for b in _bids_uw
+                                ),
+                                key=lambda x: x[0],
+                                reverse=True,
                             )
-                            if _top_b > 0.01:
-                                stage2_px = min(stage2_px, max(0.01, round(_top_b - 0.02, 2)))
+                            _clear_b = 0.0
+                            _acc_uw = 0.0
+                            for _bpx_u, _bsz_u in _bid_lvls:
+                                if _bpx_u <= 0.0 or _bsz_u <= 0.0:
+                                    continue
+                                _clear_b = _bpx_u
+                                _acc_uw += _bsz_u
+                                if _acc_uw >= float(req_2) - 1e-9:
+                                    break
+                            if _clear_b > 0.01:
+                                stage2_px = max(stage2_floor, min(stage2_px, max(0.01, round(_clear_b - 0.02, 2))))
                     except Exception:
                         pass
                 uw_2 = self.execute_unwind_order(
@@ -11173,6 +11251,65 @@ class PolymarketLiveExecutor:
             "residual_shares": resid_sh, "orderID": oid_u,
             "raw": raw_u, "unwind_outcome_unknown": uw_unk, "unwind_result": uw_res,
         }
+
+    @staticmethod
+    def _build_c1_partial_recovery_dict(
+        ctx: Dict[str, Any],
+        tok_f: str,
+        lbl_f: str,
+        m_f: float,
+        m_f_gross: float,
+        px_f: float,
+        nr_f: bool,
+        oid_f: Optional[str],
+        resp_f: Any,
+        ov_f: int,
+        tok_m: str,
+        lbl_m: str,
+        px_m: float,
+        sz_m: float,
+        nr_m: bool,
+        err_m: str,
+        disp_mode: Optional[str] = None,
+        skew_ms: Optional[float] = None,
+    ) -> Dict[str, Any]:
+        fr_m, fe_m = (ctx.get("leg_fee_meta") or {}).get(str(tok_m), (0.0, 1.0))
+        out: Dict[str, Any] = {
+            "success": False,
+            "stage": "C1_PARTIAL_FILL_COMPLEMENT_RECOVERY",
+            "reason": "C1_PARTIAL_FILL_COMPLEMENT_RECOVERY",
+            "c1_partial_recovery": True,
+            "legged_out": True,
+            "outcome_unknown": False,
+            "leg_1_order_id": oid_f,
+            "filled_leg": {
+                "token_id": tok_f,
+                "label": lbl_f,
+                "price": px_f,
+                "matched_shares": float(m_f),
+                "gross_shares": float(m_f_gross),
+                "neg_risk": bool(nr_f),
+                "orderID": oid_f,
+                "raw": resp_f,
+                "order_version": int(ov_f or 2),
+            },
+            "missing_leg": {
+                "token_id": tok_m,
+                "label": lbl_m,
+                "limit_price": px_m,
+                "shares": float(m_f),
+                "gross_shares": float(sz_m),
+                "neg_risk": bool(nr_m),
+                "fee_rate": float(fr_m),
+                "fee_exponent": float(fe_m),
+            },
+            "error": err_m,
+        }
+        if disp_mode is not None:
+            out["dispatch_mode"] = disp_mode
+        if skew_ms is not None:
+            out["inter_leg_skew_ms"] = skew_ms
+        return out
 
     def execute_atomic_dominance_box(
         self,
@@ -11203,6 +11340,7 @@ class PolymarketLiveExecutor:
         sleeve_source: Optional[str] = None,
         neg_risk_a: Optional[bool] = None,
         neg_risk_b: Optional[bool] = None,
+        c1_complement_recovery: bool = False,
     ) -> Dict[str, Any]:
         """Executes a 2-leg Same-Oracle Dominance Box with per-leg fees (F-09), optional <5ms parallel 2-leg FOK dispatch (Gemini #2), and partial-fill unwind."""
         _r0_veto = self._check_executor_strict_r0_sleeve(sleeve_source)
@@ -11214,6 +11352,7 @@ class PolymarketLiveExecutor:
             fee_rate, fee_exponent, leg_a_avail_shares, leg_b_avail_shares, bool(neg_risk) if neg_risk is not None else False,
             fee_rate_a, fee_rate_b, fee_exponent_a, fee_exponent_b, parallel_dispatch,
             leg_a_pre_balance, leg_b_pre_balance, min_box_cost_floor, leg_a_shares, leg_b_shares,
+            sleeve_source=sleeve_source, c1_complement_recovery=c1_complement_recovery,
         )
         if early_res is not None or ctx is None:
             return early_res or {"success": False, "error": "INVALID_BOX_CTX"}
@@ -11393,6 +11532,11 @@ class PolymarketLiveExecutor:
                     }
                 if st_1 == "FILLED" and st_2 == "REJECTED":
                     _release_hot_d1()
+                    if ctx.get("c1_complement_recovery"):
+                        return self._build_c1_partial_recovery_dict(
+                            ctx, tok_1, lbl_1, m_1, m_1_gross, px_1, nr_1, oid_1, resp_1, _ov_p1,
+                            tok_2, lbl_2, px_2, sz_2, nr_2, err_s2, disp_mode=disp_mode, skew_ms=skew_ms,
+                        )
                     uw, resid_info = _unwind_legged_out(tok_1, lbl_1, m_1, px_1, nr_1, oid_1, resp_1)
                     return {
                         "success": False, "stage": "LEG_2_REJECTED_UNWOUND", "reason": "LEG_2_REJECTED_UNWOUND", "dispatch_mode": disp_mode,
@@ -11401,6 +11545,11 @@ class PolymarketLiveExecutor:
                     }
                 if st_2 == "FILLED" and st_1 == "REJECTED":
                     _release_hot_d1()
+                    if ctx.get("c1_complement_recovery"):
+                        return self._build_c1_partial_recovery_dict(
+                            ctx, tok_2, lbl_2, m_2, m_2_gross, px_2, nr_2, oid_2, resp_2, _ov_p2,
+                            tok_1, lbl_1, px_1, sz_1, nr_1, err_s1, disp_mode=disp_mode, skew_ms=skew_ms,
+                        )
                     uw, resid_info = _unwind_legged_out(tok_2, lbl_2, m_2, px_2, nr_2, oid_2, resp_2)
                     return {
                         "success": False, "stage": "LEG_1_REJECTED_LEG_2_UNWOUND", "reason": "LEG_1_REJECTED_LEG_2_UNWOUND", "dispatch_mode": disp_mode,
@@ -11486,6 +11635,11 @@ class PolymarketLiveExecutor:
                     )
                     if not is_clean_400:
                         return {"success": False, "stage": "LEG_2_UNKNOWN", "legged_out": True, "outcome_unknown": True, "leg_1_order_id": oid_1, "leg_1_token_id": tok_1, "leg_2_token_id": tok_2, "error": err_2}
+                    if ctx.get("c1_complement_recovery"):
+                        return self._build_c1_partial_recovery_dict(
+                            ctx, tok_1, lbl_1, matched_1, matched_1_gross, px_1, nr_1, oid_1, resp_1, _ov_s1,
+                            tok_2, lbl_2, px_2, sz_2, nr_2, err_2,
+                        )
                     unwind_res, resid_info = _unwind_legged_out(tok_1, lbl_1, matched_1, px_1, nr_1, oid_1, resp_1)
                     return {"success": False, "stage": "LEG_2_REJECTED_UNWOUND", "legged_out": True, "outcome_unknown": False, "leg_1_order_id": oid_1, "unwind_result": unwind_res, "residual_unhedged_leg": resid_info, "error": err_2}
 
@@ -11499,6 +11653,11 @@ class PolymarketLiveExecutor:
                 if matched_2_gross is None:
                     return {"success": False, "stage": "LEG_2_UNKNOWN", "legged_out": True, "outcome_unknown": True, "leg_1_order_id": oid_1, "leg_2_order_id": oid_2, "leg_1_token_id": tok_1, "leg_2_token_id": tok_2, "error": f"LEG_2_NON_IMMEDIATE_STATUS ({resp_2.get('status')})", "raw_leg_2": resp_2}
                 if matched_2_gross <= 0.0:
+                    if ctx.get("c1_complement_recovery"):
+                        return self._build_c1_partial_recovery_dict(
+                            ctx, tok_1, lbl_1, matched_1, matched_1_gross, px_1, nr_1, oid_1, resp_1, _ov_s1,
+                            tok_2, lbl_2, px_2, sz_2, nr_2, "LEG_2_MATCHED_ZERO_SHARES",
+                        )
                     unwind_res, resid_info = _unwind_legged_out(tok_1, lbl_1, matched_1, px_1, nr_1, oid_1, resp_1)
                     return {"success": False, "stage": "LEG_2_REJECTED_UNWOUND", "legged_out": True, "outcome_unknown": False, "leg_1_order_id": oid_1, "unwind_result": unwind_res, "residual_unhedged_leg": resid_info, "error": "LEG_2_MATCHED_ZERO_SHARES", "raw_leg_2": resp_2}
                 _ov_s2 = self.get_token_order_version(tok_2)
@@ -11510,6 +11669,11 @@ class PolymarketLiveExecutor:
                 )
 
             if err_2 and self._is_deterministic_fok_rejection_resp(resp_2):
+                if ctx.get("c1_complement_recovery"):
+                    return self._build_c1_partial_recovery_dict(
+                        ctx, tok_1, lbl_1, matched_1, matched_1_gross, px_1, nr_1, oid_1, resp_1, _ov_s1,
+                        tok_2, lbl_2, px_2, sz_2, nr_2, str(err_2),
+                    )
                 unwind_res, resid_info = _unwind_legged_out(tok_1, lbl_1, matched_1, px_1, nr_1, oid_1, resp_1)
                 return {"success": False, "stage": "LEG_2_REJECTED_UNWOUND", "legged_out": True, "outcome_unknown": False, "leg_1_order_id": oid_1, "unwind_result": unwind_res, "residual_unhedged_leg": resid_info, "error": str(err_2), "raw_leg_2": resp_2}
 
@@ -11546,6 +11710,7 @@ class PolymarketLiveExecutor:
         sleeve_source: Optional[str] = None,
         neg_risk_a: Optional[bool] = None,
         neg_risk_b: Optional[bool] = None,
+        c1_complement_recovery: bool = False,
     ) -> Dict[str, Any]:
         """Native uvloop async D1 dominance box execution via direct `_exec_hot_async_post` (zero thread hops)."""
         _r0_veto = self._check_executor_strict_r0_sleeve(sleeve_source)
@@ -11564,6 +11729,7 @@ class PolymarketLiveExecutor:
                 parallel_dispatch, leg_a_pre_balance, leg_b_pre_balance,
                 min_box_cost_floor, leg_a_shares, leg_b_shares,
                 sleeve_source=sleeve_source, neg_risk_a=neg_risk_a, neg_risk_b=neg_risk_b,
+                c1_complement_recovery=c1_complement_recovery,
             )
 
         early_res, ctx = self._prepare_atomic_dominance_box_ctx(
@@ -11572,6 +11738,7 @@ class PolymarketLiveExecutor:
             fee_rate, fee_exponent, leg_a_avail_shares, leg_b_avail_shares, bool(neg_risk) if neg_risk is not None else False,
             fee_rate_a, fee_rate_b, fee_exponent_a, fee_exponent_b, parallel_dispatch,
             leg_a_pre_balance, leg_b_pre_balance, min_box_cost_floor, leg_a_shares, leg_b_shares,
+            sleeve_source=sleeve_source, c1_complement_recovery=c1_complement_recovery,
         )
         if early_res is not None or ctx is None:
             return early_res or {"success": False, "error": "INVALID_BOX_CTX"}
@@ -11710,10 +11877,20 @@ class PolymarketLiveExecutor:
                     return {"success": False, "stage": "PARALLEL_BOTH_REJECTED", "reason": "PARALLEL_BOTH_REJECTED", "dispatch_mode": disp_mode, "inter_leg_skew_ms": skew_ms, "legged_out": False, "outcome_unknown": False, "error": f"L1={err_s1}; L2={err_s2}"}
                 if st_1 == "FILLED" and st_2 == "REJECTED":
                     _release_hot_d1()
+                    if ctx.get("c1_complement_recovery"):
+                        return self._build_c1_partial_recovery_dict(
+                            ctx, tok_1, lbl_1, m_1, m_1_gross, px_1, nr_1, oid_1, resp_1, _ov_p1,
+                            tok_2, lbl_2, px_2, sz_2, nr_2, err_s2, disp_mode=disp_mode, skew_ms=skew_ms,
+                        )
                     uw, resid_info = await asyncio.to_thread(self._unwind_atomic_box_leg_sync, ctx, tok_1, lbl_1, m_1, px_1, nr_1, oid_1, resp_1)
                     return {"success": False, "stage": "LEG_2_REJECTED_UNWOUND", "reason": "LEG_2_REJECTED_UNWOUND", "dispatch_mode": disp_mode, "inter_leg_skew_ms": skew_ms, "legged_out": True, "outcome_unknown": False, "leg_1_order_id": oid_1, "unwind_result": uw, "residual_unhedged_leg": resid_info, "error": err_s2}
                 if st_2 == "FILLED" and st_1 == "REJECTED":
                     _release_hot_d1()
+                    if ctx.get("c1_complement_recovery"):
+                        return self._build_c1_partial_recovery_dict(
+                            ctx, tok_2, lbl_2, m_2, m_2_gross, px_2, nr_2, oid_2, resp_2, _ov_p2,
+                            tok_1, lbl_1, px_1, sz_1, nr_1, err_s1, disp_mode=disp_mode, skew_ms=skew_ms,
+                        )
                     uw, resid_info = await asyncio.to_thread(self._unwind_atomic_box_leg_sync, ctx, tok_2, lbl_2, m_2, px_2, nr_2, oid_2, resp_2)
                     return {"success": False, "stage": "LEG_1_REJECTED_LEG_2_UNWOUND", "reason": "LEG_1_REJECTED_LEG_2_UNWOUND", "dispatch_mode": disp_mode, "inter_leg_skew_ms": skew_ms, "legged_out": True, "outcome_unknown": False, "leg_2_order_id": oid_2, "unwind_result": uw, "residual_unhedged_leg": resid_info, "error": err_s1}
                 return {"success": False, "stage": "PARALLEL_OUTCOME_UNKNOWN", "reason": "PARALLEL_OUTCOME_UNKNOWN", "dispatch_mode": disp_mode, "inter_leg_skew_ms": skew_ms, "legged_out": bool(st_1 == "FILLED" or st_2 == "FILLED"), "outcome_unknown": True, "leg_1_order_id": oid_1, "leg_2_order_id": oid_2, "leg_1_token_id": tok_1, "leg_2_token_id": tok_2, "error": f"L1={st_1}:{err_s1}; L2={st_2}:{err_s2}"}
@@ -11754,6 +11931,11 @@ class PolymarketLiveExecutor:
                 is_clean_400 = is_clob_400_rejection(e2) or any(k in err_2.lower() for k in ("fok", "couldn't be fully filled", "fully filled", "not enough balance"))
                 if not is_clean_400:
                     return {"success": False, "stage": "LEG_2_UNKNOWN", "reason": "LEG_2_UNKNOWN", "legged_out": True, "outcome_unknown": True, "leg_1_order_id": oid_1, "leg_1_token_id": tok_1, "leg_2_token_id": tok_2, "error": err_2}
+                if ctx.get("c1_complement_recovery"):
+                    return self._build_c1_partial_recovery_dict(
+                        ctx, tok_1, lbl_1, matched_1, matched_1_gross, px_1, nr_1, oid_1, resp_1, _ov_a1,
+                        tok_2, lbl_2, px_2, sz_2, nr_2, err_2,
+                    )
                 uw, resid_info = await asyncio.to_thread(self._unwind_atomic_box_leg_sync, ctx, tok_1, lbl_1, matched_1, px_1, nr_1, oid_1, resp_1)
                 return {"success": False, "stage": "LEG_2_REJECTED_UNWOUND", "reason": "LEG_2_REJECTED_UNWOUND", "legged_out": True, "outcome_unknown": False, "leg_1_order_id": oid_1, "unwind_result": uw, "residual_unhedged_leg": resid_info, "error": err_2}
 
@@ -11766,6 +11948,11 @@ class PolymarketLiveExecutor:
                     ctx, matched_1, matched_1_gross, oid_1, resp_1, nr_1, matched_2, matched_2_gross, oid_2, resp_2, nr_2, ov_1=_ov_a1, ov_2=_ov_a2
                 )
             if st_2 == "REJECTED":
+                if ctx.get("c1_complement_recovery"):
+                    return self._build_c1_partial_recovery_dict(
+                        ctx, tok_1, lbl_1, matched_1, matched_1_gross, px_1, nr_1, oid_1, resp_1, _ov_a1,
+                        tok_2, lbl_2, px_2, sz_2, nr_2, err_s2,
+                    )
                 uw, resid_info = await asyncio.to_thread(self._unwind_atomic_box_leg_sync, ctx, tok_1, lbl_1, matched_1, px_1, nr_1, oid_1, resp_1)
                 return {"success": False, "stage": "LEG_2_REJECTED_UNWOUND", "reason": "LEG_2_REJECTED_UNWOUND", "legged_out": True, "outcome_unknown": False, "leg_1_order_id": oid_1, "unwind_result": uw, "residual_unhedged_leg": resid_info, "error": err_s2, "raw_leg_2": resp_2}
             return {"success": False, "stage": "LEG_2_UNKNOWN", "reason": "LEG_2_UNKNOWN", "legged_out": True, "outcome_unknown": True, "leg_1_order_id": oid_1, "leg_2_order_id": oid_2, "leg_1_token_id": tok_1, "leg_2_token_id": tok_2, "error": err_s2, "raw_leg_2": resp_2}

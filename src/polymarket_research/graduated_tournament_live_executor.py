@@ -623,6 +623,21 @@ def _hydrate_graduated_state(
                         positions[mid] = rec
 
 
+def _is_r0_unhedged_residual(pos: Mapping[str, Any]) -> bool:
+    """Returns True when an open GRADUATED_TOURNAMENT record is an unhedged R0 leg-1 residual requiring recovery."""
+    if not isinstance(pos, Mapping):
+        return False
+    if bool(pos.get("is_r0_box_leg", False)) or bool(pos.get("is_negrisk_free_tail", False)):
+        return False
+    if str(pos.get("status") or "").strip().upper() == "AWAITING_REDEMPTION":
+        return False
+    _sid_u = str(pos.get("slot_id") or pos.get("trade_id") or "").strip().upper()
+    return bool(
+        pos.get("unhedged_residual_recovery_required", False)
+        or _sid_u.startswith(("GTRN_R0MKRES_", "GTRN_R0RESID_"))
+    )
+
+
 def _sync_graduated_state_mirrors(
     harvester: Any,
     quotes: Mapping[str, Mapping[str, Any]],
@@ -734,7 +749,7 @@ def _sync_graduated_state_mirrors(
                     "collateral_usd": _cost_m,
                     "best_bid": round(_sf(pr.get("best_bid"), _epx_m), 4),
                     "candle_expiry_ts": _exp_m,
-                    "hold_to_maturity_lock": True,
+                    "hold_to_maturity_lock": (False if _is_r0_unhedged_residual(pr) else bool(pr.get("hold_to_maturity_lock", True))),
                     "last_updated_ts": now_f,
                 }
                 if _ex_st_m:
@@ -1018,6 +1033,8 @@ def _find_cross_date_same_strike_conflicts(
     def _check_rec(mid_hint: str, rec: Mapping[str, Any], *, is_held_position: bool = False) -> None:
         if not isinstance(rec, Mapping):
             return
+        if bool(rec.get("is_negrisk_free_tail", False)):
+            return
         st_u = str(rec.get("status") or "").strip().upper()
         if st_u in {"SETTLED", "CLOSED", "AWAITING_REDEMPTION", "CANCELED", "CANCELLED"}:
             return
@@ -1290,59 +1307,156 @@ _INSTITUTIONAL_SALVAGE_ORACLE_FALLBACKS: Dict[str, Tuple[str, ...]] = {
         "T4C_MIDRANGE_DERIBIT_IV_SKEW",
         "T9K_MULTI_VENUE_CRYPTO_SMILE_CONSENSUS",
         "T2C_DERIBIT_IV_AND_MACRO_LADDERS",
+        "T12C_META_ENSEMBLE_AND_CONTRADICTION_VETO_TRACK",
+        "T10C_KALSHI_LONGTAIL_LOWFEE_ORACLE",
     ),
     "T4A_CRYPTO_RANGE_VS_ABOVE_PARITY": (
         "T4C_MIDRANGE_DERIBIT_IV_SKEW",
         "T9K_MULTI_VENUE_CRYPTO_SMILE_CONSENSUS",
         "T2C_DERIBIT_IV_AND_MACRO_LADDERS",
+        "T12C_META_ENSEMBLE_AND_CONTRADICTION_VETO_TRACK",
+        "T10C_KALSHI_LONGTAIL_LOWFEE_ORACLE",
     ),
     "T5G_BARRIER_VS_EXPIRY_REFLECTION_RV": (
         "T4C_MIDRANGE_DERIBIT_IV_SKEW",
         "T9K_MULTI_VENUE_CRYPTO_SMILE_CONSENSUS",
         "T2C_DERIBIT_IV_AND_MACRO_LADDERS",
+        "T12C_META_ENSEMBLE_AND_CONTRADICTION_VETO_TRACK",
+        "T10C_KALSHI_LONGTAIL_LOWFEE_ORACLE",
+    ),
+    "T6B_TOUCH_BARRIER_SURFACE_AND_TERM_RV": (
+        "T4C_MIDRANGE_DERIBIT_IV_SKEW",
+        "T9K_MULTI_VENUE_CRYPTO_SMILE_CONSENSUS",
+        "T2C_DERIBIT_IV_AND_MACRO_LADDERS",
+        "T12C_META_ENSEMBLE_AND_CONTRADICTION_VETO_TRACK",
+        "T10C_KALSHI_LONGTAIL_LOWFEE_ORACLE",
+    ),
+    "T6E_PARTITION_CDF_PROBIT_SPLINE_RV": (
+        "T4C_MIDRANGE_DERIBIT_IV_SKEW",
+        "T9K_MULTI_VENUE_CRYPTO_SMILE_CONSENSUS",
+        "T5B_KALSHI_MACRO_AND_MAKER_ORACLE",
+        "T10C_KALSHI_LONGTAIL_LOWFEE_ORACLE",
+        "T12C_META_ENSEMBLE_AND_CONTRADICTION_VETO_TRACK",
+    ),
+    "T7E_CRYPTO_UPDOWN_INTRADAY_DRIFT_AND_PARTITION_RV": (
+        "T4C_MIDRANGE_DERIBIT_IV_SKEW",
+        "T9K_MULTI_VENUE_CRYPTO_SMILE_CONSENSUS",
+        "T2C_DERIBIT_IV_AND_MACRO_LADDERS",
+        "T12C_META_ENSEMBLE_AND_CONTRADICTION_VETO_TRACK",
     ),
     "T7F_CROSS_ASSET_BTC_CALIBRATED_CRYPTO_SURFACE_RV": (
         "T4C_MIDRANGE_DERIBIT_IV_SKEW",
         "T9K_MULTI_VENUE_CRYPTO_SMILE_CONSENSUS",
         "T2C_DERIBIT_IV_AND_MACRO_LADDERS",
+        "T12C_META_ENSEMBLE_AND_CONTRADICTION_VETO_TRACK",
+        "T10C_KALSHI_LONGTAIL_LOWFEE_ORACLE",
+    ),
+    "T2G_ALTCOIN_CONSERVATIVE_VOL_NO": (
+        "T4C_MIDRANGE_DERIBIT_IV_SKEW",
+        "T9K_MULTI_VENUE_CRYPTO_SMILE_CONSENSUS",
+        "T10C_KALSHI_LONGTAIL_LOWFEE_ORACLE",
+        "T12C_META_ENSEMBLE_AND_CONTRADICTION_VETO_TRACK",
     ),
     "T4G_ESPORTS_BO3_MATH_RV": (
         "T8A_KALSHI_EXTENDED_ESPORTS_ORACLE",
         "T5B_KALSHI_MACRO_AND_MAKER_ORACLE",
+        "T10A_PINNACLE_MULTI_SPORT_SHARP_MAKER",
+        "T10C_KALSHI_LONGTAIL_LOWFEE_ORACLE",
+        "T12C_META_ENSEMBLE_AND_CONTRADICTION_VETO_TRACK",
     ),
     "T5H_ESPORTS_POSTMAP1_AND_COMBAT_TREES": (
         "T8A_KALSHI_EXTENDED_ESPORTS_ORACLE",
         "T5B_KALSHI_MACRO_AND_MAKER_ORACLE",
+        "T10A_PINNACLE_MULTI_SPORT_SHARP_MAKER",
+        "T10C_KALSHI_LONGTAIL_LOWFEE_ORACLE",
+        "T12C_META_ENSEMBLE_AND_CONTRADICTION_VETO_TRACK",
     ),
     "T7A_ESPORTS_LIVE_MAP1_AND_SERIES_TRIANGLE_RV": (
         "T8A_KALSHI_EXTENDED_ESPORTS_ORACLE",
         "T5B_KALSHI_MACRO_AND_MAKER_ORACLE",
+        "T10A_PINNACLE_MULTI_SPORT_SHARP_MAKER",
+        "T10C_KALSHI_LONGTAIL_LOWFEE_ORACLE",
+        "T12C_META_ENSEMBLE_AND_CONTRADICTION_VETO_TRACK",
     ),
     "T8D_TENNIS_HANDICAP_BO5_AND_POSTSET1_TREE_RV": (
         "T8B_KALSHI_TENNIS_SHARP_ORACLE",
+        "T10A_PINNACLE_MULTI_SPORT_SHARP_MAKER",
+        "T10C_KALSHI_LONGTAIL_LOWFEE_ORACLE",
+        "T12C_META_ENSEMBLE_AND_CONTRADICTION_VETO_TRACK",
     ),
     "T2B_SPORTS_SHARP_ANCHOR": (
         "T5B_KALSHI_MACRO_AND_MAKER_ORACLE",
         "T7C_KALSHI_EXTENDED_PROPS_1H_AND_EU_SOCCER_ORACLE",
         "T8C_KALSHI_EU_SOCCER_EXTENDED_AND_3WAY_ORACLE",
+        "T10A_PINNACLE_MULTI_SPORT_SHARP_MAKER",
+        "T10B_PINNACLE_SOCCER_3WAY_AND_TOTAL_MAKER",
+        "T10C_KALSHI_LONGTAIL_LOWFEE_ORACLE",
+        "T12C_META_ENSEMBLE_AND_CONTRADICTION_VETO_TRACK",
+    ),
+    "T4E_SPORTS_HEAVY_FAV_MAKER": (
+        "T10A_PINNACLE_MULTI_SPORT_SHARP_MAKER",
+        "T10B_PINNACLE_SOCCER_3WAY_AND_TOTAL_MAKER",
+        "T5B_KALSHI_MACRO_AND_MAKER_ORACLE",
+        "T7C_KALSHI_EXTENDED_PROPS_1H_AND_EU_SOCCER_ORACLE",
+        "T8C_KALSHI_EU_SOCCER_EXTENDED_AND_3WAY_ORACLE",
+        "T10C_KALSHI_LONGTAIL_LOWFEE_ORACLE",
+        "T12C_META_ENSEMBLE_AND_CONTRADICTION_VETO_TRACK",
+    ),
+    "T4F_LIVE_SCOREBOARD_WINPROB": (
+        "T10A_PINNACLE_MULTI_SPORT_SHARP_MAKER",
+        "T10B_PINNACLE_SOCCER_3WAY_AND_TOTAL_MAKER",
+        "T5B_KALSHI_MACRO_AND_MAKER_ORACLE",
+        "T7C_KALSHI_EXTENDED_PROPS_1H_AND_EU_SOCCER_ORACLE",
+        "T8C_KALSHI_EU_SOCCER_EXTENDED_AND_3WAY_ORACLE",
+        "T10C_KALSHI_LONGTAIL_LOWFEE_ORACLE",
+        "T12C_META_ENSEMBLE_AND_CONTRADICTION_VETO_TRACK",
     ),
     "T5C_SPORTS_ALT_LINE_CURVE_RV": (
         "T5B_KALSHI_MACRO_AND_MAKER_ORACLE",
         "T7C_KALSHI_EXTENDED_PROPS_1H_AND_EU_SOCCER_ORACLE",
+        "T10A_PINNACLE_MULTI_SPORT_SHARP_MAKER",
+        "T10B_PINNACLE_SOCCER_3WAY_AND_TOTAL_MAKER",
+        "T10C_KALSHI_LONGTAIL_LOWFEE_ORACLE",
+        "T12C_META_ENSEMBLE_AND_CONTRADICTION_VETO_TRACK",
     ),
     "T6D_US_SPORTS_ML_SPREAD_TRIANGLE_RV": (
         "T5B_KALSHI_MACRO_AND_MAKER_ORACLE",
         "T7C_KALSHI_EXTENDED_PROPS_1H_AND_EU_SOCCER_ORACLE",
+        "T10A_PINNACLE_MULTI_SPORT_SHARP_MAKER",
+        "T10C_KALSHI_LONGTAIL_LOWFEE_ORACLE",
+        "T12C_META_ENSEMBLE_AND_CONTRADICTION_VETO_TRACK",
     ),
     "T7B_SPORTS_HALFTIME_AND_TEAM_TOTAL_TREE_RV": (
         "T5B_KALSHI_MACRO_AND_MAKER_ORACLE",
         "T7C_KALSHI_EXTENDED_PROPS_1H_AND_EU_SOCCER_ORACLE",
         "T8C_KALSHI_EU_SOCCER_EXTENDED_AND_3WAY_ORACLE",
+        "T10A_PINNACLE_MULTI_SPORT_SHARP_MAKER",
+        "T10B_PINNACLE_SOCCER_3WAY_AND_TOTAL_MAKER",
+        "T10C_KALSHI_LONGTAIL_LOWFEE_ORACLE",
+        "T12C_META_ENSEMBLE_AND_CONTRADICTION_VETO_TRACK",
     ),
     "T6A_SOCCER_DIXON_COLES_3WAY_TREE_RV": (
         "T8C_KALSHI_EU_SOCCER_EXTENDED_AND_3WAY_ORACLE",
         "T7C_KALSHI_EXTENDED_PROPS_1H_AND_EU_SOCCER_ORACLE",
         "T5B_KALSHI_MACRO_AND_MAKER_ORACLE",
+        "T10B_PINNACLE_SOCCER_3WAY_AND_TOTAL_MAKER",
+        "T10A_PINNACLE_MULTI_SPORT_SHARP_MAKER",
+        "T10C_KALSHI_LONGTAIL_LOWFEE_ORACLE",
+        "T12C_META_ENSEMBLE_AND_CONTRADICTION_VETO_TRACK",
+    ),
+    "T4I_CLOSING_HOUR_DRIFT": (
+        "T12C_META_ENSEMBLE_AND_CONTRADICTION_VETO_TRACK",
+        "T10A_PINNACLE_MULTI_SPORT_SHARP_MAKER",
+        "T10B_PINNACLE_SOCCER_3WAY_AND_TOTAL_MAKER",
+        "T10C_KALSHI_LONGTAIL_LOWFEE_ORACLE",
+        "T4C_MIDRANGE_DERIBIT_IV_SKEW",
+        "T9K_MULTI_VENUE_CRYPTO_SMILE_CONSENSUS",
+        "T5B_KALSHI_MACRO_AND_MAKER_ORACLE",
+        "T8A_KALSHI_EXTENDED_ESPORTS_ORACLE",
+        "T8B_KALSHI_TENNIS_SHARP_ORACLE",
+        "T8C_KALSHI_EU_SOCCER_EXTENDED_AND_3WAY_ORACLE",
+        "T7C_KALSHI_EXTENDED_PROPS_1H_AND_EU_SOCCER_ORACLE",
+        "T9J_EQUITY_COMMODITY_MIDRANGE_SKEW_RV",
     ),
     "T5J_ZERO_FEE_UPSPIKE_FADE_AND_POLARITY": (
         "T4C_MIDRANGE_DERIBIT_IV_SKEW",
@@ -1351,6 +1465,10 @@ _INSTITUTIONAL_SALVAGE_ORACLE_FALLBACKS: Dict[str, Tuple[str, ...]] = {
         "T8A_KALSHI_EXTENDED_ESPORTS_ORACLE",
         "T8B_KALSHI_TENNIS_SHARP_ORACLE",
         "T9J_EQUITY_COMMODITY_MIDRANGE_SKEW_RV",
+        "T10A_PINNACLE_MULTI_SPORT_SHARP_MAKER",
+        "T10B_PINNACLE_SOCCER_3WAY_AND_TOTAL_MAKER",
+        "T10C_KALSHI_LONGTAIL_LOWFEE_ORACLE",
+        "T12C_META_ENSEMBLE_AND_CONTRADICTION_VETO_TRACK",
     ),
     "T9L_SIBLING_VALIDATED_LIQUIDITY_SNAPBACK": (
         "T4C_MIDRANGE_DERIBIT_IV_SKEW",
@@ -1359,16 +1477,48 @@ _INSTITUTIONAL_SALVAGE_ORACLE_FALLBACKS: Dict[str, Tuple[str, ...]] = {
         "T8A_KALSHI_EXTENDED_ESPORTS_ORACLE",
         "T8B_KALSHI_TENNIS_SHARP_ORACLE",
         "T9J_EQUITY_COMMODITY_MIDRANGE_SKEW_RV",
+        "T10A_PINNACLE_MULTI_SPORT_SHARP_MAKER",
+        "T10B_PINNACLE_SOCCER_3WAY_AND_TOTAL_MAKER",
+        "T10C_KALSHI_LONGTAIL_LOWFEE_ORACLE",
+        "T12C_META_ENSEMBLE_AND_CONTRADICTION_VETO_TRACK",
     ),
     "T3C_SIBLING_LIQUIDITY_VACUUM": (
         "T4C_MIDRANGE_DERIBIT_IV_SKEW",
         "T5B_KALSHI_MACRO_AND_MAKER_ORACLE",
         "T8A_KALSHI_EXTENDED_ESPORTS_ORACLE",
+        "T10A_PINNACLE_MULTI_SPORT_SHARP_MAKER",
+        "T10B_PINNACLE_SOCCER_3WAY_AND_TOTAL_MAKER",
+        "T10C_KALSHI_LONGTAIL_LOWFEE_ORACLE",
+        "T12C_META_ENSEMBLE_AND_CONTRADICTION_VETO_TRACK",
     ),
     "T4D_FAVORITE_LONGSHOT_BIAS_NO": (
         "T4C_MIDRANGE_DERIBIT_IV_SKEW",
         "T5B_KALSHI_MACRO_AND_MAKER_ORACLE",
         "T8A_KALSHI_EXTENDED_ESPORTS_ORACLE",
+        "T10A_PINNACLE_MULTI_SPORT_SHARP_MAKER",
+        "T10B_PINNACLE_SOCCER_3WAY_AND_TOTAL_MAKER",
+        "T10C_KALSHI_LONGTAIL_LOWFEE_ORACLE",
+        "T12C_META_ENSEMBLE_AND_CONTRADICTION_VETO_TRACK",
+    ),
+    "T5A_SMART_MONEY_COHORT_FLOW": (
+        "T12C_META_ENSEMBLE_AND_CONTRADICTION_VETO_TRACK",
+        "T10A_PINNACLE_MULTI_SPORT_SHARP_MAKER",
+        "T10B_PINNACLE_SOCCER_3WAY_AND_TOTAL_MAKER",
+        "T10C_KALSHI_LONGTAIL_LOWFEE_ORACLE",
+        "T4C_MIDRANGE_DERIBIT_IV_SKEW",
+        "T5B_KALSHI_MACRO_AND_MAKER_ORACLE",
+        "T8A_KALSHI_EXTENDED_ESPORTS_ORACLE",
+        "T8B_KALSHI_TENNIS_SHARP_ORACLE",
+    ),
+    "T5I_NEGRISK_ELIMINATION_SPILLOVER": (
+        "T12C_META_ENSEMBLE_AND_CONTRADICTION_VETO_TRACK",
+        "T10C_KALSHI_LONGTAIL_LOWFEE_ORACLE",
+        "T5B_KALSHI_MACRO_AND_MAKER_ORACLE",
+    ),
+    "T7D_SURVIVAL_HAZARD_AND_FDV_SURFACE_RV": (
+        "T12C_META_ENSEMBLE_AND_CONTRADICTION_VETO_TRACK",
+        "T10C_KALSHI_LONGTAIL_LOWFEE_ORACLE",
+        "T5B_KALSHI_MACRO_AND_MAKER_ORACLE",
     ),
 }
 
@@ -1618,6 +1768,8 @@ def _is_locked_near_par_settlement_receivable(pos: Mapping[str, Any]) -> bool:
     """
     if not isinstance(pos, Mapping):
         return False
+    if bool(pos.get("is_negrisk_free_tail", False)):
+        return True
     if str(pos.get("status") or "").strip().upper() == "AWAITING_REDEMPTION":
         return True
     _uma_l = str(
@@ -1715,6 +1867,8 @@ def _find_sports_spread_stack_conflicts(
     def _check_s(mid_hint: str, rec: Mapping[str, Any]) -> None:
         if not isinstance(rec, Mapping):
             return
+        if bool(rec.get("is_negrisk_free_tail", False)):
+            return
         st_u = str(rec.get("status") or "").strip().upper()
         if st_u in {"SETTLED", "CLOSED", "AWAITING_REDEMPTION", "CANCELED", "CANCELLED"}:
             return
@@ -1768,6 +1922,8 @@ def _find_weather_city_day_conflicts(
 
     def _check_w(mid_hint: str, rec: Mapping[str, Any]) -> None:
         if not isinstance(rec, Mapping):
+            return
+        if bool(rec.get("is_negrisk_free_tail", False)):
             return
         st_u = str(rec.get("status") or "").strip().upper()
         if st_u in {"SETTLED", "CLOSED", "AWAITING_REDEMPTION", "CANCELED", "CANCELLED"}:
@@ -2386,7 +2542,11 @@ def _evaluate_track_fast_fail_auto_pause(
         if _st_u in {"NOT_EXECUTED", "CANCELLED", "CANCELED", "EXPIRED", "UNFILLED", "ZERO_FILL"}:
             return
         ent_ts = _sf(rec.get("entry_ts"), 0.0)
-        if rst_ts > 0.0 and 0.0 < ent_ts < rst_ts:
+        eff_ent_ts = ent_ts if ent_ts > 0.0 else _sf(
+            rec.get("exit_ts"),
+            _sf(rec.get("closed_at_ts"), _sf(rec.get("closed_ts"), _sf(rec.get("settled_ts"), 0.0))),
+        )
+        if rst_ts > 0.0 and 0.0 < eff_ent_ts < rst_ts:
             return
         # PCL-087: Exclude pre-pause disabled sub-engine carryover records (e.g. T5B forecast weather
         # entered before PCL074_T5B_WEATHER_PAUSE_TS while enable_barbell_t5b_weather_live=False)
@@ -2570,21 +2730,38 @@ def _check_institutional_oracle_disagreement_veto(
     min_disagree: float = _ORACLE_DISAGREE_MIN_GAP,
 ) -> Optional[Tuple[str, float]]:
     """
-    PCL-104: Returns `(oracle_track_id, p_oracle_side)` when a fresh institutional exchange oracle
-    on the same `market_id` prices `side` at/below `limit_px` (non-positive EV vs oracle) AND
-    disagrees with the synthetic model by at least `min_disagree` (default `4c`).
+    PCL-104 / PCL-140: Returns `(oracle_track_id, p_oracle_side)` when ANY fresh institutional
+    exchange / meta-ensemble oracle (`Deribit IV` / `Kalshi` / `Pinnacle T10A/T10B` / `Kalshi T10C` /
+    `Meta-Ensemble T12C`) on the same `market_id` prices `side` at/below `limit_px` (non-positive EV
+    vs oracle) AND disagrees with the synthetic model by at least `min_disagree` (default `4c`).
     """
     if limit_px <= 0.0 or limit_px >= 1.0:
         return None
-    p_ora, ok_ora, ora_tid = _extract_institutional_salvage_fair_prob(
-        live_fair_probs_cat, market_id, track_id, side
-    )
-    if not ok_ora or p_ora is None or not ora_tid:
+    mid_s = str(market_id or "").strip()
+    tid_u = str(track_id or "").strip().upper()
+    if not mid_s or not tid_u or not isinstance(live_fair_probs_cat, Mapping):
         return None
-    if p_ora <= float(limit_px) + 1e-9 and (
-        float(p_side_model) <= 0.0 or (float(p_side_model) - float(p_ora)) >= float(min_disagree) - 1e-9
-    ):
-        return ora_tid, float(p_ora)
+    fallbacks = _INSTITUTIONAL_SALVAGE_ORACLE_FALLBACKS.get(tid_u)
+    if not fallbacks:
+        return None
+    bt_map = live_fair_probs_cat.get("by_track")
+    m_tracks = bt_map.get(mid_s) if isinstance(bt_map, Mapping) else None
+    prim = live_fair_probs_cat.get("primary")
+    prim_entry = prim.get(mid_s) if isinstance(prim, Mapping) else None
+    side_u = str(side or "YES").strip().upper()
+    for o_tid in fallbacks:
+        py_live: Optional[float] = None
+        if isinstance(m_tracks, Mapping) and o_tid in m_tracks:
+            py_live = _sf(m_tracks[o_tid][0], -1.0)
+        elif prim_entry is not None and str(prim_entry[2] or "").strip().upper() == o_tid:
+            py_live = _sf(prim_entry[0], -1.0)
+        if py_live is None or not (0.0 < py_live < 1.0):
+            continue
+        p_ora = py_live if side_u == "YES" else (1.0 - py_live)
+        if p_ora <= float(limit_px) + 1e-9 and (
+            float(p_side_model) <= 0.0 or (float(p_side_model) - float(p_ora)) >= float(min_disagree) - 1e-9
+        ):
+            return o_tid, float(p_ora)
     return None
 
 
@@ -2843,6 +3020,7 @@ async def cancel_graduated_entry_quotes_for_shutdown(harvester: Any, ex: Any) ->
         _v8_sync_harvester_collateral,
     )
     from src.polymarket_research.stage_c_zero_loss_velocity import (
+        _extract_harvester_live_spot_by_asset,
         resolve_non_r0_macro_factor_direction,
     )
 
@@ -2950,7 +3128,11 @@ async def cancel_graduated_entry_quotes_for_shutdown(harvester: Any, ex: Any) ->
                 ord_ver_s, fee_u_s, efa_s, ef_cash_s, cost_usd_s = _resolve_maker_fill_fee_fields(
                     ex, oid, tok, raw_not_s, fill_px=lim_px, fill_shares=fill_sh_s
                 )
-                _mf_s, _md_s = resolve_non_r0_macro_factor_direction(qr, fallback_id=mid)
+                _mf_s, _md_s = resolve_non_r0_macro_factor_direction(
+                    qr,
+                    fallback_id=mid,
+                    spot_by_asset=_extract_harvester_live_spot_by_asset(harvester, now_ts=now_f),
+                )
                 positions[mid] = {
                     "slot_id": f"GTRN_{mid}_{int(now_f)}",
                     "entry_order_id": oid,
@@ -3016,6 +3198,9 @@ def compute_signal_velocity_score(sig: Mapping[str, Any], now_f: float) -> float
     end_t = _sf(sig.get("end_ts"), _sf(sig.get("expiry_ts"), 0.0))
     if gs > now_f:
         tte_h = ((gs - now_f) / 3600.0) + 3.0
+    elif bool(sig.get("allow_inplay", False)) and _sf(sig.get("tte_days"), 0.0) > 0.0:
+        _inp_h = _sf(sig.get("tte_days"), 1.0) * 24.0
+        tte_h = min(_inp_h, (end_t - now_f) / 3600.0) if end_t > now_f else _inp_h
     elif end_t > now_f:
         tte_h = (end_t - now_f) / 3600.0
     elif _sf(sig.get("tte_days"), 0.0) > 0.0:
@@ -3026,6 +3211,2755 @@ def compute_signal_velocity_score(sig: Mapping[str, Any], now_f: float) -> float
     exec_u = str(sig.get("execution_mode") or sig.get("exec_mode") or "TAKER").strip().upper()
     mode_mult = 1.0 if "MAKER" in exec_u else 1.35
     return round((edge_bps / math.sqrt(tte_h)) * mode_mult, 4)
+
+
+def _lvl_px_sz(lv: Any) -> Tuple[float, float]:
+    if isinstance(lv, Mapping):
+        return _sf(lv.get("price"), 0.0), _sf(lv.get("size"), 0.0)
+    if isinstance(lv, (tuple, list)) and len(lv) >= 2:
+        return _sf(lv[0], 0.0), _sf(lv[1], 0.0)
+    return _sf(getattr(lv, "price", 0.0), 0.0), _sf(getattr(lv, "size", 0.0), 0.0)
+
+
+def _book_ask_depth_shares(bk: Any, *, max_price: float) -> float:
+    asks = getattr(bk, "asks", None) or ()
+    tot = 0.0
+    for lv in asks:
+        px, sz = _lvl_px_sz(lv)
+        if px > 0.0 and sz > 0.0 and px <= float(max_price) + 1e-9:
+            tot += sz
+    return tot
+
+
+def _book_top_bid_size(bk: Any) -> float:
+    bids = getattr(bk, "bids", None) or ()
+    if not bids:
+        return 0.0
+    bb = _sf(getattr(bk, "best_bid", None), 0.0)
+    if bb <= 0.0:
+        bb, _ = _lvl_px_sz(bids[0])
+    tot = 0.0
+    for lv in bids:
+        px, sz = _lvl_px_sz(lv)
+        if abs(px - bb) <= 1e-6 and sz > 0.0:
+            tot += sz
+    return tot
+
+
+def execute_delta_neutral_pair_signal(
+    harvester: Any,
+    ex: Any,
+    sig: Mapping[str, Any],
+    *,
+    quotes: Dict[str, Dict[str, Any]],
+    positions: Dict[str, Dict[str, Any]],
+    get_norm_book_fn: Any,
+    v8_cfg: Mapping[str, Any],
+    now_f: float,
+    nav_f: float,
+    eng_used: float,
+    eng_cap_usd: float,
+    track_nav_pct: float,
+    live_slv: str = "BARBELL_DN_SMILE",
+    src: str = "BARBELL",
+    cp_gt: Any = None,
+    meta_fetcher: Any = None,
+) -> Tuple[bool, float, Optional[Dict[str, Any]]]:
+    """
+    Overhaul M3: Promotes `DELTA_NEUTRAL_CRYPTO_SMILE_PAIR` (`BARBELL_DN_SMILE`) live:
+      - Enforces `barbell_net_delta_crypto_cap_usd` (default `$16.00`) across open DN pairs & quotes.
+      - Verifies fresh live L2 books on BOTH legs and conservative pair edge >= 50 bps.
+      - Posts Leg 1 `0%`-fee `POST_ONLY_MAKER` anchor (`ttl=120s`) in `quotes[m1]`, carrying
+        full Leg 2 hedge spec so Phase 2 immediately fires Leg 2 FOK on Leg 1 fill (`>= 5sh`).
+    """
+    from src.polymarket_research.riskless_protocol_v2_expansion import _v8_sync_harvester_collateral
+    from src.polymarket_research.stage_c_zero_loss_velocity import (
+        _extract_harvester_live_spot_by_asset,
+        resolve_non_r0_macro_factor_direction,
+    )
+    from src.polymarket_research.v8_profit_maximization_engines import check_v8_market_safety_guard
+
+    legs = sig.get("legs") if isinstance(sig.get("legs"), list) else []
+    if len(legs) != 2 or not isinstance(legs[0], Mapping) or not isinstance(legs[1], Mapping):
+        return False, 0.0, None
+    l1, l2 = legs[0], legs[1]
+    m1 = str(l1.get("market_id") or sig.get("market_id") or "").strip()
+    m2 = str(l2.get("market_id") or sig.get("pair_partner_market_id") or "").strip()
+    cid1 = str(l1.get("condition_id") or sig.get("condition_id") or "").strip()
+    cid2 = str(l2.get("condition_id") or "").strip()
+    tok1 = str(l1.get("token_id") or sig.get("token_id") or "").strip()
+    tok2 = str(l2.get("token_id") or "").strip()
+    s1 = str(l1.get("side") or sig.get("side") or "YES").upper()
+    s2 = str(l2.get("side") or "NO").upper()
+    if (
+        not m1 or not m2 or m1 == m2 or not tok1 or not tok2
+        or m1 in FROZEN_KMIA_MARKET_IDS or m2 in FROZEN_KMIA_MARKET_IDS
+        or m1 in positions or m2 in positions or m1 in quotes or m2 in quotes
+    ):
+        return False, 0.0, None
+
+    ok_dn, _ = check_v8_market_safety_guard(
+        market_ids=(m1, m2),
+        uma_statuses=(str(l1.get("uma_status") or sig.get("uma_status") or ""), str(l2.get("uma_status") or "")),
+    )
+    if not ok_dn:
+        return False, 0.0, None
+
+    _harv_rb_ov_dn = getattr(harvester, "_riskless_boxes_cfg", None)
+    _dn_legacy_conv_only = bool(
+        bool(getattr(harvester, "dry_run", False))
+        and isinstance(_harv_rb_ov_dn, Mapping)
+        and "barbell_crypto_convex_max_tte_days" in _harv_rb_ov_dn
+        and "barbell_dn_smile_max_tte_days" not in _harv_rb_ov_dn
+    )
+    _dn_base_conv_d = max(0.5, _sf(v8_cfg.get("barbell_crypto_convex_max_tte_days"), 14.5))
+    _dn_max_tte_d = (
+        _dn_base_conv_d
+        if _dn_legacy_conv_only
+        else max(0.5, _sf(v8_cfg.get("barbell_dn_smile_max_tte_days"), _dn_base_conv_d))
+    )
+    _dn_end1 = _sf(l1.get("end_ts"), _sf(sig.get("end_ts"), 0.0))
+    _dn_end2 = _sf(l2.get("end_ts"), _sf(sig.get("end_ts"), 0.0))
+    _dn_max_end = max(_dn_end1, _dn_end2)
+    _dn_tte_d = _sf(
+        sig.get("tte_days"),
+        ((_dn_max_end - now_f) / 86400.0) if _dn_max_end > now_f else 0.0,
+    )
+    if _dn_tte_d > min(14.5, _dn_max_tte_d) + 1e-9:
+        return False, 0.0, None
+
+    dn_cap_usd = max(2.0, _sf(v8_cfg.get("barbell_net_delta_crypto_cap_usd"), 16.0))
+    dn_used = 0.0
+    for _op in list(positions.values()) + list(quotes.values()):
+        if not isinstance(_op, Mapping):
+            continue
+        _op_tid = str(_op.get("track_id") or "")
+        _op_slv = str(_op.get("live_sleeve") or "")
+        if (
+            _op_tid in ("DELTA_NEUTRAL_CRYPTO_SMILE_PAIR", "T13A_DELTA_NEUTRAL_RANGE_VS_STRIKE_GAMMA_PAIR")
+            or _op_slv in ("BARBELL_DN_SMILE", "BARBELL_T13A_DN_RANGE_GAMMA")
+            or bool(_op.get("delta_neutral_pair"))
+        ):
+            dn_used += max(0.0, _sf(_op.get("cost_usd"), _sf(_op.get("notional_usd"), 0.0)))
+    dn_headroom = max(0.0, dn_cap_usd - dn_used)
+    if dn_headroom < MIN_ORDER_NOTIONAL_USD:
+        return False, 0.0, {"market_id": m1, "sleeve": live_slv, "action": "DN_SMILE_CAP_FULL", "dn_used": round(dn_used, 2)}
+
+    bk1, st1 = get_norm_book_fn(tok1, l1.get("_override_book") or sig.get("_override_book"))
+    bk2, st2 = get_norm_book_fn(tok2, l2.get("_override_book") or sig.get("_override_leg2_book"))
+    if st1 or st2 or bk1 is None or bk2 is None or bk1.best_bid is None or bk1.best_ask is None or bk2.best_ask is None:
+        return False, 0.0, None
+    bb1, ba1 = float(bk1.best_bid), float(bk1.best_ask)
+    ba2 = float(bk2.best_ask)
+    tk1 = max(0.0001, _sf(getattr(bk1, "tick_size", None), 0.01))
+    _buried_dn_map = getattr(harvester, "__dict__", {}).get("_grad_tourn_buried_backoff")
+    _buried_dn_rec = _buried_dn_map.get(f"{m1}:{s1}") if isinstance(_buried_dn_map, Mapping) else None
+    if isinstance(_buried_dn_rec, Mapping) and _sf(_buried_dn_rec.get("until_ts"), 0.0) > now_f:
+        _bo_px_dn = _sf(
+            _buried_dn_rec.get("price"),
+            _sf(_buried_dn_rec.get("buried_px"), _sf(_buried_dn_rec.get("limit_px"), 0.0)),
+        )
+        if _bo_px_dn <= 0.0 or bb1 <= _bo_px_dn + tk1 + 1e-9:
+            return False, 0.0, {"market_id": m1, "sleeve": live_slv, "action": "DN_SMILE_BURIED_BACKOFF"}
+    _raw_lim1 = min(_sf(l1.get("limit_px"), _sf(sig.get("limit_px"), bb1)), ba1 - tk1)
+    lim1 = round(math.floor((_raw_lim1 / tk1) + 1e-9) * tk1, 4)
+    _bb1_tk = round(math.floor((bb1 / tk1) + 1e-9) * tk1, 4)
+    if lim1 < _bb1_tk - 1e-9:
+        lim1 = _bb1_tk
+    if lim1 < 0.10 or lim1 >= ba1 - 1e-9 or ba2 >= 0.96:
+        return False, 0.0, None
+
+    fr2 = _sf(l2.get("fee_rate"), _sf(sig.get("fee_rate"), 0.0))
+    fe2 = _sf(l2.get("fee_exponent"), _sf(sig.get("fee_exponent"), 1.0))
+    eff_ask2 = compute_v2_buy_effective_price(ba2, fr2, fe2)
+    hedge_ratio = max(0.33, min(3.0, _sf(sig.get("hedge_ratio"), 1.0)))
+    p_cons1 = _sf(l1.get("p_cons"), _sf(sig.get("p_side_model"), 0.0))
+    p_cons2 = _sf(l2.get("p_cons"), 0.0)
+
+    def _dn_edge_net(px1: float) -> Optional[float]:
+        u_c = px1 + hedge_ratio * eff_ask2
+        if p_cons1 > 0.0 and p_cons2 > 0.0:
+            return ((p_cons1 - px1) + hedge_ratio * (p_cons2 - eff_ask2)) / max(1e-6, u_c)
+        return None
+
+    def _dn_wall_stats(px1: float) -> Tuple[float, float, float]:
+        ahead_sh, ahead_usd, same_usd = 0.0, 0.0, 0.0
+        for _lv in (getattr(bk1, "bids", None) or ()):
+            _bpx, _bsz = _lvl_px_sz(_lv)
+            if _bpx <= 0.0 or _bsz <= 0.0:
+                continue
+            if _bpx > px1 + 1e-9:
+                ahead_sh += _bsz
+                ahead_usd += _bsz * _bpx
+            elif abs(_bpx - px1) <= 1e-9:
+                same_usd += _bsz * _bpx
+        return ahead_sh, ahead_usd, same_usd
+
+    _max_join_l1_dn = max(50.0, _sf(v8_cfg.get("graduated_max_join_l1_queue_usd"), 1000.0))
+    _ah_sh, _ah_usd, _l1_q_usd = _dn_wall_stats(lim1)
+    if (_ah_sh >= 50.0 and _ah_usd >= 100.0) or _l1_q_usd > _max_join_l1_dn:
+        # Step +1 tick inside wide spreads to claim queue rank #1 instead of canceling on BURIED_WALL.
+        _step_lim1 = round(bb1 + tk1, 4)
+        _step_edge = _dn_edge_net(_step_lim1)
+        if _step_lim1 < ba1 - 1e-9 and _step_lim1 >= 0.10 and (_step_edge is None or _step_edge >= 0.005):
+            _ah2_sh, _ah2_usd, _l1_q2 = _dn_wall_stats(_step_lim1)
+            if not (_ah2_sh >= 50.0 and _ah2_usd >= 100.0) and _l1_q2 <= _max_join_l1_dn:
+                lim1 = _step_lim1
+                _ah_sh, _ah_usd, _l1_q_usd = _ah2_sh, _ah2_usd, _l1_q2
+        if (_ah_sh >= 50.0 and _ah_usd >= 100.0) or _l1_q_usd > _max_join_l1_dn:
+            return False, 0.0, {"market_id": m1, "sleeve": live_slv, "action": "DN_SMILE_BURIED_WALL_PRECHECK"}
+
+    unit_cost = lim1 + hedge_ratio * eff_ask2
+    if p_cons1 > 0.0 and p_cons2 > 0.0:
+        pair_edge_net = ((p_cons1 - lim1) + hedge_ratio * (p_cons2 - eff_ask2)) / max(1e-6, unit_cost)
+        if pair_edge_net < 0.005:
+            return False, 0.0, {"market_id": m1, "sleeve": live_slv, "action": "DN_SMILE_EDGE_DECAY"}
+
+    free_collat = _sf(getattr(harvester, "live_bankroll", None), nav_f)
+    if cp_gt is not None and not bool(getattr(harvester, "dry_run", False)):
+        try:
+            cp_fc = cp_gt.available_free_collateral_usd(for_engine="GRADUATED_TOURNAMENT", rb_cfg=v8_cfg)
+        except TypeError:
+            cp_fc = cp_gt.available_free_collateral_usd(for_engine="GRADUATED_TOURNAMENT")
+        if cp_fc is not None:
+            free_collat = min(free_collat, max(0.0, float(cp_fc)))
+
+    pair_budget = round(
+        min(
+            dn_headroom,
+            max(0.0, eng_cap_usd - eng_used),
+            max(0.0, free_collat * 0.85),
+            max(nav_f * track_nav_pct, _sf(sig.get("suggested_notional_usd"), nav_f * track_nav_pct)),
+        ),
+        2,
+    )
+    if pair_budget < MIN_ORDER_NOTIONAL_USD:
+        return False, 0.0, None
+
+    q1 = math.floor((pair_budget / max(0.10, unit_cost)) * 100.0) / 100.0
+    q2 = round(q1 * hedge_ratio, 2)
+    if q1 < MIN_ORDER_SHARES or q2 < MIN_ORDER_SHARES:
+        return False, 0.0, None
+    if _book_ask_depth_shares(bk2, max_price=min(0.97, ba2 + 0.02)) < q2 - 1e-6:
+        return False, 0.0, None
+
+    nr1 = bool(l1.get("neg_risk", sig.get("neg_risk", False)))
+    _propagate_graduated_order_version_and_prewarm(
+        ex, tok1, sig, harvester=harvester, market_id=m1,
+        tick_size=tk1, neg_risk=nr1, condition_id=cid1,
+        fee_rate=None, fee_exponent=1.0, meta_fetcher=meta_fetcher, now_ts=now_f,
+    )
+    notional_mkr = round(q1 * lim1, 4)
+    import inspect as _insp
+    _mkr_params = set(_insp.signature(ex.post_maker_entry_order).parameters.keys())
+    _mkr_has_var_kw = any(
+        p.kind == _insp.Parameter.VAR_KEYWORD
+        for p in _insp.signature(ex.post_maker_entry_order).parameters.values()
+    )
+    if "notional_usd" in _mkr_params or _mkr_has_var_kw:
+        _mkr_kw: Dict[str, Any] = {
+            "token_id": tok1, "price": lim1, "notional_usd": notional_mkr, "neg_risk": nr1,
+        }
+        if "side" in _mkr_params or _mkr_has_var_kw:
+            _mkr_kw["side"] = "BUY"
+        if "target_token" in _mkr_params or _mkr_has_var_kw:
+            _mkr_kw["target_token"] = s1
+        if "market_id" in _mkr_params or _mkr_has_var_kw:
+            _mkr_kw["market_id"] = m1
+        if "trade_id" in _mkr_params or _mkr_has_var_kw:
+            _mkr_kw["trade_id"] = f"GTRN_DNS_Q_{m1}_{int(now_f)}"
+        if "sleeve_source" in _mkr_params or _mkr_has_var_kw:
+            _mkr_kw["sleeve_source"] = live_slv
+        m_res = ex.post_maker_entry_order(**_mkr_kw)
+    else:
+        m_res = ex.post_maker_entry_order(token_id=tok1, price=lim1, size=float(q1), neg_risk=nr1)
+
+    oid = str((m_res or {}).get("orderID") or (m_res or {}).get("order_id") or "") if isinstance(m_res, Mapping) else ""
+    if not oid:
+        return False, 0.0, None
+    eff_px1 = _sf((m_res or {}).get("price"), lim1) if isinstance(m_res, Mapping) else lim1
+    eff_sh1 = _sf((m_res or {}).get("shares"), q1) if isinstance(m_res, Mapping) else q1
+    pair_group_id = str(sig.get("pair_group_id") or sig.get("pair_key") or f"DN_SMILE:{m1}:{m2}:{int(now_f)}")
+    _mf_dn, _ = resolve_non_r0_macro_factor_direction(
+        {**dict(sig), "side": s1, "market_id": m1},
+        fallback_id=m1,
+        spot_by_asset=_extract_harvester_live_spot_by_asset(harvester, now_ts=now_f),
+    )
+    _dn_tid = str(sig.get("track_id") or "DELTA_NEUTRAL_CRYPTO_SMILE_PAIR").strip() or "DELTA_NEUTRAL_CRYPTO_SMILE_PAIR"
+    quotes[m1] = {
+        "order_id": oid,
+        "market_id": m1,
+        "condition_id": cid1,
+        "event_id": str(l1.get("event_id") or sig.get("event_id") or m1),
+        "cluster_id": str(sig.get("cluster_id") or pair_group_id),
+        "factor_key": str(sig.get("factor_key") or pair_group_id),
+        "macro_factor": _mf_dn,
+        "macro_direction": "NEUTRAL",
+        "question": str(l1.get("question") or sig.get("question") or "")[:140],
+        "source": src,
+        "track_id": _dn_tid,
+        "live_sleeve": live_slv,
+        "side": s1,
+        "token_id": tok1,
+        "neg_risk": nr1,
+        "limit_px": round(eff_px1, 4),
+        "p_side_model": round(p_cons1 if p_cons1 > 0.0 else _sf(sig.get("p_side_model"), 0.5), 6),
+        "edge_bps": round(_sf(sig.get("edge_bps"), 180.0), 1),
+        "cancel_on_mid_drop": 0.025,
+        "shares": round(eff_sh1, 4),
+        "notional_usd": round(eff_sh1 * eff_px1, 4),
+        "delta_neutral_pair": True,
+        "execution_mode": "PAIR_MAKER_ANCHOR_TAKER_HEDGE",
+        "pair_group_id": pair_group_id,
+        "pair_partner_market_id": m2,
+        "hedge_ratio": round(hedge_ratio, 4),
+        "net_delta_ratio": round(_sf(sig.get("net_delta_ratio"), 0.0), 5),
+        "legs": [dict(l1), dict(l2)],
+        "asset": str(sig.get("asset") or ""),
+        "strike": _sf(l1.get("strike", l1.get("strike_lo")), 0.0),
+        "end_ts": _sf(l1.get("end_ts"), _sf(sig.get("end_ts"), 0.0)),
+        "first_quoted_ts": now_f,
+        "quoted_ts": now_f,
+        "quote_ttl_sec": min(120.0, max(30.0, _sf(sig.get("quote_ttl_sec"), 120.0))),
+    }
+    _copy_asset_strike_fields(quotes[m1], {**dict(sig), **dict(l1), "side": s1})
+    _v8_sync_harvester_collateral(harvester, ex, delta_dry_run=0.0)
+    return True, round(eff_sh1 * eff_px1, 4), {
+        "market_id": m1,
+        "partner_market_id": m2,
+        "pair_group_id": pair_group_id,
+        "sleeve": live_slv,
+        "action": "DN_SMILE_MAKER_LEG1_POSTED",
+        "shares": round(eff_sh1, 2),
+        "limit_px": round(eff_px1, 4),
+    }
+
+
+def _complete_delta_neutral_pair_fill(
+    harvester: Any,
+    ex: Any,
+    *,
+    qr: Mapping[str, Any],
+    oid: str,
+    fill_sh: float,
+    fill_px: float,
+    positions: Dict[str, Dict[str, Any]],
+    get_norm_book_fn: Any,
+    now_f: float,
+    meta_fetcher: Any = None,
+) -> Tuple[bool, float, Optional[Dict[str, Any]]]:
+    """
+    Executes Leg 2 FOK hedge immediately on Leg 1 Maker fill for `DELTA_NEUTRAL_CRYPTO_SMILE_PAIR`.
+    Stores canonical separate `positions[m1]` and `positions[m2]` linked by `pair_group_id`,
+    `pair_partner_market_id`, `delta_neutral_pair=True`, and `net_delta_ratio`.
+    Retries Leg 2 at most 1 tick if `pair_edge > 0`; otherwise cleanly unwinds Leg 1.
+    """
+    from src.polymarket_research.riskless_protocol_v2_expansion import _v8_sync_harvester_collateral
+    from src.polymarket_research.stage_c_zero_loss_velocity import (
+        _extract_harvester_live_spot_by_asset,
+        resolve_non_r0_macro_factor_direction,
+    )
+
+    m1 = str(qr.get("market_id") or "")
+    tok1 = str(qr.get("token_id") or "")
+    s1 = str(qr.get("side") or "YES").upper()
+    cid1 = str(qr.get("condition_id") or "")
+    nr1 = bool(qr.get("neg_risk", False))
+    src = str(qr.get("source") or "BARBELL")
+    tid = str(qr.get("track_id") or "DELTA_NEUTRAL_CRYPTO_SMILE_PAIR")
+    live_slv = str(qr.get("live_sleeve") or "BARBELL_DN_SMILE")
+    pair_group_id = str(qr.get("pair_group_id") or f"DN_SMILE:{m1}:{int(now_f)}")
+    legs = qr.get("legs") if isinstance(qr.get("legs"), list) else []
+    l1 = legs[0] if len(legs) >= 1 and isinstance(legs[0], Mapping) else {}
+    l2 = legs[1] if len(legs) >= 2 and isinstance(legs[1], Mapping) else {}
+    m2 = str(l2.get("market_id") or qr.get("pair_partner_market_id") or "").strip()
+    cid2 = str(l2.get("condition_id") or "").strip()
+    tok2 = str(l2.get("token_id") or "").strip()
+    s2 = str(l2.get("side") or "NO").upper()
+    nr2 = bool(l2.get("neg_risk", False))
+    raw_not1 = round(fill_sh * fill_px, 4)
+    ord_ver1, fee_u1, efa1, ef_cash1, cost1 = _resolve_maker_fill_fee_fields(
+        ex, oid, tok1, raw_not1, fill_px=fill_px, fill_shares=fill_sh
+    )
+    _spots = _extract_harvester_live_spot_by_asset(harvester, now_ts=now_f)
+    hedge_ratio = max(0.33, min(3.0, _sf(qr.get("hedge_ratio"), 1.0)))
+    q2 = round(fill_sh * hedge_ratio, 2)
+    fr2 = _sf(l2.get("fee_rate"), 0.0)
+    fe2 = _sf(l2.get("fee_exponent"), 1.0)
+    d1 = abs(_sf(l1.get("delta"), 0.0))
+    d2 = abs(_sf(l2.get("delta"), 0.0))
+    net_delta_ratio = _sf(qr.get("net_delta_ratio"), 0.0)
+    if q2 < MIN_ORDER_SHARES and d1 > 0.0 and d2 > 0.0:
+        cand_nd = abs(fill_sh * d1 - MIN_ORDER_SHARES * d2) / max(1e-12, fill_sh * d1 + MIN_ORDER_SHARES * d2)
+        if cand_nd <= 0.12 + 1e-6:
+            q2 = MIN_ORDER_SHARES
+            net_delta_ratio = round(cand_nd, 5)
+    elif d1 > 0.0 and d2 > 0.0:
+        net_delta_ratio = round(abs(fill_sh * d1 - q2 * d2) / max(1e-12, fill_sh * d1 + q2 * d2), 5)
+
+    p_cons1 = _sf(l1.get("p_cons"), _sf(qr.get("p_side_model"), 0.0))
+    p_cons2 = _sf(l2.get("p_cons"), 0.0)
+    bk2, st2 = (
+        _resolve_prefer_live_r0_book(
+            harvester, ex, tok2, get_norm_book_fn, l2.get("_override_book"), now_f=now_f, require_fresh_rest=True
+        )
+        if tok2
+        else (None, True)
+    )
+    ask2 = float(bk2.best_ask) if (not st2 and bk2 is not None and bk2.best_ask is not None) else 0.0
+    tk2 = max(0.0001, _sf(getattr(bk2, "tick_size", None), 0.01)) if bk2 is not None else 0.01
+
+    def _pair_edge_ok(try_px2: float) -> bool:
+        if try_px2 <= 0.0 or try_px2 >= 0.97:
+            return False
+        eff2 = compute_v2_buy_effective_price(try_px2, fr2, fe2)
+        if p_cons1 > 0.0 and p_cons2 > 0.0:
+            ev = fill_sh * (p_cons1 - fill_px) + q2 * (p_cons2 - eff2)
+            return ev > 0.0
+        return eff2 <= _sf(l2.get("limit_px"), try_px2) + 0.02
+
+    r_l2 = None
+    if m2 and tok2 and q2 >= MIN_ORDER_SHARES and ask2 > 0.0 and _pair_edge_ok(ask2):
+        _propagate_graduated_order_version_and_prewarm(
+            ex, tok2, l2, harvester=harvester, market_id=m2,
+            tick_size=tk2, neg_risk=nr2, condition_id=cid2,
+            fee_rate=fr2 if fr2 > 0.0 else None, fee_exponent=fe2,
+            meta_fetcher=meta_fetcher, now_ts=now_f,
+        )
+        eff2_1 = compute_v2_buy_effective_price(ask2, fr2, fe2)
+        gross2 = math.ceil((q2 * (eff2_1 / max(1e-4, ask2))) * 100.0) / 100.0
+        r_l2 = ex.execute_snipe_order(
+            trade_id=f"GTRN_DNS_L2_{m2}_{int(now_f)}", token_id=tok2, target_token=s2,
+            notional_usd=round(gross2 * ask2, 4), target_price=ask2, side="BUY", market_id=m2,
+            condition_id=cid2, neg_risk=nr2, max_ticket_cap=max(2.50, round(gross2 * ask2 + 1.0, 2)),
+            min_price_floor=0.02, max_price_ceiling=0.98, allow_partial_fak=False, sleeve_source=live_slv,
+        )
+        if not getattr(r_l2, "success", False):
+            retry_px2 = round(min(0.96, ask2 + tk2), 4)
+            if _pair_edge_ok(retry_px2):
+                eff2_2 = compute_v2_buy_effective_price(retry_px2, fr2, fe2)
+                gross2_r = math.ceil((q2 * (eff2_2 / max(1e-4, retry_px2))) * 100.0) / 100.0
+                r_l2 = ex.execute_snipe_order(
+                    trade_id=f"GTRN_DNS_L2R_{m2}_{int(now_f)}", token_id=tok2, target_token=s2,
+                    notional_usd=round(gross2_r * retry_px2, 4), target_price=retry_px2, side="BUY", market_id=m2,
+                    condition_id=cid2, neg_risk=nr2, max_ticket_cap=max(2.50, round(gross2_r * retry_px2 + 1.0, 2)),
+                    min_price_floor=0.02, max_price_ceiling=0.98, allow_partial_fak=False, sleeve_source=live_slv,
+                )
+
+    if r_l2 is not None and getattr(r_l2, "success", False):
+        oid2 = str(getattr(r_l2, "order_id", "") or "")
+        _record_cp_closed_oid(harvester, oid2, now_f)
+        sh2 = round(_sf(getattr(r_l2, "size", q2), q2), 4)
+        px2_raw = _sf(getattr(r_l2, "price", ask2), ask2)
+        fee2 = max(0.0, _sf(getattr(r_l2, "fee_usd", 0.0)))
+        raw_not2 = round(_sf(getattr(r_l2, "notional_usd", sh2 * px2_raw), sh2 * px2_raw), 4)
+        cost2 = round(raw_not2 + fee2, 4)
+        _mf1, _ = resolve_non_r0_macro_factor_direction({**dict(qr), "side": s1, "market_id": m1}, fallback_id=m1, spot_by_asset=_spots)
+        _mf2, _ = resolve_non_r0_macro_factor_direction({**dict(l2), "asset": qr.get("asset"), "side": s2, "market_id": m2}, fallback_id=m2, spot_by_asset=_spots)
+        positions[m1] = {
+            "slot_id": f"GTRN_DNS1_{m1}_{int(now_f)}",
+            "entry_order_id": oid,
+            "market_id": m1,
+            "condition_id": cid1,
+            "event_id": str(qr.get("event_id") or m1),
+            "cluster_id": str(qr.get("cluster_id") or pair_group_id),
+            "factor_key": str(qr.get("factor_key") or pair_group_id),
+            "macro_factor": _mf1,
+            "macro_direction": "NEUTRAL",
+            "question": str(l1.get("question") or qr.get("question") or "")[:140],
+            "source": src,
+            "track_id": tid,
+            "live_sleeve": live_slv,
+            "side": s1,
+            "token_id": tok1,
+            "neg_risk": nr1,
+            "shares": fill_sh,
+            "gross_entry_shares": fill_sh,
+            "entry_px": fill_px,
+            "p_side_model": round(_sf(l1.get("p_model"), _sf(qr.get("p_side_model"), 0.5)), 6),
+            "raw_notional_usd": raw_not1,
+            "notional_usd": raw_not1,
+            "cost_usd": cost1,
+            "collateral_usd": cost1,
+            "fee_usd": fee_u1,
+            "fee_rate_applied": 0.0,
+            "fee_exponent_applied": 1.0,
+            "entry_fee_asset": efa1,
+            "entry_fee_cash_usd": ef_cash1,
+            "order_version": ord_ver1,
+            "end_ts": _sf(l1.get("end_ts"), _sf(qr.get("end_ts"), 0.0)),
+            "entry_ts": now_f,
+            "delta_neutral_pair": True,
+            "pair_group_id": pair_group_id,
+            "pair_partner_market_id": m2,
+            "net_delta_ratio": net_delta_ratio,
+            "pair_role": "MAKER_ANCHOR",
+            "asset": str(qr.get("asset") or ""),
+            "strike": _sf(l1.get("strike"), 0.0),
+        }
+        positions[m2] = {
+            "slot_id": f"GTRN_DNS2_{m2}_{int(now_f)}",
+            "entry_order_id": oid2,
+            "market_id": m2,
+            "condition_id": cid2,
+            "event_id": str(l2.get("event_id") or qr.get("event_id") or m2),
+            "cluster_id": str(qr.get("cluster_id") or pair_group_id),
+            "factor_key": str(qr.get("factor_key") or pair_group_id),
+            "macro_factor": _mf2,
+            "macro_direction": "NEUTRAL",
+            "question": str(l2.get("question") or qr.get("question") or "")[:140],
+            "source": src,
+            "track_id": tid,
+            "live_sleeve": live_slv,
+            "side": s2,
+            "token_id": tok2,
+            "neg_risk": nr2,
+            "shares": sh2,
+            "gross_entry_shares": sh2,
+            "entry_px": round(cost2 / max(1e-6, sh2), 5),
+            "p_side_model": round(_sf(l2.get("p_model"), p_cons2 or 0.5), 6),
+            "raw_notional_usd": raw_not2,
+            "notional_usd": raw_not2,
+            "cost_usd": cost2,
+            "collateral_usd": cost2,
+            "fee_usd": fee2,
+            "fee_rate_applied": round(fr2, 6),
+            "fee_exponent_applied": round(fe2, 4),
+            "entry_fee_asset": "PUSD" if fee2 > 0.0 else "USDC",
+            "entry_fee_cash_usd": round(fee2, 6),
+            "order_version": int(_sf(l2.get("order_version"), 2)),
+            "end_ts": _sf(l2.get("end_ts"), _sf(qr.get("end_ts"), 0.0)),
+            "entry_ts": now_f,
+            "delta_neutral_pair": True,
+            "pair_group_id": pair_group_id,
+            "pair_partner_market_id": m1,
+            "net_delta_ratio": net_delta_ratio,
+            "pair_role": "TAKER_HEDGE",
+            "asset": str(qr.get("asset") or ""),
+            "strike": _sf(l2.get("strike"), 0.0),
+        }
+        _copy_asset_strike_fields(positions[m1], {**dict(qr), **dict(l1), "side": s1})
+        _copy_asset_strike_fields(positions[m2], {**dict(l2), "asset": qr.get("asset"), "side": s2})
+        _v8_sync_harvester_collateral(harvester, ex, delta_dry_run=-(cost1 + cost2))
+        return True, (cost1 + cost2), {
+            "market_id": m1,
+            "partner_market_id": m2,
+            "pair_group_id": pair_group_id,
+            "sleeve": live_slv,
+            "action": "DN_SMILE_PAIR_OPENED",
+            "shares_leg1": fill_sh,
+            "shares_leg2": sh2,
+            "net_delta_ratio": net_delta_ratio,
+        }
+
+    # Leg 2 hedge failed after retry: cleanly unwind Leg 1 immediately!
+    bk1, st1 = get_norm_book_fn(tok1, qr.get("_override_book"))
+    unw_bid = float(bk1.best_bid) if (not st1 and bk1 is not None and bk1.best_bid is not None) else max(0.01, fill_px - 0.02)
+    unw_sh = 0.0
+    unw_proc = 0.0
+    unw_fee = 0.0
+    if fill_sh >= 0.05 and callable(getattr(ex, "execute_unwind_order", None)):
+        try:
+            u_res = ex.execute_unwind_order(
+                token_id=tok1, size=fill_sh, side="SELL",
+                min_price=max(0.01, round(unw_bid - 0.02, 4)),
+                neg_risk=nr1, strict_fok=False,
+            )
+            if isinstance(u_res, Mapping) and bool(u_res.get("success", False)):
+                unw_sh = min(fill_sh, _sf(u_res.get("matched_size", u_res.get("size")), fill_sh))
+                unw_px = _sf(u_res.get("avg_price", u_res.get("price")), unw_bid)
+                unw_fee = max(0.0, _sf(u_res.get("fee_usd"), 0.0))
+                unw_proc = round(max(0.0, unw_sh * unw_px - unw_fee), 6)
+        except Exception as _exc_dnu:
+            logger.warning(f"[V14 DN_SMILE LEG1 UNWIND] Failed for {m1}: {_exc_dnu}")
+    rem_sh = round(max(0.0, fill_sh - unw_sh), 4)
+    if rem_sh < 0.05:
+        _pnl_u = round(unw_proc - cost1, 6)
+        _v8_sync_harvester_collateral(harvester, ex, delta_dry_run=_pnl_u)
+        _record_graduated_close(
+            harvester,
+            pos={
+                "slot_id": f"GTRN_DNUNW_{m1}_{int(now_f)}", "market_id": m1, "condition_id": cid1,
+                "event_id": str(qr.get("event_id") or m1), "question": str(qr.get("question") or ""),
+                "source": src, "track_id": tid, "live_sleeve": live_slv, "side": s1,
+                "shares": fill_sh, "entry_px": fill_px, "cost_usd": cost1, "entry_ts": now_f,
+            },
+            exit_reason="DN_SMILE_LEG1_UNWOUND", net_pnl_usd=_pnl_u, payout_per_share=unw_bid, now_f=now_f, exit_fee_usd=unw_fee,
+        )
+        return False, 0.0, {"market_id": m1, "sleeve": live_slv, "action": "DN_SMILE_LEG1_UNWOUND", "net_pnl_usd": round(_pnl_u, 4)}
+    rem_frac = min(1.0, rem_sh / max(1e-6, fill_sh))
+    rem_cost = round(cost1 * rem_frac, 4)
+    positions[m1] = {
+        "slot_id": f"GTRN_DNRES_{m1}_{int(now_f)}", "entry_order_id": oid,
+        "market_id": m1, "condition_id": cid1, "event_id": str(qr.get("event_id") or m1),
+        "cluster_id": str(qr.get("cluster_id") or pair_group_id), "factor_key": str(qr.get("factor_key") or pair_group_id),
+        "question": str(qr.get("question") or "")[:140], "source": src, "track_id": tid,
+        "live_sleeve": live_slv, "side": s1, "token_id": tok1, "neg_risk": nr1,
+        "is_legged_out_residual": True, "shares": rem_sh,
+        "entry_px": round(rem_cost / max(1e-6, rem_sh), 5), "cost_usd": rem_cost,
+        "collateral_usd": rem_cost, "notional_usd": rem_cost, "end_ts": _sf(qr.get("end_ts"), 0.0), "entry_ts": now_f,
+    }
+    _v8_sync_harvester_collateral(harvester, ex, delta_dry_run=-(cost1 - unw_proc))
+    return False, rem_cost, {"market_id": m1, "sleeve": live_slv, "action": "DN_SMILE_LEG1_RESIDUAL_RECORDED", "shares": rem_sh}
+
+
+def _is_unmocked_live_r0_exec(harvester: Any, ex: Any) -> bool:
+    """True strictly when running an authenticated live CLOB executor (not dry-run or unit-test stub)."""
+    return bool(
+        getattr(ex, "is_authenticated", False)
+        and not bool(getattr(ex, "dry_run", True))
+        and not bool(getattr(harvester, "dry_run", True))
+    )
+
+
+def _resolve_prefer_live_r0_book(
+    harvester: Any,
+    ex: Any,
+    tok: str,
+    get_norm_book_fn: Any,
+    override_book: Optional[Mapping[str, Any]],
+    *,
+    now_f: float,
+    require_fresh_rest: bool = False,
+) -> Tuple[Optional[Any], bool]:
+    """
+    Prefers real-time WS/REST L2 books over stale signal `_override_book` snapshots when available,
+    while preserving explicit synthetic `_override_book` fixtures in offline/unit-test harnesses.
+    """
+    from src.polymarket_research.riskless_protocol_v2_expansion import _v8_fetch_live_book_with_age
+    from src.polymarket_research.v8_profit_maximization_engines import normalize_l2_book
+
+    if require_fresh_rest and (getattr(harvester, "_pos_market_ws", None) is not None or callable(getattr(ex, "get_market_book", None))):
+        try:
+            _raw_rf, _age_rf = _v8_fetch_live_book_with_age(
+                harvester,
+                tok,
+                now_ts=now_f,
+                override_book=None,
+                max_ws_age_sec=2.0,
+                allow_rest_fallback=True,
+                rest_book_fresh=True,
+            )
+            _ws_too_old = False
+            if isinstance(_raw_rf, Mapping):
+                _rx_m = _sf(_raw_rf.get("rx_mono"), 0.0)
+                if _rx_m > 0.0 and _sf(_raw_rf.get("_rest_fetched_ts"), 0.0) <= 0.0:
+                    if (time.monotonic() - _rx_m) > 2.0:
+                        _ws_too_old = True
+                if _age_rf is not None and _age_rf > 2.0:
+                    _ws_too_old = True
+            if _ws_too_old and callable(getattr(ex, "get_market_book", None)):
+                try:
+                    _rest_raw = ex.get_market_book(tok)
+                    if isinstance(_rest_raw, Mapping):
+                        return normalize_l2_book(_rest_raw, token_id=tok), False
+                except Exception:
+                    pass
+            if not _ws_too_old and isinstance(_raw_rf, Mapping) and (_age_rf is None or _age_rf <= 2.0):
+                return normalize_l2_book(_raw_rf, token_id=tok), False
+        except Exception:
+            pass
+    _live_auth = _is_unmocked_live_r0_exec(harvester, ex)
+    if _live_auth or override_book is None:
+        _bk_live, _st_live = get_norm_book_fn(tok, None)
+        if not _st_live and _bk_live is not None:
+            return _bk_live, False
+        if override_book is not None:
+            return get_norm_book_fn(tok, override_book)
+        return _bk_live, _st_live
+    # Non-live / mock path: check if live cache has a book, else honor explicit synthetic override_book
+    if getattr(harvester, "_pos_market_ws", None) is not None or callable(getattr(ex, "get_market_book", None)):
+        _bk_m, _st_m = get_norm_book_fn(tok, None)
+        if not _st_m and _bk_m is not None:
+            return _bk_m, False
+    return get_norm_book_fn(tok, override_book)
+
+
+def _unwind_r0_leg1_bounded_retry(
+    harvester: Any,
+    ex: Any,
+    *,
+    tok1: str,
+    fill_sh: float,
+    fill_px: float,
+    nr1: bool,
+    unw_bid_init: float,
+    get_norm_book_fn: Any,
+    override_book: Optional[Mapping[str, Any]],
+    now_f: float,
+    log_tag: str,
+    market_id: str,
+) -> Dict[str, Any]:
+    """
+    Executes Stage-1 bounded FAK unwind + Stage-2 fresh-REST/ERC-1155 retry when Stage-1 misses,
+    aggregating partial fills and respecting `outcome_unknown` / `market_closed` invariants.
+    """
+    from src.polymarket_research.riskless_machine_gun_engine import wait_for_erc1155_delivery
+
+    unw_sh = 0.0
+    unw_proc = 0.0
+    last_bid = unw_bid_init
+    any_unk = False
+    mkt_closed = False
+    last_unk_oid = ""
+    last_unk_rid = ""
+    last_err = ""
+    if fill_sh < 0.05 or not callable(getattr(ex, "execute_unwind_order", None)):
+        return {
+            "unw_sh": 0.0,
+            "unw_proc": 0.0,
+            "last_bid": last_bid,
+            "outcome_unknown": False,
+            "market_closed": False,
+            "unk_oid": "",
+            "unk_rid": "",
+        }
+
+    def _run_stage(req_sh: float, min_px: float) -> Tuple[bool, str]:
+        nonlocal unw_sh, unw_proc, any_unk, mkt_closed, last_unk_oid, last_unk_rid, last_err
+        try:
+            u_res = ex.execute_unwind_order(
+                token_id=tok1,
+                size=round(req_sh, 2),
+                side="SELL",
+                min_price=max(0.01, round(min_px, 4)),
+                neg_risk=nr1,
+                strict_fok=False,
+            )
+        except Exception as _exc_u:
+            last_err = str(_exc_u)
+            logger.warning(f"{log_tag} Failed for {market_id}: {_exc_u}")
+            _low_e = last_err.lower()
+            if any(k in _low_e for k in ("closed", "disabled", "resolved")):
+                mkt_closed = True
+                return False, last_err
+            _det_400 = (getattr(_exc_u, "status_code", None) == 400) or any(
+                k in _low_e for k in ("400", "fak", "no orders found", "not enough balance", "allowance", "fok", "no_match")
+            )
+            return _det_400, last_err
+        if not isinstance(u_res, Mapping):
+            return False, "NON_MAPPING"
+        _err_u = str(u_res.get("error") or "")
+        last_err = _err_u
+        _raw_st = str(
+            u_res.get("status")
+            or ((u_res.get("raw") or {}).get("status") if isinstance(u_res.get("raw"), Mapping) else "")
+            or ""
+        ).strip().upper()
+        _unk_u = bool(u_res.get("outcome_unknown") or _raw_st in {"DELAYED", "LIVE", "PENDING", "OPEN", "UNCONFIRMED"})
+        _closed_u = bool(u_res.get("market_closed"))
+        if _closed_u:
+            mkt_closed = True
+        if _unk_u:
+            any_unk = True
+            last_unk_oid = str(u_res.get("orderID") or u_res.get("order_id") or "").strip()
+            last_unk_rid = str(u_res.get("reservation_id") or last_unk_oid).strip()
+            return False, _err_u or "OUTCOME_UNKNOWN"
+        _has_sz = ("matched_size" in u_res) or ("size" in u_res)
+        _m_raw = _sf(u_res.get("matched_size", u_res.get("size")), 0.0) if _has_sz else (req_sh if bool(u_res.get("success")) else 0.0)
+        _ok_part = bool(u_res.get("success") or (u_res.get("partial") and _m_raw >= 0.05))
+        if _ok_part and _m_raw >= 0.05:
+            _got = min(req_sh, _m_raw)
+            _ta = _sf(u_res.get("taking_amount"), 0.0)
+            _px = (_ta / _got) if _ta > 0.0 else _sf(u_res.get("avg_price", u_res.get("price")), last_bid)
+            _fee = max(0.0, _sf(u_res.get("fee_usd"), 0.0))
+            unw_sh = round(min(fill_sh, unw_sh + _got), 4)
+            unw_proc = round(unw_proc + max(0.0, (_ta if _ta > 0.0 else (_got * _px)) - _fee), 6)
+            return True, ""
+        return bool(u_res.get("retryable", True)) and not mkt_closed, _err_u
+
+    _retryable1, _err1 = _run_stage(fill_sh, max(0.01, round(unw_bid_init - 0.02, 4)))
+    rem_after_1 = round(max(0.0, fill_sh - unw_sh), 4)
+    if rem_after_1 >= MIN_ORDER_SHARES - 1e-9 and _retryable1 and not any_unk and not mkt_closed:
+        _is_live = _is_unmocked_live_r0_exec(harvester, ex)
+        if _is_live and any(k in _err1.lower() for k in ("balance", "allowance")) and callable(getattr(ex, "get_onchain_erc1155_balance", None)):
+            try:
+                wait_for_erc1155_delivery(ex, [tok1], rem_after_1, timeout_sec=0.8, poll_sec=0.2)
+            except Exception:
+                pass
+        _req2 = rem_after_1
+        if _is_live and callable(getattr(ex, "get_unreserved_conditional_balance", None)):
+            try:
+                _avail2 = ex.get_unreserved_conditional_balance(tok1)
+                if isinstance(_avail2, (int, float)) and not isinstance(_avail2, bool) and math.isfinite(float(_avail2)):
+                    _req2 = math.floor(min(rem_after_1, max(0.0, float(_avail2))) * 100.0) / 100.0
+            except Exception:
+                pass
+        if _req2 >= MIN_ORDER_SHARES - 1e-9:
+            _bk_r2, _st_r2 = _resolve_prefer_live_r0_book(
+                harvester, ex, tok1, get_norm_book_fn, override_book, now_f=now_f, require_fresh_rest=True
+            )
+            _fresh_b = float(_bk_r2.best_bid) if (not _st_r2 and _bk_r2 is not None and _bk_r2.best_bid is not None) else last_bid
+            last_bid = _fresh_b
+            # Refuse empty-book fire sales (>12c gap below entry); leave deeper gaps to Phase-1 passive exit.
+            if _fresh_b >= max(0.02, fill_px - 0.12):
+                _st2_px = max(0.01, round(min(_fresh_b - 0.03, fill_px * 0.85), 4))
+                _run_stage(_req2, _st2_px)
+
+    return {
+        "unw_sh": unw_sh,
+        "unw_proc": unw_proc,
+        "last_bid": last_bid,
+        "outcome_unknown": any_unk,
+        "market_closed": mkt_closed,
+        "unk_oid": last_unk_oid,
+        "unk_rid": last_unk_rid,
+    }
+
+
+def _maybe_instant_convert_r0_negrisk_2no_box(
+    harvester: Any,
+    ex: Any,
+    meta: Mapping[str, Any],
+    *,
+    l1: Mapping[str, Any],
+    l2: Mapping[str, Any],
+    m1: str,
+    m2: str,
+    cid1: str,
+    tok1: str,
+    tok2: str,
+    s1: str,
+    s2: str,
+    nr1: bool,
+    nr2: bool,
+    sh1: float,
+    sh2: float,
+    cost1: float,
+    cost2: float,
+    oid1: str,
+    oid2: str,
+    src: str,
+    tid: str,
+    live_slv: str,
+    now_f: float,
+    positions: Optional[Dict[str, Dict[str, Any]]] = None,
+    already_debited_cost1: float = 0.0,
+) -> Optional[Dict[str, Any]]:
+    """
+    PCL-138 + PCL-139: Executes immediate `<5s` post-fill `NegRiskAdapter.convertPositions` cash
+    recycling on `R0_39` / `R0_42` (`NO_i + NO_j -> $1.00*q pUSD`, or wallet-inventory-backed
+    `m=3` `NO_i + NO_j + held_NO_k -> $2.00*q pUSD` with only 2 new CLOB legs!) plus passive
+    `0%`-fee `postOnly` maker SELL monetization on the zero-cost `YES_k` freeroll tail tokens.
+    """
+    from src.polymarket_research.riskless_machine_gun_engine import wait_for_erc1155_delivery
+    from src.polymarket_research.riskless_protocol_v2_expansion import _v8_sync_harvester_collateral
+
+    if not bool(meta.get("negrisk_instant_convert_eligible")):
+        return None
+    if s1 != "NO" or s2 != "NO" or not nr1 or not nr2:
+        return None
+    if not callable(getattr(ex, "attempt_negrisk_convert_positions", None)):
+        return None
+
+    nrm_raw = str(
+        meta.get("neg_risk_market_id")
+        or meta.get("negRiskMarketID")
+        or l1.get("neg_risk_market_id")
+        or l1.get("negRiskMarketID")
+        or ""
+    ).strip()
+    nrm_hex = nrm_raw.lower().replace("0x", "")
+    if len(nrm_hex) != 64 or any(c not in "0123456789abcdef" for c in nrm_hex):
+        return None
+    nrm_b2 = str(l2.get("neg_risk_market_id") or l2.get("negRiskMarketID") or "").strip().lower().replace("0x", "")
+    if nrm_b2 and nrm_b2 != nrm_hex:
+        return None
+
+    q_idxs_raw = meta.get("question_indices")
+    q_pair: List[int] = []
+    if isinstance(q_idxs_raw, (list, tuple)) and len(q_idxs_raw) == 2:
+        for qv in q_idxs_raw:
+            if qv is None or isinstance(qv, bool):
+                q_pair = []
+                break
+            try:
+                qi = int(qv)
+                if 0 <= qi < 256:
+                    q_pair.append(qi)
+            except (TypeError, ValueError):
+                q_pair = []
+                break
+    if len(q_pair) != 2:
+        q_pair = []
+        for lg_q in (l1, l2):
+            qv = lg_q.get("question_index")
+            if qv is None or isinstance(qv, bool):
+                q_pair = []
+                break
+            try:
+                qi = int(qv)
+                if 0 <= qi < 256:
+                    q_pair.append(qi)
+            except (TypeError, ValueError):
+                q_pair = []
+                break
+    if len(q_pair) != 2 or q_pair[0] == q_pair[1]:
+        return None
+
+    if abs(float(sh1) - float(sh2)) >= 0.05:
+        return None
+    conv_sh = round(math.floor(min(float(sh1), float(sh2)) * 1e4 + 1e-9) / 1e4, 4)
+    if conv_sh < MIN_ORDER_SHARES - 1e-6:
+        return None
+
+    nr_fee_bips = max(
+        0,
+        int(_sf(meta.get("neg_risk_fee_bips"), 0.0)),
+        int(_sf(l1.get("neg_risk_fee_bips"), 0.0)),
+        int(_sf(l2.get("neg_risk_fee_bips"), 0.0)),
+    )
+    if nr_fee_bips >= 10000:
+        return None
+    n_clean_out = max(2, int(_sf(meta.get("negrisk_clean_outcome_count"), 3.0)))
+
+    # PCL-139 (`R0_42`): Optional wallet-inventory-backed `m=3` upgrade (`0` extra CLOB legs!)
+    held_m3_key: Optional[str] = None
+    held_m3_pos: Optional[Dict[str, Any]] = None
+    held_m3_qidx: Optional[int] = None
+    held_m3_tok: str = ""
+    held_m3_cost_used: float = 0.0
+    if isinstance(positions, dict) and n_clean_out >= 4:
+        for _pk3, _pv3 in list(positions.items()):
+            if not isinstance(_pv3, dict) or _pk3 in (m1, m2):
+                continue
+            if bool(_pv3.get("is_r0_box_leg")) or str(_pv3.get("side") or "").upper() != "NO":
+                continue
+            _p3_nrm = str(_pv3.get("neg_risk_market_id") or "").strip().lower().replace("0x", "")
+            if _p3_nrm != nrm_hex:
+                continue
+            _p3_qi_raw = _pv3.get("question_index")
+            if _p3_qi_raw is None or isinstance(_p3_qi_raw, bool):
+                continue
+            try:
+                _p3_qi = int(_p3_qi_raw)
+            except (TypeError, ValueError):
+                continue
+            if not (0 <= _p3_qi < 256) or _p3_qi in q_pair:
+                continue
+            _p3_sh = _sf(_pv3.get("shares"), 0.0)
+            _p3_tok = str(_pv3.get("token_id") or "").strip()
+            if _p3_sh >= conv_sh - 1e-6 and _p3_tok and _p3_tok not in (tok1, tok2):
+                _p3_tot_cost = _sf(_pv3.get("cost_usd"), _p3_sh * _sf(_pv3.get("entry_px"), 0.5))
+                _p3_used_c = round(_p3_tot_cost * min(1.0, conv_sh / max(1e-6, _p3_sh)), 6)
+                _m3_cash = round(2.0 * conv_sh * (1.0 - nr_fee_bips / 10000.0), 6)
+                if _m3_cash >= round(float(cost1) + float(cost2) + _p3_used_c, 6) + 0.01 - 1e-9:
+                    held_m3_key = _pk3
+                    held_m3_pos = _pv3
+                    held_m3_qidx = _p3_qi
+                    held_m3_tok = _p3_tok
+                    held_m3_cost_used = _p3_used_c
+                    break
+
+    use_m3 = held_m3_pos is not None and held_m3_qidx is not None
+    q_indices_exec = [int(q_pair[0]), int(q_pair[1]), int(held_m3_qidx)] if use_m3 else [int(q_pair[0]), int(q_pair[1])]
+    toks_wait = [tok1, tok2, held_m3_tok] if use_m3 else [tok1, tok2]
+    new_legs_cost = round(float(cost1) + float(cost2), 6)
+    tot_cost = round(new_legs_cost + (held_m3_cost_used if use_m3 else 0.0), 6)
+    conv_mult = float(len(q_indices_exec) - 1)
+    conv_cash_usd = round(conv_mult * conv_sh * (1.0 - nr_fee_bips / 10000.0), 6)
+    if conv_cash_usd < tot_cost + 0.01 - 1e-9:
+        return None
+
+    if not wait_for_erc1155_delivery(ex, toks_wait, conv_sh, timeout_sec=3.5, poll_sec=0.25):
+        logger.info(
+            f"[V14 R0_39 CONVERT DEFERRED] ERC-1155 settlement >3.5s for {m1}+{m2}; holding riskless 2-NO box."
+        )
+        return None
+
+    try:
+        conv_res = ex.attempt_negrisk_convert_positions(
+            f"0x{nrm_hex}",
+            q_indices_exec,
+            conv_sh,
+            prefer_v2_pusd_adapter=True,
+        )
+    except Exception as exc_conv:
+        logger.warning(f"[V14 R0_39 CONVERT ERROR] {m1}+{m2}: {exc_conv}; holding riskless 2-NO box.")
+        return None
+
+    if not (isinstance(conv_res, Mapping) and bool(conv_res.get("success", False))):
+        logger.info(
+            f"[V14 R0_39 CONVERT FALLBACK] {m1}+{m2} err={(conv_res or {}).get('error') if isinstance(conv_res, Mapping) else conv_res}; holding riskless 2-NO box."
+        )
+        return None
+
+    if use_m3 and isinstance(positions, dict) and held_m3_key in positions and isinstance(held_m3_pos, dict):
+        _rem_p3_sh = round(max(0.0, _sf(held_m3_pos.get("shares"), 0.0) - conv_sh), 4)
+        if _rem_p3_sh < 0.05:
+            positions.pop(held_m3_key, None)
+        else:
+            _rem_p3_c = round(max(0.0, _sf(held_m3_pos.get("cost_usd"), 0.0) - held_m3_cost_used), 4)
+            held_m3_pos["shares"] = _rem_p3_sh
+            held_m3_pos["cost_usd"] = _rem_p3_c
+            held_m3_pos["collateral_usd"] = _rem_p3_c
+            held_m3_pos["notional_usd"] = _rem_p3_c
+
+    tx_h = str(conv_res.get("tx_hash") or "")
+    net_pnl_conv = round(conv_cash_usd - tot_cost, 6)
+    debit_legs_cost = round(max(0.0, float(new_legs_cost) - float(already_debited_cost1)), 6)
+    _prev_kc = getattr(harvester, "_last_known_collateral", None)
+    if isinstance(_prev_kc, (int, float)) and not isinstance(_prev_kc, bool) and math.isfinite(float(_prev_kc)):
+        _debited_kc = round(max(0.0, float(_prev_kc) - debit_legs_cost), 6)
+        harvester._last_known_collateral = _debited_kc
+        if hasattr(harvester, "live_bankroll") and not isinstance(getattr(type(harvester), "live_bankroll", None), property):
+            harvester.live_bankroll = _debited_kc
+    _v8_sync_harvester_collateral(
+        harvester,
+        ex,
+        delta_dry_run=conv_cash_usd,
+        pos_cost_usd=debit_legs_cost,
+        entry_debit_synced=True,
+    )
+
+    # PCL-139 / PCL-140 (`R0_42`): Post passive 0%-fee `postOnly` SELL asks on zero-cost free-tail `YES` residuals
+    # and book `$0.00`-cost freeroll records (`is_negrisk_free_tail=True`) so `collect_all_tracked_order_ids()`
+    # shields `tail_oid` from 20s control-plane orphan sweeps and Phase 1 books 100% pure freeroll `pUSD` profit!
+    freeroll_asks_posted = 0
+    free_tails_raw = meta.get("free_tail_yes_tokens")
+    if isinstance(free_tails_raw, (list, tuple)) and free_tails_raw and callable(getattr(ex, "post_maker_exit_order", None)):
+        _ft_pos_map: Optional[Dict[str, Dict[str, Any]]] = (
+            positions
+            if isinstance(positions, dict)
+            else (
+                harvester.__dict__.setdefault("_grad_tourn_open_positions", {})
+                if (harvester is not None and isinstance(getattr(harvester, "__dict__", None), dict))
+                else None
+            )
+        )
+        _used_qset = set(q_indices_exec)
+        for _ft in list(free_tails_raw)[:6]:
+            if freeroll_asks_posted >= 4 or not isinstance(_ft, Mapping):
+                break
+            _ft_tok = str(_ft.get("token_id") or "").strip()
+            _ft_qi = int(_sf(_ft.get("question_index"), -1))
+            _ft_px = round(min(0.95, max(0.015, _sf(_ft.get("ask_px"), 0.0))), 4)
+            if not _ft_tok or _ft_qi in _used_qset or (conv_sh * _ft_px) < 1.02 - 1e-9:
+                continue
+            try:
+                if wait_for_erc1155_delivery(ex, [_ft_tok], conv_sh, timeout_sec=1.2, poll_sec=0.25):
+                    _ft_res = ex.post_maker_exit_order(
+                        token_id=_ft_tok,
+                        price=_ft_px,
+                        size=conv_sh,
+                        side="SELL",
+                        neg_risk=True,
+                    )
+                    if isinstance(_ft_res, Mapping) and (_ft_res.get("orderID") or _ft_res.get("order_id") or _ft_res.get("success")):
+                        freeroll_asks_posted += 1
+                        _ft_oid = str(_ft_res.get("orderID") or _ft_res.get("order_id") or "").strip()
+                        if _ft_oid and isinstance(_ft_pos_map, dict):
+                            _ft_sh_b = round(max(0.05, _sf(_ft_res.get("shares", _ft_res.get("size")), conv_sh)), 4)
+                            _ft_px_b = round(min(0.99, max(0.001, _sf(_ft_res.get("price"), _ft_px))), 4)
+                            _ft_mid_b = str(
+                                _ft.get("market_id")
+                                or (f"{m1}_FT_{_ft_qi}" if _ft_qi >= 0 else f"{m1}_FT_{_ft_tok[:12]}")
+                            ).strip()
+                            _ft_key_b = _ft_mid_b if _ft_mid_b not in _ft_pos_map else f"{_ft_mid_b}#FT_{_ft_tok[:10]}"
+                            _ft_pos_map[_ft_key_b] = {
+                                "slot_id": f"GTRN_NRFT_{_ft_mid_b}_{int(now_f)}",
+                                "status": "POSITION_CONFIRMED",
+                                "market_id": _ft_mid_b,
+                                "condition_id": str(_ft.get("condition_id") or ""),
+                                "neg_risk_market_id": f"0x{nrm_hex}",
+                                "question_index": _ft_qi,
+                                "event_id": str(l1.get("event_id") or meta.get("event_id") or m1),
+                                "cluster_id": str(meta.get("cluster_id") or m1),
+                                "factor_key": str(meta.get("factor_key") or m1),
+                                "macro_factor": f"R0_FREE_TAIL:{tid}",
+                                "macro_direction": "NEUTRAL",
+                                "question": str(_ft.get("question") or l1.get("question") or meta.get("question") or "")[:140],
+                                "source": src,
+                                "track_id": tid,
+                                "live_sleeve": live_slv,
+                                "side": "YES",
+                                "token_id": _ft_tok,
+                                "neg_risk": True,
+                                "is_negrisk_free_tail": True,
+                                "shares": _ft_sh_b,
+                                "gross_entry_shares": _ft_sh_b,
+                                "entry_px": 0.0,
+                                "cost_usd": 0.0,
+                                "raw_notional_usd": 0.0,
+                                "notional_usd": 0.0,
+                                "collateral_usd": 0.0,
+                                "fee_usd": 0.0,
+                                "fee_rate_applied": 0.0,
+                                "fee_exponent_applied": 1.0,
+                                "entry_fee_asset": "USDC",
+                                "entry_fee_cash_usd": 0.0,
+                                "exit_order_id": _ft_oid,
+                                "exit_order_status": "RESTING_TP_MAKER",
+                                "target_exit_price": _ft_px_b,
+                                "tp_posted_ts": now_f,
+                                "tp_reason": "NEGRISK_FREE_TAIL_MAKER_ASK",
+                                "tp_order_shares": _ft_sh_b,
+                                "end_ts": _sf(_ft.get("end_ts"), _sf(l1.get("end_ts"), _sf(meta.get("end_ts"), 0.0))),
+                                "entry_ts": now_f,
+                            }
+            except Exception:
+                pass
+        if freeroll_asks_posted > 0 and isinstance(_ft_pos_map, dict):
+            _cur_qs_ft = (
+                harvester.__dict__.get("_grad_tourn_active_quotes")
+                if (harvester is not None and isinstance(getattr(harvester, "__dict__", None), dict))
+                else None
+            )
+            _sync_graduated_state_mirrors(
+                harvester,
+                _cur_qs_ft if isinstance(_cur_qs_ft, Mapping) else {},
+                _ft_pos_map,
+                now_f,
+            )
+
+    closed_rec = _record_graduated_close(
+        harvester,
+        pos={
+            "slot_id": f"GTRN_R0CONV_{m1}_{m2}_{int(now_f)}",
+            "entry_order_id": oid1,
+            "partner_order_id": oid2,
+            "market_id": m1,
+            "partner_market_id": m2,
+            "condition_id": cid1,
+            "neg_risk_market_id": f"0x{nrm_hex}",
+            "question_indices": q_indices_exec,
+            "event_id": str(l1.get("event_id") or meta.get("event_id") or m1),
+            "cluster_id": str(meta.get("cluster_id") or m1),
+            "factor_key": str(meta.get("factor_key") or m1),
+            "question": str(l1.get("question") or meta.get("question") or "")[:140],
+            "source": src,
+            "track_id": tid,
+            "live_sleeve": live_slv,
+            "side": "NO+NO+NO" if use_m3 else "NO+NO",
+            "shares": conv_sh,
+            "entry_px": round(tot_cost / max(1e-6, conv_sh), 5),
+            "cost_usd": round(tot_cost, 4),
+            "entry_ts": now_f,
+        },
+        exit_reason="NEGRISK_INSTANT_CONVERT_M3" if use_m3 else "NEGRISK_INSTANT_CONVERT_M2",
+        net_pnl_usd=net_pnl_conv,
+        payout_per_share=round(conv_cash_usd / max(1e-6, conv_sh), 6),
+        now_f=now_f,
+    )
+    closed_rec["partner_market_id"] = m2
+    closed_rec["convert_tx_hash"] = tx_h
+    closed_rec["convert_m_legs"] = len(q_indices_exec)
+    closed_rec["freeroll_yes_outcomes"] = max(0, n_clean_out - len(q_indices_exec))
+    closed_rec["freeroll_maker_asks_posted"] = freeroll_asks_posted
+    logger.info(
+        f"[V14 R0_39 INSTANT CONVERT] sleeve={live_slv} m={len(q_indices_exec)} mkts={m1}+{m2} sh={conv_sh:.2f} "
+        f"cost=${tot_cost:.4f} cash=${conv_cash_usd:.4f} pnl=${net_pnl_conv:+.4f} tail_asks={freeroll_asks_posted} tx={tx_h[:18]}"
+    )
+    return {
+        "market_id": m1,
+        "partner_market_id": m2,
+        "sleeve": live_slv,
+        "action": "R0_NEGRISK_INSTANT_CONVERTED",
+        "convert_m_legs": len(q_indices_exec),
+        "shares": conv_sh,
+        "box_cost_usd": round(tot_cost, 4),
+        "converted_cash_usd": round(conv_cash_usd, 4),
+        "net_pnl_usd": round(net_pnl_conv, 4),
+        "tx_hash": tx_h,
+        "freeroll_yes_outcomes": max(0, n_clean_out - len(q_indices_exec)),
+        "freeroll_maker_asks_posted": freeroll_asks_posted,
+    }
+
+
+def _maybe_instant_merge_r0_c1_complete_set_box(
+    harvester: Any,
+    ex: Any,
+    meta: Mapping[str, Any],
+    *,
+    l1: Mapping[str, Any],
+    m1: str,
+    m2: str,
+    cid1: str,
+    cid2: str,
+    tok1: str,
+    tok2: str,
+    s1: str,
+    s2: str,
+    nr1: bool,
+    nr2: bool,
+    sh1: float,
+    sh2: float,
+    cost1: float,
+    cost2: float,
+    oid1: str,
+    oid2: str,
+    src: str,
+    tid: str,
+    live_slv: str,
+    now_f: float,
+    already_debited_cost1: float = 0.0,
+) -> Optional[Dict[str, Any]]:
+    """
+    PCL-139 (`R0_44`): Executes `<5s` post-fill `CTF.mergePositions` (`1 YES + 1 NO -> $1.00 pUSD`)
+    on single-condition hedged LP-reward complete-set boxes (`c1_instant_merge_eligible == True`).
+    Fails closed back to holding the riskless complete set if Relayer defers.
+    """
+    from src.polymarket_research.riskless_machine_gun_engine import wait_for_erc1155_delivery
+    from src.polymarket_research.riskless_protocol_v2_expansion import _v8_sync_harvester_collateral
+
+    if not bool(meta.get("c1_instant_merge_eligible")):
+        return None
+    if not cid1 or cid1 != cid2 or not tok1 or not tok2 or tok1 == tok2 or {s1, s2} != {"YES", "NO"}:
+        return None
+    if not callable(getattr(ex, "merge_complete_set_positions", None)):
+        return None
+    if abs(float(sh1) - float(sh2)) >= 0.05:
+        return None
+    merge_sh = round(math.floor(min(float(sh1), float(sh2)) * 1e4 + 1e-9) / 1e4, 4)
+    if merge_sh < MIN_ORDER_SHARES - 1e-6:
+        return None
+    tot_cost = round(float(cost1) + float(cost2), 6)
+    if merge_sh < tot_cost + 0.005 - 1e-9:
+        return None
+    if not wait_for_erc1155_delivery(ex, [tok1, tok2], merge_sh, timeout_sec=3.5, poll_sec=0.25):
+        return None
+    try:
+        m_res = ex.merge_complete_set_positions(cid1, merge_sh, neg_risk=bool(nr1 or nr2))
+    except Exception as exc_mg:
+        logger.warning(f"[V14 R0_44 MERGE ERROR] {m1} ({cid1[:14]}): {exc_mg}; holding riskless complete set.")
+        return None
+    if not (isinstance(m_res, Mapping) and bool(m_res.get("success") or m_res.get("merged"))):
+        return None
+    merged_cash = round(_sf(m_res.get("merged_pairs"), merge_sh), 6)
+    if merged_cash <= 0.0:
+        return None
+    tx_h = str(m_res.get("tx_hash") or "")
+    net_pnl = round(merged_cash - tot_cost, 6)
+    debit_tot_cost = round(max(0.0, float(tot_cost) - float(already_debited_cost1)), 6)
+    _prev_kc = getattr(harvester, "_last_known_collateral", None)
+    if isinstance(_prev_kc, (int, float)) and not isinstance(_prev_kc, bool) and math.isfinite(float(_prev_kc)):
+        _deb_kc = round(max(0.0, float(_prev_kc) - debit_tot_cost), 6)
+        harvester._last_known_collateral = _deb_kc
+        if hasattr(harvester, "live_bankroll") and not isinstance(getattr(type(harvester), "live_bankroll", None), property):
+            harvester.live_bankroll = _deb_kc
+    _v8_sync_harvester_collateral(
+        harvester,
+        ex,
+        delta_dry_run=merged_cash,
+        pos_cost_usd=debit_tot_cost,
+        entry_debit_synced=True,
+    )
+    closed_rec = _record_graduated_close(
+        harvester,
+        pos={
+            "slot_id": f"GTRN_R0MERGE_{m1}_{int(now_f)}",
+            "entry_order_id": oid1,
+            "partner_order_id": oid2,
+            "market_id": m1,
+            "partner_market_id": m2,
+            "condition_id": cid1,
+            "event_id": str(l1.get("event_id") or meta.get("event_id") or m1),
+            "cluster_id": str(meta.get("cluster_id") or m1),
+            "factor_key": str(meta.get("factor_key") or m1),
+            "question": str(l1.get("question") or meta.get("question") or "")[:140],
+            "source": src,
+            "track_id": tid,
+            "live_sleeve": live_slv,
+            "side": "YES+NO",
+            "shares": merge_sh,
+            "entry_px": round(tot_cost / max(1e-6, merge_sh), 5),
+            "cost_usd": round(tot_cost, 4),
+            "entry_ts": now_f,
+        },
+        exit_reason="C1_REWARD_SHIELD_INSTANT_MERGE",
+        net_pnl_usd=net_pnl,
+        payout_per_share=1.0,
+        now_f=now_f,
+    )
+    closed_rec["merge_tx_hash"] = tx_h
+    logger.info(
+        f"[V14 R0_44 INSTANT MERGE] sleeve={live_slv} mkt={m1} sh={merge_sh:.2f} "
+        f"cost=${tot_cost:.4f} cash=${merged_cash:.4f} pnl=${net_pnl:+.4f} tx={tx_h[:18]}"
+    )
+    return {
+        "market_id": m1,
+        "partner_market_id": m2,
+        "sleeve": live_slv,
+        "action": "R0_C1_COMPLETE_SET_INSTANT_MERGED",
+        "shares": merge_sh,
+        "box_cost_usd": round(tot_cost, 4),
+        "merged_cash_usd": round(merged_cash, 4),
+        "net_pnl_usd": round(net_pnl, 4),
+        "tx_hash": tx_h,
+    }
+
+
+def _complete_r0_maker_anchor_fill(
+    harvester: Any,
+    ex: Any,
+    *,
+    qr: Mapping[str, Any],
+    oid: str,
+    fill_sh: float,
+    fill_px: float,
+    positions: Dict[str, Dict[str, Any]],
+    get_norm_book_fn: Any,
+    now_f: float,
+    meta_fetcher: Any = None,
+) -> Dict[str, Any]:
+    """
+    Overhaul M3: Completes Leg 2 FOK hedge immediately upon `R0_MAKER_ANCHOR_BOX` Leg 1 fill (`MATCHED`),
+    linking both legs under `r0_box_id` or unwinding Leg 1 cleanly if Leg 2 hedge fails.
+    """
+    from src.polymarket_research.riskless_protocol_v2_expansion import _v8_sync_harvester_collateral
+
+    legs = qr.get("legs") if isinstance(qr.get("legs"), list) else []
+    l1 = legs[0] if len(legs) >= 1 and isinstance(legs[0], Mapping) else {}
+    l2 = qr.get("hedge_leg") if isinstance(qr.get("hedge_leg"), Mapping) else (legs[1] if len(legs) >= 2 and isinstance(legs[1], Mapping) else {})
+    m1 = str(qr.get("market_id") or l1.get("market_id") or "").strip()
+    m2 = str(l2.get("market_id") or qr.get("hedge_market_id") or "").strip()
+    cid1 = str(qr.get("condition_id") or l1.get("condition_id") or "").strip()
+    cid2 = str(l2.get("condition_id") or "").strip()
+    tok1 = str(qr.get("token_id") or l1.get("token_id") or "").strip()
+    tok2 = str(l2.get("token_id") or qr.get("hedge_token_id") or "").strip()
+    s1 = str(qr.get("side") or l1.get("side") or "YES").upper()
+    s2 = str(l2.get("side") or qr.get("hedge_side") or "NO").upper()
+    nr1 = bool(qr.get("neg_risk", l1.get("neg_risk", False)))
+    nr2 = bool(l2.get("neg_risk", False))
+    src = str(qr.get("source") or "BARBELL")
+    tid = str(qr.get("track_id") or "")
+    live_slv = str(qr.get("live_sleeve") or "")
+    raw_not1 = round(fill_sh * fill_px, 4)
+    ord_ver1, fee_u1, efa1, ef_cash1, cost1 = _resolve_maker_fill_fee_fields(
+        ex, oid, tok1, raw_not1, fill_px=fill_px, fill_shares=fill_sh
+    )
+    fr2 = _sf(l2.get("fee_rate"), 0.0)
+    fe2 = _sf(l2.get("fee_exponent"), 1.0)
+    max_box = min(0.992, _sf(qr.get("max_box_cost_net"), 0.990))
+
+    bk2, st2 = (
+        _resolve_prefer_live_r0_book(
+            harvester, ex, tok2, get_norm_book_fn, l2.get("_override_book"), now_f=now_f, require_fresh_rest=True
+        )
+        if tok2
+        else (None, True)
+    )
+    ask2 = float(bk2.best_ask) if (not st2 and bk2 is not None and bk2.best_ask is not None) else 0.0
+    eff2 = compute_r0_buy_eff_px(ask2, fee_rate=fr2, fee_exponent=fe2)[0] if ask2 > 0.0 else 1.0
+    r_lb = None
+    if m2 and tok2 and ask2 > 0.0 and (fill_px + eff2) <= max_box + 1e-9:
+        gross2 = math.ceil((fill_sh * (eff2 / max(1e-4, ask2))) * 100.0) / 100.0
+        _tk2_r0 = max(0.0001, _sf(getattr(bk2, "tick_size", None), 0.01)) if bk2 is not None else 0.01
+        _propagate_graduated_order_version_and_prewarm(
+            ex, tok2, l2, harvester=harvester, market_id=m2,
+            tick_size=_tk2_r0, neg_risk=nr2, condition_id=cid2,
+            fee_rate=fr2 if fr2 > 0.0 else None, fee_exponent=fe2,
+            meta_fetcher=meta_fetcher, now_ts=now_f,
+        )
+        r_lb = ex.execute_snipe_order(
+            trade_id=f"GTRN_R0MK_H_{m2}_{int(now_f)}", token_id=tok2, target_token=s2,
+            notional_usd=round(gross2 * ask2, 4), target_price=ask2, side="BUY", market_id=m2,
+            condition_id=cid2, neg_risk=nr2, max_ticket_cap=max(2.50, round(gross2 * ask2 + 1.0, 2)),
+            min_price_floor=0.02, max_price_ceiling=0.99, allow_partial_fak=False, sleeve_source=live_slv,
+        )
+    if r_lb is not None and getattr(r_lb, "success", False):
+        oid2 = str(getattr(r_lb, "order_id", "") or "")
+        _record_cp_closed_oid(harvester, oid2, now_f)
+        cost2 = round(_sf(getattr(r_lb, "notional_usd", fill_sh * ask2)) + max(0.0, _sf(getattr(r_lb, "fee_usd", 0.0))), 4)
+        sh2 = round(_sf(getattr(r_lb, "size", fill_sh), fill_sh), 4)
+        conv_act_mk = _maybe_instant_convert_r0_negrisk_2no_box(
+            harvester, ex, qr,
+            l1=l1, l2=l2, m1=m1, m2=m2, cid1=cid1, tok1=tok1, tok2=tok2,
+            s1=s1, s2=s2, nr1=nr1, nr2=nr2, sh1=fill_sh, sh2=sh2,
+            cost1=cost1, cost2=cost2, oid1=oid, oid2=oid2,
+            src=src, tid=tid, live_slv=live_slv, now_f=now_f,
+            positions=positions,
+        )
+        if conv_act_mk is not None:
+            return conv_act_mk
+        merge_act_mk = _maybe_instant_merge_r0_c1_complete_set_box(
+            harvester, ex, qr,
+            l1=l1, m1=m1, m2=m2, cid1=cid1, cid2=cid2, tok1=tok1, tok2=tok2,
+            s1=s1, s2=s2, nr1=nr1, nr2=nr2, sh1=fill_sh, sh2=sh2,
+            cost1=cost1, cost2=cost2, oid1=oid, oid2=oid2,
+            src=src, tid=tid, live_slv=live_slv, now_f=now_f,
+        )
+        if merge_act_mk is not None:
+            return merge_act_mk
+        box_id = f"GTRN_R0MKBX_{m1}_{m2}_{int(now_f)}"
+        pos_key_b = m2 if m2 != m1 else f"{m2}#{s2}"
+        positions[m1] = {
+            "slot_id": f"{box_id}_A", "r0_box_id": box_id, "is_r0_box_leg": True, "r0_partner_market_id": pos_key_b,
+            "entry_order_id": oid, "market_id": m1, "condition_id": cid1,
+            "event_id": str(l1.get("event_id") or qr.get("event_id") or m1),
+            "cluster_id": str(qr.get("cluster_id") or m1), "factor_key": str(qr.get("factor_key") or m1),
+            "question": str(l1.get("question") or qr.get("question") or "")[:140],
+            "source": src, "track_id": tid, "live_sleeve": live_slv, "side": s1, "token_id": tok1,
+            "neg_risk": nr1, "shares": fill_sh, "gross_entry_shares": fill_sh,
+            "entry_px": fill_px, "cost_usd": cost1, "collateral_usd": cost1, "notional_usd": cost1,
+            "fee_usd": fee_u1, "fee_rate_applied": 0.0, "fee_exponent_applied": 1.0,
+            "entry_fee_asset": efa1, "entry_fee_cash_usd": ef_cash1, "order_version": ord_ver1,
+            "end_ts": _sf(l1.get("end_ts"), _sf(qr.get("end_ts"), 0.0)), "entry_ts": now_f,
+        }
+        positions[pos_key_b] = {
+            "slot_id": f"{box_id}_B", "r0_box_id": box_id, "is_r0_box_leg": True, "r0_partner_market_id": m1,
+            "entry_order_id": oid2, "market_id": m2, "condition_id": cid2,
+            "event_id": str(l2.get("event_id") or qr.get("event_id") or m2),
+            "cluster_id": str(qr.get("cluster_id") or m2), "factor_key": str(qr.get("factor_key") or m2),
+            "question": str(l2.get("question") or qr.get("question") or "")[:140],
+            "source": src, "track_id": tid, "live_sleeve": live_slv, "side": s2, "token_id": tok2,
+            "neg_risk": nr2, "shares": sh2, "gross_entry_shares": sh2,
+            "entry_px": round(cost2 / max(1e-6, sh2), 5), "cost_usd": cost2, "collateral_usd": cost2, "notional_usd": cost2,
+            "fee_rate_applied": fr2, "fee_exponent_applied": fe2,
+            "end_ts": _sf(l2.get("end_ts"), _sf(qr.get("end_ts"), 0.0)), "entry_ts": now_f,
+        }
+        _v8_sync_harvester_collateral(harvester, ex, delta_dry_run=-(cost1 + cost2))
+        return {
+            "market_id": m1, "partner_market_id": m2, "sleeve": live_slv,
+            "action": "R0_MAKER_ANCHOR_BOX_OPENED", "shares": fill_sh, "box_cost_usd": round(cost1 + cost2, 4),
+        }
+
+    # Hedge failed or box cost blew out -> immediately unwind Leg 1 using live book + bounded Stage-2 retry!
+    bk1, st1 = _resolve_prefer_live_r0_book(
+        harvester, ex, tok1, get_norm_book_fn, qr.get("_override_book"), now_f=now_f, require_fresh_rest=True
+    )
+    unw_bid = float(bk1.best_bid) if (not st1 and bk1 is not None and bk1.best_bid is not None) else max(0.01, fill_px - 0.02)
+    _tk1_u = max(0.0001, _sf(getattr(bk1, "tick_size", None), 0.01)) if bk1 is not None else 0.01
+    _propagate_graduated_order_version_and_prewarm(
+        ex, tok1, qr, harvester=harvester, market_id=m1,
+        tick_size=_tk1_u, neg_risk=nr1, condition_id=cid1,
+        fee_rate=None, fee_exponent=1.0, meta_fetcher=meta_fetcher, now_ts=now_f,
+    )
+    _unw_out = _unwind_r0_leg1_bounded_retry(
+        harvester,
+        ex,
+        tok1=tok1,
+        fill_sh=fill_sh,
+        fill_px=fill_px,
+        nr1=nr1,
+        unw_bid_init=unw_bid,
+        get_norm_book_fn=get_norm_book_fn,
+        override_book=qr.get("_override_book"),
+        now_f=now_f,
+        log_tag="[V14 R0 MAKER ANCHOR UNWIND]",
+        market_id=m1,
+    )
+    unw_sh = float(_unw_out["unw_sh"])
+    unw_proc = float(_unw_out["unw_proc"])
+    unw_bid = float(_unw_out["last_bid"])
+    rem_sh = round(max(0.0, fill_sh - unw_sh), 4)
+    if rem_sh < 0.05:
+        _pnl_u = round(unw_proc - cost1, 6)
+        _v8_sync_harvester_collateral(harvester, ex, delta_dry_run=_pnl_u)
+        _record_graduated_close(
+            harvester,
+            pos={"slot_id": f"GTRN_R0MKU_{m1}_{int(now_f)}", "market_id": m1, "condition_id": cid1, "event_id": str(qr.get("event_id") or m1), "question": str(qr.get("question") or ""), "source": src, "track_id": tid, "live_sleeve": live_slv, "side": s1, "shares": fill_sh, "entry_px": fill_px, "cost_usd": cost1, "entry_ts": now_f},
+            exit_reason="R0_BOX_LEG1_UNWOUND", net_pnl_usd=_pnl_u, payout_per_share=unw_bid, now_f=now_f,
+        )
+        return {"market_id": m1, "sleeve": live_slv, "action": "R0_BOX_LEG1_UNWOUND", "net_pnl_usd": round(_pnl_u, 4)}
+    rem_frac = min(1.0, rem_sh / max(1e-6, fill_sh))
+    rem_cost = round(cost1 * rem_frac, 4)
+    if unw_sh >= 0.05:
+        _part_cost_u = round(max(0.0, cost1 - rem_cost), 4)
+        _record_graduated_close(
+            harvester,
+            pos={"slot_id": f"GTRN_R0MKUP_{m1}_{int(now_f)}", "market_id": m1, "condition_id": cid1, "event_id": str(qr.get("event_id") or m1), "question": str(qr.get("question") or ""), "source": src, "track_id": tid, "live_sleeve": live_slv, "side": s1, "shares": unw_sh, "entry_px": fill_px, "cost_usd": _part_cost_u, "entry_ts": now_f},
+            exit_reason="R0_BOX_LEG1_UNWOUND_PARTIAL",
+            net_pnl_usd=round(unw_proc - _part_cost_u, 6),
+            payout_per_share=round(unw_proc / max(1e-6, unw_sh), 4),
+            now_f=now_f,
+        )
+    _l2_clean = {k: v for k, v in dict(l2).items() if k != "_override_book"} if isinstance(l2, Mapping) else {}
+    _res_rec: Dict[str, Any] = {
+        "slot_id": f"GTRN_R0MKRES_{m1}_{int(now_f)}", "entry_order_id": oid,
+        "market_id": m1, "condition_id": cid1, "event_id": str(qr.get("event_id") or m1),
+        "cluster_id": str(qr.get("cluster_id") or m1), "factor_key": str(qr.get("factor_key") or m1),
+        "question": str(qr.get("question") or "")[:140], "source": src, "track_id": tid,
+        "live_sleeve": live_slv, "side": s1, "token_id": tok1, "neg_risk": nr1,
+        "shares": rem_sh, "gross_entry_shares": rem_sh, "entry_px": round(rem_cost / max(1e-6, rem_sh), 5),
+        "cost_usd": rem_cost, "collateral_usd": rem_cost, "notional_usd": rem_cost,
+        "hold_to_maturity_lock": False, "unhedged_residual_recovery_required": True,
+        "residual_retry_after_ts": now_f + 5.0,
+        "hedge_market_id": m2, "hedge_token_id": tok2, "hedge_side": s2, "hedge_neg_risk": nr2,
+        "hedge_fee_rate": fr2, "hedge_fee_exponent": fe2, "max_box_cost_net": max_box,
+        "hedge_leg": _l2_clean,
+        "negrisk_instant_convert_eligible": bool(qr.get("negrisk_instant_convert_eligible", False)),
+        "c1_instant_merge_eligible": bool(qr.get("c1_instant_merge_eligible", False)),
+        "neg_risk_market_id": str(qr.get("neg_risk_market_id") or ""),
+        "question_indices": list(qr.get("question_indices")) if isinstance(qr.get("question_indices"), (list, tuple)) else None,
+        "neg_risk_fee_bips": int(_sf(qr.get("neg_risk_fee_bips"), 0.0)),
+        "negrisk_clean_outcome_count": int(_sf(qr.get("negrisk_clean_outcome_count"), 3.0)),
+        "end_ts": _sf(qr.get("end_ts"), 0.0), "entry_ts": now_f,
+    }
+    if _unw_out["outcome_unknown"]:
+        _res_rec["exit_order_status"] = "R0_RESIDUAL_DELAYED_PENDING"
+        _res_rec["residual_unwind_unknown"] = True
+        if _unw_out["unk_oid"]:
+            _res_rec["exit_order_id"] = _unw_out["unk_oid"]
+        if _unw_out["unk_rid"]:
+            _res_rec["exit_reservation_id"] = _unw_out["unk_rid"]
+        _res_rec["exit_submitted_ts"] = now_f
+    positions[m1] = _res_rec
+    _v8_sync_harvester_collateral(harvester, ex, delta_dry_run=-(cost1 - unw_proc))
+    return {"market_id": m1, "sleeve": live_slv, "action": "R0_BOX_LEG1_RESIDUAL_TRACKED", "shares": rem_sh}
+
+
+def _execute_graduated_r0_box(
+    harvester: Any,
+    ex: Any,
+    sig: Mapping[str, Any],
+    *,
+    quotes: Dict[str, Dict[str, Any]],
+    positions: Dict[str, Dict[str, Any]],
+    seen_sigs: Dict[str, float],
+    get_norm_book_fn: Any,
+    v8_cfg: Mapping[str, Any],
+    now_f: float,
+    nav_f: float,
+    eng_used: float,
+    eng_cap_usd: float,
+    track_nav_pct: float,
+    tid: str,
+    live_slv: str,
+    src: str,
+    sig_id: str,
+    sig_end_ts: float,
+    cp_gt: Any = None,
+    meta_fetcher: Any = None,
+    ev_headroom: Optional[float] = None,
+    preempt_actions: Optional[List[Dict[str, Any]]] = None,
+) -> Tuple[bool, float, int, Optional[Dict[str, Any]]]:
+    """
+    Overhaul M3 + PCL-140: Unified 2-leg `R0_*` live bridge handling BOTH:
+      - `R0_TAKER_BOX`: requires L2 ask depth >= 2.25x shares on both legs + `eff <= 0.985` (or 0.990 if 0% fee), paired FOK.
+      - `R0_MAKER_ANCHOR_BOX`: posts `0%`-fee `POST_ONLY_MAKER` Leg 1 with `ttl=300..600s` (+1 tick FIFO step-in / L1 wall guard) and triggers Leg 2 FOK on fill.
+    Preserves D-007 `<$500` >=3-leg quarantine (`R0_MULTILEG_SUB500_QUARANTINE`).
+    """
+    from src.polymarket_research.riskless_protocol_v2_expansion import (
+        _v8_save_harvester_state_safe,
+        _v8_sync_harvester_collateral,
+    )
+    from src.polymarket_research.stage_c_zero_loss_velocity import (
+        _extract_harvester_live_spot_by_asset,
+        resolve_non_r0_macro_factor_direction,
+    )
+    from src.polymarket_research.v8_profit_maximization_engines import check_v8_market_safety_guard
+
+    r0_legs_sig = sig.get("legs") if isinstance(sig.get("legs"), list) else []
+    n_r0_legs = len(r0_legs_sig)
+    mid = str(sig.get("market_id") or "")
+    if n_r0_legs >= 3 and nav_f < 500.0 - 1e-6:
+        return False, 0.0, 0, {"market_id": mid, "sleeve": live_slv, "action": "R0_MULTILEG_SUB500_QUARANTINE", "n_legs": n_r0_legs}
+    r0_mode = str(sig.get("r0_execution_mode") or sig.get("execution_mode") or "").upper()
+    if n_r0_legs != 2 or r0_mode not in ("R0_TAKER_BOX", "R0_MAKER_ANCHOR_BOX"):
+        return False, 0.0, 0, None
+    if eng_used >= eng_cap_usd - MIN_ORDER_NOTIONAL_USD:
+        return False, 0.0, 0, None
+    la, lb = r0_legs_sig[0], r0_legs_sig[1]
+    if not isinstance(la, Mapping) or not isinstance(lb, Mapping):
+        return False, 0.0, 0, None
+    mid_a, mid_b = str(la.get("market_id") or "").strip(), str(lb.get("market_id") or "").strip()
+    cid_a, cid_b = str(la.get("condition_id") or "").strip(), str(lb.get("condition_id") or "").strip()
+    tok_a, tok_b = str(la.get("token_id") or "").strip(), str(lb.get("token_id") or "").strip()
+    side_a, side_b = str(la.get("side") or "YES").upper(), str(lb.get("side") or "NO").upper()
+    _same_cond_c1_ok = bool(
+        sig.get("c1_instant_merge_eligible")
+        and mid_a
+        and mid_a == mid_b
+        and cid_a
+        and cid_a == cid_b
+        and tok_a
+        and tok_b
+        and tok_a != tok_b
+        and {side_a, side_b} == {"YES", "NO"}
+    )
+    if (
+        not mid_a or not mid_b or (mid_a == mid_b and not _same_cond_c1_ok)
+        or mid_a in FROZEN_KMIA_MARKET_IDS or mid_b in FROZEN_KMIA_MARKET_IDS
+        or mid_a in positions or mid_b in positions or f"{mid_a}#YES" in positions or f"{mid_a}#NO" in positions
+        or mid_a in quotes or mid_b in quotes
+        or not tok_a or not tok_b or tok_a == tok_b
+    ):
+        return False, 0.0, 0, None
+    ok_ab, _ = check_v8_market_safety_guard(
+        market_ids=(mid_a, mid_b),
+        uma_statuses=(str(la.get("uma_status") or sig.get("uma_status") or ""), str(lb.get("uma_status") or "")),
+    )
+    if not ok_ab:
+        return False, 0.0, 0, None
+    _req_fresh_r0 = bool(not getattr(harvester, "dry_run", True) and getattr(ex, "is_authenticated", False))
+    bk_la, st_la = _resolve_prefer_live_r0_book(
+        harvester,
+        ex,
+        tok_a,
+        get_norm_book_fn,
+        la.get("_override_book") or sig.get("_override_leg_a_book"),
+        now_f=now_f,
+        require_fresh_rest=_req_fresh_r0,
+    )
+    bk_lb, st_lb = _resolve_prefer_live_r0_book(
+        harvester,
+        ex,
+        tok_b,
+        get_norm_book_fn,
+        lb.get("_override_book") or sig.get("_override_leg_b_book"),
+        now_f=now_f,
+        require_fresh_rest=_req_fresh_r0,
+    )
+    if st_la or st_lb or bk_la is None or bk_lb is None or bk_la.best_ask is None or bk_lb.best_ask is None:
+        return False, 0.0, 0, None
+
+    ask_a, ask_b = float(bk_la.best_ask), float(bk_lb.best_ask)
+    fr_a, fe_a = _sf(la.get("fee_rate"), 0.0), _sf(la.get("fee_exponent"), 1.0)
+    fr_b, fe_b = _sf(lb.get("fee_rate"), 0.0), _sf(lb.get("fee_exponent"), 1.0)
+    _r0_live_fee = not bool(getattr(harvester, "dry_run", True)) and not bool(getattr(ex, "dry_run", False))
+    if _r0_live_fee and callable(getattr(ex, "get_market_fee_params", None)):
+        try:
+            _fpa = ex.get_market_fee_params(cid_a or mid_a, tok_a)
+            _fpb = ex.get_market_fee_params(cid_b or mid_b, tok_b)
+            if isinstance(_fpa, (tuple, list)) and len(_fpa) >= 2 and isinstance(_fpb, (tuple, list)) and len(_fpb) >= 2:
+                _ra, _ea = _sf(_fpa[0], -1.0), _sf(_fpa[1], fe_a)
+                _rb, _eb = _sf(_fpb[0], -1.0), _sf(_fpb[1], fe_b)
+                if _ra < 0.0 or _rb < 0.0:
+                    return False, 0.0, 0, None
+                if _ra > fr_a:
+                    fr_a, fe_a = _ra, (_ea if _ea > 0.0 else fe_a)
+                if _rb > fr_b:
+                    fr_b, fe_b = _rb, (_eb if _eb > 0.0 else fe_b)
+            else:
+                return False, 0.0, 0, None
+        except Exception:
+            return False, 0.0, 0, None
+    elif callable(getattr(ex, "peek_cached_fee_params", None)):
+        try:
+            _ca = ex.peek_cached_fee_params(cid_a or mid_a, tok_a)
+            _cb = ex.peek_cached_fee_params(cid_b or mid_b, tok_b)
+            if isinstance(_ca, (tuple, list)) and len(_ca) >= 2 and _sf(_ca[0], 0.0) > fr_a:
+                fr_a, fe_a = _sf(_ca[0], fr_a), (_sf(_ca[1], fe_a) if _sf(_ca[1], 0.0) > 0.0 else fe_a)
+            if isinstance(_cb, (tuple, list)) and len(_cb) >= 2 and _sf(_cb[0], 0.0) > fr_b:
+                fr_b, fe_b = _sf(_cb[0], fr_b), (_sf(_cb[1], fe_b) if _sf(_cb[1], 0.0) > 0.0 else fe_b)
+        except Exception:
+            pass
+
+    free_collat_r0 = _sf(getattr(harvester, "live_bankroll", None), nav_f)
+    if cp_gt is not None and not bool(getattr(harvester, "dry_run", False)):
+        _sync_graduated_state_mirrors(harvester, quotes, positions, now_f)
+        try:
+            cp_fc_r0 = cp_gt.available_free_collateral_usd(for_engine="R0_PURE", rb_cfg=v8_cfg)
+        except TypeError:
+            cp_fc_r0 = cp_gt.available_free_collateral_usd(for_engine="R0_PURE")
+        if cp_fc_r0 is not None:
+            free_collat_r0 = min(free_collat_r0, max(0.0, float(cp_fc_r0)))
+    else:
+        _r0_q_committed = sum(
+            _sf(q.get("reserved_usd", q.get("notional_usd")), 0.0)
+            for q in quotes.values()
+            if isinstance(q, Mapping) and str(q.get("r0_execution_mode") or "").upper() == "R0_MAKER_ANCHOR_BOX"
+        )
+        free_collat_r0 = max(0.0, free_collat_r0 - _r0_q_committed)
+
+    _ev_id_r0_cap = str(la.get("event_id") or sig.get("event_id") or mid_a).strip()
+    _same_ev_r0_committed = sum(
+        _sf(q.get("reserved_usd", q.get("notional_usd")), 0.0)
+        for q in quotes.values()
+        if isinstance(q, Mapping)
+        and str(q.get("track_id") or "") in R0_TOURNAMENT_TRACK_SET
+        and str(q.get("event_id") or "").strip() == _ev_id_r0_cap
+    ) + sum(
+        _sf(p.get("cost_usd"), 0.0)
+        for p in positions.values()
+        if isinstance(p, Mapping)
+        and str(p.get("track_id") or "") in R0_TOURNAMENT_TRACK_SET
+        and str(p.get("event_id") or "").strip() == _ev_id_r0_cap
+    )
+    _ev_rem_r0_cap = max(0.0, (nav_f * track_nav_pct) - _same_ev_r0_committed)
+    if (
+        ev_headroom is not None
+        and not isinstance(ev_headroom, bool)
+        and isinstance(ev_headroom, (int, float))
+        and math.isfinite(float(ev_headroom))
+    ):
+        _ev_rem_r0_cap = min(_ev_rem_r0_cap, max(0.0, float(ev_headroom)))
+    if _ev_rem_r0_cap < MIN_ORDER_NOTIONAL_USD:
+        return False, 0.0, 0, None
+
+    # PCL-139 + PCL-140: Preempt lowest-edge resting non-R0 Barbell maker quotes via `_cancel_order_safe`
+    # + race-fill booking into `positions` so a race-filled preempted quote is NEVER popped unbooked!
+    _target_r0_clip = min(_ev_rem_r0_cap, max(0.0, eng_cap_usd - eng_used))
+    if (
+        _target_r0_clip >= MIN_ORDER_NOTIONAL_USD
+        and (free_collat_r0 * 0.96) < (_target_r0_clip - 0.25)
+        and (r0_mode == "R0_TAKER_BOX" or _sf(sig.get("edge_bps"), 0.0) >= 140.0)
+        and callable(getattr(ex, "cancel_order", None))
+    ):
+        _non_r0_qs = sorted(
+            [
+                (_sf(q.get("edge_bps"), 0.0), str(qk), q)
+                for qk, q in list(quotes.items())
+                if isinstance(q, dict)
+                and str(q.get("track_id") or "") not in R0_TOURNAMENT_TRACK_SET
+                and str(q.get("r0_execution_mode") or "").upper() != "R0_MAKER_ANCHOR_BOX"
+                and str(q.get("order_id") or "")
+            ],
+            key=lambda x: x[0],
+        )
+        _preempted_any_non_r0 = False
+        _preempt_race_filled_any = False
+        for _qe, _qk_p, _qrec_p in _non_r0_qs:
+            if (free_collat_r0 * 0.96) >= _target_r0_clip:
+                break
+            try:
+                _oid_pre = str(_qrec_p["order_id"])
+                _vtok_pre = str(_qrec_p.get("token_id") or "")
+                _vpx_pre = _sf(_qrec_p.get("limit_px"), 0.50)
+                _v_orig_sh_pre = _sf(_qrec_p.get("shares"), 0.0)
+                _ok_pre, _mc_pre = _cancel_order_safe(
+                    ex, _oid_pre, harvester=harvester, token_id=_vtok_pre, fallback_px=_vpx_pre, side="BUY"
+                )
+                if _ok_pre or (_v_orig_sh_pre > 0.0 and _mc_pre >= _v_orig_sh_pre - 0.05):
+                    _freed_u = max(0.0, _sf(_qrec_p.get("reserved_usd", _qrec_p.get("notional_usd")), 0.0))
+                    quotes.pop(_qk_p, None)
+                    _record_cp_closed_oid(harvester, _oid_pre, now_f)
+                    _preempted_any_non_r0 = True
+                    if _mc_pre >= 0.05:
+                        _preempt_race_filled_any = True
+                        _vsh_pre = round(_mc_pre, 4)
+                        if bool(_qrec_p.get("delta_neutral_pair")) and _vsh_pre >= MIN_ORDER_SHARES:
+                            _, _dn_cost_p, _dn_act_pre = _complete_delta_neutral_pair_fill(
+                                harvester,
+                                ex,
+                                qr=_qrec_p,
+                                oid=_oid_pre,
+                                fill_sh=_vsh_pre,
+                                fill_px=_vpx_pre,
+                                positions=positions,
+                                get_norm_book_fn=get_norm_book_fn,
+                                now_f=now_f,
+                                meta_fetcher=meta_fetcher,
+                            )
+                            free_collat_r0 = max(0.0, free_collat_r0 + max(0.0, _freed_u - max(0.0, _dn_cost_p)))
+                            if isinstance(preempt_actions, list) and _dn_act_pre is not None:
+                                preempt_actions.append(_dn_act_pre)
+                        else:
+                            _vraw_pre = round(_vsh_pre * _vpx_pre, 4)
+                            _vov_p, _vfu_p, _vefa_p, _vefc_p, _vcost_p = _resolve_maker_fill_fee_fields(
+                                ex, _oid_pre, _vtok_pre, _vraw_pre, fill_px=_vpx_pre, fill_shares=_vsh_pre
+                            )
+                            _vmf_p, _vmd_p = resolve_non_r0_macro_factor_direction(
+                                _qrec_p,
+                                fallback_id=_qk_p,
+                                spot_by_asset=_extract_harvester_live_spot_by_asset(harvester, now_ts=now_f),
+                            )
+                            _vsrc_p = str(_qrec_p.get("source") or "BARBELL")
+                            positions[_qk_p] = {
+                                "slot_id": f"GTRN_{_qk_p}_{int(now_f)}",
+                                "entry_order_id": _oid_pre,
+                                "market_id": _qk_p,
+                                "condition_id": str(_qrec_p.get("condition_id") or ""),
+                                "event_id": str(_qrec_p.get("event_id") or _qk_p),
+                                "cluster_id": str(_qrec_p.get("cluster_id") or _qk_p),
+                                "factor_key": str(_qrec_p.get("factor_key") or f"{_vsrc_p}:{_qk_p}"),
+                                "macro_factor": _vmf_p,
+                                "macro_direction": _vmd_p,
+                                "question": str(_qrec_p.get("question") or ""),
+                                "source": _vsrc_p,
+                                "track_id": str(_qrec_p.get("track_id") or ""),
+                                "live_sleeve": str(_qrec_p.get("live_sleeve") or ""),
+                                "side": str(_qrec_p.get("side") or "YES"),
+                                "token_id": _vtok_pre,
+                                "neg_risk": bool(_qrec_p.get("neg_risk", False)),
+                                "shares": _vsh_pre,
+                                "gross_entry_shares": _vsh_pre,
+                                "orig_entry_shares": _vsh_pre,
+                                **({"sub_min_entry_partial": True} if 0.0 < _vsh_pre < (MIN_ORDER_SHARES - 1e-9) else {}),
+                                "entry_px": _vpx_pre,
+                                "p_side_model": round(_sf(_qrec_p.get("p_side_model"), 0.0), 6),
+                                "raw_notional_usd": _vraw_pre,
+                                "notional_usd": _vraw_pre,
+                                "cost_usd": _vcost_p,
+                                "collateral_usd": _vcost_p,
+                                "fee_usd": _vfu_p,
+                                "fee_rate_applied": 0.0,
+                                "fee_exponent_applied": 1.0,
+                                "entry_fee_asset": _vefa_p,
+                                "entry_fee_cash_usd": _vefc_p,
+                                "order_version": _vov_p,
+                                "end_ts": _sf(_qrec_p.get("end_ts"), 0.0),
+                                "entry_ts": now_f,
+                            }
+                            _copy_asset_strike_fields(positions[_qk_p], _qrec_p)
+                            _v8_sync_harvester_collateral(harvester, ex, delta_dry_run=-_vcost_p)
+                            free_collat_r0 = max(0.0, free_collat_r0 + max(0.0, _freed_u - _vcost_p))
+                            if isinstance(preempt_actions, list):
+                                preempt_actions.append({
+                                    "market_id": _qk_p,
+                                    "sleeve": _qrec_p.get("live_sleeve"),
+                                    "action": "MAKER_RACE_FILLED",
+                                    "shares": _vsh_pre,
+                                })
+                    else:
+                        free_collat_r0 += _freed_u
+            except Exception:
+                pass
+        if _preempted_any_non_r0:
+            _sync_graduated_state_mirrors(harvester, quotes, positions, now_f)
+            if _preempt_race_filled_any:
+                _v8_save_harvester_state_safe(harvester)
+                harvester.__dict__["_grad_tourn_last_mtm_save_ts"] = now_f
+            if cp_gt is not None and not bool(getattr(harvester, "dry_run", False)):
+                try:
+                    cp_fc_r0_p = cp_gt.available_free_collateral_usd(for_engine="R0_PURE", rb_cfg=v8_cfg)
+                except TypeError:
+                    cp_fc_r0_p = cp_gt.available_free_collateral_usd(for_engine="R0_PURE")
+                if cp_fc_r0_p is not None:
+                    free_collat_r0 = min(
+                        _sf(getattr(harvester, "live_bankroll", None), nav_f),
+                        max(0.0, float(cp_fc_r0_p)),
+                    )
+
+    _ignore_shadow_cap_r0 = bool(v8_cfg.get("graduated_ignore_shadow_suggested_notional_cap", False))
+    _sug_cap_r0 = (nav_f * track_nav_pct) if _ignore_shadow_cap_r0 else _sf(sig.get("suggested_notional_usd"), nav_f * track_nav_pct)
+    _max_avail_r0 = min(_ev_rem_r0_cap, max(0.0, eng_cap_usd - eng_used), free_collat_r0 * 0.96)
+    clip_r0 = round(
+        min(
+            nav_f * track_nav_pct,
+            _max_avail_r0,
+            _sug_cap_r0,
+        ),
+        2,
+    )
+    if clip_r0 < MIN_ORDER_NOTIONAL_USD:
+        return False, 0.0, 0, None
+    _req_min_sh_r0 = max(MIN_ORDER_SHARES, _sf(sig.get("rewards_min_size"), 0.0))
+    _is_wx_r0 = "WEATHER" in tid or "METAR" in tid or bool(sig.get("station"))
+    _max_upsize_r0 = min(
+        _max_avail_r0,
+        nav_f * (0.35 if bool(sig.get("negrisk_instant_convert_eligible") or _same_cond_c1_ok) else (0.15 if _is_wx_r0 else max(track_nav_pct, 0.25))),
+    )
+
+    if r0_mode == "R0_MAKER_ANCHOR_BOX":
+        if bk_la.best_bid is None:
+            return False, 0.0, 0, None
+        bid_a = float(bk_la.best_bid)
+        tk_a = max(0.0001, _sf(getattr(bk_la, "tick_size", None), 0.01))
+        eff_b, _ = compute_r0_buy_eff_px(ask_b, fee_rate=fr_b, fee_exponent=fe_b)
+        _is_zf_r0_mk = (fr_a <= 0.0 and fr_b <= 0.0)
+        _is_inst_conv_mk = bool(sig.get("negrisk_instant_convert_eligible"))
+        max_r0_mk = min(
+            0.992 if (_is_zf_r0_mk and (_same_cond_c1_ok or _is_inst_conv_mk)) else (0.991 if _is_zf_r0_mk else 0.985),
+            _sf(sig.get("max_box_cost_net"), 0.991 if _is_zf_r0_mk else 0.985),
+        )
+        _sig_lim_a = _sf(la.get("limit_px"), _sf(sig.get("limit_px"), bid_a))
+        _step_in_a = round(bid_a + tk_a, 4)
+        _can_step_in_a = (
+            (ask_a - bid_a) >= (2.0 * tk_a - 1e-9)
+            and _step_in_a < ask_a - 1e-9
+            and (_step_in_a + eff_b) <= max_r0_mk + 1e-9
+        )
+        if _can_step_in_a:
+            _target_a = max(_sig_lim_a, _step_in_a) if (_sig_lim_a + eff_b) <= max_r0_mk + 1e-9 else _step_in_a
+        elif _sig_lim_a < bid_a - 1e-9:
+            # Never post buried `< bid_a`; only join `bid_a` when box cost holds and L1 queue is not congested.
+            if (round(bid_a, 4) + eff_b) > max_r0_mk + 1e-9:
+                return False, 0.0, 0, None
+            _target_a = round(bid_a, 4)
+        else:
+            _target_a = _sig_lim_a
+        _raw_lim_a = min(_target_a, round(ask_a - tk_a, 4))
+        lim_a = round(math.floor((_raw_lim_a + 1e-9) / tk_a) * tk_a, 4)
+        _rw_sp_c_mk = _sf(sig.get("rewards_max_spread_cents"), 0.0)
+        if tid == "R0_44_HEDGED_LP_REWARD_COMPLETE_SET_SHIELD" and _rw_sp_c_mk > 0.0:
+            _mid_a_rw = 0.5 * (bid_a + ask_a)
+            _rw_band_mk = max(0.005, (_rw_sp_c_mk / 100.0) - 0.001)
+            if abs(_mid_a_rw - lim_a) > _rw_band_mk + 1e-9:
+                _step_rw_live = round(
+                    math.floor((min(round(ask_a - tk_a, 4), max_r0_mk - eff_b) + 1e-9) / tk_a) * tk_a,
+                    4,
+                )
+                if _step_rw_live >= bid_a - 1e-9 and _step_rw_live < ask_a - 1e-9 and abs(_mid_a_rw - _step_rw_live) <= _rw_band_mk + 1e-9:
+                    lim_a = _step_rw_live
+                else:
+                    return False, 0.0, 0, None
+        if lim_a < 0.02 or lim_a >= ask_a - 1e-9 or lim_a < bid_a - 1e-9:
+            return False, 0.0, 0, None
+        if (lim_a + eff_b) > max_r0_mk + 1e-9:
+            return False, 0.0, 0, None
+        _buried_bo_r0 = getattr(harvester, "__dict__", {}).get("_grad_tourn_buried_backoff")
+        _bb_key_r0 = f"{mid_a}:{side_a}"
+        if isinstance(_buried_bo_r0, dict) and _bb_key_r0 in _buried_bo_r0:
+            _bb_rec_r0 = _buried_bo_r0.get(_bb_key_r0) or {}
+            if _sf(_bb_rec_r0.get("until_ts"), 0.0) <= now_f:
+                _buried_bo_r0.pop(_bb_key_r0, None)
+            elif str(_bb_rec_r0.get("side") or "").upper() == side_a:
+                _bb_px_r0 = _sf(_bb_rec_r0.get("price"), 0.0)
+                if bool(_bb_rec_r0.get("r0_no_up_chase")) and lim_a >= (_bb_px_r0 - tk_a - 1e-9):
+                    return False, 0.0, 0, None
+                if (_bb_px_r0 - tk_a - 1e-9) <= lim_a <= (_bb_px_r0 + 1e-9):
+                    return False, 0.0, 0, None
+        _ah_sh_r0, _ah_usd_r0, _l1_same_usd_r0 = 0.0, 0.0, 0.0
+        _max_uw_slip_r0 = max(3.0 * tk_a, min(0.05, round(0.15 * lim_a, 4)))
+        _uw_floor_r0 = max(tk_a, round(lim_a - _max_uw_slip_r0, 4)) - 1e-9
+        _min_uw_sh_r0 = max(_req_min_sh_r0, math.ceil((1.03 / max(lim_a, 0.01)) * 100.0) / 100.0)
+        _uw_depth_r0 = 0.0
+        for _blv_a in (getattr(bk_la, "bids", None) or ()):
+            _bpx_a, _bsz_a = _lvl_px_sz(_blv_a)
+            if _bpx_a <= 0.0 or _bsz_a <= 0.0:
+                continue
+            if _bpx_a >= _uw_floor_r0:
+                _uw_depth_r0 += _bsz_a
+            if _bpx_a > lim_a + 1e-9:
+                _ah_sh_r0 += _bsz_a
+                _ah_usd_r0 += _bsz_a * _bpx_a
+            elif abs(_bpx_a - bid_a) <= (_tk_chk_r0 := tk_a * 0.25 + 1e-9):
+                _l1_same_usd_r0 += _bsz_a * _bpx_a
+        if _uw_depth_r0 < _min_uw_sh_r0 - 1e-9:
+            return False, 0.0, 0, {"market_id": mid_a, "sleeve": live_slv, "action": "R0_MAKER_UNWIND_DEPTH_THIN_PRECHECK"}
+        _min_wall_usd_r0 = 100.0 if lim_a < 0.25 else 30.0
+        if _ah_sh_r0 >= 50.0 and _ah_usd_r0 >= _min_wall_usd_r0 - 1e-9:
+            return False, 0.0, 0, {"market_id": mid_a, "sleeve": live_slv, "action": "R0_MAKER_BURIED_WALL_PRECHECK"}
+        if lim_a <= bid_a + 1e-9:
+            _max_join_l1_r0_usd = max(50.0, _sf(v8_cfg.get("graduated_max_join_l1_queue_usd"), 1000.0))
+            if _l1_same_usd_r0 > _max_join_l1_r0_usd + 1e-6:
+                return False, 0.0, 0, None
+        q_r0 = math.floor((clip_r0 / max(0.10, lim_a + eff_b)) * 100.0) / 100.0
+        _q_need_1usd_mk = max(_req_min_sh_r0, math.ceil((1.03 / max(0.01, min(lim_a, ask_b))) * 100.0) / 100.0)
+        if q_r0 < _q_need_1usd_mk and (_q_need_1usd_mk * (lim_a + eff_b)) <= _max_upsize_r0 + 1e-6:
+            q_r0 = _q_need_1usd_mk
+            clip_r0 = round(q_r0 * (lim_a + eff_b), 2)
+        depth_b = _book_ask_depth_shares(bk_lb, max_price=min(0.99, ask_b + 0.02))
+        _min_mk_depth_mult = 1.50 if _is_zf_r0_mk else 2.25
+        _max_q_mk_depth = math.floor((depth_b / _min_mk_depth_mult) * 100.0) / 100.0
+        if q_r0 > _max_q_mk_depth:
+            q_r0 = _max_q_mk_depth
+        if q_r0 < _req_min_sh_r0 - 1e-9 or (q_r0 * lim_a) < 1.02 or (q_r0 * ask_b) < 1.02:
+            return False, 0.0, 0, None
+        if depth_b < (_min_mk_depth_mult * q_r0 - 1e-6):
+            return False, 0.0, 0, None
+        nr_a = bool(la.get("neg_risk", False))
+        _propagate_graduated_order_version_and_prewarm(
+            ex, tok_a, sig, harvester=harvester, market_id=mid_a,
+            tick_size=tk_a, neg_risk=nr_a, condition_id=cid_a,
+            fee_rate=None, fee_exponent=1.0, meta_fetcher=meta_fetcher, now_ts=now_f,
+        )
+        seen_sigs[sig_id] = now_f
+        import inspect as _insp
+        _mkr_params = set(_insp.signature(ex.post_maker_entry_order).parameters.keys())
+        _mkr_has_var_kw = any(
+            p.kind == _insp.Parameter.VAR_KEYWORD
+            for p in _insp.signature(ex.post_maker_entry_order).parameters.values()
+        )
+        if "notional_usd" in _mkr_params or _mkr_has_var_kw:
+            _mkr_kw: Dict[str, Any] = {
+                "token_id": tok_a, "price": lim_a, "notional_usd": round(q_r0 * lim_a, 4), "neg_risk": nr_a,
+            }
+            if "side" in _mkr_params or _mkr_has_var_kw:
+                _mkr_kw["side"] = "BUY"
+            if "target_token" in _mkr_params or _mkr_has_var_kw:
+                _mkr_kw["target_token"] = side_a
+            if "market_id" in _mkr_params or _mkr_has_var_kw:
+                _mkr_kw["market_id"] = mid_a
+            if "trade_id" in _mkr_params or _mkr_has_var_kw:
+                _mkr_kw["trade_id"] = f"GTRN_R0MK_{mid_a}_{int(now_f)}"
+            if "sleeve_source" in _mkr_params or _mkr_has_var_kw:
+                _mkr_kw["sleeve_source"] = live_slv
+            m_res = ex.post_maker_entry_order(**_mkr_kw)
+        else:
+            m_res = ex.post_maker_entry_order(token_id=tok_a, price=lim_a, size=float(q_r0), neg_risk=nr_a)
+        oid_mk = str((m_res or {}).get("orderID") or (m_res or {}).get("order_id") or "") if isinstance(m_res, Mapping) else ""
+        if not oid_mk:
+            return False, 0.0, 0, None
+        eff_lim_a = _sf((m_res or {}).get("price"), lim_a) if isinstance(m_res, Mapping) else lim_a
+        eff_sh_a = _sf((m_res or {}).get("shares"), q_r0) if isinstance(m_res, Mapping) else q_r0
+        _full_box_res_usd = round(eff_sh_a * (eff_lim_a + eff_b), 4)
+        _strip_ov_r0 = _is_unmocked_live_r0_exec(harvester, ex)
+        _la_q_persist = ({k: v for k, v in la.items() if k != "_override_book"} if _strip_ov_r0 else dict(la))
+        _lb_q_persist = ({k: v for k, v in lb.items() if k != "_override_book"} if _strip_ov_r0 else dict(lb))
+        quotes[mid_a] = {
+            "order_id": oid_mk,
+            "market_id": mid_a,
+            "condition_id": cid_a,
+            "event_id": str(la.get("event_id") or sig.get("event_id") or mid_a),
+            "cluster_id": str(sig.get("cluster_id") or mid_a),
+            "factor_key": str(sig.get("factor_key") or mid_a),
+            "macro_factor": f"R0_BOX:{tid}",
+            "macro_direction": "NEUTRAL",
+            "question": str(la.get("question") or sig.get("question") or "")[:140],
+            "source": src,
+            "track_id": tid,
+            "live_sleeve": live_slv,
+            "side": side_a,
+            "token_id": tok_a,
+            "neg_risk": nr_a,
+            "limit_px": round(eff_lim_a, 4),
+            "p_side_model": 1.0,
+            "edge_bps": round(_sf(sig.get("edge_bps"), 150.0), 1),
+            "cancel_on_mid_drop": 0.03,
+            "shares": round(eff_sh_a, 4),
+            "notional_usd": round(eff_sh_a * eff_lim_a, 4),
+            "reserved_usd": _full_box_res_usd,
+            "hedge_reserve_usd": round(max(0.0, _full_box_res_usd - eff_sh_a * eff_lim_a), 4),
+            "r0_execution_mode": "R0_MAKER_ANCHOR_BOX",
+            "execution_mode": "R0_MAKER_ANCHOR_BOX",
+            "max_box_cost_net": max_r0_mk,
+            "hedge_market_id": mid_b,
+            "hedge_token_id": tok_b,
+            "hedge_side": side_b,
+            "hedge_leg": _lb_q_persist,
+            "legs": [_la_q_persist, _lb_q_persist],
+            "negrisk_instant_convert_eligible": bool(sig.get("negrisk_instant_convert_eligible", False)),
+            "c1_instant_merge_eligible": bool(_same_cond_c1_ok),
+            "neg_risk_market_id": str(sig.get("neg_risk_market_id") or ""),
+            "question_indices": list(sig.get("question_indices")) if isinstance(sig.get("question_indices"), (list, tuple)) else None,
+            "neg_risk_fee_bips": int(_sf(sig.get("neg_risk_fee_bips"), 0.0)),
+            "negrisk_clean_outcome_count": int(_sf(sig.get("negrisk_clean_outcome_count"), 3.0)),
+            "free_tail_yes_tokens": list(sig.get("free_tail_yes_tokens")) if isinstance(sig.get("free_tail_yes_tokens"), (list, tuple)) else None,
+            "rewards_min_size": round(_sf(sig.get("rewards_min_size"), 0.0), 2),
+            "rewards_max_spread_cents": round(_sf(sig.get("rewards_max_spread_cents"), 0.0), 2),
+            "game_start_ts": (
+                0.0
+                if (bool(sig.get("allow_inplay", False)) or tid == "R0_25_ESPORTS_INPLAY_POSTMAP1_EXACT_EQUIVALENCE_BOX")
+                else _sf(la.get("game_start_ts"), _sf(sig.get("game_start_ts"), 0.0))
+            ),
+            "end_ts": _sf(la.get("end_ts"), sig_end_ts),
+            "first_quoted_ts": now_f,
+            "quoted_ts": now_f,
+            "quote_ttl_sec": round(min(600.0, max(30.0, _sf(sig.get("quote_ttl_sec"), 300.0))), 1),
+        }
+        _sync_graduated_state_mirrors(harvester, quotes, positions, now_f)
+        return True, _full_box_res_usd, 0, {
+            "market_id": mid_a, "partner_market_id": mid_b, "sleeve": live_slv,
+            "action": "R0_MAKER_ANCHOR_POSTED", "shares": round(eff_sh_a, 2), "limit_px": round(eff_lim_a, 4),
+        }
+
+    # Path 1: R0_TAKER_BOX (requires eff_a + eff_b <= max_r0_live and L2 ask depth >= 1.50x (0%-fee) / 2.25x (fee) target shares on both legs)
+    eff_a, _ = compute_r0_buy_eff_px(ask_a, fee_rate=fr_a, fee_exponent=fe_a)
+    eff_b, _ = compute_r0_buy_eff_px(ask_b, fee_rate=fr_b, fee_exponent=fe_b)
+    _is_zf_r0_tk = (fr_a <= 0.0 and fr_b <= 0.0)
+    max_r0_live = 0.991 if _is_zf_r0_tk else 0.985
+    if (eff_a + eff_b) > max_r0_live + 1e-9:
+        return False, 0.0, 0, None
+    q_r0 = math.floor((clip_r0 / max(0.10, eff_a + eff_b)) * 100.0) / 100.0
+    _q_need_1usd_tk = max(_req_min_sh_r0, math.ceil((1.03 / max(0.01, min(ask_a, ask_b))) * 100.0) / 100.0)
+    if q_r0 < _q_need_1usd_tk and (_q_need_1usd_tk * (eff_a + eff_b)) <= _max_upsize_r0 + 1e-6:
+        q_r0 = _q_need_1usd_tk
+        clip_r0 = round(q_r0 * (eff_a + eff_b), 2)
+    depth_a = _book_ask_depth_shares(bk_la, max_price=min(0.99, ask_a + 0.02))
+    depth_b = _book_ask_depth_shares(bk_lb, max_price=min(0.99, ask_b + 0.02))
+    _min_tk_depth_mult = 1.50 if _is_zf_r0_tk else 2.25
+    _max_q_tk_depth = math.floor((min(depth_a, depth_b) / _min_tk_depth_mult) * 100.0) / 100.0
+    if q_r0 > _max_q_tk_depth:
+        q_r0 = _max_q_tk_depth
+    if q_r0 < _req_min_sh_r0 - 1e-9 or (q_r0 * ask_a) < 1.02 or (q_r0 * ask_b) < 1.02:
+        return False, 0.0, 0, None
+    if depth_a < (_min_tk_depth_mult * q_r0 - 1e-6) or depth_b < (_min_tk_depth_mult * q_r0 - 1e-6):
+        return False, 0.0, 0, None
+
+    seen_sigs[sig_id] = now_f
+    gross_a = math.ceil((q_r0 * (eff_a / max(1e-4, ask_a))) * 100.0) / 100.0
+    gross_b = math.ceil((q_r0 * (eff_b / max(1e-4, ask_b))) * 100.0) / 100.0
+    r_la = ex.execute_snipe_order(
+        trade_id=f"GTRN_R0A_{mid_a}_{int(now_f)}", token_id=tok_a, target_token=side_a,
+        notional_usd=round(gross_a * ask_a, 4), target_price=ask_a, side="BUY", market_id=mid_a,
+        condition_id=cid_a, neg_risk=bool(la.get("neg_risk", False)), max_ticket_cap=clip_r0,
+        min_price_floor=0.02, max_price_ceiling=0.99, allow_partial_fak=False, sleeve_source=live_slv,
+    )
+    if not getattr(r_la, "success", False):
+        return False, 0.0, 0, None
+    r_lb = ex.execute_snipe_order(
+        trade_id=f"GTRN_R0B_{mid_b}_{int(now_f)}", token_id=tok_b, target_token=side_b,
+        notional_usd=round(gross_b * ask_b, 4), target_price=ask_b, side="BUY", market_id=mid_b,
+        condition_id=cid_b, neg_risk=bool(lb.get("neg_risk", False)), max_ticket_cap=clip_r0,
+        min_price_floor=0.02, max_price_ceiling=0.99, allow_partial_fak=False, sleeve_source=live_slv,
+    )
+    oid_la = str(getattr(r_la, "order_id", "") or "")
+    _record_cp_closed_oid(harvester, oid_la, now_f)
+    if getattr(r_lb, "success", False):
+        oid_lb = str(getattr(r_lb, "order_id", "") or "")
+        _record_cp_closed_oid(harvester, oid_lb, now_f)
+        cost_la = round(_sf(getattr(r_la, "notional_usd", gross_a * ask_a)) + max(0.0, _sf(getattr(r_la, "fee_usd", 0.0))), 4)
+        cost_lb = round(_sf(getattr(r_lb, "notional_usd", gross_b * ask_b)) + max(0.0, _sf(getattr(r_lb, "fee_usd", 0.0))), 4)
+        sh_la = round(_sf(getattr(r_la, "size", q_r0), q_r0), 4)
+        sh_lb = round(_sf(getattr(r_lb, "size", q_r0), q_r0), 4)
+        conv_act_tk = _maybe_instant_convert_r0_negrisk_2no_box(
+            harvester, ex, sig,
+            l1=la, l2=lb, m1=mid_a, m2=mid_b, cid1=cid_a, tok1=tok_a, tok2=tok_b,
+            s1=side_a, s2=side_b, nr1=bool(la.get("neg_risk", False)), nr2=bool(lb.get("neg_risk", False)),
+            sh1=sh_la, sh2=sh_lb, cost1=cost_la, cost2=cost_lb, oid1=oid_la, oid2=oid_lb,
+            src=src, tid=tid, live_slv=live_slv, now_f=now_f,
+            positions=positions,
+        )
+        if conv_act_tk is not None:
+            return True, 0.0, 0, conv_act_tk
+        merge_act_tk = _maybe_instant_merge_r0_c1_complete_set_box(
+            harvester, ex, sig,
+            l1=la, m1=mid_a, m2=mid_b, cid1=cid_a, cid2=cid_b, tok1=tok_a, tok2=tok_b,
+            s1=side_a, s2=side_b, nr1=bool(la.get("neg_risk", False)), nr2=bool(lb.get("neg_risk", False)),
+            sh1=sh_la, sh2=sh_lb, cost1=cost_la, cost2=cost_lb, oid1=oid_la, oid2=oid_lb,
+            src=src, tid=tid, live_slv=live_slv, now_f=now_f,
+        )
+        if merge_act_tk is not None:
+            return True, 0.0, 0, merge_act_tk
+        box_id_r0 = f"GTRN_R0BX_{mid_a}_{mid_b}_{int(now_f)}"
+        pos_key_tk_b = mid_b if mid_b != mid_a else f"{mid_b}#{side_b}"
+        positions[mid_a] = {
+            "slot_id": f"{box_id_r0}_A", "r0_box_id": box_id_r0, "is_r0_box_leg": True, "r0_partner_market_id": pos_key_tk_b,
+            "entry_order_id": oid_la, "market_id": mid_a, "condition_id": cid_a,
+            "event_id": str(la.get("event_id") or sig.get("event_id") or mid_a),
+            "cluster_id": str(sig.get("cluster_id") or mid_a), "factor_key": str(sig.get("factor_key") or mid_a),
+            "question": str(la.get("question") or sig.get("question") or "")[:140],
+            "source": src, "track_id": tid, "live_sleeve": live_slv, "side": side_a, "token_id": tok_a,
+            "neg_risk": bool(la.get("neg_risk", False)), "shares": sh_la, "gross_entry_shares": gross_a,
+            "entry_px": round(cost_la / max(1e-6, sh_la), 5), "cost_usd": cost_la, "collateral_usd": cost_la,
+            "notional_usd": cost_la, "fee_rate_applied": fr_a, "fee_exponent_applied": fe_a,
+            "end_ts": _sf(la.get("end_ts"), sig_end_ts), "entry_ts": now_f,
+        }
+        positions[pos_key_tk_b] = {
+            "slot_id": f"{box_id_r0}_B", "r0_box_id": box_id_r0, "is_r0_box_leg": True, "r0_partner_market_id": mid_a,
+            "entry_order_id": oid_lb, "market_id": mid_b, "condition_id": cid_b,
+            "event_id": str(lb.get("event_id") or sig.get("event_id") or mid_b),
+            "cluster_id": str(sig.get("cluster_id") or mid_b), "factor_key": str(sig.get("factor_key") or mid_b),
+            "question": str(lb.get("question") or sig.get("question") or "")[:140],
+            "source": src, "track_id": tid, "live_sleeve": live_slv, "side": side_b, "token_id": tok_b,
+            "neg_risk": bool(lb.get("neg_risk", False)), "shares": sh_lb, "gross_entry_shares": gross_b,
+            "entry_px": round(cost_lb / max(1e-6, sh_lb), 5), "cost_usd": cost_lb, "collateral_usd": cost_lb,
+            "notional_usd": cost_lb, "fee_rate_applied": fr_b, "fee_exponent_applied": fe_b,
+            "end_ts": _sf(lb.get("end_ts"), sig_end_ts), "entry_ts": now_f,
+        }
+        _v8_sync_harvester_collateral(harvester, ex, delta_dry_run=-(cost_la + cost_lb))
+        return True, (cost_la + cost_lb), 2, {
+            "market_id": mid_a, "partner_market_id": mid_b, "sleeve": live_slv,
+            "action": "R0_TAKER_BOX_OPENED", "shares": q_r0, "box_cost_usd": round(cost_la + cost_lb, 4),
+        }
+
+    # Fail-closed Leg-1 Unwind if Leg-2 FOK failed (uses fresh-book Stage-2 retry & sets recovery flag if stranded)
+    sh_a_got = round(_sf(getattr(r_la, "size", q_r0), q_r0), 4)
+    cost_la_u = round(_sf(getattr(r_la, "notional_usd", gross_a * ask_a)) + max(0.0, _sf(getattr(r_la, "fee_usd", 0.0))), 4)
+    unw_bid_a = float(bk_la.best_bid) if bk_la.best_bid is not None else ask_a
+    _tk_r0u = max(0.0001, _sf(getattr(bk_la, "tick_size", None), 0.01))
+    _propagate_graduated_order_version_and_prewarm(
+        ex, tok_a, la, harvester=harvester, market_id=mid_a,
+        tick_size=_tk_r0u, neg_risk=bool(la.get("neg_risk", False)), condition_id=cid_a,
+        fee_rate=None, fee_exponent=1.0, meta_fetcher=meta_fetcher, now_ts=now_f,
+    )
+    _unw_tk_out = _unwind_r0_leg1_bounded_retry(
+        harvester,
+        ex,
+        tok1=tok_a,
+        fill_sh=sh_a_got,
+        fill_px=round(cost_la_u / max(1e-6, sh_a_got), 5),
+        nr1=bool(la.get("neg_risk", False)),
+        unw_bid_init=unw_bid_a,
+        get_norm_book_fn=get_norm_book_fn,
+        override_book=la.get("_override_book"),
+        now_f=now_f,
+        log_tag="[V14 R0 BOX LEG1 UNWIND]",
+        market_id=mid_a,
+    )
+    unw_sh_a = float(_unw_tk_out["unw_sh"])
+    unw_proc_a = float(_unw_tk_out["unw_proc"])
+    unw_bid_a = float(_unw_tk_out["last_bid"])
+    rem_a = round(max(0.0, sh_a_got - unw_sh_a), 4)
+    if rem_a < 0.05:
+        _pnl_r0u = round(unw_proc_a - cost_la_u, 6)
+        _v8_sync_harvester_collateral(harvester, ex, delta_dry_run=_pnl_r0u)
+        _record_graduated_close(
+            harvester,
+            pos={"slot_id": f"GTRN_R0UNW_{mid_a}_{int(now_f)}", "market_id": mid_a, "condition_id": cid_a, "event_id": str(sig.get("event_id") or mid_a), "question": str(la.get("question") or ""), "source": src, "track_id": tid, "live_sleeve": live_slv, "side": side_a, "shares": sh_a_got, "entry_px": round(cost_la_u / max(1e-6, sh_a_got), 5), "cost_usd": cost_la_u, "entry_ts": now_f},
+            exit_reason="R0_BOX_LEG1_UNWOUND", net_pnl_usd=_pnl_r0u, payout_per_share=unw_bid_a, now_f=now_f,
+        )
+        return True, 0.0, 0, {"market_id": mid_a, "sleeve": live_slv, "action": "R0_BOX_LEG1_UNWOUND", "net_pnl_usd": round(_pnl_r0u, 4)}
+    _rf_a = min(1.0, rem_a / max(1e-6, sh_a_got))
+    _rem_cost_a = round(cost_la_u * _rf_a, 4)
+    if unw_sh_a >= 0.05:
+        _part_cost_a = round(max(0.0, cost_la_u - _rem_cost_a), 4)
+        _record_graduated_close(
+            harvester,
+            pos={"slot_id": f"GTRN_R0UNWP_{mid_a}_{int(now_f)}", "market_id": mid_a, "condition_id": cid_a, "event_id": str(sig.get("event_id") or mid_a), "question": str(la.get("question") or ""), "source": src, "track_id": tid, "live_sleeve": live_slv, "side": side_a, "shares": unw_sh_a, "entry_px": round(cost_la_u / max(1e-6, sh_a_got), 5), "cost_usd": _part_cost_a, "entry_ts": now_f},
+            exit_reason="R0_BOX_LEG1_UNWOUND_PARTIAL",
+            net_pnl_usd=round(unw_proc_a - _part_cost_a, 6),
+            payout_per_share=round(unw_proc_a / max(1e-6, unw_sh_a), 4),
+            now_f=now_f,
+        )
+    _lb_res_clean = {k: v for k, v in dict(lb).items() if k != "_override_book"} if isinstance(lb, Mapping) else {}
+    _res_tk_rec: Dict[str, Any] = {
+        "slot_id": f"GTRN_R0RESID_{mid_a}_{int(now_f)}", "entry_order_id": oid_la,
+        "market_id": mid_a, "condition_id": cid_a, "event_id": str(sig.get("event_id") or mid_a),
+        "cluster_id": str(sig.get("cluster_id") or mid_a), "factor_key": str(sig.get("factor_key") or mid_a),
+        "question": str(la.get("question") or "")[:140], "source": src, "track_id": tid,
+        "live_sleeve": live_slv, "side": side_a, "token_id": tok_a,
+        "neg_risk": bool(la.get("neg_risk", False)), "shares": rem_a, "gross_entry_shares": rem_a,
+        "entry_px": round(_rem_cost_a / max(1e-6, rem_a), 5),
+        "cost_usd": _rem_cost_a, "collateral_usd": _rem_cost_a, "notional_usd": _rem_cost_a,
+        "hold_to_maturity_lock": False, "unhedged_residual_recovery_required": True,
+        "residual_retry_after_ts": now_f + 5.0,
+        "hedge_market_id": mid_b, "hedge_token_id": tok_b, "hedge_side": side_b,
+        "hedge_neg_risk": bool(lb.get("neg_risk", False)), "hedge_fee_rate": fr_b, "hedge_fee_exponent": fe_b,
+        "max_box_cost_net": max_r0_live, "hedge_leg": _lb_res_clean,
+        "negrisk_instant_convert_eligible": bool(sig.get("negrisk_instant_convert_eligible", False)),
+        "c1_instant_merge_eligible": bool(_same_cond_c1_ok),
+        "neg_risk_market_id": str(sig.get("neg_risk_market_id") or ""),
+        "question_indices": list(sig.get("question_indices")) if isinstance(sig.get("question_indices"), (list, tuple)) else None,
+        "neg_risk_fee_bips": int(_sf(sig.get("neg_risk_fee_bips"), 0.0)),
+        "negrisk_clean_outcome_count": int(_sf(sig.get("negrisk_clean_outcome_count"), 3.0)),
+        "end_ts": _sf(la.get("end_ts"), sig_end_ts), "entry_ts": now_f,
+    }
+    if _unw_tk_out["outcome_unknown"]:
+        _res_tk_rec["exit_order_status"] = "R0_RESIDUAL_DELAYED_PENDING"
+        _res_tk_rec["residual_unwind_unknown"] = True
+        if _unw_tk_out["unk_oid"]:
+            _res_tk_rec["exit_order_id"] = _unw_tk_out["unk_oid"]
+        if _unw_tk_out["unk_rid"]:
+            _res_tk_rec["exit_reservation_id"] = _unw_tk_out["unk_rid"]
+        _res_tk_rec["exit_submitted_ts"] = now_f
+    positions[mid_a] = _res_tk_rec
+    _v8_sync_harvester_collateral(harvester, ex, delta_dry_run=-(cost_la_u - unw_proc_a))
+    return True, _rem_cost_a, 1, {"market_id": mid_a, "sleeve": live_slv, "action": "R0_BOX_LEG1_RESIDUAL_TRACKED", "shares": rem_a}
+
+
+def _reconcile_r0_unhedged_residuals(
+    harvester: Any,
+    ex: Any,
+    *,
+    quotes: Dict[str, Dict[str, Any]],
+    positions: Dict[str, Dict[str, Any]],
+    get_norm_book_fn: Any,
+    v8_cfg: Mapping[str, Any],
+    nav_f: float,
+    now_f: float,
+    cp_gt: Any,
+    meta_fetcher: Any,
+    actions: List[Dict[str, Any]],
+) -> Tuple[bool, int]:
+    """
+    PCL-147: Deterministic Phase-1 recovery manager for unhedged `R0` leg-1 residuals
+    (`GTRN_R0MKRES_*` / `GTRN_R0RESID_*`), including legacy records persisted on disk with
+    `hold_to_maturity_lock=True`:
+      1. Reconciles any active `R0_RESIDUAL_MAKER_EXIT` / `R0_RESIDUAL_DELAYED_PENDING` exit order.
+      2. Attempts Leg-2 completion when partner hedge metadata exists and box cost + collateral fit.
+      3. Executes bounded near-cost FAK unwind (`cur_bid >= entry_px - 0.05` or loss `<= $1.25`).
+      4. Falls back to `POST_ONLY` maker SELL ask near cost / top of ask when bid is wider.
+    """
+    from src.polymarket_research.riskless_protocol_v2_expansion import _v8_sync_harvester_collateral
+
+    mutated = False
+    box_opened_delta = 0
+    _is_live_exec = _is_unmocked_live_r0_exec(harvester, ex)
+
+    for mid in list(positions.keys()):
+        pos = positions.get(mid)
+        if not isinstance(pos, dict) or not _is_r0_unhedged_residual(pos):
+            continue
+        if mid in FROZEN_KMIA_MARKET_IDS:
+            continue
+        _uma_u = str(pos.get("umaResolutionStatus") or pos.get("uma_status") or "").strip().lower()
+        if "disput" in _uma_u:
+            continue
+        _st_u = str(pos.get("status") or "").strip().upper()
+        if _st_u in {"AWAITING_REDEMPTION", "SETTLED"}:
+            continue
+
+        if pos.get("hold_to_maturity_lock", True) is not False or not bool(pos.get("unhedged_residual_recovery_required")):
+            pos["hold_to_maturity_lock"] = False
+            pos["unhedged_residual_recovery_required"] = True
+            mutated = True
+
+        _sh_p = round(_sf(pos.get("shares"), _sf(pos.get("remaining_shares"), _sf(pos.get("entry_shares"), 0.0))), 4)
+        _cost_p = round(_sf(pos.get("cost_usd"), _sf(pos.get("notional_usd"), 0.0)), 4)
+        _epx_p = round(_sf(pos.get("entry_px"), (_cost_p / max(1e-6, _sh_p)) if _sh_p > 0 else 0.5), 5)
+        _tok_p = str(pos.get("token_id") or "").strip()
+        _nr_p = bool(pos.get("neg_risk", False))
+        _slv_p = str(pos.get("live_sleeve") or "")
+        _tid_p = str(pos.get("track_id") or "")
+        _src_p = str(pos.get("source") or "BARBELL")
+        if _sh_p < 0.05 or not _tok_p:
+            continue
+
+        _ex_oid = str(pos.get("exit_order_id") or "").strip()
+        _ex_st = str(pos.get("exit_order_status") or "").strip().upper()
+        _ex_px = max(0.001, _sf(pos.get("target_exit_price"), _epx_p))
+
+        # Step 1: Reconcile any in-flight residual exit / delayed unwind order
+        if _ex_st == "R0_RESIDUAL_DELAYED_PENDING":
+            if _ex_oid:
+                _st_dl, _m_dl = _check_order_filled_qty(
+                    ex, _ex_oid, harvester=harvester, token_id=_tok_p, fallback_px=_ex_px, side="SELL"
+                )
+                if _st_dl in {"MATCHED", "FILLED", "CONFIRMED"} or _m_dl >= max(0.05, _sh_p - 0.05):
+                    _release_inv_safe(ex, _ex_oid)
+                    _record_cp_closed_oid(harvester, _ex_oid, now_f)
+                    _f_dl = min(_sh_p, _m_dl if _m_dl >= 0.05 else _sh_p)
+                    _proc_dl = round(_f_dl * _ex_px, 6)
+                    _v8_sync_harvester_collateral(harvester, ex, delta_dry_run=_proc_dl)
+                    _record_graduated_close(
+                        harvester, pos=pos, exit_reason="R0_BOX_LEG1_RESIDUAL_UNWOUND",
+                        net_pnl_usd=round(_proc_dl - _cost_p, 6), payout_per_share=round(_ex_px, 4), now_f=now_f,
+                    )
+                    positions.pop(mid, None)
+                    mutated = True
+                    actions.append({"market_id": mid, "sleeve": _slv_p, "action": "R0_RESIDUAL_DELAYED_FILLED", "shares": round(_f_dl, 2)})
+                elif _st_dl.startswith(("CANCEL", "EXPIRED", "REJECTED", "INVALID")):
+                    _release_inv_safe(ex, _ex_oid)
+                    _record_cp_closed_oid(harvester, _ex_oid, now_f)
+                    pos.pop("exit_order_id", None)
+                    pos.pop("exit_reservation_id", None)
+                    pos.pop("exit_order_status", None)
+                    pos.pop("residual_unwind_unknown", None)
+                    mutated = True
+            elif (now_f - _sf(pos.get("exit_submitted_ts"), now_f)) >= 20.0:
+                _res_id = str(pos.get("exit_reservation_id") or "").strip()
+                if _res_id:
+                    _release_inv_safe(ex, _res_id)
+                pos.pop("exit_reservation_id", None)
+                pos.pop("exit_order_status", None)
+                pos.pop("residual_unwind_unknown", None)
+                mutated = True
+            continue
+
+        if _ex_oid and _ex_st == "R0_RESIDUAL_MAKER_EXIT":
+            _st_mk, _m_mk = _check_order_filled_qty(
+                ex, _ex_oid, harvester=harvester, token_id=_tok_p, fallback_px=_ex_px, side="SELL"
+            )
+            _prev_bk = _sf(pos.get("tp_booked_partial_shares"), 0.0)
+            _unbk = max(0.0, _m_mk - _prev_bk)
+            _done_thr = max(0.05, _sh_p - 0.05)
+            if _st_mk in {"MATCHED", "FILLED", "CONFIRMED"} or _unbk >= _done_thr:
+                _ok_c = True
+                if _st_mk not in {"MATCHED", "FILLED", "CONFIRMED"}:
+                    _ok_c, _mc_c = _cancel_order_safe(
+                        ex, _ex_oid, harvester=harvester, token_id=_tok_p, fallback_px=_ex_px, side="SELL"
+                    )
+                    _m_mk = max(_m_mk, _mc_c)
+                    _unbk = max(0.0, _m_mk - _prev_bk)
+                if not _ok_c and _unbk < _done_thr:
+                    continue
+                _release_inv_safe(ex, _ex_oid)
+                _record_cp_closed_oid(harvester, _ex_oid, now_f)
+                _f_mk = min(_sh_p, _unbk if _unbk > 0.0 else _sh_p)
+                _proc_mk = round(_f_mk * _ex_px, 6)
+                _v8_sync_harvester_collateral(harvester, ex, delta_dry_run=_proc_mk)
+                _net_mk = round(_proc_mk - _cost_p, 6)
+                _record_graduated_close(
+                    harvester, pos=pos, exit_reason="R0_BOX_LEG1_RESIDUAL_MAKER_EXITED",
+                    net_pnl_usd=_net_mk, payout_per_share=round(_ex_px, 4), now_f=now_f,
+                )
+                positions.pop(mid, None)
+                mutated = True
+                actions.append({"market_id": mid, "sleeve": _slv_p, "action": "R0_RESIDUAL_MAKER_FILLED", "net_pnl_usd": round(_net_mk, 4)})
+                continue
+            if _unbk >= 0.05 and (_sh_p - _unbk) >= 0.05:
+                _inc = min(_sh_p, round(_unbk, 4))
+                _frac = min(1.0, _inc / max(1e-6, _sh_p))
+                _inc_cost = round(_cost_p * _frac, 4)
+                _inc_proc = round(_inc * _ex_px, 6)
+                _v8_sync_harvester_collateral(harvester, ex, delta_dry_run=_inc_proc)
+                _record_graduated_close(
+                    harvester,
+                    pos={**dict(pos), "slot_id": f"{pos.get('slot_id') or mid}_RESM_{int(now_f)}", "shares": _inc, "cost_usd": _inc_cost},
+                    exit_reason="R0_BOX_LEG1_RESIDUAL_MAKER_PARTIAL",
+                    net_pnl_usd=round(_inc_proc - _inc_cost, 6),
+                    payout_per_share=round(_ex_px, 4),
+                    now_f=now_f,
+                )
+                _rem_sh_m = round(max(0.0, _sh_p - _inc), 4)
+                _rem_c_m = round(max(0.0, _cost_p - _inc_cost), 4)
+                pos["shares"] = _rem_sh_m
+                pos["gross_entry_shares"] = _rem_sh_m
+                pos["cost_usd"] = _rem_c_m
+                pos["collateral_usd"] = _rem_c_m
+                pos["notional_usd"] = _rem_c_m
+                pos["tp_booked_partial_shares"] = round(_prev_bk + _inc, 4)
+                _sh_p, _cost_p = _rem_sh_m, _rem_c_m
+                mutated = True
+            _bk_chk, _st_chk = _resolve_prefer_live_r0_book(harvester, ex, _tok_p, get_norm_book_fn, None, now_f=now_f)
+            _cur_b_chk = float(_bk_chk.best_bid) if (not _st_chk and _bk_chk is not None and _bk_chk.best_bid is not None) else 0.0
+            _cur_a_chk = float(_bk_chk.best_ask) if (not _st_chk and _bk_chk is not None and _bk_chk.best_ask is not None) else 1.0
+            _tk_chk = max(0.0001, _sf(getattr(_bk_chk, "tick_size", None), 0.01)) if _bk_chk is not None else 0.01
+            _should_cancel_m = bool(
+                _st_mk.startswith(("CANCEL", "EXPIRED", "REJECTED", "INVALID"))
+                or (now_f - _sf(pos.get("tp_posted_ts"), now_f)) >= 120.0
+                or (not _st_chk and _cur_a_chk < (_ex_px - _tk_chk - 1e-9))
+                or (not _st_chk and _cur_b_chk >= max(0.02, _epx_p - 0.03) and now_f >= _sf(pos.get("residual_retry_after_ts"), 0.0))
+            )
+            if _should_cancel_m:
+                _ok_rc, _mc_rc = _cancel_order_safe(
+                    ex, _ex_oid, harvester=harvester, token_id=_tok_p, fallback_px=_ex_px, side="SELL"
+                )
+                _m_tot = max(_m_mk, _mc_rc)
+                _unbk_c = max(0.0, _m_tot - _sf(pos.get("tp_booked_partial_shares"), 0.0))
+                if _ok_rc or _unbk_c >= max(0.05, _sh_p - 0.05):
+                    _release_inv_safe(ex, _ex_oid)
+                    _record_cp_closed_oid(harvester, _ex_oid, now_f)
+                    pos.pop("exit_order_id", None)
+                    pos.pop("exit_order_status", None)
+                    pos.pop("target_exit_price", None)
+                    pos.pop("tp_posted_ts", None)
+                    pos.pop("tp_booked_partial_shares", None)
+                    mutated = True
+                    if _unbk_c >= 0.05:
+                        _sold_c = min(_sh_p, round(_unbk_c, 4))
+                        _fr_c = min(1.0, _sold_c / max(1e-6, _sh_p))
+                        _sc_c = round(_cost_p * _fr_c, 4)
+                        _pr_c = round(_sold_c * _ex_px, 6)
+                        _v8_sync_harvester_collateral(harvester, ex, delta_dry_run=_pr_c)
+                        _record_graduated_close(
+                            harvester,
+                            pos={**dict(pos), "slot_id": f"{pos.get('slot_id') or mid}_RESC_{int(now_f)}", "shares": _sold_c, "cost_usd": _sc_c},
+                            exit_reason="R0_BOX_LEG1_RESIDUAL_MAKER_EXITED",
+                            net_pnl_usd=round(_pr_c - _sc_c, 6), payout_per_share=round(_ex_px, 4), now_f=now_f,
+                        )
+                        _sh_p = round(max(0.0, _sh_p - _sold_c), 4)
+                        _cost_p = round(max(0.0, _cost_p - _sc_c), 4)
+                        if _sh_p < 0.05:
+                            positions.pop(mid, None)
+                            continue
+                        pos["shares"] = _sh_p
+                        pos["gross_entry_shares"] = _sh_p
+                        pos["cost_usd"] = _cost_p
+                        pos["collateral_usd"] = _cost_p
+                        pos["notional_usd"] = _cost_p
+            if pos.get("exit_order_id"):
+                continue
+
+        if _sh_p < MIN_ORDER_SHARES - 1e-9:
+            continue
+
+        # Step 2: Optional Leg-2 completion when hedge metadata exists and live box cost + free collateral fit
+        _m2_r = str(pos.get("hedge_market_id") or "").strip()
+        _tok2_r = str(pos.get("hedge_token_id") or "").strip()
+        _l2_r = pos.get("hedge_leg") if isinstance(pos.get("hedge_leg"), Mapping) else {}
+        if _m2_r and _tok2_r and _m2_r not in positions and _m2_r not in quotes and callable(getattr(ex, "execute_snipe_order", None)):
+            _bk2_r, _st2_r = _resolve_prefer_live_r0_book(harvester, ex, _tok2_r, get_norm_book_fn, None, now_f=now_f, require_fresh_rest=True)
+            _ask2_r = float(_bk2_r.best_ask) if (not _st2_r and _bk2_r is not None and _bk2_r.best_ask is not None) else 0.0
+            _fr2_r = _sf(pos.get("hedge_fee_rate"), _sf(_l2_r.get("fee_rate"), 0.0))
+            _fe2_r = _sf(pos.get("hedge_fee_exponent"), _sf(_l2_r.get("fee_exponent"), 1.0))
+            _eff2_r, _ = compute_r0_buy_eff_px(_ask2_r, fee_rate=_fr2_r, fee_exponent=_fe2_r) if _ask2_r > 0.0 else (1.0, 0.0)
+            _max_box_r = min(0.992, _sf(pos.get("max_box_cost_net"), 0.990))
+            _depth2_r = _book_ask_depth_shares(_bk2_r, max_price=min(0.99, _ask2_r + 0.02)) if _bk2_r is not None else 0.0
+            _gross2_r = math.ceil((_sh_p * (_eff2_r / max(1e-4, _ask2_r))) * 100.0) / 100.0 if _ask2_r > 0.0 else 0.0
+            _need_cash2 = round(_gross2_r * _ask2_r, 4)
+            _fc_r = _sf(getattr(harvester, "live_bankroll", None), nav_f)
+            if cp_gt is not None and not bool(getattr(harvester, "dry_run", False)):
+                try:
+                    _cp_fc = cp_gt.available_free_collateral_usd(for_engine="GRADUATED_TOURNAMENT", rb_cfg=v8_cfg)
+                except TypeError:
+                    _cp_fc = cp_gt.available_free_collateral_usd(for_engine="GRADUATED_TOURNAMENT")
+                if _cp_fc is not None:
+                    _fc_r = min(_fc_r, max(0.0, float(_cp_fc)))
+            if (
+                _ask2_r > 0.0
+                and (_epx_p + _eff2_r) <= _max_box_r + 1e-9
+                and _depth2_r >= _sh_p - 1e-6
+                and _need_cash2 >= 1.02
+                and _fc_r >= _need_cash2 + 2.0
+            ):
+                _cid2_r = str(_l2_r.get("condition_id") or "")
+                _s2_r = str(pos.get("hedge_side") or _l2_r.get("side") or "NO").upper()
+                _nr2_r = bool(pos.get("hedge_neg_risk", _l2_r.get("neg_risk", _nr_p)))
+                _tk2_r = max(0.0001, _sf(getattr(_bk2_r, "tick_size", None), 0.01))
+                _propagate_graduated_order_version_and_prewarm(
+                    ex, _tok2_r, _l2_r, harvester=harvester, market_id=_m2_r,
+                    tick_size=_tk2_r, neg_risk=_nr2_r, condition_id=_cid2_r,
+                    fee_rate=_fr2_r if _fr2_r > 0.0 else None, fee_exponent=_fe2_r,
+                    meta_fetcher=meta_fetcher, now_ts=now_f,
+                )
+                try:
+                    _r_hdg = ex.execute_snipe_order(
+                        trade_id=f"GTRN_R0RES_H_{_m2_r}_{int(now_f)}", token_id=_tok2_r, target_token=_s2_r,
+                        notional_usd=_need_cash2, target_price=_ask2_r, side="BUY", market_id=_m2_r,
+                        condition_id=_cid2_r, neg_risk=_nr2_r, max_ticket_cap=max(2.50, round(_need_cash2 + 1.0, 2)),
+                        min_price_floor=0.02, max_price_ceiling=0.99, allow_partial_fak=False, sleeve_source=_slv_p,
+                    )
+                except Exception:
+                    _r_hdg = None
+                if _r_hdg is not None and getattr(_r_hdg, "success", False):
+                    _oid2_r = str(getattr(_r_hdg, "order_id", "") or "")
+                    _record_cp_closed_oid(harvester, _oid2_r, now_f)
+                    _cost2_r = round(_sf(getattr(_r_hdg, "notional_usd", _need_cash2)) + max(0.0, _sf(getattr(_r_hdg, "fee_usd", 0.0))), 4)
+                    _sh2_r = round(_sf(getattr(_r_hdg, "size", _sh_p), _sh_p), 4)
+                    _l1_stub = {"market_id": mid, "condition_id": pos.get("condition_id"), "event_id": pos.get("event_id"), "question": pos.get("question"), "end_ts": pos.get("end_ts")}
+                    _l2_stub = dict(_l2_r) if _l2_r else {"market_id": _m2_r, "condition_id": _cid2_r, "event_id": pos.get("event_id")}
+                    _conv_act_r = _maybe_instant_convert_r0_negrisk_2no_box(
+                        harvester, ex, pos,
+                        l1=_l1_stub, l2=_l2_stub, m1=mid, m2=_m2_r, cid1=str(pos.get("condition_id") or ""),
+                        tok1=_tok_p, tok2=_tok2_r, s1=str(pos.get("side") or "NO").upper(), s2=_s2_r,
+                        nr1=_nr_p, nr2=_nr2_r, sh1=_sh_p, sh2=_sh2_r, cost1=_cost_p, cost2=_cost2_r,
+                        oid1=str(pos.get("entry_order_id") or ""), oid2=_oid2_r, src=_src_p, tid=_tid_p,
+                        live_slv=_slv_p, now_f=now_f, positions=positions, already_debited_cost1=_cost_p,
+                    )
+                    if _conv_act_r is not None:
+                        positions.pop(mid, None)
+                        harvester.__dict__.get("_grad_tourn_tp_cancel_cd", {}).pop(mid, None)
+                        mutated = True
+                        actions.append(_conv_act_r)
+                        continue
+                    _mrg_act_r = _maybe_instant_merge_r0_c1_complete_set_box(
+                        harvester, ex, pos,
+                        l1=_l1_stub, m1=mid, m2=_m2_r, cid1=str(pos.get("condition_id") or ""), cid2=_cid2_r,
+                        tok1=_tok_p, tok2=_tok2_r, s1=str(pos.get("side") or "NO").upper(), s2=_s2_r,
+                        nr1=_nr_p, nr2=_nr2_r, sh1=_sh_p, sh2=_sh2_r, cost1=_cost_p, cost2=_cost2_r,
+                        oid1=str(pos.get("entry_order_id") or ""), oid2=_oid2_r, src=_src_p, tid=_tid_p,
+                        live_slv=_slv_p, now_f=now_f, already_debited_cost1=_cost_p,
+                    )
+                    if _mrg_act_r is not None:
+                        positions.pop(mid, None)
+                        harvester.__dict__.get("_grad_tourn_tp_cancel_cd", {}).pop(mid, None)
+                        mutated = True
+                        actions.append(_mrg_act_r)
+                        continue
+                    _bx_id_r = f"GTRN_R0RESBX_{mid}_{_m2_r}_{int(now_f)}"
+                    _pk_b_r = _m2_r if _m2_r != mid else f"{_m2_r}#{_s2_r}"
+                    pos.update({
+                        "slot_id": f"{_bx_id_r}_A", "r0_box_id": _bx_id_r, "is_r0_box_leg": True,
+                        "r0_partner_market_id": _pk_b_r, "hold_to_maturity_lock": True,
+                        "unhedged_residual_recovery_required": False,
+                    })
+                    positions[_pk_b_r] = {
+                        "slot_id": f"{_bx_id_r}_B", "r0_box_id": _bx_id_r, "is_r0_box_leg": True, "r0_partner_market_id": mid,
+                        "entry_order_id": _oid2_r, "market_id": _m2_r, "condition_id": _cid2_r,
+                        "event_id": str(pos.get("event_id") or _m2_r), "cluster_id": str(pos.get("cluster_id") or _m2_r),
+                        "factor_key": str(pos.get("factor_key") or _m2_r), "question": str(_l2_r.get("question") or pos.get("question") or "")[:140],
+                        "source": _src_p, "track_id": _tid_p, "live_sleeve": _slv_p, "side": _s2_r, "token_id": _tok2_r,
+                        "neg_risk": _nr2_r, "shares": _sh2_r, "gross_entry_shares": _sh2_r,
+                        "entry_px": round(_cost2_r / max(1e-6, _sh2_r), 5), "cost_usd": _cost2_r,
+                        "collateral_usd": _cost2_r, "notional_usd": _cost2_r,
+                        "fee_rate_applied": _fr2_r, "fee_exponent_applied": _fe2_r,
+                        "end_ts": _sf(_l2_r.get("end_ts"), _sf(pos.get("end_ts"), 0.0)), "entry_ts": now_f,
+                    }
+                    _v8_sync_harvester_collateral(harvester, ex, delta_dry_run=-_cost2_r)
+                    mutated = True
+                    box_opened_delta += 1
+                    actions.append({
+                        "market_id": mid, "partner_market_id": _m2_r, "sleeve": _slv_p,
+                        "action": "R0_RESIDUAL_HEDGE_COMPLETED", "shares": _sh_p, "box_cost_usd": round(_cost_p + _cost2_r, 4),
+                    })
+                    continue
+
+        # Step 3: Fetch fresh L2 book for bounded near-cost FAK unwind or passive POST_ONLY maker exit
+        _bk_r, _st_r = _resolve_prefer_live_r0_book(harvester, ex, _tok_p, get_norm_book_fn, None, now_f=now_f, require_fresh_rest=True)
+        if _st_r or _bk_r is None:
+            continue
+        _cur_bid = float(_bk_r.best_bid) if _bk_r.best_bid is not None else 0.0
+        _cur_ask = float(_bk_r.best_ask) if _bk_r.best_ask is not None else 1.0
+        _tk_r = max(0.0001, _sf(getattr(_bk_r, "tick_size", None), 0.01))
+        pos["best_bid"] = round(_cur_bid, 4)
+
+        _near_cost_fak = bool(
+            _cur_bid >= 0.02
+            and (_cur_bid >= (_epx_p - 0.05 - 1e-9) or ((_epx_p - _cur_bid) * _sh_p) <= 1.25 + 1e-9)
+            and now_f >= _sf(pos.get("residual_retry_after_ts"), 0.0)
+            and callable(getattr(ex, "execute_unwind_order", None))
+        )
+        if _near_cost_fak:
+            _sell_sz_f = math.floor(_sh_p * 100.0) / 100.0
+            if _is_live_exec and callable(getattr(ex, "get_unreserved_conditional_balance", None)):
+                try:
+                    _unres_f = ex.get_unreserved_conditional_balance(_tok_p)
+                    if isinstance(_unres_f, (int, float)) and not isinstance(_unres_f, bool) and math.isfinite(float(_unres_f)):
+                        _sell_sz_f = math.floor(min(_sell_sz_f, max(0.0, float(_unres_f))) * 100.0) / 100.0
+                except Exception:
+                    pass
+            if _sell_sz_f >= MIN_ORDER_SHARES - 1e-9:
+                _propagate_graduated_order_version_and_prewarm(
+                    ex, _tok_p, pos, harvester=harvester, market_id=mid, tick_size=_tk_r,
+                    neg_risk=_nr_p, condition_id=str(pos.get("condition_id") or ""),
+                    fee_rate=None, fee_exponent=1.0, meta_fetcher=meta_fetcher, now_ts=now_f,
+                )
+                _min_fak_px = max(0.01, round(_cur_bid - max(0.02, 2.0 * _tk_r), 4))
+                try:
+                    _u_r1 = ex.execute_unwind_order(
+                        token_id=_tok_p, size=_sell_sz_f, side="SELL",
+                        min_price=_min_fak_px, neg_risk=_nr_p, strict_fok=False,
+                    )
+                except Exception as _exc_rf:
+                    logger.warning(f"[V14 R0 RESIDUAL FAK] Failed for {mid}: {_exc_rf}")
+                    _u_r1 = None
+                if isinstance(_u_r1, Mapping):
+                    _raw_st_f = str(
+                        _u_r1.get("status")
+                        or ((_u_r1.get("raw") or {}).get("status") if isinstance(_u_r1.get("raw"), Mapping) else "")
+                        or ""
+                    ).strip().upper()
+                    if bool(_u_r1.get("outcome_unknown")) or _raw_st_f in {"DELAYED", "LIVE", "PENDING", "OPEN", "UNCONFIRMED"}:
+                        _u_oid_f = str(_u_r1.get("orderID") or _u_r1.get("order_id") or "").strip()
+                        _u_rid_f = str(_u_r1.get("reservation_id") or _u_oid_f).strip()
+                        if _u_oid_f:
+                            pos["exit_order_id"] = _u_oid_f
+                        if _u_rid_f:
+                            pos["exit_reservation_id"] = _u_rid_f
+                        pos["exit_order_status"] = "R0_RESIDUAL_DELAYED_PENDING"
+                        pos["target_exit_price"] = round(_cur_bid, 4)
+                        pos["exit_submitted_ts"] = now_f
+                        mutated = True
+                        continue
+                    _has_sz_f = ("matched_size" in _u_r1) or ("size" in _u_r1)
+                    _m_f_raw = _sf(_u_r1.get("matched_size", _u_r1.get("size")), 0.0) if _has_sz_f else (_sell_sz_f if bool(_u_r1.get("success")) else 0.0)
+                    if (bool(_u_r1.get("success")) or (bool(_u_r1.get("partial")) and _m_f_raw >= 0.05)) and _m_f_raw >= 0.05:
+                        _got_f = min(_sh_p, _m_f_raw)
+                        _ta_f = _sf(_u_r1.get("taking_amount"), 0.0)
+                        _px_f = (_ta_f / _got_f) if _ta_f > 0.0 else _sf(_u_r1.get("avg_price", _u_r1.get("price")), _cur_bid)
+                        _fee_f = max(0.0, _sf(_u_r1.get("fee_usd"), 0.0))
+                        _proc_f = round(max(0.0, (_ta_f if _ta_f > 0.0 else (_got_f * _px_f)) - _fee_f), 6)
+                        _oid_f = str(_u_r1.get("orderID") or _u_r1.get("order_id") or "")
+                        _record_cp_closed_oid(harvester, _oid_f, now_f)
+                        _v8_sync_harvester_collateral(harvester, ex, delta_dry_run=_proc_f)
+                        if (_sh_p - _got_f) < 0.05:
+                            _net_f = round(_proc_f - _cost_p, 6)
+                            _record_graduated_close(
+                                harvester, pos=pos, exit_reason="R0_BOX_LEG1_RESIDUAL_UNWOUND",
+                                net_pnl_usd=_net_f, payout_per_share=round(_px_f, 4), now_f=now_f, exit_fee_usd=_fee_f,
+                            )
+                            positions.pop(mid, None)
+                            mutated = True
+                            actions.append({"market_id": mid, "sleeve": _slv_p, "action": "R0_RESIDUAL_FAK_UNWOUND", "net_pnl_usd": round(_net_f, 4)})
+                            continue
+                        _fr_rf = min(1.0, _got_f / max(1e-6, _sh_p))
+                        _cp_rf = round(_cost_p * _fr_rf, 4)
+                        _net_rf = round(_proc_f - _cp_rf, 6)
+                        _record_graduated_close(
+                            harvester,
+                            pos={**dict(pos), "slot_id": f"{pos.get('slot_id') or mid}_RESF_{int(now_f)}", "shares": round(_got_f, 4), "cost_usd": _cp_rf},
+                            exit_reason="R0_BOX_LEG1_RESIDUAL_UNWOUND_PARTIAL",
+                            net_pnl_usd=_net_rf, payout_per_share=round(_px_f, 4), now_f=now_f, exit_fee_usd=_fee_f,
+                        )
+                        _sh_p = round(max(0.0, _sh_p - _got_f), 4)
+                        _cost_p = round(max(0.0, _cost_p - _cp_rf), 4)
+                        pos["shares"] = _sh_p
+                        pos["gross_entry_shares"] = _sh_p
+                        pos["cost_usd"] = _cost_p
+                        pos["collateral_usd"] = _cost_p
+                        pos["notional_usd"] = _cost_p
+                        mutated = True
+                pos["residual_retry_after_ts"] = now_f + 15.0
+
+        # Step 4: Passive POST_ONLY maker SELL ask fallback
+        if (
+            _sh_p >= MIN_ORDER_SHARES - 1e-9
+            and not pos.get("exit_order_id")
+            and callable(getattr(ex, "post_maker_exit_order", None))
+            and now_f >= _sf(pos.get("residual_maker_retry_after_ts"), 0.0)
+        ):
+            _min_po_ask = round(_cur_bid + _tk_r, 4)
+            _top_ask_cand = round((_cur_ask - _tk_r) if (_cur_ask - _cur_bid) >= (2.0 * _tk_r - 1e-9) else _cur_ask, 4)
+            _raw_ask_px = max(_min_po_ask, min(max(round(_epx_p, 4), _min_po_ask), _top_ask_cand))
+            _sell_px_m = round(min(0.99, max(0.02, _raw_ask_px)), 4)
+            _sell_sz_m = math.floor(_sh_p * 100.0) / 100.0
+            if _sell_sz_m >= MIN_ORDER_SHARES - 1e-9:
+                _propagate_graduated_order_version_and_prewarm(
+                    ex, _tok_p, pos, harvester=harvester, market_id=mid, tick_size=_tk_r,
+                    neg_risk=_nr_p, condition_id=str(pos.get("condition_id") or ""),
+                    fee_rate=None, fee_exponent=1.0, meta_fetcher=meta_fetcher, now_ts=now_f,
+                )
+                try:
+                    _mk_res = ex.post_maker_exit_order(
+                        token_id=_tok_p, price=_sell_px_m, size=_sell_sz_m, side="SELL", neg_risk=_nr_p,
+                    )
+                except Exception:
+                    _mk_res = None
+                _mk_oid = str((_mk_res or {}).get("orderID") or (_mk_res or {}).get("order_id") or "").strip() if isinstance(_mk_res, Mapping) else ""
+                if isinstance(_mk_res, Mapping) and bool(_mk_res.get("outcome_unknown")):
+                    if _mk_oid:
+                        pos["exit_order_id"] = _mk_oid
+                    if _mk_res.get("reservation_id"):
+                        pos["exit_reservation_id"] = str(_mk_res["reservation_id"])
+                    pos["exit_order_status"] = "R0_RESIDUAL_DELAYED_PENDING"
+                    pos["exit_submitted_ts"] = now_f
+                    mutated = True
+                elif isinstance(_mk_res, Mapping) and bool(_mk_res.get("success")) and _mk_oid:
+                    pos["exit_order_id"] = _mk_oid
+                    pos["exit_order_status"] = "R0_RESIDUAL_MAKER_EXIT"
+                    pos["target_exit_price"] = round(_sf(_mk_res.get("price"), _sell_px_m), 4)
+                    pos["tp_posted_ts"] = now_f
+                    pos["tp_booked_partial_shares"] = 0.0
+                    mutated = True
+                    actions.append({
+                        "market_id": mid, "sleeve": _slv_p, "action": "R0_RESIDUAL_MAKER_POSTED",
+                        "shares": _sell_sz_m, "sell_px": pos["target_exit_price"],
+                    })
+                else:
+                    pos["residual_maker_retry_after_ts"] = now_f + 10.0
+
+    return mutated, box_opened_delta
+
+
+def _check_phase3_oracle_disagree_veto(
+    harvester: Any,
+    oracle_fair_probs_cat: Mapping[str, Any],
+    *,
+    market_id: str,
+    track_id: str,
+    live_sleeve: str,
+    side: str,
+    limit_px: float,
+    p_side_model: float,
+    now_f: float,
+    actions: List[Dict[str, Any]],
+) -> bool:
+    """
+    Checks live institutional exchange oracle catalog AND active Phase-2 oracle-disagreement backoff;
+    logs/appends `ORACLE_DISAGREE_VETO` and returns True if entry at `limit_px` is contradicted.
+    """
+    _ora_veto = _check_institutional_oracle_disagreement_veto(
+        oracle_fair_probs_cat,
+        market_id=market_id,
+        track_id=track_id,
+        side=side,
+        limit_px=limit_px,
+        p_side_model=p_side_model,
+    )
+    if _ora_veto is not None:
+        _ora_bo_p3 = harvester.__dict__.setdefault("_grad_tourn_oracle_backoff", {})
+        if len(_ora_bo_p3) > 512:
+            _ora_bo_p3.clear()
+        _ora_bo_p3[f"{market_id}:{str(side or 'YES').strip().upper()}"] = {
+            "market_id": market_id,
+            "side": str(side or "YES").strip().upper(),
+            "oracle_tid": _ora_veto[0],
+            "p_oracle": round(float(_ora_veto[1]), 6),
+            "limit_px": round(float(limit_px), 4),
+            "ts": now_f,
+            "until_ts": now_f + 900.0,
+        }
+    else:
+        _ob_map = getattr(harvester, "__dict__", {}).get("_grad_tourn_oracle_backoff")
+        _ob_key = f"{market_id}:{str(side or 'YES').strip().upper()}"
+        if isinstance(_ob_map, dict) and _ob_key in _ob_map:
+            _ob_rec = _ob_map.get(_ob_key) or {}
+            _bo_tid = str(_ob_rec.get("oracle_tid") or "").strip()
+            _bo_rec_ts = _sf(_ob_rec.get("ts"), 0.0)
+            _ora_fresh_cleared = False
+            if _bo_tid and oracle_fair_probs_cat is not None:
+                _fp_now = _resolve_live_fair_prob_for_track(oracle_fair_probs_cat, market_id, _bo_tid)
+                if _fp_now is not None and _sf(_fp_now[1], 0.0) > _bo_rec_ts + 1e-6:
+                    _ora_fresh_cleared = True
+            if _ora_fresh_cleared or _sf(_ob_rec.get("until_ts"), 0.0) <= now_f:
+                _ob_map.pop(_ob_key, None)
+            else:
+                _bo_p = _sf(_ob_rec.get("p_oracle"), 0.0)
+                if (
+                    0.0 < _bo_p < 1.0
+                    and limit_px > 0.0
+                    and _bo_p <= float(limit_px) + 1e-9
+                    and (float(p_side_model) <= 0.0 or (float(p_side_model) - _bo_p) >= _ORACLE_DISAGREE_MIN_GAP - 1e-9)
+                ):
+                    _ora_veto = (str(_ob_rec.get("oracle_tid") or "ORACLE"), _bo_p)
+    if _ora_veto is None:
+        return False
+    _ora_tid, _ora_p_side = _ora_veto
+    _ov_log_ts = harvester.__dict__.setdefault("_grad_tourn_sw_log_ts", {})
+    if len(_ov_log_ts) > 256:
+        _ov_log_ts.clear()
+    _ov_lk = (market_id, f"ORACLE_DISAGREE:{_ora_tid}")
+    if (now_f - _sf(_ov_log_ts.get(_ov_lk), 0.0)) >= 300.0:
+        _ov_log_ts[_ov_lk] = now_f
+        logger.info(
+            f"[V14 ORACLE_DISAGREE_VETO] sleeve={live_sleeve} track={track_id} mkt={market_id} side={side} "
+            f"lim={limit_px:.4f} p_model={p_side_model:.4f} oracle={_ora_tid} p_oracle={_ora_p_side:.4f}"
+        )
+    actions.append({
+        "market_id": market_id,
+        "track_id": track_id,
+        "sleeve": live_sleeve,
+        "action": "ORACLE_DISAGREE_VETO",
+        "reason": f"ORACLE_DISAGREE:{_ora_tid}",
+        "oracle_track_id": _ora_tid,
+        "oracle_p_side": round(_ora_p_side, 5),
+    })
+    return True
 
 
 def step_v14_graduated_tournament_orchestrator(
@@ -3057,6 +5991,7 @@ def step_v14_graduated_tournament_orchestrator(
         _compute_pretrade_scenario_wall_state,
         _compute_scenario_wall_state_from_portfolio,
         _evaluate_scenario_wall_from_state,
+        _extract_harvester_live_spot_by_asset,
         _scenario_wall_headroom_from_state,
         check_strict_pure_riskless_candidate_gate,
         evaluate_r1_and_faml_daily_loss_breaker,
@@ -3163,8 +6098,41 @@ def step_v14_graduated_tournament_orchestrator(
         return (normalize_l2_book(raw_b, token_id=tok) if isinstance(raw_b, Mapping) else None), stale
 
     # ------------------------------------------------------------------
-    # Phase 1: Reconcile Open Positions (Settlement / On-Chain Redemption)
+    # Phase 1: Reconcile Open Positions (Settlement / On-Chain Redemption / Free-Tail Asks)
     # ------------------------------------------------------------------
+    def _ledger_balance_sig() -> Tuple[Any, ...]:
+        _cp_l = getattr(harvester, "closed_positions", None) or ()
+        return (
+            len(_cp_l),
+            round(_sf(getattr(harvester, "live_bankroll", None), 0.0), 4),
+            round(_sf(getattr(harvester, "_last_known_collateral", None), 0.0), 4),
+            tuple(
+                sorted(
+                    (
+                        str(_pk),
+                        round(_sf(_pv.get("shares"), 0.0), 4),
+                        round(_sf(_pv.get("cost_usd"), 0.0), 4),
+                        str(_pv.get("status") or ""),
+                    )
+                    for _pk, _pv in positions.items()
+                    if isinstance(_pv, Mapping)
+                )
+            ),
+        )
+
+    def _flush_if_balance_mutated(prev_sig: Tuple[Any, ...]) -> Tuple[Any, ...]:
+        nonlocal state_dirty
+        cur_sig = _ledger_balance_sig()
+        if cur_sig != prev_sig:
+            _sync_graduated_state_mirrors(harvester, quotes, positions, now_f)
+            _v8_save_harvester_state_safe(harvester)
+            harvester.__dict__["_grad_tourn_last_mtm_save_ts"] = now_f
+            state_dirty = False
+            return _ledger_balance_sig()
+        return cur_sig
+
+    _bal_sig_chk = _ledger_balance_sig()
+
     # First: clear any AWAITING_REDEMPTION position already confirmed & closed by `poll_onchain_redemptions`
     _act_map_p1 = getattr(harvester, "active_positions", None)
     if isinstance(_act_map_p1, Mapping):
@@ -3177,6 +6145,98 @@ def step_v14_graduated_tournament_orchestrator(
                 positions.pop(mid, None)
                 tp_cancel_cd.pop(mid, None)
                 state_dirty = True
+
+    # PCL-140 (`R0_42`): Reconcile `$0.00`-cost NegRisk free-tail `YES` passive maker SELL asks every tick
+    # so filled freeroll asks immediately book 100% pure `pUSD` profit (while never being swept as orphans).
+    for mid in list(positions.keys()):
+        _ft_pos = positions.get(mid)
+        if not isinstance(_ft_pos, dict) or not bool(_ft_pos.get("is_negrisk_free_tail", False)):
+            continue
+        if str(_ft_pos.get("status") or "").upper() == "AWAITING_REDEMPTION":
+            continue
+        _ft_oid_p1 = str(_ft_pos.get("exit_order_id") or "").strip()
+        if not _ft_oid_p1:
+            continue
+        _ft_tok_p1 = str(_ft_pos.get("token_id") or "").strip()
+        _ft_px_p1 = max(0.001, _sf(_ft_pos.get("target_exit_price"), 0.02))
+        _ft_sh_p1 = _sf(_ft_pos.get("shares"), 0.0)
+        _st_ft_p1, _m_ft_p1 = _check_order_filled_qty(
+            ex, _ft_oid_p1, harvester=harvester, token_id=_ft_tok_p1, fallback_px=_ft_px_p1, side="SELL"
+        )
+        _prev_bk_ft = _sf(_ft_pos.get("tp_booked_partial_shares"), 0.0)
+        _unbk_ft = max(0.0, _m_ft_p1 - _prev_bk_ft)
+        _ft_done_thr = max(0.05, _ft_sh_p1 - 0.05)
+        if _st_ft_p1 in {"MATCHED", "FILLED", "CONFIRMED"} or (_ft_sh_p1 > 0.0 and _unbk_ft >= _ft_done_thr):
+            _ok_ft_c = True
+            if _st_ft_p1 not in {"MATCHED", "FILLED", "CONFIRMED"}:
+                _ok_ft_c, _mc_ft_c = _cancel_order_safe(
+                    ex, _ft_oid_p1, harvester=harvester, token_id=_ft_tok_p1, fallback_px=_ft_px_p1, side="SELL"
+                )
+                _m_ft_p1 = max(_m_ft_p1, _mc_ft_c)
+                _unbk_ft = max(0.0, _m_ft_p1 - _prev_bk_ft)
+            if not _ok_ft_c and _unbk_ft < _ft_done_thr:
+                continue
+            _release_inv_safe(ex, _ft_oid_p1)
+            _record_cp_closed_oid(harvester, _ft_oid_p1, now_f)
+            _fill_sh_ft = min(_ft_sh_p1, _unbk_ft if _unbk_ft > 0.0 else _ft_sh_p1)
+            _proc_ft = round(_fill_sh_ft * _ft_px_p1, 6)
+            _v8_sync_harvester_collateral(harvester, ex, delta_dry_run=_proc_ft)
+            _record_graduated_close(
+                harvester,
+                pos=_ft_pos,
+                exit_reason="NEGRISK_FREE_TAIL_YES_FILLED",
+                net_pnl_usd=_proc_ft,
+                payout_per_share=_ft_px_p1,
+                now_f=now_f,
+            )
+            positions.pop(mid, None)
+            tp_cancel_cd.pop(mid, None)
+            state_dirty = True
+            actions.append({
+                "market_id": mid,
+                "sleeve": _ft_pos.get("live_sleeve"),
+                "action": "NEGRISK_FREE_TAIL_YES_FILLED",
+                "shares": round(_fill_sh_ft, 2),
+                "exit_px": round(_ft_px_p1, 4),
+                "net_pnl_usd": round(_proc_ft, 4),
+            })
+        elif _unbk_ft >= 0.05 and (_ft_sh_p1 - _unbk_ft) >= 0.05:
+            _inc_ft = min(_ft_sh_p1, round(_unbk_ft, 4))
+            _inc_proc_ft = round(_inc_ft * _ft_px_p1, 6)
+            _v8_sync_harvester_collateral(harvester, ex, delta_dry_run=_inc_proc_ft)
+            _record_graduated_close(
+                harvester,
+                pos={
+                    **dict(_ft_pos),
+                    "slot_id": f"{_ft_pos.get('slot_id') or mid}_FT_PART_{int(now_f)}",
+                    "shares": _inc_ft,
+                    "cost_usd": 0.0,
+                },
+                exit_reason="NEGRISK_FREE_TAIL_YES_PARTIAL",
+                net_pnl_usd=_inc_proc_ft,
+                payout_per_share=_ft_px_p1,
+                now_f=now_f,
+            )
+            _rem_ft_sh = round(max(0.0, _ft_sh_p1 - _inc_ft), 4)
+            _ft_pos["shares"] = _rem_ft_sh
+            _ft_pos["gross_entry_shares"] = _rem_ft_sh
+            _ft_pos["tp_booked_partial_shares"] = round(_prev_bk_ft + _inc_ft, 4)
+            state_dirty = True
+            actions.append({
+                "market_id": mid,
+                "sleeve": _ft_pos.get("live_sleeve"),
+                "action": "NEGRISK_FREE_TAIL_YES_PARTIAL",
+                "sold_shares": _inc_ft,
+                "rem_shares": _rem_ft_sh,
+                "net_pnl_usd": round(_inc_proc_ft, 4),
+            })
+        elif _st_ft_p1.startswith(("CANCEL", "EXPIRED", "REJECTED", "INVALID")):
+            _release_inv_safe(ex, _ft_oid_p1)
+            _record_cp_closed_oid(harvester, _ft_oid_p1, now_f)
+            _ft_pos.pop("exit_order_id", None)
+            _ft_pos.pop("exit_order_status", None)
+            _ft_pos.pop("tp_booked_partial_shares", None)
+            state_dirty = True
 
     last_settle_poll = _sf(harvester.__dict__.get("_grad_tourn_last_settle_poll_ts"), 0.0)
     if positions and (meta_fetcher is not None or (now_f - last_settle_poll) >= 60.0):
@@ -3232,7 +6292,12 @@ def step_v14_graduated_tournament_orchestrator(
                 reason = "SETTLED_50_50_VOID"
             else:
                 payout = 1.0 if ((side == "YES" and p_y >= 0.95) or (side == "NO" and p_n >= 0.95)) else 0.0
-                reason = "SETTLED_WIN" if payout >= 0.95 else "SETTLED_LOSS"
+                if payout >= 0.95:
+                    reason = "SETTLED_WIN"
+                elif bool(pos.get("is_negrisk_free_tail", False)) and _sf(pos.get("cost_usd"), 0.0) <= 1e-9:
+                    reason = "NEGRISK_FREE_TAIL_EXPIRED_ZERO_COST"
+                else:
+                    reason = "SETTLED_LOSS"
             sh = _sf(pos.get("shares"))
             cost = _sf(pos.get("cost_usd"))
             # PCL-106: Defer Phase 1 terminal settlement while a delayed taker exit (e.g. sports
@@ -3396,6 +6461,31 @@ def step_v14_graduated_tournament_orchestrator(
             state_dirty = True
             actions.append({"market_id": mid, "sleeve": pos.get("live_sleeve"), "action": reason, "net_pnl_usd": round(net_pnl, 4)})
 
+    # PCL-140: Immediately persist any Phase-1 settlement / free-tail fill before Phase 1.5/2/3 CLOB HTTP calls!
+    _bal_sig_chk = _flush_if_balance_mutated(_bal_sig_chk)
+    _cp_p1 = getattr(harvester, "control_plane", None)
+    _res_mut_p1, _ = _reconcile_r0_unhedged_residuals(
+        harvester,
+        ex,
+        quotes=quotes,
+        positions=positions,
+        get_norm_book_fn=_get_norm_book,
+        v8_cfg=v8_cfg,
+        nav_f=max(
+            _sf(getattr(harvester, "reconciled_nav_usd", None), 0.0),
+            _sf(getattr(harvester, "total_account_equity", None), 0.0),
+            _sf(getattr(harvester, "_last_known_collateral", None), 0.0),
+            _sf(getattr(harvester, "live_bankroll", None), 0.0),
+        ),
+        now_f=now_f,
+        cp_gt=_cp_p1,
+        meta_fetcher=fetch_meta_fn,
+        actions=actions,
+    )
+    if _res_mut_p1:
+        state_dirty = True
+    _bal_sig_chk = _flush_if_balance_mutated(_bal_sig_chk)
+
     # PCL-069 (P1-3): Gate Phases 1.5, 2, and 3 on scheduled Polymarket exchange maintenance windows
     # (e.g. Dec 14, 2026 Nex matching-engine cutover 05:55-08:15 UTC) so we never hammer an offline CLOB!
     _in_sched_maint, _maint_lbl = is_scheduled_polymarket_maintenance_window(now_f)
@@ -3447,10 +6537,22 @@ def step_v14_graduated_tournament_orchestrator(
         if (positions or quotes or bb_enabled or fair_probs_path is not None)
         else {"primary": {}, "by_track": {}}
     )
+    # PCL-147: Arena persists every ~8m (~480s); keep oracle disagreement catalog live across full cycle
+    # without loosening the strict 300s staleness guard used for `CONVERGED_PROFIT_TAKE` / `NEG_EV_SALVAGE`.
+    _oracle_fair_probs_cat = (
+        _load_barbell_live_fair_probs_catalog(now_f, primary_path=_fp_primary, max_age_sec=900.0)
+        if (positions or quotes or bb_enabled or fair_probs_path is not None)
+        else {"primary": {}, "by_track": {}}
+    )
 
     _tp_cancel_cd_sec = max(5.0, _sf(v8_cfg.get("graduated_early_tp_cancel_cooldown_sec"), 15.0))
     _tp_drift_min_rest_sec = max(0.0, _sf(v8_cfg.get("graduated_early_tp_drift_min_rest_sec"), 15.0))
     _fak_reconcile_grace_sec = max(1.0, _sf(v8_cfg.get("s2_nr3_fak_reconcile_grace_sec"), 5.0))
+    # Overhaul M3: Hard MtM Stop-Loss parameters with thin-bid guard
+    _sl_max_dd_pct = max(0.05, min(0.95, _sf(v8_cfg.get("barbell_stop_loss_max_drawdown_pct"), 0.25)))
+    _sl_min_bid_px = max(0.01, _sf(v8_cfg.get("barbell_stop_loss_min_bid_px"), 0.03))
+    _sl_min_bid_sz = max(1.0, _sf(v8_cfg.get("barbell_stop_loss_min_bid_size"), 5.0))
+    _dn_handled_pairs: set = set()
     # PCL-108: Mirror BUG-W3-MP-2C pledged-partner protection onto GRADUATED_TOURNAMENT exits so
     # early-TP / salvage SELL orders never un-hedge an active, resting, or pre-post C1
     # `inventory_backed_completion` complete set before on-chain `mergePositions` settles it.
@@ -3462,7 +6564,11 @@ def step_v14_graduated_tournament_orchestrator(
             continue
         _pos_st_u = str(pos.get("status") or "").upper()
         _pos_tid = str(pos.get("track_id") or "")
-        if _pos_st_u == "AWAITING_REDEMPTION" or _pos_tid == "S4A_DISPUTED_COMPLETE_SET_MERGE":
+        if (
+            _pos_st_u == "AWAITING_REDEMPTION"
+            or _pos_tid == "S4A_DISPUTED_COMPLETE_SET_MERGE"
+            or bool(pos.get("is_negrisk_free_tail", False))
+        ):
             continue
         _sh_p = _sf(pos.get("shares"))
         _cost_p = _sf(pos.get("cost_usd"))
@@ -4243,13 +7349,20 @@ def step_v14_graduated_tournament_orchestrator(
         _is_par_bid_0999 = bool(_has_live_bid_p and float(_bk_p.best_bid) >= 0.999 - 1e-9)
         _is_par_bid_empty_ask = bool(_is_par_bid_0999 and _bk_p.best_ask is None)
         _past_tp_cutoff = bool(_end_p > 0.0 and (_end_p - now_f) <= 300.0 and not _is_wx_placeholder_open)
+        _is_barbell_unhedged_pre = bool(
+            (str(pos.get("source") or "").upper() == "BARBELL" or _pos_tid in BARBELL_TRACK_TO_LIVE_SLEEVE)
+            and _pos_tid not in R0_TOURNAMENT_TRACK_SET
+            and _pos_tid != "S4A_DISPUTED_COMPLETE_SET_MERGE"
+            and not bool(pos.get("is_r0_box_leg", False))
+        )
         if (
-            not _tp_enabled
+            (not _tp_enabled and not _is_barbell_unhedged_pre)
             or _is_pledged_partner_tok
             or _pos_st_u == "MATCHED_PENDING_SETTLEMENT"
             or bool(pos.get("is_r0_box_leg", False))
+            or _is_r0_unhedged_residual(pos)
             or _ex_oid
-            or _ex_st in {"RESTING_TP_MAKER", "FAK_DELAYED_PENDING", "NEAR_PAR_DELAYED_PENDING", "SALVAGE_DELAYED_PENDING"}
+            or _ex_st in {"RESTING_TP_MAKER", "R0_RESIDUAL_MAKER_EXIT", "R0_RESIDUAL_DELAYED_PENDING", "FAK_DELAYED_PENDING", "NEAR_PAR_DELAYED_PENDING", "SALVAGE_DELAYED_PENDING"}
             or _sh_p < MIN_ORDER_SHARES
             or not _tok_p
             or (_past_tp_cutoff and not _is_par_bid_0999)
@@ -4262,6 +7375,122 @@ def step_v14_graduated_tournament_orchestrator(
         _cur_ask_p = float(_bk_p.best_ask) if _bk_p.best_ask is not None else 1.0
         _tk_p = max(0.0001, _sf(getattr(_bk_p, "tick_size", None), 0.01))
 
+        # Overhaul M3: While both legs of a `DELTA_NEUTRAL_CRYPTO_SMILE_PAIR` remain open, suppress
+        # single-leg EARLY_TP / NEG_EV_SALVAGE / HARD_MTM_STOP_LOSS and evaluate combined pair P&L!
+        _dn_partner_mid = str(pos.get("pair_partner_market_id") or "").strip()
+        _own_status_u = str(pos.get("status") or "").strip().upper()
+        _partner_pos_raw = positions.get(_dn_partner_mid) if _dn_partner_mid else None
+        _partner_status_u = str((_partner_pos_raw or {}).get("status") or "").strip().upper()
+        _is_active_dn_pair = bool(
+            bool(pos.get("delta_neutral_pair"))
+            and _dn_partner_mid
+            and isinstance(_partner_pos_raw, Mapping)
+            and _own_status_u != "AWAITING_REDEMPTION"
+            and _partner_status_u != "AWAITING_REDEMPTION"
+        )
+        if _is_active_dn_pair:
+            _dn_gid = str(pos.get("pair_group_id") or f"{min(mid, _dn_partner_mid)}:{max(mid, _dn_partner_mid)}")
+            if _dn_gid not in _dn_handled_pairs:
+                _dn_handled_pairs.add(_dn_gid)
+                _p_other = positions.get(_dn_partner_mid) or {}
+                _tok_other = str(_p_other.get("token_id") or "")
+                _sh_other = _sf(_p_other.get("shares"), 0.0)
+                _cost_other = _sf(_p_other.get("cost_usd"), 0.0)
+                _bk_o, _st_o = _get_norm_book(_tok_other, _p_other.get("_override_tp_book")) if _tok_other else (None, True)
+                if (
+                    not _st_o and _bk_o is not None and _bk_o.best_bid is not None
+                    and _sh_other >= MIN_ORDER_SHARES
+                ):
+                    _bid_o = float(_bk_o.best_bid)
+                    _ask_o = float(_bk_o.best_ask) if _bk_o.best_ask is not None else 1.0
+                    _p_other["best_bid"] = round(_bid_o, 4)
+                    _pair_cost = _cost_p + _cost_other
+                    _pair_bid_val = _sh_p * _cur_bid_p + _sh_other * _bid_o
+                    _pair_roi = (_pair_bid_val - _pair_cost) / max(1e-6, _pair_cost)
+                    _pair_tp_thr = max(_tp_min_roi, 0.12)
+                    _pair_stop_ok = (
+                        _pair_roi <= -0.20
+                        and _cur_bid_p > max(0.02, _sl_min_bid_px)
+                        and _bid_o > max(0.02, _sl_min_bid_px)
+                        and _book_top_bid_size(_bk_p) >= _sl_min_bid_sz
+                        and _book_top_bid_size(_bk_o) >= _sl_min_bid_sz
+                        and (_cur_ask_p - _cur_bid_p) <= 0.12 + 1e-9
+                        and (_ask_o - _bid_o) <= 0.12 + 1e-9
+                    )
+                    if (_pair_roi >= _pair_tp_thr or _pair_stop_ok) and callable(getattr(ex, "execute_unwind_order", None)):
+                        _pair_rsn = "DN_SMILE_PAIR_TP" if _pair_roi >= _pair_tp_thr else "DN_SMILE_PAIR_STOP"
+                        _u1 = ex.execute_unwind_order(
+                            token_id=_tok_p, size=_sh_p, side="SELL",
+                            min_price=max(0.01, round(_cur_bid_p - 0.01, 4)),
+                            neg_risk=bool(pos.get("neg_risk", False)), strict_fok=False,
+                        )
+                        _u2 = ex.execute_unwind_order(
+                            token_id=_tok_other, size=_sh_other, side="SELL",
+                            min_price=max(0.01, round(_bid_o - 0.01, 4)),
+                            neg_risk=bool(_p_other.get("neg_risk", False)), strict_fok=False,
+                        )
+
+                        def _apply_dn_leg_unwind(
+                            leg_mid: str,
+                            leg_pos: Dict[str, Any],
+                            leg_sh: float,
+                            leg_cost: float,
+                            leg_bid: float,
+                            u_res: Any,
+                        ) -> Optional[float]:
+                            if not (isinstance(u_res, Mapping) and bool(u_res.get("success", False))):
+                                return None
+                            _raw_ms = u_res.get("matched_size") if "matched_size" in u_res else u_res.get("size")
+                            _m_sh = _sf(_raw_ms, leg_sh) if _raw_ms is not None else leg_sh
+                            _m_sh = min(leg_sh, max(0.0, _m_sh))
+                            if _m_sh < 1e-6:
+                                return None
+                            _frac = _m_sh / max(1e-9, leg_sh)
+                            _closed_cost = round(leg_cost * _frac, 6)
+                            _px_x = _sf(u_res.get("avg_price", u_res.get("price")), leg_bid)
+                            _fee_x = max(0.0, _sf(u_res.get("fee_usd"), 0.0))
+                            _proc_x = round(max(0.0, _m_sh * _px_x - _fee_x), 6)
+                            _net_x = round(_proc_x - _closed_cost, 6)
+                            _v8_sync_harvester_collateral(harvester, ex, delta_dry_run=_proc_x)
+                            _close_pos_snap = dict(leg_pos)
+                            _close_pos_snap["shares"] = round(_m_sh, 4)
+                            _close_pos_snap["cost_usd"] = _closed_cost
+                            _record_graduated_close(
+                                harvester, pos=_close_pos_snap, exit_reason=_pair_rsn,
+                                net_pnl_usd=_net_x, payout_per_share=round(_px_x, 4), now_f=now_f, exit_fee_usd=_fee_x,
+                            )
+                            if _m_sh >= leg_sh - 0.05:
+                                positions.pop(leg_mid, None)
+                            else:
+                                leg_pos["shares"] = round(max(0.0, leg_sh - _m_sh), 4)
+                                leg_pos["cost_usd"] = round(max(0.0, leg_cost - _closed_cost), 6)
+                            return _net_x
+
+                        _net1_out = _apply_dn_leg_unwind(mid, pos, _sh_p, _cost_p, _cur_bid_p, _u1)
+                        _net2_out = _apply_dn_leg_unwind(_dn_partner_mid, _p_other, _sh_other, _cost_other, _bid_o, _u2)
+                        if _net1_out is not None or _net2_out is not None:
+                            # If one leg closed/popped while the other survived, detach pair linkage on survivor
+                            _m1_alive = mid in positions
+                            _m2_alive = _dn_partner_mid in positions
+                            if _m1_alive != _m2_alive:
+                                _surv_pos = positions.get(mid if _m1_alive else _dn_partner_mid)
+                                if isinstance(_surv_pos, dict):
+                                    _surv_pos["delta_neutral_pair"] = False
+                                    _surv_pos["pair_partner_market_id"] = ""
+                                    _surv_pos["pair_group_id"] = ""
+                            _sync_graduated_state_mirrors(harvester, quotes, positions, now_f)
+                            state_dirty = True
+                            actions.append({
+                                "market_id": mid,
+                                "partner_market_id": _dn_partner_mid,
+                                "sleeve": pos.get("live_sleeve"),
+                                "action": _pair_rsn,
+                                "leg1_closed": bool(_net1_out is not None),
+                                "leg2_closed": bool(_net2_out is not None),
+                                "net_pnl_usd": round((_net1_out or 0.0) + (_net2_out or 0.0), 4),
+                            })
+            continue
+
         # PCL-074: Locked-win near-par instant FOK recycle at >= $0.999 (incl. empty-ask books like T3E METAR locks).
         # Quantize strictly to 0.1-share lots so `size * 0.999` is exact to 4 USDC decimals (no STRICT_FOK_4DEC_LOT_MISMATCH).
         _fee_rate_p = _sf(pos.get("fee_rate_applied"), 0.0)
@@ -4269,7 +7498,7 @@ def step_v14_graduated_tournament_orchestrator(
         _fee_ps_p = compute_v2_taker_fee_per_share(_cur_bid_p, _fee_rate_p, _fee_exp_p)
         _tp_trig: Optional[Tuple[float, str]] = None
         _par_sell_sz = math.floor(_sh_p * 10.0) / 10.0
-        if _cur_bid_p >= 0.999 - 1e-9 and now_f >= _sf(tp_cancel_cd.get(mid), 0.0):
+        if _tp_enabled and _cur_bid_p >= 0.999 - 1e-9 and now_f >= _sf(tp_cancel_cd.get(mid), 0.0):
             _cons_fee_ps = compute_v2_taker_fee_per_share(_cur_bid_p, max(_fee_rate_p, 0.05), _fee_exp_p)
             _net_par_bid = _cur_bid_p - _cons_fee_ps
             _bids_p = getattr(_bk_p, "bids", None) or ()
@@ -4294,7 +7523,7 @@ def step_v14_graduated_tournament_orchestrator(
         _eval_p_curr: Optional[float] = _p_curr_val
         _eval_p_fresh = bool(_p_curr_fresh)
         _pos_runner_stage = max(0, int(_sf(pos.get("tp_runner_stage"), 0.0)))
-        if _tp_trig is None and _bk_p.best_ask is not None and not _past_tp_cutoff:
+        if _tp_enabled and _tp_trig is None and _bk_p.best_ask is not None and not _past_tp_cutoff:
             # PCL-104: When own-track fair prob is absent/stale (paused legacy track like T4B or in-play
             # pregame-only math track like T4G), consult whitelisted sharper institutional exchange oracle
             # (Deribit IV / Kalshi) STRICTLY for `NEG_EV_SALVAGE_*` exits — never `CONVERGED_PROFIT_TAKE`!
@@ -4346,6 +7575,100 @@ def step_v14_graduated_tournament_orchestrator(
                     runner_salvage_edge=_tp_runner_salv_edge,
                 )
         if _tp_trig is None:
+            # Overhaul M3: Thin-bid-guarded HARD_MTM_STOP_LOSS on unhedged single-leg Barbell holdings.
+            # Charges 100% of realized loss to `$8.00` daily & track fast-fail breakers (NOT exempt like salvage).
+            _is_barbell_unhedged = bool(
+                (str(pos.get("source") or "").upper() == "BARBELL" or _pos_tid in BARBELL_TRACK_TO_LIVE_SLEEVE)
+                and _pos_tid not in R0_TOURNAMENT_TRACK_SET
+                and _pos_tid != "S4A_DISPUTED_COMPLETE_SET_MERGE"
+                and not bool(pos.get("is_r0_box_leg", False))
+            )
+            if _is_barbell_unhedged and now_f >= _sf(pos.get("_salvage_retry_after_ts"), 0.0):
+                _tte_sec_sl = (_end_p - now_f) if _end_p > 0.0 else -1.0
+                _cond_dd_sl = (_epx_p > 0.0 and _cur_bid_p <= (_epx_p * (1.0 - _sl_max_dd_pct) + 1e-9))
+                _cond_tte_sl = (
+                    0.0 < _tte_sec_sl <= 14400.0
+                    and _cur_bid_p < (_epx_p - 0.03 - 1e-9)
+                    and _eval_p_fresh
+                    and _eval_p_curr is not None
+                    and float(_eval_p_curr) < (_cur_bid_p + 0.02 - 1e-9)
+                )
+                _bid_sz_sl = _book_top_bid_size(_bk_p)
+                _thin_guard_ok = (
+                    _cur_bid_p > (max(0.02, _sl_min_bid_px) + 1e-9)
+                    and _bid_sz_sl >= (_sl_min_bid_sz - 1e-9)
+                    and (_cur_ask_p - _cur_bid_p) <= (0.12 + 1e-9)
+                )
+                if (_cond_dd_sl or _cond_tte_sl) and _thin_guard_ok and callable(getattr(ex, "execute_unwind_order", None)):
+                    _sl_sz = math.floor(_sh_p * 100.0) / 100.0
+                    if _sl_sz >= MIN_ORDER_SHARES:
+                        _propagate_graduated_order_version_and_prewarm(
+                            ex, _tok_p, pos, harvester=harvester, market_id=mid,
+                            tick_size=_tk_p, neg_risk=bool(pos.get("neg_risk", False)),
+                            condition_id=str(pos.get("condition_id") or ""),
+                            fee_rate=_fee_rate_p if _fee_rate_p > 0.0 else None,
+                            fee_exponent=_fee_exp_p, meta_fetcher=fetch_meta_fn, now_ts=now_f,
+                        )
+                        try:
+                            _sl_res = ex.execute_unwind_order(
+                                token_id=_tok_p, size=_sl_sz, side="SELL",
+                                min_price=max(0.01, round(_cur_bid_p - 0.01, 4)),
+                                neg_risk=bool(pos.get("neg_risk", False)), strict_fok=False,
+                            )
+                        except Exception as _exc_sl:
+                            logger.debug(f"[V14 HARD_STOP_LOSS] execute_unwind_order failed for {mid}: {_exc_sl}")
+                            _sl_res = None
+                        if isinstance(_sl_res, Mapping) and bool(_sl_res.get("success", False)):
+                            _sl_got = min(_sh_p, _sf(_sl_res.get("matched_size", _sl_res.get("size")), _sl_sz))
+                            if _sl_got >= 0.05:
+                                _sl_ta = _sf(_sl_res.get("taking_amount"), 0.0)
+                                _sl_px = (_sl_ta / _sl_got) if _sl_ta > 0.0 else _sf(_sl_res.get("avg_price", _sl_res.get("price")), _cur_bid_p)
+                                _sl_fee = max(0.0, _sf(_sl_res.get("fee_usd"), _sl_got * _fee_ps_p))
+                                _sl_proc = round(max(0.0, (_sl_ta if _sl_ta > 0.0 else (_sl_got * _sl_px)) - _sl_fee), 6)
+                                _sl_oid = str(_sl_res.get("orderID") or _sl_res.get("order_id") or "")
+                                _record_cp_closed_oid(harvester, _sl_oid, now_f)
+                                _v8_sync_harvester_collateral(harvester, ex, delta_dry_run=_sl_proc)
+                                if (_sh_p - _sl_got) < 0.05:
+                                    _sl_net = round(_sl_proc - _cost_p, 6)
+                                    _record_graduated_close(
+                                        harvester, pos=pos, exit_reason="HARD_STOP_LOSS",
+                                        net_pnl_usd=_sl_net, payout_per_share=round(_sl_px, 4), now_f=now_f, exit_fee_usd=_sl_fee,
+                                    )
+                                    _record_early_exit_lockout(
+                                        harvester, mid, pos.get("side") or "YES", now_f, is_profitable_early_tp=False,
+                                    )
+                                    positions.pop(mid, None)
+                                    tp_cancel_cd.pop(mid, None)
+                                else:
+                                    _sl_frac = min(1.0, _sl_got / max(1e-6, _sh_p))
+                                    _sl_cp = round(_cost_p * _sl_frac, 4)
+                                    _sl_net = round(_sl_proc - _sl_cp, 6)
+                                    _record_graduated_close(
+                                        harvester,
+                                        pos={**dict(pos), "slot_id": f"{pos.get('slot_id') or mid}_HSL_{int(now_f)}", "shares": round(_sl_got, 4), "cost_usd": _sl_cp},
+                                        exit_reason="HARD_STOP_LOSS_PARTIAL",
+                                        net_pnl_usd=_sl_net, payout_per_share=round(_sl_px, 4), now_f=now_f, exit_fee_usd=_sl_fee,
+                                    )
+                                    _rem_sl = round(_sh_p - _sl_got, 4)
+                                    _rem_cp = round(max(0.0, _cost_p - _sl_cp), 4)
+                                    pos["shares"] = _rem_sl
+                                    pos["gross_entry_shares"] = _rem_sl
+                                    pos["cost_usd"] = _rem_cp
+                                    pos["collateral_usd"] = _rem_cp
+                                    pos["notional_usd"] = _rem_cp
+                                    pos["raw_notional_usd"] = _rem_cp
+                                _sync_graduated_state_mirrors(harvester, quotes, positions, now_f)
+                                state_dirty = True
+                                actions.append({
+                                    "market_id": mid,
+                                    "sleeve": pos.get("live_sleeve"),
+                                    "action": "HARD_STOP_LOSS_TRIGGERED",
+                                    "shares": round(_sl_got, 2),
+                                    "exit_px": round(_sl_px, 4),
+                                    "net_pnl_usd": round(_sl_net, 4),
+                                    "trigger": ("DRAWDOWN" if _cond_dd_sl else "TTE_DECAY"),
+                                })
+                                continue
             if "_last_salvage_bid" in pos and (
                 _cur_bid_p > (_epx_p + 1e-9)
                 or (_p_curr_fresh and _p_curr_val is not None and (_cur_bid_p - _fee_ps_p) < (float(_p_curr_val) + 0.02 - 1e-9))
@@ -4770,8 +8093,12 @@ def step_v14_graduated_tournament_orchestrator(
                     f"err={_tp_res.get('error')}; pausing maker exit retries 60s pending reconciliation."
                 )
 
+    # PCL-140: Immediately persist any Phase-1.5 fill/close (`EARLY_TP_MAKER_FILLED`, `NEAR_PAR_TAKER_LOCK`,
+    # `NEG_EV_SALVAGE`, `HARD_STOP_LOSS`) BEFORE Phase 2/3 CLOB HTTP calls so `PAAAccountant` never sees a 540ms lag!
+    _bal_sig_chk = _flush_if_balance_mutated(_bal_sig_chk)
+
     # Pre-load fresh signals once so Phase 2 can detect T2B side-flips/repricing on resting quotes
-    # and Phase 3 can reuse the exact same list without double disk I/O (PCL-052).
+    # and Phase 3 can reuse the exact same list without double disk I/O (PCL-052 + PCL-143 sub-second WS queue).
     raw_signals: List[Dict[str, Any]] = []
     if signals_override is not None:
         for s in signals_override:
@@ -4780,6 +8107,14 @@ def step_v14_graduated_tournament_orchestrator(
                 if (now_f - em_t) <= sig_max_age:
                     raw_signals.append(dict(s))
     else:
+        _r0_ws_q = getattr(harvester, "_r0_ws_fast_signals", None)
+        if isinstance(_r0_ws_q, dict) and _r0_ws_q and bb_enabled and bb_tracks:
+            for _wqk in list(_r0_ws_q.keys()):
+                _wqs = _r0_ws_q.pop(_wqk, None)
+                if isinstance(_wqs, Mapping):
+                    _wq_age = now_f - _sf(_wqs.get("emitted_ts"), now_f)
+                    if _wq_age <= min(35.0, sig_max_age):
+                        raw_signals.append(dict(_wqs))
         if (bb_enabled and bb_tracks) or s2_presplit_enabled:
             bb_p = Path(barbell_signals_path) if barbell_signals_path is not None else DEFAULT_BARBELL_SIGNALS_PATH
             raw_signals.extend(_read_recent_signals(bb_p, now_ts=now_f, max_age_sec=sig_max_age))
@@ -4800,6 +8135,7 @@ def step_v14_graduated_tournament_orchestrator(
     # ------------------------------------------------------------------
     # Phase 2: Reconcile Resting Passive Maker Entry Quotes
     # ------------------------------------------------------------------
+    _sw_mut_gen = 0
     _step_ff_q_cache: Dict[Tuple[str, str, int], Optional[Dict[str, Any]]] = {}
     for mid in list(quotes.keys()):
         qr = quotes[mid]
@@ -4835,7 +8171,7 @@ def step_v14_graduated_tournament_orchestrator(
             or (src == "DIRECTIONAL" and _dir_sleeve_ok)
             or (tid == "S2_NEGRISK_PRESPLIT_YES" and s2_presplit_enabled)
         )
-        if still_allowed and tid not in {"S4A_DISPUTED_COMPLETE_SET_MERGE", "S2_NEGRISK_PRESPLIT_YES"}:
+        if still_allowed and tid not in {"S4A_DISPUTED_COMPLETE_SET_MERGE", "S2_NEGRISK_PRESPLIT_YES"} and not is_pure_r0_sleeve(q_live_slv) and tid not in R0_TOURNAMENT_TRACK_SET:
             _ff_qk = (tid, q_live_slv, len(getattr(harvester, "closed_positions", None) or ()))
             if _ff_qk not in _step_ff_q_cache:
                 _step_ff_q_cache[_ff_qk] = _evaluate_track_fast_fail_auto_pause(harvester, tid, q_live_slv, v8_cfg, now_ts=now_f)
@@ -4888,11 +8224,38 @@ def step_v14_graduated_tournament_orchestrator(
                 continue
             fill_px = _sf(qr.get("limit_px"))
             fill_sh = round(matched if matched > 0.0 else _orig_q_sh, 4)
+            if str(qr.get("r0_execution_mode") or "").upper() == "R0_MAKER_ANCHOR_BOX" and fill_sh >= MIN_ORDER_SHARES:
+                quotes.pop(mid, None)
+                _record_cp_closed_oid(harvester, oid, now_f)
+                _r0_act = _complete_r0_maker_anchor_fill(
+                    harvester, ex, qr=qr, oid=oid, fill_sh=fill_sh, fill_px=fill_px,
+                    positions=positions, get_norm_book_fn=_get_norm_book, now_f=now_f, meta_fetcher=fetch_meta_fn,
+                )
+                _sw_mut_gen += 1
+                state_dirty = True
+                actions.append(_r0_act)
+                continue
+            if bool(qr.get("delta_neutral_pair")) and fill_sh >= MIN_ORDER_SHARES:
+                quotes.pop(mid, None)
+                _record_cp_closed_oid(harvester, oid, now_f)
+                _, _, _dn_act = _complete_delta_neutral_pair_fill(
+                    harvester, ex, qr=qr, oid=oid, fill_sh=fill_sh, fill_px=fill_px,
+                    positions=positions, get_norm_book_fn=_get_norm_book, now_f=now_f, meta_fetcher=fetch_meta_fn,
+                )
+                _sw_mut_gen += 1
+                state_dirty = True
+                if _dn_act is not None:
+                    actions.append(_dn_act)
+                continue
             raw_not_m = round(fill_sh * fill_px, 4)
             ord_ver_m, fee_u_m, efa_m, ef_cash_m, cost_usd = _resolve_maker_fill_fee_fields(
                 ex, oid, _q_tok_p2, raw_not_m, fill_px=fill_px, fill_shares=fill_sh
             )
-            _mf_m, _md_m = resolve_non_r0_macro_factor_direction(qr, fallback_id=mid)
+            _mf_m, _md_m = resolve_non_r0_macro_factor_direction(
+                qr,
+                fallback_id=mid,
+                spot_by_asset=_extract_harvester_live_spot_by_asset(harvester, now_ts=now_f),
+            )
             positions[mid] = {
                 "slot_id": f"GTRN_{mid}_{int(now_f)}",
                 "entry_order_id": oid,
@@ -5048,8 +8411,81 @@ def step_v14_graduated_tournament_orchestrator(
                     adverse_maker_cancel = True
                     _cancel_reason = "ADVERSE_EDGE_DECAY"
             if not adverse_maker_cancel and qr_lim > 0.0:
+                if str(qr.get("r0_execution_mode") or "").upper() == "R0_MAKER_ANCHOR_BOX":
+                    _r0_hleg = qr.get("hedge_leg") if isinstance(qr.get("hedge_leg"), Mapping) else {}
+                    _r0_htok = str(_r0_hleg.get("token_id") or qr.get("hedge_token_id") or "")
+                    if not _r0_htok:
+                        adverse_maker_cancel = True
+                        _cancel_reason = "R0_HEDGE_BOOK_STALE"
+                    else:
+                        _bk_r0h, _st_r0h = _get_norm_book(_r0_htok, _r0_hleg.get("_override_book"))
+                        if _st_r0h or _bk_r0h is None or _bk_r0h.best_ask is None:
+                            adverse_maker_cancel = True
+                            _cancel_reason = "R0_HEDGE_BOOK_STALE"
+                        else:
+                            _r0_req_sh = max(MIN_ORDER_SHARES, _sf(qr.get("shares"), MIN_ORDER_SHARES))
+                            _r0_ask_depth = _book_ask_depth_shares(
+                                _bk_r0h, max_price=min(0.99, float(_bk_r0h.best_ask) + 0.02)
+                            )
+                            if _r0_ask_depth < _r0_req_sh - 1e-6:
+                                adverse_maker_cancel = True
+                                _cancel_reason = "R0_HEDGE_DEPTH_EVAPORATED"
+                            else:
+                                _eff_r0h, _ = compute_r0_buy_eff_px(
+                                    float(_bk_r0h.best_ask),
+                                    fee_rate=_sf(_r0_hleg.get("fee_rate"), 0.0),
+                                    fee_exponent=_sf(_r0_hleg.get("fee_exponent"), 1.0),
+                                )
+                                _max_r0_b = min(0.992, _sf(qr.get("max_box_cost_net"), 0.990))
+                                if (qr_lim + _eff_r0h) > _max_r0_b + 1e-9:
+                                    adverse_maker_cancel = True
+                                    _cancel_reason = "R0_HEDGE_EVAPORATED"
+                elif bool(qr.get("delta_neutral_pair")):
+                    _dn_legs = qr.get("legs") if isinstance(qr.get("legs"), list) else []
+                    _dn_l1 = _dn_legs[0] if len(_dn_legs) >= 1 and isinstance(_dn_legs[0], Mapping) else {}
+                    _dn_l2 = _dn_legs[1] if len(_dn_legs) >= 2 and isinstance(_dn_legs[1], Mapping) else {}
+                    _dn_tok2 = str(_dn_l2.get("token_id") or "")
+                    if not _dn_tok2:
+                        adverse_maker_cancel = True
+                        _cancel_reason = "DN_SMILE_HEDGE_BOOK_STALE"
+                    else:
+                        _bk_dn2, _st_dn2 = _get_norm_book(_dn_tok2, _dn_l2.get("_override_book"))
+                        if _st_dn2 or _bk_dn2 is None or _bk_dn2.best_ask is None:
+                            adverse_maker_cancel = True
+                            _cancel_reason = "DN_SMILE_HEDGE_BOOK_STALE"
+                        else:
+                            _hr_dn = max(0.33, min(3.0, _sf(qr.get("hedge_ratio"), 1.0)))
+                            _q1_req_dn = _sf(_dn_l1.get("shares"), 0.0)
+                            _q2_req_dn = _sf(_dn_l2.get("shares"), 0.0)
+                            if _q2_req_dn <= 0.0:
+                                _q2_req_dn = (
+                                    round(_q1_req_dn * _hr_dn, 2)
+                                    if _q1_req_dn > 0.0
+                                    else round(_sf(qr.get("shares"), MIN_ORDER_SHARES) * _hr_dn / (1.0 + _hr_dn), 2)
+                                )
+                            _q2_req_dn = max(MIN_ORDER_SHARES, _q2_req_dn)
+                            _dn2_ask_depth = _book_ask_depth_shares(
+                                _bk_dn2, max_price=min(0.97, float(_bk_dn2.best_ask) + 0.02)
+                            )
+                            if _dn2_ask_depth < _q2_req_dn - 1e-6:
+                                adverse_maker_cancel = True
+                                _cancel_reason = "DN_SMILE_HEDGE_DEPTH_EVAPORATED"
+                            else:
+                                _eff_dn2 = compute_v2_buy_effective_price(
+                                    float(_bk_dn2.best_ask),
+                                    _sf(_dn_l2.get("fee_rate"), 0.0),
+                                    _sf(_dn_l2.get("fee_exponent"), 1.0),
+                                )
+                                _pc1_dn = _sf(_dn_l1.get("p_cons"), _sf(qr.get("p_side_model"), 0.0))
+                                _pc2_dn = _sf(_dn_l2.get("p_cons"), 0.0)
+                                if _pc1_dn > 0.0 and _pc2_dn > 0.0:
+                                    _dn_edge = ((_pc1_dn - qr_lim) + _hr_dn * (_pc2_dn - _eff_dn2)) / max(1e-6, qr_lim + _hr_dn * _eff_dn2)
+                                    if _dn_edge < 0.005:
+                                        adverse_maker_cancel = True
+                                        _cancel_reason = "DN_SMILE_HEDGE_EVAPORATED"
+            if not adverse_maker_cancel and qr_lim > 0.0:
                 _q_ora_veto = _check_institutional_oracle_disagreement_veto(
-                    _live_fair_probs_cat,
+                    _oracle_fair_probs_cat,
                     market_id=mid,
                     track_id=tid,
                     side=qr_side,
@@ -5059,6 +8495,18 @@ def step_v14_graduated_tournament_orchestrator(
                 if _q_ora_veto is not None:
                     adverse_maker_cancel = True
                     _cancel_reason = f"ADVERSE_ORACLE_DISAGREE:{_q_ora_veto[0]}"
+                    _ora_bo = harvester.__dict__.setdefault("_grad_tourn_oracle_backoff", {})
+                    if len(_ora_bo) > 512:
+                        _ora_bo.clear()
+                    _ora_bo[f"{mid}:{qr_side}"] = {
+                        "market_id": mid,
+                        "side": qr_side,
+                        "oracle_tid": _q_ora_veto[0],
+                        "p_oracle": round(float(_q_ora_veto[1]), 6),
+                        "limit_px": round(float(qr_lim), 4),
+                        "ts": now_f,
+                        "until_ts": now_f + 900.0,
+                    }
             _bk_q = None
             _st_q = True
             if not adverse_maker_cancel and qr_lim > 0.0:
@@ -5085,15 +8533,36 @@ def step_v14_graduated_tournament_orchestrator(
                                 _b1_since = now_f
                                 qr["buried_1tick_since_ts"] = now_f
                             _q_age_b = now_f - _b1_since
+                            _bids_q = tuple(getattr(_bk_q, "bids", None) or ())
                             _ahead_sh = sum(
                                 float(sz_b)
-                                for px_b, sz_b in (getattr(_bk_q, "bids", None) or ())
+                                for px_b, sz_b in _bids_q
                                 if float(px_b) > qr_lim + 1e-9
+                            )
+                            _ahead_usd = sum(
+                                float(px_b) * float(sz_b)
+                                for px_b, sz_b in _bids_q
+                                if float(px_b) > qr_lim + 1e-9
+                            )
+                            _min_wall_usd = (
+                                100.0
+                                if (
+                                    bool(qr.get("delta_neutral_pair"))
+                                    or tid in (
+                                        "DELTA_NEUTRAL_CRYPTO_SMILE_PAIR",
+                                        "T13A_DELTA_NEUTRAL_RANGE_VS_STRIKE_GAMMA_PAIR",
+                                    )
+                                    or qr_lim < 0.25
+                                )
+                                else 30.0
                             )
                             if (_bb_q - qr_lim) >= 0.015 - 1e-9:
                                 buried_maker_cancel = True
                                 _cancel_reason = "BURIED_2TICKS"
-                            elif _ahead_sh >= 50.0:
+                            elif _ahead_sh >= 50.0 and _ahead_usd >= _min_wall_usd - 1e-9:
+                                # PCL-131 / PCL-136: Require >= $30 notional ahead on standard quotes and
+                                # >= $100 notional ahead on delta-neutral / <$0.25 OTM wing quotes so sub-cent
+                                # $34 queues (e.g. 320 sh @ $0.107) do not churn FIFO anchor orders.
                                 buried_maker_cancel = True
                                 _cancel_reason = f"BURIED_WALL_{int(_ahead_sh)}SH"
                             elif (_q_age_b >= 180.0 and _ahead_sh >= 15.0) or _q_age_b >= 300.0:
@@ -5112,7 +8581,21 @@ def step_v14_graduated_tournament_orchestrator(
             _q_end_ts_p2 = _sf(qr.get("end_ts"), 0.0)
             _q_first_ts_p2 = _sf(qr.get("first_quoted_ts"), 0.0) or _sf(qr.get("quoted_ts"), now_f)
             _fp_renew_recent = bool(_q_fp_ets > 0.0 and (_qr_q_ts <= 0.0 or _q_fp_ets >= (_qr_q_ts - 30.0)))
-            if (
+            if str(qr.get("r0_execution_mode") or "").upper() == "R0_MAKER_ANCHOR_BOX":
+                # PCL-140: In-place TTL renewal for `R0_MAKER_ANCHOR_BOX` when hedge L2 depth & net box cost
+                # (verified at lines ~6852-6880 on this exact tick) and anchor top-of-book still hold!
+                _confirming_same_px = bool(
+                    expired
+                    and not adverse_maker_cancel
+                    and not buried_maker_cancel
+                    and not pregame_cutoff
+                    and still_allowed
+                    and qr_lim > 0.0
+                    and _q_book_top_ok
+                    and (_q_end_ts_p2 <= 0.0 or (_q_end_ts_p2 - now_f) > 300.0)
+                    and (now_f - _q_first_ts_p2) < 14400.0
+                )
+            elif (
                 expired
                 and not adverse_maker_cancel
                 and not buried_maker_cancel
@@ -5173,11 +8656,32 @@ def step_v14_graduated_tournament_orchestrator(
                 if m_c_eff >= 0.05:
                     fill_px = _sf(qr.get("limit_px"))
                     fill_sh_c = round(m_c_eff, 4)
+                    if str(qr.get("r0_execution_mode") or "").upper() == "R0_MAKER_ANCHOR_BOX" and fill_sh_c >= MIN_ORDER_SHARES:
+                        _r0_act_c = _complete_r0_maker_anchor_fill(
+                            harvester, ex, qr=qr, oid=oid, fill_sh=fill_sh_c, fill_px=fill_px,
+                            positions=positions, get_norm_book_fn=_get_norm_book, now_f=now_f, meta_fetcher=fetch_meta_fn,
+                        )
+                        _sw_mut_gen += 1
+                        actions.append(_r0_act_c)
+                        continue
+                    if bool(qr.get("delta_neutral_pair")) and fill_sh_c >= MIN_ORDER_SHARES:
+                        _, _, _dn_act_c = _complete_delta_neutral_pair_fill(
+                            harvester, ex, qr=qr, oid=oid, fill_sh=fill_sh_c, fill_px=fill_px,
+                            positions=positions, get_norm_book_fn=_get_norm_book, now_f=now_f, meta_fetcher=fetch_meta_fn,
+                        )
+                        _sw_mut_gen += 1
+                        if _dn_act_c is not None:
+                            actions.append(_dn_act_c)
+                        continue
                     raw_not_c = round(fill_sh_c * fill_px, 4)
                     ord_ver_c, fee_u_c, efa_c, ef_cash_c, cost_usd = _resolve_maker_fill_fee_fields(
                         ex, oid, _q_tok_p2, raw_not_c, fill_px=fill_px, fill_shares=fill_sh_c
                     )
-                    _mf_c, _md_c = resolve_non_r0_macro_factor_direction(qr, fallback_id=mid)
+                    _mf_c, _md_c = resolve_non_r0_macro_factor_direction(
+                        qr,
+                        fallback_id=mid,
+                        spot_by_asset=_extract_harvester_live_spot_by_asset(harvester, now_ts=now_f),
+                    )
                     positions[mid] = {
                         "slot_id": f"GTRN_{mid}_{int(now_f)}",
                         "entry_order_id": oid,
@@ -5232,7 +8736,11 @@ def step_v14_graduated_tournament_orchestrator(
                         else:
                             _cancel_reason = f"CLOB_{st_u or 'UNKNOWN'}"
                     if buried_maker_cancel:
+                        _q_age_s_b = max(0.0, now_f - _sf(qr.get("quoted_ts"), now_f))
+                        _is_r0_mk_b = (str(qr.get("r0_execution_mode") or "").upper() == "R0_MAKER_ANCHOR_BOX")
                         _buried_cd_s = max(60.0, _sf(v8_cfg.get("graduated_buried_repost_cooldown_sec"), 300.0))
+                        if _is_r0_mk_b and _q_age_s_b < 15.0 and (str(_cancel_reason) == "BURIED_2TICKS" or str(_cancel_reason).startswith("BURIED_WALL")):
+                            _buried_cd_s = min(_buried_cd_s, 120.0)
                         _bb_side = str(qr.get("side") or "YES").upper()
                         _buried_bo = harvester.__dict__.setdefault("_grad_tourn_buried_backoff", {})
                         _buried_bo[f"{mid}:{_bb_side}"] = {
@@ -5241,6 +8749,7 @@ def step_v14_graduated_tournament_orchestrator(
                             "price": round(float(_q_lim_p2), 4),
                             "until_ts": now_f + _buried_cd_s,
                             "reason": str(_cancel_reason),
+                            "r0_no_up_chase": bool(_is_r0_mk_b and (str(_cancel_reason) == "BURIED_2TICKS" or str(_cancel_reason).startswith("BURIED_WALL"))),
                             "action_logged_ts": 0.0,
                         }
                     logger.info(
@@ -5253,6 +8762,9 @@ def step_v14_graduated_tournament_orchestrator(
                         "action": ("MAKER_QUOTE_CANCELED_BURIED" if buried_maker_cancel else "MAKER_QUOTE_CANCELED"),
                         "reason": _cancel_reason,
                     })
+
+    # PCL-140: Immediately persist any Phase-2 maker fill / R0 box completion before Phase 3 CLOB HTTP calls!
+    _bal_sig_chk = _flush_if_balance_mutated(_bal_sig_chk)
 
     # ------------------------------------------------------------------
     # Phase 3: Consume Fresh Validated Signals ONLY for Graduated Tracks/Sleeves
@@ -5267,9 +8779,12 @@ def step_v14_graduated_tournament_orchestrator(
         cp_gt = getattr(harvester, "control_plane", None)
 
         bb_open_cap_usd = nav_f * _sf(v8_cfg.get("barbell_max_open_nav_pct"), 0.150)
+        r0_open_cap_usd = nav_f * min(0.92, max(0.35, _sf(v8_cfg.get("r0_graduated_max_open_nav_pct"), 0.880)))
         dir_open_cap_usd = nav_f * _sf(v8_cfg.get("directional_max_open_nav_pct"), 0.150)
         bb_max_slots = max(1, int(_sf(v8_cfg.get("barbell_max_open_slots"), 4.0)))
         bb_max_resting_quotes = max(1, int(_sf(v8_cfg.get("barbell_max_resting_quotes"), 8.0)))
+        r0_max_slots = max(bb_max_slots, int(_sf(v8_cfg.get("r0_graduated_max_open_slots"), 24.0)))
+        r0_max_resting_quotes = max(bb_max_resting_quotes, int(_sf(v8_cfg.get("r0_graduated_max_resting_quotes"), 16.0)))
         dir_max_slots = max(1, int(_sf(v8_cfg.get("directional_max_open_slots"), 4.0)))
         bb_ov_pcts = v8_cfg.get("barbell_track_nav_pct_overrides") if isinstance(v8_cfg.get("barbell_track_nav_pct_overrides"), Mapping) else {}
         dir_ov_pcts = v8_cfg.get("directional_sleeve_nav_pct_overrides") if isinstance(v8_cfg.get("directional_sleeve_nav_pct_overrides"), Mapping) else {}
@@ -5287,18 +8802,17 @@ def step_v14_graduated_tournament_orchestrator(
         _step_dlb_cache: Dict[Tuple[str, str, int, str, int, int], Optional[str]] = {}
         _dlb_enabled_step = bool(v8_cfg.get("enable_r1_daily_loss_breaker", True))
         _t5b_dom_iso_step = bool(v8_cfg.get("graduated_isolate_t5b_subdomain_breakers", False))
-        _sw_mut_gen = 0
         _step_sw_snap_key: Optional[Tuple[int, int, int, int, int, int, float]] = None
         _step_sw_snap: Optional[Dict[str, Any]] = None
         _SW_CAND_KEYS: Tuple[str, ...] = (
             "asset", "barrier_asset", "barrier_direction", "box_id", "box_type", "cluster_id",
             "deterministic_clinch_verified", "direction", "dispute_risk", "espn_event_id",
-            "event_id", "factor_key", "game", "game_start_ts", "is_r0", "league", "leg_a_label",
+            "event_id", "factor_key", "game", "game_start_ts", "is_r0", "is_range_contract", "league", "leg_a_label",
             "leg_a_side", "live_sleeve", "macro_direction", "macro_factor", "market_id", "n_legs",
-            "outcomes", "question", "r0_structure", "side", "sleeve", "sleeve_source", "sport",
-            "sport_tag", "strategy_id", "strike", "strike_hi", "strike_high", "strike_lo",
-            "strike_low", "sub_domain", "target_token", "title", "tour", "track_id", "trade_id",
-            "uma_status",
+            "outcomes", "question", "r0_structure", "ref_spot", "side", "sleeve", "sleeve_source",
+            "sport", "sport_tag", "spot", "strategy_id", "strike", "strike_hi", "strike_high",
+            "strike_lo", "strike_low", "sub_domain", "target_token", "title", "tour", "track_id",
+            "trade_id", "uma_status", "underlying_spot",
         )
         _step_sw_sig_cache: Dict[Tuple[Any, ...], Optional[Dict[str, Any]]] = {}
 
@@ -5360,10 +8874,31 @@ def step_v14_graduated_tournament_orchestrator(
                         continue
                 live_slv = BARBELL_TRACK_TO_LIVE_SLEEVE[tid]
                 _has_track_ov = tid in bb_ov_pcts
-                # PCL-102: Honor D-007 single-event 15.0% ceiling while unlocking owner-authorized Barbell clips up to 0.15.
-                track_nav_pct = min(0.15, max(0.005, _sf(bb_ov_pcts.get(tid), _sf(v8_cfg.get("barbell_canary_max_nav_pct"), 0.030))))
-                eng_cap_usd = bb_open_cap_usd
-                eng_max_slots = bb_max_slots
+                if tid in R0_TOURNAMENT_TRACK_SET:
+                    # PCL-139 (Track A + Track B): Dedicated Pure-R0 pool decoupled from 45% non-R0 Barbell cap,
+                    # unlocking 35% NAV on <5s atomic convert/merge R0, 25% NAV on <=12h non-weather R0, and 15% on multi-day/weather R0.
+                    _is_inst_r0_tr = bool(
+                        sig.get("negrisk_instant_convert_eligible")
+                        or sig.get("c1_instant_merge_eligible")
+                        or tid in {
+                            "R0_39_NEGRISK_FAVORITE_PAIR_MAKER_CONVERT",
+                            "R0_42_NEGRISK_FAVORITE_TRIPLE_AND_TAIL_CONVERT",
+                        }
+                        or (
+                            tid == "R0_44_HEDGED_LP_REWARD_COMPLETE_SET_SHIELD"
+                            and sig.get("c1_instant_merge_eligible") is not False
+                        )
+                    )
+                    _is_wx_r0_tr = "WEATHER" in tid or "METAR" in tid or bool(sig.get("station"))
+                    _r0_ceil_pct = 0.35 if _is_inst_r0_tr else (0.15 if _is_wx_r0_tr else 0.25)
+                    track_nav_pct = min(_r0_ceil_pct, max(0.005, _sf(bb_ov_pcts.get(tid), 0.15)))
+                    eng_cap_usd = r0_open_cap_usd
+                    eng_max_slots = r0_max_slots
+                else:
+                    # PCL-102: Honor D-007 single-event 15.0% ceiling while unlocking owner-authorized Barbell clips up to 0.15.
+                    track_nav_pct = min(0.15, max(0.005, _sf(bb_ov_pcts.get(tid), _sf(v8_cfg.get("barbell_canary_max_nav_pct"), 0.030))))
+                    eng_cap_usd = bb_open_cap_usd
+                    eng_max_slots = bb_max_slots
             elif src == "DIRECTIONAL":
                 if not (dir_enabled and tid in dir_sleeves and tid in DIRECTIONAL_SLEEVE_TO_LIVE_SLEEVE):
                     continue
@@ -5837,18 +9372,25 @@ def step_v14_graduated_tournament_orchestrator(
                         })
                 continue
 
-            # Engine slot & exposure tracking (separate filled-position vs resting-quote caps;
-            # smart far-dated quote preemption runs ONLY after all non-capacity, factor-wall, and L2 edge gates pass!)
-            eng_used = sum(_sf(p.get("cost_usd")) for p in positions.values() if p.get("source") == src) + sum(
-                _sf(q.get("notional_usd")) for q in quotes.values() if q.get("source") == src
+            # Engine slot & exposure tracking (PCL-139: Pure-R0 pool isolated from non-R0 45% Barbell bucket)
+            _is_r0_bucket = (src == "BARBELL" and tid in R0_TOURNAMENT_TRACK_SET)
+            def _same_pool_rec(rec: Mapping[str, Any]) -> bool:
+                if rec.get("source") != src:
+                    return False
+                if src != "BARBELL":
+                    return True
+                return (str(rec.get("track_id") or "") in R0_TOURNAMENT_TRACK_SET) == _is_r0_bucket
+
+            eng_used = sum(_sf(p.get("cost_usd")) for p in positions.values() if _same_pool_rec(p)) + sum(
+                _sf(q.get("reserved_usd", q.get("notional_usd"))) for q in quotes.values() if _same_pool_rec(q)
             )
             eng_pos_slots = sum(
                 1
                 for p in positions.values()
-                if p.get("source") == src and not _is_locked_near_par_settlement_receivable(p)
+                if _same_pool_rec(p) and not _is_locked_near_par_settlement_receivable(p)
             )
-            eng_quote_slots = sum(1 for q in quotes.values() if q.get("source") == src)
-            eng_max_q_slots = bb_max_resting_quotes if src == "BARBELL" else eng_max_slots
+            eng_quote_slots = sum(1 for q in quotes.values() if _same_pool_rec(q))
+            eng_max_q_slots = r0_max_resting_quotes if _is_r0_bucket else (bb_max_resting_quotes if src == "BARBELL" else eng_max_slots)
             _is_mkr_cand_slot = "MAKER" in str(sig.get("execution_mode") or sig.get("exec_mode") or "TAKER").strip().upper()
             if eng_pos_slots >= eng_max_slots:
                 if _should_log_slot_cap_skip(
@@ -5867,13 +9409,37 @@ def step_v14_graduated_tournament_orchestrator(
 
             # D-007 per-event/factor concentration check
             _ev_id_chk = str(sig.get("event_id") or mid)
+            _ev_btype_chk = "SINGLE_LEG_LOCK"
+            _ev_extra_chk: Dict[str, Any] = {}
+            if tid in R0_TOURNAMENT_TRACK_SET:
+                if bool(sig.get("negrisk_instant_convert_eligible")) or tid in {
+                    "R0_39_NEGRISK_FAVORITE_PAIR_MAKER_CONVERT",
+                    "R0_42_NEGRISK_FAVORITE_TRIPLE_AND_TAIL_CONVERT",
+                }:
+                    _ev_btype_chk = "NEGRISK_CONVERT"
+                    _ev_extra_chk["convert_mode"] = "NR2_PURE_CASH_CONVERT"
+                    _ev_extra_chk["negrisk_instant_convert_eligible"] = True
+                elif bool(sig.get("c1_instant_merge_eligible")) or (
+                    tid == "R0_44_HEDGED_LP_REWARD_COMPLETE_SET_SHIELD"
+                    and sig.get("c1_instant_merge_eligible") is not False
+                ):
+                    _ev_btype_chk = "COMPLETE_SET"
+                    _ev_extra_chk["c1_instant_merge_eligible"] = True
+                    _ev_extra_chk["leg_a_condition_id"] = cid
+                    _ev_extra_chk["leg_b_condition_id"] = cid
+                elif str(sig.get("r0_structure") or "").upper() == "MULTI_LEG_BOX":
+                    _ev_btype_chk = "DOMINANCE_BOX"
+                    if _sf(sig.get("end_ts"), 0.0) > 0.0:
+                        _ev_extra_chk["end_ts"] = _sf(sig.get("end_ts"), 0.0)
             _ev_ok, _ev_reason, _ev_headroom, _ = check_per_event_concentration_cap(
                 harvester,
                 {
                     "market_id": mid,
                     "event_id": _ev_id_chk,
-                    "box_type": "SINGLE_LEG_LOCK",
+                    "box_type": _ev_btype_chk,
                     "sleeve_source": live_slv,
+                    **_ev_extra_chk,
+                    **({"station": sig.get("station")} if sig.get("station") else {}),
                     **({"asset": sig.get("asset")} if sig.get("asset") else {}),
                     **({"question": sig.get("question")} if sig.get("question") else {}),
                     **({"macro_factor": sig.get("macro_factor")} if sig.get("macro_factor") else {}),
@@ -5921,6 +9487,8 @@ def step_v14_graduated_tournament_orchestrator(
             if tid in {
                 "T5H_ESPORTS_POSTMAP1_AND_COMBAT_TREES",
                 "T7A_ESPORTS_LIVE_MAP1_AND_SERIES_TRIANGLE_RV",
+                "T8D_TENNIS_HANDICAP_BO5_AND_POSTSET1_TREE_RV",
+                "R0_41_SUBPERIOD_AND_TEAM_TOTAL_CORRIDOR_BOX",
             } and not bool(sig.get("allow_inplay", False)):
                 if gs_ts <= 0.0 or (gs_ts - now_f) < PREGAME_MIN_BUFFER_SEC:
                     continue
@@ -5935,13 +9503,44 @@ def step_v14_graduated_tournament_orchestrator(
                 continue
             _t5_global_cap_d = max(1.0, _sf(v8_cfg.get("barbell_t5_max_tte_days"), 30.5))
             _crypto_conv_cap_d = max(1.0, _sf(v8_cfg.get("barbell_crypto_convex_max_tte_days"), 14.5))
+            _harv_rb_ov_p3 = getattr(harvester, "_riskless_boxes_cfg", None)
+            _ov_legacy_conv_only = bool(
+                bool(getattr(harvester, "dry_run", False))
+                and isinstance(_harv_rb_ov_p3, Mapping)
+                and "barbell_crypto_convex_max_tte_days" in _harv_rb_ov_p3
+            )
+            _sig_exec_tte_u = str(sig.get("execution_mode") or sig.get("exec_mode") or "TAKER").strip().upper()
             _ql_guard = str(sig.get("question") or "").lower()
             if tid == "T2C_DERIBIT_IV_AND_MACRO_LADDERS":
                 _max_t2c_tte_d = max(1.0, _sf(v8_cfg.get("barbell_t2c_max_tte_days"), 14.0))
                 if _sig_tte_d > _max_t2c_tte_d:
                     continue
-            elif tid in {"T4B_STRIKE_LADDER_CONVEXITY_RV", "T4C_MIDRANGE_DERIBIT_IV_SKEW"}:
+            elif tid == "T4B_STRIKE_LADDER_CONVEXITY_RV":
+                _is_t4b_mkr_tte = ("MAKER" in _sig_exec_tte_u and "TAKER" not in _sig_exec_tte_u)
+                _use_t4b_mkr_ov = _is_t4b_mkr_tte and (
+                    (not _ov_legacy_conv_only)
+                    or (isinstance(_harv_rb_ov_p3, Mapping) and "barbell_t4b_maker_max_tte_days" in _harv_rb_ov_p3)
+                )
+                _t4b_cap_d = (
+                    max(1.0, _sf(v8_cfg.get("barbell_t4b_maker_max_tte_days"), _crypto_conv_cap_d))
+                    if _use_t4b_mkr_ov
+                    else _crypto_conv_cap_d
+                )
+                if _sig_tte_d > min(14.5, _t4b_cap_d):
+                    continue
+            elif tid == "T4C_MIDRANGE_DERIBIT_IV_SKEW":
                 if _sig_tte_d > min(14.5, _crypto_conv_cap_d):
+                    continue
+            elif tid in {"DELTA_NEUTRAL_CRYPTO_SMILE_PAIR", "T13A_DELTA_NEUTRAL_RANGE_VS_STRIKE_GAMMA_PAIR"}:
+                _use_dn_tte_ov = (not _ov_legacy_conv_only) or (
+                    isinstance(_harv_rb_ov_p3, Mapping) and "barbell_dn_smile_max_tte_days" in _harv_rb_ov_p3
+                )
+                _dn_cap_p3_d = (
+                    max(0.5, _sf(v8_cfg.get("barbell_dn_smile_max_tte_days"), _crypto_conv_cap_d))
+                    if _use_dn_tte_ov
+                    else _crypto_conv_cap_d
+                )
+                if _sig_tte_d > min(14.5, _dn_cap_p3_d):
                     continue
             elif tid in {
                 "T2E_EQUITY_COMMODITY_IV_NO",
@@ -5965,7 +9564,8 @@ def step_v14_graduated_tournament_orchestrator(
                 if "miami" in _ql_guard or "kmia" in _ql_guard or _sig_tte_d > 2.5:
                     continue
             elif tid == "T4I_CLOSING_HOUR_DRIFT":
-                if _sig_tte_d > 3.1:
+                _t4i_max_d = max(0.05, _sf(v8_cfg.get("barbell_t4i_max_tte_hours"), 4.0)) / 24.0
+                if (not _has_explicit_tte and _sig_end_ts <= 0.0) or _sig_tte_d > _t4i_max_d + 1e-6:
                     continue
             elif tid == "T4F_LIVE_SCOREBOARD_WINPROB":
                 if _sig_tte_d > 1.6:
@@ -6033,7 +9633,22 @@ def step_v14_graduated_tournament_orchestrator(
                 if _sig_tte_d > min(5.1, _t5_global_cap_d):
                     continue
             elif tid == "T8D_TENNIS_HANDICAP_BO5_AND_POSTSET1_TREE_RV":
-                if _sig_tte_d > min(3.1, _t5_global_cap_d):
+                _t8d_eff_tte_d = _sig_tte_d
+                _t8d_raw_end_d = ((_sig_end_ts - now_f) / 86400.0) if _sig_end_ts > now_f else _sig_tte_d
+                if _t8d_raw_end_d <= 14.5:
+                    if bool(sig.get("allow_inplay", False)):
+                        _t8d_eff_tte_d = min(_t8d_eff_tte_d, 0.25) if _t8d_eff_tte_d > 0.0 else 0.17
+                    elif gs_ts > now_f:
+                        _t8d_dur_s = (
+                            5.0 * 3600.0
+                            if "BO5" in str(sig.get("sub_engine") or "").upper()
+                            else 4.0 * 3600.0
+                        )
+                        _t8d_gs_tte_d = max(0.01, ((gs_ts + _t8d_dur_s) - now_f) / 86400.0)
+                        _t8d_eff_tte_d = (
+                            min(_t8d_eff_tte_d, _t8d_gs_tte_d) if _t8d_eff_tte_d > 0.0 else _t8d_gs_tte_d
+                        )
+                if _t8d_eff_tte_d > min(3.1, _t5_global_cap_d) or _t8d_raw_end_d > 14.5:
                     continue
             elif tid == "T9E_KALSHI_MOVIES_TECH_NDX_ORACLE":
                 if (not _has_explicit_tte and _sig_end_ts <= 0.0) or _sig_tte_d > 45.5:
@@ -6045,7 +9660,11 @@ def step_v14_graduated_tournament_orchestrator(
                 if (not _has_explicit_tte and _sig_end_ts <= 0.0) or _sig_tte_d > min(14.5, _t5_global_cap_d, _crypto_conv_cap_d):
                     continue
             elif tid == "T9L_SIBLING_VALIDATED_LIQUIDITY_SNAPBACK":
-                if _sig_tte_d > max(35.0, _t5_global_cap_d):
+                _t9l_max_d = min(
+                    max(1.0, _sf(v8_cfg.get("barbell_t9l_max_tte_days"), 7.0)),
+                    max(35.0, _t5_global_cap_d),
+                )
+                if _sig_tte_d > _t9l_max_d + 1e-6:
                     continue
             elif tid in {
                 "T10A_PINNACLE_MULTI_SPORT_SHARP_MAKER",
@@ -6063,211 +9682,74 @@ def step_v14_graduated_tournament_orchestrator(
                 if (not _has_explicit_tte and _sig_end_ts <= 0.0) or _sig_tte_d > max(35.0, _t5_global_cap_d):
                     continue
             elif tid in R0_TOURNAMENT_TRACK_SET:
+                if tid in {"R0_16_WEATHER_DISJOINT_BRACKET_NO_PAIR_BOX", "R0_30_METAR_STRICT_ROUNDING_PROOF_EXCEEDED_LOCK"}:
+                    _st_r0_g = str(sig.get("station") or "").lower()
+                    if "miami" in _ql_guard or "kmia" in _ql_guard or "kmia" in _st_r0_g or "miami" in _st_r0_g:
+                        continue
                 if tid == "R0_25_ESPORTS_INPLAY_POSTMAP1_EXACT_EQUIVALENCE_BOX":
                     if _sig_tte_d > 0.35:
+                        continue
+                elif (
+                    bool(sig.get("negrisk_instant_convert_eligible") or sig.get("c1_instant_merge_eligible"))
+                    or tid in {
+                        "R0_39_NEGRISK_FAVORITE_PAIR_MAKER_CONVERT",
+                        "R0_42_NEGRISK_FAVORITE_TRIPLE_AND_TAIL_CONVERT",
+                    }
+                    or (
+                        tid == "R0_44_HEDGED_LP_REWARD_COMPLETE_SET_SHIELD"
+                        and sig.get("c1_instant_merge_eligible") is not False
+                    )
+                ):
+                    if _sig_tte_d > 750.0:
+                        continue
+                elif tid in {
+                    "R0_40_CROSS_MARKET_IMPLICATION_MAKER_BOX",
+                    "R0_43_CROSS_STRUCTURE_STANDALONE_NEGRISK_PARITY_BOX",
+                }:
+                    if _sig_tte_d > 210.0:
                         continue
                 elif _sig_tte_d > 45.5:
                     continue
 
-            # PCL-077 Pure-R0 Multi-Leg Box Live Execution (`R0_TAKER_BOX`: D-007 <$500 >=3-leg quarantine + 2-leg live box!)
-            if tid in R0_TOURNAMENT_TRACK_SET and str(sig.get("r0_structure") or "").upper() == "MULTI_LEG_BOX":
-                r0_legs_sig = sig.get("legs") if isinstance(sig.get("legs"), list) else []
-                n_r0_legs = len(r0_legs_sig)
-                # D-007 Mandatory Quarantine: >= 3-leg sequential CLOB boxes strictly blocked below $500 NAV!
-                if n_r0_legs >= 3 and nav_f < 500.0 - 1e-6:
-                    actions.append({"market_id": mid, "sleeve": live_slv, "action": "R0_MULTILEG_SUB500_QUARANTINE", "n_legs": n_r0_legs})
-                    continue
-                if n_r0_legs != 2 or str(sig.get("execution_mode") or "").upper() != "R0_TAKER_BOX":
-                    continue
-                if eng_used >= eng_cap_usd - 2.0 * MIN_ORDER_NOTIONAL_USD:
-                    continue
-                la, lb = r0_legs_sig[0], r0_legs_sig[1]
-                if not isinstance(la, Mapping) or not isinstance(lb, Mapping):
-                    continue
-                mid_a, mid_b = str(la.get("market_id") or "").strip(), str(lb.get("market_id") or "").strip()
-                cid_a, cid_b = str(la.get("condition_id") or "").strip(), str(lb.get("condition_id") or "").strip()
-                tok_a, tok_b = str(la.get("token_id") or "").strip(), str(lb.get("token_id") or "").strip()
-                side_a, side_b = str(la.get("side") or "YES").upper(), str(lb.get("side") or "NO").upper()
-                if (
-                    not mid_a or not mid_b or mid_a == mid_b
-                    or mid_a in FROZEN_KMIA_MARKET_IDS or mid_b in FROZEN_KMIA_MARKET_IDS
-                    or mid_a in positions or mid_b in positions or mid_a in quotes or mid_b in quotes
-                    or not tok_a or not tok_b
-                ):
-                    continue
-                ok_ab, _ = check_v8_market_safety_guard(
-                    market_ids=(mid_a, mid_b),
-                    uma_statuses=(str(la.get("uma_status") or sig.get("uma_status") or ""), str(lb.get("uma_status") or "")),
+            # Overhaul M3: Pure-R0 Multi-Leg Box Live Execution (`R0_TAKER_BOX` & `R0_MAKER_ANCHOR_BOX`)
+            _sig_r0_exec_m = str(sig.get("r0_execution_mode") or sig.get("execution_mode") or "").upper()
+            _sig_is_r0_box = (
+                str(sig.get("r0_structure") or "").upper() == "MULTI_LEG_BOX"
+                or _sig_r0_exec_m in ("R0_TAKER_BOX", "R0_MAKER_ANCHOR_BOX")
+                or len(sig.get("legs") or []) >= 2
+            )
+            if tid in R0_TOURNAMENT_TRACK_SET and _sig_is_r0_box:
+                _r0_opened, _r0_used_delta, _r0_slots_delta, _r0_act = _execute_graduated_r0_box(
+                    harvester,
+                    ex,
+                    sig,
+                    quotes=quotes,
+                    positions=positions,
+                    seen_sigs=seen_sigs,
+                    get_norm_book_fn=_get_norm_book,
+                    v8_cfg=v8_cfg,
+                    now_f=now_f,
+                    nav_f=nav_f,
+                    eng_used=eng_used,
+                    eng_cap_usd=eng_cap_usd,
+                    track_nav_pct=track_nav_pct,
+                    tid=tid,
+                    live_slv=live_slv,
+                    src=src,
+                    sig_id=sig_id,
+                    sig_end_ts=_sig_end_ts,
+                    cp_gt=cp_gt,
+                    meta_fetcher=fetch_meta_fn,
+                    ev_headroom=_ev_headroom,
+                    preempt_actions=actions,
                 )
-                if not ok_ab:
-                    continue
-                bk_la, st_la = _get_norm_book(tok_a, la.get("_override_book") or sig.get("_override_leg_a_book"))
-                bk_lb, st_lb = _get_norm_book(tok_b, lb.get("_override_book") or sig.get("_override_leg_b_book"))
-                if st_la or st_lb or bk_la is None or bk_lb is None or bk_la.best_ask is None or bk_lb.best_ask is None:
-                    continue
-                ask_a, ask_b = float(bk_la.best_ask), float(bk_lb.best_ask)
-                fr_a, fe_a = _sf(la.get("fee_rate"), 0.0), _sf(la.get("fee_exponent"), 1.0)
-                fr_b, fe_b = _sf(lb.get("fee_rate"), 0.0), _sf(lb.get("fee_exponent"), 1.0)
-                _r0_live_fee = (
-                    not bool(getattr(harvester, "dry_run", True))
-                    and not bool(getattr(ex, "dry_run", False))
-                )
-                if _r0_live_fee and callable(getattr(ex, "get_market_fee_params", None)):
-                    try:
-                        _fpa = ex.get_market_fee_params(cid_a or mid_a, tok_a)
-                        _fpb = ex.get_market_fee_params(cid_b or mid_b, tok_b)
-                        if (
-                            isinstance(_fpa, (tuple, list)) and len(_fpa) >= 2
-                            and isinstance(_fpb, (tuple, list)) and len(_fpb) >= 2
-                        ):
-                            _ra, _ea = _sf(_fpa[0], -1.0), _sf(_fpa[1], fe_a)
-                            _rb, _eb = _sf(_fpb[0], -1.0), _sf(_fpb[1], fe_b)
-                            if _ra < 0.0 or _rb < 0.0:
-                                continue
-                            if _ra > fr_a:
-                                fr_a, fe_a = _ra, (_ea if _ea > 0.0 else fe_a)
-                            if _rb > fr_b:
-                                fr_b, fe_b = _rb, (_eb if _eb > 0.0 else fe_b)
-                        else:
-                            continue
-                    except Exception:
-                        continue
-                elif callable(getattr(ex, "peek_cached_fee_params", None)):
-                    try:
-                        _ca = ex.peek_cached_fee_params(cid_a or mid_a, tok_a)
-                        _cb = ex.peek_cached_fee_params(cid_b or mid_b, tok_b)
-                        if isinstance(_ca, (tuple, list)) and len(_ca) >= 2 and _sf(_ca[0], 0.0) > fr_a:
-                            fr_a, fe_a = _sf(_ca[0], fr_a), (_sf(_ca[1], fe_a) if _sf(_ca[1], 0.0) > 0.0 else fe_a)
-                        if isinstance(_cb, (tuple, list)) and len(_cb) >= 2 and _sf(_cb[0], 0.0) > fr_b:
-                            fr_b, fe_b = _sf(_cb[0], fr_b), (_sf(_cb[1], fe_b) if _sf(_cb[1], 0.0) > 0.0 else fe_b)
-                    except Exception:
-                        pass
-                eff_a, _ = compute_r0_buy_eff_px(ask_a, fee_rate=fr_a, fee_exponent=fe_a)
-                eff_b, _ = compute_r0_buy_eff_px(ask_b, fee_rate=fr_b, fee_exponent=fe_b)
-                max_r0_live = 0.990 if (fr_a <= 0.0 and fr_b <= 0.0) else 0.985
-                if (eff_a + eff_b) > max_r0_live + 1e-9:
-                    continue
-                free_collat_r0 = _sf(getattr(harvester, "live_bankroll", None), nav_f)
-                if cp_gt is not None and not bool(getattr(harvester, "dry_run", False)):
-                    try:
-                        cp_fc_r0 = cp_gt.available_free_collateral_usd(for_engine="R0_PURE", rb_cfg=v8_cfg)
-                    except TypeError:
-                        cp_fc_r0 = cp_gt.available_free_collateral_usd(for_engine="R0_PURE")
-                    if cp_fc_r0 is not None:
-                        free_collat_r0 = min(free_collat_r0, max(0.0, float(cp_fc_r0)))
-                clip_r0 = round(
-                    min(
-                        nav_f * track_nav_pct,
-                        eng_cap_usd - eng_used,
-                        free_collat_r0 * 0.85,
-                        _sf(sig.get("suggested_notional_usd"), nav_f * track_nav_pct),
-                    ),
-                    2,
-                )
-                q_r0 = math.floor((clip_r0 / max(0.10, eff_a + eff_b)) * 100.0) / 100.0
-                if clip_r0 < MIN_ORDER_NOTIONAL_USD or q_r0 < MIN_ORDER_SHARES or (q_r0 * ask_a) < 1.02 or (q_r0 * ask_b) < 1.02:
-                    continue
-                seen_sigs[sig_id] = now_f
-                gross_a = math.ceil((q_r0 * (eff_a / max(1e-4, ask_a))) * 100.0) / 100.0
-                gross_b = math.ceil((q_r0 * (eff_b / max(1e-4, ask_b))) * 100.0) / 100.0
-                r_la = ex.execute_snipe_order(
-                    trade_id=f"GTRN_R0A_{mid_a}_{int(now_f)}", token_id=tok_a, target_token=side_a,
-                    notional_usd=round(gross_a * ask_a, 4), target_price=ask_a, side="BUY", market_id=mid_a,
-                    condition_id=cid_a, neg_risk=bool(la.get("neg_risk", False)), max_ticket_cap=clip_r0,
-                    min_price_floor=0.02, max_price_ceiling=0.99, allow_partial_fak=False, sleeve_source=live_slv,
-                )
-                if not getattr(r_la, "success", False):
-                    continue
-                r_lb = ex.execute_snipe_order(
-                    trade_id=f"GTRN_R0B_{mid_b}_{int(now_f)}", token_id=tok_b, target_token=side_b,
-                    notional_usd=round(gross_b * ask_b, 4), target_price=ask_b, side="BUY", market_id=mid_b,
-                    condition_id=cid_b, neg_risk=bool(lb.get("neg_risk", False)), max_ticket_cap=clip_r0,
-                    min_price_floor=0.02, max_price_ceiling=0.99, allow_partial_fak=False, sleeve_source=live_slv,
-                )
-                oid_la = str(getattr(r_la, "order_id", "") or "")
-                _record_cp_closed_oid(harvester, oid_la, now_f)
-                if getattr(r_lb, "success", False):
-                    oid_lb = str(getattr(r_lb, "order_id", "") or "")
-                    _record_cp_closed_oid(harvester, oid_lb, now_f)
-                    cost_la = round(_sf(getattr(r_la, "notional_usd", gross_a * ask_a)) + max(0.0, _sf(getattr(r_la, "fee_usd", 0.0))), 4)
-                    cost_lb = round(_sf(getattr(r_lb, "notional_usd", gross_b * ask_b)) + max(0.0, _sf(getattr(r_lb, "fee_usd", 0.0))), 4)
-                    box_id_r0 = f"GTRN_R0BX_{mid_a}_{mid_b}_{int(now_f)}"
+                if _r0_opened:
                     _sw_mut_gen += 1
-                    positions[mid_a] = {
-                        "slot_id": f"{box_id_r0}_A", "r0_box_id": box_id_r0, "is_r0_box_leg": True, "r0_partner_market_id": mid_b,
-                        "entry_order_id": oid_la, "market_id": mid_a, "condition_id": cid_a,
-                        "event_id": str(la.get("event_id") or sig.get("event_id") or mid_a),
-                        "cluster_id": str(sig.get("cluster_id") or mid_a), "factor_key": str(sig.get("factor_key") or mid_a),
-                        "question": str(la.get("question") or sig.get("question") or "")[:140],
-                        "source": src, "track_id": tid, "live_sleeve": live_slv, "side": side_a, "token_id": tok_a,
-                        "neg_risk": bool(la.get("neg_risk", False)), "shares": q_r0, "gross_entry_shares": gross_a,
-                        "entry_px": round(cost_la / q_r0, 5), "cost_usd": cost_la, "collateral_usd": cost_la,
-                        "notional_usd": cost_la, "fee_rate_applied": fr_a, "fee_exponent_applied": fe_a,
-                        "end_ts": _sf(la.get("end_ts"), _sig_end_ts), "entry_ts": now_f,
-                    }
-                    positions[mid_b] = {
-                        "slot_id": f"{box_id_r0}_B", "r0_box_id": box_id_r0, "is_r0_box_leg": True, "r0_partner_market_id": mid_a,
-                        "entry_order_id": oid_lb, "market_id": mid_b, "condition_id": cid_b,
-                        "event_id": str(lb.get("event_id") or sig.get("event_id") or mid_b),
-                        "cluster_id": str(sig.get("cluster_id") or mid_b), "factor_key": str(sig.get("factor_key") or mid_b),
-                        "question": str(lb.get("question") or sig.get("question") or "")[:140],
-                        "source": src, "track_id": tid, "live_sleeve": live_slv, "side": side_b, "token_id": tok_b,
-                        "neg_risk": bool(lb.get("neg_risk", False)), "shares": q_r0, "gross_entry_shares": gross_b,
-                        "entry_px": round(cost_lb / q_r0, 5), "cost_usd": cost_lb, "collateral_usd": cost_lb,
-                        "notional_usd": cost_lb, "fee_rate_applied": fr_b, "fee_exponent_applied": fe_b,
-                        "end_ts": _sf(lb.get("end_ts"), _sig_end_ts), "entry_ts": now_f,
-                    }
-                    eng_used += (cost_la + cost_lb)
-                    eng_pos_slots += 2
-                    _v8_sync_harvester_collateral(harvester, ex, delta_dry_run=-(cost_la + cost_lb))
+                    eng_used += _r0_used_delta
+                    eng_pos_slots += _r0_slots_delta
                     state_dirty = True
-                    actions.append({"market_id": mid_a, "partner_market_id": mid_b, "sleeve": live_slv, "action": "R0_TAKER_BOX_OPENED", "shares": q_r0, "box_cost_usd": round(cost_la + cost_lb, 4)})
-                else:
-                    # Fail-closed Leg-1 Unwind if Leg-2 FOK failed (identical safety contract to S4A)!
-                    sh_a_got = round(_sf(getattr(r_la, "size", q_r0), q_r0), 4)
-                    cost_la_u = round(_sf(getattr(r_la, "notional_usd", gross_a * ask_a)) + max(0.0, _sf(getattr(r_la, "fee_usd", 0.0))), 4)
-                    unw_sh_a = 0.0
-                    unw_proc_a = 0.0
-                    unw_bid_a = float(bk_la.best_bid) if bk_la.best_bid is not None else ask_a
-                    if sh_a_got >= 0.05 and callable(getattr(ex, "execute_unwind_order", None)):
-                        try:
-                            _r0_unw = ex.execute_unwind_order(
-                                token_id=tok_a, size=sh_a_got, side="SELL",
-                                min_price=max(0.01, round(unw_bid_a - 0.02, 4)),
-                                neg_risk=bool(la.get("neg_risk", False)), strict_fok=False,
-                            )
-                            if isinstance(_r0_unw, Mapping) and bool(_r0_unw.get("success", False)):
-                                unw_sh_a = min(sh_a_got, _sf(_r0_unw.get("matched_size", _r0_unw.get("size")), sh_a_got))
-                                unw_px_a = _sf(_r0_unw.get("avg_price", _r0_unw.get("price")), unw_bid_a)
-                                unw_proc_a = round(max(0.0, unw_sh_a * unw_px_a - max(0.0, _sf(_r0_unw.get("fee_usd"), 0.0))), 6)
-                        except Exception as _exc_r0u:
-                            logger.warning(f"[V14 R0 BOX LEG1 UNWIND] Failed for {mid_a}: {_exc_r0u}")
-                    rem_a = round(max(0.0, sh_a_got - unw_sh_a), 4)
-                    if rem_a < 0.05:
-                        _pnl_r0u = round(unw_proc_a - cost_la_u, 6)
-                        _v8_sync_harvester_collateral(harvester, ex, delta_dry_run=_pnl_r0u)
-                        _record_graduated_close(
-                            harvester,
-                            pos={"slot_id": f"GTRN_R0UNW_{mid_a}_{int(now_f)}", "market_id": mid_a, "condition_id": cid_a, "event_id": str(sig.get("event_id") or mid_a), "question": str(la.get("question") or ""), "source": src, "track_id": tid, "live_sleeve": live_slv, "side": side_a, "shares": sh_a_got, "entry_px": round(cost_la_u / max(1e-6, sh_a_got), 5), "cost_usd": cost_la_u, "entry_ts": now_f},
-                            exit_reason="R0_BOX_LEG1_UNWOUND", net_pnl_usd=_pnl_r0u, payout_per_share=unw_bid_a, now_f=now_f,
-                        )
-                        actions.append({"market_id": mid_a, "sleeve": live_slv, "action": "R0_BOX_LEG1_UNWOUND", "net_pnl_usd": round(_pnl_r0u, 4)})
-                    else:
-                        _rf_a = min(1.0, rem_a / max(1e-6, sh_a_got))
-                        _sw_mut_gen += 1
-                        positions[mid_a] = {
-                            "slot_id": f"GTRN_R0RESID_{mid_a}_{int(now_f)}", "entry_order_id": oid_la,
-                            "market_id": mid_a, "condition_id": cid_a, "event_id": str(sig.get("event_id") or mid_a),
-                            "cluster_id": str(sig.get("cluster_id") or mid_a), "factor_key": str(sig.get("factor_key") or mid_a),
-                            "question": str(la.get("question") or "")[:140], "source": src, "track_id": tid,
-                            "live_sleeve": live_slv, "side": side_a, "token_id": tok_a,
-                            "neg_risk": bool(la.get("neg_risk", False)), "shares": rem_a,
-                            "entry_px": round((cost_la_u * _rf_a) / max(1e-6, rem_a), 5),
-                            "cost_usd": round(cost_la_u * _rf_a, 4), "collateral_usd": round(cost_la_u * _rf_a, 4),
-                            "notional_usd": round(cost_la_u * _rf_a, 4), "end_ts": _sf(la.get("end_ts"), _sig_end_ts), "entry_ts": now_f,
-                        }
-                        actions.append({"market_id": mid_a, "sleeve": live_slv, "action": "R0_BOX_LEG1_RESIDUAL_TRACKED", "shares": rem_a})
-                    state_dirty = True
+                if _r0_act is not None:
+                    actions.append(_r0_act)
                 continue
 
             # Special R0 path: S4A_DISPUTED_COMPLETE_SET_MERGE (atomic YES + NO buy + instant merge)
@@ -6504,13 +9986,54 @@ def step_v14_graduated_tournament_orchestrator(
                         )
                 continue
 
+            # Overhaul M3 + PCL-140: Delta-Neutral Crypto Pair Live Bridge (`DELTA_NEUTRAL_CRYPTO_SMILE_PAIR` & `T13A_DELTA_NEUTRAL_RANGE_VS_STRIKE_GAMMA_PAIR`)
+            if tid in {"DELTA_NEUTRAL_CRYPTO_SMILE_PAIR", "T13A_DELTA_NEUTRAL_RANGE_VS_STRIKE_GAMMA_PAIR"} or bool(sig.get("delta_neutral_pair")):
+                _dn_ok_p3, _dn_used_delta, _dn_act_p3 = execute_delta_neutral_pair_signal(
+                    harvester,
+                    ex,
+                    sig,
+                    quotes=quotes,
+                    positions=positions,
+                    get_norm_book_fn=_get_norm_book,
+                    v8_cfg=v8_cfg,
+                    now_f=now_f,
+                    nav_f=nav_f,
+                    eng_used=eng_used,
+                    eng_cap_usd=eng_cap_usd,
+                    track_nav_pct=track_nav_pct,
+                    live_slv=live_slv,
+                    src=src,
+                    cp_gt=cp_gt,
+                    meta_fetcher=fetch_meta_fn,
+                )
+                if _dn_ok_p3:
+                    seen_sigs[sig_id] = now_f
+                    _sw_mut_gen += 1
+                    eng_used += _dn_used_delta
+                    eng_quote_slots += 1
+                    state_dirty = True
+                if _dn_act_p3 is not None:
+                    actions.append(_dn_act_p3)
+                continue
+
             # Pre-check Scenario Wall per-factor-direction & per-macro-factor headroom BEFORE book/preemption
             # (preempting an unrelated sports quote cannot free a full CRYPTO_BETA:DOWN factor wall!)
             _sig_cand_sw = {**dict(sig), "track_id": tid, "live_sleeve": live_slv}
-            _mf_sig, _md_sig = resolve_non_r0_macro_factor_direction(_sig_cand_sw, fallback_id=mid)
+            if mid and not _sig_cand_sw.get("market_id"):
+                _sig_cand_sw["market_id"] = mid
+            _sw_st_pre = _get_step_sw_state(live_slv, _sig_cand_sw)
+            _step_spots_sw = (
+                _step_sw_snap.get("spot_by_asset")
+                if isinstance(_step_sw_snap, Mapping)
+                else _extract_harvester_live_spot_by_asset(harvester, now_ts=now_f)
+            )
+            _mf_sig, _md_sig = resolve_non_r0_macro_factor_direction(
+                _sig_cand_sw,
+                fallback_id=mid,
+                spot_by_asset=_step_spots_sw,
+            )
             _sig_cand_sw["macro_factor"] = _mf_sig
             _sig_cand_sw["macro_direction"] = _md_sig
-            _sw_st_pre = _get_step_sw_state(live_slv, _sig_cand_sw)
             if isinstance(_sw_st_pre, Mapping):
                 _fd_hr_pre = (float(_sw_st_pre["fd_cap"]) - float(_sw_st_pre["cur_fd"])) if float(_sw_st_pre["fd_cap"]) > 0.0 else float("inf")
                 _mf_hr_pre = (float(_sw_st_pre["mf_cap"]) - float(_sw_st_pre["cur_mf"])) if float(_sw_st_pre["mf_cap"]) > 0.0 else float("inf")
@@ -6622,39 +10145,22 @@ def step_v14_graduated_tournament_orchestrator(
                     })
                     continue
 
-            # PCL-104: Cross-track institutional exchange oracle disagreement veto for synthetic tracks
-            # (blocks e.g. T4G entering at/above Kalshi T8A/T5B fair prob with >=4c model disagreement).
+            # PCL-104 / PCL-147: Cross-track institutional exchange oracle disagreement veto (pre-book & post-snap/fee)
             _sig_lim_chk = _sf(sig.get("limit_px"), _sf(sig.get("entry_px"), 0.0))
             _sig_pm_chk = _sf(sig.get("p_side_model"), 0.0)
-            _ora_veto = _check_institutional_oracle_disagreement_veto(
-                _live_fair_probs_cat,
+            if _check_phase3_oracle_disagree_veto(
+                harvester,
+                _oracle_fair_probs_cat,
                 market_id=mid,
                 track_id=tid,
+                live_sleeve=live_slv,
                 side=side,
                 limit_px=_sig_lim_chk,
                 p_side_model=_sig_pm_chk,
-            )
-            if _ora_veto is not None:
-                _ora_tid, _ora_p_side = _ora_veto
-                _ov_log_ts = harvester.__dict__.setdefault("_grad_tourn_sw_log_ts", {})
-                if len(_ov_log_ts) > 256:
-                    _ov_log_ts.clear()
-                _ov_lk = (mid, f"ORACLE_DISAGREE:{_ora_tid}")
-                if (now_f - _sf(_ov_log_ts.get(_ov_lk), 0.0)) >= 300.0:
-                    _ov_log_ts[_ov_lk] = now_f
-                    logger.info(
-                        f"[V14 ORACLE_DISAGREE_VETO] sleeve={live_slv} track={tid} mkt={mid} side={side} "
-                        f"lim={_sig_lim_chk:.4f} p_model={_sig_pm_chk:.4f} oracle={_ora_tid} p_oracle={_ora_p_side:.4f}"
-                    )
-                actions.append({
-                    "market_id": mid,
-                    "track_id": tid,
-                    "sleeve": live_slv,
-                    "action": "ORACLE_DISAGREE_VETO",
-                    "reason": f"ORACLE_DISAGREE:{_ora_tid}",
-                    "oracle_track_id": _ora_tid,
-                    "oracle_p_side": round(_ora_p_side, 5),
-                })
+                now_f=now_f,
+                actions=actions,
+            ):
+                seen_sigs[sig_id] = now_f
                 continue
 
             if _cand_wkey is not None:
@@ -6800,6 +10306,22 @@ def step_v14_graduated_tournament_orchestrator(
             fr = _sf(sig.get("fee_rate"), 0.0)
             fe = _sf(sig.get("fee_exponent"), 1.0)
             exec_mode = str(sig.get("execution_mode") or sig.get("exec_mode") or "TAKER").strip().upper()
+            # Overhaul M3: T8D Tennis Tree RV requires strict 0%-fee POST_ONLY_MAKER live execution!
+            if tid == "T8D_TENNIS_HANDICAP_BO5_AND_POSTSET1_TREE_RV" and exec_mode not in {"POST_ONLY_MAKER", "MAKER_ONLY", "MAKER"}:
+                continue
+            # PCL-138: T4B Strike-Ladder Convexity Canary requires strict 0%-fee POST_ONLY_MAKER live execution
+            # (never TAKER or MAKER_OR_TAKER; note `sig["fee_rate"]` carries the market's taker schedule `crypto_fees_v2`
+            # for exit/salvage fee accounting while `postOnly=True` maker entries pay 0% fee on Polymarket CLOB).
+            if tid == "T4B_STRIKE_LADDER_CONVEXITY_RV" and bool(v8_cfg.get("barbell_t4b_maker_only_live", False)):
+                if exec_mode not in {"POST_ONLY_MAKER", "MAKER_ONLY", "MAKER"}:
+                    continue
+            # PCL-144: Fast-turnover `<4h` `T4I_CLOSING_HOUR_DRIFT` and `T9L_SIBLING_VALIDATED_LIQUIDITY_SNAPBACK`
+            # enforce `0%`-fee `POST_ONLY_MAKER` live execution upon graduation (auto-converting legacy T4I TAKER signals).
+            if tid == "T4I_CLOSING_HOUR_DRIFT" and bool(v8_cfg.get("barbell_t4i_maker_only_live", True)):
+                if exec_mode not in {"POST_ONLY_MAKER", "MAKER_ONLY", "MAKER"}:
+                    exec_mode = "POST_ONLY_MAKER"
+            if tid == "T9L_SIBLING_VALIDATED_LIQUIDITY_SNAPBACK" and exec_mode not in {"POST_ONLY_MAKER", "MAKER_ONLY", "MAKER"}:
+                continue
             nr = bool(sig.get("neg_risk", False))
 
             # Pre-validate live maker/taker price & positive net edge before touching any resting quote!
@@ -6865,6 +10387,20 @@ def step_v14_graduated_tournament_orchestrator(
                     )
                     if (_l1_bid_sh * live_bid) > _max_join_l1_usd + 1e-6:
                         continue
+                if _check_phase3_oracle_disagree_veto(
+                    harvester,
+                    _oracle_fair_probs_cat,
+                    market_id=mid,
+                    track_id=tid,
+                    live_sleeve=live_slv,
+                    side=side,
+                    limit_px=lim_px,
+                    p_side_model=p_side_model,
+                    now_f=now_f,
+                    actions=actions,
+                ):
+                    seen_sigs[sig_id] = now_f
+                    continue
             else:
                 _is_live_fee_q = (
                     not bool(getattr(harvester, "dry_run", True))
@@ -6954,16 +10490,38 @@ def step_v14_graduated_tournament_orchestrator(
                             "max_drift_px": round(_max_tkr_drift, 4),
                         })
                         continue
+                if _check_phase3_oracle_disagree_veto(
+                    harvester,
+                    _oracle_fair_probs_cat,
+                    market_id=mid,
+                    track_id=tid,
+                    live_sleeve=live_slv,
+                    side=side,
+                    limit_px=eff_ask,
+                    p_side_model=p_side_model,
+                    now_f=now_f,
+                    actions=actions,
+                ):
+                    seen_sigs[sig_id] = now_f
+                    continue
 
             # Determine free collateral headroom BEFORE smart preemption (pass `rb_cfg=v8_cfg`!)
             free_collat = _sf(getattr(harvester, "live_bankroll", None), nav_f)
             if cp_gt is not None and not bool(getattr(harvester, "dry_run", False)):
+                _sync_graduated_state_mirrors(harvester, quotes, positions, now_f)
                 try:
                     cp_fc = cp_gt.available_free_collateral_usd(for_engine="GRADUATED_TOURNAMENT", rb_cfg=v8_cfg)
                 except TypeError:
                     cp_fc = cp_gt.available_free_collateral_usd(for_engine="GRADUATED_TOURNAMENT")
                 if cp_fc is not None:
                     free_collat = min(free_collat, max(0.0, float(cp_fc)))
+            else:
+                _all_q_res = sum(
+                    _sf(q.get("reserved_usd", q.get("notional_usd")), 0.0)
+                    for q in quotes.values()
+                    if isinstance(q, Mapping)
+                )
+                free_collat = max(0.0, free_collat - _all_q_res)
 
             # PCL-069 (Tier-2 / Phase 3B P0-2): Correlated Fractional Kelly Sizing strictly bounded by
             # operator canary/track ceiling `track_nav_pct` (with deterministic T3E physical lock scaling
@@ -7012,6 +10570,7 @@ def step_v14_graduated_tournament_orchestrator(
                 1
                 for _op in positions.values()
                 if isinstance(_op, Mapping)
+                and not bool(_op.get("is_negrisk_free_tail", False))
                 and (
                     str(_op.get("macro_factor") or "").strip() == _mf_sig
                     or resolve_non_r0_macro_factor_direction(_op)[0] == _mf_sig
@@ -7078,6 +10637,13 @@ def step_v14_graduated_tournament_orchestrator(
                 for _vmid, _vqr in list(quotes.items()):
                     if _vqr.get("source") != src or _vmid == mid:
                         continue
+                    # PCL-139: Non-R0 Barbell candidates MUST NEVER preempt or cancel Pure-R0 quotes!
+                    if (
+                        not _same_pool_rec(_vqr)
+                        or str(_vqr.get("track_id") or "") in R0_TOURNAMENT_TRACK_SET
+                        or str(_vqr.get("r0_execution_mode") or "").upper() == "R0_MAKER_ANCHOR_BOX"
+                    ):
+                        continue
                     if _t5b_slot_full and str(_vqr.get("track_id") or "") != "T5B_KALSHI_MACRO_AND_MAKER_ORACLE":
                         continue
                     _vgs = _sf(_vqr.get("game_start_ts"), 0.0)
@@ -7112,7 +10678,15 @@ def step_v14_graduated_tournament_orchestrator(
                                 _vov, _vfu, _vefa, _vefc, _vcost = _resolve_maker_fill_fee_fields(
                                     ex, _void, _vtok, _vraw, fill_px=_vpx, fill_shares=_vsh
                                 )
-                                _vmf, _vmd = resolve_non_r0_macro_factor_direction(_vqr_pick, fallback_id=_vmid_pick)
+                                _vmf, _vmd = resolve_non_r0_macro_factor_direction(
+                                    _vqr_pick,
+                                    fallback_id=_vmid_pick,
+                                    spot_by_asset=(
+                                        _step_sw_snap.get("spot_by_asset")
+                                        if isinstance(_step_sw_snap, Mapping)
+                                        else _extract_harvester_live_spot_by_asset(harvester, now_ts=now_f)
+                                    ),
+                                )
                                 positions[_vmid_pick] = {
                                     "slot_id": f"GTRN_{_vmid_pick}_{int(now_f)}",
                                     "entry_order_id": _void,
@@ -7226,16 +10800,32 @@ def step_v14_graduated_tournament_orchestrator(
                 round(math.ceil(MIN_ORDER_SHARES * _ref_px_sw * 100.0 - 1e-9) / 100.0, 2),
             )
             # Respect 5-share floor when Kelly clip is narrowly below 5 * ref_px yet strictly inside ALL hard risk caps!
+            # PCL-140 / PCL-144: For `0%`-fee `POST_ONLY_MAKER`-only `T4B`, `T4I` (`$0.84-$0.95` `<4h`), and `T9L` snapbacks,
+            # allow 5-share floor bump up to `min(5.00, nav_f * 0.045)` strictly inside `eng_cap_usd - eng_used`, `free_collat`, and `_sw_hr`.
             if clip_usd < _min_fillable_sw:
+                _is_t4b_mkr_5sh_bump = bool(
+                    tid in {
+                        "T4B_STRIKE_LADDER_CONVEXITY_RV",
+                        "T4I_CLOSING_HOUR_DRIFT",
+                        "T9L_SIBLING_VALIDATED_LIQUIDITY_SNAPBACK",
+                    }
+                    and "MAKER" in exec_mode
+                    and "TAKER" not in exec_mode
+                )
+                _nav_5sh_ceil = (
+                    max(round(nav_f * _kelly_max_pct, 2), round(min(5.00, nav_f * 0.045), 2))
+                    if _is_t4b_mkr_5sh_bump
+                    else round(nav_f * _kelly_max_pct, 2)
+                )
                 _hard_cap_5sh = min(
-                    round(nav_f * _kelly_max_pct, 2),
+                    _nav_5sh_ceil,
                     eng_cap_usd - eng_used,
                     free_collat,
                     max(0.0, _sf(_ev_headroom, nav_f * 0.15)),
                     (
-                        round(nav_f * _kelly_max_pct, 2)
-                        if _ignore_sig_notional
-                        else _sf(sig.get("suggested_notional_usd"), round(nav_f * _kelly_max_pct, 2))
+                        _nav_5sh_ceil
+                        if (_ignore_sig_notional or _is_t4b_mkr_5sh_bump)
+                        else _sf(sig.get("suggested_notional_usd"), _nav_5sh_ceil)
                     ),
                     float(_sw_hr) if _sw_hr is not None else float("inf"),
                 )
@@ -7365,6 +10955,7 @@ def step_v14_graduated_tournament_orchestrator(
                         ),
                     }
                     _copy_asset_strike_fields(quotes[mid], {**dict(sig), "side": side})
+                    _sync_graduated_state_mirrors(harvester, quotes, positions, now_f)
                     state_dirty = True
                     actions.append({"market_id": mid, "sleeve": live_slv, "action": "MAKER_QUOTE_POSTED", "shares": round(_eff_m_sh, 2), "limit_px": round(_eff_m_px, 4)})
             else:

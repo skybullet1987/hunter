@@ -547,7 +547,30 @@ DEPLOY_MANIFEST: Tuple[str, ...] = (
     "tests/test_pcl128_exit_and_velocity_fixes.py",
     "tests/test_pcl128_r0_sp2_and_dust_slot_fixes.py",
     "tests/test_pcl129_crypto_event_slots_and_sp2_over_lock.py",
+    "tests/test_pcl131_t4c_skew_and_t2e_trading_days.py",
+    "tests/test_pcl131_range_delta_scenario_wall.py",
+    "tests/test_pcl132_r0_cash_floor_and_sw_polish.py",
     "tests/test_pcl130_t5b_shadow_pruning_and_feed_gate.py",
+    "tests/test_overhaul_m1_risk_and_r0_unblock.py",
+    "tests/test_overhaul_m2_r0_execution.py",
+    "tests/test_overhaul_m3_hedged_alpha_and_exits.py",
+    "tests/test_overhaul_m4_deploy_and_autograd.py",
+    "tests/test_pcl134_shadow_pruning_cpu_and_wave10_r0_dn.py",
+    "tests/test_pcl135_dn_smile_r0_velocity_t4b_maker_and_wfo.py",
+    "tests/test_pcl136_t4c_unpause_t8d_match_tte_and_dn_wall.py",
+    "tests/test_pcl137_r0_models_velocity_and_new_paths.py",
+    "tests/test_pcl137_reward_shield_c1_and_multisport_clinch.py",
+    "tests/test_pcl137_harvester_d1_nr2_and_clinch_velocity.py",
+    "tests/test_pcl138_r0_37_40_live_convert_and_t4b_maker_canary.py",
+    "tests/test_pcl139_r0_revenue_maximization_and_wave12_paths.py",
+    "tests/test_pcl140_swarm_profit_and_bottleneck_overhaul.py",
+    "tests/test_pcl141_r0_44_cross_condition_and_b3_depth_autotrim.py",
+    "tests/test_pcl143_r0_ws_top30_sharded_scanner.py",
+    "tests/test_pcl144_tournament_pruning_and_reward_pools_sync.py",
+    "tests/test_pcl145_fast_turnover_t4i_snapback_and_polymarket_focus.py",
+    "tests/test_pcl146_safeguard_redemption_dn_buried_and_watchlist.py",
+    "tests/test_pcl147_r0_residual_recovery_chase_oracle_and_c1.py",
+    "tests/test_pcl148_oracle_retention_r0_precheck_d1_unwind_and_audit.py",
 )
 
 # v13.0 Tier-0 local Windows/dev deployed-model comprehensive QA gate (62+ suites).
@@ -663,7 +686,30 @@ LOCAL_DEPLOYED_MODELS_QA_GATE: Tuple[str, ...] = (
     "tests/test_pcl128_exit_and_velocity_fixes.py",
     "tests/test_pcl128_r0_sp2_and_dust_slot_fixes.py",
     "tests/test_pcl129_crypto_event_slots_and_sp2_over_lock.py",
+    "tests/test_pcl131_t4c_skew_and_t2e_trading_days.py",
+    "tests/test_pcl131_range_delta_scenario_wall.py",
+    "tests/test_pcl132_r0_cash_floor_and_sw_polish.py",
     "tests/test_pcl130_t5b_shadow_pruning_and_feed_gate.py",
+    "tests/test_overhaul_m1_risk_and_r0_unblock.py",
+    "tests/test_overhaul_m2_r0_execution.py",
+    "tests/test_overhaul_m3_hedged_alpha_and_exits.py",
+    "tests/test_overhaul_m4_deploy_and_autograd.py",
+    "tests/test_pcl134_shadow_pruning_cpu_and_wave10_r0_dn.py",
+    "tests/test_pcl135_dn_smile_r0_velocity_t4b_maker_and_wfo.py",
+    "tests/test_pcl136_t4c_unpause_t8d_match_tte_and_dn_wall.py",
+    "tests/test_pcl137_r0_models_velocity_and_new_paths.py",
+    "tests/test_pcl137_reward_shield_c1_and_multisport_clinch.py",
+    "tests/test_pcl137_harvester_d1_nr2_and_clinch_velocity.py",
+    "tests/test_pcl138_r0_37_40_live_convert_and_t4b_maker_canary.py",
+    "tests/test_pcl139_r0_revenue_maximization_and_wave12_paths.py",
+    "tests/test_pcl140_swarm_profit_and_bottleneck_overhaul.py",
+    "tests/test_pcl141_r0_44_cross_condition_and_b3_depth_autotrim.py",
+    "tests/test_pcl143_r0_ws_top30_sharded_scanner.py",
+    "tests/test_pcl144_tournament_pruning_and_reward_pools_sync.py",
+    "tests/test_pcl145_fast_turnover_t4i_snapback_and_polymarket_focus.py",
+    "tests/test_pcl146_safeguard_redemption_dn_buried_and_watchlist.py",
+    "tests/test_pcl147_r0_residual_recovery_chase_oracle_and_c1.py",
+    "tests/test_pcl148_oracle_retention_r0_precheck_d1_unwind_and_audit.py",
 )
 
 REMOTE_PYTEST_GATE: Tuple[str, ...] = tuple(
@@ -874,6 +920,14 @@ BARBELL_RUNTIME_PATHS: Tuple[str, ...] = (
     "scripts/barbell_shadow_arena.py",
     "src/directional_alpha/barbell_shadow_strategies.py",
 )
+
+# Shadow-only runtime files kept outside `DEPLOY_MANIFEST` per RT-10 isolation,
+# while still verified, diffed, backed up, and synced alongside `DEPLOY_MANIFEST`.
+SHADOW_AUX_DEPLOY_PATHS: Tuple[str, ...] = (
+    "src/directional_alpha/barbell_shadow_strategies.py",
+)
+
+ALL_DEPLOY_PATHS: Tuple[str, ...] = tuple(dict.fromkeys((*DEPLOY_MANIFEST, *SHADOW_AUX_DEPLOY_PATHS)))
 
 
 def compute_barbell_code_changed(
@@ -1318,19 +1372,20 @@ def inspect_remote_state(host: str, remote_root: str, manifest: Tuple[str, ...])
 
 
 def run_check(host: str, remote_root: str) -> int:
+    deploy_paths = ALL_DEPLOY_PATHS
     print("[1/2] Validating local syntax, JSON governance, and zero-loss guardrails...")
-    verify_local_manifest(DEPLOY_MANIFEST)
+    verify_local_manifest(deploy_paths)
     norm_local: Dict[str, str] = {}
-    for rel in DEPLOY_MANIFEST:
+    for rel in deploy_paths:
         fp = PROJECT_ROOT / rel
         b = fp.read_bytes().replace(b"\r\n", b"\n") if rel.endswith(TEXT_NORM_SUFFIXES) else fp.read_bytes()
         norm_local[rel] = _sha256_bytes(b)
-    print(f"      OK ({len(DEPLOY_MANIFEST)} manifest files validated).")
+    print(f"      OK ({len(deploy_paths)} manifest+shadow files validated).")
 
     print(f"[2/2] Inspecting remote state on {host}:{remote_root} (read-only)...")
-    rem = inspect_remote_state(host, remote_root, DEPLOY_MANIFEST)
+    rem = inspect_remote_state(host, remote_root, deploy_paths)
     rem_hashes = rem.get("hashes") or {}
-    changed: List[str] = [rel for rel in DEPLOY_MANIFEST if rem_hashes.get(rel) != norm_local[rel]]
+    changed: List[str] = [rel for rel in deploy_paths if rem_hashes.get(rel) != norm_local[rel]]
     dropin_drift = list(rem.get("dropin_drift") or [])
 
     print(f"      Services: {rem.get('services')}")
@@ -1340,7 +1395,7 @@ def run_check(host: str, remote_root: str) -> int:
     )
     if dropin_drift:
         print(f"      User systemd drop-ins to reconcile ({len(dropin_drift)}): {', '.join(dropin_drift[:8])}{' ...' if len(dropin_drift) > 8 else ''}")
-    print(f"      Changed/new files to deploy ({len(changed)}/{len(DEPLOY_MANIFEST)}):")
+    print(f"      Changed/new files to deploy ({len(changed)}/{len(deploy_paths)}):")
     for rel in changed:
         tag = "NEW" if rem_hashes.get(rel) is None else "MODIFIED"
         print(f"        - [{tag}] {rel}")
@@ -1468,16 +1523,17 @@ def _run_apply_unlocked(
     skip_remote_pytest: bool = False,
     skip_local_qa: bool = False,
 ) -> int:
-    local_digests = verify_local_manifest(DEPLOY_MANIFEST)
+    deploy_paths = ALL_DEPLOY_PATHS
+    local_digests = verify_local_manifest(deploy_paths)
     if not skip_local_qa:
         print(f"[0/4] Running mandatory local Tier-0 deployed-models QA gate ({len(LOCAL_DEPLOYED_MODELS_QA_GATE)} suites)...")
         qa_res = run_local_deployed_models_qa_gate(LOCAL_DEPLOYED_MODELS_QA_GATE)
         print(f"      LOCAL_QA_GATE_OK ({qa_res.get('ran')} suites passed in {qa_res.get('elapsed_sec')}s).")
-    pre_rem = inspect_remote_state(host, remote_root, DEPLOY_MANIFEST)
+    pre_rem = inspect_remote_state(host, remote_root, deploy_paths)
     pre_hashes = pre_rem.get("hashes") or {}
     _cv_runtime_markers = ("cross_venue_", "v7_xv_")
     cv_code_changed = (
-        compute_cross_venue_code_changed(DEPLOY_MANIFEST, pre_hashes, local_digests)
+        compute_cross_venue_code_changed(deploy_paths, pre_hashes, local_digests)
         if _cv_runtime_markers
         else False
     )
@@ -1488,12 +1544,12 @@ def _run_apply_unlocked(
     da_code_changed = any(
         rel.startswith(("src/directional_alpha/", "scripts/directional_alpha/"))
         and pre_hashes.get(rel) != local_digests.get(rel)
-        for rel in DEPLOY_MANIFEST
+        for rel in deploy_paths
     )
-    barbell_code_changed = compute_barbell_code_changed(DEPLOY_MANIFEST, pre_hashes, local_digests)
-    harvester_code_changed = compute_harvester_code_changed(DEPLOY_MANIFEST, pre_hashes, local_digests)
-    alpha124_code_changed = compute_alpha124_code_changed(DEPLOY_MANIFEST, pre_hashes, local_digests)
-    tar_bytes = build_manifest_tar_gz(DEPLOY_MANIFEST)
+    barbell_code_changed = compute_barbell_code_changed(deploy_paths, pre_hashes, local_digests)
+    harvester_code_changed = compute_harvester_code_changed(deploy_paths, pre_hashes, local_digests)
+    alpha124_code_changed = compute_alpha124_code_changed(deploy_paths, pre_hashes, local_digests)
+    tar_bytes = build_manifest_tar_gz(deploy_paths)
     ts_tag = time.strftime("%Y%m%d_%H%M%S", time.gmtime())
     deploy_release_tag = f"v50_deploy_{ts_tag}"
     # Disk-backed staging directory (never /tmp tmpfs RAM on the 3.8 GiB VM!)
@@ -1525,7 +1581,7 @@ def _run_apply_unlocked(
             "if skip_pt or swap_kb == 0 or mem_kb <= 4_718_592:\n"
             f"    st_root = pathlib.Path({stage_dir!r})\n"
             "    sys.path.insert(0, str(st_root))\n"
-            "    from scripts.deploy_polymarket_live import DEPLOY_MANIFEST as _dm\n"
+            "    from scripts.deploy_polymarket_live import ALL_DEPLOY_PATHS as _dm\n"
             "    for _rel in _dm:\n"
             "        _fp = st_root / _rel\n"
             "        if _rel.endswith('.py'):\n"
@@ -1553,7 +1609,7 @@ def _run_apply_unlocked(
 
     print(f"[2/4] Creating atomic rollback backup at {host}:{backup_tar}...")
     import base64 as _b64_dm, zlib as _zlib_dm
-    _dm_z_b64 = _b64_dm.b64encode(_zlib_dm.compress("\n".join(DEPLOY_MANIFEST).encode("utf-8"))).decode("ascii")
+    _dm_z_b64 = _b64_dm.b64encode(_zlib_dm.compress("\n".join(deploy_paths).encode("utf-8"))).decode("ascii")
     install_cmd = (
         f"set -e; mkdir -p {remote_root}/backups; "
         f"cd {remote_root} && "

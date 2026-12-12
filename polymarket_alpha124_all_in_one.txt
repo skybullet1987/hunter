@@ -1,7 +1,7 @@
 """
 ========================================================================================
 DOMINUS POLYMARKET ALPHA-124 EXPANSION + PROJECTIONS + TESTS (COMPANION BUNDLE)
-Generated: 2026-12-10 08:24:20 UTC
+Generated: 2026-12-12 08:30:05 UTC
 Pairs with polymarket_all_in_one.txt (no artificial size cap per D-016)
 Repository: C:/Users/Anton/source/repos/Dominus
 ========================================================================================
@@ -18,11 +18,11 @@ TABLE OF CONTENTS (Exact 1-Based Line Ranges & Raw Module Sizes):
   [09] src/polymarket_research/exact_twap_lock_engine.py (Lines 8,919 - 9,261 | 13,651 B) :: Option #8 (S2): Final-45s 5m/15m Chainlink 60s-TWAP Kemna-Vorst Asian Variance + Student-t(df=5) Integral Lock
   [10] src/polymarket_research/tradfi_sports_zero_fee_engine.py (Lines 9,262 - 11,384 | 88,966 B) :: Zero-Fee Pyth Commodities/Metals/Equities (CM_B3/B2/U1), B4 Wick Lock, NBA Polish-Middle (SP1) & NegRisk (NR0)
   [11] src/polymarket_research/macro_counting_ctf_engine.py (Lines 11,385 - 12,948 | 69,761 B) :: Phase-2 Multi-Vertical Structural & Oracle Engine (TW1 xtracker, FED1 125-State LP, COND1 Oil-Senate, CTF Overround, AAA Gas, D2 12PM)
-  [12] src/polymarket_research/uma_nba_endgame_engine.py (Lines 12,949 - 15,663 | 116,482 B) :: Evergreen On-Chain UMA Resolution Bond Harvester (BOND1) & 0%-Fee Live NBA Final-2m/Post-Buzzer Sniper (SP2)
-  [13] src/polymarket_research/riskless_frontier_v2_engine.py (Lines 15,664 - 17,553 | 90,303 B) :: Riskless Frontier v2 Engine (NR2 Subset Convert + Free Tail, SP4 NBA Props, BOND2 Whitelisted MOOv2, SOC1 3-Way Soccer, LP1 Implication Matrix, API1 BO3 Esports)
-  [14] src/polymarket_research/riskless_frontier_v3_engine.py (Lines 17,554 - 19,888 | 113,133 B) :: Riskless Frontier v3 Engine (NFL Exact Margin/Spread, Subperiod Clinch, Deadline Ladder, Tennis Retirement-Safe Corridor, Multi-Sport Post-Review Clinch)
-  [15] src/polymarket_research/riskless_frontier_v4_engine.py (Lines 19,889 - 22,420 | 126,900 B) :: Riskless Frontier v4 Evergreen Engine (AFF1 Subperiod Collapse, SOC2 83-State Lattice, NFL_PRP1 Locks, SUM1 Frechet Triangles, CRY_INC1 Binance Inclusion, MKR_LOCK1)
-  [16] src/polymarket_research/alpha_124_shadow_daemon.py (Lines 22,421 - 41,898 | 1,078,800 B) :: Unified Multi-Vertical Shadow Daemon (Crypto, Weather METAR/HKO, Pyth Commodities/Metals/Equities, Sports, UMA Bonds, Frontier v2/v3/v4)
+  [12] src/polymarket_research/uma_nba_endgame_engine.py (Lines 12,949 - 16,989 | 172,879 B) :: Evergreen On-Chain UMA Resolution Bond Harvester (BOND1) & 0%-Fee Live NBA Final-2m/Post-Buzzer Sniper (SP2)
+  [13] src/polymarket_research/riskless_frontier_v2_engine.py (Lines 16,990 - 18,879 | 90,303 B) :: Riskless Frontier v2 Engine (NR2 Subset Convert + Free Tail, SP4 NBA Props, BOND2 Whitelisted MOOv2, SOC1 3-Way Soccer, LP1 Implication Matrix, API1 BO3 Esports)
+  [14] src/polymarket_research/riskless_frontier_v3_engine.py (Lines 18,880 - 21,214 | 113,133 B) :: Riskless Frontier v3 Engine (NFL Exact Margin/Spread, Subperiod Clinch, Deadline Ladder, Tennis Retirement-Safe Corridor, Multi-Sport Post-Review Clinch)
+  [15] src/polymarket_research/riskless_frontier_v4_engine.py (Lines 21,215 - 23,746 | 126,900 B) :: Riskless Frontier v4 Evergreen Engine (AFF1 Subperiod Collapse, SOC2 83-State Lattice, NFL_PRP1 Locks, SUM1 Frechet Triangles, CRY_INC1 Binance Inclusion, MKR_LOCK1)
+  [16] src/polymarket_research/alpha_124_shadow_daemon.py (Lines 23,747 - 43,833 | 1,112,121 B) :: Unified Multi-Vertical Shadow Daemon (Crypto, Weather METAR/HKO, Pyth Commodities/Metals/Equities, Sports, UMA Bonds, Frontier v2/v3/v4)
 """
 
 from __future__ import annotations
@@ -12990,7 +12990,7 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List, Optional, Sequence, Set, Tuple, Union
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Set, Tuple, Union
 from zoneinfo import ZoneInfo
 
 try:
@@ -13120,6 +13120,30 @@ class LiveNbaGameState:
     away_abbr: str
     away_score: int
     source: str = "espn"
+    linescores_home: Dict[int, int] = field(default_factory=dict)
+    linescores_away: Dict[int, int] = field(default_factory=dict)
+    is_halftime: bool = False
+    status_name: str = ""
+
+
+def _extract_espn_competitor_linescores(comp_item: Any) -> Dict[int, int]:
+    out_ls: Dict[int, int] = {}
+    if not isinstance(comp_item, dict):
+        return out_ls
+    for idx_ls, ls in enumerate(comp_item.get("linescores") or ()):
+        if not isinstance(ls, dict):
+            continue
+        raw_v = ls.get("value") if ls.get("value") is not None else ls.get("displayValue")
+        if raw_v in (None, ""):
+            continue
+        try:
+            p_num = int(ls.get("period") or (idx_ls + 1))
+            val_i = int(float(raw_v))
+        except (TypeError, ValueError):
+            continue
+        if p_num >= 1 and val_i >= 0:
+            out_ls[p_num] = val_i
+    return out_ls
 
 
 def _parse_json_list(raw: Any) -> List[Any]:
@@ -13565,6 +13589,9 @@ def parse_espn_nba_scoreboard(data: Dict[str, Any]) -> List[LiveNbaGameState]:
         st_type = st.get("type") or {}
         state = str(st_type.get("state") or "").strip().lower()
         completed = bool(st_type.get("completed", False))
+        status_name = str(st_type.get("name") or "").strip().upper()
+        st_desc_blob = f"{status_name} {st_type.get('description') or ''} {st_type.get('shortDetail') or ''}".lower()
+        is_ht = ("halftime" in st_desc_blob) or ("half time" in st_desc_blob)
         period = int(st.get("period") or 0)
         clk_sec = _parse_iso_clock_sec(st.get("clock") if st.get("clock") is not None else st.get("displayClock"))
         start_ts = _parse_iso_ts(comp.get("date") or ev.get("date")) or 0.0
@@ -13604,6 +13631,10 @@ def parse_espn_nba_scoreboard(data: Dict[str, Any]) -> List[LiveNbaGameState]:
                     away_abbr=str(at.get("abbreviation") or "").upper(),
                     away_score=a_sc,
                     source="espn",
+                    linescores_home=_extract_espn_competitor_linescores(home_c),
+                    linescores_away=_extract_espn_competitor_linescores(away_c),
+                    is_halftime=is_ht,
+                    status_name=status_name,
                 )
             )
     return out
@@ -13839,6 +13870,8 @@ def evaluate_nba_endgame_locks(
                     "leg": lg,
                     "mode": "LIVE_TOTAL_OVER_LOCKED",
                     "p_lock": 0.999,
+                    "score_sum": float(total_pts),
+                    "total_line": float(lg.threshold),
                     "cushion_pts": round(total_pts - lg.threshold, 1),
                     "clock_sec": round(game.clock_sec, 1),
                     "period": game.period,
@@ -14415,6 +14448,9 @@ class LiveSportGameState:
     status_name: str = ""
     short_detail: str = ""
     source: str = "espn"
+    linescores_home: Dict[int, int] = field(default_factory=dict)
+    linescores_away: Dict[int, int] = field(default_factory=dict)
+    is_halftime: bool = False
 
     def __post_init__(self) -> None:
         norm_sp = _normalize_sport_code(self.sport)
@@ -14459,6 +14495,8 @@ def parse_espn_sport_scoreboard(
         completed = bool(st_type.get("completed", False))
         status_name = str(st_type.get("name") or "").strip().upper()
         short_detail = str(st_type.get("shortDetail") or st_type.get("detail") or "").strip()
+        st_desc_l = f"{status_name} {short_detail} {st_type.get('description') or ''}".lower()
+        is_ht = ("halftime" in st_desc_l) or ("half time" in st_desc_l)
         try:
             period = int(st.get("period") or 0)
         except (TypeError, ValueError):
@@ -14523,6 +14561,9 @@ def parse_espn_sport_scoreboard(
                 status_name=status_name,
                 short_detail=short_detail,
                 source="espn",
+                linescores_home=_extract_espn_competitor_linescores(home_c),
+                linescores_away=_extract_espn_competitor_linescores(away_c),
+                is_halftime=is_ht,
             )
         )
     return out
@@ -15501,6 +15542,8 @@ def evaluate_multisport_endgame_locks(
             continue
         game, team_a_is_home = matched
 
+        score_sum_opt: Optional[float] = None
+        total_line_opt: Optional[float] = None
         if mkt_kind == "moneyline":
             prob_res = evaluate_single_sport_game_endgame_prob(game, min_p_lock=min_p_lock)
             if prob_res is None:
@@ -15523,6 +15566,8 @@ def evaluate_multisport_endgame_locks(
         elif mkt_kind == "totals":
             tot_line = float(parsed["total_line"])
             tot_pts = float(game.home_score + game.away_score)
+            score_sum_opt = tot_pts
+            total_line_opt = tot_line
             is_final = False
             mode_out = ""
             p_model_out = 0.0
@@ -15651,6 +15696,10 @@ def evaluate_multisport_endgame_locks(
         }
         if z_endgame_opt is not None:
             cand["z_endgame"] = z_endgame_opt
+        if score_sum_opt is not None:
+            cand["score_sum"] = score_sum_opt
+        if total_line_opt is not None:
+            cand["total_line"] = total_line_opt
         if parsed.get("volume_24h_usd") is not None:
             cand["volume_24h_usd"] = float(parsed["volume_24h_usd"])
         if parsed.get("total_volume_usd") is not None:
@@ -15658,6 +15707,1283 @@ def evaluate_multisport_endgame_locks(
         if parsed.get("order_version") in (2, 3):
             cand["order_version"] = int(parsed["order_version"])
         out.append(cand)
+
+    return out
+
+
+# ==============================================================================
+# PART 4: PATH R0_41 — 24/7 MULTI-SPORT IRREVERSIBLE MID-GAME MILESTONE &
+#         COMPLETED SUB-PERIOD CLINCH ENGINE (ZERO EXTRA HTTP POLLING)
+# ==============================================================================
+SOCCER_ALLOWED_GOAL_OVER_LINES: Tuple[float, ...] = (0.5, 1.5, 2.5, 3.5, 4.5)
+
+_SOCCER_SCORE_STABILITY_LOCK = threading.RLock()
+_SOCCER_SCORE_STABILITY_CACHE: Dict[str, Tuple[Tuple[int, int], float]] = {}
+
+_SOCCER_ABORTED_STATUS_NAMES = frozenset({
+    "STATUS_SCHEDULED",
+    "STATUS_POSTPONED",
+    "STATUS_CANCELED",
+    "STATUS_CANCELLED",
+    "STATUS_SUSPENDED",
+    "STATUS_ABANDONED",
+    "STATUS_DELAYED",
+    "STATUS_RAIN_DELAY",
+    "STATUS_FORFEIT",
+})
+
+_SUBPERIOD_ABORTED_STATUS_NAMES = frozenset({
+    "STATUS_SCHEDULED",
+    "STATUS_POSTPONED",
+    "STATUS_CANCELED",
+    "STATUS_CANCELLED",
+    "STATUS_SUSPENDED",
+    "STATUS_ABANDONED",
+    "STATUS_DELAYED",
+    "STATUS_RAIN_DELAY",
+    "STATUS_FORFEIT",
+})
+
+_SOCCER_MILESTONE_VETO_RE = re.compile(
+    r"(?:\b1st\s+half\b|\bfirst\s+half\b|\b2nd\s+half\b|\bsecond\s+half\b|\b1h\b|\b2h\b"
+    r"|\bboth\s+halves\b|\bin\s+both\s+halves\b|\beach\s+half\b"
+    r"|\bcorner(?:s)?\b|\bcard(?:s)?\b|\bbooking(?:s)?\b|\byellow\b|\bred\s+card\b"
+    r"|\bshot(?:s)?\b|\boffside(?:s)?\b|\bfoul(?:s)?\b|\bthrow[\s\-]?in(?:s)?\b"
+    r"|\bextra\s+time\b|\bpenalt(?:y|ies)\b|\bshootout\b|\badvance\b|\bqualif(?:y|ies)\b"
+    r"|\btrophy\b|\blift\s+the\b|\bteam\s+total\b|\bclean\s+sheet\b|\bexact\s+score\b|\bcorrect\s+score\b"
+    r"|\bplayer\b|\bscore\s+a\s+goal\b|\banytime\s+goalscorer\b|\bfirst\s+goalscorer\b|\bassist(?:s)?\b)",
+    re.IGNORECASE,
+)
+
+_SOCCER_BTTS_COMBO_VETO_RE = re.compile(
+    r"(?:\band\s+over\b|\band\s+under\b|\b&\s*over\b|\b&\s*under\b|\b\+\s*over\b|\b\+\s*under\b"
+    r"|\band\s+win\b|\bto\s+win\s+and\b|\bor\s+over\b|\bno\s+draw\b|\bresult\s+and\b|\bparlay\b)",
+    re.IGNORECASE,
+)
+
+_SOCCER_BTTS_RE = re.compile(
+    r"(?:\bboth\s+teams\s+to\s+score\b|\bbtts\b)",
+    re.IGNORECASE,
+)
+
+_SOCCER_OU_LINE_RE = re.compile(
+    r"(?:\bo/u\s*(?P<ou>\d+\.5)\b|\bover\s*/\s*under\s*(?P<ou2>\d+\.5)\b"
+    r"|\btotal\s+goals?\s*(?:o/u|over\s*/\s*under)?\s*(?P<tg>\d+\.5)\b"
+    r"|\bover\s+(?P<ov>\d+\.5)\s*(?:total\s+)?goals?\b)",
+    re.IGNORECASE,
+)
+
+_SOCCER_CLUB_STOPWORDS = frozenset({
+    "fc", "sc", "cf", "ac", "afc", "cfc", "sfc", "club", "de", "cd", "ud", "fk", "sk", "sv", "bv", "ssc", "as", "rc", "ca",
+})
+_SOCCER_DERBY_TOKENS = frozenset({
+    "city", "united", "utd", "real", "atletico", "inter", "ac", "sporting", "dynamo", "lokomotiv", "rangers", "celtic",
+})
+
+_SUBPERIOD_SMT_SCOPE_MAP: Dict[str, Tuple[str, str]] = {
+    "q1_moneyline": ("Q1", "moneyline"),
+    "first_quarter_moneyline": ("Q1", "moneyline"),
+    "1q_moneyline": ("Q1", "moneyline"),
+    "q1_spreads": ("Q1", "spreads"),
+    "first_quarter_spreads": ("Q1", "spreads"),
+    "1q_spreads": ("Q1", "spreads"),
+    "q1_totals": ("Q1", "totals"),
+    "first_quarter_totals": ("Q1", "totals"),
+    "1q_totals": ("Q1", "totals"),
+    "p1_moneyline": ("P1", "moneyline"),
+    "first_period_moneyline": ("P1", "moneyline"),
+    "1p_moneyline": ("P1", "moneyline"),
+    "p1_spreads": ("P1", "spreads"),
+    "first_period_spreads": ("P1", "spreads"),
+    "1p_spreads": ("P1", "spreads"),
+    "p1_totals": ("P1", "totals"),
+    "first_period_totals": ("P1", "totals"),
+    "1p_totals": ("P1", "totals"),
+    "first_half_moneyline": ("1H", "moneyline"),
+    "1h_moneyline": ("1H", "moneyline"),
+    "first_half_spreads": ("1H", "spreads"),
+    "1h_spreads": ("1H", "spreads"),
+    "first_half_totals": ("1H", "totals"),
+    "1h_totals": ("1H", "totals"),
+}
+
+_SUBPERIOD_Q1_TOKEN_RE = re.compile(r"(?:\b1st\s+quarter\b|\bfirst\s+quarter\b|\b1q\b|\bq1\b)", re.IGNORECASE)
+_SUBPERIOD_P1_TOKEN_RE = re.compile(r"(?:\b1st\s+period\b|\bfirst\s+period\b|\b1p\b|\bp1\b)", re.IGNORECASE)
+_SUBPERIOD_1H_TOKEN_RE = re.compile(r"(?:\b1st\s+half\b|\bfirst\s+half\b|\b1h\b)", re.IGNORECASE)
+
+_SUBPERIOD_OTHER_SCOPE_VETO_RE = re.compile(
+    r"(?:\b2nd\s+quarter\b|\b3rd\s+quarter\b|\b4th\s+quarter\b|\bsecond\s+quarter\b|\bthird\s+quarter\b|\bfourth\s+quarter\b"
+    r"|\b2q\b|\b3q\b|\b4q\b|\bq2\b|\bq3\b|\bq4\b"
+    r"|\b2nd\s+period\b|\b3rd\s+period\b|\bsecond\s+period\b|\bthird\s+period\b|\b2p\b|\b3p\b|\bp2\b|\bp3\b"
+    r"|\b2nd\s+half\b|\bsecond\s+half\b|\b2h\b"
+    r"|\b3[\s\-]?way\b|\bthree[\s\-]?way\b|\bdraw\b|\btie\b|\bend\s+in\s+a\s+tie\b"
+    r"|\bteam\s+total\b|\btouchdown\b|\brebounds\b|\bassists\b|\bsteals\b|\bblocks\b"
+    r"|\bshots\s+on\s+goal\b|\bsaves\b|\bpassing\s+yards\b|\brushing\s+yards\b|\breceiving\s+yards\b)",
+    re.IGNORECASE,
+)
+
+_SUBPERIOD_SPREAD_LINE_RE = re.compile(
+    r"spread\s*:\s*(?P<team>.+?)\s*\(\s*(?P<line>[+-]?\d+\.5)\s*\)\s*$",
+    re.IGNORECASE,
+)
+
+_SUBPERIOD_OU_LINE_RE = re.compile(
+    r"(?:\bo/u\s*(?P<line>\d+\.5)\b|\bover\s*/\s*under\s*(?P<line2>\d+\.5)\b)",
+    re.IGNORECASE,
+)
+
+_SUBPERIOD_H2H_YESNO_RE = re.compile(
+    r"will\s+(?:the\s+)?(?P<team_a>.+?)\s+(?:win|lead)(?:\s+the)?\s+"
+    r"(?:1st\s+quarter|first\s+quarter|q1|1q|1st\s+half|first\s+half|1h|1st\s+period|first\s+period|p1|1p)"
+    r"(?:\s+(?:against|vs\.?|over)\s+(?:the\s+)?(?P<team_b>.+?))?\s*\??$",
+    re.IGNORECASE,
+)
+
+
+def clear_soccer_score_stability_cache() -> None:
+    """Clears the module-level in-memory Soccer anti-VAR score stability cache."""
+    with _SOCCER_SCORE_STABILITY_LOCK:
+        _SOCCER_SCORE_STABILITY_CACHE.clear()
+
+
+def observe_soccer_score_stability(
+    game_id: str,
+    home_score: int,
+    away_score: int,
+    now_ts: float,
+    stability_cache: Optional[Dict[str, Tuple[Tuple[int, int], float]]] = None,
+) -> float:
+    """
+    Tracks `(game_id -> ((home_score, away_score), first_seen_ts))` in memory and returns
+    `score_unchanged_sec` (`>= 0.0`). Resets `first_seen_ts = now_ts` (`0.0s`) on initial
+    observation OR whenever `(home_score, away_score)` changes (new goal or VAR rollback).
+    """
+    gid = str(game_id or "").strip()
+    if not gid or not math.isfinite(now_ts):
+        return 0.0
+    cur_tuple = (int(home_score), int(away_score))
+    if stability_cache is None:
+        with _SOCCER_SCORE_STABILITY_LOCK:
+            return _observe_score_tuple_unlocked(_SOCCER_SCORE_STABILITY_CACHE, gid, cur_tuple, float(now_ts))
+    return _observe_score_tuple_unlocked(stability_cache, gid, cur_tuple, float(now_ts))
+
+
+def _observe_score_tuple_unlocked(
+    cache_map: Dict[str, Tuple[Tuple[int, int], float]],
+    gid: str,
+    cur_tuple: Tuple[int, int],
+    now_f: float,
+) -> float:
+    prev = cache_map.get(gid)
+    if (
+        prev is None
+        or not isinstance(prev, tuple)
+        or len(prev) != 2
+        or prev[0] != cur_tuple
+        or not math.isfinite(float(prev[1]))
+        or now_f < float(prev[1])
+    ):
+        if len(cache_map) >= 1024 and gid not in cache_map:
+            oldest_keys = sorted(cache_map.keys(), key=lambda k: float(cache_map[k][1]))[:256]
+            for ok_k in oldest_keys:
+                cache_map.pop(ok_k, None)
+        cache_map[gid] = (cur_tuple, now_f)
+        return 0.0
+    return max(0.0, now_f - float(prev[1]))
+
+
+def _soccer_teams_match(pm_team: str, espn_team: str) -> bool:
+    p = _canon_sport_team(pm_team)
+    e = _canon_sport_team(espn_team)
+    if not p or not e:
+        return False
+    if p == e:
+        return True
+    p_toks = p.split()
+    e_toks = e.split()
+    p_core = [t for t in p_toks if t not in _SOCCER_CLUB_STOPWORDS]
+    e_core = [t for t in e_toks if t not in _SOCCER_CLUB_STOPWORDS]
+    if not p_core or not e_core:
+        return False
+    p_derby = set(p_toks) & _SOCCER_DERBY_TOKENS
+    e_derby = set(e_toks) & _SOCCER_DERBY_TOKENS
+    if p_derby and e_derby and p_derby.isdisjoint(e_derby):
+        return False
+    if p_core == e_core:
+        return True
+    if set(p_core).issubset(set(e_core)) and sum(len(t) for t in p_core) >= 4:
+        if len(p_core) == 1 and e_derby and not p_derby:
+            return False
+        return True
+    if set(e_core).issubset(set(p_core)) and sum(len(t) for t in e_core) >= 4:
+        if len(e_core) == 1 and p_derby and not e_derby:
+            return False
+        return True
+    return False
+
+
+def _extract_h2h_teams_from_blob(question: str, ev_title: str) -> Optional[Tuple[str, str]]:
+    for raw_txt in (ev_title, question):
+        s = str(raw_txt or "").strip()
+        if not s:
+            continue
+        s = re.sub(r"\s*[-–]\s*more\s+markets\s*$", "", s, flags=re.IGNORECASE).strip()
+        s = re.split(r"\s*[:|]\s*", s, maxsplit=1)[0].strip()
+        s = _TRAILING_DATE_SUFFIX_RE.sub("", s).strip()
+        parts = _VS_TITLE_SPLIT_RE.split(s)
+        if len(parts) == 2:
+            ta, tb = parts[0].strip(), parts[1].strip()
+            if _canon_sport_team(ta) and _canon_sport_team(tb) and _canon_sport_team(ta) != _canon_sport_team(tb):
+                return ta, tb
+    return None
+
+
+def _parse_soccer_milestone_market(
+    market: Dict[str, Any],
+    event: Optional[Dict[str, Any]] = None,
+) -> Optional[Dict[str, Any]]:
+    if not isinstance(market, dict):
+        return None
+    if market.get("closed") or market.get("archived") or market.get("acceptingOrders") is False:
+        return None
+    if "disput" in str(market.get("umaResolutionStatus") or "").strip().lower():
+        return None
+    mid_s = str(market.get("id") or market.get("market_id") or "").strip()
+    if mid_s in ("6707502", "6707503"):
+        return None
+
+    ev_obj = event
+    if ev_obj is None:
+        evs_raw = market.get("events")
+        if isinstance(evs_raw, list) and evs_raw and isinstance(evs_raw[0], dict):
+            ev_obj = evs_raw[0]
+        elif isinstance(market.get("_event"), dict):
+            ev_obj = market["_event"]
+    if isinstance(ev_obj, dict) and (ev_obj.get("closed") or ev_obj.get("archived")):
+        return None
+
+    # Reject non-soccer sports explicitly if tagged as NBA/NHL/NFL/CFB/NCAAB
+    explicit_other = infer_multisport_tag(market, event=ev_obj)
+    if explicit_other in MULTISPORT_SUPPORTED_SPORTS:
+        return None
+
+    question = str(market.get("question") or "").strip()
+    grp_title = str(market.get("groupItemTitle") or "").strip()
+    ev_title = str((ev_obj or {}).get("title") or market.get("event_title") or market.get("title") or "").strip()
+    m_slug = str(market.get("slug") or "").strip()
+    ev_slug = str((ev_obj or {}).get("slug") or market.get("_ev_slug") or "").strip()
+    desc = str(market.get("description") or "").strip()
+    smt = str(market.get("sportsMarketType") or "").strip().lower()
+
+    veto_blob = f"{question} {grp_title} {m_slug}"
+    if _SOCCER_MILESTONE_VETO_RE.search(veto_blob):
+        return None
+    if desc and re.search(r"\bincluding\s+extra\s+time\b|\bincludes\s+extra\s+time\b|\bextra\s+time\s+and\s+penalties\b", desc, re.IGNORECASE):
+        return None
+
+    outs = [str(o).strip() for o in _parse_json_list(market.get("outcomes"))]
+    toks = _parse_clob_tokens(market)
+    if len(outs) != 2 or not toks or toks[0] == toks[1]:
+        return None
+    o0_l, o1_l = _canon_sport_team(outs[0]), _canon_sport_team(outs[1])
+    if not o0_l or not o1_l or o0_l == o1_l:
+        return None
+
+    # Resolve matchup teams from explicit market fields or event/question `Team A vs. Team B`
+    ta_raw = str(market.get("home_team") or (ev_obj or {}).get("home_team") or "").strip()
+    tb_raw = str(market.get("away_team") or (ev_obj or {}).get("away_team") or "").strip()
+    if not (ta_raw and tb_raw):
+        h2h = _extract_h2h_teams_from_blob(question, ev_title)
+        if h2h is None:
+            return None
+        ta_raw, tb_raw = h2h
+
+    start_ts = (
+        _parse_iso_ts(
+            market.get("gameStartTime")
+            or market.get("startTime")
+            or (ev_obj or {}).get("startTime")
+        )
+        or float(market.get("start_ts") or 0.0)
+    )
+    end_ts = _parse_iso_ts(market.get("endDate") or (ev_obj or {}).get("endDate")) or float(market.get("end_ts") or 0.0)
+    fee_rate, fee_exp = _extract_market_fee_rate(market)
+    vol_24h, tot_vol = _extract_ms_gamma_vol_pair(market)
+    neg_risk = bool(market.get("negRisk") or (ev_obj or {}).get("negRisk"))
+    ev_id = str((ev_obj or {}).get("id") or market.get("event_id") or market.get("_event_id") or "").strip()
+    cid_s = str(market.get("conditionId") or market.get("condition_id") or "").strip()
+
+    # 1) Both Teams To Score (`BTTS == YES`)
+    btts_blob = f"{question} {grp_title}"
+    if smt in ("btts", "both_teams_to_score") or _SOCCER_BTTS_RE.search(btts_blob):
+        if _SOCCER_BTTS_COMBO_VETO_RE.search(btts_blob):
+            return None
+        if {o0_l, o1_l} != {"yes", "no"}:
+            return None
+        yes_idx = 0 if o0_l == "yes" else 1
+        no_idx = 1 - yes_idx
+        return {
+            "kind": "soccer_btts",
+            "event_id": ev_id,
+            "market_id": mid_s,
+            "condition_id": cid_s,
+            "slug": m_slug or ev_slug,
+            "question": question or grp_title or f"{ta_raw} vs. {tb_raw}: Both Teams To Score",
+            "team_a_raw": ta_raw,
+            "team_b_raw": tb_raw,
+            "win_token": toks[yes_idx],
+            "opp_token": toks[no_idx],
+            "win_index": yes_idx,
+            "win_side_label": "YES" if yes_idx == 0 else "NO",
+            "win_outcome_name": outs[yes_idx],
+            "total_line": None,
+            "start_ts": start_ts,
+            "end_ts": end_ts,
+            "fee_rate": fee_rate,
+            "fee_exponent": fee_exp,
+            "neg_risk": neg_risk,
+            "volume_24h_usd": vol_24h,
+            "total_volume_usd": tot_vol,
+            "order_version": _infer_ms_market_order_version(market),
+        }
+
+    # 2) `.5`-hook Total Goals Over X.5 (`X in {0.5, 1.5, 2.5, 3.5, 4.5}`)
+    if smt and smt not in ("totals", "total_goals", "over_under", "soccer_totals", "goals_over_under"):
+        return None
+    raw_ln = market.get("line")
+    mkt_ln: Optional[float] = None
+    if raw_ln not in (None, "") and not isinstance(raw_ln, bool):
+        try:
+            mkt_ln = float(raw_ln)
+        except (TypeError, ValueError):
+            mkt_ln = None
+    m_ou = _SOCCER_OU_LINE_RE.search(f"{question} {grp_title}")
+    q_ln: Optional[float] = None
+    if m_ou:
+        raw_g = m_ou.group("ou") or m_ou.group("ou2") or m_ou.group("tg") or m_ou.group("ov")
+        try:
+            q_ln = float(raw_g)
+        except (TypeError, ValueError):
+            q_ln = None
+    if q_ln is not None and mkt_ln is not None and abs(q_ln - mkt_ln) > 1e-4:
+        return None
+    eff_ln = q_ln if q_ln is not None else mkt_ln
+    if eff_ln is None or not any(abs(eff_ln - x_ok) < 1e-6 for x_ok in SOCCER_ALLOWED_GOAL_OVER_LINES):
+        return None
+
+    #Guard against team-specific total ("Arsenal O/U 1.5") when only 1 team appears before O/U
+    if "o/u" in question.lower():
+        q_prefix = re.split(r"\bo/u\b", question, maxsplit=1, flags=re.IGNORECASE)[0]
+        if _VS_TITLE_SPLIT_RE.search(q_prefix) is None:
+            has_a = _soccer_teams_match(ta_raw, q_prefix)
+            has_b = _soccer_teams_match(tb_raw, q_prefix)
+            if has_a != has_b:
+                return None
+
+    win_idx = -1
+    if {o0_l, o1_l} == {"over", "under"}:
+        win_idx = 0 if o0_l == "over" else 1
+    elif {o0_l, o1_l} == {"yes", "no"} and re.search(r"\bover\s+\d+\.5\b", f"{question} {grp_title}", re.IGNORECASE) and not re.search(r"\bunder\b", f"{question} {grp_title}", re.IGNORECASE):
+        win_idx = 0 if o0_l == "yes" else 1
+    if win_idx < 0:
+        return None
+    lose_idx = 1 - win_idx
+    return {
+        "kind": "soccer_totals",
+        "event_id": ev_id,
+        "market_id": mid_s,
+        "condition_id": cid_s,
+        "slug": m_slug or ev_slug,
+        "question": question or grp_title or f"{ta_raw} vs. {tb_raw}: O/U {eff_ln:g}",
+        "team_a_raw": ta_raw,
+        "team_b_raw": tb_raw,
+        "win_token": toks[win_idx],
+        "opp_token": toks[lose_idx],
+        "win_index": win_idx,
+        "win_side_label": "YES" if win_idx == 0 else "NO",
+        "win_outcome_name": outs[win_idx],
+        "total_line": float(eff_ln),
+        "start_ts": start_ts,
+        "end_ts": end_ts,
+        "fee_rate": fee_rate,
+        "fee_exponent": fee_exp,
+        "neg_risk": neg_risk,
+        "volume_24h_usd": vol_24h,
+        "total_volume_usd": tot_vol,
+        "order_version": _infer_ms_market_order_version(market),
+    }
+
+
+def extract_soccer_milestone_markets_from_events(
+    events_or_markets: Sequence[Dict[str, Any]],
+    *,
+    now_ts: Optional[float] = None,
+    max_markets: int = 320,
+) -> List[Dict[str, Any]]:
+    """
+    Extracts a compact, low-RAM list of open Soccer `.5`-hook `Total Goals Over X.5` (`0.5..4.5`)
+    and `Both Teams To Score (BTTS)` markets from Gamma soccer event/market lists (`0` HTTP calls).
+    """
+    now_v = float(now_ts if now_ts is not None else time.time())
+    out: List[Dict[str, Any]] = []
+    seen_mids: Set[str] = set()
+    for mkt, ev_obj in _iter_expanded_markets(events_or_markets):
+        parsed = _parse_soccer_milestone_market(mkt, event=ev_obj)
+        if parsed is None:
+            continue
+        mid = parsed["market_id"]
+        if not mid or mid in seen_mids:
+            continue
+        end_v = float(parsed.get("end_ts") or 0.0)
+        start_v = float(parsed.get("start_ts") or 0.0)
+        ref_end = max(end_v, start_v + 3.5 * 3600.0) if start_v > 0.0 else end_v
+        if ref_end > 0.0 and ref_end < (now_v - 2.0 * 3600.0):
+            continue
+        seen_mids.add(mid)
+        slim_m = {
+            "id": mid,
+            "conditionId": parsed["condition_id"],
+            "event_id": parsed["event_id"],
+            "slug": parsed["slug"],
+            "question": parsed["question"],
+            "event_title": f"{parsed['team_a_raw']} vs. {parsed['team_b_raw']}",
+            "home_team": parsed["team_a_raw"],
+            "away_team": parsed["team_b_raw"],
+            "sportsMarketType": "btts" if parsed["kind"] == "soccer_btts" else "totals",
+            "outcomes": ["Yes", "No"] if parsed["kind"] == "soccer_btts" and parsed["win_outcome_name"].lower() == "yes" else (
+                [parsed["win_outcome_name"], "No" if parsed["win_outcome_name"].lower() == "yes" else "Under"]
+                if parsed["win_index"] == 0
+                else ["No" if parsed["win_outcome_name"].lower() == "yes" else "Under", parsed["win_outcome_name"]]
+            ),
+            "clobTokenIds": (
+                [parsed["win_token"], parsed["opp_token"]]
+                if parsed["win_index"] == 0
+                else [parsed["opp_token"], parsed["win_token"]]
+            ),
+            "line": parsed["total_line"],
+            "negRisk": parsed["neg_risk"],
+            "feeRateBps": int(round(float(parsed["fee_rate"]) * 10000.0)),
+            "start_ts": start_v,
+            "end_ts": end_v if end_v > 0.0 else (start_v + 2.5 * 3600.0 if start_v > 0.0 else 0.0),
+        }
+        if parsed.get("volume_24h_usd") is not None:
+            slim_m["volume24hr"] = float(parsed["volume_24h_usd"])
+        if parsed.get("total_volume_usd") is not None:
+            slim_m["volumeNum"] = float(parsed["total_volume_usd"])
+        out.append(slim_m)
+        if len(out) >= max_markets:
+            break
+    return out
+
+
+def _extract_soccer_game_fields(g: Any) -> Optional[Dict[str, Any]]:
+    if isinstance(g, Mapping):
+        gid = str(g.get("game_id") or g.get("event_id") or g.get("id") or "").strip()
+        h_name = str(g.get("home_name") or g.get("home_team") or "").strip()
+        a_name = str(g.get("away_name") or g.get("away_team") or "").strip()
+        state = str(g.get("state") or "").strip().lower()
+        completed = bool(g.get("completed", False))
+        is_ht = bool(g.get("is_halftime", False))
+        status_name = str(g.get("status_name") or "").strip().upper()
+        short_detail = str(g.get("short_detail") or g.get("description") or "").strip()
+        period = int(g.get("period") or 0)
+        start_ts = float(g.get("start_ts") or 0.0)
+        fetched_ts = g.get("fetched_at_ts")
+        h_sc = int(g.get("home_score") or 0)
+        a_sc = int(g.get("away_score") or 0)
+        ls_h = dict(g.get("linescores_home") or {})
+        ls_a = dict(g.get("linescores_away") or {})
+    else:
+        gid = str(getattr(g, "game_id", "") or getattr(g, "event_id", "") or "").strip()
+        h_name = str(getattr(g, "home_name", "") or getattr(g, "home_team", "") or "").strip()
+        a_name = str(getattr(g, "away_name", "") or getattr(g, "away_team", "") or "").strip()
+        state = str(getattr(g, "state", "") or "").strip().lower()
+        completed = bool(getattr(g, "completed", False))
+        is_ht = bool(getattr(g, "is_halftime", False))
+        status_name = str(getattr(g, "status_name", "") or "").strip().upper()
+        short_detail = str(getattr(g, "short_detail", "") or "").strip()
+        period = int(getattr(g, "period", 0) or 0)
+        start_ts = float(getattr(g, "start_ts", 0.0) or 0.0)
+        fetched_ts = getattr(g, "fetched_at_ts", None)
+        h_sc = int(getattr(g, "home_score", 0) or 0)
+        a_sc = int(getattr(g, "away_score", 0) or 0)
+        ls_h = dict(getattr(g, "linescores_home", None) or {})
+        ls_a = dict(getattr(g, "linescores_away", None) or {})
+    if not gid or not h_name or not a_name or h_sc < 0 or a_sc < 0:
+        return None
+    if state not in ("in", "post"):
+        return None
+    if status_name in _SOCCER_ABORTED_STATUS_NAMES:
+        return None
+    st_blob = f"{status_name} {short_detail}".lower()
+    is_ht_eff = bool(is_ht or "halftime" in st_blob or "half time" in st_blob or status_name == "STATUS_HALFTIME")
+    is_ft_eff = bool(
+        (completed and state == "post")
+        or (state == "post" and ("full time" in st_blob or "final" in st_blob or status_name in ("STATUS_FULL_TIME", "STATUS_FINAL")))
+    )
+    # Extra-time guard: regulation soccer markets settle on 90m (+ stoppage), i.e., periods 1 & 2 only!
+    if period > 2:
+        if 1 in ls_h and 2 in ls_h and 1 in ls_a and 2 in ls_a:
+            h_sc = int(ls_h[1]) + int(ls_h[2])
+            a_sc = int(ls_a[1]) + int(ls_a[2])
+            is_ft_eff = True
+        else:
+            return None
+    return {
+        "game_id": gid,
+        "home_name": h_name,
+        "away_name": a_name,
+        "home_score": h_sc,
+        "away_score": a_sc,
+        "state": state,
+        "period": period,
+        "is_halftime": is_ht_eff,
+        "is_final": is_ft_eff,
+        "start_ts": start_ts,
+        "fetched_at_ts": float(fetched_ts) if fetched_ts is not None else None,
+    }
+
+
+def evaluate_soccer_midgame_milestone_locks(
+    markets: Sequence[Dict[str, Any]],
+    live_games: Sequence[Any],
+    *,
+    now_ts: Optional[float] = None,
+    stability_cache: Optional[Dict[str, Tuple[Tuple[int, int], float]]] = None,
+    var_stability_sec: float = 150.0,
+    max_stale_sec: float = 90.0,
+    sleeve: str = "CL1_MULTISPORT_POST_REVIEW_SCORE_CLINCH",
+) -> List[Dict[str, Any]]:
+    """
+    Path `R0_41` Soccer Irreversible Mid-Game Milestone Lock Detector (`0` extra HTTP loops):
+      - `.5`-hook `Total Goals Over X.5` (`X in {0.5, 1.5, 2.5, 3.5, 4.5}`) when `score_sum >= X + 0.5`
+        AND anti-VAR stability guard holds (`Halftime` / `Final` / `Full Time`, OR `score_unchanged_sec >= 150.0`).
+      - `Both Teams To Score (BTTS) == YES` when `home_score >= 1 and away_score >= 1`
+        AND the identical `>= 150s` / `Halftime` / `Final` anti-VAR stability guard holds.
+      - Emits `p_model = 1.0`, `deterministic_clinch_verified = True` strictly when mathematically irreversible.
+    """
+    now_v = float(now_ts if now_ts is not None else time.time())
+    min_stable = max(0.0, float(var_stability_sec))
+    stale_cap = max(0.0, float(max_stale_sec))
+
+    norm_games: List[Dict[str, Any]] = []
+    for raw_g in live_games or ():
+        gf = _extract_soccer_game_fields(raw_g)
+        if gf is None:
+            continue
+        f_ts = gf["fetched_at_ts"]
+        if f_ts is not None:
+            if not math.isfinite(f_ts) or f_ts <= 0.0:
+                continue
+            age_s = now_v - f_ts
+            if not math.isfinite(age_s) or age_s > stale_cap or age_s < -60.0:
+                continue
+        unchanged_s = observe_soccer_score_stability(
+            gf["game_id"],
+            gf["home_score"],
+            gf["away_score"],
+            now_v,
+            stability_cache=stability_cache,
+        )
+        gf["score_unchanged_sec"] = round(unchanged_s, 3)
+        if gf["is_final"]:
+            gf["anti_var_ok"] = True
+            gf["anti_var_reason"] = "FINAL"
+        elif gf["is_halftime"]:
+            gf["anti_var_ok"] = True
+            gf["anti_var_reason"] = "HALFTIME"
+        elif gf["state"] == "in" and unchanged_s + 1e-9 >= min_stable:
+            gf["anti_var_ok"] = True
+            gf["anti_var_reason"] = "SCORE_STABLE_150S"
+        else:
+            gf["anti_var_ok"] = False
+            gf["anti_var_reason"] = "UNCONFIRMED_FRESH_SCORE"
+        norm_games.append(gf)
+
+    if not norm_games:
+        return []
+
+    out: List[Dict[str, Any]] = []
+    seen_keys: Set[str] = set()
+    for mkt, ev_obj in _iter_expanded_markets(markets):
+        parsed = _parse_soccer_milestone_market(mkt, event=ev_obj)
+        if parsed is None:
+            continue
+        ta_r, tb_r = parsed["team_a_raw"], parsed["team_b_raw"]
+        mkt_start = float(parsed.get("start_ts") or 0.0)
+        mkt_end = float(parsed.get("end_ts") or 0.0)
+
+        matched_list: List[Dict[str, Any]] = []
+        for gf in norm_games:
+            g_start = float(gf["start_ts"] or 0.0)
+            if g_start > 0.0 and mkt_start > 0.0 and abs(g_start - mkt_start) > 36000.0:
+                continue
+            elif g_start > 0.0 and mkt_start <= 0.0 and mkt_end > 0.0 and abs(g_start - (mkt_end - 2.25 * 3600.0)) > 36000.0:
+                continue
+            dir_ok = _soccer_teams_match(ta_r, gf["home_name"]) and _soccer_teams_match(tb_r, gf["away_name"])
+            swp_ok = _soccer_teams_match(ta_r, gf["away_name"]) and _soccer_teams_match(tb_r, gf["home_name"])
+            if dir_ok and swp_ok:
+                continue
+            if dir_ok or swp_ok:
+                matched_list.append(gf)
+
+        if len(matched_list) != 1:
+            continue
+        gf_m = matched_list[0]
+        if not gf_m["anti_var_ok"]:
+            continue
+
+        h_sc = int(gf_m["home_score"])
+        a_sc = int(gf_m["away_score"])
+        score_sum = float(h_sc + a_sc)
+        kind = parsed["kind"]
+        if kind == "soccer_totals":
+            tot_ln = float(parsed["total_line"])
+            if score_sum < tot_ln + 0.5 - 1e-9:
+                continue
+            mode_s = "R0_41_SOCCER_TOTAL_OVER_CLINCH"
+            disp_lbl = f"{gf_m['home_name']} {h_sc}-{a_sc} {gf_m['away_name']} Over {tot_ln:g} ({gf_m['anti_var_reason']})"
+        elif kind == "soccer_btts":
+            if h_sc < 1 or a_sc < 1:
+                continue
+            tot_ln = None
+            mode_s = "R0_41_SOCCER_BTTS_YES_CLINCH"
+            disp_lbl = f"{gf_m['home_name']} {h_sc}-{a_sc} {gf_m['away_name']} BTTS YES ({gf_m['anti_var_reason']})"
+        else:
+            continue
+
+        mkt_id = parsed["market_id"] or str(parsed["win_token"])[-12:]
+        ev_id = parsed["event_id"] or gf_m["game_id"]
+        dk = f"R041_SOC_{ev_id}_{mkt_id}_{str(parsed['win_token'])[-8:]}"
+        if dk in seen_keys:
+            continue
+        seen_keys.add(dk)
+
+        close_ts = max(now_v + 600.0, mkt_end if mkt_end > 0.0 else (now_v + 3600.0))
+        rec: Dict[str, Any] = {
+            "sleeve": sleeve,
+            "sport": "SOCCER",
+            "sport_tag": "SOCCER",
+            "asset": "SOCCER",
+            "market_kind": kind,
+            "event_id": ev_id,
+            "espn_event_id": gf_m["game_id"],
+            "market_id": mkt_id,
+            "condition_id": parsed["condition_id"],
+            "slug": parsed["slug"],
+            "question": parsed["question"],
+            "token_id": parsed["win_token"],
+            "opp_token_id": parsed["opp_token"],
+            "side_index": int(parsed["win_index"]),
+            "side_label": parsed["win_side_label"],
+            "outcome_name": parsed["win_outcome_name"],
+            "display_label": disp_lbl,
+            "mode": mode_s,
+            "p_model": 1.0,
+            "p_lock": 1.0,
+            "deterministic_clinch_verified": True,
+            "home_score": h_sc,
+            "away_score": a_sc,
+            "score_sum": score_sum,
+            "score_unchanged_sec": float(gf_m["score_unchanged_sec"]),
+            "anti_var_reason": str(gf_m["anti_var_reason"]),
+            "is_halftime": bool(gf_m["is_halftime"]),
+            "is_final": bool(gf_m["is_final"]),
+            "fee_rate": float(parsed["fee_rate"]),
+            "fee_exponent": float(parsed["fee_exponent"]),
+            "neg_risk": bool(parsed["neg_risk"]),
+            "close_ts": close_ts,
+            "dedupe_key": dk,
+        }
+        if tot_ln is not None:
+            rec["total_line"] = tot_ln
+        if parsed.get("volume_24h_usd") is not None:
+            rec["volume_24h_usd"] = float(parsed["volume_24h_usd"])
+            rec["volume24hr"] = float(parsed["volume_24h_usd"])
+        if parsed.get("total_volume_usd") is not None:
+            rec["total_volume_usd"] = float(parsed["total_volume_usd"])
+        if parsed.get("order_version") in (2, 3):
+            rec["order_version"] = int(parsed["order_version"])
+        out.append(rec)
+    return out
+
+
+def _coerce_subperiod_game_state(
+    g: Any,
+    sport_hint: str = "",
+    *,
+    default_fetched_ts: Optional[float] = None,
+) -> Optional[LiveSportGameState]:
+    if isinstance(g, LiveSportGameState):
+        return g
+    fb_ts = float(default_fetched_ts if default_fetched_ts is not None else time.time())
+    if isinstance(g, LiveNbaGameState):
+        sp = "NBA"
+        ht_dict = {"displayName": g.home_name, "shortDisplayName": g.home_name, "name": g.home_name}
+        at_dict = {"displayName": g.away_name, "shortDisplayName": g.away_name, "name": g.away_name}
+        return LiveSportGameState(
+            sport=sp,
+            event_id=str(g.game_id or ""),
+            home_team=g.home_name,
+            away_team=g.away_name,
+            home_abbr=g.home_abbr,
+            away_abbr=g.away_abbr,
+            home_aliases=_build_espn_team_aliases(ht_dict, sp),
+            away_aliases=_build_espn_team_aliases(at_dict, sp),
+            home_score=int(g.home_score),
+            away_score=int(g.away_score),
+            period=int(g.period),
+            clock_sec=float(g.clock_sec),
+            state=str(g.state),
+            completed=bool(g.completed),
+            is_overtime=bool(int(g.period) > 4),
+            fetched_at_ts=fb_ts,
+            start_ts=float(g.start_ts or 0.0),
+            status_name=str(getattr(g, "status_name", "") or ""),
+            source=str(g.source or "espn"),
+            linescores_home=dict(getattr(g, "linescores_home", None) or {}),
+            linescores_away=dict(getattr(g, "linescores_away", None) or {}),
+            is_halftime=bool(getattr(g, "is_halftime", False)),
+        )
+    sp_c = _normalize_sport_code(getattr(g, "sport", "") or sport_hint)
+    if sp_c not in ("NBA", "NCAAB", "NHL", "NFL"):
+        return None
+    h_nm = str(getattr(g, "home_team", "") or getattr(g, "home_name", "") or "").strip()
+    a_nm = str(getattr(g, "away_team", "") or getattr(g, "away_name", "") or "").strip()
+    if not h_nm or not a_nm:
+        return None
+    ht_d = {"displayName": h_nm, "shortDisplayName": h_nm, "name": h_nm if sp_c in _PRO_SPORTS else ""}
+    at_d = {"displayName": a_nm, "shortDisplayName": a_nm, "name": a_nm if sp_c in _PRO_SPORTS else ""}
+    return LiveSportGameState(
+        sport=sp_c,
+        event_id=str(getattr(g, "event_id", "") or getattr(g, "game_id", "") or ""),
+        home_team=h_nm,
+        away_team=a_nm,
+        home_abbr=str(getattr(g, "home_abbr", "") or ""),
+        away_abbr=str(getattr(g, "away_abbr", "") or ""),
+        home_aliases=tuple(getattr(g, "home_aliases", None) or _build_espn_team_aliases(ht_d, sp_c)),
+        away_aliases=tuple(getattr(g, "away_aliases", None) or _build_espn_team_aliases(at_d, sp_c)),
+        home_score=int(getattr(g, "home_score", 0) or 0),
+        away_score=int(getattr(g, "away_score", 0) or 0),
+        period=int(getattr(g, "period", 0) or 0),
+        clock_sec=float(getattr(g, "clock_sec", 0.0) or 0.0),
+        state=str(getattr(g, "state", "") or ""),
+        completed=bool(getattr(g, "completed", False)),
+        is_overtime=bool(getattr(g, "is_overtime", False)),
+        fetched_at_ts=float(getattr(g, "fetched_at_ts", None) or fb_ts),
+        start_ts=float(getattr(g, "start_ts", 0.0) or 0.0),
+        status_name=str(getattr(g, "status_name", "") or ""),
+        short_detail=str(getattr(g, "short_detail", "") or ""),
+        linescores_home=dict(getattr(g, "linescores_home", None) or {}),
+        linescores_away=dict(getattr(g, "linescores_away", None) or {}),
+        is_halftime=bool(getattr(g, "is_halftime", False)),
+    )
+
+
+def _parse_multisport_subperiod_market(
+    market: Dict[str, Any],
+    event: Optional[Dict[str, Any]] = None,
+    sport_hint: str = "",
+) -> Optional[Dict[str, Any]]:
+    """
+    Strictly validates and parses completed-eligible sub-period (`Q1`, `1H`, `P1`) Winner,
+    `.5`-hook Spread, and `.5`-hook Total markets across `NBA`, `NCAAB`, `NHL`, and `NFL`.
+    """
+    if not isinstance(market, dict):
+        return None
+    if market.get("closed") or market.get("archived") or market.get("acceptingOrders") is False:
+        return None
+    if "disput" in str(market.get("umaResolutionStatus") or "").strip().lower():
+        return None
+    mid_s = str(market.get("id") or market.get("market_id") or "").strip()
+    if mid_s in ("6707502", "6707503"):
+        return None
+
+    ev_obj = event
+    if ev_obj is None:
+        evs_raw = market.get("events")
+        if isinstance(evs_raw, list) and evs_raw and isinstance(evs_raw[0], dict):
+            ev_obj = evs_raw[0]
+        elif isinstance(market.get("_event"), dict):
+            ev_obj = market["_event"]
+    if isinstance(ev_obj, dict) and (ev_obj.get("closed") or ev_obj.get("archived")):
+        return None
+
+    sport = infer_multisport_tag(market, event=ev_obj, sport_hint=sport_hint)
+    if sport not in ("NBA", "NCAAB", "NHL", "NFL"):
+        return None
+
+    neg_risk = bool(market.get("negRisk") or (ev_obj or {}).get("negRisk"))
+    if neg_risk:
+        return None
+
+    question = str(market.get("question") or "").strip()
+    grp_title = str(market.get("groupItemTitle") or "").strip()
+    ev_title = str((ev_obj or {}).get("title") or "").strip()
+    m_slug = str(market.get("slug") or "").strip()
+    ev_slug = str((ev_obj or {}).get("slug") or market.get("_ev_slug") or "").strip()
+    desc = str(market.get("description") or "").strip()
+    smt = str(market.get("sportsMarketType") or "").strip().lower()
+
+    text_blob = f"{question} {grp_title} {m_slug}"
+    if _SUBPERIOD_OTHER_SCOPE_VETO_RE.search(text_blob):
+        return None
+    if desc and re.search(r"\b3[\s\-]?way\b|\bthree[\s\-]?way\b", desc, re.IGNORECASE):
+        return None
+
+    scope = ""
+    kind = ""
+    if smt in _SUBPERIOD_SMT_SCOPE_MAP:
+        scope, kind = _SUBPERIOD_SMT_SCOPE_MAP[smt]
+    else:
+        has_q1 = bool(_SUBPERIOD_Q1_TOKEN_RE.search(text_blob))
+        has_p1 = bool(_SUBPERIOD_P1_TOKEN_RE.search(text_blob))
+        has_1h = bool(_SUBPERIOD_1H_TOKEN_RE.search(text_blob))
+        if (int(has_q1) + int(has_p1) + int(has_1h)) != 1:
+            return None
+        scope = "Q1" if has_q1 else ("P1" if has_p1 else "1H")
+
+    # Enforce sport <-> subperiod compatibility:
+    # - NHL uses 3 periods (P1 only; no Q1 or 1H)
+    # - NCAAB uses 2 halves (1H only; no Q1 or P1)
+    # - NBA & NFL use 4 quarters + 2 halves (Q1 and 1H; no P1)
+    if sport == "NHL" and scope != "P1":
+        return None
+    if sport == "NCAAB" and scope != "1H":
+        return None
+    if sport in ("NBA", "NFL") and scope not in ("Q1", "1H"):
+        return None
+
+    outs = [str(o).strip() for o in _parse_json_list(market.get("outcomes"))]
+    toks = _parse_clob_tokens(market)
+    if len(outs) != 2 or not toks or toks[0] == toks[1]:
+        return None
+    o0_c, o1_c = _canon_sport_team(outs[0]), _canon_sport_team(outs[1])
+    if not o0_c or not o1_c or o0_c == o1_c:
+        return None
+    if any(x in ("draw", "tie", "other", "placeholder", "unknown") for x in (o0_c, o1_c)):
+        return None
+
+    raw_line = market.get("line")
+    mkt_line_f: Optional[float] = None
+    if raw_line not in (None, "") and not isinstance(raw_line, bool):
+        try:
+            mkt_line_f = float(raw_line)
+        except (TypeError, ValueError):
+            mkt_line_f = None
+
+    # Infer market kind if not already given by sportsMarketType
+    if not kind:
+        if {o0_c, o1_c} == {"over", "under"} or _SUBPERIOD_OU_LINE_RE.search(f"{question} {grp_title}"):
+            kind = "totals"
+        elif _SUBPERIOD_SPREAD_LINE_RE.search(f"{question} {grp_title}") or re.search(r"\bspread\b|\bpuck\s+line\b|\([+-]\d+\.5\)", f"{question} {grp_title}", re.IGNORECASE):
+            kind = "spreads"
+        elif smt in ("", "moneyline"):
+            kind = "moneyline"
+        else:
+            return None
+
+    start_ts = (
+        _parse_iso_ts(
+            market.get("gameStartTime")
+            or market.get("startTime")
+            or (ev_obj or {}).get("startTime")
+        )
+        or 0.0
+    )
+    end_ts = _parse_iso_ts(market.get("endDate") or (ev_obj or {}).get("endDate")) or 0.0
+    fee_rate, fee_exp = _extract_market_fee_rate(market)
+    vol_24h, tot_vol = _extract_ms_gamma_vol_pair(market)
+    ev_id = str((ev_obj or {}).get("id") or market.get("event_id") or market.get("_event_id") or "").strip()
+    cid_s = str(market.get("conditionId") or market.get("condition_id") or "").strip()
+
+    if kind == "totals":
+        if {o0_c, o1_c} != {"over", "under"}:
+            return None
+        m_ou = _SUBPERIOD_OU_LINE_RE.search(f"{question} {grp_title}")
+        q_ln: Optional[float] = None
+        if m_ou:
+            try:
+                q_ln = float(m_ou.group("line") or m_ou.group("line2"))
+            except (TypeError, ValueError):
+                q_ln = None
+        if q_ln is not None and mkt_line_f is not None and abs(q_ln - mkt_line_f) > 1e-4:
+            return None
+        tot_ln = q_ln if q_ln is not None else mkt_line_f
+        if tot_ln is None or tot_ln <= 0.0 or not _is_half_point_line(tot_ln):
+            return None
+        h2h = _extract_h2h_teams_from_blob(question, ev_title)
+        if h2h is None:
+            return None
+        ta_raw, tb_raw = h2h
+        ta_c, tb_c = _canon_sport_team(ta_raw), _canon_sport_team(tb_raw)
+        if not ta_c or not tb_c or ta_c == tb_c:
+            return None
+        return {
+            "sport": sport,
+            "scope": scope,
+            "market_kind": "totals",
+            "event_id": ev_id,
+            "market_id": mid_s,
+            "condition_id": cid_s,
+            "slug": m_slug or ev_slug,
+            "question": question or grp_title,
+            "outcomes": (outs[0], outs[1]),
+            "tokens": (toks[0], toks[1]),
+            "over_index": 0 if o0_c == "over" else 1,
+            "team_a_raw": ta_raw,
+            "team_b_raw": tb_raw,
+            "team_a_canon": ta_c,
+            "team_b_canon": tb_c,
+            "q_teams_canon": (ta_c, tb_c),
+            "is_yes_no_format": False,
+            "total_line": float(tot_ln),
+            "start_ts": start_ts,
+            "end_ts": end_ts,
+            "fee_rate": fee_rate,
+            "fee_exponent": fee_exp,
+            "neg_risk": False,
+            "volume_24h_usd": vol_24h,
+            "total_volume_usd": tot_vol,
+            "order_version": _infer_ms_market_order_version(market),
+        }
+
+    if kind == "spreads":
+        if any(x in ("yes", "no", "over", "under") for x in (o0_c, o1_c)):
+            return None
+        m_sp = _SUBPERIOD_SPREAD_LINE_RE.search(question) or _SUBPERIOD_SPREAD_LINE_RE.search(grp_title)
+        if not m_sp:
+            return None
+        named_c = _canon_sport_team(m_sp.group("team"))
+        try:
+            q_line = float(m_sp.group("line"))
+        except (TypeError, ValueError):
+            return None
+        if not named_c or not _is_half_point_line(q_line):
+            return None
+        if mkt_line_f is not None and abs(abs(mkt_line_f) - abs(q_line)) > 1e-4:
+            return None
+        match_0 = (named_c == o0_c) or (named_c in o0_c or o0_c in named_c)
+        match_1 = (named_c == o1_c) or (named_c in o1_c or o1_c in named_c)
+        if match_0 == match_1:
+            return None
+        # Convert to signed handicap applied to outcomes[0] (`team_a`): outcomes[0] covers iff `(sc_a - sc_b) + line_0 > 0`
+        line_0 = float(q_line) if match_0 else float(-q_line)
+        return {
+            "sport": sport,
+            "scope": scope,
+            "market_kind": "spreads",
+            "event_id": ev_id,
+            "market_id": mid_s,
+            "condition_id": cid_s,
+            "slug": m_slug or ev_slug,
+            "question": question or grp_title,
+            "outcomes": (outs[0], outs[1]),
+            "tokens": (toks[0], toks[1]),
+            "team_a_raw": outs[0],
+            "team_b_raw": outs[1],
+            "team_a_canon": o0_c,
+            "team_b_canon": o1_c,
+            "q_teams_canon": None,
+            "is_yes_no_format": False,
+            "line_signed": line_0,
+            "start_ts": start_ts,
+            "end_ts": end_ts,
+            "fee_rate": fee_rate,
+            "fee_exponent": fee_exp,
+            "neg_risk": False,
+            "volume_24h_usd": vol_24h,
+            "total_volume_usd": tot_vol,
+            "order_version": _infer_ms_market_order_version(market),
+        }
+
+    # kind == "moneyline" (Sub-period Winner)
+    if re.search(r"\([+-]\d+(?:\.\d+)?\)|\bo/u\b|\bover\s*/\s*under\b|\bspread\b", f"{question} {grp_title}", re.IGNORECASE):
+        return None
+    is_yn = {o0_c, o1_c} == {"yes", "no"}
+    if is_yn:
+        if o0_c != "yes":
+            return None
+        m_yn = _SUBPERIOD_H2H_YESNO_RE.search(question)
+        if not m_yn:
+            return None
+        ta_raw = m_yn.group("team_a").strip()
+        tb_raw = (m_yn.group("team_b") or "").strip()
+        if not tb_raw:
+            h2h = _extract_h2h_teams_from_blob("", ev_title)
+            if h2h is None:
+                return None
+            c_ta = _canon_sport_team(ta_raw)
+            c_h0, c_h1 = _canon_sport_team(h2h[0]), _canon_sport_team(h2h[1])
+            if c_ta == c_h0:
+                tb_raw = h2h[1]
+            elif c_ta == c_h1:
+                tb_raw = h2h[0]
+            else:
+                return None
+    else:
+        ta_raw, tb_raw = outs[0], outs[1]
+    ta_c, tb_c = _canon_sport_team(ta_raw), _canon_sport_team(tb_raw)
+    if not ta_c or not tb_c or ta_c == tb_c:
+        return None
+    return {
+        "sport": sport,
+        "scope": scope,
+        "market_kind": "moneyline",
+        "event_id": ev_id,
+        "market_id": mid_s,
+        "condition_id": cid_s,
+        "slug": m_slug or ev_slug,
+        "question": question or grp_title,
+        "outcomes": (outs[0], outs[1]),
+        "tokens": (toks[0], toks[1]),
+        "team_a_raw": ta_raw,
+        "team_b_raw": tb_raw,
+        "team_a_canon": ta_c,
+        "team_b_canon": tb_c,
+        "q_teams_canon": None,
+        "is_yes_no_format": is_yn,
+        "start_ts": start_ts,
+        "end_ts": end_ts,
+        "fee_rate": fee_rate,
+        "fee_exponent": fee_exp,
+        "neg_risk": False,
+        "volume_24h_usd": vol_24h,
+        "total_volume_usd": tot_vol,
+        "order_version": _infer_ms_market_order_version(market),
+    }
+
+
+def _resolve_completed_subperiod_scores(
+    game: LiveSportGameState,
+    scope: str,
+) -> Optional[Tuple[int, int]]:
+    """
+    Returns `(sub_home_score, sub_away_score)` ONLY when `game` has officially advanced past `scope`:
+      - `Q1` (`NBA`, `NFL`): `period >= 2` (in-play), `Halftime`, or `Final` (`period >= 4`).
+      - `P1` (`NHL`): `period >= 2` (in-play) or `Final` (`period >= 3`).
+      - `1H` (`NBA`, `NFL`): `Halftime`, `period >= 3` (in-play), or `Final` (`period >= 4`).
+      - `1H` (`NCAAB` — 2 halves): `Halftime`, `period >= 2` (2nd Half / OT in-play), or `Final` (`period >= 2`).
+    Fails closed (`None`) if the sub-period is still active, match is aborted/paused, or required linescores are missing.
+    """
+    if game.status_name in _SUBPERIOD_ABORTED_STATUS_NAMES:
+        return None
+    if game.home_score < 0 or game.away_score < 0:
+        return None
+    sp = game.sport
+    reg_p = MULTISPORT_REGULATION_PERIODS.get(sp, 4)
+    is_final = bool(game.completed and game.state == "post" and game.period >= reg_p)
+    is_ht = bool(
+        game.is_halftime
+        or game.status_name == "STATUS_HALFTIME"
+        or "halftime" in str(game.short_detail or "").lower()
+    )
+    in_play = game.state == "in" and not game.completed
+    ls_h = game.linescores_home or {}
+    ls_a = game.linescores_away or {}
+
+    if scope in ("Q1", "P1"):
+        advanced = bool((in_play and int(game.period) >= 2) or (sp in ("NBA", "NFL") and is_ht) or is_final)
+        if not advanced:
+            return None
+        if 1 not in ls_h or 1 not in ls_a:
+            return None
+        return int(ls_h[1]), int(ls_a[1])
+
+    if scope == "1H":
+        if sp in ("NBA", "NFL"):
+            advanced = bool(is_ht or (in_play and int(game.period) >= 3) or is_final)
+            if not advanced:
+                return None
+            if 1 in ls_h and 2 in ls_h and 1 in ls_a and 2 in ls_a:
+                return int(ls_h[1]) + int(ls_h[2]), int(ls_a[1]) + int(ls_a[2])
+            if is_ht and int(game.period) == 2 and not ls_h and not ls_a:
+                return int(game.home_score), int(game.away_score)
+            return None
+        if sp == "NCAAB":
+            advanced = bool(is_ht or (in_play and int(game.period) >= 2) or is_final)
+            if not advanced:
+                return None
+            if 1 in ls_h and 1 in ls_a:
+                return int(ls_h[1]), int(ls_a[1])
+            if is_ht and int(game.period) == 1 and not ls_h and not ls_a:
+                return int(game.home_score), int(game.away_score)
+            return None
+
+    return None
+
+
+def evaluate_multisport_subperiod_clinch_locks(
+    markets: Sequence[Dict[str, Any]],
+    live_games: Union[Sequence[Any], Dict[str, Sequence[Any]]],
+    *,
+    now_ts: Optional[float] = None,
+    max_stale_sec: float = 90.0,
+    allowed_sports: Sequence[str] = ("NBA", "NCAAB", "NHL", "NFL"),
+    sleeve: str = "SP4_SUBPERIOD_CLINCH_AND_PROP_EXPANSION",
+) -> List[Dict[str, Any]]:
+    """
+    Path `R0_41` Completed Sub-Period Clinch Detector across `NBA`, `NCAAB`, `NHL`, and `NFL`:
+      - Evaluates `Q1` / `1st Quarter`, `1H` / `1st Half`, and `P1` / `1st Period` Winner,
+        `.5`-hook Spread, and `.5`-hook Total markets strictly once the official game period
+        has advanced past that sub-period with a non-tied / non-push outcome.
+      - Emits `p_model = 1.0`, `deterministic_clinch_verified = True` (`0` extra HTTP calls).
+    """
+    now_v = float(now_ts if now_ts is not None else time.time())
+    allow_set = {
+        sp for raw_s in (allowed_sports or ())
+        if (sp := _normalize_sport_code(raw_s)) in ("NBA", "NCAAB", "NHL", "NFL")
+    }
+    if not allow_set:
+        return []
+
+    games_by_sport: Dict[str, List[LiveSportGameState]] = {sp: [] for sp in ("NBA", "NCAAB", "NHL", "NFL")}
+    if isinstance(live_games, Mapping):
+        for k_sp, g_seq in live_games.items():
+            sp_h = _normalize_sport_code(k_sp) or ""
+            for raw_g in g_seq or ():
+                cg = _coerce_subperiod_game_state(raw_g, sport_hint=sp_h, default_fetched_ts=now_v)
+                if cg is not None and cg.sport in games_by_sport and cg.sport in allow_set:
+                    games_by_sport[cg.sport].append(cg)
+    else:
+        for raw_g in live_games or ():
+            cg = _coerce_subperiod_game_state(raw_g, default_fetched_ts=now_v)
+            if cg is not None and cg.sport in games_by_sport and cg.sport in allow_set:
+                games_by_sport[cg.sport].append(cg)
+
+    out: List[Dict[str, Any]] = []
+    seen_keys: Set[str] = set()
+    for mkt, ev_obj in _iter_expanded_markets(markets):
+        parsed = _parse_multisport_subperiod_market(mkt, event=ev_obj)
+        if parsed is None:
+            continue
+        sp = parsed["sport"]
+        if sp not in allow_set:
+            continue
+        sp_games = games_by_sport.get(sp)
+        if not sp_games:
+            continue
+
+        matched = _match_parsed_market_to_games(parsed, sp_games, now_ts=now_v, max_stale_sec=max_stale_sec)
+        if matched is None:
+            continue
+        game, team_a_is_home = matched
+
+        scope = parsed["scope"]
+        sub_scores = _resolve_completed_subperiod_scores(game, scope)
+        if sub_scores is None:
+            continue
+        sub_home, sub_away = sub_scores
+        sc_a = sub_home if team_a_is_home else sub_away
+        sc_b = sub_away if team_a_is_home else sub_home
+        mkt_kind = parsed["market_kind"]
+
+        win_idx = -1
+        tot_ln_opt: Optional[float] = None
+        score_sum_opt: Optional[float] = None
+        if mkt_kind == "moneyline":
+            # Strictly veto tied sub-periods (2-way sub-period moneylines split 50/50 on ties!)
+            if sc_a == sc_b:
+                continue
+            win_idx = 0 if sc_a > sc_b else 1
+            mode_out = f"R0_41_{sp}_{scope}_SETTLED_WINNER_LOCK"
+            win_out_nm = parsed["outcomes"][win_idx]
+            disp_lbl = (
+                f"{parsed['team_a_raw'] if win_idx == 0 else parsed['team_b_raw']} {scope} Winner ({sub_home}-{sub_away})"
+                if parsed["is_yes_no_format"]
+                else f"{win_out_nm} {scope} Winner ({sub_home}-{sub_away})"
+            )
+            margin_val = abs(sc_a - sc_b)
+        elif mkt_kind == "spreads":
+            line_0 = float(parsed["line_signed"])
+            cush_0 = float(sc_a - sc_b) + line_0
+            cush_1 = -cush_0
+            if abs(cush_0) < 0.25:
+                continue
+            win_idx = 0 if cush_0 > 0.0 else 1
+            mode_out = f"R0_41_{sp}_{scope}_SETTLED_SPREAD_LOCK"
+            win_out_nm = parsed["outcomes"][win_idx]
+            win_ln = line_0 if win_idx == 0 else -line_0
+            disp_lbl = f"{win_out_nm} {scope} {win_ln:+g} ({sub_home}-{sub_away})"
+            margin_val = int(math.floor(abs(cush_0)))
+        elif mkt_kind == "totals":
+            tot_ln = float(parsed["total_line"])
+            tot_pts = float(sub_home + sub_away)
+            if abs(tot_pts - tot_ln) < 0.25:
+                continue
+            over_won = tot_pts > tot_ln
+            over_idx = int(parsed["over_index"])
+            win_idx = over_idx if over_won else (1 - over_idx)
+            mode_out = f"R0_41_{sp}_{scope}_SETTLED_TOTAL_LOCK"
+            win_out_nm = parsed["outcomes"][win_idx]
+            disp_lbl = f"{scope} {win_out_nm} {tot_ln:g} ({sub_home}-{sub_away})"
+            margin_val = int(round(abs(tot_pts - tot_ln)))
+            tot_ln_opt = tot_ln
+            score_sum_opt = tot_pts
+        else:
+            continue
+
+        lose_idx = 1 - win_idx
+        win_tok = parsed["tokens"][win_idx]
+        lose_tok = parsed["tokens"][lose_idx]
+        side_lbl = "YES" if win_idx == 0 else "NO"
+        ev_id = parsed["event_id"] or game.event_id
+        mkt_id = parsed["market_id"] or str(win_tok)[-12:]
+        dk = f"R041_{sp}_{scope}_{ev_id}_{mkt_id}_{str(win_tok)[-8:]}"
+        if dk in seen_keys:
+            continue
+        seen_keys.add(dk)
+
+        close_ts = max(now_v + 600.0, float(parsed["end_ts"] or (now_v + 1800.0)))
+        rec = {
+            "sleeve": sleeve,
+            "sport": sp,
+            "sport_tag": sp,
+            "asset": sp,
+            "subperiod": scope,
+            "market_kind": f"subperiod_{mkt_kind}",
+            "event_id": ev_id,
+            "espn_event_id": game.event_id,
+            "market_id": mkt_id,
+            "condition_id": parsed["condition_id"],
+            "slug": parsed["slug"],
+            "question": parsed["question"],
+            "token_id": win_tok,
+            "opp_token_id": lose_tok,
+            "side_index": win_idx,
+            "side_label": side_lbl,
+            "outcome_name": win_out_nm,
+            "display_label": disp_lbl,
+            "mode": mode_out,
+            "p_model": 1.0,
+            "p_lock": 1.0,
+            "deterministic_clinch_verified": True,
+            "margin": margin_val,
+            "subperiod_home_score": sub_home,
+            "subperiod_away_score": sub_away,
+            "home_score": int(game.home_score),
+            "away_score": int(game.away_score),
+            "period": int(game.period),
+            "is_halftime": bool(game.is_halftime),
+            "is_final": bool(game.completed and game.state == "post"),
+            "fee_rate": float(parsed["fee_rate"]),
+            "fee_exponent": float(parsed["fee_exponent"]),
+            "neg_risk": False,
+            "close_ts": close_ts,
+            "dedupe_key": dk,
+        }
+        if score_sum_opt is not None:
+            rec["score_sum"] = score_sum_opt
+        if tot_ln_opt is not None:
+            rec["total_line"] = tot_ln_opt
+        if parsed.get("volume_24h_usd") is not None:
+            rec["volume_24h_usd"] = float(parsed["volume_24h_usd"])
+            rec["volume24hr"] = float(parsed["volume_24h_usd"])
+        if parsed.get("total_volume_usd") is not None:
+            rec["total_volume_usd"] = float(parsed["total_volume_usd"])
+        if parsed.get("order_version") in (2, 3):
+            rec["order_version"] = int(parsed["order_version"])
+        out.append(rec)
 
     return out
 
@@ -22655,7 +23981,10 @@ from src.polymarket_research.uma_nba_endgame_engine import (
     LiveNbaGameState,
     LiveSportGameState,
     evaluate_multisport_endgame_locks,
+    evaluate_multisport_subperiod_clinch_locks,
     evaluate_nba_endgame_locks,
+    evaluate_soccer_midgame_milestone_locks,
+    extract_soccer_milestone_markets_from_events,
     fetch_espn_multisport_scoreboards_sync,
     fetch_espn_nba_scoreboard_sync,
     infer_multisport_tag,
@@ -23406,8 +24735,11 @@ class Alpha124ShadowDaemon:
         self.nba_prop_slates: Dict[str, NbaPlayerPropSlate] = {}
         self.nba_boxscore_cache: Dict[str, Tuple[float, Dict[str, Dict[str, int]]]] = {}
         self.nba_subperiod_slates: Dict[str, NbaSubperiodAndExtPropSlate] = {}
+        self.nba_raw_subperiod_events: Dict[str, Dict[str, Any]] = {}
         self.nba_ext_summary_cache: Dict[str, Tuple[float, Dict[str, Any]]] = {}
         self.soccer_trees: Dict[str, SoccerRegulationTree] = {}
+        self.soccer_milestone_markets: List[Dict[str, Any]] = []
+        self._soccer_var_stability_cache: Dict[str, Tuple[Tuple[int, int], float]] = {}
         self.lp1_bop_legs: List[Dict[str, Any]] = []
         self.lp1_nba_em_bundles: Dict[str, Dict[str, Any]] = {}
         self.esports_bo3_specs: Dict[str, EsportsBo3Spec] = {}
@@ -24430,6 +25762,29 @@ class Alpha124ShadowDaemon:
                 for _sk_4 in list(_sp4_cf.keys())[:_exc_s4]:
                     _sp4_cf.pop(_sk_4, None)
                 ev_caches += _exc_s4
+        _soc_var_c = self.__dict__.get("_soccer_var_stability_cache")
+        if isinstance(_soc_var_c, dict) and _soc_var_c:
+            for _sk_v, _sv_v in list(_soc_var_c.items()):
+                _ts_v = float(_sv_v[1]) if isinstance(_sv_v, tuple) and len(_sv_v) == 2 else 0.0
+                if (now - _ts_v) > 21600.0:
+                    _soc_var_c.pop(_sk_v, None)
+                    ev_caches += 1
+            if len(_soc_var_c) > 512:
+                _exc_sv = len(_soc_var_c) - 256
+                for _sk_v in list(_soc_var_c.keys())[:_exc_sv]:
+                    _soc_var_c.pop(_sk_v, None)
+                ev_caches += _exc_sv
+        _soc_mm = self.__dict__.get("soccer_milestone_markets")
+        if isinstance(_soc_mm, list) and _soc_mm:
+            _kept_smm = [m_sm for m_sm in _soc_mm if isinstance(m_sm, Mapping) and not (0.0 < float(m_sm.get("end_ts") or 0.0) < exp_cutoff)]
+            ev_caches += len(_soc_mm) - len(_kept_smm)
+            self.soccer_milestone_markets = _kept_smm[:320]
+        _nba_rse = self.__dict__.get("nba_raw_subperiod_events")
+        if isinstance(_nba_rse, dict) and _nba_rse:
+            for _nk_e, _nv_e in list(_nba_rse.items()):
+                if isinstance(_nv_e, Mapping) and (_nv_e.get("closed") or (0.0 < _extract_spec_end_ts(_nv_e) < exp_cutoff)):
+                    _nba_rse.pop(_nk_e, None)
+                    ev_caches += 1
         _entered_cap_ev = 2500 if _bridge_cache_mode else 4000
         if len(self.entered_keys) > _entered_cap_ev:
             protected = (
@@ -25931,6 +27286,7 @@ class Alpha124ShadowDaemon:
                     })
             if _zf_rows:
                 _by_cid_z = {x["condition_id"]: x for x in _zf_rows}
+                _cids_c1_tkr_done: set[str] = set()
                 for _ov_z in scan_full_universe_c1_and_ctf_overround(_zf_rows, min_underround_edge=_zf_min_ed, min_overround_edge=0.0045):
                     _sr_z = _by_cid_z.get(str(_ov_z.get("condition_id") or ""))
                     if not _sr_z:
@@ -25943,7 +27299,7 @@ class Alpha124ShadowDaemon:
                             if (_fr_z <= 1e-9 and not _is_aug_z)
                             else "C1_BINARY_COMPLETE_SET"
                         )
-                        self.emit_live_two_leg_box_candidate(
+                        if self.emit_live_two_leg_box_candidate(
                             box_type="COMPLETE_SET",
                             sleeve_source=_sl_c1_z,
                             asset=_sr_z["asset"],
@@ -25959,11 +27315,56 @@ class Alpha124ShadowDaemon:
                                 "sub_sleeve": "ZEROFEE1_C1_COMPLETE_SET" if _fr_z <= 1e-9 else "C1_BINARY_COMPLETE_SET",
                                 "volume_24hr": float(_sr_z.get("volume_24hr") or 0.0),
                             },
-                        )
+                        ):
+                            _cids_c1_tkr_done.add(str(_sr_z["condition_id"]))
                     elif _ov_z.get("sleeve") == "CTF_OVERROUND_MINT_SELL" and not _sr_z["neg_risk"]:
                         from src.polymarket_research.riskless_protocol_v2_expansion import emit_c1_split_sell_overround_from_scan
 
                         emit_c1_split_sell_overround_from_scan(self, _sr_z, _ov_z, now_ts)
+                _rb_ws_c1 = GLOBAL_GOVERNANCE_MANAGER.snapshot.get("riskless_boxes") or {}
+                if bool(_rb_ws_c1.get("enable_c1_passive_maker_first", True)):
+                    for _sr_m in _zf_rows:
+                        if str(_sr_m.get("condition_id") or "") in _cids_c1_tkr_done:
+                            continue
+                        if float(_sr_m.get("fee_rate") or 0.0) > 1e-9 or bool(_sr_m.get("neg_risk_augmented", False)):
+                            continue
+                        if float(_sr_m.get("end_ts") or 0.0) <= now_ts + 65.0:
+                            continue
+                        self.post_c1_passive_maker_anchor(
+                            asset=str(_sr_m.get("asset") or "ZEROFEE"),
+                            dedupe_key=f"C1MKR_{_sr_m['market_id']}",
+                            leg_a={
+                                "token_id": _sr_m["yes_token_id"],
+                                "opp_token_id": _sr_m["no_token_id"],
+                                "label": "YES",
+                                "side": "YES",
+                                "market_id": str(_sr_m["market_id"]),
+                                "condition_id": str(_sr_m["condition_id"]),
+                                "fee_rate": 0.0,
+                                "fee_exponent": float(_sr_m.get("fee_exponent") or 1.0),
+                                "neg_risk": bool(_sr_m.get("neg_risk")),
+                                "end_ts": float(_sr_m["end_ts"]),
+                            },
+                            leg_b={
+                                "token_id": _sr_m["no_token_id"],
+                                "opp_token_id": _sr_m["yes_token_id"],
+                                "label": "NO",
+                                "side": "NO",
+                                "market_id": str(_sr_m["market_id"]),
+                                "condition_id": str(_sr_m["condition_id"]),
+                                "fee_rate": 0.0,
+                                "fee_exponent": float(_sr_m.get("fee_exponent") or 1.0),
+                                "neg_risk": bool(_sr_m.get("neg_risk")),
+                                "end_ts": float(_sr_m["end_ts"]),
+                            },
+                            bk_a=_sr_m["bk_yes"],
+                            bk_b=_sr_m["bk_no"],
+                            close_ts=float(_sr_m["end_ts"]),
+                            title=str(_sr_m.get("title") or _sr_m["market_id"]),
+                            now_ts=now_ts,
+                            sleeve_source="C1_BINARY_COMPLETE_SET",
+                            uma_status=str(_sr_m.get("umaResolutionStatus") or ""),
+                        )
 
     async def _run_clob_d1_ws_loop(self) -> None:
         """Maintains a 3-shard (`600`-token in bridge-only) or 6-shard (`1,500`-token) Polymarket CLOB WS L2 matrix."""
@@ -26582,8 +27983,9 @@ class Alpha124ShadowDaemon:
         sub_nba_found: Dict[str, NbaSubperiodAndExtPropSlate] = {}
         raw_nba_parents: Dict[str, Dict[str, Any]] = {}
         raw_nba_em: Dict[str, Dict[str, Any]] = {}
+        _sp_end_min_nba = datetime.fromtimestamp(max(0.0, now_disc - 6 * 3600.0), tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         for nba_slug in NBA_SERIES_SLUGS:
-            evts_nba = await self._fetch_series(nba_slug, 40, 6.5)
+            evts_nba = await self._fetch_series(nba_slug, 40, 6.5, end_date_min=_sp_end_min_nba)
             if isinstance(evts_nba, list):
                 self._record_gamma_order_versions(evts_nba)
                 for ev in evts_nba:
@@ -26626,6 +28028,11 @@ class Alpha124ShadowDaemon:
         self.lp1_nba_em_bundles = em_bundles_found
         for _k_np in list(raw_nba_parents.keys()):
             raw_nba_parents[_k_np] = self._slim_raw_gamma_event(raw_nba_parents[_k_np], keep_polytope_text=True, desc_limit=600)
+        self.nba_raw_subperiod_events = {
+            str(_ev_np.get("id") or _k_np): dict(_ev_np, sport_tag="NBA")
+            for _k_np, _ev_np in list(raw_nba_parents.items())[:48]
+            if isinstance(_ev_np, dict) and str(_ev_np.get("id") or "") in sub_nba_found
+        }
         for _k_ne in list(raw_nba_em.keys()):
             raw_nba_em[_k_ne] = self._slim_raw_gamma_event(raw_nba_em[_k_ne], keep_polytope_text=False)
 
@@ -26874,10 +28281,17 @@ class Alpha124ShadowDaemon:
         soc_raw = list({str(e.get("id")): e for e in soc_pages if isinstance(e, dict) and e.get("id")}.values())
         soc_pages = []
         self.soccer_trees = link_and_parse_soccer_regulation_trees(soc_raw, now_ts=now_disc)
+        self.soccer_milestone_markets = extract_soccer_milestone_markets_from_events(
+            list(soc_raw) + [ev_x for _, ev_x in ms_raw_found.values() if isinstance(ev_x, dict)],
+            now_ts=now_disc,
+            max_markets=320,
+        )
         for ev_soc_r in soc_raw:
             _sid_r = str(ev_soc_r.get("id") or "")
             if _sid_r and len(ev_soc_r.get("markets") or ()) >= 2:
                 ms_raw_found.setdefault(_sid_r, ("SOC", self._slim_raw_gamma_event(ev_soc_r, keep_polytope_text=True)))
+        if len(self.multisport_raw_events) < 72 and ms_raw_found:
+            self.multisport_raw_events = dict(list(ms_raw_found.items())[:72])
         soc_raw = [] if _bridge_trim_disc else [self._slim_raw_gamma_event(e, keep_polytope_text=True, desc_limit=400) for e in soc_raw]
         await asyncio.sleep(0)
 
@@ -28867,6 +30281,23 @@ class Alpha124ShadowDaemon:
                                     now_ts=now_s,
                                     max_box_cost_override=_c1w_cap,
                                 )
+                        else:
+                            w_neg_risk_m = getattr(b_i, "neg_risk", None)
+                            if w_neg_risk_m is not None and (end_ts - now_s) >= 65.0 and str(sp.icao or "").upper() != "KMIA":
+                                leg_wm_y = {"token_id": b_i.yes_token, "opp_token_id": b_i.no_token, "condition_id": b_i.condition_id, "side": "YES", "label": "YES", "market_id": b_i.market_id, "fee_rate": 0.0, "fee_exponent": 1.0, "strike": 100.0, "neg_risk": bool(w_neg_risk_m)}
+                                leg_wm_n = {"token_id": b_i.no_token, "opp_token_id": b_i.yes_token, "condition_id": b_i.condition_id, "side": "NO", "label": "NO", "market_id": b_i.market_id, "fee_rate": 0.0, "fee_exponent": 1.0, "strike": 100.0, "neg_risk": bool(w_neg_risk_m)}
+                                self.post_c1_passive_maker_anchor(
+                                    asset=f"{sp.city}_{sp.icao}",
+                                    dedupe_key=f"C1MKR_W_{b_i.market_id}",
+                                    leg_a=leg_wm_y,
+                                    leg_b=leg_wm_n,
+                                    bk_a=bk_i,
+                                    bk_b=bk_n_i,
+                                    close_ts=float(end_ts),
+                                    title=f"{sp.city} [{b_i.label}]",
+                                    now_ts=now_s,
+                                    sleeve_source="C1_BINARY_COMPLETE_SET",
+                                )
                 slate_ev = evaluate_weather_event_slate(
                     sp, probs, bucket_book_map, target_budget_usd=BANKROLL_TICKETS["T1000"]["W3_WEATHER_SLATE_ARB"]
                 )
@@ -29225,16 +30656,18 @@ class Alpha124ShadowDaemon:
                     key=lambda rg: max(float(getattr(rg, "volume_24hr", 0.0) or 0.0), float(getattr(rg, "volume_total", 0.0) or 0.0)),
                     reverse=True,
                 )
+                _rb_b2_sc = (GLOBAL_GOVERNANCE_MANAGER.snapshot or {}).get("riskless_boxes") or {}
+                _b2_paused_sc = {str(x).strip().upper() for x in (_rb_b2_sc.get("paused_riskless_sleeves") or ())}
+                _is_bridge_only_b2_ev = bool(getattr(self, "riskless_bridge_only", False) and not self.single_scan)
+                _b2_skip_all_ev = bool(_is_bridge_only_b2_ev and "B2_BARRIER_NO_LOCK" in _b2_paused_sc)
                 b_bk_map = (
                     await self.fetch_books_batch(
                         [r.yes_token for r in near_rungs] + [r.no_token for r in near_rungs],
                         timeout=3.0,
                     )
-                    if near_rungs and ev_tte <= 3 * 86400
+                    if (near_rungs and ev_tte <= 3 * 86400 and not _b2_skip_all_ev)
                     else {}
                 )
-                _rb_b2_sc = (GLOBAL_GOVERNANCE_MANAGER.snapshot or {}).get("riskless_boxes") or {}
-                _b2_paused_sc = {str(x).strip().upper() for x in (_rb_b2_sc.get("paused_riskless_sleeves") or ())}
                 _b2_r1_live_sc = bool(
                     bool(_rb_b2_sc.get("enable_guarded_r1_canaries_live", False))
                     and "B2_BARRIER_NO_LOCK" not in _b2_paused_sc
@@ -29242,7 +30675,7 @@ class Alpha124ShadowDaemon:
                 _b2_r1_fill_sc = bool(_b2_r1_live_sc and _rb_b2_sc.get("enable_guarded_r1_fillable_bands", False))
                 _b2_min_p_fill = max(0.950, min(0.995, float(_rb_b2_sc.get("r1_min_p_model_fillable", 0.965) or 0.965)))
                 _b2_bridge_max_tte = 64800.0 if _b2_r1_fill_sc else (14400.0 if _b2_r1_live_sc else 1500.0)
-                for r in near_rungs:
+                for r in (() if _b2_skip_all_ev else near_rungs):
                     tte = r.end_ts - now
                     bk_y_pref = b_bk_map.get(r.yes_token)
                     bk_n_pref = b_bk_map.get(r.no_token)
@@ -29279,10 +30712,13 @@ class Alpha124ShadowDaemon:
                                     logger.info(f"[TELEMETRY_ONLY:B1_EXTREME_DISLOCATION] {r.asset} {r.question} ask={w_y['eff_px']:.3f} p={p_touch:.3f}")
                     p_no = 1.0 - p_touch
                     _b2_live_mkr_ok = (
-                        (60.0 <= tte <= 1200.0 and p_no >= 0.9992)
-                        or (1200.0 < tte <= 14400.0 and p_no >= 0.9940)
-                        or (_b2_r1_fill_sc and 60.0 <= tte <= 36000.0 and p_no >= _b2_min_p_fill)
-                        or (_b2_r1_fill_sc and 36000.0 < tte <= 64800.0 and p_no >= max(_b2_min_p_fill, 0.980))
+                        "B2_BARRIER_NO_LOCK" not in _b2_paused_sc
+                        and (
+                            (60.0 <= tte <= 1200.0 and p_no >= 0.9992)
+                            or (1200.0 < tte <= 14400.0 and p_no >= 0.9940)
+                            or (_b2_r1_fill_sc and 60.0 <= tte <= 36000.0 and p_no >= _b2_min_p_fill)
+                            or (_b2_r1_fill_sc and 36000.0 < tte <= 64800.0 and p_no >= max(_b2_min_p_fill, 0.980))
+                        )
                     )
                     if not self.single_scan and _b2_live_mkr_ok:
                         bk_n_ul = bk_n_pref or await self.fetch_json(f"{CLOB_URL}/book?token_id={r.no_token}", timeout=3.0)
@@ -32339,13 +33775,14 @@ class Alpha124ShadowDaemon:
         corridor_bps: float = 0.0,
         posted_spot: float = 0.0,
         c1_passive_maker_first: bool = False,
+        c1_maker_first_hint: bool = False,
         xm_passive_maker_canary: bool = False,
         rule_verified: bool = False,
     ) -> bool:
         """EXP-PM-406B / EXP-PM-409: Emits a verified Maker-Anchor 2-leg box candidate to the live IPC stream."""
         from src.polymarket_research.riskless_protocol_v2_expansion import emit_maker_anchor_box_cand_impl
 
-        return self._bridge_call(
+        ok_ma = self._bridge_call(
             emit_maker_anchor_box_cand_impl,
                 sleeve_source=sleeve_source,
                 box_type=box_type,
@@ -32373,6 +33810,23 @@ class Alpha124ShadowDaemon:
                 xm_passive_maker_canary=bool(xm_passive_maker_canary),
                 rule_verified=bool(rule_verified),
         )
+        if (
+            ok_ma
+            and c1_maker_first_hint
+            and D1_LIVE_CANDIDATES_FILE != (LIVE_POLYMARKET_DIR / "d1_live_box_candidates.jsonl")
+            and D1_LIVE_CANDIDATES_FILE.exists()
+        ):
+            try:
+                _lines_ma = D1_LIVE_CANDIDATES_FILE.read_text(encoding="utf-8").splitlines()
+                if _lines_ma:
+                    _last_doc = json.loads(_lines_ma[-1])
+                    if isinstance(_last_doc, dict) and str(_last_doc.get("dedupe_key") or "") == str(dedupe_key):
+                        _last_doc["c1_maker_first_hint"] = True
+                        _lines_ma[-1] = json.dumps(_last_doc, separators=(",", ":"))
+                        D1_LIVE_CANDIDATES_FILE.write_text("\n".join(_lines_ma) + "\n", encoding="utf-8")
+            except Exception:
+                pass
+        return ok_ma
 
     def _latest_spot_px(self, asset: str) -> float:
         uh = self.usd_spot_hist.get(asset)
@@ -32961,42 +34415,116 @@ class Alpha124ShadowDaemon:
         close_ts: float,
         title: str = "",
         now_ts: Optional[float] = None,
+        sleeve_source: str = "ZEROFEE1_C1_COMPLETE_SET",
+        min_lot_shares: float = 5.0,
+        uma_status: str = "",
     ) -> bool:
         """
-        Posts/emits a passive `ZEROFEE1_C1_COMPLETE_SET` maker-first anchor without touching
-        `PermissionGate`-locked `enable_two_leg_maker_anchor_boxes = False`.
+        Posts/emits a calm-book passive `C1_BINARY_COMPLETE_SET` / `ZEROFEE1_C1_COMPLETE_SET`
+        `0%`-fee maker-first anchor without touching `PermissionGate`-locked
+        `enable_two_leg_maker_anchor_boxes = False`.
         """
         now = float(time.time() if now_ts is None else now_ts)
         _rb_c1 = GLOBAL_GOVERNANCE_MANAGER.snapshot.get("riskless_boxes", {}) or {}
         if not bool(_rb_c1.get("enable_c1_passive_maker_first", True)):
             return False
-        if float(leg_a.get("fee_rate", 0.0) or 0.0) > 0.0 or float(leg_b.get("fee_rate", 0.0) or 0.0) > 0.0:
+        eff_sl_c1 = str(sleeve_source or "ZEROFEE1_C1_COMPLETE_SET").strip()
+        if eff_sl_c1 not in {"C1_BINARY_COMPLETE_SET", "ZEROFEE1_C1_COMPLETE_SET"}:
             return False
-        min_net_edge = max(0.002, float(_rb_c1.get("c1_passive_maker_min_net_edge", 0.008) or 0.008))
-        bids_a = sorted([(float(x["price"]), float(x["size"])) for x in (bk_a.get("bids") or []) if float(x.get("size", 0)) > 0], key=lambda t: t[0], reverse=True)
-        asks_a = sorted([(float(x["price"]), float(x["size"])) for x in (bk_a.get("asks") or []) if float(x.get("size", 0)) > 0], key=lambda t: t[0])
-        bids_b = sorted([(float(x["price"]), float(x["size"])) for x in (bk_b.get("bids") or []) if float(x.get("size", 0)) > 0], key=lambda t: t[0], reverse=True)
-        asks_b = sorted([(float(x["price"]), float(x["size"])) for x in (bk_b.get("asks") or []) if float(x.get("size", 0)) > 0], key=lambda t: t[0])
+        mid_a_s = str(leg_a.get("market_id") or "").strip()
+        mid_b_s = str(leg_b.get("market_id") or "").strip()
+        cid_a_s = str(leg_a.get("condition_id") or "").strip().lower()
+        cid_b_s = str(leg_b.get("condition_id") or "").strip().lower()
+        if not mid_a_s or mid_a_s != mid_b_s or mid_a_s in {"6707502", "6707503"}:
+            return False
+        if cid_a_s and cid_b_s and cid_a_s != cid_b_s:
+            return False
+        if bool(leg_a.get("neg_risk_augmented")) or bool(leg_b.get("neg_risk_augmented")):
+            return False
+        _uma_blob = f"{uma_status} {leg_a.get('umaResolutionStatus') or ''} {leg_b.get('umaResolutionStatus') or ''}".lower()
+        if "disput" in _uma_blob:
+            return False
+        _kmia_blob = f"{asset} {title} {leg_a.get('slug') or ''} {leg_b.get('slug') or ''}".lower()
+        if "kmia" in _kmia_blob:
+            return False
+        if float(leg_a.get("fee_rate", 0.0) or 0.0) > 1e-9 or float(leg_b.get("fee_rate", 0.0) or 0.0) > 1e-9:
+            return False
+        min_net_edge = max(0.008, float(_rb_c1.get("c1_passive_maker_min_net_edge", 0.008) or 0.008))
+        bids_a = sorted(
+            [(float(x["price"]), float(x["size"])) for x in (bk_a.get("bids") or []) if float(x.get("size", 0)) > 0 and 0.0 < float(x["price"]) < 1.0],
+            key=lambda t: t[0],
+            reverse=True,
+        )
+        asks_a = sorted(
+            [(float(x["price"]), float(x["size"])) for x in (bk_a.get("asks") or []) if float(x.get("size", 0)) > 0 and 0.0 < float(x["price"]) < 1.0],
+            key=lambda t: t[0],
+        )
+        bids_b = sorted(
+            [(float(x["price"]), float(x["size"])) for x in (bk_b.get("bids") or []) if float(x.get("size", 0)) > 0 and 0.0 < float(x["price"]) < 1.0],
+            key=lambda t: t[0],
+            reverse=True,
+        )
+        asks_b = sorted(
+            [(float(x["price"]), float(x["size"])) for x in (bk_b.get("asks") or []) if float(x.get("size", 0)) > 0 and 0.0 < float(x["price"]) < 1.0],
+            key=lambda t: t[0],
+        )
         if not (bids_a and asks_a and bids_b and asks_b):
             return False
-        av_a_sh = sum(sz for px, sz in asks_a if px <= asks_a[0][0] + 0.01)
-        av_b_sh = sum(sz for px, sz in asks_b if px <= asks_b[0][0] + 0.01)
-        clip_sh = 5.0
+
+        def _c1_book_tick(bk_obj: Dict[str, Any], ref_px: float) -> float:
+            try:
+                _etk = float(bk_obj.get("minimum_tick_size") or bk_obj.get("tick_size") or 0.0)
+                if 0.0001 <= _etk <= 0.1:
+                    return _etk
+            except (TypeError, ValueError):
+                pass
+            return 0.001 if (ref_px >= 0.96 or ref_px <= 0.04) else 0.01
+
+        tk_a = _c1_book_tick(bk_a, bids_a[0][0])
+        tk_b = _c1_book_tick(bk_b, bids_b[0][0])
+        av_a_sh = sum(sz for px, sz in asks_a if px <= asks_a[0][0] + tk_a + 1e-9)
+        av_b_sh = sum(sz for px, sz in asks_b if px <= asks_b[0][0] + tk_b + 1e-9)
+        req_hdg_sh = 3.5 * max(
+            5.0,
+            float(min_lot_shares or 5.0),
+            float(leg_a.get("min_order_size") or 0.0),
+            float(leg_b.get("min_order_size") or 0.0),
+        )
         best_choice: Optional[Tuple[bool, float, float, float]] = None
-        for anc_is_a, b_anc, a_anc, a_hdg, d_hdg in (
-            (True, bids_a[0][0], asks_a[0][0], asks_b[0][0], av_b_sh),
-            (False, bids_b[0][0], asks_b[0][0], asks_a[0][0], av_a_sh),
+        for anc_is_a, b_anc, a_anc, tk_anc, a_hdg, d_hdg in (
+            (True, bids_a[0][0], asks_a[0][0], tk_a, asks_b[0][0], av_b_sh),
+            (False, bids_b[0][0], asks_b[0][0], tk_b, asks_a[0][0], av_a_sh),
         ):
-            tk = 0.001 if (b_anc >= 0.96 or b_anc <= 0.04) else 0.01
-            q_px = round(b_anc + tk, 4) if (b_anc + tk) < a_anc - 1e-9 else round(b_anc, 4)
-            if q_px < a_anc - 1e-9 and d_hdg >= clip_sh * 1.50 and (q_px + a_hdg) <= (1.0 - min_net_edge) + 1e-9:
-                if best_choice is None or (q_px + a_hdg) < (best_choice[1] + best_choice[2]):
+            anc_spread = round(a_anc - b_anc, 6)
+            if anc_spread <= 1e-9 or anc_spread > 0.04 + 1e-9:
+                continue
+            if b_anc < 0.08 - 1e-9 or a_hdg > 0.92 + 1e-9:
+                continue
+            q_px = round(b_anc + tk_anc, 4) if anc_spread >= (2.0 * tk_anc - 1e-9) else round(b_anc, 4)
+            if q_px >= a_anc - 1e-9:
+                continue
+            if d_hdg + 1e-9 < req_hdg_sh:
+                continue
+            if (q_px + a_hdg) <= (1.0 - min_net_edge) + 1e-9:
+                if best_choice is None or (q_px + a_hdg, -d_hdg) < (best_choice[1] + best_choice[2], -best_choice[3]):
                     best_choice = (anc_is_a, q_px, a_hdg, d_hdg)
         if best_choice is None:
             return False
+
+        from src.polymarket_research.riskless_protocol_v2_expansion import (
+            get_r0_reemit_suppressor,
+            r0_l1_levels,
+            r0_l1_snapshot_hash,
+        )
+
+        _snap_h_c1m = r0_l1_snapshot_hash((r0_l1_levels(bk_a), r0_l1_levels(bk_b)))
+        _sup_c1m = get_r0_reemit_suppressor(self)
+        if _sup_c1m.should_suppress(dedupe_key, _snap_h_c1m, now, sleeve=eff_sl_c1):
+            return False
+
         anc_is_a, q_px, a_hdg, _ = best_choice
-        return self.emit_live_maker_anchor_box_candidate(
-            sleeve_source="ZEROFEE1_C1_COMPLETE_SET",
+        emitted_c1m = self.emit_live_maker_anchor_box_candidate(
+            sleeve_source=eff_sl_c1,
             box_type="ZERO_FEE_MAKER_ANCHOR",
             asset=asset,
             dedupe_key=dedupe_key,
@@ -33015,7 +34543,11 @@ class Alpha124ShadowDaemon:
             k_low=float(leg_a.get("strike") or 100.0),
             k_high=float(leg_b.get("strike") or 100.0),
             c1_passive_maker_first=True,
+            c1_maker_first_hint=True,
         )
+        if emitted_c1m:
+            _sup_c1m.record_emit(dedupe_key, _snap_h_c1m, now)
+        return emitted_c1m
 
     def post_xm_passive_maker_anchor(
         self,
@@ -36606,7 +38138,36 @@ class Alpha124ShadowDaemon:
                     continue
                 la_n = {"token_id": lga.token_id, "opp_token_id": lga.opp_token_id, "condition_id": lga.condition_id, "side": lga.side_label, "label": lga.display_label, "market_id": lga.market_id, "fee_rate": lga.fee_rate, "fee_exponent": lga.fee_exponent, "strike": float(lga.threshold)}
                 lb_n = {"token_id": lgb.token_id, "opp_token_id": lgb.opp_token_id, "condition_id": lgb.condition_id, "side": lgb.side_label, "label": lgb.display_label, "market_id": lgb.market_id, "fee_rate": lgb.fee_rate, "fee_exponent": lgb.fee_exponent, "strike": float(lgb.threshold)}
+                _sp1_tipoff_ts_pre = float(getattr(sp_nba, "tipoff_ts", 0.0) or 0.0)
+                _sp1_in_play_pre = bool(_sp1_tipoff_ts_pre > 0.0 and now >= (_sp1_tipoff_ts_pre - 60.0))
+                _sp1_max_fr = max(float(lga.fee_rate), float(lgb.fee_rate))
+                _sp1_xm_max_fee = max(
+                    0.0,
+                    min(
+                        0.075,
+                        float(
+                            GLOBAL_GOVERNANCE_MANAGER.snapshot.get("riskless_boxes", {}).get(
+                                "xm_passive_maker_max_hedge_fee_rate", 0.075
+                            )
+                            or 0.0
+                        ),
+                    ),
+                )
                 if float(nb["box_cost_net"]) > 0.994:
+                    if _sp1_max_fr > 0.0 and _sp1_max_fr <= (_sp1_xm_max_fee + 1e-9) and not _sp1_in_play_pre:
+                        self.post_xm_passive_maker_anchor(
+                            sleeve_source="SP1_NBA_ZERO_FEE_BOX",
+                            asset="NBA",
+                            dedupe_key=f"XMP_SP1_{sp_nba.event_id}_{lga.token_id[-8:]}_{lgb.token_id[-8:]}",
+                            leg_a=la_n,
+                            leg_b=lb_n,
+                            bk_a=bk_a,
+                            bk_b=bk_b,
+                            close_ts=float(nb["close_ts"]),
+                            title=f"{sp_nba.title} [{nb['label']}]",
+                            now_ts=now,
+                            prefetched_books=nba_bks,
+                        )
                     self.post_zero_fee_maker_anchor_box(
                         "SP1_NBA", "NBA", f"ZFA_SP1_{sp_nba.event_id}_{lga.token_id[-8:]}_{lgb.token_id[-8:]}",
                         la_n, lb_n, bk_a, bk_b, float(nb["close_ts"]), f"{sp_nba.title} [{nb['label']}]", now,
@@ -36688,6 +38249,20 @@ class Alpha124ShadowDaemon:
                         extra={"is_nba_zero_fee_box": True, "box_kind": nb["box_kind"], "middle_width_pts": nb["middle_width_pts"]},
                     )
                     if not nba_live_emitted and not _sp1_in_play:
+                        if _sp1_max_fr > 0.0 and _sp1_max_fr <= (_sp1_xm_max_fee + 1e-9):
+                            self.post_xm_passive_maker_anchor(
+                                sleeve_source="SP1_NBA_ZERO_FEE_BOX",
+                                asset="NBA",
+                                dedupe_key=f"XMP_SP1_{sp_nba.event_id}_{lga.token_id[-8:]}_{lgb.token_id[-8:]}",
+                                leg_a=la_n,
+                                leg_b=lb_n,
+                                bk_a=bk_a,
+                                bk_b=bk_b,
+                                close_ts=float(nb["close_ts"]),
+                                title=f"{sp_nba.title} [{nb['label']}]",
+                                now_ts=now,
+                                prefetched_books=nba_bks,
+                            )
                         self.post_zero_fee_maker_anchor_box(
                             "SP1_NBA", "NBA", f"ZFA_SP1_{sp_nba.event_id}_{lga.token_id[-8:]}_{lgb.token_id[-8:]}",
                             la_n, lb_n, bk_a, bk_b, float(nb["close_ts"]), f"{sp_nba.title} [{nb['label']}]", now,
@@ -36695,6 +38270,20 @@ class Alpha124ShadowDaemon:
                             live_emit_only=True,
                         )
                 else:
+                    if _sp1_max_fr > 0.0 and _sp1_max_fr <= (_sp1_xm_max_fee + 1e-9) and not _sp1_in_play:
+                        self.post_xm_passive_maker_anchor(
+                            sleeve_source="SP1_NBA_ZERO_FEE_BOX",
+                            asset="NBA",
+                            dedupe_key=f"XMP_SP1_{sp_nba.event_id}_{lga.token_id[-8:]}_{lgb.token_id[-8:]}",
+                            leg_a=la_n,
+                            leg_b=lb_n,
+                            bk_a=bk_a,
+                            bk_b=bk_b,
+                            close_ts=float(nb["close_ts"]),
+                            title=f"{sp_nba.title} [{nb['label']}]",
+                            now_ts=now,
+                            prefetched_books=nba_bks,
+                        )
                     self.post_zero_fee_maker_anchor_box(
                         "SP1_NBA", "NBA", f"ZFA_SP1_{sp_nba.event_id}_{lga.token_id[-8:]}_{lgb.token_id[-8:]}",
                         la_n, lb_n, bk_a, bk_b, float(nb["close_ts"]), f"{sp_nba.title} [{nb['label']}]", now,
@@ -37129,6 +38718,7 @@ class Alpha124ShadowDaemon:
                         _zf_2sided_seen += 1
                         _fr_p = float(_rz.get("fee_rate") or 0.0)
                         _is_pure_zf = _fr_p <= 1e-9 and not bool(_rz.get("neg_risk"))
+                        _is_c1_zf_mkr_ok = _fr_p <= 1e-9 and not bool(_rz.get("neg_risk_augmented"))
                         _cap_p = _zf_max_c_p if _is_pure_zf else 0.990
                         _leg_a_zf = {
                             "token_id": _yt_p,
@@ -37140,6 +38730,7 @@ class Alpha124ShadowDaemon:
                             "fee_rate": _fr_p,
                             "fee_exponent": float(_rz.get("fee_exponent") or 1.0),
                             "neg_risk": bool(_rz.get("neg_risk")),
+                            "neg_risk_augmented": bool(_rz.get("neg_risk_augmented")),
                             "end_ts": float(_rz["end_ts"]),
                             "volume_24hr": float(_rz.get("volume_24hr") or 0.0),
                         }
@@ -37153,11 +38744,12 @@ class Alpha124ShadowDaemon:
                             "fee_rate": _fr_p,
                             "fee_exponent": float(_rz.get("fee_exponent") or 1.0),
                             "neg_risk": bool(_rz.get("neg_risk")),
+                            "neg_risk_augmented": bool(_rz.get("neg_risk_augmented")),
                             "end_ts": float(_rz["end_ts"]),
                             "volume_24hr": float(_rz.get("volume_24hr") or 0.0),
                         }
-                        if (_ya_p + _na_p) > _cap_p + 0.002:
-                            if _is_pure_zf and bool(_rb_zf_p.get("enable_c1_passive_maker_first", True)):
+                        if (_ya_p + _na_p) > _cap_p:
+                            if _is_c1_zf_mkr_ok and bool(_rb_zf_p.get("enable_c1_passive_maker_first", True)):
                                 if self.post_c1_passive_maker_anchor(
                                     asset=str(_rz.get("asset") or "ZEROFEE"),
                                     dedupe_key=f"C1MKR_{_rz['market_id']}",
@@ -37168,6 +38760,8 @@ class Alpha124ShadowDaemon:
                                     close_ts=float(_rz["end_ts"]),
                                     title=str(_rz.get("title") or _rz["market_id"]),
                                     now_ts=now,
+                                    sleeve_source="C1_BINARY_COMPLETE_SET",
+                                    uma_status=str(_rz.get("umaResolutionStatus") or ""),
                                 ):
                                     _zf_emitted_any = True
                             continue
@@ -37194,6 +38788,21 @@ class Alpha124ShadowDaemon:
                             },
                         ):
                             _zf_emitted_any = True
+                        elif _is_c1_zf_mkr_ok and bool(_rb_zf_p.get("enable_c1_passive_maker_first", True)):
+                            if self.post_c1_passive_maker_anchor(
+                                asset=str(_rz.get("asset") or "ZEROFEE"),
+                                dedupe_key=f"C1MKR_{_rz['market_id']}",
+                                leg_a=_leg_a_zf,
+                                leg_b=_leg_b_zf,
+                                bk_a=_bky_p,
+                                bk_b=_bkn_p,
+                                close_ts=float(_rz["end_ts"]),
+                                title=str(_rz.get("title") or _rz["market_id"]),
+                                now_ts=now,
+                                sleeve_source="C1_BINARY_COMPLETE_SET",
+                                uma_status=str(_rz.get("umaResolutionStatus") or ""),
+                            ):
+                                _zf_emitted_any = True
                     if _zf_2sided_seen > 0 and not _zf_emitted_any:
                         self._record_zero_fill_model_reason("L1_ASK_SUM_ABOVE_PAR", "ZEROFEE1_C1_COMPLETE_SET")
                         self._record_zero_fill_model_reason("L1_ASK_SUM_ABOVE_PAR", "C1_BINARY_COMPLETE_SET")
@@ -37583,8 +39192,15 @@ class Alpha124ShadowDaemon:
         self.score_confirm_tracker.prune(now)
 
         # Refresh live ESPN multi-sport boards needed by Frontier v4 (`SOCCER`, `NFL`, `CFB`)
+        _soc_mm_v4 = getattr(self, "soccer_milestone_markets", None) or ()
+        _has_active_soc_mm = any(
+            float(m_s.get("end_ts") or 0.0) <= 0.0
+            or (float(m_s.get("end_ts") or 0.0) - 4.5 * 3600.0) <= now <= (float(m_s.get("end_ts") or 0.0) + 2.5 * 3600.0)
+            for m_s in _soc_mm_v4
+            if isinstance(m_s, Mapping)
+        )
         v4_sports_needed: List[str] = []
-        if any((lat.end_ts - 3.5 * 3600.0) <= now <= (lat.end_ts + 2.5 * 3600.0) for lat in self.soc2_lattices.values()):
+        if _has_active_soc_mm or any((lat.end_ts - 3.5 * 3600.0) <= now <= (lat.end_ts + 2.5 * 3600.0) for lat in self.soc2_lattices.values()):
             v4_sports_needed.append("SOCCER")
         if any(
             (b.sport == "NFL" and (b.start_ts - 900.0) <= now <= (b.start_ts + 6.0 * 3600.0))
@@ -37604,6 +39220,26 @@ class Alpha124ShadowDaemon:
             fetched_v4 = await asyncio.gather(*(asyncio.to_thread(fetch_espn_multisport_board_sync, sp_k) for sp_k in stale_v4_sp))
             for sp_k, bd_v4 in zip(stale_v4_sp, fetched_v4):
                 self.live_multisport_boards[sp_k] = (now, bd_v4)
+
+        # Path `R0_41` Soccer Mid-Game Irreversible Milestone Clinches (`.5`-hook Over X.5 & BTTS == YES with anti-VAR guard)
+        if _soc_mm_v4 and "SOCCER" in self.live_multisport_boards:
+            _soc_bd_41 = self.live_multisport_boards["SOCCER"][1] or ()
+            if _soc_bd_41:
+                _soc_var_map = self.__dict__.setdefault("_soccer_var_stability_cache", {})
+                for _slk_41 in evaluate_soccer_midgame_milestone_locks(
+                    _soc_mm_v4,
+                    _soc_bd_41,
+                    now_ts=now,
+                    stability_cache=_soc_var_map,
+                    var_stability_sec=150.0,
+                    sleeve="CL1_MULTISPORT_POST_REVIEW_SCORE_CLINCH",
+                ):
+                    v4_lock_cands.append({
+                        **_slk_41,
+                        "sleeve": "CL1_MULTISPORT_POST_REVIEW_SCORE_CLINCH",
+                        "asset": "SOCCER",
+                        "max_eff_px": 0.996 if float(_slk_41.get("fee_rate") or 0.0) > 1e-9 else 0.998,
+                    })
 
         # 8A. `SUM1_FRECHET_SUM_TRIANGLES` & `AFF1_FROZEN_SUBPERIOD_COLLAPSE`
         active_aff = [b for b in self.aff1_bundles.values() if b.settle_est_ts > now + 120.0]
@@ -39285,6 +40921,11 @@ class Alpha124ShadowDaemon:
                 for tr in self.soccer_trees.values()
             )
             or any(
+                (float(m_s.get("end_ts") or 0.0) - 2.5 * 3600.0) <= now_ts <= (float(m_s.get("end_ts") or 0.0) + 1.5 * 3600.0)
+                for m_s in (getattr(self, "soccer_milestone_markets", None) or ())
+                if isinstance(m_s, Mapping) and float(m_s.get("end_ts") or 0.0) > 0.0
+            )
+            or any(
                 (tn.end_ts - 3.5 * 3600.0) <= now_ts <= (tn.end_ts + 1.0 * 3600.0)
                 for tn in self.tennis_specs.values()
             )
@@ -39722,9 +41363,33 @@ class Alpha124ShadowDaemon:
         tok_batch = [t for _, _, ver in verified_list for t in (str(ver["win_token"]), str(ver["lose_token"]))]
         bks_uma = await self.fetch_books_batch(tok_batch, timeout=3.5)
         ref_notional = BANKROLL_TICKETS["T1000"]["BOND1_UMA_RESOLUTION_CARRY"]
-        from src.polymarket_research.riskless_protocol_v2_expansion import extract_gamma_parent_event_id
+        from src.polymarket_research.riskless_protocol_v2_expansion import (
+            _load_clob_rewards_market_index_cached,
+            extract_gamma_parent_event_id,
+        )
 
-        def _uma_dispatch_rank(entry: Tuple[str, Dict[str, Any], Dict[str, Any]]) -> Tuple[int, int, int, float]:
+        _rw_idx_mid, _rw_idx_cid = _load_clob_rewards_market_index_cached(self, now, ttl_sec=300.0)
+
+        def _rw_shield_meta_for(m_obj: Mapping[str, Any], wb_v: float, wa_v: float) -> Tuple[float, float, float, float, str]:
+            mid_s = str(m_obj.get("id") or m_obj.get("market_id") or "").strip()
+            cid_s = str(m_obj.get("conditionId") or m_obj.get("condition_id") or "").strip().lower()
+            idx_r = _rw_idx_mid.get(mid_s) or _rw_idx_cid.get(cid_s) or {}
+            max_sp = float(m_obj.get("rewardsMaxSpread") or (float(idx_r.get("rewards_max_spread_cents") or 0.0) / 100.0) or 0.0)
+            min_sz = float(m_obj.get("rewardsMinSize") or idx_r.get("rewards_min_size") or 0.0)
+            g_pool = self._extract_gamma_daily_reward_pool(m_obj)
+            pool_u = float(g_pool if g_pool is not None else (idx_r.get("daily_pool_usd") or 0.0))
+            uma_s = str(m_obj.get("umaResolutionStatus") or idx_r.get("umaResolutionStatus") or "").strip().lower()
+            raw_mid = m_obj.get("midpoint", idx_r.get("midpoint"))
+            if raw_mid is not None:
+                try:
+                    mid_px = float(raw_mid)
+                except (TypeError, ValueError):
+                    mid_px = ((wb_v + wa_v) / 2.0) if (0.0 < wa_v < 1.0 and wb_v > 0.0) else wb_v
+            else:
+                mid_px = ((wb_v + wa_v) / 2.0) if (0.0 < wa_v < 1.0 and wb_v > 0.0) else wb_v
+            return max_sp, min_sz, pool_u, mid_px, uma_s
+
+        def _uma_dispatch_rank(entry: Tuple[str, Dict[str, Any], Dict[str, Any]]) -> Tuple[int, int, int, int, float]:
             _, _m_r, _v_r = entry
             _bw_r = bks_uma.get(str(_v_r["win_token"])) or {}
             _bl_r = bks_uma.get(str(_v_r["lose_token"])) or {}
@@ -39745,17 +41410,30 @@ class Alpha124ShadowDaemon:
             _tot_vol_r = max(_vol24_r, float(_m_r.get("volumeNum") or _m_r.get("volume") or 0.0))
             _has_g_vol_r = any(k in _m_r for k in ("volume24hr", "volumeNum", "volume", "liquidityNum", "acceptingOrders"))
             if _ask_u < 5.0 and _has_g_vol_r and _tot_vol_r < 25.0:
-                return (0, 0, 0, -2.0)
+                return (0, 0, 0, 0, -2.0)
             _taker_ok = int(0.950 <= _wa_r <= _snipe_cap_r and (_wa_r * _ws_r) >= 5.0 and _lb_r <= 0.008 and _wb_r >= 0.940)
             _two_sided_active = int(_ask_u >= 5.0 or _vol24_r >= 500.0 or (_wb_u >= 100.0 and (not _has_g_vol_r or _tot_vol_r >= 100.0)))
+            _rw_sp_r, _rw_sz_r, _rw_pool_r, _rw_mid_r, _rw_uma_r = _rw_shield_meta_for(_m_r, _wb_r, _wa_r)
+            _rw_shield_prio = int(
+                _fr_r <= 1e-9
+                and "disput" not in str(_rw_uma_r or "").lower()
+                and _rw_sp_r >= 0.005
+                and 0.0 < _rw_sz_r <= 25.0
+                and _rw_pool_r >= 10.0
+                and (_rw_uma_r in ("proposed", "resolved") or _rw_mid_r >= 0.96)
+                and 0.970 <= _wb_r <= 0.9985
+                and _lb_r <= 0.008
+            )
             _imminent_2h_r = int(_rem_r <= 7200.0)
             if 0.940 <= _wb_r <= 0.9980 and _lb_r <= 0.008:
                 _eff_edge_r = (1.0 - _wb_r) if _ask_u >= 5.0 else min(0.012, 1.0 - _wb_r)
                 _liq_boost_r = 1.0 + min(1.5, 0.35 * math.log10(1.0 + (max(_vol24_r, _tot_vol_r * 0.5) / 250.0)))
                 _mkr_vel = (_eff_edge_r / _rem_r) * _liq_boost_r * (1.25 if _ask_u >= 5.0 else (0.60 if _vol24_r >= 500.0 else 0.20))
+                if _rw_shield_prio:
+                    _mkr_vel *= 1.5
             else:
                 _mkr_vel = -1.0
-            return (_taker_ok, _two_sided_active, _imminent_2h_r, _mkr_vel)
+            return (_taker_ok, _two_sided_active, _rw_shield_prio, _imminent_2h_r, _mkr_vel)
 
         verified_list.sort(key=_uma_dispatch_rank, reverse=True)
 
@@ -39986,23 +41664,47 @@ class Alpha124ShadowDaemon:
                         tp_target_px=None,
                         prefetched_book=bk_w,
                     )
+            _win_ask_b1, _ = self._best_ask_sz(bk_w)
+            _rw_max_sp_b1, _rw_min_sz_b1, _rw_pool_b1, _rw_mid_b1, _rw_uma_b1 = _rw_shield_meta_for(m, win_bid, _win_ask_b1)
+            _eff_uma_b1 = _b1_uma_st or _rw_uma_b1
+            _rw_shield_gov_on = bool(
+                GLOBAL_GOVERNANCE_MANAGER.snapshot.get("riskless_boxes", {}).get("enable_mkr_reward_complete_set_shield", True)
+            )
+            _is_verified_rw_pool_b1 = bool(
+                _is_live_uma_daemon
+                and _rw_shield_gov_on
+                and _b1_fr <= 1e-9
+                and not _risk_b1["dispute_risk"]
+                and "disput" not in str(_eff_uma_b1 or "").lower()
+                and _rw_max_sp_b1 >= 0.005
+                and 0.0 < _rw_min_sz_b1 <= 50.0
+                and _rw_pool_b1 >= 10.0
+                and (_eff_uma_b1 in ("proposed", "resolved") or _db_cons_b1 or _rw_mid_b1 >= 0.96)
+                and win_bid >= 0.970
+            )
+            _b1_rw_unburied_max = (
+                (0.9985 if (_b1_chal_rem_s <= 7200.0 and _b1_fr <= 1e-9) else max(_b1_max_mkr, 0.9980))
+                if _is_verified_rw_pool_b1
+                else _b1_max_mkr
+            )
             if (
                 not taker_bond_qual
                 and not opened_bond
                 and not _zero_supply_ghost_b1
-                and 0.940 <= win_bid <= _b1_max_mkr
+                and 0.940 <= win_bid <= _b1_rw_unburied_max
                 and lose_bid <= 0.008
                 and _b1_rem_s >= 120.0 - 1e-6
             ):
                 bk_w_mkr = dict(bk_w)
-                _rw_max_sp_b1 = float(m.get("rewardsMaxSpread") or 0.0)
-                _rw_min_sz_b1 = float(m.get("rewardsMinSize") or 0.0)
+                _rw_quote_band_ok = bool(
+                    0.985 <= win_bid <= 0.995
+                    or (0.984 <= win_bid < 0.985 and (_win_ask_b1 <= 0.0 or _win_ask_b1 > 0.985))
+                )
                 _use_rw_shield_b1 = bool(
-                    _is_live_uma_daemon
-                    and _b1_fr <= 1e-9
-                    and not _risk_b1["dispute_risk"]
-                    and _rw_max_sp_b1 >= 0.005
-                    and bool(GLOBAL_GOVERNANCE_MANAGER.snapshot.get("riskless_boxes", {}).get("enable_mkr_reward_complete_set_shield", True))
+                    _is_verified_rw_pool_b1
+                    and _rw_pool_b1 >= 25.0
+                    and _rw_quote_band_ok
+                    and win_bid <= 0.995
                 )
                 bk_w_mkr["_s2_meta"] = {
                     **(bk_w.get("_s2_meta") or {}),
@@ -40010,12 +41712,17 @@ class Alpha124ShadowDaemon:
                     "leg_a_fee_exponent": _b1_fe,
                     **(
                         {
-                            "uma_proposed_verified": True,
+                            "verified_post_proposal_reward_shield": True,
+                            "uma_proposed_verified": bool(_eff_uma_b1 in ("proposed", "resolved") or _db_cons_b1),
                             "deterministic_clinch_verified": True,
+                            "umaResolutionStatus": _eff_uma_b1 or "proposed",
+                            "midpoint": round(_rw_mid_b1, 4),
+                            "daily_pool_usd": round(_rw_pool_b1, 2),
                             "rewards_max_spread": _rw_max_sp_b1,
+                            "rewards_max_spread_cents": round(_rw_max_sp_b1 * 100.0, 2),
                             "rewards_min_size": _rw_min_sz_b1,
                         }
-                        if _use_rw_shield_b1
+                        if _is_verified_rw_pool_b1
                         else {}
                     ),
                 }
@@ -40036,6 +41743,17 @@ class Alpha124ShadowDaemon:
                     else:
                         _pl_za_map[mid] = (float(now), _wb_r4)
                 if not _pl_za_skip_emit:
+                    _b1_emit_min_rb = 0.985 if _use_rw_shield_b1 else (0.970 if _is_verified_rw_pool_b1 else 0.940)
+                    _b1_emit_max_rb = (
+                        min(_b1_max_mkr, 0.996)
+                        if _use_rw_shield_b1
+                        else (_b1_rw_unburied_max if _is_verified_rw_pool_b1 else _b1_max_mkr)
+                    )
+                    _b1_emit_min_ed = (
+                        max(_b1_min_ed, 0.004)
+                        if _use_rw_shield_b1
+                        else (min(_b1_min_ed, 0.0015) if _is_verified_rw_pool_b1 else _b1_min_ed)
+                    )
                     _b1_mkr_emitted = bool(
                         self.emit_live_single_leg_maker_lock_candidate(
                             sleeve_source="MKR_REWARD_COMPLETE_SET_SHIELD" if _use_rw_shield_b1 else "BOND1_UMA_RESOLUTION_CARRY",
@@ -40053,9 +41771,9 @@ class Alpha124ShadowDaemon:
                             neg_risk=bool(m.get("negRisk")),
                             close_ts=close_est,
                             now_ts=now,
-                            min_resting_bid=0.940,
-                            max_resting_bid=_b1_max_mkr,
-                            min_maker_edge=_b1_min_ed,
+                            min_resting_bid=_b1_emit_min_rb,
+                            max_resting_bid=_b1_emit_max_rb,
+                            min_maker_edge=_b1_emit_min_ed,
                             max_opp_bid=0.008,
                             hold_to_maturity=True,
                             p_model=1.0,
@@ -40378,6 +42096,8 @@ class Alpha124ShadowDaemon:
                     "leg_a_fee_rate": fr_sp2,
                     "leg_a_fee_exponent": fe_sp2,
                     "clinch_mode": str(c_lk.get("mode") or ""),
+                    **({"score_sum": float(c_lk["score_sum"])} if c_lk.get("score_sum") is not None and not isinstance(c_lk.get("score_sum"), bool) else {}),
+                    **({"total_line": float(c_lk["total_line"])} if c_lk.get("total_line") is not None and not isinstance(c_lk.get("total_line"), bool) else {}),
                     **_sp2_vol_meta,
                     **({"is_final": True, "deterministic_clinch_verified": True} if _sp2_final_proof else {}),
                 },
@@ -40664,6 +42384,15 @@ class Alpha124ShadowDaemon:
             return
         self._record_gamma_order_versions(ms_events_eval)
 
+        # Path `R0_41`: Completed Sub-Period (`Q1`, `1H`, `P1`) Irreversible Clinch Expansion (`0` extra HTTP calls)
+        await self._scan_r0_41_completed_subperiod_locks(
+            opps_out,
+            now,
+            boards_now=boards_now,
+            ms_events_eval=ms_events_eval,
+            seen_tok_keys=seen_tok_keys,
+        )
+
         raw_ms_locks = evaluate_multisport_endgame_locks(
             ms_events_eval,
             boards_now,
@@ -40796,6 +42525,8 @@ class Alpha124ShadowDaemon:
                     "leg_a_fee_rate": fr_ms,
                     "leg_a_fee_exponent": fe_ms,
                     "clinch_mode": mode_ms,
+                    **({"score_sum": float(c_ms["score_sum"])} if c_ms.get("score_sum") is not None and not isinstance(c_ms.get("score_sum"), bool) else {}),
+                    **({"total_line": float(c_ms["total_line"])} if c_ms.get("total_line") is not None and not isinstance(c_ms.get("total_line"), bool) else {}),
                     **_ms_vol_meta,
                     **({"is_final": True, "deterministic_clinch_verified": True} if is_final_ms else {}),
                 },
@@ -40948,6 +42679,208 @@ class Alpha124ShadowDaemon:
                         "l1_usd": win_bid_usd_ms,
                         "close_ts": close_ms,
                     })
+
+    async def _scan_r0_41_completed_subperiod_locks(
+        self,
+        opps_out: List[Dict[str, Any]],
+        now: float,
+        *,
+        boards_now: Optional[Dict[str, List[LiveSportGameState]]] = None,
+        ms_events_eval: Optional[List[Dict[str, Any]]] = None,
+        seen_tok_keys: Optional[set[Tuple[str, str]]] = None,
+    ) -> None:
+        """
+        Path `R0_41` 24/7 Completed Sub-Period Clinch Scanner (`NBA`, `NCAAB`, `NHL`, `NFL`):
+        Uses strictly already-cached ESPN scoreboards (`live_multisport_sp2_boards` + `live_nba_board`)
+        with `0` extra HTTP calls. Emits deterministic (`p_model = 1.0`, `deterministic_clinch_verified = True`)
+        `SP4_SUBPERIOD_CLINCH_AND_PROP_EXPANSION` Taker + `0%`-fee Maker locks once official game period
+        has advanced past `Q1` / `1H` / `P1` with a non-tied / non-push outcome.
+        """
+        ev_pool: List[Dict[str, Any]] = list(ms_events_eval or ())
+        if not ev_pool:
+            for _sp_e, _ev_d in ((getattr(self, "multisport_sp2_events", None) or {}).values()):
+                if str(_sp_e).strip().upper() in ("NBA", "NCAAB", "NHL", "NFL") and isinstance(_ev_d, dict):
+                    ev_pool.append(_ev_d)
+        for _ev_nba_r in ((getattr(self, "nba_raw_subperiod_events", None) or {}).values()):
+            if isinstance(_ev_nba_r, dict):
+                ev_pool.append(_ev_nba_r)
+        if not ev_pool:
+            return
+
+        eff_boards: Dict[str, Sequence[Any]] = dict(boards_now or getattr(self, "live_multisport_sp2_boards", None) or {})
+        if not eff_boards.get("NBA") and getattr(self, "live_nba_board", None):
+            eff_boards["NBA"] = list(self.live_nba_board)
+        if not any(eff_boards.get(sp_c) for sp_c in ("NBA", "NCAAB", "NHL", "NFL")):
+            return
+
+        sub_locks = evaluate_multisport_subperiod_clinch_locks(
+            ev_pool,
+            eff_boards,
+            now_ts=now,
+            allowed_sports=("NBA", "NCAAB", "NHL", "NFL"),
+            sleeve="SP4_SUBPERIOD_CLINCH_AND_PROP_EXPANSION",
+        )
+        if not sub_locks:
+            return
+
+        seen_sub = seen_tok_keys if seen_tok_keys is not None else set()
+        pending_sub: List[Dict[str, Any]] = []
+        for s_lk in sub_locks:
+            mkt_id_s = str(s_lk.get("market_id") or "").strip()
+            tok_s = str(s_lk.get("token_id") or "").strip()
+            dk_s = str(s_lk.get("dedupe_key") or "").strip()
+            if not mkt_id_s or not tok_s or not dk_s:
+                continue
+            if (mkt_id_s, tok_s) in seen_sub:
+                continue
+            if dk_s in self.entered_keys or dk_s in self.inflight_keys:
+                continue
+            seen_sub.add((mkt_id_s, tok_s))
+            pending_sub.append(s_lk)
+        if not pending_sub:
+            return
+
+        sub_toks = sorted({t for c in pending_sub for t in (str(c["token_id"]), str(c["opp_token_id"])) if t})
+        sub_bks = await self.fetch_books_batch(sub_toks, timeout=3.0)
+        ref_tkt_s = BANKROLL_TICKETS["T1000"]["SP4_SUBPERIOD_CLINCH_AND_PROP_EXPANSION"]
+        min_tkt_s = min(5.0, float(BANKROLL_TICKETS["T100"]["SP4_SUBPERIOD_CLINCH_AND_PROP_EXPANSION"]))
+
+        for s_lk in pending_sub:
+            tok_w_s = str(s_lk["token_id"])
+            tok_o_s = str(s_lk["opp_token_id"])
+            bk_w_s = sub_bks.get(tok_w_s)
+            bk_o_s = sub_bks.get(tok_o_s)
+            if not bk_w_s or not bk_o_s:
+                continue
+            opp_bid_s, _ = extract_best_bid(bk_o_s.get("bids") or [])
+            if opp_bid_s > 0.035:
+                continue
+            fr_s = float(s_lk.get("fee_rate", 0.0) or 0.0)
+            fe_s = float(s_lk.get("fee_exponent", 1.0) or 1.0)
+            sp_u = str(s_lk.get("sport") or "SPORTS").strip().upper()
+            close_s = max(now + 600.0, float(s_lk.get("close_ts") or (now + 1800.0)))
+            dk_s = str(s_lk["dedupe_key"])
+            _max_tkr_px_s = 0.996 if fr_s <= 1e-9 else 0.992
+            _bk_w_meta_s = {
+                **bk_w_s,
+                "_s2_meta": {
+                    **(bk_w_s.get("_s2_meta") or {}),
+                    "sport": sp_u,
+                    "sport_tag": sp_u,
+                    "subperiod": str(s_lk.get("subperiod") or ""),
+                    "market_kind": str(s_lk.get("market_kind") or ""),
+                    "leg_a_fee_rate": fr_s,
+                    "leg_a_fee_exponent": fe_s,
+                    "clinch_mode": str(s_lk.get("mode") or ""),
+                    "deterministic_clinch_verified": True,
+                    **({"volume24hr": float(s_lk["volume_24h_usd"]), "volume_24hr": float(s_lk["volume_24h_usd"])} if s_lk.get("volume_24h_usd") is not None else {}),
+                    **({"total_volume_usd": float(s_lk["total_volume_usd"])} if s_lk.get("total_volume_usd") is not None else {}),
+                },
+            }
+            w_sub_41 = walk_l2_book_asks_depth_capped(
+                bk_w_s.get("asks") or [],
+                ref_tkt_s,
+                min_tkt_s,
+                fee_rate=fr_s,
+                min_l1_usd=5.0,
+                max_ask_px=_max_tkr_px_s + 0.0001,
+                fee_exponent=fe_s,
+            )
+            _tkr_emitted_41 = False
+            if w_sub_41.get("filled"):
+                eff_41 = float(w_sub_41["eff_px"])
+                edg_41 = round(1.0 - eff_41, 4)
+                if 0.70 <= eff_41 <= _max_tkr_px_s and edg_41 >= (0.004 if fr_s <= 1e-9 else 0.008):
+                    opps_out.append({
+                        "sleeve": "SP4_SUBPERIOD_CLINCH_AND_PROP_EXPANSION",
+                        "sport": sp_u,
+                        "market": f"{sp_u} [{s_lk['mode']}] {s_lk['display_label']}",
+                        "ask_vwap": eff_41,
+                        "p_model": 1.0,
+                        "net_edge": edg_41,
+                        "l1_usd": w_sub_41["l1_usd"],
+                        "close_ts": close_s,
+                    })
+                    if self._can_emit_zero_loss_math_live("SP4_SUBPERIOD_CLINCH_AND_PROP_EXPANSION", close_s, now, p_model=1.0):
+                        _tkr_emitted_41 = bool(
+                            self.emit_live_single_leg_lock_candidate(
+                                sleeve_source="SP4_SUBPERIOD_CLINCH_AND_PROP_EXPANSION",
+                                asset=sp_u,
+                                dedupe_key=dk_s,
+                                token_id=tok_w_s,
+                                opp_token_id=tok_o_s,
+                                market_id=str(s_lk["market_id"]),
+                                condition_id=str(s_lk["condition_id"]),
+                                side_label=str(s_lk["side_label"]),
+                                display_label=str(s_lk["display_label"]),
+                                bk_win=_bk_w_meta_s,
+                                bk_opp=bk_o_s,
+                                fee_rate=fr_s,
+                                fee_exponent=fe_s,
+                                neg_risk=False,
+                                close_ts=close_s,
+                                now_ts=now,
+                                max_lock_eff_px=_max_tkr_px_s,
+                                max_opp_bid=0.025,
+                                hold_to_maturity=True,
+                                p_model=1.0,
+                                event_id=str(s_lk.get("event_id") or ""),
+                                deterministic_clinch_verified=True,
+                            )
+                        )
+                    await self.open_shadow_position(
+                        "SP4_SUBPERIOD_CLINCH_AND_PROP_EXPANSION",
+                        dk_s,
+                        f"{sp_u}_SUBPERIOD",
+                        str(s_lk["display_label"]),
+                        str(s_lk["side_label"]),
+                        tok_w_s,
+                        fr_s,
+                        1.0,
+                        close_s,
+                        {
+                            "market_id": s_lk["market_id"],
+                            "condition_id": s_lk["condition_id"],
+                            "opp_token_id": tok_o_s,
+                            "mode": s_lk["mode"],
+                            "fee_exponent": fe_s,
+                        },
+                        prefetched_book=bk_w_s,
+                    )
+            if (
+                not _tkr_emitted_41
+                and opp_bid_s <= 0.025
+                and self._can_emit_zero_loss_math_live("SP4_SUBPERIOD_CLINCH_AND_PROP_EXPANSION", close_s, now, p_model=1.0)
+            ):
+                _wb_41, _ = extract_best_bid(bk_w_s.get("bids") or [])
+                _max_rb_41 = 0.998 if (fr_s <= 1e-9 and (close_s - now) <= 7200.0) else 0.997
+                if 0.920 <= _wb_41 <= _max_rb_41:
+                    _reb_41 = round(0.15 * fr_s * ((_wb_41 * (1.0 - _wb_41)) ** fe_s), 5) if fr_s > 0.0 else 0.0
+                    self.emit_live_single_leg_maker_lock_candidate(
+                        sleeve_source="SP4_SUBPERIOD_CLINCH_AND_PROP_EXPANSION",
+                        asset=sp_u,
+                        dedupe_key=f"{dk_s}_MKR",
+                        pair_dedupe_key=dk_s,
+                        token_id=tok_w_s,
+                        opp_token_id=tok_o_s,
+                        market_id=str(s_lk["market_id"]),
+                        condition_id=str(s_lk["condition_id"]),
+                        side_label=str(s_lk["side_label"]),
+                        display_label=str(s_lk["display_label"]),
+                        bk_win=_bk_w_meta_s,
+                        bk_opp=bk_o_s,
+                        neg_risk=False,
+                        close_ts=close_s,
+                        now_ts=now,
+                        min_resting_bid=0.920,
+                        max_resting_bid=_max_rb_41,
+                        min_maker_edge=0.0020 if _max_rb_41 >= 0.998 else 0.0025,
+                        max_opp_bid=0.025,
+                        hold_to_maturity=True,
+                        p_model=1.0,
+                        maker_rebate_ps=_reb_41,
+                        event_id=str(s_lk.get("event_id") or ""),
+                    )
 
     async def _scan_sp4_live_nba_stat_locks(self, opps_out: List[Dict[str, Any]], now: float) -> None:
         if (not self.nba_prop_slates and not self.nba_subperiod_slates) or not self.live_nba_board:
@@ -41659,6 +43592,8 @@ class Alpha124ShadowDaemon:
                         nba_cadence = 30.0
                     else:
                         nba_cadence = 1.5 if _sp2_any_eg else 6.0
+                        if self.riskless_bridge_only and not _sp2_any_eg:
+                            nba_cadence = 15.0
                     if not _defer_bg_for_s2 and (t0 - self.last_nba_endgame_scan_ts) >= nba_cadence and (
                         self._bg_nba_task is None or self._bg_nba_task.done()
                     ):
@@ -41673,7 +43608,7 @@ class Alpha124ShadowDaemon:
                         self._bg_mid_task = asyncio.create_task(self._run_bg_mid_crypto())
 
                     self.__dict__["_uma_bg_loop_active"] = True
-                    _uma_cadence = 25.0 if self.riskless_bridge_only else 18.0
+                    _uma_cadence = 35.0 if self.riskless_bridge_only else 18.0
                     if not _defer_bg_for_s2 and (t0 - float(getattr(self, "last_uma_bond_scan_ts", 0.0) or 0.0)) >= _uma_cadence and (
                         self._bg_uma_task is None or self._bg_uma_task.done()
                     ):

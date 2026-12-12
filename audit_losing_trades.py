@@ -332,7 +332,13 @@ def classify_losing_trade_forensics(
             "suggested_classification": "EXPECTED_VARIANCE_NO_CHANGE",
             "rationale": "Authorized pre-kickoff Maker scratch / T-5m protection on legacy pre-v5.4.2 SOC2 corridor leg (SOC2 live routing already disabled in v5.4.2+); record EXPECTED_LOSS and do NOT edit code or restart.",
         }
-    if slv_u in MANAGED_R1_AND_FAML_SLEEVES or "LP_2A_MANAGED_SCRATCH" in cr:
+    _tr_u_top = str(rec.get("track_id") or rec.get("strategy_id") or "").strip().upper()
+    _is_pure_r0_tourn = (
+        slv_u.startswith("BARBELL_R0_")
+        or slv_u == "BARBELL_S4A_DISPUTED_MERGE"
+        or _tr_u_top.startswith("R0_")
+    )
+    if (not _is_pure_r0_tourn) and (slv_u in MANAGED_R1_AND_FAML_SLEEVES or "LP_2A_MANAGED_SCRATCH" in cr):
         cfg_eff = strategy_cfg if isinstance(strategy_cfg, dict) else (_read_optional_json(REPO_DIR / "config" / "polymarket_strategy_and_risk.json") or {})
         rb_cfg = cfg_eff.get("riskless_boxes") or {}
         raw_pnl_f = rec.get("net_pnl_usd") if rec.get("net_pnl_usd") is not None else rec.get("realized_pnl_usd")
@@ -493,6 +499,34 @@ def classify_losing_trade_forensics(
                             f"pause_effective_ts={tr_pause_ts:.0f}; inspect graduation gate."
                         ),
                     }
+            elif tr_u and tr_u in DEFAULT_BARBELL_TRACK_PAUSE_TS:
+                hist_pause_ts = _safe_float(DEFAULT_BARBELL_TRACK_PAUSE_TS.get(tr_u), 0.0)
+                tr_reset_ts = max(reset_map.get(tr_u, 0.0), reset_map.get(slv_u, 0.0))
+                if hist_pause_ts > 0.0 and entry_ts_f >= hist_pause_ts and (tr_reset_ts <= hist_pause_ts or entry_ts_f < tr_reset_ts):
+                    return {
+                        "suggested_classification": "PLUMBING_0_PARAM",
+                        "rationale": (
+                            f"Barbell track {tr_u} entered during historical pause window "
+                            f"[{hist_pause_ts:.0f}, {tr_reset_ts:.0f}) at entry_ts={entry_ts_f:.0f}."
+                        ),
+                    }
+                if (
+                    tr_u == "T4B_STRIKE_LADDER_CONVEXITY_RV"
+                    and bool(rb_cfg.get("barbell_t4b_maker_only_live", False))
+                    and tr_reset_ts > 0.0
+                    and entry_ts_f >= tr_reset_ts
+                    and (
+                        str(rec.get("execution_mode") or "").strip().upper() == "TAKER"
+                        or _safe_float(rec.get("entry_fee_cash_usd"), 0.0) > 0.0
+                    )
+                ):
+                    return {
+                        "suggested_classification": "PLUMBING_0_PARAM",
+                        "rationale": (
+                            f"T4B maker-only canary violation at entry_ts={entry_ts_f:.0f} >= {tr_reset_ts:.0f} "
+                            f"(mode={rec.get('execution_mode')}, fee={rec.get('fee_rate_applied')})."
+                        ),
+                    }
 
             # 3. Veto invariant check (explicit veto flag or Deribit probability-scaled wing violation)
             if bool(rec.get("veto_invariant_violated")) or bool(rec.get("deribit_wing_veto_violated")):
@@ -577,6 +611,7 @@ def classify_losing_trade_forensics(
         }
     if (slv_u not in LEGACY_DIRECTIONAL_SLEEVES) and (
         rec_ts >= RISKLESS_PAA_LOCK_TS
+        or _is_pure_r0_tourn
         or bool(rec.get("pure_riskless") or rec.get("is_dominance_box") or rec.get("hold_to_maturity_lock"))
         or (bool(slv_u) and rec_ts > 0.0)
     ):
