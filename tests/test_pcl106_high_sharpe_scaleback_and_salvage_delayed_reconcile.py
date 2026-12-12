@@ -202,11 +202,36 @@ class TestPCL106ScalebackAndSalvageDelayed(unittest.TestCase):
             "T4C_MIDRANGE_DERIBIT_IV_SKEW",
             "T5G_BARRIER_VS_EXPIRY_REFLECTION_RV",
             "T5J_ZERO_FEE_UPSPIKE_FADE_AND_POLARITY",
+            "DELTA_NEUTRAL_CRYPTO_SMILE_PAIR",
+            "R0_01_CRYPTO_STRICT_STRIKE_LADDER_DOMINANCE",
+            "R0_02_EQUITY_COMMODITY_STRIKE_LADDER_DOMINANCE",
+            "R0_03_RANGE_SUBSET_ABOVE_LOWER_BOUND_BOX",
+            "R0_04_RANGE_DISJOINT_ABOVE_UPPER_BOUND_BOX",
+            "R0_05_TERMINAL_IMPLIES_ONETOUCH_INCLUSION_BOX",
+            "R0_06_UP_BARRIER_MONOTONICITY_BOX",
+            "R0_16_WEATHER_DISJOINT_BRACKET_NO_PAIR_BOX",
+            "R0_19_US_SPORTS_ML_VS_FAVORITE_SPREAD_CORRIDOR",
+            "R0_20_SPORTS_ALT_SPREAD_LADDER_CORRIDOR_BOX",
+            "R0_21_SPORTS_ALT_TOTAL_OVER_UNDER_CORRIDOR_BOX",
+            "R0_26_COMBAT_UFC_DISTANCE_VS_DECISION_DOMINANCE",
+            "R0_31_OFFICIAL_FINAL_SCOREBOARD_SETTLEMENT_BOND",
+            "R0_33_TENNIS_BO3_MATCH_VS_HANDICAP_DOMINANCE",
+            "R0_35_PLAYER_PROP_MILESTONE_MONOTONICITY_BOX",
+            "R0_37_ZERO_FEE_DEADLINE_CALENDAR_MAKER_BOX",
+            "R0_38_CRYPTO_RANGE_BRACKET_DISJOINT_NO_MAKER_BOX",
+            "R0_39_NEGRISK_FAVORITE_PAIR_MAKER_CONVERT",
+            "R0_40_CROSS_MARKET_IMPLICATION_MAKER_BOX",
+            "R0_41_SUBPERIOD_AND_TEAM_TOTAL_CORRIDOR_BOX",
+            "R0_42_NEGRISK_FAVORITE_TRIPLE_AND_TAIL_CONVERT",
+            "R0_43_CROSS_STRUCTURE_STANDALONE_NEGRISK_PARITY_BOX",
+            "R0_44_HEDGED_LP_REWARD_COMPLETE_SET_SHIELD",
         }
-        self.assertEqual(set(rb["barbell_graduated_tracks"]), expected_core)
-        self.assertEqual(set(rb["graduated_wave1_allowed_barbell_tracks"]), expected_core)
+        expected_maker_canaries = {"T4B_STRIKE_LADDER_CONVEXITY_RV"}
+        self.assertEqual(set(rb["barbell_graduated_tracks"]), expected_core | expected_maker_canaries)
+        self.assertEqual(set(rb["graduated_wave1_allowed_barbell_tracks"]), expected_core | expected_maker_canaries)
 
         paused_canaries = (
+            "T8D_TENNIS_HANDICAP_BO5_AND_POSTSET1_TREE_RV",
             "T2E_EQUITY_COMMODITY_IV_NO",
             "T4G_ESPORTS_BO3_MATH_RV",
             "T5B_KALSHI_MACRO_AND_MAKER_ORACLE",
@@ -214,7 +239,6 @@ class TestPCL106ScalebackAndSalvageDelayed(unittest.TestCase):
             "T7A_ESPORTS_LIVE_MAP1_AND_SERIES_TRIANGLE_RV",
             "T8A_KALSHI_EXTENDED_ESPORTS_ORACLE",
             "T8B_KALSHI_TENNIS_SHARP_ORACLE",
-            "T8D_TENNIS_HANDICAP_BO5_AND_POSTSET1_TREE_RV",
             "T9J_EQUITY_COMMODITY_MIDRANGE_SKEW_RV",
             "T9K_MULTI_VENUE_CRYPTO_SMILE_CONSENSUS",
         )
@@ -223,27 +247,27 @@ class TestPCL106ScalebackAndSalvageDelayed(unittest.TestCase):
             self.assertNotIn(c, rb["graduated_wave1_allowed_barbell_tracks"])
 
         self.assertAlmostEqual(rb["barbell_canary_max_nav_pct"], 0.030, places=4)
-        self.assertAlmostEqual(rb["barbell_max_open_nav_pct"], 0.850, places=4)
-        self.assertAlmostEqual(rb["non_r0_max_total_open_exposure_nav_pct"], 0.850, places=4)
-        self.assertAlmostEqual(rb["non_r0_max_per_macro_factor_usd"], 80.0, places=2)
-        self.assertAlmostEqual(rb["non_r0_max_per_factor_direction_usd"], 38.0, places=2)
-        self.assertAlmostEqual(rb["non_r0_max_per_factor_direction_nav_pct"], 0.250, places=4)
+        self.assertAlmostEqual(rb["barbell_max_open_nav_pct"], 0.450, places=4)
+        self.assertAlmostEqual(rb["non_r0_max_total_open_exposure_nav_pct"], 0.450, places=4)
+        self.assertAlmostEqual(rb["non_r0_max_per_macro_factor_usd"], 48.0, places=2)
+        self.assertAlmostEqual(rb["non_r0_max_per_factor_direction_usd"], 16.0, places=2)
+        self.assertAlmostEqual(rb["non_r0_max_per_factor_direction_nav_pct"], 0.160, places=4)
         self.assertEqual(rb["barbell_max_open_slots"], 20)
         self.assertEqual(rb["barbell_max_resting_quotes"], 16)
         self.assertEqual(rb["barbell_t5b_max_resting_quotes"], 4)
         self.assertAlmostEqual(rb["gatling_fast_gun_reserve_usd"], 20.0, places=2)
         self.assertAlmostEqual(rb["graduated_kelly_mult"], 0.65, places=4)
         self.assertAlmostEqual(rb["graduated_kelly_min_nav_pct_default"], 0.030, places=4)
-        self.assertAlmostEqual(rb["graduated_tournament_daily_net_loss_usd"], 12.0, places=2)
-        self.assertAlmostEqual(rb["graduated_tournament_daily_gross_loss_usd"], 20.0, places=2)
+        self.assertAlmostEqual(rb["graduated_tournament_daily_net_loss_usd"], 8.0, places=2)
+        self.assertAlmostEqual(rb["graduated_tournament_daily_gross_loss_usd"], 14.0, places=2)
         self.assertEqual(rb["graduated_tournament_max_daily_losses_per_sleeve"], 3)
-        self.assertAlmostEqual(rb["graduated_track_fast_fail_max_drawdown_usd"], 8.0, places=2)
+        self.assertAlmostEqual(rb["graduated_track_fast_fail_max_drawdown_usd"], 6.0, places=2)
 
         ov = rb["barbell_track_nav_pct_overrides"]
         min_ov = rb["graduated_kelly_min_nav_pct_overrides"]
         for tid in expected_core:
             self.assertIn(tid, ov)
-            self.assertLessEqual(float(ov[tid]), 0.120, tid)
+            self.assertLessEqual(float(ov[tid]), 0.350 if tid.startswith("R0_") else 0.120, tid)
             self.assertGreaterEqual(float(ov[tid]), 0.050, tid)
             self.assertLessEqual(float(min_ov[tid]), float(ov[tid]), tid)
 

@@ -101,6 +101,7 @@ class _DummyHarvester:
                 "barbell_max_open_nav_pct": 0.50,
             }
         }
+        self._riskless_boxes_cfg = dict(self.holistic_governance_cfg["riskless_boxes"])
 
     def _is_v5_unleashed_active(self) -> bool:
         return True

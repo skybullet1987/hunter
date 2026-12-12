@@ -1,18 +1,18 @@
 """
 POLYMARKET COMPLETE UNIFIED SYSTEM CODEBASE (ALL-IN-ONE BUNDLE)
-Generated: 2026-12-12 14:47:26 UTC | Repo: C:/Users/Anton/source/repos/Dominus
+Generated: 2026-12-12 20:31:56 UTC | Repo: C:/Users/Anton/source/repos/Dominus
 TABLE OF CONTENTS (Exact 1-Based Line Ranges):
   - [config/polymarket_risk_config.json] (L18-21 | 1,832B) :: Centralized Risk & Sizing Limits (Backward-Compatible Floor/Caps)
-  - [config/polymarket_strategy_and_risk.json] (L22-25 | 31,002B) :: v5.0 Unified Hot-Reloadable Strategy, Routing & Dual-Budget Config
+  - [config/polymarket_strategy_and_risk.json] (L22-25 | 30,878B) :: v5.0 Unified Hot-Reloadable Strategy, Routing & Dual-Budget Config
   - [systemd/polymarket-live-harvester.service] (L26-58 | 1,733B) :: Graceful systemd Production Unit (Restart=on-failure, --max-tte 2400.0)
   - [src/polymarket_research/holistic_strategy_governance.py] (L59-572 | 117,782B) :: v5.0 HotReloadConfigManager, ev_terminal_twap_t5 Exit Supervisor & Velocity/Kelly Engine
-  - [src/polymarket_research/polymarket_live_harvester.py] (L573-6599 | 1,098,717B) :: v5.0 Live Harvester Engine, Dual-Budget Risk & Unified Exit Supervisor
-  - [src/polymarket_research/polymarket_live_executor.py] (L6600-11240 | 787,304B) :: Polymarket CLOB L2 Client, Priority EIP-712 Signing & pUSD/CTF Adapter
-  - [src/polymarket_research/polymarket_terminal_recorder.py] (L11241-12674 | 241,090B) :: Sub-ms Binance/Coinbase/Chainlink-TWAP Shock Detection & CLOB L2 SHM Recorder
-  - [src/polymarket_research/deribit_svi_surface.py] (L12675-12911 | 31,764B) :: Deribit SVI Options Volatility Surface & Breeden-Litzenberger Engine
-  - [src/polymarket_research/check_polymarket_balance.py] (L12912-12946 | 3,757B) :: Polygon pUSD + USDC.e Collateral Balance Checker
-  - [src/polymarket_research/redeem_settled_positions.py] (L12947-13056 | 16,039B) :: CTF Settled Position Redemption Engine
-  - [audit_losing_trades.py] (L13057-13500 | 86,413B) :: Autonomous Post-Trade Forensic Auditor & Daemon Health Verifier
+  - [src/polymarket_research/polymarket_live_harvester.py] (L573-6669 | 1,108,686B) :: v5.0 Live Harvester Engine, Dual-Budget Risk & Unified Exit Supervisor
+  - [src/polymarket_research/polymarket_live_executor.py] (L6670-11310 | 787,304B) :: Polymarket CLOB L2 Client, Priority EIP-712 Signing & pUSD/CTF Adapter
+  - [src/polymarket_research/polymarket_terminal_recorder.py] (L11311-12744 | 241,090B) :: Sub-ms Binance/Coinbase/Chainlink-TWAP Shock Detection & CLOB L2 SHM Recorder
+  - [src/polymarket_research/deribit_svi_surface.py] (L12745-12981 | 31,764B) :: Deribit SVI Options Volatility Surface & Breeden-Litzenberger Engine
+  - [src/polymarket_research/check_polymarket_balance.py] (L12982-13016 | 3,757B) :: Polygon pUSD + USDC.e Collateral Balance Checker
+  - [src/polymarket_research/redeem_settled_positions.py] (L13017-13126 | 16,039B) :: CTF Settled Position Redemption Engine
+  - [audit_losing_trades.py] (L13127-13570 | 86,550B) :: Autonomous Post-Trade Forensic Auditor & Daemon Health Verifier
 """
 from __future__ import annotations
 # [01/11] config/polymarket_risk_config.json
@@ -21,7 +21,7 @@ POLYMARKET_RISK_CONFIG_JSON=r'''
 '''
 # [02/11] config/polymarket_strategy_and_risk.json
 POLYMARKET_STRATEGY_AND_RISK_JSON=r'''
-{"schema_version":"5.5.0","directional":{"allowed_assets_1h":["BTC","SOL","ETH"],"allowed_assets_15m_maker":["BTC","SOL","ETH"],"paused_directional_assets":["XRP"],"sol_canary_size_multiplier":0.85,"eth_canary_size_multiplier":0.85,"enable_1h_taker":true,"enable_1h_shielded_maker":false,"enable_15m_taker":true,"enable_15m_subordinate_maker":true,"enable_5m_directional":false,"min_tte_1h_sec":150.0,"max_tte_1h_sec":2100.0,"regime_b_max_tte_1h_sec":900.0,"min_tte_15m_maker_sec":120.0,"max_tte_15m_maker_sec":510.0,"min_tte_15m_taker_sec":120.0,"max_tte_15m_taker_sec":420.0,"max_taker_price_1h":0.81,"max_maker_price_1h":0.81,"max_taker_price_15m":0.81,"max_maker_price_15m":0.78,"min_entry_price":0.52,"min_z_1h_regime_b":1.0,"min_z_1h_regime_a":1.0,"min_z_15m_maker":0.9,"min_z_15m_taker":1.2,"min_cushion_pct_1h_regime_b":0.04,"min_cushion_pct_1h_regime_a":0.15,"min_cushion_pct_15m_maker":0.04,"min_l1_ask_depth_usd":20.0,"max_spread":0.03,"respect_configured_exit_policy_on_safe":true,"min_live_equity_for_unhedged_directional_usd":150.0,"riskless_only_mode":true},"routing":{"z_immediate_taker_cut":1.0,"maker_ttl_sec":6.0,"max_maker_join_queue_usd":350.0,"enable_phase3a_outbid_repeg":true,"shield_decay_cancel_frac":0.5,"async_clob_keepalive_interval_sec":3.5,"async_clob_keepalive_expiry_sec":45.0,"microbatch_coalesce_alt_sec":0.003},"exit_supervisor":{"policy":"ev_terminal_twap_t5","student_t_df":5.0,"jump_sigma_mult":1.45,"basis_sigma_floor":0.00025,"terminal_window_min_tte_sec":16.0,"terminal_window_max_tte_sec":105.0,"mid_window_max_tte_sec":180.0,"ev_salvage_margin":0.04,"max_salvage_bid_drop_from_entry":0.24,"terminal_hold_confirm_sec":3.0,"mid_hold_confirm_sec":8.0,"early_catastrophic_cushion_frac":0.0018,"early_hold_confirm_sec":18.0,"anti_wick_rebound_vel_pct":0.03,"enable_high_zone_mfe_ratchet":true,"high_zone_mfe_arm_bid":0.93,"high_zone_mfe_drop":0.04,"high_zone_mfe_hold_confirm_sec":2.0,"high_zone_mfe_min_tte_sec":16.0,"isolate_single_market_zero_bid":true,"global_zero_bid_halt_min_markets":2},"risk_controller":{"decouple_riskless_boxes_from_directional_halt":true,"max_daily_directional_loss_usd":16.57,"max_consecutive_directional_losses":4,"hard_ruin_floor_usd":42.0,"riskless_hard_ruin_floor_usd":30.0},"sizing_tiers":{"unleash_full_throttle":true,"seed_survival_max_equity":95.0,"recovery_max_equity":250.0,"growth_max_equity":1000.0,"tier_upward_hysteresis_usd":3.0,"kelly_fraction_seed":0.36,"kelly_fraction_recovery":0.4,"kelly_fraction_growth":0.36,"kelly_fraction_scale":0.3,"notional_cap_seed":0.22,"notional_cap_recovery":0.26,"notional_cap_growth":0.22,"notional_cap_scale":0.16,"salvage_stop_floor_px":0.34,"max_stop_equity_risk_seed":0.135,"max_stop_equity_risk_recovery":0.155,"max_stop_equity_risk_growth":0.13,"max_stop_equity_risk_scale":0.1,"dir_slots_seed":4,"dir_slots_recovery":4,"dir_slots_growth":4,"dir_slots_scale":4,"daily_loss_pct_seed":0.24,"daily_loss_pct_recovery":0.22,"daily_loss_pct_growth":0.2,"daily_loss_pct_scale":0.16,"portfolio_exposure_pct_seed":0.96,"portfolio_exposure_pct_recovery":0.96,"portfolio_exposure_pct_growth":0.96,"portfolio_exposure_pct_scale":0.96,"max_total_slots":26,"subordinate_15m_maker_size_mult":0.8},"riskless_boxes":{"enable_graduated_d1_box":true,"enable_single_leg_maker_bond1":true,"enable_wprune1_weather_maker_live":false,"enable_two_leg_maker_anchor_boxes":false,"paused_riskless_sleeves":["B4_TOUCHED_BARRIER_WICK_LOCK","SOC2_EXACT_SCORE_2D_LATTICE","SOC2_SCORE_TOTAL_BTTS_LATTICE","SOC1_THREE_WAY_REGULATION_SYNTHETIC_BOX","SOC1_THREE_WAY_REGULATION_BOX","W_PRUNE1_NR0_BASKET","NR0_ALL_YES_COMPLETE_SET","NR0_ZERO_FEE_SLATE_ARB","LP_COMP1_SPORTS_TRIANGLES","DC1_DOUBLE_CHANCE_1X2_PARITY","CTF_OVERROUND_MINT_SELL","W_SOLAR1_POST_2351_LOCK","W2_FORECAST_TAIL","MKR_REWARD_LOCKED_CARRY","D1_MAKER_ANCHOR_BOX","ZERO_FEE_MAKER_ANCHOR_BOX","GAS1_AAA_GASOLINE_LOCK","LP_2A_COVER_FLOOR_COMPLETE_SET","S2_RTDS_EXACT_TWAP_INTEGRATOR","S2_EXACT_TWAP_LOCK","B2_BARRIER_NO_LOCK"],"d1_max_box_cost_net":0.985,"d1_min_depth_mult_gate":2.25,"d1_reject_sequential_fok_live":true,"d1_probation_breaker_enabled":true,"d1_probation_max_post_reset_losses":2,"d1_probation_max_post_reset_net_loss_usd":3.0,"d1_probation_max_daily_net_loss_usd":3.5,"cm_b3_max_walk_cap":0.99,"d1_free_cash_pct_seed":0.9,"d1_free_cash_pct_recovery":0.9,"d1_free_cash_pct_growth":0.9,"d1_free_cash_pct_scale":0.9,"bond1_free_cash_pct_seed":0.78,"bond1_free_cash_pct_recovery":0.9,"seed_zero_loss_focus_bond1_pool_pct":0.8,"bond1_velocity_preempt_mult":1.8,"bond1_free_cash_pct_growth":0.88,"bond1_free_cash_pct_scale":0.92,"bond1_slow_carry_pool_pct":0.92,"bond1_per_market_cap_usd_seed":45.0,"bond1_per_market_cap_usd_recovery":85.0,"bond1_per_market_cap_usd_growth":120.0,"bond1_per_market_cap_pct":0.65,"bond1_maker_per_market_cap_pct":0.365,"bond1_maker_fanout_clip_usd_seed":7.96,"bond1_maker_scale_fanout_enabled":true,"sll_maker_max_concurrent_slots":22,"bond1_max_resting_bid_px":0.996,"mkr_lock1_max_concurrent_slots":18,"s2_maker_max_concurrent_slots":8,"bond1_max_join_queue_usd":350.0,"bond1_buried_cancel_sec":45.0,"bridged_zero_fee_cap_usd_seed":60.0,"bridged_zero_fee_cap_usd_recovery":120.0,"bridged_zero_fee_cap_usd_growth":120.0,"enable_reward_locked_carry_live_bridge":false,"reward_harvester_cap_usd_seed":12.0,"reward_reserved_slot_usd_seed":7.96,"box_collateral_reserve_usd":0.0,"max_concurrent_riskless_boxes":24,"max_concurrent_boxes_per_event":4,"max_concurrent_intents_per_event":3,"sp2_max_concurrent_intents_per_event":3,"graduated_crypto_max_concurrent_intents_per_event":3,"exempt_sp2_live_total_over_locked_margin_pts":3.0,"seed_max_lockup_hours":24.0,"seed_min_bps_per_hour":7.5,"recovery_max_lockup_hours":48.0,"recovery_min_bps_per_hour":5.0,"growth_max_lockup_hours":48.0,"growth_min_bps_per_hour":5.0,"scale_max_lockup_hours":168.0,"scale_min_bps_per_hour":3.5,"deterministic_zero_fee_box_max_lockup_hours":168.0,"deterministic_zero_fee_box_min_bps_per_hour":1.0,"deterministic_zero_fee_box_sleeves":["C1_BINARY_COMPLETE_SET","ZEROFEE1_C1_COMPLETE_SET","D1_CRYPTO_ARB_BOX","CAL1_CALENDAR_MONO_BOX","CAL1_DEADLINE_SURVIVAL_AND_SCALAR_LADDER_BOX","COND1_CONDITIONAL_BOX","COND1_MACRO_PARTITION_BOX","B3_BARRIER_MONO_BOX","CM_B3_PYTH_BARRIER_BOX","M3_LADDER_MONO_BOX","SP3_SPORTS_CROSS_MARKET_BOX","SP3_SPORTS_CORRIDOR_DOMINANCE_BOX"],"enable_pre_split_overround_gun":false,"enable_pre_split_dual_maker_asks":false,"pre_split_require_live_overround":true,"pre_split_min_free_cash_usd":14.0,"pre_split_inventory_cap_usd":12.0,"enable_nr3_synthetic_overround":false,"enable_cross_condition_complement_merge":false,"enable_d1_rebate_maker_canary":false,"d1_rebate_maker_cap_usd":12.0,"gatling_enabled":true,"gatling_fast_gun_reserve_usd":20.0,"r0_cash_floor_reserve_usd":3.5,"gatling_concave_exp":0.65,"gatling_base_clip_d1_usd":22.0,"gatling_base_clip_core_usd":42.0,"gatling_base_clip_bridge_usd":18.5,"enable_s2_twap_lock_live":false,"s2_disable_tier3_live_taker":true,"enable_guarded_r1_canaries_live":true,"enable_guarded_r1_fillable_bands":true,"enable_r1_daily_loss_breaker":true,"r1_min_p_model_fillable":0.965,"s2_max_candle_nav_pct":0.03,"r1_max_nav_pct":0.058,"sp2_canary_clip_cap_usd":12.0,"b2_canary_clip_cap_usd":12.0,"r1_max_daily_loss_usd":10.0,"r1_max_daily_gross_loss_usd":15.0,"r1_max_open_risk_usd":60.0,"b2_max_per_asset_direction_usd":12.0,"b2_max_same_direction_crypto_usd":24.0,"r1_max_daily_losses_per_sleeve":3,"isolate_faml_and_r1_daily_loss_breakers":true,"faml_max_daily_loss_usd":7.5,"faml_max_daily_gross_loss_usd":12.0,"faml_max_daily_losses_per_sleeve":3,"enable_mkr_reward_complete_set_shield":true,"c1_parallel_fok_max_box_cost_net":0.9935,"c1_parallel_fok_min_depth_mult":1.25,"c1_ws_live_min_net_edge_bps":15.0,"cal_cond_max_lockup_hours":120.0,"live_sleeve_reset_entry_ts":{"W_PRUNE1_DEAD_NO_BOND":1794120000.0,"ZEROFEE1_C1_COMPLETE_SET":1797042000.0,"D1_QUIET_BOOK_BOX":1794831000.0,"D1_SAME_ORACLE_DOMINANCE_BOX":1796932800.0,"BOND2_MOOV2_WHITELIST_FINAL_HOUR_CARRY":1795215600.0,"CM_B3_PYTH_BARRIER_BOX":1793600000.0,"LP_2A_COVER_FLOOR_COMPLETE_SET":1795522800.0,"T4C_MIDRANGE_DERIBIT_IV_SKEW":1796936600.0,"BARBELL_T4C_DERIBIT_SKEW":1796936600.0,"T4B_STRIKE_LADDER_CONVEXITY_RV":1796958000.0,"BARBELL_T4B_CONVEXITY_RV":1796958000.0},"enable_ungraduated_v3_math_live":false,"enable_c1_gasless_batch_merge":true,"enable_partial_fak_single_leg_sweep":true,"partial_fak_min_shares":5.0,"enable_nr_m1_dead_seed_fanout":true,"enable_xtrack1_expanded_handles":true,"enable_xtrack1_6handle_dead_no":true,"enable_zerofee1_mergeable_sweeper":true,"zerofee1_min_net_edge_bps":15.0,"enable_esports1_bo3_intermission_box":true,"enable_esports1_intermission_hc_total_box":true,"enable_rt_mono1_scalar_ladders":true,"enable_perp1_maker_precancel_leadlag":true,"perp1_adverse_move_bps_300ms":8.0,"d1_short_tte_max_box_cost_net":0.9925,"d1_short_tte_threshold_sec":180.0,"sll_sticky_fifo_rank1_min_hold_sec":900.0,"bond1_max_outbid_repegs":3,"enable_ws_clinch_sniper":true,"ws_clinch_watchlist_max_tokens":900,"enable_uma_liveness_2h_recycle":true,"enable_event_slot_diversification":true,"reward_dynamic_unlock_equity_usd":125.0,"pre_split_dynamic_unlock_equity_usd":140.0,"ws_market_num_shards":6,"enable_recorder_d1fast_ipc":true,"enable_official_league_direct_feeds":true,"enable_auto_wrap_legacy_usdce_to_pusd":true,"pre_split_max_concurrent_slots":3,"strict_zero_legging_pre_split_lock":true,"strict_pure_riskless_mode":true,"enable_zero_loss_open_carry_velocity_recycle":true,"enable_clinched_dead_leg_split_sell":true,"enable_fast_1rtt_cancel":true,"enable_ws_zero_rest_maker_hedge":true,"enable_synthetic_maker_ws_shield":true,"synthetic_maker_min_hedge_depth_mult":4.0,"synthetic_maker_unwind_breaker_usd":0.5,"synthetic_maker_repeg_debounce_sec":0.5,"paused_s2_reserve_floor_usd":2.0,"sll_preempt_birth_grace_sec":45.0,"max_correlated_oracle_event_nav_pct":0.15,"multileg_3plus_min_reconciled_nav_usd":500.0,"nr0_dynamic_unlock_equity_usd":500.0,"certified_multileg_3plus_live_enabled":false,"allow_nr0_multileg_dynamic_unpause":false,"maker_ws_book_max_age_sec":5.0,"maker_max_consecutive_blind_book_polls":3,"ipc_candidate_max_age_sec":60.0,"ipc_subhourly_d1_max_age_sec":15.0,"ipc_ft_bridge_max_age_sec":600.0,"bond1_postonly_requote_delay_sec":1.0,"enable_inventory_backed_maker_completion":true,"ft_funnel_persist_interval_sec":60.0,"enable_live_synth_split_router":true,"synth_split_min_savings_bps":50.0,"synth_split_min_relayer_quota_headroom":6,"synth_split_min_opp_depth_mult":2.0,"synth_split_confirm_timeout_sec":4.5,"enable_v8_lp_2b_post_clinch_tail_lock":true,"v8_lp_2b_enable_paired_bid_for_qmin":false,"enable_v8_lp_2a_cover_floor_complete_set":false,"freeze_domain_a_auto_graduation":true,"allow_graduated_v14_bleed_shield_domain_a_promotion":true,"enable_barbell_graduated_live":true,"barbell_graduated_tracks":["T2C_DERIBIT_IV_AND_MACRO_LADDERS","T4C_MIDRANGE_DERIBIT_IV_SKEW","T5G_BARRIER_VS_EXPIRY_REFLECTION_RV","T5J_ZERO_FEE_UPSPIKE_FADE_AND_POLARITY","T3E_LIVE_METAR_WEATHER_LOCK","T8D_TENNIS_HANDICAP_BO5_AND_POSTSET1_TREE_RV","DELTA_NEUTRAL_CRYPTO_SMILE_PAIR","R0_01_CRYPTO_STRICT_STRIKE_LADDER_DOMINANCE","R0_02_EQUITY_COMMODITY_STRIKE_LADDER_DOMINANCE","R0_03_RANGE_SUBSET_ABOVE_LOWER_BOUND_BOX","R0_04_RANGE_DISJOINT_ABOVE_UPPER_BOUND_BOX","R0_05_TERMINAL_IMPLIES_ONETOUCH_INCLUSION_BOX","R0_06_UP_BARRIER_MONOTONICITY_BOX","R0_16_WEATHER_DISJOINT_BRACKET_NO_PAIR_BOX","R0_19_US_SPORTS_ML_VS_FAVORITE_SPREAD_CORRIDOR","R0_20_SPORTS_ALT_SPREAD_LADDER_CORRIDOR_BOX","R0_21_SPORTS_ALT_TOTAL_OVER_UNDER_CORRIDOR_BOX","R0_26_COMBAT_UFC_DISTANCE_VS_DECISION_DOMINANCE","R0_31_OFFICIAL_FINAL_SCOREBOARD_SETTLEMENT_BOND","R0_33_TENNIS_BO3_MATCH_VS_HANDICAP_DOMINANCE","R0_35_PLAYER_PROP_MILESTONE_MONOTONICITY_BOX","R0_37_ZERO_FEE_DEADLINE_CALENDAR_MAKER_BOX","R0_38_CRYPTO_RANGE_BRACKET_DISJOINT_NO_MAKER_BOX","R0_39_NEGRISK_FAVORITE_PAIR_MAKER_CONVERT","R0_40_CROSS_MARKET_IMPLICATION_MAKER_BOX","R0_41_SUBPERIOD_AND_TEAM_TOTAL_CORRIDOR_BOX","R0_42_NEGRISK_FAVORITE_TRIPLE_AND_TAIL_CONVERT","R0_43_CROSS_STRUCTURE_STANDALONE_NEGRISK_PARITY_BOX","R0_44_HEDGED_LP_REWARD_COMPLETE_SET_SHIELD","T4B_STRIKE_LADDER_CONVEXITY_RV"],"barbell_canary_max_nav_pct":0.03,"barbell_max_open_nav_pct":0.45,"barbell_max_open_slots":20,"barbell_max_resting_quotes":16,"r0_graduated_max_open_nav_pct":0.88,"r0_graduated_max_open_slots":24,"r0_graduated_max_resting_quotes":16,"barbell_t5b_max_resting_quotes":4,"enable_barbell_t5b_weather_live":false,"enable_barbell_t5b_sports_live":false,"enable_barbell_t4g_map_winner_live":false,"barbell_t4b_maker_only_live":true,"barbell_t4i_maker_only_live":true,"barbell_t4i_max_tte_hours":4.0,"barbell_t9l_max_tte_days":7.0,"barbell_t5b_weather_max_nav_pct":0.035,"barbell_t5b_sports_max_nav_pct":0.03,"barbell_t5b_macro_max_nav_pct":0.03,"barbell_t5b_props_max_nav_pct":0.03,"graduated_max_weather_positions_per_city_day":1,"graduated_max_slots_per_sports_event":1,"barbell_track_nav_pct_overrides":{"T4C_MIDRANGE_DERIBIT_IV_SKEW":0.12,"T2C_DERIBIT_IV_AND_MACRO_LADDERS":0.09,"T3E_LIVE_METAR_WEATHER_LOCK":0.075,"T5J_ZERO_FEE_UPSPIKE_FADE_AND_POLARITY":0.075,"T5G_BARRIER_VS_EXPIRY_REFLECTION_RV":0.06,"T8D_TENNIS_HANDICAP_BO5_AND_POSTSET1_TREE_RV":0.05,"DELTA_NEUTRAL_CRYPTO_SMILE_PAIR":0.1,"R0_01_CRYPTO_STRICT_STRIKE_LADDER_DOMINANCE":0.25,"R0_02_EQUITY_COMMODITY_STRIKE_LADDER_DOMINANCE":0.25,"R0_03_RANGE_SUBSET_ABOVE_LOWER_BOUND_BOX":0.25,"R0_04_RANGE_DISJOINT_ABOVE_UPPER_BOUND_BOX":0.25,"R0_05_TERMINAL_IMPLIES_ONETOUCH_INCLUSION_BOX":0.15,"R0_06_UP_BARRIER_MONOTONICITY_BOX":0.25,"R0_16_WEATHER_DISJOINT_BRACKET_NO_PAIR_BOX":0.15,"R0_19_US_SPORTS_ML_VS_FAVORITE_SPREAD_CORRIDOR":0.25,"R0_20_SPORTS_ALT_SPREAD_LADDER_CORRIDOR_BOX":0.25,"R0_21_SPORTS_ALT_TOTAL_OVER_UNDER_CORRIDOR_BOX":0.25,"R0_26_COMBAT_UFC_DISTANCE_VS_DECISION_DOMINANCE":0.25,"R0_31_OFFICIAL_FINAL_SCOREBOARD_SETTLEMENT_BOND":0.25,"R0_33_TENNIS_BO3_MATCH_VS_HANDICAP_DOMINANCE":0.25,"R0_35_PLAYER_PROP_MILESTONE_MONOTONICITY_BOX":0.25,"R0_37_ZERO_FEE_DEADLINE_CALENDAR_MAKER_BOX":0.15,"R0_38_CRYPTO_RANGE_BRACKET_DISJOINT_NO_MAKER_BOX":0.25,"R0_39_NEGRISK_FAVORITE_PAIR_MAKER_CONVERT":0.35,"R0_40_CROSS_MARKET_IMPLICATION_MAKER_BOX":0.15,"R0_41_SUBPERIOD_AND_TEAM_TOTAL_CORRIDOR_BOX":0.25,"R0_42_NEGRISK_FAVORITE_TRIPLE_AND_TAIL_CONVERT":0.35,"R0_43_CROSS_STRUCTURE_STANDALONE_NEGRISK_PARITY_BOX":0.15,"R0_44_HEDGED_LP_REWARD_COMPLETE_SET_SHIELD":0.35,"T4B_STRIKE_LADDER_CONVEXITY_RV":0.03},"graduated_kelly_mult":0.65,"graduated_kelly_edge_shrinkage":0.85,"graduated_kelly_corr_rho":0.5,"graduated_kelly_min_nav_pct_default":0.03,"graduated_kelly_min_nav_pct_overrides":{"T4C_MIDRANGE_DERIBIT_IV_SKEW":0.05,"T2C_DERIBIT_IV_AND_MACRO_LADDERS":0.04,"T3E_LIVE_METAR_WEATHER_LOCK":0.035,"T5J_ZERO_FEE_UPSPIKE_FADE_AND_POLARITY":0.035,"T5G_BARRIER_VS_EXPIRY_REFLECTION_RV":0.03,"T8D_TENNIS_HANDICAP_BO5_AND_POSTSET1_TREE_RV":0.03,"DELTA_NEUTRAL_CRYPTO_SMILE_PAIR":0.04,"R0_01_CRYPTO_STRICT_STRIKE_LADDER_DOMINANCE":0.1,"R0_02_EQUITY_COMMODITY_STRIKE_LADDER_DOMINANCE":0.1,"R0_03_RANGE_SUBSET_ABOVE_LOWER_BOUND_BOX":0.1,"R0_04_RANGE_DISJOINT_ABOVE_UPPER_BOUND_BOX":0.1,"R0_05_TERMINAL_IMPLIES_ONETOUCH_INCLUSION_BOX":0.08,"R0_06_UP_BARRIER_MONOTONICITY_BOX":0.1,"R0_16_WEATHER_DISJOINT_BRACKET_NO_PAIR_BOX":0.08,"R0_19_US_SPORTS_ML_VS_FAVORITE_SPREAD_CORRIDOR":0.1,"R0_20_SPORTS_ALT_SPREAD_LADDER_CORRIDOR_BOX":0.1,"R0_21_SPORTS_ALT_TOTAL_OVER_UNDER_CORRIDOR_BOX":0.1,"R0_26_COMBAT_UFC_DISTANCE_VS_DECISION_DOMINANCE":0.1,"R0_31_OFFICIAL_FINAL_SCOREBOARD_SETTLEMENT_BOND":0.1,"R0_33_TENNIS_BO3_MATCH_VS_HANDICAP_DOMINANCE":0.1,"R0_35_PLAYER_PROP_MILESTONE_MONOTONICITY_BOX":0.1,"R0_37_ZERO_FEE_DEADLINE_CALENDAR_MAKER_BOX":0.08,"R0_38_CRYPTO_RANGE_BRACKET_DISJOINT_NO_MAKER_BOX":0.1,"R0_39_NEGRISK_FAVORITE_PAIR_MAKER_CONVERT":0.12,"R0_40_CROSS_MARKET_IMPLICATION_MAKER_BOX":0.08,"R0_41_SUBPERIOD_AND_TEAM_TOTAL_CORRIDOR_BOX":0.1,"R0_42_NEGRISK_FAVORITE_TRIPLE_AND_TAIL_CONVERT":0.12,"R0_43_CROSS_STRUCTURE_STANDALONE_NEGRISK_PARITY_BOX":0.08,"R0_44_HEDGED_LP_REWARD_COMPLETE_SET_SHIELD":0.12,"T4B_STRIKE_LADDER_CONVEXITY_RV":0.025},"graduated_ignore_shadow_suggested_notional_cap":true,"enable_directional_graduated_live":false,"directional_graduated_sleeves":[],"directional_canary_max_nav_pct":0.03,"directional_max_open_nav_pct":0.15,"directional_max_open_slots":4,"directional_sleeve_nav_pct_overrides":{},"graduated_tournament_daily_net_loss_usd":8.0,"graduated_tournament_daily_gross_loss_usd":14.0,"graduated_tournament_max_daily_losses_per_sleeve":3,"graduated_minor_salvage_strike_exempt_usd":1.0,"graduated_minor_salvage_strike_exempt_nav_pct":0.0075,"graduated_isolate_t5b_subdomain_breakers":true,"graduated_tournament_signal_max_age_sec":120.0,"v8_lp_2a_max_concurrent_slots":8,"v8_lp_2a_max_nav_pct":0.22,"v8_lp_2a_max_slot_usd":25.0,"v8_lp_2a_max_total_nav_pct":0.75,"v8_lp_2a_max_cluster_nav_pct":0.15,"v8_lp_2a_max_rotations_per_hour":3,"v8_lp_2a_min_daily_pool_usd":12.0,"v8_lp_2a_min_est_daily_yield_usd":0.25,"v8_lp_2a_strict_calm_mode":true,"v8_lp_2a_block_weather_markets":true,"v8_lp_2a_enable_domain_a_jump_filter":true,"v8_lp_2a_enable_adjusted_midpoint_and_tight_ub":false,"v8_lp_2a_enable_ultra_dead_l1_join":false,"v8_lp_2a_ultra_dead_min_armor":5.0,"v8_lp_2a_ultra_dead_max_vol24_usd":300.0,"v8_lp_2a_ultra_dead_max_spread":0.0205,"v8_lp_2a_ultra_dead_min_wall_3c_shares":500.0,"v8_lp_2a_ultra_dead_min_l1_ahead_shares":100.0,"v8_lp_2a_enable_offpeak_weekend_l1":false,"v8_lp_2a_enable_calm_fill_passive_merge_recovery":false,"v8_lp_2a_enable_clean_s4b_asymmetric_q":false,"v8_lp_2a_enable_inventory_bleed_shield":true,"v8_lp_2a_enable_vacuum_safe_exit":true,"v8_lp_2a_block_negrisk_markets":false,"v8_lp_2a_block_fee5_negrisk":true,"v8_lp_2a_max_fee5_vol_eff_usd":600.0,"v8_lp_2a_min_ahead_shares":100.0,"v8_lp_2a_min_shield_days":0.15,"v8_lp_2a_max_4x_sweep_drop":0.035,"v8_lp_2a_max_1h_price_change":0.015,"v8_lp_2a_max_1d_price_change":0.03,"v8_lp_2a_max_1w_price_change":0.08,"v8_lp_2a_max_rolling_1h_range":0.025,"v8_lp_2a_negrisk_min_liquidity_usd":5000.0,"v8_lp_2a_negrisk_max_1w_price_change":0.05,"v8_lp_2a_post_fill_market_cooldown_sec":21600.0,"v8_lp_2a_post_fill_severe_cooldown_sec":86400.0,"v8_lp_2a_post_fill_cluster_cooldown_sec":7200.0,"v8_lp_2a_vacuum_spread_threshold":0.04,"v8_lp_2a_vacuum_hold_be_sec":180.0,"v8_lp_2a_vacuum_max_workout_sec":900.0,"v8_lp_2a_calm_tight_bounce_sec":45.0,"enable_domain_b_rebate_maker_live":false,"enable_nav_proportional_scaling":true,"domain_b_rebate_maker_cap_usd":20.0,"domain_b_rebate_maker_max_slots":2,"domain_b_rebate_maker_mode":"SHIELDED_TWO_SIDED_L1","domain_b_rebate_maker_allowed_fee_types":["politics_elections_fees","sports_fees_v3"],"domain_b_rebate_maker_sports_min_pregame_sec":7200.0,"domain_b_rebate_maker_rt_timeout_sec":7200.0,"domain_b_rebate_maker_rt_stop_usd":0.03,"domain_b_rebate_maker_enable_opposing_leg_merge_exit":true,"domain_b_rebate_maker_max_daily_loss_usd":4.0,"domain_b_rebate_maker_max_daily_gross_loss_usd":6.0,"domain_b_rebate_maker_max_daily_losses":3,"v8_lp_2a_defensive_behind_l1_ticks":1,"v8_lp_2a_front_exposed_wait_sec":3.0,"v8_lp_2a_min_bid_wall_3c_shares":350.0,"v8_lp_2a_min_below_bid_3c_shares":150.0,"v8_lp_2a_min_liquidity_hard_usd":2000.0,"v8_lp_2a_min_entry_midpoint":0.15,"v8_lp_2a_max_entry_midpoint":0.85,"v8_lp_2a_exit_min_midpoint":0.12,"v8_lp_2a_exit_max_midpoint":0.88,"v8_lp_2a_rotation_min_hold_sec":1800.0,"v8_lp_2a_rotation_cooldown_sec":900.0,"v8_lp_2a_dual_buy_rotation_min_hold_sec":1800.0,"v8_lp_2a_dual_buy_rotation_cooldown_sec":600.0,"v8_lp_2a_dual_buy_rotation_min_mult":1.5,"v8_lp_2a_dual_buy_rotation_min_delta_usd":0.35,"v8_lp_2a_dual_buy_rotation_max_victim_usd":1.5,"v8_lp_2a_weather_min_tte_hours":26.0,"v8_lp_2a_weather_short_tte_max_neg_floor":0.005,"v8_lp_2a_rotation_min_daily_relayer_headroom":12,"relayer_daily_entry_cap":85,"v8_lp_2a_fast_refresh_interval_sec":90.0,"bond1_short_tte_max_join_l1_usd":750.0,"bond1_liquid_max_join_queue_usd":1200.0,"v8_lp_2a_allow_managed_loss_quoter":false,"v8_lp_2a_min_unwind_floor_per_share":0.0012,"v8_lp_2a_managed_min_floor_per_share":-0.0125,"v8_lp_2a_max_scratch_loss_per_share":0.025,"v8_lp_2a_max_scratch_loss_usd":1.0,"v8_lp_2a_min_tte_sec":7200.0,"v8_lp_2a_exit_min_tte_sec":3600.0,"v8_lp_2a_max_tte_days":180.0,"v8_lp_2a_enable_dynamic_upsize":false,"v8_lp_2a_enable_in_place_repeg":true,"v8_lp_2a_enable_yield_rotation":true,"v8_lp_2a_quote_mode":"DUAL_BUY","v8_lp_2a_enable_tight_qmin_offset":true,"v8_lp_2a_enable_calm_in_spread_step_in":false,"v8_lp_2a_in_spread_max_step_ticks":0,"v8_lp_2a_enable_quad_recenter":true,"v8_lp_2a_quad_recenter_min_eff":0.5,"v8_lp_2a_quad_recenter_cooldown_sec":180.0,"v8_lp_2a_enable_concave_kkt_allocation":true,"v8_lp_2a_enable_clob_rewards_deep_discovery":true,"v8_lp_2a_rest_book_max_age_sec":3.0,"enable_v8_ws_flash_split_overround":false,"v8_ws_flash_split_max_clip_usd":15.0,"enable_mode_4b_maker_fok_canary":false,"mode_4b_canary_clip_cap_usd":15.0,"mode_4b_max_concurrent_slots":3,"scale_scarcity_topup_enabled":true,"sll_zero_ask_max_clip_usd":13.0,"sll_liquid_zero_ask_max_clip_usd":32.0,"sll_liquid_zero_ask_min_vol24_usd":250.0,"sll_liquid_zero_ask_min_idle_cash_pct":0.35,"sll_liquid_zero_ask_max_active_slots":16,"sll_liquid_zero_ask_max_tte_sec":43200.0,"sll_active_ask_max_topup_usd":32.0,"gatling_scale_fast_gun_reserve_max_usd":22.0,"gatling_scale_fast_gun_reserve_nav_pct":0.085,"sll_preserve_fifo_rank1_on_zero_ask":true,"bond1_fast_clinch_zerofee_max_bid_px":0.998,"bond1_postonly_maker_fast_clinch_max_bid_px":0.998,"bond1_ultra_fast_60m_maker_max_bid_px":0.999,"bond1_fast_clinch_max_lockup_sec":14400.0,"bond1_fast_clinch_zerofee_taker_sweep":true,"ws_clinch_fak_min_notional_usd":1.05,"ws_clinch_fak_min_shares":1.1,"sll_dead_book_max_hold_sec":20.0,"sll_sticky_rank1_active_min_hold_sec":120.0,"bond1_fast_rotate_extra_repegs":5,"carry_recycle_min_challenger_edge_bps":80.0,"carry_recycle_max_victim_bps_hr":60.0,"carry_recycle_min_velocity_mult":2.5,"carry_recycle_min_bps_hr_delta":75.0,"standing_r0_mandate_graduation_enabled":true,"instant_merge_r0_max_nav_pct":0.35,"short_horizon_r0_max_nav_pct":0.25,"enable_v10_bounded_floor_maker_completion":false,"v10_bounded_floor_maker_min_edge_bps":12.0,"dormant_ws_rescan_max_tokens":600,"dormant_fast_rescan_max_age_sec":5400.0,"alpha124_ws_watch_max_tokens":450,"enable_c1_passive_maker_first":true,"c1_passive_maker_ttl_sec":15.0,"c1_passive_maker_min_net_edge":0.008,"enable_xm_passive_maker_canary":true,"xm_passive_maker_max_hedge_fee_rate":0.075,"xm_passive_maker_max_clip_usd":34.0,"xm_passive_maker_min_hedge_depth_mult":3.0,"xm_passive_maker_max_pair_cost":0.99,"xm_passive_maker_min_pair_cost":0.9,"xm_passive_maker_max_hedge_spread":0.05,"xm_passive_maker_max_concurrent_slots":8,"xm_passive_maker_ttl_sec":30.0,"r1_anti_wipeout_max_nav_pct":0.01,"r1_anti_wipeout_hard_clip_usd":100.0,"bond1_subjective_max_per_market_usd":150.0,"non_r0_max_per_factor_direction_usd":16.0,"non_r0_max_per_factor_direction_nav_pct":0.16,"non_r0_max_total_open_exposure_usd":500.0,"non_r0_max_total_open_exposure_nav_pct":0.45,"non_r0_max_per_macro_factor_usd":48.0,"barbell_net_delta_crypto_cap_usd":16.0,"barbell_stop_loss_max_drawdown_pct":0.25,"barbell_stop_loss_min_bid_px":0.03,"barbell_stop_loss_min_bid_size":5.0,"enable_s2_negrisk_presplit_yes_live":false,"s2_negrisk_presplit_yes_min_ask_sum":1.045,"s2_negrisk_presplit_yes_min_bid_sum":1.015,"s2_negrisk_presplit_yes_max_clip_usd":15.0,"graduated_unpromoted_directional_sleeves":["P3_LIQUIDITY_SHOCK_SNAPBACK__HOLD"],"graduated_wave1_allowed_barbell_tracks":["T2C_DERIBIT_IV_AND_MACRO_LADDERS","T4C_MIDRANGE_DERIBIT_IV_SKEW","T5G_BARRIER_VS_EXPIRY_REFLECTION_RV","T5J_ZERO_FEE_UPSPIKE_FADE_AND_POLARITY","T3E_LIVE_METAR_WEATHER_LOCK","T8D_TENNIS_HANDICAP_BO5_AND_POSTSET1_TREE_RV","DELTA_NEUTRAL_CRYPTO_SMILE_PAIR","R0_01_CRYPTO_STRICT_STRIKE_LADDER_DOMINANCE","R0_02_EQUITY_COMMODITY_STRIKE_LADDER_DOMINANCE","R0_03_RANGE_SUBSET_ABOVE_LOWER_BOUND_BOX","R0_04_RANGE_DISJOINT_ABOVE_UPPER_BOUND_BOX","R0_05_TERMINAL_IMPLIES_ONETOUCH_INCLUSION_BOX","R0_06_UP_BARRIER_MONOTONICITY_BOX","R0_16_WEATHER_DISJOINT_BRACKET_NO_PAIR_BOX","R0_19_US_SPORTS_ML_VS_FAVORITE_SPREAD_CORRIDOR","R0_20_SPORTS_ALT_SPREAD_LADDER_CORRIDOR_BOX","R0_21_SPORTS_ALT_TOTAL_OVER_UNDER_CORRIDOR_BOX","R0_26_COMBAT_UFC_DISTANCE_VS_DECISION_DOMINANCE","R0_31_OFFICIAL_FINAL_SCOREBOARD_SETTLEMENT_BOND","R0_33_TENNIS_BO3_MATCH_VS_HANDICAP_DOMINANCE","R0_35_PLAYER_PROP_MILESTONE_MONOTONICITY_BOX","R0_37_ZERO_FEE_DEADLINE_CALENDAR_MAKER_BOX","R0_38_CRYPTO_RANGE_BRACKET_DISJOINT_NO_MAKER_BOX","R0_39_NEGRISK_FAVORITE_PAIR_MAKER_CONVERT","R0_40_CROSS_MARKET_IMPLICATION_MAKER_BOX","R0_41_SUBPERIOD_AND_TEAM_TOTAL_CORRIDOR_BOX","R0_42_NEGRISK_FAVORITE_TRIPLE_AND_TAIL_CONVERT","R0_43_CROSS_STRUCTURE_STANDALONE_NEGRISK_PARITY_BOX","R0_44_HEDGED_LP_REWARD_COMPLETE_SET_SHIELD","T4B_STRIKE_LADDER_CONVEXITY_RV"],"wave2_deferred_barbell_tracks":["T2E_EQUITY_COMMODITY_IV_NO","T9J_EQUITY_COMMODITY_MIDRANGE_SKEW_RV","T4G_ESPORTS_BO3_MATH_RV","T5B_KALSHI_MACRO_AND_MAKER_ORACLE","T5H_ESPORTS_POSTMAP1_AND_COMBAT_TREES","T2B_SPORTS_SHARP_ANCHOR"],"barbell_t2c_max_tte_days":2.0,"barbell_t5_max_tte_days":2.0,"barbell_crypto_convex_max_tte_days":1.5,"barbell_t4b_maker_max_tte_days":5.0,"barbell_dn_smile_max_tte_days":5.0,"t4c_bl_skew_weight":0.5,"t4c_bl_skew_max_abs":0.025,"graduated_track_fast_fail_max_drawdown_usd":6.0,"graduated_track_fast_fail_max_consecutive_losses":2,"enable_graduated_early_tp_recycling":true,"graduated_early_tp_min_roi":0.2,"graduated_early_tp_min_gain_px":0.04,"graduated_early_tp_fair_edge_margin":0.015,"graduated_early_tp_near_par_bid":0.92,"graduated_early_tp_quote_ttl_sec":600.0,"graduated_enable_partial_tp_runner":true,"graduated_partial_tp_runner_tp1_frac":0.65,"graduated_partial_tp_runner_salvage_edge":0.025,"graduated_partial_tp_runner_max_entry_px":0.5,"graduated_post_early_tp_lockout_sec":7200.0,"graduated_partial_tp_runner_tracks":["T4C_MIDRANGE_DERIBIT_IV_SKEW","T5B_KALSHI_MACRO_AND_MAKER_ORACLE","T4G_ESPORTS_BO3_MATH_RV","T9K_MULTI_VENUE_CRYPTO_SMILE_CONSENSUS","T8A_KALSHI_EXTENDED_ESPORTS_ORACLE","T8D_TENNIS_HANDICAP_BO5_AND_POSTSET1_TREE_RV"]},"shadow_governance":{"enable_btc_5m_sniper_shadow":false,"enable_sol_5m_canary_shadow":false,"enable_hybrid_zsplit_shadow":false,"enable_xau_15m_maker_shadow":false,"weekly_wfo_min_trades":50,"weekly_wfo_min_profit_factor":1.45,"weekly_wfo_max_pbo":0.2}}
+{"schema_version":"5.5.0","directional":{"allowed_assets_1h":["BTC","SOL","ETH"],"allowed_assets_15m_maker":["BTC","SOL","ETH"],"paused_directional_assets":["XRP"],"sol_canary_size_multiplier":0.85,"eth_canary_size_multiplier":0.85,"enable_1h_taker":true,"enable_1h_shielded_maker":false,"enable_15m_taker":true,"enable_15m_subordinate_maker":true,"enable_5m_directional":false,"min_tte_1h_sec":150.0,"max_tte_1h_sec":2100.0,"regime_b_max_tte_1h_sec":900.0,"min_tte_15m_maker_sec":120.0,"max_tte_15m_maker_sec":510.0,"min_tte_15m_taker_sec":120.0,"max_tte_15m_taker_sec":420.0,"max_taker_price_1h":0.81,"max_maker_price_1h":0.81,"max_taker_price_15m":0.81,"max_maker_price_15m":0.78,"min_entry_price":0.52,"min_z_1h_regime_b":1.0,"min_z_1h_regime_a":1.0,"min_z_15m_maker":0.9,"min_z_15m_taker":1.2,"min_cushion_pct_1h_regime_b":0.04,"min_cushion_pct_1h_regime_a":0.15,"min_cushion_pct_15m_maker":0.04,"min_l1_ask_depth_usd":20.0,"max_spread":0.03,"respect_configured_exit_policy_on_safe":true,"min_live_equity_for_unhedged_directional_usd":150.0,"riskless_only_mode":true},"routing":{"z_immediate_taker_cut":1.0,"maker_ttl_sec":6.0,"max_maker_join_queue_usd":350.0,"enable_phase3a_outbid_repeg":true,"shield_decay_cancel_frac":0.5,"async_clob_keepalive_interval_sec":3.5,"async_clob_keepalive_expiry_sec":45.0,"microbatch_coalesce_alt_sec":0.003},"exit_supervisor":{"policy":"ev_terminal_twap_t5","student_t_df":5.0,"jump_sigma_mult":1.45,"basis_sigma_floor":0.00025,"terminal_window_min_tte_sec":16.0,"terminal_window_max_tte_sec":105.0,"mid_window_max_tte_sec":180.0,"ev_salvage_margin":0.04,"max_salvage_bid_drop_from_entry":0.24,"terminal_hold_confirm_sec":3.0,"mid_hold_confirm_sec":8.0,"early_catastrophic_cushion_frac":0.0018,"early_hold_confirm_sec":18.0,"anti_wick_rebound_vel_pct":0.03,"enable_high_zone_mfe_ratchet":true,"high_zone_mfe_arm_bid":0.93,"high_zone_mfe_drop":0.04,"high_zone_mfe_hold_confirm_sec":2.0,"high_zone_mfe_min_tte_sec":16.0,"isolate_single_market_zero_bid":true,"global_zero_bid_halt_min_markets":2},"risk_controller":{"decouple_riskless_boxes_from_directional_halt":true,"max_daily_directional_loss_usd":16.57,"max_consecutive_directional_losses":4,"hard_ruin_floor_usd":42.0,"riskless_hard_ruin_floor_usd":30.0},"sizing_tiers":{"unleash_full_throttle":true,"seed_survival_max_equity":95.0,"recovery_max_equity":250.0,"growth_max_equity":1000.0,"tier_upward_hysteresis_usd":3.0,"kelly_fraction_seed":0.36,"kelly_fraction_recovery":0.4,"kelly_fraction_growth":0.36,"kelly_fraction_scale":0.3,"notional_cap_seed":0.22,"notional_cap_recovery":0.26,"notional_cap_growth":0.22,"notional_cap_scale":0.16,"salvage_stop_floor_px":0.34,"max_stop_equity_risk_seed":0.135,"max_stop_equity_risk_recovery":0.155,"max_stop_equity_risk_growth":0.13,"max_stop_equity_risk_scale":0.1,"dir_slots_seed":4,"dir_slots_recovery":4,"dir_slots_growth":4,"dir_slots_scale":4,"daily_loss_pct_seed":0.24,"daily_loss_pct_recovery":0.22,"daily_loss_pct_growth":0.2,"daily_loss_pct_scale":0.16,"portfolio_exposure_pct_seed":0.96,"portfolio_exposure_pct_recovery":0.96,"portfolio_exposure_pct_growth":0.96,"portfolio_exposure_pct_scale":0.96,"max_total_slots":26,"subordinate_15m_maker_size_mult":0.8},"riskless_boxes":{"enable_graduated_d1_box":true,"enable_single_leg_maker_bond1":true,"enable_wprune1_weather_maker_live":false,"enable_two_leg_maker_anchor_boxes":false,"paused_riskless_sleeves":["B4_TOUCHED_BARRIER_WICK_LOCK","SOC2_EXACT_SCORE_2D_LATTICE","SOC2_SCORE_TOTAL_BTTS_LATTICE","SOC1_THREE_WAY_REGULATION_SYNTHETIC_BOX","SOC1_THREE_WAY_REGULATION_BOX","W_PRUNE1_NR0_BASKET","NR0_ALL_YES_COMPLETE_SET","NR0_ZERO_FEE_SLATE_ARB","LP_COMP1_SPORTS_TRIANGLES","DC1_DOUBLE_CHANCE_1X2_PARITY","CTF_OVERROUND_MINT_SELL","W_SOLAR1_POST_2351_LOCK","W2_FORECAST_TAIL","MKR_REWARD_LOCKED_CARRY","D1_MAKER_ANCHOR_BOX","ZERO_FEE_MAKER_ANCHOR_BOX","GAS1_AAA_GASOLINE_LOCK","LP_2A_COVER_FLOOR_COMPLETE_SET","S2_RTDS_EXACT_TWAP_INTEGRATOR","S2_EXACT_TWAP_LOCK","B2_BARRIER_NO_LOCK"],"d1_max_box_cost_net":0.985,"d1_min_depth_mult_gate":2.25,"d1_reject_sequential_fok_live":true,"d1_probation_breaker_enabled":true,"d1_probation_max_post_reset_losses":2,"d1_probation_max_post_reset_net_loss_usd":3.0,"d1_probation_max_daily_net_loss_usd":3.5,"cm_b3_max_walk_cap":0.99,"d1_free_cash_pct_seed":0.9,"d1_free_cash_pct_recovery":0.9,"d1_free_cash_pct_growth":0.9,"d1_free_cash_pct_scale":0.9,"bond1_free_cash_pct_seed":0.78,"bond1_free_cash_pct_recovery":0.9,"seed_zero_loss_focus_bond1_pool_pct":0.8,"bond1_velocity_preempt_mult":1.8,"bond1_free_cash_pct_growth":0.88,"bond1_free_cash_pct_scale":0.92,"bond1_slow_carry_pool_pct":0.92,"bond1_per_market_cap_usd_seed":45.0,"bond1_per_market_cap_usd_recovery":85.0,"bond1_per_market_cap_usd_growth":120.0,"bond1_per_market_cap_pct":0.65,"bond1_maker_per_market_cap_pct":0.365,"bond1_maker_fanout_clip_usd_seed":7.96,"bond1_maker_scale_fanout_enabled":true,"sll_maker_max_concurrent_slots":22,"bond1_max_resting_bid_px":0.996,"mkr_lock1_max_concurrent_slots":18,"s2_maker_max_concurrent_slots":8,"bond1_max_join_queue_usd":350.0,"bond1_buried_cancel_sec":45.0,"bridged_zero_fee_cap_usd_seed":60.0,"bridged_zero_fee_cap_usd_recovery":120.0,"bridged_zero_fee_cap_usd_growth":120.0,"enable_reward_locked_carry_live_bridge":false,"reward_harvester_cap_usd_seed":12.0,"reward_reserved_slot_usd_seed":7.96,"box_collateral_reserve_usd":0.0,"max_concurrent_riskless_boxes":24,"max_concurrent_boxes_per_event":4,"max_concurrent_intents_per_event":3,"sp2_max_concurrent_intents_per_event":3,"graduated_crypto_max_concurrent_intents_per_event":3,"exempt_sp2_live_total_over_locked_margin_pts":3.0,"seed_max_lockup_hours":24.0,"seed_min_bps_per_hour":7.5,"recovery_max_lockup_hours":48.0,"recovery_min_bps_per_hour":5.0,"growth_max_lockup_hours":48.0,"growth_min_bps_per_hour":5.0,"scale_max_lockup_hours":168.0,"scale_min_bps_per_hour":3.5,"deterministic_zero_fee_box_max_lockup_hours":168.0,"deterministic_zero_fee_box_min_bps_per_hour":1.0,"deterministic_zero_fee_box_sleeves":["C1_BINARY_COMPLETE_SET","ZEROFEE1_C1_COMPLETE_SET","D1_CRYPTO_ARB_BOX","CAL1_CALENDAR_MONO_BOX","CAL1_DEADLINE_SURVIVAL_AND_SCALAR_LADDER_BOX","COND1_CONDITIONAL_BOX","COND1_MACRO_PARTITION_BOX","B3_BARRIER_MONO_BOX","CM_B3_PYTH_BARRIER_BOX","M3_LADDER_MONO_BOX","SP3_SPORTS_CROSS_MARKET_BOX","SP3_SPORTS_CORRIDOR_DOMINANCE_BOX"],"enable_pre_split_overround_gun":false,"enable_pre_split_dual_maker_asks":false,"pre_split_require_live_overround":true,"pre_split_min_free_cash_usd":14.0,"pre_split_inventory_cap_usd":12.0,"enable_nr3_synthetic_overround":false,"enable_cross_condition_complement_merge":false,"enable_d1_rebate_maker_canary":false,"d1_rebate_maker_cap_usd":12.0,"gatling_enabled":true,"gatling_fast_gun_reserve_usd":20.0,"r0_cash_floor_reserve_usd":3.5,"gatling_concave_exp":0.65,"gatling_base_clip_d1_usd":22.0,"gatling_base_clip_core_usd":42.0,"gatling_base_clip_bridge_usd":18.5,"enable_s2_twap_lock_live":false,"s2_disable_tier3_live_taker":true,"enable_guarded_r1_canaries_live":true,"enable_guarded_r1_fillable_bands":true,"enable_r1_daily_loss_breaker":true,"r1_min_p_model_fillable":0.965,"s2_max_candle_nav_pct":0.03,"r1_max_nav_pct":0.058,"sp2_canary_clip_cap_usd":12.0,"b2_canary_clip_cap_usd":12.0,"r1_max_daily_loss_usd":10.0,"r1_max_daily_gross_loss_usd":15.0,"r1_max_open_risk_usd":60.0,"b2_max_per_asset_direction_usd":12.0,"b2_max_same_direction_crypto_usd":24.0,"r1_max_daily_losses_per_sleeve":3,"isolate_faml_and_r1_daily_loss_breakers":true,"faml_max_daily_loss_usd":7.5,"faml_max_daily_gross_loss_usd":12.0,"faml_max_daily_losses_per_sleeve":3,"enable_mkr_reward_complete_set_shield":true,"c1_parallel_fok_max_box_cost_net":0.9935,"c1_parallel_fok_min_depth_mult":1.25,"c1_ws_live_min_net_edge_bps":15.0,"cal_cond_max_lockup_hours":120.0,"live_sleeve_reset_entry_ts":{"W_PRUNE1_DEAD_NO_BOND":1794120000.0,"ZEROFEE1_C1_COMPLETE_SET":1797042000.0,"D1_QUIET_BOOK_BOX":1794831000.0,"D1_SAME_ORACLE_DOMINANCE_BOX":1796932800.0,"BOND2_MOOV2_WHITELIST_FINAL_HOUR_CARRY":1795215600.0,"CM_B3_PYTH_BARRIER_BOX":1793600000.0,"LP_2A_COVER_FLOOR_COMPLETE_SET":1795522800.0,"T4C_MIDRANGE_DERIBIT_IV_SKEW":1796936600.0,"BARBELL_T4C_DERIBIT_SKEW":1796936600.0,"T4B_STRIKE_LADDER_CONVEXITY_RV":1796958000.0,"BARBELL_T4B_CONVEXITY_RV":1796958000.0},"enable_ungraduated_v3_math_live":false,"enable_c1_gasless_batch_merge":true,"enable_partial_fak_single_leg_sweep":true,"partial_fak_min_shares":5.0,"enable_nr_m1_dead_seed_fanout":true,"enable_xtrack1_expanded_handles":true,"enable_xtrack1_6handle_dead_no":true,"enable_zerofee1_mergeable_sweeper":true,"zerofee1_min_net_edge_bps":15.0,"enable_esports1_bo3_intermission_box":true,"enable_esports1_intermission_hc_total_box":true,"enable_rt_mono1_scalar_ladders":true,"enable_perp1_maker_precancel_leadlag":true,"perp1_adverse_move_bps_300ms":8.0,"d1_short_tte_max_box_cost_net":0.9925,"d1_short_tte_threshold_sec":180.0,"sll_sticky_fifo_rank1_min_hold_sec":900.0,"bond1_max_outbid_repegs":3,"enable_ws_clinch_sniper":true,"ws_clinch_watchlist_max_tokens":900,"enable_uma_liveness_2h_recycle":true,"enable_event_slot_diversification":true,"reward_dynamic_unlock_equity_usd":125.0,"pre_split_dynamic_unlock_equity_usd":140.0,"ws_market_num_shards":6,"enable_recorder_d1fast_ipc":true,"enable_official_league_direct_feeds":true,"enable_auto_wrap_legacy_usdce_to_pusd":true,"pre_split_max_concurrent_slots":3,"strict_zero_legging_pre_split_lock":true,"strict_pure_riskless_mode":true,"enable_zero_loss_open_carry_velocity_recycle":true,"enable_clinched_dead_leg_split_sell":true,"enable_fast_1rtt_cancel":true,"enable_ws_zero_rest_maker_hedge":true,"enable_synthetic_maker_ws_shield":true,"synthetic_maker_min_hedge_depth_mult":4.0,"synthetic_maker_unwind_breaker_usd":0.5,"synthetic_maker_repeg_debounce_sec":0.5,"paused_s2_reserve_floor_usd":2.0,"sll_preempt_birth_grace_sec":45.0,"max_correlated_oracle_event_nav_pct":0.15,"multileg_3plus_min_reconciled_nav_usd":500.0,"nr0_dynamic_unlock_equity_usd":500.0,"certified_multileg_3plus_live_enabled":false,"allow_nr0_multileg_dynamic_unpause":false,"maker_ws_book_max_age_sec":5.0,"maker_max_consecutive_blind_book_polls":3,"ipc_candidate_max_age_sec":60.0,"ipc_subhourly_d1_max_age_sec":15.0,"ipc_ft_bridge_max_age_sec":600.0,"bond1_postonly_requote_delay_sec":1.0,"enable_inventory_backed_maker_completion":true,"ft_funnel_persist_interval_sec":60.0,"enable_live_synth_split_router":true,"synth_split_min_savings_bps":50.0,"synth_split_min_relayer_quota_headroom":6,"synth_split_min_opp_depth_mult":2.0,"synth_split_confirm_timeout_sec":4.5,"enable_v8_lp_2b_post_clinch_tail_lock":true,"v8_lp_2b_enable_paired_bid_for_qmin":false,"enable_v8_lp_2a_cover_floor_complete_set":false,"freeze_domain_a_auto_graduation":true,"allow_graduated_v14_bleed_shield_domain_a_promotion":true,"enable_barbell_graduated_live":true,"barbell_graduated_tracks":["T2C_DERIBIT_IV_AND_MACRO_LADDERS","T4C_MIDRANGE_DERIBIT_IV_SKEW","T5G_BARRIER_VS_EXPIRY_REFLECTION_RV","T5J_ZERO_FEE_UPSPIKE_FADE_AND_POLARITY","T3E_LIVE_METAR_WEATHER_LOCK","DELTA_NEUTRAL_CRYPTO_SMILE_PAIR","R0_01_CRYPTO_STRICT_STRIKE_LADDER_DOMINANCE","R0_02_EQUITY_COMMODITY_STRIKE_LADDER_DOMINANCE","R0_03_RANGE_SUBSET_ABOVE_LOWER_BOUND_BOX","R0_04_RANGE_DISJOINT_ABOVE_UPPER_BOUND_BOX","R0_05_TERMINAL_IMPLIES_ONETOUCH_INCLUSION_BOX","R0_06_UP_BARRIER_MONOTONICITY_BOX","R0_16_WEATHER_DISJOINT_BRACKET_NO_PAIR_BOX","R0_19_US_SPORTS_ML_VS_FAVORITE_SPREAD_CORRIDOR","R0_20_SPORTS_ALT_SPREAD_LADDER_CORRIDOR_BOX","R0_21_SPORTS_ALT_TOTAL_OVER_UNDER_CORRIDOR_BOX","R0_26_COMBAT_UFC_DISTANCE_VS_DECISION_DOMINANCE","R0_31_OFFICIAL_FINAL_SCOREBOARD_SETTLEMENT_BOND","R0_33_TENNIS_BO3_MATCH_VS_HANDICAP_DOMINANCE","R0_35_PLAYER_PROP_MILESTONE_MONOTONICITY_BOX","R0_37_ZERO_FEE_DEADLINE_CALENDAR_MAKER_BOX","R0_38_CRYPTO_RANGE_BRACKET_DISJOINT_NO_MAKER_BOX","R0_39_NEGRISK_FAVORITE_PAIR_MAKER_CONVERT","R0_40_CROSS_MARKET_IMPLICATION_MAKER_BOX","R0_41_SUBPERIOD_AND_TEAM_TOTAL_CORRIDOR_BOX","R0_42_NEGRISK_FAVORITE_TRIPLE_AND_TAIL_CONVERT","R0_43_CROSS_STRUCTURE_STANDALONE_NEGRISK_PARITY_BOX","R0_44_HEDGED_LP_REWARD_COMPLETE_SET_SHIELD","T4B_STRIKE_LADDER_CONVEXITY_RV"],"barbell_canary_max_nav_pct":0.03,"barbell_max_open_nav_pct":0.45,"barbell_max_open_slots":20,"barbell_max_resting_quotes":16,"r0_graduated_max_open_nav_pct":0.88,"r0_graduated_max_open_slots":24,"r0_graduated_max_resting_quotes":16,"barbell_t5b_max_resting_quotes":4,"enable_barbell_t5b_weather_live":false,"enable_barbell_t5b_sports_live":false,"enable_barbell_t4g_map_winner_live":false,"barbell_t4b_maker_only_live":true,"barbell_t4i_maker_only_live":true,"barbell_t4i_max_tte_hours":4.0,"barbell_t9l_max_tte_days":7.0,"barbell_t5b_weather_max_nav_pct":0.035,"barbell_t5b_sports_max_nav_pct":0.03,"barbell_t5b_macro_max_nav_pct":0.03,"barbell_t5b_props_max_nav_pct":0.03,"graduated_max_weather_positions_per_city_day":1,"graduated_max_slots_per_sports_event":1,"barbell_track_nav_pct_overrides":{"T4C_MIDRANGE_DERIBIT_IV_SKEW":0.12,"T2C_DERIBIT_IV_AND_MACRO_LADDERS":0.09,"T3E_LIVE_METAR_WEATHER_LOCK":0.075,"T5J_ZERO_FEE_UPSPIKE_FADE_AND_POLARITY":0.075,"T5G_BARRIER_VS_EXPIRY_REFLECTION_RV":0.06,"T8D_TENNIS_HANDICAP_BO5_AND_POSTSET1_TREE_RV":0.05,"DELTA_NEUTRAL_CRYPTO_SMILE_PAIR":0.1,"R0_01_CRYPTO_STRICT_STRIKE_LADDER_DOMINANCE":0.25,"R0_02_EQUITY_COMMODITY_STRIKE_LADDER_DOMINANCE":0.25,"R0_03_RANGE_SUBSET_ABOVE_LOWER_BOUND_BOX":0.25,"R0_04_RANGE_DISJOINT_ABOVE_UPPER_BOUND_BOX":0.25,"R0_05_TERMINAL_IMPLIES_ONETOUCH_INCLUSION_BOX":0.15,"R0_06_UP_BARRIER_MONOTONICITY_BOX":0.25,"R0_16_WEATHER_DISJOINT_BRACKET_NO_PAIR_BOX":0.15,"R0_19_US_SPORTS_ML_VS_FAVORITE_SPREAD_CORRIDOR":0.25,"R0_20_SPORTS_ALT_SPREAD_LADDER_CORRIDOR_BOX":0.25,"R0_21_SPORTS_ALT_TOTAL_OVER_UNDER_CORRIDOR_BOX":0.25,"R0_26_COMBAT_UFC_DISTANCE_VS_DECISION_DOMINANCE":0.25,"R0_31_OFFICIAL_FINAL_SCOREBOARD_SETTLEMENT_BOND":0.25,"R0_33_TENNIS_BO3_MATCH_VS_HANDICAP_DOMINANCE":0.25,"R0_35_PLAYER_PROP_MILESTONE_MONOTONICITY_BOX":0.25,"R0_37_ZERO_FEE_DEADLINE_CALENDAR_MAKER_BOX":0.15,"R0_38_CRYPTO_RANGE_BRACKET_DISJOINT_NO_MAKER_BOX":0.25,"R0_39_NEGRISK_FAVORITE_PAIR_MAKER_CONVERT":0.35,"R0_40_CROSS_MARKET_IMPLICATION_MAKER_BOX":0.15,"R0_41_SUBPERIOD_AND_TEAM_TOTAL_CORRIDOR_BOX":0.25,"R0_42_NEGRISK_FAVORITE_TRIPLE_AND_TAIL_CONVERT":0.35,"R0_43_CROSS_STRUCTURE_STANDALONE_NEGRISK_PARITY_BOX":0.15,"R0_44_HEDGED_LP_REWARD_COMPLETE_SET_SHIELD":0.35,"T4B_STRIKE_LADDER_CONVEXITY_RV":0.03},"graduated_kelly_mult":0.65,"graduated_kelly_edge_shrinkage":0.85,"graduated_kelly_corr_rho":0.5,"graduated_kelly_min_nav_pct_default":0.03,"graduated_kelly_min_nav_pct_overrides":{"T4C_MIDRANGE_DERIBIT_IV_SKEW":0.05,"T2C_DERIBIT_IV_AND_MACRO_LADDERS":0.04,"T3E_LIVE_METAR_WEATHER_LOCK":0.035,"T5J_ZERO_FEE_UPSPIKE_FADE_AND_POLARITY":0.035,"T5G_BARRIER_VS_EXPIRY_REFLECTION_RV":0.03,"T8D_TENNIS_HANDICAP_BO5_AND_POSTSET1_TREE_RV":0.03,"DELTA_NEUTRAL_CRYPTO_SMILE_PAIR":0.04,"R0_01_CRYPTO_STRICT_STRIKE_LADDER_DOMINANCE":0.1,"R0_02_EQUITY_COMMODITY_STRIKE_LADDER_DOMINANCE":0.1,"R0_03_RANGE_SUBSET_ABOVE_LOWER_BOUND_BOX":0.1,"R0_04_RANGE_DISJOINT_ABOVE_UPPER_BOUND_BOX":0.1,"R0_05_TERMINAL_IMPLIES_ONETOUCH_INCLUSION_BOX":0.08,"R0_06_UP_BARRIER_MONOTONICITY_BOX":0.1,"R0_16_WEATHER_DISJOINT_BRACKET_NO_PAIR_BOX":0.08,"R0_19_US_SPORTS_ML_VS_FAVORITE_SPREAD_CORRIDOR":0.1,"R0_20_SPORTS_ALT_SPREAD_LADDER_CORRIDOR_BOX":0.1,"R0_21_SPORTS_ALT_TOTAL_OVER_UNDER_CORRIDOR_BOX":0.1,"R0_26_COMBAT_UFC_DISTANCE_VS_DECISION_DOMINANCE":0.1,"R0_31_OFFICIAL_FINAL_SCOREBOARD_SETTLEMENT_BOND":0.1,"R0_33_TENNIS_BO3_MATCH_VS_HANDICAP_DOMINANCE":0.1,"R0_35_PLAYER_PROP_MILESTONE_MONOTONICITY_BOX":0.1,"R0_37_ZERO_FEE_DEADLINE_CALENDAR_MAKER_BOX":0.08,"R0_38_CRYPTO_RANGE_BRACKET_DISJOINT_NO_MAKER_BOX":0.1,"R0_39_NEGRISK_FAVORITE_PAIR_MAKER_CONVERT":0.12,"R0_40_CROSS_MARKET_IMPLICATION_MAKER_BOX":0.08,"R0_41_SUBPERIOD_AND_TEAM_TOTAL_CORRIDOR_BOX":0.1,"R0_42_NEGRISK_FAVORITE_TRIPLE_AND_TAIL_CONVERT":0.12,"R0_43_CROSS_STRUCTURE_STANDALONE_NEGRISK_PARITY_BOX":0.08,"R0_44_HEDGED_LP_REWARD_COMPLETE_SET_SHIELD":0.12,"T4B_STRIKE_LADDER_CONVEXITY_RV":0.025},"graduated_ignore_shadow_suggested_notional_cap":true,"enable_directional_graduated_live":false,"directional_graduated_sleeves":[],"directional_canary_max_nav_pct":0.03,"directional_max_open_nav_pct":0.15,"directional_max_open_slots":4,"directional_sleeve_nav_pct_overrides":{},"graduated_tournament_daily_net_loss_usd":8.0,"graduated_tournament_daily_gross_loss_usd":14.0,"graduated_tournament_max_daily_losses_per_sleeve":3,"graduated_minor_salvage_strike_exempt_usd":1.0,"graduated_minor_salvage_strike_exempt_nav_pct":0.0075,"graduated_isolate_t5b_subdomain_breakers":true,"graduated_tournament_signal_max_age_sec":120.0,"v8_lp_2a_max_concurrent_slots":8,"v8_lp_2a_max_nav_pct":0.22,"v8_lp_2a_max_slot_usd":25.0,"v8_lp_2a_max_total_nav_pct":0.75,"v8_lp_2a_max_cluster_nav_pct":0.15,"v8_lp_2a_max_rotations_per_hour":3,"v8_lp_2a_min_daily_pool_usd":12.0,"v8_lp_2a_min_est_daily_yield_usd":0.25,"v8_lp_2a_strict_calm_mode":true,"v8_lp_2a_block_weather_markets":true,"v8_lp_2a_enable_domain_a_jump_filter":true,"v8_lp_2a_enable_adjusted_midpoint_and_tight_ub":false,"v8_lp_2a_enable_ultra_dead_l1_join":false,"v8_lp_2a_ultra_dead_min_armor":5.0,"v8_lp_2a_ultra_dead_max_vol24_usd":300.0,"v8_lp_2a_ultra_dead_max_spread":0.0205,"v8_lp_2a_ultra_dead_min_wall_3c_shares":500.0,"v8_lp_2a_ultra_dead_min_l1_ahead_shares":100.0,"v8_lp_2a_enable_offpeak_weekend_l1":false,"v8_lp_2a_enable_calm_fill_passive_merge_recovery":false,"v8_lp_2a_enable_clean_s4b_asymmetric_q":false,"v8_lp_2a_enable_inventory_bleed_shield":true,"v8_lp_2a_enable_vacuum_safe_exit":true,"v8_lp_2a_block_negrisk_markets":false,"v8_lp_2a_block_fee5_negrisk":true,"v8_lp_2a_max_fee5_vol_eff_usd":600.0,"v8_lp_2a_min_ahead_shares":100.0,"v8_lp_2a_min_shield_days":0.15,"v8_lp_2a_max_4x_sweep_drop":0.035,"v8_lp_2a_max_1h_price_change":0.015,"v8_lp_2a_max_1d_price_change":0.03,"v8_lp_2a_max_1w_price_change":0.08,"v8_lp_2a_max_rolling_1h_range":0.025,"v8_lp_2a_negrisk_min_liquidity_usd":5000.0,"v8_lp_2a_negrisk_max_1w_price_change":0.05,"v8_lp_2a_post_fill_market_cooldown_sec":21600.0,"v8_lp_2a_post_fill_severe_cooldown_sec":86400.0,"v8_lp_2a_post_fill_cluster_cooldown_sec":7200.0,"v8_lp_2a_vacuum_spread_threshold":0.04,"v8_lp_2a_vacuum_hold_be_sec":180.0,"v8_lp_2a_vacuum_max_workout_sec":900.0,"v8_lp_2a_calm_tight_bounce_sec":45.0,"enable_domain_b_rebate_maker_live":false,"enable_nav_proportional_scaling":true,"domain_b_rebate_maker_cap_usd":20.0,"domain_b_rebate_maker_max_slots":2,"domain_b_rebate_maker_mode":"SHIELDED_TWO_SIDED_L1","domain_b_rebate_maker_allowed_fee_types":["politics_elections_fees","sports_fees_v3"],"domain_b_rebate_maker_sports_min_pregame_sec":7200.0,"domain_b_rebate_maker_rt_timeout_sec":7200.0,"domain_b_rebate_maker_rt_stop_usd":0.03,"domain_b_rebate_maker_enable_opposing_leg_merge_exit":true,"domain_b_rebate_maker_max_daily_loss_usd":4.0,"domain_b_rebate_maker_max_daily_gross_loss_usd":6.0,"domain_b_rebate_maker_max_daily_losses":3,"v8_lp_2a_defensive_behind_l1_ticks":1,"v8_lp_2a_front_exposed_wait_sec":3.0,"v8_lp_2a_min_bid_wall_3c_shares":350.0,"v8_lp_2a_min_below_bid_3c_shares":150.0,"v8_lp_2a_min_liquidity_hard_usd":2000.0,"v8_lp_2a_min_entry_midpoint":0.15,"v8_lp_2a_max_entry_midpoint":0.85,"v8_lp_2a_exit_min_midpoint":0.12,"v8_lp_2a_exit_max_midpoint":0.88,"v8_lp_2a_rotation_min_hold_sec":1800.0,"v8_lp_2a_rotation_cooldown_sec":900.0,"v8_lp_2a_dual_buy_rotation_min_hold_sec":1800.0,"v8_lp_2a_dual_buy_rotation_cooldown_sec":600.0,"v8_lp_2a_dual_buy_rotation_min_mult":1.5,"v8_lp_2a_dual_buy_rotation_min_delta_usd":0.35,"v8_lp_2a_dual_buy_rotation_max_victim_usd":1.5,"v8_lp_2a_weather_min_tte_hours":26.0,"v8_lp_2a_weather_short_tte_max_neg_floor":0.005,"v8_lp_2a_rotation_min_daily_relayer_headroom":12,"relayer_daily_entry_cap":85,"v8_lp_2a_fast_refresh_interval_sec":90.0,"bond1_short_tte_max_join_l1_usd":750.0,"bond1_liquid_max_join_queue_usd":1200.0,"v8_lp_2a_allow_managed_loss_quoter":false,"v8_lp_2a_min_unwind_floor_per_share":0.0012,"v8_lp_2a_managed_min_floor_per_share":-0.0125,"v8_lp_2a_max_scratch_loss_per_share":0.025,"v8_lp_2a_max_scratch_loss_usd":1.0,"v8_lp_2a_min_tte_sec":7200.0,"v8_lp_2a_exit_min_tte_sec":3600.0,"v8_lp_2a_max_tte_days":180.0,"v8_lp_2a_enable_dynamic_upsize":false,"v8_lp_2a_enable_in_place_repeg":true,"v8_lp_2a_enable_yield_rotation":true,"v8_lp_2a_quote_mode":"DUAL_BUY","v8_lp_2a_enable_tight_qmin_offset":true,"v8_lp_2a_enable_calm_in_spread_step_in":false,"v8_lp_2a_in_spread_max_step_ticks":0,"v8_lp_2a_enable_quad_recenter":true,"v8_lp_2a_quad_recenter_min_eff":0.5,"v8_lp_2a_quad_recenter_cooldown_sec":180.0,"v8_lp_2a_enable_concave_kkt_allocation":true,"v8_lp_2a_enable_clob_rewards_deep_discovery":true,"v8_lp_2a_rest_book_max_age_sec":3.0,"enable_v8_ws_flash_split_overround":false,"v8_ws_flash_split_max_clip_usd":15.0,"enable_mode_4b_maker_fok_canary":false,"mode_4b_canary_clip_cap_usd":15.0,"mode_4b_max_concurrent_slots":3,"scale_scarcity_topup_enabled":true,"sll_zero_ask_max_clip_usd":13.0,"sll_liquid_zero_ask_max_clip_usd":32.0,"sll_liquid_zero_ask_min_vol24_usd":250.0,"sll_liquid_zero_ask_min_idle_cash_pct":0.35,"sll_liquid_zero_ask_max_active_slots":16,"sll_liquid_zero_ask_max_tte_sec":43200.0,"sll_active_ask_max_topup_usd":32.0,"gatling_scale_fast_gun_reserve_max_usd":22.0,"gatling_scale_fast_gun_reserve_nav_pct":0.085,"sll_preserve_fifo_rank1_on_zero_ask":true,"bond1_fast_clinch_zerofee_max_bid_px":0.998,"bond1_postonly_maker_fast_clinch_max_bid_px":0.998,"bond1_ultra_fast_60m_maker_max_bid_px":0.999,"bond1_fast_clinch_max_lockup_sec":14400.0,"bond1_fast_clinch_zerofee_taker_sweep":true,"ws_clinch_fak_min_notional_usd":1.05,"ws_clinch_fak_min_shares":1.1,"sll_dead_book_max_hold_sec":20.0,"sll_sticky_rank1_active_min_hold_sec":120.0,"bond1_fast_rotate_extra_repegs":5,"carry_recycle_min_challenger_edge_bps":80.0,"carry_recycle_max_victim_bps_hr":60.0,"carry_recycle_min_velocity_mult":2.5,"carry_recycle_min_bps_hr_delta":75.0,"standing_r0_mandate_graduation_enabled":true,"instant_merge_r0_max_nav_pct":0.35,"short_horizon_r0_max_nav_pct":0.25,"enable_v10_bounded_floor_maker_completion":false,"v10_bounded_floor_maker_min_edge_bps":12.0,"dormant_ws_rescan_max_tokens":600,"dormant_fast_rescan_max_age_sec":5400.0,"alpha124_ws_watch_max_tokens":450,"enable_c1_passive_maker_first":true,"c1_passive_maker_ttl_sec":15.0,"c1_passive_maker_min_net_edge":0.008,"enable_xm_passive_maker_canary":true,"xm_passive_maker_max_hedge_fee_rate":0.075,"xm_passive_maker_max_clip_usd":34.0,"xm_passive_maker_min_hedge_depth_mult":3.0,"xm_passive_maker_max_pair_cost":0.99,"xm_passive_maker_min_pair_cost":0.9,"xm_passive_maker_max_hedge_spread":0.05,"xm_passive_maker_max_concurrent_slots":8,"xm_passive_maker_ttl_sec":30.0,"r1_anti_wipeout_max_nav_pct":0.01,"r1_anti_wipeout_hard_clip_usd":100.0,"bond1_subjective_max_per_market_usd":150.0,"non_r0_max_per_factor_direction_usd":16.0,"non_r0_max_per_factor_direction_nav_pct":0.16,"non_r0_max_total_open_exposure_usd":500.0,"non_r0_max_total_open_exposure_nav_pct":0.45,"non_r0_max_per_macro_factor_usd":48.0,"barbell_net_delta_crypto_cap_usd":16.0,"barbell_stop_loss_max_drawdown_pct":0.25,"barbell_stop_loss_min_bid_px":0.03,"barbell_stop_loss_min_bid_size":5.0,"enable_s2_negrisk_presplit_yes_live":false,"s2_negrisk_presplit_yes_min_ask_sum":1.045,"s2_negrisk_presplit_yes_min_bid_sum":1.015,"s2_negrisk_presplit_yes_max_clip_usd":15.0,"graduated_unpromoted_directional_sleeves":["P3_LIQUIDITY_SHOCK_SNAPBACK__HOLD"],"graduated_wave1_allowed_barbell_tracks":["T2C_DERIBIT_IV_AND_MACRO_LADDERS","T4C_MIDRANGE_DERIBIT_IV_SKEW","T5G_BARRIER_VS_EXPIRY_REFLECTION_RV","T5J_ZERO_FEE_UPSPIKE_FADE_AND_POLARITY","T3E_LIVE_METAR_WEATHER_LOCK","DELTA_NEUTRAL_CRYPTO_SMILE_PAIR","R0_01_CRYPTO_STRICT_STRIKE_LADDER_DOMINANCE","R0_02_EQUITY_COMMODITY_STRIKE_LADDER_DOMINANCE","R0_03_RANGE_SUBSET_ABOVE_LOWER_BOUND_BOX","R0_04_RANGE_DISJOINT_ABOVE_UPPER_BOUND_BOX","R0_05_TERMINAL_IMPLIES_ONETOUCH_INCLUSION_BOX","R0_06_UP_BARRIER_MONOTONICITY_BOX","R0_16_WEATHER_DISJOINT_BRACKET_NO_PAIR_BOX","R0_19_US_SPORTS_ML_VS_FAVORITE_SPREAD_CORRIDOR","R0_20_SPORTS_ALT_SPREAD_LADDER_CORRIDOR_BOX","R0_21_SPORTS_ALT_TOTAL_OVER_UNDER_CORRIDOR_BOX","R0_26_COMBAT_UFC_DISTANCE_VS_DECISION_DOMINANCE","R0_31_OFFICIAL_FINAL_SCOREBOARD_SETTLEMENT_BOND","R0_33_TENNIS_BO3_MATCH_VS_HANDICAP_DOMINANCE","R0_35_PLAYER_PROP_MILESTONE_MONOTONICITY_BOX","R0_37_ZERO_FEE_DEADLINE_CALENDAR_MAKER_BOX","R0_38_CRYPTO_RANGE_BRACKET_DISJOINT_NO_MAKER_BOX","R0_39_NEGRISK_FAVORITE_PAIR_MAKER_CONVERT","R0_40_CROSS_MARKET_IMPLICATION_MAKER_BOX","R0_41_SUBPERIOD_AND_TEAM_TOTAL_CORRIDOR_BOX","R0_42_NEGRISK_FAVORITE_TRIPLE_AND_TAIL_CONVERT","R0_43_CROSS_STRUCTURE_STANDALONE_NEGRISK_PARITY_BOX","R0_44_HEDGED_LP_REWARD_COMPLETE_SET_SHIELD","T4B_STRIKE_LADDER_CONVEXITY_RV"],"wave2_deferred_barbell_tracks":["T2E_EQUITY_COMMODITY_IV_NO","T9J_EQUITY_COMMODITY_MIDRANGE_SKEW_RV","T4G_ESPORTS_BO3_MATH_RV","T5B_KALSHI_MACRO_AND_MAKER_ORACLE","T5H_ESPORTS_POSTMAP1_AND_COMBAT_TREES","T2B_SPORTS_SHARP_ANCHOR"],"barbell_t2c_max_tte_days":2.0,"barbell_t5_max_tte_days":2.0,"barbell_crypto_convex_max_tte_days":1.5,"barbell_t4b_maker_max_tte_days":5.0,"barbell_dn_smile_max_tte_days":5.0,"t4c_bl_skew_weight":0.5,"t4c_bl_skew_max_abs":0.025,"graduated_track_fast_fail_max_drawdown_usd":6.0,"graduated_track_fast_fail_max_consecutive_losses":2,"enable_graduated_early_tp_recycling":true,"graduated_early_tp_min_roi":0.2,"graduated_early_tp_min_gain_px":0.04,"graduated_early_tp_fair_edge_margin":0.015,"graduated_early_tp_near_par_bid":0.92,"graduated_early_tp_quote_ttl_sec":600.0,"graduated_enable_partial_tp_runner":true,"graduated_partial_tp_runner_tp1_frac":0.65,"graduated_partial_tp_runner_salvage_edge":0.025,"graduated_partial_tp_runner_max_entry_px":0.5,"graduated_post_early_tp_lockout_sec":7200.0,"graduated_partial_tp_runner_tracks":["T4C_MIDRANGE_DERIBIT_IV_SKEW","T5B_KALSHI_MACRO_AND_MAKER_ORACLE","T4G_ESPORTS_BO3_MATH_RV","T9K_MULTI_VENUE_CRYPTO_SMILE_CONSENSUS","T8A_KALSHI_EXTENDED_ESPORTS_ORACLE","T8D_TENNIS_HANDICAP_BO5_AND_POSTSET1_TREE_RV"]},"shadow_governance":{"enable_btc_5m_sniper_shadow":false,"enable_sol_5m_canary_shadow":false,"enable_hybrid_zsplit_shadow":false,"enable_xau_15m_maker_shadow":false,"weekly_wfo_min_trades":50,"weekly_wfo_min_profit_factor":1.45,"weekly_wfo_max_pbo":0.2}}
 '''
 # [03/11] systemd/polymarket-live-harvester.service
 POLYMARKET_LIVE_HARVESTER_SERVICE=r'''
@@ -571,7 +571,7 @@ def compute_stop_risk_fractional_kelly_ticket(*,live_equity,p_win,entry_px,is_ma
  if g<min_lot_usd*.625:return.0
  return ZE(ZW(ZD(max_ticket_cap),ZV(ZD(min_lot_usd),g)),2)
 # [05/11] src/polymarket_research/polymarket_live_harvester.py
-S0='exit_order_status';S1='executed';S2='remaining_shares';S3='pending_entry_intents';S4='target_exit_price';S5='_last_known_collateral';S6='market_id';S7='notional_usd';S8='exit_order_id';S9='token_id';SA='sleeve_source';SB='entry_shares';SC='hold_to_maturity_lock';SD='is_liquidating';SE='riskless_boxes';SF='candle_expiry_ts';SG='box_type';SH='active_positions';SI='remaining_exit_shares';SJ='DETERMINISTIC_TERMINAL_HOLD';SK='filled_exit_shares';SL='is_dominance_box';SM='condition_id';SN='_mock_children';SO='ZEROFEE1_C1_COMPLETE_SET';SP='is_single_leg_lock';SQ='BOND2_MOOV2_WHITELIST_FINAL_HOUR_CARRY';SR='realized_exit_cash';SS='confirmed_realized_cash';ST='unwind_order_id';SU='live_maker_anchor_inflight';SV='FILL_RECONCILIATION_REQUIRED';SW='_pos_market_ws';SX='C1_BINARY_COMPLETE_SET';SY='exit_cash_estimated';SZ='__dict__';Sa='target_token';Sb='remaining_cost_basis';Sc='inventory_reconciled';Sd='trade_id';Se='next_unwind_retry_ts';Sf='entry_order_id';Sg='pending_canceled_order_id';Sh='exit_decomposition_bucket';Si='UNWIND_RETRY_REQUIRED';Sj='barrier_direction';Sk='pending_unwind_tag';Sl='order_id';Sm='CAL1_DEADLINE_SURVIVAL_AND_SCALAR_LADDER_BOX';Sn='leg_a_label';So='cash_is_estimated';Sp='MAKER_SCALP_FILLED_CLOB';Sq='transactions_hashes';Sr='umaResolutionStatus';Ss='expiry_ts';St='is_legged_out_residual';Su='GRADUATED_TOURNAMENT';Sv='get_market_book';Sw='AUTHENTICATED_L2';Sx='B2_BARRIER_NO_LOCK';Sy='close_reason';Sz='COMPLETE_SET';Q0='terminal_policy';Q1='_state_save_lock';Q2='_prepost_partner_pledged_shares';Q3='MKR_LOCK1_POST_CLINCH_REBATE_SWEEPER';Q4='outcome_unknown';Q5='SINGLE_LEG_MAKER_LOCK';Q6='BOND1_UMA_RESOLUTION_CARRY';Q7='NOT_EXECUTED';Q8='S2_RTDS_EXACT_TWAP_INTEGRATOR';Q9='event_id';QA='fee_exponent_applied';QB='gross_entry_shares';QC='trailing_ratchet_detected_ts';QD='entry_fee_asset';QE='max_concurrent_positions';QF='candle_open_spot';QG='estimated_exit_cash';QH='ENTRY_OUTCOME_UNKNOWN';QI='realized_exit_fee';QJ='pending_redemption_submitted_ts';QK='active_unwind_trigger_kind';QL='dynamic_bankroll_pct';QM='LP_2A_COVER_FLOOR_COMPLETE_SET';QN='box_partner_trade_id';QO='SP2_NBA_ENDGAME_LOCK';QP='leg_a_market_id';QQ='entry_ts';QR='trail_stop_detected_ts';QS='deterministic_clinch_verified';QT='executor';QU='DOMAIN_B_REBATE_MAKER';QV='resolved_winning_outcome';QW='MAKER_REJECTED';QX='entry_price';QY='risk_config';QZ='AWAITING_ONCHAIN_SETTLEMENT';Qa='entry_fee_cash_usd';Qb='transaction_hash';Qc='pending_redemption_tx_hash';Qd='pending_settlement_close_reason';Qe='_clinched_ws_watchlist';Qf='barrier_strike';Qg='PURE_RISKLESS_UNVERIFIED_OPP_INVENTORY';Qh='UNRESOLVED_SETTLEMENT';Qi='RESOLUTION_CANCEL_UNCONFIRMED';Qj='LIQUIDITY_CRISIS';Qk='hold_to_maturity';Ql='box_cost_net';Qm='lp2b_paired_bid_order_id';Qn='net_pnl_usd';Qo='archived_net_pnl_usd';Qp='get_market_books_batch_async';Qq='trade_ids';Qr='submitted_at_ts';Qs='is_live_ctf_box';Qt='is_c1_partial_hedge_pending';Qu='auth_mode';Qv='winning_shares_held';Qw='EXIT_RECOVERY_REQUIRED';Qx='high_water_mark_equity';Qy='enable_event_slot_diversification';Qz='order_records'
+S0='exit_order_status';S1='remaining_shares';S2='executed';S3='pending_entry_intents';S4='target_exit_price';S5='market_id';S6='_last_known_collateral';S7='notional_usd';S8='exit_order_id';S9='token_id';SA='entry_shares';SB='sleeve_source';SC='hold_to_maturity_lock';SD='is_liquidating';SE='riskless_boxes';SF='candle_expiry_ts';SG='active_positions';SH='box_type';SI='remaining_exit_shares';SJ='DETERMINISTIC_TERMINAL_HOLD';SK='filled_exit_shares';SL='is_dominance_box';SM='condition_id';SN='_mock_children';SO='ZEROFEE1_C1_COMPLETE_SET';SP='is_single_leg_lock';SQ='BOND2_MOOV2_WHITELIST_FINAL_HOUR_CARRY';SR='target_token';SS='realized_exit_cash';ST='confirmed_realized_cash';SU='unwind_order_id';SV='live_maker_anchor_inflight';SW='FILL_RECONCILIATION_REQUIRED';SX='_pos_market_ws';SY='is_legged_out_residual';SZ='C1_BINARY_COMPLETE_SET';Sa='exit_cash_estimated';Sb='__dict__';Sc='remaining_cost_basis';Sd='inventory_reconciled';Se='trade_id';Sf='UNWIND_RETRY_REQUIRED';Sg='next_unwind_retry_ts';Sh='entry_order_id';Si='pending_canceled_order_id';Sj='exit_decomposition_bucket';Sk='barrier_direction';Sl='pending_unwind_tag';Sm='order_id';Sn='CAL1_DEADLINE_SURVIVAL_AND_SCALAR_LADDER_BOX';So='leg_a_label';Sp='cash_is_estimated';Sq='MAKER_SCALP_FILLED_CLOB';Sr='transactions_hashes';Ss='umaResolutionStatus';St='expiry_ts';Su='GRADUATED_TOURNAMENT';Sv='close_reason';Sw='get_market_book';Sx='AUTHENTICATED_L2';Sy='B2_BARRIER_NO_LOCK';Sz='COMPLETE_SET';Q0='terminal_policy';Q1='_state_save_lock';Q2='_prepost_partner_pledged_shares';Q3='NOT_EXECUTED';Q4='MKR_LOCK1_POST_CLINCH_REBATE_SWEEPER';Q5='ENTRY_OUTCOME_UNKNOWN';Q6='outcome_unknown';Q7='entry_fee_asset';Q8='SINGLE_LEG_MAKER_LOCK';Q9='BOND1_UMA_RESOLUTION_CARRY';QA='S2_RTDS_EXACT_TWAP_INTEGRATOR';QB='event_id';QC='fee_exponent_applied';QD='gross_entry_shares';QE='trailing_ratchet_detected_ts';QF='max_concurrent_positions';QG='candle_open_spot';QH='estimated_exit_cash';QI='realized_exit_fee';QJ='pending_redemption_submitted_ts';QK='active_unwind_trigger_kind';QL='dynamic_bankroll_pct';QM='LP_2A_COVER_FLOOR_COMPLETE_SET';QN='entry_fee_cash_usd';QO='box_partner_trade_id';QP='SP2_NBA_ENDGAME_LOCK';QQ='leg_a_market_id';QR='entry_ts';QS='trail_stop_detected_ts';QT='deterministic_clinch_verified';QU='executor';QV='DOMAIN_B_REBATE_MAKER';QW='resolved_winning_outcome';QX='UNRESOLVED_SETTLEMENT';QY='MAKER_REJECTED';QZ='entry_price';Qa='risk_config';Qb='AWAITING_ONCHAIN_SETTLEMENT';Qc='transaction_hash';Qd='pending_redemption_tx_hash';Qe='pending_settlement_close_reason';Qf='_clinched_ws_watchlist';Qg='net_pnl_usd';Qh='barrier_strike';Qi='PURE_RISKLESS_UNVERIFIED_OPP_INVENTORY';Qj='RESOLUTION_CANCEL_UNCONFIRMED';Qk='LIQUIDITY_CRISIS';Ql='hold_to_maturity';Qm='box_cost_net';Qn='lp2b_paired_bid_order_id';Qo='archived_net_pnl_usd';Qp='get_market_books_batch_async';Qq='trade_ids';Qr='submitted_at_ts';Qs='is_live_ctf_box';Qt='is_c1_partial_hedge_pending';Qu='auth_mode';Qv='STOP_CANCEL_PENDING';Qw='winning_shares_held';Qx='EXIT_RECOVERY_REQUIRED';Qy='high_water_mark_equity';Qz='enable_event_slot_diversification'
 Z0=isinstance;Z1=getattr;Z2=hasattr;Z4=callable;Z5=Exception;Z6=ValueError;Z7=TypeError;Z8=RuntimeError;ZB=sorted;ZC=frozenset;ZD=float;ZE=round;ZF=dict;ZG=list;ZH=tuple;ZI=bool;ZO=staticmethod;ZS=str;ZT=int;ZU=len;ZV=max;ZW=min;ZX=abs;ZY=sum;ZZ=any
 import asyncio;import ctypes;import inspect;import json;import logging;import math;import os;import re;import signal;import sys;import threading;import time;from collections import defaultdict,deque;from contextvars import ContextVar;from datetime import datetime,timezone;from decimal import Decimal,ROUND_FLOOR
 try:import fcntl
@@ -785,13 +785,13 @@ def compute_queue_priority_maker_price(entry_price,rem_shares,valid_bids,valid_a
   if c<j-1e-9 or c<=e+1e-9:return None
   return c
  except Z5:return None
-DEFAULT_TICKET_NOTIONAL=RISK_CONFIG["ticket_notional"];DEFAULT_MAX_TRADES_PER_MARKET=2;DEFAULT_MAX_TRADES_PER_HOUR=6;HARD_PORTFOLIO_EXPOSURE_CEILING=5e2;MAX_PORTFOLIO_EXPOSURE_USD=5e2;MIN_LOT_SIZE_USD=12.;DEFAULT_MAX_CONCURRENT_POSITIONS=RISK_CONFIG[QE];PROFIT_THETA=.14;MIN_DISTANCE_PCT=.1;MAX_TTE_SECONDS=2700.;MIN_TTE_SECONDS=90.;MAX_PRICE_CEILING=.86;MIN_PRICE_FLOOR=.55;MAX_ALLOWED_SPREAD=.03;ALLOWED_ASSETS={"BTC","ETH"};CIRCUIT_BREAKER_EQUITY_FLOOR=RISK_CONFIG["min_equity_floor"];DYNAMIC_BANKROLL_PCT=RISK_CONFIG["dynamic_risk_pct"];SL_POLICY="SPOT_DELTA_PASSIVE";SPOT_DELTA_K=1.15;MAX_ADVERSE_SPOT_MOVE_PCT=ZD(os.getenv("POLYMARKET_MAX_ADVERSE_SPOT_MOVE_PCT","0.0040"));TTE_CANCEL_WINDOW=15.;KELLY_FRACTION=.5;MAX_NOTIONAL_CAP_PCT=.25;MAX_ABSOLUTE_TICKET_USD=2e2;PASSIVE_UNWIND_TIMEOUT=15.;GLOBAL_HALT_STATUSES=ZC({QH,"EXIT_POST_OUTCOME_UNKNOWN","UNWIND_EXECUTION_OUTCOME_UNKNOWN","UNWIND_RECONCILIATION_REQUIRED",SV,Qi,"RECONCILIATION_HOLD_INCOMPLETE_SCHEMA","UNRESOLVED_BALANCE_DISCREPANCY","TERMINAL_UNWIND_FAILED_SUPERVISED","ENTRY_ONCHAIN_REVERTED",Qj});MARKET_SCOPED_ENTRY_HALT_STATUSES=ZC({QH,"ENTRY_ONCHAIN_REVERTED"});PIPELINE_GLOBAL_HALT_STATUSES=GLOBAL_HALT_STATUSES-MARKET_SCOPED_ENTRY_HALT_STATUSES;MAKER_EXIT_POSTABLE_STATUSES=ZC({"","NONE","PENDING_CONFIRMATION","AWAITING_DELTA_SETTLEMENT","AWAITING_SETTLEMENT","ENTRY_INVENTORY_RECONCILIATION_REQUIRED","POST_FAILED",Qw,"CROSSED_AT_MAX_TICK_WAIT"});PARTIAL_UNWIND_RESIDUAL_STATUSES=ZC({"PARTIAL_UNWIND_REMAINING","PARTIAL_SALVAGE_REMAINING","PARTIAL_REPRICED_UNWIND_REMAINING","PARTIAL_PASSIVE_UNWIND_REMAINING"});SETTLEMENT_RECEIVABLE_STATUSES=ZC({QZ,"AWAITING_REDEMPTION"});UNRESOLVED_RECONCILIATION_STATUSES=GLOBAL_HALT_STATUSES;ENTRY_UNEXECUTED_PROOF_AGE_S=60.;UNWIND_UNKNOWN_PROOF_AGE_S=30.;REDEMPTION_POLL_INTERVAL_S=15.
+DEFAULT_TICKET_NOTIONAL=RISK_CONFIG["ticket_notional"];DEFAULT_MAX_TRADES_PER_MARKET=2;DEFAULT_MAX_TRADES_PER_HOUR=6;HARD_PORTFOLIO_EXPOSURE_CEILING=5e2;MAX_PORTFOLIO_EXPOSURE_USD=5e2;MIN_LOT_SIZE_USD=12.;DEFAULT_MAX_CONCURRENT_POSITIONS=RISK_CONFIG[QF];PROFIT_THETA=.14;MIN_DISTANCE_PCT=.1;MAX_TTE_SECONDS=2700.;MIN_TTE_SECONDS=90.;MAX_PRICE_CEILING=.86;MIN_PRICE_FLOOR=.55;MAX_ALLOWED_SPREAD=.03;ALLOWED_ASSETS={"BTC","ETH"};CIRCUIT_BREAKER_EQUITY_FLOOR=RISK_CONFIG["min_equity_floor"];DYNAMIC_BANKROLL_PCT=RISK_CONFIG["dynamic_risk_pct"];SL_POLICY="SPOT_DELTA_PASSIVE";SPOT_DELTA_K=1.15;MAX_ADVERSE_SPOT_MOVE_PCT=ZD(os.getenv("POLYMARKET_MAX_ADVERSE_SPOT_MOVE_PCT","0.0040"));TTE_CANCEL_WINDOW=15.;KELLY_FRACTION=.5;MAX_NOTIONAL_CAP_PCT=.25;MAX_ABSOLUTE_TICKET_USD=2e2;PASSIVE_UNWIND_TIMEOUT=15.;GLOBAL_HALT_STATUSES=ZC({Q5,"EXIT_POST_OUTCOME_UNKNOWN","UNWIND_EXECUTION_OUTCOME_UNKNOWN","UNWIND_RECONCILIATION_REQUIRED",SW,Qj,"RECONCILIATION_HOLD_INCOMPLETE_SCHEMA","UNRESOLVED_BALANCE_DISCREPANCY","TERMINAL_UNWIND_FAILED_SUPERVISED","ENTRY_ONCHAIN_REVERTED",Qk});MARKET_SCOPED_ENTRY_HALT_STATUSES=ZC({Q5,"ENTRY_ONCHAIN_REVERTED"});PIPELINE_GLOBAL_HALT_STATUSES=GLOBAL_HALT_STATUSES-MARKET_SCOPED_ENTRY_HALT_STATUSES;MAKER_EXIT_POSTABLE_STATUSES=ZC({"","NONE","PENDING_CONFIRMATION","AWAITING_DELTA_SETTLEMENT","AWAITING_SETTLEMENT","ENTRY_INVENTORY_RECONCILIATION_REQUIRED","POST_FAILED",Qx,"CROSSED_AT_MAX_TICK_WAIT"});PARTIAL_UNWIND_RESIDUAL_STATUSES=ZC({"PARTIAL_UNWIND_REMAINING","PARTIAL_SALVAGE_REMAINING","PARTIAL_REPRICED_UNWIND_REMAINING","PARTIAL_PASSIVE_UNWIND_REMAINING"});SETTLEMENT_RECEIVABLE_STATUSES=ZC({Qb,"AWAITING_REDEMPTION"});UNRESOLVED_RECONCILIATION_STATUSES=GLOBAL_HALT_STATUSES;ENTRY_UNEXECUTED_PROOF_AGE_S=60.;UNWIND_UNKNOWN_PROOF_AGE_S=30.;REDEMPTION_POLL_INTERVAL_S=15.
 def position_requires_global_halt(pos):return(pos.get(S0)in PIPELINE_GLOBAL_HALT_STATUSES or pos.get("status")in PIPELINE_GLOBAL_HALT_STATUSES)
 def position_requires_lifecycle_resolution(pos):return(pos.get(S0)in GLOBAL_HALT_STATUSES or pos.get("status")in GLOBAL_HALT_STATUSES)
 def position_may_post_new_maker_exit(pos):
  if position_requires_lifecycle_resolution(pos):return False
- if pos.get(SD)or pos.get(ST):return False
- if pos.get("status")in SETTLEMENT_RECEIVABLE_STATUSES or pos.get("status")in{QH,"FAILED"}:return False
+ if pos.get(SD)or pos.get(SU):return False
+ if pos.get("status")in SETTLEMENT_RECEIVABLE_STATUSES or pos.get("status")in{Q5,"FAILED"}:return False
  if pos.get(SC)or pos.get(Q0)=="DETERMINISTIC_TERMINAL_HOLD_FINAL"or pos.get(S0)=="SUB_MINIMUM_LOT_SUPERVISED_HOLD":return False
  return ZS(pos.get(S0)or"")in MAKER_EXIT_POSTABLE_STATUSES
 def position_is_settlement_receivable(pos):return pos.get("status")in SETTLEMENT_RECEIVABLE_STATUSES
@@ -848,9 +848,9 @@ def compute_correlated_truncated_kelly_size(live_equity=.0,entry_px=.0,p_win=.0,
  j=ZW(ZD(default_sizing_pct),j);i=ZV(.8,ZW(1.3,ZD(kelly_multiplier)));h=ZW(ZD(default_sizing_pct)*1.15,j*i);a=1.
  if active_positions:
   for p in ZG(active_positions.values()):
-   f=ZS(p.get("status")or"FILLED");g=ZD(p.get(S2)or.0)
+   f=ZS(p.get("status")or"FILLED");g=ZD(p.get(S1)or.0)
    if f in("OPEN","FILLED","PENDING_CONFIRMATION","RESTING","EXIT_RESTING")or g>.0:
-    e=ZD(p.get(SF)or.0);d=ZS(p.get(Sa)or"").upper()
+    e=ZD(p.get(SF)or.0);d=ZS(p.get(SR)or"").upper()
     if cand_expiry_ts>0 and e>0 and ZX(e-cand_expiry_ts)<=9e2 and d:
      if d==cand_direction.upper():a=ZW(a,ZE(1./(1.+.85),4))
      else:return.0
@@ -866,12 +866,12 @@ def get_equity_tier_limits(total_equity,high_water_mark_equity=None,previous_tie
  k=ZD(total_equity)if(total_equity is not None and math.isfinite(ZD(total_equity)))else.0;l=(ZD(high_water_mark_equity)if(high_water_mark_equity is not None and math.isfinite(ZD(high_water_mark_equity))and ZD(high_water_mark_equity)>.0)else k)
  if l<k:l=k
  j=ZD(RISK_CONFIG.get("seed_survival_equity_threshold",88.));h=j+3. if previous_tier=="SEED_SURVIVAL"else j
- if k<h:f="SEED_SURVIVAL";b=ZD(RISK_CONFIG.get("dynamic_risk_pct",.1568));a=ZT(RISK_CONFIG.get("seed_survival_max_concurrent",1));g=ZD(RISK_CONFIG.get("max_exposure",24.));c=ZE(ZV(ZW(g,k*.82)if k>0 else g,k*.3),2);e=ZD(RISK_CONFIG.get("max_daily_loss",22.));d=ZD(RISK_CONFIG.get("seed_survival_floor_usd",48.));return{"tier":f,QL:b,QE:a,"max_slots":a,"max_exposure":c,"max_daily_loss":e,"min_equity_floor":d}
- if previous_tier in("SEED_SURVIVAL","SEED_RAMP")and k<108.:i=1 if k<98. else 2;return{"tier":"SEED_RAMP",QL:ZD(RISK_CONFIG.get("dynamic_risk_pct",.18)),QE:i,"max_slots":i,"max_exposure":ZE(ZV(30.,k*.38),2),"max_daily_loss":ZE(ZV(22.,k*.26),2),"min_equity_floor":ZE(ZV(54.,ZW(65.,l*.64)),2)}
+ if k<h:f="SEED_SURVIVAL";b=ZD(RISK_CONFIG.get("dynamic_risk_pct",.1568));a=ZT(RISK_CONFIG.get("seed_survival_max_concurrent",1));g=ZD(RISK_CONFIG.get("max_exposure",24.));c=ZE(ZV(ZW(g,k*.82)if k>0 else g,k*.3),2);e=ZD(RISK_CONFIG.get("max_daily_loss",22.));d=ZD(RISK_CONFIG.get("seed_survival_floor_usd",48.));return{"tier":f,QL:b,QF:a,"max_slots":a,"max_exposure":c,"max_daily_loss":e,"min_equity_floor":d}
+ if previous_tier in("SEED_SURVIVAL","SEED_RAMP")and k<108.:i=1 if k<98. else 2;return{"tier":"SEED_RAMP",QL:ZD(RISK_CONFIG.get("dynamic_risk_pct",.18)),QF:i,"max_slots":i,"max_exposure":ZE(ZV(30.,k*.38),2),"max_daily_loss":ZE(ZV(22.,k*.26),2),"min_equity_floor":ZE(ZV(54.,ZW(65.,l*.64)),2)}
  if k<140.:f="RECOVERY";b=.22;a=2;c=ZE(ZV(45.,k*.55),2)
  elif k<3e2:f="GROWTH";b=.26;a=3;c=ZE(ZW(350.,k*.75),2)
  else:f="SCALE";b=.28;a=3;c=ZE(ZW(5e2,k*.85),2)
- e=ZE(ZV(25.,k*.3),2);d=ZE(ZV(65.,l*.68),2);return{"tier":f,QL:b,QE:a,"max_slots":a,"max_exposure":c,"max_daily_loss":e,"min_equity_floor":d}
+ e=ZE(ZV(25.,k*.3),2);d=ZE(ZV(65.,l*.68),2);return{"tier":f,QL:b,QF:a,"max_slots":a,"max_exposure":c,"max_daily_loss":e,"min_equity_floor":d}
 class StatePersistenceError(Z8):pass
 class EmergencyRiskController:
  def __init__(a,max_consecutive_losses=3,max_daily_loss_usd=None,max_daily_loss_pct=.18,min_equity_floor_usd=CIRCUIT_BREAKER_EQUITY_FLOOR):a.max_consecutive_losses=max_consecutive_losses;a.max_daily_loss_usd=max_daily_loss_usd if max_daily_loss_usd is not None else ZD(RISK_CONFIG["max_daily_loss"]);a.max_daily_loss_pct=max_daily_loss_pct;a.min_equity_floor_usd=min_equity_floor_usd;a.consecutive_losses=0;a.daily_realized_loss=.0;a.last_loss_date_utc=datetime.now(timezone.utc).strftime("%Y-%m-%d");a.halted=False;a.halt_reason="";a.kill_file=DATA_DIR/"KILL_SWITCH";a._halt_alerted=False;a.last_checked_equity=None;a._harvester_ref=None
@@ -929,7 +929,7 @@ class EmergencyRiskController:
     if e is not None:
      try:
       from src.polymarket_research.riskless_protocol_v2_expansion import compute_reconciled_concentration_nav_usd as b
-      if(Z1(e,S5,None)is not None or Z1(e,SH,None)or Z1(e,S3,None)):a.append(b(e))
+      if(Z1(e,S6,None)is not None or Z1(e,SG,None)or Z1(e,S3,None)):a.append(b(e))
      except Z5:return True
     if not a:return True
     if ZW(a)<f-1e-6:return True
@@ -950,7 +950,7 @@ class PolymarketLiveHarvester:
   a.reset_risk=reset_risk;a.risk_config=ZF(RISK_CONFIG)
   try:
    b=GLOBAL_GOVERNANCE_MANAGER.snapshot
-   if Z0(b,ZF)and Z0(b.get(QY),ZF):a.risk_config.update(b[QY])
+   if Z0(b,ZF)and Z0(b.get(Qa),ZF):a.risk_config.update(b[Qa])
   except Z5:pass
   a._shutdown_requested=False;a._shutdown_status=None;a.allowed_assets=set(allowed_assets)if allowed_assets is not None else set(ALLOWED_ASSETS);c=ZD(max_exposure if max_exposure is not None else ZD(a.risk_config.get("max_exposure",MAX_PORTFOLIO_EXPOSURE_USD)));h=allow_cli_exposure or(os.getenv("POLYMARKET_ALLOW_EXTENDED_EXPOSURE","0")=="1")
   if c>HARD_PORTFOLIO_EXPOSURE_CEILING and not h:logger.warning(f"[RISK CEILING] Requested max_exposure (${c:.2f}) exceeds immutable hard ceiling (${HARD_PORTFOLIO_EXPOSURE_CEILING:.2f}). Clamped to ${HARD_PORTFOLIO_EXPOSURE_CEILING:.2f}.");a.max_exposure=HARD_PORTFOLIO_EXPOSURE_CEILING
@@ -980,10 +980,10 @@ class PolymarketLiveHarvester:
   if ZU(a.closed_positions)>500:a._archive_and_bound_closed_positions(500)
  def _should_decouple_riskless_halt(self):return ZI(self._is_riskless_only_mode()and GLOBAL_GOVERNANCE_MANAGER.snapshot.get("risk_controller",{}).get("decouple_riskless_boxes_from_directional_halt",True))
  def _has_custom_get_market_book(self):
-  a=Z1(self,QT,None)
+  a=Z1(self,QU,None)
   if a is None:return False
-  if"get_market_book"in Z1(a,SZ,{}):return True
-  if Z0(a,PolymarketLiveExecutor):return Z1(type(a),Sv,None)is not _ORIG_EXECUTOR_GET_MARKET_BOOK
+  if"get_market_book"in Z1(a,Sb,{}):return True
+  if Z0(a,PolymarketLiveExecutor):return Z1(type(a),Sw,None)is not _ORIG_EXECUTOR_GET_MARKET_BOOK
   return False
  def _record_seen_d1_emit_id(self,emit_id,max_entries=4096):
   if not emit_id:return
@@ -1000,12 +1000,12 @@ class PolymarketLiveHarvester:
   except Z5:pass
   return self._malloc_trim_only()
  def _evict_stale_caches(f,now_ts=None):
-  E=ZD(now_ts if now_ts is not None else time.time());b={"evicted":0};O=Z1(f,SH,None)or{};K=Z1(f,S3,None)or{};e=set();c=set()
+  E=ZD(now_ts if now_ts is not None else time.time());b={"evicted":0};O=Z1(f,SG,None)or{};K=Z1(f,S3,None)or{};e=set();c=set()
   for I in(O,K):
    if not Z0(I,ZF):continue
    for ab in I.values():
     if not Z0(ab,ZF):continue
-    for at in(S6,QP,"leg_b_market_id"):
+    for at in(S5,QQ,"leg_b_market_id"):
      an=ab.get(at)
      if an:e.add(ZS(an))
     for au in(S9,"leg_a_token_id","leg_b_token_id","partner_token_id"):
@@ -1060,7 +1060,7 @@ class PolymarketLiveHarvester:
     except Z5:pass
   M={f"{m}_UP"for m in e}|{f"{m}_DOWN"for m in e};b["evicted"]+=a(f.__dict__.get("market_condition_ids"),2048,e);b["evicted"]+=a(f.__dict__.get("market_tokens_cache"),4096,M);w=f.__dict__.get("traded_market_ids")
   if Z0(w,set)and ZU(w)>500:
-   F={ZS(_cp.get(S6))for _cp in(f.__dict__.get("closed_positions")or[])[-500:]if Z0(_cp,ZF)and _cp.get(S6)};o={m for m in w if ZS(m)in e or ZS(m)in F}
+   F={ZS(_cp.get(S5))for _cp in(f.__dict__.get("closed_positions")or[])[-500:]if Z0(_cp,ZF)and _cp.get(S5)};o={m for m in w if ZS(m)in e or ZS(m)in F}
    if ZU(o)<500:
     for _m in w:
      if ZU(o)>=500:break
@@ -1081,13 +1081,13 @@ class PolymarketLiveHarvester:
    for t in ag.values():
     if Z0(t,ZF):
      for _h in[h for h in ZG(t.keys())if Z0(h,(ZT,ZD))and h<(af-48)]:t.pop(_h,None);b["evicted"]+=1
-  H=f.__dict__.get("_clinched_ws_lock");u=f.__dict__.get(Qe);y=f.__dict__.get("_clinched_ws_by_opp")
+  H=f.__dict__.get("_clinched_ws_lock");u=f.__dict__.get(Qf);y=f.__dict__.get("_clinched_ws_by_opp")
   if Z0(u,ZF):
    def r():
     d=0
     for aq,k in ZG(u.items()):
      if Z0(k,ZF):
-      h=ZD(k.get(Ss)or k.get(SF)or.0)
+      h=ZD(k.get(St)or k.get(SF)or.0)
       if h>.0 and h<(E-60.):u.pop(aq,None);d+=1
     d+=a(u,512,c)
     if Z0(y,ZF):
@@ -1104,7 +1104,7 @@ class PolymarketLiveHarvester:
    for T,G in ZG(j.items()):
     if T not in j:continue
     if Z0(G,ZF):
-     _exp=ZD(G.get(Ss)or G.get(SF)or.0)
+     _exp=ZD(G.get(St)or G.get(SF)or.0)
      if _exp>.0 and _exp<(E-60.):
       for ae in(ZS(T),ZS(G.get("tok_a")or""),ZS(G.get("tok_b")or"")):
        if ae and j.pop(ae,None)is not None:b["evicted"]+=1
@@ -1116,7 +1116,7 @@ class PolymarketLiveHarvester:
      if(ak and ak in c)or(al and al in c):continue
      for ae in(ZS(T),ak,al):
       if ae and j.pop(ae,None)is not None:b["evicted"]+=1
-  b["evicted"]+=a(f.__dict__.get("_v8_ovr_pair_by_mid"),512,e);b["evicted"]+=a(f.__dict__.get("_two_leg_box_ws_by_tok"),128,c);b["evicted"]+=a(f.__dict__.get("_two_leg_box_ws_cd"),512);b["evicted"]+=a(f.__dict__.get("_c1_merge_attempt_ts"),512,e);b["evicted"]+=a(f.__dict__.get("_c1_merge_fail_count"),512,e);ad=f.__dict__.get(QT)
+  b["evicted"]+=a(f.__dict__.get("_v8_ovr_pair_by_mid"),512,e);b["evicted"]+=a(f.__dict__.get("_two_leg_box_ws_by_tok"),128,c);b["evicted"]+=a(f.__dict__.get("_two_leg_box_ws_cd"),512);b["evicted"]+=a(f.__dict__.get("_c1_merge_attempt_ts"),512,e);b["evicted"]+=a(f.__dict__.get("_c1_merge_fail_count"),512,e);ad=f.__dict__.get(QU)
   if ad is not None:
    ai=Z1(ad,"order_ladder_cache",None)
    if ai is not None and Z2(ai,"prune_expired"):
@@ -1133,7 +1133,7 @@ class PolymarketLiveHarvester:
    am=Z1(ad,"client",None)
    if am is not None:
     for X in("_ClobClient__tick_sizes","_ClobClient__tick_size_timestamps","_ClobClient__neg_risk","_ClobClient__fee_rates","_ClobClient__token_condition_map","_ClobClient__fee_infos"):b["evicted"]+=a(Z1(am,X,None),2048,c)
-  p=f.__dict__.get(SW)
+  p=f.__dict__.get(SX)
   if p is not None:
    N=Z1(p,"_shards",None)or[p]
    for ao in N:
@@ -1164,7 +1164,7 @@ class PolymarketLiveHarvester:
  async def _maybe_run_periodic_memory_maintenance(a,now_ts=None,*,interval_sec=120.,force=False):
   c=ZD(now_ts if now_ts is not None else time.time());e=ZD(a.__dict__.get("_last_mem_maint_ts")or.0)
   if not force and(c-e)<ZV(15.,ZD(interval_sec)):return False
-  a._last_mem_maint_ts=c;a._evict_stale_caches(c);b=ZI(Z1(a,SH,None)or Z1(a,S3,None)or Z1(a,Qe,None));d=ZD(a.__dict__.get("_last_full_gc_ts")or.0)
+  a._last_mem_maint_ts=c;a._evict_stale_caches(c);b=ZI(Z1(a,SG,None)or Z1(a,S3,None)or Z1(a,Qf,None));d=ZD(a.__dict__.get("_last_full_gc_ts")or.0)
   if(not b)or(c-d>=3e2):a._last_full_gc_ts=c;await asyncio.to_thread(a._release_unused_heap_memory)
   else:
    try:import gc as _gc;_gc.collect(0)
@@ -1234,7 +1234,7 @@ class PolymarketLiveHarvester:
  def _register_shadow_phase3a_maker_in(n,shock,target_token,first_ask,first_bid,max_allowed_price,raw_asks,reject_reason,is_subhourly,dist_pct,tte):
   try:
    if first_ask<=.0 or first_bid<.5 or tte<35.:return
-   p=ZS(shock.get(S6)or"")
+   p=ZS(shock.get(S5)or"")
    if not p:return
    a=Z1(n,"_shadow_maker_orders",None)
    if a is None:n._shadow_maker_orders={};a=n._shadow_maker_orders
@@ -1242,7 +1242,7 @@ class PolymarketLiveHarvester:
    if q in a:return
    b=ZE(ZW(max_allowed_price,first_ask-.01),2)
    if b<.54:return
-   from src.polymarket_research.market_math_and_ticks import account_maker_rebate_tier_rate as f;k=ZD((shock.get("fee_metadata")or{}).get("fee_rate_market",.01)or.01);o=f()*k;d=ZE(b-o*b*(1.-b),5);c=ZY(s*t for s,t in(raw_asks or[])if s<=max_allowed_price);e=16.5 if c>=16.5 else(12. if c>=12. else.0);g=ZE((max_allowed_price-first_ask)*1e2,2);j=time.time();i=ZD(os.environ.get("PM_SHADOW_MAKER_TTL_SEC","3.5"));m=ZD((shock.get(QF)if is_subhourly else(shock.get("finalized_1h_open")or shock.get(QF)))or.0);l=ZD(shock.get(Ss)or shock.get(SF)or(j+tte));h=ZS(shock.get("asset")or"BTC").upper();r={"event_type":"SHADOW_PHASE3A_MAKER_IN_REGISTERED","logged_at_utc":datetime.now(timezone.utc).isoformat(),S6:p,"title":shock.get("title"),"asset":h,"horizon":"15m"if is_subhourly else"1h",Sa:target_token,"reject_reason":reject_reason,"first_ask":ZE(first_ask,4),"first_bid":ZE(first_bid,4),"max_allowed_price":ZE(max_allowed_price,4),"shadow_maker_px":b,"shadow_maker_eff_cost":d,"idea1_depth_at_max_usd":ZE(c,2),"idea1_snapped_rung_usd":e,"idea5_headroom_cents":g,"entry_dist_pct":ZE(dist_pct,4),"tte_sec":ZE(tte,1),"placed_ts":j,"ttl_sec":i,"ttl_expires_ts":j+i,Ss:l,"open_spot":m,"status":"RESTING"};a[q]=r;n._append_shadow_phase3_4_event(r);logger.info(f"[SHADOW PHASE 3A] Registered virtual Maker-In {h} {target_token} @ ${b:.2f} (eff=${d:.4f}, TTL={i:.1f}s, reason={reject_reason}, snapped_rung=${e:.2f})")
+   from src.polymarket_research.market_math_and_ticks import account_maker_rebate_tier_rate as f;k=ZD((shock.get("fee_metadata")or{}).get("fee_rate_market",.01)or.01);o=f()*k;d=ZE(b-o*b*(1.-b),5);c=ZY(s*t for s,t in(raw_asks or[])if s<=max_allowed_price);e=16.5 if c>=16.5 else(12. if c>=12. else.0);g=ZE((max_allowed_price-first_ask)*1e2,2);j=time.time();i=ZD(os.environ.get("PM_SHADOW_MAKER_TTL_SEC","3.5"));m=ZD((shock.get(QG)if is_subhourly else(shock.get("finalized_1h_open")or shock.get(QG)))or.0);l=ZD(shock.get(St)or shock.get(SF)or(j+tte));h=ZS(shock.get("asset")or"BTC").upper();r={"event_type":"SHADOW_PHASE3A_MAKER_IN_REGISTERED","logged_at_utc":datetime.now(timezone.utc).isoformat(),S5:p,"title":shock.get("title"),"asset":h,"horizon":"15m"if is_subhourly else"1h",SR:target_token,"reject_reason":reject_reason,"first_ask":ZE(first_ask,4),"first_bid":ZE(first_bid,4),"max_allowed_price":ZE(max_allowed_price,4),"shadow_maker_px":b,"shadow_maker_eff_cost":d,"idea1_depth_at_max_usd":ZE(c,2),"idea1_snapped_rung_usd":e,"idea5_headroom_cents":g,"entry_dist_pct":ZE(dist_pct,4),"tte_sec":ZE(tte,1),"placed_ts":j,"ttl_sec":i,"ttl_expires_ts":j+i,St:l,"open_spot":m,"status":"RESTING"};a[q]=r;n._append_shadow_phase3_4_event(r);logger.info(f"[SHADOW PHASE 3A] Registered virtual Maker-In {h} {target_token} @ ${b:.2f} (eff=${d:.4f}, TTL={i:.1f}s, reason={reject_reason}, snapped_rung=${e:.2f})")
   except Z5:pass
  @ZO
  def _ws_snap_fully_filled(snap_o,expected_sh=.0):
@@ -1251,22 +1251,22 @@ class PolymarketLiveHarvester:
  async def _reconcile_maker_entry_fill(b,maker_oid,token_id,ws_filled,posted_sh,fallback_px,pre_bal=None,*,allow_ws_fast_fill=False,use_fast_cancel=None):
   g=(ZI(GLOBAL_GOVERNANCE_MANAGER.snapshot.get(SE,{}).get("enable_fast_1rtt_cancel",True))if use_fast_cancel is None else ZI(use_fast_cancel))
   def l():
-   if(g and Z2(b.executor,"cancel_order_fast")and"cancel_order"not in Z1(b.executor,SZ,{})):
+   if(g and Z2(b.executor,"cancel_order_fast")and"cancel_order"not in Z1(b.executor,Sb,{})):
     try:return b.executor.cancel_order_fast(maker_oid,token_id=token_id,pre_token_balance=pre_bal)
     except Z7:return b.executor.cancel_order_fast(maker_oid)
    try:return b.executor.cancel_order(maker_oid,token_id=token_id,pre_token_balance=pre_bal)
    except Z7:return b.executor.cancel_order(maker_oid)
   if ws_filled:a={"is_canceled":False,"outcome":"FILLED"}
-  elif(g and inspect.iscoroutinefunction(Z1(b.executor,"cancel_order_fast_async",None))and"cancel_order"not in Z1(b.executor,SZ,{})and"cancel_order_fast"not in Z1(b.executor,SZ,{})):a=await b.executor.cancel_order_fast_async(maker_oid,token_id=token_id,pre_token_balance=pre_bal,ws_confirm_timeout_sec=.035,defer_unconfirmed_proof=True)
+  elif(g and inspect.iscoroutinefunction(Z1(b.executor,"cancel_order_fast_async",None))and"cancel_order"not in Z1(b.executor,Sb,{})and"cancel_order_fast"not in Z1(b.executor,Sb,{})):a=await b.executor.cancel_order_fast_async(maker_oid,token_id=token_id,pre_token_balance=pre_bal,ws_confirm_timeout_sec=.035,defer_unconfirmed_proof=True)
   else:a=await asyncio.to_thread(l)
   f=Z1(b.executor,"_user_ws_cache",None);j=ZI(f is not None and Z2(f,"is_healthy")and f.is_healthy());d=f.get_order_snapshot(maker_oid,max_age_sec=10.)if(f is not None and Z2(f,"get_order_snapshot"))else None;e=ZD((d or{}).get("size_matched")or.0)if Z0(d,ZF)else.0
-  if(not b.dry_run and ws_filled and allow_ws_fast_fill and j and Z0(d,ZF)and e>=ZV(.01,ZD(posted_sh or.0)-1e-4)and"get_order_fill_summary"not in Z1(b.executor,SZ,{})and Z1(Z1(b.executor,"client",None),SN,None)is None):
+  if(not b.dry_run and ws_filled and allow_ws_fast_fill and j and Z0(d,ZF)and e>=ZV(.01,ZD(posted_sh or.0)-1e-4)and"get_order_fill_summary"not in Z1(b.executor,Sb,{})and Z1(Z1(b.executor,"client",None),SN,None)is None):
    m=ZD(d.get("avg_fill_price")or d.get("price")or fallback_px)
-   if _STAGE_B_MARKOUT_SAMPLER is not None and e>.01 and m>.0 and Z2(b.executor,Sv):
-    try:o=next((ZS(v.get("sleeve")or v.get(SA)or"")for v in(b.pending_entry_intents or{}).values()if Z0(v,ZF)and ZS(v.get(Sf)or v.get(Sl)or"")==ZS(maker_oid)),"")or"MAKER_ENTRY";i=Z1(b,SW,None);n=(lambda _t:(i.get_book(ZS(_t),max_age_sec=5.)if i is not None else None)or b.executor.get_market_book(ZS(_t)));_STAGE_B_MARKOUT_SAMPLER.schedule_maker_fill(order_id=ZS(maker_oid),token_id=ZS(token_id),sleeve=o,side="BUY",fill_px=m,shares=e,book_lookup_fn=n)
+   if _STAGE_B_MARKOUT_SAMPLER is not None and e>.01 and m>.0 and Z2(b.executor,Sw):
+    try:o=next((ZS(v.get("sleeve")or v.get(SB)or"")for v in(b.pending_entry_intents or{}).values()if Z0(v,ZF)and ZS(v.get(Sh)or v.get(Sm)or"")==ZS(maker_oid)),"")or"MAKER_ENTRY";i=Z1(b,SX,None);n=(lambda _t:(i.get_book(ZS(_t),max_age_sec=5.)if i is not None else None)or b.executor.get_market_book(ZS(_t)));_STAGE_B_MARKOUT_SAMPLER.schedule_maker_fill(order_id=ZS(maker_oid),token_id=ZS(token_id),sleeve=o,side="BUY",fill_px=m,shares=e,book_lookup_fn=n)
     except Z5:pass
-   return a,{Sl:maker_oid,"matched":e,"avg_price":m,"cash":ZE(e*m,6),"fee":.0,"terminal":True,"resting":False,"source":"USER_WS_FAST_FILL"},e,m
-  if(not b.dry_run and not ws_filled and j and Z0(d,ZF)and e<=.0 and ZS(d.get("status")or"").upper()in("CANCELED","CANCELLED")and ZI((a or{}).get("is_canceled"))and not ZI((a or{}).get("read_replica_stale_live"))and ZD((a or{}).get("matched")or.0)<=.0 and"get_order_fill_summary"not in Z1(b.executor,SZ,{})and Z1(Z1(b.executor,"client",None),SN,None)is None):return(a,{Sl:maker_oid,"matched":.0,"avg_price":.0,"cash":.0,"fee":.0,"terminal":True,"resting":False,"source":"USER_WS_FAST_CANCEL"},.0,fallback_px)
+   return a,{Sm:maker_oid,"matched":e,"avg_price":m,"cash":ZE(e*m,6),"fee":.0,"terminal":True,"resting":False,"source":"USER_WS_FAST_FILL"},e,m
+  if(not b.dry_run and not ws_filled and j and Z0(d,ZF)and e<=.0 and ZS(d.get("status")or"").upper()in("CANCELED","CANCELLED")and ZI((a or{}).get("is_canceled"))and not ZI((a or{}).get("read_replica_stale_live"))and ZD((a or{}).get("matched")or.0)<=.0 and"get_order_fill_summary"not in Z1(b.executor,Sb,{})and Z1(Z1(b.executor,"client",None),SN,None)is None):return(a,{Sm:maker_oid,"matched":.0,"avg_price":.0,"cash":.0,"fee":.0,"terminal":True,"resting":False,"source":"USER_WS_FAST_CANCEL"},.0,fallback_px)
   c=await asyncio.to_thread(b.executor.get_order_fill_summary,maker_oid,token_id)
   if ws_filled and(c is None or ZI(c.get("resting"))or ZD((c or{}).get("matched")or.0)<.01):a=await asyncio.to_thread(l);c=await asyncio.to_thread(b.executor.get_order_fill_summary,maker_oid,token_id)
   u=ZS((a or{}).get("outcome")or"");r=ZV(e,ZD(posted_sh or.0)if(ws_filled or u=="FILLED")else ZD((a or{}).get("matched")or.0));k=ZI(not b.dry_run and not ws_filled and(ZI((a or{}).get("read_replica_stale_live"))or ZI((c or{}).get("resting"))))
@@ -1275,8 +1275,8 @@ class PolymarketLiveHarvester:
    if not q:break
    await asyncio.sleep(.15);c=await asyncio.to_thread(b.executor.get_order_fill_summary,maker_oid,token_id)
   t=ZD((c or{}).get("matched")or.0);h=ZV(t,e,ZD((a or{}).get("matched")or.0),ZD(posted_sh or.0)if(ws_filled and t>.0)else.0);s=ZD((c or{}).get("cash")or.0);p=ZD((c or{}).get("avg_price")or(ZE(s/t,6)if(s>.0 and t>.0)else.0)or(c or{}).get("limit_price")or fallback_px)
-  if not b.dry_run and _STAGE_B_MARKOUT_SAMPLER is not None and h>.01 and p>.0 and Z2(b.executor,Sv):
-   try:o=next((ZS(v.get("sleeve")or v.get(SA)or"")for v in(b.pending_entry_intents or{}).values()if Z0(v,ZF)and ZS(v.get(Sf)or v.get(Sl)or"")==ZS(maker_oid)),"")or"MAKER_ENTRY";i=Z1(b,SW,None);n=(lambda _t:(i.get_book(ZS(_t),max_age_sec=5.)if i is not None else None)or b.executor.get_market_book(ZS(_t)));_STAGE_B_MARKOUT_SAMPLER.schedule_maker_fill(order_id=ZS(maker_oid),token_id=ZS(token_id),sleeve=o,side="BUY",fill_px=p,shares=h,book_lookup_fn=n)
+  if not b.dry_run and _STAGE_B_MARKOUT_SAMPLER is not None and h>.01 and p>.0 and Z2(b.executor,Sw):
+   try:o=next((ZS(v.get("sleeve")or v.get(SB)or"")for v in(b.pending_entry_intents or{}).values()if Z0(v,ZF)and ZS(v.get(Sh)or v.get(Sm)or"")==ZS(maker_oid)),"")or"MAKER_ENTRY";i=Z1(b,SX,None);n=(lambda _t:(i.get_book(ZS(_t),max_age_sec=5.)if i is not None else None)or b.executor.get_market_book(ZS(_t)));_STAGE_B_MARKOUT_SAMPLER.schedule_maker_fill(order_id=ZS(maker_oid),token_id=ZS(token_id),sleeve=o,side="BUY",fill_px=p,shares=h,book_lookup_fn=n)
    except Z5:pass
   return a,c,h,p
  _attempt_live_phase3a_maker_rescue=_bind_hv_method(_hv__attempt_live_phase3a_maker_rescue,'_attempt_live_phase3a_maker_rescue')
@@ -1286,7 +1286,7 @@ class PolymarketLiveHarvester:
  def _update_shadow_phase4_monotonicity_scanner(self,shock,asset_str,is_subhourly,is_1h,tte,open_spot):from src.polymarket_research.riskless_protocol_v2_expansion import update_shadow_phase4_monotonicity_scanner_impl as a;a(self,shock,asset_str,is_subhourly,is_1h,tte,open_spot,eval_basis_fn=evaluate_cross_oracle_basis_box_ev,h_logger=logger)
  def _step_shadow_phase3_4_tracker(self,now_ts):from src.polymarket_research.riskless_protocol_v2_expansion import step_shadow_phase3_4_tracker_impl as a;a(self,now_ts,read_fast_tick_fn=read_fast_tick,h_logger=logger)
  def _get_verified_shm_book(self,pos):
-  o=ZS(pos.get("asset")or"BTC").upper();c=ZS(pos.get(S6)or"");e=ZS(pos.get(S9)or"");h=ZS(pos.get(Sa)or"UP").upper()
+  o=ZS(pos.get("asset")or"BTC").upper();c=ZS(pos.get(S5)or"");e=ZS(pos.get(S9)or"");h=ZS(pos.get(SR)or"UP").upper()
   if not c or not e:return None
   d=os.environ.get("PM_FAST_TICK_DIR")
   if not d:
@@ -1297,7 +1297,7 @@ class PolymarketLiveHarvester:
   try:
    q=_json_loads(g.read_bytes());b=q.get("markets",{}).get(c)if Z0(q.get("markets"),ZF)else q
    if not Z0(b,ZF):return None
-   if ZS(b.get(S6)or"")!=c:return None
+   if ZS(b.get(S5)or"")!=c:return None
    r=ZD(b.get("timestamp_unix")or b.get("ts")or.0);l=time.time()-r
    if r<=.0 or l>1.5 or l<-2.:return None
    a=b.get(h)or{}
@@ -1315,14 +1315,14 @@ class PolymarketLiveHarvester:
   if b:
    l=await asyncio.to_thread(f.executor.cancel_order,ZS(b));g=ZI((l or{}).get("is_canceled"));c=await asyncio.to_thread(f.executor.get_order_fill_summary,ZS(b),e)
    if g and Z0(c,ZF)and c.get("resting",False):await asyncio.sleep(.25);c=await asyncio.to_thread(f.executor.get_order_fill_summary,ZS(b),e)
-   if c is None:logger.warning(f"[QUEUE JUMP ABORT] No fill summary for {b} after cancel; retaining reservation.");pos[S0]=SV;pos[Sg]=ZS(b);await asyncio.to_thread(f.save_state);return False
+   if c is None:logger.warning(f"[QUEUE JUMP ABORT] No fill summary for {b} after cancel; retaining reservation.");pos[S0]=SW;pos[Si]=ZS(b);await asyncio.to_thread(f.save_state);return False
    i=ZD(c.get("matched",.0)or.0);f._record_order_summary(pos,c,ZD(pos.get(S4,.99)or.99),taker=False)
-   if ZD(pos.get(S2,.0)or.0)<=.02:f._close_position(tid,pos,ExecutionStatus.FILLED,Sp,won=True);return True
+   if ZD(pos.get(S1,.0)or.0)<=.02:f._close_position(tid,pos,ExecutionStatus.FILLED,Sq,won=True);return True
    if c.get("resting",False)or not g or not c.get("terminal",False):
-    if not c.get("resting",False)or g:pos[S0]=SV;pos[Sg]=ZS(b)
+    if not c.get("resting",False)or g:pos[S0]=SW;pos[Si]=ZS(b)
     logger.warning(f"[QUEUE JUMP ABORT] {b} not terminally canceled; retaining reservation.");await asyncio.to_thread(f.save_state);return False
    f.executor.release_inventory(reservation_id=ZS(b));pos[S8]=None
-  d=ZD(Decimal(ZS(pos.get(S2,pos.get(SB,.0))or.0)).quantize(Decimal("0.01"),rounding=ROUND_FLOOR))
+  d=ZD(Decimal(ZS(pos.get(S1,pos.get(SA,.0))or.0)).quantize(Decimal("0.01"),rounding=ROUND_FLOOR))
   if d<.01:return False
   h=d;a=None
   if collapse_tranches:pos.pop("exit_tranches",None)
@@ -1341,7 +1341,7 @@ class PolymarketLiveHarvester:
   if h<5. and not f.dry_run and ZS(e).isdigit()and ZU(ZS(e))>=20:pos[S0]="SUB_MINIMUM_LOT_SUPERVISED_HOLD";pos[Q0]=SJ;await asyncio.to_thread(f.save_state);return False
   pos[S4]=ZE(ZD(new_price),4);k=await asyncio.to_thread(f.executor.post_maker_exit_order,token_id=e,price=pos[S4],size=h,side="SELL");n=f._apply_exit_post_result(pos,k,h)
   if a is not None and n:a["status"]="POSTED"
-  elif a is not None and(k or{}).get(Q4):a["status"]="IN_FLIGHT"
+  elif a is not None and(k or{}).get(Q6):a["status"]="IN_FLIGHT"
   await asyncio.to_thread(f.save_state);return n
  def _prewarm_hourly_opens(h):
   a=DATA_DIR/"live_shock_triggers.jsonl"
@@ -1353,7 +1353,7 @@ class PolymarketLiveHarvester:
     try:
      c=_json_loads(o);k=ZS(c.get("title","")or"").lower();i=ZS(c.get("horizon","")or c.get("candle_interval","")).lower();n=ZS(c.get("series_slug","")or c.get("slug","")).lower()
      if ZZ(x in i or x in n or x in k for x in("5m","15m","300s","900s")):continue
-     l=c.get("asset");g=c.get("t0_unix");d=c.get("finalized_1h_open")or c.get(QF)
+     l=c.get("asset");g=c.get("t0_unix");d=c.get("finalized_1h_open")or c.get(QG)
      if l in("BTC","ETH","SOL")and g and d and ZD(d)>0:
       m=ZT(ZD(g)//3600);b=h.hourly_candle_opens.setdefault(l,{})
       if m not in b:b[m]=ZD(d)
@@ -1372,7 +1372,7 @@ class PolymarketLiveHarvester:
   while ZU(b)>d:c=ZV(b,key=b.get);b.pop(c,None)
  def _prewarm_market_metadata(j,shock):
   try:
-   a=ZS(shock.get("title","")or"").lower();b=.07;l=shock.get(SM)or shock.get("fee_metadata",{}).get(SM);f=shock.get("fee_metadata",{});g=ZD(f.get("fee_rate_market",b)or b);n=ZD(f.get("fee_exponent",1.)or 1.);m=ZT(ZE(g*10000));d=ZD(shock.get(SF)or shock.get(Ss)or.0)
+   a=ZS(shock.get("title","")or"").lower();b=.07;l=shock.get(SM)or shock.get("fee_metadata",{}).get(SM);f=shock.get("fee_metadata",{});g=ZD(f.get("fee_rate_market",b)or b);n=ZD(f.get("fee_exponent",1.)or 1.);m=ZT(ZE(g*10000));d=ZD(shock.get(SF)or shock.get(St)or.0)
    if d<=.0 and shock.get("seconds_to_expiry"):d=ZD(shock.get("t0_unix")or time.time())+ZD(shock.get("seconds_to_expiry")or.0)
    c=ZS(shock.get("asset")or"").upper()
    if not c:c="BTC"if"btc"in a or"bitcoin"in a else("ETH"if"eth"in a or"ethereum"in a else("SOL"if"sol"in a or"solana"in a else""))
@@ -1387,7 +1387,7 @@ class PolymarketLiveHarvester:
   b=time.monotonic()
   if(b-ZD(Z1(a,"_last_precursor_touch_mono",.0)or.0))<1.5:return
   a._last_precursor_touch_mono=b
-  if not Z1(a,SH,None):
+  if not Z1(a,SG,None):
    try:import gc as _gc_p;_gc_p.collect(0)
    except Z5:pass
   if not a.dry_run and Z2(a.executor,"touch_hot_async_clob_socket"):
@@ -1407,14 +1407,14 @@ class PolymarketLiveHarvester:
    h=Z1(b,"_active_warmed_token_expiries",None)or{};g=time.time();a=[k for k,m in h.items()if m>=g-30.]
    if a and not Z1(b,"_startup_prewarmed_logged",False):b._startup_prewarmed_logged=True;logger.info(f"[HOT-PATH PREWARMED] Proactively pre-warmed CLOB metadata & fee caches for {ZU(a)} active token(s) [version=2, markets-by-token, clob-markets].")
    if a and not c and Z2(b.executor,"prewarm_order_ladder")and not Z1(b.executor,"dry_run",True):b._spawn_ladder_prewarm(a)
-   if Z1(b,S5,None)is not None:b.executor.set_cached_collateral(ZD(b._last_known_collateral))
+   if Z1(b,S6,None)is not None:b.executor.set_cached_collateral(ZD(b._last_known_collateral))
   except Z5:pass
  def _spawn_ladder_prewarm(c,tokens):
   import threading
   if _HOT_DISPATCH_ACTIVE.is_set()or c._is_riskless_only_mode():return
   f=Z1(c,"_ladder_prewarm_thread",None)
   if f is not None and f.is_alive():return
-  a=[ZD(c.ticket_notional)];b=Z1(c,S5,None);h=(12.,16.5,20.,24.,28.,36.)if(b and Z0(b,(ZT,ZD))and b>=45.)else(12.,13.77,16.5)
+  a=[ZD(c.ticket_notional)];b=Z1(c,S6,None);h=(12.,16.5,20.,24.,28.,36.)if(b and Z0(b,(ZT,ZD))and b>=45.)else(12.,13.77,16.5)
   for d in h:
    if all(ZX(d-x)>=.4 for x in a):a.append(d)
   if Z1(c,"dynamic_sizing",False)and b and Z0(b,(ZT,ZD))and b>0:
@@ -1426,7 +1426,7 @@ class PolymarketLiveHarvester:
    try:
     if Z2(os,"sched_setscheduler")and Z2(os,"SCHED_IDLE"):os.sched_setscheduler(0,os.SCHED_IDLE,os.sched_param(0))
    except Z5:pass
-   e=0;u=ZY(ZD(p.get(S7)or.0)for p in Z1(c,SH,{}).values());s=ZD(Z1(Z1(c,"risk_controller",None),"equity_high_water_mark_usd",.0)or.0);w=ZV(ZD(b)+u,s)if(b and Z0(b,(ZT,ZD))and b>0)else ZV(140.,s);m=ZV(48,ZW(160,ZT(math.ceil(ZV(w*.35,ZD(c.ticket_notional or 16.5)*1.35)/.52))+6));o=ZG(range(5,m))
+   e=0;u=ZY(ZD(p.get(S7)or.0)for p in Z1(c,SG,{}).values());s=ZD(Z1(Z1(c,"risk_controller",None),"equity_high_water_mark_usd",.0)or.0);w=ZV(ZD(b)+u,s)if(b and Z0(b,(ZT,ZD))and b>0)else ZV(140.,s);m=ZV(48,ZW(160,ZT(math.ceil(ZV(w*.35,ZD(c.ticket_notional or 16.5)*1.35)/.52))+6));o=ZG(range(5,m))
    for t in tokens:
     if not Z1(c,"dry_run",True):
      x=0
@@ -1456,7 +1456,7 @@ class PolymarketLiveHarvester:
     logger.info(f"[PREWARM LADDER] Pre-signed {e} BUY order(s) across {ZU(tokens)} token(s) (dense_shares=5..{m-1} + tickets={[n for n in a if n>18.]}).")
   l=threading.Thread(target=i,name="ladder-prewarm",daemon=True);c._ladder_prewarm_thread=l;l.start()
  async def _prewarm_next_candle_markets(b):
-  w=("btc-up-or-down-hourly","solana-up-or-down-hourly","eth-up-or-down-hourly","btc-up-or-down-15m","sol-up-or-down-15m","eth-up-or-down-15m");c=(*w,"xrp-up-or-down-15m","btc-up-or-down-5m","eth-up-or-down-5m","sol-up-or-down-5m","xrp-up-or-down-5m");l=("doge-up-or-down-15m","hype-up-or-down-15m","bnb-up-or-down-15m","zec-up-or-down-15m","doge-up-or-down-5m","hype-up-or-down-5m","bnb-up-or-down-5m","zec-up-or-down-5m");A=((*c,*l)if(not b.dry_run or ZI(Z1(b,"prewarm_v3_expansion_slugs",False)))else c);B={ZS(p.get(S9)or"")for p in Z1(b,SH,{}).values()};u=b.__dict__.setdefault("_d1_clean_pre_bal_cache",{});C=0;y=datetime.now(timezone.utc);F=y.strftime("%Y-%m-%dT%H:%M:%SZ");s=("_sync_session"not in Z1(b.executor,SZ,{})and"_sync_session_override"not in Z1(b.executor,SZ,{})and Z2(b.executor,"get_async_client"));v=b.executor.get_async_client()if s else None
+  w=("btc-up-or-down-hourly","solana-up-or-down-hourly","eth-up-or-down-hourly","btc-up-or-down-15m","sol-up-or-down-15m","eth-up-or-down-15m");c=(*w,"xrp-up-or-down-15m","btc-up-or-down-5m","eth-up-or-down-5m","sol-up-or-down-5m","xrp-up-or-down-5m");l=("doge-up-or-down-15m","hype-up-or-down-15m","bnb-up-or-down-15m","zec-up-or-down-15m","doge-up-or-down-5m","hype-up-or-down-5m","bnb-up-or-down-5m","zec-up-or-down-5m");A=((*c,*l)if(not b.dry_run or ZI(Z1(b,"prewarm_v3_expansion_slugs",False)))else c);B={ZS(p.get(S9)or"")for p in Z1(b,SG,{}).values()};u=b.__dict__.setdefault("_d1_clean_pre_bal_cache",{});C=0;y=datetime.now(timezone.utc);F=y.strftime("%Y-%m-%dT%H:%M:%SZ");s=("_sync_session"not in Z1(b.executor,Sb,{})and"_sync_session_override"not in Z1(b.executor,Sb,{})and Z2(b.executor,"get_async_client"));v=b.executor.get_async_client()if s else None
   async def k(slug):
    t=f"https://gamma-api.polymarket.com/events?series_slug={slug}&limit=3&closed=false&end_date_min={F}"
    try:
@@ -1494,35 +1494,35 @@ class PolymarketLiveHarvester:
  def _has_unsettled_collateral_overlap(c,now_ts=None):
   if now_ts is None:now_ts=time.time()
   if Z1(c,S3,None):return True
-  for p in(Z1(c,SH,None)or{}).values():
+  for p in(Z1(c,SG,None)or{}).values():
    d=p.get("status")
-   if d in{"MATCHED_PENDING_SETTLEMENT",QH,Qh,QZ}:return True
+   if d in{"MATCHED_PENDING_SETTLEMENT",Q5,QX,Qb}:return True
    if position_is_settlement_receivable(p):return True
    a=ZD(p.get(SF)or.0)
    if a>.0 and now_ts>=a:return True
-   b=ZD(p.get(QQ)or.0)
+   b=ZD(p.get(QR)or.0)
    if b>.0 and(now_ts-b)<30.:return True
-   if(ZD(p.get(SK,.0)or.0)>.0 or ZD(p.get(SS,.0)or.0)>.0 or ZD(p.get(QG,.0)or.0)>.0):return True
+   if(ZD(p.get(SK,.0)or.0)>.0 or ZD(p.get(ST,.0)or.0)>.0 or ZD(p.get(QH,.0)or.0)>.0):return True
   return False
  def _is_v5_live_strict(c):
   a=Z1(c,"holistic_v5_live_mode",None)
   if a is False:return False
   if a is True:return True
-  d=Z1(c,QT,None);b=Z1(d,SZ,{})if d is not None else{};return ZI(not Z1(c,"dry_run",True)and Z1(d,Qu,"")in("LIVE",Sw)and Z1(d,"client",None)is not None and Z1(Z1(d,"client",None),SN,None)is None and not ZZ(k in b for k in("execute_snipe_order_async","execute_snipe_order")))
+  d=Z1(c,QU,None);b=Z1(d,Sb,{})if d is not None else{};return ZI(not Z1(c,"dry_run",True)and Z1(d,Qu,"")in("LIVE",Sx)and Z1(d,"client",None)is not None and Z1(Z1(d,"client",None),SN,None)is None and not ZZ(k in b for k in("execute_snipe_order_async","execute_snipe_order")))
  def _is_v5_unleashed_active(self):return ZI(self._is_v5_live_strict()and GLOBAL_GOVERNANCE_MANAGER.snapshot.get("sizing_tiers",{}).get("unleash_full_throttle",True))
  def _effective_sizing_equity_usd(h,raw_tot_equity,now_ts=None):
-  c=(ZV(.0,ZD(raw_tot_equity))if(raw_tot_equity is not None and math.isfinite(ZD(raw_tot_equity)))else.0);e=Z1(h,SH,None)or{}
+  c=(ZV(.0,ZD(raw_tot_equity))if(raw_tot_equity is not None and math.isfinite(ZD(raw_tot_equity)))else.0);e=Z1(h,SG,None)or{}
   if not e:return c,False
   g=ZD(time.time()if now_ts is None else now_ts)
   try:
-   from src.polymarket_research.riskless_protocol_v2_expansion import(compute_reconciled_concentration_nav_usd as a,is_post_expiry_uma_frozen_lock as b);d=ZZ(Z0(p,ZF)and(b(p,g)or ZS(p.get(Sr)or"").strip().lower()=="disputed")for p in ZG(e.values()))
+   from src.polymarket_research.riskless_protocol_v2_expansion import(compute_reconciled_concentration_nav_usd as a,is_post_expiry_uma_frozen_lock as b);d=ZZ(Z0(p,ZF)and(b(p,g)or ZS(p.get(Ss)or"").strip().lower()=="disputed")for p in ZG(e.values()))
    if not d:return c,False
    f=a(h,now_ts=g);return(ZW(c,f)if c>.0 else f),True
   except Z5:return c,False
  def _update_equity_tier(b,total_equity,*,allow_hwm_ratchet=None):
   a=ZD(total_equity)if(total_equity is not None and math.isfinite(ZD(total_equity)))else.0;g=ZD(RISK_CONFIG.get("seed_survival_equity_threshold",88.))
   if allow_hwm_ratchet is None:allow_hwm_ratchet=not b._has_unsettled_collateral_overlap()
-  e=Z1(b,Qx,None)
+  e=Z1(b,Qy,None)
   if e is None or not math.isfinite(ZD(e))or ZD(e)<=.0:b.high_water_mark_equity=a
   elif a<g and ZD(e)>a*1.15:b.high_water_mark_equity=a
   elif allow_hwm_ratchet and a>ZD(e):b.high_water_mark_equity=a
@@ -1539,8 +1539,8 @@ class PolymarketLiveHarvester:
    if Z2(b.risk_controller,"max_consecutive_losses"):b.risk_controller.max_consecutive_losses=d["max_consecutive_losses"]
    return d
   c=get_equity_tier_limits(a,b.high_water_mark_equity,previous_tier=h);b._current_equity_tier=c["tier"];b.current_equity_tier=c["tier"];b.dynamic_bankroll_pct=c[QL]
-  if not Z1(b,"allow_cli_exposure",False):j=Z1(b,QY,None)or RISK_CONFIG;i=ZD(j.get("max_exposure",35.))if(not j.get("unlimited_slots")or b._is_unlimited_slots_active())else ZD(c["max_exposure"]);b.max_exposure=ZE(ZW(HARD_PORTFOLIO_EXPOSURE_CEILING if a<140. else 5e2,ZV(c["max_exposure"],ZW(i,a*.82)if a>0 else i)),2)
-  b.max_concurrent_positions=c[QE]
+  if not Z1(b,"allow_cli_exposure",False):j=Z1(b,Qa,None)or RISK_CONFIG;i=ZD(j.get("max_exposure",35.))if(not j.get("unlimited_slots")or b._is_unlimited_slots_active())else ZD(c["max_exposure"]);b.max_exposure=ZE(ZW(HARD_PORTFOLIO_EXPOSURE_CEILING if a<140. else 5e2,ZV(c["max_exposure"],ZW(i,a*.82)if a>0 else i)),2)
+  b.max_concurrent_positions=c[QF]
   if Z2(b.risk_controller,"min_equity_floor_usd"):b.risk_controller.min_equity_floor_usd=c["min_equity_floor"]
   if Z2(b.risk_controller,"max_daily_loss_usd"):b.risk_controller.max_daily_loss_usd=c["max_daily_loss"]
   if a<g:
@@ -1554,26 +1554,26 @@ class PolymarketLiveHarvester:
   return c
  def _is_unlimited_slots_active(a):
   if os.environ.get("PM_ENFORCE_V5_TIER_SLOTS")=="1"or ZI(GLOBAL_GOVERNANCE_MANAGER.snapshot.get("sizing_tiers",{}).get("enforce_tier_slots_over_unlimited",False)):return False
-  return ZI((Z1(a,QY,None)or RISK_CONFIG).get("unlimited_slots",False)and Z1(a,"allow_cli_concurrency",False)and ZT(Z1(a,"_explicit_max_concurrent",0)or 0)>=10)
+  return ZI((Z1(a,Qa,None)or RISK_CONFIG).get("unlimited_slots",False)and Z1(a,"allow_cli_concurrency",False)and ZT(Z1(a,"_explicit_max_concurrent",0)or 0)>=10)
  def _effective_directional_slot_cap(b,now_u=None):
   d=ZD(now_u if now_u is not None else time.time())
-  if b._is_v5_unleashed_active()and not b._is_unlimited_slots_active():j=ZD(Z1(b,S5,.0)or.0)+ZY(b.get_position_market_value(p,d)for p in ZG(b.active_positions.values()));h=get_unleashed_v5_tier_profile(j if j>.0 else 69.06,Z1(b,Qx,None),previous_tier=Z1(b,"_current_equity_tier",None));return ZV(1,ZT(h["max_directional_slots"]))
-  a=ZV(1,ZT(Z1(b,QE,1)or 1))
+  if b._is_v5_unleashed_active()and not b._is_unlimited_slots_active():j=ZD(Z1(b,S6,.0)or.0)+ZY(b.get_position_market_value(p,d)for p in ZG(b.active_positions.values()));h=get_unleashed_v5_tier_profile(j if j>.0 else 69.06,Z1(b,Qy,None),previous_tier=Z1(b,"_current_equity_tier",None));return ZV(1,ZT(h["max_directional_slots"]))
+  a=ZV(1,ZT(Z1(b,QF,1)or 1))
   if Z1(b,"allow_cli_concurrency",False):
-   f=ZD(Z1(b,S5,.0)or.0)+ZY(b.get_position_market_value(p,d)for p in ZG(b.active_positions.values()))
+   f=ZD(Z1(b,S6,.0)or.0)+ZY(b.get_position_market_value(p,d)for p in ZG(b.active_positions.values()))
    if f<=.0 or f>=ZD(RISK_CONFIG.get("seed_survival_floor_usd",48.)):return ZV(1,ZT(Z1(b,"_explicit_max_concurrent",a)))
   if Z1(b,"dynamic_sizing",False):
-   i=Z1(b,QY,None)or RISK_CONFIG;e=ZD(Z1(b,S5,.0)or.0)+ZY(b.get_position_market_value(p,d)for p in ZG(b.active_positions.values()))
+   i=Z1(b,Qa,None)or RISK_CONFIG;e=ZD(Z1(b,S6,.0)or.0)+ZY(b.get_position_market_value(p,d)for p in ZG(b.active_positions.values()))
    if e>.0:
     c=ZD(i.get("correlated_crypto_single_slot_threshold",110.))
     if not b.dry_run and e<c and os.environ.get("PM_ALLOW_SMALL_BANKROLL_CORRELATED_CRYPTO")!="1":a=1
-    else:g=get_equity_tier_limits(e,Z1(b,Qx,None),previous_tier=Z1(b,"_current_equity_tier",None));a=ZV(1,ZT(g.get(QE,a)or 1))
+    else:g=get_equity_tier_limits(e,Z1(b,Qy,None),previous_tier=Z1(b,"_current_equity_tier",None));a=ZV(1,ZT(g.get(QF,a)or 1))
   return a
  def _compute_unified_account_equity(h,collateral_usd,now_ts):
   from src.polymarket_research.riskless_protocol_v2_expansion import pending_intents_synced_equity_usd as c;b=ZD(c(Z1(h,S3,None))or.0);d=Z1(h,"pre_split_inventory_state",None)or{};j=(ZW(ZD(d.get("up_rem",.0)or.0),ZD(d.get("dn_rem",.0)or.0))if d.get("active")else.0)+ZY(ZW(ZD(l.get("up_rem",.0)or.0),ZD(l.get("dn_rem",.0)or.0))for l in((d.get("extra_slots")if Z0(d.get("extra_slots"),ZF)else None)or{}).values()if Z0(l,ZF)and l.get("active"));e=.0;a=.0
   for p in ZG(h.active_positions.values()):
    k=ZD(h.get_position_market_value(p,now_ts)or.0);e+=k
-   if p.get("status")=="UNRESOLVED_SETTLEMENT"and k<=1e-6:a+=ZV(ZD(p.get(SS,.0)or.0),ZD(p.get(QG,.0)or.0))
+   if p.get("status")=="UNRESOLVED_SETTLEMENT"and k<=1e-6:a+=ZV(ZD(p.get(ST,.0)or.0),ZD(p.get(QH,.0)or.0))
   f=ZD(collateral_usd)+e+j+b+a;i,g=h._effective_sizing_equity_usd(f,now_ts);return ZD(f),ZD(i),ZI(g),b,a
  async def _async_refresh_collateral(a):
   if a.dry_run or not a.executor.is_authenticated:return
@@ -1581,13 +1581,13 @@ class PolymarketLiveHarvester:
    j=await asyncio.to_thread(a.executor.get_collateral_balance,.0)
    if j is not None and Z0(j,(ZT,ZD))and math.isfinite(j)and j>0:
     n=time.time();d=Z1(a,"_last_exit_credit_window",None);b=Z1(a,"_v8_lp2a_exit_credit_window",None);q=Z1(a,"_last_entry_debit_window",None)
-    if(Z0(b,ZH)and ZU(b)==3 and(n-ZD(b[0]))<10. and Z1(a.executor,Qu,"")in("LIVE",Sw)and ZD(j)<ZD(b[1])-.5 and ZX(ZD(j)-ZD(b[2]))<=.5):j=ZD(b[1]);a._pending_collateral_refresh=True
-    elif(Z0(d,ZH)and ZU(d)==2 and not Z1(a,S3,None)and(n-ZD(d[0]))<15. and Z1(a.executor,Qu,"")in("LIVE",Sw)and ZD(j)<ZD(d[1])-.5):j=ZD(d[1]);a._pending_collateral_refresh=True
-    elif(Z0(q,ZH)and ZU(q)==2 and(n-ZD(q[0]))<10. and not(Z0(d,ZH)and ZU(d)==2 and ZD(d[0])>ZD(q[0]))and Z1(a.executor,Qu,"")in("LIVE",Sw)and ZD(j)>ZD(q[1])+.5):j=ZD(q[1]);a._pending_collateral_refresh=True
-    f=Z1(a,S5,None);k=Z1(a,"_last_persisted_collateral",f);a._last_known_collateral=ZD(j);a._last_known_collateral_ts=time.time();a._collateral_sync_seq=ZT(Z1(a,"_collateral_sync_seq",0)or 0)+1;from src.polymarket_research.riskless_protocol_v2_expansion import(pending_intents_synced_equity_usd,sync_pending_intents_on_collateral_refresh as g);g(a,f,ZD(j))
+    if(Z0(b,ZH)and ZU(b)==3 and(n-ZD(b[0]))<10. and Z1(a.executor,Qu,"")in("LIVE",Sx)and ZD(j)<ZD(b[1])-.5 and ZX(ZD(j)-ZD(b[2]))<=.5):j=ZD(b[1]);a._pending_collateral_refresh=True
+    elif(Z0(d,ZH)and ZU(d)==2 and not Z1(a,S3,None)and(n-ZD(d[0]))<15. and Z1(a.executor,Qu,"")in("LIVE",Sx)and ZD(j)<ZD(d[1])-.5):j=ZD(d[1]);a._pending_collateral_refresh=True
+    elif(Z0(q,ZH)and ZU(q)==2 and(n-ZD(q[0]))<10. and not(Z0(d,ZH)and ZU(d)==2 and ZD(d[0])>ZD(q[0]))and Z1(a.executor,Qu,"")in("LIVE",Sx)and ZD(j)>ZD(q[1])+.5):j=ZD(q[1]);a._pending_collateral_refresh=True
+    f=Z1(a,S6,None);k=Z1(a,"_last_persisted_collateral",f);a._last_known_collateral=ZD(j);a._last_known_collateral_ts=time.time();a._collateral_sync_seq=ZT(Z1(a,"_collateral_sync_seq",0)or 0)+1;from src.polymarket_research.riskless_protocol_v2_expansion import(pending_intents_synced_equity_usd,sync_pending_intents_on_collateral_refresh as g);g(a,f,ZD(j))
     for c in ZG(a.active_positions.values()):
-     if Z0(c,ZF)and not c.get(SY,False):
-      m=ZV(.0,ZD(c.get(SS,c.get(SR,.0))or.0)-ZD(c.get(QI,.0)or.0))
+     if Z0(c,ZF)and not c.get(Sa,False):
+      m=ZV(.0,ZD(c.get(ST,c.get(SS,.0))or.0)-ZD(c.get(QI,.0)or.0))
       if m>.0:c["_synced_exit_cash_usd"]=ZV(ZD(c.get("_synced_exit_cash_usd",.0)or.0),m)
     a.executor.set_cached_collateral(ZD(j));e=a.__dict__.get("_v7_budget_shedder")
     if e is not None and ZD(j)>ZD(f or.0)+.1:
@@ -1611,14 +1611,14 @@ class PolymarketLiveHarvester:
   if(b=="hold_98"and not Z1(a,"dry_run",True)and Z1(a.executor,"client",None)is not None and not Z2(a.executor.client,SN)and ZT(Z1(a.executor,"signature_type",0)or 0)==3 and not(os.getenv("POLY_BUILDER_API_KEY")or os.getenv("BUILDER_API_KEY"))and os.getenv("PM_ENABLE_ONCHAIN_MERGE","0")!="1"):return"two_tranche_95_98"
   return b
  def _calculate_target_exit(a,price,tte):
-  if Z1(a,Qk,False):return.98 if price<.8 else.99
+  if Z1(a,Ql,False):return.98 if price<.8 else.99
   if a._effective_exit_policy()=="hold_98":return.98
   return ZW(.95,ZE(price+a.profit_theta,2))
  def _use_two_tranche_maker_exit(a,sleeve):
   if sleeve and("BOX"in ZS(sleeve).upper()or sleeve=="SLEEVE_4_BOUNDARY_SNIPE"):return False
   if sleeve=="SLEEVE_2_MID_HOUR"and Z1(a,"enable_mid_hour_t1_12c",False):return True
   if a._effective_exit_policy()=="hold_98":return False
-  if not Z1(a,Qk,False):return True
+  if not Z1(a,Ql,False):return True
   return False
  def _tranche1_tp_offset(self,sleeve):
   if sleeve=="SLEEVE_2_MID_HOUR"and Z1(self,"enable_mid_hour_t1_12c",False):return.12
@@ -1626,16 +1626,16 @@ class PolymarketLiveHarvester:
  @ZO
  def _is_lp2a_dual_buy_intent(intent):
   if not Z0(intent,ZF):return False
-  a={QM,QU,Su};return(ZS(intent.get("strategy_family")or"").upper()in a or ZS(intent.get(SG)or"").upper()in a or ZS(intent.get("quote_mode")or"").upper()=="DUAL_BUY")
+  a={QM,QV,Su};return(ZS(intent.get("strategy_family")or"").upper()in a or ZS(intent.get(SH)or"").upper()in a or ZS(intent.get("quote_mode")or"").upper()=="DUAL_BUY")
  @ZO
  def _is_lp2b_paired_bid_intent(trade_id,intent):
   if not Z0(intent,ZF):return False
-  a=ZS(trade_id or"");return(a.startswith("LP2B_PB_")or ZS(intent.get(SG)or"").upper()=="LP_2B_PAIRED_BID"or ZS(intent.get("sleeve")or"").upper()=="LP_2B_POST_CLINCH_TAIL_LOCK")
+  a=ZS(trade_id or"");return(a.startswith("LP2B_PB_")or ZS(intent.get(SH)or"").upper()=="LP_2B_PAIRED_BID"or ZS(intent.get("sleeve")or"").upper()=="LP_2B_POST_CLINCH_TAIL_LOCK")
  def _is_active_supervised_lp2b_paired_bid(g,trade_id,intent):
   if not g._is_lp2b_paired_bid_intent(trade_id,intent):return False
   f=ZS(trade_id or"");c=ZS(intent.get("parent_trade_id")or(f[8:]if f.startswith("LP2B_PB_")else"")).strip()
   if not c:return False
-  e=Z1(g,SH,None)or{};b=e.get(c)
+  e=Z1(g,SG,None)or{};b=e.get(c)
   if not Z0(b,ZF)or position_is_settlement_receivable(b):return False
   try:from src.polymarket_research.riskless_protocol_v2_expansion import get_v8_riskless_boxes_config as a;d=a(g)
   except Z5:d={}
@@ -1643,19 +1643,19 @@ class PolymarketLiveHarvester:
  def _global_halt_reasons(a):
   d=[];m=Z1(a,S3,{})or{}
   if m:
-   if(not Z1(a,"dry_run",True)and Z1(a,QT,None)is not None and Z4(Z1(a.executor,"cancel_order",None))):
+   if(not Z1(a,"dry_run",True)and Z1(a,QU,None)is not None and Z4(Z1(a.executor,"cancel_order",None))):
     from src.polymarket_research.riskless_protocol_v2_expansion import cancel_and_reconcile_lp2b_paired_bid as j
     for f,b in ZG(m.items()):
-     if a._is_lp2b_paired_bid_intent(f,b)and not a._is_active_supervised_lp2b_paired_bid(f,b):u=ZS((b.get("parent_trade_id")if Z0(b,ZF)else"")or(ZS(f)[8:]if ZS(f).startswith("LP2B_PB_")else"")).strip();C=(Z1(a,SH,None)or{}).get(u)if u else None;j(a,u,C if Z0(C,ZF)else None,intent_id=ZS(f),intent=b if Z0(b,ZF)else None,save_state=False,recover_on_unknown=False)
-   A=time.time();l=Z1(a,"_inflight_maker_anchor_keys",None)or set();q=Z1(a,"_inflight_phase3a_maker_ids",None)or set();o=Z1(a,"_inflight_directional_entry_ids",None)or set();c=[k for k,v in m.items()if not a._is_lp2a_dual_buy_intent(v)and not a._is_active_supervised_lp2b_paired_bid(k,v)and not a._is_active_supervised_c1_complement_intent(k,v,A)and not(Z0(v,ZF)and(A-ZD(v.get("heartbeat_ts")or v.get("ts")or v.get(Qr)or.0))<45. and((v.get(SU)and ZS(v.get("inflight_key")or"")in l)or(k in q)or(k in o)))]
+     if a._is_lp2b_paired_bid_intent(f,b)and not a._is_active_supervised_lp2b_paired_bid(f,b):u=ZS((b.get("parent_trade_id")if Z0(b,ZF)else"")or(ZS(f)[8:]if ZS(f).startswith("LP2B_PB_")else"")).strip();C=(Z1(a,SG,None)or{}).get(u)if u else None;j(a,u,C if Z0(C,ZF)else None,intent_id=ZS(f),intent=b if Z0(b,ZF)else None,save_state=False,recover_on_unknown=False)
+   A=time.time();l=Z1(a,"_inflight_maker_anchor_keys",None)or set();q=Z1(a,"_inflight_phase3a_maker_ids",None)or set();o=Z1(a,"_inflight_directional_entry_ids",None)or set();c=[k for k,v in m.items()if not a._is_lp2a_dual_buy_intent(v)and not a._is_active_supervised_lp2b_paired_bid(k,v)and not a._is_active_supervised_c1_complement_intent(k,v,A)and not(Z0(v,ZF)and(A-ZD(v.get("heartbeat_ts")or v.get("ts")or v.get(Qr)or.0))<45. and((v.get(SV)and ZS(v.get("inflight_key")or"")in l)or(k in q)or(k in o)))]
    if c:d.append(f"PENDING_ENTRY_INTENTS:{','.join(ZB(c))}")
-  r=time.time();i=GLOBAL_GOVERNANCE_MANAGER.snapshot.get("exit_supervisor",{});B=ZI(i.get("isolate_single_market_zero_bid",True));n=ZT(i.get("global_zero_bid_halt_min_markets",i.get("min_markets_for_global_liquidity_halt",2)));h=Z1(a,SH,{})or{};t={ZS(F.get(S6)or E)for E,F in h.items()if(F.get("status")=="LIQUIDITY_CRISIS"or F.get(S0)==Qj)and(ZD(F.get(SF,.0)or.0)-r)>120.}
+  r=time.time();i=GLOBAL_GOVERNANCE_MANAGER.snapshot.get("exit_supervisor",{});B=ZI(i.get("isolate_single_market_zero_bid",True));n=ZT(i.get("global_zero_bid_halt_min_markets",i.get("min_markets_for_global_liquidity_halt",2)));h=Z1(a,SG,{})or{};t={ZS(F.get(S5)or E)for E,F in h.items()if(F.get("status")=="LIQUIDITY_CRISIS"or F.get(S0)==Qk)and(ZD(F.get(SF,.0)or.0)-r)>120.}
   for D,p in h.items():
    if position_requires_global_halt(p):
-    x=(p.get("status")=="LIQUIDITY_CRISIS"or p.get(S0)==Qj)and p.get("status")not in(PIPELINE_GLOBAL_HALT_STATUSES-{Qj})and p.get(S0)not in(PIPELINE_GLOBAL_HALT_STATUSES-{Qj})
+    x=(p.get("status")=="LIQUIDITY_CRISIS"or p.get(S0)==Qk)and p.get("status")not in(PIPELINE_GLOBAL_HALT_STATUSES-{Qk})and p.get(S0)not in(PIPELINE_GLOBAL_HALT_STATUSES-{Qk})
     if x and B and ZU(t)<n:continue
     y="LIQUIDITY_CRISIS"if p.get("status")=="LIQUIDITY_CRISIS"else(p.get(S0)or p.get('status'));d.append(f"{D}:{y}")
-  s=Z1(a,QT,None)
+  s=Z1(a,QU,None)
   if s is not None and not a.dry_run and not Z1(s,"reservations_trusted",True):d.append("RESERVATIONS_UNTRUSTED")
   if not a.dry_run:
    try:
@@ -1667,10 +1667,10 @@ class PolymarketLiveHarvester:
   return d
  def _reconciling_market_ids(self):
   a=set()
-  for p in(Z1(self,SH,{})or{}).values():
+  for p in(Z1(self,SG,{})or{}).values():
    d=p.get("status");c=p.get(S0)
    if d in MARKET_SCOPED_ENTRY_HALT_STATUSES or c in MARKET_SCOPED_ENTRY_HALT_STATUSES:
-    b=ZS(p.get(S6)or"")
+    b=ZS(p.get(S5)or"")
     if b:a.add(b)
   return a
  def _refresh_global_halt(a,authoritative=False):
@@ -1687,7 +1687,7 @@ class PolymarketLiveHarvester:
    try:await asyncio.to_thread(a.poll_onchain_redemptions,True,respect_item_backoff=False)
    except Z5:pass
    finally:a._redemption_poll_in_flight=False
-  b=Z1(Z1(a,QT,None),"invalidate_collateral_cache",None)
+  b=Z1(Z1(a,QU,None),"invalidate_collateral_cache",None)
   if Z4(b):
    try:b()
    except Z5:pass
@@ -1717,7 +1717,7 @@ class PolymarketLiveHarvester:
      b.extend(i)
     else:return False
    if b and not c:
-    d=Z1(e,SH,None)or{}
+    d=Z1(e,SG,None)or{}
     if not Z0(d,ZF)or not all(Z0(d.get(p),ZF)and position_is_settlement_receivable(d[p])for p in b):return False
    if not c and not b:return False
    e._last_sg_fast_resync_mono=k;e._pending_collateral_refresh=True;e._pending_redemption_poll=ZI(b)
@@ -1728,42 +1728,85 @@ class PolymarketLiveHarvester:
  @ZO
  def get_position_market_value(pos,now_ts=None):
   if now_ts is None:now_ts=time.time()
-  if pos.get(Qd)in{"MARKET_RESOLVED_LOSS","EXPIRED_OUT_OF_MONEY"}:return.0
-  if pos.get(Sy)and"MARKET_RESOLVED_LOSS"in ZS(pos.get(Sy)):return.0
-  a=pos.get(QV);e=pos.get(Sa)
+  if pos.get(Qe)in{"MARKET_RESOLVED_LOSS","EXPIRED_OUT_OF_MONEY"}:return.0
+  if pos.get(Sv)and"MARKET_RESOLVED_LOSS"in ZS(pos.get(Sv)):return.0
+  a=pos.get(QW);e=pos.get(SR)
   if a is not None and e is not None and a!=e:return.0
-  c=pos.get("_closed_partner_leg");b=ZI(pos.get(SL)and Z0(c,ZF)and ZD(c.get("payout_usd",.0)or.0)<=.01);d=(ZV(ZD(pos.get("expected_terminal_payout_usd")or pos.get(SB)or.0),ZD(pos.get(Sb,pos.get(S7,.0))or.0)+ZD(c.get(S7,.0)or.0))if b else.0);f=ZD(pos.get(SF)or.0)
+  c=pos.get("_closed_partner_leg");b=ZI(pos.get(SL)and Z0(c,ZF)and ZD(c.get("payout_usd",.0)or.0)<=.01);d=(ZV(ZD(pos.get("expected_terminal_payout_usd")or pos.get(SA)or.0),ZD(pos.get(Sc,pos.get(S7,.0))or.0)+ZD(c.get(S7,.0)or.0))if b else.0);f=ZD(pos.get(SF)or.0)
   if f>.0 and now_ts>=f:
-   if a is not None and a==e:return ZD(pos.get("expected_terminal_payout_usd")or pos.get(SB)or.0)
+   if a is not None and a==e:return ZD(pos.get("expected_terminal_payout_usd")or pos.get(SA)or.0)
    if b:return d
-   if a is None:return ZD(pos.get(Sb,pos.get(S7,.0))or.0)
+   if a is None:return ZD(pos.get(Sc,pos.get(S7,.0))or.0)
    return.0
-  if pos.get("status")in{Qh,QZ}:
-   if a is not None and a==e:return ZD(pos.get("expected_terminal_payout_usd")or pos.get(SB)or.0)
+  if pos.get("status")in{QX,Qb}:
+   if a is not None and a==e:return ZD(pos.get("expected_terminal_payout_usd")or pos.get(SA)or.0)
    if b:return d
-   if a is None and(pos.get(SL)or pos.get(SP)):return ZD(pos.get(Sb,pos.get(S7,.0))or.0)
+   if a is None and(pos.get(SL)or pos.get(SP)):return ZD(pos.get(Sc,pos.get(S7,.0))or.0)
    return.0
-  return ZD(pos.get(Sb,pos.get(S7,.0))or.0)
- def _risk_bearing_positions(self):
-  c=time.time();b={}
-  for k,v in ZG(self.active_positions.items()):
-   if v.get(SL)or v.get(SP):continue
+  return ZD(pos.get(Sc,pos.get(S7,.0))or.0)
+ @ZO
+ def _is_hedged_graduated_r0_box_leg(pos,active_positions=None):
+  b={QX,Q5,"EXPIRED_OUT_OF_MONEY","UNRESOLVED_BALANCE_DISCREPANCY",Q3,"CANCELED","REJECTED","SETTLED","CLOSED"};a={Sf,"UNWIND_EXECUTION_OUTCOME_UNKNOWN","PARTIAL_UNWIND_REMAINING","R0_RESIDUAL_MAKER_EXIT","R0_RESIDUAL_DELAYED_PENDING","FAK_DELAYED_PENDING","SALVAGE_DELAYED_PENDING",Qv}
+  def d(rec):
+   for s in(S1,"shares",SA):
+    r=rec.get(s)
+    if r is not None:
+     try:return ZD(r)
+     except(Z7,Z6):return.0
+   return.0
+  def c(rec):
+   if not Z0(rec,Mapping)or not ZI(rec.get("is_r0_box_leg")):return True,"",.0
+   if(ZI(rec.get("unhedged_residual_recovery_required"))or ZI(rec.get(SY))or ZI(rec.get(SD))):return True,"",.0
+   r=ZS(rec.get("slot_id")or rec.get(Se)or"").strip().upper()
+   if r.startswith(("GTRN_R0MKRES_","GTRN_R0RESID_")):return True,r,.0
+   u=ZS(rec.get("status")or"").strip().upper()
+   if u in b:return True,r,.0
+   t=ZS(rec.get(S0)or"").strip().upper()
+   if t in a:return True,r,.0
+   s=d(rec)
+   if s<=1e-6:return True,r,.0
+   return False,r,s
+  l,sid_u,j=c(pos)
+  if l:return False
+  q=pos.get("_r0_settled_partner")
+  if Z0(q,Mapping)and ZS(q.get(S5)or"").strip()and("cost_usd"in q or"proceeds_usd"in q):return True
+  k=ZS(pos.get("r0_box_id")or"").strip()
+  if not k or not Z0(active_positions,Mapping):return False
+  e=ZS(pos.get(S9)or pos.get(SR)or"").strip();h=ZS(pos.get(S5)or"").strip()
+  for p in active_positions.values():
+   if not Z0(p,Mapping)or p is pos:continue
+   if ZS(p.get("r0_box_id")or"").strip()!=k:continue
+   n,f,m=c(p)
+   if n:continue
+   g=ZS(p.get(S9)or p.get(SR)or"").strip();i=ZS(p.get(S5)or"").strip()
+   if sid_u and f==sid_u:continue
+   if e and g and e==g:continue
+   if(not sid_u or not f)and(not e or not g):
+    if(not h)or(not i)or(i==h):continue
+   o=ZV(.05,.025*ZV(j,m))
+   if ZX(j-m)>o:continue
+   return True
+  return False
+ def _risk_bearing_positions(c):
+  d=time.time();b={}
+  for k,v in ZG(c.active_positions.items()):
+   if v.get(SL)or v.get(SP)or c._is_hedged_graduated_r0_box_leg(v,c.active_positions):continue
    if position_is_settlement_receivable(v):continue
-   if v.get("status")in{Qh,QZ}:continue
+   if v.get("status")in{QX,Qb}:continue
    a=ZD(v.get(SF)or.0)
-   if a>.0 and c>=a:continue
+   if a>.0 and d>=a:continue
    b[k]=v
   return b
- def _active_box_ids(self):a=time.time();return{ZS(p.get("box_id")or k)for k,p in ZG(self.active_positions.items())if(p.get(SL)or p.get(SP))and not position_is_settlement_receivable(p)and p.get("status")not in{Qh,QZ}and not(ZD(p.get(SF)or.0)>.0 and a>=ZD(p.get(SF)or.0))}
+ def _active_box_ids(a):b=time.time();return{ZS(p.get("r0_box_id")or p.get("box_id")or k)for k,p in ZG(a.active_positions.items())if(p.get(SL)or p.get(SP)or a._is_hedged_graduated_r0_box_leg(p,a.active_positions))and not position_is_settlement_receivable(p)and p.get("status")not in{QX,Qb}and not(ZD(p.get(SF)or.0)>.0 and b>=ZD(p.get(SF)or.0))}
  def _total_open_portfolio_slots(a):return ZU(a._active_box_ids())+ZU(a._risk_bearing_positions())
  def _preempt_resting_maker_anchors(f,reason="",market_ids=None):
   b=Z1(f,"_maker_anchor_preempt_events",None)or{}
   if not b:return 0
   c=f.__dict__.setdefault("_maker_anchor_preempt_reasons",{});g=f.__dict__.get("_sll_ws_book_events")or{};d=0
   for k,e in ZG((Z1(f,S3,None)or{}).items()):
-   if not(Z0(e,ZF)and e.get(SU)):continue
-   if(ZS(e.get("quote_mode")or"").strip().upper()=="DUAL_BUY"or ZZ(ZS(e.get(m)or"").strip().upper()in{QM,QU,Su}for m in(SG,"strategy_family",SA,"sleeve"))):continue
-   if market_ids is not None and ZS(e.get(S6)or"")not in market_ids:continue
+   if not(Z0(e,ZF)and e.get(SV)):continue
+   if(ZS(e.get("quote_mode")or"").strip().upper()=="DUAL_BUY"or ZZ(ZS(e.get(m)or"").strip().upper()in{QM,QV,Su}for m in(SH,"strategy_family",SB,"sleeve"))):continue
+   if market_ids is not None and ZS(e.get(S5)or"")not in market_ids:continue
    l=ZS(e.get("inflight_key")or"");h=b.get(l)
    if h is not None:
     if reason and l not in c:c[l]=reason
@@ -1783,15 +1826,15 @@ class PolymarketLiveHarvester:
   if not h:return 0
   b=set()
   for d in ZG((Z1(g,S3,None)or{}).values()):
-   if not(Z0(d,ZF)and d.get(SU)):continue
+   if not(Z0(d,ZF)and d.get(SV)):continue
    if ZS(d.get("asset")or"").strip().upper()!=h:continue
    if d.get("inventory_backed_completion")or d.get("is_locked_box")or d.get("partner_held_token_id"):continue
    if c(d):continue
-   e=ZS(d.get("direction")or d.get(Sa)or d.get(Sn)or"").strip().upper()
+   e=ZS(d.get("direction")or d.get(SR)or d.get(So)or"").strip().upper()
    if e:
     if not a._is_adverse_perp_direction("BUY",e,ZD(vel_bps),4.5):continue
    elif ZX(ZD(vel_bps))<8.:continue
-   f=ZS(d.get(S6)or"").strip()
+   f=ZS(d.get(S5)or"").strip()
    if f:b.add(f)
   if not b:return 0
   return g._preempt_resting_maker_anchors(reason=f"PERP_BURST_{h}_{ZD(vel_bps):+.1f}bps",market_ids=b)
@@ -1833,15 +1876,15 @@ class PolymarketLiveHarvester:
   a[c]=b+ZD(ttl_sec);(e.__dict__.get("_d1_clean_pre_bal_cache")or{}).pop(c,None)
  def _try_fast_clean_zero_pre_bal(b,token_id,exclude_intent_id=""):
   if b.dry_run or not token_id:return.0
-  c=ZS(token_id);h=Z1(b,QT,None);j=Z1(h,SZ,{})if h is not None else{};a=ZI(Z1(b,"_force_fast_pre_bal_ram",False))or(Z1(h,Qu,"")in("LIVE",Sw)and Z1(Z1(h,"client",None),SN,None)is None and Z1(h,SN,None)is None);d=("_wallet_token_balance"in b.__dict__)or ZZ(k in j for k in("get_onchain_erc1155_balance","get_conditional_balance","get_token_balance"))
+  c=ZS(token_id);h=Z1(b,QU,None);j=Z1(h,Sb,{})if h is not None else{};a=ZI(Z1(b,"_force_fast_pre_bal_ram",False))or(Z1(h,Qu,"")in("LIVE",Sx)and Z1(Z1(h,"client",None),SN,None)is None and Z1(h,SN,None)is None);d=("_wallet_token_balance"in b.__dict__)or ZZ(k in j for k in("get_onchain_erc1155_balance","get_conditional_balance","get_token_balance"))
   if not a or d:return None
   e=time.time();g=b.__dict__.setdefault("_d1_dirty_token_until",{})
   if ZD(g.get(c,.0)or.0)>e:return None
   f=Z1(h,"_user_ws_cache",None)
   if f is not None and Z2(f,"has_token_fill_since")and f.has_token_fill_since(c,e-6e2):return None
-  if ZZ(ZS(p.get(S9)or"")==c for p in(Z1(b,SH,None)or{}).values()):return None
+  if ZZ(ZS(p.get(S9)or"")==c for p in(Z1(b,SG,None)or{}).values()):return None
   if ZZ(k!=exclude_intent_id and Z0(i,ZF)and ZS(i.get(S9)or"")==c for k,i in(Z1(b,S3,None)or{}).items()):return None
-  if ZZ(ZS(p.get(S9)or"")==c and(ZD(p.get(S2,.0)or.0)>.01 or(e-ZD(p.get("closed_at_ts")or p.get("exit_ts")or.0))<180.)for p in(Z1(b,"closed_positions",None)or[])[-30:]):return None
+  if ZZ(ZS(p.get(S9)or"")==c and(ZD(p.get(S1,.0)or.0)>.01 or(e-ZD(p.get("closed_at_ts")or p.get("exit_ts")or.0))<180.)for p in(Z1(b,"closed_positions",None)or[])[-30:]):return None
   (b.__dict__.setdefault("_d1_clean_pre_bal_cache",{}))[c]=(.0,e);return.0
  def _resolve_fast_pre_token_balance_sync(b,token_id,exclude_intent_id=""):
   a=b._try_fast_clean_zero_pre_bal(token_id,exclude_intent_id=exclude_intent_id)
@@ -1852,7 +1895,7 @@ class PolymarketLiveHarvester:
   if a is not None:return a
   return ZD((await asyncio.to_thread(b._wallet_token_balance,token_id))[0]or.0)
  def _known_fill_ids(a,exclude_tid=None):
-  d=set();b=ZG(a.active_positions.items())+[(ZS(c.get(Sd)),c)for c in a.closed_positions[-1000:]]
+  d=set();b=ZG(a.active_positions.items())+[(ZS(c.get(Se)),c)for c in a.closed_positions[-1000:]]
   for e,p in b:
    if exclude_tid is not None and e==exclude_tid:continue
    d.update(ZS(x)for x in(p.get("entry_fill_ids")or[]));d.update(ZS(x)for x in(p.get("exit_fill_ids")or[]))
@@ -1866,7 +1909,7 @@ class PolymarketLiveHarvester:
   from src.polymarket_research.riskless_protocol_v2_expansion import collect_claimed_position_fill_and_order_ids as a;l,m,g,c=a(i,exclude_tid=exclude_tid);n=i._known_fill_ids(exclude_tid)|l;h=ZS(side or"").upper();b=ZS(order_id or"").strip();o=[]
   for f in j:
    if not Z0(f,ZF)or ZS(f.get("fill_id"))in n:continue
-   d=ZS(f.get(Sl)or"").strip();k=ZS(f.get(Sd)or f.get("id")or"").strip()
+   d=ZS(f.get(Sm)or"").strip();k=ZS(f.get(Se)or f.get("id")or"").strip()
    if k and k in m and not(b and d==b):continue
    if not b and d:
     if h=="SELL"and d in c:continue
@@ -1877,18 +1920,18 @@ class PolymarketLiveHarvester:
  def _fetch_entry_evidence(b,token_id,submitted_ts,entry_order_id=None,exclude_tid=None):
   a=b._fetch_account_fills(token_id,submitted_ts-5.,"BUY",entry_order_id,exclude_tid)
   if a is None:return None
-  return{"fills":a,"shares":ZE(ZY(b._num(f.get("size"))or.0 for f in a),6),"cash":ZE(ZY(b._num(f.get("cash"))or.0 for f in a),6),Qq:ZB({ZS(f[Sd])for f in a if f.get(Sd)}),Sq:ZB({ZS(f[Qb])for f in a if f.get(Qb)}),"order_ids":ZB({ZS(f[Sl])for f in a if f.get(Sl)}),"fill_ids":ZB({ZS(f["fill_id"])for f in a if f.get("fill_id")})}
+  return{"fills":a,"shares":ZE(ZY(b._num(f.get("size"))or.0 for f in a),6),"cash":ZE(ZY(b._num(f.get("cash"))or.0 for f in a),6),Qq:ZB({ZS(f[Se])for f in a if f.get(Se)}),Sr:ZB({ZS(f[Qc])for f in a if f.get(Qc)}),"order_ids":ZB({ZS(f[Sm])for f in a if f.get(Sm)}),"fill_ids":ZB({ZS(f["fill_id"])for f in a if f.get("fill_id")})}
  def _classify_entry(a,token_id,pre_bal,submitted_ts,entry_order_id,exclude_tid,market_resolved=False,condition_id=None,resolution_seen_at_ts=.0,entry_order_type=None):
   E,F=a._wallet_token_balance(token_id);c=a._fetch_entry_evidence(token_id,submitted_ts,entry_order_id,exclude_tid);e={"verdict":"UNKNOWN","balance":E,"source":F,"delta":None,"evidence":c}
   if E is None:return e
   d=.0;g=.0;B=ZS(token_id or"").strip();u=ZD(pre_bal or.0);A=ZD(submitted_ts or.0)
   if B:
-   for J,m in ZG((Z1(a,SH,None)or{}).items()):
+   for J,m in ZG((Z1(a,SG,None)or{}).items()):
     if exclude_tid is not None and ZS(J)==ZS(exclude_tid):continue
     if not Z0(m,ZF)or ZS(m.get(S9)or"").strip()!=B:continue
-    if ZS(m.get("status")or"").upper()in{"CLOSED","SETTLED","FILLED",Q7}:continue
-    if not ZI(m.get(Sc,False)):continue
-    o=ZD(m.get(S2,.0)or.0)
+    if ZS(m.get("status")or"").upper()in{"CLOSED","SETTLED","FILLED",Q3}:continue
+    if not ZI(m.get(Sd,False)):continue
+    o=ZD(m.get(S1,.0)or.0)
     if o<=.0:continue
     d+=o;h=False
     if A>.0:
@@ -1922,7 +1965,7 @@ class PolymarketLiveHarvester:
    return True
   if entry_order_id:
    f=False;w=ZS(entry_order_type or"").upper()in{"FOK","FAK"}
-   if(w and Z0(a.executor,PolymarketLiveExecutor)and Z2(a.executor,"query_order_status_strict")and"get_order_status"not in Z1(a.executor,SZ,{})):
+   if(w and Z0(a.executor,PolymarketLiveExecutor)and Z2(a.executor,"query_order_status_strict")and"get_order_status"not in Z1(a.executor,Sb,{})):
     try:l,f=a.executor.query_order_status_strict(ZS(entry_order_id))
     except Z5:l,f=None,False
    else:
@@ -1935,22 +1978,22 @@ class PolymarketLiveHarvester:
      except Z5:r={}
      if not(r or{}).get("is_canceled"):
       from src.polymarket_research.market_math_and_ticks import extract_order_fill_ids as s
-      if b((r or{}).get("not_canceled_reason"),i,s(l)):a.executor.release_inventory(reservation_id=ZS(entry_order_id));e["verdict"]=Q7;e["proof"]="RESOLVED_MARKET_PURGED_ORDER_ZERO_FILL"
+      if b((r or{}).get("not_canceled_reason"),i,s(l)):a.executor.release_inventory(reservation_id=ZS(entry_order_id));e["verdict"]=Q3;e["proof"]="RESOLVED_MARKET_PURGED_ORDER_ZERO_FILL"
       return e
      try:l=a.executor.get_order_status(ZS(entry_order_id))or l
      except Z5:pass
      K=ZS(l.get("status","")).upper();i=ZV(i,a._num((r or{}).get("matched"))or.0,a._num(l.get("size_matched"))or.0)
      if i>1e-4:e["verdict"]="MATCHED_UNSETTLED";return e
-     if(r or{}).get("is_canceled")and i<=1e-4:e["verdict"]=Q7;e["proof"]="RESTING_ENTRY_CANCELED_ZERO_FILL";return e
-    if(K.startswith("CANCEL")or K in{"EXPIRED","REJECTED","INVALID","UNMATCHED","KILLED"})and i<=1e-4:e["verdict"]=Q7;e["proof"]="TERMINAL_ZERO_FILL_ORDER_STATUS";return e
-   elif(f and ZS(entry_order_type or"").upper()in{"FOK","FAK"}and H>=2.5 and c is not None and not c["fills"]and F in(a.ONCHAIN_SOURCE,"CLOB_BALANCE_API")):e["verdict"]=Q7;e["proof"]="FOK_ORDER_ABSENT_AND_ZERO_FILL";return e
+     if(r or{}).get("is_canceled")and i<=1e-4:e["verdict"]=Q3;e["proof"]="RESTING_ENTRY_CANCELED_ZERO_FILL";return e
+    if(K.startswith("CANCEL")or K in{"EXPIRED","REJECTED","INVALID","UNMATCHED","KILLED"})and i<=1e-4:e["verdict"]=Q3;e["proof"]="TERMINAL_ZERO_FILL_ORDER_STATUS";return e
+   elif(f and ZS(entry_order_type or"").upper()in{"FOK","FAK"}and H>=2.5 and c is not None and not c["fills"]and F in(a.ONCHAIN_SOURCE,"CLOB_BALANCE_API")):e["verdict"]=Q3;e["proof"]="FOK_ORDER_ABSENT_AND_ZERO_FILL";return e
   if(c is not None and not c["fills"]and F in(a.ONCHAIN_SOURCE,"CLOB_BALANCE_API")and(H>=ENTRY_UNEXECUTED_PROOF_AGE_S or market_resolved)):
    if Z2(a.executor,"get_open_orders"):
     try:k=a.executor.get_open_orders(strict=True)
     except Z7:k=a.executor.get_open_orders()
     except Z5:k=None
     if not Z0(k,ZG):
-     if market_resolved and F==a.ONCHAIN_SOURCE:e["verdict"]=Q7;e["proof"]="RESOLVED_MARKET_ONCHAIN_ZERO_AND_NO_FILLS";return e
+     if market_resolved and F==a.ONCHAIN_SOURCE:e["verdict"]=Q3;e["proof"]="RESOLVED_MARKET_ONCHAIN_ZERO_AND_NO_FILLS";return e
      return e
     if Z0(k,ZG):
      for y in k:
@@ -1964,34 +2007,34 @@ class PolymarketLiveHarvester:
          from src.polymarket_research.market_math_and_ticks import extract_order_fill_ids as t
          if not b((I or{}).get("not_canceled_reason"),n,t(y)):return e
          a.executor.release_inventory(reservation_id=x)
-   e["verdict"]=Q7;e["proof"]="ONCHAIN_UNCHANGED_AND_NO_ACCOUNT_FILLS"
+   e["verdict"]=Q3;e["proof"]="ONCHAIN_UNCHANGED_AND_NO_ACCOUNT_FILLS"
   return e
  def _apply_entry_evidence(n,pos,cls):
-  e=cls.get("evidence")or{};k=cls.get("delta");o=datetime.now(timezone.utc).isoformat();b=ZD(e.get("shares",.0)or.0);a=ZD(pos.get(SB,.0)or.0)
+  e=cls.get("evidence")or{};k=cls.get("delta");o=datetime.now(timezone.utc).isoformat();b=ZD(e.get("shares",.0)or.0);a=ZD(pos.get(SA,.0)or.0)
   if a<=.0:
-   j=ZD(pos.get("intended_notional")or pos.get(S7)or.0);l=ZD(pos.get(QX)or pos.get("target_price")or.0)
+   j=ZD(pos.get("intended_notional")or pos.get(S7)or.0);l=ZD(pos.get(QZ)or pos.get("target_price")or.0)
    if j>.0 and l>=.01:a=j/l
-  h=ZS(pos.get(S9)or"").strip();i=ZS(pos.get(Sd)or"").strip();g=ZI(h and(ZZ(Z0(s,ZF)and s is not pos and ZS(r)!=i and ZS(s.get(S9)or"").strip()==h and ZS(s.get("status")or"").upper()not in{"CLOSED","SETTLED","FILLED",Q7}for r,s in ZG((Z1(n,SH,None)or{}).items()))or ZZ(Z0(s,ZF)and ZS(r)!=i and ZS(s.get(S9)or"").strip()==h for r,s in ZG((Z1(n,S3,None)or{}).items()))));f=False
+  h=ZS(pos.get(S9)or"").strip();i=ZS(pos.get(Se)or"").strip();g=ZI(h and(ZZ(Z0(s,ZF)and s is not pos and ZS(r)!=i and ZS(s.get(S9)or"").strip()==h and ZS(s.get("status")or"").upper()not in{"CLOSED","SETTLED","FILLED",Q3}for r,s in ZG((Z1(n,SG,None)or{}).items()))or ZZ(Z0(s,ZF)and ZS(r)!=i and ZS(s.get(S9)or"").strip()==h for r,s in ZG((Z1(n,S3,None)or{}).items()))));f=False
   if cls["verdict"]=="ARRIVED"and k is not None:
    c=ZD(k)
    if(b>=.01 and c>b+1e-6 and(g or(a>=.01 and c>a+.01))):logger.warning(f"[ENTRY DELTA CAPPED] {i or h}: wallet delta={c:.4f} > order evidence shares={b:.4f}; capping to order fill quantity.");c=b;f=True
    elif b<=.0 and g and a>=.01 and c>a+1e-6:logger.warning(f"[ENTRY DELTA SIBLING CAP] {i or h}: wallet delta={c:.4f} > ordered shares={a:.4f} with concurrent sibling on token; capping.");c=a
-   m=ZD(Decimal(ZS(ZV(.0,c))).quantize(Decimal("0.01"),rounding=ROUND_FLOOR));pos[SB]=m;pos[S2]=m;pos[SI]=m;pos[SK]=.0
-   if ZD(pos.get(S7,.0)or.0)<=.0 and m>0:p=ZD(pos.get(QX)or pos.get("target_price")or.7);pos[S7]=ZE(m*p,4);pos["cost_basis_estimated"]=True
-   pos[Sb]=pos.get(S7,.0)
+   m=ZD(Decimal(ZS(ZV(.0,c))).quantize(Decimal("0.01"),rounding=ROUND_FLOOR));pos[SA]=m;pos[S1]=m;pos[SI]=m;pos[SK]=.0
+   if ZD(pos.get(S7,.0)or.0)<=.0 and m>0:p=ZD(pos.get(QZ)or pos.get("target_price")or.7);pos[S7]=ZE(m*p,4);pos["cost_basis_estimated"]=True
+   pos[Sc]=pos.get(S7,.0)
    if m>0 and ZD(pos.get(S7,.0)or.0)>0:
     d=ZE(ZD(pos[S7])/m,4)
-    if d>ZD(pos.get(QX,.0)or.0):pos[QX]=d;pos[S4]=n._calculate_target_exit(d,ZD(pos.get(SF,time.time()+6e2))-time.time())
-   pos[Sc]=True;pos["entry_inventory_source"]=cls.get("source")
+    if d>ZD(pos.get(QZ,.0)or.0):pos[QZ]=d;pos[S4]=n._calculate_target_exit(d,ZD(pos.get(SF,time.time()+6e2))-time.time())
+   pos[Sd]=True;pos["entry_inventory_source"]=cls.get("source")
   if b>.0:
-   pos[Qq]=e[Qq];pos[Sq]=e[Sq];pos["entry_fill_ids"]=e["fill_ids"]
-   if not pos.get(Sf)and e["order_ids"]:pos[Sf]=e["order_ids"][0]
-   q=b if f else ZV(b,ZD(pos.get(SB)or k or.0));pos[QB]=ZE(q,6)
-   if e["cash"]>.0:pos[S7]=ZE(ZD(e["cash"]),6);pos[QX]=ZE(ZD(e["cash"])/ZV(b,1e-9),6);pos["cost_basis_estimated"]=False
+   pos[Qq]=e[Qq];pos[Sr]=e[Sr];pos["entry_fill_ids"]=e["fill_ids"]
+   if not pos.get(Sh)and e["order_ids"]:pos[Sh]=e["order_ids"][0]
+   q=b if f else ZV(b,ZD(pos.get(SA)or k or.0));pos[QD]=ZE(q,6)
+   if e["cash"]>.0:pos[S7]=ZE(ZD(e["cash"]),6);pos[QZ]=ZE(ZD(e["cash"])/ZV(b,1e-9),6);pos["cost_basis_estimated"]=False
    pos["entry_finality_source"]="EXCHANGE_TRADE_HISTORY"
-   if cls["verdict"]!="ARRIVED":pos[SB]=ZE(b,6);pos[S2]=pos[SB];pos[SI]=pos[SB];pos[Sc]=False
-  elif cls["verdict"]=="ARRIVED":pos[QB]=ZE(ZD(pos.get(SB)or k or.0),6);pos["cost_basis_estimated"]=True;pos["entry_finality_source"]=("ONCHAIN_BALANCE_DELTA"if cls.get("source")==n.ONCHAIN_SOURCE else"CLOB_BALANCE_DELTA")
-  pos[Sb]=ZD(pos.get(S7,.0)or.0);pos["entry_finality_verified_at_utc"]=o
+   if cls["verdict"]!="ARRIVED":pos[SA]=ZE(b,6);pos[S1]=pos[SA];pos[SI]=pos[SA];pos[Sd]=False
+  elif cls["verdict"]=="ARRIVED":pos[QD]=ZE(ZD(pos.get(SA)or k or.0),6);pos["cost_basis_estimated"]=True;pos["entry_finality_source"]=("ONCHAIN_BALANCE_DELTA"if cls.get("source")==n.ONCHAIN_SOURCE else"CLOB_BALANCE_DELTA")
+  pos[Sc]=ZD(pos.get(S7,.0)or.0);pos["entry_finality_verified_at_utc"]=o
  def _verify_entry_finality(d,pos):
   a=False
   for e in pos.get(Qq)or[]:
@@ -1999,12 +2042,12 @@ class PolymarketLiveHarvester:
    except Z5:b={}
    h=ZS(b.get("status","")).upper()if Z0(b,ZF)else""
    if h in{"CONFIRMED","MINED"}:return True,False
-   g=b.get("transactionHash")or b.get(Qb)if Z0(b,ZF)else None
+   g=b.get("transactionHash")or b.get(Qc)if Z0(b,ZF)else None
    if g:
     f=d.executor.get_transaction_receipt_status(g)
     if f is True:return True,False
     if f is False:a=True
-  c=pos.get(Sq)or pos.get("transactionsHashes")or pos.get("transaction_hashes")or[]
+  c=pos.get(Sr)or pos.get("transactionsHashes")or pos.get("transaction_hashes")or[]
   for g in c:
    try:f=d.executor.get_transaction_receipt_status(g)
    except Z5:f=None
@@ -2019,48 +2062,73 @@ class PolymarketLiveHarvester:
    except Z5 as e:logger.error(f"[LIFECYCLE] Could not release reservation {b}: {e}");raise
   pos["pending_reservation_ids"]=[]
  def _consolidate_dominance_box_close(self,tid,pos,cum_cash,cum_fee,net_pnl,reason,record_pnl):from src.polymarket_research.riskless_protocol_v2_expansion import consolidate_any_box_leg_close as a;return a(self,tid,pos,cum_cash,cum_fee,net_pnl,reason,record_pnl)
+ def _consolidate_r0_graduated_box_redemption(o,trade_id,pos,cum_cash,cum_exit_fee,net_pnl,win_shares,entry_sh_r):
+  if not ZI(pos.get("is_r0_box_leg")):return False,net_pnl
+  b=ZV(.0,ZD(cum_cash or.0)-ZD(cum_exit_fee or.0));u=ZS(pos.get(Q7)or"").strip().upper();p=.0 if u=="SHARES"else ZD(pos.get(QN,pos.get("fee_usd",.0))or.0);i=pos.get("cost_usd");g=ZE(ZV(.0,ZD(i)if i is not None else(ZD(pos.get(S7)or.0)+p)),6);j=ZS(pos.get(S5)or"").strip();a=ZS(pos.get("r0_partner_market_id")or"").strip();h=ZS(pos.get("r0_box_id")or"").strip();k=o.__dict__.get("_grad_tourn_open_positions");f=Z1(o,SG,None);d=[];c=[]
+  if Z0(k,Mapping):
+   for w,t in k.items():
+    if not Z0(t,ZF)or not ZI(t.get("is_r0_box_leg")):continue
+    if ZI(t.get("unhedged_residual_recovery_required"))or ZI(t.get(SY)):continue
+    if(a and ZS(w)==a)or(h and ZS(t.get("r0_box_id")or"").strip()==h and ZS(w)!=j):d.append(t)
+  if Z0(f,Mapping):
+   for x,s in f.items():
+    if x==trade_id or not Z0(s,ZF)or not ZI(s.get("is_r0_box_leg")):continue
+    if ZI(s.get("unhedged_residual_recovery_required"))or ZI(s.get(SY)):continue
+    if(h and ZS(s.get("r0_box_id")or"").strip()==h)or(a and ZS(s.get(S5)or"").strip()==a):c.append(s)
+  if d or c:
+   n=ZV(1e-6,ZD(win_shares or entry_sh_r or pos.get("shares")or 1.));q=ZE(ZD(pos.get("resolved_payout_per_share")or pos.get("payout_per_share")or(b/n)),6);r={S5:j,"slot_id":ZS(trade_id),"cost_usd":g,"proceeds_usd":ZE(b,6),"payout":q,"partner_pnl_already_booked":False}
+   for v in d+c:
+    if not Z0(v.get("_r0_settled_partner"),Mapping):v["_r0_settled_partner"]=ZF(r)
+   pos["_r0_box_deferred_to_partner"]=True
+   if Z0(f,ZF):f.pop(trade_id,None)
+   o._evict_graduated_open_position(trade_id,pos);o.save_state();logger.info(f"[R0 BOX LEG1 REDEEMED] {trade_id} ({j}) | Proceeds=${b:.2f} | Cost=${g:.2f} | Awaiting partner {a or h}");return True,net_pnl
+  e=pos.pop("_r0_settled_partner",None)
+  if Z0(e,Mapping)and ZS(e.get(S5)or"").strip():
+   if not ZI(e.get("partner_pnl_already_booked")):l=ZD(e.get("cost_usd")or.0);m=ZD(e.get("proceeds_usd")or.0);net_pnl=ZE(b-g+m-l,6);pos["cost_usd"]=ZE(g+l,6);pos["payout_usd"]=ZE(ZD(cum_cash or.0)+m,4);pos[Qg]=ZE(net_pnl,4)
+   pos["side"]="BOTH";pos[Sv]="R0_BOX_SETTLED";pos["won"]=net_pnl>=-1e-6
+  return False,net_pnl
  def _close_position(a,tid,pos,status,reason,won=None,record_pnl=True):
-  h=(reason in{"MARKET_RESOLVED_LOSS","EXPIRED_OUT_OF_MONEY"}or pos.get(Qd)in{"MARKET_RESOLVED_LOSS","EXPIRED_OUT_OF_MONEY"}or(pos.get(Sy)and"MARKET_RESOLVED_LOSS"in ZS(pos.get(Sy))));b=ZD(pos.get(SK,.0)or.0)>.01
-  if h and not b:pos[SY]=False;pos[QG]=.0
-  D=ZD(pos.get(QG,.0)or.0);d=(b and not h and ZD(pos.get(SS,pos.get(SR,.0))or.0)<=.0)
-  if(not h or b)and(D>.0 or pos.get(SY,False)or d):
-   if d:pos[SY]=True
-   logger.warning(f"[SETTLEMENT_BLOCKED] Cannot settle position {tid} with unconfirmed/estimated cash (estimated=${D:.2f}, exit_cash_estimated={pos.get(SY)}). " "Retaining in UNRESOLVED_SETTLEMENT state pending authoritative fills.");pos["status"]=Qh;pos[Sy]=f"BLOCKED_UNCONFIRMED_ESTIMATE: {reason}";pos["pending_settlement_close_status"]=status;pos[Qd]=reason;a.save_state();return None
-  if(not Z1(a,"dry_run",True)and not ZI(pos.get(Sc))and(ZS(pos.get("status")or"")in{QH,Q7}or ZS(pos.get(S0)or"")==QH)and not(pos.get(Qq)or pos.get(Sq))and ZD(pos.get(SK,.0)or.0)<.01 and ZD(pos.get(SS,pos.get(SR,.0))or.0)<=.0):
-   status=Q7
-   if status!=reason and"NOT_EXECUTED"not in ZS(reason or"").upper()and"UNFILLED"not in ZS(reason or"").upper():reason=("UNFILLED_MAKER_EXPIRED_NO_FILL"if"MAKER"in ZS(pos.get(SG)or pos.get("fee_source")or"").upper()else"ENTRY_NOT_EXECUTED_AT_RESOLUTION")
-   won=False;record_pnl=False;pos[SB]=.0;pos[S7]=.0;pos[Sb]=.0;pos["fee_usd"]=.0;pos[Qa]=.0
-  f=ZD(pos.get(SS,pos.get(SR,.0))or.0);z=ZD(pos.get(QI,.0)or.0);t=ZD(pos.get(SK,.0)or.0);c=a.calculate_realized_cash_pnl(pos,f,z)if record_pnl else.0;u=Z1(a,S3,None)or{}
-  if pos.get(Qm)or f"LP2B_PB_{tid}"in u:from src.polymarket_research.riskless_protocol_v2_expansion import cancel_and_reconcile_lp2b_paired_bid as q;q(a,tid,pos,save_state=False,recover_on_unknown=True)
-  a._release_position_reservations(pos,[pos.get(S8),pos.get(ST)]);G=Z1(a,Q1,None)or a._GLOBAL_STATE_SAVE_LOCK;j=pos.get(S9)
+  h=(reason in{"MARKET_RESOLVED_LOSS","EXPIRED_OUT_OF_MONEY"}or pos.get(Qe)in{"MARKET_RESOLVED_LOSS","EXPIRED_OUT_OF_MONEY"}or(pos.get(Sv)and"MARKET_RESOLVED_LOSS"in ZS(pos.get(Sv))));b=ZD(pos.get(SK,.0)or.0)>.01
+  if h and not b:pos[Sa]=False;pos[QH]=.0
+  D=ZD(pos.get(QH,.0)or.0);d=(b and not h and ZD(pos.get(ST,pos.get(SS,.0))or.0)<=.0)
+  if(not h or b)and(D>.0 or pos.get(Sa,False)or d):
+   if d:pos[Sa]=True
+   logger.warning(f"[SETTLEMENT_BLOCKED] Cannot settle position {tid} with unconfirmed/estimated cash (estimated=${D:.2f}, exit_cash_estimated={pos.get(Sa)}). " "Retaining in UNRESOLVED_SETTLEMENT state pending authoritative fills.");pos["status"]=QX;pos[Sv]=f"BLOCKED_UNCONFIRMED_ESTIMATE: {reason}";pos["pending_settlement_close_status"]=status;pos[Qe]=reason;a.save_state();return None
+  if(not Z1(a,"dry_run",True)and not ZI(pos.get(Sd))and(ZS(pos.get("status")or"")in{Q5,Q3}or ZS(pos.get(S0)or"")==Q5)and not(pos.get(Qq)or pos.get(Sr))and ZD(pos.get(SK,.0)or.0)<.01 and ZD(pos.get(ST,pos.get(SS,.0))or.0)<=.0):
+   status=Q3
+   if status!=reason and"NOT_EXECUTED"not in ZS(reason or"").upper()and"UNFILLED"not in ZS(reason or"").upper():reason=("UNFILLED_MAKER_EXPIRED_NO_FILL"if"MAKER"in ZS(pos.get(SH)or pos.get("fee_source")or"").upper()else"ENTRY_NOT_EXECUTED_AT_RESOLUTION")
+   won=False;record_pnl=False;pos[SA]=.0;pos[S7]=.0;pos[Sc]=.0;pos["fee_usd"]=.0;pos[QN]=.0
+  f=ZD(pos.get(ST,pos.get(SS,.0))or.0);z=ZD(pos.get(QI,.0)or.0);t=ZD(pos.get(SK,.0)or.0);c=a.calculate_realized_cash_pnl(pos,f,z)if record_pnl else.0;u=Z1(a,S3,None)or{}
+  if pos.get(Qn)or f"LP2B_PB_{tid}"in u:from src.polymarket_research.riskless_protocol_v2_expansion import cancel_and_reconcile_lp2b_paired_bid as q;q(a,tid,pos,save_state=False,recover_on_unknown=True)
+  a._release_position_reservations(pos,[pos.get(S8),pos.get(SU)]);G=Z1(a,Q1,None)or a._GLOBAL_STATE_SAVE_LOCK;j=pos.get(S9)
   with G:s=ZZ(p.get(S9)==j for k,p in ZG(a.active_positions.items())if k!=tid)
   if j and not s:
-   try:a.executor.release_inventory(j,ZD(pos.get(SB,.0)or.0))
+   try:a.executor.release_inventory(j,ZD(pos.get(SA,.0)or.0))
    except Z5 as e:logger.error(f"[LIFECYCLE] Token reservation release failed for {j}: {e}");raise
-  pos["status"]=status;n=time.time();pos.setdefault("opened_at_ts",ZD(pos.get(QQ)or n));pos["closed_at_ts"]=n;pos["exit_ts"]=n;pos["settled_at_utc"]=datetime.now(timezone.utc).isoformat();pos["won"]=(c>.0)if won is None else won;pos["payout_usd"]=ZE(f,4);pos[Qn]=ZE(c,4);pos[Sy]=reason
+  pos["status"]=status;n=time.time();pos.setdefault("opened_at_ts",ZD(pos.get(QR)or n));pos["closed_at_ts"]=n;pos["exit_ts"]=n;pos["settled_at_utc"]=datetime.now(timezone.utc).isoformat();pos["won"]=(c>.0)if won is None else won;pos["payout_usd"]=ZE(f,4);pos[Qg]=ZE(c,4);pos[Sv]=reason
   if t>.0:pos["average_exit_price"]=ZE(f/t,4)
-  pos[S2]=.0;pos[SI]=.0;pos[SD]=False;o=ZS(reason or"").upper()
-  if status==Q7:pos[Sh]=Q7
+  pos[S1]=.0;pos[SI]=.0;pos[SD]=False;o=ZS(reason or"").upper()
+  if status==Q3:pos[Sj]=Q3
   elif"MAKER_SCALP"in o or"MAKER_RECYCLE"in o or"FILLED_OFFLINE"in o:
-   pos[Sh]="MAKER_SCALP"
-   if not Z1(a,"dry_run",True)and _STAGE_B_MARKOUT_SAMPLER is not None and t>.01 and f>.0 and j and Z2(a.executor,Sv):
-    try:C=Z1(a,SW,None);_STAGE_B_MARKOUT_SAMPLER.schedule_maker_fill(order_id=ZS(pos.get(S8)or tid),token_id=ZS(j),sleeve=ZS(pos.get("sleeve")or pos.get(SA)or"MAKER_EXIT"),side="SELL",fill_px=ZE(f/t,6),shares=t,book_lookup_fn=lambda K:(C.get_book(ZS(K),max_age_sec=5.)if C is not None else None)or a.executor.get_market_book(ZS(K)))
+   pos[Sj]="MAKER_SCALP"
+   if not Z1(a,"dry_run",True)and _STAGE_B_MARKOUT_SAMPLER is not None and t>.01 and f>.0 and j and Z2(a.executor,Sw):
+    try:C=Z1(a,SX,None);_STAGE_B_MARKOUT_SAMPLER.schedule_maker_fill(order_id=ZS(pos.get(S8)or tid),token_id=ZS(j),sleeve=ZS(pos.get("sleeve")or pos.get(SB)or"MAKER_EXIT"),side="SELL",fill_px=ZE(f/t,6),shares=t,book_lookup_fn=lambda K:(C.get_book(ZS(K),max_age_sec=5.)if C is not None else None)or a.executor.get_market_book(ZS(K)))
     except Z5:pass
-  elif"RATCHET"in o or"RECYCLE"in o:pos[Sh]="PROFIT_RATCHET"
-  elif"STOP"in o or"UNWIND"in o or"SALVAGE"in o:pos[Sh]="SALVAGE_UNWIND"
-  elif"AUTOREDEEM"in o:pos[Sh]="TERMINAL_HOLD_WIN"
-  elif"REDEMPTION"in o or(pos.get("won")and"RESOLVED"in o):pos[Sh]="TERMINAL_SETTLEMENT"
-  elif pos.get("won")and c>.0:pos[Sh]="PROFIT_RATCHET"
-  else:pos[Sh]="TERMINAL_LOSS"
-  E=ZS(pos.get(S6)or"");pos["entry_sequence_in_market"]=ZT((Z1(a,"trades_per_market",None)or{}).get(E,1)or 1);pos["is_win_reset_second_entry"]=ZI(pos["entry_sequence_in_market"]>=2);B=ZV(.0,ZD(f or.0)-ZD(z or.0));g=ZV(.0,B-ZD(pos.get("_synced_exit_cash_usd",.0)or.0))
+  elif"RATCHET"in o or"RECYCLE"in o:pos[Sj]="PROFIT_RATCHET"
+  elif"STOP"in o or"UNWIND"in o or"SALVAGE"in o:pos[Sj]="SALVAGE_UNWIND"
+  elif"AUTOREDEEM"in o:pos[Sj]="TERMINAL_HOLD_WIN"
+  elif"REDEMPTION"in o or(pos.get("won")and"RESOLVED"in o):pos[Sj]="TERMINAL_SETTLEMENT"
+  elif pos.get("won")and c>.0:pos[Sj]="PROFIT_RATCHET"
+  else:pos[Sj]="TERMINAL_LOSS"
+  E=ZS(pos.get(S5)or"");pos["entry_sequence_in_market"]=ZT((Z1(a,"trades_per_market",None)or{}).get(E,1)or 1);pos["is_win_reset_second_entry"]=ZI(pos["entry_sequence_in_market"]>=2);B=ZV(.0,ZD(f or.0)-ZD(z or.0));g=ZV(.0,B-ZD(pos.get("_synced_exit_cash_usd",.0)or.0))
   with G:
    w=pos.get("_unresolved_settle_seq");l=(w is not None and ZT(Z1(a,"_collateral_sync_seq",0)or 0)>ZT(w))
-   if(not Z1(a,"dry_run",True)and Z1(a,S5,None)is not None and g>.0 and not pos.get("_collateral_exit_credited")and not l):pos["_collateral_exit_credited"]=True;a._last_known_collateral=ZD(a._last_known_collateral)+g;a._last_exit_credit_window=(time.time(),ZD(a._last_known_collateral))
+   if(not Z1(a,"dry_run",True)and Z1(a,S6,None)is not None and g>.0 and not pos.get("_collateral_exit_credited")and not l):pos["_collateral_exit_credited"]=True;a._last_known_collateral=ZD(a._last_known_collateral)+g;a._last_exit_credit_window=(time.time(),ZD(a._last_known_collateral))
    m,c=a._consolidate_dominance_box_close(tid,pos,f,z,c,reason,record_pnl)
    if not m:
     a.closed_positions.append(pos)
-    if record_pnl:I=ZI(pos.get(SL)or pos.get(SP)or pos.get(St)or"BOX"in ZS(pos.get("sleeve")or"").upper()or ZS(pos.get(SG)or"").upper()==Su);a.risk_controller.record_trade_pnl(c,is_non_directional=I)
-    a.active_positions.pop(tid,None);a._evict_graduated_open_position(tid,pos);from src.polymarket_research.riskless_protocol_v2_expansion import clear_d1_dedupe_on_close as A;A(a,pos);i=Z1(a,S5,None)
+    if record_pnl:I=ZI(pos.get(SL)or pos.get(SP)or pos.get(SY)or"BOX"in ZS(pos.get("sleeve")or"").upper()or ZS(pos.get(SH)or"").upper()==Su);a.risk_controller.record_trade_pnl(c,is_non_directional=I)
+    a.active_positions.pop(tid,None);a._evict_graduated_open_position(tid,pos);from src.polymarket_research.riskless_protocol_v2_expansion import clear_d1_dedupe_on_close as A;A(a,pos);i=Z1(a,S6,None)
     if not Z1(a,"dry_run",True)and Z0(i,(ZT,ZD))and math.isfinite(i)and i>.0:r=time.time();F=ZY(a.get_position_market_value(p,r)for p in ZG(a.active_positions.values()));v,_=a._effective_sizing_equity_usd(ZD(i)+F,r);a._update_equity_tier(v,allow_hwm_ratchet=False)
     a.save_state()
   if m:
@@ -2083,103 +2151,103 @@ class PolymarketLiveHarvester:
  def _estimated_taker_fee(shares,cash,fee_rate=.07,fee_exponent=1.):
   if shares<=.0:return.0
   a=ZW(.999,ZV(.001,cash/shares));return ZE(shares*fee_rate*((a*(1.-a))**ZV(1.,ZD(fee_exponent))),5)
- def _exit_taker_fee_rate(self,pos):from src.polymarket_research.riskless_machine_gun_engine import resolve_authoritative_exit_fee_rate as a;return a(Z1(self,QT,None),pos)
+ def _exit_taker_fee_rate(self,pos):from src.polymarket_research.riskless_machine_gun_engine import resolve_authoritative_exit_fee_rate as a;return a(Z1(self,QU,None),pos)
  def _record_order_summary(p,pos,summary,fallback_px,taker):
-  u=ZS(summary[Sl]);a=ZD(summary.get("matched",.0)or.0);g=(pos.get(Qz)or{}).get(u)or{};s=ZD(g.get("matched",.0)or.0);f=ZI(g.get(So,False))
+  u=ZS(summary[Sm]);a=ZD(summary.get("matched",.0)or.0);g=(pos.get("order_records")or{}).get(u)or{};s=ZD(g.get("matched",.0)or.0);f=ZI(g.get(Sp,False))
   if s>.01 and a+1e-6<s:return False
   n=summary.get("cash");h=False
   if n is None or(a>.01 and ZD(n)<=.0 and ZD(fallback_px or.0)>.0):
    n=ZE(a*ZV(.0,ZD(fallback_px or.0)),6)
-   if a>.0:h=True;pos[SY]=True
-  elif(summary.get(So)or ZD(n)<=.0)and a>.0:h=True;pos[SY]=True
-  if a<=1e-6 and ZD(pos.get(QG,.0)or.0)<=1e-6:
-   m=ZZ(Z0(v,ZF)and v.get(So)and ZD(v.get("matched",.0)or.0)>1e-6 for k,v in(pos.get(Qz)or{}).items()if ZS(k)!=u)
-   if not m and pos.get(SY):pos[SY]=False
+   if a>.0:h=True;pos[Sa]=True
+  elif(summary.get(Sp)or ZD(n)<=.0)and a>.0:h=True;pos[Sa]=True
+  if a<=1e-6 and ZD(pos.get(QH,.0)or.0)<=1e-6:
+   m=ZZ(Z0(v,ZF)and v.get(Sp)and ZD(v.get("matched",.0)or.0)>1e-6 for k,v in(pos.get("order_records")or{}).items()if ZS(k)!=u)
+   if not m and pos.get(Sa):pos[Sa]=False
   l=(a>s+1e-6);c=f and(not h);o=ZD(g.get("cash",.0)or.0);e=(ZX(ZD(n)-o)>1e-6)and(not h)
   if not(l or c or e):return False
-  r=p._exit_taker_fee_rate(pos);q=ZD(pos.get(QA)or 1.);d=ZI(taker and not summary.get("cash_from_reported_taking"));x=p._estimated_taker_fee(a,ZD(n),fee_rate=r,fee_exponent=q)if d else.0
+  r=p._exit_taker_fee_rate(pos);q=ZD(pos.get(QC)or 1.);d=ZI(taker and not summary.get("cash_from_reported_taking"));x=p._estimated_taker_fee(a,ZD(n),fee_rate=r,fee_exponent=q)if d else.0
   if d:pos["exit_fee_estimated"]=True
   j=p.record_fill_and_update_position(pos,u,a,ZD(n),x,cash_is_estimated=h)
   if Z0(j,ZF):j["is_taker"]=ZI(taker);j["fallback_price"]=ZD(fallback_px or.0)
-  y=set(pos.get("exit_trade_ids")or[])|set(summary.get(Qq)or[]);pos["exit_trade_ids"]=ZB(ZS(i)for i in y);w=set(pos.get("exit_fill_ids")or[])|set(summary.get("fill_ids")or[]);pos["exit_fill_ids"]=ZB(ZS(i)for i in w);t=ZD(summary.get("original_size",.0)or pos.get("exit_order_size",pos.get(SB,.0))or.0);b=ZV(.0,t-a)
+  y=set(pos.get("exit_trade_ids")or[])|set(summary.get(Qq)or[]);pos["exit_trade_ids"]=ZB(ZS(i)for i in y);w=set(pos.get("exit_fill_ids")or[])|set(summary.get("fill_ids")or[]);pos["exit_fill_ids"]=ZB(ZS(i)for i in w);t=ZD(summary.get("original_size",.0)or pos.get("exit_order_size",pos.get(SA,.0))or.0);b=ZV(.0,t-a)
   if summary.get("terminal")or b<=.0:p.executor.release_inventory(reservation_id=u)
   else:p.executor.update_reservation(u,b)
   return True
  def _record_history_fills(m,pos,fills,taker):
-  from src.polymarket_research.riskless_protocol_v2_expansion import filter_unclaimed_position_fills as d;fills=d(m,pos,fills,side="SELL",exclude_tid=ZS(pos.get(Sd)or""))
+  from src.polymarket_research.riskless_protocol_v2_expansion import filter_unclaimed_position_fills as d;fills=d(m,pos,fills,side="SELL",exclude_tid=ZS(pos.get(Se)or""))
   if not fills:return 0
   n=defaultdict(ZG)
-  for f in fills:n[ZS(f.get(Sl)or f.get("fill_id"))].append(f)
-  p=0;s=m._exit_taker_fee_rate(pos);r=ZD(pos.get(QA)or 1.);c=ZD(pos.get(SB)or.0);a=[]
+  for f in fills:n[ZS(f.get(Sm)or f.get("fill_id"))].append(f)
+  p=0;s=m._exit_taker_fee_rate(pos);r=ZD(pos.get(QC)or 1.);c=ZD(pos.get(SA)or.0);a=[]
   for y,l in n.items():
-   g=(pos.get(Qz)or{}).get(y)or{};e=.0 if g.get(So)else ZD(g.get("matched",.0)or.0);j=.0 if g.get(So)else ZD(g.get("cash",.0)or.0);u=.0 if g.get(So)else ZD(g.get("fee",.0)or.0);x=ZY(m._num(f.get("size"))or.0 for f in l);q=ZY(m._num(f.get("cash"))or.0 for f in l);h=e+x;t=j+q
+   g=(pos.get("order_records")or{}).get(y)or{};e=.0 if g.get(Sp)else ZD(g.get("matched",.0)or.0);j=.0 if g.get(Sp)else ZD(g.get("cash",.0)or.0);u=.0 if g.get(Sp)else ZD(g.get("fee",.0)or.0);x=ZY(m._num(f.get("size"))or.0 for f in l);q=ZY(m._num(f.get("cash"))or.0 for f in l);h=e+x;t=j+q
    if c>.0:
-    w=ZY(ZD((v or{}).get("matched",.0)or.0)for k,v in(pos.get(Qz)or{}).items()if ZS(k)!=y and Z0(v,ZF));b=ZV(.0,c-w)
+    w=ZY(ZD((v or{}).get("matched",.0)or.0)for k,v in(pos.get("order_records")or{}).items()if ZS(k)!=y and Z0(v,ZF));b=ZV(.0,c-w)
     if h>b+.02:
      if b<=1e-6:continue
      t=t*(b/h);x=ZV(.0,b-e);q=ZV(.0,t-j);h=b
-   z=u+(m._estimated_taker_fee(x,q,fee_rate=s,fee_exponent=r)if taker else.0);i=all(ZI(f.get(Qb))and ZS(f.get("status","")).upper()in{"MINED","CONFIRMED"}for f in l);o=m.record_fill_and_update_position(pos,y,h,t,z,cash_is_estimated=(not i and not m.dry_run))
+   z=u+(m._estimated_taker_fee(x,q,fee_rate=s,fee_exponent=r)if taker else.0);i=all(ZI(f.get(Qc))and ZS(f.get("status","")).upper()in{"MINED","CONFIRMED"}for f in l);o=m.record_fill_and_update_position(pos,y,h,t,z,cash_is_estimated=(not i and not m.dry_run))
    if Z0(o,ZF):o["is_taker"]=ZI(taker)
    p+=ZU(l);a.extend(l)
-  if a:pos["exit_fill_ids"]=ZB(set(pos.get("exit_fill_ids")or[])|{ZS(f.get("fill_id"))for f in a if f.get("fill_id")});pos["exit_trade_ids"]=ZB(set(pos.get("exit_trade_ids")or[])|{ZS(f.get(Sd))for f in a if f.get(Sd)})
+  if a:pos["exit_fill_ids"]=ZB(set(pos.get("exit_fill_ids")or[])|{ZS(f.get("fill_id"))for f in a if f.get("fill_id")});pos["exit_trade_ids"]=ZB(set(pos.get("exit_trade_ids")or[])|{ZS(f.get(Se))for f in a if f.get(Se)})
   if taker and p:pos["exit_fee_estimated"]=True
   return p
  def _after_unwind_reconciled(b,tid,pos,reason_default):
-  pos[ST]=None;pos[SD]=False;pos.pop("unwind_attempt_ts",None)
-  if ZD(pos.get(S2,.0)or.0)<=.01:b._close_position(tid,pos,ExecutionStatus.SETTLED,pos.get("unwind_reason")or reason_default,won=None);return
+  pos[SU]=None;pos[SD]=False;pos.pop("unwind_attempt_ts",None)
+  if ZD(pos.get(S1,.0)or.0)<=.01:b._close_position(tid,pos,ExecutionStatus.SETTLED,pos.get("unwind_reason")or reason_default,won=None);return
   pos["status"]=ExecutionStatus.PARTIALLY_FILLED if ZD(pos.get(SK,.0)or.0)>0 else pos.get("status");a=ZD(pos.get(SF,.0)or.0)
-  if a>.0 and time.time()>=a:pos[S0]=SJ;pos[Q0]=SJ;pos[Se]=.0;b.save_state();return
-  pos[S0]=Si;pos[Se]=.0;b.save_state()
+  if a>.0 and time.time()>=a:pos[S0]=SJ;pos[Q0]=SJ;pos[Sg]=.0;b.save_state();return
+  pos[S0]=Sf;pos[Sg]=.0;b.save_state()
  def _resolve_unknown_unwind(a,tid,pos):
-  c=pos.get(S9);g=pos.get(ST);b=ZD(pos.get("unwind_attempt_ts")or pos.get("unwind_last_attempt_ts")or pos.get("unwind_start_time")or pos.get(QQ)or.0);l=ZD(pos.get("unwind_limit_price")or.01);m=[ZS(x)for x in(pos.get("canceled_maker_exit_oids")or[])if x];e=set(m)
+  c=pos.get(S9);g=pos.get(SU);b=ZD(pos.get("unwind_attempt_ts")or pos.get("unwind_last_attempt_ts")or pos.get("unwind_start_time")or pos.get(QR)or.0);l=ZD(pos.get("unwind_limit_price")or.01);m=[ZS(x)for x in(pos.get("canceled_maker_exit_oids")or[])if x];e=set(m)
   for u in m:
    r=a.executor.get_order_fill_summary(u,c)
    if r is not None and ZD(r.get("matched")or.0)>.0:
     a._record_order_summary(pos,r,ZD(pos.get(S4,.98)or.98),taker=False)
-    if ZD(pos.get(S2,.0)or.0)<=.01:a._after_unwind_reconciled(tid,pos,Sp);return True
+    if ZD(pos.get(S1,.0)or.0)<=.01:a._after_unwind_reconciled(tid,pos,Sq);return True
   if g:
    d=a.executor.get_order_fill_summary(ZS(g),c)
    if d is not None:
     if not d["terminal"]:a._record_order_summary(pos,d,l,taker=True);a.save_state();return False
     a._record_order_summary(pos,d,l,taker=True);a._release_position_reservations(pos,[ZS(g)]);logger.warning(f"[UNWIND RECONCILED] {tid}: order {g} terminal {d['status']} matched={d['matched']:.2f}");a._after_unwind_reconciled(tid,pos,"UNWIND_RECONCILED");return True
   if not c:return False
-  s=pos.get(Qz)or{};h={ZS(k)for k,v in s.items()if ZS(k)not in e or(Z0(v,ZF)and not v.get(So)and ZD(v.get("matched")or.0)>.0)}
+  s=pos.get("order_records")or{};h={ZS(k)for k,v in s.items()if ZS(k)not in e or(Z0(v,ZF)and not v.get(Sp)and ZD(v.get("matched")or.0)>.0)}
   if pos.get(S8):h.add(ZS(pos[S8]))
-  n=ZW(b,ZD(pos.get(QQ)or b))-5. if e else(b-5.);i=a._fetch_account_fills(c,n,"SELL",exclude_tid=tid)
+  n=ZW(b,ZD(pos.get(QR)or b))-5. if e else(b-5.);i=a._fetch_account_fills(c,n,"SELL",exclude_tid=tid)
   if i is None:return False
-  i=[f for f in i if ZS(f.get(Sl))not in h]
+  i=[f for f in i if ZS(f.get(Sm))not in h]
   if i:
-   o=[f for f in i if ZS(f.get(Sl))in e];p=[f for f in i if ZS(f.get(Sl))not in e]
+   o=[f for f in i if ZS(f.get(Sm))in e];p=[f for f in i if ZS(f.get(Sm))not in e]
    if o:a._record_history_fills(pos,o,taker=False)
    if p:a._record_history_fills(pos,p,taker=True)
    a._release_position_reservations(pos,[ZS(g)]if g else None);logger.warning(f"[UNWIND RECONCILED] {tid}: {ZU(i)} fill(s) recovered from exchange trade history.");a._after_unwind_reconciled(tid,pos,"UNWIND_RECONCILED_FROM_HISTORY");return True
   if time.time()-b<UNWIND_UNKNOWN_PROOF_AGE_S:return False
-  q,w=a._wallet_token_balance(c);t=ZD(pos.get(S2,pos.get(SB,.0))or.0);y=a.executor.calculate_balance_epsilon(.001)
+  q,w=a._wallet_token_balance(c);t=ZD(pos.get(S1,pos.get(SA,.0))or.0);y=a.executor.calculate_balance_epsilon(.001)
   if q is not None and w==a.ONCHAIN_SOURCE and q+y>=t:a._release_position_reservations(pos,[ZS(g)]if g else None);logger.warning(f"[UNWIND RECONCILED] {tid}: no fills and on-chain inventory intact ({q:.4f} >= {t:.4f}); unwind did not execute.");a._after_unwind_reconciled(tid,pos,"UNWIND_RECONCILED");return True
-  if(not g and pos.get(S0)=="UNRESOLVED_BALANCE_DISCREPANCY"and q is not None and w==a.ONCHAIN_SOURCE and q>=.02 and t>.0 and ZD(pos.get(SK,.0)or.0)<=.0 and q>=t*.94):j=ZE(ZD(q),4);pos[S2]=j;pos[SI]=j;pos[Sc]=True;a._release_position_reservations(pos,None);logger.warning(f"[UNWIND RECONCILED] {tid}: no unwind order/fills and on-chain inventory verified within net-fee tolerance ({q:.4f} vs ledger {t:.4f}); clamping remaining_shares to on-chain balance.");a._after_unwind_reconciled(tid,pos,"UNWIND_RECONCILED");return True
+  if(not g and pos.get(S0)=="UNRESOLVED_BALANCE_DISCREPANCY"and q is not None and w==a.ONCHAIN_SOURCE and q>=.02 and t>.0 and ZD(pos.get(SK,.0)or.0)<=.0 and q>=t*.94):j=ZE(ZD(q),4);pos[S1]=j;pos[SI]=j;pos[Sd]=True;a._release_position_reservations(pos,None);logger.warning(f"[UNWIND RECONCILED] {tid}: no unwind order/fills and on-chain inventory verified within net-fee tolerance ({q:.4f} vs ledger {t:.4f}); clamping remaining_shares to on-chain balance.");a._after_unwind_reconciled(tid,pos,"UNWIND_RECONCILED");return True
   return False
  def _resolve_unknown_entry(g,tid,pos):
-  k=pos.get("entry_order_type");i=ZF(market_resolved=ZI(pos.get(QV)is not None),condition_id=pos.get(SM),resolution_seen_at_ts=ZD(pos.get("resolution_seen_at_ts")or.0))
+  k=pos.get("entry_order_type");i=ZF(market_resolved=ZI(pos.get(QW)is not None),condition_id=pos.get(SM),resolution_seen_at_ts=ZD(pos.get("resolution_seen_at_ts")or.0))
   if k:i["entry_order_type"]=ZS(k)
-  l=g._classify_entry(pos.get(S9),ZD(pos.get("pre_token_balance",.0)or.0),ZD(pos.get(Qr)or pos.get(QQ)or.0),pos.get(Sf),tid,**i);d=l["verdict"];f=ZS(pos.get(QN)or"")
+  l=g._classify_entry(pos.get(S9),ZD(pos.get("pre_token_balance",.0)or.0),ZD(pos.get(Qr)or pos.get(QR)or.0),pos.get(Sh),tid,**i);d=l["verdict"];f=ZS(pos.get(QO)or"")
   if d in{"ARRIVED","MATCHED_UNSETTLED"}:
    g._apply_entry_evidence(pos,l)
-   if pos.get(SP)and ZD(pos.get(SB)or.0)>.0:j=ZE(ZD(pos.get(S7)or.0)+ZD(pos.get("fee_usd")or.0),4);pos["box_total_cost_usd"]=j;pos[Ql]=ZE(j/ZD(pos[SB]),6)
-   a=g.active_positions.get(f)if f else None;e=ZI(Z0(a,ZF)and(a.get("status")=="ENTRY_OUTCOME_UNKNOWN"or a.get(S0)==QH));h=ZI(pos.get("partner_never_submitted"))or ZI(f and f not in g.active_positions and ZZ(c.get(Sd)==f and c.get("status")=="NOT_EXECUTED"for c in g.closed_positions))
-   if h:pos[SL]=False;pos[St]=True;pos[Sk]="D1_LEGGED_OUT_RESIDUAL_UNWIND";pos["status"]=ExecutionStatus.POSITION_CONFIRMED if d=="ARRIVED"else ExecutionStatus.MATCHED_PENDING_SETTLEMENT;pos[S0]=Si;pos["stop_triggered_ts"]=time.time();pos[Se]=.0
+   if pos.get(SP)and ZD(pos.get(SA)or.0)>.0:j=ZE(ZD(pos.get(S7)or.0)+ZD(pos.get("fee_usd")or.0),4);pos["box_total_cost_usd"]=j;pos[Qm]=ZE(j/ZD(pos[SA]),6)
+   a=g.active_positions.get(f)if f else None;e=ZI(Z0(a,ZF)and(a.get("status")=="ENTRY_OUTCOME_UNKNOWN"or a.get(S0)==Q5));h=ZI(pos.get("partner_never_submitted"))or ZI(f and f not in g.active_positions and ZZ(c.get(Se)==f and c.get("status")=="NOT_EXECUTED"for c in g.closed_positions))
+   if h:pos[SL]=False;pos[SY]=True;pos[Sl]="D1_LEGGED_OUT_RESIDUAL_UNWIND";pos["status"]=ExecutionStatus.POSITION_CONFIRMED if d=="ARRIVED"else ExecutionStatus.MATCHED_PENDING_SETTLEMENT;pos[S0]=Sf;pos["stop_triggered_ts"]=time.time();pos[Sg]=.0
    elif e and pos.get(SL):pos["status"]=ExecutionStatus.POSITION_CONFIRMED if d=="ARRIVED"else ExecutionStatus.MATCHED_PENDING_SETTLEMENT;pos[S0]="AWAITING_PARTNER_ENTRY_RECONCILIATION"
    else:
     pos["status"]=ExecutionStatus.POSITION_CONFIRMED if d=="ARRIVED"else ExecutionStatus.MATCHED_PENDING_SETTLEMENT;pos[S0]="DETERMINISTIC_TERMINAL_HOLD"if pos.get(SC)else"AWAITING_DELTA_SETTLEMENT"
     if Z0(a,ZF)and a.get(S0)=="AWAITING_PARTNER_ENTRY_RECONCILIATION":
      a[S0]=("DETERMINISTIC_TERMINAL_HOLD"if a.get(SC)else"AWAITING_DELTA_SETTLEMENT")
      if not a.get(SC)and not Z1(g,"dry_run",True):g._spawn_fast_confirm(f)
-   g.save_state();logger.warning(f"[ENTRY RECONCILED] {tid}: {d} ({pos.get('entry_finality_source')}, shares={pos.get(SB)}).");return True
-  if d==Q7:
-   pos[SB]=.0;pos[S7]=.0;pos["non_execution_proof"]=l.get("proof");b=g.active_positions.get(f)if f else None
+   g.save_state();logger.warning(f"[ENTRY RECONCILED] {tid}: {d} ({pos.get('entry_finality_source')}, shares={pos.get(SA)}).");return True
+  if d==Q3:
+   pos[SA]=.0;pos[S7]=.0;pos["non_execution_proof"]=l.get("proof");b=g.active_positions.get(f)if f else None
    if Z0(b,ZF)and b.get(SL):
-    b[SL]=False;b[St]=True;b[Sk]="D1_LEGGED_OUT_RESIDUAL_UNWIND"
-    if b.get("status")!=QH:b[S0]=Si;b["stop_triggered_ts"]=time.time();b[Se]=.0
-   g._close_position(tid,pos,Q7,"ENTRY_NOT_EXECUTED_VERIFIED",won=False,record_pnl=False);return True
+    b[SL]=False;b[SY]=True;b[Sl]="D1_LEGGED_OUT_RESIDUAL_UNWIND"
+    if b.get("status")!=Q5:b[S0]=Sf;b["stop_triggered_ts"]=time.time();b[Sg]=.0
+   g._close_position(tid,pos,Q3,"ENTRY_NOT_EXECUTED_VERIFIED",won=False,record_pnl=False);return True
   return False
  def _resolve_unknown_exit_post(b,tid,pos,open_orders):
   c=pos.get(S9);l=pos.get(S8);i=ZD(pos.get(S4,.0)or.0)
@@ -2187,23 +2255,23 @@ class PolymarketLiveHarvester:
    h=b.executor.get_order_fill_summary(ZS(l),c)
    if h is None:return False
    b._record_order_summary(pos,h,i,taker=False)
-   if ZD(pos.get(S2,.0)or.0)<=.01:b._close_position(tid,pos,ExecutionStatus.FILLED,Sp,won=True);return True
+   if ZD(pos.get(S1,.0)or.0)<=.01:b._close_position(tid,pos,ExecutionStatus.FILLED,Sq,won=True);return True
    if not h["terminal"]:pos[S0]="RESTING";pos["status"]=ExecutionStatus.EXIT_RESTING;b._release_position_reservations(pos);b.save_state();return True
-   b._release_position_reservations(pos,[ZS(l)]);pos[S8]=None;pos[S0]=Qw
+   b._release_position_reservations(pos,[ZS(l)]);pos[S8]=None;pos[S0]=Qx
    for t in pos.get("exit_tranches",[]):
     if t.get("status")in{"POSTED","IN_FLIGHT"}:t["status"]="PENDING"
    b.save_state();return True
   if open_orders is None:return False
-  j={ZS(p.get(k))for p in ZG(b.active_positions.values())for k in(S8,ST)if p.get(k)};a=[o for o in open_orders if o and ZS(o.get("side","")).upper()=="SELL"and ZS(o.get("asset_id")or o.get(S9)or"")==ZS(c)and ZS(o.get("id")or o.get("orderID")or"")not in j]
-  if ZU(a)==1:g=ZS(a[0].get("id")or a[0].get("orderID"));pos[S8]=g;pos["exit_order_size"]=ZD(b._num(a[0].get("original_size"))or pos.get(S2,.0));pos[S0]="RESTING";pos["status"]=ExecutionStatus.EXIT_RESTING;m=ZD(pos["exit_order_size"])-ZD(b._num(a[0].get("size_matched"))or.0);b._release_position_reservations(pos);b.executor.reserve_inventory(c,m,reservation_id=g);b.save_state();logger.warning(f"[EXIT RECONCILED] {tid}: adopted resting exit order {g} discovered on the exchange.");return True
+  j={ZS(p.get(k))for p in ZG(b.active_positions.values())for k in(S8,SU)if p.get(k)};a=[o for o in open_orders if o and ZS(o.get("side","")).upper()=="SELL"and ZS(o.get("asset_id")or o.get(S9)or"")==ZS(c)and ZS(o.get("id")or o.get("orderID")or"")not in j]
+  if ZU(a)==1:g=ZS(a[0].get("id")or a[0].get("orderID"));pos[S8]=g;pos["exit_order_size"]=ZD(b._num(a[0].get("original_size"))or pos.get(S1,.0));pos[S0]="RESTING";pos["status"]=ExecutionStatus.EXIT_RESTING;m=ZD(pos["exit_order_size"])-ZD(b._num(a[0].get("size_matched"))or.0);b._release_position_reservations(pos);b.executor.reserve_inventory(c,m,reservation_id=g);b.save_state();logger.warning(f"[EXIT RECONCILED] {tid}: adopted resting exit order {g} discovered on the exchange.");return True
   if ZU(a)>1:return False
   e=ZD(pos.get("exit_post_attempt_ts")or.0);d=b._fetch_account_fills(c,e-5.,"SELL",exclude_tid=tid)
   if d is None:return False
-  d=[f for f in d if ZS(f.get(Sl))not in set((pos.get(Qz)or{}).keys())]
+  d=[f for f in d if ZS(f.get(Sm))not in set((pos.get("order_records")or{}).keys())]
   if d:b._record_history_fills(pos,d,taker=False)
   if time.time()-e<UNWIND_UNKNOWN_PROOF_AGE_S and not d:return False
   b._release_position_reservations(pos)
-  if ZD(pos.get(S2,.0)or.0)<=.01:b._close_position(tid,pos,ExecutionStatus.FILLED,Sp,won=True);return True
+  if ZD(pos.get(S1,.0)or.0)<=.01:b._close_position(tid,pos,ExecutionStatus.FILLED,Sq,won=True);return True
   return False
  def _exit_fill_settled_onchain(e,pos,summary):
   try:
@@ -2213,28 +2281,28 @@ class PolymarketLiveHarvester:
    if not h:return False
    f=e.executor.get_onchain_erc1155_balance(h)
    if not Z0(f,(ZT,ZD))or Z0(f,ZI)or not math.isfinite(ZD(f)):return False
-   g=ZD(pos.get(S2,.0)or.0);j=ZD(f)<=g+.011
-   if j:logger.info(f"[FILL RECONCILED ON-CHAIN] {summary.get(Sl)}: MATCHED {c:.2f}/{d:.2f}; wallet {ZD(f):.4f} <= position remaining {g:.4f} -> exit fill final.")
+   g=ZD(pos.get(S1,.0)or.0);j=ZD(f)<=g+.011
+   if j:logger.info(f"[FILL RECONCILED ON-CHAIN] {summary.get(Sm)}: MATCHED {c:.2f}/{d:.2f}; wallet {ZD(f):.4f} <= position remaining {g:.4f} -> exit fill final.")
    return j
   except Z5:return False
  def _resolve_fill_reconciliation(c,tid,pos):
-  f=pos.get(Sg)or pos.get(S8)or pos.get(ST)
+  f=pos.get(Si)or pos.get(S8)or pos.get(SU)
   if not f:return False
   a=c.executor.get_order_fill_summary(ZS(f),pos.get(S9))
   if a is None:return False
-  b=ZS(f)==ZS(pos.get(S8)or pos.get(Sg)or"");e=ZD(pos.get(S4,.0)or.0)if b else ZD(pos.get("unwind_limit_price")or.01);c._record_order_summary(pos,a,e,taker=not b)
-  if ZD(pos.get(S2,.0)or.0)<=.01:c._close_position(tid,pos,ExecutionStatus.FILLED if b else ExecutionStatus.SETTLED,"MAKER_SCALP_FILLED_CLOB"if b else"UNWIND_RECONCILED",won=None);return True
+  b=ZS(f)==ZS(pos.get(S8)or pos.get(Si)or"");e=ZD(pos.get(S4,.0)or.0)if b else ZD(pos.get("unwind_limit_price")or.01);c._record_order_summary(pos,a,e,taker=not b)
+  if ZD(pos.get(S1,.0)or.0)<=.01:c._close_position(tid,pos,ExecutionStatus.FILLED if b else ExecutionStatus.SETTLED,"MAKER_SCALP_FILLED_CLOB"if b else"UNWIND_RECONCILED",won=None);return True
   if not a["terminal"]and b and c._exit_fill_settled_onchain(pos,a):a={**a,"terminal":True}
   if not a["terminal"]:
-   if a.get("resting",False)and ZS(f)==ZS(pos.get(S8)or"")and not pos.get(Sg):pos[S0]="RESTING";pos["status"]=ExecutionStatus.PARTIALLY_FILLED;c.save_state();return True
+   if a.get("resting",False)and ZS(f)==ZS(pos.get(S8)or"")and not pos.get(Si):pos[S0]="RESTING";pos["status"]=ExecutionStatus.PARTIALLY_FILLED;c.save_state();return True
    return False
   c._release_position_reservations(pos,[ZS(f)])
   if ZS(pos.get(S8)or"")==ZS(f):pos[S8]=None
-  pos[Sg]=None;pos["cancel_pending_order_id"]=None;pos[ST]=None if ZS(pos.get(ST)or"")==ZS(f)else pos.get(ST);pos["status"]=ExecutionStatus.PARTIALLY_FILLED;g=ZD(pos.get(SF,.0)or.0)
-  if pos.get(QV)is not None:pos[S0]="CANCELED_FOR_RESOLUTION"
-  elif time.time()-ZD(pos.get("stop_triggered_ts",.0)or.0)<3e2:pos[S0]=Si;d=ZT(pos.get("unwind_retry_count",0)or 0)+1;pos["unwind_retry_count"]=d;pos[Se]=time.time()+ZW(15.,1.5**ZW(d,5));pos[SD]=False
+  pos[Si]=None;pos["cancel_pending_order_id"]=None;pos[SU]=None if ZS(pos.get(SU)or"")==ZS(f)else pos.get(SU);pos["status"]=ExecutionStatus.PARTIALLY_FILLED;g=ZD(pos.get(SF,.0)or.0)
+  if pos.get(QW)is not None:pos[S0]="CANCELED_FOR_RESOLUTION"
+  elif time.time()-ZD(pos.get("stop_triggered_ts",.0)or.0)<3e2:pos[S0]=Sf;d=ZT(pos.get("unwind_retry_count",0)or 0)+1;pos["unwind_retry_count"]=d;pos[Sg]=time.time()+ZW(15.,1.5**ZW(d,5));pos[SD]=False
   elif g and(g-time.time())<c.tte_cancel_window:pos[S0]="PRE_EXPIRY_EVALUATION_REQUIRED"
-  else:pos[S0]=Qw
+  else:pos[S0]=Qx
   c.save_state();return True
  def _resolve_lifecycle(f,tid,pos,open_orders=None,force=False):
   p=time.time()
@@ -2244,14 +2312,14 @@ class PolymarketLiveHarvester:
    if q=="ENTRY_OUTCOME_UNKNOWN"or s=="ENTRY_OUTCOME_UNKNOWN"or q=="ENTRY_ONCHAIN_REVERTED":c=f._resolve_unknown_entry(tid,pos)
    elif q in f.UNWIND_UNKNOWN_STATES:c=f._resolve_unknown_unwind(tid,pos)
    elif q=="EXIT_POST_OUTCOME_UNKNOWN":c=f._resolve_unknown_exit_post(tid,pos,open_orders)
-   elif q==SV:c=f._resolve_fill_reconciliation(tid,pos)
-   elif q=="LIQUIDITY_CRISIS"or s==Qj:
+   elif q==SW:c=f._resolve_fill_reconciliation(tid,pos)
+   elif q=="LIQUIDITY_CRISIS"or s==Qk:
     g=pos.get(S9);h=pos.get(S8)
     if h and g and Z2(f.executor,"get_order_fill_summary"):
      k=f.executor.get_order_fill_summary(ZS(h),g)
      if k is not None:
       f._record_order_summary(pos,k,ZD(pos.get(S4,.98)or.98),taker=False)
-      if ZD(pos.get(S2,.0)or.0)<=.02:f._close_position(tid,pos,ExecutionStatus.FILLED,Sp,won=True);return True
+      if ZD(pos.get(S1,.0)or.0)<=.02:f._close_position(tid,pos,ExecutionStatus.FILLED,Sq,won=True);return True
     i=ZD(pos.get(SF,.0)or.0);d=(i>.0 and p>=i);l={}
     if g and not d:
      try:l=f.executor.get_market_book(g)
@@ -2271,15 +2339,15 @@ class PolymarketLiveHarvester:
     if ZX(a-ZD(pos.get(S4)or.0))>1e-9:pos["requested_exit_price"]=pos.get(S4)
     pos[S4]=a
    pos[S0]="RESTING";pos["status"]=ExecutionStatus.EXIT_RESTING;pos["exit_post_failures"]=0;pos.pop("next_exit_post_ts",None);return True
-  if exit_res.get(Q4):
+  if exit_res.get(Q6):
    f=exit_res.get("orderID")
    if f:pos[S8]=f;pos["exit_order_size"]=ZD(size)
    if exit_res.get("reservation_id"):pos.setdefault("pending_reservation_ids",[]).append(exit_res["reservation_id"])
-   pos["exit_post_attempt_ts"]=e;pos[S0]="EXIT_POST_OUTCOME_UNKNOWN";logger.critical(f"Ambiguous maker exit post for {pos.get(Sd)} (OID: {f}); no re-post until reconciled.");return False
+   pos["exit_post_attempt_ts"]=e;pos[S0]="EXIT_POST_OUTCOME_UNKNOWN";logger.critical(f"Ambiguous maker exit post for {pos.get(Se)} (OID: {f}); no re-post until reconciled.");return False
   if exit_res.get("crossed_at_max_tick"):pos["next_exit_post_ts"]=e+1.;pos[S0]="CROSSED_AT_MAX_TICK_WAIT";return False
-  c=ZT(pos.get("exit_post_failures",0)or 0)+1;pos["exit_post_failures"]=c;d=ZS(exit_res.get("error")or"").lower();b=e-ZD(pos.get(QQ,.0)or.0)
-  if("not enough balance"in d or"insufficient_unreserved_balance"in d)and.0<=b<15.:pos["next_exit_post_ts"]=e+.4;pos[S0]="AWAITING_DELTA_SETTLEMENT";logger.info(f"Maker exit post awaiting CLOB balance indexer sync for {pos.get(Sd)} (age={b:.2f}s); retry in 0.40s.");return False
-  pos["next_exit_post_ts"]=e+ZW(30.,2.**ZW(c,5));pos[S0]="AWAITING_DELTA_SETTLEMENT"if exit_res.get("retryable")else"POST_FAILED";logger.warning(f"Maker exit post deferred for {pos.get(Sd)} ({exit_res.get('error')}); retry with backoff.");return False
+  c=ZT(pos.get("exit_post_failures",0)or 0)+1;pos["exit_post_failures"]=c;d=ZS(exit_res.get("error")or"").lower();b=e-ZD(pos.get(QR,.0)or.0)
+  if("not enough balance"in d or"insufficient_unreserved_balance"in d)and.0<=b<15.:pos["next_exit_post_ts"]=e+.4;pos[S0]="AWAITING_DELTA_SETTLEMENT";logger.info(f"Maker exit post awaiting CLOB balance indexer sync for {pos.get(Se)} (age={b:.2f}s); retry in 0.40s.");return False
+  pos["next_exit_post_ts"]=e+ZW(30.,2.**ZW(c,5));pos[S0]="AWAITING_DELTA_SETTLEMENT"if exit_res.get("retryable")else"POST_FAILED";logger.warning(f"Maker exit post deferred for {pos.get(Se)} ({exit_res.get('error')}); retry with backoff.");return False
  def _attempt_maker_exit_post(c,tid,pos):
   import threading;b=c.__dict__.setdefault("_exit_post_locks",{});a=b.get(tid)
   if a is None:a=b.setdefault(tid,threading.Lock())
@@ -2289,7 +2357,7 @@ class PolymarketLiveHarvester:
    return c._attempt_maker_exit_post_impl(tid,pos)
   finally:a.release()
  def _settlement_recheck_delay(self,pos,now):
-  a=ZD(pos.get(QQ,.0)or.0)
+  a=ZD(pos.get(QR,.0)or.0)
   if a>.0 and(now-a)<FAST_SETTLEMENT_RECHECK_WINDOW_SEC:return FAST_CONFIRM_POLL_SEC
   return 5.
  def _maybe_queue_jump_on_post(self,pos,size):
@@ -2298,9 +2366,9 @@ class PolymarketLiveHarvester:
   if c<QUEUE_JUMP_MIN_TARGET or(self._effective_exit_policy()=="hold_98"and c<=.98):return
   b=fast_tick_book_for_token(read_fast_tick(pos.get("asset","BTC")),pos.get(S9))
   if not b:return
-  a=compute_queue_priority_maker_price(ZD(pos.get(QX,.7)or.7),size,b.get("bids",[]),b.get("asks",[]),c)
+  a=compute_queue_priority_maker_price(ZD(pos.get(QZ,.7)or.7),size,b.get("bids",[]),b.get("asks",[]),c)
   if a is not None:
-   logger.info(f"[QUEUE JUMP] {pos.get(Sd)}: wall at ${c:.2f}; posting maker TP at ${a:.2f} instead.");pos[S4]=a;pos["queue_jumped"]=True
+   logger.info(f"[QUEUE JUMP] {pos.get(Se)}: wall at ${c:.2f}; posting maker TP at ${a:.2f} instead.");pos[S4]=a;pos["queue_jumped"]=True
    for t in pos.get("exit_tranches",[]):
     if t.get("status")=="PENDING"and ZX(ZD(t.get("price",.0))-c)<1e-9:t["price"]=a;break
  async def _fast_confirm_and_post_maker_exit(d,trade_id):
@@ -2331,11 +2399,11 @@ class PolymarketLiveHarvester:
  def _handle_unwind_response(f,tid,pos,res,requested,close_reason,partial_state,limit_price):
   res=res or{};n=time.time();l=res.get("orderID");pos["unwind_limit_price"]=ZD(limit_price)
   def c(why):
-   pos[S0]="UNWIND_EXECUTION_OUTCOME_UNKNOWN";pos[SD]=True;pos[ST]=l;pos["unwind_attempt_ts"]=n;pos["unwind_reason"]=close_reason;pos["unwind_last_error"]=why
+   pos[S0]="UNWIND_EXECUTION_OUTCOME_UNKNOWN";pos[SD]=True;pos[SU]=l;pos["unwind_attempt_ts"]=n;pos["unwind_reason"]=close_reason;pos["unwind_last_error"]=why
    if res.get("reservation_id"):pos.setdefault("pending_reservation_ids",[]).append(res["reservation_id"])
    pos["next_resolve_ts"]=.0;f.save_state();logger.critical(f"[UNWIND OUTCOME UNKNOWN] {tid}: {why}. No repeat submission until exchange reconciliation.");return"UNKNOWN"
-  if res.get(Q4)and ZS(close_reason or"")=="HTM_EARLY_998_PROFIT_RECYCLE":from src.polymarket_research.riskless_protocol_v2_expansion import resolve_delayed_recycle_unwind_sync as e;res=e(f,pos,res,close_reason,limit_price);l=res.get("orderID")or l
-  if res.get(Q4):return c(ZS(res.get("error")or"AMBIGUOUS_UNWIND_RESPONSE"))
+  if res.get(Q6)and ZS(close_reason or"")=="HTM_EARLY_998_PROFIT_RECYCLE":from src.polymarket_research.riskless_protocol_v2_expansion import resolve_delayed_recycle_unwind_sync as e;res=e(f,pos,res,close_reason,limit_price);l=res.get("orderID")or l
+  if res.get(Q6):return c(ZS(res.get("error")or"AMBIGUOUS_UNWIND_RESPONSE"))
   b=f._num(res.get("matched_size"));d=f._num(res.get("taking_amount"));k=ZI(res.get("success")or res.get("partial")or(b or.0)>.0 or(l and(d or.0)>.0)or(res.get("matched_size")is not None and(d or.0)>.0))
   if not k:return"FAILED"
   if res.get("success")and not l and(b or.0)==.0 and(d or.0)==.0:
@@ -2348,14 +2416,14 @@ class PolymarketLiveHarvester:
   h=l or f"{close_reason}_{ZT(n*1000)}";a=ZI(res.get("taking_amount_estimated",False));f.record_fill_and_update_position(pos,h,b,d,m,cash_is_estimated=a)
   if a:pos["pending_settlement_order_id"]=ZS(h)
   if res.get("fee_is_estimated"):pos["exit_fee_estimated"]=True
-  if ZD(pos.get(S2,.0)or.0)<=.01:
+  if ZD(pos.get(S1,.0)or.0)<=.01:
    j=False if("SALVAGE"in close_reason or"STOP"in close_reason)else None
    if a:j=None
    f._close_position(tid,pos,ExecutionStatus.SETTLED,close_reason,won=j);return"CLOSED"
-  pos["status"]=ExecutionStatus.PARTIALLY_FILLED;pos[S0]=partial_state;pos[SD]=False;pos[ST]=None;i=ZT(pos.get("unwind_retry_count",0)or 0)+1;pos["unwind_retry_count"]=i;pos[Se]=n+ZW(30.,2.**ZW(i,5));logger.warning(f"⚠️ [PARTIAL UNWIND] {tid}: matched {b:.2f}; cumulative {pos.get(SK,.0):.2f}/{pos.get(SB,.0):.2f}; remaining {pos.get(S2,.0):.2f} retained.");f.save_state();return"PARTIAL"
+  pos["status"]=ExecutionStatus.PARTIALLY_FILLED;pos[S0]=partial_state;pos[SD]=False;pos[SU]=None;i=ZT(pos.get("unwind_retry_count",0)or 0)+1;pos["unwind_retry_count"]=i;pos[Sg]=n+ZW(30.,2.**ZW(i,5));logger.warning(f"⚠️ [PARTIAL UNWIND] {tid}: matched {b:.2f}; cumulative {pos.get(SK,.0):.2f}/{pos.get(SA,.0):.2f}; remaining {pos.get(S1,.0):.2f} retained.");f.save_state();return"PARTIAL"
  @ZO
  def calculate_realized_cash_pnl(pos,gross_exit_cash,exit_fee=.0):
-  d=ZS(pos.get(QD)or"").upper();a=pos.get(Qa)
+  d=ZS(pos.get(Q7)or"").upper();a=pos.get(QN)
   if d=="SHARES":b=ZD(a or.0)
   else:b=ZD(a if a is not None else(pos.get("fee_usd")or.0))
   h=ZD(pos.get(S7)or.0);i=ZD(gross_exit_cash or.0);e=ZD(exit_fee or.0);g=i-h-b-e;f=ZE(g,2)
@@ -2363,19 +2431,19 @@ class PolymarketLiveHarvester:
   c=ZE(g,4);return c if ZX(c)>=1e-4 else.0
  @ZO
  def record_fill_and_update_position(pos,order_id,matched_shares,taking_cash,fee_usd=.0,cash_is_estimated=False):
-  a=pos.setdefault(Qz,{});k=ZS(pos.get(S8)or"");g=ZD(pos.get(SK,.0)or.0);l=ZD(pos.get(SR,.0)or.0);n=ZD(pos.get(QI,.0)or.0)
+  a=pos.setdefault("order_records",{});k=ZS(pos.get(S8)or"");g=ZD(pos.get(SK,.0)or.0);l=ZD(pos.get(SS,.0)or.0);n=ZD(pos.get(QI,.0)or.0)
   if ZS(order_id)!=k and(g>.0 or l>.0 or n>.0)and"LEGACY_PREVIOUS_FILLS"not in a:
    m=ZY(ZD(r.get("matched",.0))for r in a.values());p=ZY(ZD(r.get("cash",.0))for r in a.values());s=ZY(ZD(r.get("fee",.0))for r in a.values());e=ZV(.0,ZE(g-m,4));q=ZV(.0,ZE(l-p,4));t=ZV(.0,ZE(n-s,4))
-   if e>.0 or q>.0 or t>.0:a["LEGACY_PREVIOUS_FILLS"]={"size":e,"matched":e,"cash":q,"fee":t,So:ZI(pos.get(SY,False))}
-  v=ZS(order_id);i=a.setdefault(v,{"size":ZD(pos.get("exit_order_size",pos.get(SB,.0))),"matched":.0,"cash":.0,"confirmed_cash":.0,"estimated_cash":.0,"fee":.0,So:ZI(cash_is_estimated)});i["matched"]=ZV(ZD(i.get("matched",.0)),ZD(matched_shares or.0));b=ZD(taking_cash or.0)
+   if e>.0 or q>.0 or t>.0:a["LEGACY_PREVIOUS_FILLS"]={"size":e,"matched":e,"cash":q,"fee":t,Sp:ZI(pos.get(Sa,False))}
+  v=ZS(order_id);i=a.setdefault(v,{"size":ZD(pos.get("exit_order_size",pos.get(SA,.0))),"matched":.0,"cash":.0,"confirmed_cash":.0,"estimated_cash":.0,"fee":.0,Sp:ZI(cash_is_estimated)});i["matched"]=ZV(ZD(i.get("matched",.0)),ZD(matched_shares or.0));b=ZD(taking_cash or.0)
   if not cash_is_estimated and i["matched"]>.01 and b<=.0:cash_is_estimated=True;b=ZD(i.get("estimated_cash")or.0)
-  if not cash_is_estimated:i["confirmed_cash"]=b;i["estimated_cash"]=.0;i["cash"]=b;i[So]=False
+  if not cash_is_estimated:i["confirmed_cash"]=b;i["estimated_cash"]=.0;i["cash"]=b;i[Sp]=False
   else:
-   if not i.get(So,False)and ZD(i.get("confirmed_cash",.0))>.0:pass
-   else:i["estimated_cash"]=b;i["cash"]=b;i[So]=True
+   if not i.get(Sp,False)and ZD(i.get("confirmed_cash",.0))>.0:pass
+   else:i["estimated_cash"]=b;i["cash"]=b;i[Sp]=True
   if ZD(fee_usd or.0)>.0:i["fee"]=ZV(ZD(i.get("fee",.0)),ZD(fee_usd))
-  j=ZY(ZD(r.get("matched",.0))for r in a.values());f=ZY(ZD(r.get("cash",.0))for r in a.values()if not r.get(So));c=ZY(ZD(r.get("cash",.0))for r in a.values()if r.get(So));o=f+c;u=ZY(ZD(r.get("fee",.0))for r in a.values());pos[SK]=ZE(j,4);pos[SS]=ZE(f,4);pos[QG]=ZE(c,4);pos[SR]=ZE(o,4);pos["gross_exit_cash"]=ZE(o,4);pos[SY]=(c>.0);pos[QI]=ZE(u,4);d=ZD(pos.get(SB,.0));h=ZV(.0,ZE(d-j,4));pos[S2]=h;pos[SI]=h
-  if d>.0:pos[Sb]=ZE(ZD(pos.get(S7,.0))*(h/d),4)
+  j=ZY(ZD(r.get("matched",.0))for r in a.values());f=ZY(ZD(r.get("cash",.0))for r in a.values()if not r.get(Sp));c=ZY(ZD(r.get("cash",.0))for r in a.values()if r.get(Sp));o=f+c;u=ZY(ZD(r.get("fee",.0))for r in a.values());pos[SK]=ZE(j,4);pos[ST]=ZE(f,4);pos[QH]=ZE(c,4);pos[SS]=ZE(o,4);pos["gross_exit_cash"]=ZE(o,4);pos[Sa]=(c>.0);pos[QI]=ZE(u,4);d=ZD(pos.get(SA,.0));h=ZV(.0,ZE(d-j,4));pos[S1]=h;pos[SI]=h
+  if d>.0:pos[Sc]=ZE(ZD(pos.get(S7,.0))*(h/d),4)
   return i
  def _evict_graduated_open_position(g,trade_id,pos=None):
   c=ZS(trade_id or"").strip()
@@ -2387,7 +2455,7 @@ class PolymarketLiveHarvester:
    elif Z0(e,set):e.add(c)
   a=g.__dict__.get("_grad_tourn_open_positions")
   if not Z0(a,ZF):return
-  f=g.__dict__.get("_grad_tourn_tp_cancel_cd");b=ZS((pos or{}).get(S6)or"").strip()if Z0(pos,Mapping)else""
+  f=g.__dict__.get("_grad_tourn_tp_cancel_cd");b=ZS((pos or{}).get(S5)or"").strip()if Z0(pos,Mapping)else""
   for h in ZG(a.keys()):
    i=a.get(h);d=ZS(i.get("slot_id")or"").strip()if Z0(i,Mapping)else""
    if(c and d==c)or(b and h==b and(not d or d==c or d==f"GTRN_{b}")):
@@ -2402,8 +2470,8 @@ class PolymarketLiveHarvester:
   if f"EXTERNAL_REDEMPTION_{a}"in b:return True
   for i in(Z1(c,"closed_positions",None)or()):
    if not Z0(i,Mapping):continue
-   if ZS(i.get(Sd)or"").strip()!=a:continue
-   g=ZS(i.get("status")or"").strip().upper();d=ZS(i.get(Sy)or"").strip().upper()
+   if ZS(i.get(Se)or"").strip()!=a:continue
+   g=ZS(i.get("status")or"").strip().upper();d=ZS(i.get(Sv)or"").strip().upper()
    if g=="SETTLED"and d in{"ONCHAIN_REDEMPTION_CONFIRMED","MARKET_RESOLVED_LOSS"}:
     e=ZS(i.get("redemption_tx_hash")or"").strip()
     if d=="MARKET_RESOLVED_LOSS"or not b or(e and e in b):return True
@@ -2411,74 +2479,76 @@ class PolymarketLiveHarvester:
  def _try_reconcile_already_redeemed_resurrected_receivable(a,trade_id,pos=None,*,verified_zero_balance=False):
   e=Z1(a,Q1,None)or a._GLOBAL_STATE_SAVE_LOCK
   with e:
-   n=a.active_positions.get(trade_id)if Z0(Z1(a,SH,None),ZF)else None;m=n if Z0(n,Mapping)else pos
+   n=a.active_positions.get(trade_id)if Z0(Z1(a,SG,None),ZF)else None;m=n if Z0(n,Mapping)else pos
    if not Z0(m,Mapping)or not position_is_settlement_receivable(ZF(m)):return False
    c={ZS(h)for h in(Z1(a,"redeemed_tx_hashes",None)or())if h}
    if not a._has_authoritative_redeemed_close(trade_id,c):return False
    j=ZS(m.get(S9)or"").strip();k=f"EXTERNAL_REDEMPTION_{trade_id}";d=k in c
   if not verified_zero_balance and not Z1(a,"dry_run",True):
-   b=Z1(a,QT,None);g=Z1(b,"get_onchain_erc1155_balance",None)if b is not None else None
+   b=Z1(a,QU,None);g=Z1(b,"get_onchain_erc1155_balance",None)if b is not None else None
    if j and Z4(g):
     try:f=g(j)
     except Z5:f=None
     if f is None or ZD(f)>1e-4:return False
    elif not d:return False
-  with e:l=a.active_positions.pop(trade_id,None)if Z0(Z1(a,SH,None),ZF)else None;a._evict_graduated_open_position(trade_id,l or m);a.save_state()
-  b=Z1(a,QT,None);i=Z1(b,"invalidate_collateral_cache",None)if b is not None else None
+  with e:l=a.active_positions.pop(trade_id,None)if Z0(Z1(a,SG,None),ZF)else None;a._evict_graduated_open_position(trade_id,l or m);a.save_state()
+  b=Z1(a,QU,None);i=Z1(b,"invalidate_collateral_cache",None)if b is not None else None
   if Z4(i):
    try:i()
    except Z5:pass
   logger.info(f"[REDEMPTION RECONCILE] {trade_id}: evicted resurrected duplicate receivable " "(already finalized in closed_positions/redeemed_tx_hashes; zero duplicate PnL/collateral credit).");return True
  def confirm_onchain_redemption(b,trade_id,verified_usdc_received=None,tx_hash=None):
-  u=Z1(b,Q1,None)or b._GLOBAL_STATE_SAVE_LOCK
-  with u:
+  w=Z1(b,Q1,None)or b._GLOBAL_STATE_SAVE_LOCK
+  with w:
    c=b.active_positions.get(trade_id)
    if not c:logger.warning(f"[REDEMPTION] Position {trade_id} not found in active_positions.");return False
    if not position_is_settlement_receivable(c):logger.warning(f"[REDEMPTION] Position {trade_id} is not awaiting on-chain settlement ({c.get('status')}).");return False
-   a=ZD(c.get(Qv,.0)or.0);v=ZS(c.get(SM)or"");s=c.get("resolution_block");G=ZS(c.get(S9)or"");d=ZG(ZF.fromkeys(ZS(h)for h in(Z1(b,"redeemed_tx_hashes",[])or[])if h));g=set(d);t=ZF(b.__dict__.setdefault("redeemed_tx_consumed_usd",{}))
-  if b.dry_run:q=ZD(verified_usdc_received if verified_usdc_received is not None else a);E=tx_hash or f"DRYRUN_REDEMPTION_{trade_id}"
+   a=ZD(c.get(Qw,.0)or.0);x=ZS(c.get(SM)or"");u=c.get("resolution_block");H=ZS(c.get(S9)or"");d=ZG(ZF.fromkeys(ZS(h)for h in(Z1(b,"redeemed_tx_hashes",[])or[])if h));i=set(d);v=ZF(b.__dict__.setdefault("redeemed_tx_consumed_usd",{}))
+  if b.dry_run:s=ZD(verified_usdc_received if verified_usdc_received is not None else a);F=tx_hash or f"DRYRUN_REDEMPTION_{trade_id}"
   else:
-   o=b.executor.find_redemption_payouts(v,from_block=s,tx_hash=tx_hash)
-   if not o and a>=.01 and not tx_hash:
-    A=None
-    if G and Z2(b.executor,"get_onchain_erc1155_balance"):
-     try:A=b.executor.get_onchain_erc1155_balance(G)
-     except Z5:A=None
-    if A is not None and ZD(A)<=1e-4:
-     x=f"EXTERNAL_REDEMPTION_{trade_id}"
-     if(x in g or b._has_authoritative_redeemed_close(trade_id,g))and b._try_reconcile_already_redeemed_resurrected_receivable(trade_id,verified_zero_balance=True):return True
-     logger.info(f"[REDEMPTION EXTERNAL] {trade_id}: winning token balance is 0 on-chain -> settling {a:.2f} sh receivable as redeemed outside the harvester.");o=[{Qb:x,"payout_usd":a}]
-   if o is None:
-    with u:
+   p=b.executor.find_redemption_payouts(x,from_block=u,tx_hash=tx_hash)
+   if not p and a>=.01 and not tx_hash:
+    C=None
+    if H and Z2(b.executor,"get_onchain_erc1155_balance"):
+     try:C=b.executor.get_onchain_erc1155_balance(H)
+     except Z5:C=None
+    if C is not None and ZD(C)<=1e-4:
+     z=f"EXTERNAL_REDEMPTION_{trade_id}"
+     if(z in i or b._has_authoritative_redeemed_close(trade_id,i))and b._try_reconcile_already_redeemed_resurrected_receivable(trade_id,verified_zero_balance=True):return True
+     logger.info(f"[REDEMPTION EXTERNAL] {trade_id}: winning token balance is 0 on-chain -> settling {a:.2f} sh receivable as redeemed outside the harvester.");p=[{Qc:z,"payout_usd":a}]
+   if p is None:
+    with w:
      c=b.active_positions.get(trade_id)
      if not c:return False
-     if(a<.01 and ZD(c.get(SS,c.get(SR,.0))or.0)>.0):c[SY]=False;c[QG]=.0;c[SS]=ZD(c.get(SS)or c.get(SR)or.0);logger.info(f"[REDEMPTION DUST CLOSE] {trade_id}: closing on confirmed CLOB cash ${c[SS]:.2f} (ignoring {a:.4f} sh dust receivable).");b._close_position(trade_id,c,ExecutionStatus.FILLED,Sp,won=None);return True
+     if(a<.01 and ZD(c.get(ST,c.get(SS,.0))or.0)>.0):c[Sa]=False;c[QH]=.0;c[ST]=ZD(c.get(ST)or c.get(SS)or.0);logger.info(f"[REDEMPTION DUST CLOSE] {trade_id}: closing on confirmed CLOB cash ${c[ST]:.2f} (ignoring {a:.4f} sh dust receivable).");b._close_position(trade_id,c,ExecutionStatus.FILLED,Sq,won=None);return True
     logger.warning(f"[REDEMPTION] Cannot verify redemption for {trade_id} (RPC unavailable); retaining receivable.");return False
-   F=[r for r in o if r.get(Qb)and r[Qb]not in g and(ZD(r.get("payout_usd")or.0)-ZD(t.get(ZS(r[Qb]),.0)or.0))>.005]
-   if not F:
+   G=[r for r in p if r.get(Qc)and r[Qc]not in i and(ZD(r.get("payout_usd")or.0)-ZD(v.get(ZS(r[Qc]),.0)or.0))>.005]
+   if not G:
     if b._try_reconcile_already_redeemed_resurrected_receivable(trade_id):return True
     return False
-   D=F[0];q=ZD(D["payout_usd"]);E=ZS(D[Qb])
-  with u:
+   E=G[0];s=ZD(E["payout_usd"]);F=ZS(E[Qc])
+  with w:
    c=b.active_positions.get(trade_id)
    if not c or not position_is_settlement_receivable(c):return False
-   d=ZG(ZF.fromkeys(ZS(h)for h in(Z1(b,"redeemed_tx_hashes",[])or[])if h));g=set(d);e=b.__dict__.setdefault("redeemed_tx_consumed_usd",{})
-   if E in g:logger.warning(f"[REDEMPTION] Duplicate redemption receipt {E} ignored for {trade_id}.");return False
-   i=q if b.dry_run else ZV(.0,q-ZD(e.get(E,.0)or.0))
-   if not b.dry_run and i<=.005:return False
-   a=ZD(c.get(Qv,.0)or.0);C=ZD(c.get(SB,.0)or.0);z=ZD(c.get(SK,.0)or.0);m=ZV(.0,ZE(C-z,6))
-   if m>a+1e-4 and i>=a+.005:a=ZE(ZW(m,i),6);c[Qv]=a
-   k=ZE(ZW(i,a),6);b.record_fill_and_update_position(c,f"ONCHAIN_REDEMPTION_{E}",a,k,.0);n=ZD(c.get(SR,.0));l=ZD(c.get(QI,.0));j=b.calculate_realized_cash_pnl(c,n,l);c["status"]=ExecutionStatus.SETTLED;y=time.time();c["settled_at_utc"]=datetime.now(timezone.utc).isoformat();c.setdefault("closed_at_ts",y);c.setdefault("closed_at_utc",c["settled_at_utc"]);c["won"]=(j>=-1e-6)if k>.0 else(j>.0);c["payout_usd"]=ZE(n,4);c[Qn]=ZE(j,4);c[Sy]="ONCHAIN_REDEMPTION_CONFIRMED";c[Sh]="TERMINAL_SETTLEMENT";c["redemption_tx_hash"]=E;c["redemption_payout_verified_usd"]=q;c["redemption_receivable_usd"]=.0
-   if not b.dry_run:e[E]=ZE(ZD(e.get(E,.0)or.0)+k,6)
-   if b.dry_run or ZD(e.get(E,.0)or.0)>=q-.009:
-    if E not in g:g.add(E);d.append(E)
-    e.pop(E,None)
-   b.redeemed_tx_hashes=d[-1000:];w=ZV(.0,ZD(n or.0)-ZD(l or.0));f=ZV(.0,w-ZD(c.get("_synced_exit_cash_usd",.0)or.0))
-   if(not Z1(b,"dry_run",True)and Z1(b,S5,None)is not None and f>.0 and not c.get("_collateral_exit_credited")and not c.get("_pre_redeemed_onchain")and not ZS(E).startswith("EXTERNAL_REDEMPTION_")):c["_collateral_exit_credited"]=True;b._last_known_collateral=ZD(b._last_known_collateral)+f;b._last_exit_credit_window=(time.time(),ZD(b._last_known_collateral))
-   p,j=b._consolidate_dominance_box_close(trade_id,c,n,l,j,"ONCHAIN_REDEMPTION_CONFIRMED",True)
-   if p:b.executor.invalidate_collateral_cache();return True
-   b.closed_positions.append(c);B=ZI(c.get(SL)or c.get(SP)or c.get(St)or"BOX"in ZS(c.get("sleeve")or"").upper()or ZS(c.get(SG)or"").upper()==Su);b.risk_controller.record_trade_pnl(j,is_non_directional=B);b.active_positions.pop(trade_id,None);b._evict_graduated_open_position(trade_id,c);b.save_state()
-  b.executor.invalidate_collateral_cache();b._pending_collateral_refresh=True;logger.info(f"✓ ON-CHAIN REDEMPTION VERIFIED: {trade_id} | tx={E} | USDC=${k:.2f} | Net PnL=${j:+.2f}");return True
+   d=ZG(ZF.fromkeys(ZS(h)for h in(Z1(b,"redeemed_tx_hashes",[])or[])if h));i=set(d);e=b.__dict__.setdefault("redeemed_tx_consumed_usd",{})
+   if F in i:logger.warning(f"[REDEMPTION] Duplicate redemption receipt {F} ignored for {trade_id}.");return False
+   j=s if b.dry_run else ZV(.0,s-ZD(e.get(F,.0)or.0))
+   if not b.dry_run and j<=.005:return False
+   a=ZD(c.get(Qw,.0)or.0);t=ZD(c.get(SA,.0)or.0);B=ZD(c.get(SK,.0)or.0);n=ZV(.0,ZE(t-B,6))
+   if n>a+1e-4 and j>=a+.005:a=ZE(ZW(n,j),6);c[Qw]=a
+   l=ZE(ZW(j,a),6);b.record_fill_and_update_position(c,f"ONCHAIN_REDEMPTION_{F}",a,l,.0);m=ZD(c.get(SS,.0));k=ZD(c.get(QI,.0));g=b.calculate_realized_cash_pnl(c,m,k);c["status"]=ExecutionStatus.SETTLED;A=time.time();c["settled_at_utc"]=datetime.now(timezone.utc).isoformat();c.setdefault("closed_at_ts",A);c.setdefault("closed_at_utc",c["settled_at_utc"]);c["won"]=(g>=-1e-6)if l>.0 else(g>.0);c["payout_usd"]=ZE(m,4);c[Qg]=ZE(g,4);c[Sv]="ONCHAIN_REDEMPTION_CONFIRMED";c[Sj]="TERMINAL_SETTLEMENT";c["redemption_tx_hash"]=F;c["redemption_payout_verified_usd"]=s;c["redemption_receivable_usd"]=.0
+   if not b.dry_run:e[F]=ZE(ZD(e.get(F,.0)or.0)+l,6)
+   if b.dry_run or ZD(e.get(F,.0)or.0)>=s-.009:
+    if F not in i:i.add(F);d.append(F)
+    e.pop(F,None)
+   b.redeemed_tx_hashes=d[-1000:];y=ZV(.0,ZD(m or.0)-ZD(k or.0));f=ZV(.0,y-ZD(c.get("_synced_exit_cash_usd",.0)or.0))
+   if(not Z1(b,"dry_run",True)and Z1(b,S6,None)is not None and f>.0 and not c.get("_collateral_exit_credited")and not c.get("_pre_redeemed_onchain")and not ZS(F).startswith("EXTERNAL_REDEMPTION_")):c["_collateral_exit_credited"]=True;b._last_known_collateral=ZD(b._last_known_collateral)+f;b._last_exit_credit_window=(time.time(),ZD(b._last_known_collateral))
+   q,g=b._consolidate_dominance_box_close(trade_id,c,m,k,g,"ONCHAIN_REDEMPTION_CONFIRMED",True)
+   if q:b.executor.invalidate_collateral_cache();return True
+   o,g=b._consolidate_r0_graduated_box_redemption(trade_id,c,m,k,g,a,t)
+   if o:b.executor.invalidate_collateral_cache();b._pending_collateral_refresh=True;return True
+   b.closed_positions.append(c);D=ZI(c.get(SL)or c.get(SP)or c.get(SY)or"BOX"in ZS(c.get("sleeve")or"").upper()or ZS(c.get(SH)or"").upper()==Su);b.risk_controller.record_trade_pnl(g,is_non_directional=D);b.active_positions.pop(trade_id,None);b._evict_graduated_open_position(trade_id,c);b.save_state()
+  b.executor.invalidate_collateral_cache();b._pending_collateral_refresh=True;logger.info(f"✓ ON-CHAIN REDEMPTION VERIFIED: {trade_id} | tx={F} | USDC=${l:.2f} | Net PnL=${g:+.2f}");return True
  def poll_onchain_redemptions(a,force=False,*,respect_item_backoff=False):
   H=a.__dict__.setdefault("_redemption_poll_lock",threading.Lock())
   if not H.acquire(blocking=ZI(force)):return 0
@@ -2496,32 +2566,32 @@ class PolymarketLiveHarvester:
    o=Z1(a,Q1,None)or a._GLOBAL_STATE_SAVE_LOCK
    with o:L=[(tid,ZF(pos))for tid,pos in a.active_positions.items()if Z0(pos,ZF)]
    for tid,pos in L:
-    if position_is_settlement_receivable(pos)and ZD(pos.get(Qv,.0)or.0)>.0:
-     B=ZS(pos.get(Qc)or"").strip();C=time.time();r=ZD(d.get(tid,.0)or.0)
+    if position_is_settlement_receivable(pos)and ZD(pos.get(Qw,.0)or.0)>.0:
+     B=ZS(pos.get(Qd)or"").strip();C=time.time();r=ZD(d.get(tid,.0)or.0)
      if r>C+60.:d.pop(tid,None);r=.0
      if q and not B and C<r:continue
      try:
       if a._try_reconcile_already_redeemed_resurrected_receivable(tid,pos):d.pop(tid,None);continue
-      j=ZS(pos.get(S6)or"")
+      j=ZS(pos.get(S5)or"")
       if not a.dry_run and j.isdigit()and ZT(j)>=100000:
        try:
-        S=a.executor._sync_session.get(f"https://gamma-api.polymarket.com/markets/{j}",timeout=3.).json();M=ZS(S.get(Sr)or"").strip().lower();I=S.get("outcomePrices");P=_json_loads(I)if Z0(I,ZS)else I;y=S.get("clobTokenIds");s=_json_loads(y)if Z0(y,ZS)else y
+        S=a.executor._sync_session.get(f"https://gamma-api.polymarket.com/markets/{j}",timeout=3.).json();M=ZS(S.get(Ss)or"").strip().lower();I=S.get("outcomePrices");P=_json_loads(I)if Z0(I,ZS)else I;y=S.get("clobTokenIds");s=_json_loads(y)if Z0(y,ZS)else y
         if M in("","resolved")and Z0(P,ZG)and ZU(P)>=2:
          E=ZS(pos.get(S9)or"")
          if Z0(s,ZG)and E and E in[ZS(x)for x in s]:J=[ZS(x)for x in s].index(E)
-         else:J=0 if ZS(pos.get(Sa,"UP")).upper()in("UP","YES")else 1
+         else:J=0 if ZS(pos.get(SR,"UP")).upper()in("UP","YES")else 1
          if ZD(P[J])==.0 and ZD(P[1-J])==1.:
           logger.warning(f"[GAMMA ORACLE OVERRIDE] {tid}: Gamma outcomePrices={P} (idx={J}) shows authoritative resolution against local spot oracle. Closing ghost receivable.")
           with o:
            c=a.active_positions.get(tid)
-           if c is not None:c["expected_terminal_payout_usd"]=.0;c["redemption_receivable_usd"]=.0;c[Qv]=.0;a._close_position(tid,c,ExecutionStatus.SETTLED,"MARKET_RESOLVED_LOSS",won=False)
+           if c is not None:c["expected_terminal_payout_usd"]=.0;c["redemption_receivable_usd"]=.0;c[Qw]=.0;a._close_position(tid,c,ExecutionStatus.SETTLED,"MARKET_RESOLVED_LOSS",won=False)
           continue
        except Z5:pass
       h=None
       if not a.dry_run and Z2(a.executor,"attempt_onchain_redemption"):
        D=Z1(a.executor,"signature_type",None);K=1 if D is None else ZT(D);k=Z1(a.executor,"has_relayer_v2_auth",None);A=(ZI(k())if Z4(k)else(ZI((os.getenv("RELAYER_API_KEY")or"").strip()and(os.getenv("RELAYER_API_KEY_ADDRESS")or"").strip())or ZI((os.getenv("POLY_BUILDER_API_KEY")or os.getenv("BUILDER_API_KEY")or"").strip())))
-       if K==3 and not A:send_operational_alert("REDEMPTION_BUILDER_CREDS_MISSING",f"Mature winning receivable {tid} (${ZD(pos.get(Qv)or.0):.2f}) requires Relayer V2 auth (RELAYER_API_KEY or POLY_BUILDER_API_KEY).","WARNING",rate_limit_sec=3600.,dedupe_key="redemption_builder_creds_missing")
-       i=ZS(pos.get(SM)or"");w=i.lower();G=pos.get(Qc);F=ZD(pos.get(QJ,.0)or.0)
+       if K==3 and not A:send_operational_alert("REDEMPTION_BUILDER_CREDS_MISSING",f"Mature winning receivable {tid} (${ZD(pos.get(Qw)or.0):.2f}) requires Relayer V2 auth (RELAYER_API_KEY or POLY_BUILDER_API_KEY).","WARNING",rate_limit_sec=3600.,dedupe_key="redemption_builder_creds_missing")
+       i=ZS(pos.get(SM)or"");w=i.lower();G=pos.get(Qd);F=ZD(pos.get(QJ,.0)or.0)
        if i and(w in b or i in b):h=b.get(w)or b.get(i)
        elif G and(z-F)<60.:h=None
        else:
@@ -2531,8 +2601,8 @@ class PolymarketLiveHarvester:
       if h:
        with o:
         c=a.active_positions.get(tid)
-        if c is not None:c[Qc]=ZS(h);c[QJ]=z
-      g=h or pos.get(Qc);f=z if h else ZD(pos.get(QJ,.0)or.0)
+        if c is not None:c[Qd]=ZS(h);c[QJ]=z
+      g=h or pos.get(Qd);f=z if h else ZD(pos.get(QJ,.0)or.0)
       if(not h)and g and f<=.0:
        with o:
         c=a.active_positions.get(tid)
@@ -2545,9 +2615,9 @@ class PolymarketLiveHarvester:
         logger.warning(f"[REDEMPTION] Clearing stale pending tx {ZS(g)[:14]} for {tid} after {ZT(l-f)}s to allow log/balance re-scan.")
         with o:
          c=a.active_positions.get(tid)
-         if c is not None:c.pop(Qc,None);c.pop(QJ,None)
+         if c is not None:c.pop(Qd,None);c.pop(QJ,None)
          p=a.__dict__.get("_grad_tourn_open_positions")
-         if Z0(p,ZF)and j and Z0(p.get(j),ZF):p[j].pop(Qc,None);p[j].pop(QJ,None)
+         if Z0(p,ZF)and j and Z0(p.get(j),ZF):p[j].pop(Qd,None);p[j].pop(QJ,None)
         d[tid]=l+60.
        elif not g:d[tid]=l+60.
      except Z5 as e:logger.error(f"[REDEMPTION] Verification error for {tid}: {e}")
@@ -2671,7 +2741,7 @@ class PolymarketLiveHarvester:
   if j.exists():
    try:
     with open(j,"r",encoding="utf-8")as f:b=json.load(f)
-    a.active_positions=b.get(SH,{});a.closed_positions=b.get("closed_positions",[]);a.pending_entry_intents=b.get(S3,{});a.redeemed_tx_hashes=ZG(b.get("redeemed_tx_hashes",[])or[]);a.redeemed_tx_consumed_usd=ZF(b.get("redeemed_tx_consumed_usd",{})or{});a.pre_split_inventory_state=ZF(b.get("pre_split_inventory_state")or{});c=b.get("archived_closed_pnl_rollup")
+    a.active_positions=b.get(SG,{});a.closed_positions=b.get("closed_positions",[]);a.pending_entry_intents=b.get(S3,{});a.redeemed_tx_hashes=ZG(b.get("redeemed_tx_hashes",[])or[]);a.redeemed_tx_consumed_usd=ZF(b.get("redeemed_tx_consumed_usd",{})or{});a.pre_split_inventory_state=ZF(b.get("pre_split_inventory_state")or{});c=b.get("archived_closed_pnl_rollup")
     if Z0(c,ZF):a.archived_closed_pnl_rollup={"archived_count":ZT(c.get("archived_count",0)or 0),Qo:ZD(c.get(Qo,.0)or.0),"archived_verified_net_pnl_usd":ZD(c.get("archived_verified_net_pnl_usd",c.get(Qo,.0))or.0),"archived_phantom_adjustment_usd":ZD(c.get("archived_phantom_adjustment_usd",.0)or.0),"archived_fees_usd":ZD(c.get("archived_fees_usd",.0)or.0),"archived_notional_usd":ZD(c.get("archived_notional_usd",.0)or.0),"archived_by_sleeve":ZF(c.get("archived_by_sleeve")or{})}
     A=b.get("lp2a_reentry_cooldowns")
     if Z0(A,ZF):a._v8_lp_2a_reentry_cd={ZS(k):ZD(v)for k,v in A.items()if Z0(v,(ZT,ZD))}
@@ -2686,10 +2756,10 @@ class PolymarketLiveHarvester:
     if a.risk_halt:logger.warning(f"[STARTUP RECOVERY] Persistent global risk halt active: {a.global_halt_reasons}. " "New entries blocked until authoritative exchange reconciliation.")
     d=False
     for I in ZG(a.active_positions.values()):
-     if(I.get(SD)and not I.get(ST)):
+     if(I.get(SD)and not I.get(SU)):
       if ZS(I.get("status")or"")=="ACTIVE_HEDGE_PENDING"or I.get(Qt):continue
       if position_requires_lifecycle_resolution(I):continue
-      I[SD]=False;I[S0]=Si;I[Se]=.0;I["unwind_last_error"]=("MIGRATED_ORPHANED_LIQUIDATION_FLAG");d=True
+      I[SD]=False;I[S0]=Sf;I[Sg]=.0;I["unwind_last_error"]=("MIGRATED_ORPHANED_LIQUIDATION_FLAG");d=True
     a.seen_shock_ids=set(b.get("seen_shock_ids",[]));a._seen_shock_order={R:None for R in b.get("seen_shock_ids",[])};w=[ZS(k)for k in(b.get("seen_d1_box_keys")or[])if k];a._seen_d1_box_keys=set(w);a._seen_d1_box_order={k:None for k in w};K=b.get("seen_d1_box_ts")if Z0(b.get("seen_d1_box_ts"),ZF)else{};a._seen_d1_box_ts={ZS(k):ZD(v)for k,v in K.items()if ZS(k)in a._seen_d1_box_keys and Z0(v,(ZT,ZD))};a._persisted_state=ZF(b);r=b.get("ft_live_funnel")
     if not Z0(r,ZF)and Z0(b.get("live_riskless_funnel"),ZF):r=b["live_riskless_funnel"].get("ft_bridge_stats")
     if Z0(r,ZF):
@@ -2701,16 +2771,16 @@ class PolymarketLiveHarvester:
      if"_"in ZS(L):N,O=ZS(L).rsplit("_",1);a.trades_per_market_direction[(N,O)]=ZT(P)
     if not G:
      for C in a.closed_positions:
-      H=ZS(C.get(S6,""));M=ZS(C.get(Sa,""))
+      H=ZS(C.get(S5,""));M=ZS(C.get(SR,""))
       if H:
        if not E:a.trades_per_market[H]+=1
        if M:a.trades_per_market_direction[(H,M)]+=1
      for Q in ZG(a.active_positions.values()):
-      H=ZS(Q.get(S6,""));M=ZS(Q.get(Sa,""))
+      H=ZS(Q.get(S5,""));M=ZS(Q.get(SR,""))
       if H and M:a.trades_per_market_direction[(H,M)]+=1
     elif not E and a.closed_positions:
      for C in a.closed_positions:
-      H=ZS(C.get(S6,""))
+      H=ZS(C.get(S5,""))
       if H:a.trades_per_market[H]+=1
     J=b.get("current_hour_window");o=time.time()//3600
     if J==o:a.trades_this_hour=b.get("trades_this_hour",0);a.current_hour_window=o
@@ -2738,21 +2808,21 @@ class PolymarketLiveHarvester:
      try:a.dynamic_bankroll_pct=ZD(b[QL])
      except(Z7,Z6):pass
     if Z1(a,"reset_risk",False):a.high_water_mark_equity=ZD(b.get("live_bankroll")or.0)
-    else:a.high_water_mark_equity=ZD(b.get(Qx)or b.get("total_account_equity")or b.get("live_bankroll")or Z1(a,Qx,.0)or.0)
+    else:a.high_water_mark_equity=ZD(b.get(Qy)or b.get("total_account_equity")or b.get("live_bankroll")or Z1(a,Qy,.0)or.0)
     h=ZD(b.get("total_account_equity")or a._last_known_collateral or.0)
     if h>0:
      z,y=a._effective_sizing_equity_usd(h);a._update_equity_tier(z,allow_hwm_ratchet=(not y))
      if(a.risk_controller.halted and"Account equity"in ZS(a.risk_controller.halt_reason or"")and h>=(a.risk_controller.min_equity_floor_usd+3.)):logger.info(f"[STARTUP] Cleared stale equity circuit-breaker halt on startup: persisted equity ${h:.2f} >= +$3.00 above ${a.risk_controller.min_equity_floor_usd:.2f} tier floor.");a.risk_controller.halted=False;a.risk_controller.halt_reason=""
     g=0
     for C in a.closed_positions:
-     if(Z0(C,ZF)and ZS(C.get("status")or"").upper()in{"SETTLED","FILLED"}and not ZI(C.get(SY,False))and ZD(C.get(QG,.0)or.0)<=.0 and not(C.get("box_legs_summary")or[])and not ZI(C.get("won"))and ZD(C.get(Qn,.0)or.0)==.0 and ZD(C.get(S7,.0)or.0)>.0):
-      F=ZD(C.get(SS,C.get(SR,.0))or.0)
+     if(Z0(C,ZF)and ZS(C.get("status")or"").upper()in{"SETTLED","FILLED"}and not ZI(C.get(Sa,False))and ZD(C.get(QH,.0)or.0)<=.0 and not(C.get("box_legs_summary")or[])and not ZI(C.get("won"))and ZD(C.get(Qg,.0)or.0)==.0 and ZD(C.get(S7,.0)or.0)>.0):
+      F=ZD(C.get(ST,C.get(SS,.0))or.0)
       if F>.0:
        l=a.calculate_realized_cash_pnl(C,F,ZD(C.get(QI,.0)or.0))
        if.0<l<.01:
-        C[Qn]=l;C["won"]=True
-        if"REDEMPTION"in ZS(C.get(Sy)or"").upper():C[Sh]="TERMINAL_SETTLEMENT"
-        if ZI(C.get(SL)or C.get(SP)or C.get(St)or"BOX"in ZS(C.get("sleeve")or"").upper()):a.risk_controller.non_directional_realized_pnl=ZE(ZD(Z1(a.risk_controller,"non_directional_realized_pnl",.0)or.0)+l,4)
+        C[Qg]=l;C["won"]=True
+        if"REDEMPTION"in ZS(C.get(Sv)or"").upper():C[Sj]="TERMINAL_SETTLEMENT"
+        if ZI(C.get(SL)or C.get(SP)or C.get(SY)or"BOX"in ZS(C.get("sleeve")or"").upper()):a.risk_controller.non_directional_realized_pnl=ZE(ZD(Z1(a.risk_controller,"non_directional_realized_pnl",.0)or.0)+l,4)
         g+=1
     if g>0:logger.info(f"[STARTUP] Reconciled {g} sub-cent settled winning trade(s) in closed_positions.");a.save_state()
     logger.info(f"Loaded existing state: {ZU(a.active_positions)} active positions, {ZU(a.traded_market_ids)} traded markets.")
@@ -2760,7 +2830,7 @@ class PolymarketLiveHarvester:
  _GLOBAL_STATE_SAVE_LOCK=threading.RLock();_RISKLESS_SAVE_HELPERS:Optional[Tuple[Any,Any]]=None
  async def save_state_async(self):await asyncio.to_thread(self.save_state)
  @ZO
- def _closed_trade_archive_key(cp_row):return ZS(cp_row.get(Sd)or f"{cp_row.get(S6,'')}_{cp_row.get('closed_at_ts',cp_row.get('exit_ts',''))}").strip()
+ def _closed_trade_archive_key(cp_row):return ZS(cp_row.get(Se)or f"{cp_row.get(S5,'')}_{cp_row.get('closed_at_ts',cp_row.get('exit_ts',''))}").strip()
  def _load_archived_trade_ids_from_disk(d,state_file=None):
   b=set();g=Path(state_file)if state_file is not None else Path(Z1(d,"state_file",STATE_FILE));a=g.parent/"closed_positions_archive.jsonl"
   if not a.exists():return b
@@ -2801,13 +2871,13 @@ class PolymarketLiveHarvester:
   except Z5:b=None;c=None
   for k in r:
    if not Z0(k,ZF):continue
-   h=ZD(k.get(Qn,.0)or.0);B=ZS(k.get("sleeve")or k.get(SA)or"UNKNOWN").strip().upper();v=ZD(k.get(Qa,k.get("fee_usd",.0))or.0)+ZD(k.get(QI,.0)or.0);w=ZD(k.get(S7,.0)or.0);n=ZI(c(k))if Z4(c)else False
+   h=ZD(k.get(Qg,.0)or.0);B=ZS(k.get("sleeve")or k.get(SB)or"UNKNOWN").strip().upper();v=ZD(k.get(QN,k.get("fee_usd",.0))or.0)+ZD(k.get(QI,.0)or.0);w=ZD(k.get(S7,.0)or.0);n=ZI(c(k))if Z4(c)else False
    if n:e=.0;p=-h
    elif Z4(b):_,u,A,x=b(k);e=ZD(u);p=ZE(e-ZD(A),6)if x else.0
    else:e=h;p=.0
-   y=ZS(k.get(Sy)or"").upper();t=(not n)and ZX(e)<=1e-6 and(ZI(k.get("won"))or"MERGED"in y);d["archived_count"]=ZT(d.get("archived_count",0)or 0)+1;d[Qo]=ZE(ZD(d.get(Qo,.0)or.0)+h,6);d["archived_verified_net_pnl_usd"]=ZE(ZD(d.get("archived_verified_net_pnl_usd",d.get(Qo,.0)-h)or.0)+e,6);d["archived_phantom_adjustment_usd"]=ZE(ZD(d.get("archived_phantom_adjustment_usd",.0)or.0)+p,6)
+   y=ZS(k.get(Sv)or"").upper();t=(not n)and ZX(e)<=1e-6 and(ZI(k.get("won"))or"MERGED"in y);d["archived_count"]=ZT(d.get("archived_count",0)or 0)+1;d[Qo]=ZE(ZD(d.get(Qo,.0)or.0)+h,6);d["archived_verified_net_pnl_usd"]=ZE(ZD(d.get("archived_verified_net_pnl_usd",d.get(Qo,.0)-h)or.0)+e,6);d["archived_phantom_adjustment_usd"]=ZE(ZD(d.get("archived_phantom_adjustment_usd",.0)or.0)+p,6)
    if not n:d["archived_fees_usd"]=ZE(ZD(d.get("archived_fees_usd",.0)or.0)+v,6);d["archived_notional_usd"]=ZE(ZD(d.get("archived_notional_usd",.0)or.0)+w,4)
-   a=z.setdefault(B,{"count":0,"real_trades":0,"wins":0,"losses":0,"flat_merges":0,Qn:.0,"verified_net_pnl_usd":.0,"fees_usd":.0,S7:.0});a["count"]=ZT(a.get("count",0)or 0)+1;a[Qn]=ZE(ZD(a.get(Qn,.0)or.0)+h,6);a["verified_net_pnl_usd"]=ZE(ZD(a.get("verified_net_pnl_usd",.0)or.0)+e,6)
+   a=z.setdefault(B,{"count":0,"real_trades":0,"wins":0,"losses":0,"flat_merges":0,Qg:.0,"verified_net_pnl_usd":.0,"fees_usd":.0,S7:.0});a["count"]=ZT(a.get("count",0)or 0)+1;a[Qg]=ZE(ZD(a.get(Qg,.0)or.0)+h,6);a["verified_net_pnl_usd"]=ZE(ZD(a.get("verified_net_pnl_usd",.0)or.0)+e,6)
    if not n:
     a["fees_usd"]=ZE(ZD(a.get("fees_usd",.0)or.0)+v,6);a[S7]=ZE(ZD(a.get(S7,.0)or.0)+w,4)
     if t:a["flat_merges"]=ZT(a.get("flat_merges",0)or 0)+1
@@ -2832,9 +2902,9 @@ class PolymarketLiveHarvester:
    t=ZF(a.active_positions);F=ZF(Z1(a,S3,None)or{});y=type(a)._RISKLESS_SAVE_HELPERS
    if y is None:from src.polymarket_research.riskless_protocol_v2_expansion import(compute_dynamic_riskless_tier_caps as b,pending_intents_synced_equity_usd as c);y=(b,c);type(a)._RISKLESS_SAVE_HELPERS=y
    else:b,c=y
-   if Z1(a,S5,None)is not None:l,e,_,_,_=a._compute_unified_account_equity(ZD(a._last_known_collateral),A);a.total_account_equity=ZD(l);a.reconciled_nav_usd=ZD(e)
+   if Z1(a,S6,None)is not None:l,e,_,_,_=a._compute_unified_account_equity(ZD(a._last_known_collateral),A);a.total_account_equity=ZD(l);a.reconciled_nav_usd=ZD(e)
    else:l=None;e,_=a._effective_sizing_equity_usd(None,A)
-   m=ZB(ZD(x)for x in(a.__dict__.get("_sll_post_http_ms")or()));p=Z1(a,S3,None)or{};B=ZU(Z1(a,Qe,None)or{})*2;G=ZU(Z1(Z1(a,SW,None),"_token_to_shard",None)or{});q={"ws_watch_tokens":ZV(B,G),"ws_clinch_watch_tokens":B,"ws_c1_pairs_armed":ZU(a.__dict__.get("_c1_pair_by_tok")or{})//2,"ws_d1_pairs_armed":ZU(a.__dict__.get("_d1_ws_pairs")or{}),"ws_d1_native_emitted":ZT(a.__dict__.get("_ws_d1_native_emitted_count",0)or 0),"ws_snipe_emitted":ZT(a.__dict__.get("_ws_clinch_snipe_emitted_count",0)or 0),"resting_maker_slots":ZY(1 for i in p.values()if Z0(i,ZF)and i.get(SU)),"fifo_rank1_slots":ZY(1 for i in p.values()if Z0(i,ZF)and ZI(i.get("fifo_rank1_verified"))),"outbid_repegs":ZT(a.__dict__.get("_sll_repeg_count",0)or 0),"http_p50_ms":ZE(m[ZU(m)//2],2)if m else None,"http_p99_ms":ZE(m[ZW(ZU(m)-1,ZT(ZU(m)*.99))],2)if m else None,"uma_early_recycles":ZT(a.__dict__.get("_uma_early_recycle_count",0)or 0),"presigned_repeg_hits":ZT(Z1(Z1(a,QT,None),"_presigned_maker_repeg_hits",0)or 0),"dynamic_tier_caps":b(ZD(e if l is not None else.0),GLOBAL_GOVERNANCE_MANAGER.snapshot.get(SE))};w=datetime.now(timezone.utc).isoformat();z=a._snapshot_ft_live_funnel(p,now_utc_iso=w);q["ft_bridge_stats"]=z;q["zero_fill_model_reasons"]=ZF(z.get("zero_fill_model_reasons")or{});u=ZG(a._seen_shock_order.keys())[-1000:]if Z2(a,"_seen_shock_order")else ZG(a.seen_shock_ids)[-1000:];s=(ZG(a._seen_d1_box_order.keys())[-200:]if Z2(a,"_seen_d1_box_order")else ZG(Z1(a,"_seen_d1_box_keys",set()))[-200:]);D=Z1(a,"_current_equity_tier",None)or Z1(a,"current_equity_tier",None);E={"state_version":"2.0.0","updated_at_utc":w,"ticket_notional":a.ticket_notional,"dynamic_sizing":a.dynamic_sizing,"max_exposure":a.max_exposure,QE:a.max_concurrent_positions,"max_total_portfolio_slots":ZT((Z1(a,QY,None)or RISK_CONFIG).get("max_total_portfolio_slots",4)),"unlimited_slots":a._is_unlimited_slots_active(),"dry_run":a.dry_run,"last_event_id":Z1(a,"last_event_id",""),"live_bankroll":Z1(a,S5,None),"total_account_equity":l,"reconciled_nav_usd":(ZE(e,4)if l is not None else None),Qx:Z1(a,Qx,None),"equity_tier":D,"current_equity_tier":D,QL:Z1(a,QL,None),"active_positions_count":ZU(t),"closed_positions_count":ZU(a.closed_positions),"trades_this_hour":a.trades_this_hour,"current_hour_window":a.current_hour_window,SH:t,"active_position_ids":ZG(t.keys()),S3:F,"risk_halt":Z1(a,"risk_halt",False),"reconciliation_required":Z1(a,"reconciliation_required",False),"global_halt_reasons":ZG(Z1(a,"global_halt_reasons",[])or[]),"redeemed_tx_hashes":o,"redeemed_tx_consumed_usd":j,"pre_split_inventory_state":ZF(Z1(a,"pre_split_inventory_state",{})or{}),"closed_positions":a.closed_positions[-500:],"archived_closed_pnl_rollup":ZF(Z1(a,"archived_closed_pnl_rollup",{})or{}),"lp2a_reentry_cooldowns":{ZS(k):ZE(ZD(v),2)for k,v in(Z1(a,"_v8_lp_2a_reentry_cd",None)or{}).items()if Z0(v,(ZT,ZD))and ZD(v)>A},"lp2a_cluster_reentry_cooldowns":{ZS(k):ZE(ZD(v),2)for k,v in(Z1(a,"_v8_lp_2a_cluster_reentry_cd",None)or{}).items()if Z0(v,(ZT,ZD))and ZD(v)>A},"lp2a_wall_baselines":ZF(Z1(a,"_lp2a_wall_baselines",None)or{}),"seen_shock_ids":u,"seen_d1_box_keys":s,"seen_d1_box_ts":{k:ZD(a.__dict__.get("_seen_d1_box_ts",{}).get(k))for k in s if k in(a.__dict__.get("_seen_d1_box_ts")or{})},"traded_market_ids":ZG(a.traded_market_ids)[-100:],"trades_per_market":ZF(a.trades_per_market),"trades_per_market_direction":{f"{k[0]}_{k[1]}":v for k,v in Z1(a,"trades_per_market_direction",{}).items()},"risk_state":{"halted":a.risk_controller.halted,"halt_reason":a.risk_controller.halt_reason,"consecutive_losses":a.risk_controller.consecutive_losses,"daily_realized_loss":a.risk_controller.daily_realized_loss,"non_directional_realized_pnl":ZD(Z1(a.risk_controller,"non_directional_realized_pnl",.0)or.0),"last_loss_date_utc":Z1(a.risk_controller,"last_loss_date_utc",datetime.now(timezone.utc).strftime("%Y-%m-%d"))},"status":Z1(a,"_shutdown_status",None)or("HALTED"if a.risk_controller.is_halted()else"RUNNING"),"official_lp_rewards_today_usd":ZE(ZD(Z1(a,"official_lp_rewards_today_usd",.0)or.0),6),"official_lp_rewards_yesterday_usd":ZE(ZD(Z1(a,"official_lp_rewards_yesterday_usd",.0)or.0),6),"official_lp_rewards_updated_utc":ZS(Z1(a,"official_lp_rewards_updated_utc","")or""),"lp2a_runtime_summary":Z1(a,"lp2a_runtime_summary",None),"grad_tourn_auto_paused_tracks":ZF(Z1(a,"_grad_tourn_auto_paused_tracks",None)or{}),"live_riskless_funnel":q,"ft_live_funnel":z};g=Z1(a,"state_file",STATE_FILE);r=g.with_suffix(f".tmp.{os.getpid()}.{threading.get_ident()}")
+   m=ZB(ZD(x)for x in(a.__dict__.get("_sll_post_http_ms")or()));p=Z1(a,S3,None)or{};B=ZU(Z1(a,Qf,None)or{})*2;G=ZU(Z1(Z1(a,SX,None),"_token_to_shard",None)or{});q={"ws_watch_tokens":ZV(B,G),"ws_clinch_watch_tokens":B,"ws_c1_pairs_armed":ZU(a.__dict__.get("_c1_pair_by_tok")or{})//2,"ws_d1_pairs_armed":ZU(a.__dict__.get("_d1_ws_pairs")or{}),"ws_d1_native_emitted":ZT(a.__dict__.get("_ws_d1_native_emitted_count",0)or 0),"ws_snipe_emitted":ZT(a.__dict__.get("_ws_clinch_snipe_emitted_count",0)or 0),"resting_maker_slots":ZY(1 for i in p.values()if Z0(i,ZF)and i.get(SV)),"fifo_rank1_slots":ZY(1 for i in p.values()if Z0(i,ZF)and ZI(i.get("fifo_rank1_verified"))),"outbid_repegs":ZT(a.__dict__.get("_sll_repeg_count",0)or 0),"http_p50_ms":ZE(m[ZU(m)//2],2)if m else None,"http_p99_ms":ZE(m[ZW(ZU(m)-1,ZT(ZU(m)*.99))],2)if m else None,"uma_early_recycles":ZT(a.__dict__.get("_uma_early_recycle_count",0)or 0),"presigned_repeg_hits":ZT(Z1(Z1(a,QU,None),"_presigned_maker_repeg_hits",0)or 0),"dynamic_tier_caps":b(ZD(e if l is not None else.0),GLOBAL_GOVERNANCE_MANAGER.snapshot.get(SE))};w=datetime.now(timezone.utc).isoformat();z=a._snapshot_ft_live_funnel(p,now_utc_iso=w);q["ft_bridge_stats"]=z;q["zero_fill_model_reasons"]=ZF(z.get("zero_fill_model_reasons")or{});u=ZG(a._seen_shock_order.keys())[-1000:]if Z2(a,"_seen_shock_order")else ZG(a.seen_shock_ids)[-1000:];s=(ZG(a._seen_d1_box_order.keys())[-200:]if Z2(a,"_seen_d1_box_order")else ZG(Z1(a,"_seen_d1_box_keys",set()))[-200:]);D=Z1(a,"_current_equity_tier",None)or Z1(a,"current_equity_tier",None);E={"state_version":"2.0.0","updated_at_utc":w,"ticket_notional":a.ticket_notional,"dynamic_sizing":a.dynamic_sizing,"max_exposure":a.max_exposure,QF:a.max_concurrent_positions,"max_total_portfolio_slots":ZT((Z1(a,Qa,None)or RISK_CONFIG).get("max_total_portfolio_slots",4)),"unlimited_slots":a._is_unlimited_slots_active(),"dry_run":a.dry_run,"last_event_id":Z1(a,"last_event_id",""),"live_bankroll":Z1(a,S6,None),"total_account_equity":l,"reconciled_nav_usd":(ZE(e,4)if l is not None else None),Qy:Z1(a,Qy,None),"equity_tier":D,"current_equity_tier":D,QL:Z1(a,QL,None),"active_positions_count":ZU(t),"closed_positions_count":ZU(a.closed_positions),"trades_this_hour":a.trades_this_hour,"current_hour_window":a.current_hour_window,SG:t,"active_position_ids":ZG(t.keys()),S3:F,"risk_halt":Z1(a,"risk_halt",False),"reconciliation_required":Z1(a,"reconciliation_required",False),"global_halt_reasons":ZG(Z1(a,"global_halt_reasons",[])or[]),"redeemed_tx_hashes":o,"redeemed_tx_consumed_usd":j,"pre_split_inventory_state":ZF(Z1(a,"pre_split_inventory_state",{})or{}),"closed_positions":a.closed_positions[-500:],"archived_closed_pnl_rollup":ZF(Z1(a,"archived_closed_pnl_rollup",{})or{}),"lp2a_reentry_cooldowns":{ZS(k):ZE(ZD(v),2)for k,v in(Z1(a,"_v8_lp_2a_reentry_cd",None)or{}).items()if Z0(v,(ZT,ZD))and ZD(v)>A},"lp2a_cluster_reentry_cooldowns":{ZS(k):ZE(ZD(v),2)for k,v in(Z1(a,"_v8_lp_2a_cluster_reentry_cd",None)or{}).items()if Z0(v,(ZT,ZD))and ZD(v)>A},"lp2a_wall_baselines":ZF(Z1(a,"_lp2a_wall_baselines",None)or{}),"seen_shock_ids":u,"seen_d1_box_keys":s,"seen_d1_box_ts":{k:ZD(a.__dict__.get("_seen_d1_box_ts",{}).get(k))for k in s if k in(a.__dict__.get("_seen_d1_box_ts")or{})},"traded_market_ids":ZG(a.traded_market_ids)[-100:],"trades_per_market":ZF(a.trades_per_market),"trades_per_market_direction":{f"{k[0]}_{k[1]}":v for k,v in Z1(a,"trades_per_market_direction",{}).items()},"risk_state":{"halted":a.risk_controller.halted,"halt_reason":a.risk_controller.halt_reason,"consecutive_losses":a.risk_controller.consecutive_losses,"daily_realized_loss":a.risk_controller.daily_realized_loss,"non_directional_realized_pnl":ZD(Z1(a.risk_controller,"non_directional_realized_pnl",.0)or.0),"last_loss_date_utc":Z1(a.risk_controller,"last_loss_date_utc",datetime.now(timezone.utc).strftime("%Y-%m-%d"))},"status":Z1(a,"_shutdown_status",None)or("HALTED"if a.risk_controller.is_halted()else"RUNNING"),"official_lp_rewards_today_usd":ZE(ZD(Z1(a,"official_lp_rewards_today_usd",.0)or.0),6),"official_lp_rewards_yesterday_usd":ZE(ZD(Z1(a,"official_lp_rewards_yesterday_usd",.0)or.0),6),"official_lp_rewards_updated_utc":ZS(Z1(a,"official_lp_rewards_updated_utc","")or""),"lp2a_runtime_summary":Z1(a,"lp2a_runtime_summary",None),"grad_tourn_auto_paused_tracks":ZF(Z1(a,"_grad_tourn_auto_paused_tracks",None)or{}),"live_riskless_funnel":q,"ft_live_funnel":z};g=Z1(a,"state_file",STATE_FILE);r=g.with_suffix(f".tmp.{os.getpid()}.{threading.get_ident()}")
    try:
     d=None;h=None
     if _orjson is not None:
@@ -2872,7 +2942,7 @@ class PolymarketLiveHarvester:
   else:e=set()
   if not RISK_CONFIG.get("enable_graduated_alt_sleeves",True):return b-e
   o=total_equity
-  if o is None and Z1(g,S5,None)is not None:k=time.time();o=ZD(g._last_known_collateral)+ZY(g.get_position_market_value(p,k)for p in ZG(g.active_positions.values()))
+  if o is None and Z1(g,S6,None)is not None:k=time.time();o=ZD(g._last_known_collateral)+ZY(g.get_position_market_value(p,k)for p in ZG(g.active_positions.values()))
   if o is None or ZD(o)<ZD(RISK_CONFIG.get("scale_up_equity_threshold",110.)):return b-e
   d=g.__dict__.setdefault("_alt_grad_file_cache",{})
   for n,j in(("SOL","state_shadow_sol_v392.json"),("XRP","state_shadow_xrp_v392.json")):
@@ -2892,7 +2962,7 @@ class PolymarketLiveHarvester:
   n=ZU(closed_list)
   if n<=0:return(0,)
   c=closed_list[0];a=closed_list[-1]
-  if Z0(a,ZF):b=(id(a),ZS(a.get(Sd)or""),ZD(a.get("exit_ts")or a.get("closed_at_ts")or a.get(QQ)or.0),ZE(ZD(a.get(Qn)or.0),6),a.get("won"),ZS(a.get("status")or""))
+  if Z0(a,ZF):b=(id(a),ZS(a.get(Se)or""),ZD(a.get("exit_ts")or a.get("closed_at_ts")or a.get(QR)or.0),ZE(ZD(a.get(Qg)or.0),6),a.get("won"),ZS(a.get("status")or""))
   else:b=(id(a),)
   return n,id(c),b
  def _live_sleeve_graduation_stats(z,sleeve_src,asset=None):
@@ -2903,20 +2973,20 @@ class PolymarketLiveHarvester:
    from src.polymarket_research.riskless_protocol_v2_expansion import is_phantom_zero_cash_matched_exit_record as c;D={};g={}
    for p in h:
     if not Z0(p,ZF):continue
-    if ZS(p.get("status")or"").upper()==Q7:continue
-    if ZS(p.get(Sh)or"").upper()==Q7:continue
+    if ZS(p.get("status")or"").upper()==Q3:continue
+    if ZS(p.get(Sj)or"").upper()==Q3:continue
     if ZD(p.get(S7)or.0)<=.01:continue
     if c(p):continue
-    n=ZD(p.get(Qn)or.0);f=ZS(p.get(Sh)or"").strip().upper();d=ZS(p.get(Sy)or"").strip().upper();s=ZD(p.get(S7)or.0);t=ZD(p.get("payout_usd")if p.get("payout_usd")is not None else(p.get(SR)or.0));a=ZI(ZX(n)<=1e-6 and t>=s-.01 and f!="SALVAGE_UNWIND"and"UNWIND"not in d and"EXPIRED"not in d and(f in{"TERMINAL_SETTLEMENT","TERMINAL_HOLD_WIN","DOMINANCE_BOX_ARB"}or d in{"ONCHAIN_REDEMPTION_CONFIRMED","MERGED_ZERO_LOSS_YIELD_ROTATION"}))
+    n=ZD(p.get(Qg)or.0);f=ZS(p.get(Sj)or"").strip().upper();d=ZS(p.get(Sv)or"").strip().upper();s=ZD(p.get(S7)or.0);t=ZD(p.get("payout_usd")if p.get("payout_usd")is not None else(p.get(SS)or.0));a=ZI(ZX(n)<=1e-6 and t>=s-.01 and f!="SALVAGE_UNWIND"and"UNWIND"not in d and"EXPIRED"not in d and(f in{"TERMINAL_SETTLEMENT","TERMINAL_HOLD_WIN","DOMINANCE_BOX_ARB"}or d in{"ONCHAIN_REDEMPTION_CONFIRMED","MERGED_ZERO_LOSS_YIELD_ROTATION"}))
     if(p.get("won")is None and ZX(n)<=1e-6)or a:continue
-    r=ZS(p.get("sleeve")or p.get(SA)or"").strip().upper()
+    r=ZS(p.get("sleeve")or p.get(SB)or"").strip().upper()
     if not r:continue
     if r=="D1_SAME_ORACLE_DOMINANCE_BOX":
-     E=ZS(p.get("box_id")or p.get(Sd)or"").strip().upper();G=ZS(p.get(SG)or"").strip().upper()
-     if E.startswith("C1_PAIR_")or G in{Sz,SX}:r=SO
+     E=ZS(p.get("box_id")or p.get(Se)or"").strip().upper();G=ZS(p.get(SH)or"").strip().upper()
+     if E.startswith("C1_PAIR_")or G in{Sz,SZ}:r=SO
     y=ZD(m.get(r)or.0)
     if y>.0:
-     I=ZD(p.get(QQ)or.0)
+     I=ZD(p.get(QR)or.0)
      if.0<I<y:continue
     A=ZI(p.get("won"))if p.get("won")is not None else(n>.0);F=D.setdefault(r,[0,0,0,.0]);F[0]+=1
     if A:F[1]+=1
@@ -2938,13 +3008,13 @@ class PolymarketLiveHarvester:
     if not Z0(p,ZF):continue
     ast=ZS(p.get("asset")or"").upper()
     if not ast:continue
-    h=ZD(p.get("exit_ts")or p.get("exit_time_unix")or p.get(QQ)or.0)
+    h=ZD(p.get("exit_ts")or p.get("exit_time_unix")or p.get(QR)or.0)
     if h<g:continue
-    if("LEGGED_OUT"in ZS(p.get(Sy)or"").upper()or"LEGGED_OUT"in ZS(p.get("sleeve")or"").upper()or"_LEG_RESID"in ZS(p.get(Sd)or"")or"_UNWRESID_"in ZS(p.get(Sd)or"")or ZI(p.get(St))or ZS(p.get(SG)or"").upper()in{"MULTI_LEG_RESIDUAL","CTF_OVERROUND_RESIDUAL"}):st=i.setdefault(ast,[0,.0]);st[0]+=1;st[1]+=ZD(p.get(Qn)or.0)
+    if("LEGGED_OUT"in ZS(p.get(Sv)or"").upper()or"LEGGED_OUT"in ZS(p.get("sleeve")or"").upper()or"_LEG_RESID"in ZS(p.get(Se)or"")or"_UNWRESID_"in ZS(p.get(Se)or"")or ZI(p.get(SY))or ZS(p.get(SH)or"").upper()in{"MULTI_LEG_RESIDUAL","CTF_OVERROUND_RESIDUAL"}):st=i.setdefault(ast,[0,.0]);st[0]+=1;st[1]+=ZD(p.get(Qg)or.0)
    f={ast for ast,st in i.items()if st[0]>=2 or st[1]<=-2.5};e._asset_legging_cd_cache=(d,c,f);b=e._asset_legging_cd_cache
   return cand_asset in b[2]
  def _is_d1_box_halted(a):
-  c=Z1(a,QY,None)or{};b=ZI(GLOBAL_GOVERNANCE_MANAGER.snapshot.get(SE,{}).get("enable_graduated_d1_box",True))
+  c=Z1(a,Qa,None)or{};b=ZI(GLOBAL_GOVERNANCE_MANAGER.snapshot.get(SE,{}).get("enable_graduated_d1_box",True))
   if(not ZI(c.get("enable_graduated_d1_box",RISK_CONFIG.get("enable_graduated_d1_box",True)))or not b or Z1(a,"risk_halt",False)):return True
   if not a.dry_run:
    if a._global_halt_reasons()or not a.executor.is_heartbeat_healthy():return True
@@ -2988,7 +3058,7 @@ class PolymarketLiveHarvester:
     c.call_soon_threadsafe(b.set);return
    b.set()
   except Z5:pass
- def _has_inflight_maker_anchor(self,m_a,m_b,preempt_keys):return ZZ(Z0(_i_p,ZF)and _i_p.get(SU)and(ZS(_i_p.get("inflight_key")or"")in preempt_keys if preempt_keys else ZS(_i_p.get(S6)or"")in{m_a,m_b})for _i_p in Z1(self,S3,{}).values())
+ def _has_inflight_maker_anchor(self,m_a,m_b,preempt_keys):return ZZ(Z0(_i_p,ZF)and _i_p.get(SV)and(ZS(_i_p.get("inflight_key")or"")in preempt_keys if preempt_keys else ZS(_i_p.get(S5)or"")in{m_a,m_b})for _i_p in Z1(self,S3,{}).values())
  async def _wait_maker_anchor_preempt_async(a,m_a,m_b,preempt_keys):
   c=asyncio.get_running_loop()
   if a.__dict__.get("_maker_preempt_released_ev_loop")is not c or a.__dict__.get("_maker_preempt_released_ev")is None:a._maker_preempt_released_ev=asyncio.Event();a._maker_preempt_released_ev_loop=c
@@ -3003,7 +3073,7 @@ class PolymarketLiveHarvester:
  def _collateral_age_sec(a,now_ts=None):
   b=ZD(time.time()if now_ts is None else now_ts);c=ZD(Z1(a,"_last_known_collateral_ts",.0)or.0)
   if c<=.0:
-   d=Z1(Z1(a,QT,None),"_collateral_cache",None)
+   d=Z1(Z1(a,QU,None),"_collateral_cache",None)
    if Z0(d,(ZH,ZG))and ZU(d)>=2:
     e,f=d[0],d[1]
     if Z0(f,(ZT,ZD))and ZD(f)>1e9:c=ZD(f)
@@ -3012,13 +3082,13 @@ class PolymarketLiveHarvester:
  def _is_active_supervised_c1_complement_intent(self,trade_id,intent,now_ts=None):
   if not Z0(intent,ZF):return False
   if not(intent.get("is_c1_complement_hedge")or ZS(trade_id or"").startswith("C1_HDG_")):return False
-  b=ZS(intent.get("parent_trade_id")or"").strip();d=(Z1(self,SH,None)or{}).get(b)if b else None
+  b=ZS(intent.get("parent_trade_id")or"").strip();d=(Z1(self,SG,None)or{}).get(b)if b else None
   if not Z0(d,ZF):return False
   a=ZD(time.time()if now_ts is None else now_ts);c=ZD(intent.get("expires_at_ts")or(ZD(intent.get(Qr)or a)+ZD(intent.get("ttl_sec")or 15.)));return a<=c+5.
  def _get_d1_books_from_ws(n,candidate_box,tok_a,tok_b,opp_a,opp_b,need_sep_opp,custom_book_fn):
-  l=time.time();m=time.monotonic();o=ZS(candidate_box.get(SG)or"").strip().upper();a=ZI(o in{Sz,SX,SO}and ZI(candidate_box.get("ws_triggered"))and ZI(candidate_box.get("fee_rate_verified")));b=candidate_box.get("ws_books")if(not custom_book_fn or a)else None;k=ZD(candidate_box.get("ws_books_ts")or.0);d=1. if a else.65
+  l=time.time();m=time.monotonic();o=ZS(candidate_box.get(SH)or"").strip().upper();a=ZI(o in{Sz,SZ,SO}and ZI(candidate_box.get("ws_triggered"))and ZI(candidate_box.get("fee_rate_verified")));b=candidate_box.get("ws_books")if(not custom_book_fn or a)else None;k=ZD(candidate_box.get("ws_books_ts")or.0);d=1. if a else.65
   if(Z0(b,ZF)and(l-k)<=d and Z0(b.get(tok_a),ZF)and Z0(b.get(tok_b),ZF)and(not need_sep_opp or(Z0(b.get(opp_a),ZF)and Z0(b.get(opp_b),ZF)))):return(b[tok_a],b[tok_b],b[tok_b]if not need_sep_opp else b[opp_a],b[tok_a]if not need_sep_opp else b[opp_b])
-  e=Z1(n,SW,None);f=Z1(n,"ws_books_by_token",None)
+  e=Z1(n,SX,None);f=Z1(n,"ws_books_by_token",None)
   if not Z0(f,ZF)and e is not None:f=Z1(e,"ws_books_by_token",None)
   def c(tok):
    if e is not None and Z2(e,"get_book"):
@@ -3042,31 +3112,31 @@ class PolymarketLiveHarvester:
   return None,None,None,None
  def _normalize_2leg_candidate_schema(self,candidate_box):
   if not Z0(candidate_box,ZF):return candidate_box
-  c=ZF(candidate_box);d=ZS(c.get(SG)or"DOMINANCE").strip().upper()
-  if not c.get(SA)and c.get("sleeve"):c[SA]=c["sleeve"]
-  if d in{"V7_CALENDAR_MONOTONE_BOX","CALENDAR_MONOTONE_BOX","CALENDAR_MONOTONE"}:c[SG]="LADDER_MONO"if ZS(c.get("monotone_kind")or"").upper()=="LADDER"else"BARRIER_MONO";c.setdefault(SA,Sm);d=ZS(c[SG])
-  elif d==SO:c[SG]=Sz;c.setdefault(SA,SO);d=Sz
-  elif d=="XV_SUBSET_NO_2LEG_BOX":c[SG]="NEGRISK_2LEG";c.setdefault(SA,"XV_SUBSET_NO_2LEG_BOX");d="NEGRISK_2LEG"
-  elif d=="NR2_CONVERT_NO_SUBSET_ARB":c[SG]="NEGRISK_CONVERT";c.setdefault(SA,"NR2_CONVERT_NO_SUBSET_ARB");d="NEGRISK_CONVERT"
-  if c.get(Ss)is None:
+  c=ZF(candidate_box);d=ZS(c.get(SH)or"DOMINANCE").strip().upper()
+  if not c.get(SB)and c.get("sleeve"):c[SB]=c["sleeve"]
+  if d in{"V7_CALENDAR_MONOTONE_BOX","CALENDAR_MONOTONE_BOX","CALENDAR_MONOTONE"}:c[SH]="LADDER_MONO"if ZS(c.get("monotone_kind")or"").upper()=="LADDER"else"BARRIER_MONO";c.setdefault(SB,Sn);d=ZS(c[SH])
+  elif d==SO:c[SH]=Sz;c.setdefault(SB,SO);d=Sz
+  elif d=="XV_SUBSET_NO_2LEG_BOX":c[SH]="NEGRISK_2LEG";c.setdefault(SB,"XV_SUBSET_NO_2LEG_BOX");d="NEGRISK_2LEG"
+  elif d=="NR2_CONVERT_NO_SUBSET_ARB":c[SH]="NEGRISK_CONVERT";c.setdefault(SB,"NR2_CONVERT_NO_SUBSET_ARB");d="NEGRISK_CONVERT"
+  if c.get(St)is None:
    e=c.get("expiry_unix")if c.get("expiry_unix")is not None else c.get("leg_a_expiry_ts")
-   if e is not None:c[Ss]=e
+   if e is not None:c[St]=e
   a=c.get("legs")
   if d not in{"MULTI_LEG_BUNDLE","CTF_OVERROUND","NEGRISK_CONVERT"}and Z0(a,(ZG,ZH))and ZU(a)==2 and all(Z0(g,ZF)for g in a):
    for p,g in(("leg_a_",a[0]),("leg_b_",a[1])):
-    for k in(S9,S6,SM,"side","label","opp_token_id","fee_rate","fee_exponent","neg_risk","strike","horizon","limit_price","avail_shares"):
+    for k in(S9,S5,SM,"side","label","opp_token_id","fee_rate","fee_exponent","neg_risk","strike","horizon","limit_price","avail_shares"):
      if c.get(p+k)is None:
       v=g.get(k)if g.get(k)is not None else(g.get("price")if k=="limit_price"else(g.get("avail")if k=="avail_shares"else None))
       if v is not None:c[p+k]=v
-  if d in{Sz,SX,SO}:
-   for k in(SM,S6):
+  if d in{Sz,SZ,SO}:
+   for k in(SM,S5):
     f=c.get(k)or c.get("leg_a_"+k)or c.get("leg_b_"+k)
     if f:
      if not c.get("leg_a_"+k):c["leg_a_"+k]=f
      if not c.get("leg_b_"+k):c["leg_b_"+k]=f
   for p,s in(("leg_a_","a"),("leg_b_","b")):
    if c.get(p+"limit_price")is None and c.get(p+"price")is not None:c[p+"limit_price"]=c[p+"price"]
-   if not c.get(p+SM)and c.get(p+S6):c[p+SM]=c[p+S6]
+   if not c.get(p+SM)and c.get(p+S5):c[p+SM]=c[p+S5]
    if c.get(p+"limit_price")is None:b=((c.get("ws_books")or{}).get(ZS(c.get(p+S9)or""))or{}).get("asks")or[]if Z0(c.get("ws_books"),ZF)else[];c[p+"limit_price"]=ZD(b[0]["price"]if Z0(b[0],ZF)else b[0][0])if b else.5
    if c.get(p+"fee_rate")is None:
     h=c.get("fee_rate_"+s)if c.get("fee_rate_"+s)is not None else c.get("fee_rate")
@@ -3077,83 +3147,83 @@ class PolymarketLiveHarvester:
   a=Z1(b,"_d1_probation_log_state",None)
   if(not Z0(a,ZH)or ZU(a)!=2 or a[0]!=reason or(ZD(now_ts)-ZD(a[1]))>=30.):b._d1_probation_log_state=(reason,ZD(now_ts));logger.warning(f"[D1 PROBATION BREAKER] BLOCKED {box_id} ({sleeve_src} {asset}): {reason}")
  def _d1_step1_gate_and_preempt(c,candidate_box,concurrent_ok=False):
-  if c._is_d1_box_halted():return{S1:False,"reason":"DISABLED_OR_HALTED"}
-  candidate_box=c._normalize_2leg_candidate_schema(candidate_box);a=ZS(candidate_box.get(SG)or"DOMINANCE").strip().upper();b=ZS(candidate_box.get(SA)or("D1_SAME_ORACLE_DOMINANCE_BOX"if a!="SINGLE_LEG_LOCK"else"")).strip()
-  if a in{SX,SO}:a=Sz
+  if c._is_d1_box_halted():return{S2:False,"reason":"DISABLED_OR_HALTED"}
+  candidate_box=c._normalize_2leg_candidate_schema(candidate_box);a=ZS(candidate_box.get(SH)or"DOMINANCE").strip().upper();b=ZS(candidate_box.get(SB)or("D1_SAME_ORACLE_DOMINANCE_BOX"if a!="SINGLE_LEG_LOCK"else"")).strip()
+  if a in{SZ,SO}:a=Sz
   elif a in{"DOMINANCE","DOMINANCE_BOX"}:
    if b in{"D1_SAME_ORACLE_DOMINANCE_BOX","D1_QUIET_BOOK_BOX","D1_4H_DOMINANCE_BOX"}:a="DOMINANCE"
    elif b=="SP3_SPORTS_CORRIDOR_DOMINANCE_BOX":a="SPORTS_CORRIDOR"
-   elif b==Sm:a="BARRIER_MONO"
+   elif b==Sn:a="BARRIER_MONO"
    else:a="MACRO_DOMINANCE"
   elif a in{"V7_CALENDAR_MONOTONE_BOX","CALENDAR_MONOTONE_BOX","CALENDAR_MONOTONE"}:a="BARRIER_MONO"
-  s=ZI(Z1(c,"enforce_paused_riskless_sleeves",False)or(not c.dry_run and Z1(c.executor,"client",None)is not None and Z1(Z1(c.executor,"client",None),SN,None)is None and"get_market_book"not in Z1(c.executor,SZ,{})));from src.polymarket_research.stage_c_zero_loss_velocity import(check_strict_pure_riskless_candidate_gate as F,is_nr0_closed_partition_graduated_unlock as L,is_verified_full_throttle_2leg_box as W,resolve_dynamic_paused_riskless_sleeves as N);k=W(candidate_box)
+  s=ZI(Z1(c,"enforce_paused_riskless_sleeves",False)or(not c.dry_run and Z1(c.executor,"client",None)is not None and Z1(Z1(c.executor,"client",None),SN,None)is None and"get_market_book"not in Z1(c.executor,Sb,{})));from src.polymarket_research.stage_c_zero_loss_velocity import(check_strict_pure_riskless_candidate_gate as F,is_nr0_closed_partition_graduated_unlock as L,is_verified_full_throttle_2leg_box as X,resolve_dynamic_paused_riskless_sleeves as N);k=X(candidate_box)
   if k:
-   candidate_box=ZF(candidate_box);candidate_box[SG]=a
-   if a=="DOMINANCE"and ZS(candidate_box.get("leg_a_side")or"").strip().upper()!="UP":a="MACRO_DOMINANCE";candidate_box[SG]=a
+   candidate_box=ZF(candidate_box);candidate_box[SH]=a
+   if a=="DOMINANCE"and ZS(candidate_box.get("leg_a_side")or"").strip().upper()!="UP":a="MACRO_DOMINANCE";candidate_box[SH]=a
    elif a=="NEGRISK_CONVERT"and not candidate_box.get("convert_mode"):candidate_box["convert_mode"]="NR2_PURE_CASH_CONVERT"
-  am=GLOBAL_GOVERNANCE_MANAGER.snapshot.get(SE,{});M=(Z1(c,"_d1_grad_cache",None)or(None,{},{}))[1];aB=ZD(Z1(c,S5,.0)or.0);aG=N(am,aB,M)
-  if s and b.upper()in aG:return{S1:False,"reason":f"PAUSED_RISKLESS_SLEEVE:{b}"}
+  am=GLOBAL_GOVERNANCE_MANAGER.snapshot.get(SE,{});M=(Z1(c,"_d1_grad_cache",None)or(None,{},{}))[1];aB=ZD(Z1(c,S6,.0)or.0);aG=N(am,aB,M)
+  if s and b.upper()in aG:return{S2:False,"reason":f"PAUSED_RISKLESS_SLEEVE:{b}"}
   if(b.upper()=="NR0_ZERO_FEE_SLATE_ARB"and candidate_box.get("neg_risk_augmented")is False and L(aB,am,M)):candidate_box=ZF(candidate_box);candidate_box["nr0_graduated_unlock_verified"]=True
   R=time.time();n=F(c,candidate_box,am,is_maker=False,now_ts=R)
   if n is not None:
    if ZS(n).startswith("D1_PROBATION_BREAKER_TRIPPED"):c._log_d1_probation_block(ZS(candidate_box.get("box_id")or""),b,ZS(candidate_box.get("asset")or"").strip().upper(),ZS(n),R)
-   return{S1:False,"reason":n}
-  d=ZS(candidate_box.get("asset")or"").strip().upper();bn={"BTC","ETH","XRP"}|({"SOL"}if RISK_CONFIG.get("enable_sol_d1_box",True)else set());ai={"BNB","DOGE","HYPE","ZEC","XAU","XAG"};g=ZS(candidate_box.get(QP)or"");j=ZS(candidate_box.get("leg_b_market_id")or"");u=ZS(candidate_box.get("leg_a_token_id")or"");K=ZS(candidate_box.get("leg_b_token_id")or"")
+   return{S2:False,"reason":n}
+  d=ZS(candidate_box.get("asset")or"").strip().upper();bn={"BTC","ETH","XRP"}|({"SOL"}if RISK_CONFIG.get("enable_sol_d1_box",True)else set());ai={"BNB","DOGE","HYPE","ZEC","XAU","XAG"};g=ZS(candidate_box.get(QQ)or"");j=ZS(candidate_box.get("leg_b_market_id")or"");u=ZS(candidate_box.get("leg_a_token_id")or"");K=ZS(candidate_box.get("leg_b_token_id")or"")
   if a=="DOMINANCE":
-   if d and d not in(bn|ai):return{S1:False,"reason":f"UNSUPPORTED_D1_ASSET:{d}"}
+   if d and d not in(bn|ai):return{S2:False,"reason":f"UNSUPPORTED_D1_ASSET:{d}"}
    aD=ZD(candidate_box.get("corridor_bps")or.0);bg=6. if d=="ZEC"else(4. if d in{"XAU","XAG"}else(5. if d in ai else 3.))
-   if aD<bg:return{S1:False,"reason":f"CORRIDOR_TOO_NARROW_OR_MISSING:{aD:.2f}"}
+   if aD<bg:return{S2:False,"reason":f"CORRIDOR_TOO_NARROW_OR_MISSING:{aD:.2f}"}
    try:aY=ZD(candidate_box.get("leg_a_strike")or.0);aZ=ZD(candidate_box.get("leg_b_strike")or.0)
    except(Z7,Z6):aY=aZ=.0
-   if(ZS(candidate_box.get("leg_a_side")or"").upper()!="UP"or ZS(candidate_box.get("leg_b_side")or"").upper()!="DOWN"or not(.0<aY<aZ)or not g or not j or g==j or not u or not K or u==K):return{S1:False,"reason":"INVALID_BOX_INVARIANTS"}
+   if(ZS(candidate_box.get("leg_a_side")or"").upper()!="UP"or ZS(candidate_box.get("leg_b_side")or"").upper()!="DOWN"or not(.0<aY<aZ)or not g or not j or g==j or not u or not K or u==K):return{S2:False,"reason":"INVALID_BOX_INVARIANTS"}
    from src.polymarket_research.riskless_protocol_v2_expansion import check_d1_strike_sources_verified_impl as P;ao=P(c,candidate_box,d)
    if ao is not None:return ao
   elif a=="SINGLE_LEG_LOCK":
    a_=ZS(candidate_box.get("leg_a_opp_token_id")or"")
-   if not b or not u or not a_ or u==a_ or not g:return{S1:False,"reason":"INVALID_SINGLE_LEG_LOCK_INVARIANTS"}
+   if not b or not u or not a_ or u==a_ or not g:return{S2:False,"reason":"INVALID_SINGLE_LEG_LOCK_INVARIANTS"}
   elif a=="NEGRISK_CONVERT":
    bo=ZS(candidate_box.get("neg_risk_market_id")or"").strip().lower().replace("0x","");aU=ZS(candidate_box.get("convert_mode")or"");aH=aU=="NR3_SYNTHETIC_ALL_YES_OVERROUND";aM=(aU=="NR_M1_DEAD_SEED_OVERROUND"and ZI(candidate_box.get("nr_m1_zero_loss_verified"))is True and ZI(GLOBAL_GOVERNANCE_MANAGER.snapshot.get(SE,{}).get("enable_nr_m1_dead_seed_fanout",True)));ah=(candidate_box.get("yes_sell_legs")if aH else candidate_box.get("no_legs"))or[];az=1 if aM else 2
-   if not b or ZU(bo)!=64 or not Z0(ah,ZG)or not(az<=ZU(ah)<=15):return{S1:False,"reason":"INVALID_NEGRISK_CONVERT_INVARIANTS"}
+   if not b or ZU(bo)!=64 or not Z0(ah,ZG)or not(az<=ZU(ah)<=15):return{S2:False,"reason":"INVALID_NEGRISK_CONVERT_INVARIANTS"}
   elif a in{Sz,"LADDER_MONO","BARRIER_MONO","NEGRISK_2LEG","NBA_DOMINANCE","SPORTS_CORRIDOR","MACRO_DOMINANCE","COUNTING_DOMINANCE","CROSS_BASIS_DOMINANCE","EXACT_EQUIVALENCE"}:
    aJ=(g==j)if a=="COMPLETE_SET"else(g!=j)
-   if not u or not K or u==K or not g or not j or not aJ:return{S1:False,"reason":"INVALID_BOX_INVARIANTS"}
+   if not u or not K or u==K or not g or not j or not aJ:return{S2:False,"reason":"INVALID_BOX_INVARIANTS"}
   elif a in{"CTF_OVERROUND","MULTI_LEG_BUNDLE"}:
-   if not b or(a=="CTF_OVERROUND"and not candidate_box.get(SM))or(a=="MULTI_LEG_BUNDLE"and not(3<=ZU(candidate_box.get("legs")or[])<=12)):return{S1:False,"reason":"INVALID_SPECIAL_BOX_INVARIANTS"}
-  else:return{S1:False,"reason":f"UNSUPPORTED_BOX_TYPE:{a}"}
+   if not b or(a=="CTF_OVERROUND"and not candidate_box.get(SM))or(a=="MULTI_LEG_BUNDLE"and not(3<=ZU(candidate_box.get("legs")or[])<=12)):return{S2:False,"reason":"INVALID_SPECIAL_BOX_INVARIANTS"}
+  else:return{S2:False,"reason":f"UNSUPPORTED_BOX_TYPE:{a}"}
   if not c.dry_run:
-   if not Z1(c,"_startup_reconciled",False):return{S1:False,"reason":"STARTUP_NOT_RECONCILED"}
+   if not Z1(c,"_startup_reconciled",False):return{S2:False,"reason":"STARTUP_NOT_RECONCILED"}
    aX=c._global_halt_reasons()
-   if aX:return{S1:False,"reason":f"GLOBAL_HALT:{aX[0]}"}
-   aw=c._reconciling_market_ids();aq=a=="NEGRISK_CONVERT"and ZZ(ZS(lg.get(S6)or"")in aw for lg in(candidate_box.get("no_legs")or[])if Z0(lg,ZF)and lg.get(S6))
-   if g in aw or(j and j in aw)or aq:return{S1:False,"reason":"MARKET_RECONCILING"}
-  from src.polymarket_research.riskless_protocol_v2_expansion import is_post_expiry_uma_frozen_lock as aj;aI=time.time();l={"TERMINAL_UNWIND_FAILED_SUPERVISED","SUB_MINIMUM_LOT_SUPERVISED_HOLD",SJ,Qw,"HOLD_TO_MATURITY_LOCK","AWAITING_REDEMPTION","ACTIVE_HEDGE_PENDING"}
-  for ae in ZG(c.active_positions.values()):
-   if position_is_settlement_receivable(ae)or aj(ae,aI):continue
-   ap=ZS(ae.get(S0)or"")
-   if ap in(Si,"UNWIND_EXECUTION_OUTCOME_UNKNOWN","PARTIAL_UNWIND_REMAINING"):return{S1:False,"reason":"UNHEDGED_BOX_RESIDUAL_ACTIVE"}
-   bf="BOX"in ZS(ae.get("sleeve")or"").upper()or ZI(ae.get("box_id"))
-   if(bf and not(ae.get(SL)or ae.get(SP))and ap not in l):return{S1:False,"reason":"UNHEDGED_BOX_RESIDUAL_ACTIVE"}
-  f=time.time();r=c._active_box_ids();t=Z1(c,QY,None)or RISK_CONFIG;h=ZT(t.get("max_concurrent_d1_boxes",4));i=ZT(t.get("max_total_portfolio_slots",4))
+   if aX:return{S2:False,"reason":f"GLOBAL_HALT:{aX[0]}"}
+   aw=c._reconciling_market_ids();aq=a=="NEGRISK_CONVERT"and ZZ(ZS(lg.get(S5)or"")in aw for lg in(candidate_box.get("no_legs")or[])if Z0(lg,ZF)and lg.get(S5))
+   if g in aw or(j and j in aw)or aq:return{S2:False,"reason":"MARKET_RECONCILING"}
+  from src.polymarket_research.riskless_protocol_v2_expansion import is_post_expiry_uma_frozen_lock as aj;aI=time.time();l={"TERMINAL_UNWIND_FAILED_SUPERVISED","SUB_MINIMUM_LOT_SUPERVISED_HOLD",SJ,Qx,"HOLD_TO_MATURITY_LOCK","AWAITING_REDEMPTION","ACTIVE_HEDGE_PENDING"}
+  for U in ZG(c.active_positions.values()):
+   if position_is_settlement_receivable(U)or aj(U,aI):continue
+   ap=ZS(U.get(S0)or"")
+   if ap in(Sf,"UNWIND_EXECUTION_OUTCOME_UNKNOWN","PARTIAL_UNWIND_REMAINING"):return{S2:False,"reason":"UNHEDGED_BOX_RESIDUAL_ACTIVE"}
+   bf="BOX"in ZS(U.get("sleeve")or"").upper()or ZI(U.get("box_id"))
+   if(bf and not(U.get(SL)or U.get(SP)or c._is_hedged_graduated_r0_box_leg(U,c.active_positions))and ap not in l):return{S2:False,"reason":"UNHEDGED_BOX_RESIDUAL_ACTIVE"}
+  f=time.time();r=c._active_box_ids();t=Z1(c,Qa,None)or RISK_CONFIG;h=ZT(t.get("max_concurrent_d1_boxes",4));i=ZT(t.get("max_total_portfolio_slots",4))
   if c._is_v5_unleashed_active():
    bq=GLOBAL_GOVERNANCE_MANAGER.snapshot;ba=bq.get(SE,{});h=ZT(ba.get("max_concurrent_riskless_boxes",24)or 24);i=ZT(bq.get("sizing_tiers",{}).get("max_total_slots",26)or 26)
    try:
     from src.polymarket_research.riskless_protocol_v2_expansion import compute_reconciled_concentration_nav_usd as bi;from src.polymarket_research.execution_control_plane import compute_nav_proportional_scaling_envelope as bd;aV=ZD(bi(c))
     if aV>260.:bj=bd(aV,ba);i=ZV(i,ZT(bj.get("max_total_slots")or i));h=ZV(h,ZV(24,i-2))
    except Z5:pass
-  if ZU(r)>=h or(not c.dry_run and(ZU(r)+ZU(c._risk_bearing_positions()))>=i):return{S1:False,"reason":"MAX_CONCURRENT_BOXES_REACHED"}
-  S=ZD(candidate_box.get(Ss)or.0)
+  if ZU(r)>=h or(not c.dry_run and(ZU(r)+ZU(c._risk_bearing_positions()))>=i):return{S2:False,"reason":"MAX_CONCURRENT_BOXES_REACHED"}
+  S=ZD(candidate_box.get(St)or.0)
   if a not in{"DOMINANCE","NEGRISK_CONVERT","CTF_OVERROUND",Sz}and h>=2 and S>.0 and(S-f)>3600.:
-   if ZU(r)>=(h-1):return{S1:False,"reason":"INTRADAY_D1_SLOT_RESERVED"}
-  m=ZS(candidate_box.get("dedupe_key")or"");au=ZS(candidate_box.get("pair_dedupe_key")or(f"BOND1_{g}"if b in{Q6,SQ}and g else""));aP=c.__dict__.setdefault("_seen_d1_box_keys",set());ax=[g,j]if(g or j)else[ZS(lg.get(S6)or"")for lg in(candidate_box.get("no_legs")or candidate_box.get("legs")or[])if Z0(lg,ZF)and lg.get(S6)];from src.polymarket_research.riskless_protocol_v2_expansion import is_d1_dedupe_blocked as aL,is_cross_sleeve_legging_cd_exempt as Z
-  if aL(c,m,au,ax,f):return{S1:False,"reason":"ALREADY_EXECUTED_PAIR"}
+   if ZU(r)>=(h-1):return{S2:False,"reason":"INTRADAY_D1_SLOT_RESERVED"}
+  m=ZS(candidate_box.get("dedupe_key")or"");au=ZS(candidate_box.get("pair_dedupe_key")or(f"BOND1_{g}"if b in{Q9,SQ}and g else""));aP=c.__dict__.setdefault("_seen_d1_box_keys",set());ax=[g,j]if(g or j)else[ZS(lg.get(S5)or"")for lg in(candidate_box.get("no_legs")or candidate_box.get("legs")or[])if Z0(lg,ZF)and lg.get(S5)];from src.polymarket_research.riskless_protocol_v2_expansion import is_d1_dedupe_blocked as aL,is_cross_sleeve_legging_cd_exempt as aa
+  if aL(c,m,au,ax,f):return{S2:False,"reason":"ALREADY_EXECUTED_PAIR"}
   E=c.__dict__.setdefault("_d1_retry_cooldown_until",{})
-  if m and ZD(E.get(m,.0)or.0)>f:return{S1:False,"reason":"RETRY_COOLDOWN_10S"}
-  if not Z(a,b)and c._has_recent_asset_legging_cooldown(d,f):return{S1:False,"reason":f"ASSET_LEGGING_COOLDOWN:{d}"}
+  if m and ZD(E.get(m,.0)or.0)>f:return{S2:False,"reason":"RETRY_COOLDOWN_10S"}
+  if not aa(a,b)and c._has_recent_asset_legging_cooldown(d,f):return{S2:False,"reason":f"ASSET_LEGGING_COOLDOWN:{d}"}
   try:
    from src.polymarket_research.stage_c_zero_loss_velocity import load_alpha124_graduation_maps_with_lkg_cache as C;J,I,z=C(c,DATA_DIR,PIPELINE_ROOT,json_loads_fn=_json_loads,stale_reason="ALPHA124_STATE_STALE",missing_reason="NO_ALPHA124_STATE")
    if z is not None or J is None or I is None:
     if(k and Z1(c,"_d1_grad_cache","UNSET")is not None and(f-ZD(candidate_box.get("ts_unix")or f))<=86400.):J,I,z={},{},None
-    else:return{S1:False,"reason":z or"NO_ALPHA124_STATE"}
+    else:return{S2:False,"reason":z or"NO_ALPHA124_STATE"}
    from src.polymarket_research.stage_c_zero_loss_velocity import(_shadow_grad8_ok as a9,evaluate_d1_and_r0_box_graduation_gate as O);an=candidate_box.get("legs")or candidate_box.get("no_legs")or[];q=Z1(c.executor,"peek_cached_fee_params",None);aT=ZS(candidate_box.get("leg_a_condition_id")or candidate_box.get(SM)or"");bh=ZS(candidate_box.get("leg_b_condition_id")or candidate_box.get(SM)or aT);a0=q(aT,u)if Z4(q)else None;a1=q(bh,K)if(Z4(q)and K)else None;a2=(ZD(candidate_box["leg_a_fee_rate"])if candidate_box.get("leg_a_fee_rate")is not None else(ZD(a0[0])if a0 is not None else(ZV((ZD(x.get("fee_rate")or.0)for x in an if Z0(x,ZF)),default=.07)if an else.07)))
    if a0 is not None and ZD(a0[0])==.0 and not candidate_box.get("fee_rate_verified"):
     a2=.0
@@ -3162,22 +3232,22 @@ class PolymarketLiveHarvester:
    if a1 is not None and ZD(a1[0])==.0 and not candidate_box.get("fee_rate_verified"):
     bp=.0
     if candidate_box.get("leg_b_fee_exponent")is None:candidate_box["leg_b_fee_exponent"]=ZD(a1[1])
-   B=(a2==.0)if a=="SINGLE_LEG_LOCK"else(ZV(a2,bp)==.0);H=GLOBAL_GOVERNANCE_MANAGER.snapshot.get(SE,{});aC=ZE(1.-ZV(.001,ZD(H.get("zerofee1_min_net_edge_bps",15.)or 15.)/1e4),4);bb=Z1(c.executor,"signature_type",None);w=((3 if bb is None else ZT(bb))!=3 or ZI(os.getenv("POLY_BUILDER_API_KEY")or os.getenv("BUILDER_API_KEY")or os.getenv("PM_ENABLE_ONCHAIN_MERGE","0")=="1")or c.dry_run or Z2(Z1(c.executor,"client",None),SN));aS=ZS(candidate_box.get("leg_a_condition_id")or"").strip();o=(a=="COMPLETE_SET"and B and ZI(candidate_box.get("leg_a_neg_risk"))==ZI(candidate_box.get("leg_b_neg_risk"))and ZI(aS)and aS==ZS(candidate_box.get("leg_b_condition_id")or"").strip()and ZI(H.get("enable_zerofee1_mergeable_sweeper",True))and ZI(H.get("enable_c1_gasless_batch_merge",True))and(w or(ZD(candidate_box.get(Ss)or.0)-f)<=86400.));ar=a9(I.get(d)or{})if d in ai else True;bc={"LP2_ELECTION_AND_CONDITIONAL_IMPLICATION_DAG",Sm,"LP1_NFL_EXACT_MARGIN_AND_ML_SPREAD_BOX","CRY_INC1_SAME_ORACLE_BINANCE_INCLUSION","FED1_CENTRAL_BANK_LP_BOX"};be,D,ac=O(c,candidate_box,box_type=a,sleeve_src=b,cand_asset=d,zero_fee_box=B,zf_c1_merge_ok=o,zf1_cap=aC,ft_cert_2l=k,by_sl_map=J,by_da_map=I,exp_d1=ai,rb_gov_m=H,rcfg_b1=t,enforce_paused_rb=s,riskless_only_mode=ZI(GLOBAL_GOVERNANCE_MANAGER.snapshot.get("directional",{}).get("riskless_only_mode",False)),now_ts=f)
+   B=(a2==.0)if a=="SINGLE_LEG_LOCK"else(ZV(a2,bp)==.0);H=GLOBAL_GOVERNANCE_MANAGER.snapshot.get(SE,{});aC=ZE(1.-ZV(.001,ZD(H.get("zerofee1_min_net_edge_bps",15.)or 15.)/1e4),4);bb=Z1(c.executor,"signature_type",None);w=((3 if bb is None else ZT(bb))!=3 or ZI(os.getenv("POLY_BUILDER_API_KEY")or os.getenv("BUILDER_API_KEY")or os.getenv("PM_ENABLE_ONCHAIN_MERGE","0")=="1")or c.dry_run or Z2(Z1(c.executor,"client",None),SN));aS=ZS(candidate_box.get("leg_a_condition_id")or"").strip();o=(a=="COMPLETE_SET"and B and ZI(candidate_box.get("leg_a_neg_risk"))==ZI(candidate_box.get("leg_b_neg_risk"))and ZI(aS)and aS==ZS(candidate_box.get("leg_b_condition_id")or"").strip()and ZI(H.get("enable_zerofee1_mergeable_sweeper",True))and ZI(H.get("enable_c1_gasless_batch_merge",True))and(w or(ZD(candidate_box.get(St)or.0)-f)<=86400.));ar=a9(I.get(d)or{})if d in ai else True;bc={"LP2_ELECTION_AND_CONDITIONAL_IMPLICATION_DAG",Sn,"LP1_NFL_EXACT_MARGIN_AND_ML_SPREAD_BOX","CRY_INC1_SAME_ORACLE_BINANCE_INCLUSION","FED1_CENTRAL_BANK_LP_BOX"};be,D,ad=O(c,candidate_box,box_type=a,sleeve_src=b,cand_asset=d,zero_fee_box=B,zf_c1_merge_ok=o,zf1_cap=aC,ft_cert_2l=k,by_sl_map=J,by_da_map=I,exp_d1=ai,rb_gov_m=H,rcfg_b1=t,enforce_paused_rb=s,riskless_only_mode=ZI(GLOBAL_GOVERNANCE_MANAGER.snapshot.get("directional",{}).get("riskless_only_mode",False)),now_ts=f)
    if not be:
-    if ZS(ac).startswith("D1_PROBATION_BREAKER_TRIPPED"):c._log_d1_probation_block(ZS(candidate_box.get("box_id")or""),b,d,ZS(ac),f)
-    return{S1:False,"reason":ac}
-  except Z5 as bx:return{S1:False,"reason":f"STATE_READ_ERROR:{bx}"}
-  ad=c._d1_acquire_inflight_slot(m,ZS(candidate_box.get(QP)or""),ZS(candidate_box.get("leg_b_market_id")or""),concurrent_ok=concurrent_ok)
-  if ad is None:return{S1:False,"reason":"BOX_EXECUTION_INFLIGHT"}
+    if ZS(ad).startswith("D1_PROBATION_BREAKER_TRIPPED"):c._log_d1_probation_block(ZS(candidate_box.get("box_id")or""),b,d,ZS(ad),f)
+    return{S2:False,"reason":ad}
+  except Z5 as bx:return{S2:False,"reason":f"STATE_READ_ERROR:{bx}"}
+  ae=c._d1_acquire_inflight_slot(m,ZS(candidate_box.get(QQ)or""),ZS(candidate_box.get("leg_b_market_id")or""),concurrent_ok=concurrent_ok)
+  if ae is None:return{S2:False,"reason":"BOX_EXECUTION_INFLIGHT"}
   Q=False
   try:
    from src.polymarket_research.stage_c_zero_loss_velocity import check_multileg_3plus_nav_and_certification_gate as v;av=v(c,candidate_box,GLOBAL_GOVERNANCE_MANAGER.snapshot.get(SE,{}),now_ts=f)
-   if av is not None:return{S1:False,"reason":av}
+   if av is not None:return{S2:False,"reason":av}
    if a=="SINGLE_LEG_LOCK":return c._finish_single_leg_lock(candidate_box,b,u,g,m,E,f,t,own_grad=D)
    if a=="NEGRISK_CONVERT":return c._finish_negrisk_convert_arb(candidate_box,b,m,E,f,t,own_grad=D)
-   if a in{"CTF_OVERROUND","MULTI_LEG_BUNDLE"}:from src.polymarket_research.riskless_protocol_v2_expansion import finish_protocol_v2_special_box_sync as V;return V(c,candidate_box,m,E,f,t,own_grad=D)
-   br=ZS(candidate_box.get(Sn,"LEG_A"));bs=ZS(candidate_box.get("leg_b_label","LEG_B"));aE=ZD(candidate_box.get("leg_a_limit_price")or.5);aF=ZD(candidate_box.get("leg_b_limit_price")or.5);aK=ZD(candidate_box.get("net_paired_shares")or candidate_box.get("shares",12.));aQ=ZD(candidate_box.get("leg_a_gross_shares")or candidate_box.get("shares",aK));aR=ZD(candidate_box.get("leg_b_gross_shares")or candidate_box.get("shares",aK));bm=ZD(candidate_box.get("max_box_cost_net",.995));T=ZD(candidate_box.get(Ql)or(aE+aF));bk=candidate_box.get("leg_a_avail_shares");bl=candidate_box.get("leg_b_avail_shares");bv=ZD(candidate_box.get("leg_a_fee_exponent",1.)or 1.);bw=ZD(candidate_box.get("leg_b_fee_exponent",1.)or 1.);a3,a4=.0,.0;bt,bu=ZS(candidate_box.get(QP)or""),ZS(candidate_box.get("leg_b_market_id")or"");at=ZD(candidate_box.get(Ss)or.0);Y=0;y=set();p=((not c.dry_run)and Z1(c.executor,Qu,"")in("LIVE",Sw)and ZU(u)>=20 and u.isdigit()and ZU(K)>=20 and K.isdigit());aW=ZD(candidate_box.get("ts_unix")or f);aN=ZE(ZV(.0,(f-aW)*1e3),2);aO,aA=.0,.0
-   if not c.dry_run and(not p or not candidate_box.get("ts_unix")or not candidate_box.get(Ss)or walk_equal_shares_dominance_box is None or not Z2(c.executor,Sv)):return{S1:False,"reason":"LIVE_PRECHECK_UNAVAILABLE"}
+   if a in{"CTF_OVERROUND","MULTI_LEG_BUNDLE"}:from src.polymarket_research.riskless_protocol_v2_expansion import finish_protocol_v2_special_box_sync as W;return W(c,candidate_box,m,E,f,t,own_grad=D)
+   br=ZS(candidate_box.get(So,"LEG_A"));bs=ZS(candidate_box.get("leg_b_label","LEG_B"));aE=ZD(candidate_box.get("leg_a_limit_price")or.5);aF=ZD(candidate_box.get("leg_b_limit_price")or.5);aK=ZD(candidate_box.get("net_paired_shares")or candidate_box.get("shares",12.));aQ=ZD(candidate_box.get("leg_a_gross_shares")or candidate_box.get("shares",aK));aR=ZD(candidate_box.get("leg_b_gross_shares")or candidate_box.get("shares",aK));bm=ZD(candidate_box.get("max_box_cost_net",.995));T=ZD(candidate_box.get(Qm)or(aE+aF));bk=candidate_box.get("leg_a_avail_shares");bl=candidate_box.get("leg_b_avail_shares");bv=ZD(candidate_box.get("leg_a_fee_exponent",1.)or 1.);bw=ZD(candidate_box.get("leg_b_fee_exponent",1.)or 1.);a3,a4=.0,.0;bt,bu=ZS(candidate_box.get(QQ)or""),ZS(candidate_box.get("leg_b_market_id")or"");at=ZD(candidate_box.get(St)or.0);Z=0;y=set();p=((not c.dry_run)and Z1(c.executor,Qu,"")in("LIVE",Sx)and ZU(u)>=20 and u.isdigit()and ZU(K)>=20 and K.isdigit());aW=ZD(candidate_box.get("ts_unix")or f);aN=ZE(ZV(.0,(f-aW)*1e3),2);aO,aA=.0,.0
+   if not c.dry_run and(not p or not candidate_box.get("ts_unix")or not candidate_box.get(St)or walk_equal_shares_dominance_box is None or not Z2(c.executor,Sw)):return{S2:False,"reason":"LIVE_PRECHECK_UNAVAILABLE"}
    if p:
     a5=ZS(candidate_box.get("leg_a_horizon")or"").strip().lower();a6=ZS(candidate_box.get("leg_b_horizon")or"").strip().lower();a8=ZS(candidate_box.get("pair_horizons")or"").strip().lower();a7=ZS(candidate_box.get("horizon")or"").strip().lower()
     if a=="DOMINANCE":
@@ -3186,32 +3256,32 @@ class PolymarketLiveHarvester:
      elif"15m"in(a5,a6,a7)or ZI(re.search(r"(?<![0-9])15m(?![a-z0-9])",a8)):e=960.
      else:e=360.
     elif o:e=3.1536e7
-    elif b in{Sm,"COND1_MACRO_PARTITION_BOX","M3_LADDER_MONO_BOX","SP3_SPORTS_CORRIDOR_DOMINANCE_BOX",SX,SO}:e=604800.
+    elif b in{Sn,"COND1_MACRO_PARTITION_BOX","M3_LADDER_MONO_BOX","SP3_SPORTS_CORRIDOR_DOMINANCE_BOX",SZ,SO}:e=604800.
     elif b in{"B3_BARRIER_MONO_BOX","CM_B3_PYTH_BARRIER_BOX","GAS_CROSS_HORIZON_AND_LADDER_R0"}:e=1.296e6
     elif b=="FED1_CENTRAL_BANK_LP_BOX"and a!="MULTI_LEG_BUNDLE":e=604800.
     elif b=="LP1_CROSS_MARKET_PARTITION_IMPLICATION_BOX"or b in bc or k:e=604800.
     elif a in{"SPORTS_CORRIDOR","NBA_DOMINANCE"}:e=259200.
     elif a in{"NEGRISK_2LEG","MACRO_DOMINANCE","BARRIER_MONO","LADDER_MONO","CALENDAR_MONO","CONDITIONAL_MONO"}:e=604800.
     else:e=86400.
-    G=GLOBAL_GOVERNANCE_MANAGER.snapshot.get(SE,{});ab=ZI(candidate_box.get("full_throttle_bridge")or ZS(candidate_box.get("candidate_source")or"").strip().upper()=="FULL_THROTTLE_SWEEP"or b.startswith(("V7_","FT_","WX_")))
-    if ab:X=ZD(G.get("ipc_ft_bridge_max_age_sec",6e2)or 6e2)
-    else:X=(ZD(G.get("ipc_candidate_max_age_sec",60.)or 60.)if(k or a!="DOMINANCE")else ZV(35.,ZD(G.get("ipc_subhourly_d1_max_age_sec",35.)or 35.)))
+    G=GLOBAL_GOVERNANCE_MANAGER.snapshot.get(SE,{});ac=ZI(candidate_box.get("full_throttle_bridge")or ZS(candidate_box.get("candidate_source")or"").strip().upper()=="FULL_THROTTLE_SWEEP"or b.startswith(("V7_","FT_","WX_")))
+    if ac:Y=ZD(G.get("ipc_ft_bridge_max_age_sec",6e2)or 6e2)
+    else:Y=(ZD(G.get("ipc_candidate_max_age_sec",60.)or 60.)if(k or a!="DOMINANCE")else ZV(35.,ZD(G.get("ipc_subhourly_d1_max_age_sec",35.)or 35.)))
     A=at
-    if b==Sm:
+    if b==Sn:
      af=ZD(candidate_box.get("leg_a_expiry_ts")or.0);ag=ZD(candidate_box.get("leg_b_expiry_ts")or.0)
      if af>.0 and ag>.0:A=ZW(af,ag)
-    if((f-aW)>X or(at>.0 and(at-f)<16.)or(A>.0 and not(16.<=(A-f)<=e))):return{S1:False,"reason":"STALE_OR_OUTSIDE_TTE_WINDOW"}
-    if bt in{"6707502","6707503"}or bu in{"6707502","6707503"}:return{S1:False,"reason":"D001_DISPUTED_KMIA_NON_INTERFERENCE"}
-    from src.polymarket_research.riskless_protocol_v2_expansion import(pending_intents_cash_reserved_usd as aa,preempt_makers_for_instant_taker_arb as U);al=Z1(c,S5,None);ay=(ZV(.0,ZD(al)-(.0 if c.dry_run else aa(Z1(c,S3,None))))if Z0(al,(ZT,ZD))and not Z0(al,ZI)else None);ak=ZI(not c.dry_run and(a=="DOMINANCE"or D));Y,y=U(c,reason=f"D1_BOX:{d}",target_market_ids={bt,bu},cand_net_cost=T,free_cash_hint=ay,target_arb_cash_usd=45.,min_fallback_cash_usd=26.,force_cross_market_when_low_cash=ak,now_ts=f)
-   Q=True;return{"_s1_ok":True,"slot_info":ad,"candidate_box":candidate_box,SG:a,"sleeve_src":b,"cand_asset":d,"tok_a":u,"tok_b":K,"lbl_a":br,"lbl_b":bs,"px_a_lim":aE,"px_b_lim":aF,"sh_req":aK,"sh_a_gross":aQ,"sh_b_gross":aR,"cap_net":bm,"fresh_box_net":T,"avail_a":bk,"avail_b":bl,"fr_a":a2,"fr_b":bp,"fe_a":bv,"fe_b":bw,"pre_bal_a":a3,"pre_bal_b":a4,"pre_bal_ms":aO,"book_walk_ms":aA,"ipc_age_ms":aN,Qs:p,"m_a":bt,"m_b":bu,"exp_ts":at,"now_ts":f,"dedupe_k":m,"retry_cd":E,"seen_boxes":aP,"by_sl_map":J,"exp_d1":ai,"own_grad":D,"own_asset_grad":ar,"zero_fee_box":B,"_ft_cert_2l":k,"_v3_7d":bc,"_zf1_cap":aC,"_zf_c1_merge_ok":o,"_merge_wallet_ok":w,"_signaled_d1":Y,"_preempt_keys_d1":y,"_grad8":a9}
+    if((f-aW)>Y or(at>.0 and(at-f)<16.)or(A>.0 and not(16.<=(A-f)<=e))):return{S2:False,"reason":"STALE_OR_OUTSIDE_TTE_WINDOW"}
+    if bt in{"6707502","6707503"}or bu in{"6707502","6707503"}:return{S2:False,"reason":"D001_DISPUTED_KMIA_NON_INTERFERENCE"}
+    from src.polymarket_research.riskless_protocol_v2_expansion import(pending_intents_cash_reserved_usd as ab,preempt_makers_for_instant_taker_arb as V);al=Z1(c,S6,None);ay=(ZV(.0,ZD(al)-(.0 if c.dry_run else ab(Z1(c,S3,None))))if Z0(al,(ZT,ZD))and not Z0(al,ZI)else None);ak=ZI(not c.dry_run and(a=="DOMINANCE"or D));Z,y=V(c,reason=f"D1_BOX:{d}",target_market_ids={bt,bu},cand_net_cost=T,free_cash_hint=ay,target_arb_cash_usd=45.,min_fallback_cash_usd=26.,force_cross_market_when_low_cash=ak,now_ts=f)
+   Q=True;return{"_s1_ok":True,"slot_info":ae,"candidate_box":candidate_box,SH:a,"sleeve_src":b,"cand_asset":d,"tok_a":u,"tok_b":K,"lbl_a":br,"lbl_b":bs,"px_a_lim":aE,"px_b_lim":aF,"sh_req":aK,"sh_a_gross":aQ,"sh_b_gross":aR,"cap_net":bm,"fresh_box_net":T,"avail_a":bk,"avail_b":bl,"fr_a":a2,"fr_b":bp,"fe_a":bv,"fe_b":bw,"pre_bal_a":a3,"pre_bal_b":a4,"pre_bal_ms":aO,"book_walk_ms":aA,"ipc_age_ms":aN,Qs:p,"m_a":bt,"m_b":bu,"exp_ts":at,"now_ts":f,"dedupe_k":m,"retry_cd":E,"seen_boxes":aP,"by_sl_map":J,"exp_d1":ai,"own_grad":D,"own_asset_grad":ar,"zero_fee_box":B,"_ft_cert_2l":k,"_v3_7d":bc,"_zf1_cap":aC,"_zf_c1_merge_ok":o,"_merge_wallet_ok":w,"_signaled_d1":Z,"_preempt_keys_d1":y,"_grad8":a9}
   finally:
-   if not Q:c._d1_release_inflight_slot(ad)
+   if not Q:c._d1_release_inflight_slot(ae)
  _d1_step2_budget_and_bal_prep=_bind_hv_method(_hv__d1_step2_budget_and_bal_prep,'_d1_step2_budget_and_bal_prep')
  def _resolve_available_r0_free_collateral_usd(e):
   f=GLOBAL_GOVERNANCE_MANAGER.snapshot.get(SE,{})or{}
   try:from src.polymarket_research.execution_control_plane import get_or_attach_control_plane as c;g=c(e);return ZD(g.available_free_collateral_usd(for_engine="R0_PURE",rb_cfg=f))
   except Z5:
-   from src.polymarket_research.riskless_protocol_v2_expansion import pending_intents_cash_reserved_usd as a;d=Z1(e,S5,None)
+   from src.polymarket_research.riskless_protocol_v2_expansion import pending_intents_cash_reserved_usd as a;d=Z1(e,S6,None)
    if d is None:d=Z1(e,"live_bankroll",.0)
    b=f.get("r0_cash_floor_reserve_usd",10.);h=10. if Z0(b,ZI)else ZV(.0,ZD(b if b is not None else 10.));i=a(Z1(e,S3,None))+ZD(Z1(e,"_d1_async_reserved_usd",.0)or.0);return ZE(ZV(.0,ZD(d or.0)-i-h),4)
  @ZO
@@ -3219,27 +3289,27 @@ class PolymarketLiveHarvester:
   if not Z4(fn):return False
   if Z2(fn,"_mock_name"):
    if Z1(fn,"side_effect",None)is not None:return True
-   a=Z1(fn,SZ,{}).get("_mock_return_value");return Z0(a,ZF)
+   a=Z1(fn,Sb,{}).get("_mock_return_value");return Z0(a,ZF)
   return True
  def _resolve_uncached_single_book_getter_sync(c):
-  d=Z1(c,QT,None)
+  d=Z1(c,QU,None)
   if d is None:return None
-  a=Z1(d,SZ,{})or{}
-  for b in(Sv,"get_order_book","fetch_l2_book"):
+  a=Z1(d,Sb,{})or{}
+  for b in(Sw,"get_order_book","fetch_l2_book"):
    if b in a and c._is_usable_executor_book_fn(a[b]):return a[b]
   if Z2(d,"_mock_name"):
-   for b in(Sv,"get_order_book","fetch_l2_book"):
+   for b in(Sw,"get_order_book","fetch_l2_book"):
     e=Z1(d,b,None)
     if c._is_usable_executor_book_fn(e):return e
    return None
-  for b in(Sv,"get_order_book","fetch_l2_book"):
+  for b in(Sw,"get_order_book","fetch_l2_book"):
    e=Z1(d,b,None)
    if c._is_usable_executor_book_fn(e):return e
   return None
  def _fetch_fresh_d1_opp_books_sync(j,tok_a,tok_b,opp_a,opp_b,need_sep_opp):
-  m=Z1(j,QT,None)
+  m=Z1(j,QU,None)
   if m is None or not opp_a or not opp_b:return{}
-  g=ZG(ZF.fromkeys([t for t in(tok_a,tok_b,opp_a,opp_b)if t]));d=Z1(m,SZ,{})or{};c=ZZ(k in d for k in(Sv,"get_order_book","fetch_l2_book"));l={};f=d.get("get_market_books_batch")if"get_market_books_batch"in d else(Z1(m,"get_market_books_batch",None)if(not c and not Z2(m,"_mock_name"))else None)
+  g=ZG(ZF.fromkeys([t for t in(tok_a,tok_b,opp_a,opp_b)if t]));d=Z1(m,Sb,{})or{};c=ZZ(k in d for k in(Sw,"get_order_book","fetch_l2_book"));l={};f=d.get("get_market_books_batch")if"get_market_books_batch"in d else(Z1(m,"get_market_books_batch",None)if(not c and not Z2(m,"_mock_name"))else None)
   if j._is_usable_executor_book_fn(f):
    try:
     i=f(g)or{}
@@ -3268,9 +3338,9 @@ class PolymarketLiveHarvester:
       except Z5:pass
   return l
  async def _fetch_fresh_d1_opp_books_async(n,tok_a,tok_b,opp_a,opp_b,need_sep_opp):
-  o=Z1(n,QT,None)
+  o=Z1(n,QU,None)
   if o is None or not opp_a or not opp_b:return{}
-  g=ZG(ZF.fromkeys([t for t in(tok_a,tok_b,opp_a,opp_b)if t]));e=Z1(o,SZ,{})or{};a=ZZ(k in e for k in(Sv,"get_order_book","fetch_l2_book","get_market_book_async","get_order_book_async","fetch_l2_book_async"));l={};d=(e.get(Qp)if"get_market_books_batch_async"in e else(Z1(o,Qp,None)if(not a and not Z2(o,"_mock_name"))else None))
+  g=ZG(ZF.fromkeys([t for t in(tok_a,tok_b,opp_a,opp_b)if t]));e=Z1(o,Sb,{})or{};a=ZZ(k in e for k in(Sw,"get_order_book","fetch_l2_book","get_market_book_async","get_order_book_async","fetch_l2_book_async"));l={};d=(e.get(Qp)if"get_market_books_batch_async"in e else(Z1(o,Qp,None)if(not a and not Z2(o,"_mock_name"))else None))
   if inspect.iscoroutinefunction(d):
    try:
     i=await d(g)or{}
@@ -3296,13 +3366,13 @@ class PolymarketLiveHarvester:
  @ZO
  def _d1_eval_complement_parity(bk_a,bk_b,bk_oa,bk_ob):o=(bk_oa or{}).get("bids")or[];p=(bk_ob or{}).get("bids")or[];m=(bk_oa or{}).get("asks")or[];n=(bk_ob or{}).get("asks")or[];a=ZV((ZD(x["price"]if Z0(x,ZF)else x[0])for x in o),default=.0);b=ZV((ZD(x["price"]if Z0(x,ZF)else x[0])for x in p),default=.0);c=ZW((ZD(x["price"]if Z0(x,ZF)else x[0])for x in m),default=.0);d=ZW((ZD(x["price"]if Z0(x,ZF)else x[0])for x in n),default=.0);k=a>.0 or(.0<c<=.12);l=b>.0 or(.0<d<=.12);j=a+b;i=(a if a>.0 else c)+(b if b>.0 else d);g=ZW((ZD(x["price"]if Z0(x,ZF)else x[0])for x in((bk_a or{}).get("asks")or[])),default=.0);h=ZW((ZD(x["price"]if Z0(x,ZF)else x[0])for x in((bk_b or{}).get("asks")or[])),default=.0);e=g>.0 and a>.0 and(g+a)>1.015;f=h>.0 and b>.0 and(h+b)>1.015;return(a,b,c,d,k,l,j,i,g,h,e,f)
  def _d1_step3_walk_and_call(g,s2,bk_a,bk_b,bk_oa_pre,bk_ob_pre,pre_bal_a,pre_bal_b,pre_bal_ms,t_bk0):
-  s1=s2["s1"];c=s1["candidate_box"];f,k,G=s1[SG],s1["sleeve_src"],s1["cand_asset"];aN,aO,bz,bA=s1["tok_a"],s1["tok_b"],s1["lbl_a"],s1["lbl_b"];p,q=s1["px_a_lim"],s1["px_b_lim"];y,t,u=s1["sh_req"],s1["sh_a_gross"],s1["sh_b_gross"];aL,d=s1["cap_net"],s1["fresh_box_net"];R,S=s1["avail_a"],s1["avail_b"];ab,ac,ax,ay=s1["fr_a"],s1["fr_b"],s1["fe_a"],s1["fe_b"];ai,bi=s1["ipc_age_ms"],s1[Qs];bg,bn=s1["now_ts"],s1["dedupe_k"];aa,w=s1["own_grad"],s1["zero_fee_box"];aX,bu=s1["_ft_cert_2l"],s1["_v3_7d"];aU,n=s1["_zf1_cap"],s1["_zf_c1_merge_ok"];au=ZI(s1.get("_merge_wallet_ok",False));j,Q=s2["target_budget"],s2["rem_tte_s"];v=.0;I,J=.0,.0
+  s1=s2["s1"];c=s1["candidate_box"];f,k,G=s1[SH],s1["sleeve_src"],s1["cand_asset"];aN,aO,bz,bA=s1["tok_a"],s1["tok_b"],s1["lbl_a"],s1["lbl_b"];p,q=s1["px_a_lim"],s1["px_b_lim"];y,t,u=s1["sh_req"],s1["sh_a_gross"],s1["sh_b_gross"];aL,d=s1["cap_net"],s1["fresh_box_net"];R,S=s1["avail_a"],s1["avail_b"];ab,ac,ax,ay=s1["fr_a"],s1["fr_b"],s1["fe_a"],s1["fe_b"];ai,bi=s1["ipc_age_ms"],s1[Qs];bg,bn=s1["now_ts"],s1["dedupe_k"];aa,w=s1["own_grad"],s1["zero_fee_box"];aX,bu=s1["_ft_cert_2l"],s1["_v3_7d"];aU,n=s1["_zf1_cap"],s1["_zf_c1_merge_ok"];au=ZI(s1.get("_merge_wallet_ok",False));j,Q=s2["target_budget"],s2["rem_tte_s"];v=.0;I,J=.0,.0
   if s2["need_books"]:
    if True:
     if True:
      try:
       a_=bk_oa_pre;a0=bk_ob_pre;(Y,Z,bl,bm,bb,bc,aw,T,I,J,M,N)=g._d1_eval_complement_parity(bk_a,bk_b,a_,a0)
-      if not(bb and bc)or(Y<=.0 and Z<=.0):return{S1:False,"reason":"ANTI_BOX_COMPLEMENT_UNVERIFIED:EMPTY_OPP_BOOK"}
+      if not(bb and bc)or(Y<=.0 and Z<=.0):return{S2:False,"reason":"ANTI_BOX_COMPLEMENT_UNVERIFIED:EMPTY_OPP_BOOK"}
       if M or N or aw>1.16 or T>1.18:
        if not ZI(s2.get("_opp_books_fresh_rest")):
         O=ZS(s2.get("opp_a")or c.get("leg_a_opp_token_id")or"").strip();P=ZS(s2.get("opp_b")or c.get("leg_b_opp_token_id")or"").strip();E=ZI(s2.get("need_sep_opp",True))
@@ -3316,12 +3386,12 @@ class PolymarketLiveHarvester:
           if Z0(aj,ZF)and(aj.get("bids")or aj.get("asks")):a_=aj;bk_oa_pre=aj
           if Z0(ak,ZF)and(ak.get("bids")or ak.get("asks")):a0=ak;bk_ob_pre=ak
           (Y,Z,bl,bm,bb,bc,aw,T,I,J,M,N)=g._d1_eval_complement_parity(bk_a,bk_b,a_,a0)
-          if not(bb and bc)or(Y<=.0 and Z<=.0):return{S1:False,"reason":"ANTI_BOX_COMPLEMENT_UNVERIFIED:EMPTY_OPP_BOOK"}
-       if M or N or aw>1.16 or T>1.18:return{S1:False,"reason":f"ANTI_BOX_COMPLEMENT_VETO:{ZV(aw,T,I+Y,J+Z):.4f}"}
+          if not(bb and bc)or(Y<=.0 and Z<=.0):return{S2:False,"reason":"ANTI_BOX_COMPLEMENT_UNVERIFIED:EMPTY_OPP_BOOK"}
+       if M or N or aw>1.16 or T>1.18:return{S2:False,"reason":f"ANTI_BOX_COMPLEMENT_VETO:{ZV(aw,T,I+Y,J+Z):.4f}"}
       from src.polymarket_research.riskless_protocol_v2_expansion import is_torn_binary_complement_book_pair as al,is_unmocked_live_harvester as aG
-      if(not s2["need_sep_opp"]and not ZI(c.get("leg_a_neg_risk")or c.get("leg_b_neg_risk"))and al(bk_a,bk_b,neg_risk=False,check_mirror_parity=aG(g))):return{S1:False,"reason":f"ANTI_BOX_TORN_BINARY_MIRROR_VETO:{ZW(I+Y,J+Z):.4f}"}
-     except Z5 as bq:return{S1:False,"reason":f"ANTI_BOX_COMPLEMENT_UNVERIFIED:{bq}"}
-     v=ZE((time.perf_counter_ns()-t_bk0)/1e6,2);from src.polymarket_research.riskless_protocol_v2_expansion import(is_5m_candidate_box as a2,is_depth_verified_quiet_book as F,trim_d1_walk_to_unwind_bid_depth as aq,verify_cross_market_2leg_unwind_bid_depth as ad);be=ZV(5.,ZW(12.,ZD(y or 5.)));L=ZI(c.get("is_quiet_book")and F(bk_a,be)and F(bk_b,be));B=Z1(g,QY,None)or RISK_CONFIG;s=GLOBAL_GOVERNANCE_MANAGER.snapshot.get(SE,{});K=ZD(B["d1_max_box_cost_net"]if Z0(B,ZF)and"d1_max_box_cost_net"in B else s.get("d1_max_box_cost_net",RISK_CONFIG.get("d1_max_box_cost_net",.985)))
+      if(not s2["need_sep_opp"]and not ZI(c.get("leg_a_neg_risk")or c.get("leg_b_neg_risk"))and al(bk_a,bk_b,neg_risk=False,check_mirror_parity=aG(g))):return{S2:False,"reason":f"ANTI_BOX_TORN_BINARY_MIRROR_VETO:{ZW(I+Y,J+Z):.4f}"}
+     except Z5 as bq:return{S2:False,"reason":f"ANTI_BOX_COMPLEMENT_UNVERIFIED:{bq}"}
+     v=ZE((time.perf_counter_ns()-t_bk0)/1e6,2);from src.polymarket_research.riskless_protocol_v2_expansion import(is_5m_candidate_box as a2,is_depth_verified_quiet_book as F,trim_d1_walk_to_unwind_bid_depth as aq,verify_cross_market_2leg_unwind_bid_depth as ad);be=ZV(5.,ZW(12.,ZD(y or 5.)));L=ZI(c.get("is_quiet_book")and F(bk_a,be)and F(bk_b,be));B=Z1(g,Qa,None)or RISK_CONFIG;s=GLOBAL_GOVERNANCE_MANAGER.snapshot.get(SE,{});K=ZD(B["d1_max_box_cost_net"]if Z0(B,ZF)and"d1_max_box_cost_net"in B else s.get("d1_max_box_cost_net",RISK_CONFIG.get("d1_max_box_cost_net",.985)))
      if k=="COND1_MACRO_PARTITION_BOX"and not aa:a=.985
      elif k=="COND1_MACRO_PARTITION_BOX"and aa and.0<Q<=172800.:a=.992 if w else.988
      elif k=="COND1_MACRO_PARTITION_BOX"and aa and.0<Q<=604800.:a=.99 if w else.988
@@ -3335,7 +3405,7 @@ class PolymarketLiveHarvester:
       a=K
       if L:a=ZV(a,.989)
       if.0<Q<=ZD(s.get("d1_short_tte_threshold_sec",180.)):a=ZV(a,ZD(s.get("d1_short_tte_max_box_cost_net",.9925)))
-      az=ZI(not g.dry_run and(ab>.0 or ac>.0)and a2(c)and Z1(g.executor,"client",None)is not None and Z1(Z1(g.executor,"client",None),SN,None)is None and"execute_atomic_dominance_box"not in Z1(g.executor,SZ,{}))
+      az=ZI(not g.dry_run and(ab>.0 or ac>.0)and a2(c)and Z1(g.executor,"client",None)is not None and Z1(Z1(g.executor,"client",None),SN,None)is None and"execute_atomic_dominance_box"not in Z1(g.executor,Sb,{}))
       if az:a=ZW(a,.985)
      elif k=="D1_QUIET_BOOK_BOX"and L and g._is_v5_unleashed_active():a=ZV(K,.989)
      elif f=="COMPLETE_SET"and g._is_v5_unleashed_active():a=ZV(K,ZW(.99,ZD(c.get("max_box_cost_net")or.989)))
@@ -3367,47 +3437,47 @@ class PolymarketLiveHarvester:
        try:
         aK=ZS(c.get("box_id")or bn or"")
         if _STAGE_B_DECAY_TRACKER is not None and aK:_STAGE_B_DECAY_TRACKER.mark_our_fill_or_cancel(aK)
-        bs=ZD(c.get(Ql)or.985);bt=ZD(c.get("shares")or 10.);_stage_b_emit_funnel("COMPETITOR_DECAY_OBSERVED",sleeve=k,candidate_key=aK,box_type=f,asset=ZS(G or""),net_edge_bps=ZV(.0,1.-bs)*1e4,est_profit_usd=ZV(.0,1.-bs)*bt,competitor_decay_ms=ZV(.1,ai+pre_bal_ms+v),reason=f"FRESH_BOOK_WALK_REJECT:{bd}")
+        bs=ZD(c.get(Qm)or.985);bt=ZD(c.get("shares")or 10.);_stage_b_emit_funnel("COMPETITOR_DECAY_OBSERVED",sleeve=k,candidate_key=aK,box_type=f,asset=ZS(G or""),net_edge_bps=ZV(.0,1.-bs)*1e4,est_profit_usd=ZV(.0,1.-bs)*bt,competitor_decay_ms=ZV(.1,ai+pre_bal_ms+v),reason=f"FRESH_BOOK_WALK_REJECT:{bd}")
        except Z5:pass
-      return{S1:False,"reason":f"FRESH_BOOK_WALK_REJECT:{bd}"}
+      return{S2:False,"reason":f"FRESH_BOOK_WALK_REJECT:{bd}"}
      i=ZW(ZD(b["avail_a_shares"]),ZD(b["avail_b_shares"]))
      if ZT(b["shares"])>16 and i<2.*ZD(b["shares"]):
       bv=ZV(16,ZT(math.floor(i*.5)));bh=walk_equal_shares_dominance_box(bk_a.get("asks")or[],bk_b.get("asks")or[],target_budget_usd=ZW(j,(bv+.25)*ZD(b["eff_px"])),fee_rate_a=ab,fee_rate_b=ac,fee_exponent_a=ax,fee_exponent_b=ay,max_box_cost_net=a,min_shares=5,min_box_notional_usd=4.5,min_box_cost_net=.86)
       if bh.get("filled"):b=bh;i=ZW(ZD(b["avail_a_shares"]),ZD(b["avail_b_shares"]))
-     d=ZD(b[Ql]);X={"SP3_SPORTS_CORRIDOR_DOMINANCE_BOX",Sm,"COND1_MACRO_PARTITION_BOX",SX,SO,"M3_LADDER_MONO_BOX","B3_BARRIER_MONO_BOX","CM_B3_PYTH_BARRIER_BOX"};z=(1.15 if(k in X or f==Sz)else 1.5)
+     d=ZD(b[Qm]);X={"SP3_SPORTS_CORRIDOR_DOMINANCE_BOX",Sn,"COND1_MACRO_PARTITION_BOX",SZ,SO,"M3_LADDER_MONO_BOX","B3_BARRIER_MONO_BOX","CM_B3_PYTH_BARRIER_BOX"};z=(1.15 if(k in X or f==Sz)else 1.5)
      if d>.975 and i<z*ZD(b["shares"]):
       aV=ZT(math.floor((i+1e-9)/z));bB=(walk_equal_shares_dominance_box(bk_a.get("asks")or[],bk_b.get("asks")or[],target_budget_usd=ZW(j,(aV+.25)*ZD(b["eff_px"])),fee_rate_a=ab,fee_rate_b=ac,fee_exponent_a=ax,fee_exponent_b=ay,max_box_cost_net=a,min_shares=5,min_box_notional_usd=4.5,min_box_cost_net=.86)if aV>=5 else{"filled":False})
-      if not bB.get("filled")or i+1e-6<z*ZD(bB["shares"]):logger.info(f"[D1 FRESH BOOK REJECT] {c.get('box_id')} ({G or'BTC'}): QUIET_DEPTH_THINNED | net={d:.4f} sh={b['shares']} avail_min={i:.1f}");return{S1:False,"reason":"FRESH_BOOK_WALK_REJECT:QUIET_DEPTH_THINNED"}
-      b=bB;i=ZW(ZD(b["avail_a_shares"]),ZD(b["avail_b_shares"]));d=ZD(b[Ql])
-     aI=ZD((Z1(g,QY,None)or RISK_CONFIG).get("d1_min_depth_mult_gate",2.25)or 2.25);D=GLOBAL_GOVERNANCE_MANAGER.snapshot.get(SE,{})or{};aS=ZD(D.get("d1_min_depth_mult_gate",2.25)or 2.25);aC=ZS(k or"").strip().upper()
+      if not bB.get("filled")or i+1e-6<z*ZD(bB["shares"]):logger.info(f"[D1 FRESH BOOK REJECT] {c.get('box_id')} ({G or'BTC'}): QUIET_DEPTH_THINNED | net={d:.4f} sh={b['shares']} avail_min={i:.1f}");return{S2:False,"reason":"FRESH_BOOK_WALK_REJECT:QUIET_DEPTH_THINNED"}
+      b=bB;i=ZW(ZD(b["avail_a_shares"]),ZD(b["avail_b_shares"]));d=ZD(b[Qm])
+     aI=ZD((Z1(g,Qa,None)or RISK_CONFIG).get("d1_min_depth_mult_gate",2.25)or 2.25);D=GLOBAL_GOVERNANCE_MANAGER.snapshot.get(SE,{})or{};aS=ZD(D.get("d1_min_depth_mult_gate",2.25)or 2.25);aC=ZS(k or"").strip().upper()
      if f=="COMPLETE_SET"and n:ar=ZW(ZD(b["leg_a_walk"]["worst_px"]),ZD(b["leg_b_walk"]["worst_px"]));m=ZV(1.25,ZD(D.get("c1_parallel_fok_min_depth_mult",1.25)or 1.25),(2. if ar<.25-1e-9 else 1.25))
      elif f in{"SPORTS_CORRIDOR","NBA_DOMINANCE"}:m=ZV(1.25,ZD(D.get("sp3_min_depth_mult_gate",1.35)or 1.35))
      elif(f=="DOMINANCE"or aC.startswith("D1_")or("DOMINANCE"in aC and f!=Sz)):m=ZV(2.25,aI,aS)
      else:m=1.15
      if i+1e-6<m*ZD(b["shares"]):
       av=ZT(math.floor((i+1e-9)/m))
-      if av<5:return{S1:False,"reason":"FRESH_BOOK_WALK_REJECT:MIN_DEPTH_MULT_GATE"}
+      if av<5:return{S2:False,"reason":"FRESH_BOOK_WALK_REJECT:MIN_DEPTH_MULT_GATE"}
       aZ=walk_equal_shares_dominance_box(bk_a.get("asks")or[],bk_b.get("asks")or[],target_budget_usd=ZW(j,(av+.25)*ZD(b["eff_px"])),fee_rate_a=ab,fee_rate_b=ac,fee_exponent_a=ax,fee_exponent_b=ay,max_box_cost_net=a,min_shares=5,min_box_notional_usd=4.5,min_box_cost_net=.86)
-      if not aZ.get("filled")or i+1e-6<m*ZD(aZ["shares"]):return{S1:False,"reason":"FRESH_BOOK_WALK_REJECT:MIN_DEPTH_MULT_GATE"}
-      b=aZ;i=ZW(ZD(b["avail_a_shares"]),ZD(b["avail_b_shares"]));d=ZD(b[Ql])
-     p=ZD(b["leg_a_walk"]["worst_px"]);q=ZD(b["leg_b_walk"]["worst_px"]);y=ZD(b.get("net_paired_shares")or b["shares"]);t=ZD(b.get("leg_a_gross_shares")or b["shares"]);u=ZD(b.get("leg_b_gross_shares")or b["shares"]);R=ZD(b["avail_a_shares"]);S=ZD(b["avail_b_shares"]);aL=a;at=(not g.dry_run and Z1(g.executor,"client",None)is not None and Z1(Z1(g.executor,"client",None),SN,None)is None and("execute_atomic_dominance_box"not in Z1(g.executor,SZ,{})or Z1(g,"holistic_v5_live_mode",None)is True))
+      if not aZ.get("filled")or i+1e-6<m*ZD(aZ["shares"]):return{S2:False,"reason":"FRESH_BOOK_WALK_REJECT:MIN_DEPTH_MULT_GATE"}
+      b=aZ;i=ZW(ZD(b["avail_a_shares"]),ZD(b["avail_b_shares"]));d=ZD(b[Qm])
+     p=ZD(b["leg_a_walk"]["worst_px"]);q=ZD(b["leg_b_walk"]["worst_px"]);y=ZD(b.get("net_paired_shares")or b["shares"]);t=ZD(b.get("leg_a_gross_shares")or b["shares"]);u=ZD(b.get("leg_b_gross_shares")or b["shares"]);R=ZD(b["avail_a_shares"]);S=ZD(b["avail_b_shares"]);aL=a;at=(not g.dry_run and Z1(g.executor,"client",None)is not None and Z1(Z1(g.executor,"client",None),SN,None)is None and("execute_atomic_dominance_box"not in Z1(g.executor,Sb,{})or Z1(g,"holistic_v5_live_mode",None)is True))
      if at:
       if f!=Sz:
-       b=aq(bk_a,bk_b,b,target_budget=j,fr_a=ab,fr_b=ac,fe_a=ax,fe_b=ay,live_walk_cap=a,max_unwind_loss_usd=.4);p=ZD(b["leg_a_walk"]["worst_px"]);q=ZD(b["leg_b_walk"]["worst_px"]);y=ZD(b.get("net_paired_shares")or b["shares"]);t=ZD(b.get("leg_a_gross_shares")or b["shares"]);u=ZD(b.get("leg_b_gross_shares")or b["shares"]);R=ZD(b["avail_a_shares"]);S=ZD(b["avail_b_shares"]);d=ZD(b[Ql]);a7=ad(bk_a,bk_b,y,p,q,fresh_box_net=d,fee_bearing=ZI(ab>.0 or ac>.0),max_unwind_loss_usd=.4)
-       if a7 is not None:return{S1:False,"reason":a7}
+       b=aq(bk_a,bk_b,b,target_budget=j,fr_a=ab,fr_b=ac,fe_a=ax,fe_b=ay,live_walk_cap=a,max_unwind_loss_usd=.4);p=ZD(b["leg_a_walk"]["worst_px"]);q=ZD(b["leg_b_walk"]["worst_px"]);y=ZD(b.get("net_paired_shares")or b["shares"]);t=ZD(b.get("leg_a_gross_shares")or b["shares"]);u=ZD(b.get("leg_b_gross_shares")or b["shares"]);R=ZD(b["avail_a_shares"]);S=ZD(b["avail_b_shares"]);d=ZD(b[Qm]);a7=ad(bk_a,bk_b,y,p,q,fresh_box_net=d,fee_bearing=ZI(ab>.0 or ac>.0),max_unwind_loss_usd=.4)
+       if a7 is not None:return{S2:False,"reason":a7}
       bx=ZW(.25,ZV(.0,(ab*((p*(1.-p))**ax))/ZV(p,1e-6)))if ab>.0 else.0;by=ZW(.25,ZV(.0,(ac*((q*(1.-q))**ay))/ZV(q,1e-6)))if ac>.0 else.0;aM=quantize_fok_buy_box_legs(shares_net=y,px_a=p,px_b=q,h_a=bx,h_b=by,max_box_cost_net=a,avail_a=R,avail_b=S,max_budget_usd=ZV(j,5.),min_shares=5.)
-      if aM is None:return{S1:False,"reason":"FRESH_BOOK_WALK_REJECT:FOK_QUANTIZATION_EXCEEDS_CAP"}
+      if aM is None:return{S2:False,"reason":"FRESH_BOOK_WALK_REJECT:FOK_QUANTIZATION_EXCEEDS_CAP"}
       t=aM["leg_a_gross_shares"];u=aM["leg_b_gross_shares"];y=aM["net_paired_shares"];d=ZV(d,aM["eff_box_cost_net"])
-  if d<.86:return{S1:False,"reason":f"ANTI_BOX_COST_FLOOR_REJECT:{d:.4f}"}
-  W=ZI(Z1(g,"enforce_live_c1_thin_book_guard",False)or(not g.dry_run and Z1(g.executor,"client",None)is not None and Z1(Z1(g.executor,"client",None),SN,None)is None and"execute_atomic_dominance_box"not in Z1(g.executor,SZ,{})))
+  if d<.86:return{S2:False,"reason":f"ANTI_BOX_COST_FLOOR_REJECT:{d:.4f}"}
+  W=ZI(Z1(g,"enforce_live_c1_thin_book_guard",False)or(not g.dry_run and Z1(g.executor,"client",None)is not None and Z1(Z1(g.executor,"client",None),SN,None)is None and"execute_atomic_dominance_box"not in Z1(g.executor,Sb,{})))
   if f=="COMPLETE_SET"and W:
    from src.polymarket_research.riskless_protocol_v2_expansion import enforce_elastic_c1_live_depth_walk as ao;H=ao(bk_a=bk_a,bk_b=bk_b,target_budget=j,fr_a=ab,fr_b=ac,fe_a=ax,fe_b=ay,cap_net=aL,avail_a=R,avail_b=S,px_a_lim=p,px_b_lim=q,sh_req=y,sh_a_gross=t,sh_b_gross=u,fresh_box_net=d,is_real_clob_d1=ZI(not g.dry_run and Z1(g.executor,"client",None)is not None and Z1(Z1(g.executor,"client",None),SN,None)is None),verified_zero_fee_instant_merge=ZI(n and au))
-   if not H.get("ok"):return{S1:False,"reason":ZS(H.get("reason")or"C1_THIN_BOOK_LEGGING_GUARD")}
+   if not H.get("ok"):return{S2:False,"reason":ZS(H.get("reason")or"C1_THIN_BOOK_LEGGING_GUARD")}
    p,q=H["px_a_lim"],H["px_b_lim"];y,t,u=H["sh_req"],H["sh_a_gross"],H["sh_b_gross"];d=H["fresh_box_net"]
-  aD=(ZS(c.get("leg_a_horizon")or"").lower()=="4h"or ZS(c.get("leg_b_horizon")or"").lower()=="4h");bo=ZS(c.get("leg_a_horizon")or"").strip().lower();bp=ZS(c.get("leg_b_horizon")or"").strip().lower();a3=ZS(c.get("pair_horizons")or"").strip().lower();aF=ZI(bo in{"5m","15m","1h"}or bp in{"5m","15m","1h"}or ZI(re.search(r"(?<![0-9])(5m|15m|1h)(?![a-z0-9])",a3)));ah=ZI(GLOBAL_GOVERNANCE_MANAGER.snapshot.get(SE,{}).get("d1_reject_sequential_fok_live",False));am=ZI(Z2(g.executor,"_can_batch_post_dominance_box")and g.executor._can_batch_post_dominance_box());an=ZI(not g.dry_run and f=="DOMINANCE"and(ab>.0 or ac>.0)and aF and Z1(g.executor,"client",None)is not None and Z1(Z1(g.executor,"client",None),SN,None)is None and"execute_atomic_dominance_box"not in Z1(g.executor,SZ,{})and not ZI(c.get("force_parallel_batch"))and not(ah and am));A=f=="COMPLETE_SET"or(w and f in{"NEGRISK_2LEG","NEGRISK_CROSS","NBA_DOMINANCE","SPORTS_CORRIDOR","MACRO_DOMINANCE","COUNTING_DOMINANCE","BARRIER_MONO","CROSS_BASIS_DOMINANCE","EXACT_EQUIVALENCE"});bk=Z1(g,QY,None)or RISK_CONFIG;ae=ZS(bk.get("d1_routing_mode","hybrid_auto"))
+  aD=(ZS(c.get("leg_a_horizon")or"").lower()=="4h"or ZS(c.get("leg_b_horizon")or"").lower()=="4h");bo=ZS(c.get("leg_a_horizon")or"").strip().lower();bp=ZS(c.get("leg_b_horizon")or"").strip().lower();a3=ZS(c.get("pair_horizons")or"").strip().lower();aF=ZI(bo in{"5m","15m","1h"}or bp in{"5m","15m","1h"}or ZI(re.search(r"(?<![0-9])(5m|15m|1h)(?![a-z0-9])",a3)));ah=ZI(GLOBAL_GOVERNANCE_MANAGER.snapshot.get(SE,{}).get("d1_reject_sequential_fok_live",False));am=ZI(Z2(g.executor,"_can_batch_post_dominance_box")and g.executor._can_batch_post_dominance_box());an=ZI(not g.dry_run and f=="DOMINANCE"and(ab>.0 or ac>.0)and aF and Z1(g.executor,"client",None)is not None and Z1(Z1(g.executor,"client",None),SN,None)is None and"execute_atomic_dominance_box"not in Z1(g.executor,Sb,{})and not ZI(c.get("force_parallel_batch"))and not(ah and am));A=f=="COMPLETE_SET"or(w and f in{"NEGRISK_2LEG","NEGRISK_CROSS","NBA_DOMINANCE","SPORTS_CORRIDOR","MACRO_DOMINANCE","COUNTING_DOMINANCE","BARRIER_MONO","CROSS_BASIS_DOMINANCE","EXACT_EQUIVALENCE"});bk=Z1(g,Qa,None)or RISK_CONFIG;ae=ZS(bk.get("d1_routing_mode","hybrid_auto"))
   if ae=="fragile_first"or an:o=False
   elif ae=="parallel_2leg":o=ZI((not aD)and ZW(p,q)>=(.05 if A else.3))
-  else:ag=("execute_atomic_dominance_box"in Z1(g.executor,SZ,{})and not ZI(c.get("force_parallel_batch")));aT=.975 if ag else.994;o=ZI((A or((not aD)and(not G or G in{"BTC","ETH","SOL","XRP","BNB","DOGE","HYPE","ZEC","XAU","XAG"})and d<=aT))and ZW(p,q)>=(.05 if A else.2)and(R is None or S is None or ZW(ZD(R),ZD(S))>=(ZV(1.25,ZD(s.get("c1_parallel_fok_min_depth_mult",1.25)or 1.25),(2. if ZW(p,q)<.25-1e-9 else 1.25))if(f=="COMPLETE_SET"and n)else 1.5)*y))
+  else:ag=("execute_atomic_dominance_box"in Z1(g.executor,Sb,{})and not ZI(c.get("force_parallel_batch")));aT=.975 if ag else.994;o=ZI((A or((not aD)and(not G or G in{"BTC","ETH","SOL","XRP","BNB","DOGE","HYPE","ZEC","XAU","XAG"})and d<=aT))and ZW(p,q)>=(.05 if A else.2)and(R is None or S is None or ZW(ZD(R),ZD(S))>=(ZV(1.25,ZD(s.get("c1_parallel_fok_min_depth_mult",1.25)or 1.25),(2. if ZW(p,q)<.25-1e-9 else 1.25))if(f=="COMPLETE_SET"and n)else 1.5)*y))
   U=o;e=None
   if s2.get("need_sep_opp")and bk_oa_pre is not None and bk_ob_pre is not None and f!=Sz:
    from src.polymarket_research.riskless_protocol_v2_expansion import evaluate_d1_box_synth_split_upgrade as h;e=h(g,s1=s1,s2=s2,bk_a=bk_a,bk_b=bk_b,bk_oa=bk_oa_pre,bk_ob=bk_ob_pre,live_walk_cap=a,direct_filled=True)
@@ -3415,15 +3485,15 @@ class PolymarketLiveHarvester:
   bf=ZS(c.get("box_id")or f"D1_LIVE_{ZT(bg)}");br=Z1(g,Q1,None)or g._GLOBAL_STATE_SAVE_LOCK;bw=time.perf_counter_ns();aP=ZF(box_id=bf,leg_a_token_id=aN,leg_a_label=bz,leg_a_limit_price=p,leg_b_token_id=aO,leg_b_label=bA,leg_b_limit_price=q,shares=y,max_box_cost_net=aL,leg_a_avail_shares=R,leg_b_avail_shares=S,fee_rate_a=ab,fee_rate_b=ac,fee_exponent_a=ax,fee_exponent_b=ay,parallel_dispatch=o,sleeve_source=k,c1_complement_recovery=ZI(not g.dry_run and f=="COMPLETE_SET"and n));aW=ZD(e["q_int"])if e is not None else y;a8=ZD(e["q_int"])if e is not None else t;a9=ZD(e["q_int"])if e is not None else u;bj=ZD(e["plan"].routed_box_unit_cost)if e is not None else d;return{"_s3_ok":True,"_synth_route_plan":e,"_direct_use_parallel_d1":U,"_direct_sh_req":y,"_direct_sh_a_gross":t,"_direct_sh_b_gross":u,"_direct_fresh_box_net":d,"sleeve_src":k,"box_id":bf,"st_lock":br,"t_fok0":bw,"box_call_kw":aP,"use_parallel_d1":o,"sh_req":aW,"sh_a_gross":a8,"sh_b_gross":a9,"fresh_box_net":bj,"pre_bal_a":pre_bal_a,"pre_bal_b":pre_bal_b,"pre_bal_ms":pre_bal_ms,"book_walk_ms":v}
  def _should_block_sequential_d1_live(a,s1,s3):
   if a.dry_run or s3.get("_synth_route_plan")is not None:return False
-  if ZS(s1.get(SG)or"").upper()!="DOMINANCE":return False
+  if ZS(s1.get(SH)or"").upper()!="DOMINANCE":return False
   if ZI(s3.get("use_parallel_d1",True)):return False
   if not ZI(GLOBAL_GOVERNANCE_MANAGER.snapshot.get(SE,{}).get("d1_reject_sequential_fok_live",False)):return False
   b=Z1(a.executor,"client",None)
   if b is None or Z1(b,SN,None)is not None:return False
-  if"execute_atomic_dominance_box"in Z1(a.executor,SZ,{}):return False
+  if"execute_atomic_dominance_box"in Z1(a.executor,Sb,{}):return False
   return True
  def _d1_step4_commit_result(h,s1,s3,res,defer_save=False):
-  d,L,P=s3["box_id"],s3["st_lock"],s3["t_fok0"];i,x,f=s3["use_parallel_d1"],s3["sh_req"],s3["fresh_box_net"];k,l=s3["pre_bal_a"],s3["pre_bal_b"];w,n=s3["pre_bal_ms"],s3["book_walk_ms"];a,s,g=s1["candidate_box"],s1[SG],s1["sleeve_src"];e,M,N=s1["cand_asset"],s1["tok_a"],s1["tok_b"];v,r=s1["ipc_age_ms"],s1[Qs];A,c=s1["now_ts"],s1["dedupe_k"];m,C=s1["retry_cd"],s1["seen_boxes"];o=False
+  d,L,P=s3["box_id"],s3["st_lock"],s3["t_fok0"];i,x,f=s3["use_parallel_d1"],s3["sh_req"],s3["fresh_box_net"];k,l=s3["pre_bal_a"],s3["pre_bal_b"];w,n=s3["pre_bal_ms"],s3["book_walk_ms"];a,s,g=s1["candidate_box"],s1[SH],s1["sleeve_src"];e,M,N=s1["cand_asset"],s1["tok_a"],s1["tok_b"];v,r=s1["ipc_age_ms"],s1[Qs];A,c=s1["now_ts"],s1["dedupe_k"];m,C=s1["retry_cd"],s1["seen_boxes"];o=False
   if True:
    u=ZE((time.perf_counter_ns()-P)/1e6,2);p=ZI(res.get("success"));H=""if p else f" | abort={res.get('stage')or res.get('error')or'FAILED'}";logger.info(f"[D1 LATENCY TELEMETRY] {d} ({e or'BTC'}): ipc_age_ms={v:.2f} | pre_bal_ms={w:.2f} | book_walk_ms={n:.2f} | fok_box_ms={u:.2f} | sh={x:.0f} | parallel={i} | ok={p}{H}")
    if _LatencyTrace is not None:
@@ -3438,7 +3508,7 @@ class PolymarketLiveHarvester:
      if p:_stage_b_emit_funnel("COMPLETE_BASKET_LOCKED",sleeve=g,candidate_key=d,box_type=s,asset=ZS(e or""),net_edge_bps=D,est_profit_usd=E,notional_usd=y)
      elif Z0(res.get("residual_unhedged_leg"),ZF)or res.get("legged_out"):_stage_b_emit_funnel("PARTIAL_BASKET_UNWOUND",sleeve=g,candidate_key=d,box_type=s,asset=ZS(e or""),notional_usd=y,reason=ZS(res.get("stage")or"LEGGED_OUT"))
     except Z5:pass
-   t=[];b=ZI(not res.get("success")and not res.get(Q4)and not res.get("legged_out")and not Z0(res.get("residual_unhedged_leg"),ZF));j=h.__dict__.setdefault("_d1_clean_pre_bal_cache",{})
+   t=[];b=ZI(not res.get("success")and not res.get(Q6)and not res.get("legged_out")and not Z0(res.get("residual_unhedged_leg"),ZF));j=h.__dict__.setdefault("_d1_clean_pre_bal_cache",{})
    if b and"_wallet_token_balance"not in h.__dict__:
     z=time.time()
     for J,(_,K)in ZG(j.items()):
@@ -3456,9 +3526,9 @@ class PolymarketLiveHarvester:
        if defer_save:o=True
        else:h.save_state()
      else:m.pop(c,None);h._record_seen_d1_box_key(c)
-    if res.get("legged_out")or Z0(res.get("residual_unhedged_leg"),ZF):from src.polymarket_research.riskless_protocol_v2_expansion import record_d1_legged_out_pair_ban as q;I=ZS(a.get("pair_dedupe_key")or a.get("pair_key")or"");q(h,c,I,[ZS(s1.get("m_a")or""),ZS(s1.get("m_b")or"")],A,expiry_ts=ZD(s1.get("exp_ts")or a.get(Ss)or.0))
+    if res.get("legged_out")or Z0(res.get("residual_unhedged_leg"),ZF):from src.polymarket_research.riskless_protocol_v2_expansion import record_d1_legged_out_pair_ban as q;I=ZS(a.get("pair_dedupe_key")or a.get("pair_key")or"");q(h,c,I,[ZS(s1.get("m_a")or""),ZS(s1.get("m_b")or"")],A,expiry_ts=ZD(s1.get("exp_ts")or a.get(St)or.0))
     if res.get("success")and Z0(res.get("leg_1"),ZF)and Z0(res.get("leg_2"),ZF):t=h._register_live_d1_box_positions(d,a,res,k,l)
-    elif res.get(Q4):h._register_unknown_d1_box_legs(d,a,res,k,l)
+    elif res.get(Q6):h._register_unknown_d1_box_legs(d,a,res,k,l)
     elif Z0(res.get("residual_unhedged_leg"),ZF):
      h.executor.invalidate_collateral_cache();h._pending_collateral_refresh=True;B=res["residual_unhedged_leg"]
      if ZD(B.get("residual_shares")or.0)>.01 or B.get("unwind_outcome_unknown"):t=h._register_legged_out_d1_residual(d,a,B,k,l)
@@ -3466,7 +3536,7 @@ class PolymarketLiveHarvester:
     elif c and not b:
      if defer_save:o=True
      else:h.save_state()
-   G=ZI(res.get("success"));F={S1:G,"result":res,"leg_trade_ids":t}
+   G=ZI(res.get("success"));F={S2:G,"result":res,"leg_trade_ids":t}
    if not G:F["reason"]=ZS(res.get("reason")or res.get("stage")or res.get("error")or"D1_EXECUTION_FAILED")
    return F,o
  def _call_atomic_box_sync(d,s3):
@@ -3502,7 +3572,7 @@ class PolymarketLiveHarvester:
     for _ in range(60):
      if not a._has_inflight_maker_anchor(Z,aa,A["_preempt_keys_d1"]):break
      time.sleep(.015)
-   i=Z1(a,S5,None);e=i;w=ZI(A[SG]=="COMPLETE_SET"and candidate_box.get("ws_triggered"));k=(i is None or(A["_signaled_d1"]>0 and not a.dry_run)or(w and a._collateral_age_sec(A["now_ts"])>=5.))
+   i=Z1(a,S6,None);e=i;w=ZI(A[SH]=="COMPLETE_SET"and candidate_box.get("ws_triggered"));k=(i is None or(A["_signaled_d1"]>0 and not a.dry_run)or(w and a._collateral_age_sec(A["now_ts"])>=5.))
    if A[Qs]and k:
     try:
      n=a.executor.get_collateral_balance()
@@ -3513,11 +3583,11 @@ class PolymarketLiveHarvester:
    if not O.get("_s2_ok"):return O
    o=p=g=h=None;x=y=v=.0;P=time.perf_counter_ns()
    if A[Qs]:
-    u=_get_hot_io_pool();M,G,Q,R=O["now_pb"],O["bal_ttl"],O["c_ba"],O["c_bb"];C,D=A["tok_a"],A["tok_b"];V=time.perf_counter_ns();S=None if(Q is not None and(M-Q[1])<=G)else u.submit(a._wallet_token_balance,C);T=None if(R is not None and(M-R[1])<=G)else u.submit(a._wallet_token_balance,D);X=Q[0]if S is None else S.result()[0];Y=R[0]if T is None else T.result()[0];v=ZE((time.perf_counter_ns()-V)/1e6,2);l,m=a._cache_d1_pre_bals(O,X,Y);r=(not a.dry_run and Z1(a.executor,Qu,"")in("LIVE",Sw)and Z1(Z1(a.executor,"client",None),SN,None)is None)
-    if r and(l is None or m is None):return{S1:False,"reason":"PRE_BALANCE_UNAVAILABLE"}
+    u=_get_hot_io_pool();M,G,Q,R=O["now_pb"],O["bal_ttl"],O["c_ba"],O["c_bb"];C,D=A["tok_a"],A["tok_b"];V=time.perf_counter_ns();S=None if(Q is not None and(M-Q[1])<=G)else u.submit(a._wallet_token_balance,C);T=None if(R is not None and(M-R[1])<=G)else u.submit(a._wallet_token_balance,D);X=Q[0]if S is None else S.result()[0];Y=R[0]if T is None else T.result()[0];v=ZE((time.perf_counter_ns()-V)/1e6,2);l,m=a._cache_d1_pre_bals(O,X,Y);r=(not a.dry_run and Z1(a.executor,Qu,"")in("LIVE",Sx)and Z1(Z1(a.executor,"client",None),SN,None)is None)
+    if r and(l is None or m is None):return{S2:False,"reason":"PRE_BALANCE_UNAVAILABLE"}
     x,y=ZD(l or.0),ZD(m or.0)
     if O["need_books"]:
-     P=time.perf_counter_ns();K,L,d=O["opp_a"],O["opp_b"],O["need_sep_opp"];j="get_market_book"in Z1(a.executor,SZ,{});o,p,g,h=a._get_d1_books_from_ws(A["candidate_box"],C,D,K,L,d,j)
+     P=time.perf_counter_ns();K,L,d=O["opp_a"],O["opp_b"],O["need_sep_opp"];j="get_market_book"in Z1(a.executor,Sb,{});o,p,g,h=a._get_d1_books_from_ws(A["candidate_box"],C,D,K,L,d,j)
      if Z0(o,ZF)and not o.get("asks"):o=None
      if Z0(p,ZF)and not p.get("asks"):p=None
      c=[t for t,b in((C,o),(D,p))if b is None]
@@ -3531,7 +3601,7 @@ class PolymarketLiveHarvester:
       if h is None:h=o if not d else(z.get(L)or{})
    U=a._d1_step3_walk_and_call(O,o,p,g,h,x,y,v,P)
    if not U.get("_s3_ok"):return U
-   if a._should_block_sequential_d1_live(A,U):logger.info(f"[D1 RISK-TIGHTENING BLOCK] {U.get('box_id')}: sequential live FOK blocked (d1_reject_sequential_fok_live=True)");return{S1:False,"reason":"D1_SEQUENTIAL_FOK_BLOCKED_RISK_TIGHTENING"}
+   if a._should_block_sequential_d1_live(A,U):logger.info(f"[D1 RISK-TIGHTENING BLOCK] {U.get('box_id')}: sequential live FOK blocked (d1_reject_sequential_fok_live=True)");return{S2:False,"reason":"D1_SEQUENTIAL_FOK_BLOCKED_RISK_TIGHTENING"}
    if O.get("ws_fast_path_eligible")and Z2(a.executor,"update_ws_tick_size"):
     for F,E in((A["tok_a"],o),(A["tok_b"],p)):
      J=(E or{}).get("minimum_tick_size")if Z0(E,ZF)else None
@@ -3540,7 +3610,7 @@ class PolymarketLiveHarvester:
       except Z7:a.executor.update_ws_tick_size(ZS(F),ZD(J))
       except Z5:pass
    try:N=a._call_atomic_box_sync(U)
-   except Z5 as H:logger.critical(f"[D1 SYNC EXEC EXCEPTION] {U.get('box_id')}: {type(H).__name__}: {H}; marking outcome_unknown for fail-closed reconciliation.",exc_info=True);N={"success":False,Q4:True,"stage":"BOX_EXEC_EXCEPTION","error":f"BOX_EXEC_EXCEPTION:{type(H).__name__}:{H}"}
+   except Z5 as H:logger.critical(f"[D1 SYNC EXEC EXCEPTION] {U.get('box_id')}: {type(H).__name__}: {H}; marking outcome_unknown for fail-closed reconciliation.",exc_info=True);N={"success":False,Q6:True,"stage":"BOX_EXEC_EXCEPTION","error":f"BOX_EXEC_EXCEPTION:{type(H).__name__}:{H}"}
    if Z0(N,ZF)and N.get("c1_partial_recovery"):
     s=a._handle_c1_partial_fill_recovery(A,U,N,bk_a=o,bk_b=p)
     if s.get("resolved_box_res")is not None:N=s["resolved_box_res"]
@@ -3548,7 +3618,7 @@ class PolymarketLiveHarvester:
    ab,_=a._d1_step4_commit_result(A,U,N,defer_save=False);return ab
   finally:a._d1_release_inflight_slot(I)
  async def maybe_execute_graduated_d1_box_async(a,candidate_box,concurrent_ok=False):
-  candidate_box=a._normalize_2leg_candidate_schema(candidate_box);Q=ZS(candidate_box.get(SG)or"DOMINANCE").strip().upper()
+  candidate_box=a._normalize_2leg_candidate_schema(candidate_box);Q=ZS(candidate_box.get(SH)or"DOMINANCE").strip().upper()
   if Q in{"SINGLE_LEG_LOCK","NEGRISK_CONVERT","CTF_OVERROUND","MULTI_LEG_BUNDLE"}:return await asyncio.to_thread(a.maybe_execute_graduated_d1_box,candidate_box)
   if(not a.dry_run and Q!="DOMINANCE"and not candidate_box.get("fee_rate_verified")and candidate_box.get("leg_a_fee_rate")is None and inspect.iscoroutinefunction(Z1(a.executor,"resolve_token_fee_rate_async",None))):
    al=ZS(candidate_box.get("leg_a_token_id")or"");am=ZS(candidate_box.get("leg_b_token_id")or"");ak=ZS(candidate_box.get("leg_a_condition_id")or candidate_box.get(SM)or"");aA=ZS(candidate_box.get("leg_b_condition_id")or candidate_box.get(SM)or ak)
@@ -3562,7 +3632,7 @@ class PolymarketLiveHarvester:
   ai=G["slot_info"];h=.0;l=None;f=None;s=None
   try:
    if G[Qs]and G["_signaled_d1"]>0:await a._wait_maker_anchor_preempt_async(G["m_a"],G["m_b"],G["_preempt_keys_d1"])
-   w=Z1(a,S5,None);o=w;H=ZI(G[SG]=="COMPLETE_SET"and candidate_box.get("ws_triggered"));r=(w is None or(G["_signaled_d1"]>0 and not a.dry_run)or(H and a._collateral_age_sec(G["now_ts"])>=5.))
+   w=Z1(a,S6,None);o=w;H=ZI(G[SH]=="COMPLETE_SET"and candidate_box.get("ws_triggered"));r=(w is None or(G["_signaled_d1"]>0 and not a.dry_run)or(H and a._collateral_age_sec(G["now_ts"])>=5.))
    if G[Qs]and r:
     try:
      A=await asyncio.to_thread(a.executor.get_collateral_balance)
@@ -3574,7 +3644,7 @@ class PolymarketLiveHarvester:
    if G[Qs]:h=ZD(s2["target_budget"]or.0);a._d1_async_reserved_usd=ad+h;s2["_own_async_reserved_usd"]=h
    m=n=i=j=None;R=S=L=.0;aF=time.perf_counter_ns()
    if G[Qs]:
-    an,ac,aw,ax=s2["now_pb"],s2["bal_ttl"],s2["c_ba"],s2["c_bb"];B,C=G["tok_a"],G["tok_b"];au=not(aw is not None and(an-aw[1])<=ac);av=not(ax is not None and(an-ax[1])<=ac);W,X,e=s2["opp_a"],s2["opp_b"],s2["need_sep_opp"];g="get_market_book"in Z1(a.executor,SZ,{});d=[]
+    an,ac,aw,ax=s2["now_pb"],s2["bal_ttl"],s2["c_ba"],s2["c_bb"];B,C=G["tok_a"],G["tok_b"];au=not(aw is not None and(an-aw[1])<=ac);av=not(ax is not None and(an-ax[1])<=ac);W,X,e=s2["opp_a"],s2["opp_b"],s2["need_sep_opp"];g="get_market_book"in Z1(a.executor,Sb,{});d=[]
     if s2["need_books"]:
      m,n,i,j=a._get_d1_books_from_ws(G["candidate_box"],B,C,W,X,e,g)
      if Z0(m,ZF)and not m.get("asks"):m=None
@@ -3586,12 +3656,12 @@ class PolymarketLiveHarvester:
      if not g and inspect.iscoroutinefunction(Z1(a.executor,Qp,None)):return await a.executor.get_market_books_batch_async(d)or{}
      if not g and inspect.iscoroutinefunction(Z1(a.executor,"get_market_book_async",None)):b=await asyncio.gather(*[a.executor.get_market_book_async(t)for t in d]);return{t:(v or{})for t,v in zip(d,b)}
      b=await asyncio.gather(*[asyncio.to_thread(a.executor.get_market_book,t)for t in d]);return{t:(v or{})for t,v in zip(d,b)}
-    aG=time.perf_counter_ns();aD,aE,T=await asyncio.gather(asyncio.to_thread(a._wallet_token_balance,B)if au else asyncio.sleep(0,result=(aw[0],.0)),asyncio.to_thread(a._wallet_token_balance,C)if av else asyncio.sleep(0,result=(ax[0],.0)),Y());L=ZE((time.perf_counter_ns()-aG)/1e6,2);y,z=a._cache_d1_pre_bals(s2,aD[0],aE[0]);D=(not a.dry_run and Z1(a.executor,Qu,"")in("LIVE",Sw)and Z1(Z1(a.executor,"client",None),SN,None)is None)
-    if D and(y is None or z is None):return{S1:False,"reason":"PRE_BALANCE_UNAVAILABLE"}
+    aG=time.perf_counter_ns();aD,aE,T=await asyncio.gather(asyncio.to_thread(a._wallet_token_balance,B)if au else asyncio.sleep(0,result=(aw[0],.0)),asyncio.to_thread(a._wallet_token_balance,C)if av else asyncio.sleep(0,result=(ax[0],.0)),Y());L=ZE((time.perf_counter_ns()-aG)/1e6,2);y,z=a._cache_d1_pre_bals(s2,aD[0],aE[0]);D=(not a.dry_run and Z1(a.executor,Qu,"")in("LIVE",Sx)and Z1(Z1(a.executor,"client",None),SN,None)is None)
+    if D and(y is None or z is None):return{S2:False,"reason":"PRE_BALANCE_UNAVAILABLE"}
     R,S=ZD(y or.0),ZD(z or.0)
     if s2["need_books"]:
      if d:
-      x=Z1(a,SW,None)
+      x=Z1(a,SX,None)
       if x is not None and not g and Z2(x,"seed_book"):
        for aC,V in T.items():
         if Z0(V,ZF)and(V.get("bids")or V.get("asks")):x.seed_book(aC,V)
@@ -3606,7 +3676,7 @@ class PolymarketLiveHarvester:
        if E and F:
         c=await a._fetch_fresh_d1_opp_books_async(B,C,E,F,e);s2["_opp_books_fresh_rest"]=True
         if c:
-         x=Z1(a,SW,None)
+         x=Z1(a,SX,None)
          if x is not None and not g and Z2(x,"seed_book"):
           for aB,N in c.items():
            if Z0(N,ZF)and(N.get("bids")or N.get("asks")):x.seed_book(aB,N)
@@ -3617,9 +3687,9 @@ class PolymarketLiveHarvester:
          if Z0(P,ZF)and(P.get("bids")or P.get("asks")):j=P
    s3=a._d1_step3_walk_and_call(s2,m,n,i,j,R,S,L,aF)
    if not s3.get("_s3_ok"):
-    if(ZS(s3.get("reason")or"").startswith("FRESH_BOOK_WALK_REJECT:")and(G[SG]in{Sz,SX,SO}or G["sleeve_src"]in{SX,SO})and not ZI(candidate_box.get("_from_c1_passive_fallback"))and ZI(GLOBAL_GOVERNANCE_MANAGER.snapshot.get(SE,{}).get("enable_c1_passive_maker_first",True))and Z0(m,ZF)and Z0(n,ZF)):l=(G["candidate_box"],m,n,G["sh_req"])
+    if(ZS(s3.get("reason")or"").startswith("FRESH_BOOK_WALK_REJECT:")and(G[SH]in{Sz,SZ,SO}or G["sleeve_src"]in{SZ,SO})and not ZI(candidate_box.get("_from_c1_passive_fallback"))and ZI(GLOBAL_GOVERNANCE_MANAGER.snapshot.get(SE,{}).get("enable_c1_passive_maker_first",True))and Z0(m,ZF)and Z0(n,ZF)):l=(G["candidate_box"],m,n,G["sh_req"])
     s=s3
-   elif a._should_block_sequential_d1_live(G,s3):logger.info(f"[D1 RISK-TIGHTENING BLOCK] {s3.get('box_id')}: sequential live FOK blocked (d1_reject_sequential_fok_live=True)");s={S1:False,"reason":"D1_SEQUENTIAL_FOK_BLOCKED_RISK_TIGHTENING"}
+   elif a._should_block_sequential_d1_live(G,s3):logger.info(f"[D1 RISK-TIGHTENING BLOCK] {s3.get('box_id')}: sequential live FOK blocked (d1_reject_sequential_fok_live=True)");s={S2:False,"reason":"D1_SEQUENTIAL_FOK_BLOCKED_RISK_TIGHTENING"}
    else:
     try:
      if s2.get("ws_fast_path_eligible")and Z2(a.executor,"update_ws_tick_size"):
@@ -3629,7 +3699,7 @@ class PolymarketLiveHarvester:
         try:a.executor.update_ws_tick_size(ZS(ab),ZD(U),respect_clob_400=True)
         except Z7:a.executor.update_ws_tick_size(ZS(ab),ZD(U))
         except Z5:pass
-     if(s3.get("_synth_route_plan")is not None or"execute_atomic_dominance_box"in Z1(a.executor,SZ,{})or not Z2(a.executor,"execute_atomic_dominance_box_async")):M=await asyncio.to_thread(a._call_atomic_box_sync,s3)
+     if(s3.get("_synth_route_plan")is not None or"execute_atomic_dominance_box"in Z1(a.executor,Sb,{})or not Z2(a.executor,"execute_atomic_dominance_box_async")):M=await asyncio.to_thread(a._call_atomic_box_sync,s3)
      else:
       q={**s3["box_call_kw"],"leg_a_pre_balance":s3["pre_bal_a"],"leg_b_pre_balance":s3["pre_bal_b"],"min_box_cost_floor":.86,"leg_a_shares":s3["sh_a_gross"],"leg_b_shares":s3["sh_b_gross"]}
       try:
@@ -3637,7 +3707,7 @@ class PolymarketLiveHarvester:
        if not ZZ(p.kind==inspect.Parameter.VAR_KEYWORD for p in aa.parameters.values()):q={k:v for k,v in q.items()if k in aa.parameters}
       except(Z7,Z6):pass
       M=await a.executor.execute_atomic_dominance_box_async(**q)
-    except Z5 as ag:logger.critical(f"[D1 ASYNC EXEC EXCEPTION] {s3.get('box_id')}: {type(ag).__name__}: {ag}; marking outcome_unknown for fail-closed reconciliation.",exc_info=True);M={"success":False,Q4:True,"stage":"BOX_EXEC_EXCEPTION","error":f"BOX_EXEC_EXCEPTION:{type(ag).__name__}:{ag}"}
+    except Z5 as ag:logger.critical(f"[D1 ASYNC EXEC EXCEPTION] {s3.get('box_id')}: {type(ag).__name__}: {ag}; marking outcome_unknown for fail-closed reconciliation.",exc_info=True);M={"success":False,Q6:True,"stage":"BOX_EXEC_EXCEPTION","error":f"BOX_EXEC_EXCEPTION:{type(ag).__name__}:{ag}"}
     if Z0(M,ZF)and M.get("c1_partial_recovery"):
      u=await asyncio.to_thread(a._handle_c1_partial_fill_recovery,G,s3,M,bk_a=m,bk_b=n)
      if u.get("resolved_box_res")is not None:M=u["resolved_box_res"]
@@ -3645,7 +3715,7 @@ class PolymarketLiveHarvester:
     if M is not None:
      aH,ah=a._d1_step4_commit_result(G,s3,M,defer_save=True)
      if ah:await asyncio.to_thread(a.save_state)
-     if(not aH.get(S1)and not M.get(Q4)and not M.get("legged_out")and not Z0(M.get("residual_unhedged_leg"),ZF)and(G[SG]in{Sz,SX,SO}or G["sleeve_src"]in{SX,SO})and not ZI(candidate_box.get("_from_c1_passive_fallback"))and ZI(GLOBAL_GOVERNANCE_MANAGER.snapshot.get(SE,{}).get("enable_c1_passive_maker_first",True))and Z0(m,ZF)and Z0(n,ZF)):l=(G["candidate_box"],m,n,G["sh_req"])
+     if(not aH.get(S2)and not M.get(Q6)and not M.get("legged_out")and not Z0(M.get("residual_unhedged_leg"),ZF)and(G[SH]in{Sz,SZ,SO}or G["sleeve_src"]in{SZ,SO})and not ZI(candidate_box.get("_from_c1_passive_fallback"))and ZI(GLOBAL_GOVERNANCE_MANAGER.snapshot.get(SE,{}).get("enable_c1_passive_maker_first",True))and Z0(m,ZF)and Z0(n,ZF)):l=(G["candidate_box"],m,n,G["sh_req"])
      s=aH
   finally:
    if h>.0:a._d1_async_reserved_usd=ZV(.0,ZD(Z1(a,"_d1_async_reserved_usd",.0)or.0)-h)
@@ -3665,7 +3735,7 @@ class PolymarketLiveHarvester:
     if a>.0 and d<5.-1e-9:break
     try:l=q.executor.execute_unwind_order(tok_f,size=ZD(d),side="SELL",min_price=i,neg_risk=nr_f)or{"success":False,"matched_size":.0}
     except Z5 as o:l={"success":False,"matched_size":.0,"error":ZS(o)}
-    b=ZF(l)if Z0(l,ZF)else{"success":False,"matched_size":.0};e=ZI(b.get(Q4));f=ZI(b.get("market_closed"))
+    b=ZF(l)if Z0(l,ZF)else{"success":False,"matched_size":.0};e=ZI(b.get(Q6));f=ZI(b.get("market_closed"))
     if(b.get("success")or b.get("partial"))and not e:
      m=b.get("matched_size");g=ZD(m)if m is not None else ZD(d);g=ZW(d,ZV(.0,g));a=ZE(a+g,4)
      if g>.0:c+=ZD(b.get("taking_amount")or b.get(S7)or.0);h+=ZV(.0,ZD(b.get("fee_usd")or.0))
@@ -3675,9 +3745,9 @@ class PolymarketLiveHarvester:
     if c>.0:b["taking_amount"]=ZE(c,6)
     if h>.0:b["fee_usd"]=ZE(h,6)
     b["success"]=ZI(a>=ZD(sh_f)-.05 and not e);b["partial"]=ZI(.0<a<ZD(sh_f)-.05)
-  p=ZE(ZV(.0,ZD(sh_f)-a),4);return{"success":False,"stage":"LEG_2_REJECTED_UNWOUND","reason":"LEG_2_REJECTED_UNWOUND","legged_out":True,Q4:False,"leg_1_order_id":oid_f,"unwind_result":b,"residual_unhedged_leg":{S9:tok_f,"label":lbl_f,"price":px_f,"matched_shares":ZD(sh_f),"unwound_shares":a,"residual_shares":p,"orderID":oid_f,"raw":raw_f,"unwind_outcome_unknown":e,"unwind_result":b},"error":err_msg}
+  p=ZE(ZV(.0,ZD(sh_f)-a),4);return{"success":False,"stage":"LEG_2_REJECTED_UNWOUND","reason":"LEG_2_REJECTED_UNWOUND","legged_out":True,Q6:False,"leg_1_order_id":oid_f,"unwind_result":b,"residual_unhedged_leg":{S9:tok_f,"label":lbl_f,"price":px_f,"matched_shares":ZD(sh_f),"unwound_shares":a,"residual_shares":p,"orderID":oid_f,"raw":raw_f,"unwind_outcome_unknown":e,"unwind_result":b},"error":err_msg}
  def _handle_c1_partial_fill_recovery(d,s1,s3,res,*,bk_a=None,bk_b=None):
-  E=s1["candidate_box"];j=ZS(s3["box_id"]);h=ZS(s1["sleeve_src"]);D=ZS(s1.get("cand_asset")or"POLY");N=ZD(s1.get("exp_ts")or E.get(Ss)or(time.time()+3600.));r=time.time();v=ZF(res.get("filled_leg")or{});I=ZF(res.get("missing_leg")or{});C=ZS(v.get(S9)or s1["tok_a"]);u=ZS(I.get(S9)or s1["tok_b"]);H=ZS(v.get("label")or s1["lbl_a"]);A=ZS(I.get("label")or s1["lbl_b"]);f=ZD(v.get("matched_shares")or s3["sh_req"]);i=ZD(v.get("price")or s1["px_a_lim"]);B=v.get("raw")
+  E=s1["candidate_box"];j=ZS(s3["box_id"]);h=ZS(s1["sleeve_src"]);D=ZS(s1.get("cand_asset")or"POLY");N=ZD(s1.get("exp_ts")or E.get(St)or(time.time()+3600.));r=time.time();v=ZF(res.get("filled_leg")or{});I=ZF(res.get("missing_leg")or{});C=ZS(v.get(S9)or s1["tok_a"]);u=ZS(I.get(S9)or s1["tok_b"]);H=ZS(v.get("label")or s1["lbl_a"]);A=ZS(I.get("label")or s1["lbl_b"]);f=ZD(v.get("matched_shares")or s3["sh_req"]);i=ZD(v.get("price")or s1["px_a_lim"]);B=v.get("raw")
   if Z0(B,Mapping)and f>1e-6:
    G=B.get("makingAmount",B.get("making_amount"))
    if G not in(None,""):
@@ -3690,13 +3760,13 @@ class PolymarketLiveHarvester:
     except(Z7,Z6):pass
   X=ZI(v.get("neg_risk",E.get("leg_a_neg_risk",False)));Y=ZI(I.get("neg_risk",E.get("leg_b_neg_risk",False)));J=v.get("orderID");x=(u==s1["tok_a"]);ad=ZS(s1["m_b"]if x else s1["m_a"]);S=ZS(s1["m_a"]if x else s1["m_b"]);ac=ZS(E.get("leg_b_condition_id"if x else"leg_a_condition_id")or E.get(SM)or"");R=ZS(E.get("leg_a_condition_id"if x else"leg_b_condition_id")or E.get(SM)or"");ag=ZD(I.get("fee_rate")or.0);af=ZD(I.get("fee_exponent")or 1.)
   def k(tok_x,fallback_bk):
-   p=Z1(d,SW,None)
+   p=Z1(d,SX,None)
    if p is not None and Z2(p,"get_book"):
     try:
      t=p.get_book(tok_x,max_age_sec=1.)
      if Z0(t,ZF)and(t.get("bids")or t.get("asks")):return t
     except Z5:pass
-   if Z2(d.executor,Sv):
+   if Z2(d.executor,Sw):
     try:
      s=d.executor.get_market_book(tok_x)
      if Z0(s,ZF):return s
@@ -3728,7 +3798,7 @@ class PolymarketLiveHarvester:
   if m>.0 and(m+i)<=.996+1e-9 and Z2(d.executor,"execute_snipe_order"):
    try:
     b=d.executor.execute_snipe_order(trade_id=f"{j}_C1_R2",token_id=u,target_token=A,notional_usd=ZE(f*m,4),target_price=m,side="BUY",depth_hurdle=1.,market_id=S,condition_id=R,market_fee_rate=ag,market_fee_exponent=af,max_price_ceiling=ZE(.996-i,4),min_price_floor=.01,sleeve_source=h);ae=ZI(b.get("success")if Z0(b,Mapping)else Z1(b,"success",False));O=ZD((b.get("filled_shares")or b.get("size")or.0)if Z0(b,Mapping)else Z1(b,"filled_shares",.0)or.0)
-    if ae and O>=f-.05:T=ZD((b.get("price")or m)if Z0(b,Mapping)else(Z1(b,"price",None)or m));ab=(b.get(Sl)or b.get("orderID"))if Z0(b,Mapping)else Z1(b,Sl,None);y=ZW(f,O);return{"resolved_box_res":{"success":True,"box_id":j,"shares":y,"net_paired_shares":y,"worst_box_cost_net":ZE(i+T,6),"guaranteed_min_profit_usd":ZE(y*ZV(.0,1.-(i+T)),4),"legged_out":False,Q4:False,"dispatch_mode":"C1_INLINE_FOK_RETRY_2","leg_1":{"label":H,S9:C,"price":i,"matched_shares":f,"gross_shares":ZD(v.get("gross_shares")or f),QD:"USDC","orderID":J,"raw":B},"leg_2":{"label":A,S9:u,"price":T,"matched_shares":O,"gross_shares":O,QD:"USDC","orderID":ab,"raw":b}}}
+    if ae and O>=f-.05:T=ZD((b.get("price")or m)if Z0(b,Mapping)else(Z1(b,"price",None)or m));ab=(b.get(Sm)or b.get("orderID"))if Z0(b,Mapping)else Z1(b,Sm,None);y=ZW(f,O);return{"resolved_box_res":{"success":True,"box_id":j,"shares":y,"net_paired_shares":y,"worst_box_cost_net":ZE(i+T,6),"guaranteed_min_profit_usd":ZE(y*ZV(.0,1.-(i+T)),4),"legged_out":False,Q6:False,"dispatch_mode":"C1_INLINE_FOK_RETRY_2","leg_1":{"label":H,S9:C,"price":i,"matched_shares":f,"gross_shares":ZD(v.get("gross_shares")or f),Q7:"USDC","orderID":J,"raw":B},"leg_2":{"label":A,S9:u,"price":T,"matched_shares":O,"gross_shares":O,Q7:"USDC","orderID":ab,"raw":b}}}
    except Z5 as aa:logger.warning(f"[C1 PARTIAL RECOVERY] Inline FOK retry failed for {j}: {aa}")
    q=k(u,q);m=o(q,f)
   P=k(C,bk_b if x else bk_a);Q=L(P);F=.01
@@ -3744,9 +3814,9 @@ class PolymarketLiveHarvester:
    try:
     w=ZF(token_id=u,price=z,notional_usd=ZE(f*z,4),side="BUY",neg_risk=Y,min_price_floor=.01,max_price_ceiling=ZE(.995-i,4),sleeve_source=h)
     try:c=d.executor.post_maker_entry_order(**w)
-    except Z7:w.pop(SA,None);c=d.executor.post_maker_entry_order(**w)
+    except Z7:w.pop(SB,None);c=d.executor.post_maker_entry_order(**w)
    except Z5 as Z:c={"success":False,"error":ZS(Z)}
-  n=ZS((c or{}).get("orderID")or(c or{}).get(Sl)or"").strip()if Z0(c,Mapping)else""
+  n=ZS((c or{}).get("orderID")or(c or{}).get(Sm)or"").strip()if Z0(c,Mapping)else""
   if not Z0(c,Mapping)or not c.get("success")or not n:return{"resolved_box_res":d._unwind_c1_partial_leg_sync(j,C,H,f,i,X,J,B,f"C1_POSTONLY_COMPLEMENT_FAILED:{(c or{}).get('error')if Z0(c,Mapping)else'NO_EXECUTOR'}")}
   g=ZD(c.get("price")or z);l=ZD(c.get("shares")or f);e=f"{j}_C1_L1"
   if e in d.active_positions:e=f"{e}_{ZT(r)}"
@@ -3754,13 +3824,13 @@ class PolymarketLiveHarvester:
   if a in d.pending_entry_intents:a=f"{a}_{ZT(r)}"
   U=15.;W=Z1(d,Q1,None)or d._GLOBAL_STATE_SAVE_LOCK
   with W:
-   d.active_positions[e]={Sd:e,"box_id":j,QN:"",SL:False,SP:False,Qt:True,SC:False,SG:Sz,"sleeve":h,SA:h,"asset":D,Q9:ZS(E.get(Q9)or j),S6:ad,SM:ac,S9:C,Sa:H,"neg_risk":X,QF:1e2,"entry_spot_ref":1e2,"spot_denomination":"USD","candle_sigma":.0,QX:i,SB:f,QB:ZD(v.get("gross_shares")or f),S2:f,SK:.0,SI:f,Sb:ZE(f*i,4),S7:ZE(f*i,4),"fee_usd":.0,Qa:.0,QD:"USDC","fee_source":"zero_fees","fee_rate_applied":.0,QA:1.,S4:1.,QQ:r,"entry_time_utc":datetime.fromtimestamp(r,tz=timezone.utc).isoformat(),SF:N,Sl:J,Sf:J,Qq:[],Sq:[],"status":"ACTIVE_HEDGE_PENDING",S8:None,S0:"ACTIVE_HEDGE_PENDING",Sc:True,SD:False,ST:None,"unwind_start_time":.0,"complement_intent_id":a,"complement_token_id":u,"complement_market_id":S,"complement_condition_id":R,"complement_label":A,"complement_neg_risk":Y,"complement_order_id":n,"hedge_deadline_ts":r+U};d.pending_entry_intents[a]={Sd:a,"box_id":j,SG:"C1_COMPLEMENT_HEDGE","sleeve":h,SA:h,"is_c1_complement_hedge":True,"parent_trade_id":e,"parent_filled_price":i,"parent_token_id":C,"asset":D,S6:S,SM:R,S9:u,Sa:A,"direction":A,"neg_risk":Y,"target_price":g,"bid_px":g,"shares":l,"posted_shares":l,S7:ZE(l*g,4),Sf:n,Sl:n,"post_only":True,Qr:r,"heartbeat_ts":r,"ttl_sec":U,"expires_at_ts":r+U,SF:N,Ss:N,"pre_token_balance":.0}
-   if Z0(Z1(d,S5,None),(ZT,ZD))and math.isfinite(ZD(d._last_known_collateral)):d._last_known_collateral=ZE(ZV(.0,ZD(d._last_known_collateral)-f*i),6)
+   d.active_positions[e]={Se:e,"box_id":j,QO:"",SL:False,SP:False,Qt:True,SC:False,SH:Sz,"sleeve":h,SB:h,"asset":D,QB:ZS(E.get(QB)or j),S5:ad,SM:ac,S9:C,SR:H,"neg_risk":X,QG:1e2,"entry_spot_ref":1e2,"spot_denomination":"USD","candle_sigma":.0,QZ:i,SA:f,QD:ZD(v.get("gross_shares")or f),S1:f,SK:.0,SI:f,Sc:ZE(f*i,4),S7:ZE(f*i,4),"fee_usd":.0,QN:.0,Q7:"USDC","fee_source":"zero_fees","fee_rate_applied":.0,QC:1.,S4:1.,QR:r,"entry_time_utc":datetime.fromtimestamp(r,tz=timezone.utc).isoformat(),SF:N,Sm:J,Sh:J,Qq:[],Sr:[],"status":"ACTIVE_HEDGE_PENDING",S8:None,S0:"ACTIVE_HEDGE_PENDING",Sd:True,SD:False,SU:None,"unwind_start_time":.0,"complement_intent_id":a,"complement_token_id":u,"complement_market_id":S,"complement_condition_id":R,"complement_label":A,"complement_neg_risk":Y,"complement_order_id":n,"hedge_deadline_ts":r+U};d.pending_entry_intents[a]={Se:a,"box_id":j,SH:"C1_COMPLEMENT_HEDGE","sleeve":h,SB:h,"is_c1_complement_hedge":True,"parent_trade_id":e,"parent_filled_price":i,"parent_token_id":C,"asset":D,S5:S,SM:R,S9:u,SR:A,"direction":A,"neg_risk":Y,"target_price":g,"bid_px":g,"shares":l,"posted_shares":l,S7:ZE(l*g,4),Sh:n,Sm:n,"post_only":True,Qr:r,"heartbeat_ts":r,"ttl_sec":U,"expires_at_ts":r+U,SF:N,St:N,"pre_token_balance":.0}
+   if Z0(Z1(d,S6,None),(ZT,ZD))and math.isfinite(ZD(d._last_known_collateral)):d._last_known_collateral=ZE(ZV(.0,ZD(d._last_known_collateral)-f*i),6)
    if Z4(Z1(d.executor,"invalidate_collateral_cache",None)):
     try:d.executor.invalidate_collateral_cache()
     except Z5:pass
    d.save_state()
-  logger.info(f"[C1 PARTIAL RECOVERY] {j}: Leg 1 {H}@{i:.4f} ({f:.1f}sh) persisted ACTIVE_HEDGE_PENDING; async postOnly Leg 2 {A}@{g:.4f} (oid={n}, ttl=15s) queued & lock releasing.");return{"pending_out":{S1:False,"c1_hedge_pending":True,"stage":"ACTIVE_HEDGE_PENDING","reason":"ACTIVE_HEDGE_PENDING","leg_1_trade_id":e,"complement_intent_id":a,"complement_order_id":n,"leg_trade_ids":[e]},"monitor_ids":(e,a)}
+  logger.info(f"[C1 PARTIAL RECOVERY] {j}: Leg 1 {H}@{i:.4f} ({f:.1f}sh) persisted ACTIVE_HEDGE_PENDING; async postOnly Leg 2 {A}@{g:.4f} (oid={n}, ttl=15s) queued & lock releasing.");return{"pending_out":{S2:False,"c1_hedge_pending":True,"stage":"ACTIVE_HEDGE_PENDING","reason":"ACTIVE_HEDGE_PENDING","leg_1_trade_id":e,"complement_intent_id":a,"complement_order_id":n,"leg_trade_ids":[e]},"monitor_ids":(e,a)}
  def _reconcile_c1_complement_hedge_intent(b,intent_id,intent,now_ts=None):
   o=ZD(time.time()if now_ts is None else now_ts);F=b.__dict__.setdefault("_c1_hedge_reconcile_lock",threading.Lock())
   with F:
@@ -3770,12 +3840,12 @@ class PolymarketLiveHarvester:
    B=(Z1(b,S3,None)or{}).get(intent_id)
    if Z0(B,ZF):intent=B
    elif not Z0(intent,ZF)or intent_id not in(Z1(b,S3,None)or{}):return"NO_INTENT"
-   d=ZS(intent.get("parent_trade_id")or"").strip();a=(Z1(b,SH,None)or{}).get(d)if d else None;E=ZS(intent.get(S9)or"").strip();h=ZS(intent.get(Sf)or intent.get(Sl)or"").strip();C=a.get(S2)if Z0(a,Mapping)else None
+   d=ZS(intent.get("parent_trade_id")or"").strip();a=(Z1(b,SG,None)or{}).get(d)if d else None;E=ZS(intent.get(S9)or"").strip();h=ZS(intent.get(Sh)or intent.get(Sm)or"").strip();C=a.get(S1)if Z0(a,Mapping)else None
    if intent.get("shares")is not None:w=ZD(intent["shares"])
    elif C is not None:w=ZD(C)
    else:w=5.
    u=intent.get("parent_filled_price")
-   if u is None and Z0(a,Mapping):u=a.get(QX)
+   if u is None and Z0(a,Mapping):u=a.get(QZ)
    q=ZD(u if u is not None else.5);P=ZD(intent.get("expires_at_ts")or(ZD(intent.get(Qr)or o)+ZD(intent.get("ttl_sec")or 15.)))
    def f():
     if Z4(Z1(b.executor,"invalidate_collateral_cache",None)):
@@ -3798,25 +3868,25 @@ class PolymarketLiveHarvester:
       if V in{"MATCHED","FILLED","CONFIRMED"}:x=ZV(x,w);S=True
       elif ZI(Q.get("terminal"))or V in{"CANCELED","CANCELLED","EXPIRED","REJECTED"}:S=True
     return x,S,R
-   def s(box_id_c,leg2_tid,matched_2,px_2,box_cost_n):return{Sd:leg2_tid,"box_id":box_id_c,QN:d,SL:True,SP:False,SC:True,Q0:SJ,SG:Sz,Ql:box_cost_n,"sleeve":ZS(intent.get("sleeve")or"ZEROFEE1_C1_COMPLETE_SET"),SA:ZS(intent.get(SA)or"ZEROFEE1_C1_COMPLETE_SET"),"asset":ZS(intent.get("asset")or"POLY"),S6:ZS(intent.get(S6)or""),SM:ZS(intent.get(SM)or""),S9:E,Sa:ZS(intent.get(Sa)or"NO"),"neg_risk":ZI(intent.get("neg_risk",False)),QX:px_2,SB:matched_2,QB:matched_2,S2:matched_2,SK:.0,SI:matched_2,Sb:ZE(matched_2*px_2,4),S7:ZE(matched_2*px_2,4),"fee_usd":.0,Qa:.0,QD:"USDC","fee_source":"maker_post_only_0pct",S4:1.,QQ:o,SF:ZD(intent.get(SF)or(o+3600.)),Sl:h,Sf:h,"status":ExecutionStatus.POSITION_CONFIRMED,S8:None,S0:SJ,Sc:True,SD:False}
+   def s(box_id_c,leg2_tid,matched_2,px_2,box_cost_n):return{Se:leg2_tid,"box_id":box_id_c,QO:d,SL:True,SP:False,SC:True,Q0:SJ,SH:Sz,Qm:box_cost_n,"sleeve":ZS(intent.get("sleeve")or"ZEROFEE1_C1_COMPLETE_SET"),SB:ZS(intent.get(SB)or"ZEROFEE1_C1_COMPLETE_SET"),"asset":ZS(intent.get("asset")or"POLY"),S5:ZS(intent.get(S5)or""),SM:ZS(intent.get(SM)or""),S9:E,SR:ZS(intent.get(SR)or"NO"),"neg_risk":ZI(intent.get("neg_risk",False)),QZ:px_2,SA:matched_2,QD:matched_2,S1:matched_2,SK:.0,SI:matched_2,Sc:ZE(matched_2*px_2,4),S7:ZE(matched_2*px_2,4),"fee_usd":.0,QN:.0,Q7:"USDC","fee_source":"maker_post_only_0pct",S4:1.,QR:o,SF:ZD(intent.get(SF)or(o+3600.)),Sm:h,Sh:h,"status":ExecutionStatus.POSITION_CONFIRMED,S8:None,S0:SJ,Sd:True,SD:False}
    def p(matched_2,px_2):
     S=Z1(b,Q1,None)or b._GLOBAL_STATE_SAVE_LOCK
     with S:
      R=ZS(intent.get("box_id")or d or intent_id);x=f"{R}_C1_L2"
      if x in b.active_positions:x=f"{x}_{ZT(o)}"
      Q=ZE(q+px_2,5)
-     if Z0(a,ZF):a["status"]=ExecutionStatus.POSITION_CONFIRMED;a[S0]=SJ;a[Q0]=SJ;a[SC]=True;a[SL]=True;a[Qt]=False;a[QN]=x;a[Ql]=Q
+     if Z0(a,ZF):a["status"]=ExecutionStatus.POSITION_CONFIRMED;a[S0]=SJ;a[Q0]=SJ;a[SC]=True;a[SL]=True;a[Qt]=False;a[QO]=x;a[Qm]=Q
      b.active_positions[x]=s(R,x,matched_2,px_2,Q);b.pending_entry_intents.pop(intent_id,None)
-     if Z0(Z1(b,S5,None),(ZT,ZD))and math.isfinite(ZD(b._last_known_collateral)):b._last_known_collateral=ZE(ZV(.0,ZD(b._last_known_collateral)-matched_2*px_2),6)
+     if Z0(Z1(b,S6,None),(ZT,ZD))and math.isfinite(ZD(b._last_known_collateral)):b._last_known_collateral=ZE(ZV(.0,ZD(b._last_known_collateral)-matched_2*px_2),6)
      f();b.save_state()
     return"HEDGED"
    A,N,J=z()
    if A>=w-.05:return p(A,J)
-   y=.0;H=Z1(b,SW,None);j=None
+   y=.0;H=Z1(b,SX,None);j=None
    if H is not None and Z2(H,"get_book"):
     try:j=H.get_book(E,max_age_sec=1.)
     except Z5:j=None
-   if not Z0(j,ZF)and Z2(b.executor,Sv):
+   if not Z0(j,ZF)and Z2(b.executor,Sw):
     try:j=b.executor.get_market_book(E)
     except Z5:j=None
    if Z0(j,ZF):
@@ -3829,7 +3899,7 @@ class PolymarketLiveHarvester:
     except Z5:pass
    n,_,k=z()
    if n>=w-.05:return p(n,k)
-   M=ZD(a[S2])if(Z0(a,Mapping)and a.get(S2)is not None)else w;e=ZE(ZV(.0,ZD(n)),4);g=ZE(ZV(.0,M-e),4);m=None
+   M=ZD(a[S1])if(Z0(a,Mapping)and a.get(S1)is not None)else w;e=ZE(ZV(.0,ZD(n)),4);g=ZE(ZV(.0,M-e),4);m=None
    if(Z0(a,Mapping)and g>.05 and Z2(b.executor,"execute_unwind_order")):
     try:m=b.executor.execute_unwind_order(ZS(a.get(S9)or""),size=g,side="SELL",min_price=ZV(.01,ZE(q-.04,2)),neg_risk=ZI(a.get("neg_risk",False)))
     except Z5 as O:logger.warning(f"[C1 PARTIAL RECOVERY] execute_unwind_order failed for {intent_id}: {O}");m={"success":False,"error":ZS(O)}
@@ -3840,24 +3910,24 @@ class PolymarketLiveHarvester:
      box_id_c=ZS(intent.get("box_id")or d or intent_id);leg2_tid=f"{box_id_c}_C1_L2"
      if leg2_tid in b.active_positions:leg2_tid=f"{leg2_tid}_{ZT(o)}"
      box_cost_n=ZE(q+k,5);b.active_positions[leg2_tid]=s(box_id_c,leg2_tid,e,k,box_cost_n)
-     if Z0(Z1(b,S5,None),(ZT,ZD))and math.isfinite(ZD(b._last_known_collateral)):b._last_known_collateral=ZE(ZV(.0,ZD(b._last_known_collateral)-e*k),6)
+     if Z0(Z1(b,S6,None),(ZT,ZD))and math.isfinite(ZD(b._last_known_collateral)):b._last_known_collateral=ZE(ZV(.0,ZD(b._last_known_collateral)-e*k),6)
      if Z0(a,ZF):
-      i=ZE(ZW(M,e),4);a[SB]=i;a[QB]=i;a[S2]=i;a[SI]=i;a[Sb]=ZE(i*q,4);a[S7]=ZE(i*q,4);a["status"]=ExecutionStatus.POSITION_CONFIRMED;a[S0]=SJ;a[Q0]=SJ;a[SC]=True;a[SL]=True;a[Qt]=False;a[QN]=leg2_tid;a[Ql]=box_cost_n;r=ZD(m.get("matched_size")or g)if(Z0(m,Mapping)and m.get("success"))else.0
+      i=ZE(ZW(M,e),4);a[SA]=i;a[QD]=i;a[S1]=i;a[SI]=i;a[Sc]=ZE(i*q,4);a[S7]=ZE(i*q,4);a["status"]=ExecutionStatus.POSITION_CONFIRMED;a[S0]=SJ;a[Q0]=SJ;a[SC]=True;a[SL]=True;a[Qt]=False;a[QO]=leg2_tid;a[Qm]=box_cost_n;r=ZD(m.get("matched_size")or g)if(Z0(m,Mapping)and m.get("success"))else.0
       if r>=.05:
        l=ZD(m.get("taking_amount")or m.get(S7)or(r*ZV(.01,q-.01)))
-       if Z0(Z1(b,S5,None),(ZT,ZD))and math.isfinite(ZD(b._last_known_collateral)):b._last_known_collateral=ZE(ZD(b._last_known_collateral)+l,6)
-       t=ZE(l-r*q-ZD(m.get("fee_usd")or.0),4);b.closed_positions.append({Sd:f"{d}_PART_UNW","box_id":box_id_c,"sleeve":a.get("sleeve"),SA:a.get(SA),S9:a.get(S9),QX:q,SB:r,S2:.0,"status":"CLOSED",S0:"CLOSED",Qn:t,"won":t>=.0,Sy:"C1_HEDGE_PARTIAL_EXCESS_UNWIND","exit_ts":o});b.closed_positions=b.closed_positions[-600:]
+       if Z0(Z1(b,S6,None),(ZT,ZD))and math.isfinite(ZD(b._last_known_collateral)):b._last_known_collateral=ZE(ZD(b._last_known_collateral)+l,6)
+       t=ZE(l-r*q-ZD(m.get("fee_usd")or.0),4);b.closed_positions.append({Se:f"{d}_PART_UNW","box_id":box_id_c,"sleeve":a.get("sleeve"),SB:a.get(SB),S9:a.get(S9),QZ:q,SA:r,S1:.0,"status":"CLOSED",S0:"CLOSED",Qg:t,"won":t>=.0,Sv:"C1_HEDGE_PARTIAL_EXCESS_UNWIND","exit_ts":o});b.closed_positions=b.closed_positions[-600:]
       c=ZE(ZV(.0,g-r),4)
-      if c>=.05:K=f"{d}_PART_RESID";b.active_positions[K]={**a,Sd:K,QN:"",SL:False,SC:False,SB:c,QB:c,S2:c,SI:c,Sb:ZE(c*q,4),S7:ZE(c*q,4),"status":ExecutionStatus.MATCHED_PENDING_SETTLEMENT,S0:Si,Sk:"C1_HEDGE_PARTIAL_EXCESS_RETRY",Se:o}
+      if c>=.05:K=f"{d}_PART_RESID";b.active_positions[K]={**a,Se:K,QO:"",SL:False,SC:False,SA:c,QD:c,S1:c,SI:c,Sc:ZE(c*q,4),S7:ZE(c*q,4),"status":ExecutionStatus.MATCHED_PENDING_SETTLEMENT,S0:Sf,Sl:"C1_HEDGE_PARTIAL_EXCESS_RETRY",Sg:o}
      f();b.save_state();return"PARTIAL_HEDGED"
     if Z0(a,ZF):
-     a[Qt]=False;a["status"]=ExecutionStatus.MATCHED_PENDING_SETTLEMENT;a[S0]=Si;a[Sk]="C1_HEDGE_TTL_OR_PRICE_UNWIND";a[Se]=o
+     a[Qt]=False;a["status"]=ExecutionStatus.MATCHED_PENDING_SETTLEMENT;a[S0]=Sf;a[Sl]="C1_HEDGE_TTL_OR_PRICE_UNWIND";a[Sg]=o
      if Z0(m,Mapping)and m.get("success")and g>.05:
       r=ZD(m.get("matched_size")or g)
       if r>=g-.05:
-       a[S2]=.0;a[SI]=.0;a[S0]="CLOSED";a["status"]="CLOSED";b.active_positions.pop(d,None);l=ZD(m.get("taking_amount")or m.get(S7)or(r*ZV(.01,q-.01)))
-       if Z0(Z1(b,S5,None),(ZT,ZD))and math.isfinite(ZD(b._last_known_collateral)):b._last_known_collateral=ZE(ZD(b._last_known_collateral)+l,6)
-       t=ZE(l-ZD(a.get(S7)or(r*q))-ZD(m.get("fee_usd")or.0),4);b.closed_positions.append({**a,Qn:t,"won":t>=.0,Sy:"C1_HEDGE_TTL_OR_PRICE_UNWIND","exit_ts":o});b.closed_positions=b.closed_positions[-600:]
+       a[S1]=.0;a[SI]=.0;a[S0]="CLOSED";a["status"]="CLOSED";b.active_positions.pop(d,None);l=ZD(m.get("taking_amount")or m.get(S7)or(r*ZV(.01,q-.01)))
+       if Z0(Z1(b,S6,None),(ZT,ZD))and math.isfinite(ZD(b._last_known_collateral)):b._last_known_collateral=ZE(ZD(b._last_known_collateral)+l,6)
+       t=ZE(l-ZD(a.get(S7)or(r*q))-ZD(m.get("fee_usd")or.0),4);b.closed_positions.append({**a,Qg:t,"won":t>=.0,Sv:"C1_HEDGE_TTL_OR_PRICE_UNWIND","exit_ts":o});b.closed_positions=b.closed_positions[-600:]
     f();b.save_state()
    return"UNWOUND"
  def _spawn_c1_complement_hedge_monitor(b,leg1_tid,intent_id):
@@ -3877,8 +3947,8 @@ class PolymarketLiveHarvester:
    finally:a.pop(intent_id,None)
   a[intent_id]=d.create_task(c())
  def _make_single_leg_lock_pos(d,lid,box_type,sleeve_src,cand_asset,horizon_s,mid_a,cid_a,tok_a,side_s,nr_a,f_sh,not_u,fee_u,fr_a,fe_a,fee_src,exp_ts,now_ts,pre_b,oid,h_mat,unk=False,sub_ts=None):
-  from src.polymarket_research.riskless_protocol_v2_expansion import resolve_canonical_fee_source as b;e=ZE((not_u+fee_u)/ZV(f_sh,.01),5);c="maker_post_only_0pct"if fee_src=="maker_post_only_0pct"else b(fr_a,sleeve_src,fee_src);f={Sd:lid,"box_id":lid,QN:"",SL:False,SP:True,SC:h_mat,SG:box_type,Ql:e,"box_total_cost_usd":ZE(not_u+fee_u,4),"sleeve":sleeve_src,SA:sleeve_src,"entry_tte":ZV(1.,exp_ts-now_ts),Q9:lid,"event_group_key":"",S6:mid_a,SM:cid_a,S9:tok_a,Sa:side_s,"asset":cand_asset,"horizon":horizon_s,"is_subhourly":False,"neg_risk":ZI(nr_a),QF:1e2,"entry_spot_ref":1e2,"spot_denomination":"USD","candle_sigma":.0,QX:ZE(not_u/ZV(f_sh,.01),4),SB:f_sh,QB:f_sh,S2:f_sh,SK:.0,SI:f_sh,Sb:not_u,SR:.0,QI:.0,"gross_exit_cash":.0,"average_exit_price":.0,"exit_trade_ids":[],S7:not_u,"fee_usd":fee_u,Qa:fee_u,QD:"USDC","fee_source":c,"fee_rate_applied":fr_a,QA:fe_a,S4:1. if h_mat else.99,"exit_order_size":f_sh,"entry_time_utc":datetime.now(timezone.utc).isoformat(),QQ:now_ts,SF:exp_ts,"pre_token_balance":pre_b,Sl:oid,Sf:oid,Qq:[],Sq:[],"status":"ENTRY_OUTCOME_UNKNOWN"if unk else(ExecutionStatus.POSITION_CONFIRMED if d.dry_run else ExecutionStatus.MATCHED_PENDING_SETTLEMENT),Sc:ZI(d.dry_run and not unk),S8:None,S0:"ENTRY_OUTCOME_UNKNOWN"if unk else("DETERMINISTIC_TERMINAL_HOLD"if h_mat else("NONE"if d.dry_run else"AWAITING_DELTA_SETTLEMENT")),Q0:"DETERMINISTIC_TERMINAL_HOLD"if h_mat else None,SD:False,ST:None,"unwind_start_time":.0}
-  if ZS(sleeve_src or"").strip().upper()==QO:
+  from src.polymarket_research.riskless_protocol_v2_expansion import resolve_canonical_fee_source as b;e=ZE((not_u+fee_u)/ZV(f_sh,.01),5);c="maker_post_only_0pct"if fee_src=="maker_post_only_0pct"else b(fr_a,sleeve_src,fee_src);f={Se:lid,"box_id":lid,QO:"",SL:False,SP:True,SC:h_mat,SH:box_type,Qm:e,"box_total_cost_usd":ZE(not_u+fee_u,4),"sleeve":sleeve_src,SB:sleeve_src,"entry_tte":ZV(1.,exp_ts-now_ts),QB:lid,"event_group_key":"",S5:mid_a,SM:cid_a,S9:tok_a,SR:side_s,"asset":cand_asset,"horizon":horizon_s,"is_subhourly":False,"neg_risk":ZI(nr_a),QG:1e2,"entry_spot_ref":1e2,"spot_denomination":"USD","candle_sigma":.0,QZ:ZE(not_u/ZV(f_sh,.01),4),SA:f_sh,QD:f_sh,S1:f_sh,SK:.0,SI:f_sh,Sc:not_u,SS:.0,QI:.0,"gross_exit_cash":.0,"average_exit_price":.0,"exit_trade_ids":[],S7:not_u,"fee_usd":fee_u,QN:fee_u,Q7:"USDC","fee_source":c,"fee_rate_applied":fr_a,QC:fe_a,S4:1. if h_mat else.99,"exit_order_size":f_sh,"entry_time_utc":datetime.now(timezone.utc).isoformat(),QR:now_ts,SF:exp_ts,"pre_token_balance":pre_b,Sm:oid,Sh:oid,Qq:[],Sr:[],"status":"ENTRY_OUTCOME_UNKNOWN"if unk else(ExecutionStatus.POSITION_CONFIRMED if d.dry_run else ExecutionStatus.MATCHED_PENDING_SETTLEMENT),Sd:ZI(d.dry_run and not unk),S8:None,S0:"ENTRY_OUTCOME_UNKNOWN"if unk else("DETERMINISTIC_TERMINAL_HOLD"if h_mat else("NONE"if d.dry_run else"AWAITING_DELTA_SETTLEMENT")),Q0:"DETERMINISTIC_TERMINAL_HOLD"if h_mat else None,SD:False,SU:None,"unwind_start_time":.0}
+  if ZS(sleeve_src or"").strip().upper()==QP:
    a=ZS(cand_asset or"").strip().upper()
    if a in{"NBA","NHL","NFL","CFB","NCAAB"}:f["sport"]=a;f["sport_tag"]=a
   if sub_ts is not None:f[Qr]=sub_ts
@@ -3886,7 +3956,7 @@ class PolymarketLiveHarvester:
  _finish_single_leg_lock=_bind_hv_method(_hv__finish_single_leg_lock,'_finish_single_leg_lock');_finish_negrisk_convert_arb=_bind_hv_method(_hv__finish_negrisk_convert_arb,'_finish_negrisk_convert_arb');_record_inline_d1_legged_out_close=_bind_hv_method(_hv__record_inline_d1_legged_out_close,'_record_inline_d1_legged_out_close')
  def _register_live_d1_box_positions(self,box_id,cand,res,pre_bal_a,pre_bal_b):from src.polymarket_research.riskless_protocol_v2_expansion import register_live_d1_box_positions_impl as a;return a(self,box_id,cand,res,pre_bal_a,pre_bal_b,ExecutionStatus.POSITION_CONFIRMED,ExecutionStatus.MATCHED_PENDING_SETTLEMENT)
  def _register_legged_out_d1_residual(o,box_id,cand,resid,pre_bal_a,pre_bal_b):
-  b=time.time();y=ZD(cand.get(Ss)or(b+180.));h=ZS(cand.get("asset")or"BTC").upper();B=ZS(resid.get(S9)or"");t={ZS(cand.get("leg_a_token_id")):("leg_a",pre_bal_a),ZS(cand.get("leg_b_token_id")):("leg_b",pre_bal_b)};q,C=t.get(B,("leg_a",.0));z=ZD(resid.get("matched_shares")or cand.get("shares")or 12.);u=ZI(resid.get("unwind_outcome_unknown"));e=z if u else ZD(resid.get("residual_shares")or.0);E=ZD(resid.get("price")or cand.get(f"{q}_limit_price")or.48);x=resid.get("raw")if Z0(resid.get("raw"),Mapping)else{};k=x.get("makingAmount",x.get("making_amount"))
+  b=time.time();y=ZD(cand.get(St)or(b+180.));h=ZS(cand.get("asset")or"BTC").upper();B=ZS(resid.get(S9)or"");t={ZS(cand.get("leg_a_token_id")):("leg_a",pre_bal_a),ZS(cand.get("leg_b_token_id")):("leg_b",pre_bal_b)};q,C=t.get(B,("leg_a",.0));z=ZD(resid.get("matched_shares")or cand.get("shares")or 12.);u=ZI(resid.get("unwind_outcome_unknown"));e=z if u else ZD(resid.get("residual_shares")or.0);E=ZD(resid.get("price")or cand.get(f"{q}_limit_price")or.48);x=resid.get("raw")if Z0(resid.get("raw"),Mapping)else{};k=x.get("makingAmount",x.get("making_amount"))
   if k not in(None,"")and z>1e-6:
    try:
     i=ZD(k)
@@ -3900,10 +3970,10 @@ class PolymarketLiveHarvester:
    try:d=o.executor.get_token_order_version(B)
    except Z5:d=None
   c=ZI(D>.0 and d in(3,"3"));j="PUSD"if c else("SHARES"if D>.0 else"USDC");l=w if c else(.0 if D>.0 else w);v=f"{box_id}_LEG_RESID"
-  if v in o.active_positions or ZZ(p.get(Sd)==v for p in o.closed_positions):v=f"{v}_{ZT(b)}"
-  A=(resid.get("unwind_result")or{}).get("orderID")if Z0(resid.get("unwind_result"),ZF)else None;f=ZD(cand.get(f"{q}_strike")or cand.get("k_low"if q=="leg_a"else"k_high")or 1e2);g=ZS(cand.get(SG)or"DOMINANCE").upper();a=ZS(cand.get(SA)or cand.get("sleeve")or"");r=("ZEROFEE1_C1_COMPLETE_SET"if(ZS(box_id or"").upper().startswith("C1_PAIR_")or g in{Sz,SX})else"D1_SAME_ORACLE_DOMINANCE_BOX");n=(a if a in{"D1_QUIET_BOOK_BOX","D1_4H_DOMINANCE_BOX"}else("D1_SAME_ORACLE_DOMINANCE_BOX"if g=="DOMINANCE"else(a or r)));o.active_positions[v]={Sd:v,"box_id":box_id,SG:g,SL:False,St:True,Sk:"D1_LEGGED_OUT_RESIDUAL_UNWIND","sleeve":n,SA:ZS(cand.get(SA)or n),"entry_tte":ZV(1.,y-b),Q9:box_id,S6:ZS(cand.get(f"{q}_market_id")or v),SM:ZS(cand.get(f"{q}_condition_id")or""),S9:B,Sa:ZS(cand.get(f"{q}_side")or"UP"),"asset":h,"horizon":ZS(cand.get(f"{q}_horizon")or"15m"),"is_subhourly":True,QF:f,"entry_spot_ref":f,"spot_denomination":"USD","candle_sigma":.0025 if h=="BTC"else.0035,QX:E,SB:e,QB:e,S2:e,SK:.0,SI:e,Sb:s,SR:.0,QI:.0,"gross_exit_cash":.0,"average_exit_price":.0,"exit_trade_ids":[],S7:s,"fee_usd":w,Qa:l,QD:j,"fee_source":"crypto_fees_v2","fee_rate_applied":D,QA:F,S4:.99,"entry_time_utc":datetime.now(timezone.utc).isoformat(),QQ:b,SF:y,"pre_token_balance":C,Sl:resid.get("orderID"),Sf:resid.get("orderID"),Qq:[],Sq:[],"status":ExecutionStatus.MATCHED_PENDING_SETTLEMENT,Sc:False,S8:None,S0:"UNWIND_EXECUTION_OUTCOME_UNKNOWN"if u else"UNWIND_RETRY_REQUIRED","stop_triggered_ts":b,Se:b+.35,"unwind_attempt_ts":b,ST:A if u else None,SD:False,"unwind_start_time":b};o._refresh_global_halt();o.save_state();logger.warning(f"[D1 LEGGED-OUT RESIDUAL SUPERVISED] {v} ({h}): {e:.2f} sh queued for supervised unwind.");return[v]
+  if v in o.active_positions or ZZ(p.get(Se)==v for p in o.closed_positions):v=f"{v}_{ZT(b)}"
+  A=(resid.get("unwind_result")or{}).get("orderID")if Z0(resid.get("unwind_result"),ZF)else None;f=ZD(cand.get(f"{q}_strike")or cand.get("k_low"if q=="leg_a"else"k_high")or 1e2);g=ZS(cand.get(SH)or"DOMINANCE").upper();a=ZS(cand.get(SB)or cand.get("sleeve")or"");r=("ZEROFEE1_C1_COMPLETE_SET"if(ZS(box_id or"").upper().startswith("C1_PAIR_")or g in{Sz,SZ})else"D1_SAME_ORACLE_DOMINANCE_BOX");n=(a if a in{"D1_QUIET_BOOK_BOX","D1_4H_DOMINANCE_BOX"}else("D1_SAME_ORACLE_DOMINANCE_BOX"if g=="DOMINANCE"else(a or r)));o.active_positions[v]={Se:v,"box_id":box_id,SH:g,SL:False,SY:True,Sl:"D1_LEGGED_OUT_RESIDUAL_UNWIND","sleeve":n,SB:ZS(cand.get(SB)or n),"entry_tte":ZV(1.,y-b),QB:box_id,S5:ZS(cand.get(f"{q}_market_id")or v),SM:ZS(cand.get(f"{q}_condition_id")or""),S9:B,SR:ZS(cand.get(f"{q}_side")or"UP"),"asset":h,"horizon":ZS(cand.get(f"{q}_horizon")or"15m"),"is_subhourly":True,QG:f,"entry_spot_ref":f,"spot_denomination":"USD","candle_sigma":.0025 if h=="BTC"else.0035,QZ:E,SA:e,QD:e,S1:e,SK:.0,SI:e,Sc:s,SS:.0,QI:.0,"gross_exit_cash":.0,"average_exit_price":.0,"exit_trade_ids":[],S7:s,"fee_usd":w,QN:l,Q7:j,"fee_source":"crypto_fees_v2","fee_rate_applied":D,QC:F,S4:.99,"entry_time_utc":datetime.now(timezone.utc).isoformat(),QR:b,SF:y,"pre_token_balance":C,Sm:resid.get("orderID"),Sh:resid.get("orderID"),Qq:[],Sr:[],"status":ExecutionStatus.MATCHED_PENDING_SETTLEMENT,Sd:False,S8:None,S0:"UNWIND_EXECUTION_OUTCOME_UNKNOWN"if u else"UNWIND_RETRY_REQUIRED","stop_triggered_ts":b,Sg:b+.35,"unwind_attempt_ts":b,SU:A if u else None,SD:False,"unwind_start_time":b};o._refresh_global_halt();o.save_state();logger.warning(f"[D1 LEGGED-OUT RESIDUAL SUPERVISED] {v} ({h}): {e:.2f} sh queued for supervised unwind.");return[v]
  def _register_unknown_d1_box_legs(g,box_id,cand,res,pre_bal_a,pre_bal_b):
-  f=time.time();s=ZD(cand.get(Ss)or(f+180.));B=ZD(cand.get("shares")or 12.);k={ZS(cand.get("leg_a_token_id")):("leg_a",pre_bal_a),ZS(cand.get("leg_b_token_id")):("leg_b",pre_bal_b)};h=ZS(res.get("stage")or"").strip().upper();a=h in{"LEG_1_UNKNOWN","LEG_1_EXCEPTION"}or(ZI(res.get("leg_1_token_id"))and not res.get("leg_2_token_id")and not res.get("leg_2_order_id"))
+  f=time.time();s=ZD(cand.get(St)or(f+180.));B=ZD(cand.get("shares")or 12.);k={ZS(cand.get("leg_a_token_id")):("leg_a",pre_bal_a),ZS(cand.get("leg_b_token_id")):("leg_b",pre_bal_b)};h=ZS(res.get("stage")or"").strip().upper();a=h in{"LEG_1_UNKNOWN","LEG_1_EXCEPTION"}or(ZI(res.get("leg_1_token_id"))and not res.get("leg_2_token_id")and not res.get("leg_2_order_id"))
   if a:w=[(res.get("leg_1_token_id")or cand.get("leg_a_token_id"),res.get("leg_1_order_id")or res.get("orderID"))]
   else:w=[(res.get("leg_1_token_id")or cand.get("leg_a_token_id"),res.get("leg_1_order_id")),(res.get("leg_2_token_id")or cand.get("leg_b_token_id"),res.get("leg_2_order_id"))]
   c=[];d=[]
@@ -3911,10 +3981,10 @@ class PolymarketLiveHarvester:
    x=ZS(u or"")
    if not x:continue
    m=f"{box_id}_UNK_{y+1}"
-   if m in g.active_positions or ZZ(p.get(Sd)==m for p in g.closed_positions):m=f"{m}_{ZT(f)}"
+   if m in g.active_positions or ZZ(p.get(Se)==m for p in g.closed_positions):m=f"{m}_{ZT(f)}"
    c.append(m);d.append((y,x,z))
-  e=ZS(cand.get(SG)or"DOMINANCE").upper();b=ZS(cand.get(SA)or cand.get("sleeve")or"");n=("ZEROFEE1_C1_COMPLETE_SET"if(ZS(box_id or"").upper().startswith("C1_PAIR_")or e in{Sz,SX})else"D1_SAME_ORACLE_DOMINANCE_BOX");o=(b if b in{"D1_QUIET_BOOK_BOX","D1_4H_DOMINANCE_BOX"}else("D1_SAME_ORACLE_DOMINANCE_BOX"if e=="DOMINANCE"else(b or n)));j=g._is_v5_live_strict()or ZI(Z1(g,Qk,True))
-  for v,(y,x,z)in enumerate(d):m=c[v];l=c[1-v]if ZU(c)==2 else"";r,A=k.get(x,("leg_a"if y==0 else"leg_b",.0));C=ZD(cand.get(f"{r}_limit_price")or.5);i=ZD(cand.get(f"{r}_strike")or cand.get("k_low"if r=="leg_a"else"k_high")or 1e2);q=ZD(cand.get(f"{r}_expiry_ts")or s);t=ZI(cand.get(Qk)or(e=="DOMINANCE"and.0<(q-f)<=9e2 and j));g.active_positions[m]={Sd:m,"box_id":box_id,SG:e,QN:l,"partner_never_submitted":ZI(a),SL:True,SC:t,"sleeve":o,SA:ZS(cand.get(SA)or o),"entry_order_type":"FOK",Q9:box_id,S6:ZS(cand.get(f"{r}_market_id")or m),SM:ZS(cand.get(f"{r}_condition_id")or""),S9:x,Sa:ZS(cand.get(f"{r}_side")or"UP"),"asset":ZS(cand.get("asset")or"BTC").upper(),QF:i,"entry_spot_ref":i,"spot_denomination":"USD","candle_sigma":.003,QX:C,SB:B,QB:B,S2:B,SK:.0,SI:B,Sb:ZE(B*C,4),SR:.0,QI:.0,"gross_exit_cash":.0,"average_exit_price":.0,"exit_trade_ids":[],S7:ZE(B*C,4),"intended_notional":ZE(B*C,4),"fee_usd":.0,Qa:.0,QD:"USDC","fee_source":"crypto_fees_v2",S4:.99,"entry_time_utc":datetime.now(timezone.utc).isoformat(),QQ:f,Qr:f,SF:s,"pre_token_balance":A,Sf:z,Sl:z,Qq:[],Sq:[],"status":QH,S0:QH,Sc:False,SD:False,ST:None,"unwind_start_time":.0}
+  e=ZS(cand.get(SH)or"DOMINANCE").upper();b=ZS(cand.get(SB)or cand.get("sleeve")or"");n=("ZEROFEE1_C1_COMPLETE_SET"if(ZS(box_id or"").upper().startswith("C1_PAIR_")or e in{Sz,SZ})else"D1_SAME_ORACLE_DOMINANCE_BOX");o=(b if b in{"D1_QUIET_BOOK_BOX","D1_4H_DOMINANCE_BOX"}else("D1_SAME_ORACLE_DOMINANCE_BOX"if e=="DOMINANCE"else(b or n)));j=g._is_v5_live_strict()or ZI(Z1(g,Ql,True))
+  for v,(y,x,z)in enumerate(d):m=c[v];l=c[1-v]if ZU(c)==2 else"";r,A=k.get(x,("leg_a"if y==0 else"leg_b",.0));C=ZD(cand.get(f"{r}_limit_price")or.5);i=ZD(cand.get(f"{r}_strike")or cand.get("k_low"if r=="leg_a"else"k_high")or 1e2);q=ZD(cand.get(f"{r}_expiry_ts")or s);t=ZI(cand.get(Ql)or(e=="DOMINANCE"and.0<(q-f)<=9e2 and j));g.active_positions[m]={Se:m,"box_id":box_id,SH:e,QO:l,"partner_never_submitted":ZI(a),SL:True,SC:t,"sleeve":o,SB:ZS(cand.get(SB)or o),"entry_order_type":"FOK",QB:box_id,S5:ZS(cand.get(f"{r}_market_id")or m),SM:ZS(cand.get(f"{r}_condition_id")or""),S9:x,SR:ZS(cand.get(f"{r}_side")or"UP"),"asset":ZS(cand.get("asset")or"BTC").upper(),QG:i,"entry_spot_ref":i,"spot_denomination":"USD","candle_sigma":.003,QZ:C,SA:B,QD:B,S1:B,SK:.0,SI:B,Sc:ZE(B*C,4),SS:.0,QI:.0,"gross_exit_cash":.0,"average_exit_price":.0,"exit_trade_ids":[],S7:ZE(B*C,4),"intended_notional":ZE(B*C,4),"fee_usd":.0,QN:.0,Q7:"USDC","fee_source":"crypto_fees_v2",S4:.99,"entry_time_utc":datetime.now(timezone.utc).isoformat(),QR:f,Qr:f,SF:s,"pre_token_balance":A,Sh:z,Sm:z,Qq:[],Sr:[],"status":Q5,S0:Q5,Sd:False,SD:False,SU:None,"unwind_start_time":.0}
   g._refresh_global_halt();g.save_state()
  def _build_c1_passive_maker_fallback_cand(self,candidate_box,bk_a,bk_b,clip_sh):
   q=GLOBAL_GOVERNANCE_MANAGER.snapshot.get(SE,{})
@@ -3942,26 +4012,26 @@ class PolymarketLiveHarvester:
    n=ZE(p+y,4)if(p+y)<u-1e-9 else ZE(p,4)
    if n<u-1e-9 and v>=ZV(5.,ZD(clip_sh)*1.5)and(n+k)<=(1.-o)+1e-9:b.append((c,n,k,v))
   if not b:return None
-  b.sort(key=lambda t:(t[1]+t[2],-t[3]));c,n,k,_=b[0];a=ZF(candidate_box);a[SG]="ZERO_FEE_MAKER_ANCHOR";a[SA]=SO;a["c1_passive_maker_first"]=True;a["_from_c1_passive_fallback"]=True;a["anchor_is_a"]=ZI(c);a["anchor_bid_px"]=n;a["hedge_limit_px"]=k;a["ts_unix"]=time.time();a["box_id"]=f"{candidate_box.get('box_id')or'C1'}_MKRFB";i=ZS(candidate_box.get("dedupe_key")or candidate_box.get("box_id")or"C1").strip();a["dedupe_key"]=f"{i}_MKRFB"if not i.endswith("_MKRFB")else i;return a
+  b.sort(key=lambda t:(t[1]+t[2],-t[3]));c,n,k,_=b[0];a=ZF(candidate_box);a[SH]="ZERO_FEE_MAKER_ANCHOR";a[SB]=SO;a["c1_passive_maker_first"]=True;a["_from_c1_passive_fallback"]=True;a["anchor_is_a"]=ZI(c);a["anchor_bid_px"]=n;a["hedge_limit_px"]=k;a["ts_unix"]=time.time();a["box_id"]=f"{candidate_box.get('box_id')or'C1'}_MKRFB";i=ZS(candidate_box.get("dedupe_key")or candidate_box.get("box_id")or"C1").strip();a["dedupe_key"]=f"{i}_MKRFB"if not i.endswith("_MKRFB")else i;return a
  async def _maybe_enqueue_c1_passive_maker_fallback(b,candidate_box,bk_a,bk_b,clip_sh):
   a=b._build_c1_passive_maker_fallback_cand(candidate_box,bk_a,bk_b,clip_sh)
   if a is None:return None
   return await b.maybe_execute_graduated_maker_anchor_box(a)
  maybe_execute_graduated_maker_anchor_box=_bind_hv_method(_hv_maybe_execute_graduated_maker_anchor_box,'maybe_execute_graduated_maker_anchor_box')
  async def maybe_execute_graduated_single_leg_maker_lock(d,candidate_box):
-  if d._is_d1_box_halted():return{S1:False,"reason":"DISABLED_OR_HALTED"}
-  hg=ZS(candidate_box.get(SG)or"").strip().upper()
-  if hg!=Q5:return{S1:False,"reason":f"UNSUPPORTED_SINGLE_LEG_MAKER_TYPE:{hg}"}
-  e=ZS(candidate_box.get(SA)or"BOND1_UMA_RESOLUTION_CARRY").strip();O=ZS(candidate_box.get("asset")or e[:4]).strip().upper();B=ZS(candidate_box.get(QP)or"")
-  if B in{"6707502","6707503"}:return{S1:False,"reason":"D001_DISPUTED_KMIA_NON_INTERFERENCE"}
+  if d._is_d1_box_halted():return{S2:False,"reason":"DISABLED_OR_HALTED"}
+  hg=ZS(candidate_box.get(SH)or"").strip().upper()
+  if hg!=Q8:return{S2:False,"reason":f"UNSUPPORTED_SINGLE_LEG_MAKER_TYPE:{hg}"}
+  e=ZS(candidate_box.get(SB)or"BOND1_UMA_RESOLUTION_CARRY").strip();O=ZS(candidate_box.get("asset")or e[:4]).strip().upper();B=ZS(candidate_box.get(QQ)or"")
+  if B in{"6707502","6707503"}:return{S2:False,"reason":"D001_DISPUTED_KMIA_NON_INTERFERENCE"}
   ca=ZS(candidate_box.get("leg_a_condition_id")or"");l=ZS(candidate_box.get("leg_a_token_id")or"");aJ=ZS(candidate_box.get("leg_a_opp_token_id")or"").strip()
   if l and not aJ:
    from src.polymarket_research.riskless_protocol_v2_expansion import resolve_missing_opp_token_id as fY;f3=fY(d,B,ca,l)
    if f3:aJ=f3;candidate_box["leg_a_opp_token_id"]=aJ
   bM=ZS(candidate_box.get("leg_a_side")or"YES").upper()
-  if not e or not B or not l or not aJ or l==aJ:return{S1:False,"reason":"INVALID_SINGLE_LEG_MAKER_INVARIANTS"}
-  bE=d.__dict__.setdefault("_inflight_maker_anchor_keys",set());ag=d.__dict__.setdefault("_inflight_maker_anchor_types",set());br=d.__dict__.setdefault("_inflight_s2_maker_keys",set());s=ZS(candidate_box.get("dedupe_key")or f"BOND1_MKR_{B}");ai=ZS(candidate_box.get("pair_dedupe_key")or f"BOND1_{B}");di=d._is_unlimited_slots_active()or d._is_v5_unleashed_active();from src.polymarket_research.riskless_protocol_v2_expansion import(PROTOCOL_V2_MATH_SLEEVES,_has_abundant_r0_idle_cash as gh,check_per_event_concentration_cap as ak,check_s2_live_adverse_move_cancel as fb,check_sll_cand_dispute_guard as fX,clear_mkt_sll_cooldown as bP,compute_d1_per_market_notional_cap as eV,compute_dynamic_riskless_tier_caps as eW,compute_open_b2_subcap_exposure_usd as eL,compute_sll_entry_budget as aR,compute_sll_maker_keep_and_renew as ao,compute_ws_precheck_effective_max_bid_px as d0,debit_sll_collateral_after_fill as fi,eval_sll_fresh_book_and_peg as f9,eval_sll_live_book_poll as gQ,extract_sll_event_group_key as ga,extract_top_bid_from_book as cP,is_d1_dedupe_blocked as cc,is_market_busy_for_scaling as gi,is_s2_maker_concurrent_capped,maybe_preempt_low_tier_s2_maker_slot as bp,maybe_preempt_idle_carry_for_priority_r1 as d1,maybe_preempt_mlk1_if_bond1_starved as eN,maybe_preempt_stale_b2_for_subcap_challenger as dz,is_mkt_sll_cooldown_blocked as gb,is_verified_sp2_post_buzzer_final as bN,parse_outbid_above_cap_px as cQ,prepare_sll_stalk_guard as gR,record_mkt_sll_cooldown as aW,record_sll_exit_cooldown as gP,release_sll_pending_intent as bj,resolve_harvester_sll_tick_size as fj,resolve_sll_effective_join_queue_cap_usd as d2,resolve_sll_effective_max_bid_px as ap,select_b2_subcap_preempt_victims as bT,select_sll_velocity_preempt_target as eX,sll_repost_expiry_and_ok as bu,sll_settlement_lag_floor_hours as fN,sync_harvester_sll_enforced_tick as bU,spawn_fast_htm_maker_fill_reconcile as bw,sync_pending_intents_on_collateral_refresh as dM,update_sll_intent_partial_fill as cb);from src.polymarket_research.holistic_strategy_governance import(passes_capital_velocity_hurdle as bv);aY=e in{"S2_EXACT_TWAP_LOCK",Q8}
-  if aY and not await bp(d,O,br):return{S1:False,"reason":"S2_MAKER_CONCURRENT_CAP_1"}
+  if not e or not B or not l or not aJ or l==aJ:return{S2:False,"reason":"INVALID_SINGLE_LEG_MAKER_INVARIANTS"}
+  bE=d.__dict__.setdefault("_inflight_maker_anchor_keys",set());ag=d.__dict__.setdefault("_inflight_maker_anchor_types",set());br=d.__dict__.setdefault("_inflight_s2_maker_keys",set());s=ZS(candidate_box.get("dedupe_key")or f"BOND1_MKR_{B}");ai=ZS(candidate_box.get("pair_dedupe_key")or f"BOND1_{B}");di=d._is_unlimited_slots_active()or d._is_v5_unleashed_active();from src.polymarket_research.riskless_protocol_v2_expansion import(PROTOCOL_V2_MATH_SLEEVES,_has_abundant_r0_idle_cash as gh,check_per_event_concentration_cap as ak,check_s2_live_adverse_move_cancel as fb,check_sll_cand_dispute_guard as fX,clear_mkt_sll_cooldown as bP,compute_d1_per_market_notional_cap as eV,compute_dynamic_riskless_tier_caps as eW,compute_open_b2_subcap_exposure_usd as eL,compute_sll_entry_budget as aR,compute_sll_maker_keep_and_renew as ao,compute_ws_precheck_effective_max_bid_px as d0,debit_sll_collateral_after_fill as fi,eval_sll_fresh_book_and_peg as f9,eval_sll_live_book_poll as gQ,extract_sll_event_group_key as ga,extract_top_bid_from_book as cP,is_d1_dedupe_blocked as cc,is_market_busy_for_scaling as gi,is_s2_maker_concurrent_capped,maybe_preempt_low_tier_s2_maker_slot as bp,maybe_preempt_idle_carry_for_priority_r1 as d1,maybe_preempt_mlk1_if_bond1_starved as eN,maybe_preempt_stale_b2_for_subcap_challenger as dz,is_mkt_sll_cooldown_blocked as gb,is_verified_sp2_post_buzzer_final as bN,parse_outbid_above_cap_px as cQ,prepare_sll_stalk_guard as gR,record_mkt_sll_cooldown as aW,record_sll_exit_cooldown as gP,release_sll_pending_intent as bj,resolve_harvester_sll_tick_size as fj,resolve_sll_effective_join_queue_cap_usd as d2,resolve_sll_effective_max_bid_px as ap,select_b2_subcap_preempt_victims as bT,select_sll_velocity_preempt_target as eX,sll_repost_expiry_and_ok as bu,sll_settlement_lag_floor_hours as fN,sync_harvester_sll_enforced_tick as bU,spawn_fast_htm_maker_fill_reconcile as bw,sync_pending_intents_on_collateral_refresh as dM,update_sll_intent_partial_fill as cb);from src.polymarket_research.holistic_strategy_governance import(passes_capital_velocity_hurdle as bv);aY=e in{"S2_EXACT_TWAP_LOCK",QA}
+  if aY and not await bp(d,O,br):return{S2:False,"reason":"S2_MAKER_CONCURRENT_CAP_1"}
   from src.polymarket_research.riskless_protocol_v2_expansion import(compute_reconciled_concentration_nav_usd as ba,is_slow_bond1_seed_slot_reserved as fh);c5=GLOBAL_GOVERNANCE_MANAGER.snapshot.get(SE,{});bB=ba(d);Z={}
   if bB>260.:
    try:from src.polymarket_research.execution_control_plane import compute_nav_proportional_scaling_envelope as hY;Z=hY(bB,c5)
@@ -3972,11 +4042,11 @@ class PolymarketLiveHarvester:
   eo=ZV(8,aU);ds=ZT(c5.get("max_concurrent_riskless_boxes",24)or 24)
   if Z:ds=ZV(ds,ZV(24,ZT(Z.get("max_total_slots")or 26)-2))
   g_=ZV(eo+(2 if aY else 0),ds);bQ=f"SINGLE_LEG_MAKER_LOCK:{B}"
-  if(not d.dry_run and e=="BOND3_MULTISOURCE_DEAD_SPLIT"and(bQ in ag or ZZ(ZS(i.get(S6)or"")==B for i in Z1(d,S3,{}).values()if Z0(i,ZF)))):from src.polymarket_research.riskless_protocol_v2_expansion import maybe_preempt_bond1_for_bond3_same_market as gg;await gg(d,B,candidate_box,time.time())
+  if(not d.dry_run and e=="BOND3_MULTISOURCE_DEAD_SPLIT"and(bQ in ag or ZZ(ZS(i.get(S5)or"")==B for i in Z1(d,S3,{}).values()if Z0(i,ZF)))):from src.polymarket_research.riskless_protocol_v2_expansion import maybe_preempt_bond1_for_bond3_same_market as gg;await gg(d,B,candidate_box,time.time())
   fo=ZY(1 for k in ag if ZS(k).startswith("SINGLE_LEG_MAKER_LOCK:"))
-  if(bQ in ag or(not aY and fo>=(eo if di else 3))or ZU(bE)>=(g_ if di else(6 if aY else 4))or fh(d,e,candidate_box)):return{S1:False,"reason":"SINGLE_LEG_MAKER_ALREADY_INFLIGHT"}
-  if e==Q3:
-   g0=ZY(1 for _iv in Z1(d,S3,{}).values()if Z0(_iv,ZF)and _iv.get(SA)==Q3);eu=Z1(d,QY,None)or{};g1=ZI(Z1(d,"enforce_bond1_smart_queue",False)or(not d.dry_run and Z1(d.executor,"client",None)is not None and Z1(Z1(d.executor,"client",None),SN,None)is None and"post_maker_entry_order"not in Z1(d.executor,SZ,{})))
+  if(bQ in ag or(not aY and fo>=(eo if di else 3))or ZU(bE)>=(g_ if di else(6 if aY else 4))or fh(d,e,candidate_box)):return{S2:False,"reason":"SINGLE_LEG_MAKER_ALREADY_INFLIGHT"}
+  if e==Q4:
+   g0=ZY(1 for _iv in Z1(d,S3,{}).values()if Z0(_iv,ZF)and _iv.get(SB)==Q4);eu=Z1(d,Qa,None)or{};g1=ZI(Z1(d,"enforce_bond1_smart_queue",False)or(not d.dry_run and Z1(d.executor,"client",None)is not None and Z1(Z1(d.executor,"client",None),SN,None)is None and"post_maker_entry_order"not in Z1(d.executor,Sb,{})))
    if g1:
     if"mkr_lock1_max_concurrent_slots"in eu and eu.get("mkr_lock1_max_concurrent_slots")is not None:c2=ZV(1,ZT(eu["mkr_lock1_max_concurrent_slots"]))
     else:
@@ -3984,71 +4054,71 @@ class PolymarketLiveHarvester:
      if Z:cg=ZV(cg,ZT(Z.get("mkr_lock1_max_concurrent_slots")or cg))
      c2=ZV(cg,12)if(di and bB>=150. and cg<=3)else ZV(1,cg)
    else:c2=1
-   if g0>=c2:return{S1:False,"reason":"MKR_LOCK1_CONCURRENT_CAP_1"if c2==1 else f"MKR_LOCK1_CONCURRENT_CAP_{c2}"}
+   if g0>=c2:return{S2:False,"reason":"MKR_LOCK1_CONCURRENT_CAP_1"if c2==1 else f"MKR_LOCK1_CONCURRENT_CAP_{c2}"}
   L=time.time();gA=fX(candidate_box)
-  if gA:return{S1:False,"reason":gA}
+  if gA:return{S2:False,"reason":gA}
   hQ=d.__dict__.setdefault("_seen_d1_box_keys",set());w=d.__dict__.setdefault("_d1_retry_cooldown_until",{});bg=d.__dict__.get("_v7_budget_shedder")
   if bg is None:
    try:from polymarket_research.v7_ms_shedding_engine import BudgetCooldownShedder as bY
    except ImportError:from src.polymarket_research.v7_ms_shedding_engine import BudgetCooldownShedder as bY
    bg=bY();d._v7_budget_shedder=bg
-  d6=Z1(d,S5,None)
+  d6=Z1(d,S6,None)
   if d6 is not None:from src.polymarket_research.riskless_protocol_v2_expansion import pending_intents_cash_reserved_usd as im;c_=ZV(.0,ZD(d6)-ZD(im(Z1(d,S3,None))))
   else:c_=None
   dj=ZS(s or ai or B or"")
-  if dj and bg.should_shed(dj,free_cash_usd=c_):return{S1:False,"reason":"ALREADY_SEEN_OR_COOLDOWN"}
+  if dj and bg.should_shed(dj,free_cash_usd=c_):return{S2:False,"reason":"ALREADY_SEEN_OR_COOLDOWN"}
   T=ZT(candidate_box.get("_bond1_repost_count")or 0);from src.polymarket_research.stage_c_zero_loss_velocity import(INVENTORY_BACKED_MAKER_R0_SLEEVES as eO,is_verified_post_proposal_reward_shield_lock as cd);eR=ZI(e in eO and ZI(c5.get("enable_inventory_backed_maker_completion",True))and not cd(candidate_box)and(ZI(candidate_box.get("full_throttle_bridge"))or candidate_box.get("rule_verified")is True));ab=f"MKT_SLL_CD:{B}"if(B and not aY and not eR)else""
-  if(cc(d,s,ai,[B],L)or(s and ZD(w.get(s,.0)or.0)>L)or(T==0 and ab and w.get(ab)is not None and gb(d,w,ab,L,candidate_cap_px=d0(candidate_box,e,c5,L)))):return{S1:False,"reason":"ALREADY_SEEN_OR_COOLDOWN"}
-  if(not d.dry_run and e not in{"S2_EXACT_TWAP_LOCK",Q8}and e not in{SX,SO,"D1_SAME_ORACLE_DOMINANCE_BOX",Sm}and"get_market_book"not in Z1(d.executor,SZ,{})and Z1(d,SW,None)is not None):
+  if(cc(d,s,ai,[B],L)or(s and ZD(w.get(s,.0)or.0)>L)or(T==0 and ab and w.get(ab)is not None and gb(d,w,ab,L,candidate_cap_px=d0(candidate_box,e,c5,L)))):return{S2:False,"reason":"ALREADY_SEEN_OR_COOLDOWN"}
+  if(not d.dry_run and e not in{"S2_EXACT_TWAP_LOCK",QA}and e not in{SZ,SO,"D1_SAME_ORACLE_DOMINANCE_BOX",Sn}and"get_market_book"not in Z1(d.executor,Sb,{})and Z1(d,SX,None)is not None):
    from src.polymarket_research.riskless_protocol_v2_expansion import check_ws_precheck_dust_outbid_impl as eU;ft=eU(d,candidate_box,l,e,s,w,c5,L)
    if ft is not None:return ft
-  if not d.dry_run and(not Z1(d,"_startup_reconciled",False)or d._global_halt_reasons()or B in d._reconciling_market_ids()):return{S1:False,"reason":"NOT_READY_OR_GLOBAL_HALT"}
-  n=Z1(d,QY,None)or RISK_CONFIG
+  if not d.dry_run and(not Z1(d,"_startup_reconciled",False)or d._global_halt_reasons()or B in d._reconciling_market_ids()):return{S2:False,"reason":"NOT_READY_OR_GLOBAL_HALT"}
+  n=Z1(d,Qa,None)or RISK_CONFIG
   try:
    from src.polymarket_research.stage_c_zero_loss_velocity import load_alpha124_graduation_maps_with_lkg_cache as dy;gH,iO,fp=dy(d,DATA_DIR,PIPELINE_ROOT,json_loads_fn=_json_loads,stale_reason="ALPHA124_STATE_MISSING_OR_STALE",missing_reason="ALPHA124_STATE_MISSING_OR_STALE")
-   if fp is not None or gH is None:return{S1:False,"reason":fp or"ALPHA124_STATE_MISSING_OR_STALE"}
-   from src.polymarket_research.stage_c_zero_loss_velocity import(INVENTORY_BACKED_MAKER_R0_SLEEVES as fa,check_strict_pure_riskless_candidate_gate as a6,compute_pretrade_scenario_wall_headroom_usd as dA,evaluate_sll_maker_r0_graduation_gate as eb,is_verified_post_proposal_reward_shield_lock as dx);g8=e==Q3;gV=e=="MKR_REWARD_LOCKED_CARRY";u=e in{"S2_EXACT_TWAP_LOCK",Q8};iG=e in{"W_PRUNE1_DEAD_NO_BOND","UMA_READY1_LIVENESS_PRIORITY"};r=GLOBAL_GOVERNANCE_MANAGER.snapshot.get(SE,{});h=ZI(e in fa and ZI(r.get("enable_inventory_backed_maker_completion",True))and not dx(candidate_box)and(ZI(candidate_box.get("full_throttle_bridge"))or candidate_box.get("rule_verified")is True));ab=f"MKT_SLL_CD:{B}"if(B and not u and not h)else"";ac=ZS(candidate_box.get("partner_held_token_id")or candidate_box.get("leg_b_token_id")or(aJ if e in{SX,"MKR_REWARD_COMPLETE_SET_SHIELD"}else"")or"").strip();o,aa,bk=.0,.0,.998
+   if fp is not None or gH is None:return{S2:False,"reason":fp or"ALPHA124_STATE_MISSING_OR_STALE"}
+   from src.polymarket_research.stage_c_zero_loss_velocity import(INVENTORY_BACKED_MAKER_R0_SLEEVES as fa,check_strict_pure_riskless_candidate_gate as a6,compute_pretrade_scenario_wall_headroom_usd as dA,evaluate_sll_maker_r0_graduation_gate as eb,is_verified_post_proposal_reward_shield_lock as dx);g8=e==Q4;gV=e=="MKR_REWARD_LOCKED_CARRY";u=e in{"S2_EXACT_TWAP_LOCK",QA};iG=e in{"W_PRUNE1_DEAD_NO_BOND","UMA_READY1_LIVENESS_PRIORITY"};r=GLOBAL_GOVERNANCE_MANAGER.snapshot.get(SE,{});h=ZI(e in fa and ZI(r.get("enable_inventory_backed_maker_completion",True))and not dx(candidate_box)and(ZI(candidate_box.get("full_throttle_bridge"))or candidate_box.get("rule_verified")is True));ab=f"MKT_SLL_CD:{B}"if(B and not u and not h)else"";ac=ZS(candidate_box.get("partner_held_token_id")or candidate_box.get("leg_b_token_id")or(aJ if e in{SZ,"MKR_REWARD_COMPLETE_SET_SHIELD"}else"")or"").strip();o,aa,bk=.0,.0,.998
    if h:
     from src.polymarket_research.riskless_protocol_v2_expansion import resolve_unencumbered_partner_inventory_and_leg_cap as y
-    if not ac or ac==l:return{S1:False,"reason":Qg}
+    if not ac or ac==l:return{S2:False,"reason":Qi}
     o,aa,bk=y(d,candidate_box,ac,default_max_box_net=.994,now_ts=L,verify_wallet=not d.dry_run)
-    if o<5.:return{S1:False,"reason":Qg}
-    if bk<=.01:return{S1:False,"reason":f"PARTNER_COST_BASIS_EXCEEDS_BOX_CAP:{aa:.4f}"}
+    if o<5.:return{S2:False,"reason":Qi}
+    if bk<=.01:return{S2:False,"reason":f"PARTNER_COST_BASIS_EXCEEDS_BOX_CAP:{aa:.4f}"}
     candidate_box["_inventory_backed_maker"]=True
-   fU={ZS(x).strip().upper()for x in(r.get("paused_riskless_sleeves")or[])if ZS(x or"").strip()};U=ZI(Z1(d,"enforce_paused_riskless_sleeves",False)or(not d.dry_run and Z1(d.executor,"client",None)is not None and Z1(Z1(d.executor,"client",None),SN,None)is None and"post_maker_entry_order"not in Z1(d.executor,SZ,{})))
-   if U and not ZI(r.get("enable_single_leg_maker_bond1",True)):return{S1:False,"reason":"SINGLE_LEG_MAKER_BOND1_DISABLED"}
-   if U and e.upper()in fU:return{S1:False,"reason":f"PAUSED_RISKLESS_SLEEVE:{e}"}
-   if(U and e.upper()in{Q8,"S2_EXACT_TWAP_LOCK"}and not ZI(r.get("enable_s2_twap_lock_live",False))):return{S1:False,"reason":"S2_TWAP_LOCK_LIVE_DISABLED"}
-   if(U and e.upper()=="W_PRUNE1_DEAD_NO_BOND"and r.get("enable_wprune1_weather_maker_live")is False):return{S1:False,"reason":"WPRUNE1_WEATHER_MAKER_DISABLED"}
+   fU={ZS(x).strip().upper()for x in(r.get("paused_riskless_sleeves")or[])if ZS(x or"").strip()};U=ZI(Z1(d,"enforce_paused_riskless_sleeves",False)or(not d.dry_run and Z1(d.executor,"client",None)is not None and Z1(Z1(d.executor,"client",None),SN,None)is None and"post_maker_entry_order"not in Z1(d.executor,Sb,{})))
+   if U and not ZI(r.get("enable_single_leg_maker_bond1",True)):return{S2:False,"reason":"SINGLE_LEG_MAKER_BOND1_DISABLED"}
+   if U and e.upper()in fU:return{S2:False,"reason":f"PAUSED_RISKLESS_SLEEVE:{e}"}
+   if(U and e.upper()in{QA,"S2_EXACT_TWAP_LOCK"}and not ZI(r.get("enable_s2_twap_lock_live",False))):return{S2:False,"reason":"S2_TWAP_LOCK_LIVE_DISABLED"}
+   if(U and e.upper()=="W_PRUNE1_DEAD_NO_BOND"and r.get("enable_wprune1_weather_maker_live")is False):return{S2:False,"reason":"WPRUNE1_WEATHER_MAKER_DISABLED"}
    cB=candidate_box
    if e.upper()=="SP2_NBA_ENDGAME_LOCK"and Z0(candidate_box,Mapping):
-    dt=ZV(ZD(Z1(d,"reconciled_nav_usd",.0)or.0),ZD(Z1(d,"total_account_equity",.0)or.0),ZD(Z1(d,S5,.0)or.0),ZD(Z1(d,"live_bankroll",.0)or.0))
+    dt=ZV(ZD(Z1(d,"reconciled_nav_usd",.0)or.0),ZD(Z1(d,"total_account_equity",.0)or.0),ZD(Z1(d,S6,.0)or.0),ZD(Z1(d,"live_bankroll",.0)or.0))
     try:from src.polymarket_research.execution_control_plane import(compute_nav_proportional_scaling_envelope as gr);e5=gr(dt,r)
     except Z5:e5={}
     co=ZD(e5.get("sp2_canary_clip_cap_usd",r.get("sp2_canary_clip_cap_usd",12.))or 12.);dI=ZD(r.get("r1_max_nav_pct",.0)or.0)
     if dt>.0 and dI>.0:co=ZW(co,ZE(dt*dI,2))
     bC=ZD(candidate_box.get(S7,candidate_box.get("reserved_usd",candidate_box.get("cost_usd",candidate_box.get("clip_usd",.0))))or.0);cK=ZD(candidate_box.get("anchor_bid_px",candidate_box.get("leg_a_limit_price",candidate_box.get("limit_px",.0)))or.0)
     if bC<=.0:
-     fA=ZD(candidate_box.get("shares",candidate_box.get(SB,.0))or.0)
+     fA=ZD(candidate_box.get("shares",candidate_box.get(SA,.0))or.0)
      if fA>.0 and cK>.0:bC=fA*cK
     if bC>.0 and co>.0:
      cl=ZW(bC,co);gY=ZE(5.*(cK if cK>.0 else.99),2);ex=dA(d,r,sleeve=e,candidate_box=candidate_box,now_ts=L)
      if ex is not None and ex>=gY:cl=ZW(cl,ZD(ex))
      if cl<bC-1e-6:cB=ZF(candidate_box);cB[S7]=ZE(cl,2)
    d5=a6(d,cB,r,is_maker=True)
-   if d5 is not None:return{S1:False,"reason":d5}
+   if d5 is not None:return{S2:False,"reason":d5}
    g3,bF,gv=eb(d,candidate_box,e,gH,r,n,is_inv_comp_mkr=h,enforce_paused_mkr=U,riskless_only_mode=ZI(GLOBAL_GOVERNANCE_MANAGER.snapshot.get("directional",{}).get("riskless_only_mode",False)))
-   if not g3:return{S1:False,"reason":gv}
+   if not g3:return{S2:False,"reason":gv}
    if gV:
-    from src.polymarket_research.riskless_protocol_v2_expansion import is_disputed_or_frozen_uma_position as hZ;hH=ZD(Z1(d,S5,None)or.0)+ZY(ZD(p.get(S7,.0)or.0)for p in ZG(d.active_positions.values())if not position_is_settlement_receivable(p)and not hZ(p,L))
+    from src.polymarket_research.riskless_protocol_v2_expansion import is_disputed_or_frozen_uma_position as hZ;hH=ZD(Z1(d,S6,None)or.0)+ZY(ZD(p.get(S7,.0)or.0)for p in ZG(d.active_positions.values())if not position_is_settlement_receivable(p)and not hZ(p,L))
     if eW(hH,r).get("reward_unlocked"):d._last_rw_carry_cand_ts=L
-  except Z5 as iN:return{S1:False,"reason":f"STATE_READ_ERROR:{iN}"}
-  K=ZD(candidate_box.get(Ss)or.0);ix=ZD(candidate_box.get("ts_unix")or L);gZ=4.8 if u else(45. if(g8 or h or e in{SQ,"UMA_READY1_LIVENESS_PRIORITY","BOND3_MULTISOURCE_DEAD_SPLIT"})else 90.);gX=((52. if ZI(r.get("enable_guarded_r1_fillable_bands",False))else 40.)if u else 86400.);gW=2.5 if u else ZD(r.get("ipc_candidate_max_age_sec",60.)or 60.)
-  if not d.dry_run and((L-ix)>gW or(K>.0 and not(gZ<=(K-L)<=gX))):return{S1:False,"reason":"STALE_OR_OUTSIDE_TTE_WINDOW"}
+  except Z5 as iN:return{S2:False,"reason":f"STATE_READ_ERROR:{iN}"}
+  K=ZD(candidate_box.get(St)or.0);ix=ZD(candidate_box.get("ts_unix")or L);gZ=4.8 if u else(45. if(g8 or h or e in{SQ,"UMA_READY1_LIVENESS_PRIORITY","BOND3_MULTISOURCE_DEAD_SPLIT"})else 90.);gX=((52. if ZI(r.get("enable_guarded_r1_fillable_bands",False))else 40.)if u else 86400.);gW=2.5 if u else ZD(r.get("ipc_candidate_max_age_sec",60.)or 60.)
+  if not d.dry_run and((L-ix)>gW or(K>.0 and not(gZ<=(K-L)<=gX))):return{S2:False,"reason":"STALE_OR_OUTSIDE_TTE_WINDOW"}
   aM=d.__dict__.setdefault("_prepost_sll_reserved_usd",{});av=d.__dict__.setdefault("_prepost_r1_reserved_usd",{});ae=d.__dict__.setdefault("_prepost_r1_sleeves",{});ar=d.__dict__.setdefault("_prepost_r1_meta",{});ah=d.__dict__.setdefault("_prepost_sll_markets",{});m=d.__dict__.setdefault("_prepost_sll_events",{})
   if h:
-   if ZZ(not position_is_settlement_receivable(_pm_d)and ZS(_pm_d.get(S9)or"").strip()==l for _pm_d in ZG(d.active_positions.values()))or ZZ(Z0(_im_d,ZF)and ZS(_im_d.get(S9)or"").strip()==l for _im_d in Z1(d,S3,{}).values()):return{S1:False,"reason":"MARKET_ALREADY_OCCUPIED"}
-  elif gi(d,B,extra_busy_markets=ZG(ah.values())):return{S1:False,"reason":"MARKET_ALREADY_OCCUPIED"}
+   if ZZ(not position_is_settlement_receivable(_pm_d)and ZS(_pm_d.get(S9)or"").strip()==l for _pm_d in ZG(d.active_positions.values()))or ZZ(Z0(_im_d,ZF)and ZS(_im_d.get(S9)or"").strip()==l for _im_d in Z1(d,S3,{}).values()):return{S2:False,"reason":"MARKET_ALREADY_OCCUPIED"}
+  elif gi(d,B,extra_busy_markets=ZG(ah.values())):return{S2:False,"reason":"MARKET_ALREADY_OCCUPIED"}
   cE=d._active_box_ids();dZ=GLOBAL_GOVERNANCE_MANAGER.snapshot;E=dZ.get(SE,{});bf=ZT(n.get("max_concurrent_d1_boxes",4));b7=ZT(n.get("max_total_portfolio_slots",4))
   if d._is_v5_unleashed_active():
    b4=ZT(E.get("max_concurrent_riskless_boxes",24)or 24);bd=ZT(E.get("sll_maker_max_concurrent_slots",22)or 22)
@@ -4058,27 +4128,27 @@ class PolymarketLiveHarvester:
     if b4>=10:b4=ZV(b4,ZV(24,ZT(Z.get("max_total_slots")or 26)-2))
    bf=bd if b4>=10 else b4;gK=dZ.get("sizing_tiers",{});b7=(ZV(bf+2,ZT(gK["max_total_slots"]))if"max_total_slots"in gK and gK.get("max_total_slots")is not None else ZV(bf+2,26))
    if Z:b7=ZV(b7,ZT(Z.get("max_total_slots")or b7))
-  if ZU(cE)>=bf or(not d.dry_run and(ZU(cE)+ZU(d._risk_bearing_positions()))>=b7):return{S1:False,"reason":"MAX_CONCURRENT_BOXES_REACHED"}
-  if 2<=bf<10 and K>.0 and(K-L)>3600. and ZU(cE)>=(bf-1):return{S1:False,"reason":"INTRADAY_D1_SLOT_RESERVED"}
+  if ZU(cE)>=bf or(not d.dry_run and(ZU(cE)+ZU(d._risk_bearing_positions()))>=b7):return{S2:False,"reason":"MAX_CONCURRENT_BOXES_REACHED"}
+  if 2<=bf<10 and K>.0 and(K-L)>3600. and ZU(cE)>=(bf-1):return{S2:False,"reason":"INTRADAY_D1_SLOT_RESERVED"}
   T=ZT(candidate_box.get("_bond1_repost_count")or 0)
-  if not d.dry_run and(s in bE or bQ in ag or B in ah.values()or ZZ(ZS(i.get(S6)or"")==B for i in Z1(d,S3,{}).values()if Z0(i,ZF))):return{S1:False,"reason":"SINGLE_LEG_MAKER_ALREADY_INFLIGHT"}
-  P=ZI(Z1(d,"enforce_bond1_smart_queue",False)or(not d.dry_run and Z1(d.executor,"client",None)is not None and Z1(Z1(d.executor,"client",None),SN,None)is None and"post_maker_entry_order"not in Z1(d.executor,SZ,{})));Y=ZS(candidate_box.get("box_id")or f"MKR_LOCK1_{ZT(L)}");g=f"{Y}_SLL_INTENT";bi=ga(candidate_box);aS=f"EVT_CAP:{bi}"if bi else"";cn=None
+  if not d.dry_run and(s in bE or bQ in ag or B in ah.values()or ZZ(ZS(i.get(S5)or"")==B for i in Z1(d,S3,{}).values()if Z0(i,ZF))):return{S2:False,"reason":"SINGLE_LEG_MAKER_ALREADY_INFLIGHT"}
+  P=ZI(Z1(d,"enforce_bond1_smart_queue",False)or(not d.dry_run and Z1(d.executor,"client",None)is not None and Z1(Z1(d.executor,"client",None),SN,None)is None and"post_maker_entry_order"not in Z1(d.executor,Sb,{})));Y=ZS(candidate_box.get("box_id")or f"MKR_LOCK1_{ZT(L)}");g=f"{Y}_SLL_INTENT";bi=ga(candidate_box);aS=f"EVT_CAP:{bi}"if bi else"";cn=None
   if(aS and not d.dry_run and not Z1(d,"_disable_v7_evt_cap_cache",False)and bg is not None):
-   fu=Z1(d,S3,None)or{};eg=[_p_sig for _p_sig in ZG(d.active_positions.values())if Z0(_p_sig,ZF)and ZS(_p_sig.get("status")or"")!=QZ];ii=ZU(eg);gS=ZE(ZY(ZV(.0,ZD(_p_sig.get(S7,.0)or.0))for _p_sig in eg),2);gu=ZE(ZY(ZV(.0,ZD(_i_sig.get(S7,.0)or.0))for _i_sig in ZG(fu.values())if Z0(_i_sig,ZF)),2);g2=ZE(ZY(ZV(.0,ZD(_pv_sig.get(S7,.0)or.0))for _pv_sig in ZG(m.values())if Z0(_pv_sig,ZF)),2);cn=(ii,ZU(fu),ZU(m),gS,gu,g2,ZE(ZD(Z1(d,S5,.0)or.0),2));dL=d.__dict__.setdefault("_v7_evt_cap_sigs",{})
+   fu=Z1(d,S3,None)or{};eg=[_p_sig for _p_sig in ZG(d.active_positions.values())if Z0(_p_sig,ZF)and ZS(_p_sig.get("status")or"")!=Qb];ii=ZU(eg);gS=ZE(ZY(ZV(.0,ZD(_p_sig.get(S7,.0)or.0))for _p_sig in eg),2);gu=ZE(ZY(ZV(.0,ZD(_i_sig.get(S7,.0)or.0))for _i_sig in ZG(fu.values())if Z0(_i_sig,ZF)),2);g2=ZE(ZY(ZV(.0,ZD(_pv_sig.get(S7,.0)or.0))for _pv_sig in ZG(m.values())if Z0(_pv_sig,ZF)),2);cn=(ii,ZU(fu),ZU(m),gS,gu,g2,ZE(ZD(Z1(d,S6,.0)or.0),2));dL=d.__dict__.setdefault("_v7_evt_cap_sigs",{})
    if dL.get(aS)==cn:
     dE=bg.should_shed(aS,free_cash_usd=c_)
-    if dE:return{S1:False,"reason":dE}
-  dQ,cm,aK,hk=ak(d,candidate_box,market_ids=[B],now_ts=L,enforce_override=ZI(P and E.get(Qy,True)),exclude_intent_ids=(g,))
+    if dE:return{S2:False,"reason":dE}
+  dQ,cm,aK,hk=ak(d,candidate_box,market_ids=[B],now_ts=L,enforce_override=ZI(P and E.get(Qz,True)),exclude_intent_ids=(g,))
   if not dQ:
    if cn is not None and aS and bg is not None:
     dL=d.__dict__.setdefault("_v7_evt_cap_sigs",{})
     if ZU(dL)>2048:dL.clear()
     dL[aS]=cn;bg.record_skip(aS,cm,ttl_sec=10.)
-   return{S1:False,"reason":cm}
+   return{S2:False,"reason":cm}
   bi=hk or bi or(f"MKT:{B}"if B else"")
-  if not d.dry_run and bi:m[g]={Sd:g,S6:B,SM:ca,"inflight_key":s,"event_group_key":bi,Q9:candidate_box.get(Q9),"title":ZS(candidate_box.get("title")or candidate_box.get(Sn)or O or B),"direction":ZS(candidate_box.get("leg_a_side")or candidate_box.get("direction")or"YES"),Sn:candidate_box.get(Sn),"asset":O,Ss:K,S7:5.,SU:True}
+  if not d.dry_run and bi:m[g]={Se:g,S5:B,SM:ca,"inflight_key":s,"event_group_key":bi,QB:candidate_box.get(QB),"title":ZS(candidate_box.get("title")or candidate_box.get(So)or O or B),"direction":ZS(candidate_box.get("leg_a_side")or candidate_box.get("direction")or"YES"),So:candidate_box.get(So),"asset":O,St:K,S7:5.,SV:True}
   try:
-   aj=Z1(d,S5,None);eT=ZI(T>0 and candidate_box.get("_repeg_zero_fill")and aj is not None and"get_collateral_balance"not in Z1(d.executor,SZ,{}))
+   aj=Z1(d,S6,None);eT=ZI(T>0 and candidate_box.get("_repeg_zero_fill")and aj is not None and"get_collateral_balance"not in Z1(d.executor,Sb,{}))
    if not d.dry_run and(aj is None or(T>0 and not eT))and Z2(d.executor,"get_collateral_balance"):
     hp=aj
     try:
@@ -4086,20 +4156,20 @@ class PolymarketLiveHarvester:
      if Z0(dK,(ZT,ZD))and not Z0(dK,ZI)and math.isfinite(ZD(dK))and ZD(dK)>=.0:aj=ZD(dK);d._last_known_collateral=aj;dM(d,hp,aj)
     except Z5:
      if aj is None:aj=.0
-   if not d.dry_run and(s in bE or bQ in ag or B in ah.values()or ZZ(ZS(i.get(S6)or"")==B for i in Z1(d,S3,{}).values()if Z0(i,ZF))):m.pop(g,None);return{S1:False,"reason":"SINGLE_LEG_MAKER_ALREADY_INFLIGHT"}
-   dQ,cm,aK,gT=ak(d,candidate_box,market_ids=[B],now_ts=L,enforce_override=ZI(P and E.get(Qy,True)),exclude_intent_ids=(g,))
-   if not dQ:m.pop(g,None);return{S1:False,"reason":cm}
+   if not d.dry_run and(s in bE or bQ in ag or B in ah.values()or ZZ(ZS(i.get(S5)or"")==B for i in Z1(d,S3,{}).values()if Z0(i,ZF))):m.pop(g,None);return{S2:False,"reason":"SINGLE_LEG_MAKER_ALREADY_INFLIGHT"}
+   dQ,cm,aK,gT=ak(d,candidate_box,market_ids=[B],now_ts=L,enforce_override=ZI(P and E.get(Qz,True)),exclude_intent_ids=(g,))
+   if not dQ:m.pop(g,None);return{S2:False,"reason":cm}
    bi=gT or bi;a_=candidate_box.get("ask_depth_usd",candidate_box.get("leg_a_ask_depth_usd"))if Z0(candidate_box,ZF)else None;hF=ZD(n.get("bond1_max_join_queue_usd",E.get("bond1_max_join_queue_usd",350.))or 350.);fB=ZI(candidate_box.get("volume_source_missing"))if Z0(candidate_box,ZF)else False;gy=d2(e,{**E,**n},volume_24h_usd=(None if fB else candidate_box.get("volume_24h_usd",candidate_box.get("volume24hr"))),total_volume_usd=(None if fB else candidate_box.get("total_volume_usd")),ask_depth_usd=a_,rem_tte_sec=(K-L)if K>L else candidate_box.get("rem_sec"),abundant_idle_cash=gh(d,min_free_usd=40.,min_nav_frac=.2),base_cap_override=hF);eZ=ZD(n.get("bond1_buried_cancel_sec",E.get("bond1_buried_cancel_sec",15.))or 15.);cy=ZT(candidate_box.get("_active_passing_event_count")or Z1(d,"_last_active_passing_event_count",0)or 0);cL=Z1(aR,"__code__",None);en=(cL.co_varnames[:(cL.co_argcount+cL.co_kwonlyargcount)]if cL is not None else());eP=(ZI(candidate_box["has_active_asks"])if Z0(candidate_box,ZF)and Z0(candidate_box.get("has_active_asks"),ZI)else ZI(a_ is not None and ZD(a_ or.0)>=2.));c4={}
    for iz,iL in(("active_passing_event_count",cy),("has_active_asks",eP),("ask_depth_usd",a_),("candidate_box",candidate_box)):
     if iz in en:c4[iz]=iL
    an,dR,_=aR(d,e,B,aj,bF,P,E,n,dZ,K-L,L,**c4)
-   if("active_passing_event_count"not in en and ZI(n.get("scale_scarcity_topup_enabled",E.get("scale_scarcity_topup_enabled",True)))and ZD(a_ or.0)>=2. and e in{Q6,SQ}and aj is not None and ZD(aj)>=150. and 0<cy<=ZT(E.get("scale_scarcity_max_passing_events",5)or 5)):
+   if("active_passing_event_count"not in en and ZI(n.get("scale_scarcity_topup_enabled",E.get("scale_scarcity_topup_enabled",True)))and ZD(a_ or.0)>=2. and e in{Q9,SQ}and aj is not None and ZD(aj)>=150. and 0<cy<=ZT(E.get("scale_scarcity_max_passing_events",5)or 5)):
     dv=ZW(ZD(E.get("sll_active_ask_max_topup_usd",32.)or 32.),ZD(E.get("scale_scarcity_max_slot_usd",36.)or 36.),ZD(aj)*ZD(E.get("max_correlated_oracle_event_nav_pct",.15)or.15))
     if an<dv:an=ZW(dv,ZV(an,dv*(.85 if cy<=2 else.7)))
    an=ZW(an,aK);aN={k:v for k,v in(E or{}).items()if v is not None}
    for iE,ie in(n or{}).items():
     if ie is not None:aN[iE]=ie
-   az=ZI(aN.get("bond1_fast_clinch_zerofee_taker_sweep",True));f6=ZS(candidate_box.get(Sr)or candidate_box.get("uma_status")or"").strip().lower();b8=(K-L)if K>.0 else.0
+   az=ZI(aN.get("bond1_fast_clinch_zerofee_taker_sweep",True));f6=ZS(candidate_box.get(Ss)or candidate_box.get("uma_status")or"").strip().lower();b8=(K-L)if K>.0 else.0
    if b8<=.0:
     cw=ZD(candidate_box.get("rem_sec")or.0)
     if cw>.0:b8=cw
@@ -4133,20 +4203,20 @@ class PolymarketLiveHarvester:
    elif ZZ(v==.0 for v in bK)or(cV is False):C=.0;z=True
    else:C=None;z=False
    at=ap(candidate_box,aN,sleeve_source=e,rem_tte_sec=b8,collat_usd=cu,fee_rate=C,for_taker_sweep=False,executor=d.executor);al=ZI((z or aN.get("bond1_postonly_maker_fast_clinch_max_bid_px")is not None or aN.get("bond1_ultra_fast_60m_maker_max_bid_px")is not None)and at>bc+1e-9);aO=.999 if(at>=.999-1e-9 and.0<b8<=3600.+1e-9)else.998;cq=ZD(candidate_box.get("min_resting_bid",.02 if h else.94)or(.02 if h else.94));eh=at if(al and"max_box_cost_net"not in candidate_box)else.994;D=ZW(aO,ZD(candidate_box.get("max_box_cost_net",eh)or eh))
-   if e in{Q6,SQ}:
+   if e in{Q9,SQ}:
     if al and at>=.999-1e-9 and D>=.998-1e-9:D=ZW(aO,ZV(D,at))
     else:D=ZW(D,at)
    elif al and bN(candidate_box,sleeve_source=e):D=ZW(aO,ZV(D,at))
-   elif(al and e in{Q3,"BOND3_MULTISOURCE_DEAD_SPLIT","SP4_SUBPERIOD_CLINCH_AND_PROP_EXPANSION","SP4_INGAME_MILESTONE_IRREVERSIBLE_LOCK"}and D>=.998-1e-9):D=ZW(aO,ZV(D,at))
-   if candidate_box.get("p_model")is not None and ZD(candidate_box["p_model"])<cq:m.pop(g,None);return{S1:False,"reason":f"P_MODEL_BELOW_MIN_BID:{ZD(candidate_box['p_model']):.4f}"}
+   elif(al and e in{Q4,"BOND3_MULTISOURCE_DEAD_SPLIT","SP4_SUBPERIOD_CLINCH_AND_PROP_EXPANSION","SP4_INGAME_MILESTONE_IRREVERSIBLE_LOCK"}and D>=.998-1e-9):D=ZW(aO,ZV(D,at))
+   if candidate_box.get("p_model")is not None and ZD(candidate_box["p_model"])<cq:m.pop(g,None);return{S2:False,"reason":f"P_MODEL_BELOW_MIN_BID:{ZD(candidate_box['p_model']):.4f}"}
    if h:
     from src.polymarket_research.riskless_protocol_v2_expansion import resolve_unencumbered_partner_inventory_and_leg_cap as y;o,aa,bk=y(d,candidate_box,ac,default_max_box_net=.994,now_ts=L,exclude_intent_id=g,verify_wallet=False)
-    if o<5.:m.pop(g,None);return{S1:False,"reason":Qg}
+    if o<5.:m.pop(g,None);return{S2:False,"reason":Qi}
     D=ZW(D,bk)
-    if D<cq or D<=.01:m.pop(g,None);return{S1:False,"reason":f"PARTNER_COST_BASIS_EXCEEDS_BOX_CAP:{D:.4f}"}
+    if D<cq or D<=.01:m.pop(g,None);return{S2:False,"reason":f"PARTNER_COST_BASIS_EXCEEDS_BOX_CAP:{D:.4f}"}
    hW=ZD(candidate_box.get("max_opp_bid",.99 if h else.008)or(.99 if h else.008));j=ZD(candidate_box.get("anchor_bid_px")or candidate_box.get("leg_a_limit_price")or.0)
-   if(e in{Q6,SQ}and D<j<=aO and P and not d.dry_run and Z2(d.executor,Sv)):j=D
-   if not(cq<=j<=D):m.pop(g,None);return{S1:False,"reason":f"RESTING_BID_OUT_OF_BAND:{j:.4f}"}
+   if(e in{Q9,SQ}and D<j<=aO and P and not d.dry_run and Z2(d.executor,Sw)):j=D
+   if not(cq<=j<=D):m.pop(g,None);return{S2:False,"reason":f"RESTING_BID_OUT_OF_BAND:{j:.4f}"}
    an=await eN(d,e,an,aj,bF,P,E,n,dZ,dR,K-L,L,eV(d)if dR>.0 else.0,cand_bid_px=j);an=ZW(an,aK);fF=fN(e);dw=ZE(((1.-j)*1e4)/ZV(fF,(K-L)/3600.),2)if K>L else.0
    def aP(val):
     if val is None or Z0(val,ZI)or val=="":return None
@@ -4156,16 +4226,16 @@ class PolymarketLiveHarvester:
    if(not d.dry_run and not u and e!="MKR_REWARD_LOCKED_CARRY"and not cs and aI is not None and ZD(aI or.0)<5. and X is not None and ZD(X)<25.):
     m.pop(g,None)
     if s:w[s]=time.time()+3e2
-    return{S1:False,"reason":"GHOST_ZERO_VOLUME_BOOK"}
+    return{S2:False,"reason":"GHOST_ZERO_VOLUME_BOOK"}
    if(not d.dry_run and e=="B2_BARRIER_NO_LOCK"and b3 and X is not None and ZD(X)<1e2):
     ia=ZD(candidate_box.get("best_ask")or 1.)
     if not(.0<ia<=.992+1e-9 and(ia-j)<=.01+1e-9):
      m.pop(g,None)
      if s:w[s]=time.time()+3e2
      if ab:hc=time.time();aW(d,w,ab,hc+3e2,cap_px=None,now_ts=hc)
-     return{S1:False,"reason":"B2_GHOST_LOW_VOLUME_BOOK"}
+     return{S2:False,"reason":"B2_GHOST_LOW_VOLUME_BOOK"}
    t=1.
-   if e==Sx:
+   if e==Sy:
     bO=candidate_box.get("ask_depth_near_2c_usd");fs=ZD(bO or.0)if bO is not None else.0
     if b3 and X is not None:
      id=ZD(X)
@@ -4188,7 +4258,7 @@ class PolymarketLiveHarvester:
      elif gk>=2500.:t=.85
     elif gj>=5. and(N is None or ZD(N)>=1e3):t=1.2 if gj>=10. else 1.1
    a1=ZE(dw*t,2);G=5;I=ZT(math.floor(an/j))
-   if(not h and e in{Q6,SQ,Q3,"MKR_REWARD_COMPLETE_SET_SHIELD"}):
+   if(not h and e in{Q9,SQ,Q4,"MKR_REWARD_COMPLETE_SET_SHIELD"}):
     e4=aP(candidate_box.get("daily_pool_usd"));cD=aP(candidate_box.get("rewards_min_size"))
     if(e4 is not None and e4>=10.-1e-9 and cD is not None and.0<cD<=25.+1e-9):
      ev=ZT(math.ceil(cD-1e-9))
@@ -4196,21 +4266,21 @@ class PolymarketLiveHarvester:
       gF=ZE((ev+.02)*j,4);hh=(1e2 if d.dry_run else d._resolve_available_r0_free_collateral_usd())
       if gF<=ZW(ZD(aK),hh)+1e-6:an=ZV(ZD(an),gF);I=ev
    if h and o>.0:I=ZW(I,ZT(math.floor(o+1e-9)))
-   fQ=ZI((Z1(d,"enforce_gatling_sizing",False)or Z1(d,"enforce_gatling_fast_gun_reserve",False)or(not d.dry_run and Z1(d.executor,"client",None)is not None and Z1(Z1(d.executor,"client",None),SN,None)is None and"get_market_book"not in Z1(d.executor,SZ,{})and not Z1(d,"enforce_bond1_smart_queue",False)))and ZD(E.get("bond1_maker_fanout_clip_usd_seed")or.0)>.0 and(ZD(aj or.0)<150. or(ZI(E.get("bond1_maker_scale_fanout_enabled",True))and e in{Q6,SQ})))
-   if(U and ZI(r.get("enable_guarded_r1_canaries_live",False))and ZI(r.get("enable_r1_daily_loss_breaker",False))and e.upper()in{"S2_EXACT_TWAP_LOCK",Q8,QO,Sx}):
+   fQ=ZI((Z1(d,"enforce_gatling_sizing",False)or Z1(d,"enforce_gatling_fast_gun_reserve",False)or(not d.dry_run and Z1(d.executor,"client",None)is not None and Z1(Z1(d.executor,"client",None),SN,None)is None and"get_market_book"not in Z1(d.executor,Sb,{})and not Z1(d,"enforce_bond1_smart_queue",False)))and ZD(E.get("bond1_maker_fanout_clip_usd_seed")or.0)>.0 and(ZD(aj or.0)<150. or(ZI(E.get("bond1_maker_scale_fanout_enabled",True))and e in{Q9,SQ})))
+   if(U and ZI(r.get("enable_guarded_r1_canaries_live",False))and ZI(r.get("enable_r1_daily_loss_breaker",False))and e.upper()in{"S2_EXACT_TWAP_LOCK",QA,QP,Sy}):
     from src.polymarket_research.stage_c_zero_loss_velocity import(evaluate_r1_and_faml_daily_loss_breaker as dm);dH=ZE(ZD(G)*ZD(j),4);hN=ZS(candidate_box.get("sport")or candidate_box.get("league")or candidate_box.get("asset")or"").strip().upper()if e.upper()=="SP2_NBA_ENDGAME_LOCK"else"";aG=dm(d,r,sleeve=e,sport=hN,include_open_risk=True,candidate_notional_usd=dH,candidate_box=candidate_box)
     if aG is not None:
      bV=False
      if(ZS(aG).startswith(("R1_B2_SUBCAP_SP2_RESERVE:","R1_B2_ASSET_DIRECTION_CAP:","R1_B2_MACRO_DIRECTION_CAP:"))and e.upper()=="B2_BARRIER_NO_LOCK"and not d.dry_run and I>=G):
-      from src.polymarket_research.execution_control_plane import compute_nav_proportional_scaling_envelope as hi;hJ=ZV(ZD(Z1(d,"reconciled_nav_usd",.0)or.0),ZD(Z1(d,"total_account_equity",.0)or.0),ZD(Z1(d,S5,.0)or.0),ZD(Z1(d,"live_bankroll",.0)or.0));ep=hi(hJ,r);cS=ZV(1.,ZD(ep.get("r1_daily_gross_loss_usd",r.get("r1_max_daily_gross_loss_usd",12.))or 12.));cU=r.get("r1_max_open_risk_usd");cT=(ZV(cS,ZD(ep.get("r1_max_open_risk_usd",cU)or cU))if cU is not None else cS)
+      from src.polymarket_research.execution_control_plane import compute_nav_proportional_scaling_envelope as hi;hJ=ZV(ZD(Z1(d,"reconciled_nav_usd",.0)or.0),ZD(Z1(d,"total_account_equity",.0)or.0),ZD(Z1(d,S6,.0)or.0),ZD(Z1(d,"live_bankroll",.0)or.0));ep=hi(hJ,r);cS=ZV(1.,ZD(ep.get("r1_daily_gross_loss_usd",r.get("r1_max_daily_gross_loss_usd",12.))or 12.));cU=r.get("r1_max_open_risk_usd");cT=(ZV(cS,ZD(ep.get("r1_max_open_risk_usd",cU)or cU))if cU is not None else cS)
       if cT>=35.:
        g4=ZW(ZV(11.5,ZE(ZD(ep.get("sp2_clip_cap_usd",11.5)or 11.5)*1.25,2)),ZE(cT*.25,2));dD=ZE(ZV(cS,cT-g4),2);fk=ZE(ZD(I)*ZD(j),4)
        if(bT(d,candidate_box,fk,a1,dD,L,blocking_reason=ZS(aG),rb_cfg=r)or bT(d,candidate_box,dH,a1,dD,L,blocking_reason=ZS(aG),rb_cfg=r)):bV=True
      if not bV:
       m.pop(g,None)
       if not d.dry_run and s:w[s]=time.time()+(5. if u else 30.)
-      d._record_ft_candidate_funnel(candidate_box,stage=QW,reason=ZS(aG),is_maker=True);return{S1:False,"reason":aG}
-   ff=e in{Sx,QO}
+      d._record_ft_candidate_funnel(candidate_box,stage=QY,reason=ZS(aG),is_maker=True);return{S2:False,"reason":aG}
+   ff=e in{Sy,QP}
    if(not u and I<(G if(fQ or ff)else 12)and not d.dry_run and j>=cq and dw>=40. and d._is_v5_unleashed_active()):
     h6=ZD(E.get("bond1_velocity_preempt_mult",1.8)or 1.8);iv=Z1(d,"_maker_anchor_preempt_events",{});fr=d.__dict__.setdefault("_claimed_velocity_preempts",set());fc=ZE((1.-j)*1e4,2);h4,bG=eX(d,a1,u,h6,cand_sleeve=e,cand_edge_bps=fc)
     if bG:
@@ -4224,35 +4294,35 @@ class PolymarketLiveHarvester:
        await asyncio.sleep(.06)
        if not ZZ(Z0(i,ZF)and i.get("inflight_key")==bG for i in ZG(d.pending_entry_intents.values())):break
      finally:fr.discard(bG)
-     aj=Z1(d,S5,aj);an,dR,_=aR(d,e,B,aj,bF,P,E,n,dZ,K-L,L,post_vel_preempt=True,**c4);an=ZW(an,aK);I=ZT(math.floor(an/j))
+     aj=Z1(d,S6,aj);an,dR,_=aR(d,e,B,aj,bF,P,E,n,dZ,K-L,L,post_vel_preempt=True,**c4);an=ZW(an,aK);I=ZT(math.floor(an/j))
      if h and o>.0:I=ZW(I,ZT(math.floor(o+1e-9)))
-   if(e in{QO,Sx,"S2_EXACT_TWAP_LOCK",Q8}and I<G and not d.dry_run and j>=cq and((1.-j)>=.01 or dw>=40. or u)and d._is_v5_unleashed_active()):
+   if(e in{QP,Sy,"S2_EXACT_TWAP_LOCK",QA}and I<G and not d.dry_run and j>=cq and((1.-j)>=.01 or dw>=40. or u)and d._is_v5_unleashed_active()):
     an,e1=await d1(d,e,B,j,an,aj,bF,P,E,n,dZ,K-L,L,dedupe_k=s,min_lot_shares=G,evt_rem_mkr=aK,cand_vel_bps=a1,sll_budget_kw=c4)
     if e1:
-     aj=Z1(d,S5,aj);logger.info(f"[PRIORITY R1 PREEMPT] {e} {s} evicted idle carry {e1} -> budget=${an:.2f}");I=ZT(math.floor(an/j))
+     aj=Z1(d,S6,aj);logger.info(f"[PRIORITY R1 PREEMPT] {e} {s} evicted idle carry {e1} -> budget=${an:.2f}");I=ZT(math.floor(an/j))
      if h and o>.0:I=ZW(I,ZT(math.floor(o+1e-9)))
    if h:
     o,aa,fe=y(d,candidate_box,ac,default_max_box_net=.994,now_ts=time.time(),exclude_intent_id=g,verify_wallet=False);D=ZW(D,fe);I=ZW(I,ZT(math.floor(o+1e-9)))
-    if o<G or j>D+1e-6:m.pop(g,None);return{S1:False,"reason":Qg}
+    if o<G or j>D+1e-6:m.pop(g,None);return{S2:False,"reason":Qi}
    if I<G:
     m.pop(g,None)
     if not d.dry_run and s:
      w[s]=time.time()+(2. if u else 8.)
      if bg is not None and dj:bg.record_skip(dj,"INSUFFICIENT_MAKER_BOX_BUDGET",required_usd=ZE(ZD(G)*ZV(.05,ZD(j)),4),ttl_sec=(2. if u else 8.))
-    return{S1:False,"reason":"INSUFFICIENT_MAKER_BOX_BUDGET"}
-   if aY and not await bp(d,O,br):m.pop(g,None);return{S1:False,"reason":"S2_MAKER_CONCURRENT_CAP_1"}
+    return{S2:False,"reason":"INSUFFICIENT_MAKER_BOX_BUDGET"}
+   if aY and not await bp(d,O,br):m.pop(g,None);return{S2:False,"reason":"S2_MAKER_CONCURRENT_CAP_1"}
   except BaseException:m.pop(g,None);(d.__dict__.get(Q2)or{}).pop(g,None);raise
   aA=s;bE.add(aA);ag.add(bQ)
   if aY:br.add(aA)
   d9=d.__dict__.setdefault("_maker_anchor_preempt_events",{});cx=threading.Event();d9[aA]=cx;aM[g]=ZE(I*j,4);ah[g]=B
   if h:d.__dict__.setdefault(Q2,{})[g]=(ac,ZD(I))
   if g in m:m[g][S7]=ZE(I*j,4)
-  H=.0;A=Z1(d,SW,None)
+  H=.0;A=Z1(d,SX,None)
   if A is not None and Z2(A,"subscribe_tokens_immediate"):A.subscribe_tokens_immediate([l,aJ])
   ci=asyncio.Event();dS=asyncio.Event();S=None;d.__dict__.setdefault("_sll_ws_book_events",{})[g]=(l,aJ,ci)
   try:
    if d.dry_run:ax=.0;ad=None;au=None;F=None;R=.0
-   elif Z2(d.executor,Sv):
+   elif Z2(d.executor,Sw):
     bs=d._has_custom_get_market_book();fW=candidate_box.get("ws_books")if not bs else None;f8=Z0(fW,ZF)and(time.time()-ZD(candidate_box.get("ws_books_ts")or.0))<=.65;fC=.85 if T>0 else 1.5;ad=fW.get(l)if f8 else(A.get_book(l,max_age_sec=fC)if(A and not bs)else None);au=fW.get(aJ)if f8 else(A.get_book(aJ,max_age_sec=fC)if(A and not bs)else None)
     if Z0(ad,ZF)and ad.get("is_partial_delta")and(not ad.get("bids")or not ad.get("asks")):ad=None
     if Z0(au,ZF)and au.get("is_partial_delta")and not au.get("bids"):au=None
@@ -4263,7 +4333,7 @@ class PolymarketLiveHarvester:
       if Z0(ad,ZF):A.seed_book(l,ad)
       if Z0(au,ZF):A.seed_book(aJ,au)
     else:ax=await d._resolve_fast_pre_token_balance_async(l,exclude_intent_id=g)
-    aT=(Z1(d.executor,"client",None)is not None and Z1(Z1(d.executor,"client",None),SN,None)is None);bm="get_token_tick_size"in Z1(d.executor,SZ,{});H=fj(d.executor,l,candidate_box,bk_win=ad,mkt_ws=A,real_clob=aT,custom_tk_fn=bm,price_hint=j);ha=time.monotonic();dc=Z1(d.executor,"_clob_400_tick_until",None);eJ=Z1(d.executor,"_enforced_tick_override_until",None);aB=ZI((Z0(dc,ZF)and l in dc and ZD(dc[l][0]or.0)>=.01-1e-9 and ha<ZD(dc[l][1]))or(Z0(eJ,ZF)and l in eJ and ZD(eJ[l][0]or.0)>=.01-1e-9 and ha<ZD(eJ[l][1])))
+    aT=(Z1(d.executor,"client",None)is not None and Z1(Z1(d.executor,"client",None),SN,None)is None);bm="get_token_tick_size"in Z1(d.executor,Sb,{});H=fj(d.executor,l,candidate_box,bk_win=ad,mkt_ws=A,real_clob=aT,custom_tk_fn=bm,price_hint=j);ha=time.monotonic();dc=Z1(d.executor,"_clob_400_tick_until",None);eJ=Z1(d.executor,"_enforced_tick_override_until",None);aB=ZI((Z0(dc,ZF)and l in dc and ZD(dc[l][0]or.0)>=.01-1e-9 and ha<ZD(dc[l][1]))or(Z0(eJ,ZF)and l in eJ and ZD(eJ[l][0]or.0)>=.01-1e-9 and ha<ZD(eJ[l][1])))
     if H<=.0 and Z2(d.executor,"get_token_tick_size")and(aT or bm):
      try:
       if not bm and inspect.iscoroutinefunction(Z1(d.executor,"get_token_metadata_async",None)):hr,_=await d.executor.get_token_metadata_async(l,price_hint=j);H=ZD(hr or.0)
@@ -4272,7 +4342,7 @@ class PolymarketLiveHarvester:
      except Z5:H=.0
      if H>=.01-1e-9 and j>=.96 and not bm:
       from src.polymarket_research.riskless_protocol_v2_expansion import pin_sll_01_tick_override_impl as fO;aB=True;h5,ew=fO(d.executor,l,H,j,cq)
-      if ew is not None:m.pop(g,None);d._record_ft_candidate_funnel(candidate_box,stage=QW,reason=ew,is_maker=True);return{S1:False,"reason":ew}
+      if ew is not None:m.pop(g,None);d._record_ft_candidate_funnel(candidate_box,stage=QY,reason=ew,is_maker=True);return{S2:False,"reason":ew}
       j=ZD(h5)
     elif.0<H<.01 and j>=.96 and not aB and aT and not bm:
      dh=d.__dict__.setdefault("_sll_meta_tick_cd",{});f0=time.time()
@@ -4294,7 +4364,7 @@ class PolymarketLiveHarvester:
         dW[l]=(H,time.monotonic()+30.)
        except Z5:pass
        he=ZE(math.floor((j+1e-9)/H)*H,4)
-       if he<cq:m.pop(g,None);return{S1:False,"reason":"BOND1_SUBCENT_01_TICK_OUT_OF_RANGE"}
+       if he<cq:m.pop(g,None);return{S2:False,"reason":"BOND1_SUBCENT_01_TICK_OUT_OF_RANGE"}
        j=he
      if H>.0 and aT:
       if Z2(d.executor,"update_ws_tick_size"):
@@ -4316,17 +4386,17 @@ class PolymarketLiveHarvester:
     else:ej=candidate_box
     F=None;R=.0;bI,eD,j,I,H=f9(ad,au,ej,j,cq,D,hW,an,H,aT,P,g8,u,T,gy,coarse_01_pinned=aB)
     if bI is not None:
-     gw=ZS(candidate_box.get(Sr)or candidate_box.get("uma_status")or"").strip().lower();dB=ZI(e in{"W_PRUNE1_DEAD_NO_BOND",Q3}or(e in{Q6,SQ,QO}and candidate_box.get(QS)is True and gw!="disputed"and not ZI(candidate_box.get("dispute_risk",False))))
+     gw=ZS(candidate_box.get(Ss)or candidate_box.get("uma_status")or"").strip().lower();dB=ZI(e in{"W_PRUNE1_DEAD_NO_BOND",Q4}or(e in{Q9,SQ,QP}and candidate_box.get(QT)is True and gw!="disputed"and not ZI(candidate_box.get("dispute_risk",False))))
      if(not d.dry_run and aT and ZI(r.get("enable_clinched_dead_leg_split_sell",False))and dB):
-      from src.polymarket_research.stage_c_zero_loss_velocity import(evaluate_clinched_dead_leg_split_arb as eF,execute_clinched_dead_leg_split_arb as eM);hI,iC,hl,_=ak(d,candidate_box,market_ids=[B],now_ts=L,enforce_override=ZI(P and E.get(Qy,True)),exclude_intent_ids=(g,));eK=(eF(candidate_box,au,budget_usd=ZW(an,hl),now_ts=L,executor=d.executor,reconciled_nav_usd=ba(d,now_ts=L))if hI else None)
+      from src.polymarket_research.stage_c_zero_loss_velocity import(evaluate_clinched_dead_leg_split_arb as eF,execute_clinched_dead_leg_split_arb as eM);hI,iC,hl,_=ak(d,candidate_box,market_ids=[B],now_ts=L,enforce_override=ZI(P and E.get(Qz,True)),exclude_intent_ids=(g,));eK=(eF(candidate_box,au,budget_usd=ZW(an,hl),now_ts=L,executor=d.executor,reconciled_nav_usd=ba(d,now_ts=L))if hI else None)
       if eK is not None:
-       eK={**eK,S6:B,"exclude_intent_ids":[g]};fG=await asyncio.to_thread(eM,d,candidate_box,eK,now_ts=L)
-       if fG.get(S1)or fG.get("split_tx_hash")or fG.get("merged_pairs"):
+       eK={**eK,S5:B,"exclude_intent_ids":[g]};fG=await asyncio.to_thread(eM,d,candidate_box,eK,now_ts=L)
+       if fG.get(S2)or fG.get("split_tx_hash")or fG.get("merged_pairs"):
         if s:
          if Z2(d,"_record_seen_d1_box_key"):d._record_seen_d1_box_key(s)
          else:hQ.add(s)
         return fG
-     dU=ZS(candidate_box.get(Sr)or candidate_box.get("uma_status")or candidate_box.get("uma_resolution_status")or"").strip().lower();b5=(K-time.time())if K>.0 else.0
+     dU=ZS(candidate_box.get(Ss)or candidate_box.get("uma_status")or candidate_box.get("uma_resolution_status")or"").strip().lower();b5=(K-time.time())if K>.0 else.0
      if b5<=.0:
       fx=ZD(candidate_box.get("rem_sec")or.0)
       if fx>.0:b5=fx
@@ -4343,10 +4413,10 @@ class PolymarketLiveHarvester:
         for c8 in[k for k,v in ZG(w.items())if ZD(v or.0)<=eI]:w.pop(c8,None)
         if ZU(w)>2048:
          for c8,_ in ZB(w.items(),key=lambda kv:ZD(kv[1]or.0))[:ZU(w)-1536]:w.pop(c8,None)
-      d._record_ft_candidate_funnel(candidate_box,stage=QW,reason=ZS(bI),is_maker=True);return{S1:False,"reason":bI}
+      d._record_ft_candidate_funnel(candidate_box,stage=QY,reason=ZS(bI),is_maker=True);return{S2:False,"reason":bI}
     if h and o>.0:
      I=ZW(I,ZT(math.floor(o+1e-9)))
-     if I<G:return{S1:False,"reason":Qg}
+     if I<G:return{S2:False,"reason":Qi}
     aM[g]=ZE(I*j,4)
    else:ad=None;au=None;F=None;R=.0;ax=await d._resolve_fast_pre_token_balance_async(l,exclude_intent_id=g)
    gE=candidate_box.get("leg_a_order_version",candidate_box.get("order_version"));ch=(3 if ZT(gE)==3 else 2)if gE in(2,3,"2","3")else None
@@ -4370,14 +4440,14 @@ class PolymarketLiveHarvester:
      except(Z7,Z6):pass
    bD=ZE((I+.01)*j,4);bR=time.time();b1=ZD(aK)
    if not d.dry_run:
-    gU,gs,b1,_=ak(d,candidate_box,market_ids=[B],now_ts=bR,enforce_override=ZI(P and E.get(Qy,True)),exclude_intent_ids=(g,))
-    if not gU:m.pop(g,None);return{S1:False,"reason":gs}
+    gU,gs,b1,_=ak(d,candidate_box,market_ids=[B],now_ts=bR,enforce_override=ZI(P and E.get(Qz,True)),exclude_intent_ids=(g,))
+    if not gU:m.pop(g,None);return{S2:False,"reason":gs}
     if F is None and b1<ZE(I*j,4)-.05:
      I=ZT(math.floor(b1/j))
      if h and o>.0:I=ZW(I,ZT(math.floor(o+1e-9)))
-     if I<G:m.pop(g,None);return{S1:False,"reason":"MAX_EVENT_NOTIONAL_CAP_REACHED"}
+     if I<G:m.pop(g,None);return{S2:False,"reason":"MAX_EVENT_NOTIONAL_CAP_REACHED"}
      bD=ZE((I+.01)*j,4)
-   ey=ZS(candidate_box.get(Sr)or candidate_box.get("uma_status")or candidate_box.get("uma_resolution_status")or"").strip().lower();a8=(K-bR)if K>.0 else.0
+   ey=ZS(candidate_box.get(Ss)or candidate_box.get("uma_status")or candidate_box.get("uma_resolution_status")or"").strip().lower();a8=(K-bR)if K>.0 else.0
    if a8<=.0:
     f2=ZD(candidate_box.get("rem_sec")or.0)
     if f2>.0:a8=f2
@@ -4388,7 +4458,7 @@ class PolymarketLiveHarvester:
     if not Z0(cM,ZF)and A is not None and not d._has_custom_get_market_book():cM=A.get_book(l,max_age_sec=1.5)
     if not Z0(cM,ZF):
      try:
-      if"get_market_book"in Z1(d.executor,SZ,{})and Z2(d.executor,Sv):cM=await asyncio.to_thread(d.executor.get_market_book,l)
+      if"get_market_book"in Z1(d.executor,Sb,{})and Z2(d.executor,Sw):cM=await asyncio.to_thread(d.executor.get_market_book,l)
       elif inspect.iscoroutinefunction(Z1(d.executor,"get_market_book_async",None)):cM=await d.executor.get_market_book_async(l)
      except Z5:cM=None
     eG=ZB([(ZD(a["price"]if Z0(a,ZF)else a[0]),ZD(a["size"]if Z0(a,ZF)else a[1]))for a in(((cM or{}).get("asks")or[])if Z0(cM,ZF)else[])if.0<ZD(a["price"]if Z0(a,ZF)else a[0])<=cA and ZD(a["size"]if Z0(a,ZF)else a[1])>.0])
@@ -4402,11 +4472,11 @@ class PolymarketLiveHarvester:
      if dF is not None and hO<ZD(dF)-1e-6:f4=False
      if fK>=ZD(G)-1e-6 and f4 and dd<=cA+1e-9:
       if not d.dry_run:d._mark_token_pre_bal_dirty(l)
-      g5=ZW(gI,math.floor(dJ*1e4+1e-9)/1e4);e6=("execute_snipe_order"in Z1(d.executor,SZ,{}))or(not inspect.iscoroutinefunction(Z1(d.executor,"execute_snipe_order_async",None)));hw=d.executor.execute_snipe_order if e6 else d.executor.execute_snipe_order_async;gn=ZF(trade_id=g,token_id=l,target_token=bM,notional_usd=g5,target_price=ZE(dd,4),side="BUY",depth_hurdle=1.,market_id=B,condition_id=ca,market_fee_rate=(.0 if z else None),market_fee_exponent=(1. if z else None),max_price_ceiling=cA,prefetched_book=cM,prefetched_pre_balance=ax,neg_risk=eE,expected_best_price=eG[0][0],max_book_buffer=ZV(.0,ZE(dd-eG[0][0],4)),allow_partial_fak=True,min_order_shares=ZD(G))
+      g5=ZW(gI,math.floor(dJ*1e4+1e-9)/1e4);e6=("execute_snipe_order"in Z1(d.executor,Sb,{}))or(not inspect.iscoroutinefunction(Z1(d.executor,"execute_snipe_order_async",None)));hw=d.executor.execute_snipe_order if e6 else d.executor.execute_snipe_order_async;gn=ZF(trade_id=g,token_id=l,target_token=bM,notional_usd=g5,target_price=ZE(dd,4),side="BUY",depth_hurdle=1.,market_id=B,condition_id=ca,market_fee_rate=(.0 if z else None),market_fee_exponent=(1. if z else None),max_price_ceiling=cA,prefetched_book=cM,prefetched_pre_balance=ax,neg_risk=eE,expected_best_price=eG[0][0],max_book_buffer=ZV(.0,ZE(dd-eG[0][0],4)),allow_partial_fak=True,min_order_shares=ZD(G))
       try:
        dg=inspect.signature(hw).parameters
        if"budget_limit_usd"in dg or ZZ(p.kind==inspect.Parameter.VAR_KEYWORD for p in dg.values()):gn["budget_limit_usd"]=ZE(gI,4)
-       if"sleeve_source"in dg or ZZ(p.kind==inspect.Parameter.VAR_KEYWORD for p in dg.values()):gn[SA]=e
+       if"sleeve_source"in dg or ZZ(p.kind==inspect.Parameter.VAR_KEYWORD for p in dg.values()):gn[SB]=e
       except(Z7,Z6):pass
       bH=(await asyncio.to_thread(hw,**gn))if e6 else(await hw(**gn));gL=Z1(bH,"details",None)or{}
       if Z1(bH,"success",False)and ZD(Z1(bH,"size",.0)or.0)>=.01:
@@ -4415,12 +4485,12 @@ class PolymarketLiveHarvester:
         for c6 in(s,ai):
          if c6:w.pop(c6,None);d._record_seen_d1_box_key(c6)
         if ab:bP(d,w,ab)
-        bo=d._make_single_leg_lock_pos(gJ,Q5,e,O,"taker_sweep_1leg",B,ca,l,bM,ZI(eE),g7,it,iq,.0,1.,"taker_sweep_0pct",K,hS,ax,ZS(Z1(bH,Sl,"")or""),True,unk=False);bo[Qq]=[ZS(x)for x in(gL.get(Qq)or[])if x];bo[Sq]=[ZS(x)for x in(gL.get(Sq)or[])if x];bo["dedupe_key"],bo["pair_dedupe_key"],bo["event_group_key"]=s,ai,bi
-        if candidate_box.get(Q9):bo[Q9]=ZS(candidate_box.get(Q9))
-        if candidate_box.get(Sn):bo[Sn]=ZS(candidate_box.get(Sn))[:64]
-        if candidate_box.get(Sj):bo[Sj]=ZS(candidate_box.get(Sj)).strip().upper()
-        if candidate_box.get(Qf)not in(None,"",0,.0):bo[Qf]=ZD(candidate_box.get(Qf))
-        from src.polymarket_research.stage_c_zero_loss_velocity import extract_sp2_live_total_over_meta as ge;bo.update(ge(candidate_box));d._record_ft_candidate_funnel(candidate_box,stage="TAKER_EXECUTED",executed=True);hx=d.__dict__.get(Qe)
+        bo=d._make_single_leg_lock_pos(gJ,Q8,e,O,"taker_sweep_1leg",B,ca,l,bM,ZI(eE),g7,it,iq,.0,1.,"taker_sweep_0pct",K,hS,ax,ZS(Z1(bH,Sm,"")or""),True,unk=False);bo[Qq]=[ZS(x)for x in(gL.get(Qq)or[])if x];bo[Sr]=[ZS(x)for x in(gL.get(Sr)or[])if x];bo["dedupe_key"],bo["pair_dedupe_key"],bo["event_group_key"]=s,ai,bi
+        if candidate_box.get(QB):bo[QB]=ZS(candidate_box.get(QB))
+        if candidate_box.get(So):bo[So]=ZS(candidate_box.get(So))[:64]
+        if candidate_box.get(Sk):bo[Sk]=ZS(candidate_box.get(Sk)).strip().upper()
+        if candidate_box.get(Qh)not in(None,"",0,.0):bo[Qh]=ZD(candidate_box.get(Qh))
+        from src.polymarket_research.stage_c_zero_loss_velocity import extract_sp2_live_total_over_meta as ge;bo.update(ge(candidate_box));d._record_ft_candidate_funnel(candidate_box,stage="TAKER_EXECUTED",executed=True);hx=d.__dict__.get(Qf)
         if Z0(hx,ZF):
          gG=Z1(d,"_clinched_ws_lock",None)
          if gG is not None:
@@ -4429,14 +4499,14 @@ class PolymarketLiveHarvester:
         d.active_positions[gJ]=bo;d.executor.invalidate_collateral_cache();d._pending_collateral_refresh=True
        await d.save_state_async()
        if not d.dry_run:bw(d,gJ)
-       return{S1:True,"result":bH,"leg_trade_ids":[]}
-      if ZI(gL.get(Q4)):
+       return{S2:True,"result":bH,"leg_trade_ids":[]}
+      if ZI(gL.get(Q6)):
        g9=Y if Y not in d.active_positions else f"{Y}_{ZT(time.time()*1000)%10000}";c7=Z1(d,Q1,None)or d._GLOBAL_STATE_SAVE_LOCK
        with c7:
-        cN=d._make_single_leg_lock_pos(g9,Q5,e,O,"taker_sweep_1leg",B,ca,l,bM,ZI(eE),ZE(fK,4),ZE(dJ,4),.0,.0,1.,"taker_sweep_0pct",K,time.time(),ax,ZS(Z1(bH,Sl,"")or""),True,unk=True,sub_ts=bR);cN["dedupe_key"],cN["pair_dedupe_key"],cN["event_group_key"]=s,ai,bi
-        if candidate_box.get(Sn):cN[Sn]=ZS(candidate_box.get(Sn))[:64]
-        if candidate_box.get(Sj):cN[Sj]=ZS(candidate_box.get(Sj)).strip().upper()
-        h8=d.__dict__.get(Qe)
+        cN=d._make_single_leg_lock_pos(g9,Q8,e,O,"taker_sweep_1leg",B,ca,l,bM,ZI(eE),ZE(fK,4),ZE(dJ,4),.0,.0,1.,"taker_sweep_0pct",K,time.time(),ax,ZS(Z1(bH,Sm,"")or""),True,unk=True,sub_ts=bR);cN["dedupe_key"],cN["pair_dedupe_key"],cN["event_group_key"]=s,ai,bi
+        if candidate_box.get(So):cN[So]=ZS(candidate_box.get(So))[:64]
+        if candidate_box.get(Sk):cN[Sk]=ZS(candidate_box.get(Sk)).strip().upper()
+        h8=d.__dict__.get(Qf)
         if Z0(h8,ZF):
          hf=Z1(d,"_clinched_ws_lock",None)
          if hf is not None:
@@ -4444,7 +4514,7 @@ class PolymarketLiveHarvester:
          else:h8.pop(ZS(l),None)
         if Z2(d,"_mark_token_pre_bal_dirty"):d._mark_token_pre_bal_dirty(l)
         d.active_positions[g9]=cN;d._refresh_global_halt()
-       await asyncio.to_thread(d.save_state);return{S1:False,"reason":"BOND1_TAKER_SWEEP_OUTCOME_UNKNOWN"}
+       await asyncio.to_thread(d.save_state);return{S2:False,"reason":"BOND1_TAKER_SWEEP_OUTCOME_UNKNOWN"}
    if F is not None:
     aM.pop(g,None);av.pop(g,None);ae.pop(g,None);ar.pop(g,None);ah.pop(g,None);m.pop(g,None);(d.__dict__.get(Q2)or{}).pop(g,None)
     if ZS(F).startswith("BOND1_OUTBID_ABOVE_CAP:"):R=ZV(R,120.)
@@ -4456,8 +4526,8 @@ class PolymarketLiveHarvester:
       for c8 in[k for k,v in ZG(w.items())if ZD(v or.0)<=eH]:w.pop(c8,None)
       if ZU(w)>2048:
        for c8,_ in ZB(w.items(),key=lambda kv:ZD(kv[1]or.0))[:ZU(w)-1536]:w.pop(c8,None)
-    d._record_ft_candidate_funnel(candidate_box,stage=QW,reason=ZS(F),is_maker=True);return{S1:False,"reason":F}
-   if(U and ZI(r.get("enable_guarded_r1_canaries_live",False))and ZI(r.get("enable_r1_daily_loss_breaker",False))and e.upper()in{"S2_EXACT_TWAP_LOCK",Q8,QO,Sx}):
+    d._record_ft_candidate_funnel(candidate_box,stage=QY,reason=ZS(F),is_maker=True);return{S2:False,"reason":F}
+   if(U and ZI(r.get("enable_guarded_r1_canaries_live",False))and ZI(r.get("enable_r1_daily_loss_breaker",False))and e.upper()in{"S2_EXACT_TWAP_LOCK",QA,QP,Sy}):
     from src.polymarket_research.stage_c_zero_loss_velocity import(evaluate_r1_and_faml_daily_loss_breaker as bh);be=ZE(ZD(I)*ZD(j),4);es=ZS(candidate_box.get("sport")or candidate_box.get("league")or candidate_box.get("asset")or"").strip().upper()if e.upper()=="SP2_NBA_ENDGAME_LOCK"else"";aq=bh(d,r,sleeve=e,sport=es,include_open_risk=True,candidate_notional_usd=be,candidate_box=candidate_box)
     if aq is not None:
      if(ZS(aq).startswith(("R1_B2_SUBCAP_SP2_RESERVE:","R1_B2_ASSET_DIRECTION_CAP:","R1_B2_MACRO_DIRECTION_CAP:"))and e.upper()=="B2_BARRIER_NO_LOCK"and not d.dry_run):
@@ -4465,12 +4535,12 @@ class PolymarketLiveHarvester:
       if dC:logger.info(f"[B2 SUBCAP ROTATE] {s} evicted stale B2 victims {dC}; re-checking R1 admission")
       aq=bh(d,r,sleeve=e,sport=es,include_open_risk=True,candidate_notional_usd=be,candidate_box=candidate_box)
       if aq is not None and ZS(aq).startswith("R1_B2_SUBCAP_SP2_RESERVE:")and j>.0:
-       from src.polymarket_research.execution_control_plane import compute_nav_proportional_scaling_envelope as hj;hK=ZV(ZD(Z1(d,"reconciled_nav_usd",.0)or.0),ZD(Z1(d,"total_account_equity",.0)or.0),ZD(Z1(d,S5,.0)or.0),ZD(Z1(d,"live_bankroll",.0)or.0));eq=hj(hK,r);dp=ZV(1.,ZD(eq.get("r1_daily_gross_loss_usd",r.get("r1_max_daily_gross_loss_usd",12.))or 12.));dr=r.get("r1_max_open_risk_usd");dq=(ZV(dp,ZD(eq.get("r1_max_open_risk_usd",dr)or dr))if dr is not None else dp)
+       from src.polymarket_research.execution_control_plane import compute_nav_proportional_scaling_envelope as hj;hK=ZV(ZD(Z1(d,"reconciled_nav_usd",.0)or.0),ZD(Z1(d,"total_account_equity",.0)or.0),ZD(Z1(d,S6,.0)or.0),ZD(Z1(d,"live_bankroll",.0)or.0));eq=hj(hK,r);dp=ZV(1.,ZD(eq.get("r1_daily_gross_loss_usd",r.get("r1_max_daily_gross_loss_usd",12.))or 12.));dr=r.get("r1_max_open_risk_usd");dq=(ZV(dp,ZD(eq.get("r1_max_open_risk_usd",dr)or dr))if dr is not None else dp)
        if dq>=35.:
         hq=ZW(ZV(11.5,ZE(ZD(eq.get("sp2_clip_cap_usd",11.5)or 11.5)*1.25,2)),ZE(dq*.25,2));gc=ZE(ZV(dp,dq-hq),2);hG=ZV(.0,gc-eL(d)-1e-6);dT=ZT(math.floor(hG/ZD(j)))
         if dT>=G and dT<I:I=dT;be=ZE(ZD(I)*ZD(j),4);bD=ZE((I+.01)*j,4);aq=bh(d,r,sleeve=e,sport=es,include_open_risk=True,candidate_notional_usd=be,candidate_box=candidate_box)
-    if aq is not None:aM.pop(g,None);av.pop(g,None);ae.pop(g,None);ar.pop(g,None);ah.pop(g,None);m.pop(g,None);(d.__dict__.get(Q2)or{}).pop(g,None);d._record_ft_candidate_funnel(candidate_box,stage=QW,reason=ZS(aq),is_maker=True);return{S1:False,"reason":aq}
-    av[g]=be;ae[g]=e.upper();from src.polymarket_research.stage_c_zero_loss_velocity import extract_sp2_live_total_over_meta as gd;ar[g]={SA:e.upper(),"asset":ZS(O or"").strip().upper(),Sj:ZS(candidate_box.get(Sj)or"").strip().upper(),Sn:ZS(candidate_box.get(Sn)or"")[:64],"direction":ZS(bM or candidate_box.get("leg_a_side")or candidate_box.get("direction")or"").strip().upper(),Q9:ZS(candidate_box.get(Q9)or"").strip(),S6:ZS(B or candidate_box.get(QP)or"").strip(),QS:ZI(candidate_box.get(QS)is True),"dispute_risk":ZI(candidate_box.get("dispute_risk",False)),"uma_status":ZS(candidate_box.get(Sr)or candidate_box.get("uma_resolution_status")or candidate_box.get("uma_status")or"").strip(),**gd(candidate_box)}
+    if aq is not None:aM.pop(g,None);av.pop(g,None);ae.pop(g,None);ar.pop(g,None);ah.pop(g,None);m.pop(g,None);(d.__dict__.get(Q2)or{}).pop(g,None);d._record_ft_candidate_funnel(candidate_box,stage=QY,reason=ZS(aq),is_maker=True);return{S2:False,"reason":aq}
+    av[g]=be;ae[g]=e.upper();from src.polymarket_research.stage_c_zero_loss_velocity import extract_sp2_live_total_over_meta as gd;ar[g]={SB:e.upper(),"asset":ZS(O or"").strip().upper(),Sk:ZS(candidate_box.get(Sk)or"").strip().upper(),So:ZS(candidate_box.get(So)or"")[:64],"direction":ZS(bM or candidate_box.get("leg_a_side")or candidate_box.get("direction")or"").strip().upper(),QB:ZS(candidate_box.get(QB)or"").strip(),S5:ZS(B or candidate_box.get(QQ)or"").strip(),QT:ZI(candidate_box.get(QT)is True),"dispute_risk":ZI(candidate_box.get("dispute_risk",False)),"uma_status":ZS(candidate_box.get(Ss)or candidate_box.get("uma_resolution_status")or candidate_box.get("uma_status")or"").strip(),**gd(candidate_box)}
    cW=ZD(candidate_box.get("_bond1_first_post_ts")or bR);bn=ZI(candidate_box.get("queue_front")and ZD(candidate_box.get("queue_ahead_usd")or.0)<=5.)
    if not d.dry_run and Z1(d,"_test_maker_keep_sec",None)is None:
     from src.polymarket_research.riskless_protocol_v2_expansion import(is_sll_pre_expiry_exempt as dO);ek=n if Z0(n,Mapping)else{};ed=ZZ(_tv is not None and.0<ZD(_tv)<90. for _tv in(ek.get("bond1_maker_ttl_sec"),ek.get("bond1_maker_max_keep_sec")));du=time.time();er=ZD(K or.0)
@@ -4480,37 +4550,37 @@ class PolymarketLiveHarvester:
     else:a2=(er-du)<=60.
     e2=False
     if(not a2)and(not u)and(not ed)and("_bond1_first_post_ts"in candidate_box):e3=Z1(d.executor,"_user_ws_cache",None);ho=ZI(e3 is not None and e3.is_healthy());gf=7200. if ho else 3e2;hM=ZV(.0,du-cW);e2=(gf-hM)<2.
-    if a2 or e2:el=("PRE_EXPIRY_CANCEL_WINDOW_VETO"if a2 else"SLL_TTL_EXHAUSTED_PREPOST_VETO");aM.pop(g,None);av.pop(g,None);ae.pop(g,None);ar.pop(g,None);ah.pop(g,None);m.pop(g,None);(d.__dict__.get(Q2)or{}).pop(g,None);d._record_ft_candidate_funnel(candidate_box,stage=QW,reason=el,is_maker=True);return{S1:False,"reason":el}
+    if a2 or e2:el=("PRE_EXPIRY_CANCEL_WINDOW_VETO"if a2 else"SLL_TTL_EXHAUSTED_PREPOST_VETO");aM.pop(g,None);av.pop(g,None);ae.pop(g,None);ar.pop(g,None);ah.pop(g,None);m.pop(g,None);(d.__dict__.get(Q2)or{}).pop(g,None);d._record_ft_candidate_funnel(candidate_box,stage=QY,reason=el,is_maker=True);return{S2:False,"reason":el}
    if not d.dry_run:d._mark_token_pre_bal_dirty(l)
-   ef=ZI(not d.dry_run and"post_maker_entry_order"not in Z1(d.executor,SZ,{})and inspect.iscoroutinefunction(Z1(d.executor,"post_maker_entry_order_async",None))and ZI(Z1(d.executor,"_can_use_native_async_post_order",lambda:False)()));fS=e in{Sx,QO};ei=ZV(.02 if h else(.5 if(u or fS)else.9),cq);gq=.999 if(D>=.999-1e-9 and not ZI(candidate_box.get("_coarse_01_tick_pinned")))else.998;e0=D if h else ZV(.995,D,ZW(gq,j));d7=asyncio.get_running_loop()
+   ef=ZI(not d.dry_run and"post_maker_entry_order"not in Z1(d.executor,Sb,{})and inspect.iscoroutinefunction(Z1(d.executor,"post_maker_entry_order_async",None))and ZI(Z1(d.executor,"_can_use_native_async_post_order",lambda:False)()));fS=e in{Sy,QP};ei=ZV(.02 if h else(.5 if(u or fS)else.9),cq);gq=.999 if(D>=.999-1e-9 and not ZI(candidate_box.get("_coarse_01_tick_pinned")))else.998;e0=D if h else ZV(.995,D,ZW(gq,j));d7=asyncio.get_running_loop()
    if(Z1(d,"_sll_post_sem_loop",None)is not d7 or Z1(d,"_sll_post_sem",None)is None):d._sll_post_sem=asyncio.Semaphore(3);d._sll_post_sem_loop=d7
    async with d._sll_post_sem:
     iM=time.perf_counter()
     if ef:
      aZ=ZF(token_id=l,price=j,notional_usd=bD,side="BUY",neg_risk=eE,min_price_floor=ei,max_price_ceiling=e0,sleeve_source=e)
      try:ay=await d.executor.post_maker_entry_order_async(**aZ)
-     except Z7:aZ.pop(SA,None);ay=await d.executor.post_maker_entry_order_async(**aZ)
+     except Z7:aZ.pop(SB,None);ay=await d.executor.post_maker_entry_order_async(**aZ)
     else:
      aZ=ZF(token_id=l,price=j,notional_usd=bD,side="BUY",neg_risk=eE,min_price_floor=ei,max_price_ceiling=e0,sleeve_source=e)
      try:ay=await asyncio.to_thread(d.executor.post_maker_entry_order,**aZ)
-     except Z7:aZ.pop(SA,None);ay=await asyncio.to_thread(d.executor.post_maker_entry_order,**aZ)
+     except Z7:aZ.pop(SB,None);ay=await asyncio.to_thread(d.executor.post_maker_entry_order,**aZ)
     cH=ZE((time.perf_counter()-iM)*1e3,2)
    d.__dict__.setdefault("_sll_post_http_ms",deque(maxlen=128)).append(cH);af=ZS((ay or{}).get("orderID")or"").strip()
    if not Z0(ay,ZF)or not ay.get("success")or not af:
-    if not d.dry_run and ax==.0 and not(ay or{}).get(Q4):(d.__dict__.get("_d1_dirty_token_until")or{}).pop(l,None)
+    if not d.dry_run and ax==.0 and not(ay or{}).get(Q6):(d.__dict__.get("_d1_dirty_token_until")or{}).pop(l,None)
     aM.pop(g,None);av.pop(g,None);ae.pop(g,None);ar.pop(g,None);ah.pop(g,None);m.pop(g,None);(d.__dict__.get(Q2)or{}).pop(g,None);d.pending_entry_intents.pop(g,None)
-    if _emit_shock_attempt is not None:_emit_shock_attempt({"dry_run":d.dry_run,"asset":O or"BOND1","horizon":"box","side":bM,S6:B,"title":ZS(candidate_box.get("title")or Y),"sleeve":e,"path_type":"MAKER_BOX","target_px":ZD((ay or{}).get("price")or j),S7:bD,"http_ms":cH,"stage_outcome":"BOND1_MAKER_POST_FAILED","gate_detail":ZS((ay or{}).get("error")or"")})
-    d4=f"BOND1_MAKER_POST_FAILED:{(ay or{}).get('error')}";d._record_ft_candidate_funnel(candidate_box,stage=QW,reason=d4,is_maker=True);return{S1:False,"reason":d4}
-   q=ZD(ay.get("price")or j);W=ZD(ay.get("shares")or I);H=bU(d.executor,A,l,H);gm=time.time();dG=ZE(((1.-q)*1e4)/ZV(fF,(K-gm)/3600.),2)if K>gm else.0;from src.polymarket_research.stage_c_zero_loss_velocity import extract_sp2_live_total_over_meta as d3;d.pending_entry_intents[g]={Sd:g,S6:B,S9:l,"opp_token_id":aJ,"anchor_bid_px":q,"asset":O,"direction":bM,Sf:af,"posted_shares":W,"posted_notional_usd":ZE(W*q,4),S7:ZE(W*q,4),"matched_notional_usd":.0,"collat_drop_usd":.0,"ts":cW,"heartbeat_ts":gm,"_last_persist_ts":gm,SU:True,"inflight_key":aA,"sleeve":e,SA:e,SG:Q5,"event_group_key":bi,**d3(candidate_box),**({"inventory_backed_completion":True,"partner_held_token_id":ac,"partner_avg_cost_ps":ZE(aa,4)}if h else{}),**({Q9:ZS(candidate_box.get(Q9))}if candidate_box.get(Q9)else{}),**({Sn:ZS(candidate_box.get(Sn))[:64]}if candidate_box.get(Sn)else{}),**({Sj:ZS(candidate_box.get(Sj)).strip().upper()}if candidate_box.get(Sj)else{}),**({Qf:ZD(candidate_box.get(Qf))}if candidate_box.get(Qf)not in(None,"",0,.0)else{}),**({"ask_depth_usd":ZE(ZD(aI or.0),2)}if aI is not None else{}),**({"volume_24h_usd":ZE(ZD(N or.0),2)}if N is not None else{}),**({"total_volume_usd":ZE(ZD(bl or.0),2)}if bl is not None else{}),**({"ask_depth_near_2c_usd":ZE(ZD(candidate_box.get("ask_depth_near_2c_usd")or.0),2)}if candidate_box.get("ask_depth_near_2c_usd")is not None else{}),**({"book_spread":ZE(ZD(candidate_box.get("book_spread")or.0),4)}if candidate_box.get("book_spread")is not None else{}),**({"best_ask":ZE(ZD(candidate_box.get("best_ask")or.0),4)}if candidate_box.get("best_ask")is not None else{}),**({"effective_velocity_bps_hr":ZE(dG*t,2)}if(N is not None or e==Sx)else{}),Ss:K,"fifo_rank1_verified":bn,"fast_clinch_tier":ZI(al),QS:ZI(candidate_box.get(QS)),"is_zero_fee":ZI(z),"effective_max_bid_px":ZE(ZD(at),4),"velocity_bps_hr":dG};aM.pop(g,None);av.pop(g,None);ae.pop(g,None);ar.pop(g,None);ah.pop(g,None);m.pop(g,None);(d.__dict__.get(Q2)or{}).pop(g,None);candidate_box["_maker_order_posted_recorded"]=True;d._record_ft_candidate_funnel(candidate_box,stage="MAKER_POSTED",maker_posted=True,is_maker=True)
+    if _emit_shock_attempt is not None:_emit_shock_attempt({"dry_run":d.dry_run,"asset":O or"BOND1","horizon":"box","side":bM,S5:B,"title":ZS(candidate_box.get("title")or Y),"sleeve":e,"path_type":"MAKER_BOX","target_px":ZD((ay or{}).get("price")or j),S7:bD,"http_ms":cH,"stage_outcome":"BOND1_MAKER_POST_FAILED","gate_detail":ZS((ay or{}).get("error")or"")})
+    d4=f"BOND1_MAKER_POST_FAILED:{(ay or{}).get('error')}";d._record_ft_candidate_funnel(candidate_box,stage=QY,reason=d4,is_maker=True);return{S2:False,"reason":d4}
+   q=ZD(ay.get("price")or j);W=ZD(ay.get("shares")or I);H=bU(d.executor,A,l,H);gm=time.time();dG=ZE(((1.-q)*1e4)/ZV(fF,(K-gm)/3600.),2)if K>gm else.0;from src.polymarket_research.stage_c_zero_loss_velocity import extract_sp2_live_total_over_meta as d3;d.pending_entry_intents[g]={Se:g,S5:B,S9:l,"opp_token_id":aJ,"anchor_bid_px":q,"asset":O,"direction":bM,Sh:af,"posted_shares":W,"posted_notional_usd":ZE(W*q,4),S7:ZE(W*q,4),"matched_notional_usd":.0,"collat_drop_usd":.0,"ts":cW,"heartbeat_ts":gm,"_last_persist_ts":gm,SV:True,"inflight_key":aA,"sleeve":e,SB:e,SH:Q8,"event_group_key":bi,**d3(candidate_box),**({"inventory_backed_completion":True,"partner_held_token_id":ac,"partner_avg_cost_ps":ZE(aa,4)}if h else{}),**({QB:ZS(candidate_box.get(QB))}if candidate_box.get(QB)else{}),**({So:ZS(candidate_box.get(So))[:64]}if candidate_box.get(So)else{}),**({Sk:ZS(candidate_box.get(Sk)).strip().upper()}if candidate_box.get(Sk)else{}),**({Qh:ZD(candidate_box.get(Qh))}if candidate_box.get(Qh)not in(None,"",0,.0)else{}),**({"ask_depth_usd":ZE(ZD(aI or.0),2)}if aI is not None else{}),**({"volume_24h_usd":ZE(ZD(N or.0),2)}if N is not None else{}),**({"total_volume_usd":ZE(ZD(bl or.0),2)}if bl is not None else{}),**({"ask_depth_near_2c_usd":ZE(ZD(candidate_box.get("ask_depth_near_2c_usd")or.0),2)}if candidate_box.get("ask_depth_near_2c_usd")is not None else{}),**({"book_spread":ZE(ZD(candidate_box.get("book_spread")or.0),4)}if candidate_box.get("book_spread")is not None else{}),**({"best_ask":ZE(ZD(candidate_box.get("best_ask")or.0),4)}if candidate_box.get("best_ask")is not None else{}),**({"effective_velocity_bps_hr":ZE(dG*t,2)}if(N is not None or e==Sy)else{}),St:K,"fifo_rank1_verified":bn,"fast_clinch_tier":ZI(al),QT:ZI(candidate_box.get(QT)),"is_zero_fee":ZI(z),"effective_max_bid_px":ZE(ZD(at),4),"velocity_bps_hr":dG};aM.pop(g,None);av.pop(g,None);ae.pop(g,None);ar.pop(g,None);ah.pop(g,None);m.pop(g,None);(d.__dict__.get(Q2)or{}).pop(g,None);candidate_box["_maker_order_posted_recorded"]=True;d._record_ft_candidate_funnel(candidate_box,stage="MAKER_POSTED",maker_posted=True,is_maker=True)
    if not d.dry_run:
     await asyncio.to_thread(d.save_state)
     if T<=0 and _stage_b_emit_funnel is not None:
-     try:_stage_b_emit_funnel("ORDER_SUBMITTED",sleeve=e,candidate_key=Y,box_type=Q5,asset=ZS(O or""),net_edge_bps=ZE(ZV(.0,1.-q)*1e4,2),est_profit_usd=ZE(ZV(.0,1.-q)*W,4),notional_usd=ZE(W*q,4))
+     try:_stage_b_emit_funnel("ORDER_SUBMITTED",sleeve=e,candidate_key=Y,box_type=Q8,asset=ZS(O or""),net_edge_bps=ZE(ZV(.0,1.-q)*1e4,2),est_profit_usd=ZE(ZV(.0,1.-q)*W,4),notional_usd=ZE(W*q,4))
      except Z5:pass
    cY=None
    if d.dry_run:aC,dl=W,q;bJ={"matched":aC,"avg_price":dl,"cash":ZE(aC*dl,4),"fee":.0,"terminal":True};cY=bj(d.pending_entry_intents,g,ZE(aC*dl,4))
    else:
-    d_=Z1(d.executor,"_user_ws_cache",None);a3=cW;gl=ZV(.0,time.time()-a3)if"_bond1_first_post_ts"in candidate_box else.0;hE=.35 if u else(ZD(n.get("bond1_book_poll_sec",4.)or 4.));c9=(Z0(n,ZF)and("sll_dead_book_max_hold_sec"in n)and(n is not RISK_CONFIG)and Z1(d,QY,None)is not None);n=ZF(n or{})
+    d_=Z1(d.executor,"_user_ws_cache",None);a3=cW;gl=ZV(.0,time.time()-a3)if"_bond1_first_post_ts"in candidate_box else.0;hE=.35 if u else(ZD(n.get("bond1_book_poll_sec",4.)or 4.));c9=(Z0(n,ZF)and("sll_dead_book_max_hold_sec"in n)and(n is not RISK_CONFIG)and Z1(d,Qa,None)is not None);n=ZF(n or{})
     if Z0(candidate_box,ZF)and"_orig_explicit_dead_hold"in candidate_box:J=ZI(candidate_box["_orig_explicit_dead_hold"])
     else:
      J=Z0(candidate_box,ZF)and("_dead_book_max_hold_sec"in candidate_box)
@@ -4519,11 +4589,11 @@ class PolymarketLiveHarvester:
      if not c9 and"sll_dead_book_max_hold_sec"not in n:n["_defaulted_dead_book_hold"]=True
      n.setdefault("sll_dead_book_max_hold_sec",ZD(E.get("sll_dead_book_max_hold_sec",20.)or 20.))
     n.setdefault("sll_sticky_rank1_active_min_hold_sec",ZD(E.get("sll_sticky_rank1_active_min_hold_sec",120.)or 120.));eS=ZD(n.get("sll_dead_book_min_ask_usd",E.get("sll_dead_book_min_ask_usd",2.))or 2.);bq=aI
-    if e==Sx:
+    if e==Sy:
      dV=(candidate_box.get("ws_books")or{}).get(l)if Z0(candidate_box.get("ws_books"),Mapping)else None
      if Z0(dV,Mapping)and Z0(dV.get("asks"),ZG):bq=ZY(ZD(a["price"]if Z0(a,Mapping)else a[0])*ZD(a["size"]if Z0(a,Mapping)else a[1])for a in(dV.get("asks")or[])if ZD(a["size"]if Z0(a,Mapping)else a[1])>.0 and ZD(a["price"]if Z0(a,Mapping)else a[0])<.999-1e-6)
      elif candidate_box.get("best_ask")is not None and ZD(candidate_box.get("best_ask")or.0)>=.999-1e-6:bq=.0
-    Q=(ZI(ZD(bq or.0)>=eS)if bq is not None else None);from src.polymarket_research.riskless_protocol_v2_expansion import sync_sll_ample_idle_cash_hold as ee;cR=ee(d,candidate_box,aj,n,E,J,u);bn=ZI(not u and not J and Z1(d,"_test_maker_keep_sec",None)is None and candidate_box.get("_fifo_rank1_verified",True));a4=time.monotonic();ih,bt,_=ao(e,uws_ok=ZI(d_ is not None and d_.is_healthy()),exp_ts=K,now_ts=time.time(),created_mono=a4,posted_px=q,cur_best_bid=(q if bn else None),rcfg=n,first_post_elapsed_s=gl,has_active_asks=(Q if e=="B2_BARRIER_NO_LOCK"else(True if(bn or cR)else Q)),matched_notional_usd=.0,volume_24h_usd=(X if e=="B2_BARRIER_NO_LOCK"else N),fifo_rank1=(True if(bn or(cR and e!=Sx))else None));e9=a4;fD=.0;cF=a4;cp=a4;aw=q;V=False;aH=False;c0="";M=None;cf=None;fg=False;aE=0;by=a4;bX=None;bA=.0;cZ=ZI(A is not None or Z1(d,"_force_sll_ws_events",False))
+    Q=(ZI(ZD(bq or.0)>=eS)if bq is not None else None);from src.polymarket_research.riskless_protocol_v2_expansion import sync_sll_ample_idle_cash_hold as ee;cR=ee(d,candidate_box,aj,n,E,J,u);bn=ZI(not u and not J and Z1(d,"_test_maker_keep_sec",None)is None and candidate_box.get("_fifo_rank1_verified",True));a4=time.monotonic();ih,bt,_=ao(e,uws_ok=ZI(d_ is not None and d_.is_healthy()),exp_ts=K,now_ts=time.time(),created_mono=a4,posted_px=q,cur_best_bid=(q if bn else None),rcfg=n,first_post_elapsed_s=gl,has_active_asks=(Q if e=="B2_BARRIER_NO_LOCK"else(True if(bn or cR)else Q)),matched_notional_usd=.0,volume_24h_usd=(X if e=="B2_BARRIER_NO_LOCK"else N),fifo_rank1=(True if(bn or(cR and e!=Sy))else None));e9=a4;fD=.0;cF=a4;cp=a4;aw=q;V=False;aH=False;c0="";M=None;cf=None;fg=False;aE=0;by=a4;bX=None;bA=.0;cZ=ZI(A is not None or Z1(d,"_force_sll_ws_events",False))
     try:
      while time.monotonic()<bt:
       e7=ZI(d_ is not None and d_.is_healthy());_,_,h0=ao(e,uws_ok=e7,exp_ts=K,now_ts=time.time(),created_mono=a4,deadline_mono=bt,posted_px=q,rcfg=n,first_post_elapsed_s=gl)
@@ -4542,7 +4612,7 @@ class PolymarketLiveHarvester:
         try:from polymarket_research.v7_ms_shedding_engine import ToxicFlowPreCancelController as do
         except ImportError:from src.polymarket_research.v7_ms_shedding_engine import ToxicFlowPreCancelController as do
         dX=do();d._v7_sll_toxic_ctrl=dX
-       go=dX.evaluate_quote({Sl:ZS(af),S6:ZS(B),"title":ZS(candidate_box.get("title")or candidate_box.get("slug")or""),S9:ZS(l),"asset":ZS(O or""),"side":"BUY","direction":ZS(bM or""),"posted_px":ZD(q),"exempt_tte_cancel":True,"is_locked_box":ZI(h)},perps_stream=f1,active_positions=d.active_positions)
+       go=dX.evaluate_quote({Sm:ZS(af),S5:ZS(B),"title":ZS(candidate_box.get("title")or candidate_box.get("slug")or""),S9:ZS(l),"asset":ZS(O or""),"side":"BUY","direction":ZS(bM or""),"posted_px":ZD(q),"exempt_tte_cancel":True,"is_locked_box":ZI(h)},perps_stream=f1,active_positions=d.active_positions)
        if go.should_shed:V=True;logger.warning(f"[V7 TOXIC SHED] {Y}: {go.reason} (vel={go.adverse_move_bps:+.1f}bps); canceling {af} in {go.decision_us:.1f}us.");break
       if g in d.pending_entry_intents:
        ez=time.time();hu=d.pending_entry_intents[g];hu["heartbeat_ts"]=ez
@@ -4572,7 +4642,7 @@ class PolymarketLiveHarvester:
       bZ=ZI(cZ and ci.is_set())
       if bZ:ci.clear()
       de=time.monotonic()
-      if Z2(d.executor,Sv)and((bZ and(de-fD)>=.01)or(de-e9)>=hE):
+      if Z2(d.executor,Sw)and((bZ and(de-fD)>=.01)or(de-e9)>=hE):
        e9=de
        if bZ:fD=de
        b6=d._has_custom_get_market_book();d8=(1. if u else ZW(5.,ZV(1.,ZD(E.get("maker_ws_book_max_age_sec",5.)or 5.))));bz=A.get_book(aJ,max_age_sec=d8)if(A and not b6)else None;aD=A.get_book(l,max_age_sec=d8)if(A and not b6)else None
@@ -4606,15 +4676,15 @@ class PolymarketLiveHarvester:
         fw=ZD(n.get("sll_outbid_queue_ahead_usd",E.get("sll_outbid_queue_ahead_usd",15.))or 15.);bL=((a5 is not None)and(ZD(a5)>q+1e-6)and(hD>fw));f_=time.time();bx=ZI(not u and not J and Z1(d,"_test_maker_keep_sec",None)is None and(a5 is None or ZD(a5)<=q+1e-6)and not bL and M is None)
         if Z0(candidate_box,ZF):
          from src.polymarket_research.riskless_protocol_v2_expansion import sync_sll_ample_idle_cash_hold as fP;candidate_box.setdefault("_posted_mono",a4);candidate_box["_matched_notional_usd"]=ZD((d.pending_entry_intents.get(g)or{}).get("matched_notional_usd")or.0);eY=fP(d,candidate_box,aj,n,E,J,u)
-         if(bx or eY)and e!=Sx:candidate_box.pop("_dead_book_max_hold_sec",None);candidate_box.pop("_defaulted_dead_book_hold",None)
+         if(bx or eY)and e!=Sy:candidate_box.pop("_dead_book_max_hold_sec",None);candidate_box.pop("_defaulted_dead_book_hold",None)
          elif"sll_dead_book_max_hold_sec"in n:
           if"_dead_book_max_hold_sec"not in candidate_box:candidate_box["_dead_book_max_hold_sec"]=ZD(n["sll_dead_book_max_hold_sec"]);candidate_box["_defaulted_dead_book_hold"]=ZI(n.get("_defaulted_dead_book_hold",False))
          candidate_box["_fast_rotate_extra_repegs"]=(ZT(n.get("bond1_fast_rotate_extra_repegs",E.get("bond1_fast_rotate_extra_repegs",5))or 5)if(ZI(Q)or bx)else 0);candidate_box["_whale_jump_ahead_usd"]=ZD(n.get("sll_whale_jump_ahead_usd",E.get("sll_whale_jump_ahead_usd",35.))or 35.);candidate_box["_outbid_queue_ahead_usd"]=ZD(fw)
         am=ZT(GLOBAL_GOVERNANCE_MANAGER.snapshot.get(SE,{}).get("bond1_max_outbid_repegs",3))
-        if e in{Sx,QO}:
+        if e in{Sy,QP}:
          am=ZV(6,am)
          if(e=="SP2_NBA_ENDGAME_LOCK"and X is not None and ZD(X)>=5e2):am=ZV(8,am)
-        b0=gR(d,s,candidate_box,T,time.monotonic()-a4,am,eZ,f_,is_outbid_now=bL,buried_since_mono=M);bW=ZI(not u and Z1(d,"_test_maker_keep_sec",None)is None and Z0(candidate_box,ZF)and ZI(candidate_box.get("_ample_idle_cash_hold"))and e in{Q6,SQ,"BOND3_MULTISOURCE_DEAD_SPLIT",Q3,QO}and q>=.998-1e-4 and D<=.998+1e-6 and a5 is not None and ZD(a5)>=.9985-1e-9)
+        b0=gR(d,s,candidate_box,T,time.monotonic()-a4,am,eZ,f_,is_outbid_now=bL,buried_since_mono=M);bW=ZI(not u and Z1(d,"_test_maker_keep_sec",None)is None and Z0(candidate_box,ZF)and ZI(candidate_box.get("_ample_idle_cash_hold"))and e in{Q9,SQ,"BOND3_MULTISOURCE_DEAD_SPLIT",Q4,QP}and q>=.998-1e-4 and D<=.998+1e-6 and a5 is not None and ZD(a5)>=.9985-1e-9)
         if bW:b0=ZV(b0,3e2)
         from src.polymarket_research.riskless_protocol_v2_expansion import is_post_expiry_uma_frozen_lock as fM;hn=ZD(aj or 75.)+ZY(ZD(_p_lq.get(S7,.0)or.0)for _p_lq in ZG(d.active_positions.values())if Z0(_p_lq,ZF)and not position_is_settlement_receivable(_p_lq)and not fM(_p_lq,f_));da=Z0(candidate_box,ZF)and("v8_evict_congested_0999"not in candidate_box)
         if da:fd=ZI(bW and(M is None or(time.monotonic()-M)<b0));candidate_box["v8_evict_congested_0999"]=ZI(bL and not bx and not fd)
@@ -4629,7 +4699,7 @@ class PolymarketLiveHarvester:
         if fI=="ADVERSE":V=True;logger.warning(f"[BOND1 DISPUTE/COLLAPSE VETO] {Y}: {fJ}; canceling {af} immediately.");break
         if fI=="REPEG":cf=iK;logger.info(f"[BOND1 OUTBID REPEG] {Y}: {fJ}.");break
         if fI=="BURIED":aH=True;c0=ZS(fJ or"").strip();logger.info(f"[BOND1 BURIED RELEASE] {Y}: {fJ}; canceling {af}.");break
-        aw=cP(aD);cC=ZI(not u and not J and Z1(d,"_test_maker_keep_sec",None)is None and(aw is None or ZD(aw)<=q+1e-6)and M is None);_,bt,_=ao(e,uws_ok=ZI(d_ is not None and d_.is_healthy()),exp_ts=K,now_ts=time.time(),created_mono=a4,now_mono=time.monotonic(),deadline_mono=bt,posted_px=q,cur_best_bid=(q if cC else aw),buried_since_mono=M,rcfg=n,first_post_elapsed_s=gl,has_active_asks=(Q if e=="B2_BARRIER_NO_LOCK"else(True if(cC or ZI(candidate_box.get("_ample_idle_cash_hold")))else Q)),matched_notional_usd=ZD((d.pending_entry_intents.get(g)or{}).get("matched_notional_usd")or.0),volume_24h_usd=(X if e=="B2_BARRIER_NO_LOCK"else N),fifo_rank1=(True if(cC or(ZI(candidate_box.get("_ample_idle_cash_hold"))and e!=Sx))else None))
+        aw=cP(aD);cC=ZI(not u and not J and Z1(d,"_test_maker_keep_sec",None)is None and(aw is None or ZD(aw)<=q+1e-6)and M is None);_,bt,_=ao(e,uws_ok=ZI(d_ is not None and d_.is_healthy()),exp_ts=K,now_ts=time.time(),created_mono=a4,now_mono=time.monotonic(),deadline_mono=bt,posted_px=q,cur_best_bid=(q if cC else aw),buried_since_mono=M,rcfg=n,first_post_elapsed_s=gl,has_active_asks=(Q if e=="B2_BARRIER_NO_LOCK"else(True if(cC or ZI(candidate_box.get("_ample_idle_cash_hold")))else Q)),matched_notional_usd=ZD((d.pending_entry_intents.get(g)or{}).get("matched_notional_usd")or.0),volume_24h_usd=(X if e=="B2_BARRIER_NO_LOCK"else N),fifo_rank1=(True if(cC or(ZI(candidate_box.get("_ample_idle_cash_hold"))and e!=Sy))else None))
       hL=1.5 if(T>0 and cF==a4 and(bt-a4)>=60.)else 15.
       if Z2(d.executor,"get_order_fill_summary")and(time.monotonic()-cF)>=hL:
        cF=time.monotonic()
@@ -4645,11 +4715,11 @@ class PolymarketLiveHarvester:
         if gp.get("terminal"):
          if(bt-time.monotonic())>5.:candidate_box["_clob_early_terminal_detected"]=True
          break
-        cX=ZI(not u and not J and Z1(d,"_test_maker_keep_sec",None)is None and(aw is None or ZD(aw)<=q+1e-6)and M is None);_,bt,_=ao(e,uws_ok=ZI(d_ is not None and d_.is_healthy()),exp_ts=K,now_ts=time.time(),created_mono=a4,now_mono=time.monotonic(),deadline_mono=bt,posted_px=q,cur_best_bid=(q if cX else aw),buried_since_mono=M,rcfg=n,first_post_elapsed_s=gl,has_active_asks=(Q if e=="B2_BARRIER_NO_LOCK"else(True if(cX or ZI(candidate_box.get("_ample_idle_cash_hold")))else Q)),matched_notional_usd=ZD((d.pending_entry_intents.get(g)or{}).get("matched_notional_usd")or.0),volume_24h_usd=(X if e=="B2_BARRIER_NO_LOCK"else N),fifo_rank1=(True if(cX or(ZI(candidate_box.get("_ample_idle_cash_hold"))and e!=Sx))else None))
+        cX=ZI(not u and not J and Z1(d,"_test_maker_keep_sec",None)is None and(aw is None or ZD(aw)<=q+1e-6)and M is None);_,bt,_=ao(e,uws_ok=ZI(d_ is not None and d_.is_healthy()),exp_ts=K,now_ts=time.time(),created_mono=a4,now_mono=time.monotonic(),deadline_mono=bt,posted_px=q,cur_best_bid=(q if cX else aw),buried_since_mono=M,rcfg=n,first_post_elapsed_s=gl,has_active_asks=(Q if e=="B2_BARRIER_NO_LOCK"else(True if(cX or ZI(candidate_box.get("_ample_idle_cash_hold")))else Q)),matched_notional_usd=ZD((d.pending_entry_intents.get(g)or{}).get("matched_notional_usd")or.0),volume_24h_usd=(X if e=="B2_BARRIER_NO_LOCK"else N),fifo_rank1=(True if(cX or(ZI(candidate_box.get("_ample_idle_cash_hold"))and e!=Sy))else None))
     except BaseException as ik:logger.warning(f"[BOND1 MONITOR INTERRUPTED] {Y}: {ik}; reconciling/canceling {af} before releasing intent.")
     if S is not None and not S.done():S.cancel();await asyncio.gather(S,return_exceptions=True);S=None
     dk,bJ,aC,dl=await d._reconcile_maker_entry_fill(af,l,fg,W,q,ax);fV=ZE(ZD((bJ or{}).get("cash")or(ZV(.0,aC)*dl)),4)if aC>=.01 else.0
-    if not d.dry_run and(aC>=.01 or not ZI((dk or{}).get("is_canceled"))):m[g]={Sd:g,S6:B,SM:ca,"inflight_key":aA,"event_group_key":bi or(f"MKT:{B}"if B else""),Q9:candidate_box.get(Q9),"title":ZS(candidate_box.get("title")or candidate_box.get(Sn)or O or B),"direction":ZS(candidate_box.get("leg_a_side")or candidate_box.get("direction")or"YES"),Sn:candidate_box.get(Sn),"asset":O,Ss:K,S7:fV if fV>.0 else ZE(W*q,4),SU:True}
+    if not d.dry_run and(aC>=.01 or not ZI((dk or{}).get("is_canceled"))):m[g]={Se:g,S5:B,SM:ca,"inflight_key":aA,"event_group_key":bi or(f"MKT:{B}"if B else""),QB:candidate_box.get(QB),"title":ZS(candidate_box.get("title")or candidate_box.get(So)or O or B),"direction":ZS(candidate_box.get("leg_a_side")or candidate_box.get("direction")or"YES"),So:candidate_box.get(So),"asset":O,St:K,S7:fV if fV>.0 else ZE(W*q,4),SV:True}
     cY=bj(d.pending_entry_intents,g,fV)
     if not d.dry_run:await asyncio.to_thread(d.save_state)
     hV=ZS((dk or{}).get("outcome")or"");cj=ZI((dk or{}).get("is_canceled"))
@@ -4659,14 +4729,14 @@ class PolymarketLiveHarvester:
     if not cj and hV!="FILLED"and(bJ is None or not bJ.get("terminal"))and aC<.01:
      iA=Y if Y not in d.active_positions else f"{Y}_{ZT(time.time()*1000)%10000}";iy=ZE(W*q,4);c7=Z1(d,Q1,None)or d._GLOBAL_STATE_SAVE_LOCK
      with c7:
-      b9=d._make_single_leg_lock_pos(iA,Q5,e,O,"maker_lock_1leg",B,ca,l,bM,ZI(eE),W,iy,.0,.0,1.,"maker_post_only_0pct",K,time.time(),ax,af,True,unk=True,sub_ts=bR);b9["dedupe_key"],b9["pair_dedupe_key"],b9["event_group_key"]=s,ai,bi
-      if candidate_box.get(Q9):b9[Q9]=ZS(candidate_box.get(Q9))
-      if candidate_box.get(Sn):b9[Sn]=ZS(candidate_box.get(Sn))[:64]
-      if candidate_box.get(Sj):b9[Sj]=ZS(candidate_box.get(Sj)).strip().upper()
-      if candidate_box.get(Qf)not in(None,"",0,.0):b9[Qf]=ZD(candidate_box.get(Qf))
+      b9=d._make_single_leg_lock_pos(iA,Q8,e,O,"maker_lock_1leg",B,ca,l,bM,ZI(eE),W,iy,.0,.0,1.,"maker_post_only_0pct",K,time.time(),ax,af,True,unk=True,sub_ts=bR);b9["dedupe_key"],b9["pair_dedupe_key"],b9["event_group_key"]=s,ai,bi
+      if candidate_box.get(QB):b9[QB]=ZS(candidate_box.get(QB))
+      if candidate_box.get(So):b9[So]=ZS(candidate_box.get(So))[:64]
+      if candidate_box.get(Sk):b9[Sk]=ZS(candidate_box.get(Sk)).strip().upper()
+      if candidate_box.get(Qh)not in(None,"",0,.0):b9[Qh]=ZD(candidate_box.get(Qh))
       if h:b9["inventory_backed_completion"]=True;b9["partner_held_token_id"]=ac;b9["partner_avg_cost_ps"]=ZE(aa,4)
       d.active_positions[iA]=b9;m.pop(g,None);d._refresh_global_halt()
-     await asyncio.to_thread(d.save_state);return{S1:False,"reason":"BOND1_CANCEL_OUTCOME_UNKNOWN"}
+     await asyncio.to_thread(d.save_state);return{S2:False,"reason":"BOND1_CANCEL_OUTCOME_UNKNOWN"}
     if aC<.01:
      m.pop(g,None);d._clear_sll_event_poll_cooldowns(candidate_box,market_id=B,event_key=bi);e8=d.__dict__.get("_v7_budget_shedder")
      if e8 is not None:e8.notify_capital_freed(clear_slot_caps=True)
@@ -4687,15 +4757,15 @@ class PolymarketLiveHarvester:
        if not J:b.pop("_dead_book_max_hold_sec",None);b.pop("_explicit_dead_book_hold",None)
        c=ZT(candidate_box.get("_max_outbid_repegs")or 0);iP=(c if(c>0 and(candidate_box.get("_fast_stalk_detected")or candidate_box.get("_stalk_capped_active")))else ZV(ZT(am),c));from src.polymarket_research.riskless_protocol_v2_expansion import _has_active_coarse_01_tick_override as p;a=p(d.executor,l)
        if a:b.pop("_subcent_outbid_verified",None);b["leg_a_tick_size"]=.01
-       x=ZI(ZX(ZE(aQ*1e2)-aQ*1e2)>1e-6);v=ZI(ZX(ZE(cG*1e2)-cG*1e2)>1e-6);f=ZI((not a)and(x or v));iQ=(.999 if(not a and f and.0<(fv-k)<=3600.+1e-9)else.998);iV=d._spawn_live_maker_anchor_box_task({**b,Ss:fv,"anchor_bid_px":aQ,Ql:aQ,**({"leg_a_tick_size":(ZE(fy,4)if 1e-4<=fy<.01 else.001),"_subcent_outbid_verified":True}if f else({"leg_a_tick_size":.01,"_subcent_outbid_verified":False}if a else{"_subcent_outbid_verified":False})),**({"max_box_cost_net":ZV(ZD(candidate_box.get("max_box_cost_net")or D),ZW(iQ,aQ))}if not h else{}),**({"leg_a_max_price":D}if(h and not candidate_box.get("leg_a_max_price"))else{}),"ws_books":({l:iT,aJ:iS}if(iT and iS)else None),"ws_books_ts":k,"ts_unix":k,"_bond1_repost_count":T+1,"_max_outbid_repegs":iP,"_bond1_first_post_ts":a3,"_repeg_zero_fill":ZI(cj),"_fifo_rank1_verified":True})
+       x=ZI(ZX(ZE(aQ*1e2)-aQ*1e2)>1e-6);v=ZI(ZX(ZE(cG*1e2)-cG*1e2)>1e-6);f=ZI((not a)and(x or v));iQ=(.999 if(not a and f and.0<(fv-k)<=3600.+1e-9)else.998);iV=d._spawn_live_maker_anchor_box_task({**b,St:fv,"anchor_bid_px":aQ,Qm:aQ,**({"leg_a_tick_size":(ZE(fy,4)if 1e-4<=fy<.01 else.001),"_subcent_outbid_verified":True}if f else({"leg_a_tick_size":.01,"_subcent_outbid_verified":False}if a else{"_subcent_outbid_verified":False})),**({"max_box_cost_net":ZV(ZD(candidate_box.get("max_box_cost_net")or D),ZW(iQ,aQ))}if not h else{}),**({"leg_a_max_price":D}if(h and not candidate_box.get("leg_a_max_price"))else{}),"ws_books":({l:iT,aJ:iS}if(iT and iS)else None),"ws_books_ts":k,"ts_unix":k,"_bond1_repost_count":T+1,"_max_outbid_repegs":iP,"_bond1_first_post_ts":a3,"_repeg_zero_fill":ZI(cj),"_fifo_rank1_verified":True})
        if not iV:logger.warning(f"[BOND1 OUTBID REPEG DROPPED] {Y}: spawn returned False at ${aQ:.4f}")
-      c3=d.__dict__.setdefault("_bond1_repost_bg_tasks",set());gN=asyncio.create_task(ea());c3.add(gN);gN.add_done_callback(c3.discard);d._record_ft_candidate_funnel(candidate_box,stage=QW,reason="BOND1_OUTBID_REPEGGED",is_maker=True);return{S1:False,"reason":"BOND1_OUTBID_REPEGGED","repeg_px":aQ}
+      c3=d.__dict__.setdefault("_bond1_repost_bg_tasks",set());gN=asyncio.create_task(ea());c3.add(gN);gN.add_done_callback(c3.discard);d._record_ft_candidate_funnel(candidate_box,stage=QY,reason="BOND1_OUTBID_REPEGGED",is_maker=True);return{S2:False,"reason":"BOND1_OUTBID_REPEGGED","repeg_px":aQ}
      aF=ZI(candidate_box.pop("_clob_early_terminal_detected",False)and not V and not aH and not cx.is_set());c1=ZI(cx.is_set()and not V and not aH);cr=ZS((Z1(d,"_maker_anchor_preempt_reasons",None)or{}).pop(aA,"")or"")
      if aH:a9=c0 or f"outbid_buried_{eZ:.0f}s"
      elif aF and not cr:a9="clob_postonly_early_terminal_requote"
      else:a9=cr
      dY="BOND1_MAKER_ADVERSE_CANCELLED"if V else("BOND1_MAKER_OUTBID_RELEASED"if aH else("BOND1_MAKER_PREEMPTED"if c1 else("BOND1_MAKER_POSTONLY_REQUOTE"if aF else"BOND1_MAKER_EXPIRED_UNFILLED")))
-     if _emit_shock_attempt is not None:_emit_shock_attempt({"dry_run":d.dry_run,"asset":O or"BOND1","horizon":"box","side":bM,S6:B,"title":ZS(candidate_box.get("title")or Y),"sleeve":e,"path_type":"MAKER_BOX","target_px":q,S7:ZE(W*q,2),"http_ms":cH,"ttl_ms":ZE((time.monotonic()-a4)*1e3,1),"stage_outcome":dY,"gate_detail":a9})
+     if _emit_shock_attempt is not None:_emit_shock_attempt({"dry_run":d.dry_run,"asset":O or"BOND1","horizon":"box","side":bM,S5:B,"title":ZS(candidate_box.get("title")or Y),"sleeve":e,"path_type":"MAKER_BOX","target_px":q,S7:ZE(W*q,2),"http_ms":cH,"ttl_ms":ZE((time.monotonic()-a4)*1e3,1),"stage_outcome":dY,"gate_detail":a9})
      iu,_=bu(e,K,time.time(),150.,first_post_ts=a3,uws_ok=ZI(d_ is not None and d_.is_healthy()),rcfg=n);a7=False
      if aF and not c1 and A is not None and not d.dry_run:
       hv=A.get_l1_bbo(l,max_age_sec=5.)if Z2(A,"get_l1_bbo")else None
@@ -4716,47 +4786,47 @@ class PolymarketLiveHarvester:
         except Z5:pass
        await asyncio.sleep(em);b=time.time();f,c=bu(e,K,b,120.,first_post_ts=a3,uws_ok=ZI(d_ is not None and d_.is_healthy()),rcfg=n)
        if(not f or Z1(d,"_shutdown_requested",False)or d._is_d1_box_halted()or cc(d,s,ai,[B],b)):return
-       a={**candidate_box,Ss:c,"ts_unix":b,"_bond1_repost_count":T+1,"_bond1_first_post_ts":a3}
+       a={**candidate_box,St:c,"ts_unix":b,"_bond1_repost_count":T+1,"_bond1_first_post_ts":a3}
        if aF:a.pop("ws_books",None);a.pop("ws_books_ts",None)
        d._spawn_live_maker_anchor_box_task(a)
       c3=d.__dict__.setdefault("_bond1_repost_bg_tasks",set());gN=asyncio.create_task(dn());c3.add(gN);gN.add_done_callback(c3.discard)
      else:
-      eC=time.time();fZ=gP(d,s,aH,V,u,T,eC,market_id=B,buried_reason=c0,ask_depth_usd=(_live_ask_u_wc if"_live_ask_u_wc"in locals()else aI),volume_24h_usd=(X if e in{Sx,QO}else N),sleeve_src=e,expired_unfilled=(dY=="BOND1_MAKER_EXPIRED_UNFILLED"),preempt_reason=a9);w[s]=eC+fZ
+      eC=time.time();fZ=gP(d,s,aH,V,u,T,eC,market_id=B,buried_reason=c0,ask_depth_usd=(_live_ask_u_wc if"_live_ask_u_wc"in locals()else aI),volume_24h_usd=(X if e in{Sy,QP}else N),sleeve_src=e,expired_unfilled=(dY=="BOND1_MAKER_EXPIRED_UNFILLED"),preempt_reason=a9);w[s]=eC+fZ
       if ab:aW(d,w,ab,eC+fZ,cap_px=None,now_ts=eC)
       if ZU(w)>2048:
        for c8 in[k for k,v in ZG(w.items())if ZD(v or.0)<=eC]:w.pop(c8,None)
        if ZU(w)>2048:
         for c8,_ in ZB(w.items(),key=lambda kv:ZD(kv[1]or.0))[:ZU(w)-1536]:w.pop(c8,None)
-     d._record_ft_candidate_funnel(candidate_box,stage=QW,reason=dY,is_maker=True);return{S1:False,"reason":dY}
+     d._record_ft_candidate_funnel(candidate_box,stage=QY,reason=dY,is_maker=True);return{S2:False,"reason":dY}
    hX=ZE(aC,4);gO=ZE(ZD((bJ or{}).get("cash")or(hX*dl)),4)
-   if _emit_shock_attempt is not None:_emit_shock_attempt({"dry_run":d.dry_run,"asset":O or"BOND1","horizon":"box","side":bM,S6:B,"title":ZS(candidate_box.get("title")or Y),"sleeve":e,"path_type":"MAKER_BOX","target_px":q,"fill_px":dl,S7:gO,"http_ms":cH,"stage_outcome":"FILLED_BOX"})
-   h9=ZE(ZD((bJ or{}).get("fee")or.0),4);hy=ZE((gO+h9)/ZV(hX,.01),5);hB=ZI(h or candidate_box.get(Qk,True)or dl>=.982);cv=ZG((bJ or{}).get("fills")or[])
+   if _emit_shock_attempt is not None:_emit_shock_attempt({"dry_run":d.dry_run,"asset":O or"BOND1","horizon":"box","side":bM,S5:B,"title":ZS(candidate_box.get("title")or Y),"sleeve":e,"path_type":"MAKER_BOX","target_px":q,"fill_px":dl,S7:gO,"http_ms":cH,"stage_outcome":"FILLED_BOX"})
+   h9=ZE(ZD((bJ or{}).get("fee")or.0),4);hy=ZE((gO+h9)/ZV(hX,.01),5);hB=ZI(h or candidate_box.get(Ql,True)or dl>=.982);cv=ZG((bJ or{}).get("fills")or[])
    if not cv and not d.dry_run and Z2(d.executor,"get_account_fills"):
     try:cv=ZG((await asyncio.to_thread(d.executor.get_account_fills,l,ZV(.0,bR-60.),"BUY",af))or[])
     except Z5:cv=[]
-   h_=ZG(ZF.fromkeys([ZS(x)for x in((bJ or{}).get(Qq)or(ay or{}).get("tradeIDs")or[])if x]+[ZS(f.get(Sd)or f.get("id"))for f in cv if Z0(f,ZF)and(f.get(Sd)or f.get("id"))]));ij=ZG(ZF.fromkeys([ZS(x)for x in((bJ or{}).get(Sq)or(ay or{}).get("transactionsHashes")or[])if x]+[ZS(f.get(Qb))for f in cv if Z0(f,ZF)and f.get(Qb)]));fE=time.time();fl={ZS(c.get(Sd)or"")for c in(d.closed_positions or[])[-500:]if Z0(c,ZF)};iB=Y if(Y not in d.active_positions and Y not in fl)else f"{Y}_{ZT(fE*1000)%100000}";c7=Z1(d,Q1,None)or d._GLOBAL_STATE_SAVE_LOCK
+   h_=ZG(ZF.fromkeys([ZS(x)for x in((bJ or{}).get(Qq)or(ay or{}).get("tradeIDs")or[])if x]+[ZS(f.get(Se)or f.get("id"))for f in cv if Z0(f,ZF)and(f.get(Se)or f.get("id"))]));ij=ZG(ZF.fromkeys([ZS(x)for x in((bJ or{}).get(Sr)or(ay or{}).get("transactionsHashes")or[])if x]+[ZS(f.get(Qc))for f in cv if Z0(f,ZF)and f.get(Qc)]));fE=time.time();fl={ZS(c.get(Se)or"")for c in(d.closed_positions or[])[-500:]if Z0(c,ZF)};iB=Y if(Y not in d.active_positions and Y not in fl)else f"{Y}_{ZT(fE*1000)%100000}";c7=Z1(d,Q1,None)or d._GLOBAL_STATE_SAVE_LOCK
    with c7:
     for c6 in(s,ai):
      if c6:w.pop(c6,None);d._record_seen_d1_box_key(c6)
     if ab:bP(d,w,ab)
-    aV=d._make_single_leg_lock_pos(iB,Q5,e,O,"maker_lock_1leg",B,ca,l,bM,ZI(eE),hX,gO,h9,.0,1.,"maker_post_only_0pct",K,fE,ax,af,hB,unk=False);aV[Qq],aV[Sq]=h_,ij;aV["dedupe_key"],aV["pair_dedupe_key"],aV["event_group_key"]=s,ai,bi
-    if candidate_box.get(Q9):aV[Q9]=ZS(candidate_box.get(Q9))
-    if candidate_box.get(Sn):aV[Sn]=ZS(candidate_box.get(Sn))[:64]
-    if candidate_box.get(Sj):aV[Sj]=ZS(candidate_box.get(Sj)).strip().upper()
-    if candidate_box.get(Qf)not in(None,"",0,.0):aV[Qf]=ZD(candidate_box.get(Qf))
+    aV=d._make_single_leg_lock_pos(iB,Q8,e,O,"maker_lock_1leg",B,ca,l,bM,ZI(eE),hX,gO,h9,.0,1.,"maker_post_only_0pct",K,fE,ax,af,hB,unk=False);aV[Qq],aV[Sr]=h_,ij;aV["dedupe_key"],aV["pair_dedupe_key"],aV["event_group_key"]=s,ai,bi
+    if candidate_box.get(QB):aV[QB]=ZS(candidate_box.get(QB))
+    if candidate_box.get(So):aV[So]=ZS(candidate_box.get(So))[:64]
+    if candidate_box.get(Sk):aV[Sk]=ZS(candidate_box.get(Sk)).strip().upper()
+    if candidate_box.get(Qh)not in(None,"",0,.0):aV[Qh]=ZD(candidate_box.get(Qh))
     aV.update(d3(candidate_box))
     if h:aV["inventory_backed_completion"]=True;aV["partner_held_token_id"]=ac;aV["partner_avg_cost_ps"]=ZE(aa,4)
-    d._record_ft_candidate_funnel(candidate_box,stage="MAKER_FILLED",executed=True,maker_filled=True,is_maker=True);(d.__dict__.get(Qe)or{}).pop(l,None);d.active_positions[iB]=aV;m.pop(g,None);fi(d,cY,gO+h9,time.time());d.executor.invalidate_collateral_cache();d._pending_collateral_refresh=True;logger.info(f"✓ [SINGLE-LEG MAKER LOCK FILLED] {iB} ({e}) | {hX:.2f} sh @ ${hy:.4f} (0% Maker fee, hold_to_maturity={hB})")
+    d._record_ft_candidate_funnel(candidate_box,stage="MAKER_FILLED",executed=True,maker_filled=True,is_maker=True);(d.__dict__.get(Qf)or{}).pop(l,None);d.active_positions[iB]=aV;m.pop(g,None);fi(d,cY,gO+h9,time.time());d.executor.invalidate_collateral_cache();d._pending_collateral_refresh=True;logger.info(f"✓ [SINGLE-LEG MAKER LOCK FILLED] {iB} ({e}) | {hX:.2f} sh @ ${hy:.4f} (0% Maker fee, hold_to_maturity={hB})")
    await d.save_state_async()
    if not d.dry_run and _stage_b_emit_funnel is not None:
     try:
      if _STAGE_B_DECAY_TRACKER is not None:
       _STAGE_B_DECAY_TRACKER.mark_our_fill_or_cancel(Y)
       if s:_STAGE_B_DECAY_TRACKER.mark_our_fill_or_cancel(s)
-     _stage_b_emit_funnel("COMPLETE_BASKET_LOCKED",sleeve=e,candidate_key=Y,box_type=Q5,asset=ZS(O or""),net_edge_bps=ZE(ZV(.0,1.-hy)*1e4,2),est_profit_usd=ZE(ZV(.0,1.-hy)*hX,4),notional_usd=gO)
+     _stage_b_emit_funnel("COMPLETE_BASKET_LOCKED",sleeve=e,candidate_key=Y,box_type=Q8,asset=ZS(O or""),net_edge_bps=ZE(ZV(.0,1.-hy)*1e4,2),est_profit_usd=ZE(ZV(.0,1.-hy)*hX,4),notional_usd=gO)
     except Z5:pass
    if not d.dry_run and hB:bw(d,iB)
-   return{S1:True,"result":bJ or ay,"leg_trade_ids":[]if hB else[iB]}
+   return{S2:True,"result":bJ or ay,"leg_trade_ids":[]if hB else[iB]}
   finally:
    if S is not None and not S.done():S.cancel();await asyncio.gather(S,return_exceptions=True)
    (d.__dict__.get("_sll_ws_book_events")or{}).pop(g,None);aM.pop(g,None);av.pop(g,None);ae.pop(g,None);ar.pop(g,None);ah.pop(g,None);m.pop(g,None);d._clear_sll_event_poll_cooldowns(candidate_box,market_id=B,event_key=bi)
@@ -4805,7 +4875,7 @@ class PolymarketLiveHarvester:
   if not ZI(g(a).get("enable_v8_lp_2a_cover_floor_complete_set",False)):a._v8_lp2a_ws_cand_cache=None;a._v8_lp2a_ws_lkg_tokens=None;return[]
   l=ZD(time.time()if now_ts is None else now_ts);s=Z1(a,"_lp2a_ws_candidates_path",None)or Z1(a,"lp_2a_candidates_path",None)
   if s is None:
-   if Z1(a,QT,None)is None:return[]
+   if Z1(a,QU,None)is None:return[]
    k=DATA_DIR/"v8_lp_cover_floor_candidates.json"
   else:k=Path(s)
   n=Z1(a,"_v8_lp2a_ws_cand_cache",None);i=Z1(a,"_v8_lp2a_ws_lkg_tokens",None)
@@ -4821,12 +4891,12 @@ class PolymarketLiveHarvester:
    return[]
   d=[]
   try:
-   u=_json_loads(k.read_bytes());r=u.get("candidates")if Z0(u,ZF)else(u if Z0(u,ZG)else[]);F=Z1(a,QT,None);m=Z1(a,SW,None)
+   u=_json_loads(k.read_bytes());r=u.get("candidates")if Z0(u,ZF)else(u if Z0(u,ZG)else[]);F=Z1(a,QU,None);m=Z1(a,SX,None)
    if Z0(r,ZG):
     for b in r:
      if not Z0(b,ZF):continue
-     E=ZS(b.get(S6)or"").strip()
-     if E in{"6707502","6707503"}or ZS(b.get(Sr)or"").strip().lower()=="disputed":continue
+     E=ZS(b.get(S5)or"").strip()
+     if E in{"6707502","6707503"}or ZS(b.get(Ss)or"").strip().lower()=="disputed":continue
      C=ZS(b.get("yes_token_id")or"").strip();B=ZS(b.get("no_token_id")or"").strip()
      if C:d.append(C)
      if B:d.append(B)
@@ -4854,7 +4924,7 @@ class PolymarketLiveHarvester:
   return[]
  def _record_candidate_ws_and_prewarm(C,cand,now_ts):
   if not Z0(cand,ZF):return[]
-  y=ZS(cand.get(QP)or cand.get(S6)or"").strip();t=ZS(cand.get("leg_b_market_id")or"").strip()
+  y=ZS(cand.get(QQ)or cand.get(S5)or"").strip();t=ZS(cand.get("leg_b_market_id")or"").strip()
   if y in{"6707502","6707503"}or t in{"6707502","6707503"}:return[]
   c=[]
   for J in("leg_a_token_id","leg_b_token_id","leg_a_opp_token_id","leg_b_opp_token_id","yes_token_id","no_token_id"):
@@ -4875,7 +4945,7 @@ class PolymarketLiveHarvester:
    s=[k for k,v in a.items()if ZD(v or.0)<=now_ts]
    for k in s:a.pop(k,None)
    while ZU(a)>256:a.pop(next(iter(a)),None)
-  b=Z1(C,SW,None)
+  b=Z1(C,SX,None)
   if b is not None and Z2(b,"subscribe_tokens_immediate"):
    try:b.subscribe_tokens_immediate(c)
    except Z5:pass
@@ -4889,7 +4959,7 @@ class PolymarketLiveHarvester:
      if x<=.0 or(now_ts-x)<=4.5:
       try:b.seed_book(ZS(G),ZF(B),max_existing_age_sec=4.5)
       except Z5:pass
-  H=Z1(C,QT,None)
+  H=Z1(C,QU,None)
   if H is not None and Z2(H,"prewarm_token_market_cache"):
    q=ZI(cand.get("is_zero_fee",False));l=cand.get("fee_rate_bps")
    for g in("leg_a_","leg_b_"):
@@ -4912,7 +4982,7 @@ class PolymarketLiveHarvester:
     except Z5:pass
   return ZG(ZF.fromkeys(c))
  async def _async_bootstrap_uncached_candidate_books(i,token_ids,now_ts=None):
-  n=Z1(i,QT,None);a=Z1(i,SW,None)
+  n=Z1(i,QU,None);a=Z1(i,SX,None)
   if(i.dry_run or n is None or not inspect.iscoroutinefunction(Z1(n,Qp,None))):return 0
   h=ZD(time.time()if now_ts is None else now_ts);d=i.__dict__.setdefault("_ws_bootstrap_cd",{})
   if ZU(d)>1024:
@@ -4946,14 +5016,14 @@ class PolymarketLiveHarvester:
   return f
  def _maybe_kick_v8_lp2a_fast_refresh(c,now_f):
   from src.polymarket_research.riskless_protocol_v2_expansion import compute_reconciled_concentration_nav_usd as b,get_v8_riskless_boxes_config as g
-  if c.dry_run or Z1(c,QT,None)is None:return False
+  if c.dry_run or Z1(c,QU,None)is None:return False
   if type(c.executor).__name__!="PolymarketLiveExecutor":return False
   a=g(c)
   if not ZI(a.get("enable_v8_lp_2a_cover_floor_complete_set",False)):return False
   h=ZV(30.,ZD(a.get("v8_lp_2a_fast_refresh_interval_sec",90.)or 90.));n=ZD(Z1(c,"_lp2a_fast_refresh_last_ts",.0)or.0)
   if ZI(Z1(c,"_lp2a_fast_refresh_inflight",False))or(now_f-n)<h:return False
   c._lp2a_fast_refresh_inflight=True;c._lp2a_fast_refresh_last_ts=now_f;f=b(c,now_ts=now_f)
-  if f<=.0:f=ZD(Z1(c,S5,250.)or 250.)
+  if f<=.0:f=ZD(Z1(c,S6,250.)or 250.)
   m=ZD(a.get("v8_lp_2a_max_tte_days",14.)or 14.);l=ZI(a.get("v8_lp_2a_allow_managed_loss_quoter",True));o=ZD(a.get("v8_lp_2a_managed_min_floor_per_share",-.015)or-.015);i=ZI(a.get("v8_lp_2a_strict_calm_mode",False));k=ZD(a.get("v8_lp_2a_min_entry_midpoint",.1)or.1);j=ZD(a.get("v8_lp_2a_max_entry_midpoint",.9)or.9);d=ZI(a.get("v8_lp_2a_enable_domain_a_jump_filter",False));p=Path(Z1(c,"_v8_lp_2a_candidates_path",DATA_DIR/"v8_lp_cover_floor_candidates.json"))
   def e():
    try:from src.polymarket_research.full_throttle_pipeline import refresh_v8_lp_cover_floor_candidates_fast as q;r=q(out_path=p,reconciled_nav_usd=f,max_tte_days=m,allow_managed_faml=l,managed_min_floor_per_share=o,strict_calm_mode=i,min_entry_midpoint=k,max_entry_midpoint=j,block_domain_a_jump_markets=d);s=ZT(r.get("candidate_count",r.get("exported_count",0))or 0)if Z0(r,ZF)else 0;logger.info(f"[V11 LP 2A FAST REFRESH] Refreshed {s} candidate pools (nav=${f:.2f})")
@@ -4961,7 +5031,7 @@ class PolymarketLiveHarvester:
    finally:c._lp2a_fast_refresh_inflight=False
   threading.Thread(target=e,name="dominus-lp2a-fast-refresh",daemon=True).start();return True
  def _sync_official_lp_rewards_once(p,now_f,*,ledger_path=None):
-  u=Z1(p,QT,None);s=Z1(u,"client",None)if u is not None else None;t=Z1(s,"get_total_earnings_for_user_for_day",None)
+  u=Z1(p,QU,None);s=Z1(u,"client",None)if u is not None else None;t=Z1(s,"get_total_earnings_for_user_for_day",None)
   if not Z4(t):return None
   def a(raw_val):
    if Z0(raw_val,(ZT,ZD))and not Z0(raw_val,ZI):return ZV(.0,ZD(raw_val))
@@ -4990,7 +5060,7 @@ class PolymarketLiveHarvester:
   except Z5:pass
   p.official_lp_rewards_today_usd=i["today_usd"];p.official_lp_rewards_yesterday_usd=i["yesterday_usd"];p.official_lp_rewards_updated_utc=m;return i
  def _maybe_kick_official_lp_rewards_sync(a,now_f):
-  if a.dry_run or Z1(a,QT,None)is None:return False
+  if a.dry_run or Z1(a,QU,None)is None:return False
   if type(a.executor).__name__!="PolymarketLiveExecutor":return False
   if not Z4(Z1(Z1(a.executor,"client",None),"get_total_earnings_for_user_for_day",None)):return False
   c=ZD(Z1(a,"_lp_rewards_sync_last_ts",.0)or.0)
@@ -5005,7 +5075,7 @@ class PolymarketLiveHarvester:
   threading.Thread(target=b,name="dominus-lp-rewards-sync",daemon=True).start();return True
  def _step_v8_lp_2b_and_2a_supervision(g,now_ts=None):from src.polymarket_research.domain_b_rebate_maker_live import(step_v13_domain_b_rebate_maker_orchestrator as a);from src.polymarket_research.graduated_tournament_live_executor import(step_v14_graduated_tournament_orchestrator as b);from src.polymarket_research.riskless_protocol_v2_expansion import(manage_v8_lp_2b_post_clinch_tail_lock as d,step_v8_lp_2a_cover_floor_orchestrator as c,step_v11_mode_4b_maker_fok_canary as e);f=ZD(time.time()if now_ts is None else now_ts);g._maybe_kick_v8_lp2a_fast_refresh(f);g._maybe_kick_official_lp_rewards_sync(f);i=d(g,now_ts=f);h=c(g,now_ts=f);j=e(g,now_ts=f);k=a(g,now_ts=f);l=b(g,now_ts=f);return{"lp_2b":i,"lp_2a":h,"mode_4b":j,"domain_b":k,"graduated_tournament":l}
  def _peek_ws_l1_bbo_fast(self,tok):
-  a=Z1(self,SW,None)
+  a=Z1(self,SX,None)
   if a is None or not tok:return None
   b=Z1(a,"_l1_bbo",None)
   if Z0(b,ZF):return b.get(tok)
@@ -5031,7 +5101,7 @@ class PolymarketLiveHarvester:
   D=Z1(a,"_active_recycle_tok_map",None)
   if D is not None:
    if tok in D:return True
-  elif Z1(a,SH,None):return True
+  elif Z1(a,SG,None):return True
   if _STAGE_B_DECAY_TRACKER is not None and tok in Z1(_STAGE_B_DECAY_TRACKER,"_by_token",()):return True
   if tok in(Z1(a,"_lp2a_ws_watch_tok_set",None)or()):return True
   if tok in(Z1(a,"_two_leg_box_ws_by_tok",None)or()):return True
@@ -5039,7 +5109,7 @@ class PolymarketLiveHarvester:
   if k and tok in k:
    z=GLOBAL_GOVERNANCE_MANAGER.snapshot.get(SE,{});e={ZS(x).strip().upper()for x in(z.get("paused_riskless_sleeves")or())}
    if"D1_SAME_ORACLE_DOMINANCE_BOX"not in e or"D1_4H_DOMINANCE_BOX"not in e:return True
-  j=Z1(a,Qe,None)
+  j=Z1(a,Qf,None)
   if j and tok in j:
    r=a._peek_ws_l1_bbo_fast(tok)
    if r is None or(.0<ZD(r[2])<=.9985):return True
@@ -5074,10 +5144,10 @@ class PolymarketLiveHarvester:
      if((i>.0 and c>.0 and(i+c)<=m)or(d>.0 and h>.0 and(d+h)<=m)or(d>.0 and c>.0 and(d+c)<=m)):return True
   return False
  def _desired_market_ws_tokens(e,now_ts=None):
-  from src.polymarket_research.riskless_protocol_v2_expansion import desired_market_ws_tokens_impl as c;i=ZD(time.time()if now_ts is None else now_ts);f=ZG(c(e,now_ts=i));h=e._load_v8_lp2a_ws_candidate_tokens(i);d=e._load_r0_ws_top30_watchlist_tokens(i);o=Z1(e,"_recent_candidate_ws_tokens",None)or{};g=[ZS(k)for k,x in ZG(o.items())if k and ZD(x or.0)>i];j=Z1(e,"_d1_ws_pairs",None)or{};b=[ZS(t)for x in ZG(j.values())if Z0(x,ZF)and ZD(x.get(Ss)or.0)>i+12. for t in(x.get("tok_a"),x.get("tok_b"),x.get("opp_a"),x.get("opp_b"))if t]
+  from src.polymarket_research.riskless_protocol_v2_expansion import desired_market_ws_tokens_impl as c;i=ZD(time.time()if now_ts is None else now_ts);f=ZG(c(e,now_ts=i));h=e._load_v8_lp2a_ws_candidate_tokens(i);d=e._load_r0_ws_top30_watchlist_tokens(i);o=Z1(e,"_recent_candidate_ws_tokens",None)or{};g=[ZS(k)for k,x in ZG(o.items())if k and ZD(x or.0)>i];j=Z1(e,"_d1_ws_pairs",None)or{};b=[ZS(t)for x in ZG(j.values())if Z0(x,ZF)and ZD(x.get(St)or.0)>i+12. for t in(x.get("tok_a"),x.get("tok_b"),x.get("opp_a"),x.get("opp_b"))if t]
   if not h and not d and not g and not b:return f
-  n=Z1(e,SW,None);m=ZV(1,ZW(8,ZT(Z1(n,"num_shards",1)or 1)));l=ZT(Z1(n,"max_tokens",490)or 490)if m>1 else 490;a=[]
-  for p in(Z1(e,SH,None)or{}).values():
+  n=Z1(e,SX,None);m=ZV(1,ZW(8,ZT(Z1(n,"num_shards",1)or 1)));l=ZT(Z1(n,"max_tokens",490)or 490)if m>1 else 490;a=[]
+  for p in(Z1(e,SG,None)or{}).values():
    if Z0(p,ZF):
     for v in(S9,"yes_token_id","no_token_id"):
      s=ZS(p.get(v)or"").strip()
@@ -5109,7 +5179,7 @@ class PolymarketLiveHarvester:
      az=aW.rfind(b"\n")+1
      if az:a._last_d1_cand_offset+=az;y.extend(aW[:az].decode("utf-8",errors="ignore").splitlines())
   if not y:
-   if not a.dry_run and Z1(a,SW,None)is not None and(now_ts-ZD(Z1(a,"_last_ws_desired_sync_ts",.0)or.0))>=30.:
+   if not a.dry_run and Z1(a,SX,None)is not None and(now_ts-ZD(Z1(a,"_last_ws_desired_sync_ts",.0)or.0))>=30.:
     a._last_ws_desired_sync_ts=now_ts
     try:
      aH=ZU(Z1(a._pos_market_ws,"_token_to_shard",None)or{});a._pos_market_ws.set_desired_tokens(a._desired_market_ws_tokens(now_ts))
@@ -5122,7 +5192,7 @@ class PolymarketLiveHarvester:
    try:
     d=_json_loads(aP);g=f"{d.get('dedupe_key')or d.get('box_id')}:{d.get('ts_unix')}"
     if g in aJ:continue
-    C=ZS(d.get(SG)or"").strip().upper();M=ZS(d.get(QP)or d.get(S6)or"").strip()
+    C=ZS(d.get(SH)or"").strip().upper();M=ZS(d.get(QQ)or d.get(S5)or"").strip()
     if M and M not in{"6707502","6707503"}:
      af=d.get("daily_pool_usd",d.get("rewards_daily_rate",d.get("rewards_daily_rate_usd")));ae=d.get("holding_rewards_enabled");L=d.get("rewards_min_size");K=d.get("rewards_max_spread_cents",d.get("rewards_max_spread"));aK=d.get("leg_a_opp_token_id")or d.get("opp_token_id")
      if af is not None or ae is not None or L is not None or K is not None:
@@ -5144,17 +5214,17 @@ class PolymarketLiveHarvester:
      a._ws_prewarm_regs_total=ZT(Z1(a,"_ws_prewarm_regs_total",0)or 0)+1;continue
     if C=="CLINCH_WATCHLIST_REG":a._record_seen_d1_emit_id(g);a._record_ft_candidate_funnel(d,stage="CLINCH_WATCHLIST");u.extend(a._record_candidate_ws_and_prewarm(d,now_ts));a._index_clinched_ws_cand(d,now_ts);p=True;continue
     H=a._record_candidate_ws_and_prewarm(d,now_ts);a._record_ft_candidate_funnel(d,stage="RECEIVED")
-    if C in(SX,SO,"EXACT_EQUIVALENCE"):a._register_c1_ws_pair(d,now_ts=now_ts)
+    if C in(SZ,SO,"EXACT_EQUIVALENCE"):a._register_c1_ws_pair(d,now_ts=now_ts)
     if not a.dry_run and _stage_b_reg_decay_watch is not None:
      try:_stage_b_reg_decay_watch(d,emit_funnel=False,tracker=_STAGE_B_DECAY_TRACKER)
      except Z5:pass
     if C=="SINGLE_LEG_MAKER_LOCK"and ZD(d.get("p_model")or.0)>=.998:a._index_clinched_ws_cand(d,now_ts)
-    if C in{"DOMINANCE_MAKER_ANCHOR","ZERO_FEE_MAKER_ANCHOR",Q5}:u.extend(H);o.append((g,d))
+    if C in{"DOMINANCE_MAKER_ANCHOR","ZERO_FEE_MAKER_ANCHOR",Q8}:u.extend(H);o.append((g,d))
     else:t.extend(H);f.append((g,d))
    except Z5 as aL:logger.error(f"[D1 LIVE BRIDGE] Error evaluating candidate: {aL}",exc_info=True)
   ao=(now_ts-ZD(Z1(a,"_last_ws_desired_sync_ts",.0)or.0))>=30.
-  if not a.dry_run and Z1(a,SW,None)is not None and(f or o or p or j or ao):
-   J=(ZU(a.active_positions),ZU(Z1(a,S3,{})or{}),ZU(Z1(a,Qe,{})or{}),ZU(Z1(a,"_recent_candidate_ws_tokens",{})or{}))
+  if not a.dry_run and Z1(a,SX,None)is not None and(f or o or p or j or ao):
+   J=(ZU(a.active_positions),ZU(Z1(a,S3,{})or{}),ZU(Z1(a,Qf,{})or{}),ZU(Z1(a,"_recent_candidate_ws_tokens",{})or{}))
    if(p or ZI(t)or ZI(u)or ZI(j)or J!=Z1(a,"_last_ws_desired_sig",None)or(now_ts-ZD(Z1(a,"_last_ws_desired_sync_ts",.0)or.0))>=1.):
     a._last_ws_desired_sig=J;a._last_ws_desired_sync_ts=now_ts
     try:a._pos_market_ws.set_desired_tokens(a._desired_market_ws_tokens(now_ts))
@@ -5169,7 +5239,7 @@ class PolymarketLiveHarvester:
   def P(c,is_maker):return W(c,is_maker,now_ts,compute_capital_velocity_ev)
   if f:
    if ZU(f)>1:f.sort(key=lambda item:P(item[1],False),reverse=True)
-   i=ZT(GLOBAL_GOVERNANCE_MANAGER.snapshot.get(SE,{}).get("max_concurrent_riskless_boxes",24)or 24)if a._is_v5_unleashed_active()else ZV(1,ZT(RISK_CONFIG.get("max_concurrent_d1_boxes",4)));Q=("maybe_execute_graduated_d1_box"not in Z1(a,SZ,{})and Z2(a,"maybe_execute_graduated_d1_box_async"))
+   i=ZT(GLOBAL_GOVERNANCE_MANAGER.snapshot.get(SE,{}).get("max_concurrent_riskless_boxes",24)or 24)if a._is_v5_unleashed_active()else ZV(1,ZT(RISK_CONFIG.get("max_concurrent_d1_boxes",4)));Q=("maybe_execute_graduated_d1_box"not in Z1(a,Sb,{})and Z2(a,"maybe_execute_graduated_d1_box_async"))
    if Q and ZU(f)>1 and i>1:
     a2=asyncio.Semaphore(ZW(i,6))
     async def ah(e_id,c_box):
@@ -5180,7 +5250,7 @@ class PolymarketLiveHarvester:
     while V and v<i:
      aY=[];at=[];al=set();ak=set();aU=ZV(1,i-v)
      for e_id,c_box in V:
-      aQ=ZS(c_box.get("dedupe_key")or c_box.get("box_id")or"");aO={ZS(m)for m in(c_box.get(QP),c_box.get("leg_b_market_id"))if m}
+      aQ=ZS(c_box.get("dedupe_key")or c_box.get("box_id")or"");aO={ZS(m)for m in(c_box.get(QQ),c_box.get("leg_b_market_id"))if m}
       if ZU(aY)<aU and not(aQ and aQ in ak)and not(aO&al):
        a._record_seen_d1_emit_id(e_id)
        if aQ:ak.add(aQ)
@@ -5189,7 +5259,7 @@ class PolymarketLiveHarvester:
      ap=await asyncio.gather(*[ah(e_id,c_box)for e_id,c_box in aY])
      for _,d,aC,aL in ap:
       if aL is not None:logger.error(f"[D1 LIVE BRIDGE] Error evaluating candidate: {aL}",exc_info=True);continue
-      if aC and aC.get(S1):
+      if aC and aC.get(S2):
        a._record_ft_candidate_funnel(d,stage="TAKER_EXECUTED",executed=True)
        if not a.dry_run:
         for aZ in aC.get("leg_trade_ids")or[]:
@@ -5197,7 +5267,7 @@ class PolymarketLiveHarvester:
        v+=1
       else:
        z=ZS((aC or{}).get("reason")or"UNKNOWN");a._record_ft_candidate_funnel(d,stage="TAKER_REJECTED",reason=z)
-       if z not in{"DUPLICATE_BOX_KEY","RETRY_COOLDOWN_10S","BOX_EXECUTION_INFLIGHT"}:logger.info(f"[D1 LIVE BOX SKIP] {d.get('box_id')or d.get('dedupe_key')} ({d.get(SA)or d.get(SG)} {d.get('asset')}): {z}")
+       if z not in{"DUPLICATE_BOX_KEY","RETRY_COOLDOWN_10S","BOX_EXECUTION_INFLIGHT"}:logger.info(f"[D1 LIVE BOX SKIP] {d.get('box_id')or d.get('dedupe_key')} ({d.get(SB)or d.get(SH)} {d.get('asset')}): {z}")
      V=at
    else:
     for g,d in f:
@@ -5205,7 +5275,7 @@ class PolymarketLiveHarvester:
       a._record_seen_d1_emit_id(g)
       if Q:aC=await a.maybe_execute_graduated_d1_box_async(d,concurrent_ok=False)
       else:aC=await loop.run_in_executor(_get_hot_io_pool(),a.maybe_execute_graduated_d1_box,d)
-      if aC.get(S1):
+      if aC.get(S2):
        a._record_ft_candidate_funnel(d,stage="TAKER_EXECUTED",executed=True)
        if not a.dry_run:
         for aZ in aC.get("leg_trade_ids")or[]:
@@ -5214,18 +5284,18 @@ class PolymarketLiveHarvester:
        if v>=i:break
       else:
        z=ZS(aC.get("reason")or"UNKNOWN");a._record_ft_candidate_funnel(d,stage="TAKER_REJECTED",reason=z)
-       if z not in{"DUPLICATE_BOX_KEY","RETRY_COOLDOWN_10S","BOX_EXECUTION_INFLIGHT"}:logger.info(f"[D1 LIVE BOX SKIP] {d.get('box_id')or d.get('dedupe_key')} ({d.get(SA)or d.get(SG)} {d.get('asset')}): {z}")
+       if z not in{"DUPLICATE_BOX_KEY","RETRY_COOLDOWN_10S","BOX_EXECUTION_INFLIGHT"}:logger.info(f"[D1 LIVE BOX SKIP] {d.get('box_id')or d.get('dedupe_key')} ({d.get(SB)or d.get(SH)} {d.get('asset')}): {z}")
      except Z5 as aL:logger.error(f"[D1 LIVE BRIDGE] Error evaluating candidate: {aL}",exc_info=True)
-  if u and not a.dry_run and Z1(a,SW,None)is not None:await a._async_bootstrap_uncached_candidate_books(u,now_ts=now_ts)
+  if u and not a.dry_run and Z1(a,SX,None)is not None:await a._async_bootstrap_uncached_candidate_books(u,now_ts=now_ts)
   if o and os.environ.get("PM_DISABLE_LIVE_MAKER_ANCHOR_BOX","0")!="1":
-   Y=Z1(a,QY,None)or RISK_CONFIG;e=GLOBAL_GOVERNANCE_MANAGER.snapshot.get(SE,{})if a._is_v5_live_strict()else{};ac=ZI(Y.get("enable_live_maker_anchor_boxes",False)and e.get("enable_two_leg_maker_anchor_boxes",True));S=ZI(Y.get("enable_single_leg_maker_bond1",True)and e.get("enable_single_leg_maker_bond1",True));F=ZI(GLOBAL_GOVERNANCE_MANAGER.snapshot.get("directional",{}).get("riskless_only_mode",False));X=ZI(e.get("enable_d1_rebate_maker_canary",False))and not F;T=ZI(e.get("enable_v10_bounded_floor_maker_completion",False))and not F;from src.polymarket_research.riskless_protocol_v2_expansion import(check_per_event_concentration_cap as R,compute_dynamic_riskless_tier_caps as O,compute_reconciled_concentration_nav_usd as G,extract_canonical_event_keys as l,is_c1_passive_maker_permitted as aa,is_xm_passive_maker_permitted as ab);r=set()
+   Y=Z1(a,Qa,None)or RISK_CONFIG;e=GLOBAL_GOVERNANCE_MANAGER.snapshot.get(SE,{})if a._is_v5_live_strict()else{};ac=ZI(Y.get("enable_live_maker_anchor_boxes",False)and e.get("enable_two_leg_maker_anchor_boxes",True));S=ZI(Y.get("enable_single_leg_maker_bond1",True)and e.get("enable_single_leg_maker_bond1",True));F=ZI(GLOBAL_GOVERNANCE_MANAGER.snapshot.get("directional",{}).get("riskless_only_mode",False));X=ZI(e.get("enable_d1_rebate_maker_canary",False))and not F;T=ZI(e.get("enable_v10_bounded_floor_maker_completion",False))and not F;from src.polymarket_research.riskless_protocol_v2_expansion import(check_per_event_concentration_cap as R,compute_dynamic_riskless_tier_caps as O,compute_reconciled_concentration_nav_usd as G,extract_canonical_event_keys as l,is_c1_passive_maker_permitted as aa,is_xm_passive_maker_permitted as ab);r=set()
    for _,aB in o:
-    if ZS(aB.get(SG)or"").strip().upper()==Q5:
-     av=l(aB,market_ids=[ZS(m)for m in(aB.get(QP),aB.get(S6))if m])
+    if ZS(aB.get(SH)or"").strip().upper()==Q8:
+     av=l(aB,market_ids=[ZS(m)for m in(aB.get(QQ),aB.get(S5))if m])
      if av:r.add(next((k for k in ZB(av)if k.startswith("EVT")),ZW(av)))
-   for am in ZG((Z1(a,SH,None)or{}).values())+ZG((Z1(a,S3,None)or{}).values()):
+   for am in ZG((Z1(a,SG,None)or{}).values())+ZG((Z1(a,S3,None)or{}).values()):
     if Z0(am,ZF)and ZD(am.get("shares")or am.get(S7)or.0)>.0:
-     aw=l(am,market_ids=[ZS(am.get(S6)or"")])
+     aw=l(am,market_ids=[ZS(am.get(S5)or"")])
      if aw:r.add(next((k for k in ZB(aw)if k.startswith("EVT")),ZW(aw)))
    a._last_active_passing_event_count=ZU(r)
    if ZU(o)>1:o.sort(key=lambda item:P(item[1],True),reverse=True)
@@ -5239,15 +5309,15 @@ class PolymarketLiveHarvester:
     if ZU(b)>512:
      for ek,_ in ZB(b.items(),key=lambda kv:ZD(kv[1]or.0))[:ZU(b)-512]:b.pop(ek,None)
    for g,d in o:
-    au=ZS(d.get(SG)or"").strip().upper();ay=ZS(d.get(SA)or"").strip();U=au==Q5;aN=ay=="D1_REBATE_MACHINE_GUN";aS=ZI(d.get("bounded_cover_floor_verified")is True and T);I=e if e else(GLOBAL_GOVERNANCE_MANAGER.snapshot.get(SE)or{});aF=ZI(au=="ZERO_FEE_MAKER_ANCHOR"and ZI(d.get("c1_passive_maker_first",False))and aa(ay,I,riskless_only_mode=F)[0]);aG=ZI(au=="ZERO_FEE_MAKER_ANCHOR"and ZI(d.get("xm_passive_maker_canary",False))and d.get("rule_verified")is True and ab(ay,I,riskless_only_mode=F)[0])
-    if not(S if U else(X if aN else(aS or aF or aG or ac))):a._record_ft_candidate_funnel(d,stage=QW,reason="MAKER_LANE_DISABLED",is_maker=True);a._record_seen_d1_emit_id(g);continue
-    if(U and Z0(e,ZF)and e.get("enable_wprune1_weather_maker_live")is False and ZS(d.get(SA)or"").strip().upper()=="W_PRUNE1_DEAD_NO_BOND"):a._record_ft_candidate_funnel(d,stage=QW,reason="WPRUNE1_WEATHER_MAKER_DISABLED",is_maker=True);a._record_seen_d1_emit_id(g);continue
-    aX=ZS(d.get("dedupe_key")or"");a1=ZS(d.get("pair_dedupe_key")or"");Z=[ZS(d.get(QP)or""),ZS(d.get("leg_b_market_id")or"")]
-    if(aX and ZD(ai.get(aX,.0)or.0)>now_ts)or aD(a,aX,a1,Z,now_ts):a._record_ft_candidate_funnel(d,stage=QW,reason="ALREADY_SEEN_OR_COOLDOWN",is_maker=True);a._record_seen_d1_emit_id(g);continue
-    if U and ZI(e.get(Qy,True)):
+    au=ZS(d.get(SH)or"").strip().upper();ay=ZS(d.get(SB)or"").strip();U=au==Q8;aN=ay=="D1_REBATE_MACHINE_GUN";aS=ZI(d.get("bounded_cover_floor_verified")is True and T);I=e if e else(GLOBAL_GOVERNANCE_MANAGER.snapshot.get(SE)or{});aF=ZI(au=="ZERO_FEE_MAKER_ANCHOR"and ZI(d.get("c1_passive_maker_first",False))and aa(ay,I,riskless_only_mode=F)[0]);aG=ZI(au=="ZERO_FEE_MAKER_ANCHOR"and ZI(d.get("xm_passive_maker_canary",False))and d.get("rule_verified")is True and ab(ay,I,riskless_only_mode=F)[0])
+    if not(S if U else(X if aN else(aS or aF or aG or ac))):a._record_ft_candidate_funnel(d,stage=QY,reason="MAKER_LANE_DISABLED",is_maker=True);a._record_seen_d1_emit_id(g);continue
+    if(U and Z0(e,ZF)and e.get("enable_wprune1_weather_maker_live")is False and ZS(d.get(SB)or"").strip().upper()=="W_PRUNE1_DEAD_NO_BOND"):a._record_ft_candidate_funnel(d,stage=QY,reason="WPRUNE1_WEATHER_MAKER_DISABLED",is_maker=True);a._record_seen_d1_emit_id(g);continue
+    aX=ZS(d.get("dedupe_key")or"");a1=ZS(d.get("pair_dedupe_key")or"");Z=[ZS(d.get(QQ)or""),ZS(d.get("leg_b_market_id")or"")]
+    if(aX and ZD(ai.get(aX,.0)or.0)>now_ts)or aD(a,aX,a1,Z,now_ts):a._record_ft_candidate_funnel(d,stage=QY,reason="ALREADY_SEEN_OR_COOLDOWN",is_maker=True);a._record_seen_d1_emit_id(g);continue
+    if U and ZI(e.get(Qz,True)):
      n=l(d,market_ids=[m for m in Z if m])
      if n:
-      aj=ZS(d.get("leg_a_condition_id")or d.get(QP)or(Z[0]if Z else"")or"")
+      aj=ZS(d.get("leg_a_condition_id")or d.get(QQ)or(Z[0]if Z else"")or"")
       if ZZ(ZD(b.get(ek,.0)or.0)>now_ts or ZD(b.get((ek,aj),.0)or.0)>now_ts for ek in n):a._record_seen_d1_emit_id(g);continue
       w=Z1(a,S3,None)
       if Z0(w,ZF)and w:
@@ -5255,7 +5325,7 @@ class PolymarketLiveHarvester:
         if Z0(ax,ZF)and(ZS(ax.get("status")or"").strip().upper()in{"CANCELED","CANCELLED","RELEASED","EXPIRED"}or ZI(ax.get("_released"))):w.pop(a_,None)
       ad,aV,a0,_=R(a,d,market_ids=[m for m in Z if m],now_ts=now_ts)
       if not ad or ZZ(h.get(ek,0)>=B for ek in n):
-       E=ZS(aV or"EVENT_SLOT_CAPPED")if not ad else"EVENT_SLOT_CAPPED";a._record_ft_candidate_funnel(d,stage=QW,reason=E,is_maker=True)
+       E=ZS(aV or"EVENT_SLOT_CAPPED")if not ad else"EVENT_SLOT_CAPPED";a._record_ft_candidate_funnel(d,stage=QY,reason=E,is_maker=True)
        if E in{"MAX_CONCURRENT_PER_EVENT_REACHED","MAX_EVENT_NOTIONAL_CAP_REACHED"}:
         aM=ZD(e.get("sll_event_cap_poll_cooldown_sec",15.)or 15.)
         for ek in n:b[ek]=now_ts+aM
@@ -5280,10 +5350,10 @@ class PolymarketLiveHarvester:
  def _build_since_restart_funnel_counters(self,by_sleeve):
   try:from src.polymarket_research.riskless_protocol_v2_expansion import build_since_restart_funnel_counters_impl as a;return a(self,by_sleeve)
   except Z5:return{}
- def _snapshot_ft_live_funnel(d,pend_map=None,*,now_utc_iso=None):b=d.__dict__.setdefault("_ft_live_funnel",{});e=pend_map if Z0(pend_map,ZF)else(Z1(d,S3,None)or{});c=ZY(1 for v in e.values()if Z0(v,ZF)and v.get(SU));a=ZF(b.get("by_sleeve")or{});return{"updated_at_utc":now_utc_iso or datetime.now(timezone.utc).isoformat(),"candidates_received":ZT(b.get("candidates_received",0)or 0),"ft_bridge_received":ZT(b.get("ft_bridge_received",0)or 0),"clinch_watchlist_registered":ZT(b.get("clinch_watchlist_registered",0)or 0),"taker_evaluated":ZT(b.get("taker_evaluated",0)or 0),"taker_executed":ZT(b.get("taker_executed",0)or 0),"maker_spawned":ZT(b.get("maker_spawned",0)or 0),"maker_posted":ZT(b.get("maker_posted",0)or 0),"maker_filled":ZT(b.get("maker_filled",0)or 0),"rejected_total":ZT(b.get("rejected_total",0)or 0),"resting_maker_slots":ZT(c),"by_sleeve":a,"by_sleeve_since_restart":d._build_since_restart_funnel_counters(a),"ws_prewarm_regs_total":ZT(Z1(d,"_ws_prewarm_regs_total",0)or 0),"reject_reasons":ZF(b.get("reject_reasons")or{}),"zero_fill_model_reasons":d._build_zero_fill_model_reasons(a),"recent_candidates":ZG(b.get("recent_candidates")or[])[-25:]}
+ def _snapshot_ft_live_funnel(d,pend_map=None,*,now_utc_iso=None):b=d.__dict__.setdefault("_ft_live_funnel",{});e=pend_map if Z0(pend_map,ZF)else(Z1(d,S3,None)or{});c=ZY(1 for v in e.values()if Z0(v,ZF)and v.get(SV));a=ZF(b.get("by_sleeve")or{});return{"updated_at_utc":now_utc_iso or datetime.now(timezone.utc).isoformat(),"candidates_received":ZT(b.get("candidates_received",0)or 0),"ft_bridge_received":ZT(b.get("ft_bridge_received",0)or 0),"clinch_watchlist_registered":ZT(b.get("clinch_watchlist_registered",0)or 0),"taker_evaluated":ZT(b.get("taker_evaluated",0)or 0),"taker_executed":ZT(b.get("taker_executed",0)or 0),"maker_spawned":ZT(b.get("maker_spawned",0)or 0),"maker_posted":ZT(b.get("maker_posted",0)or 0),"maker_filled":ZT(b.get("maker_filled",0)or 0),"rejected_total":ZT(b.get("rejected_total",0)or 0),"resting_maker_slots":ZT(c),"by_sleeve":a,"by_sleeve_since_restart":d._build_since_restart_funnel_counters(a),"ws_prewarm_regs_total":ZT(Z1(d,"_ws_prewarm_regs_total",0)or 0),"reject_reasons":ZF(b.get("reject_reasons")or{}),"zero_fill_model_reasons":d._build_zero_fill_model_reasons(a),"recent_candidates":ZG(b.get("recent_candidates")or[])[-25:]}
  def _record_ft_candidate_funnel(self,cand,*,stage,reason="",executed=False,maker_posted=False,maker_filled=False,is_maker=False):
   if not Z0(cand,ZF):return
-  c=self.__dict__.setdefault("_ft_live_funnel",{});i=ZS(cand.get(SA)or cand.get("sleeve")or cand.get(SG)or"UNKNOWN").strip()or"UNKNOWN";d=ZI(cand.get("full_throttle_bridge")or cand.get("rule_verified")is True);e=time.time();b=c.setdefault("by_sleeve",{})
+  c=self.__dict__.setdefault("_ft_live_funnel",{});i=ZS(cand.get(SB)or cand.get("sleeve")or cand.get(SH)or"UNKNOWN").strip()or"UNKNOWN";d=ZI(cand.get("full_throttle_bridge")or cand.get("rule_verified")is True);e=time.time();b=c.setdefault("by_sleeve",{})
   if i not in b and ZU(b)>=64:b.pop(next(iter(b)),None)
   a=b.setdefault(i,{"received":0,"ft_bridge":0,"clinch_watchlist":0,"taker_evaluated":0,"taker_executed":0,"maker_spawned":0,"maker_posted":0,"maker_filled":0,"rejected":0,"last_reason":"","last_ts":.0});a["last_ts"]=ZE(e,3)
   if stage=="CLINCH_WATCHLIST":c["clinch_watchlist_registered"]=ZT(c.get("clinch_watchlist_registered",0)or 0)+1;a["clinch_watchlist"]=ZT(a.get("clinch_watchlist",0)or 0)+1;a["last_reason"]="CLINCH_WATCHLIST_REG";return
@@ -5300,12 +5370,12 @@ class PolymarketLiveHarvester:
    h=ZS(reason).split(":",1)[0][:64];c["rejected_total"]=ZT(c.get("rejected_total",0)or 0)+1;a["rejected"]=ZT(a.get("rejected",0)or 0)+1;a["last_reason"]=ZS(reason)[:96];f=c.setdefault("reject_reasons",{})
    if h not in f and ZU(f)>=64:f.pop(next(iter(f)),None)
    f[h]=ZT(f.get(h,0)or 0)+1
-  g=c.setdefault("recent_candidates",[]);g.append({"ts_unix":ZE(e,3),"box_id":ZS(cand.get("box_id")or cand.get("dedupe_key")or"")[:72],"sleeve":i[:64],SG:ZS(cand.get(SG)or"")[:32],"asset":ZS(cand.get("asset")or"")[:16],S6:ZS(cand.get(QP)or cand.get(S6)or"")[:24],"ft_bridge":d,"stage":stage,"reason":ZS(reason or("EXECUTED"if(executed or maker_filled)else stage))[:96]})
+  g=c.setdefault("recent_candidates",[]);g.append({"ts_unix":ZE(e,3),"box_id":ZS(cand.get("box_id")or cand.get("dedupe_key")or"")[:72],"sleeve":i[:64],SH:ZS(cand.get(SH)or"")[:32],"asset":ZS(cand.get("asset")or"")[:16],S5:ZS(cand.get(QQ)or cand.get(S5)or"")[:24],"ft_bridge":d,"stage":stage,"reason":ZS(reason or("EXECUTED"if(executed or maker_filled)else stage))[:96]})
   if ZU(g)>25:del g[:-25]
  def _is_phase3a_maker_rescue_live_active(b):
   a=b.__dict__.get("enable_live_phase3a_maker_fallback")
   if a is False or os.environ.get("PM_DISABLE_LIVE_PHASE3A_MAKER","0")=="1":return False
-  c=(not b.dry_run and Z1(b.executor,Qu,"")in("LIVE",Sw)and Z1(Z1(b.executor,"client",None),SN,None)is None and not ZZ(k in Z1(b.executor,SZ,{})for k in("execute_snipe_order_async","execute_snipe_order")));return ZI(a is True or(c and ZI(RISK_CONFIG.get("enable_live_phase3a_maker_fallback",True))))
+  c=(not b.dry_run and Z1(b.executor,Qu,"")in("LIVE",Sx)and Z1(Z1(b.executor,"client",None),SN,None)is None and not ZZ(k in Z1(b.executor,Sb,{})for k in("execute_snipe_order_async","execute_snipe_order")));return ZI(a is True or(c and ZI(RISK_CONFIG.get("enable_live_phase3a_maker_fallback",True))))
  def _calc_priority_score(i,s_item):
   s=ZS(s_item.get("asset")or"").upper()
   if s and s not in i.get_graduated_allowed_assets():return.0
@@ -5339,7 +5409,7 @@ class PolymarketLiveHarvester:
   try:
    if _LatencyTrace is not None and _CURRENT_TRACE is not None:
     try:
-     f=_LatencyTrace(shock_id=ZS(shock.get("shock_id")or f"{shock.get(S6)}_{shock.get('t0_unix')}"),market_id=ZS(shock.get(S6)or""),asset=ZS(shock.get("asset")or""),sleeve=ZS(shock.get("sleeve")or shock.get("regime")or shock.get("strategy")or""),src_t0_unix=shock.get("t0_unix"),dry_run=ZI(Z1(h,"dry_run",False)));f.stamp("trigger_consumed")
+     f=_LatencyTrace(shock_id=ZS(shock.get("shock_id")or f"{shock.get(S5)}_{shock.get('t0_unix')}"),market_id=ZS(shock.get(S5)or""),asset=ZS(shock.get("asset")or""),sleeve=ZS(shock.get("sleeve")or shock.get("regime")or shock.get("strategy")or""),src_t0_unix=shock.get("t0_unix"),dry_run=ZI(Z1(h,"dry_run",False)));f.stamp("trigger_consumed")
      try:f.set(trigger_to_consume_wall_ms=ZE((time.time()-ZD(shock.get("t0_unix")))*1e3,3))
      except(Z7,Z6):pass
      i=_CURRENT_TRACE.set(f)
@@ -5358,38 +5428,38 @@ class PolymarketLiveHarvester:
  _evaluate_shock_and_execute_impl=_bind_hv_method(_hv__evaluate_shock_and_execute_impl,'_evaluate_shock_and_execute_impl')
  def _recover_pending_intent(j,trade_id,intent):
   m=intent.get(S9);q=ZD(intent.get("pre_token_balance",.0)or.0)
-  if q<=.0 and j._is_lp2b_paired_bid_intent(trade_id,intent):q=ZY(ZD(p.get(S2)or.0)for x,p in(Z1(j,SH,None)or{}).items()if x!=trade_id and Z0(p,ZF)and ZS(p.get(S9)or"")==ZS(m or""))
-  f=ZD(intent.get(S7,intent.get("intended_notional",.0))or.0);n=ZD(intent.get("target_price",intent.get("bid_px",.7))or.7);i=ZD(intent.get(Qr)or intent.get("timestamp")or intent.get(QQ)or time.time())
+  if q<=.0 and j._is_lp2b_paired_bid_intent(trade_id,intent):q=ZY(ZD(p.get(S1)or.0)for x,p in(Z1(j,SG,None)or{}).items()if x!=trade_id and Z0(p,ZF)and ZS(p.get(S9)or"")==ZS(m or""))
+  f=ZD(intent.get(S7,intent.get("intended_notional",.0))or.0);n=ZD(intent.get("target_price",intent.get("bid_px",.7))or.7);i=ZD(intent.get(Qr)or intent.get("timestamp")or intent.get(QR)or time.time())
   if not m:logger.error(f"[RECONCILIATION] Pending intent {trade_id} has no token id; retaining global halt.");return"UNRESOLVED"
-  w=j._classify_entry(m,q,i,intent.get(Sf)or intent.get(Sl),trade_id);r=w["verdict"]
-  if r==Q7:logger.info(f"[RECONCILIATION] Pending entry intent {trade_id} authoritatively NOT executed ({w.get('proof')}). Discarding intent.");j.pending_entry_intents.pop(trade_id,None);j.save_state();return"NOT_EXECUTED"
+  w=j._classify_entry(m,q,i,intent.get(Sh)or intent.get(Sm),trade_id);r=w["verdict"]
+  if r==Q3:logger.info(f"[RECONCILIATION] Pending entry intent {trade_id} authoritatively NOT executed ({w.get('proof')}). Discarding intent.");j.pending_entry_intents.pop(trade_id,None);j.save_state();return"NOT_EXECUTED"
   if r not in{"ARRIVED","MATCHED_UNSETTLED"}:logger.error(f"[RECONCILIATION] Pending entry intent {trade_id} outcome not authoritatively provable (balance={w.get('balance')}, source={w.get('source')}). Retaining intent and global halt.");return"UNRESOLVED"
-  k=ZD(intent.get(S4)or(.99 if j.hold_to_maturity else ZE(ZW(.99,n+.08),2)));d=j._is_lp2b_paired_bid_intent(trade_id,intent);e=(ZS(intent.get("parent_trade_id")or(ZS(trade_id)[8:]if ZS(trade_id).startswith("LP2B_PB_")else"")).strip()if d else"");a=((Z1(j,SH,None)or{}).get(e)if(d and e)else None)
+  k=ZD(intent.get(S4)or(.99 if j.hold_to_maturity else ZE(ZW(.99,n+.08),2)));d=j._is_lp2b_paired_bid_intent(trade_id,intent);e=(ZS(intent.get("parent_trade_id")or(ZS(trade_id)[8:]if ZS(trade_id).startswith("LP2B_PB_")else"")).strip()if d else"");a=((Z1(j,SG,None)or{}).get(e)if(d and e)else None)
   if not Z0(a,ZF):a=None
-  g=ZD(intent.get(QF)or(a.get(QF)if a else.0)or.0);l=ZD(intent.get(SF)or(a.get(SF)if a else.0)or(a.get(Ss)if a else.0)or intent.get(Ss)or.0);v=ZD(intent.get("candle_sigma",.005)or.005);u=ZS(intent.get("asset")or(a.get("asset")if a else"")or"").strip();t=ZS(intent.get(Sa)or(a.get(Sa)if a else"")or(a.get("side_label")if a else"")or("YES"if d else"")).strip();b={Sd:trade_id,"entry_trade_id":intent.get("entry_trade_id")or trade_id,Sl:intent.get(Sf)or intent.get(Sl),Sf:intent.get(Sf)or intent.get(Sl),Qq:[],Sq:[],"pre_token_balance":q,Q9:intent.get(Q9)or(a.get(Q9)if a else"")or"",S6:intent.get(S6)or(a.get(S6)if a else"")or"",SM:intent.get(SM)or(a.get(SM)if a else"")or"",S9:m,Sa:t,"asset":u,QF:g,"entry_spot_ref":ZD(intent.get("entry_spot_ref")or g),"spot_denomination":intent.get("spot_denomination","USDT"),"candle_sigma":v,SF:l,"side":intent.get("side","BUY"),QX:n,SB:.0,QB:.0,S2:.0,SI:.0,SK:.0,Sb:f,S7:f,"intended_notional":f,"cost_basis_estimated":True,"fee_usd":ZD(intent.get("fee_usd",.0)or.0),Qa:ZD(intent.get(Qa,.0)or.0),QD:intent.get(QD,"USDC"),"fee_source":intent.get("fee_source","crypto_fees_v2"),S4:k,"entry_time_utc":intent.get("created_at_utc",datetime.now(timezone.utc).isoformat()),QQ:i,Qr:i,"status":ExecutionStatus.POSITION_CONFIRMED if r=="ARRIVED"else ExecutionStatus.MATCHED_PENDING_SETTLEMENT,S8:None,S0:"DETERMINISTIC_TERMINAL_HOLD"if d else"AWAITING_DELTA_SETTLEMENT","created_at_utc":intent.get("created_at_utc",datetime.now(timezone.utc).isoformat()),SR:.0,QI:.0,"gross_exit_cash":.0,"average_exit_price":.0,"exit_trade_ids":[],Sc:False,SD:False,ST:None,"unwind_start_time":.0,Qz:{},"recovered_from_intent":True}
+  g=ZD(intent.get(QG)or(a.get(QG)if a else.0)or.0);l=ZD(intent.get(SF)or(a.get(SF)if a else.0)or(a.get(St)if a else.0)or intent.get(St)or.0);v=ZD(intent.get("candle_sigma",.005)or.005);u=ZS(intent.get("asset")or(a.get("asset")if a else"")or"").strip();t=ZS(intent.get(SR)or(a.get(SR)if a else"")or(a.get("side_label")if a else"")or("YES"if d else"")).strip();b={Se:trade_id,"entry_trade_id":intent.get("entry_trade_id")or trade_id,Sm:intent.get(Sh)or intent.get(Sm),Sh:intent.get(Sh)or intent.get(Sm),Qq:[],Sr:[],"pre_token_balance":q,QB:intent.get(QB)or(a.get(QB)if a else"")or"",S5:intent.get(S5)or(a.get(S5)if a else"")or"",SM:intent.get(SM)or(a.get(SM)if a else"")or"",S9:m,SR:t,"asset":u,QG:g,"entry_spot_ref":ZD(intent.get("entry_spot_ref")or g),"spot_denomination":intent.get("spot_denomination","USDT"),"candle_sigma":v,SF:l,"side":intent.get("side","BUY"),QZ:n,SA:.0,QD:.0,S1:.0,SI:.0,SK:.0,Sc:f,S7:f,"intended_notional":f,"cost_basis_estimated":True,"fee_usd":ZD(intent.get("fee_usd",.0)or.0),QN:ZD(intent.get(QN,.0)or.0),Q7:intent.get(Q7,"USDC"),"fee_source":intent.get("fee_source","crypto_fees_v2"),S4:k,"entry_time_utc":intent.get("created_at_utc",datetime.now(timezone.utc).isoformat()),QR:i,Qr:i,"status":ExecutionStatus.POSITION_CONFIRMED if r=="ARRIVED"else ExecutionStatus.MATCHED_PENDING_SETTLEMENT,S8:None,S0:"DETERMINISTIC_TERMINAL_HOLD"if d else"AWAITING_DELTA_SETTLEMENT","created_at_utc":intent.get("created_at_utc",datetime.now(timezone.utc).isoformat()),SS:.0,QI:.0,"gross_exit_cash":.0,"average_exit_price":.0,"exit_trade_ids":[],Sd:False,SD:False,SU:None,"unwind_start_time":.0,"order_records":{},"recovered_from_intent":True}
   if d:
-   b[SG]="LP_2B_POST_CLINCH_TAIL_LOCK";b["sleeve"]="LP_2B_POST_CLINCH_TAIL_LOCK";b[SA]="LP_2B_POST_CLINCH_TAIL_LOCK";b["v8_post_clinch_locked"]=True;b[SP]=True;b[SC]=True;b[Q0]=SJ;b[S4]=ZD(intent.get(S4)or.999)
+   b[SH]="LP_2B_POST_CLINCH_TAIL_LOCK";b["sleeve"]="LP_2B_POST_CLINCH_TAIL_LOCK";b[SB]="LP_2B_POST_CLINCH_TAIL_LOCK";b["v8_post_clinch_locked"]=True;b[SP]=True;b[SC]=True;b[Q0]=SJ;b[S4]=ZD(intent.get(S4)or.999)
    if e:b["parent_trade_id"]=e
    if a is not None:
-    for s in("opp_token_id",Ss,"neg_risk","daily_pool_usd","rewards_min_size","rewards_max_spread_cents","holding_rewards_enabled"):
+    for s in("opp_token_id",St,"neg_risk","daily_pool_usd","rewards_min_size","rewards_max_spread_cents","holding_rewards_enabled"):
      if s not in b or not b.get(s):
       if a.get(s)not in(None,""):b[s]=a[s]
-   for h in("opp_token_id",Ss,"neg_risk","daily_pool_usd","rewards_min_size","rewards_max_spread_cents","holding_rewards_enabled"):
+   for h in("opp_token_id",St,"neg_risk","daily_pool_usd","rewards_min_size","rewards_max_spread_cents","holding_rewards_enabled"):
     if not b.get(h)and intent.get(h)not in(None,""):b[h]=intent[h]
   j._apply_entry_evidence(b,w)
   if not b.get(S4)or not math.isfinite(ZD(b[S4])):b[S4]=k
   c=[]
-  if not t:c.append(Sa)
+  if not t:c.append(SR)
   if not d:
    if not u:c.append("asset")
-   if g<=.0 or not math.isfinite(g):c.append(QF)
+   if g<=.0 or not math.isfinite(g):c.append(QG)
    if l<=.0 or not math.isfinite(l):c.append(SF)
   if c:logger.critical(f"[RECONCILIATION] Recovered position {trade_id} lacks critical supervisory fields {c}. " "Enforcing persistent reconciliation hold!");b[S0]="RECONCILIATION_HOLD_INCOMPLETE_SCHEMA";b["missing_supervisory_fields"]=c
   j.active_positions[trade_id]=b;j.pending_entry_intents.pop(trade_id,None)
   if d and a is not None:
-   o=ZS(intent.get(Sf)or intent.get(Sl)or"").strip()
-   if not o or ZS(a.get(Qm)or"").strip()==o:a.pop(Qm,None)
-  j.save_state();logger.warning(f"[RECONCILIATION] RECOVERED position from intent {trade_id}: {r} | shares={b[SB]} | cost=${b[S7]:.4f} | finality={b.get('entry_finality_source')} | trade_ids={b.get(Qq)}");return"RECOVERED"
+   o=ZS(intent.get(Sh)or intent.get(Sm)or"").strip()
+   if not o or ZS(a.get(Qn)or"").strip()==o:a.pop(Qn,None)
+  j.save_state();logger.warning(f"[RECONCILIATION] RECOVERED position from intent {trade_id}: {r} | shares={b[SA]} | cost=${b[S7]:.4f} | finality={b.get('entry_finality_source')} | trade_ids={b.get(Qq)}");return"RECOVERED"
  def reconcile_with_exchange(a):
   if a.dry_run or not a.executor.is_authenticated:return
   logger.info("[RECONCILIATION] Reconciling local state with live exchange...")
@@ -5407,63 +5477,63 @@ class PolymarketLiveHarvester:
    for i,k in ZG((Z1(a,S3,None)or{}).items()):
     if i in a.active_positions:logger.info(f"[RECONCILIATION] Pending entry intent {i} already in active_positions; clearing intent.");a.pending_entry_intents.pop(i,None);a.save_state();continue
     if a._is_lp2b_paired_bid_intent(i,k):
-     D=ZS(k.get(Sf)or k.get(Sl)or"").strip()
+     D=ZS(k.get(Sh)or k.get(Sm)or"").strip()
      if a._is_active_supervised_lp2b_paired_bid(i,k)and D and D in s:logger.info(f"[RECONCILIATION] Preserving active supervised LP_2B paired bid intent {i}.");continue
      Y=a._recover_pending_intent(i,k)
-     if Y==Q7:
+     if Y==Q3:
       ac=ZS(k.get("parent_trade_id")or(ZS(i)[8:]if ZS(i).startswith("LP2B_PB_")else"")).strip();S=(a.active_positions or{}).get(ac)
-      if Z0(S,ZF)and ZS(S.get(Qm)or"").strip()==D:S.pop(Qm,None);a.save_state()
+      if Z0(S,ZF)and ZS(S.get(Qn)or"").strip()==D:S.pop(Qn,None);a.save_state()
      continue
     if Z0(k,ZF)and(k.get("is_c1_complement_hedge")or ZS(i).startswith("C1_HDG_")):a._reconcile_c1_complement_hedge_intent(i,k);continue
-    if(a._is_lp2a_dual_buy_intent(k)or ZS(i).startswith(("DOMB_Q_","GTRN_Q_"))or ZS(k.get("sleeve")or k.get(SG)or"").upper()in{QU,Su}):logger.info(f"[RECONCILIATION] Preserving managed maker intent {i} for orchestrator reconciliation.");continue
+    if(a._is_lp2a_dual_buy_intent(k)or ZS(i).startswith(("DOMB_Q_","GTRN_Q_"))or ZS(k.get("sleeve")or k.get(SH)or"").upper()in{QV,Su}):logger.info(f"[RECONCILIATION] Preserving managed maker intent {i} for orchestrator reconciliation.");continue
     a._recover_pending_intent(i,k)
    for G,g in ZG(a.active_positions.items()):
-    if ZS(g.get(SG)or"").upper()in{QM,QU,Su}:continue
+    if ZS(g.get(SH)or"").upper()in{QM,QV,Su}:continue
     if position_requires_lifecycle_resolution(g):a._resolve_lifecycle(G,g,w,force=True)
    for G,g in ZG(a.active_positions.items()):
     if G not in a.active_positions:continue
-    W=ZS(g.get(SG)or"").upper()
+    W=ZS(g.get(SH)or"").upper()
     if W==Su:
      Q=g.get(S9)
-     if Q and(g.get(SC)or ZS(g.get(QD)or"").upper()=="SHARES"):from src.polymarket_research.riskless_protocol_v2_expansion import reconcile_v2_settled_gross_shares_and_cash_fee as b;b(a,g,confirm_status=ExecutionStatus.POSITION_CONFIRMED)
+     if Q and(g.get(SC)or ZS(g.get(Q7)or"").upper()=="SHARES"):from src.polymarket_research.riskless_protocol_v2_expansion import reconcile_v2_settled_gross_shares_and_cash_fee as b;b(a,g,confirm_status=ExecutionStatus.POSITION_CONFIRMED)
      continue
-    if W in{QM,QU}or position_is_settlement_receivable(g)or position_requires_lifecycle_resolution(g):continue
+    if W in{QM,QV}or position_is_settlement_receivable(g)or position_requires_lifecycle_resolution(g):continue
     d=g.get(S8);O=g.get(S9)
     if d and d in s:logger.info(f"[RECONCILIATION] Active position {G} has confirmed resting exit order {d}.");continue
     if d:
      v=g.get(S0,"");h=a.executor.get_order_status(d)
-     if v in{"STOP_CANCEL_PENDING","PRE_EXPIRY_CANCEL_PENDING"}:
+     if v in{Qv,"PRE_EXPIRY_CANCEL_PENDING"}:
       if not h:logger.warning(f"Cannot reconcile pending cancellation {d} for {G}; retaining position.");continue
       q=ZS(h.get("status","")).upper();E=ZD(a._num(h.get("size_matched"))or.0)
-      if q in{"MATCHED","FILLED","CONFIRMED"}or(E>1e-6 and(q.startswith("CANCEL")or q in{"EXPIRED","REJECTED","INVALID"})):g[S0]=SV;g[Sg]=d;a.save_state();continue
+      if q in{"MATCHED","FILLED","CONFIRMED"}or(E>1e-6 and(q.startswith("CANCEL")or q in{"EXPIRED","REJECTED","INVALID"})):g[S0]=SW;g[Si]=d;a.save_state();continue
       if not(q.startswith("CANCEL")or q in{"EXPIRED","REJECTED"}or(q=="INVALID"and E<=1e-6)):logger.warning(f"Cancellation not terminal: {d} (status={q}); retaining position.");continue
       try:a.executor.release_inventory(reservation_id=d)
       except Z5 as L:logger.error(f"Reservation release failed for {d}: {L}");raise
       g[S8]=None
-      if v=="STOP_CANCEL_PENDING":g[S0]=Si;g[Se]=.0;g[SD]=False
+      if v==Qv:g[S0]=Sf;g[Sg]=.0;g[SD]=False
       else:g[S0]="PRE_EXPIRY_EVALUATION_REQUIRED"
       a.save_state();continue
      if not h:logger.warning(f"[RECONCILIATION] Exit order {d} for {G} absent from snapshot and status UNKNOWN; retaining.");continue
-     U=ZD(g.get("exit_order_size",g.get(SB,.0))or.0);f=ZD(a._num(h.get("size_matched"))or.0);c=ZS(h.get("status","")).upper()
-     if c=="INVALID"and f>1e-6:g[S0]=SV;g[Sg]=d;g["status"]=Qh;a.save_state();logger.warning(f"[RECONCILIATION] {G}: INVALID exit {d} has size_matched={f:.2f}; deferring to fill reconciliation.");continue
+     U=ZD(g.get("exit_order_size",g.get(SA,.0))or.0);f=ZD(a._num(h.get("size_matched"))or.0);c=ZS(h.get("status","")).upper()
+     if c=="INVALID"and f>1e-6:g[S0]=SW;g[Si]=d;g["status"]=QX;a.save_state();logger.warning(f"[RECONCILIATION] {G}: INVALID exit {d} has size_matched={f:.2f}; deferring to fill reconciliation.");continue
      V=h.get("taking_amount")or h.get("takingAmount");l=a._num(V);j=False
      if l is None:
       l=f*ZD(g.get(S4,.0)or.0)
-      if f>0:g[SY]=True;j=True
+      if f>0:g[Sa]=True;j=True
      aa=ZD(a._num(h.get("fee"))or a._num(h.get("fee_usd"))or.0);a.record_fill_and_update_position(g,d,f,l,fee_usd=aa,cash_is_estimated=j);from src.polymarket_research.market_math_and_ticks import extract_order_fill_ids as M;ab=M(h)
      if ab:g["exit_fill_ids"]=ZB(set(g.get("exit_fill_ids")or[])|set(ab))
-     z=ZD(g[S2]);r=ZD(g[SK]);C=(c in{"MATCHED","FILLED","CONFIRMED"}or c.startswith("CANCEL")or c in{"EXPIRED","REJECTED"}or(c=="INVALID"and f<=1e-6)or f>=U-1e-4);R=(c.startswith("CANCEL")or c in{"EXPIRED","REJECTED"}or(c=="INVALID"and f<=1e-6));y=z<=.01 or r>=ZD(g[SB])-1e-4
+     z=ZD(g[S1]);r=ZD(g[SK]);C=(c in{"MATCHED","FILLED","CONFIRMED"}or c.startswith("CANCEL")or c in{"EXPIRED","REJECTED"}or(c=="INVALID"and f<=1e-6)or f>=U-1e-4);R=(c.startswith("CANCEL")or c in{"EXPIRED","REJECTED"}or(c=="INVALID"and f<=1e-6));y=z<=.01 or r>=ZD(g[SA])-1e-4
      if y:
-      if j or ZD(g.get(QG,.0))>.0:g[S0]=SV;g["status"]=Qh;a.save_state();logger.warning(f"[RECONCILIATION] Position {G} filled offline but cash is estimated; retaining in UNRESOLVED_SETTLEMENT.")
+      if j or ZD(g.get(QH,.0))>.0:g[S0]=SW;g["status"]=QX;a.save_state();logger.warning(f"[RECONCILIATION] Position {G} filled offline but cash is estimated; retaining in UNRESOLVED_SETTLEMENT.")
       else:a._close_position(G,g,ExecutionStatus.FILLED,"FILLED_OFFLINE",won=True);logger.info(f"[RECONCILIATION] Position {G} completely filled while offline.")
       continue
-     if C:g[S8]=None;g[Sg]=d;g[S0]=SV;g["status"]=ExecutionStatus.PARTIALLY_FILLED;a.save_state();logger.warning(f"[PARTIAL ORDER MATCH] Position {G}: order {d} filled {f:.2f} shares. Remaining unsold: {z:.2f}");continue
+     if C:g[S8]=None;g[Si]=d;g[S0]=SW;g["status"]=ExecutionStatus.PARTIALLY_FILLED;a.save_state();logger.warning(f"[PARTIAL ORDER MATCH] Position {G}: order {d} filled {f:.2f} shares. Remaining unsold: {z:.2f}");continue
      if not R:
-      if f>0:g[S0]=SV;g[Sg]=d
+      if f>0:g[S0]=SW;g[Si]=d
       a.save_state();logger.warning(f"[RECONCILIATION] Exit order {d} for {G} non-terminal ({c}) but absent from snapshot; retaining.");continue
      try:a.executor.release_inventory(reservation_id=d)
      except Z5 as L:logger.error(f"Reservation release failed for {d}: {L}");raise
-     g[S8]=None;g[S0]=Qw
+     g[S8]=None;g[S0]=Qx
      if r>0:g["status"]=ExecutionStatus.PARTIALLY_FILLED
      P=g.get("exit_tranches",[])
      for t in P:
@@ -5475,7 +5545,7 @@ class PolymarketLiveHarvester:
      if A:g[S4]=ZD(A[0]["price"])
      a.save_state();logger.warning(f"[RECONCILIATION] Exit order {d} for {G} terminally {c}; residual {z:.2f} eligible for recovery.")
     if O and not g.get(S8):g.pop("recovered_from_intent",None);a._attempt_maker_exit_post(G,g)
-    if O and(g.get(SC)or ZS(g.get(QD)or"").upper()=="SHARES"):from src.polymarket_research.riskless_protocol_v2_expansion import reconcile_v2_settled_gross_shares_and_cash_fee as b;b(a,g,confirm_status=ExecutionStatus.POSITION_CONFIRMED)
+    if O and(g.get(SC)or ZS(g.get(Q7)or"").upper()=="SHARES"):from src.polymarket_research.riskless_protocol_v2_expansion import reconcile_v2_settled_gross_shares_and_cash_fee as b;b(a,g,confirm_status=ExecutionStatus.POSITION_CONFIRMED)
    T=Z1(a,"control_plane",None)
    if T is not None and Z4(Z1(T,"collect_all_tracked_order_ids",None)):B=T.collect_all_tracked_order_ids()
    else:from src.polymarket_research.execution_control_plane import collect_all_tracked_order_ids as H;B=H(a)
@@ -5496,39 +5566,39 @@ class PolymarketLiveHarvester:
  async def _apply_market_resolution(b,tid,pos,winning_outcome):
   if tid not in b.active_positions:return
   d=winning_outcome.get("winning_outcome")if Z0(winning_outcome,ZF)else ZS(winning_outcome or"")
-  if pos.get(QV)is None:pos[QV]=d;pos["resolution_seen_at_ts"]=time.time();b.save_state()
+  if pos.get(QW)is None:pos[QW]=d;pos["resolution_seen_at_ts"]=time.time();b.save_state()
   if position_is_settlement_receivable(pos):return
-  if pos.get("status")=="UNRESOLVED_SETTLEMENT"and not b.dry_run and ZI(pos.get(SY)):logger.info(f"[RESOLUTION DEFERRED] {tid}: awaiting CLOB fill confirmation for in-flight UNRESOLVED_SETTLEMENT exit.");return
-  if pos.get("status")=="LIQUIDITY_CRISIS"or pos.get(S0)==Qj:pos["status"]=ExecutionStatus.POSITION_CONFIRMED;pos[S0]="RESTING"if pos.get(S8)else"NONE"
-  if not b.dry_run and position_requires_lifecycle_resolution(pos)and pos.get(S0)!=Qi:
+  if pos.get("status")=="UNRESOLVED_SETTLEMENT"and not b.dry_run and ZI(pos.get(Sa)):logger.info(f"[RESOLUTION DEFERRED] {tid}: awaiting CLOB fill confirmation for in-flight UNRESOLVED_SETTLEMENT exit.");return
+  if pos.get("status")=="LIQUIDITY_CRISIS"or pos.get(S0)==Qk:pos["status"]=ExecutionStatus.POSITION_CONFIRMED;pos[S0]="RESTING"if pos.get(S8)else"NONE"
+  if not b.dry_run and position_requires_lifecycle_resolution(pos)and pos.get(S0)!=Qj:
    await asyncio.to_thread(b._resolve_lifecycle,tid,pos,None,True)
    if tid not in b.active_positions:return
-   if position_requires_lifecycle_resolution(pos)and pos.get(S0)!=Qi:logger.warning(f"[RESOLUTION DEFERRED] {tid}: unresolved execution outcome {pos.get(S0)}; settling after reconciliation.");return
-  v=(pos.get(Sa)==d);h=pos.get(S9);c=pos.get(S8)
+   if position_requires_lifecycle_resolution(pos)and pos.get(S0)!=Qj:logger.warning(f"[RESOLUTION DEFERRED] {tid}: unresolved execution outcome {pos.get(S0)}; settling after reconciliation.");return
+  v=(pos.get(SR)==d);h=pos.get(S9);c=pos.get(S8)
   if c:
    p=await asyncio.to_thread(b.executor.cancel_order,c)
    if not b.dry_run:
-    if(p or{}).get("error"):pos[S0]=Qi;b.save_state();return
+    if(p or{}).get("error"):pos[S0]=Qj;b.save_state();return
     m=await asyncio.to_thread(b.executor.get_order_fill_summary,c,h)
     if m is None:
-     try:w=await asyncio.to_thread(b._strict_open_orders);r={o.get("id")or o.get("orderID")for o in w if o};n=await asyncio.to_thread(b.executor.get_account_fills,h,ZD(pos.get(QQ,.0)or.0),"SELL",c)
+     try:w=await asyncio.to_thread(b._strict_open_orders);r={o.get("id")or o.get("orderID")for o in w if o};n=await asyncio.to_thread(b.executor.get_account_fills,h,ZD(pos.get(QR,.0)or.0),"SELL",c)
      except Z5:r,n={c},None
-     if c in r or n is None:pos[S0]=Qi;b.save_state();return
+     if c in r or n is None:pos[S0]=Qj;b.save_state();return
      if n:b._record_history_fills(pos,n,taker=False)
-     if ZD(pos.get(S2,.0)or.0)<=.02:b._close_position(tid,pos,ExecutionStatus.FILLED,Sp,won=True);return
+     if ZD(pos.get(S1,.0)or.0)<=.02:b._close_position(tid,pos,ExecutionStatus.FILLED,Sq,won=True);return
     else:
      b._record_order_summary(pos,m,ZD(pos.get(S4,.0)or.0),taker=False)
-     if ZD(pos.get(S2,.0)or.0)<=.02:b._close_position(tid,pos,ExecutionStatus.FILLED,Sp,won=True);return
-     if not m["terminal"]:pos[S0]=Qi;b.save_state();return
+     if ZD(pos.get(S1,.0)or.0)<=.02:b._close_position(tid,pos,ExecutionStatus.FILLED,Sq,won=True);return
+     if not m["terminal"]:pos[S0]=Qj;b.save_state();return
     b.executor.release_inventory(reservation_id=c)
    if ZS(c)not in pos.setdefault("canceled_maker_exit_oids",[]):pos["canceled_maker_exit_oids"].append(ZS(c))
    pos.pop("_htm_passive_recycle_active",None);pos[S8]=None;pos[S0]="CANCELED_FOR_RESOLUTION"
-  k=ZS(c or pos.get(ST)or"").strip()or None;i=ZS(pos.get(Sf)or pos.get(Sl)or"").strip()or None;e=ZD(pos.get(S2,pos.get(SI,pos.get(SB,.0)))or.0);a=e
+  k=ZS(c or pos.get(SU)or"").strip()or None;i=ZS(pos.get(Sh)or pos.get(Sm)or"").strip()or None;e=ZD(pos.get(S1,pos.get(SI,pos.get(SA,.0)))or.0);a=e
   if not b.dry_run:
    from src.polymarket_research.riskless_protocol_v2_expansion import reconcile_resolution_fills_and_pre_redeem as f;q,a=await f(b,tid,pos,d,v,h,k,i,e)
    if q!="RECEIVABLE":return
-   u=await asyncio.to_thread(b.executor.get_current_block_number);j=15000 if pos.get("_pre_redeemed_onchain")else 2500;pos["status"]=QZ;pos[S0]="AWAITING_REDEMPTION";pos[SD]=False;pos["expected_terminal_payout_usd"]=ZE(a,4);pos["redemption_receivable_usd"]=ZE(a,4);pos[Qv]=ZE(a,6);pos["expected_winning_outcome"]=d;pos["resolution_block"]=ZV(0,ZT(u)-j)if Z0(u,ZT)else None;l=Z1(b,S3,None)or{}
-   if pos.get(Qm)or f"LP2B_PB_{tid}"in l:from src.polymarket_research.riskless_protocol_v2_expansion import cancel_and_reconcile_lp2b_paired_bid as g;await asyncio.to_thread(g,b,tid,pos,save_state=False,recover_on_unknown=True)
+   u=await asyncio.to_thread(b.executor.get_current_block_number);j=15000 if pos.get("_pre_redeemed_onchain")else 2500;pos["status"]=Qb;pos[S0]="AWAITING_REDEMPTION";pos[SD]=False;pos["expected_terminal_payout_usd"]=ZE(a,4);pos["redemption_receivable_usd"]=ZE(a,4);pos[Qw]=ZE(a,6);pos["expected_winning_outcome"]=d;pos["resolution_block"]=ZV(0,ZT(u)-j)if Z0(u,ZT)else None;l=Z1(b,S3,None)or{}
+   if pos.get(Qn)or f"LP2B_PB_{tid}"in l:from src.polymarket_research.riskless_protocol_v2_expansion import cancel_and_reconcile_lp2b_paired_bid as g;await asyncio.to_thread(g,b,tid,pos,save_state=False,recover_on_unknown=True)
    b.save_state();logger.info(f"[RESOLVED - RECEIVABLE] {tid}: {a:.2f} winning shares held. Expected ${a:.2f} is a " "receivable, NOT realized cash, until a verified on-chain redemption receipt.")
    try:await asyncio.to_thread(b.poll_onchain_redemptions,True)
    except Z5:pass
@@ -5542,7 +5612,7 @@ class PolymarketLiveHarvester:
   if not g.dry_run:
    try:from src.polymarket_research.riskless_machine_gun_engine import PreSplitInventoryGun as db;ed=g.__dict__.get("_pre_split_gun")or setattr(g,"_pre_split_gun",db())or g._pre_split_gun;await ed.tick(g,time.time(),fast_tick_reader=(lambda a:read_fast_tick(a,max_age_sec=1.5))if Z4(read_fast_tick)else None)
    except Z5:pass
-  if(not g.dry_run and Z1(g.executor,Qu,"")in("LIVE",Sw)and Z2(g.executor,"wrap_idle_usdce_to_pusd")and ZI(GLOBAL_GOVERNANCE_MANAGER.snapshot.get(SE,{}).get("enable_auto_wrap_legacy_usdce_to_pusd",GLOBAL_GOVERNANCE_MANAGER.snapshot.get("routing",{}).get("enable_auto_wrap_legacy_usdce_to_pusd",True)))):
+  if(not g.dry_run and Z1(g.executor,Qu,"")in("LIVE",Sx)and Z2(g.executor,"wrap_idle_usdce_to_pusd")and ZI(GLOBAL_GOVERNANCE_MANAGER.snapshot.get(SE,{}).get("enable_auto_wrap_legacy_usdce_to_pusd",GLOBAL_GOVERNANCE_MANAGER.snapshot.get("routing",{}).get("enable_auto_wrap_legacy_usdce_to_pusd",True)))):
    cS=time.time()
    if(cS-ZD(Z1(g,"_last_usdce_wrap_check_ts",.0)or.0))>=12.:
     g._last_usdce_wrap_check_ts=cS
@@ -5551,13 +5621,13 @@ class PolymarketLiveHarvester:
      if Z0(cU,ZF)and cU.get("wrapped"):g.executor.invalidate_collateral_cache();g._pending_collateral_refresh=True;await g._async_refresh_collateral()
     except Z5:pass
   if not g.active_positions:
-   g._refresh_global_halt();from src.polymarket_research.riskless_protocol_v2_expansion import refresh_idle_clob_open_orders_cache_async as a6;await a6(g,logger);a4=GLOBAL_GOVERNANCE_MANAGER.snapshot.get(SE,{});bP=ZI(a4.get("enable_v8_lp_2a_cover_floor_complete_set",False)or a4.get("enable_domain_b_rebate_maker_live",False)or a4.get("enable_barbell_graduated_live",False)or a4.get("enable_directional_graduated_live",False)or a4.get("enable_s2_negrisk_presplit_yes_live",False));at=ZI(Z1(g,"_grad_tourn_open_positions",None))or ZZ(Z0(v,ZF)and ZS(v.get("sleeve")or v.get(SG)or"").strip().upper()in{QM,QU,Su}for v in ZG(Z1(g,S3,{}).values()));bl=ZI(Z1(g,"risk_halt",False)is True or Z1(g,"global_halt",False)is True or ZI(Z1(g,"global_halt_reasons",None)))
+   g._refresh_global_halt();from src.polymarket_research.riskless_protocol_v2_expansion import refresh_idle_clob_open_orders_cache_async as a6;await a6(g,logger);a4=GLOBAL_GOVERNANCE_MANAGER.snapshot.get(SE,{});bP=ZI(a4.get("enable_v8_lp_2a_cover_floor_complete_set",False)or a4.get("enable_domain_b_rebate_maker_live",False)or a4.get("enable_barbell_graduated_live",False)or a4.get("enable_directional_graduated_live",False)or a4.get("enable_s2_negrisk_presplit_yes_live",False));at=ZI(Z1(g,"_grad_tourn_open_positions",None))or ZZ(Z0(v,ZF)and ZS(v.get("sleeve")or v.get(SH)or"").strip().upper()in{QM,QV,Su}for v in ZG(Z1(g,S3,{}).values()));bl=ZI(Z1(g,"risk_halt",False)is True or Z1(g,"global_halt",False)is True or ZI(Z1(g,"global_halt_reasons",None)))
    if(bP and not bl)or at:
     R=time.time();bj=ZI(Z1(g,"_r0_ws_fast_signals",None));cd=(R-ZD(Z1(g,"_ws_urgent_lp2a_ts",.0)or.0))<=1.5;bQ=(.04 if bj else((.15 if cd else.4)if at else(.15 if cd else 2.)))
     if(R-ZD(Z1(g,"_last_idle_lp2a_step_ts",.0)or.0))>=bQ:
      g._last_idle_lp2a_step_ts=R
      try:
-      bY=Z1(g,SW,None)
+      bY=Z1(g,SX,None)
       if bY is not None:
        bY.set_desired_tokens(g._desired_market_ws_tokens(R))
        if(R-ZD(Z1(g,"_last_idle_lp2a_boot_ts",.0)or.0))>=4.:
@@ -5578,42 +5648,42 @@ class PolymarketLiveHarvester:
      for d8 in cp:
       if not d8.strip():continue
       try:
-       ef=_json_loads(d8);dJ=ZS(ef.get(S6));b7=ef.get("winning_outcome")
+       ef=_json_loads(d8);dJ=ZS(ef.get(S5));b7=ef.get("winning_outcome")
        for J,d in ZG(g.active_positions.items()):
-        if ZS(d.get(SG)or"").upper()==Su:continue
-        if ZS(d.get(S6))==dJ:await g._apply_market_resolution(J,d,b7)
+        if ZS(d.get(SH)or"").upper()==Su:continue
+        if ZS(d.get(S5))==dJ:await g._apply_market_resolution(J,d,b7)
       except Z5 as e:logger.error(f"Error parsing resolution line: {e}",exc_info=True)
    except Z5 as e:logger.error(f"Error checking resolutions: {e}")
-  if not g.dry_run and Z1(g.executor,Qu,"")in("LIVE",Sw):
+  if not g.dry_run and Z1(g.executor,Qu,"")in("LIVE",Sx):
    bN=time.time()
    for J,d in ZG(g.active_positions.items()):
-    if ZS(d.get(SG)or"").upper()==Su:continue
-    by=ZD(d.get(SF,.0)or.0);dZ=ZS(d.get(S6)or"");bU=by>.0 and(by-ZD(d.get(QQ)or.0))<=3600.;de=(ZI(d.get(SP))and bN>=ZD(d.get(QQ)or.0)+45.)or ZI(d.get("_zero_bal_gamma_urgent"));dF=3. if(bU and bN>=by+3.)else(8. if(d.get(SP)and bN<by+12.)else 15.)
-    if((by>.0 and bN>=by+(3. if bU else 12.))or de)and d.get(QV)is None and dZ.isdigit()and ZT(dZ)>=100000:
+    if ZS(d.get(SH)or"").upper()==Su:continue
+    by=ZD(d.get(SF,.0)or.0);dZ=ZS(d.get(S5)or"");bU=by>.0 and(by-ZD(d.get(QR)or.0))<=3600.;de=(ZI(d.get(SP))and bN>=ZD(d.get(QR)or.0)+45.)or ZI(d.get("_zero_bal_gamma_urgent"));dF=3. if(bU and bN>=by+3.)else(8. if(d.get(SP)and bN<by+12.)else 15.)
+    if((by>.0 and bN>=by+(3. if bU else 12.))or de)and d.get(QW)is None and dZ.isdigit()and ZT(dZ)>=100000:
      if bN-ZD(d.get("_last_gamma_res_poll",.0)or.0)>=dF:
       d.pop("_zero_bal_gamma_urgent",None);d["_last_gamma_res_poll"]=bN
       try:
        bw=await asyncio.to_thread(lambda:g.executor._sync_session.get(f"https://gamma-api.polymarket.com/markets/{dZ}",timeout=3.).json())
-       if Z0(bw,ZF)and bw.get(Sr)is not None:d[Sr]=ZS(bw.get(Sr)or"")
-       if Z0(bw,ZF)and(bw.get(Sr)=="resolved"or bw.get("closed")):
-        du=bw.get("outcomePrices");aJ=_json_loads(du)if Z0(du,ZS)else(du or[]);dv=bw.get("clobTokenIds");cj=_json_loads(dv)if Z0(dv,ZS)else(dv or[]);dm=ZS(d.get(S9)or"");aO=ZS(d.get(Sa)or"UP");dq={"UP":"DOWN","DOWN":"UP","YES":"NO","NO":"YES"};dP=dq.get(aO.upper(),f"NOT_{aO}")
+       if Z0(bw,ZF)and bw.get(Ss)is not None:d[Ss]=ZS(bw.get(Ss)or"")
+       if Z0(bw,ZF)and(bw.get(Ss)=="resolved"or bw.get("closed")):
+        du=bw.get("outcomePrices");aJ=_json_loads(du)if Z0(du,ZS)else(du or[]);dv=bw.get("clobTokenIds");cj=_json_loads(dv)if Z0(dv,ZS)else(dv or[]);dm=ZS(d.get(S9)or"");aO=ZS(d.get(SR)or"UP");dq={"UP":"DOWN","DOWN":"UP","YES":"NO","NO":"YES"};dP=dq.get(aO.upper(),f"NOT_{aO}")
         if ZU(aJ)>=2 and ZU(cj)>=2 and dm in(ZS(cj[0]),ZS(cj[1])):
          ee=0 if dm==ZS(cj[0])else 1
          if ZS(aJ[ee])in("1","1.0"):await g._apply_market_resolution(J,d,aO)
          elif ZS(aJ[1-ee])in("1","1.0"):await g._apply_market_resolution(J,d,dP)
         elif ZU(aJ)>=2 and aO.upper()in("YES","NO","UP","DOWN")and ZS(aJ[0])in("1","1.0")and ZS(aJ[1])in("0","0.0"):await g._apply_market_resolution(J,d,"YES"if aO.upper()in("YES","NO")else"UP")
         elif ZU(aJ)>=2 and aO.upper()in("YES","NO","UP","DOWN")and ZS(aJ[0])in("0","0.0")and ZS(aJ[1])in("1","1.0"):await g._apply_market_resolution(J,d,"NO"if aO.upper()in("YES","NO")else"DOWN")
-       elif(Z0(bw,ZF)and ZS(bw.get(Sr)or"").strip().lower()=="disputed"and not bw.get("closed")and ZI(d.get(SC))and ZI(d.get(SP))and ZS(d.get(S6)or"").strip()not in{"6707502","6707503"}):await g._maybe_recycle_disputed_htm_lock(J,d,bN)
+       elif(Z0(bw,ZF)and ZS(bw.get(Ss)or"").strip().lower()=="disputed"and not bw.get("closed")and ZI(d.get(SC))and ZI(d.get(SP))and ZS(d.get(S5)or"").strip()not in{"6707502","6707503"}):await g._maybe_recycle_disputed_htm_lock(J,d,bN)
       except Z5:pass
   if not g.dry_run:
    try:
     cL=time.time();cA=cL-ZD(Z1(g,"_last_redemption_poll",.0)or.0);bV=False
     for d5 in ZG(g.active_positions.values()):
-     if not position_is_settlement_receivable(d5)or ZD(d5.get(Qv,.0)or.0)<=.0:continue
-     if not d5.get(Qc):continue
+     if not position_is_settlement_receivable(d5)or ZD(d5.get(Qw,.0)or.0)<=.0:continue
+     if not d5.get(Qd):continue
      dA=ZD(d5.get(QJ,.0)or.0)
      if dA>.0 and.0<=(cL-dA)<=120.:bV=True;break
-    cb=ZI(bV and cA>=5.);a7=("poll_onchain_redemptions"not in Z1(g,SZ,{})and Z1(Z1(g.executor,"client",None),SN,None)is None)
+    cb=ZI(bV and cA>=5.);a7=("poll_onchain_redemptions"not in Z1(g,Sb,{})and Z1(Z1(g.executor,"client",None),SN,None)is None)
     if a7:
      ca=Z1(g,"_redemption_poll_task",None)
      if(ca is None or ca.done())and not Z1(g,"_redemption_poll_in_flight",False):
@@ -5633,12 +5703,12 @@ class PolymarketLiveHarvester:
      aG=await g.executor.get_market_book_async(y);bv=aG.get("bids",[])
      if bv:
       dG=ZV(ZD(b.get("price",.0))for b in bv)
-      if dG>=d.get(S4,.99):c9=ZE(d[SB]*d[S4],2);cw=g.calculate_realized_cash_pnl(d,c9,.0);d["status"]=ExecutionStatus.FILLED;d["settled_at_utc"]=datetime.now(timezone.utc).isoformat();d["won"]=True;d[SK]=d[SB];d[SI]=.0;d["gross_exit_cash"]=c9;d["average_exit_price"]=d[S4];d["payout_usd"]=c9;d[Qn]=cw;d[Sy]="DRY_RUN_MAKER_SCALP_FILLED";g.closed_positions.append(d);g.risk_controller.record_trade_pnl(cw,is_non_directional=ZI(d.get(SL)or d.get(SP)or d.get(St)or"BOX"in ZS(d.get("sleeve")or"").upper()));del g.active_positions[J];logger.info(f"[DRY-RUN] ✓ POSITION CLOSED VIA SIMULATED MAKER SCALP: {J} | Net PnL=${cw:+.2f}");await g.save_state_async()
+      if dG>=d.get(S4,.99):c9=ZE(d[SA]*d[S4],2);cw=g.calculate_realized_cash_pnl(d,c9,.0);d["status"]=ExecutionStatus.FILLED;d["settled_at_utc"]=datetime.now(timezone.utc).isoformat();d["won"]=True;d[SK]=d[SA];d[SI]=.0;d["gross_exit_cash"]=c9;d["average_exit_price"]=d[S4];d["payout_usd"]=c9;d[Qg]=cw;d[Sv]="DRY_RUN_MAKER_SCALP_FILLED";g.closed_positions.append(d);g.risk_controller.record_trade_pnl(cw,is_non_directional=ZI(d.get(SL)or d.get(SP)or d.get(SY)or"BOX"in ZS(d.get("sleeve")or"").upper()));del g.active_positions[J];logger.info(f"[DRY-RUN] ✓ POSITION CLOSED VIA SIMULATED MAKER SCALP: {J} | Net PnL=${cw:+.2f}");await g.save_state_async()
     except Z5:pass
   try:
    try:aI=await asyncio.to_thread(g._strict_open_orders);V={o.get("id")or o.get("orderID")for o in aI if o};aL=True;from src.polymarket_research.riskless_protocol_v2_expansion import(reconcile_zero_cash_matched_exit_closed_records as aP,refresh_clob_open_orders_cache_impl as bA);bA(g,aI,min_interval_sec=5.);await asyncio.to_thread(aP,g)
    except Z5 as d4:logger.warning(f"[SUPERVISION WARN] Open-orders snapshot degraded ({d4}); " "continuing per-position stop-loss and fill supervision fail-closed.");aI=None;V=set();aL=False
-   m=time.time();ci=Z1(g,SW,None)
+   m=time.time();ci=Z1(g,SX,None)
    if ci is not None:
     ci.set_desired_tokens(g._desired_market_ws_tokens(m));a1=(g._load_v8_lp2a_ws_candidate_tokens(m)+g._load_r0_ws_top30_watchlist_tokens(m))
     if a1:await g._async_bootstrap_uncached_candidate_books(a1,now_ts=m)
@@ -5651,32 +5721,32 @@ class PolymarketLiveHarvester:
    for J,d in ZG(g.active_positions.items()):
     if J not in g.active_positions:continue
     try:
-     dg=ZS(d.get(SG)or"").upper()
+     dg=ZS(d.get(SH)or"").upper()
      if dg=="GRADUATED_TOURNAMENT"and not position_is_settlement_receivable(d):
-      cY=d.get(S9);cB=(not g.dry_run and ZI(cY)and ZS(d.get(QD)or"").upper()=="SHARES"and ZD(d.get(QB)or.0)>ZD(d.get(SB)or d.get("shares")or.0)+.015 and(m-ZD(d.get("_last_htm_inv_chk",.0)or.0))>=10.)
+      cY=d.get(S9);cB=(not g.dry_run and ZI(cY)and ZS(d.get(Q7)or"").upper()=="SHARES"and ZD(d.get(QD)or.0)>ZD(d.get(SA)or d.get("shares")or.0)+.015 and(m-ZD(d.get("_last_htm_inv_chk",.0)or.0))>=10.)
       if cB:
        d["_last_htm_inv_chk"]=m;from src.polymarket_research.riskless_protocol_v2_expansion import reconcile_v2_settled_gross_shares_and_cash_fee as D
        if await asyncio.to_thread(D,g,d,None,None,ExecutionStatus.POSITION_CONFIRMED):await g.save_state_async()
       continue
-     if position_is_settlement_receivable(d)or dg in{QM,QU,Su}:continue
-     if d.get("status")==Qh:
-      d.setdefault("_unresolved_settle_seq",ZT(Z1(g,"_collateral_sync_seq",0)or 0));ce=d.get(S8)or d.get("pending_settlement_order_id")or d.get(ST);dH=[ZS(k)for k,v in(d.get(Qz)or{}).items()if Z0(v,ZF)and(v.get(So)or(ZD(v.get("matched")or.0)>.01 and ZD(v.get("cash")or.0)<=.0))];c1={ZS(x)for x in(d.get("canceled_maker_exit_oids")or[])if x}
+     if position_is_settlement_receivable(d)or dg in{QM,QV,Su}:continue
+     if d.get("status")==QX:
+      d.setdefault("_unresolved_settle_seq",ZT(Z1(g,"_collateral_sync_seq",0)or 0));ce=d.get(S8)or d.get("pending_settlement_order_id")or d.get(SU);dH=[ZS(k)for k,v in(d.get("order_records")or{}).items()if Z0(v,ZF)and(v.get(Sp)or(ZD(v.get("matched")or.0)>.01 and ZD(v.get("cash")or.0)<=.0))];c1={ZS(x)for x in(d.get("canceled_maker_exit_oids")or[])if x}
       for aK in ZF.fromkeys(([ZS(ce)]if ce else[])+dH):
-       a5=(d.get(Qz)or{}).get(ZS(aK))or{}
+       a5=(d.get("order_records")or{}).get(ZS(aK))or{}
        if Z0(a5,ZF)and"is_taker"in a5:aD=ZI(a5["is_taker"])
        else:aD=(ZS(aK)!=ZS(d.get(S8)or"")and ZS(aK)not in c1)
        w=await asyncio.to_thread(g.executor.get_order_fill_summary,ZS(aK),d.get(S9))
        if w is not None:d9=ZD((a5.get("fallback_price")if Z0(a5,ZF)else None)or((d.get("unwind_limit_price")or.01)if aD else(d.get(S4,.0)or.0)));g._record_order_summary(d,w,d9,taker=aD)
-       bb=(d.get(Qz)or{}).get(ZS(aK))or{};cD=Z0(bb,ZF)and(bb.get(So)or(ZD(bb.get("matched")or.0)>.01 and ZD(bb.get("cash")or.0)<=.0))
+       bb=(d.get("order_records")or{}).get(ZS(aK))or{};cD=Z0(bb,ZF)and(bb.get(Sp)or(ZD(bb.get("matched")or.0)>.01 and ZD(bb.get("cash")or.0)<=.0))
        if(w is None or cD)and d.get(S9):
-        br=await asyncio.to_thread(g._fetch_account_fills,ZS(d.get(S9)),ZV(.0,ZD(d.get(QQ,.0)or.0)-60.),"SELL",ZS(aK),J)
+        br=await asyncio.to_thread(g._fetch_account_fills,ZS(d.get(S9)),ZV(.0,ZD(d.get(QR,.0)or.0)-60.),"SELL",ZS(aK),J)
         if Z0(br,ZG)and br:g._record_history_fills(d,br,taker=aD)
-      X=(d.get(Qd)in{"MARKET_RESOLVED_LOSS","EXPIRED_OUT_OF_MONEY"}or(d.get(Sy)and"MARKET_RESOLVED_LOSS"in ZS(d.get(Sy))));ad=ZD(d.get(SK,.0)or.0)>.01;c6=ad and ZD(d.get(SS,d.get(SR,.0))or.0)<=.0
-      if(X and not ad)or(not d.get(SY,False)and ZD(d.get(QG,.0)or.0)==.0 and not c6):
-       if X and not ad:d[SY]=False;d[QG]=.0
-       g._close_position(J,d,d.get("pending_settlement_close_status",ExecutionStatus.SETTLED if X else ExecutionStatus.FILLED),d.get(Qd,"MARKET_RESOLVED_LOSS"if X else"SETTLEMENT_CONFIRMED_CLOB"),won=False if(X and not ad)else None)
+      X=(d.get(Qe)in{"MARKET_RESOLVED_LOSS","EXPIRED_OUT_OF_MONEY"}or(d.get(Sv)and"MARKET_RESOLVED_LOSS"in ZS(d.get(Sv))));ad=ZD(d.get(SK,.0)or.0)>.01;c6=ad and ZD(d.get(ST,d.get(SS,.0))or.0)<=.0
+      if(X and not ad)or(not d.get(Sa,False)and ZD(d.get(QH,.0)or.0)==.0 and not c6):
+       if X and not ad:d[Sa]=False;d[QH]=.0
+       g._close_position(J,d,d.get("pending_settlement_close_status",ExecutionStatus.SETTLED if X else ExecutionStatus.FILLED),d.get(Qe,"MARKET_RESOLVED_LOSS"if X else"SETTLEMENT_CONFIRMED_CLOB"),won=False if(X and not ad)else None)
       continue
-     if d.get(QV)is not None:await g._apply_market_resolution(J,d,d[QV]);continue
+     if d.get(QW)is not None:await g._apply_market_resolution(J,d,d[QW]);continue
      if ZS(d.get("status")or"")=="ACTIVE_HEDGE_PENDING"or d.get(Qt):
       bK=ZS(d.get("complement_intent_id")or"");cn=(g.pending_entry_intents or{}).get(bK)if bK else None
       if Z0(cn,ZF):await asyncio.to_thread(g._reconcile_c1_complement_hedge_intent,bK,cn,m)
@@ -5684,9 +5754,9 @@ class PolymarketLiveHarvester:
      if position_requires_lifecycle_resolution(d):
       await asyncio.to_thread(g._resolve_lifecycle,J,d,aI)
       if J not in g.active_positions or position_requires_lifecycle_resolution(d):continue
-     aH=ZS(d.get(Sr)or d.get("uma_resolution_status")or"").strip().lower();au=ZS(d.get(S6)or"").strip()in{"6707502","6707503"}
-     if(not d.get(S8)and not d.get(SD)and not d.get(St)and(au or aH=="disputed")and(d.get(SC)or aH=="disputed"or ZV(.0,ZD(d.get(SF,m+6e2)or.0)-m)<=.0)):continue
-     i=d.get(S8);y=d.get(S9);bd=d.get(SF,m+6e2);h=ZV(.0,bd-m);b4=(ZS(d.get(QD)or"").upper()=="SHARES"and ZD(d.get(QB)or.0)>ZD(d.get(SB)or.0)+.015)
+     aH=ZS(d.get(Ss)or d.get("uma_resolution_status")or"").strip().lower();au=ZS(d.get(S5)or"").strip()in{"6707502","6707503"}
+     if(not d.get(S8)and not d.get(SD)and not d.get(SY)and(au or aH=="disputed")and(d.get(SC)or aH=="disputed"or ZV(.0,ZD(d.get(SF,m+6e2)or.0)-m)<=.0)):continue
+     i=d.get(S8);y=d.get(S9);bd=d.get(SF,m+6e2);h=ZV(.0,bd-m);b4=(ZS(d.get(Q7)or"").upper()=="SHARES"and ZD(d.get(QD)or.0)>ZD(d.get(SA)or.0)+.015)
      if(not g.dry_run and y and d.get(SC)and(d.get("status")==ExecutionStatus.MATCHED_PENDING_SETTLEMENT or b4)and(m-ZD(d.get("_last_htm_inv_chk",.0)or.0))>=10.):
       d["_last_htm_inv_chk"]=m;from src.polymarket_research.riskless_protocol_v2_expansion import reconcile_v2_settled_gross_shares_and_cash_fee as D
       if await asyncio.to_thread(D,g,d,None,None,ExecutionStatus.POSITION_CONFIRMED):await g.save_state_async()
@@ -5700,14 +5770,14 @@ class PolymarketLiveHarvester:
      bf=5. if d.get("sleeve")=="SLEEVE_4_BOUNDARY_SNIPE"else g.tte_cancel_window
      if(not i and position_may_post_new_maker_exit(d)and h>=bf):
       d.pop("recovered_from_intent",None);da=await asyncio.to_thread(g._attempt_maker_exit_post,J,d);i=d.get(S8)
-      if da or not d.get(Sc)or position_requires_lifecycle_resolution(d):continue
-     N=ZD(d.get(QX,.5));j=ZD(d.get(S2,d.get(SI,d.get(SB,.0)))or.0);W=(d.get(S0)=="STOP_CANCEL_PENDING"or(d.get(S0)in({Si}|PARTIAL_UNWIND_RESIDUAL_STATUSES)and m>=ZD(d.get(Se,.0)or.0)));n=.0;from src.polymarket_research.riskless_machine_gun_engine import is_locked_arbitrage_box_leg as cf;ac=ZI(ZS(d.get(SG)or"")=="SPORTS_CORRIDOR"and not ZS(d.get(QN)or"")and not cf(d,g.active_positions)and not d.get(SC))
+      if da or not d.get(Sd)or position_requires_lifecycle_resolution(d):continue
+     N=ZD(d.get(QZ,.5));j=ZD(d.get(S1,d.get(SI,d.get(SA,.0)))or.0);W=(d.get(S0)=="STOP_CANCEL_PENDING"or(d.get(S0)in({Sf}|PARTIAL_UNWIND_RESIDUAL_STATUSES)and m>=ZD(d.get(Sg,.0)or.0)));n=.0;from src.polymarket_research.riskless_machine_gun_engine import is_locked_arbitrage_box_leg as cf;ac=ZI(ZS(d.get(SH)or"")=="SPORTS_CORRIDOR"and not ZS(d.get(QO)or"")and not cf(d,g.active_positions)and not d.get(SC))
      if ac and.05<ZD(d.get(S4)or.99)<.95 and not d.get("custom_maker_exit_price"):d["custom_maker_exit_price"]=ZD(d[S4])
-     Y=False;p=None;B=ZD(d.get(QF,.0)or.0);aa=ZD(d.get("entry_spot_ref")or d.get(QF)or B);F=ZD(d.get("candle_sigma",.005)or.0);H=False;O=.0;aA=.0;cg=.0
+     Y=False;p=None;B=ZD(d.get(QG,.0)or.0);aa=ZD(d.get("entry_spot_ref")or d.get(QG)or B);F=ZD(d.get("candle_sigma",.005)or.0);H=False;O=.0;aA=.0;cg=.0
      if(not i and not d.get(SD)and not W and(au or aH=="disputed")and(d.get(SC)or h<=.0)):continue
      if(not d.get(SD)or W)and y and j>.01:
       aG=g._get_verified_shm_book(d)
-      if aG is None and ci is not None and"get_market_book_async"not in Z1(g.executor,SZ,{}):aG=ci.get_book(y,max_age_sec=2.)
+      if aG is None and ci is not None and"get_market_book_async"not in Z1(g.executor,Sb,{}):aG=ci.get_book(y,max_age_sec=2.)
       if aG is None:
        try:aG=await g.executor.get_market_book_async(y)
        except Z5 as d3:
@@ -5720,12 +5790,12 @@ class PolymarketLiveHarvester:
       if bv or cV:d.pop("_book_closed_404",None)
       n=ZV(ZD(b.get("price",.0))for b in bv if ZD(b.get("size",.0))>0)if bv else.0;ax=ZW(ZD(a.get("price",.0))for a in cV if ZD(a.get("size",.0))>0)if cV else.0;bX=(ax-n)if(ax>0 and n>0 and ax>n)else.0
       if 0<h<=120.:
-       cu=ZS(d.get(S6)or"");bu=g.__dict__.setdefault("_prewarmed_candle_mids",{})
+       cu=ZS(d.get(S5)or"");bu=g.__dict__.setdefault("_prewarmed_candle_mids",{})
        if cu and cu not in bu:
         bu[cu]=time.time()
         while ZU(bu)>512:bu.pop(next(iter(bu)),None)
         asyncio.create_task(g._prewarm_next_candle_markets())
-      N=ZD(d.get(QX)or.0)
+      N=ZD(d.get(QZ)or.0)
       if d.get(SC):
        from src.polymarket_research.riskless_protocol_v2_expansion import maybe_early_profit_recycle_htm_lock as bz,maybe_manage_passive_htm_early_maker_recycle as aY
        if(n>=.998 and await bz(g,J,d,aG,m))or await aY(g,J,d,aG,m,V):continue
@@ -5742,39 +5812,39 @@ class PolymarketLiveHarvester:
          d["queue_jump_attempt_ts"]=m;logger.info(f"[QUEUE JUMP SUPERVISION] Position {J}: massive wall at ${ar:.2f}. Stepping 1c in front to ${cv:.2f} (cancelling OID: {i}).");da=await g._atomic_replace_maker_exit(J,d,cv)
          if J not in g.active_positions:continue
          if da:d["queue_jumped"]=True
-         i=d.get(S8);j=ZD(d.get(S2,d.get(SI,j))or.0)
+         i=d.get(S8);j=ZD(d.get(S1,d.get(SI,j))or.0)
       ba=d.get("asset","BTC")
       if not K and ZS(ba or"").upper()in{"BTC","ETH","SOL","XRP","BNB","DOGE","HYPE","ZEC","XAU","XAG"}:
        if d.get("spot_denomination")=="USD":p=await asyncio.to_thread(g.get_usd_reference_spot_price,ba)
        else:p=await asyncio.to_thread(g.get_reference_spot_price,ba)
       H=(p is not None and Z0(p,(ZT,ZD))and math.isfinite(p)and math.isfinite(B)and p>0 and B>0)
       if H:
-       O=(p-B)if d.get(Sa)=="UP"else(B-p)
-       if aa>0 and math.isfinite(aa):aA=(p-aa)if d.get(Sa)=="UP"else(aa-p);cg=aA/aa
+       O=(p-B)if d.get(SR)=="UP"else(B-p)
+       if aa>0 and math.isfinite(aa):aA=(p-aa)if d.get(SR)=="UP"else(aa-p);cg=aA/aa
        P=.0;dl=d.setdefault("spot_vel_history",[]);dl.append([m,ZD(p)]);d["spot_vel_history"]=[pt for pt in dl if(m-pt[0])<=15.];d7=d["spot_vel_history"]
        if ZU(d7)>=2:
         aw=d7[0][1]
         if aw>0:
-         if d.get(Sa)=="UP":P=((p-aw)/aw)*1e2
+         if d.get(SR)=="UP":P=((p-aw)/aw)*1e2
          else:P=((aw-p)/aw)*1e2
        d["v_spot_15s_pct"]=ZE(P,4)
       else:P=ZD(d.get("v_spot_15s_pct",.0)or.0)
-      if(not K and evaluate_optimal_stopping_exit is not None and(g._effective_exit_policy()!="hold_98"or os.environ.get("PM_ENABLE_HOLD98_OBI_STEPDOWN","0")=="1")and not Z1(g,Qk,False)and i and not d.get("obi_stepped_down")and not d.get(SD)and j>=5. and h>=g.tte_cancel_window and n>.0 and ax>.0 and bv and cV):
+      if(not K and evaluate_optimal_stopping_exit is not None and(g._effective_exit_policy()!="hold_98"or os.environ.get("PM_ENABLE_HOLD98_OBI_STEPDOWN","0")=="1")and not Z1(g,Ql,False)and i and not d.get("obi_stepped_down")and not d.get(SD)and j>=5. and h>=g.tte_cancel_window and n>.0 and ax>.0 and bv and cV):
        dx=ZY(ZD(b.get("size",.0)if Z0(b,ZF)else b[1])for b in bv if ZX(ZD(b.get("price",.0)if Z0(b,ZF)else b[0])-n)<1e-6);dw=ZY(ZD(a.get("size",.0)if Z0(a,ZF)else a[1])for a in cV if ZX(ZD(a.get("price",.0)if Z0(a,ZF)else a[0])-ax)<1e-6);cM=(dx-dw)/ZV(1e-6,dx+dw);co=evaluate_optimal_stopping_exit(entry_px=N,rem_shares=j,best_bid=n,best_ask=ax,curr_target_px=ZD(d.get(S4)or.0),tte_sec=h,obi_l1=cM,v_spot_15s_pct=P)
        if co.get("action")=="OBI_MAKER_STEP_DOWN"and(m-ZD(d.get("obi_step_attempt_ts",.0)or.0))>=30.:
         d["obi_step_attempt_ts"]=m;cQ=ZD(co["target_px"]);logger.info(f"[OBI MAKER STEP-DOWN] {J}: heavy sell wall obi_l1={cM:.2f} <= -0.40 at TTE={h:.0f}s (v_spot_15s={P:+.3f}%); stepping resting maker ask to ${cQ:.2f}.");c3=await g._atomic_replace_maker_exit(J,d,cQ,collapse_tranches=True)
         if J not in g.active_positions:continue
         if c3:d["obi_stepped_down"]=True
-        i=d.get(S8);j=ZD(d.get(S2,d.get(SI,j))or.0)
-      I=ZI(h<=3e2);S=math.isfinite(F)and F>0 and B>0;aE=ZS(d.get("horizon")or"").lower()=="5m";Q=ZI(aE or d.get("is_subhourly")or d.get("horizon")=="15m"or d.get("sleeve")=="SLEEVE_1_SUBHOURLY_15M"or(.0<ZD(d.get("entry_tte",3600.)or 3600.)<=9e2 and d.get("sleeve")=="SLEEVE_4_BOUNDARY_SNIPE"and"hourly"not in ZS(d.get("title","")or"").lower()));aF=read_fast_tick(ba,max_age_sec=2.)if Q or not K else None;aj=((aF.get("markets")or{}).get(ZS(d.get(S6)or""))if Z0(aF,ZF)and Z0(aF.get("markets"),ZF)else None)
+        i=d.get(S8);j=ZD(d.get(S1,d.get(SI,j))or.0)
+      I=ZI(h<=3e2);S=math.isfinite(F)and F>0 and B>0;aE=ZS(d.get("horizon")or"").lower()=="5m";Q=ZI(aE or d.get("is_subhourly")or d.get("horizon")=="15m"or d.get("sleeve")=="SLEEVE_1_SUBHOURLY_15M"or(.0<ZD(d.get("entry_tte",3600.)or 3600.)<=9e2 and d.get("sleeve")=="SLEEVE_4_BOUNDARY_SNIPE"and"hourly"not in ZS(d.get("title","")or"").lower()));aF=read_fast_tick(ba,max_age_sec=2.)if Q or not K else None;aj=((aF.get("markets")or{}).get(ZS(d.get(S5)or""))if Z0(aF,ZF)and Z0(aF.get("markets"),ZF)else None)
       if aj is None and Z0(aF,ZF):
        for eg in("m15","m5","h1"):
         cq=aF.get(eg)
-        if Z0(cq,ZF)and ZS(cq.get(S6)or"")==ZS(d.get(S6)or""):aj=cq;break
+        if Z0(cq,ZF)and ZS(cq.get(S5)or"")==ZS(d.get(S5)or""):aj=cq;break
       if(not K and not g.dry_run and evaluate_guarded_complement_merge is not None and i and not d.get(SD)and j>=5. and h>=12. and Z0(aj,ZF)and(os.getenv("PM_ENABLE_ONCHAIN_MERGE","0")=="1"or os.getenv("POLY_BUILDER_API_KEY")or Z1(g.executor,"signature_type",3)!=3)and(m-ZD(d.get("comp_merge_attempt_ts",.0)or.0))>=15.):
-       d2="DOWN"if d.get(Sa)=="UP"else"UP";cs=aj.get(d2)or{};cN=ZD(cs.get("best_ask")or 1.);cO=ZS(cs.get(S9)or"")
+       d2="DOWN"if d.get(SR)=="UP"else"UP";cs=aj.get(d2)or{};cN=ZD(cs.get("best_ask")or 1.);cO=ZS(cs.get(S9)or"")
        if cO and.0<cN<=.03:
-        cI=evaluate_guarded_complement_merge(rem_shares=j,opp_ask=cN,opp_ask_size=ZD(cs.get("ask_size_l1")or.0),min_net_proceeds_ps=ZV(.982,ZD(d.get(S4)or.98)+.002),fee_rate=g._exit_taker_fee_rate(d),fee_exponent=ZD(d.get("market_fee_exponent",d.get(QA,1.))or 1.))
+        cI=evaluate_guarded_complement_merge(rem_shares=j,opp_ask=cN,opp_ask_size=ZD(cs.get("ask_size_l1")or.0),min_net_proceeds_ps=ZV(.982,ZD(d.get(S4)or.98)+.002),fee_rate=g._exit_taker_fee_rate(d),fee_exponent=ZD(d.get("market_fee_exponent",d.get(QC,1.))or 1.))
         if cI.get("approved"):
          d["comp_merge_attempt_ts"]=m
          if await g._execute_guarded_complement_merge(J,d,cO,cI,m):continue
@@ -5783,22 +5853,22 @@ class PolymarketLiveHarvester:
        if dS.get("eligible"):d["d1_corridor_candidate"]=dS
       ak=3e2 if aE else(9e2 if Q else 3600.);aM=(2.*B*F*math.sqrt(ZV(h,1.)/ak))if(H and S)else.0;bE=ZI(I and not S);cH=ZI(I and not H);ay=bE or cH;aT=ZI(I and H and S and(O>=-aM))or ay;ao=ZI(I and H and S and(O<-aM)and(n>=.01))
       if(ao and Q and.0<h<60. and should_suppress_final60s_twap_salvage is not None and Z0(aj,ZF)):
-       c0=F*(math.sqrt(12.)if aE else 2.);dN,_=should_suppress_final60s_twap_salvage(side=ZS(d.get(Sa)or"UP"),strike_open=B,current_spot=ZD(p),twap_locked_mean=aj.get("twap_locked_mean"),tte_sec=h,sigma_1h=c0,twap_locked_weight=aj.get("twap_locked_weight"))
+       c0=F*(math.sqrt(12.)if aE else 2.);dN,_=should_suppress_final60s_twap_salvage(side=ZS(d.get(SR)or"UP"),strike_open=B,current_spot=ZD(p),twap_locked_mean=aj.get("twap_locked_mean"),tte_sec=h,sigma_1h=c0,twap_locked_weight=aj.get("twap_locked_weight"))
        if dN:ao=False;aT=True
       if ao:
-       if h<=10. or Z1(g.executor,Qu,"")not in("LIVE",Sw):q=True
+       if h<=10. or Z1(g.executor,Qu,"")not in("LIVE",Sx):q=True
        else:
         dc=2. if h<=60. else 3.;di=d.get("pre_expiry_otm_detected_ts")
         if di is None:d["pre_expiry_otm_detected_ts"]=m;q=False
         else:q=(m-ZD(di))>=dc
       else:d.pop("pre_expiry_otm_detected_ts",None);q=False
-      dL=-(g.spot_delta_k*F*B)if(B>0 and S)else-999999.;bp=(O/B)if H else.0;bD=(bp*1e2)if H else None;b6=ZD(d.get(SK,.0)or.0)>=(ZD(d.get(SB,.0)or.0)*.4);u=False;d.pop("strike_retrace_detected_ts",None);s=False;bF=.1 if b6 else.2;U=((not g.dry_run)and(Z1(g.executor,Qu,"")in("LIVE",Sw))and ZI(y and ZS(y).isdigit()and ZU(ZS(y))>=20));d_=Q
+      dL=-(g.spot_delta_k*F*B)if(B>0 and S)else-999999.;bp=(O/B)if H else.0;bD=(bp*1e2)if H else None;b6=ZD(d.get(SK,.0)or.0)>=(ZD(d.get(SA,.0)or.0)*.4);u=False;d.pop("strike_retrace_detected_ts",None);s=False;bF=.1 if b6 else.2;U=((not g.dry_run)and(Z1(g.executor,Qu,"")in("LIVE",Sx))and ZI(y and ZS(y).isdigit()and ZU(ZS(y))>=20));d_=Q
       if(n>=.08 and n<=(N-bF)and(not I and not H and n<=.36)and h>=25.):
        bo=d.get("low_bid_detected_ts")
        if bo is None:d["low_bid_detected_ts"]=m
        elif(m-ZD(bo))>=6.:s=True
       else:d.pop("low_bid_detected_ts",None)
-      r,ch,eb=evaluate_ev_terminal_twap_t5_salvage(pos=d,now_ts=m,tte_rem=h,spot_valid=H,open_spot=B,spot_disp=O,sigma_valid=S,candle_sigma=F,is_subhourly_pos=Q,is_5m_pos=aE,best_b=n,entry_px=N,v_spot_15s_pct=P,exit_fee_rate=g._exit_taker_fee_rate(d),fee_exp=ZD(d.get("market_fee_exponent",d.get(QA,1.))or 1.),twap_locked_mean=aj.get("twap_locked_mean")if Z0(aj,ZF)else None,twap_locked_weight=aj.get("twap_locked_weight")if Z0(aj,ZF)else None,current_spot=ZD(p)if H and p else None,is_live_auth=U)
+      r,ch,eb=evaluate_ev_terminal_twap_t5_salvage(pos=d,now_ts=m,tte_rem=h,spot_valid=H,open_spot=B,spot_disp=O,sigma_valid=S,candle_sigma=F,is_subhourly_pos=Q,is_5m_pos=aE,best_b=n,entry_px=N,v_spot_15s_pct=P,exit_fee_rate=g._exit_taker_fee_rate(d),fee_exp=ZD(d.get("market_fee_exponent",d.get(QC,1.))or 1.),twap_locked_mean=aj.get("twap_locked_mean")if Z0(aj,ZF)else None,twap_locked_weight=aj.get("twap_locked_weight")if Z0(aj,ZF)else None,current_spot=ZD(p)if H and p else None,is_live_auth=U)
       if n>0:d["best_bid"]=ZE(ZD(n),4);d["max_seen_bid"]=ZV(ZD(d.get("max_seen_bid",.0)or.0),n)
       elif Z0(aG,ZF)and"bids"in aG:d["best_bid"]=.0
       T=ZD(d.get("max_seen_bid",.0)or.0);l=False;Y=False;Z=.0;bs=GLOBAL_GOVERNANCE_MANAGER.snapshot.get("exit_supervisor",{});d1=ZI(U and bs.get("enable_high_zone_mfe_ratchet",True));dh=ZD(bs.get("high_zone_mfe_arm_bid",.93));dC=ZD(bs.get("high_zone_mfe_drop",.04));cc=ZD(bs.get("high_zone_mfe_hold_confirm_sec",2.));cZ=ZD(bs.get("high_zone_mfe_min_tte_sec",16.))
@@ -5808,43 +5878,43 @@ class PolymarketLiveHarvester:
       if d1 and.0<N<.9 and not d.get(SP)and T>=dh:
        Z=ZE(T-dC,4)
        if n<=Z+1e-6 and h>=cZ and n>=ZV(.5,ZE(N+.03,4)):
-        ag=d.get(QR)or d.get(QC)
-        if ag is None:d[QR]=m;d[QC]=m
+        ag=d.get(QS)or d.get(QE)
+        if ag is None:d[QS]=m;d[QE]=m
         elif(m-ZD(ag))>=cc:l=True;Y=True
-       else:d.pop(QR,None);d.pop(QC,None)
+       else:d.pop(QS,None);d.pop(QE,None)
       elif T>=aS and N>0 and cW<1.5:
        c5=(.04 if T>=.93 else.05)if U else(.05 if T>=.9 else.07);Z=ZE(T-c5,4)
        if n<=Z and h>=25. and n>=(N+bH):
-        ag=d.get(QR)or d.get(QC)
-        if ag is None:d[QR]=m;d[QC]=m
+        ag=d.get(QS)or d.get(QE)
+        if ag is None:d[QS]=m;d[QE]=m
         elif(m-ZD(ag))>=4.:l=True
-       else:d.pop(QR,None);d.pop(QC,None)
-      else:d.pop(QR,None);d.pop(QC,None)
+       else:d.pop(QS,None);d.pop(QE,None)
+      else:d.pop(QS,None);d.pop(QE,None)
       L=ZI(8.<=h<=25. and j>=5. and n>=.985 and n>(N+.02));z=False;C=False;A=False
       if K:
-       q=False;s=False;r=False;l=False;a9=ZD(d.get(Ql)or.975);av=ZD(d.get("box_total_cost_usd",999.)or 999.);ai=d.get("_closed_partner_leg");E=g.active_positions.get(ZS(d.get(QN)or""));cE=ZI((Z0(ai,ZF)and ZD(ai.get("payout_usd",.0)or.0)>=av)or(Z0(E,ZF)and ZD(E.get(S2,1.)or.0)<=.01 and ZV(ZD(E.get(SS,.0)or.0),ZD(E.get(SR,.0)or.0))>=av));A=ZI((Z0(ai,ZF)and"BOX_EARLY_BID_HARVEST"in ZS(ai.get(Sy)or""))or(Z0(E,ZF)and ZD(E.get(S2,1.)or.0)<=.01 and"BOX_EARLY_BID_HARVEST"in ZS(E.get(Qd)or E.get(Sy)or"")));G=j;ap=.0
-       if Z0(ai,ZF)and"BOX_EARLY_BID_HARVEST"in ZS(ai.get(Sy)or""):ap=ZD(ai.get("payout_usd",.0)or.0)-ZD(ai.get("exit_fee_usd",.0)or.0)
+       q=False;s=False;r=False;l=False;a9=ZD(d.get(Qm)or.975);av=ZD(d.get("box_total_cost_usd",999.)or 999.);ai=d.get("_closed_partner_leg");E=g.active_positions.get(ZS(d.get(QO)or""));cE=ZI((Z0(ai,ZF)and ZD(ai.get("payout_usd",.0)or.0)>=av)or(Z0(E,ZF)and ZD(E.get(S1,1.)or.0)<=.01 and ZV(ZD(E.get(ST,.0)or.0),ZD(E.get(SS,.0)or.0))>=av));A=ZI((Z0(ai,ZF)and"BOX_EARLY_BID_HARVEST"in ZS(ai.get(Sv)or""))or(Z0(E,ZF)and ZD(E.get(S1,1.)or.0)<=.01 and"BOX_EARLY_BID_HARVEST"in ZS(E.get(Qe)or E.get(Sv)or"")));G=j;ap=.0
+       if Z0(ai,ZF)and"BOX_EARLY_BID_HARVEST"in ZS(ai.get(Sv)or""):ap=ZD(ai.get("payout_usd",.0)or.0)-ZD(ai.get("exit_fee_usd",.0)or.0)
        elif Z0(E,ZF):
-        dy=ZD(E.get(S2,j)or.0);dj=ZV(ZD(E.get(SS,.0)or.0),ZD(E.get(SR,.0)or.0))-ZD(E.get(QI,.0)or.0)
+        dy=ZD(E.get(S1,j)or.0);dj=ZV(ZD(E.get(ST,.0)or.0),ZD(E.get(SS,.0)or.0))-ZD(E.get(QI,.0)or.0)
         if A:ap=dj
-        elif(j-dy>=5. and ZD(E.get(SK,.0)or.0)>=5. and("BOX_EARLY_BID_HARVEST"in ZS(E.get("unwind_reason")or E.get(Sk)or"")or E.get(S0)in PARTIAL_UNWIND_RESIDUAL_STATUSES)):A=True;G=ZE(j-dy,2);ap=dj
-       b_=g._exit_taker_fee_rate(d);ct=ZD(d.get(QA,1.)or 1.);c8=n-(b_*((n*(1.-n))**ct)if b_>.0 else.0);aV=.02
+        elif(j-dy>=5. and ZD(E.get(SK,.0)or.0)>=5. and("BOX_EARLY_BID_HARVEST"in ZS(E.get("unwind_reason")or E.get(Sl)or"")or E.get(S0)in PARTIAL_UNWIND_RESIDUAL_STATUSES)):A=True;G=ZE(j-dy,2);ap=dj
+       b_=g._exit_taker_fee_rate(d);ct=ZD(d.get(QC,1.)or 1.);c8=n-(b_*((n*(1.-n))**ct)if b_>.0 else.0);aV=.02
        if A and G>=5.:
-        cX=ZV(G,ZD(d.get(SB)or G));bR=(av*(G/cX))if av<9e2 else(a9*G);bW=ZV(.02,(bR-ap-.02)/ZV(G,1e-6));c7=bW
+        cX=ZV(G,ZD(d.get(SA)or G));bR=(av*(G/cX))if av<9e2 else(a9*G);bW=ZV(.02,(bR-ap-.02)/ZV(G,1e-6));c7=bW
         for _ in range(2):dT=ZV(.01,ZW(.99,c7));c7=bW+(b_*((dT*(1.-dT))**ct)if b_>.0 else.0)
         aV=ZV(.02,ZW(.99,math.ceil(c7*1e2-1e-9)/1e2))
        if G>=5. and n>=aV and A:C=True
-       elif(h>45. and j>=5. and n>=.05 and Z0(E,ZF)and not d.get(SD)and not E.get(SD)and E.get(S0)not in({"STOP_CANCEL_PENDING",Si}|PARTIAL_UNWIND_RESIDUAL_STATUSES)and E.get(Sk)!="BOX_EARLY_BID_HARVEST_UNWIND"and(g.dry_run or(d.get(Sc)and E.get(Sc)))and ZX(j-ZD(E.get(S2)or.0))<=.02):
+       elif(h>45. and j>=5. and n>=.05 and Z0(E,ZF)and not d.get(SD)and not E.get(SD)and E.get(S0)not in({Qv,Sf}|PARTIAL_UNWIND_RESIDUAL_STATUSES)and E.get(Sl)!="BOX_EARLY_BID_HARVEST_UNWIND"and(g.dry_run or(d.get(Sd)and E.get(Sd)))and ZX(j-ZD(E.get(S1)or.0))<=.02):
         d0=ZY(ZD(b.get("size",.0)if Z0(b,ZF)else b[1])for b in bv if ZX(ZD(b.get("price",.0)if Z0(b,ZF)else b[0])-n)<1e-6)
         if d0>=j*1.25:
          dY=g._get_verified_shm_book(E)
-         if dY is None and Z2(g.executor,Sv)and(g.dry_run or m-ZD(d.get("_pb_ts",.0))>=3.):d["_pb_ts"]=m;dY=await asyncio.to_thread(g.executor.get_market_book,ZS(E.get(S9)or""))
-         dz=(dY or{}).get("bids")or[];dn=ZV((ZD(b.get("price",.0)if Z0(b,ZF)else b[0])for b in dz if ZD(b.get("size",.0)if Z0(b,ZF)else b[1])>0),default=.0);dM=ZY(ZD(b.get("size",.0)if Z0(b,ZF)else b[1])for b in dz if ZX(ZD(b.get("price",.0)if Z0(b,ZF)else b[0])-dn)<1e-6);d6=g._exit_taker_fee_rate(E);ec=ZD(E.get(QA,ct)or 1.);dk=dn-(d6*((dn*(1.-dn))**ec)if d6>.0 else.0);bi=(ZS(d.get(SG)or"")in{Sz,"NEGRISK_2LEG","NEGRISK_CROSS"}or h>3600. or(c8+dk)>=ZV(1.08,a9+.08))
+         if dY is None and Z2(g.executor,Sw)and(g.dry_run or m-ZD(d.get("_pb_ts",.0))>=3.):d["_pb_ts"]=m;dY=await asyncio.to_thread(g.executor.get_market_book,ZS(E.get(S9)or""))
+         dz=(dY or{}).get("bids")or[];dn=ZV((ZD(b.get("price",.0)if Z0(b,ZF)else b[0])for b in dz if ZD(b.get("size",.0)if Z0(b,ZF)else b[1])>0),default=.0);dM=ZY(ZD(b.get("size",.0)if Z0(b,ZF)else b[1])for b in dz if ZX(ZD(b.get("price",.0)if Z0(b,ZF)else b[0])-dn)<1e-6);d6=g._exit_taker_fee_rate(E);ec=ZD(E.get(QC,ct)or 1.);dk=dn-(d6*((dn*(1.-dn))**ec)if d6>.0 else.0);bi=(ZS(d.get(SH)or"")in{Sz,"NEGRISK_2LEG","NEGRISK_CROSS"}or h>3600. or(c8+dk)>=ZV(1.08,a9+.08))
          if dn>=.05 and dM>=j*1.25 and(c8+dk)>=ZV(1.008,a9+.015)and bi:C=True
        if ac and(bd-3e2)<=m<=(bd+3e2)and j>=1. and n>=.25:C=True
-       if W and d.get(Sk)=="BOX_EARLY_BID_HARVEST_UNWIND"and not C and not i:W=False;d.pop(Sk,None);d[SD]=False;d[S0]="EXIT_RECOVERY_REQUIRED"if h>45. else"DETERMINISTIC_TERMINAL_HOLD";g.save_state();continue
+       if W and d.get(Sl)=="BOX_EARLY_BID_HARVEST_UNWIND"and not C and not i:W=False;d.pop(Sl,None);d[SD]=False;d[S0]="EXIT_RECOVERY_REQUIRED"if h>45. else"DETERMINISTIC_TERMINAL_HOLD";g.save_state();continue
        dV=ZD(d.get("box_k_low")or.0);dU=ZD(d.get("box_k_high")or.0);ck=ZI(H and dU>=dV>.0 and(p<dV*(1.-.0012)or p>dU*(1.+.0012)));cJ=ZI(not d.get(SC)and j>=5. and c8>=(a9+.002)and((5.<=h<=35. and n>=.99)or(5.<=h<=65. and n>=.985 and ck)));bL=ZI(5.<=h<=35. and j>=5. and cE and n>=.2);L=cJ;z=ZI(cJ or bL or C)
-      elif L or(g._effective_exit_policy()!="hold_98"and not Z1(g,Qk,False)and d.get("sleeve")!="SLEEVE_4_BOUNDARY_SNIPE"and h<=45. and j>.01 and n>=.85 and n>(N+.03)):z=True
+      elif L or(g._effective_exit_policy()!="hold_98"and not Z1(g,Ql,False)and d.get("sleeve")!="SLEEVE_4_BOUNDARY_SNIPE"and h<=45. and j>.01 and n>=.85 and n>(N+.03)):z=True
       if(not bv or n<=.0)and not d.get(SD):
        if h<=30. or K:d[Q0]=SJ;continue
        try:
@@ -5854,8 +5924,8 @@ class PolymarketLiveHarvester:
        bh=d.get("zero_bid_detected_ts")
        if bh is None:d["zero_bid_detected_ts"]=m;continue
        if(m-ZD(bh))<ZV(1.5,ZD(g.low_bid_persistence_seconds)):continue
-       if d.get("status")!=Qj:
-        d["status"]=Qj;d[S0]=Qj;d[Q0]=SJ;d["liquidity_crisis_ts"]=m;cr=GLOBAL_GOVERNANCE_MANAGER.snapshot.get("exit_supervisor",{});dr=ZT(cr.get("global_zero_bid_halt_min_markets",cr.get("min_markets_for_global_liquidity_halt",2)));cK={ZS(p_lc.get(S6)or k_lc)for k_lc,p_lc in ZG(g.active_positions.items())if p_lc.get("status")=="LIQUIDITY_CRISIS"and(ZD(p_lc.get(SF,.0)or.0)-m)>120.}
+       if d.get("status")!=Qk:
+        d["status"]=Qk;d[S0]=Qk;d[Q0]=SJ;d["liquidity_crisis_ts"]=m;cr=GLOBAL_GOVERNANCE_MANAGER.snapshot.get("exit_supervisor",{});dr=ZT(cr.get("global_zero_bid_halt_min_markets",cr.get("min_markets_for_global_liquidity_halt",2)));cK={ZS(p_lc.get(S5)or k_lc)for k_lc,p_lc in ZG(g.active_positions.items())if p_lc.get("status")=="LIQUIDITY_CRISIS"and(ZD(p_lc.get(SF,.0)or.0)-m)>120.}
         if not ZI(cr.get("isolate_single_market_zero_bid",True))or ZU(cK)>=dr:logger.critical(f"[LIQUIDITY_CRISIS_GLOBAL] {ZU(cK)} markets zero-bid (>120s TTE). Suspending new entries.");g.risk_halt=True;g._refresh_global_halt()
         else:logger.warning(f"[ZERO_BID_ISOLATED] {J} ({y}) zero-bid; isolated to DETERMINISTIC_TERMINAL_HOLD without global halt.")
        continue
@@ -5868,20 +5938,20 @@ class PolymarketLiveHarvester:
          w=await asyncio.to_thread(g.executor.get_order_fill_summary,i,y)
          if w is not None:
           if g._record_order_summary(d,w,ZD(d.get(S4,.0)or.0),taker=False):g.save_state()
-          if ZD(d.get(S2,.0)or.0)<=.02:g._close_position(J,d,ExecutionStatus.FILLED,"PASSIVE_STOP_MAKER_FILLED",won=None)
+          if ZD(d.get(S1,.0)or.0)<=.02:g._close_position(J,d,ExecutionStatus.FILLED,"PASSIVE_STOP_MAKER_FILLED",won=None)
         continue
       do=False
       if I and(aT or ay or not H or not S)and not u and not s and not r and not l and not z:
-       if(not d.get(St)and d.get(QK)not in{"BOX_HARVEST","PROFIT_RATCHET","PRE_EXPIRY_99C","FINAL_45S"}and d.get(S0)not in({"STOP_CANCEL_PENDING"}|PARTIAL_UNWIND_RESIDUAL_STATUSES)):W=False;d[SD]=False
+       if(not d.get(SY)and d.get(QK)not in{"BOX_HARVEST","PROFIT_RATCHET","PRE_EXPIRY_99C","FINAL_45S"}and d.get(S0)not in({Qv}|PARTIAL_UNWIND_RESIDUAL_STATUSES)):W=False;d[SD]=False
        d[Q0]="DETERMINISTIC_TERMINAL_HOLD_FINAL"if h<g.tte_cancel_window else"DETERMINISTIC_TERMINAL_HOLD"
-      if h<=.0 and not(ac and m<=bd+3e2)and(W or r or u or s or q or l or z):d[SD]=False;d[S0]=SJ;d[Q0]="DETERMINISTIC_TERMINAL_HOLD_FINAL";d[Se]=.0;g.save_state();continue
-      a_=d.get(S0)=="TERMINAL_UNWIND_FAILED_SUPERVISED"or(d.get(S0)in({Si}|PARTIAL_UNWIND_RESIDUAL_STATUSES)and not W and not s and h>10.)
+      if h<=.0 and not(ac and m<=bd+3e2)and(W or r or u or s or q or l or z):d[SD]=False;d[S0]=SJ;d[Q0]="DETERMINISTIC_TERMINAL_HOLD_FINAL";d[Sg]=.0;g.save_state();continue
+      a_=d.get(S0)=="TERMINAL_UNWIND_FAILED_SUPERVISED"or(d.get(S0)in({Sf}|PARTIAL_UNWIND_RESIDUAL_STATUSES)and not W and not s and h>10.)
       if not a_ and(W or r or u or s or q or l or z):
        ae=ZS(d.get(QK)or"");b3=ZI(C or z or l or r or u or s or q)
-       if(W and not b3 and d.get(S0)not in{"STOP_CANCEL_PENDING","PASSIVE_STOP_RESTING"}and ae in{"PROFIT_RATCHET","PRE_EXPIRY_99C"}and not K):
+       if(W and not b3 and d.get(S0)not in{Qv,"PASSIVE_STOP_RESTING"}and ae in{"PROFIT_RATCHET","PRE_EXPIRY_99C"}and not K):
         b8=ZD(d.get("_last_ratchet_floor",.0)or.0);aR=(ae=="PROFIT_RATCHET"and b8>.0 and n>b8+.005);aZ=(ae=="PRE_EXPIRY_99C"and n<.98)
         if aR or aZ:
-         d[SD]=False;d.pop(QK,None);d.pop(Sk,None)
+         d[SD]=False;d.pop(QK,None);d.pop(Sl,None)
          if not i and"saved_tp_exit_price"in d:d[S4]=ZD(d.pop("saved_tp_exit_price"))
          d[S0]=("RESTING"if i else("EXIT_RECOVERY_REQUIRED"if h>=bf else"DETERMINISTIC_TERMINAL_HOLD"));g.save_state();logger.info(f"[UNWIND RETRY ABORTED -> RESTORE TP] {J}: prior {ae} condition cleared (best_b=${n:.4f}, floor=${b8:.4f}, TTE={h:.0f}s); restoring {d[S0]}.");continue
        if C:d[QK]="BOX_HARVEST"
@@ -5890,33 +5960,33 @@ class PolymarketLiveHarvester:
        elif r or u or s or q:d[QK]="ADVERSE_SALVAGE"
        ab=ZS(d.get(QK)or ae);aQ=ZI(C or z or l or ab in{"BOX_HARVEST","PRE_EXPIRY_99C","FINAL_45S","PROFIT_RATCHET"});dB=(f"Box combined-bid overround harvest (TTE={h:.0f}s, bid ${n:.4f})"if C else f"Final-45s capital recycle (TTE={h:.0f}s <= 45s, bid ${n:.4f} >= 0.88, recycling USDC before rollover)"if z else f"High-Zone MFE profit-lock ratchet (peak bid ${T:.4f} >= ${dh:.2f} armed floor ${Z:.4f}, current bid ${n:.4f} <= floor for >={cc:.1f}s, locking {n-N:+.2f}/share)"if Y else f"Trailing profit ratchet (peak bid ${T:.4f} armed trail floor ${Z:.4f}, current bid ${n:.4f} <= trail floor for >=4.0s, locking in +{n-N:+.2f}/share)"if l else f"3-Zone opposite-side structural breakout salvage (wrong-side {ch:+.2f}%, TTE={h:.0f}s, bid=${n:.4f})"if r else f"Strike-retrace stop (signed cushion {bD:+.4f}% <= retrace floor for >=10s, TTE={h:.0f}s, bid=${n:.4f})"if u else f"Hard bid-drop stop (bid ${n:.4f} <= entry ${N:.4f} - {bF:.2f} for >=6s, TTE={h:.0f}s)"if s else f"Scheduled Unwind Retry ({ab or'STOP_LOSS'})"if W else f"Pre-expiry OTM salvage (TTE={h:.0f}s, spot={p:.2f} vs open={B:.2f})"if q else f"Spot structural breakdown (candle_disp={O:.2f}, entry_disp={aA:.2f}, move={bp*100:.2f}%)");logger.warning(f"[SALVAGE ACTIVATED] Position {J}: {dB}. Unwinding position immediately...")
        if not g.dry_run and not aQ:send_operational_alert("WRONG_SIDE_SALVAGE_EXIT",f"Position {J}: {dB}","WARNING",dedupe_key=f"salvage:{J}")
-       d["stop_triggered_ts"]=m;d.pop("exit_tranches",None);b0=("D1_LEGGED_OUT_RESIDUAL_UNWIND"if d.get(St)else"BOX_EARLY_BID_HARVEST_UNWIND"if C else"FINAL_45S_CAPITAL_RECYCLE_UNWIND"if z else"TRAILING_PROFIT_RATCHET_UNWIND"if(l or ab=="PROFIT_RATCHET")else"CONFIRMED_OPPOSITE_BREAKOUT_SALVAGE"if r else"STRIKE_RETRACE_SALVAGE"if u else"HARD_BID_DROP_SALVAGE"if s else"PRE_EXPIRY_OTM_SALVAGE"if q else d.get(Sk)or"ADVERSE_STOP_LOSS_UNWIND");d[Sk]=b0
+       d["stop_triggered_ts"]=m;d.pop("exit_tranches",None);b0=("D1_LEGGED_OUT_RESIDUAL_UNWIND"if d.get(SY)else"BOX_EARLY_BID_HARVEST_UNWIND"if C else"FINAL_45S_CAPITAL_RECYCLE_UNWIND"if z else"TRAILING_PROFIT_RATCHET_UNWIND"if(l or ab=="PROFIT_RATCHET")else"CONFIRMED_OPPOSITE_BREAKOUT_SALVAGE"if r else"STRIKE_RETRACE_SALVAGE"if u else"HARD_BID_DROP_SALVAGE"if s else"PRE_EXPIRY_OTM_SALVAGE"if q else d.get(Sl)or"ADVERSE_STOP_LOSS_UNWIND");d[Sl]=b0
        if i:
         cG=ZD(d.get(SK,.0)or.0);ah=await asyncio.to_thread(g.executor.cancel_order,i);w=await asyncio.to_thread(g.executor.get_order_fill_summary,i,y)
         if w is not None:g._record_order_summary(d,w,ZD(d.get(S4,.0)or.0),taker=False)
-        if ZD(d.get(S2,j)or.0)<=.02:logger.info(f"✓ [STOP-LOSS RECONCILED] {J} already fully matched on resting exit before unwind.");g._close_position(J,d,ExecutionStatus.SETTLED,Sp,won=None);continue
+        if ZD(d.get(S1,j)or.0)<=.02:logger.info(f"✓ [STOP-LOSS RECONCILED] {J} already fully matched on resting exit before unwind.");g._close_position(J,d,ExecutionStatus.SETTLED,Sq,won=None);continue
         c_=ZV(ZD(w.get("matched",.0)or.0)if Z0(w,ZF)else.0,ZD(ah.get("matched",.0)or.0)if Z0(ah,ZF)else.0)
-        if c_>cG+1e-4:d[S0]=SV;d[Sg]=i;g.save_state();continue
+        if c_>cG+1e-4:d[S0]=SW;d[Si]=i;g.save_state();continue
         if Z0(ah,ZF)and ZI(ah.get("is_canceled")):V.discard(i)
         an=((g.dry_run and(i not in V or w is None))or(i not in V and((w is not None and w["terminal"])or(Z0(ah,ZF)and(i in(ah.get("canceled")or[])or ZI(ah.get("is_canceled")))))))
-        if not an:d[S0]="STOP_CANCEL_PENDING";d["cancel_pending_order_id"]=i;d[Sk]=b0;g.save_state();continue
+        if not an:d[S0]=Qv;d["cancel_pending_order_id"]=i;d[Sl]=b0;g.save_state();continue
         g.executor.release_inventory(reservation_id=i);aC=d.setdefault("canceled_maker_exit_oids",[])
         if ZS(i)not in aC:
          aC.append(ZS(i))
          if ZU(aC)>16:del aC[:-16]
         d[S8]=None;i=None
         if"saved_tp_exit_price"in d:d[S4]=ZD(d.pop("saved_tp_exit_price"))
-       d.pop("low_bid_detected_ts",None);d.pop("strike_retrace_detected_ts",None);d.pop(QR,None);d.pop(QC,None);d[S0]="CANCELED_FOR_STOP_LOSS";a8=ZI(l and not Y and not r and not q and P>-.05)
-       if(a8 and h>120. and bX>=.04 and j>=5. and not d.get("passive_3s_attempted")and not g.dry_run and Z1(g.executor,Qu,"")in("LIVE",Sw)):
+       d.pop("low_bid_detected_ts",None);d.pop("strike_retrace_detected_ts",None);d.pop(QS,None);d.pop(QE,None);d[S0]="CANCELED_FOR_STOP_LOSS";a8=ZI(l and not Y and not r and not q and P>-.05)
+       if(a8 and h>120. and bX>=.04 and j>=5. and not d.get("passive_3s_attempted")and not g.dry_run and Z1(g.executor,Qu,"")in("LIVE",Sx)):
         d["passive_3s_attempted"]=True;al=ZE(ZW(ax-.01,n+ZV(.01,.4*bX)),2);logger.info(f"[TWO-STAGE MAKER UNWIND] Posting 3.0s non-blocking passive maker sell for {J}: {j:.1f} shrs @ ${al:.2f} (midpoint maker before FAK)...");be=await asyncio.to_thread(g.executor.post_maker_exit_order,token_id=y,price=al,size=j,side="SELL")
         if Z0(be,ZF)and be.get("success")and be.get("orderID"):cy=be["orderID"];d.setdefault("saved_tp_exit_price",ZD(d.get(S4)or.98));d[S8]=cy;d[S4]=al;d[S0]="PASSIVE_STOP_RESTING";d["passive_stop_start_ts"]=m;g.save_state();continue
-        elif Z0(be,ZF)and be.get(Q4):
+        elif Z0(be,ZF)and be.get(Q6):
          cy=be.get("orderID")
          if cy:d[S8]=cy;d["exit_order_size"]=ZD(j)
          if be.get("reservation_id"):d.setdefault("pending_reservation_ids",[]).append(be["reservation_id"])
          d[S4]=al;d["exit_post_attempt_ts"]=m;d[S0]="EXIT_POST_OUTCOME_UNKNOWN";g.save_state();logger.critical(f"[TWO-STAGE MAKER UNWIND] Ambiguous passive maker post for {J} (OID: {cy}); " "holding reservation and deferring FAK unwind until reconciled.");continue
-       j=ZD(d.get(S2,d.get(SI,j))or.0)
-       if j<=.02:g._close_position(J,d,ExecutionStatus.SETTLED,Sp,won=None);continue
+       j=ZD(d.get(S1,d.get(SI,j))or.0)
+       if j<=.02:g._close_position(J,d,ExecutionStatus.SETTLED,Sq,won=None);continue
        if U:
         a2=g._get_verified_shm_book(d)
         if Z0(a2,ZF):
@@ -5927,31 +5997,31 @@ class PolymarketLiveHarvester:
        elif K and not bL:aB=.98
        elif z or ab=="PRE_EXPIRY_99C":aB=(ZV(.98,ZE(math.floor((n+1e-9)*1e3)/1e3,3))if(L or ab=="PRE_EXPIRY_99C")else ZV(.01,ZE(n-.01,4)))
        elif ab=="PROFIT_RATCHET":aB=ZV(.01,ZE(n-ZW(.04,.02+.01*ZW(aq,2)),4))
-       elif(U and not l)or aq>0:dp=((.01+.02*ZW(aq,3))if ZI(d.get(St))else(.04+.04*ZW(aq,4)));cR=(Z1(g.executor,"_tick_size_cache",None)or{}).get(ZS(y));aW=(.001 if(n<.02 or(cR is not None and ZD(cR)<=.001+1e-9))else.01);aB=ZV(aW,ZE(n-dp,4))
+       elif(U and not l)or aq>0:dp=((.01+.02*ZW(aq,3))if ZI(d.get(SY))else(.04+.04*ZW(aq,4)));cR=(Z1(g.executor,"_tick_size_cache",None)or{}).get(ZS(y));aW=(.001 if(n<.02 or(cR is not None and ZD(cR)<=.001+1e-9))else.01);aB=ZV(aW,ZE(n-dp,4))
        else:aW=.001 if n<.02 else.01;aB=ZV(aW,ZE(n-.02,4))
-       if Z0(Z1(g.executor,"_fee_cache",None),ZF)and ZS(y)not in g.executor._fee_cache:g.executor._fee_cache[ZS(y)]=(g._exit_taker_fee_rate(d),ZD(d.get(QA,d.get("fee_exponent",1.))or 1.))
-       M=await asyncio.to_thread(g.executor.execute_unwind_order,token_id=y,size=bq,side="SELL",min_price=aB);d.pop(Sk,None);cx=g._handle_unwind_response(J,d,M,bq,b0,"PARTIAL_UNWIND_REMAINING",aB)
+       if Z0(Z1(g.executor,"_fee_cache",None),ZF)and ZS(y)not in g.executor._fee_cache:g.executor._fee_cache[ZS(y)]=(g._exit_taker_fee_rate(d),ZD(d.get(QC,d.get("fee_exponent",1.))or 1.))
+       M=await asyncio.to_thread(g.executor.execute_unwind_order,token_id=y,size=bq,side="SELL",min_price=aB);d.pop(Sl,None);cx=g._handle_unwind_response(J,d,M,bq,b0,"PARTIAL_UNWIND_REMAINING",aB)
        if cx!="FAILED":g.executor.invalidate_collateral_cache();g._pending_collateral_refresh=True;g.save_state();continue
-       d[Sk]=b0;M=M or{};logger.error(f"Immediate FAK unwind failed for {J}: {M.get('error')}. Verifying inventory...");bn=(not d.get(Sc)and(m-ZD(d.get(QQ)or m))<18. and"sell_inventory_reconciliation_required"in ZS(M.get("error","")).lower())
+       d[Sl]=b0;M=M or{};logger.error(f"Immediate FAK unwind failed for {J}: {M.get('error')}. Verifying inventory...");bn=(not d.get(Sd)and(m-ZD(d.get(QR)or m))<18. and"sell_inventory_reconciliation_required"in ZS(M.get("error","")).lower())
        if not g.dry_run and y:
         dK,ei=await asyncio.to_thread(g._wallet_token_balance,y);eh=g.executor.calculate_balance_epsilon(.001)
-        if dK is not None and dK>=j-.05:d[Sc]=True
+        if dK is not None and dK>=j-.05:d[Sd]=True
         bk="not enough balance"in ZS(M.get("error","")).lower()
-        if not bn and dK is not None and((bk and dK<=.01)or dK+eh<j-.01):logger.critical(f"[FAIL-CLOSED] {J}: wallet {dK:.4f} < remaining {j:.4f} after failed unwind. " "Reconciling from exchange trade history before any further action.");d[S0]="UNRESOLVED_BALANCE_DISCREPANCY";d["unwind_attempt_ts"]=ZD(d.get("unwind_last_attempt_ts")or d.get(QQ)or m);d["unwind_reason"]="ADVERSE_STOP_LOSS_UNWIND";d["next_resolve_ts"]=.0;g.save_state();continue
+        if not bn and dK is not None and((bk and dK<=.01)or dK+eh<j-.01):logger.critical(f"[FAIL-CLOSED] {J}: wallet {dK:.4f} < remaining {j:.4f} after failed unwind. " "Reconciling from exchange trade history before any further action.");d[S0]="UNRESOLVED_BALANCE_DISCREPANCY";d["unwind_attempt_ts"]=ZD(d.get("unwind_last_attempt_ts")or d.get(QR)or m);d["unwind_reason"]="ADVERSE_STOP_LOSS_UNWIND";d["next_resolve_ts"]=.0;g.save_state();continue
        bc=ZS(M.get("error","")or"").lower()
-       if(ZI(M.get("market_closed"))or is_market_closed_or_disabled_error(resp=M)or(h<=5. and"trading is disabled"in bc)or ZZ(k in bc for k in("market is closed","orderbook does not exist","no orderbook exists"))):d[SD]=False;d[S0]=SJ;d[Q0]="DETERMINISTIC_TERMINAL_HOLD_FINAL";d[Se]=.0;g.save_state();continue
+       if(ZI(M.get("market_closed"))or is_market_closed_or_disabled_error(resp=M)or(h<=5. and"trading is disabled"in bc)or ZZ(k in bc for k in("market is closed","orderbook does not exist","no orderbook exists"))):d[SD]=False;d[S0]=SJ;d[Q0]="DETERMINISTIC_TERMINAL_HOLD_FINAL";d[Sg]=.0;g.save_state();continue
        if j<5. and ZZ(k in bc for k in("minimum","min size","invalid amounts","size too small")):d[SD]=False;d[S0]="SUB_MINIMUM_LOT_SUPERVISED_HOLD";d[Q0]=SJ;g.save_state();continue
        d[SD]=False
-       if K and not bL and not A and not ac:d.pop(Sk,None);d[S0]="EXIT_RECOVERY_REQUIRED"if(C and h>45.)else"DETERMINISTIC_TERMINAL_HOLD";d[Q0]=SJ;g.save_state();continue
+       if K and not bL and not A and not ac:d.pop(Sl,None);d[S0]="EXIT_RECOVERY_REQUIRED"if(C and h>45.)else"DETERMINISTIC_TERMINAL_HOLD";d[Q0]=SJ;g.save_state();continue
        if bn:am=ZT(d.get("unwind_retry_count",0));az=.5
        else:
         am=ZT(d.get("unwind_retry_count",0))+1;d["unwind_retry_count"]=am
         if"no orders found to match with fak order"in bc:az=.35 if am<=3 else ZW(30.,2.**ZW(am-2,5))
         else:az=ZW(30.,2.**ZW(am,5))
-       d[Se]=m+az;d["unwind_last_error"]=ZS(M.get("error","unknown"));d["unwind_last_attempt_ts"]=m
+       d[Sg]=m+az;d["unwind_last_error"]=ZS(M.get("error","unknown"));d["unwind_last_attempt_ts"]=m
        if am>=10:d[S0]="TERMINAL_UNWIND_FAILED_SUPERVISED";logger.critical(f"[UNWIND ESCALATION TERMINAL] {J}: {am} consecutive failed FAK attempts. " "Position remains exposed and requires active supervisor intervention.")
        else:
-        d[S0]=Si
+        d[S0]=Sf
         if am in{3,6}:logger.critical(f"[UNWIND ESCALATION] {J}: {am} consecutive failed FAK attempts. Position remains exposed.")
        g.save_state();continue
      bI=False
@@ -5967,14 +6037,14 @@ class PolymarketLiveHarvester:
          if i in V:await asyncio.to_thread(g.executor.cancel_order,i)
          logger.warning(f"[REGIME 4] Awaiting verified cancellation of {i} before unwinding {J}.");d[S0]="PRE_EXPIRY_CANCEL_PENDING";g.save_state();continue
         g.executor.release_inventory(reservation_id=i);d["pending_settlement_order_id"]=i;d[S8]=None;i=None
-       j=ZD(d.get(S2,d.get(SI,.0))or.0)
-       if j<.01:logger.info(f"✓ [MAKER SCALP FILLED PRE-EXPIRY] {J} fully matched on resting ask before cancellation.");g._close_position(J,d,ExecutionStatus.SETTLED,Sp,won=True);continue
+       j=ZD(d.get(S1,d.get(SI,.0))or.0)
+       if j<.01:logger.info(f"✓ [MAKER SCALP FILLED PRE-EXPIRY] {J} fully matched on resting ask before cancellation.");g._close_position(J,d,ExecutionStatus.SETTLED,Sq,won=True);continue
        if(not math.isfinite(F)or F<=0 or not math.isfinite(B)or B<=0):logger.critical(f"[REGIME 4 TTE < {g.tte_cancel_window:.0f}s] TTE={h:.0f}s. Position {J} nonfinite sigma ({F}) or open ({B}). Outcome classification is UNKNOWN; refusing assumption of ITM.");d[S0]="OUTCOME_UNKNOWN";d["status"]=ExecutionStatus.POSITION_CONFIRMED;g.save_state();continue
        cm=F*math.sqrt(ZV(h,1.)/ak);af=2.*B*cm
        if not H:logger.critical(f"[REGIME 4 TTE < {g.tte_cancel_window:.0f}s] TTE={h:.0f}s. Position {J} spot price UNAVAILABLE/INVALID (ref={p}, open={B}). Outcome classification is UNKNOWN; refusing assumption of ITM. Retaining open exposure under supervised terminal resolution.");d[S0]="OUTCOME_UNKNOWN";d["status"]=ExecutionStatus.POSITION_CONFIRMED;g.save_state();continue
        elif O<-af:
         logger.warning(f"[REGIME 4 TTE < {g.tte_cancel_window:.0f}s] TTE={h:.0f}s. Position {J} is strictly OUT-OF-THE-MONEY (delta={O:+.2f} vs open={B:.2f}, pin_thresh={af:.2f}). Dispatching emergency salvage unwind for {j:.2f} shares.");d[S0]="EMERGENCY_SALVAGE_UNWIND"
-        if Z0(Z1(g.executor,"_fee_cache",None),ZF)and ZS(y)not in g.executor._fee_cache:g.executor._fee_cache[ZS(y)]=(g._exit_taker_fee_rate(d),ZD(d.get(QA,d.get("fee_exponent",1.))or 1.))
+        if Z0(Z1(g.executor,"_fee_cache",None),ZF)and ZS(y)not in g.executor._fee_cache:g.executor._fee_cache[ZS(y)]=(g._exit_taker_fee_rate(d),ZD(d.get(QC,d.get("fee_exponent",1.))or 1.))
         M=await asyncio.to_thread(g.executor.execute_unwind_order,token_id=y,size=j,side="SELL",min_price=.01);cx=g._handle_unwind_response(J,d,M,j,"PRE_EXPIRY_OTM_SALVAGE_UNWIND","PARTIAL_SALVAGE_REMAINING",.01)
         if cx!="FAILED":continue
         logger.error(f"[EMERGENCY SALVAGE FAILED] {J}: {(M or{}).get('error')}. Fail-closed: Retaining open exposure for terminal resolution supervision.");d[S0]="SALVAGE_FAILED_TERMINAL_HOLD";d["status"]=ExecutionStatus.POSITION_CONFIRMED;g.save_state();continue
@@ -5988,19 +6058,19 @@ class PolymarketLiveHarvester:
          if g._apply_exit_post_result(d,c4,j):d[S0]="RESTING_099_CAPITAL_RECYCLE";g.save_state();continue
         if d.get(S0)!="CANCELED_FOR_EXPIRY_HOLD":logger.info(f"[REGIME 4 TTE < {g.tte_cancel_window:.0f}s] TTE={h:.0f}s. Position {J} is strictly IN-THE-MONEY (spot={p:.2f} vs open={B:.2f}, delta={O:+.2f} > threshold={af:.2f}). " "Holding to $1.00 settlement.");d[S0]="CANCELED_FOR_EXPIRY_HOLD";d["status"]=ExecutionStatus.POSITION_CONFIRMED;g.save_state()
         continue
-     if d.get(SD)and d.get(ST):
-      b9=d[ST]
+     if d.get(SD)and d.get(SU):
+      b9=d[SU]
       if b9 not in V:
        w=await asyncio.to_thread(g.executor.get_order_fill_summary,b9,y)
        if w is None:d[S0]="UNWIND_RECONCILIATION_REQUIRED";g.save_state();continue
-       cF=ZS(w.get("status","")).upper();dO=ZD(w.get("matched",.0)or.0);j=ZD(d.get(S2,d.get(SI,d.get(SB,.0)))or.0);dI=ZD(d.get("unwind_order_size",j))
+       cF=ZS(w.get("status","")).upper();dO=ZD(w.get("matched",.0)or.0);j=ZD(d.get(S1,d.get(SI,d.get(SA,.0)))or.0);dI=ZD(d.get("unwind_order_size",j))
        if cF not in{"MATCHED","FILLED","CONFIRMED"}or dO<dI-1e-4:d[S0]="UNWIND_RECONCILIATION_REQUIRED";g.save_state();continue
        g._record_order_summary(d,w,ZD(w.get("limit_price")or.01),taker=False)
-       if ZD(d.get(S2,.0)or.0)<=.01:g._close_position(J,d,ExecutionStatus.SETTLED,"SPOT_DELTA_PASSIVE_UNWIND",won=None);continue
+       if ZD(d.get(S1,.0)or.0)<=.01:g._close_position(J,d,ExecutionStatus.SETTLED,"SPOT_DELTA_PASSIVE_UNWIND",won=None);continue
        d["status"]=ExecutionStatus.PARTIALLY_FILLED;d[S0]="PARTIAL_PASSIVE_UNWIND_REMAINING";g.save_state();continue
       elif(m-ZD(d.get("unwind_start_time",m)or m))>g.passive_unwind_timeout:
        logger.info(f"[REGIME 4 UNWIND TIMEOUT] Passive order {b9} timed out; cancelling and reconciling before repricing.");await asyncio.to_thread(g.executor.cancel_order,b9);w=await asyncio.to_thread(g.executor.get_order_fill_summary,b9,y)
-       if w is not None and w.get("matched",.0)>ZD(d.get(SK,.0)or.0)+1e-4:g._record_order_summary(d,w,ZD(w.get("limit_price")or.01),taker=False);d[S0]=SV;d[Sg]=b9;g.save_state();continue
+       if w is not None and w.get("matched",.0)>ZD(d.get(SK,.0)or.0)+1e-4:g._record_order_summary(d,w,ZD(w.get("limit_price")or.01),taker=False);d[S0]=SW;d[Si]=b9;g.save_state();continue
        d[S0]="UNWIND_RECONCILIATION_REQUIRED";d["unwind_attempt_ts"]=m;d["unwind_reason"]="SPOT_DELTA_TIMEOUT_REPRICED_UNWIND";g.save_state();continue
      if not i and h<60. and not d.get(SD):d[Q0]="DETERMINISTIC_TERMINAL_HOLD_FINAL"if h<g.tte_cancel_window else"DETERMINISTIC_TERMINAL_HOLD"
      if i:
@@ -6008,10 +6078,10 @@ class PolymarketLiveHarvester:
       if w is not None:
        if g._record_order_summary(d,w,ZD(d.get(S4,.0)or.0),taker=False):g.save_state()
        b2=ZD(d.get(SK,.0)or.0)
-       if b2>0:d["average_exit_price"]=ZE(ZD(d.get(SR,.0))/b2,4)
-       if ZD(d.get(S2,.0)or.0)<=.02:logger.info(f"✓ POSITION CLOSED VIA CONFIRMED CLOB FILL: {J} | OID: {i}");g._close_position(J,d,ExecutionStatus.FILLED,Sp,won=True)
+       if b2>0:d["average_exit_price"]=ZE(ZD(d.get(SS,.0))/b2,4)
+       if ZD(d.get(S1,.0)or.0)<=.02:logger.info(f"✓ POSITION CLOSED VIA CONFIRMED CLOB FILL: {J} | OID: {i}");g._close_position(J,d,ExecutionStatus.FILLED,Sq,won=True)
        elif w.get("terminal"):
-        logger.warning(f"⚠️ Exit order {i} is terminal ({w.get('status','TERMINAL')}) with {d.get(S2)} unsold. Position {J} remains OPEN.");g.executor.release_inventory(reservation_id=i);d[S8]=None;d[S0]=Qw;d["status"]=ExecutionStatus.PARTIALLY_FILLED if b2>0 else ExecutionStatus.EXIT_PENDING_SETTLEMENT;cT=d.get("exit_tranches",[]);cl=ZD(w.get("matched",.0)or.0)
+        logger.warning(f"⚠️ Exit order {i} is terminal ({w.get('status','TERMINAL')}) with {d.get(S1)} unsold. Position {J} remains OPEN.");g.executor.release_inventory(reservation_id=i);d[S8]=None;d[S0]=Qx;d["status"]=ExecutionStatus.PARTIALLY_FILLED if b2>0 else ExecutionStatus.EXIT_PENDING_SETTLEMENT;cT=d.get("exit_tranches",[]);cl=ZD(w.get("matched",.0)or.0)
         for t in cT:
          if t.get("status")in{"POSTED","IN_FLIGHT"}:
           bZ=ZV(.0,ZE(ZD(t["size"])-cl,2))
@@ -6022,7 +6092,7 @@ class PolymarketLiveHarvester:
          d[S4]=ZD(bG[0]["price"])
          if h>=g.tte_cancel_window and position_may_post_new_maker_exit(d):await asyncio.to_thread(g._attempt_maker_exit_post,J,d)
         g.save_state()
-       elif b2>0 and d.get("status")!=ExecutionStatus.PARTIALLY_FILLED:d["status"]=ExecutionStatus.PARTIALLY_FILLED;logger.info(f"[PARTIAL FILL] {J}: Filled {b2:.2f}/{d[SB]:.2f} shares. Remaining: {d.get(S2,.0):.2f}");g.save_state()
+       elif b2>0 and d.get("status")!=ExecutionStatus.PARTIALLY_FILLED:d["status"]=ExecutionStatus.PARTIALLY_FILLED;logger.info(f"[PARTIAL FILL] {J}: Filled {b2:.2f}/{d[SA]:.2f} shares. Remaining: {d.get(S1,.0):.2f}");g.save_state()
     except Z5 as dR:logger.error(f"Error managing position {J}: {dR}",exc_info=True)
   except Z5 as e:logger.error(f"Error querying live CLOB order status: {e}")
   finally:g._refresh_global_halt();await g._step_control_plane_supervision()
@@ -6062,7 +6132,7 @@ class PolymarketLiveHarvester:
     else:l=[];trigger_fp.seek(b.last_trigger_file_pos)
   d=m+l
   if not d:return 0
-  E=time.time();j=ZY(1 for p in ZG(b.active_positions.values())if not p.get(SL)and"BOX"not in ZS(p.get("sleeve")or"").upper()and not position_is_settlement_receivable(p));k=b._effective_directional_slot_cap(E)
+  E=time.time();j=ZY(1 for p in ZG(b.active_positions.values())if not p.get(SL)and not b._is_hedged_graduated_r0_box_leg(p,b.active_positions)and"BOX"not in ZS(p.get("sleeve")or"").upper()and not position_is_settlement_receivable(p));k=b._effective_directional_slot_cap(E)
   if(ZU(d)==1 and not m and not b.dry_run and ZU(b.allowed_assets)>1 and(k-j)<=1 and'"BTC"'not in d[0]):
    C=(ZD(GLOBAL_GOVERNANCE_MANAGER.snapshot.get("routing",{}).get("microbatch_coalesce_alt_sec",.003)or.003)if b._is_v5_live_strict()else 5e-4);await asyncio.sleep(C)
    if n:
@@ -6083,7 +6153,7 @@ class PolymarketLiveHarvester:
    if not G.strip():continue
    try:F=_json_loads(G)
    except Z5 as z:logger.error(f"Error parsing trigger line: {z}");continue
-   s_id=F.get("shock_id")or f"{F.get(S6)}_{F.get('t0_unix')}"
+   s_id=F.get("shock_id")or f"{F.get(S5)}_{F.get('t0_unix')}"
    if s_id in b.seen_shock_ids or s_id in i:continue
    i.add(s_id);a.append(F)
   if not a:return 0
@@ -6092,12 +6162,12 @@ class PolymarketLiveHarvester:
   elif ZU(a)>1:a.sort(key=lambda c:(h[id(c)],1 if ZS(c.get("horizon")or"").lower()in("15m","5m")else 0),reverse=True)
   B=asyncio.get_running_loop();g=[];u=b.__dict__.setdefault("_bg_shock_tasks",set());t=b.__dict__.setdefault("_cold_shock_objs",set())
   def f(shock,is_cold):
-   M=shock.get("shock_id")or f"{shock.get(S6)}_{shock.get('t0_unix')}"
+   M=shock.get("shock_id")or f"{shock.get(S5)}_{shock.get('t0_unix')}"
    if M in b.seen_shock_ids:return None
-   w=h[id(shock)];L=ZS(shock.get(S6)or"")
+   w=h[id(shock)];L=ZS(shock.get(S5)or"")
    if w>.0 and b.recent_shock_window and j>=k:
     c=ZV(b.recent_shock_window,key=lambda x:x["score"])
-    if c[S6]!=L and c["score"]>w:logger.info(f"[PRIORITY DEFER] Deferring {shock.get('title')!r} (score={w:.3f}) to concurrent superior qualified trigger {c.get(Sd)} (score={c['score']:.3f})");return None
+    if c[S5]!=L and c["score"]>w:logger.info(f"[PRIORITY DEFER] Deferring {shock.get('title')!r} (score={w:.3f}) to concurrent superior qualified trigger {c.get(Se)} (score={c['score']:.3f})");return None
    b.last_event_id=M;b._triggers_scanned_count=Z1(b,"_triggers_scanned_count",0)+1;K=id(shock)
    if is_cold:t.add(K)
    p=asyncio.create_task(b.evaluate_shock_and_execute(shock));u.add(p);g.append(p)
@@ -6145,7 +6215,7 @@ class PolymarketLiveHarvester:
    if wakeup_supervision_event is not None:wakeup_supervision_event.set()
  def _rebuild_active_recycle_tok_map(h):
   b={}
-  for p in Z1(h,SH,{}).values():
+  for p in Z1(h,SG,{}).values():
    if not Z0(p,ZF):continue
    m=ZS(p.get(S9)or"")
    if not m:continue
@@ -6153,8 +6223,8 @@ class PolymarketLiveHarvester:
   h._active_recycle_tok_map=b;a=set()
   for f in ZG(Z1(h,S3,{}).values()):
    if not Z0(f,ZF):continue
-   l=ZS(f.get("sleeve")or f.get(SG)or"").strip().upper()
-   if l in{QM,QU,Su}:
+   l=ZS(f.get("sleeve")or f.get(SH)or"").strip().upper()
+   if l in{QM,QV,Su}:
     for i in(S9,"yes_token_id","no_token_id","opp_token_id"):
      e=ZS(f.get(i)or"").strip()
      if e:a.add(e)
@@ -6168,7 +6238,7 @@ class PolymarketLiveHarvester:
        if e:a.add(e)
   h._lp2a_ws_watch_tok_set=a;return b
  def _drain_and_handle_lifecycle_events(k,poly_logs_ws=None):
-  g=[];e=Z1(k,SW,None)
+  g=[];e=Z1(k,SX,None)
   if e is not None and Z2(e,"drain_lifecycle_events"):
    try:g.extend(e.drain_lifecycle_events(max_items=64)or[])
    except Z5:pass
@@ -6177,15 +6247,15 @@ class PolymarketLiveHarvester:
    except Z5:pass
   if not g:return False
   b={"6707502","6707503"};a=set();c=set()
-  for p in Z1(k,SH,{}).values():
-   if Z0(p,ZF)and ZS(p.get(S6)or"")in b:
+  for p in Z1(k,SG,{}).values():
+   if Z0(p,ZF)and ZS(p.get(S5)or"")in b:
     if p.get(SM):a.add(ZS(p.get(SM)).lower())
     if p.get(S9):c.add(ZS(p.get(S9)))
   f=False;d=False
   for l in g:
    if not Z0(l,ZF)or l.get("quarantined_d001"):continue
    h={ZS(x)for x in(l.get("market_ids")or[])if x}
-   if l.get(S6):h.add(ZS(l.get(S6)))
+   if l.get(S5):h.add(ZS(l.get(S5)))
    if h&b:continue
    j=ZS(l.get(SM)or"").lower()
    if j and j in a:continue
@@ -6294,7 +6364,7 @@ class PolymarketLiveHarvester:
      except Z5:pass
      ad=os.environ.get("POLYMARKET_D1_IPC_SOCKET_NAME","polymarket_d1_box_notify"if not a.dry_run else f"pm_d1_dry_{os.getpid()}");d1_ipc_sock.bind(f"\x00{ad}".encode("utf-8"))
      def z():
-      from src.polymarket_research.stage_c_zero_loss_velocity import resolve_dynamic_paused_riskless_sleeves as i;r=GLOBAL_GOVERNANCE_MANAGER.snapshot.get(SE,{});p=(Z1(a,"_d1_grad_cache",None)or(None,{},{}))[1];aB=ZD(Z1(a,S5,.0)or.0);f={ZS(s).strip().upper()for s in i(r,aB,p)if s}
+      from src.polymarket_research.stage_c_zero_loss_velocity import resolve_dynamic_paused_riskless_sleeves as i;r=GLOBAL_GOVERNANCE_MANAGER.snapshot.get(SE,{});p=(Z1(a,"_d1_grad_cache",None)or(None,{},{}))[1];aB=ZD(Z1(a,S6,.0)or.0);f={ZS(s).strip().upper()for s in i(r,aB,p)if s}
       if not ZI(r.get("enable_wprune1_weather_maker_live",False)):f.add("W_PRUNE1_DEAD_NO_BOND")
       while True:
        try:
@@ -6307,7 +6377,7 @@ class PolymarketLiveHarvester:
           aC=aA.upper()
           if ZZ(ps in aC for ps in f):
            try:
-            if ZS(_json_loads(aA).get(SA)or"").strip().upper()in f:continue
+            if ZS(_json_loads(aA).get(SB)or"").strip().upper()in f:continue
            except Z5:pass
          a._fast_d1_cand_lines.append(aA)
        except(BlockingIOError,InterruptedError):break
@@ -6320,7 +6390,7 @@ class PolymarketLiveHarvester:
       except Z5:pass
       d1_ipc_sock=None
    a._main_loop=loop;a._fast_d1_box_event=c;a._trigger_notify_event=b;u=time.time();t=.0;q=.0;a._triggers_scanned_count=0;pos_ws_task=None;fast_consumer_task=None;fast_d1_consumer_task=None
-   if(not a.dry_run and _PolymarketClobMarketWsTracker is not None and Z1(a.executor,Qu,"")in("LIVE",Sw)and Z1(Z1(a.executor,"client",None),SN,None)is None and os.environ.get("PM_ENABLE_HARVESTER_MKT_WS","1")=="1"):
+   if(not a.dry_run and _PolymarketClobMarketWsTracker is not None and Z1(a.executor,Qu,"")in("LIVE",Sx)and Z1(Z1(a.executor,"client",None),SN,None)is None and os.environ.get("PM_ENABLE_HARVESTER_MKT_WS","1")=="1"):
     def g(_tok,_bb):
      if not a.active_positions:return
      f=Z1(a,"_active_recycle_tok_map",None)
@@ -6351,7 +6421,7 @@ class PolymarketLiveHarvester:
     except Z5:poly_logs_ws=None
    a._main_loop=asyncio.get_running_loop();a._rebuild_active_recycle_tok_map();a._prewarm_active_market_tokens();Q=ZI(ipc_sock is not None and watcher.is_available);fast_consumer_task=asyncio.create_task(a._fast_trigger_consumer_loop(d,trigger_fp,b,Q));fast_d1_consumer_task=asyncio.create_task(a._fast_d1_consumer_loop(c,b))
    def n():
-    try:s=ZI(a.active_positions);f=ZI((Z1(a,"pre_split_inventory_state",None)or{}).get("active"));p=ZG((Z1(a,S3,None)or{}).values());r=ZZ(Z0(i,ZF)and(i.get(SU)or i.get(Sf))for i in p)
+    try:s=ZI(a.active_positions);f=ZI((Z1(a,"pre_split_inventory_state",None)or{}).get("active"));p=ZG((Z1(a,S3,None)or{}).values());r=ZZ(Z0(i,ZF)and(i.get(SV)or i.get(Sh))for i in p)
     except Z8:return not a._shutdown_requested
     return ZI(not a._shutdown_requested and(s or f or r or ZI(Z1(a.executor,"last_heartbeat_id",""))))
    def k():
@@ -6381,7 +6451,7 @@ class PolymarketLiveHarvester:
       import inspect as _insp_sh;from src.polymarket_research.graduated_tournament_live_executor import(cancel_graduated_entry_quotes_for_shutdown as C);T=C(a,a.executor)
       if _insp_sh.isawaitable(T):await T
      except Z5 as aj:logger.warning(f"[SHUTDOWN] Graduated entry quote cancel notice: {aj}")
-     logger.warning(f"[SHUTDOWN] Graceful stop: {ZU(a.active_positions)} active position(s) persisted to state; resting exit orders (if any) remain on the exchange for restart reconciliation.");await asyncio.to_thread(a.save_state);D=ZZ(Z0(_p_sh,ZF)and(_p_sh.get(S8)or _p_sh.get("opp_buy_order_id")or _p_sh.get(ST)or _p_sh.get("ask_yes_order_id")or _p_sh.get("ask_no_order_id")or _p_sh.get("recovery_ask_order_id")or _p_sh.get(Qm))for _p_sh in ZG(a.active_positions.values()))
+     logger.warning(f"[SHUTDOWN] Graceful stop: {ZU(a.active_positions)} active position(s) persisted to state; resting exit orders (if any) remain on the exchange for restart reconciliation.");await asyncio.to_thread(a.save_state);D=ZZ(Z0(_p_sh,ZF)and(_p_sh.get(S8)or _p_sh.get("opp_buy_order_id")or _p_sh.get(SU)or _p_sh.get("ask_yes_order_id")or _p_sh.get("ask_no_order_id")or _p_sh.get("recovery_ask_order_id")or _p_sh.get(Qn))for _p_sh in ZG(a.active_positions.values()))
      if not D and not a.dry_run:await asyncio.to_thread(a.executor.cancel_all_orders)
      break
     if fast_consumer_task is not None and fast_consumer_task.done()and not fast_consumer_task.cancelled():
@@ -6409,7 +6479,7 @@ class PolymarketLiveHarvester:
         if a._is_lp2b_paired_bid_intent(w,m):
          if not a._is_active_supervised_lp2b_paired_bid(w,m):from src.polymarket_research.riskless_protocol_v2_expansion import cancel_and_reconcile_lp2b_paired_bid as L;ae=ZS(m.get("parent_trade_id")or(ZS(w)[8:]if ZS(w).startswith("LP2B_PB_")else"")).strip();aw=(a.active_positions or{}).get(ae)if ae else None;await asyncio.to_thread(L,a,ae,aw if Z0(aw,ZF)else None,intent_id=ZS(w),intent=m,save_state=True,recover_on_unknown=True);B=True
          continue
-        if(w in at or w in au or m.get(SU)or a._is_lp2a_dual_buy_intent(m)or ZS(w).startswith(("DOMB_Q_","GTRN_Q_"))or ZS(m.get("sleeve")or m.get(SG)or"").upper()in{QU,Su}):continue
+        if(w in at or w in au or m.get(SV)or a._is_lp2a_dual_buy_intent(m)or ZS(w).startswith(("DOMB_Q_","GTRN_Q_"))or ZS(m.get("sleeve")or m.get(SH)or"").upper()in{QV,Su}):continue
         av=l-ZD(m.get("heartbeat_ts")or m.get(Qr)or.0)
         if ZI(m.get("needs_runtime_recovery"))or av>=12.:await asyncio.to_thread(a._recover_pending_intent,w,m);B=True
        if B:a._refresh_global_halt(authoritative=True)
@@ -6437,7 +6507,7 @@ class PolymarketLiveHarvester:
      if not a.active_positions:
       if not Z1(a,"_halt_orders_cancelled",False):await asyncio.to_thread(a.executor.cancel_all_orders);a._halt_orders_cancelled=True
       await asyncio.to_thread(a.executor.post_heartbeat);await a._maybe_run_periodic_memory_maintenance(time.time(),interval_sec=120.);await asyncio.sleep(1.);continue
-    h=time.time();F=Z1(a.executor,Qu,"")not in("LIVE",Sw)
+    h=time.time();F=Z1(a.executor,Qu,"")not in("LIVE",Sx)
     if(not a.dry_run and(clob_heartbeat_task is None or clob_heartbeat_task.done())and n()and(h-t>=3.)):
      t=h
      if F:
@@ -6476,7 +6546,7 @@ class PolymarketLiveHarvester:
     ap=Z1(a.executor,"_user_ws_cache",None);ai=10. if(not a.active_positions and ap is not None and ap.is_healthy())else 12.
     if not a.dry_run and(Z1(a,"_pending_collateral_refresh",False)or(h-Z1(a,"_last_collat_poll",.0)>=ai)):a._pending_collateral_refresh=False;a._last_collat_poll=h;asyncio.create_task(a._async_refresh_collateral())
     if a._drain_and_handle_lifecycle_events(poly_logs_ws):q=.0
-    N=((h-ZD(Z1(a,"_ws_urgent_recycle_ts",.0)or.0))<=1.5 or(h-ZD(Z1(a,"_ws_urgent_lp2a_ts",.0)or.0))<=1.5 or(h-ZD(Z1(a,"_lifecycle_urgent_ts",.0)or.0))<=1.5 or ZZ(p.get("_zero_bal_gamma_urgent")or p.get("strike_retrace_detected_ts")or p.get("opposite_breakout_start_ts")or p.get("low_bid_detected_ts")or p.get(QR)or p.get("zero_bid_detected_ts")or p.get(S0)in{"STOP_CANCEL_PENDING","PRE_EXPIRY_CANCEL_PENDING",SV,"PASSIVE_STOP_RESTING",Qw,Si}for p in ZG(a.active_positions.values())));S=ZI(Z1(a,"_r0_ws_fast_signals",None));X=.04 if S else(.2 if N else 1.)
+    N=((h-ZD(Z1(a,"_ws_urgent_recycle_ts",.0)or.0))<=1.5 or(h-ZD(Z1(a,"_ws_urgent_lp2a_ts",.0)or.0))<=1.5 or(h-ZD(Z1(a,"_lifecycle_urgent_ts",.0)or.0))<=1.5 or ZZ(p.get("_zero_bal_gamma_urgent")or p.get("strike_retrace_detected_ts")or p.get("opposite_breakout_start_ts")or p.get("low_bid_detected_ts")or p.get(QS)or p.get("zero_bid_detected_ts")or p.get(S0)in{Qv,"PRE_EXPIRY_CANCEL_PENDING",SW,"PASSIVE_STOP_RESTING",Qx,Sf}for p in ZG(a.active_positions.values())));S=ZI(Z1(a,"_r0_ws_fast_signals",None));X=.04 if S else(.2 if N else 1.)
     if h-q>=X:
      q=h
      try:
@@ -6552,7 +6622,7 @@ class PolymarketLiveHarvester:
  async def _apply_governance_hot_reload(a,now_ts):
   if not Z1(a,"_v5_sighup_installed",False):a._v5_sighup_installed=True;GLOBAL_GOVERNANCE_MANAGER.install_sighup_handler()
   u,v=GLOBAL_GOVERNANCE_MANAGER.maybe_reload()
-  if not u or not Z0(Z1(a,QY,None),ZF):return False
+  if not u or not Z0(Z1(a,Qa,None),ZF):return False
   e=v.get("directional",{});m=v.get("risk_controller",{});b=v.get(SE,{});a.risk_config["directional_taker_max_price"]=ZD(e.get("max_taker_price_1h",.74));a.risk_config["directional_taker_max_price_15m"]=ZD(e.get("max_taker_price_15m",.72));a.risk_config["directional_maker_max_price"]=ZD(e.get("max_maker_price_1h",.76));a.risk_config["phase3a_15m_long_tte_max_price"]=ZD(e.get("max_maker_price_15m",.72))
   if Z0(b,ZF):
    if"enable_graduated_d1_box"in b:a.risk_config["enable_graduated_d1_box"]=ZI(b["enable_graduated_d1_box"])
@@ -6561,16 +6631,16 @@ class PolymarketLiveHarvester:
   if Z0(b,ZF)and not ZI(b.get("enable_single_leg_maker_bond1",True)):a._preempt_resting_maker_anchors(reason="GOVERNANCE_DISABLED:SINGLE_LEG_MAKER_BOND1")
   elif Z0(b,ZF)and Z1(a,S3,None):
    i={ZS(x).strip().upper()for x in(b.get("paused_riskless_sleeves")or[])if ZS(x or"").strip()}
-   if not ZI(b.get("enable_s2_twap_lock_live",False)):i.update({Q8,"S2_EXACT_TWAP_LOCK"})
+   if not ZI(b.get("enable_s2_twap_lock_live",False)):i.update({QA,"S2_EXACT_TWAP_LOCK"})
    if not ZI(b.get("enable_wprune1_weather_maker_live",False)):i.add("W_PRUNE1_DEAD_NO_BOND")
-   l={ZS(_iv.get(S6)or"")for _iv in ZG(a.pending_entry_intents.values())if Z0(_iv,ZF)and _iv.get(SU)and ZS(_iv.get(SA)or"").upper()in i and _iv.get(S6)}
+   l={ZS(_iv.get(S5)or"")for _iv in ZG(a.pending_entry_intents.values())if Z0(_iv,ZF)and _iv.get(SV)and ZS(_iv.get(SB)or"").upper()in i and _iv.get(S5)}
    if l:a._preempt_resting_maker_anchors(reason="GOVERNANCE_DISABLED:PAUSED_SLEEVE",market_ids=l)
    h=ZD(b.get("bond1_max_resting_bid_px",.998)or.998);f=[h,*[ZD(b[w])for w in("bond1_fast_clinch_max_resting_bid_px","bond1_postonly_maker_fast_clinch_max_bid_px","bond1_fast_clinch_zerofee_max_bid_px")if b.get(w)is not None]];p=ZV(f);g=ZV(9e2,ZD(b.get("bond1_fast_clinch_max_lockup_sec",10800.)or 10800.));c=set()
    for _iv in ZG(a.pending_entry_intents.values()):
-    if not(Z0(_iv,ZF)and _iv.get(SU)and ZS(_iv.get(SA)or"").upper()in{Q6,SQ}and _iv.get(S6)):continue
+    if not(Z0(_iv,ZF)and _iv.get(SV)and ZS(_iv.get(SB)or"").upper()in{Q9,SQ}and _iv.get(S5)):continue
     if ZD(_iv.get("matched_notional_usd")or.0)>.0:continue
-    r=ZD(_iv.get("anchor_bid_px")or _iv.get("limit_price")or.0);n=ZD(_iv.get(Ss)or _iv.get(SF)or _iv.get("end_ts")or.0);j=("fast_clinch_tier"in _iv and not ZI(_iv.get("fast_clinch_tier"))and not ZI(_iv.get(QS)));k=False if j else ZI(_iv.get("fast_clinch_tier")or _iv.get(QS)or(n>.0 and-g<=(n-now_ts)<=g));q=ZV(h,p)if k else h
-    if r>q+1e-6:c.add(ZS(_iv.get(S6)or""))
+    r=ZD(_iv.get("anchor_bid_px")or _iv.get("limit_price")or.0);n=ZD(_iv.get(St)or _iv.get(SF)or _iv.get("end_ts")or.0);j=("fast_clinch_tier"in _iv and not ZI(_iv.get("fast_clinch_tier"))and not ZI(_iv.get(QT)));k=False if j else ZI(_iv.get("fast_clinch_tier")or _iv.get(QT)or(n>.0 and-g<=(n-now_ts)<=g));q=ZV(h,p)if k else h
+    if r>q+1e-6:c.add(ZS(_iv.get(S5)or""))
    if c:a._preempt_resting_maker_anchors(reason="GOVERNANCE_CAP:BOND1_MAX_BID",market_ids=c)
   if e.get("min_entry_price")is not None:a.min_price_floor=ZD(e["min_entry_price"])
   if e.get("max_maker_price_1h")is not None:a.max_price_ceiling=ZD(e["max_maker_price_1h"])
@@ -6580,7 +6650,7 @@ class PolymarketLiveHarvester:
    t=ZS(a.risk_controller.halt_reason or"")
    if("Max daily loss reached"in t and a.risk_controller.daily_realized_loss<a.risk_controller.max_daily_loss_usd):a.risk_controller.halted=False;a.risk_controller.halt_reason="";a._halt_logged_active=False
    elif("Max consecutive losses reached"in t and a.risk_controller.consecutive_losses<a.risk_controller.max_consecutive_losses):a.risk_controller.halted=False;a.risk_controller.halt_reason="";a._halt_logged_active=False
-  if Z1(a,S5,None)is not None:
+  if Z1(a,S6,None)is not None:
    s,o,_,_,_=a._compute_unified_account_equity(ZD(a._last_known_collateral),now_ts);a.total_account_equity=ZD(s);a.reconciled_nav_usd=ZD(o);a._update_equity_tier(o,allow_hwm_ratchet=False)
    if m.get("max_daily_directional_loss_usd")is not None:a.risk_controller.max_daily_loss_usd=ZW(ZD(a.risk_controller.max_daily_loss_usd),ZD(m["max_daily_directional_loss_usd"]))
    if d is not None:a.risk_controller.max_consecutive_losses=ZW(ZT(a.risk_controller.max_consecutive_losses),ZT(d))
@@ -6590,7 +6660,7 @@ class PolymarketLiveHarvester:
    await asyncio.to_thread(a.save_state)
   return True
 if __name__=="__main__":
- import argparse;parser=argparse.ArgumentParser(description="Polymarket Live Harvester");parser.add_argument("--lot-size",type=ZD,default=RISK_CONFIG["ticket_notional"],help="Ticket size in USD (default: config/polymarket_risk_config.json ticket_notional)");parser.add_argument("--dynamic-sizing",action="store_true",default=True,help="Dynamically scale lot size with orderbook depth (default: True)");parser.add_argument("--no-dynamic-sizing",dest="dynamic_sizing",action="store_false",help="Disable dynamic sizing and use fixed lot size");parser.add_argument("--max-exposure",type=ZD,default=RISK_CONFIG["max_exposure"],help="Maximum concurrent portfolio exposure in USD (default: config max_exposure)");parser.add_argument("--max-concurrent",type=ZT,default=RISK_CONFIG[QE],help="Maximum concurrent open positions (default: config max_concurrent_positions)");parser.add_argument("--max-trades-per-market",type=ZT,default=DEFAULT_MAX_TRADES_PER_MARKET,help="Max trades per market candle (default: 1)");parser.add_argument("--max-trades-per-hour",type=ZT,default=DEFAULT_MAX_TRADES_PER_HOUR,help="Max total portfolio trades per hour (default: 6)");parser.add_argument("--max-tte",type=ZD,default=MAX_TTE_SECONDS,help="Max TTE in seconds (default: module MAX_TTE_SECONDS)");parser.add_argument("--max-price-ceiling",type=ZD,default=MAX_PRICE_CEILING,help="Maximum entry price ceiling (default: module MAX_PRICE_CEILING)");parser.add_argument("--min-price-floor",type=ZD,default=MIN_PRICE_FLOOR,help="Minimum entry price floor (default: module MIN_PRICE_FLOOR)");parser.add_argument("--unconstrained-kelly",action="store_true",default=False,help="Allow Half-Kelly position sizing to compound proportionally (25 percent of bankroll) beyond $39.92");parser.add_argument("--max-ticket-cap",type=ZD,default=MAX_ABSOLUTE_TICKET_USD,help="Explicit maximum dollar cap for single ticket (default: module MAX_ABSOLUTE_TICKET_USD)");parser.add_argument("--dynamic-theta",action="store_true",default=False,help="Enable EXP-315 regime-dependent profit target (0.06 when TTE>900s, 0.09 standard, hold-to-expiry when TTE<=300s)");parser.add_argument("--hold-to-maturity",dest=Qk,action="store_true",default=ZI(RISK_CONFIG.get(Qk,False)),help="Hold resting $0.99 single-tranche ask to maturity instead of 2-tranche / $0.95 WFO maker exit");parser.add_argument("--no-hold-to-maturity",dest=Qk,action="store_false",help="Enable WFO-optimal resting maker exits (default in production)");parser.add_argument("--exit-policy",type=ZS,default=ZS(RISK_CONFIG.get("exit_policy","two_tranche_95_98")),help="Exit policy: hold_98 or two_tranche_95_98");parser.add_argument("--allowed-assets",nargs="+",default=["BTC","ETH"],help="Assets permitted for live trading (default: BTC ETH)");parser.add_argument("--dry-run",action="store_true",help="Run in dry-run simulation mode");parser.add_argument("--reset-risk",action="store_true",default=False,help="Reset circuit breaker and consecutive losses on launch");parser.add_argument("--max-daily-loss",type=ZD,default=None,help="Circuit breaker max daily loss limit in USD (default: config max_daily_loss)");args=parser.parse_args();harvester=PolymarketLiveHarvester(ticket_notional=args.lot_size,dry_run=args.dry_run,dynamic_sizing=args.dynamic_sizing,max_exposure=args.max_exposure,max_concurrent=args.max_concurrent,max_trades_per_market=args.max_trades_per_market,max_trades_per_hour=args.max_trades_per_hour,max_tte=args.max_tte,max_price_ceiling=args.max_price_ceiling,min_price_floor=args.min_price_floor,unconstrained_kelly=args.unconstrained_kelly,max_absolute_ticket_usd=args.max_ticket_cap,dynamic_theta=args.dynamic_theta,hold_to_maturity=args.hold_to_maturity,exit_policy=args.exit_policy,allow_cli_exposure=ZZ(a=="--max-exposure"or a.startswith("--max-exposure=")for a in sys.argv[1:]),allow_cli_concurrency=ZZ(a=="--max-concurrent"or a.startswith("--max-concurrent=")for a in sys.argv[1:]),allowed_assets=set(args.allowed_assets),reset_risk=args.reset_risk,max_daily_loss=args.max_daily_loss);os.environ.setdefault("UV_USE_IO_URING","0")
+ import argparse;parser=argparse.ArgumentParser(description="Polymarket Live Harvester");parser.add_argument("--lot-size",type=ZD,default=RISK_CONFIG["ticket_notional"],help="Ticket size in USD (default: config/polymarket_risk_config.json ticket_notional)");parser.add_argument("--dynamic-sizing",action="store_true",default=True,help="Dynamically scale lot size with orderbook depth (default: True)");parser.add_argument("--no-dynamic-sizing",dest="dynamic_sizing",action="store_false",help="Disable dynamic sizing and use fixed lot size");parser.add_argument("--max-exposure",type=ZD,default=RISK_CONFIG["max_exposure"],help="Maximum concurrent portfolio exposure in USD (default: config max_exposure)");parser.add_argument("--max-concurrent",type=ZT,default=RISK_CONFIG[QF],help="Maximum concurrent open positions (default: config max_concurrent_positions)");parser.add_argument("--max-trades-per-market",type=ZT,default=DEFAULT_MAX_TRADES_PER_MARKET,help="Max trades per market candle (default: 1)");parser.add_argument("--max-trades-per-hour",type=ZT,default=DEFAULT_MAX_TRADES_PER_HOUR,help="Max total portfolio trades per hour (default: 6)");parser.add_argument("--max-tte",type=ZD,default=MAX_TTE_SECONDS,help="Max TTE in seconds (default: module MAX_TTE_SECONDS)");parser.add_argument("--max-price-ceiling",type=ZD,default=MAX_PRICE_CEILING,help="Maximum entry price ceiling (default: module MAX_PRICE_CEILING)");parser.add_argument("--min-price-floor",type=ZD,default=MIN_PRICE_FLOOR,help="Minimum entry price floor (default: module MIN_PRICE_FLOOR)");parser.add_argument("--unconstrained-kelly",action="store_true",default=False,help="Allow Half-Kelly position sizing to compound proportionally (25 percent of bankroll) beyond $39.92");parser.add_argument("--max-ticket-cap",type=ZD,default=MAX_ABSOLUTE_TICKET_USD,help="Explicit maximum dollar cap for single ticket (default: module MAX_ABSOLUTE_TICKET_USD)");parser.add_argument("--dynamic-theta",action="store_true",default=False,help="Enable EXP-315 regime-dependent profit target (0.06 when TTE>900s, 0.09 standard, hold-to-expiry when TTE<=300s)");parser.add_argument("--hold-to-maturity",dest=Ql,action="store_true",default=ZI(RISK_CONFIG.get(Ql,False)),help="Hold resting $0.99 single-tranche ask to maturity instead of 2-tranche / $0.95 WFO maker exit");parser.add_argument("--no-hold-to-maturity",dest=Ql,action="store_false",help="Enable WFO-optimal resting maker exits (default in production)");parser.add_argument("--exit-policy",type=ZS,default=ZS(RISK_CONFIG.get("exit_policy","two_tranche_95_98")),help="Exit policy: hold_98 or two_tranche_95_98");parser.add_argument("--allowed-assets",nargs="+",default=["BTC","ETH"],help="Assets permitted for live trading (default: BTC ETH)");parser.add_argument("--dry-run",action="store_true",help="Run in dry-run simulation mode");parser.add_argument("--reset-risk",action="store_true",default=False,help="Reset circuit breaker and consecutive losses on launch");parser.add_argument("--max-daily-loss",type=ZD,default=None,help="Circuit breaker max daily loss limit in USD (default: config max_daily_loss)");args=parser.parse_args();harvester=PolymarketLiveHarvester(ticket_notional=args.lot_size,dry_run=args.dry_run,dynamic_sizing=args.dynamic_sizing,max_exposure=args.max_exposure,max_concurrent=args.max_concurrent,max_trades_per_market=args.max_trades_per_market,max_trades_per_hour=args.max_trades_per_hour,max_tte=args.max_tte,max_price_ceiling=args.max_price_ceiling,min_price_floor=args.min_price_floor,unconstrained_kelly=args.unconstrained_kelly,max_absolute_ticket_usd=args.max_ticket_cap,dynamic_theta=args.dynamic_theta,hold_to_maturity=args.hold_to_maturity,exit_policy=args.exit_policy,allow_cli_exposure=ZZ(a=="--max-exposure"or a.startswith("--max-exposure=")for a in sys.argv[1:]),allow_cli_concurrency=ZZ(a=="--max-concurrent"or a.startswith("--max-concurrent=")for a in sys.argv[1:]),allowed_assets=set(args.allowed_assets),reset_risk=args.reset_risk,max_daily_loss=args.max_daily_loss);os.environ.setdefault("UV_USE_IO_URING","0")
  try:import faulthandler;faulthandler.enable(all_threads=True)
  except Z5:pass
  if os.name!="nt":
@@ -13084,7 +13154,7 @@ def _audit_state_lock(timeout_sec=10.,data_dir=None):
     else:import fcntl;fcntl.flock(d.fileno(),fcntl.LOCK_UN)
    except OSError:pass
   d.close()
-AUDIT_CLASSIFICATIONS=(S1,"SEQUENCE_TELEMETRY_REQUIRED",S9,S4,"WIN_AUTO_CLEARED");_TYPE2_PARAM_TOKENS=("min_cushion","dist_pct","z_strike","min_z","sigma_1h","max_px","min_px","kelly","wrong_side_thresh");_TUNE_VERBS=("tighten","widen","raise","lower","increase","decrease","tune","adjust threshold");RISKLESS_PAA_LOCK_TS=1793757900.;PCL074_T5B_WEATHER_PAUSE_TS=1796576510.;DEFAULT_BARBELL_TRACK_PAUSE_TS={"T4B_STRIKE_LADDER_CONVEXITY_RV":1796578900.};from src.polymarket_research.sleeve_registry import(ALWAYS_QUARANTINED_LIVE_SLEEVES as _CANON_ALWAYS_QUARANTINED_LIVE_SLEEVES,GRADUATED_TOURNAMENT_SLEEVES as _CANON_GRADUATED_TOURNAMENT_SLEEVES,GUARDED_R1_CANARY_SLEEVES as _CANON_GUARDED_R1_CANARY_SLEEVES,MANAGED_BOUNDED_RISK_SLEEVES as _CANON_MANAGED_SLEEVES,RETIRED_DIRECTIONAL_SLEEVES as _CANON_RETIRED_DIRECTIONAL_SLEEVES);LEGACY_DIRECTIONAL_SLEEVES=set(_CANON_RETIRED_DIRECTIONAL_SLEEVES);MANAGED_R1_AND_FAML_SLEEVES=set(_CANON_MANAGED_SLEEVES)|set(_CANON_GRADUATED_TOURNAMENT_SLEEVES);MANAGED_BOUNDED_RISK_SLEEVES=MANAGED_R1_AND_FAML_SLEEVES;ALWAYS_QUARANTINED_LIVE_SLEEVES=set(_CANON_ALWAYS_QUARANTINED_LIVE_SLEEVES);_RISK_ANOMALY_STATUSES={"UNRESOLVED_BALANCE_DISCREPANCY","ENTRY_OUTCOME_UNKNOWN","EXIT_CANCEL_PENDING"};_SETTLING_LEDGER_STATUSES={"MATCHED_PENDING_SETTLEMENT","AWAITING_ONCHAIN_SETTLEMENT","PENDING_CONFIRMATION","AWAITING_REDEMPTION","RESTING_MAKER_EXIT","MERGE_IN_FLIGHT"};HISTORICAL_BASELINE_TRADES={"LIVE_6011767_1792677997_DOWN","LIVE_6011823_1792678868_UP","LIVE_6011834_1792678920_UP","LIVE_6012053_1792679970_UP","LIVE_6012062_1792679970_UP","LIVE_5969579_1792680240_UP","LIVE_6012995_1792682563_UP","LIVE_6013539_1792683334_UP","LIVE_6014317_1792684214_UP","LIVE_5972389_1792686568_DOWN","LIVE_6016117_1792686984_DOWN","LIVE_6017333_1792688700_DOWN","LIVE_5978915_1792691143_UP","LIVE_6019058_1792692519_DOWN","LIVE_6022563_1792694165_UP","LIVE_6024982_1792697736_DOWN","LIVE_6026368_1792702377_DOWN","LIVE_6027101_1792704984_DOWN","LIVE_6032439_1792715250_DOWN","LIVE_6032790_1792716941_UP"}
+AUDIT_CLASSIFICATIONS=(S1,"SEQUENCE_TELEMETRY_REQUIRED",S9,S4,"WIN_AUTO_CLEARED");_TYPE2_PARAM_TOKENS=("min_cushion","dist_pct","z_strike","min_z","sigma_1h","max_px","min_px","kelly","wrong_side_thresh");_TUNE_VERBS=("tighten","widen","raise","lower","increase","decrease","tune","adjust threshold");RISKLESS_PAA_LOCK_TS=1793757900.;PCL074_T5B_WEATHER_PAUSE_TS=1796576510.;DEFAULT_BARBELL_TRACK_PAUSE_TS={"T4B_STRIKE_LADDER_CONVEXITY_RV":1796578900.,"T8D_TENNIS_HANDICAP_BO5_AND_POSTSET1_TREE_RV":1797084999.64};from src.polymarket_research.sleeve_registry import(ALWAYS_QUARANTINED_LIVE_SLEEVES as _CANON_ALWAYS_QUARANTINED_LIVE_SLEEVES,GRADUATED_TOURNAMENT_SLEEVES as _CANON_GRADUATED_TOURNAMENT_SLEEVES,GUARDED_R1_CANARY_SLEEVES as _CANON_GUARDED_R1_CANARY_SLEEVES,MANAGED_BOUNDED_RISK_SLEEVES as _CANON_MANAGED_SLEEVES,RETIRED_DIRECTIONAL_SLEEVES as _CANON_RETIRED_DIRECTIONAL_SLEEVES);LEGACY_DIRECTIONAL_SLEEVES=set(_CANON_RETIRED_DIRECTIONAL_SLEEVES);MANAGED_R1_AND_FAML_SLEEVES=set(_CANON_MANAGED_SLEEVES)|set(_CANON_GRADUATED_TOURNAMENT_SLEEVES);MANAGED_BOUNDED_RISK_SLEEVES=MANAGED_R1_AND_FAML_SLEEVES;ALWAYS_QUARANTINED_LIVE_SLEEVES=set(_CANON_ALWAYS_QUARANTINED_LIVE_SLEEVES);_RISK_ANOMALY_STATUSES={"UNRESOLVED_BALANCE_DISCREPANCY","ENTRY_OUTCOME_UNKNOWN","EXIT_CANCEL_PENDING"};_SETTLING_LEDGER_STATUSES={"MATCHED_PENDING_SETTLEMENT","AWAITING_ONCHAIN_SETTLEMENT","PENDING_CONFIRMATION","AWAITING_REDEMPTION","RESTING_MAKER_EXIT","MERGE_IN_FLIGHT"};HISTORICAL_BASELINE_TRADES={"LIVE_6011767_1792677997_DOWN","LIVE_6011823_1792678868_UP","LIVE_6011834_1792678920_UP","LIVE_6012053_1792679970_UP","LIVE_6012062_1792679970_UP","LIVE_5969579_1792680240_UP","LIVE_6012995_1792682563_UP","LIVE_6013539_1792683334_UP","LIVE_6014317_1792684214_UP","LIVE_5972389_1792686568_DOWN","LIVE_6016117_1792686984_DOWN","LIVE_6017333_1792688700_DOWN","LIVE_5978915_1792691143_UP","LIVE_6019058_1792692519_DOWN","LIVE_6022563_1792694165_UP","LIVE_6024982_1792697736_DOWN","LIVE_6026368_1792702377_DOWN","LIVE_6027101_1792704984_DOWN","LIVE_6032439_1792715250_DOWN","LIVE_6032790_1792716941_UP"}
 def load_audit_state(data_dir=None):
  a,_,_=_resolve_audit_paths(data_dir)
  if a.exists():

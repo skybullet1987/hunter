@@ -101,6 +101,232 @@ TOURNAMENT_ROLLBACK_MAX_SINGLE_LOSS_NAV_PCT = 0.055
 FREEZE_DOMAIN_A_AUTO_GRADUATION = True
 RETIRED_DOMAIN_B_PREFIXES: Tuple[str, ...] = ("18_B1", "19_B2", "24_B3")
 
+QUARANTINED_DEFERRED_BARBELL_TRACKS: Tuple[str, ...] = (
+    "T2E_EQUITY_COMMODITY_IV_NO",
+    "T9J_EQUITY_COMMODITY_MIDRANGE_SKEW_RV",
+    "T4G_ESPORTS_BO3_MATH_RV",
+    "T5B_KALSHI_MACRO_AND_MAKER_ORACLE",
+    "T5H_ESPORTS_POSTMAP1_AND_COMBAT_TREES",
+    "T2B_SPORTS_SHARP_ANCHOR",
+)
+QUARANTINED_PAUSED_SLEEVE_PREFIXES: Tuple[str, ...] = (
+    "LP_2A_",
+    "S2_",
+    "DOMAIN_B_",
+)
+QUARANTINED_PAUSED_SHADOW_TRACKS: Tuple[str, ...] = (
+    "T9E_KALSHI_MOVIES_TECH_NDX_ORACLE",
+    "R0_36_BOX_OFFICE_AND_STEAM_POST_CLINCH_LOCK",
+    "T2E_EQUITY_COMMODITY_IV_NO",
+    "T8D_TENNIS_HANDICAP_BO5_AND_POSTSET1_TREE_RV",
+    "T11G_WEATHER_CLI_VS_METAR_BASIS_ARBITRAGE",
+)
+QUARANTINED_PAUSED_SLEEVES: Tuple[str, ...] = (
+    "LP_2A_COVER_FLOOR_COMPLETE_SET",
+    "S2_RTDS_EXACT_TWAP_INTEGRATOR",
+    "S2_EXACT_TWAP_LOCK",
+    "B2_BARRIER_NO_LOCK",
+    "DOMAIN_B_REBATE_MAKER",
+)
+
+
+def _is_quarantined_paused_sleeve(
+    sleeve: Any,
+    *,
+    include_lp2a: bool = True,
+    include_domain_b: bool = True,
+) -> bool:
+    s = str(sleeve or "").strip().upper()
+    if not s:
+        return False
+    if s == "B2_BARRIER_NO_LOCK" or s.startswith("B2_BARRIER"):
+        return True
+    if s.startswith("S2_"):
+        return True
+    if include_lp2a and s.startswith("LP_2A_"):
+        return True
+    if include_domain_b and s.startswith("DOMAIN_B_"):
+        return True
+    return False
+
+
+def _blocked_barbell_tracks_set(
+    rb_cfg: Optional[Mapping[str, Any]] = None,
+    extra_rb_cfg: Optional[Mapping[str, Any]] = None,
+    *,
+    is_prod_config: bool = False,
+) -> set[str]:
+    has_explicit_list = (
+        isinstance(rb_cfg, Mapping)
+        and ("wave2_deferred_barbell_tracks" in rb_cfg)
+        and (rb_cfg.get("wave2_deferred_barbell_tracks") is not None)
+    )
+    include_hardcoded = bool(is_prod_config) or (not has_explicit_list)
+    out = (
+        (
+            {str(x).strip().upper() for x in QUARANTINED_DEFERRED_BARBELL_TRACKS if str(x).strip()}
+            | {str(x).strip().upper() for x in QUARANTINED_PAUSED_SHADOW_TRACKS if str(x).strip()}
+        )
+        if include_hardcoded
+        else set()
+    )
+    for cfg_src in (rb_cfg, extra_rb_cfg):
+        if isinstance(cfg_src, Mapping):
+            for x in (cfg_src.get("wave2_deferred_barbell_tracks") or ()):
+                sx = str(x).strip().upper()
+                if sx:
+                    out.add(sx)
+    return out
+
+
+def _sanitize_quarantined_overlay_dict(
+    ov_doc: Mapping[str, Any],
+    *,
+    base_rb_cfg: Optional[Mapping[str, Any]] = None,
+    protect_lp2a: bool = True,
+    protect_domain_b: bool = True,
+    is_prod_config: bool = False,
+) -> Tuple[Dict[str, Any], List[str]]:
+    """
+    Strips any stale/attempted re-enablement of `wave2_deferred_barbell_tracks` or
+    quarantined `paused_riskless_sleeves` (`LP_2A_*`, `S2_*`, `B2_BARRIER_NO_LOCK`, `DOMAIN_B_*`)
+    from `auto_grad_config_overlay.json` structures (including `directional_graduated_sleeves`).
+    """
+    ov_clean: Dict[str, Any] = copy.deepcopy(dict(ov_doc))
+    stripped: List[str] = []
+    ov_rb_sec = ov_clean.get("riskless_boxes") if isinstance(ov_clean.get("riskless_boxes"), Mapping) else None
+    blocked_bb = _blocked_barbell_tracks_set(base_rb_cfg, ov_rb_sec, is_prod_config=is_prod_config)
+    ov_sd_raw = ov_clean.get("set_deltas") if isinstance(ov_clean.get("set_deltas"), Mapping) else {}
+    _sd_deferred = ov_sd_raw.get("riskless_boxes.wave2_deferred_barbell_tracks")
+    if isinstance(_sd_deferred, (list, tuple)):
+        for _dx in _sd_deferred:
+            _dxu = str(_dx).strip().upper()
+            if _dxu:
+                blocked_bb.add(_dxu)
+
+    def _is_blocked_entry(item: Any) -> bool:
+        iu = str(item).strip().upper()
+        if not iu:
+            return False
+        if iu in blocked_bb:
+            return True
+        return _is_quarantined_paused_sleeve(iu, include_lp2a=protect_lp2a, include_domain_b=protect_domain_b)
+
+    def _clean_track_list(seq: Any, label: str) -> Any:
+        if not isinstance(seq, list):
+            return seq
+        kept: List[Any] = []
+        for item in seq:
+            if _is_blocked_entry(item):
+                stripped.append(f"{label}:{item}")
+            else:
+                kept.append(item)
+        return kept
+
+    def _clean_track_map(mp: Any, label: str) -> Any:
+        if not isinstance(mp, dict):
+            return mp
+        out_m: Dict[str, Any] = {}
+        for k, v in mp.items():
+            if _is_blocked_entry(k):
+                stripped.append(f"{label}:{k}")
+            else:
+                out_m[k] = v
+        return out_m
+
+    def _sanitize_rb_mapping(rb_map: Dict[str, Any], prefix: str) -> None:
+        for list_k in (
+            "barbell_graduated_tracks",
+            "graduated_wave1_allowed_barbell_tracks",
+            "directional_graduated_sleeves",
+        ):
+            full_k = f"{prefix}{list_k}"
+            if full_k in rb_map and isinstance(rb_map[full_k], list):
+                rb_map[full_k] = _clean_track_list(rb_map[full_k], full_k)
+        for map_k in (
+            "barbell_track_nav_pct_overrides",
+            "graduated_kelly_min_nav_pct_overrides",
+            "directional_sleeve_nav_pct_overrides",
+        ):
+            full_k = f"{prefix}{map_k}"
+            if full_k in rb_map and isinstance(rb_map[full_k], dict):
+                rb_map[full_k] = _clean_track_map(rb_map[full_k], full_k)
+        bb_list_k = f"{prefix}barbell_graduated_tracks"
+        bb_en_k = f"{prefix}enable_barbell_graduated_live"
+        if bb_list_k in rb_map and isinstance(rb_map[bb_list_k], list) and not rb_map[bb_list_k] and bool(rb_map.get(bb_en_k)):
+            rb_map[bb_en_k] = False
+            stripped.append(f"{bb_en_k}=False")
+        dir_list_k = f"{prefix}directional_graduated_sleeves"
+        dir_en_k = f"{prefix}enable_directional_graduated_live"
+        if dir_list_k in rb_map and isinstance(rb_map[dir_list_k], list) and not rb_map[dir_list_k] and bool(rb_map.get(dir_en_k)):
+            rb_map[dir_en_k] = False
+            stripped.append(f"{dir_en_k}=False")
+        for flag_k in (
+            "enable_barbell_t5b_weather_live",
+            "enable_barbell_t5b_sports_live",
+            "enable_barbell_t4g_map_winner_live",
+        ):
+            full_k = f"{prefix}{flag_k}"
+            if full_k in rb_map and bool(rb_map[full_k]):
+                rb_map[full_k] = False
+                stripped.append(f"{full_k}=False")
+        for s2_k in ("enable_s2_twap_lock_live", "enable_s2_negrisk_presplit_yes_live"):
+            full_k = f"{prefix}{s2_k}"
+            if full_k in rb_map and bool(rb_map[full_k]):
+                rb_map[full_k] = False
+                stripped.append(f"{full_k}=False")
+        if protect_domain_b:
+            db_k = f"{prefix}enable_domain_b_rebate_maker_live"
+            if db_k in rb_map and bool(rb_map[db_k]):
+                rb_map[db_k] = False
+                stripped.append(f"{db_k}=False")
+        if protect_lp2a:
+            for lp_k in ("enable_v8_lp_2a_cover_floor_complete_set", "v8_lp_2a_allow_managed_loss_quoter"):
+                full_k = f"{prefix}{lp_k}"
+                if full_k in rb_map and bool(rb_map[full_k]):
+                    rb_map[full_k] = False
+                    stripped.append(f"{full_k}=False")
+        for k_any in list(rb_map.keys()):
+            k_sub = str(k_any)[len(prefix):] if prefix and str(k_any).startswith(prefix) else str(k_any)
+            k_low = k_sub.strip().lower()
+            if k_low.startswith("enable_b2_") and bool(rb_map[k_any]):
+                rb_map[k_any] = False
+                stripped.append(f"{k_any}=False")
+        paused_k = f"{prefix}paused_riskless_sleeves"
+        if paused_k in rb_map and isinstance(rb_map[paused_k], list):
+            cur_p = list(rb_map[paused_k])
+            cur_pu = {str(x).strip().upper() for x in cur_p if str(x).strip()}
+            base_paused_src = list((base_rb_cfg or {}).get("paused_riskless_sleeves") or ())
+            for bp in base_paused_src + list(QUARANTINED_PAUSED_SLEEVES):
+                bp_s = str(bp).strip()
+                if bp_s and _is_quarantined_paused_sleeve(
+                    bp_s, include_lp2a=protect_lp2a, include_domain_b=protect_domain_b
+                ) and bp_s.upper() not in cur_pu:
+                    cur_p.append(bp_s)
+                    cur_pu.add(bp_s.upper())
+                    stripped.append(f"{paused_k}+={bp_s}")
+            rb_map[paused_k] = cur_p
+
+    if isinstance(ov_clean.get("selective_barbell_allowlist"), list):
+        ov_clean["selective_barbell_allowlist"] = _clean_track_list(
+            ov_clean["selective_barbell_allowlist"], "selective_barbell_allowlist"
+        )
+    if isinstance(ov_clean.get("riskless_boxes"), dict):
+        _sanitize_rb_mapping(ov_clean["riskless_boxes"], "")
+    if isinstance(ov_clean.get("set_deltas"), dict):
+        _sanitize_rb_mapping(ov_clean["set_deltas"], "riskless_boxes.")
+
+    if isinstance(ov_clean.get("remove_paused_riskless_sleeves"), list):
+        new_rm: List[Any] = []
+        for s_rm in ov_clean["remove_paused_riskless_sleeves"]:
+            if _is_quarantined_paused_sleeve(s_rm, include_lp2a=protect_lp2a, include_domain_b=protect_domain_b):
+                stripped.append(f"remove_paused_riskless_sleeves:{s_rm}")
+            else:
+                new_rm.append(s_rm)
+        ov_clean["remove_paused_riskless_sleeves"] = new_rm
+
+    return ov_clean, sorted(set(stripped))
+
 
 def _sf(val: Any, default: float = 0.0) -> float:
     if val is None or isinstance(val, bool):
@@ -182,6 +408,35 @@ def _apply_validated_config_mutation(
     from src.polymarket_research.holistic_strategy_governance import _apply_auto_grad_overlay_dict
 
     raw_base = json.loads(config_path.read_text(encoding="utf-8"))
+    _is_prod_cfg_mut = Path(config_path).resolve() == DEFAULT_STRATEGY_CONFIG_PATH.resolve()
+    _base_rb_mut = raw_base.get("riskless_boxes") if isinstance(raw_base.get("riskless_boxes"), Mapping) else {}
+    _allow_v14_shield_mut = bool(_base_rb_mut.get("allow_graduated_v14_bleed_shield_domain_a_promotion", False))
+    _v14_shield_grad_call = bool(
+        domain_tag == "domain_a_grad"
+        and _allow_v14_shield_mut
+        and isinstance(overlay_extra, Mapping)
+        and str(overlay_extra.get("domain_a_approved_winner_track") or "").strip() == DOMAIN_A_V14_SHIELD_TRACK
+    )
+    _protect_lp2a_mut = (
+        False
+        if _v14_shield_grad_call
+        else bool(
+            FREEZE_DOMAIN_A_AUTO_GRADUATION
+            or _base_rb_mut.get("freeze_domain_a_auto_graduation", False)
+            or (not bool(_base_rb_mut.get("enable_v8_lp_2a_cover_floor_complete_set", False)))
+        )
+    )
+    _protect_domb_mut = bool(RETIRED_DOMAIN_B_PREFIXES)
+    _blocked_bb_mut = _blocked_barbell_tracks_set(_base_rb_mut, is_prod_config=_is_prod_cfg_mut)
+
+    def _is_quarantined_item_mut(item: Any) -> bool:
+        iu = str(item).strip().upper()
+        if not iu:
+            return False
+        if iu in _blocked_bb_mut:
+            return True
+        return _is_quarantined_paused_sleeve(iu, include_lp2a=_protect_lp2a_mut, include_domain_b=_protect_domb_mut)
+
     existing_ov: Dict[str, Any] = {}
     if overlay_path is not None and overlay_path.exists():
         try:
@@ -195,20 +450,136 @@ def _apply_validated_config_mutation(
         if existing_ov
         else copy.deepcopy(raw_base)
     )
+
+    if enforce_permission_gate:
+        for _dk_chk, _dv_chk in set_deltas.items():
+            _dk_cs = str(_dk_chk)
+            if _dk_cs in (
+                "riskless_boxes.barbell_graduated_tracks",
+                "riskless_boxes.graduated_wave1_allowed_barbell_tracks",
+                "riskless_boxes.directional_graduated_sleeves",
+            ) and isinstance(_dv_chk, list):
+                _prev_items_u = {str(x).strip().upper() for x in (_get_dotted(raw_cfg, _dk_cs) or ())}
+                _bad_items = [
+                    x for x in _dv_chk
+                    if _is_quarantined_item_mut(x) and str(x).strip().upper() not in _prev_items_u
+                ]
+                if _bad_items:
+                    raise PermissionError(f"QUARANTINED_SLEEVE_BLOCKED: {_dk_cs} contains {_bad_items}")
+            elif _dk_cs in (
+                "riskless_boxes.barbell_track_nav_pct_overrides",
+                "riskless_boxes.graduated_kelly_min_nav_pct_overrides",
+                "riskless_boxes.directional_sleeve_nav_pct_overrides",
+            ) and isinstance(_dv_chk, dict):
+                _prev_map_chk = _get_dotted(raw_cfg, _dk_cs)
+                _prev_keys_u = (
+                    {str(k).strip().upper() for k in _prev_map_chk.keys()}
+                    if isinstance(_prev_map_chk, Mapping)
+                    else set()
+                )
+                _bad_keys = [
+                    k for k in _dv_chk.keys()
+                    if _is_quarantined_item_mut(k) and str(k).strip().upper() not in _prev_keys_u
+                ]
+                if _bad_keys:
+                    raise PermissionError(f"QUARANTINED_SLEEVE_BLOCKED: {_dk_cs} contains {_bad_keys}")
+            elif _dk_cs in (
+                "riskless_boxes.enable_barbell_t5b_weather_live",
+                "riskless_boxes.enable_barbell_t5b_sports_live",
+                "riskless_boxes.enable_barbell_t4g_map_winner_live",
+                "riskless_boxes.enable_s2_twap_lock_live",
+                "riskless_boxes.enable_s2_negrisk_presplit_yes_live",
+            ) and bool(_dv_chk):
+                raise PermissionError(f"QUARANTINED_SLEEVE_BLOCKED: {_dk_cs}=True")
+            elif _dk_cs.lower().startswith("riskless_boxes.enable_b2_") and bool(_dv_chk):
+                raise PermissionError(f"QUARANTINED_SLEEVE_BLOCKED: {_dk_cs}=True")
+            elif _protect_domb_mut and _dk_cs == "riskless_boxes.enable_domain_b_rebate_maker_live" and bool(_dv_chk):
+                raise PermissionError("QUARANTINED_SLEEVE_BLOCKED: riskless_boxes.enable_domain_b_rebate_maker_live=True")
+            elif _protect_lp2a_mut and _dk_cs in (
+                "riskless_boxes.enable_v8_lp_2a_cover_floor_complete_set",
+                "riskless_boxes.v8_lp_2a_allow_managed_loss_quoter",
+            ) and bool(_dv_chk):
+                raise PermissionError(f"QUARANTINED_SLEEVE_BLOCKED: {_dk_cs}=True")
+        if bool(set_deltas.get("riskless_boxes.enable_directional_graduated_live", False)):
+            _req_dir_sl = set_deltas.get("riskless_boxes.directional_graduated_sleeves")
+            if isinstance(_req_dir_sl, list) and not [x for x in _req_dir_sl if not _is_quarantined_item_mut(x)]:
+                raise PermissionError("QUARANTINED_SLEEVE_BLOCKED: enable_directional_graduated_live=True with no non-quarantined sleeves")
+        for _s_rm_chk in remove_paused_sleeves:
+            if _is_quarantined_paused_sleeve(_s_rm_chk, include_lp2a=_protect_lp2a_mut, include_domain_b=_protect_domb_mut):
+                raise PermissionError(f"QUARANTINED_SLEEVE_BLOCKED: remove_paused_sleeves={_s_rm_chk}")
+
+    # Filter quarantined deferred tracks & paused sleeves out of incoming mutations (e.g. enforce_permission_gate=False)
+    clean_set_deltas: Dict[str, Any] = {}
+    for _dk_in, _dv_in in set_deltas.items():
+        _dk_s = str(_dk_in)
+        _dv_c = copy.deepcopy(_dv_in)
+        if _dk_s in (
+            "riskless_boxes.barbell_graduated_tracks",
+            "riskless_boxes.graduated_wave1_allowed_barbell_tracks",
+            "riskless_boxes.directional_graduated_sleeves",
+        ) and isinstance(_dv_c, list):
+            _dv_c = [x for x in _dv_c if not _is_quarantined_item_mut(x)]
+        elif _dk_s in (
+            "riskless_boxes.barbell_track_nav_pct_overrides",
+            "riskless_boxes.graduated_kelly_min_nav_pct_overrides",
+            "riskless_boxes.directional_sleeve_nav_pct_overrides",
+        ) and isinstance(_dv_c, dict):
+            _dv_c = {k: v for k, v in _dv_c.items() if not _is_quarantined_item_mut(k)}
+        elif _dk_s in (
+            "riskless_boxes.enable_barbell_t5b_weather_live",
+            "riskless_boxes.enable_barbell_t5b_sports_live",
+            "riskless_boxes.enable_barbell_t4g_map_winner_live",
+            "riskless_boxes.enable_s2_twap_lock_live",
+            "riskless_boxes.enable_s2_negrisk_presplit_yes_live",
+        ) and bool(_dv_c):
+            _dv_c = False
+        elif _dk_s.lower().startswith("riskless_boxes.enable_b2_") and bool(_dv_c):
+            _dv_c = False
+        elif _protect_domb_mut and _dk_s == "riskless_boxes.enable_domain_b_rebate_maker_live" and bool(_dv_c):
+            _dv_c = False
+        elif _protect_lp2a_mut and _dk_s in (
+            "riskless_boxes.enable_v8_lp_2a_cover_floor_complete_set",
+            "riskless_boxes.v8_lp_2a_allow_managed_loss_quoter",
+        ) and bool(_dv_c):
+            _dv_c = False
+        elif _dk_s == "riskless_boxes.paused_riskless_sleeves" and isinstance(_dv_c, list):
+            _cur_pu_m = {str(x).strip().upper() for x in _dv_c if str(x).strip()}
+            for _bp_m in list(_base_rb_mut.get("paused_riskless_sleeves") or ()) + list(QUARANTINED_PAUSED_SLEEVES):
+                _bp_ms = str(_bp_m).strip()
+                if _bp_ms and _is_quarantined_paused_sleeve(
+                    _bp_ms, include_lp2a=_protect_lp2a_mut, include_domain_b=_protect_domb_mut
+                ) and _bp_ms.upper() not in _cur_pu_m:
+                    _dv_c.append(_bp_ms)
+                    _cur_pu_m.add(_bp_ms.upper())
+        clean_set_deltas[_dk_s] = _dv_c
+    if (
+        "riskless_boxes.directional_graduated_sleeves" in clean_set_deltas
+        and isinstance(clean_set_deltas["riskless_boxes.directional_graduated_sleeves"], list)
+        and not clean_set_deltas["riskless_boxes.directional_graduated_sleeves"]
+        and bool(clean_set_deltas.get("riskless_boxes.enable_directional_graduated_live"))
+    ):
+        clean_set_deltas["riskless_boxes.enable_directional_graduated_live"] = False
+    clean_remove_paused = [
+        s_rm for s_rm in remove_paused_sleeves
+        if not _is_quarantined_paused_sleeve(
+            s_rm, include_lp2a=_protect_lp2a_mut, include_domain_b=_protect_domb_mut
+        )
+    ]
+
     new_cfg = copy.deepcopy(raw_cfg)
     prev_vals: Dict[str, Any] = {}
     applied: Dict[str, Any] = {}
 
-    for dk, dv in set_deltas.items():
+    for dk, dv in clean_set_deltas.items():
         prev_vals[dk] = copy.deepcopy(_get_dotted(raw_cfg, dk))
         _set_dotted(new_cfg, dk, copy.deepcopy(dv))
         applied[dk] = copy.deepcopy(dv)
 
-    if remove_paused_sleeves or add_paused_sleeves:
+    if clean_remove_paused or add_paused_sleeves:
         rb = new_cfg.setdefault("riskless_boxes", {})
         cur_p = list(rb.get("paused_riskless_sleeves") or [])
         prev_vals["riskless_boxes.paused_riskless_sleeves"] = list(cur_p)
-        for s_rm in remove_paused_sleeves:
+        for s_rm in clean_remove_paused:
             cur_p = [x for x in cur_p if str(x) != str(s_rm)]
         for s_add in add_paused_sleeves:
             if str(s_add) not in cur_p:
@@ -238,13 +609,13 @@ def _apply_validated_config_mutation(
             ov_deltas = dict(ov_out.get("set_deltas") or {})
             for ck in clear_overlay_keys:
                 ov_deltas.pop(str(ck), None)
-            for dk, dv in set_deltas.items():
+            for dk, dv in clean_set_deltas.items():
                 ov_deltas[str(dk)] = copy.deepcopy(dv)
             ov_out["schema"] = "dominus_auto_grad_config_overlay_v1"
             ov_out["set_deltas"] = ov_deltas
             rm_list = list(ov_out.get("remove_paused_riskless_sleeves") or [])
             add_list = list(ov_out.get("add_paused_riskless_sleeves") or [])
-            for s_rm in remove_paused_sleeves:
+            for s_rm in clean_remove_paused:
                 s_u = str(s_rm).strip()
                 add_list = [x for x in add_list if str(x).strip().upper() != s_u.upper()]
                 if s_u and s_u.upper() not in {str(x).strip().upper() for x in rm_list}:
@@ -259,6 +630,13 @@ def _apply_validated_config_mutation(
             if isinstance(overlay_extra, Mapping):
                 for ek, ev in overlay_extra.items():
                     ov_out[str(ek)] = copy.deepcopy(ev)
+            ov_out, _ = _sanitize_quarantined_overlay_dict(
+                ov_out,
+                base_rb_cfg=_base_rb_mut,
+                protect_lp2a=_protect_lp2a_mut,
+                protect_domain_b=_protect_domb_mut,
+                is_prod_config=_is_prod_cfg_mut,
+            )
             _ov_sem_old = (
                 {k: v for k, v in existing_ov.items() if k != "updated_at_utc"}
                 if isinstance(existing_ov, dict)
@@ -651,6 +1029,29 @@ def run_auto_graduation_cycle(
             if _ov_clean != _ov_cur:
                 _atomic_write_json(overlay_path, _ov_clean)
                 _log_event({"ts": round(now_f, 2), "utc": now_iso, "domain": "domain_a", "action": "STRIPPED_STALE_DOMAIN_A_OVERLAY"})
+    _is_prod_cfg_cycle = not write_base_cfg
+    _protect_lp2a_cycle = bool(_freeze_domain_a and (not _v14_shield_active_grad))
+    _protect_domb_cycle = bool(RETIRED_DOMAIN_B_PREFIXES)
+    if apply and overlay_path.exists():
+        _ov_q_cur = _load_json(overlay_path)
+        if isinstance(_ov_q_cur, dict):
+            _ov_q_clean, _stripped_q = _sanitize_quarantined_overlay_dict(
+                _ov_q_cur,
+                base_rb_cfg=_rb_cfg_ag,
+                protect_lp2a=_protect_lp2a_cycle,
+                protect_domain_b=_protect_domb_cycle,
+                is_prod_config=_is_prod_cfg_cycle,
+            )
+            if _ov_q_clean != _ov_q_cur:
+                _ov_q_clean["updated_at_utc"] = datetime.fromtimestamp(now_f, tz=timezone.utc).isoformat()
+                _atomic_write_json(overlay_path, _ov_q_clean)
+                _log_event({
+                    "ts": round(now_f, 2),
+                    "utc": now_iso,
+                    "domain": "quarantine_guard",
+                    "action": "STRIPPED_STALE_QUARANTINED_OVERLAY",
+                    "stripped": _stripped_q,
+                })
     _domb_rb_max_loss = DOMAIN_B_ROLLBACK_MAX_LOSS_USD
     _domb_rb_net_dd = DOMAIN_B_ROLLBACK_NET_DD_USD
     _domb_canary_max_loss = 1.25
@@ -905,7 +1306,15 @@ def run_auto_graduation_cycle(
                     archive_path=archive_path, use_entry_ts=True,
                 )
                 _rb_r = ""
-                if _st_t["max_loss"] > _tourn_rb_max_l + 1e-9:
+                _tid_u_rb = str(_tid).strip().upper()
+                if _dom_key == "barbell_tracks" and _tid_u_rb in _blocked_barbell_tracks_set(_rb_cfg_ag, is_prod_config=_is_prod_cfg_cycle):
+                    _rb_r = "DEFERRED_QUARANTINED_POLICY_BLOCK"
+                elif _dom_key == "directional_sleeves" and (
+                    _tid_u_rb in _blocked_barbell_tracks_set(_rb_cfg_ag, is_prod_config=_is_prod_cfg_cycle)
+                    or _is_quarantined_paused_sleeve(_tid_u_rb, include_lp2a=_protect_lp2a_cycle, include_domain_b=_protect_domb_cycle)
+                ):
+                    _rb_r = "QUARANTINED_DIRECTIONAL_POLICY_BLOCK"
+                elif _st_t["max_loss"] > _tourn_rb_max_l + 1e-9:
                     _rb_r = f"MAX_SINGLE_LOSS_{_st_t['max_loss']:.2f}>{_tourn_rb_max_l:.2f}"
                 elif _st_t["net_pnl"] <= _tourn_rb_dd - 1e-9:
                     _rb_r = f"NET_DRAWDOWN_{_st_t['net_pnl']:.2f}<={_tourn_rb_dd:.2f}"
@@ -1180,21 +1589,17 @@ def run_auto_graduation_cycle(
                 for x in (_cur_rb_bb.get("graduated_wave1_allowed_barbell_tracks") or ())
                 if str(x).strip()
             }
-            _w2_defer_bb = {
-                str(x).strip().upper()
-                for x in (_cur_rb_bb.get("wave2_deferred_barbell_tracks") or ())
-                if str(x).strip()
-            }
+            _w2_defer_bb = _blocked_barbell_tracks_set(_cur_rb_bb, is_prod_config=_is_prod_cfg_cycle)
             for tid in (barbell_eval.get("ready_tracks") or []):
                 ev_t = (barbell_eval.get("tracks") or {}).get(tid) or {}
                 pm_t = ev_t.get("promotion_manifest")
                 cur_t_st = (bb_dom.get(tid) or {}).get("status", "COLLECTING")
                 if not pm_t or cur_t_st in {"GRADUATED_CANARY", "GRADUATED", "ROLLED_BACK"}:
                     continue
+                if tid.strip().upper() in _w2_defer_bb:
+                    _log_event({"ts": round(now_f, 2), "utc": now_iso, "domain": "barbell_tracks", "track": tid, "action": "SKIPPED_WAVE2_DEFERRED"})
+                    continue
                 if tid != "S4A_DISPUTED_COMPLETE_SET_MERGE":
-                    if tid.upper() in _w2_defer_bb:
-                        _log_event({"ts": round(now_f, 2), "utc": now_iso, "domain": "barbell_tracks", "track": tid, "action": "SKIPPED_WAVE2_DEFERRED"})
-                        continue
                     if _w1_allow_bb and tid.upper() not in _w1_allow_bb:
                         _log_event({"ts": round(now_f, 2), "utc": now_iso, "domain": "barbell_tracks", "track": tid, "action": "SKIPPED_OUTSIDE_WAVE1_ALLOWLIST"})
                         continue
@@ -1230,7 +1635,7 @@ def run_auto_graduation_cycle(
                 except Exception as _exc_bb_b:
                     _log_event({"ts": round(now_f, 2), "utc": now_iso, "domain": "barbell_tracks", "track": tid, "action": "ERROR_PHASE_B", "error": str(_exc_bb_b)})
 
-        # 5. PCL-041 / R2: Directional Alpha Auto-Promotion to Stage-1 Canary (respecting unpromoted guard)
+        # 5. PCL-041 / R2: Directional Alpha Auto-Promotion to Stage-1 Canary (respecting unpromoted + quarantine guards)
         if isinstance(directional_eval, Mapping) and not bool(directional_eval.get("stale", False)):
             dir_dom = domains.setdefault("directional_sleeves", {})
             _cur_rb_dir = _read_active_rb_cfg()
@@ -1239,19 +1644,47 @@ def run_auto_graduation_cycle(
                 for x in (_cur_rb_dir.get("graduated_unpromoted_directional_sleeves") or ())
                 if str(x).strip()
             }
+            _blocked_dir = (
+                _unprom_dir
+                | _blocked_barbell_tracks_set(_cur_rb_dir, is_prod_config=_is_prod_cfg_cycle)
+                | {x.upper() for x in QUARANTINED_PAUSED_SLEEVES}
+            )
+            def _is_dir_quarantined(name: Any) -> bool:
+                nu = str(name).strip().upper()
+                if not nu:
+                    return True
+                if nu in _blocked_dir:
+                    return True
+                return _is_quarantined_paused_sleeve(
+                    nu, include_lp2a=_protect_lp2a_cycle, include_domain_b=_protect_domb_cycle
+                )
+
             for sid in (directional_eval.get("ready_sleeves") or []):
                 ev_s = (directional_eval.get("sleeves") or {}).get(sid) or {}
                 pm_s = ev_s.get("promotion_manifest")
                 cur_s_st = (dir_dom.get(sid) or {}).get("status", "COLLECTING")
                 if not pm_s or cur_s_st in {"GRADUATED_CANARY", "GRADUATED", "ROLLED_BACK"}:
                     continue
-                if sid.upper() in _unprom_dir:
+                if sid.strip().upper() in _unprom_dir:
                     _log_event({"ts": round(now_f, 2), "utc": now_iso, "domain": "directional_sleeves", "sleeve": sid, "action": "SKIPPED_UNPROMOTED_DIRECTIONAL_SLEEVE"})
+                    continue
+                if _is_dir_quarantined(sid):
+                    _log_event({"ts": round(now_f, 2), "utc": now_iso, "domain": "directional_sleeves", "sleeve": sid, "action": "SKIPPED_QUARANTINED_DIRECTIONAL_SLEEVE"})
                     continue
                 try:
                     cur_rb = _read_active_rb_cfg()
-                    active_dir = list(dict.fromkeys([str(x) for x in (cur_rb.get("directional_graduated_sleeves") or [])] + [str(sid)]))
-                    ov_pcts = dict(cur_rb.get("directional_sleeve_nav_pct_overrides") or {})
+                    active_dir = [
+                        str(x)
+                        for x in dict.fromkeys([str(x) for x in (cur_rb.get("directional_graduated_sleeves") or [])] + [str(sid)])
+                        if not _is_dir_quarantined(x)
+                    ]
+                    if not active_dir:
+                        _log_event({"ts": round(now_f, 2), "utc": now_iso, "domain": "directional_sleeves", "sleeve": sid, "action": "SKIPPED_NO_NONQUARANTINED_DIRECTIONAL_SLEEVES"})
+                        continue
+                    ov_pcts = {
+                        k: v for k, v in dict(cur_rb.get("directional_sleeve_nav_pct_overrides") or {}).items()
+                        if not _is_dir_quarantined(k)
+                    }
                     ov_pcts[str(sid)] = float(pm_s.get("canary_nav_pct", 0.030))
                     deltas_dir = {
                         "riskless_boxes.enable_directional_graduated_live": True,
@@ -1290,11 +1723,7 @@ def run_auto_graduation_cycle(
             except Exception:
                 _paused_bb_shadow = set()
             _cur_rb_sel = _read_active_rb_cfg()
-            _w2_defer_sel = {
-                str(x).strip().upper()
-                for x in (_cur_rb_sel.get("wave2_deferred_barbell_tracks") or ())
-                if str(x).strip()
-            }
+            _w2_defer_sel = _blocked_barbell_tracks_set(_cur_rb_sel, is_prod_config=_is_prod_cfg_cycle)
             bb_dom_sel = domains.setdefault("barbell_tracks", {})
         for _ready_bb in list((barbell_eval or {}).get("ready_tracks") or []):
             _tid_s = str(_ready_bb)

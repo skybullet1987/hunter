@@ -25,6 +25,7 @@ from functools import lru_cache
 import json
 import logging
 import math
+import os
 import re
 import time
 from typing import Any, Callable, Dict, List, Optional, Tuple
@@ -356,8 +357,12 @@ def is_verified_full_throttle_2leg_box(candidate_box: Mapping[str, Any]) -> bool
         btype == "NEGRISK_2LEG" and sl_src == "XV_SUBSET_NO_2LEG_BOX"
     ):
         return False
-    c_net = _sf(candidate_box.get("box_cost_net"), 1.0)
-    if btype not in {"CTF_OVERROUND", "SINGLE_LEG_MAKER_LOCK", "SINGLE_LEG_LOCK"} and c_net >= 1.0:
+    if (
+        btype not in {"CTF_OVERROUND", "SINGLE_LEG_MAKER_LOCK", "SINGLE_LEG_LOCK"}
+        and "box_cost_net" in candidate_box
+        and candidate_box.get("box_cost_net") is not None
+        and _sf(candidate_box.get("box_cost_net"), 1.0) >= 1.0
+    ):
         return False
     if sl_src in {"C1_SPLIT_AND_SELL_OVERROUND", "V8_FLASH_SPLIT_OVERROUND"} or btype == "CTF_OVERROUND":
         cid = str(candidate_box.get("condition_id") or candidate_box.get("leg_a_condition_id") or "").strip()
@@ -1013,7 +1018,60 @@ def check_strict_pure_riskless_candidate_gate(
         ):
             return f"PURE_RISKLESS_IN_PLAY_DELAYED_SPORTS_2LEG_BLOCKED:{sl_src or btype}"
 
-    # 1. Block unclinched 2-leg resting Maker Anchor boxes
+    # 1. Block unclinched 2-leg resting Maker Anchor boxes (exempting explicitly authorized
+    # 0%-fee C1 passive maker-first complete sets & rule-verified XM passive maker canaries)
+    if btype == "ZERO_FEE_MAKER_ANCHOR":
+        _pm_mid_a = str(candidate_box.get("leg_a_market_id") or "").strip()
+        _pm_mid_b = str(candidate_box.get("leg_b_market_id") or "").strip()
+        _pm_cid_a = str(candidate_box.get("leg_a_condition_id") or "").strip().lower()
+        _pm_cid_b = str(candidate_box.get("leg_b_condition_id") or "").strip().lower()
+        _pm_tok_a = str(candidate_box.get("leg_a_token_id") or "").strip()
+        _pm_tok_b = str(candidate_box.get("leg_b_token_id") or "").strip()
+        _pm_cost = _sf(candidate_box.get("box_cost_net"), 1.0)
+        _pm_not_aug = not bool(candidate_box.get("neg_risk_augmented", False))
+        _c1_pm_ok = bool(
+            sl_src in {"C1_BINARY_COMPLETE_SET", "ZEROFEE1_C1_COMPLETE_SET"}
+            and sl_src not in _paused_rb_chk
+            and bool(candidate_box.get("c1_passive_maker_first", False))
+            and bool(rb_cfg.get("enable_c1_passive_maker_first", False))
+            and max(_sf(candidate_box.get("leg_a_fee_rate"), 0.0), _sf(candidate_box.get("leg_b_fee_rate"), 0.0)) <= 1e-9
+            and _pm_not_aug
+            and bool(_pm_mid_a)
+            and _pm_mid_a == _pm_mid_b
+            and (not (_pm_cid_a and _pm_cid_b) or _pm_cid_a == _pm_cid_b)
+            and bool(_pm_tok_a)
+            and bool(_pm_tok_b)
+            and _pm_tok_a != _pm_tok_b
+            and 0.0 < _pm_cost < 1.0
+        )
+        if _c1_pm_ok:
+            return None
+        _xm_g_start_ts = _sf(
+            candidate_box.get("game_start_ts", candidate_box.get("start_ts", candidate_box.get("tipoff_ts"))),
+            0.0,
+        )
+        _xm_now_ts = float(time.time() if now_ts is None else now_ts)
+        _xm_in_play_ts = bool(_xm_g_start_ts > 0.0 and _xm_now_ts >= (_xm_g_start_ts - 60.0))
+        _xm_pm_ok = bool(
+            bool(candidate_box.get("xm_passive_maker_canary", False))
+            and candidate_box.get("rule_verified") is True
+            and bool(rb_cfg.get("enable_xm_passive_maker_canary", False))
+            and sl_src not in _paused_rb_chk
+            and sl_src not in PURE_RISKLESS_BLOCKED_SLEEVES
+            and _pm_not_aug
+            and not bool(candidate_box.get("in_play"))
+            and not bool(candidate_box.get("in_play_sports"))
+            and not _xm_in_play_ts
+            and bool(_pm_mid_a)
+            and bool(_pm_mid_b)
+            and _pm_mid_a != _pm_mid_b
+            and bool(_pm_tok_a)
+            and bool(_pm_tok_b)
+            and _pm_tok_a != _pm_tok_b
+            and 0.0 < _pm_cost < 1.0
+        )
+        if _xm_pm_ok:
+            return None
     if btype in {"DOMINANCE_MAKER_ANCHOR", "ZERO_FEE_MAKER_ANCHOR", "MAKER_ANCHOR", "SYNTHETIC_MAKER"} and not bool(
         rb_cfg.get("enable_two_leg_maker_anchor_boxes", False)
     ):
@@ -2538,6 +2596,10 @@ STANDING_MANDATE_R0_MAKER_SLEEVES: frozenset[str] = frozenset(
     }
 )
 
+STANDING_MANDATE_D1_SAME_ORACLE_CRYPTO_ASSETS: frozenset[str] = frozenset(
+    {"BTC", "ETH", "SOL", "XRP", "BNB", "DOGE", "HYPE"}
+)
+
 STANDING_MANDATE_R0_BOX_SLEEVES: frozenset[str] = frozenset(
     {
         "D1_SAME_ORACLE_DOMINANCE_BOX",
@@ -2607,6 +2669,7 @@ from src.polymarket_research.sleeve_registry import (
 PCL074_T5B_WEATHER_PAUSE_TS: float = 1796576510.0  # 2026-12-06T17:01:50Z when enable_barbell_t5b_weather_live=False deployed
 DEFAULT_BARBELL_TRACK_PAUSE_TS: Dict[str, float] = {
     "T4B_STRIKE_LADDER_CONVEXITY_RV": 1796578900.0,  # 2026-12-06T17:41:40Z M4 pause (legacy GTRN_7477735/7505457)
+    "T8D_TENNIS_HANDICAP_BO5_AND_POSTSET1_TREE_RV": 1797084999.64,  # 2026-12-12T14:16:39Z live fast-fail auto-pause + PCL-150/151 pause
 }
 _BARBELL_LIVE_SLEEVE_TO_TRACK: Dict[str, str] = {
     str(v).strip().upper(): str(k).strip().upper()
@@ -3426,21 +3489,356 @@ def _flip_macro_dir_for_side(q_dir: str, side_u: str) -> str:
     return "UNKNOWN"
 
 
+def _normalize_spot_asset_ticker(raw_key: Any) -> str:
+    """Normalizes asset names/pair keys (e.g. `bitcoin`, `BTCUSDT`, `BTC-USD`, `XAU_SPOT`) to canonical ticker."""
+    if raw_key is None or isinstance(raw_key, bool):
+        return ""
+    s = str(raw_key).strip().upper()
+    if not s:
+        return ""
+    if s in _NON_R0_NAME_TO_TICKER:
+        return _NON_R0_NAME_TO_TICKER[s]
+    if s in {"XAU_FUT", "XAU_SPOT"}:
+        return "XAU"
+    if s in {"XAG_FUT", "XAG_SPOT"}:
+        return "XAG"
+    s = s.replace("/", "").replace("-", "").replace("_", "")
+    if s in _NON_R0_NAME_TO_TICKER:
+        return _NON_R0_NAME_TO_TICKER[s]
+    for _suf in ("USDT", "USDC", "USD"):
+        if s.endswith(_suf) and len(s) - len(_suf) >= 2:
+            s = s[: -len(_suf)]
+            break
+    return _NON_R0_NAME_TO_TICKER.get(s, s)
+
+
+def _parse_positive_finite_spot(val: Any) -> float:
+    if val is None or isinstance(val, bool):
+        return 0.0
+    try:
+        fv = float(val)
+    except (TypeError, ValueError):
+        return 0.0
+    return fv if (math.isfinite(fv) and fv > 0.0) else 0.0
+
+
+def _parse_range_strike_num(val: Any) -> float:
+    if val is None or isinstance(val, bool):
+        return 0.0
+    if isinstance(val, (int, float)):
+        fv = float(val)
+        return fv if (math.isfinite(fv) and fv > 0.0) else 0.0
+    s = str(val).strip().replace("$", "").replace(",", "").strip()
+    if not s:
+        return 0.0
+    mult = 1.0
+    if s[-1] in ("k", "K"):
+        mult = 1_000.0
+        s = s[:-1].strip()
+    elif s[-1] in ("m", "M"):
+        mult = 1_000_000.0
+        s = s[:-1].strip()
+    try:
+        fv = float(s) * mult
+    except (TypeError, ValueError):
+        return 0.0
+    return fv if (math.isfinite(fv) and fv > 0.0) else 0.0
+
+
+def _scale_range_bound_pair(raw_lo: str, u_lo: Optional[str], raw_hi: str, u_hi: Optional[str]) -> Tuple[float, float]:
+    try:
+        v1 = float(raw_lo.replace(",", ""))
+        v2 = float(raw_hi.replace(",", ""))
+    except (TypeError, ValueError):
+        return 0.0, 0.0
+    ul = (u_lo or "").upper()
+    uh = (u_hi or "").upper()
+    if not ul and uh in {"K", "M"} and 0.0 < v1 < v2:
+        ul = uh
+    m_map = {"": 1.0, "K": 1_000.0, "M": 1_000_000.0}
+    lo = v1 * m_map.get(ul, 1.0)
+    hi = v2 * m_map.get(uh, 1.0)
+    if math.isfinite(lo) and math.isfinite(hi) and hi > lo > 0.0:
+        return lo, hi
+    return 0.0, 0.0
+
+
+_RANGE_NON_PRICE_UNIT_NEG_LA = (
+    r"(?!(?:\s*(?:AM|PM|UTC|ET|EST|EDT|DAYS?|HOURS?|HRS?|MINS?|MINUTES?|"
+    r"WEEKS?|MONTHS?|YEARS?|POINTS?|PTS?|GOALS?|RUNS?|SEATS?|BPS|%|"
+    r"JAN(?:UARY)?|FEB(?:RUARY)?|MAR(?:CH)?|APR(?:IL)?|MAY|JUN(?:E)?|"
+    r"JUL(?:Y)?|AUG(?:UST)?|SEP(?:T(?:EMBER)?)?|OCT(?:OBER)?|NOV(?:EMBER)?|DEC(?:EMBER)?))\b)"
+)
+_RANGE_BETWEEN_RE = re.compile(
+    r"\bbetween\s+\$?\s*([0-9][0-9,]*(?:\.[0-9]+)?)\s*([kKmM])?\s+and\s+"
+    r"\$?\s*([0-9][0-9,]*(?:\.[0-9]+)?)\s*([kKmM])?(?![A-Za-z0-9])"
+    + _RANGE_NON_PRICE_UNIT_NEG_LA,
+    flags=re.IGNORECASE,
+)
+_RANGE_DOLLAR_DASH_RE = re.compile(
+    r"(?:^|[^A-Za-z0-9])\$\s*([0-9][0-9,]*(?:\.[0-9]+)?)\s*([kKmM])?\s*"
+    r"(?:-|–|—|\bto\b)\s*\$?\s*([0-9][0-9,]*(?:\.[0-9]+)?)\s*([kKmM])?(?![A-Za-z0-9])"
+    + _RANGE_NON_PRICE_UNIT_NEG_LA,
+    flags=re.IGNORECASE,
+)
+_RANGE_UNIT_DASH_RE = re.compile(
+    r"(?:^|[^A-Za-z0-9])([0-9][0-9,]*(?:\.[0-9]+)?)\s*((?-i:[kKM]))\s*"
+    r"(?:-|–|—|\bto\b)\s*\$?\s*([0-9][0-9,]*(?:\.[0-9]+)?)\s*((?-i:[kKM]))?(?![A-Za-z0-9])"
+    + _RANGE_NON_PRICE_UNIT_NEG_LA,
+    flags=re.IGNORECASE,
+)
+
+
+def _extract_range_strikes_from_record(
+    rec: Optional[Mapping[str, Any]],
+    q_txt: str = "",
+) -> Tuple[float, float]:
+    """
+    PCL-131: Extracts `(strike_lo, strike_hi)` from explicit record fields
+    (`strike`/`strike_lo`/`strike_low` + `strike_hi`/`strike_high`), falling back to regex parsing
+    of `between $44,000 and $46,000` / `$44k–$46k` / `$44,000-$46,000`.
+    Returns `(lo, hi)` strictly when finite `hi > lo > 0.0`, else `(0.0, 0.0)`.
+    """
+    src = rec if isinstance(rec, Mapping) else {}
+    lo_exp = 0.0
+    for lk in ("strike", "strike_lo", "strike_low"):
+        lv = _parse_range_strike_num(src.get(lk))
+        if lv > 0.0:
+            lo_exp = lv
+            break
+    hi_exp = 0.0
+    for hk in ("strike_hi", "strike_high"):
+        hv = _parse_range_strike_num(src.get(hk))
+        if hv > 0.0:
+            hi_exp = hv
+            break
+    if lo_exp > 0.0 and hi_exp > 0.0:
+        return (lo_exp, hi_exp) if hi_exp > lo_exp else (0.0, 0.0)
+
+    txt = str(q_txt or "")
+    if not txt and src:
+        txt = " ".join(str(src.get(k) or "") for k in ("question", "title"))
+    if not txt.strip():
+        return 0.0, 0.0
+    for pat in (_RANGE_BETWEEN_RE, _RANGE_DOLLAR_DASH_RE, _RANGE_UNIT_DASH_RE):
+        m = pat.search(txt)
+        if m:
+            lo_q, hi_q = _scale_range_bound_pair(m.group(1), m.group(2), m.group(3), m.group(4))
+            if hi_q > lo_q > 0.0:
+                return lo_q, hi_q
+    return 0.0, 0.0
+
+
+def _normalize_spot_map(raw_map: Optional[Mapping[str, Any]]) -> Dict[str, float]:
+    out: Dict[str, float] = {}
+    exact_keys: set[str] = set()
+    if not isinstance(raw_map, Mapping):
+        return out
+    for raw_k, raw_v in raw_map.items():
+        tk = _normalize_spot_asset_ticker(raw_k)
+        if not tk:
+            continue
+        px = _parse_positive_finite_spot(raw_v)
+        if px <= 0.0:
+            continue
+        is_exact = str(raw_k).strip().upper() == tk
+        if tk not in out or (is_exact and tk not in exact_keys):
+            out[tk] = px
+            if is_exact:
+                exact_keys.add(tk)
+    return out
+
+
+_SHM_SPOT_FALLBACK_ASSETS: Tuple[str, ...] = ("BTC", "ETH", "SOL", "XRP", "HYPE")
+
+
+def _extract_harvester_live_spot_by_asset(
+    harvester: Any,
+    now_ts: Optional[float] = None,
+    *,
+    max_age_sec: float = 300.0,
+) -> Dict[str, float]:
+    """
+    PCL-131: Zero-network, read-only extraction of canonical `{TICKER: spot_usd}` from
+    `harvester._spot_cache` (preferring fresher timestamps and skipping stale, future-skewed,
+    boolean, non-positive, or non-finite values). Falls back to `harvester.spot_by_asset` and,
+    only when in-memory caches are completely empty, fresh local `PM_FAST_TICK_DIR` JSON ticks.
+    Never raises.
+    """
+    out: Dict[str, float] = {}
+    best_meta: Dict[str, Tuple[float, bool]] = {}
+    if harvester is None:
+        return out
+    try:
+        now_f = float(time.time() if now_ts is None else now_ts)
+    except (TypeError, ValueError):
+        return out
+    if not math.isfinite(now_f):
+        return out
+    max_age = max(1.0, float(max_age_sec))
+    saw_syms: set[str] = set()
+
+    def _ingest_mapping(src_map: Any) -> None:
+        if not isinstance(src_map, Mapping):
+            return
+        try:
+            items = list(src_map.items())
+        except Exception:
+            return
+        for raw_k, raw_v in items:
+            tk = _normalize_spot_asset_ticker(raw_k)
+            if not tk:
+                continue
+            saw_syms.add(tk)
+            ts_val = 0.0
+            if isinstance(raw_v, (tuple, list)) and len(raw_v) >= 2:
+                px = _parse_positive_finite_spot(raw_v[0])
+                raw_ts = raw_v[1]
+                if raw_ts is None or isinstance(raw_ts, bool):
+                    continue
+                try:
+                    ts_val = float(raw_ts)
+                except (TypeError, ValueError):
+                    continue
+                if not math.isfinite(ts_val) or ts_val <= 0.0:
+                    continue
+                age = now_f - ts_val
+                if age > max_age or age < -60.0:
+                    continue
+            else:
+                px = _parse_positive_finite_spot(raw_v)
+                ts_val = -1.0
+            if px <= 0.0:
+                continue
+            is_exact = str(raw_k).strip().upper() == tk
+            prev = best_meta.get(tk)
+            if prev is None or (ts_val, is_exact) > prev:
+                best_meta[tk] = (ts_val, is_exact)
+                out[tk] = px
+
+    try:
+        _ingest_mapping(getattr(harvester, "_spot_cache", None))
+        _ingest_mapping(getattr(harvester, "spot_by_asset", None))
+        shm_dir = str(os.environ.get("PM_FAST_TICK_DIR") or "/dev/shm").strip()
+        if shm_dir and os.path.isdir(shm_dir):
+            for sym in _SHM_SPOT_FALLBACK_ASSETS:
+                if sym in saw_syms:
+                    continue
+                fpath = os.path.join(shm_dir, f"pm_fast_tick_{sym}.json")
+                if not os.path.isfile(fpath):
+                    continue
+                try:
+                    with open(fpath, "r", encoding="utf-8") as fh:
+                        payload = json.load(fh)
+                except Exception:
+                    continue
+                if not isinstance(payload, Mapping):
+                    continue
+                px = _parse_positive_finite_spot(payload.get("spot"))
+                if px <= 0.0:
+                    continue
+                raw_ts = payload.get("spot_ts")
+                if raw_ts is None or isinstance(raw_ts, bool):
+                    continue
+                try:
+                    ts_val = float(raw_ts)
+                except (TypeError, ValueError):
+                    continue
+                if not math.isfinite(ts_val) or ts_val <= 0.0:
+                    continue
+                age = now_f - ts_val
+                if age > max_age or age < -60.0:
+                    continue
+                out[sym] = px
+    except Exception:
+        return dict(out)
+    return out
+
+
+def _resolve_range_spot_value(
+    rec: Mapping[str, Any],
+    ast_ticker: str,
+    spot_by_asset: Optional[Mapping[str, Any]],
+    *,
+    allow_record_fallback: bool = True,
+) -> float:
+    if ast_ticker and isinstance(spot_by_asset, Mapping):
+        direct = _parse_positive_finite_spot(spot_by_asset.get(ast_ticker))
+        if direct > 0.0:
+            return direct
+        norm_map = _normalize_spot_map(spot_by_asset)
+        live_px = norm_map.get(ast_ticker, 0.0)
+        if live_px > 0.0:
+            return live_px
+    if allow_record_fallback:
+        for sk in ("spot", "underlying_spot", "ref_spot"):
+            rv = _parse_positive_finite_spot(rec.get(sk))
+            if rv > 0.0:
+                return rv
+    return 0.0
+
+
+def _classify_range_delta_direction(strike_lo: float, strike_hi: float, spot_v: float, raw_side: str) -> str:
+    """
+    PCL-131: Reclassifies one-sided range buckets by spot location relative to `[strike_lo, strike_hi]`:
+      - `spot_v >= strike_hi - 0.25 * width` -> `_flip_macro_dir_for_side("DOWN", raw_side)` (`NO -> UP`, `YES -> DOWN`)
+      - `spot_v <= strike_lo + 0.25 * width` -> `_flip_macro_dir_for_side("UP", raw_side)` (`YES -> UP`, `NO -> DOWN`)
+      - inner 50% deadband (or invalid inputs) -> `"RANGE"`
+    """
+    if raw_side not in {"YES", "NO"} or not (math.isfinite(spot_v) and spot_v > 0.0 and strike_hi > strike_lo > 0.0):
+        return "RANGE"
+    width = strike_hi - strike_lo
+    if spot_v >= (strike_hi - 0.25 * width):
+        return _flip_macro_dir_for_side("DOWN", raw_side)
+    if spot_v <= (strike_lo + 0.25 * width):
+        return _flip_macro_dir_for_side("UP", raw_side)
+    return "RANGE"
+
+
+def _extract_beta_asset_ticker(rec: Mapping[str, Any], all_txt_u: str) -> str:
+    for ak in ("barrier_asset", "asset"):
+        av = str(rec.get(ak) or "").strip().upper()
+        if av in {"XAU_FUT", "XAU_SPOT"}:
+            av = "XAU"
+        elif av in {"XAG_FUT", "XAG_SPOT"}:
+            av = "XAG"
+        if av and av not in {"UNKNOWN", "CRYPTO", "B2", "NONE", "EQUITY", "METAL", "COMMODITY"}:
+            return av
+    m_tok = _NON_R0_ASSET_TOKEN_RE.search(all_txt_u)
+    if m_tok:
+        return m_tok.group(1)
+    for nm, tk in _NON_R0_NAME_TO_TICKER.items():
+        if nm in all_txt_u:
+            return tk
+    return ""
+
+
 def resolve_non_r0_macro_factor_direction(
     item: Optional[Mapping[str, Any]],
     *,
     fallback_id: str = "",
+    spot_by_asset: Optional[Mapping[str, Any]] = None,
 ) -> Tuple[str, str]:
     """
     Canonical `(macro_factor, direction)` attribution across ALL non-R0 sleeves (`SP2`, `B2`,
     `BARBELL_*`, `DIR_*`, `LP_2A`, `DOMAIN_B`, `S2_*`).
-    Normalizes directional sign (`NO` on an `UP` question -> `DOWN`; `NO` on a `DOWN` question -> `UP`)
-    and returns `"UNKNOWN"` on unparseable direction so callers fail closed against BOTH directions.
+    Normalizes directional sign (`NO` on an `UP` question -> `DOWN`; `NO` on a `DOWN` question -> `UP`),
+    reclassifies one-sided beta range markets by spot-relative delta when positive spot and range strikes
+    are available (`PCL-131`), and returns `"UNKNOWN"` on unparseable direction so callers fail closed
+    against BOTH directions.
     """
     rec = item if isinstance(item, Mapping) else {}
     exp_mf = str(rec.get("macro_factor") or "").strip().upper()
     exp_md = str(rec.get("macro_direction") or "").strip().upper()
-    if exp_mf and exp_md and exp_mf != "UNKNOWN" and exp_md != "UNKNOWN":
+    _exp_is_reclassifiable_range = bool(
+        exp_mf
+        and exp_mf != "UNKNOWN"
+        and (
+            exp_md == "RANGE"
+            or (bool(rec.get("is_range_contract")) and exp_md in {"UP", "DOWN"} and isinstance(spot_by_asset, Mapping))
+        )
+    )
+    if exp_mf and exp_md and exp_mf != "UNKNOWN" and exp_md != "UNKNOWN" and not _exp_is_reclassifiable_range:
         return exp_mf, exp_md
 
     sl_u = str(rec.get("live_sleeve") or rec.get("sleeve") or rec.get("sleeve_source") or "").strip().upper()
@@ -3479,6 +3877,23 @@ def resolve_non_r0_macro_factor_direction(
             raw_side = "NO"
         else:
             raw_side = ""
+
+    if _exp_is_reclassifiable_range:
+        _exp_ast = _normalize_spot_asset_ticker(_extract_beta_asset_ticker(rec, all_txt_u))
+        _exp_lo, _exp_hi = _extract_range_strikes_from_record(rec, q_txt)
+        _exp_spot = (
+            _resolve_range_spot_value(
+                rec,
+                _exp_ast,
+                spot_by_asset,
+                allow_record_fallback=(exp_md == "RANGE"),
+            )
+            if _exp_ast
+            else 0.0
+        )
+        if _exp_ast and raw_side in {"YES", "NO"} and _exp_spot > 0.0 and _exp_hi > _exp_lo > 0.0:
+            return exp_mf, _classify_range_delta_direction(_exp_lo, _exp_hi, _exp_spot, raw_side)
+        return exp_mf, exp_md
 
     # 0. Pure-R0 Graduated Shadow Tournament Boxes & Deterministic Clinch Locks (`PCL-077`)
     if tr_u in R0_TOURNAMENT_TRACK_SET or sl_u in R0_TOURNAMENT_LIVE_SLEEVES or rec.get("is_r0") is True:
@@ -3668,25 +4083,7 @@ def resolve_non_r0_macro_factor_direction(
         return "RATES_MACRO", "UNKNOWN"
 
     # 4. Crypto / Metal / Equity Beta
-    ast = ""
-    for ak in ("barrier_asset", "asset"):
-        av = str(rec.get(ak) or "").strip().upper()
-        if av in {"XAU_FUT", "XAU_SPOT"}:
-            av = "XAU"
-        elif av in {"XAG_FUT", "XAG_SPOT"}:
-            av = "XAG"
-        if av and av not in {"UNKNOWN", "CRYPTO", "B2", "NONE", "EQUITY", "METAL", "COMMODITY"}:
-            ast = av
-            break
-    if not ast:
-        m_tok = _NON_R0_ASSET_TOKEN_RE.search(all_txt_u)
-        if m_tok:
-            ast = m_tok.group(1)
-    if not ast:
-        for nm, tk in _NON_R0_NAME_TO_TICKER.items():
-            if nm in all_txt_u:
-                ast = tk
-                break
+    ast = _extract_beta_asset_ticker(rec, all_txt_u)
     if ast or fk_u.startswith(("CRYPTO", "CRYPTO_IV", "BARRIER", "BAR_SURF:", "IV:", "DERIBIT")) or cl_u.startswith(("CRYPTO", "CRYPTO_IV", "BAR_SURF:", "DERIBIT")):
         if ast in _NON_R0_EQUITY_EXTRA:
             factor = "EQUITY_BETA"
@@ -3703,12 +4100,11 @@ def resolve_non_r0_macro_factor_direction(
             if _cand_dir in {"UP", "DOWN", "HIGH", "LOW", "ABOVE", "BELOW", "RANGE", "BETWEEN"}:
                 _raw_bdir = _cand_dir
         _raw_bdir_u = str(_raw_bdir or "").strip().upper()
-        _strike_lo_v = _sf(rec.get("strike", rec.get("strike_lo", rec.get("strike_low"))), 0.0)
-        _strike_hi_v = _sf(rec.get("strike_hi", rec.get("strike_high")), 0.0)
+        _strike_lo_v, _strike_hi_v = _extract_range_strikes_from_record(rec, q_txt)
         _has_range_strikes = bool(_strike_hi_v > _strike_lo_v > 0.0)
         _has_between_q = bool(
             re.search(r"\bBETWEEN\b.*\bAND\b", q_txt.upper())
-            or re.search(r"\$[\d,]+(?:\.\d+)?\s*(?:-|–|—|\bTO\b)\s*\$[\d,]+(?:\.\d+)?", q_txt.upper())
+            or re.search(r"\$[\d,]+(?:\.\d+)?\s*[KM]?\s*(?:-|–|—|\bTO\b)\s*\$?[\d,]+(?:\.\d+)?\s*[KM]?", q_txt.upper())
         )
         q_dir = _normalize_b2_barrier_direction(_raw_bdir)
         if not q_dir and not _has_range_strikes and not _has_between_q and q_txt.strip():
@@ -3742,7 +4138,12 @@ def resolve_non_r0_macro_factor_direction(
             or (not q_dir and _has_between_q)
         )
         if _is_range_mkt and _raw_bdir_u not in {"UP", "DOWN", "HIGH", "LOW", "ABOVE", "BELOW"}:
-            norm_d = "RANGE"
+            _ast_spot = _normalize_spot_asset_ticker(ast)
+            _spot_v = _resolve_range_spot_value(rec, _ast_spot, spot_by_asset)
+            if raw_side in {"YES", "NO"} and _spot_v > 0.0 and _strike_hi_v > _strike_lo_v > 0.0:
+                norm_d = _classify_range_delta_direction(_strike_lo_v, _strike_hi_v, _spot_v, raw_side)
+            else:
+                norm_d = "RANGE"
         elif q_dir and raw_side in {"YES", "NO"}:
             norm_d = _flip_macro_dir_for_side(q_dir, raw_side)
         elif exp_md in {"UP", "BULL"}:
@@ -4033,15 +4434,35 @@ def normalize_sports_scenario_wall_factor_direction(
     return norm_mf, f"AGAINST:{cy}"
 
 
+def _is_delta_neutral_pair_leg(rec: Optional[Mapping[str, Any]]) -> bool:
+    """Returns True for M3 delta-neutral smile pair legs (`delta_neutral_pair=True` or non-empty `pair_group_id`)."""
+    if not isinstance(rec, Mapping):
+        return False
+    return bool(rec.get("delta_neutral_pair")) or bool(str(rec.get("pair_group_id") or "").strip())
+
+
+def _directional_beta_weight(rec: Optional[Mapping[str, Any]]) -> float:
+    """Exempts paired delta-neutral legs from 1.0x single-direction beta caps, counting residual `|net_delta_ratio|`."""
+    if not _is_delta_neutral_pair_leg(rec):
+        return 1.0
+    return abs(_sf(rec.get("net_delta_ratio"), 0.0))
+
+
 def _build_scenario_wall_portfolio_snapshot(
     harvester: Any,
     rb_cfg: Optional[Mapping[str, Any]],
     *,
     now_ts: Optional[float] = None,
+    spot_by_asset: Optional[Mapping[str, Any]] = None,
 ) -> Optional[Dict[str, Any]]:
     """Pre-computes open non-R0 portfolio exposure snapshot once per orchestrator step."""
     cfg = rb_cfg if isinstance(rb_cfg, Mapping) else {}
     now_f = float(time.time() if now_ts is None else now_ts)
+    snap_spots: Dict[str, float] = (
+        _normalize_spot_map(spot_by_asset)
+        if spot_by_asset is not None
+        else _extract_harvester_live_spot_by_asset(harvester, now_ts=now_f)
+    )
 
     nav_usd = max(
         _sf(getattr(harvester, "reconciled_nav_usd", None), 0.0),
@@ -4065,9 +4486,14 @@ def _build_scenario_wall_portfolio_snapshot(
     tot_cap = _resolve_cap("non_r0_max_total_open_exposure_usd", "non_r0_max_total_open_exposure_nav_pct")
     mf_cap = _resolve_cap("non_r0_max_per_macro_factor_usd", "non_r0_max_per_macro_factor_nav_pct")
     range_fd_cap = _resolve_cap("non_r0_max_per_factor_range_usd", "non_r0_max_per_factor_range_nav_pct")
+    net_delta_crypto_cap = _resolve_cap("barbell_net_delta_crypto_cap_usd", "")
+    if fd_cap <= 0.0 and (
+        "non_r0_max_per_factor_direction_usd" in cfg or "non_r0_max_per_factor_direction_nav_pct" in cfg
+    ):
+        net_delta_crypto_cap = 0.0
     if range_fd_cap <= 0.0 and fd_cap > 0.0:
         range_fd_cap = round(0.50 * fd_cap, 2)
-    if fd_cap <= 0.0 and tot_cap <= 0.0 and mf_cap <= 0.0:
+    if fd_cap <= 0.0 and tot_cap <= 0.0 and mf_cap <= 0.0 and net_delta_crypto_cap <= 0.0:
         return None
 
     deferred_prepost: List[Tuple[Optional[Mapping[str, Any]], float, str]] = []
@@ -4089,7 +4515,7 @@ def _build_scenario_wall_portfolio_snapshot(
         if u <= 1e-9:
             return
         tot_open += u * float(tot_weight)
-        mf, md = resolve_non_r0_macro_factor_direction(rec_m, fallback_id=fid)
+        mf, md = resolve_non_r0_macro_factor_direction(rec_m, fallback_id=fid, spot_by_asset=snap_spots)
         raw_entries.append((rec_m, u, mf, md))
 
     seen_pos_ids: set[str] = set()
@@ -4209,17 +4635,20 @@ def _build_scenario_wall_portfolio_snapshot(
             _rec_e, _bmf_e, _bmd_e, sports_team_ctxs.get(_cmf_e)
         )
         by_factor[mf_n] = by_factor.get(mf_n, 0.0) + _u_e
+        _dir_u = _u_e * _directional_beta_weight(_rec_e)
         if md_n == "UNKNOWN":
-            unknown_by_factor[mf_n] = unknown_by_factor.get(mf_n, 0.0) + _u_e
+            unknown_by_factor[mf_n] = unknown_by_factor.get(mf_n, 0.0) + _dir_u
         else:
-            by_fd[(mf_n, md_n)] = by_fd.get((mf_n, md_n), 0.0) + _u_e
+            by_fd[(mf_n, md_n)] = by_fd.get((mf_n, md_n), 0.0) + _dir_u
 
     return {
         "rb_cfg": cfg,
+        "spot_by_asset": snap_spots,
         "fd_cap": fd_cap,
         "tot_cap": tot_cap,
         "mf_cap": mf_cap,
         "range_fd_cap": range_fd_cap,
+        "net_delta_crypto_cap": net_delta_crypto_cap,
         "range_mf_mult": max(1.0, _sf(cfg.get("non_r0_range_macro_factor_mult"), 2.0)),
         "tot_open": tot_open,
         "raw_entries": raw_entries,
@@ -4263,9 +4692,12 @@ def _compute_scenario_wall_state_from_portfolio(
     tot_cap = float(snapshot["tot_cap"])
     mf_cap = float(snapshot["mf_cap"])
     range_fd_cap = float(snapshot["range_fd_cap"])
+    net_delta_crypto_cap = float(snapshot.get("net_delta_crypto_cap") or 0.0)
     tot_open = float(snapshot["tot_open"])
+    _raw_snap_spots = snapshot.get("spot_by_asset")
+    _snap_spots = _raw_snap_spots if isinstance(_raw_snap_spots, Mapping) else None
 
-    cand_base_mf, cand_base_md = resolve_non_r0_macro_factor_direction(cand)
+    cand_base_mf, cand_base_md = resolve_non_r0_macro_factor_direction(cand, spot_by_asset=_snap_spots)
     _cand_cmf = _canonical_sports_macro_factor(cand_base_mf)
     _mt_c: Tuple[str, ...] = ()
     if _cand_cmf.startswith("SPORTS:"):
@@ -4275,10 +4707,17 @@ def _compute_scenario_wall_state_from_portfolio(
     existing_sets = snapshot["sports_raw_team_sets"]
     cand_adds_teams = bool(_mt_c and not (frozenset(_mt_c) <= existing_sets.get(_cand_cmf, frozenset())))
 
+    crypto_up_usd = 0.0
+    crypto_dn_usd = 0.0
+    crypto_unk_usd = 0.0
+
     if not deferred_pp:
         by_fd = snapshot["by_fd"]
         by_factor = snapshot["by_factor"]
         unknown_by_factor = snapshot["unknown_by_factor"]
+        crypto_up_usd = by_fd.get(("CRYPTO_BETA", "UP"), 0.0)
+        crypto_dn_usd = by_fd.get(("CRYPTO_BETA", "DOWN"), 0.0)
+        crypto_unk_usd = unknown_by_factor.get("CRYPTO_BETA", 0.0)
         if cand_adds_teams:
             ext_teams = list(snapshot["sports_raw_teams"].get(_cand_cmf, ()))
             ext_teams.extend(_mt_c)
@@ -4291,10 +4730,11 @@ def _compute_scenario_wall_state_from_portfolio(
                 mf_n, md_n = normalize_sports_scenario_wall_factor_direction(_rec_e, _bmf_e, _bmd_e, cand_ctx)
                 if mf_n == cand_base_mf or mf_n == _cand_cmf:
                     local_mf_sum += _u_e
+                    _dir_u = _u_e * _directional_beta_weight(_rec_e)
                     if md_n == "UNKNOWN":
-                        local_unk_sum += _u_e
+                        local_unk_sum += _dir_u
                     else:
-                        local_fd[(mf_n, md_n)] = local_fd.get((mf_n, md_n), 0.0) + _u_e
+                        local_fd[(mf_n, md_n)] = local_fd.get((mf_n, md_n), 0.0) + _dir_u
             cand_mf, cand_md = normalize_sports_scenario_wall_factor_direction(cand, cand_base_mf, cand_base_md, cand_ctx)
             # Check if candidate normalized to same canonical sports factor
             _unk_u = local_unk_sum if cand_mf == _cand_cmf else unknown_by_factor.get(cand_mf, 0.0)
@@ -4338,7 +4778,7 @@ def _compute_scenario_wall_state_from_portfolio(
         for pp_meta_m, u_dp, pp_id_s in deferred_pp:
             if _is_non_r0_scenario_wall_sleeve(sl_eff, pp_meta_m, rb_cfg=_snap_cfg):
                 tot_open += u_dp
-                mf_dp, md_dp = resolve_non_r0_macro_factor_direction(pp_meta_m, fallback_id=pp_id_s)
+                mf_dp, md_dp = resolve_non_r0_macro_factor_direction(pp_meta_m, fallback_id=pp_id_s, spot_by_asset=_snap_spots)
                 raw_all.append((pp_meta_m, u_dp, mf_dp, md_dp))
                 _cmf_dp = _canonical_sports_macro_factor(mf_dp)
                 if _cmf_dp.startswith("SPORTS:") and isinstance(pp_meta_m, Mapping):
@@ -4355,10 +4795,14 @@ def _compute_scenario_wall_state_from_portfolio(
             _cmf_e = _canonical_sports_macro_factor(_bmf_e)
             mf_n, md_n = normalize_sports_scenario_wall_factor_direction(_rec_e, _bmf_e, _bmd_e, st_ctxs.get(_cmf_e))
             by_factor_mut[mf_n] = by_factor_mut.get(mf_n, 0.0) + _u_e
+            _dir_u = _u_e * _directional_beta_weight(_rec_e)
             if md_n == "UNKNOWN":
-                unk_mut[mf_n] = unk_mut.get(mf_n, 0.0) + _u_e
+                unk_mut[mf_n] = unk_mut.get(mf_n, 0.0) + _dir_u
             else:
-                by_fd_mut[(mf_n, md_n)] = by_fd_mut.get((mf_n, md_n), 0.0) + _u_e
+                by_fd_mut[(mf_n, md_n)] = by_fd_mut.get((mf_n, md_n), 0.0) + _dir_u
+        crypto_up_usd = by_fd_mut.get(("CRYPTO_BETA", "UP"), 0.0)
+        crypto_dn_usd = by_fd_mut.get(("CRYPTO_BETA", "DOWN"), 0.0)
+        crypto_unk_usd = unk_mut.get("CRYPTO_BETA", 0.0)
         cand_mf, cand_md = normalize_sports_scenario_wall_factor_direction(cand, cand_base_mf, cand_base_md, st_ctxs.get(_cand_cmf))
         _unk_u = unk_mut.get(cand_mf, 0.0)
         if cand_md == "UNKNOWN":
@@ -4375,13 +4819,24 @@ def _compute_scenario_wall_state_from_portfolio(
     eff_mf_cap = mf_cap
     if eff_mf_cap <= 0.0 and fd_cap > 0.0 and (cand_md == "RANGE" or has_range):
         eff_mf_cap = round(float(snapshot["range_mf_mult"]) * fd_cap, 2)
+    cand_dir_mult = _directional_beta_weight(cand)
+    eff_net_delta_cap = (
+        (min(net_delta_crypto_cap, fd_cap) if fd_cap > 0.0 else net_delta_crypto_cap)
+        if (cand_mf == "CRYPTO_BETA" and cand_md != "RANGE" and net_delta_crypto_cap > 0.0)
+        else 0.0
+    )
     return {
         "cand_mf": cand_mf,
         "cand_md": cand_md,
+        "cand_dir_mult": cand_dir_mult,
         "fd_cap": eff_fd_cap,
         "base_fd_cap": fd_cap,
         "range_fd_cap": range_fd_cap,
         "cur_fd": cur_fd,
+        "net_delta_cap": eff_net_delta_cap,
+        "crypto_up_usd": crypto_up_usd,
+        "crypto_dn_usd": crypto_dn_usd,
+        "crypto_unk_usd": crypto_unk_usd,
         "mf_cap": eff_mf_cap,
         "cur_mf": cur_mf,
         "tot_cap": tot_cap,
@@ -4398,6 +4853,7 @@ def _compute_pretrade_scenario_wall_state(
     barrier_asset: str = "",
     barrier_direction: str = "",
     now_ts: Optional[float] = None,
+    spot_by_asset: Optional[Mapping[str, Any]] = None,
 ) -> Optional[Dict[str, Any]]:
     """Shared Pre-Trade Correlated Scenario Wall state & headroom calculator (single source of truth)."""
     cand = candidate_box if isinstance(candidate_box, Mapping) else {}
@@ -4406,7 +4862,7 @@ def _compute_pretrade_scenario_wall_state(
     ).strip().upper()
     if not _is_non_r0_scenario_wall_sleeve(sl_eff, cand, rb_cfg=rb_cfg):
         return None
-    snap = _build_scenario_wall_portfolio_snapshot(harvester, rb_cfg, now_ts=now_ts)
+    snap = _build_scenario_wall_portfolio_snapshot(harvester, rb_cfg, now_ts=now_ts, spot_by_asset=spot_by_asset)
     if snap is None:
         return None
     return _compute_scenario_wall_state_from_portfolio(
@@ -4422,8 +4878,24 @@ def _scenario_wall_headroom_from_state(st: Optional[Mapping[str, Any]]) -> Optio
     if st is None:
         return None
     caps: List[float] = []
-    if st["fd_cap"] > 0.0:
-        caps.append(max(0.0, float(st["fd_cap"]) - float(st["cur_fd"])))
+    cand_mf = str(st.get("cand_mf") or "")
+    cand_md = str(st.get("cand_md") or "")
+    cand_dir_mult = max(0.0, float(st.get("cand_dir_mult", 1.0)))
+    net_delta_cap = float(st.get("net_delta_cap") or 0.0)
+    if cand_mf == "CRYPTO_BETA" and cand_md != "RANGE" and net_delta_cap > 0.0:
+        if cand_dir_mult > 1e-9:
+            up_u = float(st.get("crypto_up_usd") or 0.0)
+            dn_u = float(st.get("crypto_dn_usd") or 0.0)
+            unk_u = float(st.get("crypto_unk_usd") or 0.0)
+            if cand_md == "UP":
+                rem_nd = net_delta_cap + dn_u - up_u - unk_u
+            elif cand_md == "DOWN":
+                rem_nd = net_delta_cap + up_u - dn_u - unk_u
+            else:
+                rem_nd = net_delta_cap - unk_u - abs(up_u - dn_u)
+            caps.append(max(0.0, rem_nd / cand_dir_mult))
+    elif st["fd_cap"] > 0.0 and cand_dir_mult > 1e-9:
+        caps.append(max(0.0, (float(st["fd_cap"]) - float(st["cur_fd"])) / cand_dir_mult))
     if st["mf_cap"] > 0.0:
         caps.append(max(0.0, float(st["mf_cap"]) - float(st["cur_mf"])))
     if st["tot_cap"] > 0.0:
@@ -4448,12 +4920,30 @@ def _evaluate_scenario_wall_from_state(
     tot_open = float(st["tot_open"])
     cand_mf = str(st["cand_mf"])
     cand_md = str(st["cand_md"])
+    cand_dir_mult = max(0.0, float(st.get("cand_dir_mult", 1.0)))
+    add_dir_u = add_u * cand_dir_mult
     fd_cap = float(st["fd_cap"])
+    net_delta_cap = float(st.get("net_delta_cap") or 0.0)
     mf_cap = float(st["mf_cap"])
     tot_cap = float(st["tot_cap"])
 
-    if fd_cap > 0.0 and (add_u > 0.0 or tot_open > 0.0):
-        proj_fd = float(st["cur_fd"]) + add_u
+    if cand_dir_mult > 1e-9 and cand_mf == "CRYPTO_BETA" and cand_md != "RANGE" and net_delta_cap > 0.0 and (add_dir_u > 0.0 or tot_open > 0.0):
+        up_u = float(st.get("crypto_up_usd") or 0.0)
+        dn_u = float(st.get("crypto_dn_usd") or 0.0)
+        unk_u = float(st.get("crypto_unk_usd") or 0.0)
+        if cand_md == "UP":
+            proj_net = (up_u + unk_u + add_dir_u) - dn_u
+        elif cand_md == "DOWN":
+            proj_net = (dn_u + unk_u + add_dir_u) - up_u
+        else:
+            proj_net = max(
+                (up_u + unk_u + add_dir_u) - dn_u,
+                (dn_u + unk_u + add_dir_u) - up_u,
+            )
+        if proj_net > net_delta_cap + 1e-9:
+            return f"SCENARIO_WALL_CRYPTO_NET_DELTA_CAP:{cand_mf}:{cand_md}:net={proj_net:.2f}/cap={net_delta_cap:.2f}"
+    elif cand_dir_mult > 1e-9 and fd_cap > 0.0 and (add_dir_u > 0.0 or tot_open > 0.0):
+        proj_fd = float(st["cur_fd"]) + add_dir_u
         if proj_fd > fd_cap + 1e-9:
             return f"SCENARIO_WALL_FACTOR_DIRECTION_CAP:{cand_mf}:{cand_md}:proj={proj_fd:.2f}/cap={fd_cap:.2f}"
 
@@ -4479,6 +4969,7 @@ def compute_pretrade_scenario_wall_headroom_usd(
     barrier_asset: str = "",
     barrier_direction: str = "",
     now_ts: Optional[float] = None,
+    spot_by_asset: Optional[Mapping[str, Any]] = None,
 ) -> Optional[float]:
     """
     Returns exact remaining legal USD headroom under the Pre-Trade Correlated Scenario Wall
@@ -4493,6 +4984,7 @@ def compute_pretrade_scenario_wall_headroom_usd(
         barrier_asset=barrier_asset,
         barrier_direction=barrier_direction,
         now_ts=now_ts,
+        spot_by_asset=spot_by_asset,
     )
     return _scenario_wall_headroom_from_state(st)
 
@@ -4507,6 +4999,7 @@ def evaluate_pretrade_correlated_scenario_wall(
     barrier_asset: str = "",
     barrier_direction: str = "",
     now_ts: Optional[float] = None,
+    spot_by_asset: Optional[Mapping[str, Any]] = None,
 ) -> Optional[str]:
     """
     R2 Pre-Trade Correlated Scenario Wall across ALL non-R0 sleeves combined (`SP2`, `B2`,
@@ -4524,6 +5017,7 @@ def evaluate_pretrade_correlated_scenario_wall(
         barrier_asset=barrier_asset,
         barrier_direction=barrier_direction,
         now_ts=now_ts,
+        spot_by_asset=spot_by_asset,
     )
     return _evaluate_scenario_wall_from_state(st, candidate_notional_usd=candidate_notional_usd)
 
@@ -5101,6 +5595,39 @@ def _resolve_d1_probation_record_sleeve(rec: Mapping[str, Any]) -> str:
     return ""
 
 
+def is_minor_d1_full_inline_unwind_scratch(
+    rec: Mapping[str, Any],
+    *,
+    max_scratch_usd: float = 0.50,
+) -> bool:
+    """
+    Returns True strictly for a 100%-flattened inline leg-1 scratch unwind (`_LEG_INLINE_UNWIND`
+    with `filled_exit_shares >= entry_shares - 0.05`, `remaining_shares <= 0.05`, and
+    `0 < -net_pnl_usd <= max_scratch_usd`). Unhedged residual losses (`LEG_RESID`) or larger
+    slippage events never qualify. Dollar drawdown still counts toward probation net-loss caps.
+    """
+    if not isinstance(rec, Mapping) or max_scratch_usd <= 0.0:
+        return False
+    tid_u = str(rec.get("trade_id") or rec.get("market_id") or rec.get("box_id") or "").strip().upper()
+    cr_u = str(rec.get("close_reason") or "").strip().upper()
+    if "LEG_RESID" in tid_u or "LEG_RESID" in cr_u:
+        return False
+    if "INLINE_UNWIND" not in tid_u and "INLINE_UNWIND" not in cr_u and "INLINE_LEGGED_OUT_UNWIND" not in cr_u:
+        return False
+    ent_sh = _sf(rec.get("entry_shares", rec.get("gross_entry_shares", rec.get("shares"))), 0.0)
+    exit_sh = _sf(rec.get("filled_exit_shares", rec.get("unwound_shares")), 0.0)
+    has_rem = "remaining_shares" in rec and rec.get("remaining_shares") is not None
+    rem_sh = _sf(rec.get("remaining_shares"), 0.0) if has_rem else (max(0.0, ent_sh - exit_sh) if ent_sh > 0.0 else 999.0)
+    if rem_sh > 0.05:
+        return False
+    if ent_sh > 0.0 and exit_sh > 0.0 and exit_sh < (ent_sh - 0.05):
+        return False
+    if ent_sh <= 0.0 and not has_rem:
+        return False
+    pnl = _sf(rec.get("net_pnl_usd"), 0.0)
+    return bool(-float(max_scratch_usd) - 1e-9 <= pnl < -1e-6)
+
+
 def evaluate_d1_live_probation_status(
     harvester: Any,
     rb_cfg: Optional[Mapping[str, Any]],
@@ -5125,6 +5652,7 @@ def evaluate_d1_live_probation_status(
     max_losses = max(1, int(_sf(cfg.get("d1_probation_max_post_reset_losses"), 2.0)))
     max_post_dd = max(0.01, float(_sf(cfg.get("d1_probation_max_post_reset_net_loss_usd"), 4.0)))
     max_daily_dd = max(0.01, float(_sf(cfg.get("d1_probation_max_daily_net_loss_usd"), 3.5)))
+    scratch_exempt_usd = max(0.0, min(1.0, float(_sf(cfg.get("d1_inline_scratch_strike_exempt_usd"), 0.50))))
 
     rst_map = _resolve_live_sleeve_reset_map(harvester, cfg)
     d1_base_rst = _sf(rst_map.get("D1_SAME_ORACLE_DOMINANCE_BOX"), 0.0)
@@ -5132,7 +5660,13 @@ def evaluate_d1_live_probation_status(
     post_reset_closed = 0
     post_reset_wins = 0
     post_reset_losses = 0
+    post_reset_hard_losses = 0
     post_reset_net_pnl = 0.0
+    post_reset_hard_net_pnl = 0.0
+    post_reset_losses_by_asset: Dict[str, int] = {}
+    post_reset_hard_losses_by_asset: Dict[str, int] = {}
+    post_reset_net_pnl_by_asset: Dict[str, float] = {}
+    post_reset_hard_net_pnl_by_asset: Dict[str, float] = {}
     daily_closed = 0
     daily_wins = 0
     daily_losses = 0
@@ -5172,11 +5706,23 @@ def evaluate_d1_live_probation_status(
                 continue
 
             is_loss = (pnl < -1e-6) or (cp.get("won") is False)
+            is_minor_inline_scratch = is_loss and is_minor_d1_full_inline_unwind_scratch(
+                cp, max_scratch_usd=scratch_exempt_usd
+            )
             is_win = (not is_loss) and ((pnl > 1e-6) or (cp.get("won") is True))
+            cp_ast = str(cp.get("asset") or "").strip().upper()
             post_reset_closed += 1
             post_reset_net_pnl += pnl
+            post_reset_net_pnl_by_asset[cp_ast] = post_reset_net_pnl_by_asset.get(cp_ast, 0.0) + pnl
+            if not is_minor_inline_scratch:
+                post_reset_hard_net_pnl += pnl
+                post_reset_hard_net_pnl_by_asset[cp_ast] = post_reset_hard_net_pnl_by_asset.get(cp_ast, 0.0) + pnl
             if is_loss:
                 post_reset_losses += 1
+                post_reset_losses_by_asset[cp_ast] = post_reset_losses_by_asset.get(cp_ast, 0) + 1
+                if not is_minor_inline_scratch:
+                    post_reset_hard_losses += 1
+                    post_reset_hard_losses_by_asset[cp_ast] = post_reset_hard_losses_by_asset.get(cp_ast, 0) + 1
             elif is_win:
                 post_reset_wins += 1
 
@@ -5196,7 +5742,9 @@ def evaluate_d1_live_probation_status(
                 post_reset_closed = max(0, int(st_c or 0))
                 post_reset_wins = max(0, int(st_w or 0))
                 post_reset_losses = max(0, int(st_l or 0))
+                post_reset_hard_losses = post_reset_losses
                 post_reset_net_pnl = float(st_pnl or 0.0)
+                post_reset_hard_net_pnl = post_reset_net_pnl
             except Exception:
                 pass
 
@@ -5205,11 +5753,11 @@ def evaluate_d1_live_probation_status(
     if enabled:
         post_dd = max(0.0, -post_reset_net_pnl)
         daily_dd = max(0.0, -daily_net_pnl)
-        if post_reset_losses >= max_losses:
+        if post_reset_hard_losses >= max_losses:
             trip_kind = "POST_RESET_LOSS_COUNT"
             reason = (
                 f"D1_PROBATION_BREAKER_TRIPPED:POST_RESET_LOSS_COUNT:"
-                f"losses={post_reset_losses}/{max_losses}:net={post_reset_net_pnl:+.2f}:rst={int(d1_base_rst)}"
+                f"losses={post_reset_hard_losses}/{max_losses}:net={post_reset_net_pnl:+.2f}:rst={int(d1_base_rst)}"
             )
         elif post_dd >= max_post_dd - 1e-9:
             trip_kind = "POST_RESET_NET_LOSS"
@@ -5234,7 +5782,13 @@ def evaluate_d1_live_probation_status(
         "post_reset_closed": post_reset_closed,
         "post_reset_wins": post_reset_wins,
         "post_reset_losses": post_reset_losses,
+        "post_reset_hard_losses": post_reset_hard_losses,
         "post_reset_net_pnl_usd": round(post_reset_net_pnl, 4),
+        "post_reset_hard_net_pnl_usd": round(post_reset_hard_net_pnl, 4),
+        "post_reset_losses_by_asset": post_reset_losses_by_asset,
+        "post_reset_hard_losses_by_asset": post_reset_hard_losses_by_asset,
+        "post_reset_net_pnl_by_asset": {k: round(v, 4) for k, v in post_reset_net_pnl_by_asset.items()},
+        "post_reset_hard_net_pnl_by_asset": {k: round(v, 4) for k, v in post_reset_hard_net_pnl_by_asset.items()},
         "daily_closed": daily_closed,
         "daily_wins": daily_wins,
         "daily_losses": daily_losses,
@@ -5694,6 +6248,22 @@ def evaluate_d1_and_r0_box_graduation_gate(
             alv_c, alv_w, alv_l, alv_pnl = harvester._live_sleeve_graduation_stats(sl_up, asset=cand_asset)
         except TypeError:
             alv_c, alv_w, alv_l, alv_pnl = lv_c, lv_w, lv_l, lv_pnl
+    if (
+        box_type == "DOMINANCE"
+        and is_d1_probation_target(
+            sl_up, box_type, candidate_box.get("box_id") if isinstance(candidate_box, Mapping) else ""
+        )
+        and getattr(harvester, "closed_positions", None)
+    ):
+        _d1_st_ov = evaluate_d1_live_probation_status(harvester, rb_gov_m, now_ts=now_ts)
+        lv_l = int(_d1_st_ov.get("post_reset_hard_losses", _d1_st_ov.get("post_reset_losses")) or 0)
+        lv_pnl = float(_d1_st_ov.get("post_reset_hard_net_pnl_usd", _d1_st_ov.get("post_reset_net_pnl_usd")) or 0.0)
+        if cand_asset:
+            _ast_u = str(cand_asset).strip().upper()
+            _l_map = _d1_st_ov.get("post_reset_hard_losses_by_asset", _d1_st_ov.get("post_reset_losses_by_asset")) or {}
+            _p_map = _d1_st_ov.get("post_reset_hard_net_pnl_by_asset", _d1_st_ov.get("post_reset_net_pnl_by_asset")) or {}
+            alv_l = int(_l_map.get(_ast_u, 0)) + int(_l_map.get("", 0))
+            alv_pnl = float(_p_map.get(_ast_u, 0.0)) + float(_p_map.get("", 0.0))
     sl_rec_top = by_sl_map.get(sl_up) or by_sl_map.get(sl_raw) or {}
     if sl_up in GUARDED_R1_CANARY_SLEEVES:
         if _r1_brk_box_en:
@@ -5709,7 +6279,27 @@ def evaluate_d1_and_r0_box_graduation_gate(
                 return False, False, _brk_box
         elif lv_l > 0 or int(sl_rec_top.get("losses", 0) or 0) > 0:
             return False, False, f"R1_AUTO_DISARMED_ON_LOSS:{sl_up}"
-    mandate_r0_ok = bool(standing_r0_live and sl_up in STANDING_MANDATE_R0_BOX_SLEEVES and lv_l == 0 and lv_pnl >= 0.0)
+    _sp3_pregame_ok = True
+    if sl_up == "SP3_SPORTS_CORRIDOR_DOMINANCE_BOX" and isinstance(candidate_box, Mapping):
+        _sp3_g_st = _sf(
+            candidate_box.get("game_start_ts", candidate_box.get("start_ts", candidate_box.get("tipoff_ts"))),
+            0.0,
+        )
+        _sp3_pregame_ok = not (
+            bool(candidate_box.get("in_play"))
+            or bool(candidate_box.get("in_play_sports"))
+            or (_sp3_g_st > 0.0 and float(now_ts) >= (_sp3_g_st - 60.0))
+        )
+        if not _sp3_pregame_ok:
+            return False, False, f"PURE_RISKLESS_IN_PLAY_DELAYED_SPORTS_2LEG_BLOCKED:{sl_up}"
+    mandate_r0_ok = bool(
+        standing_r0_live
+        and sl_up in STANDING_MANDATE_R0_BOX_SLEEVES
+        and sl_up != "SP3_NFL_EXACT_MARGIN_AND_KEY_NUMBER_MIDDLE"
+        and _sp3_pregame_ok
+        and lv_l == 0
+        and lv_pnl >= 0.0
+    )
     r1_canary_mandate_ok = bool(
         not _strict_r1_box_blk
         and standing_r0_live

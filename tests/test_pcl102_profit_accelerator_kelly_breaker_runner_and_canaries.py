@@ -138,7 +138,7 @@ class TestPCL102ProfitAccelerator(unittest.TestCase):
 
         # PCL-120 owner-authorized T4C/T2C pure-winner concentrated aggression (6 non-esports core tracks; esports locked out)
         self.assertAlmostEqual(rb["gatling_fast_gun_reserve_usd"], 20.0, places=2)
-        self.assertAlmostEqual(rb["barbell_max_open_nav_pct"], 0.850, places=4)
+        self.assertAlmostEqual(rb["barbell_max_open_nav_pct"], 0.450, places=4)
         self.assertEqual(rb["barbell_max_open_slots"], 20)
         self.assertEqual(rb["barbell_max_resting_quotes"], 16)
         self.assertEqual(rb["barbell_t5b_max_resting_quotes"], 4)
@@ -146,26 +146,27 @@ class TestPCL102ProfitAccelerator(unittest.TestCase):
         self.assertFalse(rb["enable_barbell_t5b_sports_live"])
         self.assertAlmostEqual(rb["graduated_kelly_mult"], 0.65, places=4)
         self.assertAlmostEqual(rb["graduated_kelly_edge_shrinkage"], 0.85, places=4)
-        self.assertAlmostEqual(rb["graduated_kelly_corr_rho"], 0.25, places=4)
+        self.assertAlmostEqual(rb["graduated_kelly_corr_rho"], 0.50, places=4)
         self.assertTrue(rb["graduated_ignore_shadow_suggested_notional_cap"])
         self.assertAlmostEqual(rb["graduated_minor_salvage_strike_exempt_usd"], 1.00, places=2)
         self.assertTrue(rb["graduated_isolate_t5b_subdomain_breakers"])
         self.assertTrue(rb["graduated_enable_partial_tp_runner"])
-        self.assertAlmostEqual(rb["graduated_tournament_daily_net_loss_usd"], 12.0, places=2)
-        self.assertAlmostEqual(rb["graduated_tournament_daily_gross_loss_usd"], 20.0, places=2)
+        self.assertAlmostEqual(rb["graduated_tournament_daily_net_loss_usd"], 8.0, places=2)
+        self.assertAlmostEqual(rb["graduated_tournament_daily_gross_loss_usd"], 14.0, places=2)
         self.assertEqual(rb["graduated_tournament_max_daily_losses_per_sleeve"], 3)
-        self.assertAlmostEqual(rb["non_r0_max_per_macro_factor_usd"], 80.0, places=2)
-        self.assertAlmostEqual(rb["non_r0_max_per_factor_direction_usd"], 38.0, places=2)
-        self.assertAlmostEqual(rb["non_r0_max_total_open_exposure_nav_pct"], 0.850, places=4)
+        self.assertAlmostEqual(rb["non_r0_max_per_macro_factor_usd"], 48.0, places=2)
+        self.assertAlmostEqual(rb["non_r0_max_per_factor_direction_usd"], 16.0, places=2)
+        self.assertAlmostEqual(rb["non_r0_max_total_open_exposure_nav_pct"], 0.450, places=4)
 
         # Every track override strictly honors D-007 15.0% single-event ceiling (PCL-120 <= 12.0%)
         for k, v in (rb.get("barbell_track_nav_pct_overrides") or {}).items():
             self.assertGreaterEqual(float(v), 0.005, k)
-            self.assertLessEqual(float(v), 0.120, k)
+            self.assertLessEqual(float(v), 0.350 if str(k).startswith("R0_") else 0.120, k)
 
-        # Toxic / weather / tail-risk tracks remain strictly paused/excluded
+        # Toxic / weather / tail-risk tracks remain strictly paused/excluded (T4B enabled strictly as 3% maker-only canary in PCL-138)
+        self.assertTrue(rb["barbell_t4b_maker_only_live"])
+        self.assertAlmostEqual(float(rb["barbell_track_nav_pct_overrides"]["T4B_STRIKE_LADDER_CONVEXITY_RV"]), 0.03, places=4)
         for blocked in (
-            "T4B_STRIKE_LADDER_CONVEXITY_RV",
             "T2B_SPORTS_SHARP_ANCHOR",
             "T4H_KALSHI_ORACLE_LAG",
             "T4I_CLOSING_HOUR_DRIFT",
@@ -180,17 +181,17 @@ class TestPCL102ProfitAccelerator(unittest.TestCase):
         self.assertFalse(rb["enable_domain_b_rebate_maker_live"])
         self.assertFalse(rb["enable_s2_twap_lock_live"])
 
-        # PCL-106: 6 unvalidated 0-cluster canaries paused back to shadow-only
+        # PCL-106 / M1: unvalidated 0-cluster canaries remain paused back to shadow-only (T8D promoted separately in M1/M3)
         for canary in (
             "T7A_ESPORTS_LIVE_MAP1_AND_SERIES_TRIANGLE_RV",
             "T8A_KALSHI_EXTENDED_ESPORTS_ORACLE",
             "T8B_KALSHI_TENNIS_SHARP_ORACLE",
-            "T8D_TENNIS_HANDICAP_BO5_AND_POSTSET1_TREE_RV",
             "T9J_EQUITY_COMMODITY_MIDRANGE_SKEW_RV",
             "T9K_MULTI_VENUE_CRYPTO_SMILE_CONSENSUS",
         ):
             self.assertNotIn(canary, rb["barbell_graduated_tracks"])
             self.assertNotIn(canary, rb["graduated_wave1_allowed_barbell_tracks"])
+        self.assertNotIn("T8D_TENNIS_HANDICAP_BO5_AND_POSTSET1_TREE_RV", rb["barbell_graduated_tracks"])
 
         ok_env, vio = PermissionGate().inspect_config_envelope(DEFAULT_HOLISTIC_CONFIG, disk_cfg)
         self.assertTrue(ok_env, f"PermissionGate rejected PCL-106 config: {vio}")

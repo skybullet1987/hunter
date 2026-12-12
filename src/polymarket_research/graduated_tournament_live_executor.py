@@ -638,6 +638,63 @@ def _is_r0_unhedged_residual(pos: Mapping[str, Any]) -> bool:
     )
 
 
+def _propagate_r0_settled_partner_on_redemption(
+    harvester: Any,
+    positions: Dict[str, Dict[str, Any]],
+    mid: str,
+    pos: Mapping[str, Any],
+    *,
+    sid_r: str,
+    proceeds: Optional[float] = None,
+    cost: Optional[float] = None,
+    payout: Optional[float] = None,
+) -> None:
+    """
+    PCL-151: Ensures popping a redeemed `R0` box leg from `positions` transfers `_r0_settled_partner`
+    onto any open partner leg even when redemption bypassed the dry-run consolidation branch.
+    """
+    if not bool(pos.get("is_r0_box_leg")):
+        return
+    partner_mid = str(pos.get("r0_partner_market_id") or "").strip()
+    if not partner_mid or partner_mid not in positions:
+        return
+    partner_pos = positions[partner_mid]
+    if not isinstance(partner_pos, dict) or isinstance(partner_pos.get("_r0_settled_partner"), Mapping):
+        return
+    proc_v = round(
+        _sf(
+            proceeds,
+            _sf(pos.get("expected_terminal_payout_usd"), _sf(pos.get("redemption_receivable_usd"), 0.0)),
+        ),
+        6,
+    )
+    cost_v = round(_sf(cost, _sf(pos.get("cost_usd"), _sf(pos.get("notional_usd"), 0.0))), 6)
+    pay_v = round(_sf(payout, _sf(pos.get("resolved_payout_per_share"), 1.0 if proc_v > 0.0 else 0.0)), 6)
+    closed_list = getattr(harvester, "closed_positions", None) or ()
+    already_booked = any(
+        isinstance(cp, Mapping)
+        and (
+            (sid_r and (str(cp.get("slot_id") or "") == sid_r or str(cp.get("trade_id") or "") == sid_r))
+            or str(cp.get("market_id") or "") == str(mid)
+        )
+        for cp in closed_list
+    )
+    sp_rec = {
+        "market_id": str(mid),
+        "slot_id": str(sid_r),
+        "cost_usd": cost_v,
+        "proceeds_usd": proc_v,
+        "payout": pay_v,
+        "partner_pnl_already_booked": bool(already_booked),
+    }
+    partner_pos["_r0_settled_partner"] = dict(sp_rec)
+    act_map = getattr(harvester, "active_positions", None)
+    if isinstance(act_map, dict):
+        p_sid = str(partner_pos.get("slot_id") or f"GTRN_{partner_mid}")
+        if p_sid in act_map and isinstance(act_map[p_sid], dict):
+            act_map[p_sid]["_r0_settled_partner"] = dict(sp_rec)
+
+
 def _sync_graduated_state_mirrors(
     harvester: Any,
     quotes: Mapping[str, Mapping[str, Any]],
@@ -6181,6 +6238,7 @@ def step_v14_graduated_tournament_orchestrator(
                 continue
             _sid_r = str(_pos_r.get("slot_id") or f"GTRN_{mid}")
             if str(_pos_r.get("status") or "").upper() == "AWAITING_REDEMPTION" and _sid_r not in _act_map_p1:
+                _propagate_r0_settled_partner_on_redemption(harvester, positions, mid, _pos_r, sid_r=_sid_r)
                 positions.pop(mid, None)
                 tp_cancel_cd.pop(mid, None)
                 state_dirty = True
@@ -6432,6 +6490,7 @@ def step_v14_graduated_tournament_orchestrator(
                 pos["winning_shares_held"] = round(sh * payout, 4)
                 pos["expected_terminal_payout_usd"] = proceeds
                 pos["redemption_receivable_usd"] = proceeds
+                pos["resolved_payout_per_share"] = payout
                 pos["resolved_winning_outcome"] = side
                 if pos.get("resolution_block") is None and ex is not None:
                     _gcb = getattr(ex, "get_current_block_number", None)
@@ -6450,6 +6509,9 @@ def step_v14_graduated_tournament_orchestrator(
                 if hasattr(harvester, "confirm_onchain_redemption") and harvester.confirm_onchain_redemption(
                     sid_red, tx_hash=tx_red or pos.get("pending_redemption_tx_hash")
                 ):
+                    _propagate_r0_settled_partner_on_redemption(
+                        harvester, positions, mid, pos, sid_r=sid_red, proceeds=proceeds, cost=cost, payout=payout
+                    )
                     positions.pop(mid, None)
                     tp_cancel_cd.pop(mid, None)
                     actions.append({"market_id": mid, "sleeve": pos.get("live_sleeve"), "action": reason, "net_pnl_usd": round(net_pnl, 4)})
@@ -6478,7 +6540,7 @@ def step_v14_graduated_tournament_orchestrator(
                 _tot_proc_r0 = round(proceeds + _sf(_settled_part.get("proceeds_usd"), 0.0), 6)
                 _tot_cost_r0 = round(cost + _sf(_settled_part.get("cost_usd"), 0.0), 6)
                 _tot_pay_r0 = round(payout + _sf(_settled_part.get("payout"), 0.0), 6)
-                _comb_pnl_r0 = round(_tot_proc_r0 - _tot_cost_r0, 6)
+                _comb_pnl_r0 = round(net_pnl, 6) if bool(_settled_part.get("partner_pnl_already_booked")) else round(_tot_proc_r0 - _tot_cost_r0, 6)
                 _box_pos_rec = {
                     **dict(pos),
                     "cost_usd": _tot_cost_r0,

@@ -1,7 +1,7 @@
 # DOMINUS — Canonical Persistent Orchestration State (`ORCHESTRATION_STATE.md`)
 
-**Last Updated UTC:** `2026-12-12T14:57:28.478618+00:00`  
-**Last Completed Cycle:** `CYCLE-0042` (Git HEAD: `b3b4330`)  
+**Last Updated UTC:** `2026-12-12T20:50:45.971475+00:00`  
+**Last Completed Cycle:** `CYCLE-0043` (Git HEAD: `ee3ef80`)  
 **Current Phase:** `IDLE_AWAITING_NEXT_6H_OR_EVENT_TRIGGER`  
 **Telemetry Source:** `remote_kraken_finland`  
 **24/7 Production Services Active (`kraken-finland`):** `True`
@@ -24,8 +24,8 @@ Any fresh scheduled or interactive agent resuming Dominus optimization MUST exec
 
 ## 2. Live Runtime & Capital Snapshot
 
-- **Total Reconciled Book Equity:** **`$122.052984`**
-- **Liquid Free Cash (`pUSD`):** **`$106.304784`**
-- **Deployed R0 Capital:** **`$15.75`** (`12.90%` utilization across `5` open position(s))
+- **Total Reconciled Book Equity:** **`$120.659184`**
+- **Liquid Free Cash (`pUSD`):** **`$94.343784`**
+- **Deployed R0 Capital:** **`$32.30`** (`26.77%` utilization across `6` open position(s))
 - **Risk Halt / Accounting Safeguard:** `risk_halt = False` | `accounting_safeguard_active = False`
 - **Active & Ready Backlog Queue:** `NONE`

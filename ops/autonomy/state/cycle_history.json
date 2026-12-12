@@ -1352,5 +1352,37 @@
     "unresolved_tasks_preserved_count": 0,
     "next_top_priority": "OPT-020",
     "note": "PCL-149 verified & deployed (0/526 remote diffs, 135/135 LOCAL_QA_GATE_OK in 378.81s, 8/8 prod contracts 369.0ms / 35.7 MiB RSS, PermissionGate=(True,[]), pure LF, byte-identical ledger, adversarial review 5f4ab52e remediated): (1) riskless_protocol_v2_expansion.py & synthetic_maker_quoter.py _v8_fetch_live_book_with_age monotonic rx_mono staleness + _v8_recent_rest_books 2.5s REST cache + forced REST <0s fallback + >=5s/undated watchlist seed block + pure 0-fee complete-set OBI exemption (-1.01) &  compression wall floor + pre-post OBI/compression parity + authoritative tick pre-quantization + REPEG_FIFO1 explicit tick & IEEE-754 floor; (2) graduated_tournament_live_executor.py Entry REST cache + Phase-2 quiet-WS _confirm_r0_rest_if_ws_sourced (R0_HEDGE_BOOK_STALE / R0_HEDGE_DEPTH_EVAPORATED / R0_HEDGE_EVAPORATED / BURIED / missing-WS TTL) + full r0_no_up_chase early buried cooldown blocking upward & downward churn; (3) tests/test_pcl149_r0_ws_freshness_obi_buried_tick_fixes.py + audited GTRN_R0MKRES_7611434_1797085054 BUG_FIXED; live harvester RESTARTED_IMMEDIATELY cleanly (5/5 positions preserved), audit_losing_trades=ALL_GOOD (.30 bankroll, .05 NAV, 0 risk_halt, 0 uninspected losses, all 4 core units active)."
+  },
+  {
+    "cycle_id": "CYCLE-0043",
+    "cycle_number": 43,
+    "completed_at_utc": "2026-12-12T20:50:45.971475+00:00",
+    "duration_sec": 2.169,
+    "git_head": "ee3ef80",
+    "stages_completed": [
+      "OBSERVE",
+      "DISCOVER",
+      "RESEARCH",
+      "PRIORITIZE",
+      "IMPLEMENT",
+      "CHALLENGE",
+      "VERIFY",
+      "MEASURE",
+      "REPEAT"
+    ],
+    "reclaimed_stale_lock": false,
+    "telemetry_source": "remote_kraken_finland",
+    "equity_usd": 120.659184,
+    "equity_delta_vs_baseline_usd": -143.364344,
+    "realized_pnl_delta_vs_baseline_usd": -143.3643,
+    "new_supervisor_events": 0,
+    "promoted_backlog_items": [],
+    "implemented_changes": [],
+    "verification": {
+      "permission_gate_clean": true
+    },
+    "unresolved_tasks_preserved_count": 0,
+    "next_top_priority": "OPT-020",
+    "note": "PCL-151: Unblock Pure-R0 C1/D1 execution from paired GTRN_R0MKBX_* boxes (hardened _is_hedged_graduated_r0_box_leg + live winning-leg redemption _r0_settled_partner consolidation) & sync T8D live/overlay/audit pause parity (audit_losing_trades --check ALL_GOOD, 137/137 QA suites OK, 0/528 deploy diff, flat-book watcher armed PID 3814642)."
   }
 ]

@@ -4131,6 +4131,7 @@ def resolve_unencumbered_partner_inventory_and_leg_cap(
             if (
                 is_disputed_or_frozen_uma_position(_p, now_ts)
                 or bool(_p.get("is_dominance_box"))
+                or bool(_p.get("is_r0_box_leg"))
                 or bool(str(_p.get("box_partner_trade_id") or "").strip())
                 or bool(_p.get("inventory_backed_completion"))
             ):

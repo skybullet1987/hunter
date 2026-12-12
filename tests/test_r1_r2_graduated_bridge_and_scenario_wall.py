@@ -353,7 +353,7 @@ class TestR1R2GraduatedBridgeAndScenarioWall(unittest.TestCase):
         # A) Dry-run MUST NOT call get_market_fee_params (avoids 0.07 fallback trap)
         harv_dry, ex_dry = _mk_stub_harv(
             now_ts=now_f, dry_run=True,
-            rb_cfg={"enable_barbell_graduated_live": True, "barbell_graduated_tracks": ["T2B_SPORTS_SHARP_ANCHOR"], "graduated_wave1_allowed_barbell_tracks": ["T2B_SPORTS_SHARP_ANCHOR"], "non_r0_max_per_factor_direction_usd": 0.0, "non_r0_max_total_open_exposure_usd": 0.0},
+            rb_cfg={"enable_barbell_graduated_live": True, "barbell_graduated_tracks": ["T2B_SPORTS_SHARP_ANCHOR"], "graduated_wave1_allowed_barbell_tracks": ["T2B_SPORTS_SHARP_ANCHOR"], "wave2_deferred_barbell_tracks": [], "non_r0_max_per_factor_direction_usd": 0.0, "non_r0_max_total_open_exposure_usd": 0.0},
         )
         sig_fee0 = {
             "source": "BARBELL", "track_id": "T2B_SPORTS_SHARP_ANCHOR", "signal_id": "s_dry_fee",
@@ -370,7 +370,7 @@ class TestR1R2GraduatedBridgeAndScenarioWall(unittest.TestCase):
         # B) Live mode: queries get_market_fee_params(cid, tok) (2 args), overrides fees_enabled=False, rejects edge-eroded taker
         harv_lv, ex_lv = _mk_stub_harv(
             now_ts=now_f, dry_run=False,
-            rb_cfg={"enable_barbell_graduated_live": True, "barbell_graduated_tracks": ["T2B_SPORTS_SHARP_ANCHOR"], "graduated_wave1_allowed_barbell_tracks": ["T2B_SPORTS_SHARP_ANCHOR"], "non_r0_max_per_factor_direction_usd": 0.0, "non_r0_max_total_open_exposure_usd": 0.0},
+            rb_cfg={"enable_barbell_graduated_live": True, "barbell_graduated_tracks": ["T2B_SPORTS_SHARP_ANCHOR"], "graduated_wave1_allowed_barbell_tracks": ["T2B_SPORTS_SHARP_ANCHOR"], "wave2_deferred_barbell_tracks": [], "non_r0_max_per_factor_direction_usd": 0.0, "non_r0_max_total_open_exposure_usd": 0.0},
         )
         harv_lv.save_state = lambda: None
         ex_lv.live_fees["T_DRY"] = (0.05, 1.0)  # 5% * 0.6*0.4 = 0.012 fee/sh -> eff_ask = 0.612 -> edge = 0.008 < 0.012 -> REJECTED!
@@ -462,7 +462,7 @@ class TestR1R2GraduatedBridgeAndScenarioWall(unittest.TestCase):
         self.assertIn("S2_NEGRISK_PRESPLIT_YES", NEAR_R0_PRESPLIT_SLEEVES)
         self.assertTrue(is_pure_r0_sleeve("S2_NEGRISK_PRESPLIT_YES"))
         self.assertEqual(classify_sleeve_regime("S2_NEGRISK_PRESPLIT_YES"), "R0_PURE")
-        self.assertEqual(len(BARBELL_TRACK_TO_LIVE_SLEEVE), 88)
+        self.assertEqual(len(BARBELL_TRACK_TO_LIVE_SLEEVE), 98)
 
         def _mk_s2_sig(bid_each: float = 0.35, ask_each: float = 0.36):
             legs = []
@@ -552,31 +552,57 @@ class TestR1R2GraduatedBridgeAndScenarioWall(unittest.TestCase):
         disk_cfg = json.loads((REPO_ROOT / "config" / "polymarket_strategy_and_risk.json").read_text(encoding="utf-8"))
         merged = _deep_merge_validated(DEFAULT_HOLISTIC_CONFIG, disk_cfg)
         rb = merged["riskless_boxes"]
-        expected_active_5 = {
+        expected_active_24 = {
             "T2C_DERIBIT_IV_AND_MACRO_LADDERS",
+            "T4B_STRIKE_LADDER_CONVEXITY_RV",
             "T4C_MIDRANGE_DERIBIT_IV_SKEW", "T5G_BARRIER_VS_EXPIRY_REFLECTION_RV",
             "T5J_ZERO_FEE_UPSPIKE_FADE_AND_POLARITY", "T3E_LIVE_METAR_WEATHER_LOCK",
+            "DELTA_NEUTRAL_CRYPTO_SMILE_PAIR",
+            "R0_01_CRYPTO_STRICT_STRIKE_LADDER_DOMINANCE",
+            "R0_02_EQUITY_COMMODITY_STRIKE_LADDER_DOMINANCE",
+            "R0_03_RANGE_SUBSET_ABOVE_LOWER_BOUND_BOX",
+            "R0_04_RANGE_DISJOINT_ABOVE_UPPER_BOUND_BOX",
+            "R0_05_TERMINAL_IMPLIES_ONETOUCH_INCLUSION_BOX",
+            "R0_06_UP_BARRIER_MONOTONICITY_BOX",
+            "R0_16_WEATHER_DISJOINT_BRACKET_NO_PAIR_BOX",
+            "R0_19_US_SPORTS_ML_VS_FAVORITE_SPREAD_CORRIDOR",
+            "R0_20_SPORTS_ALT_SPREAD_LADDER_CORRIDOR_BOX",
+            "R0_21_SPORTS_ALT_TOTAL_OVER_UNDER_CORRIDOR_BOX",
+            "R0_26_COMBAT_UFC_DISTANCE_VS_DECISION_DOMINANCE",
+            "R0_31_OFFICIAL_FINAL_SCOREBOARD_SETTLEMENT_BOND",
+            "R0_33_TENNIS_BO3_MATCH_VS_HANDICAP_DOMINANCE",
+            "R0_35_PLAYER_PROP_MILESTONE_MONOTONICITY_BOX",
+            "R0_37_ZERO_FEE_DEADLINE_CALENDAR_MAKER_BOX",
+            "R0_38_CRYPTO_RANGE_BRACKET_DISJOINT_NO_MAKER_BOX",
+            "R0_39_NEGRISK_FAVORITE_PAIR_MAKER_CONVERT",
+            "R0_40_CROSS_MARKET_IMPLICATION_MAKER_BOX",
+            "R0_41_SUBPERIOD_AND_TEAM_TOTAL_CORRIDOR_BOX",
+            "R0_42_NEGRISK_FAVORITE_TRIPLE_AND_TAIL_CONVERT",
+            "R0_43_CROSS_STRUCTURE_STANDALONE_NEGRISK_PARITY_BOX",
+            "R0_44_HEDGED_LP_REWARD_COMPLETE_SET_SHIELD",
         }
-        expected_deferred_4 = {
+        expected_deferred_6 = {
             "T2E_EQUITY_COMMODITY_IV_NO",
+            "T9J_EQUITY_COMMODITY_MIDRANGE_SKEW_RV",
             "T4G_ESPORTS_BO3_MATH_RV",
             "T5B_KALSHI_MACRO_AND_MAKER_ORACLE",
             "T5H_ESPORTS_POSTMAP1_AND_COMBAT_TREES",
+            "T2B_SPORTS_SHARP_ANCHOR",
         }
         self.assertTrue(rb["enable_barbell_graduated_live"])
-        self.assertEqual(set(rb["barbell_graduated_tracks"]), expected_active_5)
-        self.assertEqual(set(rb["graduated_wave1_allowed_barbell_tracks"]), expected_active_5)
-        self.assertNotIn("T4B_STRIKE_LADDER_CONVEXITY_RV", rb["barbell_graduated_tracks"])
-        self.assertNotIn("T4B_STRIKE_LADDER_CONVEXITY_RV", rb["graduated_wave1_allowed_barbell_tracks"])
-        self.assertNotIn("T4B_STRIKE_LADDER_CONVEXITY_RV", rb.get("barbell_track_nav_pct_overrides") or {})
-        self.assertEqual(set(rb["wave2_deferred_barbell_tracks"]), expected_deferred_4)
+        self.assertEqual(set(rb["barbell_graduated_tracks"]), expected_active_24)
+        self.assertEqual(set(rb["graduated_wave1_allowed_barbell_tracks"]), expected_active_24)
+        self.assertIn("T4B_STRIKE_LADDER_CONVEXITY_RV", rb["barbell_graduated_tracks"])
+        self.assertAlmostEqual(float((rb.get("barbell_track_nav_pct_overrides") or {})["T4B_STRIKE_LADDER_CONVEXITY_RV"]), 0.03, places=4)
+        self.assertTrue(rb["barbell_t4b_maker_only_live"])
+        self.assertEqual(set(rb["wave2_deferred_barbell_tracks"]), expected_deferred_6)
         self.assertTrue(rb["enable_graduated_early_tp_recycling"])
-        self.assertAlmostEqual(rb["barbell_max_open_nav_pct"], 0.85, places=3)  # PCL-127 (was 0.80)
+        self.assertAlmostEqual(rb["barbell_max_open_nav_pct"], 0.45, places=3)
         self.assertEqual(rb["barbell_max_open_slots"], 20)  # PCL-120/121
         self.assertEqual(rb["barbell_max_resting_quotes"], 16)  # PCL-120/121
-        self.assertAlmostEqual(rb["non_r0_max_per_factor_direction_usd"], 38.0, places=2)  # PCL-122 (was 24.0)
-        self.assertAlmostEqual(rb["non_r0_max_per_macro_factor_usd"], 80.0, places=2)  # PCL-122 (was 42.0)
-        self.assertAlmostEqual(rb["barbell_crypto_convex_max_tte_days"], 2.0, places=2)  # PCL-127 (was 7.5)
+        self.assertAlmostEqual(rb["non_r0_max_per_factor_direction_usd"], 16.0, places=2)
+        self.assertAlmostEqual(rb["non_r0_max_per_macro_factor_usd"], 48.0, places=2)
+        self.assertAlmostEqual(rb["barbell_crypto_convex_max_tte_days"], 1.5, places=2)
         self.assertAlmostEqual(rb["barbell_t5_max_tte_days"], 2.0, places=2)  # PCL-127 (was 7.5)
         self.assertAlmostEqual(rb["barbell_t2c_max_tte_days"], 2.0, places=2)  # PCL-127 (was default 14.0)
         self.assertFalse(rb["enable_directional_graduated_live"])
