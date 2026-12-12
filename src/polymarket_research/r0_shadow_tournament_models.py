@@ -97,11 +97,49 @@ R0_TRACK_TO_LIVE_SLEEVE: Dict[str, str] = {
     "R0_35_PLAYER_PROP_MILESTONE_MONOTONICITY_BOX": "BARBELL_R0_35_PROP_LADDER_DOM",
     # PCL-095 Wave-8 Pure-R0 Post-Event Official Actuals Deterministic Lock (1)
     "R0_36_BOX_OFFICE_AND_STEAM_POST_CLINCH_LOCK": "BARBELL_R0_36_BO_STEAM_LOCK",
+    # PCL-134 Wave-10 Pure-R0 Zero-Fee Deadline Calendar & Disjoint Crypto Range 2-NO Maker Boxes (2)
+    "R0_37_ZERO_FEE_DEADLINE_CALENDAR_MAKER_BOX": "BARBELL_R0_37_ZF_DEADLINE_CAL_BOX",
+    "R0_38_CRYPTO_RANGE_BRACKET_DISJOINT_NO_MAKER_BOX": "BARBELL_R0_38_CRYPTO_RANGE_2NO_BOX",
+    # PCL-137 Wave-11 Pure-R0 NegRisk Favorite-Pair Maker Convert & Cross-Market Implication Maker Boxes (2)
+    "R0_39_NEGRISK_FAVORITE_PAIR_MAKER_CONVERT": "BARBELL_R0_39_NR_FAV_MAKER_CONV",
+    "R0_40_CROSS_MARKET_IMPLICATION_MAKER_BOX": "BARBELL_R0_40_IMPLICATION_MAKER_BOX",
+    # PCL-139 Wave-12 Pure-R0 Sub-Period/Team-Total Corridors, NegRisk Tail Convert, Cross-Structure Parity & Hedged LP Reward Shield (4)
+    "R0_41_SUBPERIOD_AND_TEAM_TOTAL_CORRIDOR_BOX": "BARBELL_R0_41_SUBPERIOD_TEAM_CORRIDOR",
+    "R0_42_NEGRISK_FAVORITE_TRIPLE_AND_TAIL_CONVERT": "BARBELL_R0_42_NR_SUBSET_TAIL_CONV",
+    "R0_43_CROSS_STRUCTURE_STANDALONE_NEGRISK_PARITY_BOX": "BARBELL_R0_43_STANDALONE_NR_PARITY",
+    "R0_44_HEDGED_LP_REWARD_COMPLETE_SET_SHIELD": "BARBELL_R0_44_LP_REWARD_CS_SHIELD",
 }
 
 R0_TOURNAMENT_TRACK_IDS: Tuple[str, ...] = tuple(R0_TRACK_TO_LIVE_SLEEVE.keys())
 R0_TOURNAMENT_TRACK_SET: frozenset[str] = frozenset(R0_TOURNAMENT_TRACK_IDS)
 R0_TOURNAMENT_LIVE_SLEEVES: frozenset[str] = frozenset(R0_TRACK_TO_LIVE_SLEEVE.values())
+
+# Overhaul M3 + PCL-138 + PCL-139 + PCL-140: 22 Liquid R0_* Shadow Tracks Cleared for Live R0_TAKER_BOX / R0_MAKER_ANCHOR_BOX Execution
+PROMOTED_LIQUID_R0_TRACKS: Tuple[str, ...] = (
+    "R0_01_CRYPTO_STRICT_STRIKE_LADDER_DOMINANCE",
+    "R0_02_EQUITY_COMMODITY_STRIKE_LADDER_DOMINANCE",
+    "R0_03_RANGE_SUBSET_ABOVE_LOWER_BOUND_BOX",
+    "R0_04_RANGE_DISJOINT_ABOVE_UPPER_BOUND_BOX",
+    "R0_05_TERMINAL_IMPLIES_ONETOUCH_INCLUSION_BOX",
+    "R0_06_UP_BARRIER_MONOTONICITY_BOX",
+    "R0_16_WEATHER_DISJOINT_BRACKET_NO_PAIR_BOX",
+    "R0_19_US_SPORTS_ML_VS_FAVORITE_SPREAD_CORRIDOR",
+    "R0_20_SPORTS_ALT_SPREAD_LADDER_CORRIDOR_BOX",
+    "R0_21_SPORTS_ALT_TOTAL_OVER_UNDER_CORRIDOR_BOX",
+    "R0_26_COMBAT_UFC_DISTANCE_VS_DECISION_DOMINANCE",
+    "R0_31_OFFICIAL_FINAL_SCOREBOARD_SETTLEMENT_BOND",
+    "R0_33_TENNIS_BO3_MATCH_VS_HANDICAP_DOMINANCE",
+    "R0_35_PLAYER_PROP_MILESTONE_MONOTONICITY_BOX",
+    "R0_37_ZERO_FEE_DEADLINE_CALENDAR_MAKER_BOX",
+    "R0_38_CRYPTO_RANGE_BRACKET_DISJOINT_NO_MAKER_BOX",
+    "R0_39_NEGRISK_FAVORITE_PAIR_MAKER_CONVERT",
+    "R0_40_CROSS_MARKET_IMPLICATION_MAKER_BOX",
+    "R0_41_SUBPERIOD_AND_TEAM_TOTAL_CORRIDOR_BOX",
+    "R0_42_NEGRISK_FAVORITE_TRIPLE_AND_TAIL_CONVERT",
+    "R0_43_CROSS_STRUCTURE_STANDALONE_NEGRISK_PARITY_BOX",
+    "R0_44_HEDGED_LP_REWARD_COMPLETE_SET_SHIELD",
+)
+PROMOTED_LIQUID_R0_TRACK_SET: frozenset[str] = frozenset(PROMOTED_LIQUID_R0_TRACKS)
 
 # Required feed tags for `scripts/evaluate_barbell_graduation.py` feed-health gating
 R0_TRACK_REQUIRED_FEEDS: Dict[str, Tuple[str, ...]] = {
@@ -524,15 +562,196 @@ def infer_r0_order_version(m: Mapping[str, Any]) -> int:
     return 2
 
 
+def _extract_leg_vol24_info(m_or_leg: Mapping[str, Any]) -> Tuple[bool, float]:
+    """
+    Extracts `(has_explicit_vol24, vol24_usd)` preserving fixture compatibility (`PCL-137` Fix B1.1):
+      - `has_explicit_vol24 == True` ONLY when `"volume24hr"` was explicitly present & non-null on the
+        market/leg dict (so real Gamma `$0`-volume dead wings are deprioritized/skipped while synthetic
+        unit-test market dicts omitting `"volume24hr"` or setting `None` remain 100% compatible).
+    """
+    if "_has_explicit_vol24" in m_or_leg:
+        has_exp = bool(m_or_leg.get("_has_explicit_vol24"))
+        v_raw = m_or_leg.get("volume24hr")
+        if v_raw is None and "volumeNum" in m_or_leg:
+            v_raw = m_or_leg.get("volumeNum")
+        return has_exp, max(0.0, _sf(v_raw, 0.0))
+    if "volume24hr" in m_or_leg and m_or_leg.get("volume24hr") is not None and not isinstance(m_or_leg.get("volume24hr"), bool):
+        return True, max(0.0, _sf(m_or_leg.get("volume24hr"), 0.0))
+    if "volumeNum" in m_or_leg and m_or_leg.get("volumeNum") is not None and not isinstance(m_or_leg.get("volumeNum"), bool):
+        return False, max(0.0, _sf(m_or_leg.get("volumeNum"), 0.0))
+    return False, 0.0
+
+
+def _attach_market_vol24(leg: Dict[str, Any], m: Mapping[str, Any]) -> Dict[str, Any]:
+    has_exp, v24 = _extract_leg_vol24_info(m)
+    leg["_has_explicit_vol24"] = has_exp
+    if has_exp or v24 > 0.0:
+        leg["volume24hr"] = v24
+    return leg
+
+
+def compute_r0_velocity_score(cand: Mapping[str, Any]) -> float:
+    """
+    Deterministic fill-velocity ranker (`PCL-137` Fix B1.1):
+      - `TAKER` / `R0_TAKER_BOX`: `1e9 + edge_15x_bps` (`5e8 + edge_15x_bps` if explicit `volume24hr < 100`).
+      - `MAKER` / `R0_MAKER_ANCHOR_BOX`: `edge_15x_bps * log1p(max(1.0, eff_vol24)) / (1.0 + 12.0 * max(0.002, ask_gap))`,
+        deprioritizing explicit `volume24hr < 100.0` strictly behind `>= 100.0` rungs.
+    """
+    exec_mode = str(cand.get("execution_mode") or cand.get("r0_execution_mode") or "TAKER").upper()
+    is_maker = "MAKER" in exec_mode
+    edge_15x = max(1.0, _sf(cand.get("edge_15x_bps"), _sf(cand.get("edge_bps"), 10.0)))
+    if "has_explicit_vol24" in cand:
+        has_exp_v24 = bool(cand.get("has_explicit_vol24"))
+        v24 = max(0.0, _sf(cand.get("volume24hr"), 0.0))
+    elif "volume24hr" in cand and cand.get("volume24hr") is not None and not isinstance(cand.get("volume24hr"), bool):
+        has_exp_v24 = True
+        v24 = max(0.0, _sf(cand.get("volume24hr"), 0.0))
+    else:
+        has_exp_v24 = False
+        v24 = max(0.0, _sf(cand.get("volume24hr"), 0.0))
+    is_exp_low_vol = bool(has_exp_v24 and v24 < 100.0 - 1e-9)
+    if not is_exp_low_vol and "has_explicit_vol24" not in cand and isinstance(cand.get("legs"), list):
+        for lg in cand["legs"]:
+            if isinstance(lg, Mapping) and "volume24hr" in lg and lg.get("volume24hr") is not None and not isinstance(lg.get("volume24hr"), bool):
+                if _sf(lg.get("volume24hr"), 0.0) < 100.0 - 1e-9:
+                    is_exp_low_vol = True
+                    break
+    if not is_maker:
+        return (500_000_000.0 if is_exp_low_vol else 1_000_000_000.0) + edge_15x
+    eff_vol24 = v24 if has_exp_v24 else max(250.0, v24)
+    if cand.get("anchor_ask_gap") is not None:
+        ask_gap = max(0.002, _sf(cand.get("anchor_ask_gap"), 0.02))
+    elif cand.get("ask_gap") is not None:
+        ask_gap = max(0.002, _sf(cand.get("ask_gap"), 0.02))
+    else:
+        ask_gap = max(0.002, _sf(cand.get("spread"), 0.02))
+    score = edge_15x * math.log1p(max(1.0, eff_vol24)) / (1.0 + 12.0 * max(0.002, ask_gap))
+    if is_exp_low_vol:
+        return float(score * 1e-6)
+    return float(score)
+
+
 def _r0_better(cand: Optional[Mapping[str, Any]], best: Optional[Mapping[str, Any]]) -> bool:
-    """Strictly prioritizes immediate `R0_TAKER_BOX` / `TAKER` fills over passive Maker-Anchor quotes."""
+    """Ranks candidates by deterministic fill-velocity score (`TAKER` > liquid tight-gap `MAKER` > `<$100` wing)."""
     if cand is None:
         return False
     if best is None:
         return True
-    c_tk = 1 if str(cand.get("execution_mode") or "").upper() in ("R0_TAKER_BOX", "TAKER") else 0
-    b_tk = 1 if str(best.get("execution_mode") or "").upper() in ("R0_TAKER_BOX", "TAKER") else 0
-    return (c_tk, _sf(cand.get("edge_bps"))) > (b_tk, _sf(best.get("edge_bps")))
+    return (compute_r0_velocity_score(cand), _sf(cand.get("edge_bps"))) > (
+        compute_r0_velocity_score(best),
+        _sf(best.get("edge_bps")),
+    )
+
+
+def _is_midrange_fee_bearing_anchor_leg(leg: Mapping[str, Any]) -> bool:
+    """True when an `ANCHOR_MAKER` leg is fee-bearing (`fee_rate > 0`) inside midrange `[0.30, 0.70]`."""
+    if _sf(leg.get("fee_rate"), 0.0) <= 0.0:
+        return False
+    px = _sf(leg.get("limit_px"), _sf(leg.get("entry_px"), 0.0))
+    return 0.30 - 1e-9 <= px <= 0.70 + 1e-9
+
+
+def _maker_anchor_net_box_cost_after_rebate(cand: Mapping[str, Any]) -> float:
+    """
+    Effective net box cost `lim_maker + eff_buy_taker` minus expected V2/V3 maker rebate credit
+    on fee-bearing `ANCHOR_MAKER` legs (`rebate_rate * fee_rate * (p*(1-p))^exp`, peaking at `p=0.50`).
+    """
+    box_eff = _sf(cand.get("box_eff_px"), _sf(cand.get("entry_px"), 1.0))
+    legs = cand.get("legs")
+    if not isinstance(legs, list) or not legs or not isinstance(legs[0], Mapping):
+        return box_eff
+    a_lg = legs[0]
+    fr = _sf(a_lg.get("fee_rate"), 0.0)
+    if fr <= 0.0:
+        return box_eff
+    fe = max(0.5, _sf(a_lg.get("fee_exponent"), 1.0))
+    px = min(0.999, max(0.001, _sf(a_lg.get("limit_px"), _sf(a_lg.get("entry_px"), 0.5))))
+    ft_s = str(a_lg.get("fee_type") or cand.get("fee_type") or "").strip().lower()
+    reb_mult = float(CANONICAL_REBATE_RATES.get(ft_s, 0.20))
+    reb_credit = reb_mult * fr * ((px * (1.0 - px)) ** fe)
+    return box_eff - reb_credit
+
+
+def _r0_better_maker_orientation(
+    cand: Optional[Mapping[str, Any]],
+    best: Optional[Mapping[str, Any]],
+) -> bool:
+    """
+    PCL-140: Fee-asymmetric 2-leg `R0_MAKER_ANCHOR_BOX` leg-orientation selector (`ANCHOR_MAKER` vs `HEDGE_TAKER`):
+      1. Minimizes net box cost `lim_maker + eff_buy_taker` (`box_eff_px`).
+      2. Within a `<= 5 bps` (`0.0005`) net-cost tie band, prefers midrange `0.30..0.70` fee-bearing
+         legs as `ANCHOR_MAKER` (`0%` maker fee + rebate) over extreme/zero-fee anchors so `HEDGE_TAKER`
+         avoids paying peak V2 taker fee at `p=0.50`.
+      3. Breaks remaining ties by rebate-adjusted net box cost and `compute_r0_velocity_score`.
+    """
+    if cand is None:
+        return False
+    if best is None:
+        return True
+    c_box = _sf(cand.get("box_eff_px"), _sf(cand.get("entry_px"), 1.0))
+    b_box = _sf(best.get("box_eff_px"), _sf(best.get("entry_px"), 1.0))
+    if abs(c_box - b_box) > 0.0005 + 1e-9:
+        return c_box < b_box
+    c_legs = cand.get("legs") if isinstance(cand.get("legs"), list) else []
+    b_legs = best.get("legs") if isinstance(best.get("legs"), list) else []
+    c_mid_fee = _is_midrange_fee_bearing_anchor_leg(c_legs[0]) if c_legs and isinstance(c_legs[0], Mapping) else False
+    b_mid_fee = _is_midrange_fee_bearing_anchor_leg(b_legs[0]) if b_legs and isinstance(b_legs[0], Mapping) else False
+    if c_mid_fee != b_mid_fee:
+        return c_mid_fee
+    c_net = _maker_anchor_net_box_cost_after_rebate(cand)
+    b_net = _maker_anchor_net_box_cost_after_rebate(best)
+    if abs(c_net - b_net) > 1e-6:
+        return c_net < b_net
+    return _r0_better(cand, best)
+
+
+def select_top_k_r0_rungs(
+    candidates: Iterable[Optional[Mapping[str, Any]]],
+    *,
+    max_k: int = 3,
+) -> List[Dict[str, Any]]:
+    """
+    Reusable Top-K (`<= 3`) distinct non-identical-anchor rung collector (`PCL-137` Fix B1.1):
+      - Ranks rungs descending by `(compute_r0_velocity_score, edge_bps)`.
+      - Enforces distinct anchor `market_id` (and `(market_id|token_id, side)`) so a single wing
+        anchor never monopolizes all K slots.
+      - Prevents emitting redundant rungs sharing any leg `market_id` with an already-selected
+        immediate `R0_TAKER_BOX` / `TAKER` sweep on the same slate/event.
+    """
+    valid: List[Dict[str, Any]] = [dict(c) for c in candidates if isinstance(c, Mapping)]
+    if not valid or max_k <= 0:
+        return []
+    valid.sort(
+        key=lambda c: (compute_r0_velocity_score(c), _sf(c.get("edge_bps"))),
+        reverse=True,
+    )
+    selected: List[Dict[str, Any]] = []
+    seen_anchor_keys: Set[Tuple[str, str]] = set()
+    seen_anchor_mids: Set[str] = set()
+    taker_used_mids: Set[str] = set()
+    for c in valid:
+        a_mid = str(c.get("market_id") or "").strip()
+        a_tok = str(c.get("token_id") or "").strip()
+        a_side = str(c.get("side") or "").strip().upper()
+        a_key = (a_mid or a_tok, a_side)
+        if a_key in seen_anchor_keys or (a_mid and a_mid in seen_anchor_mids):
+            continue
+        c_mids: Set[str] = {a_mid} if a_mid else set()
+        for lg in (c.get("legs") or ()):
+            if isinstance(lg, Mapping) and lg.get("market_id"):
+                c_mids.add(str(lg["market_id"]).strip())
+        if taker_used_mids and (c_mids & taker_used_mids):
+            continue
+        selected.append(c)
+        seen_anchor_keys.add(a_key)
+        if a_mid:
+            seen_anchor_mids.add(a_mid)
+        exec_m = str(c.get("execution_mode") or c.get("r0_execution_mode") or "").upper()
+        if "MAKER" not in exec_m:
+            taker_used_mids |= c_mids
+        if len(selected) >= max_k:
+            break
+    return selected
 
 
 def evaluate_r0_multi_leg_box(
@@ -549,7 +768,7 @@ def evaluate_r0_multi_leg_box(
     allow_maker_anchor: bool = True,
     max_maker_ask_gap: float = 0.12,
     max_clip_pct: float = 0.045,
-    quote_ttl_sec: float = 900.0,
+    quote_ttl_sec: float = 300.0,
     game_start_ts: float = 0.0,
     allow_inplay: bool = False,
     extra_fields: Optional[Mapping[str, Any]] = None,
@@ -596,6 +815,7 @@ def evaluate_r0_multi_leg_box(
             all_zero_fee = False
         ask_sum_raw += ba
         min_best_ask = min(min_best_ask, ba)
+        has_exp_v24, v24_val = _extract_leg_vol24_info(lg)
         resolved_legs.append({
             **dict(lg),
             "token_id": tok,
@@ -605,6 +825,8 @@ def evaluate_r0_multi_leg_box(
             "fee_type_norm": ft_norm,
             "best_bid": bb,
             "best_ask": ba,
+            "_has_explicit_vol24": has_exp_v24,
+            "_vol24_val": v24_val,
         })
 
     max_cost = (
@@ -673,7 +895,7 @@ def evaluate_r0_multi_leg_box(
                     edge_15x = 1.0 - box_eff_15x
                     legs_out = []
                     for rl, sw in zip(resolved_legs, sweeps):
-                        legs_out.append({
+                        lg_rec: Dict[str, Any] = {
                             "market_id": str(rl["market_id"]),
                             "condition_id": str(rl.get("condition_id") or ""),
                             "event_id": str(rl.get("event_id") or event_id),
@@ -692,8 +914,16 @@ def evaluate_r0_multi_leg_box(
                             "spent_usd": sw.spent_usd,
                             "fee_usd": sw.fee_usd,
                             "end_ts": round(_sf(rl.get("end_ts"), 0.0), 3),
-                        })
+                        }
+                        if rl["_has_explicit_vol24"] or rl["_vol24_val"] > 0.0:
+                            lg_rec["volume24hr"] = round(rl["_vol24_val"], 2)
+                        legs_out.append(lg_rec)
                     l0 = legs_out[0]
+                    known_vols = [rl["_vol24_val"] for rl in resolved_legs if rl["_has_explicit_vol24"] or rl["_vol24_val"] > 0.0]
+                    min_vol24 = min(known_vols) if known_vols else 0.0
+                    any_exp_vol = any(rl["_has_explicit_vol24"] for rl in resolved_legs)
+                    worst_spread = max(float(rl["book"].spread) for rl in resolved_legs)
+                    leg2_depth_sh = avail_per_leg[1] if len(avail_per_leg) >= 2 else avail_per_leg[0]
                     out: Dict[str, Any] = {
                         "track": track_id,
                         "track_id": track_id,
@@ -701,6 +931,7 @@ def evaluate_r0_multi_leg_box(
                         "is_r0": True,
                         "r0_structure": "MULTI_LEG_BOX",
                         "execution_mode": "R0_TAKER_BOX",
+                        "r0_execution_mode": "R0_TAKER_BOX",
                         "market_id": l0["market_id"],
                         "condition_id": l0["condition_id"],
                         "event_id": str(event_id),
@@ -714,6 +945,7 @@ def evaluate_r0_multi_leg_box(
                         "min_guaranteed_payout_per_share": 1.0,
                         "p_model": 1.0,
                         "fee_type": "zero_fee" if all_zero_fee else resolved_legs[0]["fee_type_norm"],
+                        "fee_rate": 0.0 if all_zero_fee else round(max(rl["fee_rate"] for rl in resolved_legs), 6),
                         "limit_px": round(box_eff, 5),
                         "entry_px": round(box_eff, 5),
                         "entry_px_15x": round(box_eff_15x, 5),
@@ -724,6 +956,11 @@ def evaluate_r0_multi_leg_box(
                         "tte_days": round(max(_sf(rl.get("tte_days"), 1.0) for rl in resolved_legs), 3),
                         "end_ts": round(max(_sf(rl.get("end_ts"), 0.0) for rl in resolved_legs), 3),
                         "obi": round(float(resolved_legs[0]["book"].top_k_obi()), 3),
+                        "volume24hr": round(min_vol24, 2),
+                        "has_explicit_vol24": bool(any_exp_vol),
+                        "spread": round(worst_spread, 5),
+                        "leg1_ask_depth_shares": round(float(avail_per_leg[0]), 2),
+                        "leg2_ask_depth_shares": round(float(leg2_depth_sh), 2),
                     }
                     if game_start_ts > 0.0 and not allow_inplay:
                         out["game_start_ts"] = round(game_start_ts, 3)
@@ -740,6 +977,12 @@ def evaluate_r0_multi_leg_box(
             hedge_idx = 1 - anchor_idx
             a_leg = resolved_legs[anchor_idx]
             h_leg = resolved_legs[hedge_idx]
+            # PCL-137 Fix B1.1: Skip dead `< $100` explicit-`volume24hr` maker rungs before ranking
+            # (preserving 100% compatibility when `"volume24hr"` was omitted/None on synthetic fixtures).
+            if (a_leg["_has_explicit_vol24"] and a_leg["_vol24_val"] < 100.0 - 1e-9) or (
+                h_leg["_has_explicit_vol24"] and h_leg["_vol24_val"] < 100.0 - 1e-9
+            ):
+                continue
             bk_a = a_leg["book"]
             bk_h = h_leg["book"]
             if bk_h.spread > 0.06 or float(bk_a.best_bid or 0.0) < 0.05 or bk_a.spread > 0.75:
@@ -765,9 +1008,10 @@ def evaluate_r0_multi_leg_box(
             if (bk_a.best_ask - max_px_a) > eff_max_ask_gap + 1e-9:
                 continue
             base_cand_px_a = bk_a.best_bid + tk_b if bk_a.spread >= (2.0 * tk_b - 1e-9) else bk_a.best_bid
-            if (2.0 * tk_b - 1e-9) <= bk_a.spread <= (0.08 + 1e-9):
-                # PCL-091: On genuinely fillable 2c-8c spread books, bid up toward `min(best_ask - tick, max_px_a)`
-                # (preserving >= 120 bps maker box margin & 1.5x stress < 0.9985) instead of stopping at best_bid + 1 tick.
+            if all_zero_fee and (2.0 * tk_b - 1e-9) <= bk_a.spread <= (0.08 + 1e-9):
+                # PCL-091 / PCL-140: On 0%-fee 2c-8c spread books, bid up toward `min(best_ask - tick, max_px_a)`
+                # (preserving >= 120 bps maker box margin & 1.5x stress < 0.9985); on fee-bearing books,
+                # preserve `+1` tick FIFO #1 step-in (`base_cand_px_a`) so `ANCHOR_MAKER` retains its V2 fee savings!
                 h_px_15x_est = min(0.9995, h_leg["best_ask"] + 1.5 * 0.0015 + 0.25 * bk_h.spread)
                 h_eff_15x_est, _ = compute_r0_buy_eff_px(
                     h_px_15x_est,
@@ -784,8 +1028,9 @@ def evaluate_r0_multi_leg_box(
             else:
                 cand_px_a = base_cand_px_a
             # Pass `exp_tk_a` (NOT `tk_b`) so zone-boundary `0.04 -> 0.041` snaps to legal `0.04` (`P1-01`)!
+            # PCL-137 Fix B1.2: Lift `0.96 -> 0.985` so high-prob (`$0.965-$0.982`) + cheap-tail dominance boxes quote cleanly.
             lim_px_a, _ = snap_price_to_tick(
-                min(0.96, bk_a.best_ask - tk_ask, max_px_a, cand_px_a),
+                min(0.985, bk_a.best_ask - tk_ask, max_px_a, cand_px_a),
                 "BUY",
                 exp_tk_a,
             )
@@ -800,8 +1045,9 @@ def evaluate_r0_multi_leg_box(
                 fee_exponent=h_leg["fee_exponent"],
                 max_price=min(0.985, h_leg["best_ask"] + 0.015),
             )
-            # Require >= 1.5x L2 hedge depth cushion
-            q_cap_h = math.floor((avail_h / 1.5) * 100.0) / 100.0
+            # PCL-139: Enforce exact shadow-bridge-live L2 hedge depth parity (1.50x zero-fee / 2.25x fee-bearing)
+            _req_h_depth_mult = 1.50 if all_zero_fee else 2.25
+            q_cap_h = math.floor((avail_h / _req_h_depth_mult) * 100.0) / 100.0
             q_cap_b = math.floor((budget / max(0.10, lim_px_a + h_eff_est)) * 100.0) / 100.0
             q_mk = round(min(q_cap_h, q_cap_b), 2)
             if q_mk < q_min_mk - 1e-9:
@@ -833,7 +1079,7 @@ def evaluate_r0_multi_leg_box(
             if (box_eff_mk > max_cost + 1e-9 or box_eff_mk_15x >= 0.9985) and lim_px_a > bk_a.best_bid + 1e-9:
                 # If deeper L2 hedge sweep nudged cost above L1 estimate after stepping up, snap down safely (>= best_bid)
                 safe_l2_px_a, _ = snap_price_to_tick(
-                    min(0.96, bk_a.best_ask - tk_ask, max_cost - sw_h.eff_px, 0.9984 - 0.003 - sw_h.eff_px_15x),
+                    min(0.985, bk_a.best_ask - tk_ask, max_cost - sw_h.eff_px, 0.9984 - 0.003 - sw_h.eff_px_15x),
                     "BUY",
                     exp_tk_a,
                 )
@@ -857,6 +1103,7 @@ def evaluate_r0_multi_leg_box(
                     "token_id": a_leg["token_id"],
                     "neg_risk": bool(a_leg.get("neg_risk", False)),
                     "order_version": int(a_leg.get("order_version") or 2),
+                    "fee_type": a_leg["fee_type_norm"],
                     "fee_rate": a_leg["fee_rate"],
                     "fee_exponent": a_leg["fee_exponent"],
                     "shares": q_mk,
@@ -878,6 +1125,7 @@ def evaluate_r0_multi_leg_box(
                     "token_id": h_leg["token_id"],
                     "neg_risk": bool(h_leg.get("neg_risk", False)),
                     "order_version": int(h_leg.get("order_version") or 2),
+                    "fee_type": h_leg["fee_type_norm"],
                     "fee_rate": h_leg["fee_rate"],
                     "fee_exponent": h_leg["fee_exponent"],
                     "shares": q_mk,
@@ -891,6 +1139,16 @@ def evaluate_r0_multi_leg_box(
                     "end_ts": round(_sf(h_leg.get("end_ts"), 0.0), 3),
                 },
             ]
+            if a_leg["_has_explicit_vol24"] or a_leg["_vol24_val"] > 0.0:
+                legs_mk[0]["volume24hr"] = round(a_leg["_vol24_val"], 2)
+            if h_leg["_has_explicit_vol24"] or h_leg["_vol24_val"] > 0.0:
+                legs_mk[1]["volume24hr"] = round(h_leg["_vol24_val"], 2)
+            known_mk_vols = [
+                rl["_vol24_val"] for rl in (a_leg, h_leg) if rl["_has_explicit_vol24"] or rl["_vol24_val"] > 0.0
+            ]
+            mk_vol24 = min(known_mk_vols) if known_mk_vols else 0.0
+            mk_has_exp_vol = bool(a_leg["_has_explicit_vol24"] or h_leg["_has_explicit_vol24"])
+            anchor_ask_gap = round(max(0.002, float(bk_a.best_ask) - float(lim_px_a)), 5)
             cand_mk: Dict[str, Any] = {
                 "track": track_id,
                 "track_id": track_id,
@@ -898,6 +1156,7 @@ def evaluate_r0_multi_leg_box(
                 "is_r0": True,
                 "r0_structure": "MULTI_LEG_BOX",
                 "execution_mode": "R0_MAKER_ANCHOR_BOX",
+                "r0_execution_mode": "R0_MAKER_ANCHOR_BOX",
                 "market_id": str(a_leg["market_id"]),
                 "condition_id": str(a_leg.get("condition_id") or ""),
                 "event_id": str(event_id),
@@ -916,7 +1175,9 @@ def evaluate_r0_multi_leg_box(
                 "min_guaranteed_payout_per_share": 1.0,
                 "p_model": 1.0,
                 "fee_type": "zero_fee_maker_anchor",
+                "fee_rate": 0.0 if all_zero_fee else round(max(a_leg["fee_rate"], h_leg["fee_rate"]), 6),
                 "limit_px": lim_px_a,
+                "anchor_ask_gap": anchor_ask_gap,
                 "box_eff_px": box_eff_mk,
                 "entry_px": box_eff_mk,
                 "entry_px_15x": box_eff_mk_15x,
@@ -928,6 +1189,12 @@ def evaluate_r0_multi_leg_box(
                 "tte_days": round(max(_sf(a_leg.get("tte_days"), 1.0), _sf(h_leg.get("tte_days"), 1.0)), 3),
                 "end_ts": round(max(_sf(a_leg.get("end_ts"), 0.0), _sf(h_leg.get("end_ts"), 0.0)), 3),
                 "obi": round(float(bk_a.top_k_obi()), 3),
+                "volume24hr": round(mk_vol24, 2),
+                "has_explicit_vol24": mk_has_exp_vol,
+                "spread": round(float(bk_h.spread), 5),
+                "anchor_spread": round(float(bk_a.spread), 5),
+                "hedge_spread": round(float(bk_h.spread), 5),
+                "leg2_ask_depth_shares": round(float(avail_h), 2),
             }
             if game_start_ts > 0.0 and not allow_inplay:
                 cand_mk["game_start_ts"] = round(game_start_ts, 3)
@@ -935,7 +1202,7 @@ def evaluate_r0_multi_leg_box(
                 cand_mk["allow_inplay"] = True
             if extra_fields:
                 cand_mk.update(dict(extra_fields))
-            if best_mk is None or cand_mk["edge_bps"] > best_mk["edge_bps"]:
+            if _r0_better_maker_orientation(cand_mk, best_mk):
                 best_mk = cand_mk
         if best_mk is not None:
             return best_mk
@@ -1024,6 +1291,7 @@ def evaluate_r0_deterministic_single_leg_lock(
                         "r0_structure": "DETERMINISTIC_SINGLE_LEG_CLINCH",
                         "deterministic_clinch_verified": True,
                         "execution_mode": "TAKER",
+                        "r0_execution_mode": "TAKER",
                         "market_id": mid,
                         "condition_id": str(market.get("conditionId") or ""),
                         "event_id": str(event_id or mid),
@@ -1045,6 +1313,8 @@ def evaluate_r0_deterministic_single_leg_lock(
                         "tte_days": round(tte_d, 3),
                         "end_ts": round(end_ts, 3),
                         "obi": round(float(book.top_k_obi()), 3),
+                        "volume24hr": round(_sf(market.get("volume24hr") or market.get("volumeNum"), 0.0), 2),
+                        "spread": round(max(0.0, ba - bb), 5),
                     }
                     if extra_fields:
                         out_tk.update(dict(extra_fields))
@@ -1073,6 +1343,7 @@ def evaluate_r0_deterministic_single_leg_lock(
         "r0_structure": "DETERMINISTIC_SINGLE_LEG_CLINCH",
         "deterministic_clinch_verified": True,
         "execution_mode": "POST_ONLY_MAKER",
+        "r0_execution_mode": "POST_ONLY_MAKER",
         "market_id": mid,
         "condition_id": str(market.get("conditionId") or ""),
         "event_id": str(event_id or mid),
@@ -1096,6 +1367,8 @@ def evaluate_r0_deterministic_single_leg_lock(
         "tte_days": round(tte_d, 3),
         "end_ts": round(end_ts, 3),
         "obi": round(float(book.top_k_obi()), 3),
+        "volume24hr": round(_sf(market.get("volume24hr") or market.get("volumeNum"), 0.0), 2),
+        "spread": round(max(0.0, ba - bb), 5),
     }
     if extra_fields:
         out_mk.update(dict(extra_fields))
@@ -1493,6 +1766,7 @@ def scan_r0_price_family_models(
         start_ts = parse_iso_ts_r0(m.get("startDate") or m.get("_event_start_date"))
         cat = "crypto" if pc["domain"] == "CRYPTO" else "finance"
         ov = infer_r0_order_version(m)
+        has_exp_v24, v24_val = _extract_leg_vol24_info(m)
         parsed_rows.append({
             **pc,
             "m": m,
@@ -1512,6 +1786,8 @@ def scan_r0_price_family_models(
             "tick_size": m.get("orderPriceMinTickSize") or m.get("minimum_tick_size"),
             "neg_risk": bool(m.get("negRisk", False)),
             "order_version": ov,
+            "volume24hr": v24_val,
+            "_has_explicit_vol24": has_exp_v24,
             "yt": yt,
             "nt": nt,
             "yb": books[yt],
@@ -1520,7 +1796,7 @@ def scan_r0_price_family_models(
 
     def _mk_leg(row: Mapping[str, Any], side: str) -> Dict[str, Any]:
         is_y = side.upper() == "YES"
-        return {
+        lg_d: Dict[str, Any] = {
             "market_id": row["market_id"],
             "condition_id": row["condition_id"],
             "event_id": row["event_id"],
@@ -1535,9 +1811,13 @@ def scan_r0_price_family_models(
             "category": row["category"],
             "neg_risk": row["neg_risk"],
             "order_version": row["order_version"],
+            "_has_explicit_vol24": bool(row.get("_has_explicit_vol24", False)),
             "end_ts": row["end_ts"],
             "tte_days": row["tte_days"],
         }
+        if row.get("_has_explicit_vol24") or _sf(row.get("volume24hr"), 0.0) > 0.0:
+            lg_d["volume24hr"] = _sf(row.get("volume24hr"), 0.0)
+        return lg_d
 
     def _hr(fkey: str) -> Optional[float]:
         return headroom_fn(fkey) if callable(headroom_fn) else None
@@ -1566,7 +1846,7 @@ def scan_r0_price_family_models(
             else "R0_02_EQUITY_COMMODITY_STRIKE_LADDER_DOMINANCE"
         )
         fkey_dom = f"R0_STRK:{asset}:{d_ymd}"
-        best_dom: Optional[Dict[str, Any]] = None
+        cands_dom: List[Dict[str, Any]] = []
         for i in range(len(aboves)):
             for j in range(i + 1, len(aboves)):
                 r_lo, r_hi = aboves[i], aboves[j]
@@ -1586,17 +1866,16 @@ def scan_r0_price_family_models(
                     factor_headroom_usd=_hr(fkey_dom),
                     extra_fields={"asset": asset, "strike": r_lo["strike"], "strike_hi": r_hi["strike"]},
                 )
-                if _r0_better(cand, best_dom):
-                    best_dom = cand
-        if best_dom is not None:
-            out[tid_dom].append(best_dom)
+                if cand is not None:
+                    cands_dom.append(cand)
+        out[tid_dom].extend(select_top_k_r0_rungs(cands_dom, max_k=3))
 
         # R0_03 (Range subset Above K0, K0 < lo) & R0_04 (Range disjoint Above K3, K3 > hi)
         if ranges and aboves:
             fkey_03 = f"R0_RNGLO:{asset}:{d_ymd}"
             fkey_04 = f"R0_RNGHI:{asset}:{d_ymd}"
-            best_03: Optional[Dict[str, Any]] = None
-            best_04: Optional[Dict[str, Any]] = None
+            cands_03: List[Dict[str, Any]] = []
+            cands_04: List[Dict[str, Any]] = []
             for rng in ranges:
                 lo_k, hi_k = float(rng["lo"]), float(rng["hi"])
                 for abv in aboves:
@@ -1616,8 +1895,8 @@ def scan_r0_price_family_models(
                             factor_headroom_usd=_hr(fkey_03),
                             extra_fields={"asset": asset, "strike": ka, "strike_hi": hi_k},
                         )
-                        if _r0_better(c3, best_03):
-                            best_03 = c3
+                        if c3 is not None:
+                            cands_03.append(c3)
                     elif ka > hi_k * 1.0001:
                         c4 = evaluate_r0_multi_leg_box(
                             track_id="R0_04_RANGE_DISJOINT_ABOVE_UPPER_BOUND_BOX",
@@ -1630,19 +1909,17 @@ def scan_r0_price_family_models(
                             factor_headroom_usd=_hr(fkey_04),
                             extra_fields={"asset": asset, "strike": lo_k, "strike_hi": ka},
                         )
-                        if _r0_better(c4, best_04):
-                            best_04 = c4
-            if best_03 is not None:
-                out["R0_03_RANGE_SUBSET_ABOVE_LOWER_BOUND_BOX"].append(best_03)
-            if best_04 is not None:
-                out["R0_04_RANGE_DISJOINT_ABOVE_UPPER_BOUND_BOX"].append(best_04)
+                        if c4 is not None:
+                            cands_04.append(c4)
+            out["R0_03_RANGE_SUBSET_ABOVE_LOWER_BOUND_BOX"].extend(select_top_k_r0_rungs(cands_03, max_k=3))
+            out["R0_04_RANGE_DISJOINT_ABOVE_UPPER_BOUND_BOX"].extend(select_top_k_r0_rungs(cands_04, max_k=3))
 
     # 2. R0_06 (UP barrier monotonicity), R0_07 (DOWN barrier monotonicity), R0_09 (Same-strike cross-horizon)
     for (asset, t_kind, orc_t), t_rows in touch_by_asset.items():
         if len(t_rows) < 2 or orc_t == "GENERIC":
             continue
-        best_06_07: Optional[Dict[str, Any]] = None
-        best_09: Optional[Dict[str, Any]] = None
+        cands_06_07: List[Dict[str, Any]] = []
+        cands_09: List[Dict[str, Any]] = []
         for i in range(len(t_rows)):
             for j in range(len(t_rows)):
                 if i == j:
@@ -1680,8 +1957,8 @@ def scan_r0_price_family_models(
                             factor_headroom_usd=_hr(fkey_09),
                             extra_fields={"asset": asset, "strike": k1},
                         )
-                        if _r0_better(c9, best_09):
-                            best_09 = c9
+                        if c9 is not None:
+                            cands_09.append(c9)
 
                 # R0_06: UP barrier K1 < K2, strict 0s window subset `W2 subset W1` (`Hit K2 in W2 => Hit K1 in W1`)
                 if t_kind == "TOUCH_UP" and k2 > k1 * 1.001:
@@ -1698,8 +1975,8 @@ def scan_r0_price_family_models(
                             factor_headroom_usd=_hr(fkey_06),
                             extra_fields={"asset": asset, "strike": k1, "strike_hi": k2},
                         )
-                        if _r0_better(c6, best_06_07):
-                            best_06_07 = c6
+                        if c6 is not None:
+                            cands_06_07.append(c6)
 
                 # R0_07: DOWN barrier K1 < K2, strict 0s window subset `W1 subset W2` (`Dip K1 in W1 => Dip K2 in W2`)
                 if t_kind == "TOUCH_DOWN" and k2 > k1 * 1.001:
@@ -1716,18 +1993,16 @@ def scan_r0_price_family_models(
                             factor_headroom_usd=_hr(fkey_07),
                             extra_fields={"asset": asset, "strike": k1, "strike_hi": k2},
                         )
-                        if _r0_better(c7, best_06_07):
-                            best_06_07 = c7
+                        if c7 is not None:
+                            cands_06_07.append(c7)
 
-        if best_06_07 is not None:
-            tid_b = (
-                "R0_06_UP_BARRIER_MONOTONICITY_BOX"
-                if t_kind == "TOUCH_UP"
-                else "R0_07_DOWN_BARRIER_MONOTONICITY_BOX"
-            )
-            out[tid_b].append(best_06_07)
-        if best_09 is not None:
-            out["R0_09_CROSS_HORIZON_BARRIER_INCLUSION_BOX"].append(best_09)
+        tid_b = (
+            "R0_06_UP_BARRIER_MONOTONICITY_BOX"
+            if t_kind == "TOUCH_UP"
+            else "R0_07_DOWN_BARRIER_MONOTONICITY_BOX"
+        )
+        out[tid_b].extend(select_top_k_r0_rungs(cands_06_07, max_k=3))
+        out["R0_09_CROSS_HORIZON_BARRIER_INCLUSION_BOX"].extend(select_top_k_r0_rungs(cands_09, max_k=3))
 
     # 3. R0_05: Terminal Close > K_close implies One-Touch Hit UP <= K_hit (with 20 bps buffer + explicit identical oracle!)
     for (asset, _dom, orc, _d_ymd), t_list in term_groups.items():
@@ -1736,7 +2011,7 @@ def scan_r0_price_family_models(
         up_touches = touch_by_asset.get((asset, "TOUCH_UP", orc)) or []
         if not up_touches:
             continue
-        best_05: Optional[Dict[str, Any]] = None
+        cands_05: List[Dict[str, Any]] = []
         for r_cl in t_list:
             if r_cl["kind"] != "TERMINAL_ABOVE":
                 continue
@@ -1759,10 +2034,9 @@ def scan_r0_price_family_models(
                         factor_headroom_usd=_hr(fkey_05),
                         extra_fields={"asset": asset, "strike": float(r_ht["strike"]), "strike_hi": float(r_cl["strike"])},
                     )
-                    if _r0_better(c5, best_05):
-                        best_05 = c5
-        if best_05 is not None:
-            out["R0_05_TERMINAL_IMPLIES_ONETOUCH_INCLUSION_BOX"].append(best_05)
+                    if c5 is not None:
+                        cands_05.append(c5)
+        out["R0_05_TERMINAL_IMPLIES_ONETOUCH_INCLUSION_BOX"].extend(select_top_k_r0_rungs(cands_05, max_k=3))
 
     return out
 
@@ -1779,11 +2053,12 @@ def evaluate_r0_08_deadline_survival_event(
     nav_usd: float = DEFAULT_R0_VIRTUAL_NAV_USD,
     factor_headroom_usd: Optional[float] = None,
     extract_tokens_fn: Any = None,
-) -> Optional[Dict[str, Any]]:
+    return_top_k: bool = False,
+) -> Any:
     """`R0_08_CUMULATIVE_DEADLINE_SURVIVAL_BOX`: `Occurs by T1 => Occurs by T2` (`T1 < T2`, identical stem)."""
     eid = str(ev.get("id") or "")
     if not eid:
-        return None
+        return [] if return_top_k else None
     by_stem: Dict[str, List[Dict[str, Any]]] = {}
     for m in (ev.get("markets") or []):
         if not isinstance(m, Mapping) or not is_clean_r0_market(m):
@@ -1814,7 +2089,7 @@ def evaluate_r0_08_deadline_survival_event(
             "nb": books[nt],
         })
 
-    best: Optional[Dict[str, Any]] = None
+    cands_08: List[Dict[str, Any]] = []
     fkey = f"R0_CAL:{eid}"
     for _stem, rungs in by_stem.items():
         if len(rungs) < 2:
@@ -1826,22 +2101,22 @@ def evaluate_r0_08_deadline_survival_event(
                 if r2["parsed_ymd"] <= r1["parsed_ymd"] or (r2["end_ts"] - r1["end_ts"]) < 12.0 * 3600.0:
                     continue
                 legs = [
-                    {
+                    _attach_market_vol24({
                         "market_id": r1["market_id"], "condition_id": r1["condition_id"], "event_id": eid,
                         "question": r1["question"], "side": "NO", "token_id": r1["nt"], "book": r1["nb"],
                         "fees_enabled": r1["m"].get("feesEnabled"), "fee_type": r1["m"].get("feeType"), "fee_schedule": r1["m"].get("feeSchedule") or r1["m"].get("fee_schedule"),
                         "category": "politics", "neg_risk": bool(r1["m"].get("negRisk", False)),
                         "order_version": infer_r0_order_version(r1["m"]),
                         "end_ts": r1["end_ts"], "tte_days": r1["tte_days"],
-                    },
-                    {
+                    }, r1["m"]),
+                    _attach_market_vol24({
                         "market_id": r2["market_id"], "condition_id": r2["condition_id"], "event_id": eid,
                         "question": r2["question"], "side": "YES", "token_id": r2["yt"], "book": r2["yb"],
                         "fees_enabled": r2["m"].get("feesEnabled"), "fee_type": r2["m"].get("feeType"), "fee_schedule": r2["m"].get("feeSchedule") or r2["m"].get("fee_schedule"),
                         "category": "politics", "neg_risk": bool(r2["m"].get("negRisk", False)),
                         "order_version": infer_r0_order_version(r2["m"]),
                         "end_ts": r2["end_ts"], "tte_days": r2["tte_days"],
-                    },
+                    }, r2["m"]),
                 ]
                 cand = evaluate_r0_multi_leg_box(
                     track_id="R0_08_CUMULATIVE_DEADLINE_SURVIVAL_BOX",
@@ -1853,9 +2128,12 @@ def evaluate_r0_08_deadline_survival_event(
                     nav_usd=nav_usd,
                     factor_headroom_usd=factor_headroom_usd,
                 )
-                if _r0_better(cand, best):
-                    best = cand
-    return best
+                if cand is not None:
+                    cands_08.append(cand)
+    top_08 = select_top_k_r0_rungs(cands_08, max_k=3)
+    if return_top_k:
+        return top_08
+    return top_08[0] if top_08 else None
 
 
 def evaluate_r0_10_earthquake_ladder_event(
@@ -2250,7 +2528,8 @@ def evaluate_r0_negrisk_partition_event(
     nav_usd: float = DEFAULT_R0_VIRTUAL_NAV_USD,
     headroom_fn: Any = None,
     extract_tokens_fn: Any = None,
-) -> Dict[str, Dict[str, Any]]:
+    return_top_k: bool = False,
+) -> Dict[str, Any]:
     """
     Evaluates Family III NegRisk partition & 2-leg mutual-exclusion R0 models on `ev` (`P0-06` hardened):
       - Strictly requires `m.get("negRisk") is True` on every leg & homogeneous `negRiskMarketID`.
@@ -2321,12 +2600,16 @@ def evaluate_r0_negrisk_partition_event(
         gs = parse_iso_ts_r0(m.get("gameStartTime") or ev.get("startTime") or ev.get("gameStartTime"))
         if gs > 0.0:
             min_gs_ts = gs if min_gs_ts <= 0.0 else min(min_gs_ts, gs)
+        has_exp_v24, v24_val = _extract_leg_vol24_info(m)
         clean_legs.append({
             "m": m, "market_id": str(m.get("id") or ""), "condition_id": str(m.get("conditionId") or ""),
             "nrm_id": m_nrm_id,
             "question": str(m.get("question") or ""), "end_ts": end_ts, "tte_days": tte_d,
             "yt": yt, "nt": nt, "yb": books[yt], "nb": books[nt],
             "order_version": infer_r0_order_version(m),
+            "_has_explicit_vol24": has_exp_v24,
+            "volume24hr": v24_val,
+            "exp_low_vol": bool(has_exp_v24 and v24_val < 100.0 - 1e-9),
         })
 
     if len(clean_legs) < 2:
@@ -2347,7 +2630,7 @@ def evaluate_r0_negrisk_partition_event(
 
     def _leg_dict(cl: Mapping[str, Any], side: str) -> Dict[str, Any]:
         isy = side == "YES"
-        return {
+        return _attach_market_vol24({
             "market_id": cl["market_id"], "condition_id": cl["condition_id"], "event_id": eid,
             "question": cl["question"], "side": side,
             "token_id": cl["yt"] if isy else cl["nt"],
@@ -2355,7 +2638,7 @@ def evaluate_r0_negrisk_partition_event(
             "fees_enabled": cl["m"].get("feesEnabled"), "fee_type": cl["m"].get("feeType"), "fee_schedule": cl["m"].get("feeSchedule") or cl["m"].get("fee_schedule"),
             "category": cat, "neg_risk": True, "order_version": cl["order_version"],
             "end_ts": cl["end_ts"], "tte_days": cl["tte_days"],
-        }
+        }, cl["m"])
 
     # 1. Exhaustive ALL_YES Complete Set (`negRiskAugmented == False`, `all_present == True`, `_verify_negrisk_all_yes_exhaustive`, `sum_yes_mids >= 0.90`, `2 <= N <= 6`)
     sum_yes_mids = sum(float(cl["yb"].midpoint) for cl in clean_legs)
@@ -2378,7 +2661,7 @@ def evaluate_r0_negrisk_partition_event(
                 game_start_ts=min_gs_ts or clean_legs[0]["end_ts"],
             )
             if c_soc:
-                out["R0_18_THREE_WAY_SOCCER_1X2_COMPLETE_PARITY"] = c_soc
+                out["R0_18_THREE_WAY_SOCCER_1X2_COMPLETE_PARITY"] = [c_soc] if return_top_k else c_soc
         elif is_fed:
             fk_f = f"R0_FED:{eid}"
             c_fed = evaluate_r0_multi_leg_box(
@@ -2388,7 +2671,7 @@ def evaluate_r0_negrisk_partition_event(
                 nav_usd=nav_usd, factor_headroom_usd=_hr(fk_f), allow_maker_anchor=(len(yes_specs) == 2),
             )
             if c_fed:
-                out["R0_15_FED_DECISION_PARTITION_COMPLETE_BOX"] = c_fed
+                out["R0_15_FED_DECISION_PARTITION_COMPLETE_BOX"] = [c_fed] if return_top_k else c_fed
         else:
             fk_13 = f"R0_NR_YES:{eid}"
             c_13 = evaluate_r0_multi_leg_box(
@@ -2398,10 +2681,13 @@ def evaluate_r0_negrisk_partition_event(
                 nav_usd=nav_usd, factor_headroom_usd=_hr(fk_13), allow_maker_anchor=(len(yes_specs) == 2),
             )
             if c_13:
-                out["R0_13_NEGRISK_EXHAUSTIVE_ALL_YES_COMPLETE_SET"] = c_13
+                out["R0_13_NEGRISK_EXHAUSTIVE_ALL_YES_COMPLETE_SET"] = [c_13] if return_top_k else c_13
 
     # 2. 2-Leg `NO_i + NO_j` Mutual-Exclusion Box (`NO_i + NO_j >= $1.00` in ALL states!)
-    by_no_ask = sorted(clean_legs, key=lambda x: float(x["nb"].best_ask))[:6]
+    by_no_ask = sorted(
+        clean_legs,
+        key=lambda x: (1 if x.get("exp_low_vol") else 0, float(x["nb"].best_ask), -_sf(x.get("volume24hr"), 0.0)),
+    )[:8]
     if len(by_no_ask) >= 2:
         if is_wx:
             tid_no, fk_no, sub_no = "R0_16_WEATHER_DISJOINT_BRACKET_NO_PAIR_BOX", f"R0_WXNO:{eid}", "WEATHER_2LEG_NO_BOX"
@@ -2414,7 +2700,13 @@ def evaluate_r0_negrisk_partition_event(
         else:
             tid_no, fk_no, sub_no = "R0_14_NEGRISK_TWO_LEG_NO_MUTUAL_EXCLUSION_BOX", f"R0_NR2NO:{eid}", "NEGRISK_2LEG_NO_BOX"
 
-        best_no: Optional[Dict[str, Any]] = None
+        cands_no: List[Dict[str, Any]] = []
+        raw_hr_no = _hr(fk_no)
+        eff_hr_no: Optional[float] = (
+            min(float(nav_usd) * 0.15, max(0.0, float(raw_hr_no)))
+            if (is_wx and raw_hr_no is not None)
+            else (float(nav_usd) * 0.15 if is_wx else raw_hr_no)
+        )
         for i_n in range(len(by_no_ask)):
             for j_n in range(i_n + 1, len(by_no_ask)):
                 a, b = by_no_ask[i_n], by_no_ask[j_n]
@@ -2428,13 +2720,14 @@ def evaluate_r0_negrisk_partition_event(
                     event_id=eid,
                     legs_spec=[_leg_dict(a, "NO"), _leg_dict(b, "NO")],
                     nav_usd=nav_usd,
-                    factor_headroom_usd=_hr(fk_no),
+                    factor_headroom_usd=eff_hr_no,
                     game_start_ts=(min_gs_ts or clean_legs[0]["end_ts"]) if is_soccer_3w else 0.0,
                 )
-                if _r0_better(c_no, best_no):
-                    best_no = c_no
-        if best_no:
-            out[tid_no] = best_no
+                if c_no is not None:
+                    cands_no.append(c_no)
+        top_no = select_top_k_r0_rungs(cands_no, max_k=3)
+        if top_no:
+            out[tid_no] = top_no if return_top_k else top_no[0]
 
     return out
 
@@ -2706,7 +2999,7 @@ def evaluate_r0_us_sports_and_alt_trees(
         is_two_way_league = lg_hint in ("NBA", "NFL", "CFB", "NCAAB", "NHL")
         if ml_row is not None and spreads and is_two_way_league:
             fk_19 = f"R0_MLSPR:{eid}"
-            best_19: Optional[Dict[str, Any]] = None
+            cands_19: List[Dict[str, Any]] = []
             t0, t1 = ml_row["outs"][0], ml_row["outs"][1]
             for sp in spreads:
                 if sp["line"] > -0.5 + 1e-6:
@@ -2720,20 +3013,20 @@ def evaluate_r0_us_sports_and_alt_trees(
                 ml_bk = ml_row["yb"] if m0 else ml_row["nb"]
                 # Team covers negative spread (-0.5, -1.5, -3.5...) => Team wins ML!
                 legs_19 = [
-                    {
+                    _attach_market_vol24({
                         "market_id": ml_row["market_id"], "condition_id": ml_row["condition_id"], "event_id": eid,
                         "question": ml_row["question"], "side": ml_side, "token_id": ml_tok, "book": ml_bk,
                         "fees_enabled": ml_row["m"].get("feesEnabled"), "fee_type": ml_row["m"].get("feeType"), "fee_schedule": ml_row["m"].get("feeSchedule") or ml_row["m"].get("fee_schedule"),
                         "category": "sports", "neg_risk": bool(ml_row["m"].get("negRisk", False)),
                         "order_version": ml_row["ov"], "end_ts": ml_row["end_ts"], "tte_days": ml_row["tte_days"],
-                    },
-                    {
+                    }, ml_row["m"]),
+                    _attach_market_vol24({
                         "market_id": sp["market_id"], "condition_id": sp["condition_id"], "event_id": eid,
                         "question": sp["question"], "side": "NO", "token_id": sp["nt"], "book": sp["nb"],
                         "fees_enabled": sp["m"].get("feesEnabled"), "fee_type": sp["m"].get("feeType"), "fee_schedule": sp["m"].get("feeSchedule") or sp["m"].get("fee_schedule"),
                         "category": "sports", "neg_risk": bool(sp["m"].get("negRisk", False)),
                         "order_version": sp["ov"], "end_ts": sp["end_ts"], "tte_days": sp["tte_days"],
-                    },
+                    }, sp["m"]),
                 ]
                 c19 = evaluate_r0_multi_leg_box(
                     track_id="R0_19_US_SPORTS_ML_VS_FAVORITE_SPREAD_CORRIDOR",
@@ -2742,15 +3035,14 @@ def evaluate_r0_us_sports_and_alt_trees(
                     nav_usd=nav_usd, factor_headroom_usd=_hr(fk_19), game_start_ts=gs_ts,
                     extra_fields={"league": lg_hint},
                 )
-                if _r0_better(c19, best_19):
-                    best_19 = c19
-            if best_19 is not None:
-                out["R0_19_US_SPORTS_ML_VS_FAVORITE_SPREAD_CORRIDOR"].append(best_19)
+                if c19 is not None:
+                    cands_19.append(c19)
+            out["R0_19_US_SPORTS_ML_VS_FAVORITE_SPREAD_CORRIDOR"].extend(select_top_k_r0_rungs(cands_19, max_k=3))
 
         # 2. R0_20: Alt-Spread Corridor (`L_1 < L_2` on same team -> `NO(A, L_1) + YES(A, L_2)`)
         if len(spreads) >= 2:
             fk_20 = f"R0_ALTSPR:{eid}"
-            best_20: Optional[Dict[str, Any]] = None
+            cands_20: List[Dict[str, Any]] = []
             for i in range(len(spreads)):
                 for j in range(len(spreads)):
                     if i == j:
@@ -2769,20 +3061,20 @@ def evaluate_r0_us_sports_and_alt_trees(
                     if ln_2 <= s_lo["line"] + 0.01:
                         continue
                     legs_20 = [
-                        {
+                        _attach_market_vol24({
                             "market_id": s_lo["market_id"], "condition_id": s_lo["condition_id"], "event_id": eid,
                             "question": s_lo["question"], "side": "NO", "token_id": s_lo["nt"], "book": s_lo["nb"],
                             "fees_enabled": s_lo["m"].get("feesEnabled"), "fee_type": s_lo["m"].get("feeType"), "fee_schedule": s_lo["m"].get("feeSchedule") or s_lo["m"].get("fee_schedule"),
                             "category": "sports", "neg_risk": bool(s_lo["m"].get("negRisk", False)),
                             "order_version": s_lo["ov"], "end_ts": s_lo["end_ts"], "tte_days": s_lo["tte_days"],
-                        },
-                        {
+                        }, s_lo["m"]),
+                        _attach_market_vol24({
                             "market_id": s_hi["market_id"], "condition_id": s_hi["condition_id"], "event_id": eid,
                             "question": s_hi["question"], "side": s2_side, "token_id": s2_tok, "book": s2_bk,
                             "fees_enabled": s_hi["m"].get("feesEnabled"), "fee_type": s_hi["m"].get("feeType"), "fee_schedule": s_hi["m"].get("feeSchedule") or s_hi["m"].get("fee_schedule"),
                             "category": "sports", "neg_risk": bool(s_hi["m"].get("negRisk", False)),
                             "order_version": s_hi["ov"], "end_ts": s_hi["end_ts"], "tte_days": s_hi["tte_days"],
-                        },
+                        }, s_hi["m"]),
                     ]
                     c20 = evaluate_r0_multi_leg_box(
                         track_id="R0_20_SPORTS_ALT_SPREAD_LADDER_CORRIDOR_BOX",
@@ -2791,36 +3083,35 @@ def evaluate_r0_us_sports_and_alt_trees(
                         nav_usd=nav_usd, factor_headroom_usd=_hr(fk_20), game_start_ts=gs_ts,
                         extra_fields={"league": lg_hint or "SPORTS"},
                     )
-                    if _r0_better(c20, best_20):
-                        best_20 = c20
-            if best_20 is not None:
-                out["R0_20_SPORTS_ALT_SPREAD_LADDER_CORRIDOR_BOX"].append(best_20)
+                    if c20 is not None:
+                        cands_20.append(c20)
+            out["R0_20_SPORTS_ALT_SPREAD_LADDER_CORRIDOR_BOX"].extend(select_top_k_r0_rungs(cands_20, max_k=3))
 
         # 3. R0_21: Alt-Total Over/Under Corridor (`T_1 < T_2` -> `YES(Over T_1) + NO(Over T_2)`)
         if len(totals) >= 2:
             totals.sort(key=lambda x: x["line"])
             fk_21 = f"R0_ALTTOT:{eid}"
-            best_21: Optional[Dict[str, Any]] = None
+            cands_21: List[Dict[str, Any]] = []
             for i in range(len(totals)):
                 for j in range(i + 1, len(totals)):
                     t_lo, t_hi = totals[i], totals[j]
                     if t_hi["line"] <= t_lo["line"] + 0.01:
                         continue
                     legs_21 = [
-                        {
+                        _attach_market_vol24({
                             "market_id": t_lo["market_id"], "condition_id": t_lo["condition_id"], "event_id": eid,
                             "question": t_lo["question"], "side": "YES", "token_id": t_lo["yt"], "book": t_lo["yb"],
                             "fees_enabled": t_lo["m"].get("feesEnabled"), "fee_type": t_lo["m"].get("feeType"), "fee_schedule": t_lo["m"].get("feeSchedule") or t_lo["m"].get("fee_schedule"),
                             "category": "sports", "neg_risk": bool(t_lo["m"].get("negRisk", False)),
                             "order_version": t_lo["ov"], "end_ts": t_lo["end_ts"], "tte_days": t_lo["tte_days"],
-                        },
-                        {
+                        }, t_lo["m"]),
+                        _attach_market_vol24({
                             "market_id": t_hi["market_id"], "condition_id": t_hi["condition_id"], "event_id": eid,
                             "question": t_hi["question"], "side": "NO", "token_id": t_hi["nt"], "book": t_hi["nb"],
                             "fees_enabled": t_hi["m"].get("feesEnabled"), "fee_type": t_hi["m"].get("feeType"), "fee_schedule": t_hi["m"].get("feeSchedule") or t_hi["m"].get("fee_schedule"),
                             "category": "sports", "neg_risk": bool(t_hi["m"].get("negRisk", False)),
                             "order_version": t_hi["ov"], "end_ts": t_hi["end_ts"], "tte_days": t_hi["tte_days"],
-                        },
+                        }, t_hi["m"]),
                     ]
                     c21 = evaluate_r0_multi_leg_box(
                         track_id="R0_21_SPORTS_ALT_TOTAL_OVER_UNDER_CORRIDOR_BOX",
@@ -2829,10 +3120,9 @@ def evaluate_r0_us_sports_and_alt_trees(
                         nav_usd=nav_usd, factor_headroom_usd=_hr(fk_21), game_start_ts=gs_ts,
                         extra_fields={"league": lg_hint or "SPORTS"},
                     )
-                    if _r0_better(c21, best_21):
-                        best_21 = c21
-            if best_21 is not None:
-                out["R0_21_SPORTS_ALT_TOTAL_OVER_UNDER_CORRIDOR_BOX"].append(best_21)
+                    if c21 is not None:
+                        cands_21.append(c21)
+            out["R0_21_SPORTS_ALT_TOTAL_OVER_UNDER_CORRIDOR_BOX"].extend(select_top_k_r0_rungs(cands_21, max_k=3))
 
     return out
 
@@ -3324,18 +3614,18 @@ def evaluate_r0_26_ufc_combat_trees(
 
         def _uleg(r: Mapping[str, Any], side: str) -> Dict[str, Any]:
             isy = side == "YES"
-            return {
+            return _attach_market_vol24({
                 "market_id": r["mid"], "condition_id": r["cid"], "event_id": eid,
                 "question": r["q"], "side": side, "token_id": r["yt"] if isy else r["nt"],
                 "book": r["yb"] if isy else r["nb"],
                 "fees_enabled": r["m"].get("feesEnabled"), "fee_type": r["m"].get("feeType"), "fee_schedule": r["m"].get("feeSchedule") or r["m"].get("fee_schedule"),
                 "category": "sports", "neg_risk": bool(r["m"].get("negRisk", False)),
                 "order_version": r["ov"], "end_ts": r["end_ts"], "tte_days": max(0.05, (gs_ts - now_ts) / 86400.0),
-            }
+            }, r["m"])
 
         fk_26 = f"R0_UFC:{eid}"
         hr = headroom_fn(fk_26) if callable(headroom_fn) else None
-        best_26: Optional[Dict[str, Any]] = None
+        cands_26: List[Dict[str, Any]] = []
         pairs: List[Tuple[str, List[Dict[str, Any]]]] = []
         # Safe against Round-2 Technical Decision: KO/TKO/Sub and Full Distance on THIS single-bout event are mutually exclusive!
         if len(dist_rows) == 1:
@@ -3364,10 +3654,9 @@ def evaluate_r0_26_ufc_combat_trees(
                 legs_spec=lgs_u, nav_usd=nav_usd, factor_headroom_usd=hr, game_start_ts=gs_ts,
                 extra_fields={"league": "UFC"},
             )
-            if _r0_better(c26, best_26):
-                best_26 = c26
-        if best_26 is not None:
-            results.append(best_26)
+            if c26 is not None:
+                cands_26.append(c26)
+        results.extend(select_top_k_r0_rungs(cands_26, max_k=3))
     return results
 
 
@@ -4009,6 +4298,18 @@ _RETIRE_WORD_RE = re.compile(r"\b(?:retir(?:e|ed|ement|es)|walkover)\b", re.IGNO
 _RETIRE_VOID_RE = re.compile(r"\b(?:void(?:ed)?|refund(?:ed)?|cancel(?:ed|led)?|50[\s/\-]+50|resolved\s+50)\b", re.IGNORECASE)
 
 
+def _is_over_under_outcomes(outs: Sequence[str]) -> bool:
+    """Accepts exact `['Over', 'Under']` as well as Gamma line-suffixed `['Over 2.5', 'Under 2.5']`."""
+    if len(outs) != 2:
+        return False
+    o0 = str(outs[0] or "").strip().lower()
+    o1 = str(outs[1] or "").strip().lower()
+    return bool(
+        (o0 == "over" or re.match(r"^over\s+\d+(?:\.\d+)?$", o0))
+        and (o1 == "under" or re.match(r"^under\s+\d+(?:\.\d+)?$", o1))
+    )
+
+
 def _tennis_player_tokens(name: str) -> List[str]:
     cleaned = re.sub(r"[^a-z0-9\s]+", " ", str(name or "").lower())
     return [t for t in cleaned.split() if t and t not in ("jr", "sr", "ii", "iii")]
@@ -4174,10 +4475,10 @@ def evaluate_r0_33_tennis_set_dominance_boxes(
                             })
             elif (
                 (smt == "tennis_set_totals" or "total sets" in ql or ("sets" in ql and "o/u" in ql))
-                and outs[0].lower() == "over" and outs[1].lower() == "under"
+                and _is_over_under_outcomes(outs)
                 and not _TENNIS_BAD_SUBMKT_RE.search(q)
             ):
-                mt = re.search(r"\b([234]\.5)\b", ql)
+                mt = re.search(r"\b([234]\.5)\b", ql) or re.search(r"\b([234]\.5)\b", outs[0].lower())
                 if mt:
                     ln_t = float(mt.group(1))
                     set_totals[ln_t] = {
@@ -4195,7 +4496,7 @@ def evaluate_r0_33_tennis_set_dominance_boxes(
         def _tleg(r: Mapping[str, Any], side: str) -> Dict[str, Any]:
             isy = side == "YES"
             tte = max(0.05, (r["end_ts"] - float(now_ts)) / 86400.0)
-            return {
+            return _attach_market_vol24({
                 "market_id": r["mid"], "condition_id": r["cid"], "event_id": eid,
                 "question": r["q"], "side": side,
                 "token_id": r["yt"] if isy else r["nt"],
@@ -4204,11 +4505,11 @@ def evaluate_r0_33_tennis_set_dominance_boxes(
                 "fee_schedule": r["m"].get("feeSchedule") or r["m"].get("fee_schedule"),
                 "category": "sports", "neg_risk": bool(r["m"].get("negRisk", False)),
                 "order_version": r["ov"], "end_ts": r["end_ts"], "tte_days": tte,
-            }
+            }, r["m"])
 
         fk = f"R0_TENNIS:{eid}"
         hr = headroom_fn(fk) if callable(headroom_fn) else None
-        best: Optional[Dict[str, Any]] = None
+        cands_33: List[Dict[str, Any]] = []
 
         for sp in set_spreads:
             ln = float(sp["line"])
@@ -4237,8 +4538,8 @@ def evaluate_r0_33_tennis_set_dominance_boxes(
                         legs_spec=legs_m, nav_usd=nav_usd, factor_headroom_usd=hr,
                         game_start_ts=gs_ts, extra_fields={"league": "TENNIS"},
                     )
-                    if _r0_better(cand, best):
-                        best = cand
+                    if cand is not None:
+                        cands_33.append(cand)
 
             # Disjoint straight-sets sweep vs Over total sets
             if is_safe_bo3 and abs(ln - (-1.5)) < 1e-6 and 2.5 in set_totals:
@@ -4252,8 +4553,8 @@ def evaluate_r0_33_tennis_set_dominance_boxes(
                         nav_usd=nav_usd, factor_headroom_usd=hr,
                         game_start_ts=gs_ts, extra_fields={"league": "TENNIS"},
                     )
-                    if _r0_better(cand_d, best):
-                        best = cand_d
+                    if cand_d is not None:
+                        cands_33.append(cand_d)
             elif abs(ln - (-2.5)) < 1e-6 and 3.5 in set_totals:
                 tot35 = set_totals[3.5]
                 if _tennis_retirement_rules_compatible(sp["m"], tot35["m"]):
@@ -4265,8 +4566,8 @@ def evaluate_r0_33_tennis_set_dominance_boxes(
                         nav_usd=nav_usd, factor_headroom_usd=hr,
                         game_start_ts=gs_ts, extra_fields={"league": "TENNIS"},
                     )
-                    if _r0_better(cand_d5, best):
-                        best = cand_d5
+                    if cand_d5 is not None:
+                        cands_33.append(cand_d5)
 
         # Bo5 same-player set-handicap ladder: A -2.5 subset A -1.5 => YES(A -1.5) + NO(A -2.5) >= $1.00
         for s_lo in set_spreads:
@@ -4283,11 +4584,10 @@ def evaluate_r0_33_tennis_set_dominance_boxes(
                             nav_usd=nav_usd, factor_headroom_usd=hr,
                             game_start_ts=gs_ts, extra_fields={"league": "TENNIS"},
                         )
-                        if _r0_better(cand_l, best):
-                            best = cand_l
+                        if cand_l is not None:
+                            cands_33.append(cand_l)
 
-        if best is not None:
-            results.append(best)
+        results.extend(select_top_k_r0_rungs(cands_33, max_k=3))
     return results
 
 
@@ -4547,12 +4847,26 @@ def evaluate_r0_35_player_prop_monotonicity_boxes(
         p_norm, st_type, ln = str(parsed[0]), str(parsed[1]).upper(), _sf(parsed[2], -1.0)
         if not p_norm or not st_type or ln < 0.5:
             continue
-        # Fail-closed style split: half-hook O/U vs integer N+ milestone (avoid subtle rounding/DNP mismatches)
+        ql_prop = q.lower()
+        # Fail-closed style split: half-hook `Over`/`Under` O/U vs Gamma `Yes`/`No` O/U (`OU_YN`) vs integer N+ milestone
+        # (`PLUS`), preventing cross-convention DNP or inclusive/strict threshold mixing.
         if outs[0] == "over" and _is_half_hook(ln):
             style = "OU"
             eff_ln = round(ln, 2)
         elif outs[0] == "yes" and (_PROP_PLUS_RE.search(q) or _PROP_AT_LEAST_RE.search(q)):
             style = "PLUS"
+            eff_ln = round(ln, 2)
+        elif (
+            outs[0] == "yes"
+            and _is_half_hook(ln)
+            and (
+                "o/u" in ql_prop
+                or "over/under" in ql_prop
+                or bool(re.search(r"\b(?:over|more\s+than)\s+\d", ql_prop))
+            )
+            and not re.search(r"(?<!/)\bunder\b", ql_prop)
+        ):
+            style = "OU_YN"
             eff_ln = round(ln, 2)
         else:
             continue
@@ -4579,7 +4893,7 @@ def evaluate_r0_35_player_prop_monotonicity_boxes(
         rungs.sort(key=lambda r: r["line"])
         fk = f"R0_PROP:{lg}:{eid}:{p_norm}:{st_type}"
         hr = headroom_fn(fk) if callable(headroom_fn) else None
-        best: Optional[Dict[str, Any]] = None
+        cands_35: List[Dict[str, Any]] = []
         for i in range(len(rungs)):
             for j in range(i + 1, len(rungs)):
                 r_lo, r_hi = rungs[i], rungs[j]
@@ -4588,7 +4902,7 @@ def evaluate_r0_35_player_prop_monotonicity_boxes(
                 if abs(r_hi["gs_ts"] - r_lo["gs_ts"]) > 300.0:
                     continue
                 legs = [
-                    {
+                    _attach_market_vol24({
                         "market_id": r_lo["mid"], "condition_id": r_lo["cid"], "event_id": eid,
                         "question": r_lo["q"], "side": "YES", "token_id": r_lo["yt"], "book": r_lo["yb"],
                         "fees_enabled": r_lo["m"].get("feesEnabled"), "fee_type": r_lo["m"].get("feeType"),
@@ -4596,8 +4910,8 @@ def evaluate_r0_35_player_prop_monotonicity_boxes(
                         "category": "sports", "neg_risk": bool(r_lo["m"].get("negRisk", False)),
                         "order_version": r_lo["ov"], "end_ts": r_lo["end_ts"],
                         "tte_days": max(0.05, (r_lo["end_ts"] - float(now_ts)) / 86400.0),
-                    },
-                    {
+                    }, r_lo["m"]),
+                    _attach_market_vol24({
                         "market_id": r_hi["mid"], "condition_id": r_hi["cid"], "event_id": eid,
                         "question": r_hi["q"], "side": "NO", "token_id": r_hi["nt"], "book": r_hi["nb"],
                         "fees_enabled": r_hi["m"].get("feesEnabled"), "fee_type": r_hi["m"].get("feeType"),
@@ -4605,7 +4919,7 @@ def evaluate_r0_35_player_prop_monotonicity_boxes(
                         "category": "sports", "neg_risk": bool(r_hi["m"].get("negRisk", False)),
                         "order_version": r_hi["ov"], "end_ts": r_hi["end_ts"],
                         "tte_days": max(0.05, (r_hi["end_ts"] - float(now_ts)) / 86400.0),
-                    },
+                    }, r_hi["m"]),
                 ]
                 cand = evaluate_r0_multi_leg_box(
                     track_id="R0_35_PLAYER_PROP_MILESTONE_MONOTONICITY_BOX",
@@ -4616,10 +4930,9 @@ def evaluate_r0_35_player_prop_monotonicity_boxes(
                     game_start_ts=min(r_lo["gs_ts"], r_hi["gs_ts"]),
                     extra_fields={"league": lg, "player_norm": p_norm, "stat_type": st_type, "line_lo": r_lo["line"], "line_hi": r_hi["line"]},
                 )
-                if _r0_better(cand, best):
-                    best = cand
-        if best is not None:
-            results.append(best)
+                if cand is not None:
+                    cands_35.append(cand)
+        results.extend(select_top_k_r0_rungs(cands_35, max_k=3))
     return results
 
 
@@ -4965,3 +5278,3176 @@ def evaluate_r0_36_box_office_and_steam_locks(
                                 seen_mids.add(mid)
                                 results.append(c)
     return results
+
+
+def evaluate_r0_37_zero_fee_deadline_calendar_boxes(
+    events: Sequence[Mapping[str, Any]],
+    books: Mapping[str, Any],
+    *,
+    now_ts: float,
+    nav_usd: float = DEFAULT_R0_VIRTUAL_NAV_USD,
+    headroom_fn: Any = None,
+    extract_tokens_fn: Any = None,
+) -> List[Dict[str, Any]]:
+    """
+    `R0_37_ZERO_FEE_DEADLINE_CALENDAR_MAKER_BOX` (PCL-134, Pure-R0 Strict `0%`-Fee Cumulative Deadline Box):
+      - Scans verified `0%`-fee politics/geopolitics/macro/tech cumulative deadline ladders (`Occurs by T_1 => Occurs by T_2`).
+      - Enforces strict `fee_rate == 0.0` on BOTH legs, identical normalized proposition stem within the same
+        event, strictly ordered dates (`parsed_ymd_2 > parsed_ymd_1`, `end_ts_2 - end_ts_1 >= 12h`), and
+        prices `NO(by T_1) + YES(by T_2)` (`>= $1.00` across all states; `$2.00` payout in `(T_1, T_2]`).
+    """
+    if not events or not books:
+        return []
+    results: List[Dict[str, Any]] = []
+    seen_eids: Set[str] = set()
+    for ev in events:
+        if not isinstance(ev, Mapping):
+            continue
+        eid = str(ev.get("id") or "").strip()
+        if not eid or eid in seen_eids:
+            continue
+        seen_eids.add(eid)
+        by_stem: Dict[str, List[Dict[str, Any]]] = {}
+        for m in (ev.get("markets") or ()):
+            if not isinstance(m, Mapping) or not is_clean_r0_market(m):
+                continue
+            rate_m, _, _, _ = resolve_r0_fee_params(
+                fees_enabled=m.get("feesEnabled"),
+                fee_type=m.get("feeType"),
+                category="politics",
+                fee_schedule=m.get("feeSchedule") or m.get("fee_schedule"),
+            )
+            if rate_m > 0.0:
+                continue
+            yt, nt = extract_verified_yes_no_tokens(m, extract_tokens_fn)
+            if not yt or not nt or yt not in books or nt not in books:
+                continue
+            end_ts = parse_iso_ts_r0(m.get("endDate"))
+            tte_d = (end_ts - float(now_ts)) / 86400.0
+            if not (0.15 <= tte_d <= 45.0):
+                continue
+            st_res = extract_deadline_stem_and_ts(str(m.get("question") or ""), end_ts)
+            if st_res is None:
+                continue
+            stem, parsed_ymd, _ = st_res
+            by_stem.setdefault(stem, []).append({
+                "m": m,
+                "market_id": str(m.get("id") or ""),
+                "condition_id": str(m.get("conditionId") or ""),
+                "event_id": eid,
+                "question": str(m.get("question") or ""),
+                "parsed_ymd": parsed_ymd,
+                "end_ts": end_ts,
+                "tte_days": tte_d,
+                "yt": yt,
+                "nt": nt,
+                "yb": books[yt],
+                "nb": books[nt],
+            })
+        fkey = f"R0_ZFCAL:{eid}"
+        hr = headroom_fn(fkey) if callable(headroom_fn) else None
+        cands_37: List[Dict[str, Any]] = []
+        for _stem, rungs in by_stem.items():
+            if len(rungs) < 2:
+                continue
+            rungs.sort(key=lambda x: (x["parsed_ymd"], x["end_ts"]))
+            for i in range(len(rungs)):
+                for j in range(i + 1, len(rungs)):
+                    r1, r2 = rungs[i], rungs[j]
+                    if r2["parsed_ymd"] <= r1["parsed_ymd"] or (r2["end_ts"] - r1["end_ts"]) < 12.0 * 3600.0:
+                        continue
+                    legs = [
+                        _attach_market_vol24({
+                            "market_id": r1["market_id"],
+                            "condition_id": r1["condition_id"],
+                            "event_id": eid,
+                            "question": r1["question"],
+                            "side": "NO",
+                            "token_id": r1["nt"],
+                            "book": r1["nb"],
+                            "fees_enabled": False,
+                            "fee_type": "zero_fee",
+                            "category": "politics",
+                            "neg_risk": bool(r1["m"].get("negRisk", False)),
+                            "order_version": infer_r0_order_version(r1["m"]),
+                            "end_ts": r1["end_ts"],
+                            "tte_days": r1["tte_days"],
+                        }, r1["m"]),
+                        _attach_market_vol24({
+                            "market_id": r2["market_id"],
+                            "condition_id": r2["condition_id"],
+                            "event_id": eid,
+                            "question": r2["question"],
+                            "side": "YES",
+                            "token_id": r2["yt"],
+                            "book": r2["yb"],
+                            "fees_enabled": False,
+                            "fee_type": "zero_fee",
+                            "category": "politics",
+                            "neg_risk": bool(r2["m"].get("negRisk", False)),
+                            "order_version": infer_r0_order_version(r2["m"]),
+                            "end_ts": r2["end_ts"],
+                            "tte_days": r2["tte_days"],
+                        }, r2["m"]),
+                    ]
+                    cand = evaluate_r0_multi_leg_box(
+                        track_id="R0_37_ZERO_FEE_DEADLINE_CALENDAR_MAKER_BOX",
+                        sub_engine="ZERO_FEE_DEADLINE_CALENDAR_BOX",
+                        cluster_id=fkey,
+                        factor_key=fkey,
+                        event_id=eid,
+                        legs_spec=legs,
+                        nav_usd=nav_usd,
+                        factor_headroom_usd=hr,
+                        max_box_cost_override=0.992,
+                        allow_maker_anchor=True,
+                        extra_fields={
+                            "deadline_early_ymd": r1["parsed_ymd"],
+                            "deadline_late_ymd": r2["parsed_ymd"],
+                        },
+                    )
+                    if cand is not None:
+                        cands_37.append(cand)
+        results.extend(select_top_k_r0_rungs(cands_37, max_k=3))
+    return results
+
+
+def evaluate_r0_38_crypto_range_disjoint_no_boxes(
+    markets: Sequence[Mapping[str, Any]],
+    books: Mapping[str, Any],
+    *,
+    now_ts: float,
+    nav_usd: float = DEFAULT_R0_VIRTUAL_NAV_USD,
+    headroom_fn: Any = None,
+    extract_tokens_fn: Any = None,
+) -> List[Dict[str, Any]]:
+    """
+    `R0_38_CRYPTO_RANGE_BRACKET_DISJOINT_NO_MAKER_BOX` (PCL-134 + PCL-137 Fix B1.2, Pure-R0 Disjoint Crypto Range 2-NO Box):
+      - Pairs two non-overlapping finite crypto range brackets `[L_1, U_1]` and `[L_2, U_2]` on the exact
+        same `(asset, oracle_tag, settlement_timestamp)`:
+          * Allows adjacent touching boundaries (`r2["lo"] >= r1["hi"] - 1e-9`) when BOTH belong to the exact
+            same mutually-exclusive NegRisk event (`r1["event_id"] == r2["event_id"]` and `negRisk == True` on both).
+          * Enforces strict `r2["lo"] > r1["hi"] + 1e-6` for non-NegRisk standalone brackets so shared boundary
+            ticks can NEVER double-resolve `YES`.
+      - Immune to `negRiskAugmented`: BOTH brackets can NEVER resolve `YES` simultaneously, guaranteeing
+        `NO_1 + NO_2 >= $1.00` in every state of nature (and paying `$2.00` outside both brackets).
+    """
+    if not markets or not books:
+        return []
+    by_slate: Dict[Tuple[str, str, int], List[Dict[str, Any]]] = {}
+    seen_mids: Set[str] = set()
+    for m in markets:
+        if not isinstance(m, Mapping) or not is_clean_r0_market(m):
+            continue
+        mid = str(m.get("id") or "").strip()
+        if not mid or mid in seen_mids:
+            continue
+        seen_mids.add(mid)
+        end_ts = parse_iso_ts_r0(m.get("endDate"))
+        tte_d = (end_ts - float(now_ts)) / 86400.0
+        if not (0.10 <= tte_d <= 14.0):
+            continue
+        yt, nt = extract_verified_yes_no_tokens(m, extract_tokens_fn)
+        if not yt or not nt or yt not in books or nt not in books:
+            continue
+        eid = str(m.get("_event_id") or mid)
+        pc = parse_r0_price_contract(
+            str(m.get("question") or ""),
+            str(m.get("_event_title") or ""),
+            str(m.get("groupItemTitle") or ""),
+            res_src=str(m.get("resolutionSource") or ""),
+            description=str(m.get("description") or ""),
+        )
+        if pc is None or pc.get("kind") != "TERMINAL_RANGE" or pc.get("domain") != "CRYPTO":
+            continue
+        lo = float(pc["lo"])
+        hi = float(pc["hi"])
+        if hi <= lo:
+            continue
+        oracle_tag = extract_r0_oracle_tag(m, eid)
+        ts_bucket = int(round(end_ts / 60.0))
+        by_slate.setdefault((str(pc["asset"]), oracle_tag, ts_bucket), []).append({
+            "m": m,
+            "market_id": mid,
+            "condition_id": str(m.get("conditionId") or ""),
+            "event_id": eid,
+            "question": str(m.get("question") or ""),
+            "asset": str(pc["asset"]),
+            "lo": lo,
+            "hi": hi,
+            "end_ts": end_ts,
+            "tte_days": tte_d,
+            "yt": yt,
+            "nt": nt,
+            "yb": books[yt],
+            "nb": books[nt],
+        })
+
+    results: List[Dict[str, Any]] = []
+    for (asset, _otag, ts_b), rungs in sorted(by_slate.items()):
+        if len(rungs) < 2:
+            continue
+        rungs.sort(key=lambda x: (x["lo"], x["hi"]))
+        d_tag = datetime.fromtimestamp(ts_b * 60.0, tz=timezone.utc).strftime("%Y-%m-%d")
+        fkey = f"R0_CRNG_2NO:{asset}:{d_tag}"
+        hr = headroom_fn(fkey) if callable(headroom_fn) else None
+        cands_38: List[Dict[str, Any]] = []
+        for i in range(len(rungs)):
+            for j in range(i + 1, len(rungs)):
+                r1, r2 = rungs[i], rungs[j]
+                if abs(r2["end_ts"] - r1["end_ts"]) > 60.0:
+                    continue
+                nrm_1 = str(r1["m"].get("negRiskMarketID") or "").strip().lower()
+                nrm_2 = str(r2["m"].get("negRiskMarketID") or "").strip().lower()
+                same_negrisk_ev = (
+                    bool(r1["event_id"])
+                    and r1["event_id"] == r2["event_id"]
+                    and bool(r1["m"].get("negRisk"))
+                    and bool(r2["m"].get("negRisk"))
+                    and (not (nrm_1 and nrm_2) or nrm_1 == nrm_2)
+                )
+                if same_negrisk_ev:
+                    if r2["lo"] < r1["hi"] - 1e-9:
+                        continue
+                else:
+                    if r2["lo"] <= r1["hi"] + 1e-6:
+                        continue
+                legs = [
+                    _attach_market_vol24({
+                        "market_id": r1["market_id"],
+                        "condition_id": r1["condition_id"],
+                        "event_id": r1["event_id"],
+                        "question": r1["question"],
+                        "side": "NO",
+                        "token_id": r1["nt"],
+                        "book": r1["nb"],
+                        "fees_enabled": r1["m"].get("feesEnabled"),
+                        "fee_type": r1["m"].get("feeType"),
+                        "fee_schedule": r1["m"].get("feeSchedule") or r1["m"].get("fee_schedule"),
+                        "category": "crypto",
+                        "neg_risk": bool(r1["m"].get("negRisk", False)),
+                        "order_version": infer_r0_order_version(r1["m"]),
+                        "end_ts": r1["end_ts"],
+                        "tte_days": r1["tte_days"],
+                    }, r1["m"]),
+                    _attach_market_vol24({
+                        "market_id": r2["market_id"],
+                        "condition_id": r2["condition_id"],
+                        "event_id": r2["event_id"],
+                        "question": r2["question"],
+                        "side": "NO",
+                        "token_id": r2["nt"],
+                        "book": r2["nb"],
+                        "fees_enabled": r2["m"].get("feesEnabled"),
+                        "fee_type": r2["m"].get("feeType"),
+                        "fee_schedule": r2["m"].get("feeSchedule") or r2["m"].get("fee_schedule"),
+                        "category": "crypto",
+                        "neg_risk": bool(r2["m"].get("negRisk", False)),
+                        "order_version": infer_r0_order_version(r2["m"]),
+                        "end_ts": r2["end_ts"],
+                        "tte_days": r2["tte_days"],
+                    }, r2["m"]),
+                ]
+                cand = evaluate_r0_multi_leg_box(
+                    track_id="R0_38_CRYPTO_RANGE_BRACKET_DISJOINT_NO_MAKER_BOX",
+                    sub_engine="CRYPTO_RANGE_DISJOINT_2NO_BOX",
+                    cluster_id=fkey,
+                    factor_key=fkey,
+                    event_id=r1["event_id"],
+                    legs_spec=legs,
+                    nav_usd=nav_usd,
+                    factor_headroom_usd=hr,
+                    allow_maker_anchor=True,
+                    extra_fields={
+                        "asset": asset,
+                        "range_1": [r1["lo"], r1["hi"]],
+                        "range_2": [r2["lo"], r2["hi"]],
+                        "adjacent_negrisk": bool(same_negrisk_ev and abs(r2["lo"] - r1["hi"]) <= 1e-6),
+                    },
+                )
+                if cand is not None:
+                    cands_38.append(cand)
+        results.extend(select_top_k_r0_rungs(cands_38, max_k=3))
+    return results
+
+
+# ---------------------------------------------------------------------------
+# PCL-137 / PCL-138 Wave-11 Pure-R0 NegRisk Favorite-Pair Convert & Cross-Market Implication (`R0_39`, `R0_40`)
+# ---------------------------------------------------------------------------
+
+def extract_verified_negrisk_question_index(
+    market: Mapping[str, Any],
+    neg_risk_market_id: str,
+) -> Optional[int]:
+    """
+    Extracts a contractually verified on-chain `NegRiskAdapter` `_questionIndex` (`0..255`)
+    for `convertPositions(bytes32 _marketId, uint256 _indexSet, uint256 _amount)`.
+    Fail-closed rules:
+      1. Requires a valid 64-hex `neg_risk_market_id`.
+      2. Primary proof: 64-hex `questionID` whose upper 31 bytes match `neg_risk_market_id[:62]`,
+         yielding `int(qid_hex[62:], 16)` (exact `NegRiskAdapter.getQuestionId` invariant).
+      3. Secondary explicit field: non-bool integer `questionIndex` / `question_index` in `[0, 255]`.
+      4. Never uses UI `groupItemThreshold` and never guesses fallback indices.
+    """
+    nrm_hex = str(neg_risk_market_id or "").strip().lower().replace("0x", "")
+    if len(nrm_hex) != 64 or any(c not in "0123456789abcdef" for c in nrm_hex):
+        return None
+    qid_raw = market.get("questionID") or market.get("questionId") or market.get("question_id")
+    if qid_raw is not None:
+        if isinstance(qid_raw, bool):
+            return None
+        qid_s = str(qid_raw).strip()
+        if qid_s != "":
+            qid_hex = qid_s.lower().replace("0x", "")
+            if len(qid_hex) != 64 or any(c not in "0123456789abcdef" for c in qid_hex):
+                return None
+            if qid_hex[:62] != nrm_hex[:62]:
+                return None
+            return int(qid_hex[62:], 16)
+    for k in ("questionIndex", "question_index"):
+        v = market.get(k)
+        if v is not None and not isinstance(v, bool):
+            try:
+                iv = int(str(v).strip())
+                if 0 <= iv < 256:
+                    return iv
+            except (TypeError, ValueError):
+                pass
+    return None
+
+
+def evaluate_r0_39_negrisk_favorite_pair_maker_convert(
+    events: Sequence[Mapping[str, Any]],
+    books: Mapping[str, Any],
+    *,
+    now_ts: float,
+    nav_usd: float = DEFAULT_R0_VIRTUAL_NAV_USD,
+    headroom_fn: Any = None,
+    extract_tokens_fn: Any = None,
+) -> List[Dict[str, Any]]:
+    """
+    `R0_39_NEGRISK_FAVORITE_PAIR_MAKER_CONVERT` (PCL-137, Pure-R0 Multi-Outcome NegRisk 2-NO Maker Convert):
+      - Scans closed or augmented `negRisk=True` multi-outcome events (`N >= 3` clean non-placeholder markets)
+        for top-volume favorite pairs `(i, j)` where `NO_i + NO_j` satisfies `evaluate_r0_multi_leg_box`.
+      - State-Space Proof: Under `NegRiskAdapter` mutual exclusion (`sum_k YES_k(w) <= 1` even when
+        `negRiskAugmented=True` or `"All-NO"` occurs), at most one of `{i, j}` can resolve `YES`, so:
+            min_{w in Omega} (NO_i(w) + NO_j(w)) >= $1.00
+        (paying `$1.00` if `i` or `j` wins, and `$2.00` if any outcome `k not in {i, j}` wins!).
+      - Tags `negrisk_instant_convert_eligible=True` (`NegRiskAdapter.convertPositions(m=2)` converts equal
+        shares `q` of `(NO_i, NO_j)` atomically into `$1.00 * q` `pUSD` + `q` residual `YES_k` tokens).
+    """
+    if not events or not books:
+        return []
+    results: List[Dict[str, Any]] = []
+    seen_eids: Set[str] = set()
+    for ev in events:
+        if not isinstance(ev, Mapping) or not bool(ev.get("negRisk")):
+            continue
+        eid = str(ev.get("id") or "").strip()
+        if not eid or eid in seen_eids:
+            continue
+        seen_eids.add(eid)
+        title = str(ev.get("title") or "")
+        tl = title.lower()
+        if "kmia" in tl or "hko.gov.hk" in tl or "hong kong" in tl:
+            continue
+        if "miami" in tl and any(w in tl for w in ("temp", "°", "degree", "fahrenheit", "celsius", "weather", "high", "low")):
+            continue
+        raw_mkts = [m for m in (ev.get("markets") or ()) if isinstance(m, Mapping)]
+        if len(raw_mkts) < 3:
+            continue
+
+        is_wx = any(w in tl for w in ("temperature", "highest temp"))
+        is_cnt = any(w in tl for w in ("how many", "tweets", "posts", "mentions"))
+        is_fed = any(w in tl for w in ("fed decision", "fed interest", "fomc", "rate cut", "ecb ", "bank of japan"))
+        cat = "weather" if is_wx else ("mentions" if is_cnt else ("economics" if is_fed else "politics"))
+
+        ev_nrm_id = str(ev.get("negRiskMarketID") or ev.get("neg_risk_market_id") or "").strip().lower()
+        clean_legs: List[Dict[str, Any]] = []
+        min_gs_ts = 0.0
+        for m in raw_mkts:
+            if m.get("negRisk") is not True:
+                continue
+            m_nrm_id = str(m.get("negRiskMarketID") or ev_nrm_id).strip().lower()
+            if ev_nrm_id and m_nrm_id != ev_nrm_id:
+                continue
+            if not is_clean_r0_market(m, block_weather_kmia=True, reject_placeholders=True):
+                continue
+            yt, nt = extract_verified_yes_no_tokens(m, extract_tokens_fn)
+            if not yt or not nt or yt not in books or nt not in books:
+                continue
+            end_ts = parse_iso_ts_r0(m.get("endDate") or ev.get("endDate"))
+            tte_d = (end_ts - float(now_ts)) / 86400.0 if end_ts > float(now_ts) else 0.0
+            _q_idx_pre39 = extract_verified_negrisk_question_index(m, m_nrm_id)
+            _max_tte_39 = 450.0 if _q_idx_pre39 is not None else 60.0
+            if not (0.02 <= tte_d <= _max_tte_39):
+                continue
+            gs = parse_iso_ts_r0(m.get("gameStartTime") or ev.get("startTime") or ev.get("gameStartTime"))
+            if gs > 0.0:
+                min_gs_ts = gs if min_gs_ts <= 0.0 else min(min_gs_ts, gs)
+            has_exp_v24, v24_val = _extract_leg_vol24_info(m)
+            clean_legs.append({
+                "m": m,
+                "market_id": str(m.get("id") or ""),
+                "condition_id": str(m.get("conditionId") or ""),
+                "nrm_id": m_nrm_id,
+                "question": str(m.get("question") or ""),
+                "end_ts": end_ts,
+                "tte_days": tte_d,
+                "yt": yt,
+                "nt": nt,
+                "yb": books[yt],
+                "nb": books[nt],
+                "order_version": infer_r0_order_version(m),
+                "_has_explicit_vol24": has_exp_v24,
+                "volume24hr": v24_val,
+                "exp_low_vol": bool(has_exp_v24 and v24_val < 100.0 - 1e-9),
+            })
+
+        if len(clean_legs) < 3:
+            continue
+        distinct_nrm = {cl["nrm_id"] for cl in clean_legs if cl["nrm_id"]}
+        if len(distinct_nrm) > 1:
+            continue
+        if any(cl["nrm_id"] for cl in clean_legs) and not all(cl["nrm_id"] for cl in clean_legs):
+            continue
+        # If event carries a live sports/match kickoff timestamp, enforce >= 180s pregame buffer
+        if min_gs_ts > 0.0 and (min_gs_ts - float(now_ts)) < 180.0:
+            continue
+
+        # Prioritize liquid favorites (cheapest NO asks = highest YES probabilities, tie-broken by 24h volume)
+        fav_legs = sorted(
+            clean_legs,
+            key=lambda x: (1 if x["exp_low_vol"] else 0, float(x["nb"].best_ask), -_sf(x["volume24hr"], 0.0)),
+        )[:8]
+        fkey = f"R0_NR39:{eid}"
+        hr = headroom_fn(fkey) if callable(headroom_fn) else None
+        cands_39: List[Dict[str, Any]] = []
+        for i in range(len(fav_legs)):
+            for j in range(i + 1, len(fav_legs)):
+                a, b = fav_legs[i], fav_legs[j]
+                if a["nrm_id"] and b["nrm_id"] and a["nrm_id"] != b["nrm_id"]:
+                    continue
+                pair_nrm_id = str(a["nrm_id"] or b["nrm_id"] or ev_nrm_id or "").strip().lower()
+                q_idx_a = extract_verified_negrisk_question_index(a["m"], pair_nrm_id)
+                q_idx_b = extract_verified_negrisk_question_index(b["m"], pair_nrm_id)
+                nr_fee_bips = max(
+                    0,
+                    int(_sf(a["m"].get("negRiskFeeBips") or a["m"].get("negrisk_fee_bips"), 0.0)),
+                    int(_sf(b["m"].get("negRiskFeeBips") or b["m"].get("negrisk_fee_bips"), 0.0)),
+                    int(_sf(ev.get("negRiskFeeBips") or ev.get("negrisk_fee_bips"), 0.0)),
+                )
+                leg_a_dict: Dict[str, Any] = {
+                    "market_id": a["market_id"],
+                    "condition_id": a["condition_id"],
+                    "event_id": eid,
+                    "question": a["question"],
+                    "side": "NO",
+                    "token_id": a["nt"],
+                    "book": a["nb"],
+                    "fees_enabled": a["m"].get("feesEnabled"),
+                    "fee_type": a["m"].get("feeType"),
+                    "fee_schedule": a["m"].get("feeSchedule") or a["m"].get("fee_schedule"),
+                    "tick_size": a["m"].get("orderPriceMinTickSize") or a["m"].get("minimum_tick_size"),
+                    "category": cat,
+                    "neg_risk": True,
+                    "neg_risk_market_id": pair_nrm_id,
+                    "neg_risk_fee_bips": nr_fee_bips,
+                    "order_version": a["order_version"],
+                    "end_ts": a["end_ts"],
+                    "tte_days": a["tte_days"],
+                }
+                if q_idx_a is not None:
+                    leg_a_dict["question_index"] = int(q_idx_a)
+                leg_b_dict: Dict[str, Any] = {
+                    "market_id": b["market_id"],
+                    "condition_id": b["condition_id"],
+                    "event_id": eid,
+                    "question": b["question"],
+                    "side": "NO",
+                    "token_id": b["nt"],
+                    "book": b["nb"],
+                    "fees_enabled": b["m"].get("feesEnabled"),
+                    "fee_type": b["m"].get("feeType"),
+                    "fee_schedule": b["m"].get("feeSchedule") or b["m"].get("fee_schedule"),
+                    "tick_size": b["m"].get("orderPriceMinTickSize") or b["m"].get("minimum_tick_size"),
+                    "category": cat,
+                    "neg_risk": True,
+                    "neg_risk_market_id": pair_nrm_id,
+                    "neg_risk_fee_bips": nr_fee_bips,
+                    "order_version": b["order_version"],
+                    "end_ts": b["end_ts"],
+                    "tte_days": b["tte_days"],
+                }
+                if q_idx_b is not None:
+                    leg_b_dict["question_index"] = int(q_idx_b)
+                legs_spec = [
+                    _attach_market_vol24(leg_a_dict, a["m"]),
+                    _attach_market_vol24(leg_b_dict, b["m"]),
+                ]
+                extra_39: Dict[str, Any] = {
+                    "negrisk_instant_convert_eligible": True,
+                    "convert_m_legs": 2,
+                    "negrisk_clean_outcome_count": len(clean_legs),
+                    "negrisk_augmented": bool(ev.get("negRiskAugmented", False)),
+                    "neg_risk_market_id": pair_nrm_id,
+                    "neg_risk_fee_bips": nr_fee_bips,
+                }
+                if q_idx_a is not None and q_idx_b is not None and q_idx_a != q_idx_b:
+                    extra_39["question_indices"] = [int(q_idx_a), int(q_idx_b)]
+                    _tail_39: List[Dict[str, Any]] = []
+                    for _cl_t in clean_legs:
+                        if _cl_t["market_id"] in (a["market_id"], b["market_id"]):
+                            continue
+                        _t_qi = extract_verified_negrisk_question_index(_cl_t["m"], pair_nrm_id)
+                        _t_ask = float(_cl_t["yb"].best_ask) if getattr(_cl_t["yb"], "asks", None) else 0.0
+                        if _t_qi is not None and _t_ask >= 0.015:
+                            _tail_39.append({
+                                "market_id": _cl_t["market_id"],
+                                "token_id": _cl_t["yt"],
+                                "question_index": int(_t_qi),
+                                "ask_px": round(_t_ask, 4),
+                            })
+                    if _tail_39:
+                        _tail_39.sort(key=lambda x: -float(x["ask_px"]))
+                        extra_39["free_tail_yes_tokens"] = _tail_39[:6]
+                elif max(a["tte_days"], b["tte_days"]) > 60.0:
+                    continue
+                cand = evaluate_r0_multi_leg_box(
+                    track_id="R0_39_NEGRISK_FAVORITE_PAIR_MAKER_CONVERT",
+                    sub_engine="NEGRISK_FAV_2NO_CONVERT_BOX",
+                    cluster_id=fkey,
+                    factor_key=fkey,
+                    event_id=eid,
+                    legs_spec=legs_spec,
+                    nav_usd=nav_usd,
+                    factor_headroom_usd=hr,
+                    allow_maker_anchor=True,
+                    game_start_ts=min_gs_ts if min_gs_ts > 0.0 else 0.0,
+                    extra_fields=extra_39,
+                )
+                if cand is not None:
+                    cands_39.append(cand)
+        results.extend(select_top_k_r0_rungs(cands_39, max_k=3))
+    return results
+
+
+_IMPLICATION_NEGATION_OR_AWARD_BAD_RE = re.compile(
+    r"\b(?:not|n't|never|miss|fail|eliminat(?:e|ed)|relegat(?:e|ed)|sack(?:ed)?|fir(?:e|ed)|"
+    r"mvp|rookie|coach|cy\s+young|heisman|ballon\s+d'?or|golden\s+boot|scoring\s+leader|seed|"
+    r"division|regular\s+season|in-season|nba\s+cup|emirates\s+cup|fa\s+cup|efl\s+cup|carabao|"
+    r"copa\s+del\s+rey|community\s+shield|super\s+cup|club\s+world\s+cup|preseason|summer\s+league|"
+    r"all[\s-]star|eastern\s+conference|western\s+conference|\bafc\b|\bnfc\b|american\s+league|"
+    r"national\s+league|wild\s+card|play[\s-]in|group\s+[a-h1-9]|women'?s?|wnba)\b",
+    re.I,
+)
+
+_IMPLICATION_COMPETITION_PATTERNS: Tuple[Tuple[str, str, re.Pattern[str]], ...] = (
+    ("NFL", "TOURNAMENT", re.compile(r"\b(?:super\s+bowl|nfl)\b", re.I)),
+    ("NBA", "TOURNAMENT", re.compile(r"\bnba\b", re.I)),
+    ("NHL", "TOURNAMENT", re.compile(r"\b(?:stanley\s+cup|nhl)\b", re.I)),
+    ("MLB", "TOURNAMENT", re.compile(r"\b(?:world\s+series|mlb)\b", re.I)),
+    ("UCL", "TOURNAMENT", re.compile(r"\b(?:uefa\s+champions\s+league|champions\s+league|ucl)\b", re.I)),
+    ("FIFA_WC", "TOURNAMENT", re.compile(r"\b(?:fifa\s+world\s+cup|world\s+cup)\b", re.I)),
+    ("NCAAB", "TOURNAMENT", re.compile(r"\b(?:ncaa\s+tournament|march\s+madness)\b", re.I)),
+    ("CFB", "TOURNAMENT", re.compile(r"\b(?:college\s+football\s+playoff|\bcfp\b|cfb\s+national\s+championship)\b", re.I)),
+    ("EPL", "TABLE", re.compile(r"\b(?:english\s+premier\s+league|premier\s+league|\bepl\b)\b", re.I)),
+    ("LALIGA", "TABLE", re.compile(r"\bla\s+liga\b", re.I)),
+    ("SERIEA", "TABLE", re.compile(r"\bserie\s+a\b", re.I)),
+    ("BUNDESLIGA", "TABLE", re.compile(r"\bbundesliga\b", re.I)),
+)
+
+_IMPLICATION_TEAM_SUBJ_RE = re.compile(
+    r"^\s*will\s+(?:the\s+)?(.+?)\s+(?:win|make|reach|qualify|advance|finish|play\s+in|be\s+(?:the\s+)?(?:\d{4}(?:[-/]\d{2,4})?\s+)?[a-z\s]*champion)\b",
+    re.I,
+)
+
+
+def _extract_implication_season_year(blob: str) -> Optional[int]:
+    m_span = re.search(r"\b(20\d{2})\s*[-/]\s*(\d{2,4})\b", blob)
+    if m_span:
+        y2_s = m_span.group(2)
+        y2 = int(y2_s) if len(y2_s) == 4 else (int(m_span.group(1)[:2]) * 100 + int(y2_s))
+        if 2024 <= y2 <= 2035:
+            return y2
+    yrs = {int(y) for y in re.findall(r"\b(20\d{2})\b", blob) if 2024 <= int(y) <= 2035}
+    if len(yrs) == 1:
+        return next(iter(yrs))
+    return None
+
+
+def _parse_r0_40_sports_advancement_contract(
+    question: str,
+    event_title: str = "",
+    group_title: str = "",
+) -> Optional[Dict[str, Any]]:
+    """
+    Parses contractually verified tournament/table advancement propositions (`PCL-137` `R0_40`):
+      - `TOURNAMENT`: `CHAMPION (40) => FINALS (30) => SEMIFINALS/CONF_FINALS/FINAL_FOUR (20) => PLAYOFFS/QUARTERFINALS/R16 (10)`
+      - `TABLE`: `CHAMPION/TOP_1 (100) => TOP_K (100 - K, 2 <= K <= 10)` within exact same domestic league.
+    Fails closed on negations, awards, divisions, conferences, cups, or ambiguous subjects.
+    """
+    q = str(question or "").strip()
+    et = str(event_title or "").strip()
+    gt = str(group_title or "").strip()
+    blob = f"{et} {q} {gt}"
+    if not q or _IMPLICATION_NEGATION_OR_AWARD_BAD_RE.search(blob):
+        return None
+    if any(w in blob.lower() for w in ("cricket", "rugby", "darts", "snooker", "baseball classic")):
+        return None
+
+    matched_comps = [(cid, fam) for cid, fam, pat in _IMPLICATION_COMPETITION_PATTERNS if pat.search(blob)]
+    uniq_comps = set(matched_comps)
+    if len(uniq_comps) != 1:
+        return None
+    comp_id, comp_fam = next(iter(uniq_comps))
+
+    m_subj = _IMPLICATION_TEAM_SUBJ_RE.match(q)
+    if not m_subj:
+        return None
+    raw_team = m_subj.group(1).strip()
+    team_norm = " ".join(_CLUB_SUFFIX_STRIP_RE.sub("", _norm_team(raw_team)).split())
+    if len(team_norm) < 3 or team_norm in ("team", "any team", "a team", "other", "field", "club", "country"):
+        return None
+    if re.search(r"\b(?:or|and|vs)\b", f" {team_norm} "):
+        return None
+
+    ql = q.lower()
+    etl = et.lower()
+    pred_blob = f"{ql} {etl}"
+    stage_rank = 0
+    stage_label = ""
+
+    if comp_fam == "TABLE":
+        m_topk = re.search(r"\b(?:finish|end)(?:\s+in)?(?:\s+the)?\s+top\s+(\d{1,2})\b", pred_blob)
+        is_win = bool(
+            re.search(
+                r"\bwin\s+(?:the\s+)?(?:20\d{2}(?:[-/]\d{2,4})?\s+)?(?:english\s+)?(?:premier\s+league|epl|la\s+liga|serie\s+a|bundesliga)\b",
+                ql,
+            )
+        )
+        if is_win and not m_topk:
+            stage_rank = 100
+            stage_label = "CHAMPION_TOP_1"
+        elif m_topk and not is_win:
+            k_top = int(m_topk.group(1))
+            if 2 <= k_top <= 10:
+                stage_rank = 100 - k_top
+                stage_label = f"TOP_{k_top}"
+    else:
+        is_champ = bool(
+            re.search(
+                r"\b(?:win\s+(?:the\s+)?(?:20\d{2}(?:[-/]\d{2,4})?\s+)?(?:super\s+bowl(?:\s+[ivxlcdm]+)?|nba\s+(?:finals|championship|title)|"
+                r"stanley\s+cup|world\s+series|uefa\s+champions\s+league|champions\s+league|fifa\s+world\s+cup|world\s+cup|"
+                r"ncaa\s+tournament|march\s+madness|college\s+football\s+playoff|cfp(?:\s+national\s+championship)?)|"
+                r"be\s+(?:the\s+)?(?:20\d{2}(?:[-/]\d{2,4})?\s+)?(?:nba|nfl|nhl|mlb|world\s+series|super\s+bowl|stanley\s+cup)\s+champions?)\b",
+                ql,
+            )
+        )
+        is_finals = (not is_champ) and bool(
+            re.search(
+                r"\b(?:reach|make|advance\s+to|play\s+in|qualify\s+for)\s+(?:the\s+)?(?:20\d{2}(?:[-/]\d{2,4})?\s+)?"
+                r"(?:super\s+bowl(?:\s+[ivxlcdm]+)?|nba\s+finals|stanley\s+cup\s+finals?|world\s+series|"
+                r"(?:uefa\s+)?champions\s+league\s+final|(?:fifa\s+)?world\s+cup\s+final|national\s+championship(?:\s+game)?)\b",
+                ql,
+            )
+        )
+        is_semis = (not is_champ) and (not is_finals) and bool(
+            re.search(
+                r"\b(?:reach|make|advance\s+to|qualify\s+for)\s+(?:the\s+)?(?:20\d{2}(?:[-/]\d{2,4})?\s+)?"
+                r"(?:final\s+four|semi[\s-]?finals|conference\s+finals)\b",
+                ql,
+            )
+        )
+        is_playoffs = (not is_champ) and (not is_finals) and (not is_semis) and bool(
+            re.search(
+                r"\b(?:make|reach|qualify\s+for|advance\s+to)\s+(?:the\s+)?(?:20\d{2}(?:[-/]\d{2,4})?\s+)?"
+                r"(?:(?:nfl|nba|nhl|mlb|college\s+football|cfp)\s+)?(?:playoffs|postseason|quarter[\s-]?finals|round\s+of\s+16|knockout\s+stage)\b",
+                ql,
+            )
+        )
+        if is_champ:
+            stage_rank = 40
+            stage_label = "CHAMPION"
+        elif is_finals:
+            stage_rank = 30
+            stage_label = "FINALS"
+        elif is_semis:
+            stage_rank = 20
+            stage_label = "SEMIFINALS"
+        elif is_playoffs:
+            stage_rank = 10
+            stage_label = "PLAYOFFS"
+
+    if stage_rank <= 0:
+        return None
+    return {
+        "comp_id": comp_id,
+        "comp_fam": comp_fam,
+        "team_norm": team_norm,
+        "stage_rank": stage_rank,
+        "stage_label": stage_label,
+        "season_year": _extract_implication_season_year(blob),
+    }
+
+
+def evaluate_r0_40_cross_market_implication_maker_boxes(
+    markets: Sequence[Mapping[str, Any]],
+    books: Mapping[str, Any],
+    *,
+    now_ts: float,
+    nav_usd: float = DEFAULT_R0_VIRTUAL_NAV_USD,
+    headroom_fn: Any = None,
+    extract_tokens_fn: Any = None,
+    spot_map: Optional[Mapping[str, float]] = None,
+) -> List[Dict[str, Any]]:
+    """
+    `R0_40_CROSS_MARKET_IMPLICATION_MAKER_BOX` (PCL-137, Pure-R0 Cross-Market Logical Implication `A => B` Box):
+      Prices `NO(A) + YES(B)` (`min_{w in Omega} (NO(A)(w) + YES(B)(w)) >= $1.00`, `$2.00` middle payout
+      when `B` occurs without `A`!) across contractually verified cross-market implication pairs:
+        1. Same-Team Championship / Finals / Semifinals / Playoffs / Top-K Table Hierarchy within the
+           exact same `(competition, season)` (`rank(A) > rank(B)` => `A subset B`).
+        2. Same-Asset / Same-Oracle Nested-Horizon Touch-Barrier Inclusion (`[T_start_A, T_end_A] subseteq [T_start_B, T_end_B]`,
+           `T_end_B - T_end_A >= 12h`, and `K_A >= K_B` for `TOUCH_UP` / `K_A <= K_B` for `TOUCH_DOWN`).
+        3. Cross-Event Identical-Stem Cumulative Deadline Inclusion (`eid_A != eid_B`, identical explicit
+           oracle, `ymd_A < ymd_B`, `end_ts_B - end_ts_A >= 24h`).
+    """
+    if not markets or not books:
+        return []
+    smap = dict(spot_map or {})
+    seen_mids: Set[str] = set()
+    sports_by_key: Dict[Tuple[str, str, str], List[Dict[str, Any]]] = {}
+    touch_by_key: Dict[Tuple[str, str, str], List[Dict[str, Any]]] = {}
+    deadline_by_key: Dict[Tuple[str, str], List[Dict[str, Any]]] = {}
+
+    def _hr(fk: str) -> Optional[float]:
+        return headroom_fn(fk) if callable(headroom_fn) else None
+
+    for m in markets:
+        if not isinstance(m, Mapping) or not is_clean_r0_market(m):
+            continue
+        mid = str(m.get("id") or "").strip()
+        cid = str(m.get("conditionId") or "").strip()
+        if not mid or mid in seen_mids:
+            continue
+        yt, nt = extract_verified_yes_no_tokens(m, extract_tokens_fn)
+        if not yt or not nt or yt not in books or nt not in books:
+            continue
+        end_ts = parse_iso_ts_r0(m.get("endDate"))
+        tte_d = (end_ts - float(now_ts)) / 86400.0 if end_ts > float(now_ts) else 0.0
+        if not (0.05 <= tte_d <= 400.0):
+            continue
+        seen_mids.add(mid)
+        q = str(m.get("question") or "").strip()
+        et = str(m.get("_event_title") or "").strip()
+        gt = str(m.get("groupItemTitle") or "").strip()
+        res_src = str(m.get("resolutionSource") or "").strip()
+        desc = str(m.get("description") or "").strip()
+        eid = str(m.get("_event_id") or m.get("eventId") or mid)
+        oracle = extract_r0_oracle_tag(m, "")
+        ov = infer_r0_order_version(m)
+        base_rec = {
+            "m": m,
+            "market_id": mid,
+            "condition_id": cid,
+            "event_id": eid,
+            "question": q,
+            "oracle": oracle,
+            "end_ts": end_ts,
+            "tte_days": tte_d,
+            "yt": yt,
+            "nt": nt,
+            "yb": books[yt],
+            "nb": books[nt],
+            "ov": ov,
+        }
+
+        # 1. Sports / League Stage Advancement Hierarchy
+        sp_adv = _parse_r0_40_sports_advancement_contract(q, et, gt)
+        if sp_adv is not None:
+            sports_by_key.setdefault(
+                (sp_adv["comp_id"], sp_adv["comp_fam"], sp_adv["team_norm"]),
+                [],
+            ).append({**base_rec, **sp_adv})
+            continue
+
+        # 2. Cross-Horizon Touch-Barrier Joint Inclusion
+        sym_pre, _ = _detect_asset_symbol(f"{et} {q} {gt}", res_src=res_src, desc=desc)
+        sp_px = _sf(smap.get(sym_pre), 0.0) if sym_pre else 0.0
+        pc = parse_r0_price_contract(q, et, gt, res_src=res_src, description=desc, spot_price=sp_px)
+        if pc is not None and pc.get("kind") in ("TOUCH_UP", "TOUCH_DOWN") and oracle and oracle != "GENERIC" and not oracle.startswith("EVENT:"):
+            start_ts = parse_iso_ts_r0(m.get("startDate") or m.get("_event_start_date"))
+            if start_ts > 0.0:
+                touch_by_key.setdefault(
+                    (str(pc["asset"]), str(pc["kind"]), oracle),
+                    [],
+                ).append({
+                    **base_rec,
+                    **pc,
+                    "start_ts": start_ts,
+                    "category": "crypto" if pc.get("domain") == "CRYPTO" else "finance",
+                })
+            continue
+
+        # 3. Cross-Event Cumulative Deadline Inclusion
+        if oracle and oracle != "GENERIC" and not oracle.startswith("EVENT:") and tte_d <= 120.0:
+            st_res = extract_deadline_stem_and_ts(q, end_ts)
+            if st_res is not None:
+                stem, parsed_ymd, _ = st_res
+                deadline_by_key.setdefault((stem, oracle), []).append({
+                    **base_rec,
+                    "parsed_ymd": parsed_ymd,
+                })
+
+    def _ileg(rec: Mapping[str, Any], side: str, category: str) -> Dict[str, Any]:
+        isy = side.upper() == "YES"
+        return _attach_market_vol24({
+            "market_id": rec["market_id"],
+            "condition_id": rec["condition_id"],
+            "event_id": rec["event_id"],
+            "question": rec["question"],
+            "side": "YES" if isy else "NO",
+            "token_id": rec["yt"] if isy else rec["nt"],
+            "book": rec["yb"] if isy else rec["nb"],
+            "fees_enabled": rec["m"].get("feesEnabled"),
+            "fee_type": rec["m"].get("feeType"),
+            "fee_schedule": rec["m"].get("feeSchedule") or rec["m"].get("fee_schedule"),
+            "tick_size": rec["m"].get("orderPriceMinTickSize") or rec["m"].get("minimum_tick_size"),
+            "category": category,
+            "neg_risk": bool(rec["m"].get("negRisk", False)),
+            "order_version": rec["ov"],
+            "end_ts": rec["end_ts"],
+            "tte_days": rec["tte_days"],
+        }, rec["m"])
+
+    results: List[Dict[str, Any]] = []
+
+    # Evaluate Branch 1: Sports / League Stage Advancement (`A = higher stage => B = lower stage`)
+    for (comp_id, _comp_fam, team_norm), rows in sorted(sports_by_key.items()):
+        if len(rows) < 2:
+            continue
+        rows.sort(key=lambda r: (-int(r["stage_rank"]), float(r["end_ts"])))
+        fkey = f"R0_IMP_SP:{comp_id}:{team_norm.replace(' ', '_')[:24]}"
+        hr = _hr(fkey)
+        cands_sp: List[Dict[str, Any]] = []
+        for i in range(len(rows)):
+            for j in range(i + 1, len(rows)):
+                ra, rb = rows[i], rows[j]
+                if int(ra["stage_rank"]) <= int(rb["stage_rank"]):
+                    continue
+                if ra["condition_id"] and rb["condition_id"] and ra["condition_id"] == rb["condition_id"]:
+                    continue
+                ya, yb = ra.get("season_year"), rb.get("season_year")
+                if ya is not None and yb is not None and int(ya) != int(yb):
+                    continue
+                # Earlier stage B cannot settle >14d after later stage A, and both must lie within one <=180d season!
+                if rb["end_ts"] > ra["end_ts"] + 14.0 * 86400.0 or abs(ra["end_ts"] - rb["end_ts"]) > 180.0 * 86400.0:
+                    continue
+                cand = evaluate_r0_multi_leg_box(
+                    track_id="R0_40_CROSS_MARKET_IMPLICATION_MAKER_BOX",
+                    sub_engine="SPORTS_STAGE_ADVANCEMENT_IMPLICATION_BOX",
+                    cluster_id=fkey,
+                    factor_key=fkey,
+                    event_id=ra["event_id"],
+                    legs_spec=[_ileg(ra, "NO", "sports"), _ileg(rb, "YES", "sports")],
+                    nav_usd=nav_usd,
+                    factor_headroom_usd=hr,
+                    allow_maker_anchor=True,
+                    extra_fields={
+                        "implication_type": "SPORTS_ADVANCEMENT",
+                        "league": comp_id,
+                        "team_norm": team_norm,
+                        "stage_a": ra["stage_label"],
+                        "stage_b": rb["stage_label"],
+                    },
+                )
+                if cand is not None:
+                    cands_sp.append(cand)
+        results.extend(select_top_k_r0_rungs(cands_sp, max_k=3))
+
+    # Evaluate Branch 2: Cross-Horizon Touch-Barrier Joint Inclusion (`[T_start_A, T_end_A] subseteq [T_start_B, T_end_B]`)
+    for (asset, t_kind, orc), rows in sorted(touch_by_key.items()):
+        if len(rows) < 2:
+            continue
+        rows.sort(key=lambda r: (float(r["end_ts"]), float(r["strike"])))
+        fkey = f"R0_IMP_BAR:{asset}:{t_kind}"
+        hr = _hr(fkey)
+        cands_bar: List[Dict[str, Any]] = []
+        for i in range(len(rows)):
+            for j in range(len(rows)):
+                if i == j:
+                    continue
+                ra, rb = rows[i], rows[j]
+                if ra["condition_id"] and rb["condition_id"] and ra["condition_id"] == rb["condition_id"]:
+                    continue
+                # Require B's monitoring window to strictly contain A's window with >= 12h longer horizon
+                if rb["start_ts"] > ra["start_ts"] + 1.0 or ra["end_ts"] > rb["end_ts"] + 1.0:
+                    continue
+                if (rb["end_ts"] - ra["end_ts"]) < 12.0 * 3600.0:
+                    continue
+                ka, kb = float(ra["strike"]), float(rb["strike"])
+                strike_ok = (ka >= kb * (1.0 - 1e-9)) if t_kind == "TOUCH_UP" else (ka <= kb * (1.0 + 1e-9))
+                if not strike_ok:
+                    continue
+                cat_b = str(ra.get("category") or "crypto")
+                cand = evaluate_r0_multi_leg_box(
+                    track_id="R0_40_CROSS_MARKET_IMPLICATION_MAKER_BOX",
+                    sub_engine="CROSS_HORIZON_BARRIER_IMPLICATION_BOX",
+                    cluster_id=fkey,
+                    factor_key=fkey,
+                    event_id=ra["event_id"],
+                    legs_spec=[_ileg(ra, "NO", cat_b), _ileg(rb, "YES", cat_b)],
+                    nav_usd=nav_usd,
+                    factor_headroom_usd=hr,
+                    allow_maker_anchor=True,
+                    extra_fields={
+                        "implication_type": "CROSS_HORIZON_BARRIER",
+                        "asset": asset,
+                        "barrier_kind": t_kind,
+                        "oracle": orc,
+                        "strike_a": ka,
+                        "strike_b": kb,
+                    },
+                )
+                if cand is not None:
+                    cands_bar.append(cand)
+        results.extend(select_top_k_r0_rungs(cands_bar, max_k=3))
+
+    # Evaluate Branch 3: Cross-Event Identical-Stem Cumulative Deadline Inclusion (`eid_A != eid_B`)
+    for (stem, orc), rows in sorted(deadline_by_key.items()):
+        if len(rows) < 2:
+            continue
+        rows.sort(key=lambda r: (r["parsed_ymd"], float(r["end_ts"])))
+        stem_hash = hashlib.sha256(f"{orc}:{stem}".encode("utf-8")).hexdigest()[:12]
+        fkey = f"R0_IMP_CAL:{stem_hash}"
+        hr = _hr(fkey)
+        cands_cal: List[Dict[str, Any]] = []
+        for i in range(len(rows)):
+            for j in range(i + 1, len(rows)):
+                ra, rb = rows[i], rows[j]
+                if ra["event_id"] == rb["event_id"]:
+                    continue
+                if ra["condition_id"] and rb["condition_id"] and ra["condition_id"] == rb["condition_id"]:
+                    continue
+                if rb["parsed_ymd"] <= ra["parsed_ymd"] or (rb["end_ts"] - ra["end_ts"]) < 24.0 * 3600.0:
+                    continue
+                cand = evaluate_r0_multi_leg_box(
+                    track_id="R0_40_CROSS_MARKET_IMPLICATION_MAKER_BOX",
+                    sub_engine="CROSS_EVENT_DEADLINE_IMPLICATION_BOX",
+                    cluster_id=fkey,
+                    factor_key=fkey,
+                    event_id=ra["event_id"],
+                    legs_spec=[_ileg(ra, "NO", "politics"), _ileg(rb, "YES", "politics")],
+                    nav_usd=nav_usd,
+                    factor_headroom_usd=hr,
+                    allow_maker_anchor=True,
+                    extra_fields={
+                        "implication_type": "CROSS_EVENT_DEADLINE",
+                        "oracle": orc,
+                        "deadline_early_ymd": ra["parsed_ymd"],
+                        "deadline_late_ymd": rb["parsed_ymd"],
+                    },
+                )
+                if cand is not None:
+                    cands_cal.append(cand)
+        results.extend(select_top_k_r0_rungs(cands_cal, max_k=3))
+
+    return results
+
+
+# ---------------------------------------------------------------------------
+# PCL-139 Wave-12 Pure-R0 Revenue Expansion (`R0_41`..`R0_44`)
+# ---------------------------------------------------------------------------
+
+_SUBPERIOD_TOKEN_PATTERNS: Tuple[Tuple[str, re.Pattern[str]], ...] = (
+    ("1H", re.compile(r"(?:(?<=^)|(?<=[\s:\-\(\[]))(?:1h|1st\s+half|first\s+half)(?=$|[\s:\-\)\]])", re.I)),
+    ("2H", re.compile(r"(?:(?<=^)|(?<=[\s:\-\(\[]))(?:2h|2nd\s+half|second\s+half)(?=$|[\s:\-\)\]])", re.I)),
+    ("1Q", re.compile(r"(?:(?<=^)|(?<=[\s:\-\(\[]))(?:1q|q1|1st\s+quarter|first\s+quarter)(?=$|[\s:\-\)\]])", re.I)),
+    ("2Q", re.compile(r"(?:(?<=^)|(?<=[\s:\-\(\[]))(?:2q|q2|2nd\s+quarter|second\s+quarter)(?=$|[\s:\-\)\]])", re.I)),
+    ("3Q", re.compile(r"(?:(?<=^)|(?<=[\s:\-\(\[]))(?:3q|q3|3rd\s+quarter|third\s+quarter)(?=$|[\s:\-\)\]])", re.I)),
+    ("4Q", re.compile(r"(?:(?<=^)|(?<=[\s:\-\(\[]))(?:4q|q4|4th\s+quarter|fourth\s+quarter)(?=$|[\s:\-\)\]])", re.I)),
+    ("1P", re.compile(r"(?:(?<=^)|(?<=[\s:\-\(\[]))(?:1p|p1|1st\s+period|first\s+period)(?=$|[\s:\-\)\]])", re.I)),
+    ("2P", re.compile(r"(?:(?<=^)|(?<=[\s:\-\(\[]))(?:2p|p2|2nd\s+period|second\s+period)(?=$|[\s:\-\)\]])", re.I)),
+    ("3P", re.compile(r"(?:(?<=^)|(?<=[\s:\-\(\[]))(?:3p|p3|3rd\s+period|third\s+period)(?=$|[\s:\-\)\]])", re.I)),
+    ("SET1", re.compile(r"(?:(?<=^)|(?<=[\s:\-\(\[]))(?:set\s*1|1st\s+set|first\s+set)(?=$|[\s:\-\)\]])", re.I)),
+    ("SET2", re.compile(r"(?:(?<=^)|(?<=[\s:\-\(\[]))(?:set\s*2|2nd\s+set|second\s+set)(?=$|[\s:\-\)\]])", re.I)),
+    ("MAP1", re.compile(r"(?:(?<=^)|(?<=[\s:\-\(\[]))(?:map\s*1|game\s*1)(?=$|[\s:\-\)\]])", re.I)),
+    ("MAP2", re.compile(r"(?:(?<=^)|(?<=[\s:\-\(\[]))(?:map\s*2|game\s*2)(?=$|[\s:\-\)\]])", re.I)),
+    ("F5", re.compile(r"(?:(?<=^)|(?<=[\s:\-\(\[]))(?:first\s+5\s+innings|1st\s+5\s+innings|f5)(?=$|[\s:\-\)\]])", re.I)),
+)
+
+_PLAYER_PROP_KEYWORD_EXCLUSION_RE = re.compile(
+    r"\b(?:rebounds?|assists?|3[\s-]?pointers?|threes?|steals?|blocks?|turnovers?|passing|rushing|"
+    r"receiving|touchdowns?|interceptions?|completions?|sacks?|strikeouts?|hits\s+allowed|earned\s+runs|"
+    r"shots\s+on\s+goal|saves|aces|double\s+faults|anytime|first\s+basket|double[\s-]?double|triple[\s-]?double)\b",
+    re.I,
+)
+
+_TEAM_TOTAL_LINE_RE = re.compile(
+    r"^\s*(?P<team>[A-Za-z0-9\.\'\-\s]{2,40}?)\s+team\s+total(?:\s+(?:points|goals|runs))?\s*[:\-]?\s*(?:o/u|over/under)\s*(?P<line>\d+(?:\.\d+)?)\s*$",
+    re.I,
+)
+_SUBPERIOD_OU_LINE_RE = re.compile(
+    r"(?:o/u|over/under|total(?:\s+(?:points|goals|runs|games|rounds))?)\s*[:\-]?\s*(?P<line>\d+(?:\.\d+)?)\s*$",
+    re.I,
+)
+_SUBPERIOD_SPREAD_RE = re.compile(
+    r"spread\s*[:\-]?\s*(?P<team>[A-Za-z0-9\.\'\-\s]{2,40}?)\s*\(\s*(?P<hcap>[+-]\d+(?:\.\d+)?)\s*\)",
+    re.I,
+)
+
+
+def _is_half_integer_line(val: float) -> bool:
+    return math.isfinite(val) and val > 0.0 and abs((abs(val) * 2.0) % 2.0 - 1.0) < 1e-6
+
+
+def _extract_subperiod_key(text: str) -> str:
+    hits = [code for code, pat in _SUBPERIOD_TOKEN_PATTERNS if pat.search(text)]
+    uniq = sorted(set(hits))
+    if len(uniq) == 1:
+        return uniq[0]
+    return "AMBIGUOUS" if len(uniq) > 1 else ""
+
+
+def _parse_r0_41_corridor_leg(
+    m: Mapping[str, Any],
+    *,
+    parse_json_list_fn: Any,
+    extract_tokens_fn: Any,
+) -> Optional[Dict[str, Any]]:
+    """
+    Parses sub-period game totals (`1H`, `2H`, `1Q`..`4Q`, `1P`..`3P`, `Set 1`, `Map 1`, `F5`),
+    team-total O/U ladders (`<Team> Team Total: O/U X.5`), and sub-period `.5` spreads.
+    Strictly requires half-point `.5` hooks so integer push states are 100% impossible.
+    """
+    q = str(m.get("question") or "").strip()
+    if not q or _PLAYER_PROP_KEYWORD_EXCLUSION_RE.search(q):
+        return None
+    outs_raw = parse_json_list_fn(m.get("outcomes")) if callable(parse_json_list_fn) else []
+    outs = [str(x).strip() for x in (outs_raw or ())]
+    if len(outs) != 2:
+        return None
+    yt, nt = "", ""
+    if callable(extract_tokens_fn):
+        try:
+            t_pair = extract_tokens_fn(m)
+            if isinstance(t_pair, (tuple, list)) and len(t_pair) >= 2:
+                yt, nt = str(t_pair[0] or "").strip(), str(t_pair[1] or "").strip()
+        except Exception:
+            yt, nt = "", ""
+    if (not yt or not nt) and callable(parse_json_list_fn):
+        raw_tids = parse_json_list_fn(m.get("clobTokenIds"))
+        if isinstance(raw_tids, (tuple, list)) and len(raw_tids) >= 2:
+            yt, nt = str(raw_tids[0] or "").strip(), str(raw_tids[1] or "").strip()
+    if not yt or not nt or yt == nt:
+        return None
+    o0_l, o1_l = outs[0].lower(), outs[1].lower()
+    smt = str(m.get("sportsMarketType") or "").strip().lower()
+    p_key = _extract_subperiod_key(q)
+    if p_key == "AMBIGUOUS":
+        return None
+
+    # 1. Team-Total O/U (`<Team> Team Total: O/U X.5`, either full-game or sub-period)
+    q_clean_p = q
+    if p_key:
+        for _c, _pat in _SUBPERIOD_TOKEN_PATTERNS:
+            if _c == p_key:
+                q_clean_p = _pat.sub(" ", q_clean_p).strip(" :-\t")
+    m_tt = _TEAM_TOTAL_LINE_RE.match(q_clean_p) or _TEAM_TOTAL_LINE_RE.match(q)
+    if m_tt or "team_total" in smt:
+        if not m_tt:
+            return None
+        ln = _sf(m_tt.group("line"), 0.0)
+        if not _is_half_integer_line(ln):
+            return None
+        t_norm = _norm_team(m_tt.group("team"))
+        if len(t_norm) < 2 or t_norm in ("over", "under", "total", "game", "match"):
+            return None
+        if o0_l == "over" and o1_l == "under":
+            over_tok, under_tok, over_side, under_side = yt, nt, "YES", "NO"
+        elif o0_l == "under" and o1_l == "over":
+            over_tok, under_tok, over_side, under_side = nt, yt, "NO", "YES"
+        else:
+            return None
+        return {
+            "kind": "TEAM_TOTAL_OU",
+            "period": p_key or "FULL",
+            "team_norm": t_norm,
+            "line": round(ln, 2),
+            "over_tok": over_tok,
+            "under_tok": under_tok,
+            "over_side": over_side,
+            "under_side": under_side,
+        }
+
+    # Remaining branches require an explicit single sub-period marker (`1H`, `1Q`, `2Q`, `1P`, `SET1`, `MAP1`, `F5`)
+    if not p_key:
+        return None
+
+    # 2. Sub-Period Handicap / Spread (`1H Spread: Team A (-2.5)`)
+    m_sp = _SUBPERIOD_SPREAD_RE.search(q)
+    if m_sp:
+        hcap = _sf(m_sp.group("hcap"), 0.0)
+        if not _is_half_integer_line(abs(hcap)):
+            return None
+        fav_team = _norm_team(m_sp.group("team"))
+        o0_n, o1_n = _norm_team(outs[0]), _norm_team(outs[1])
+        if not fav_team or not o0_n or not o1_n or o0_n == o1_n:
+            return None
+        if o0_n == fav_team or fav_team in o0_n or o0_n in fav_team:
+            team_a, tok_a, side_a, hcap_a = o0_n, yt, "YES", hcap
+            team_b, tok_b, side_b, hcap_b = o1_n, nt, "NO", -hcap
+        elif o1_n == fav_team or fav_team in o1_n or o1_n in fav_team:
+            team_a, tok_a, side_a, hcap_a = o1_n, nt, "NO", hcap
+            team_b, tok_b, side_b, hcap_b = o0_n, yt, "YES", -hcap
+        else:
+            return None
+        return {
+            "kind": "SUBPERIOD_SPREAD",
+            "period": p_key,
+            "arms": (
+                {"team_norm": team_a, "hcap": round(hcap_a, 2), "tok": tok_a, "side": side_a},
+                {"team_norm": team_b, "hcap": round(hcap_b, 2), "tok": tok_b, "side": side_b},
+            ),
+        }
+
+    # 3. Sub-Period Game Total O/U (`Rockets vs. Clippers: 1H O/U 115.5`)
+    if " vs " not in q.lower() and " vs. " not in q.lower() and ":" not in q:
+        return None
+    if any(w in q.lower() for w in ("points o/u", "points:", "spread", "handicap", "moneyline", "winner")):
+        if "vs" not in q.lower():
+            return None
+        if "spread" in q.lower() or "handicap" in q.lower():
+            return None
+    # Reject `Player Name: Points O/U 22.5` (no `vs` before `:`)
+    head_before_colon = q.split(":", 1)[0].lower() if ":" in q else q.lower()
+    if " vs " not in head_before_colon and " vs. " not in head_before_colon:
+        return None
+    m_ou = _SUBPERIOD_OU_LINE_RE.search(q)
+    if not m_ou:
+        return None
+    ln_g = _sf(m_ou.group("line"), 0.0)
+    if not _is_half_integer_line(ln_g):
+        return None
+    if o0_l == "over" and o1_l == "under":
+        over_tok, under_tok, over_side, under_side = yt, nt, "YES", "NO"
+    elif o0_l == "under" and o1_l == "over":
+        over_tok, under_tok, over_side, under_side = nt, yt, "NO", "YES"
+    else:
+        return None
+    return {
+        "kind": "SUBPERIOD_TOTAL_OU",
+        "period": p_key,
+        "team_norm": "",
+        "line": round(ln_g, 2),
+        "over_tok": over_tok,
+        "under_tok": under_tok,
+        "over_side": over_side,
+        "under_side": under_side,
+    }
+
+
+def evaluate_r0_41_subperiod_and_team_total_corridor_boxes(
+    events: Sequence[Mapping[str, Any]],
+    books: Mapping[str, Any],
+    *,
+    now_ts: float,
+    parse_json_list_fn: Any,
+    extract_tokens_fn: Any,
+    nav_usd: float = DEFAULT_R0_VIRTUAL_NAV_USD,
+    headroom_fn: Any = None,
+) -> List[Dict[str, Any]]:
+    """
+    `R0_41_SUBPERIOD_AND_TEAM_TOTAL_CORRIDOR_BOX` (PCL-139, Pure-R0 Sub-Period & Team-Total Dominance):
+      - Evaluates half-integer `.5` O/U dominance ladders (`UNDER(X_high) + OVER(X_low)` for `X_low < X_high`,
+        paying `$1.00` outside `(X_low, X_high)` and `$2.00` inside!) across:
+          1. Sub-Period Game Totals (`1H`, `2H`, `1Q`..`4Q`, `1P`..`3P`, `Set 1`, `Map 1`, `F5`),
+          2. Team-Total O/U Ladders (`<Team> Team Total: O/U X.5`),
+          3. Sub-Period Opposite-Team Spread Corridors (`Team A (-S_tight) + Team B (+S_wide)` for `0 < S_tight < S_wide`).
+    """
+    if not events or not books:
+        return []
+    results: List[Dict[str, Any]] = []
+    seen_eids: Set[str] = set()
+    for ev in events:
+        if not isinstance(ev, Mapping):
+            continue
+        eid = str(ev.get("id") or ev.get("ml_event_id") or "").strip()
+        if not eid or eid in seen_eids:
+            continue
+        seen_eids.add(eid)
+        raw_mkts = (
+            list(ev.get("markets") or ())
+            + list(ev.get("submarkets") or ())
+            + list(ev.get("t7b_submarkets") or ())
+        )
+        if len(raw_mkts) < 2:
+            continue
+        ou_groups: Dict[Tuple[str, str, str], List[Dict[str, Any]]] = {}
+        sp_groups: Dict[str, List[Dict[str, Any]]] = {}
+        seen_mids: Set[str] = set()
+        ev_gs = parse_iso_ts_r0(ev.get("startTime") or ev.get("gameStartTime"))
+        for m in raw_mkts:
+            if not isinstance(m, Mapping) or not is_clean_r0_market(m):
+                continue
+            mid = str(m.get("id") or "").strip()
+            if not mid or mid in seen_mids:
+                continue
+            end_ts = parse_iso_ts_r0(m.get("endDate") or ev.get("endDate"))
+            tte_d = (end_ts - float(now_ts)) / 86400.0 if end_ts > float(now_ts) else 0.5
+            if not (0.005 <= tte_d <= 14.0):
+                continue
+            gs = parse_iso_ts_r0(m.get("gameStartTime")) or ev_gs
+            parsed = _parse_r0_41_corridor_leg(
+                m, parse_json_list_fn=parse_json_list_fn, extract_tokens_fn=extract_tokens_fn
+            )
+            if parsed is None:
+                continue
+            seen_mids.add(mid)
+            ov = infer_r0_order_version(m)
+            base_m = {
+                "m": m,
+                "market_id": mid,
+                "condition_id": str(m.get("conditionId") or ""),
+                "question": str(m.get("question") or ""),
+                "end_ts": end_ts,
+                "tte_days": tte_d,
+                "gs_ts": gs,
+                "ov": ov,
+            }
+            if parsed["kind"] in ("SUBPERIOD_TOTAL_OU", "TEAM_TOTAL_OU"):
+                if parsed["over_tok"] in books and parsed["under_tok"] in books:
+                    ou_groups.setdefault(
+                        (parsed["kind"], parsed["period"], parsed["team_norm"]),
+                        [],
+                    ).append({**base_m, **parsed})
+            elif parsed["kind"] == "SUBPERIOD_SPREAD":
+                a0, a1 = parsed["arms"]
+                if a0["tok"] in books and a1["tok"] in books:
+                    sp_groups.setdefault(parsed["period"], []).append({**base_m, **parsed})
+
+        fkey = f"R0_SUBCOR:{eid}"
+        hr = headroom_fn(fkey) if callable(headroom_fn) else None
+        ev_cands: List[Dict[str, Any]] = []
+
+        def _mk_sleg(rec: Mapping[str, Any], tok: str, side: str) -> Dict[str, Any]:
+            return _attach_market_vol24({
+                "market_id": rec["market_id"],
+                "condition_id": rec["condition_id"],
+                "event_id": eid,
+                "question": rec["question"],
+                "side": side,
+                "token_id": tok,
+                "book": books[tok],
+                "fees_enabled": rec["m"].get("feesEnabled"),
+                "fee_type": rec["m"].get("feeType"),
+                "fee_schedule": rec["m"].get("feeSchedule") or rec["m"].get("fee_schedule"),
+                "tick_size": rec["m"].get("orderPriceMinTickSize") or rec["m"].get("minimum_tick_size"),
+                "category": "sports",
+                "neg_risk": bool(rec["m"].get("negRisk", False)),
+                "order_version": rec["ov"],
+                "end_ts": rec["end_ts"],
+                "tte_days": rec["tte_days"],
+            }, rec["m"])
+
+        for (k_kind, period_k, team_k), rows in sorted(ou_groups.items()):
+            if len(rows) < 2:
+                continue
+            rows.sort(key=lambda r: float(r["line"]))
+            for i in range(len(rows)):
+                for j in range(i + 1, len(rows)):
+                    rl, rh = rows[i], rows[j]
+                    if float(rh["line"]) <= float(rl["line"]) + 0.25:
+                        continue
+                    if rl["condition_id"] and rh["condition_id"] and rl["condition_id"] == rh["condition_id"]:
+                        continue
+                    gs_pair = max(_sf(rl["gs_ts"], 0.0), _sf(rh["gs_ts"], 0.0))
+                    is_pregame = (gs_pair <= 0.0) or ((gs_pair - float(now_ts)) >= 180.0)
+                    cand = evaluate_r0_multi_leg_box(
+                        track_id="R0_41_SUBPERIOD_AND_TEAM_TOTAL_CORRIDOR_BOX",
+                        sub_engine=f"{k_kind}_{period_k}_BOX",
+                        cluster_id=f"{fkey}:{period_k}:{team_k or 'TOT'}",
+                        factor_key=fkey,
+                        event_id=eid,
+                        legs_spec=[
+                            _mk_sleg(rh, rh["under_tok"], rh["under_side"]),
+                            _mk_sleg(rl, rl["over_tok"], rl["over_side"]),
+                        ],
+                        nav_usd=nav_usd,
+                        factor_headroom_usd=hr,
+                        allow_maker_anchor=is_pregame,
+                        game_start_ts=gs_pair if is_pregame else 0.0,
+                        allow_inplay=(not is_pregame),
+                        extra_fields={
+                            "corridor_kind": k_kind,
+                            "period": period_k,
+                            "line_low": rl["line"],
+                            "line_high": rh["line"],
+                        },
+                    )
+                    if cand is not None and (is_pregame or cand.get("r0_execution_mode") == "R0_TAKER_BOX"):
+                        ev_cands.append(cand)
+
+        for period_k, srows in sorted(sp_groups.items()):
+            if len(srows) < 2:
+                continue
+            for i in range(len(srows)):
+                for j in range(i + 1, len(srows)):
+                    r1, r2 = srows[i], srows[j]
+                    if r1["condition_id"] and r2["condition_id"] and r1["condition_id"] == r2["condition_id"]:
+                        continue
+                    gs_pair = max(_sf(r1["gs_ts"], 0.0), _sf(r2["gs_ts"], 0.0))
+                    is_pregame = (gs_pair <= 0.0) or ((gs_pair - float(now_ts)) >= 180.0)
+                    for arm1 in r1["arms"]:
+                        for arm2 in r2["arms"]:
+                            if arm1["team_norm"] == arm2["team_norm"]:
+                                continue
+                            # Dominance: Team1 (-S_tight) + Team2 (+S_wide) where 0 < S_tight < S_wide -> arm1.hcap < 0 < arm2.hcap and arm1.hcap + arm2.hcap >= 0.5
+                            if (float(arm1["hcap"]) + float(arm2["hcap"])) < -1e-6:
+                                continue
+                            # At least one must be favorite (<0) or both positive/+0.5 handicaps on opposite teams
+                            cand_sp = evaluate_r0_multi_leg_box(
+                                track_id="R0_41_SUBPERIOD_AND_TEAM_TOTAL_CORRIDOR_BOX",
+                                sub_engine=f"SUBPERIOD_SPREAD_{period_k}_BOX",
+                                cluster_id=f"{fkey}:{period_k}:SP",
+                                factor_key=fkey,
+                                event_id=eid,
+                                legs_spec=[
+                                    _mk_sleg(r1, arm1["tok"], arm1["side"]),
+                                    _mk_sleg(r2, arm2["tok"], arm2["side"]),
+                                ],
+                                nav_usd=nav_usd,
+                                factor_headroom_usd=hr,
+                                allow_maker_anchor=is_pregame,
+                                game_start_ts=gs_pair if is_pregame else 0.0,
+                                allow_inplay=(not is_pregame),
+                                extra_fields={
+                                    "corridor_kind": "SUBPERIOD_SPREAD",
+                                    "period": period_k,
+                                    "hcap_a": arm1["hcap"],
+                                    "hcap_b": arm2["hcap"],
+                                },
+                            )
+                            if cand_sp is not None and (is_pregame or cand_sp.get("r0_execution_mode") == "R0_TAKER_BOX"):
+                                ev_cands.append(cand_sp)
+
+        results.extend(select_top_k_r0_rungs(ev_cands, max_k=3))
+    return results
+
+
+def evaluate_r0_42_negrisk_favorite_triple_and_tail_convert(
+    events: Sequence[Mapping[str, Any]],
+    books: Mapping[str, Any],
+    *,
+    now_ts: float,
+    nav_usd: float = DEFAULT_R0_VIRTUAL_NAV_USD,
+    headroom_fn: Any = None,
+    extract_tokens_fn: Any = None,
+) -> List[Dict[str, Any]]:
+    """
+    `R0_42_NEGRISK_FAVORITE_TRIPLE_AND_TAIL_CONVERT` (PCL-139, Pure-R0 Verified Atomic Convert + Free-Tail Monetizer):
+      - Scans `N >= 4`-outcome `negRisk=True` slates (`0.01 <= tte_d <= 730.0`) where EVERY candidate leg
+        carries a contractually verified 31-byte `NegRiskAdapter` `question_index` (`0..255`).
+      - Strictly enforces instant-convert cash profitability BEFORE free-tail bonus (`max_box_cost <= (1 - fee_bips) - 0.009`),
+        attaches sorted `free_tail_yes_tokens` across the `N - 2` zero-cost residual outcomes for passive `0%`-fee
+        `postOnly` SELL monetization, and seamlessly upgrades to `m=3` (`$2.00 * q` `pUSD`) in live execution
+        whenever the wallet holds an unboxed 3rd `NO` leg on the same `negRiskMarketID`.
+    """
+    if not events or not books:
+        return []
+    results: List[Dict[str, Any]] = []
+    seen_eids: Set[str] = set()
+    for ev in events:
+        if not isinstance(ev, Mapping) or not bool(ev.get("negRisk")):
+            continue
+        eid = str(ev.get("id") or "").strip()
+        if not eid or eid in seen_eids:
+            continue
+        seen_eids.add(eid)
+        tl = str(ev.get("title") or "").lower()
+        if "kmia" in tl or "hko.gov.hk" in tl or "hong kong" in tl:
+            continue
+        if "miami" in tl and any(w in tl for w in ("temp", "°", "degree", "fahrenheit", "celsius", "weather", "high", "low")):
+            continue
+        raw_mkts = [m for m in (ev.get("markets") or ()) if isinstance(m, Mapping)]
+        if len(raw_mkts) < 4:
+            continue
+
+        is_wx = any(w in tl for w in ("temperature", "highest temp"))
+        is_cnt = any(w in tl for w in ("how many", "tweets", "posts", "mentions"))
+        is_fed = any(w in tl for w in ("fed decision", "fed interest", "fomc", "rate cut", "ecb ", "bank of japan"))
+        is_cry = any(w in tl for w in ("bitcoin", "ethereum", "solana", "xrp", "btc", "eth"))
+        cat = "weather" if is_wx else ("mentions" if is_cnt else ("economics" if is_fed else ("crypto" if is_cry else "politics")))
+
+        ev_nrm_id = str(ev.get("negRiskMarketID") or ev.get("neg_risk_market_id") or "").strip().lower()
+        verified_legs: List[Dict[str, Any]] = []
+        min_gs_ts = 0.0
+        for m in raw_mkts:
+            if m.get("negRisk") is not True:
+                continue
+            m_nrm_id = str(m.get("negRiskMarketID") or ev_nrm_id).strip().lower()
+            if not m_nrm_id or (ev_nrm_id and m_nrm_id != ev_nrm_id):
+                continue
+            if not is_clean_r0_market(m, block_weather_kmia=True, reject_placeholders=True):
+                continue
+            q_idx = extract_verified_negrisk_question_index(m, m_nrm_id)
+            if q_idx is None:
+                continue
+            yt, nt = extract_verified_yes_no_tokens(m, extract_tokens_fn)
+            if not yt or not nt or yt not in books or nt not in books:
+                continue
+            end_ts = parse_iso_ts_r0(m.get("endDate") or ev.get("endDate"))
+            tte_d = (end_ts - float(now_ts)) / 86400.0 if end_ts > float(now_ts) else 0.0
+            if not (0.01 <= tte_d <= 730.0):
+                continue
+            gs = parse_iso_ts_r0(m.get("gameStartTime") or ev.get("startTime") or ev.get("gameStartTime"))
+            if gs > 0.0:
+                min_gs_ts = gs if min_gs_ts <= 0.0 else min(min_gs_ts, gs)
+            has_exp_v24, v24_val = _extract_leg_vol24_info(m)
+            verified_legs.append({
+                "m": m,
+                "market_id": str(m.get("id") or ""),
+                "condition_id": str(m.get("conditionId") or ""),
+                "nrm_id": m_nrm_id,
+                "q_idx": int(q_idx),
+                "question": str(m.get("question") or ""),
+                "end_ts": end_ts,
+                "tte_days": tte_d,
+                "yt": yt,
+                "nt": nt,
+                "yb": books[yt],
+                "nb": books[nt],
+                "order_version": infer_r0_order_version(m),
+                "_has_explicit_vol24": has_exp_v24,
+                "volume24hr": v24_val,
+                "exp_low_vol": bool(has_exp_v24 and v24_val < 100.0 - 1e-9),
+            })
+
+        if len(verified_legs) < 4:
+            continue
+        if len({vl["nrm_id"] for vl in verified_legs}) != 1 or len({vl["q_idx"] for vl in verified_legs}) != len(verified_legs):
+            continue
+        if min_gs_ts > 0.0 and (min_gs_ts - float(now_ts)) < 180.0:
+            continue
+
+        ranked_legs = sorted(
+            verified_legs,
+            key=lambda x: (1 if x["exp_low_vol"] else 0, float(x["nb"].best_ask), -_sf(x["volume24hr"], 0.0)),
+        )[:10]
+        fkey = f"R0_NR42:{eid}"
+        hr = headroom_fn(fkey) if callable(headroom_fn) else None
+        cands_42: List[Dict[str, Any]] = []
+        for i in range(len(ranked_legs)):
+            for j in range(i + 1, len(ranked_legs)):
+                a, b = ranked_legs[i], ranked_legs[j]
+                if a["q_idx"] == b["q_idx"]:
+                    continue
+                nr_fee_bips = max(
+                    0,
+                    int(_sf(a["m"].get("negRiskFeeBips") or a["m"].get("negrisk_fee_bips"), 0.0)),
+                    int(_sf(b["m"].get("negRiskFeeBips") or b["m"].get("negrisk_fee_bips"), 0.0)),
+                    int(_sf(ev.get("negRiskFeeBips") or ev.get("negrisk_fee_bips"), 0.0)),
+                )
+                if nr_fee_bips >= 500:
+                    continue
+                net_conv_unit = 1.0 - (nr_fee_bips / 10000.0)
+                cap_42 = round(min(0.991, net_conv_unit - 0.009), 5)
+                if cap_42 < 0.90:
+                    continue
+                tail_list: List[Dict[str, Any]] = []
+                tail_yes_val = 0.0
+                for tl_rec in verified_legs:
+                    if tl_rec["q_idx"] in (a["q_idx"], b["q_idx"]):
+                        continue
+                    t_ask = float(tl_rec["yb"].best_ask) if getattr(tl_rec["yb"], "asks", None) else 0.0
+                    t_bid = float(tl_rec["yb"].best_bid) if getattr(tl_rec["yb"], "bids", None) else 0.0
+                    tail_yes_val += max(0.0, t_bid)
+                    if t_ask >= 0.015:
+                        tail_list.append({
+                            "market_id": tl_rec["market_id"],
+                            "token_id": tl_rec["yt"],
+                            "question_index": int(tl_rec["q_idx"]),
+                            "ask_px": round(t_ask, 4),
+                        })
+                if not tail_list:
+                    continue
+                tail_list.sort(key=lambda x: -float(x["ask_px"]))
+                la_42 = _attach_market_vol24({
+                    "market_id": a["market_id"],
+                    "condition_id": a["condition_id"],
+                    "event_id": eid,
+                    "question": a["question"],
+                    "side": "NO",
+                    "token_id": a["nt"],
+                    "book": a["nb"],
+                    "fees_enabled": a["m"].get("feesEnabled"),
+                    "fee_type": a["m"].get("feeType"),
+                    "fee_schedule": a["m"].get("feeSchedule") or a["m"].get("fee_schedule"),
+                    "tick_size": a["m"].get("orderPriceMinTickSize") or a["m"].get("minimum_tick_size"),
+                    "category": cat,
+                    "neg_risk": True,
+                    "neg_risk_market_id": a["nrm_id"],
+                    "neg_risk_fee_bips": nr_fee_bips,
+                    "question_index": int(a["q_idx"]),
+                    "order_version": a["order_version"],
+                    "end_ts": a["end_ts"],
+                    "tte_days": a["tte_days"],
+                }, a["m"])
+                lb_42 = _attach_market_vol24({
+                    "market_id": b["market_id"],
+                    "condition_id": b["condition_id"],
+                    "event_id": eid,
+                    "question": b["question"],
+                    "side": "NO",
+                    "token_id": b["nt"],
+                    "book": b["nb"],
+                    "fees_enabled": b["m"].get("feesEnabled"),
+                    "fee_type": b["m"].get("feeType"),
+                    "fee_schedule": b["m"].get("feeSchedule") or b["m"].get("fee_schedule"),
+                    "tick_size": b["m"].get("orderPriceMinTickSize") or b["m"].get("minimum_tick_size"),
+                    "category": cat,
+                    "neg_risk": True,
+                    "neg_risk_market_id": b["nrm_id"],
+                    "neg_risk_fee_bips": nr_fee_bips,
+                    "question_index": int(b["q_idx"]),
+                    "order_version": b["order_version"],
+                    "end_ts": b["end_ts"],
+                    "tte_days": b["tte_days"],
+                }, b["m"])
+                cand = evaluate_r0_multi_leg_box(
+                    track_id="R0_42_NEGRISK_FAVORITE_TRIPLE_AND_TAIL_CONVERT",
+                    sub_engine="NEGRISK_VERIFIED_TAIL_CONVERT_BOX",
+                    cluster_id=fkey,
+                    factor_key=fkey,
+                    event_id=eid,
+                    legs_spec=[la_42, lb_42],
+                    nav_usd=nav_usd,
+                    factor_headroom_usd=hr,
+                    max_box_cost_override=cap_42,
+                    allow_maker_anchor=True,
+                    game_start_ts=min_gs_ts if min_gs_ts > 0.0 else 0.0,
+                    extra_fields={
+                        "negrisk_instant_convert_eligible": True,
+                        "convert_m_legs": 2,
+                        "negrisk_clean_outcome_count": len(verified_legs),
+                        "neg_risk_market_id": a["nrm_id"],
+                        "neg_risk_fee_bips": nr_fee_bips,
+                        "question_indices": [int(a["q_idx"]), int(b["q_idx"])],
+                        "free_tail_yes_tokens": tail_list[:6],
+                        "free_tail_yes_bid_sum": round(tail_yes_val, 4),
+                    },
+                )
+                if cand is not None:
+                    cands_42.append(cand)
+        results.extend(select_top_k_r0_rungs(cands_42, max_k=3))
+    return results
+
+
+_R0_43_AMBIGUOUS_TOKEN_RE = re.compile(
+    r"\b(?:other|someone\s+else|another|field|none\s+of|any\s+other|placeholder|this\s+market)\b",
+    re.I,
+)
+
+
+def _normalize_r0_43_exact_question(q: str) -> str:
+    s = re.sub(r"[^a-z0-9$%\.]+", " ", str(q or "").lower()).strip()
+    return " ".join(s.split())
+
+
+def evaluate_r0_43_cross_structure_standalone_negrisk_parity_boxes(
+    markets: Sequence[Mapping[str, Any]],
+    books: Mapping[str, Any],
+    *,
+    now_ts: float,
+    nav_usd: float = DEFAULT_R0_VIRTUAL_NAV_USD,
+    headroom_fn: Any = None,
+    extract_tokens_fn: Any = None,
+) -> List[Dict[str, Any]]:
+    """
+    `R0_43_CROSS_STRUCTURE_STANDALONE_NEGRISK_PARITY_BOX` (PCL-139, Pure-R0 Standalone-vs-NegRisk Parity):
+      - Pairs a standalone binary contract (`negRisk == False`) against the contractually identical
+        outcome rung inside a `NegRisk` slate (`negRisk == True`, `cid_A != cid_B`):
+          * Branch 1: Exact `(comp_id, comp_fam, team_norm, stage_rank, season_year)` match via
+            `_parse_r0_40_sports_advancement_contract` (`season_year` explicitly verified on both).
+          * Branch 2: Exact normalized proposition text (`>= 24` chars) + identical explicit oracle +
+            `abs(end_ts_A - end_ts_B) <= 18h`.
+      - Evaluates BOTH `YES(Standalone) + NO(NegRisk)` and `NO(Standalone) + YES(NegRisk)` (`V_T(w) == $1.00` for all `w`).
+    """
+    if not markets or not books:
+        return []
+    standalone_sp: Dict[Tuple[str, str, str, int, int], List[Dict[str, Any]]] = {}
+    negrisk_sp: Dict[Tuple[str, str, str, int, int], List[Dict[str, Any]]] = {}
+    standalone_exact: Dict[Tuple[str, str], List[Dict[str, Any]]] = {}
+    negrisk_exact: Dict[Tuple[str, str], List[Dict[str, Any]]] = {}
+    seen_mids: Set[str] = set()
+
+    for m in markets:
+        if not isinstance(m, Mapping) or not is_clean_r0_market(m, block_weather_kmia=True, reject_placeholders=True):
+            continue
+        mid = str(m.get("id") or "").strip()
+        cid = str(m.get("conditionId") or "").strip()
+        if not mid or not cid or mid in seen_mids:
+            continue
+        yt, nt = extract_verified_yes_no_tokens(m, extract_tokens_fn)
+        if not yt or not nt or yt not in books or nt not in books:
+            continue
+        q = str(m.get("question") or "").strip()
+        if not q or _R0_43_AMBIGUOUS_TOKEN_RE.search(q):
+            continue
+        end_ts = parse_iso_ts_r0(m.get("endDate"))
+        tte_d = (end_ts - float(now_ts)) / 86400.0 if end_ts > float(now_ts) else 0.0
+        if not (0.02 <= tte_d <= 210.0):
+            continue
+        seen_mids.add(mid)
+        is_nr = bool(m.get("negRisk", False))
+        et = str(m.get("_event_title") or "").strip()
+        gt = str(m.get("groupItemTitle") or "").strip()
+        eid = str(m.get("_event_id") or m.get("eventId") or mid)
+        orc = extract_r0_oracle_tag(m, "")
+        rec = {
+            "m": m,
+            "market_id": mid,
+            "condition_id": cid,
+            "event_id": eid,
+            "question": q,
+            "oracle": orc,
+            "neg_risk": is_nr,
+            "end_ts": end_ts,
+            "tte_days": tte_d,
+            "yt": yt,
+            "nt": nt,
+            "yb": books[yt],
+            "nb": books[nt],
+            "ov": infer_r0_order_version(m),
+        }
+        sp_adv = _parse_r0_40_sports_advancement_contract(q, et, gt)
+        if sp_adv is not None and sp_adv.get("season_year") is not None:
+            sp_k = (
+                str(sp_adv["comp_id"]),
+                str(sp_adv["comp_fam"]),
+                str(sp_adv["team_norm"]),
+                int(sp_adv["stage_rank"]),
+                int(sp_adv["season_year"]),
+            )
+            (negrisk_sp if is_nr else standalone_sp).setdefault(sp_k, []).append(rec)
+        q_norm = _normalize_r0_43_exact_question(q)
+        if len(q_norm) >= 24 and orc and orc != "GENERIC" and not orc.startswith("EVENT:"):
+            (negrisk_exact if is_nr else standalone_exact).setdefault((q_norm, orc), []).append(rec)
+
+    def _pleg(rec: Mapping[str, Any], side: str, cat: str) -> Dict[str, Any]:
+        isy = side == "YES"
+        return _attach_market_vol24({
+            "market_id": rec["market_id"],
+            "condition_id": rec["condition_id"],
+            "event_id": rec["event_id"],
+            "question": rec["question"],
+            "side": side,
+            "token_id": rec["yt"] if isy else rec["nt"],
+            "book": rec["yb"] if isy else rec["nb"],
+            "fees_enabled": rec["m"].get("feesEnabled"),
+            "fee_type": rec["m"].get("feeType"),
+            "fee_schedule": rec["m"].get("feeSchedule") or rec["m"].get("fee_schedule"),
+            "tick_size": rec["m"].get("orderPriceMinTickSize") or rec["m"].get("minimum_tick_size"),
+            "category": cat,
+            "neg_risk": bool(rec["neg_risk"]),
+            "order_version": rec["ov"],
+            "end_ts": rec["end_ts"],
+            "tte_days": rec["tte_days"],
+        }, rec["m"])
+
+    results: List[Dict[str, Any]] = []
+    seen_pairs: Set[Tuple[str, str]] = set()
+
+    for sp_k in sorted(set(standalone_sp.keys()) & set(negrisk_sp.keys())):
+        fkey = f"R0_XNR_SP:{sp_k[0]}:{sp_k[2][:18]}"
+        hr = headroom_fn(fkey) if callable(headroom_fn) else None
+        cands_k: List[Dict[str, Any]] = []
+        for rs in standalone_sp[sp_k]:
+            for rn in negrisk_sp[sp_k]:
+                if rs["condition_id"] == rn["condition_id"] or abs(rs["end_ts"] - rn["end_ts"]) > 7.0 * 86400.0:
+                    continue
+                pk = tuple(sorted((rs["market_id"], rn["market_id"])))
+                if pk in seen_pairs:
+                    continue
+                seen_pairs.add(pk)
+                for s_st, s_nr in (("YES", "NO"), ("NO", "YES")):
+                    c = evaluate_r0_multi_leg_box(
+                        track_id="R0_43_CROSS_STRUCTURE_STANDALONE_NEGRISK_PARITY_BOX",
+                        sub_engine="SPORTS_STANDALONE_VS_NEGRISK_PARITY_BOX",
+                        cluster_id=fkey,
+                        factor_key=fkey,
+                        event_id=rs["event_id"],
+                        legs_spec=[_pleg(rs, s_st, "sports"), _pleg(rn, s_nr, "sports")],
+                        nav_usd=nav_usd,
+                        factor_headroom_usd=hr,
+                        allow_maker_anchor=True,
+                        extra_fields={"parity_type": "SPORTS_PROPOSITION", "league": sp_k[0], "team_norm": sp_k[2]},
+                    )
+                    if c is not None:
+                        cands_k.append(c)
+        results.extend(select_top_k_r0_rungs(cands_k, max_k=2))
+
+    for ex_k in sorted(set(standalone_exact.keys()) & set(negrisk_exact.keys())):
+        q_hash = hashlib.sha256(f"{ex_k[1]}:{ex_k[0]}".encode("utf-8")).hexdigest()[:12]
+        fkey = f"R0_XNR_EX:{q_hash}"
+        hr = headroom_fn(fkey) if callable(headroom_fn) else None
+        cands_e: List[Dict[str, Any]] = []
+        for rs in standalone_exact[ex_k]:
+            for rn in negrisk_exact[ex_k]:
+                if rs["condition_id"] == rn["condition_id"] or abs(rs["end_ts"] - rn["end_ts"]) > 18.0 * 3600.0:
+                    continue
+                pk = tuple(sorted((rs["market_id"], rn["market_id"])))
+                if pk in seen_pairs:
+                    continue
+                seen_pairs.add(pk)
+                for s_st, s_nr in (("YES", "NO"), ("NO", "YES")):
+                    c = evaluate_r0_multi_leg_box(
+                        track_id="R0_43_CROSS_STRUCTURE_STANDALONE_NEGRISK_PARITY_BOX",
+                        sub_engine="EXACT_STANDALONE_VS_NEGRISK_PARITY_BOX",
+                        cluster_id=fkey,
+                        factor_key=fkey,
+                        event_id=rs["event_id"],
+                        legs_spec=[_pleg(rs, s_st, "politics"), _pleg(rn, s_nr, "politics")],
+                        nav_usd=nav_usd,
+                        factor_headroom_usd=hr,
+                        allow_maker_anchor=True,
+                        extra_fields={"parity_type": "EXACT_QUESTION", "oracle": ex_k[1]},
+                    )
+                    if c is not None:
+                        cands_e.append(c)
+        results.extend(select_top_k_r0_rungs(cands_e, max_k=2))
+
+    return results
+
+
+_R0_44_SCALAR_CMP_RE = re.compile(
+    r"(?:\b(above|over|greater\s+than|higher\s+than|more\s+than|at\s+least|below|under|less\s+than|lower\s+than|fewer\s+than|at\s+most)\s*(\$)?\s*(-?\d+(?:\.\d+)?)\s*(%|k|m|b|bps)?\b"
+    r"|(?<![a-z0-9])(\$)?\s*(-?\d+(?:\.\d+)?)\s*(%|k|m|b|bps)?\s+\b(or\s+higher|or\s+more|or\s+above|or\s+lower|or\s+less|or\s+below)\b)",
+    re.I,
+)
+
+
+def _parse_r0_44_scalar_threshold_and_stem(question: str) -> Optional[Tuple[str, float, str]]:
+    """
+    PCL-141 (`R0_44`): Fail-closed monotone scalar/currency/unit threshold parser (`$`, `%`, `k`, `m`, `b`, `bps`):
+      - Rejects negations (`not`, `n't`, `never`, `fail to`), range/point contracts (`between`, `exactly`, `X to Y`),
+        and path-dependent barrier phrasing (`dip`, `touch`, `hit $`, `reach $`).
+      - Masks ONLY the single matched comparative threshold clause so any asset/tenor/metric differences stay in `stem`.
+    """
+    q = str(question or "").strip()
+    ql = f" {q.lower()} "
+    if any(neg in ql for neg in (" not ", "n't ", "never ", "fail to ", "without ")):
+        return None
+    q_clean = re.sub(
+        r"\b(month|year|quarter)[\s-]+over[\s-]+(month|year|quarter)\b",
+        lambda m: f"{m.group(1)}_yoy_{m.group(2)}",
+        q.lower().replace(",", ""),
+    )
+    if re.search(r"\b(?:between|exactly|dip|touch)\b", q_clean):
+        return None
+    if any(bp in q_clean for bp in ("hit $", "reach $")):
+        return None
+    if re.search(r"(?<![a-z0-9])\$?-?\d+(?:\.\d+)?%?\s*(?:to|–|—)\s*\$?-?\d+(?:\.\d+)?%?", q_clean):
+        return None
+    matches = list(_R0_44_SCALAR_CMP_RE.finditer(q_clean))
+    if len(matches) != 1:
+        return None
+    mm = matches[0]
+    cmp_w = (mm.group(1) or mm.group(8) or "").lower()
+    cur_s = (mm.group(2) or mm.group(5) or "").lower()
+    num_s = mm.group(3) or mm.group(6) or ""
+    unit_s = (mm.group(4) or mm.group(7) or "").lower()
+    val = float(num_s)
+    if unit_s == "k":
+        val *= 1_000.0
+    elif unit_s == "m":
+        val *= 1_000_000.0
+    elif unit_s == "b":
+        val *= 1_000_000_000.0
+    direc = "less" if any(w in cmp_w for w in ("below", "under", "less", "lower", "fewer", "at most")) else "greater"
+    dim_unit = unit_s if unit_s in ("%", "bps") else ""
+    stem = q_clean[: mm.start()] + f" CMP_THR_{cur_s}_{dim_unit} " + q_clean[mm.end() :]
+    stem = " ".join(re.sub(r"[^a-z0-9_$]+", " ", stem).split())
+    if len(stem) < 10:
+        return None
+    return stem, val, direc
+
+
+def evaluate_r0_44_hedged_lp_reward_complete_set_shield(
+    markets: Sequence[Mapping[str, Any]],
+    books: Mapping[str, Any],
+    rewards_by_mid: Mapping[str, Any],
+    *,
+    now_ts: float,
+    nav_usd: float = DEFAULT_R0_VIRTUAL_NAV_USD,
+    headroom_fn: Any = None,
+    extract_tokens_fn: Any = None,
+    watchlist_near_arb_scan: bool = False,
+) -> List[Dict[str, Any]]:
+    """
+    `R0_44_HEDGED_LP_REWARD_COMPLETE_SET_SHIELD` (PCL-139 + PCL-140 + PCL-141, Pure-R0 Hedged LP Reward Shield):
+      - Resolves the CTF single-condition orderbook mirror contradiction (`bb_YES + ba_NO === 1.0000` on live binary books)
+        by hedging the LP-reward-scoring `0%`-fee `postOnly` maker leg (`|midpoint - lim_px_a| <= rewards_max_spread - 0.001`,
+        `q >= rewards_min_size`, `daily_pool_usd >= $20`, `0 < rewards_min_size <= 50`) against an INDEPENDENT cross-condition
+        Pure-R0 partner (`condition_b != condition_a`, where books are separate and NOT `1 - p` mirrors!):
+          * Mode A (`LP_REWARD_NEGRISK_2NO_CONVERT_SHIELD`, `35%` NAV): Verified multi-outcome `NegRisk` `NO_i + NO_j` (`i != j`)
+            with `<5s` post-fill `NegRiskAdapter.convertPositions(m=2)` -> `$1.00 pUSD` + zero-cost `free_tail_yes_tokens`.
+          * Mode B (`LP_REWARD_DEADLINE_CALENDAR_SHIELD` / `LP_REWARD_STRIKE_DOMINANCE_SHIELD` /
+            `LP_REWARD_DISJOINT_RANGE_2NO_SHIELD` / `LP_REWARD_CROSS_STRUCTURE_PARITY_SHIELD`, `15%/25%` NAV, `<=45d` TTE):
+            Verified cross-condition dominance or parity (`V_T(w) >= $1.00` across all `w`).
+          * Mode C (`LP_REWARD_COMPLETE_SET_MAKER_SHIELD`, `35%` NAV): Single-condition `YES + NO` `<5s` `CTF.mergePositions`
+            when non-mirrored/crossed `bb_a + ba_h <= max_cost` holds.
+    """
+    if not markets or not books or not rewards_by_mid:
+        return []
+
+    def _lookup_rw(mid_s: str, cid_s: str) -> Optional[Tuple[float, float, float]]:
+        rw_obj = rewards_by_mid.get(mid_s) or rewards_by_mid.get(cid_s) or rewards_by_mid.get(cid_s.lower())
+        if not isinstance(rw_obj, Mapping):
+            return None
+        p_u = _sf(rw_obj.get("daily_pool_usd") or rw_obj.get("rewards_daily_rate"), 0.0)
+        m_s = _sf(rw_obj.get("rewards_min_size"), 0.0)
+        sp_c = _sf(rw_obj.get("rewards_max_spread_cents"), _sf(rw_obj.get("rewards_max_spread"), 0.0) * 100.0)
+        if p_u < 20.0 - 1e-9 or not (0.0 < m_s <= 50.0) or sp_c < 1.5 - 1e-9:
+            return None
+        return p_u, m_s, sp_c
+
+    clean_recs: List[Dict[str, Any]] = []
+    seen_mids: Set[str] = set()
+    for m in markets:
+        if not isinstance(m, Mapping) or not is_clean_r0_market(m, block_weather_kmia=True, reject_placeholders=True):
+            continue
+        mid = str(m.get("id") or "").strip()
+        cid = str(m.get("conditionId") or "").strip()
+        if not mid or not cid or mid in seen_mids:
+            continue
+        end_ts = parse_iso_ts_r0(m.get("endDate"))
+        if end_ts > 0.0 and end_ts <= float(now_ts):
+            continue
+        tte_d = (end_ts - float(now_ts)) / 86400.0 if end_ts > float(now_ts) else 1.0
+        if tte_d <= 0.02 or tte_d > 730.0:
+            continue
+        gs = parse_iso_ts_r0(m.get("gameStartTime"))
+        if gs > 0.0 and (gs - float(now_ts)) < 180.0:
+            continue
+        yt, nt = extract_verified_yes_no_tokens(m, extract_tokens_fn)
+        if not yt or not nt or yt == nt:
+            continue
+        seen_mids.add(mid)
+        yb = books.get(yt)
+        nb = books.get(nt)
+        has_books = (
+            yb is not None
+            and nb is not None
+            and bool(getattr(yb, "bids", None))
+            and bool(getattr(yb, "asks", None))
+            and bool(getattr(nb, "bids", None))
+            and bool(getattr(nb, "asks", None))
+        )
+        eid = str(m.get("_event_id") or m.get("eventId") or "").strip()
+        et = str(m.get("_event_title") or "").strip()
+        ql_all = f"{et} {m.get('question') or ''}".lower()
+        is_wx = any(w in ql_all for w in ("temperature", "highest temp", "lowest temp", "metar", "weather"))
+        cat_guess = (
+            str(m.get("category") or "").strip().lower()
+            or ("weather" if is_wx else "politics")
+        )
+        rate, exp, _, ft_norm = resolve_r0_fee_params(
+            fees_enabled=m.get("feesEnabled"),
+            fee_type=m.get("feeType"),
+            category=cat_guess,
+            fee_schedule=m.get("feeSchedule") or m.get("fee_schedule"),
+        )
+        has_exp_v24, v24_val = _extract_leg_vol24_info(m)
+        clean_recs.append({
+            "m": m,
+            "mid": mid,
+            "cid": cid,
+            "eid": eid,
+            "eff_eid": eid or mid,
+            "et": et,
+            "q": str(m.get("question") or "").strip(),
+            "yt": yt,
+            "nt": nt,
+            "yb": yb,
+            "nb": nb,
+            "has_books": has_books,
+            "end_ts": end_ts,
+            "tte_d": tte_d,
+            "gs": gs,
+            "is_wx": is_wx,
+            "rate": rate,
+            "exp": exp,
+            "ft_norm": ft_norm,
+            "ov": infer_r0_order_version(m),
+            "exp_tk": m.get("orderPriceMinTickSize") or m.get("minimum_tick_size"),
+            "has_exp_v24": has_exp_v24,
+            "v24_val": v24_val,
+            "neg_risk": bool(m.get("negRisk", False)),
+            "rw": _lookup_rw(mid, cid),
+        })
+
+    if not any(r["rw"] is not None and r["has_books"] for r in clean_recs):
+        return []
+
+    def _eval_rw_maker_hedge_pair(
+        ra: Mapping[str, Any],
+        a_side: str,
+        rh: Mapping[str, Any],
+        h_side: str,
+        *,
+        sub_engine: str,
+        fkey: str,
+        cluster_id: str,
+        c1_instant_merge: bool,
+        negrisk_instant_convert: bool,
+        max_cost_override: Optional[float] = None,
+        extra_fields: Optional[Mapping[str, Any]] = None,
+    ) -> Optional[Dict[str, Any]]:
+        rw_t = ra["rw"]
+        if rw_t is None or not ra["has_books"] or not rh["has_books"]:
+            return None
+        pool_usd, min_sz, max_sp_c = rw_t
+        bk_a = ra["yb"] if a_side == "YES" else ra["nb"]
+        bk_h = rh["yb"] if h_side == "YES" else rh["nb"]
+        a_tok = ra["yt"] if a_side == "YES" else ra["nt"]
+        h_tok = rh["yt"] if h_side == "YES" else rh["nt"]
+        rate_h = float(rh["rate"])
+        exp_h = float(rh["exp"])
+        all_zf = (float(ra["rate"]) <= 0.0 and rate_h <= 0.0)
+        base_max = (0.992 if (c1_instant_merge or negrisk_instant_convert) else 0.991) if all_zf else 0.985
+        max_cost = min(base_max, float(max_cost_override)) if max_cost_override is not None else base_max
+        req_mult = 1.50 if all_zf else 2.25
+        max_sp = max_sp_c / 100.0
+        exp_tk_a = ra["exp_tk"]
+        is_wx_pair = bool(ra["is_wx"] or rh["is_wx"])
+        nav_pct = 0.35 if (c1_instant_merge or negrisk_instant_convert) else (0.15 if is_wx_pair else 0.25)
+        hr = headroom_fn(fkey) if callable(headroom_fn) else None
+        budget = max(0.0, float(nav_usd) * nav_pct)
+        if hr is not None:
+            budget = min(budget, max(0.0, float(hr)))
+        if budget < MIN_LEG_NOTIONAL_USD * 2.0:
+            return None
+
+        bb_a, ba_a = float(bk_a.best_bid), float(bk_a.best_ask)
+        bb_h, ba_h = float(bk_h.best_bid), float(bk_h.best_ask)
+        min_bb_a = 0.05 if c1_instant_merge else 0.02
+        max_h_sp = (0.14 if watchlist_near_arb_scan else (0.04 if c1_instant_merge else 0.06))
+        if (
+            bb_a < min_bb_a
+            or ba_a >= 0.990
+            or bb_a >= ba_a
+            or bb_h <= 0.0
+            or ba_h >= (0.992 if watchlist_near_arb_scan else 0.985)
+            or float(bk_h.spread) > max_h_sp + 1e-9
+        ):
+            return None
+        if watchlist_near_arb_scan:
+            if c1_instant_merge or str(ra["cid"]) == str(rh["cid"]):
+                return None
+            raw_pair_l1 = round(bb_a + ba_h, 5)
+            if raw_pair_l1 > 1.075 + 1e-9:
+                return None
+            h_eff_wl, _ = compute_r0_buy_eff_px(min(0.999, ba_h + 0.0015), fee_rate=rate_h, fee_exponent=exp_h)
+            in_arb_now = bool((bb_a + h_eff_wl) <= max_cost + 1e-9)
+            q_wl = max(MIN_ORDER_SHARES, float(min_sz))
+            wl_cand: Dict[str, Any] = {
+                "track": "R0_44_HEDGED_LP_REWARD_COMPLETE_SET_SHIELD",
+                "track_id": "R0_44_HEDGED_LP_REWARD_COMPLETE_SET_SHIELD",
+                "sub_engine": sub_engine,
+                "is_r0": True,
+                "watchlist_near_arb": True,
+                "currently_in_arb": in_arb_now,
+                "raw_l1_pair_sum": raw_pair_l1,
+                "r0_structure": "MULTI_LEG_BOX",
+                "execution_mode": "R0_MAKER_ANCHOR_BOX",
+                "r0_execution_mode": "R0_MAKER_ANCHOR_BOX",
+                "c1_instant_merge_eligible": False,
+                "negrisk_instant_convert_eligible": bool(negrisk_instant_convert),
+                "daily_pool_usd": round(pool_usd, 2),
+                "rewards_min_size": round(min_sz, 2),
+                "rewards_max_spread_cents": round(max_sp_c, 2),
+                "market_id": ra["mid"],
+                "condition_id": ra["cid"],
+                "event_id": ra["eff_eid"],
+                "cluster_id": cluster_id,
+                "factor_key": fkey,
+                "side": a_side,
+                "token_id": a_tok,
+                "hedge_market_id": rh["mid"],
+                "hedge_condition_id": rh["cid"],
+                "hedge_token_id": h_tok,
+                "hedge_side": h_side,
+                "max_box_cost_net": round(max_cost, 5),
+                "shares": round(q_wl, 2),
+                "limit_px": round(bb_a, 4),
+                "entry_px": round(raw_pair_l1, 5),
+                "box_eff_px": round(bb_a + h_eff_wl, 5),
+                "edge_bps": round((1.0 - min(0.999, bb_a + h_eff_wl)) * 10000.0, 2),
+                "notional_usd": round(q_wl * min(1.0, raw_pair_l1), 4),
+                "tte_days": round(max(float(ra["tte_d"]), float(rh["tte_d"])), 3),
+                "end_ts": max(float(ra["end_ts"]), float(rh["end_ts"])),
+            }
+            if extra_fields:
+                wl_cand.update(dict(extra_fields))
+            return wl_cand
+        mid_a_px = 0.5 * (bb_a + ba_a)
+        tk_b = canonical_tick_size(bb_a, exp_tk_a)
+        tk_ask = canonical_tick_size(ba_a, exp_tk_a)
+        h_eff_est, _ = compute_r0_buy_eff_px(min(0.999, ba_h + 0.0015), fee_rate=rate_h, fee_exponent=exp_h)
+        max_px_a = max_cost - h_eff_est
+        if max_px_a < bb_a - 1e-9:
+            return None
+        raw_lim_a = min(0.980, ba_a - tk_ask, max_px_a, bb_a + tk_b)
+        lim_px_a, _ = snap_price_to_tick(raw_lim_a, "BUY", exp_tk_a)
+        if lim_px_a < bb_a - 1e-9 or lim_px_a >= ba_a - 1e-9:
+            return None
+        rw_band = max(0.005, max_sp - 0.001)
+        if abs(mid_a_px - lim_px_a) > rw_band + 1e-9:
+            step_rw_a, _ = snap_price_to_tick(min(0.980, ba_a - tk_ask, max_px_a), "BUY", exp_tk_a)
+            if step_rw_a < bb_a - 1e-9 or step_rw_a >= ba_a - 1e-9 or abs(mid_a_px - step_rw_a) > rw_band + 1e-9:
+                return None
+            lim_px_a = step_rw_a
+
+        q_min_rw = max(
+            MIN_ORDER_SHARES,
+            float(min_sz),
+            math.ceil((MIN_LEG_NOTIONAL_USD / max(0.001, min(lim_px_a, ba_h))) * 100.0) / 100.0,
+        )
+        avail_h = available_l2_net_shares(bk_h, fee_rate=rate_h, fee_exponent=exp_h, max_price=min(0.985, ba_h + 0.015))
+        q_cap_h = math.floor((avail_h / req_mult) * 100.0) / 100.0
+        q_cap_b = math.floor((budget / max(0.10, lim_px_a + h_eff_est)) * 100.0) / 100.0
+        q_mk = round(min(q_cap_h, q_cap_b), 2)
+        if q_mk < q_min_rw - 1e-9:
+            return None
+        sw_h = simulate_l2_buy_exact_net_shares(
+            bk_h, q_mk, fee_rate=rate_h, fee_exponent=exp_h, max_price=min(0.985, ba_h + 0.015)
+        )
+        if not sw_h.filled or (q_mk * lim_px_a) < MIN_LEG_NOTIONAL_USD - 1e-9 or (q_mk * ba_h) < MIN_LEG_NOTIONAL_USD - 1e-9:
+            return None
+        box_eff = round(lim_px_a + sw_h.eff_px, 5)
+        box_eff_15x = round(min(0.992, lim_px_a + 0.003) + sw_h.eff_px_15x, 5)
+        if box_eff > max_cost + 1e-9 or box_eff_15x >= 0.9985:
+            return None
+        tot_not = round(q_mk * lim_px_a + sw_h.spent_usd, 4)
+        if tot_not > budget + 1e-6:
+            return None
+
+        leg_a_dict = _attach_market_vol24({
+            "role": "ANCHOR_MAKER",
+            "market_id": ra["mid"],
+            "condition_id": ra["cid"],
+            "event_id": ra["eff_eid"],
+            "question": ra["q"][:120],
+            "side": a_side,
+            "token_id": a_tok,
+            "neg_risk": bool(ra["neg_risk"]),
+            "order_version": ra["ov"],
+            "fee_type": ra["ft_norm"],
+            "fee_rate": float(ra["rate"]),
+            "fee_exponent": float(ra["exp"]),
+            "shares": q_mk,
+            "gross_shares": q_mk,
+            "limit_px": lim_px_a,
+            "entry_px": lim_px_a,
+            "entry_px_15x": round(min(0.992, lim_px_a + 0.003), 5),
+            "spent_usd": round(q_mk * lim_px_a, 5),
+            "fee_usd": 0.0,
+            "end_ts": ra["end_ts"],
+        }, ra["m"])
+        leg_h_dict = _attach_market_vol24({
+            "role": "HEDGE_TAKER",
+            "market_id": rh["mid"],
+            "condition_id": rh["cid"],
+            "event_id": rh["eff_eid"],
+            "question": rh["q"][:120],
+            "side": h_side,
+            "token_id": h_tok,
+            "neg_risk": bool(rh["neg_risk"]),
+            "order_version": rh["ov"],
+            "fee_type": rh["ft_norm"],
+            "fee_rate": rate_h,
+            "fee_exponent": exp_h,
+            "shares": q_mk,
+            "gross_shares": sw_h.gross_shares,
+            "expected_eff_px": sw_h.eff_px,
+            "max_hedge_eff_px": round(max_cost - lim_px_a, 5),
+            "entry_px": sw_h.eff_px,
+            "entry_px_15x": sw_h.eff_px_15x,
+            "spent_usd": sw_h.spent_usd,
+            "fee_usd": sw_h.fee_usd,
+            "end_ts": rh["end_ts"],
+        }, rh["m"])
+        if extra_fields:
+            if extra_fields.get("neg_risk_market_id"):
+                leg_a_dict["neg_risk_market_id"] = extra_fields["neg_risk_market_id"]
+                leg_h_dict["neg_risk_market_id"] = extra_fields["neg_risk_market_id"]
+            if "neg_risk_fee_bips" in extra_fields:
+                leg_a_dict["neg_risk_fee_bips"] = extra_fields["neg_risk_fee_bips"]
+                leg_h_dict["neg_risk_fee_bips"] = extra_fields["neg_risk_fee_bips"]
+            q_pair_ef = extra_fields.get("question_indices")
+            if isinstance(q_pair_ef, (list, tuple)) and len(q_pair_ef) == 2:
+                leg_a_dict["question_index"] = int(q_pair_ef[0])
+                leg_h_dict["question_index"] = int(q_pair_ef[1])
+
+        end_box = max(float(ra["end_ts"]), float(rh["end_ts"]))
+        tte_box = max(float(ra["tte_d"]), float(rh["tte_d"]))
+        gs_box = max(float(ra["gs"]), float(rh["gs"]))
+        q_lbl = (
+            f"RW_CS_MKR:{a_side}+HDG:{h_side}({ra['mid']})"
+            if c1_instant_merge
+            else f"RW_XCOND_MKR:{a_side}({ra['mid']})+HDG:{h_side}({rh['mid']})"
+        )
+        cand_rw: Dict[str, Any] = {
+            "track": "R0_44_HEDGED_LP_REWARD_COMPLETE_SET_SHIELD",
+            "track_id": "R0_44_HEDGED_LP_REWARD_COMPLETE_SET_SHIELD",
+            "sub_engine": sub_engine,
+            "is_r0": True,
+            "r0_structure": "MULTI_LEG_BOX",
+            "execution_mode": "R0_MAKER_ANCHOR_BOX",
+            "r0_execution_mode": "R0_MAKER_ANCHOR_BOX",
+            "c1_instant_merge_eligible": bool(c1_instant_merge),
+            "negrisk_instant_convert_eligible": bool(negrisk_instant_convert),
+            "daily_pool_usd": round(pool_usd, 2),
+            "rewards_min_size": round(min_sz, 2),
+            "rewards_max_spread_cents": round(max_sp_c, 2),
+            "market_id": ra["mid"],
+            "condition_id": ra["cid"],
+            "event_id": ra["eff_eid"],
+            "cluster_id": cluster_id,
+            "factor_key": fkey,
+            "question": q_lbl[:130],
+            "side": a_side,
+            "token_id": a_tok,
+            "hedge_market_id": rh["mid"],
+            "hedge_token_id": h_tok,
+            "hedge_side": h_side,
+            "hedge_leg": dict(leg_h_dict),
+            "max_box_cost_net": round(max_cost, 5),
+            "n_legs": 2,
+            "legs": [leg_a_dict, leg_h_dict],
+            "min_guaranteed_payout_per_share": 1.0,
+            "p_model": 1.0,
+            "fee_type": "zero_fee_maker_anchor" if all_zf else rh["ft_norm"],
+            "fee_rate": 0.0 if all_zf else round(rate_h, 6),
+            "limit_px": lim_px_a,
+            "anchor_ask_gap": round(max(0.002, ba_a - lim_px_a), 5),
+            "box_eff_px": box_eff,
+            "entry_px": box_eff,
+            "entry_px_15x": box_eff_15x,
+            "shares": q_mk,
+            "notional_usd": tot_not,
+            "edge_bps": round((1.0 - box_eff) * 10000.0, 1),
+            "edge_15x_bps": round((1.0 - box_eff_15x) * 10000.0, 1),
+            "quote_ttl_sec": 300.0,
+            "tte_days": round(tte_box, 3),
+            "end_ts": round(end_box, 3),
+            "obi": round(float(bk_a.top_k_obi()), 3),
+            "volume24hr": round(float(ra["v24_val"]), 2),
+            "has_explicit_vol24": bool(ra["has_exp_v24"]),
+            "spread": round(float(bk_h.spread), 5),
+            "anchor_spread": round(float(bk_a.spread), 5),
+            "hedge_spread": round(float(bk_h.spread), 5),
+            "leg2_ask_depth_shares": round(float(avail_h), 2),
+        }
+        if gs_box > 0.0:
+            cand_rw["game_start_ts"] = round(gs_box, 3)
+        if extra_fields:
+            cand_rw.update(dict(extra_fields))
+        return cand_rw
+
+    def _eval_two_way_dominance(
+        r1: Mapping[str, Any],
+        s1: str,
+        r2: Mapping[str, Any],
+        s2: str,
+        *,
+        sub_engine: str,
+        fkey: str,
+        cluster_id: str,
+        extra_fields: Optional[Mapping[str, Any]] = None,
+    ) -> Optional[Dict[str, Any]]:
+        if r1["cid"] == r2["cid"]:
+            return None
+        best_c: Optional[Dict[str, Any]] = None
+        if r1["rw"] is not None:
+            c_12 = _eval_rw_maker_hedge_pair(
+                r1, s1, r2, s2,
+                sub_engine=sub_engine, fkey=fkey, cluster_id=cluster_id,
+                c1_instant_merge=False, negrisk_instant_convert=False,
+                extra_fields=extra_fields,
+            )
+            if _r0_better_maker_orientation(c_12, best_c):
+                best_c = c_12
+        if r2["rw"] is not None:
+            c_21 = _eval_rw_maker_hedge_pair(
+                r2, s2, r1, s1,
+                sub_engine=sub_engine, fkey=fkey, cluster_id=cluster_id,
+                c1_instant_merge=False, negrisk_instant_convert=False,
+                extra_fields=extra_fields,
+            )
+            if _r0_better_maker_orientation(c_21, best_c):
+                best_c = c_21
+        return best_c
+
+    candidates: List[Dict[str, Any]] = []
+
+    # ------------------------------------------------------------------
+    # Mode A: Cross-Condition Verified NegRisk 2-NO Instant-Convert LP Reward Shield (35% NAV)
+    # ------------------------------------------------------------------
+    nr_by_nrm: Dict[str, List[Tuple[int, Dict[str, Any]]]] = {}
+    for rec in clean_recs:
+        if not rec["neg_risk"]:
+            continue
+        nrm_id = str(rec["m"].get("negRiskMarketID") or rec["m"].get("neg_risk_market_id") or "").strip().lower()
+        q_idx = extract_verified_negrisk_question_index(rec["m"], nrm_id) if nrm_id else None
+        if q_idx is not None:
+            nr_by_nrm.setdefault(nrm_id, []).append((int(q_idx), rec))
+
+    for nrm_id, q_recs in sorted(nr_by_nrm.items()):
+        by_qidx: Dict[int, Dict[str, Any]] = {}
+        for qi, rec in q_recs:
+            if qi not in by_qidx:
+                by_qidx[qi] = rec
+        if len(by_qidx) < 3:
+            continue
+        v_list = sorted(by_qidx.items(), key=lambda kv: kv[0])
+        if not any(rec["rw"] is not None and rec["has_books"] for _, rec in v_list):
+            continue
+        ev_key = v_list[0][1]["eff_eid"]
+        fkey_nr = f"R0_RWNR:{ev_key}"
+        for qi_a, ra in v_list:
+            if ra["rw"] is None or not ra["has_books"]:
+                continue
+            best_nr_a: Optional[Dict[str, Any]] = None
+            for qi_b, rb in v_list:
+                if qi_a == qi_b or ra["cid"] == rb["cid"] or not rb["has_books"]:
+                    continue
+                nr_fee_bips = max(
+                    0,
+                    int(_sf(ra["m"].get("negRiskFeeBips") or ra["m"].get("negrisk_fee_bips"), 0.0)),
+                    int(_sf(rb["m"].get("negRiskFeeBips") or rb["m"].get("negrisk_fee_bips"), 0.0)),
+                )
+                if nr_fee_bips >= 500:
+                    continue
+                cap_nr = round(min(0.992, (1.0 - nr_fee_bips / 10000.0) - 0.008), 5)
+                tail_list: List[Dict[str, Any]] = []
+                for qi_t, rt in v_list:
+                    if qi_t in (qi_a, qi_b) or not rt["has_books"]:
+                        continue
+                    t_ask = float(rt["yb"].best_ask) if getattr(rt["yb"], "asks", None) else 0.0
+                    if t_ask >= 0.015:
+                        tail_list.append({
+                            "market_id": rt["mid"],
+                            "token_id": rt["yt"],
+                            "question_index": int(qi_t),
+                            "ask_px": round(t_ask, 4),
+                        })
+                tail_list.sort(key=lambda x: -float(x["ask_px"]))
+                c_nr = _eval_rw_maker_hedge_pair(
+                    ra, "NO", rb, "NO",
+                    sub_engine="LP_REWARD_NEGRISK_2NO_CONVERT_SHIELD",
+                    fkey=fkey_nr,
+                    cluster_id=f"{fkey_nr}:{ra['mid']}",
+                    c1_instant_merge=False,
+                    negrisk_instant_convert=True,
+                    max_cost_override=cap_nr,
+                    extra_fields={
+                        "convert_m_legs": 2,
+                        "negrisk_clean_outcome_count": len(v_list),
+                        "neg_risk_market_id": nrm_id,
+                        "neg_risk_fee_bips": nr_fee_bips,
+                        "question_indices": [int(qi_a), int(qi_b)],
+                        "free_tail_yes_tokens": tail_list[:6],
+                    },
+                )
+                if _r0_better_maker_orientation(c_nr, best_nr_a):
+                    best_nr_a = c_nr
+            if best_nr_a is not None:
+                candidates.append(best_nr_a)
+
+    # ------------------------------------------------------------------
+    # Mode B: Cross-Condition Dominance & Parity LP Reward Shields (<= 45d TTE)
+    # ------------------------------------------------------------------
+    dom_recs = [r for r in clean_recs if r["has_books"] and r["tte_d"] <= 45.0]
+
+    # B1 & B2: Same-event cumulative deadline calendars & monotone scalar/macro/Ornn thresholds
+    by_eid: Dict[str, List[Dict[str, Any]]] = {}
+    for rec in dom_recs:
+        if rec["eid"]:
+            by_eid.setdefault(rec["eid"], []).append(rec)
+
+    for eid_k, erecs in sorted(by_eid.items()):
+        if len(erecs) < 2 or not any(r["rw"] is not None for r in erecs):
+            continue
+        # B1: Cumulative deadline survival calendar: NO(by T_1) + YES(by T_2) >= $1.00 (T_1 < T_2)
+        by_dl_stem: Dict[str, List[Tuple[str, Dict[str, Any]]]] = {}
+        # B2: Monotone scalar threshold: YES(X >= K_lo) + NO(X >= K_hi) (or inverted for "less")
+        by_sc_stem: Dict[Tuple[str, str], List[Tuple[float, Dict[str, Any]]]] = {}
+        for rec in erecs:
+            dl = extract_deadline_stem_and_ts(rec["q"], rec["end_ts"])
+            if dl is not None:
+                by_dl_stem.setdefault(dl[0], []).append((dl[1], rec))
+            sc = _parse_r0_44_scalar_threshold_and_stem(rec["q"])
+            if sc is not None:
+                by_sc_stem.setdefault((sc[0], sc[2]), []).append((float(sc[1]), rec))
+
+        fkey_ev = f"R0_RWDOM:{eid_k}"
+        for _dl_s, dl_rows in sorted(by_dl_stem.items()):
+            if len(dl_rows) < 2:
+                continue
+            dl_rows.sort(key=lambda x: (x[0], float(x[1]["end_ts"])))
+            for i in range(len(dl_rows)):
+                for j in range(i + 1, len(dl_rows)):
+                    ymd1, r1 = dl_rows[i]
+                    ymd2, r2 = dl_rows[j]
+                    if ymd2 <= ymd1 or (float(r2["end_ts"]) - float(r1["end_ts"])) < 12.0 * 3600.0:
+                        continue
+                    c_dl = _eval_two_way_dominance(
+                        r1, "NO", r2, "YES",
+                        sub_engine="LP_REWARD_DEADLINE_CALENDAR_SHIELD",
+                        fkey=fkey_ev,
+                        cluster_id=f"{fkey_ev}:DL:{r1['mid']}:{r2['mid']}",
+                        extra_fields={"deadline_early_ymd": ymd1, "deadline_late_ymd": ymd2},
+                    )
+                    if c_dl is not None:
+                        candidates.append(c_dl)
+
+        for (_sc_s, direc), sc_rows in sorted(by_sc_stem.items()):
+            if len(sc_rows) < 2:
+                continue
+            sc_rows.sort(key=lambda x: x[0])
+            for i in range(len(sc_rows)):
+                for j in range(i + 1, len(sc_rows)):
+                    k_lo, r_lo = sc_rows[i]
+                    k_hi, r_hi = sc_rows[j]
+                    if k_hi <= k_lo + 1e-6 or abs(float(r_hi["end_ts"]) - float(r_lo["end_ts"])) > 3600.0:
+                        continue
+                    s_lo, s_hi = ("YES", "NO") if direc == "greater" else ("NO", "YES")
+                    c_sc = _eval_two_way_dominance(
+                        r_lo, s_lo, r_hi, s_hi,
+                        sub_engine="LP_REWARD_STRIKE_DOMINANCE_SHIELD",
+                        fkey=fkey_ev,
+                        cluster_id=f"{fkey_ev}:SC:{r_lo['mid']}:{r_hi['mid']}",
+                        extra_fields={"threshold_low": k_lo, "threshold_high": k_hi, "threshold_dir": direc},
+                    )
+                    if c_sc is not None:
+                        candidates.append(c_sc)
+
+    # B3: Crypto/equity price strike ladders & disjoint range 2-NO brackets via `parse_r0_price_contract`
+    by_px_above: Dict[Tuple[str, str, str, int], List[Tuple[float, Dict[str, Any]]]] = {}
+    by_px_range: Dict[Tuple[str, str, int], List[Tuple[float, float, Dict[str, Any]]]] = {}
+    for rec in dom_recs:
+        pc = parse_r0_price_contract(
+            rec["q"],
+            rec["et"],
+            str(rec["m"].get("groupItemTitle") or ""),
+            res_src=str(rec["m"].get("resolutionSource") or ""),
+            description=str(rec["m"].get("description") or ""),
+        )
+        if pc is None:
+            continue
+        otag = extract_r0_oracle_tag(rec["m"], rec["eff_eid"])
+        ts_b = int(round(float(rec["end_ts"]) / 60.0))
+        kind = str(pc.get("kind") or "")
+        asset = str(pc.get("asset") or "")
+        if kind in ("TERMINAL_ABOVE", "BARRIER_TOUCH_UP") and pc.get("strike") is not None:
+            by_px_above.setdefault((asset, kind, otag, ts_b), []).append((float(pc["strike"]), rec))
+        elif kind == "TERMINAL_RANGE" and pc.get("lo") is not None and pc.get("hi") is not None:
+            lo_v, hi_v = float(pc["lo"]), float(pc["hi"])
+            if hi_v > lo_v:
+                by_px_range.setdefault((asset, otag, ts_b), []).append((lo_v, hi_v, rec))
+
+    for (asset, kind, _ot, ts_b), px_rows in sorted(by_px_above.items()):
+        if len(px_rows) < 2 or not any(r["rw"] is not None for _, r in px_rows):
+            continue
+        px_rows.sort(key=lambda x: x[0])
+        fkey_px = f"R0_RWPX:{asset}:{ts_b}"
+        for i in range(len(px_rows)):
+            for j in range(i + 1, len(px_rows)):
+                k_lo, r_lo = px_rows[i]
+                k_hi, r_hi = px_rows[j]
+                if k_hi <= k_lo + 1e-6 or abs(float(r_hi["end_ts"]) - float(r_lo["end_ts"])) > 60.0:
+                    continue
+                c_px = _eval_two_way_dominance(
+                    r_lo, "YES", r_hi, "NO",
+                    sub_engine="LP_REWARD_STRIKE_DOMINANCE_SHIELD",
+                    fkey=fkey_px,
+                    cluster_id=f"{fkey_px}:{kind}:{r_lo['mid']}:{r_hi['mid']}",
+                    extra_fields={"asset": asset, "strike_low": k_lo, "strike_high": k_hi},
+                )
+                if c_px is not None:
+                    candidates.append(c_px)
+
+    for (asset, _ot, ts_b), rng_rows in sorted(by_px_range.items()):
+        if len(rng_rows) < 2 or not any(r["rw"] is not None for _, _, r in rng_rows):
+            continue
+        rng_rows.sort(key=lambda x: (x[0], x[1]))
+        fkey_rg = f"R0_RWRNG:{asset}:{ts_b}"
+        for i in range(len(rng_rows)):
+            for j in range(i + 1, len(rng_rows)):
+                lo1, hi1, r1 = rng_rows[i]
+                lo2, hi2, r2 = rng_rows[j]
+                if abs(float(r2["end_ts"]) - float(r1["end_ts"])) > 60.0:
+                    continue
+                same_nr = bool(r1["eid"] and r1["eid"] == r2["eid"] and r1["neg_risk"] and r2["neg_risk"])
+                if (lo2 < hi1 - 1e-9) if same_nr else (lo2 <= hi1 + 1e-6):
+                    continue
+                c_rg = _eval_two_way_dominance(
+                    r1, "NO", r2, "NO",
+                    sub_engine="LP_REWARD_DISJOINT_RANGE_2NO_SHIELD",
+                    fkey=fkey_rg,
+                    cluster_id=f"{fkey_rg}:{r1['mid']}:{r2['mid']}",
+                    extra_fields={"asset": asset, "range_1": [lo1, hi1], "range_2": [lo2, hi2]},
+                )
+                if c_rg is not None:
+                    candidates.append(c_rg)
+
+    # B4: Cross-Structure Standalone-vs-NegRisk Exact Parity
+    st_sp: Dict[Tuple[str, str, str, int, int], List[Dict[str, Any]]] = {}
+    nr_sp: Dict[Tuple[str, str, str, int, int], List[Dict[str, Any]]] = {}
+    st_ex: Dict[Tuple[str, str], List[Dict[str, Any]]] = {}
+    nr_ex: Dict[Tuple[str, str], List[Dict[str, Any]]] = {}
+    for rec in dom_recs:
+        if not rec["q"] or _R0_43_AMBIGUOUS_TOKEN_RE.search(rec["q"]):
+            continue
+        sp_adv = _parse_r0_40_sports_advancement_contract(rec["q"], rec["et"], str(rec["m"].get("groupItemTitle") or ""))
+        if sp_adv is not None and sp_adv.get("season_year") is not None:
+            sp_k = (
+                str(sp_adv["comp_id"]),
+                str(sp_adv["comp_fam"]),
+                str(sp_adv["team_norm"]),
+                int(sp_adv["stage_rank"]),
+                int(sp_adv["season_year"]),
+            )
+            (nr_sp if rec["neg_risk"] else st_sp).setdefault(sp_k, []).append(rec)
+        q_norm = _normalize_r0_43_exact_question(rec["q"])
+        orc = extract_r0_oracle_tag(rec["m"], "")
+        if len(q_norm) >= 24 and orc and orc != "GENERIC" and not orc.startswith("EVENT:"):
+            (nr_ex if rec["neg_risk"] else st_ex).setdefault((q_norm, orc), []).append(rec)
+
+    for sp_k in sorted(set(st_sp.keys()) & set(nr_sp.keys())):
+        fkey_sp = f"R0_RWXNR:{sp_k[0]}:{sp_k[2][:18]}"
+        for rs in st_sp[sp_k]:
+            for rn in nr_sp[sp_k]:
+                if abs(float(rs["end_ts"]) - float(rn["end_ts"])) > 7.0 * 86400.0 or (rs["rw"] is None and rn["rw"] is None):
+                    continue
+                for s_st, s_nr in (("YES", "NO"), ("NO", "YES")):
+                    c_p = _eval_two_way_dominance(
+                        rs, s_st, rn, s_nr,
+                        sub_engine="LP_REWARD_CROSS_STRUCTURE_PARITY_SHIELD",
+                        fkey=fkey_sp,
+                        cluster_id=f"{fkey_sp}:{rs['mid']}:{rn['mid']}",
+                        extra_fields={"parity_type": "SPORTS_PROPOSITION"},
+                    )
+                    if c_p is not None:
+                        candidates.append(c_p)
+
+    for ex_k in sorted(set(st_ex.keys()) & set(nr_ex.keys())):
+        qh = hashlib.sha256(f"{ex_k[1]}:{ex_k[0]}".encode("utf-8")).hexdigest()[:12]
+        fkey_ex = f"R0_RWXEX:{qh}"
+        for rs in st_ex[ex_k]:
+            for rn in nr_ex[ex_k]:
+                if abs(float(rs["end_ts"]) - float(rn["end_ts"])) > 18.0 * 3600.0 or (rs["rw"] is None and rn["rw"] is None):
+                    continue
+                for s_st, s_nr in (("YES", "NO"), ("NO", "YES")):
+                    c_e = _eval_two_way_dominance(
+                        rs, s_st, rn, s_nr,
+                        sub_engine="LP_REWARD_CROSS_STRUCTURE_PARITY_SHIELD",
+                        fkey=fkey_ex,
+                        cluster_id=f"{fkey_ex}:{rs['mid']}:{rn['mid']}",
+                        extra_fields={"parity_type": "EXACT_QUESTION", "oracle": ex_k[1]},
+                    )
+                    if c_e is not None:
+                        candidates.append(c_e)
+
+    # ------------------------------------------------------------------
+    # Mode C: Single-Condition C1 Complete-Set Fallback (non-mirrored / crossed books & synthetic test parity)
+    # ------------------------------------------------------------------
+    for rec in ([] if watchlist_near_arb_scan else clean_recs):
+        if rec["rw"] is None or not rec["has_books"]:
+            continue
+        if rec["has_exp_v24"] and float(rec["v24_val"]) < 100.0 - 1e-9:
+            continue
+        fkey_c1 = f"R0_RWC1:{rec['eff_eid']}"
+        best_side_cand: Optional[Dict[str, Any]] = None
+        for a_side, h_side in (("YES", "NO"), ("NO", "YES")):
+            c_c1 = _eval_rw_maker_hedge_pair(
+                rec, a_side, rec, h_side,
+                sub_engine="LP_REWARD_COMPLETE_SET_MAKER_SHIELD",
+                fkey=fkey_c1,
+                cluster_id=fkey_c1,
+                c1_instant_merge=True,
+                negrisk_instant_convert=False,
+            )
+            if _r0_better_maker_orientation(c_c1, best_side_cand):
+                best_side_cand = c_c1
+        if best_side_cand is not None:
+            candidates.append(best_side_cand)
+
+    # Deduplicate by `(anchor_market_id, anchor_side)` keeping highest-scoring hedge pairing
+    best_by_anchor: Dict[Tuple[str, str], Dict[str, Any]] = {}
+    for cand in candidates:
+        ak = (str(cand.get("market_id") or ""), str(cand.get("side") or ""))
+        prev = best_by_anchor.get(ak)
+        if prev is None or (
+            compute_r0_velocity_score(cand) + 8.0 * math.log1p(max(0.0, _sf(cand.get("daily_pool_usd"), 0.0))),
+            _sf(cand.get("edge_bps"), 0.0),
+        ) > (
+            compute_r0_velocity_score(prev) + 8.0 * math.log1p(max(0.0, _sf(prev.get("daily_pool_usd"), 0.0))),
+            _sf(prev.get("edge_bps"), 0.0),
+        ):
+            best_by_anchor[ak] = cand
+
+    deduped = list(best_by_anchor.values())
+    if watchlist_near_arb_scan:
+        deduped.sort(
+            key=lambda c: (
+                1 if bool(c.get("currently_in_arb")) else 0,
+                -_sf(c.get("raw_l1_pair_sum"), 2.0),
+                math.log1p(max(0.0, _sf(c.get("daily_pool_usd"), 0.0))),
+                1 if bool(c.get("negrisk_instant_convert_eligible")) else 0,
+            ),
+            reverse=True,
+        )
+        return deduped[:24]
+    deduped.sort(
+        key=lambda c: (
+            compute_r0_velocity_score(c) + 8.0 * math.log1p(max(0.0, _sf(c.get("daily_pool_usd"), 0.0))),
+            _sf(c.get("edge_bps"), 0.0),
+        ),
+        reverse=True,
+    )
+    return select_top_k_r0_rungs(deduped, max_k=6)
+
+
+# ---------------------------------------------------------------------------
+# PCL-143: Sub-Second Sharded WebSocket Watchlist & Live Bridge Signal Helpers
+#          for Top 15 `R0_44` Cross-Condition Pairs + Top 15 `R0_39`/`R0_42` Slates
+# ---------------------------------------------------------------------------
+
+@dataclass
+class R0FastL2Book:
+    """Zero-dependency L2 book view compatible with all `evaluate_r0_*` evaluators."""
+
+    token_id: str
+    bids: List[Tuple[float, float]]
+    asks: List[Tuple[float, float]]
+    ts: float = 0.0
+
+    @property
+    def best_bid(self) -> float:
+        return float(self.bids[0][0]) if self.bids else 0.0
+
+    @property
+    def best_ask(self) -> float:
+        return float(self.asks[0][0]) if self.asks else 1.0
+
+    @property
+    def spread(self) -> float:
+        if not self.bids or not self.asks:
+            return 1.0
+        return max(0.0, float(self.asks[0][0]) - float(self.bids[0][0]))
+
+    @property
+    def midpoint(self) -> float:
+        if self.bids and self.asks:
+            return 0.5 * (float(self.bids[0][0]) + float(self.asks[0][0]))
+        if self.bids:
+            return float(self.bids[0][0])
+        if self.asks:
+            return float(self.asks[0][0])
+        return 0.5
+
+    def top_k_obi(self, k: int = 3) -> float:
+        b_sz = sum(float(sz) for _, sz in self.bids[:k])
+        a_sz = sum(float(sz) for _, sz in self.asks[:k])
+        tot = b_sz + a_sz
+        return ((b_sz - a_sz) / tot) if tot > 0.0 else 0.0
+
+
+def coerce_r0_l2_book_view(raw_book: Any, token_id: str = "", *, max_levels: int = 12) -> Optional[Any]:
+    """Converts a WS/REST dict `{'bids': [...], 'asks': [...]}` or `L2BookSnapshot` into an `evaluate_r0_*` book."""
+    if raw_book is None:
+        return None
+    if hasattr(raw_book, "bids") and hasattr(raw_book, "asks") and hasattr(raw_book, "best_bid") and hasattr(raw_book, "best_ask"):
+        b_attr = getattr(raw_book, "bids", None)
+        a_attr = getattr(raw_book, "asks", None)
+        if isinstance(b_attr, (list, tuple)) and isinstance(a_attr, (list, tuple)):
+            if (not b_attr or isinstance(b_attr[0], (tuple, list))) and (not a_attr or isinstance(a_attr[0], (tuple, list))):
+                return raw_book
+    if not isinstance(raw_book, Mapping):
+        return None
+
+    def _parse_side(rows: Any, desc: bool) -> List[Tuple[float, float]]:
+        out: List[Tuple[float, float]] = []
+        if not isinstance(rows, Sequence):
+            return out
+        for r in rows:
+            if isinstance(r, Mapping):
+                px = _sf(r.get("price"), 0.0)
+                sz = _sf(r.get("size"), 0.0)
+            elif isinstance(r, (tuple, list)) and len(r) >= 2:
+                px = _sf(r[0], 0.0)
+                sz = _sf(r[1], 0.0)
+            else:
+                continue
+            if 0.0 < px < 1.0 and sz > 0.0:
+                out.append((round(px, 4), round(sz, 4)))
+        out.sort(key=lambda kv: (-kv[0] if desc else kv[0]))
+        return out[:max_levels]
+
+    bids = _parse_side(raw_book.get("bids"), desc=True)
+    asks = _parse_side(raw_book.get("asks"), desc=False)
+    tok_s = str(token_id or raw_book.get("asset_id") or raw_book.get("token_id") or "").strip()
+    return R0FastL2Book(token_id=tok_s, bids=bids, asks=asks)
+
+
+def serialize_compact_l2_seed_book(book: Any, *, max_levels: int = 5) -> Optional[Dict[str, List[Dict[str, str]]]]:
+    """Serializes top-K L2 levels into compact CLOB dict format for `seed_book` bootstrap."""
+    bk = coerce_r0_l2_book_view(book, max_levels=max_levels)
+    if bk is None or (not getattr(bk, "bids", None) and not getattr(bk, "asks", None)):
+        return None
+    return {
+        "bids": [{"price": f"{float(px):.4f}", "size": f"{float(sz):.4f}"} for px, sz in list(bk.bids)[:max_levels]],
+        "asks": [{"price": f"{float(px):.4f}", "size": f"{float(sz):.4f}"} for px, sz in list(bk.asks)[:max_levels]],
+    }
+
+
+def build_r0_live_bridge_signal_from_cand(
+    cand: Mapping[str, Any],
+    *,
+    track_id: str,
+    books: Mapping[str, Any],
+    now_ts: float,
+    exec_mode: Optional[str] = None,
+    mid: Optional[str] = None,
+    cid_s: Optional[str] = None,
+    tok: Optional[str] = None,
+    cycle_meta_by_mid: Optional[Mapping[str, Mapping[str, Any]]] = None,
+    ws_fast_snipe: bool = False,
+) -> Optional[Dict[str, Any]]:
+    """
+    Canonical `live_graduated_signals.jsonl` & sub-second Harvester WS fast-queue signal builder
+    shared across `BarbellShadowArena` and `eval_ws_r0_top30_slates_impl` (`PCL-143`).
+    """
+    is_promoted_r0 = track_id in PROMOTED_LIQUID_R0_TRACK_SET
+    is_r0_44 = track_id == "R0_44_HEDGED_LP_REWARD_COMPLETE_SET_SHIELD"
+    eff_exec_mode = str(exec_mode or cand.get("execution_mode") or "TAKER").upper()
+    eff_mid = str(mid if mid is not None else (cand.get("market_id") or "")).strip()
+    eff_cid_s = str(cid_s if cid_s is not None else (cand.get("cluster_id") or eff_mid)).strip()
+    eff_tok = str(tok if tok is not None else (cand.get("token_id") or "")).strip()
+    shares = round(_sf(cand.get("shares"), 0.0), 4)
+    eff_cost = _sf(cand.get("box_eff_px"), _sf(cand.get("entry_px"), 1.0))
+
+    vol24 = _sf(cand.get("volume24hr"), 0.0)
+    if vol24 <= 0.0 and isinstance(cand.get("legs"), list):
+        _leg_vols = [_sf(lg.get("volume24hr"), 0.0) for lg in cand["legs"] if isinstance(lg, Mapping) and "volume24hr" in lg]
+        if _leg_vols:
+            vol24 = min(_leg_vols)
+    if vol24 <= 0.0 and eff_mid and isinstance(cycle_meta_by_mid, Mapping):
+        _m_r0_meta = cycle_meta_by_mid.get(eff_mid)
+        if isinstance(_m_r0_meta, Mapping):
+            vol24 = _sf(_m_r0_meta.get("volume24hr") or _m_r0_meta.get("volumeNum"), 0.0)
+
+    spread = _sf(cand.get("spread"), -1.0)
+    if spread < 0.0:
+        _legs_sp = [lg for lg in (cand.get("legs") or ()) if isinstance(lg, Mapping)]
+        if eff_exec_mode == "R0_MAKER_ANCHOR_BOX" and len(_legs_sp) >= 2:
+            _h_tok_sp = str(_legs_sp[1].get("token_id") or "")
+            _h_bk_sp = coerce_r0_l2_book_view(books.get(_h_tok_sp), _h_tok_sp) if _h_tok_sp else None
+            spread = float(_h_bk_sp.spread) if _h_bk_sp is not None else 0.0
+        else:
+            _leg_spreads: List[float] = []
+            if eff_tok and eff_tok in books:
+                _tbk = coerce_r0_l2_book_view(books.get(eff_tok), eff_tok)
+                if _tbk is not None:
+                    _leg_spreads.append(float(_tbk.spread))
+            for _lg in _legs_sp:
+                _ltok = str(_lg.get("token_id") or "")
+                if _ltok and _ltok in books:
+                    _lbk = coerce_r0_l2_book_view(books.get(_ltok), _ltok)
+                    if _lbk is not None:
+                        _leg_spreads.append(float(_lbk.spread))
+            spread = max(_leg_spreads) if _leg_spreads else 0.0
+
+    leg2_depth = _sf(cand.get("leg2_ask_depth_shares"), -1.0)
+    if leg2_depth < 0.0 and isinstance(cand.get("legs"), list) and len(cand["legs"]) >= 2:
+        _l2_tok = str(cand["legs"][1].get("token_id") or "")
+        _l2_bk = coerce_r0_l2_book_view(books.get(_l2_tok), _l2_tok) if _l2_tok else None
+        if _l2_bk is not None and getattr(_l2_bk, "asks", None):
+            _tot_l2_d = 0.0
+            _max_l2_px = float(_l2_bk.best_ask) + 0.02
+            for lv in _l2_bk.asks:
+                _lv_px = _sf(lv["price"], 0.0) if isinstance(lv, Mapping) else (
+                    _sf(lv[0], 0.0) if isinstance(lv, (tuple, list)) and len(lv) >= 2 else _sf(getattr(lv, "price", 0.0), 0.0)
+                )
+                _lv_sz = _sf(lv["size"], 0.0) if isinstance(lv, Mapping) else (
+                    _sf(lv[1], 0.0) if isinstance(lv, (tuple, list)) and len(lv) >= 2 else _sf(getattr(lv, "size", 0.0), 0.0)
+                )
+                if _lv_px > 0.0 and _lv_sz > 0.0 and _lv_px <= _max_l2_px:
+                    _tot_l2_d += _lv_sz
+            leg2_depth = _tot_l2_d
+
+    _legs_bridge = [lg for lg in (cand.get("legs") or ()) if isinstance(lg, Mapping)]
+    _is_zero_fee_box = (
+        _sf(cand.get("fee_rate"), 0.0) == 0.0
+        and all(_sf(_lg.get("fee_rate"), 0.0) == 0.0 for _lg in _legs_bridge)
+        and (
+            bool(_legs_bridge)
+            or ("fee_rate" in cand and cand.get("fee_rate") is not None)
+            or str(cand.get("fee_type") or "").strip().lower() in ("zero_fee", "zero_fees", "zero_fee_maker_anchor")
+        )
+    )
+    _is_rw44_fast_settle = bool(
+        is_r0_44 and (bool(cand.get("c1_instant_merge_eligible")) or bool(cand.get("negrisk_instant_convert_eligible")))
+    )
+    _max_eff_cost = ((0.992 if _is_rw44_fast_settle else 0.991) if _is_zero_fee_box else 0.985)
+    _min_leg2_mult = 1.50 if _is_zero_fee_box else 2.25
+    _max_spread = (0.06 if (is_r0_44 and not bool(cand.get("c1_instant_merge_eligible"))) else 0.04)
+
+    if is_promoted_r0:
+        if not (is_r0_44 and _sf(cand.get("daily_pool_usd"), 0.0) >= 20.0 - 1e-9):
+            if vol24 < 250.0 - 1e-9:
+                return None
+        if spread > _max_spread + 1e-9:
+            return None
+        if eff_exec_mode == "R0_MAKER_ANCHOR_BOX":
+            if shares <= 0.0 or eff_cost > _max_eff_cost + 1e-9:
+                return None
+            if leg2_depth < _min_leg2_mult * shares - 1e-6:
+                return None
+        elif eff_exec_mode == "R0_TAKER_BOX":
+            if shares <= 0.0 or eff_cost > _max_eff_cost + 1e-9:
+                return None
+            if leg2_depth >= 0.0 and leg2_depth < _min_leg2_mult * shares - 1e-6:
+                return None
+
+    r0_exec_mode = str(cand.get("r0_execution_mode") or eff_exec_mode).upper()
+    side_u = str(cand.get("side") or "YES").upper()
+    sig_id_s = (
+        f"WSR0_{track_id[:5]}_{eff_mid}_{side_u}_{int(float(now_ts) // 5)}"
+        if ws_fast_snipe
+        else f"BB_{track_id[:5]}_{eff_mid}_{cand.get('side')}_{int(float(now_ts) // 45)}"
+    )
+    sig_payload: Dict[str, Any] = {
+        "signal_id": sig_id_s,
+        "track_id": track_id,
+        "market_id": eff_mid,
+        "condition_id": str(cand.get("condition_id") or ""),
+        "event_id": str(cand.get("event_id") or ""),
+        "cluster_id": eff_cid_s,
+        "factor_key": str(cand.get("factor_key") or eff_cid_s),
+        "question": str(cand.get("question") or "")[:140],
+        "side": side_u,
+        "token_id": eff_tok,
+        "neg_risk": bool(cand.get("neg_risk", False)),
+        "order_version": int(_sf(cand.get("order_version"), 2)),
+        "uma_status": str(cand.get("uma_status") or ""),
+        "execution_mode": eff_exec_mode,
+        "r0_execution_mode": r0_exec_mode,
+        "r0_structure": str(cand.get("r0_structure") or "SINGLE_LEG_LOCK"),
+        "limit_px": _sf(cand.get("limit_px"), _sf(cand.get("entry_px"))),
+        "box_eff_px": round(eff_cost, 5),
+        "p_side_model": 1.0,
+        "edge_bps": _sf(cand.get("edge_bps")),
+        "tte_days": round(_sf(cand.get("tte_days")), 3),
+        "end_ts": round(_sf(cand.get("end_ts")), 3),
+        "fee_rate": _sf(cand.get("fee_rate"), 0.0),
+        "fee_exponent": _sf(cand.get("fee_exponent"), 1.0),
+        "shares": shares,
+        "volume24hr": round(vol24, 2),
+        "spread": round(spread, 5),
+        "suggested_notional_usd": round(_sf(cand.get("notional_usd"), 10.0), 4),
+    }
+    if cand.get("sub_engine"):
+        sig_payload["sub_engine"] = str(cand["sub_engine"])
+    if ws_fast_snipe:
+        sig_payload["source"] = "BARBELL"
+        sig_payload["ws_fast_snipe"] = True
+        sig_payload["emitted_ts"] = round(float(now_ts), 3)
+        sig_payload["ttl_sec"] = 35.0
+    if leg2_depth >= 0.0:
+        sig_payload["leg2_ask_depth_shares"] = round(leg2_depth, 2)
+    if eff_exec_mode == "R0_MAKER_ANCHOR_BOX":
+        sig_payload["quote_ttl_sec"] = round(min(600.0, max(30.0, _sf(cand.get("quote_ttl_sec"), 300.0))), 1)
+        for _hk in ("hedge_market_id", "hedge_token_id", "hedge_side", "max_box_cost_net"):
+            if cand.get(_hk) is not None:
+                sig_payload[_hk] = cand[_hk]
+        if isinstance(cand.get("hedge_leg"), Mapping):
+            sig_payload["hedge_leg"] = dict(cand["hedge_leg"])
+    elif "MAKER" in eff_exec_mode:
+        sig_payload["quote_ttl_sec"] = round(max(60.0, _sf(cand.get("quote_ttl_sec"), 900.0)), 1)
+    if isinstance(cand.get("legs"), list) and cand["legs"]:
+        sig_payload["legs"] = [dict(lg) for lg in cand["legs"] if isinstance(lg, Mapping)]
+    if _sf(cand.get("game_start_ts"), 0.0) > 0.0:
+        sig_payload["game_start_ts"] = round(_sf(cand.get("game_start_ts")), 3)
+    if bool(cand.get("allow_inplay")):
+        sig_payload["allow_inplay"] = True
+    if bool(cand.get("negrisk_instant_convert_eligible")):
+        sig_payload["negrisk_instant_convert_eligible"] = True
+        if cand.get("convert_m_legs") is not None:
+            sig_payload["convert_m_legs"] = int(_sf(cand.get("convert_m_legs"), 2))
+        if cand.get("neg_risk_market_id"):
+            sig_payload["neg_risk_market_id"] = str(cand["neg_risk_market_id"]).strip()
+        if isinstance(cand.get("question_indices"), (list, tuple)) and len(cand["question_indices"]) == 2:
+            sig_payload["question_indices"] = [int(cand["question_indices"][0]), int(cand["question_indices"][1])]
+        if cand.get("neg_risk_fee_bips") is not None:
+            sig_payload["neg_risk_fee_bips"] = int(_sf(cand.get("neg_risk_fee_bips"), 0))
+        if cand.get("negrisk_clean_outcome_count") is not None:
+            sig_payload["negrisk_clean_outcome_count"] = int(_sf(cand.get("negrisk_clean_outcome_count"), 3))
+        if isinstance(cand.get("free_tail_yes_tokens"), list) and cand.get("free_tail_yes_tokens"):
+            sig_payload["free_tail_yes_tokens"] = [dict(ft) for ft in cand["free_tail_yes_tokens"] if isinstance(ft, Mapping)]
+    if bool(cand.get("c1_instant_merge_eligible")):
+        sig_payload["c1_instant_merge_eligible"] = True
+    for _rw_k in ("rewards_min_size", "daily_pool_usd", "rewards_max_spread_cents"):
+        if cand.get(_rw_k) is not None:
+            sig_payload[_rw_k] = round(_sf(cand.get(_rw_k), 0.0), 4)
+    for _ok in ("asset", "gpu_code", "league", "station"):
+        if cand.get(_ok):
+            sig_payload[_ok] = str(cand[_ok]).strip().upper()
+    return sig_payload
+
+
+_WATCHLIST_MARKET_KEYS: Tuple[str, ...] = (
+    "id",
+    "conditionId",
+    "_event_id",
+    "_event_title",
+    "question",
+    "groupItemTitle",
+    "resolutionSource",
+    "description",
+    "outcomes",
+    "clobTokenIds",
+    "endDate",
+    "startDate",
+    "gameStartTime",
+    "negRisk",
+    "negRiskAugmented",
+    "negRiskMarketID",
+    "negRiskFeeBips",
+    "questionID",
+    "feesEnabled",
+    "feeType",
+    "feeSchedule",
+    "orderPriceMinTickSize",
+    "minimum_tick_size",
+    "volume24hr",
+    "volumeNum",
+    "umaResolutionStatus",
+    "active",
+    "closed",
+    "acceptingOrders",
+    "category",
+)
+
+
+def _slim_watchlist_market(m: Mapping[str, Any], *, event_fallback: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
+    out: Dict[str, Any] = {}
+    for k in _WATCHLIST_MARKET_KEYS:
+        if k in m and m[k] is not None:
+            val = m[k]
+            if k == "description" and isinstance(val, str):
+                val = val[:320]
+            elif k in ("question", "_event_title") and isinstance(val, str):
+                val = val[:180]
+            out[k] = val
+    if isinstance(event_fallback, Mapping):
+        if not out.get("_event_id") and event_fallback.get("id"):
+            out["_event_id"] = str(event_fallback["id"])
+        if not out.get("_event_title") and event_fallback.get("title"):
+            out["_event_title"] = str(event_fallback["title"])[:180]
+        if not out.get("negRiskMarketID") and event_fallback.get("negRiskMarketID"):
+            out["negRiskMarketID"] = str(event_fallback["negRiskMarketID"])
+        if out.get("negRiskFeeBips") is None and event_fallback.get("negRiskFeeBips") is not None:
+            out["negRiskFeeBips"] = event_fallback["negRiskFeeBips"]
+        if not out.get("endDate") and event_fallback.get("endDate"):
+            out["endDate"] = event_fallback["endDate"]
+    out.setdefault("active", True)
+    out.setdefault("closed", False)
+    return out
+
+
+def build_r0_ws_top30_watchlist_payload(
+    *,
+    nr_events: Sequence[Mapping[str, Any]],
+    r44_markets: Sequence[Mapping[str, Any]],
+    books: Mapping[str, Any],
+    rewards_by_mid: Mapping[str, Any],
+    now_ts: float,
+    nav_usd: float,
+    extract_tokens_fn: Any = None,
+    max_r44_slates: int = 15,
+    max_nr_slates: int = 15,
+) -> Dict[str, Any]:
+    """
+    PCL-143: Selects the Top 15 active `R0_44` cross-condition LP reward pairs and Top 15 `R0_39`/`R0_42`
+    verified `NegRisk` favorite slates (`<= 30` total slates) for direct sub-second subscription on
+    Harvester's 6-shard CLOB WebSocket tracker.
+    """
+    r44_slates: List[Dict[str, Any]] = []
+    nr_slates: List[Dict[str, Any]] = []
+    all_tokens_ordered: List[str] = []
+    seen_tokens: Set[str] = set()
+    seed_books_out: Dict[str, Any] = {}
+
+    def _add_mkt_tokens_and_seeds(m_slim: Mapping[str, Any]) -> Tuple[str, str]:
+        yt, nt = extract_verified_yes_no_tokens(m_slim, extract_tokens_fn)
+        for t in (yt, nt):
+            if t:
+                if t not in seen_tokens:
+                    seen_tokens.add(t)
+                    all_tokens_ordered.append(t)
+                if t not in seed_books_out and t in books:
+                    sb = serialize_compact_l2_seed_book(books.get(t), max_levels=5)
+                    if sb is not None:
+                        seed_books_out[t] = sb
+        return yt, nt
+
+    # 1. Top 15 `R0_44` Cross-Condition LP Reward Pairs (active arbs + dormant near-arbs within <= 1.075)
+    mkt_by_id: Dict[str, Mapping[str, Any]] = {}
+    mkts_by_nrm: Dict[str, List[Mapping[str, Any]]] = {}
+    for m_r in r44_markets or ():
+        if not isinstance(m_r, Mapping):
+            continue
+        mid_s = str(m_r.get("id") or "").strip()
+        if mid_s and mid_s not in mkt_by_id:
+            mkt_by_id[mid_s] = m_r
+            nrm_s = str(m_r.get("negRiskMarketID") or "").strip().lower()
+            if nrm_s and m_r.get("negRisk") is True:
+                mkts_by_nrm.setdefault(nrm_s, []).append(m_r)
+
+    if r44_markets and books and rewards_by_mid and max_r44_slates > 0:
+        near_r44 = evaluate_r0_44_hedged_lp_reward_complete_set_shield(
+            r44_markets,
+            books,
+            rewards_by_mid,
+            now_ts=now_ts,
+            nav_usd=max(100.0, float(nav_usd)),
+            extract_tokens_fn=extract_tokens_fn,
+            watchlist_near_arb_scan=True,
+        )
+        seen_r44_pairs: Set[Tuple[str, str]] = set()
+        for c44 in near_r44:
+            if len(r44_slates) >= int(max_r44_slates):
+                break
+            mid_a = str(c44.get("market_id") or "").strip()
+            mid_h = str(c44.get("hedge_market_id") or "").strip()
+            if not mid_a or not mid_h or mid_a == mid_h:
+                continue
+            pk = (mid_a, mid_h)
+            if pk in seen_r44_pairs:
+                continue
+            ma_raw = mkt_by_id.get(mid_a)
+            mh_raw = mkt_by_id.get(mid_h)
+            if not isinstance(ma_raw, Mapping) or not isinstance(mh_raw, Mapping):
+                continue
+            seen_r44_pairs.add(pk)
+            ma_slim = _slim_watchlist_market(ma_raw)
+            mh_slim = _slim_watchlist_market(mh_raw)
+            slate_mkts: List[Dict[str, Any]] = [ma_slim, mh_slim]
+            # For Mode A NegRisk 2-NO reward shields, include 1 extra verified sibling so N >= 3 holds on standalone slate eval!
+            if bool(c44.get("negrisk_instant_convert_eligible")):
+                nrm_k = str(c44.get("neg_risk_market_id") or ma_slim.get("negRiskMarketID") or "").strip().lower()
+                for sib_m in mkts_by_nrm.get(nrm_k, ()):
+                    sib_id = str(sib_m.get("id") or "").strip()
+                    if sib_id and sib_id not in (mid_a, mid_h) and is_clean_r0_market(sib_m, block_weather_kmia=True, reject_placeholders=True):
+                        if extract_verified_negrisk_question_index(sib_m, nrm_k) is not None:
+                            yt_s, nt_s = extract_verified_yes_no_tokens(sib_m, extract_tokens_fn)
+                            if yt_s and nt_s and yt_s in books and nt_s in books:
+                                slate_mkts.append(_slim_watchlist_market(sib_m))
+                                if len(slate_mkts) >= 4:
+                                    break
+            slate_toks: List[str] = []
+            for sm_i in slate_mkts:
+                yt_i, nt_i = _add_mkt_tokens_and_seeds(sm_i)
+                for ti in (yt_i, nt_i):
+                    if ti and ti not in slate_toks:
+                        slate_toks.append(ti)
+            a_tok = str(c44.get("token_id") or "").strip()
+            h_tok = str(c44.get("hedge_token_id") or "").strip()
+            cid_a_l = str(ma_slim.get("conditionId") or "").strip().lower()
+            rw_entry = {
+                "daily_pool_usd": round(_sf(c44.get("daily_pool_usd"), 0.0), 4),
+                "rewards_min_size": round(_sf(c44.get("rewards_min_size"), 0.0), 4),
+                "rewards_max_spread_cents": round(_sf(c44.get("rewards_max_spread_cents"), 0.0), 4),
+            }
+            rw_meta_map: Dict[str, Any] = {mid_a: rw_entry}
+            if cid_a_l:
+                rw_meta_map[cid_a_l] = rw_entry
+            r44_slates.append({
+                "slate_id": f"RW:{mid_a}:{c44.get('side')}:{mid_h}:{c44.get('hedge_side')}",
+                "kind": "R0_44_PAIR",
+                "sub_engine": str(c44.get("sub_engine") or ""),
+                "daily_pool_usd": rw_entry["daily_pool_usd"],
+                "raw_l1_pair_sum": _sf(c44.get("raw_l1_pair_sum"), 1.0),
+                "markets": slate_mkts,
+                "rewards_by_mid": rw_meta_map,
+                "tokens": slate_toks,
+                "l1_trigger_pairs": [[a_tok, h_tok, "ANCHOR_BB_PLUS_HEDGE_BA", 0.996]] if (a_tok and h_tok) else [],
+            })
+
+    # 2. Top 15 `R0_39` / `R0_42` Verified Multi-Outcome `NegRisk` Favorite Slates
+    if nr_events and books and max_nr_slates > 0:
+        scored_nr: List[Tuple[Tuple[int, float, float], Dict[str, Any]]] = []
+        seen_eids: Set[str] = set()
+        for ev in nr_events:
+            if not isinstance(ev, Mapping) or not bool(ev.get("negRisk")):
+                continue
+            eid = str(ev.get("id") or "").strip()
+            if not eid or eid in seen_eids:
+                continue
+            seen_eids.add(eid)
+            tl = str(ev.get("title") or "").lower()
+            if "kmia" in tl or "hko.gov.hk" in tl or "hong kong" in tl:
+                continue
+            if "miami" in tl and any(w in tl for w in ("temp", "°", "degree", "fahrenheit", "celsius", "weather", "high", "low")):
+                continue
+            ev_nrm_id = str(ev.get("negRiskMarketID") or ev.get("neg_risk_market_id") or "").strip().lower()
+            leg_rows: List[Dict[str, Any]] = []
+            seen_ev_mids: Set[str] = set()
+            seen_ev_cids: Set[str] = set()
+            seen_ev_toks: Set[str] = set()
+            for m in (ev.get("markets") or ()):
+                if not isinstance(m, Mapping) or m.get("negRisk") is not True:
+                    continue
+                _m_id_d = str(m.get("id") or "").strip()
+                _c_id_d = str(m.get("conditionId") or "").strip().lower()
+                _t_raw_d = m.get("clobTokenIds")
+                if isinstance(_t_raw_d, str):
+                    try:
+                        _t_parsed_d = json.loads(_t_raw_d)
+                    except Exception:
+                        _t_parsed_d = _t_raw_d
+                else:
+                    _t_parsed_d = _t_raw_d
+                if isinstance(_t_parsed_d, (list, tuple)):
+                    _t_key_d = "|".join(str(x).strip() for x in _t_parsed_d if str(x).strip())
+                else:
+                    _t_key_d = str(_t_parsed_d or "").strip()
+                if (
+                    (_m_id_d and _m_id_d in seen_ev_mids)
+                    or (_c_id_d and _c_id_d in seen_ev_cids)
+                    or (_t_key_d and _t_key_d in seen_ev_toks)
+                ):
+                    continue
+                if _m_id_d:
+                    seen_ev_mids.add(_m_id_d)
+                if _c_id_d:
+                    seen_ev_cids.add(_c_id_d)
+                if _t_key_d:
+                    seen_ev_toks.add(_t_key_d)
+                m_nrm_id = str(m.get("negRiskMarketID") or ev_nrm_id).strip().lower()
+                if ev_nrm_id and m_nrm_id != ev_nrm_id:
+                    continue
+                if not is_clean_r0_market(m, block_weather_kmia=True, reject_placeholders=True):
+                    continue
+                yt, nt = extract_verified_yes_no_tokens(m, extract_tokens_fn)
+                if not yt or not nt or yt not in books or nt not in books:
+                    continue
+                yb = coerce_r0_l2_book_view(books.get(yt), yt)
+                nb = coerce_r0_l2_book_view(books.get(nt), nt)
+                if yb is None or nb is None or not nb.bids or not nb.asks or not yb.asks:
+                    continue
+                end_ts = parse_iso_ts_r0(m.get("endDate") or ev.get("endDate"))
+                tte_d = (end_ts - float(now_ts)) / 86400.0 if end_ts > float(now_ts) else 0.0
+                q_idx = extract_verified_negrisk_question_index(m, m_nrm_id)
+                max_tte = 730.0 if q_idx is not None else 60.0
+                if not (0.02 <= tte_d <= max_tte):
+                    continue
+                _, v24_val = _extract_leg_vol24_info(m)
+                leg_rows.append({
+                    "m": m,
+                    "yt": yt,
+                    "nt": nt,
+                    "yb": yb,
+                    "nb": nb,
+                    "q_idx": q_idx,
+                    "nrm_id": m_nrm_id,
+                    "vol24": v24_val,
+                })
+            if len(leg_rows) < 3:
+                continue
+            if len({lr["nrm_id"] for lr in leg_rows if lr["nrm_id"]}) > 1:
+                continue
+            ver_q_cnt = sum(1 for lr in leg_rows if lr["q_idx"] is not None)
+            has_ver_q = 1 if (ver_q_cnt >= 3 and len({lr["q_idx"] for lr in leg_rows if lr["q_idx"] is not None}) == ver_q_cnt) else 0
+            leg_rows.sort(key=lambda lr: (float(lr["nb"].best_ask), -float(lr["vol24"])))
+            favs = leg_rows[:4]
+            min_2no = 2.0
+            for i in range(len(favs)):
+                for j in range(i + 1, len(favs)):
+                    c_ij = min(
+                        float(favs[i]["nb"].best_bid) + float(favs[j]["nb"].best_ask),
+                        float(favs[j]["nb"].best_bid) + float(favs[i]["nb"].best_ask),
+                    )
+                    if c_ij < min_2no:
+                        min_2no = c_ij
+            if min_2no > 1.085:
+                continue
+            tails = [
+                lr for lr in leg_rows[4:]
+                if float(lr["yb"].best_ask) >= 0.015
+            ]
+            tails.sort(key=lambda lr: -float(lr["yb"].best_ask))
+            chosen = favs + tails[:2]
+            tot_v24 = sum(max(0.0, float(lr["vol24"])) for lr in chosen)
+            scored_nr.append((
+                (has_ver_q, -round(min_2no, 5), round(math.log1p(tot_v24), 4)),
+                {
+                    "eid": eid,
+                    "ev": ev,
+                    "chosen": chosen,
+                    "favs": favs,
+                    "min_2no": round(min_2no, 5),
+                    "has_ver_q": bool(has_ver_q),
+                },
+            ))
+        scored_nr.sort(key=lambda x: x[0], reverse=True)
+        for _, item in scored_nr[: int(max_nr_slates)]:
+            ev_raw = item["ev"]
+            slim_mkts = [_slim_watchlist_market(lr["m"], event_fallback=ev_raw) for lr in item["chosen"]]
+            slate_toks_nr: List[str] = []
+            for sm_n in slim_mkts:
+                yt_n, nt_n = _add_mkt_tokens_and_seeds(sm_n)
+                for tn in (yt_n, nt_n):
+                    if tn and tn not in slate_toks_nr:
+                        slate_toks_nr.append(tn)
+            fav_no_toks = [str(lr["nt"]) for lr in item["favs"] if lr.get("nt")]
+            trig_nr: List[List[Any]] = []
+            for i in range(len(fav_no_toks)):
+                for j in range(i + 1, len(fav_no_toks)):
+                    trig_nr.append([fav_no_toks[i], fav_no_toks[j], "MIN_2NO", 0.996])
+            nr_slates.append({
+                "slate_id": f"NR:{item['eid']}",
+                "kind": "NEGRISK_39_42",
+                "min_2no_l1_sum": item["min_2no"],
+                "verified_qidx": item["has_ver_q"],
+                "event": {
+                    "id": str(ev_raw.get("id") or item["eid"]),
+                    "title": str(ev_raw.get("title") or "")[:180],
+                    "negRisk": True,
+                    "negRiskAugmented": bool(ev_raw.get("negRiskAugmented", False)),
+                    "negRiskMarketID": str(ev_raw.get("negRiskMarketID") or ""),
+                    "negRiskFeeBips": ev_raw.get("negRiskFeeBips"),
+                    "endDate": ev_raw.get("endDate"),
+                    "startTime": ev_raw.get("startTime"),
+                    "gameStartTime": ev_raw.get("gameStartTime"),
+                    "markets": slim_mkts,
+                },
+                "tokens": slate_toks_nr,
+                "l1_trigger_pairs": trig_nr,
+            })
+
+    return {
+        "schema_version": "r0_ws_top30_watchlist_v1",
+        "updated_ts": round(float(now_ts), 3),
+        "r0_44_slate_count": len(r44_slates),
+        "negrisk_slate_count": len(nr_slates),
+        "total_slate_count": len(r44_slates) + len(nr_slates),
+        "token_count": len(all_tokens_ordered),
+        "tokens": all_tokens_ordered,
+        "slates": r44_slates + nr_slates,
+        "seed_books": seed_books_out,
+    }

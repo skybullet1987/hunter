@@ -87,11 +87,11 @@ def _pair_books(yt: str, nt: str, y_bid: float, y_ask: float, sz: float = 400.0,
 
 class TestPCL116PinnacleSoccerMatchersCLVAndPruning(unittest.TestCase):
     def test_01_six_file_registry_lockstep_and_shadow_only_isolation(self) -> None:
-        self.assertEqual(len(TRACK_IDS), 93)
-        self.assertEqual(len(set(TRACK_IDS)), 93)
-        self.assertEqual(len(BARBELL_TRACK_TO_LIVE_SLEEVE), 88)
-        self.assertEqual(len(BARBELL_LIVE_ELIGIBLE_SPECS), 88)
-        self.assertEqual(len(ebg.TRACK_SPECS), 93)
+        self.assertEqual(len(TRACK_IDS), 102)
+        self.assertEqual(len(set(TRACK_IDS)), 102)
+        self.assertEqual(len(BARBELL_TRACK_TO_LIVE_SLEEVE), 98)
+        self.assertEqual(len(BARBELL_LIVE_ELIGIBLE_SPECS), 98)
+        self.assertEqual(len(ebg.TRACK_SPECS), 102)
         self.assertIn(T10B_TID, TRACK_IDS)
         self.assertEqual(BARBELL_TRACK_TO_LIVE_SLEEVE[T10B_TID], "BARBELL_T10B_PINNACLE_SOCCER")
         self.assertIn("BARBELL_T10B_PINNACLE_SOCCER", GRADUATED_BARBELL_SLEEVES)
@@ -100,7 +100,7 @@ class TestPCL116PinnacleSoccerMatchersCLVAndPruning(unittest.TestCase):
         self.assertIn(T10B_TID, ebg.TRACK_SPECS)
         self.assertIn(T10B_TID, ebg.TRACK_INTRODUCED_UTC)
         self.assertEqual(TRACK_ORACLE_FAMILY.get(T10B_TID), "PINNACLE_BOOK")
-        self.assertNotIn(T10B_TID, bsa.PAUSED_LIVE_SHADOW_TRACKS)
+        self.assertIn(T10B_TID, bsa.PAUSED_LIVE_SHADOW_TRACKS)
 
         # Strictly shadow-only in live config (`0` edits to config/polymarket_strategy_and_risk.json)
         cfg = json.loads((REPO_ROOT / "config" / "polymarket_strategy_and_risk.json").read_text(encoding="utf-8"))
@@ -126,8 +126,8 @@ class TestPCL116PinnacleSoccerMatchersCLVAndPruning(unittest.TestCase):
 
     def test_02_18_track_pruning_honest_dsr_and_t4g_subengine_parity(self) -> None:
         self.assertEqual(len(bsa.PAUSED_ZERO_SIGNAL_R0_TRACKS), 16)
-        self.assertEqual(len(bsa.PAUSED_PCL116_SHADOW_TRACKS), 18)
-        self.assertEqual(len(bsa.PAUSED_LIVE_SHADOW_TRACKS), 54)  # 53 PCL-116 + T5B (PCL-130)
+        self.assertEqual(len(bsa.PAUSED_PCL116_SHADOW_TRACKS), 17)
+        self.assertEqual(len(bsa.PAUSED_LIVE_SHADOW_TRACKS), 63)  # 60 + T2E + T8D + T11G (PCL-150)
         active_n = len(TRACK_IDS) - len(bsa.PAUSED_LIVE_SHADOW_TRACKS)
         self.assertEqual(active_n, 39)
 
@@ -151,7 +151,7 @@ class TestPCL116PinnacleSoccerMatchersCLVAndPruning(unittest.TestCase):
             now_ts=1_800_100_000.0,
             n_boot=50,
         )
-        self.assertEqual(rep["silence_ttl_summary"]["dsr_n_trials"], 93)
+        self.assertEqual(rep["silence_ttl_summary"]["dsr_n_trials"], 102)
 
     def test_03_nfkd_deaccenting_t10a_vig_se_and_spread_matcher(self) -> None:
         self.assertEqual(deaccent_ascii_text("Atlético Madrid"), "Atletico Madrid")

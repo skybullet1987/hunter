@@ -305,6 +305,17 @@ PAUSED_PCL144_SHADOW_TRACKS: FrozenSet[str] = frozenset({
     "R0_36_BOX_OFFICE_AND_STEAM_POST_CLINCH_LOCK",
 })
 
+# PCL-150 Daily Tournament Fleet Hygiene:
+#   - `T2E_EQUITY_COMMODITY_IV_NO`: quarantined live (PCL-133, 0 open), PF=1.07 / BSS=-0.022 / CLV=-833.5 bps (N=17).
+#   - `T8D_TENNIS_HANDICAP_BO5_AND_POSTSET1_TREE_RV`: -22.47 1.5x / PF=0.83 / BSS=-0.044 / CLV=-631.8 bps (N=5), auto-paused live;
+#     retains `fair_prob_only=True` exit oracle updates while live positions remain open.
+#   - `T11G_WEATHER_CLI_VS_METAR_BASIS_ARBITRAGE`: 0 signals / 0 matches over 323.1h (even with limit=100 probe); frees Iowa CLI + ~20-40 US wx books.
+PAUSED_PCL150_SHADOW_TRACKS: FrozenSet[str] = frozenset({
+    "T2E_EQUITY_COMMODITY_IV_NO",
+    "T8D_TENNIS_HANDICAP_BO5_AND_POSTSET1_TREE_RV",
+    "T11G_WEATHER_CLI_VS_METAR_BASIS_ARBITRAGE",
+})
+
 PAUSED_LIVE_SHADOW_TRACKS: FrozenSet[str] = (
     frozenset({
         "S1_INPLAY_DELAY_MM",
@@ -331,6 +342,7 @@ PAUSED_LIVE_SHADOW_TRACKS: FrozenSet[str] = (
     | PAUSED_PCL116_SHADOW_TRACKS
     | PAUSED_PCL134_SHADOW_TRACKS
     | PAUSED_PCL144_SHADOW_TRACKS
+    | PAUSED_PCL150_SHADOW_TRACKS
 )
 
 # PCL-086 / PCL-116: Sub-engines disabled in production `main()` due to verified structural oracle/latency basis:
@@ -10590,6 +10602,9 @@ class BarbellShadowArena:
         tte_d = (end_ts - now_ts) / 86400.0
         _live_open_mids_2e, _ = self._load_live_open_market_and_token_ids()
         _is_live_open_2e = bool(mid in _live_open_mids_2e)
+        _paused_2e = self._is_track_paused("T2E_EQUITY_COMMODITY_IV_NO")
+        if _paused_2e and not _is_live_open_2e:
+            return
         _has_no_book_2e = bool(yt and nt and nt in books)
         # PCL-118: Keep T2E own-track fair probs refreshed inside T-12h (`0.005 <= tte_d < 0.5`)
         # or when L2 books temporarily drop out strictly for held live positions (0 sub-12h entries).
@@ -10617,7 +10632,7 @@ class BarbellShadowArena:
         )
         if _p_yes_2e is not None and str(m.get("umaResolutionStatus") or "").strip().lower() != "disputed":
             self._record_live_fair_prob(mid, _p_yes_2e, now_ts, "T2E_EQUITY_COMMODITY_IV_NO")
-        if _open_fp_only_2e or not _has_no_book_2e:
+        if _open_fp_only_2e or _paused_2e or not _has_no_book_2e:
             return
         nb = books[nt]
         fkey = f"EQ:{ticker}"
@@ -11136,6 +11151,31 @@ class BarbellShadowArena:
                 _td_v = tr.setdefault("r0_tape_diag", {})
                 _td_v["ZERO_VOL_PREFILTER_SKIP"] = int(_td_v.get("ZERO_VOL_PREFILTER_SKIP", 0)) + 1
                 return False
+            # PCL-148 / PCL-150 parity: reject R0 MULTI_LEG_BOX anchor maker quotes whose bid book cannot
+            # absorb an emergency unwind near `limit_px` without blowing out (prevents R0_16 -$18.24 unwinds).
+            _lim_pre_uw = sf(cand.get("limit_px"), sf(cand.get("entry_px")))
+            if (
+                str(cand.get("r0_structure") or "") == "MULTI_LEG_BOX"
+                and bk is not None
+                and _lim_pre_uw >= 0.02
+            ):
+                _uw_slip_s = max(0.03, min(0.05, round(0.15 * _lim_pre_uw, 4)))
+                _uw_floor_s = max(0.01, round(_lim_pre_uw - _uw_slip_s, 4)) - 1e-9
+                _uw_depth_s = sum(
+                    float(bsz)
+                    for (bpx, bsz) in (bk.bids or ())
+                    if float(bpx) >= _uw_floor_s and float(bsz) > 0.0
+                )
+                _cand_sh_uw = sf(cand.get("shares"), 5.0)
+                _req_uw_s = max(
+                    5.0,
+                    min(_cand_sh_uw, max(5.0, round(0.50 * _cand_sh_uw, 2))),
+                    math.ceil((1.03 / max(_lim_pre_uw, 0.01)) * 100.0) / 100.0,
+                )
+                if _uw_depth_s < _req_uw_s - 1e-9:
+                    _td_uw = tr.setdefault("r0_tape_diag", {})
+                    _td_uw["UNWIND_DEPTH_THIN_SKIP"] = int(_td_uw.get("UNWIND_DEPTH_THIN_SKIP", 0)) + 1
+                    return False
             cand_mids: Set[str] = {mid} if mid else set()
             for _lg in (cand.get("legs") or ()):
                 if isinstance(_lg, Mapping) and _lg.get("market_id"):
@@ -17832,9 +17872,11 @@ class BarbellShadowArena:
         tennis_events: Sequence[Mapping[str, Any]],
         books: Mapping[str, L2BookSnapshot],
         now_ts: float,
+        fair_prob_only: bool = False,
     ) -> None:
         tid_8d = "T8D_TENNIS_HANDICAP_BO5_AND_POSTSET1_TREE_RV"
-        if not tennis_events or self._is_track_paused(tid_8d):
+        _paused_8d = self._is_track_paused(tid_8d)
+        if not tennis_events or (_paused_8d and not fair_prob_only):
             return
         _hc_re = re.compile(r"(?:set\s+(?:handicap|spread)|handicap|spread)\s*:\s*(.+?)\s*\(([+-]?\d+(?:\.\d+)?)\)", re.IGNORECASE)
         _gs_re = re.compile(r"\b(?:australian\s+open|french\s+open|roland\s+garros|wimbledon|us\s+open)\b", re.IGNORECASE)
@@ -17987,6 +18029,8 @@ class BarbellShadowArena:
                 p_o0_fair = (1.0 - p_raw) if flip_for_o0 else p_raw
                 if str(sm.get("umaResolutionStatus") or "").strip().lower() != "disputed":
                     self._record_live_fair_prob(smid, p_o0_fair, now_ts, tid_8d)
+                if fair_prob_only or _paused_8d:
+                    continue
                 hr = max(0.0, self.nav_usd * 0.10 - self._factor_exposure_usd(fkey))
                 c = evaluate_t8d_tennis_tree_rv(
                     mode=mode, market_kind=mkind, event_id=eid, market_id=smid, question=q,
@@ -21594,11 +21638,13 @@ class BarbellShadowArena:
                 books=books,
                 now_ts=now_ts,
             )
-        if _st_ten:
+        _open_mids_8d, _ = self._load_live_open_market_and_token_ids()
+        if _st_ten and ((not self._is_track_paused("T8D_TENNIS_HANDICAP_BO5_AND_POSTSET1_TREE_RV")) or bool(_open_mids_8d)):
             self._eval_t8d_tennis_tree_rv(
                 tennis_events=_st_ten,
                 books=books,
                 now_ts=now_ts,
+                fair_prob_only=self._is_track_paused("T8D_TENNIS_HANDICAP_BO5_AND_POSTSET1_TREE_RV"),
             )
 
         # 5m. PCL-095 Wave-8 High-ROI Uncorrelated Shadow Tracks (`T9J`, `T9K`, `T9L`, `T9E`)
@@ -22497,9 +22543,15 @@ class BarbellShadowArena:
                 self._eval_t8b_kalshi_tennis(
                     kalshi_wave7_snap=kal_w7, tennis_events=_ten_fast, books=fast_books, now_ts=eval_ts,
                 )
-            if "T8D_TENNIS_HANDICAP_BO5_AND_POSTSET1_TREE_RV" in prom_tracks and _ten_fast:
+            if ("T8D_TENNIS_HANDICAP_BO5_AND_POSTSET1_TREE_RV" in prom_tracks or _has_live_open_eval) and _ten_fast:
                 self._eval_t8d_tennis_tree_rv(
-                    tennis_events=_ten_fast, books=fast_books, now_ts=eval_ts,
+                    tennis_events=_ten_fast,
+                    books=fast_books,
+                    now_ts=eval_ts,
+                    fair_prob_only=(
+                        "T8D_TENNIS_HANDICAP_BO5_AND_POSTSET1_TREE_RV" not in prom_tracks
+                        or self._is_track_paused("T8D_TENNIS_HANDICAP_BO5_AND_POSTSET1_TREE_RV")
+                    ),
                 )
             if "T4B_STRIKE_LADDER_CONVEXITY_RV" in prom_tracks and (_crp_fast or _eq_fast):
                 self._eval_t4a_and_t4b_ladders(

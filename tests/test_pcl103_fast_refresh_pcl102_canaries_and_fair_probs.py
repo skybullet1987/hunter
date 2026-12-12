@@ -214,7 +214,11 @@ class TestPCL103FastRefreshPCL102CanariesAndFairProbs(unittest.TestCase):
             cfg_p = _write_promoted_cfg(td_p)
             arena = bsa.BarbellShadowArena(
                 out_dir=td_p,
-                paused_tracks=bsa.PAUSED_LIVE_SHADOW_TRACKS - {"T7A_ESPORTS_LIVE_MAP1_AND_SERIES_TRIANGLE_RV"},
+                paused_tracks=bsa.PAUSED_LIVE_SHADOW_TRACKS - {
+                    "T7A_ESPORTS_LIVE_MAP1_AND_SERIES_TRIANGLE_RV",
+                    "T8D_TENNIS_HANDICAP_BO5_AND_POSTSET1_TREE_RV",
+                    "T9K_MULTI_VENUE_CRYPTO_SMILE_CONSENSUS",
+                },
                 paused_subengines=bsa.PAUSED_LIVE_SHADOW_SUBENGINES,
                 strategy_config_path=cfg_p,
             )

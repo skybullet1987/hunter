@@ -572,6 +572,7 @@ DEPLOY_MANIFEST: Tuple[str, ...] = (
     "tests/test_pcl147_r0_residual_recovery_chase_oracle_and_c1.py",
     "tests/test_pcl148_oracle_retention_r0_precheck_d1_unwind_and_audit.py",
     "tests/test_pcl149_r0_ws_freshness_obi_buried_tick_fixes.py",
+    "tests/test_pcl150_r0_prop_tennis_parsers_and_pruning.py",
 )
 
 # v13.0 Tier-0 local Windows/dev deployed-model comprehensive QA gate (62+ suites).
@@ -712,6 +713,7 @@ LOCAL_DEPLOYED_MODELS_QA_GATE: Tuple[str, ...] = (
     "tests/test_pcl147_r0_residual_recovery_chase_oracle_and_c1.py",
     "tests/test_pcl148_oracle_retention_r0_precheck_d1_unwind_and_audit.py",
     "tests/test_pcl149_r0_ws_freshness_obi_buried_tick_fixes.py",
+    "tests/test_pcl150_r0_prop_tennis_parsers_and_pruning.py",
 )
 
 REMOTE_PYTEST_GATE: Tuple[str, ...] = tuple(

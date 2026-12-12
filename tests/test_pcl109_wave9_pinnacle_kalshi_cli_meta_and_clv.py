@@ -79,11 +79,11 @@ def _pair(yt: str, nt: str, y_bid: float, y_ask: float, sz: float = 250.0, ts: f
 
 class TestPCL109Wave9TournamentExpansion(unittest.TestCase):
     def test_01_lockstep_registries_shadow_isolation_and_r0_pruning(self) -> None:
-        self.assertEqual(len(TRACK_IDS), 93)
-        self.assertEqual(len(set(TRACK_IDS)), 93)
-        self.assertEqual(len(BARBELL_TRACK_TO_LIVE_SLEEVE), 88)
-        self.assertEqual(len(BARBELL_LIVE_ELIGIBLE_SPECS), 88)
-        self.assertEqual(len(ebg.TRACK_SPECS), 93)
+        self.assertEqual(len(TRACK_IDS), 102)
+        self.assertEqual(len(set(TRACK_IDS)), 102)
+        self.assertEqual(len(BARBELL_TRACK_TO_LIVE_SLEEVE), 98)
+        self.assertEqual(len(BARBELL_LIVE_ELIGIBLE_SPECS), 98)
+        self.assertEqual(len(ebg.TRACK_SPECS), 102)
         self.assertIn("guest.api.arcadia.pinnacle.com", bsa.ALLOWED_PUBLIC_HOSTS)
         self.assertIn("mesonet.agron.iastate.edu", bsa.ALLOWED_PUBLIC_HOSTS)
 
@@ -97,7 +97,10 @@ class TestPCL109Wave9TournamentExpansion(unittest.TestCase):
             self.assertNotIn(slv, PURE_R0_CORE_SLEEVES)
             self.assertIn(tid, BARBELL_LIVE_ELIGIBLE_SPECS)
             self.assertIn(tid, ebg.TRACK_SPECS)
-            self.assertNotIn(tid, bsa.PAUSED_LIVE_SHADOW_TRACKS)
+            if tid in getattr(bsa, "PAUSED_PCL150_SHADOW_TRACKS", frozenset()):
+                self.assertIn(tid, bsa.PAUSED_LIVE_SHADOW_TRACKS)
+            else:
+                self.assertNotIn(tid, bsa.PAUSED_LIVE_SHADOW_TRACKS)
             self.assertNotIn(tid, live_grad, f"{tid} must remain strictly shadow-only!")
 
         # Exactly 16 zero-signal Wave-6 R0 tracks paused; active 14 + R0_30/31 + Wave-7/8 R0_33..36 stay active
@@ -108,12 +111,11 @@ class TestPCL109Wave9TournamentExpansion(unittest.TestCase):
             "R0_01_CRYPTO_STRICT_STRIKE_LADDER_DOMINANCE",
             "R0_19_US_SPORTS_ML_VS_FAVORITE_SPREAD_CORRIDOR",
             "R0_26_COMBAT_UFC_DISTANCE_VS_DECISION_DOMINANCE",
-            "R0_30_METAR_STRICT_ROUNDING_PROOF_EXCEEDED_LOCK",
             "R0_31_OFFICIAL_FINAL_SCOREBOARD_SETTLEMENT_BOND",
             "R0_33_TENNIS_BO3_MATCH_VS_HANDICAP_DOMINANCE",
-            "R0_36_BOX_OFFICE_AND_STEAM_POST_CLINCH_LOCK",
         ):
             self.assertNotIn(keep_r0, bsa.PAUSED_LIVE_SHADOW_TRACKS)
+        self.assertIn("R0_36_BOX_OFFICE_AND_STEAM_POST_CLINCH_LOCK", bsa.PAUSED_LIVE_SHADOW_TRACKS)
 
     def test_02_power_devig_and_clv_math(self) -> None:
         self.assertAlmostEqual(american_odds_to_implied_prob(-110), 110.0 / 210.0, places=6)
@@ -361,7 +363,11 @@ class TestPCL109Wave9TournamentExpansion(unittest.TestCase):
         now = 1_796_747_200.0  # 2026-12-08
         start_future = now + 7200.0
         with tempfile.TemporaryDirectory() as td:
-            arena = bsa.BarbellShadowArena(out_dir=Path(td), nav_usd=1000.0, paused_tracks=bsa.PAUSED_LIVE_SHADOW_TRACKS)
+            arena = bsa.BarbellShadowArena(
+                out_dir=Path(td),
+                nav_usd=1000.0,
+                paused_tracks=bsa.PAUSED_LIVE_SHADOW_TRACKS - {"T11G_WEATHER_CLI_VS_METAR_BASIS_ARBITRAGE"},
+            )
             # Valorant match overlapped by BOTH Pinnacle (`T10A`) & Kalshi (`T10C`) -> ALSO triggers `T12C`!
             val_ev = {
                 "id": "ev_val",

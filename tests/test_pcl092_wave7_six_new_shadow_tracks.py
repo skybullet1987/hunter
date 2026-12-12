@@ -140,28 +140,33 @@ def _pm_mkt(
 
 class TestPCL092Wave7SixNewShadowTracks(unittest.TestCase):
     def test_01_registry_lockstep_and_strict_shadow_only_isolation(self) -> None:
-        self.assertEqual(len(TRACK_IDS), 93)
-        self.assertEqual(len(R0_TOURNAMENT_TRACK_IDS), 36)
-        self.assertEqual(len(R0_TRACK_TO_LIVE_SLEEVE), 36)
-        self.assertEqual(len(BARBELL_TRACK_TO_LIVE_SLEEVE), 88)
-        self.assertEqual(len(BARBELL_LIVE_ELIGIBLE_SPECS), 88)
-        self.assertEqual(len(SCORECARD_TRACK_SPECS), 93)
+        self.assertEqual(len(TRACK_IDS), 102)
+        self.assertEqual(len(R0_TOURNAMENT_TRACK_IDS), 44)
+        self.assertEqual(len(R0_TRACK_TO_LIVE_SLEEVE), 44)
+        self.assertEqual(len(BARBELL_TRACK_TO_LIVE_SLEEVE), 98)
+        self.assertEqual(len(BARBELL_LIVE_ELIGIBLE_SPECS), 98)
+        self.assertEqual(len(SCORECARD_TRACK_SPECS), 102)
         self.assertEqual(R0_TOURNAMENT_LIVE_SLEEVES & set(PURE_R0_CORE_SLEEVES), set())
         self.assertEqual(set(PURE_R0_CORE_SLEEVES) & set(MANAGED_BOUNDED_RISK_SLEEVES), set())
 
         cfg = json.loads((REPO_ROOT / "config" / "polymarket_strategy_and_risk.json").read_text(encoding="utf-8"))
         live_grad = set(((cfg.get("riskless_boxes") or {}).get("barbell_graduated_tracks") or []))
+        from src.polymarket_research.r0_shadow_tournament_models import PROMOTED_LIQUID_R0_TRACK_SET
         _pcl102_owner_canaries = {
             "T8A_KALSHI_EXTENDED_ESPORTS_ORACLE",
             "T8B_KALSHI_TENNIS_SHARP_ORACLE",
             "T8D_TENNIS_HANDICAP_BO5_AND_POSTSET1_TREE_RV",
-        }
+        } | set(PROMOTED_LIQUID_R0_TRACK_SET)
+        from scripts.barbell_shadow_arena import PAUSED_PCL134_SHADOW_TRACKS, PAUSED_PCL150_SHADOW_TRACKS
         for tid in NEW_BARBELL_TRACKS + NEW_R0_TRACKS:
             self.assertIn(tid, TRACK_IDS)
             self.assertIn(tid, BARBELL_TRACK_TO_LIVE_SLEEVE)
             self.assertIn(tid, BARBELL_LIVE_ELIGIBLE_SPECS)
             self.assertIn(tid, SCORECARD_TRACK_SPECS)
-            self.assertNotIn(tid, PAUSED_LIVE_SHADOW_TRACKS)
+            if tid in (PAUSED_PCL134_SHADOW_TRACKS | PAUSED_PCL150_SHADOW_TRACKS):
+                self.assertIn(tid, PAUSED_LIVE_SHADOW_TRACKS)
+            else:
+                self.assertNotIn(tid, PAUSED_LIVE_SHADOW_TRACKS)
             self.assertNotIn(tid, PROMOTED_LIVE_BARBELL_TRACKS)
             if tid not in _pcl102_owner_canaries:
                 self.assertNotIn(tid, live_grad, f"{tid} must remain strictly shadow-only!")
@@ -509,7 +514,7 @@ class TestPCL092Wave7SixNewShadowTracks(unittest.TestCase):
                 }],
                 kalshi_wave7_snap=kw7,
             )
-            self.assertEqual(len(arena.state["tracks"]), 93)
+            self.assertEqual(len(arena.state["tracks"]), 102)
             self.assertGreaterEqual(len(arena.state["tracks"]["T8A_KALSHI_EXTENDED_ESPORTS_ORACLE"]["resting_quotes"]), 2)
             self.assertEqual(len(arena.state["tracks"]["T8B_KALSHI_TENNIS_SHARP_ORACLE"]["resting_quotes"]), 1)
             self.assertEqual(len(arena.state["tracks"]["T8C_KALSHI_EU_SOCCER_EXTENDED_AND_3WAY_ORACLE"]["resting_quotes"]), 1)
@@ -526,7 +531,7 @@ class TestPCL092Wave7SixNewShadowTracks(unittest.TestCase):
 
             # Scorecard grades all 83 tracks cleanly
             rep = evaluate_barbell_graduation(arena.state)
-            self.assertEqual(len(rep["tracks"]), 93)
+            self.assertEqual(len(rep["tracks"]), 102)
 
 
 if __name__ == "__main__":

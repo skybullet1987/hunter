@@ -87,7 +87,6 @@ except Exception:  # pragma: no cover - defensive fallback
         "T3A_GLOBAL_ENSEMBLE_WEATHER_NO",
         "T3B_P4_PREMATURE_UMA_PANIC",
         "T3C_SIBLING_LIQUIDITY_VACUUM",
-        "T4B_STRIKE_LADDER_CONVEXITY_RV",
         "T4D_FAVORITE_LONGSHOT_BIAS_NO",
         "T4E_SPORTS_HEAVY_FAV_MAKER",
         "T4F_LIVE_SCOREBOARD_WINPROB",
@@ -127,10 +126,20 @@ except Exception:  # pragma: no cover - defensive fallback
         "T7D_SURVIVAL_HAZARD_AND_FDV_SURFACE_RV",
         "T7E_CRYPTO_UPDOWN_INTRADAY_DRIFT_AND_PARTITION_RV",
         "T7F_CROSS_ASSET_BTC_CALIBRATED_CRYPTO_SURFACE_RV",
-        "R0_02_EQUITY_COMMODITY_STRIKE_LADDER_DOMINANCE",
         "R0_08_CUMULATIVE_DEADLINE_SURVIVAL_BOX",
         "R0_11_ORNN_COMPUTE_STRIKE_MONOTONICITY_BOX",
         "T5B_KALSHI_MACRO_AND_MAKER_ORACLE",
+        "T4G_ESPORTS_BO3_MATH_RV",
+        "T9K_MULTI_VENUE_CRYPTO_SMILE_CONSENSUS",
+        "T10B_PINNACLE_SOCCER_3WAY_AND_TOTAL_MAKER",
+        "T8C_KALSHI_EU_SOCCER_EXTENDED_AND_3WAY_ORACLE",
+        "R0_30_METAR_STRICT_ROUNDING_PROOF_EXCEEDED_LOCK",
+        "R0_34_SOCCER_DOUBLE_CHANCE_AND_CLEAN_SHEET_BOX",
+        "T9E_KALSHI_MOVIES_TECH_NDX_ORACLE",
+        "R0_36_BOX_OFFICE_AND_STEAM_POST_CLINCH_LOCK",
+        "T2E_EQUITY_COMMODITY_IV_NO",
+        "T8D_TENNIS_HANDICAP_BO5_AND_POSTSET1_TREE_RV",
+        "T11G_WEATHER_CLI_VS_METAR_BASIS_ARBITRAGE",
     })
 
 try:
@@ -174,13 +183,20 @@ _WAVE7_UTC = "2026-12-07T20:22:24Z"  # PCL-092 (R0_33..R0_35, T8A..T8D)
 _WAVE8_UTC = "2026-12-07T23:08:33Z"  # PCL-095 (R0_36, T9E/T9J/T9K/T9L)
 _WAVE9_UTC = "2026-12-08T17:26:00Z"  # PCL-110 (T10A/T10C/T11G/T12C)
 _WAVE10_UTC = "2026-12-09T04:15:00Z"  # PCL-116 (T10B Compact Pinnacle Global Soccer)
+_WAVE11_UTC = "2026-12-10T21:45:00Z"  # PCL-134 (R0_37, R0_38, T13A Zero-Fee R0 & DN Range-Gamma)
+_WAVE12_UTC = "2026-12-11T01:35:00Z"  # PCL-137 (R0_39, R0_40 NegRisk Fav Convert & Cross-Market Implication)
+_WAVE13_UTC = "2026-12-11T04:30:00Z"  # PCL-139 (R0_41..R0_44 Sub-Period/Team Corridors, NR Tail Convert, Cross-Structure Parity & Hedged LP Reward Shield)
 TRACK_INTRODUCED_UTC: Dict[str, str] = {
     **{tid: _WAVE4_UTC for tid in _STRATEGY_TRACK_IDS if tid.startswith("T6")},
     **{tid: _WAVE5_UTC for tid in _STRATEGY_TRACK_IDS if tid.startswith("T7")},
     **{
         tid: _WAVE6_UTC
         for tid in _STRATEGY_TRACK_IDS
-        if tid.startswith("R0_") and tid[:5] not in ("R0_33", "R0_34", "R0_35", "R0_36")
+        if tid.startswith("R0_")
+        and tid[:5] not in (
+            "R0_33", "R0_34", "R0_35", "R0_36", "R0_37", "R0_38",
+            "R0_39", "R0_40", "R0_41", "R0_42", "R0_43", "R0_44",
+        )
     },
     "R0_33_TENNIS_BO3_MATCH_VS_HANDICAP_DOMINANCE": _WAVE7_UTC,
     "R0_34_SOCCER_DOUBLE_CHANCE_AND_CLEAN_SHEET_BOX": _WAVE7_UTC,
@@ -199,6 +215,15 @@ TRACK_INTRODUCED_UTC: Dict[str, str] = {
     "T10C_KALSHI_LONGTAIL_LOWFEE_ORACLE": _WAVE9_UTC,
     "T11G_WEATHER_CLI_VS_METAR_BASIS_ARBITRAGE": _WAVE9_UTC,
     "T12C_META_ENSEMBLE_AND_CONTRADICTION_VETO_TRACK": _WAVE9_UTC,
+    "R0_37_ZERO_FEE_DEADLINE_CALENDAR_MAKER_BOX": _WAVE11_UTC,
+    "R0_38_CRYPTO_RANGE_BRACKET_DISJOINT_NO_MAKER_BOX": _WAVE11_UTC,
+    "T13A_DELTA_NEUTRAL_RANGE_VS_STRIKE_GAMMA_PAIR": _WAVE11_UTC,
+    "R0_39_NEGRISK_FAVORITE_PAIR_MAKER_CONVERT": _WAVE12_UTC,
+    "R0_40_CROSS_MARKET_IMPLICATION_MAKER_BOX": _WAVE12_UTC,
+    "R0_41_SUBPERIOD_AND_TEAM_TOTAL_CORRIDOR_BOX": _WAVE13_UTC,
+    "R0_42_NEGRISK_FAVORITE_TRIPLE_AND_TAIL_CONVERT": _WAVE13_UTC,
+    "R0_43_CROSS_STRUCTURE_STANDALONE_NEGRISK_PARITY_BOX": _WAVE13_UTC,
+    "R0_44_HEDGED_LP_REWARD_COMPLETE_SET_SHIELD": _WAVE13_UTC,
 }
 DEFAULT_MIN_BSS_R2: float = float(GRAD_MIN_BSS)  # >= 0.05 for directional R2/T3 tracks
 DEFAULT_MAX_DRAWDOWN_PCT_NAV: float = 15.0
@@ -851,7 +876,18 @@ TRACK_SPECS: Dict[str, Dict[str, Any]] = {
         "retired_structural": False,
         "required_feeds": ("core",),
     },
-    # PCL-077 Wave-6 + PCL-091/092/095 Pure-R0 Riskless Arbitrage Shadow Expansion (36 tracks)
+    "T13A_DELTA_NEUTRAL_RANGE_VS_STRIKE_GAMMA_PAIR": {
+        "tier": "Tier-13 DN-RV",
+        "min_clusters": 15,
+        "sample_unit": "clusters",
+        "min_pf": DEFAULT_MIN_PROFIT_FACTOR,
+        "require_bss": True,
+        "min_bss": DEFAULT_MIN_BSS_R2,
+        "require_zero_losses": False,
+        "retired_structural": False,
+        "required_feeds": ("core", "deribit"),
+    },
+    # PCL-077 Wave-6 + PCL-091/092/095/134/137 Pure-R0 Riskless Arbitrage Shadow Expansion (40 tracks: R0_01..R0_40)
     **{
         _r0_tid: {
             "tier": "Tier-1 R0",
