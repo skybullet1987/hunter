@@ -353,6 +353,7 @@ def evaluate_resting_synthetic_quote_tick(
     max_keep_box_cost_net: float = 0.992,
     min_keep_depth_mult: float = 2.5,
     min_keep_obi: float = -0.35,
+    min_ask_compression_notional_usd: float = 0.0,
     rem_tte_sec: float = 300.0,
     min_rem_tte_sec: float = 45.0,
     adverse_spot_bps: float = 0.0,
@@ -406,12 +407,22 @@ def evaluate_resting_synthetic_quote_tick(
     if bids_anc and asks_anc:
         best_bid_anc, bid_sz_anc = bids_anc[0]
         best_ask_anc, ask_sz_anc = asks_anc[0]
-        tk_anc = infer_clob_tick_size(bid_px, bids_anc)
+        _exp_tk_anc = 0.0
+        if isinstance(anchor_book, Mapping):
+            try:
+                _exp_tk_anc = float(anchor_book.get("minimum_tick_size") or anchor_book.get("tick_size") or 0.0)
+            except (TypeError, ValueError):
+                _exp_tk_anc = 0.0
+        tk_anc = infer_clob_tick_size(bid_px, bids_anc, explicit_tick=_exp_tk_anc)
         obi_anc = (bid_sz_anc - ask_sz_anc) / max(1e-9, bid_sz_anc + ask_sz_anc)
-        if obi_anc < float(min_keep_obi):
+        if float(min_keep_obi) > -1.0 and obi_anc < float(min_keep_obi):
             return {"action": "CANCEL_ADVERSE", "reason": f"ANCHOR_OBI_SWEEP:{obi_anc:.2f}", "advance_since_mono": None}
         # Ask-compression sweep shield: ask collapsed right onto our bid + 1 tick with >= 3x size
-        if best_ask_anc <= bid_px + tk_anc + 1e-6 and ask_sz_anc >= 3.0 * max(1.0, bid_sz_anc):
+        if (
+            best_ask_anc <= bid_px + tk_anc + 1e-6
+            and ask_sz_anc >= 3.0 * max(1.0, bid_sz_anc)
+            and (ask_sz_anc * best_ask_anc) >= float(min_ask_compression_notional_usd or 0.0) - 1e-9
+        ):
             return {"action": "CANCEL_ADVERSE", "reason": "ASK_COMPRESSION_SWEEP_IMMINENT", "advance_since_mono": None}
         if best_bid_anc > 0.0 and best_bid_anc < bid_px - (2.0 * tk_anc) - 1e-6:
             return {"action": "CANCEL_ADVERSE", "reason": "ANCHOR_BID_SUPPORT_PULLED", "advance_since_mono": None}

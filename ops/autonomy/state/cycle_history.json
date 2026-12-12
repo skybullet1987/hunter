@@ -1320,5 +1320,37 @@
     "unresolved_tasks_preserved_count": 0,
     "next_top_priority": "OPT-020",
     "note": "PCL-148 verified and deployed (0/525 remote diffs, 134/134 LOCAL_QA_GATE_OK in 371.52s, 8/8 prod contracts in 328.7ms / 35.8 MiB RSS, PermissionGate=(True,[]), pure LF, byte-identical ledger 6417e1651fa762df): (1) scripts/barbell_shadow_arena.py 360s single-track vs 960s multi-track oracle consensus retention + 900s Phase-3/Phase-2 oracle backoff with fresh-agree invalidation; (2) graduated_tournament_live_executor.py live require_fresh_rest (rx_mono <= 2.0s bypass) + Leg-1 R0_MAKER_UNWIND_DEPTH_THIN_PRECHECK; (3) polymarket_live_executor.py _unwind_atomic_box_leg_sync actual fill price (makingAmount/takingAmount), 1.5s poll cap, single-TX partial Stage-1 unlock, descending req_2 bid depth walk, and 50% Stage-2 floor; (4) audit_losing_trades.py Pure-R0 BARBELL_R0_*/S4A forensic separation from EXPECTED_LOSS. Post-deploy audit_losing_trades=ALL_GOOD ($126.81 bankroll/NAV, 0 open positions, 0 risk_halt, 0 uninspected losses/anomalies, shm <= 0.31s, all 4 core units active)."
+  },
+  {
+    "cycle_id": "CYCLE-0042",
+    "cycle_number": 42,
+    "completed_at_utc": "2026-12-12T14:57:28.478618+00:00",
+    "duration_sec": 2.007,
+    "git_head": "b3b4330",
+    "stages_completed": [
+      "OBSERVE",
+      "DISCOVER",
+      "RESEARCH",
+      "PRIORITIZE",
+      "IMPLEMENT",
+      "CHALLENGE",
+      "VERIFY",
+      "MEASURE",
+      "REPEAT"
+    ],
+    "reclaimed_stale_lock": false,
+    "telemetry_source": "remote_kraken_finland",
+    "equity_usd": 122.052984,
+    "equity_delta_vs_baseline_usd": -141.970544,
+    "realized_pnl_delta_vs_baseline_usd": -141.9705,
+    "new_supervisor_events": 0,
+    "promoted_backlog_items": [],
+    "implemented_changes": [],
+    "verification": {
+      "permission_gate_clean": true
+    },
+    "unresolved_tasks_preserved_count": 0,
+    "next_top_priority": "OPT-020",
+    "note": "PCL-149 verified & deployed (0/526 remote diffs, 135/135 LOCAL_QA_GATE_OK in 378.81s, 8/8 prod contracts 369.0ms / 35.7 MiB RSS, PermissionGate=(True,[]), pure LF, byte-identical ledger, adversarial review 5f4ab52e remediated): (1) riskless_protocol_v2_expansion.py & synthetic_maker_quoter.py _v8_fetch_live_book_with_age monotonic rx_mono staleness + _v8_recent_rest_books 2.5s REST cache + forced REST <0s fallback + >=5s/undated watchlist seed block + pure 0-fee complete-set OBI exemption (-1.01) &  compression wall floor + pre-post OBI/compression parity + authoritative tick pre-quantization + REPEG_FIFO1 explicit tick & IEEE-754 floor; (2) graduated_tournament_live_executor.py Entry REST cache + Phase-2 quiet-WS _confirm_r0_rest_if_ws_sourced (R0_HEDGE_BOOK_STALE / R0_HEDGE_DEPTH_EVAPORATED / R0_HEDGE_EVAPORATED / BURIED / missing-WS TTL) + full r0_no_up_chase early buried cooldown blocking upward & downward churn; (3) tests/test_pcl149_r0_ws_freshness_obi_buried_tick_fixes.py + audited GTRN_R0MKRES_7611434_1797085054 BUG_FIXED; live harvester RESTARTED_IMMEDIATELY cleanly (5/5 positions preserved), audit_losing_trades=ALL_GOOD (.30 bankroll, .05 NAV, 0 risk_halt, 0 uninspected losses, all 4 core units active)."
   }
 ]

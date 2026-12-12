@@ -3852,6 +3852,12 @@ def _resolve_prefer_live_r0_book(
                 try:
                     _rest_raw = ex.get_market_book(tok)
                     if isinstance(_rest_raw, Mapping):
+                        if not bool(_rest_raw.get("is_partial_delta")) and hasattr(harvester, "__dict__"):
+                            _rc_rp = harvester.__dict__.setdefault("_v8_recent_rest_books", {})
+                            if isinstance(_rc_rp, dict):
+                                if len(_rc_rp) >= 256 and str(tok) not in _rc_rp:
+                                    _rc_rp.pop(next(iter(_rc_rp)), None)
+                                _rc_rp[str(tok)] = (time.monotonic(), float(now_f), {**dict(_rest_raw), "_rest_fetched_ts": float(now_f)})
                         return normalize_l2_book(_rest_raw, token_id=tok), False
                 except Exception:
                     pass
@@ -4782,6 +4788,15 @@ def _execute_graduated_r0_box(
     )
     if not ok_ab:
         return False, 0.0, 0, None
+    if r0_mode == "R0_MAKER_ANCHOR_BOX":
+        _bbo_early = getattr(harvester, "__dict__", {}).get("_grad_tourn_buried_backoff")
+        _bbk_early = f"{mid_a}:{side_a}"
+        if isinstance(_bbo_early, dict) and _bbk_early in _bbo_early:
+            _bbrec_early = _bbo_early.get(_bbk_early) or {}
+            if _sf(_bbrec_early.get("until_ts"), 0.0) <= now_f:
+                _bbo_early.pop(_bbk_early, None)
+            elif str(_bbrec_early.get("side") or "").upper() == side_a and bool(_bbrec_early.get("r0_no_up_chase")):
+                return False, 0.0, 0, None
     _req_fresh_r0 = bool(not getattr(harvester, "dry_run", True) and getattr(ex, "is_authenticated", False))
     bk_la, st_la = _resolve_prefer_live_r0_book(
         harvester,
@@ -5087,7 +5102,7 @@ def _execute_graduated_r0_box(
                 _buried_bo_r0.pop(_bb_key_r0, None)
             elif str(_bb_rec_r0.get("side") or "").upper() == side_a:
                 _bb_px_r0 = _sf(_bb_rec_r0.get("price"), 0.0)
-                if bool(_bb_rec_r0.get("r0_no_up_chase")) and lim_a >= (_bb_px_r0 - tk_a - 1e-9):
+                if bool(_bb_rec_r0.get("r0_no_up_chase")):
                     return False, 0.0, 0, None
                 if (_bb_px_r0 - tk_a - 1e-9) <= lim_a <= (_bb_px_r0 + 1e-9):
                     return False, 0.0, 0, None
@@ -6076,6 +6091,8 @@ def step_v14_graduated_tournament_orchestrator(
     sig_max_age = max(10.0, _sf(v8_cfg.get("graduated_tournament_signal_max_age_sec"), 90.0))
     fetch_meta_fn = meta_fetcher if callable(meta_fetcher) else _fetch_gamma_market_meta
 
+    _step_raw_books: Dict[str, Mapping[str, Any]] = {}
+
     def _get_norm_book(tok: str, ov: Optional[Mapping[str, Any]] = None) -> Tuple[Optional[Any], bool]:
         raw_b, age_b = _v8_fetch_live_book_with_age(
             harvester,
@@ -6085,6 +6102,8 @@ def step_v14_graduated_tournament_orchestrator(
             max_ws_age_sec=max_ws_age,
             allow_rest_fallback=True,
         )
+        if ov is None and isinstance(raw_b, Mapping):
+            _step_raw_books[tok] = raw_b
         if isinstance(raw_b, Mapping) and callable(getattr(ex, "set_token_order_version", None)):
             try:
                 from src.polymarket_research.polymarket_live_executor import infer_market_order_version
@@ -6096,6 +6115,26 @@ def step_v14_graduated_tournament_orchestrator(
                 pass
         stale = (not isinstance(raw_b, Mapping)) or (age_b is not None and age_b > max_ws_age)
         return (normalize_l2_book(raw_b, token_id=tok) if isinstance(raw_b, Mapping) else None), stale
+
+    def _confirm_r0_rest_if_ws_sourced(tok_c: str, ov_c: Optional[Mapping[str, Any]]) -> Tuple[Optional[Any], bool]:
+        if ov_c is not None or getattr(harvester, "_pos_market_ws", None) is None or not callable(getattr(ex, "get_market_book", None)):
+            return None, False
+        _src_raw = _step_raw_books.get(tok_c)
+        if not isinstance(_src_raw, Mapping) or _sf(_src_raw.get("_rest_fetched_ts"), 0.0) > 0.0 or _sf(_src_raw.get("rx_mono"), 0.0) <= 0.0:
+            return None, False
+        _fr_b, _fr_age = _v8_fetch_live_book_with_age(
+            harvester,
+            tok_c,
+            now_ts=now_f,
+            override_book=None,
+            max_ws_age_sec=-1.0,
+            allow_rest_fallback=True,
+            rest_book_fresh=True,
+        )
+        if isinstance(_fr_b, Mapping) and (_sf(_fr_b.get("_rest_fetched_ts"), 0.0) > 0.0 or _sf(_fr_b.get("rx_mono"), 0.0) <= 0.0) and (_fr_age is None or _fr_age <= max_ws_age):
+            _step_raw_books[tok_c] = _fr_b
+            return normalize_l2_book(_fr_b, token_id=tok_c), True
+        return None, False
 
     # ------------------------------------------------------------------
     # Phase 1: Reconcile Open Positions (Settlement / On-Chain Redemption / Free-Tail Asks)
@@ -8420,6 +8459,10 @@ def step_v14_graduated_tournament_orchestrator(
                     else:
                         _bk_r0h, _st_r0h = _get_norm_book(_r0_htok, _r0_hleg.get("_override_book"))
                         if _st_r0h or _bk_r0h is None or _bk_r0h.best_ask is None:
+                            _bk_r0h_cf0, _cf_r0h0_ok = _confirm_r0_rest_if_ws_sourced(_r0_htok, _r0_hleg.get("_override_book"))
+                            if _cf_r0h0_ok and _bk_r0h_cf0 is not None:
+                                _bk_r0h, _st_r0h = _bk_r0h_cf0, False
+                        if _st_r0h or _bk_r0h is None or _bk_r0h.best_ask is None:
                             adverse_maker_cancel = True
                             _cancel_reason = "R0_HEDGE_BOOK_STALE"
                         else:
@@ -8427,19 +8470,30 @@ def step_v14_graduated_tournament_orchestrator(
                             _r0_ask_depth = _book_ask_depth_shares(
                                 _bk_r0h, max_price=min(0.99, float(_bk_r0h.best_ask) + 0.02)
                             )
+                            _eff_r0h, _ = compute_r0_buy_eff_px(
+                                float(_bk_r0h.best_ask),
+                                fee_rate=_sf(_r0_hleg.get("fee_rate"), 0.0),
+                                fee_exponent=_sf(_r0_hleg.get("fee_exponent"), 1.0),
+                            )
+                            _max_r0_b = min(0.992, _sf(qr.get("max_box_cost_net"), 0.990))
+                            if _r0_ask_depth < _r0_req_sh - 1e-6 or (qr_lim + _eff_r0h) > _max_r0_b + 1e-9:
+                                _bk_r0h_cf, _cf_r0h_ok = _confirm_r0_rest_if_ws_sourced(_r0_htok, _r0_hleg.get("_override_book"))
+                                if _cf_r0h_ok and _bk_r0h_cf is not None and _bk_r0h_cf.best_ask is not None:
+                                    _bk_r0h = _bk_r0h_cf
+                                    _r0_ask_depth = _book_ask_depth_shares(
+                                        _bk_r0h, max_price=min(0.99, float(_bk_r0h.best_ask) + 0.02)
+                                    )
+                                    _eff_r0h, _ = compute_r0_buy_eff_px(
+                                        float(_bk_r0h.best_ask),
+                                        fee_rate=_sf(_r0_hleg.get("fee_rate"), 0.0),
+                                        fee_exponent=_sf(_r0_hleg.get("fee_exponent"), 1.0),
+                                    )
                             if _r0_ask_depth < _r0_req_sh - 1e-6:
                                 adverse_maker_cancel = True
                                 _cancel_reason = "R0_HEDGE_DEPTH_EVAPORATED"
-                            else:
-                                _eff_r0h, _ = compute_r0_buy_eff_px(
-                                    float(_bk_r0h.best_ask),
-                                    fee_rate=_sf(_r0_hleg.get("fee_rate"), 0.0),
-                                    fee_exponent=_sf(_r0_hleg.get("fee_exponent"), 1.0),
-                                )
-                                _max_r0_b = min(0.992, _sf(qr.get("max_box_cost_net"), 0.990))
-                                if (qr_lim + _eff_r0h) > _max_r0_b + 1e-9:
-                                    adverse_maker_cancel = True
-                                    _cancel_reason = "R0_HEDGE_EVAPORATED"
+                            elif (qr_lim + _eff_r0h) > _max_r0_b + 1e-9:
+                                adverse_maker_cancel = True
+                                _cancel_reason = "R0_HEDGE_EVAPORATED"
                 elif bool(qr.get("delta_neutral_pair")):
                     _dn_legs = qr.get("legs") if isinstance(qr.get("legs"), list) else []
                     _dn_l1 = _dn_legs[0] if len(_dn_legs) >= 1 and isinstance(_dn_legs[0], Mapping) else {}
@@ -8512,6 +8566,11 @@ def step_v14_graduated_tournament_orchestrator(
             if not adverse_maker_cancel and qr_lim > 0.0:
                 if _q_tok_p2:
                     _bk_q, _st_q = _get_norm_book(_q_tok_p2, qr.get("_override_book"))
+                    _is_r0_mkr_p2_q = (str(qr.get("r0_execution_mode") or "").upper() == "R0_MAKER_ANCHOR_BOX")
+                    if _is_r0_mkr_p2_q and (_st_q or _bk_q is None or _bk_q.best_bid is None or _bk_q.best_ask is None):
+                        _bk_q_cf0, _cf_q0_ok = _confirm_r0_rest_if_ws_sourced(_q_tok_p2, qr.get("_override_book"))
+                        if _cf_q0_ok and _bk_q_cf0 is not None:
+                            _bk_q, _st_q = _bk_q_cf0, False
                     if (
                         not _st_q
                         and _bk_q is not None
@@ -8521,6 +8580,22 @@ def step_v14_graduated_tournament_orchestrator(
                         _bb_q = float(_bk_q.best_bid)
                         _ba_q = float(_bk_q.best_ask)
                         _mid_q = 0.5 * (_bb_q + _ba_q)
+                        _would_r0_cancel_q = False
+                        if _is_r0_mkr_p2_q:
+                            if (qr_lim - _mid_q) >= drop_lim - 1e-9 or (_bb_q - qr_lim) >= 0.015 - 1e-9:
+                                _would_r0_cancel_q = True
+                            elif qr_lim < _bb_q - 1e-9:
+                                _b1_since_c = _sf(qr.get("buried_1tick_since_ts"), 0.0) or now_f
+                                _ah_sh_c = sum(float(_s) for _p, _s in (getattr(_bk_q, "bids", None) or ()) if float(_p) > qr_lim + 1e-9)
+                                if _ah_sh_c >= 50.0 or (now_f - _b1_since_c) >= 180.0:
+                                    _would_r0_cancel_q = True
+                        if _would_r0_cancel_q:
+                            _bk_q_cf, _cf_q_ok = _confirm_r0_rest_if_ws_sourced(_q_tok_p2, qr.get("_override_book"))
+                            if _cf_q_ok and _bk_q_cf is not None and _bk_q_cf.best_bid is not None and _bk_q_cf.best_ask is not None:
+                                _bk_q = _bk_q_cf
+                                _bb_q = float(_bk_q.best_bid)
+                                _ba_q = float(_bk_q.best_ask)
+                                _mid_q = 0.5 * (_bb_q + _ba_q)
                         if (qr_lim - _mid_q) >= drop_lim - 1e-9:
                             adverse_maker_cancel = True
                             _cancel_reason = "ADVERSE_MID_DROP"
