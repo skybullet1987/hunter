@@ -3560,6 +3560,71 @@ class PolymarketLiveHarvester:
                     reconciling.add(m_id)
         return reconciling
 
+    def _resolve_safeguard_file(self) -> Path:
+        return Path(
+            getattr(self, "accounting_safeguard_file", None)
+            or (STATE_FILE.parent / "paa" / "ACCOUNTING_SAFEGUARD_ACTIVE.json")
+        )
+
+    def _should_reverify_safeguard_after_resync(self) -> bool:
+        if self.dry_run:
+            return False
+        ex = getattr(self, "executor", None)
+        return bool(
+            getattr(self, "_enable_fast_safeguard_accountant_reverify", False)
+            or (ex is not None and getattr(ex, "auth_mode", "") in ("LIVE", "AUTHENTICATED_L2"))
+        )
+
+    def _reverify_accounting_safeguard_after_resync(self) -> Optional[bool]:
+        """
+        PCL-154 (OPT-022 Gap #2): Invokes authoritative `PAAAccountant.measure_and_record(live_rpc_check=True)`
+        when `ACCOUNTING_SAFEGUARD_ACTIVE.json` exists so verified resolutions/redemptions clear the
+        safeguard in <2s instead of stalling up to 60s for the next monitor cron tick.
+        Remains 100% fail-closed on deficits, partial share gaps, or RPC errors.
+        """
+        sg_p = self._resolve_safeguard_file()
+        if not sg_p.exists() or not self._should_reverify_safeguard_after_resync():
+            return None
+        try:
+            from src.paa_os.accountant import PAAAccountant
+            from src.paa_os.budget import BudgetManager
+            from src.paa_os.task_db import PAATaskDB
+
+            paa_root = sg_p.parent
+            data_dir = paa_root.parent if paa_root.name == "paa" else paa_root
+            db_path = paa_root / "paa_tasks.db" if paa_root.name == "paa" else (data_dir / "paa" / "paa_tasks.db")
+            db = PAATaskDB(db_path=db_path)
+            budget = BudgetManager(db)
+            acc = PAAAccountant(db, budget, data_dir=data_dir)
+            if acc.safeguard_file.resolve() != sg_p.resolve() and not acc.safeguard_file.exists():
+                return None
+            snap = acc.measure_and_record(live_rpc_check=True)
+            return bool(isinstance(snap, Mapping) and snap.get("accounting_ok"))
+        except Exception as exc_sg_rev:
+            logger.debug(f"[SAFEGUARD FAST REVERIFY] notice: {exc_sg_rev}")
+            return False
+
+    async def _maybe_reverify_safeguard_and_refresh_halt(self, *, log_persistent_critical: bool = False) -> None:
+        sg_p = self._resolve_safeguard_file()
+        if not sg_p.exists() or not self._should_reverify_safeguard_after_resync():
+            return
+        if hasattr(self, "save_state_async"):
+            try:
+                await self.save_state_async()
+            except Exception:
+                pass
+        rev_ok = await asyncio.to_thread(self._reverify_accounting_safeguard_after_resync)
+        still_halted = self._refresh_global_halt()
+        if log_persistent_critical and (still_halted or rev_ok is False):
+            logger.critical(
+                f"[GLOBAL HALT] New entries blocked (persisted after fast resync): {self.global_halt_reasons}"
+            )
+
+    async def _async_refresh_collateral_and_reverify_safeguard(self) -> None:
+        await self._async_refresh_collateral()
+        if not getattr(self, "_sg_fast_resync_in_flight", False):
+            await self._maybe_reverify_safeguard_and_refresh_halt(log_persistent_critical=False)
+
     def _refresh_global_halt(self, authoritative: bool = False) -> bool:
         """
         Re-derives the global halt. It may only be CLEARED after authoritative reconciliation
@@ -3573,57 +3638,141 @@ class PolymarketLiveHarvester:
         self.risk_halt = new_halt
         self.reconciliation_required = bool(reasons) or bool(self._reconciling_market_ids())
         self.global_halt_reasons = reasons if reasons else (self.global_halt_reasons if new_halt else [])
-        if changed:
-            if new_halt:
-                logger.critical(f"[GLOBAL HALT] New entries blocked: {self.global_halt_reasons}")
-            else:
-                logger.warning("[GLOBAL HALT CLEARED] All unknown outcomes authoritatively reconciled.")
-            self.save_state()
+        fast_sg_scheduled = False
         if (
             not self.dry_run
             and new_halt
             and self.global_halt_reasons == ["PAA_ACCOUNTING_SAFEGUARD_HALT"]
         ):
-            self._maybe_trigger_fast_safeguard_collateral_resync()
+            triggered_sg = bool(self._maybe_trigger_fast_safeguard_collateral_resync())
+            fast_sg_scheduled = bool(
+                self._should_reverify_safeguard_after_resync()
+                and (
+                    (triggered_sg and getattr(self, "_sg_fast_resync_scheduled", False))
+                    or getattr(self, "_sg_fast_resync_in_flight", False)
+                )
+            )
+        if changed:
+            if new_halt:
+                if fast_sg_scheduled:
+                    logger.warning(
+                        f"[GLOBAL HALT] Transient accounting safeguard active during fast resync: {self.global_halt_reasons}"
+                    )
+                else:
+                    logger.critical(f"[GLOBAL HALT] New entries blocked: {self.global_halt_reasons}")
+            else:
+                logger.warning("[GLOBAL HALT CLEARED] All unknown outcomes authoritatively reconciled.")
+            self.save_state()
         return new_halt
 
-    async def _run_fast_safeguard_redemption_and_collateral(self, run_redemption: bool) -> None:
-        if run_redemption and not getattr(self, "_redemption_poll_in_flight", False):
-            self._redemption_poll_in_flight = True
+    async def _reconcile_safeguard_pre_redeemed_positions(self, ctf_trade_ids: Sequence[str]) -> bool:
+        """
+        PCL-154: Resolves `POSITION_CONFIRMED` non-receivable positions named in
+        `CTF_SHARE_DISCREPANCY:*_vs_onchain=0.00` that were externally pre-redeemed on-chain
+        before periodic resolution polling ran, so `poll_onchain_redemptions` can settle them immediately.
+        """
+        if self.dry_run or not ctf_trade_ids:
+            return False
+        acted = False
+        act_pos = getattr(self, "active_positions", None) or {}
+        wal_fn = getattr(self, "_wallet_token_balance", None)
+        apply_fn = getattr(self, "_apply_market_resolution", None)
+        if not isinstance(act_pos, Mapping) or not callable(wal_fn) or not callable(apply_fn):
+            return False
+        for tid_c in dict.fromkeys(str(t).strip() for t in ctf_trade_ids if str(t).strip()):
+            pos = act_pos.get(tid_c)
+            if not isinstance(pos, dict) or position_is_settlement_receivable(pos):
+                continue
+            if str(pos.get("box_type") or "").upper() in {
+                "GRADUATED_TOURNAMENT",
+                "LP_2A_COVER_FLOOR_COMPLETE_SET",
+                "DOMAIN_B_REBATE_MAKER",
+            }:
+                continue
+            _uma_st = str(pos.get("umaResolutionStatus") or pos.get("uma_resolution_status") or "").strip().lower()
+            if _uma_st == "disputed" or str(pos.get("market_id") or "").strip() in {"6707502", "6707503"}:
+                continue
+            tok_id = str(pos.get("token_id") or "").strip()
+            if not tok_id:
+                continue
             try:
-                await asyncio.to_thread(self.poll_onchain_redemptions, True, respect_item_backoff=False)
-            except Exception as _red_fast_exc:
-                logger.debug(f"[SAFEGUARD FAST REDEMPTION] notice: {_red_fast_exc}")
-            finally:
-                self._redemption_poll_in_flight = False
-        inv_fn = getattr(getattr(self, "executor", None), "invalidate_collateral_cache", None)
-        if callable(inv_fn):
-            try:
-                inv_fn()
-            except Exception:
-                pass
-        self._pending_collateral_refresh = False
-        await self._async_refresh_collateral()
+                bal_p, src_p = await asyncio.to_thread(wal_fn, tok_id)
+                if bal_p is not None and src_p == getattr(self, "ONCHAIN_SOURCE", "ONCHAIN") and float(bal_p) <= 0.0001:
+                    from src.polymarket_research.riskless_protocol_v2_expansion import probe_onchain_ctf_resolution_outcome
+
+                    _oc_res = await asyncio.to_thread(probe_onchain_ctf_resolution_outcome, self, pos)
+                    if isinstance(_oc_res, tuple) and len(_oc_res) == 2 and _oc_res[0]:
+                        res_inflight = self.__dict__.get("_resolution_apply_inflight_tids") or set()
+                        if tid_c in res_inflight:
+                            await apply_fn(tid_c, pos, str(_oc_res[0]))
+                        if act_pos.get(tid_c) is not pos or position_is_settlement_receivable(pos):
+                            acted = True
+                            continue
+                        if _oc_res[1]:
+                            pos["_pre_redeemed_onchain"] = True
+                        await self.save_state_async()
+                        await apply_fn(tid_c, pos, str(_oc_res[0]))
+                        acted = True
+            except Exception as exc_pr:
+                logger.debug(f"[SAFEGUARD PRE-REDEEMED PROBE] {tid_c}: {exc_pr}")
+        return acted
+
+    async def _run_fast_safeguard_redemption_and_collateral(
+        self,
+        run_redemption: bool,
+        ctf_trade_ids: Sequence[str] = (),
+    ) -> None:
+        self._sg_fast_resync_in_flight = True
+        _completed_reverify = False
+        try:
+            if run_redemption and ctf_trade_ids:
+                await self._reconcile_safeguard_pre_redeemed_positions(ctf_trade_ids)
+            if run_redemption:
+                try:
+                    await asyncio.to_thread(self.poll_onchain_redemptions, True, respect_item_backoff=False)
+                except Exception as _red_fast_exc:
+                    logger.debug(f"[SAFEGUARD FAST REDEMPTION] notice: {_red_fast_exc}")
+            inv_fn = getattr(getattr(self, "executor", None), "invalidate_collateral_cache", None)
+            if callable(inv_fn):
+                try:
+                    inv_fn()
+                except Exception:
+                    pass
+            self._pending_collateral_refresh = False
+            await self._async_refresh_collateral()
+            await self._maybe_reverify_safeguard_and_refresh_halt(log_persistent_critical=True)
+            _completed_reverify = True
+        finally:
+            self._sg_fast_resync_in_flight = False
+            if (
+                not _completed_reverify
+                and self._resolve_safeguard_file().exists()
+                and getattr(self, "risk_halt", False)
+            ):
+                logger.critical(
+                    f"[GLOBAL HALT] New entries blocked (fast resync interrupted): {self.global_halt_reasons}"
+                )
 
     def _maybe_trigger_fast_safeguard_collateral_resync(self) -> bool:
         """
-        v12.10 BUG-09 + PCL-146 OPT-022 fix (zero protected-file edits): when PAAAccountant
-        engages `PAA_ACCOUNTING_SAFEGUARD_HALT` due to (a) a positive on-chain cash surplus
-        (`onchain > state`), and/or (b) an external on-chain redemption (`CTF_SHARE_DISCREPANCY`
-        with `onchain=0.00` accompanied either by positive cash surplus OR where every affected
-        trade_id is already a local settlement receivable awaiting redemption), triggers an
-        immediate debounced background `poll_onchain_redemptions(True)` + collateral refresh so
-        the halt clears in <2s instead of freezing new entries for 42s-165s.
+        v12.10 BUG-09 + PCL-146 OPT-022 + PCL-154 fix (zero protected-file edits): when
+        PAAAccountant engages `PAA_ACCOUNTING_SAFEGUARD_HALT` due to (a) a positive on-chain cash
+        surplus (`onchain > state`), and/or (b) an external on-chain redemption
+        (`CTF_SHARE_DISCREPANCY` with `onchain=0.00` accompanied either by positive cash surplus
+        OR where every affected trade_id is already a local settlement receivable awaiting redemption),
+        triggers an immediate debounced background pre-redeemed HOLDING resolution +
+        `poll_onchain_redemptions(True)` + collateral refresh + authoritative `PAAAccountant`
+        re-verification so the halt clears in <2s instead of freezing new entries for 42s-165s.
         Stays strictly fail-closed on cash deficits, partial share shortfalls, or unsettled buys.
         """
         import re as _re
 
+        self._sg_fast_resync_scheduled = False
         now_m = time.monotonic()
         if (now_m - float(getattr(self, "_last_sg_fast_resync_mono", -999.0) or -999.0)) < 5.0:
             return False
-        sg_path = getattr(self, "accounting_safeguard_file", None) or (STATE_FILE.parent / "paa" / "ACCOUNTING_SAFEGUARD_ACTIVE.json")
+        sg_p = self._resolve_safeguard_file()
         try:
-            sg_p = Path(sg_path)
             if not sg_p.exists():
                 return False
             sg_obj = json.loads(sg_p.read_text(encoding="utf-8"))
@@ -3665,7 +3814,13 @@ class PolymarketLiveHarvester:
             self._pending_redemption_poll = bool(ctf_trade_ids)
             try:
                 loop = asyncio.get_running_loop()
-                loop.create_task(self._run_fast_safeguard_redemption_and_collateral(bool(ctf_trade_ids)))
+                self._sg_fast_resync_task = loop.create_task(
+                    self._run_fast_safeguard_redemption_and_collateral(
+                        bool(ctf_trade_ids),
+                        ctf_trade_ids=tuple(ctf_trade_ids),
+                    )
+                )
+                self._sg_fast_resync_scheduled = True
             except RuntimeError:
                 pass
             return True
@@ -6164,7 +6319,7 @@ class PolymarketLiveHarvester:
                 main_loop = getattr(self, "_main_loop", None)
                 if main_loop is not None and main_loop.is_running():
                     try:
-                        main_loop.call_soon_threadsafe(lambda: asyncio.create_task(self._async_refresh_collateral()))
+                        main_loop.call_soon_threadsafe(lambda: asyncio.create_task(self._async_refresh_collateral_and_reverify_safeguard()))
                     except Exception:
                         pass
                 logger.info(f"[AUTO-REDEEMER] Swept and settled {settled} mature position(s). Reclaimed collateral to balance.")
@@ -6440,6 +6595,8 @@ class PolymarketLiveHarvester:
                     }
                 else:
                     self._grad_tourn_auto_paused_tracks = {}
+                self._barbell_v11_hwm_usd = float(state.get("barbell_v11_hwm_usd") or 0.0)
+                self._barbell_v11_hwm_reset_ts = float(state.get("barbell_v11_hwm_reset_ts") or 0.0)
                 # PCL-043 Fix B1: Seed archived trade IDs from closed_positions_archive.jsonl on disk
                 # (NEVER from self.closed_positions, which left 443 in-state rows unarchived across restarts!).
                 self._archived_closed_trade_ids = self._load_archived_trade_ids_from_disk(target_state_file)
@@ -6958,6 +7115,8 @@ class PolymarketLiveHarvester:
                 "official_lp_rewards_updated_utc": str(getattr(self, "official_lp_rewards_updated_utc", "") or ""),
                 "lp2a_runtime_summary": getattr(self, "lp2a_runtime_summary", None),
                 "grad_tourn_auto_paused_tracks": dict(getattr(self, "_grad_tourn_auto_paused_tracks", None) or {}),
+                "barbell_v11_hwm_usd": round(float(getattr(self, "_barbell_v11_hwm_usd", 0.0) or 0.0), 4),
+                "barbell_v11_hwm_reset_ts": float(getattr(self, "_barbell_v11_hwm_reset_ts", 0.0) or 0.0),
                 "live_riskless_funnel": _funnel_st,
                 "ft_live_funnel": _ft_snap,
             }
@@ -15427,6 +15586,34 @@ class PolymarketLiveHarvester:
           - live WINNING inventory becomes a redemption receivable: NO cash is realized until a verified
             on-chain PayoutRedemption receipt (confirm_onchain_redemption / poll_onchain_redemptions)
         """
+        if tid not in self.active_positions:
+            return
+        res_inflight = self.__dict__.setdefault("_resolution_apply_inflight_tids", set())
+        res_futs = self.__dict__.setdefault("_resolution_apply_inflight_futs", {})
+        if tid in res_inflight:
+            existing_fut = res_futs.get(tid)
+            if isinstance(existing_fut, asyncio.Future) and not existing_fut.done():
+                try:
+                    await asyncio.shield(existing_fut)
+                except Exception:
+                    pass
+            return
+        res_inflight.add(tid)
+        own_fut: Optional[asyncio.Future[Any]] = None
+        try:
+            own_fut = asyncio.get_running_loop().create_future()
+            res_futs[tid] = own_fut
+        except RuntimeError:
+            own_fut = None
+        try:
+            await self._apply_market_resolution_inner(tid, pos, winning_outcome)
+        finally:
+            res_futs.pop(tid, None)
+            if own_fut is not None and not own_fut.done():
+                own_fut.set_result(None)
+            res_inflight.discard(tid)
+
+    async def _apply_market_resolution_inner(self, tid: str, pos: Dict[str, Any], winning_outcome: Any) -> None:
         if tid not in self.active_positions:
             return
         outcome_str = winning_outcome.get("winning_outcome") if isinstance(winning_outcome, dict) else str(winning_outcome or "")

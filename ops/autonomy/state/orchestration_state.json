@@ -1,10 +1,10 @@
 {
   "schema_version": "1.0.0",
-  "updated_at_utc": "2026-12-12T20:50:45.971475+00:00",
-  "last_completed_cycle_id": "CYCLE-0043",
-  "last_completed_cycle_number": 43,
+  "updated_at_utc": "2026-12-13T02:33:35.086378+00:00",
+  "last_completed_cycle_id": "CYCLE-0044",
+  "last_completed_cycle_number": 44,
   "current_phase": "IDLE_AWAITING_NEXT_6H_OR_EVENT_TRIGGER",
-  "git_head": "ee3ef80",
+  "git_head": "5cb5b2c",
   "lock_reclaimed_on_last_run": false,
   "recovered_db_tasks": {
     "reclaimed_crashed": [],
@@ -18,9 +18,9 @@
   "supervision_summary": {
     "telemetry_source": "remote_kraken_finland",
     "live_24x7_services_verified": true,
-    "total_book_equity_usd": 120.659184,
-    "free_cash_pusd": 94.343784,
-    "deployed_capital_usd": 32.2974,
-    "active_positions_count": 6
+    "total_book_equity_usd": 120.371244,
+    "free_cash_pusd": 107.496244,
+    "deployed_capital_usd": 12.875,
+    "active_positions_count": 5
   }
 }

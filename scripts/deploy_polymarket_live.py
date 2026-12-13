@@ -574,6 +574,9 @@ DEPLOY_MANIFEST: Tuple[str, ...] = (
     "tests/test_pcl149_r0_ws_freshness_obi_buried_tick_fixes.py",
     "tests/test_pcl150_r0_prop_tennis_parsers_and_pruning.py",
     "tests/test_pcl151_r0_box_residual_false_positive_and_t8d_pause_parity.py",
+    "tests/test_pcl152_single_leg_post_clinch_only_lockdown.py",
+    "tests/test_pcl153_v11_dual_bucket_positive_clv_policy_overhaul.py",
+    "tests/test_pcl154_fast_safeguard_holding_resync_and_clear.py",
 )
 
 # v13.0 Tier-0 local Windows/dev deployed-model comprehensive QA gate (62+ suites).
@@ -716,6 +719,9 @@ LOCAL_DEPLOYED_MODELS_QA_GATE: Tuple[str, ...] = (
     "tests/test_pcl149_r0_ws_freshness_obi_buried_tick_fixes.py",
     "tests/test_pcl150_r0_prop_tennis_parsers_and_pruning.py",
     "tests/test_pcl151_r0_box_residual_false_positive_and_t8d_pause_parity.py",
+    "tests/test_pcl152_single_leg_post_clinch_only_lockdown.py",
+    "tests/test_pcl153_v11_dual_bucket_positive_clv_policy_overhaul.py",
+    "tests/test_pcl154_fast_safeguard_holding_resync_and_clear.py",
 )
 
 REMOTE_PYTEST_GATE: Tuple[str, ...] = tuple(
