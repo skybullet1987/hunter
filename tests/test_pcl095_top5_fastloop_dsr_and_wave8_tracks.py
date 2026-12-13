@@ -89,19 +89,19 @@ def _mk_pair(y_tid: str, n_tid: str, y_bid: float, y_ask: float, sz: float = 200
 
 class TestPCL095Top5FastLoopDsrAndWave8Tracks(unittest.TestCase):
     def test_01_registry_lockstep_shadow_only_and_deploy_manifest(self) -> None:
-        self.assertEqual(len(TRACK_IDS), 93)
-        self.assertEqual(len(set(TRACK_IDS)), 93)
-        self.assertEqual(len(R0_TOURNAMENT_TRACK_IDS), 36)
-        self.assertEqual(len(R0_TRACK_TO_LIVE_SLEEVE), 36)
-        self.assertEqual(len(R0_TOURNAMENT_LIVE_SLEEVES), 36)
-        self.assertEqual(len(BARBELL_TRACK_TO_LIVE_SLEEVE), 88)
-        self.assertEqual(len(BARBELL_LIVE_ELIGIBLE_SPECS), 88)
-        self.assertEqual(len(SCORECARD_TRACK_SPECS), 93)
+        self.assertEqual(len(TRACK_IDS), 102)
+        self.assertEqual(len(set(TRACK_IDS)), 102)
+        self.assertEqual(len(R0_TOURNAMENT_TRACK_IDS), 44)
+        self.assertEqual(len(R0_TRACK_TO_LIVE_SLEEVE), 44)
+        self.assertEqual(len(R0_TOURNAMENT_LIVE_SLEEVES), 44)
+        self.assertEqual(len(BARBELL_TRACK_TO_LIVE_SLEEVE), 98)
+        self.assertEqual(len(BARBELL_LIVE_ELIGIBLE_SPECS), 98)
+        self.assertEqual(len(SCORECARD_TRACK_SPECS), 102)
 
-        # Contiguous R0_01_ .. R0_36_ numbering invariant
+        # Contiguous R0_01_ .. R0_38_ numbering invariant
         for idx, tid in enumerate(R0_TOURNAMENT_TRACK_IDS, start=1):
             self.assertTrue(tid.startswith(f"R0_{idx:02d}_"), f"Non-contiguous R0 track at {idx}: {tid}")
-        self.assertEqual(R0_TOURNAMENT_TRACK_IDS[-1], NEW_R0_TRACK)
+        self.assertIn(NEW_R0_TRACK, R0_TOURNAMENT_TRACK_IDS)
 
         # Strict isolation from PURE_R0_CORE_SLEEVES & live prod config
         self.assertEqual(R0_TOURNAMENT_LIVE_SLEEVES & set(PURE_R0_CORE_SLEEVES), set())
@@ -601,9 +601,9 @@ class TestPCL095Top5FastLoopDsrAndWave8Tracks(unittest.TestCase):
             self.assertGreaterEqual(len(tr_9l["resting_quotes"]) + len(tr_9l["open_positions"]), 1)
 
             rep = evaluate_barbell_graduation(arena.state, now_ts=t1)
-            self.assertEqual(len(rep["tracks"]), 93)
+            self.assertEqual(len(rep["tracks"]), 102)
             self.assertIn("multiple_testing_summary", rep)
-            self.assertEqual(rep["multiple_testing_summary"]["n_trials"], 93)
+            self.assertEqual(rep["multiple_testing_summary"]["n_trials"], 102)
             self.assertIn("regime_split_holdout_15x", rep["tracks"]["T9L_SIBLING_VALIDATED_LIQUIDITY_SNAPBACK"]["gates"])
 
 

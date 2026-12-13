@@ -106,7 +106,11 @@ class TestPCL109Wave9TournamentExpansion(unittest.TestCase):
         # Exactly 16 zero-signal Wave-6 R0 tracks paused; active 14 + R0_30/31 + Wave-7/8 R0_33..36 stay active
         self.assertEqual(len(bsa.PAUSED_ZERO_SIGNAL_R0_TRACKS), 16)
         self.assertTrue(bsa.PAUSED_ZERO_SIGNAL_R0_TRACKS.issubset(set(R0_TOURNAMENT_TRACK_IDS)))
-        self.assertTrue(bsa.PAUSED_ZERO_SIGNAL_R0_TRACKS.issubset(bsa.PAUSED_LIVE_SHADOW_TRACKS))
+        self.assertTrue(
+            (bsa.PAUSED_ZERO_SIGNAL_R0_TRACKS - bsa.REPAIRED_PCL158_UNPAUSED_SHADOW_TRACKS).issubset(
+                bsa.PAUSED_LIVE_SHADOW_TRACKS
+            )
+        )
         for keep_r0 in (
             "R0_01_CRYPTO_STRICT_STRIKE_LADDER_DOMINANCE",
             "R0_19_US_SPORTS_ML_VS_FAVORITE_SPREAD_CORRIDOR",

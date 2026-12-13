@@ -424,6 +424,7 @@ class TestT2BPregradHardeningAndD1Forensics(unittest.TestCase):
                 "enable_barbell_graduated_live": True,
                 "barbell_graduated_tracks": ["T2B_SPORTS_SHARP_ANCHOR"],
                 "graduated_wave1_allowed_barbell_tracks": ["T2B_SPORTS_SHARP_ANCHOR"],
+                "wave2_deferred_barbell_tracks": [],
                 "barbell_canary_max_nav_pct": 0.03,
                 "barbell_max_open_nav_pct": 0.15,
                 "barbell_max_open_slots": 4,
@@ -730,6 +731,7 @@ class TestT2BPregradHardeningAndD1Forensics(unittest.TestCase):
                 "enable_barbell_graduated_live": True,
                 "barbell_graduated_tracks": ["T2B_SPORTS_SHARP_ANCHOR"],
                 "graduated_wave1_allowed_barbell_tracks": ["T2B_SPORTS_SHARP_ANCHOR"],
+                "wave2_deferred_barbell_tracks": [],
                 "barbell_canary_max_nav_pct": 0.03,
                 "barbell_max_open_nav_pct": 0.15,
                 "barbell_max_open_slots": 4,
@@ -907,11 +909,13 @@ class TestT2BPregradHardeningAndD1Forensics(unittest.TestCase):
         self.assertTrue(normal_box["won"])
         self.assertAlmostEqual(normal_box["net_pnl_usd"], 0.40, places=2)
 
-        # Holistic defaults parity: 3 crypto D1 sleeves paused, enable_graduated_d1_box stays True
+        # Holistic defaults parity: D1 sleeves unblocked with strict sequential-FOK ban & 2.25x depth gate
         rb_def = DEFAULT_HOLISTIC_CONFIG["riskless_boxes"]
         self.assertTrue(rb_def["enable_graduated_d1_box"])
+        self.assertTrue(bool(rb_def["d1_reject_sequential_fok_live"]))
+        self.assertAlmostEqual(float(rb_def["d1_min_depth_mult_gate"]), 2.25, places=4)
         for sl in ("D1_SAME_ORACLE_DOMINANCE_BOX", "D1_QUIET_BOOK_BOX", "D1_4H_DOMINANCE_BOX"):
-            self.assertIn(sl, rb_def["paused_riskless_sleeves"])
+            self.assertNotIn(sl, rb_def["paused_riskless_sleeves"])
         disk_cfg = json.loads(
             (Path(_REPO_ROOT_ISO) / "config" / "polymarket_strategy_and_risk.json").read_text(encoding="utf-8")
         )

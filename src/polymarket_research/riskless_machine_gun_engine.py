@@ -794,7 +794,7 @@ def wait_for_erc1155_delivery(
     min_shares: float,
     *,
     timeout_sec: float = 3.5,
-    poll_sec: float = 0.20,
+    poll_sec: float = 0.25,
 ) -> bool:
     """
     Confirms on-chain ERC-1155 balances >= `min_shares - 0.05` before calling `convertPositions`
@@ -805,6 +805,7 @@ def wait_for_erc1155_delivery(
     toks = [str(t) for t in token_ids if str(t).isdigit() and len(str(t)) >= 20]
     if not toks or not callable(getattr(executor, "get_onchain_erc1155_balance", None)):
         return True
+    eff_poll = max(0.05, min(0.25, float(poll_sec or 0.25)))
     deadline = time.monotonic() + float(timeout_sec)
     while time.monotonic() < deadline:
         all_ready = True
@@ -820,7 +821,7 @@ def wait_for_erc1155_delivery(
                 break
         if all_ready:
             return True
-        time.sleep(float(poll_sec))
+        time.sleep(eff_poll)
     return False
 
 
@@ -897,7 +898,14 @@ def quantize_negrisk_convert_fok_buy_legs(
         p_1e4 = int(round(px_ob * 10000.0))
         return sc >= 500 and (sc % 25) == 0 and (sc * p_1e4) % 10000 == 0
 
-    def _recalc_leg(lg: Dict[str, Any], px_new: float, net_sh: float, gross_override: Optional[float] = None) -> Dict[str, Any]:
+    def _recalc_leg(
+        lg: Dict[str, Any],
+        px_new: float,
+        net_sh: float,
+        gross_override: Optional[float] = None,
+        *,
+        prefer_int_cent: bool = True,
+    ) -> Dict[str, Any]:
         tk_step, px_dec = _leg_tick_step(lg)
         px_eff = _snap_px_to_tick(float(px_new), tk_step, px_dec)
         fr_i = float(lg.get("fee_rate", 0.0) or 0.0)
@@ -910,7 +918,7 @@ def quantize_negrisk_convert_fok_buy_legs(
             gross_sh = float(gross_override)
         elif h_i > 0.0:
             raw_g = float(net_sh) / max(1.0 - h_i, 1e-6)
-            gross_sh = quantize_fok_buy_leg_size(raw_g, px_eff, round_up=True, prefer_integer_on_cent_tick=True)
+            gross_sh = quantize_fok_buy_leg_size(raw_g, px_eff, round_up=True, prefer_integer_on_cent_tick=prefer_int_cent)
         else:
             gross_sh = float(net_sh)
         return {
@@ -1089,6 +1097,114 @@ def quantize_negrisk_convert_fok_buy_legs(
         ok, w_cost = _check_caps(out_legs, float(net_try))
         if ok:
             return float(net_try), out_legs, w_cost, None
+
+    # PCL-137 (B4): Sub-cent tick-stepping (+0..+15 * tk_b) + 0.25-share net_try grid search for
+    # fee-bearing NR2_CONVERT_NO_SUBSET_ARB when round_up=True on 0.001/0.0001-tick prices (e.g. 0.987
+    # at sh=9 or sh=14) inflates gross_sh past max_no_cost_per_share.
+    ideal_unit_sum = 0.0
+    for x0 in prep_legs:
+        px0_i = float(x0["px"])
+        h0_i = float(x0.get("share_haircut", 0.0) or 0.0)
+        pusd0_i = float(x0.get("fee_ps", 0.0) or 0.0) if int(x0.get("order_version") or 2) == 3 else 0.0
+        ideal_unit_sum += (px0_i + pusd0_i) / max(1.0 - h0_i, 1e-6)
+
+    sc_fb_max = int(math.floor(float(sh_int) * 4.0 + 1e-9)) * 25
+    sc_fb_cands: List[int] = list(range(sc_fb_max, max(499, sc_fb_max - 1200), -25))
+    for int_try in range(sh_base, 4, -1):
+        sc_i = int_try * 100
+        if sc_i >= 500 and sc_i not in sc_fb_cands:
+            sc_fb_cands.append(sc_i)
+
+    # Evaluate both target-net lots (`sc_try / 100`) and gross-aligned lots (`gross_target = sc_try / 100`,
+    # where post-haircut delivered shares `floor(gross * (1 - max_h) * 100) / 100` stay `<= sh_int` and `>= 5.0`
+    # without forcing expensive V2 legs to jump to the next 1.0/2.5/10.0-share grid multiple).
+    trial_specs: List[Tuple[float, bool]] = []
+    _seen_ts: set[Tuple[int, bool]] = set()
+    max_h_leg = max((float(x.get("share_haircut", 0.0) or 0.0) for x in prep_legs), default=0.0)
+    for sc_try in sc_fb_cands:
+        if sc_try < 500:
+            continue
+        if (sc_try, False) not in _seen_ts:
+            _seen_ts.add((sc_try, False))
+            trial_specs.append((round(sc_try / 100.0, 2), False))
+        if max_h_leg > 0.0 and (sc_try, True) not in _seen_ts:
+            _seen_ts.add((sc_try, True))
+            trial_specs.append((round(sc_try / 100.0, 2), True))
+
+    best_fb_sol: Optional[Tuple[float, float, float, List[Dict[str, Any]]]] = None
+    for lot_q, gross_aligned_mode in trial_specs:
+        if lot_q < 5.0 - 1e-9:
+            continue
+        req_net_floor = (
+            float(math.floor(lot_q * (1.0 - max_h_leg) * 100.0 + 1e-9) / 100.0)
+            if gross_aligned_mode
+            else lot_q
+        )
+        if req_net_floor < 5.0 - 1e-9 or req_net_floor > float(sh_int) + 1e-9:
+            continue
+        chosen_legs_fb: List[Dict[str, Any]] = []
+        feasible_fb_q = True
+        for lg_b in prep_legs:
+            tk_b, dec_b = _leg_tick_step(lg_b)
+            px0 = float(lg_b["px"])
+            p0_1e4 = int(round(px0 * 10000.0))
+            is_subcent_lg = (p0_1e4 % 100 != 0) or (tk_b < 0.01 - 1e-9)
+            max_dtk = 15 if is_subcent_lg else 0
+            has_h_b = float(lg_b.get("share_haircut", 0.0) or 0.0) > 0.0
+            pref_opts = (True, False) if has_h_b else (True,)
+            best_lg_choice: Optional[Tuple[float, int, Dict[str, Any]]] = None
+            for d_tk in range(0, max_dtk + 1):
+                px_try = round(px0 + d_tk * tk_b, dec_b)
+                if px_try > (1.0 - tk_b) + 1e-9:
+                    break
+                for pref_int in pref_opts:
+                    if gross_aligned_mode and not has_h_b:
+                        cand_lg = _recalc_leg(lg_b, px_try, req_net_floor, gross_override=lot_q)
+                    else:
+                        cand_lg = _recalc_leg(lg_b, px_try, req_net_floor, prefer_int_cent=pref_int)
+                    g_req_b = float(cand_lg["gross_shares_req"])
+                    if not _is_clob_2dec_exact(g_req_b, float(cand_lg["px"]), px_dec=dec_b):
+                        continue
+                    h_eff_b = float(cand_lg.get("share_haircut", 0.0) or 0.0)
+                    deliv_b = (
+                        float(math.floor(g_req_b * (1.0 - h_eff_b) * 100.0 + 1e-9) / 100.0)
+                        if h_eff_b > 0.0
+                        else g_req_b
+                    )
+                    if deliv_b + 1e-9 < req_net_floor:
+                        continue
+                    pusd_x = float(cand_lg.get("fee_ps", 0.0) or 0.0) if int(cand_lg.get("order_version") or 2) == 3 else 0.0
+                    unit_c = (g_req_b * (float(cand_lg["px"]) + pusd_x)) / req_net_floor
+                    cand_key = (round(unit_c, 8), d_tk)
+                    if best_lg_choice is None or cand_key < (best_lg_choice[0], best_lg_choice[1]):
+                        best_lg_choice = (cand_key[0], cand_key[1], cand_lg)
+            if best_lg_choice is None:
+                feasible_fb_q = False
+                break
+            chosen_legs_fb.append(best_lg_choice[2])
+        if not feasible_fb_q:
+            continue
+        eff_net_deliv = min(
+            float(sh_int),
+            min(
+                (
+                    float(math.floor(float(x["gross_shares_req"]) * (1.0 - float(x.get("share_haircut", 0.0) or 0.0)) * 100.0 + 1e-9) / 100.0)
+                    if float(x.get("share_haircut", 0.0) or 0.0) > 0.0
+                    else float(x["gross_shares_req"])
+                )
+                for x in chosen_legs_fb
+            ),
+        )
+        if eff_net_deliv < 5.0 - 1e-9:
+            continue
+        ok_fb_q, w_cost_fb_q = _check_caps(chosen_legs_fb, eff_net_deliv)
+        if ok_fb_q:
+            extra_c_fb = round(max(0.0, w_cost_fb_q - ideal_unit_sum), 6)
+            sol_key = (extra_c_fb, -eff_net_deliv)
+            if best_fb_sol is None or sol_key < (best_fb_sol[0], best_fb_sol[1]):
+                best_fb_sol = (sol_key[0], sol_key[1], w_cost_fb_q, chosen_legs_fb)
+    if best_fb_sol is not None:
+        return float(-best_fb_sol[1]), best_fb_sol[3], best_fb_sol[2], None
     return None, None, None, f"NR_CONVERT_PRECISION_QUANTIZATION_UNFEASIBLE (sh={sh_base})"
 
 
@@ -1513,13 +1629,13 @@ def execute_negrisk_subset_convert_arb_impl(
 
         paired_sh = float(math.floor(min(float(ev["matched_shares"]) for ev in leg_evals) * 100.0 + 1e-9) / 100.0)
         spent_usd = round(sum(float(ev.get("gross_matched_shares") or ev["matched_shares"]) * float(ev["px"]) for ev in leg_evals), 4)
-        wait_for_erc1155_delivery(executor, [str(ev["token_id"]) for ev in leg_evals], paired_sh, timeout_sec=3.5)
+        wait_for_erc1155_delivery(executor, [str(ev["token_id"]) for ev in leg_evals], paired_sh, timeout_sec=3.5, poll_sec=0.25)
         conv_res = executor.attempt_negrisk_convert_positions(
             neg_risk_market_id, q_indices, paired_sh, prefer_v2_pusd_adapter=True
         )
         conv_ok = bool(conv_res.get("success"))
         if not conv_ok and not getattr(executor, "dry_run", False):
-            wait_for_erc1155_delivery(executor, [str(ev["token_id"]) for ev in leg_evals], paired_sh, timeout_sec=2.5)
+            wait_for_erc1155_delivery(executor, [str(ev["token_id"]) for ev in leg_evals], paired_sh, timeout_sec=2.5, poll_sec=0.25)
             conv_res = executor.attempt_negrisk_convert_positions(
                 neg_risk_market_id, q_indices, paired_sh, prefer_v2_pusd_adapter=True
             )
@@ -3527,13 +3643,64 @@ def finish_nr2_subset_convert_arb(
     raw_yes_sells = list(cand.get("liquid_yes_sells") or [])
     all_toks = [str(lg["token_id"]) for lg in raw_no_legs] + [str(yl["yes_token"]) for yl in raw_yes_sells if yl.get("yes_token")]
     custom_bk = "get_market_book" in getattr(harvester.executor, "__dict__", {})
-    ws_bks = cand.get("ws_books") if not custom_bk else None
-    if isinstance(ws_bks, dict) and (time.time() - float(cand.get("ws_books_ts") or 0.0)) <= 1.5 and all(isinstance(ws_bks.get(t), dict) for t in all_toks):
-        bk_map = {t: ws_bks[t] for t in all_toks}
-    elif not custom_bk and hasattr(harvester.executor, "get_market_books_batch"):
-        bk_map = harvester.executor.get_market_books_batch(all_toks) or {}
-    else:
-        bk_map = {t: (harvester.executor.get_market_book(t) or {}) for t in all_toks}
+    ws_bks = cand.get("ws_books") if (not custom_bk or cand.get("ws_triggered")) else None
+    now_ws_nr2 = time.time()
+    now_mono_nr2 = time.monotonic()
+    mkt_ws_nr2 = getattr(harvester, "_pos_market_ws", None)
+    ws_by_tok_nr2 = getattr(harvester, "ws_books_by_token", None)
+    if not isinstance(ws_by_tok_nr2, dict) and mkt_ws_nr2 is not None:
+        ws_by_tok_nr2 = getattr(mkt_ws_nr2, "ws_books_by_token", None)
+
+    def _nr2_ws_book_is_fresh(bk_cand: Any, *, allow_cand_ts: bool = False) -> bool:
+        if not isinstance(bk_cand, dict) or not (bk_cand.get("bids") or bk_cand.get("asks")):
+            return False
+        if bool(bk_cand.get("is_partial_delta")):
+            return False
+        ts_w = bk_cand.get("ts_unix", bk_cand.get("ts"))
+        rx_m = bk_cand.get("rx_mono")
+        if ts_w is not None:
+            return (now_ws_nr2 - float(ts_w)) <= 1.0
+        if rx_m is not None:
+            return (now_mono_nr2 - float(rx_m)) <= 1.0
+        if allow_cand_ts:
+            cand_ts_w = cand.get("ws_books_ts")
+            return cand_ts_w is not None and (now_ws_nr2 - float(cand_ts_w)) <= 1.0
+        return False
+
+    def _fresh_nr2_ws_book(tok_s: str) -> Optional[Dict[str, Any]]:
+        if isinstance(ws_bks, dict) and (now_ws_nr2 - float(cand.get("ws_books_ts") or 0.0)) <= 1.0:
+            bk_c = ws_bks.get(tok_s)
+            if _nr2_ws_book_is_fresh(bk_c, allow_cand_ts=True):
+                return bk_c
+        if mkt_ws_nr2 is not None and hasattr(mkt_ws_nr2, "get_book"):
+            try:
+                bk_m = mkt_ws_nr2.get_book(tok_s, max_age_sec=1.0)
+            except TypeError:
+                bk_m = mkt_ws_nr2.get_book(tok_s)
+            if _nr2_ws_book_is_fresh(bk_m):
+                return bk_m
+        if isinstance(ws_by_tok_nr2, dict):
+            ent = ws_by_tok_nr2.get(tok_s)
+            if _nr2_ws_book_is_fresh(ent):
+                return ent
+        return None
+
+    bk_map: Dict[str, Any] = {}
+    missing_nr2_toks: List[str] = []
+    for t_nr2 in all_toks:
+        ws_hit_nr2 = _fresh_nr2_ws_book(t_nr2)
+        if ws_hit_nr2 is not None:
+            bk_map[t_nr2] = ws_hit_nr2
+        else:
+            missing_nr2_toks.append(t_nr2)
+    if missing_nr2_toks:
+        if not custom_bk and hasattr(harvester.executor, "get_market_books_batch"):
+            rest_map = harvester.executor.get_market_books_batch(missing_nr2_toks) or {}
+            for t_nr2 in missing_nr2_toks:
+                bk_map[t_nr2] = rest_map.get(t_nr2) or {}
+        else:
+            for t_nr2 in missing_nr2_toks:
+                bk_map[t_nr2] = harvester.executor.get_market_book(t_nr2) or {}
 
     def _norm(ls: Any) -> List[Dict[str, float]]:
         return [

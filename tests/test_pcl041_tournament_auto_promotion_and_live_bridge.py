@@ -175,6 +175,7 @@ class TestPCL041TournamentAutoPromotionAndLiveBridge(unittest.TestCase):
         base_cfg = json.loads((REPO_ROOT / "config" / "polymarket_strategy_and_risk.json").read_text(encoding="utf-8"))
         # Isolate legacy PCL-041 T2C/P3 graduation test from production Wave 1 / P3 unpromoted guards
         base_cfg.setdefault("riskless_boxes", {}).update({
+            "single_leg_post_clinch_only_mode": False,
             "graduated_unpromoted_directional_sleeves": [],
             "graduated_wave1_allowed_barbell_tracks": [],
             "wave2_deferred_barbell_tracks": [],
@@ -282,6 +283,7 @@ class TestPCL041TournamentAutoPromotionAndLiveBridge(unittest.TestCase):
         base_cfg = json.loads((REPO_ROOT / "config" / "polymarket_strategy_and_risk.json").read_text(encoding="utf-8"))
         # Isolate legacy PCL-041 T2C/P3 graduation test from production Wave 1 / P3 unpromoted guards
         base_cfg.setdefault("riskless_boxes", {}).update({
+            "single_leg_post_clinch_only_mode": False,
             "graduated_unpromoted_directional_sleeves": [],
             "graduated_wave1_allowed_barbell_tracks": [],
             "wave2_deferred_barbell_tracks": [],
@@ -410,6 +412,7 @@ class TestPCL041TournamentAutoPromotionAndLiveBridge(unittest.TestCase):
             "enable_barbell_graduated_live": True,
             "barbell_graduated_tracks": ["T2B_SPORTS_SHARP_ANCHOR"],
             "graduated_wave1_allowed_barbell_tracks": ["T2B_SPORTS_SHARP_ANCHOR"],
+            "wave2_deferred_barbell_tracks": [],
             "barbell_canary_max_nav_pct": 0.030,
             "enable_directional_graduated_live": True,
             "directional_graduated_sleeves": ["P3_LIQUIDITY_SHOCK_SNAPBACK__HOLD"],
@@ -483,16 +486,37 @@ class TestPCL041TournamentAutoPromotionAndLiveBridge(unittest.TestCase):
         self.assertTrue(ok_diff, f"PermissionGate rejected diff: {viols}")
         self.assertEqual(viols, [])
 
-        # Live executor boundary MUST allow active core tracks (e.g. T2C, T4C) while
-        # continuing to fail-closed on demoted Barbell tracks (`T2B`, `T2E`, `T4G`, `T5B`) and Directional (`DIR_P3_*`)!
+        # Under explicit single_leg_post_clinch_only_mode=True lockdown, ALL Barbell tracks fail closed;
+        # under PCL-153 v11.0 disk config, ONLY the 4 Positive-CLV tracks pass and quarantined bleeders (T4B, T2E, etc.) fail closed!
+        from unittest import mock
+        from src.polymarket_research.holistic_strategy_governance import GLOBAL_GOVERNANCE_MANAGER
+
+        live_ex_locked = types.SimpleNamespace(dry_run=False)
+        GLOBAL_GOVERNANCE_MANAGER.maybe_reload(force=True)
+        with mock.patch.dict(
+            GLOBAL_GOVERNANCE_MANAGER.snapshot.setdefault("riskless_boxes", {}),
+            {"single_leg_post_clinch_only_mode": True},
+        ):
+            self.assertIsNotNone(check_executor_strict_r0_sleeve_impl(live_ex_locked, "BARBELL_T2C_DERIBIT_IV"))
+        self.assertIsNotNone(check_executor_strict_r0_sleeve_impl(live_ex_locked, "BARBELL_T4B_CONVEXITY_RV"))
         live_ex = types.SimpleNamespace(dry_run=False)
-        self.assertIsNone(check_executor_strict_r0_sleeve_impl(live_ex, "BARBELL_T2C_DERIBIT_IV"))
-        self.assertIsNone(check_executor_strict_r0_sleeve_impl(live_ex, "BARBELL_T4C_DERIBIT_SKEW"))
-        self.assertIsNotNone(check_executor_strict_r0_sleeve_impl(live_ex, "BARBELL_T2E_EQUITY_IV"))
-        self.assertIsNotNone(check_executor_strict_r0_sleeve_impl(live_ex, "BARBELL_T4G_ESPORTS_BO3"))
-        self.assertIsNotNone(check_executor_strict_r0_sleeve_impl(live_ex, "BARBELL_T5B_KALSHI_MACRO_MKR"))
-        self.assertIsNotNone(check_executor_strict_r0_sleeve_impl(live_ex, "BARBELL_T2B_SPORTS_SHARP"))
-        self.assertIsNotNone(check_executor_strict_r0_sleeve_impl(live_ex, "DIR_P3_LIQUIDITY_SHOCK_HOLD"))
+        with mock.patch.dict(
+            GLOBAL_GOVERNANCE_MANAGER.snapshot.setdefault("riskless_boxes", {}),
+            {
+                "single_leg_post_clinch_only_mode": False,
+                "enable_barbell_graduated_live": True,
+                "barbell_graduated_tracks": ["T2C_DERIBIT_IV_AND_MACRO_LADDERS", "T4C_MIDRANGE_DERIBIT_IV_SKEW"],
+                "graduated_wave1_allowed_barbell_tracks": ["T2C_DERIBIT_IV_AND_MACRO_LADDERS", "T4C_MIDRANGE_DERIBIT_IV_SKEW"],
+                "wave2_deferred_barbell_tracks": [],
+            },
+        ):
+            self.assertIsNone(check_executor_strict_r0_sleeve_impl(live_ex, "BARBELL_T2C_DERIBIT_IV"))
+            self.assertIsNone(check_executor_strict_r0_sleeve_impl(live_ex, "BARBELL_T4C_DERIBIT_SKEW"))
+            self.assertIsNotNone(check_executor_strict_r0_sleeve_impl(live_ex, "BARBELL_T2E_EQUITY_IV"))
+            self.assertIsNotNone(check_executor_strict_r0_sleeve_impl(live_ex, "BARBELL_T4G_ESPORTS_BO3"))
+            self.assertIsNotNone(check_executor_strict_r0_sleeve_impl(live_ex, "BARBELL_T5B_KALSHI_MACRO_MKR"))
+            self.assertIsNotNone(check_executor_strict_r0_sleeve_impl(live_ex, "BARBELL_T2B_SPORTS_SHARP"))
+            self.assertIsNotNone(check_executor_strict_r0_sleeve_impl(live_ex, "DIR_P3_LIQUIDITY_SHOCK_HOLD"))
 
 
 if __name__ == "__main__":

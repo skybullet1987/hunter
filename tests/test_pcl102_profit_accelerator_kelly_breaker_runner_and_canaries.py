@@ -136,39 +136,46 @@ class TestPCL102ProfitAccelerator(unittest.TestCase):
         merged = _deep_merge_validated(DEFAULT_HOLISTIC_CONFIG, disk_cfg)
         rb = merged["riskless_boxes"]
 
-        # PCL-120 owner-authorized T4C/T2C pure-winner concentrated aggression (6 non-esports core tracks; esports locked out)
+        # PCL-153 (v11.0 Dual-Bucket Positive-CLV): 4 verified Positive-CLV tracks, 0.50x Fractional Kelly, dynamic 5%/8% NAV breaker
         self.assertAlmostEqual(rb["gatling_fast_gun_reserve_usd"], 20.0, places=2)
         self.assertAlmostEqual(rb["barbell_max_open_nav_pct"], 0.450, places=4)
-        self.assertEqual(rb["barbell_max_open_slots"], 20)
-        self.assertEqual(rb["barbell_max_resting_quotes"], 16)
+        self.assertEqual(rb["barbell_max_open_slots"], 12)
+        self.assertEqual(rb["barbell_max_resting_quotes"], 10)
         self.assertEqual(rb["barbell_t5b_max_resting_quotes"], 4)
         self.assertFalse(rb["enable_barbell_t5b_weather_live"])
         self.assertFalse(rb["enable_barbell_t5b_sports_live"])
-        self.assertAlmostEqual(rb["graduated_kelly_mult"], 0.65, places=4)
+        self.assertAlmostEqual(rb["graduated_kelly_mult"], 0.50, places=4)
         self.assertAlmostEqual(rb["graduated_kelly_edge_shrinkage"], 0.85, places=4)
         self.assertAlmostEqual(rb["graduated_kelly_corr_rho"], 0.50, places=4)
         self.assertTrue(rb["graduated_ignore_shadow_suggested_notional_cap"])
         self.assertAlmostEqual(rb["graduated_minor_salvage_strike_exempt_usd"], 1.00, places=2)
         self.assertTrue(rb["graduated_isolate_t5b_subdomain_breakers"])
         self.assertTrue(rb["graduated_enable_partial_tp_runner"])
-        self.assertAlmostEqual(rb["graduated_tournament_daily_net_loss_usd"], 8.0, places=2)
-        self.assertAlmostEqual(rb["graduated_tournament_daily_gross_loss_usd"], 14.0, places=2)
+        self.assertAlmostEqual(rb["graduated_tournament_daily_net_loss_usd"], 6.0, places=2)
+        self.assertAlmostEqual(rb["graduated_tournament_daily_gross_loss_usd"], 9.6, places=2)
+        self.assertAlmostEqual(rb["graduated_tournament_daily_net_loss_nav_pct"], 0.05, places=4)
+        self.assertAlmostEqual(rb["graduated_tournament_daily_gross_loss_nav_pct"], 0.08, places=4)
         self.assertEqual(rb["graduated_tournament_max_daily_losses_per_sleeve"], 3)
-        self.assertAlmostEqual(rb["non_r0_max_per_macro_factor_usd"], 48.0, places=2)
-        self.assertAlmostEqual(rb["non_r0_max_per_factor_direction_usd"], 16.0, places=2)
+        self.assertAlmostEqual(rb["non_r0_max_per_macro_factor_usd"], 500.0, places=2)
+        self.assertAlmostEqual(rb["non_r0_max_per_macro_factor_nav_pct"], 0.45, places=4)
+        self.assertAlmostEqual(rb["non_r0_max_per_factor_direction_usd"], 200.0, places=2)
         self.assertAlmostEqual(rb["non_r0_max_total_open_exposure_nav_pct"], 0.450, places=4)
 
-        # Every track override strictly honors D-007 15.0% single-event ceiling (PCL-120 <= 12.0%)
+        # Every track override strictly honors D-007 15.0% single-event ceiling (PCL-153 <= 10.0%)
         for k, v in (rb.get("barbell_track_nav_pct_overrides") or {}).items():
             self.assertGreaterEqual(float(v), 0.005, k)
             self.assertLessEqual(float(v), 0.350 if str(k).startswith("R0_") else 0.120, k)
 
-        # Toxic / weather / tail-risk tracks remain strictly paused/excluded (T4B enabled strictly as 3% maker-only canary in PCL-138)
+        # Negative-CLV / weather / tail-risk tracks remain strictly quarantined (T4B & T8D in PCL-153; T4I paused in PCL-156)
         self.assertTrue(rb["barbell_t4b_maker_only_live"])
-        self.assertAlmostEqual(float(rb["barbell_track_nav_pct_overrides"]["T4B_STRIKE_LADDER_CONVEXITY_RV"]), 0.03, places=4)
+        self.assertTrue(rb["barbell_enforce_maker_only_bucket2"])
+        self.assertIn("T4B_STRIKE_LADDER_CONVEXITY_RV", rb["wave2_deferred_barbell_tracks"])
+        self.assertIn("T4I_CLOSING_HOUR_DRIFT", rb["wave2_deferred_barbell_tracks"])
         for blocked in (
             "T2B_SPORTS_SHARP_ANCHOR",
             "T4H_KALSHI_ORACLE_LAG",
+            "T4B_STRIKE_LADDER_CONVEXITY_RV",
+            "T8D_TENNIS_HANDICAP_BO5_AND_POSTSET1_TREE_RV",
             "T4I_CLOSING_HOUR_DRIFT",
         ):
             self.assertNotIn(blocked, rb["barbell_graduated_tracks"])

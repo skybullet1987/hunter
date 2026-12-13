@@ -557,17 +557,22 @@ class TestPCL070ProfitMultipliers(unittest.TestCase):
             self.assertEqual(by_tid["T2C_DERIBIT_IV_AND_MACRO_LADDERS"]["order_version"], 3)
             self.assertEqual(by_tid["T2E_EQUITY_COMMODITY_IV_NO"]["order_version"], 2)
 
-        # Verify live config: T2B removed, T2C+T2E+T5H added (10 tracks), toxic sleeves OFF, PermissionGate clean!
+        # Verify live config (PCL-153 v11.0 Dual-Bucket Positive-CLV): 4 verified Positive-CLV tracks active, toxic sleeves OFF, PermissionGate clean!
         disk_cfg = json.loads((REPO_ROOT / "config" / "polymarket_strategy_and_risk.json").read_text(encoding="utf-8"))
         merged = _deep_merge_validated(DEFAULT_HOLISTIC_CONFIG, disk_cfg)
         rb = merged["riskless_boxes"]
-        self.assertNotIn("T2B_SPORTS_SHARP_ANCHOR", rb["barbell_graduated_tracks"])
-        self.assertNotIn("T2B_SPORTS_SHARP_ANCHOR", rb["graduated_wave1_allowed_barbell_tracks"])
+        expected_v11 = [
+            "T4C_MIDRANGE_DERIBIT_IV_SKEW",
+            "T2C_DERIBIT_IV_AND_MACRO_LADDERS",
+            "T5G_BARRIER_VS_EXPIRY_REFLECTION_RV",
+        ]
+        self.assertFalse(rb["single_leg_post_clinch_only_mode"])
+        self.assertTrue(rb["enable_barbell_graduated_live"])
+        self.assertEqual(rb["barbell_graduated_tracks"], expected_v11)
+        self.assertEqual(rb["graduated_wave1_allowed_barbell_tracks"], expected_v11)
         for promoted in (
             "T2C_DERIBIT_IV_AND_MACRO_LADDERS",
         ):
-            self.assertIn(promoted, rb["barbell_graduated_tracks"])
-            self.assertIn(promoted, rb["graduated_wave1_allowed_barbell_tracks"])
             self.assertIn(promoted, bsa.PROMOTED_LIVE_BARBELL_TRACKS)
         # PCL-119/PCL-122: Bleeding esports + slow weekly T2E paused & locked in wave2_deferred_barbell_tracks
         for paused_esp in (

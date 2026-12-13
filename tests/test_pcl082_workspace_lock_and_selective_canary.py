@@ -31,6 +31,7 @@ def _seed_selective_env(td: Path, overlay_doc: dict, *, live_risk_halt: bool = F
     prod.mkdir(parents=True, exist_ok=True)
     (td / "backups").mkdir(parents=True, exist_ok=True)
     base_cfg = json.loads((REPO_ROOT / "config/polymarket_strategy_and_risk.json").read_text(encoding="utf-8"))
+    base_cfg.setdefault("riskless_boxes", {})["single_leg_post_clinch_only_mode"] = False
     cfg_p = td / "polymarket_strategy_and_risk.json"
     cfg_p.write_text(json.dumps(base_cfg, indent=2) + "\n", encoding="utf-8")
     ov_p = prod / "auto_grad_config_overlay.json"
@@ -145,7 +146,7 @@ class TestPCL082WorkspaceLockAndSelectiveCanary(unittest.TestCase):
             "S4A_DISPUTED_COMPLETE_SET_MERGE",
             "T4H_KALSHI_ORACLE_LAG",  # in PAUSED_LIVE_SHADOW_TRACKS -> must be skipped!
         ])
-        unpaused_t6d = bsa.PAUSED_LIVE_SHADOW_TRACKS - {"T6D_US_SPORTS_ML_SPREAD_TRIANGLE_RV"}
+        unpaused_t6d = (bsa.PAUSED_LIVE_SHADOW_TRACKS | {"T4H_KALSHI_ORACLE_LAG"}) - {"T6D_US_SPORTS_ML_SPREAD_TRIANGLE_RV"}
 
         # A) Default manual_graduation_only=True with both selective flags omitted/False -> blocks ALL
         with tempfile.TemporaryDirectory() as td:

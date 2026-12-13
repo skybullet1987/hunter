@@ -115,7 +115,8 @@ class TestOverhaulM1RiskAndR0Unblock(unittest.TestCase):
         self.assertAlmostEqual(rb["c1_parallel_fok_min_depth_mult"], 1.25, places=4)
         self.assertAlmostEqual(rb["c1_ws_live_min_net_edge_bps"], 15.0, places=4)
         self.assertAlmostEqual(rb["c1_parallel_fok_max_box_cost_net"], 0.9935, places=5)
-        self.assertAlmostEqual(rb["barbell_net_delta_crypto_cap_usd"], 16.0, places=4)
+        self.assertAlmostEqual(rb["barbell_net_delta_crypto_cap_usd"], 200.0, places=4)
+        self.assertAlmostEqual(rb["barbell_net_delta_crypto_cap_nav_pct"], 0.16, places=4)
         self.assertAlmostEqual(rb["barbell_stop_loss_max_drawdown_pct"], 0.25, places=4)
         self.assertAlmostEqual(rb["barbell_stop_loss_min_bid_px"], 0.03, places=4)
         self.assertAlmostEqual(rb["barbell_stop_loss_min_bid_size"], 5.0, places=4)
@@ -159,8 +160,8 @@ class TestOverhaulM1RiskAndR0Unblock(unittest.TestCase):
         for sl in ("D1_SAME_ORACLE_DOMINANCE_BOX", "D1_QUIET_BOOK_BOX", "D1_4H_DOMINANCE_BOX"):
             self.assertNotIn(sl, paused)
         self.assertAlmostEqual(float(rb["live_sleeve_reset_entry_ts"]["D1_SAME_ORACLE_DOMINANCE_BOX"]), 1796932800.0, places=1)
-        self.assertEqual(int(rb["d1_probation_max_post_reset_losses"]), 2)
-        self.assertAlmostEqual(float(rb["d1_probation_max_post_reset_net_loss_usd"]), 3.0, places=2)
+        self.assertEqual(int(rb["d1_probation_max_post_reset_losses"]), 1)
+        self.assertAlmostEqual(float(rb["d1_probation_max_post_reset_net_loss_usd"]), 2.0, places=2)
 
         # Pre-reset Dec 1-2 losses (< 1796932800.0) MUST NOT trip the reset probation breaker
         now_post = 1796936400.0
@@ -266,12 +267,21 @@ class TestOverhaulM1RiskAndR0Unblock(unittest.TestCase):
     def test_04_leakage_walls_12_canonical_r0_tracks_and_tightened_caps(self) -> None:
         disk_cfg = json.loads((REPO_ROOT / "config" / "polymarket_strategy_and_risk.json").read_text(encoding="utf-8"))
         rb = disk_cfg["riskless_boxes"]
-        expected_active = set(EXPECTED_8_BARBELL_TRACKS) | set(EXPECTED_16_R0_TRACKS)
-        self.assertEqual(set(rb["barbell_graduated_tracks"]), expected_active)
-        self.assertEqual(set(rb["graduated_wave1_allowed_barbell_tracks"]), expected_active)
-        self.assertEqual(set(rb["wave2_deferred_barbell_tracks"]), set(BLOCKED_LEAKAGE_TRACKS))
+        # PCL-153/PCL-156 (v11.0 Dual-Bucket Positive-CLV): 3 Deribit-IV Positive-CLV tracks active; T4I paused to shadow
+        expected_v11_tracks = [
+            "T4C_MIDRANGE_DERIBIT_IV_SKEW",
+            "T2C_DERIBIT_IV_AND_MACRO_LADDERS",
+            "T5G_BARRIER_VS_EXPIRY_REFLECTION_RV",
+        ]
+        self.assertFalse(rb["single_leg_post_clinch_only_mode"])
+        self.assertTrue(rb["enable_barbell_graduated_live"])
+        self.assertEqual(rb["barbell_graduated_tracks"], expected_v11_tracks)
+        self.assertEqual(rb["graduated_wave1_allowed_barbell_tracks"], expected_v11_tracks)
+        self.assertTrue(set(BLOCKED_LEAKAGE_TRACKS).issubset(set(rb["wave2_deferred_barbell_tracks"])))
+        self.assertIn("T4B_STRIKE_LADDER_CONVEXITY_RV", rb["wave2_deferred_barbell_tracks"])
+        self.assertIn("T8D_TENNIS_HANDICAP_BO5_AND_POSTSET1_TREE_RV", rb["wave2_deferred_barbell_tracks"])
 
-        for bad in BLOCKED_LEAKAGE_TRACKS:
+        for bad in (*BLOCKED_LEAKAGE_TRACKS, "T4B_STRIKE_LADDER_CONVEXITY_RV", "T8D_TENNIS_HANDICAP_BO5_AND_POSTSET1_TREE_RV"):
             self.assertNotIn(bad, rb["barbell_graduated_tracks"])
             self.assertNotIn(bad, rb["graduated_wave1_allowed_barbell_tracks"])
             self.assertNotIn(bad, rb["barbell_track_nav_pct_overrides"])
@@ -280,8 +290,8 @@ class TestOverhaulM1RiskAndR0Unblock(unittest.TestCase):
         ov = rb["barbell_track_nav_pct_overrides"]
         min_ov = rb["graduated_kelly_min_nav_pct_overrides"]
         self.assertAlmostEqual(float(ov["DELTA_NEUTRAL_CRYPTO_SMILE_PAIR"]), 0.10, places=4)
-        self.assertAlmostEqual(float(ov["T8D_TENNIS_HANDICAP_BO5_AND_POSTSET1_TREE_RV"]), 0.05, places=4)
-        self.assertAlmostEqual(float(ov["T4B_STRIKE_LADDER_CONVEXITY_RV"]), 0.03, places=4)
+        self.assertAlmostEqual(float(ov["T4C_MIDRANGE_DERIBIT_IV_SKEW"]), 0.09, places=4)
+        self.assertAlmostEqual(float(ov["T2C_DERIBIT_IV_AND_MACRO_LADDERS"]), 0.075, places=4)
         self.assertIs(rb["barbell_t4b_maker_only_live"], True)
         tier3_35 = {
             "R0_39_NEGRISK_FAVORITE_PAIR_MAKER_CONVERT",
@@ -303,15 +313,17 @@ class TestOverhaulM1RiskAndR0Unblock(unittest.TestCase):
 
         self.assertAlmostEqual(rb["barbell_max_open_nav_pct"], 0.45, places=4)
         self.assertAlmostEqual(rb["non_r0_max_total_open_exposure_nav_pct"], 0.45, places=4)
-        self.assertAlmostEqual(rb["non_r0_max_per_factor_direction_usd"], 16.0, places=2)
-        self.assertAlmostEqual(rb["non_r0_max_per_macro_factor_usd"], 48.0, places=2)
-        self.assertAlmostEqual(rb["barbell_net_delta_crypto_cap_usd"], 16.0, places=2)
+        self.assertAlmostEqual(rb["non_r0_max_per_factor_direction_usd"], 200.0, places=2)
+        self.assertAlmostEqual(rb["non_r0_max_per_macro_factor_usd"], 500.0, places=2)
+        self.assertAlmostEqual(rb["non_r0_max_per_macro_factor_nav_pct"], 0.45, places=4)
+        self.assertAlmostEqual(rb["barbell_net_delta_crypto_cap_usd"], 200.0, places=2)
+        self.assertAlmostEqual(rb["barbell_net_delta_crypto_cap_nav_pct"], 0.16, places=4)
         self.assertAlmostEqual(rb["barbell_crypto_convex_max_tte_days"], 1.5, places=2)
         self.assertAlmostEqual(rb["barbell_t2c_max_tte_days"], 2.0, places=2)
-        self.assertAlmostEqual(rb["graduated_tournament_daily_net_loss_usd"], 8.0, places=2)
-        self.assertAlmostEqual(rb["graduated_tournament_daily_gross_loss_usd"], 14.0, places=2)
+        self.assertAlmostEqual(rb["graduated_tournament_daily_net_loss_usd"], 6.0, places=2)
+        self.assertAlmostEqual(rb["graduated_tournament_daily_gross_loss_usd"], 9.6, places=2)
         self.assertAlmostEqual(rb["graduated_track_fast_fail_max_drawdown_usd"], 6.0, places=2)
-        self.assertEqual(int(rb["graduated_track_fast_fail_max_consecutive_losses"]), 2)
+        self.assertEqual(int(rb["graduated_track_fast_fail_max_consecutive_losses"]), 3)
 
     def test_05_scenario_wall_crypto_net_delta_and_delta_neutral_pair_exemption(self) -> None:
         disk_cfg = json.loads((REPO_ROOT / "config" / "polymarket_strategy_and_risk.json").read_text(encoding="utf-8"))
@@ -328,25 +340,26 @@ class TestOverhaulM1RiskAndR0Unblock(unittest.TestCase):
             pending_entry_intents={},
         )
         cand_sol_up = {"side": "YES", "asset": "SOL", "title": "Will SOL hit $200 (HIGH)?"}
-        # Adding $12 UP -> net delta |26 - 14| = $12 <= $16 cap AND gross 40 <= $48 macro cap -> ALLOWED
+        # At $250 NAV, 16% crypto net-delta cap = $40.00, 45% macro cap = $112.50:
+        # Adding $36 UP -> net delta |50 - 14| = $36 <= $40 cap AND gross 64 <= $112.50 macro cap -> ALLOWED
         veto_bal = evaluate_pretrade_correlated_scenario_wall(
             harv_balanced,
             rb,
             sleeve="BARBELL_T4C_MIDRANGE_SKEW",
             candidate_box=cand_sol_up,
-            candidate_notional_usd=12.0,
+            candidate_notional_usd=36.0,
             barrier_asset="SOL",
             barrier_direction="UP",
         )
         self.assertIsNone(veto_bal)
 
-        # Adding $18 UP -> net delta |32 - 14| = $18 > $16 cap -> BLOCKED by CRYPTO_BETA:UP
+        # Adding $42 UP -> net delta |56 - 14| = $42 > $40 cap -> BLOCKED by CRYPTO_BETA:UP
         veto_unbal = evaluate_pretrade_correlated_scenario_wall(
             harv_balanced,
             rb,
             sleeve="BARBELL_T4C_MIDRANGE_SKEW",
             candidate_box=cand_sol_up,
-            candidate_notional_usd=18.0,
+            candidate_notional_usd=42.0,
             barrier_asset="SOL",
             barrier_direction="UP",
         )
@@ -403,7 +416,7 @@ class TestOverhaulM1RiskAndR0Unblock(unittest.TestCase):
         )
         self.assertIsNone(veto_pair_ok)
 
-        # Headroom matches macro cap remaining ($48 - $36 = $12.00), NOT directional beta cap!
+        # Headroom matches macro cap remaining ($112.50 - $36 = $76.50), NOT directional beta cap!
         hr = compute_pretrade_scenario_wall_headroom_usd(
             harv_paired,
             rb,
@@ -412,15 +425,15 @@ class TestOverhaulM1RiskAndR0Unblock(unittest.TestCase):
             barrier_asset="BTC",
             barrier_direction="UP",
         )
-        self.assertAlmostEqual(float(hr), 12.0, places=2)
+        self.assertAlmostEqual(float(hr), 76.5, places=2)
 
-        # $14 candidate breaches $48 macro factor cap ($36 + $14 = $50 > $48) -> BLOCKED even when delta-neutral
+        # $80 candidate breaches $112.50 macro factor cap ($36 + $80 = $116 > $112.50) -> BLOCKED even when delta-neutral
         veto_macro = evaluate_pretrade_correlated_scenario_wall(
             harv_paired,
             rb,
             sleeve="BARBELL_DN_SMILE",
             candidate_box=cand_pair,
-            candidate_notional_usd=14.0,
+            candidate_notional_usd=80.0,
             barrier_asset="BTC",
             barrier_direction="UP",
         )
@@ -433,7 +446,7 @@ class TestOverhaulM1RiskAndR0Unblock(unittest.TestCase):
             harv_balanced,
             {**rb, "r1_max_open_risk_usd": 120.0, "b2_max_per_asset_direction_usd": 50.0, "b2_max_same_direction_crypto_usd": 80.0},
             sleeve="B2_BARRIER_NO_LOCK",
-            candidate_notional_usd=18.0,
+            candidate_notional_usd=42.0,
             barrier_asset="SOL",
             barrier_direction="DOWN",
         )

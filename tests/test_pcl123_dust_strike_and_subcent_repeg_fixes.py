@@ -182,6 +182,12 @@ class TestPCL123DustStrikeAndSubcentRepegFixes(unittest.TestCase):
             live_bankroll=160.0,
             total_account_equity=160.0,
             executor=ex_mock,
+            _riskless_boxes_cfg={
+                "single_leg_post_clinch_only_mode": False,
+                "enable_barbell_graduated_live": True,
+                "barbell_graduated_tracks": ["T4C_MIDRANGE_DERIBIT_IV_SKEW"],
+                "graduated_wave1_allowed_barbell_tracks": ["T4C_MIDRANGE_DERIBIT_IV_SKEW"],
+            },
             closed_positions=[],
             active_positions={
                 "GTRN_7580430_1": {
@@ -219,7 +225,8 @@ class TestPCL123DustStrikeAndSubcentRepegFixes(unittest.TestCase):
             _save_state=lambda: None,
         )
         harv_e2e._grad_tourn_open_positions["7580430"] = dict(harv_e2e.active_positions["GTRN_7580430_1"])
-        res = step_v14_graduated_tournament_orchestrator(harv_e2e, now_ts=now_f, signals_override=[sig])
+        _mf_open = lambda m: {"closed": False, "umaResolutionStatus": ""} if str(m) in {"7580430", "7611457", "7561371"} else None
+        res = step_v14_graduated_tournament_orchestrator(harv_e2e, now_ts=now_f, signals_override=[sig], meta_fetcher=_mf_open)
         self.assertFalse(
             any(a.get("action") == "CROSS_DATE_SAME_STRIKE_CAP" for a in (res.get("actions") or [])),
             res,
@@ -244,10 +251,10 @@ class TestPCL123DustStrikeAndSubcentRepegFixes(unittest.TestCase):
             "token_id": "tok_7611457",
             "question": "Will the price of Bitcoin be above $50,000 on December 14?",
             "entry_px": 0.50,
-            "shares": 75.5,
-            "remaining_shares": 75.5,
-            "cost_usd": 37.75,
-            "remaining_cost_basis": 37.75,
+            "shares": 47.5,
+            "remaining_shares": 47.5,
+            "cost_usd": 23.75,
+            "remaining_cost_basis": 23.75,
             "entry_ts": now_f - 500.0,
             "end_ts": now_f + 3600.0 * 72.0,
             "status": "POSITION_CONFIRMED",
@@ -257,9 +264,9 @@ class TestPCL123DustStrikeAndSubcentRepegFixes(unittest.TestCase):
 
         sig2 = {**sig, "signal_id": "sig_7561371_wall_chk", "suggested_notional_usd": 5.0}
         with self.assertLogs(logging.getLogger("GraduatedTournamentLive"), level="INFO") as wall_cm:
-            step_v14_graduated_tournament_orchestrator(harv_e2e, now_ts=now_f + 1.0, signals_override=[sig2])
+            step_v14_graduated_tournament_orchestrator(harv_e2e, now_ts=now_f + 1.0, signals_override=[sig2], meta_fetcher=_mf_open)
         self.assertTrue(
-            any("SCENARIO_WALL_FACTOR_DIRECTION_CAP:CRYPTO_BETA:UP:proj=38.11/cap=38.00" in m for m in wall_cm.output),
+            any("SCENARIO_WALL_CRYPTO_NET_DELTA_CAP:CRYPTO_BETA:UP:net=26.11/cap=25.60" in m for m in wall_cm.output),
             wall_cm.output,
         )
 

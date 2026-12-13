@@ -43,7 +43,11 @@ import sqlite3
 import time
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
-from src.polymarket_research.r0_shadow_tournament_models import R0_TOURNAMENT_TRACK_IDS
+from src.polymarket_research.r0_shadow_tournament_models import (
+    PROMOTED_LIQUID_R0_TRACKS,
+    PROMOTED_LIQUID_R0_TRACK_SET,
+    R0_TOURNAMENT_TRACK_IDS,
+)
 from src.polymarket_research.sleeve_registry import (
     BARBELL_TRACK_TO_LIVE_SLEEVE,
     DIRECTIONAL_SLEEVE_TO_LIVE_SLEEVE,
@@ -524,7 +528,25 @@ BARBELL_LIVE_ELIGIBLE_SPECS: Dict[str, Dict[str, Any]] = {
         "canary_nav_pct": 0.030,
         "scaled_nav_pct": 0.050,
     },
-    # PCL-077 Wave-6 + PCL-091 Wave-7 Pure-R0 Riskless Arbitrage Shadow Expansion (`0` losses required!)
+    "T13A_DELTA_NEUTRAL_RANGE_VS_STRIKE_GAMMA_PAIR": {
+        "min_clusters": 15,
+        "min_pf": 1.35,
+        "min_bss": 0.03,
+        "require_zero_losses": False,
+        "require_lbo_positive": True,
+        "canary_nav_pct": 0.030,
+        "scaled_nav_pct": 0.050,
+    },
+    "DELTA_NEUTRAL_CRYPTO_SMILE_PAIR": {
+        "min_clusters": 10,
+        "min_pf": 1.35,
+        "min_bss": 0.02,
+        "require_zero_losses": False,
+        "require_lbo_positive": False,
+        "canary_nav_pct": 0.030,
+        "scaled_nav_pct": 0.045,
+    },
+    # PCL-077 Wave-6 + PCL-091/095/134/137/139/140 Pure-R0 Riskless Arbitrage Shadow Expansion (R0_01..R0_44; `0` losses required!)
     **{
         _r0_tid: {
             "min_clusters": 15,
@@ -534,12 +556,33 @@ BARBELL_LIVE_ELIGIBLE_SPECS: Dict[str, Dict[str, Any]] = {
             "require_lbo_positive": True,
             "canary_nav_pct": 0.040,
             "scaled_nav_pct": 0.070,
+            **(
+                {"max_station_nav_pct": 0.15}
+                if _r0_tid == "R0_16_WEATHER_DISJOINT_BRACKET_NO_PAIR_BOX"
+                else {}
+            ),
         }
         for _r0_tid in R0_TOURNAMENT_TRACK_IDS
     },
 }
 
 # Directional Alpha auto-graduation thresholds (only positive-PF hold sleeves wired)
+DEFAULT_MIN_CLV_BPS_NON_R0 = 100.0
+PCL157_SHADOW_REPAIR_EPOCH_TS: float = 1797145800.0
+SHADOW_REPAIR_EPOCH_TS_BY_TRACK: Dict[str, float] = {
+    "T2B_SPORTS_SHARP_ANCHOR": PCL157_SHADOW_REPAIR_EPOCH_TS,
+    "T4A_CRYPTO_RANGE_VS_ABOVE_PARITY": PCL157_SHADOW_REPAIR_EPOCH_TS,
+    "T4H_KALSHI_ORACLE_LAG": PCL157_SHADOW_REPAIR_EPOCH_TS,
+    "T6B_TOUCH_BARRIER_SURFACE_AND_TERM_RV": PCL157_SHADOW_REPAIR_EPOCH_TS,
+    "T9K_MULTI_VENUE_CRYPTO_SMILE_CONSENSUS": PCL157_SHADOW_REPAIR_EPOCH_TS,
+    "T10A_PINNACLE_MULTI_SPORT_SHARP_MAKER": PCL157_SHADOW_REPAIR_EPOCH_TS,
+    "T10B_PINNACLE_SOCCER_3WAY_AND_TOTAL_MAKER": PCL157_SHADOW_REPAIR_EPOCH_TS,
+    "T13A_DELTA_NEUTRAL_RANGE_VS_STRIKE_GAMMA_PAIR": PCL157_SHADOW_REPAIR_EPOCH_TS,
+    "R0_23_SOCCER_BTTS_IMPLIES_OVER_15_GOALS_BOX": PCL157_SHADOW_REPAIR_EPOCH_TS,
+    "R0_24_ESPORTS_BO3_BO5_MATCH_VS_HANDICAP_DOMINANCE": PCL157_SHADOW_REPAIR_EPOCH_TS,
+    "R0_25_ESPORTS_INPLAY_POSTMAP1_EXACT_EQUIVALENCE_BOX": PCL157_SHADOW_REPAIR_EPOCH_TS,
+    "R0_34_SOCCER_DOUBLE_CHANCE_AND_CLEAN_SHEET_BOX": PCL157_SHADOW_REPAIR_EPOCH_TS,
+}
 DIRECTIONAL_LIVE_ELIGIBLE_SLEEVES: Tuple[str, ...] = (
     "P3_LIQUIDITY_SHOCK_SNAPBACK__HOLD",
     "P1_SHORT_OVERREACTION_REVERSION__HOLD",
@@ -634,7 +677,10 @@ def evaluate_barbell_tournament_graduation(
     hours_el = round(max(0.0, (now_f - started_ts) / 3600.0), 2) if started_ts > 0 else 0.0
     upd_age = round(max(0.0, now_f - updated_ts), 1) if updated_ts > 0 else None
     stale = bool(upd_age is None or upd_age > 1800.0)
-    tracks_raw = barbell_state.get("tracks") if isinstance(barbell_state.get("tracks"), Mapping) else {}
+    tracks_raw_in = barbell_state.get("tracks") if isinstance(barbell_state.get("tracks"), Mapping) else {}
+    tracks_raw: Dict[str, Any] = dict(tracks_raw_in)
+    if tracks_raw and "DELTA_NEUTRAL_CRYPTO_SMILE_PAIR" not in tracks_raw:
+        tracks_raw["DELTA_NEUTRAL_CRYPTO_SMILE_PAIR"] = {}
 
     out_tracks: Dict[str, Dict[str, Any]] = {}
     ready_tracks: List[str] = []
@@ -642,7 +688,18 @@ def evaluate_barbell_tournament_graduation(
     for tid, tr in tracks_raw.items():
         if not isinstance(tr, Mapping):
             continue
-        closed = [c for c in (tr.get("closed_trades") or []) if isinstance(c, Mapping)]
+        raw_closed_all = [c for c in (tr.get("closed_trades") or []) if isinstance(c, Mapping)]
+        _tr_epoch = float(SHADOW_REPAIR_EPOCH_TS_BY_TRACK.get(tid, 0.0) or 0.0)
+        _use_tr_epoch = bool(_tr_epoch > 0.0 and started_ts > 0.0 and started_ts < _tr_epoch <= updated_ts)
+        _use_clv_epoch = bool(started_ts > 0.0 and started_ts < PCL157_SHADOW_REPAIR_EPOCH_TS <= updated_ts)
+        if _use_tr_epoch:
+            closed = [
+                c for c in raw_closed_all
+                if not (0.0 < (_sf(c.get("opened_ts"), 0.0) or _sf(c.get("closed_ts"), 0.0)) < _tr_epoch)
+            ]
+        else:
+            closed = raw_closed_all
+        archived_pre_repair_n = len(raw_closed_all) - len(closed)
         open_n = len(tr.get("open_positions") or {}) if isinstance(tr.get("open_positions"), Mapping) else 0
         resting_n = len(tr.get("resting_quotes") or {}) if isinstance(tr.get("resting_quotes"), Mapping) else 0
 
@@ -651,6 +708,7 @@ def evaluate_barbell_tournament_graduation(
         wins, losses = 0, 0
         gross_win, gross_loss = 0.0, 0.0
         brier_rows: List[Tuple[float, float, float]] = []
+        clv_vals: List[float] = []
 
         for rec in closed:
             cid = str(rec.get("cluster_id") or rec.get("market_id") or "").strip() or f"T_{len(by_cluster)}"
@@ -685,8 +743,29 @@ def evaluate_barbell_tournament_graduation(
                 gross_loss += abs(pnl)
             if rec.get("outcome") in (0, 1, 0.0, 1.0) and rec.get("p_model") is not None and rec.get("entry_px") is not None:
                 brier_rows.append((_sf(rec["p_model"]), _sf(rec["entry_px"]), _sf(rec["outcome"])))
+            _clv_cand = rec.get("clv_bps")
+            if _use_clv_epoch:
+                _rsn_r = str(rec.get("exit_reason") or "")
+                _ep_r = _sf(rec.get("entry_px"), -1.0)
+                _cl_ts_r = _sf(rec.get("closed_ts"), 0.0)
+                if _clv_cand is None and 0.001 <= _ep_r <= 0.999 and _rsn_r.startswith(("EARLY_RECYCLE_", "TIME_RECYCLE_")):
+                    _ex_r = _sf(rec.get("clv_close_p_side"), _sf(rec.get("exit_px"), -1.0))
+                    if 0.005 <= _ex_r <= 0.995:
+                        _clv_cand = round((_ex_r - _ep_r) * 10000.0, 2)
+                elif (
+                    _clv_cand is not None
+                    and _sf(rec.get("game_start_ts"), 0.0) <= 0.0
+                    and 0.0 < _cl_ts_r < PCL157_SHADOW_REPAIR_EPOCH_TS
+                ):
+                    _clv_cand = rec.get("markout_1h_bps")
+            if _clv_cand is not None and not isinstance(_clv_cand, bool):
+                _cv_f = _sf(_clv_cand, float("nan"))
+                if math.isfinite(_cv_f):
+                    clv_vals.append(_cv_f)
 
         n_trades = len(closed)
+        clv_n = len(clv_vals)
+        avg_clv_bps: Optional[float] = round(sum(clv_vals) / clv_n, 2) if clv_n > 0 else None
         n_clusters = len(by_cluster)
         tot_pnl = round(sum(by_cluster.values()), 4)
         tot_pnl_15x = round(sum(by_cluster_15x.values()), 4)
@@ -701,6 +780,12 @@ def evaluate_barbell_tournament_graduation(
         live_wired = spec is not None and tid in BARBELL_TRACK_TO_LIVE_SLEEVE
         if live_wired and spec is not None:
             req_n = int(spec["min_clusters"])
+            min_clv_req = float(spec.get("min_clv_bps", DEFAULT_MIN_CLV_BPS_NON_R0))
+            _clv_ok = (
+                True
+                if (spec["require_zero_losses"] or clv_n == 0)
+                else (avg_clv_bps is not None and avg_clv_bps >= min_clv_req)
+            )
             checks = {
                 "min_clusters_met": n_clusters >= req_n,
                 "pnl_positive": tot_pnl > 0.0,
@@ -709,6 +794,7 @@ def evaluate_barbell_tournament_graduation(
                 "ci95_lo_positive": True if spec["require_zero_losses"] else (ci95 > 0.0),
                 "bss_ok": True if float(spec["min_bss"]) < 0.0 else (bss >= float(spec["min_bss"])),
                 "leave_best_cluster_out_positive": (lbo_pnl > 0.0) if spec["require_lbo_positive"] else True,
+                "clv_positive_ok": _clv_ok,
             }
             if not checks["min_clusters_met"]:
                 verdict = "COLLECTING"
@@ -752,6 +838,9 @@ def evaluate_barbell_tournament_graduation(
             "ci95_lo_cluster_usd": ci95,
             "leave_best_cluster_out_usd": lbo_pnl,
             "bss": bss,
+            "clv_n": clv_n,
+            "avg_clv_bps": avg_clv_bps,
+            "archived_pre_repair_trades": archived_pre_repair_n,
             "checks": checks,
             "verdict": verdict,
             "promotion_manifest": manifest,

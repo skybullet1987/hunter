@@ -458,7 +458,12 @@ class TestPCL086TPBackoffSlotsAndShadowLeaks(unittest.TestCase):
             "question": "CS2 Match",
             "_override_book": _obk1(0.49, 0.52, now_f),
         }
-        res = step_v14_graduated_tournament_orchestrator(harv, now_ts=now_f, signals_override=[sig_new])
+        res = step_v14_graduated_tournament_orchestrator(
+            harv,
+            now_ts=now_f,
+            signals_override=[sig_new],
+            meta_fetcher=lambda m: {"closed": False, "umaResolutionStatus": ""} if str(m) == "7580430" else None,
+        )
         rem_pos = harv._grad_tourn_open_positions["7580430"]
         self.assertTrue(rem_pos.get("partially_tp_exited"))
         self.assertAlmostEqual(rem_pos.get("shares"), 0.89, places=3)
@@ -498,7 +503,12 @@ class TestPCL086TPBackoffSlotsAndShadowLeaks(unittest.TestCase):
         }
         harv_inc, _ = _mk_harv_086(positions={"7580431": pos_inc})
         harv_inc.executor.order_statuses["TP_INC_1"] = {"status": "LIVE", "size_matched": 11.11}
-        step_v14_graduated_tournament_orchestrator(harv_inc, now_ts=now_f, signals_override=[])
+        step_v14_graduated_tournament_orchestrator(
+            harv_inc,
+            now_ts=now_f,
+            signals_override=[],
+            meta_fetcher=lambda m: {"closed": False, "umaResolutionStatus": ""} if str(m) == "7580431" else None,
+        )
         self.assertTrue(harv_inc._grad_tourn_open_positions["7580431"].get("partially_tp_exited"))
         self.assertTrue(_is_locked_near_par_settlement_receivable(harv_inc._grad_tourn_open_positions["7580431"]))
 

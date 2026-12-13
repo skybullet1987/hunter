@@ -375,39 +375,46 @@ class TestPCL062Track1PureR0FunnelLeaks(unittest.TestCase):
         leg_a = {"market_id": "M1", "token_id": "T1", "fee_rate": 0.0, "fee_exponent": 1.0, "strike": 100.0}
         leg_b = {"market_id": "M2", "token_id": "T2", "fee_rate": 0.0, "fee_exponent": 1.0, "strike": 110.0}
         bk_a = {"bids": [{"price": "0.44", "size": "80"}], "asks": [{"price": "0.48", "size": "80"}]}
-        # 20 shares on hedge leg -> floor(20/3)=6 >= 5 shares -> MUST emit!
-        bk_b_20 = {"bids": [{"price": "0.51", "size": "40"}], "asks": [{"price": "0.53", "size": "20"}]}
-        ok_20 = d.post_xm_passive_maker_anchor(
-            sleeve_source="CAL1_DEADLINE_SURVIVAL_AND_SCALAR_LADDER_BOX",
-            asset="BTC",
-            dedupe_key="XM_TEST_20",
-            leg_a=leg_a,
-            leg_b=leg_b,
-            bk_a=bk_a,
-            bk_b=bk_b_20,
-            close_ts=now_ts + 7200.0,
-            title="CAL1 Test 20sh",
-            now_ts=now_ts,
-        )
-        self.assertTrue(ok_20)
-        self.assertEqual(len(emitted), 1)
+        # 20 shares on hedge leg -> floor(20/3)=6 >= 5 shares -> MUST emit when xm_passive_maker_canary is enabled!
+        from unittest import mock
+        from src.polymarket_research.holistic_strategy_governance import GLOBAL_GOVERNANCE_MANAGER
 
-        # 12 shares on both legs -> floor(12/3)=4 < 5 shares -> MUST reject!
-        bk_a_12 = {"bids": [{"price": "0.44", "size": "80"}], "asks": [{"price": "0.48", "size": "12"}]}
-        bk_b_12 = {"bids": [{"price": "0.51", "size": "40"}], "asks": [{"price": "0.53", "size": "12"}]}
-        ok_12 = d.post_xm_passive_maker_anchor(
-            sleeve_source="CAL1_DEADLINE_SURVIVAL_AND_SCALAR_LADDER_BOX",
-            asset="BTC",
-            dedupe_key="XM_TEST_12",
-            leg_a=leg_a,
-            leg_b=leg_b,
-            bk_a=bk_a_12,
-            bk_b=bk_b_12,
-            close_ts=now_ts + 7200.0,
-            title="CAL1 Test 12sh",
-            now_ts=now_ts,
-        )
-        self.assertFalse(ok_12)
+        bk_b_20 = {"bids": [{"price": "0.51", "size": "40"}], "asks": [{"price": "0.53", "size": "20"}]}
+        with mock.patch.dict(
+            GLOBAL_GOVERNANCE_MANAGER.snapshot.setdefault("riskless_boxes", {}),
+            {"enable_xm_passive_maker_canary": True, "single_leg_post_clinch_only_mode": False},
+        ):
+            ok_20 = d.post_xm_passive_maker_anchor(
+                sleeve_source="CAL1_DEADLINE_SURVIVAL_AND_SCALAR_LADDER_BOX",
+                asset="BTC",
+                dedupe_key="XM_TEST_20",
+                leg_a=leg_a,
+                leg_b=leg_b,
+                bk_a=bk_a,
+                bk_b=bk_b_20,
+                close_ts=now_ts + 7200.0,
+                title="CAL1 Test 20sh",
+                now_ts=now_ts,
+            )
+            self.assertTrue(ok_20)
+            self.assertEqual(len(emitted), 1)
+
+            # 12 shares on both legs -> floor(12/3)=4 < 5 shares -> MUST reject!
+            bk_a_12 = {"bids": [{"price": "0.44", "size": "80"}], "asks": [{"price": "0.48", "size": "12"}]}
+            bk_b_12 = {"bids": [{"price": "0.51", "size": "40"}], "asks": [{"price": "0.53", "size": "12"}]}
+            ok_12 = d.post_xm_passive_maker_anchor(
+                sleeve_source="CAL1_DEADLINE_SURVIVAL_AND_SCALAR_LADDER_BOX",
+                asset="BTC",
+                dedupe_key="XM_TEST_12",
+                leg_a=leg_a,
+                leg_b=leg_b,
+                bk_a=bk_a_12,
+                bk_b=bk_b_12,
+                close_ts=now_ts + 7200.0,
+                title="CAL1 Test 12sh",
+                now_ts=now_ts,
+            )
+            self.assertFalse(ok_12)
 
 
 class TestPCL062Track2Phase2AndNavScaling(unittest.TestCase):
@@ -422,14 +429,15 @@ class TestPCL062Track2Phase2AndNavScaling(unittest.TestCase):
         self.assertAlmostEqual(rb["r1_max_open_risk_usd"], 60.0, places=2)
         self.assertAlmostEqual(rb["b2_max_per_asset_direction_usd"], 12.0, places=2)
         self.assertAlmostEqual(rb["b2_max_same_direction_crypto_usd"], 24.0, places=2)
-        self.assertEqual(rb["xm_passive_maker_max_concurrent_slots"], 4)
+        self.assertEqual(rb["xm_passive_maker_max_concurrent_slots"], 8)
         self.assertEqual(rb["sp2_max_concurrent_intents_per_event"], 3)
         # Paused bleeders remain strictly OFF
         self.assertFalse(rb["enable_v8_lp_2a_cover_floor_complete_set"])
         self.assertFalse(rb["v8_lp_2a_allow_managed_loss_quoter"])
         self.assertFalse(rb["enable_s2_twap_lock_live"])
         self.assertFalse(rb["enable_domain_b_rebate_maker_live"])
-        self.assertIn("D1_SAME_ORACLE_DOMINANCE_BOX", rb["paused_riskless_sleeves"])
+        self.assertNotIn("D1_SAME_ORACLE_DOMINANCE_BOX", rb["paused_riskless_sleeves"])
+        self.assertTrue(bool(rb["d1_reject_sequential_fok_live"]))
         # Zero-Trust PermissionGate passes cleanly
         ok, viols = PermissionGate().inspect_config_envelope(DEFAULT_HOLISTIC_CONFIG, raw)
         self.assertTrue(ok, f"PermissionGate rejected live config: {viols}")
@@ -462,12 +470,13 @@ class TestPCL062Track2Phase2AndNavScaling(unittest.TestCase):
         rb_live = json.loads((REPO_ROOT / "config" / "polymarket_strategy_and_risk.json").read_text(encoding="utf-8"))[
             "riskless_boxes"
         ]
-        # Verify live config carries Owner-authorized PCL-122/127 Scenario Wall ($38.00 / 25% factor-dir, $500.00 / 85% total non-R0, $80.00 macro factor)
-        self.assertAlmostEqual(rb_live["non_r0_max_per_factor_direction_usd"], 38.0, places=2)
-        self.assertAlmostEqual(rb_live["non_r0_max_per_factor_direction_nav_pct"], 0.250, places=4)
+        # Verify live config carries PCL-157 NAV-proportional Scenario Wall ($200.00 / 16% factor-dir, $500.00 / 45% total & macro non-R0)
+        self.assertAlmostEqual(rb_live["non_r0_max_per_factor_direction_usd"], 200.0, places=2)
+        self.assertAlmostEqual(rb_live["non_r0_max_per_factor_direction_nav_pct"], 0.160, places=4)
         self.assertAlmostEqual(rb_live["non_r0_max_total_open_exposure_usd"], 500.0, places=2)
-        self.assertAlmostEqual(rb_live["non_r0_max_total_open_exposure_nav_pct"], 0.850, places=4)
-        self.assertAlmostEqual(rb_live["non_r0_max_per_macro_factor_usd"], 80.0, places=2)
+        self.assertAlmostEqual(rb_live["non_r0_max_total_open_exposure_nav_pct"], 0.450, places=4)
+        self.assertAlmostEqual(rb_live["non_r0_max_per_macro_factor_usd"], 500.0, places=2)
+        self.assertAlmostEqual(rb_live["non_r0_max_per_macro_factor_nav_pct"], 0.450, places=4)
 
         # Isolate Phase-2 $45/$24 B2 fallback assertions with non_r0_max_* = 0.0 overrides
         rb = dict(rb_live)
@@ -491,13 +500,13 @@ class TestPCL062Track2Phase2AndNavScaling(unittest.TestCase):
             },
             pending_entry_intents={},
         )
-        # With live PCL-111 Scenario Wall ($24/14% factor-dir, $48 macro, $500/84% total),
-        # $12 SOL DOWN + $27 XRP DOWN = $39 > $38 blocks CRYPTO_BETA:DOWN under PCL-122!
+        # With live PCL-157 NAV-proportional Scenario Wall (16% = $33.92 net-delta/factor-dir, 45% = $95.40 macro/total @ $212 NAV),
+        # $12 UP + $50 XRP UP - $24 DOWN = $38.00 net UP > $33.92 blocks CRYPTO_BETA:UP!
         reason_sw_live = evaluate_r1_and_faml_daily_loss_breaker(
             harv,
-            {**rb_live, "r1_max_open_risk_usd": 120.0, "b2_max_per_asset_direction_usd": 50.0, "b2_max_same_direction_crypto_usd": 80.0},
+            {**rb_live, "r1_max_open_risk_usd": 120.0, "b2_max_per_asset_direction_usd": 60.0, "b2_max_same_direction_crypto_usd": 90.0},
             sleeve="B2_BARRIER_NO_LOCK",
-            candidate_notional_usd=27.0,
+            candidate_notional_usd=50.0,
             barrier_asset="XRP",
             barrier_direction="DOWN",
         )
@@ -660,7 +669,7 @@ class TestPCL062Track3SP2AndTradFiB2(unittest.TestCase):
             closed_positions_history=[],
             active_positions={
                 **harv.active_positions,
-                "e1": {"sleeve": "B2_BARRIER_NO_LOCK", "asset": "AAPL", "title": "Will AAPL hit $300 (HIGH)?", "notional_usd": 20.0},
+                "e1": {"sleeve": "B2_BARRIER_NO_LOCK", "asset": "AAPL", "title": "Will AAPL hit $300 (HIGH)?", "notional_usd": 12.0},
             },
             pending_entry_intents={},
         )
@@ -669,7 +678,7 @@ class TestPCL062Track3SP2AndTradFiB2(unittest.TestCase):
             harv_eq,
             _rb_eq_sw,
             sleeve="B2_BARRIER_NO_LOCK",
-            candidate_notional_usd=19.0,  # PCL-122: $20 AAPL + $19 NVDA = $39 > $38 EQUITY_BETA cap
+            candidate_notional_usd=23.0,  # PCL-157: $12 AAPL + $23 NVDA = $35 > $33.92 (16% of $212 NAV) EQUITY_BETA cap
             barrier_asset="NVDA",
             barrier_direction="UP",
         )
@@ -680,7 +689,7 @@ class TestPCL062Track3SP2AndTradFiB2(unittest.TestCase):
                 harv_eq,
                 _rb_eq_sw,
                 sleeve="B2_BARRIER_NO_LOCK",
-                candidate_notional_usd=17.0,  # PCL-122: $20 AAPL + $17 NVDA = $37 <= $38 cap
+                candidate_notional_usd=21.0,  # PCL-157: $12 AAPL + $21 NVDA = $33 <= $33.92 cap
                 barrier_asset="NVDA",
                 barrier_direction="UP",
             )

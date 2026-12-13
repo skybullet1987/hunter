@@ -1082,6 +1082,64 @@ def compute_v2_haircut_asymmetry_savings_per_share(
     return round((f * f) / (p - f), 8)
 
 
+def is_ctf_v1_onchain_split_eligible(
+    *,
+    condition_id: str = "",
+    neg_risk: bool = False,
+    order_version: Optional[int] = None,
+    market_version: str = "",
+    position_ids: Optional[Sequence[Any]] = None,
+    ctf_v1_split_verified: Optional[bool] = None,
+    require_verified_for_zero_ask: bool = False,
+) -> Tuple[bool, str]:
+    """
+    Verifies whether a binary market condition is eligible for live on-chain Gnosis CTF V1
+    `splitPosition` when `pre_split_held=False`.
+    Fails closed on NegRisk conditions, Exchange V3 / Protocol V2 markets (`order_version >= 3`,
+    `version == "v2"`, bit-packed `positionIds`, or right-zero-padded 20-byte V2 `0x01...0000`
+    condition IDs such as `mkt=7721058`), and unverified conditions when `direct` ask is `None`.
+    """
+    if ctf_v1_split_verified is False:
+        return False, "CTF_V1_SPLIT_EXPLICITLY_DISABLED"
+    if bool(neg_risk):
+        return False, "NEGRISK_CONDITION_NOT_CTF_V1_SPLIT"
+    if order_version is not None and not isinstance(order_version, bool):
+        try:
+            if int(order_version) >= 3:
+                return False, "EXCHANGE_V3_PROTOCOL_V2_SPLIT_UNSUPPORTED"
+        except (TypeError, ValueError):
+            return False, "INVALID_ORDER_VERSION_FOR_SPLIT"
+    ver_l = str(market_version or "").strip().lower()
+    if ver_l in {"v2", "3", "v3", "exchange_v3", "protocol_v2", "v2_position"}:
+        return False, "PROTOCOL_V2_MARKET_SPLIT_UNSUPPORTED"
+    if position_ids is not None:
+        if isinstance(position_ids, (list, tuple, set)) and len(position_ids) > 0:
+            return False, "PROTOCOL_V2_POSITION_IDS_SPLIT_UNSUPPORTED"
+        if isinstance(position_ids, str) and position_ids.strip() not in {"", "[]", "null", "None", "none"}:
+            return False, "PROTOCOL_V2_POSITION_IDS_SPLIT_UNSUPPORTED"
+    cid_s = str(condition_id or "").strip().lower()
+    cid_hex = cid_s[2:] if cid_s.startswith("0x") else cid_s
+    is_valid_32b_hex = bool(
+        cid_s.startswith("0x")
+        and len(cid_hex) == 64
+        and all(ch in "0123456789abcdef" for ch in cid_hex)
+        and cid_hex != ("0" * 64)
+    )
+    if is_valid_32b_hex and cid_hex[:8] != "00000000" and cid_hex.endswith("0" * 24):
+        return False, "V2_PACKED_CONDITION_ID_SPLIT_UNSUPPORTED"
+    if require_verified_for_zero_ask:
+        if not cid_s or not is_valid_32b_hex:
+            return False, "UNVERIFIED_CONDITION_ID_FOR_ZERO_ASK_SPLIT"
+        has_explicit_v1 = bool(
+            ctf_v1_split_verified is True
+            or (order_version is not None and not isinstance(order_version, bool) and int(order_version) == 2)
+            or ver_l in {"v1", "2", "ctf"}
+        )
+        if not has_explicit_v1:
+            return False, "UNVERIFIED_CTF_V1_ZERO_ASK_SPLIT_BLOCKED"
+    return True, "OK"
+
+
 def evaluate_binary_synth_acquisition_route(
     *,
     market_id: str,
@@ -1092,6 +1150,10 @@ def evaluate_binary_synth_acquisition_route(
     shares: float = 10.0,
     uma_status: str = "",
     relayer_split_gas_usd: float = 0.0,
+    pre_split_held: bool = True,
+    ctf_v1_split_eligible: bool = True,
+    min_opp_bid_depth_mult: float = 1.0,
+    max_synth_unit_cost: Optional[float] = None,
 ) -> SynthBinaryRouteQuote:
     """
     Compares acquiring `shares` net integer shares of `target_side` via:
@@ -1131,11 +1193,43 @@ def evaluate_binary_synth_acquisition_route(
 
     syn_unit: Optional[float] = None
     o_worst: Optional[float] = None
-    if opp_walk is not None:
+    synth_allowed = bool(pre_split_held or ctf_v1_split_eligible)
+    if opp_walk is not None and synth_allowed:
         tot_syn_cost = (1.0 * q) - opp_walk[0] + max(0.0, float(relayer_split_gas_usd))
         if tot_syn_cost > 0.0:
-            syn_unit = round(tot_syn_cost / q, 6)
-            o_worst = opp_walk[2]
+            cand_syn_unit = round(tot_syn_cost / q, 6)
+            cand_o_worst = opp_walk[2]
+            depth_ok = True
+            if not pre_split_held and float(min_opp_bid_depth_mult) > 1.0 + 1e-9:
+                fr_s = fee_spec.rate if fee_spec.fees_enabled else 0.0
+                fe_s = fee_spec.exponent
+                unit_cap_s = (
+                    float(max_synth_unit_cost)
+                    if (max_synth_unit_cost is not None and math.isfinite(float(max_synth_unit_cost)))
+                    else (
+                        1.0
+                        - compute_net_sell_proceeds_per_share(
+                            max(0.01, float(cand_o_worst or 0.01)),
+                            fee_rate=fr_s,
+                            fee_exponent=fe_s,
+                        )[0]
+                        + 1e-6
+                    )
+                )
+                qual_opp_sh = sum(
+                    float(sz_b)
+                    for px_b, sz_b in opp_book.bids
+                    if (1.0 - compute_net_sell_proceeds_per_share(px_b, fee_rate=fr_s, fee_exponent=fe_s)[0])
+                    <= unit_cap_s + 1e-9
+                )
+                if qual_opp_sh + 1e-6 < float(min_opp_bid_depth_mult) * q:
+                    depth_ok = False
+            if max_synth_unit_cost is not None and math.isfinite(float(max_synth_unit_cost)):
+                if cand_syn_unit > float(max_synth_unit_cost) + 1e-9:
+                    depth_ok = False
+            if depth_ok:
+                syn_unit = cand_syn_unit
+                o_worst = cand_o_worst
 
     if dir_unit is None and syn_unit is None:
         return SynthBinaryRouteQuote(
@@ -1249,6 +1343,12 @@ def upgrade_two_leg_box_with_synth_routing(
     existing_event_exposure_usd: float = 0.0,
     uma_statuses: Sequence[str] = (),
     same_correlated_event: bool = False,
+    leg_a_pre_split_held: bool = True,
+    leg_b_pre_split_held: bool = True,
+    leg_a_ctf_v1_split_eligible: bool = True,
+    leg_b_ctf_v1_split_eligible: bool = True,
+    min_unsplit_opp_depth_mult: float = 1.0,
+    max_box_unit_cost: Optional[float] = None,
 ) -> UpgradedBoxRoutePlan:
     """
     Evaluates all 4 `(DIRECT_ASK | SYNTH_SPLIT_SELL)^2` execution paths for a 2-leg structural
@@ -1274,6 +1374,9 @@ def upgrade_two_leg_box_with_synth_routing(
         opp_book=leg_a_opp_book,
         fee_spec=leg_a_fee,
         shares=q,
+        pre_split_held=bool(leg_a_pre_split_held),
+        ctf_v1_split_eligible=bool(leg_a_ctf_v1_split_eligible),
+        min_opp_bid_depth_mult=(1.0 if leg_a_pre_split_held else max(1.0, float(min_unsplit_opp_depth_mult))),
     )
     qb = evaluate_binary_synth_acquisition_route(
         market_id=leg_b_market_id,
@@ -1282,6 +1385,9 @@ def upgrade_two_leg_box_with_synth_routing(
         opp_book=leg_b_opp_book,
         fee_spec=leg_b_fee,
         shares=q,
+        pre_split_held=bool(leg_b_pre_split_held),
+        ctf_v1_split_eligible=bool(leg_b_ctf_v1_split_eligible),
+        min_opp_bid_depth_mult=(1.0 if leg_b_pre_split_held else max(1.0, float(min_unsplit_opp_depth_mult))),
     )
 
     if not ok_s or qa.recommended_route == "UNFILLABLE" or qb.recommended_route == "UNFILLABLE":
@@ -1322,7 +1428,9 @@ def upgrade_two_leg_box_with_synth_routing(
 
     tot_cost_usd = routed_box * q
     block_r = ""
-    if routed_net < min_net_edge_per_share - 1e-9:
+    if max_box_unit_cost is not None and math.isfinite(float(max_box_unit_cost)) and routed_box > float(max_box_unit_cost) + 1e-9:
+        block_r = f"EXCEEDS_MAX_BOX_UNIT_COST:{routed_box:.6f}>{float(max_box_unit_cost):.6f}"
+    elif routed_net < min_net_edge_per_share - 1e-9:
         block_r = f"BELOW_MIN_NET_EDGE:{routed_net:.5f}<{min_net_edge_per_share:.5f}"
     elif tot_cost_usd > cap_usd + 1e-6:
         _cap_lbl = "EXCEEDS_15PCT_RECONCILED_NAV_EVENT_CAP" if same_correlated_event else "EXCEEDS_25PCT_RECONCILED_NAV_BOX_CAP"

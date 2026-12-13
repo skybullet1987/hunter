@@ -581,27 +581,36 @@ class TestR1R2GraduatedBridgeAndScenarioWall(unittest.TestCase):
             "R0_43_CROSS_STRUCTURE_STANDALONE_NEGRISK_PARITY_BOX",
             "R0_44_HEDGED_LP_REWARD_COMPLETE_SET_SHIELD",
         }
-        expected_deferred_6 = {
+        expected_v11_tracks = [
+            "T4C_MIDRANGE_DERIBIT_IV_SKEW",
+            "T2C_DERIBIT_IV_AND_MACRO_LADDERS",
+            "T5G_BARRIER_VS_EXPIRY_REFLECTION_RV",
+        ]
+        expected_deferred_8 = {
+            "T4B_STRIKE_LADDER_CONVEXITY_RV",
+            "T8D_TENNIS_HANDICAP_BO5_AND_POSTSET1_TREE_RV",
             "T2E_EQUITY_COMMODITY_IV_NO",
             "T9J_EQUITY_COMMODITY_MIDRANGE_SKEW_RV",
             "T4G_ESPORTS_BO3_MATH_RV",
             "T5B_KALSHI_MACRO_AND_MAKER_ORACLE",
             "T5H_ESPORTS_POSTMAP1_AND_COMBAT_TREES",
             "T2B_SPORTS_SHARP_ANCHOR",
+            "T4I_CLOSING_HOUR_DRIFT",
         }
+        self.assertFalse(rb["single_leg_post_clinch_only_mode"])
         self.assertTrue(rb["enable_barbell_graduated_live"])
-        self.assertEqual(set(rb["barbell_graduated_tracks"]), expected_active_24)
-        self.assertEqual(set(rb["graduated_wave1_allowed_barbell_tracks"]), expected_active_24)
-        self.assertIn("T4B_STRIKE_LADDER_CONVEXITY_RV", rb["barbell_graduated_tracks"])
-        self.assertAlmostEqual(float((rb.get("barbell_track_nav_pct_overrides") or {})["T4B_STRIKE_LADDER_CONVEXITY_RV"]), 0.03, places=4)
+        self.assertEqual(rb["barbell_graduated_tracks"], expected_v11_tracks)
+        self.assertEqual(rb["graduated_wave1_allowed_barbell_tracks"], expected_v11_tracks)
+        self.assertNotIn("T4B_STRIKE_LADDER_CONVEXITY_RV", rb.get("barbell_track_nav_pct_overrides") or {})
         self.assertTrue(rb["barbell_t4b_maker_only_live"])
-        self.assertEqual(set(rb["wave2_deferred_barbell_tracks"]), expected_deferred_6)
+        self.assertTrue(rb["barbell_enforce_maker_only_bucket2"])
+        self.assertEqual(set(rb["wave2_deferred_barbell_tracks"]), expected_deferred_8)
         self.assertTrue(rb["enable_graduated_early_tp_recycling"])
         self.assertAlmostEqual(rb["barbell_max_open_nav_pct"], 0.45, places=3)
-        self.assertEqual(rb["barbell_max_open_slots"], 20)  # PCL-120/121
-        self.assertEqual(rb["barbell_max_resting_quotes"], 16)  # PCL-120/121
-        self.assertAlmostEqual(rb["non_r0_max_per_factor_direction_usd"], 16.0, places=2)
-        self.assertAlmostEqual(rb["non_r0_max_per_macro_factor_usd"], 48.0, places=2)
+        self.assertEqual(rb["barbell_max_open_slots"], 12)  # PCL-153
+        self.assertEqual(rb["barbell_max_resting_quotes"], 10)  # PCL-153
+        self.assertAlmostEqual(rb["non_r0_max_per_factor_direction_usd"], 200.0, places=2)  # PCL-157
+        self.assertAlmostEqual(rb["non_r0_max_per_macro_factor_usd"], 500.0, places=2)  # PCL-157
         self.assertAlmostEqual(rb["barbell_crypto_convex_max_tte_days"], 1.5, places=2)
         self.assertAlmostEqual(rb["barbell_t5_max_tte_days"], 2.0, places=2)  # PCL-127 (was 7.5)
         self.assertAlmostEqual(rb["barbell_t2c_max_tte_days"], 2.0, places=2)  # PCL-127 (was default 14.0)
@@ -648,6 +657,7 @@ class TestR1R2GraduatedBridgeAndScenarioWall(unittest.TestCase):
             for d in (lab_dir, prod_dir, bb_dir, da_dir):
                 d.mkdir(parents=True)
             wave_cfg = copy.deepcopy(disk_cfg)
+            wave_cfg["riskless_boxes"]["single_leg_post_clinch_only_mode"] = False
             wave_cfg["riskless_boxes"]["enable_barbell_graduated_live"] = False
             wave_cfg["riskless_boxes"]["barbell_graduated_tracks"] = []
             wave_cfg["riskless_boxes"]["graduated_wave1_allowed_barbell_tracks"] = [

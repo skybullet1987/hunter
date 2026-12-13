@@ -3385,7 +3385,14 @@ def execute_delta_neutral_pair_signal(
     if _dn_tte_d > min(14.5, _dn_max_tte_d) + 1e-9:
         return False, 0.0, None
 
-    dn_cap_usd = max(2.0, _sf(v8_cfg.get("barbell_net_delta_crypto_cap_usd"), 16.0))
+    _dn_u_raw = max(0.0, _sf(v8_cfg.get("barbell_net_delta_crypto_cap_usd"), 16.0))
+    _dn_p_raw = max(0.0, _sf(v8_cfg.get("barbell_net_delta_crypto_cap_nav_pct"), 0.0))
+    if _dn_u_raw > 0.0 and _dn_p_raw > 0.0 and nav_f > 0.0:
+        dn_cap_usd = max(2.0, min(_dn_u_raw, round(nav_f * _dn_p_raw, 2)))
+    elif _dn_p_raw > 0.0 and nav_f > 0.0:
+        dn_cap_usd = max(2.0, round(nav_f * _dn_p_raw, 2))
+    else:
+        dn_cap_usd = max(2.0, _dn_u_raw if _dn_u_raw > 0.0 else 16.0)
     dn_used = 0.0
     for _op in list(positions.values()) + list(quotes.values()):
         if not isinstance(_op, Mapping):
@@ -6034,6 +6041,152 @@ def _check_phase3_oracle_disagree_veto(
     return True
 
 
+def _is_barbell_hwm_ratchet_blocked(harvester: Any) -> bool:
+    """
+    PCL-157: Blocks upward Bucket-2 HWM ratcheting during transient pre-redemption / collateral-overlap
+    races, active accounting safeguard checks, or global/risk halts so temporary double-counted cash +
+    unpopped `POSITION_CONFIRMED` inventory never inflates `_barbell_v11_hwm_usd`.
+    """
+    if harvester is None:
+        return False
+    for flag_k in (
+        "risk_halt",
+        "global_halt",
+        "accounting_safeguard_active",
+        "_pending_collateral_refresh",
+        "_safeguard_fast_resync_inflight",
+    ):
+        if bool(getattr(harvester, flag_k, False)):
+            return True
+    overlap_fn = getattr(harvester, "_has_unsettled_collateral_overlap", None)
+    if callable(overlap_fn):
+        try:
+            if bool(overlap_fn()):
+                return True
+        except Exception:
+            pass
+    sf_active_fn = getattr(harvester, "_has_active_accounting_safeguard_file", None)
+    if callable(sf_active_fn):
+        try:
+            if bool(sf_active_fn()):
+                return True
+        except Exception:
+            pass
+    sf_path_fn = getattr(harvester, "_accounting_safeguard_file_path", None)
+    if callable(sf_path_fn):
+        try:
+            sf_p = sf_path_fn()
+            if sf_p and Path(sf_p).exists():
+                return True
+        except Exception:
+            pass
+    return False
+
+
+def evaluate_barbell_hwm_drawdown_governor(
+    harvester: Any,
+    nav_usd: float,
+    v8_cfg: Mapping[str, Any],
+    *,
+    now_ts: Optional[float] = None,
+) -> Tuple[float, bool, float, float]:
+    """
+    DOMINUS v11.0 (`PCL-153` / `PCL-157` / `POL-30` / `D-020`) — Rolling HWM Drawdown Governor for Bucket 2.
+
+    Returns `(kelly_scale, pause_new_entries, drawdown_pct, hwm_usd)`.
+    - Disabled (`(1.0, False, 0.0, nav_usd)`) when both `barbell_hwm_throttle_dd_pct` and
+      `barbell_hwm_pause_dd_pct` are `<= 0.0`.
+    - Tracks persistent `harvester._barbell_v11_hwm_usd` anchored on `barbell_hwm_reset_ts` so
+      historical pre-v11.0 equity peaks never false-trigger on launch.
+    - `PCL-157` Pre-Redemption Spike Guard: suppresses upward HWM ratchets while unsettled collateral
+      overlap / `ACCOUNTING_SAFEGUARD_ACTIVE` / pending collateral refresh is active, and in live
+      authenticated mode with open positions requires `> $0.50` (`> 50 bps`) step jumps to persist for
+      `barbell_hwm_ratchet_confirm_sec` (`90s`, spanning a full `60s` `PAAAccountant` RPC check) before
+      ratifying the sustained floor as the new HWM.
+    - Drawdown `>= throttle_dd_pct` (`10%`): halves Bucket-2 Kelly (`kelly_scale = 0.5`).
+    - Drawdown `>= pause_dd_pct` (`20%`): pauses new Bucket-2 entries (`pause_new_entries = True`)
+      while preserving Phase 1 exits and Bucket 1 (`R0`) execution.
+    """
+    throttle_dd = max(0.0, _sf(v8_cfg.get("barbell_hwm_throttle_dd_pct"), 0.0))
+    pause_dd = max(0.0, _sf(v8_cfg.get("barbell_hwm_pause_dd_pct"), 0.0))
+    nav_f = max(0.0, float(nav_usd or 0.0))
+    if (throttle_dd <= 0.0 and pause_dd <= 0.0) or nav_f <= 0.0:
+        return 1.0, False, 0.0, nav_f
+
+    cfg_reset_ts = max(0.0, _sf(v8_cfg.get("barbell_hwm_reset_ts"), 0.0))
+    prev_reset_ts = max(0.0, _sf(getattr(harvester, "_barbell_v11_hwm_reset_ts", 0.0), 0.0))
+    prev_hwm = max(0.0, _sf(getattr(harvester, "_barbell_v11_hwm_usd", 0.0), 0.0))
+    if prev_hwm <= 0.0 or (cfg_reset_ts > 0.0 and abs(cfg_reset_ts - prev_reset_ts) > 1.0):
+        hwm_usd = nav_f
+        try:
+            harvester._barbell_v11_hwm_candidate = None
+        except Exception:
+            pass
+    elif _is_barbell_hwm_ratchet_blocked(harvester):
+        hwm_usd = prev_hwm
+        try:
+            harvester._barbell_v11_hwm_candidate = None
+        except Exception:
+            pass
+    elif nav_f > prev_hwm:
+        _is_live_mode = not bool(getattr(harvester, "dry_run", True))
+        _has_open_pos = bool(getattr(harvester, "active_positions", None)) or bool(
+            getattr(harvester, "_grad_tourn_open_positions", None)
+        )
+        _confirm_sec = max(0.0, _sf(v8_cfg.get("barbell_hwm_ratchet_confirm_sec"), 90.0))
+        _jump_thresh = max(0.50, 0.005 * prev_hwm)
+        if _is_live_mode and _has_open_pos and _confirm_sec > 0.0 and (nav_f - prev_hwm) > _jump_thresh:
+            _now_c = float(time.time() if now_ts is None else now_ts)
+            _cand = getattr(harvester, "_barbell_v11_hwm_candidate", None)
+            if not (isinstance(_cand, tuple) and len(_cand) == 2):
+                hwm_usd = prev_hwm
+                try:
+                    harvester._barbell_v11_hwm_candidate = (nav_f, _now_c)
+                except Exception:
+                    pass
+            else:
+                _c_min_nav = min(float(_cand[0]), nav_f)
+                _c_since = float(_cand[1])
+                if (_now_c - _c_since) >= (_confirm_sec - 1e-9):
+                    hwm_usd = max(prev_hwm, _c_min_nav)
+                    try:
+                        if (nav_f - hwm_usd) > _jump_thresh:
+                            harvester._barbell_v11_hwm_candidate = (nav_f, _now_c)
+                        else:
+                            harvester._barbell_v11_hwm_candidate = None
+                    except Exception:
+                        pass
+                else:
+                    hwm_usd = prev_hwm
+                    try:
+                        harvester._barbell_v11_hwm_candidate = (_c_min_nav, _c_since)
+                    except Exception:
+                        pass
+        else:
+            hwm_usd = nav_f
+            try:
+                harvester._barbell_v11_hwm_candidate = None
+            except Exception:
+                pass
+    else:
+        hwm_usd = prev_hwm
+        try:
+            harvester._barbell_v11_hwm_candidate = None
+        except Exception:
+            pass
+    try:
+        harvester._barbell_v11_hwm_usd = round(hwm_usd, 4)
+        harvester._barbell_v11_hwm_reset_ts = cfg_reset_ts
+    except Exception:
+        pass
+    dd_pct = max(0.0, (hwm_usd - nav_f) / hwm_usd) if hwm_usd > 0.0 else 0.0
+    if pause_dd > 0.0 and dd_pct >= (pause_dd - 1e-9):
+        return 0.0, True, round(dd_pct, 6), round(hwm_usd, 4)
+    if throttle_dd > 0.0 and dd_pct >= (throttle_dd - 1e-9):
+        return 0.5, False, round(dd_pct, 6), round(hwm_usd, 4)
+    return 1.0, False, round(dd_pct, 6), round(hwm_usd, 4)
+
+
 def step_v14_graduated_tournament_orchestrator(
     harvester: Any,
     *,
@@ -6076,19 +6229,41 @@ def step_v14_graduated_tournament_orchestrator(
 
     now_f = float(time.time() if now_ts is None else now_ts)
     v8_cfg = get_v8_riskless_boxes_config(harvester)
-    bb_enabled = bool(v8_cfg.get("enable_barbell_graduated_live", False))
-    dir_enabled = bool(v8_cfg.get("enable_directional_graduated_live", False))
-    s2_presplit_enabled = bool(v8_cfg.get("enable_s2_negrisk_presplit_yes_live", False))
-    bb_tracks = {str(x).strip() for x in (v8_cfg.get("barbell_graduated_tracks") or ()) if str(x).strip()}
-    dir_sleeves = {str(x).strip() for x in (v8_cfg.get("directional_graduated_sleeves") or ()) if str(x).strip()}
+    post_clinch_only = bool(v8_cfg.get("single_leg_post_clinch_only_mode", False))
+    bb_enabled = False if post_clinch_only else bool(v8_cfg.get("enable_barbell_graduated_live", False))
+    dir_enabled = False if post_clinch_only else bool(v8_cfg.get("enable_directional_graduated_live", False))
+    s2_presplit_enabled = False if post_clinch_only else bool(v8_cfg.get("enable_s2_negrisk_presplit_yes_live", False))
+    bb_tracks = (
+        set()
+        if post_clinch_only
+        else {str(x).strip() for x in (v8_cfg.get("barbell_graduated_tracks") or ()) if str(x).strip()}
+    )
+    dir_sleeves = (
+        set()
+        if post_clinch_only
+        else {str(x).strip() for x in (v8_cfg.get("directional_graduated_sleeves") or ()) if str(x).strip()}
+    )
+    _harv_rb_ov_top = getattr(harvester, "_riskless_boxes_cfg", None)
+    _is_dry_custom_rb = isinstance(_harv_rb_ov_top, Mapping)
+    _dry_explicit_bb_tracks = bool(_is_dry_custom_rb and "barbell_graduated_tracks" in _harv_rb_ov_top)
+    _raw_w1_src = (
+        _harv_rb_ov_top.get("graduated_wave1_allowed_barbell_tracks")
+        if (_dry_explicit_bb_tracks and "graduated_wave1_allowed_barbell_tracks" not in _harv_rb_ov_top)
+        else v8_cfg.get("graduated_wave1_allowed_barbell_tracks")
+    )
+    _raw_w2_src = (
+        _harv_rb_ov_top.get("wave2_deferred_barbell_tracks")
+        if (_dry_explicit_bb_tracks and "wave2_deferred_barbell_tracks" not in _harv_rb_ov_top)
+        else v8_cfg.get("wave2_deferred_barbell_tracks")
+    )
     wave1_allowed_tracks = {
         str(x).strip().upper()
-        for x in (v8_cfg.get("graduated_wave1_allowed_barbell_tracks") or ())
+        for x in (_raw_w1_src or ())
         if str(x).strip()
     }
     wave2_deferred_tracks = {
         str(x).strip().upper()
-        for x in (v8_cfg.get("wave2_deferred_barbell_tracks") or ())
+        for x in (_raw_w2_src or ())
         if str(x).strip()
     }
     unpromoted_dir_sleeves = {
@@ -7508,7 +7683,7 @@ def step_v14_graduated_tournament_orchestrator(
                     _pair_cost = _cost_p + _cost_other
                     _pair_bid_val = _sh_p * _cur_bid_p + _sh_other * _bid_o
                     _pair_roi = (_pair_bid_val - _pair_cost) / max(1e-6, _pair_cost)
-                    _pair_tp_thr = max(_tp_min_roi, 0.12)
+                    _pair_tp_thr = max(min(_tp_min_roi, 0.20), 0.12)
                     _pair_stop_ok = (
                         _pair_roi <= -0.20
                         and _cur_bid_p > max(0.02, _sl_min_bid_px)
@@ -7686,7 +7861,21 @@ def step_v14_graduated_tournament_orchestrator(
             )
             if _is_barbell_unhedged and now_f >= _sf(pos.get("_salvage_retry_after_ts"), 0.0):
                 _tte_sec_sl = (_end_p - now_f) if _end_p > 0.0 else -1.0
-                _cond_dd_sl = (_epx_p > 0.0 and _cur_bid_p <= (_epx_p * (1.0 - _sl_max_dd_pct) + 1e-9))
+                # DOMINUS v11.0 (PCL-153 / POL-28 / D-019): On short-TTE (`<= 48h`) positive-CLV
+                # binary options, suppress blind fixed-% MTM drawdown stop-outs (`_cond_dd_sl`) so
+                # intraday bid noise doesn't destroy shadow parity; keep Fractional Kelly sizing +
+                # sharp-oracle `NEG_EV_SALVAGE` + `_cond_tte_sl` (oracle-confirmed edge reversal).
+                _mtm_sl_exempt_h = (
+                    0.0
+                    if (_is_dry_custom_rb and "barbell_disable_mtm_stop_loss_short_tte_hours" not in _harv_rb_ov_top)
+                    else max(0.0, _sf(v8_cfg.get("barbell_disable_mtm_stop_loss_short_tte_hours"), 0.0))
+                )
+                _is_short_tte_mtm_exempt = bool(
+                    _mtm_sl_exempt_h > 0.0 and _end_p > 0.0 and 0.0 < _tte_sec_sl <= (_mtm_sl_exempt_h * 3600.0 + 1e-9)
+                )
+                _cond_dd_sl = (not _is_short_tte_mtm_exempt) and (
+                    _epx_p > 0.0 and _cur_bid_p <= (_epx_p * (1.0 - _sl_max_dd_pct) + 1e-9)
+                )
                 _cond_tte_sl = (
                     0.0 < _tte_sec_sl <= 14400.0
                     and _cur_bid_p < (_epx_p - 0.03 - 1e-9)
@@ -8209,13 +8398,16 @@ def step_v14_graduated_tournament_orchestrator(
                     raw_signals.append(dict(s))
     else:
         _r0_ws_q = getattr(harvester, "_r0_ws_fast_signals", None)
-        if isinstance(_r0_ws_q, dict) and _r0_ws_q and bb_enabled and bb_tracks:
-            for _wqk in list(_r0_ws_q.keys()):
-                _wqs = _r0_ws_q.pop(_wqk, None)
-                if isinstance(_wqs, Mapping):
-                    _wq_age = now_f - _sf(_wqs.get("emitted_ts"), now_f)
-                    if _wq_age <= min(35.0, sig_max_age):
-                        raw_signals.append(dict(_wqs))
+        if isinstance(_r0_ws_q, dict) and _r0_ws_q:
+            if bb_enabled and bb_tracks:
+                for _wqk in list(_r0_ws_q.keys()):
+                    _wqs = _r0_ws_q.pop(_wqk, None)
+                    if isinstance(_wqs, Mapping):
+                        _wq_age = now_f - _sf(_wqs.get("emitted_ts"), now_f)
+                        if _wq_age <= min(35.0, sig_max_age):
+                            raw_signals.append(dict(_wqs))
+            else:
+                _r0_ws_q.clear()
         if (bb_enabled and bb_tracks) or s2_presplit_enabled:
             bb_p = Path(barbell_signals_path) if barbell_signals_path is not None else DEFAULT_BARBELL_SIGNALS_PATH
             raw_signals.extend(_read_recent_signals(bb_p, now_ts=now_f, max_age_sec=sig_max_age))
@@ -8914,6 +9106,11 @@ def step_v14_graduated_tournament_orchestrator(
             _sf(getattr(harvester, "live_bankroll", None), 0.0),
         )
         cp_gt = getattr(harvester, "control_plane", None)
+        _rec_hwm_nav = _sf(getattr(harvester, "reconciled_nav_usd", None), 0.0)
+        _hwm_nav_f = _rec_hwm_nav if _rec_hwm_nav > 0.0 else nav_f
+        _hwm_kelly_scale, _hwm_paused_b2, _hwm_dd_pct, _hwm_peak_usd = evaluate_barbell_hwm_drawdown_governor(
+            harvester, _hwm_nav_f, v8_cfg, now_ts=now_f
+        )
 
         bb_open_cap_usd = nav_f * _sf(v8_cfg.get("barbell_max_open_nav_pct"), 0.150)
         r0_open_cap_usd = nav_f * min(0.92, max(0.35, _sf(v8_cfg.get("r0_graduated_max_open_nav_pct"), 0.880)))
@@ -10459,6 +10656,41 @@ def step_v14_graduated_tournament_orchestrator(
                     exec_mode = "POST_ONLY_MAKER"
             if tid == "T9L_SIBLING_VALIDATED_LIQUIDITY_SNAPBACK" and exec_mode not in {"POST_ONLY_MAKER", "MAKER_ONLY", "MAKER"}:
                 continue
+            # DOMINUS v11.0 (PCL-153 / POL-30 / D-020): Rolling HWM -20% drawdown pause on Bucket 2
+            # (never impacts Bucket 1 R0_TOURNAMENT_TRACK_SET or S4A!).
+            _is_bucket2_prob = bool(
+                tid not in R0_TOURNAMENT_TRACK_SET
+                and tid != "S4A_DISPUTED_COMPLETE_SET_MERGE"
+                and not _is_t3e_phys_lock
+            )
+            if _is_bucket2_prob and _hwm_paused_b2:
+                _hwm_log_ts = harvester.__dict__.setdefault("_grad_tourn_sw_log_ts", {})
+                if (now_f - _sf(_hwm_log_ts.get(("HWM_PAUSE", tid)), 0.0)) >= 300.0:
+                    _hwm_log_ts[("HWM_PAUSE", tid)] = now_f
+                    logger.warning(
+                        f"[V14 HWM_DRAWDOWN_PAUSE] Pausing Bucket-2 track={tid} nav=${nav_f:.2f} "
+                        f"hwm=${_hwm_peak_usd:.2f} dd={_hwm_dd_pct*100.0:.1f}%"
+                    )
+                actions.append({
+                    "market_id": mid,
+                    "track_id": tid,
+                    "sleeve": live_slv,
+                    "action": "BARBELL_HWM_DRAWDOWN_PAUSE",
+                    "nav_usd": round(nav_f, 2),
+                    "hwm_usd": round(_hwm_peak_usd, 2),
+                    "drawdown_pct": round(_hwm_dd_pct, 4),
+                })
+                continue
+            # DOMINUS v11.0 (PCL-153 / POL-27 & POL-28): Enforce strict 0%-fee POST_ONLY_MAKER on
+            # ALL Bucket-2 probabilistic tracks so taker fee curves never erode positive-CLV edge.
+            _eff_mkr_only_b2 = (
+                False
+                if (_is_dry_custom_rb and "barbell_enforce_maker_only_bucket2" not in _harv_rb_ov_top)
+                else bool(v8_cfg.get("barbell_enforce_maker_only_bucket2", False))
+            )
+            if _is_bucket2_prob and _eff_mkr_only_b2:
+                if exec_mode not in {"POST_ONLY_MAKER", "MAKER_ONLY", "MAKER"}:
+                    exec_mode = "POST_ONLY_MAKER"
             nr = bool(sig.get("neg_risk", False))
 
             # Pre-validate live maker/taker price & positive net edge before touching any resting quote!
@@ -10699,6 +10931,8 @@ def step_v14_graduated_tournament_orchestrator(
             _k_min_def = max(0.005, min(0.15, _sf(v8_cfg.get("graduated_kelly_min_nav_pct_default"), 0.025)))
             _kelly_min_pct = min(max(0.005, min(0.15, _sf(_k_min_ov_map.get(tid), _k_min_def))), _kelly_max_pct)
             _k_mult_cfg = max(0.05, min(1.00, _sf(v8_cfg.get("graduated_kelly_mult"), 0.32)))
+            if _is_bucket2_prob and _hwm_kelly_scale < 0.999:
+                _k_mult_cfg = max(0.05, round(_k_mult_cfg * float(_hwm_kelly_scale), 4))
             _k_shrink_cfg = max(0.25, min(1.00, _sf(v8_cfg.get("graduated_kelly_edge_shrinkage"), 0.80)))
             _k_rho_cfg = max(0.0, min(2.00, _sf(v8_cfg.get("graduated_kelly_corr_rho"), 0.60)))
             _ignore_sig_notional = bool(v8_cfg.get("graduated_ignore_shadow_suggested_notional_cap", False))

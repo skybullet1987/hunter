@@ -412,9 +412,10 @@ class TestPcl088T7cAndT2Parity(unittest.TestCase):
                 volume_usd=50000.0, fees_enabled=False, fee_type="zero",
                 min_edge=0.0,
             )
+            tte_d_nvda = bsa._us_equity_effective_calendar_tte_days(now_ts, bsa.parse_iso_ts(end_iso), tte_d)
             c_2e = evaluate_t2e_equity_commodity_iv_no(
                 market_id="M_2E_HIGH_ASK", ticker="NVDA", question=m_2e["question"],
-                spot=140.0, strike=150.0, vol_annual=0.55, tte_days=tte_d,
+                spot=140.0, strike=150.0, vol_annual=0.55, tte_days=tte_d_nvda,
                 direction="UP", is_expiry_digital=True,
                 no_book=_mk_book("N2E", 0.87, 0.88, now_ts),
                 volume_usd=5000.0, fees_enabled=False, fee_type="zero",

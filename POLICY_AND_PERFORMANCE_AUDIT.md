@@ -1,12 +1,11 @@
 # DOMINUS — Comprehensive Policy & Performance Audit (`POLICY_AND_PERFORMANCE_AUDIT.md`)
 
-**Audit Version:** `v10.0.0-PROD`  
-**Effective Audit Date:** `2026-11-16`  
-**Auditor / Maintainer:** `teamwork_worker_m1` (Policy & Governance Specialist Worker)  
-**Parent Orchestrator ID:** `b5da735e-cb2f-4d07-901c-3afb860ee284`  
-**Operational Regime:** `RISKLESS_PAA` (`directional.riskless_only_mode = true`, `standing_r0_live_promotion_authorized = true`, Equity Tier = `SCALE`)  
+**Audit Version:** `v11.0.0-PROD`  
+**Effective Audit Date:** `2026-12-13` (`PCL-153` Dual-Bucket Positive-CLV Reformulation)  
+**Auditor / Maintainer:** Dominus Policy & Governance Architecture (`v11.0`)  
+**Operational Regime:** `RISKLESS_PAA / DUAL_BUCKET_POSITIVE_CLV_HYBRID` (`directional.riskless_only_mode = true`, `single_leg_post_clinch_only_mode = false`, `standing_r0_live_promotion_authorized = true`, Equity Tier = `HYPER_GROWTH`)  
 **Production Host:** `ssh kraken-finland` (GCP `europe-north1-b`, 2 vCPU, 3,907 MiB physical RAM, `MemorySwapMax=0B`)  
-**Reconciled Financial Anchor:** **`$263.941518` (~`$263.94`) Liquid `pUSD`** | `0` Open Positions | `0` Disputed Positions | Converged NAV = **`$263.94`**
+**Reconciled Financial Anchor (`2026-12-13 00:00 UTC`):** **`$114.84` Liquid `pUSD`** | `2` Paired `R0_40` Legs (`$4.93` cost / `$6.01` MtB) | `0` Disputed Positions | Book Equity = **`$119.76`** / MtB NAV = **`$120.85`**
 
 ---
 
@@ -57,7 +56,11 @@ The 26 policies are audited across their original purpose, failure mode, v5.0 vs
 | **`POL-23`** | Systemd Cgroup Memory & CPU Fences | `systemd/user/*.service.d/` drop-ins (CPUWeight, IOWeight, Nice, CPUAffinity) | CPU pinning conflicts starved harvester on 2-vCPU host. | Reconciled in v9.0: Harvester prioritized (`Nice=-10`, `CPUWeight=2000`, unpinned affinity). | Eliminates CPU contention and quote lag. | **`OPTIMIZE`** | 18 service drop-ins reconciled. |
 | **`POL-24`** | Stale 180M/320M Cgroup Prose in Registry | `cross_venue_unblock_and_certification.py` (prose referenced outdated memory bounds) | Cosmetic/telemetry confusion regarding host memory cgroups. | Synchronized prose to active 512M cgroup limit. | Clean telemetry reporting. | **`REMOVE`** | Reconciled in documentation. |
 | **`POL-25`** | Dashboard Shutdown Localhost/CSRF Gate | `dominus_command_center.py:840-880` (requires Origin/Referer = localhost, token match) | Blocks remote shutdown requests. | Prevents DNS rebinding and CSRF attacks against local management port. | Secures production host HTTP control plane. | **`RETAIN`** | Fully active in tree. |
-| **`POL-26`** | Emergency Stop & Resume Workflows | `scripts/paa_cli.py:380-450` (pauses autonomy or halts trading) | Historical command relied on daemon SIGTERM to cancel open orders. | Hardened with atomic `KILL_SWITCH` file creation and out-of-band `cancel_all_orders()` call. | Prevents hanging maker bids during emergency halts. | **`OPTIMIZE`** | Scheduled in `POLICY_CHANGE_LEDGER.md` (`PCL-005`). |
+| **`POL-26`** | Emergency Stop & Resume Workflows | `scripts/paa_cli.py:380-450` (pauses autonomy or halts trading) | Historical command relied on daemon SIGTERM to cancel open orders. | Hardened with atomic `KILL_SWITCH` file creation and out-of-band `cancel_all_orders()` call. | Prevents hanging maker bids during emergency halts. | **`OPTIMIZE`** | Implemented (`PCL-005`). |
+| **`POL-27`** | Mandatory 4-Part Positive-CLV Graduation Gate (`D-018`) | `tournament_graduation_evaluator.py`, `evaluate_barbell_graduation.py`, `auto_graduate_shadow_winners.py`, `permissions.py` | Prior policy promoted negative-CLV tracks (`T4B` `-2,292 bps`, `T9J` `-1,670 bps`, `T4G` `-1,551 bps`, `T2E` `-833 bps`, `T8D` `-632 bps`) on small-`N` shadow PnL, causing `-$77.43` live losses. | Enforces `avg_clv_bps >= +100.0 bps`, `0%`-fee `POST_ONLY_MAKER`, exit parity, and `1.5x` `PF >= 1.35`, `CI95_lo > 0`, `LBO > 0`. | Eliminates `-$77+` negative-CLV bleed while unlocking `T4C`/`T2C`/`T5G`/`T4I` (`+4.54%/d` shadow sum). | **`NEW (v11.0)`** | Active in `PCL-153`. |
+| **`POL-28`** | Short-TTE (`<=48h`) Binary Exit Parity & `0%`-Fee Maker Rule (`D-019`) | `graduated_tournament_live_executor.py`, `polymarket_strategy_and_risk.json` | Live `T4C` clipped `59` wins at `+$0.51` avg while `9` `-25%` MTM `HARD_STOP_LOSS` stops lost `-$22.89` (`-$2.54` avg) on intraday noise. | Disables fixed-`%` MTM stop-loss on `<=48h` binaries (`barbell_disable_mtm_stop_loss_short_tte_hours = 48.0`); sizes via `0.50x` Kelly + sharp-oracle `NEG_EV_SALVAGE` + `0.35` ROI `EARLY_TP` + `0%`-fee Maker only. | Restores live-to-shadow convexity parity on `T4C`/`T2C`/`T5G`/`T4I`. | **`NEW (v11.0)`** | Active in `PCL-153`. |
+| **`POL-29`** | Strict 2-Leg Atomicity / Zero-Legging Classification (`D-018`) | `LIVE_TRADING_MANDATE.md`, `PAA_RISK_POLICY.md`, `polymarket_strategy_and_risk.json` | Non-atomic 2-leg legging (`D1 -$17.69`, `MODE_4B -$6.11`, `R0_39 -$1.25`) bled under `R0` sizing rules. | Classifies non-atomic 2-leg boxes as `R1_EXECUTION_RISK`; keeps all maker-anchor/split-sell flags OFF and tightens `D1` probation (`1` loss / `$2.00/d`). | Eliminates 2-leg partial-fill bleed while keeping atomic `C1`/`NR2`/post-clinch `R0` live. | **`NEW (v11.0)`** | Active in `PCL-153`. |
+| **`POL-30`** | Dynamic `-5%` NAV Bucket-2 Breaker & `10%/20%` HWM Drawdown Governor (`D-020`) | `stage_c_zero_loss_velocity.py`, `graduated_tournament_live_executor.py`, `permissions.py` | Flat dollar breakers didn't scale down at `$120` NAV and lacked portfolio HWM throttling. | Dynamic `5.0%` NAV net / `8.0%` NAV gross Bucket-2 daily breaker (`$6.00/$9.60` @ `$120`), `-10%` HWM halves Kelly, `-20%` HWM pauses Bucket 2 (Bucket 1 `R0` never halts). | Controls left-tail drawdown automatically across all NAV tiers. | **`NEW (v11.0)`** | Active in `PCL-153`. |
 
 ---
 
@@ -165,6 +168,6 @@ Policies ranked by operational friction, latency impact, and capital velocity dr
 
 ## 6. Actionable Governance Recommendations
 
-1. **Enforce `LIVE_TRADING_MANDATE.md` as Tier 0 Authority:** Establish the mandate as the supreme operational charter, resolving all conflicting AI heuristics.
-2. **Execute Staged Policy Changes via Change Ledger:** Implemented `PCL-001`..`PCL-039` (`PCL-001` CAL1/COND1 unblock, `PCL-002` disable ungraduated v3 flag, `PCL-003` 24h graduation cache, `PCL-004` standing R0 deployment authorization, `PCL-005` hardened emergency stop, and `PCL-039` R3 VM cost exclusion, `<1 MB` retirement, `0.985` D1 floor, `LP_2A`/`S2` pause, Domain B retirement, and `unittest` alignment).
-3. **Advance Continuity Manual to `AGENTS.md` v10.0+:** Reconciled ground truth financial metrics ($263.94 cash, 0 open positions, SCALE tier), archived historical KMIA dispute references, and aligned agent rules with standing R0 live trading authorization and `PCL-039`.
+1. **Enforce `LIVE_TRADING_MANDATE.md` (`v11.0.0-PROD`) as Tier 0 Authority:** Establish the Dual-Bucket Positive-CLV Hybrid charter as supreme operational authority, resolving `RISKLESS_PAA`-vs-Barbell split-brain and stale `$263.94` anchors.
+2. **Execute Staged Policy Changes via Change Ledger:** Implemented `PCL-001`..`PCL-153`, including `POL-27` (Positive-CLV `>= +100 bps` Gate), `POL-28` (`<= 48h` Binary Exit Parity & `0%`-Fee Maker Enforcement), `POL-29` (2-Leg Atomicity Reclassification), and `POL-30` (Dynamic `-5%` NAV Bucket-2 Breaker & `10%/20%` HWM Drawdown Governor).
+3. **Advance Continuity Manual to `AGENTS.md` v11.0:** Reconciled live baseline (`$119.76` book equity / `$114.84` liquid cash / `$120.85` MtB NAV) and codified Dual-Bucket governance across all Tier-0/Tier-A policies and `PermissionGate`.

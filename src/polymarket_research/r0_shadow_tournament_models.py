@@ -1702,6 +1702,78 @@ _SPORTS_PROP_BAD_RE = re.compile(
 # Family I Evaluators (`R0_01` .. `R0_07`)
 # ---------------------------------------------------------------------------
 
+_R0_MONTH_NUM: Dict[str, int] = {
+    "jan": 1, "january": 1, "feb": 2, "february": 2, "mar": 3, "march": 3,
+    "apr": 4, "april": 4, "may": 5, "jun": 6, "june": 6, "jul": 7, "july": 7,
+    "aug": 8, "august": 8, "sep": 9, "sept": 9, "september": 9,
+    "oct": 10, "october": 10, "nov": 11, "november": 11, "dec": 12, "december": 12,
+}
+_R0_WEEK_RANGE_RE = re.compile(
+    r"\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+(\d{1,2})\s*[-–]\s*(\d{1,2})(?:,?\s*(20\d{2}))?\b",
+    re.IGNORECASE,
+)
+_R0_ON_SINGLE_DAY_RE = re.compile(
+    r"\bon\s+(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+(\d{1,2})(?:,?\s*(20\d{2}))?\b",
+    re.IGNORECASE,
+)
+_R0_IN_MONTH_RE = re.compile(
+    r"\bin\s+(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)(?:\s+(20\d{2}))?\b",
+    re.IGNORECASE,
+)
+
+
+def infer_barrier_calendar_window_ts(
+    question: str,
+    end_ts: float,
+) -> Optional[Tuple[float, float]]:
+    """
+    Glass-Box Colab NB01 (`R0_09`): Extracts exact calendar monitoring window `[start_ts, end_ts]`
+    from explicit Polymarket touch-barrier prose (`on December 12`, `December 7-13`, `in December`)
+    without ever falling back to CMS `createdAt` (`P0-03` safe).
+    """
+    if end_ts <= 0.0:
+        return None
+    end_dt = datetime.fromtimestamp(float(end_ts), tz=timezone.utc)
+    q = str(question or "")
+    m_wk = _R0_WEEK_RANGE_RE.search(q)
+    if m_wk:
+        mo = _R0_MONTH_NUM.get(m_wk.group(1).lower()[:3], 0)
+        d1, d2 = int(m_wk.group(2)), int(m_wk.group(3))
+        yr = int(m_wk.group(4)) if m_wk.group(4) else end_dt.year
+        if 1 <= mo <= 12 and 1 <= d1 <= d2 <= 31:
+            try:
+                s_ts = datetime(yr, mo, d1, 0, 0, 0, tzinfo=timezone.utc).timestamp()
+                e_ts = max(float(end_ts), datetime(yr, mo, d2, 23, 59, 59, tzinfo=timezone.utc).timestamp())
+                return (s_ts, e_ts)
+            except ValueError:
+                return None
+    m_dy = _R0_ON_SINGLE_DAY_RE.search(q)
+    if m_dy:
+        mo = _R0_MONTH_NUM.get(m_dy.group(1).lower()[:3], 0)
+        dy = int(m_dy.group(2))
+        yr = int(m_dy.group(3)) if m_dy.group(3) else end_dt.year
+        if 1 <= mo <= 12 and 1 <= dy <= 31:
+            try:
+                s_ts = datetime(yr, mo, dy, 0, 0, 0, tzinfo=timezone.utc).timestamp()
+                e_ts = max(float(end_ts), datetime(yr, mo, dy, 23, 59, 59, tzinfo=timezone.utc).timestamp())
+                return (s_ts, e_ts)
+            except ValueError:
+                return None
+    m_mo = _R0_IN_MONTH_RE.search(q)
+    if m_mo:
+        mo = _R0_MONTH_NUM.get(m_mo.group(1).lower()[:3], 0)
+        yr = int(m_mo.group(2)) if m_mo.group(2) else end_dt.year
+        if 1 <= mo <= 12:
+            try:
+                last_day = calendar.monthrange(yr, mo)[1]
+                s_ts = datetime(yr, mo, 1, 0, 0, 0, tzinfo=timezone.utc).timestamp()
+                e_ts = max(float(end_ts), datetime(yr, mo, last_day, 23, 59, 59, tzinfo=timezone.utc).timestamp())
+                return (s_ts, e_ts)
+            except ValueError:
+                return None
+    return None
+
+
 def scan_r0_price_family_models(
     markets: Sequence[Mapping[str, Any]],
     books: Mapping[str, Any],
@@ -1763,7 +1835,13 @@ def scan_r0_price_family_models(
             else str(m.get("endDate") or "")[:10]
         )
         # P0-03: NEVER fall back to CMS `createdAt` for barrier monitoring windows!
+        # Glass-Box Colab NB01: If Gamma omits `startDate` on explicit calendar barrier markets
+        # (`on December 12` / `December 7-13` / `in December`), derive exact prose calendar start.
         start_ts = parse_iso_ts_r0(m.get("startDate") or m.get("_event_start_date"))
+        if start_ts <= 0.0 and str(pc.get("kind") or "").startswith("TOUCH_"):
+            cal_win = infer_barrier_calendar_window_ts(q, end_ts)
+            if cal_win is not None:
+                start_ts = float(cal_win[0])
         cat = "crypto" if pc["domain"] == "CRYPTO" else "finance"
         ov = infer_r0_order_version(m)
         has_exp_v24, v24_val = _extract_leg_vol24_info(m)
@@ -2814,8 +2892,26 @@ def _soccer_abandon_award_rules_compatible(m_a: Mapping[str, Any], m_b: Mapping[
     return ra == rb
 
 
+_CANONICAL_ESPORTS_TICKER_ALIASES: Dict[str, Tuple[str, ...]] = {
+    "fnc": ("fnatic",),
+    "navi": ("natus vincere",),
+    "nip": ("ninjas in pyjamas",),
+    "vp": ("virtus pro",),
+    "c9": ("cloud9", "cloud 9"),
+    "100t": ("100 thieves",),
+    "blg": ("bilibili",),
+    "wbg": ("weibo",),
+    "geng": ("gen g",),
+    "dk": ("dplus kia", "damwon"),
+    "mouz": ("mousesports",),
+    "koi": ("movistar koi",),
+    "kc": ("karmine corp",),
+    "bds": ("team bds",),
+}
+
+
 def _esports_abbrev_matches_team(abbr: str, full_team: str) -> bool:
-    """Matches abbreviated Dota2/CS2 handicap tags (`'GL'` -> `'GamerLegion'`, `'Nem'` -> `'Team Nemesis'`)."""
+    """Matches abbreviated LoL/Dota2/CS2/Valorant handicap tags (`'G2'` -> `'G2 Esports'`, `'NAVI'` -> `'Natus Vincere'`, `'FNC'` -> `'Fnatic'`)."""
     if _team_eq(abbr, full_team):
         return True
     ab_clean = re.sub(r"[^A-Za-z0-9]", "", str(abbr or "")).strip()
@@ -2825,15 +2921,30 @@ def _esports_abbrev_matches_team(abbr: str, full_team: str) -> bool:
     ab_low = ab_clean.lower()
     words = [w for w in re.split(r"[^A-Za-z0-9]+", ft_raw) if w]
     sig_words = [w for w in words if w.lower() not in ("team", "esports", "esport", "gaming", "club", "clan")]
+    # Exact match after stripping org suffix (`"G2"` == `"G2 Esports"`, `"FaZe"` == `"FaZe Clan"`, `"T1"` == `"T1 Esports"`)
+    if len(sig_words) == 1 and sig_words[0].lower() == ab_low:
+        return True
+    ft_norm = " ".join(w.lower() for w in (sig_words or words))
+    for alias_target in _CANONICAL_ESPORTS_TICKER_ALIASES.get(ab_low, ()):
+        if alias_target in ft_norm:
+            return True
     if len(ab_low) >= 3 and any(w.lower().startswith(ab_low) for w in (sig_words or words)):
         return True
-    # Acronym from CamelCase capitals (`GamerLegion` -> `GL`) or multi-word initials (`Team Liquid` -> `TL`)
+    # Two-letter syllable blend (`"Natus Vincere"` -> `"navi"`)
+    if len(sig_words) == 2 and len(ab_low) == 4 and (sig_words[0][:2] + sig_words[1][:2]).lower() == ab_low:
+        return True
+    # Acronym from CamelCase capitals (`GamerLegion` -> `GL`) or multi-word initials (`Team Liquid` -> `TL`, `Ninjas in Pyjamas` -> `NIP`)
     caps = "".join(ch for w in (sig_words or words) for ch in w if ch.isupper())
     if len(caps) >= 2 and caps.lower() == ab_low:
         return True
     inits = "".join(w[0] for w in words if w)
     sig_inits = "".join(w[0] for w in sig_words if w)
-    return (len(inits) >= 2 and inits.lower() == ab_low) or (len(sig_inits) >= 2 and sig_inits.lower() == ab_low)
+    no_prep_inits = "".join(w[0] for w in sig_words if w and w.lower() not in ("in", "of", "the", "and"))
+    return (
+        (len(inits) >= 2 and inits.lower() == ab_low)
+        or (len(sig_inits) >= 2 and sig_inits.lower() == ab_low)
+        or (len(no_prep_inits) >= 2 and no_prep_inits.lower() == ab_low)
+    )
 
 
 def _is_full_game_match_total_question(
@@ -3203,9 +3314,13 @@ def evaluate_r0_soccer_paired_trees(
             if not isinstance(sm, Mapping) or not is_clean_r0_market(sm):
                 continue
             q = str(sm.get("question") or "").strip()
-            if not q or _SUBPERIOD_BAD_RE.search(q) or _SPORTS_PROP_BAD_RE.search(q):
-                continue
+            ql = q.lower()
             smt = str(sm.get("sportsMarketType") or "").strip().lower()
+            # PCL-157: `_SUBPERIOD_BAD_RE` rejects `"team total"`; strip `"team total(s)"` strictly when classifying
+            # full-game `soccer_team_totals` so `R0_23` `Team Total Over k.5 => Match Total Over k.5` is reachable!
+            q_sub_chk = re.sub(r"\bteam\s+totals?\b", " ", q, flags=re.I) if (smt == "soccer_team_totals" or "team total" in ql) else q
+            if not q or _SUBPERIOD_BAD_RE.search(q_sub_chk) or _SPORTS_PROP_BAD_RE.search(q):
+                continue
             outs = [str(x).strip() for x in parse_json_list_fn(sm.get("outcomes"))]
             yt, nt = extract_tokens_fn(sm)
             if len(outs) != 2 or not yt or not nt or yt not in books or nt not in books:
@@ -3213,9 +3328,16 @@ def evaluate_r0_soccer_paired_trees(
             ov = infer_r0_order_version(sm)
             sm_eid = str(sm.get("_event_id") or pair.get("more_event_id") or eid)
 
-            if smt == "both_teams_to_score" and outs[0].lower() == "yes" and outs[1].lower() == "no":
+            if (
+                (smt == "both_teams_to_score" or "both teams to score" in ql or bool(re.search(r"\bbtts\b", ql)))
+                and outs[0].lower() == "yes"
+                and outs[1].lower() == "no"
+            ):
                 btts_row = {"m": sm, "mid": str(sm.get("id") or ""), "cid": str(sm.get("conditionId") or ""), "eid": sm_eid, "q": q, "yt": yt, "nt": nt, "yb": books[yt], "nb": books[nt], "ov": ov}
-            elif smt == "totals" and outs[0].lower() == "over" and outs[1].lower() == "under":
+            elif (
+                (smt == "totals" or (("o/u" in ql or "over/under" in ql or "total goals" in ql) and "team" not in ql))
+                and _is_over_under_outcomes(outs)
+            ):
                 if not _is_full_game_match_total_question(q, soc_teams_norm, allow_total_points_prefix=False):
                     continue
                 mt = _TOTAL_Q_RE.search(q)
@@ -3223,7 +3345,7 @@ def evaluate_r0_soccer_paired_trees(
                     ln = _sf(mt.group(1), 0.0)
                     if _is_half_hook(ln):
                         match_totals[round(ln, 1)] = {"m": sm, "mid": str(sm.get("id") or ""), "cid": str(sm.get("conditionId") or ""), "eid": sm_eid, "q": q, "line": ln, "yt": yt, "nt": nt, "yb": books[yt], "nb": books[nt], "ov": ov}
-            elif smt == "soccer_team_totals" and outs[0].lower() == "over" and outs[1].lower() == "under":
+            elif (smt == "soccer_team_totals" or "team total" in ql) and _is_over_under_outcomes(outs):
                 mt = _TOTAL_Q_RE.search(q)
                 if mt:
                     ln = _sf(mt.group(1), 0.0)
@@ -3352,12 +3474,12 @@ def evaluate_r0_esports_boxes(
         tl = title.lower()
         if not eid or any(w in tl for w in ("grand final", "upper bracket", "advantage")):
             continue
-        is_bo5 = "bo5" in tl or "best of 5" in tl
-        is_bo3 = ("bo3" in tl or "best of 3" in tl) and not is_bo5
+        raw_mkts = [m for m in (ev.get("markets") or []) if isinstance(m, Mapping)]
+        all_q_low = " ".join(str(m.get("question") or "").lower() for m in raw_mkts)
+        is_bo5 = "bo5" in tl or "best of 5" in tl or "bo5" in all_q_low or "best of 5" in all_q_low
+        is_bo3 = ("bo3" in tl or "best of 3" in tl or "bo3" in all_q_low or "best of 3" in all_q_low) and not is_bo5
         if not (is_bo3 or is_bo5):
             continue
-
-        raw_mkts = [m for m in (ev.get("markets") or []) if isinstance(m, Mapping)]
         gs_ts = 0.0
         for m in raw_mkts:
             gs = parse_iso_ts_r0(m.get("gameStartTime") or ev.get("startTime") or ev.get("gameStartTime"))
@@ -3417,24 +3539,38 @@ def evaluate_r0_esports_boxes(
                 if m_hc:
                     tm_h, ln_h = m_hc.group(1).strip(), _sf(m_hc.group(2), 0.0)
                     tm_opp_q = (m_hc.group(3) or "").strip()
-                    hc_match_0 = _team_eq(tm_h, outs[0]) or (
-                        bool(tm_opp_q)
-                        and _team_eq(tm_opp_q, outs[1])
-                        and not _team_eq(tm_h, outs[1])
-                        and _esports_abbrev_matches_team(tm_h, outs[0])
+                    def _esp_tm_matches(q_lbl: str, out_lbl: str, other_out_lbl: str) -> bool:
+                        if _team_eq(q_lbl, out_lbl):
+                            return True
+                        return (
+                            not _team_eq(q_lbl, other_out_lbl)
+                            and _esports_abbrev_matches_team(q_lbl, out_lbl)
+                            and not _esports_abbrev_matches_team(q_lbl, other_out_lbl)
+                        )
+
+                    hc_match_0 = _esp_tm_matches(tm_h, outs[0], outs[1]) and (
+                        not tm_opp_q or _esp_tm_matches(tm_opp_q, outs[1], outs[0])
                     )
-                    if _is_half_hook(ln_h) and abs(ln_h) in (1.5, 2.5) and hc_match_0:
-                        map_spreads.append({"m": m, "mid": str(m.get("id") or ""), "cid": str(m.get("conditionId") or ""), "q": q, "team": outs[0], "opp": outs[1], "line": ln_h, "yt": yt, "nt": nt, "yb": books[yt], "nb": books[nt], "ov": ov, "end_ts": end_ts})
+                    hc_match_1 = (not hc_match_0) and _esp_tm_matches(tm_h, outs[1], outs[0]) and (
+                        not tm_opp_q or _esp_tm_matches(tm_opp_q, outs[0], outs[1])
+                    )
+                    if _is_half_hook(ln_h) and abs(ln_h) in (1.5, 2.5):
+                        if hc_match_0:
+                            map_spreads.append({"m": m, "mid": str(m.get("id") or ""), "cid": str(m.get("conditionId") or ""), "q": q, "team": outs[0], "opp": outs[1], "line": ln_h, "yt": yt, "nt": nt, "yb": books[yt], "nb": books[nt], "ov": ov, "end_ts": end_ts})
+                        elif hc_match_1:
+                            # Outcomes ordered [Underdog, Favorite] while question names Favorite (-1.5):
+                            # `nt` is Favorite (`outs[1]`) covering `ln_h`, and `yt` is Underdog (`outs[0]`) covering `-ln_h`!
+                            map_spreads.append({"m": m, "mid": str(m.get("id") or ""), "cid": str(m.get("conditionId") or ""), "q": q, "team": outs[1], "opp": outs[0], "line": ln_h, "yt": nt, "nt": yt, "yb": books[nt], "nb": books[yt], "ov": ov, "end_ts": end_ts})
             elif (
                 (
                     "total maps" in ql
                     or "maps total" in ql
                     or "total games" in ql
                     or "games total" in ql
+                    or smt == "totals"
                     or (any(w in ql for w in ("maps", "games")) and ("o/u" in ql or "over/under" in ql))
                 )
-                and outs[0].lower() == "over"
-                and outs[1].lower() == "under"
+                and _is_over_under_outcomes(outs)
                 and not re.search(r"\b(?:map|game)\s*[1-5]\b|\b(?:rounds?|kills?|towers?|dragons?|barons?|inhibitors?|first)\b", ql)
             ):
                 m_tot = re.search(r"([234]\.5)", ql)
@@ -4684,7 +4820,7 @@ def evaluate_r0_34_soccer_dc_and_clean_sheet_boxes(
             if not q or _SPORTS_PROP_BAD_RE.search(q) or _SOCCER_NON_90M_BAD_RE.search(q):
                 continue
             # `_SUBPERIOD_BAD_RE` rejects `"team total"`; allow strictly for full-game `soccer_team_totals`
-            q_sub_chk = re.sub(r"\bteam\s+totals?\b", " ", q, flags=re.I) if smt == "soccer_team_totals" else q
+            q_sub_chk = re.sub(r"\bteam\s+totals?\b", " ", q, flags=re.I) if (smt == "soccer_team_totals" or "team total" in ql) else q
             if _SUBPERIOD_BAD_RE.search(q_sub_chk):
                 continue
             outs = [str(x).strip().lower() for x in parse_json_list_fn(sm.get("outcomes"))]
@@ -4698,14 +4834,14 @@ def evaluate_r0_34_soccer_dc_and_clean_sheet_boxes(
                 "ov": infer_r0_order_version(sm),
                 "end_ts": parse_iso_ts_r0(sm.get("endDate")) or (gs_ts + 3.0 * 3600.0),
             }
-            if smt == "both_teams_to_score" and outs == ["yes", "no"]:
+            if (smt == "both_teams_to_score" or "both teams to score" in ql or bool(re.search(r"\bbtts\b", ql))) and outs == ["yes", "no"]:
                 btts_row = rec_s
-            elif smt == "totals" and outs == ["over", "under"]:
+            elif (smt == "totals" or (("o/u" in ql or "over/under" in ql or "total goals" in ql) and "team" not in ql)) and _is_over_under_outcomes(outs):
                 if _is_full_game_match_total_question(q, soc_teams_norm, allow_total_points_prefix=False):
                     mt = _TOTAL_Q_RE.search(q)
                     if mt and abs(_sf(mt.group(1), -1.0) - 0.5) < 1e-6:
                         match_o05 = rec_s
-            elif smt == "soccer_team_totals" and outs == ["over", "under"]:
+            elif (smt == "soccer_team_totals" or "team total" in ql) and _is_over_under_outcomes(outs):
                 mt = _TOTAL_Q_RE.search(q)
                 if mt and abs(_sf(mt.group(1), -1.0) - 0.5) < 1e-6:
                     q_head = q.split(":", 1)[0]

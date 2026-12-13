@@ -1,7 +1,7 @@
 # Dominus v10.0 Architecture, Governance & Risk Decisions Log (`DECISIONS.md`)
 
-**Last Updated:** `2026-11-16 09:45 UTC`  
-**Governance Authority:** [LIVE_TRADING_MANDATE.md](file:///C:/Users/Anton/source/repos/Dominus/LIVE_TRADING_MANDATE.md) (Tier 0 Supreme Charter)  
+**Last Updated:** `2026-12-13 00:15 UTC`  
+**Governance Authority:** [LIVE_TRADING_MANDATE.md](file:///C:/Users/Anton/source/repos/Dominus/LIVE_TRADING_MANDATE.md) (Tier 0 Supreme Charter `v11.0.0-PROD`)  
 **Maintainer:** Dominus Autonomous Profit Maximization Orchestrator (`ops/autonomy/`)
 
 ---
@@ -94,3 +94,21 @@
 - **Decision:**
   1. **Zero VM Cost Deductions or Hurdles:** VM hosting expenses (`$24.67/mo`, `$0.8223/d`, `$0.034264/hr`, stale `$0.0730/hr`) are permanently excluded from all P&L calculations, net economic profit identities, daily projections, and opportunity hurdles (`prorated_vm_hourly_cost_usd = 0.0`, `DEFAULT_VM_HOURLY_COST_USD = 0.0`, `VM_HOURLY_COST_USD = 0.0`, `DAILY_VM_HURDLE_USD = 0.0`), while preserving backwards-compatible zeroed dict keys and optional keyword arguments.
   2. **Unified `d1_max_box_cost_net = 0.985` & Standing R0 Auto-Deploy Unblock:** Aligns `d1_max_box_cost_net = 0.985` across JSON, shadow daemon, `paa_autonomy_config.json`, `PAA_RISK_POLICY.md`, and `LIVE_TRADING_MANDATE.md`; unblocks `STANDING_R0_IMPROVEMENT` and `PLUMBING_0_PARAM`/`ENGINEERING_REPAIR` auto-promotion in `builder_and_deployer.py` while keeping `proposal_only_live_promotion = true` for unscoped proposals.
+
+### `D-018` — Dual-Bucket Positive-CLV Governance & Mandatory 4-Part Graduation Gate (`POL-27` / `PCL-153`)
+- **Status:** `ENFORCED` (`2026-12-13 UTC`, Owner-Authorized `DOMINUS v11.0`)
+- **Decision:**
+  1. **Formal Dual-Bucket Capital Separation:** Replaces binary `RISKLESS_PAA`-only vs. ad-hoc Barbell smuggling with two explicitly governed buckets: **Bucket 1 (Deterministic `R0` Base, `<= 88%` NAV, always-on)** and **Bucket 2 (Positive-CLV Geometric Growth Engine, `<= 45%` NAV, `0.50x` Fractional Kelly)**, maximizing long-run `E[log(1 + r)]` with `5%/day` as a stretch velocity benchmark (never a forced quota).
+  2. **Mandatory Positive-CLV Graduation Gate (`POL-27`):** No non-R0 probabilistic track may graduate or hold live capital unless `avg_clv_bps >= +100.0 bps` (`barbell_min_clv_bps_for_graduation = 100.0`), `0%`-fee `POST_ONLY_MAKER` execution (`barbell_enforce_maker_only_bucket2 = true`), shadow-vs-live exit parity, and `1.5x` `PF >= 1.35`, `CI95_lo > 0`, `LBO > 0`, `BSS >= 0.03`. Permanently quarantines negative-CLV tracks (`T4B`, `T8D`, `T2E`, `T9J`, `T4G`, `T5B`, `T5H`, `T2B`); authorizes live Bucket-2 core `T4C`, `T2C`, `T5G`, and `<4h` `T4I`.
+  3. **2-Leg Atomicity Reclassification (`POL-29`):** Non-atomic 2-leg maker-anchor / sequential cross-market boxes (`D1` cross-market, `R0_39`, `MODE_4B`, split-sell) are classified `R1_EXECUTION_RISK` rather than zero-loss `R0`; all legging-prone maker-anchor and split-sell flags stay `false`, and `D1` probation is tightened to `1` loss / `$2.00/day`.
+- **Code Enforcement:** `tournament_graduation_evaluator.py`, `evaluate_barbell_graduation.py`, `auto_graduate_shadow_winners.py`, `graduated_tournament_live_executor.py`, `permissions.py`.
+
+### `D-019` — Short-TTE (`<= 48h`) Positive-CLV Binary Exit Parity & `0%`-Fee Maker Enforcement (`POL-28` / `PCL-153`)
+- **Status:** `ENFORCED` (`2026-12-13 UTC`, Owner-Authorized `DOMINUS v11.0`)
+- **Decision:** Eliminates destructive `-25%` fixed-MTM `HARD_STOP_LOSS` bid-dip exits on `<= 48h` short-TTE positive-CLV binary options (`barbell_disable_mtm_stop_loss_short_tte_hours = 48.0`, resolving live `T4C` `-$22.89` stop-out drag vs. `+3.50%/d` shadow edge). Replaces blind MTM stops with ex-ante `0.50x` Fractional Kelly sizing (full-loss-at-expiry survivable), sharp-oracle `NEG_EV_SALVAGE` (only on verified external fair-value edge reversal), and higher-ROI `EARLY_TP` (`graduated_early_tp_min_roi = 0.35`, `graduated_early_tp_min_gain_px = 0.06`, `graduated_early_tp_fair_edge_margin = 0.02`), paired with strict `0%`-fee `POST_ONLY_MAKER` Bucket-2 entries (`barbell_enforce_maker_only_bucket2 = true`).
+- **Code Enforcement:** `graduated_tournament_live_executor.py`, `holistic_strategy_governance.py`, `config/polymarket_strategy_and_risk.json`.
+
+### `D-020` — Dynamic `-5%` NAV Bucket-2 Daily Loss Breaker & `10% / 20%` Rolling HWM Drawdown Governor (`POL-30` / `PCL-153`)
+- **Status:** `ENFORCED` (`2026-12-13 UTC`, Owner-Authorized `DOMINUS v11.0`)
+- **Decision:** Replaces static dollar-anchored Bucket-2 loss limits with live `%`-of-NAV scaling (`graduated_tournament_daily_net_loss_nav_pct = 0.05`, `graduated_tournament_daily_gross_loss_nav_pct = 0.08`, floored at `$3.00`, i.e., `$6.00 / $9.60` at `$120` NAV and scaling proportionally both up and down with NAV; halts ONLY Bucket 2 until `00:00 UTC` while Bucket 1 `R0` continues uninterrupted) plus a post-v11.0 rolling HWM drawdown governor (`barbell_hwm_reset_ts = 1797120000.0`): `-10%` HWM drawdown halves Bucket-2 Kelly (`barbell_hwm_throttle_dd_pct = 0.10`), `-20%` HWM drawdown pauses new Bucket-2 entries (`barbell_hwm_pause_dd_pct = 0.20`). Protected against unattended weakening in `PermissionGate.inspect_config_envelope()`.
+- **Code Enforcement:** `stage_c_zero_loss_velocity.py`, `graduated_tournament_live_executor.py`, `holistic_strategy_governance.py`, `src/paa_os/permissions.py`.

@@ -105,6 +105,14 @@ def _make_grad_harvester(ex: Any, *, ws: Any = None, bankroll: float = 125.0) ->
         _grad_tourn_buried_backoff={},
         _grad_tourn_oracle_backoff={},
         _grad_tourn_tp_backoff={},
+        _riskless_boxes_cfg={
+            "single_leg_post_clinch_only_mode": False,
+            "enable_barbell_graduated_live": True,
+            "barbell_graduated_tracks": ["R0_39_NEGRISK_FAVORITE_PAIR_MAKER_CONVERT"],
+            "graduated_wave1_allowed_barbell_tracks": ["R0_39_NEGRISK_FAVORITE_PAIR_MAKER_CONVERT"],
+            "wave2_deferred_barbell_tracks": [],
+            "maker_ws_book_max_age_sec": 5.0,
+        },
         risk_config={
             **plh.RISK_CONFIG,
             "directional_riskless_only_mode": True,
@@ -325,6 +333,12 @@ class TestPCL149R0WsFreshnessObiBuriedTick(unittest.TestCase):
                 _pos_market_ws=ws_real,
                 _r0_ws_watchlist_cache=None,
                 _data_dir=Path(td),
+                _riskless_boxes_cfg={
+                    "single_leg_post_clinch_only_mode": False,
+                    "enable_barbell_graduated_live": True,
+                    "barbell_graduated_tracks": ["R0_44_HEDGED_LP_REWARD_COMPLETE_SET_SHIELD"],
+                    "graduated_wave1_allowed_barbell_tracks": ["R0_44_HEDGED_LP_REWARD_COMPLETE_SET_SHIELD"],
+                },
             )
             payload_base = {
                 "schema_version": "r0_ws_top30_watchlist_v1",

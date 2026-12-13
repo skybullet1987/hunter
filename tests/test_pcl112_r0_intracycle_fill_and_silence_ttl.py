@@ -358,7 +358,12 @@ class TestPCL112R0IntracycleFillAndSilenceTTL(unittest.TestCase):
             "feed_health": {
                 "books_requested": 100,
                 "books_fetched": 100,
-                "paused_tracks": sorted(ebg.PAUSED_LIVE_SHADOW_TRACKS - {"T4A_CRYPTO_RANGE_VS_ABOVE_PARITY"}),
+                "paused_tracks": sorted(
+                    ebg.PAUSED_LIVE_SHADOW_TRACKS - {
+                        "T4A_CRYPTO_RANGE_VS_ABOVE_PARITY",
+                        "T4G_ESPORTS_BO3_MATH_RV",
+                    }
+                ),
             },
             "tracks": {
                 # Wave-9 track launched 2026-12-08 17:26Z (~1.6h old) -> MUST be SOAKING, NOT AUDIT_PARSER!
@@ -383,7 +388,7 @@ class TestPCL112R0IntracycleFillAndSilenceTTL(unittest.TestCase):
                     "r0_tape_diag": {"TAPE_ZERO_VOL": 33},
                 },
                 # Paused track still draining an open position -> PAUSED_DRAINING
-                "T4B_STRIKE_LADDER_CONVEXITY_RV": {
+                "T4D_FAVORITE_LONGSHOT_BIAS_NO": {
                     "open_positions": {"p1": {"opened_ts": updated_ts - 3600}}, "resting_quotes": {}, "closed_trades": [], "signals_seen": 1,
                 },
             },
@@ -394,7 +399,7 @@ class TestPCL112R0IntracycleFillAndSilenceTTL(unittest.TestCase):
         self.assertEqual(rep["tracks"]["T4C_MIDRANGE_DERIBIT_IV_SKEW"]["silence_ttl"]["status"], "ACTIVE")
         self.assertEqual(rep["tracks"]["T4G_ESPORTS_BO3_MATH_RV"]["silence_ttl"]["status"], "STALE_AUDIT")
         self.assertEqual(rep["tracks"]["R0_26_COMBAT_UFC_DISTANCE_VS_DECISION_DOMINANCE"]["silence_ttl"]["status"], "SIGNALS_NO_FILLS")
-        self.assertEqual(rep["tracks"]["T4B_STRIKE_LADDER_CONVEXITY_RV"]["silence_ttl"]["status"], "PAUSED_DRAINING")
+        self.assertEqual(rep["tracks"]["T4D_FAVORITE_LONGSHOT_BIAS_NO"]["silence_ttl"]["status"], "PAUSED_DRAINING")
         self.assertEqual(rep["tracks"]["R0_07_DOWN_BARRIER_MONOTONICITY_BOX"]["silence_ttl"]["status"], "PAUSED")
         self.assertEqual(rep["tracks"]["S4A_DISPUTED_COMPLETE_SET_MERGE"]["silence_ttl"]["status"], "RETIRED_STRUCTURAL")
         # DSR n_trials stays honest across ALL tracks including paused/retired

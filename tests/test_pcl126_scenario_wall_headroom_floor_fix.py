@@ -363,7 +363,7 @@ class TestPcl126ScenarioWallHeadroomFloorFix(unittest.TestCase):
             "edge_bps": 600.0,
             "suggested_notional_usd": 10.0,
             "execution_mode": "POST_ONLY_MAKER",
-            "end_ts": now_f + 2.0 * 86400.0,
+            "end_ts": now_f + 1.25 * 86400.0,
             "_override_book": {
                 "bids": [{"price": "0.79", "size": "200"}],
                 "asks": [{"price": "0.81", "size": "200"}],

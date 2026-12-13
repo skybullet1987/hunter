@@ -259,7 +259,15 @@ class TestV66MaxProfitRisklessUnlock(unittest.IsolatedAsyncioTestCase):
         hv._d1_retry_cooldown_until = {}
         hv._last_known_collateral = 48.0
 
-        # 1a) Thin 6-share, 20 bps flicker (0.499 + 0.499 = 0.9980) -> MUST be rejected on live CLOB
+        # 1a) Thin 4-share (< 5 min) and 6-share (< 6.25 = 5 * 1.25x live depth) flickers -> MUST be rejected on live CLOB
+        sub5_cand = eval_ws_c1_complete_set_impl(
+            hv,
+            "tok_y",
+            bk_tok={"asks": [{"price": "0.495", "size": "4"}], "bids": [{"price": "0.505", "size": "20"}]},
+            bk_other={"asks": [{"price": "0.495", "size": "4"}], "bids": [{"price": "0.505", "size": "20"}]},
+            now_ts=1794999998.0,
+        )
+        self.assertIsNone(sub5_cand)
         thin_cand = eval_ws_c1_complete_set_impl(
             hv,
             "tok_y",
@@ -269,12 +277,12 @@ class TestV66MaxProfitRisklessUnlock(unittest.IsolatedAsyncioTestCase):
         )
         self.assertIsNone(thin_cand)
 
-        # 1b) 18-share book with only 15 bps edge (0.4995 + 0.4990 = 0.9985 < c1_ws_live_min_net_edge_bps) -> MUST also be rejected!
+        # 1b) 18-share book with only 10 bps edge (0.4995 + 0.4995 = 0.9990 < 15.0 bps c1_ws_live_min_net_edge_bps) -> MUST also be rejected!
         tight_cand = eval_ws_c1_complete_set_impl(
             hv,
             "tok_y",
             bk_tok={"asks": [{"price": "0.4995", "size": "18"}], "bids": [{"price": "0.501", "size": "20"}]},
-            bk_other={"asks": [{"price": "0.4990", "size": "18"}], "bids": [{"price": "0.501", "size": "20"}]},
+            bk_other={"asks": [{"price": "0.4995", "size": "18"}], "bids": [{"price": "0.501", "size": "20"}]},
             now_ts=1795000002.0,
         )
         self.assertIsNone(tight_cand)

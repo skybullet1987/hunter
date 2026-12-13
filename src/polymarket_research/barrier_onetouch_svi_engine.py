@@ -451,6 +451,81 @@ def parse_hit_event(ev: Dict[str, Any], asset: str, horizon_group: str, series_s
         return []
 
 
+# PCL-155 (Colab NB05): Direction-aware empirical 1-minute Binance candle wick-touch
+# ratios P_emp(touch) / (2 * N(-z)) calibrated across 521,280 real finalized 1m candles
+# (260,640 BTCUSDT + 260,640 ETHUSDT, 50% chronological Train / 50% Sealed Holdout;
+# cut Sealed Holdout RMSE by -48.4%: 602.6 -> 310.8 bps).
+EMPIRICAL_BINANCE_1M_WICK_Z_KNOTS: Tuple[float, ...] = (0.0, 0.6, 1.0, 1.5, 2.0, 2.5)
+EMPIRICAL_BINANCE_1M_WICK_RATIO_UP: Tuple[float, ...] = (1.0, 0.7626, 0.7359, 0.9045, 1.3502, 2.7831)
+EMPIRICAL_BINANCE_1M_WICK_RATIO_DOWN: Tuple[float, ...] = (1.0, 0.9026, 0.9683, 1.2234, 2.0949, 4.5535)
+EMPIRICAL_BINANCE_1M_4PARAM_COEFFS: Tuple[float, float, float, float] = (
+    1.38637,
+    -1.09272,
+    0.67546,
+    -0.42831,
+)
+
+
+def empirical_binance_1m_wick_multiplier(
+    z_dist: float,
+    direction: str = "UP",
+) -> float:
+    """
+    Returns the pure-Python direction-aware empirical 1-minute Binance candle wick multiplier
+    `P_emp(touch) / (2 * N(-z))` via smooth log-linear interpolation across the 521,280-candle
+    empirical knots (`EMPIRICAL_BINANCE_1M_WICK_Z_KNOTS`).
+    Properties verified across `z in [0, 4]`:
+      - Strictly `DOWN > UP` for all `z > 0` (liquidation crash wicks hit barriers more often).
+      - `2 * N(-z) * empirical_binance_1m_wick_multiplier(z, direction)` is strictly monotonically
+        decreasing in `z` (no-arbitrage strike monotonicity preserved everywhere).
+    """
+    z = float(z_dist)
+    if not math.isfinite(z) or z <= 0.0:
+        return 1.0
+    dir_u = str(direction or "UP").strip().upper()
+    ratios = EMPIRICAL_BINANCE_1M_WICK_RATIO_UP if dir_u == "UP" else EMPIRICAL_BINANCE_1M_WICK_RATIO_DOWN
+    if z >= EMPIRICAL_BINANCE_1M_WICK_Z_KNOTS[-1]:
+        return float(ratios[-1])
+    for idx in range(len(EMPIRICAL_BINANCE_1M_WICK_Z_KNOTS) - 1):
+        z0 = EMPIRICAL_BINANCE_1M_WICK_Z_KNOTS[idx]
+        z1 = EMPIRICAL_BINANCE_1M_WICK_Z_KNOTS[idx + 1]
+        if z0 <= z <= z1:
+            w = (z - z0) / max(1e-12, z1 - z0)
+            return float(math.exp((1.0 - w) * math.log(ratios[idx]) + w * math.log(ratios[idx + 1])))
+    return float(ratios[-1])
+
+
+def empirical_binance_1m_wick_touch_prob(
+    spot: float,
+    strike: float,
+    tte_seconds: float,
+    iv_annual: float,
+    direction: str,
+) -> float:
+    """
+    Direct direction-aware empirical 1-minute Binance wick first-passage touch probability:
+    `2 * N(-z) * empirical_binance_1m_wick_multiplier(z, direction)`.
+    """
+    if spot <= 0.0 or strike <= 0.0:
+        return 0.0
+    dir_u = str(direction or "UP").strip().upper()
+    if dir_u == "UP" and spot >= strike:
+        return 1.0
+    if dir_u == "DOWN" and spot <= strike:
+        return 1.0
+    if tte_seconds <= 1.0:
+        return 0.0
+    t_years = float(tte_seconds) / (365.25 * 86400.0)
+    sig_eff = max(0.08, min(4.0, float(iv_annual)))
+    v_sqrt_t = sig_eff * math.sqrt(t_years)
+    if v_sqrt_t <= 1e-8:
+        return 0.0
+    z = abs(math.log(float(strike) / float(spot))) / v_sqrt_t
+    p_gauss = 2.0 * _fast_norm_cdf(-z)
+    p_emp = p_gauss * empirical_binance_1m_wick_multiplier(z, dir_u)
+    return max(0.0001, min(0.9999, p_emp))
+
+
 def first_passage_touch_prob(
     spot: float,
     strike: float,
@@ -461,6 +536,7 @@ def first_passage_touch_prob(
     jump_tail_blend: float = 0.08,
     forward_drift_annual: float = 0.0,
     realized_vol_ratio: float = 1.0,
+    use_empirical_1m_wick_curve: bool = False,
 ) -> float:
     """
     Computes continuous first-passage barrier touch probability under risk-neutral
@@ -470,6 +546,10 @@ def first_passage_touch_prob(
       2. `jump_tail_blend` scaled by `realized_vol_ratio` (`ChatGPT #7` dynamic regime-switching
          jump intensity): fat-tailed jump-diffusion mixture (1.65x vol stress regime).
       3. `forward_drift_annual` (`Gemini #14`): Deribit futures/forward carry drift `r_impl`.
+      4. `use_empirical_1m_wick_curve` (`PCL-155` / Colab NB05): when True (crypto Binance 1m
+         barriers), applies the direction-aware (`UP` vs `DOWN`) empirical 1-minute Binance wick
+         calibration (full weight on `<= 48h` short-TTE barriers, smoothly `sqrt(48h/tte)`-blended
+         into jump-diffusion for longer maturities).
     """
     if spot <= 0.0 or strike <= 0.0:
         return 0.0
@@ -503,6 +583,10 @@ def first_passage_touch_prob(
     rv_mult = max(0.5, min(3.5, float(realized_vol_ratio or 1.0))) ** 1.5
     eff_jump_blend = min(0.35, max(0.02, float(jump_tail_blend) * rv_mult)) if abs(realized_vol_ratio - 1.0) > 1e-6 else float(jump_tail_blend)
     p_total = (1.0 - eff_jump_blend) * p_normal + eff_jump_blend * p_jump
+    if use_empirical_1m_wick_curve:
+        p_emp = empirical_binance_1m_wick_touch_prob(spot, strike, tte_seconds, iv_annual, direction)
+        w_emp = 1.0 if float(tte_seconds) <= (48.0 * 3600.0) else math.sqrt((48.0 * 3600.0) / float(tte_seconds))
+        p_total = w_emp * p_emp + (1.0 - w_emp) * p_total
     return max(0.0001, min(0.9999, p_total))
 
 

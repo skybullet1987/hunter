@@ -678,7 +678,14 @@ class UnifiedExecutionCoordinator:
                 _fast_res = 20.0
         else:
             _fast_res = max(0.0, _sf(fast_arb_reserve_usd, 20.0))
-        _cash_flr = 10.0 if cash_floor_reserve_usd is None else max(0.0, _sf(cash_floor_reserve_usd, 10.0))
+        if cash_floor_reserve_usd is None:
+            _raw_cf = rb_cfg.get("r0_cash_floor_reserve_usd") if isinstance(rb_cfg, Mapping) else None
+            if _raw_cf is not None and not isinstance(_raw_cf, bool):
+                _cash_flr = max(0.0, min(50.0, _sf(_raw_cf, 10.0)))
+            else:
+                _cash_flr = 10.0
+        else:
+            _cash_flr = 10.0 if isinstance(cash_floor_reserve_usd, bool) else max(0.0, _sf(cash_floor_reserve_usd, 10.0))
 
         collat = max(0.0, _sf(getattr(self.harvester, "_last_known_collateral", 0.0), 0.0))
         if collat <= 0.0:

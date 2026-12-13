@@ -165,11 +165,9 @@ DEFAULT_HOLISTIC_CONFIG: Dict[str, Any] = {
             "LP_2A_COVER_FLOOR_COMPLETE_SET",
             "S2_RTDS_EXACT_TWAP_INTEGRATOR",
             "S2_EXACT_TWAP_LOCK",
-            "D1_SAME_ORACLE_DOMINANCE_BOX",
-            "D1_QUIET_BOOK_BOX",
-            "D1_4H_DOMINANCE_BOX",
         ],
         "d1_max_box_cost_net": 0.985,
+        "d1_min_depth_mult_gate": 2.25,
         "d1_reject_sequential_fok_live": True,
         "d1_probation_breaker_enabled": True,
         "d1_probation_max_post_reset_losses": 2,
@@ -245,6 +243,7 @@ DEFAULT_HOLISTIC_CONFIG: Dict[str, Any] = {
         "d1_rebate_maker_cap_usd": 12.0,
         "gatling_enabled": True,
         "gatling_fast_gun_reserve_usd": 22.5,
+        "r0_cash_floor_reserve_usd": 10.0,
         "gatling_concave_exp": 0.65,
         "gatling_base_clip_d1_usd": 22.0,
         "gatling_base_clip_core_usd": 20.0,
@@ -266,14 +265,19 @@ DEFAULT_HOLISTIC_CONFIG: Dict[str, Any] = {
         "b2_max_same_direction_crypto_usd": 0.0,
         "r1_max_daily_losses_per_sleeve": 3,
         "enable_mkr_reward_complete_set_shield": True,
-        "c1_parallel_fok_max_box_cost_net": 0.991,
-        "c1_parallel_fok_min_depth_mult": 3.0,
-        "c1_ws_live_min_net_edge_bps": 90.0,
+        "c1_parallel_fok_max_box_cost_net": 0.9935,
+        "c1_parallel_fok_min_depth_mult": 1.25,
+        "c1_ws_live_min_net_edge_bps": 15.0,
+        "cal_cond_max_lockup_hours": 120.0,
         "live_sleeve_reset_entry_ts": {
             "W_PRUNE1_DEAD_NO_BOND": 1794120000.0,
-            "ZEROFEE1_C1_COMPLETE_SET": 1794695000.0,
-            "D1_SAME_ORACLE_DOMINANCE_BOX": 1796146500.0,
+            "ZEROFEE1_C1_COMPLETE_SET": 1797042000.0,
+            "D1_SAME_ORACLE_DOMINANCE_BOX": 1796932800.0,
             "BOND2_MOOV2_WHITELIST_FINAL_HOUR_CARRY": 1795215600.0,
+            "T4C_MIDRANGE_DERIBIT_IV_SKEW": 1797120000.0,
+            "BARBELL_T4C_DERIBIT_SKEW": 1797120000.0,
+            "T4B_STRIKE_LADDER_CONVEXITY_RV": 1796958000.0,
+            "BARBELL_T4B_CONVEXITY_RV": 1796958000.0,
         },
         "enable_ungraduated_v3_math_live": False,
         "enable_c1_gasless_batch_merge": True,
@@ -339,6 +343,7 @@ DEFAULT_HOLISTIC_CONFIG: Dict[str, Any] = {
         "v8_lp_2b_enable_paired_bid_for_qmin": False,
         "enable_v8_lp_2a_cover_floor_complete_set": False,
         "freeze_domain_a_auto_graduation": True,
+        "single_leg_post_clinch_only_mode": False,
         "allow_graduated_v14_bleed_shield_domain_a_promotion": True,
         "enable_barbell_graduated_live": False,
         "barbell_graduated_tracks": [],
@@ -346,22 +351,75 @@ DEFAULT_HOLISTIC_CONFIG: Dict[str, Any] = {
         "barbell_max_open_nav_pct": 0.150,
         "barbell_max_open_slots": 4,
         "barbell_max_resting_quotes": 8,
+        "r0_graduated_max_open_nav_pct": 0.880,
+        "r0_graduated_max_open_slots": 24,
+        "r0_graduated_max_resting_quotes": 16,
         "barbell_t5b_max_resting_quotes": 6,
         "enable_barbell_t5b_weather_live": True,
         "enable_barbell_t5b_sports_live": True,
         "enable_barbell_t4g_map_winner_live": True,
+        "barbell_t4b_maker_only_live": False,
+        "barbell_t4i_maker_only_live": True,
+        "barbell_t4i_max_tte_hours": 4.0,
+        "barbell_t9l_max_tte_days": 7.0,
         "barbell_t5b_weather_max_nav_pct": 0.035,
         "barbell_t5b_sports_max_nav_pct": 0.030,
         "barbell_t5b_macro_max_nav_pct": 0.030,
         "barbell_t5b_props_max_nav_pct": 0.030,
         "graduated_max_weather_positions_per_city_day": 1,
         "graduated_max_slots_per_sports_event": 0,
-        "barbell_track_nav_pct_overrides": {},
+        "barbell_track_nav_pct_overrides": {
+            "DELTA_NEUTRAL_CRYPTO_SMILE_PAIR": 0.10,
+            "T8D_TENNIS_HANDICAP_BO5_AND_POSTSET1_TREE_RV": 0.05,
+            "R0_01_CRYPTO_STRICT_STRIKE_LADDER_DOMINANCE": 0.08,
+            "R0_03_RANGE_SUBSET_ABOVE_LOWER_BOUND_BOX": 0.08,
+            "R0_04_RANGE_DISJOINT_ABOVE_UPPER_BOUND_BOX": 0.08,
+            "R0_05_TERMINAL_IMPLIES_ONETOUCH_INCLUSION_BOX": 0.08,
+            "R0_06_UP_BARRIER_MONOTONICITY_BOX": 0.08,
+            "R0_19_US_SPORTS_ML_VS_FAVORITE_SPREAD_CORRIDOR": 0.08,
+            "R0_20_SPORTS_ALT_SPREAD_LADDER_CORRIDOR_BOX": 0.08,
+            "R0_21_SPORTS_ALT_TOTAL_OVER_UNDER_CORRIDOR_BOX": 0.08,
+            "R0_26_COMBAT_UFC_DISTANCE_VS_DECISION_DOMINANCE": 0.08,
+            "R0_31_OFFICIAL_FINAL_SCOREBOARD_SETTLEMENT_BOND": 0.08,
+            "R0_33_TENNIS_BO3_MATCH_VS_HANDICAP_DOMINANCE": 0.08,
+            "R0_35_PLAYER_PROP_MILESTONE_MONOTONICITY_BOX": 0.08,
+            "R0_37_ZERO_FEE_DEADLINE_CALENDAR_MAKER_BOX": 0.08,
+            "R0_38_CRYPTO_RANGE_BRACKET_DISJOINT_NO_MAKER_BOX": 0.08,
+            "R0_39_NEGRISK_FAVORITE_PAIR_MAKER_CONVERT": 0.08,
+            "R0_40_CROSS_MARKET_IMPLICATION_MAKER_BOX": 0.08,
+            "R0_41_SUBPERIOD_AND_TEAM_TOTAL_CORRIDOR_BOX": 0.25,
+            "R0_42_NEGRISK_FAVORITE_TRIPLE_AND_TAIL_CONVERT": 0.35,
+            "R0_43_CROSS_STRUCTURE_STANDALONE_NEGRISK_PARITY_BOX": 0.15,
+            "R0_44_HEDGED_LP_REWARD_COMPLETE_SET_SHIELD": 0.35,
+        },
         "graduated_kelly_mult": 0.32,
         "graduated_kelly_edge_shrinkage": 0.80,
         "graduated_kelly_corr_rho": 0.60,
         "graduated_kelly_min_nav_pct_default": 0.025,
-        "graduated_kelly_min_nav_pct_overrides": {},
+        "graduated_kelly_min_nav_pct_overrides": {
+            "DELTA_NEUTRAL_CRYPTO_SMILE_PAIR": 0.04,
+            "T8D_TENNIS_HANDICAP_BO5_AND_POSTSET1_TREE_RV": 0.03,
+            "R0_01_CRYPTO_STRICT_STRIKE_LADDER_DOMINANCE": 0.04,
+            "R0_03_RANGE_SUBSET_ABOVE_LOWER_BOUND_BOX": 0.04,
+            "R0_04_RANGE_DISJOINT_ABOVE_UPPER_BOUND_BOX": 0.04,
+            "R0_05_TERMINAL_IMPLIES_ONETOUCH_INCLUSION_BOX": 0.04,
+            "R0_06_UP_BARRIER_MONOTONICITY_BOX": 0.04,
+            "R0_19_US_SPORTS_ML_VS_FAVORITE_SPREAD_CORRIDOR": 0.04,
+            "R0_20_SPORTS_ALT_SPREAD_LADDER_CORRIDOR_BOX": 0.04,
+            "R0_21_SPORTS_ALT_TOTAL_OVER_UNDER_CORRIDOR_BOX": 0.04,
+            "R0_26_COMBAT_UFC_DISTANCE_VS_DECISION_DOMINANCE": 0.04,
+            "R0_31_OFFICIAL_FINAL_SCOREBOARD_SETTLEMENT_BOND": 0.04,
+            "R0_33_TENNIS_BO3_MATCH_VS_HANDICAP_DOMINANCE": 0.04,
+            "R0_35_PLAYER_PROP_MILESTONE_MONOTONICITY_BOX": 0.04,
+            "R0_37_ZERO_FEE_DEADLINE_CALENDAR_MAKER_BOX": 0.04,
+            "R0_38_CRYPTO_RANGE_BRACKET_DISJOINT_NO_MAKER_BOX": 0.04,
+            "R0_39_NEGRISK_FAVORITE_PAIR_MAKER_CONVERT": 0.04,
+            "R0_40_CROSS_MARKET_IMPLICATION_MAKER_BOX": 0.04,
+            "R0_41_SUBPERIOD_AND_TEAM_TOTAL_CORRIDOR_BOX": 0.10,
+            "R0_42_NEGRISK_FAVORITE_TRIPLE_AND_TAIL_CONVERT": 0.12,
+            "R0_43_CROSS_STRUCTURE_STANDALONE_NEGRISK_PARITY_BOX": 0.08,
+            "R0_44_HEDGED_LP_REWARD_COMPLETE_SET_SHIELD": 0.12,
+        },
         "graduated_ignore_shadow_suggested_notional_cap": False,
         "enable_directional_graduated_live": False,
         "directional_graduated_sleeves": [],
@@ -371,7 +429,16 @@ DEFAULT_HOLISTIC_CONFIG: Dict[str, Any] = {
         "directional_sleeve_nav_pct_overrides": {},
         "graduated_tournament_daily_net_loss_usd": 7.50,
         "graduated_tournament_daily_gross_loss_usd": 12.00,
+        "graduated_tournament_daily_net_loss_nav_pct": 0.0,
+        "graduated_tournament_daily_gross_loss_nav_pct": 0.0,
         "graduated_tournament_max_daily_losses_per_sleeve": 3,
+        "barbell_enforce_maker_only_bucket2": False,
+        "barbell_min_clv_bps_for_graduation": 0.0,
+        "barbell_disable_mtm_stop_loss_short_tte_hours": 0.0,
+        "barbell_hwm_throttle_dd_pct": 0.0,
+        "barbell_hwm_pause_dd_pct": 0.0,
+        "barbell_hwm_reset_ts": 0.0,
+        "barbell_hwm_ratchet_confirm_sec": 90.0,
         "graduated_minor_salvage_strike_exempt_usd": 0.0,
         "graduated_minor_salvage_strike_exempt_nav_pct": 0.0,
         "graduated_isolate_t5b_subdomain_breakers": False,
@@ -509,6 +576,7 @@ DEFAULT_HOLISTIC_CONFIG: Dict[str, Any] = {
         "sll_preserve_fifo_rank1_on_zero_ask": True,
         "bond1_fast_clinch_zerofee_max_bid_px": 0.998,
         "bond1_postonly_maker_fast_clinch_max_bid_px": 0.998,
+        "bond1_ultra_fast_60m_maker_max_bid_px": 0.998,
         "bond1_fast_clinch_max_lockup_sec": 10800.0,
         "bond1_fast_clinch_zerofee_taker_sweep": True,
         "ws_clinch_fak_min_notional_usd": 1.05,
@@ -522,6 +590,7 @@ DEFAULT_HOLISTIC_CONFIG: Dict[str, Any] = {
         "carry_recycle_min_bps_hr_delta": 75.0,
         "standing_r0_mandate_graduation_enabled": True,
         "instant_merge_r0_max_nav_pct": 0.35,
+        "short_horizon_r0_max_nav_pct": 0.25,
         "enable_v10_bounded_floor_maker_completion": False,
         "v10_bounded_floor_maker_min_edge_bps": 12.0,
         "dormant_ws_rescan_max_tokens": 1200,
@@ -535,6 +604,12 @@ DEFAULT_HOLISTIC_CONFIG: Dict[str, Any] = {
         "non_r0_max_total_open_exposure_usd": 0.0,
         "non_r0_max_total_open_exposure_nav_pct": 0.0,
         "non_r0_max_per_macro_factor_usd": 0.0,
+        "non_r0_max_per_macro_factor_nav_pct": 0.0,
+        "barbell_net_delta_crypto_cap_usd": 16.0,
+        "barbell_net_delta_crypto_cap_nav_pct": 0.0,
+        "barbell_stop_loss_max_drawdown_pct": 0.25,
+        "barbell_stop_loss_min_bid_px": 0.03,
+        "barbell_stop_loss_min_bid_size": 5.0,
         "enable_s2_negrisk_presplit_yes_live": False,
         "s2_negrisk_presplit_yes_min_ask_sum": 1.045,
         "s2_negrisk_presplit_yes_min_bid_sum": 1.015,
@@ -545,6 +620,10 @@ DEFAULT_HOLISTIC_CONFIG: Dict[str, Any] = {
         "barbell_t2c_max_tte_days": 14.0,
         "barbell_t5_max_tte_days": 30.5,
         "barbell_crypto_convex_max_tte_days": 14.5,
+        "barbell_t4b_maker_max_tte_days": 5.0,
+        "barbell_dn_smile_max_tte_days": 5.0,
+        "t4c_bl_skew_weight": 1.0,
+        "t4c_bl_skew_max_abs": 1.0,
         "graduated_track_fast_fail_max_drawdown_usd": 10.0,
         "graduated_track_fast_fail_max_consecutive_losses": 3,
         "enable_graduated_early_tp_recycling": False,
@@ -569,6 +648,65 @@ DEFAULT_HOLISTIC_CONFIG: Dict[str, Any] = {
         "weekly_wfo_min_profit_factor": 1.45,
         "weekly_wfo_max_pbo": 0.20,
     },
+}
+
+
+_PURE_R0_OVERRIDE_CORE_SLEEVES: frozenset[str] = frozenset(
+    {
+        "D1_SAME_ORACLE_DOMINANCE_BOX",
+        "D1_QUIET_BOOK_BOX",
+        "D1_4H_DOMINANCE_BOX",
+        "C1_BINARY_COMPLETE_SET",
+        "ZEROFEE1_C1_COMPLETE_SET",
+        "BOND1_UMA_RESOLUTION_CARRY",
+        "BOND2_MOOV2_WHITELIST_FINAL_HOUR_CARRY",
+        "BOND3_MULTISOURCE_DEAD_SPLIT",
+        "UMA_READY1_LIVENESS_PRIORITY",
+        "MKR_LOCK1_POST_CLINCH_REBATE_SWEEPER",
+        "NR_M1_DEAD_SEED_OVERROUND",
+        "NR2_PURE_CASH_CONVERT",
+        "NR2_2LEG_CONVERT_NO_SUBSET_ARB",
+        "NR2_CONVERT_NO_SUBSET_ARB",
+        "CAL1_DEADLINE_SURVIVAL_AND_SCALAR_LADDER_BOX",
+        "COND1_MACRO_PARTITION_BOX",
+        "SP1_NBA_ZERO_FEE_BOX",
+        "SP3_SPORTS_CORRIDOR_DOMINANCE_BOX",
+        "B3_BARRIER_MONO_BOX",
+        "CM_B3_PYTH_BARRIER_BOX",
+        "MKR_REWARD_COMPLETE_SET_SHIELD",
+    }
+)
+
+
+def _is_pure_r0_barbell_override_key(raw_key: str) -> bool:
+    """Returns True for R0_* tournament tracks, BARBELL_R0_* live sleeves, and Pure-R0 core sleeves."""
+    ku = str(raw_key or "").strip().upper()
+    if not ku or ku == "SP3_NFL_EXACT_MARGIN_AND_KEY_NUMBER_MIDDLE":
+        return False
+    if ku.startswith(("R0_", "BARBELL_R0_")):
+        return True
+    if ku in _PURE_R0_OVERRIDE_CORE_SLEEVES:
+        return True
+    try:
+        from src.polymarket_research.sleeve_registry import (
+            PURE_R0_CORE_SLEEVES,
+            R0_TOURNAMENT_LIVE_SLEEVES,
+        )
+
+        if ku in PURE_R0_CORE_SLEEVES or ku in R0_TOURNAMENT_LIVE_SLEEVES:
+            return True
+    except Exception:
+        pass
+    return False
+
+
+_OPTIONAL_PCL140_RISKLESS_FLOAT_BOUNDS: Dict[str, Tuple[float, float]] = {
+    "barbell_t4b_maker_max_tte_days": (0.5, 30.5),
+    "barbell_dn_smile_max_tte_days": (0.5, 30.5),
+    "graduated_max_join_l1_queue_usd": (50.0, 10000.0),
+    "congested_0999_wall_buried_release_sec": (5.0, 20.0),
+    "congested_0999_wall_min_shares": (500.0, 100000.0),
+    "d1_inline_scratch_strike_exempt_usd": (0.0, 1.0),
 }
 
 
@@ -622,8 +760,11 @@ def _deep_merge_validated(defaults: Dict[str, Any], raw: Dict[str, Any]) -> Dict
                     if not isinstance(dv, (int, float)) or isinstance(dv, bool) or not math.isfinite(float(dv)):
                         raise ValueError(f"{section}.{k}[{dk!r}] must be finite float")
                     dv_f = float(dv)
-                    if k in ("barbell_track_nav_pct_overrides", "graduated_kelly_min_nav_pct_overrides") and not (0.005 <= dv_f <= 0.15):
-                        raise ValueError(f"{section}.{k}[{dk!r}]={dv_f} out of safe [0.005, 0.15] range")
+                    if k in ("barbell_track_nav_pct_overrides", "graduated_kelly_min_nav_pct_overrides"):
+                        _is_r0_dk = _is_pure_r0_barbell_override_key(dk)
+                        _hi_ov = (0.35 if k == "barbell_track_nav_pct_overrides" else 0.35) if _is_r0_dk else 0.15
+                        if not (0.005 <= dv_f <= _hi_ov):
+                            raise ValueError(f"{section}.{k}[{dk!r}]={dv_f} out of safe [0.005, {_hi_ov}] range")
                     if k == "directional_sleeve_nav_pct_overrides" and not (0.005 <= dv_f <= 0.06):
                         raise ValueError(f"{section}.{k}[{dk!r}]={dv_f} out of safe [0.005, 0.06] range")
                     merged_d[dk.strip().upper()] = dv_f
@@ -632,6 +773,16 @@ def _deep_merge_validated(defaults: Dict[str, Any], raw: Dict[str, Any]) -> Dict
                 if not isinstance(val, (int, float)) or isinstance(val, bool) or not math.isfinite(float(val)):
                     raise ValueError(f"{section}.{k} must be finite float")
                 out[section][k] = float(val)
+        if section == "riskless_boxes":
+            for opt_k, (opt_lo, opt_hi) in _OPTIONAL_PCL140_RISKLESS_FLOAT_BOUNDS.items():
+                if opt_k in sec_in and sec_in[opt_k] is not None:
+                    opt_v = sec_in[opt_k]
+                    if isinstance(opt_v, bool) or not isinstance(opt_v, (int, float)) or not math.isfinite(float(opt_v)):
+                        raise ValueError(f"riskless_boxes.{opt_k} must be finite float")
+                    opt_f = float(opt_v)
+                    if not (opt_lo <= opt_f <= opt_hi):
+                        raise ValueError(f"riskless_boxes.{opt_k} must be in [{opt_lo}, {opt_hi}]")
+                    out[section][opt_k] = opt_f
 
     d_cfg = out["directional"]
     if not (0.45 <= d_cfg["max_taker_price_1h"] <= 0.85):
@@ -776,6 +927,15 @@ def _deep_merge_validated(defaults: Dict[str, Any], raw: Dict[str, Any]) -> Dict
         raise ValueError("riskless_boxes.bond1_fast_clinch_zerofee_max_bid_px must be in [0.996, 0.998]")
     if not (0.990 <= float(b_cfg.get("bond1_postonly_maker_fast_clinch_max_bid_px", 0.998)) <= 0.999):
         raise ValueError("riskless_boxes.bond1_postonly_maker_fast_clinch_max_bid_px must be in [0.990, 0.999]")
+    _uf60_raw = b_cfg.get("bond1_ultra_fast_60m_maker_max_bid_px", 0.998)
+    if _uf60_raw is not None:
+        if (
+            isinstance(_uf60_raw, bool)
+            or not isinstance(_uf60_raw, (int, float))
+            or not math.isfinite(float(_uf60_raw))
+            or not (0.950 <= float(_uf60_raw) <= 0.999)
+        ):
+            raise ValueError("riskless_boxes.bond1_ultra_fast_60m_maker_max_bid_px must be a finite float in [0.950, 0.999]")
     if not (300.0 <= float(b_cfg.get("bond1_fast_clinch_max_lockup_sec", 10800.0)) <= 14400.0):
         raise ValueError("riskless_boxes.bond1_fast_clinch_max_lockup_sec must be in [300.0, 14400.0]")
     if not (100.0 <= float(b_cfg.get("bond1_max_join_queue_usd", 350.0)) <= 1000.0):
@@ -816,6 +976,8 @@ def _deep_merge_validated(defaults: Dict[str, Any], raw: Dict[str, Any]) -> Dict
         raise ValueError("riskless_boxes.carry_recycle_min_bps_hr_delta must be in [10.0, 300.0]")
     if not (0.15 <= float(b_cfg.get("instant_merge_r0_max_nav_pct", 0.35)) <= 0.45):
         raise ValueError("riskless_boxes.instant_merge_r0_max_nav_pct must be in [0.15, 0.45]")
+    if not (0.15 <= float(b_cfg.get("short_horizon_r0_max_nav_pct", 0.25)) <= 0.30):
+        raise ValueError("riskless_boxes.short_horizon_r0_max_nav_pct must be in [0.15, 0.30]")
     if not (5.0 <= float(b_cfg.get("v10_bounded_floor_maker_min_edge_bps", 12.0)) <= 100.0):
         raise ValueError("riskless_boxes.v10_bounded_floor_maker_min_edge_bps must be in [5.0, 100.0]")
     if not (64 <= int(b_cfg.get("dormant_ws_rescan_max_tokens", 1200)) <= 2400):
@@ -932,6 +1094,12 @@ def _deep_merge_validated(defaults: Dict[str, Any], raw: Dict[str, Any]) -> Dict
         raise ValueError("riskless_boxes.barbell_max_open_slots must be in [1, 36]")
     if not (1 <= int(b_cfg.get("barbell_max_resting_quotes", 8)) <= 30):
         raise ValueError("riskless_boxes.barbell_max_resting_quotes must be in [1, 30]")
+    if not (0.35 <= float(b_cfg.get("r0_graduated_max_open_nav_pct", 0.880)) <= 0.92):
+        raise ValueError("riskless_boxes.r0_graduated_max_open_nav_pct must be in [0.35, 0.92]")
+    if not (4 <= int(b_cfg.get("r0_graduated_max_open_slots", 24)) <= 48):
+        raise ValueError("riskless_boxes.r0_graduated_max_open_slots must be in [4, 48]")
+    if not (4 <= int(b_cfg.get("r0_graduated_max_resting_quotes", 16)) <= 36):
+        raise ValueError("riskless_boxes.r0_graduated_max_resting_quotes must be in [4, 36]")
     if not (0.005 <= float(b_cfg.get("directional_canary_max_nav_pct", 0.030)) <= 0.10):
         raise ValueError("riskless_boxes.directional_canary_max_nav_pct must be in [0.005, 0.10]")
     if not (0.02 <= float(b_cfg.get("directional_max_open_nav_pct", 0.150)) <= 0.45):
@@ -942,6 +1110,30 @@ def _deep_merge_validated(defaults: Dict[str, Any], raw: Dict[str, Any]) -> Dict
         raise ValueError("riskless_boxes.graduated_tournament_daily_net_loss_usd must be in [1.0, 100.0]")
     if not (1.0 <= float(b_cfg.get("graduated_tournament_daily_gross_loss_usd", 12.00)) <= 150.0):
         raise ValueError("riskless_boxes.graduated_tournament_daily_gross_loss_usd must be in [1.0, 150.0]")
+    _gt_net_pct_raw = b_cfg.get("graduated_tournament_daily_net_loss_nav_pct", 0.0)
+    if isinstance(_gt_net_pct_raw, bool) or not (math.isfinite(float(_gt_net_pct_raw)) and 0.0 <= float(_gt_net_pct_raw) <= 0.25):
+        raise ValueError("riskless_boxes.graduated_tournament_daily_net_loss_nav_pct must be in [0.0, 0.25]")
+    _gt_gross_pct_raw = b_cfg.get("graduated_tournament_daily_gross_loss_nav_pct", 0.0)
+    if isinstance(_gt_gross_pct_raw, bool) or not (math.isfinite(float(_gt_gross_pct_raw)) and 0.0 <= float(_gt_gross_pct_raw) <= 0.40):
+        raise ValueError("riskless_boxes.graduated_tournament_daily_gross_loss_nav_pct must be in [0.0, 0.40]")
+    _bb_clv_raw = b_cfg.get("barbell_min_clv_bps_for_graduation", 0.0)
+    if isinstance(_bb_clv_raw, bool) or not (math.isfinite(float(_bb_clv_raw)) and 0.0 <= float(_bb_clv_raw) <= 2000.0):
+        raise ValueError("riskless_boxes.barbell_min_clv_bps_for_graduation must be in [0.0, 2000.0]")
+    _bb_mtm_h_raw = b_cfg.get("barbell_disable_mtm_stop_loss_short_tte_hours", 0.0)
+    if isinstance(_bb_mtm_h_raw, bool) or not (math.isfinite(float(_bb_mtm_h_raw)) and 0.0 <= float(_bb_mtm_h_raw) <= 168.0):
+        raise ValueError("riskless_boxes.barbell_disable_mtm_stop_loss_short_tte_hours must be in [0.0, 168.0]")
+    _bb_hwm_th_raw = b_cfg.get("barbell_hwm_throttle_dd_pct", 0.0)
+    if isinstance(_bb_hwm_th_raw, bool) or not (math.isfinite(float(_bb_hwm_th_raw)) and 0.0 <= float(_bb_hwm_th_raw) <= 0.50):
+        raise ValueError("riskless_boxes.barbell_hwm_throttle_dd_pct must be in [0.0, 0.50]")
+    _bb_hwm_ps_raw = b_cfg.get("barbell_hwm_pause_dd_pct", 0.0)
+    if isinstance(_bb_hwm_ps_raw, bool) or not (math.isfinite(float(_bb_hwm_ps_raw)) and 0.0 <= float(_bb_hwm_ps_raw) <= 0.60):
+        raise ValueError("riskless_boxes.barbell_hwm_pause_dd_pct must be in [0.0, 0.60]")
+    _bb_hwm_rst_raw = b_cfg.get("barbell_hwm_reset_ts", 0.0)
+    if isinstance(_bb_hwm_rst_raw, bool) or not (math.isfinite(float(_bb_hwm_rst_raw)) and float(_bb_hwm_rst_raw) >= 0.0):
+        raise ValueError("riskless_boxes.barbell_hwm_reset_ts must be >= 0.0")
+    _bb_hwm_cfm_raw = b_cfg.get("barbell_hwm_ratchet_confirm_sec", 90.0)
+    if isinstance(_bb_hwm_cfm_raw, bool) or not (math.isfinite(float(_bb_hwm_cfm_raw)) and 0.0 <= float(_bb_hwm_cfm_raw) <= 600.0):
+        raise ValueError("riskless_boxes.barbell_hwm_ratchet_confirm_sec must be in [0.0, 600.0]")
     if not (1 <= int(b_cfg.get("graduated_tournament_max_daily_losses_per_sleeve", 3)) <= 10):
         raise ValueError("riskless_boxes.graduated_tournament_max_daily_losses_per_sleeve must be in [1, 10]")
     if not (10.0 <= float(b_cfg.get("graduated_tournament_signal_max_age_sec", 90.0)) <= 600.0):
@@ -956,6 +1148,9 @@ def _deep_merge_validated(defaults: Dict[str, Any], raw: Dict[str, Any]) -> Dict
         raise ValueError("riskless_boxes.non_r0_max_total_open_exposure_nav_pct must be in [0.0, 0.95]")
     if not (0.0 <= float(b_cfg.get("non_r0_max_per_macro_factor_usd", 0.0)) <= 2000.0):
         raise ValueError("riskless_boxes.non_r0_max_per_macro_factor_usd must be in [0.0, 2000.0]")
+    _mf_pct_raw = b_cfg.get("non_r0_max_per_macro_factor_nav_pct", 0.0)
+    if isinstance(_mf_pct_raw, bool) or not (math.isfinite(float(_mf_pct_raw)) and 0.0 <= float(_mf_pct_raw) <= 0.95):
+        raise ValueError("riskless_boxes.non_r0_max_per_macro_factor_nav_pct must be in [0.0, 0.95]")
     if not (1.00 <= float(b_cfg.get("s2_negrisk_presplit_yes_min_ask_sum", 1.045)) <= 1.50):
         raise ValueError("riskless_boxes.s2_negrisk_presplit_yes_min_ask_sum must be in [1.00, 1.50]")
     if not (0.95 <= float(b_cfg.get("s2_negrisk_presplit_yes_min_bid_sum", 1.015)) <= 1.50):
@@ -968,6 +1163,19 @@ def _deep_merge_validated(defaults: Dict[str, Any], raw: Dict[str, Any]) -> Dict
         raise ValueError("riskless_boxes.barbell_t5_max_tte_days must be in [1.0, 90.0]")
     if not (1.0 <= float(b_cfg.get("barbell_crypto_convex_max_tte_days", 14.5)) <= 30.5):
         raise ValueError("riskless_boxes.barbell_crypto_convex_max_tte_days must be in [1.0, 30.5]")
+    if not (0.5 <= float(b_cfg.get("barbell_t4b_maker_max_tte_days", 5.0)) <= 30.5):
+        raise ValueError("riskless_boxes.barbell_t4b_maker_max_tte_days must be in [0.5, 30.5]")
+    if not (0.5 <= float(b_cfg.get("barbell_dn_smile_max_tte_days", 5.0)) <= 30.5):
+        raise ValueError("riskless_boxes.barbell_dn_smile_max_tte_days must be in [0.5, 30.5]")
+    _r0_cf_raw = b_cfg.get("r0_cash_floor_reserve_usd", 10.0)
+    if isinstance(_r0_cf_raw, bool) or not (math.isfinite(float(_r0_cf_raw)) and 0.0 <= float(_r0_cf_raw) <= 50.0):
+        raise ValueError("riskless_boxes.r0_cash_floor_reserve_usd must be in [0.0, 50.0]")
+    _t4c_sw_raw = b_cfg.get("t4c_bl_skew_weight", 1.0)
+    if isinstance(_t4c_sw_raw, bool) or not (math.isfinite(float(_t4c_sw_raw)) and 0.0 <= float(_t4c_sw_raw) <= 1.0):
+        raise ValueError("riskless_boxes.t4c_bl_skew_weight must be in [0.0, 1.0]")
+    _t4c_sm_raw = b_cfg.get("t4c_bl_skew_max_abs", 1.0)
+    if isinstance(_t4c_sm_raw, bool) or not (math.isfinite(float(_t4c_sm_raw)) and 0.0 <= float(_t4c_sm_raw) <= 1.0):
+        raise ValueError("riskless_boxes.t4c_bl_skew_max_abs must be in [0.0, 1.0]")
     if not (1.0 <= float(b_cfg.get("graduated_track_fast_fail_max_drawdown_usd", 10.0)) <= 250.0):
         raise ValueError("riskless_boxes.graduated_track_fast_fail_max_drawdown_usd must be in [1.0, 250.0]")
     if not (1 <= int(b_cfg.get("graduated_track_fast_fail_max_consecutive_losses", 3)) <= 10):
@@ -995,8 +1203,9 @@ def _deep_merge_validated(defaults: Dict[str, Any], raw: Dict[str, Any]) -> Dict
     _k_min_ov = b_cfg.get("graduated_kelly_min_nav_pct_overrides")
     if isinstance(_k_min_ov, dict):
         for _km_k, _km_v in _k_min_ov.items():
-            if not (0.005 <= float(_km_v) <= 0.15):
-                raise ValueError(f"riskless_boxes.graduated_kelly_min_nav_pct_overrides[{_km_k}] must be in [0.005, 0.15]")
+            _km_hi = 0.35 if _is_pure_r0_barbell_override_key(str(_km_k)) else 0.15
+            if not (0.005 <= float(_km_v) <= _km_hi):
+                raise ValueError(f"riskless_boxes.graduated_kelly_min_nav_pct_overrides[{_km_k}] must be in [0.005, {_km_hi}]")
     if not (0.0 <= float(b_cfg.get("graduated_minor_salvage_strike_exempt_usd", 0.0)) <= 25.0):
         raise ValueError("riskless_boxes.graduated_minor_salvage_strike_exempt_usd must be in [0.0, 25.0]")
     if not (0.0 <= float(b_cfg.get("graduated_minor_salvage_strike_exempt_nav_pct", 0.0)) <= 0.05):
@@ -1020,7 +1229,31 @@ def _deep_merge_validated(defaults: Dict[str, Any], raw: Dict[str, Any]) -> Dict
             raise ValueError(f"riskless_boxes.{_t5b_se_k} must be in [0.005, 0.08]")
     if not (1 <= int(b_cfg.get("graduated_max_weather_positions_per_city_day", 1)) <= 6):
         raise ValueError("riskless_boxes.graduated_max_weather_positions_per_city_day must be in [1, 6]")
+    _d1_dm_raw = b_cfg.get("d1_min_depth_mult_gate", 2.25)
+    if isinstance(_d1_dm_raw, bool) or not (math.isfinite(float(_d1_dm_raw)) and 1.0 <= float(_d1_dm_raw) <= 10.0):
+        raise ValueError("riskless_boxes.d1_min_depth_mult_gate must be in [1.0, 10.0]")
+    _bnd_raw = b_cfg.get("barbell_net_delta_crypto_cap_usd", 16.0)
+    if isinstance(_bnd_raw, bool) or not (math.isfinite(float(_bnd_raw)) and 4.0 <= float(_bnd_raw) <= 200.0):
+        raise ValueError("riskless_boxes.barbell_net_delta_crypto_cap_usd must be in [4.0, 200.0]")
+    _bnd_pct_raw = b_cfg.get("barbell_net_delta_crypto_cap_nav_pct", 0.0)
+    if isinstance(_bnd_pct_raw, bool) or not (math.isfinite(float(_bnd_pct_raw)) and 0.0 <= float(_bnd_pct_raw) <= 0.50):
+        raise ValueError("riskless_boxes.barbell_net_delta_crypto_cap_nav_pct must be in [0.0, 0.50]")
+    _bsl_dd_raw = b_cfg.get("barbell_stop_loss_max_drawdown_pct", 0.25)
+    if isinstance(_bsl_dd_raw, bool) or not (math.isfinite(float(_bsl_dd_raw)) and 0.05 <= float(_bsl_dd_raw) <= 0.90):
+        raise ValueError("riskless_boxes.barbell_stop_loss_max_drawdown_pct must be in [0.05, 0.90]")
+    _bsl_px_raw = b_cfg.get("barbell_stop_loss_min_bid_px", 0.03)
+    if isinstance(_bsl_px_raw, bool) or not (math.isfinite(float(_bsl_px_raw)) and 0.01 <= float(_bsl_px_raw) <= 0.20):
+        raise ValueError("riskless_boxes.barbell_stop_loss_min_bid_px must be in [0.01, 0.20]")
+    _bsl_sz_raw = b_cfg.get("barbell_stop_loss_min_bid_size", 5.0)
+    if isinstance(_bsl_sz_raw, bool) or not (math.isfinite(float(_bsl_sz_raw)) and 1.0 <= float(_bsl_sz_raw) <= 100.0):
+        raise ValueError("riskless_boxes.barbell_stop_loss_min_bid_size must be in [1.0, 100.0]")
+    _ccl_raw = b_cfg.get("cal_cond_max_lockup_hours", 120.0)
+    if isinstance(_ccl_raw, bool) or not (math.isfinite(float(_ccl_raw)) and 24.0 <= float(_ccl_raw) <= 240.0):
+        raise ValueError("riskless_boxes.cal_cond_max_lockup_hours must be in [24.0, 240.0]")
+    b_cfg["d1_reject_sequential_fok_live"] = bool(b_cfg.get("d1_reject_sequential_fok_live", True))
     for _bk_bool in (
+        "single_leg_post_clinch_only_mode",
+        "barbell_enforce_maker_only_bucket2",
         "allow_graduated_v14_bleed_shield_domain_a_promotion",
         "enable_barbell_graduated_live",
         "enable_directional_graduated_live",
@@ -1110,6 +1343,7 @@ def _apply_auto_grad_overlay_dict(
         or (_base_rb.get("enable_s2_twap_lock_live") is False)
         or bool({"S2_EXACT_TWAP_LOCK", "S2_RTDS_EXACT_TWAP_INTEGRATOR"} & _base_paused_upper)
     )
+    _post_clinch_only_locked = bool(_base_rb.get("single_leg_post_clinch_only_mode", False))
 
     def _merge_paused_preserve_base(dst_rb: Dict[str, Any], incoming: Any) -> None:
         cur_p = list(dst_rb.get("paused_riskless_sleeves") or [])
@@ -1132,6 +1366,31 @@ def _apply_auto_grad_overlay_dict(
 
     def _is_dom_a_blocked_key(sub_k: str, val: Any) -> bool:
         sk = str(sub_k or "").strip().lower()
+        if _post_clinch_only_locked:
+            if sk == "single_leg_post_clinch_only_mode":
+                return val is not True
+            if sk in {
+                "enable_barbell_graduated_live",
+                "enable_directional_graduated_live",
+                "enable_s2_negrisk_presplit_yes_live",
+                "enable_two_leg_maker_anchor_boxes",
+                "enable_c1_passive_maker_first",
+                "enable_xm_passive_maker_canary",
+                "enable_live_synth_split_router",
+                "enable_zerofee1_mergeable_sweeper",
+                "enable_nr_m1_dead_seed_fanout",
+                "enable_esports1_bo3_intermission_box",
+                "enable_esports1_intermission_hc_total_box",
+                "enable_rt_mono1_scalar_ladders",
+                "enable_clinched_dead_leg_split_sell",
+            }:
+                return val is not False
+            if sk in {
+                "barbell_graduated_tracks",
+                "graduated_wave1_allowed_barbell_tracks",
+                "directional_graduated_sleeves",
+            }:
+                return bool(val)
         if sk == "enable_s2_twap_lock_live" and _s2_locked_disabled:
             return val is not False
         if not _freeze_dom_a:
@@ -1754,6 +2013,26 @@ def passes_capital_velocity_hurdle(
         _s_up = str(_cfg_sl or "").strip().upper()
         if _s_up:
             _det_168_sleeves.add(_s_up)
+    _is_cal_cond_sp3 = (
+        btype_u != "MULTI_LEG_BUNDLE"
+        and (
+            _sl_vel_u
+            in {
+                "CAL1_CALENDAR_MONO_BOX",
+                "CAL1_DEADLINE_SURVIVAL_AND_SCALAR_LADDER_BOX",
+                "COND1_CONDITIONAL_BOX",
+                "COND1_MACRO_PARTITION_BOX",
+                "SP3_SPORTS_CROSS_MARKET_BOX",
+                "SP3_SPORTS_CORRIDOR_DOMINANCE_BOX",
+                "R0_04_RANGE_DISJOINT_ABOVE_UPPER_BOUND_BOX",
+                "R0_05_TERMINAL_IMPLIES_ONETOUCH_INCLUSION_BOX",
+                "R0_19_US_SPORTS_ML_VS_FAVORITE_SPREAD_CORRIDOR",
+                "R0_20_SPORTS_ALT_SPREAD_LADDER_CORRIDOR_BOX",
+                "R0_21_SPORTS_ALT_TOTAL_OVER_UNDER_CORRIDOR_BOX",
+            }
+            or btype_u in {"CALENDAR_MONO", "CONDITIONAL_MONO"}
+        )
+    )
     _is_det_168_box = (
         btype_u != "MULTI_LEG_BUNDLE"
         and (
@@ -1761,7 +2040,16 @@ def passes_capital_velocity_hurdle(
             or btype_u in {"CALENDAR_MONO", "CONDITIONAL_MONO", "BARRIER_MONO", "LADDER_MONO"}
         )
     )
-    if _is_det_168_box:
+    if _is_cal_cond_sp3:
+        _cal_cond_h = float(_rb_vel.get("cal_cond_max_lockup_hours", 120.0) or 120.0)
+        max_hrs = _cal_cond_h
+        if prof.get("tier") in {"UNLEASHED_LAUNCH", "SEED", "SEED_SURVIVAL"}:
+            min_bps_hr = min(min_bps_hr, 3.0)
+        else:
+            _det_min_bps_hr = float(_rb_vel.get("deterministic_zero_fee_box_min_bps_per_hour", 1.0) or 1.0)
+            if _det_min_bps_hr > 0.0:
+                min_bps_hr = min(min_bps_hr, _det_min_bps_hr)
+    elif _is_det_168_box:
         max_hrs = max(max_hrs, float(_rb_vel.get("deterministic_zero_fee_box_max_lockup_hours", 168.0) or 168.0))
         if prof.get("tier") not in {"UNLEASHED_LAUNCH", "SEED", "SEED_SURVIVAL"}:
             _det_min_bps_hr = float(_rb_vel.get("deterministic_zero_fee_box_min_bps_per_hour", 1.0) or 1.0)

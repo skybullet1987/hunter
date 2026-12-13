@@ -83,8 +83,11 @@ def _seed_env(td: Path, overlay_doc: dict, *, empty_wave1: bool = False) -> dict
     prod.mkdir(parents=True, exist_ok=True)
     (td / "backups").mkdir(parents=True, exist_ok=True)
     base_cfg = json.loads((REPO_ROOT / "config/polymarket_strategy_and_risk.json").read_text(encoding="utf-8"))
+    base_cfg.setdefault("riskless_boxes", {})["single_leg_post_clinch_only_mode"] = False
     if empty_wave1:
         base_cfg["riskless_boxes"]["graduated_wave1_allowed_barbell_tracks"] = []
+    elif not base_cfg["riskless_boxes"].get("graduated_wave1_allowed_barbell_tracks"):
+        base_cfg["riskless_boxes"]["graduated_wave1_allowed_barbell_tracks"] = ["T4B_STRIKE_LADDER_CONVEXITY_RV"]
     cfg_p = td / "polymarket_strategy_and_risk.json"
     cfg_p.write_text(json.dumps(base_cfg, indent=2) + "\n", encoding="utf-8")
     ov_p = prod / "auto_grad_config_overlay.json"
@@ -130,9 +133,9 @@ class TestPCL091AutoCanaryWave1AllowlistAndPromotedSync(unittest.TestCase):
         now_f = 1_800_000_000.0
         t6d = "T6D_US_SPORTS_ML_SPREAD_TRIANGLE_RV"
         t7c = "T7C_KALSHI_EXTENDED_PROPS_1H_AND_EU_SOCCER_ORACLE"
-        r0_19 = "R0_19_US_SPORTS_ML_VS_FAVORITE_SPREAD_CORRIDOR"
-        fake_eval = _fake_bb_eval([r0_19, t6d, t7c])
-        unpaused_ag = bsa.PAUSED_LIVE_SHADOW_TRACKS - {t6d, t7c}
+        r0_unpromoted = "R0_10_EARTHQUAKE_COUNT_THRESHOLD_LADDER_BOX"
+        fake_eval = _fake_bb_eval([r0_unpromoted, t6d, t7c])
+        unpaused_ag = bsa.PAUSED_LIVE_SHADOW_TRACKS - {t6d, t7c, r0_unpromoted}
 
         with tempfile.TemporaryDirectory() as td:
             env = _seed_env(Path(td), {
@@ -148,13 +151,13 @@ class TestPCL091AutoCanaryWave1AllowlistAndPromotedSync(unittest.TestCase):
                 mock.patch.object(bsa, "PAUSED_LIVE_SHADOW_TRACKS", unpaused_ag),
             ):
                 res = ag.run_auto_graduation_cycle(apply=True, now_ts=now_f, **env["kwargs"])
-            self.assertEqual(set(res["selective_auto_canary"]["promoted_this_cycle"]), {r0_19, t6d, t7c})
+            self.assertEqual(set(res["selective_auto_canary"]["promoted_this_cycle"]), {r0_unpromoted, t6d, t7c})
 
             ov = json.loads(env["overlay_path"].read_text(encoding="utf-8"))
             w1_ov = ov["set_deltas"]["riskless_boxes.graduated_wave1_allowed_barbell_tracks"]
             self.assertIn(t6d, w1_ov)
             self.assertIn(t7c, w1_ov)
-            self.assertNotIn(r0_19, w1_ov)
+            self.assertNotIn(r0_unpromoted, w1_ov)
 
             # Merge base + overlay and verify live executor actually posts T6D maker quote end-to-end!
             base_d = json.loads(env["cfg_path"].read_text(encoding="utf-8"))
@@ -276,6 +279,8 @@ class TestPCL091AutoCanaryWave1AllowlistAndPromotedSync(unittest.TestCase):
             cfg_p = td_p / "cfg.json"
             ov_p = td_p / "overlay.json"
             base_cfg = json.loads((REPO_ROOT / "config/polymarket_strategy_and_risk.json").read_text(encoding="utf-8"))
+            base_cfg.setdefault("riskless_boxes", {})["single_leg_post_clinch_only_mode"] = False
+            base_cfg["riskless_boxes"]["enable_barbell_graduated_live"] = True
             cfg_p.write_text(json.dumps(base_cfg, indent=2) + "\n", encoding="utf-8")
             ov_p.write_text(json.dumps({"schema": "dominus_auto_grad_config_overlay_v1", "set_deltas": {}}), encoding="utf-8")
 
@@ -298,10 +303,10 @@ class TestPCL091AutoCanaryWave1AllowlistAndPromotedSync(unittest.TestCase):
             sig_lines_pre = (arena.out_dir / "live_graduated_signals.jsonl").read_text(encoding="utf-8").splitlines()
             self.assertEqual(sum(1 for ln in sig_lines_pre if t6d in ln), 8)
 
-            # Hot-update overlay promoting T6D (and attempting to sneak in paused T4B -> must stay excluded!)
+            # Hot-update overlay promoting T6D (and attempting to sneak in paused T4D -> must stay excluded!)
             new_grad = list(base_cfg["riskless_boxes"]["barbell_graduated_tracks"]) + [
                 t6d,
-                "T4B_STRIKE_LADDER_CONVEXITY_RV",
+                "T4D_FAVORITE_LONGSHOT_BIAS_NO",
             ]
             ov_p.write_text(
                 json.dumps({
@@ -315,7 +320,7 @@ class TestPCL091AutoCanaryWave1AllowlistAndPromotedSync(unittest.TestCase):
 
             prom_now = arena._active_promoted_live_tracks()
             self.assertIn(t6d, prom_now)
-            self.assertNotIn("T4B_STRIKE_LADDER_CONVEXITY_RV", prom_now)
+            self.assertNotIn("T4D_FAVORITE_LONGSHOT_BIAS_NO", prom_now)
 
             # Emit 12 fresh T6D signals + 70 unpromoted T5D flood signals -> ALL 12 fresh T6D signals survive at tail!
             for idx in range(12):

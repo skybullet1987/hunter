@@ -892,11 +892,16 @@ class TestPCL069R0UnblocksSP2AndScenarioWall(unittest.TestCase):
             "LP_2A_COVER_FLOOR_COMPLETE_SET",
             "S2_EXACT_TWAP_LOCK",
             "S2_RTDS_EXACT_TWAP_INTEGRATOR",
+        ):
+            self.assertIn(banned_sl, paused_set, f"{banned_sl} must remain paused!")
+        for d1_sl in (
             "D1_SAME_ORACLE_DOMINANCE_BOX",
             "D1_QUIET_BOOK_BOX",
             "D1_4H_DOMINANCE_BOX",
         ):
-            self.assertIn(banned_sl, paused_set, f"{banned_sl} must remain paused!")
+            self.assertNotIn(d1_sl, paused_set, f"{d1_sl} unblocked in M1!")
+        self.assertTrue(bool(rb.get("d1_reject_sequential_fok_live")))
+        self.assertAlmostEqual(float(rb.get("d1_min_depth_mult_gate") or 0.0), 2.25, places=4)
 
 
 if __name__ == "__main__":

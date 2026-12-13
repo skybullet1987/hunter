@@ -571,7 +571,10 @@ class TestSp2Bond1VelocityAndOrderVersion(unittest.TestCase):
         self.assertFalse(bool(rb["enable_s2_twap_lock_live"]))
         self.assertTrue(bool(rb["enable_graduated_d1_box"]))
         paused = {str(s).upper() for s in (rb.get("paused_riskless_sleeves") or [])}
-        self.assertIn("D1_SAME_ORACLE_DOMINANCE_BOX", paused)
+        for d1_sl in ("D1_SAME_ORACLE_DOMINANCE_BOX", "D1_QUIET_BOOK_BOX", "D1_4H_DOMINANCE_BOX"):
+            self.assertNotIn(d1_sl, paused)
+        self.assertTrue(bool(rb.get("d1_reject_sequential_fok_live")))
+        self.assertAlmostEqual(float(rb.get("d1_min_depth_mult_gate") or 0.0), 2.25, places=4)
 
         pg = PermissionGate()
         ok, reasons = pg.inspect_candidate_diff(

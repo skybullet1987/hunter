@@ -55,10 +55,22 @@ from src.polymarket_research.holistic_strategy_governance import (
 
 def _mk_turbo_harv(*, now_ts: float, bankroll: float = 200.0, rb_override: dict | None = None):
     disk_cfg = json.loads((REPO_ROOT / "config" / "polymarket_strategy_and_risk.json").read_text(encoding="utf-8"))
+    disk_cfg["riskless_boxes"]["single_leg_post_clinch_only_mode"] = False
+    disk_cfg["riskless_boxes"]["enable_barbell_graduated_live"] = True
     disk_cfg["riskless_boxes"]["enable_barbell_t5b_sports_live"] = True  # legacy fixture uses sports T5B mocks
     disk_cfg["riskless_boxes"]["graduated_enable_partial_tp_runner"] = False  # legacy fixture tests full TP exit
-    disk_cfg["riskless_boxes"]["wave2_deferred_barbell_tracks"] = []  # isolate legacy fixture from live PCL-119 esports pause
-    for _lt in ("T4G_ESPORTS_BO3_MATH_RV", "T5B_KALSHI_MACRO_AND_MAKER_ORACLE"):
+    disk_cfg["riskless_boxes"]["barbell_enforce_maker_only_bucket2"] = False  # legacy fixture tests taker/maker routing
+    disk_cfg["riskless_boxes"]["barbell_disable_mtm_stop_loss_short_tte_hours"] = 0.0  # isolate legacy fixture
+    disk_cfg["riskless_boxes"]["graduated_early_tp_min_roi"] = 0.20  # isolate legacy early TP tests
+    disk_cfg["riskless_boxes"]["graduated_early_tp_min_gain_px"] = 0.04
+    disk_cfg["riskless_boxes"]["graduated_kelly_mult"] = 0.65
+    disk_cfg["riskless_boxes"]["wave2_deferred_barbell_tracks"] = []  # isolate legacy fixture from live PCL-119/153 pause
+    for _lt in (
+        *bsa.PROMOTED_LIVE_BARBELL_TRACKS,
+        "T2B_SPORTS_SHARP_ANCHOR",
+        "T4G_ESPORTS_BO3_MATH_RV",
+        "T5B_KALSHI_MACRO_AND_MAKER_ORACLE",
+    ):
         if _lt not in disk_cfg["riskless_boxes"]["barbell_graduated_tracks"]:
             disk_cfg["riskless_boxes"]["barbell_graduated_tracks"].append(_lt)
         if _lt not in disk_cfg["riskless_boxes"]["graduated_wave1_allowed_barbell_tracks"]:
@@ -575,9 +587,12 @@ class TestTurboEarlyProfitTakingAndConfig(unittest.TestCase):
         paused = set(rb.get("paused_riskless_sleeves") or [])
         for toxic in (
             "B2_BARRIER_NO_LOCK", "LP_2A_COVER_FLOOR_COMPLETE_SET",
-            "S2_EXACT_TWAP_LOCK", "D1_QUIET_BOOK_BOX", "D1_4H_DOMINANCE_BOX",
+            "S2_EXACT_TWAP_LOCK",
         ):
             self.assertIn(toxic, paused)
+        for d1_unblocked in ("D1_SAME_ORACLE_DOMINANCE_BOX", "D1_QUIET_BOOK_BOX", "D1_4H_DOMINANCE_BOX"):
+            self.assertNotIn(d1_unblocked, paused)
+        self.assertTrue(bool(rb["d1_reject_sequential_fok_live"]))
 
         svc = (REPO_ROOT / "systemd" / "polymarket-barbell-shadow-arena.service").read_text(encoding="utf-8")
         self.assertIn("--interval-sec 45", svc)
@@ -642,6 +657,8 @@ class TestTurboEarlyProfitTakingAndConfig(unittest.TestCase):
             rb_override={
                 "barbell_graduated_tracks": ["T4B_STRIKE_LADDER_CONVEXITY_RV"],
                 "graduated_wave1_allowed_barbell_tracks": ["T4B_STRIKE_LADDER_CONVEXITY_RV"],
+                "barbell_t4b_maker_only_live": False,
+                "barbell_track_nav_pct_overrides": {},
                 "barbell_canary_max_nav_pct": 0.06,
                 "non_r0_max_per_factor_direction_usd": 12.0,
                 "non_r0_max_per_factor_direction_nav_pct": 0.065,
@@ -791,6 +808,7 @@ class TestTurboEarlyProfitTakingAndConfig(unittest.TestCase):
             rb_override={
                 "barbell_graduated_tracks": ["T4B_STRIKE_LADDER_CONVEXITY_RV", "T5B_KALSHI_MACRO_AND_MAKER_ORACLE"],
                 "graduated_wave1_allowed_barbell_tracks": ["T4B_STRIKE_LADDER_CONVEXITY_RV", "T5B_KALSHI_MACRO_AND_MAKER_ORACLE"],
+                "barbell_t4b_maker_only_live": False,
                 "barbell_max_open_nav_pct": 0.035,
                 "barbell_max_open_slots": 4,
                 "barbell_max_resting_quotes": 2,
@@ -826,6 +844,7 @@ class TestTurboEarlyProfitTakingAndConfig(unittest.TestCase):
             rb_override={
                 "barbell_graduated_tracks": ["T4B_STRIKE_LADDER_CONVEXITY_RV", "T5B_KALSHI_MACRO_AND_MAKER_ORACLE"],
                 "graduated_wave1_allowed_barbell_tracks": ["T4B_STRIKE_LADDER_CONVEXITY_RV", "T5B_KALSHI_MACRO_AND_MAKER_ORACLE"],
+                "barbell_t4b_maker_only_live": False,
                 "barbell_max_open_nav_pct": 0.035,
                 "barbell_max_open_slots": 4,
                 "barbell_max_resting_quotes": 1,
@@ -921,13 +940,13 @@ class TestTurboEarlyProfitTakingAndConfig(unittest.TestCase):
                     mf_r, _ = resolve_non_r0_macro_factor_direction(r)
                     self.assertTrue(mf_r.startswith("SPORTS:NHL:"), f"Bad T5B spread/total factor: {mf_r}")
 
-        # 5. Faster Early TP trigger (`20%` ROI / `4c` gain) under updated PCL-111 disk config
+        # 5. Higher-ROI Early TP trigger (`35%` ROI / `6c` gain) under updated PCL-153 disk config (POL-28 winner preservation)
         disk_cfg = json.loads((REPO_ROOT / "config" / "polymarket_strategy_and_risk.json").read_text(encoding="utf-8"))
         rb = disk_cfg["riskless_boxes"]
-        self.assertAlmostEqual(rb["graduated_early_tp_min_roi"], 0.20, places=3)
-        self.assertAlmostEqual(rb["graduated_early_tp_min_gain_px"], 0.04, places=3)
+        self.assertAlmostEqual(rb["graduated_early_tp_min_roi"], 0.35, places=3)
+        self.assertAlmostEqual(rb["graduated_early_tp_min_gain_px"], 0.06, places=3)
         hit_28 = evaluate_early_tp_trigger(
-            entry_px=0.20, live_bid=0.265, live_ask=0.28, p_side_model=0.35,
+            entry_px=0.20, live_bid=0.285, live_ask=0.30, p_side_model=0.38,
             min_roi=rb["graduated_early_tp_min_roi"], min_gain_px=rb["graduated_early_tp_min_gain_px"],
         )
         self.assertIsNotNone(hit_28)
@@ -1033,11 +1052,11 @@ class TestTurboEarlyProfitTakingAndConfig(unittest.TestCase):
         # 5. Live disk config PCL-068 values & PermissionGate check
         disk_cfg = json.loads((REPO_ROOT / "config" / "polymarket_strategy_and_risk.json").read_text(encoding="utf-8"))
         rb = disk_cfg["riskless_boxes"]
-        self.assertAlmostEqual(rb["barbell_crypto_convex_max_tte_days"], 2.0, places=2)  # PCL-127 (was 7.5)
+        self.assertAlmostEqual(rb["barbell_crypto_convex_max_tte_days"], 1.5, places=2)
         self.assertAlmostEqual(rb["barbell_t5_max_tte_days"], 2.0, places=2)  # PCL-127 (was 7.5)
         self.assertAlmostEqual(rb["barbell_t2c_max_tte_days"], 2.0, places=2)  # PCL-127 (was default 14.0)
-        self.assertAlmostEqual(rb["non_r0_max_per_factor_direction_usd"], 38.0, places=2)  # PCL-122 (was 24.0 in PCL-120)
-        self.assertAlmostEqual(rb["non_r0_max_per_factor_direction_nav_pct"], 0.250, places=3)  # PCL-122 (was 0.140 in PCL-120)
+        self.assertAlmostEqual(rb["non_r0_max_per_factor_direction_usd"], 200.0, places=2)  # PCL-157
+        self.assertAlmostEqual(rb["non_r0_max_per_factor_direction_nav_pct"], 0.160, places=3)  # PCL-131 (was 0.250 in PCL-122)
         ok_env2, vio2 = PermissionGate().inspect_config_envelope(DEFAULT_HOLISTIC_CONFIG, disk_cfg)
         self.assertTrue(ok_env2, f"PermissionGate rejected PCL-068 config: {vio2}")
 

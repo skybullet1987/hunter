@@ -377,13 +377,13 @@ class _MockHarvester:
 
 class TestPCL077R0ShadowTournament32Models(unittest.TestCase):
     def test_01_32_r0_tracks_registry_graduation_and_scorecard_lockstep(self) -> None:
-        self.assertEqual(len(R0_TOURNAMENT_TRACK_IDS), 36)
-        self.assertEqual(len(R0_TRACK_TO_LIVE_SLEEVE), 36)
-        self.assertEqual(len(R0_TOURNAMENT_LIVE_SLEEVES), 36)
-        self.assertEqual(len(TRACK_IDS), 93)
-        self.assertEqual(len(BARBELL_TRACK_TO_LIVE_SLEEVE), 88)
-        self.assertEqual(len(BARBELL_LIVE_ELIGIBLE_SPECS), 88)
-        self.assertEqual(len(SCORECARD_TRACK_SPECS), 93)
+        self.assertEqual(len(R0_TOURNAMENT_TRACK_IDS), 44)
+        self.assertEqual(len(R0_TRACK_TO_LIVE_SLEEVE), 44)
+        self.assertEqual(len(R0_TOURNAMENT_LIVE_SLEEVES), 44)
+        self.assertEqual(len(TRACK_IDS), 102)
+        self.assertEqual(len(BARBELL_TRACK_TO_LIVE_SLEEVE), 98)
+        self.assertEqual(len(BARBELL_LIVE_ELIGIBLE_SPECS), 98)
+        self.assertEqual(len(SCORECARD_TRACK_SPECS), 102)
 
         # Critical contract: BARBELL_R0_* sleeves MUST be disjoint from PURE_R0_CORE_SLEEVES
         self.assertEqual(R0_TOURNAMENT_LIVE_SLEEVES & set(PURE_R0_CORE_SLEEVES), set())
@@ -402,13 +402,36 @@ class TestPCL077R0ShadowTournament32Models(unittest.TestCase):
             self.assertIn(tid, BARBELL_LIVE_ELIGIBLE_SPECS)
             self.assertIn(tid, SCORECARD_TRACK_SPECS)
             # PCL-109 paused 16 strictly zero-signal Wave-6 R0 tracks; PCL-116 paused 3 dead Wave-6 R0 tracks (R0_02, R0_08, R0_11)
-            from scripts.barbell_shadow_arena import PAUSED_PCL116_SHADOW_TRACKS, PAUSED_ZERO_SIGNAL_R0_TRACKS
-            if tid in (PAUSED_ZERO_SIGNAL_R0_TRACKS | PAUSED_PCL116_SHADOW_TRACKS):
+            from scripts.barbell_shadow_arena import (
+                PAUSED_PCL116_SHADOW_TRACKS,
+                PAUSED_PCL134_SHADOW_TRACKS,
+                PAUSED_PCL144_SHADOW_TRACKS,
+                PAUSED_ZERO_SIGNAL_R0_TRACKS,
+                REPAIRED_PCL158_UNPAUSED_SHADOW_TRACKS,
+            )
+            if tid in (
+                (
+                    PAUSED_ZERO_SIGNAL_R0_TRACKS
+                    | PAUSED_PCL116_SHADOW_TRACKS
+                    | PAUSED_PCL134_SHADOW_TRACKS
+                    | PAUSED_PCL144_SHADOW_TRACKS
+                )
+                - REPAIRED_PCL158_UNPAUSED_SHADOW_TRACKS
+            ):
                 self.assertIn(tid, PAUSED_LIVE_SHADOW_TRACKS)
             else:
                 self.assertNotIn(tid, PAUSED_LIVE_SHADOW_TRACKS)
+            from src.polymarket_research.r0_shadow_tournament_models import PROMOTED_LIQUID_R0_TRACK_SET
             self.assertNotIn(tid, PROMOTED_LIVE_BARBELL_TRACKS)
-            self.assertNotIn(tid, live_grad_cfg)
+            _rb_77 = cfg.get("riskless_boxes") or {}
+            if bool(_rb_77.get("single_leg_post_clinch_only_mode", False)) or not bool(
+                _rb_77.get("enable_xm_passive_maker_canary", False)
+            ):
+                self.assertNotIn(tid, live_grad_cfg)
+            elif tid in PROMOTED_LIQUID_R0_TRACK_SET:
+                self.assertIn(tid, live_grad_cfg)
+            else:
+                self.assertNotIn(tid, live_grad_cfg)
 
             spec = BARBELL_LIVE_ELIGIBLE_SPECS[tid]
             self.assertEqual(spec["min_clusters"], 15)

@@ -80,8 +80,8 @@ class TestPCL137R0ModelsVelocityAndNewPaths(unittest.TestCase):
         self.assertEqual(len(BARBELL_TRACK_TO_LIVE_SLEEVE), 98)
         self.assertEqual(len(BARBELL_LIVE_ELIGIBLE_SPECS), 98)
         self.assertEqual(len(ebg.TRACK_SPECS), 102)
-        self.assertEqual(len(bsa.PAUSED_LIVE_SHADOW_TRACKS), 63)
-        self.assertEqual(len(TRACK_IDS) - len(bsa.PAUSED_LIVE_SHADOW_TRACKS), 39)
+        self.assertEqual(len(bsa.PAUSED_LIVE_SHADOW_TRACKS), 53)
+        self.assertEqual(len(TRACK_IDS) - len(bsa.PAUSED_LIVE_SHADOW_TRACKS), 49)
 
         for idx, r_tid in enumerate(R0_TOURNAMENT_TRACK_IDS, start=1):
             self.assertTrue(r_tid.startswith(f"R0_{idx:02d}_"), f"Non-contiguous R0 track at {idx}: {r_tid}")
@@ -105,7 +105,13 @@ class TestPCL137R0ModelsVelocityAndNewPaths(unittest.TestCase):
             self.assertIn(tid, ebg.TRACK_SPECS)
             self.assertIn(tid, ebg.TRACK_INTRODUCED_UTC)
             self.assertNotIn(tid, bsa.PAUSED_LIVE_SHADOW_TRACKS)
-            self.assertIn(tid, live_grad)
+            _rb_137 = cfg.get("riskless_boxes") or {}
+            if bool(_rb_137.get("single_leg_post_clinch_only_mode", False)) or not bool(
+                _rb_137.get("enable_xm_passive_maker_canary", False)
+            ):
+                self.assertNotIn(tid, live_grad)
+            else:
+                self.assertIn(tid, live_grad)
             self.assertIn(tid, _NON_R0_SCENARIO_WALL_EXEMPT_SLEEVES)
             self.assertIn(slv, _NON_R0_SCENARIO_WALL_EXEMPT_SLEEVES)
             fac, direc = resolve_non_r0_macro_factor_direction({"track_id": tid, "live_sleeve": slv, "cluster_id": f"C_{tid}"})

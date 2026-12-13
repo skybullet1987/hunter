@@ -485,12 +485,27 @@ def classify_losing_trade_forensics(
             }
             if tr_u and grad_tracks and (tr_u not in grad_tracks) and (tr_u not in wave1_tracks):
                 track_pause_map = rb_cfg.get("barbell_track_pause_effective_ts") or {}
+                hist_pause_ts = _safe_float(DEFAULT_BARBELL_TRACK_PAUSE_TS.get(tr_u), 0.0)
+                tr_reset_ts = max(reset_map.get(tr_u, 0.0), reset_map.get(slv_u, 0.0))
+                if hist_pause_ts > 0.0 and entry_ts_f >= hist_pause_ts and (tr_reset_ts <= hist_pause_ts or entry_ts_f < tr_reset_ts):
+                    return {
+                        "suggested_classification": "PLUMBING_0_PARAM",
+                        "rationale": (
+                            f"Barbell track {tr_u} entered during historical pause window "
+                            f"[{hist_pause_ts:.0f}, {tr_reset_ts:.0f}) at entry_ts={entry_ts_f:.0f}."
+                        ),
+                    }
+                re_pause_ts = (
+                    _safe_float(rb_cfg.get("barbell_hwm_reset_ts"), 0.0)
+                    if (tr_reset_ts > hist_pause_ts > 0.0)
+                    else 0.0
+                )
                 tr_pause_ts = max(
                     _safe_float(rec.get("pause_effective_ts"), 0.0),
-                    reset_map.get(tr_u, 0.0),
-                    reset_map.get(slv_u, 0.0),
                     _safe_float(track_pause_map.get(tr_u) if isinstance(track_pause_map, dict) else 0.0, 0.0),
-                    _safe_float(DEFAULT_BARBELL_TRACK_PAUSE_TS.get(tr_u), 0.0),
+                    re_pause_ts,
+                    tr_reset_ts,
+                    hist_pause_ts,
                 )
                 if tr_pause_ts > 0.0 and entry_ts_f > 0.0 and entry_ts_f >= tr_pause_ts:
                     return {
@@ -498,6 +513,23 @@ def classify_losing_trade_forensics(
                         "rationale": (
                             f"Paused Barbell track {tr_u} entered at entry_ts={entry_ts_f:.0f} >= "
                             f"pause_effective_ts={tr_pause_ts:.0f}; inspect graduation gate."
+                        ),
+                    }
+                if (
+                    tr_u == "T4B_STRIKE_LADDER_CONVEXITY_RV"
+                    and bool(rb_cfg.get("barbell_t4b_maker_only_live", False))
+                    and tr_reset_ts > 0.0
+                    and entry_ts_f >= tr_reset_ts
+                    and (
+                        str(rec.get("execution_mode") or "").strip().upper() == "TAKER"
+                        or _safe_float(rec.get("entry_fee_cash_usd"), 0.0) > 0.0
+                    )
+                ):
+                    return {
+                        "suggested_classification": "PLUMBING_0_PARAM",
+                        "rationale": (
+                            f"T4B maker-only canary violation at entry_ts={entry_ts_f:.0f} >= {tr_reset_ts:.0f} "
+                            f"(mode={rec.get('execution_mode')}, fee={rec.get('fee_rate_applied')})."
                         ),
                     }
             elif tr_u and tr_u in DEFAULT_BARBELL_TRACK_PAUSE_TS:

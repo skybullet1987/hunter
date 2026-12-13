@@ -102,6 +102,8 @@ FREEZE_DOMAIN_A_AUTO_GRADUATION = True
 RETIRED_DOMAIN_B_PREFIXES: Tuple[str, ...] = ("18_B1", "19_B2", "24_B3")
 
 QUARANTINED_DEFERRED_BARBELL_TRACKS: Tuple[str, ...] = (
+    "T4B_STRIKE_LADDER_CONVEXITY_RV",
+    "T8D_TENNIS_HANDICAP_BO5_AND_POSTSET1_TREE_RV",
     "T2E_EQUITY_COMMODITY_IV_NO",
     "T9J_EQUITY_COMMODITY_MIDRANGE_SKEW_RV",
     "T4G_ESPORTS_BO3_MATH_RV",
@@ -195,6 +197,7 @@ def _sanitize_quarantined_overlay_dict(
     ov_clean: Dict[str, Any] = copy.deepcopy(dict(ov_doc))
     stripped: List[str] = []
     ov_rb_sec = ov_clean.get("riskless_boxes") if isinstance(ov_clean.get("riskless_boxes"), Mapping) else None
+    post_clinch_only = bool((base_rb_cfg or {}).get("single_leg_post_clinch_only_mode", False))
     blocked_bb = _blocked_barbell_tracks_set(base_rb_cfg, ov_rb_sec, is_prod_config=is_prod_config)
     ov_sd_raw = ov_clean.get("set_deltas") if isinstance(ov_clean.get("set_deltas"), Mapping) else {}
     _sd_deferred = ov_sd_raw.get("riskless_boxes.wave2_deferred_barbell_tracks")
@@ -208,6 +211,8 @@ def _sanitize_quarantined_overlay_dict(
         iu = str(item).strip().upper()
         if not iu:
             return False
+        if post_clinch_only:
+            return True
         if iu in blocked_bb:
             return True
         return _is_quarantined_paused_sleeve(iu, include_lp2a=protect_lp2a, include_domain_b=protect_domain_b)
@@ -292,6 +297,25 @@ def _sanitize_quarantined_overlay_dict(
             if k_low.startswith("enable_b2_") and bool(rb_map[k_any]):
                 rb_map[k_any] = False
                 stripped.append(f"{k_any}=False")
+        if post_clinch_only:
+            sl_k = f"{prefix}single_leg_post_clinch_only_mode"
+            if sl_k in rb_map and rb_map[sl_k] is not True:
+                rb_map[sl_k] = True
+                stripped.append(f"{sl_k}=True")
+            for pco_false_k in (
+                "enable_barbell_graduated_live",
+                "enable_directional_graduated_live",
+                "enable_two_leg_maker_anchor_boxes",
+                "enable_c1_passive_maker_first",
+                "enable_xm_passive_maker_canary",
+                "enable_live_synth_split_router",
+                "enable_zerofee1_mergeable_sweeper",
+                "enable_nr_m1_dead_seed_fanout",
+            ):
+                full_pco_k = f"{prefix}{pco_false_k}"
+                if full_pco_k in rb_map and bool(rb_map[full_pco_k]):
+                    rb_map[full_pco_k] = False
+                    stripped.append(f"{full_pco_k}=False")
         paused_k = f"{prefix}paused_riskless_sleeves"
         if paused_k in rb_map and isinstance(rb_map[paused_k], list):
             cur_p = list(rb_map[paused_k])
@@ -315,6 +339,15 @@ def _sanitize_quarantined_overlay_dict(
         _sanitize_rb_mapping(ov_clean["riskless_boxes"], "")
     if isinstance(ov_clean.get("set_deltas"), dict):
         _sanitize_rb_mapping(ov_clean["set_deltas"], "riskless_boxes.")
+
+    if post_clinch_only:
+        for ov_canary_k in ("allow_r0_tournament_auto_canary", "allow_barbell_auto_canary"):
+            if bool(ov_clean.get(ov_canary_k, False)):
+                ov_clean[ov_canary_k] = False
+                stripped.append(f"{ov_canary_k}=False")
+        if ov_clean.get("manual_graduation_only") is False:
+            ov_clean["manual_graduation_only"] = True
+            stripped.append("manual_graduation_only=True")
 
     if isinstance(ov_clean.get("remove_paused_riskless_sleeves"), list):
         new_rm: List[Any] = []
@@ -874,7 +907,11 @@ def run_auto_graduation_cycle(
     # auto-promotions while still generating fresh scorecards/reports and running Phase A safety rollbacks.
     overlay_path_pre = Path(prod_data_dir) / "auto_grad_config_overlay.json"
     _ov_pre = _load_json(overlay_path_pre) or {}
+    _base_rb_pre = (_load_json(strategy_config_path) or {}).get("riskless_boxes") or {}
+    _post_clinch_only_pre = bool(_base_rb_pre.get("single_leg_post_clinch_only_mode", False))
     manual_only_reasons: List[str] = []
+    if _post_clinch_only_pre:
+        manual_only_reasons.append("SINGLE_LEG_POST_CLINCH_ONLY_MODE")
     if bool(manual_graduation_only):
         manual_only_reasons.append("CLI_MANUAL_GRADUATION_ONLY")
     has_sentinel_manual = False
@@ -892,8 +929,8 @@ def run_auto_graduation_cycle(
     # PCL-082: Selective opt-in auto-canary (`default: False`!) allowing ONLY statistically graduated
     # Wave-6 `R0_01..R0_32` (`<= 2.5%` NAV) or Barbell (`<= 3.0%` NAV) tracks while keeping
     # Domain A (`LP_2A`/`S2`), Domain B, B4 & directional sleeves strictly frozen under
-    # `manual_graduation_only: true`. Emergency CLI flag or sentinel file ALWAYS overrides!
-    _hard_manual_override = bool(manual_graduation_only) or has_sentinel_manual
+    # `manual_graduation_only: true`. Emergency CLI flag, sentinel file, or `single_leg_post_clinch_only_mode` ALWAYS overrides!
+    _hard_manual_override = bool(manual_graduation_only) or has_sentinel_manual or _post_clinch_only_pre
     allow_r0_selective_canary = bool(
         (not _hard_manual_override)
         and (not safety_halt_reasons)
@@ -1421,6 +1458,27 @@ def run_auto_graduation_cycle(
     db = report["domain_b"]
     b4 = report.get("b4_wick_lock") or {}
 
+    if (not safety_halt_reasons) and _freeze_domain_a and not _v14_shield_active_grad:
+        cur_da_st_pre = (domains.get("domain_a") or {}).get("status", "COLLECTING")
+        da_winner_pre = str(da.get("winner") or "")
+        _v14_shield_eligible_pre = bool(
+            (not promotions_blocked)
+            and _allow_v14_shield
+            and da["status"] == "READY_FOR_LIVE_GRADUATION"
+            and da_winner_pre == DOMAIN_A_V14_SHIELD_TRACK
+            and da.get("promotion_manifest")
+        )
+        if not _v14_shield_eligible_pre:
+            if da["status"] == "READY_FOR_LIVE_GRADUATION" or cur_da_st_pre not in {"ROLLED_BACK", "FROZEN_BY_POLICY"}:
+                if apply and cur_da_st_pre != "ROLLED_BACK":
+                    domains["domain_a"] = {
+                        "status": "FROZEN_BY_POLICY",
+                        "checked_at_utc": now_iso,
+                        "winner_track": da.get("winner"),
+                        "reason": "F1_DOMAIN_A_FROZEN_BY_POLICY",
+                    }
+                _log_event({"ts": round(now_f, 2), "utc": now_iso, "domain": "domain_a", "action": "SKIPPED_DOMAIN_A_FROZEN", "winner_track": da.get("winner")})
+
     if not promotions_blocked:
         # 1. Domain A (`LP_2A`) — legacy tracks remain frozen by F1; ONLY `27_A7_ZERO_BLEED_SHIELD`
         #    may promote when it clears 48h AND PermissionGate verifies human approval!
@@ -1433,15 +1491,7 @@ def run_auto_graduation_cycle(
             and da.get("promotion_manifest")
         )
         if _freeze_domain_a and not _v14_shield_eligible and not _v14_shield_active_grad:
-            if da["status"] == "READY_FOR_LIVE_GRADUATION" or cur_da_st not in {"ROLLED_BACK", "FROZEN_BY_POLICY"}:
-                if apply and cur_da_st != "ROLLED_BACK":
-                    domains["domain_a"] = {
-                        "status": "FROZEN_BY_POLICY",
-                        "checked_at_utc": now_iso,
-                        "winner_track": da.get("winner"),
-                        "reason": "F1_DOMAIN_A_FROZEN_BY_POLICY",
-                    }
-                _log_event({"ts": round(now_f, 2), "utc": now_iso, "domain": "domain_a", "action": "SKIPPED_DOMAIN_A_FROZEN", "winner_track": da.get("winner")})
+            pass
         elif da["status"] == "READY_FOR_LIVE_GRADUATION" and da.get("promotion_manifest") and cur_da_st not in {"GRADUATED", "ROLLED_BACK"}:
             pm = da["promotion_manifest"]
             try:
@@ -1599,6 +1649,16 @@ def run_auto_graduation_cycle(
                 if tid.strip().upper() in _w2_defer_bb:
                     _log_event({"ts": round(now_f, 2), "utc": now_iso, "domain": "barbell_tracks", "track": tid, "action": "SKIPPED_WAVE2_DEFERRED"})
                     continue
+                if tid != "S4A_DISPUTED_COMPLETE_SET_MERGE" and not str(tid).strip().upper().startswith("R0_"):
+                    _min_clv_ag = max(0.0, float(_cur_rb_bb.get("barbell_min_clv_bps_for_graduation", 0.0) or 0.0))
+                    _ev_clv_n = int(ev_t.get("clv_n") or 0)
+                    _ev_clv_bps = ev_t.get("avg_clv_bps")
+                    if _min_clv_ag > 0.0 and (
+                        (_ev_clv_n > 0 and (_ev_clv_bps is None or float(_ev_clv_bps) < _min_clv_ag))
+                        or (_is_prod_cfg_cycle and _ev_clv_n < 3)
+                    ):
+                        _log_event({"ts": round(now_f, 2), "utc": now_iso, "domain": "barbell_tracks", "track": tid, "action": "SKIPPED_NEGATIVE_OR_LOW_CLV", "clv_n": _ev_clv_n, "avg_clv_bps": _ev_clv_bps, "min_clv_bps": _min_clv_ag})
+                        continue
                 if tid != "S4A_DISPUTED_COMPLETE_SET_MERGE":
                     if _w1_allow_bb and tid.upper() not in _w1_allow_bb:
                         _log_event({"ts": round(now_f, 2), "utc": now_iso, "domain": "barbell_tracks", "track": tid, "action": "SKIPPED_OUTSIDE_WAVE1_ALLOWLIST"})
@@ -1749,6 +1809,17 @@ def run_auto_graduation_cycle(
                     _log_event({"ts": round(now_f, 2), "utc": now_iso, "domain": "barbell_tracks", "track": _tid_s, "action": "READY_AWAITING_OWNER_DECISION", "reasons": list(manual_only_reasons) + ["OUTSIDE_SELECTIVE_BARBELL_ALLOWLIST"]})
                     continue
                 ev_t_sel = (barbell_eval.get("tracks") or {}).get(_tid_s) or {}
+                if not _is_r0_tid:
+                    _min_clv_sel = max(0.0, float(_cur_rb_sel.get("barbell_min_clv_bps_for_graduation", 0.0) or 0.0))
+                    _sel_clv_n = int(ev_t_sel.get("clv_n") or 0)
+                    _sel_clv_bps = ev_t_sel.get("avg_clv_bps")
+                    if _min_clv_sel > 0.0 and (
+                        (_sel_clv_n > 0 and (_sel_clv_bps is None or float(_sel_clv_bps) < _min_clv_sel))
+                        or (_is_prod_cfg_cycle and _sel_clv_n < 3)
+                    ):
+                        _selective_awaiting_tracks.append(_tid_s)
+                        _log_event({"ts": round(now_f, 2), "utc": now_iso, "domain": "barbell_tracks", "track": _tid_s, "action": "SKIPPED_NEGATIVE_OR_LOW_CLV", "clv_n": _sel_clv_n, "avg_clv_bps": _sel_clv_bps, "min_clv_bps": _min_clv_sel})
+                        continue
                 pm_t_sel = ev_t_sel.get("promotion_manifest")
                 cur_t_sel = (bb_dom_sel.get(_tid_s) or {}).get("status", "COLLECTING")
                 if pm_t_sel and cur_t_sel not in {"GRADUATED_CANARY", "GRADUATED", "ROLLED_BACK"}:

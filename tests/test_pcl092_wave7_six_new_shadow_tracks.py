@@ -157,13 +157,17 @@ class TestPCL092Wave7SixNewShadowTracks(unittest.TestCase):
             "T8B_KALSHI_TENNIS_SHARP_ORACLE",
             "T8D_TENNIS_HANDICAP_BO5_AND_POSTSET1_TREE_RV",
         } | set(PROMOTED_LIQUID_R0_TRACK_SET)
-        from scripts.barbell_shadow_arena import PAUSED_PCL134_SHADOW_TRACKS, PAUSED_PCL150_SHADOW_TRACKS
+        from scripts.barbell_shadow_arena import (
+            PAUSED_PCL134_SHADOW_TRACKS,
+            PAUSED_PCL150_SHADOW_TRACKS,
+            REPAIRED_PCL158_UNPAUSED_SHADOW_TRACKS,
+        )
         for tid in NEW_BARBELL_TRACKS + NEW_R0_TRACKS:
             self.assertIn(tid, TRACK_IDS)
             self.assertIn(tid, BARBELL_TRACK_TO_LIVE_SLEEVE)
             self.assertIn(tid, BARBELL_LIVE_ELIGIBLE_SPECS)
             self.assertIn(tid, SCORECARD_TRACK_SPECS)
-            if tid in (PAUSED_PCL134_SHADOW_TRACKS | PAUSED_PCL150_SHADOW_TRACKS):
+            if tid in ((PAUSED_PCL134_SHADOW_TRACKS | PAUSED_PCL150_SHADOW_TRACKS) - REPAIRED_PCL158_UNPAUSED_SHADOW_TRACKS):
                 self.assertIn(tid, PAUSED_LIVE_SHADOW_TRACKS)
             else:
                 self.assertNotIn(tid, PAUSED_LIVE_SHADOW_TRACKS)

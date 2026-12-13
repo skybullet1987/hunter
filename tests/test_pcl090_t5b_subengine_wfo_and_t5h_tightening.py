@@ -87,6 +87,8 @@ def _mk_harvester(now_ts: float, bankroll: float = 200.0):
     disk_cfg = json.loads((REPO_ROOT / "config" / "polymarket_strategy_and_risk.json").read_text(encoding="utf-8"))
     merged = _deep_merge_validated(DEFAULT_HOLISTIC_CONFIG, disk_cfg)
     rb_cfg = dict(merged["riskless_boxes"])
+    rb_cfg["single_leg_post_clinch_only_mode"] = False
+    rb_cfg["enable_barbell_graduated_live"] = True
     rb_cfg["barbell_max_open_slots"] = 16
     rb_cfg["barbell_max_resting_quotes"] = 16
     rb_cfg["barbell_t5b_max_resting_quotes"] = 12

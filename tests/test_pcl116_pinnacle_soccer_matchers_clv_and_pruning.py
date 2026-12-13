@@ -100,7 +100,7 @@ class TestPCL116PinnacleSoccerMatchersCLVAndPruning(unittest.TestCase):
         self.assertIn(T10B_TID, ebg.TRACK_SPECS)
         self.assertIn(T10B_TID, ebg.TRACK_INTRODUCED_UTC)
         self.assertEqual(TRACK_ORACLE_FAMILY.get(T10B_TID), "PINNACLE_BOOK")
-        self.assertIn(T10B_TID, bsa.PAUSED_LIVE_SHADOW_TRACKS)
+        self.assertNotIn(T10B_TID, bsa.PAUSED_LIVE_SHADOW_TRACKS)  # Repaired & unpaused in PCL-158 shadow re-trial
 
         # Strictly shadow-only in live config (`0` edits to config/polymarket_strategy_and_risk.json)
         cfg = json.loads((REPO_ROOT / "config" / "polymarket_strategy_and_risk.json").read_text(encoding="utf-8"))
@@ -127,14 +127,17 @@ class TestPCL116PinnacleSoccerMatchersCLVAndPruning(unittest.TestCase):
     def test_02_18_track_pruning_honest_dsr_and_t4g_subengine_parity(self) -> None:
         self.assertEqual(len(bsa.PAUSED_ZERO_SIGNAL_R0_TRACKS), 16)
         self.assertEqual(len(bsa.PAUSED_PCL116_SHADOW_TRACKS), 17)
-        self.assertEqual(len(bsa.PAUSED_LIVE_SHADOW_TRACKS), 63)  # 60 + T2E + T8D + T11G (PCL-150)
+        self.assertEqual(len(bsa.PAUSED_LIVE_SHADOW_TRACKS), 53)  # 63 - 10 repaired PCL-158 shadow tracks
         active_n = len(TRACK_IDS) - len(bsa.PAUSED_LIVE_SHADOW_TRACKS)
-        self.assertEqual(active_n, 39)
+        self.assertEqual(active_n, 49)
 
         ebg_src = (REPO_ROOT / "scripts" / "evaluate_barbell_graduation.py").read_text(encoding="utf-8")
         for tid in bsa.PAUSED_PCL116_SHADOW_TRACKS:
             self.assertIn(tid, TRACK_IDS, "Pruned tracks MUST remain in TRACK_IDS for honest DSR n_trials!")
-            self.assertIn(tid, bsa.PAUSED_LIVE_SHADOW_TRACKS)
+            if tid in bsa.REPAIRED_PCL158_UNPAUSED_SHADOW_TRACKS:
+                self.assertNotIn(tid, bsa.PAUSED_LIVE_SHADOW_TRACKS)
+            else:
+                self.assertIn(tid, bsa.PAUSED_LIVE_SHADOW_TRACKS)
             self.assertIn(f'"{tid}"', ebg_src)
 
         self.assertIn("T4G_ESPORTS_MAP_WINNER", bsa.PAUSED_LIVE_SHADOW_SUBENGINES)

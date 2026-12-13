@@ -590,6 +590,119 @@ def has_metar_oracle_contradiction(obs_seq: List[MetarObservation]) -> bool:
     return False
 
 
+# PCL-155 (Colab NB05): Empirical 2025 NWS CLI minus max(Routine Hourly METAR) p99 upper-ceiling
+# basis guard when 6-hour synoptic `1xxxx` / 24-hour `4xxxx` T-max remarks are absent:
+#   - KNYC (362 matched days): mean=+0.64°F, p95=+2.0°F, p99=+3.0°F, max=+4.0°F
+#   - KATL (361 matched days): mean=+0.82°F, p95=+2.0°F, p99=+3.0°F, max=+4.0°F
+# Strictly preserves exceeded-floor dead-bracket locks (which are mathematically immune to
+# intra-hour spikes because NWS_CLI_max >= max(routine_METAR)).
+DEFAULT_ROUTINE_METAR_UPPER_CEILING_CUSHION_F: float = 3.0
+EMPIRICAL_CLI_VS_METAR_UPPER_CUSHION_F_BY_ICAO: Dict[str, float] = {
+    "KNYC": 3.0,
+    "KATL": 3.0,
+    "KLGA": 3.0,
+    "KORD": 3.0,
+    "KLAX": 3.0,
+    "KDFW": 3.0,
+    "KSEA": 3.0,
+    "KDEN": 3.0,
+    "KBOS": 3.0,
+}
+
+
+def evaluate_routine_metar_upper_ceiling_guard(
+    spec: WeatherEventSpec,
+    valid_obs: Sequence[MetarObservation],
+    running_ext_c: Optional[float],
+    locked_bucket_idx: Optional[int],
+    *,
+    cooling_cushion_c: float = 0.0,
+    eval_past_obs_date: bool = False,
+) -> Dict[str, Any]:
+    """
+    Pure-Python `PCL-155` upper-ceiling safety guard for US `°F` daily `HIGH` locks:
+      - Returns `veto=False` (untouched) for non-`HIGH` markets, `°C` routine-METAR stations,
+        and open-ended upper-tail exceeded-floor locks (`high_bound == +inf`).
+      - When a post-peak 6-hour `1xxxx` (`rmk_6h_max_c`) or 24-hour `4xxxx` (`rmk_24h_max_c`)
+        synoptic T-max remark covers the daily peak timestamp:
+          * Vetoes ONLY if the synoptic T-max itself exceeds `locked_bucket.high_bound`.
+          * Otherwise clears (`cushion_f = 0.0`, `veto = False`).
+      - When NO post-peak `1xxxx`/`4xxxx` synoptic T-max group is present, enforces the
+        empirically calibrated `+3.0°F` (`+1.67°C`, `p99`) upper-ceiling basis cushion:
+          * Vetoes if `celsius_to_market_int(running_ext_c + cushion_c, "F") > high_bound`
+            or if intraday cooling is below `cushion_c`.
+    """
+    out: Dict[str, Any] = {
+        "veto": False,
+        "reason": "NOT_US_F_HIGH_UPPER_CEILING",
+        "has_synoptic_tmax_remark": False,
+        "synoptic_tmax_c": None,
+        "upper_ceiling_cushion_f": 0.0,
+    }
+    if (
+        str(spec.metric or "").upper() != "HIGH"
+        or str(spec.unit or "").upper() != "F"
+        or not valid_obs
+        or running_ext_c is None
+        or locked_bucket_idx is None
+        or not (0 <= int(locked_bucket_idx) < len(spec.buckets))
+    ):
+        return out
+
+    locked_bucket = spec.buckets[int(locked_bucket_idx)]
+    # Exceeded-floor open upper-tail bucket ("X°F or higher"): intra-hour spikes stay strictly inside!
+    if not math.isfinite(float(locked_bucket.high_bound)):
+        out["reason"] = "EXCEEDED_FLOOR_OPEN_UPPER_TAIL_SAFE"
+        return out
+
+    peak_obs_list = [o for o in valid_obs if float(o.temp_c) >= float(running_ext_c) - 1e-6]
+    peak_utc = max((o.utc_dt for o in peak_obs_list), default=valid_obs[-1].utc_dt)
+
+    syn_max_vals: List[float] = []
+    for o_syn in valid_obs:
+        t_syn = getattr(o_syn, "utc_dt", None)
+        if t_syn is None:
+            continue
+        dt_s = (t_syn - peak_utc).total_seconds()
+        c6_max = getattr(o_syn, "rmk_6h_max_c", None)
+        if c6_max is not None and 0.0 <= dt_s <= 21600.0:
+            syn_max_vals.append(float(c6_max))
+        c24_max = getattr(o_syn, "rmk_24h_max_c", None)
+        if c24_max is not None and 0.0 <= dt_s <= 86400.0:
+            syn_max_vals.append(float(c24_max))
+
+    if syn_max_vals:
+        syn_peak_c = max(syn_max_vals)
+        out["has_synoptic_tmax_remark"] = True
+        out["synoptic_tmax_c"] = round(syn_peak_c, 2)
+        if celsius_to_market_int(syn_peak_c, "F") > float(locked_bucket.high_bound):
+            out["veto"] = True
+            out["reason"] = "SYNOPTIC_TMAX_EXCEEDED_LOCKED_BUCKET"
+        else:
+            out["reason"] = "SYNOPTIC_1XXXX_TMAX_CONFIRMED"
+        return out
+
+    cushion_f = float(
+        EMPIRICAL_CLI_VS_METAR_UPPER_CUSHION_F_BY_ICAO.get(
+            str(spec.icao or "").strip().upper(),
+            DEFAULT_ROUTINE_METAR_UPPER_CEILING_CUSHION_F,
+        )
+    )
+    cushion_c = cushion_f * 5.0 / 9.0
+    out["upper_ceiling_cushion_f"] = round(cushion_f, 2)
+    guarded_peak_int = celsius_to_market_int(float(running_ext_c) + cushion_c, "F")
+    if guarded_peak_int > float(locked_bucket.high_bound):
+        out["veto"] = True
+        out["reason"] = "ROUTINE_METAR_NO_1XXXX_UPPER_CEILING_GUARD"
+        return out
+    if (not eval_past_obs_date) and float(cooling_cushion_c) < cushion_c:
+        out["veto"] = True
+        out["reason"] = "ROUTINE_METAR_INSUFFICIENT_COOLING_CUSHION"
+        return out
+    out["reason"] = "ROUTINE_METAR_UPPER_CEILING_CUSHION_CLEARED"
+    return out
+
+
 def parse_obs_date_from_event(title: str, desc: str, end_date_iso: str) -> Optional[date]:
     """Extracts the target local observation date from event description or title."""
     # Description pattern: "on 26 Oct '26" or "on 25 Oct '26"
@@ -1132,6 +1245,13 @@ def compute_weather_probabilities(
     cooling_cushion_c = 0.0
     locked_bucket_idx: Optional[int] = None
     p_locked_bucket = 0.0
+    upper_ceiling_guard: Dict[str, Any] = {
+        "veto": False,
+        "reason": "NO_OBS",
+        "has_synoptic_tmax_remark": False,
+        "synoptic_tmax_c": None,
+        "upper_ceiling_cushion_f": 0.0,
+    }
 
     if has_obs and latest_obs is not None and running_ext_c is not None and running_ext_int is not None:
         local_hr_float = eval_local.hour + eval_local.minute / 60.0
@@ -1150,6 +1270,19 @@ def compute_weather_probabilities(
             )
             if past_peak and (eval_local.date() > spec.obs_date or cooling_cushion_c >= 0.8) and p_locked_bucket >= 0.88:
                 is_solar_lock_window = True
+            # PCL-155 (Colab NB05): Enforce +3.0°F routine-METAR upper-ceiling guard when
+            # 6-hour 1xxxx / 24-hour 4xxxx synoptic T-max group is absent (open upper-tail
+            # exceeded-floor locks remain untouched).
+            upper_ceiling_guard = evaluate_routine_metar_upper_ceiling_guard(
+                spec,
+                valid_obs,
+                running_ext_c,
+                locked_bucket_idx,
+                cooling_cushion_c=cooling_cushion_c,
+                eval_past_obs_date=(eval_local.date() > spec.obs_date),
+            )
+            if upper_ceiling_guard.get("veto"):
+                is_solar_lock_window = False
         else:
             # LOW temperature market:
             #   (a) Late-night lock (`>= 22:30` local) with `>= 1.0°C` warming cushion (`p_locked >= 0.90`), OR
@@ -1200,6 +1333,10 @@ def compute_weather_probabilities(
         "cooling_cushion_c": round(cooling_cushion_c, 2),
         "locked_bucket_idx": locked_bucket_idx,
         "p_locked_bucket": round(p_locked_bucket, 4),
+        "has_synoptic_tmax_remark": bool(upper_ceiling_guard.get("has_synoptic_tmax_remark", False)),
+        "upper_ceiling_cushion_f": float(upper_ceiling_guard.get("upper_ceiling_cushion_f", 0.0)),
+        "upper_ceiling_guard_veto": bool(upper_ceiling_guard.get("veto", False)),
+        "upper_ceiling_guard_reason": str(upper_ceiling_guard.get("reason", "")),
     }
 
 

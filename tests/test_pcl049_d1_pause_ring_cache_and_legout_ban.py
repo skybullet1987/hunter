@@ -23,6 +23,7 @@ from pathlib import Path
 from unittest import mock
 
 from src.paa_os.permissions import PermissionGate
+from src.polymarket_research.holistic_strategy_governance import DEFAULT_HOLISTIC_CONFIG
 from src.polymarket_research.polymarket_live_executor import PolymarketLiveExecutor
 from src.polymarket_research.polymarket_live_harvester import PolymarketLiveHarvester
 from src.polymarket_research.riskless_protocol_v2_expansion import (
@@ -38,7 +39,7 @@ class TestPCL049D1PauseRingCacheAndLegoutBan(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpd:
             hv = PolymarketLiveHarvester(dry_run=True)
             hv.state_path = Path(tmpd) / "st.json"
-            base_ts = 1796241300.0
+            base_ts = 1796940000.0
             hv.closed_positions = [
                 {
                     "trade_id": f"BOND1_FILL_{i}",
@@ -64,13 +65,13 @@ class TestPCL049D1PauseRingCacheAndLegoutBan(unittest.TestCase):
             hv.closed_positions.pop(0)
             hv.closed_positions.append(
                 {
-                    "trade_id": "D1_WS_ETH_1796241600_14018_LEG_RESID",
-                    "box_id": "D1_WS_ETH_1796241600_14018",
+                    "trade_id": "D1_WS_ETH_1796940300_14018_LEG_RESID",
+                    "box_id": "D1_WS_ETH_1796940300_14018",
                     "sleeve": "D1_SAME_ORACLE_DOMINANCE_BOX",
                     "box_type": "DOMINANCE",
                     "asset": "ETH",
-                    "entry_ts": 1796241340.0,
-                    "exit_ts": 1796241343.7,
+                    "entry_ts": base_ts + 40.0,
+                    "exit_ts": base_ts + 43.7,
                     "notional_usd": 3.40,
                     "net_pnl_usd": -0.50,
                     "won": False,
@@ -90,13 +91,13 @@ class TestPCL049D1PauseRingCacheAndLegoutBan(unittest.TestCase):
             hv.closed_positions.pop(0)
             hv.closed_positions.append(
                 {
-                    "trade_id": "D1_WS_ETH_1796241600_14018_LEG_RESID_1796241360",
-                    "box_id": "D1_WS_ETH_1796241600_14018",
+                    "trade_id": "D1_WS_ETH_1796940300_14018_LEG_RESID_1796940060",
+                    "box_id": "D1_WS_ETH_1796940300_14018",
                     "sleeve": "D1_SAME_ORACLE_DOMINANCE_BOX",
                     "box_type": "DOMINANCE",
                     "asset": "ETH",
-                    "entry_ts": 1796241360.6,
-                    "exit_ts": 1796241364.4,
+                    "entry_ts": base_ts + 60.6,
+                    "exit_ts": base_ts + 64.4,
                     "notional_usd": 7.37,
                     "net_pnl_usd": -1.09,
                     "won": False,
@@ -170,7 +171,9 @@ class TestPCL049D1PauseRingCacheAndLegoutBan(unittest.TestCase):
         cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
         paused = set(cfg["riskless_boxes"]["paused_riskless_sleeves"])
         for sl in ("D1_SAME_ORACLE_DOMINANCE_BOX", "D1_QUIET_BOOK_BOX", "D1_4H_DOMINANCE_BOX"):
-            self.assertIn(sl, paused)
+            self.assertNotIn(sl, paused)
+        self.assertTrue(bool(cfg["riskless_boxes"]["d1_reject_sequential_fok_live"]))
+        self.assertAlmostEqual(float(cfg["riskless_boxes"]["d1_min_depth_mult_gate"]), 2.25, places=4)
 
         # Native WS D1 scanner returns [] cleanly without logging probation spam when D1 is paused
         hv = PolymarketLiveHarvester.__new__(PolymarketLiveHarvester)
@@ -181,19 +184,23 @@ class TestPCL049D1PauseRingCacheAndLegoutBan(unittest.TestCase):
             type(GLOBAL_GOVERNANCE_MANAGER),
             "snapshot",
             new_callable=mock.PropertyMock,
-            return_value={"riskless_boxes": {"enable_internal_d1_ws_scanner": True, "paused_riskless_sleeves": list(paused)}},
+            return_value={
+                "riskless_boxes": {
+                    "enable_internal_d1_ws_scanner": True,
+                    "paused_riskless_sleeves": [
+                        "D1_SAME_ORACLE_DOMINANCE_BOX",
+                        "D1_QUIET_BOOK_BOX",
+                        "D1_4H_DOMINANCE_BOX",
+                    ],
+                }
+            },
         ):
             self.assertEqual(eval_ws_d1_dominance_pairs_impl(hv, "tok_a"), [])
 
-        # Zero-Trust PermissionGate accepts pausing D1 as strictly risk-tightening
-        baseline = copy.deepcopy(cfg)
-        baseline["riskless_boxes"]["paused_riskless_sleeves"] = [
-            s for s in baseline["riskless_boxes"]["paused_riskless_sleeves"]
-            if s not in {"D1_SAME_ORACLE_DOMINANCE_BOX", "D1_QUIET_BOOK_BOX", "D1_4H_DOMINANCE_BOX"}
-        ]
+        # Zero-Trust PermissionGate accepts M1 D1 unblock + depth/sequential-FOK hardening
         pg = PermissionGate()
-        ok_env, vio_env = pg.inspect_config_envelope(baseline, cfg)
-        self.assertTrue(ok_env, f"PermissionGate rejected D1 pause: {vio_env}")
+        ok_env, vio_env = pg.inspect_config_envelope(DEFAULT_HOLISTIC_CONFIG, cfg)
+        self.assertTrue(ok_env, f"PermissionGate rejected M1 D1 unblock: {vio_env}")
         self.assertEqual(vio_env, [])
         ok_diff, vio_diff = pg.inspect_candidate_diff(
             [

@@ -1,6 +1,27 @@
 {
-  "schema_version": "2.1.0",
+  "schema_version": "2.2.0",
   "operating_mode": "RISKLESS_PAA",
+  "governance_charter_version": "v11.0-DUAL-BUCKET-POSITIVE-CLV",
+  "bucket2_positive_clv_mandate": {
+    "enabled": true,
+    "objective": "MAXIMIZE_GEOMETRIC_COMPOUNDING_RATE_E_LOG_1_PLUS_R",
+    "stretch_velocity_benchmark_daily_pct": [5.0, 10.0],
+    "mandatory_min_clv_bps": 100.0,
+    "enforce_zero_fee_maker_only": true,
+    "disable_mtm_stop_loss_short_tte_hours": 48.0,
+    "fractional_kelly_mult": 0.5,
+    "max_open_nav_pct": 0.45,
+    "daily_net_loss_nav_pct": 0.05,
+    "daily_gross_loss_nav_pct": 0.08,
+    "hwm_throttle_dd_pct": 0.1,
+    "hwm_pause_dd_pct": 0.2,
+    "authorized_core_tracks": [
+      "T4C_MIDRANGE_DERIBIT_IV_SKEW",
+      "T2C_DERIBIT_IV_AND_MACRO_LADDERS",
+      "T5G_BARRIER_VS_EXPIRY_REFLECTION_RV",
+      "T4I_CLOSING_HOUR_DRIFT"
+    ]
+  },
   "riskless_mandate": {
     "enforce_riskless_only_live": true,
     "riskless_epoch_start_utc": "2026-11-04T02:05:00Z",

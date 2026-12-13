@@ -691,6 +691,7 @@ class TestM1ProfitabilityAndExecutionFixes(unittest.TestCase):
             prod.mkdir()
             cfg_p = root / "strat.json"
             base_cfg = json.loads((REPO_ROOT / "config" / "polymarket_strategy_and_risk.json").read_text(encoding="utf-8"))
+            base_cfg.setdefault("riskless_boxes", {})["single_leg_post_clinch_only_mode"] = False
             cfg_p.write_text(json.dumps(base_cfg), encoding="utf-8")
             (lab / "arena_state.json").write_text(json.dumps(passing_st), encoding="utf-8")
             (prod / "live_harvester_state.json").write_text(json.dumps({"closed_positions": []}), encoding="utf-8")
@@ -732,6 +733,7 @@ class TestM1ProfitabilityAndExecutionFixes(unittest.TestCase):
         from src.polymarket_research.alpha_124_shadow_daemon import Alpha124ShadowDaemon
         from src.polymarket_research.holistic_strategy_governance import (
             DEFAULT_HOLISTIC_CONFIG,
+            GLOBAL_GOVERNANCE_MANAGER,
             passes_capital_velocity_hurdle,
         )
         from src.polymarket_research.riskless_protocol_v2_expansion import (
@@ -801,7 +803,10 @@ class TestM1ProfitabilityAndExecutionFixes(unittest.TestCase):
             cand_c1 = Path(td) / "c1_cands.jsonl"
             bk_c1_a = {"bids": [{"price": "0.46", "size": "30"}], "asks": [{"price": "0.50", "size": "40"}]}
             bk_c1_b = {"bids": [{"price": "0.48", "size": "30"}], "asks": [{"price": "0.51", "size": "40"}]}
-            with patch("src.polymarket_research.alpha_124_shadow_daemon.D1_LIVE_CANDIDATES_FILE", cand_c1):
+            with (
+                patch("src.polymarket_research.alpha_124_shadow_daemon.D1_LIVE_CANDIDATES_FILE", cand_c1),
+                patch.dict(GLOBAL_GOVERNANCE_MANAGER.snapshot["riskless_boxes"], {"enable_c1_passive_maker_first": True}),
+            ):
                 ok_c1 = d.post_c1_passive_maker_anchor(
                     asset="POL",
                     dedupe_key="C1_PASSIVE_TEST",
@@ -928,7 +933,10 @@ class TestM1ProfitabilityAndExecutionFixes(unittest.TestCase):
 
     def test_f13_holistic_defaults_and_d1_0985_cap(self) -> None:
         from src.polymarket_research.alpha_124_shadow_daemon import Alpha124ShadowDaemon
-        from src.polymarket_research.holistic_strategy_governance import DEFAULT_HOLISTIC_CONFIG
+        from src.polymarket_research.holistic_strategy_governance import (
+            DEFAULT_HOLISTIC_CONFIG,
+            GLOBAL_GOVERNANCE_MANAGER,
+        )
 
         rb = DEFAULT_HOLISTIC_CONFIG["riskless_boxes"]
         self.assertTrue(rb["strict_pure_riskless_mode"])
@@ -1441,6 +1449,9 @@ class TestM1ProfitabilityAndExecutionFixes(unittest.TestCase):
         self.assertEqual(h_d1._live_sleeve_graduation_stats("D1_SAME_ORACLE_DOMINANCE_BOX"), (0, 0, 0, 0.0))
         rb_d1_test = {
             **rb,
+            "d1_probation_max_post_reset_losses": 2,
+            "d1_probation_max_post_reset_net_loss_usd": 3.0,
+            "d1_probation_max_daily_net_loss_usd": 3.0,
             "paused_riskless_sleeves": [
                 s for s in (rb.get("paused_riskless_sleeves") or []) if s != "D1_SAME_ORACLE_DOMINANCE_BOX"
             ],
@@ -1746,11 +1757,12 @@ class TestM1ProfitabilityAndExecutionFixes(unittest.TestCase):
         strat_cfg = json.loads((REPO_ROOT / "config" / "polymarket_strategy_and_risk.json").read_text(encoding="utf-8"))
         rb_cfg = strat_cfg["riskless_boxes"]
         self.assertFalse(bool(rb_cfg["enable_two_leg_maker_anchor_boxes"]))
-        self.assertTrue(bool(rb_cfg["enable_xm_passive_maker_canary"]))
-        self.assertEqual(float(rb_cfg["xm_passive_maker_max_clip_usd"]), 12.0)
+        self.assertFalse(bool(rb_cfg["enable_xm_passive_maker_canary"]))
+        self.assertFalse(bool(rb_cfg["single_leg_post_clinch_only_mode"]))
+        self.assertEqual(float(rb_cfg["xm_passive_maker_max_clip_usd"]), 34.0)
         self.assertEqual(float(rb_cfg["xm_passive_maker_min_hedge_depth_mult"]), 3.0)
         self.assertGreaterEqual(int(rb_cfg["xm_passive_maker_max_concurrent_slots"]), 1)
-        self.assertLessEqual(int(rb_cfg["xm_passive_maker_max_concurrent_slots"]), 4)
+        self.assertLessEqual(int(rb_cfg["xm_passive_maker_max_concurrent_slots"]), 8)
         self.assertEqual(
             set(rb_cfg.keys()),
             set(DEFAULT_HOLISTIC_CONFIG["riskless_boxes"].keys()),
@@ -1804,11 +1816,14 @@ class TestM1ProfitabilityAndExecutionFixes(unittest.TestCase):
         self.assertAlmostEqual(tk_s, 0.001, places=6)
         self.assertAlmostEqual(px_s, 0.992, places=6)
 
-        # 3. Authorization gates: XM passive & C1 passive both strictly scoped
+        # 3. Authorization gates: XM passive & C1 passive both strictly scoped (and OFF in live PCL-152 disk config)
+        self.assertFalse(is_xm_passive_maker_permitted("B3_BARRIER_MONO_BOX", rb_cfg, riskless_only_mode=True)[0])
+        self.assertFalse(is_c1_passive_maker_permitted("ZEROFEE1_C1_COMPLETE_SET", rb_cfg, riskless_only_mode=True)[0])
+        rb_cfg_enabled = {**rb_cfg, "enable_xm_passive_maker_canary": True, "enable_c1_passive_maker_first": True}
         for sl_ok in XM_PASSIVE_MAKER_CANARY_SLEEVES:
-            ok_g, why_g = is_xm_passive_maker_permitted(sl_ok, rb_cfg, riskless_only_mode=True)
+            ok_g, why_g = is_xm_passive_maker_permitted(sl_ok, rb_cfg_enabled, riskless_only_mode=True)
             self.assertTrue(ok_g, f"Expected {sl_ok} permitted: {why_g}")
-        self.assertFalse(is_xm_passive_maker_permitted("D1_SAME_ORACLE_DOMINANCE_BOX", rb_cfg)[0])
+        self.assertFalse(is_xm_passive_maker_permitted("D1_SAME_ORACLE_DOMINANCE_BOX", rb_cfg_enabled)[0])
         self.assertFalse(is_xm_passive_maker_permitted("B3_BARRIER_MONO_BOX", {"enable_xm_passive_maker_canary": False})[0])
         self.assertFalse(
             is_xm_passive_maker_permitted(
@@ -1816,7 +1831,7 @@ class TestM1ProfitabilityAndExecutionFixes(unittest.TestCase):
                 {"enable_xm_passive_maker_canary": True, "paused_riskless_sleeves": ["B3_BARRIER_MONO_BOX"]},
             )[0]
         )
-        self.assertTrue(is_c1_passive_maker_permitted("ZEROFEE1_C1_COMPLETE_SET", rb_cfg, riskless_only_mode=True)[0])
+        self.assertTrue(is_c1_passive_maker_permitted("ZEROFEE1_C1_COMPLETE_SET", rb_cfg_enabled, riskless_only_mode=True)[0])
 
         # 4. post_xm_passive_maker_anchor emitter bounds (positive + adversarial rejections)
         now = time.time()
@@ -1843,7 +1858,12 @@ class TestM1ProfitabilityAndExecutionFixes(unittest.TestCase):
             bk_hdg_ok = {"bids": [{"price": "0.43", "size": "120.0"}], "asks": [{"price": "0.45", "size": "120.0"}]}  # spread=0.02<=0.05; q=0.53+0.45=0.980!
             orig_snap = copy.deepcopy(GLOBAL_GOVERNANCE_MANAGER.snapshot)
             try:
-                GLOBAL_GOVERNANCE_MANAGER.snapshot["riskless_boxes"] = dict(rb_cfg)
+                GLOBAL_GOVERNANCE_MANAGER.snapshot["riskless_boxes"] = {
+                    **dict(rb_cfg),
+                    "single_leg_post_clinch_only_mode": False,
+                    "enable_xm_passive_maker_canary": True,
+                    "enable_c1_passive_maker_first": True,
+                }
                 # Valid 24h cross-market B3 passive maker -> emits! (edge=200bps / 24h = 8.33 bps/hr >= 1.0)
                 ok_em = dm.post_xm_passive_maker_anchor(
                     sleeve_source="B3_BARRIER_MONO_BOX",

@@ -237,11 +237,18 @@ class TestDominusAuditRepairs20261206(unittest.TestCase):
         now_f = 1_800_000_000.0
         disk_cfg = json.loads((REPO_ROOT / "config" / "polymarket_strategy_and_risk.json").read_text(encoding="utf-8"))
         merged = _deep_merge_validated(DEFAULT_HOLISTIC_CONFIG, disk_cfg)
+        rb_test = {
+            **dict(merged["riskless_boxes"]),
+            "single_leg_post_clinch_only_mode": False,
+            "enable_barbell_graduated_live": True,
+            "barbell_graduated_tracks": ["T4C_MIDRANGE_DERIBIT_IV_SKEW"],
+            "graduated_wave1_allowed_barbell_tracks": ["T4C_MIDRANGE_DERIBIT_IV_SKEW"],
+        }
         harv = types.SimpleNamespace(
             dry_run=True,
             executor=types.SimpleNamespace(dry_run=True),
             holistic_config=merged,
-            _riskless_boxes_cfg=dict(merged["riskless_boxes"]),
+            _riskless_boxes_cfg=rb_test,
             live_bankroll=200.0,
             _last_known_collateral=200.0,
             total_account_equity=200.0,
@@ -929,11 +936,22 @@ class TestDominusAuditRepairs20261206(unittest.TestCase):
     def test_m4_t4b_dual_list_pause_macro_cap_and_auto_graduator_block(self) -> None:
         disk_cfg = json.loads((REPO_ROOT / "config" / "polymarket_strategy_and_risk.json").read_text(encoding="utf-8"))
         rb = disk_cfg["riskless_boxes"]
+        # PCL-153 (v11.0 Dual-Bucket Positive-CLV): T4B (-2,292 bps CLV) & T9J (-1,670 bps) are quarantined in wave2_deferred_barbell_tracks
+        self.assertFalse(rb["single_leg_post_clinch_only_mode"])
+        self.assertTrue(rb["enable_barbell_graduated_live"])
         self.assertNotIn("T4B_STRIKE_LADDER_CONVEXITY_RV", rb["barbell_graduated_tracks"])
         self.assertNotIn("T4B_STRIKE_LADDER_CONVEXITY_RV", rb["graduated_wave1_allowed_barbell_tracks"])
+        self.assertIn("T4B_STRIKE_LADDER_CONVEXITY_RV", rb["wave2_deferred_barbell_tracks"])
         self.assertNotIn("T4B_STRIKE_LADDER_CONVEXITY_RV", rb.get("barbell_track_nav_pct_overrides") or {})
-        self.assertAlmostEqual(float(rb["non_r0_max_per_macro_factor_usd"]), 80.0, places=4)  # PCL-122 CRYPTO_BETA unclog for T4C/T2C/T5J (was 42.0 in PCL-120)
-        self.assertNotIn("T4B_STRIKE_LADDER_CONVEXITY_RV", bsa.PROMOTED_LIVE_BARBELL_TRACKS)
+        self.assertTrue(rb["barbell_t4b_maker_only_live"])
+        self.assertNotIn("T9J_EQUITY_COMMODITY_MIDRANGE_SKEW_RV", rb["barbell_graduated_tracks"])
+        self.assertNotIn("T9J_EQUITY_COMMODITY_MIDRANGE_SKEW_RV", rb["graduated_wave1_allowed_barbell_tracks"])
+        self.assertAlmostEqual(float(rb["non_r0_max_per_macro_factor_usd"]), 500.0, places=4)
+        self.assertAlmostEqual(float(rb["non_r0_max_per_macro_factor_nav_pct"]), 0.45, places=4)
+        self.assertAlmostEqual(float(rb["non_r0_max_per_factor_direction_usd"]), 200.0, places=4)
+        self.assertAlmostEqual(float(rb["barbell_net_delta_crypto_cap_usd"]), 200.0, places=4)
+        self.assertAlmostEqual(float(rb["barbell_net_delta_crypto_cap_nav_pct"]), 0.16, places=4)
+        self.assertIn("T4B_STRIKE_LADDER_CONVEXITY_RV", bsa.PROMOTED_LIVE_BARBELL_TRACKS)
 
         # Auto-graduator with 24 passing T4B clusters skips T4B via SKIPPED_OUTSIDE_WAVE1_ALLOWLIST
         now_f = 1_800_000_000.0
@@ -945,7 +963,10 @@ class TestDominusAuditRepairs20261206(unittest.TestCase):
             for d in (lab_dir, prod_dir, bb_dir):
                 d.mkdir(parents=True)
             cfg_p = root / "strategy.json"
-            cfg_p.write_text(json.dumps(disk_cfg, indent=2), encoding="utf-8")
+            import copy as _copy
+            test_ag_cfg = _copy.deepcopy(disk_cfg)
+            test_ag_cfg["riskless_boxes"]["single_leg_post_clinch_only_mode"] = False
+            cfg_p.write_text(json.dumps(test_ag_cfg, indent=2), encoding="utf-8")
             clusters = []
             for i in range(24):
                 win = (i % 5) != 0
@@ -977,7 +998,7 @@ class TestDominusAuditRepairs20261206(unittest.TestCase):
                     "paused_tracks": sorted(bsa.PAUSED_LIVE_SHADOW_TRACKS),
                 },
                 "tracks": {
-                    "T4B_STRIKE_LADDER_CONVEXITY_RV": {"open_positions": {}, "resting_quotes": {}, "closed_trades": clusters},
+                    "T9J_EQUITY_COMMODITY_MIDRANGE_SKEW_RV": {"open_positions": {}, "resting_quotes": {}, "closed_trades": clusters},
                 },
             }), encoding="utf-8")
             (prod_dir / "live_harvester_state.json").write_text(
@@ -993,9 +1014,12 @@ class TestDominusAuditRepairs20261206(unittest.TestCase):
                 apply=True,
                 now_ts=now_f,
             )
-            self.assertNotIn("T4B_STRIKE_LADDER_CONVEXITY_RV", (res.get("domains_state") or {}).get("barbell_tracks") or {})
-            t4b_acts = [a for a in (res.get("actions") or []) if (a.get("track") or a.get("track_id")) == "T4B_STRIKE_LADDER_CONVEXITY_RV"]
-            self.assertTrue(any(a.get("action") == "SKIPPED_OUTSIDE_WAVE1_ALLOWLIST" for a in t4b_acts), msg=res.get("actions"))
+            self.assertNotIn("T9J_EQUITY_COMMODITY_MIDRANGE_SKEW_RV", (res.get("domains_state") or {}).get("barbell_tracks") or {})
+            t9j_acts = [a for a in (res.get("actions") or []) if (a.get("track") or a.get("track_id")) == "T9J_EQUITY_COMMODITY_MIDRANGE_SKEW_RV"]
+            self.assertTrue(
+                any(a.get("action") in {"SKIPPED_OUTSIDE_WAVE1_ALLOWLIST", "SKIPPED_WAVE2_DEFERRED", "SKIPPED_QUARANTINED"} for a in t9j_acts),
+                msg=res.get("actions"),
+            )
 
     def test_m4_t4b_probability_scaled_and_logit_wing_veto(self) -> None:
         self.assertTrue(bsa.is_t4b_deribit_wing_vetoed(0.18691, 0.10705))

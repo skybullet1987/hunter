@@ -81,6 +81,12 @@ QUARANTINED_SLEEVES = frozenset({
     "NR_CONV_NO_BASKET_ARB",
     "V8_FLASH_SPLIT_OVERROUND",
     "V8FLOVR_FLASH_OVERROUND",
+    "BARBELL_T2E_EQUITY_IV",
+    "BARBELL_T4G_ESPORTS_BO3",
+    "BARBELL_T5B_KALSHI_MACRO_MKR",
+    "BARBELL_T5H_COMBAT_TREES",
+    "BARBELL_T2B_LONGSHOT_NO",
+    "BARBELL_T2B_LONGSHOT_BIAS_NO",
 })
 
 DIRECTIONAL_ONLY_SLEEVES = frozenset({
@@ -1103,7 +1109,7 @@ def simulate_single_day_net_pnl(
         cap_zf_r = {"P25_CONSERVATIVE": 12.0, "P50_BASE_FINLAND": 22.5, "P75_LONDON_UPSIDE": 38.0}[scenario]
         pnl_zf_r = min(cap_zf_r, t_zf_r * zf_fills_r * (0.0145 * _depth_decay(t_zf_r, knee_usd=80.0)))
 
-        # 5. Dynamic Equity-Gated Riskless Unlocks ($125 MKR_REWARD/Family L + $140 Pre-Split Gun + $253 Stage G + $500 NR3+)
+        # 5. Dynamic Equity-Gated Riskless Unlocks ($125 MKR_REWARD/Family L + $140 Pre-Split Gun + $250 SCALE + $500 NR3+)
         pnl_unlock = 0.0
         if rw_notional > 0.0:
             pnl_unlock += rw_notional * 0.0135 * maker_vel_mult * maker_capture_mult
@@ -1126,17 +1132,17 @@ def simulate_single_day_net_pnl(
             "dynamic_tier_unlock_sleeves": round(pnl_unlock, 2),
         }
         if equity_start >= 1003.0 and (allow_reward_carry or allow_pre_split or allow_cross_venue):
-            milestone_r = "INSTITUTIONAL_RISKLESS (>=$1,003): Full-Throttle 14-Family Stack ($165-$220 Caps + Stage G + Atomic NR3+)"
+            milestone_r = "INSTITUTIONAL_RISKLESS (>=$1,003): Full-Throttle 100% Polymarket Stack ($165-$220 Caps + Atomic NR3+)"
         elif equity_start >= 500.0 and (allow_pre_split or allow_cross_venue or nr3_lot > 0.0):
-            milestone_r = "MULTILEG_ATOMIC_UNLOCKED ($500-$1,003): >=3-Leg Atomic NegRisk + Stage G Cross-Venue + Pre-Split Gun"
+            milestone_r = "MULTILEG_ATOMIC_UNLOCKED ($500-$1,003): >=3-Leg Atomic NegRisk + R0_44 Large LP Pools + Pre-Split Gun"
         elif equity_start >= 253.0:
             if not allow_cross_venue and not allow_pre_split:
                 milestone_r = (
-                    "SCALE_RISKLESS ($253-$500): Empirically Calibrated Single-Venue Cash Velocity "
-                    "(Stage G Shadow / Pre-Split & S2 TWAP Gated)"
+                    "SCALE_RISKLESS ($253-$500): Empirically Calibrated 100% Polymarket Cash Velocity "
+                    "(Pre-Split & S2 TWAP Gated)"
                 )
             else:
-                milestone_r = "SCALE_RISKLESS ($253-$500): Stage G CA-ON Cross-Venue Candidate + $120 D1/C1 Caps + Pre-Split Gun"
+                milestone_r = "SCALE_RISKLESS ($253-$500): 100% Polymarket Focus + $120 D1/C1 Caps + Sharded WS Top-30"
         elif equity_start >= 140.0 and (allow_pre_split or allow_reward_carry):
             milestone_r = "TIER_2_UNLOCKED (>=$140): Pre-Split Atomic Overround Gun + MKR_REWARD/Family L + Full-Throttle 2-Leg"
         elif equity_start >= 125.0 and allow_reward_carry:
@@ -1473,6 +1479,182 @@ def compute_live_equity_and_rates(
     }
 
 
+def compute_post_pcl141_full_fleet_projections(
+    anchor_nav_usd: float,
+    strat_cfg: Optional[Dict[str, Any]] = None,
+    *,
+    days: int = 90,
+    start_date: Optional[Any] = None,
+    strict_pure_riskless: bool = False,
+) -> Dict[str, Any]:
+    """
+    Post-`PCL-141` Full-Fleet Multi-Engine Daily Compounding Model (Non-Cash Model Projection):
+      Models all 5 live deployed engines on `kraken-finland` with explicit L1/L2 CLOB depth
+      saturation knees and daily dollar ceilings (so `% / day` sits in the `5%-10%+/day`
+      operating band at `$135-$250` NAV — matching `2026-12-11 05:45-14:30 UTC` realized
+      `+$3.4536 / 8.75h = +$9.47/day` (`+6.86%/day`) — and tapers sub-linearly as NAV scales
+      past `$253` -> `$500` -> `$1,000+`):
+        1. `d1_and_xm_passive_boxes_usd`: Sub-35ms WS `D1` + standing-R0 `SP3`/`SP1_NBA` +
+           `PCL-141` `3.0x` elastic auto-trimmed `B3`/`CM_B3`/`CAL1` maker boxes.
+        2. `promoted_r0_22_tracks_and_negrisk_convert_usd`: `22` promoted `BARBELL_R0_01..R0_43`
+           Pure-R0 tracks (`R0_39`/`R0_42` `<5s` `NegRiskAdapter.convertPositions` + tracked
+           `$0.00`-cost freeroll `YES` asks, `R0_26` `300s` auto-renewing UFC/sports corridors).
+        3. `r0_44_cross_condition_lp_reward_shield_usd`: `PCL-141` cross-condition `R0_44`
+           (`646` live active CLOB sampling pools + sibling NegRisk / strike / deadline hedges)
+           + `20%-25%` V2 midrange maker fee rebates (`min_size=50` pools unlock at `>=$143` NAV).
+        4. `clinch_bond1_bond3_mkr_lock1_usd`: Post-clinch `$0.997-$0.999` velocity sweeper
+           with `PCL-140` `<=20s` congested-wall fast eviction.
+        5. `vetted_barbell_maker_and_dn_smile_usd`: Active `0%`-fee maker `T4B` (`5`-share floor,
+           `5.0d` TTE), `DELTA_NEUTRAL_CRYPTO_SMILE_PAIR` / `T13A`, `T2C`, `T8D`, `T9K`, and
+           `T12C`-sharp-contradiction-vetoed `T4C` (`P25` applies `0.31x` variance/drawdown
+           haircut bounded by the `$7.50/day` UTC loss circuit breaker; `$0` if `strict_pure_riskless`).
+    """
+    rb = (strat_cfg.get("riskless_boxes") or {}) if isinstance(strat_cfg, dict) else {}
+    bb_live = bool(rb.get("enable_barbell_graduated_live", True)) and not strict_pure_riskless
+    grad_tracks = [str(t) for t in (rb.get("barbell_graduated_tracks") or ()) if t]
+    r0_prom_n = sum(1 for t in grad_tracks if t.startswith("R0_")) or 22
+    r0_scale_factor = min(1.10, max(0.75, float(r0_prom_n) / 22.0))
+
+    base_dt = start_date if start_date is not None else datetime.now(timezone.utc).date()
+    nav0 = round(max(10.0, float(anchor_nav_usd or 138.16)), 2)
+    scenarios = ("P25_CONSERVATIVE", "P50_BASE_FINLAND", "P75_ACTIVE_DISPERSION")
+    eq_map = {sc: nav0 for sc in scenarios}
+    targets = (140, 150, 200, 250, 253, 500, 1000, 2500, 5000, 10000)
+    eta_map: Dict[str, Dict[str, Any]] = {f"usd_{m}": {} for m in targets}
+    dt0_s = base_dt.isoformat()
+    for m in targets:
+        if nav0 >= float(m) - 1e-6:
+            for sk in ("p25", "p50", "p75"):
+                eta_map[f"usd_{m}"][f"{sk}_day"] = 0
+                eta_map[f"usd_{m}"][f"{sk}_date_utc"] = dt0_s
+
+    def _fleet_day(eq_s: float, sc: str) -> Tuple[float, float, Dict[str, float], str]:
+        sc_m = {
+            "P25_CONSERVATIVE": (0.53, 0.52, 0.31),
+            "P50_BASE_FINLAND": (1.00, 1.00, 1.00),
+            "P75_ACTIVE_DISPERSION": (1.76, 1.78, 1.86),
+        }[sc]
+        m_r0_box, m_rw, m_bb = sc_m
+
+        # 1. D1 WS + Elastic-Trimmed XM_PASSIVE (B3 / CM_B3 / SP3 / SP1_NBA / CAL1)
+        p_d1 = min(175.0, eq_s * 0.42)
+        c_d1 = {"P25_CONSERVATIVE": 14.0, "P50_BASE_FINLAND": 26.0, "P75_ACTIVE_DISPERSION": 46.0}[sc]
+        u_d1 = min(c_d1, p_d1 * 0.0390 * m_r0_box * _depth_decay(p_d1 * 0.35, knee_usd=95.0))
+
+        # 2. 22 Promoted Pure-R0 Tracks (R0_39/R0_42 <5s NegRisk Convert + Free-Tail YES + R0_26 300s UFC/Sports)
+        p_r0 = min(230.0, eq_s * 0.55)
+        c_r0 = {"P25_CONSERVATIVE": 16.0, "P50_BASE_FINLAND": 30.0, "P75_ACTIVE_DISPERSION": 52.0}[sc]
+        u_r0 = min(c_r0, p_r0 * 0.0292 * r0_scale_factor * m_r0_box * _depth_decay(p_r0 * 0.35, knee_usd=120.0))
+
+        # 3. R0_44 Cross-Condition Hedged LP Reward Shield + V2 Midrange Maker Rebates (min_size=50 unlocks >=$143)
+        p_rw = min(185.0, eq_s * 0.35)
+        ms50_mult = 1.16 if eq_s >= 143.0 else 1.00
+        c_rw = {"P25_CONSERVATIVE": 11.0, "P50_BASE_FINLAND": 21.0, "P75_ACTIVE_DISPERSION": 36.0}[sc]
+        u_rw = min(c_rw, p_rw * 0.0300 * ms50_mult * m_rw * _depth_decay(p_rw * 0.40, knee_usd=110.0))
+
+        # 4. Post-Clinch $0.997-$0.999 Velocity Sweeper (BOND1 / BOND3 / MKR_LOCK1, <=20s wall eviction)
+        p_cl = min(220.0, eq_s * 0.45)
+        c_cl = {"P25_CONSERVATIVE": 8.5, "P50_BASE_FINLAND": 15.0, "P75_ACTIVE_DISPERSION": 25.0}[sc]
+        u_cl = min(c_cl, p_cl * 0.0172 * m_r0_box * _depth_decay(p_cl * 0.30, knee_usd=115.0))
+
+        # 5. Vetted 0%-Fee Maker & Delta-Neutral Barbell (T4B / DN_SMILE / T13A / T2C / T8D / T9K / Vetoed T4C)
+        if bb_live:
+            p_bb = min(195.0, eq_s * 0.45)
+            c_bb = {"P25_CONSERVATIVE": 9.0, "P50_BASE_FINLAND": 24.0, "P75_ACTIVE_DISPERSION": 44.0}[sc]
+            u_bb = min(c_bb, p_bb * 0.0342 * m_bb * _depth_decay(p_bb * 0.30, knee_usd=105.0))
+        else:
+            u_bb = 0.0
+
+        # 6. >=$500 Atomic Multileg NegRisk NR3+ Unlock
+        u_nr3 = 0.0
+        if eq_s >= 500.0:
+            p_nr3 = min(150.0, eq_s * 0.16)
+            c_nr3 = {"P25_CONSERVATIVE": 4.5, "P50_BASE_FINLAND": 8.5, "P75_ACTIVE_DISPERSION": 15.0}[sc]
+            u_nr3 = min(c_nr3, p_nr3 * 0.036 * m_r0_box * _depth_decay(p_nr3, knee_usd=120.0))
+
+        bd = {
+            "d1_and_xm_passive_boxes_usd": round(u_d1, 2),
+            "promoted_r0_22_tracks_and_negrisk_convert_usd": round(u_r0, 2),
+            "r0_44_cross_condition_lp_reward_shield_usd": round(u_rw, 2),
+            "clinch_bond1_bond3_mkr_lock1_usd": round(u_cl, 2),
+            "vetted_barbell_maker_and_dn_smile_usd": round(u_bb, 2),
+            "atomic_multileg_nr3_unlock_usd": round(u_nr3, 2),
+        }
+        pure_r0_tot = round(u_d1 + u_r0 + u_rw + u_cl + u_nr3, 2)
+        tot = round(sum(bd.values()), 2)
+        if eq_s >= 1000.0:
+            ms_lbl = "INSTITUTIONAL_FLEET (>=$1,000): 100% Polymarket L1/L2 Depth-Tapered R0+Barbell + Atomic NR3 + WS Top-30"
+        elif eq_s >= 500.0:
+            ms_lbl = "MULTILEG_ATOMIC ($500-$1,000): >=3-Leg Atomic NegRisk NR3 + Full 22-Track R0 + Vetted Barbell"
+        elif eq_s >= 250.0:
+            ms_lbl = "SCALE_COMPOUNDING ($250-$500): Full SCALE Clips + 35% R0_39/42/44 Instant Convert/LP Shield"
+        elif eq_s >= 143.0:
+            ms_lbl = "HYPER_GROWTH_LP50 ($143-$250): R0_44 min_size=50 LP Pools Unlocked + Pre-Split + 22 R0 Tracks"
+        else:
+            ms_lbl = "HYPER_GROWTH_LAUNCH ($100-$143): PCL-141 Cross-Cond R0_44 + Elastic B3/CM_B3 + T4B 5sh Maker"
+        return tot, pure_r0_tot, bd, ms_lbl
+
+    sim_days = max(int(days), 365)
+    rows: List[Dict[str, Any]] = []
+    horizons: Dict[str, Dict[str, Any]] = {}
+    for d in range(1, sim_days + 1):
+        dt_s = (base_dt + timedelta(days=d - 1)).isoformat()
+        r: Dict[str, Any] = {"day": d, "date_utc": dt_s}
+        for sc in scenarios:
+            sk = sc.split("_")[0].lower()
+            eq_prev = eq_map[sc]
+            tot_d, r0_only_d, bd_d, ms_d = _fleet_day(eq_prev, sc)
+            pct_d = round(100.0 * tot_d / max(1.0, eq_prev), 2)
+            eq_next = round(eq_prev + tot_d, 2)
+            eq_map[sc] = eq_next
+            r[f"{sk}_start_equity_usd"] = eq_prev
+            r[f"{sk}_daily_pnl_usd"] = tot_d
+            r[f"{sk}_pure_r0_daily_pnl_usd"] = r0_only_d
+            r[f"{sk}_daily_return_pct"] = pct_d
+            r[f"{sk}_end_equity_usd"] = eq_next
+            r[f"{sk}_cum_net_profit_usd"] = round(eq_next - nav0, 2)
+            if sc == "P50_BASE_FINLAND":
+                r["p50_engine_breakdown_usd"] = bd_d
+                r["active_regime_and_milestone"] = ms_d
+            for m in targets:
+                mk = f"usd_{m}"
+                if f"{sk}_day" not in eta_map[mk] and eq_next >= float(m):
+                    eta_map[mk][f"{sk}_day"] = d
+                    eta_map[mk][f"{sk}_date_utc"] = dt_s
+        if d <= int(days):
+            rows.append(r)
+        if d in (1, 3, 7, 10, 14, 21, 30, 60, 90, 180, 365):
+            horizons[f"day_{d}"] = dict(r)
+
+    return {
+        "model_tag": "v10.1_post_pcl141_full_fleet_depth_tapered",
+        "non_guaranteed_disclaimer": (
+            "Model projection (not guaranteed profit): Engines 1-4 are Pure-R0 payoff-dominance/atomic-convert "
+            "arbitrage constrained by live CLOB L1/L2 depth and fill probability; Engine 5 (non-R0 Barbell maker / "
+            "delta-neutral smile) carries bounded model variance guarded by the $7.50/day UTC circuit breaker."
+        ),
+        "anchor_nav_usd": nav0,
+        "empirical_intraday_validation": {
+            "window_utc": "2026-12-11 05:45 -> 14:30 UTC (8.75h post-PCL-139/140)",
+            "start_nav_usd": 134.7038,
+            "end_nav_usd": 138.1574,
+            "realized_and_mtm_gain_usd": 3.4536,
+            "annualized_24h_pace_usd_per_day": 9.47,
+            "annualized_24h_pace_pct_per_day": 7.03,
+        },
+        "day_1_daily_return_pct_band": {
+            "p25_conservative_pct": rows[0]["p25_daily_return_pct"] if rows else 0.0,
+            "p50_base_pct": rows[0]["p50_daily_return_pct"] if rows else 0.0,
+            "p75_active_dispersion_pct": rows[0]["p75_daily_return_pct"] if rows else 0.0,
+            "p50_pure_r0_only_usd": rows[0]["p50_pure_r0_daily_pnl_usd"] if rows else 0.0,
+            "p50_total_fleet_usd": rows[0]["p50_daily_pnl_usd"] if rows else 0.0,
+        },
+        "milestone_eta_days": eta_map,
+        "summary_horizons": horizons,
+        "day_by_day_schedule": rows,
+    }
+
+
 def _simulate_cash_horizon(
     start_cash: float,
     days_n: int,
@@ -1647,7 +1829,11 @@ def classify_attribution_bucket(sleeve_id: str) -> str:
     s = str(sleeve_id or "").strip().upper()
     if any(k in s for k in ("LP_2A", "LP_2B", "MKR_REWARD", "LP_REWARD", "FAM_L")):
         return "REWARDS"
-    if any(k in s for k in ("S2_", "B2_", "SP2_", "U1_", "EXP316", "GUARDED_R1")):
+    if s.startswith("BARBELL_R0_") or s.startswith("R0_"):
+        return "R0"
+    if s.startswith(("BARBELL_", "DIR_")) or any(
+        k in s for k in ("S2_", "B2_", "SP2_", "U1_", "EXP316", "GUARDED_R1", "DELTA_NEUTRAL")
+    ):
         return "R1"
     return "R0"
 
@@ -2833,14 +3019,21 @@ def build_live_projections(
         },
         "p75_jurisdiction_compliance_note": (
             "Host geography is permanently fixed on kraken-finland (GCP europe-north1-b) per Decision D-013 because UK and "
-            "surrounding EU regions are Polymarket geo-blocked. P75 models active-slate ~30ms-tolerant R0 dispersion on "
-            "kraken-finland (FIFO #1 0%-fee Maker locks/rebates, cross-strike D1/CAL1/COND1/SP3 dominance boxes, and atomic "
-            "CTF/NegRisk conversions), plus CA-ON-legal regulated cross-venue Stage G (ForecastEx / IBKR Canada + STX Ontario) "
-            "once passive 168h certification and >=$500 NAV complete."
+            "surrounding EU regions are Polymarket geo-blocked. Per D-014 and Owner Directive, secondary cross-venue Stage G "
+            "venues are permanently retired so 100% of host CPU, RAM, and capital focus exclusively on Polymarket (~30ms-tolerant "
+            "FIFO #1 0%-fee Maker locks/rebates, sharded WS Top-30 R0_39/R0_42/R0_44 slates, cross-strike D1/CAL1/COND1/SP3 boxes, "
+            "and >=$500 atomic CTF/NegRisk multi-leg conversions)."
         ),
         "live_riskless_funnel": live_st.get("live_riskless_funnel", {}),
         "sleeve_graduation_live_tracker": grad_tracker,
         "day_by_day_schedule": daily_rows,
+        "post_pcl141_full_fleet_projections": compute_post_pcl141_full_fleet_projections(
+            compounding_anchor_usd,
+            strat_cfg=strat_cfg,
+            days=days,
+            start_date=start_date,
+            strict_pure_riskless=is_strict_math_only,
+        ),
     }
     return payload
 
@@ -2901,6 +3094,25 @@ def print_human_scorecard(payload: Dict[str, Any]) -> None:
             f"${r['p50_daily_pnl_usd']:+10.2f} | ${r.get('p50_net_profit', 0.0):+10.2f} | "
             f"${r['p75_end_equity_usd']:14.2f} | {r['active_regime_and_milestone']}"
         )
+    ff = payload.get("post_pcl141_full_fleet_projections") or {}
+    ff_rows = ff.get("day_by_day_schedule") or []
+    if ff_rows:
+        b1 = ff.get("day_1_daily_return_pct_band") or {}
+        print(
+            f"\n--- Post-PCL-141 Full-Fleet Compounding Schedule (22 Promoted R0 + Cross-Cond R0_44 + Elastic B3/CM_B3 + Vetted Barbell) ---\n"
+            f"Day-1 Return Band on ${ff.get('anchor_nav_usd', 0.0):.2f} NAV: "
+            f"P25={b1.get('p25_conservative_pct', 0.0):+.2f}%/d | "
+            f"P50={b1.get('p50_base_pct', 0.0):+.2f}%/d (${b1.get('p50_total_fleet_usd', 0.0):+.2f}/d, Pure-R0=${b1.get('p50_pure_r0_only_usd', 0.0):+.2f}/d) | "
+            f"P75={b1.get('p75_active_dispersion_pct', 0.0):+.2f}%/d"
+        )
+        print("Day | Date       | P25 Eq ($) | P50 Fleet Eq ($) | P50 %/Day | P50 Day PnL | P75 Active ($) | Active Fleet Milestone")
+        print("-" * 135)
+        for fr in ff_rows[:30]:
+            print(
+                f"D{fr['day']:02d} | {fr['date_utc']} | ${fr['p25_end_equity_usd']:9.2f} | "
+                f"${fr['p50_end_equity_usd']:15.2f} | {fr['p50_daily_return_pct']:+7.2f}%  | "
+                f"${fr['p50_daily_pnl_usd']:+10.2f} | ${fr['p75_end_equity_usd']:14.2f} | {fr['active_regime_and_milestone']}"
+            )
 
 
 def main() -> None:

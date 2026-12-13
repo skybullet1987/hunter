@@ -316,6 +316,8 @@ class TestPcl113HotPathAndPinnedHydration(unittest.TestCase):
                 "graduated_tournament_max_daily_losses_per_sleeve": 5,
                 "non_r0_max_per_factor_direction_usd": 24.0,
                 "non_r0_max_per_factor_direction_nav_pct": 0.14,
+                "barbell_net_delta_crypto_cap_usd": 24.0,
+                "barbell_crypto_convex_max_tte_days": 2.0,
                 "non_r0_max_total_open_exposure_usd": 500.0,
                 "non_r0_max_total_open_exposure_nav_pct": 0.84,
                 "non_r0_max_per_macro_factor_usd": 48.0,
@@ -383,7 +385,15 @@ class TestPcl113HotPathAndPinnedHydration(unittest.TestCase):
 
         sw_rej = [a for a in res.get("actions", []) if a.get("action") == "SCENARIO_WALL_REJECTED"]
         self.assertEqual(len(sw_rej), 10)
-        self.assertTrue(all("SCENARIO_WALL_FACTOR_DIRECTION_CAP:CRYPTO_BETA:UP" in str(a.get("reason")) for a in sw_rej))
+        self.assertTrue(
+            all(
+                any(
+                    p in str(a.get("reason"))
+                    for p in ("SCENARIO_WALL_FACTOR_DIRECTION_CAP:CRYPTO_BETA:UP", "SCENARIO_WALL_CRYPTO_NET_DELTA_CAP:CRYPTO_BETA:UP")
+                )
+                for a in sw_rej
+            )
+        )
         self.assertEqual(dlb_calls, 1)
         self.assertEqual(snap_calls, 1)
 
@@ -432,9 +442,12 @@ class TestPcl113HotPathAndPinnedHydration(unittest.TestCase):
                 "barbell_max_open_nav_pct": 0.80,
                 "barbell_max_open_slots": 16,
                 "barbell_max_resting_quotes": 16,
+                "barbell_crypto_convex_max_tte_days": 2.0,
                 "enable_r1_daily_loss_breaker": True,
                 "non_r0_max_per_factor_direction_usd": 24.0,
                 "non_r0_max_per_factor_direction_nav_pct": 0.14,
+                "barbell_net_delta_crypto_cap_usd": 24.0,
+                "barbell_crypto_convex_max_tte_days": 2.0,
                 "non_r0_max_total_open_exposure_usd": 500.0,
                 "non_r0_max_total_open_exposure_nav_pct": 0.84,
                 "non_r0_max_per_macro_factor_usd": 48.0,
@@ -586,6 +599,7 @@ class TestPcl113HotPathAndPinnedHydration(unittest.TestCase):
                 "barbell_max_open_nav_pct": 0.80,
                 "barbell_max_open_slots": 16,
                 "barbell_max_resting_quotes": 16,
+                "barbell_crypto_convex_max_tte_days": 2.0,
                 "enable_r1_daily_loss_breaker": True,
             },
             _grad_tourn_open_positions={

@@ -784,6 +784,80 @@ def note_clob_exchange_maintenance_event(
     return True
 
 
+SINGLE_LEG_POST_CLINCH_ONLY_ALLOWED_SLEEVES = frozenset(
+    {
+        "BOND1_UMA_RESOLUTION_CARRY",
+        "BOND2_MOOV2_WHITELIST_FINAL_HOUR_CARRY",
+        "UMA_READY1_LIVENESS_PRIORITY",
+        "MKR_LOCK1_POST_CLINCH_REBATE_SWEEPER",
+        "MKR_REWARD_COMPLETE_SET_SHIELD",
+        "SP2_NBA_ENDGAME_LOCK",
+        "SP4_SUBPERIOD_CLINCH_AND_PROP_EXPANSION",
+        "CL1_MULTISPORT_POST_REVIEW_SCORE_CLINCH",
+        "AFF1_FROZEN_SUBPERIOD_COLLAPSE",
+        "XTRACK1_6HANDLE_DEAD_NO",
+        "XTRACK1_HORSE_RACING_CLINCH",
+        "W_PRUNE1_DEAD_NO_BOND",
+    }
+)
+
+
+def check_single_leg_post_clinch_only_gate(
+    candidate_box: Mapping[str, Any],
+    rb_cfg: Optional[Mapping[str, Any]],
+    *,
+    is_maker: bool = False,
+) -> Optional[str]:
+    """
+    PCL-152 Owner Lockdown: Permits ONLY single-leg post-clinch / UMA-proposed settlement locks
+    (BOND1/BOND2/UMA_READY1/MKR_LOCK1/SP4/SP2), unconditionally blocking ALL directional tracks,
+    ALL 2-leg/multi-leg boxes, ALL split-sell/convert paths, and paused/unapproved sleeves (B2/S2).
+    """
+    if not isinstance(candidate_box, Mapping):
+        return "SINGLE_LEG_POST_CLINCH_ONLY_INVALID_CANDIDATE"
+    btype = str(candidate_box.get("box_type") or ("SINGLE_LEG_MAKER_LOCK" if is_maker else "")).strip().upper()
+    sl_src = str(candidate_box.get("sleeve_source") or candidate_box.get("sleeve") or "").strip().upper()
+    if btype not in {"", "SINGLE_LEG_LOCK", "SINGLE_LEG_MAKER_LOCK", "CLINCH_WATCHLIST_REG"}:
+        return f"SINGLE_LEG_POST_CLINCH_ONLY_BOX_TYPE_BLOCKED:{btype}"
+    legs_seq = candidate_box.get("legs")
+    la_mid = str(candidate_box.get("leg_a_market_id") or "").strip()
+    lb_mid = str(candidate_box.get("leg_b_market_id") or "").strip()
+    if (
+        (bool(la_mid) and bool(lb_mid) and la_mid != lb_mid)
+        or (isinstance(legs_seq, Sequence) and not isinstance(legs_seq, (str, bytes)) and len(legs_seq) >= 2)
+        or bool(candidate_box.get("no_legs"))
+        or bool(candidate_box.get("yes_sell_legs"))
+        or bool(candidate_box.get("liquid_yes_sells"))
+        or bool(candidate_box.get("inventory_backed_completion"))
+        or bool(candidate_box.get("c1_passive_maker_first"))
+        or bool(candidate_box.get("xm_passive_maker_canary"))
+        or bool(candidate_box.get("synth_split_routed"))
+    ):
+        return f"SINGLE_LEG_POST_CLINCH_ONLY_MULTI_LEG_BLOCKED:{sl_src or btype}"
+    if sl_src not in SINGLE_LEG_POST_CLINCH_ONLY_ALLOWED_SLEEVES:
+        return f"SINGLE_LEG_POST_CLINCH_ONLY_SLEEVE_BLOCKED:{sl_src or 'UNKNOWN'}"
+    paused_set = {
+        str(x).strip().upper()
+        for x in ((rb_cfg.get("paused_riskless_sleeves") if isinstance(rb_cfg, Mapping) else None) or ())
+        if str(x).strip()
+    }
+    if sl_src in paused_set:
+        return f"PAUSED_RISKLESS_SLEEVE:{sl_src}"
+    if sl_src == "SP2_NBA_ENDGAME_LOCK":
+        _r1_can = bool(isinstance(rb_cfg, Mapping) and rb_cfg.get("enable_guarded_r1_canaries_live", False))
+        _r1_fb = _r1_can and bool(isinstance(rb_cfg, Mapping) and rb_cfg.get("enable_guarded_r1_fillable_bands", False))
+        _min_p = (
+            max(0.950, min(0.995, _sf(rb_cfg.get("r1_min_p_model_fillable"), 0.965)))
+            if (_r1_fb and isinstance(rb_cfg, Mapping))
+            else 0.999
+        )
+        p_sp2 = _sf(candidate_box.get("p_model"), 0.0)
+        if p_sp2 < _min_p - 1e-9:
+            c_mode = str(candidate_box.get("clinch_mode") or candidate_box.get("mode") or "").strip().upper()
+            return f"SINGLE_LEG_POST_CLINCH_ONLY_LOW_P_SP2_BLOCKED:{c_mode or 'IN_PLAY'}:p={p_sp2:.4f}"
+    return None
+
+
 def check_strict_pure_riskless_candidate_gate(
     harvester: Any,
     candidate_box: Mapping[str, Any],
@@ -882,6 +956,18 @@ def check_strict_pure_riskless_candidate_gate(
         return "PURE_RISKLESS_UNSPLIT_CTF_OVERROUND_QUARANTINED"
     if not is_unmocked_live_clob_harvester(harvester):
         return None
+    if (
+        isinstance(rb_cfg, Mapping)
+        and bool(rb_cfg.get("single_leg_post_clinch_only_mode", False))
+        and not for_existing_order
+    ):
+        _sl_only_veto = check_single_leg_post_clinch_only_gate(
+            candidate_box,
+            rb_cfg,
+            is_maker=is_maker,
+        )
+        if _sl_only_veto is not None:
+            return _sl_only_veto
     if (
         not for_existing_order
         and sl_src
@@ -4486,7 +4572,7 @@ def _build_scenario_wall_portfolio_snapshot(
     tot_cap = _resolve_cap("non_r0_max_total_open_exposure_usd", "non_r0_max_total_open_exposure_nav_pct")
     mf_cap = _resolve_cap("non_r0_max_per_macro_factor_usd", "non_r0_max_per_macro_factor_nav_pct")
     range_fd_cap = _resolve_cap("non_r0_max_per_factor_range_usd", "non_r0_max_per_factor_range_nav_pct")
-    net_delta_crypto_cap = _resolve_cap("barbell_net_delta_crypto_cap_usd", "")
+    net_delta_crypto_cap = _resolve_cap("barbell_net_delta_crypto_cap_usd", "barbell_net_delta_crypto_cap_nav_pct")
     if fd_cap <= 0.0 and (
         "non_r0_max_per_factor_direction_usd" in cfg or "non_r0_max_per_factor_direction_nav_pct" in cfg
     ):
@@ -5230,12 +5316,21 @@ def evaluate_r1_and_faml_daily_loss_breaker(
     _brk_env = compute_nav_proportional_scaling_envelope(_nav_brk_f, cfg)
     _lp_sev_strike_usd = float(_brk_env["lp2a_severe_scratch_strike_usd"])
     if is_grad_tourn_req:
-        # PCL-041: Isolated UTC daily loss circuit breaker for graduated Barbell & Directional sleeves
-        # (never impacts pure R0, R1 B2/SP2, or Fam L LP_2A!)
+        # PCL-041 + PCL-153 (POL-30): Isolated UTC daily loss circuit breaker for Bucket-2
+        # Positive-CLV Barbell & Directional sleeves (never impacts Bucket-1 Pure-R0!).
+        # When `graduated_tournament_daily_net_loss_nav_pct > 0` and live NAV is positive,
+        # scales dynamically BOTH up and down with reconciled NAV (`5%` net / `8%` gross, `$3` floor).
         _gt_scale = max(1.0, float(_brk_env.get("nav_scale_ratio", 1.0) or 1.0))
         bucket_sleeves: frozenset[str] = GRADUATED_TOURNAMENT_SLEEVES
-        max_net_dd = round(float(_sf(cfg.get("graduated_tournament_daily_net_loss_usd"), 7.50)) * _gt_scale, 2)
-        max_gross_loss = round(float(_sf(cfg.get("graduated_tournament_daily_gross_loss_usd"), 12.00)) * _gt_scale, 2)
+        _gt_net_pct = max(0.0, float(_sf(cfg.get("graduated_tournament_daily_net_loss_nav_pct"), 0.0)))
+        _gt_gross_pct = max(0.0, float(_sf(cfg.get("graduated_tournament_daily_gross_loss_nav_pct"), 0.0)))
+        if _gt_net_pct > 0.0 and _nav_brk_f > 0.0:
+            max_net_dd = round(max(3.0, _nav_brk_f * _gt_net_pct), 2)
+            _eff_g_pct = _gt_gross_pct if _gt_gross_pct > 0.0 else (_gt_net_pct * 1.6)
+            max_gross_loss = round(max(max_net_dd * 1.4, _nav_brk_f * _eff_g_pct), 2)
+        else:
+            max_net_dd = round(float(_sf(cfg.get("graduated_tournament_daily_net_loss_usd"), 7.50)) * _gt_scale, 2)
+            max_gross_loss = round(float(_sf(cfg.get("graduated_tournament_daily_gross_loss_usd"), 12.00)) * _gt_scale, 2)
         max_losses_per_sl = max(
             1,
             int(_sf(cfg.get("graduated_tournament_max_daily_losses_per_sleeve"), 3.0)),

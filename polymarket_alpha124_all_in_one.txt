@@ -1,7 +1,7 @@
 """
 ========================================================================================
 DOMINUS POLYMARKET ALPHA-124 EXPANSION + PROJECTIONS + TESTS (COMPANION BUNDLE)
-Generated: 2026-12-13 02:22:21 UTC
+Generated: 2026-12-13 08:01:08 UTC
 Pairs with polymarket_all_in_one.txt (no artificial size cap per D-016)
 Repository: C:/Users/Anton/source/repos/Dominus
 ========================================================================================
@@ -11,18 +11,18 @@ TABLE OF CONTENTS (Exact 1-Based Line Ranges & Raw Module Sizes):
   [02] src/polymarket_research/directional_wfo_shadow_sleeves.py (Lines 79 - 1,646 | 72,784 B) :: v3.9.5 WFO Graduation Shadow Sleeves (SLEEVE_HYBRID_ZSPLIT_SHADOW & SLEEVE_BTC_5M_SNIPER_SHADOW)
   [03] src/polymarket_research/orderflow_wfo_simulators.py (Lines 1,647 - 3,053 | 67,237 B) :: v4.0 100ms Micro-Clip 4-Step Cascade Replay, D1 Latency-Skew WFO & Legging-Drag Parity Engine
   [04] src/polymarket_research/net_alpha_opportunity_engine.py (Lines 3,054 - 4,509 | 61,473 B) :: v4.0 Quote-Survival, Adaptive Maker/Taker Router, C1 Complete-Set & Capital-Efficiency Auction Engine
-  [05] src/polymarket_research/weather_metar_engine.py (Lines 4,510 - 6,213 | 73,890 B) :: Option #1: 68-City Aviation METAR/SPECI + TAF Prior + 10s Sync Poll + W3 Weather Slate Arb
-  [06] src/polymarket_research/barrier_onetouch_svi_engine.py (Lines 6,214 - 7,025 | 36,064 B) :: Option #2: Reflection-Principle Jump-SVI First-Passage One-Touch Barrier Pricer (Finalized 1m Wick Rule)
-  [07] src/polymarket_research/multistrike_svi_scalper.py (Lines 7,026 - 7,801 | 33,496 B) :: Option #4: Deribit SVI Digital Pricer + Multi-Strike Ladder Monotonicity Box Scanner
-  [08] src/polymarket_research/same_oracle_dominance_box.py (Lines 7,802 - 8,918 | 46,110 B) :: Option #7 (D1): Same-Oracle 15m vs 5m Chainlink 60s-TWAP Structural Dominance Box Engine
-  [09] src/polymarket_research/exact_twap_lock_engine.py (Lines 8,919 - 9,261 | 13,651 B) :: Option #8 (S2): Final-45s 5m/15m Chainlink 60s-TWAP Kemna-Vorst Asian Variance + Student-t(df=5) Integral Lock
-  [10] src/polymarket_research/tradfi_sports_zero_fee_engine.py (Lines 9,262 - 11,384 | 88,966 B) :: Zero-Fee Pyth Commodities/Metals/Equities (CM_B3/B2/U1), B4 Wick Lock, NBA Polish-Middle (SP1) & NegRisk (NR0)
-  [11] src/polymarket_research/macro_counting_ctf_engine.py (Lines 11,385 - 12,948 | 69,761 B) :: Phase-2 Multi-Vertical Structural & Oracle Engine (TW1 xtracker, FED1 125-State LP, COND1 Oil-Senate, CTF Overround, AAA Gas, D2 12PM)
-  [12] src/polymarket_research/uma_nba_endgame_engine.py (Lines 12,949 - 16,989 | 172,879 B) :: Evergreen On-Chain UMA Resolution Bond Harvester (BOND1) & 0%-Fee Live NBA Final-2m/Post-Buzzer Sniper (SP2)
-  [13] src/polymarket_research/riskless_frontier_v2_engine.py (Lines 16,990 - 18,879 | 90,303 B) :: Riskless Frontier v2 Engine (NR2 Subset Convert + Free Tail, SP4 NBA Props, BOND2 Whitelisted MOOv2, SOC1 3-Way Soccer, LP1 Implication Matrix, API1 BO3 Esports)
-  [14] src/polymarket_research/riskless_frontier_v3_engine.py (Lines 18,880 - 21,214 | 113,133 B) :: Riskless Frontier v3 Engine (NFL Exact Margin/Spread, Subperiod Clinch, Deadline Ladder, Tennis Retirement-Safe Corridor, Multi-Sport Post-Review Clinch)
-  [15] src/polymarket_research/riskless_frontier_v4_engine.py (Lines 21,215 - 23,746 | 126,900 B) :: Riskless Frontier v4 Evergreen Engine (AFF1 Subperiod Collapse, SOC2 83-State Lattice, NFL_PRP1 Locks, SUM1 Frechet Triangles, CRY_INC1 Binance Inclusion, MKR_LOCK1)
-  [16] src/polymarket_research/alpha_124_shadow_daemon.py (Lines 23,747 - 43,833 | 1,112,121 B) :: Unified Multi-Vertical Shadow Daemon (Crypto, Weather METAR/HKO, Pyth Commodities/Metals/Equities, Sports, UMA Bonds, Frontier v2/v3/v4)
+  [05] src/polymarket_research/weather_metar_engine.py (Lines 4,510 - 6,350 | 79,929 B) :: Option #1: 68-City Aviation METAR/SPECI + TAF Prior + 10s Sync Poll + W3 Weather Slate Arb
+  [06] src/polymarket_research/barrier_onetouch_svi_engine.py (Lines 6,351 - 7,246 | 39,913 B) :: Option #2: Reflection-Principle Jump-SVI First-Passage One-Touch Barrier Pricer (Finalized 1m Wick Rule)
+  [07] src/polymarket_research/multistrike_svi_scalper.py (Lines 7,247 - 8,022 | 33,496 B) :: Option #4: Deribit SVI Digital Pricer + Multi-Strike Ladder Monotonicity Box Scanner
+  [08] src/polymarket_research/same_oracle_dominance_box.py (Lines 8,023 - 9,139 | 46,110 B) :: Option #7 (D1): Same-Oracle 15m vs 5m Chainlink 60s-TWAP Structural Dominance Box Engine
+  [09] src/polymarket_research/exact_twap_lock_engine.py (Lines 9,140 - 9,482 | 13,651 B) :: Option #8 (S2): Final-45s 5m/15m Chainlink 60s-TWAP Kemna-Vorst Asian Variance + Student-t(df=5) Integral Lock
+  [10] src/polymarket_research/tradfi_sports_zero_fee_engine.py (Lines 9,483 - 11,605 | 88,966 B) :: Zero-Fee Pyth Commodities/Metals/Equities (CM_B3/B2/U1), B4 Wick Lock, NBA Polish-Middle (SP1) & NegRisk (NR0)
+  [11] src/polymarket_research/macro_counting_ctf_engine.py (Lines 11,606 - 13,169 | 69,761 B) :: Phase-2 Multi-Vertical Structural & Oracle Engine (TW1 xtracker, FED1 125-State LP, COND1 Oil-Senate, CTF Overround, AAA Gas, D2 12PM)
+  [12] src/polymarket_research/uma_nba_endgame_engine.py (Lines 13,170 - 17,210 | 172,879 B) :: Evergreen On-Chain UMA Resolution Bond Harvester (BOND1) & 0%-Fee Live NBA Final-2m/Post-Buzzer Sniper (SP2)
+  [13] src/polymarket_research/riskless_frontier_v2_engine.py (Lines 17,211 - 19,100 | 90,303 B) :: Riskless Frontier v2 Engine (NR2 Subset Convert + Free Tail, SP4 NBA Props, BOND2 Whitelisted MOOv2, SOC1 3-Way Soccer, LP1 Implication Matrix, API1 BO3 Esports)
+  [14] src/polymarket_research/riskless_frontier_v3_engine.py (Lines 19,101 - 21,435 | 113,133 B) :: Riskless Frontier v3 Engine (NFL Exact Margin/Spread, Subperiod Clinch, Deadline Ladder, Tennis Retirement-Safe Corridor, Multi-Sport Post-Review Clinch)
+  [15] src/polymarket_research/riskless_frontier_v4_engine.py (Lines 21,436 - 23,967 | 126,900 B) :: Riskless Frontier v4 Evergreen Engine (AFF1 Subperiod Collapse, SOC2 83-State Lattice, NFL_PRP1 Locks, SUM1 Frechet Triangles, CRY_INC1 Binance Inclusion, MKR_LOCK1)
+  [16] src/polymarket_research/alpha_124_shadow_daemon.py (Lines 23,968 - 44,054 | 1,112,121 B) :: Unified Multi-Vertical Shadow Daemon (Crypto, Weather METAR/HKO, Pyth Commodities/Metals/Equities, Sports, UMA Bonds, Frontier v2/v3/v4)
 """
 
 from __future__ import annotations
@@ -5104,6 +5104,119 @@ def has_metar_oracle_contradiction(obs_seq: List[MetarObservation]) -> bool:
     return False
 
 
+# PCL-155 (Colab NB05): Empirical 2025 NWS CLI minus max(Routine Hourly METAR) p99 upper-ceiling
+# basis guard when 6-hour synoptic `1xxxx` / 24-hour `4xxxx` T-max remarks are absent:
+#   - KNYC (362 matched days): mean=+0.64°F, p95=+2.0°F, p99=+3.0°F, max=+4.0°F
+#   - KATL (361 matched days): mean=+0.82°F, p95=+2.0°F, p99=+3.0°F, max=+4.0°F
+# Strictly preserves exceeded-floor dead-bracket locks (which are mathematically immune to
+# intra-hour spikes because NWS_CLI_max >= max(routine_METAR)).
+DEFAULT_ROUTINE_METAR_UPPER_CEILING_CUSHION_F: float = 3.0
+EMPIRICAL_CLI_VS_METAR_UPPER_CUSHION_F_BY_ICAO: Dict[str, float] = {
+    "KNYC": 3.0,
+    "KATL": 3.0,
+    "KLGA": 3.0,
+    "KORD": 3.0,
+    "KLAX": 3.0,
+    "KDFW": 3.0,
+    "KSEA": 3.0,
+    "KDEN": 3.0,
+    "KBOS": 3.0,
+}
+
+
+def evaluate_routine_metar_upper_ceiling_guard(
+    spec: WeatherEventSpec,
+    valid_obs: Sequence[MetarObservation],
+    running_ext_c: Optional[float],
+    locked_bucket_idx: Optional[int],
+    *,
+    cooling_cushion_c: float = 0.0,
+    eval_past_obs_date: bool = False,
+) -> Dict[str, Any]:
+    """
+    Pure-Python `PCL-155` upper-ceiling safety guard for US `°F` daily `HIGH` locks:
+      - Returns `veto=False` (untouched) for non-`HIGH` markets, `°C` routine-METAR stations,
+        and open-ended upper-tail exceeded-floor locks (`high_bound == +inf`).
+      - When a post-peak 6-hour `1xxxx` (`rmk_6h_max_c`) or 24-hour `4xxxx` (`rmk_24h_max_c`)
+        synoptic T-max remark covers the daily peak timestamp:
+          * Vetoes ONLY if the synoptic T-max itself exceeds `locked_bucket.high_bound`.
+          * Otherwise clears (`cushion_f = 0.0`, `veto = False`).
+      - When NO post-peak `1xxxx`/`4xxxx` synoptic T-max group is present, enforces the
+        empirically calibrated `+3.0°F` (`+1.67°C`, `p99`) upper-ceiling basis cushion:
+          * Vetoes if `celsius_to_market_int(running_ext_c + cushion_c, "F") > high_bound`
+            or if intraday cooling is below `cushion_c`.
+    """
+    out: Dict[str, Any] = {
+        "veto": False,
+        "reason": "NOT_US_F_HIGH_UPPER_CEILING",
+        "has_synoptic_tmax_remark": False,
+        "synoptic_tmax_c": None,
+        "upper_ceiling_cushion_f": 0.0,
+    }
+    if (
+        str(spec.metric or "").upper() != "HIGH"
+        or str(spec.unit or "").upper() != "F"
+        or not valid_obs
+        or running_ext_c is None
+        or locked_bucket_idx is None
+        or not (0 <= int(locked_bucket_idx) < len(spec.buckets))
+    ):
+        return out
+
+    locked_bucket = spec.buckets[int(locked_bucket_idx)]
+    # Exceeded-floor open upper-tail bucket ("X°F or higher"): intra-hour spikes stay strictly inside!
+    if not math.isfinite(float(locked_bucket.high_bound)):
+        out["reason"] = "EXCEEDED_FLOOR_OPEN_UPPER_TAIL_SAFE"
+        return out
+
+    peak_obs_list = [o for o in valid_obs if float(o.temp_c) >= float(running_ext_c) - 1e-6]
+    peak_utc = max((o.utc_dt for o in peak_obs_list), default=valid_obs[-1].utc_dt)
+
+    syn_max_vals: List[float] = []
+    for o_syn in valid_obs:
+        t_syn = getattr(o_syn, "utc_dt", None)
+        if t_syn is None:
+            continue
+        dt_s = (t_syn - peak_utc).total_seconds()
+        c6_max = getattr(o_syn, "rmk_6h_max_c", None)
+        if c6_max is not None and 0.0 <= dt_s <= 21600.0:
+            syn_max_vals.append(float(c6_max))
+        c24_max = getattr(o_syn, "rmk_24h_max_c", None)
+        if c24_max is not None and 0.0 <= dt_s <= 86400.0:
+            syn_max_vals.append(float(c24_max))
+
+    if syn_max_vals:
+        syn_peak_c = max(syn_max_vals)
+        out["has_synoptic_tmax_remark"] = True
+        out["synoptic_tmax_c"] = round(syn_peak_c, 2)
+        if celsius_to_market_int(syn_peak_c, "F") > float(locked_bucket.high_bound):
+            out["veto"] = True
+            out["reason"] = "SYNOPTIC_TMAX_EXCEEDED_LOCKED_BUCKET"
+        else:
+            out["reason"] = "SYNOPTIC_1XXXX_TMAX_CONFIRMED"
+        return out
+
+    cushion_f = float(
+        EMPIRICAL_CLI_VS_METAR_UPPER_CUSHION_F_BY_ICAO.get(
+            str(spec.icao or "").strip().upper(),
+            DEFAULT_ROUTINE_METAR_UPPER_CEILING_CUSHION_F,
+        )
+    )
+    cushion_c = cushion_f * 5.0 / 9.0
+    out["upper_ceiling_cushion_f"] = round(cushion_f, 2)
+    guarded_peak_int = celsius_to_market_int(float(running_ext_c) + cushion_c, "F")
+    if guarded_peak_int > float(locked_bucket.high_bound):
+        out["veto"] = True
+        out["reason"] = "ROUTINE_METAR_NO_1XXXX_UPPER_CEILING_GUARD"
+        return out
+    if (not eval_past_obs_date) and float(cooling_cushion_c) < cushion_c:
+        out["veto"] = True
+        out["reason"] = "ROUTINE_METAR_INSUFFICIENT_COOLING_CUSHION"
+        return out
+    out["reason"] = "ROUTINE_METAR_UPPER_CEILING_CUSHION_CLEARED"
+    return out
+
+
 def parse_obs_date_from_event(title: str, desc: str, end_date_iso: str) -> Optional[date]:
     """Extracts the target local observation date from event description or title."""
     # Description pattern: "on 26 Oct '26" or "on 25 Oct '26"
@@ -5646,6 +5759,13 @@ def compute_weather_probabilities(
     cooling_cushion_c = 0.0
     locked_bucket_idx: Optional[int] = None
     p_locked_bucket = 0.0
+    upper_ceiling_guard: Dict[str, Any] = {
+        "veto": False,
+        "reason": "NO_OBS",
+        "has_synoptic_tmax_remark": False,
+        "synoptic_tmax_c": None,
+        "upper_ceiling_cushion_f": 0.0,
+    }
 
     if has_obs and latest_obs is not None and running_ext_c is not None and running_ext_int is not None:
         local_hr_float = eval_local.hour + eval_local.minute / 60.0
@@ -5664,6 +5784,19 @@ def compute_weather_probabilities(
             )
             if past_peak and (eval_local.date() > spec.obs_date or cooling_cushion_c >= 0.8) and p_locked_bucket >= 0.88:
                 is_solar_lock_window = True
+            # PCL-155 (Colab NB05): Enforce +3.0°F routine-METAR upper-ceiling guard when
+            # 6-hour 1xxxx / 24-hour 4xxxx synoptic T-max group is absent (open upper-tail
+            # exceeded-floor locks remain untouched).
+            upper_ceiling_guard = evaluate_routine_metar_upper_ceiling_guard(
+                spec,
+                valid_obs,
+                running_ext_c,
+                locked_bucket_idx,
+                cooling_cushion_c=cooling_cushion_c,
+                eval_past_obs_date=(eval_local.date() > spec.obs_date),
+            )
+            if upper_ceiling_guard.get("veto"):
+                is_solar_lock_window = False
         else:
             # LOW temperature market:
             #   (a) Late-night lock (`>= 22:30` local) with `>= 1.0°C` warming cushion (`p_locked >= 0.90`), OR
@@ -5714,6 +5847,10 @@ def compute_weather_probabilities(
         "cooling_cushion_c": round(cooling_cushion_c, 2),
         "locked_bucket_idx": locked_bucket_idx,
         "p_locked_bucket": round(p_locked_bucket, 4),
+        "has_synoptic_tmax_remark": bool(upper_ceiling_guard.get("has_synoptic_tmax_remark", False)),
+        "upper_ceiling_cushion_f": float(upper_ceiling_guard.get("upper_ceiling_cushion_f", 0.0)),
+        "upper_ceiling_guard_veto": bool(upper_ceiling_guard.get("veto", False)),
+        "upper_ceiling_guard_reason": str(upper_ceiling_guard.get("reason", "")),
     }
 
 
@@ -6669,6 +6806,81 @@ def parse_hit_event(ev: Dict[str, Any], asset: str, horizon_group: str, series_s
         return []
 
 
+# PCL-155 (Colab NB05): Direction-aware empirical 1-minute Binance candle wick-touch
+# ratios P_emp(touch) / (2 * N(-z)) calibrated across 521,280 real finalized 1m candles
+# (260,640 BTCUSDT + 260,640 ETHUSDT, 50% chronological Train / 50% Sealed Holdout;
+# cut Sealed Holdout RMSE by -48.4%: 602.6 -> 310.8 bps).
+EMPIRICAL_BINANCE_1M_WICK_Z_KNOTS: Tuple[float, ...] = (0.0, 0.6, 1.0, 1.5, 2.0, 2.5)
+EMPIRICAL_BINANCE_1M_WICK_RATIO_UP: Tuple[float, ...] = (1.0, 0.7626, 0.7359, 0.9045, 1.3502, 2.7831)
+EMPIRICAL_BINANCE_1M_WICK_RATIO_DOWN: Tuple[float, ...] = (1.0, 0.9026, 0.9683, 1.2234, 2.0949, 4.5535)
+EMPIRICAL_BINANCE_1M_4PARAM_COEFFS: Tuple[float, float, float, float] = (
+    1.38637,
+    -1.09272,
+    0.67546,
+    -0.42831,
+)
+
+
+def empirical_binance_1m_wick_multiplier(
+    z_dist: float,
+    direction: str = "UP",
+) -> float:
+    """
+    Returns the pure-Python direction-aware empirical 1-minute Binance candle wick multiplier
+    `P_emp(touch) / (2 * N(-z))` via smooth log-linear interpolation across the 521,280-candle
+    empirical knots (`EMPIRICAL_BINANCE_1M_WICK_Z_KNOTS`).
+    Properties verified across `z in [0, 4]`:
+      - Strictly `DOWN > UP` for all `z > 0` (liquidation crash wicks hit barriers more often).
+      - `2 * N(-z) * empirical_binance_1m_wick_multiplier(z, direction)` is strictly monotonically
+        decreasing in `z` (no-arbitrage strike monotonicity preserved everywhere).
+    """
+    z = float(z_dist)
+    if not math.isfinite(z) or z <= 0.0:
+        return 1.0
+    dir_u = str(direction or "UP").strip().upper()
+    ratios = EMPIRICAL_BINANCE_1M_WICK_RATIO_UP if dir_u == "UP" else EMPIRICAL_BINANCE_1M_WICK_RATIO_DOWN
+    if z >= EMPIRICAL_BINANCE_1M_WICK_Z_KNOTS[-1]:
+        return float(ratios[-1])
+    for idx in range(len(EMPIRICAL_BINANCE_1M_WICK_Z_KNOTS) - 1):
+        z0 = EMPIRICAL_BINANCE_1M_WICK_Z_KNOTS[idx]
+        z1 = EMPIRICAL_BINANCE_1M_WICK_Z_KNOTS[idx + 1]
+        if z0 <= z <= z1:
+            w = (z - z0) / max(1e-12, z1 - z0)
+            return float(math.exp((1.0 - w) * math.log(ratios[idx]) + w * math.log(ratios[idx + 1])))
+    return float(ratios[-1])
+
+
+def empirical_binance_1m_wick_touch_prob(
+    spot: float,
+    strike: float,
+    tte_seconds: float,
+    iv_annual: float,
+    direction: str,
+) -> float:
+    """
+    Direct direction-aware empirical 1-minute Binance wick first-passage touch probability:
+    `2 * N(-z) * empirical_binance_1m_wick_multiplier(z, direction)`.
+    """
+    if spot <= 0.0 or strike <= 0.0:
+        return 0.0
+    dir_u = str(direction or "UP").strip().upper()
+    if dir_u == "UP" and spot >= strike:
+        return 1.0
+    if dir_u == "DOWN" and spot <= strike:
+        return 1.0
+    if tte_seconds <= 1.0:
+        return 0.0
+    t_years = float(tte_seconds) / (365.25 * 86400.0)
+    sig_eff = max(0.08, min(4.0, float(iv_annual)))
+    v_sqrt_t = sig_eff * math.sqrt(t_years)
+    if v_sqrt_t <= 1e-8:
+        return 0.0
+    z = abs(math.log(float(strike) / float(spot))) / v_sqrt_t
+    p_gauss = 2.0 * _fast_norm_cdf(-z)
+    p_emp = p_gauss * empirical_binance_1m_wick_multiplier(z, dir_u)
+    return max(0.0001, min(0.9999, p_emp))
+
+
 def first_passage_touch_prob(
     spot: float,
     strike: float,
@@ -6679,6 +6891,7 @@ def first_passage_touch_prob(
     jump_tail_blend: float = 0.08,
     forward_drift_annual: float = 0.0,
     realized_vol_ratio: float = 1.0,
+    use_empirical_1m_wick_curve: bool = False,
 ) -> float:
     """
     Computes continuous first-passage barrier touch probability under risk-neutral
@@ -6688,6 +6901,10 @@ def first_passage_touch_prob(
       2. `jump_tail_blend` scaled by `realized_vol_ratio` (`ChatGPT #7` dynamic regime-switching
          jump intensity): fat-tailed jump-diffusion mixture (1.65x vol stress regime).
       3. `forward_drift_annual` (`Gemini #14`): Deribit futures/forward carry drift `r_impl`.
+      4. `use_empirical_1m_wick_curve` (`PCL-155` / Colab NB05): when True (crypto Binance 1m
+         barriers), applies the direction-aware (`UP` vs `DOWN`) empirical 1-minute Binance wick
+         calibration (full weight on `<= 48h` short-TTE barriers, smoothly `sqrt(48h/tte)`-blended
+         into jump-diffusion for longer maturities).
     """
     if spot <= 0.0 or strike <= 0.0:
         return 0.0
@@ -6721,6 +6938,10 @@ def first_passage_touch_prob(
     rv_mult = max(0.5, min(3.5, float(realized_vol_ratio or 1.0))) ** 1.5
     eff_jump_blend = min(0.35, max(0.02, float(jump_tail_blend) * rv_mult)) if abs(realized_vol_ratio - 1.0) > 1e-6 else float(jump_tail_blend)
     p_total = (1.0 - eff_jump_blend) * p_normal + eff_jump_blend * p_jump
+    if use_empirical_1m_wick_curve:
+        p_emp = empirical_binance_1m_wick_touch_prob(spot, strike, tte_seconds, iv_annual, direction)
+        w_emp = 1.0 if float(tte_seconds) <= (48.0 * 3600.0) else math.sqrt((48.0 * 3600.0) / float(tte_seconds))
+        p_total = w_emp * p_emp + (1.0 - w_emp) * p_total
     return max(0.0001, min(0.9999, p_total))
 
 

@@ -198,6 +198,48 @@ _ORDINAL_TO_INT: Dict[str, int] = {
 }
 
 
+_BOX_OFFICE_QUOTED_RE = re.compile(
+    r'["“\']([^"”\']{2,80})["”\']',
+)
+_BOX_OFFICE_WILL_RE = re.compile(
+    r"\bwill\s+(.{2,80}?)\s+(?:opening\s+weekend|domestic|worldwide|global|total)?\s*box\s+office\b",
+    re.IGNORECASE,
+)
+
+
+def _extract_box_office_subject_key(q_str: str, s_str: str = "") -> str:
+    """
+    Glass-Box Colab NB01 Cross-Event Box-Office Canonicalizer:
+    Links separate Polymarket events covering the exact same film and box-office scope
+    (e.g., Event A coarse `>= 400m` / `340m–360m` vs. Event B fine `460m–475m`)
+    under a shared `BOXOFFICE:<movie_slug>:<scope>` subject key.
+    """
+    blob = f"{q_str} {s_str}".strip()
+    bl = blob.lower()
+    if "box office" not in bl:
+        return ""
+    if "opening weekend" in bl:
+        bo_scope = "OPENING_WEEKEND"
+    elif "domestic" in bl:
+        bo_scope = "DOMESTIC"
+    elif "worldwide" in bl or "global" in bl:
+        bo_scope = "WORLDWIDE"
+    else:
+        bo_scope = "TOTAL"
+    title_raw = ""
+    m_q = _BOX_OFFICE_QUOTED_RE.search(q_str) or _BOX_OFFICE_QUOTED_RE.search(s_str)
+    if m_q:
+        title_raw = m_q.group(1)
+    else:
+        m_w = _BOX_OFFICE_WILL_RE.search(q_str) or _BOX_OFFICE_WILL_RE.search(s_str)
+        if m_w:
+            title_raw = m_w.group(1)
+    movie_slug = re.sub(r"[^a-z0-9]+", "_", title_raw.strip().lower()).strip("_")[:48]
+    if len(movie_slug) < 3:
+        return ""
+    return f"BOXOFFICE:{movie_slug}:{bo_scope}"
+
+
 def _extract_sub_period_scope_key(text: str) -> str:
     """
     Extracts canonical sub-period / map / game / set / half / quarter / period / inning
@@ -749,6 +791,10 @@ class MarketPropositionGraph:
                     pair = "_VS_".join(sorted((t1.upper(), t2.upper())))
                     day_b = (end_ts // 86400) if end_ts else 0
                     subj = f"MATCH:{pair}:{day_b}" + (f":{scope_key}" if scope_key else "")
+        if not subj:
+            bo_subj = _extract_box_office_subject_key(q_str, s_str)
+            if bo_subj:
+                subj = bo_subj + (f":{scope_key}" if scope_key else "")
 
         # 4. Duplicate & Temporal Stems + Negation + Year-Disambiguated Deadlines + Thresholds
         dup_q_full = f"{q_str} || {g_str}".strip() if g_str else q_str.strip()
@@ -988,7 +1034,7 @@ class MarketPropositionGraph:
             return None
 
         ev_id = str(
-            g(raw_m, "event_id", "parent_event_id", default=(parent_event.event_id if parent_event else "")) or ""
+            g(raw_m, "event_id", "eventId", "parent_event_id", default=(parent_event.event_id if parent_event else "")) or ""
         ).strip()
         cid = str(g(raw_m, "condition_id", "conditionId", default="") or "").strip()
         question = str(g(raw_m, "question", "title", default=slug) or slug).strip()
@@ -1793,6 +1839,45 @@ class MarketPropositionGraph:
                             )
                         )
                         added += 1
+
+                # 3d. Glass-Box Colab NB01: Strictly disjoint CROSS-EVENT range brackets (`a_hi < b_lo`)
+                #     on identical verified oracle & cutoff (e.g., dual-event Box Office ladders) are
+                #     algebraically `MUTUALLY_EXCLUSIVE` (`NO_A + NO_B >= $1.00`).
+                if len(rng_sorted) <= 24:
+                    for i_a in range(len(rng_sorted)):
+                        r_a = rng_sorted[i_a]
+                        a_hi = float(r_a.proposition.threshold_high or 0.0)
+                        for i_b in range(i_a + 1, len(rng_sorted)):
+                            r_b = rng_sorted[i_b]
+                            if r_a.event_id == r_b.event_id:
+                                continue
+                            b_lo = float(r_b.proposition.threshold_low or 0.0)
+                            if b_lo <= a_hi + 1e-9:
+                                continue
+                            ok_res, issues = r_a.resolution.check_compatibility(
+                                r_b.resolution, allow_ordered_cutoffs=False
+                            )
+                            etype = EdgeType.VERIFIED_MATHEMATICAL if ok_res else EdgeType.SUSPECTED_REQUIRES_PROOF
+                            eid = f"{group_key}:XEVT_RNG_MUTEX:{r_a.market_id}_perp_{r_b.market_id}"
+                            self._add_edge(
+                                PropositionEdge(
+                                    edge_id=eid,
+                                    edge_type=etype,
+                                    relation_kind=RelationKind.MUTUALLY_EXCLUSIVE,
+                                    source_market_id=r_a.market_id,
+                                    target_market_id=r_b.market_id,
+                                    source_token_id=r_a.yes_token_id,
+                                    target_token_id=r_b.yes_token_id,
+                                    group_key=group_key,
+                                    disqualifiers=issues,
+                                    notes=(
+                                        f"Cross-event disjoint range mutual exclusion: "
+                                        f"[{r_a.proposition.threshold_low}, {a_hi}] perp "
+                                        f"[{b_lo}, {r_b.proposition.threshold_high}]"
+                                    ),
+                                )
+                            )
+                            added += 1
 
             rep = ge_mkts[0] if ge_mkts else (le_mkts[0] if le_mkts else (rng_mkts[0] if rng_mkts else None))
             if neg_mkts:

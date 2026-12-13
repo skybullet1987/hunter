@@ -7554,6 +7554,22 @@ _STAT_CORRECTION_PROP_RE = re.compile(
 )
 
 
+# Glass-Box Colab Notebook 02 (`127` real UMA disputed vs. `12,000` clean resolved markets):
+# Niche feeds (`spfl.co.uk` 18.8%, `setkacup.com` 7.5%, `superettan.se` 6.25%, `dotabuff.com` 4.76%)
+# and subjective `geopolitics` (15.4%) / `politics` (6.9%) / prose-only NegRisk markets require strict
+# 3,600s UMA seasoning on BOND1 and veto pre-final MKR_LOCK1 clinches.
+COLAB_HIGH_DISPUTE_ORACLE_DOMAINS: frozenset[str] = frozenset({
+    "spfl.co.uk",
+    "setkacup.com",
+    "superettan.se",
+    "dotabuff.com",
+})
+COLAB_HIGH_DISPUTE_CATEGORIES: frozenset[str] = frozenset({
+    "geopolitics",
+    "politics",
+})
+
+
 def classify_market_rule_dispute_risk(
     market_or_text: Any,
     *,
@@ -7561,22 +7577,31 @@ def classify_market_rule_dispute_risk(
 ) -> Dict[str, Any]:
     """
     Identify walkover/retirement/forfeit/LFMP, Soccer 90-minute regulation vs extra-time/penalties,
-    and v12.9 subjective NBA/NFL box-score stat-correction player props (`assists`/`rebounds`/`steals`/`blocks`)
-    that require strict UMA proposal seasoning (`>= 1800s`, or `>= 3600s` for stat-correction props) on `BOND1`
-    and veto pre-final `MKR_LOCK1` clinches.
+    v12.9 subjective NBA/NFL box-score stat-correction player props (`assists`/`rebounds`/`steals`/`blocks`),
+    and Colab NB02 high-dispute niche oracle domains / geopolitics / prose-only NegRisk markets
+    that require strict UMA proposal seasoning (`>= 1800s`, or `>= 3600s` for high-hazard/stat-correction)
+    on `BOND1` and veto pre-final `MKR_LOCK1` clinches.
     """
     parts: List[str] = []
     smt_low = ""
     uma_low = ""
     asset_low = ""
+    cat_low = ""
+    res_src_low = ""
+    has_explicit_res_src = False
+    is_neg_risk_mkt = False
     if isinstance(market_or_text, Mapping):
-        for k in ("question", "title", "display_label", "description", "rules", "rules_text", "slug", "eventSlug"):
+        for k in ("question", "title", "display_label", "description", "rules", "rules_text", "slug", "eventSlug", "resolutionSource", "resolution_source"):
             v = market_or_text.get(k)
             if v:
                 parts.append(str(v))
         smt_low = str(market_or_text.get("sportsMarketType") or market_or_text.get("stat_type") or "").strip().lower()
         uma_low = str(market_or_text.get("umaResolutionStatus") or market_or_text.get("uma_status") or "").strip().lower()
         asset_low = str(market_or_text.get("asset") or "").strip().lower()
+        cat_low = str(market_or_text.get("category") or "").strip().lower()
+        has_explicit_res_src = ("resolutionSource" in market_or_text) or ("resolution_source" in market_or_text)
+        res_src_low = str(market_or_text.get("resolutionSource") or market_or_text.get("resolution_source") or "").strip().lower()
+        is_neg_risk_mkt = bool(market_or_text.get("negRisk") or market_or_text.get("neg_risk"))
         anc = str(market_or_text.get("ancillaryData") or "").strip()
         if anc:
             if anc.startswith("0x") and len(anc) > 4:
@@ -7591,6 +7616,7 @@ def classify_market_rule_dispute_risk(
     if extra_text:
         parts.append(str(extra_text))
     blob = " ".join(parts)
+    blob_low = blob.lower()
 
     reasons: List[str] = []
     if _WALKOVER_FORFEIT_DISPUTE_RE.search(blob):
@@ -7608,8 +7634,27 @@ def classify_market_rule_dispute_risk(
     if is_stat_corr_prop:
         reasons.append("STAT_CORRECTION_PLAYER_PROP_RULE")
 
+    is_niche_dispute_domain = (
+        uma_low != "resolved"
+        and any(dom in res_src_low or dom in blob_low for dom in COLAB_HIGH_DISPUTE_ORACLE_DOMAINS)
+    )
+    if is_niche_dispute_domain:
+        reasons.append("HIGH_DISPUTE_NICHE_ORACLE_DOMAIN")
+
+    res_src_has_url = ("http://" in res_src_low) or ("https://" in res_src_low)
+    is_high_dispute_cat_or_prose = (
+        uma_low != "resolved"
+        and (
+            cat_low in COLAB_HIGH_DISPUTE_CATEGORIES
+            or (has_explicit_res_src and (not res_src_has_url) and is_neg_risk_mkt)
+        )
+    )
+    if is_high_dispute_cat_or_prose:
+        reasons.append("HIGH_DISPUTE_CATEGORY_OR_PROSE_NEGRISK")
+
     has_risk = bool(reasons)
-    min_age = 3600.0 if is_stat_corr_prop else (1800.0 if has_risk else 0.0)
+    needs_3600 = bool(is_stat_corr_prop or is_niche_dispute_domain or is_high_dispute_cat_or_prose)
+    min_age = 3600.0 if needs_3600 else (1800.0 if has_risk else 0.0)
     return {
         "dispute_risk": has_risk,
         "min_proposal_age_sec": min_age,
@@ -7645,7 +7690,11 @@ def _bond1_boilerplate_fast_season_eligible(market_or_cand: Any, risk: Mapping[s
     if _DISPUTE_WALKOVER_RE.search(full_txt):
         return False
     reasons = set(risk.get("reasons") or ())
-    if "STAT_CORRECTION_PLAYER_PROP_RULE" in reasons:
+    if reasons & {
+        "STAT_CORRECTION_PLAYER_PROP_RULE",
+        "HIGH_DISPUTE_NICHE_ORACLE_DOMAIN",
+        "HIGH_DISPUTE_CATEGORY_OR_PROSE_NEGRISK",
+    }:
         return False
     if reasons and not _BOILERPLATE_PROP_RE.search(q_txt):
         return False
@@ -15490,6 +15539,44 @@ def extract_top_bid_from_book(bk_wc: Any) -> Optional[float]:
     return best
 
 
+def compute_bond1_empty_book_bid_px(
+    bids_wf: Sequence[Tuple[float, float]],
+    *,
+    best_bid_f: float,
+    step_f: float,
+    min_rb: float,
+    tb_f: float,
+    dust_usd_cap: float = 4.0,
+    min_air_gap: float = 0.03,
+) -> Tuple[float, bool]:
+    """
+    Glass-Box Colab NB02 Empty-Book Spread Optimizer for `BOND1_UMA_RESOLUTION_CARRY`:
+    When the sole top bid at `>= 0.985` is sub-minimum dust (`< $4.00`) sitting above a
+    `>= $0.03` air gap to the real second bid level (`>= $0.50`), sit just above the real
+    second bid (strictly within `[min_rb, best_bid_f - tb_f]`) rather than overpaying
+    `+1 tick` above `$1–$3` dust. A real `$5+` seller sweeps the dust and fills us at 2x–4x yield.
+    """
+    if len(bids_wf) < 2 or best_bid_f < 0.985 - 1e-9 or tb_f <= 0.0:
+        return step_f, False
+    top_usd = sum(px * sz for px, sz in bids_wf if abs(px - best_bid_f) <= 1e-6)
+    if top_usd >= float(dust_usd_cap) - 1e-9:
+        return step_f, False
+    deeper = [px for px, sz in bids_wf if px < best_bid_f - 1e-6 and sz > 0.0]
+    if not deeper:
+        return step_f, False
+    second_bid = max(deeper)
+    if second_bid < 0.50 - 1e-9 or (best_bid_f - second_bid) < float(min_air_gap) - 1e-9:
+        return step_f, False
+    hi_cap = round(best_bid_f - tb_f, 4)
+    if hi_cap < min_rb - 1e-9:
+        return step_f, False
+    target = round(second_bid + max(tb_f, 0.01), 4)
+    clamped = max(min_rb, min(hi_cap, target))
+    if clamped < step_f - 1e-9:
+        return round(clamped, 4), True
+    return step_f, False
+
+
 def eval_sll_fresh_book_and_peg(
     bk_win_f: Any,
     bk_opp_f: Any,
@@ -15623,6 +15710,23 @@ def eval_sll_fresh_book_and_peg(
         tb_f = max(_sub_tk_f if _sub_tk_f > 0.0 else (0.001 if best_bid_f >= 0.96 else 0.01), tk_wf if tk_wf >= 0.01 else 0.0)
         ta_f = max(_sub_tk_f if _sub_tk_f > 0.0 else (0.001 if best_ask_f > 0.96 else 0.01), tk_wf if tk_wf >= 0.01 else 0.0)
         step_f = round(best_bid_f + tb_f, 4) if (best_ask_f - best_bid_f) >= (2.0 * tb_f - 1e-9) else best_bid_f
+        _air_gap_dust_saved = False
+        if (
+            _sl_cand_u == "BOND1_UMA_RESOLUTION_CARRY"
+            and int(repost_n_in or 0) == 0
+            and not is_mlk1
+            and not is_s2_mkr
+            and not _is_inv_mkr
+        ):
+            step_f, _air_gap_dust_saved = compute_bond1_empty_book_bid_px(
+                bids_wf,
+                best_bid_f=best_bid_f,
+                step_f=step_f,
+                min_rb=min_rb,
+                tb_f=tb_f,
+            )
+            if _air_gap_dust_saved and isinstance(candidate_box, dict):
+                candidate_box["_bond1_empty_book_air_gap_saved"] = True
         if is_mlk1 or is_s2_mkr or repost_n_in > 0:
             step_f = max(anc_bid_px, step_f)
         _raw_pm_f = float(candidate_box.get("p_model") or 0.9985)
@@ -15686,7 +15790,7 @@ def eval_sll_fresh_book_and_peg(
                 abs(anc_bid_px - _max_aligned_rb) <= 1e-6
                 and _above_anc_q_u <= 15.0
                 and _above_cap_q_u <= 15.0
-            ) or _only_subcent_dust_ahead:
+            ) or _only_subcent_dust_ahead or (_air_gap_dust_saved and _above_anc_q_u < 4.0):
                 if isinstance(candidate_box, dict):
                     candidate_box["_fifo_rank1_verified"] = False
             else:
@@ -22111,12 +22215,38 @@ async def _hv_maybe_execute_graduated_maker_anchor_box(self, candidate_box: Dict
     )
     _rcfg_ma = getattr(self, "risk_config", None) or RISK_CONFIG
     _explicit_rcfg_ma = isinstance(self.__dict__.get("risk_config"), dict) and "enable_live_maker_anchor_boxes" in self.__dict__["risk_config"]
-    _gov_rb_full = GLOBAL_GOVERNANCE_MANAGER.snapshot.get("riskless_boxes", {})
+    _gov_rb_full = dict(GLOBAL_GOVERNANCE_MANAGER.snapshot.get("riskless_boxes", {}) or {})
+    _inst_hgc_rb = (
+        self.__dict__.get("holistic_governance_cfg", {}).get("riskless_boxes")
+        if isinstance(self.__dict__.get("holistic_governance_cfg"), Mapping)
+        else None
+    )
+    if isinstance(_inst_hgc_rb, Mapping):
+        for _hk, _hv in _inst_hgc_rb.items():
+            if _hv is not None:
+                _gov_rb_full[_hk] = _hv
+        if (
+            "single_leg_post_clinch_only_mode" not in _inst_hgc_rb
+            and any(
+                bool(_inst_hgc_rb.get(_ek, False))
+                for _ek in (
+                    "enable_xm_passive_maker_canary",
+                    "enable_c1_passive_maker_first",
+                    "enable_two_leg_maker_anchor_boxes",
+                    "enable_live_maker_anchor_boxes",
+                )
+            )
+        ):
+            _gov_rb_full["single_leg_post_clinch_only_mode"] = False
     _gov_rb_ma = (
         _gov_rb_full
         if (self._is_v5_live_strict() and not _explicit_rcfg_ma)
         else {}
     )
+    if bool(_gov_rb_ma.get("single_leg_post_clinch_only_mode", False)) or bool(
+        (self.__dict__.get("risk_config") or {}).get("single_leg_post_clinch_only_mode", False)
+    ):
+        return {"executed": False, "reason": "SINGLE_LEG_POST_CLINCH_ONLY_MODE"}
     _unwind_brk: MakerAnchorUnwindBreaker = self.__dict__.setdefault(
         "_maker_unwind_breaker",
         MakerAnchorUnwindBreaker(
@@ -27326,7 +27456,9 @@ def load_r0_ws_top30_watchlist_impl(harvester: Any, now_ts: Optional[float] = No
     Builds O(1) lock-free L1 BBO trigger maps, pre-warms token metadata caches, and seeds WS L2 books.
     """
     v8_cfg = get_v8_riskless_boxes_config(harvester)
-    bb_en = bool(v8_cfg.get("enable_barbell_graduated_live", False))
+    bb_en = bool(v8_cfg.get("enable_barbell_graduated_live", False)) and not bool(
+        v8_cfg.get("single_leg_post_clinch_only_mode", False)
+    )
     bb_trks = {str(x).strip() for x in (v8_cfg.get("barbell_graduated_tracks") or ()) if str(x).strip()}
     if (
         not bb_en
@@ -27523,7 +27655,9 @@ def eval_ws_r0_top30_slates_impl(
     if not slates_map:
         return []
     v8_cfg = get_v8_riskless_boxes_config(harvester)
-    if not bool(v8_cfg.get("enable_barbell_graduated_live", False)):
+    if bool(v8_cfg.get("single_leg_post_clinch_only_mode", False)) or not bool(
+        v8_cfg.get("enable_barbell_graduated_live", False)
+    ):
         return []
     bb_trks = {str(x).strip() for x in (v8_cfg.get("barbell_graduated_tracks") or ()) if str(x).strip()}
     if not (bb_trks & _R0_WS_FAST_TARGET_TRACKS):
@@ -29330,12 +29464,39 @@ def get_v8_riskless_boxes_config(harvester_or_executor: Any = None) -> Dict[str,
         for k, v in gov_rb.items():
             if v is not None:
                 merged[k] = v
-    for attr_n in ("_riskless_boxes_cfg", "risk_config"):
-        inst_d = getattr(harvester_or_executor, attr_n, None) if harvester_or_executor is not None else None
-        if isinstance(inst_d, Mapping):
-            for k, v in inst_d.items():
-                if v is not None:
-                    merged[k] = v
+    explicit_pco = False
+    explicit_non_pco_enable = False
+    inst_sources: List[Any] = []
+    if harvester_or_executor is not None:
+        inst_dict = getattr(harvester_or_executor, "__dict__", {}) or {}
+        for nested_attr in ("holistic_governance_cfg", "holistic_config"):
+            nested_cfg = inst_dict.get(nested_attr) if nested_attr in inst_dict else getattr(harvester_or_executor, nested_attr, None)
+            if isinstance(nested_cfg, Mapping) and isinstance(nested_cfg.get("riskless_boxes"), Mapping):
+                inst_sources.append(nested_cfg["riskless_boxes"])
+        for attr_n in ("v8_config", "_riskless_boxes_cfg", "risk_config"):
+            inst_d = inst_dict.get(attr_n) if attr_n in inst_dict else getattr(harvester_or_executor, attr_n, None)
+            if isinstance(inst_d, Mapping):
+                inst_sources.append(inst_d)
+    for inst_d in inst_sources:
+        if "single_leg_post_clinch_only_mode" in inst_d and inst_d["single_leg_post_clinch_only_mode"] is not None:
+            explicit_pco = True
+        if any(
+            bool(inst_d.get(ek, False))
+            for ek in (
+                "enable_barbell_graduated_live",
+                "enable_directional_graduated_live",
+                "enable_s2_negrisk_presplit_yes_live",
+                "enable_live_maker_anchor_boxes",
+                "enable_c1_passive_maker_first",
+                "enable_xm_passive_maker_canary",
+            )
+        ):
+            explicit_non_pco_enable = True
+        for k, v in inst_d.items():
+            if v is not None:
+                merged[k] = v
+    if explicit_non_pco_enable and not explicit_pco:
+        merged["single_leg_post_clinch_only_mode"] = False
     return merged
 
 
@@ -39263,13 +39424,25 @@ def check_executor_strict_r0_sleeve_impl(executor: Any, sleeve_source: Optional[
         GRADUATED_DIRECTIONAL_SLEEVES = frozenset()
     if sl_u in GRADUATED_BARBELL_SLEEVES:
         _grad_bb = {str(x).strip().upper() for x in (rb_snap.get("barbell_graduated_tracks") or ())}
+        _def_bb = {str(x).strip().upper() for x in (rb_snap.get("wave2_deferred_barbell_tracks") or ())}
         _req_bb = next((tk for tk, lv in BARBELL_TRACK_TO_LIVE_SLEEVE.items() if lv == sl_u), "")
-        if not (bool(rb_snap.get("enable_barbell_graduated_live", False)) and _req_bb and _req_bb.upper() in _grad_bb):
+        if (
+            bool(rb_snap.get("single_leg_post_clinch_only_mode", False))
+            or not (
+                bool(rb_snap.get("enable_barbell_graduated_live", False))
+                and _req_bb
+                and _req_bb.upper() in _grad_bb
+                and _req_bb.upper() not in _def_bb
+            )
+        ):
             return f"STRICT_R0_PAUSED_OR_R1_SLEEVE_BLOCKED:{sl_u}"
     if sl_u in GRADUATED_DIRECTIONAL_SLEEVES:
         _grad_dir = {str(x).strip().upper() for x in (rb_snap.get("directional_graduated_sleeves") or ())}
         _req_dir = next((sk for sk, lv in DIRECTIONAL_SLEEVE_TO_LIVE_SLEEVE.items() if lv == sl_u), "")
-        if not (bool(rb_snap.get("enable_directional_graduated_live", False)) and _req_dir and _req_dir.upper() in _grad_dir):
+        if (
+            bool(rb_snap.get("single_leg_post_clinch_only_mode", False))
+            or not (bool(rb_snap.get("enable_directional_graduated_live", False)) and _req_dir and _req_dir.upper() in _grad_dir)
+        ):
             return f"STRICT_R0_PAUSED_OR_R1_SLEEVE_BLOCKED:{sl_u}"
     if (
         sl_u in {"MODE_4B_MAKER_FOK_CANARY", "MODE_4B_MAKER_FOK", "MODE_4B_COMPLETE_SET_MAKER_FOK"}

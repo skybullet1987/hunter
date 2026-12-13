@@ -125,7 +125,31 @@ def verify_all_contracts(*, enforce_rss_ceiling_mib: float = 180.0) -> dict:
     assert float(rc.get("hard_ruin_floor_usd", 0.0)) >= 42.0 - 1e-6, "hard_ruin_floor_usd < 42.0"
     assert float(rc.get("riskless_hard_ruin_floor_usd", 0.0)) >= 30.0 - 1e-6, "riskless_hard_ruin_floor_usd < 30.0"
 
-    # Verify overlay merge preserves lowercase fee_types and overrides base without mutating base file
+    # Verify overlay merge preserves lowercase fee_types, new overhaul contracts, and overrides base without mutating base file
+    rb_merged = merged.get("riskless_boxes") or {}
+    paused_rb_merged = {str(s).strip().upper() for s in (rb_merged.get("paused_riskless_sleeves") or []) if str(s).strip()}
+    for _d1_sl in ("D1_SAME_ORACLE_DOMINANCE_BOX", "D1_QUIET_BOOK_BOX", "D1_4H_DOMINANCE_BOX"):
+        assert _d1_sl not in paused_rb_merged, f"{_d1_sl} unexpectedly paused in merged config"
+    assert rb_merged.get("d1_reject_sequential_fok_live") is True, "d1_reject_sequential_fok_live must be True"
+    assert float(rb_merged.get("d1_min_depth_mult_gate", 0.0)) >= 2.25 - 1e-6, "d1_min_depth_mult_gate < 2.25"
+    assert float(rb_merged.get("d1_max_box_cost_net", 1.0)) <= 0.985 + 1e-6, "d1_max_box_cost_net > 0.985"
+    _w2_deferred = {str(x).strip().upper() for x in (rb_merged.get("wave2_deferred_barbell_tracks") or []) if str(x).strip()}
+    _expected_deferred = {
+        "T2E_EQUITY_COMMODITY_IV_NO",
+        "T9J_EQUITY_COMMODITY_MIDRANGE_SKEW_RV",
+        "T5B_KALSHI_MACRO_AND_MAKER_ORACLE",
+        "T4G_ESPORTS_BO3_MATH_RV",
+        "T5H_ESPORTS_POSTMAP1_AND_COMBAT_TREES",
+        "T2B_SPORTS_SHARP_ANCHOR",
+    }
+    assert _expected_deferred.issubset(_w2_deferred), f"Missing deferred tracks: {_expected_deferred - _w2_deferred}"
+    _active_bb_u = {str(x).strip().upper() for x in (rb_merged.get("barbell_graduated_tracks") or []) if str(x).strip()}
+    _w1_bb_u = {str(x).strip().upper() for x in (rb_merged.get("graduated_wave1_allowed_barbell_tracks") or []) if str(x).strip()}
+    assert not (_expected_deferred & _active_bb_u), f"Deferred track leaked into barbell_graduated_tracks: {_expected_deferred & _active_bb_u}"
+    assert not (_expected_deferred & _w1_bb_u), f"Deferred track leaked into graduated_wave1_allowed_barbell_tracks: {_expected_deferred & _w1_bb_u}"
+    if "T4B_STRIKE_LADDER_CONVEXITY_RV" in _active_bb_u:
+        assert rb_merged.get("barbell_t4b_maker_only_live") is True, "Active T4B canary requires barbell_t4b_maker_only_live == True"
+
     with tempfile.TemporaryDirectory() as td:
         td_p = Path(td)
         c_tmp = td_p / "strat.json"
@@ -142,15 +166,29 @@ def verify_all_contracts(*, enforce_rss_ceiling_mib: float = 180.0) -> dict:
         )
         mgr = HotReloadConfigManager(config_path=c_tmp, overlay_path=ov_tmp, poll_interval_sec=0.0)
         snap = mgr.snapshot
-        fts = snap["riskless_boxes"]["domain_b_rebate_maker_allowed_fee_types"]
+        rb_snap = snap["riskless_boxes"]
+        fts = rb_snap["domain_b_rebate_maker_allowed_fee_types"]
         assert fts == ["politics_elections_fees", "sports_fees_v3"], f"Expected lowercase fee types, got {fts}"
-        assert float(snap["riskless_boxes"]["domain_b_rebate_maker_cap_usd"]) == 20.0
+        assert float(rb_snap["domain_b_rebate_maker_cap_usd"]) == 20.0
+        for _req_k, (_lo, _hi) in (
+            ("barbell_net_delta_crypto_cap_usd", (4.0, 200.0)),
+            ("barbell_stop_loss_max_drawdown_pct", (0.05, 0.90)),
+            ("barbell_stop_loss_min_bid_px", (0.01, 0.20)),
+            ("barbell_stop_loss_min_bid_size", (1.0, 100.0)),
+            ("cal_cond_max_lockup_hours", (24.0, 240.0)),
+        ):
+            assert _req_k in rb_snap, f"Missing {_req_k} in HotReloadConfigManager snapshot"
+            _val_k = float(rb_snap[_req_k])
+            assert _lo - 1e-9 <= _val_k <= _hi + 1e-9, f"{_req_k}={_val_k} outside [{_lo}, {_hi}]"
     checks["governance_and_overlay"] = "OK"
 
     # 2. Canonical sleeve_registry & market_math_and_ticks invariants
+    from src.polymarket_research.r0_shadow_tournament_models import PROMOTED_LIQUID_R0_TRACKS
     from src.polymarket_research.sleeve_registry import (
+        BARBELL_TRACK_TO_LIVE_SLEEVE,
         DOMAIN_B_REBATE_MAKER_SLEEVES,
         FAML_LIQUIDITY_REWARDS_SLEEVES,
+        GRADUATED_TOURNAMENT_SLEEVES,
         GUARDED_R1_CANARY_SLEEVES,
         MANAGED_BOUNDED_RISK_SLEEVES,
         PURE_R0_CORE_SLEEVES,
@@ -162,8 +200,14 @@ def verify_all_contracts(*, enforce_rss_ceiling_mib: float = 180.0) -> dict:
     assert not (GUARDED_R1_CANARY_SLEEVES & FAML_LIQUIDITY_REWARDS_SLEEVES), "R1 and FamL overlap!"
     assert not (GUARDED_R1_CANARY_SLEEVES & DOMAIN_B_REBATE_MAKER_SLEEVES), "R1 and Domain B overlap!"
     assert not (PURE_R0_CORE_SLEEVES & RETIRED_DIRECTIONAL_SLEEVES), "R0 and Retired overlap!"
+    assert BARBELL_TRACK_TO_LIVE_SLEEVE.get("DELTA_NEUTRAL_CRYPTO_SMILE_PAIR") == "BARBELL_DN_SMILE"
+    assert "BARBELL_DN_SMILE" in GRADUATED_TOURNAMENT_SLEEVES
+    for _r0_tid in PROMOTED_LIQUID_R0_TRACKS:
+        assert _r0_tid in BARBELL_TRACK_TO_LIVE_SLEEVE, f"Promoted R0 track missing from BARBELL_TRACK_TO_LIVE_SLEEVE: {_r0_tid}"
+        assert BARBELL_TRACK_TO_LIVE_SLEEVE[_r0_tid] in GRADUATED_TOURNAMENT_SLEEVES
     assert classify_sleeve_regime("DOMAIN_B_REBATE_MAKER") == "DOMAIN_B_REBATE"
     assert classify_sleeve_regime("LP_2A_COVER_FLOOR_COMPLETE_SET") == "FAML_LP"
+    assert classify_sleeve_regime("BARBELL_DN_SMILE") == "GRADUATED_TOURNAMENT"
     checks["sleeve_registry"] = "OK"
 
     from src.polymarket_research.market_math_and_ticks import (
@@ -194,6 +238,8 @@ def verify_all_contracts(*, enforce_rss_ceiling_mib: float = 180.0) -> dict:
     gate = PermissionGate(load_autonomy_config())
     ok_clean, v_clean = gate.inspect_candidate_diff(["src/polymarket_research/sleeve_registry.py"], "")
     assert ok_clean and not v_clean, f"Clean diff unexpectedly blocked: {v_clean}"
+    ok_env, v_env = gate.inspect_config_envelope(DEFAULT_HOLISTIC_CONFIG, base_cfg)
+    assert ok_env and not v_env, f"PermissionGate rejected DEFAULT_HOLISTIC_CONFIG -> base_cfg envelope: {v_env}"
     bad_cfg = json.loads(json.dumps(base_cfg))
     bad_cfg.setdefault("riskless_boxes", {})["v8_lp_2a_enable_domain_a_jump_filter"] = False
     ok_bad, v_bad = gate.inspect_candidate_diff(

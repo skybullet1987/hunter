@@ -194,12 +194,12 @@ class TestTier1AndTier2Upgrades(unittest.TestCase):
             self.assertTrue(arena._is_track_paused("T4F_LIVE_SCOREBOARD_WINPROB"))
             self.assertTrue(arena._is_track_paused("T4D_FAVORITE_LONGSHOT_BIAS_NO"))
             self.assertTrue(arena._is_track_paused("T2G_ALTCOIN_CONSERVATIVE_VOL_NO"))
-            self.assertTrue(arena._is_track_paused("T4H_KALSHI_ORACLE_LAG"))
+            self.assertFalse(arena._is_track_paused("T4H_KALSHI_ORACLE_LAG"))  # Repaired & unpaused in PCL-158
             self.assertTrue(arena._is_track_paused("T2D_MENTIONS_AND_HAWKES_COUNTS"))
-            self.assertTrue(arena._is_track_paused("T2B_SPORTS_SHARP_ANCHOR"))
+            self.assertFalse(arena._is_track_paused("T2B_SPORTS_SHARP_ANCHOR"))  # Repaired & unpaused in PCL-158
             self.assertFalse(arena._is_track_paused("T3E_LIVE_METAR_WEATHER_LOCK"))
             self.assertFalse(arena._is_track_paused("T2C_DERIBIT_IV_AND_MACRO_LADDERS"))
-            self.assertFalse(arena._is_track_paused("T4G_ESPORTS_BO3_MATH_RV"))
+            self.assertTrue(arena._is_track_paused("T4G_ESPORTS_BO3_MATH_RV"))  # Pruned in PCL-134
             self.assertFalse(arena._is_track_paused("T5J_ZERO_FEE_UPSPIKE_FADE_AND_POLARITY"))
             self.assertFalse(
                 arena._open_shadow_position(

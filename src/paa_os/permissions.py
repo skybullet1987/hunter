@@ -375,6 +375,37 @@ class PermissionGate:
             _db_bad = sorted(_db_fts & {"politics_fees", "finance_prices_fees", "tech_fees", "economics_fees", "crypto_fees", "zero_fees"})
             if _db_bad:
                 violations.append(f"RISK_CONTROL_WEAKENED: domain_b_rebate_maker_allowed_fee_types contains blocked toxic fee types {_db_bad}")
+        # DOMINUS v11.0 (PCL-153 / POL-27 & POL-30): Positive-CLV Bucket-2 & Dynamic Drawdown Governor guards
+        if bool(b_bx.get("barbell_enforce_maker_only_bucket2")) and not bool(c_bx.get("barbell_enforce_maker_only_bucket2", True)):
+            violations.append("RISK_CONTROL_WEAKENED: riskless_boxes.barbell_enforce_maker_only_bucket2 cannot be disabled unattended")
+        _b_clv_min = float(b_bx.get("barbell_min_clv_bps_for_graduation", 0.0) or 0.0)
+        _c_clv_min = float(c_bx.get("barbell_min_clv_bps_for_graduation", _b_clv_min) or 0.0)
+        if _b_clv_min > 0.0 and _c_clv_min < _b_clv_min - 1e-6:
+            violations.append(
+                f"RISK_CONTROL_WEAKENED: riskless_boxes.barbell_min_clv_bps_for_graduation ({_c_clv_min} < {_b_clv_min})"
+            )
+        for _pct_k, _pct_ceil in (
+            ("graduated_tournament_daily_net_loss_nav_pct", 0.08),
+            ("graduated_tournament_daily_gross_loss_nav_pct", 0.14),
+        ):
+            _b_pv = float(b_bx.get(_pct_k, 0.0) or 0.0)
+            _c_pv = float(c_bx.get(_pct_k, _b_pv) or 0.0)
+            if _c_pv > _pct_ceil + 1e-6:
+                violations.append(f"EXPOSURE_INCREASED: riskless_boxes.{_pct_k} ({_c_pv} > {_pct_ceil})")
+            elif _b_pv > 0.0 and (_c_pv <= 0.0 or _c_pv > _b_pv + 1e-6):
+                violations.append(f"EXPOSURE_INCREASED: riskless_boxes.{_pct_k} ({_c_pv} vs baseline {_b_pv})")
+        for _hwm_k in ("barbell_hwm_throttle_dd_pct", "barbell_hwm_pause_dd_pct"):
+            _b_hv = float(b_bx.get(_hwm_k, 0.0) or 0.0)
+            _c_hv = float(c_bx.get(_hwm_k, _b_hv) or 0.0)
+            if _b_hv > 0.0 and (_c_hv <= 0.0 or _c_hv > _b_hv + 1e-6):
+                violations.append(f"RISK_CONTROL_WEAKENED: riskless_boxes.{_hwm_k} ({_c_hv} weakened vs baseline {_b_hv})")
+        _b_w2_def = {str(x).strip().upper() for x in (b_bx.get("wave2_deferred_barbell_tracks") or ()) if str(x).strip()}
+        _c_bb_grad = {str(x).strip().upper() for x in (c_bx.get("barbell_graduated_tracks") or ()) if str(x).strip()}
+        _re_enabled_w2 = sorted(_b_w2_def & _c_bb_grad)
+        if _re_enabled_w2:
+            violations.append(
+                f"NEW_LIVE_TRADING_ACTIVATION: activating quarantined wave2_deferred_barbell_tracks {_re_enabled_w2} requires explicit operator approval"
+            )
 
         if violations:
             req_scopes = sorted({_map_violation_to_required_scope(v) for v in violations})

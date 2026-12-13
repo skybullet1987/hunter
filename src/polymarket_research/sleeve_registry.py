@@ -104,7 +104,11 @@ BARBELL_TRACK_TO_LIVE_SLEEVE = {
     "T10C_KALSHI_LONGTAIL_LOWFEE_ORACLE": "BARBELL_T10C_KALSHI_LONGTAIL",
     "T11G_WEATHER_CLI_VS_METAR_BASIS_ARBITRAGE": "BARBELL_T11G_WX_CLI_METAR_NO",
     "T12C_META_ENSEMBLE_AND_CONTRADICTION_VETO_TRACK": "BARBELL_T12C_META_ENSEMBLE",
-    # PCL-077 Wave-6 + PCL-091 Wave-7 + PCL-095 Wave-8 Pure-R0 Riskless Arbitrage Shadow Expansion (36 tracks)
+    # PCL-134 Wave-10 Delta-Neutral Crypto Range-vs-Strike Gamma Pair (shadow-only until graduated)
+    "T13A_DELTA_NEUTRAL_RANGE_VS_STRIKE_GAMMA_PAIR": "BARBELL_T13A_DN_RANGE_GAMMA",
+    # Overhaul M3: Delta-Neutral Crypto Smile Pair (paired separate leg positions in BARBELL_DN_SMILE)
+    "DELTA_NEUTRAL_CRYPTO_SMILE_PAIR": "BARBELL_DN_SMILE",
+    # PCL-077 Wave-6 + PCL-091/095/134/137 Pure-R0 Riskless Arbitrage Shadow Expansion (40 tracks: R0_01..R0_40)
     **R0_TRACK_TO_LIVE_SLEEVE,
 }
 DIRECTIONAL_SLEEVE_TO_LIVE_SLEEVE = {

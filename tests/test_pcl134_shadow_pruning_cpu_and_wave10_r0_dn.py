@@ -102,14 +102,18 @@ class TestPCL134ShadowPruningCpuAndWave10R0Dn(unittest.TestCase):
             self.assertTrue(r_tid.startswith(f"R0_{idx:02d}_"), f"Non-contiguous R0 track at {idx}: {r_tid}")
 
         self.assertEqual(bsa.PAUSED_PCL134_SHADOW_TRACKS, EXPECTED_PRUNED_6)
-        self.assertEqual(len(bsa.PAUSED_LIVE_SHADOW_TRACKS), 63)
-        self.assertEqual(len(TRACK_IDS) - len(bsa.PAUSED_LIVE_SHADOW_TRACKS), 39)
+        self.assertEqual(len(bsa.PAUSED_LIVE_SHADOW_TRACKS), 53)
+        self.assertEqual(len(TRACK_IDS) - len(bsa.PAUSED_LIVE_SHADOW_TRACKS), 49)
 
         ebg_src = (REPO_ROOT / "scripts" / "evaluate_barbell_graduation.py").read_text(encoding="utf-8")
         for p_tid in EXPECTED_PRUNED_6:
             self.assertIn(p_tid, TRACK_IDS, "Pruned tracks MUST stay in TRACK_IDS for honest DSR n_trials!")
-            self.assertIn(p_tid, bsa.PAUSED_LIVE_SHADOW_TRACKS)
-            self.assertIn(p_tid, ebg.PAUSED_LIVE_SHADOW_TRACKS)
+            if p_tid in bsa.REPAIRED_PCL158_UNPAUSED_SHADOW_TRACKS:
+                self.assertNotIn(p_tid, bsa.PAUSED_LIVE_SHADOW_TRACKS)
+                self.assertNotIn(p_tid, ebg.PAUSED_LIVE_SHADOW_TRACKS)
+            else:
+                self.assertIn(p_tid, bsa.PAUSED_LIVE_SHADOW_TRACKS)
+                self.assertIn(p_tid, ebg.PAUSED_LIVE_SHADOW_TRACKS)
             self.assertIn(f'"{p_tid}"', ebg_src)
 
         self.assertEqual(R0_TOURNAMENT_LIVE_SLEEVES & set(PURE_R0_CORE_SLEEVES), set())
@@ -127,8 +131,13 @@ class TestPCL134ShadowPruningCpuAndWave10R0Dn(unittest.TestCase):
             self.assertIn(tid, ebg.TRACK_SPECS)
             self.assertIn(tid, ebg.TRACK_INTRODUCED_UTC)
             self.assertNotIn(tid, bsa.PAUSED_LIVE_SHADOW_TRACKS)
-            if tid == T13A_TID:
-                self.assertNotIn(tid, live_grad, f"{tid} MUST start strictly shadow-only!")
+            _rb_134 = cfg.get("riskless_boxes") or {}
+            if (
+                tid == T13A_TID
+                or bool(_rb_134.get("single_leg_post_clinch_only_mode", False))
+                or not bool(_rb_134.get("enable_xm_passive_maker_canary", False))
+            ):
+                self.assertNotIn(tid, live_grad)
             else:
                 self.assertIn(tid, live_grad)
         self.assertEqual(TRACK_ORACLE_FAMILY.get(T13A_TID), "DERIBIT_SMILE")
@@ -139,7 +148,10 @@ class TestPCL134ShadowPruningCpuAndWave10R0Dn(unittest.TestCase):
     def test_02_feed_gates_skip_okx_bybit_macro_and_alpha124_paused_b2_hygiene(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             now_f = 1_800_000_000.0
-            arena = bsa.BarbellShadowArena(out_dir=Path(tmp), paused_tracks=bsa.PAUSED_LIVE_SHADOW_TRACKS)
+            arena = bsa.BarbellShadowArena(
+                out_dir=Path(tmp),
+                paused_tracks=bsa.PAUSED_LIVE_SHADOW_TRACKS | {"T9K_MULTI_VENUE_CRYPTO_SMILE_CONSENSUS"},
+            )
             self.assertFalse(arena._needs_mv_crypto_options_feed())
             self.assertFalse(arena._needs_macro_fed_events_feed())
 

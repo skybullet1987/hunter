@@ -50,8 +50,8 @@ class TestPCL130T5BShadowPruningAndFeedGate(unittest.TestCase):
         self.assertIn(T5B_TID, TRACK_IDS, "Pruned T5B MUST stay in TRACK_IDS for honest DSR n_trials!")
         self.assertIn(T5B_TID, bsa.PAUSED_LIVE_SHADOW_TRACKS)
         self.assertIn(T5B_TID, ebg.PAUSED_LIVE_SHADOW_TRACKS)
-        self.assertEqual(len(bsa.PAUSED_LIVE_SHADOW_TRACKS), 63)
-        self.assertEqual(len(TRACK_IDS) - len(bsa.PAUSED_LIVE_SHADOW_TRACKS), 39)
+        self.assertEqual(len(bsa.PAUSED_LIVE_SHADOW_TRACKS), 53)
+        self.assertEqual(len(TRACK_IDS) - len(bsa.PAUSED_LIVE_SHADOW_TRACKS), 49)
 
         ebg_src = (REPO_ROOT / "scripts" / "evaluate_barbell_graduation.py").read_text(encoding="utf-8")
         self.assertIn(f'"{T5B_TID}"', ebg_src)

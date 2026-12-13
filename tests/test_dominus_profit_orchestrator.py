@@ -1464,7 +1464,7 @@ class TestDominusProfitOrchestrator(unittest.TestCase):
                 is_real_clob_d1=True,
             )
             self.assertTrue(c1_walk["ok"])
-            self.assertEqual(int(c1_walk["sh_req"]), 20)  # floor(30 / 1.50) = 20 shares matching config 1.5x L2 depth (vs 15 at 2.0x)
+            self.assertEqual(int(c1_walk["sh_req"]), 24)  # floor(30 / 1.25) = 24 shares matching config 1.25x L2 depth (vs 20 at 1.5x)
 
     def test_19_p2_p3_p4_sll_scarcity_wiring_nr2_bridge_and_backlog_seed_merge(self) -> None:
         from types import SimpleNamespace
@@ -2062,6 +2062,7 @@ class TestDominusProfitOrchestrator(unittest.TestCase):
         # When S2 is explicitly enabled & unpaused, anchored in-window S2 passes while rem=35s stays blocked
         rb_s2_on = {
             **rb,
+            "single_leg_post_clinch_only_mode": False,
             "enable_guarded_r1_canaries_live": True,
             "enable_s2_twap_lock_live": True,
             "paused_riskless_sleeves": [
@@ -2091,7 +2092,10 @@ class TestDominusProfitOrchestrator(unittest.TestCase):
             )
         )
 
-        # 2. Pure-R0 2-leg N1, FED1, LP1, SP3 (pre-game), and NR_M1 (TW1 source) pass; in-play SP3 is blocked!
+        # 2. Pure-R0 2-leg N1, FED1, LP1, SP3 (pre-game), and NR_M1 (TW1 source) pass when 2-leg boxes are opted in;
+        #    under explicit single_leg_post_clinch_only_mode=True lockdown and for in-play SP3 they are blocked!
+        rb_pco_on = {**rb, "single_leg_post_clinch_only_mode": True}
+        rb_2l_on = {**rb, "single_leg_post_clinch_only_mode": False}
         for ok_2l in (
             {"box_type": "NEGRISK_2LEG", "sleeve_source": "N1_NEGRISK_CROSS_BOX", "leg_a_market_id": "m1", "leg_b_market_id": "m2", "leg_a_token_id": "t1", "leg_b_token_id": "t2", "k_low": 90000.0, "k_high": 91000.0},
             {"box_type": "MACRO_DOMINANCE", "sleeve_source": "FED1_CENTRAL_BANK_LP_BOX", "leg_a_market_id": "m3", "leg_b_market_id": "m4", "leg_a_token_id": "t3", "leg_b_token_id": "t4", "k_low": 100.0, "k_high": 101.0},
@@ -2099,7 +2103,8 @@ class TestDominusProfitOrchestrator(unittest.TestCase):
             {"box_type": "SPORTS_CORRIDOR", "sleeve_source": "SP3_SPORTS_CORRIDOR_DOMINANCE_BOX", "leg_a_market_id": "m7", "leg_b_market_id": "m8", "leg_a_token_id": "t7", "leg_b_token_id": "t8", "middle_width_pts": 1.0, "game_start_ts": now + 3600.0},
             {"box_type": "NEGRISK_CONVERT", "sleeve_source": "TW1_COUNTING_TRUNCATION_AND_BOX", "convert_mode": "NR_M1_DEAD_SEED_OVERROUND", "nr_m1_zero_loss_verified": True, "no_legs": [{"token_id": "t9"}]},
         ):
-            self.assertIsNone(check_strict_pure_riskless_candidate_gate(live_hv, ok_2l, rb), f"Expected clean pass for {ok_2l}")
+            self.assertIsNotNone(check_strict_pure_riskless_candidate_gate(live_hv, ok_2l, rb_pco_on))
+            self.assertIsNone(check_strict_pure_riskless_candidate_gate(live_hv, ok_2l, rb_2l_on), f"Expected clean pass for {ok_2l}")
 
         self.assertIsNotNone(
             check_strict_pure_riskless_candidate_gate(

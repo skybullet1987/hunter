@@ -464,7 +464,8 @@ class TestPCL063AntiWipeoutRelayerKeyAndA8LP(unittest.TestCase):
         self.assertTrue(bool(rb["freeze_domain_a_auto_graduation"]))
         self.assertFalse(bool(rb["enable_s2_twap_lock_live"]))
         self.assertFalse(bool(rb["enable_domain_b_rebate_maker_live"]))
-        self.assertIn("D1_SAME_ORACLE_DOMINANCE_BOX", rb["paused_riskless_sleeves"])
+        self.assertNotIn("D1_SAME_ORACLE_DOMINANCE_BOX", rb["paused_riskless_sleeves"])
+        self.assertTrue(bool(rb["d1_reject_sequential_fok_live"]))
 
 
 if __name__ == "__main__":

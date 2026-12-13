@@ -73,9 +73,25 @@ except Exception:  # pragma: no cover - defensive fallback for standalone execut
     )
 
 try:
-    from scripts.barbell_shadow_arena import PAUSED_LIVE_SHADOW_TRACKS, S4A_RETIRED_STRUCTURAL
+    from scripts.barbell_shadow_arena import (
+        PAUSED_LIVE_SHADOW_TRACKS,
+        REPAIRED_PCL157_UNPAUSED_SHADOW_TRACKS,
+        S4A_RETIRED_STRUCTURAL,
+    )
 except Exception:  # pragma: no cover - defensive fallback
     S4A_RETIRED_STRUCTURAL = True
+    REPAIRED_PCL157_UNPAUSED_SHADOW_TRACKS = frozenset({
+        "T2B_SPORTS_SHARP_ANCHOR",
+        "T4A_CRYPTO_RANGE_VS_ABOVE_PARITY",
+        "T4H_KALSHI_ORACLE_LAG",
+        "T6B_TOUCH_BARRIER_SURFACE_AND_TERM_RV",
+        "T9K_MULTI_VENUE_CRYPTO_SMILE_CONSENSUS",
+        "T10B_PINNACLE_SOCCER_3WAY_AND_TOTAL_MAKER",
+        "R0_23_SOCCER_BTTS_IMPLIES_OVER_15_GOALS_BOX",
+        "R0_24_ESPORTS_BO3_BO5_MATCH_VS_HANDICAP_DOMINANCE",
+        "R0_25_ESPORTS_INPLAY_POSTMAP1_EXACT_EQUIVALENCE_BOX",
+        "R0_34_SOCCER_DOUBLE_CHANCE_AND_CLEAN_SHEET_BOX",
+    })
     PAUSED_LIVE_SHADOW_TRACKS = frozenset({
         "S1_INPLAY_DELAY_MM",
         "S2_NEGRISK_PRESPLIT_YES",
@@ -140,7 +156,7 @@ except Exception:  # pragma: no cover - defensive fallback
         "T2E_EQUITY_COMMODITY_IV_NO",
         "T8D_TENNIS_HANDICAP_BO5_AND_POSTSET1_TREE_RV",
         "T11G_WEATHER_CLI_VS_METAR_BASIS_ARBITRAGE",
-    })
+    }) - REPAIRED_PCL157_UNPAUSED_SHADOW_TRACKS
 
 try:
     from src.polymarket_research.r0_shadow_tournament_models import (
@@ -186,6 +202,27 @@ _WAVE10_UTC = "2026-12-09T04:15:00Z"  # PCL-116 (T10B Compact Pinnacle Global So
 _WAVE11_UTC = "2026-12-10T21:45:00Z"  # PCL-134 (R0_37, R0_38, T13A Zero-Fee R0 & DN Range-Gamma)
 _WAVE12_UTC = "2026-12-11T01:35:00Z"  # PCL-137 (R0_39, R0_40 NegRisk Fav Convert & Cross-Market Implication)
 _WAVE13_UTC = "2026-12-11T04:30:00Z"  # PCL-139 (R0_41..R0_44 Sub-Period/Team Corridors, NR Tail Convert, Cross-Structure Parity & Hedged LP Reward Shield)
+
+# PCL-157 (`2026-12-13T07:10:00Z`): Clean post-repair re-trial cohort epoch for models whose
+# trade-selection/date-matching/execution/pricing bugs were repaired, plus non-sports CLV censoring fix.
+# Applied strictly when `0 < started_ts < epoch_ts <= updated_ts` so historical records stay 100% intact on disk,
+# `dsr_n_trials == 102` stays untouched, and synthetic unit-test fixtures are never distorted.
+PCL157_SHADOW_REPAIR_EPOCH_TS: float = 1797145800.0
+SHADOW_REPAIR_EPOCH_TS_BY_TRACK: Dict[str, float] = {
+    "T2B_SPORTS_SHARP_ANCHOR": PCL157_SHADOW_REPAIR_EPOCH_TS,
+    "T4A_CRYPTO_RANGE_VS_ABOVE_PARITY": PCL157_SHADOW_REPAIR_EPOCH_TS,
+    "T4H_KALSHI_ORACLE_LAG": PCL157_SHADOW_REPAIR_EPOCH_TS,
+    "T6B_TOUCH_BARRIER_SURFACE_AND_TERM_RV": PCL157_SHADOW_REPAIR_EPOCH_TS,
+    "T9K_MULTI_VENUE_CRYPTO_SMILE_CONSENSUS": PCL157_SHADOW_REPAIR_EPOCH_TS,
+    "T10A_PINNACLE_MULTI_SPORT_SHARP_MAKER": PCL157_SHADOW_REPAIR_EPOCH_TS,
+    "T10B_PINNACLE_SOCCER_3WAY_AND_TOTAL_MAKER": PCL157_SHADOW_REPAIR_EPOCH_TS,
+    "T13A_DELTA_NEUTRAL_RANGE_VS_STRIKE_GAMMA_PAIR": PCL157_SHADOW_REPAIR_EPOCH_TS,
+    "R0_23_SOCCER_BTTS_IMPLIES_OVER_15_GOALS_BOX": PCL157_SHADOW_REPAIR_EPOCH_TS,
+    "R0_24_ESPORTS_BO3_BO5_MATCH_VS_HANDICAP_DOMINANCE": PCL157_SHADOW_REPAIR_EPOCH_TS,
+    "R0_25_ESPORTS_INPLAY_POSTMAP1_EXACT_EQUIVALENCE_BOX": PCL157_SHADOW_REPAIR_EPOCH_TS,
+    "R0_34_SOCCER_DOUBLE_CHANCE_AND_CLEAN_SHEET_BOX": PCL157_SHADOW_REPAIR_EPOCH_TS,
+}
+
 TRACK_INTRODUCED_UTC: Dict[str, str] = {
     **{tid: _WAVE4_UTC for tid in _STRATEGY_TRACK_IDS if tid.startswith("T6")},
     **{tid: _WAVE5_UTC for tid in _STRATEGY_TRACK_IDS if tid.startswith("T7")},
@@ -1913,6 +1950,17 @@ def evaluate_track(
     # Parse and chronologically order valid closed trades
     parsed_trades: List[Dict[str, Any]] = []
     malformed_trades = 0
+    archived_pre_repair_trades = 0
+    _track_repair_epoch = float(SHADOW_REPAIR_EPOCH_TS_BY_TRACK.get(track_id, 0.0) or 0.0)
+    _apply_track_epoch = bool(
+        _track_repair_epoch > 0.0
+        and float(started_ts) > 0.0
+        and float(started_ts) < _track_repair_epoch <= float(updated_ts)
+    )
+    _apply_clv_fix_epoch = bool(
+        float(started_ts) > 0.0
+        and float(started_ts) < PCL157_SHADOW_REPAIR_EPOCH_TS <= float(updated_ts)
+    )
     estimated_15x_count = 0
     legacy_collapsed_trades = 0
     raw_cluster_set = set()
@@ -1924,6 +1972,12 @@ def evaluate_track(
     for idx, item in enumerate(closed_list):
         if not isinstance(item, Mapping):
             malformed_trades += 1
+            continue
+        closed_ts = _sf(item.get("closed_ts"), 0.0)
+        opened_ts = _sf(item.get("opened_ts"), 0.0)
+        _trade_ref_ts = opened_ts if opened_ts > 0.0 else closed_ts
+        if _apply_track_epoch and 0.0 < _trade_ref_ts < _track_repair_epoch:
+            archived_pre_repair_trades += 1
             continue
         pnl_1x, pnl_15x, est_15x = resolve_trade_pnls(item)
         if pnl_1x is None or pnl_15x is None:
@@ -1954,8 +2008,24 @@ def evaluate_track(
         ):
             s2_zero_fill_mtm_trades += 1
 
-        closed_ts = _sf(item.get("closed_ts"), 0.0)
-        opened_ts = _sf(item.get("opened_ts"), 0.0)
+        _raw_clv_bps = _sf_opt(item.get("clv_bps"))
+        if _apply_clv_fix_epoch:
+            _rsn_item = str(item.get("exit_reason") or "")
+            _ep_item = _sf_opt(item.get("entry_px"))
+            if _raw_clv_bps is None and _ep_item is not None and 0.001 <= _ep_item <= 0.999 and _rsn_item.startswith(("EARLY_RECYCLE_", "TIME_RECYCLE_")):
+                _ex_item = _sf_opt(item.get("clv_close_p_side"))
+                if _ex_item is None:
+                    _ex_item = _sf_opt(item.get("exit_px"))
+                if _ex_item is not None and 0.005 <= _ex_item <= 0.995:
+                    _raw_clv_bps = round((_ex_item - _ep_item) * 10000.0, 2)
+            elif (
+                _raw_clv_bps is not None
+                and _sf(item.get("game_start_ts"), 0.0) <= 0.0
+                and 0.0 < closed_ts < PCL157_SHADOW_REPAIR_EPOCH_TS
+            ):
+                # Exclude pre-PCL-157 T-15m terminal-collapse CLV stamps on non-sports binaries (or use +1h markout if recorded)
+                _raw_clv_bps = _sf_opt(item.get("markout_1h_bps"))
+
         parsed_trades.append({
             "idx": idx,
             "cluster_id": cid,
@@ -1968,10 +2038,12 @@ def evaluate_track(
             "outcome": _sf_opt(item.get("outcome")),
             "p_model": _sf_opt(item.get("p_model")),
             "entry_px": _sf_opt(item.get("entry_px")),
-            "clv_bps": _sf_opt(item.get("clv_bps")),
+            "clv_bps": _raw_clv_bps,
         })
 
     dup_market_extras = sum(cnt - 1 for cnt in market_counts.values() if cnt > 1)
+    if archived_pre_repair_trades > 0:
+        warnings.append(f"ARCHIVED_PRE_REPAIR_TRADES:{archived_pre_repair_trades}")
     if malformed_trades > 0:
         warnings.append(f"SKIPPED_MALFORMED_TRADES:{malformed_trades}")
     if estimated_15x_count > 0:
@@ -2279,6 +2351,17 @@ def evaluate_track(
             "first_half_15x_usd": regime_split["first_half_15x_usd"],
             "second_half_15x_usd": regime_split["second_half_15x_usd"],
             "opened_span_hours": regime_split["opened_span_hours"],
+        },
+        "positive_clv": {
+            "status": (
+                "PASS"
+                if (bool(spec["require_zero_losses"]) or clv_n == 0 or (avg_clv_bps is not None and avg_clv_bps >= 100.0))
+                else "FAIL"
+            ),
+            "applicable": (not bool(spec["require_zero_losses"])),
+            "clv_n": clv_n,
+            "avg_clv_bps": avg_clv_bps,
+            "threshold_bps": 100.0,
         },
     }
 

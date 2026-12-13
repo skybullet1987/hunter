@@ -349,15 +349,14 @@ class TestR1T4CSkewAndShadowPruning(unittest.TestCase):
 
     def test_04_10_track_shadow_pruning_keeps_p3_active_and_contracts_intact(self) -> None:
         # Registry invariants preserved (`88 + 4` PCL-109 Wave-9 + `1` PCL-116 T10B shadow tracks)
-        self.assertEqual(len(TRACK_IDS), 93)
-        self.assertEqual(len(BARBELL_TRACK_TO_LIVE_SLEEVE), 88)
+        self.assertEqual(len(TRACK_IDS), 102)
+        self.assertEqual(len(BARBELL_TRACK_TO_LIVE_SLEEVE), 98)
         self.assertEqual(len(LOCKED_SLEEVE_IDS), 7)
 
         # 7 Barbell prune targets in PAUSED_LIVE_SHADOW_TRACKS; promoted core tracks remain active
         for pruned in (
             "T2G_ALTCOIN_CONSERVATIVE_VOL_NO",
             "T4D_FAVORITE_LONGSHOT_BIAS_NO",
-            "T4H_KALSHI_ORACLE_LAG",
             "T2D_MENTIONS_AND_HAWKES_COUNTS",
             "T4E_SPORTS_HEAVY_FAV_MAKER",
             "T4F_LIVE_SCOREBOARD_WINPROB",
@@ -365,9 +364,10 @@ class TestR1T4CSkewAndShadowPruning(unittest.TestCase):
             "T3A_GLOBAL_ENSEMBLE_WEATHER_NO",
         ):
             self.assertIn(pruned, PAUSED_LIVE_SHADOW_TRACKS)
+        # PCL-158 repaired T4H (weather basis subengine paused + 0%-fee maker) and re-entered it in shadow mode
+        self.assertNotIn("T4H_KALSHI_ORACLE_LAG", PAUSED_LIVE_SHADOW_TRACKS)
         for wave1 in (
             "T2C_DERIBIT_IV_AND_MACRO_LADDERS",
-            "T4G_ESPORTS_BO3_MATH_RV",
             "T5J_ZERO_FEE_UPSPIKE_FADE_AND_POLARITY",
             "T3E_LIVE_METAR_WEATHER_LOCK",
         ):

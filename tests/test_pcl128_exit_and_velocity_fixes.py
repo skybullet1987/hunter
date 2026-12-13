@@ -9,6 +9,7 @@ import tests  # noqa: E402, F401
 import copy
 import json
 import logging
+import os
 import tempfile
 import types
 import unittest
@@ -227,7 +228,7 @@ class TestPCL128ExitAndVelocityFixes(unittest.TestCase):
             "source": "BARBELL",
             "track_id": "T4C_MIDRANGE_DERIBIT_IV_SKEW",
             "live_sleeve": "BARBELL_T4C_DERIBIT_SKEW",
-            "market_id": "7580399",
+            "market_id": "9997580399",
             "token_id": tok,
             "side": "YES",
             "shares": 10.0,
@@ -243,7 +244,7 @@ class TestPCL128ExitAndVelocityFixes(unittest.TestCase):
             "tp_trigger_bid": 0.85,
             "tp_reason": "CONVERGED_PROFIT_TAKE",
         }
-        h = _mk_harv(ex, positions={"7580399": dict(pos)}, ws_books={tok: (_book(0.85, 0.86, now_f - 120.0), 120.0)})
+        h = _mk_harv(ex, positions={"9997580399": dict(pos)}, ws_books={tok: (_book(0.85, 0.86, now_f - 120.0), 120.0)})
         with tempfile.TemporaryDirectory() as td:
             fp = Path(td) / "fp.json"
             fp.write_text(
@@ -252,7 +253,7 @@ class TestPCL128ExitAndVelocityFixes(unittest.TestCase):
                         "updated_ts": now_f,
                         "markets_by_track": {
                             # p_yes=0.872 is outside base 0.005 (0.867) but inside PCL-128 0.01 hysteresis (0.857)
-                            "7580399": {"T4C_MIDRANGE_DERIBIT_IV_SKEW": {"p_yes": 0.872, "ts": now_f}},
+                            "9997580399": {"T4C_MIDRANGE_DERIBIT_IV_SKEW": {"p_yes": 0.872, "ts": now_f}},
                         },
                     }
                 ),
@@ -292,7 +293,7 @@ class TestPCL128ExitAndVelocityFixes(unittest.TestCase):
         # (c) Persistently stale book renews at most 3 times, cancels on 4th with [V14 EARLY TP CANCELED]
         ex2 = _StubExec()
         pos_st = {**pos, "exit_order_id": "TP_STALE_BOOK", "_override_tp_book": _book(0.85, 0.86, now_f - 200.0)}
-        h2 = _mk_harv(ex2, positions={"7580399": pos_st})
+        h2 = _mk_harv(ex2, positions={"9997580399": pos_st})
         for step_i in range(3):
             t_i = now_f + step_i * 605.0
             r_i = step_v14_graduated_tournament_orchestrator(h2, now_ts=t_i, signals_override=[])
@@ -319,7 +320,7 @@ class TestPCL128ExitAndVelocityFixes(unittest.TestCase):
             "source": "BARBELL",
             "track_id": "T4C_MIDRANGE_DERIBIT_IV_SKEW",
             "live_sleeve": "BARBELL_T4C_DERIBIT_SKEW",
-            "market_id": "7561373",
+            "market_id": "9997561373",
             "token_id": tok,
             "side": "NO",
             "shares": 17.0,
@@ -330,7 +331,7 @@ class TestPCL128ExitAndVelocityFixes(unittest.TestCase):
             "end_ts": now_f + 86400.0,
             "_override_tp_book": _book(0.44, 0.46, now_f),
         }
-        h = _mk_harv(ex, positions={"7561373": pos})
+        h = _mk_harv(ex, positions={"9997561373": pos})
         with tempfile.TemporaryDirectory() as td:
             fp = Path(td) / "fp.json"
 
@@ -340,22 +341,23 @@ class TestPCL128ExitAndVelocityFixes(unittest.TestCase):
                         {
                             "updated_ts": t_val,
                             "markets_by_track": {
-                                "7561373": {"T4C_MIDRANGE_DERIBIT_IV_SKEW": {"p_yes": round(1.0 - p_no, 5), "ts": t_val}}
+                                "9997561373": {"T4C_MIDRANGE_DERIBIT_IV_SKEW": {"p_yes": round(1.0 - p_no, 5), "ts": t_val}}
                             },
                         }
                     ),
                     encoding="utf-8",
                 )
+                os.utime(fp, ns=(int(t_val * 1_000_000_000), int(t_val * 1_000_000_000)))
 
             # 1st salvage (5c gap < 6c taker): passive maker @ 0.45, records _last_salvage_bid=0.44
             _set_p_no(0.39, now_f)
             step_v14_graduated_tournament_orchestrator(h, now_ts=now_f, signals_override=[], fair_probs_path=fp)
             self.assertEqual(len(ex.posted_exits), 1)
             self.assertEqual(ex.unwind_calls, [])
-            self.assertAlmostEqual(h._grad_tourn_open_positions["7561373"]["_last_salvage_bid"], 0.44, places=4)
+            self.assertAlmostEqual(h._grad_tourn_open_positions["9997561373"]["_last_salvage_bid"], 0.44, places=4)
 
             # Simulate unfilled cancel, then rising-bid re-trigger (0.45 > 0.44) -> stays passive maker
-            p_live = h._grad_tourn_open_positions["7561373"]
+            p_live = h._grad_tourn_open_positions["9997561373"]
             for k in ("exit_order_id", "exit_order_status", "target_exit_price", "tp_posted_ts", "tp_reason"):
                 p_live.pop(k, None)
             p_live["_override_tp_book"] = _book(0.45, 0.47, now_f + 30.0)
@@ -387,7 +389,7 @@ class TestPCL128ExitAndVelocityFixes(unittest.TestCase):
             res_esc = step_v14_graduated_tournament_orchestrator(h, now_ts=now_f + 120.0, signals_override=[], fair_probs_path=fp)
             self.assertEqual(len(ex.unwind_calls), 1)
             self.assertTrue(any(a.get("action") == "NEG_EV_SALVAGE_TAKER_FILLED" for a in res_esc["actions"]))
-            self.assertNotIn("7561373", h._grad_tourn_open_positions)
+            self.assertNotIn("9997561373", h._grad_tourn_open_positions)
 
     def test_05_live_resting_profit_tp_preempted_on_salvage_taker_collapse(self) -> None:
         now_f = 1_800_003_000.0

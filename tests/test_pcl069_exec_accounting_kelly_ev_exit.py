@@ -224,12 +224,16 @@ def _mk_harv(
         "barbell_max_resting_quotes": 12,
         "enable_graduated_early_tp_recycling": True,
         "enable_barbell_t5b_sports_live": True,  # legacy fixture uses sports T5B mocks
+        "barbell_t4b_maker_only_live": False,  # legacy fixture uses taker T4B mocks
+        "barbell_track_nav_pct_overrides": {},
         "graduated_enable_partial_tp_runner": False,  # legacy fixture tests full TP exit
         "graduated_early_tp_min_roi": 0.28,
         "graduated_early_tp_min_gain_px": 0.06,
         "enable_r1_daily_loss_breaker": False,
         "non_r0_max_per_factor_direction_usd": 30.0,
         "non_r0_max_per_factor_direction_nav_pct": 0.15,
+        "barbell_net_delta_crypto_cap_usd": 30.0,
+        "barbell_crypto_convex_max_tte_days": 2.0,
         "non_r0_max_total_open_exposure_usd": 125.0,
         "gatling_fast_gun_reserve_usd": 15.0,
     }

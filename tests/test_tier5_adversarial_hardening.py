@@ -625,7 +625,14 @@ class TestTier5AdversarialHardening(unittest.TestCase):
                 "ts_unix": now_ts,
                 "expiry_ts": now_ts + 3600.0,
             }
-            with patch.object(hv_mod, "DATA_DIR", td_p):
+            from src.polymarket_research.holistic_strategy_governance import GLOBAL_GOVERNANCE_MANAGER as _GGM_T5
+            with (
+                patch.object(hv_mod, "DATA_DIR", td_p),
+                patch.dict(
+                    _GGM_T5.snapshot["riskless_boxes"],
+                    {"single_leg_post_clinch_only_mode": False, "enable_c1_passive_maker_first": True},
+                ),
+            ):
                 asyncio.run(harv.maybe_execute_graduated_maker_anchor_box(cand_c1))
 
             self.assertEqual(len(captured_intents), 1)

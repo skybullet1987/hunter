@@ -30,6 +30,10 @@ class TestM1RemediationDeliverables(unittest.TestCase):
             with (
                 mock.patch.object(hv_mod, "DATA_DIR", Path(tmp)),
                 mock.patch.object(hv_mod, "STATE_FILE", Path(tmp) / "live_harvester_state.json"),
+                mock.patch.dict(
+                    hv_mod.GLOBAL_GOVERNANCE_MANAGER.snapshot.setdefault("riskless_boxes", {}),
+                    {"single_leg_post_clinch_only_mode": False},
+                ),
             ):
                 harv = hv_mod.PolymarketLiveHarvester(dry_run=True, allow_cli_concurrency=True)
                 harv.dry_run = False
@@ -212,6 +216,10 @@ class TestM1RemediationDeliverables(unittest.TestCase):
             with (
                 mock.patch.object(hv_mod, "DATA_DIR", Path(tmp)),
                 mock.patch.object(hv_mod, "STATE_FILE", Path(tmp) / "live_harvester_state.json"),
+                mock.patch.dict(
+                    hv_mod.GLOBAL_GOVERNANCE_MANAGER.snapshot.setdefault("riskless_boxes", {}),
+                    {"single_leg_post_clinch_only_mode": False},
+                ),
             ):
                 harv = hv_mod.PolymarketLiveHarvester(dry_run=True, allow_cli_concurrency=True)
                 harv.dry_run = False
