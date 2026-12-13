@@ -1,6 +1,6 @@
 # DOMINUS — Persistent Operational & Research Journal (`OPERATIONAL_RESEARCH_JOURNAL.md`)
 
-**Updated UTC:** `2026-12-13T02:33:35.146869+00:00` | **Latest Entry:** `JRN-0029` (`6h_autonomy_cycle`) | **Git HEAD:** `5cb5b2c`  
+**Updated UTC:** `2026-12-13T08:38:43.500551+00:00` | **Latest Entry:** `JRN-0030` (`6h_autonomy_cycle`) | **Git HEAD:** `b6354ec`  
 **JSON Backing Store:** `ops/autonomy/state/operational_research_journal.json`
 
 > [!IMPORTANT]
@@ -11,8 +11,8 @@
 ## SYSTEM HEALTH
 
 - **24/7 Production Services Verified (`kraken-finland`):** `True`
-- **Monitor Heartbeat Status (`1m`):** `OK` at `2026-12-13T02:33:12.329042+00:00` | **Accounting OK:** `True`
-- **CLOB REST RTT / Hot-Loop Latency (`p50` / `p95`):** `85.75 ms` | `82.68 ms / 254.24 ms`
+- **Monitor Heartbeat Status (`1m`):** `OK` at `2026-12-13T08:38:11.925478+00:00` | **Accounting OK:** `True`
+- **CLOB REST RTT / Hot-Loop Latency (`p50` / `p95`):** `94.43 ms` | `76.84 ms / 225.82 ms`
 - **Relayer V2 Daily Quota Used:** `0 / 100`
 - **PAA Heartbeats Tracked:** `3` (`director=N/A`, `monitor=N/A`)
 - **Linux User Systemd Services & Timers (`1m`, `2m`, `5m`, `15m`, `1h`, `2h`, `6h`, `24h`, `7d`):**
@@ -40,7 +40,7 @@
 ## BUGS DISCOVERED
 
 - **Monitor Anomalies (`0`):** `NONE`
-- **`D1` Probation Breaker Tripped:** `True` (`D1_PROBATION_BREAKER_TRIPPED:POST_RESET_LOSS_COUNT:losses=1/1:net=-0.19:rst=1796932800`) | **Forensic Audit Stats:** `{"profits_skipped": 777, "expected_losses_ok": 183, "bugs_fixed_and_redeployed": 59, "total_redeployments": 73, "param_wfo_queued": 1}`
+- **`D1` Probation Breaker Tripped:** `True` (`D1_PROBATION_BREAKER_TRIPPED:POST_RESET_LOSS_COUNT:losses=1/1:net=-0.19:rst=1796932800`) | **Forensic Audit Stats:** `{"profits_skipped": 787, "expected_losses_ok": 183, "bugs_fixed_and_redeployed": 59, "total_redeployments": 73, "param_wfo_queued": 1}`
 - **[RESOLVED/HISTORICAL — was CRITICAL] `SERVICE_HEALTH:INACTIVE_USER_UNITS:polymarket-shadow-rewards-arena.service`** (2026-12-04T06:24:09.725343+00:00): Inactive production user systemd units detected: ['polymarket-shadow-rewards-arena.service'] *(retired unit)*
 - **[RESOLVED/HISTORICAL — was HIGH] `CAPITAL_LOCKUP:RELAYER_QUOTA:LP2A_LIVE_6367372_1794799546`** (2026-11-16T11:13:11.905858+00:00): Complete-set LP2A_LIVE_6367372_1794799546 ($50.00) awaiting Relayer V2 quota reset (12.8h remaining) *(position closed/settled)*
 
@@ -51,31 +51,31 @@
 ### 1. Realized On-Chain Cash Performance (`is_real_money = True`)
 | Metric | Verified Value | Notes |
 | :--- | :---: | :--- |
-| **Free Wallet Cash (`pUSD + USDC.e`)** | **`$107.496244`** | On-chain Safe `0x013A2474454fBd8738cff6a7f204eF1bc377F4e9` |
+| **Free Wallet Cash (`pUSD + USDC.e`)** | **`$115.434754`** | On-chain Safe `0x013A2474454fBd8738cff6a7f204eF1bc377F4e9` |
 | **Operating Equity Tier** | **`HYPER_GROWTH`** | `SCALE` resumes at `>= $250.00` NAV |
-| **All-Time Verified Realized Trading PnL (`953` closed)** | **`$-303.1363`** | Includes pre-lock (`-$72.39`) & post-lock (`-$162.79`) |
+| **All-Time Verified Realized Trading PnL (`963` closed)** | **`$-297.0863`** | Includes pre-lock (`-$72.39`) & post-lock (`-$162.79`) |
 | **Official LP Rewards Realized** | **`$+40.1746`** | From `lp_rewards_ledger.json` |
-| **Total Verified Realized PnL (Incl. LP Rewards)** | **`$-262.9617`** | All-time realized trading + LP rewards |
-| **Cashflow-Reconciled Post-Lock Net PnL** | **`$-175.0138`** | `Mark-to-Bid NAV - Contributed Basis ($297.74)` |
-| **Ledger-vs-Cash Reconciliation Gap** | **`$-87.9479`** | Decomposes into pre-lock losses (`-$72.39`) + open MTB flip (`+$27.36..+$27.69`) + post-11-16 residual (`-$13.70`) |
+| **Total Verified Realized PnL (Incl. LP Rewards)** | **`$-256.9117`** | All-time realized trading + LP rewards |
+| **Cashflow-Reconciled Post-Lock Net PnL** | **`$-170.9952`** | `Mark-to-Bid NAV - Contributed Basis ($297.74)` |
+| **Ledger-vs-Cash Reconciliation Gap** | **`$-85.9165`** | Decomposes into pre-lock losses (`-$72.39`) + open MTB flip (`+$27.36..+$27.69`) + post-11-16 residual (`-$13.70`) |
 | **Total Realized Fees Paid** | **`$20.2320`** | Historical `GTRN_*` closed rows omitted fee fields prior to M2 fee persistence fix |
-| **Drawdown from High-Water Mark** | **`$-180.2883`** | Never masked or excluded |
+| **Drawdown from High-Water Mark** | **`$-176.2697`** | Never masked or excluded |
 
 ### 2. Unrealized Open Position Marks (`is_real_money = True`, NOT Realized Cash)
-- **Active Open Positions:** `5` | **Open Cost Basis:** `$12.8750`
-- **Mark-to-Bid Liquidation NAV:** `$122.7262` | **Book Equity:** `$120.3712`
-- **Unrealized PnL (Mark-to-Bid):** `$+2.3550`
+- **Active Open Positions:** `4` | **Open Cost Basis:** `$10.9850`
+- **Mark-to-Bid Liquidation NAV:** `$126.7448` | **Book Equity:** `$126.4198`
+- **Unrealized PnL (Mark-to-Bid):** `$+0.3250`
 
 ### 3. Strictly Segregated Simulated & Shadow Benchmarks (`is_real_money = False`, Non-Cash)
-- **`alpha124` Zero-Loss `T1000` Shadow:** `$+446.48` (`191W / 0L`, virtual non-cash)
-- **`barbell_shadow_arena` (`$1,000` virtual NAV):** `cycles=6885`, `uptime_hours=334.02`, `auto_grad_barbell_status=None`, `ready_tracks=None`
+- **`alpha124` Zero-Loss `T1000` Shadow:** `$+454.09` (`194W / 0L`, virtual non-cash)
+- **`barbell_shadow_arena` (`$1,000` virtual NAV):** `cycles=6931`, `uptime_hours=339.99`, `auto_grad_barbell_status=None`, `ready_tracks=None`
 - **Paper OOS Validation Benchmark:** `$+2057.23` (`is_real_money = False`)
 
 ---
 
 ## OPTIMIZATION
 
-- **Last Completed Orchestrator Cycle:** `CYCLE-0044` | **Latest 6h QA:** `mode=SWAPLESS_SMOKE_CHECK`, `passed=True`
+- **Last Completed Orchestrator Cycle:** `CYCLE-0045` | **Latest 6h QA:** `mode=SWAPLESS_SMOKE_CHECK`, `passed=True`
 - **Top Ranked Backlog Items (`IMPROVEMENT_BACKLOG.md`):**
 
 | Rank | ID | Regime | Status | Score | Est. Net EV | Objective |
@@ -101,11 +101,12 @@
 ## TRADING READINESS
 
 - **Verdict:** **`LIVE`** *(Allowed values: `LIVE`, `SHADOW ONLY`, `NO-GO`)*
-- **Rationale:** Operating mode RISKLESS_PAA (HYPER_GROWTH); NAV(MTB)=$122.73 > floor $30.00; no master stop, kill switch, risk halt, or accounting safeguard; monitor=OK
+- **Rationale:** Operating mode RISKLESS_PAA (HYPER_GROWTH); NAV(MTB)=$126.74 > floor $30.00; no master stop, kill switch, risk halt, or accounting safeguard; monitor=OK
 
 ### Recent Timestamped Journal Entries
 | Entry | Timestamp UTC | Cadence | Readiness | NAV (MTB) | Realized PnL | Shadow T1000 (Sim) | Note |
 | :--- | :--- | :--- | :---: | :---: | :---: | :---: | :--- |
+| `JRN-0030` | `2026-12-13T08:38:43.500551+00:00` | `6h_autonomy_cycle` | **`LIVE`** | `$126.74` | `$-297.09` | `$+454.09` (sim) | PCL-160 deployed (CYCLE-0045, zero harvester restart): Added 0%-fee POST_ONLY_MAKER fallback + resting FIFO quote resolution (2C_MK/5G_MK with isolated *_MK_SH keys), zero_fee_maker fee_rate=0.0 parity, and neutral fair-prob preservation for T2C and T5G (POL-27/POL-28). Verified 47/47 targeted tests + 145/145 LOCAL_QA_GATE_OK + 8/8 prod runtime contracts + PermissionGate=(True,[]) + 0/536 deploy diffs + ALL_GOOD live health ($115.43 pUSD, $125.54 MtB NAV, T4C 10/10 +$6.40 realized today). |
 | `JRN-0029` | `2026-12-13T02:33:35.146869+00:00` | `6h_autonomy_cycle` | **`LIVE`** | `$122.73` | `$-303.14` | `$+446.48` (sim) | PCL-154 (OPT-022 Gap 2, PLUMBING_0_PARAM): fast safeguard resync resolves pre-redeemed HOLDING positions on-chain, joins in-flight _apply_market_resolution, re-runs poll_onchain_redemptions & PAAAccountant immediately, deployed cleanly (140/140 QA gate, 0/531 diffs) and cleared bug_03751e74bf6b + bug_9647f6799352 to ALL_GOOD. |
 | `JRN-0028` | `2026-12-12T20:50:46.031445+00:00` | `6h_autonomy_cycle` | **`LIVE`** | `$111.38` | `$-302.87` | `$+410.05` (sim) | PCL-151: Unblock Pure-R0 C1/D1 execution from paired GTRN_R0MKBX_* boxes (hardened _is_hedged_graduated_r0_box_leg + live winning-leg redemption _r0_settled_partner consolidation) & sync T8D live/overlay/audit pause parity (audit_losing_trades --check ALL_GOOD, 137/137 QA suites OK, 0/528 deploy diff, flat-book watcher armed PID 3814642). |
 | `JRN-0027` | `2026-12-12T14:57:28.540316+00:00` | `6h_autonomy_cycle` | **`LIVE`** | `$120.53` | `$-301.45` | `$+410.05` (sim) | PCL-149 verified & deployed (0/526 remote diffs, 135/135 LOCAL_QA_GATE_OK in 378.81s, 8/8 prod contracts 369.0ms / 35.7 MiB RSS, PermissionGate=(True,[]), pure LF, byte-identical ledger, adversarial review 5f4ab52e remediated): (1) riskless_protocol_v2_expansion.py & synthetic_maker_quoter.py _v8_fetch_live_book_with_age monotonic rx_mono staleness + _v8_recent_rest_books 2.5s REST cache + forced REST <0s fallback + >=5s/undated watchlist seed block + pure 0-fee complete-set OBI exemption (-1.01) &  compression wall floor + pre-post OBI/compression parity + authoritative tick pre-quantization + REPEG_FIFO1 explicit tick & IEEE-754 floor; (2) graduated_tournament_live_executor.py Entry REST cache + Phase-2 quiet-WS _confirm_r0_rest_if_ws_sourced (R0_HEDGE_BOOK_STALE / R0_HEDGE_DEPTH_EVAPORATED / R0_HEDGE_EVAPORATED / BURIED / missing-WS TTL) + full r0_no_up_chase early buried cooldown blocking upward & downward churn; (3) tests/test_pcl149_r0_ws_freshness_obi_buried_tick_fixes.py + audited GTRN_R0MKRES_7611434_1797085054 BUG_FIXED; live harvester RESTARTED_IMMEDIATELY cleanly (5/5 positions preserved), audit_losing_trades=ALL_GOOD (.30 bankroll, .05 NAV, 0 risk_halt, 0 uninspected losses, all 4 core units active). |
@@ -125,4 +126,3 @@
 | `JRN-0013` | `2026-12-08T02:28:44.069142+00:00` | `6h_autonomy_cycle` | **`LIVE`** | `$176.18` | `$-233.79` | `$+367.76` (sim) | PCL-097 deployed + PCL-096 adversarial P1s fixed (83/83 local QA + 8/8 prod contracts + PermissionGate clean + 0/473 deploy diffs): added fail-closed harvester/alpha124 deploy restart guards (SKIPPED_NO_HARVESTER_CODE_CHANGE, alpha124_restarted=False preserving live harvester FIFO queues), fixed PCL-096 _fast_toks 672->600 macro_toks/macro_prio parity, NFL staged_alt 56->90, and Set-1 Winner filter; audit_losing_trades=ALL_GOOD, NAV=.14 |
 | `JRN-0012` | `2026-12-07T21:28:42.299717+00:00` | `6h_autonomy_cycle` | **`LIVE`** | `$173.21` | `$-237.75` | `$+357.02` (sim) | PCL-094 deployed (80/80 Tier-0 QA + Challenger B1-B5/W1-W4 verified): sealed R0_22/R0_34/R0_33/R0_25 void/retirement/forfeit asymmetries, fixed T4C less-than (mkt=7561343) & Wave-7 T8A-T8D Scenario Wall routing (James Kent Trotter), unlocked 0-HTTP R0_35 prop ladders & T8C 10d breadth-first 3-way EU soccer hydration; entering 48h-72h live harvester FIFO freeze |
 | `JRN-0011` | `2026-12-07T19:09:59.630640+00:00` | `6h_autonomy_cycle` | **`LIVE`** | `$171.44` | `$-232.72` | `$+353.23` (sim) | PCL-090: Owner-authorized T5H 3.0% tightening, T5B sub-engine Purged-WFO clip-weight split (Esports 6.8% vs Sports/Macro/Props 3.0%), and Antigravity 2.0 config.json sidecar status sync |
-| `JRN-0010` | `2026-12-07T16:37:58.924046+00:00` | `6h_autonomy_cycle` | **`LIVE`** | `$171.44` | `$-232.72` | `$+353.23` (sim) | PCL-089: fix post-only SELL exit HTTP 400 crosses-book dynamic tick/options reprice, T4G p_yes_fair complement anti-churn, and Wave-6 R0 Soccer/Totals/UFC/zero-ask/zero-fee bugs (34/34 targeted + 75/75 local QA gate + 5 live R0_26 UFC OOS candidates) |

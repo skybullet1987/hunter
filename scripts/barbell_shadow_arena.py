@@ -96,6 +96,7 @@ from src.directional_alpha.barbell_shadow_strategies import (  # noqa: E402
     evaluate_t5e_fed_sofr_and_sum_convolution,
     evaluate_t5f_multi_vertical_accumulators,
     evaluate_t5g_barrier_vs_expiry_reflection_rv,
+    empirical_binance_1m_wick_multiplier,
     evaluate_t5h_esports_postmap1_and_combat_trees,
     evaluate_t5i_negrisk_elimination_spillover,
     _T4D_ALLOWED_LOW_FEE_TYPES,
@@ -182,6 +183,7 @@ from src.directional_alpha.barbell_shadow_strategies import (  # noqa: E402
 from src.polymarket_research.r0_shadow_tournament_models import (  # noqa: E402
     R0_TOURNAMENT_TRACK_IDS,
     R0_TOURNAMENT_TRACK_SET,
+    _is_over_under_outcomes,
     build_r0_live_bridge_signal_from_cand,
     build_r0_ws_top30_watchlist_payload,
     compute_r0_buy_eff_px,
@@ -316,46 +318,118 @@ PAUSED_PCL150_SHADOW_TRACKS: FrozenSet[str] = frozenset({
     "T11G_WEATHER_CLI_VS_METAR_BASIS_ARBITRAGE",
 })
 
+# PCL-158 Shadow Strategy Repair & Re-Trial Overhaul:
+# 10 previously paused shadow tracks whose verified build defects (missing fixture-date guards,
+# line-suffixed Over/Under & dual-abbrev outcome parsers, undamped BL skew, continuous-vs-1m barrier bias,
+# Kalshi weather CLI-vs-METAR basis & taker fee drag) are repaired and re-entered strictly in shadow mode.
+REPAIRED_PCL158_UNPAUSED_SHADOW_TRACKS: FrozenSet[str] = frozenset({
+    "T2B_SPORTS_SHARP_ANCHOR",
+    "T4A_CRYPTO_RANGE_VS_ABOVE_PARITY",
+    "T4H_KALSHI_ORACLE_LAG",
+    "T6B_TOUCH_BARRIER_SURFACE_AND_TERM_RV",
+    "T9K_MULTI_VENUE_CRYPTO_SMILE_CONSENSUS",
+    "T10B_PINNACLE_SOCCER_3WAY_AND_TOTAL_MAKER",
+    "R0_23_SOCCER_BTTS_IMPLIES_OVER_15_GOALS_BOX",
+    "R0_24_ESPORTS_BO3_BO5_MATCH_VS_HANDICAP_DOMINANCE",
+    "R0_25_ESPORTS_INPLAY_POSTMAP1_EXACT_EQUIVALENCE_BOX",
+    "R0_34_SOCCER_DOUBLE_CHANCE_AND_CLEAN_SHEET_BOX",
+})
+REPAIRED_PCL157_UNPAUSED_SHADOW_TRACKS = REPAIRED_PCL158_UNPAUSED_SHADOW_TRACKS
+
 PAUSED_LIVE_SHADOW_TRACKS: FrozenSet[str] = (
-    frozenset({
-        "S1_INPLAY_DELAY_MM",
-        "S2_NEGRISK_PRESPLIT_YES",
-        "S3_IPO_ANCHORED_FIRST_PRICER",
-        "S4A_DISPUTED_COMPLETE_SET_MERGE",
-        "T2D_MENTIONS_AND_HAWKES_COUNTS",
-        "T2G_ALTCOIN_CONSERVATIVE_VOL_NO",
-        "T3A_HRRR_WEATHER_NO",
-        "T3A_GLOBAL_ENSEMBLE_WEATHER_NO",
-        "T3B_P4_PREMATURE_UMA_PANIC",
-        "T3C_SIBLING_LIQUIDITY_VACUUM",
-        "T4D_FAVORITE_LONGSHOT_BIAS_NO",
-        "T4E_SPORTS_HEAVY_FAV_MAKER",
-        "T4F_LIVE_SCOREBOARD_WINPROB",
-        "T4H_KALSHI_ORACLE_LAG",
-        "T5C_SPORTS_ALT_LINE_CURVE_RV",
-        "T5I_NEGRISK_ELIMINATION_SPILLOVER",
-        "T6B_TOUCH_BARRIER_SURFACE_AND_TERM_RV",
-        "T6E_PARTITION_CDF_PROBIT_SPLINE_RV",
-        "T5B_KALSHI_MACRO_AND_MAKER_ORACLE",
-    })
-    | PAUSED_ZERO_SIGNAL_R0_TRACKS
-    | PAUSED_PCL116_SHADOW_TRACKS
-    | PAUSED_PCL134_SHADOW_TRACKS
-    | PAUSED_PCL144_SHADOW_TRACKS
-    | PAUSED_PCL150_SHADOW_TRACKS
+    (
+        frozenset({
+            "S1_INPLAY_DELAY_MM",
+            "S2_NEGRISK_PRESPLIT_YES",
+            "S3_IPO_ANCHORED_FIRST_PRICER",
+            "S4A_DISPUTED_COMPLETE_SET_MERGE",
+            "T2D_MENTIONS_AND_HAWKES_COUNTS",
+            "T2G_ALTCOIN_CONSERVATIVE_VOL_NO",
+            "T3A_HRRR_WEATHER_NO",
+            "T3A_GLOBAL_ENSEMBLE_WEATHER_NO",
+            "T3B_P4_PREMATURE_UMA_PANIC",
+            "T3C_SIBLING_LIQUIDITY_VACUUM",
+            "T4D_FAVORITE_LONGSHOT_BIAS_NO",
+            "T4E_SPORTS_HEAVY_FAV_MAKER",
+            "T4F_LIVE_SCOREBOARD_WINPROB",
+            "T4H_KALSHI_ORACLE_LAG",
+            "T5C_SPORTS_ALT_LINE_CURVE_RV",
+            "T5I_NEGRISK_ELIMINATION_SPILLOVER",
+            "T6B_TOUCH_BARRIER_SURFACE_AND_TERM_RV",
+            "T6E_PARTITION_CDF_PROBIT_SPLINE_RV",
+            "T5B_KALSHI_MACRO_AND_MAKER_ORACLE",
+        })
+        | PAUSED_ZERO_SIGNAL_R0_TRACKS
+        | PAUSED_PCL116_SHADOW_TRACKS
+        | PAUSED_PCL134_SHADOW_TRACKS
+        | PAUSED_PCL144_SHADOW_TRACKS
+        | PAUSED_PCL150_SHADOW_TRACKS
+    )
+    - REPAIRED_PCL157_UNPAUSED_SHADOW_TRACKS
 )
 
-# PCL-086 / PCL-116: Sub-engines disabled in production `main()` due to verified structural oracle/latency basis:
-#   - `KALSHI_WEATHER_{ORACLE_TAKER,0FEE_MAKER,ORACLE_MAKER}`: Kalshi NWS CLI 1m peak vs Polymarket :53 METAR (`0W/8L -$183.41` shadow, matching PCL-074 live off)
+# PCL-086 / PCL-116 / PCL-157: Sub-engines disabled in production `main()` due to verified structural oracle/latency basis:
+#   - `KALSHI_WEATHER_{ORACLE_TAKER,0FEE_MAKER,ORACLE_MAKER}` & `T4H_KALSHI_WEATHER_ORACLE`: Kalshi NWS CLI 1m peak vs Polymarket :53 METAR
 #   - `UPDOWN_INTRADAY_BS_DRIFT`: 45s-lagged Binance REST + 1d IV vs sub-second Chainlink streams (`0W/9L -$124.40`, `BSS=-0.620`)
 #   - `T4G_ESPORTS_MAP_WINNER`: Shadow parity with live `PCL-106` `enable_barbell_t4g_map_winner_live=false`
 PAUSED_LIVE_SHADOW_SUBENGINES: FrozenSet[str] = frozenset({
     "KALSHI_WEATHER_ORACLE_TAKER",
     "KALSHI_WEATHER_0FEE_MAKER",
     "KALSHI_WEATHER_ORACLE_MAKER",
+    "T4H_KALSHI_WEATHER_ORACLE",
     "UPDOWN_INTRADAY_BS_DRIFT",
     "T4G_ESPORTS_MAP_WINNER",
 })
+
+_ISO_FIXTURE_YMD_RE = re.compile(r"\b(20\d{2}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01]))\b")
+
+
+def _sports_fixture_date_matches_start_ts(
+    question: str,
+    market_obj: Optional[Mapping[str, Any]],
+    event_obj: Optional[Mapping[str, Any]],
+    oracle_start_ts: float,
+) -> bool:
+    """
+    PCL-157: Strict sports fixture-date guard across `T2B`, `T10A`, `T10B`, and `T4H` sports.
+    Rejects cross-month / home-and-home rematch collisions even when Gamma omits `gameStartTime`.
+    """
+    st = sf(oracle_start_ts, 0.0)
+    if st <= 0.0:
+        return True
+    pm_gs = 0.0
+    if isinstance(market_obj, Mapping):
+        pm_gs = parse_game_start_ts(market_obj.get("gameStartTime") or market_obj.get("eventStartTime"))
+        pm_end = parse_iso_ts(market_obj.get("endDate"))
+        if pm_end > 0.0 and st > pm_end + 36.0 * 3600.0:
+            return False
+    if pm_gs <= 0.0 and isinstance(event_obj, Mapping):
+        pm_gs = parse_game_start_ts(event_obj.get("gameStartTime") or event_obj.get("eventStartTime"))
+    if pm_gs > 0.0 and abs(pm_gs - st) > 18.0 * 3600.0:
+        return False
+
+    probe_texts: List[str] = []
+    if question:
+        probe_texts.append(str(question))
+    if isinstance(market_obj, Mapping) and market_obj.get("slug"):
+        probe_texts.append(str(market_obj.get("slug")))
+    if isinstance(event_obj, Mapping):
+        if event_obj.get("title"):
+            probe_texts.append(str(event_obj.get("title")))
+        if event_obj.get("slug"):
+            probe_texts.append(str(event_obj.get("slug")))
+
+    for txt in probe_texts:
+        for iso_m in _ISO_FIXTURE_YMD_RE.finditer(txt):
+            ymd_ts = parse_iso_ts(f"{iso_m.group(1)}T12:00:00Z")
+            if ymd_ts > 0.0 and abs(ymd_ts - st) > 36.0 * 3600.0:
+                return False
+        prose_ymd = extract_question_date_ymd(txt, "", ref_ts=st)
+        if len(prose_ymd) == 10:
+            p_ts = parse_iso_ts(f"{prose_ymd}T12:00:00Z")
+            if p_ts > 0.0 and abs(p_ts - st) > 36.0 * 3600.0:
+                return False
+    return True
 
 # Static fallback UTC offsets (seconds) for `GLOBAL_WEATHER_STATIONS` so `T3E_LIVE_METAR_WEATHER_LOCK`
 # operates with ZERO Open-Meteo dependency even when `T3A_GLOBAL_ENSEMBLE_WEATHER_NO` is paused.
@@ -3798,14 +3872,15 @@ def fetch_gamma_soccer_paired_events(
 
 def fetch_gamma_hit_price_barrier_events(now_ts: float, *, max_events: int = 16) -> List[Dict[str, Any]]:
     """
-    PCL-073 (`T6B`): Fetches dedicated multi-strike `hit-price` touch-barrier events (`tag_slug=hit-price`
-    + `commodities` + `stocks`) with `0.20 <= tte_days <= 32.0`, retaining up to `14` liquid strikes/event.
+    PCL-073 / PCL-159 (`T5G` + `T6B` + `R0_05`..`R0_09`): Fetches dedicated multi-strike `hit-price`
+    touch-barrier events (`tag_slug=hit-price` + `commodities` + `stocks`) with `0.20 <= tte_days <= 32.0`,
+    sorting short-TTE (`<= 2.5d` daily/weekly, then `<= 8.5d`) events ahead of long-dated annual barriers
+    so `hit_barrier_events[:12]` always hydrates live-eligible `T5G` barriers first (`0` extra HTTP calls).
     """
-    out: List[Dict[str, Any]] = []
+    cands: List[Tuple[int, float, Dict[str, Any]]] = []
     seen: Set[str] = set()
+    cap_ev = max(4, int(max_events))
     for tag, lim in (("hit-price", 30), ("commodities", 20), ("stocks", 20)):
-        if len(out) >= max(4, int(max_events)):
-            break
         try:
             res = _http_json(
                 f"https://gamma-api.polymarket.com/events?active=true&closed=false&tag_slug={tag}&limit={lim}&order=volume24hr&ascending=false",
@@ -3814,13 +3889,15 @@ def fetch_gamma_hit_price_barrier_events(now_ts: float, *, max_events: int = 16)
         except Exception:
             continue
         for ev in res if isinstance(res, list) else []:
-            if not isinstance(ev, Mapping) or len(out) >= max(4, int(max_events)):
+            if not isinstance(ev, Mapping):
                 continue
             eid = str(ev.get("id") or "")
             title = str(ev.get("title") or "")
             if not eid or eid in seen:
                 continue
             kept: List[Dict[str, Any]] = []
+            min_tte_d = 999.0
+            ev_vol = sf(ev.get("volume24hr", ev.get("volumeNum", ev.get("volume"))), 0.0)
             for m in (ev.get("markets") or []):
                 if not isinstance(m, Mapping) or m.get("closed") or m.get("acceptingOrders") is False:
                     continue
@@ -3830,21 +3907,35 @@ def fetch_gamma_hit_price_barrier_events(now_ts: float, *, max_events: int = 16)
                     continue
                 if parse_touch_barrier_ladder_question(str(m.get("question") or ""), title) is None:
                     continue
+                min_tte_d = min(min_tte_d, tte_d)
                 sm = _slim_gamma_market(m)
+                if not sm.get("endDate") and ev.get("endDate"):
+                    sm["endDate"] = ev.get("endDate")
+                if not sm.get("startDate") and ev.get("startDate"):
+                    sm["startDate"] = ev.get("startDate")
                 sm["_event_id"] = eid
                 sm["_event_title"] = title[:120]
                 kept.append(sm)
             if len(kept) >= 2:
                 kept.sort(key=lambda x: -sf(x.get("volumeNum", x.get("volume")), 0.0))
+                if ev_vol <= 0.0:
+                    ev_vol = sum(sf(x.get("volumeNum", x.get("volume")), 0.0) for x in kept[:14])
+                tte_tier = 0 if min_tte_d <= 2.5 else (1 if min_tte_d <= 8.5 else 2)
                 seen.add(eid)
-                out.append({
-                    "id": eid,
-                    "title": title[:140],
-                    "endDate": ev.get("endDate"),
-                    "negRisk": bool(ev.get("negRisk")),
-                    "markets": kept[:14],
-                })
-    return out
+                cands.append((
+                    tte_tier,
+                    -ev_vol,
+                    {
+                        "id": eid,
+                        "title": title[:140],
+                        "startDate": ev.get("startDate"),
+                        "endDate": ev.get("endDate"),
+                        "negRisk": bool(ev.get("negRisk")),
+                        "markets": kept[:14],
+                    },
+                ))
+    cands.sort(key=lambda item: (item[0], item[1]))
+    return [item[2] for item in cands[:cap_ev]]
 
 
 def fetch_kalshi_t7c_extended_oracle_snapshot(
@@ -6207,6 +6298,8 @@ def select_crypto_iv_candidate_markets(
                 continue
             seen.add(mid)
             sm = _slim_gamma_market(m)
+            if not sm.get("endDate") and ev.get("endDate"):
+                sm["endDate"] = ev.get("endDate")
             sm["_event_id"] = eid
             cands.append((-sf(m.get("volumeNum", m.get("volume"))), sm))
     cands.sort(key=lambda kv: kv[0])
@@ -6333,6 +6426,8 @@ def select_equity_commodity_candidate_markets(
                 continue
             seen.add(mid)
             sm = _slim_gamma_market(m)
+            if not sm.get("endDate") and ev.get("endDate"):
+                sm["endDate"] = ev.get("endDate")
             sm["_event_id"] = eid
             cands.append((-sf(m.get("volumeNum", m.get("volume"))), sm))
     cands.sort(key=lambda kv: kv[0])
@@ -6368,6 +6463,8 @@ def select_altcoin_iv_candidate_markets(
                 continue
             seen.add(mid)
             sm = _slim_gamma_market(m)
+            if not sm.get("endDate") and ev.get("endDate"):
+                sm["endDate"] = ev.get("endDate")
             sm["_event_id"] = eid
             cands.append((-sf(m.get("volumeNum", m.get("volume"))), sm))
     cands.sort(key=lambda kv: kv[0])
@@ -6416,6 +6513,62 @@ def select_crypto_belly_and_ladder_markets(
                 continue
             seen.add(mid)
             sm = _slim_gamma_market(m)
+            if not sm.get("endDate") and ev.get("endDate"):
+                sm["endDate"] = ev.get("endDate")
+            sm["_event_id"] = eid
+            cands.append((-sf(m.get("volumeNum", m.get("volume"))), sm))
+    cands.sort(key=lambda kv: kv[0])
+    return [c for _, c in cands[: max(0, int(max_markets))]]
+
+
+def select_crypto_sub12h_same_day_expiry_markets(
+    events: Sequence[Mapping[str, Any]],
+    now_ts: float,
+    *,
+    max_markets: int = 36,
+) -> List[Dict[str, Any]]:
+    """
+    PCL-159: Dedicated compact selector for `0.08d <= tte_d < 0.50d` (`~2h..12h` pre-settlement)
+    Deribit-covered crypto expiry digitals & ranges (`BTC/ETH/SOL/XRP/HYPE/AVAX`).
+    Isolated strictly to `T5G` (`exp_index` same-day reflection anchors during `05:00-15:00 UTC`)
+    and Bucket-1 pure-`R0` (`R0_01`, `R0_03`, `R0_04`, `R0_05`) so `T4C`/`T2C` `0.5d-14d` pools
+    never experience sub-12h displacement or directional leakage.
+    """
+    cands: List[Tuple[float, Dict[str, Any]]] = []
+    seen: Set[str] = set()
+    for ev in events:
+        if not isinstance(ev, Mapping):
+            continue
+        eid = str(ev.get("id") or "")
+        for m in (ev.get("markets") or []):
+            if not isinstance(m, Mapping) or m.get("closed"):
+                continue
+            mid = str(m.get("id") or "")
+            if not mid or mid in seen or mid in FROZEN_KMIA_MARKET_IDS:
+                continue
+            q = str(m.get("question") or "")
+            pr = parse_crypto_range_question(q)
+            ps = parse_crypto_strike_question(q) if pr is None else None
+            pa = parse_altcoin_question(q) if (pr is None and ps is None) else None
+            if pr is None:
+                if ps is not None:
+                    if not ps[3]:
+                        continue
+                elif pa is not None:
+                    if not pa[4] or pa[0] not in DERIBIT_USDC_LINEAR_ASSETS or pa[0] == "TRX":
+                        continue
+                else:
+                    continue
+            tte_d = (parse_iso_ts(m.get("endDate") or ev.get("endDate")) - now_ts) / 86400.0
+            if not (0.08 <= tte_d < 0.50):
+                continue
+            p_yes = _outcome0_price(m)
+            if p_yes is not None and not (0.002 <= p_yes <= 0.998):
+                continue
+            seen.add(mid)
+            sm = _slim_gamma_market(m)
+            if not sm.get("endDate") and ev.get("endDate"):
+                sm["endDate"] = ev.get("endDate")
             sm["_event_id"] = eid
             cands.append((-sf(m.get("volumeNum", m.get("volume"))), sm))
     cands.sort(key=lambda kv: kv[0])
@@ -6430,14 +6583,15 @@ def select_crypto_midrange_barrier_markets(
     yes_px_band: Tuple[float, float] = (0.15, 0.85),
 ) -> List[Dict[str, Any]]:
     """
-    PCL-069 (`T5G`): Dedicated midrange (`0.15 <= mid <= 0.85`, `<= 14d` TTE) crypto touch-barrier
-    selector across BTC/ETH + Deribit USDC linear assets (`SOL/XRP/HYPE/AVAX`), unblocking `T5G`
-    from `select_crypto_iv_candidate_markets` (`p_yes <= 0.16`) and `select_crypto_belly_and_ladder_markets`
-    (expiry digitals only)!
+    PCL-069 / PCL-159 (`T5G`): Dedicated midrange (`0.15 <= mid <= 0.85`, `<= 14d` TTE) crypto touch-barrier
+    selector across BTC/ETH + Deribit USDC linear assets (`SOL/XRP/HYPE/AVAX`), prioritizing live-eligible
+    short-TTE (`<= 2.5d`) daily/weekly barriers ahead of long-dated barriers.
     """
-    cands: List[Tuple[float, Dict[str, Any]]] = []
+    cands: List[Tuple[int, float, Dict[str, Any]]] = []
     seen: Set[str] = set()
     for ev in events:
+        if not isinstance(ev, Mapping):
+            continue
         eid = str(ev.get("id") or "")
         for m in (ev.get("markets") or []):
             if not isinstance(m, Mapping) or m.get("closed"):
@@ -6451,12 +6605,12 @@ def select_crypto_midrange_barrier_markets(
                 is_exp = ps[3]
             else:
                 pa = parse_altcoin_question(q)
-                if pa is None or pa[0] not in DERIBIT_USDC_LINEAR_ASSETS or pa[2] is not None:
+                if pa is None or pa[0] not in DERIBIT_USDC_LINEAR_ASSETS or pa[0] == "TRX" or pa[2] is not None:
                     continue
                 is_exp = pa[4]
             if is_exp:
                 continue
-            tte_d = (parse_iso_ts(m.get("endDate")) - now_ts) / 86400.0
+            tte_d = (parse_iso_ts(m.get("endDate") or ev.get("endDate")) - now_ts) / 86400.0
             if not (0.20 <= tte_d <= 14.0):
                 continue
             p_yes = _outcome0_price(m)
@@ -6464,10 +6618,37 @@ def select_crypto_midrange_barrier_markets(
                 continue
             seen.add(mid)
             sm = _slim_gamma_market(m)
+            if not sm.get("endDate") and ev.get("endDate"):
+                sm["endDate"] = ev.get("endDate")
+            if not sm.get("startDate") and ev.get("startDate"):
+                sm["startDate"] = ev.get("startDate")
             sm["_event_id"] = eid
-            cands.append((-sf(m.get("volumeNum", m.get("volume"))), sm))
-    cands.sort(key=lambda kv: kv[0])
-    return [c for _, c in cands[: max(0, int(max_markets))]]
+            cands.append((0 if tte_d <= 2.5 else 1, -sf(m.get("volumeNum", m.get("volume"))), sm))
+    cands.sort(key=lambda kv: (kv[0], kv[1]))
+    return [c for _, _, c in cands[: max(0, int(max_markets))]]
+
+
+def prioritize_and_cap_crypto_barrier_markets(
+    markets: List[Dict[str, Any]],
+    now_ts: float,
+    *,
+    cap: int = 60,
+) -> List[Dict[str, Any]]:
+    """
+    PCL-159: Preserves short-TTE (`0 < tte_d <= 2.5d`) barrier priority across multi-query
+    `_merge_slim_mkts` accumulation (`crypto`, `crypto_p2`, `hit_barrier_events`) so 45s
+    `run_live_fast_refresh()` (`crypto_bar_toks[:40]` / `crypto_barrier_markets[:40]`) never
+    evicts live-eligible `<= 2.0d` daily/weekly `T5G` barriers behind high-volume 14d monthlies.
+    """
+    markets.sort(
+        key=lambda x: (
+            0 if 0.0 < ((parse_iso_ts(x.get("endDate")) - float(now_ts)) / 86400.0) <= 2.5 else 1,
+            -sf(x.get("volumeNum", x.get("volume"))),
+        )
+    )
+    if len(markets) > cap:
+        del markets[cap:]
+    return markets
 
 
 def select_equity_ladder_markets(
@@ -6499,6 +6680,8 @@ def select_equity_ladder_markets(
                 continue
             seen.add(mid)
             sm = _slim_gamma_market(m)
+            if not sm.get("endDate") and ev.get("endDate"):
+                sm["endDate"] = ev.get("endDate")
             sm["_event_id"] = eid
             cands.append((-sf(m.get("volumeNum", m.get("volume"))), sm))
     cands.sort(key=lambda kv: kv[0])
@@ -7968,6 +8151,7 @@ class BarbellShadowArena:
         max_t5b_macro_tte_days: float = 14.5,
         min_t5b_sports_maker_edge_bps: float = 0.0,
         fail_closed_missing_macro_tte: bool = False,
+        enforce_repaired_maker_only: bool = False,
         strategy_config_path: Optional[Path] = None,
         overlay_path: Optional[Path] = None,
         live_state_path: Optional[Path] = None,
@@ -7979,6 +8163,7 @@ class BarbellShadowArena:
         self.max_t5b_macro_tte_days: float = max(1.0, float(max_t5b_macro_tte_days))
         self.min_t5b_sports_maker_edge_bps: float = max(0.0, float(min_t5b_sports_maker_edge_bps))
         self.fail_closed_missing_macro_tte: bool = bool(fail_closed_missing_macro_tte)
+        self.enforce_repaired_maker_only: bool = bool(enforce_repaired_maker_only)
         # PCL-091: Attach runtime strategy config + auto-grad overlay in production (`DEFAULT_OUT_DIR`) or when
         # explicitly supplied, preserving hermetic isolation for temp-`out_dir` unit tests.
         _is_default_out = False
@@ -8160,14 +8345,21 @@ class BarbellShadowArena:
             bucket[reason] = int(bucket.get(reason, 0)) + 1
 
     @staticmethod
-    def _classify_ge88c_reject(nb: L2BookSnapshot, vol_usd: float, min_vol: float) -> str:
+    def _classify_ge88c_reject(
+        nb: L2BookSnapshot, vol_usd: float, min_vol: float, *, maker_fallback: bool = False
+    ) -> str:
         if vol_usd < min_vol:
             return "vol_low"
         if not nb.asks or not nb.bids:
             return "empty_book"
         if nb.best_ask < 0.88:
             return "ask_lt_88c"
-        if nb.best_ask > 0.965:
+        if maker_fallback:
+            if nb.best_bid > 0.965:
+                return "bid_gt_965c"
+            if nb.spread > 0.05:
+                return "spread_gt_5c"
+        elif nb.best_ask > 0.965:
             return "ask_gt_965c"
         return "edge_or_fill"
 
@@ -8588,7 +8780,11 @@ class BarbellShadowArena:
         # PCL-080: Preserve same-cycle neutral `mult=1.0` Breeden-Litzenberger `T4C` fair prob
         # rather than overwriting it with asymmetric `±5%`-vol worst-case `p_cons` on signal cycles.
         _skip_t4c_pcons_overwrite = False
-        if track_id == "T4C_MIDRANGE_DERIBIT_IV_SKEW" and _mid_sig:
+        if track_id in (
+            "T4C_MIDRANGE_DERIBIT_IV_SKEW",
+            "T2C_DERIBIT_IV_AND_MACRO_LADDERS",
+            "T5G_BARRIER_VS_EXPIRY_REFLECTION_RV",
+        ) and _mid_sig:
             _bt_map = getattr(self, "_live_fair_probs_by_track", None)
             _prev_t4c = (_bt_map.get(_mid_sig) or {}).get(track_id) if isinstance(_bt_map, Mapping) else None
             if isinstance(_prev_t4c, Mapping) and abs(float(now_ts) - sf(_prev_t4c.get("ts"), -1e9)) <= 1.0:
@@ -8766,11 +8962,8 @@ class BarbellShadowArena:
         return str(sub_engine or "").strip().upper() in self.paused_subengines
 
     def _needs_kalshi_t5b_feed(self) -> bool:
-        """PCL-130: Only poll 16+ Kalshi T5B macro/ext_sports/props endpoints when T5B or T2B is unpaused."""
-        return not (
-            self._is_track_paused("T5B_KALSHI_MACRO_AND_MAKER_ORACLE")
-            and self._is_track_paused("T2B_SPORTS_SHARP_ANCHOR")
-        )
+        """PCL-130 / PCL-158: Only poll 16+ Kalshi T5B macro/ext_sports/props endpoints when T5B is unpaused."""
+        return not self._is_track_paused("T5B_KALSHI_MACRO_AND_MAKER_ORACLE")
 
     def _needs_mv_crypto_options_feed(self) -> bool:
         """PCL-134: Only poll OKX + Bybit options chains when T9K is unpaused."""
@@ -9434,14 +9627,8 @@ class BarbellShadowArena:
                 rec["outcome"] = outcome_bin
                 rec["realized_pnl_usd"] = pnl
                 rec["realized_pnl_15x_usd"] = pnl_15x
-                # PCL-109: Stamp Closing Line Value (`CLV`) relative to latest pre-settlement sharp probability
-                _clv_p = pos.get("clv_close_p_side")
-                if _clv_p is not None:
-                    _ep_clv = sf(pos.get("entry_px"), -1.0)
-                    _cb = compute_clv_bps(_ep_clv, sf(_clv_p, -1.0))
-                    if _cb is not None:
-                        rec["clv_close_p_side"] = round(sf(_clv_p), 5)
-                        rec["clv_bps"] = _cb
+                # PCL-109 / PCL-157: Stamp Closing Line Value (`CLV`) relative to pre-settlement sharp probability
+                self._stamp_closed_trade_clv_inplace(rec)
                 tr["closed_trades"].append(rec)
                 del tr["open_positions"][pk]
                 self._record_event({"event": "SETTLE", "ts": round(now_ts, 2), **rec})
@@ -9892,10 +10079,12 @@ class BarbellShadowArena:
                     self._open_shadow_position(mk_tid, f"{mk_pfx}_{q['market_id']}_{q['side']}", pos, tid, bk.midpoint, now_ts)
                     del tr_mk["resting_quotes"][qk]
 
-        # 1b. Polymarket-Native 0%-Fee `POST_ONLY_MAKER` FIFO + Cancel-on-Adverse-Move (`T4*`, `T3E`, `T5*`..`T12*`)
+        # 1b. Polymarket-Native 0%-Fee `POST_ONLY_MAKER` FIFO + Cancel-on-Adverse-Move (`T4*`, `T3E`, `T5*`..`T13*`)
         for mk_tid, mk_pfx in (
+            ("T4A_CRYPTO_RANGE_VS_ABOVE_PARITY", "4A_MK"),
             ("T4D_FAVORITE_LONGSHOT_BIAS_NO", "4D_MK"),
             ("T4B_STRIKE_LADDER_CONVEXITY_RV", "4B_MK"),
+            ("T4H_KALSHI_ORACLE_LAG", "4H_MK"),
             # PCL-109 bugfix: `T4C` & `T4G` post `POST_ONLY_MAKER` quotes via `_post_maker_shadow_quote`
             # and were previously omitted here (leaving 5 T4C and 15/15 maxed T4G quotes permanently orphaned!)
             ("T4C_MIDRANGE_DERIBIT_IV_SKEW", "4C_MK"),
@@ -9931,6 +10120,9 @@ class BarbellShadowArena:
             ("T10B_PINNACLE_SOCCER_3WAY_AND_TOTAL_MAKER", "10B_MK"),
             ("T10C_KALSHI_LONGTAIL_LOWFEE_ORACLE", "10C_MK"),
             ("T11G_WEATHER_CLI_VS_METAR_BASIS_ARBITRAGE", "11G_MK"),
+            # PCL-160 (`POL-28`): Include `T2C` and `T5G` in resting maker FIFO processing (`POL-27` parity)
+            ("T2C_DERIBIT_IV_AND_MACRO_LADDERS", "2C_MK"),
+            ("T5G_BARRIER_VS_EXPIRY_REFLECTION_RV", "5G_MK"),
             ("T12C_META_ENSEMBLE_AND_CONTRADICTION_VETO_TRACK", "12C_MK"),
             ("T13A_DELTA_NEUTRAL_RANGE_VS_STRIKE_GAMMA_PAIR", "13A_MK"),
         ):
@@ -10020,14 +10212,56 @@ class BarbellShadowArena:
                         pos["entry_px_15x"] = round(sp_15x_dn / max(1e-6, q1_dn + q2_dn), 5)
                     else:
                         pos["entry_px"] = lim_px
-                        pos["entry_px_15x"] = round(min(0.993, lim_px + 0.004), 5)
-                    self._open_shadow_position(mk_tid, f"{mk_pfx}_{q['market_id']}_{q['side']}", pos, tid, bk.midpoint, now_ts)
+                        pos["entry_px_15x"] = round(max(sf(q.get("entry_px_15x"), 0.0), min(0.993, lim_px + 0.004)), 5)
+                    _op_pfx_m2 = f"{mk_pfx}_SH" if bool(pos.get("shadow_experiment_only")) else mk_pfx
+                    self._open_shadow_position(mk_tid, f"{_op_pfx_m2}_{q['market_id']}_{q['side']}", pos, tid, bk.midpoint, now_ts)
                     del tr_m2["resting_quotes"][qk]
 
-            # Early Profit Recycle (`early_recycle_bid_px` or `<4h` `max_hold_recycle_sec` snapback recycle):
-            # lock 75%-90% of gain & recycle cash before settlement!
+            # Early Profit Recycle (`early_recycle_bid_px`, `<4h` `max_hold_recycle_sec` snapback recycle,
+            # or `PCL-157` 2-leg `T13A` delta-neutral mark-to-bid convergence exit before binary pin risk):
             for pk in list(tr_m2["open_positions"].keys()):
                 pos = tr_m2["open_positions"][pk]
+                if (
+                    bool(pos.get("delta_neutral_pair"))
+                    and isinstance(pos.get("legs"), list)
+                    and len(pos["legs"]) >= 2
+                    and (now_ts - sf(pos.get("opened_ts"), now_ts)) >= 60.0
+                ):
+                    l1_p, l2_p = pos["legs"][0], pos["legs"][1]
+                    bk1_p = books.get(str(l1_p.get("token_id") or "")) if isinstance(l1_p, Mapping) else None
+                    bk2_p = books.get(str(l2_p.get("token_id") or "")) if isinstance(l2_p, Mapping) else None
+                    if bk1_p is not None and bk1_p.bids and bk2_p is not None and bk2_p.bids:
+                        q1_p = sf(l1_p.get("shares"), 0.0)
+                        q2_p = sf(l2_p.get("shares"), 0.0)
+                        sp_1x_p = sf(pos.get("notional_usd"), 0.0)
+                        sp_15x_p = sf(pos.get("notional_15x_usd"), sp_1x_p)
+                        if q1_p > 0.0 and q2_p > 0.0 and sp_1x_p > 0.0:
+                            bid1_p = float(bk1_p.best_bid)
+                            bid2_p = float(bk2_p.best_bid)
+                            mtb_1x_p = q1_p * bid1_p + q2_p * bid2_p
+                            mtb_15x_p = q1_p * max(0.0, bid1_p - 0.002) + q2_p * max(0.0, bid2_p - 0.002)
+                            end_ts_p = sf(pos.get("end_ts"), 0.0)
+                            tp_roi_p = sf(pos.get("pair_take_profit_roi"), 0.06)
+                            near_exp_p = bool(end_ts_p > 0.0 and 0.0 < (end_ts_p - now_ts) <= 9000.0)
+                            req_mult_p = 1.015 if near_exp_p else (1.0 + max(0.02, tp_roi_p))
+                            if mtb_1x_p >= sp_1x_p * req_mult_p - 1e-9 and mtb_15x_p > sp_15x_p + 1e-9:
+                                pnl_p = round(mtb_1x_p - sp_1x_p, 4)
+                                pnl_15x_p = round(mtb_15x_p - sp_15x_p, 4)
+                                rec_p = dict(pos)
+                                rec_p["closed_ts"] = now_ts
+                                rec_p["closed_utc"] = _utc_iso(now_ts)
+                                rec_p["exit_reason"] = "EARLY_RECYCLE_DN_PAIR"
+                                rec_p["exit_px"] = round(mtb_1x_p / max(1e-6, q1_p + q2_p), 4)
+                                rec_p["outcome"] = 1.0 if pnl_p > 0.0 else 0.0
+                                rec_p["realized_pnl_usd"] = pnl_p
+                                rec_p["realized_pnl_15x_usd"] = pnl_15x_p
+                                if rec_p.get("clv_bps") is None:
+                                    rec_p["clv_bps"] = round(((mtb_1x_p - sp_1x_p) / max(1e-6, sp_1x_p)) * 10000.0, 2)
+                                    rec_p["clv_source"] = "dn_pair_convergence_exit"
+                                tr_m2["closed_trades"].append(rec_p)
+                                del tr_m2["open_positions"][pk]
+                                self._record_event({"event": "EARLY_RECYCLE", "ts": round(now_ts, 2), **rec_p})
+                                continue
                 rec_px = sf(pos.get("early_recycle_bid_px"), 0.0)
                 max_hold_s = sf(pos.get("max_hold_recycle_sec"), 0.0)
                 if rec_px <= 0.0 and max_hold_s <= 0.0:
@@ -10066,6 +10300,7 @@ class BarbellShadowArena:
                 rec["outcome"] = 1.0 if pnl > 0.0 else 0.0
                 rec["realized_pnl_usd"] = pnl
                 rec["realized_pnl_15x_usd"] = pnl_15x
+                self._stamp_closed_trade_clv_inplace(rec, fallback_exit_px=exit_px)
                 tr_m2["closed_trades"].append(rec)
                 del tr_m2["open_positions"][pk]
                 self._record_event({"event": "EARLY_RECYCLE", "ts": round(now_ts, 2), **rec})
@@ -10239,11 +10474,18 @@ class BarbellShadowArena:
                         )
                         if c_iv:
                             self._bump_track_diag("T2C", "passed")
-                            self._open_shadow_position(
-                                "T2C_DERIBIT_IV_AND_MACRO_LADDERS", f"2C_IV_{mid}", c_iv, nt, nb.midpoint, now_ts
-                            )
+                            if str(c_iv.get("execution_mode") or "").upper() == "POST_ONLY_MAKER":
+                                self._post_maker_shadow_quote(
+                                    "T2C_DERIBIT_IV_AND_MACRO_LADDERS", f"2C_Q_{mid}_NO", c_iv, nt, now_ts
+                                )
+                            else:
+                                self._open_shadow_position(
+                                    "T2C_DERIBIT_IV_AND_MACRO_LADDERS", f"2C_IV_{mid}", c_iv, nt, nb.midpoint, now_ts
+                                )
                         else:
-                            self._bump_track_diag("T2C", self._classify_ge88c_reject(nb, vol, 5000.0))
+                            self._bump_track_diag(
+                                "T2C", self._classify_ge88c_reject(nb, vol, 2000.0, maker_fallback=True)
+                            )
                         # PCL-048 [P1-4]: Decouple live graduated signal emission from shadow virtual factor cap
                         # and re-emit while edge holds (Harvester deduplicates via seen_sigs / active positions).
                         c_iv_live = c_iv
@@ -10271,31 +10513,45 @@ class BarbellShadowArena:
                             _t2c_rate, _t2c_exp, _, _ = resolve_canonical_fee_params(
                                 fees_enabled=m.get("feesEnabled"), fee_type=m.get("feeType"), category="crypto"
                             )
+                            _exec_2c = str(c_iv_live.get("execution_mode") or "TAKER").upper()
+                            _is_mkr_2c = "MAKER" in _exec_2c
+                            _lim_2c = sf(c_iv_live.get("limit_px"), sf(c_iv_live.get("entry_px")))
+                            _t2c_payload: Dict[str, Any] = {
+                                "signal_id": f"BB_T2C_IV_{mid}_NO_{int(now_ts // 120)}",
+                                "market_id": mid,
+                                "condition_id": str(m.get("conditionId") or ""),
+                                "event_id": eid,
+                                "cluster_id": str(c_iv_live.get("cluster_id") or fkey),
+                                "factor_key": fkey,
+                                "question": q[:140],
+                                "asset": asset,
+                                "strike": round(float(strike), 4),
+                                "sub_engine": str(c_iv_live.get("sub_engine") or "DERIBIT_IV_CRYPTO_NO_GE88C"),
+                                "side": "NO",
+                                "token_id": nt,
+                                "neg_risk": bool(m.get("negRisk", False)),
+                                "order_version": _infer_signal_order_version(m),
+                                "uma_status": str(m.get("umaResolutionStatus") or ""),
+                                "execution_mode": _exec_2c,
+                                "limit_px": _lim_2c,
+                                "p_side_model": sf(c_iv_live.get("p_model")),
+                                "p_yes_fair": round(max(0.001, min(0.999, 1.0 - sf(c_iv_live.get("p_model"), 0.5))), 5),
+                                "edge_bps": sf(c_iv_live.get("edge_bps")),
+                                "tte_days": round(tte_d, 2),
+                                "end_ts": round(_iv_end_ts, 3),
+                                "fee_rate": (0.0 if _is_mkr_2c else _t2c_rate),
+                                "fee_exponent": _t2c_exp,
+                                "suggested_notional_usd": sf(c_iv_live.get("notional_usd"), 10.0),
+                            }
+                            if strike_hi is not None:
+                                _t2c_payload["strike_hi"] = round(float(strike_hi), 4)
+                            if _is_mkr_2c:
+                                _t2c_payload["quote_ttl_sec"] = round(
+                                    max(60.0, sf(c_iv_live.get("quote_ttl_sec"), 300.0)), 1
+                                )
                             self._emit_live_graduated_signal(
                                 "T2C_DERIBIT_IV_AND_MACRO_LADDERS",
-                                {
-                                    "signal_id": f"BB_T2C_IV_{mid}_NO_{int(now_ts // 120)}",
-                                    "market_id": mid,
-                                    "condition_id": str(m.get("conditionId") or ""),
-                                    "event_id": eid,
-                                    "cluster_id": str(c_iv_live.get("cluster_id") or fkey),
-                                    "factor_key": fkey,
-                                    "question": q[:140],
-                                    "side": "NO",
-                                    "token_id": nt,
-                                    "neg_risk": bool(m.get("negRisk", False)),
-                                    "order_version": _infer_signal_order_version(m),
-                                    "uma_status": str(m.get("umaResolutionStatus") or ""),
-                                    "execution_mode": "TAKER",
-                                    "limit_px": sf(c_iv_live.get("entry_px")),
-                                    "p_side_model": sf(c_iv_live.get("p_model")),
-                                    "edge_bps": sf(c_iv_live.get("edge_bps")),
-                                    "tte_days": round(tte_d, 2),
-                                    "end_ts": round(_iv_end_ts, 3),
-                                    "fee_rate": _t2c_rate,
-                                    "fee_exponent": _t2c_exp,
-                                    "suggested_notional_usd": sf(c_iv_live.get("notional_usd"), 10.0),
-                                },
+                                _t2c_payload,
                                 now_ts,
                             )
 
@@ -10920,7 +11176,16 @@ class BarbellShadowArena:
             "edge_bps": sf(cand.get("edge_bps")),
             "tte_days": round(tte_d, 2),
             "end_ts": round(end_ts, 3),
-            "fee_rate": rate,
+            "fee_rate": (
+                0.0
+                if (
+                    track_id == "T5G_BARRIER_VS_EXPIRY_REFLECTION_RV"
+                    and "MAKER" in exec_mode_eff.upper()
+                    and "TAKER" not in exec_mode_eff.upper()
+                    and str(cand.get("fee_type") or "") == "zero_fee_maker"
+                )
+                else rate
+            ),
             "fee_exponent": exp,
             "suggested_notional_usd": sf(cand.get("notional_usd"), 10.0),
         }
@@ -11326,6 +11591,7 @@ class BarbellShadowArena:
         box_office_snap: Optional[Mapping[str, Any]] = None,
         steam_counts: Optional[Mapping[str, int]] = None,
         box_office_markets: Sequence[Mapping[str, Any]] = (),
+        crypto_sub12h_expiry_markets: Sequence[Mapping[str, Any]] = (),
     ) -> None:
         """Evaluates all 36 Pure-R0 Shadow Tournament models (`R0_01`..`R0_36`) on live orderbooks."""
         if not books:
@@ -11380,6 +11646,7 @@ class BarbellShadowArena:
                 price_pool.append(_mc)
         for _mp in (
             list(crypto_barrier_markets)
+            + list(crypto_sub12h_expiry_markets)
             + list(crypto_ladder_markets)
             + list(crypto_markets)
             + list(altcoin_markets)
@@ -11400,7 +11667,7 @@ class BarbellShadowArena:
             nav_usd=self.nav_usd,
             headroom_fn=_r0_hr,
             extract_tokens_fn=extract_yes_no_tokens,
-            extract_date_fn=extract_question_date_ymd,
+            extract_date_fn=extract_question_deadline_ymd,
             spot_map=spot_map,
         )
         for _cands in r0_px_map.values():
@@ -12247,14 +12514,28 @@ class BarbellShadowArena:
                     fee_type=r["m"].get("feeType"),
                     nav_usd=self.nav_usd,
                     factor_headroom_usd=headroom,
+                    maker_only=self.enforce_repaired_maker_only,
                 )
                 if c_4a:
                     self._bump_track_diag("T4A", "passed")
                     tok = r["yes_token"] if c_4a["side"] == "YES" else r["no_token"]
                     bk = r["yes_book"] if c_4a["side"] == "YES" else r["no_book"]
-                    self._open_shadow_position(
-                        "T4A_CRYPTO_RANGE_VS_ABOVE_PARITY", f"4A_{r['market_id']}_{c_4a['side']}", c_4a, tok, bk.midpoint, now_ts
-                    )
+                    p_yf_4a = sf(c_4a.get("p_yes_fair"), -1.0)
+                    if 0.0 < p_yf_4a < 1.0:
+                        self._record_live_fair_prob(r["market_id"], p_yf_4a, now_ts, "T4A_CRYPTO_RANGE_VS_ABOVE_PARITY")
+                    if str(c_4a.get("execution_mode") or "") == "POST_ONLY_MAKER":
+                        self._post_maker_shadow_quote(
+                            "T4A_CRYPTO_RANGE_VS_ABOVE_PARITY",
+                            f"4A_MK_{r['market_id']}_{c_4a['side']}",
+                            c_4a,
+                            tok,
+                            now_ts,
+                            max_resting=15,
+                        )
+                    else:
+                        self._open_shadow_position(
+                            "T4A_CRYPTO_RANGE_VS_ABOVE_PARITY", f"4A_{r['market_id']}_{c_4a['side']}", c_4a, tok, bk.midpoint, now_ts
+                        )
                     self._emit_generic_barbell_live_signal(
                         "T4A_CRYPTO_RANGE_VS_ABOVE_PARITY",
                         sig_prefix="BB_T4A",
@@ -12264,6 +12545,7 @@ class BarbellShadowArena:
                         tok=tok,
                         category="crypto",
                         now_ts=now_ts,
+                        execution_mode=str(c_4a.get("execution_mode") or "TAKER"),
                     )
                 else:
                     self._bump_track_diag("T4A", "edge_or_spread")
@@ -13206,8 +13488,8 @@ class BarbellShadowArena:
         k_px = kalshi_snap.get("price") or []
         k_sp = kalshi_snap.get("sports") or []
 
-        # 1. Exact single-airport US Fahrenheit weather matches (exact + 1°F shifted blend)
-        if k_wx:
+        # 1. Exact single-airport US Fahrenheit weather matches (exact + 1°F shifted blend; paused in live prod per PCL-157 CLI-vs-METAR basis)
+        if k_wx and not self._is_subengine_paused("T4H_KALSHI_WEATHER_ORACLE"):
             wx_index: Dict[Tuple[str, str], List[Mapping[str, Any]]] = {}
             for kr in k_wx:
                 wx_index.setdefault((str(kr.get("station") or ""), str(kr.get("date_ymd") or "")), []).append(kr)
@@ -13337,13 +13619,27 @@ class BarbellShadowArena:
                         fee_type=m.get("feeType"),
                         nav_usd=self.nav_usd,
                         factor_headroom_usd=headroom,
+                        maker_only=self.enforce_repaired_maker_only,
                     )
                     if c_4h:
                         self._bump_track_diag("T4H", "passed_px")
                         tok = yt if c_4h["side"] == "YES" else nt
-                        self._open_shadow_position(
-                            "T4H_KALSHI_ORACLE_LAG", f"4H_{mid}_{c_4h['side']}", c_4h, tok, books[tok].midpoint, now_ts
-                        )
+                        p_yf_4h = sf(c_4h.get("p_yes_fair"), -1.0)
+                        if 0.0 < p_yf_4h < 1.0:
+                            self._record_live_fair_prob(mid, p_yf_4h, now_ts, "T4H_KALSHI_ORACLE_LAG")
+                        if str(c_4h.get("execution_mode") or "") == "POST_ONLY_MAKER":
+                            self._post_maker_shadow_quote(
+                                "T4H_KALSHI_ORACLE_LAG",
+                                f"4H_MK_{mid}_{c_4h['side']}",
+                                c_4h,
+                                tok,
+                                now_ts,
+                                max_resting=15,
+                            )
+                        else:
+                            self._open_shadow_position(
+                                "T4H_KALSHI_ORACLE_LAG", f"4H_{mid}_{c_4h['side']}", c_4h, tok, books[tok].midpoint, now_ts
+                            )
                         self._emit_generic_barbell_live_signal(
                             "T4H_KALSHI_ORACLE_LAG",
                             sig_prefix="BB_T4H",
@@ -13353,6 +13649,7 @@ class BarbellShadowArena:
                             tok=tok,
                             category="crypto",
                             now_ts=now_ts,
+                            execution_mode=str(c_4h.get("execution_mode") or "TAKER"),
                         )
                     else:
                         self._bump_track_diag("T4H", "px_edge_or_band")
@@ -13411,9 +13708,8 @@ class BarbellShadowArena:
                         for m in (ev.get("markets") or []):
                             if str(m.get("sportsMarketType") or "") not in ("", "moneyline"):
                                 continue
-                            # PCL-051: Verify Polymarket market gameStartTime aligns within ±18h of ESPN start_ts
-                            pm_gs_4h = parse_game_start_ts(m.get("gameStartTime"))
-                            if pm_gs_4h > 0.0 and gs_ts > 0.0 and abs(pm_gs_4h - gs_ts) > 18.0 * 3600.0:
+                            # PCL-051 / PCL-157: Verify Polymarket fixture date & gameStartTime align with ESPN start_ts
+                            if gs_ts > 0.0 and not _sports_fixture_date_matches_start_ts(str(m.get("question") or ""), m, ev, gs_ts):
                                 continue
                             mid = str(m.get("id") or "")
                             yt, nt = extract_yes_no_tokens(m)
@@ -13457,13 +13753,29 @@ class BarbellShadowArena:
                                 nav_usd=self.nav_usd,
                                 factor_headroom_usd=headroom,
                                 min_edge=0.035,
+                                maker_only=self.enforce_repaired_maker_only,
                             )
                             if c_4h:
                                 self._bump_track_diag("T4H", "passed_sports")
                                 tok = yt if c_4h["side"] == "YES" else nt
-                                self._open_shadow_position(
-                                    "T4H_KALSHI_ORACLE_LAG", f"4H_{mid}_{c_4h['side']}", c_4h, tok, books[tok].midpoint, now_ts
-                                )
+                                p_yf_4hs = sf(c_4h.get("p_yes_fair"), -1.0)
+                                if 0.0 < p_yf_4hs < 1.0:
+                                    self._record_live_fair_prob(mid, p_yf_4hs, now_ts, "T4H_KALSHI_ORACLE_LAG")
+                                if str(c_4h.get("execution_mode") or "") == "POST_ONLY_MAKER":
+                                    if gs_ts > 0.0:
+                                        c_4h["game_start_ts"] = round(gs_ts, 1)
+                                    self._post_maker_shadow_quote(
+                                        "T4H_KALSHI_ORACLE_LAG",
+                                        f"4H_MK_{mid}_{c_4h['side']}",
+                                        c_4h,
+                                        tok,
+                                        now_ts,
+                                        max_resting=15,
+                                    )
+                                else:
+                                    self._open_shadow_position(
+                                        "T4H_KALSHI_ORACLE_LAG", f"4H_{mid}_{c_4h['side']}", c_4h, tok, books[tok].midpoint, now_ts
+                                    )
                                 self._emit_generic_barbell_live_signal(
                                     "T4H_KALSHI_ORACLE_LAG",
                                     sig_prefix="BB_T4H",
@@ -13474,6 +13786,7 @@ class BarbellShadowArena:
                                     category="sports",
                                     now_ts=now_ts,
                                     game_start_ts=gs_ts,
+                                    execution_mode=str(c_4h.get("execution_mode") or "TAKER"),
                                 )
                             else:
                                 self._bump_track_diag("T4H", "sports_edge_or_band")
@@ -15003,11 +15316,18 @@ class BarbellShadowArena:
                                     c_5g_sh["horizon_gap_days"] = round(gap_d, 3)
                                     tok_a = yt_a if c_5g_sh["side"] == "YES" else nt_a
                                     self._bump_track_diag("T5G", "shadow_nearest_passed")
-                                    self._open_shadow_position(
-                                        "T5G_BARRIER_VS_EXPIRY_REFLECTION_RV",
-                                        f"5G_SH_{mid_a}_{c_5g_sh['side']}",
-                                        c_5g_sh, tok_a, books[tok_a].midpoint, now_ts,
-                                    )
+                                    if str(c_5g_sh.get("execution_mode") or "").upper() == "POST_ONLY_MAKER":
+                                        self._post_maker_shadow_quote(
+                                            "T5G_BARRIER_VS_EXPIRY_REFLECTION_RV",
+                                            f"5G_SH_Q_{mid_a}_{c_5g_sh['side']}",
+                                            c_5g_sh, tok_a, now_ts,
+                                        )
+                                    else:
+                                        self._open_shadow_position(
+                                            "T5G_BARRIER_VS_EXPIRY_REFLECTION_RV",
+                                            f"5G_SH_{mid_a}_{c_5g_sh['side']}",
+                                            c_5g_sh, tok_a, books[tok_a].midpoint, now_ts,
+                                        )
                                 else:
                                     self._bump_track_diag("T5G", "shadow_nearest_no_edge")
                 continue
@@ -15040,7 +15360,19 @@ class BarbellShadowArena:
             if c_5g:
                 self._bump_track_diag("T5G", "passed")
                 tok = yt if c_5g["side"] == "YES" else nt
-                self._open_shadow_position("T5G_BARRIER_VS_EXPIRY_REFLECTION_RV", f"5G_{mid}_{c_5g['side']}", c_5g, tok, books[tok].midpoint, now_ts)
+                if str(c_5g.get("execution_mode") or "").upper() == "POST_ONLY_MAKER":
+                    self._post_maker_shadow_quote(
+                        "T5G_BARRIER_VS_EXPIRY_REFLECTION_RV", f"5G_Q_{mid}_{c_5g['side']}", c_5g, tok, now_ts
+                    )
+                else:
+                    self._open_shadow_position(
+                        "T5G_BARRIER_VS_EXPIRY_REFLECTION_RV",
+                        f"5G_{mid}_{c_5g['side']}",
+                        c_5g,
+                        tok,
+                        books[tok].midpoint,
+                        now_ts,
+                    )
                 _p_ref_5g = sf(c_5g.get("p_refl_pm"), -1.0)
                 if 0.0 < _p_ref_5g < 1.0:
                     self._record_live_fair_prob(mid, _p_ref_5g, now_ts, "T5G_BARRIER_VS_EXPIRY_REFLECTION_RV")
@@ -15068,15 +15400,26 @@ class BarbellShadowArena:
                         direction=direction, is_expiry_digital=False, vol_safety_mult=1.0,
                     )
                     if _p_exp_bs_5g > 0.01:
-                        _raw_r_5g = _p_hit_mid_5g / _p_exp_bs_5g
+                        _sig_rt_5g = max(1e-6, _iv_eff_5g * math.sqrt(max(1e-5, _tte_bar_d / 365.0)))
+                        _z_5g = abs(math.log(float(strike) / float(spot))) / _sig_rt_5g
+                        _m_emp_5g = empirical_binance_1m_wick_multiplier(_z_5g, direction)
+                        _w_tte_5g = 1.0 if _tte_bar_d <= 2.0 else math.sqrt(2.0 / _tte_bar_d)
+                        _m_eff_5g = 1.0 + _w_tte_5g * (_m_emp_5g - 1.0)
+                        if _m_eff_5g >= 1.0:
+                            _p_hit_adj_5g = min(0.999, _p_hit_mid_5g * _m_eff_5g)
+                        else:
+                            _p_hit_adj_5g = _p_hit_mid_5g * (1.0 - 0.30 * (1.0 - _m_eff_5g))
+                        _raw_r_5g = _p_hit_adj_5g / _p_exp_bs_5g
                         if abs(_tte_bar_d - _tte_exp_d) <= 1e-6:
-                            _rr_5g = max(1.45, min(2.02, _raw_r_5g))
+                            _hi_same_5g = min(3.0, 2.02 * max(1.0, _m_eff_5g))
+                            _rr_5g = max(1.45, min(_hi_same_5g, _raw_r_5g))
                         else:
                             _lo_c5g = 1.10 if _tte_bar_d < _tte_exp_d else 1.45
-                            _hi_c5g = 2.02 if _tte_bar_d <= _tte_exp_d else min(4.0, 2.02 * ((_tte_bar_d / max(0.08, _tte_exp_d)) ** 0.75))
+                            _base_hi_5g = 2.02 if _tte_bar_d <= _tte_exp_d else min(4.0, 2.02 * ((_tte_bar_d / max(0.08, _tte_exp_d)) ** 0.75))
+                            _hi_c5g = min(4.0, _base_hi_5g * max(1.0, _m_eff_5g))
                             _rr_5g = max(_lo_c5g, min(_hi_c5g, _raw_r_5g))
                         _p_ref_else = max(_p_exp_dir + 0.015, min(0.96, _p_exp_dir * _rr_5g))
-                        if abs(_p_ref_else - _p_hit_mid_5g) <= 0.12:
+                        if abs(_p_ref_else - _p_hit_adj_5g) <= 0.12:
                             self._record_live_fair_prob(mid, _p_ref_else, now_ts, "T5G_BARRIER_VS_EXPIRY_REFLECTION_RV")
             c_5g_live = c_5g
             if c_5g_live is None and hr < (self.nav_usd * 0.05):
@@ -15747,6 +16090,7 @@ class BarbellShadowArena:
             c_6b = evaluate_t6b_touch_barrier_surface_and_term_rv(
                 asset=asset, direction=direction, rungs=rungs, spot=spot_v, iv_annual=iv_v,
                 nav_usd=self.nav_usd, factor_headroom_usd=hr, max_tte_days=32.0,
+                allow_taker=not self.enforce_repaired_maker_only,
             )
             if c_6b:
                 self._bump_track_diag("T6B", f"passed_{c_6b['execution_mode'][:5].lower()}")
@@ -18593,6 +18937,9 @@ class BarbellShadowArena:
             if not _open_fp_only_9k:
                 if _t9k_paused or not _has_books_9k or not (0.5 <= tte_d <= 14.0) or not _mid_in_band_9k:
                     continue
+            # PCL-157: Apply PCL-131 damped BL skew (`0.50 / 0.025`) to multi-venue smile consensus so steep
+            # put skew never inflates above-strike YES probabilities by +6c..+10c over true N(d2).
+            _w_9k, _cap_9k = self._get_t4c_bl_skew_params() if self._strategy_config_path is not None else (0.50, 0.025)
             venue_probs: Dict[str, float] = {}
             for vname, vsnap in (
                 ("DERIBIT", (deribit_snap or {}).get(asset)),
@@ -18609,15 +18956,15 @@ class BarbellShadowArena:
                     iv2, ds2, lo2, hi2, dk2 = lookup_deribit_iv_and_skew(vsnap, strike_hi, tte_d)
                     if iv1 is None or iv2 is None:
                         continue
-                    p1 = _bl_digital_above_from_smile(spot=vspot, strike=strike, tte_days=tte_d, iv_annual=iv1, d_sigma_dk=ds1, iv_lo=lo1, iv_hi=hi1, dk_usd=dk1)
-                    p2 = _bl_digital_above_from_smile(spot=vspot, strike=strike_hi, tte_days=tte_d, iv_annual=iv2, d_sigma_dk=ds2, iv_lo=lo2, iv_hi=hi2, dk_usd=dk2)
+                    p1 = _bl_digital_above_from_smile(spot=vspot, strike=strike, tte_days=tte_d, iv_annual=iv1, d_sigma_dk=ds1, iv_lo=lo1, iv_hi=hi1, dk_usd=dk1, bl_skew_weight=_w_9k, bl_skew_max_abs=_cap_9k)
+                    p2 = _bl_digital_above_from_smile(spot=vspot, strike=strike_hi, tte_days=tte_d, iv_annual=iv2, d_sigma_dk=ds2, iv_lo=lo2, iv_hi=hi2, dk_usd=dk2, bl_skew_weight=_w_9k, bl_skew_max_abs=_cap_9k)
                     if p1 is not None and p2 is not None:
                         venue_probs[vname] = max(0.005, min(0.995, p1 - p2))
                 else:
                     iv1, ds1, lo1, hi1, dk1 = lookup_deribit_iv_and_skew(vsnap, strike, tte_d)
                     if iv1 is None:
                         continue
-                    p_abv = _bl_digital_above_from_smile(spot=vspot, strike=strike, tte_days=tte_d, iv_annual=iv1, d_sigma_dk=ds1, iv_lo=lo1, iv_hi=hi1, dk_usd=dk1)
+                    p_abv = _bl_digital_above_from_smile(spot=vspot, strike=strike, tte_days=tte_d, iv_annual=iv1, d_sigma_dk=ds1, iv_lo=lo1, iv_hi=hi1, dk_usd=dk1, bl_skew_weight=_w_9k, bl_skew_max_abs=_cap_9k)
                     if p_abv is not None:
                         venue_probs[vname] = (1.0 - p_abv) if str(direction).upper() == "DOWN" else p_abv
             min_v = 2
@@ -19153,8 +19500,7 @@ class BarbellShadowArena:
 
                 is_spread_q = (smt in ("spreads", "handicap") or "spread" in ql or "handicap" in ql) and bool(_spread_re.search(q))
                 is_total_q = (
-                    o0_l == "over"
-                    and o1_l == "under"
+                    _is_over_under_outcomes((o0, o1))
                     and (bool(_total_re.search(q)) or (smt == "totals" and bool(re.search(r"(\d+\.5)\b", q))))
                 )
                 is_ml_q = (
@@ -19163,6 +19509,7 @@ class BarbellShadowArena:
                     and smt not in ("spreads", "totals", "handicap")
                     and o0_l not in ("yes", "no", "over", "under")
                     and o1_l not in ("yes", "no", "over", "under")
+                    and not _is_over_under_outcomes((o0, o1))
                     and not any(w in ql for w in ("spread", "handicap", "o/u", "over/under", "total "))
                 )
                 if not (is_ml_q or is_spread_q or is_total_q):
@@ -19172,6 +19519,9 @@ class BarbellShadowArena:
                 for sp_name in cand_sports:
                     allow_sn = sp_name in _indiv_sports
                     for r in by_sport[sp_name]:
+                        r_st_ts = sf(r.get("start_ts"), 0.0)
+                        if r_st_ts > 0.0 and not _sports_fixture_date_matches_start_ts(q, m, ev, r_st_ts):
+                            continue
                         rk = str(r.get("kind") or "")
                         rh = str(r.get("home") or "")
                         ra = str(r.get("away") or "")
@@ -19336,8 +19686,13 @@ class BarbellShadowArena:
             pm_a, pm_b = sides_ev
 
             matched_mu_id = ""
+            _ev_sample_m = next((mm for mm in (sp_ev.get("ml_markets") or sp_ev.get("submarkets") or ()) if isinstance(mm, Mapping)), None)
+            _ev_sample_q = str((_ev_sample_m or {}).get("question") or "")
             for mu_id, pin_h, pin_a, st_ts in mu_meta:
                 if st_ts <= now_ts + 180.0:
+                    continue
+                if not _sports_fixture_date_matches_start_ts(_ev_sample_q, _ev_sample_m, sp_ev, st_ts):
+                    self._bump_track_diag("T10B", "fixture_date_mismatch")
                     continue
                 if (
                     (self._w9_team_matches(pm_a, pin_h, sport="SOCCER") and self._w9_team_matches(pm_b, pin_a, sport="SOCCER"))
@@ -19391,6 +19746,9 @@ class BarbellShadowArena:
                     if not yb.bids or not yb.asks or not nb.bids or not nb.asks:
                         continue
                     q = str(m.get("question") or "")
+                    if not _sports_fixture_date_matches_start_ts(q, m, sp_ev, st_ts):
+                        self._bump_track_diag("T10B", "fixture_date_mismatch")
+                        continue
                     ql = q.lower()
                     git = str(m.get("groupItemTitle") or "").strip()
                     git_l = git.lower()
@@ -19467,6 +19825,9 @@ class BarbellShadowArena:
                 if not yb.bids or not yb.asks or not nb.bids or not nb.asks:
                     continue
                 q = str(m.get("question") or "")
+                if not _sports_fixture_date_matches_start_ts(q, m, sp_ev, st_ts):
+                    self._bump_track_diag("T10B", "fixture_date_mismatch")
+                    continue
                 ql = q.lower()
                 outs = [str(x).strip() for x in _parse_json_list_field(m.get("outcomes"))]
                 if len(outs) != 2:
@@ -19480,7 +19841,7 @@ class BarbellShadowArena:
                 on_s = 0.0
                 lpts_s = 0.0
                 lim_s = 0.0
-                if o0_l == "over" and o1_l == "under" and tot_rows:
+                if _is_over_under_outcomes((o0, o1)) and tot_rows:
                     tm = _total_re.search(q) or (re.search(r"(\d+\.5)\b", q) if smt == "totals" else None)
                     if tm:
                         pm_tot = sf(tm.group(1), 0.0)
@@ -20086,17 +20447,49 @@ class BarbellShadowArena:
             else:
                 self._bump_track_diag("T12C", rsn)
 
+    @staticmethod
+    def _stamp_closed_trade_clv_inplace(
+        rec: Dict[str, Any],
+        *,
+        fallback_exit_px: Optional[float] = None,
+    ) -> None:
+        """
+        PCL-109 / PCL-157: Stamps `clv_close_p_side` and `clv_bps` onto a closing shadow trade record
+        across BOTH `SETTLED_BINARY` and `EARLY_RECYCLE_*` / `TIME_RECYCLE_*` exits so early `$0.99`
+        maker winners are never censored (`clv_bps = None`) out of `POL-27` `avg_clv_bps`.
+        """
+        _ep_clv = sf(rec.get("entry_px"), -1.0)
+        if not (0.001 <= _ep_clv <= 0.999):
+            return
+        _clv_p = rec.get("clv_close_p_side")
+        _src = str(rec.get("clv_close_source") or "")
+        if _clv_p is None and fallback_exit_px is not None:
+            _fx = sf(fallback_exit_px, -1.0)
+            if 0.005 <= _fx <= 0.995:
+                _clv_p = _fx
+                _src = "EARLY_RECYCLE_BID"
+        if _clv_p is None:
+            return
+        _cb = compute_clv_bps(_ep_clv, sf(_clv_p, -1.0))
+        if _cb is not None:
+            rec["clv_close_p_side"] = round(sf(_clv_p), 5)
+            if _src:
+                rec["clv_close_source"] = _src
+            rec["clv_bps"] = _cb
+
     def _refresh_open_positions_clv(
         self,
         books: Mapping[str, L2BookSnapshot],
         now_ts: float,
     ) -> None:
         """
-        PCL-109 / PCL-116: Continuously refreshes pre-settlement sharp closing probability (`clv_close_p_side`)
+        PCL-109 / PCL-116 / PCL-157: Continuously refreshes pre-settlement sharp closing probability (`clv_close_p_side`)
         and live `clv_bps_live` on open binary shadow positions using the highest-priority fresh external oracle
         (`PINNACLE_BOOK > KALSHI_BOOK > DERIBIT_SMILE > CME_FED > YAHOO_VOL > ORNN_INDEX > BOOK_MID`),
-        FREEZING `clv_close_p_side` strictly before game kickoff (`game_start_ts - 60s`) or market expiry
-        (`end_ts - 900s`) so in-play / post-clinch terminal `$0.01`/`$0.99` collapses never corrupt `CLV`!
+        FREEZING `clv_close_p_side` strictly before game kickoff (`game_start_ts - 60s`) or, for non-sports
+        continuous binary options (`game_start_ts <= 0`), at an ex-ante forward markout horizon
+        (`min(end_ts - 900s, opened_ts + min(4h, 35% of initial TTE))`) so terminal `T - 15m` `$0.01`/`$0.99`
+        path realization never corrupts `CLV`!
         Also stamps one-time `+1h` pre-cutoff `markout_1h_bps` and runs the additive live-parity early-TP mirror.
         """
         _prio: Tuple[str, ...] = (
@@ -20117,16 +20510,22 @@ class BarbellShadowArena:
                 ep = sf(pos.get("entry_px"), -1.0)
                 if not mid or not (0.001 <= ep <= 0.999) or side not in ("YES", "NO"):
                     continue
-                # PCL-116: Hard pre-kickoff / pre-expiry CLV cutoff so closing line value measures true
-                # pre-event closing odds rather than post-kickoff in-play / resolved binary outcomes.
+                # PCL-116 / PCL-157: Hard pre-kickoff (sports) and forward-horizon pre-expiry (non-sports) CLV cutoffs.
                 gs_ts = sf(pos.get("game_start_ts"), 0.0)
                 end_ts = sf(pos.get("end_ts"), 0.0)
                 if gs_ts > 0.0 and float(now_ts) > (gs_ts - 60.0):
                     pos["clv_frozen"] = True
                     continue
-                if gs_ts <= 0.0 and end_ts > 0.0 and float(now_ts) > (end_ts - 900.0):
-                    pos["clv_frozen"] = True
-                    continue
+                if gs_ts <= 0.0 and end_ts > 0.0:
+                    op_ts_clv = sf(pos.get("opened_ts"), 0.0)
+                    if op_ts_clv > 0.0 and (end_ts - op_ts_clv) > 1800.0:
+                        fwd_span_s = min(4.0 * 3600.0, max(900.0, 0.35 * (end_ts - op_ts_clv)))
+                        clv_cut_ts = min(end_ts - 900.0, op_ts_clv + fwd_span_s)
+                    else:
+                        clv_cut_ts = end_ts - 900.0
+                    if float(now_ts) > clv_cut_ts:
+                        pos["clv_frozen"] = True
+                        continue
 
                 best_py: Optional[float] = None
                 best_src = ""
@@ -20381,6 +20780,7 @@ class BarbellShadowArena:
         iowa_cli_stats: Optional[Mapping[str, Mapping[str, Any]]] = None,
         wave9_gamma_events: Sequence[Mapping[str, Any]] = (),
         r0_trades_by_condition: Optional[Mapping[str, Sequence[Mapping[str, Any]]]] = None,
+        crypto_sub12h_expiry_markets: Sequence[Mapping[str, Any]] = (),
     ) -> Dict[str, Any]:
         """Pure cycle processor (separated from network I/O so unit tests run 100% deterministically)."""
         meta_by_mid: Dict[str, Mapping[str, Any]] = {}
@@ -20389,6 +20789,7 @@ class BarbellShadowArena:
             + list(disputed_markets)
             + list(crypto_markets)
             + list(crypto_barrier_markets)
+            + list(crypto_sub12h_expiry_markets)
             + list(weather_markets)
             + list(global_weather_markets)
             + list(equity_markets)
@@ -20663,10 +21064,11 @@ class BarbellShadowArena:
                         continue
                     if not is_spread_or_total and any(w in ql for w in ("o/u", "over/under", "spread")):
                         continue
-                    # PCL-051: Guard against back-to-back / home-and-home rematch collision between ESPN & Polymarket
+                    # PCL-051 / PCL-157: Guard against back-to-back / cross-month rematch collision between ESPN & Polymarket
+                    # even when Gamma omits `gameStartTime` (e.g., `"Will Athletic Club win on 2026-10-10?"`).
                     _espn_gs_ts = sf(g.get("start_ts"), 0.0)
-                    _pm_gs_ts = parse_game_start_ts(m.get("gameStartTime"))
-                    if _espn_gs_ts > 0.0 and _pm_gs_ts > 0.0 and abs(_pm_gs_ts - _espn_gs_ts) > 18.0 * 3600.0:
+                    if _espn_gs_ts > 0.0 and not _sports_fixture_date_matches_start_ts(q, m, ev, _espn_gs_ts):
+                        self._bump_track_diag("T2B", "fixture_date_mismatch")
                         continue
                     yt, nt = extract_yes_no_tokens(m)
                     if not yt or not nt or yt not in books or nt not in books:
@@ -20893,6 +21295,7 @@ class BarbellShadowArena:
                             fee_type=m.get("feeType"),
                             nav_usd=self.nav_usd,
                             factor_headroom_usd=headroom,
+                            allow_taker=not self.enforce_repaired_maker_only,
                         )
                         # PCL-052: Decouple live T2B signal emission from shadow virtual factor cap & one-shot lock
                         c_2b_live = c_2b
@@ -20911,6 +21314,7 @@ class BarbellShadowArena:
                                 fee_type=m.get("feeType"),
                                 nav_usd=self.nav_usd,
                                 factor_headroom_usd=None,
+                                allow_taker=not self.enforce_repaired_maker_only,
                             )
                         # PCL-052: Hard-gate PREGAME_HOLD_TAKER against reverse-sharp adverse selection
                         if c_2b is not None:
@@ -21492,9 +21896,20 @@ class BarbellShadowArena:
                 now_ts=now_ts,
             )
 
+        _hit_bar_mkts: List[Mapping[str, Any]] = []
+        for hev in hit_barrier_events:
+            _heid = str(hev.get("id") or "")
+            _htitle = str(hev.get("title") or "")
+            for hm in (hev.get("markets") or []):
+                if isinstance(hm, Mapping):
+                    hm_c = dict(hm)
+                    hm_c.setdefault("_event_id", _heid)
+                    hm_c.setdefault("_event_title", _htitle)
+                    _hit_bar_mkts.append(hm_c)
+
         if deribit_snap:
             self._eval_t5g_barrier_reflection(
-                crypto_markets=list(crypto_barrier_markets) + list(crypto_ladder_markets) + list(crypto_markets) + list(altcoin_markets) + top_ev_mkts,
+                crypto_markets=_hit_bar_mkts + list(crypto_barrier_markets) + list(crypto_sub12h_expiry_markets) + list(crypto_ladder_markets) + list(crypto_markets) + list(altcoin_markets) + top_ev_mkts,
                 deribit_snap=deribit_snap,
                 books=books,
                 now_ts=now_ts,
@@ -21542,16 +21957,6 @@ class BarbellShadowArena:
         if soccer_paired_events:
             self._eval_t6a_soccer_trees(soccer_paired_events=soccer_paired_events, books=books, now_ts=now_ts)
 
-        _hit_bar_mkts: List[Mapping[str, Any]] = []
-        for hev in hit_barrier_events:
-            _heid = str(hev.get("id") or "")
-            _htitle = str(hev.get("title") or "")
-            for hm in (hev.get("markets") or []):
-                if isinstance(hm, Mapping):
-                    hm_c = dict(hm)
-                    hm_c.setdefault("_event_id", _heid)
-                    hm_c.setdefault("_event_title", _htitle)
-                    _hit_bar_mkts.append(hm_c)
         self._eval_t6b_barrier_surfaces(
             barrier_markets=_hit_bar_mkts + list(crypto_barrier_markets) + list(crypto_ladder_markets) + list(crypto_markets) + list(altcoin_markets) + list(equity_ladder_markets) + list(equity_markets) + top_ev_mkts,
             deribit_snap=deribit_snap,
@@ -21789,6 +22194,7 @@ class BarbellShadowArena:
             box_office_snap=box_office_snap or {},
             steam_counts=steam_counts or {},
             box_office_markets=_bo_ev_mkts,
+            crypto_sub12h_expiry_markets=crypto_sub12h_expiry_markets,
         )
 
         if self._cycle_track_diag:
@@ -22328,6 +22734,21 @@ class BarbellShadowArena:
                     if _rt not in _live_tok_set:
                         toks_uniq.append(_rt)
                         _live_tok_set.add(_rt)
+            # PCL-159: Guarantee sub-12h same-day expiry anchor tokens (`<= 40` tokens) are hydrated
+            # for promoted live `T5G` even when `_fast_toks[:600]` is saturated (`0` live displacement).
+            if "T5G_BARRIER_VS_EXPIRY_REFLECTION_RV" in prom_tracks:
+                _t5g_sub12_mkts = list(ctx.get("crypto_t5g_sub12h_exp_mkts") or ())[:20]
+                if _t5g_sub12_mkts:
+                    _live_tok_set_5g = set(toks_uniq)
+                    _added_5g = 0
+                    for _sm5g in _t5g_sub12_mkts:
+                        if not isinstance(_sm5g, Mapping):
+                            continue
+                        for _tk5g in extract_yes_no_tokens(_sm5g):
+                            if _tk5g and _tk5g not in _live_tok_set_5g and _added_5g < 40:
+                                toks_uniq.append(_tk5g)
+                                _live_tok_set_5g.add(_tk5g)
+                                _added_5g += 1
             # PCL-135 Move A: Append up to 16 resting-quote leg tokens for shadow `T13A` strictly AFTER
             # the 650 promoted live token slice (0 added when T13A has no resting quotes; 0 live displacement).
             _t13a_rqs = ((self.state.get("tracks") or {}).get("T13A_DELTA_NEUTRAL_RANGE_VS_STRIKE_GAMMA_PAIR") or {}).get("resting_quotes") or {}
@@ -22491,8 +22912,9 @@ class BarbellShadowArena:
                 for e_ev in _esp_fast:
                     self._eval_t4g_esports_bo3_event(e_ev, books=fast_books, now_ts=eval_ts)
             if "T5G_BARRIER_VS_EXPIRY_REFLECTION_RV" in prom_tracks and der_snap:
+                _t5g_sub12_fast = list(ctx.get("crypto_t5g_sub12h_exp_mkts") or ())
                 self._eval_t5g_barrier_reflection(
-                    crypto_markets=list(_cbar_fast) + list(_crp_fast),
+                    crypto_markets=list(_cbar_fast) + _t5g_sub12_fast + list(_crp_fast),
                     deribit_snap=der_snap, books=fast_books, now_ts=eval_ts,
                     allow_shadow_fallback=False,
                 )
@@ -22715,6 +23137,7 @@ class BarbellShadowArena:
                     _cl_ft["outcome"] = 1.0 if _pnl_ft > 0.0 else 0.0
                     _cl_ft["realized_pnl_usd"] = _pnl_ft
                     _cl_ft["realized_pnl_15x_usd"] = _pnl15_ft
+                    self._stamp_closed_trade_clv_inplace(_cl_ft, fallback_exit_px=_ex_ft)
                     _tr_ftm["closed_trades"].append(_cl_ft)
                     del _tr_ftm["open_positions"][_pk_ft]
                     self._record_event({"event": "EARLY_RECYCLE", "ts": round(eval_ts, 2), **_cl_ft})
@@ -23323,20 +23746,20 @@ class BarbellShadowArena:
                     self._kalshi_wave7_cache = (now_ts - 90.0, self._kalshi_wave7_cache[1])
             except Exception:
                 self._kalshi_wave7_cache = (now_ts - 90.0, self._kalshi_wave7_cache[1])
-        # PCL-095 Wave-8 bounded read-only public feeds (`$0/mo`, swapless RAM-safe; PCL-134 gated when T9K paused)
+        # PCL-095 Wave-8 bounded read-only public feeds (`$0/mo`, swapless RAM-safe; PCL-157 5m polite cadence)
         if self._needs_mv_crypto_options_feed():
-            if now_ts - self._mv_opt_cache[0] >= 180.0:
+            if now_ts - self._mv_opt_cache[0] >= 300.0:
                 self._check_coop_stop(should_stop)
                 try:
                     _mv_new = fetch_multi_venue_crypto_options_snapshot(now_ts, prev_snap=self._mv_opt_cache[1])
                     if _mv_new.get("OKX") or _mv_new.get("BYBIT"):
                         self._mv_opt_cache = (now_ts, _mv_new)
                     else:
-                        self._mv_opt_cache = (now_ts - 90.0, self._mv_opt_cache[1])
+                        self._mv_opt_cache = (now_ts - 150.0, self._mv_opt_cache[1])
                 except BarbellStopRequested:
                     raise
                 except Exception:
-                    self._mv_opt_cache = (now_ts - 90.0, self._mv_opt_cache[1])
+                    self._mv_opt_cache = (now_ts - 150.0, self._mv_opt_cache[1])
         if now_ts - self._yahoo_vol_idx_cache[0] >= 180.0:
             self._check_coop_stop(should_stop)
             try:
@@ -23399,18 +23822,18 @@ class BarbellShadowArena:
                 raise
             except Exception:
                 self._pinnacle_cache = (now_ts - 90.0, self._pinnacle_cache[1])
-        if (not self._is_track_paused("T10B_PINNACLE_SOCCER_3WAY_AND_TOTAL_MAKER")) and (now_ts - self._pinnacle_soccer_cache[0] >= 180.0):
+        if (not self._is_track_paused("T10B_PINNACLE_SOCCER_3WAY_AND_TOTAL_MAKER")) and (now_ts - self._pinnacle_soccer_cache[0] >= 300.0):
             self._check_coop_stop(should_stop)
             try:
                 _psoc_new = fetch_pinnacle_soccer_primary_snapshot(now_ts, prev_snap=self._pinnacle_soccer_cache[1])
                 if _psoc_new:
                     self._pinnacle_soccer_cache = (now_ts, _psoc_new)
                 else:
-                    self._pinnacle_soccer_cache = (now_ts - 90.0, self._pinnacle_soccer_cache[1])
+                    self._pinnacle_soccer_cache = (now_ts - 150.0, self._pinnacle_soccer_cache[1])
             except BarbellStopRequested:
                 raise
             except Exception:
-                self._pinnacle_soccer_cache = (now_ts - 90.0, self._pinnacle_soccer_cache[1])
+                self._pinnacle_soccer_cache = (now_ts - 150.0, self._pinnacle_soccer_cache[1])
         if (not self._is_track_paused("T10C_KALSHI_LONGTAIL_LOWFEE_ORACLE")) and (now_ts - self._kalshi_wave9_cache[0] >= 300.0):
             self._check_coop_stop(should_stop)
             try:
@@ -23606,6 +24029,7 @@ class BarbellShadowArena:
         equity_markets: List[Dict[str, Any]] = []
         altcoin_markets: List[Dict[str, Any]] = []
         crypto_ladder_markets: List[Dict[str, Any]] = []
+        crypto_sub12h_expiry_markets: List[Dict[str, Any]] = []
         equity_ladder_markets: List[Dict[str, Any]] = []
         metar_weather_markets: List[Dict[str, Any]] = []
         flb_events: List[Dict[str, Any]] = []
@@ -23663,11 +24087,13 @@ class BarbellShadowArena:
                         crypto_markets = select_crypto_iv_candidate_markets(raw_evs, now_ts)
                         _merge_slim_mkts(altcoin_markets, select_altcoin_iv_candidate_markets(raw_evs, now_ts), 60)
                         _merge_slim_mkts(crypto_ladder_markets, select_crypto_belly_and_ladder_markets(raw_evs, now_ts), 90)
-                        _merge_slim_mkts(crypto_barrier_markets, select_crypto_midrange_barrier_markets(raw_evs, now_ts), 60)
+                        _merge_slim_mkts(crypto_sub12h_expiry_markets, select_crypto_sub12h_same_day_expiry_markets(raw_evs, now_ts), 36)
+                        _merge_slim_mkts(crypto_barrier_markets, select_crypto_midrange_barrier_markets(raw_evs, now_ts), 120)
                     elif role == "crypto_p2":
                         _merge_slim_mkts(altcoin_markets, select_altcoin_iv_candidate_markets(raw_evs, now_ts), 60)
                         _merge_slim_mkts(crypto_ladder_markets, select_crypto_belly_and_ladder_markets(raw_evs, now_ts), 90)
-                        _merge_slim_mkts(crypto_barrier_markets, select_crypto_midrange_barrier_markets(raw_evs, now_ts), 60)
+                        _merge_slim_mkts(crypto_sub12h_expiry_markets, select_crypto_sub12h_same_day_expiry_markets(raw_evs, now_ts), 36)
+                        _merge_slim_mkts(crypto_barrier_markets, select_crypto_midrange_barrier_markets(raw_evs, now_ts), 120)
                     elif role == "weather":
                         _t11g_live_wx = not self._is_track_paused("T11G_WEATHER_CLI_VS_METAR_BASIS_ARBITRAGE")
                         weather_markets = select_us_weather_candidate_markets(
@@ -23687,6 +24113,13 @@ class BarbellShadowArena:
                 gc.collect(0)
             except Exception:
                 continue
+        if self._hit_barrier_ev_cache[1]:
+            _merge_slim_mkts(
+                crypto_barrier_markets,
+                select_crypto_midrange_barrier_markets(self._hit_barrier_ev_cache[1], now_ts),
+                120,
+            )
+        prioritize_and_cap_crypto_barrier_markets(crypto_barrier_markets, now_ts, cap=60)
         # PCL-069 / PCL-144 (`T4I`): Query standalone binary (`neg_risk=false`) closing markets (`15m..12h`) with pagination
         # so non-sports/weather/crypto `<4h` closing contracts aren't truncated by NegRisk sports/crypto or multi-day 65h traps!
         try:
@@ -23833,7 +24266,7 @@ class BarbellShadowArena:
         weather_toks: List[str] = []
         _us_wx_active = not (
             self._is_track_paused("T3A_HRRR_WEATHER_NO")
-            and self._is_track_paused("T4H_KALSHI_ORACLE_LAG")
+            and (self._is_track_paused("T4H_KALSHI_ORACLE_LAG") or self._is_subengine_paused("T4H_KALSHI_WEATHER_ORACLE"))
             and self._is_track_paused("T11G_WEATHER_CLI_VS_METAR_BASIS_ARBITRAGE")
             and self._is_subengine_paused("KALSHI_WEATHER_0FEE_MAKER")
             and self._is_subengine_paused("KALSHI_WEATHER_ORACLE_MAKER")
@@ -23913,6 +24346,11 @@ class BarbellShadowArena:
             yt, nt = extract_yes_no_tokens(m)
             if yt and nt:
                 crypto_lad_toks.extend([yt, nt])
+        crypto_sub12h_toks: List[str] = []
+        for m in crypto_sub12h_expiry_markets:
+            yt, nt = extract_yes_no_tokens(m)
+            if yt and nt:
+                crypto_sub12h_toks.extend([yt, nt])
         eq_lad_toks: List[str] = []
         for m in equity_ladder_markets:
             yt, nt = extract_yes_no_tokens(m)
@@ -24238,6 +24676,7 @@ class BarbellShadowArena:
             + alt_tree_toks[:230]
             + soccer_tree_toks[:400]
             + hit_bar_toks[:160]
+            + crypto_sub12h_toks[:72]
             + (t7d_toks[:160] if _t7d_feed_active else [])
             + t7e_toks[:160]
             + partition_toks[:240]
@@ -24455,6 +24894,7 @@ class BarbellShadowArena:
             iowa_cli_stats=self._iowa_cli_cache[1],
             wave9_gamma_events=wave9_gamma_events,
             r0_trades_by_condition=_r0_cyc_trades,
+            crypto_sub12h_expiry_markets=crypto_sub12h_expiry_markets,
         )
         # PCL-095 / PCL-099: Save compact slim-market context for sub-10s `run_live_fast_refresh()` between full cycles,
         # pinning any active live-harvester open position ahead of pool slices & token caps so `fair_probs` stays <= 50s!
@@ -24580,7 +25020,7 @@ class BarbellShadowArena:
             + eq_lad_toks[:36] + eq_toks[:44] + metar_wx_toks[:80]
             + _fast_esports_toks + sports_toks[:40] + prop_toks[:36]
             + macro_toks[:36] + tennis_toks[:32] + ufc_toks[:24]
-            + _t9_tail_toks
+            + _t9_tail_toks + crypto_sub12h_toks[:40]
         ))[:600]
         self._last_live_refresh_ctx = {
             "saved_ts": eval_ts,
@@ -24590,6 +25030,7 @@ class BarbellShadowArena:
             "extra_crypto_mkts": _extra_crypto_mkts,
             "crypto_barrier_markets": _fast_cbar,
             "extra_crypto_bar_mkts": _extra_cbar_mkts,
+            "crypto_t5g_sub12h_exp_mkts": list(crypto_sub12h_expiry_markets[:20]),
             "equity_pool": _fast_eq,
             "extra_equity_mkts": _extra_eq_mkts,
             "t9k_extra_mkts": _t9k_extra_mkts,
@@ -24709,6 +25150,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         max_t5b_macro_tte_days=14.5,
         min_t5b_sports_maker_edge_bps=0.0 if args.enable_all_tracks else 250.0,
         fail_closed_missing_macro_tte=not args.enable_all_tracks,
+        enforce_repaired_maker_only=not args.enable_all_tracks,
     )
     ran = 0
     full_iv = max(float(args.interval_sec), float(args.full_cycle_interval_sec))

@@ -577,6 +577,11 @@ DEPLOY_MANIFEST: Tuple[str, ...] = (
     "tests/test_pcl152_single_leg_post_clinch_only_lockdown.py",
     "tests/test_pcl153_v11_dual_bucket_positive_clv_policy_overhaul.py",
     "tests/test_pcl154_fast_safeguard_holding_resync_and_clear.py",
+    "tests/test_colab_glassbox_upgrades_abc.py",
+    "tests/test_pcl157_hwm_spike_guard_and_nav_crypto_delta_cap.py",
+    "tests/test_pcl158_shadow_model_repairs_and_retrial.py",
+    "tests/test_pcl159_t5g_and_r0_barrier_deadline_and_sub12h_plumbing.py",
+    "tests/test_pcl160_t2c_t5g_maker_parity.py",
 )
 
 # v13.0 Tier-0 local Windows/dev deployed-model comprehensive QA gate (62+ suites).
@@ -722,6 +727,11 @@ LOCAL_DEPLOYED_MODELS_QA_GATE: Tuple[str, ...] = (
     "tests/test_pcl152_single_leg_post_clinch_only_lockdown.py",
     "tests/test_pcl153_v11_dual_bucket_positive_clv_policy_overhaul.py",
     "tests/test_pcl154_fast_safeguard_holding_resync_and_clear.py",
+    "tests/test_colab_glassbox_upgrades_abc.py",
+    "tests/test_pcl157_hwm_spike_guard_and_nav_crypto_delta_cap.py",
+    "tests/test_pcl158_shadow_model_repairs_and_retrial.py",
+    "tests/test_pcl159_t5g_and_r0_barrier_deadline_and_sub12h_plumbing.py",
+    "tests/test_pcl160_t2c_t5g_maker_parity.py",
 )
 
 REMOTE_PYTEST_GATE: Tuple[str, ...] = tuple(

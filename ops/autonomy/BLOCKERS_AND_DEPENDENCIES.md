@@ -1,6 +1,6 @@
 # DOMINUS — Factual Blockers, Dependencies & Authorization Gates (`BLOCKERS_AND_DEPENDENCIES.md`)
 
-**Last Verified UTC:** `2026-12-13T02:33:35.086378+00:00`
+**Last Verified UTC:** `2026-12-13T08:38:43.441385+00:00`
 
 ---
 
