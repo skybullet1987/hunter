@@ -89,20 +89,20 @@ def _bk(tid: str, bid: float, ask: float, sz: float = 300.0, ts: float = 1_800_0
 
 class TestPCL134ShadowPruningCpuAndWave10R0Dn(unittest.TestCase):
     def test_01_lockstep_registries_pruning_dsr_honesty_and_shadow_isolation(self) -> None:
-        self.assertEqual(len(TRACK_IDS), 102)
-        self.assertEqual(len(set(TRACK_IDS)), 102)
+        self.assertEqual(len(TRACK_IDS), 103)
+        self.assertEqual(len(set(TRACK_IDS)), 103)
         self.assertEqual(len(R0_TOURNAMENT_TRACK_IDS), 44)
         self.assertEqual(len(R0_TRACK_TO_LIVE_SLEEVE), 44)
         self.assertEqual(len(R0_TOURNAMENT_LIVE_SLEEVES), 44)
         self.assertEqual(len(BARBELL_TRACK_TO_LIVE_SLEEVE), 98)
         self.assertEqual(len(BARBELL_LIVE_ELIGIBLE_SPECS), 98)
-        self.assertEqual(len(ebg.TRACK_SPECS), 102)
+        self.assertEqual(len(ebg.TRACK_SPECS), 103)
 
         for idx, r_tid in enumerate(R0_TOURNAMENT_TRACK_IDS, start=1):
             self.assertTrue(r_tid.startswith(f"R0_{idx:02d}_"), f"Non-contiguous R0 track at {idx}: {r_tid}")
 
         self.assertEqual(bsa.PAUSED_PCL134_SHADOW_TRACKS, EXPECTED_PRUNED_6)
-        self.assertEqual(len(bsa.PAUSED_LIVE_SHADOW_TRACKS), 53)
+        self.assertEqual(len(bsa.PAUSED_LIVE_SHADOW_TRACKS), 54)
         self.assertEqual(len(TRACK_IDS) - len(bsa.PAUSED_LIVE_SHADOW_TRACKS), 49)
 
         ebg_src = (REPO_ROOT / "scripts" / "evaluate_barbell_graduation.py").read_text(encoding="utf-8")

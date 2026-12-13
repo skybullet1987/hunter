@@ -1,79 +1,91 @@
-# Dominus Daily Tournament Master & Model Fleet Report
+# DOMINUS Daily Tournament Master & Model Fleet Architect Report
 
-**Date:** `2026-12-12 UTC` | **Commit Baseline:** `d65fcb9` (`PCL-149`) -> **`PCL-150` (`R0_35` & `R0_33` Parser Unblocks, Shadow `R0` Unwind Parity, & 2-vCPU Pruning)**  
-**Production Host:** `kraken-finland` (`europe-north1-b`, 2 vCPU / `3,907 MiB` RAM, **`MemorySwapMax=0B`**)  
-**Overlay State (`data/polymarket/auto_grad_config_overlay.json`):** `manual_graduation_only=true`, `domain_a_frozen=true`, `allow_r0_tournament_auto_canary=true` (`2.5%`), `allow_barbell_auto_canary=true` (`3.0%`); `auto_graduation_state.json`: `domain_b=DEAD_RETIRE_PERMANENT`, `domain_a=FROZEN_BY_POLICY`, `barbell_ready_tracks=[]`.
-
----
-
-## 1. Real-Money Live State vs. Virtual Shadow Benchmarks (Strict Accounting Separation)
-
-> Real on-chain cash (`is_real_money=True`) is strictly separated from unrealized mark-to-bid marks and `$1,000.00` virtual shadow arena simulations (`is_real_money=False`).
-
-- **Real-Money Wallet & Forensic State (`is_real_money=True`, `audit_losing_trades.py --check` @ `16:13 UTC`):**
-  - **Health Verdict:** **`ALL_GOOD`** (`healthy=True`, `risk_halt=False`, `service_status=active`, all 4 core daemons `active`: `live-harvester`, `recorder`, `alpha124-shadow`, `barbell-shadow-arena`; SHM ages `BTC=0.15s`, `ETH=0.13s`, `SOL=0.48s`, `XRP=0.10s`, `HYPE=0.08s`).
-  - **Liquid `pUSD` Cash (`live_bankroll_usd`):** **`$106.304784`** (`~$106.30` reported).
-  - **Reconciled Book Equity (`total_account_equity_usd`):** **`$122.05`** (`$15.75` open cost basis across `5` open positions).
-  - **Open Mark-to-Bid Valuation (`open_mark_to_bid_usd`):** **`$13.05`** (`open_unrealized_pnl_bid_usd = -$2.70`; `open_near_zero_mtm_count = 1`: `GTRN_7748992_1797082602` `T8D` `4.4118sh NO @ $0.32`, `best_bid=$0.00`, `-$1.4118`).
-  - **Open Positions Detail (`5` total):**
-    - `T8D_TENNIS_HANDICAP_BO5_AND_POSTSET1_TREE_RV` (`3`): `7757269` (`8.5714sh NO @ 0.65`, `bid=0.64`), `7757268` (`8.0sh NO @ 0.48`, `bid=0.46`), `7748992` (`4.4118sh NO @ 0.32`, `bid=0.00`).
-    - `R0_40_CROSS_MARKET_IMPLICATION_MAKER_BOX` (`2`): `7393476` (`5.0sh NO @ 0.445`, `bid=0.49`), `7404247` (`5.0sh YES @ 0.54`, `bid=0.50`).
-  - **Closed Trades & Forensic Counters:** `500` closed live rows (`uninspected_losses_count=0`, `live_riskless_anomalies_count=0`, `bus_and_runtime_alerts_count=0`; `profits_skipped=651`, `expected_losses_ok=20`, `bugs_fixed_and_redeployed=42`, `total_redeployments=77`, `param_wfo_queued=1`).
-- **Virtual Shadow Arena (`is_real_money=False`, `$1,000.00` virtual NAV, `evaluate_barbell_graduation.py --remote kraken-finland` @ `16:13:23 UTC`):**
-  - **Snapshot:** State updated `2026-12-12 16:07:49 UTC` (`323.63h` / Day `13.48` elapsed, `6,810` cycles, `RSS=165.1 MiB`, `dsr_n_trials=102`), Decision = **`HOLD_SHADOW_ALL`** (`0` unpromoted live-wired tracks pass graduation gates: `PF >= 1.35`, `1.5x` slippage stress, cluster bootstrap 95% CI `> 0`, `LBO > 0`, minimum `N`).
+**Date / Audit Time:** `2026-12-13 16:20 UTC`  
+**Host:** `kraken-finland` (`europe-north1-b`, `2` vCPU, `3,907 MiB` RAM, **`0 B` swap used / `Swap: 4095 0`**)  
+**Charter / Operating Mode:** DOMINUS `v11.0` Dual-Bucket Positive-CLV Hybrid (`PCL-153`..`PCL-163`, `directional.riskless_only_mode=true`, `HYPER_GROWTH`, `1.0x` spot collateralized)
 
 ---
 
-## 2. Live-vs-Shadow Calibration Drift & WFO Flags (`0` Auto-Tweaked Numeric Parameters)
+## 1. Real-Money Ledger vs. Unrealized Marks vs. Virtual Shadow Benchmarks
 
-| Track | Live Config Status & Override | Realized Live (`Rows / Parents`, `W/L`, `Net PnL`, `Notional`, `Signal-Matched Slip`) | Rolling `L10` / Post-Reset | `1.5x`-Stressed Shadow (`Clusters`, `W/L`, `1x`, `1.5x`, `PF`, `BSS`) | Drift Assessment / Action |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| `T4C_MIDRANGE_DERIBIT_IV_SKEW` | **LIVE** (`12%` ov; auto-paused `losses=2`) | `78` / `49`p, `59W/18L/1Z`, **`-$0.7565`** (`$335.91` not., `$0.4411` fee) | `L10`p `5W/5L (-$1.3004)`; post-reset `8W/2L (+$2.2449)` | `18/20` cl (`35` tr, `23/12`, `66%`), `+$531.30` `1x` / **`+$479.65`** `1.5x`, `PF 5.01`, `BSS +0.093` | Post-`PCL-133` profitable (`+$2.24` / `80%`), whole-lifetime `L10` negative (`-$1.30`); **FLAG WFO / clip-weight review (`0` auto-tweaks)** |
-| `T5B_KALSHI_MACRO_AND_MAKER_ORACLE` | **DEMOTED** (`PCL-119`) & **PRUNED** (`PCL-130`) | `113` / `76`p, `89W/24L`, **`-$17.5353`** (`$396.41` not.): Esports `92` (`-$0.1311`) + `0FEE_MK` `2` (`+$1.3800`), Sp/Pr `9` (`+$5.0686`), Wx `10` (`-$23.8528`) | `L10`p `-$10.8829` (`5W/5L -$13.41` rows) | `44/20` cl (`51` tr, `18/33`, `35%`), `-$300.86` `1x` / **`-$303.54`** `1.5x`, `PF 0.29`, `FAIL_DRAWDOWN` | Keep pruned / demoted; weather sub-engine drove `-$23.85` live bleed |
-| `T8D_TENNIS_HANDICAP_BO5_AND_POSTSET1_TREE_RV` | **LIVE** (`5%` ov; auto-paused `losses=2`; `3` open) | `7` / `7`p, `3W/3L/1Z`, **`-$4.3845`** (`$25.06` not.; `158` cancels; `6` sig-matched avg `-366.7 bps` maker slip; `7698810` `$0.00` 50-50 retirement) | `N=7 < 10` (`-$4.3845` + `-$1.41` open zero-bid) | `9/20` cl (`4/5`, `44%`), `-$20.51` `1x` / **`-$22.47`** `1.5x`, `PF 0.83`, `BSS -0.044`, **CLV `-631.8 bps (N=5)`** | **PRUNED IN SHADOW (`PCL-150`, `fair_prob_only=True` for open trades) + FLAGGED LIVE DEMOTION / WFO** — i.i.d. set assumption leaks `-631.8 bps` vs Pinnacle |
-| `T4B_STRIKE_LADDER_CONVEXITY_RV` | **LIVE** (`3%` ov, `maker_only`) | `11` / `9`p, `5W/6L`, **`-$12.5589`** (`$47.09` not., `18` cancels) | Post-`PCL-138` `5` rows `3W/2L (-$0.2761)` | `14/20` cl (`11/3`, `79%`), `+$572.33` `1x` / **`+$531.72`** `1.5x`, `PF 11.05`, `BSS +0.135` | Legacy losses pre-`PCL-138`; monitor post-`PCL-138` maker fills |
-| `T2C_DERIBIT_IV_AND_MACRO_LADDERS` | **LIVE** (`9%` ov) | `4` / `4`p, `3W/1L`, **`+$1.2121`** (`$23.39` not.) | `N=4 < 10` | `14/20` cl (`16/0`, `100%`), `+$83.44` `1x` / **`+$81.06`** `1.5x`, `PF >=99.0`, `BSS +0.262` | Collect `N >= 10` live settlements |
-| `T3E` / `T5G` / `T5J` | **LIVE** (`7.5%` / `6%` / `7.5%` ov) | `T3E` `2/2 +$0.5113`; `T5G` `2/2 +$1.2175`; `T5J` `3/3 +$2.3150` (`+100 bps` slip `n=1`) | `N <= 3 < 10` | `T3E` `3/0 +$13.72 1.5x`; `T5G` `3/1 +$45.55 1.5x`; `T5J` `3/4 +$9.69 1.5x` | Collect `N >= 10` live settlements |
-| `R0_39` / `R0_40` / Legacy Quarantined | `R0_39` `35%`; `R0_40` `15%`; `T2E`/`T4G`/`T9J`/`T5H`/`T2B`/`B2` paused | `R0_39` `4` (`2W/2L -$1.2498`, `102` cancels); `R0_40` `2` open (`-300 bps` slip); `T2E` `6` (`-$10.0118`); `T4G` `35` (`-$12.3754`); `T9J` `3` (`-$6.2500`); `T5H` `4` (`-$0.7764`); `B2` `27` (`-$15.0800`) | Pre-`PCL-149` / paused | **`T2E` PRUNED (`PCL-150`)**: `10/20` cl, `PF 1.07`, `BSS -0.022`, **CLV `-833.5 bps (N=17)`** | Keep `T2E` pruned; keep `R0_39`/`R0_40` monitored post-`PCL-149` |
+| Scope | Authoritative Balance / Result | Notes & Verification Source |
+| :--- | :--- | :--- |
+| **Real-Money Liquid `pUSD` (`sig_type=3`)** | **`$116.47`** (`$116.474754`) | On-chain / `audit_losing_trades.py --check` (`ALL_GOOD`, `risk_halt=false`) |
+| **Real-Money Open Cost Basis (`4` positions)** | **`$10.79`** | `2` `R0_40` paired legs (`7393476_7404247_A/B`, `D-001` dispute held) + `2` `T4C` open legs (`7660121`, `7660123`) |
+| **Real-Money Open Mark-to-Bid (Unrealized)** | **`$10.67`** (`-$0.12` MtB PnL) | `0` near-zero MTM trap positions (`open_near_zero_mtm_count=0`) |
+| **Real-Money Reconciled NAV / Book Equity** | **`$125.66` NAV** / **`$127.26` Book Equity** | `barbell_v11_hwm_usd=$126.2698` (`-0.48%` below peak; inside `-10%` `POL-30` Kelly-halving threshold) |
+| **Virtual `$1,000` Shadow Arena Benchmark** | `$1,000.00` virtual pool, Cycle `6985` | `evaluate_barbell_graduation.py --remote kraken-finland` (`Day 14.49`, **`0` real dollars**) |
 
----
-
-## 3. Virtual Shadow Leaderboard Top Contenders (`16:13:23 UTC` @ `$1,000` Virtual NAV)
-
-| # | Track | `Clusters/Req` | `W/L` (`WR`) | `1x` PnL | `1.5x` Stress | `PF` | `CI95_lo` (`1.5x`) | `BSS` | Primary Blocker |
-| :-: | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
-| 1 | `T4B_STRIKE_LADDER_CONVEXITY_RV` *(Live)* | `14/20` | `11/3` (`79%`) | `$+572.33` | `$+531.72` | `11.05` | `$+300.57` | `+0.135` | `min_clusters_met` |
-| 2 | `T4C_MIDRANGE_DERIBIT_IV_SKEW` *(Live)* | `18/20` | `23/12` (`66%`) | `$+531.30` | `$+479.65` | `5.01` | `$+160.32` | `+0.093` | `min_clusters_met` |
-| 3 | `T2C_DERIBIT_IV_AND_MACRO_LADDERS` *(Live)* | `14/20` | `16/0` (`100%`) | `$+83.44` | `$+81.06` | `>=99.0` | `$+48.63` | `+0.262` | `min_clusters_met` |
-| 4 | `T5H_ESPORTS_POSTMAP1_AND_COMBAT_TREES` | `5/20` | `2/3` (`40%`) | `$+73.51` | `$+71.32` | `2.47` | `$-65.52` | `+0.068` | `min_clusters`, `ci95_lo` |
-| 5 | `T10C_KALSHI_LONGTAIL_LOWFEE_ORACLE` | `5/20` | `3/2` (`60%`) | `$+71.74` | `$+69.25` | `2.77` | `$-52.59` | `+0.051` | `min_clusters`, `ci95_lo`, `lbo` |
-| 6 | `T9J_EQUITY_COMMODITY_MIDRANGE_SKEW_RV` | `4/20` | `3/1` (`75%`) | `$+61.59` | `$+60.18` | `7.27` | `$+6.30` | `+0.161` | `min_clusters_met` |
-| 7 | `T5G_BARRIER_VS_EXPIRY_REFLECTION_RV` *(Live)* | `3/20` | `3/1` (`75%`) | `$+46.64` | `$+45.55` | `5.29` | `$-31.83` | `+0.103` | `min_clusters`, `ci95_lo` |
-| 8 | `T12C_META_ENSEMBLE_AND_CONTRADICTION_VETO_TRACK` | `1/20` | `1/0` (`100%`) | `$+20.33` | `$+19.79` | `>=99.0` | `n<2` | `+0.112` | `min_clusters`, `ci95_lo` |
-| 9 | `T4I_CLOSING_HOUR_DRIFT` | `7/25` | `7/0` (`100%`) | `$+17.88` | `$+16.58` | `>=99.0` | `$+12.07` | `+0.580` | `min_clusters`, missing `fair_prob` updates |
-| 10 | `T8A_KALSHI_EXTENDED_ESPORTS_ORACLE` | `3/20` | `2/1` (`67%`) | `$+16.88` | `$+16.38` | `3.55` | `$-19.29` | `+0.065` | `min_clusters`, `ci95_lo` |
+- **Forensic Health (`audit_losing_trades.py --check`):** `healthy=true`, `500` closed live positions (`0` uninspected losses, `0` live riskless anomalies, `0` bus/runtime alerts, `profits_skipped=657`, `expected_losses_ok=20`, `bugs_fixed_and_redeployed=42`, `total_redeployments=77`, `param_wfo_queued=1`).
+- **Daemons & SHM Tick Ages:** `live_harvester`, `recorder`, `alpha124_shadow`, `barbell_shadow_arena`, and `full_throttle_sweep.timer` all `active`; SHM ages `BTC=-0.06s`, `ETH=0.51s`, `SOL=0.08s`, `XRP=0.25s`, `HYPE=0.99s`.
 
 ---
 
-## 4. Feed Health, `R0` Funnel & Fair-Prob Parity Audit
+## 2. Graduation Scorecard, Overlay & Fleet Roster (`103` Tracks; `dsr_n_trials=103`)
 
-- **Feed Health (`16:13 UTC`):** `all_ok=True`, `books=2906/2950 (98.5%)`, `events=72`, `espn_games=236 (71 with_odds)`, `pinnacle_lines=537`, `reward_pools=6000`, `prop_markets_matched=110`, `tennis_events=13`; expected paused flags: `feeds_ok.hrrr=false`, `feeds_ok.xtracker=false`, `pinnacle_soccer_lines=0`.
-- **`R0_01..R0_44` Funnel (`PCL-091` Deduplicated):** Across all `44` `R0` tracks (pre-`PCL-150` restart snapshot), telemetry recorded **`176` unique daily `signals_seen` vs `619` `ttl_renewals`** (`3.52x` renewal ratio), dominated by `R0_26` (`sig=80, ren=553, TTL_EXPIRED=316`) and `R0_16` (`sig=32, ren=8, BOX_COST_EXCEEDED=15, TTL_EXPIRED=12`). Total unfilled expiry reasons: `TTL_EXPIRED=388`, `BOX_COST_EXCEEDED=20`; tape diagnostics (`16:13 UTC`): `ZERO_VOL_COOLDOWN_SKIP=1197`, `ZERO_VOL_PREFILTER_SKIP=968`, `TAPE_ZERO_VOL=335`, `TAPE_ABOVE_LIMIT=7`, vs `4` simulated fills (`L2_ASK_CROSS=1`, `TAPE_TRADE_THROUGH=3`), ALL `4` of which closed via `R0_ANCHOR_UNHEDGED_UNWIND` (`R0_16 -$18.24` on `7717630` `$0.91 -> $0.512`, `R0_40 -$0.22`, `R0_44 -$7.50`).
-- **Deterministic `0`-Param Parser Fixes Shipped (`PCL-150`):**
-  1. **`R0_35` NBA Player Props:** Gamma probe found **`358` live multi-rung NBA `O/U` prop ladders (`3,080` prop markets)** returning `outcomes=["Yes", "No"]` (resolving strictly `> line`, `0` anomalies across `points`/`rebounds`/`assists`/`threes`), which `R0_35` previously dropped (`cur_r035=0`). Admitted under isolated `style="OU_YN"` while rejecting bare `"Under"`.
-  2. **`R0_33` Tennis Set Totals:** Gamma probe found all `12+` live `tennis_set_totals` events return `["Over 2.5", "Under 2.5"]` / `["Over 3.5", "Under 3.5"]` / `["Over 4.5", "Under 4.5"]`, blinding `TENNIS_BO3_SWEEP_DISJOINT_O25` / `O35` and Bo5 `3.5`/`4.5` detection. Fixed with `_is_over_under_outcomes()`.
-  3. **Shadow `R0` Unwind Depth Precheck:** Added `UNWIND_DEPTH_THIN_SKIP` in `_route_r0_candidate` (mirroring `PCL-148`'s `R0_MAKER_UNWIND_DEPTH_THIN_PRECHECK`) to block empty/thin-bid `R0_16`/`R0_44`-style `R0_MAKER_ANCHOR_BOX` quotes before Leg-1 post.
-  4. **Other Diagnostics:** `T4I` zero candidates traced cleanly to Saturday non-sports `<12h` scarcity (`700` NegRisk sports excluded; only `1` low-volume non-sports event). `T11G` verified `0` matches even at `tag_slug=weather&limit=100` (`59` PM US weather markets, `47` Kalshi quotes, `118` CLOB books -> `0` overlaps).
-- **Shadow-vs-Live Parity (`barbell_live_fair_probs.json`):** Verified `291` `markets` + `87` `markets_by_track` (`mbt[market_id][track_id]`). `T8D` open positions `7757269` & `7757268` carry fresh `T8D` fair probs (`7748992` at `bid=0.0` awaits settlement); added `fair_prob_only=True` retention in `_eval_t8d_tennis_tree_rv` so pausing `T8D` preserves exit oracle tracking for held live trades with `0` new signals.
+- **Overlay (`auto_grad_config_overlay.json`) & `auto_graduation_state.json`:** `manual_graduation_only=true`, `domain_a_frozen=true`, `allow_r0_tournament_auto_canary=false`, `allow_barbell_auto_canary=false`, selective caps (`2.5%` `R0` / `3.0%` Barbell, `awaiting_owner_tracks=[]`).
+- **Silence TTL Summary (`evaluate_barbell_graduation.py`):** `ACTIVE=21`, `OK_QUIET=4`, `PAUSED=45`, `PAUSED_DRAINING=8`, `RETIRED_STRUCTURAL=1`, `SIGNALS_NO_FILLS=17`, `SIGNALS_NO_FILLS_AUDIT=2` (`T2B_SPORTS_SHARP_ANCHOR`, `T4A_CRYPTO_RANGE_VS_ABOVE_PARITY` — repaired `PCL-158`), `SOAKING=5` (`T15C`, `R0_37`, `R0_41`, `R0_42`, `R0_43`), `audit_parser_tracks=[]`, `pause_candidate_tracks=[]`.
+
+### Top Shadow Tracks (`$1,000` Virtual Account — Never Conflate with Live Cash)
+
+| Track | Closed (`W/L`, `WR`) | Clusters / Req | 1x PnL | **1.5x PnL** | PF (`1.5x`) | CI95 (`1.5x`) | BSS | Mirror `1.5x` (`W/L`) | Settled CLV (`N`) | Status / Action |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
+| `T4B_STRIKE_LADDER_CONVEXITY_RV` | `15` (`11/4`, `73%`) | `15/20` | `$+562.17` | **`$+521.56`** | `9.27` | `[+256.03, +805.56]` | `+0.128` | `$+87.74` (`4/0`) | `+3383.8 bps` (`2`) | Live-quarantined (`D-018`; open CLV `-1432.6 bps` `N=5`) |
+| `T4C_MIDRANGE_DERIBIT_IV_SKEW` | `37` (`24/13`, `65%`) | **`20/20`** | `$+534.91` | **`$+482.93`** | `4.62` | `[+144.84, +841.93]` | `+0.090` | `$+71.59` (`12/1`) | `+253.8 bps` (`13`) | **PASS (`13/13`) — Already Live (`9.0%` ov)** |
+| `T2C_DERIBIT_IV_AND_MACRO_LADDERS` | `16` (`16/0`, `100%`) | `14/20` | `$+83.44` | **`$+81.06`** | `>=99.0` | `[+48.63, +136.04]` | `+0.262` | `$+40.98` (`7/0`) | `+1135.9 bps` (`5`) | **Live (`7.5%` ov, `3.5d` `PCL-161`)** |
+| `T5H_ESPORTS_POSTMAP1_AND_COMBAT_TREES` | `5` (`2/3`, `40%`) | `5/20` | `$+73.51` | **`$+71.32`** | `2.47` | `[-65.52, +217.82]` | `+0.068` | `$+0.00` (`0/0`) | `+150.0 bps` (`1`) | Live-quarantined (`D-018`); shadow CI crosses 0 |
+| `T10C_KALSHI_LONGTAIL_LOWFEE_ORACLE` | `5` (`3/2`, `60%`) | `5/20` | `$+71.74` | **`$+69.25`** | `2.77` | `[-52.59, +214.66]` | `+0.051` | `$+25.59` (`3/0`) | `+687.5 bps` (`4`) | Soaking / accumulating clusters |
+| `T9J_EQUITY_COMMODITY_MIDRANGE_SKEW_RV` | `4` (`3/1`, `75%`) | `4/20` | `$+61.59` | **`$+60.18`** | `7.27` | `[+6.30, +114.07]` | `+0.161` | `$+17.90` (`3/0`) | `+1088.0 bps` (`4`) | Live-quarantined (`D-018`); shadow only |
+| `T5G_BARRIER_VS_EXPIRY_REFLECTION_RV` | `4` (`3/1`, `75%`) | `3/20` | `$+46.64` | **`$+45.55`** | `5.29` | `[-31.83, +115.74]` | `+0.103` | `$+9.54` (`2/0`) | `+1947.5 bps` (`2`) | **Live (`6.0%` ov; `PCL-163` isolated)** |
+| `T12C_META_ENSEMBLE_AND_CONTRADICTION_VETO_TRACK` | `1` (`1/0`, `100%`) | `1/20` | `$+20.33` | **`$+19.79`** | `>=99.0` | `n<2` | `+0.112` | `$+9.97` (`3/0`) | `+2150.0 bps` (`1`) | Shadow (`6` open, `+52.3 bps` open CLV) |
+| `T8A_KALSHI_EXTENDED_ESPORTS_ORACLE` | `3` (`2/1`, `67%`) | `3/20` | `$+16.88` | **`$+16.38`** | `3.55` | `[-19.29, +41.90]` | `+0.065` | `$+8.38` (`2/0`) | `+83.3 bps` (`3`) | Hold shadow |
+| `T8B_KALSHI_TENNIS_SHARP_ORACLE` | `2` (`2/0`, `100%`) | `2/20` | `$+16.71` | **`$+16.35`** | `>=99.0` | `[+12.85, +19.84]` | `+0.139` | `$+1.25` (`2/0`) | `+436.4 bps` (`2`) | Hold shadow |
+| `T3E_LIVE_METAR_WEATHER_LOCK` | `3` (`3/0`, `100%`) | `2/20` | `$+19.91` | **`$+13.72`** | `>=99.0` | `[+3.30, +24.13]` | `+0.979` | `$+0.00` (`0/0`) | `--` | Hold shadow (`POL-27` wait) |
+| `T2D_MENTIONS_AND_HAWKES_COUNTS` | `17` (`10/7`, `59%`) | `5/20` | `$+14.21` | **`$+4.46`** | `1.02` | `[-211.65, +206.32]` | `-0.180` | `--` | `--` | Paused (`PAUSED_DRAINING`) |
+| `T2E_EQUITY_COMMODITY_IV_NO` | `22` (`21/1`, `95%`) | `10/20` | `$+20.32` | **`$+3.58`** | `1.07` | `[-114.75, +78.73]` | `-0.022` | `$+0.00` (`0/0`) | `+143.6 bps` (`17`) | Live-quarantined (`D-018`) |
+| `T5E_FED_SOFR_AND_SUM_CONVOLUTION` | `1` (`1/0`, `100%`) | `1/20` | `$+1.76` | **`$+1.71`** | `>=99.0` | `n<2` | `+0.944` | `$+1.33` (`1/0`) | `--` | Paused (`PAUSED_DRAINING`) |
+| `S2_NEGRISK_PRESPLIT_YES` | `22` (`12/8`, `60%`) | `20/50` | `$+2.80` | **`$+0.85`** | `1.30` | `[-3.29, +5.11]` | `--` | `--` | `--` | Paused / shadow |
 
 ---
 
-## 5. Fleet CPU Hygiene, Candidate Cadence Gate & Verification (`PCL-150`)
+## 3. Feed Health, Wave-6/7 `R0` Funnel & Fair-Prob Parity Audit
 
-- **Host CPU & New Candidate Gate:** Pre-deploy `kraken-finland` `15m` load sat at **`1.94`** (`1.04, 1.54, 1.94`, `2` vCPU, `0B` swap used, arena full cycles `~425s–631s`, fast refreshes median `10.62s`). Because `15m` load sits right below `2.0`, **`0` new shadow candidates were added today**, prioritizing `R0_33`/`R0_35` unlocks and pruning.
-- **Shadow Pruning (`PAUSED_PCL150_SHADOW_TRACKS`):** Pruned **`T2E_EQUITY_COMMODITY_IV_NO`**, **`T8D_TENNIS_HANDICAP_BO5_AND_POSTSET1_TREE_RV`**, and **`T11G_WEATHER_CLI_VS_METAR_BASIS_ARBITRAGE`** (`60 -> 63` paused / `42 -> 39` active of `102`, **`dsr_n_trials=102`** preserved), saving `T11G` Iowa CLI fetches, `~20-40` US weather CLOB tokens/cycle, and `T2E` evaluation compute.
-- **Verification & Atomic Deploy (`16:12–16:13 UTC`):**
-  - Targeted regression: `test_pcl150` (`5/5 OK`), `test_pcl109 + test_pcl150` (`15/15 OK`), `17`-suite regression (`111/112` before fixing `test_pcl109`), `48`-suite tail QA batch (`279/279 OK` in `50.0s`).
-  - Hygiene: `PermissionGate.inspect_candidate_diff == (True, [])`, pure LF (`0` CRLF), byte-identical `POLICY_CHANGE_LEDGER.md` <-> `ops/autonomy/POLICY_CHANGE_LEDGER.md`, `verify_prod_runtime_contracts.py` (`8/8 OK`), rebuilt LF bundles.
-  - Deploy (`scripts/deploy_polymarket_live.py --apply --skip-remote-pytest` under lock): **`LOCAL_QA_GATE_OK (136 suites passed in 372.55s)`**, **`SWAPLESS_SAFE_STAGE_GATE_OK (527 files, RSS=35.7 MiB, SwapTotal=0)`**, backup `polymarket_predeploy_20261212_161201.tar.gz`, `harvester_restart_hygiene.ok=True` (`5/5` open positions intact).
-  - Post-deploy: `--check == 0/527 diffs`, `audit_losing_trades.py --check == ALL_GOOD`, `evaluate_barbell_graduation.py --remote == HOLD_SHADOW_ALL`, post-restart spike `5.69, 3.91, 2.78` expected to decay back below `2.0`.
+- **Feed Health:** `books=2841/2950` (`96.3%`), `events=74`, `kalshi_px_quotes=93` (`PCL-161` `/events` ATM unlock), `espn_games=339` (`87` with odds), `pinnacle_lines=259`, `pinnacle_soccer_lines=424`, `feeds_ok`: `core=true`, `deribit=true`, `espn=true`, `reward_pools=true`, `hrrr=false` (expected while `T3A` weather is in `PAUSED_LIVE_SHADOW_TRACKS`), `xtracker=false`, `all_ok=true`.
+- **Wave-6/7 `R0_01..R0_44` Funnel (`PCL-091` Separation):**
+  - Across `21` non-zero `R0` tracks: **`203` unique daily `signals_seen` vs. `653` `ttl_renewals`** (`3.22x` renewal-to-unique ratio; top contributors: `R0_26` `80` unique / `553` renewals, `R0_16` `52` / `24`, `R0_19` `21` / `0`, `R0_05` `9` / `6`, `R0_44` `5` / `2`, `R0_40` `4` / `25`).
+  - **Unfilled expiry breakdown:** `TTL_EXPIRED=433`, `BOX_COST_EXCEEDED=39`, `HEDGE_BOOK_MISSING=1`.
+  - **Intracycle tape telemetry:** `fill_sources={L2_ASK_CROSS: 1, TAPE_TRADE_THROUGH: 3}`, `tape_diag={ZERO_VOL_COOLDOWN_SKIP: 1357, ZERO_VOL_PREFILTER_SKIP: 992, TAPE_ZERO_VOL: 365, TAPE_ABOVE_LIMIT: 17, UNWIND_DEPTH_THIN_SKIP: 7}`.
+- **Fair-Prob Parity (`barbell_live_fair_probs.json`):** `160` active markets across `14` `markets_by_track` buckets (`T4C=97`, `T2C=88`, `T2B=35`, `T9K=34`, `T10A=30`, `T4B=16`, `T10B=15`, `T8B=6`, `T4A=5`, `T4G=3`, `T5H=3`, `T8D=3`, `T4H=1`, `T10C=1`). During the daily `15:05–17:00 UTC` window when `17:00 UTC` expiry digitals fall `< 0.08d`, `T5G` (`no_same_day_expiry=75`) temporarily lacks new anchor pairings, which **`PCL-163`** now handles safely for any held live-open `T5G` position without emitting spurious entries.
+
+---
+
+## 4. Realized Live Calibration Drift & 2-vCPU Fleet Hygiene (`500` Settled Live Positions)
+
+| Live Sleeve | Settled (`W/L`) | Total Cost | Realized Net PnL | Recent / Sub-Engine Detail | Calibration Verdict / Action |
+| :--- | :---: | :---: | :---: | :--- | :--- |
+| **`BARBELL_T4C_DERIBIT_SKEW`** | `90` (`71W/18L`) | `$367.35` | **`+$6.6635`** | `L10`: `10W/0L +$6.82`; Dec 13 `v11.0`: `12W/0L +$7.42` (`$31.44` cost; `7` Early-TP + `5` TP1) | Outperforming in WR (`100%` L10 vs `65%` shadow); keep live `9.0%` override |
+| **`BARBELL_T2C_DERIBIT_IV`** | `4` (`3W/1L`) | `$23.39` | **`+$1.2121`** | `N < 10`; `PCL-160`/`161` maker TTE unlocked to `3.5d` | Accumulate (`N < 10` WFO guard) |
+| **`BARBELL_T5G_BARRIER_REFL`** | `2` (`2W/0L`) | `$9.32` | **`+$1.2175`** | `N < 10`; `7729927` oracle-veto fixed in `PCL-163` | Accumulate (`N < 10` WFO guard) |
+| **`D1_SAME_ORACLE_DOMINANCE_BOX`** | `10` (`2W/7L`) | `$48.33` | **`-$8.8100`** | Under `POL-29` `1`-loss / `$2.00/d` probation (`rst=1797170000.0`) | **FLAGGED (`N=10 < 0` historical)** — Keep on `1`-loss/`$2/d` probation; escalate to Purged WFO / permanent `R1` quarantine if post-reset loss recurs |
+| **`BARBELL_T5B_KALSHI_MACRO_MKR`** | `113` (`89W/24L`) | `$396.41` | **`-$17.5353`** | Esports `94` (`81/13 +$1.2489`), Sports/Macro/Props `9` (`5/4 +$5.0685`), Weather `10` (`3/7 -$23.8528`) | Already demoted/pruned (`D-018`/`PCL-153`) |
+| **`BOND1_UMA_RESOLUTION_CARRY`** | `115` (`114W/0L`) | `$1,449.78` | **`+$4.2978`** | Active Bucket-1 anchor | Healthy pure-`R0` carry |
+| **`SP2_NBA_ENDGAME_LOCK`** | `16` (`15W/0L`) | `$104.69` | **`+$1.1000`** | Active Bucket-1 endgame lock | Healthy pure-`R0` lock |
+| **`MKR_LOCK1_POST_CLINCH_REBATE_SWEEPER`** | `5` (`5W/0L`) | `$43.83` | **`+$0.1170`** | Active Bucket-1 rebate lock | Healthy pure-`R0` carry |
+| **Paused Historical Bleeders (`>=10`)** | `10..35` ea. | -- | `LP_2A -$20.12`, `B2 -$15.95`, `T4B -$12.56`, `T4G -$12.38`, `T8D -$6.71` | Permanently paused/quarantined (`T8D` auto-paused at `-$4.38`) | Already neutralized |
+
+- **2-vCPU Load & Cadence Decision:** Post-deploy `1m` load dropped to **`1.61`** (`load average: 1.61, 2.45, 2.54` at `16:20:19 UTC`; arena cycle `6984 -> 6985` `~9m24s`, `fast_refresh` `7.7s–19.5s` across `740` tokens, RSS `165.9 MiB`, `2,204 MiB` RAM free). Because `PCL-162` (`T15C_ISOLATED_NHL_SHARP_MAKER` + `R0_31` prune, `54` paused / `49` active) already used the weekly addition slot and `15m` load (`2.54`) exceeds `< 2.0`, **0 additional shadow tracks were added**.
+
+---
+
+## 5. Shipped Fixes (`PCL-162` / `PCL-163`) & Post-Deploy Verification
+
+- **`PCL-162` (Colab Hygiene Cleanup):** Removed the duplicate AST definition of `evaluate_t15c_isolated_nhl_sharp_maker` in `src/directional_alpha/barbell_shadow_strategies.py` and renumbered the duplicate ledger entry (`PCL-161` -> `PCL-162`) across `POLICY_CHANGE_LEDGER.md` and `ops/autonomy/POLICY_CHANGE_LEDGER.md` while preserving all `T15C` (`103` `TRACK_IDS`) and `R0_31` prune logic.
+- **`PCL-163` (`T5G` Own-Track Isolation & Sub-2h Held-Open Continuity, `0` Params Changed):**
+  1. Removed `T5G_BARRIER_VS_EXPIRY_REFLECTION_RV` from `_INSTITUTIONAL_SALVAGE_ORACLE_FALLBACKS` in `src/polymarket_research/graduated_tournament_live_executor.py`, preventing uncalibrated raw BS `T2C` (`0.3915`) from blocking `PCL-155` wick-calibrated `T5G` (`0.4317`, `mkt=7729927`) via `ORACLE_DISAGREE_VETO`.
+  2. Extracted shared `_compute_t5g_wick_adjusted_touch_prob()` and added held live-open `T5G` continuity inside `scripts/barbell_shadow_arena.py` across `0.005 <= tte_bar_d <= 14.5` (including empty `exp_rows` sub-2h expiry windows) with zero new entries/signals.
+- **Verification Matrix:**
+  - Targeted `unittest` suites (`7` suites, `40` tests): **`OK`** (`10.690s`).
+  - `scripts/verify_prod_runtime_contracts.py`: **`PROD_RUNTIME_CONTRACTS_OK`** (`8` contracts, `305.1ms` local / `306.6ms` remote RSS `35.7 MiB`).
+  - `PermissionGate.inspect_candidate_diff`: **`(True, [])`** across all `36` changed files; **`0` CRLF** across all code, ledgers, and rebuilt pure-LF bundles (`polymarket_all_in_one`, `polymarket_full_codebase_v4`, `polymarket_alpha124_all_in_one`).
+  - Atomic deploy under `workspace_deploy.lock`: `deploy_polymarket_live.py --apply --skip-remote-pytest` -> **`LOCAL_QA_GATE_OK` (`149/149` suites in `407.56s`)**, `harvester_restart_hygiene.ok=true` (`4 -> 4` open positions, `0` orphaned quotes).
+  - Post-deploy sync: `deploy_polymarket_live.py --check` -> **`0/540` diffs**; `audit_losing_trades.py --check` -> **`ALL_GOOD`**.

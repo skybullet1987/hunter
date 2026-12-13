@@ -1357,8 +1357,10 @@ _T4G_MAP_WINNER_SE_TOKENS: Tuple[str, ...] = (
 #      `T4B` legacy holdings or in-play `T4G` pregame-only math positions).
 #   2. Pre-entry / resting-quote disagreement veto when a fresh institutional oracle prices
 #      the side at/below `limit_px` with `>= 4c` disagreement vs the synthetic model.
-# Institutional/physical tracks (`T4C`, `T5B`, `T8A`, `T8B`, `T9J`, `T9K`, `T3E`, `R0_*`) are
-# intentionally omitted as keys so `PCL-080` own-track isolation holds strictly for them.
+# Institutional/physical tracks (`T4C`, `T5G`, `T5B`, `T8A`, `T8B`, `T9J`, `T9K`, `T3E`, `R0_*`) are
+# intentionally omitted as keys so `PCL-080` own-track isolation holds strictly for them
+# (PCL-163: `T5G` integrates Polymarket reflection + `0.88x` weekend decay + `PCL-155` `1m` Binance wicks,
+# whereas `T2C` uses uncalibrated continuous BS on touch barriers and `T4C`/`T9K` omit touch barriers).
 _INSTITUTIONAL_SALVAGE_ORACLE_FALLBACKS: Dict[str, Tuple[str, ...]] = {
     "T4B_STRIKE_LADDER_CONVEXITY_RV": (
         "T4C_MIDRANGE_DERIBIT_IV_SKEW",
@@ -1368,13 +1370,6 @@ _INSTITUTIONAL_SALVAGE_ORACLE_FALLBACKS: Dict[str, Tuple[str, ...]] = {
         "T10C_KALSHI_LONGTAIL_LOWFEE_ORACLE",
     ),
     "T4A_CRYPTO_RANGE_VS_ABOVE_PARITY": (
-        "T4C_MIDRANGE_DERIBIT_IV_SKEW",
-        "T9K_MULTI_VENUE_CRYPTO_SMILE_CONSENSUS",
-        "T2C_DERIBIT_IV_AND_MACRO_LADDERS",
-        "T12C_META_ENSEMBLE_AND_CONTRADICTION_VETO_TRACK",
-        "T10C_KALSHI_LONGTAIL_LOWFEE_ORACLE",
-    ),
-    "T5G_BARRIER_VS_EXPIRY_REFLECTION_RV": (
         "T4C_MIDRANGE_DERIBIT_IV_SKEW",
         "T9K_MULTI_VENUE_CRYPTO_SMILE_CONSENSUS",
         "T2C_DERIBIT_IV_AND_MACRO_LADDERS",

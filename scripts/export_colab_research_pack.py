@@ -195,7 +195,7 @@ def pull_remote_allowlist_from_vm(
     remote_tar_cmd = (
         f'cd "{remote_root}" && '
         f'files=""; for f in {existing_check_lines}; do [ -f "$f" ] && files="$files $f"; done; '
-        f'if [ -n "$files" ]; then tar -czf - $files; fi'
+        f'if [ -n "$files" ]; then tar --warning=no-file-changed -czf - $files; rc=$?; [ $rc -le 1 ]; fi'
     )
     proc = _run_checked(["ssh", remote_host, remote_tar_cmd], capture_stdout=True)
     if proc.stdout:
@@ -322,7 +322,29 @@ def export_universe_slices(
             "sha256": sha256_file(ev_path),
         }
 
-        mkt_select = """
+        existing_mkt_cols = {
+            str(r[1]) for r in conn.execute("PRAGMA table_info(markets)")
+        }
+        optional_mkt_cols = [
+            col
+            for col in (
+                "token_ids_json",
+                "fee_schedule_rate",
+                "fee_exponent",
+                "fee_taker_only",
+                "fee_rebate_rate",
+                "rewards_min_size",
+                "rewards_max_spread",
+            )
+            if col in existing_mkt_cols
+        ]
+        optional_select_sql = (
+            ",\n                   " + ", ".join(f"m.{c}" for c in optional_mkt_cols)
+            if optional_mkt_cols
+            else ""
+        )
+
+        mkt_select = f"""
             SELECT m.market_id, m.event_id, m.condition_id, m.slug, m.question,
                    m.group_item_title, m.group_item_threshold, m.outcomes_json,
                    m.indicative_prices_json, m.active, m.closed, m.archived,
@@ -337,7 +359,7 @@ def export_universe_slices(
                    m.volume_24hr, m.volume_total, m.liquidity_usd,
                    m.category, m.tags_json, m.series_slug, m.is_kmia_frozen_d001,
                    e.title AS event_title, e.structure_kind AS event_structure_kind,
-                   e.has_other_outcome AS event_has_other_outcome
+                   e.has_other_outcome AS event_has_other_outcome{optional_select_sql}
             FROM markets m
             LEFT JOIN events e ON m.event_id = e.event_id
         """
@@ -490,6 +512,16 @@ def build_colab_research_pack(
 
         code_files = bundle_parity_code(repo_root=repo_root, staging_dir=staging)
 
+        paused_shadow_tracks: List[str] = []
+        try:
+            if str(repo_root) not in sys.path:
+                sys.path.insert(0, str(repo_root))
+            from scripts.barbell_shadow_arena import PAUSED_LIVE_SHADOW_TRACKS
+
+            paused_shadow_tracks = sorted(str(t) for t in PAUSED_LIVE_SHADOW_TRACKS)
+        except Exception:
+            paused_shadow_tracks = []
+
         manifest: Dict[str, Any] = {
             "schema_version": "dominus_colab_research_pack_v1",
             "created_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -497,10 +529,12 @@ def build_colab_research_pack(
             "sanitization_verified": True,
             "zero_secrets_guarantee": True,
             "remote_host": None if skip_vm else remote_host,
+            "paused_shadow_tracks": paused_shadow_tracks,
             "counts": {
                 "vm_telemetry_files": len(vm_files),
                 "universe_slice_files": len(uni_files),
                 "parity_code_files": len(code_files),
+                "paused_shadow_tracks": len(paused_shadow_tracks),
             },
             "files": {
                 **vm_files,

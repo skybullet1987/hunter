@@ -156,6 +156,7 @@ except Exception:  # pragma: no cover - defensive fallback
         "T2E_EQUITY_COMMODITY_IV_NO",
         "T8D_TENNIS_HANDICAP_BO5_AND_POSTSET1_TREE_RV",
         "T11G_WEATHER_CLI_VS_METAR_BASIS_ARBITRAGE",
+        "R0_31_OFFICIAL_FINAL_SCOREBOARD_SETTLEMENT_BOND",
     }) - REPAIRED_PCL157_UNPAUSED_SHADOW_TRACKS
 
 try:
@@ -261,6 +262,7 @@ TRACK_INTRODUCED_UTC: Dict[str, str] = {
     "R0_42_NEGRISK_FAVORITE_TRIPLE_AND_TAIL_CONVERT": _WAVE13_UTC,
     "R0_43_CROSS_STRUCTURE_STANDALONE_NEGRISK_PARITY_BOX": _WAVE13_UTC,
     "R0_44_HEDGED_LP_REWARD_COMPLETE_SET_SHIELD": _WAVE13_UTC,
+    "T15C_ISOLATED_NHL_SHARP_MAKER": "2026-12-13 15:40:00 UTC",
 }
 DEFAULT_MIN_BSS_R2: float = float(GRAD_MIN_BSS)  # >= 0.05 for directional R2/T3 tracks
 DEFAULT_MAX_DRAWDOWN_PCT_NAV: float = 15.0
@@ -923,6 +925,17 @@ TRACK_SPECS: Dict[str, Dict[str, Any]] = {
         "require_zero_losses": False,
         "retired_structural": False,
         "required_feeds": ("core", "deribit"),
+    },
+    "T15C_ISOLATED_NHL_SHARP_MAKER": {
+        "tier": "Tier-15 Colab-RV",
+        "min_clusters": 20,
+        "sample_unit": "clusters",
+        "min_pf": DEFAULT_MIN_PROFIT_FACTOR,
+        "require_bss": True,
+        "min_bss": DEFAULT_MIN_BSS_R2,
+        "require_zero_losses": False,
+        "retired_structural": False,
+        "required_feeds": ("core", "espn"),
     },
     # PCL-077 Wave-6 + PCL-091/092/095/134/137 Pure-R0 Riskless Arbitrage Shadow Expansion (40 tracks: R0_01..R0_40)
     **{

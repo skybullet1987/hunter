@@ -349,7 +349,7 @@ class TestR1T4CSkewAndShadowPruning(unittest.TestCase):
 
     def test_04_10_track_shadow_pruning_keeps_p3_active_and_contracts_intact(self) -> None:
         # Registry invariants preserved (`88 + 4` PCL-109 Wave-9 + `1` PCL-116 T10B shadow tracks)
-        self.assertEqual(len(TRACK_IDS), 102)
+        self.assertEqual(len(TRACK_IDS), 103)
         self.assertEqual(len(BARBELL_TRACK_TO_LIVE_SLEEVE), 98)
         self.assertEqual(len(LOCKED_SLEEVE_IDS), 7)
 

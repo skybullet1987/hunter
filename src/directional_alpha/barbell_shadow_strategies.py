@@ -151,6 +151,8 @@ TRACK_IDS: Tuple[str, ...] = (
     "T12C_META_ENSEMBLE_AND_CONTRADICTION_VETO_TRACK",
     # PCL-134 Wave-10 Delta-Neutral Crypto Range-vs-Strike Gamma Pair (1 Barbell track)
     "T13A_DELTA_NEUTRAL_RANGE_VS_STRIKE_GAMMA_PAIR",
+    # PCL-161 Wave-13 Colab-Discovered Isolated NHL 0%-Fee Sharp Maker (1 Barbell shadow-only track)
+    "T15C_ISOLATED_NHL_SHARP_MAKER",
     # PCL-077 Wave-6 Pure-R0 Riskless Arbitrage Shadow Tournament Expansion (32 tracks)
     "R0_01_CRYPTO_STRICT_STRIKE_LADDER_DOMINANCE",
     "R0_02_EQUITY_COMMODITY_STRIKE_LADDER_DOMINANCE",
@@ -1410,6 +1412,72 @@ def evaluate_t2b_sports_sharp_anchor(
                         if best_cand is None or (not allow_taker and cand["edge_bps"] > best_cand["edge_bps"]):
                             best_cand = cand
     return best_cand
+
+
+def evaluate_t15c_isolated_nhl_sharp_maker(
+    *,
+    league: str,
+    market_id: str,
+    event_id: str,
+    question: str,
+    team_name: str,
+    p_sharp: float,
+    game_state: str,
+    yes_book: L2BookSnapshot,
+    no_book: L2BookSnapshot,
+    volume_usd: float,
+    fees_enabled: Optional[bool],
+    fee_type: Optional[str],
+    tte_hours: Optional[float] = None,
+    nav_usd: float = DEFAULT_VIRTUAL_NAV_USD,
+    factor_headroom_usd: Optional[float] = None,
+    min_maker_edge: float = 0.018,
+    max_edge_sanity: float = 0.10,
+) -> Optional[Dict[str, Any]]:
+    """
+    PCL-161 (`COLAB_SHADOW_DISCOVERY_V2`): Isolated NHL-Only `0%`-Fee Pre-Game Passive Maker.
+
+    Discovered by Notebook 06 v2 Real-L2 Telemetry Sub-Niche Miner inside `T2B_SPORTS_SHARP_ANCHOR`
+    (`5` NHL maker clusters: `4W/1L`, `80%` WR, `+$20.82` `1.5x`, `PF=3.38`, `LBO=+$12.24`,
+    `+1,529 bps` CLV, `0%` crypto correlation) buried inside losing non-NHL parent trades.
+
+    Hard Glass-Box & `POL-27`/`POL-28` Invariants:
+      - Strictly `league == "NHL"` and `game_state == "PREGAME"` (zero live/halftime staleness).
+      - Strictly `0%`-fee `PREGAME_PASSIVE_MAKER` (`allow_taker=False` hard-enforced).
+      - Strictly short-TTE (`0.0 < tte_hours <= 48.0` when `tte_hours` is provided).
+      - Strictly isolated factor key (`NHL:{event_id}`) & shadow-only until `>= 20` live OOS clusters.
+    """
+    if str(league or "").strip().upper() != "NHL":
+        return None
+    if tte_hours is not None and not (0.0 < float(tte_hours) <= 48.0):
+        return None
+    cand = evaluate_t2b_sports_sharp_anchor(
+        market_id=market_id,
+        event_id=event_id,
+        question=question,
+        team_name=team_name,
+        p_sharp=p_sharp,
+        game_state=game_state,
+        yes_book=yes_book,
+        no_book=no_book,
+        volume_usd=volume_usd,
+        fees_enabled=fees_enabled,
+        fee_type=fee_type,
+        nav_usd=nav_usd,
+        factor_headroom_usd=factor_headroom_usd,
+        min_maker_edge=min_maker_edge,
+        max_edge_sanity=max_edge_sanity,
+        allow_taker=False,
+    )
+    if cand is None or str(cand.get("execution_mode") or "") != "PREGAME_PASSIVE_MAKER":
+        return None
+    out = dict(cand)
+    out["track"] = "T15C_ISOLATED_NHL_SHARP_MAKER"
+    out["cluster_id"] = f"NHL:{event_id}"
+    out["factor_key"] = f"NHL:{event_id}"
+    out["fee_type"] = "zero_fee_maker"
+    out["league"] = "NHL"
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -11046,6 +11114,7 @@ TRACK_ORACLE_FAMILY: Mapping[str, str] = {
     "T5E_FED_SOFR_AND_SUM_CONVOLUTION": "CME_FED_FUTURES",
     # ESPN / US sportsbooks
     "T2B_SPORTS_SHARP_ANCHOR": "ESPN_BOOK",
+    "T15C_ISOLATED_NHL_SHARP_MAKER": "ESPN_BOOK",
     "T4E_SPORTS_HEAVY_FAV_MAKER": "ESPN_BOOK",
     "T4F_LIVE_SCOREBOARD_WINPROB": "ESPN_BOOK",
     # Deterministic / physical observation feeds

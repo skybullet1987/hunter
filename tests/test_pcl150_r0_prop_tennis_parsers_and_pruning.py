@@ -46,8 +46,8 @@ def _bk(tok: str, bids: list[tuple[float, float]], asks: list[tuple[float, float
 class TestPCL150R0PropTennisParsersAndPruning(unittest.TestCase):
     def test_01_paused_pcl150_sync_dsr_honesty_and_manifest_registration(self) -> None:
         self.assertEqual(bsa.PAUSED_PCL150_SHADOW_TRACKS, PRUNED_PCL150)
-        self.assertEqual(len(TRACK_IDS), 102)
-        self.assertEqual(len(bsa.PAUSED_LIVE_SHADOW_TRACKS), 53)
+        self.assertEqual(len(TRACK_IDS), 103)
+        self.assertEqual(len(bsa.PAUSED_LIVE_SHADOW_TRACKS), 54)
         self.assertEqual(len(TRACK_IDS) - len(bsa.PAUSED_LIVE_SHADOW_TRACKS), 49)
         ebg_src = (REPO_ROOT / "scripts" / "evaluate_barbell_graduation.py").read_text(encoding="utf-8")
         for tid in PRUNED_PCL150:

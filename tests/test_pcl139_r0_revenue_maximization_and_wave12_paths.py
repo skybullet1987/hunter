@@ -224,14 +224,14 @@ class _MockHarvester:
 
 class TestPCL139R0RevenueMaximizationAndWave12Paths(unittest.TestCase):
     def test_01_registry_lockstep_permission_gate_and_3tier_r0_sizing(self) -> None:
-        self.assertEqual(len(TRACK_IDS), 102)
-        self.assertEqual(len(set(TRACK_IDS)), 102)
+        self.assertEqual(len(TRACK_IDS), 103)
+        self.assertEqual(len(set(TRACK_IDS)), 103)
         self.assertEqual(len(R0_TOURNAMENT_TRACK_IDS), 44)
         self.assertEqual(len(R0_TRACK_TO_LIVE_SLEEVE), 44)
         self.assertEqual(len(R0_TOURNAMENT_LIVE_SLEEVES), 44)
         self.assertEqual(len(BARBELL_TRACK_TO_LIVE_SLEEVE), 98)
         self.assertEqual(len(BARBELL_LIVE_ELIGIBLE_SPECS), 98)
-        self.assertEqual(len(ebg.TRACK_SPECS), 102)
+        self.assertEqual(len(ebg.TRACK_SPECS), 103)
         self.assertEqual(len(PROMOTED_LIQUID_R0_TRACKS), 22)
         self.assertEqual(R0_TOURNAMENT_LIVE_SLEEVES & set(PURE_R0_CORE_SLEEVES), set())
         self.assertEqual(set(PURE_R0_CORE_SLEEVES) & set(MANAGED_BOUNDED_RISK_SLEEVES), set())

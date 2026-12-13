@@ -89,14 +89,14 @@ def _mk_pair(y_tid: str, n_tid: str, y_bid: float, y_ask: float, sz: float = 200
 
 class TestPCL095Top5FastLoopDsrAndWave8Tracks(unittest.TestCase):
     def test_01_registry_lockstep_shadow_only_and_deploy_manifest(self) -> None:
-        self.assertEqual(len(TRACK_IDS), 102)
-        self.assertEqual(len(set(TRACK_IDS)), 102)
+        self.assertEqual(len(TRACK_IDS), 103)
+        self.assertEqual(len(set(TRACK_IDS)), 103)
         self.assertEqual(len(R0_TOURNAMENT_TRACK_IDS), 44)
         self.assertEqual(len(R0_TRACK_TO_LIVE_SLEEVE), 44)
         self.assertEqual(len(R0_TOURNAMENT_LIVE_SLEEVES), 44)
         self.assertEqual(len(BARBELL_TRACK_TO_LIVE_SLEEVE), 98)
         self.assertEqual(len(BARBELL_LIVE_ELIGIBLE_SPECS), 98)
-        self.assertEqual(len(SCORECARD_TRACK_SPECS), 102)
+        self.assertEqual(len(SCORECARD_TRACK_SPECS), 103)
 
         # Contiguous R0_01_ .. R0_38_ numbering invariant
         for idx, tid in enumerate(R0_TOURNAMENT_TRACK_IDS, start=1):
@@ -601,9 +601,9 @@ class TestPCL095Top5FastLoopDsrAndWave8Tracks(unittest.TestCase):
             self.assertGreaterEqual(len(tr_9l["resting_quotes"]) + len(tr_9l["open_positions"]), 1)
 
             rep = evaluate_barbell_graduation(arena.state, now_ts=t1)
-            self.assertEqual(len(rep["tracks"]), 102)
+            self.assertEqual(len(rep["tracks"]), 103)
             self.assertIn("multiple_testing_summary", rep)
-            self.assertEqual(rep["multiple_testing_summary"]["n_trials"], 102)
+            self.assertEqual(rep["multiple_testing_summary"]["n_trials"], 103)
             self.assertIn("regime_split_holdout_15x", rep["tracks"]["T9L_SIBLING_VALIDATED_LIQUIDITY_SNAPBACK"]["gates"])
 
 

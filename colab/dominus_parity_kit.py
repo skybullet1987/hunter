@@ -622,3 +622,623 @@ def save_idea_card(
     path = out_dir / f"{safe_id}.md"
     path.write_text(markdown_text.replace("\r\n", "\n"), encoding="utf-8", newline="\n")
     return path
+
+
+# ---------------------------------------------------------------------------
+# Shadow Tournament Model Discovery Gate, Slot-Budget Pruner & CLOB Replay
+# ---------------------------------------------------------------------------
+
+PROTECTED_LIVE_CORE_TRACKS = frozenset({
+    "T4C_MIDRANGE_DERIBIT_IV_SKEW",
+    "T2C_DERIBIT_IV_AND_MACRO_LADDERS",
+    "T5G_BARRIER_VS_EXPIRY_REFLECTION_RV",
+    "T4I_CLOSING_HOUR_DRIFT",
+})
+
+POL28_MAX_SHORT_TTE_HOURS = 48.0
+DEFAULT_BASELINE_DSR_TRIALS = 102
+SHADOW_FLEET_PRUNE_THRESHOLD_ACTIVE = 45
+SHADOW_SPEC_MAX_LOC = 150
+
+
+@dataclass(frozen=True)
+class ShadowTournamentBlueprint:
+    """
+    Standardized contract bridging a Colab Glass-Box discovery into a
+    Dominus `barbell_shadow_arena.py` shadow track candidate.
+    """
+
+    track_id: str
+    title: str
+    regime: str  # "R0_ATOMIC" | "R0_POST_CLINCH" | "BUCKET2_POSITIVE_CLV"
+    notebook_source: str
+    mechanism_summary: str
+    economic_rationale: str
+    oracle_source: str
+    settlement_void_parity_notes: str
+    settlement_void_parity_verified: bool
+    execution_mode: str  # "POST_ONLY_MAKER" | "ATOMIC_ONCHAIN_C1_NR2"
+    tte_cap_hours: float
+    is_strictly_atomic_or_single_leg: bool
+    entry_pricing_formula: str
+    exit_fair_prob_formula: str
+    prod_imports: Tuple[str, ...]
+    num_tunable_params: int
+    estimated_spec_loc: int
+    artifact_type: str = "PURE_PYTHON_SHADOW_SPEC"
+    uses_binary_weights: bool = False
+    is_crypto_correlated: bool = False
+    colab_trials_consumed: int = 1
+    recommended_prune_track: Optional[str] = None
+    target_dominus_file: str = "src/directional_alpha/barbell_shadow_strategies.py"
+
+
+def rank_shadow_pruning_candidates(
+    shadow_state: Mapping[str, Any],
+    *,
+    paused_tracks: Iterable[str] = (),
+    protected_tracks: Iterable[str] = PROTECTED_LIVE_CORE_TRACKS,
+    top_k: int = 10,
+) -> List[Dict[str, Any]]:
+    """
+    Ranks active shadow tracks by prune priority so every new Colab-discovered
+    shadow candidate honors a strict 1-in / 1-out CPU & RAM slot budget on
+    swapless 2-vCPU `kraken-finland` (`D-010`).
+
+    Never proposes pruning Owner-authorized live core tracks or tracks with
+    open positions awaiting settlement.
+    """
+    paused_set = {str(t) for t in paused_tracks}
+    protected_set = {str(t) for t in protected_tracks}
+    tracks_map = shadow_state.get("tracks") or {}
+    ranked: List[Dict[str, Any]] = []
+
+    for track_id, tr in tracks_map.items():
+        if not isinstance(tr, Mapping):
+            continue
+        if track_id in paused_set or track_id in protected_set:
+            continue
+        open_pos = tr.get("open_positions") or {}
+        if isinstance(open_pos, Mapping) and len(open_pos) > 0:
+            continue
+
+        closed = tr.get("closed_trades") or []
+        if not isinstance(closed, list):
+            closed = []
+        signals_seen = int(tr.get("signals_seen") or 0)
+        n_closed = len(closed)
+        pnls_15x: List[float] = []
+        clvs: List[float] = []
+        for c in closed:
+            if not isinstance(c, Mapping):
+                continue
+            p15 = c.get(
+                "realized_pnl_15x_usd",
+                c.get(
+                    "pnl_15x_usd",
+                    c.get("net_pnl_15x_usd", c.get("realized_pnl_usd", c.get("pnl_usd", 0.0))),
+                ),
+            )
+            try:
+                pnls_15x.append(float(p15))
+            except Exception:
+                pass
+            if c.get("clv_bps") is not None:
+                try:
+                    clvs.append(float(c["clv_bps"]))
+                except Exception:
+                    pass
+
+        total_15x = sum(pnls_15x)
+        pf_15x = _profit_factor(pnls_15x) if pnls_15x else 0.0
+        avg_clv = statistics.fmean(clvs) if clvs else None
+
+        # Higher score = better candidate to prune to free 2-vCPU arena headroom
+        reason = "LOW_EFFICIENCY"
+        score = 0.0
+        if avg_clv is not None and len(clvs) >= 5 and avg_clv < 0.0:
+            score += 100.0 + min(100.0, abs(avg_clv) / 10.0)
+            reason = "NEGATIVE_CLV_BLEEDER"
+        if n_closed >= 8 and total_15x < 0.0 and pf_15x < 1.0:
+            score += 80.0 + min(80.0, abs(total_15x))
+            if reason == "LOW_EFFICIENCY":
+                reason = "NEGATIVE_15X_EV_BLEEDER"
+        if signals_seen == 0 and n_closed == 0:
+            score += 65.0
+            reason = "ZERO_SIGNAL_DEAD_WEIGHT"
+        elif signals_seen >= 20 and n_closed == 0:
+            score += 55.0
+            reason = "UNFILLABLE_SIGNAL_CHURN"
+        elif n_closed > 0 and total_15x <= 0.0:
+            score += 30.0
+
+        if score > 0.0:
+            ranked.append({
+                "track_id": str(track_id),
+                "prune_score": round(score, 2),
+                "reason": reason,
+                "signals_seen": signals_seen,
+                "n_closed": n_closed,
+                "pnl_15x_usd": round(total_15x, 4),
+                "pf_15x": round(pf_15x, 3),
+                "avg_clv_bps": round(avg_clv, 1) if avg_clv is not None else None,
+            })
+
+    ranked.sort(key=lambda r: (-r["prune_score"], r["track_id"]))
+    return ranked[: max(1, int(top_k))]
+
+
+def validate_shadow_blueprint(
+    blueprint: ShadowTournamentBlueprint,
+    *,
+    evaluation: Optional[Mapping[str, Any]] = None,
+    existing_track_ids: Iterable[str] = (),
+    active_shadow_track_count: int = 0,
+    baseline_dsr_trials: int = DEFAULT_BASELINE_DSR_TRIALS,
+) -> Dict[str, Any]:
+    """
+    Validates a Colab-discovered shadow tournament candidate against:
+      1. Glass-Box Firewall (`<= 25` params, `<= 150` LOC pure stdlib, zero weights)
+      2. Track ID uniqueness & honest cumulative `DSR` trial accounting
+      3. `POL-27`..`POL-29` execution, exit-parity, TTE, and atomicity invariants
+      4. Explicit settlement/void parity audit (blocks 50-50 void & CLI-vs-METAR traps)
+      5. `D-010` 1-in / 1-out slot budget when `active_shadow_track_count >= 45`
+    """
+    failures: List[str] = []
+    warnings: List[str] = []
+    reg = str(blueprint.regime).upper()
+    existing_set = {str(t) for t in existing_track_ids}
+
+    gb_ok, gb_reasons = validate_glassbox_firewall(
+        prod_imports=blueprint.prod_imports,
+        num_tunable_params=blueprint.num_tunable_params,
+        artifact_type=blueprint.artifact_type,
+        uses_binary_weights=blueprint.uses_binary_weights,
+    )
+    failures.extend(gb_reasons)
+
+    tid = str(blueprint.track_id).strip()
+    if not tid or not all(ch.isalnum() or ch == "_" for ch in tid):
+        failures.append(f"INVALID_TRACK_ID:{tid}")
+    if tid in existing_set:
+        failures.append(f"DUPLICATE_TRACK_ID:{tid}")
+    if int(blueprint.estimated_spec_loc) > SHADOW_SPEC_MAX_LOC:
+        failures.append(f"SPEC_LOC_EXCEEDS_LIMIT:{blueprint.estimated_spec_loc}>{SHADOW_SPEC_MAX_LOC}")
+    if not str(blueprint.mechanism_summary).strip() or not str(blueprint.economic_rationale).strip():
+        failures.append("MISSING_MECHANISM_OR_ECONOMIC_RATIONALE")
+    if not str(blueprint.entry_pricing_formula).strip():
+        failures.append("MISSING_ENTRY_PRICING_FORMULA")
+    if not str(blueprint.exit_fair_prob_formula).strip():
+        failures.append("POL28_MISSING_DAY1_EXIT_FAIR_PROB_FORMULA")
+    if not blueprint.settlement_void_parity_verified or not str(blueprint.settlement_void_parity_notes).strip():
+        failures.append("UNVERIFIED_SETTLEMENT_AND_VOID_PARITY")
+    if int(blueprint.colab_trials_consumed) < 1:
+        failures.append("INVALID_COLAB_TRIALS_COUNT")
+
+    exec_mode = str(blueprint.execution_mode).upper()
+    if reg in ("R0_ATOMIC", "R0_POST_CLINCH"):
+        if not blueprint.is_strictly_atomic_or_single_leg:
+            failures.append("POL29_NON_ATOMIC_TWO_LEG_FORBIDDEN_AS_R0")
+        if exec_mode not in ("POST_ONLY_MAKER", "ATOMIC_ONCHAIN_C1_NR2"):
+            failures.append(f"INVALID_R0_EXECUTION_MODE:{exec_mode}")
+    else:
+        if exec_mode != "POST_ONLY_MAKER":
+            failures.append(f"POL27_BUCKET2_MUST_BE_POST_ONLY_MAKER:{exec_mode}")
+        if float(blueprint.tte_cap_hours) <= 0.0 or float(blueprint.tte_cap_hours) > POL28_MAX_SHORT_TTE_HOURS:
+            failures.append(
+                f"POL28_TTE_CAP_OUT_OF_RANGE:{blueprint.tte_cap_hours}h (must be 0 < tte <= {POL28_MAX_SHORT_TTE_HOURS}h)"
+            )
+        if blueprint.is_crypto_correlated:
+            warnings.append("CRYPTO_CORRELATED_LOW_DIVERSIFICATION_PRIORITY")
+
+    if int(active_shadow_track_count) >= SHADOW_FLEET_PRUNE_THRESHOLD_ACTIVE:
+        prune_t = str(blueprint.recommended_prune_track or "").strip()
+        if not prune_t:
+            failures.append(
+                f"SLOT_BUDGET_REQUIRES_PRUNE_TRACK:active={active_shadow_track_count}>={SHADOW_FLEET_PRUNE_THRESHOLD_ACTIVE}"
+            )
+        elif prune_t in PROTECTED_LIVE_CORE_TRACKS:
+            failures.append(f"CANNOT_PRUNE_PROTECTED_LIVE_CORE:{prune_t}")
+
+    eval_verdict = None
+    early_shadow_admit = False
+    if evaluation is not None:
+        eval_verdict = str(evaluation.get("verdict") or "")
+        if eval_verdict != "PASS_GLASSBOX_GATE":
+            # Two-tier admission: allow early-sample real-L2 discoveries (`4 <= n_clusters < 20`)
+            # into READ-ONLY SHADOW ONLY when quality metrics already clear POL-27 quality floors,
+            # while still requiring full `>= 20` clusters + CI95_lo > 0 + PBO <= 0.20 before live capital!
+            n_cl = int(evaluation.get("n_clusters") or 0)
+            tot_15x = float(evaluation.get("total_pnl_15x_usd") or 0.0)
+            pf_15x = float(evaluation.get("pf_15x") or 0.0)
+            lbo_15x = float(evaluation.get("lbo_15x_usd") or 0.0)
+            avg_clv = float(evaluation.get("avg_clv_bps") or 0.0)
+            maker_ok = bool(evaluation.get("maker_only_0fee"))
+            losses = int(evaluation.get("losses") or 0)
+
+            qualifies_early_shadow = False
+            if not failures:  # Structural, Glass-Box, POL-28/29, void-parity & slot-budget MUST already pass
+                if reg in ("R0_ATOMIC", "R0_POST_CLINCH"):
+                    qualifies_early_shadow = (n_cl >= 4 and losses == 0 and tot_15x > 0.0)
+                else:
+                    qualifies_early_shadow = (
+                        n_cl >= 4
+                        and tot_15x > 0.0
+                        and pf_15x >= POL27_MIN_PF_15X
+                        and lbo_15x > 0.0
+                        and avg_clv >= POL27_MIN_CLV_BPS
+                        and maker_ok
+                    )
+            if qualifies_early_shadow:
+                early_shadow_admit = True
+                warnings.append(
+                    f"EARLY_SHADOW_ADMISSION_PENDING_LIVE_20CLUSTERS:n_clusters={n_cl}<{POL27_MIN_CLUSTERS_BUCKET2}"
+                )
+            else:
+                failures.append(f"OFFLINE_GATE_NOT_PASSED:{eval_verdict}")
+                for ef in evaluation.get("failures") or []:
+                    if ef not in failures:
+                        failures.append(str(ef))
+
+    cumulative_dsr_trials = max(1, int(baseline_dsr_trials)) + max(1, int(blueprint.colab_trials_consumed))
+    if failures:
+        verdict = "REJECT_BLUEPRINT"
+    elif early_shadow_admit:
+        verdict = "ADMIT_TO_SHADOW_ARENA"
+    else:
+        verdict = "READY_FOR_SHADOW_ARENA"
+    return {
+        "track_id": tid,
+        "regime": reg,
+        "verdict": verdict,
+        "glassbox_firewall_ok": gb_ok,
+        "cumulative_dsr_trials": cumulative_dsr_trials,
+        "colab_trials_consumed": int(blueprint.colab_trials_consumed),
+        "recommended_prune_track": blueprint.recommended_prune_track,
+        "offline_eval_verdict": eval_verdict,
+        "warnings": warnings,
+        "failures": failures,
+    }
+
+
+def simulate_clob_history_maker_trade(
+    *,
+    cluster_id: str,
+    price_points: Sequence[Tuple[float, float]],
+    entry_idx: int,
+    side: str,
+    limit_px: float,
+    settled_yes_outcome: int,
+    notional_usd: float = 10.0,
+    max_quote_wait_sec: float = 14400.0,
+    adverse_cushion_1x: float = 0.005,
+    adverse_cushion_15x: float = 0.0125,
+) -> Optional[CandidateTradeRecord]:
+    """
+    Strictly causal `0%`-fee passive `POST_ONLY_MAKER` fill simulator over
+    chronological Polymarket CLOB `(timestamp_sec, yes_price)` points.
+
+    Fill Realism (Anti-Optimism):
+      - Evaluates ONLY strictly future points (`t > entry_ts`) within `max_quote_wait_sec`.
+      - Requires a real cross-through `future_side_px <= limit_px - adverse_cushion_1x`
+        (never assumes resting limit fills at touch without trade-through!).
+      - Computes closing price from the penultimate pre-settlement point (or last
+        observed market point >= 10 minutes after fill) for honest `CLV` (`POL-27`).
+      - Models `1.5x` adverse-selection stress by shifting effective fill cost worse
+        by `adverse_cushion_15x` (e.g., extra pickoff when filled by informed flow).
+    """
+    if entry_idx < 0 or entry_idx >= len(price_points) - 3:
+        return None
+    s = str(side).upper()
+    if s not in ("YES", "NO"):
+        return None
+    lim = float(limit_px)
+    if lim <= 0.02 or lim >= 0.98 or notional_usd <= 0.0:
+        return None
+
+    t0, _ = price_points[entry_idx]
+    fill_idx: Optional[int] = None
+    fill_ts = float(t0)
+    # Stop at `len - 2` so at least one strictly future pre-settlement bar remains for CLV
+    for j in range(entry_idx + 1, len(price_points) - 2):
+        tj, yes_px = float(price_points[j][0]), float(price_points[j][1])
+        if tj - float(t0) > float(max_quote_wait_sec):
+            break
+        # Reject fills where price has already jumped to post-event terminal settlement
+        if yes_px <= 0.02 or yes_px >= 0.98:
+            break
+        side_px = yes_px if s == "YES" else (1.0 - yes_px)
+        if side_px <= lim - float(adverse_cushion_1x):
+            fill_idx = j
+            fill_ts = tj
+            break
+
+    if fill_idx is None:
+        return None
+
+    # Find the last strictly non-terminal pre-settlement bar (avoids +24h padded esports post-match bars)
+    close_idx: Optional[int] = None
+    for k in range(len(price_points) - 2, fill_idx, -1):
+        pk = float(price_points[k][1])
+        if 0.02 < pk < 0.98:
+            close_idx = k
+            break
+    if close_idx is None:
+        return None
+
+    exit_ts = float(price_points[-1][0])
+    close_yes = float(price_points[close_idx][1])
+    closing_side_px = max(0.001, min(0.999, close_yes if s == "YES" else (1.0 - close_yes)))
+
+    won = bool((int(settled_yes_outcome) == 1) if s == "YES" else (int(settled_yes_outcome) == 0))
+    payout_per_share = 1.0 if won else 0.0
+
+    # 0%-fee maker entry at `limit_px`, stressed at `limit_px + adverse_cushion_15x`
+    shares_1x = float(notional_usd) / lim
+    pnl_1x = shares_1x * (payout_per_share - lim)
+
+    eff_15x = min(0.995, lim + float(adverse_cushion_15x))
+    shares_15x = float(notional_usd) / eff_15x
+    pnl_15x = shares_15x * (payout_per_share - eff_15x)
+
+    return CandidateTradeRecord(
+        cluster_id=str(cluster_id),
+        entry_ts=fill_ts,
+        exit_ts=max(exit_ts, fill_ts + 60.0),
+        entry_px=round(lim, 4),
+        closing_px=round(closing_side_px, 4),
+        pnl_usd=round(pnl_1x, 4),
+        pnl_15x_usd=round(pnl_15x, 4),
+        notional_usd=round(float(notional_usd), 4),
+        is_maker_0fee=True,
+        won=won,
+    )
+
+
+def render_shadow_blueprint_markdown(
+    blueprint: ShadowTournamentBlueprint,
+    validation: Mapping[str, Any],
+    evaluation: Optional[Mapping[str, Any]] = None,
+) -> str:
+    """Renders a review-ready Shadow Tournament Blueprint spec for `ops/autonomy/colab_ideas/`."""
+    now_utc = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    ev = evaluation or {}
+    cpcv = ev.get("cpcv_6_2") or {}
+    lines = [
+        f"# Shadow Tournament Blueprint — `{blueprint.track_id}`: {blueprint.title}",
+        "",
+        f"**Generated UTC:** `{now_utc}` | **Source Notebook:** `{blueprint.notebook_source}`  ",
+        f"**Regime:** `{blueprint.regime}` | **Execution:** `{blueprint.execution_mode}` | **TTE Cap:** `{blueprint.tte_cap_hours}h`  ",
+        f"**Target File:** `{blueprint.target_dominus_file}` | **Crypto-Correlated:** `{blueprint.is_crypto_correlated}`  ",
+        f"**Blueprint Verdict:** **`{validation.get('verdict', 'UNKNOWN')}`** | **Cumulative `DSR` Trials:** `{validation.get('cumulative_dsr_trials')}` (`+{blueprint.colab_trials_consumed}` Colab trials)  ",
+        f"**1-In / 1-Out Prune Slot:** `{blueprint.recommended_prune_track or 'NONE_REQUIRED'}`",
+        "",
+        "## 1. Mechanism & Counterparty Edge",
+        blueprint.mechanism_summary.strip(),
+        "",
+        "**Economic Rationale:**  ",
+        blueprint.economic_rationale.strip(),
+        "",
+        "## 2. Oracle, Settlement & Void Parity Audit (`D-001` / `D-006` / `POL-29`)",
+        f"- **Oracle Source:** {blueprint.oracle_source}",
+        f"- **Strictly Atomic / Single-Leg:** `{blueprint.is_strictly_atomic_or_single_leg}`",
+        f"- **Void Parity Verified:** `{blueprint.settlement_void_parity_verified}` — {blueprint.settlement_void_parity_notes}",
+        "",
+        "## 3. Glass-Box Pricing & Day-1 Exit Parity Formulas (`POL-28`)",
+        f"- **Production Imports (stdlib only):** `{list(blueprint.prod_imports)}` | **Tunable Constants:** `{blueprint.num_tunable_params}/{GLASSBOX_MAX_TUNABLE_PARAMS}` | **Est. LOC:** `{blueprint.estimated_spec_loc}/{SHADOW_SPEC_MAX_LOC}`",
+        "",
+        "**Entry Pricing Rule:**",
+        "```text",
+        blueprint.entry_pricing_formula.strip(),
+        "```",
+        "",
+        "**Live Refreshed Exit `fair_prob` Formula (`barbell_live_fair_probs.json` parity):**",
+        "```text",
+        blueprint.exit_fair_prob_formula.strip(),
+        "```",
+        "",
+    ]
+    if ev:
+        lines.extend([
+            "## 4. Offline Historical Replay (`CPCV(6,2)` & `POL-27` Pre-Screen)",
+            "",
+            "| Metric | Value | Gate |",
+            "| :--- | :---: | :---: |",
+            f"| Trades / Clusters | `{ev.get('n_trades', 0)}` / `{ev.get('n_clusters', 0)}` (`{ev.get('wins', 0)}W/{ev.get('losses', 0)}L`) | `>= 15` (R0) / `>= 20` (B2) |",
+            f"| Avg CLV | `{ev.get('avg_clv_bps', 0.0):+.1f} bps` | `>= +100.0 bps` |",
+            f"| `1.5x` PnL / PF | `${ev.get('total_pnl_15x_usd', 0.0):+.2f}` / `PF={ev.get('pf_15x', 0.0):.2f}` | `> $0.00` / `>= 1.35` |",
+            f"| `CI95_lo` / `LBO` | `{ev.get('ci95_lo_15x')}` / `${ev.get('lbo_15x_usd', 0.0):+.2f}` | Both `> $0.00` |",
+            f"| `CPCV(6,2)` Splits / `PBO` | `{cpcv.get('positive_oos_splits', 0)}/{cpcv.get('n_splits', 0)}` / `{cpcv.get('pbo', 1.0):.3f}` | `<= 0.20` |",
+            f"| Deflated Sharpe (`n={ev.get('n_trials', 1)}`) | `{ev.get('dsr_prob', 0.0):.3f}` | Honest `DSR` |",
+            "",
+        ])
+    if validation.get("failures"):
+        lines.append("**Blocking Blueprint Failures:** " + ", ".join(f"`{f}`" for f in validation["failures"]))
+        lines.append("")
+    if validation.get("warnings"):
+        lines.append("**Advisory Warnings:** " + ", ".join(f"`{w}`" for w in validation["warnings"]))
+        lines.append("")
+    lines.append("> **Shadow-Only Deployment Rule:** Passing this offline blueprint ONLY authorizes wiring a read-only shadow track in `barbell_shadow_arena.py`. Live capital still requires `>= 20` real-time shadow clusters and `POL-27` graduation on `kraken-finland`.")
+    return "\n".join(lines) + "\n"
+
+
+def format_colab_ledger_row(
+    *,
+    notebook: str,
+    idea_id: str,
+    regime: str,
+    n_trials: int,
+    avg_clv_bps: Optional[float],
+    pf_15x: Optional[float],
+    pbo: Optional[float],
+    artifact_summary: str,
+    verdict: str,
+    date_utc: Optional[str] = None,
+) -> str:
+    """Formats a single append-only Markdown row for `ops/autonomy/colab_experiment_ledger.md`."""
+    d = date_utc or datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    clv_s = f"`{avg_clv_bps:+.1f} bps`" if avg_clv_bps is not None else "`n/a`"
+    pf_s = f"`{pf_15x:.2f}`" if pf_15x is not None else "`n/a`"
+    pbo_s = f"`{pbo:.3f}`" if pbo is not None else "`n/a`"
+    clean_art = str(artifact_summary).replace("|", "/").replace("\n", " ").strip()
+    return f"| `{d}` | `{notebook}` | `{idea_id}` | `{regime}` | `{int(n_trials)}` | {clv_s} | {pf_s} | {pbo_s} | {clean_art} | `{verdict}` |"
+
+
+def classify_market_vertical(question: str, factor_key: str = "", track_id: str = "") -> str:
+    """Deterministic vertical tagger for real L2 shadow telemetry sub-niche discovery."""
+    blob = f"{question} {factor_key} {track_id}".lower()
+    if any(k in blob for k in ("bitcoin", "btc", "ethereum", "eth", "solana", "sol", "xrp", "crypto", "deribit", "doge")):
+        return "CRYPTO"
+    if any(k in blob for k in ("highest temp", "temperature", "weather", "metar", "kxhigh", "wxstation")):
+        return "WEATHER"
+    if any(k in blob for k in ("counter-strike", "cs2", "league of legends", "lol:", "dota", "valorant", "esports", "bo3", "map 1")):
+        return "ESPORTS"
+    if any(k in blob for k in ("tennis", "atp", "wta", "set 1", "sets")):
+        return "TENNIS"
+    if any(k in blob for k in ("ufc", "mma", "fight", "boxing", "distance")):
+        return "COMBAT"
+    if any(k in blob for k in ("nba", "lakers", "celtics", "nuggets", "spurs", "rockets", "warriors", "knicks", "mavericks")):
+        return "NBA"
+    if any(k in blob for k in ("nfl", "chiefs", "eagles", "cowboys", "bills", "ravens", "packers", "49ers", "cfb", "ncaa")):
+        return "FOOTBALL"
+    if any(k in blob for k in ("nhl", "hockey", "bruins", "rangers", "oilers", "maple leafs")):
+        return "NHL"
+    if any(k in blob for k in ("soccer", "fc ", "premier league", "champions league", "ucl", "la liga", "serie a", "bundesliga", "btts")):
+        return "SOCCER"
+    if any(k in blob for k in ("fed ", "fomc", "cpi", "gdp", "inflation", "sofr", "rate cut", "recession", "unemployment")):
+        return "MACRO_FED"
+    if any(k in blob for k in ("nvda", "nvidia", "tsla", "tesla", "aapl", "apple", "s&p", "spx", "gold", "silver", "crude oil", "wti", "box office")):
+        return "EQUITY_COMMODITY_ENT"
+    return "OTHER"
+
+
+def mine_telemetry_subniches(
+    shadow_state: Mapping[str, Any],
+    *,
+    shadow_events: Sequence[Mapping[str, Any]] = (),
+    min_clusters: int = 4,
+) -> Dict[str, List[Dict[str, Any]]]:
+    """
+    Mines real Dominus L2 shadow telemetry (`barbell_shadow_state.json` +
+    `barbell_shadow_events.jsonl`) by `(track, vertical, exec_bucket)` to uncover:
+      - `hidden_alpha_subniches`: positive-EV, positive-CLV sub-niches (including winners
+        buried inside noisy or paused parent tracks)
+      - `toxic_subniches`: negative-EV or negative-CLV sub-niches to quarantine
+      - `all_subniches`: complete ranked breakdown
+    """
+    # Deduplicate settled records by (track, pos_key or market_id+opened_ts)
+    records: Dict[Tuple[str, str], Dict[str, Any]] = {}
+    tracks_map = shadow_state.get("tracks") or {}
+    for tid, tr in tracks_map.items():
+        if not isinstance(tr, Mapping):
+            continue
+        for c in tr.get("closed_trades") or []:
+            if not isinstance(c, Mapping):
+                continue
+            key = (str(tid), str(c.get("pos_key") or f"{c.get('market_id')}_{c.get('opened_ts')}"))
+            records[key] = dict(c, _track=str(tid))
+
+    for ev in shadow_events:
+        if not isinstance(ev, Mapping):
+            continue
+        if str(ev.get("event") or "").upper() not in ("SETTLE", "S2_CLOSE", "EARLY_RECYCLE"):
+            continue
+        tid = str(ev.get("track") or "")
+        if not tid:
+            continue
+        key = (tid, str(ev.get("pos_key") or f"{ev.get('market_id')}_{ev.get('opened_ts')}"))
+        if key not in records:
+            records[key] = dict(ev, _track=tid)
+
+    grouped: Dict[Tuple[str, str, str], List[Dict[str, Any]]] = defaultdict(list)
+    parent_pnl_15x: Dict[str, float] = defaultdict(float)
+
+    for (_, _), rec in records.items():
+        tid = str(rec.get("_track") or rec.get("track") or "")
+        p15_raw = rec.get(
+            "realized_pnl_15x_usd",
+            rec.get("pnl_15x_usd", rec.get("realized_pnl_usd", rec.get("pnl_usd", 0.0))),
+        )
+        try:
+            p15 = float(p15_raw or 0.0)
+        except Exception:
+            p15 = 0.0
+        parent_pnl_15x[tid] += p15
+
+        vertical = classify_market_vertical(
+            str(rec.get("question") or ""),
+            str(rec.get("factor_key") or ""),
+            tid,
+        )
+        em = str(rec.get("execution_mode") or "").upper()
+        exec_bucket = "MAKER_0FEE" if ("MAKER" in em or str(rec.get("fee_type") or "") == "zero_fee") else "TAKER_OR_UNSPEC"
+        grouped[(tid, vertical, exec_bucket)].append(rec)
+
+    all_rows: List[Dict[str, Any]] = []
+    hidden_alpha: List[Dict[str, Any]] = []
+    toxic: List[Dict[str, Any]] = []
+
+    for (tid, vertical, exec_bucket), recs in grouped.items():
+        by_cluster: Dict[str, float] = defaultdict(float)
+        pnls_15x: List[float] = []
+        clvs: List[float] = []
+        wins = 0
+        for r in recs:
+            p15 = float(
+                r.get(
+                    "realized_pnl_15x_usd",
+                    r.get("pnl_15x_usd", r.get("realized_pnl_usd", r.get("pnl_usd", 0.0))),
+                )
+                or 0.0
+            )
+            pnls_15x.append(p15)
+            cid = str(r.get("cluster_id") or r.get("factor_key") or r.get("market_id") or "UNK")
+            by_cluster[cid] += p15
+            if p15 > 0.0:
+                wins += 1
+            clv_v = r.get("clv_bps", r.get("clv_bps_live"))
+            if clv_v is not None:
+                try:
+                    clvs.append(float(clv_v))
+                except Exception:
+                    pass
+
+        n_cl = len(by_cluster)
+        if n_cl < int(min_clusters):
+            continue
+        tot_15x = sum(pnls_15x)
+        pf_15x = _profit_factor(pnls_15x)
+        cvals = sorted(by_cluster.values())
+        lbo_15x = float(sum(cvals[:-1])) if len(cvals) >= 2 else 0.0
+        avg_clv = statistics.fmean(clvs) if clvs else None
+
+        row = {
+            "track": tid,
+            "vertical": vertical,
+            "exec_bucket": exec_bucket,
+            "n_trades": len(recs),
+            "n_clusters": n_cl,
+            "win_rate": round(wins / len(recs), 4) if recs else 0.0,
+            "pnl_15x_usd": round(tot_15x, 2),
+            "pf_15x": round(pf_15x, 3),
+            "lbo_15x_usd": round(lbo_15x, 2),
+            "avg_clv_bps": round(avg_clv, 1) if avg_clv is not None else None,
+            "clv_n": len(clvs),
+            "parent_pnl_15x_usd": round(parent_pnl_15x[tid], 2),
+            "buried_in_losing_parent": bool(tot_15x > 0.0 and parent_pnl_15x[tid] < 0.0),
+        }
+        all_rows.append(row)
+
+        if tot_15x > 0.0 and pf_15x >= POL27_MIN_PF_15X and lbo_15x > 0.0 and (avg_clv is None or avg_clv >= POL27_MIN_CLV_BPS):
+            hidden_alpha.append(row)
+        elif (tot_15x < 0.0 and pf_15x < 0.85) or (avg_clv is not None and len(clvs) >= 3 and avg_clv <= -100.0):
+            toxic.append(row)
+
+    all_rows.sort(key=lambda x: (-x["pnl_15x_usd"], x["track"]))
+    hidden_alpha.sort(key=lambda x: (-int(x["buried_in_losing_parent"]), -x["pnl_15x_usd"]))
+    toxic.sort(key=lambda x: (x["pnl_15x_usd"], x["avg_clv_bps"] if x["avg_clv_bps"] is not None else 0.0))
+    return {
+        "hidden_alpha_subniches": hidden_alpha,
+        "toxic_subniches": toxic,
+        "all_subniches": all_rows,
+    }

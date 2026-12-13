@@ -140,12 +140,12 @@ def _pm_mkt(
 
 class TestPCL092Wave7SixNewShadowTracks(unittest.TestCase):
     def test_01_registry_lockstep_and_strict_shadow_only_isolation(self) -> None:
-        self.assertEqual(len(TRACK_IDS), 102)
+        self.assertEqual(len(TRACK_IDS), 103)
         self.assertEqual(len(R0_TOURNAMENT_TRACK_IDS), 44)
         self.assertEqual(len(R0_TRACK_TO_LIVE_SLEEVE), 44)
         self.assertEqual(len(BARBELL_TRACK_TO_LIVE_SLEEVE), 98)
         self.assertEqual(len(BARBELL_LIVE_ELIGIBLE_SPECS), 98)
-        self.assertEqual(len(SCORECARD_TRACK_SPECS), 102)
+        self.assertEqual(len(SCORECARD_TRACK_SPECS), 103)
         self.assertEqual(R0_TOURNAMENT_LIVE_SLEEVES & set(PURE_R0_CORE_SLEEVES), set())
         self.assertEqual(set(PURE_R0_CORE_SLEEVES) & set(MANAGED_BOUNDED_RISK_SLEEVES), set())
 
@@ -518,7 +518,7 @@ class TestPCL092Wave7SixNewShadowTracks(unittest.TestCase):
                 }],
                 kalshi_wave7_snap=kw7,
             )
-            self.assertEqual(len(arena.state["tracks"]), 102)
+            self.assertEqual(len(arena.state["tracks"]), 103)
             self.assertGreaterEqual(len(arena.state["tracks"]["T8A_KALSHI_EXTENDED_ESPORTS_ORACLE"]["resting_quotes"]), 2)
             self.assertEqual(len(arena.state["tracks"]["T8B_KALSHI_TENNIS_SHARP_ORACLE"]["resting_quotes"]), 1)
             self.assertEqual(len(arena.state["tracks"]["T8C_KALSHI_EU_SOCCER_EXTENDED_AND_3WAY_ORACLE"]["resting_quotes"]), 1)
@@ -535,7 +535,7 @@ class TestPCL092Wave7SixNewShadowTracks(unittest.TestCase):
 
             # Scorecard grades all 83 tracks cleanly
             rep = evaluate_barbell_graduation(arena.state)
-            self.assertEqual(len(rep["tracks"]), 102)
+            self.assertEqual(len(rep["tracks"]), 103)
 
 
 if __name__ == "__main__":

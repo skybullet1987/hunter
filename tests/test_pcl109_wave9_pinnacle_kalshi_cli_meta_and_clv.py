@@ -79,11 +79,11 @@ def _pair(yt: str, nt: str, y_bid: float, y_ask: float, sz: float = 250.0, ts: f
 
 class TestPCL109Wave9TournamentExpansion(unittest.TestCase):
     def test_01_lockstep_registries_shadow_isolation_and_r0_pruning(self) -> None:
-        self.assertEqual(len(TRACK_IDS), 102)
-        self.assertEqual(len(set(TRACK_IDS)), 102)
+        self.assertEqual(len(TRACK_IDS), 103)
+        self.assertEqual(len(set(TRACK_IDS)), 103)
         self.assertEqual(len(BARBELL_TRACK_TO_LIVE_SLEEVE), 98)
         self.assertEqual(len(BARBELL_LIVE_ELIGIBLE_SPECS), 98)
-        self.assertEqual(len(ebg.TRACK_SPECS), 102)
+        self.assertEqual(len(ebg.TRACK_SPECS), 103)
         self.assertIn("guest.api.arcadia.pinnacle.com", bsa.ALLOWED_PUBLIC_HOSTS)
         self.assertIn("mesonet.agron.iastate.edu", bsa.ALLOWED_PUBLIC_HOSTS)
 
@@ -115,11 +115,11 @@ class TestPCL109Wave9TournamentExpansion(unittest.TestCase):
             "R0_01_CRYPTO_STRICT_STRIKE_LADDER_DOMINANCE",
             "R0_19_US_SPORTS_ML_VS_FAVORITE_SPREAD_CORRIDOR",
             "R0_26_COMBAT_UFC_DISTANCE_VS_DECISION_DOMINANCE",
-            "R0_31_OFFICIAL_FINAL_SCOREBOARD_SETTLEMENT_BOND",
             "R0_33_TENNIS_BO3_MATCH_VS_HANDICAP_DOMINANCE",
         ):
             self.assertNotIn(keep_r0, bsa.PAUSED_LIVE_SHADOW_TRACKS)
         self.assertIn("R0_36_BOX_OFFICE_AND_STEAM_POST_CLINCH_LOCK", bsa.PAUSED_LIVE_SHADOW_TRACKS)
+        self.assertIn("R0_31_OFFICIAL_FINAL_SCOREBOARD_SETTLEMENT_BOND", bsa.PAUSED_LIVE_SHADOW_TRACKS)
 
     def test_02_power_devig_and_clv_math(self) -> None:
         self.assertAlmostEqual(american_odds_to_implied_prob(-110), 110.0 / 210.0, places=6)

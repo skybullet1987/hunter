@@ -67,6 +67,7 @@ from src.directional_alpha.barbell_shadow_strategies import (  # noqa: E402
     evaluate_s3_anchored_ipo,
     evaluate_s4a_disputed_merge,
     evaluate_t2b_sports_sharp_anchor,
+    evaluate_t15c_isolated_nhl_sharp_maker,
     evaluate_t2c_deribit_iv_crypto_no,
     evaluate_t2c_zero_fee_deadline_ladder_rv,
     evaluate_t2d_hawkes_count_bucket,
@@ -318,6 +319,13 @@ PAUSED_PCL150_SHADOW_TRACKS: FrozenSet[str] = frozenset({
     "T11G_WEATHER_CLI_VS_METAR_BASIS_ARBITRAGE",
 })
 
+# PCL-161 1-In / 1-Out Slot Budget (`D-010` 2-vCPU Swapless Hygiene):
+# Prunes dead 0-signal / 0-fill `R0_31_OFFICIAL_FINAL_SCOREBOARD_SETTLEMENT_BOND` to offset adding
+# Colab-discovered `T15C_ISOLATED_NHL_SHARP_MAKER` (`54` paused / `49` active of `103` `TRACK_IDS`).
+PAUSED_PCL161_SHADOW_TRACKS: FrozenSet[str] = frozenset({
+    "R0_31_OFFICIAL_FINAL_SCOREBOARD_SETTLEMENT_BOND",
+})
+
 # PCL-158 Shadow Strategy Repair & Re-Trial Overhaul:
 # 10 previously paused shadow tracks whose verified build defects (missing fixture-date guards,
 # line-suffixed Over/Under & dual-abbrev outcome parsers, undamped BL skew, continuous-vs-1m barrier bias,
@@ -364,6 +372,7 @@ PAUSED_LIVE_SHADOW_TRACKS: FrozenSet[str] = (
         | PAUSED_PCL134_SHADOW_TRACKS
         | PAUSED_PCL144_SHADOW_TRACKS
         | PAUSED_PCL150_SHADOW_TRACKS
+        | PAUSED_PCL161_SHADOW_TRACKS
     )
     - REPAIRED_PCL157_UNPAUSED_SHADOW_TRACKS
 )
@@ -7643,6 +7652,39 @@ def _us_equity_effective_calendar_tte_days(now_ts: float, end_ts: float, fallbac
     return max(0.005, rem_td * (365.0 / 252.0))
 
 
+def _compute_t5g_wick_adjusted_touch_prob(
+    *,
+    spot: float,
+    strike: float,
+    iv_eff: float,
+    tte_bar_d: float,
+    direction: str,
+) -> Tuple[float, float]:
+    """
+    PCL-155 / PCL-163 (`T5G`): Computes direction-aware `1m` Binance empirical-wick calibrated
+    one-touch barrier `p_hit` and effective multiplier `m_eff_1m` matching `evaluate_t5g_barrier_vs_expiry_reflection_rv`.
+    """
+    p_hit_mid = lognormal_barrier_hit_prob(
+        spot=spot,
+        strike=strike,
+        iv_annual=iv_eff,
+        tte_days=tte_bar_d,
+        direction=direction,
+        is_expiry_digital=False,
+        vol_safety_mult=1.0,
+    )
+    sig_rt = max(1e-6, float(iv_eff) * math.sqrt(max(1e-5, float(tte_bar_d) / 365.0)))
+    z_val = abs(math.log(float(strike) / float(spot))) / sig_rt
+    m_emp = empirical_binance_1m_wick_multiplier(z_val, direction)
+    w_tte = 1.0 if float(tte_bar_d) <= 2.0 else math.sqrt(2.0 / float(tte_bar_d))
+    m_eff = 1.0 + w_tte * (m_emp - 1.0)
+    if m_eff >= 1.0:
+        p_hit_adj = min(0.999, p_hit_mid * m_eff)
+    else:
+        p_hit_adj = p_hit_mid * (1.0 - 0.30 * (1.0 - m_eff))
+    return max(0.001, min(0.999, float(p_hit_adj))), float(m_eff)
+
+
 def _compute_lognormal_fair_p_yes(
     *,
     spot: float,
@@ -9684,6 +9726,7 @@ class BarbellShadowArena:
         espn_eid = str(
             q.get("espn_event_id")
             or (cid_s[6:] if cid_s.startswith("SPORT:") else "")
+            or (cid_s[4:] if cid_s.startswith("NHL:") else "")
             or q.get("event_id")
             or ""
         ).strip()
@@ -10067,15 +10110,16 @@ class BarbellShadowArena:
           - `S1_INPLAY_DELAY_MM`: tracks `+120s` real markout on simulated fills (`N>=100` gate).
           - `S2_NEGRISK_PRESPLIT_YES`: tracks leg completion vs 1-leg adverse fill skew over `6h` window.
         """
-        # 1. Pre-Game Passive Maker FIFO checks (`T2B_SPORTS_SHARP_ANCHOR` + `T4E_SPORTS_HEAVY_FAV_MAKER`)
+        # 1. Pre-Game Passive Maker FIFO checks (`T2B_SPORTS_SHARP_ANCHOR`, `T15C_ISOLATED_NHL_SHARP_MAKER`, `T4E_SPORTS_HEAVY_FAV_MAKER`)
         for mk_tid, mk_pfx in (
             ("T2B_SPORTS_SHARP_ANCHOR", "2B_MK"),
+            ("T15C_ISOLATED_NHL_SHARP_MAKER", "15C_MK"),
             ("T4E_SPORTS_HEAVY_FAV_MAKER", "4E_MK"),
         ):
             tr_mk = self.state["tracks"].get(mk_tid)
             if not isinstance(tr_mk, dict):
                 continue
-            max_age_s = 900.0 if mk_tid == "T2B_SPORTS_SHARP_ANCHOR" else (6.0 * 3600.0)
+            max_age_s = 900.0 if mk_tid in ("T2B_SPORTS_SHARP_ANCHOR", "T15C_ISOLATED_NHL_SHARP_MAKER") else (6.0 * 3600.0)
             for qk in list(tr_mk["resting_quotes"].keys()):
                 q = tr_mk["resting_quotes"][qk]
                 tid = str(q.get("token_id") or "")
@@ -10087,7 +10131,7 @@ class BarbellShadowArena:
                     del tr_mk["resting_quotes"][qk]
                     continue
                 lim_px = sf(q.get("limit_px"))
-                if mk_tid == "T2B_SPORTS_SHARP_ANCHOR":
+                if mk_tid in ("T2B_SPORTS_SHARP_ANCHOR", "T15C_ISOLATED_NHL_SHARP_MAKER"):
                     p_now, cancel_rsn = self._resolve_resting_t2b_fair_prob(
                         q,
                         qk,
@@ -15269,8 +15313,9 @@ class BarbellShadowArena:
         exp_index: Dict[Tuple[str, str], List[Tuple[float, float, float]]] = {}
         # PCL-115 shadow-only index: includes both UP (`yes_mid`) and DOWN (`1 - yes_mid`) across all dates
         shadow_exp_by_asset: Dict[str, Dict[str, List[Tuple[float, float, float]]]] = {}
-        # (m, asset, strike, direction, d_ymd, tte_barrier_sec)
-        barriers: List[Tuple[Mapping[str, Any], str, float, str, str, float]] = []
+        # (m, asset, strike, direction, d_ymd, tte_barrier_sec, is_live_open_5g, has_books_5g)
+        barriers: List[Tuple[Mapping[str, Any], str, float, str, str, float, bool, bool]] = []
+        _live_open_mids_5g, _ = self._load_live_open_market_and_token_ids()
         seen_ids: Set[str] = set()
         for m in crypto_markets:
             mid = str(m.get("id") or "")
@@ -15285,24 +15330,26 @@ class BarbellShadowArena:
             if asset == "TRX" or asset not in deribit_snap:  # PCL-095: TRX_USDC shadow-only inside T9K
                 continue
             yt, nt = extract_yes_no_tokens(m)
-            if not yt or not nt or yt not in books or nt not in books:
+            _has_books_5g = bool(yt and nt and yt in books and nt in books)
+            _is_open_5g = bool((not is_exp) and (mid in _live_open_mids_5g))
+            if (not _has_books_5g) and (not _is_open_5g):
                 continue
             end_ts = parse_iso_ts(m.get("endDate"))
             tte_sec = end_ts - now_ts
             tte_d = tte_sec / 86400.0
-            if not (0.08 <= tte_d <= 14.5):
+            if not ((0.005 if _is_open_5g else 0.08) <= tte_d <= 14.5):
                 continue
             # PCL-069: Match by question calendar date (falling back to US Eastern date, NOT UTC endDate[:10]!)
             d_ymd = _crypto_event_date_ymd(q, m.get("endDate"), end_ts, now_ts)
             if not d_ymd:
                 continue
-            if is_exp and direction == "UP" and books[yt].bids and books[yt].asks and books[yt].spread <= 0.05:
+            if _has_books_5g and is_exp and direction == "UP" and books[yt].bids and books[yt].asks and books[yt].spread <= 0.05:
                 exp_index.setdefault((asset, d_ymd), []).append((strike, books[yt].midpoint, max(60.0, tte_sec)))
                 shadow_exp_by_asset.setdefault(asset, {}).setdefault(d_ymd, []).append((strike, books[yt].midpoint, max(60.0, tte_sec)))
-            elif is_exp and direction == "DOWN" and books[yt].bids and books[yt].asks and books[yt].spread <= 0.05:
+            elif _has_books_5g and is_exp and direction == "DOWN" and books[yt].bids and books[yt].asks and books[yt].spread <= 0.05:
                 shadow_exp_by_asset.setdefault(asset, {}).setdefault(d_ymd, []).append((strike, max(0.005, min(0.995, 1.0 - books[yt].midpoint)), max(60.0, tte_sec)))
-            elif (not is_exp) and (0.20 <= tte_d <= 14.0):
-                barriers.append((m, asset, strike, direction, d_ymd, max(60.0, tte_sec)))
+            elif (not is_exp) and (((0.20 <= tte_d <= 14.0) and _has_books_5g) or (_is_open_5g and (0.005 <= tte_d <= 14.0))):
+                barriers.append((m, asset, strike, direction, d_ymd, max(60.0, tte_sec), _is_open_5g, _has_books_5g))
 
         def _interp_exp_rows(rows: Sequence[Tuple[float, float, float]], k_tgt: float) -> Tuple[Optional[float], Optional[float]]:
             for k_e, p_e, t_e_sec in rows:
@@ -15319,11 +15366,40 @@ class BarbellShadowArena:
 
         cur_dt = datetime.fromtimestamp(now_ts, tz=timezone.utc)
         is_wknd = (cur_dt.weekday() == 5) or (cur_dt.weekday() == 6 and cur_dt.hour < 21) or (cur_dt.weekday() == 4 and cur_dt.hour >= 21)
-        for m, asset, strike, direction, d_ymd, tte_bar_sec in barriers:
+
+        def _refresh_open_t5g_fair_prob(
+            _m: Mapping[str, Any], _asset: str, _strike: float, _dir: str, _tte_d: float
+        ) -> None:
+            _ds_op = deribit_snap.get(_asset)
+            if not isinstance(_ds_op, Mapping):
+                return
+            _spot_op = sf(_ds_op.get("spot"))
+            _iv_op = lookup_deribit_iv(_ds_op, _strike, _tte_d)
+            if _iv_op is None or _spot_op <= 0.0:
+                return
+            _iv_eff_op = float(_iv_op) * (0.88 if is_wknd else 1.0)
+            _p_hit_op, _ = _compute_t5g_wick_adjusted_touch_prob(
+                spot=_spot_op,
+                strike=_strike,
+                iv_eff=_iv_eff_op,
+                tte_bar_d=_tte_d,
+                direction=_dir,
+            )
+            _mid_op = str(_m.get("id") or "")
+            if _mid_op and str(_m.get("umaResolutionStatus") or "").strip().lower() != "disputed":
+                self._record_live_fair_prob(_mid_op, _p_hit_op, now_ts, "T5G_BARRIER_VS_EXPIRY_REFLECTION_RV")
+
+        for m, asset, strike, direction, d_ymd, tte_bar_sec, _is_open_5g, _has_books_5g in barriers:
             tte_d = tte_bar_sec / 86400.0
+            if (not _has_books_5g) or (tte_d < 0.20):
+                if _is_open_5g:
+                    _refresh_open_t5g_fair_prob(m, asset, strike, direction, tte_d)
+                continue
             exp_rows = exp_index.get((asset, d_ymd))
             if not exp_rows:
                 self._bump_track_diag("T5G", "no_same_day_expiry")
+                if _is_open_5g:
+                    _refresh_open_t5g_fair_prob(m, asset, strike, direction, tte_d)
                 # PCL-115 shadow-only nearest-horizon / DOWN-expiry fallback (never emits live signals or fair probs!)
                 if allow_shadow_fallback:
                     alt_map = shadow_exp_by_asset.get(asset) or {}
@@ -15386,6 +15462,8 @@ class BarbellShadowArena:
             exp_mid, tte_exp_sec = _interp_exp_rows(exp_rows, strike)
             if exp_mid is None or tte_exp_sec is None:
                 self._bump_track_diag("T5G", "no_strike_match")
+                if _is_open_5g:
+                    _refresh_open_t5g_fair_prob(m, asset, strike, direction, tte_d)
                 continue
             ds_asset = deribit_snap.get(asset)
             if not isinstance(ds_asset, Mapping):
@@ -15447,20 +15525,14 @@ class BarbellShadowArena:
                         spot=spot, strike=strike, iv_annual=_iv_eff_5g, tte_days=_tte_exp_d,
                         direction=direction, is_expiry_digital=True, vol_safety_mult=1.0,
                     )
-                    _p_hit_mid_5g = lognormal_barrier_hit_prob(
-                        spot=spot, strike=strike, iv_annual=_iv_eff_5g, tte_days=_tte_bar_d,
-                        direction=direction, is_expiry_digital=False, vol_safety_mult=1.0,
-                    )
                     if _p_exp_bs_5g > 0.01:
-                        _sig_rt_5g = max(1e-6, _iv_eff_5g * math.sqrt(max(1e-5, _tte_bar_d / 365.0)))
-                        _z_5g = abs(math.log(float(strike) / float(spot))) / _sig_rt_5g
-                        _m_emp_5g = empirical_binance_1m_wick_multiplier(_z_5g, direction)
-                        _w_tte_5g = 1.0 if _tte_bar_d <= 2.0 else math.sqrt(2.0 / _tte_bar_d)
-                        _m_eff_5g = 1.0 + _w_tte_5g * (_m_emp_5g - 1.0)
-                        if _m_eff_5g >= 1.0:
-                            _p_hit_adj_5g = min(0.999, _p_hit_mid_5g * _m_eff_5g)
-                        else:
-                            _p_hit_adj_5g = _p_hit_mid_5g * (1.0 - 0.30 * (1.0 - _m_eff_5g))
+                        _p_hit_adj_5g, _m_eff_5g = _compute_t5g_wick_adjusted_touch_prob(
+                            spot=spot,
+                            strike=strike,
+                            iv_eff=_iv_eff_5g,
+                            tte_bar_d=_tte_bar_d,
+                            direction=direction,
+                        )
                         _raw_r_5g = _p_hit_adj_5g / _p_exp_bs_5g
                         if abs(_tte_bar_d - _tte_exp_d) <= 1e-6:
                             _hi_same_5g = min(3.0, 2.02 * max(1.0, _m_eff_5g))
@@ -21451,6 +21523,53 @@ class BarbellShadowArena:
                             self._update_price_delta_5m(yt, yb.midpoint, _t2b_eval_ts)
                         if _t2b_opened_tok != nt:
                             self._update_price_delta_5m(nt, nb.midpoint, _t2b_eval_ts)
+
+                        # PCL-161: T15C Isolated NHL 0%-Fee Pre-Game Passive Maker (Colab v2 discovery; strictly shadow-only!)
+                        if (
+                            str(g.get("league") or "").upper() == "NHL"
+                            and not self._is_track_paused("T15C_ISOLATED_NHL_SHARP_MAKER")
+                            and g.get("game_state") == "PREGAME"
+                        ):
+                            self._record_live_fair_prob(mid, p_sharp, _t2b_eval_ts, "T15C_ISOLATED_NHL_SHARP_MAKER")
+                            _tte_h_15c = ((gs_ts_2b - _t2b_eval_ts) / 3600.0) if gs_ts_2b > _t2b_eval_ts else None
+                            fkey_15c = f"NHL:{g['event_id']}"
+                            hr_15c = max(0.0, self.nav_usd * 0.15 - self._factor_exposure_usd(fkey_15c))
+                            c_15c = evaluate_t15c_isolated_nhl_sharp_maker(
+                                league=str(g.get("league") or ""),
+                                market_id=mid,
+                                event_id=str(g["event_id"]),
+                                question=q,
+                                team_name=team_lbl,
+                                p_sharp=p_sharp,
+                                game_state=str(g["game_state"]),
+                                yes_book=yb,
+                                no_book=nb,
+                                volume_usd=sf(m.get("volumeNum", m.get("volume"))),
+                                fees_enabled=m.get("feesEnabled"),
+                                fee_type=m.get("feeType"),
+                                tte_hours=_tte_h_15c,
+                                nav_usd=self.nav_usd,
+                                factor_headroom_usd=hr_15c,
+                            )
+                            if c_15c is not None:
+                                tok_15c = yt if c_15c["side"] == "YES" else nt
+                                tr_15c = self.state["tracks"].get("T15C_ISOLATED_NHL_SHARP_MAKER")
+                                qk_15c_chk = f"15C_Q_{mid}"
+                                if isinstance(tr_15c, dict) and not (
+                                    mid in _open_market_ids(tr_15c)
+                                    or qk_15c_chk in tr_15c.get("resting_quotes", {})
+                                    or any(c.get("market_id") == mid for c in tr_15c["closed_trades"][-200:])
+                                ):
+                                    self._bump_track_diag("T15C", "passed")
+                                    if len(tr_15c["resting_quotes"]) < 15:
+                                        c_15c["token_id"] = tok_15c
+                                        c_15c["opened_ts"] = _t2b_eval_ts
+                                        c_15c["game_start_ts"] = gs_ts_2b
+                                        c_15c["event_id"] = gamma_eid_2b
+                                        c_15c["espn_event_id"] = espn_eid_2b
+                                        c_15c["end_ts"] = round(end_ts_2b, 3)
+                                        c_15c["outcomes"] = _parse_json_list_field(m.get("outcomes"))
+                                        tr_15c["resting_quotes"][qk_15c_chk] = c_15c
 
                         # PCL-050: T4E 2-Way Heavy-Favorite (`p_sharp >= 0.76`) 0%-Fee Pre-Game Passive Maker (moneylines only)
                         if (
