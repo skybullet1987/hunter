@@ -3052,6 +3052,89 @@ def load_state_from_remote(
     return doc
 
 
+def resolve_live_nav_usd(
+    *,
+    remote_host: Optional[str] = None,
+    remote_path: str = DEFAULT_REMOTE_STATE_PATH,
+    timeout_sec: float = 10.0,
+    fallback_nav_usd: float = DEFAULT_LIVE_NAV_USD,
+    max_local_age_sec: float = 86400.0,
+) -> float:
+    """
+    PCL-161: Read-only live reconciled NAV resolver (prefers `authoritative_financial_ledger.json`
+    `portfolio_nav_mark_to_bid_usd`, then `live_harvester_state.json` `total_account_equity` /
+    `live_bankroll`) so graduation scorecards never display a stale hardcoded NAV reference.
+    Enforces a freshness ceiling (`max_local_age_sec`) on local files so month-old checkout
+    snapshots never override live NAV or pollute hermetic tests.
+    """
+    def _extract_nav(doc: Any) -> Optional[float]:
+        if not isinstance(doc, Mapping):
+            return None
+        for k in (
+            "portfolio_nav_mark_to_bid_usd",
+            "total_account_equity_usd",
+            "total_account_equity",
+            "reconciled_nav_usd",
+            "live_bankroll_usd",
+            "live_bankroll",
+            "free_cash_pusd",
+        ):
+            v = _sf(doc.get(k), 0.0)
+            if v >= 10.0:
+                return round(v, 2)
+        return None
+
+    eff_timeout = max(1.0, min(float(timeout_sec or 10.0), 10.0))
+    if remote_host:
+        host = str(remote_host).strip()
+        if host and _SAFE_HOST_RE.match(host):
+            # Derive remote repo root from remote_path when possible (falls back to standard prod root)
+            r_str = str(remote_path or DEFAULT_REMOTE_STATE_PATH).strip()
+            r_root = r_str.split("/data/", 1)[0] if "/data/" in r_str else "/home/skybullet1987/quant_pipeline"
+            for rpath in (
+                f"{r_root}/data/polymarket/paa/authoritative_financial_ledger.json",
+                f"{r_root}/data/polymarket/live_harvester_state.json",
+            ):
+                try:
+                    doc = load_state_from_remote(host, rpath, timeout_sec=eff_timeout)
+                    v = _extract_nav(doc)
+                    if v is not None:
+                        return v
+                except Exception:
+                    continue
+        return round(float(fallback_nav_usd), 2)
+
+    now_local = time.time()
+    for lp in (
+        REPO_ROOT / "data" / "polymarket" / "paa" / "authoritative_financial_ledger.json",
+        REPO_ROOT / "data" / "polymarket" / "live_harvester_state.json",
+    ):
+        try:
+            if not lp.exists():
+                continue
+            doc = json.loads(lp.read_text(encoding="utf-8"))
+            if not isinstance(doc, Mapping):
+                continue
+            # Check semantic timestamp or file mtime against max_local_age_sec
+            ts_fresh: Optional[float] = None
+            rec_iso = doc.get("reconciled_at_utc") or doc.get("updated_at_utc")
+            if isinstance(rec_iso, str) and rec_iso.strip():
+                try:
+                    ts_fresh = datetime.fromisoformat(rec_iso.strip().replace("Z", "+00:00")).timestamp()
+                except Exception:
+                    ts_fresh = None
+            if ts_fresh is None:
+                ts_fresh = float(lp.stat().st_mtime)
+            if float(max_local_age_sec) > 0.0 and (now_local - ts_fresh) > float(max_local_age_sec):
+                continue
+            v = _extract_nav(doc)
+            if v is not None:
+                return v
+        except Exception:
+            continue
+    return round(float(fallback_nav_usd), 2)
+
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
     strip_sensitive_env_inplace()
     parser = argparse.ArgumentParser(
@@ -3077,7 +3160,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         help="Remote POSIX path to barbell_shadow_state.json (used with --remote)",
     )
     parser.add_argument("--ssh-timeout", type=float, default=20.0)
-    parser.add_argument("--live-nav-usd", type=float, default=DEFAULT_LIVE_NAV_USD)
+    parser.add_argument("--live-nav-usd", type=float, default=None)
     parser.add_argument("--min-hours", type=float, default=DEFAULT_MIN_ELAPSED_HOURS)
     parser.add_argument("--silence-soak-hours", type=float, default=DEFAULT_SILENCE_SOAK_HOURS)
     parser.add_argument("--silence-audit-hours", type=float, default=DEFAULT_SILENCE_AUDIT_HOURS)
@@ -3124,10 +3207,22 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         else:
             now_override = float(args.as_of_ts)
 
+    if args.live_nav_usd is not None:
+        resolved_live_nav_usd = float(args.live_nav_usd)
+    elif args.remote:
+        resolved_live_nav_usd = resolve_live_nav_usd(
+            remote_host=args.remote,
+            remote_path=args.remote_path,
+            timeout_sec=float(args.ssh_timeout),
+        )
+    elif args.state_path is None:
+        resolved_live_nav_usd = resolve_live_nav_usd(remote_host=None)
+    else:
+        resolved_live_nav_usd = float(DEFAULT_LIVE_NAV_USD)
     report = evaluate_barbell_graduation(
         state,
         now_ts=now_override,
-        live_nav_usd=float(args.live_nav_usd),
+        live_nav_usd=resolved_live_nav_usd,
         min_elapsed_hours=float(args.min_hours),
         min_clusters_override=args.min_clusters,
         max_drawdown_pct_nav=float(args.max_drawdown_pct),

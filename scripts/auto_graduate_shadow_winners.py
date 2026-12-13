@@ -1776,18 +1776,44 @@ def run_auto_graduation_cycle(
     if is_manual_graduation_only and not safety_halt_reasons:
         _selective_enabled_any = allow_r0_selective_canary or allow_barbell_selective_canary
         _paused_bb_shadow: set[str] = set()
+        _cur_rb_sel = _read_active_rb_cfg()
+        _w2_defer_sel = _blocked_barbell_tracks_set(_cur_rb_sel, is_prod_config=_is_prod_cfg_cycle)
+        _bb_live_on_sel = bool(_cur_rb_sel.get("enable_barbell_graduated_live", False)) and not bool(
+            _cur_rb_sel.get("single_leg_post_clinch_only_mode", False)
+        )
+        _w1_allow_sel = {
+            str(x).strip().upper()
+            for x in (_cur_rb_sel.get("graduated_wave1_allowed_barbell_tracks") or ())
+            if str(x).strip()
+        }
+        _already_live_bb_tracks_u: set[str] = set()
+        if _bb_live_on_sel:
+            for _x_lv in (_cur_rb_sel.get("barbell_graduated_tracks") or ()):
+                _xu = str(_x_lv).strip().upper()
+                if not _xu or _xu in _w2_defer_sel:
+                    continue
+                if (not _xu.startswith("R0_")) and _w1_allow_sel and _xu not in _w1_allow_sel:
+                    continue
+                _already_live_bb_tracks_u.add(_xu)
         if _selective_enabled_any:
             try:
                 from scripts.barbell_shadow_arena import PAUSED_LIVE_SHADOW_TRACKS as _PS_BB
                 _paused_bb_shadow = {str(x).strip().upper() for x in _PS_BB}
             except Exception:
                 _paused_bb_shadow = set()
-            _cur_rb_sel = _read_active_rb_cfg()
-            _w2_defer_sel = _blocked_barbell_tracks_set(_cur_rb_sel, is_prod_config=_is_prod_cfg_cycle)
             bb_dom_sel = domains.setdefault("barbell_tracks", {})
         for _ready_bb in list((barbell_eval or {}).get("ready_tracks") or []):
             _tid_s = str(_ready_bb)
             _tid_u = _tid_s.strip().upper()
+            if _tid_u in _already_live_bb_tracks_u:
+                _log_event({
+                    "ts": round(now_f, 2),
+                    "utc": now_iso,
+                    "domain": "barbell_tracks",
+                    "track": _tid_s,
+                    "action": "ALREADY_LIVE_GRADUATED",
+                })
+                continue
             _is_r0_tid = _tid_u.startswith("R0_")
             _eligible_sel = bool(
                 _selective_enabled_any

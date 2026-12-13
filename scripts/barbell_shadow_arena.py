@@ -2224,41 +2224,70 @@ def fetch_kalshi_oracle_snapshot(now_ts: float) -> Dict[str, List[Dict[str, Any]
             })
 
     for series, asset in (("KXINX", "SPX"), ("KXBTCD", "BTC"), ("KXETHD", "ETH")):
+        # PCL-161: Kalshi `/markets?series_ticker=KXBTCD&limit=80` returns far-OTM `0.00/0.01` strikes first
+        # (yielding `kalshi_px_quotes == 1`), whereas `/events?with_nested_markets=true&limit=6` returns all
+        # live events with ATM strikes (`~96` tight BTC/ETH/SPX quotes in 3 requests). Fall back cleanly to
+        # `/markets` if `/events` fails OR yields 0 tight quotes for the series.
+        def _collect_kalshi_px_rows(mkts_iter: Sequence[Mapping[str, Any]]) -> int:
+            added = 0
+            for m in mkts_iter:
+                if not isinstance(m, Mapping):
+                    continue
+                yb = sf(m.get("yes_bid_dollars"), -1.0)
+                ya = sf(m.get("yes_ask_dollars"), -1.0)
+                if not (0.01 <= yb < ya <= 0.99) or (ya - yb) > 0.045:
+                    continue
+                close_ts = parse_iso_ts(m.get("close_time"))
+                if close_ts <= now_ts:
+                    continue
+                stype = str(m.get("strike_type") or "").strip().lower()
+                if stype not in ("greater", "less", "between"):
+                    continue
+                fl = sf(m.get("floor_strike"), -1.0)
+                cp = sf(m.get("cap_strike"), -1.0)
+                d_ymd = str(m.get("close_time") or "")[:10]
+                price_rows.append({
+                    "series": series,
+                    "asset": asset,
+                    "ticker": str(m.get("ticker") or ""),
+                    "close_ts": close_ts,
+                    "date_ymd": d_ymd,
+                    "strike_type": stype,
+                    "floor_strike": fl if fl > 0.0 else None,
+                    "cap_strike": cp if cp > 0.0 else None,
+                    "yes_bid": round(yb, 4),
+                    "yes_ask": round(ya, 4),
+                })
+                added += 1
+            return added
+
+        _raw_px_mkts: List[Mapping[str, Any]] = []
         try:
-            doc = _http_json(
-                f"https://api.elections.kalshi.com/trade-api/v2/markets?series_ticker={series}&status=open&limit=80",
+            ev_doc = _http_json(
+                f"https://api.elections.kalshi.com/trade-api/v2/events?series_ticker={series}&status=open&with_nested_markets=true&limit=6",
                 timeout=7.0,
             )
+            if isinstance(ev_doc, Mapping) and isinstance(ev_doc.get("events"), list):
+                for _ev_k in ev_doc.get("events") or ():
+                    if isinstance(_ev_k, Mapping):
+                        for _mk_k in (_ev_k.get("markets") or ()):
+                            if isinstance(_mk_k, Mapping):
+                                _raw_px_mkts.append(_mk_k)
+            elif isinstance(ev_doc, Mapping) and isinstance(ev_doc.get("markets"), list):
+                _raw_px_mkts = [m for m in (ev_doc.get("markets") or ()) if isinstance(m, Mapping)]
         except Exception:
-            continue
-        for m in (doc.get("markets") or []) if isinstance(doc, Mapping) else []:
-            if not isinstance(m, Mapping):
+            _raw_px_mkts = []
+        _added_from_events = _collect_kalshi_px_rows(_raw_px_mkts) if _raw_px_mkts else 0
+        if _added_from_events == 0:
+            try:
+                doc = _http_json(
+                    f"https://api.elections.kalshi.com/trade-api/v2/markets?series_ticker={series}&status=open&limit=80",
+                    timeout=7.0,
+                )
+                if isinstance(doc, Mapping) and isinstance(doc.get("markets"), list):
+                    _collect_kalshi_px_rows([m for m in (doc.get("markets") or ()) if isinstance(m, Mapping)])
+            except Exception:
                 continue
-            yb = sf(m.get("yes_bid_dollars"), -1.0)
-            ya = sf(m.get("yes_ask_dollars"), -1.0)
-            if not (0.01 <= yb < ya <= 0.99) or (ya - yb) > 0.045:
-                continue
-            close_ts = parse_iso_ts(m.get("close_time"))
-            if close_ts <= now_ts:
-                continue
-            stype = str(m.get("strike_type") or "").strip().lower()
-            if stype not in ("greater", "less", "between"):
-                continue
-            fl = sf(m.get("floor_strike"), -1.0)
-            cp = sf(m.get("cap_strike"), -1.0)
-            d_ymd = str(m.get("close_time") or "")[:10]
-            price_rows.append({
-                "series": series,
-                "asset": asset,
-                "ticker": str(m.get("ticker") or ""),
-                "close_ts": close_ts,
-                "date_ymd": d_ymd,
-                "strike_type": stype,
-                "floor_strike": fl if fl > 0.0 else None,
-                "cap_strike": cp if cp > 0.0 else None,
-                "yes_bid": round(yb, 4),
-                "yes_ask": round(ya, 4),
-            })
 
     sports_rows: List[Dict[str, Any]] = []
     for series, league in (("KXNBAGAME", "NBA"), ("KXNHLGAME", "NHL"), ("KXNFLGAME", "NFL")):
@@ -11255,6 +11284,29 @@ class BarbellShadowArena:
             ws_fast_snipe=False,
         )
 
+    def _is_r0_ws_watchlist_export_enabled(self) -> bool:
+        """
+        PCL-161: Returns False when explicitly disabled (`r0_ws_watchlist_path is False`) OR on default
+        production path (`r0_ws_watchlist_path is None`) when none of `R0_39`/`R0_42`/`R0_44` are live-promoted,
+        eliminating unnecessary 45s disk reads/parses/writes under v11.0 `POL-29` while preserving explicit-path tests.
+        """
+        out_path_raw = getattr(self, "r0_ws_watchlist_path", None)
+        if out_path_raw is False:
+            return False
+        if out_path_raw is None:
+            _r0_ws_targets = {
+                "R0_39_NEGRISK_FAVORITE_PAIR_MAKER_CONVERT",
+                "R0_42_NEGRISK_FAVORITE_TRIPLE_AND_TAIL_CONVERT",
+                "R0_44_HEDGED_LP_REWARD_COMPLETE_SET_SHIELD",
+            }
+            try:
+                _prom_wl = self._active_promoted_live_tracks()
+            except Exception:
+                _prom_wl = set()
+            if not (_prom_wl & _r0_ws_targets):
+                return False
+        return True
+
     def _maybe_export_r0_ws_top30_watchlist(
         self,
         *,
@@ -11269,9 +11321,9 @@ class BarbellShadowArena:
         PCL-143: Atomically persists Top 15 `R0_44` cross-condition LP reward pairs + Top 15 `R0_39`/`R0_42`
         verified `NegRisk` slates to `data/polymarket/r0_ws_top30_watchlist.json` for Harvester's sharded WS.
         """
-        out_path_raw = getattr(self, "r0_ws_watchlist_path", None)
-        if out_path_raw is False:
+        if not self._is_r0_ws_watchlist_export_enabled():
             return None
+        out_path_raw = getattr(self, "r0_ws_watchlist_path", None)
         last_w = sf(getattr(self, "_last_r0_ws_watchlist_write_ts", 0.0), 0.0)
         if last_w > 0.0 and (float(now_ts) - last_w) < float(min_interval_sec):
             return None
@@ -22289,8 +22341,10 @@ class BarbellShadowArena:
         from truncating a fresh full-cycle Top-30 R0_WS watchlist down to <=5 slates while
         retaining fresh fast-refresh slates/seed_books and stripping any corrupt self-pairs.
         """
+        if not self._is_r0_ws_watchlist_export_enabled():
+            return None
         out_path_raw = getattr(self, "r0_ws_watchlist_path", None)
-        wl_path = Path(out_path_raw) if out_path_raw else (self.out_dir.parent / "polymarket" / "r0_ws_top30_watchlist.json")
+        wl_path = Path(out_path_raw) if isinstance(out_path_raw, (str, Path)) else (self.out_dir.parent / "polymarket" / "r0_ws_top30_watchlist.json")
         prev_raw_bytes: Optional[bytes] = None
         prev_wl: Optional[Dict[str, Any]] = None
         if wl_path.exists():
@@ -22749,6 +22803,40 @@ class BarbellShadowArena:
                                 toks_uniq.append(_tk5g)
                                 _live_tok_set_5g.add(_tk5g)
                                 _added_5g += 1
+            # PCL-161: Guarantee short-TTE (`0.50d <= tte <= 3.60d`) `T4C`/`T2C` crypto markets stay `< 60s`
+            # fresh across `45s` fast refreshes (preventing `697s > 300s` fair-prob staleness between `8-10m`
+            # full cycles). Adds complete `(yes, no)` pairs atomically (`<= 60` tokens, `0` live displacement)
+            # AND merges any newly hydrated `extra_crypto_mkts` into `_crp_fast` so `T4C`/`T2C` evaluate them.
+            if prom_tracks & {"T4C_MIDRANGE_DERIBIT_IV_SKEW", "T2C_DERIBIT_IV_AND_MACRO_LADDERS"}:
+                _live_tok_set_c = set(toks_uniq)
+                _crp_fast_ids = {str(m.get("id") or "") for m in _crp_fast if isinstance(m, Mapping) and m.get("id")}
+                _crp_fast_added: List[Dict[str, Any]] = []
+                _added_c = 0
+                for _cm in list(_crp_fast) + list(ctx.get("extra_crypto_mkts") or ()):
+                    if _added_c >= 60:
+                        break
+                    if not isinstance(_cm, Mapping):
+                        continue
+                    _cend = parse_iso_ts(_cm.get("endDate") or _cm.get("endDateIso"))
+                    _tte_s_c = _cend - now_ts
+                    if _tte_s_c < 0.50 * 86400.0 or _tte_s_c > 3.60 * 86400.0:
+                        continue
+                    _yt_c, _nt_c = extract_yes_no_tokens(_cm)
+                    if not (_yt_c and _nt_c):
+                        continue
+                    _miss_pair = [t for t in (_yt_c, _nt_c) if t not in _live_tok_set_c]
+                    if _added_c + len(_miss_pair) > 60:
+                        continue
+                    for _tkc in _miss_pair:
+                        toks_uniq.append(_tkc)
+                        _live_tok_set_c.add(_tkc)
+                        _added_c += 1
+                    _cm_id = str(_cm.get("id") or "")
+                    if _cm_id and _cm_id not in _crp_fast_ids:
+                        _crp_fast_ids.add(_cm_id)
+                        _crp_fast_added.append(dict(_cm))
+                if _crp_fast_added:
+                    _crp_fast = list(_crp_fast) + _crp_fast_added
             # PCL-135 Move A: Append up to 16 resting-quote leg tokens for shadow `T13A` strictly AFTER
             # the 650 promoted live token slice (0 added when T13A has no resting quotes; 0 live displacement).
             _t13a_rqs = ((self.state.get("tracks") or {}).get("T13A_DELTA_NEUTRAL_RANGE_VS_STRIKE_GAMMA_PAIR") or {}).get("resting_quotes") or {}

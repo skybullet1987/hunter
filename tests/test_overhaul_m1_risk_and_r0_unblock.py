@@ -159,12 +159,12 @@ class TestOverhaulM1RiskAndR0Unblock(unittest.TestCase):
         paused = set(rb["paused_riskless_sleeves"])
         for sl in ("D1_SAME_ORACLE_DOMINANCE_BOX", "D1_QUIET_BOOK_BOX", "D1_4H_DOMINANCE_BOX"):
             self.assertNotIn(sl, paused)
-        self.assertAlmostEqual(float(rb["live_sleeve_reset_entry_ts"]["D1_SAME_ORACLE_DOMINANCE_BOX"]), 1796932800.0, places=1)
+        self.assertAlmostEqual(float(rb["live_sleeve_reset_entry_ts"]["D1_SAME_ORACLE_DOMINANCE_BOX"]), 1797170000.0, places=1)
         self.assertEqual(int(rb["d1_probation_max_post_reset_losses"]), 1)
         self.assertAlmostEqual(float(rb["d1_probation_max_post_reset_net_loss_usd"]), 2.0, places=2)
 
-        # Pre-reset Dec 1-2 losses (< 1796932800.0) MUST NOT trip the reset probation breaker
-        now_post = 1796936400.0
+        # Pre-reset losses (< 1797170000.0) MUST NOT trip the reset probation breaker
+        now_post = 1797173600.0
         harv = SimpleNamespace(
             closed_positions=[
                 {
@@ -191,15 +191,15 @@ class TestOverhaulM1RiskAndR0Unblock(unittest.TestCase):
         self.assertFalse(st_pre["tripped"])
         self.assertEqual(st_pre["post_reset_losses"], 0)
 
-        # Post-reset losses (>= 1796932800.0) still trip at 2 losses or -$3.00 net DD
+        # Post-reset losses (>= 1797170000.0) trip strictly at POL-29 limit (1 loss / -$2.00 net DD)
         harv_post = SimpleNamespace(
             closed_positions=[
                 *harv.closed_positions,
                 {
                     "sleeve": "D1_SAME_ORACLE_DOMINANCE_BOX",
                     "asset": "BTC",
-                    "entry_ts": 1796933000.0,
-                    "exit_ts": 1796934000.0,
+                    "entry_ts": 1797170200.0,
+                    "exit_ts": 1797171000.0,
                     "notional_usd": 10.0,
                     "net_pnl_usd": -1.60,
                     "won": False,
@@ -207,8 +207,8 @@ class TestOverhaulM1RiskAndR0Unblock(unittest.TestCase):
                 {
                     "sleeve": "D1_4H_DOMINANCE_BOX",
                     "asset": "SOL",
-                    "entry_ts": 1796934500.0,
-                    "exit_ts": 1796935000.0,
+                    "entry_ts": 1797171500.0,
+                    "exit_ts": 1797172000.0,
                     "notional_usd": 10.0,
                     "net_pnl_usd": -1.55,
                     "won": False,
@@ -319,7 +319,7 @@ class TestOverhaulM1RiskAndR0Unblock(unittest.TestCase):
         self.assertAlmostEqual(rb["barbell_net_delta_crypto_cap_usd"], 200.0, places=2)
         self.assertAlmostEqual(rb["barbell_net_delta_crypto_cap_nav_pct"], 0.16, places=4)
         self.assertAlmostEqual(rb["barbell_crypto_convex_max_tte_days"], 1.5, places=2)
-        self.assertAlmostEqual(rb["barbell_t2c_max_tte_days"], 2.0, places=2)
+        self.assertAlmostEqual(rb["barbell_t2c_max_tte_days"], 3.5, places=2)
         self.assertAlmostEqual(rb["graduated_tournament_daily_net_loss_usd"], 6.0, places=2)
         self.assertAlmostEqual(rb["graduated_tournament_daily_gross_loss_usd"], 9.6, places=2)
         self.assertAlmostEqual(rb["graduated_track_fast_fail_max_drawdown_usd"], 6.0, places=2)

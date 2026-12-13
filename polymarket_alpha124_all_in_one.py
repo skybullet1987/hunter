@@ -1,7 +1,7 @@
 """
 ========================================================================================
 DOMINUS POLYMARKET ALPHA-124 EXPANSION + PROJECTIONS + TESTS (COMPANION BUNDLE)
-Generated: 2026-12-13 08:01:08 UTC
+Generated: 2026-12-13 14:44:54 UTC
 Pairs with polymarket_all_in_one.txt (no artificial size cap per D-016)
 Repository: C:/Users/Anton/source/repos/Dominus
 ========================================================================================
@@ -22,7 +22,7 @@ TABLE OF CONTENTS (Exact 1-Based Line Ranges & Raw Module Sizes):
   [13] src/polymarket_research/riskless_frontier_v2_engine.py (Lines 17,211 - 19,100 | 90,303 B) :: Riskless Frontier v2 Engine (NR2 Subset Convert + Free Tail, SP4 NBA Props, BOND2 Whitelisted MOOv2, SOC1 3-Way Soccer, LP1 Implication Matrix, API1 BO3 Esports)
   [14] src/polymarket_research/riskless_frontier_v3_engine.py (Lines 19,101 - 21,435 | 113,133 B) :: Riskless Frontier v3 Engine (NFL Exact Margin/Spread, Subperiod Clinch, Deadline Ladder, Tennis Retirement-Safe Corridor, Multi-Sport Post-Review Clinch)
   [15] src/polymarket_research/riskless_frontier_v4_engine.py (Lines 21,436 - 23,967 | 126,900 B) :: Riskless Frontier v4 Evergreen Engine (AFF1 Subperiod Collapse, SOC2 83-State Lattice, NFL_PRP1 Locks, SUM1 Frechet Triangles, CRY_INC1 Binance Inclusion, MKR_LOCK1)
-  [16] src/polymarket_research/alpha_124_shadow_daemon.py (Lines 23,968 - 44,054 | 1,112,121 B) :: Unified Multi-Vertical Shadow Daemon (Crypto, Weather METAR/HKO, Pyth Commodities/Metals/Equities, Sports, UMA Bonds, Frontier v2/v3/v4)
+  [16] src/polymarket_research/alpha_124_shadow_daemon.py (Lines 23,968 - 44,097 | 1,114,570 B) :: Unified Multi-Vertical Shadow Daemon (Crypto, Weather METAR/HKO, Pyth Commodities/Metals/Equities, Sports, UMA Bonds, Frontier v2/v3/v4)
 """
 
 from __future__ import annotations
@@ -43821,7 +43821,24 @@ class Alpha124ShadowDaemon:
                         self.last_nba_endgame_scan_ts = t0
                         self._bg_nba_task = asyncio.create_task(self._run_bg_nba_endgame())
 
-                    _mid_cadence = 90.0 if self.riskless_bridge_only else 18.0
+                    _rb_a124_cfg = {}
+                    try:
+                        _rb_a124_cfg = (getattr(GLOBAL_GOVERNANCE_MANAGER, "snapshot", None) or {}).get("riskless_boxes") or {}
+                    except Exception:
+                        _rb_a124_cfg = {}
+                    _paused_a124 = {str(x).strip().upper() for x in (_rb_a124_cfg.get("paused_riskless_sleeves") or ())}
+                    _xm_disabled_a124 = bool(
+                        self.riskless_bridge_only
+                        and isinstance(_rb_a124_cfg, dict)
+                        and bool(_rb_a124_cfg)
+                        and not bool(_rb_a124_cfg.get("enable_xm_passive_maker_canary", False))
+                        and not bool(_rb_a124_cfg.get("enable_two_leg_maker_anchor_boxes", False))
+                    )
+                    _mid_cadence = (
+                        180.0
+                        if (_xm_disabled_a124 and "B2_BARRIER_NO_LOCK" in _paused_a124)
+                        else (90.0 if self.riskless_bridge_only else 18.0)
+                    )
                     if not _defer_bg_for_s2 and (t0 - self.last_crypto_mid_scan_ts) >= _mid_cadence and (
                         self._bg_mid_task is None or self._bg_mid_task.done()
                     ):
@@ -43838,7 +43855,7 @@ class Alpha124ShadowDaemon:
 
                     tradfi_cadence = self._tradfi_sports_scan_cadence_sec(t0)
                     if self.riskless_bridge_only:
-                        tradfi_cadence = max(tradfi_cadence, 35.0)
+                        tradfi_cadence = max(tradfi_cadence, 45.0 if _xm_disabled_a124 else 35.0)
                     if not _defer_bg_for_s2 and (t0 - self.last_tradfi_sports_scan_ts) >= tradfi_cadence and (
                         self._bg_tradfi_task is None or self._bg_tradfi_task.done()
                     ):
@@ -43884,7 +43901,7 @@ class Alpha124ShadowDaemon:
                     self.single_scan
                     or not self.riskless_bridge_only
                     or _st_sig != self.__dict__.get("_last_bridge_state_sig")
-                    or (time.time() - _last_sw_ts) >= 15.0
+                    or (time.time() - _last_sw_ts) >= 30.0
                 ):
                     self.__dict__["_last_bridge_state_sig"] = _st_sig
                     await self.write_state_files_async(opps)
@@ -43913,11 +43930,15 @@ class Alpha124ShadowDaemon:
                 _s2_live_active = self._s2_bridge_scanning_enabled()
                 if _s2_live_active and self.is_in_exact_twap_lock_window(now_end):
                     target_cadence = 3.0
-                elif self.is_in_same_oracle_overlap_window(now_end):
+                elif (self.dominance_pairs or self.dominance_4h_pairs or not self.riskless_bridge_only) and self.is_in_same_oracle_overlap_window(now_end):
                     target_cadence = 3.5
                 elif self.pending_zero_fee_maker_anchors:
                     target_cadence = 4.0
-                elif 8.0 <= rem_4h_end <= 905.0 or self.pending_preopen_straddles or self.has_live_sports_window(now_end):
+                elif (
+                    ((self.dominance_4h_pairs or not self.riskless_bridge_only) and 8.0 <= rem_4h_end <= 905.0)
+                    or self.pending_preopen_straddles
+                    or self.has_live_sports_window(now_end)
+                ):
                     target_cadence = 6.0
                 else:
                     target_cadence = 12.0
@@ -43950,7 +43971,11 @@ class Alpha124ShadowDaemon:
                             await self.manage_pending_maker_anchors(now_ts=now_s)
                         if self.pending_zero_fee_maker_anchors:
                             await self.manage_pending_zero_fee_maker_anchors(now_ts=now_s)
-                    _nr_ws_gap = 1.50 if self.riskless_bridge_only else 0.25
+                    _has_atomic_ws_slates = bool(
+                        getattr(self, "negrisk_convert_slates", None)
+                        or getattr(self, "zerofee_general_binaries", None)
+                    )
+                    _nr_ws_gap = 0.35 if _has_atomic_ws_slates else (1.50 if self.riskless_bridge_only else 0.25)
                     if nr_ws_triggered and (now_s - getattr(self, "_last_fast_nr_subscan", 0.0)) >= _nr_ws_gap:
                         self._last_fast_nr_subscan = now_s
                         await self._scan_ws_reactive_negrisk_arbs(now_s)
@@ -43982,9 +44007,27 @@ class Alpha124ShadowDaemon:
                     # Step down cadence immediately if we just entered the final-55s TWAP lock window
                     if _s2_live_active and target_cadence > 3.0 and self.is_in_exact_twap_lock_window(now_s):
                         break
-                    wait_cap = min(0.20, max(0.03, deadline - time.time()))
+                    _idle_bridge_sleep = bool(
+                        self.riskless_bridge_only
+                        and not _s2_live_active
+                        and not self.dominance_pairs
+                        and not self.dominance_4h_pairs
+                        and not self.pending_maker_anchors
+                        and not self.pending_zero_fee_maker_anchors
+                    )
+                    wait_cap = min(1.0 if _idle_bridge_sleep else 0.20, max(0.03, deadline - time.time()))
                     try:
-                        await asyncio.wait_for(self._ws_d1_wakeup.wait(), timeout=wait_cap)
+                        _w_d1 = asyncio.create_task(self._ws_d1_wakeup.wait())
+                        _w_nr = asyncio.create_task(self._ws_nr_wakeup.wait())
+                        _done_w, _pend_w = await asyncio.wait(
+                            (_w_d1, _w_nr),
+                            timeout=wait_cap,
+                            return_when=asyncio.FIRST_COMPLETED,
+                        )
+                        for _pw in _pend_w:
+                            _pw.cancel()
+                        if _pend_w:
+                            await asyncio.gather(*_pend_w, return_exceptions=True)
                     except asyncio.TimeoutError:
                         pass
         finally:

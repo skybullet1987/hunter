@@ -7870,6 +7870,12 @@ def step_v14_graduated_tournament_orchestrator(
                     if (_is_dry_custom_rb and "barbell_disable_mtm_stop_loss_short_tte_hours" not in _harv_rb_ov_top)
                     else max(0.0, _sf(v8_cfg.get("barbell_disable_mtm_stop_loss_short_tte_hours"), 0.0))
                 )
+                # PCL-161 (POL-28 / D-019 parity): When `T2C` max TTE is extended (`3.5d` = `84h`),
+                # align `T2C`'s MTM stop-loss exemption horizon to `max(_mtm_sl_exempt_h, t2c_max_tte_days * 24h)`
+                # so newly unlocked `2.05d-3.50d` `0%`-fee maker fills aren't stopped out on intraday bid noise.
+                if _mtm_sl_exempt_h > 0.0 and _pos_tid == "T2C_DERIBIT_IV_AND_MACRO_LADDERS":
+                    _t2c_tte_h_sl = max(1.0, _sf(v8_cfg.get("barbell_t2c_max_tte_days"), 2.0)) * 24.0
+                    _mtm_sl_exempt_h = max(_mtm_sl_exempt_h, _t2c_tte_h_sl)
                 _is_short_tte_mtm_exempt = bool(
                     _mtm_sl_exempt_h > 0.0 and _end_p > 0.0 and 0.0 < _tte_sec_sl <= (_mtm_sl_exempt_h * 3600.0 + 1e-9)
                 )

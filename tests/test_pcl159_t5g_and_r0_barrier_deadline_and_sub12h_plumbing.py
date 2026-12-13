@@ -509,6 +509,7 @@ class TestPcl159T5gAndR0BarrierDeadlinePlumbing(unittest.TestCase):
                 return {tk: books[tk] for tk in token_ids if tk in books}
 
             with (
+                mock.patch.object(bsa.time, "time", return_value=now_ts),
                 mock.patch.object(arena, "_active_promoted_live_tracks", return_value={"T5G_BARRIER_VS_EXPIRY_REFLECTION_RV"}),
                 mock.patch.object(bsa, "fetch_clob_books_batch", side_effect=_fake_batch_fetch),
             ):

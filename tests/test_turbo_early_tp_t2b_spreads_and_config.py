@@ -1054,7 +1054,7 @@ class TestTurboEarlyProfitTakingAndConfig(unittest.TestCase):
         rb = disk_cfg["riskless_boxes"]
         self.assertAlmostEqual(rb["barbell_crypto_convex_max_tte_days"], 1.5, places=2)
         self.assertAlmostEqual(rb["barbell_t5_max_tte_days"], 2.0, places=2)  # PCL-127 (was 7.5)
-        self.assertAlmostEqual(rb["barbell_t2c_max_tte_days"], 2.0, places=2)  # PCL-127 (was default 14.0)
+        self.assertAlmostEqual(rb["barbell_t2c_max_tte_days"], 3.5, places=2)  # PCL-161 (was 2.0 in PCL-127)
         self.assertAlmostEqual(rb["non_r0_max_per_factor_direction_usd"], 200.0, places=2)  # PCL-157
         self.assertAlmostEqual(rb["non_r0_max_per_factor_direction_nav_pct"], 0.160, places=3)  # PCL-131 (was 0.250 in PCL-122)
         ok_env2, vio2 = PermissionGate().inspect_config_envelope(DEFAULT_HOLISTIC_CONFIG, disk_cfg)

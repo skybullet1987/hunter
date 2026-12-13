@@ -7690,7 +7690,7 @@ class PolymarketLiveHarvester:
             not isinstance(prev, tuple)
             or len(prev) != 2
             or prev[0] != reason
-            or (float(now_ts) - float(prev[1])) >= 30.0
+            or (float(now_ts) - float(prev[1])) >= 300.0
         ):
             self._d1_probation_log_state = (reason, float(now_ts))
             logger.warning(f"[D1 PROBATION BREAKER] BLOCKED {box_id} ({sleeve_src} {asset}): {reason}")

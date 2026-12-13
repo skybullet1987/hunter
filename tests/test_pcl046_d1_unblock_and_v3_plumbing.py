@@ -339,12 +339,12 @@ class TestPCL046D1UnblockAndV3Plumbing(unittest.TestCase):
         self.assertTrue(bool(rb["d1_reject_sequential_fok_live"]))
         self.assertAlmostEqual(
             float(rb["live_sleeve_reset_entry_ts"]["D1_SAME_ORACLE_DOMINANCE_BOX"]),
-            1796932800.0,
+            1797170000.0,
             places=2,
         )
         self.assertAlmostEqual(
             float(DEFAULT_HOLISTIC_CONFIG["riskless_boxes"]["live_sleeve_reset_entry_ts"]["D1_SAME_ORACLE_DOMINANCE_BOX"]),
-            1796932800.0,
+            1797170000.0,
             places=2,
         )
         pg = PermissionGate()

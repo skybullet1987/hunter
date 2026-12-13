@@ -1,7 +1,12 @@
-# Dominus Polymarket — Reconciled Day-by-Day Projections & Full-Fleet Strategy Report (`Post-PCL-141` Live Deployment)
+# Dominus Polymarket — Reconciled Day-by-Day Projections & Dual-Bucket Strategy Report (`v11.0` / `PCL-161`)
 
-**Report Reconciled:** `2026-12-11 14:35 UTC` (Live Host: `kraken-finland`, `europe-north1-b`, `MemorySwapMax=0B`)  
-**Projection Engine:** [polymarket_daily_projections.py](file:///C:/Users/Anton/source/repos/Dominus/scripts/polymarket_daily_projections.py) (`post_pcl141_full_fleet_v1`, `riskless_only_mode: true`, `r0_graduated_max_open_nav_pct: 0.88`, `0` VM deductions per `R3`)  
+> [!IMPORTANT]
+> **DOMINUS v11.0 Dual-Bucket Supersession (`2026-12-13 14:04 UTC`, `PCL-153`..`PCL-161`):** The legacy `Post-PCL-141` schedule below (`2026-12-11`, `$138.16` NAV) assumed `$6.30/day` from 22 promoted 2-leg `R0_*` maker-anchor boxes, `R0_44`, and `XM_PASSIVE`, which are **disabled under `POL-29` (`PCL-152`/`PCL-153`)**. Current authoritative projections live in `compute_v11_dual_bucket_projections()` ([polymarket_daily_projections.py](file:///C:/Users/Anton/source/repos/Dominus/scripts/polymarket_daily_projections.py)) anchored to reconciled **`$127.26` Book Equity / `$127.44` Mark-to-Bid NAV (`$116.47` liquid `pUSD`; `15W/0L = +$7.50` realized in first `14.1h` of `v11.0`)**:
+> - **Bucket 1 (Deterministic Post-Clinch `R0` + Atomic `C1`/`NR2` + Guarded `D1` `1`-loss/`$2/d`):** `~0.15%–0.65%/day` (`$0.20–$0.85/d` at `$127` NAV).
+> - **Bucket 2 (Positive-CLV `0%`-Fee Maker `T4C` `<=1.5d` + `T2C` `<=3.5d` + `T5G` `<=2.0d` w/ Binance 1m wick curve; `16%` NAV crypto net-delta scaling, `-5%` daily breaker, `10%/20%` HWM throttle):** Geometric `E[log(1+r)]` **`P25 ~1.2%/d` | `P50 ~3.3%/d` (`$250` ~21d, `$500` ~43d) | `P75 ~5.9%/d` (`$250` ~12d, `$500` ~23d)** — reaching **`5%–10%/d` on active vol slates (`P75`)** and lifting toward sustainable **`5%–7%+/d` steady-state (`P50`)** once `1–2` uncorrelated `POL-27` tracks (`T10A`, `T10C`, `T13A`, `T4B` maker-only) clear `>= 20` shadow clusters.
+
+**Report Reconciled:** `2026-12-13 14:30 UTC` (Live Host: `kraken-finland`, `europe-north1-b`, `MemorySwapMax=0B`)  
+**Projection Engine:** [polymarket_daily_projections.py](file:///C:/Users/Anton/source/repos/Dominus/scripts/polymarket_daily_projections.py) (`dominus_v11_dual_bucket_positive_clv_v1` + archived `post_pcl141_full_fleet_v1`, `0` VM deductions per `R3`)  
 **Strategy Governance:** [polymarket_strategy_and_risk.json](file:///C:/Users/Anton/source/repos/Dominus/config/polymarket_strategy_and_risk.json) | **Charter:** [LIVE_TRADING_MANDATE.md](file:///C:/Users/Anton/source/repos/Dominus/LIVE_TRADING_MANDATE.md) | **Manual:** [AGENTS.md](file:///C:/Users/Anton/source/repos/Dominus/AGENTS.md) | **Ledger:** [POLICY_CHANGE_LEDGER.md](file:///C:/Users/Anton/source/repos/Dominus/POLICY_CHANGE_LEDGER.md) (`PCL-137`..`PCL-142`) | **Operator Brief:** [DAILY_COMMAND_CENTER_REPORT.md](file:///C:/Users/Anton/source/repos/Dominus/DAILY_COMMAND_CENTER_REPORT.md)
 
 ---

@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -1655,6 +1656,200 @@ def compute_post_pcl141_full_fleet_projections(
     }
 
 
+def compute_v11_dual_bucket_projections(
+    anchor_nav_usd: float,
+    strat_cfg: Optional[Dict[str, Any]] = None,
+    *,
+    days: int = 90,
+    start_date: Optional[Any] = None,
+    strict_pure_riskless: bool = False,
+) -> Dict[str, Any]:
+    """
+    DOMINUS v11.0 (`PCL-153`..`PCL-161`) Honest Dual-Bucket Positive-CLV Geometric Compounding Model:
+      Replaces the stale `PCL-141` model (which attributed `$6.30/d` to `POL-29`-disabled 2-leg `R0_*`
+      maker-anchor / `R0_44` / `XM_PASSIVE` boxes) with actual deployed live architecture:
+        - Bucket 1 — Deterministic `R0` Base (`<= 88%` NAV pool, always-on):
+          Single-leg post-clinch & UMA-proposed locks (`BOND1`/`BOND2`/`MKR_LOCK1`/`SP4`/`SP2`) plus
+          strictly atomic `<5s` `C1`/`NR2` and tight `1`-loss / `$2/d` `D1` probation (`~0.15%-0.65%/d`
+          at `$125-$250` NAV, scaling smoothly with depth knees).
+        - Bucket 2 — Positive-CLV Geometric Growth Engine (`<= 45%` NAV pool, `16%` NAV crypto net-delta
+          cap, `0.50x` Fractional Kelly, strict `0%`-fee `POST_ONLY_MAKER`, `<= 48h` binary exit parity,
+          dynamic `-5%` NAV daily breaker & `10%/20%` HWM throttle):
+          Active tracks (`T4C`, `T2C` <= 3.5d, `T5G` w/ Binance 1m wick curve). Explicitly deducts
+          geometric variance drag `0.5 * sigma^2` to report honest `E[log(1 + r)]` compounding alongside
+          a separate uncorrelated-pipeline upside reference (`+1-2` `POL-27` non-crypto graduates).
+    """
+    rb = (strat_cfg.get("riskless_boxes") or {}) if isinstance(strat_cfg, dict) else {}
+    bb_live = (
+        bool(rb.get("enable_barbell_graduated_live", True))
+        and not bool(rb.get("single_leg_post_clinch_only_mode", False))
+        and not strict_pure_riskless
+    )
+    if strat_cfg is None:
+        grad_tracks = [
+            "T4C_MIDRANGE_DERIBIT_IV_SKEW",
+            "T2C_DERIBIT_IV_AND_MACRO_LADDERS",
+            "T5G_BARRIER_VS_EXPIRY_REFLECTION_RV",
+        ]
+    else:
+        grad_tracks = [str(t) for t in (rb.get("barbell_graduated_tracks") or ()) if t]
+    b2_tracks = [t for t in grad_tracks if not t.startswith("R0_")]
+    _raw_t2c_tte = rb.get("barbell_t2c_max_tte_days", 3.5)
+    t2c_tte_d = 3.5 if _raw_t2c_tte is None else float(_raw_t2c_tte)
+    if not math.isfinite(t2c_tte_d):
+        t2c_tte_d = 3.5
+    t2c_active_mult = 1.0 if (t2c_tte_d >= 2.5 and "T2C_DERIBIT_IV_AND_MACRO_LADDERS" in b2_tracks) else 0.35
+    b2_count = len(b2_tracks)
+    non_crypto_b2 = sum(
+        1
+        for t in b2_tracks
+        if t not in {
+            "T4C_MIDRANGE_DERIBIT_IV_SKEW",
+            "T2C_DERIBIT_IV_AND_MACRO_LADDERS",
+            "T5G_BARRIER_VS_EXPIRY_REFLECTION_RV",
+            "T4B_STRIKE_LADDER_CONVEXITY_RV",
+            "DELTA_NEUTRAL_CRYPTO_SMILE_PAIR",
+        }
+    )
+
+    base_dt = start_date if start_date is not None else datetime.now(timezone.utc).date()
+    try:
+        _nav_raw = 127.0 if anchor_nav_usd is None else float(anchor_nav_usd)
+    except (TypeError, ValueError):
+        _nav_raw = 127.0
+    if not math.isfinite(_nav_raw):
+        _nav_raw = 127.0
+    nav0 = round(max(10.0, _nav_raw), 2)
+    scenarios = ("P25_CONSERVATIVE", "P50_BASE_V11", "P75_ACTIVE_DISPERSION")
+    eq_map = {sc: nav0 for sc in scenarios}
+    targets = (150, 200, 250, 500, 1000, 2500, 5000, 10000)
+    eta_map: Dict[str, Dict[str, Any]] = {f"usd_{m}": {} for m in targets}
+    dt0_s = base_dt.isoformat()
+    for m in targets:
+        if nav0 >= float(m) - 1e-6:
+            for sk in ("p25", "p50", "p75"):
+                eta_map[f"usd_{m}"][f"{sk}_day"] = 0
+                eta_map[f"usd_{m}"][f"{sk}_date_utc"] = dt0_s
+
+    def _v11_day(eq_s: float, sc: str) -> Tuple[float, float, float, Dict[str, float], str]:
+        sc_params = {
+            "P25_CONSERVATIVE": (0.50, 0.0110, 0.0180),
+            "P50_BASE_V11": (1.00, 0.0310, 0.0245),
+            "P75_ACTIVE_DISPERSION": (1.85, 0.0560, 0.0340),
+        }[sc]
+        m_b1, b2_base_rate, sigma_d = sc_params
+
+        # Bucket 1: Single-leg post-clinch (`BOND1`/`MKR_LOCK1`/`SP4`/`SP2`) + atomic `C1`/`NR2` + guarded `D1`
+        b1_clinch = round(m_b1 * min(4.20, 0.0022 * min(eq_s, 500.0) + 0.0009 * max(0.0, eq_s - 500.0)), 2)
+        b1_atomic = round(m_b1 * min(3.80, 0.0011 * min(eq_s, 600.0) + 0.0005 * max(0.0, eq_s - 600.0)), 2)
+        b1_nr3 = round(m_b1 * min(3.50, 0.0032 * max(0.0, eq_s - 500.0)), 2) if eq_s >= 500.0 else 0.0
+        b1_total = round(b1_clinch + b1_atomic + b1_nr3, 2)
+
+        # Bucket 2: Positive-CLV 0%-fee maker (`T4C`, `T2C` <=3.5d, `T5G`) with L1/L2 depth taper past $450 NAV
+        # and honest geometric variance drag (-0.5 * sigma^2).
+        if bb_live and b2_count > 0:
+            breadth = 0.0
+            if "T4C_MIDRANGE_DERIBIT_IV_SKEW" in b2_tracks:
+                breadth += 0.72
+            if "T2C_DERIBIT_IV_AND_MACRO_LADDERS" in b2_tracks:
+                breadth += 0.18 * t2c_active_mult
+            if "T5G_BARRIER_VS_EXPIRY_REFLECTION_RV" in b2_tracks:
+                breadth += 0.10
+            if breadth <= 0.0:
+                breadth = min(1.0, 0.35 * b2_count)
+            uncorr_boost = min(0.55, 0.28 * non_crypto_b2)
+            eff_sigma = sigma_d / math.sqrt(1.0 + 0.55 * non_crypto_b2)
+            geom_rate = max(0.0, (b2_base_rate * (breadth + uncorr_boost)) - 0.5 * (eff_sigma ** 2))
+            eff_cap_eq = min(eq_s, 450.0) + 0.38 * max(0.0, min(eq_s, 1500.0) - 450.0) + 0.08 * max(0.0, eq_s - 1500.0)
+            b2_cap_usd = {"P25_CONSERVATIVE": 10.0, "P50_BASE_V11": 24.0, "P75_ACTIVE_DISPERSION": 46.0}[sc]
+            b2_total = round(min(b2_cap_usd, eff_cap_eq * geom_rate), 2) if geom_rate > 0.0 else 0.0
+        else:
+            b2_total = 0.0
+
+        tot = round(b1_total + b2_total, 2)
+        b2_suffix = (
+            f" + B2 T4C/T2C(<={t2c_tte_d:.1f}d)/T5G 0%-Maker"
+            if (bb_live and b2_count > 0)
+            else " (Bucket 1 R0 Only)"
+        )
+        if eq_s < 250.0:
+            regime = f"HYPER_GROWTH_V11 ($100-$250): B1 Post-Clinch/Atomic{b2_suffix}"
+        elif eq_s < 500.0:
+            regime = f"SCALE_V11 ($250-$500): Proportional 16% Delta{b2_suffix}"
+        elif eq_s < 1000.0:
+            regime = f"MULTILEG_ATOMIC_V11 ($500-$1,000): >=3-Leg Atomic NR3{b2_suffix}"
+        else:
+            regime = f"INSTITUTIONAL_V11 ($1,000+): Single-Venue L1/L2 Depth Plateau{b2_suffix}"
+
+        bdown = {
+            "bucket1_post_clinch_usd": b1_clinch,
+            "bucket1_atomic_c1_nr2_d1_usd": b1_atomic,
+            "bucket1_nr3_multileg_usd": b1_nr3,
+            "bucket2_positive_clv_maker_usd": b2_total,
+        }
+        return tot, b1_total, b2_total, bdown, regime
+
+    rows: List[Dict[str, Any]] = []
+    sim_days = max(max(1, int(days)), 365)
+    horizons: Dict[str, Dict[str, Any]] = {}
+    for d in range(1, sim_days + 1):
+        d_iso = (base_dt + timedelta(days=d - 1)).isoformat()
+        day_rec: Dict[str, Any] = {"day": d, "date_utc": d_iso}
+        for sc, sk in (
+            ("P25_CONSERVATIVE", "p25"),
+            ("P50_BASE_V11", "p50"),
+            ("P75_ACTIVE_DISPERSION", "p75"),
+        ):
+            eq_s = eq_map[sc]
+            pnl_d, b1_d, b2_d, bdown_d, regime_s = _v11_day(eq_s, sc)
+            eq_e = round(eq_s + pnl_d, 2)
+            eq_map[sc] = eq_e
+            day_rec[f"{sk}_start_equity_usd"] = eq_s
+            day_rec[f"{sk}_daily_pnl_usd"] = pnl_d
+            day_rec[f"{sk}_bucket1_r0_daily_pnl_usd"] = b1_d
+            day_rec[f"{sk}_bucket2_clv_daily_pnl_usd"] = b2_d
+            day_rec[f"{sk}_daily_return_pct"] = round((pnl_d / max(10.0, eq_s)) * 100.0, 2)
+            day_rec[f"{sk}_end_equity_usd"] = eq_e
+            day_rec[f"{sk}_cum_net_profit_usd"] = round(eq_e - nav0, 2)
+            if sk == "p50":
+                day_rec["p50_engine_breakdown_usd"] = bdown_d
+                day_rec["active_regime_and_milestone"] = regime_s
+            for m in targets:
+                if f"{sk}_day" not in eta_map[f"usd_{m}"] and eq_e >= float(m) - 1e-6:
+                    eta_map[f"usd_{m}"][f"{sk}_day"] = d
+                    eta_map[f"usd_{m}"][f"{sk}_date_utc"] = d_iso
+        if d <= int(days):
+            rows.append(day_rec)
+        if d in (1, 3, 7, 10, 14, 21, 30, 60, 90, 180, 365):
+            horizons[f"day_{d}"] = dict(day_rec)
+
+    d1_ref = rows[0] if rows else horizons.get("day_1", {})
+    return {
+        "model_tag": "dominus_v11_dual_bucket_positive_clv_v1",
+        "supersedes": "post_pcl141_full_fleet_v1",
+        "non_guaranteed_disclaimer": (
+            "Forward projections are non-guaranteed geometric compounding estimates (`E[log(1+r)]`) anchored to "
+            "reconciled live NAV and active v11.0 Dual-Bucket config (`Bucket 1` post-clinch/atomic R0 + "
+            "`Bucket 2` 0%-fee positive-CLV maker `T4C`/`T2C`/`T5G`, `16%` NAV crypto delta cap, `-5%` daily "
+            "breaker, `10%/20%` HWM throttle). VM costs excluded per R3."
+        ),
+        "anchor_nav_usd": nav0,
+        "active_bucket2_tracks": b2_tracks,
+        "t2c_max_tte_days": t2c_tte_d,
+        "day_1_daily_return_pct_band": {
+            "p25_conservative_pct": d1_ref.get("p25_daily_return_pct", 0.0),
+            "p50_base_pct": d1_ref.get("p50_daily_return_pct", 0.0),
+            "p75_active_dispersion_pct": d1_ref.get("p75_daily_return_pct", 0.0),
+            "p50_bucket1_r0_usd": d1_ref.get("p50_bucket1_r0_daily_pnl_usd", 0.0),
+            "p50_bucket2_clv_usd": d1_ref.get("p50_bucket2_clv_daily_pnl_usd", 0.0),
+            "p50_total_fleet_usd": d1_ref.get("p50_daily_pnl_usd", 0.0),
+        },
+        "milestone_eta_days": eta_map,
+        "summary_horizons": horizons,
+        "day_by_day_schedule": rows,
+    }
+
+
 def _simulate_cash_horizon(
     start_cash: float,
     days_n: int,
@@ -3034,6 +3229,13 @@ def build_live_projections(
             start_date=start_date,
             strict_pure_riskless=is_strict_math_only,
         ),
+        "v11_dual_bucket_projections": compute_v11_dual_bucket_projections(
+            compounding_anchor_usd,
+            strat_cfg=strat_cfg,
+            days=days,
+            start_date=start_date,
+            strict_pure_riskless=is_strict_math_only,
+        ),
     }
     return payload
 
@@ -3112,6 +3314,26 @@ def print_human_scorecard(payload: Dict[str, Any]) -> None:
                 f"D{fr['day']:02d} | {fr['date_utc']} | ${fr['p25_end_equity_usd']:9.2f} | "
                 f"${fr['p50_end_equity_usd']:15.2f} | {fr['p50_daily_return_pct']:+7.2f}%  | "
                 f"${fr['p50_daily_pnl_usd']:+10.2f} | ${fr['p75_end_equity_usd']:14.2f} | {fr['active_regime_and_milestone']}"
+            )
+    v11 = payload.get("v11_dual_bucket_projections") or {}
+    v11_rows = v11.get("day_by_day_schedule") or []
+    if v11_rows:
+        vb = v11.get("day_1_daily_return_pct_band") or {}
+        print(
+            f"\n--- DOMINUS v11.0 Honest Dual-Bucket Geometric Projections (Bucket 1 Post-Clinch/Atomic R0 + Bucket 2 Positive-CLV Maker) ---\n"
+            f"Day-1 Geometric Band on ${v11.get('anchor_nav_usd', 0.0):.2f} NAV: "
+            f"P25={vb.get('p25_conservative_pct', 0.0):+.2f}%/d | "
+            f"P50={vb.get('p50_base_pct', 0.0):+.2f}%/d (${vb.get('p50_total_fleet_usd', 0.0):+.2f}/d: "
+            f"B1=${vb.get('p50_bucket1_r0_usd', 0.0):+.2f}/d + B2=${vb.get('p50_bucket2_clv_usd', 0.0):+.2f}/d) | "
+            f"P75={vb.get('p75_active_dispersion_pct', 0.0):+.2f}%/d"
+        )
+        print("Day | Date       | P25 Eq ($) | P50 v11 Eq ($) | P50 %/Day | P50 B1+B2   | P75 Active ($) | Active v11.0 Milestone")
+        print("-" * 135)
+        for vr in v11_rows[:30]:
+            print(
+                f"D{vr['day']:02d} | {vr['date_utc']} | ${vr['p25_end_equity_usd']:9.2f} | "
+                f"${vr['p50_end_equity_usd']:14.2f} | {vr['p50_daily_return_pct']:+7.2f}%  | "
+                f"${vr['p50_daily_pnl_usd']:+10.2f} | ${vr['p75_end_equity_usd']:14.2f} | {vr['active_regime_and_milestone']}"
             )
 
 

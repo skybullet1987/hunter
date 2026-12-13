@@ -262,7 +262,7 @@
       "W_PRUNE1_DEAD_NO_BOND": 1794120000.0,
       "ZEROFEE1_C1_COMPLETE_SET": 1797042000.0,
       "D1_QUIET_BOOK_BOX": 1794831000.0,
-      "D1_SAME_ORACLE_DOMINANCE_BOX": 1796932800.0,
+      "D1_SAME_ORACLE_DOMINANCE_BOX": 1797170000.0,
       "BOND2_MOOV2_WHITELIST_FINAL_HOUR_CARRY": 1795215600.0,
       "CM_B3_PYTH_BARRIER_BOX": 1793600000.0,
       "LP_2A_COVER_FLOOR_COMPLETE_SET": 1795522800.0,
@@ -639,7 +639,7 @@
       "T2B_SPORTS_SHARP_ANCHOR",
       "T4I_CLOSING_HOUR_DRIFT"
     ],
-    "barbell_t2c_max_tte_days": 2.0,
+    "barbell_t2c_max_tte_days": 3.5,
     "barbell_t5_max_tte_days": 2.0,
     "barbell_crypto_convex_max_tte_days": 1.5,
     "barbell_t4b_maker_max_tte_days": 5.0,

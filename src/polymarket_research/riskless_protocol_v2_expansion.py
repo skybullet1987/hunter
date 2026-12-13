@@ -41263,7 +41263,7 @@ def eval_ws_d1_dominance_pairs_impl(
             not isinstance(_prev_ws_brk, tuple)
             or len(_prev_ws_brk) != 2
             or _prev_ws_brk[0] != _ws_d1_brk
-            or (now_f - float(_prev_ws_brk[1])) >= 30.0
+            or (now_f - float(_prev_ws_brk[1])) >= 300.0
         ):
             try:
                 harvester._ws_d1_probation_log_state = (_ws_d1_brk, now_f)

@@ -523,17 +523,40 @@ class PAAMonitor:
                     st_a = str(p_act.get("status") or "").upper()
                     cr_a = str(p_act.get("close_reason") or "").upper()
                     uma_local = str(
-                        p_act.get("umaResolutionStatus") or p_act.get("uma_resolution_status") or ""
+                        p_act.get("umaResolutionStatus")
+                        or p_act.get("uma_resolution_status")
+                        or p_act.get("uma_status")
+                        or ""
                     ).strip().lower()
-                    if exp_u <= 0.0 or (now_u - exp_u) <= max_unred_s:
-                        continue
                     mid_a = str(p_act.get("market_id") or "").strip()
-                    if "DISPUTE" in st_a or "DISPUTE" in cr_a or uma_local in {"disputed", "proposed", "pending"}:
+                    # PCL-161: Surface active pre-expiry UMA disputes (e.g., paired R0_40 leg) immediately,
+                    # not only after candle_expiry_ts + max_unred_s.
+                    _st_is_disputed = (
+                        st_a in {"DISPUTED", "UMA_DISPUTED"}
+                        or ("DISPUTE" in st_a and "CLEAR" not in st_a and "NO_DISPUTE" not in st_a)
+                    )
+                    _cr_is_disputed = (
+                        cr_a in {"DISPUTED", "UMA_DISPUTED"}
+                        or ("DISPUTE" in cr_a and "CLEAR" not in cr_a and "NO_DISPUTE" not in cr_a)
+                    )
+                    if _st_is_disputed or _cr_is_disputed or uma_local == "disputed":
                         pending_uma_settlement.append(
                             {
                                 "trade_id": tid_a,
                                 "market_id": mid_a,
                                 "uma_resolution_status": uma_local or "disputed",
+                                "closed": False,
+                            }
+                        )
+                        continue
+                    if exp_u <= 0.0 or (now_u - exp_u) <= max_unred_s:
+                        continue
+                    if uma_local in {"proposed", "pending"}:
+                        pending_uma_settlement.append(
+                            {
+                                "trade_id": tid_a,
+                                "market_id": mid_a,
+                                "uma_resolution_status": uma_local,
                                 "closed": False,
                             }
                         )
