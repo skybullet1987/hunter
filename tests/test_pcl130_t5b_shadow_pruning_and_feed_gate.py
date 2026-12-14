@@ -46,12 +46,12 @@ TEST_REL = "tests/test_pcl130_t5b_shadow_pruning_and_feed_gate.py"
 
 class TestPCL130T5BShadowPruningAndFeedGate(unittest.TestCase):
     def test_01_t5b_paused_fallback_sync_and_dsr_honesty(self) -> None:
-        self.assertEqual(len(TRACK_IDS), 103)
+        self.assertEqual(len(TRACK_IDS), 104)
         self.assertIn(T5B_TID, TRACK_IDS, "Pruned T5B MUST stay in TRACK_IDS for honest DSR n_trials!")
         self.assertIn(T5B_TID, bsa.PAUSED_LIVE_SHADOW_TRACKS)
         self.assertIn(T5B_TID, ebg.PAUSED_LIVE_SHADOW_TRACKS)
-        self.assertEqual(len(bsa.PAUSED_LIVE_SHADOW_TRACKS), 54)
-        self.assertEqual(len(TRACK_IDS) - len(bsa.PAUSED_LIVE_SHADOW_TRACKS), 49)
+        self.assertEqual(len(bsa.PAUSED_LIVE_SHADOW_TRACKS), 72)
+        self.assertEqual(len(TRACK_IDS) - len(bsa.PAUSED_LIVE_SHADOW_TRACKS), 32)
 
         ebg_src = (REPO_ROOT / "scripts" / "evaluate_barbell_graduation.py").read_text(encoding="utf-8")
         self.assertIn(f'"{T5B_TID}"', ebg_src)

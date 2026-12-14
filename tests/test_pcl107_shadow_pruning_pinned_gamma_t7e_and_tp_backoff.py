@@ -107,7 +107,7 @@ class _ShortfallMakerExec:
 class TestPCL107ShadowPruningPinnedGammaT7EAndTPBackoff(unittest.TestCase):
     def test_01_paused_tracks_pruning_and_fallback_parity(self) -> None:
         for tid in PRUNED_PCL107:
-            if tid in bsa.REPAIRED_PCL158_UNPAUSED_SHADOW_TRACKS:
+            if tid in (bsa.REPAIRED_PCL158_UNPAUSED_SHADOW_TRACKS - bsa.PAUSED_PCL173_SHADOW_TRACKS):
                 self.assertNotIn(tid, bsa.PAUSED_LIVE_SHADOW_TRACKS)
                 self.assertNotIn(tid, ebg.PAUSED_LIVE_SHADOW_TRACKS)
             else:
@@ -124,9 +124,9 @@ class TestPCL107ShadowPruningPinnedGammaT7EAndTPBackoff(unittest.TestCase):
             "T8A_KALSHI_EXTENDED_ESPORTS_ORACLE",
             "T8B_KALSHI_TENNIS_SHARP_ORACLE",
             "T9J_EQUITY_COMMODITY_MIDRANGE_SKEW_RV",
-            "T10A_PINNACLE_MULTI_SPORT_SHARP_MAKER",
         ):
             self.assertNotIn(keep_tid, bsa.PAUSED_LIVE_SHADOW_TRACKS)
+        self.assertIn("T10A_PINNACLE_MULTI_SPORT_SHARP_MAKER", bsa.PAUSED_LIVE_SHADOW_TRACKS)
 
     def test_02_verified_closed_crypto_price_partition_rules(self) -> None:
         btc = _mk_btc_11_brackets()

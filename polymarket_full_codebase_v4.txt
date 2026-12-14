@@ -1,7 +1,7 @@
 """
 ========================================================================================
 DOMINUS POLYMARKET COMPLETE UNIFIED CODEBASE (v4.0 FULL LIVE + ALPHA-124 11-SLEEVE EDITION)
-Generated: 2026-12-14 08:21:59 UTC
+Generated: 2026-12-14 16:10:32 UTC
 100% Un-Truncated Source Code, Mathematical Oracles, Execution Stack, Systemd Units & Unit Tests
 Repository: C:/Users/Anton/source/repos/Dominus
 ========================================================================================
@@ -29,269 +29,269 @@ TABLE OF CONTENTS (Exact 1-Based Line Ranges & Raw Module Sizes):
   [20] src/polymarket_research/stage_c_zero_loss_velocity.py (Lines 88,811 - 95,605 | 309,926 B) :: Stage C Pure-Riskless Velocity Recycler, Pre-Split Quarantine & Clinched Dead-Leg Split-to-Sell
   [21] src/polymarket_research/execution_control_plane.py (Lines 95,606 - 96,712 | 57,618 B) :: Unified Execution Control Plane, NAV-Scaled Rollback & R0/R1 Policy Enforcement
   [22] src/polymarket_research/market_math_and_ticks.py (Lines 96,713 - 97,238 | 18,845 B) :: Canonical V2 Taker Fee Curves, Maker Rebates & Tick Quantization Math
-  [23] src/polymarket_research/r0_shadow_tournament_models.py (Lines 97,239 - 105,833 | 424,561 B) :: PCL-077 Wave-6 32-Model Pure-R0 Riskless Arbitrage Shadow Tournament Engine
-  [24] src/polymarket_research/sleeve_registry.py (Lines 105,834 - 106,153 | 14,115 B) :: Canonical Disjoint Sleeve Registry & Riskless/Guarded Classification Metadata
-  [25] src/polymarket_research/domain_b_rebate_maker_live.py (Lines 106,154 - 107,662 | 75,774 B) :: Domain B Rebate Maker Live Adapter (Retired per PCL-039)
-  [26] src/polymarket_research/tournament_graduation_evaluator.py (Lines 107,663 - 108,795 | 44,066 B) :: v14.3 Wave B Barbell & Directional Alpha Shadow Graduation Gate Evaluators (PCL-041)
-  [27] src/polymarket_research/graduated_tournament_live_executor.py (Lines 108,796 - 120,454 | 611,544 B) :: v14.3 Live Execution Bridge for Auto-Graduated Barbell & Directional Winners (PCL-041)
-  [28] src/polymarket_research/synthetic_maker_quoter.py (Lines 120,455 - 121,030 | 26,663 B) :: Stage D v5.9.0 Continuous #1 FIFO Synthetic Maker Quoter, Sub-50ms WS Shield & $0.50 Unwind Breaker
-  [29] src/polymarket_research/polymarket_terminal_recorder.py (Lines 121,031 - 125,540 | 241,090 B) :: Sub-ms Binance/Coinbase/Chainlink-TWAP Shock & Authoritative openPrice SHM Recorder
-  [30] src/polymarket_research/deribit_svi_surface.py (Lines 125,541 - 126,286 | 31,764 B) :: Deribit SVI Options Volatility Surface & Breeden-Litzenberger Density Engine
-  [31] src/polymarket_research/polymarket_paper_trader.py (Lines 126,287 - 128,714 | 128,462 B) :: Forward Paper Trader & Production-Parity Simulation Engine
-  [32] src/polymarket_research/check_polymarket_balance.py (Lines 128,715 - 128,827 | 3,757 B) :: Polygon pUSD + USDC.e Collateral Balance Checker
-  [33] src/polymarket_research/verify_onchain_allowances.py (Lines 128,828 - 128,944 | 4,507 B) :: ERC-20/ERC-1155 Proxy & Exchange Allowance Verifier
-  [34] src/polymarket_research/redeem_settled_positions.py (Lines 128,945 - 129,316 | 16,039 B) :: CTF Settled Position Redemption CLI
-  [35] src/polymarket_research/setup_polymarket_account.py (Lines 129,317 - 129,582 | 10,625 B) :: CLOB L2 API Key & Proxy Credential Generator
-  [36] audit_losing_trades.py (Lines 129,583 - 131,369 | 90,953 B) :: Autonomous Post-Trade Forensic Auditor & Daemon Health Verifier
-  [37] scripts/honest_purged_wfo_optimizer.py (Lines 131,370 - 132,847 | 66,113 B) :: Zero-Lookahead Purged WFO & Genuine Refit CPCV(6,2) Optimizer
-  [38] src/polymarket_research/directional_wfo_shadow_sleeves.py (Lines 132,848 - 134,415 | 72,784 B) :: v3.9.5 WFO Graduation Shadow Sleeves (SLEEVE_HYBRID_ZSPLIT_SHADOW & SLEEVE_BTC_5M_SNIPER_SHADOW)
-  [39] src/polymarket_research/orderflow_wfo_simulators.py (Lines 134,416 - 135,822 | 67,237 B) :: v4.0 100ms Micro-Clip 4-Step Cascade Replay, D1 Latency-Skew WFO & Legging-Drag Parity Engine
-  [40] src/polymarket_research/net_alpha_opportunity_engine.py (Lines 135,823 - 137,278 | 61,473 B) :: v4.0 Quote-Survival, Adaptive Maker/Taker Router, C1 Complete-Set & Capital-Efficiency Auction Engine
-  [41] src/polymarket_research/weather_metar_engine.py (Lines 137,279 - 139,119 | 79,929 B) :: Option #1: 68-City Aviation METAR/SPECI + TAF Prior + 10s Sync Poll + W3 Weather Slate Arb
-  [42] src/polymarket_research/barrier_onetouch_svi_engine.py (Lines 139,120 - 140,015 | 39,913 B) :: Option #2: Reflection-Principle Jump-SVI First-Passage One-Touch Barrier Pricer (Finalized 1m Wick Rule)
-  [43] src/polymarket_research/multistrike_svi_scalper.py (Lines 140,016 - 140,791 | 33,496 B) :: Option #4: Deribit SVI Digital Pricer + Multi-Strike Ladder Monotonicity Box Scanner
-  [44] src/polymarket_research/same_oracle_dominance_box.py (Lines 140,792 - 141,908 | 46,110 B) :: Option #7 (D1): Same-Oracle 15m vs 5m Chainlink 60s-TWAP Structural Dominance Box Engine
-  [45] src/polymarket_research/exact_twap_lock_engine.py (Lines 141,909 - 142,251 | 13,651 B) :: Option #8 (S2): Final-45s 5m/15m Chainlink 60s-TWAP Kemna-Vorst Asian Variance + Student-t(df=5) Integral Lock
-  [46] src/polymarket_research/tradfi_sports_zero_fee_engine.py (Lines 142,252 - 144,374 | 88,966 B) :: Zero-Fee Pyth Commodities/Metals/Equities (CM_B3/B2/U1), B4 Wick Lock, NBA Polish-Middle (SP1) & NegRisk (NR0)
-  [47] src/polymarket_research/macro_counting_ctf_engine.py (Lines 144,375 - 145,938 | 69,761 B) :: Phase-2 Multi-Vertical Structural & Oracle Engine (TW1 xtracker, FED1 125-State LP, COND1 Oil-Senate, CTF Overround, AAA Gas, D2 12PM)
-  [48] src/polymarket_research/uma_nba_endgame_engine.py (Lines 145,939 - 150,167 | 181,048 B) :: Evergreen On-Chain UMA Resolution Bond Harvester (BOND1) & 0%-Fee Live NBA Final-2m/Post-Buzzer Sniper (SP2)
-  [49] src/polymarket_research/riskless_frontier_v2_engine.py (Lines 150,168 - 152,057 | 90,303 B) :: Riskless Frontier v2 Engine (NR2 Subset Convert + Free Tail, SP4 NBA Props, BOND2 Whitelisted MOOv2, SOC1 3-Way Soccer, LP1 Implication Matrix, API1 BO3 Esports)
-  [50] src/polymarket_research/riskless_frontier_v3_engine.py (Lines 152,058 - 154,392 | 113,133 B) :: Riskless Frontier v3 Engine (NFL Exact Margin/Spread, Subperiod Clinch, Deadline Ladder, Tennis Retirement-Safe Corridor, Multi-Sport Post-Review Clinch)
-  [51] src/polymarket_research/riskless_frontier_v4_engine.py (Lines 154,393 - 156,924 | 126,900 B) :: Riskless Frontier v4 Evergreen Engine (AFF1 Subperiod Collapse, SOC2 83-State Lattice, NFL_PRP1 Locks, SUM1 Frechet Triangles, CRY_INC1 Binance Inclusion, MKR_LOCK1)
-  [52] src/polymarket_research/alpha_124_shadow_daemon.py (Lines 156,925 - 177,325 | 1,128,948 B) :: Unified Multi-Vertical Shadow Daemon (Crypto, Weather METAR/HKO, Pyth Commodities/Metals/Equities, Sports, UMA Bonds, Frontier v2/v3/v4)
-  [53] scripts/polymarket_daily_projections.py (Lines 177,326 - 180,684 | 155,641 B) :: Live-Anchored Day-by-Day (D1..D30) Compounding & Sleeve Graduation Tracker
-  [54] scripts/polymarket_scorecard_snapshot.py (Lines 180,685 - 180,834 | 4,891 B) :: Unified 8-Service Health, Live Equity & Shadow Graduation Snapshot
-  [55] scripts/backtest_alpha_124.py (Lines 180,835 - 181,697 | 40,201 B) :: Zero-Lookahead Walk-Forward Calibration & Empirical Backtester for Alpha-124
-  [56] scripts/alpha124_status.py (Lines 181,698 - 181,776 | 3,091 B) :: Live Alpha-124 Multi-Sleeve Scorecard & Orderbook Opportunity Inspector
-  [57] src/polymarket_research/exp316_macro_strike_shadow.py (Lines 181,777 - 183,671 | 86,701 B) :: EXP-316 Isolated Multi-Strike Convergence Shadow Engine
-  [58] src/polymarket_research/honest_riskless_backtester.py (Lines 183,672 - 184,647 | 46,109 B) :: v6.0 Honest CLOB L2 Execution Kernel, Zero-Lookahead Harness & CompactCandidateL2Recorder
-  [59] src/polymarket_research/riskless_expansion_v6_engines.py (Lines 184,648 - 188,783 | 197,598 B) :: v6.0 8-Sleeve Riskless Expansion Engine (XV Subset-NO, 0.001 Tail, BOND3, CAD/USD FX, Deribit USDC, Halftime, PreConv NR3, Yield Box)
-  [60] src/polymarket_research/riskless_fast_feeds.py (Lines 188,784 - 190,118 | 57,019 B) :: v6.2 $0/mo Fast Feeds: Pyth Hermes, Scoped Polygon Logs WS, Hyperliquid/Coinbase/Deribit WS, Macro RSS/EDGAR & Live CAD/USD FX
-  [61] src/polymarket_research/v7_models_backtest_harness.py (Lines 190,119 - 190,756 | 32,459 B) :: v7.0 Riskless Model Backtest Harness & L2 Replay Verifier
-  [62] src/polymarket_research/v7_models_ctf_capital_recycler.py (Lines 190,757 - 191,444 | 27,523 B) :: v7.0 CTF Merge/Convert Capital Velocity & Inventory Recycler
-  [63] src/polymarket_research/v7_models_frechet_and_ladders.py (Lines 191,445 - 193,196 | 87,124 B) :: v7.0 Frechet Bounds, Multi-Bucket Interval Partitions & NegRisk L2 Convert
-  [64] src/polymarket_research/v7_models_zero_loss_maker.py (Lines 193,197 - 193,704 | 21,859 B) :: v7.0 Zero-Loss Family-L Maker+FOK Envelope Shadow Engine
-  [65] src/polymarket_research/v7_ms_shedding_engine.py (Lines 193,705 - 194,679 | 45,112 B) :: v7.0 Sub-ms Pre-Sign Dead Opportunity Shedder & Hot-Path Latency Engine
-  [66] src/polymarket_research/v7_polytope_marginal_arb.py (Lines 194,680 - 196,907 | 95,769 B) :: v7.0 Marginal Polytope Cutting-Plane LP & Worst-State Arb Verifier
-  [67] src/polymarket_research/v7_xv_cross_venue_strategy_engine.py (Lines 196,908 - 198,398 | 65,071 B) :: v7.0 Cross-Venue Lead-Lag & CA-ON Regulated Strategy Engine
-  [68] src/polymarket_research/v8_profit_maximization_engines.py (Lines 198,399 - 204,888 | 313,772 B) :: v8.0 6-Engine Riskless Profit Maximization Suite (Queue-Jump HTM, Synth-Split Router, LP Reward Arb, Structural Scan, NR Clinch Recycler, Overround Split)
-  [69] src/polymarket_research/r3_pure_r0_models.py (Lines 204,889 - 210,433 | 298,152 B) :: R3 Pure-R0 Market Models Helper (Hit-Price Discovery, Range-vs-Above Zero-Gap Projections, Live Frechet Conjunction Extractor)
-  [70] src/polymarket_research/detectors_complete_set_and_negrisk.py (Lines 210,434 - 214,758 | 213,639 B) :: Universal Complete-Set & NegRisk Detector Suite
-  [71] src/polymarket_research/detectors_logical_and_specialized.py (Lines 214,759 - 225,705 | 609,318 B) :: Logical Implication & Specialized Arbitrage Detector Suite
-  [72] src/polymarket_research/detectors_microstructure_and_portfolio.py (Lines 225,706 - 230,131 | 241,224 B) :: Microstructure & Portfolio Arbitrage Detector Suite
-  [73] src/polymarket_research/full_throttle_pipeline.py (Lines 230,132 - 243,584 | 706,301 B) :: Full-Throttle Polymarket Discovery & Orchestration Pipeline
-  [74] src/polymarket_research/full_universe_discovery.py (Lines 243,585 - 247,396 | 172,551 B) :: Full Polymarket Universe Scanner & Metadata Cache
-  [75] src/polymarket_research/market_proposition_graph.py (Lines 247,397 - 249,845 | 120,833 B) :: Market Proposition DAG & Coherence Analyzer
-  [76] src/polymarket_research/universal_arb_verifier.py (Lines 249,846 - 252,405 | 113,079 B) :: Universal Arbitrary-State Payoff Dominance Verifier
-  [77] src/polymarket_research/v6_restriction_and_capital_allocator.py (Lines 252,406 - 256,120 | 181,222 B) :: v6.0 Restriction Reassessment & Fractional Kelly Allocator
-  [78] src/polymarket_research/order_sizing_experiments.py (Lines 256,121 - 257,424 | 51,877 B) :: Order Sizing & Impact Simulation Utilities
-  [79] src/polymarket_research/execute_approvals.py (Lines 257,425 - 257,739 | 14,507 B) :: One-Time ERC-20 & ERC-1155 Exchange Approvals Helper
-  [80] src/polymarket_research/monitor_live_trades.py (Lines 257,740 - 257,837 | 3,992 B) :: Live Trade Tape & Inventory Telemetry Monitor
-  [81] src/polymarket_research/cross_venue_connectors.py (Lines 257,838 - 264,379 | 310,043 B) :: 6-Venue Cross-Venue Normalized Market & Quote Connectors
-  [82] src/polymarket_research/cross_venue_dry_run_protocol.py (Lines 264,380 - 264,678 | 11,536 B) :: Cross-Venue L2 Replay & Dry-Run Protocol Verifier
-  [83] src/polymarket_research/cross_venue_l2_and_baskets.py (Lines 264,679 - 265,812 | 53,520 B) :: Cross-Venue L2 Depth Walk & Combinatorial Basket Engine
-  [84] src/polymarket_research/cross_venue_riskless_shadow.py (Lines 265,813 - 271,262 | 263,140 B) :: Cross-Venue 168h Stage G Riskless Shadow Daemon
-  [85] src/polymarket_research/cross_venue_shadow_deployment_gates.py (Lines 271,263 - 273,531 | 113,970 B) :: Cross-Venue Protected Deployment & CA-ON Geofence Gates
-  [86] src/polymarket_research/cross_venue_telemetry_and_watchdog.py (Lines 273,532 - 275,095 | 74,867 B) :: Cross-Venue Telemetry Aggregator & Double-Zero Watchdog
-  [87] src/polymarket_research/cross_venue_unblock_and_certification.py (Lines 275,096 - 276,813 | 88,658 B) :: Cross-Venue Readiness Certification & Unblock Report Generator
-  [88] src/polymarket_research/pm_hwr_001/audit_and_baseline.py (Lines 276,814 - 277,092 | 10,903 B) :: PM-HWR-001 Shock Latency Audit Baseline
-  [89] src/polymarket_research/pm_hwr_001/audit_exp303_simulation.py (Lines 277,093 - 277,361 | 11,417 B) :: PM-HWR-001 Exp303 Simulation Auditor
-  [90] src/polymarket_research/pm_hwr_001/backtest_engine.py (Lines 277,362 - 277,819 | 16,721 B) :: PM-HWR-001 Backtest Engine
-  [91] src/polymarket_research/pm_hwr_001/shock_grid_sweep.py (Lines 277,820 - 278,157 | 11,700 B) :: PM-HWR-001 Shock Grid Sweep
-  [92] src/polymarket_research/pm_hwr_001/statistical_evaluation.py (Lines 278,158 - 278,349 | 7,477 B) :: PM-HWR-001 Statistical Evaluation
-  [93] src/paa_os/__init__.py (Lines 278,350 - 278,375 | 1,511 B) :: PAA Autonomous Operating System Package Root
-  [94] src/paa_os/permissions.py (Lines 278,376 - 278,847 | 24,908 B) :: PAA Zero-Trust PermissionGate, Diff Audit & Credential Stripper
-  [95] src/paa_os/task_db.py (Lines 278,848 - 281,034 | 99,543 B) :: PAA Durable SQLite WAL Task Queue & Verification Ledger
-  [96] src/paa_os/budget.py (Lines 281,035 - 281,232 | 9,058 B) :: PAA Daily AI & VM Cost Budget Manager
-  [97] src/paa_os/accountant.py (Lines 281,233 - 281,958 | 36,642 B) :: PAA On-Chain pUSD & ERC-1155 Reconciler
-  [98] src/paa_os/monitor.py (Lines 281,959 - 282,849 | 46,510 B) :: PAA Independent Monitor & Tier-2 Supervisor
-  [99] src/paa_os/director.py (Lines 282,850 - 284,051 | 71,276 B) :: PAA Orchestrator, Forensics & Status Dashboard Generator
-  [100] src/paa_os/optimizer.py (Lines 284,052 - 284,344 | 13,069 B) :: PAA Strategy Optimizer & Closed Box Grouper
-  [101] src/paa_os/researcher.py (Lines 284,345 - 284,850 | 29,221 B) :: PAA Research Hypothesis Pipeline
-  [102] src/paa_os/zero_trust.py (Lines 284,851 - 285,944 | 53,233 B) :: PAA Stateless Context & Deterministic Verifier
-  [103] src/paa_os/agent_runtime.py (Lines 285,945 - 286,243 | 12,453 B) :: PAA Isolated Worker Runtime
-  [104] src/paa_os/builder_and_deployer.py (Lines 286,244 - 287,261 | 48,246 B) :: PAA Worktree Builder & Canary Deployer
-  [105] src/paa_os/profit_orchestrator.py (Lines 287,262 - 290,049 | 151,590 B) :: Dominus Continuous 6-Hour Profit Optimization Orchestrator & Atomic Mission Lock
-  [106] src/ontario_viability/__init__.py (Lines 290,050 - 290,086 | 766 B) :: CA-ON Regulated Venue Viability Package Root
-  [107] src/ontario_viability/models.py (Lines 290,087 - 290,172 | 1,881 B) :: CA-ON Venue Capability & Fee Models
-  [108] src/ontario_viability/telemetry_store.py (Lines 290,173 - 291,166 | 41,485 B) :: CA-ON Viability Telemetry Store
-  [109] src/ontario_viability/ca_crypto_arb_engine.py (Lines 291,167 - 293,714 | 114,454 B) :: CA-ON Regulated Crypto Arbitrage Engine
-  [110] src/ontario_viability/on_event_and_sports_engine.py (Lines 293,715 - 296,991 | 153,297 B) :: CA-ON Event & Sports Arb Engine
-  [111] scripts/scan_v8_live_profit_opportunities.py (Lines 296,992 - 297,873 | 41,660 B) :: v8.0 Live Riskless Profit Opportunity & Edge Scanner
-  [112] src/directional_alpha/__init__.py (Lines 297,874 - 297,885 | 250 B) :: Directional Alpha Research & Shadow Package
-  [113] src/directional_alpha/data_engineering.py (Lines 297,886 - 299,055 | 46,409 B) :: Directional Alpha Dataset Engineering
-  [114] src/directional_alpha/execution_microstructure.py (Lines 299,056 - 300,768 | 83,033 B) :: Directional Alpha Execution Microstructure
-  [115] src/directional_alpha/live_shadow_signals.py (Lines 300,769 - 302,626 | 82,321 B) :: Directional Alpha Live Shadow Signals
-  [116] src/directional_alpha/ml_and_bayesian_models.py (Lines 302,627 - 304,022 | 56,464 B) :: Directional Alpha Bayesian/ML Models
-  [117] src/directional_alpha/novel_alpha_lab.py (Lines 304,023 - 306,479 | 122,531 B) :: Directional Alpha Novel Signal Lab
-  [118] src/directional_alpha/portfolio_allocation.py (Lines 306,480 - 308,085 | 66,443 B) :: Directional Alpha Portfolio Allocation
-  [119] src/directional_alpha/probability_and_payoff.py (Lines 308,086 - 309,431 | 54,093 B) :: Directional Alpha Probability & Payoff
-  [120] src/directional_alpha/shadow_runner.py (Lines 309,432 - 311,647 | 108,717 B) :: Directional Alpha Forward Shadow Runner
-  [121] src/directional_alpha/statistical_validation.py (Lines 311,648 - 314,255 | 112,729 B) :: Directional Alpha Statistical Validation
-  [122] src/directional_alpha/strategy_families.py (Lines 314,256 - 316,755 | 105,241 B) :: Directional Alpha Strategy Families
-  [123] src/directional_alpha/universe_discovery.py (Lines 316,756 - 319,283 | 111,359 B) :: Directional Alpha Universe Discovery
-  [124] tests/test_alpha_124_oracles.py (Lines 319,284 - 323,385 | 217,194 B) :: Unit Tests: Weather METAR/HKO, Jump-SVI Barrier, Pyth Session/Boxes, NBA Boxes, D1, S2 & Wallet
-  [125] tests/test_polymarket_wfo_5fixes.py (Lines 323,386 - 329,171 | 296,453 B) :: Unit Tests: WFO 5-Fixes, 95c/98c Two-Tranche Supervisor, Phase-3A/Phase-4 Book Walk & Graduation
-  [126] tests/test_zero_trust_forensic_audit.py (Lines 329,172 - 329,953 | 34,252 B) :: Unit Tests: Zero-Trust Forensics, Centralized Risk Config, Deterministic Replay & Bundle Sync
-  [127] tests/test_riskless_frontier_v4.py (Lines 329,954 - 330,815 | 44,753 B) :: Unit Tests: Dynamic-Fee Unblinding & Riskless Frontier v4 Evergreen Sleeves
-  [128] tests/test_v530_forensic_plumbing_fixes.py (Lines 330,816 - 331,615 | 33,227 B) :: Unit Tests: v5.3.0 Forensic Plumbing & Execution State Machine
-  [129] tests/test_v531_qa_audit_fixes.py (Lines 331,616 - 333,442 | 96,514 B) :: Unit Tests: v5.3.1 Share-Deducted Fee Parity, Frontier v4 Safety Guards & WS/Recorder Plumbing
-  [130] tests/test_v550_zero_loss_frontier_and_velocity.py (Lines 333,443 - 334,228 | 37,824 B) :: Unit Tests: v5.5.0 Zero-Loss Frontier, Relayer V2 Batch Merge, Verified m=1 Convert & Velocity
-  [131] tests/test_v560_fill_rate_and_profit_growth.py (Lines 334,229 - 337,466 | 166,729 B) :: Unit Tests: v5.6.0 Fill-Rate, Profit-Growth, NR_M1 Bridge, WS Clinch Sniper & Sticky FIFO Queue
-  [132] tests/test_v570_ms_velocity_and_ws_sniper.py (Lines 337,467 - 339,095 | 82,144 B) :: Unit Tests: v5.7.0 Sub-ms Hot-Path Velocity, 450-Token WS Sniper, 2h UMA Recycle & Dynamic Scaling
-  [133] tests/test_v580_sharded_ws_d1fast_pusd_and_direct_feeds.py (Lines 339,096 - 339,892 | 35,164 B) :: Unit Tests: v5.8.0 4-Shard WS, D1FAST IPC, V2 pUSD Redemption/Wrap & Direct Feeds
-  [134] tests/test_stage_b_economic_attribution.py (Lines 339,893 - 340,813 | 43,343 B) :: Unit Tests: Stage B Opportunity Funnel, Competitor Decay, Markouts & 10 Institutional KPIs
-  [135] tests/test_stage_c_zero_loss_velocity.py (Lines 340,814 - 342,273 | 66,794 B) :: Unit Tests: Stage C Zero-Loss Velocity Recycler, Pre-Split Lock & Clinched Split-to-Sell
-  [136] tests/test_priority0_live_leak_fixes.py (Lines 342,274 - 343,220 | 46,640 B) :: Unit Tests: Priority 0 Live Leaks (Unified Event Cap, UNWRESID Guard, 0%-Fee Plumbing, Stage B & Fast D1 Loop)
-  [137] tests/test_v590_fast_cancel_ws_hedge_and_synthetic_maker.py (Lines 343,221 - 343,948 | 36,491 B) :: Unit Tests: v5.9.0 1-RTT Fast Cancel, 0-REST WS Fill-to-Hedge, Synthetic Maker Shield & AFF1 Settled Locks
-  [138] tests/test_riskless_remediation_and_8_new_engines.py (Lines 343,949 - 345,122 | 48,172 B) :: Unit Tests: v6.0 Riskless Remediation, Honest Backtester, CompactCandidateL2Recorder & All 8 New Engines
-  [139] tests/test_action4_production_connectors_and_adversarial.py (Lines 345,123 - 347,263 | 104,822 B) :: Unit Tests: Action4 Production Connectors & Adversarial
-  [140] tests/test_action4_shadow_service_and_gates.py (Lines 347,264 - 347,723 | 23,627 B) :: Unit Tests: Action4 Shadow Service & Gates
-  [141] tests/test_cloud_spend_egress_and_probe_hardening.py (Lines 347,724 - 347,973 | 10,572 B) :: Unit Tests: Cloud Spend Egress & Probe Hardening
-  [142] tests/test_cross_venue_riskless_shadow.py (Lines 347,974 - 348,523 | 24,023 B) :: Unit Tests: Cross-Venue Riskless Shadow & Certification
-  [143] tests/test_detectors_complete_set_and_negrisk.py (Lines 348,524 - 349,242 | 37,085 B) :: Unit Tests: Complete-Set & NegRisk Detectors
-  [144] tests/test_detectors_logical_and_specialized.py (Lines 349,243 - 350,620 | 77,413 B) :: Unit Tests: Logical & Specialized Detectors
-  [145] tests/test_detectors_microstructure_and_portfolio.py (Lines 350,621 - 352,428 | 87,104 B) :: Unit Tests: Microstructure & Portfolio Detectors
-  [146] tests/test_directional_alpha_data.py (Lines 352,429 - 352,782 | 16,504 B) :: Unit Tests: Directional Alpha Data
-  [147] tests/test_directional_alpha_live_signals.py (Lines 352,783 - 353,366 | 24,736 B) :: Unit Tests: Directional Alpha Live Signals
-  [148] tests/test_directional_alpha_microstructure.py (Lines 353,367 - 354,073 | 36,134 B) :: Unit Tests: Directional Alpha Microstructure
-  [149] tests/test_directional_alpha_novel.py (Lines 354,074 - 354,464 | 14,984 B) :: Unit Tests: Directional Alpha Novel
-  [150] tests/test_directional_alpha_prob_portfolio.py (Lines 354,465 - 355,069 | 27,198 B) :: Unit Tests: Directional Alpha Probability & Portfolio
-  [151] tests/test_directional_alpha_red_team.py (Lines 355,070 - 355,610 | 26,530 B) :: Unit Tests: Directional Alpha Red-Team Suite
-  [152] tests/test_directional_alpha_strategies.py (Lines 355,611 - 356,098 | 21,661 B) :: Unit Tests: Directional Alpha Strategies
-  [153] tests/test_directional_alpha_universe.py (Lines 356,099 - 356,658 | 27,870 B) :: Unit Tests: Directional Alpha Universe
-  [154] tests/test_directional_alpha_validation.py (Lines 356,659 - 357,464 | 35,289 B) :: Unit Tests: Directional Alpha Validation
-  [155] tests/test_directional_wfo_shadow_sleeves.py (Lines 357,465 - 357,948 | 22,504 B) :: Unit Tests: Directional WFO Shadow Sleeves
-  [156] tests/test_experiments_polymarket.py (Lines 357,949 - 358,366 | 19,485 B) :: Unit Tests: Polymarket Research Experiments
-  [157] tests/test_forensic_audit_v6_fixes.py (Lines 358,367 - 359,657 | 54,951 B) :: Unit Tests: v6 Forensic Audit Fixes
-  [158] tests/test_full_throttle_pipeline_and_dashboard.py (Lines 359,658 - 362,319 | 129,161 B) :: Unit Tests: Full Throttle Pipeline & Dashboard
-  [159] tests/test_full_universe_discovery.py (Lines 362,320 - 363,410 | 49,419 B) :: Unit Tests: Full Universe Discovery
-  [160] tests/test_latency_trace.py (Lines 363,411 - 365,287 | 84,515 B) :: Unit Tests: Microsecond Latency Trace
-  [161] tests/test_live_ops_command_center_and_projections.py (Lines 365,288 - 366,117 | 40,753 B) :: Unit Tests: Live Ops Command Center & Projections
-  [162] tests/test_maker_queue_and_uma_fixes.py (Lines 366,118 - 367,796 | 69,242 B) :: Unit Tests: Maker Queue & UMA Fixes
-  [163] tests/test_ontario_viability.py (Lines 367,797 - 369,194 | 64,042 B) :: Unit Tests: CA-ON Viability Engines
-  [164] tests/test_orderflow_hardening.py (Lines 369,195 - 371,294 | 110,925 B) :: Unit Tests: Orderflow Hardening
-  [165] tests/test_paa_autonomy_os.py (Lines 371,295 - 371,882 | 25,306 B) :: Unit Tests: PAA OS Core
-  [166] tests/test_paa_profit_and_accounting_upgrades.py (Lines 371,883 - 373,394 | 73,850 B) :: Unit Tests: PAA Profit & Accounting Upgrades
-  [167] tests/test_paa_zero_trust_and_dashboard.py (Lines 373,395 - 374,604 | 53,033 B) :: Unit Tests: PAA Zero-Trust & Command Center
-  [168] tests/test_phase0_reliability_fixes.py (Lines 374,605 - 375,594 | 49,847 B) :: Unit Tests: Phase 0 Reliability Fixes
-  [169] tests/test_phase1_and_dry_run_protocol.py (Lines 375,595 - 375,998 | 19,398 B) :: Unit Tests: Phase 1 & Dry-Run Protocol
-  [170] tests/test_phase4_latency_optimizations.py (Lines 375,999 - 376,377 | 15,751 B) :: Unit Tests: Phase 4 Latency Optimizations
-  [171] tests/test_polymarket_execution_parity.py (Lines 376,378 - 377,309 | 38,669 B) :: Unit Tests: Polymarket Execution Parity
-  [172] tests/test_polymarket_executor.py (Lines 377,310 - 378,258 | 37,072 B) :: Unit Tests: Polymarket Executor
-  [173] tests/test_polymarket_live_e2e_diagnostic.py (Lines 378,259 - 378,411 | 6,904 B) :: Unit Tests: Polymarket Live E2E Diagnostic
-  [174] tests/test_polymarket_live_micro_order.py (Lines 378,412 - 378,557 | 6,090 B) :: Unit Tests: Polymarket Live Micro Order
-  [175] tests/test_polymarket_live_qa.py (Lines 378,558 - 378,819 | 10,911 B) :: Unit Tests: Polymarket Live QA
-  [176] tests/test_polymarket_post_loss_sizing_and_purge.py (Lines 378,820 - 379,025 | 7,358 B) :: Unit Tests: Post-Loss Sizing & Purge
-  [177] tests/test_polymarket_refinements_production.py (Lines 379,026 - 380,219 | 48,401 B) :: Unit Tests: Production Refinements
-  [178] tests/test_polymarket_sleeve2_mutual_exclusion.py (Lines 380,220 - 380,436 | 7,756 B) :: Unit Tests: Sleeve 2 Mutual Exclusion
-  [179] tests/test_qa_audit_remediation_invariants.py (Lines 380,437 - 381,965 | 66,787 B) :: Unit Tests: QA Audit Remediation Invariants
-  [180] tests/test_qa_boost_audit_remediation.py (Lines 381,966 - 382,564 | 24,531 B) :: Unit Tests: QA Boost Audit Remediation
-  [181] tests/test_qa_flawless_riskless_hardening.py (Lines 382,565 - 383,733 | 48,138 B) :: Unit Tests: Flawless Riskless Hardening
-  [182] tests/test_riskless_cleanup_optimizations.py (Lines 383,734 - 383,989 | 10,813 B) :: Unit Tests: Riskless Cleanup Optimizations
-  [183] tests/test_riskless_frontier_v3.py (Lines 383,990 - 384,654 | 33,834 B) :: Unit Tests: Riskless Frontier v3
-  [184] tests/test_riskless_machine_gun.py (Lines 384,655 - 385,597 | 44,425 B) :: Unit Tests: Riskless Machine Gun
-  [185] tests/test_riskless_paa_fill_rate_uplift.py (Lines 385,598 - 386,161 | 21,697 B) :: Unit Tests: Riskless PAA Fill Rate Uplift
-  [186] tests/test_riskless_protocol_v2_and_paa.py (Lines 386,162 - 388,542 | 120,514 B) :: Unit Tests: Protocol v2 & PAA
-  [187] tests/test_round3_adversarial_invariants.py (Lines 388,543 - 390,046 | 61,766 B) :: Unit Tests: Round 3 Adversarial Invariants
-  [188] tests/test_universal_arb_verifier_and_graph.py (Lines 390,047 - 391,842 | 95,478 B) :: Unit Tests: Universal Arb Verifier & Graph
-  [189] tests/test_v33_microstructure.py (Lines 391,843 - 392,686 | 35,310 B) :: Unit Tests: v3.3 Microstructure
-  [190] tests/test_v36_forensic_remediation.py (Lines 392,687 - 393,101 | 19,907 B) :: Unit Tests: v3.6 Forensic Remediation
-  [191] tests/test_v395_sleeve1_all_tracks.py (Lines 393,102 - 393,693 | 24,223 B) :: Unit Tests: v3.9.5 Sleeve 1
-  [192] tests/test_v5_section7_risk_invariants.py (Lines 393,694 - 395,265 | 76,555 B) :: Unit Tests: Section 7 Risk Invariants
-  [193] tests/test_v50_alpha124_threadpool_and_bond1_stalk_fix.py (Lines 395,266 - 395,623 | 15,377 B) :: Unit Tests: v5.0 Alpha-124 ThreadPool & BOND1 Stalk Fix
-  [194] tests/test_v50_cross_venue_double_zero_and_mof_fixes.py (Lines 395,624 - 396,335 | 33,683 B) :: Unit Tests: v5.0 Cross-Venue Double-Zero & MOF
-  [195] tests/test_v50_derive_and_probable_connectors.py (Lines 396,336 - 396,893 | 24,984 B) :: Unit Tests: v5.0 Derive & Probable Connectors
-  [196] tests/test_v50_governance_qa_fixes.py (Lines 396,894 - 397,612 | 35,635 B) :: Unit Tests: v5.0 Governance, Forensic Dedupe & Staged Permission Checks
-  [197] tests/test_v50_holistic_overhaul.py (Lines 397,613 - 398,893 | 65,838 B) :: Unit Tests: v5.0 Holistic Overhaul
-  [198] tests/test_v50_models_questions_audit_fixes.py (Lines 398,894 - 400,029 | 57,791 B) :: Unit Tests: v5.0 Models & Questions Audit Fixes
-  [199] tests/test_v50_paa_emergency_and_governance.py (Lines 400,030 - 400,558 | 25,138 B) :: Unit Tests: v5.0 PAA Emergency & Owner Governance
-  [200] tests/test_v51_catalog_expansion_and_qa.py (Lines 400,559 - 401,295 | 34,706 B) :: Unit Tests: v5.1 Catalog Expansion & QA
-  [201] tests/test_v52_daytime_riskless_turnover.py (Lines 401,296 - 401,725 | 17,704 B) :: Unit Tests: v5.2 Daytime Riskless Turnover
-  [202] tests/test_v60_restriction_reassessment_and_allocator.py (Lines 401,726 - 402,461 | 33,144 B) :: Unit Tests: v6.0 Restriction Reassessment & Allocator
-  [203] tests/test_v61_ms_reduction.py (Lines 402,462 - 402,757 | 12,444 B) :: Unit Tests: v6.1 ms Reduction
-  [204] tests/test_v61_riskless_qa_fixes.py (Lines 402,758 - 403,081 | 12,253 B) :: Unit Tests: v6.1 Riskless QA Fixes
-  [205] tests/test_v62_feeds_and_ws_upgrades.py (Lines 403,082 - 403,594 | 21,995 B) :: Unit Tests: v6.2 Feeds & WS Upgrades
-  [206] tests/test_v62_latency_and_async_d1.py (Lines 403,595 - 404,511 | 44,332 B) :: Unit Tests: v6.2 Latency & Async D1
-  [207] tests/test_v62_shadow_engines_and_systemd.py (Lines 404,512 - 405,390 | 40,114 B) :: Unit Tests: v6.2 Shadow Engines & systemd
-  [208] tests/test_v62_stage_c_and_bridge_upgrades.py (Lines 405,391 - 406,228 | 40,209 B) :: Unit Tests: v6.2 Stage C & Bridge Upgrades
-  [209] tests/test_v63_riskless_profit_unblock.py (Lines 406,229 - 406,783 | 26,107 B) :: Unit Tests: v6.3 Riskless Profit Unblock
-  [210] tests/test_v64_c1_pair_6997741_forensic_fixes.py (Lines 406,784 - 407,120 | 14,575 B) :: Unit Tests: v6.4 C1 Pair 6997741 Forensic Fixes
-  [211] tests/test_v65_cross_venue_audit_fixes.py (Lines 407,121 - 407,765 | 28,628 B) :: Unit Tests: v6.5 Cross-Venue Audit Fixes
-  [212] tests/test_v65_novel_riskless_and_venue_fixes.py (Lines 407,766 - 408,648 | 47,059 B) :: Unit Tests: v6.5 Novel Riskless & Venue Fixes
-  [213] tests/test_v65_pm_riskless_audit_fixes.py (Lines 408,649 - 409,788 | 51,771 B) :: Unit Tests: v6.5 PM Riskless Audit Fixes
-  [214] tests/test_v65_restore_and_ops_fixes.py (Lines 409,789 - 410,362 | 28,523 B) :: Unit Tests: v6.5 Restore & Ops Fixes
-  [215] tests/test_v66_max_profit_riskless_unlock.py (Lines 410,363 - 411,277 | 43,098 B) :: Unit Tests: v6.6 Max Profit Riskless Unlock
-  [216] tests/test_v6_expansion_shadow_wiring.py (Lines 411,278 - 412,233 | 43,199 B) :: Unit Tests: v6.0 Expansion Shadow Wiring
-  [217] tests/test_v6_full_system_qa.py (Lines 412,234 - 412,511 | 11,240 B) :: Unit Tests: v6.0 Full System QA
-  [218] tests/test_v6_portfolio_risk_allocator.py (Lines 412,512 - 413,007 | 21,213 B) :: Unit Tests: v6.0 Portfolio Risk Allocator
-  [219] tests/test_v6_sizing_experiments.py (Lines 413,008 - 413,114 | 4,816 B) :: Unit Tests: v6.0 Sizing Experiments
-  [220] tests/test_v6_system_optimizations.py (Lines 413,115 - 413,514 | 17,301 B) :: Unit Tests: v6.0 System Optimizations
-  [221] tests/test_v7_cross_venue_arb.py (Lines 413,515 - 414,642 | 52,928 B) :: Unit Tests: v7.0 Cross-Venue Arb
-  [222] tests/test_v7_models_riskless_arb.py (Lines 414,643 - 416,984 | 117,117 B) :: Unit Tests: v7.0 Models Riskless Arb
-  [223] tests/test_v7_ms_shedding_latency.py (Lines 416,985 - 418,496 | 68,226 B) :: Unit Tests: v7.0 ms Shedding Latency
-  [224] tests/test_v8_exec_audit_fixes.py (Lines 418,497 - 420,056 | 75,096 B) :: Unit Tests: v8.0 Exec Audit & Live Gate Fixes
-  [225] tests/test_v8_harvester_and_executor_qa.py (Lines 420,057 - 425,448 | 280,621 B) :: Unit Tests: v8.0 Harvester & Executor QA
-  [226] tests/test_v8_pipeline_and_v7_models_qa.py (Lines 425,449 - 427,761 | 114,620 B) :: Unit Tests: v8.0 Pipeline & v7 Models QA
-  [227] tests/test_v8_profit_maximization_engines.py (Lines 427,762 - 429,119 | 63,398 B) :: Unit Tests: v8.0 Profit Maximization Engines
-  [228] tests/test_v82_bond1_scale_fanout_and_bid_cap.py (Lines 429,120 - 429,749 | 26,850 B) :: Unit Tests: v8.2 Continuous Bond1 Fanout, 14-Slot SLL & $0.996 Bid Cap
-  [229] tests/test_v83_harvester_machine_gun_fixes.py (Lines 429,750 - 430,741 | 52,917 B) :: Unit Tests: v8.3 Harvester, Executor Sweep, Fee Fail-Closed & WS Fixes
-  [230] tests/test_v83_live_ops_audit_fixes.py (Lines 430,742 - 431,193 | 19,521 B) :: Unit Tests: v8.3 Live Ops Projections, Command Center & Recorder Hygiene Fixes
-  [231] tests/test_v83_models_parsers_lp2a_stageg.py (Lines 431,194 - 431,850 | 34,451 B) :: Unit Tests: v8.3 Alpha-124 Gating, Parsers, LP_2A, 4A/4D & Stage G Fixes
-  [232] tests/test_v83_riskless_machine_gun_and_sizing.py (Lines 431,851 - 432,724 | 35,447 B) :: Unit Tests: v8.3 Riskless Machine-Gun Merge, Scarcity & 0.998 Clinch Sizing
-  [233] tests/test_v83_riskless_machine_gun_governance.py (Lines 432,725 - 433,162 | 19,455 B) :: Unit Tests: v8.3 Riskless Machine-Gun Governance, Bounds, D-005 & Recycle Hurdles
-  [234] tests/test_v9_gatling_sizing_and_fanout.py (Lines 433,163 - 434,341 | 52,957 B) :: Unit Tests: v9.0 Gatling Sizing, SCALE $22 Reserve, $0.998 Clinch & 0-Ask Fan-Out
-  [235] tests/test_v9_harvester_ws_and_latency.py (Lines 434,342 - 435,372 | 49,876 B) :: Unit Tests: v9.0 Harvester WS Pre-Sub, L2 Bootstrap, Sub-5-Share FAK & Async Offload
-  [236] tests/test_v9_bridge_and_engine_synergy.py (Lines 435,373 - 436,471 | 51,771 B) :: Unit Tests: v9.0 Bridge Synergy, Active-Book Clinch, 2-Leg Bundles & D-005 Guard
-  [237] tests/test_v9_infra_and_deploy_manifest.py (Lines 436,472 - 437,135 | 32,165 B) :: Unit Tests: v9.0 Systemd 2-vCPU Drop-In Hierarchy, Stage G Guard & Command Center Sync
-  [238] tests/test_apex_v51_adversarial_and_wfo.py (Lines 437,136 - 437,752 | 29,044 B) :: Unit Tests: Apex v5.1 Adversarial & Purged WFO
-  [239] tests/test_apex_v52_ws_microstructure_and_canary.py (Lines 437,753 - 438,220 | 20,229 B) :: Unit Tests: Apex v5.2 WS Microstructure & Canary
-  [240] tests/test_apex_v5_fixes_and_parity.py (Lines 438,221 - 438,726 | 21,295 B) :: Unit Tests: Apex v5.0 Fixes & Parity
-  [241] tests/test_auto_graduation_and_domain_b_live.py (Lines 438,727 - 439,505 | 45,196 B) :: Unit Tests: Auto-Graduation & Domain B Live
-  [242] tests/test_barbell_shadow_arena.py (Lines 439,506 - 439,944 | 23,454 B) :: Unit Tests: Barbell Shadow Arena
-  [243] tests/test_dominus_command_center.py (Lines 439,945 - 441,083 | 57,905 B) :: Unit Tests: Dominus Command Center
-  [244] tests/test_dominus_profit_orchestrator.py (Lines 441,084 - 443,536 | 123,288 B) :: Unit Tests: Dominus Profit Orchestrator
-  [245] tests/test_e2e_dominus_r0_acceptance.py (Lines 443,537 - 447,114 | 205,096 B) :: Unit Tests: E2E Dominus R0 Acceptance
-  [246] tests/test_invariants_math_ticks_fees_sleeves.py (Lines 447,115 - 447,254 | 6,572 B) :: Unit Tests: Math, Ticks, Fees & Sleeve Registry Invariants
-  [247] tests/test_lp2a_v12_3_fortress_scaling.py (Lines 447,255 - 448,245 | 47,191 B) :: Unit Tests: LP_2A v12.3 Fortress Scaling
-  [248] tests/test_lp2a_v12_6_deep_book_and_hydration.py (Lines 448,246 - 449,574 | 65,057 B) :: Unit Tests: LP_2A v12.6 Deep Book & Hydration
-  [249] tests/test_lp2a_v12_8_ws_seed_book_depth_fix.py (Lines 449,575 - 450,029 | 19,065 B) :: Unit Tests: LP_2A v12.8 WS Seed Book Depth Fix
-  [250] tests/test_m1_profitability_and_execution_fixes.py (Lines 450,030 - 452,092 | 106,737 B) :: Unit Tests: M1 Profitability & Execution Fixes
-  [251] tests/test_m1_remediation_deliverables.py (Lines 452,093 - 452,911 | 41,875 B) :: Unit Tests: M1 Remediation Deliverables
-  [252] tests/test_m2_policy_vm_cost_and_size_limit_removal.py (Lines 452,912 - 453,781 | 42,466 B) :: Unit Tests: M2 Policy, VM Cost & Size Limit Removal
-  [253] tests/test_m2_pure_r0_models.py (Lines 453,782 - 462,465 | 784,058 B) :: Unit Tests: M2 Pure R0 Models
-  [254] tests/test_order_management_and_accounting_sync.py (Lines 462,466 - 462,985 | 26,259 B) :: Unit Tests: Order Management & Accounting Sync
-  [255] tests/test_pcl037_profit_maximization_and_leak_fixes.py (Lines 462,986 - 463,363 | 20,305 B) :: Unit Tests: PCL-037 Profit Maximization & Leak Fixes
-  [256] tests/test_pcl038_boost_kkt_rotation_and_nav_scaling.py (Lines 463,364 - 463,658 | 13,189 B) :: Unit Tests: PCL-038 Boost KKT Rotation & NAV Scaling
-  [257] tests/test_profit_max_phase_ab.py (Lines 463,659 - 463,890 | 11,420 B) :: Unit Tests: Profit Maximization Phase A/B
-  [258] tests/test_r0_r1_quarantine_recovery_audit.py (Lines 463,891 - 464,665 | 38,230 B) :: Unit Tests: R0/R1 Quarantine Recovery Audit
-  [259] tests/test_r0r1_b2_sp2_s2_v12_3.py (Lines 464,666 - 465,888 | 59,109 B) :: Unit Tests: R0/R1 B2/SP2/S2 v12.3
-  [260] tests/test_shadow_prod_parity_and_autograd_e2e.py (Lines 465,889 - 466,169 | 14,027 B) :: Unit Tests: Shadow/Prod Parity & Auto-Grad E2E
-  [261] tests/test_shadow_rewards_arena.py (Lines 466,170 - 467,270 | 68,157 B) :: Unit Tests: Shadow Rewards Arena
-  [262] tests/test_shadow_rewards_graduation.py (Lines 467,271 - 467,622 | 18,637 B) :: Unit Tests: Shadow Rewards Graduation
-  [263] tests/test_v1015_pcl030_faml_r1_and_stageg_retire.py (Lines 467,623 - 469,145 | 79,296 B) :: Unit Tests: v10.15 PCL-030 FamL R1 & Stage G Retire
-  [264] tests/test_v1026_lp2a_air_pocket_wall_and_recovery.py (Lines 469,146 - 469,705 | 31,626 B) :: Unit Tests: v10.26 LP_2A Air Pocket Wall & Recovery
-  [265] tests/test_v105_velocity_and_bottleneck_fixes.py (Lines 469,706 - 470,576 | 42,262 B) :: Unit Tests: v10.5 Velocity & Bottleneck Fixes
-  [266] tests/test_v106_non_bond1_r0_unlocks.py (Lines 470,577 - 471,123 | 34,660 B) :: Unit Tests: v10.6 Non-BOND1 R0 Unlocks
-  [267] tests/test_v109_boost_live_leaks_and_cpu.py (Lines 471,124 - 473,593 | 127,515 B) :: Unit Tests: v10.9 Boost Live Leaks & CPU
-  [268] tests/test_v110_all_six_profit_and_bottleneck_fixes.py (Lines 473,594 - 474,756 | 67,640 B) :: Unit Tests: v110 All Six Profit & Bottleneck Fixes
-  [269] tests/test_v112_lp_rewards_maximization.py (Lines 474,757 - 475,948 | 57,542 B) :: Unit Tests: v112 LP Rewards Maximization
-  [270] tests/test_v113_exchange_v3_lp2a_safety_and_ram.py (Lines 475,949 - 477,338 | 69,454 B) :: Unit Tests: v113 Exchange V3, LP_2A Safety & RAM
-  [271] tests/test_v115_rewards_boost_five_levers.py (Lines 477,339 - 477,903 | 29,119 B) :: Unit Tests: v115 Rewards Boost Five Levers
-  [272] tests/test_v116_quad_step_in_and_recenter.py (Lines 477,904 - 478,847 | 50,026 B) :: Unit Tests: v116 Quad Step-In & Recenter
-  [273] tests/test_v120_defensive_behind_l1_fortress_lp.py (Lines 478,848 - 479,521 | 37,098 B) :: Unit Tests: v120 Defensive Behind-L1 Fortress LP
-  [274] tests/test_v124_adversarial_profit_audit.py (Lines 479,522 - 480,466 | 54,900 B) :: Unit Tests: v124 Adversarial Profit Audit
-  [275] tests/test_v124_lagrange_kkt_and_equity_scaling.py (Lines 480,467 - 481,185 | 35,397 B) :: Unit Tests: v124 Lagrange KKT & Equity Scaling
-  [276] tests/test_v124_lp2b_b2_multisport_wiring.py (Lines 481,186 - 482,142 | 49,901 B) :: Unit Tests: v124 LP2B/B2 Multi-Sport Wiring
-  [277] tests/test_v124_multisport_sp2_endgame.py (Lines 482,143 - 483,429 | 56,905 B) :: Unit Tests: v124 Multi-Sport SP2 Endgame
-  [278] tests/test_v125_priority1_priority2_fortress_and_r1_fixes.py (Lines 483,430 - 484,208 | 34,950 B) :: Unit Tests: v125 Priority 1/2 Fortress & R1 Fixes
-  [279] tests/test_v12_10_p0_p2_bugfixes_and_qa.py (Lines 484,209 - 485,386 | 61,401 B) :: Unit Tests: v12.10 P0-P2 Bugfixes & QA
-  [280] tests/test_v12_3_adversarial_audit.py (Lines 485,387 - 486,590 | 59,603 B) :: Unit Tests: v12.3 Adversarial Audit
-  [281] tests/test_v12_8_5_bond1_dispute_guards.py (Lines 486,591 - 486,961 | 15,197 B) :: Unit Tests: v12.8.5 BOND1 Dispute Guards
-  [282] tests/test_v12_9_growth_and_plumbing.py (Lines 486,962 - 488,462 | 78,497 B) :: Unit Tests: v12.9 Growth & Plumbing
-  [283] tests/test_wave0_and_b4_shadow_unquarantine.py (Lines 488,463 - 488,716 | 12,637 B) :: Unit Tests: Wave 0 & B4 Shadow Unquarantine
-  [284] tests/test_tier5_adversarial_hardening.py (Lines 488,717 - 490,595 | 93,645 B) :: Unit Tests: Tier 5 Adversarial Hardening
-  [285] tests/test_pcl170_maintenance_halt_monitor_and_audit_parity.py (Lines 490,596 - 490,978 | 19,997 B) :: Unit Tests: PCL-170 Maintenance Halt Monitor & Audit Parity
+  [23] src/polymarket_research/r0_shadow_tournament_models.py (Lines 97,239 - 105,858 | 426,279 B) :: PCL-077 Wave-6 32-Model Pure-R0 Riskless Arbitrage Shadow Tournament Engine
+  [24] src/polymarket_research/sleeve_registry.py (Lines 105,859 - 106,178 | 14,115 B) :: Canonical Disjoint Sleeve Registry & Riskless/Guarded Classification Metadata
+  [25] src/polymarket_research/domain_b_rebate_maker_live.py (Lines 106,179 - 107,687 | 75,774 B) :: Domain B Rebate Maker Live Adapter (Retired per PCL-039)
+  [26] src/polymarket_research/tournament_graduation_evaluator.py (Lines 107,688 - 108,820 | 44,066 B) :: v14.3 Wave B Barbell & Directional Alpha Shadow Graduation Gate Evaluators (PCL-041)
+  [27] src/polymarket_research/graduated_tournament_live_executor.py (Lines 108,821 - 120,479 | 611,544 B) :: v14.3 Live Execution Bridge for Auto-Graduated Barbell & Directional Winners (PCL-041)
+  [28] src/polymarket_research/synthetic_maker_quoter.py (Lines 120,480 - 121,055 | 26,663 B) :: Stage D v5.9.0 Continuous #1 FIFO Synthetic Maker Quoter, Sub-50ms WS Shield & $0.50 Unwind Breaker
+  [29] src/polymarket_research/polymarket_terminal_recorder.py (Lines 121,056 - 125,565 | 241,090 B) :: Sub-ms Binance/Coinbase/Chainlink-TWAP Shock & Authoritative openPrice SHM Recorder
+  [30] src/polymarket_research/deribit_svi_surface.py (Lines 125,566 - 126,311 | 31,764 B) :: Deribit SVI Options Volatility Surface & Breeden-Litzenberger Density Engine
+  [31] src/polymarket_research/polymarket_paper_trader.py (Lines 126,312 - 128,739 | 128,462 B) :: Forward Paper Trader & Production-Parity Simulation Engine
+  [32] src/polymarket_research/check_polymarket_balance.py (Lines 128,740 - 128,852 | 3,757 B) :: Polygon pUSD + USDC.e Collateral Balance Checker
+  [33] src/polymarket_research/verify_onchain_allowances.py (Lines 128,853 - 128,969 | 4,507 B) :: ERC-20/ERC-1155 Proxy & Exchange Allowance Verifier
+  [34] src/polymarket_research/redeem_settled_positions.py (Lines 128,970 - 129,341 | 16,039 B) :: CTF Settled Position Redemption CLI
+  [35] src/polymarket_research/setup_polymarket_account.py (Lines 129,342 - 129,607 | 10,625 B) :: CLOB L2 API Key & Proxy Credential Generator
+  [36] audit_losing_trades.py (Lines 129,608 - 131,394 | 90,953 B) :: Autonomous Post-Trade Forensic Auditor & Daemon Health Verifier
+  [37] scripts/honest_purged_wfo_optimizer.py (Lines 131,395 - 132,872 | 66,113 B) :: Zero-Lookahead Purged WFO & Genuine Refit CPCV(6,2) Optimizer
+  [38] src/polymarket_research/directional_wfo_shadow_sleeves.py (Lines 132,873 - 134,440 | 72,784 B) :: v3.9.5 WFO Graduation Shadow Sleeves (SLEEVE_HYBRID_ZSPLIT_SHADOW & SLEEVE_BTC_5M_SNIPER_SHADOW)
+  [39] src/polymarket_research/orderflow_wfo_simulators.py (Lines 134,441 - 135,847 | 67,237 B) :: v4.0 100ms Micro-Clip 4-Step Cascade Replay, D1 Latency-Skew WFO & Legging-Drag Parity Engine
+  [40] src/polymarket_research/net_alpha_opportunity_engine.py (Lines 135,848 - 137,303 | 61,473 B) :: v4.0 Quote-Survival, Adaptive Maker/Taker Router, C1 Complete-Set & Capital-Efficiency Auction Engine
+  [41] src/polymarket_research/weather_metar_engine.py (Lines 137,304 - 139,144 | 79,929 B) :: Option #1: 68-City Aviation METAR/SPECI + TAF Prior + 10s Sync Poll + W3 Weather Slate Arb
+  [42] src/polymarket_research/barrier_onetouch_svi_engine.py (Lines 139,145 - 140,040 | 39,913 B) :: Option #2: Reflection-Principle Jump-SVI First-Passage One-Touch Barrier Pricer (Finalized 1m Wick Rule)
+  [43] src/polymarket_research/multistrike_svi_scalper.py (Lines 140,041 - 140,816 | 33,496 B) :: Option #4: Deribit SVI Digital Pricer + Multi-Strike Ladder Monotonicity Box Scanner
+  [44] src/polymarket_research/same_oracle_dominance_box.py (Lines 140,817 - 141,933 | 46,110 B) :: Option #7 (D1): Same-Oracle 15m vs 5m Chainlink 60s-TWAP Structural Dominance Box Engine
+  [45] src/polymarket_research/exact_twap_lock_engine.py (Lines 141,934 - 142,276 | 13,651 B) :: Option #8 (S2): Final-45s 5m/15m Chainlink 60s-TWAP Kemna-Vorst Asian Variance + Student-t(df=5) Integral Lock
+  [46] src/polymarket_research/tradfi_sports_zero_fee_engine.py (Lines 142,277 - 144,399 | 88,966 B) :: Zero-Fee Pyth Commodities/Metals/Equities (CM_B3/B2/U1), B4 Wick Lock, NBA Polish-Middle (SP1) & NegRisk (NR0)
+  [47] src/polymarket_research/macro_counting_ctf_engine.py (Lines 144,400 - 145,963 | 69,761 B) :: Phase-2 Multi-Vertical Structural & Oracle Engine (TW1 xtracker, FED1 125-State LP, COND1 Oil-Senate, CTF Overround, AAA Gas, D2 12PM)
+  [48] src/polymarket_research/uma_nba_endgame_engine.py (Lines 145,964 - 150,192 | 181,048 B) :: Evergreen On-Chain UMA Resolution Bond Harvester (BOND1) & 0%-Fee Live NBA Final-2m/Post-Buzzer Sniper (SP2)
+  [49] src/polymarket_research/riskless_frontier_v2_engine.py (Lines 150,193 - 152,082 | 90,303 B) :: Riskless Frontier v2 Engine (NR2 Subset Convert + Free Tail, SP4 NBA Props, BOND2 Whitelisted MOOv2, SOC1 3-Way Soccer, LP1 Implication Matrix, API1 BO3 Esports)
+  [50] src/polymarket_research/riskless_frontier_v3_engine.py (Lines 152,083 - 154,417 | 113,133 B) :: Riskless Frontier v3 Engine (NFL Exact Margin/Spread, Subperiod Clinch, Deadline Ladder, Tennis Retirement-Safe Corridor, Multi-Sport Post-Review Clinch)
+  [51] src/polymarket_research/riskless_frontier_v4_engine.py (Lines 154,418 - 156,949 | 126,900 B) :: Riskless Frontier v4 Evergreen Engine (AFF1 Subperiod Collapse, SOC2 83-State Lattice, NFL_PRP1 Locks, SUM1 Frechet Triangles, CRY_INC1 Binance Inclusion, MKR_LOCK1)
+  [52] src/polymarket_research/alpha_124_shadow_daemon.py (Lines 156,950 - 177,350 | 1,128,948 B) :: Unified Multi-Vertical Shadow Daemon (Crypto, Weather METAR/HKO, Pyth Commodities/Metals/Equities, Sports, UMA Bonds, Frontier v2/v3/v4)
+  [53] scripts/polymarket_daily_projections.py (Lines 177,351 - 180,709 | 155,641 B) :: Live-Anchored Day-by-Day (D1..D30) Compounding & Sleeve Graduation Tracker
+  [54] scripts/polymarket_scorecard_snapshot.py (Lines 180,710 - 180,859 | 4,891 B) :: Unified 8-Service Health, Live Equity & Shadow Graduation Snapshot
+  [55] scripts/backtest_alpha_124.py (Lines 180,860 - 181,722 | 40,201 B) :: Zero-Lookahead Walk-Forward Calibration & Empirical Backtester for Alpha-124
+  [56] scripts/alpha124_status.py (Lines 181,723 - 181,801 | 3,091 B) :: Live Alpha-124 Multi-Sleeve Scorecard & Orderbook Opportunity Inspector
+  [57] src/polymarket_research/exp316_macro_strike_shadow.py (Lines 181,802 - 183,696 | 86,701 B) :: EXP-316 Isolated Multi-Strike Convergence Shadow Engine
+  [58] src/polymarket_research/honest_riskless_backtester.py (Lines 183,697 - 184,672 | 46,109 B) :: v6.0 Honest CLOB L2 Execution Kernel, Zero-Lookahead Harness & CompactCandidateL2Recorder
+  [59] src/polymarket_research/riskless_expansion_v6_engines.py (Lines 184,673 - 188,808 | 197,598 B) :: v6.0 8-Sleeve Riskless Expansion Engine (XV Subset-NO, 0.001 Tail, BOND3, CAD/USD FX, Deribit USDC, Halftime, PreConv NR3, Yield Box)
+  [60] src/polymarket_research/riskless_fast_feeds.py (Lines 188,809 - 190,143 | 57,019 B) :: v6.2 $0/mo Fast Feeds: Pyth Hermes, Scoped Polygon Logs WS, Hyperliquid/Coinbase/Deribit WS, Macro RSS/EDGAR & Live CAD/USD FX
+  [61] src/polymarket_research/v7_models_backtest_harness.py (Lines 190,144 - 190,781 | 32,459 B) :: v7.0 Riskless Model Backtest Harness & L2 Replay Verifier
+  [62] src/polymarket_research/v7_models_ctf_capital_recycler.py (Lines 190,782 - 191,469 | 27,523 B) :: v7.0 CTF Merge/Convert Capital Velocity & Inventory Recycler
+  [63] src/polymarket_research/v7_models_frechet_and_ladders.py (Lines 191,470 - 193,221 | 87,124 B) :: v7.0 Frechet Bounds, Multi-Bucket Interval Partitions & NegRisk L2 Convert
+  [64] src/polymarket_research/v7_models_zero_loss_maker.py (Lines 193,222 - 193,729 | 21,859 B) :: v7.0 Zero-Loss Family-L Maker+FOK Envelope Shadow Engine
+  [65] src/polymarket_research/v7_ms_shedding_engine.py (Lines 193,730 - 194,704 | 45,112 B) :: v7.0 Sub-ms Pre-Sign Dead Opportunity Shedder & Hot-Path Latency Engine
+  [66] src/polymarket_research/v7_polytope_marginal_arb.py (Lines 194,705 - 196,932 | 95,769 B) :: v7.0 Marginal Polytope Cutting-Plane LP & Worst-State Arb Verifier
+  [67] src/polymarket_research/v7_xv_cross_venue_strategy_engine.py (Lines 196,933 - 198,423 | 65,071 B) :: v7.0 Cross-Venue Lead-Lag & CA-ON Regulated Strategy Engine
+  [68] src/polymarket_research/v8_profit_maximization_engines.py (Lines 198,424 - 204,913 | 313,772 B) :: v8.0 6-Engine Riskless Profit Maximization Suite (Queue-Jump HTM, Synth-Split Router, LP Reward Arb, Structural Scan, NR Clinch Recycler, Overround Split)
+  [69] src/polymarket_research/r3_pure_r0_models.py (Lines 204,914 - 210,458 | 298,152 B) :: R3 Pure-R0 Market Models Helper (Hit-Price Discovery, Range-vs-Above Zero-Gap Projections, Live Frechet Conjunction Extractor)
+  [70] src/polymarket_research/detectors_complete_set_and_negrisk.py (Lines 210,459 - 214,783 | 213,639 B) :: Universal Complete-Set & NegRisk Detector Suite
+  [71] src/polymarket_research/detectors_logical_and_specialized.py (Lines 214,784 - 225,730 | 609,318 B) :: Logical Implication & Specialized Arbitrage Detector Suite
+  [72] src/polymarket_research/detectors_microstructure_and_portfolio.py (Lines 225,731 - 230,156 | 241,224 B) :: Microstructure & Portfolio Arbitrage Detector Suite
+  [73] src/polymarket_research/full_throttle_pipeline.py (Lines 230,157 - 243,609 | 706,301 B) :: Full-Throttle Polymarket Discovery & Orchestration Pipeline
+  [74] src/polymarket_research/full_universe_discovery.py (Lines 243,610 - 247,421 | 172,551 B) :: Full Polymarket Universe Scanner & Metadata Cache
+  [75] src/polymarket_research/market_proposition_graph.py (Lines 247,422 - 249,870 | 120,833 B) :: Market Proposition DAG & Coherence Analyzer
+  [76] src/polymarket_research/universal_arb_verifier.py (Lines 249,871 - 252,430 | 113,079 B) :: Universal Arbitrary-State Payoff Dominance Verifier
+  [77] src/polymarket_research/v6_restriction_and_capital_allocator.py (Lines 252,431 - 256,145 | 181,222 B) :: v6.0 Restriction Reassessment & Fractional Kelly Allocator
+  [78] src/polymarket_research/order_sizing_experiments.py (Lines 256,146 - 257,449 | 51,877 B) :: Order Sizing & Impact Simulation Utilities
+  [79] src/polymarket_research/execute_approvals.py (Lines 257,450 - 257,764 | 14,507 B) :: One-Time ERC-20 & ERC-1155 Exchange Approvals Helper
+  [80] src/polymarket_research/monitor_live_trades.py (Lines 257,765 - 257,862 | 3,992 B) :: Live Trade Tape & Inventory Telemetry Monitor
+  [81] src/polymarket_research/cross_venue_connectors.py (Lines 257,863 - 264,404 | 310,043 B) :: 6-Venue Cross-Venue Normalized Market & Quote Connectors
+  [82] src/polymarket_research/cross_venue_dry_run_protocol.py (Lines 264,405 - 264,703 | 11,536 B) :: Cross-Venue L2 Replay & Dry-Run Protocol Verifier
+  [83] src/polymarket_research/cross_venue_l2_and_baskets.py (Lines 264,704 - 265,837 | 53,520 B) :: Cross-Venue L2 Depth Walk & Combinatorial Basket Engine
+  [84] src/polymarket_research/cross_venue_riskless_shadow.py (Lines 265,838 - 271,287 | 263,140 B) :: Cross-Venue 168h Stage G Riskless Shadow Daemon
+  [85] src/polymarket_research/cross_venue_shadow_deployment_gates.py (Lines 271,288 - 273,556 | 113,970 B) :: Cross-Venue Protected Deployment & CA-ON Geofence Gates
+  [86] src/polymarket_research/cross_venue_telemetry_and_watchdog.py (Lines 273,557 - 275,120 | 74,867 B) :: Cross-Venue Telemetry Aggregator & Double-Zero Watchdog
+  [87] src/polymarket_research/cross_venue_unblock_and_certification.py (Lines 275,121 - 276,838 | 88,658 B) :: Cross-Venue Readiness Certification & Unblock Report Generator
+  [88] src/polymarket_research/pm_hwr_001/audit_and_baseline.py (Lines 276,839 - 277,117 | 10,903 B) :: PM-HWR-001 Shock Latency Audit Baseline
+  [89] src/polymarket_research/pm_hwr_001/audit_exp303_simulation.py (Lines 277,118 - 277,386 | 11,417 B) :: PM-HWR-001 Exp303 Simulation Auditor
+  [90] src/polymarket_research/pm_hwr_001/backtest_engine.py (Lines 277,387 - 277,844 | 16,721 B) :: PM-HWR-001 Backtest Engine
+  [91] src/polymarket_research/pm_hwr_001/shock_grid_sweep.py (Lines 277,845 - 278,182 | 11,700 B) :: PM-HWR-001 Shock Grid Sweep
+  [92] src/polymarket_research/pm_hwr_001/statistical_evaluation.py (Lines 278,183 - 278,374 | 7,477 B) :: PM-HWR-001 Statistical Evaluation
+  [93] src/paa_os/__init__.py (Lines 278,375 - 278,400 | 1,511 B) :: PAA Autonomous Operating System Package Root
+  [94] src/paa_os/permissions.py (Lines 278,401 - 278,872 | 24,908 B) :: PAA Zero-Trust PermissionGate, Diff Audit & Credential Stripper
+  [95] src/paa_os/task_db.py (Lines 278,873 - 281,059 | 99,543 B) :: PAA Durable SQLite WAL Task Queue & Verification Ledger
+  [96] src/paa_os/budget.py (Lines 281,060 - 281,257 | 9,058 B) :: PAA Daily AI & VM Cost Budget Manager
+  [97] src/paa_os/accountant.py (Lines 281,258 - 281,983 | 36,642 B) :: PAA On-Chain pUSD & ERC-1155 Reconciler
+  [98] src/paa_os/monitor.py (Lines 281,984 - 282,874 | 46,510 B) :: PAA Independent Monitor & Tier-2 Supervisor
+  [99] src/paa_os/director.py (Lines 282,875 - 284,076 | 71,276 B) :: PAA Orchestrator, Forensics & Status Dashboard Generator
+  [100] src/paa_os/optimizer.py (Lines 284,077 - 284,369 | 13,069 B) :: PAA Strategy Optimizer & Closed Box Grouper
+  [101] src/paa_os/researcher.py (Lines 284,370 - 284,875 | 29,221 B) :: PAA Research Hypothesis Pipeline
+  [102] src/paa_os/zero_trust.py (Lines 284,876 - 285,969 | 53,233 B) :: PAA Stateless Context & Deterministic Verifier
+  [103] src/paa_os/agent_runtime.py (Lines 285,970 - 286,268 | 12,453 B) :: PAA Isolated Worker Runtime
+  [104] src/paa_os/builder_and_deployer.py (Lines 286,269 - 287,286 | 48,246 B) :: PAA Worktree Builder & Canary Deployer
+  [105] src/paa_os/profit_orchestrator.py (Lines 287,287 - 290,074 | 151,590 B) :: Dominus Continuous 6-Hour Profit Optimization Orchestrator & Atomic Mission Lock
+  [106] src/ontario_viability/__init__.py (Lines 290,075 - 290,111 | 766 B) :: CA-ON Regulated Venue Viability Package Root
+  [107] src/ontario_viability/models.py (Lines 290,112 - 290,197 | 1,881 B) :: CA-ON Venue Capability & Fee Models
+  [108] src/ontario_viability/telemetry_store.py (Lines 290,198 - 291,191 | 41,485 B) :: CA-ON Viability Telemetry Store
+  [109] src/ontario_viability/ca_crypto_arb_engine.py (Lines 291,192 - 293,739 | 114,454 B) :: CA-ON Regulated Crypto Arbitrage Engine
+  [110] src/ontario_viability/on_event_and_sports_engine.py (Lines 293,740 - 297,016 | 153,297 B) :: CA-ON Event & Sports Arb Engine
+  [111] scripts/scan_v8_live_profit_opportunities.py (Lines 297,017 - 297,898 | 41,660 B) :: v8.0 Live Riskless Profit Opportunity & Edge Scanner
+  [112] src/directional_alpha/__init__.py (Lines 297,899 - 297,910 | 250 B) :: Directional Alpha Research & Shadow Package
+  [113] src/directional_alpha/data_engineering.py (Lines 297,911 - 299,080 | 46,409 B) :: Directional Alpha Dataset Engineering
+  [114] src/directional_alpha/execution_microstructure.py (Lines 299,081 - 300,793 | 83,033 B) :: Directional Alpha Execution Microstructure
+  [115] src/directional_alpha/live_shadow_signals.py (Lines 300,794 - 302,651 | 82,321 B) :: Directional Alpha Live Shadow Signals
+  [116] src/directional_alpha/ml_and_bayesian_models.py (Lines 302,652 - 304,047 | 56,464 B) :: Directional Alpha Bayesian/ML Models
+  [117] src/directional_alpha/novel_alpha_lab.py (Lines 304,048 - 306,504 | 122,531 B) :: Directional Alpha Novel Signal Lab
+  [118] src/directional_alpha/portfolio_allocation.py (Lines 306,505 - 308,110 | 66,443 B) :: Directional Alpha Portfolio Allocation
+  [119] src/directional_alpha/probability_and_payoff.py (Lines 308,111 - 309,456 | 54,093 B) :: Directional Alpha Probability & Payoff
+  [120] src/directional_alpha/shadow_runner.py (Lines 309,457 - 311,672 | 108,717 B) :: Directional Alpha Forward Shadow Runner
+  [121] src/directional_alpha/statistical_validation.py (Lines 311,673 - 314,280 | 112,729 B) :: Directional Alpha Statistical Validation
+  [122] src/directional_alpha/strategy_families.py (Lines 314,281 - 316,780 | 105,241 B) :: Directional Alpha Strategy Families
+  [123] src/directional_alpha/universe_discovery.py (Lines 316,781 - 319,308 | 111,359 B) :: Directional Alpha Universe Discovery
+  [124] tests/test_alpha_124_oracles.py (Lines 319,309 - 323,410 | 217,194 B) :: Unit Tests: Weather METAR/HKO, Jump-SVI Barrier, Pyth Session/Boxes, NBA Boxes, D1, S2 & Wallet
+  [125] tests/test_polymarket_wfo_5fixes.py (Lines 323,411 - 329,196 | 296,453 B) :: Unit Tests: WFO 5-Fixes, 95c/98c Two-Tranche Supervisor, Phase-3A/Phase-4 Book Walk & Graduation
+  [126] tests/test_zero_trust_forensic_audit.py (Lines 329,197 - 329,978 | 34,252 B) :: Unit Tests: Zero-Trust Forensics, Centralized Risk Config, Deterministic Replay & Bundle Sync
+  [127] tests/test_riskless_frontier_v4.py (Lines 329,979 - 330,840 | 44,753 B) :: Unit Tests: Dynamic-Fee Unblinding & Riskless Frontier v4 Evergreen Sleeves
+  [128] tests/test_v530_forensic_plumbing_fixes.py (Lines 330,841 - 331,640 | 33,227 B) :: Unit Tests: v5.3.0 Forensic Plumbing & Execution State Machine
+  [129] tests/test_v531_qa_audit_fixes.py (Lines 331,641 - 333,467 | 96,514 B) :: Unit Tests: v5.3.1 Share-Deducted Fee Parity, Frontier v4 Safety Guards & WS/Recorder Plumbing
+  [130] tests/test_v550_zero_loss_frontier_and_velocity.py (Lines 333,468 - 334,253 | 37,824 B) :: Unit Tests: v5.5.0 Zero-Loss Frontier, Relayer V2 Batch Merge, Verified m=1 Convert & Velocity
+  [131] tests/test_v560_fill_rate_and_profit_growth.py (Lines 334,254 - 337,491 | 166,729 B) :: Unit Tests: v5.6.0 Fill-Rate, Profit-Growth, NR_M1 Bridge, WS Clinch Sniper & Sticky FIFO Queue
+  [132] tests/test_v570_ms_velocity_and_ws_sniper.py (Lines 337,492 - 339,120 | 82,144 B) :: Unit Tests: v5.7.0 Sub-ms Hot-Path Velocity, 450-Token WS Sniper, 2h UMA Recycle & Dynamic Scaling
+  [133] tests/test_v580_sharded_ws_d1fast_pusd_and_direct_feeds.py (Lines 339,121 - 339,917 | 35,164 B) :: Unit Tests: v5.8.0 4-Shard WS, D1FAST IPC, V2 pUSD Redemption/Wrap & Direct Feeds
+  [134] tests/test_stage_b_economic_attribution.py (Lines 339,918 - 340,838 | 43,343 B) :: Unit Tests: Stage B Opportunity Funnel, Competitor Decay, Markouts & 10 Institutional KPIs
+  [135] tests/test_stage_c_zero_loss_velocity.py (Lines 340,839 - 342,298 | 66,794 B) :: Unit Tests: Stage C Zero-Loss Velocity Recycler, Pre-Split Lock & Clinched Split-to-Sell
+  [136] tests/test_priority0_live_leak_fixes.py (Lines 342,299 - 343,245 | 46,640 B) :: Unit Tests: Priority 0 Live Leaks (Unified Event Cap, UNWRESID Guard, 0%-Fee Plumbing, Stage B & Fast D1 Loop)
+  [137] tests/test_v590_fast_cancel_ws_hedge_and_synthetic_maker.py (Lines 343,246 - 343,973 | 36,491 B) :: Unit Tests: v5.9.0 1-RTT Fast Cancel, 0-REST WS Fill-to-Hedge, Synthetic Maker Shield & AFF1 Settled Locks
+  [138] tests/test_riskless_remediation_and_8_new_engines.py (Lines 343,974 - 345,147 | 48,172 B) :: Unit Tests: v6.0 Riskless Remediation, Honest Backtester, CompactCandidateL2Recorder & All 8 New Engines
+  [139] tests/test_action4_production_connectors_and_adversarial.py (Lines 345,148 - 347,288 | 104,822 B) :: Unit Tests: Action4 Production Connectors & Adversarial
+  [140] tests/test_action4_shadow_service_and_gates.py (Lines 347,289 - 347,748 | 23,627 B) :: Unit Tests: Action4 Shadow Service & Gates
+  [141] tests/test_cloud_spend_egress_and_probe_hardening.py (Lines 347,749 - 347,998 | 10,572 B) :: Unit Tests: Cloud Spend Egress & Probe Hardening
+  [142] tests/test_cross_venue_riskless_shadow.py (Lines 347,999 - 348,548 | 24,023 B) :: Unit Tests: Cross-Venue Riskless Shadow & Certification
+  [143] tests/test_detectors_complete_set_and_negrisk.py (Lines 348,549 - 349,267 | 37,085 B) :: Unit Tests: Complete-Set & NegRisk Detectors
+  [144] tests/test_detectors_logical_and_specialized.py (Lines 349,268 - 350,645 | 77,413 B) :: Unit Tests: Logical & Specialized Detectors
+  [145] tests/test_detectors_microstructure_and_portfolio.py (Lines 350,646 - 352,453 | 87,104 B) :: Unit Tests: Microstructure & Portfolio Detectors
+  [146] tests/test_directional_alpha_data.py (Lines 352,454 - 352,807 | 16,504 B) :: Unit Tests: Directional Alpha Data
+  [147] tests/test_directional_alpha_live_signals.py (Lines 352,808 - 353,391 | 24,736 B) :: Unit Tests: Directional Alpha Live Signals
+  [148] tests/test_directional_alpha_microstructure.py (Lines 353,392 - 354,098 | 36,134 B) :: Unit Tests: Directional Alpha Microstructure
+  [149] tests/test_directional_alpha_novel.py (Lines 354,099 - 354,489 | 14,984 B) :: Unit Tests: Directional Alpha Novel
+  [150] tests/test_directional_alpha_prob_portfolio.py (Lines 354,490 - 355,094 | 27,198 B) :: Unit Tests: Directional Alpha Probability & Portfolio
+  [151] tests/test_directional_alpha_red_team.py (Lines 355,095 - 355,635 | 26,530 B) :: Unit Tests: Directional Alpha Red-Team Suite
+  [152] tests/test_directional_alpha_strategies.py (Lines 355,636 - 356,123 | 21,661 B) :: Unit Tests: Directional Alpha Strategies
+  [153] tests/test_directional_alpha_universe.py (Lines 356,124 - 356,683 | 27,870 B) :: Unit Tests: Directional Alpha Universe
+  [154] tests/test_directional_alpha_validation.py (Lines 356,684 - 357,489 | 35,289 B) :: Unit Tests: Directional Alpha Validation
+  [155] tests/test_directional_wfo_shadow_sleeves.py (Lines 357,490 - 357,973 | 22,504 B) :: Unit Tests: Directional WFO Shadow Sleeves
+  [156] tests/test_experiments_polymarket.py (Lines 357,974 - 358,391 | 19,485 B) :: Unit Tests: Polymarket Research Experiments
+  [157] tests/test_forensic_audit_v6_fixes.py (Lines 358,392 - 359,682 | 54,951 B) :: Unit Tests: v6 Forensic Audit Fixes
+  [158] tests/test_full_throttle_pipeline_and_dashboard.py (Lines 359,683 - 362,344 | 129,161 B) :: Unit Tests: Full Throttle Pipeline & Dashboard
+  [159] tests/test_full_universe_discovery.py (Lines 362,345 - 363,435 | 49,419 B) :: Unit Tests: Full Universe Discovery
+  [160] tests/test_latency_trace.py (Lines 363,436 - 365,312 | 84,515 B) :: Unit Tests: Microsecond Latency Trace
+  [161] tests/test_live_ops_command_center_and_projections.py (Lines 365,313 - 366,142 | 40,753 B) :: Unit Tests: Live Ops Command Center & Projections
+  [162] tests/test_maker_queue_and_uma_fixes.py (Lines 366,143 - 367,821 | 69,242 B) :: Unit Tests: Maker Queue & UMA Fixes
+  [163] tests/test_ontario_viability.py (Lines 367,822 - 369,219 | 64,042 B) :: Unit Tests: CA-ON Viability Engines
+  [164] tests/test_orderflow_hardening.py (Lines 369,220 - 371,319 | 110,925 B) :: Unit Tests: Orderflow Hardening
+  [165] tests/test_paa_autonomy_os.py (Lines 371,320 - 371,907 | 25,306 B) :: Unit Tests: PAA OS Core
+  [166] tests/test_paa_profit_and_accounting_upgrades.py (Lines 371,908 - 373,419 | 73,850 B) :: Unit Tests: PAA Profit & Accounting Upgrades
+  [167] tests/test_paa_zero_trust_and_dashboard.py (Lines 373,420 - 374,629 | 53,033 B) :: Unit Tests: PAA Zero-Trust & Command Center
+  [168] tests/test_phase0_reliability_fixes.py (Lines 374,630 - 375,619 | 49,847 B) :: Unit Tests: Phase 0 Reliability Fixes
+  [169] tests/test_phase1_and_dry_run_protocol.py (Lines 375,620 - 376,023 | 19,398 B) :: Unit Tests: Phase 1 & Dry-Run Protocol
+  [170] tests/test_phase4_latency_optimizations.py (Lines 376,024 - 376,402 | 15,751 B) :: Unit Tests: Phase 4 Latency Optimizations
+  [171] tests/test_polymarket_execution_parity.py (Lines 376,403 - 377,334 | 38,669 B) :: Unit Tests: Polymarket Execution Parity
+  [172] tests/test_polymarket_executor.py (Lines 377,335 - 378,283 | 37,072 B) :: Unit Tests: Polymarket Executor
+  [173] tests/test_polymarket_live_e2e_diagnostic.py (Lines 378,284 - 378,436 | 6,904 B) :: Unit Tests: Polymarket Live E2E Diagnostic
+  [174] tests/test_polymarket_live_micro_order.py (Lines 378,437 - 378,582 | 6,090 B) :: Unit Tests: Polymarket Live Micro Order
+  [175] tests/test_polymarket_live_qa.py (Lines 378,583 - 378,844 | 10,911 B) :: Unit Tests: Polymarket Live QA
+  [176] tests/test_polymarket_post_loss_sizing_and_purge.py (Lines 378,845 - 379,050 | 7,358 B) :: Unit Tests: Post-Loss Sizing & Purge
+  [177] tests/test_polymarket_refinements_production.py (Lines 379,051 - 380,244 | 48,401 B) :: Unit Tests: Production Refinements
+  [178] tests/test_polymarket_sleeve2_mutual_exclusion.py (Lines 380,245 - 380,461 | 7,756 B) :: Unit Tests: Sleeve 2 Mutual Exclusion
+  [179] tests/test_qa_audit_remediation_invariants.py (Lines 380,462 - 381,990 | 66,787 B) :: Unit Tests: QA Audit Remediation Invariants
+  [180] tests/test_qa_boost_audit_remediation.py (Lines 381,991 - 382,589 | 24,531 B) :: Unit Tests: QA Boost Audit Remediation
+  [181] tests/test_qa_flawless_riskless_hardening.py (Lines 382,590 - 383,758 | 48,138 B) :: Unit Tests: Flawless Riskless Hardening
+  [182] tests/test_riskless_cleanup_optimizations.py (Lines 383,759 - 384,014 | 10,813 B) :: Unit Tests: Riskless Cleanup Optimizations
+  [183] tests/test_riskless_frontier_v3.py (Lines 384,015 - 384,679 | 33,834 B) :: Unit Tests: Riskless Frontier v3
+  [184] tests/test_riskless_machine_gun.py (Lines 384,680 - 385,622 | 44,425 B) :: Unit Tests: Riskless Machine Gun
+  [185] tests/test_riskless_paa_fill_rate_uplift.py (Lines 385,623 - 386,186 | 21,697 B) :: Unit Tests: Riskless PAA Fill Rate Uplift
+  [186] tests/test_riskless_protocol_v2_and_paa.py (Lines 386,187 - 388,567 | 120,514 B) :: Unit Tests: Protocol v2 & PAA
+  [187] tests/test_round3_adversarial_invariants.py (Lines 388,568 - 390,071 | 61,766 B) :: Unit Tests: Round 3 Adversarial Invariants
+  [188] tests/test_universal_arb_verifier_and_graph.py (Lines 390,072 - 391,867 | 95,478 B) :: Unit Tests: Universal Arb Verifier & Graph
+  [189] tests/test_v33_microstructure.py (Lines 391,868 - 392,711 | 35,310 B) :: Unit Tests: v3.3 Microstructure
+  [190] tests/test_v36_forensic_remediation.py (Lines 392,712 - 393,126 | 19,907 B) :: Unit Tests: v3.6 Forensic Remediation
+  [191] tests/test_v395_sleeve1_all_tracks.py (Lines 393,127 - 393,718 | 24,223 B) :: Unit Tests: v3.9.5 Sleeve 1
+  [192] tests/test_v5_section7_risk_invariants.py (Lines 393,719 - 395,290 | 76,555 B) :: Unit Tests: Section 7 Risk Invariants
+  [193] tests/test_v50_alpha124_threadpool_and_bond1_stalk_fix.py (Lines 395,291 - 395,648 | 15,377 B) :: Unit Tests: v5.0 Alpha-124 ThreadPool & BOND1 Stalk Fix
+  [194] tests/test_v50_cross_venue_double_zero_and_mof_fixes.py (Lines 395,649 - 396,360 | 33,683 B) :: Unit Tests: v5.0 Cross-Venue Double-Zero & MOF
+  [195] tests/test_v50_derive_and_probable_connectors.py (Lines 396,361 - 396,918 | 24,984 B) :: Unit Tests: v5.0 Derive & Probable Connectors
+  [196] tests/test_v50_governance_qa_fixes.py (Lines 396,919 - 397,637 | 35,635 B) :: Unit Tests: v5.0 Governance, Forensic Dedupe & Staged Permission Checks
+  [197] tests/test_v50_holistic_overhaul.py (Lines 397,638 - 398,918 | 65,838 B) :: Unit Tests: v5.0 Holistic Overhaul
+  [198] tests/test_v50_models_questions_audit_fixes.py (Lines 398,919 - 400,054 | 57,791 B) :: Unit Tests: v5.0 Models & Questions Audit Fixes
+  [199] tests/test_v50_paa_emergency_and_governance.py (Lines 400,055 - 400,583 | 25,138 B) :: Unit Tests: v5.0 PAA Emergency & Owner Governance
+  [200] tests/test_v51_catalog_expansion_and_qa.py (Lines 400,584 - 401,320 | 34,706 B) :: Unit Tests: v5.1 Catalog Expansion & QA
+  [201] tests/test_v52_daytime_riskless_turnover.py (Lines 401,321 - 401,750 | 17,704 B) :: Unit Tests: v5.2 Daytime Riskless Turnover
+  [202] tests/test_v60_restriction_reassessment_and_allocator.py (Lines 401,751 - 402,486 | 33,144 B) :: Unit Tests: v6.0 Restriction Reassessment & Allocator
+  [203] tests/test_v61_ms_reduction.py (Lines 402,487 - 402,782 | 12,444 B) :: Unit Tests: v6.1 ms Reduction
+  [204] tests/test_v61_riskless_qa_fixes.py (Lines 402,783 - 403,106 | 12,253 B) :: Unit Tests: v6.1 Riskless QA Fixes
+  [205] tests/test_v62_feeds_and_ws_upgrades.py (Lines 403,107 - 403,619 | 21,995 B) :: Unit Tests: v6.2 Feeds & WS Upgrades
+  [206] tests/test_v62_latency_and_async_d1.py (Lines 403,620 - 404,536 | 44,332 B) :: Unit Tests: v6.2 Latency & Async D1
+  [207] tests/test_v62_shadow_engines_and_systemd.py (Lines 404,537 - 405,415 | 40,114 B) :: Unit Tests: v6.2 Shadow Engines & systemd
+  [208] tests/test_v62_stage_c_and_bridge_upgrades.py (Lines 405,416 - 406,253 | 40,209 B) :: Unit Tests: v6.2 Stage C & Bridge Upgrades
+  [209] tests/test_v63_riskless_profit_unblock.py (Lines 406,254 - 406,808 | 26,107 B) :: Unit Tests: v6.3 Riskless Profit Unblock
+  [210] tests/test_v64_c1_pair_6997741_forensic_fixes.py (Lines 406,809 - 407,145 | 14,575 B) :: Unit Tests: v6.4 C1 Pair 6997741 Forensic Fixes
+  [211] tests/test_v65_cross_venue_audit_fixes.py (Lines 407,146 - 407,790 | 28,628 B) :: Unit Tests: v6.5 Cross-Venue Audit Fixes
+  [212] tests/test_v65_novel_riskless_and_venue_fixes.py (Lines 407,791 - 408,673 | 47,059 B) :: Unit Tests: v6.5 Novel Riskless & Venue Fixes
+  [213] tests/test_v65_pm_riskless_audit_fixes.py (Lines 408,674 - 409,813 | 51,771 B) :: Unit Tests: v6.5 PM Riskless Audit Fixes
+  [214] tests/test_v65_restore_and_ops_fixes.py (Lines 409,814 - 410,387 | 28,523 B) :: Unit Tests: v6.5 Restore & Ops Fixes
+  [215] tests/test_v66_max_profit_riskless_unlock.py (Lines 410,388 - 411,302 | 43,098 B) :: Unit Tests: v6.6 Max Profit Riskless Unlock
+  [216] tests/test_v6_expansion_shadow_wiring.py (Lines 411,303 - 412,258 | 43,199 B) :: Unit Tests: v6.0 Expansion Shadow Wiring
+  [217] tests/test_v6_full_system_qa.py (Lines 412,259 - 412,536 | 11,240 B) :: Unit Tests: v6.0 Full System QA
+  [218] tests/test_v6_portfolio_risk_allocator.py (Lines 412,537 - 413,032 | 21,213 B) :: Unit Tests: v6.0 Portfolio Risk Allocator
+  [219] tests/test_v6_sizing_experiments.py (Lines 413,033 - 413,139 | 4,816 B) :: Unit Tests: v6.0 Sizing Experiments
+  [220] tests/test_v6_system_optimizations.py (Lines 413,140 - 413,539 | 17,301 B) :: Unit Tests: v6.0 System Optimizations
+  [221] tests/test_v7_cross_venue_arb.py (Lines 413,540 - 414,667 | 52,928 B) :: Unit Tests: v7.0 Cross-Venue Arb
+  [222] tests/test_v7_models_riskless_arb.py (Lines 414,668 - 417,009 | 117,117 B) :: Unit Tests: v7.0 Models Riskless Arb
+  [223] tests/test_v7_ms_shedding_latency.py (Lines 417,010 - 418,521 | 68,226 B) :: Unit Tests: v7.0 ms Shedding Latency
+  [224] tests/test_v8_exec_audit_fixes.py (Lines 418,522 - 420,081 | 75,096 B) :: Unit Tests: v8.0 Exec Audit & Live Gate Fixes
+  [225] tests/test_v8_harvester_and_executor_qa.py (Lines 420,082 - 425,473 | 280,621 B) :: Unit Tests: v8.0 Harvester & Executor QA
+  [226] tests/test_v8_pipeline_and_v7_models_qa.py (Lines 425,474 - 427,786 | 114,620 B) :: Unit Tests: v8.0 Pipeline & v7 Models QA
+  [227] tests/test_v8_profit_maximization_engines.py (Lines 427,787 - 429,144 | 63,398 B) :: Unit Tests: v8.0 Profit Maximization Engines
+  [228] tests/test_v82_bond1_scale_fanout_and_bid_cap.py (Lines 429,145 - 429,774 | 26,850 B) :: Unit Tests: v8.2 Continuous Bond1 Fanout, 14-Slot SLL & $0.996 Bid Cap
+  [229] tests/test_v83_harvester_machine_gun_fixes.py (Lines 429,775 - 430,766 | 52,917 B) :: Unit Tests: v8.3 Harvester, Executor Sweep, Fee Fail-Closed & WS Fixes
+  [230] tests/test_v83_live_ops_audit_fixes.py (Lines 430,767 - 431,218 | 19,521 B) :: Unit Tests: v8.3 Live Ops Projections, Command Center & Recorder Hygiene Fixes
+  [231] tests/test_v83_models_parsers_lp2a_stageg.py (Lines 431,219 - 431,875 | 34,451 B) :: Unit Tests: v8.3 Alpha-124 Gating, Parsers, LP_2A, 4A/4D & Stage G Fixes
+  [232] tests/test_v83_riskless_machine_gun_and_sizing.py (Lines 431,876 - 432,749 | 35,447 B) :: Unit Tests: v8.3 Riskless Machine-Gun Merge, Scarcity & 0.998 Clinch Sizing
+  [233] tests/test_v83_riskless_machine_gun_governance.py (Lines 432,750 - 433,187 | 19,455 B) :: Unit Tests: v8.3 Riskless Machine-Gun Governance, Bounds, D-005 & Recycle Hurdles
+  [234] tests/test_v9_gatling_sizing_and_fanout.py (Lines 433,188 - 434,366 | 52,957 B) :: Unit Tests: v9.0 Gatling Sizing, SCALE $22 Reserve, $0.998 Clinch & 0-Ask Fan-Out
+  [235] tests/test_v9_harvester_ws_and_latency.py (Lines 434,367 - 435,397 | 49,876 B) :: Unit Tests: v9.0 Harvester WS Pre-Sub, L2 Bootstrap, Sub-5-Share FAK & Async Offload
+  [236] tests/test_v9_bridge_and_engine_synergy.py (Lines 435,398 - 436,496 | 51,771 B) :: Unit Tests: v9.0 Bridge Synergy, Active-Book Clinch, 2-Leg Bundles & D-005 Guard
+  [237] tests/test_v9_infra_and_deploy_manifest.py (Lines 436,497 - 437,160 | 32,165 B) :: Unit Tests: v9.0 Systemd 2-vCPU Drop-In Hierarchy, Stage G Guard & Command Center Sync
+  [238] tests/test_apex_v51_adversarial_and_wfo.py (Lines 437,161 - 437,777 | 29,044 B) :: Unit Tests: Apex v5.1 Adversarial & Purged WFO
+  [239] tests/test_apex_v52_ws_microstructure_and_canary.py (Lines 437,778 - 438,245 | 20,229 B) :: Unit Tests: Apex v5.2 WS Microstructure & Canary
+  [240] tests/test_apex_v5_fixes_and_parity.py (Lines 438,246 - 438,751 | 21,295 B) :: Unit Tests: Apex v5.0 Fixes & Parity
+  [241] tests/test_auto_graduation_and_domain_b_live.py (Lines 438,752 - 439,530 | 45,196 B) :: Unit Tests: Auto-Graduation & Domain B Live
+  [242] tests/test_barbell_shadow_arena.py (Lines 439,531 - 439,969 | 23,454 B) :: Unit Tests: Barbell Shadow Arena
+  [243] tests/test_dominus_command_center.py (Lines 439,970 - 441,108 | 57,905 B) :: Unit Tests: Dominus Command Center
+  [244] tests/test_dominus_profit_orchestrator.py (Lines 441,109 - 443,561 | 123,288 B) :: Unit Tests: Dominus Profit Orchestrator
+  [245] tests/test_e2e_dominus_r0_acceptance.py (Lines 443,562 - 447,139 | 205,096 B) :: Unit Tests: E2E Dominus R0 Acceptance
+  [246] tests/test_invariants_math_ticks_fees_sleeves.py (Lines 447,140 - 447,279 | 6,572 B) :: Unit Tests: Math, Ticks, Fees & Sleeve Registry Invariants
+  [247] tests/test_lp2a_v12_3_fortress_scaling.py (Lines 447,280 - 448,270 | 47,191 B) :: Unit Tests: LP_2A v12.3 Fortress Scaling
+  [248] tests/test_lp2a_v12_6_deep_book_and_hydration.py (Lines 448,271 - 449,599 | 65,057 B) :: Unit Tests: LP_2A v12.6 Deep Book & Hydration
+  [249] tests/test_lp2a_v12_8_ws_seed_book_depth_fix.py (Lines 449,600 - 450,054 | 19,065 B) :: Unit Tests: LP_2A v12.8 WS Seed Book Depth Fix
+  [250] tests/test_m1_profitability_and_execution_fixes.py (Lines 450,055 - 452,117 | 106,737 B) :: Unit Tests: M1 Profitability & Execution Fixes
+  [251] tests/test_m1_remediation_deliverables.py (Lines 452,118 - 452,936 | 41,875 B) :: Unit Tests: M1 Remediation Deliverables
+  [252] tests/test_m2_policy_vm_cost_and_size_limit_removal.py (Lines 452,937 - 453,806 | 42,466 B) :: Unit Tests: M2 Policy, VM Cost & Size Limit Removal
+  [253] tests/test_m2_pure_r0_models.py (Lines 453,807 - 462,490 | 784,058 B) :: Unit Tests: M2 Pure R0 Models
+  [254] tests/test_order_management_and_accounting_sync.py (Lines 462,491 - 463,010 | 26,259 B) :: Unit Tests: Order Management & Accounting Sync
+  [255] tests/test_pcl037_profit_maximization_and_leak_fixes.py (Lines 463,011 - 463,388 | 20,305 B) :: Unit Tests: PCL-037 Profit Maximization & Leak Fixes
+  [256] tests/test_pcl038_boost_kkt_rotation_and_nav_scaling.py (Lines 463,389 - 463,683 | 13,189 B) :: Unit Tests: PCL-038 Boost KKT Rotation & NAV Scaling
+  [257] tests/test_profit_max_phase_ab.py (Lines 463,684 - 463,915 | 11,420 B) :: Unit Tests: Profit Maximization Phase A/B
+  [258] tests/test_r0_r1_quarantine_recovery_audit.py (Lines 463,916 - 464,690 | 38,230 B) :: Unit Tests: R0/R1 Quarantine Recovery Audit
+  [259] tests/test_r0r1_b2_sp2_s2_v12_3.py (Lines 464,691 - 465,913 | 59,109 B) :: Unit Tests: R0/R1 B2/SP2/S2 v12.3
+  [260] tests/test_shadow_prod_parity_and_autograd_e2e.py (Lines 465,914 - 466,194 | 14,027 B) :: Unit Tests: Shadow/Prod Parity & Auto-Grad E2E
+  [261] tests/test_shadow_rewards_arena.py (Lines 466,195 - 467,295 | 68,157 B) :: Unit Tests: Shadow Rewards Arena
+  [262] tests/test_shadow_rewards_graduation.py (Lines 467,296 - 467,647 | 18,637 B) :: Unit Tests: Shadow Rewards Graduation
+  [263] tests/test_v1015_pcl030_faml_r1_and_stageg_retire.py (Lines 467,648 - 469,170 | 79,296 B) :: Unit Tests: v10.15 PCL-030 FamL R1 & Stage G Retire
+  [264] tests/test_v1026_lp2a_air_pocket_wall_and_recovery.py (Lines 469,171 - 469,730 | 31,626 B) :: Unit Tests: v10.26 LP_2A Air Pocket Wall & Recovery
+  [265] tests/test_v105_velocity_and_bottleneck_fixes.py (Lines 469,731 - 470,601 | 42,262 B) :: Unit Tests: v10.5 Velocity & Bottleneck Fixes
+  [266] tests/test_v106_non_bond1_r0_unlocks.py (Lines 470,602 - 471,148 | 34,660 B) :: Unit Tests: v10.6 Non-BOND1 R0 Unlocks
+  [267] tests/test_v109_boost_live_leaks_and_cpu.py (Lines 471,149 - 473,618 | 127,515 B) :: Unit Tests: v10.9 Boost Live Leaks & CPU
+  [268] tests/test_v110_all_six_profit_and_bottleneck_fixes.py (Lines 473,619 - 474,781 | 67,640 B) :: Unit Tests: v110 All Six Profit & Bottleneck Fixes
+  [269] tests/test_v112_lp_rewards_maximization.py (Lines 474,782 - 475,973 | 57,542 B) :: Unit Tests: v112 LP Rewards Maximization
+  [270] tests/test_v113_exchange_v3_lp2a_safety_and_ram.py (Lines 475,974 - 477,363 | 69,454 B) :: Unit Tests: v113 Exchange V3, LP_2A Safety & RAM
+  [271] tests/test_v115_rewards_boost_five_levers.py (Lines 477,364 - 477,928 | 29,119 B) :: Unit Tests: v115 Rewards Boost Five Levers
+  [272] tests/test_v116_quad_step_in_and_recenter.py (Lines 477,929 - 478,872 | 50,026 B) :: Unit Tests: v116 Quad Step-In & Recenter
+  [273] tests/test_v120_defensive_behind_l1_fortress_lp.py (Lines 478,873 - 479,546 | 37,098 B) :: Unit Tests: v120 Defensive Behind-L1 Fortress LP
+  [274] tests/test_v124_adversarial_profit_audit.py (Lines 479,547 - 480,491 | 54,900 B) :: Unit Tests: v124 Adversarial Profit Audit
+  [275] tests/test_v124_lagrange_kkt_and_equity_scaling.py (Lines 480,492 - 481,210 | 35,397 B) :: Unit Tests: v124 Lagrange KKT & Equity Scaling
+  [276] tests/test_v124_lp2b_b2_multisport_wiring.py (Lines 481,211 - 482,167 | 49,901 B) :: Unit Tests: v124 LP2B/B2 Multi-Sport Wiring
+  [277] tests/test_v124_multisport_sp2_endgame.py (Lines 482,168 - 483,454 | 56,905 B) :: Unit Tests: v124 Multi-Sport SP2 Endgame
+  [278] tests/test_v125_priority1_priority2_fortress_and_r1_fixes.py (Lines 483,455 - 484,233 | 34,950 B) :: Unit Tests: v125 Priority 1/2 Fortress & R1 Fixes
+  [279] tests/test_v12_10_p0_p2_bugfixes_and_qa.py (Lines 484,234 - 485,411 | 61,401 B) :: Unit Tests: v12.10 P0-P2 Bugfixes & QA
+  [280] tests/test_v12_3_adversarial_audit.py (Lines 485,412 - 486,615 | 59,603 B) :: Unit Tests: v12.3 Adversarial Audit
+  [281] tests/test_v12_8_5_bond1_dispute_guards.py (Lines 486,616 - 486,986 | 15,197 B) :: Unit Tests: v12.8.5 BOND1 Dispute Guards
+  [282] tests/test_v12_9_growth_and_plumbing.py (Lines 486,987 - 488,487 | 78,497 B) :: Unit Tests: v12.9 Growth & Plumbing
+  [283] tests/test_wave0_and_b4_shadow_unquarantine.py (Lines 488,488 - 488,741 | 12,637 B) :: Unit Tests: Wave 0 & B4 Shadow Unquarantine
+  [284] tests/test_tier5_adversarial_hardening.py (Lines 488,742 - 490,620 | 93,645 B) :: Unit Tests: Tier 5 Adversarial Hardening
+  [285] tests/test_pcl170_maintenance_halt_monitor_and_audit_parity.py (Lines 490,621 - 491,003 | 19,997 B) :: Unit Tests: PCL-170 Maintenance Halt Monitor & Audit Parity
 """
 
 from __future__ import annotations
@@ -100183,11 +100183,24 @@ def _esports_abbrev_matches_team(abbr: str, full_team: str) -> bool:
     inits = "".join(w[0] for w in words if w)
     sig_inits = "".join(w[0] for w in sig_words if w)
     no_prep_inits = "".join(w[0] for w in sig_words if w and w.lower() not in ("in", "of", "the", "and"))
-    return (
+    if (
         (len(inits) >= 2 and inits.lower() == ab_low)
         or (len(sig_inits) >= 2 and sig_inits.lower() == ab_low)
         or (len(no_prep_inits) >= 2 and no_prep_inits.lower() == ab_low)
-    )
+    ):
+        return True
+    # PCL-171: Ordered consonant/alnum subsequence match (`MZP`->`Metizport`, `BMB`->`BASEMENT BOYS`,
+    # `MGC`->`magic`, `KSM`->`KUUSAMO.gg`, `PckCp`->`PuckChamp`, `LVLUP`->`Level UP`, `4P`->`4Pirates`).
+    # Requires matching first character and `len(ab_low) >= 2` (or `>= 3` when purely alphabetic) to stay fail-closed.
+    ft_alnum = re.sub(r"[^a-z0-9]", "", ft_norm)
+    if ft_alnum and ab_low[0] == ft_alnum[0] and (
+        len(ab_low) >= 3 or (len(ab_low) == 2 and any(ch.isdigit() for ch in ab_low))
+    ):
+        if len(ab_low) < len(ft_alnum):
+            it = iter(ft_alnum)
+            if all(ch in it for ch in ab_low):
+                return True
+    return False
 
 
 def _is_full_game_match_total_question(
@@ -100797,6 +100810,18 @@ def evaluate_r0_esports_boxes(
                     hc_match_1 = (not hc_match_0) and _esp_tm_matches(tm_h, outs[1], outs[0]) and (
                         not tm_opp_q or _esp_tm_matches(tm_opp_q, outs[0], outs[1])
                     )
+                    # PCL-171: Deterministic 1-of-2 elimination fallback when the question explicitly names
+                    # BOTH teams (`"Game Handicap: TS.A (-1.5) vs MODUS (+1.5)"`), `tm_opp_q` unambiguously
+                    # matches strictly one outcome, and `tm_h` is a non-empty tag that does NOT match that opponent.
+                    if not hc_match_0 and not hc_match_1 and tm_opp_q:
+                        _tm_h_alnum = re.sub(r"[^A-Za-z0-9]", "", tm_h)
+                        if 2 <= len(_tm_h_alnum) <= 12:
+                            _opp_is_1 = _esp_tm_matches(tm_opp_q, outs[1], outs[0])
+                            _opp_is_0 = _esp_tm_matches(tm_opp_q, outs[0], outs[1])
+                            if _opp_is_1 and not _opp_is_0 and not _esp_tm_matches(tm_h, outs[1], outs[0]):
+                                hc_match_0 = True
+                            elif _opp_is_0 and not _opp_is_1 and not _esp_tm_matches(tm_h, outs[0], outs[1]):
+                                hc_match_1 = True
                     if _is_half_hook(ln_h) and abs(ln_h) in (1.5, 2.5):
                         if hc_match_0:
                             map_spreads.append({"m": m, "mid": str(m.get("id") or ""), "cid": str(m.get("conditionId") or ""), "q": q, "team": outs[0], "opp": outs[1], "line": ln_h, "yt": yt, "nt": nt, "yb": books[yt], "nb": books[nt], "ov": ov, "end_ts": end_ts})

@@ -99,10 +99,10 @@ def _bk(tid: str, bid: float, ask: float, sz: float = 400.0, ts: float = 1_800_0
 
 class TestPCL158ShadowModelRepairsAndRetrial(unittest.TestCase):
     def test_01_registry_unpause_parity_and_strict_shadow_only_isolation(self) -> None:
-        self.assertEqual(len(TRACK_IDS), 103)
+        self.assertEqual(len(TRACK_IDS), 104)
         self.assertEqual(bsa.REPAIRED_PCL158_UNPAUSED_SHADOW_TRACKS, EXPECTED_REPAIRED_10)
-        self.assertEqual(len(bsa.PAUSED_LIVE_SHADOW_TRACKS), 54)
-        self.assertEqual(len(TRACK_IDS) - len(bsa.PAUSED_LIVE_SHADOW_TRACKS), 49)
+        self.assertEqual(len(bsa.PAUSED_LIVE_SHADOW_TRACKS), 72)
+        self.assertEqual(len(TRACK_IDS) - len(bsa.PAUSED_LIVE_SHADOW_TRACKS), 32)
         self.assertEqual(bsa.PAUSED_LIVE_SHADOW_TRACKS, ebg.PAUSED_LIVE_SHADOW_TRACKS)
         self.assertIn("T4H_KALSHI_WEATHER_ORACLE", bsa.PAUSED_LIVE_SHADOW_SUBENGINES)
 
@@ -111,7 +111,10 @@ class TestPCL158ShadowModelRepairsAndRetrial(unittest.TestCase):
         # Live Bucket 2 remains strictly Owner-authorized Deribit-IV core; zero repaired tracks promoted live!
         for tid in EXPECTED_REPAIRED_10:
             self.assertIn(tid, TRACK_IDS)
-            self.assertNotIn(tid, bsa.PAUSED_LIVE_SHADOW_TRACKS)
+            if tid in bsa.PAUSED_PCL173_SHADOW_TRACKS:
+                self.assertIn(tid, bsa.PAUSED_LIVE_SHADOW_TRACKS)
+            else:
+                self.assertNotIn(tid, bsa.PAUSED_LIVE_SHADOW_TRACKS)
             self.assertNotIn(tid, live_grad, f"Repaired shadow track {tid} MUST NOT be promoted live ungraduated!")
 
         with tempfile.TemporaryDirectory() as td:

@@ -42,9 +42,9 @@ PRUNED_PCL144 = frozenset({
 class TestPCL144TournamentPruningAndRewardPoolsSync(unittest.TestCase):
     def test_01_paused_pcl144_sync_dsr_honesty_and_manifest_registration(self) -> None:
         self.assertEqual(bsa.PAUSED_PCL144_SHADOW_TRACKS, PRUNED_PCL144)
-        self.assertEqual(len(TRACK_IDS), 103)
-        self.assertEqual(len(bsa.PAUSED_LIVE_SHADOW_TRACKS), 54)
-        self.assertEqual(len(TRACK_IDS) - len(bsa.PAUSED_LIVE_SHADOW_TRACKS), 49)
+        self.assertEqual(len(TRACK_IDS), 104)
+        self.assertEqual(len(bsa.PAUSED_LIVE_SHADOW_TRACKS), 72)
+        self.assertEqual(len(TRACK_IDS) - len(bsa.PAUSED_LIVE_SHADOW_TRACKS), 32)
         ebg_src = (REPO_ROOT / "scripts" / "evaluate_barbell_graduation.py").read_text(encoding="utf-8")
         for tid in PRUNED_PCL144:
             self.assertIn(tid, TRACK_IDS)
@@ -57,13 +57,15 @@ class TestPCL144TournamentPruningAndRewardPoolsSync(unittest.TestCase):
     def test_02_dead_wave8_http_feeds_and_r0_36_eval_skipped_when_paused(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             arena = bsa.BarbellShadowArena(out_dir=Path(tmp), paused_tracks=bsa.PAUSED_LIVE_SHADOW_TRACKS)
-            # With T9L active, movie_events feed stays enabled for T9L; once T9L is also paused, it disables cleanly.
-            self.assertTrue(arena._needs_movie_events_feed())
-            arena_no_movie = bsa.BarbellShadowArena(
+            # PCL-171 pruned T9L alongside T9E & R0_36 -> movie_events feed disables cleanly by default,
+            # and re-enables immediately if T9L is unpaused.
+            self.assertFalse(arena._needs_movie_events_feed())
+            arena_with_t9l = bsa.BarbellShadowArena(
                 out_dir=Path(tmp),
-                paused_tracks=bsa.PAUSED_LIVE_SHADOW_TRACKS | {"T9L_SIBLING_VALIDATED_LIQUIDITY_SNAPBACK"},
+                paused_tracks=bsa.PAUSED_LIVE_SHADOW_TRACKS - {"T9L_SIBLING_VALIDATED_LIQUIDITY_SNAPBACK"},
             )
-            self.assertFalse(arena_no_movie._needs_movie_events_feed())
+            self.assertTrue(arena_with_t9l._needs_movie_events_feed())
+            arena_no_movie = arena
 
             calls: List[str] = []
             with (

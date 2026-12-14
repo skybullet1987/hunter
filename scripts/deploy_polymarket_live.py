@@ -593,6 +593,9 @@ DEPLOY_MANIFEST: Tuple[str, ...] = (
     "tests/test_pcl168_alpha124_cpu_and_regex_cache.py",
     "tests/test_pcl169_pol28_tte_stop_loss_parity_and_audit.py",
     "tests/test_pcl170_maintenance_halt_monitor_and_audit_parity.py",
+    "tests/test_pcl171_tournament_master_t16a_r024_clv_and_pruning.py",
+    "tests/test_pcl172_t_maker_tape_fills_t15c_telemetry_and_r0_pruning.py",
+    "tests/test_pcl173_espn_today_t16a_macro_t2b_tape_and_pruning.py",
 )
 
 # v13.0 Tier-0 local Windows/dev deployed-model comprehensive QA gate (62+ suites).
@@ -754,6 +757,9 @@ LOCAL_DEPLOYED_MODELS_QA_GATE: Tuple[str, ...] = (
     "tests/test_pcl168_alpha124_cpu_and_regex_cache.py",
     "tests/test_pcl169_pol28_tte_stop_loss_parity_and_audit.py",
     "tests/test_pcl170_maintenance_halt_monitor_and_audit_parity.py",
+    "tests/test_pcl171_tournament_master_t16a_r024_clv_and_pruning.py",
+    "tests/test_pcl172_t_maker_tape_fills_t15c_telemetry_and_r0_pruning.py",
+    "tests/test_pcl173_espn_today_t16a_macro_t2b_tape_and_pruning.py",
 )
 
 REMOTE_PYTEST_GATE: Tuple[str, ...] = tuple(

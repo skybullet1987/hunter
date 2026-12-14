@@ -89,21 +89,21 @@ def _bk(tid: str, bid: float, ask: float, sz: float = 300.0, ts: float = 1_800_0
 
 class TestPCL134ShadowPruningCpuAndWave10R0Dn(unittest.TestCase):
     def test_01_lockstep_registries_pruning_dsr_honesty_and_shadow_isolation(self) -> None:
-        self.assertEqual(len(TRACK_IDS), 103)
-        self.assertEqual(len(set(TRACK_IDS)), 103)
+        self.assertEqual(len(TRACK_IDS), 104)
+        self.assertEqual(len(set(TRACK_IDS)), 104)
         self.assertEqual(len(R0_TOURNAMENT_TRACK_IDS), 44)
         self.assertEqual(len(R0_TRACK_TO_LIVE_SLEEVE), 44)
         self.assertEqual(len(R0_TOURNAMENT_LIVE_SLEEVES), 44)
         self.assertEqual(len(BARBELL_TRACK_TO_LIVE_SLEEVE), 98)
         self.assertEqual(len(BARBELL_LIVE_ELIGIBLE_SPECS), 98)
-        self.assertEqual(len(ebg.TRACK_SPECS), 103)
+        self.assertEqual(len(ebg.TRACK_SPECS), 104)
 
         for idx, r_tid in enumerate(R0_TOURNAMENT_TRACK_IDS, start=1):
             self.assertTrue(r_tid.startswith(f"R0_{idx:02d}_"), f"Non-contiguous R0 track at {idx}: {r_tid}")
 
         self.assertEqual(bsa.PAUSED_PCL134_SHADOW_TRACKS, EXPECTED_PRUNED_6)
-        self.assertEqual(len(bsa.PAUSED_LIVE_SHADOW_TRACKS), 54)
-        self.assertEqual(len(TRACK_IDS) - len(bsa.PAUSED_LIVE_SHADOW_TRACKS), 49)
+        self.assertEqual(len(bsa.PAUSED_LIVE_SHADOW_TRACKS), 72)
+        self.assertEqual(len(TRACK_IDS) - len(bsa.PAUSED_LIVE_SHADOW_TRACKS), 32)
 
         ebg_src = (REPO_ROOT / "scripts" / "evaluate_barbell_graduation.py").read_text(encoding="utf-8")
         for p_tid in EXPECTED_PRUNED_6:
@@ -150,7 +150,10 @@ class TestPCL134ShadowPruningCpuAndWave10R0Dn(unittest.TestCase):
             now_f = 1_800_000_000.0
             arena = bsa.BarbellShadowArena(
                 out_dir=Path(tmp),
-                paused_tracks=bsa.PAUSED_LIVE_SHADOW_TRACKS | {"T9K_MULTI_VENUE_CRYPTO_SMILE_CONSENSUS"},
+                paused_tracks=bsa.PAUSED_LIVE_SHADOW_TRACKS | {
+                    "T9K_MULTI_VENUE_CRYPTO_SMILE_CONSENSUS",
+                    "T16A_KALSHI_MACRO_POLITICS_SHARP_MAKER",
+                },
             )
             self.assertFalse(arena._needs_mv_crypto_options_feed())
             self.assertFalse(arena._needs_macro_fed_events_feed())
@@ -188,7 +191,7 @@ class TestPCL134ShadowPruningCpuAndWave10R0Dn(unittest.TestCase):
         a124_src = inspect.getsource(a124.Alpha124ShadowDaemon)
         self.assertIn('_b2_skip_all_ev = bool(_is_bridge_only_b2_ev and "B2_BARRIER_NO_LOCK" in _b2_paused_sc)', a124_src)
         self.assertIn("nba_cadence = 1.5 if _sp2_any_eg else 6.0", a124_src)
-        self.assertIn("if self.riskless_bridge_only and not _sp2_any_eg:\n                            nba_cadence = 15.0", a124_src)
+        self.assertIn("if self.riskless_bridge_only and not _sp2_any_eg:\n                            nba_cadence = 35.0", a124_src)
         self.assertIn("_uma_cadence = 35.0 if self.riskless_bridge_only else 18.0", a124_src)
 
     def test_03_r0_37_zero_fee_deadline_calendar_box_payoff_and_fee_guard(self) -> None:

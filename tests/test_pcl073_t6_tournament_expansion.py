@@ -143,11 +143,8 @@ class TestPCL073T6TournamentExpansion(unittest.TestCase):
             self.assertIn(tid, BARBELL_LIVE_ELIGIBLE_SPECS)
             self.assertIn(BARBELL_TRACK_TO_LIVE_SLEEVE[tid], GRADUATED_BARBELL_SLEEVES)
             self.assertIn(tid, SCORECARD_TRACK_SPECS)
-            # PCL-107 + PCL-116 paused T6A/T6C/T6D/T6E; PCL-158 repaired & unpaused T6B in shadow mode
-            if tid == "T6B_TOUCH_BARRIER_SURFACE_AND_TERM_RV":
-                self.assertNotIn(tid, PAUSED_LIVE_SHADOW_TRACKS)
-            else:
-                self.assertIn(tid, PAUSED_LIVE_SHADOW_TRACKS)
+            # PCL-107 + PCL-116 paused T6A/T6C/T6D/T6E; PCL-173 pruned negative-CLV T6B
+            self.assertIn(tid, PAUSED_LIVE_SHADOW_TRACKS)
             self.assertNotIn(tid, PROMOTED_LIVE_BARBELL_TRACKS)
 
         # Verify live production config keeps all 5 new tracks default-OFF until objective graduation

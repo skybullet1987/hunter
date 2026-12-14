@@ -92,7 +92,7 @@ except Exception:  # pragma: no cover - defensive fallback
         "R0_25_ESPORTS_INPLAY_POSTMAP1_EXACT_EQUIVALENCE_BOX",
         "R0_34_SOCCER_DOUBLE_CHANCE_AND_CLEAN_SHEET_BOX",
     })
-    PAUSED_LIVE_SHADOW_TRACKS = frozenset({
+    PAUSED_LIVE_SHADOW_TRACKS = (frozenset({
         "S1_INPLAY_DELAY_MM",
         "S2_NEGRISK_PRESPLIT_YES",
         "S3_IPO_ANCHORED_FIRST_PRICER",
@@ -157,7 +157,26 @@ except Exception:  # pragma: no cover - defensive fallback
         "T8D_TENNIS_HANDICAP_BO5_AND_POSTSET1_TREE_RV",
         "T11G_WEATHER_CLI_VS_METAR_BASIS_ARBITRAGE",
         "R0_31_OFFICIAL_FINAL_SCOREBOARD_SETTLEMENT_BOND",
-    }) - REPAIRED_PCL157_UNPAUSED_SHADOW_TRACKS
+        "T4I_CLOSING_HOUR_DRIFT",
+        "T5J_ZERO_FEE_UPSPIKE_FADE_AND_POLARITY",
+        "T9L_SIBLING_VALIDATED_LIQUIDITY_SNAPBACK",
+        "R0_01_CRYPTO_STRICT_STRIKE_LADDER_DOMINANCE",
+        "R0_02_EQUITY_COMMODITY_STRIKE_LADDER_DOMINANCE",
+        "R0_03_RANGE_SUBSET_ABOVE_LOWER_BOUND_BOX",
+        "R0_04_RANGE_DISJOINT_ABOVE_UPPER_BOUND_BOX",
+        "R0_05_TERMINAL_IMPLIES_ONETOUCH_INCLUSION_BOX",
+        "R0_06_UP_BARRIER_MONOTONICITY_BOX",
+        "R0_19_US_SPORTS_ML_VS_FAVORITE_SPREAD_CORRIDOR",
+        "R0_20_SPORTS_ALT_SPREAD_LADDER_CORRIDOR_BOX",
+        "R0_21_SPORTS_ALT_TOTAL_OVER_UNDER_CORRIDOR_BOX",
+        "R0_22_SOCCER_1X2_VS_ASIAN_05_HANDICAP_PARITY",
+        "R0_26_COMBAT_UFC_DISTANCE_VS_DECISION_DOMINANCE",
+        "R0_33_TENNIS_BO3_MATCH_VS_HANDICAP_DOMINANCE",
+        "R0_35_PLAYER_PROP_MILESTONE_MONOTONICITY_BOX",
+    }) - REPAIRED_PCL157_UNPAUSED_SHADOW_TRACKS) | frozenset({
+        "T10A_PINNACLE_MULTI_SPORT_SHARP_MAKER",
+        "T6B_TOUCH_BARRIER_SURFACE_AND_TERM_RV",
+    })
 
 try:
     from src.polymarket_research.r0_shadow_tournament_models import (
@@ -263,6 +282,7 @@ TRACK_INTRODUCED_UTC: Dict[str, str] = {
     "R0_43_CROSS_STRUCTURE_STANDALONE_NEGRISK_PARITY_BOX": _WAVE13_UTC,
     "R0_44_HEDGED_LP_REWARD_COMPLETE_SET_SHIELD": _WAVE13_UTC,
     "T15C_ISOLATED_NHL_SHARP_MAKER": "2026-12-13 15:40:00 UTC",
+    "T16A_KALSHI_MACRO_POLITICS_SHARP_MAKER": "2026-12-14 13:00:00 UTC",
 }
 DEFAULT_MIN_BSS_R2: float = float(GRAD_MIN_BSS)  # >= 0.05 for directional R2/T3 tracks
 DEFAULT_MAX_DRAWDOWN_PCT_NAV: float = 15.0
@@ -936,6 +956,17 @@ TRACK_SPECS: Dict[str, Dict[str, Any]] = {
         "require_zero_losses": False,
         "retired_structural": False,
         "required_feeds": ("core", "espn"),
+    },
+    "T16A_KALSHI_MACRO_POLITICS_SHARP_MAKER": {
+        "tier": "Tier-16 Macro-RV",
+        "min_clusters": 20,
+        "sample_unit": "clusters",
+        "min_pf": DEFAULT_MIN_PROFIT_FACTOR,
+        "require_bss": True,
+        "min_bss": DEFAULT_MIN_BSS_R2,
+        "require_zero_losses": False,
+        "retired_structural": False,
+        "required_feeds": ("core",),
     },
     # PCL-077 Wave-6 + PCL-091/092/095/134/137 Pure-R0 Riskless Arbitrage Shadow Expansion (40 tracks: R0_01..R0_40)
     **{
