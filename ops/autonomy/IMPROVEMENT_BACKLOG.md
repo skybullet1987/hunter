@@ -1,6 +1,6 @@
 # DOMINUS — Prioritized Continuous Improvement Backlog (`IMPROVEMENT_BACKLOG.md`)
 
-**Last Ranked UTC:** `2026-12-14T14:12:18.798355+00:00`  
+**Last Ranked UTC:** `2026-12-14T20:19:41.294847+00:00`  
 **Ranking Formula:** `(Expected Net Profit $/day * Evidence * Feasibility * Capital Efficiency * Regime Weight) / (1 + Risk)`  
 **Governance Rule:** Rejects trade-count churn without positive net economics; enforces strict `R0 > R1 > R2` honesty.
 
