@@ -586,6 +586,13 @@ DEPLOY_MANIFEST: Tuple[str, ...] = (
     "tests/test_pcl161_colab_t15c_nhl_shadow_track.py",
     "tests/test_pcl161_t2c_tte_kalshi_cpu_monitor_and_v11_projections.py",
     "tests/test_pcl163_t5g_own_track_isolation_and_sub2h_parity.py",
+    "tests/test_pcl164_alpha124_cpu_polybolt_and_t5g_post_rollover.py",
+    "tests/test_pcl165_d1_probation_ws_and_cpu_gating.py",
+    "tests/test_pcl166_recorder_d1fast_dedup_and_paused_rest_trim.py",
+    "tests/test_pcl167_sp4_repeg_parity_and_d1_pause.py",
+    "tests/test_pcl168_alpha124_cpu_and_regex_cache.py",
+    "tests/test_pcl169_pol28_tte_stop_loss_parity_and_audit.py",
+    "tests/test_pcl170_maintenance_halt_monitor_and_audit_parity.py",
 )
 
 # v13.0 Tier-0 local Windows/dev deployed-model comprehensive QA gate (62+ suites).
@@ -740,6 +747,13 @@ LOCAL_DEPLOYED_MODELS_QA_GATE: Tuple[str, ...] = (
     "tests/test_pcl161_colab_t15c_nhl_shadow_track.py",
     "tests/test_pcl161_t2c_tte_kalshi_cpu_monitor_and_v11_projections.py",
     "tests/test_pcl163_t5g_own_track_isolation_and_sub2h_parity.py",
+    "tests/test_pcl164_alpha124_cpu_polybolt_and_t5g_post_rollover.py",
+    "tests/test_pcl165_d1_probation_ws_and_cpu_gating.py",
+    "tests/test_pcl166_recorder_d1fast_dedup_and_paused_rest_trim.py",
+    "tests/test_pcl167_sp4_repeg_parity_and_d1_pause.py",
+    "tests/test_pcl168_alpha124_cpu_and_regex_cache.py",
+    "tests/test_pcl169_pol28_tte_stop_loss_parity_and_audit.py",
+    "tests/test_pcl170_maintenance_halt_monitor_and_audit_parity.py",
 )
 
 REMOTE_PYTEST_GATE: Tuple[str, ...] = tuple(

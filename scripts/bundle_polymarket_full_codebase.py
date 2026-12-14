@@ -341,6 +341,7 @@ HARVESTER_TEST_MODULES: List[Tuple[str, str]] = [
     ("tests/test_v12_9_growth_and_plumbing.py", "Unit Tests: v12.9 Growth & Plumbing"),
     ("tests/test_wave0_and_b4_shadow_unquarantine.py", "Unit Tests: Wave 0 & B4 Shadow Unquarantine"),
     ("tests/test_tier5_adversarial_hardening.py", "Unit Tests: Tier 5 Adversarial Hardening"),
+    ("tests/test_pcl170_maintenance_halt_monitor_and_audit_parity.py", "Unit Tests: PCL-170 Maintenance Halt Monitor & Audit Parity"),
 ]
 
 _FUTURE_RE = re.compile(r"^(from\s+__future__\s+import\s+[^\n]+)$", flags=re.MULTILINE)

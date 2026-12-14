@@ -77,6 +77,66 @@ def is_scheduled_polymarket_maintenance_window(now_ts: Optional[float] = None) -
             return True, lbl
     return False, ""
 
+
+def classify_harvester_halt_state(
+    state: Optional[Mapping[str, Any]],
+    now_ts: Optional[float] = None,
+) -> dict[str, Any]:
+    """
+    Fail-closed classifier distinguishing an active scheduled Polymarket maintenance
+    pause from unexpected or stale post-window live harvester halts.
+    """
+    st_map = state if isinstance(state, Mapping) else {}
+    raw_risk_state = st_map.get("risk_state")
+    risk_st = raw_risk_state if isinstance(raw_risk_state, Mapping) else {}
+    rc_halted = bool(risk_st.get("halted", False))
+    rc_reason = str(risk_st.get("halt_reason") or "").strip()
+
+    raw_global = st_map.get("global_halt_reasons")
+    global_reasons: list[str] = []
+    seen_global: set[str] = set()
+    if isinstance(raw_global, (list, tuple)):
+        for item in raw_global:
+            txt = str(item or "").strip()
+            if txt and txt not in seen_global:
+                seen_global.add(txt)
+                global_reasons.append(txt)
+
+    is_halted = bool(st_map.get("risk_halt", False) or rc_halted)
+    in_sched_maint, active_maint_lbl = is_scheduled_polymarket_maintenance_window(now_ts=now_ts)
+    expected_maint_tag = (
+        f"SCHEDULED_EXCHANGE_MAINTENANCE:{active_maint_lbl}"
+        if (in_sched_maint and active_maint_lbl)
+        else ""
+    )
+
+    maintenance_only = bool(
+        is_halted
+        and in_sched_maint
+        and expected_maint_tag
+        and (not rc_halted)
+        and (not rc_reason)
+        and global_reasons
+        and all(reason == expected_maint_tag for reason in global_reasons)
+    )
+
+    reason_parts: list[str] = []
+    for candidate in ([rc_reason] if rc_reason else []) + global_reasons:
+        if candidate not in reason_parts:
+            reason_parts.append(candidate)
+    if is_halted and not reason_parts:
+        halt_reason = "RISK_HALT_ACTIVE"
+    else:
+        halt_reason = "; ".join(reason_parts)
+
+    return {
+        "is_halted": is_halted,
+        "maintenance_only": maintenance_only,
+        "maintenance_label": active_maint_lbl if maintenance_only else "",
+        "halt_reason": halt_reason,
+        "global_halt_reasons": global_reasons,
+    }
+
 # Canonical Protocol V2/V3 Polymarket fee schedules (verified post-Nov 20, 2026)
 DEFAULT_CRYPTO_FEE_RATE: float = 0.010
 DEFAULT_CRYPTO_FEE_EXPONENT: float = 1.0

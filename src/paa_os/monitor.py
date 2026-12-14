@@ -33,6 +33,7 @@ from scripts.paa_autonomous_controller import (
     is_phantom_unfilled_position,
     reconcile_closed_position_record,
 )
+from src.polymarket_research import market_math_and_ticks as _mmt
 from src.paa_os.accountant import PAAAccountant
 from src.paa_os.budget import BudgetManager
 from src.paa_os.permissions import PermissionClass, load_autonomy_config
@@ -329,6 +330,8 @@ class PAAMonitor:
 
         anomalies: List[str] = []
         event_wakeup_reasons: List[str] = []
+        _maint_halt_active = False
+        _maint_halt_label = ""
 
         # 1. SQLite task state integrity check (fast PRAGMA quick_check on 60s tick) + Anti-Stall worker/dependency recovery
         db_ok, db_msg = (
@@ -449,9 +452,13 @@ class PAAMonitor:
                     )
                     event_wakeup_reasons.append("STUCK_PENDING_INTENTS")
 
-                if bool(st.get("risk_halt")) or bool((st.get("risk_state") or {}).get("halted")):
-                    halt_r = str((st.get("risk_state") or {}).get("halt_reason") or "RISK_HALT_ACTIVE")
-                    anomalies.append(f"RISK_BREACH_HALT:{halt_r}")
+                _halt_cls = _mmt.classify_harvester_halt_state(st)
+                if _halt_cls["is_halted"]:
+                    if _halt_cls["maintenance_only"]:
+                        _maint_halt_active = True
+                        _maint_halt_label = str(_halt_cls["maintenance_label"] or "")
+                    else:
+                        anomalies.append(f"RISK_BREACH_HALT:{_halt_cls['halt_reason']}")
 
                 # RISKLESS PAA Sentinel 1: Post-lock Zero-Loss Live Invariant Check
                 rl_mandate = self.cfg.get("riskless_mandate") or {}
@@ -658,9 +665,7 @@ class PAAMonitor:
                     ec_map = cp_doc.get("rolling_health") or cp_doc.get("error_counters") or {}
                     _in_sched_maint = False
                     try:
-                        from src.polymarket_research.market_math_and_ticks import is_scheduled_polymarket_maintenance_window
-
-                        _in_sched_maint, _ = is_scheduled_polymarket_maintenance_window()
+                        _in_sched_maint, _ = _mmt.is_scheduled_polymarket_maintenance_window()
                     except Exception:
                         _in_sched_maint = False
                     if int(ec_map.get("http_500_10m", 0) or 0) >= 10 and not _in_sched_maint:
@@ -720,6 +725,8 @@ class PAAMonitor:
             "checked_at_utc": utc_now_iso(),
             "status": "OK" if not anomalies else "ANOMALIES_DETECTED",
             "anomalies": anomalies,
+            "scheduled_maintenance_active": _maint_halt_active,
+            "scheduled_maintenance_label": _maint_halt_label,
             "clob_rtt_ms": rtt_ms,
             "accounting_ok": fin_snap["accounting_ok"],
             "free_cash_pusd": fin_snap["free_cash_pusd"],

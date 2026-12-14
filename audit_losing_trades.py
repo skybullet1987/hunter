@@ -17,12 +17,17 @@ import json
 import os
 import re
 import subprocess
+import sys
 import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional
 
 REPO_DIR = Path(os.getenv("DOMINUS_REPO_DIR") or Path(__file__).resolve().parent)
+if str(REPO_DIR) not in sys.path:
+    sys.path.insert(0, str(REPO_DIR))
+
+from src.polymarket_research.market_math_and_ticks import classify_harvester_halt_state
 DATA_DIR = Path(os.getenv("POLYMARKET_DATA_DIR", "").strip() or (REPO_DIR / "data" / "polymarket"))
 AUDIT_STATE_FILE = DATA_DIR / "forensic_audit_state.json"
 _DEFAULT_AUDIT_LOCK_FILE = DATA_DIR / "forensic_audit_state.lock"
@@ -102,6 +107,7 @@ _TYPE2_PARAM_TOKENS = (
 _TUNE_VERBS = ("tighten", "widen", "raise", "lower", "increase", "decrease", "tune", "adjust threshold")
 RISKLESS_PAA_LOCK_TS = 1793757900.0
 PCL074_T5B_WEATHER_PAUSE_TS = 1796576510.0  # 2026-12-06T17:01:50Z when enable_barbell_t5b_weather_live=False deployed
+POL28_SHORT_TTE_EXEMPT_EFFECTIVE_TS = 1797120000.0  # 2026-12-13T00:00:00Z (PCL-153 / POL-28 active)
 DEFAULT_BARBELL_TRACK_PAUSE_TS: Dict[str, float] = {
     "T4B_STRIKE_LADDER_CONVEXITY_RV": 1796578900.0,  # 2026-12-06T17:41:40Z M4 pause (legacy GTRN_7477735/7505457 entered prior)
     "T8D_TENNIS_HANDICAP_BO5_AND_POSTSET1_TREE_RV": 1797084999.64,  # 2026-12-12T14:16:39Z live fast-fail auto-pause + PCL-150/151 pause
@@ -624,6 +630,36 @@ def classify_losing_trade_forensics(
                         ),
                     }
 
+            # 5. POL-28 short-TTE HARD_STOP_LOSS invariant (<= 48h, or <= barbell_t2c_max_tte_days*24h on T2C)
+            if "HARD_STOP_LOSS" in cr and exit_ts_f >= POL28_SHORT_TTE_EXEMPT_EFFECTIVE_TS and bool(rb_cfg):
+                _sl_exempt_h = max(0.0, _safe_float(rb_cfg.get("barbell_disable_mtm_stop_loss_short_tte_hours"), 0.0))
+                if _sl_exempt_h > 0.0 and (tr_u == "T2C_DERIBIT_IV_AND_MACRO_LADDERS" or slv_u == "BARBELL_T2C_DERIBIT_IV"):
+                    _sl_exempt_h = max(_sl_exempt_h, max(1.0, _safe_float(rb_cfg.get("barbell_t2c_max_tte_days"), 2.0)) * 24.0)
+                end_ts_f = max(
+                    _parse_ts(rec.get("end_ts")),
+                    _parse_ts(rec.get("candle_expiry_ts")),
+                )
+                _mid_5 = mid_s
+                if not _mid_5 and tid:
+                    _m_tid_5 = re.match(r"^(?:GTRN|LIVE)_(\d+)_", tid)
+                    if _m_tid_5:
+                        _mid_5 = _m_tid_5.group(1)
+                if end_ts_f <= 0.0 and _mid_5:
+                    sigs_5 = list(barbell_signals) if barbell_signals is not None else _load_recent_barbell_signals(data_dir=data_dir)
+                    for sig_5 in sigs_5:
+                        if isinstance(sig_5, dict) and str(sig_5.get("market_id") or "").strip() == _mid_5:
+                            end_ts_f = max(end_ts_f, _parse_ts(sig_5.get("end_ts")), _parse_ts(sig_5.get("candle_expiry_ts")))
+                if _sl_exempt_h > 0.0 and end_ts_f > exit_ts_f > 0.0:
+                    _tte_exit_h = (end_ts_f - exit_ts_f) / 3600.0
+                    if _tte_exit_h <= (_sl_exempt_h + 1e-6):
+                        return {
+                            "suggested_classification": "PLUMBING_0_PARAM",
+                            "rationale": (
+                                f"POL-28 short-TTE HARD_STOP_LOSS invariant violated on {tr_u or slv_u}: "
+                                f"exited at TTE={_tte_exit_h:.2f}h <= {_sl_exempt_h:.1f}h exemption."
+                            ),
+                        }
+
         return {
             "suggested_classification": "EXPECTED_VARIANCE_NO_CHANGE",
             "rationale": "Owner-authorized bounded-risk R1/Fam-L variance within configured scratch/clip caps; record EXPECTED_LOSS and preserve R0 operation.",
@@ -788,17 +824,18 @@ def inspect_live_riskless_invariants(
     ledger_data: Optional[Dict[str, Any]] = None,
     safeguard_active: bool = False,
     safeguard_payload: Optional[Dict[str, Any]] = None,
+    now_ts: Optional[float] = None,
 ) -> List[Dict[str, Any]]:
     """Checks live RISKLESS_PAA invariants prior to trade settlement (respects D-001 UMA disputes)."""
     anomalies: List[Dict[str, Any]] = []
     if not isinstance(state, dict):
         return anomalies
-    risk_st = state.get("risk_state") or {}
-    if bool(state.get("risk_halt", False) or risk_st.get("halted", False)):
+    halt_info = classify_harvester_halt_state(state, now_ts=now_ts)
+    if halt_info["is_halted"] and not halt_info["maintenance_only"]:
         anomalies.append({
             "code": "RISK_HALT_ACTIVE",
             "severity": "CRITICAL",
-            "detail": f"Live harvester risk_halt active: {risk_st.get('halt_reason') or 'unspecified'}",
+            "detail": f"Live harvester risk_halt active: {halt_info['halt_reason'] or 'unspecified'}",
             "suggested_classification": "PLUMBING_0_PARAM",
         })
     if bool(safeguard_active) or bool((ledger_data or {}).get("safeguard_engaged")):
@@ -1242,14 +1279,19 @@ def evaluate_bus_and_runtime_alerts(
     return alerts
 
 
-def scan_trades(remote_override: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+def scan_trades(
+    remote_override: Optional[Dict[str, Any]] = None,
+    *,
+    now_ts: Optional[float] = None,
+) -> Dict[str, Any]:
     try:
         remote = remote_override if remote_override is not None else fetch_kraken_live_state()
         svc_status = remote["service_status"]
         st = remote["state"]
-        risk_st = st.get("risk_state") or {}
-        is_halted = bool(st.get("risk_halt", False) or risk_st.get("halted", False))
-        healthy = (svc_status == "active") and (not is_halted) and (st.get("status") == "RUNNING")
+        halt_info = classify_harvester_halt_state(st, now_ts=now_ts)
+        is_halted = bool(halt_info["is_halted"])
+        maint_only = bool(halt_info["maintenance_only"])
+        healthy = (svc_status == "active") and ((not is_halted) or maint_only) and (st.get("status") == "RUNNING")
         closed_positions = list(st.get("closed_positions", []))
         live_anomalies = inspect_live_riskless_invariants(
             st,
@@ -1257,6 +1299,7 @@ def scan_trades(remote_override: Optional[Dict[str, Any]] = None) -> Dict[str, A
             ledger_data=remote.get("ledger"),
             safeguard_active=bool(remote.get("safeguard_active", False)),
             safeguard_payload=remote.get("safeguard"),
+            now_ts=now_ts,
         )
     except Exception as e:
         audit_st = load_audit_state()
@@ -1396,7 +1439,10 @@ def scan_trades(remote_override: Optional[Dict[str, Any]] = None) -> Dict[str, A
         "service_status": svc_status,
         "status": st.get("status"),
         "risk_halt": is_halted,
-        "halt_reason": (st.get("risk_state") or {}).get("halt_reason", ""),
+        "halt_reason": halt_info["halt_reason"],
+        "global_halt_reasons": halt_info["global_halt_reasons"],
+        "scheduled_maintenance_active": maint_only,
+        "scheduled_maintenance_label": halt_info["maintenance_label"],
         "live_bankroll_usd": round(float(st.get("live_bankroll") or 0.0), 2),
         "total_account_equity_usd": round(float(st.get("total_account_equity") or 0.0), 2),
         "reconciled_nav_usd": open_mtm_summary["reconciled_nav_usd"],

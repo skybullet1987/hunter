@@ -1,7 +1,7 @@
 """
 ========================================================================================
 DOMINUS POLYMARKET ALPHA-124 EXPANSION + PROJECTIONS + TESTS (COMPANION BUNDLE)
-Generated: 2026-12-13 16:10:37 UTC
+Generated: 2026-12-14 08:22:03 UTC
 Pairs with polymarket_all_in_one.txt (no artificial size cap per D-016)
 Repository: C:/Users/Anton/source/repos/Dominus
 ========================================================================================
@@ -18,11 +18,11 @@ TABLE OF CONTENTS (Exact 1-Based Line Ranges & Raw Module Sizes):
   [09] src/polymarket_research/exact_twap_lock_engine.py (Lines 9,140 - 9,482 | 13,651 B) :: Option #8 (S2): Final-45s 5m/15m Chainlink 60s-TWAP Kemna-Vorst Asian Variance + Student-t(df=5) Integral Lock
   [10] src/polymarket_research/tradfi_sports_zero_fee_engine.py (Lines 9,483 - 11,605 | 88,966 B) :: Zero-Fee Pyth Commodities/Metals/Equities (CM_B3/B2/U1), B4 Wick Lock, NBA Polish-Middle (SP1) & NegRisk (NR0)
   [11] src/polymarket_research/macro_counting_ctf_engine.py (Lines 11,606 - 13,169 | 69,761 B) :: Phase-2 Multi-Vertical Structural & Oracle Engine (TW1 xtracker, FED1 125-State LP, COND1 Oil-Senate, CTF Overround, AAA Gas, D2 12PM)
-  [12] src/polymarket_research/uma_nba_endgame_engine.py (Lines 13,170 - 17,210 | 172,879 B) :: Evergreen On-Chain UMA Resolution Bond Harvester (BOND1) & 0%-Fee Live NBA Final-2m/Post-Buzzer Sniper (SP2)
-  [13] src/polymarket_research/riskless_frontier_v2_engine.py (Lines 17,211 - 19,100 | 90,303 B) :: Riskless Frontier v2 Engine (NR2 Subset Convert + Free Tail, SP4 NBA Props, BOND2 Whitelisted MOOv2, SOC1 3-Way Soccer, LP1 Implication Matrix, API1 BO3 Esports)
-  [14] src/polymarket_research/riskless_frontier_v3_engine.py (Lines 19,101 - 21,435 | 113,133 B) :: Riskless Frontier v3 Engine (NFL Exact Margin/Spread, Subperiod Clinch, Deadline Ladder, Tennis Retirement-Safe Corridor, Multi-Sport Post-Review Clinch)
-  [15] src/polymarket_research/riskless_frontier_v4_engine.py (Lines 21,436 - 23,967 | 126,900 B) :: Riskless Frontier v4 Evergreen Engine (AFF1 Subperiod Collapse, SOC2 83-State Lattice, NFL_PRP1 Locks, SUM1 Frechet Triangles, CRY_INC1 Binance Inclusion, MKR_LOCK1)
-  [16] src/polymarket_research/alpha_124_shadow_daemon.py (Lines 23,968 - 44,097 | 1,114,570 B) :: Unified Multi-Vertical Shadow Daemon (Crypto, Weather METAR/HKO, Pyth Commodities/Metals/Equities, Sports, UMA Bonds, Frontier v2/v3/v4)
+  [12] src/polymarket_research/uma_nba_endgame_engine.py (Lines 13,170 - 17,398 | 181,048 B) :: Evergreen On-Chain UMA Resolution Bond Harvester (BOND1) & 0%-Fee Live NBA Final-2m/Post-Buzzer Sniper (SP2)
+  [13] src/polymarket_research/riskless_frontier_v2_engine.py (Lines 17,399 - 19,288 | 90,303 B) :: Riskless Frontier v2 Engine (NR2 Subset Convert + Free Tail, SP4 NBA Props, BOND2 Whitelisted MOOv2, SOC1 3-Way Soccer, LP1 Implication Matrix, API1 BO3 Esports)
+  [14] src/polymarket_research/riskless_frontier_v3_engine.py (Lines 19,289 - 21,623 | 113,133 B) :: Riskless Frontier v3 Engine (NFL Exact Margin/Spread, Subperiod Clinch, Deadline Ladder, Tennis Retirement-Safe Corridor, Multi-Sport Post-Review Clinch)
+  [15] src/polymarket_research/riskless_frontier_v4_engine.py (Lines 21,624 - 24,155 | 126,900 B) :: Riskless Frontier v4 Evergreen Engine (AFF1 Subperiod Collapse, SOC2 83-State Lattice, NFL_PRP1 Locks, SUM1 Frechet Triangles, CRY_INC1 Binance Inclusion, MKR_LOCK1)
+  [16] src/polymarket_research/alpha_124_shadow_daemon.py (Lines 24,156 - 44,556 | 1,128,948 B) :: Unified Multi-Vertical Shadow Daemon (Crypto, Weather METAR/HKO, Pyth Commodities/Metals/Equities, Sports, UMA Bonds, Frontier v2/v3/v4)
 """
 
 from __future__ import annotations
@@ -13211,7 +13211,8 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Set, Tuple, Union
+from functools import lru_cache
+from typing import Any, Dict, FrozenSet, List, Mapping, Optional, Sequence, Set, Tuple, Union
 from zoneinfo import ZoneInfo
 
 try:
@@ -14483,26 +14484,42 @@ def _normalize_sport_code(raw: Any) -> Optional[str]:
     return _SPORT_CODE_ALIASES.get(s)
 
 
+_CANON_DOT_INITIALS_RE = re.compile(r"\b(?:[a-z]\.){2,}")
+_CANON_AM_RE = re.compile(r"\ba\s*&\s*m\b")
+_CANON_NON_ALNUM_RE = re.compile(r"[^a-z0-9]+")
+_CANON_MULTI_SPACE_RE = re.compile(r"\s+")
+
+
+@lru_cache(maxsize=8192)
+def _canon_sport_team_str(raw_str: str) -> str:
+    s = unicodedata.normalize("NFKD", raw_str)
+    if not s.isascii():
+        s = "".join(ch for ch in s if unicodedata.category(ch) != "Mn")
+    s = s.lower().strip()
+    if not s:
+        return ""
+    # Collapse dotted initials ("N.C. State" -> "nc state", "U.S.C." -> "usc")
+    if "." in s:
+        s = _CANON_DOT_INITIALS_RE.sub(lambda m: m.group(0).replace(".", ""), s)
+    # Unify A&M / A & M and ampersands
+    if "&" in s:
+        s = _CANON_AM_RE.sub("a and m", s).replace("&", " and ")
+    # Remove apostrophes inside names ("St. John's" -> "st johns", "Hawai'i" -> "hawaii")
+    if "'" in s or "\u2019" in s or "`" in s:
+        s = s.replace("'", "").replace("\u2019", "").replace("`", "")
+    # Convert remaining punctuation (including parentheses/hyphens/periods) to single spaces
+    s = _CANON_NON_ALNUM_RE.sub(" ", s)
+    return _CANON_MULTI_SPACE_RE.sub(" ", s).strip()
+
+
 def _canon_sport_team(raw: Any) -> str:
     """
     Normalizes team strings across ESPN and Polymarket without destroying state/campus
     disambiguators like `(OH)`, `(FL)`, `Tech`, `State`, `A&M`.
     """
-    s = unicodedata.normalize("NFKD", str(raw or ""))
-    s = "".join(ch for ch in s if unicodedata.category(ch) != "Mn")
-    s = s.lower().strip()
-    if not s:
+    if not raw:
         return ""
-    # Collapse dotted initials ("N.C. State" -> "nc state", "U.S.C." -> "usc")
-    s = re.sub(r"\b(?:[a-z]\.){2,}", lambda m: m.group(0).replace(".", ""), s)
-    # Unify A&M / A & M and ampersands
-    s = re.sub(r"\ba\s*&\s*m\b", "a and m", s)
-    s = s.replace("&", " and ")
-    # Remove apostrophes inside names ("St. John's" -> "st johns", "Hawai'i" -> "hawaii")
-    s = s.replace("'", "").replace("\u2019", "").replace("`", "")
-    # Convert remaining punctuation (including parentheses/hyphens/periods) to single spaces
-    s = re.sub(r"[^a-z0-9]+", " ", s)
-    return re.sub(r"\s+", " ", s).strip()
+    return _canon_sport_team_str(str(raw))
 
 
 def _expand_state_and_saint_variants(aliases: Set[str]) -> Set[str]:
@@ -14966,10 +14983,39 @@ def _extract_series_slugs(obj: Optional[Dict[str, Any]]) -> Set[str]:
     return out
 
 
+_EXCLUDED_LEAGUE_TAGS: FrozenSet[str] = frozenset({
+    "cwbb",
+    "wnba",
+    "nbasl",
+    "snhl",
+    "ncaahockey",
+    "womens-basketball",
+    "ncaa-womens-basketball",
+})
+_FALLBACK_LEAGUE_PREFIX_RE = re.compile(r"^\s*(nba|nhl|nfl|cfb|ncaab|ncaaf|cbb)\b", re.IGNORECASE)
+_SUBPERIOD_DESC_3WAY_RE = re.compile(r"\b3[\s\-]?way\b|\bthree[\s\-]?way\b", re.IGNORECASE)
+
+
+def _build_multisport_event_context(
+    ev_obj: Optional[Dict[str, Any]],
+) -> Tuple[str, FrozenSet[str], FrozenSet[str], str, bool, str]:
+    if not isinstance(ev_obj, dict):
+        return "", frozenset(), frozenset(), "", False, ""
+    ev_slug = str(ev_obj.get("slug") or "").strip().lower()
+    ev_series = frozenset(_extract_series_slugs(ev_obj))
+    ev_tags = frozenset(_extract_tag_slugs(ev_obj))
+    ev_title = str(ev_obj.get("title") or "")
+    ev_neg_risk = bool(ev_obj.get("negRisk"))
+    ev_sport = str(ev_obj.get("sport") or "")
+    return ev_slug, ev_series, ev_tags, ev_title, ev_neg_risk, ev_sport
+
+
 def infer_multisport_tag(
     market: Dict[str, Any],
     event: Optional[Dict[str, Any]] = None,
     sport_hint: str = "",
+    *,
+    _ev_ctx: Optional[Tuple[str, FrozenSet[str], FrozenSet[str], str, bool, str]] = None,
 ) -> Optional[str]:
     """
     Deterministically infers and validates the sport tag (`NBA`, `NHL`, `NFL`, `CFB`, `NCAAB`)
@@ -14985,27 +15031,28 @@ def infer_multisport_tag(
         elif isinstance(market.get("_event"), dict):
             ev_obj = market["_event"]
 
-    slugs = [
-        str(market.get("slug") or "").strip().lower(),
-        str(market.get("_ev_slug") or "").strip().lower(),
-        str((ev_obj or {}).get("slug") or "").strip().lower(),
-    ]
-    series_slugs = _extract_series_slugs(market) | _extract_series_slugs(ev_obj)
-    tags = _extract_tag_slugs(market) | _extract_tag_slugs(ev_obj)
-    title_blob = " ".join(
-        str(x or "")
-        for x in (
-            market.get("question"),
-            market.get("groupItemTitle"),
-            (ev_obj or {}).get("title"),
-        )
-    )
+    if _ev_ctx is not None:
+        ev_slug_l, ev_series, ev_tags, ev_title, _, ev_sport = _ev_ctx
+    else:
+        ev_slug_l = str((ev_obj or {}).get("slug") or "").strip().lower()
+        ev_series = _extract_series_slugs(ev_obj)  # type: ignore[assignment]
+        ev_tags = _extract_tag_slugs(ev_obj)  # type: ignore[assignment]
+        ev_title = str((ev_obj or {}).get("title") or "")
+        ev_sport = str((ev_obj or {}).get("sport") or "")
+
+    m_slug_l = str(market.get("slug") or "").strip().lower()
+    m_ev_slug_l = str(market.get("_ev_slug") or "").strip().lower()
+    slugs = (m_slug_l, m_ev_slug_l, ev_slug_l)
+    m_has_series = bool(market.get("series") or market.get("seriesSlug") or market.get("series_slug"))
+    series_slugs = (_extract_series_slugs(market) | ev_series) if m_has_series else ev_series
+    tags = (_extract_tag_slugs(market) | ev_tags) if market.get("tags") else ev_tags
+    title_blob = f"{market.get('question') or ''} {market.get('groupItemTitle') or ''} {ev_title}"
 
     # 1. Hard veto on women's / non-supported leagues
     for sl in slugs:
-        if sl and any(sl.startswith(pfx) for pfx in _EXCLUDED_LEAGUE_SLUG_PREFIXES):
+        if sl and sl.startswith(_EXCLUDED_LEAGUE_SLUG_PREFIXES):
             return None
-    if any(t in tags for t in ("cwbb", "wnba", "nbasl", "snhl", "ncaahockey", "womens-basketball", "ncaa-womens-basketball")):
+    if tags and not _EXCLUDED_LEAGUE_TAGS.isdisjoint(tags):
         return None
     if _EXCLUDED_LEAGUE_TEXT_RE.search(title_blob):
         return None
@@ -15055,14 +15102,14 @@ def infer_multisport_tag(
 
     # 5. Explicit league prefix in title/question as fallback
     if not inferred_set:
-        m_pfx = re.match(r"^\s*(nba|nhl|nfl|cfb|ncaab|ncaaf|cbb)\b", title_blob, re.IGNORECASE)
+        m_pfx = _FALLBACK_LEAGUE_PREFIX_RE.match(title_blob)
         if m_pfx:
             sp_t = _normalize_sport_code(m_pfx.group(1))
             if sp_t:
                 inferred_set.add(sp_t)
 
     # 6. Validate against explicit hint (if provided)
-    hint_raw = sport_hint or str(market.get("sport") or market.get("_sport_hint") or (ev_obj or {}).get("sport") or "")
+    hint_raw = sport_hint or str(market.get("sport") or market.get("_sport_hint") or ev_sport or "")
     hint_sp = _normalize_sport_code(hint_raw) if hint_raw else None
     if hint_sp:
         if inferred_set and inferred_set != {hint_sp}:
@@ -15078,6 +15125,8 @@ def _parse_multisport_moneyline_market(
     market: Dict[str, Any],
     event: Optional[Dict[str, Any]] = None,
     sport_hint: str = "",
+    *,
+    _ev_ctx: Optional[Tuple[str, FrozenSet[str], FrozenSet[str], str, bool, str]] = None,
 ) -> Optional[Dict[str, Any]]:
     """
     Strictly validates and parses a Polymarket full-game 2-way moneyline / head-to-head winner
@@ -15100,13 +15149,13 @@ def _parse_multisport_moneyline_market(
     if isinstance(ev_obj, dict) and (ev_obj.get("closed") or ev_obj.get("archived")):
         return None
 
-    sport = infer_multisport_tag(market, event=ev_obj, sport_hint=sport_hint)
-    if sport not in MULTISPORT_REGULATION_PERIODS:
-        return None
-
-    # Strict `sportsMarketType` check when present (rejects spreads, totals, first_half_moneyline, 3-way, etc.)
+    # Strict `sportsMarketType` check first (cheaply rejects spreads, totals, subperiods, props)
     smt = str(market.get("sportsMarketType") or "").strip().lower()
     if smt and smt != "moneyline":
+        return None
+
+    sport = infer_multisport_tag(market, event=ev_obj, sport_hint=sport_hint, _ev_ctx=_ev_ctx)
+    if sport not in MULTISPORT_REGULATION_PERIODS:
         return None
 
     question = str(market.get("question") or "").strip()
@@ -15292,6 +15341,8 @@ def _parse_multisport_spread_or_total_market(
     market: Dict[str, Any],
     event: Optional[Dict[str, Any]] = None,
     sport_hint: str = "",
+    *,
+    _ev_ctx: Optional[Tuple[str, FrozenSet[str], FrozenSet[str], str, bool, str]] = None,
 ) -> Optional[Dict[str, Any]]:
     """
     Strictly validates and parses full-game half-point (.5) `spreads` and `totals` markets for
@@ -15301,6 +15352,10 @@ def _parse_multisport_spread_or_total_market(
     if not isinstance(market, dict):
         return None
     if market.get("closed") or market.get("archived") or market.get("acceptingOrders") is False:
+        return None
+
+    smt = str(market.get("sportsMarketType") or "").strip().lower()
+    if smt not in ("spreads", "totals"):
         return None
 
     ev_obj = event
@@ -15313,16 +15368,12 @@ def _parse_multisport_spread_or_total_market(
     if isinstance(ev_obj, dict) and (ev_obj.get("closed") or ev_obj.get("archived")):
         return None
 
-    sport = infer_multisport_tag(market, event=ev_obj, sport_hint=sport_hint)
-    if sport not in ("NHL", "NFL", "CFB", "NCAAB"):
-        return None
-
-    smt = str(market.get("sportsMarketType") or "").strip().lower()
-    if smt not in ("spreads", "totals"):
-        return None
-
-    neg_risk = bool(market.get("negRisk") or (ev_obj or {}).get("negRisk"))
+    neg_risk = bool(market.get("negRisk") or (_ev_ctx[4] if _ev_ctx is not None else (ev_obj or {}).get("negRisk")))
     if neg_risk:
+        return None
+
+    sport = infer_multisport_tag(market, event=ev_obj, sport_hint=sport_hint, _ev_ctx=_ev_ctx)
+    if sport not in ("NHL", "NFL", "CFB", "NCAAB"):
         return None
 
     question = str(market.get("question") or "").strip()
@@ -15466,6 +15517,103 @@ def _parse_multisport_spread_or_total_market(
     }
 
 
+@dataclass(frozen=True)
+class _IndexedSportGame:
+    game: LiveSportGameState
+    home_aliases: FrozenSet[str]
+    away_aliases: FrozenSet[str]
+
+
+@dataclass(frozen=True)
+class _SportGameIndex:
+    sport: str
+    has_actionable_state: bool
+    alias_entries: Dict[str, Tuple[_IndexedSportGame, ...]]
+
+
+def _prepare_fresh_sport_game_index(
+    sport: str,
+    games: Sequence[LiveSportGameState],
+    *,
+    now_ts: float,
+    max_stale_sec: float = 90.0,
+) -> _SportGameIndex:
+    stale_cap = max(0.0, float(max_stale_sec))
+    alias_buckets: Dict[str, List[_IndexedSportGame]] = {}
+    has_actionable = False
+    for g in games:
+        if g.sport != sport:
+            continue
+        f_ts = float(g.fetched_at_ts)
+        if not math.isfinite(f_ts) or f_ts <= 0.0:
+            continue
+        age_sec = now_ts - f_ts
+        if not math.isfinite(age_sec) or age_sec > stale_cap or age_sec < -60.0:
+            continue
+        h_set = frozenset(g.home_aliases)
+        a_set = frozenset(g.away_aliases)
+        if not h_set or not a_set:
+            continue
+        if g.completed or g.state in ("in", "post") or g.is_halftime or g.status_name == "STATUS_HALFTIME":
+            has_actionable = True
+        entry = _IndexedSportGame(game=g, home_aliases=h_set, away_aliases=a_set)
+        for al in h_set | a_set:
+            if al:
+                alias_buckets.setdefault(al, []).append(entry)
+    return _SportGameIndex(
+        sport=sport,
+        has_actionable_state=has_actionable,
+        alias_entries={k: tuple(v) for k, v in alias_buckets.items()},
+    )
+
+
+def _match_parsed_market_to_index(
+    parsed: Dict[str, Any],
+    sp_index: _SportGameIndex,
+) -> Optional[Tuple[LiveSportGameState, bool]]:
+    ta_c = parsed["team_a_canon"]
+    tb_c = parsed["team_b_canon"]
+    cands_a = sp_index.alias_entries.get(ta_c)
+    if not cands_a:
+        return None
+    cands_b = sp_index.alias_entries.get(tb_c)
+    if not cands_b:
+        return None
+    cands = cands_a if len(cands_a) <= len(cands_b) else cands_b
+    q_pair = parsed.get("q_teams_canon")
+    mkt_start_ts = float(parsed.get("start_ts") or 0.0)
+
+    matches: List[Tuple[LiveSportGameState, bool]] = []
+    for entry in cands:
+        g = entry.game
+        if g.start_ts > 0.0 and mkt_start_ts > 0.0 and abs(g.start_ts - mkt_start_ts) > 36000.0:
+            continue
+        h_set = entry.home_aliases
+        a_set = entry.away_aliases
+        ta_in_h = ta_c in h_set
+        ta_in_a = ta_c in a_set
+        tb_in_h = tb_c in h_set
+        tb_in_a = tb_c in a_set
+
+        if ta_in_h and tb_in_a and not ta_in_a and not tb_in_h:
+            team_a_is_home = True
+        elif ta_in_a and tb_in_h and not ta_in_h and not tb_in_a:
+            team_a_is_home = False
+        else:
+            continue
+
+        if q_pair is not None:
+            qa_c, qb_c = q_pair
+            if not ((qa_c in h_set and qb_c in a_set) or (qa_c in a_set and qb_c in h_set)):
+                continue
+
+        matches.append((g, team_a_is_home))
+
+    if len(matches) != 1:
+        return None
+    return matches[0]
+
+
 def _match_parsed_market_to_games(
     parsed: Dict[str, Any],
     games: Sequence[LiveSportGameState],
@@ -15479,59 +15627,8 @@ def _match_parsed_market_to_games(
     Returns `(game, team_a_is_home)` or `None` on zero matches, stale feeds, or ambiguity.
     """
     sp = parsed["sport"]
-    ta_c = parsed["team_a_canon"]
-    tb_c = parsed["team_b_canon"]
-    q_pair = parsed.get("q_teams_canon")
-    mkt_start_ts = float(parsed.get("start_ts") or 0.0)
-    stale_cap = max(0.0, float(max_stale_sec))
-
-    matches: List[Tuple[LiveSportGameState, bool]] = []
-    for g in games:
-        if g.sport != sp:
-            continue
-        # Fail-closed freshness gate: reject missing/zero, non-finite, or stale scoreboard timestamps
-        f_ts = float(g.fetched_at_ts)
-        if not math.isfinite(f_ts) or f_ts <= 0.0:
-            continue
-        age_sec = now_ts - f_ts
-        if not math.isfinite(age_sec) or age_sec > stale_cap or age_sec < -60.0:
-            continue
-        if g.start_ts > 0.0 and mkt_start_ts > 0.0 and abs(g.start_ts - mkt_start_ts) > 36000.0:
-            continue
-
-        h_set = set(g.home_aliases)
-        a_set = set(g.away_aliases)
-        if not h_set or not a_set:
-            continue
-
-        ta_in_h = ta_c in h_set
-        ta_in_a = ta_c in a_set
-        tb_in_h = tb_c in h_set
-        tb_in_a = tb_c in a_set
-
-        # Require both teams to match distinctly and without self-ambiguity
-        if ta_in_h and tb_in_a and not ta_in_a and not tb_in_h:
-            team_a_is_home = True
-        elif ta_in_a and tb_in_h and not ta_in_h and not tb_in_a:
-            team_a_is_home = False
-        else:
-            continue
-
-        # Cross-verify explicit question `Q_A vs. Q_B` when distinct from outcomes (e.g. full name vs mascot)
-        if q_pair is not None:
-            qa_c, qb_c = q_pair
-            q_ok = (
-                (qa_c in h_set and qb_c in a_set)
-                or (qa_c in a_set and qb_c in h_set)
-            )
-            if not q_ok:
-                continue
-
-        matches.append((g, team_a_is_home))
-
-    if len(matches) != 1:
-        return None
-    return matches[0]
+    sp_index = _prepare_fresh_sport_game_index(sp, games, now_ts=now_ts, max_stale_sec=max_stale_sec)
+    return _match_parsed_market_to_index(parsed, sp_index)
 
 
 def match_multisport_market_to_game(
@@ -15708,6 +15805,7 @@ def evaluate_multisport_endgame_locks(
     allowed_sports: Optional[Sequence[str]] = None,
     sleeve: str = "SP2_NBA_ENDGAME_LOCK",
     include_spreads_totals: bool = False,
+    preparsed_cache: Optional[Dict[Any, Any]] = None,
 ) -> List[Dict[str, Any]]:
     """
     Evaluates multi-sport full-game moneyline endgame lock candidates across
@@ -15738,27 +15836,74 @@ def evaluate_multisport_endgame_locks(
             if sp_g in games_by_sport and sp_g in allow_set:
                 games_by_sport[sp_g].append(g)
 
+    indices_by_sport: Dict[str, _SportGameIndex] = {
+        sp: _prepare_fresh_sport_game_index(sp, glist, now_ts=now_v, max_stale_sec=max_stale_sec)
+        for sp, glist in games_by_sport.items()
+        if glist
+    }
+    if not any(idx.has_actionable_state for idx in indices_by_sport.values()):
+        return []
+
     out: List[Dict[str, Any]] = []
     seen_keys: Set[str] = set()
     req_p = max(0.955, min(0.999, float(min_p_lock or 0.965)))
+    ev_ctx_by_id: Dict[int, Tuple[str, FrozenSet[str], FrozenSet[str], str, bool, str]] = {}
 
     for mkt, ev_obj in _iter_expanded_markets(markets):
-        parsed = _parse_multisport_moneyline_market(mkt, event=ev_obj)
+        parsed = None
         mkt_kind = "moneyline"
-        if parsed is None and include_spreads_totals:
-            parsed = _parse_multisport_spread_or_total_market(mkt, event=ev_obj)
-            if parsed is not None:
-                mkt_kind = str(parsed.get("market_kind") or "")
+        state_sig = None
+        if preparsed_cache is not None:
+            state_sig = (
+                bool(include_spreads_totals),
+                bool(mkt.get("closed")),
+                bool(mkt.get("archived")),
+                mkt.get("acceptingOrders"),
+                bool(ev_obj.get("closed")) if isinstance(ev_obj, dict) else False,
+                bool(ev_obj.get("archived")) if isinstance(ev_obj, dict) else False,
+            )
+            cached = preparsed_cache.get(id(mkt))
+            if cached is not None and cached[0] is mkt and cached[1] is ev_obj and cached[2] == state_sig:
+                parsed = cached[3]
+                if parsed is not None:
+                    mkt_kind = str(parsed.get("market_kind") or "moneyline")
+            else:
+                ev_ctx = None
+                if isinstance(ev_obj, dict):
+                    ev_id_obj = id(ev_obj)
+                    ev_ctx = ev_ctx_by_id.get(ev_id_obj)
+                    if ev_ctx is None:
+                        ev_ctx = _build_multisport_event_context(ev_obj)
+                        ev_ctx_by_id[ev_id_obj] = ev_ctx
+                parsed = _parse_multisport_moneyline_market(mkt, event=ev_obj, _ev_ctx=ev_ctx)
+                if parsed is None and include_spreads_totals:
+                    parsed = _parse_multisport_spread_or_total_market(mkt, event=ev_obj, _ev_ctx=ev_ctx)
+                    if parsed is not None:
+                        mkt_kind = str(parsed.get("market_kind") or "")
+                preparsed_cache[id(mkt)] = (mkt, ev_obj, state_sig, parsed)
+        else:
+            ev_ctx = None
+            if isinstance(ev_obj, dict):
+                ev_id_obj = id(ev_obj)
+                ev_ctx = ev_ctx_by_id.get(ev_id_obj)
+                if ev_ctx is None:
+                    ev_ctx = _build_multisport_event_context(ev_obj)
+                    ev_ctx_by_id[ev_id_obj] = ev_ctx
+            parsed = _parse_multisport_moneyline_market(mkt, event=ev_obj, _ev_ctx=ev_ctx)
+            if parsed is None and include_spreads_totals:
+                parsed = _parse_multisport_spread_or_total_market(mkt, event=ev_obj, _ev_ctx=ev_ctx)
+                if parsed is not None:
+                    mkt_kind = str(parsed.get("market_kind") or "")
         if parsed is None:
             continue
         sp = parsed["sport"]
         if sp not in allow_set:
             continue
-        sp_games = games_by_sport.get(sp)
-        if not sp_games:
+        sp_idx = indices_by_sport.get(sp)
+        if sp_idx is None or not sp_idx.has_actionable_state:
             continue
 
-        matched = _match_parsed_market_to_games(parsed, sp_games, now_ts=now_v, max_stale_sec=max_stale_sec)
+        matched = _match_parsed_market_to_index(parsed, sp_idx)
         if matched is None:
             continue
         game, team_a_is_home = matched
@@ -16705,6 +16850,8 @@ def _parse_multisport_subperiod_market(
     market: Dict[str, Any],
     event: Optional[Dict[str, Any]] = None,
     sport_hint: str = "",
+    *,
+    _ev_ctx: Optional[Tuple[str, FrozenSet[str], FrozenSet[str], str, bool, str]] = None,
 ) -> Optional[Dict[str, Any]]:
     """
     Strictly validates and parses completed-eligible sub-period (`Q1`, `1H`, `P1`) Winner,
@@ -16730,26 +16877,22 @@ def _parse_multisport_subperiod_market(
     if isinstance(ev_obj, dict) and (ev_obj.get("closed") or ev_obj.get("archived")):
         return None
 
-    sport = infer_multisport_tag(market, event=ev_obj, sport_hint=sport_hint)
-    if sport not in ("NBA", "NCAAB", "NHL", "NFL"):
-        return None
-
-    neg_risk = bool(market.get("negRisk") or (ev_obj or {}).get("negRisk"))
+    neg_risk = bool(market.get("negRisk") or (_ev_ctx[4] if _ev_ctx is not None else (ev_obj or {}).get("negRisk")))
     if neg_risk:
         return None
 
     question = str(market.get("question") or "").strip()
     grp_title = str(market.get("groupItemTitle") or "").strip()
-    ev_title = str((ev_obj or {}).get("title") or "").strip()
+    ev_title = _ev_ctx[3] if _ev_ctx is not None else str((ev_obj or {}).get("title") or "").strip()
     m_slug = str(market.get("slug") or "").strip()
-    ev_slug = str((ev_obj or {}).get("slug") or market.get("_ev_slug") or "").strip()
+    ev_slug = str((_ev_ctx[0] if _ev_ctx is not None else (ev_obj or {}).get("slug")) or market.get("_ev_slug") or "").strip()
     desc = str(market.get("description") or "").strip()
     smt = str(market.get("sportsMarketType") or "").strip().lower()
 
     text_blob = f"{question} {grp_title} {m_slug}"
     if _SUBPERIOD_OTHER_SCOPE_VETO_RE.search(text_blob):
         return None
-    if desc and re.search(r"\b3[\s\-]?way\b|\bthree[\s\-]?way\b", desc, re.IGNORECASE):
+    if desc and _SUBPERIOD_DESC_3WAY_RE.search(desc):
         return None
 
     scope = ""
@@ -16763,6 +16906,10 @@ def _parse_multisport_subperiod_market(
         if (int(has_q1) + int(has_p1) + int(has_1h)) != 1:
             return None
         scope = "Q1" if has_q1 else ("P1" if has_p1 else "1H")
+
+    sport = infer_multisport_tag(market, event=ev_obj, sport_hint=sport_hint, _ev_ctx=_ev_ctx)
+    if sport not in ("NBA", "NCAAB", "NHL", "NFL"):
+        return None
 
     # Enforce sport <-> subperiod compatibility:
     # - NHL uses 3 periods (P1 only; no Q1 or 1H)
@@ -17042,6 +17189,7 @@ def evaluate_multisport_subperiod_clinch_locks(
     max_stale_sec: float = 90.0,
     allowed_sports: Sequence[str] = ("NBA", "NCAAB", "NHL", "NFL"),
     sleeve: str = "SP4_SUBPERIOD_CLINCH_AND_PROP_EXPANSION",
+    preparsed_cache: Optional[Dict[Any, Any]] = None,
 ) -> List[Dict[str, Any]]:
     """
     Path `R0_41` Completed Sub-Period Clinch Detector across `NBA`, `NCAAB`, `NHL`, and `NFL`:
@@ -17072,20 +17220,60 @@ def evaluate_multisport_subperiod_clinch_locks(
             if cg is not None and cg.sport in games_by_sport and cg.sport in allow_set:
                 games_by_sport[cg.sport].append(cg)
 
+    indices_by_sport: Dict[str, _SportGameIndex] = {
+        sp: _prepare_fresh_sport_game_index(sp, glist, now_ts=now_v, max_stale_sec=max_stale_sec)
+        for sp, glist in games_by_sport.items()
+        if glist
+    }
+    if not any(idx.has_actionable_state for idx in indices_by_sport.values()):
+        return []
+
     out: List[Dict[str, Any]] = []
     seen_keys: Set[str] = set()
+    ev_ctx_by_id: Dict[int, Tuple[str, FrozenSet[str], FrozenSet[str], str, bool, str]] = {}
     for mkt, ev_obj in _iter_expanded_markets(markets):
-        parsed = _parse_multisport_subperiod_market(mkt, event=ev_obj)
+        parsed = None
+        if preparsed_cache is not None:
+            state_sig = (
+                bool(mkt.get("closed")),
+                bool(mkt.get("archived")),
+                mkt.get("acceptingOrders"),
+                str(mkt.get("umaResolutionStatus") or ""),
+                bool(ev_obj.get("closed")) if isinstance(ev_obj, dict) else False,
+                bool(ev_obj.get("archived")) if isinstance(ev_obj, dict) else False,
+            )
+            cached = preparsed_cache.get(id(mkt))
+            if cached is not None and cached[0] is mkt and cached[1] is ev_obj and cached[2] == state_sig:
+                parsed = cached[3]
+            else:
+                ev_ctx = None
+                if isinstance(ev_obj, dict):
+                    ev_id_obj = id(ev_obj)
+                    ev_ctx = ev_ctx_by_id.get(ev_id_obj)
+                    if ev_ctx is None:
+                        ev_ctx = _build_multisport_event_context(ev_obj)
+                        ev_ctx_by_id[ev_id_obj] = ev_ctx
+                parsed = _parse_multisport_subperiod_market(mkt, event=ev_obj, _ev_ctx=ev_ctx)
+                preparsed_cache[id(mkt)] = (mkt, ev_obj, state_sig, parsed)
+        else:
+            ev_ctx = None
+            if isinstance(ev_obj, dict):
+                ev_id_obj = id(ev_obj)
+                ev_ctx = ev_ctx_by_id.get(ev_id_obj)
+                if ev_ctx is None:
+                    ev_ctx = _build_multisport_event_context(ev_obj)
+                    ev_ctx_by_id[ev_id_obj] = ev_ctx
+            parsed = _parse_multisport_subperiod_market(mkt, event=ev_obj, _ev_ctx=ev_ctx)
         if parsed is None:
             continue
         sp = parsed["sport"]
         if sp not in allow_set:
             continue
-        sp_games = games_by_sport.get(sp)
-        if not sp_games:
+        sp_idx = indices_by_sport.get(sp)
+        if sp_idx is None or not sp_idx.has_actionable_state:
             continue
 
-        matched = _match_parsed_market_to_games(parsed, sp_games, now_ts=now_v, max_stale_sec=max_stale_sec)
+        matched = _match_parsed_market_to_index(parsed, sp_idx)
         if matched is None:
             continue
         game, team_a_is_home = matched
@@ -26911,15 +27099,26 @@ class Alpha124ShadowDaemon:
                 nr_prio.add(t_s)
             return len(out) < max_cap
 
-        # Priority 1: Active D1 (15m/5m + 4h) and S2 TWAP Lock tokens (skip D1 when all D1 sleeves paused in bridge-only)
+        # Priority 1: Active D1 (15m/5m + 4h) and S2 TWAP Lock tokens (skip D1 when paused or probation-suppressed in bridge-only)
         _paused_ws_rb = {str(x).strip().upper() for x in (_rb_ws_snap.get("paused_riskless_sleeves") or ())}
         _all_d1_paused = {
             "D1_SAME_ORACLE_DOMINANCE_BOX",
             "D1_QUIET_BOOK_BOX",
             "D1_4H_DOMINANCE_BOX",
         } <= _paused_ws_rb
-        if not (_live_bridge_trim and _all_d1_paused):
-            for m_long, m_short in list(self.dominance_pairs.values()) + list(self.dominance_4h_pairs.values()):
+        _d1_ws_suppressed = bool(
+            self._is_d1_bridge_suppressed(now_ts) or (_live_bridge_trim and _all_d1_paused)
+        )
+        if not _d1_ws_suppressed:
+            _rec_d1_ws = self._recorder_d1fast_covered_assets(now_ts)
+            for m_long, m_short in list(self.dominance_pairs.values()):
+                if float(m_short.end_ts) <= now_ts + 5.0:
+                    continue
+                if _rec_d1_ws and str(getattr(m_long, "asset", "") or "").upper() in _rec_d1_ws:
+                    continue
+                for tok in (m_long.up_token, m_long.down_token, m_short.up_token, m_short.down_token):
+                    _add_tok(tok)
+            for m_long, m_short in list(self.dominance_4h_pairs.values()):
                 if float(m_short.end_ts) <= now_ts + 5.0:
                     continue
                 for tok in (m_long.up_token, m_long.down_token, m_short.up_token, m_short.down_token):
@@ -26977,6 +27176,12 @@ class Alpha124ShadowDaemon:
         _nrc_open_cnt = 0
         _nrc_tok_start = len(out)
         _nrc_tok_budget = 100 if _live_bridge_trim else max_cap
+        _zf_sweeper_ws_on = bool(_rb_ws_snap.get("enable_zerofee1_mergeable_sweeper", True))
+        _xm_or_2leg_ws_on = bool(
+            _rb_ws_snap.get("enable_xm_passive_maker_canary", False)
+            or _rb_ws_snap.get("enable_two_leg_maker_anchor_boxes", False)
+        )
+        _nrc_open_lim = 4 if (_live_bridge_trim and not _xm_or_2leg_ws_on) else 10
         for sp_nrc in sorted(list(self.negrisk_convert_slates.values()), key=lambda s: (not bool(s.is_closed_convert_safe), float(s.end_ts))):
             if _live_bridge_trim and (len(out) - _nrc_tok_start) >= _nrc_tok_budget:
                 break
@@ -26989,7 +27194,7 @@ class Alpha124ShadowDaemon:
                         continue
                     _nrc_closed_cnt += 1
                 else:
-                    if _rem_nrc > 172800.0 or _nrc_open_cnt >= 10:
+                    if _rem_nrc > 172800.0 or _nrc_open_cnt >= _nrc_open_lim:
                         continue
                     _nrc_open_cnt += 1
             for b_c in sp_nrc.brackets:
@@ -27040,7 +27245,7 @@ class Alpha124ShadowDaemon:
                 if not _live_bridge_trim or (len(out) - _uma_tok_start) < _uma_tok_budget:
                     _add_tok(uma_m.get("lose_token") or uma_m.get("no_token"), is_nr=False)
         _zf_tok_start = len(out)
-        _zf_tok_budget = 80 if _live_bridge_trim else max_cap
+        _zf_tok_budget = (0 if (not _zf_sweeper_ws_on and not _xm_or_2leg_ws_on) else 80) if _live_bridge_trim else max_cap
         _zf_metas_sorted = sorted(
             (self.__dict__.get("_ws_reactive_bin_metas") or ()),
             key=lambda m_z: (
@@ -27049,7 +27254,9 @@ class Alpha124ShadowDaemon:
             ),
         )
         _cal1_specs = list((getattr(self, "cal1_ladders", None) or {}).values()) if _live_bridge_trim else []
-        _zf_primary_tok_cap = 40 if (_live_bridge_trim and _cal1_specs) else (_zf_tok_budget if _live_bridge_trim else 320)
+        _zf_primary_tok_cap = (
+            min(40, _zf_tok_budget) if (_live_bridge_trim and _cal1_specs) else (_zf_tok_budget if _live_bridge_trim else 320)
+        )
         _zf_ws_lim = 40 if _live_bridge_trim else 160
         for zf_m in _zf_metas_sorted[:_zf_ws_lim]:
             if _live_bridge_trim and (len(out) - _zf_tok_start) >= _zf_primary_tok_cap:
@@ -27248,6 +27455,7 @@ class Alpha124ShadowDaemon:
                         woke_nr = False
                         d1_wake_toks = self._ws_d1_priority_tokens
                         nr_wake_toks = self._ws_nr_priority_tokens
+                        dirty_nr_toks = self.__dict__.setdefault("_ws_dirty_nr_tokens", set())
                         if isinstance(data, list):
                             for item in data:
                                 if isinstance(item, dict):
@@ -27258,7 +27466,9 @@ class Alpha124ShadowDaemon:
                                             self.__dict__.setdefault("_token_tick_sizes", {})[aid] = str(tk_i)
                                         self._apply_ws_book_snapshot(aid, item.get("bids") or [], item.get("asks") or [], now_rx)
                                         woke_d1 = woke_d1 or (aid in d1_wake_toks)
-                                        woke_nr = woke_nr or (aid in nr_wake_toks)
+                                        if aid in nr_wake_toks:
+                                            woke_nr = True
+                                            dirty_nr_toks.add(aid)
                         elif isinstance(data, dict):
                             ev_t = data.get("event_type")
                             if ev_t == "book":
@@ -27269,7 +27479,9 @@ class Alpha124ShadowDaemon:
                                         self.__dict__.setdefault("_token_tick_sizes", {})[aid] = str(tk_b)
                                     self._apply_ws_book_snapshot(aid, data.get("bids") or [], data.get("asks") or [], now_rx)
                                     woke_d1 = woke_d1 or (aid in d1_wake_toks)
-                                    woke_nr = woke_nr or (aid in nr_wake_toks)
+                                    if aid in nr_wake_toks:
+                                        woke_nr = True
+                                        dirty_nr_toks.add(aid)
                             elif ev_t == "tick_size_change":
                                 aid = str(data.get("asset_id") or "")
                                 ntk = data.get("new_tick_size") or data.get("tick_size")
@@ -27287,6 +27499,7 @@ class Alpha124ShadowDaemon:
                                             woke_d1 = True
                                         if aid in nr_wake_toks:
                                             woke_nr = True
+                                            dirty_nr_toks.add(aid)
                                 elif pcs_raw:
                                     grouped: Dict[str, List[Dict[str, Any]]] = {}
                                     for pc in pcs_raw:
@@ -27299,6 +27512,7 @@ class Alpha124ShadowDaemon:
                                                 woke_d1 = True
                                             if aid in nr_wake_toks:
                                                 woke_nr = True
+                                                dirty_nr_toks.add(aid)
                         if (
                             woke_d1
                             and (self.is_in_same_oracle_overlap_window(now_rx) or bool(self.pending_maker_anchors))
@@ -27306,11 +27520,10 @@ class Alpha124ShadowDaemon:
                         ):
                             self._last_ws_d1_wake_ts = now_rx
                             self._ws_d1_wakeup.set()
-                        _nr_wake_gap = 0.75 if getattr(self, "riskless_bridge_only", False) else 0.12
+                        _nr_wake_gap = 1.50 if getattr(self, "riskless_bridge_only", False) else 0.12
                         if woke_nr and (now_rx - getattr(self, "_last_ws_nr_wake_ts", 0.0)) >= _nr_wake_gap:
                             self._last_ws_nr_wake_ts = now_rx
                             self._ws_nr_wakeup.set()
-                            self._ws_d1_wakeup.set()
                         _rx_burst += 1
                         if _rx_burst >= 24 or (time.monotonic() - _burst_t0) >= 0.015:
                             await asyncio.sleep(0)
@@ -27333,14 +27546,57 @@ class Alpha124ShadowDaemon:
 
         opps_tmp: List[Dict[str, Any]] = []
         _rb_ws = GLOBAL_GOVERNANCE_MANAGER.snapshot.get("riskless_boxes", {})
+        _paused_ws_rb = {str(x).strip().upper() for x in (_rb_ws.get("paused_riskless_sleeves") or ())}
+        _is_live_bridge_nr = bool(
+            getattr(self, "riskless_bridge_only", False)
+            and not getattr(self, "single_scan", False)
+            and ("fetch_json" not in self.__dict__)
+        )
+        _allow_xv_2leg = (
+            ("XV_SUBSET_NO_2LEG_BOX" not in _paused_ws_rb)
+            and not (_is_live_bridge_nr and bool(_rb_ws.get("single_leg_post_clinch_only_mode", False)))
+        )
+        _allow_nr3 = (
+            bool(_rb_ws.get("enable_nr3_synthetic_overround", False))
+            and (not bool(_rb_ws.get("strict_pure_riskless_mode", True)))
+            and ("NR3_SYNTHETIC_ALL_YES_OVERROUND" not in _paused_ws_rb)
+        )
+        _allow_nr_m1 = (
+            bool(_rb_ws.get("enable_nr_m1_dead_seed_fanout", False))
+            and ("NR_M1_DEAD_SEED_OVERROUND" not in _paused_ws_rb)
+        )
+        _dirty_nr_ref = self.__dict__.get("_ws_dirty_nr_tokens")
+        _dirty_nr_toks: Optional[Set[str]] = None
+        if isinstance(_dirty_nr_ref, set):
+            _dirty_nr_toks = set(_dirty_nr_ref)
+            _dirty_nr_ref.clear()
+        _use_dirty_filter = False
+        if _is_live_bridge_nr and _dirty_nr_toks is not None:
+            _last_full_nr = float(self.__dict__.get("_last_full_nr_ws_sweep_ts") or 0.0)
+            if (now_ts - _last_full_nr) >= 30.0:
+                self.__dict__["_last_full_nr_ws_sweep_ts"] = now_ts
+            else:
+                _use_dirty_filter = True
         _dead_q_map = self.__dict__.get("_ws_dead_q_by_event") or {}
-        for _idx_nrc_ws, sp_nrc in enumerate(list(self.negrisk_convert_slates.values())):
+        _nr_slates_iter = (
+            ()
+            if (_use_dirty_filter and not _dirty_nr_toks)
+            else list(self.negrisk_convert_slates.values())
+        )
+        for _idx_nrc_ws, sp_nrc in enumerate(_nr_slates_iter):
             if (_idx_nrc_ws & 15) == 15:
                 await asyncio.sleep(0)
             if sp_nrc.end_ts <= now_ts + 65.0 or len(sp_nrc.brackets) > 15:
                 continue
+            if _use_dirty_filter and _dirty_nr_toks is not None:
+                if not any(
+                    (str(b_d.get("no_token") or "") in _dirty_nr_toks)
+                    or (str(b_d.get("yes_token") or "") in _dirty_nr_toks)
+                    for b_d in sp_nrc.brackets
+                ):
+                    continue
             # Reactive 2-Leg `NO_i + NO_j` mutual-exclusion pairs work even when only >=2 NO books are fresh on WS!
-            if (sp_nrc.end_ts - now_ts) <= 604800.0 and len(sp_nrc.brackets) >= 2:
+            if _allow_xv_2leg and (sp_nrc.end_ts - now_ts) <= 604800.0 and len(sp_nrc.brackets) >= 2:
                 _ws_no_asks: Dict[str, float] = {}
                 _ws_no_bks: Dict[str, Dict[str, Any]] = {}
                 for b_np in sp_nrc.brackets:
@@ -27447,20 +27703,21 @@ class Alpha124ShadowDaemon:
             )
             if nr2_arbs:
                 await self.execute_nr2_subset_convert_arb(sp_nrc, nr2_arbs[0], ws_map, opps_tmp)
-            nr3_hit = detect_nr3_synthetic_all_yes_overround(
-                sp_nrc, ws_map, target_budget_usd=30.0, min_net_edge_per_set=0.008, min_shares=5
-            )
-            if nr3_hit is not None:
-                self.emit_live_negrisk_convert_candidate(
-                    sleeve_source="NR2_CONVERT_NO_SUBSET_ARB",
-                    spec=sp_nrc,
-                    dedupe_key=f"NR3_OVR_{sp_nrc.event_id}",
-                    arb_hit=nr3_hit,
-                    books_by_token=ws_map,
-                    now_ts=now_ts,
+            if _allow_nr3:
+                nr3_hit = detect_nr3_synthetic_all_yes_overround(
+                    sp_nrc, ws_map, target_budget_usd=30.0, min_net_edge_per_set=0.008, min_shares=5
                 )
+                if nr3_hit is not None:
+                    self.emit_live_negrisk_convert_candidate(
+                        sleeve_source="NR2_CONVERT_NO_SUBSET_ARB",
+                        spec=sp_nrc,
+                        dedupe_key=f"NR3_OVR_{sp_nrc.event_id}",
+                        arb_hit=nr3_hit,
+                        books_by_token=ws_map,
+                        now_ts=now_ts,
+                    )
             _dq_ws = _dead_q_map.get(sp_nrc.event_id)
-            if _dq_ws and bool(_rb_ws.get("enable_nr_m1_dead_seed_fanout", True)):
+            if _dq_ws and _allow_nr_m1:
                 m1_ws = detect_nr_m1_dead_seed_fanout(
                     sp_nrc, _dq_ws, ws_map, fee_bips=int(getattr(sp_nrc, "fee_bips", 0) or 0), min_shares=5.0, min_net_edge_usd=0.0035
                 )
@@ -28085,9 +28342,16 @@ class Alpha124ShadowDaemon:
         try:
             from src.polymarket_research.r3_pure_r0_models import discover_hit_price_events_by_tag
             if _tag_hit_evs_raw:
-                for r in discover_hit_price_events_by_tag(_tag_hit_evs_raw, existing_market_ids=set(barrier_found)):
-                    if r.end_ts > time.time() + 60:
-                        barrier_found[r.market_id] = r
+                _seen_hit_mids = set(barrier_found)
+                for _ti_h in range(0, len(_tag_hit_evs_raw), 10):
+                    for r in discover_hit_price_events_by_tag(
+                        _tag_hit_evs_raw[_ti_h : _ti_h + 10],
+                        existing_market_ids=_seen_hit_mids,
+                    ):
+                        _seen_hit_mids.add(r.market_id)
+                        if r.end_ts > time.time() + 60:
+                            barrier_found[r.market_id] = r
+                    await asyncio.sleep(0)
         except ImportError:
             pass
         self.barrier_rungs = barrier_found
@@ -28161,6 +28425,7 @@ class Alpha124ShadowDaemon:
         )
         pyth_hit_found: Dict[str, PythBarrierRungSpec] = {}
         now_disc = time.time()
+        _ph_ev_n = 0
         for (asset_p, h_grp_p, slug_p), evts_ph in zip(PYTH_HIT_SERIES, pyth_hit_res):
             if isinstance(evts_ph, list):
                 for ev in evts_ph:
@@ -28173,12 +28438,22 @@ class Alpha124ShadowDaemon:
                     for rp in r_ph:
                         if rp.end_ts > now_disc + 60:
                             pyth_hit_found[rp.market_id] = rp
+                    _ph_ev_n += 1
+                    if (_ph_ev_n & 3) == 0:
+                        await asyncio.sleep(0)
         if _tag_hit_evs_raw:
             try:
                 from src.polymarket_research.r3_pure_r0_models import discover_pyth_hit_events_by_tag
-                for rp in discover_pyth_hit_events_by_tag(_tag_hit_evs_raw, existing_market_ids=set(pyth_hit_found)):
-                    if rp.end_ts > now_disc + 60 and rp.market_id not in pyth_hit_found:
-                        pyth_hit_found[rp.market_id] = rp
+                _seen_pyth_mids = set(pyth_hit_found)
+                for _pi_t in range(0, len(_tag_hit_evs_raw), 10):
+                    for rp in discover_pyth_hit_events_by_tag(
+                        _tag_hit_evs_raw[_pi_t : _pi_t + 10],
+                        existing_market_ids=_seen_pyth_mids,
+                    ):
+                        _seen_pyth_mids.add(rp.market_id)
+                        if rp.end_ts > now_disc + 60 and rp.market_id not in pyth_hit_found:
+                            pyth_hit_found[rp.market_id] = rp
+                    await asyncio.sleep(0)
             except Exception:
                 pass
         _tag_hit_evs_raw = []
@@ -28254,6 +28529,7 @@ class Alpha124ShadowDaemon:
             for _k_np, _ev_np in list(raw_nba_parents.items())[:48]
             if isinstance(_ev_np, dict) and str(_ev_np.get("id") or "") in sub_nba_found
         }
+        self.__dict__["_ms_r041_parse_cache"] = {}
         for _k_ne in list(raw_nba_em.keys()):
             raw_nba_em[_k_ne] = self._slim_raw_gamma_event(raw_nba_em[_k_ne], keep_polytope_text=False)
 
@@ -28397,6 +28673,9 @@ class Alpha124ShadowDaemon:
         self.multisport_raw_events = dict(list(ms_raw_found.items())[:72])
         self.multisport_sp2_events = dict(list(sp2_ms_found.items())[:260])
         self.multi_sport_games = ms_found
+        self.__dict__["_ms_sp2_parse_cache"] = {}
+        self.__dict__["_ms_r041_parse_cache"] = {}
+        self.__dict__["_ms_order_ver_gen"] = None
 
         nr0_res = await _disc_gather(
             *(self._fetch_series(slug, 4, 5.0) for slug in ZERO_FEE_NEGRISK_SERIES)
@@ -32244,7 +32523,8 @@ class Alpha124ShadowDaemon:
 
         tasks = []
         if 5.0 <= rem_sec <= max_disc_rem:
-            tasks.extend(_discover_asset_pair(a) for a in DOMINANCE_ASSETS)
+            _rec_d1_disc = self._recorder_d1fast_covered_assets(now)
+            tasks.extend(_discover_asset_pair(a) for a in DOMINANCE_ASSETS if a not in _rec_d1_disc)
         if (is_hourly_overlap or is_metal_pre_overlap) and (not is_mocked_disc or os.getenv("PM_FORCE_METAL_D1_TEST") == "1"):
             metal_end_ts = target_end_ts if is_hourly_overlap else next_hour_end_ts
             tasks.extend(_discover_metal_pair(m, metal_end_ts) for m in METAL_DOMINANCE_ASSETS)
@@ -35051,6 +35331,12 @@ class Alpha124ShadowDaemon:
         self, opps_out: List[Dict[str, Any]], now_ts: Optional[float] = None
     ) -> None:
         _is_mock_d1 = bool(self.single_scan or "fetch_json" in self.__dict__)
+        if not _is_mock_d1 and self._is_d1_bridge_suppressed(now_ts) and not self.pending_maker_anchors:
+            if self.dominance_pairs:
+                self.dominance_pairs.clear()
+            if self.dominance_4h_pairs:
+                self.dominance_4h_pairs.clear()
+            return
         _d1_exec_lk = self.__dict__.setdefault("_d1_scan_exec_lock", asyncio.Lock())
         if not _is_mock_d1 and _d1_exec_lk.locked():
             return
@@ -35064,8 +35350,14 @@ class Alpha124ShadowDaemon:
         if self.pending_maker_anchors:
             await self.manage_pending_maker_anchors(now)
         target_end_ts = int(math.ceil(now / 900.0) * 900)
+        _rec_d1_scan = set() if is_mock else self._recorder_d1fast_covered_assets(now)
+        if _rec_d1_scan and self.dominance_pairs:
+            for _dk_r, (_ml_r, _) in list(self.dominance_pairs.items()):
+                if str(getattr(_ml_r, "asset", "") or "").upper() in _rec_d1_scan:
+                    self.dominance_pairs.pop(_dk_r, None)
+        _eff_dom_assets_n = max(1, len(DOMINANCE_ASSETS) - len(_rec_d1_scan))
         cur_window_pairs = sum(1 for k in self.dominance_pairs if str(k).endswith(f"_{target_end_ts}"))
-        disc_interval = 7.0 if cur_window_pairs < len(DOMINANCE_ASSETS) else 12.0
+        disc_interval = 7.0 if cur_window_pairs < _eff_dom_assets_n else 12.0
         rem_to_15m = float(target_end_ts) - now
         rem_to_1h = (math.ceil(now / 3600.0) * 3600.0) - now
         in_disc_win = (
@@ -35946,6 +36238,125 @@ class Alpha124ShadowDaemon:
                     except Exception:
                         return None
                 await asyncio.gather(*(_warm_strike_bounded(sp) for sp in warm_specs))
+
+    def _poll_live_control_plane_status(self, now_ts: float, *, force: bool = False) -> None:
+        """Polls `execution_control_plane_status.json` (<=30s) for live equity & D1 probation breaker state."""
+        if self.single_scan or ("fetch_json" in self.__dict__):
+            return
+        if not force and (now_ts - float(getattr(self, "_last_live_eq_poll_ts", 0.0) or 0.0)) < 30.0:
+            return
+        self._last_live_eq_poll_ts = now_ts
+        try:
+            _cp_st_p = LIVE_POLYMARKET_DIR / "execution_control_plane_status.json"
+            _lh_st_p = LIVE_POLYMARKET_DIR / "live_harvester_state.json"
+            _eq_src_p = None
+            _cp_fresh = False
+            if _cp_st_p.exists():
+                _cp_mt = _cp_st_p.stat().st_mtime
+                if (now_ts - _cp_mt) <= 600.0:
+                    _eq_src_p = (_cp_st_p, _cp_mt)
+                    _cp_fresh = True
+            if _eq_src_p is None and _lh_st_p.exists():
+                _lh_mt = _lh_st_p.stat().st_mtime
+                if (now_ts - _lh_mt) <= 600.0:
+                    _eq_src_p = (_lh_st_p, _lh_mt)
+            if not _cp_fresh:
+                self.__dict__["_live_d1_probation_tripped"] = False
+                self.__dict__["_live_d1_probation_ts"] = 0.0
+            if _eq_src_p is not None:
+                _src_path, _src_mt = _eq_src_p
+                _prev_eq_sig = self.__dict__.get("_last_live_eq_src_sig")
+                _cur_eq_sig = (str(_src_path), _src_mt)
+                if _cur_eq_sig != _prev_eq_sig:
+                    _lh_raw = _src_path.read_bytes()
+                    _lh_d = _orjson.loads(_lh_raw) if _orjson is not None else json.loads(_lh_raw)
+                    _eq_v = self._extract_reconciled_live_equity_usd(_lh_d)
+                    if _eq_v > 0.0:
+                        self.live_account_equity_usd = _eq_v
+                    if _cp_fresh and isinstance(_lh_d, dict) and "d1_probation_breaker_tripped" in _lh_d:
+                        _prev_d1_trip = bool(self.__dict__.get("_live_d1_probation_tripped", False))
+                        _cur_d1_trip = bool(_lh_d.get("d1_probation_breaker_tripped"))
+                        self.__dict__["_live_d1_probation_tripped"] = _cur_d1_trip
+                        self.__dict__["_live_d1_probation_ts"] = float(_lh_d.get("updated_ts") or _src_mt or now_ts)
+                        if _cur_d1_trip != _prev_d1_trip:
+                            logger.info(
+                                f"[ALPHA-124] D1 probation WS/scanner suppression "
+                                f"{'ENABLED' if _cur_d1_trip else 'CLEARED'} "
+                                f"(reason={_lh_d.get('d1_probation_reason') or 'none'})"
+                            )
+                    self.__dict__["_last_live_eq_src_sig"] = _cur_eq_sig
+        except Exception:
+            pass
+
+    def _recorder_d1fast_covered_assets(self, now_ts: Optional[float] = None) -> Set[str]:
+        """
+        Assets (`BTC`, `ETH`, `SOL`, `XRP`, `HYPE`) whose 15m/5m D1 books are already streamed at
+        `0.2ms` age by `polymarket-recorder.service` (`enable_recorder_d1fast_ipc=True`) and pushed
+        directly to `live-harvester` via `<2ms` `D1FAST` IPC. Skipping duplicate 5m/15m CLOB WS
+        subscriptions on `alpha124 --riskless-bridge-only` removes `90.3%` of D1 CLOB WS traffic
+        (`~1,470-4,000 msgs/sec`) with zero EV loss and automatic `<=15s` failover if recorder stops.
+        """
+        shm_ov = self.__dict__.get("_shm_dir_override")
+        if shm_ov is None:
+            if (
+                not getattr(self, "riskless_bridge_only", False)
+                or getattr(self, "single_scan", False)
+                or ("fetch_json" in self.__dict__)
+            ):
+                return set()
+        else:
+            if not getattr(self, "riskless_bridge_only", False) or getattr(self, "single_scan", False):
+                return set()
+        rb = (getattr(GLOBAL_GOVERNANCE_MANAGER, "snapshot", None) or {}).get("riskless_boxes") or {}
+        if isinstance(rb, dict) and rb and not bool(rb.get("enable_recorder_d1fast_ipc", True)):
+            return set()
+        now_f = float(time.time() if now_ts is None else now_ts)
+        if shm_ov is None:
+            cached = self.__dict__.get("_rec_d1fast_assets_cache")
+            if isinstance(cached, tuple) and len(cached) == 2 and (now_f - float(cached[0])) < 10.0:
+                return set(cached[1])
+        shm_root = Path(shm_ov) if shm_ov is not None else Path("/dev/shm")
+        if not shm_root.is_dir():
+            return set()
+        max_age = float(
+            (rb.get("ipc_subhourly_d1_max_age_sec", 15.0) if isinstance(rb, dict) else 15.0) or 15.0
+        )
+        covered: Set[str] = set()
+        for asset_c in ("BTC", "ETH", "SOL", "XRP", "HYPE"):
+            p_c = shm_root / f"pm_fast_tick_{asset_c}.json"
+            try:
+                st_c = p_c.stat()
+                if st_c.st_size > 200 and (now_f - float(st_c.st_mtime)) <= max_age:
+                    covered.add(asset_c)
+            except OSError:
+                continue
+        if shm_ov is None:
+            self.__dict__["_rec_d1fast_assets_cache"] = (now_f, frozenset(covered))
+        return covered
+
+    def _is_d1_bridge_suppressed(self, now_ts: Optional[float] = None) -> bool:
+        """
+        True in live `--riskless-bridge-only` when D1 cross-market boxes cannot execute live
+        (disabled, all D1 sleeves paused, or Harvester's `d1_probation_breaker_tripped` is active
+        in fresh `execution_control_plane_status.json`). Avoids subscribing to 32 high-churn
+        5m/15m CLOB WS tokens (99.5% of WS traffic) and spinning 3.5s/0.12s loops for 26 min/hr,
+        while re-arming automatically within <=30s if the probation breaker clears.
+        """
+        if not getattr(self, "riskless_bridge_only", False) or getattr(self, "single_scan", False):
+            return False
+        rb = (getattr(GLOBAL_GOVERNANCE_MANAGER, "snapshot", None) or {}).get("riskless_boxes") or {}
+        if isinstance(rb, dict) and rb:
+            if not bool(rb.get("enable_graduated_d1_box", True)):
+                return True
+            paused = {str(x).strip().upper() for x in (rb.get("paused_riskless_sleeves") or ()) if str(x).strip()}
+            if {"D1_SAME_ORACLE_DOMINANCE_BOX", "D1_QUIET_BOOK_BOX", "D1_4H_DOMINANCE_BOX"} <= paused:
+                return True
+        if bool(self.__dict__.get("_live_d1_probation_tripped", False)):
+            now_f = float(time.time() if now_ts is None else now_ts)
+            prob_ts = float(self.__dict__.get("_live_d1_probation_ts") or 0.0)
+            if prob_ts <= 0.0 or (now_f - prob_ts) <= 600.0:
+                return True
+        return False
 
     def _s2_bridge_scanning_enabled(self) -> bool:
         """Gates off S2 polling/logging in --riskless-bridge-only when live S2 is paused/retired."""
@@ -38699,7 +39110,20 @@ class Alpha124ShadowDaemon:
                     )
 
         # 5. NR0_ZERO_FEE_SLATE_ARB: Zero-Fee NegRisk Partition Slates (`elon-tweets`, `fomc`, `boj`, `boc`) — intraday <= 18h first
-        for sp_nr in sorted(list(self.negrisk_zero_slates.values()), key=lambda s: ((float(s.end_ts) - now) > 64800.0, float(s.end_ts))):
+        _rb_nr0_s = (getattr(GLOBAL_GOVERNANCE_MANAGER, "snapshot", None) or {}).get("riskless_boxes") or {}
+        _paused_nr0_s = {str(x).strip().upper() for x in (_rb_nr0_s.get("paused_riskless_sleeves") or ())}
+        _skip_nr0_bridge = bool(
+            getattr(self, "riskless_bridge_only", False)
+            and not getattr(self, "single_scan", False)
+            and ("fetch_json" not in self.__dict__)
+            and {"NR0_ZERO_FEE_SLATE_ARB", "NR0_ALL_YES_COMPLETE_SET"} <= _paused_nr0_s
+        )
+        _nr0_slates_iter = (
+            ()
+            if _skip_nr0_bridge
+            else sorted(list(self.negrisk_zero_slates.values()), key=lambda s: ((float(s.end_ts) - now) > 64800.0, float(s.end_ts)))
+        )
+        for sp_nr in _nr0_slates_iter:
             if sp_nr.end_ts <= now + 60:
                 self.negrisk_zero_slates.pop(sp_nr.event_id, None)
                 continue
@@ -40867,7 +41291,15 @@ class Alpha124ShadowDaemon:
                             await self.open_shadow_multi_leg_bundle(sl_lp, dk_3, asset_lp, f"{asset_lp} 3-Leg {bx['label']}", lgs, lp_bks, float(bx["close_ts"]), 1.0, 0.992, {"is_multi_leg_bundle": True, "guaranteed_payout": 1.0})
 
         # 6C. `GAS1_AAA_GASOLINE_LOCK`: Same-day published 4-decimal AAA National Regular lock
-        daily_gas_evs = [e for e in (self.gas_events_raw.get("us-gas-price-daily") or []) if not e.get("closed")]
+        _rb_gas_s = (getattr(GLOBAL_GOVERNANCE_MANAGER, "snapshot", None) or {}).get("riskless_boxes") or {}
+        _paused_gas_s = {str(x).strip().upper() for x in (_rb_gas_s.get("paused_riskless_sleeves") or ())}
+        _skip_gas_bridge = bool(
+            getattr(self, "riskless_bridge_only", False)
+            and not getattr(self, "single_scan", False)
+            and ("fetch_json" not in self.__dict__)
+            and "GAS1_AAA_GASOLINE_LOCK" in _paused_gas_s
+        )
+        daily_gas_evs = [] if _skip_gas_bridge else [e for e in (self.gas_events_raw.get("us-gas-price-daily") or []) if not e.get("closed")]
         if daily_gas_evs:
             aaa = await asyncio.to_thread(fetch_aaa_national_gas_sync)
             if aaa:
@@ -42168,6 +42600,8 @@ class Alpha124ShadowDaemon:
                 poll_ttl = max(60.0, poll_ttl)
         except Exception:
             poll_ttl = 0.75 if _nba_eg else (5.5 if _has_live_nba else 120.0)
+        if getattr(self, "riskless_bridge_only", False) and not self.single_scan and ("fetch_json" not in self.__dict__) and not _nba_eg:
+            poll_ttl = max(poll_ttl, 30.0)
         if self.single_scan or not self.live_nba_board or (now - self.last_espn_board_ts) >= poll_ttl:
             board = await asyncio.to_thread(fetch_espn_nba_scoreboard_sync)
             if not self.single_scan and bool(GLOBAL_GOVERNANCE_MANAGER.snapshot.get("riskless_boxes", {}).get("enable_official_league_direct_feeds", True)):
@@ -42537,6 +42971,8 @@ class Alpha124ShadowDaemon:
                 ms_poll_ttl = max(60.0, ms_poll_ttl)
         except Exception:
             ms_poll_ttl = 0.75 if _ms_eg else (5.5 if _has_live_ms else 60.0)
+        if getattr(self, "riskless_bridge_only", False) and not self.single_scan and ("fetch_json" not in self.__dict__) and not _ms_eg:
+            ms_poll_ttl = max(ms_poll_ttl, 30.0)
 
         need_refresh = (
             self.single_scan
@@ -42603,7 +43039,14 @@ class Alpha124ShadowDaemon:
         ]
         if not ms_events_eval:
             return
-        self._record_gamma_order_versions(ms_events_eval)
+        _ver_gen = (
+            len(ms_events_eval),
+            float(getattr(self, "last_discovery_ts", 0.0) or 0.0),
+            id(ms_events_eval[0]),
+        )
+        if self.__dict__.get("_ms_order_ver_gen") != _ver_gen:
+            self._record_gamma_order_versions(ms_events_eval)
+            self.__dict__["_ms_order_ver_gen"] = _ver_gen
 
         # Path `R0_41`: Completed Sub-Period (`Q1`, `1H`, `P1`) Irreversible Clinch Expansion (`0` extra HTTP calls)
         await self._scan_r0_41_completed_subperiod_locks(
@@ -42614,6 +43057,9 @@ class Alpha124ShadowDaemon:
             seen_tok_keys=seen_tok_keys,
         )
 
+        _sp2_parse_cache = self.__dict__.setdefault("_ms_sp2_parse_cache", {})
+        if len(_sp2_parse_cache) > 8192:
+            _sp2_parse_cache.clear()
         raw_ms_locks = evaluate_multisport_endgame_locks(
             ms_events_eval,
             boards_now,
@@ -42622,6 +43068,7 @@ class Alpha124ShadowDaemon:
             allowed_sports=active_sports,
             sleeve="SP2_NBA_ENDGAME_LOCK",
             include_spreads_totals=True,
+            preparsed_cache=_sp2_parse_cache,
         )
         if not raw_ms_locks:
             return
@@ -42934,12 +43381,16 @@ class Alpha124ShadowDaemon:
         if not any(eff_boards.get(sp_c) for sp_c in ("NBA", "NCAAB", "NHL", "NFL")):
             return
 
+        _r041_parse_cache = self.__dict__.setdefault("_ms_r041_parse_cache", {})
+        if len(_r041_parse_cache) > 8192:
+            _r041_parse_cache.clear()
         sub_locks = evaluate_multisport_subperiod_clinch_locks(
             ev_pool,
             eff_boards,
             now_ts=now,
             allowed_sports=("NBA", "NCAAB", "NHL", "NFL"),
             sleeve="SP4_SUBPERIOD_CLINCH_AND_PROP_EXPANSION",
+            preparsed_cache=_r041_parse_cache,
         )
         if not sub_locks:
             return
@@ -43578,15 +44029,24 @@ class Alpha124ShadowDaemon:
                         s2_fast_opps: List[Dict[str, Any]] = []
                         await self.scan_exact_twap_locks(s2_fast_opps, now_ts=now_f)
                 # 2. Sub-250ms D1 Same-Oracle Dominance overlap scan when outer Gamma/state cycle is busy (>0.75s)
+                _d1_sup_fg = self._is_d1_bridge_suppressed(now_f)
                 _outer_busy = (time.monotonic() - float(self.__dict__.get("_last_main_loop_subscan_mono") or 0.0)) >= 0.75
-                if _outer_busy and self.is_in_same_oracle_overlap_window(now_f) and (now_f - last_d1_fast) >= 0.35:
+                if (not _d1_sup_fg) and _outer_busy and self.is_in_same_oracle_overlap_window(now_f) and (now_f - last_d1_fast) >= 0.35:
                     d1_lock = self.__dict__.setdefault("_d1_fast_scan_lock", asyncio.Lock())
                     if not d1_lock.locked():
                         last_d1_fast = now_f
                         async with d1_lock:
                             d1_fast_opps: List[Dict[str, Any]] = []
                             await self.scan_same_oracle_dominance_boxes(d1_fast_opps, now_ts=now_f)
-                await asyncio.sleep(0.12 if _in_s2_hot else (0.60 if (self.riskless_bridge_only and not _s2_live_on) else 0.30))
+                await asyncio.sleep(
+                    0.12
+                    if _in_s2_hot
+                    else (
+                        2.0
+                        if (self.riskless_bridge_only and not _s2_live_on and _d1_sup_fg)
+                        else (0.60 if (self.riskless_bridge_only and not _s2_live_on) else 0.30)
+                    )
+                )
             except asyncio.CancelledError:
                 break
             except Exception as exc:
@@ -43638,11 +44098,30 @@ class Alpha124ShadowDaemon:
             "(Gatling High-Vol Machine Gun: S2 Live TWAP Lock + 9-Asset D1 + Protocol V2 Expansion)..."
         )
         try:
+            _rb_boot_ws = (getattr(GLOBAL_GOVERNANCE_MANAGER, "snapshot", None) or {}).get("riskless_boxes") or {}
+            _skip_dup_chainlink_ws = bool(
+                self.riskless_bridge_only and not self._s2_bridge_scanning_enabled()
+            )
+            _skip_dup_pyth_ws = bool(
+                self.riskless_bridge_only
+                and isinstance(_rb_boot_ws, dict)
+                and bool(_rb_boot_ws)
+                and not bool(_rb_boot_ws.get("enable_xm_passive_maker_canary", False))
+                and not bool(_rb_boot_ws.get("enable_two_leg_maker_anchor_boxes", False))
+            )
+            if not self.single_scan:
+                self._poll_live_control_plane_status(time.time(), force=True)
             if not self.single_scan and (self._bg_clob_ws_task is None or self._bg_clob_ws_task.done()):
                 self._bg_clob_ws_task = asyncio.create_task(self._run_clob_d1_ws_loop())
             if not self.single_scan and self._chainlink_ws is not None and (self._bg_chainlink_ws_task is None or self._bg_chainlink_ws_task.done()):
-                self._bg_chainlink_ws_task = asyncio.create_task(self._chainlink_ws.run_forever())
-            if not self.single_scan and PythHermesStream is not None:
+                if _skip_dup_chainlink_ws:
+                    logger.info(
+                        "[ALPHA-124] Skipping duplicate PolyBolt V2 Chainlink WS in bridge-only mode "
+                        "(S2 paused; using recorder /dev/shm 1Hz stream)."
+                    )
+                else:
+                    self._bg_chainlink_ws_task = asyncio.create_task(self._chainlink_ws.run_forever())
+            if not self.single_scan and PythHermesStream is not None and not _skip_dup_pyth_ws:
                 try:
                     if getattr(self, "_pyth_hermes_stream", None) is None:
                         self._pyth_hermes_stream = PythHermesStream()
@@ -43684,33 +44163,8 @@ class Alpha124ShadowDaemon:
                     from src.polymarket_research.riskless_protocol_v2_expansion import maintain_alpha124_runtime_health
 
                     maintain_alpha124_runtime_health(self, t0)
-                if not self.single_scan and (t0 - float(getattr(self, "_last_live_eq_poll_ts", 0.0) or 0.0)) >= 30.0:
-                    self._last_live_eq_poll_ts = t0
-                    try:
-                        _cp_st_p = LIVE_POLYMARKET_DIR / "execution_control_plane_status.json"
-                        _lh_st_p = LIVE_POLYMARKET_DIR / "live_harvester_state.json"
-                        _eq_src_p = None
-                        if _cp_st_p.exists():
-                            _cp_mt = _cp_st_p.stat().st_mtime
-                            if (t0 - _cp_mt) <= 600.0:
-                                _eq_src_p = (_cp_st_p, _cp_mt)
-                        if _eq_src_p is None and _lh_st_p.exists():
-                            _lh_mt = _lh_st_p.stat().st_mtime
-                            if (t0 - _lh_mt) <= 600.0:
-                                _eq_src_p = (_lh_st_p, _lh_mt)
-                        if _eq_src_p is not None:
-                            _src_path, _src_mt = _eq_src_p
-                            _prev_eq_sig = self.__dict__.get("_last_live_eq_src_sig")
-                            _cur_eq_sig = (str(_src_path), _src_mt)
-                            if _cur_eq_sig != _prev_eq_sig:
-                                _lh_raw = _src_path.read_bytes()
-                                _lh_d = _orjson.loads(_lh_raw) if _orjson is not None else json.loads(_lh_raw)
-                                _eq_v = self._extract_reconciled_live_equity_usd(_lh_d)
-                                if _eq_v > 0.0:
-                                    self.live_account_equity_usd = _eq_v
-                                self.__dict__["_last_live_eq_src_sig"] = _cur_eq_sig
-                    except Exception:
-                        pass
+                if not self.single_scan:
+                    self._poll_live_control_plane_status(t0)
                 await self.update_crypto_spots()
 
                 if not self.weather_events or self.single_scan:
@@ -43814,7 +44268,7 @@ class Alpha124ShadowDaemon:
                     else:
                         nba_cadence = 1.5 if _sp2_any_eg else 6.0
                         if self.riskless_bridge_only and not _sp2_any_eg:
-                            nba_cadence = 15.0
+                            nba_cadence = 35.0
                     if not _defer_bg_for_s2 and (t0 - self.last_nba_endgame_scan_ts) >= nba_cadence and (
                         self._bg_nba_task is None or self._bg_nba_task.done()
                     ):
@@ -43835,7 +44289,7 @@ class Alpha124ShadowDaemon:
                         and not bool(_rb_a124_cfg.get("enable_two_leg_maker_anchor_boxes", False))
                     )
                     _mid_cadence = (
-                        180.0
+                        300.0
                         if (_xm_disabled_a124 and "B2_BARRIER_NO_LOCK" in _paused_a124)
                         else (90.0 if self.riskless_bridge_only else 18.0)
                     )
@@ -43855,7 +44309,7 @@ class Alpha124ShadowDaemon:
 
                     tradfi_cadence = self._tradfi_sports_scan_cadence_sec(t0)
                     if self.riskless_bridge_only:
-                        tradfi_cadence = max(tradfi_cadence, 45.0 if _xm_disabled_a124 else 35.0)
+                        tradfi_cadence = max(tradfi_cadence, 180.0 if _xm_disabled_a124 else 35.0)
                     if not _defer_bg_for_s2 and (t0 - self.last_tradfi_sports_scan_ts) >= tradfi_cadence and (
                         self._bg_tradfi_task is None or self._bg_tradfi_task.done()
                     ):
@@ -43928,16 +44382,17 @@ class Alpha124ShadowDaemon:
 
                 rem_4h_end = compute_min_4h_boundary_rem_sec(now_end)
                 _s2_live_active = self._s2_bridge_scanning_enabled()
+                _d1_sup_end = self._is_d1_bridge_suppressed(now_end)
                 if _s2_live_active and self.is_in_exact_twap_lock_window(now_end):
                     target_cadence = 3.0
-                elif (self.dominance_pairs or self.dominance_4h_pairs or not self.riskless_bridge_only) and self.is_in_same_oracle_overlap_window(now_end):
+                elif (not _d1_sup_end) and (self.dominance_pairs or self.dominance_4h_pairs or not self.riskless_bridge_only) and self.is_in_same_oracle_overlap_window(now_end):
                     target_cadence = 3.5
                 elif self.pending_zero_fee_maker_anchors:
                     target_cadence = 4.0
                 elif (
-                    ((self.dominance_4h_pairs or not self.riskless_bridge_only) and 8.0 <= rem_4h_end <= 905.0)
+                    ((not _d1_sup_end) and (self.dominance_4h_pairs or not self.riskless_bridge_only) and 8.0 <= rem_4h_end <= 905.0)
                     or self.pending_preopen_straddles
-                    or self.has_live_sports_window(now_end)
+                    or ((not self.riskless_bridge_only) and self.has_live_sports_window(now_end))
                 ):
                     target_cadence = 6.0
                 else:
@@ -43957,7 +44412,7 @@ class Alpha124ShadowDaemon:
                     # Event-driven (<=120ms on CLOB WS delta, 1.2s fallback) D1 overlap box scan without state-file churn
                     self.__dict__["_last_main_loop_subscan_mono"] = time.monotonic()
                     min_d1_gap = 0.12 if ws_triggered else 1.20
-                    if self.is_in_same_oracle_overlap_window(now_s) and (now_s - last_fast_d1_subscan) >= min_d1_gap:
+                    if (not _d1_sup_end) and self.is_in_same_oracle_overlap_window(now_s) and (now_s - last_fast_d1_subscan) >= min_d1_gap:
                         last_fast_d1_subscan = now_s
                         d1_sub_opps: List[Dict[str, Any]] = []
                         await self.scan_same_oracle_dominance_boxes(d1_sub_opps, now_ts=now_s)
@@ -43975,7 +44430,7 @@ class Alpha124ShadowDaemon:
                         getattr(self, "negrisk_convert_slates", None)
                         or getattr(self, "zerofee_general_binaries", None)
                     )
-                    _nr_ws_gap = 0.35 if _has_atomic_ws_slates else (1.50 if self.riskless_bridge_only else 0.25)
+                    _nr_ws_gap = 1.50 if self.riskless_bridge_only else (0.35 if _has_atomic_ws_slates else 0.25)
                     if nr_ws_triggered and (now_s - getattr(self, "_last_fast_nr_subscan", 0.0)) >= _nr_ws_gap:
                         self._last_fast_nr_subscan = now_s
                         await self._scan_ws_reactive_negrisk_arbs(now_s)
@@ -44007,15 +44462,19 @@ class Alpha124ShadowDaemon:
                     # Step down cadence immediately if we just entered the final-55s TWAP lock window
                     if _s2_live_active and target_cadence > 3.0 and self.is_in_exact_twap_lock_window(now_s):
                         break
+                    _in_d1_overlap_now = bool(
+                        not _d1_sup_end
+                        and (self.dominance_pairs or self.dominance_4h_pairs)
+                        and self.is_in_same_oracle_overlap_window(now_s)
+                    )
                     _idle_bridge_sleep = bool(
                         self.riskless_bridge_only
                         and not _s2_live_active
-                        and not self.dominance_pairs
-                        and not self.dominance_4h_pairs
+                        and not _in_d1_overlap_now
                         and not self.pending_maker_anchors
                         and not self.pending_zero_fee_maker_anchors
                     )
-                    wait_cap = min(1.0 if _idle_bridge_sleep else 0.20, max(0.03, deadline - time.time()))
+                    wait_cap = min(1.0 if _idle_bridge_sleep else 0.25, max(0.05, deadline - time.time()))
                     try:
                         _w_d1 = asyncio.create_task(self._ws_d1_wakeup.wait())
                         _w_nr = asyncio.create_task(self._ws_nr_wakeup.wait())

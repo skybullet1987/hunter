@@ -128,8 +128,12 @@ def verify_all_contracts(*, enforce_rss_ceiling_mib: float = 180.0) -> dict:
     # Verify overlay merge preserves lowercase fee_types, new overhaul contracts, and overrides base without mutating base file
     rb_merged = merged.get("riskless_boxes") or {}
     paused_rb_merged = {str(s).strip().upper() for s in (rb_merged.get("paused_riskless_sleeves") or []) if str(s).strip()}
+    # PCL-167: D1 sleeves explicitly paused by Owner while enable_graduated_d1_box stays True for Bucket-1 R0
+    assert rb_merged.get("enable_graduated_d1_box") is True, "enable_graduated_d1_box must stay True for Bucket-1 R0"
     for _d1_sl in ("D1_SAME_ORACLE_DOMINANCE_BOX", "D1_QUIET_BOOK_BOX", "D1_4H_DOMINANCE_BOX"):
-        assert _d1_sl not in paused_rb_merged, f"{_d1_sl} unexpectedly paused in merged config"
+        assert _d1_sl in paused_rb_merged, f"{_d1_sl} expected paused in merged config (PCL-167)"
+    for _b1_sl in ("BOND1_UMA_RESOLUTION_CARRY", "MKR_LOCK1_POST_CLINCH_REBATE_SWEEPER", "SP4_SUBPERIOD_CLINCH_AND_PROP_EXPANSION"):
+        assert _b1_sl not in paused_rb_merged, f"{_b1_sl} unexpectedly paused in merged config"
     assert rb_merged.get("d1_reject_sequential_fok_live") is True, "d1_reject_sequential_fok_live must be True"
     assert float(rb_merged.get("d1_min_depth_mult_gate", 0.0)) >= 2.25 - 1e-6, "d1_min_depth_mult_gate < 2.25"
     assert float(rb_merged.get("d1_max_box_cost_net", 1.0)) <= 0.985 + 1e-6, "d1_max_box_cost_net > 0.985"
@@ -213,6 +217,7 @@ def verify_all_contracts(*, enforce_rss_ceiling_mib: float = 180.0) -> dict:
     from src.polymarket_research.market_math_and_ticks import (
         CANONICAL_FEE_SCHEDULES_BPS,
         canonical_tick_size,
+        classify_harvester_halt_state,
         compute_v2_buy_effective_price,
         compute_v2_maker_rebate_per_share,
         compute_v2_sell_net_price,
@@ -229,6 +234,24 @@ def verify_all_contracts(*, enforce_rss_ceiling_mib: float = 180.0) -> dict:
     assert compute_v2_buy_effective_price(0.50, 0.072, 1.0) > 0.518
     assert abs(compute_v2_sell_net_price(0.50, 0.072, 1.0) - 0.482) < 1e-9
     assert abs(compute_v2_maker_rebate_per_share(0.50, 0.05, 1.0, rebate_rate=0.25) - 0.003125) < 1e-9
+    _maint_cls = classify_harvester_halt_state(
+        {
+            "risk_halt": True,
+            "risk_state": {"halted": False, "halt_reason": ""},
+            "global_halt_reasons": ["SCHEDULED_EXCHANGE_MAINTENANCE:NEX_ENGINE_CUTOVER_2026_12_14"],
+        },
+        now_ts=1797235080.0,  # 2026-12-14T07:58:00Z
+    )
+    assert _maint_cls["maintenance_only"] is True
+    _stale_cls = classify_harvester_halt_state(
+        {
+            "risk_halt": True,
+            "risk_state": {"halted": False, "halt_reason": ""},
+            "global_halt_reasons": ["SCHEDULED_EXCHANGE_MAINTENANCE:NEX_ENGINE_CUTOVER_2026_12_14"],
+        },
+        now_ts=1797236160.0,  # 2026-12-14T08:16:00Z
+    )
+    assert _stale_cls["is_halted"] is True and _stale_cls["maintenance_only"] is False
     assert "crypto_fees" in CANONICAL_FEE_SCHEDULES_BPS
     checks["market_math_and_ticks"] = "OK"
 

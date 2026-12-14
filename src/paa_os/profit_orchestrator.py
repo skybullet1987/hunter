@@ -36,6 +36,7 @@ from src.paa_os.optimizer import PAAOptimizer, group_closed_positions_by_box
 from src.paa_os.permissions import PermissionClass, PermissionGate, load_autonomy_config
 from src.paa_os.researcher import PAAResearcher
 from src.paa_os.task_db import PAATaskDB, is_pid_alive, parse_iso, utc_now, utc_now_iso
+from src.polymarket_research.market_math_and_ticks import classify_harvester_halt_state
 
 PIPELINE_ROOT = Path(__file__).resolve().parents[2]
 
@@ -547,6 +548,8 @@ class DominusOptimizationSupervisor:
                             "unrealized_pnl_mark_to_bid_usd": afl_l.get("unrealized_pnl_mark_to_bid_usd") if isinstance(afl_l, dict) else None,
                             "current_equity_tier": st_l.get("current_equity_tier"),
                             "risk_halt": st_l.get("risk_halt"),
+                            "global_halt_reasons": list(st_l.get("global_halt_reasons") or []),
+                            "risk_state": st_l.get("risk_state") or {},
                             "active_positions": st_l.get("active_positions") or {},
                             "pending_entry_intents_count": len(st_l.get("pending_entry_intents") or {}),
                             "closed_positions_count": len(st_l.get("closed_positions") or []),
@@ -630,6 +633,7 @@ class DominusOptimizationSupervisor:
             "  'unrealized_pnl_mark_to_bid_usd': afl.get('unrealized_pnl_mark_to_bid_usd'),\n"
             "  'current_equity_tier': st.get('current_equity_tier'),\n"
             "  'risk_halt': st.get('risk_halt'),\n"
+            "  'global_halt_reasons': list(st.get('global_halt_reasons') or []),\n"
             "  'active_positions': st.get('active_positions') or {},\n"
             "  'pending_entry_intents_count': len(st.get('pending_entry_intents') or {}),\n"
             "  'closed_positions_count': len(st.get('closed_positions') or []),\n"
@@ -935,6 +939,7 @@ class DominusOptimizationSupervisor:
         else:
             _honest_mtb_nav = round(_sf(eff_st.get("reconciled_nav_usd"), book_equity), 4)
         _unrl_mtb_usd = round(_honest_mtb_nav - book_equity, 4)
+        _eff_halt_info = classify_harvester_halt_state(eff_st)
         report = {
             "observed_at_utc": datetime.fromtimestamp(now_u, tz=timezone.utc).isoformat(),
             "telemetry_source": active_source,
@@ -961,7 +966,12 @@ class DominusOptimizationSupervisor:
                 "closed_positions_count": int(eff_st.get("closed_positions_count") or len(local_st.get("closed_positions") or [])),
                 "realized_onchain_net_pnl_usd": est_cum_pnl if use_remote else _sf(ver_fin.get("realized_onchain_net_pnl_usd"), est_cum_pnl),
                 "realized_fees_usd": _sf(ver_fin.get("realized_fees_usd"), 13.4072),
-                "risk_halt": bool(eff_st.get("risk_halt", False)),
+                "risk_halt": bool(_eff_halt_info["is_halted"]),
+                "halt_reason": str(_eff_halt_info["halt_reason"] or ""),
+                "global_halt_reasons": list(_eff_halt_info["global_halt_reasons"]),
+                "risk_state": dict(eff_st.get("risk_state") or {}),
+                "scheduled_maintenance_active": bool(_eff_halt_info["maintenance_only"]),
+                "scheduled_maintenance_label": str(_eff_halt_info["maintenance_label"] or ""),
                 "accounting_safeguard_active": bool(
                     mon_health.get("accounting_safeguard_active", False)
                 ),
@@ -2046,7 +2056,7 @@ Any fresh scheduled or interactive agent resuming Dominus optimization MUST exec
 - **Total Reconciled Book Equity:** **`${fin['total_book_equity_usd']:.6f}`**
 - **Liquid Free Cash (`pUSD`):** **`${fin['free_cash_pusd']:.6f}`**
 - **Deployed R0 Capital:** **`${fin['deployed_capital_usd']:.2f}`** (`{fin['capital_utilization_pct']:.2f}%` utilization across `{fin['active_positions_count']}` open position(s))
-- **Risk Halt / Accounting Safeguard:** `risk_halt = {fin['risk_halt']}` | `accounting_safeguard_active = {fin['accounting_safeguard_active']}`
+- **Risk Halt / Accounting Safeguard:** `risk_halt = {fin['risk_halt']}` (`{fin.get('halt_reason') or 'none'}`) | `accounting_safeguard_active = {fin['accounting_safeguard_active']}`
 - **Active & Ready Backlog Queue:** {ready_ids}
 """
         _atomic_write_text_lf(self.autonomy_dir / "ORCHESTRATION_STATE.md", state_md)
@@ -2225,7 +2235,8 @@ Any fresh scheduled or interactive agent resuming Dominus optimization MUST exec
         safeguard_active = bool(fin_metrics.get("accounting_safeguard_active")) or (
             self.paa_dir / "ACCOUNTING_SAFEGUARD_ACTIVE.json"
         ).exists()
-        risk_halt = bool(fin_metrics.get("risk_halt", False))
+        _halt_info = classify_harvester_halt_state(fin_metrics)
+        risk_halt = bool(fin_metrics.get("risk_halt", False)) or bool(_halt_info.get("is_halted", False))
         nav_mtb = _sf(fin_metrics.get("nav_mark_to_bid_usd"), _sf(fin_metrics.get("total_book_equity_usd"), 0.0))
         dir_cfg = strat_cfg.get("directional") or {}
         rb_cfg = strat_cfg.get("riskless_boxes") or {}
@@ -2244,7 +2255,18 @@ Any fresh scheduled or interactive agent resuming Dominus optimization MUST exec
         if safeguard_active:
             reasons.append("ACCOUNTING_SAFEGUARD_ACTIVE latched")
         if risk_halt:
-            reasons.append("Live harvester risk_halt=True")
+            _halt_detail = str(fin_metrics.get("halt_reason") or _halt_info.get("halt_reason") or "").strip()
+            _explicit_maint_flag = fin_metrics.get("scheduled_maintenance_active")
+            if (
+                _halt_info.get("maintenance_only")
+                and (_explicit_maint_flag is not False)
+                and _halt_detail in {"", str(_halt_info.get("halt_reason") or "")}
+            ):
+                reasons.append(f"Live harvester risk_halt=True (SCHEDULED_MAINTENANCE:{_halt_info['maintenance_label']})")
+            elif _halt_detail and _halt_detail != "RISK_HALT_ACTIVE":
+                reasons.append(f"Live harvester risk_halt=True ({_halt_detail})")
+            else:
+                reasons.append("Live harvester risk_halt=True")
         if harv_unit_state and harv_unit_state not in {"active", "not_applicable_non_linux"}:
             reasons.append(f"polymarket-live-harvester.service={harv_unit_state}")
         if nav_mtb > 0.0 and nav_mtb <= ruin_floor:
