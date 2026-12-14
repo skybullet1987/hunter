@@ -43,8 +43,8 @@ class TestPCL144TournamentPruningAndRewardPoolsSync(unittest.TestCase):
     def test_01_paused_pcl144_sync_dsr_honesty_and_manifest_registration(self) -> None:
         self.assertEqual(bsa.PAUSED_PCL144_SHADOW_TRACKS, PRUNED_PCL144)
         self.assertEqual(len(TRACK_IDS), 104)
-        self.assertEqual(len(bsa.PAUSED_LIVE_SHADOW_TRACKS), 72)
-        self.assertEqual(len(TRACK_IDS) - len(bsa.PAUSED_LIVE_SHADOW_TRACKS), 32)
+        self.assertEqual(len(bsa.PAUSED_LIVE_SHADOW_TRACKS), 68)
+        self.assertEqual(len(TRACK_IDS) - len(bsa.PAUSED_LIVE_SHADOW_TRACKS), 36)
         ebg_src = (REPO_ROOT / "scripts" / "evaluate_barbell_graduation.py").read_text(encoding="utf-8")
         for tid in PRUNED_PCL144:
             self.assertIn(tid, TRACK_IDS)

@@ -107,7 +107,11 @@ class TestPCL109Wave9TournamentExpansion(unittest.TestCase):
         self.assertEqual(len(bsa.PAUSED_ZERO_SIGNAL_R0_TRACKS), 16)
         self.assertTrue(bsa.PAUSED_ZERO_SIGNAL_R0_TRACKS.issubset(set(R0_TOURNAMENT_TRACK_IDS)))
         self.assertTrue(
-            (bsa.PAUSED_ZERO_SIGNAL_R0_TRACKS - bsa.REPAIRED_PCL158_UNPAUSED_SHADOW_TRACKS).issubset(
+            (
+                bsa.PAUSED_ZERO_SIGNAL_R0_TRACKS
+                - bsa.REPAIRED_PCL158_UNPAUSED_SHADOW_TRACKS
+                - bsa.REPAIRED_PCL174_UNPAUSED_SHADOW_TRACKS
+            ).issubset(
                 bsa.PAUSED_LIVE_SHADOW_TRACKS
             )
         )

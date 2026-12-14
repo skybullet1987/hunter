@@ -29,9 +29,13 @@ from colab.dominus_parity_kit import (
     PROTECTED_LIVE_CORE_TRACKS,
     CandidateTradeRecord,
     ShadowTournamentBlueprint,
+    analyze_bucket1_fill_bottlenecks,
+    classify_market_type,
     classify_market_vertical,
+    equity_variance_clock_days,
     evaluate_glassbox_candidate,
     format_colab_ledger_row,
+    mine_granular_subniches,
     mine_telemetry_subniches,
     rank_shadow_pruning_candidates,
     render_shadow_blueprint_markdown,
@@ -333,6 +337,23 @@ class TestColabShadowDiscoveryEngine(unittest.TestCase):
     def test_mine_telemetry_subniches_uncovers_buried_alpha_and_toxic_slices(self) -> None:
         self.assertEqual(classify_market_vertical("Maple Leafs vs Bruins", "", "T2B"), "NHL")
         self.assertEqual(classify_market_vertical("Highest temp in LAX", "", "T5B"), "WEATHER")
+        # Regression: Tennis match inside T5H_ESPORTS_* must classify as TENNIS (question before track_id)
+        self.assertEqual(
+            classify_market_vertical(
+                "Seong-Chan Hong vs. Maximus Jones: Total Sets O/U 2.5",
+                "TENNIS_TOTAL_SETS",
+                "T5H_ESPORTS_POSTMAP1_AND_COMBAT_TREES",
+            ),
+            "TENNIS",
+        )
+        self.assertEqual(
+            classify_market_vertical(
+                "LoL: T1 vs Gen.G - Map 2 Winner",
+                "",
+                "T5H_ESPORTS_POSTMAP1_AND_COMBAT_TREES",
+            ),
+            "ESPORTS",
+        )
         mock_state = {
             "tracks": {
                 "T2B_SPORTS_SHARP_ANCHOR": {
@@ -463,10 +484,106 @@ class TestColabShadowDiscoveryEngine(unittest.TestCase):
         nb00_src = "\n".join("".join(c.get("source") or []) for c in nb00["cells"])
         self.assertIn("06_shadow_model_discovery_engine.ipynb", nb00_src)
 
+        # Ensure Notebook 06 v2.3 preserves Gamma limit<=50 (no HTTP 406), Kalshi targeted series/volume_24h_fp,
+        # RTH equity_variance_clock_days, grace_tracks shield, and Bucket-1 forensics
+        nb06 = json.loads((REPO_ROOT / "colab" / "06_shadow_model_discovery_engine.ipynb").read_text(encoding="utf-8"))
+        nb06_src = "\n".join("".join(c.get("source") or []) for c in nb06["cells"])
+        self.assertNotIn('"limit": 60', nb06_src)
+        self.assertIn('"limit": 50', nb06_src)
+        self.assertIn("equity_variance_clock_days", nb06_src)
+        self.assertIn("KALSHI_TARGET_SERIES", nb06_src)
+        self.assertIn("volume_24h_fp", nb06_src)
+        self.assertIn("analyze_bucket1_fill_bottlenecks", nb06_src)
+        self.assertIn("grace_tracks=GRACE_RECENTLY_ADMITTED_TRACKS", nb06_src)
+
         gate = PermissionGate()
         ok, violations = gate.inspect_candidate_diff(files_to_check, "\n".join(diff_chunks))
         self.assertTrue(ok, msg=f"PermissionGate violations: {violations}")
         self.assertEqual(violations, [])
+
+    def test_v23_granular_subniches_variance_clock_grace_and_bucket1_forensics(self) -> None:
+        # 1. Market type classification
+        self.assertEqual(classify_market_type("Will FC Barcelona win on 2026-12-08?"), "MONEYLINE")
+        self.assertEqual(classify_market_type("Pistons vs. 76ers: O/U 214.5"), "TOTAL")
+        self.assertEqual(classify_market_type("Spread: Lions (-6.5)"), "SPREAD")
+        self.assertEqual(classify_market_type("Will NVIDIA (NVDA) close above $130 on December 9?"), "THRESHOLD")
+        self.assertEqual(classify_market_type("Will Apple (AAPL) hit (LOW) $340?"), "BARRIER")
+
+        # 2. Equity 6.5h RTH variance clock vs weekend
+        # Mon 2026-12-14 14:30 UTC -> 21:00 UTC (6.5h RTH = ~0.72 trading days; never 6.5/24=0.27!)
+        import datetime as _dt
+        t_open = _dt.datetime(2026, 12, 14, 14, 30, tzinfo=_dt.timezone.utc).timestamp()
+        t_close = _dt.datetime(2026, 12, 14, 21, 0, tzinfo=_dt.timezone.utc).timestamp()
+        vd_rth = equity_variance_clock_days(t_open, t_close)
+        self.assertAlmostEqual(vd_rth, 0.72, places=2)
+        t_sat = _dt.datetime(2026, 12, 12, 15, 0, tzinfo=_dt.timezone.utc).timestamp()
+        self.assertEqual(equity_variance_clock_days(t_sat, t_sat + 6 * 3600.0), 0.0)
+
+        # 3. Pruner grace_tracks shields freshly admitted tracks (e.g. T15C)
+        st_grace = {
+            "tracks": {
+                "T15C_ISOLATED_NHL_SHARP_MAKER": {"signals_seen": 0, "open_positions": {}, "closed_trades": []},
+                "R0_24_OLD_DEAD": {"signals_seen": 0, "open_positions": {}, "closed_trades": []},
+            }
+        }
+        pr = rank_shadow_pruning_candidates(st_grace, grace_tracks={"T15C_ISOLATED_NHL_SHARP_MAKER"})
+        self.assertEqual([r["track_id"] for r in pr], ["R0_24_OLD_DEAD"])
+
+        # 4. Granular sub-niche miner isolates SOCCER MONEYLINE vs NBA MONEYLINE
+        st_gran = {
+            "tracks": {
+                "T2B_SPORTS_SHARP_ANCHOR": {
+                    "closed_trades": [
+                        *[
+                            {
+                                "pos_key": f"SOC_{i}",
+                                "cluster_id": f"SOC_G{i}",
+                                "question": f"Will FC Barcelona win on 2026-12-0{i+1}?",
+                                "execution_mode": "PREGAME_PASSIVE_MAKER",
+                                "realized_pnl_15x_usd": 8.0 if i < 3 else -4.0,
+                                "clv_bps": 400.0,
+                            }
+                            for i in range(4)
+                        ],
+                        *[
+                            {
+                                "pos_key": f"NBA_{i}",
+                                "cluster_id": f"NBA_G{i}",
+                                "question": f"Cavaliers vs. Heat Game {i}",
+                                "execution_mode": "PREGAME_PASSIVE_MAKER",
+                                "realized_pnl_15x_usd": -9.0,
+                                "clv_bps": -280.0,
+                            }
+                            for i in range(4)
+                        ],
+                    ]
+                }
+            }
+        }
+        gres = mine_granular_subniches(st_gran, min_clusters=3)
+        self.assertEqual(len(gres["positive_granular"]), 1)
+        self.assertEqual(gres["positive_granular"][0]["vertical"], "SOCCER")
+        self.assertEqual(gres["positive_granular"][0]["market_type"], "MONEYLINE")
+        self.assertEqual(len(gres["toxic_granular"]), 1)
+        self.assertEqual(gres["toxic_granular"][0]["vertical"], "NBA")
+
+        # 5. Bucket-1 queue conversion & markout forensics
+        attempts = [
+            {"unix_ts": 100.0, "sleeve": "SP4_SUBPERIOD_CLINCH_AND_PROP_EXPANSION", "stage_outcome": "FILLED_BOX", "target_px": 0.994, "ttl_ms": 12000.0, "diagnosis": "Filled"},
+            {"unix_ts": 101.0, "sleeve": "SP4_SUBPERIOD_CLINCH_AND_PROP_EXPANSION", "stage_outcome": "BOND1_MAKER_OUTBID_RELEASED", "target_px": 0.990, "ttl_ms": 45000.0, "diagnosis": "outbid at $0.9990"},
+            {"unix_ts": 102.0, "sleeve": "SP4_SUBPERIOD_CLINCH_AND_PROP_EXPANSION", "stage_outcome": "BOND1_MAKER_OUTBID_RELEASED", "target_px": 0.992, "ttl_ms": 18000.0, "diagnosis": "v8_CONGESTED_0999_WALL:size=20000.0"},
+        ]
+        markouts = [
+            {"sleeve": "SP4_SUBPERIOD_CLINCH_AND_PROP_EXPANSION", "markout_30s_cents": 0.25},
+        ]
+        b1 = analyze_bucket1_fill_bottlenecks(attempts, maker_markouts=markouts, min_unix_ts=50.0)
+        self.assertEqual(b1["total_attempts"], 3)
+        self.assertEqual(b1["total_fills"], 1)
+        self.assertEqual(len(b1["by_sleeve"]), 1)
+        row0 = b1["by_sleeve"][0]
+        self.assertEqual(row0["congested_0999_wall"], 1)
+        self.assertEqual(row0["non_wall_outbid"], 1)
+        self.assertAlmostEqual(row0["avg_markout_30s_cents"], 0.25, places=2)
 
 
 if __name__ == "__main__":

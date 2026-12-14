@@ -50,7 +50,9 @@ REMOTE_ALLOWLIST_FILES: Tuple[str, ...] = (
     "data/barbell_shadow_arena/barbell_shadow_state.json",
     "data/barbell_shadow_arena/BARBELL_SHADOW_SCOREBOARD.md",
     "data/barbell_shadow_arena/live_graduated_signals.jsonl",
+    "data/barbell_shadow_arena/barbell_live_fair_probs.json",
     "data/polymarket/closed_positions_archive.jsonl",
+    "data/polymarket/execution_control_plane_status.json",
     "data/polymarket/forensic_audit_ledger.jsonl",
     "data/polymarket/live_orders.jsonl",
     "data/polymarket/maker_markouts.jsonl",
@@ -93,6 +95,7 @@ LOCAL_PARITY_CODE_FILES: Tuple[str, ...] = (
     "src/polymarket_research/v7_polytope_marginal_arb.py",
     "src/polymarket_research/weather_metar_engine.py",
     "src/polymarket_research/sleeve_registry.py",
+    "src/polymarket_research/r0_shadow_tournament_models.py",
 )
 
 FORBIDDEN_PATH_TOKENS: Tuple[str, ...] = (
@@ -469,6 +472,43 @@ def bundle_parity_code(
     return bundled
 
 
+def bundle_colab_notebooks(
+    *,
+    repo_root: Path,
+    staging_dir: Path,
+) -> Dict[str, Dict[str, Any]]:
+    """
+    Bundles all `colab/*.ipynb` notebooks + `colab/README.md` into `notebooks/` inside
+    the research pack so `00_master_run_all.ipynb` can auto-hydrate every child notebook
+    from a single `.tar.gz` upload (eliminating stale/missing notebook errors in Drive).
+    """
+    bundled: Dict[str, Dict[str, Any]] = {}
+    colab_dir = repo_root / "colab"
+    if not colab_dir.exists():
+        return bundled
+
+    nb_out = staging_dir / "notebooks"
+    nb_out.mkdir(parents=True, exist_ok=True)
+    candidates = sorted(colab_dir.glob("*.ipynb"))
+    readme = colab_dir / "README.md"
+    if readme.exists():
+        candidates.append(readme)
+
+    for src in candidates:
+        rel = f"colab/{src.name}"
+        data = src.read_bytes()
+        violations = scan_bytes_for_secrets(data, rel)
+        if violations:
+            raise RuntimeError(f"Secret scan rejected Colab notebook {rel}: {violations}")
+        dest = nb_out / src.name
+        dest.write_bytes(data)
+        bundled[f"notebooks/{src.name}"] = {
+            "bytes": len(data),
+            "sha256": hashlib.sha256(data).hexdigest(),
+        }
+    return bundled
+
+
 def build_colab_research_pack(
     *,
     remote_host: Optional[str] = DEFAULT_REMOTE_HOST,
@@ -511,6 +551,7 @@ def build_colab_research_pack(
             )
 
         code_files = bundle_parity_code(repo_root=repo_root, staging_dir=staging)
+        notebook_files = bundle_colab_notebooks(repo_root=repo_root, staging_dir=staging)
 
         paused_shadow_tracks: List[str] = []
         try:
@@ -523,7 +564,7 @@ def build_colab_research_pack(
             paused_shadow_tracks = []
 
         manifest: Dict[str, Any] = {
-            "schema_version": "dominus_colab_research_pack_v1",
+            "schema_version": "dominus_colab_research_pack_v2",
             "created_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "policy_standard": "DOMINUS_v11.0_PCL153_GLASS_BOX",
             "sanitization_verified": True,
@@ -534,12 +575,14 @@ def build_colab_research_pack(
                 "vm_telemetry_files": len(vm_files),
                 "universe_slice_files": len(uni_files),
                 "parity_code_files": len(code_files),
+                "notebook_files": len(notebook_files),
                 "paused_shadow_tracks": len(paused_shadow_tracks),
             },
             "files": {
                 **vm_files,
                 **uni_files,
                 **code_files,
+                **notebook_files,
             },
         }
         manifest_path = staging / "manifest.json"

@@ -68,8 +68,8 @@ class TestPCL173EspnTodayT16AMacroT2BTapeAndPruning(unittest.TestCase):
                 "T6B_TOUCH_BARRIER_SURFACE_AND_TERM_RV",
             }),
         )
-        self.assertEqual(len(bsa.PAUSED_LIVE_SHADOW_TRACKS), 72)
-        self.assertEqual(len(TRACK_IDS) - len(bsa.PAUSED_LIVE_SHADOW_TRACKS), 32)
+        self.assertEqual(len(bsa.PAUSED_LIVE_SHADOW_TRACKS), 68)
+        self.assertEqual(len(TRACK_IDS) - len(bsa.PAUSED_LIVE_SHADOW_TRACKS), 36)
         self.assertEqual(bsa.PAUSED_LIVE_SHADOW_TRACKS, ebg.PAUSED_LIVE_SHADOW_TRACKS)
         for tid in bsa.PAUSED_PCL173_SHADOW_TRACKS:
             self.assertIn(tid, TRACK_IDS, "Pruned tracks MUST stay in TRACK_IDS for honest DSR n_trials!")

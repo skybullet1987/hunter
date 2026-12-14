@@ -102,13 +102,13 @@ class TestPCL134ShadowPruningCpuAndWave10R0Dn(unittest.TestCase):
             self.assertTrue(r_tid.startswith(f"R0_{idx:02d}_"), f"Non-contiguous R0 track at {idx}: {r_tid}")
 
         self.assertEqual(bsa.PAUSED_PCL134_SHADOW_TRACKS, EXPECTED_PRUNED_6)
-        self.assertEqual(len(bsa.PAUSED_LIVE_SHADOW_TRACKS), 72)
-        self.assertEqual(len(TRACK_IDS) - len(bsa.PAUSED_LIVE_SHADOW_TRACKS), 32)
+        self.assertEqual(len(bsa.PAUSED_LIVE_SHADOW_TRACKS), 68)
+        self.assertEqual(len(TRACK_IDS) - len(bsa.PAUSED_LIVE_SHADOW_TRACKS), 36)
 
         ebg_src = (REPO_ROOT / "scripts" / "evaluate_barbell_graduation.py").read_text(encoding="utf-8")
         for p_tid in EXPECTED_PRUNED_6:
             self.assertIn(p_tid, TRACK_IDS, "Pruned tracks MUST stay in TRACK_IDS for honest DSR n_trials!")
-            if p_tid in bsa.REPAIRED_PCL158_UNPAUSED_SHADOW_TRACKS:
+            if p_tid in (bsa.REPAIRED_PCL158_UNPAUSED_SHADOW_TRACKS | bsa.REPAIRED_PCL174_UNPAUSED_SHADOW_TRACKS):
                 self.assertNotIn(p_tid, bsa.PAUSED_LIVE_SHADOW_TRACKS)
                 self.assertNotIn(p_tid, ebg.PAUSED_LIVE_SHADOW_TRACKS)
             else:

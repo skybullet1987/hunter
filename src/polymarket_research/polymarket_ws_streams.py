@@ -1121,8 +1121,8 @@ class PolymarketChainlinkLiveStream:
         got_ticks = False
         async with websockets_mod.connect(
             pb_url,
-            ping_interval=12,
-            ping_timeout=12,
+            ping_interval=20,
+            ping_timeout=20,
             open_timeout=6,
             close_timeout=3,
             max_size=4 * 1024 * 1024,
@@ -1164,7 +1164,7 @@ class PolymarketChainlinkLiveStream:
                 try:
                     msg = await asyncio.wait_for(ws.recv(), timeout=5.0)
                 except asyncio.TimeoutError:
-                    if (time.monotonic() - self._last_rx_mono) > 15.0:
+                    if (time.monotonic() - self._last_rx_mono) > 25.0:
                         break
                     continue
                 if self.process_ws_message(msg):
@@ -1247,10 +1247,16 @@ class PolymarketChainlinkLiveStream:
                         creds = None
                     force_cred_refresh = False
                 if creds is not None:
+                    pb_start_m = time.monotonic()
                     try:
                         used_pb_ok = await self._stream_polybolt_v2_once(websockets, creds, stop_check)
                         if used_pb_ok:
-                            backoff = 0.5
+                            pb_uptime_s = time.monotonic() - pb_start_m
+                            if pb_uptime_s >= 45.0:
+                                backoff = 0.5
+                            else:
+                                # Prevent tight 30-40s PolyBolt V2 reconnect loops on short-lived drops
+                                backoff = min(30.0, max(2.0, backoff * 1.7))
                     except asyncio.CancelledError:
                         break
                     except Exception as exc:
@@ -1277,8 +1283,8 @@ class PolymarketChainlinkLiveStream:
                         self._connected = False
             if stop_check and stop_check():
                 break
-            await asyncio.sleep(min(5.0, backoff + random.uniform(0.0, 0.2)))
-            backoff = min(5.0, backoff * 1.7)
+            await asyncio.sleep(min(30.0, backoff + random.uniform(0.0, 0.2)))
+            backoff = min(30.0, backoff * 1.7)
 
 
 _SHARED_CHAINLINK_LOCK = threading.RLock()

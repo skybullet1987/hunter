@@ -2940,11 +2940,24 @@ def _esports_abbrev_matches_team(abbr: str, full_team: str) -> bool:
     inits = "".join(w[0] for w in words if w)
     sig_inits = "".join(w[0] for w in sig_words if w)
     no_prep_inits = "".join(w[0] for w in sig_words if w and w.lower() not in ("in", "of", "the", "and"))
-    return (
+    if (
         (len(inits) >= 2 and inits.lower() == ab_low)
         or (len(sig_inits) >= 2 and sig_inits.lower() == ab_low)
         or (len(no_prep_inits) >= 2 and no_prep_inits.lower() == ab_low)
-    )
+    ):
+        return True
+    # PCL-171: Ordered consonant/alnum subsequence match (`MZP`->`Metizport`, `BMB`->`BASEMENT BOYS`,
+    # `MGC`->`magic`, `KSM`->`KUUSAMO.gg`, `PckCp`->`PuckChamp`, `LVLUP`->`Level UP`, `4P`->`4Pirates`).
+    # Requires matching first character and `len(ab_low) >= 2` (or `>= 3` when purely alphabetic) to stay fail-closed.
+    ft_alnum = re.sub(r"[^a-z0-9]", "", ft_norm)
+    if ft_alnum and ab_low[0] == ft_alnum[0] and (
+        len(ab_low) >= 3 or (len(ab_low) == 2 and any(ch.isdigit() for ch in ab_low))
+    ):
+        if len(ab_low) < len(ft_alnum):
+            it = iter(ft_alnum)
+            if all(ch in it for ch in ab_low):
+                return True
+    return False
 
 
 def _is_full_game_match_total_question(
@@ -3554,6 +3567,18 @@ def evaluate_r0_esports_boxes(
                     hc_match_1 = (not hc_match_0) and _esp_tm_matches(tm_h, outs[1], outs[0]) and (
                         not tm_opp_q or _esp_tm_matches(tm_opp_q, outs[0], outs[1])
                     )
+                    # PCL-171: Deterministic 1-of-2 elimination fallback when the question explicitly names
+                    # BOTH teams (`"Game Handicap: TS.A (-1.5) vs MODUS (+1.5)"`), `tm_opp_q` unambiguously
+                    # matches strictly one outcome, and `tm_h` is a non-empty tag that does NOT match that opponent.
+                    if not hc_match_0 and not hc_match_1 and tm_opp_q:
+                        _tm_h_alnum = re.sub(r"[^A-Za-z0-9]", "", tm_h)
+                        if 2 <= len(_tm_h_alnum) <= 12:
+                            _opp_is_1 = _esp_tm_matches(tm_opp_q, outs[1], outs[0])
+                            _opp_is_0 = _esp_tm_matches(tm_opp_q, outs[0], outs[1])
+                            if _opp_is_1 and not _opp_is_0 and not _esp_tm_matches(tm_h, outs[1], outs[0]):
+                                hc_match_0 = True
+                            elif _opp_is_0 and not _opp_is_1 and not _esp_tm_matches(tm_h, outs[0], outs[1]):
+                                hc_match_1 = True
                     if _is_half_hook(ln_h) and abs(ln_h) in (1.5, 2.5):
                         if hc_match_0:
                             map_spreads.append({"m": m, "mid": str(m.get("id") or ""), "cid": str(m.get("conditionId") or ""), "q": q, "team": outs[0], "opp": outs[1], "line": ln_h, "yt": yt, "nt": nt, "yb": books[yt], "nb": books[nt], "ov": ov, "end_ts": end_ts})
@@ -3898,9 +3923,212 @@ def _xtracker_explicit_subject(text: str) -> str:
     return ""
 
 
+_R0_MONTH_NUM: Dict[str, int] = {
+    "jan": 1, "feb": 2, "mar": 3, "apr": 4, "may": 5, "jun": 6,
+    "jul": 7, "aug": 8, "sep": 9, "oct": 10, "nov": 11, "dec": 12,
+}
+_NON_SOCIAL_RES_SRC_RE = re.compile(
+    r"\b(?:usgs\.gov|aviationweather\.gov|noaa\.gov|espn\.com|deribit\.com|binance\.com|boxofficemojo\.com|steampowered\.com|ornn\.com)\b",
+    re.I,
+)
+
+
+def _extract_quake_text_utc_start_ts(text: str, end_ts: float, ref_ts: float) -> float:
+    """Extracts explicit UTC window start from rulebook prose (`December 8-14`, `in December 2026`, `in 2026`)."""
+    s = str(text or "")
+    ref_dt = datetime.fromtimestamp(end_ts if end_ts > 0.0 else ref_ts, tz=timezone.utc)
+    m_rng = re.search(
+        r"\b(?:between\s+|from\s+)?(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?(?:,?\s*(20\d{2}))?"
+        r"\s*(?:[-–—]|to|and)\s*(?:(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+)?(\d{1,2})(?:st|nd|rd|th)?(?:,?\s*(20\d{2}))?\b",
+        s,
+        re.I,
+    )
+    if m_rng:
+        mon1 = _R0_MONTH_NUM.get(m_rng.group(1).lower()[:3], 0)
+        day1 = int(m_rng.group(2))
+        yr_s = m_rng.group(3) or m_rng.group(6)
+        yr = int(yr_s) if yr_s else ref_dt.year
+        if not yr_s and mon1 == 12 and ref_dt.month == 1:
+            yr -= 1
+        try:
+            return datetime(yr, mon1, day1, 0, 0, 0, tzinfo=timezone.utc).timestamp()
+        except ValueError:
+            pass
+    m_mon = re.search(
+        r"\bin\s+(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)(?:,?\s*(20\d{2}))?\b",
+        s,
+        re.I,
+    )
+    if m_mon:
+        mon = _R0_MONTH_NUM.get(m_mon.group(1).lower()[:3], 0)
+        yr = int(m_mon.group(2)) if m_mon.group(2) else ref_dt.year
+        if not m_mon.group(2) and mon == 12 and ref_dt.month == 1:
+            yr -= 1
+        try:
+            return datetime(yr, mon, 1, 0, 0, 0, tzinfo=timezone.utc).timestamp()
+        except ValueError:
+            pass
+    m_yr = re.search(r"\bin\s+(20\d{2})\b", s, re.I)
+    if m_yr:
+        return datetime(int(m_yr.group(1)), 1, 1, 0, 0, 0, tzinfo=timezone.utc).timestamp()
+    return 0.0
+
+
+def _parse_binary_single_quake_threshold(text: str) -> Optional[Tuple[float, int, Optional[int]]]:
+    """Fallback parser for binary `Will there be a 7.0+ earthquake ...?` (`count >= 1 -> YES`)."""
+    s = str(text or "")
+    ql = s.lower()
+    if "earthquake" not in ql or "how many" in ql or any(w in ql for w in ("no ", "not ", "fewer", "less", "under", "0 earthquake")):
+        return None
+    mm = re.search(
+        r"(?:magnitude\s+(?:of\s+)?([4-8](?:\.\d)?)\s*(?:\+|or\s+(?:above|higher|greater|more))|\b([4-8](?:\.\d)?)\s*\+\s*(?:magnitude\s+)?earthquakes?\b|\b([4-8]\.\d)\s+or\s+(?:above|higher|greater)\s+earthquakes?\b)",
+        s,
+        re.I,
+    )
+    if not mm:
+        return None
+    mag = _sf(mm.group(1) or mm.group(2) or mm.group(3), 0.0)
+    if 4.5 <= mag <= 8.5 and re.search(r"\b(?:will\s+there\s+be|be\s+an?|at\s+least\s+one)\b", ql):
+        return mag, 1, None
+    return None
+
+
+def parse_noaa_tgftp_metar_txt(
+    raw_txt: str,
+    *,
+    expected_icao: str = "",
+    ref_ts: Optional[float] = None,
+) -> Optional[Dict[str, Any]]:
+    """
+    PCL-174 Direct-Origin NOAA TGFTP Raw `.TXT` METAR Parser (`D-006` & `D-001` strict):
+      - Parses two-line NOAA TGFTP station `.TXT` format (`YYYY/MM/DD HH:MM\\nKORD 141553Z ...`).
+      - Permanently blocks `KMIA` and `HKO` (`D-001`).
+      - Detects trailing/remark FMH-1 `$` sensor maintenance indicator (`has_maintenance_indicator = True`).
+      - Extracts exact `T`-group tenth-degree Celsius remarks (`TsnTTTsnTTT`, `1snTTT` 6h max, `2snTTT` 6h min)
+        when present (`sensor_cushion_c = 0.05`), and enforces conservative `±0.55°C` rounding interval
+        (`sensor_cushion_c = 0.55`) whenever `T`-group remarks are absent (`D-006`).
+    """
+    txt = str(raw_txt or "").strip()
+    if not txt:
+        return None
+    lines = [ln.strip() for ln in txt.splitlines() if ln.strip()]
+    if not lines:
+        return None
+
+    obs_ts = 0.0
+    ob_line = ""
+    m_hdr = re.match(r"^(\d{4})/(\d{2})/(\d{2})\s+(\d{2}):(\d{2})(?::(\d{2}))?$", lines[0])
+    if m_hdr and len(lines) >= 2:
+        try:
+            obs_ts = datetime(
+                int(m_hdr.group(1)),
+                int(m_hdr.group(2)),
+                int(m_hdr.group(3)),
+                int(m_hdr.group(4)),
+                int(m_hdr.group(5)),
+                int(m_hdr.group(6) or 0),
+                tzinfo=timezone.utc,
+            ).timestamp()
+        except ValueError:
+            obs_ts = 0.0
+        ob_line = " ".join(lines[1:])
+    else:
+        ob_line = " ".join(lines)
+
+    tokens = ob_line.split()
+    if not tokens:
+        return None
+    idx0 = 1 if tokens[0].upper() in ("METAR", "SPECI") and len(tokens) >= 2 else 0
+    icao = tokens[idx0].upper()
+    if len(icao) != 4 or not icao.isalnum() or icao in ("KMIA", "HKO"):
+        return None
+    if expected_icao and icao != str(expected_icao).strip().upper():
+        return None
+
+    if obs_ts <= 0.0 and ref_ts is not None and float(ref_ts) > 0.0:
+        m_z = re.search(r"\b(\d{2})(\d{2})(\d{2})Z\b", ob_line)
+        if m_z:
+            ref_dt = datetime.fromtimestamp(float(ref_ts), tz=timezone.utc)
+            day_z, hr_z, min_z = int(m_z.group(1)), int(m_z.group(2)), int(m_z.group(3))
+            try:
+                cand_dt = ref_dt.replace(day=day_z, hour=hr_z, minute=min_z, second=0, microsecond=0)
+                if (cand_dt.timestamp() - float(ref_ts)) > 12.0 * 3600.0:
+                    prev_m = 12 if cand_dt.month == 1 else (cand_dt.month - 1)
+                    prev_y = (cand_dt.year - 1) if cand_dt.month == 1 else cand_dt.year
+                    cand_dt = cand_dt.replace(year=prev_y, month=prev_m)
+                obs_ts = cand_dt.timestamp()
+            except ValueError:
+                obs_ts = 0.0
+
+    has_maint = bool("$" in ob_line)
+    ob_line_clean = re.sub(r"=+\s*$", "", ob_line).strip()
+    rmk_split = re.split(r"\bRMK\b", ob_line_clean, maxsplit=1)
+    body_part = rmk_split[0]
+    rmk_part = rmk_split[1] if len(rmk_split) > 1 else ""
+
+    body_temp_c: Optional[float] = None
+    m_body_t = re.search(r"(?:^|\s)(M?\d{2})/(?:M?\d{2}|//)(?=\s|$)", body_part)
+    if m_body_t:
+        t_tok = m_body_t.group(1)
+        t_val = (-1.0 if t_tok.startswith("M") else 1.0) * float(int(t_tok.lstrip("M")))
+        if -80.0 <= t_val <= 62.0:
+            body_temp_c = t_val
+
+    has_t_group = False
+    t_group_anomaly = False
+    t_group_c: Optional[float] = None
+    synoptic_6h_max_c: Optional[float] = None
+    synoptic_6h_min_c: Optional[float] = None
+    if rmk_part:
+        m_tg = re.search(r"(?:^|\s)T([01])(\d{3})(?:[01]\d{3})?(?=\s|$|\$)", rmk_part)
+        if m_tg:
+            tg_v = (-1.0 if m_tg.group(1) == "1" else 1.0) * (int(m_tg.group(2)) / 10.0)
+            if -80.0 <= tg_v <= 62.0:
+                if body_temp_c is not None and abs(tg_v - body_temp_c) > 0.65 + 1e-9:
+                    # D-006: Garbled T-group disagreeing with integer body METAR by > 0.65°C -> reject & taint!
+                    t_group_anomaly = True
+                    has_maint = True
+                else:
+                    has_t_group = True
+                    t_group_c = round(tg_v, 2)
+        if not t_group_anomaly:
+            m_6max = re.search(r"(?:^|\s)1([01])(\d{3})(?=\s|$|\$)", rmk_part)
+            if m_6max:
+                v6x = (-1.0 if m_6max.group(1) == "1" else 1.0) * (int(m_6max.group(2)) / 10.0)
+                if -80.0 <= v6x <= 62.0:
+                    synoptic_6h_max_c = round(v6x, 2)
+            m_6min = re.search(r"(?:^|\s)2([01])(\d{3})(?=\s|$|\$)", rmk_part)
+            if m_6min:
+                v6n = (-1.0 if m_6min.group(1) == "1" else 1.0) * (int(m_6min.group(2)) / 10.0)
+                if -80.0 <= v6n <= 62.0:
+                    synoptic_6h_min_c = round(v6n, 2)
+
+    obs_c = t_group_c if (has_t_group and t_group_c is not None) else body_temp_c
+    if obs_c is None and not has_maint:
+        return None
+    sensor_cushion_c = 0.05 if (has_t_group and not has_maint) else 0.55
+    eff_c = float(obs_c) if obs_c is not None else -999.0
+    return {
+        "icao": icao,
+        "obs_ts": obs_ts,
+        "raw_ob": ob_line,
+        "temp_c": round(eff_c, 2) if obs_c is not None else None,
+        "body_temp_c": body_temp_c,
+        "has_t_group": bool(has_t_group and not has_maint),
+        "t_group_anomaly": t_group_anomaly,
+        "t_group_c": t_group_c if not has_maint else None,
+        "synoptic_6h_max_c": synoptic_6h_max_c if not has_maint else None,
+        "synoptic_6h_min_c": synoptic_6h_min_c if not has_maint else None,
+        "sensor_cushion_c": sensor_cushion_c,
+        "verified_floor_c": round(eff_c - sensor_cushion_c, 4) if (obs_c is not None and not has_maint) else -999.0,
+        "has_maintenance_indicator": has_maint,
+        "has_maintenance_flag": has_maint,
+    }
+
+
 def evaluate_r0_28_usgs_exceeded_count_locks(
     quake_events: Sequence[Mapping[str, Any]],
-    usgs_quakes: Sequence[Tuple[float, float]],
+    usgs_quakes: Sequence[Any],
     books: Mapping[str, Any],
     *,
     now_ts: float,
@@ -3910,48 +4138,120 @@ def evaluate_r0_28_usgs_exceeded_count_locks(
     headroom_fn: Any = None,
 ) -> List[Dict[str, Any]]:
     """
-    `R0_28_USGS_REVIEWED_QUAKE_EXCEEDED_COUNT_LOCK` (`P0-03` & `P0-12` hardened):
-    Requires worldwide scope (zero regional tokens), explicit `startDate` (never `createdAt`),
-    `>= 2h` review maturity, and `+0.1` magnitude buffer (`mag >= M_thresh + 0.1`).
+    `R0_28_USGS_REVIEWED_QUAKE_EXCEEDED_COUNT_LOCK` (`P0-03`, `P0-12` & `PCL-174` hardened):
+      - Counts ONLY `"status" == "reviewed"` USGS FDSN events inside the market's exact UTC window
+        and magnitude threshold (`count_reviewed >= K -> YES = $1.00`, `count_reviewed > hi -> NO = $1.00`),
+        while retaining legacy `+0.10` mag / `2h` maturity fallback for untagged 2-tuples.
+      - Enforces worldwide scope (zero regional tokens) and explicit rulebook `startDate` or exact prose UTC window.
     """
     if not quake_events or not usgs_quakes or not callable(parse_quake_fn):
         return []
+
+    parsed_quakes: List[Tuple[float, float, bool]] = []
+    for item in usgs_quakes:
+        if isinstance(item, Mapping):
+            props = item.get("properties") if isinstance(item.get("properties"), Mapping) else item
+            st = str(props.get("status") or "").strip().lower()
+            if st != "reviewed":
+                continue
+            raw_t = _sf(props.get("time_ts", props.get("ts")), -1.0)
+            if raw_t > 0.0:
+                q_ts = raw_t
+            else:
+                t_val = _sf(props.get("time"), -1.0)
+                if t_val > 1e11:
+                    q_ts = t_val / 1000.0
+                elif t_val > 0.0:
+                    q_ts = t_val
+                else:
+                    q_ts = parse_iso_ts_r0(props.get("time"))
+            q_mag = _sf(props.get("mag", props.get("magnitude")), -1.0)
+            if q_ts > 0.0 and q_mag >= 4.5:
+                parsed_quakes.append((q_ts, q_mag, True))
+        elif isinstance(item, (tuple, list)) and len(item) >= 3:
+            st = str(item[2] or "").strip().lower()
+            if st != "reviewed":
+                continue
+            t_val = _sf(item[0], 0.0)
+            q_ts = (t_val / 1000.0) if t_val > 1e11 else t_val
+            q_mag = _sf(item[1], -1.0)
+            if q_ts > 0.0 and q_mag >= 4.5:
+                parsed_quakes.append((q_ts, q_mag, True))
+        elif isinstance(item, (tuple, list)) and len(item) == 2:
+            q_ts = _sf(item[0], 0.0)
+            q_mag = _sf(item[1], -1.0)
+            if q_ts > 0.0 and q_mag >= 4.5:
+                parsed_quakes.append((q_ts, q_mag, False))
+
+    if not parsed_quakes:
+        return []
+
     out: List[Dict[str, Any]] = []
     for ev in quake_events:
         eid = str(ev.get("id") or "")
         etitle = str(ev.get("title") or "")
         etl = etitle.lower()
-        if ("worldwide" not in etl and "globally" not in etl) or _REGIONAL_QUAKE_BAD_RE.search(etitle):
+        if _REGIONAL_QUAKE_BAD_RE.search(etitle):
             continue
+        ev_res_src = str(ev.get("resolutionSource") or "").lower()
+        ev_has_global_word = ("worldwide" in etl or "globally" in etl or "global" in etl or "usgs.gov" in ev_res_src)
         ev_start = parse_iso_ts_r0(ev.get("startDate"))
         ev_end = parse_iso_ts_r0(ev.get("endDate"))
-        if ev_end <= 0.0:
-            continue
         for m in (ev.get("markets") or []):
             if not isinstance(m, Mapping) or not is_clean_r0_market(m):
                 continue
             q_m = str(m.get("question") or "")
             if _REGIONAL_QUAKE_BAD_RE.search(q_m):
                 continue
-            pq = parse_quake_fn(f"{etitle} {q_m}")
+            m_res_src = str(m.get("resolutionSource") or "").lower()
+            m_desc_l = str(m.get("description") or "").lower()
+            if _REGIONAL_QUAKE_BAD_RE.search(m_desc_l):
+                continue
+            is_global_scope = (
+                ev_has_global_word
+                or "worldwide" in q_m.lower()
+                or "globally" in q_m.lower()
+                or "usgs.gov" in m_res_src
+                or "usgs.gov" in m_desc_l
+                or str(m.get("_official_source_tag") or "") == "usgs_fdsn"
+            )
+            if not is_global_scope:
+                continue
+            combined_q = f"{etitle} {str(m.get('groupItemTitle') or '')} {q_m}".strip()
+            pq = parse_quake_fn(combined_q) or parse_quake_fn(f"{etitle} {q_m}") or _parse_binary_single_quake_threshold(combined_q)
             if pq is None:
                 continue
             mag_thr, lo_i, hi_i = pq
-            if float(mag_thr) < 5.0 - 1e-6:
+            if float(mag_thr) < 4.5 - 1e-6:
                 continue
             m_end = parse_iso_ts_r0(m.get("endDate")) or ev_end
+            if m_end <= 0.0:
+                continue
             m_start_explicit = parse_iso_ts_r0(m.get("startDate")) or ev_start
-            # P0-03: Require explicit rulebook `startDate` (never CMS `createdAt`)!
-            if m_start_explicit <= 0.0 or m_end <= m_start_explicit:
+            txt_start_ts = _extract_quake_text_utc_start_ts(f"{etitle} {q_m}", m_end, float(now_ts))
+            if m_start_explicit > 0.0 and txt_start_ts > 0.0 and max(m_start_explicit, txt_start_ts) < m_end:
+                win_start_ts = max(m_start_explicit, txt_start_ts)
+            elif m_start_explicit > 0.0:
+                win_start_ts = m_start_explicit
+            elif txt_start_ts > 0.0:
+                win_start_ts = txt_start_ts
+            else:
                 continue
-            m_start = max(m_start_explicit, now_ts - 14.0 * 86400.0)
-            cutoff_ts = min(now_ts - 7200.0, m_end - 600.0)
-            if cutoff_ts <= m_start + 600.0:
+            if m_end <= win_start_ts:
                 continue
-            strict_cnt = sum(
-                1 for q_ts, q_mag in usgs_quakes
-                if (m_start + 600.0) <= float(q_ts) <= cutoff_ts and float(q_mag) >= float(mag_thr) + 0.10 - 1e-9
-            )
+
+            strict_cnt = 0
+            upper_reviewed_ts = min(float(now_ts), m_end)
+            legacy_start = max(win_start_ts, float(now_ts) - 14.0 * 86400.0) + 600.0
+            legacy_cut = min(float(now_ts) - 7200.0, m_end - 600.0)
+            for q_ts, q_mag, is_rev in parsed_quakes:
+                if is_rev:
+                    if win_start_ts <= q_ts <= upper_reviewed_ts and q_mag >= float(mag_thr) - 1e-9:
+                        strict_cnt += 1
+                else:
+                    if legacy_cut > legacy_start and legacy_start <= q_ts <= legacy_cut and q_mag >= float(mag_thr) + 0.10 - 1e-9:
+                        strict_cnt += 1
+
             side = ""
             if hi_i is not None and strict_cnt > int(hi_i):
                 side = "NO"
@@ -3963,7 +4263,7 @@ def evaluate_r0_28_usgs_exceeded_count_locks(
             tok = yt if side == "YES" else nt
             if not tok or tok not in books:
                 continue
-            fkey = f"R0_USGS_LCK:{eid}"
+            fkey = f"R0_USGS_LCK:{eid or m.get('id')}"
             hr = headroom_fn(fkey) if callable(headroom_fn) else None
             cand = evaluate_r0_deterministic_single_leg_lock(
                 track_id="R0_28_USGS_REVIEWED_QUAKE_EXCEEDED_COUNT_LOCK",
@@ -3992,10 +4292,10 @@ def evaluate_r0_29_xtracker_exceeded_count_locks(
     headroom_fn: Any = None,
 ) -> List[Dict[str, Any]]:
     """
-    `R0_29_XTRACKER_EXCEEDED_POST_COUNT_FLOOR_LOCK` (`P0-13` hardened):
-    Strips calendar date spans (`"December 4-11"`) BEFORE calling `parse_count_bounds_fn`
-    (preferring `groupItemTitle`), enforces explicit non-empty handle equality, and requires
-    `"xtracker"` in `resolutionSource`.
+    `R0_29_XTRACKER_EXCEEDED_POST_COUNT_FLOOR_LOCK` (`P0-13` & `PCL-174` hardened):
+      - Matches active Polymarket Elon/social post-count events to exact monotonic XTracker windows.
+      - Uses exact `verified_count` (`verified_count >= K -> NO = $1.00` on `< K` and `YES = $1.00` on `>= K`)
+        when present, falling back to conservative deletion-buffered `current_count` on open unverified windows.
     """
     if not events or not xtracker_windows or not callable(match_xtracker_fn) or not callable(parse_count_bounds_fn):
         return []
@@ -4013,22 +4313,53 @@ def evaluate_r0_29_xtracker_exceeded_count_locks(
         xw_subj = _xtracker_explicit_subject(f"{xw.get('handle') or ''} {xw.get('title') or ''}")
         if xw_subj != ev_subj:
             continue
-        c_obs = int(_sf(xw.get("current_count", xw.get("count")), -1))
-        if c_obs < 4:
-            continue
-        del_buf = max(3, int(math.ceil(0.03 * c_obs)))
-        c_safe = c_obs - del_buf
+        ver_raw = xw.get("verified_count", xw.get("verified_floor_count"))
+        if ver_raw is not None and not isinstance(ver_raw, bool):
+            c_obs = int(_sf(ver_raw, -1))
+            if c_obs < 1:
+                continue
+            c_safe = c_obs
+        else:
+            c_obs = int(_sf(xw.get("current_count", xw.get("count")), -1))
+            if c_obs < 4:
+                continue
+            xw_end = _sf(xw.get("end_ts"), parse_iso_ts_r0(xw.get("endDate")))
+            if 0.0 < xw_end <= float(now_ts):
+                c_safe = c_obs
+            else:
+                del_buf = max(3, int(math.ceil(0.03 * c_obs)))
+                c_safe = c_obs - del_buf
+        ev_res_l = str(ev.get("resolutionSource") or "").lower()
+        ev_desc_l = str(ev.get("description") or "").lower()
         fkey = f"R0_XTRK:{eid}"
         hr = headroom_fn(fkey) if callable(headroom_fn) else None
         for m in (ev.get("markets") or []):
             if not isinstance(m, Mapping) or not is_clean_r0_market(m):
                 continue
-            if "xtracker" not in str(m.get("resolutionSource") or "").lower():
+            m_res_l = str(m.get("resolutionSource") or "").strip().lower()
+            m_desc_l = str(m.get("description") or "").lower()
+            if m_res_l and _NON_SOCIAL_RES_SRC_RE.search(m_res_l):
+                continue
+            has_xtracker_tag = (
+                "xtracker" in m_res_l
+                or "xtracker" in ev_res_l
+                or "xtracker" in m_desc_l
+                or "xtracker" in ev_desc_l
+                or str(m.get("_official_source_tag") or "") == "xtracker"
+                or not m_res_l
+                or "x.com" in m_res_l
+                or "twitter.com" in m_res_l
+                or "truthsocial.com" in m_res_l
+            )
+            if not has_xtracker_tag:
                 continue
             gt_raw = str(m.get("groupItemTitle") or "").strip()
             raw_lbl = gt_raw if gt_raw else str(m.get("question") or "")
             cleaned_lbl = re.sub(r"\b20\d{2}\b", " ", _XTRACKER_DATE_STRIP_RE.sub(" ", raw_lbl))
             b_rng = parse_count_bounds_fn(cleaned_lbl)
+            if b_rng is None and gt_raw:
+                q_cleaned = re.sub(r"\b20\d{2}\b", " ", _XTRACKER_DATE_STRIP_RE.sub(" ", str(m.get("question") or "")))
+                b_rng = parse_count_bounds_fn(q_cleaned)
             if b_rng is None:
                 continue
             lo_i, hi_i = b_rng
@@ -4071,13 +4402,12 @@ def evaluate_r0_30_metar_strict_exceeded_locks(
     headroom_fn: Any = None,
 ) -> List[Dict[str, Any]]:
     """
-    `R0_30_METAR_STRICT_ROUNDING_PROOF_EXCEEDED_LOCK`:
-    Pure-R0 physical monotonicity lock (`T_max >= T_obs_max` at ANY local hour — zero cooling model!).
-    Enforces:
-      - `D-001`: `KMIA` & `Miami` hard-blocked; `HKO` non-METAR blocked.
-      - `D-006`: Rejects `has_maintenance_flag == True` (`$` sensor indicator), requires `obs_count >= 2`,
-        and enforces `+1.25°C` (`+2.25°F`) full sensor + C/F integer conversion safety margin!
-      - Official Gamma `resolutionSource` `aviationweather.gov/api/data/metar?ids=XXXX` verified!
+    `R0_30_METAR_STRICT_ROUNDING_PROOF_EXCEEDED_LOCK` (`D-001`, `D-006` & `PCL-174` hardened):
+      - Pure-R0 physical monotonicity lock (`T_max >= T_obs_max` at ANY local hour — zero cooling model!).
+      - `D-001`: `KMIA` (`6707502`/`6707503`), `Miami`, `HKO`, and `umaResolutionStatus == "disputed"` hard-blocked.
+      - `D-006`: Vetoes any observation/day with FMH-1 `$` maintenance indicator (`has_maintenance_flag` /
+        `has_maintenance_indicator` / `$` in `raw_ob`), uses exact tenth-degree `T`-group remarks (`0.05°C` cushion)
+        when verified, and enforces mandatory `±0.55°C` rounding cushion whenever `T`-group is absent.
     """
     if not weather_markets or not metar_obs or not callable(parse_temp_tails_c_fn):
         return []
@@ -4097,11 +4427,13 @@ def evaluate_r0_30_metar_strict_exceeded_locks(
         res_src = str(m.get("resolutionSource") or "").strip()
         if "hko.gov.hk" in res_src.lower() or "hong kong" in ql:
             continue
-        m_icao = re.search(r"aviationweather\.gov/api/data/metar\?ids=([A-Z0-9]{4})\b", res_src, re.I)
-        if not m_icao:
-            continue
-        st_code = m_icao.group(1).upper()
-        if st_code in ("KMIA", "HKO") or st_code not in stations_map:
+        m_icao = re.search(
+            r"(?:aviationweather\.gov/api/data/metar\?ids=|tgftp\.nws\.noaa\.gov/data/observations/metar/stations/)([A-Z0-9]{4})\b",
+            res_src,
+            re.I,
+        )
+        st_code = m_icao.group(1).upper() if m_icao else str(m.get("_metar_icao") or "").strip().upper()
+        if not st_code or st_code in ("KMIA", "HKO") or st_code not in stations_map:
             continue
         d_ymd = extract_date_fn(q, str(m.get("endDate") or ""), ref_ts=now_ts) if callable(extract_date_fn) else ""
         if not d_ymd:
@@ -4109,33 +4441,57 @@ def evaluate_r0_30_metar_strict_exceeded_locks(
         obs_day = (metar_obs.get(st_code) or {}).get(d_ymd)
         if not isinstance(obs_day, Mapping):
             continue
-        # P0-14 / D-006: Fail closed if maintenance indicator key is missing OR True on either schema key, or `$` in rawOb!
+        # P0-14 / D-006: Fail closed if maintenance indicator key is missing OR True on either schema key, or `$` in raw_ob!
         if "has_maintenance_flag" not in obs_day and "has_maintenance_indicator" not in obs_day:
             continue
         if bool(obs_day.get("has_maintenance_flag", False)) or bool(obs_day.get("has_maintenance_indicator", False)):
             continue
-        if "$" in str(obs_day.get("raw_ob") or ""):
+        raw_ob_s = str(obs_day.get("raw_ob") or obs_day.get("rawOb") or "")
+        if "$" in raw_ob_s:
             continue
-        if int(_sf(obs_day.get("obs_count"), 0)) < 2:
+        has_t_grp = bool(obs_day.get("has_t_group", False))
+        is_tgftp = str(obs_day.get("source") or "").strip().lower() in ("tgftp", "tgftp_merged")
+        obs_cnt = int(_sf(obs_day.get("obs_count"), 1 if is_tgftp else 0))
+        if (not is_tgftp and not has_t_grp and obs_cnt < 2) or obs_cnt < 1:
             continue
         loc_h = _sf(obs_day.get("local_hour"), -1.0)
-        if not (1.0 <= loc_h <= 24.0):
+        min_loc_h = 0.25 if (is_tgftp or has_t_grp) else 1.0
+        if not (min_loc_h <= loc_h <= 24.0):
             continue
-        obs_max_c = _sf(obs_day.get("max_c"), -999.0)
-        # Require >= 2 corroborated interior observations (`second_max_c` or `latest_c`) clearing threshold + 1.25°C!
-        corroborated_c = _sf(obs_day.get("second_max_c"), _sf(obs_day.get("latest_c"), -999.0))
-        eff_locked_c = min(obs_max_c, corroborated_c)
-        if eff_locked_c <= -90.0:
+        obs_max_c = _sf(obs_day.get("max_c"), _sf(obs_day.get("temp_c"), -999.0))
+        tg_floor_c = -999.0
+        tg_raw_c = -999.0
+        if has_t_grp and obs_day.get("t_group_max_c", obs_day.get("t_group_c")) is not None:
+            tg_raw_c = _sf(obs_day.get("t_group_max_c", obs_day.get("t_group_c")), -999.0)
+            if tg_raw_c > -90.0:
+                tg_floor_c = tg_raw_c - 0.05
+        body_floor_c = -999.0
+        body_raw_c = -999.0
+        if obs_cnt >= 2 and _sf(obs_day.get("second_max_c"), -999.0) > -90.0:
+            body_raw_c = min(obs_max_c, _sf(obs_day.get("second_max_c"), -999.0))
+        elif not is_tgftp and obs_cnt >= 2:
+            corroborated_c = _sf(obs_day.get("second_max_c"), _sf(obs_day.get("latest_c"), -999.0))
+            body_raw_c = min(obs_max_c, corroborated_c)
+        elif is_tgftp and not has_t_grp:
+            body_raw_c = obs_max_c
+        if body_raw_c > -90.0:
+            body_floor_c = body_raw_c - 0.55  # D-006 mandatory ±0.55°C unverified cushion on integer body peaks
+        verified_floor_c = max(tg_floor_c, body_floor_c)
+        if verified_floor_c <= -90.0:
             continue
+        used_tg = bool(tg_floor_c >= body_floor_c and tg_floor_c > -90.0)
+        sensor_cushion_c = 0.05 if used_tg else 0.55
+        eff_raw_c = tg_raw_c if used_tg else body_raw_c
         pt = parse_temp_tails_c_fn(q)
         if pt is None:
             continue
         lo_c, hi_c, _is_lt, is_ut = pt
+        is_f_q = bool(re.search(r"°\s*f\b|\b-?\d{1,3}\s*f\b", ql)) and ("°c" not in ql)
+        half_bin_plus_safety_c = 0.38 if is_f_q else 0.70
         side = ""
-        # Full +1.25°C (+2.25°F) rounding-proof physical lock margin across >= 2 observations
-        if is_ut and eff_locked_c >= float(lo_c) + 1.25:
+        if is_ut and verified_floor_c >= float(lo_c) + half_bin_plus_safety_c - 1e-9:
             side = "YES"
-        elif (not is_ut) and eff_locked_c >= float(hi_c) + 1.25:
+        elif (not is_ut) and verified_floor_c >= float(hi_c) + half_bin_plus_safety_c - 1e-9:
             side = "NO"
         if not side:
             continue
@@ -4154,7 +4510,13 @@ def evaluate_r0_30_metar_strict_exceeded_locks(
             side=side, token_id=tok, book=books[tok], category="weather",
             now_ts=now_ts, nav_usd=nav_usd, factor_headroom_usd=hr,
             max_taker_eff_px=0.995, max_maker_px=0.995, min_edge_bps=50.0,
-            extra_fields={"station": st_code, "obs_max_c": round(obs_max_c, 2)},
+            extra_fields={
+                "station": st_code,
+                "obs_max_c": round(max(obs_max_c, eff_raw_c), 2),
+                "has_t_group": has_t_grp,
+                "sensor_cushion_c": sensor_cushion_c,
+                "verified_floor_c": round(verified_floor_c, 3),
+            },
         )
         if cand:
             out.append(cand)
@@ -7241,12 +7603,220 @@ def evaluate_r0_44_hedged_lp_reward_complete_set_shield(
         rw_obj = rewards_by_mid.get(mid_s) or rewards_by_mid.get(cid_s) or rewards_by_mid.get(cid_s.lower())
         if not isinstance(rw_obj, Mapping):
             return None
-        p_u = _sf(rw_obj.get("daily_pool_usd") or rw_obj.get("rewards_daily_rate"), 0.0)
-        m_s = _sf(rw_obj.get("rewards_min_size"), 0.0)
-        sp_c = _sf(rw_obj.get("rewards_max_spread_cents"), _sf(rw_obj.get("rewards_max_spread"), 0.0) * 100.0)
+        p_u = _sf(
+            rw_obj.get("daily_pool_usd")
+            or rw_obj.get("rewards_daily_rate")
+            or rw_obj.get("rewardsDailyRate")
+            or rw_obj.get("rate_per_day"),
+            0.0,
+        )
+        m_s = _sf(rw_obj.get("rewards_min_size") or rw_obj.get("rewardsMinSize") or rw_obj.get("min_size"), 0.0)
+        raw_sp = _sf(rw_obj.get("rewards_max_spread") or rw_obj.get("rewardsMaxSpread"), 0.0)
+        sp_c = _sf(rw_obj.get("rewards_max_spread_cents"), (raw_sp * 100.0) if (0.0 < raw_sp <= 0.50) else raw_sp)
         if p_u < 20.0 - 1e-9 or not (0.0 < m_s <= 50.0) or sp_c < 1.5 - 1e-9:
             return None
         return p_u, m_s, sp_c
+
+    def _lookup_post_clinch_rw(mid_s: str, cid_s: str, m_obj: Mapping[str, Any]) -> Optional[Tuple[float, float, float]]:
+        rw_obj = rewards_by_mid.get(mid_s) or rewards_by_mid.get(cid_s) or rewards_by_mid.get(cid_s.lower())
+        if not isinstance(rw_obj, Mapping):
+            return None
+        p_u = _sf(
+            rw_obj.get("daily_pool_usd")
+            or rw_obj.get("rewards_daily_rate")
+            or rw_obj.get("rewardsDailyRate")
+            or rw_obj.get("rate_per_day"),
+            0.0,
+        )
+        m_s = _sf(
+            rw_obj.get("rewards_min_size")
+            or rw_obj.get("rewardsMinSize")
+            or rw_obj.get("min_size")
+            or m_obj.get("rewardsMinSize"),
+            0.0,
+        )
+        raw_sp = _sf(
+            rw_obj.get("rewards_max_spread")
+            or rw_obj.get("rewardsMaxSpread")
+            or m_obj.get("rewardsMaxSpread"),
+            0.0,
+        )
+        sp_c = _sf(rw_obj.get("rewards_max_spread_cents"), (raw_sp * 100.0) if (0.0 < raw_sp <= 0.50) else raw_sp)
+        if p_u <= 0.0 or m_s <= 0.0 or sp_c <= 0.0:
+            return None
+        return p_u, m_s, sp_c
+
+    # ------------------------------------------------------------------
+    # Mode D (PCL-174): Post-Clinch / UMA-Proposed Zero-Risk Reward Farming (`POST_CLINCH_REWARD_SHIELD`)
+    # ------------------------------------------------------------------
+    post_clinch_cands: List[Dict[str, Any]] = []
+    if not watchlist_near_arb_scan:
+        seen_pc_mids: Set[str] = set()
+        pc_rem_by_eid: Dict[str, float] = {}
+        evt_cap_pc_usd = round(0.15 * float(nav_usd), 6)
+        for m in markets:
+            if not isinstance(m, Mapping) or not is_clean_r0_market(m, block_weather_kmia=True, reject_placeholders=True):
+                continue
+            uma_pc = str(m.get("umaResolutionStatus") or m.get("uma_status") or "").strip().lower()
+            if uma_pc != "proposed":
+                continue
+            mid_pc = str(m.get("id") or m.get("market_id") or "").strip()
+            cid_pc = str(m.get("conditionId") or m.get("condition_id") or "").strip()
+            if not mid_pc or mid_pc in FROZEN_KMIA_MARKET_IDS or not cid_pc or mid_pc in seen_pc_mids:
+                continue
+            rw_pc = _lookup_post_clinch_rw(mid_pc, cid_pc, m)
+            if rw_pc is None:
+                continue
+            yt_pc, nt_pc = extract_verified_yes_no_tokens(m, extract_tokens_fn)
+            if not yt_pc or not nt_pc or yt_pc == nt_pc:
+                continue
+            seen_pc_mids.add(mid_pc)
+            pool_pc, min_sz_pc, max_sp_c_pc = rw_pc
+            max_sp_pc = max_sp_c_pc / 100.0
+            yb_pc = coerce_r0_l2_book_view(books.get(yt_pc), yt_pc)
+            nb_pc = coerce_r0_l2_book_view(books.get(nt_pc), nt_pc)
+
+            outs_pc = [x.lower() for x in _parse_json_str_list(m.get("outcomes"))]
+            pxs_pc = _parse_json_str_list(m.get("outcomePrices"))
+            p_yes_gamma: Optional[float] = None
+            p_no_gamma: Optional[float] = None
+            if len(pxs_pc) >= 2:
+                if outs_pc == ["no", "yes"]:
+                    p_no_gamma, p_yes_gamma = _sf(pxs_pc[0], -1.0), _sf(pxs_pc[1], -1.0)
+                else:
+                    p_yes_gamma, p_no_gamma = _sf(pxs_pc[0], -1.0), _sf(pxs_pc[1], -1.0)
+
+            win_side = ""
+            win_tok = ""
+            win_bk: Any = None
+            for s_lbl, s_tok, s_bk, o_bk, p_gam in (
+                ("YES", yt_pc, yb_pc, nb_pc, p_yes_gamma),
+                ("NO", nt_pc, nb_pc, yb_pc, p_no_gamma),
+            ):
+                if s_bk is None or not getattr(s_bk, "bids", None) or not getattr(s_bk, "asks", None):
+                    continue
+                bb_s = float(s_bk.best_bid)
+                ba_s = float(s_bk.best_ask)
+                if not (0.985 - 1e-9 <= bb_s <= 0.998 + 1e-9) or bb_s >= ba_s or ba_s > 0.9999:
+                    continue
+                if o_bk is None or (not getattr(o_bk, "bids", None) and not getattr(o_bk, "asks", None)):
+                    continue
+                if getattr(o_bk, "bids", None) and float(o_bk.best_bid) > 0.03:
+                    continue
+                if getattr(o_bk, "asks", None) and float(o_bk.best_ask) > 0.05:
+                    continue
+                if p_gam is not None and 0.0 <= p_gam < 0.90:
+                    continue
+                win_side, win_tok, win_bk = s_lbl, s_tok, s_bk
+                break
+            if not win_side or win_bk is None:
+                continue
+
+            bb_w = float(win_bk.best_bid)
+            ba_w = float(win_bk.best_ask)
+            mid_w = 0.5 * (bb_w + ba_w)
+            exp_tk_pc = m.get("orderPriceMinTickSize") or m.get("minimum_tick_size")
+            tk_pc = canonical_tick_size(bb_w, exp_tk_pc)
+            tk_step_pc = 0.001 if (exp_tk_pc is None and bb_w >= 0.959) else tk_pc
+            tk_ask_pc = canonical_tick_size(min(0.999, ba_w), exp_tk_pc)
+            raw_lim_pc = min(0.998, ba_w - tk_ask_pc, bb_w + tk_step_pc if (ba_w - bb_w) >= (2.0 * tk_step_pc - 1e-9) else bb_w)
+            lim_pc, _ = snap_price_to_tick(raw_lim_pc, "BUY", exp_tk_pc)
+            if lim_pc < 0.985 - 1e-9 or lim_pc > 0.998 + 1e-9 or lim_pc < bb_w - 1e-9 or lim_pc >= ba_w - 1e-9:
+                lim_pc, _ = snap_price_to_tick(bb_w, "BUY", exp_tk_pc)
+            if not (0.985 - 1e-9 <= lim_pc <= 0.998 + 1e-9) or lim_pc < bb_w - 1e-9 or lim_pc >= ba_w - 1e-9:
+                continue
+            if abs(mid_w - lim_pc) > max_sp_pc + 1e-9:
+                continue
+
+            eff_eid_pc = str(m.get("_event_id") or m.get("eventId") or "").strip() or mid_pc
+            fkey_pc = f"R0_RWPC:{eff_eid_pc}"
+            if eff_eid_pc not in pc_rem_by_eid:
+                hr_pc = headroom_fn(fkey_pc) if callable(headroom_fn) else None
+                pc_rem_by_eid[eff_eid_pc] = (
+                    min(evt_cap_pc_usd, max(0.0, float(hr_pc))) if hr_pc is not None else evt_cap_pc_usd
+                )
+            budget_pc = pc_rem_by_eid[eff_eid_pc]
+            q_min_pc = max(
+                MIN_ORDER_SHARES,
+                float(min_sz_pc),
+                math.ceil((MIN_LEG_NOTIONAL_USD / max(0.01, lim_pc)) * 100.0) / 100.0,
+            )
+            q_max_pc = math.floor((budget_pc / lim_pc) * 100.0) / 100.0
+            if q_max_pc < q_min_pc - 1e-9:
+                continue
+            q_pc = round(q_max_pc, 2)
+            not_pc = round(q_pc * lim_pc, 4)
+            if not_pc < MIN_LEG_NOTIONAL_USD - 1e-9 or not_pc > budget_pc + 1e-6:
+                continue
+            pc_rem_by_eid[eff_eid_pc] = max(0.0, budget_pc - not_pc)
+
+            end_ts_pc = parse_iso_ts_r0(m.get("endDate"))
+            tte_pc = max(0.02, (end_ts_pc - float(now_ts)) / 86400.0) if end_ts_pc > float(now_ts) else 0.08
+            has_v24_pc, v24_pc = _extract_leg_vol24_info(m)
+            carry_ps = round(1.0 - lim_pc, 5)
+            inband_bid_sh = sum(
+                float(bsz)
+                for bpx, bsz in (win_bk.bids or ())
+                if abs(mid_w - float(bpx)) <= max_sp_pc + 1e-9 and float(bsz) > 0.0
+            )
+            s_fac = max(0.05, ((max_sp_pc - abs(mid_w - lim_pc)) / max(1e-4, max_sp_pc)) ** 2)
+            est_rw_usd = round(pool_pc * (q_pc * s_fac) / max(q_pc, inband_bid_sh + q_pc), 4)
+            est_rw_bps = round((est_rw_usd / max(1.0, not_pc)) * 10000.0, 2)
+
+            post_clinch_cands.append({
+                "track": "R0_44_HEDGED_LP_REWARD_COMPLETE_SET_SHIELD",
+                "track_id": "R0_44_HEDGED_LP_REWARD_COMPLETE_SET_SHIELD",
+                "sub_engine": "POST_CLINCH_REWARD_SHIELD",
+                "is_r0": True,
+                "r0_structure": "DETERMINISTIC_SINGLE_LEG_CLINCH",
+                "deterministic_clinch_verified": True,
+                "post_clinch_reward_shield": True,
+                "c1_instant_merge_eligible": False,
+                "negrisk_instant_convert_eligible": False,
+                "execution_mode": "POST_ONLY_MAKER",
+                "r0_execution_mode": "POST_ONLY_MAKER",
+                "uma_status": "proposed",
+                "daily_pool_usd": round(pool_pc, 4),
+                "rewards_daily_rate": round(pool_pc, 4),
+                "rewards_min_size": round(min_sz_pc, 2),
+                "rewards_max_spread_cents": round(max_sp_c_pc, 2),
+                "market_id": mid_pc,
+                "condition_id": cid_pc,
+                "event_id": eff_eid_pc,
+                "cluster_id": f"{fkey_pc}:{mid_pc}",
+                "factor_key": fkey_pc,
+                "question": str(m.get("question") or "")[:130],
+                "side": win_side,
+                "token_id": win_tok,
+                "neg_risk": bool(m.get("negRisk", False)),
+                "order_version": infer_r0_order_version(m),
+                "min_guaranteed_payout_per_share": 1.0,
+                "p_model": 1.0,
+                "p_yes_fair": 1.0 if win_side == "YES" else 0.0,
+                "fee_type": "zero_fee_maker",
+                "fee_rate": 0.0,
+                "limit_px": lim_pc,
+                "box_eff_px": lim_pc,
+                "entry_px": lim_pc,
+                "entry_px_15x": lim_pc,
+                "redemption_carry_per_share": carry_ps,
+                "est_daily_reward_usd": est_rw_usd,
+                "est_daily_reward_yield_bps": est_rw_bps,
+                "d007_event_cap_pct": 0.15,
+                "shares": q_pc,
+                "notional_usd": not_pc,
+                "edge_bps": round(carry_ps * 10000.0, 1),
+                "edge_15x_bps": round(carry_ps * 10000.0, 1),
+                "quote_ttl_sec": 600.0,
+                "cancel_on_mid_drop": 0.015,
+                "tte_days": round(tte_pc, 3),
+                "end_ts": round(end_ts_pc, 3),
+                "obi": round(float(win_bk.top_k_obi()), 3),
+                "volume24hr": round(float(v24_pc), 2),
+                "has_explicit_vol24": bool(has_v24_pc),
+                "spread": round(float(win_bk.spread), 5),
+                "anchor_spread": round(float(win_bk.spread), 5),
+            })
 
     clean_recs: List[Dict[str, Any]] = []
     seen_mids: Set[str] = set()
@@ -7323,7 +7893,7 @@ def evaluate_r0_44_hedged_lp_reward_complete_set_shield(
             "rw": _lookup_rw(mid, cid),
         })
 
-    if not any(r["rw"] is not None and r["has_books"] for r in clean_recs):
+    if not any(r["rw"] is not None and r["has_books"] for r in clean_recs) and not post_clinch_cands:
         return []
 
     def _eval_rw_maker_hedge_pair(
@@ -7626,7 +8196,7 @@ def evaluate_r0_44_hedged_lp_reward_complete_set_shield(
                 best_c = c_21
         return best_c
 
-    candidates: List[Dict[str, Any]] = []
+    candidates: List[Dict[str, Any]] = list(post_clinch_cands)
 
     # ------------------------------------------------------------------
     # Mode A: Cross-Condition Verified NegRisk 2-NO Instant-Convert LP Reward Shield (35% NAV)
@@ -8143,7 +8713,8 @@ def build_r0_live_bridge_signal_from_cand(
     _max_spread = (0.06 if (is_r0_44 and not bool(cand.get("c1_instant_merge_eligible"))) else 0.04)
 
     if is_promoted_r0:
-        if not (is_r0_44 and _sf(cand.get("daily_pool_usd"), 0.0) >= 20.0 - 1e-9):
+        _is_pc_rw44 = bool(is_r0_44 and str(cand.get("sub_engine") or "") == "POST_CLINCH_REWARD_SHIELD" and _sf(cand.get("daily_pool_usd"), 0.0) > 0.0)
+        if not ((is_r0_44 and _sf(cand.get("daily_pool_usd"), 0.0) >= 20.0 - 1e-9) or _is_pc_rw44):
             if vol24 < 250.0 - 1e-9:
                 return None
         if spread > _max_spread + 1e-9:
@@ -8157,6 +8728,11 @@ def build_r0_live_bridge_signal_from_cand(
             if shares <= 0.0 or eff_cost > _max_eff_cost + 1e-9:
                 return None
             if leg2_depth >= 0.0 and leg2_depth < _min_leg2_mult * shares - 1e-6:
+                return None
+        elif _is_pc_rw44:
+            if shares <= 0.0 or not (0.985 - 1e-9 <= eff_cost <= 0.998 + 1e-9):
+                return None
+            if str(cand.get("uma_status") or "").strip().lower() != "proposed":
                 return None
 
     r0_exec_mode = str(cand.get("r0_execution_mode") or eff_exec_mode).upper()
@@ -8234,11 +8810,19 @@ def build_r0_live_bridge_signal_from_cand(
             sig_payload["negrisk_clean_outcome_count"] = int(_sf(cand.get("negrisk_clean_outcome_count"), 3))
         if isinstance(cand.get("free_tail_yes_tokens"), list) and cand.get("free_tail_yes_tokens"):
             sig_payload["free_tail_yes_tokens"] = [dict(ft) for ft in cand["free_tail_yes_tokens"] if isinstance(ft, Mapping)]
+    elif "negrisk_instant_convert_eligible" in cand and cand.get("negrisk_instant_convert_eligible") is False:
+        sig_payload["negrisk_instant_convert_eligible"] = False
     if bool(cand.get("c1_instant_merge_eligible")):
         sig_payload["c1_instant_merge_eligible"] = True
-    for _rw_k in ("rewards_min_size", "daily_pool_usd", "rewards_max_spread_cents"):
+    elif "c1_instant_merge_eligible" in cand and cand.get("c1_instant_merge_eligible") is False:
+        sig_payload["c1_instant_merge_eligible"] = False
+    if bool(cand.get("deterministic_clinch_verified")):
+        sig_payload["deterministic_clinch_verified"] = True
+    if bool(cand.get("post_clinch_reward_shield")):
+        sig_payload["post_clinch_reward_shield"] = True
+    for _rw_k in ("rewards_min_size", "daily_pool_usd", "rewards_daily_rate", "rewards_max_spread_cents", "redemption_carry_per_share"):
         if cand.get(_rw_k) is not None:
-            sig_payload[_rw_k] = round(_sf(cand.get(_rw_k), 0.0), 4)
+            sig_payload[_rw_k] = round(_sf(cand.get(_rw_k), 0.0), 5)
     for _ok in ("asset", "gpu_code", "league", "station"):
         if cand.get(_ok):
             sig_payload[_ok] = str(cand[_ok]).strip().upper()

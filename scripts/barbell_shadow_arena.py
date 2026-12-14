@@ -65,6 +65,7 @@ from src.directional_alpha.barbell_shadow_strategies import (  # noqa: E402
     evaluate_s1_inplay_delay_quote,
     evaluate_s2_negrisk_presplit_yes,
     evaluate_s3_anchored_ipo,
+    evaluate_s4a_disputed_complete_set_merge,
     evaluate_s4a_disputed_merge,
     evaluate_t2b_sports_sharp_anchor,
     evaluate_t15c_isolated_nhl_sharp_maker,
@@ -221,6 +222,7 @@ from src.polymarket_research.r0_shadow_tournament_models import (  # noqa: E402
     evaluate_r0_us_sports_and_alt_trees,
     PROMOTED_LIQUID_R0_TRACK_SET,
     parse_box_office_mojo_weekend_html,
+    parse_noaa_tgftp_metar_txt,
     scan_r0_price_family_models,
     simulate_l2_buy_exact_net_shares,
 )
@@ -228,8 +230,8 @@ from src.polymarket_research.sleeve_registry import BARBELL_TRACK_TO_LIVE_SLEEVE
 
 DEFAULT_OUT_DIR = REPO_ROOT / "data" / "barbell_shadow_arena"
 
-# S4A is structurally impossible on Polymarket's mirrored binary books (see run_cycle_with_data §2).
-S4A_RETIRED_STRUCTURAL: bool = True
+# PCL-174: Unretired strictly for same-condition `neg_risk is False` binary CTF `TAKER_INSTANT_MERGE` (`0.0` D-001 oracle risk).
+S4A_RETIRED_STRUCTURAL: bool = False
 
 # PCL-069 / PCL-070: Promoted live Barbell tracks prioritized in `live_graduated_signals.jsonl` ring buffer
 # so high-frequency unpromoted shadow tracks (`T5D`, `T5F`, etc.) can NEVER crowd out live tracks!
@@ -472,7 +474,18 @@ PAUSED_PCL173_SHADOW_TRACKS: FrozenSet[str] = frozenset({
     "T10A_PINNACLE_MULTI_SPORT_SHARP_MAKER",
     "T6B_TOUCH_BARRIER_SURFACE_AND_TERM_RV",
 })
-PAUSED_LIVE_SHADOW_TRACKS = PAUSED_LIVE_SHADOW_TRACKS | PAUSED_PCL173_SHADOW_TRACKS
+
+# PCL-174 Hardened Same-Condition Binary CTF Disputed Instant-Merge (`S4A`) & Direct-Origin Push Monotonic Locks (`R0_28..30`):
+REPAIRED_PCL174_UNPAUSED_SHADOW_TRACKS: FrozenSet[str] = frozenset({
+    "S4A_DISPUTED_COMPLETE_SET_MERGE",
+    "R0_28_USGS_REVIEWED_QUAKE_EXCEEDED_COUNT_LOCK",
+    "R0_29_XTRACKER_EXCEEDED_POST_COUNT_FLOOR_LOCK",
+    "R0_30_METAR_STRICT_ROUNDING_PROOF_EXCEEDED_LOCK",
+})
+PAUSED_LIVE_SHADOW_TRACKS = (
+    (PAUSED_LIVE_SHADOW_TRACKS | PAUSED_PCL173_SHADOW_TRACKS)
+    - REPAIRED_PCL174_UNPAUSED_SHADOW_TRACKS
+)
 
 # PCL-086 / PCL-116 / PCL-157: Sub-engines disabled in production `main()` due to verified structural oracle/latency basis:
 #   - `KALSHI_WEATHER_{ORACLE_TAKER,0FEE_MAKER,ORACLE_MAKER}` & `T4H_KALSHI_WEATHER_ORACLE`: Kalshi NWS CLI 1m peak vs Polymarket :53 METAR
@@ -579,6 +592,8 @@ ALLOWED_PUBLIC_HOSTS = frozenset({
     # PCL-109 Wave-9 unauthenticated public read-only feeds (HTTP 200 verified from europe-north1-b)
     "guest.api.arcadia.pinnacle.com",
     "mesonet.agron.iastate.edu",
+    # PCL-174 Direct-origin NOAA NWS TGFTP raw `.TXT` station METAR push feed (`$0/mo`, read-only HTTPS)
+    "tgftp.nws.noaa.gov",
 })
 
 FORBIDDEN_PATH_SUBSTRINGS = (
@@ -2035,55 +2050,72 @@ def blend_espn_kalshi_consensus(
 
 def fetch_xtracker_elon_trackings(now_ts: float) -> List[Dict[str, Any]]:
     """
-    Fetches ALL active Polymarket XTracker count windows (Elon Musk X tweets, Donald Trump
-    Truth Social posts, and any future official xTracker handle) in one primary query (`$0/mo`),
-    falling back to `/api/users/elonmusk/trackings`.
+    Fetches ALL active (and recently closed `<= 18h` awaiting UMA settlement) Polymarket XTracker
+    count windows (Elon Musk X tweets, Donald Trump Truth Social posts, and any official xTracker handle)
+    in one polite bounded query (`$0/mo`, `<= 3.0s` timeout), falling back to `/api/users/elonmusk/trackings`.
     """
     out: List[Dict[str, Any]] = []
     rows: List[Any] = []
     try:
-        doc = _http_json("https://xtracker.polymarket.com/api/trackings?active=true", timeout=8.0)
+        doc = _http_json("https://xtracker.polymarket.com/api/trackings?active=true", timeout=3.0)
         raw_rows = doc.get("data") if isinstance(doc, Mapping) else (doc if isinstance(doc, list) else [])
         if isinstance(raw_rows, list) and raw_rows:
-            rows = raw_rows
+            rows = list(raw_rows)
     except Exception:
         rows = []
     if not rows:
-        try:
-            doc_fb = _http_json("https://xtracker.polymarket.com/api/users/elonmusk/trackings", timeout=8.0)
-            raw_fb = doc_fb.get("data") if isinstance(doc_fb, Mapping) else []
-            if isinstance(raw_fb, list):
-                rows = raw_fb
-        except Exception:
-            rows = []
+        for fb_user in ("elonmusk", "realdonaldtrump"):
+            try:
+                doc_fb = _http_json(f"https://xtracker.polymarket.com/api/users/{fb_user}/trackings", timeout=3.0)
+                raw_fb = doc_fb.get("data") if isinstance(doc_fb, Mapping) else (doc_fb if isinstance(doc_fb, list) else [])
+                if isinstance(raw_fb, list) and raw_fb:
+                    rows.extend(raw_fb[:12])
+            except Exception:
+                continue
 
+    seen_tids: Set[str] = set()
     for tr in (rows or [])[:24]:
         if not isinstance(tr, Mapping):
             continue
         tid = str(tr.get("id") or "")
         s_ts = parse_iso_ts(tr.get("startDate"))
         e_ts = parse_iso_ts(tr.get("endDate"))
-        if not tid or s_ts <= 0.0 or e_ts <= now_ts or s_ts > now_ts:
+        if not tid or tid in seen_tids or s_ts <= 0.0 or e_ts <= (now_ts - 18.0 * 3600.0) or s_ts > now_ts:
             continue
+        seen_tids.add(tid)
         u_meta = tr.get("user") if isinstance(tr.get("user"), Mapping) else {}
-        handle = str(u_meta.get("handle") or tr.get("handle") or "").strip().lower()
+        handle = str(
+            u_meta.get("handle")
+            or u_meta.get("username")
+            or u_meta.get("screenName")
+            or tr.get("handle")
+            or tr.get("username")
+            or ""
+        ).strip().lower().lstrip("@")
         platform = str(u_meta.get("platform") or tr.get("platform") or "").strip().upper()
         title_s = str(tr.get("title") or "")
         if not handle:
             tl_x = title_s.lower()
             handle = "realdonaldtrump" if ("trump" in tl_x or "truth social" in tl_x) else "elonmusk"
-        # Fetch detail endpoint for live count
         cnt: Optional[int] = None
-        try:
-            det = _http_json(f"https://xtracker.polymarket.com/api/trackings/{tid}?includeStats=true", timeout=6.0)
-            dd = det.get("data") if isinstance(det, Mapping) else det
-            if isinstance(dd, Mapping):
-                stats = dd.get("stats") if isinstance(dd.get("stats"), Mapping) else {}
-                raw_c = stats.get("total", dd.get("total", dd.get("count")))
-                if raw_c is not None:
-                    cnt = int(sf(raw_c, -1))
-        except Exception:
-            cnt = None
+        inline_stats = tr.get("stats") if isinstance(tr.get("stats"), Mapping) else {}
+        inline_c = inline_stats.get("verifiedCount", inline_stats.get("total", tr.get("verifiedCount", tr.get("total", tr.get("count")))))
+        if inline_c is not None and not isinstance(inline_c, bool):
+            cnt = int(sf(inline_c, -1))
+        if cnt is None or cnt < 0:
+            try:
+                det = _http_json(f"https://xtracker.polymarket.com/api/trackings/{tid}?includeStats=true", timeout=3.0)
+                dd = det.get("data") if isinstance(det, Mapping) else det
+                if isinstance(dd, Mapping):
+                    stats = dd.get("stats") if isinstance(dd.get("stats"), Mapping) else {}
+                    raw_c = stats.get(
+                        "verifiedCount",
+                        stats.get("total", dd.get("verifiedCount", dd.get("total", dd.get("count", dd.get("postCount"))))),
+                    )
+                    if raw_c is not None and not isinstance(raw_c, bool):
+                        cnt = int(sf(raw_c, -1))
+            except Exception:
+                cnt = None
         if cnt is not None and cnt >= 0:
             out.append({
                 "id": tid,
@@ -2093,9 +2125,69 @@ def fetch_xtracker_elon_trackings(now_ts: float) -> List[Dict[str, Any]]:
                 "start_ts": s_ts,
                 "end_ts": e_ts,
                 "count": cnt,
+                "current_count": cnt,
+                "verified_count": cnt,
                 "elapsed_h": (now_ts - s_ts) / 3600.0,
-                "remaining_h": (e_ts - now_ts) / 3600.0,
+                "remaining_h": max(0.0, (e_ts - now_ts) / 3600.0),
             })
+    return out
+
+
+def fetch_gamma_xtracker_count_events(now_ts: float, *, max_events: int = 12) -> List[Dict[str, Any]]:
+    """
+    PCL-174 (`R0_29`): Bounded read-only Gamma fetcher for active Elon Musk / Donald Trump XTracker
+    post-count bracket events (`<= 12` events, `<= 36` brackets/event, `< 120 KB` RAM, `3.0s` timeout)
+    so `R0_29` never starves when weekly/daily tweet ladders rank below top-32 general 24h volume.
+    """
+    out: List[Dict[str, Any]] = []
+    seen_ids: Set[str] = set()
+    for tag, lim in (("elon-musk", 16), ("tweets", 16), ("mentions", 12)):
+        if len(out) >= max(2, int(max_events)):
+            break
+        try:
+            res = _http_json(
+                f"https://gamma-api.polymarket.com/events?active=true&closed=false&tag_slug={tag}&limit={lim}&order=volume24hr&ascending=false",
+                timeout=3.0,
+            )
+        except Exception:
+            continue
+        for ev in res if isinstance(res, list) else []:
+            if not isinstance(ev, Mapping) or not ev.get("id"):
+                continue
+            eid = str(ev["id"])
+            if eid in seen_ids:
+                continue
+            title = str(ev.get("title") or "")
+            tl = title.lower()
+            if not any(w in tl for w in ("tweet", "post", "truth social")) or not any(
+                s in tl for s in ("elon musk", "elonmusk", "donald trump", "realdonaldtrump", "truth social")
+            ):
+                continue
+            end_ts = parse_iso_ts(ev.get("endDate"))
+            if end_ts > 0.0 and end_ts < float(now_ts) - 18.0 * 3600.0:
+                continue
+            raw_mkts = [m for m in (ev.get("markets") or []) if isinstance(m, Mapping)]
+            mkts = [
+                _slim_gamma_market(m)
+                for m in raw_mkts
+                if not m.get("closed") and m.get("acceptingOrders") is not False
+            ][:36]
+            if not mkts:
+                continue
+            seen_ids.add(eid)
+            out.append({
+                "id": eid,
+                "title": title[:140],
+                "startDate": ev.get("startDate"),
+                "endDate": ev.get("endDate"),
+                "resolutionSource": str(ev.get("resolutionSource") or "")[:140],
+                "negRisk": bool(ev.get("negRisk")),
+                "negRiskAugmented": bool(ev.get("negRiskAugmented")),
+                "_unfiltered_market_count": len(raw_mkts),
+                "markets": mkts,
+            })
+            if len(out) >= max(2, int(max_events)):
+                break
     return out
 
 
@@ -2294,6 +2386,273 @@ def fetch_metar_station_obs(
                 rec["local_hour"] = 24.0
             else:
                 rec["local_hour"] = 0.0
+    return out
+
+
+def noaa_tgftp_poll_ttl_sec(now_ts: float) -> float:
+    """
+    PCL-174 (`R0_30`): Adaptive NOAA TGFTP `.TXT` release-window cadence:
+      - `:50–:57` minutes past the UTC hour (routine `:51–:55` ASOS/METAR release window) or
+        `00Z/06Z/12Z/18Z` synoptic `T`-group max/min windows (`:00–:04`): `30.0s` boost TTL.
+      - Off-window: `120.0s` polite TTL.
+    """
+    dt = datetime.fromtimestamp(float(now_ts), tz=timezone.utc)
+    if 50 <= dt.minute <= 57:
+        return 30.0
+    if dt.hour in (0, 6, 12, 18) and dt.minute <= 4:
+        return 30.0
+    return 120.0
+
+
+def fetch_noaa_tgftp_station_metar_push(
+    icaos: Sequence[str],
+    now_ts: float,
+    *,
+    cache: Dict[str, Dict[str, Any]],
+    timeout: float = 1.5,
+    max_stations: int = 16,
+) -> Dict[str, Dict[str, Any]]:
+    """
+    PCL-174 (`R0_30`): Direct-origin NOAA NWS TGFTP raw `.TXT` station METAR push fetcher
+    (`https://tgftp.nws.noaa.gov/data/observations/metar/stations/{ICAO}.TXT`, `< 1 KB`/station,
+    conditional `If-Modified-Since` + `If-None-Match`, bounded `<= 48`-entry cache `< 64 KB` RSS,
+    fail-closed on network error, `D-001` `KMIA`/`HKO` hard-blocked).
+    """
+    ttl_s = noaa_tgftp_poll_ttl_sec(now_ts)
+    out: Dict[str, Dict[str, Any]] = {}
+    unique_icaos: List[str] = []
+    seen_ic: Set[str] = set()
+    for raw_ic in icaos:
+        ic = str(raw_ic or "").strip().upper()
+        if len(ic) != 4 or not ic.isalnum() or ic in ("KMIA", "HKO") or ic in seen_ic:
+            continue
+        seen_ic.add(ic)
+        unique_icaos.append(ic)
+        if len(unique_icaos) >= max(1, int(max_stations)):
+            break
+
+    for ic in unique_icaos:
+        entry = cache.get(ic)
+        if isinstance(entry, dict) and (float(now_ts) - sf(entry.get("checked_ts"), 0.0)) < ttl_s:
+            parsed_cached = entry.get("parsed")
+            if isinstance(parsed_cached, dict):
+                out[ic] = dict(parsed_cached)
+            continue
+
+        stop_cb = _COOP_STOP_CHECK_CTX.get()
+        if stop_cb is not None and stop_cb():
+            raise BarbellStopRequested("Cooperative shutdown requested before NOAA TGFTP METAR request")
+        url = f"https://tgftp.nws.noaa.gov/data/observations/metar/stations/{ic}.TXT"
+        assert_public_readonly_url("GET", url)
+        headers: Dict[str, str] = {
+            "User-Agent": "DominusBarbellShadow/1.0",
+            "Accept": "text/plain",
+            "Accept-Encoding": "gzip",
+        }
+        if isinstance(entry, dict):
+            if entry.get("last_modified"):
+                headers["If-Modified-Since"] = str(entry["last_modified"])
+            if entry.get("etag"):
+                headers["If-None-Match"] = str(entry["etag"])
+        t_cap = _HTTP_TIMEOUT_CAP_CTX.get()
+        eff_timeout = min(float(timeout), float(t_cap)) if (t_cap is not None and t_cap > 0.0) else float(timeout)
+        req = urllib.request.Request(url, headers=headers, method="GET")
+        try:
+            with urllib.request.urlopen(req, timeout=eff_timeout) as resp:
+                raw_bytes = resp.read(4096)
+                if str(resp.headers.get("Content-Encoding") or "").lower() == "gzip":
+                    raw_bytes = gzip.decompress(raw_bytes)
+                raw_txt = raw_bytes.decode("utf-8", errors="replace")
+                last_mod = str(resp.headers.get("Last-Modified") or "").strip()
+                etag = str(resp.headers.get("ETag") or "").strip()
+            parsed = parse_noaa_tgftp_metar_txt(raw_txt, expected_icao=ic, ref_ts=now_ts)
+            if isinstance(parsed, dict):
+                cache[ic] = {
+                    "checked_ts": float(now_ts),
+                    "last_modified": last_mod,
+                    "etag": etag,
+                    "parsed": parsed,
+                }
+                out[ic] = dict(parsed)
+        except urllib.error.HTTPError as exc:
+            if int(getattr(exc, "code", 0) or 0) == 304 and isinstance(entry, dict):
+                entry["checked_ts"] = float(now_ts)
+                parsed_cached = entry.get("parsed")
+                if isinstance(parsed_cached, dict):
+                    out[ic] = dict(parsed_cached)
+        except Exception:
+            # Fail-closed on network timeout/error: do not fabricate observations
+            continue
+
+    if len(cache) > 48:
+        oldest_keys = sorted(cache.keys(), key=lambda k: sf((cache.get(k) or {}).get("checked_ts"), 0.0))[: len(cache) - 48]
+        for ok in oldest_keys:
+            cache.pop(ok, None)
+    return out
+
+
+def merge_tgftp_push_into_metar_obs(
+    metar_obs: Dict[str, Dict[str, Dict[str, Any]]],
+    tgftp_by_icao: Mapping[str, Mapping[str, Any]],
+    station_tz_offsets: Mapping[str, int],
+    now_ts: float,
+) -> Dict[str, Dict[str, Dict[str, Any]]]:
+    """
+    Merges direct-origin NOAA TGFTP `.TXT` observations into `metar_obs[icao][local_YYYY_MM_DD]`
+    while enforcing strict `D-006` FMH-1 `$` maintenance tainting and `T`-group vs `±0.55°C` precision.
+    """
+    if not tgftp_by_icao:
+        return metar_obs
+    out: Dict[str, Dict[str, Dict[str, Any]]] = {}
+    for st, by_d in (metar_obs or {}).items():
+        if isinstance(by_d, Mapping):
+            st_copy: Dict[str, Dict[str, Any]] = {}
+            for dk, dv in by_d.items():
+                if isinstance(dv, Mapping):
+                    st_copy[str(dk)] = dict(dv)
+            out[str(st)] = st_copy
+    for ic_raw, tg in tgftp_by_icao.items():
+        ic = str(ic_raw or "").strip().upper()
+        if not ic or ic in ("KMIA", "HKO") or not isinstance(tg, Mapping):
+            continue
+        tz_off = int(station_tz_offsets.get(ic, _STATIC_STATION_TZ_OFFSETS.get(ic, 0)))
+        rep_ts = sf(tg.get("obs_ts"), 0.0)
+        if rep_ts <= 0.0 or (float(now_ts) - rep_ts) > 26.0 * 3600.0 or (rep_ts - float(now_ts)) > 600.0:
+            continue
+        loc_dt = datetime.fromtimestamp(rep_ts + tz_off, tz=timezone.utc)
+        d_key = loc_dt.strftime("%Y-%m-%d")
+        obs_loc_h = loc_dt.hour + (loc_dt.minute / 60.0)
+        now_loc = datetime.fromtimestamp(float(now_ts) + tz_off, tz=timezone.utc)
+        now_loc_date = now_loc.strftime("%Y-%m-%d")
+        now_loc_h = now_loc.hour + (now_loc.minute / 60.0)
+        eff_loc_h = round(now_loc_h, 2) if d_key == now_loc_date else (24.0 if d_key < now_loc_date else 0.0)
+
+        has_maint = bool(tg.get("has_maintenance_indicator") or tg.get("has_maintenance_flag") or ("$" in str(tg.get("raw_ob") or "")))
+        has_tg = bool(tg.get("has_t_group", False))
+        temp_c = tg.get("temp_c")
+        tg_c = tg.get("t_group_c")
+        syn6_max = tg.get("synoptic_6h_max_c")
+        eff_tg_max = sf(tg_c, -999.0) if (has_tg and tg_c is not None) else -999.0
+        # 6-hour synoptic max `1snTTT` belongs to this local calendar day ONLY when local observation hour >= 6.1h
+        if syn6_max is not None and obs_loc_h >= 6.1:
+            eff_tg_max = max(eff_tg_max, sf(syn6_max, -999.0))
+            has_tg = True
+
+        st_bucket = out.setdefault(ic, {})
+        cur = st_bucket.get(d_key)
+        if cur is None:
+            if temp_c is None and not has_maint:
+                continue
+            t_val = round(sf(temp_c, -999.0), 2)
+            if eff_tg_max > t_val:
+                t_val = round(eff_tg_max, 2)
+            st_bucket[d_key] = {
+                "max_c": t_val,
+                "second_max_c": -999.0,
+                "latest_c": round(sf(temp_c, t_val), 2),
+                "latest_ts": rep_ts,
+                "min_local_hour": round(obs_loc_h, 2),
+                "local_hour": eff_loc_h,
+                "is_today": bool(d_key == now_loc_date),
+                "obs_count": 1,
+                "utc_offset_sec": tz_off,
+                "raw_ob": str(tg.get("raw_ob") or ""),
+                "has_t_group": bool(has_tg and not has_maint),
+                "t_group_c": round(eff_tg_max, 2) if (has_tg and eff_tg_max > -90.0) else None,
+                "t_group_max_c": round(eff_tg_max, 2) if (has_tg and eff_tg_max > -90.0) else None,
+                "sensor_cushion_c": 0.05 if (has_tg and not has_maint) else 0.55,
+                "has_maintenance_indicator": has_maint,
+                "has_maintenance_flag": has_maint,
+                "source": "tgftp",
+            }
+        else:
+            if has_maint:
+                cur["has_maintenance_flag"] = True
+                cur["has_maintenance_indicator"] = True
+                cur["raw_ob"] = str(tg.get("raw_ob") or cur.get("raw_ob") or "")
+            else:
+                cur.setdefault("has_maintenance_indicator", bool(cur.get("has_maintenance_flag", False)))
+                if temp_c is not None:
+                    t_new = max(sf(temp_c, -999.0), eff_tg_max if eff_tg_max > -90.0 else -999.0)
+                    is_newer_obs = rep_ts > sf(cur.get("latest_ts"), 0.0) + 30.0
+                    if is_newer_obs:
+                        cur["obs_count"] = int(sf(cur.get("obs_count"), 1)) + 1
+                        cur["latest_ts"] = rep_ts
+                        cur["latest_c"] = round(sf(temp_c, t_new), 2)
+                    if t_new > sf(cur.get("max_c"), -999.0):
+                        if is_newer_obs:
+                            cur["second_max_c"] = round(sf(cur.get("max_c"), -999.0), 2)
+                        cur["max_c"] = round(t_new, 2)
+                if has_tg and eff_tg_max > -90.0:
+                    prev_tg_max = sf(cur.get("t_group_max_c"), -999.0)
+                    cur["has_t_group"] = True
+                    cur["t_group_c"] = round(eff_tg_max, 2)
+                    cur["t_group_max_c"] = round(max(prev_tg_max, eff_tg_max), 2)
+                    cur["sensor_cushion_c"] = 0.05
+                elif not cur.get("has_t_group"):
+                    cur["sensor_cushion_c"] = 0.55
+                cur["raw_ob"] = str(tg.get("raw_ob") or cur.get("raw_ob") or "")
+                cur["local_hour"] = max(sf(cur.get("local_hour"), 0.0), eff_loc_h)
+                cur["source"] = "tgftp_merged"
+    return out
+
+
+def carry_forward_metar_intraday_tgftp_state(
+    new_obs: Dict[str, Dict[str, Dict[str, Any]]],
+    prev_obs: Mapping[str, Mapping[str, Mapping[str, Any]]],
+    now_ts: float,
+) -> Dict[str, Dict[str, Dict[str, Any]]]:
+    """
+    Preserves same-day direct TGFTP `T`-group peaks and `D-006` FMH-1 `$` maintenance taint
+    across 180s batch `fetch_metar_station_obs` refreshes so batch JSON overwrites never drop
+    an intraday `T`-group maximum or clear a station-day `$` sensor maintenance taint.
+    """
+    if not prev_obs:
+        return new_obs
+    out: Dict[str, Dict[str, Dict[str, Any]]] = {}
+    for st, by_d in (new_obs or {}).items():
+        if isinstance(by_d, Mapping):
+            st_copy: Dict[str, Dict[str, Any]] = {}
+            for dk, dv in by_d.items():
+                if isinstance(dv, Mapping):
+                    st_copy[str(dk)] = dict(dv)
+            out[str(st)] = st_copy
+    for ic_raw, by_prev in prev_obs.items():
+        ic = str(ic_raw or "").strip().upper()
+        if not ic or ic in ("KMIA", "HKO") or not isinstance(by_prev, Mapping):
+            continue
+        for dk_raw, p_rec in by_prev.items():
+            dk = str(dk_raw or "")
+            if not dk or not isinstance(p_rec, Mapping):
+                continue
+            p_maint = bool(
+                p_rec.get("has_maintenance_flag")
+                or p_rec.get("has_maintenance_indicator")
+                or ("$" in str(p_rec.get("raw_ob") or ""))
+            )
+            p_has_tg = bool(p_rec.get("has_t_group")) and p_rec.get("t_group_max_c") is not None
+            cur_st = out.get(ic)
+            cur = cur_st.get(dk) if isinstance(cur_st, dict) else None
+            if isinstance(cur, dict):
+                if p_maint or bool(cur.get("has_maintenance_flag")) or ("$" in str(cur.get("raw_ob") or "")):
+                    cur["has_maintenance_flag"] = True
+                    cur["has_maintenance_indicator"] = True
+                    if "$" in str(p_rec.get("raw_ob") or ""):
+                        cur["raw_ob"] = str(p_rec.get("raw_ob") or "")
+                elif p_has_tg:
+                    p_tg_max = sf(p_rec.get("t_group_max_c"), -999.0)
+                    if p_tg_max > -90.0:
+                        cur["has_t_group"] = True
+                        cur["t_group_max_c"] = round(max(sf(cur.get("t_group_max_c"), -999.0), p_tg_max), 2)
+                        cur["t_group_c"] = round(sf(p_rec.get("t_group_c"), cur["t_group_max_c"]), 2)
+                        cur["max_c"] = round(max(sf(cur.get("max_c"), -999.0), float(cur["t_group_max_c"])), 2)
+                        cur["sensor_cushion_c"] = 0.05
+                        cur["source"] = "tgftp_merged"
+            elif (
+                (p_maint or p_has_tg or str(p_rec.get("source") or "") in ("tgftp", "tgftp_merged"))
+                and (float(now_ts) - sf(p_rec.get("latest_ts"), 0.0)) <= 6.0 * 3600.0
+            ):
+                out.setdefault(ic, {})[dk] = dict(p_rec)
     return out
 
 
@@ -3393,27 +3752,31 @@ def fetch_yahoo_fed_funds_futures() -> Dict[str, float]:
     return out
 
 
-def fetch_usgs_earthquakes_snapshot(now_ts: float) -> List[Tuple[float, float]]:
+def fetch_usgs_earthquakes_snapshot(now_ts: float) -> List[Tuple[float, float, str]]:
     """
-    PCL-056 (`T5F`): Fetches global M5.0+ earthquakes over the trailing 14 days from USGS FDSNWS
-    GeoJSON (`$0/mo`, official resolution source for Polymarket earthquake count markets).
-    Returns compact list of `(event_ts_sec, magnitude)` tuples (`< 15 KB` RAM).
+    PCL-056 (`T5F`) + PCL-174 (`R0_28`): Polite `180s`-cached global M4.5+ earthquake snapshot over
+    the trailing 35 days from USGS FDSNWS GeoJSON (`$0/mo`, `<= 3.0s` timeout), strictly retaining
+    ONLY `"status" == "reviewed"` events (`<= 512` compact `(event_ts_sec, magnitude, "reviewed")` tuples, `< 25 KB` RAM).
     """
-    start_iso = datetime.fromtimestamp(float(now_ts) - 14.0 * 86400.0, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
-    url = f"https://earthquake.usgs.gov/fdsnws/event/1/query?format=geojson&starttime={start_iso}&minmagnitude=5.0"
+    start_iso = datetime.fromtimestamp(float(now_ts) - 35.0 * 86400.0, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
+    url = f"https://earthquake.usgs.gov/fdsnws/event/1/query?format=geojson&starttime={start_iso}&minmagnitude=4.5"
     try:
-        doc = _http_json(url, timeout=10.0)
+        doc = _http_json(url, timeout=3.0)
     except Exception:
         return []
-    out: List[Tuple[float, float]] = []
+    out: List[Tuple[float, float, str]] = []
     for feat in (doc.get("features") or []) if isinstance(doc, Mapping) else []:
         if not isinstance(feat, Mapping):
             continue
         props = feat.get("properties") or {}
+        if str(props.get("status") or "").strip().lower() != "reviewed":
+            continue
         t_ms = sf(props.get("time"), 0.0)
         mag = sf(props.get("mag"), 0.0)
-        if t_ms > 0.0 and mag >= 5.0:
-            out.append((round(t_ms / 1000.0, 1), round(mag, 2)))
+        if t_ms > 0.0 and mag >= 4.5:
+            out.append((round(t_ms / 1000.0, 1), round(mag, 2), "reviewed"))
+            if len(out) >= 512:
+                break
     return out
 
 
@@ -3490,41 +3853,46 @@ def fetch_gamma_macro_fed_events(now_ts: float) -> List[Dict[str, Any]]:
     return out
 
 
-def fetch_gamma_earthquake_events(now_ts: float, *, max_events: int = 8) -> List[Dict[str, Any]]:
+def fetch_gamma_earthquake_events(now_ts: float, *, max_events: int = 10) -> List[Dict[str, Any]]:
     """
-    PCL-057 (`T5F`): Fetches active weekly worldwide earthquake count events (`tag_slug=earthquakes`)
-    whose end date lies within `(now_ts + 1h, now_ts + 14d]`, matching USGS FDSNWS 14-day window.
+    PCL-057 (`T5F`) + PCL-174 (`R0_28`): Fetches active worldwide/USGS earthquake count & threshold
+    events (`tag_slug=earthquakes`, `<= 45d` horizon, zero regional keywords) including final-hour post-clinch carry.
     """
     out: List[Dict[str, Any]] = []
     try:
         res = _http_json(
-            "https://gamma-api.polymarket.com/events?active=true&closed=false&tag_slug=earthquakes&limit=20&order=volume24hr&ascending=false",
-            timeout=9.0,
+            "https://gamma-api.polymarket.com/events?active=true&closed=false&tag_slug=earthquakes&limit=24&order=volume24hr&ascending=false",
+            timeout=3.0,
         )
     except Exception:
         return out
+    _reg_bad = re.compile(
+        r"\b(?:california|japan|alaska|taiwan|mexico|turkey|chile|indonesia|philippines|new\s+zealand|italy|greece|peru|united\s+states|u\.s\.|asia|europe|pacific)\b",
+        re.I,
+    )
     for ev in res if isinstance(res, list) else []:
         if not isinstance(ev, Mapping) or not ev.get("id"):
             continue
         title = str(ev.get("title") or "")
         tl = title.lower()
-        if "earthquake" not in tl or "how many" not in tl or "worldwide" not in tl:
+        if "earthquake" not in tl or _reg_bad.search(title):
             continue
         end_ts = parse_iso_ts(ev.get("endDate"))
-        if end_ts <= float(now_ts) + 3600.0 or (end_ts - float(now_ts)) > 14.0 * 86400.0:
+        if end_ts <= float(now_ts) or (end_ts - float(now_ts)) > 45.0 * 86400.0:
             continue
         raw_all_q = [m for m in (ev.get("markets") or []) if isinstance(m, Mapping)]
         mkts = [
             _slim_gamma_market(m)
             for m in raw_all_q
             if not m.get("closed") and m.get("acceptingOrders") is not False
-        ][:16]
+        ][:20]
         if mkts:
             out.append({
                 "id": str(ev["id"]),
                 "title": title[:140],
                 "startDate": ev.get("startDate"),
                 "endDate": ev.get("endDate"),
+                "resolutionSource": str(ev.get("resolutionSource") or "")[:140],
                 "negRisk": bool(ev.get("negRisk")),
                 "negRiskAugmented": bool(ev.get("negRiskAugmented")),
                 "_unfiltered_market_count": len(raw_all_q),
@@ -7294,16 +7662,25 @@ def resolve_sports_outcome0_sharp_prob(
 
 
 def _extract_month_day_tokens(text: str) -> List[Tuple[str, int]]:
-    matches = re.findall(
-        r"\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(\d{1,2})\b",
+    out: List[Tuple[str, int]] = []
+    for m in re.finditer(
+        r"\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?"
+        r"(?:\s*(?:[-–—]|to)\s*(\d{1,2})(?:st|nd|rd|th)?\b(?!\s*(?::|\.|am\b|pm\b|a\.m\.|p\.m\.|et\b|utc\b)))?",
         str(text or "").lower(),
-    )
-    return [(m, int(d)) for m, d in matches]
+    ):
+        mon = m.group(1)
+        d1 = int(m.group(2))
+        out.append((mon, d1))
+        if m.group(3):
+            d2 = int(m.group(3))
+            if 1 <= d2 <= 31:
+                out.append((mon, d2))
+    return out
 
 
 def _xtracker_subject_key(text: str, handle: str = "") -> str:
     """Canonical subject key preventing cross-handle collisions (e.g. Elon X vs Trump Truth Social)."""
-    h_l = str(handle or "").strip().lower()
+    h_l = str(handle or "").strip().lower().lstrip("@")
     t_l = str(text or "").strip().lower()
     if "trump" in h_l or "trump" in t_l or "truth social" in t_l:
         return "realdonaldtrump"
@@ -7320,25 +7697,34 @@ def match_xtracker_window(
     """
     Matches a Polymarket XTracker count event (Elon Musk tweets, Donald Trump Truth Social posts, etc.)
     strictly to the exact XTracker window by subject (`elonmusk` vs `realdonaldtrump`),
-    date-range tokens (`(month, day)` list equality) AND end-timestamp proximity (`<= 24h`),
-    preventing cross-handle and cross-window contamination.
+    date-range tokens (`(month, day)` list equality, including single-month `Dec 11-18` spans or
+    `(start_ts, end_ts)` calendar dates when `x.title` omits prose dates) AND end-timestamp proximity (`<= 24h`).
     """
     ev_dates = _extract_month_day_tokens(event_title)
     if not ev_dates:
         return None
     ev_subj = _xtracker_subject_key(event_title)
+    _num_to_mon = {1: "jan", 2: "feb", 3: "mar", 4: "apr", 5: "may", 6: "jun", 7: "jul", 8: "aug", 9: "sep", 10: "oct", 11: "nov", 12: "dec"}
     for x in xtracker_windows:
         x_title = str(x.get("title") or "")
         x_subj = _xtracker_subject_key(x_title, str(x.get("handle") or ""))
         if ev_subj and x_subj and ev_subj != x_subj:
             continue
-        x_dates = _extract_month_day_tokens(x_title)
-        if x_dates != ev_dates:
-            continue
-        x_end = sf(x.get("end_ts"))
+        x_end = sf(x.get("end_ts"), parse_iso_ts(x.get("endDate")))
         if event_end_ts > 0.0 and x_end > 0.0 and abs(event_end_ts - x_end) > 24.0 * 3600.0:
             continue
-        return x
+        x_dates = _extract_month_day_tokens(x_title)
+        if x_dates == ev_dates:
+            return x
+        if not x_dates:
+            x_start = sf(x.get("start_ts"), parse_iso_ts(x.get("startDate")))
+            if x_start > 0.0 and x_end > 0.0:
+                for tz_shift in (0, -18000, -14400):
+                    dt_s = datetime.fromtimestamp(x_start + tz_shift, tz=timezone.utc)
+                    dt_e = datetime.fromtimestamp(x_end + tz_shift, tz=timezone.utc)
+                    span_toks = [(_num_to_mon[dt_s.month], dt_s.day), (_num_to_mon[dt_e.month], dt_e.day)]
+                    if ev_dates == span_toks or (len(ev_dates) == 1 and ev_dates[0] == span_toks[1]):
+                        return x
     return None
 
 
@@ -7430,6 +7816,17 @@ def _slim_gamma_market(m: Mapping[str, Any]) -> Dict[str, Any]:
             out["_abandon_award_rule"] = "AWARDED_STANDS"
         if "box office mojo" in dn or "boxofficemojo" in dn:
             out["_official_source_tag"] = "box_office_mojo"
+        elif "xtracker.polymarket.com" in dn or "xtracker" in dn:
+            out["_official_source_tag"] = "xtracker"
+        elif "earthquake.usgs.gov" in dn:
+            out["_official_source_tag"] = "usgs_fdsn"
+        if not out.get("resolutionSource"):
+            _m_desc_ic = re.search(
+                r"(?:aviationweather\.gov/api/data/metar\?ids=|tgftp\.nws\.noaa\.gov/data/observations/metar/stations/)([a-z0-9]{4})\b",
+                dn,
+            )
+            if _m_desc_ic:
+                out["_metar_icao"] = _m_desc_ic.group(1).upper()
     return out
 
 
@@ -8518,8 +8915,10 @@ class BarbellShadowArena:
         self._kalshi_t5b_cache: Tuple[float, Dict[str, List[Dict[str, Any]]]] = (0.0, {"macro": [], "ext_sports": []})
         self._ornn_cache: Tuple[float, Dict[str, Dict[str, Any]]] = (0.0, {})
         self._fed_futures_cache: Tuple[float, Dict[str, float]] = (0.0, {})
-        self._usgs_cache: Tuple[float, List[Tuple[float, float]]] = (0.0, [])
+        self._usgs_cache: Tuple[float, List[Any]] = (0.0, [])
         self._quake_ev_cache: Tuple[float, List[Dict[str, Any]]] = (0.0, [])
+        self._xtracker_ev_cache: Tuple[float, List[Dict[str, Any]]] = (0.0, [])
+        self._tgftp_metar_cache: Dict[str, Dict[str, Any]] = {}
         self._ornn_ev_cache: Tuple[float, List[Dict[str, Any]]] = (0.0, [])
         self._macro_ev_cache: Tuple[float, List[Dict[str, Any]]] = (0.0, [])
         self._sports_tree_cache: Tuple[float, Dict[str, List[Dict[str, Any]]]] = (0.0, {"alt_trees": [], "ufc": [], "tennis": []})
@@ -9416,6 +9815,45 @@ class BarbellShadowArena:
                         parent_event_ids.append(peid)
             out.append(sm)
             return True
+
+        # Pass 0 (PCL-174 `POST_CLINCH_REWARD_SHIELD`): Cross-reference active `umaResolutionStatus == "proposed"`
+        # Gamma markets against `clob_rewards_market_index.json` (`rewardsDailyRate > 0`, non-disputed, `D-001` safe)
+        if by_mid or live_cids:
+            try:
+                prop_rows = _http_json(
+                    "https://gamma-api.polymarket.com/markets?uma_resolution_status=proposed&closed=false&limit=100",
+                    timeout=3.0,
+                )
+            except Exception:
+                prop_rows = []
+            if isinstance(prop_rows, list):
+                ranked_prop: List[Tuple[float, Mapping[str, Any]]] = []
+                for pr in prop_rows:
+                    if not isinstance(pr, Mapping):
+                        continue
+                    pmid = str(pr.get("id") or "").strip()
+                    pcid = str(pr.get("conditionId") or "").strip().lower()
+                    if not pmid or pmid in FROZEN_KMIA_MARKET_IDS or not pcid:
+                        continue
+                    if str(pr.get("umaResolutionStatus") or "").strip().lower() != "proposed":
+                        continue
+                    rw_meta = by_mid.get(pmid) or by_mid.get(pcid) or live_cids.get(pcid)
+                    if not isinstance(rw_meta, Mapping):
+                        continue
+                    dp_p = sf(
+                        rw_meta.get("daily_pool_usd")
+                        or rw_meta.get("rewards_daily_rate")
+                        or rw_meta.get("rewardsDailyRate"),
+                        0.0,
+                    )
+                    ms_p = sf(rw_meta.get("rewards_min_size") or rw_meta.get("rewardsMinSize"), 0.0)
+                    raw_sp_p = sf(rw_meta.get("rewards_max_spread") or rw_meta.get("rewardsMaxSpread"), 0.0)
+                    sp_p = sf(rw_meta.get("rewards_max_spread_cents"), (raw_sp_p * 100.0) if (0.0 < raw_sp_p <= 0.50) else raw_sp_p)
+                    if dp_p > 0.0 and 0.0 < ms_p <= (float(self.nav_usd) * 0.15 / 0.985) + 1e-6 and sp_p > 0.0:
+                        ranked_prop.append((dp_p, pr))
+                ranked_prop.sort(key=lambda kv: -kv[0])
+                for _, pr_best in ranked_prop[: min(16, target_n)]:
+                    _ingest_gamma_row(pr_best)
 
         # Pass 1: Live active CLOB sampling condition_ids (`condition_ids=...`), highest pool first
         if live_cids:
@@ -12090,13 +12528,16 @@ class BarbellShadowArena:
         steam_counts: Optional[Mapping[str, int]] = None,
         box_office_markets: Sequence[Mapping[str, Any]] = (),
         crypto_sub12h_expiry_markets: Sequence[Mapping[str, Any]] = (),
+        xtracker_events: Sequence[Mapping[str, Any]] = (),
     ) -> None:
         """Evaluates all 36 Pure-R0 Shadow Tournament models (`R0_01`..`R0_36`) on live orderbooks."""
         if not books:
             return
 
         def _r0_hr(fk: str) -> float:
-            _cap_pct = 0.35 if fk.startswith(("R0_RWC1:", "R0_NR39:", "R0_NR42:")) else (0.15 if fk.startswith("R0_WX") else 0.25)
+            _cap_pct = 0.35 if fk.startswith(("R0_RWC1:", "R0_NR39:", "R0_NR42:")) else (
+                0.15 if fk.startswith(("R0_WX", "R0_METAR:", "R0_RWPC:")) else 0.25
+            )
             return max(0.0, self.nav_usd * _cap_pct - self._factor_exposure_usd(fk))
 
         # Build verified live spot price map so bare `hit $K` questions resolve polarity cleanly (`P0-01`)
@@ -12394,8 +12835,19 @@ class BarbellShadowArena:
                 self._route_r0_candidate(_c28, books=books, now_ts=now_ts)
 
         if xtracker_windows:
+            _xt_ev_pool: List[Mapping[str, Any]] = []
+            _seen_xt_eids: Set[str] = set()
+            for _xev in list(xtracker_events) + list(top_events):
+                if not isinstance(_xev, Mapping):
+                    continue
+                _xeid_s = str(_xev.get("id") or "")
+                if _xeid_s and _xeid_s in _seen_xt_eids:
+                    continue
+                if _xeid_s:
+                    _seen_xt_eids.add(_xeid_s)
+                _xt_ev_pool.append(_xev)
             for _c29 in evaluate_r0_29_xtracker_exceeded_count_locks(
-                top_events,
+                _xt_ev_pool,
                 xtracker_windows,
                 books,
                 now_ts=now_ts,
@@ -12409,10 +12861,11 @@ class BarbellShadowArena:
 
         if metar_obs:
             wx_r0_pool = list(metar_weather_markets) + list(weather_markets) + list(global_weather_markets) + list(top_ev_mkts)
+            _r30_stations_map = {**GLOBAL_WEATHER_STATIONS, **self._station_tz_offsets}
             for _c30 in evaluate_r0_30_metar_strict_exceeded_locks(
                 wx_r0_pool,
                 metar_obs,
-                GLOBAL_WEATHER_STATIONS,
+                _r30_stations_map,
                 books,
                 now_ts=now_ts,
                 parse_temp_tails_c_fn=parse_temp_bucket_with_tails_c,
@@ -15678,7 +16131,14 @@ class BarbellShadowArena:
                 if not yt or not nt or yt not in books or nt not in books:
                     self._bump_track_diag("T5F", "no_book")
                     continue
-                cur_cnt = sum(1 for t_q, mag_q in usgs_quakes if start_ts <= t_q <= now_ts and mag_q >= min_mag - 1e-6)
+                cur_cnt = sum(
+                    1
+                    for _qr in usgs_quakes
+                    if isinstance(_qr, (tuple, list))
+                    and len(_qr) >= 2
+                    and start_ts <= float(_qr[0]) <= now_ts
+                    and float(_qr[1]) >= min_mag - 1e-6
+                )
                 prior_r = 0.0524 if min_mag <= 5.6 else (0.0155 if min_mag <= 6.1 else 0.0055)
                 fkey = f"ACCUM:USGS_EARTHQUAKE:{eid}"
                 hr = max(0.0, self.nav_usd * 0.12 - self._factor_exposure_usd(fkey))
@@ -21828,6 +22288,7 @@ class BarbellShadowArena:
         wave9_gamma_events: Sequence[Mapping[str, Any]] = (),
         r0_trades_by_condition: Optional[Mapping[str, Sequence[Mapping[str, Any]]]] = None,
         crypto_sub12h_expiry_markets: Sequence[Mapping[str, Any]] = (),
+        xtracker_events: Sequence[Mapping[str, Any]] = (),
     ) -> Dict[str, Any]:
         """Pure cycle processor (separated from network I/O so unit tests run 100% deterministically)."""
         meta_by_mid: Dict[str, Mapping[str, Any]] = {}
@@ -21990,56 +22451,68 @@ class BarbellShadowArena:
             if not yt or not nt or yt not in books or nt not in books:
                 continue
             yb, nb = books[yt], books[nt]
-            # S4A RETIRED (2026-11-30 coverage audit): Polymarket binary books are mirrored
-            # (`NO_ask == 1 - YES_bid`), so YES_ask + NO_ask = 1 + spread can never clear 0.985 on real
-            # data. Only internally-inconsistent (non-mirrored, i.e. stale/split-fetch) books could
-            # "pass", and those are exactly the false positives we must never emit to live.
+            # PCL-174: Hardened Same-Condition Binary CTF Disputed Instant-Merge (`neg_risk is False`,
+            # non-empty `condition_id`, `TAKER_INSTANT_MERGE` ONLY, `c_net <= 0.985`, `< 0.9985` 1.5x, `>= 2.0x` L2 depth).
             res_s4a = None
-            if not S4A_RETIRED_STRUCTURAL:
-                res_s4a = evaluate_s4a_disputed_merge(
-                market_id=mid,
-                question=str(dm.get("question") or ""),
-                uma_status=str(dm.get("umaResolutionStatus") or ""),
-                yes_book=yb,
-                no_book=nb,
-                fees_enabled=dm.get("feesEnabled"),
-                fee_type=dm.get("feeType"),
-                nav_usd=self.nav_usd,
-            )
-            if res_s4a:
+            _dm_cid = str(dm.get("conditionId") or "").strip()
+            _dm_neg_risk = bool(dm.get("negRisk", False))
+            if (
+                not S4A_RETIRED_STRUCTURAL
+                and not self._is_track_paused("S4A_DISPUTED_COMPLETE_SET_MERGE")
+                and _dm_cid
+                and (_dm_neg_risk is False)
+                and str(dm.get("umaResolutionStatus") or "").strip().lower() == "disputed"
+            ):
+                res_s4a = evaluate_s4a_disputed_complete_set_merge(
+                    market_id=mid,
+                    condition_id=_dm_cid,
+                    neg_risk=_dm_neg_risk,
+                    question=str(dm.get("question") or ""),
+                    uma_status=str(dm.get("umaResolutionStatus") or ""),
+                    yes_book=yb,
+                    no_book=nb,
+                    fees_enabled=dm.get("feesEnabled"),
+                    fee_type=dm.get("feeType"),
+                    nav_usd=self.nav_usd,
+                    execution_mode="TAKER_INSTANT_MERGE",
+                )
+            if res_s4a and res_s4a.get("mode") == "TAKER_INSTANT_MERGE" and (_dm_neg_risk is False) and _dm_cid:
                 tr_4a = self.state["tracks"]["S4A_DISPUTED_COMPLETE_SET_MERGE"]
                 tr_4a["observations"] = int(tr_4a.get("observations", 0)) + 1
-                if res_s4a["mode"] == "TAKER_INSTANT_MERGE":
-                    # Instant R0 merge closes immediately (deduped per market per 1h)
-                    recent_same = any(
-                        c.get("market_id") == mid and (now_ts - sf(c.get("closed_ts"))) < 3600.0
-                        for c in tr_4a["closed_trades"][-50:]
+                # Instant R0 merge closes immediately (deduped per market per 1h)
+                recent_same = any(
+                    c.get("market_id") == mid and (now_ts - sf(c.get("closed_ts"))) < 3600.0
+                    for c in tr_4a["closed_trades"][-50:]
+                )
+                if not recent_same:
+                    rec = dict(res_s4a, closed_ts=now_ts, closed_utc=_utc_iso(now_ts), exit_reason="INSTANT_CTF_MERGE")
+                    tr_4a["closed_trades"].append(rec)
+                    tr_4a["signals_seen"] = int(tr_4a.get("signals_seen", 0)) + 1
+                    tr_4a["last_activity_ts"] = round(float(now_ts), 3)
+                    self._record_event({"event": "S4A_MERGE", "ts": round(now_ts, 2), **rec})
+                    self._emit_live_graduated_signal(
+                        "S4A_DISPUTED_COMPLETE_SET_MERGE",
+                        {
+                            "signal_id": f"BB_S4A_{mid}_{int(now_ts // 60)}",
+                            "market_id": mid,
+                            "condition_id": _dm_cid,
+                            "event_id": str(dm.get("eventId") or mid),
+                            "cluster_id": str(res_s4a.get("cluster_id") or mid),
+                            "question": str(dm.get("question") or "")[:140],
+                            "side": "YES",
+                            "token_id": yt,
+                            "yes_token_id": yt,
+                            "no_token_id": nt,
+                            "neg_risk": False,
+                            "uma_status": "disputed",
+                            "execution_mode": "TAKER_INSTANT_MERGE",
+                            "shares": sf(res_s4a.get("shares"), 0.0),
+                            "box_eff_px": sf(res_s4a.get("combined_cost"), 0.985),
+                            "edge_bps": sf(res_s4a.get("edge_bps"), 0.0),
+                            "suggested_notional_usd": sf(res_s4a.get("notional_usd"), 25.0),
+                        },
+                        now_ts,
                     )
-                    if not recent_same:
-                        rec = dict(res_s4a, closed_ts=now_ts, closed_utc=_utc_iso(now_ts), exit_reason="INSTANT_CTF_MERGE")
-                        tr_4a["closed_trades"].append(rec)
-                        tr_4a["signals_seen"] = int(tr_4a.get("signals_seen", 0)) + 1
-                        self._record_event({"event": "S4A_MERGE", "ts": round(now_ts, 2), **rec})
-                        self._emit_live_graduated_signal(
-                            "S4A_DISPUTED_COMPLETE_SET_MERGE",
-                            {
-                                "signal_id": f"BB_S4A_{mid}_{int(now_ts // 60)}",
-                                "market_id": mid,
-                                "condition_id": str(dm.get("conditionId") or ""),
-                                "event_id": str(dm.get("eventId") or mid),
-                                "cluster_id": str(res_s4a.get("cluster_id") or mid),
-                                "question": str(dm.get("question") or "")[:140],
-                                "side": "YES",
-                                "token_id": yt,
-                                "yes_token_id": yt,
-                                "no_token_id": nt,
-                                "neg_risk": bool(dm.get("negRisk", False)),
-                                "uma_status": str(dm.get("umaResolutionStatus") or ""),
-                                "execution_mode": "TAKER_INSTANT_MERGE",
-                                "suggested_notional_usd": sf(res_s4a.get("notional_usd"), 25.0),
-                            },
-                            now_ts,
-                        )
 
             res_3b = evaluate_t3b_p4_premature_uma_panic(
                 market_id=mid,
@@ -23293,6 +23766,7 @@ class BarbellShadowArena:
             earthquake_events=earthquake_events,
             usgs_quakes=usgs_quakes,
             xtracker_windows=xtracker_windows,
+            xtracker_events=xtracker_events,
             weather_markets=weather_markets,
             global_weather_markets=global_weather_markets,
             metar_weather_markets=metar_weather_markets,
@@ -24340,7 +24814,9 @@ class BarbellShadowArena:
             # PCL-135 + PCL-140: Scan liquid Pure-R0 boxes (`R0_01..R0_06`, `R0_16`, `R0_19..R0_21`, `R0_33`, `R0_35`,
             # `R0_37`..`R0_44`) every 45s on already-fetched `fast_books`.
             def _r0_fast_hr(fk: str) -> float:
-                _cap_pct_f = 0.35 if fk.startswith(("R0_RWC1:", "R0_NR39:", "R0_NR42:")) else (0.15 if fk.startswith("R0_WX") else 0.25)
+                _cap_pct_f = 0.35 if fk.startswith(("R0_RWC1:", "R0_NR39:", "R0_NR42:")) else (
+                    0.15 if fk.startswith(("R0_WX", "R0_METAR:", "R0_RWPC:")) else 0.25
+                )
                 return max(0.0, self.nav_usd * _cap_pct_f - self._factor_exposure_usd(fk))
 
             _fast_spot_map: Dict[str, float] = {
@@ -24752,15 +25228,24 @@ class BarbellShadowArena:
                 self._sports_cache = (_sp_ts0, fetch_gamma_sports_moneyline_events(_sp_ts0))
             except Exception:
                 pass
-        if (
-            not (
-                self._is_track_paused("T2D_MENTIONS_AND_HAWKES_COUNTS")
-                and self._is_track_paused("R0_29_XTRACKER_EXCEEDED_POST_COUNT_FLOOR_LOCK")
-            )
-            and (now_ts - self._xtracker_cache[0] >= 300.0)
-        ):
+        _xtracker_feed_active = not (
+            self._is_track_paused("T2D_MENTIONS_AND_HAWKES_COUNTS")
+            and self._is_track_paused("R0_29_XTRACKER_EXCEEDED_POST_COUNT_FLOOR_LOCK")
+        )
+        if _xtracker_feed_active and (now_ts - self._xtracker_cache[0] >= 120.0):
             self._check_coop_stop(should_stop)
-            self._xtracker_cache = (now_ts, fetch_xtracker_elon_trackings(now_ts))
+            _xt_new = fetch_xtracker_elon_trackings(now_ts)
+            if _xt_new or not self._xtracker_cache[1]:
+                self._xtracker_cache = (now_ts, _xt_new)
+            else:
+                self._xtracker_cache = (now_ts - 60.0, self._xtracker_cache[1])
+        if _xtracker_feed_active and (now_ts - self._xtracker_ev_cache[0] >= 300.0):
+            self._check_coop_stop(should_stop)
+            _xev_new = fetch_gamma_xtracker_count_events(now_ts, max_events=12)
+            if _xev_new or not self._xtracker_ev_cache[1]:
+                self._xtracker_ev_cache = (now_ts, _xev_new)
+            else:
+                self._xtracker_ev_cache = (now_ts - 150.0, self._xtracker_ev_cache[1])
         if (not self._is_track_paused("T3A_HRRR_WEATHER_NO")) and (now_ts - self._hrrr_cache[0] >= 1800.0):
             self._check_coop_stop(should_stop)
             _hrrr_new = fetch_hrrr_station_max_c()
@@ -24782,9 +25267,12 @@ class BarbellShadowArena:
         if self._station_tz_offsets and (now_ts - self._metar_cache[0] >= 180.0):
             self._check_coop_stop(should_stop)
             try:
-                _met_new = fetch_metar_station_obs(self._station_tz_offsets, now_ts)
-                if _met_new:
-                    self._metar_cache = (now_ts, _met_new)
+                _met_raw = fetch_metar_station_obs(self._station_tz_offsets, now_ts)
+                if _met_raw:
+                    self._metar_cache = (
+                        now_ts,
+                        carry_forward_metar_intraday_tgftp_state(_met_raw, self._metar_cache[1], now_ts),
+                    )
                 else:
                     self._metar_cache = (now_ts - 90.0, self._metar_cache[1])
             except Exception:
@@ -24847,16 +25335,22 @@ class BarbellShadowArena:
         if (not self._is_track_paused("S3_IPO_ANCHORED_FIRST_PRICER")) and (now_ts - self._rewards_cache[0] >= 600.0):
             self._check_coop_stop(should_stop)
             self._rewards_cache = (now_ts, fetch_sampling_reward_pools())
+        _s4a_active_cyc = (not S4A_RETIRED_STRUCTURAL) and (not self._is_track_paused("S4A_DISPUTED_COMPLETE_SET_MERGE"))
         _disputed_feed_active = not (
             self._is_track_paused("S4A_DISPUTED_COMPLETE_SET_MERGE")
             and self._is_track_paused("T3B_P4_PREMATURE_UMA_PANIC")
         )
-        if _disputed_feed_active and (now_ts - self._disputed_cache[0] >= 1800.0):
+        _disp_ttl = 180.0 if _s4a_active_cyc else 1800.0
+        if _disputed_feed_active and (now_ts - self._disputed_cache[0] >= _disp_ttl):
             self._check_coop_stop(should_stop)
             try:
-                self._disputed_cache = (now_ts, fetch_gamma_disputed_markets())
+                _dm_new = fetch_gamma_disputed_markets()
+                if _dm_new or not self._disputed_cache[1]:
+                    self._disputed_cache = (now_ts, _dm_new)
+                else:
+                    self._disputed_cache = (now_ts - 90.0, self._disputed_cache[1])
             except Exception:
-                pass
+                self._disputed_cache = (now_ts - 90.0, self._disputed_cache[1])
         if now_ts - self._ladder_cache[0] >= 600.0:
             self._check_coop_stop(should_stop)
             try:
@@ -25119,22 +25613,26 @@ class BarbellShadowArena:
             and self._is_track_paused("R0_10_EARTHQUAKE_COUNT_THRESHOLD_LADDER_BOX")
             and self._is_track_paused("R0_28_USGS_REVIEWED_QUAKE_EXCEEDED_COUNT_LOCK")
         )
-        if _quake_feed_active and (now_ts - self._usgs_cache[0] >= 600.0):
+        if _quake_feed_active and (now_ts - self._usgs_cache[0] >= 180.0):
             self._check_coop_stop(should_stop)
             try:
                 _uq_new = fetch_usgs_earthquakes_snapshot(now_ts)
-                if _uq_new:
+                if _uq_new or not self._usgs_cache[1]:
                     self._usgs_cache = (now_ts, _uq_new)
                 else:
-                    self._usgs_cache = (now_ts - 300.0, self._usgs_cache[1])
+                    self._usgs_cache = (now_ts - 90.0, self._usgs_cache[1])
             except Exception:
-                self._usgs_cache = (now_ts - 300.0, self._usgs_cache[1])
-        if _quake_feed_active and (now_ts - self._quake_ev_cache[0] >= 600.0):
+                self._usgs_cache = (now_ts - 90.0, self._usgs_cache[1])
+        if _quake_feed_active and (now_ts - self._quake_ev_cache[0] >= 300.0):
             self._check_coop_stop(should_stop)
             try:
-                self._quake_ev_cache = (now_ts, fetch_gamma_earthquake_events(now_ts))
+                _qev_new = fetch_gamma_earthquake_events(now_ts)
+                if _qev_new or not self._quake_ev_cache[1]:
+                    self._quake_ev_cache = (now_ts, _qev_new)
+                else:
+                    self._quake_ev_cache = (now_ts - 150.0, self._quake_ev_cache[1])
             except Exception:
-                pass
+                self._quake_ev_cache = (now_ts - 150.0, self._quake_ev_cache[1])
         if _ornn_feed_active and (now_ts - self._ornn_ev_cache[0] >= 600.0):
             self._check_coop_stop(should_stop)
             try:
@@ -25364,6 +25862,24 @@ class BarbellShadowArena:
                     if str(m.get("id")) not in seen_dm:
                         disputed_markets.append(m)
                         seen_dm.add(str(m.get("id")))
+        if _s4a_active_cyc and self._disputed_cache[1]:
+            for _dm_bin in self._disputed_cache[1]:
+                if not isinstance(_dm_bin, Mapping):
+                    continue
+                _dmid = str(_dm_bin.get("id") or "")
+                if (
+                    not _dmid
+                    or _dmid in seen_dm
+                    or _dmid in FROZEN_KMIA_MARKET_IDS
+                    or bool(_dm_bin.get("negRisk", False))
+                    or not str(_dm_bin.get("conditionId") or "").strip()
+                    or str(_dm_bin.get("umaResolutionStatus") or "").strip().lower() != "disputed"
+                ):
+                    continue
+                disputed_markets.append(dict(_dm_bin))
+                seen_dm.add(_dmid)
+                if len(disputed_markets) >= 32:
+                    break
         if _disputed_feed_active:
             self._check_coop_stop(should_stop)
             try:
@@ -25401,11 +25917,21 @@ class BarbellShadowArena:
                         if len(shadow_open_toks) >= 120:
                             break
 
-        _disputed_active = not (
-            self._is_track_paused("S4A_DISPUTED_COMPLETE_SET_MERGE")
-            and self._is_track_paused("T3B_P4_PREMATURE_UMA_PANIC")
+        _t3b_paused_disp = self._is_track_paused("T3B_P4_PREMATURE_UMA_PANIC")
+        _s4a_paused_disp = S4A_RETIRED_STRUCTURAL or self._is_track_paused("S4A_DISPUTED_COMPLETE_SET_MERGE")
+        _disputed_active = not (_s4a_paused_disp and _t3b_paused_disp)
+        _disp_hydrate = (
+            [
+                m
+                for m in disputed_markets
+                if not bool(m.get("negRisk", False))
+                and bool(str(m.get("conditionId") or "").strip())
+                and str(m.get("id") or "") not in FROZEN_KMIA_MARKET_IDS
+            ][:28]
+            if (_disputed_active and _t3b_paused_disp)
+            else (disputed_markets[:28] if _disputed_active else [])
         )
-        for m in (disputed_markets[:20] if _disputed_active else []) + newest_markets[:20]:
+        for m in _disp_hydrate + newest_markets[:20]:
             yt, nt = extract_yes_no_tokens(m)
             if yt and nt:
                 toks_needed.extend([yt, nt])
@@ -25547,10 +26073,43 @@ class BarbellShadowArena:
             if yt and nt:
                 eq_lad_toks.extend([yt, nt])
         metar_wx_toks: List[str] = []
+        _active_metar_icaos: List[str] = []
         for m in metar_weather_markets:
             yt, nt = extract_yes_no_tokens(m)
             if yt and nt:
                 metar_wx_toks.extend([yt, nt])
+            _m_ic_push = re.search(
+                r"(?:aviationweather\.gov/api/data/metar\?ids=|tgftp\.nws\.noaa\.gov/data/observations/metar/stations/)([A-Z0-9]{4})\b",
+                str(m.get("resolutionSource") or ""),
+                re.I,
+            )
+            _ic_push = _m_ic_push.group(1).upper() if _m_ic_push else str(m.get("_metar_icao") or "").strip().upper()
+            if _ic_push and _ic_push not in ("KMIA", "HKO") and _ic_push not in _active_metar_icaos:
+                _active_metar_icaos.append(_ic_push)
+        if (
+            _active_metar_icaos
+            and not (
+                self._is_track_paused("R0_30_METAR_STRICT_ROUNDING_PROOF_EXCEEDED_LOCK")
+                and self._is_track_paused("T3E_LIVE_METAR_WEATHER_LOCK")
+            )
+        ):
+            self._check_coop_stop(should_stop)
+            _tgftp_snap = fetch_noaa_tgftp_station_metar_push(
+                _active_metar_icaos, now_ts, cache=self._tgftp_metar_cache, timeout=1.5, max_stations=16
+            )
+            if _tgftp_snap:
+                # Preserve `self._metar_cache[0]` so 180s batch `fetch_metar_station_obs` never starves!
+                self._metar_cache = (
+                    self._metar_cache[0],
+                    merge_tgftp_push_into_metar_obs(self._metar_cache[1], _tgftp_snap, self._station_tz_offsets, now_ts),
+                )
+        xtracker_events = list(self._xtracker_ev_cache[1]) if _xtracker_feed_active else []
+        xtracker_toks: List[str] = []
+        for _xev_h in xtracker_events[:6]:
+            for m in (_xev_h.get("markets") or [])[:32]:
+                yt, nt = extract_yes_no_tokens(m)
+                if yt and nt:
+                    xtracker_toks.extend([yt, nt])
         flb_toks: List[str] = []
         for fev in flb_events:
             for m in (fev.get("markets") or []):
@@ -25874,7 +26433,8 @@ class BarbellShadowArena:
             + (t7d_toks[:160] if _t7d_feed_active else [])
             + t7e_toks[:160]
             + partition_toks[:240]
-            + (quake_toks[:40] if _quake_feed_active else [])
+            + (quake_toks[:48] if _quake_feed_active else [])
+            + (xtracker_toks[:144] if _xtracker_feed_active else [])
             + (sm_toks[:80] if not self._is_track_paused("T5A_SMART_MONEY_COHORT_FLOW") else [])
         ))[:2950]
 
@@ -26099,6 +26659,7 @@ class BarbellShadowArena:
             wave9_gamma_events=wave9_gamma_events,
             r0_trades_by_condition=_r0_cyc_trades,
             crypto_sub12h_expiry_markets=crypto_sub12h_expiry_markets,
+            xtracker_events=xtracker_events,
         )
         # PCL-095 / PCL-099: Save compact slim-market context for sub-10s `run_live_fast_refresh()` between full cycles,
         # pinning any active live-harvester open position ahead of pool slices & token caps so `fair_probs` stays <= 50s!

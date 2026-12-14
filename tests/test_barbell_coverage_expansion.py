@@ -244,7 +244,7 @@ class TestT2CAndT3ACoverage(unittest.TestCase):
 class TestArenaSettlementRotation(unittest.TestCase):
     def test_zero_fee_ladder_selector_and_s4a_retired(self) -> None:
         import scripts.barbell_shadow_arena as A
-        self.assertTrue(A.S4A_RETIRED_STRUCTURAL)
+        self.assertFalse(A.S4A_RETIRED_STRUCTURAL)
         now = time.time()
         iso = lambda d: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now + d * 86400))
         mk = lambda i, d, fees=False: {"id": f"r{i}", "question": f"by {d}d?", "endDate": iso(d), "feesEnabled": fees,

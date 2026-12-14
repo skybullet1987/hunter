@@ -158,7 +158,7 @@ class TestOverhaulM1RiskAndR0Unblock(unittest.TestCase):
         rb = disk_cfg["riskless_boxes"]
         paused = set(rb["paused_riskless_sleeves"])
         for sl in ("D1_SAME_ORACLE_DOMINANCE_BOX", "D1_QUIET_BOOK_BOX", "D1_4H_DOMINANCE_BOX"):
-            self.assertNotIn(sl, paused)
+            self.assertIn(sl, paused)
         self.assertAlmostEqual(float(rb["live_sleeve_reset_entry_ts"]["D1_SAME_ORACLE_DOMINANCE_BOX"]), 1797170000.0, places=1)
         self.assertEqual(int(rb["d1_probation_max_post_reset_losses"]), 1)
         self.assertAlmostEqual(float(rb["d1_probation_max_post_reset_net_loss_usd"]), 2.0, places=2)

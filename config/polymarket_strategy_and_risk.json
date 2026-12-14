@@ -146,7 +146,10 @@
       "LP_2A_COVER_FLOOR_COMPLETE_SET",
       "S2_RTDS_EXACT_TWAP_INTEGRATOR",
       "S2_EXACT_TWAP_LOCK",
-      "B2_BARRIER_NO_LOCK"
+      "B2_BARRIER_NO_LOCK",
+      "D1_SAME_ORACLE_DOMINANCE_BOX",
+      "D1_QUIET_BOOK_BOX",
+      "D1_4H_DOMINANCE_BOX"
     ],
     "d1_max_box_cost_net": 0.985,
     "d1_min_depth_mult_gate": 2.25,

@@ -1,33 +1,46 @@
-# Dominus v11.0 — Glass-Box Colab Research Factory (`colab/`)
+# Dominus v11.0 — Glass-Box Colab Research & Optimization Factory (`colab/`)
 
-Offline GPU/High-RAM research & discovery notebooks for **Dominus v11.0 (`PCL-153`)**.
+Offline GPU/High-RAM research, model discovery, and Purged WFO notebooks for **Dominus v11.0 (`PCL-153`..`PCL-173`)**.
 
 ## Strict Glass-Box Firewall
 - **Zero credentials or signing keys** ever enter the research pack or Colab.
-- **Zero black-box model weights** (`.pt`, `.onnx`, `.pkl`, `.joblib`, `torch`, `lightgbm`, `sklearn`, `transformers`) ever deploy to `kraken-finland`.
+- **Zero black-box model weights** (`.pt`, `.onnx`, `.pkl`, `.joblib`, `torch`, `lightgbm`, `sklearn`, `transformers`) ever deploy to `kraken-finland` (`2` vCPU / `3,907 MiB` RAM / `MemorySwapMax=0B`).
 - Every insight discovered in Colab must compile into:
   1. An algebraically verified `R0` structural rule (`UniversalArbVerifier`), OR
   2. A `<= 4`-clause deterministic guardrail / UMA veto pattern, OR
   3. A compact parametric lookup table (`<= 25` constants), OR
   4. A `<= 150`-LOC pure-Python shadow spec + 1-page Idea Card in `ops/autonomy/colab_ideas/`.
 
-## Quick Start (3 Steps)
-1. **Refresh the sanitized research pack from `kraken-finland` + local `market_registry.sqlite3`:**
+## Quick Start (Automated 2-Way Google Drive Workflow)
+
+1. **Push fresh pack + notebooks (`00`–`09`) straight to `/MyDrive/Dominus` (zero manual uploads):**
    ```powershell
    & "C:\Program Files\LibreOffice\program\python.exe" scripts/export_colab_research_pack.py
+   & "C:\Program Files\LibreOffice\program\python.exe" scripts/sync_colab_gdrive.py preflight-push
+   gdrive mutate update 1HNPdyvetTQbgMAmnLhnTGo8RUNS99Lpa "data/colab_research_pack/dominus_colab_pack_latest.tar.gz"
+   gdrive mutate update 1nzn1kMoHAlQlxiI1z8qUx1mIDB9Seoqj "colab/00_master_run_all.ipynb" --mime-type "application/vnd.google.colaboratory"
    ```
-   This streams read-only VM telemetry over SSH, combines it with local `market_registry.sqlite3` slices and pure-Python parity modules, runs a zero-secret scan, and writes:
-   `data/colab_research_pack/dominus_colab_pack_latest.tar.gz` (`~45 MB`).
-   *(Optional `--upload-gcs` uploads via VM `gsutil` once the GCE instance has `storage-rw` OAuth scope; currently `kraken-finland` uses read-only GCS scope.)*
-2. **Make the pack available to Colab (pick whichever is easiest):**
-   - **Option A (Recommended — persistent across sessions):** Copy `data/colab_research_pack/dominus_colab_pack_latest.tar.gz` once to Google Drive at `/MyDrive/Dominus/dominus_colab_pack_latest.tar.gz`.
-   - **Option B (Zero Drive setup):** Open any notebook in Colab and run Cell 1 — if not found in Drive or GCS, it opens Colab's built-in file upload picker automatically.
-   - **Option C (GCS):** Upload `dominus_colab_pack_latest.tar.gz` via Cloud Console to `gs://quant-data-lake-kraken/colab_research_packs/dominus_colab_pack_latest.tar.gz`.
-3. **Run the notebooks in recommended order:**
-   - `01_r0_semantic_graph_and_milp.ipynb` (**L4/A100 GPU**) — Cross-event `R0` semantic graph + Qwen2.5 logic/rule-trap auditor + HiGHS MILP.
-   - `02_uma_dispute_and_queue_forensics.ipynb` (**High-RAM CPU**) — 127 ground-truth UMA `disputed` vs. 12k clean `resolved` markets + shallow depth-3 maker queue tree.
-   - `03_svi_wick_physics_and_dn_pairs.ipynb` (**T4/L4 GPU**) — `POL-27` audit + SHAP loss microscope (discarded) + GPU 1-minute Binance wick jump-diffusion calibration for `T5G`.
-   - `04_uncorrelated_weather_and_ideation.ipynb` (**High-RAM CPU**) — 0%-crypto-correlated zero-dispute series taxonomy + per-ICAO weather table (`D-006`) + Shin devigging math.
-   - `05_empirical_validation.ipynb` (**High-RAM CPU**) — Real Binance 1m candle holdout validation (`T5G` UP/DOWN wicks) + empirical `NWS CLI - METAR` per-ICAO cushions.
-   - `06_shadow_model_discovery_engine.ipynb` (**High-RAM CPU or T4/L4 GPU**) — End-to-end **Sharp-Oracle & Real-Telemetry Shadow Model Discovery Engine (v2)**: live fleet 1-in/1-out prune slot budget (`D-010`), real L2 telemetry sub-niche & `maker_markouts` toxic-flow miner (with discarded LightGBM+SHAP microscope), Kalshi v2 non-weather cross-exchange oracle matcher, live `yfinance` Equity/Commodity options IV smile scanner (`T15A`), intra-event sibling ladder curve & monotonicity Data API v2 replay (`R0_45`/`T15B`), optional GPU Qwen2.5 rule-trap auditor, and `ShadowTournamentBlueprint` + `colab_experiment_ledger.md` row exporter.
-4. **Download the Glass-Box outputs** (`/MyDrive/Dominus/outputs/*.md` and `*.json`) back into `ops/autonomy/colab_ideas/`, append all tested trials (wins and rejections) to `ops/autonomy/colab_experiment_ledger.md`, and run local QA (`python -m unittest`) before wiring any passing blueprint as a **shadow-only** track in `barbell_shadow_arena.py`.
+   - Because `dominus_colab_pack_latest.tar.gz` bundles `notebooks/00_*.ipynb` .. `09_*.ipynb`, `00_master_run_all.ipynb` automatically SHA-256 syncs all child notebooks inside `/MyDrive/Dominus/notebooks/` on startup while preserving your permanent Colab URL `https://colab.research.google.com/drive/1nzn1kMoHAlQlxiI1z8qUx1mIDB9Seoqj`.
+2. **Click `Runtime -> Run all` in `00_master_run_all.ipynb` in Colab:**
+   - Default `RUN_PRESET = "WAVE2_BOOST_07_TO_09"` runs `07`, `08`, and `09` in `~1–2 min` and writes live progress to `/MyDrive/Dominus/outputs/DRIVE_RUN_HEARTBEAT.json` plus `dominus_colab_results_latest.tar.gz`.
+   - Check remote execution progress anytime via `gdrive readonly ls 1EJslYqteQ7GvQ_4JG0dHH8za2xXJQ8Um --max 50`.
+3. **Pull results, Idea Cards, and `DSR` ledger rows back automatically (zero manual downloads):**
+   ```powershell
+   gdrive readonly ls 1EJslYqteQ7GvQ_4JG0dHH8za2xXJQ8Um --max 50 --json
+   # Download dominus_colab_results_latest.tar.gz into data/colab_research_pack/pulled_outputs/, then ingest:
+   & "C:\Program Files\LibreOffice\program\python.exe" scripts/sync_colab_gdrive.py ingest-pulled --append-ledger
+   ```
+
+## Notebook Catalog (`00`–`11`)
+- `00_master_run_all.ipynb` — **1-Click `/boost` Master Runner (v2.1)**: auto-syncs `01`–`11` from the single pack by SHA-256, defaults to `RUN_PRESET = "WAVE3_BOOST_10_TO_11"`, runs isolated kernels, enforces zero binary weights, synthesizes verdicts + `colab_experiment_ledger_append.md`, and builds `dominus_colab_results_latest.tar.gz`.
+- `01_r0_semantic_graph_and_milp.ipynb` (**L4/A100 GPU**) — Cross-event `R0` semantic graph + Qwen2.5 rule-trap auditor + HiGHS MILP.
+- `02_uma_dispute_and_queue_forensics.ipynb` (**High-RAM CPU**) — Ground-truth UMA `disputed` vs `resolved` forensics + depth-3 guardrail tree.
+- `03_svi_wick_physics_and_dn_pairs.ipynb` (**T4/L4 GPU**) — `POL-27` audit + SHAP error microscope + 1m Binance wick jump-diffusion calibration.
+- `04_uncorrelated_weather_and_ideation.ipynb` (**High-RAM CPU**) — 0%-crypto-correlated zero-dispute taxonomy + ICAO weather physics + Shin devigging.
+- `05_empirical_validation.ipynb` (**High-RAM CPU**) — Real Binance 1m candle holdout validation (`T5G` UP/DOWN wicks) + `NWS CLI - METAR` cushions.
+- `06_shadow_model_discovery_engine.ipynb` (**High-RAM CPU or T4/L4 GPU**) — Live Kalshi v2 `series_ticker` + live Gamma refresh, granular sub-niche miner, Bucket-1 forensics, and `ShadowTournamentBlueprint` gate.
+- `07_sp2_endgame_physics_and_bucket1_fill_unlock.ipynb` (**High-RAM CPU**) — Solves `SP2` `0.45%` fill conversion / `75.6%` outbid churn via public ESPN NBA Q4 final-`180s` play-by-play holdouts + `7`-row `0`-breach foul-boosted Stern ceiling & 2-tick FIFO hysteresis queue-hold table (`PCL-176`).
+- `08_bucket2_exit_surface_and_delta_kelly_wfo.ipynb` (**High-RAM CPU**) — Chronological Purged WFO + `CPCV(6,2)` across 5 `EARLY_TP` exit surfaces, `markets_by_track` fair-prob isolation audit, and 15,000-path correlated BTC/ETH `T4C + T5G` Net-Delta Offset Kelly simulations (`PCL-175`).
+- `09_historical_time_machine_sports_and_options_smile.ipynb` (**High-RAM CPU**) — Strike-specific equity option-chain Breeden-Litzenberger + skew digital pricing (`T15A v2`) and Data API `/trades` Time-Machine 3-way Soccer Shin (`T15D`) replay.
+- `10_r0_unfilled_funnel_and_atomic_box_time_machine.ipynb` (**High-RAM CPU**) — 4-regime `R0` shadow funnel & ghost-book prune decomposition (`44` `R0_*` tracks) + `POL-29`-compliant `<= 1800s` simultaneous disjoint-`NO` atomic box-cap Time-Machine (`0.985..0.997`).
+- `11_unit_safe_equity_and_futures_options_digital_backtest.ipynb` (**High-RAM CPU**) — Unit-safe single-stock (`1:1`) & futures/index log-moneyness (`CL=F -> USO`, `GC=F -> GLD`, `^GSPC -> SPY`) option-chain digital scanner + historical `1h` RTH + `/trades` `POL-27` maker backtest (`T15A v2.1`).

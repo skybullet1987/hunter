@@ -124,11 +124,13 @@ class TestWaveBBarbellShadowArena(unittest.TestCase):
             evaluate_s4a_disputed_merge(
                 market_id="6707502", question="Miami temp", uma_status="disputed",
                 yes_book=yb, no_book=nb, fees_enabled=False, fee_type="zero_fee",
+                condition_id="0xcond_kmia", neg_risk=False,
             )
         )
         res = evaluate_s4a_disputed_merge(
             market_id="999001", question="Disputed market", uma_status="disputed",
             yes_book=yb, no_book=nb, fees_enabled=False, fee_type="zero_fee", nav_usd=1000.0,
+            condition_id="0xcond_999001", neg_risk=False,
         )
         self.assertIsNotNone(res)
         self.assertEqual(res["mode"], "TAKER_INSTANT_MERGE")
@@ -293,23 +295,20 @@ class TestWaveBBarbellShadowArena(unittest.TestCase):
             arena = BarbellShadowArena(out_dir=Path(td), nav_usd=1000.0)
             now = 1_795_900_000.0
             disputed = [{
-                "id": "880001", "question": "Objective numeric market", "umaResolutionStatus": "disputed",
+                "id": "880001", "conditionId": "0xcond_880001", "negRisk": False,
+                "question": "Objective numeric market", "umaResolutionStatus": "disputed",
                 "endDate": "2026-12-05T00:00:00Z", "volumeNum": 50000.0, "feesEnabled": False,
                 "feeType": "zero_fee", "clobTokenIds": '["tok_y", "tok_n"]', "outcomes": '["Yes", "No"]',
             }]
             books = {"tok_y": _mk_book("tok_y", 0.42, 0.45, sz=80.0), "tok_n": _mk_book("tok_n", 0.45, 0.48, sz=80.0)}
             import scripts.barbell_shadow_arena as _arena_mod
-            # S4A is retired (mirrored binary books make it structurally impossible): no trade by default
-            self.assertTrue(_arena_mod.S4A_RETIRED_STRUCTURAL)
-            _arena_mod.S4A_RETIRED_STRUCTURAL = False  # engine regression path still exercised
-            try:
-                res = arena.run_cycle_with_data(
-                    now_ts=now, top_events=[], newest_markets=[], disputed_markets=disputed,
-                    books=books, deribit_snap={}, espn_games=[], xtracker_windows=[],
-                    hrrr_max_c={}, reward_pools={}, clob_delays={},
-                )
-            finally:
-                _arena_mod.S4A_RETIRED_STRUCTURAL = True
+            # PCL-174: S4A is active strictly for binary same-condition TAKER_INSTANT_MERGE
+            self.assertFalse(_arena_mod.S4A_RETIRED_STRUCTURAL)
+            res = arena.run_cycle_with_data(
+                now_ts=now, top_events=[], newest_markets=[], disputed_markets=disputed,
+                books=books, deribit_snap={}, espn_games=[], xtracker_windows=[],
+                hrrr_max_c={}, reward_pools={}, clob_delays={},
+            )
             self.assertEqual(res["cycle"], 1)
             self.assertEqual(len(arena.state["tracks"]["S4A_DISPUTED_COMPLETE_SET_MERGE"]["closed_trades"]), 1)
             self.assertTrue((Path(td) / "BARBELL_SHADOW_SCOREBOARD.md").exists())

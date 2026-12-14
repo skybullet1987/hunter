@@ -899,7 +899,7 @@ class TestPCL069R0UnblocksSP2AndScenarioWall(unittest.TestCase):
             "D1_QUIET_BOOK_BOX",
             "D1_4H_DOMINANCE_BOX",
         ):
-            self.assertNotIn(d1_sl, paused_set, f"{d1_sl} unblocked in M1!")
+            self.assertIn(d1_sl, paused_set, f"{d1_sl} explicitly paused in PCL-167!")
         self.assertTrue(bool(rb.get("d1_reject_sequential_fok_live")))
         self.assertAlmostEqual(float(rb.get("d1_min_depth_mult_gate") or 0.0), 2.25, places=4)
 

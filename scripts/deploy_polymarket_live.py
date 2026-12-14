@@ -596,6 +596,13 @@ DEPLOY_MANIFEST: Tuple[str, ...] = (
     "tests/test_pcl171_tournament_master_t16a_r024_clv_and_pruning.py",
     "tests/test_pcl172_t_maker_tape_fills_t15c_telemetry_and_r0_pruning.py",
     "tests/test_pcl173_espn_today_t16a_macro_t2b_tape_and_pruning.py",
+    "tests/test_pcl174_harvester_r0_leaks_and_idle_parking.py",
+    "tests/test_pcl174_bucket2_complement_merge_exit.py",
+    "tests/test_pcl174_negrisk_3leg_and_direct_metar_oracles.py",
+    "tests/test_pcl174_arena_s4a_r0_push_and_rewards.py",
+    "tests/test_pcl175_bucket2_delta_offset_priority.py",
+    "tests/test_pcl176_sp2_endgame_ceiling_and_queue_hold.py",
+    "tests/test_pcl177_r0_idle_parking_emitter_and_0999_short_uma.py",
 )
 
 # v13.0 Tier-0 local Windows/dev deployed-model comprehensive QA gate (62+ suites).
@@ -760,6 +767,13 @@ LOCAL_DEPLOYED_MODELS_QA_GATE: Tuple[str, ...] = (
     "tests/test_pcl171_tournament_master_t16a_r024_clv_and_pruning.py",
     "tests/test_pcl172_t_maker_tape_fills_t15c_telemetry_and_r0_pruning.py",
     "tests/test_pcl173_espn_today_t16a_macro_t2b_tape_and_pruning.py",
+    "tests/test_pcl174_harvester_r0_leaks_and_idle_parking.py",
+    "tests/test_pcl174_bucket2_complement_merge_exit.py",
+    "tests/test_pcl174_negrisk_3leg_and_direct_metar_oracles.py",
+    "tests/test_pcl174_arena_s4a_r0_push_and_rewards.py",
+    "tests/test_pcl175_bucket2_delta_offset_priority.py",
+    "tests/test_pcl176_sp2_endgame_ceiling_and_queue_hold.py",
+    "tests/test_pcl177_r0_idle_parking_emitter_and_0999_short_uma.py",
 )
 
 REMOTE_PYTEST_GATE: Tuple[str, ...] = tuple(

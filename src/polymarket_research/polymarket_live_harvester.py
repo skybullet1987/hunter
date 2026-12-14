@@ -7658,6 +7658,31 @@ class PolymarketLiveHarvester:
                         if v is not None:
                             c[p + k] = v
         if bt in {"COMPLETE_SET", "C1_BINARY_COMPLETE_SET", "ZEROFEE1_C1_COMPLETE_SET"}:
+            if not c.get("leg_a_token_id") and c.get("yes_token_id"):
+                c["leg_a_token_id"] = c["yes_token_id"]
+                c.setdefault("leg_a_side", "YES")
+            if not c.get("leg_b_token_id") and c.get("no_token_id"):
+                c["leg_b_token_id"] = c["no_token_id"]
+                c.setdefault("leg_b_side", "NO")
+            if c.get("leg_a_limit_price") is None and c.get("yes_limit_price") is not None:
+                c["leg_a_limit_price"] = c["yes_limit_price"]
+            if c.get("leg_b_limit_price") is None and c.get("no_limit_price") is not None:
+                c["leg_b_limit_price"] = c["no_limit_price"]
+            if c.get("leg_a_avail_shares") is None and c.get("yes_avail_shares") is not None:
+                c["leg_a_avail_shares"] = c["yes_avail_shares"]
+            if c.get("leg_b_avail_shares") is None and c.get("no_avail_shares") is not None:
+                c["leg_b_avail_shares"] = c["no_avail_shares"]
+            if "_had_explicit_condition_id" not in c:
+                _explicit_legs_cid = (
+                    isinstance(legs, (list, tuple))
+                    and len(legs) == 2
+                    and all(isinstance(g, Mapping) and str(g.get("condition_id") or "").strip() for g in legs)
+                )
+                c["_had_explicit_condition_id"] = bool(
+                    str(c.get("condition_id") or "").strip()
+                    or (str(c.get("leg_a_condition_id") or "").strip() and str(c.get("leg_b_condition_id") or "").strip())
+                    or _explicit_legs_cid
+                )
             for k in ("condition_id", "market_id"):
                 tv = c.get(k) or c.get("leg_a_" + k) or c.get("leg_b_" + k)
                 if tv:
@@ -7679,6 +7704,13 @@ class PolymarketLiveHarvester:
                     c[p + "fee_rate"] = fb
             if c.get(p + "fee_exponent") is None and c.get("fee_exponent_" + s) is not None:
                 c[p + "fee_exponent"] = c["fee_exponent_" + s]
+        if bt == "SINGLE_LEG_LOCK" and (
+            str(c.get("box_id") or "").strip().upper().startswith("WS_SNIPE_")
+            or str(c.get("regime") or "").strip().upper().startswith("WS_CLINCH_SNIPE_")
+        ):
+            from src.polymarket_research.riskless_protocol_v2_expansion import _stamp_verified_post_clinch_sll_fields
+
+            _stamp_verified_post_clinch_sll_fields(c)
         return c
 
     def _log_d1_probation_block(
@@ -7984,17 +8016,51 @@ class PolymarketLiveHarvester:
                 or bool(os.getenv("POLY_BUILDER_API_KEY") or os.getenv("BUILDER_API_KEY") or os.getenv("PM_ENABLE_ONCHAIN_MERGE", "0") == "1")
                 or self.dry_run
                 or hasattr(getattr(self.executor, "client", None), "_mock_children")
+                or (callable(getattr(self.executor, "has_merge_wallet_capability", None)) and bool(self.executor.has_merge_wallet_capability()))
             )
             _cid_ca = str(candidate_box.get("leg_a_condition_id") or "").strip()
+            from src.polymarket_research.stage_c_zero_loss_velocity import (
+                is_verified_same_condition_disputed_c1_instant_merge,
+            )
+
+            _has_disp_uma_s1 = any(
+                str(v or "").strip().lower() == "disputed"
+                for v in (
+                    candidate_box.get("umaResolutionStatus"),
+                    candidate_box.get("uma_resolution_status"),
+                    candidate_box.get("uma_status"),
+                    candidate_box.get("leg_a_uma_status"),
+                    candidate_box.get("leg_b_uma_status"),
+                    *(
+                        lg.get("umaResolutionStatus") or lg.get("uma_resolution_status") or lg.get("uma_status")
+                        for lg in (candidate_box.get("legs") or [])
+                        if isinstance(lg, Mapping)
+                    ),
+                )
+            )
+            _is_disputed_same_cond_c1 = bool(
+                _has_disp_uma_s1
+                and _merge_wallet_ok
+                and is_verified_same_condition_disputed_c1_instant_merge(
+                    candidate_box, harvester=self, is_maker=False
+                )
+            )
+            if _has_disp_uma_s1 and not _is_disputed_same_cond_c1:
+                return {"executed": False, "reason": "D001_DISPUTED_UMA_NON_INTERFERENCE"}
             _zf_c1_merge_ok = (
                 box_type == "COMPLETE_SET"
-                and zero_fee_box
-                and bool(candidate_box.get("leg_a_neg_risk")) == bool(candidate_box.get("leg_b_neg_risk"))
-                and bool(_cid_ca)
-                and _cid_ca == str(candidate_box.get("leg_b_condition_id") or "").strip()
-                and bool(_rb_gov_m.get("enable_zerofee1_mergeable_sweeper", True))
-                and bool(_rb_gov_m.get("enable_c1_gasless_batch_merge", True))
-                and (_merge_wallet_ok or (float(candidate_box.get("expiry_ts") or 0.0) - now_ts) <= 86400.0)
+                and (
+                    _is_disputed_same_cond_c1
+                    or (
+                        zero_fee_box
+                        and bool(candidate_box.get("leg_a_neg_risk")) == bool(candidate_box.get("leg_b_neg_risk"))
+                        and bool(_cid_ca)
+                        and _cid_ca == str(candidate_box.get("leg_b_condition_id") or "").strip()
+                        and bool(_rb_gov_m.get("enable_zerofee1_mergeable_sweeper", True))
+                        and bool(_rb_gov_m.get("enable_c1_gasless_batch_merge", True))
+                        and (_merge_wallet_ok or (float(candidate_box.get("expiry_ts") or 0.0) - now_ts) <= 86400.0)
+                    )
+                )
             )
             own_asset_grad = _grad8(by_da_map.get(cand_asset) or {}) if cand_asset in exp_d1 else True
             _v3_7d = {
@@ -8157,8 +8223,8 @@ class PolymarketLiveHarvester:
                         _tte_chk_exp = min(_la_exp_cal, _lb_exp_cal)
                 if (
                     (now_ts - cand_ts) > _max_ipc_age
-                    or (exp_ts > 0.0 and (exp_ts - now_ts) < 16.0)
-                    or (_tte_chk_exp > 0.0 and not (16.0 <= (_tte_chk_exp - now_ts) <= max_tte_box))
+                    or (not _is_disputed_same_cond_c1 and exp_ts > 0.0 and (exp_ts - now_ts) < 16.0)
+                    or (not _is_disputed_same_cond_c1 and _tte_chk_exp > 0.0 and not (16.0 <= (_tte_chk_exp - now_ts) <= max_tte_box))
                 ):
                     return {"executed": False, "reason": "STALE_OR_OUTSIDE_TTE_WINDOW"}
                 if m_a in {"6707502", "6707503"} or m_b in {"6707502", "6707503"}:
@@ -8202,6 +8268,7 @@ class PolymarketLiveHarvester:
                 "by_sl_map": by_sl_map, "exp_d1": exp_d1, "own_grad": own_grad, "own_asset_grad": own_asset_grad,
                 "zero_fee_box": zero_fee_box, "_ft_cert_2l": _ft_cert_2l, "_v3_7d": _v3_7d,
                 "_zf1_cap": _zf1_cap, "_zf_c1_merge_ok": _zf_c1_merge_ok, "_merge_wallet_ok": _merge_wallet_ok,
+                "_is_disputed_same_cond_c1": _is_disputed_same_cond_c1,
                 "_signaled_d1": _signaled_d1, "_preempt_keys_d1": _preempt_keys_d1, "_grad8": _grad8,
             }
         finally:
@@ -8590,6 +8657,26 @@ class PolymarketLiveHarvester:
                     if _ft_cert_2l:
                         _ft_walk_max = max(_zf1_cap, 0.9990) if _zf_c1_merge_ok else (0.9990 if zero_fee_box else 0.995)
                         live_walk_cap = max(live_walk_cap, min(_ft_walk_max, float(candidate_box.get("max_box_cost_net") or live_walk_cap)))
+                    _is_disp_c1_s3 = bool(
+                        s1.get("_is_disputed_same_cond_c1")
+                        or any(
+                            isinstance(_b_d, Mapping)
+                            and str(_b_d.get("umaResolutionStatus") or _b_d.get("uma_status") or "").strip().lower() == "disputed"
+                            for _b_d in (bk_a, bk_b)
+                        )
+                    )
+                    if _is_disp_c1_s3:
+                        from src.polymarket_research.stage_c_zero_loss_velocity import (
+                            is_verified_same_condition_disputed_c1_instant_merge as _chk_disp_c1_s3,
+                        )
+
+                        if (
+                            bool((bk_a or {}).get("neg_risk"))
+                            or bool((bk_b or {}).get("neg_risk"))
+                            or not _chk_disp_c1_s3(candidate_box, harvester=self, is_maker=False)
+                        ):
+                            return {"executed": False, "reason": "D001_DISPUTED_UMA_NON_INTERFERENCE"}
+                        live_walk_cap = min(live_walk_cap, 0.985)
                     w_fresh = walk_equal_shares_dominance_box(
                         bk_a.get("asks") or [], bk_b.get("asks") or [],
                         target_budget_usd=target_budget, fee_rate_a=fr_a, fee_rate_b=fr_b,
@@ -8760,6 +8847,8 @@ class PolymarketLiveHarvester:
                         _min_depth_gate = max(2.25, _rcfg_d1_gate, _gov_d1_gate)
                     else:
                         _min_depth_gate = 1.15
+                    if bool(s1.get("_is_disputed_same_cond_c1")) or locals().get("_is_disp_c1_s3", False):
+                        _min_depth_gate = max(_min_depth_gate, 2.25)
                     if avail_min_f + 1e-6 < _min_depth_gate * float(w_fresh["shares"]):
                         cap_sh_gate = int(math.floor((avail_min_f + 1e-9) / _min_depth_gate))
                         if cap_sh_gate < 5:
@@ -8844,7 +8933,14 @@ class PolymarketLiveHarvester:
                 and "execute_atomic_dominance_box" not in getattr(self.executor, "__dict__", {})
             )
         )
-        if box_type == "COMPLETE_SET" and _enforce_c1_live_depth:
+        _is_disp_c1_post = bool(s1.get("_is_disputed_same_cond_c1") or locals().get("_is_disp_c1_s3", False))
+        if _is_disp_c1_post:
+            cap_net = min(float(cap_net), 0.985)
+            if fresh_box_net > 0.985 + 1e-6:
+                return {"executed": False, "reason": f"FRESH_BOOK_WALK_REJECT:DISPUTED_C1_COST_EXCEEDS_0985:{fresh_box_net:.4f}"}
+            if avail_a is not None and avail_b is not None and min(float(avail_a), float(avail_b)) + 1e-6 < 2.25 * float(sh_req):
+                return {"executed": False, "reason": "FRESH_BOOK_WALK_REJECT:MIN_DEPTH_MULT_GATE"}
+        if box_type == "COMPLETE_SET" and (_enforce_c1_live_depth or (_is_disp_c1_post and isinstance(bk_a, dict) and isinstance(bk_b, dict))):
             from src.polymarket_research.riskless_protocol_v2_expansion import enforce_elastic_c1_live_depth_walk
             _c1_chk = enforce_elastic_c1_live_depth_walk(
                 bk_a=bk_a, bk_b=bk_b, target_budget=target_budget, fr_a=fr_a, fr_b=fr_b, fe_a=fe_a, fe_b=fe_b,
@@ -8852,6 +8948,8 @@ class PolymarketLiveHarvester:
                 sh_req=sh_req, sh_a_gross=sh_a_gross, sh_b_gross=sh_b_gross, fresh_box_net=fresh_box_net,
                 is_real_clob_d1=bool(not self.dry_run and getattr(self.executor, "client", None) is not None and getattr(getattr(self.executor, "client", None), "_mock_children", None) is None),
                 verified_zero_fee_instant_merge=bool(_zf_c1_merge_ok and _merge_wallet_ok),
+                min_depth_mult_override=(2.25 if _is_disp_c1_post else None),
+                max_net_cap_override=(0.985 if _is_disp_c1_post else None),
             )
             if not _c1_chk.get("ok"):
                 return {"executed": False, "reason": str(_c1_chk.get("reason") or "C1_THIN_BOOK_LEGGING_GUARD")}
@@ -9504,6 +9602,7 @@ class PolymarketLiveHarvester:
                         s1["box_type"] in {"COMPLETE_SET", "C1_BINARY_COMPLETE_SET", "ZEROFEE1_C1_COMPLETE_SET"}
                         or s1["sleeve_src"] in {"C1_BINARY_COMPLETE_SET", "ZEROFEE1_C1_COMPLETE_SET"}
                     )
+                    and not bool(s1.get("_is_disputed_same_cond_c1"))
                     and not bool(candidate_box.get("_from_c1_passive_fallback"))
                     and bool(GLOBAL_GOVERNANCE_MANAGER.snapshot.get("riskless_boxes", {}).get("enable_c1_passive_maker_first", True))
                     and isinstance(bk_a, dict)
@@ -9583,6 +9682,7 @@ class PolymarketLiveHarvester:
                             s1["box_type"] in {"COMPLETE_SET", "C1_BINARY_COMPLETE_SET", "ZEROFEE1_C1_COMPLETE_SET"}
                             or s1["sleeve_src"] in {"C1_BINARY_COMPLETE_SET", "ZEROFEE1_C1_COMPLETE_SET"}
                         )
+                        and not bool(s1.get("_is_disputed_same_cond_c1"))
                         and not bool(candidate_box.get("_from_c1_passive_fallback"))
                         and bool(GLOBAL_GOVERNANCE_MANAGER.snapshot.get("riskless_boxes", {}).get("enable_c1_passive_maker_first", True))
                         and isinstance(bk_a, dict)
@@ -10490,12 +10590,36 @@ class PolymarketLiveHarvester:
             if _sl_src_resid in {"D1_QUIET_BOOK_BOX", "D1_4H_DOMINANCE_BOX"}
             else ("D1_SAME_ORACLE_DOMINANCE_BOX" if _bt_resid == "DOMINANCE" else (_sl_src_resid or _c1_fb_resid))
         )
+        _resid_mid_s = str(cand.get(f"{pfx}_market_id") or cand.get("market_id") or tid)
+        _is_d001_disp_resid = (
+            _resid_mid_s.strip() in {"6707502", "6707503"}
+            or bool(cand.get("dispute_risk") or resid.get("dispute_risk"))
+            or any(
+                "disput" in str(v or "").strip().lower()
+                for v in (
+                    cand.get("umaResolutionStatus"),
+                    cand.get("uma_resolution_status"),
+                    cand.get("uma_status"),
+                    cand.get("leg_a_uma_status"),
+                    cand.get("leg_b_uma_status"),
+                    resid.get("umaResolutionStatus"),
+                    resid.get("uma_resolution_status"),
+                    resid.get("uma_status"),
+                    *(
+                        lg.get("umaResolutionStatus") or lg.get("uma_resolution_status") or lg.get("uma_status")
+                        for lg in (cand.get("legs") or [])
+                        if isinstance(lg, Mapping)
+                    ),
+                )
+            )
+        )
         self.active_positions[tid] = {
             "trade_id": tid, "box_id": box_id, "box_type": _bt_resid, "is_dominance_box": False, "is_legged_out_residual": True,
-            "pending_unwind_tag": "D1_LEGGED_OUT_RESIDUAL_UNWIND",
+            "pending_unwind_tag": None if _is_d001_disp_resid else "D1_LEGGED_OUT_RESIDUAL_UNWIND",
+            "hold_to_maturity_lock": bool(_is_d001_disp_resid),
             "sleeve": _sl_resid, "sleeve_source": str(cand.get("sleeve_source") or _sl_resid),
             "entry_tte": max(1.0, exp_ts - now_ts), "event_id": box_id,
-            "market_id": str(cand.get(f"{pfx}_market_id") or tid),
+            "market_id": _resid_mid_s,
             "condition_id": str(cand.get(f"{pfx}_condition_id") or ""),
             "token_id": tok, "target_token": str(cand.get(f"{pfx}_side") or "UP"), "asset": asset_sym,
             "horizon": str(cand.get(f"{pfx}_horizon") or "15m"), "is_subhourly": True,
@@ -10515,10 +10639,18 @@ class PolymarketLiveHarvester:
             "trade_ids": [], "transactions_hashes": [],
             "status": ExecutionStatus.MATCHED_PENDING_SETTLEMENT, "inventory_reconciled": False,
             "exit_order_id": None,
-            "exit_order_status": "UNWIND_EXECUTION_OUTCOME_UNKNOWN" if uw_unk else "UNWIND_RETRY_REQUIRED",
-            "stop_triggered_ts": now_ts, "next_unwind_retry_ts": now_ts + 0.35,
-            "unwind_attempt_ts": now_ts, "unwind_order_id": uw_oid if uw_unk else None,
-            "is_liquidating": False, "unwind_start_time": now_ts,
+            "exit_order_status": (
+                "D001_DISPUTED_HOLD"
+                if _is_d001_disp_resid
+                else ("UNWIND_EXECUTION_OUTCOME_UNKNOWN" if uw_unk else "UNWIND_RETRY_REQUIRED")
+            ),
+            "stop_triggered_ts": None if _is_d001_disp_resid else now_ts,
+            "next_unwind_retry_ts": None if _is_d001_disp_resid else (now_ts + 0.35),
+            "unwind_attempt_ts": None if _is_d001_disp_resid else now_ts,
+            "unwind_order_id": None if _is_d001_disp_resid else (uw_oid if uw_unk else None),
+            "is_liquidating": False,
+            "unwind_start_time": None if _is_d001_disp_resid else now_ts,
+            **({"umaResolutionStatus": "disputed", "uma_status": "disputed"} if _is_d001_disp_resid else {}),
         }
         self._refresh_global_halt()
         self.save_state()
@@ -10581,11 +10713,26 @@ class PolymarketLiveHarvester:
             px = float(cand.get(f"{pfx}_limit_price") or 0.50)
             strike_u = float(cand.get(f"{pfx}_strike") or cand.get("k_low" if pfx == "leg_a" else "k_high") or 100.0)
             leg_exp_u = float(cand.get(f"{pfx}_expiry_ts") or exp_ts)
-            d1_htm_u = bool(cand.get("hold_to_maturity") or (_bt_unk == "DOMINANCE" and 0.0 < (leg_exp_u - now_ts) <= 900.0 and _htm_unk_en))
+            _is_unk_disp = any(
+                "disput" in str(v or "").strip().lower()
+                for v in (
+                    cand.get("umaResolutionStatus"),
+                    cand.get("uma_resolution_status"),
+                    cand.get("uma_status"),
+                    cand.get("leg_a_uma_status"),
+                    cand.get("leg_b_uma_status"),
+                )
+            )
+            d1_htm_u = bool(
+                _is_unk_disp
+                or cand.get("hold_to_maturity")
+                or (_bt_unk == "DOMINANCE" and 0.0 < (leg_exp_u - now_ts) <= 900.0 and _htm_unk_en)
+            )
             self.active_positions[tid] = {
                 "trade_id": tid, "box_id": box_id, "box_type": _bt_unk, "box_partner_trade_id": partner_tid,
                 "partner_never_submitted": bool(_leg_2_never_submitted),
                 "is_dominance_box": True, "hold_to_maturity_lock": d1_htm_u,
+                **({"umaResolutionStatus": "disputed", "uma_status": "disputed"} if _is_unk_disp else {}),
                 "sleeve": _sl_unk, "sleeve_source": str(cand.get("sleeve_source") or _sl_unk),
                 "entry_order_type": "FOK",
                 "event_id": box_id, "market_id": str(cand.get(f"{pfx}_market_id") or tid),
@@ -10907,7 +11054,9 @@ class PolymarketLiveHarvester:
                     retry_cd,
                     _mkt_cd_k,
                     now_ts,
-                    candidate_cap_px=compute_ws_precheck_effective_max_bid_px(candidate_box, sleeve_src, _rb_inf, now_ts),
+                    candidate_cap_px=compute_ws_precheck_effective_max_bid_px(
+                        candidate_box, sleeve_src, _rb_inf, now_ts, harvester=self
+                    ),
                 )
             )
         ):
@@ -11180,9 +11329,17 @@ class PolymarketLiveHarvester:
         evt_k = extract_sll_event_group_key(candidate_box)
         _evt_cache_key = f"EVT_CAP:{evt_k}" if evt_k else ""
         _evt_sig_cur: Optional[Tuple[Any, ...]] = None
+        from src.polymarket_research.riskless_protocol_v2_expansion import (
+            has_potential_intra_event_buried_sll_victim,
+            maybe_preempt_intra_event_buried_sll_maker,
+        )
+
+        _can_try_buried_evt_preempt = has_potential_intra_event_buried_sll_victim(self, candidate_box, mid_a)
+        _deferred_evt_cap_rsn: Optional[str] = None
         if (
             _evt_cache_key
             and not self.dry_run
+            and not _can_try_buried_evt_preempt
             and not getattr(self, "_disable_v7_evt_cap_cache", False)
             and _v7_shed is not None
         ):
@@ -11222,15 +11379,22 @@ class PolymarketLiveHarvester:
             exclude_intent_ids=(intent_id,),
         )
         if not _evt_ok_mkr:
-            if _evt_sig_cur is not None and _evt_cache_key and _v7_shed is not None:
-                _sig_map = self.__dict__.setdefault("_v7_evt_cap_sigs", {})
-                if len(_sig_map) > 2048:
-                    _sig_map.clear()
-                _sig_map[_evt_cache_key] = _evt_sig_cur
-                _v7_shed.record_skip(_evt_cache_key, _evt_rsn_mkr, ttl_sec=10.0)
-            return {"executed": False, "reason": _evt_rsn_mkr}
+            if _can_try_buried_evt_preempt and str(_evt_rsn_mkr) in {
+                "MAX_EVENT_NOTIONAL_CAP_REACHED",
+                "MAX_CONCURRENT_PER_EVENT_REACHED",
+            }:
+                _deferred_evt_cap_rsn = str(_evt_rsn_mkr)
+                _evt_rem_mkr = max(0.0, float(_evt_rem_mkr or 0.0))
+            else:
+                if _evt_sig_cur is not None and _evt_cache_key and _v7_shed is not None:
+                    _sig_map = self.__dict__.setdefault("_v7_evt_cap_sigs", {})
+                    if len(_sig_map) > 2048:
+                        _sig_map.clear()
+                    _sig_map[_evt_cache_key] = _evt_sig_cur
+                    _v7_shed.record_skip(_evt_cache_key, _evt_rsn_mkr, ttl_sec=10.0)
+                return {"executed": False, "reason": _evt_rsn_mkr}
         evt_k = _evt_gk_mkr or evt_k or (f"MKT:{mid_a}" if mid_a else "")
-        if not self.dry_run and evt_k:
+        if not self.dry_run and evt_k and _deferred_evt_cap_rsn is None:
             _prepost_evts[intent_id] = {
                 "trade_id": intent_id,
                 "market_id": mid_a,
@@ -11279,8 +11443,17 @@ class PolymarketLiveHarvester:
                 exclude_intent_ids=(intent_id,),
             )
             if not _evt_ok_mkr:
-                _prepost_evts.pop(intent_id, None)
-                return {"executed": False, "reason": _evt_rsn_mkr}
+                if has_potential_intra_event_buried_sll_victim(self, candidate_box, mid_a) and str(_evt_rsn_mkr) in {
+                    "MAX_EVENT_NOTIONAL_CAP_REACHED",
+                    "MAX_CONCURRENT_PER_EVENT_REACHED",
+                }:
+                    _deferred_evt_cap_rsn = str(_evt_rsn_mkr)
+                    _evt_rem_mkr = max(0.0, float(_evt_rem_mkr or 0.0))
+                else:
+                    _prepost_evts.pop(intent_id, None)
+                    return {"executed": False, "reason": _evt_rsn_mkr}
+            else:
+                _deferred_evt_cap_rsn = None
             evt_k = _evt_gk_mkr2 or evt_k
             _cand_ask_d_pre = candidate_box.get("ask_depth_usd", candidate_box.get("leg_a_ask_depth_usd")) if isinstance(candidate_box, dict) else None
             _b1_q_base = float(_rcfg_sll.get("bond1_max_join_queue_usd", _b1_gov.get("bond1_max_join_queue_usd", 350.0)) or 350.0)
@@ -11294,6 +11467,9 @@ class PolymarketLiveHarvester:
                 rem_tte_sec=(exp_ts - now_ts) if exp_ts > now_ts else candidate_box.get("rem_sec"),
                 abundant_idle_cash=_has_abundant_r0_idle_cash(self, min_free_usd=40.0, min_nav_frac=0.20),
                 base_cap_override=_b1_q_base,
+                candidate_box=candidate_box,
+                harvester=self,
+                now_ts=now_ts,
             )
             _b1_buried_s = float(_rcfg_sll.get("bond1_buried_cancel_sec", _b1_gov.get("bond1_buried_cancel_sec", 15.0)) or 15.0)
             _act_pass_evts = int(candidate_box.get("_active_passing_event_count") or getattr(self, "_last_active_passing_event_count", 0) or 0)
@@ -11422,22 +11598,40 @@ class PolymarketLiveHarvester:
                 fee_rate=_fc_fee_rate_arg,
                 for_taker_sweep=False,
                 executor=self.executor,
+                harvester=self,
             )
+            _is_idle_park_pre = bool(isinstance(candidate_box, Mapping) and candidate_box.get("_idle_cash_parking"))
             _fc_maker_0998_ok = bool(
                 (
                     _fc_zero_fee_verified
+                    or _is_idle_park_pre
                     or _fc_rb_cfg.get("bond1_postonly_maker_fast_clinch_max_bid_px") is not None
                     or _fc_rb_cfg.get("bond1_ultra_fast_60m_maker_max_bid_px") is not None
                 )
                 and _fc_maker_cap > _base_b1_cap + 1e-9
             )
-            _hard_sll_rb_ceil = 0.999 if (_fc_maker_cap >= 0.999 - 1e-9 and 0.0 < _tte_fc <= 3600.0 + 1e-9) else 0.998
+            _hard_sll_rb_ceil = (
+                0.999
+                if (
+                    _fc_maker_cap >= 0.999 - 1e-9
+                    and 0.0 < _tte_fc <= 3600.0 + 1e-9
+                )
+                else 0.998
+            )
             min_rb = float(candidate_box.get("min_resting_bid", 0.02 if _is_inv_comp_mkr else 0.940) or (0.02 if _is_inv_comp_mkr else 0.940))
             _dft_box_cost = _fc_maker_cap if (_fc_maker_0998_ok and "max_box_cost_net" not in candidate_box) else 0.994
             max_rb = min(_hard_sll_rb_ceil, float(candidate_box.get("max_box_cost_net", _dft_box_cost) or _dft_box_cost))
             if sleeve_src in {"BOND1_UMA_RESOLUTION_CARRY", "BOND2_MOOV2_WHITELIST_FINAL_HOUR_CARRY"}:
-                if _fc_maker_0998_ok and _fc_maker_cap >= 0.999 - 1e-9 and max_rb >= 0.998 - 1e-9:
-                    max_rb = min(_hard_sll_rb_ceil, max(max_rb, _fc_maker_cap))
+                if _fc_maker_0998_ok and (
+                    (_fc_maker_cap >= 0.999 - 1e-9 and max_rb >= 0.998 - 1e-9)
+                    or (_is_idle_park_pre and max_rb >= 0.994 - 1e-9)
+                ):
+                    _park_rb_ceil = (
+                        min(_hard_sll_rb_ceil, 0.998)
+                        if (_is_idle_park_pre and float(candidate_box.get("max_box_cost_net", 0.0) or 0.0) < 0.999 - 1e-9)
+                        else _hard_sll_rb_ceil
+                    )
+                    max_rb = min(_park_rb_ceil, max(max_rb, _fc_maker_cap))
                 else:
                     max_rb = min(max_rb, _fc_maker_cap)
             elif _fc_maker_0998_ok and is_verified_sp2_post_buzzer_final(candidate_box, sleeve_source=sleeve_src):
@@ -11447,11 +11641,12 @@ class PolymarketLiveHarvester:
                 and sleeve_src
                 in {
                     "MKR_LOCK1_POST_CLINCH_REBATE_SWEEPER",
+                    "MKR_REWARD_COMPLETE_SET_SHIELD",
                     "BOND3_MULTISOURCE_DEAD_SPLIT",
                     "SP4_SUBPERIOD_CLINCH_AND_PROP_EXPANSION",
                     "SP4_INGAME_MILESTONE_IRREVERSIBLE_LOCK",
                 }
-                and max_rb >= 0.998 - 1e-9
+                and (max_rb >= 0.998 - 1e-9 or (_is_idle_park_pre and max_rb >= 0.994 - 1e-9))
             ):
                 max_rb = min(_hard_sll_rb_ceil, max(max_rb, _fc_maker_cap))
             if candidate_box.get("p_model") is not None and float(candidate_box["p_model"]) < min_rb:
@@ -11714,12 +11909,16 @@ class PolymarketLiveHarvester:
                         )
                         return {"executed": False, "reason": _r1_preempt_veto}
             _r1_clip_only_pre = sleeve_src in {"B2_BARRIER_NO_LOCK", "SP2_NBA_ENDGAME_LOCK"}
+            _has_resting_parking_pre = any(
+                isinstance(_ip_chk, Mapping) and bool(_ip_chk.get("_idle_cash_parking"))
+                for _ip_chk in (getattr(self, "pending_entry_intents", None) or {}).values()
+            )
             if (
                 not _is_s2_mkr
                 and sh_int < (min_lot_shares if (_fan_active_sll or _r1_clip_only_pre) else 12)
                 and not self.dry_run
                 and anc_bid_px >= min_rb
-                and cand_vel_bps >= 40.0
+                and (cand_vel_bps >= 40.0 or _has_resting_parking_pre)
                 and self._is_v5_unleashed_active()
             ):
                 _vel_mult = float(_b1_gov.get("bond1_velocity_preempt_mult", 1.80) or 1.80)
@@ -11758,11 +11957,19 @@ class PolymarketLiveHarvester:
                     if _is_inv_comp_mkr and _held_partner_mkr_sh > 0.0:
                         sh_int = min(sh_int, int(math.floor(_held_partner_mkr_sh + 1e-9)))
             if (
-                sleeve_src in {"SP2_NBA_ENDGAME_LOCK", "B2_BARRIER_NO_LOCK", "S2_EXACT_TWAP_LOCK", "S2_RTDS_EXACT_TWAP_INTEGRATOR"}
+                (
+                    sleeve_src in {"SP2_NBA_ENDGAME_LOCK", "B2_BARRIER_NO_LOCK", "S2_EXACT_TWAP_LOCK", "S2_RTDS_EXACT_TWAP_INTEGRATOR"}
+                    or _has_resting_parking_pre
+                )
                 and sh_int < min_lot_shares
                 and not self.dry_run
                 and anc_bid_px >= min_rb
-                and ((1.0 - anc_bid_px) >= 0.010 or cand_vel_bps >= 40.0 or _is_s2_mkr)
+                and (
+                    (1.0 - anc_bid_px) >= 0.010
+                    or cand_vel_bps >= 40.0
+                    or _is_s2_mkr
+                    or _has_resting_parking_pre
+                )
                 and self._is_v5_unleashed_active()
             ):
                 budget, _pr1_evicted = await maybe_preempt_idle_carry_for_priority_r1(
@@ -11770,6 +11977,7 @@ class PolymarketLiveHarvester:
                     _b1_gov, _rcfg_sll, _gsn_s, exp_ts - now_ts, now_ts,
                     dedupe_k=dedupe_k, min_lot_shares=min_lot_shares, evt_rem_mkr=_evt_rem_mkr,
                     cand_vel_bps=_cand_edge_hr, sll_budget_kw=_sll_b_kw,
+                    allow_higher_r0_or_bucket2=_has_resting_parking_pre,
                 )
                 if _pr1_evicted:
                     collat = getattr(self, "_last_known_collateral", collat)
@@ -11777,6 +11985,61 @@ class PolymarketLiveHarvester:
                     sh_int = int(math.floor(budget / anc_bid_px))
                     if _is_inv_comp_mkr and _held_partner_mkr_sh > 0.0:
                         sh_int = min(sh_int, int(math.floor(_held_partner_mkr_sh + 1e-9)))
+            if (
+                sh_int < min_lot_shares
+                and not self.dry_run
+                and not _is_inv_comp_mkr
+                and anc_bid_px >= min_rb
+            ):
+                budget, _evt_rem_mkr, _buried_evicted_k = await maybe_preempt_intra_event_buried_sll_maker(
+                    self,
+                    candidate_box,
+                    sleeve_src,
+                    mid_a,
+                    tok_a,
+                    anc_bid_px,
+                    budget,
+                    _evt_rem_mkr,
+                    collat,
+                    own_mkr_grad,
+                    _enforce_b1_v53,
+                    _b1_gov,
+                    _rcfg_sll,
+                    _gsn_s,
+                    exp_ts - now_ts,
+                    now_ts,
+                    intent_id=intent_id,
+                    dedupe_k=dedupe_k,
+                    min_lot_shares=min_lot_shares,
+                    sll_budget_kw=_sll_b_kw,
+                )
+                if _buried_evicted_k:
+                    collat = getattr(self, "_last_known_collateral", collat)
+                    _deferred_evt_cap_rsn = None
+                    if not self.dry_run and evt_k and intent_id not in _prepost_evts:
+                        _prepost_evts[intent_id] = {
+                            "trade_id": intent_id,
+                            "market_id": mid_a,
+                            "condition_id": cid_a,
+                            "inflight_key": dedupe_k,
+                            "event_group_key": evt_k,
+                            "event_id": candidate_box.get("event_id"),
+                            "title": str(candidate_box.get("title") or candidate_box.get("leg_a_label") or cand_asset or mid_a),
+                            "direction": str(candidate_box.get("leg_a_side") or candidate_box.get("direction") or "YES"),
+                            "leg_a_label": candidate_box.get("leg_a_label"),
+                            "asset": cand_asset,
+                            "expiry_ts": exp_ts,
+                            "notional_usd": 5.0,
+                            "live_maker_anchor_inflight": True,
+                        }
+                    logger.info(
+                        f"[PCL-174 INTRA-EVENT BURIED PREEMPT] {sleeve_src} {dedupe_k} evicted buried sibling {_buried_evicted_k} "
+                        f"-> budget=${budget:.2f} (evt_rem=${_evt_rem_mkr:.2f})"
+                    )
+                    sh_int = int(math.floor(budget / anc_bid_px))
+            if _deferred_evt_cap_rsn is not None and sh_int < min_lot_shares:
+                _prepost_evts.pop(intent_id, None)
+                return {"executed": False, "reason": _deferred_evt_cap_rsn}
             if _is_inv_comp_mkr:
                 _held_partner_mkr_sh, _partner_cost_ps_mkr, _inv_leg_cap_mkr2 = resolve_unencumbered_partner_inventory_and_leg_cap(
                     self, candidate_box, _partner_tok_mkr, default_max_box_net=0.994, now_ts=time.time(), exclude_intent_id=intent_id, verify_wallet=False
@@ -11989,7 +12252,14 @@ class PolymarketLiveHarvester:
                     max_rb = min(max_rb, 0.998)
                     if anc_bid_px > max_rb:
                         anc_bid_px = round(math.floor((max_rb + 1e-9) / max(0.01, _tk_wf)) * max(0.01, _tk_wf), 4)
-                elif 0.0001 <= _tk_wf < 0.01 and 0.0 < _tte_fc <= 3600.0 + 1e-9 and not _is_inv_comp_mkr:
+                elif (
+                    0.0001 <= _tk_wf < 0.01
+                    and (
+                        0.0 < _tte_fc <= 3600.0 + 1e-9
+                        or (bool(candidate_box.get("_idle_cash_parking")) and 0.0 < _tte_fc <= 86400.0 + 1e-9)
+                    )
+                    and not _is_inv_comp_mkr
+                ):
                     _fc_maker_cap_tk = resolve_sll_effective_max_bid_px(
                         candidate_box,
                         _fc_rb_cfg,
@@ -12000,12 +12270,23 @@ class PolymarketLiveHarvester:
                         for_taker_sweep=False,
                         executor=self.executor,
                         tick_size_hint=_tk_wf,
+                        harvester=self,
                     )
                     if _fc_maker_cap_tk > max_rb + 1e-9 and (
                         is_verified_sp2_post_buzzer_final(candidate_box, sleeve_source=sleeve_src)
                         or max_rb >= 0.998 - 1e-9
+                        or bool(candidate_box.get("_idle_cash_parking"))
                     ):
-                        max_rb = min(0.999, _fc_maker_cap_tk)
+                        _tk_rb_ceil = (
+                            min(_hard_sll_rb_ceil, 0.998)
+                            if (
+                                bool(candidate_box.get("_idle_cash_parking"))
+                                and candidate_box.get("max_box_cost_net") is not None
+                                and float(candidate_box.get("max_box_cost_net") or 0.0) < 0.999 - 1e-9
+                            )
+                            else _hard_sll_rb_ceil
+                        )
+                        max_rb = min(_tk_rb_ceil, _fc_maker_cap_tk)
                         _fc_maker_0998_ok = True
                 if _fc_maker_0998_ok and max_rb > _base_b1_cap:
                     if isinstance(candidate_box, dict):
@@ -12024,7 +12305,13 @@ class PolymarketLiveHarvester:
                     bk_win_f, bk_opp_f, _peg_cand_sll, anc_bid_px, min_rb, max_rb, max_opp, budget,
                     _tk_wf, _real_clob_sll, _enforce_b1_v53, _is_mlk1, _is_s2_mkr, _repost_n_in, _b1_q_cap,
                     coarse_01_pinned=_c400_pin_pre,
+                    harvester=self,
+                    now_ts=now_ts,
                 )
+                if isinstance(candidate_box, dict) and isinstance(_peg_cand_sll, Mapping):
+                    for _pk_sync in ("_idle_cash_parking", "_idle_cash_parking_rewards_priority", "clob_rewards_daily_rate_usd"):
+                        if _peg_cand_sll.get(_pk_sync) is not None:
+                            candidate_box[_pk_sync] = _peg_cand_sll[_pk_sync]
                 if _veto_r is not None:
                     _uma_st_sp_cl = str(candidate_box.get("umaResolutionStatus") or candidate_box.get("uma_status") or "").strip().lower()
                     _split_clinch_eligible = bool(
@@ -12718,6 +13005,13 @@ class PolymarketLiveHarvester:
                 "is_zero_fee": bool(_fc_zero_fee_verified),
                 "effective_max_bid_px": round(float(_fc_maker_cap), 4),
                 "velocity_bps_hr": _posted_nom_vel,
+                "_idle_cash_parking": bool(candidate_box.get("_idle_cash_parking")),
+                "_idle_cash_parking_rewards_priority": bool(candidate_box.get("_idle_cash_parking_rewards_priority")),
+                **(
+                    {"clob_rewards_daily_rate_usd": round(float(candidate_box.get("clob_rewards_daily_rate_usd") or 0.0), 4)}
+                    if float(candidate_box.get("clob_rewards_daily_rate_usd") or 0.0) > 0.0
+                    else {}
+                ),
             }
             _prepost_res.pop(intent_id, None)
             _prepost_r1_res.pop(intent_id, None)
@@ -13094,6 +13388,8 @@ class PolymarketLiveHarvester:
                                         and float(_max_cand_vol) >= 500.0
                                     ):
                                         _base_max_outbid_rp = max(8, _base_max_outbid_rp)
+                                elif sleeve_src == "SP4_SUBPERIOD_CLINCH_AND_PROP_EXPANSION":
+                                    _base_max_outbid_rp = max(6, _base_max_outbid_rp)
                                 _eff_buried_s = prepare_sll_stalk_guard(
                                     self, dedupe_k, candidate_box, _repost_n_in, time.monotonic() - t_sll_0,
                                     _base_max_outbid_rp,
@@ -13110,6 +13406,7 @@ class PolymarketLiveHarvester:
                                         "BOND2_MOOV2_WHITELIST_FINAL_HOUR_CARRY",
                                         "BOND3_MULTISOURCE_DEAD_SPLIT",
                                         "MKR_LOCK1_POST_CLINCH_REBATE_SWEEPER",
+                                        "SP4_SUBPERIOD_CLINCH_AND_PROP_EXPANSION",
                                         "SP2_NBA_ENDGAME_LOCK",
                                     }
                                     and posted_px >= 0.9980 - 1e-4
@@ -13183,15 +13480,20 @@ class PolymarketLiveHarvester:
                                     and (last_top_bid_px is None or float(last_top_bid_px) <= posted_px + 1e-6)
                                     and buried_since_mono is None
                                 )
+                                _sp2_hyst_hold_r = bool(
+                                    sleeve_src == "SP2_NBA_ENDGAME_LOCK"
+                                    and isinstance(candidate_box, Mapping)
+                                    and candidate_box.get("_sp2_hysteresis_hold_active")
+                                )
                                 _, deadline, _ = compute_sll_maker_keep_and_renew(
                                     sleeve_src, uws_ok=bool(uws is not None and uws.is_healthy()), exp_ts=exp_ts,
                                     now_ts=time.time(), created_mono=t_sll_0, now_mono=time.monotonic(),
-                                    deadline_mono=deadline, posted_px=posted_px, cur_best_bid=(posted_px if _renew_fifo_r1 else last_top_bid_px),
-                                    buried_since_mono=buried_since_mono, rcfg=_rcfg_sll, first_post_elapsed_s=_fp_el,
-                                    has_active_asks=(_last_has_active_asks if sleeve_src == "B2_BARRIER_NO_LOCK" else (True if (_renew_fifo_r1 or bool(candidate_box.get("_ample_idle_cash_hold"))) else _last_has_active_asks)),
+                                    deadline_mono=deadline, posted_px=posted_px, cur_best_bid=(posted_px if (_renew_fifo_r1 or _sp2_hyst_hold_r) else last_top_bid_px),
+                                    buried_since_mono=(None if _sp2_hyst_hold_r else buried_since_mono), rcfg=_rcfg_sll, first_post_elapsed_s=_fp_el,
+                                    has_active_asks=(_last_has_active_asks if sleeve_src == "B2_BARRIER_NO_LOCK" else (True if (_renew_fifo_r1 or _sp2_hyst_hold_r or bool(candidate_box.get("_ample_idle_cash_hold"))) else _last_has_active_asks)),
                                     matched_notional_usd=float((self.pending_entry_intents.get(intent_id) or {}).get("matched_notional_usd") or 0.0),
                                     volume_24h_usd=(_max_cand_vol if sleeve_src == "B2_BARRIER_NO_LOCK" else _eff_cand_vol),
-                                    fifo_rank1=(True if (_renew_fifo_r1 or (bool(candidate_box.get("_ample_idle_cash_hold")) and sleeve_src != "B2_BARRIER_NO_LOCK")) else None),
+                                    fifo_rank1=(True if (_renew_fifo_r1 or _sp2_hyst_hold_r or (bool(candidate_box.get("_ample_idle_cash_hold")) and sleeve_src != "B2_BARRIER_NO_LOCK")) else None),
                                 )
                         _poll_iv_s = 1.5 if (_repost_n_in > 0 and last_fill_poll == t_sll_0 and (deadline - t_sll_0) >= 60.0) else 15.0
                         if hasattr(self.executor, "get_order_fill_summary") and (time.monotonic() - last_fill_poll) >= _poll_iv_s:
@@ -13239,15 +13541,20 @@ class PolymarketLiveHarvester:
                                     and (last_top_bid_px is None or float(last_top_bid_px) <= posted_px + 1e-6)
                                     and buried_since_mono is None
                                 )
+                                _sp2_hyst_hold_p = bool(
+                                    sleeve_src == "SP2_NBA_ENDGAME_LOCK"
+                                    and isinstance(candidate_box, Mapping)
+                                    and candidate_box.get("_sp2_hysteresis_hold_active")
+                                )
                                 _, deadline, _ = compute_sll_maker_keep_and_renew(
                                     sleeve_src, uws_ok=bool(uws is not None and uws.is_healthy()), exp_ts=exp_ts,
                                     now_ts=time.time(), created_mono=t_sll_0, now_mono=time.monotonic(),
-                                    deadline_mono=deadline, posted_px=posted_px, cur_best_bid=(posted_px if _poll_fifo_r1 else last_top_bid_px),
-                                    buried_since_mono=buried_since_mono, rcfg=_rcfg_sll, first_post_elapsed_s=_fp_el,
-                                    has_active_asks=(_last_has_active_asks if sleeve_src == "B2_BARRIER_NO_LOCK" else (True if (_poll_fifo_r1 or bool(candidate_box.get("_ample_idle_cash_hold"))) else _last_has_active_asks)),
+                                    deadline_mono=deadline, posted_px=posted_px, cur_best_bid=(posted_px if (_poll_fifo_r1 or _sp2_hyst_hold_p) else last_top_bid_px),
+                                    buried_since_mono=(None if _sp2_hyst_hold_p else buried_since_mono), rcfg=_rcfg_sll, first_post_elapsed_s=_fp_el,
+                                    has_active_asks=(_last_has_active_asks if sleeve_src == "B2_BARRIER_NO_LOCK" else (True if (_poll_fifo_r1 or _sp2_hyst_hold_p or bool(candidate_box.get("_ample_idle_cash_hold"))) else _last_has_active_asks)),
                                     matched_notional_usd=float((self.pending_entry_intents.get(intent_id) or {}).get("matched_notional_usd") or 0.0),
                                     volume_24h_usd=(_max_cand_vol if sleeve_src == "B2_BARRIER_NO_LOCK" else _eff_cand_vol),
-                                    fifo_rank1=(True if (_poll_fifo_r1 or (bool(candidate_box.get("_ample_idle_cash_hold")) and sleeve_src != "B2_BARRIER_NO_LOCK")) else None),
+                                    fifo_rank1=(True if (_poll_fifo_r1 or _sp2_hyst_hold_p or (bool(candidate_box.get("_ample_idle_cash_hold")) and sleeve_src != "B2_BARRIER_NO_LOCK")) else None),
                                 )
                 except BaseException as _mon_exc:
                     logger.warning(f"[BOND1 MONITOR INTERRUPTED] {box_id}: {_mon_exc}; reconciling/canceling {maker_oid} before releasing intent.")
@@ -13489,7 +13796,7 @@ class PolymarketLiveHarvester:
                         and not self.dry_run
                         and not getattr(self, "_shutdown_requested", False)
                         and preempt_why != "SHUTDOWN"
-                        and not preempt_why.startswith(("VELOCITY_UPGRADE:", "S2_TIER1_UPGRADE:", "PRIORITY_R1_PREEMPT:", "B2_SUBCAP_ROTATE:", "GOVERNANCE_DISABLED"))
+                        and not preempt_why.startswith(("VELOCITY_UPGRADE:", "S2_TIER1_UPGRADE:", "PRIORITY_R1_PREEMPT:", "B2_SUBCAP_ROTATE:", "GOVERNANCE_DISABLED", "INTRA_EVENT_BURIED_PREEMPT:", "IDLE_CASH_PARKING_PREEMPT:"))
                         and _repost_n_in < 3
                         and _ok_pe0
                     ):
@@ -14249,7 +14556,10 @@ class PolymarketLiveHarvester:
         r2b = manage_v8_lp_2b_post_clinch_tail_lock(self, now_ts=now_f)
         r2a = step_v8_lp_2a_cover_floor_orchestrator(self, now_ts=now_f)
         r4b = step_v11_mode_4b_maker_fok_canary(self, now_ts=now_f)
+        from src.polymarket_research.riskless_protocol_v2_expansion import preempt_idle_cash_parking_for_bucket2_sync
+
         rdb = step_v13_domain_b_rebate_maker_orchestrator(self, now_ts=now_f)
+        preempt_idle_cash_parking_for_bucket2_sync(self, now_ts=now_f)
         rgt = step_v14_graduated_tournament_orchestrator(self, now_ts=now_f)
         return {"lp_2b": r2b, "lp_2a": r2a, "mode_4b": r4b, "domain_b": rdb, "graduated_tournament": rgt}
 
@@ -14360,6 +14670,82 @@ class PolymarketLiveHarvester:
                         return True
         return False
 
+    def _recorder_d1fast_covered_assets(self, now_ts: Optional[float] = None) -> Set[str]:
+        """
+        Assets (`BTC`, `ETH`, `SOL`, `XRP`, `HYPE`) whose 15m/5m D1 books are already streamed at
+        `0.2ms` age by `polymarket-recorder.service` (`enable_recorder_d1fast_ipc=True`) and pushed
+        directly to Harvester via `<2ms` `D1FAST` IPC with embedded `ws_books`. Avoids triplicating
+        `90.3%` of D1 CLOB WS volume onto Harvester's 6 CLOB WS shards, with `<=15s` auto-failover.
+        """
+        shm_ov = self.__dict__.get("_shm_dir_override")
+        if shm_ov is None and getattr(self, "dry_run", True):
+            return set()
+        try:
+            rb_gov = (getattr(GLOBAL_GOVERNANCE_MANAGER, "snapshot", None) or {}).get("riskless_boxes") or {}
+        except Exception:
+            rb_gov = {}
+        if isinstance(rb_gov, Mapping) and rb_gov and not bool(rb_gov.get("enable_recorder_d1fast_ipc", True)):
+            return set()
+        now_f = float(time.time() if now_ts is None else now_ts)
+        if shm_ov is None:
+            cached = self.__dict__.get("_rec_d1fast_assets_cache")
+            if isinstance(cached, tuple) and len(cached) == 2 and (now_f - float(cached[0])) < 10.0:
+                return set(cached[1])
+        shm_root = Path(shm_ov) if shm_ov is not None else Path("/dev/shm")
+        if not shm_root.is_dir():
+            return set()
+        max_age = float(
+            (rb_gov.get("ipc_subhourly_d1_max_age_sec", 15.0) if isinstance(rb_gov, Mapping) else 15.0) or 15.0
+        )
+        covered: Set[str] = set()
+        for asset_c in ("BTC", "ETH", "SOL", "XRP", "HYPE"):
+            p_c = shm_root / f"pm_fast_tick_{asset_c}.json"
+            try:
+                st_c = p_c.stat()
+                if st_c.st_size > 200 and (now_f - float(st_c.st_mtime)) <= max_age:
+                    covered.add(asset_c)
+            except OSError:
+                continue
+        if shm_ov is None:
+            self.__dict__["_rec_d1fast_assets_cache"] = (now_f, frozenset(covered))
+        return covered
+
+    def _is_d1_probation_ws_suppressed(self, now_ts: Optional[float] = None) -> bool:
+        """
+        True when native WS D1 scanning cannot execute live (scanner disabled, D1 disabled/paused,
+        or D1 probation breaker tripped). Prevents subscribing 24 ultra-high-churn 5m/15m tokens
+        (99.5% of CLOB WS volume) onto Harvester's 6 CLOB WS shards while D1 is blocked.
+        """
+        try:
+            rb_gov = (getattr(GLOBAL_GOVERNANCE_MANAGER, "snapshot", None) or {}).get("riskless_boxes") or {}
+        except Exception:
+            rb_gov = {}
+        if not isinstance(rb_gov, Mapping):
+            return False
+        if not bool(rb_gov.get("enable_internal_d1_ws_scanner", True)):
+            return True
+        if not bool(rb_gov.get("enable_graduated_d1_box", True)):
+            return True
+        paused = {str(x).strip().upper() for x in (rb_gov.get("paused_riskless_sleeves") or ()) if str(x).strip()}
+        if {"D1_SAME_ORACLE_DOMINANCE_BOX", "D1_4H_DOMINANCE_BOX"} <= paused:
+            return True
+        now_f = float(time.time() if now_ts is None else now_ts)
+        try:
+            from src.polymarket_research.stage_c_zero_loss_velocity import evaluate_d1_live_probation_breaker
+
+            return (
+                evaluate_d1_live_probation_breaker(
+                    self,
+                    rb_gov,
+                    sleeve="D1_SAME_ORACLE_DOMINANCE_BOX",
+                    box_type="DOMINANCE",
+                    now_ts=now_f,
+                )
+                is not None
+            )
+        except Exception:
+            return False
+
     def _desired_market_ws_tokens(self, now_ts: Optional[float] = None) -> List[str]:
         from src.polymarket_research.riskless_protocol_v2_expansion import desired_market_ws_tokens_impl
         now_f = float(time.time() if now_ts is None else now_ts)
@@ -14367,15 +14753,46 @@ class PolymarketLiveHarvester:
         lp2a_toks = self._load_v8_lp2a_ws_candidate_tokens(now_f)
         r0_ws_toks = self._load_r0_ws_top30_watchlist_tokens(now_f)
         rec_map = getattr(self, "_recent_candidate_ws_tokens", None) or {}
-        cand_toks = [str(k) for k, exp_t in list(rec_map.items()) if k and float(exp_t or 0.0) > now_f]
         d1_nat_map = getattr(self, "_d1_ws_pairs", None) or {}
-        d1_nat_toks = [
-            str(t)
-            for p_rec in list(d1_nat_map.values())
-            if isinstance(p_rec, dict) and float(p_rec.get("expiry_ts") or 0.0) > now_f + 12.0
-            for t in (p_rec.get("tok_a"), p_rec.get("tok_b"), p_rec.get("opp_a"), p_rec.get("opp_b"))
-            if t
-        ]
+        _d1_ws_sup = self._is_d1_probation_ws_suppressed(now_f)
+        _rec_d1_cov = set() if _d1_ws_sup else self._recorder_d1fast_covered_assets(now_f)
+        if _d1_ws_sup:
+            _drop_d1_toks = {
+                str(t)
+                for p_rec in list(d1_nat_map.values())
+                if isinstance(p_rec, dict)
+                for t in (p_rec.get("tok_a"), p_rec.get("tok_b"), p_rec.get("opp_a"), p_rec.get("opp_b"))
+                if t
+            }
+            if _drop_d1_toks:
+                if isinstance(rec_map, dict):
+                    for _dt in _drop_d1_toks:
+                        rec_map.pop(_dt, None)
+                base_toks = [t for t in base_toks if t not in _drop_d1_toks]
+            d1_nat_toks = []
+        else:
+            _drop_rec_toks: Set[str] = set()
+            d1_nat_toks = []
+            for p_rec in list(d1_nat_map.values()):
+                if not isinstance(p_rec, dict):
+                    continue
+                _p_asset = str(p_rec.get("asset") or "").strip().upper()
+                _is_4h_p = bool(p_rec.get("is_4h_mixed")) or ("4h" in str(p_rec.get("pair_horizons") or "").lower())
+                if _rec_d1_cov and (not _is_4h_p) and _p_asset in _rec_d1_cov:
+                    for t in (p_rec.get("tok_a"), p_rec.get("tok_b"), p_rec.get("opp_a"), p_rec.get("opp_b")):
+                        if t:
+                            _drop_rec_toks.add(str(t))
+                    continue
+                if float(p_rec.get("expiry_ts") or 0.0) > now_f + 12.0:
+                    for t in (p_rec.get("tok_a"), p_rec.get("tok_b"), p_rec.get("opp_a"), p_rec.get("opp_b")):
+                        if t:
+                            d1_nat_toks.append(str(t))
+            if _drop_rec_toks:
+                if isinstance(rec_map, dict):
+                    for _dt in _drop_rec_toks:
+                        rec_map.pop(_dt, None)
+                base_toks = [t for t in base_toks if t not in _drop_rec_toks]
+        cand_toks = [str(k) for k, exp_t in list(rec_map.items()) if k and float(exp_t or 0.0) > now_f]
         if not lp2a_toks and not r0_ws_toks and not cand_toks and not d1_nat_toks:
             return base_toks
         ws_obj = getattr(self, "_pos_market_ws", None)
@@ -14500,6 +14917,12 @@ class PolymarketLiveHarvester:
                 if b_type_c == "WS_PREWARM_REG":
                     # Non-tradeable alpha124 D1 pre-warm + 0ms native WS scanner registration.
                     self._record_seen_d1_emit_id(emit_id)
+                    if self._is_d1_probation_ws_suppressed(now_ts):
+                        continue
+                    _pw_asset = str(cand.get("asset") or "").strip().upper()
+                    _pw_is_4h = bool(cand.get("is_4h_mixed")) or ("4h" in str(cand.get("pair_horizons") or "").lower())
+                    if (not _pw_is_4h) and _pw_asset in self._recorder_d1fast_covered_assets(now_ts):
+                        continue
                     _pw_toks = self._record_candidate_ws_and_prewarm(cand, now_ts)
                     if _pw_toks:
                         prewarm_ws_toks.extend(_pw_toks)
@@ -18853,6 +19276,11 @@ class PolymarketLiveHarvester:
                 ],
             ]
             _b1_fast_cap = max(_b1_fast_cap_candidates)
+            _b1_ultra_60m_cap = (
+                min(0.999, float(rb_cfg["bond1_ultra_fast_60m_maker_max_bid_px"]))
+                if rb_cfg.get("bond1_ultra_fast_60m_maker_max_bid_px") is not None
+                else 0.0
+            )
             _b1_fast_lock_s = max(900.0, float(rb_cfg.get("bond1_fast_clinch_max_lockup_sec", 10800.0) or 10800.0))
             _overcap_b1_mids = set()
             for _iv in list(self.pending_entry_intents.values()):
@@ -18867,17 +19295,28 @@ class PolymarketLiveHarvester:
                     continue
                 _iv_bid_px = float(_iv.get("anchor_bid_px") or _iv.get("limit_price") or 0.0)
                 _iv_exp_ts = float(_iv.get("expiry_ts") or _iv.get("candle_expiry_ts") or _iv.get("end_ts") or 0.0)
+                _iv_rem_s = (_iv_exp_ts - now_ts) if _iv_exp_ts > 0.0 else 0.0
+                _iv_is_park = bool(_iv.get("_idle_cash_parking"))
                 _iv_explicit_not_fc = (
                     "fast_clinch_tier" in _iv
                     and not bool(_iv.get("fast_clinch_tier"))
                     and not bool(_iv.get("deterministic_clinch_verified"))
+                    and not _iv_is_park
                 )
                 _is_fast_clinch_iv = False if _iv_explicit_not_fc else bool(
                     _iv.get("fast_clinch_tier")
                     or _iv.get("deterministic_clinch_verified")
-                    or (_iv_exp_ts > 0.0 and -_b1_fast_lock_s <= (_iv_exp_ts - now_ts) <= _b1_fast_lock_s)
+                    or (_iv_is_park and _iv_exp_ts > 0.0 and -3600.0 <= _iv_rem_s <= 86400.0)
+                    or (_iv_exp_ts > 0.0 and -_b1_fast_lock_s <= _iv_rem_s <= _b1_fast_lock_s)
                 )
                 _eff_b1_cap = max(_b1_hot_cap, _b1_fast_cap) if _is_fast_clinch_iv else _b1_hot_cap
+                if (
+                    _is_fast_clinch_iv
+                    and _b1_ultra_60m_cap > _eff_b1_cap + 1e-9
+                    and _iv_exp_ts > 0.0
+                    and 0.0 < _iv_rem_s <= 3600.0 + 1e-6
+                ):
+                    _eff_b1_cap = max(_eff_b1_cap, _b1_ultra_60m_cap)
                 if _iv_bid_px > _eff_b1_cap + 1e-6:
                     _overcap_b1_mids.add(str(_iv.get("market_id") or ""))
             if _overcap_b1_mids:

@@ -362,6 +362,7 @@ class TestPCL112R0IntracycleFillAndSilenceTTL(unittest.TestCase):
                     ebg.PAUSED_LIVE_SHADOW_TRACKS - {
                         "T4A_CRYPTO_RANGE_VS_ABOVE_PARITY",
                         "T4G_ESPORTS_BO3_MATH_RV",
+                        "R0_26_COMBAT_UFC_DISTANCE_VS_DECISION_DOMINANCE",
                     }
                 ),
             },
@@ -401,7 +402,7 @@ class TestPCL112R0IntracycleFillAndSilenceTTL(unittest.TestCase):
         self.assertEqual(rep["tracks"]["R0_26_COMBAT_UFC_DISTANCE_VS_DECISION_DOMINANCE"]["silence_ttl"]["status"], "SIGNALS_NO_FILLS")
         self.assertEqual(rep["tracks"]["T4D_FAVORITE_LONGSHOT_BIAS_NO"]["silence_ttl"]["status"], "PAUSED_DRAINING")
         self.assertEqual(rep["tracks"]["R0_07_DOWN_BARRIER_MONOTONICITY_BOX"]["silence_ttl"]["status"], "PAUSED")
-        self.assertEqual(rep["tracks"]["S4A_DISPUTED_COMPLETE_SET_MERGE"]["silence_ttl"]["status"], "RETIRED_STRUCTURAL")
+        self.assertEqual(rep["tracks"]["S4A_DISPUTED_COMPLETE_SET_MERGE"]["silence_ttl"]["status"], "AUDIT_PARSER")
         # DSR n_trials stays honest across ALL tracks including paused/retired
         self.assertEqual(rep["silence_ttl_summary"]["dsr_n_trials"], len(ebg.TRACK_IDS))
         self.assertEqual(rep["silence_ttl_summary"]["r0_tape_diag_total"]["TAPE_ZERO_VOL"], 33)

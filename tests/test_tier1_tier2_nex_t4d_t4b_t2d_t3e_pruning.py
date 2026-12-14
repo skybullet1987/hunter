@@ -200,7 +200,7 @@ class TestTier1AndTier2Upgrades(unittest.TestCase):
             self.assertFalse(arena._is_track_paused("T3E_LIVE_METAR_WEATHER_LOCK"))
             self.assertFalse(arena._is_track_paused("T2C_DERIBIT_IV_AND_MACRO_LADDERS"))
             self.assertTrue(arena._is_track_paused("T4G_ESPORTS_BO3_MATH_RV"))  # Pruned in PCL-134
-            self.assertFalse(arena._is_track_paused("T5J_ZERO_FEE_UPSPIKE_FADE_AND_POLARITY"))
+            self.assertTrue(arena._is_track_paused("T5J_ZERO_FEE_UPSPIKE_FADE_AND_POLARITY"))  # Pruned in PCL-171
             self.assertFalse(
                 arena._open_shadow_position(
                     "T3A_HRRR_WEATHER_NO", "3A_BLK", {"market_id": "m1", "side": "NO", "obi": 0.0}, "t1", 0.9, 1_796_250_000.0

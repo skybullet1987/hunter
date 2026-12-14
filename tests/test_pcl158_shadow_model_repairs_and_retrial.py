@@ -101,8 +101,8 @@ class TestPCL158ShadowModelRepairsAndRetrial(unittest.TestCase):
     def test_01_registry_unpause_parity_and_strict_shadow_only_isolation(self) -> None:
         self.assertEqual(len(TRACK_IDS), 104)
         self.assertEqual(bsa.REPAIRED_PCL158_UNPAUSED_SHADOW_TRACKS, EXPECTED_REPAIRED_10)
-        self.assertEqual(len(bsa.PAUSED_LIVE_SHADOW_TRACKS), 72)
-        self.assertEqual(len(TRACK_IDS) - len(bsa.PAUSED_LIVE_SHADOW_TRACKS), 32)
+        self.assertEqual(len(bsa.PAUSED_LIVE_SHADOW_TRACKS), 68)
+        self.assertEqual(len(TRACK_IDS) - len(bsa.PAUSED_LIVE_SHADOW_TRACKS), 36)
         self.assertEqual(bsa.PAUSED_LIVE_SHADOW_TRACKS, ebg.PAUSED_LIVE_SHADOW_TRACKS)
         self.assertIn("T4H_KALSHI_WEATHER_ORACLE", bsa.PAUSED_LIVE_SHADOW_SUBENGINES)
 

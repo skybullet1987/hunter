@@ -72,8 +72,8 @@ class TestPCL172TMakerTapeFillsT15CTelemetryAndR0Pruning(unittest.TestCase):
     def test_01_registry_slot_budget_and_shadow_only(self) -> None:
         self.assertEqual(len(TRACK_IDS), 104)
         self.assertEqual(len(bsa.PAUSED_PCL172_SHADOW_TRACKS), 13)
-        self.assertEqual(len(bsa.PAUSED_LIVE_SHADOW_TRACKS), 72)
-        self.assertEqual(len(TRACK_IDS) - len(bsa.PAUSED_LIVE_SHADOW_TRACKS), 32)
+        self.assertEqual(len(bsa.PAUSED_LIVE_SHADOW_TRACKS), 68)
+        self.assertEqual(len(TRACK_IDS) - len(bsa.PAUSED_LIVE_SHADOW_TRACKS), 36)
         self.assertEqual(bsa.PAUSED_LIVE_SHADOW_TRACKS, ebg.PAUSED_LIVE_SHADOW_TRACKS)
 
         for pruned in bsa.PAUSED_PCL172_SHADOW_TRACKS:

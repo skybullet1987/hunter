@@ -302,25 +302,256 @@ V8_UNHEDGED_MIDBOOK_BLOCKED_MODES = frozenset(
 )
 
 
-def check_d001_disputed_kmia_guard(candidate_box: Mapping[str, Any]) -> Optional[str]:
-    """D-001: Hard-blocks any interaction with disputed KMIA markets (6707503, 6707502) or UMA-disputed candidates."""
+def is_verified_same_condition_disputed_c1_instant_merge(
+    candidate_box: Mapping[str, Any],
+    *,
+    harvester: Any = None,
+    is_maker: bool = False,
+) -> bool:
+    """
+    PCL-174 / D-001 Strict Narrow Exemption:
+    Returns True ONLY for a same-condition, standard binary CTF (`neg_risk is False`) dual-leg
+    `C1_BINARY_COMPLETE_SET` taker instant-merge (`c_net <= 0.985`, `>= 2.25x` L2 ask depth on both
+    YES and NO legs, Relayer V2 headroom `>= 10`, `market_id not in {"6707502", "6707503"}`).
+    All single-leg, maker, cross-condition, `neg_risk=True`, or historical KMIA candidates fail closed.
+    """
+    if is_maker or not isinstance(candidate_box, Mapping):
+        return False
+    btype = str(candidate_box.get("box_type") or "").strip().upper()
+    sl_src = str(candidate_box.get("sleeve_source") or candidate_box.get("sleeve") or "").strip().upper()
+    if btype not in {"COMPLETE_SET", "C1_BINARY_COMPLETE_SET", "ZEROFEE1_C1_COMPLETE_SET"}:
+        return False
+    if sl_src not in {
+        "",
+        "C1_BINARY_COMPLETE_SET",
+        "ZEROFEE1_C1_COMPLETE_SET",
+        "S4A_DISPUTED_COMPLETE_SET_MERGE",
+    }:
+        return False
+    exec_mode = str(candidate_box.get("execution_mode") or candidate_box.get("mode") or "").strip().upper()
+    if (
+        "MAKER" in exec_mode
+        or bool(candidate_box.get("c1_passive_maker_first"))
+        or bool(candidate_box.get("xm_passive_maker_canary"))
+        or bool(candidate_box.get("inventory_backed_completion"))
+        or bool(candidate_box.get("_from_c1_passive_fallback"))
+        or bool(candidate_box.get("_inventory_backed_maker"))
+    ):
+        return False
+    if candidate_box.get("_had_explicit_condition_id") is False:
+        return False
+    legs_seq = candidate_box.get("legs")
+    legs_list = [lg for lg in legs_seq if isinstance(lg, Mapping)] if isinstance(legs_seq, Sequence) and not isinstance(legs_seq, (str, bytes)) else []
+    if legs_list and len(legs_list) != 2:
+        return False
+    if candidate_box.get("no_legs") or candidate_box.get("yes_sell_legs") or candidate_box.get("liquid_yes_sells"):
+        return False
+    mids_raw = [
+        str(candidate_box.get("market_id") or "").strip(),
+        str(candidate_box.get("leg_a_market_id") or "").strip(),
+        str(candidate_box.get("leg_b_market_id") or "").strip(),
+        *(str(lg.get("market_id") or "").strip() for lg in legs_list),
+    ]
+    non_empty_mids = [m for m in mids_raw if m]
+    if any(m in DISPUTED_KMIA_MARKET_IDS for m in non_empty_mids):
+        return False
+    if len(set(non_empty_mids)) > 1:
+        return False
+    mid_canon = non_empty_mids[0] if non_empty_mids else ""
+    cid_top = str(candidate_box.get("condition_id") or "").strip()
+    cid_a = str(candidate_box.get("leg_a_condition_id") or (legs_list[0].get("condition_id") if len(legs_list) == 2 else "") or cid_top).strip()
+    cid_b = str(candidate_box.get("leg_b_condition_id") or (legs_list[1].get("condition_id") if len(legs_list) == 2 else "") or cid_top).strip()
+    if not cid_a or not cid_b or cid_a.lower() != cid_b.lower():
+        return False
+    if cid_top and cid_top.lower() != cid_a.lower():
+        return False
+    if mid_canon and cid_a == mid_canon and not cid_a.lower().startswith("0x"):
+        return False
+    for lg in legs_list:
+        l_cid = str(lg.get("condition_id") or "").strip()
+        if l_cid and l_cid.lower() != cid_a.lower():
+            return False
+    for nr_val in (
+        candidate_box.get("neg_risk"),
+        candidate_box.get("negRisk"),
+        candidate_box.get("leg_a_neg_risk"),
+        candidate_box.get("leg_b_neg_risk"),
+        *(lg.get("neg_risk") for lg in legs_list),
+    ):
+        if bool(nr_val):
+            return False
+    tok_a = str(
+        candidate_box.get("yes_token_id")
+        or candidate_box.get("leg_a_token_id")
+        or (legs_list[0].get("token_id") if len(legs_list) == 2 else "")
+        or ""
+    ).strip()
+    tok_b = str(
+        candidate_box.get("no_token_id")
+        or candidate_box.get("leg_b_token_id")
+        or (legs_list[1].get("token_id") if len(legs_list) == 2 else "")
+        or ""
+    ).strip()
+    if not tok_a or not tok_b or tok_a == tok_b:
+        return False
+    side_a = str(candidate_box.get("leg_a_side") or (legs_list[0].get("side") if len(legs_list) == 2 else "") or "").strip().upper()
+    side_b = str(candidate_box.get("leg_b_side") or (legs_list[1].get("side") if len(legs_list) == 2 else "") or "").strip().upper()
+    if side_a and side_b and side_a == side_b:
+        return False
+    c_net = _sf(candidate_box.get("box_cost_net"), 1.0)
+    if not (0.0 < c_net <= 0.985 + 1e-9):
+        return False
+    req_sh = max(5.0, _sf(candidate_box.get("net_paired_shares", candidate_box.get("shares")), 5.0))
+
+    def _extract_leg_avail(tok_s: str, direct_v: Any, leg_d: Optional[Mapping[str, Any]]) -> Optional[float]:
+        if direct_v is not None and not isinstance(direct_v, bool):
+            return _sf(direct_v, 0.0)
+        if isinstance(leg_d, Mapping):
+            for ak in ("avail_shares", "avail"):
+                if leg_d.get(ak) is not None and not isinstance(leg_d.get(ak), bool):
+                    return _sf(leg_d.get(ak), 0.0)
+        ws_bks = candidate_box.get("ws_books")
+        if isinstance(ws_bks, Mapping) and isinstance(ws_bks.get(tok_s), Mapping):
+            asks_raw = ws_bks[tok_s].get("asks") or ()
+            tot_sz = 0.0
+            for row in asks_raw:
+                try:
+                    sz = float(row["size"] if isinstance(row, Mapping) else row[1])
+                    if sz > 0.0:
+                        tot_sz += sz
+                except (KeyError, IndexError, TypeError, ValueError):
+                    continue
+            return tot_sz
+        return None
+
+    av_a = _extract_leg_avail(tok_a, candidate_box.get("leg_a_avail_shares"), legs_list[0] if len(legs_list) == 2 else None)
+    av_b = _extract_leg_avail(tok_b, candidate_box.get("leg_b_avail_shares"), legs_list[1] if len(legs_list) == 2 else None)
+    min_dm_hint = candidate_box.get("min_leg_depth_mult")
+    if av_a is not None and av_b is not None:
+        if min(av_a, av_b) + 1e-6 < 2.25 * req_sh:
+            return False
+    elif min_dm_hint is not None and not isinstance(min_dm_hint, bool):
+        if _sf(min_dm_hint, 0.0) + 1e-6 < 2.25:
+            return False
+    else:
+        return False
+
+    for rk in ("relayer_headroom", "relayer_v2_headroom", "relayer_daily_remaining"):
+        if candidate_box.get(rk) is not None and not isinstance(candidate_box.get(rk), bool):
+            if _sf(candidate_box.get(rk), 0.0) < 10.0 - 1e-6:
+                return False
+    if harvester is not None:
+        cid_low = cid_a.lower()
+        for pos_src in (
+            getattr(harvester, "active_positions", None),
+            getattr(harvester, "_grad_tourn_open_positions", None),
+            getattr(harvester, "_grad_tourn_positions", None),
+            getattr(harvester, "_grad_tourn_active_quotes", None),
+            getattr(harvester, "pending_entry_intents", None),
+        ):
+            if not isinstance(pos_src, Mapping):
+                continue
+            for p_open in list(pos_src.values()):
+                if not isinstance(p_open, Mapping):
+                    continue
+                st_open = str(p_open.get("status") or "").strip().upper()
+                if st_open in {"AWAITING_ONCHAIN_SETTLEMENT", "CLOSED", "SETTLED", "NOT_EXECUTED"}:
+                    continue
+                p_mid = str(p_open.get("market_id") or p_open.get("leg_a_market_id") or "").strip()
+                p_cid = str(p_open.get("condition_id") or p_open.get("leg_a_condition_id") or "").strip().lower()
+                p_tok = str(p_open.get("token_id") or p_open.get("leg_a_token_id") or "").strip()
+                if (
+                    (mid_canon and p_mid == mid_canon)
+                    or (cid_low and p_cid == cid_low)
+                    or (p_tok and p_tok in {tok_a, tok_b})
+                ):
+                    return False
+        ex = getattr(harvester, "executor", None)
+        if ex is not None:
+            if callable(getattr(ex, "should_defer_relayer_v2_op", None)):
+                try:
+                    if bool(ex.should_defer_relayer_v2_op("merge:disputed_c1_probe")[0]):
+                        return False
+                except Exception:
+                    return False
+            rate_gov = getattr(ex, "_relayer_rate_limiter", None)
+            if rate_gov is not None and callable(getattr(rate_gov, "recent_count", None)):
+                try:
+                    free_min_slots = int(getattr(rate_gov, "max_per_min", 24)) - int(rate_gov.recent_count())
+                    if free_min_slots < 10:
+                        return False
+                except Exception:
+                    return False
+            if callable(getattr(ex, "get_relayer_daily_entry_remaining", None)):
+                try:
+                    rem_daily = ex.get_relayer_daily_entry_remaining()
+                    if isinstance(rem_daily, (int, float)) and not isinstance(rem_daily, bool) and int(rem_daily) < 10:
+                        return False
+                except Exception:
+                    return False
+            if (
+                not bool(getattr(harvester, "dry_run", True))
+                and not callable(getattr(ex, "attempt_onchain_complete_set_merge", None))
+                and getattr(getattr(ex, "client", None), "_mock_children", None) is None
+            ):
+                return False
+    return True
+
+
+def check_d001_disputed_kmia_guard(
+    candidate_box: Mapping[str, Any],
+    *,
+    harvester: Any = None,
+    is_maker: bool = False,
+) -> Optional[str]:
+    """
+    D-001: Hard-blocks any interaction with disputed KMIA markets (6707503, 6707502) and blocks
+    UMA-disputed candidates EXCEPT verified same-condition binary (`neg_risk=False`) `C1_BINARY_COMPLETE_SET`
+    taker instant-merges (`c_net <= 0.985`, `>= 2.25x` L2 depth on both legs, Relayer headroom `>= 10`).
+    """
     if not isinstance(candidate_box, Mapping):
         return None
-    uma_st = str(candidate_box.get("umaResolutionStatus") or candidate_box.get("uma_resolution_status") or "").strip().lower()
-    if uma_st == "disputed":
-        return "D001_UMA_DISPUTED_CANDIDATE_BLOCKED"
     mids = [
         str(candidate_box.get("market_id") or "").strip(),
         str(candidate_box.get("leg_a_market_id") or "").strip(),
         str(candidate_box.get("leg_b_market_id") or "").strip(),
     ]
+    leg_uma_disputed = False
     for seq_key in ("legs", "no_legs", "yes_sell_legs"):
         for item in candidate_box.get(seq_key) or ():
             if isinstance(item, Mapping):
                 mids.append(str(item.get("market_id") or "").strip())
+                if (
+                    str(
+                        item.get("umaResolutionStatus")
+                        or item.get("uma_resolution_status")
+                        or item.get("uma_status")
+                        or ""
+                    )
+                    .strip()
+                    .lower()
+                    == "disputed"
+                ):
+                    leg_uma_disputed = True
     for mid in mids:
         if mid in DISPUTED_KMIA_MARKET_IDS:
             return f"D001_DISPUTED_KMIA_MARKET_BLOCKED:{mid}"
+    uma_statuses = [
+        str(candidate_box.get(uk) or "").strip().lower()
+        for uk in (
+            "umaResolutionStatus",
+            "uma_resolution_status",
+            "uma_status",
+            "leg_a_umaResolutionStatus",
+            "leg_b_umaResolutionStatus",
+        )
+    ]
+    if leg_uma_disputed or any(st == "disputed" for st in uma_statuses):
+        if is_verified_same_condition_disputed_c1_instant_merge(
+            candidate_box, harvester=harvester, is_maker=is_maker
+        ):
+            return None
+        return "D001_UMA_DISPUTED_CANDIDATE_BLOCKED"
     return None
 
 
@@ -434,6 +665,7 @@ def is_verified_full_throttle_2leg_box(candidate_box: Mapping[str, Any]) -> bool
     if sl_src in {
         "C1_BINARY_COMPLETE_SET",
         "ZEROFEE1_C1_COMPLETE_SET",
+        "S4A_DISPUTED_COMPLETE_SET_MERGE",
         "LP_2A_COVER_FLOOR_COMPLETE_SET",
         "MKR_REWARD_COMPLETE_SET_SHIELD",
     } or btype in {
@@ -688,6 +920,133 @@ def verify_multileg_atomicity_or_inventory_cover(harvester: Any, candidate_box: 
     return unheld_legs <= 1
 
 
+def is_verified_3leg_nr2_pure_cash_convert(
+    harvester: Any,
+    candidate_box: Mapping[str, Any],
+    *,
+    now_ts: Optional[float] = None,
+) -> Tuple[bool, float, str]:
+    """
+    PCL-174 / POL-19 / R-24 Narrow Sub-$500 Exemption:
+    Permits STRICTLY `3`-leg `NR2_PURE_CASH_CONVERT` (`box_type == "NEGRISK_CONVERT"`,
+    `convert_mode == "NR2_PURE_CASH_CONVERT"`, `len(no_legs) == 3`, `nr2_zero_subset_verified is True`,
+    every leg L2 ask depth `>= 3.0x`, `c_net <= 0.985`, `reconciled_nav >= 110.0`, clip capped at
+    `min(0.12 * nav, 15.0)`). Keeps `4+`-leg and all non-convert sequential CLOB bundles locked `< $500`.
+    Returns `(ok, max_clip_usd, reject_reason)`.
+    """
+    if not isinstance(candidate_box, Mapping):
+        return False, 0.0, "NR2_3LEG_INVALID_CANDIDATE"
+    btype = str(candidate_box.get("box_type") or "").strip().upper()
+    cm = str(candidate_box.get("convert_mode") or candidate_box.get("combo_mode") or "").strip().upper()
+    if btype != "NEGRISK_CONVERT" or cm != "NR2_PURE_CASH_CONVERT":
+        return False, 0.0, "NR2_3LEG_NOT_PURE_CASH_CONVERT"
+    no_legs = candidate_box.get("no_legs")
+    if not isinstance(no_legs, Sequence) or isinstance(no_legs, (str, bytes)) or len(no_legs) != 3:
+        return False, 0.0, "NR2_3LEG_REQUIRES_EXACTLY_3_NO_LEGS"
+    if (
+        bool(candidate_box.get("yes_sell_legs"))
+        or bool(candidate_box.get("liquid_yes_sells"))
+        or bool(candidate_box.get("retained_tail_tokens"))
+        or bool(candidate_box.get("surviving_yes_legs"))
+        or candidate_box.get("sequential_clob_legs") is True
+        or candidate_box.get("neg_risk_augmented") is True
+    ):
+        return False, 0.0, "NR2_3LEG_AUGMENTED_OR_EXTRA_LEGS_BLOCKED"
+    if candidate_box.get("nr2_zero_subset_verified") is not True:
+        return False, 0.0, "NR2_3LEG_R24_ZERO_SUBSET_UNVERIFIED"
+    nrm_hex = str(candidate_box.get("neg_risk_market_id") or "").strip().lower().replace("0x", "")
+    if nrm_hex and (len(nrm_hex) != 64 or any(ch not in "0123456789abcdef" for ch in nrm_hex)):
+        return False, 0.0, "NR2_3LEG_INVALID_NEGRISK_MARKET_ID"
+    c_net = _sf(candidate_box.get("box_cost_net"), 1.0)
+    if not (0.0 < c_net <= 0.985 + 1e-9):
+        return False, 0.0, f"NR2_3LEG_COST_EXCEEDS_0985:{c_net:.4f}"
+    if (
+        "min_state_net_payoff_usd" in candidate_box
+        and candidate_box.get("min_state_net_payoff_usd") is not None
+        and _sf(candidate_box.get("min_state_net_payoff_usd"), 0.0) <= 0.0
+    ):
+        return False, 0.0, "NR2_3LEG_NON_POSITIVE_MIN_STATE_PAYOFF"
+
+    req_sh = max(5.0, _sf(candidate_box.get("shares") or candidate_box.get("min_order_shares"), 5.0))
+    ws_bks = candidate_box.get("ws_books") if isinstance(candidate_box.get("ws_books"), Mapping) else {}
+    top_min_dm_raw = candidate_box.get("min_leg_depth_mult")
+    has_top_dm = top_min_dm_raw is not None and not isinstance(top_min_dm_raw, bool)
+    if has_top_dm and _sf(top_min_dm_raw, 0.0) + 1e-6 < 3.0:
+        return False, 0.0, f"NR2_3LEG_DEPTH_BELOW_3X:{_sf(top_min_dm_raw, 0.0):.2f}"
+    seen_toks: set[str] = set()
+    seen_qidx: set[int] = set()
+    for lg in no_legs:
+        if not isinstance(lg, Mapping):
+            return False, 0.0, "NR2_3LEG_INVALID_LEG_ENTRY"
+        tok_s = str(lg.get("token_id") or "").strip()
+        mid_s = str(lg.get("market_id") or "").strip()
+        if not tok_s or tok_s in seen_toks or mid_s in DISPUTED_KMIA_MARKET_IDS:
+            return False, 0.0, "NR2_3LEG_DUPLICATE_OR_BLOCKED_LEG"
+        if (
+            str(lg.get("umaResolutionStatus") or lg.get("uma_resolution_status") or lg.get("uma_status") or "")
+            .strip()
+            .lower()
+            == "disputed"
+        ):
+            return False, 0.0, "NR2_3LEG_DISPUTED_LEG_BLOCKED"
+        seen_toks.add(tok_s)
+        if lg.get("question_index") is not None and not isinstance(lg.get("question_index"), bool):
+            qi = int(_sf(lg.get("question_index"), -1.0))
+            if qi < 0 or qi in seen_qidx:
+                return False, 0.0, "NR2_3LEG_DUPLICATE_QUESTION_INDEX"
+            seen_qidx.add(qi)
+        leg_dm_raw = lg.get("depth_mult")
+        leg_av_raw = lg.get("avail_shares", lg.get("avail"))
+        has_leg_proof = False
+        if leg_dm_raw is not None and not isinstance(leg_dm_raw, bool):
+            if _sf(leg_dm_raw, 0.0) + 1e-6 < 3.0:
+                return False, 0.0, f"NR2_3LEG_LEG_DEPTH_MULT_BELOW_3X:{_sf(leg_dm_raw, 0.0):.2f}"
+            has_leg_proof = True
+        if leg_av_raw is not None and not isinstance(leg_av_raw, bool):
+            if _sf(leg_av_raw, 0.0) + 1e-6 < 3.0 * req_sh:
+                return False, 0.0, f"NR2_3LEG_LEG_AVAIL_BELOW_3X:{_sf(leg_av_raw, 0.0):.2f}<{3.0 * req_sh:.2f}"
+            has_leg_proof = True
+        if not has_leg_proof and isinstance(ws_bks.get(tok_s), Mapping):
+            asks_l = ws_bks[tok_s].get("asks") or ()
+            lim_px = _sf(lg.get("limit_price"), 1.0)
+            tot_ask_sh = 0.0
+            for lv in list(asks_l)[:5]:
+                try:
+                    px_l = float(lv["price"] if isinstance(lv, Mapping) else lv[0])
+                    sz_l = float(lv["size"] if isinstance(lv, Mapping) else lv[1])
+                    if sz_l > 0.0 and (lim_px <= 0.0 or px_l <= lim_px + 0.005 + 1e-9):
+                        tot_ask_sh += sz_l
+                except (KeyError, IndexError, TypeError, ValueError):
+                    continue
+            if tot_ask_sh + 1e-6 < 3.0 * req_sh:
+                return False, 0.0, f"NR2_3LEG_WS_DEPTH_BELOW_3X:{tot_ask_sh:.2f}<{3.0 * req_sh:.2f}"
+            has_leg_proof = True
+        if not (has_leg_proof or has_top_dm):
+            return False, 0.0, "NR2_3LEG_DEPTH_UNVERIFIED"
+
+    nav_usd = 0.0
+    if harvester is not None:
+        try:
+            from src.polymarket_research.riskless_protocol_v2_expansion import compute_reconciled_concentration_nav_usd
+
+            nav_usd = float(compute_reconciled_concentration_nav_usd(harvester, now_ts=now_ts))
+        except Exception:
+            nav_usd = 0.0
+        if nav_usd <= 0.0:
+            nav_usd = max(
+                _sf(getattr(harvester, "reconciled_nav_usd", None), 0.0),
+                _sf(getattr(harvester, "total_account_equity", None), 0.0),
+                _sf(getattr(harvester, "_last_known_collateral", None), 0.0),
+                _sf(getattr(harvester, "live_bankroll", None), 0.0),
+            )
+    if nav_usd <= 0.0:
+        nav_usd = _sf(candidate_box.get("reconciled_nav_usd"), 0.0)
+    if nav_usd + 1e-6 < 110.0:
+        return False, 0.0, f"NR2_3LEG_NAV_BELOW_110:nav={nav_usd:.2f}<110.00"
+    max_clip_usd = round(min(0.12 * nav_usd, 15.0), 2)
+    return True, max_clip_usd, ""
+
+
 def check_multileg_3plus_nav_and_certification_gate(
     harvester: Any,
     candidate_box: Mapping[str, Any],
@@ -696,12 +1055,14 @@ def check_multileg_3plus_nav_and_certification_gate(
     now_ts: Optional[float] = None,
 ) -> Optional[str]:
     """
-    Mandatory Section 7(b) Invariant:
+    Mandatory Section 7(b) / POL-19 Invariant:
       - Below `$500` reconciled NAV, sequential multi-leg bundles of `>= 3` legs are HARD-DISABLED
         UNCONDITIONALLY (even if `strict_pure_riskless_mode == False`!) unless execution is
-        demonstrably atomic on-chain OR existing verified inventory eliminates naked exposure.
-      - Above `$500` reconciled NAV, `>= 3` sequential legs are NEVER automatically re-enabled;
-        they remain HARD-BLOCKED until explicit `certified_multileg_3plus_live_enabled == True`.
+        demonstrably atomic on-chain, existing verified inventory eliminates naked exposure, OR
+        the candidate is a verified `3`-leg `NR2_PURE_CASH_CONVERT` (`PCL-174`: `R-24` zero-subset,
+        `>= 3.0x` L2 depth on every leg, `c_net <= 0.985`, `reconciled_nav >= $110`, clip `<= min(12% NAV, $15)`).
+      - Above `$500` reconciled NAV, `>= 3` sequential legs (`4+`-leg and non-convert bundles) remain
+        HARD-BLOCKED until explicit `certified_multileg_3plus_live_enabled == True`.
     """
     if not isinstance(candidate_box, Mapping) or not is_unmocked_live_clob_harvester(harvester):
         return None
@@ -709,6 +1070,9 @@ def check_multileg_3plus_nav_and_certification_gate(
     if seq_legs < 3:
         return None
     if verify_multileg_atomicity_or_inventory_cover(harvester, candidate_box):
+        return None
+    nr2_3leg_ok, _, _ = is_verified_3leg_nr2_pure_cash_convert(harvester, candidate_box, now_ts=now_ts)
+    if nr2_3leg_ok:
         return None
     cfg = rb_cfg if isinstance(rb_cfg, Mapping) else {}
     try:
@@ -884,10 +1248,10 @@ def check_strict_pure_riskless_candidate_gate(
          - `C1_BINARY_COMPLETE_SET` (`1 YES + 1 NO == $1.00` on exact same `condition_id` / `market_id`)
     Returns `None` if allowed, or a deterministic rejection reason string if blocked.
     """
-    d001_veto = check_d001_disputed_kmia_guard(candidate_box)
+    d001_veto = check_d001_disputed_kmia_guard(candidate_box, harvester=harvester, is_maker=is_maker)
     if d001_veto is not None:
         return d001_veto
-    multileg_veto = check_multileg_3plus_nav_and_certification_gate(harvester, candidate_box, rb_cfg)
+    multileg_veto = check_multileg_3plus_nav_and_certification_gate(harvester, candidate_box, rb_cfg, now_ts=now_ts)
     if multileg_veto is not None:
         return multileg_veto
     opp_cls = str(candidate_box.get("opportunity_class") or "").strip().upper() if isinstance(candidate_box, Mapping) else ""
@@ -1262,7 +1626,17 @@ def check_strict_pure_riskless_candidate_gate(
         and bool(rb_cfg.get("enable_guarded_r1_canaries_live", False))
         and sl_src not in _paused_upper_sc
     )
-    if sl_src in PURE_RISKLESS_BLOCKED_SLEEVES and not (nr0_closed_ok or atomic_or_inv_ok or _b4_graduated_ok):
+    _nr2_pure_convert_sl_ok = bool(
+        btype == "NEGRISK_CONVERT"
+        and str(candidate_box.get("convert_mode") or candidate_box.get("combo_mode") or "").strip().upper() == "NR2_PURE_CASH_CONVERT"
+        and candidate_box.get("neg_risk_augmented") is not True
+        and candidate_box.get("nr2_zero_subset_verified") is not False
+        and (
+            len(candidate_box.get("no_legs") or ()) == 2
+            or is_verified_3leg_nr2_pure_cash_convert(harvester, candidate_box, now_ts=now_ts)[0]
+        )
+    )
+    if sl_src in PURE_RISKLESS_BLOCKED_SLEEVES and not (nr0_closed_ok or atomic_or_inv_ok or _b4_graduated_ok or _nr2_pure_convert_sl_ok):
         return f"PURE_RISKLESS_SLEEVE_BLOCKED:{sl_src}"
     ctf_overround_verified_ok = bool(
         btype == "CTF_OVERROUND"
@@ -1309,8 +1683,12 @@ def check_strict_pure_riskless_candidate_gate(
         )
         _nr2_allowed_sl = {
             "",
+            "NR2_PURE_CASH_CONVERT",
             "NR2_CONVERT_NO_SUBSET_ARB",
             "NR2_2LEG_CONVERT_NO_SUBSET_ARB",
+            "NR2_3LEG_PURE_CASH_CONVERT",
+            "NR0_ZERO_FEE_SLATE_ARB",
+            "XV_SUBSET_NO_2LEG_BOX",
             "NR4_FULL_SWEEP",
             "NR5_NEGATIVE_COST_FREEROLL",
         }
@@ -1322,9 +1700,14 @@ def check_strict_pure_riskless_candidate_gate(
             _nr2_valid_mode
             and sl_src in _nr2_allowed_sl
             and candidate_box.get("neg_risk_augmented") is not True
+            and (cm != "NR2_PURE_CASH_CONVERT" or candidate_box.get("nr2_zero_subset_verified") is not False)
             and _sf(candidate_box.get("min_state_net_payoff_usd"), 1.0) > 0.0
             and 2 <= len(no_legs) <= 15
-            and (len(no_legs) == 2 or verify_multileg_atomicity_or_inventory_cover(harvester, candidate_box))
+            and (
+                len(no_legs) == 2
+                or verify_multileg_atomicity_or_inventory_cover(harvester, candidate_box)
+                or is_verified_3leg_nr2_pure_cash_convert(harvester, candidate_box, now_ts=now_ts)[0]
+            )
         ):
             return None
         if (
@@ -1484,6 +1867,7 @@ def check_strict_pure_riskless_candidate_gate(
         "D1_QUIET_BOOK_BOX",
         "C1_BINARY_COMPLETE_SET",
         "ZEROFEE1_C1_COMPLETE_SET",
+        "S4A_DISPUTED_COMPLETE_SET_MERGE",
         "LP_2A_COVER_FLOOR_COMPLETE_SET",
         "SP1_NBA_ZERO_FEE_BOX",
         "SP3_SPORTS_CORRIDOR_DOMINANCE_BOX",
@@ -1528,6 +1912,7 @@ def check_strict_pure_riskless_candidate_gate(
     if sl_src in {
         "C1_BINARY_COMPLETE_SET",
         "ZEROFEE1_C1_COMPLETE_SET",
+        "S4A_DISPUTED_COMPLETE_SET_MERGE",
         "LP_2A_COVER_FLOOR_COMPLETE_SET",
         "MKR_REWARD_COMPLETE_SET_SHIELD",
     } or btype in {
@@ -2733,6 +3118,7 @@ STANDING_MANDATE_R0_BOX_SLEEVES: frozenset[str] = frozenset(
         "GAS_CROSS_HORIZON_AND_LADDER_R0",
         "WX_HIGH_LOW_NEGRISK_CORRIDOR_R0",
         "S2_NEGRISK_PRESPLIT_YES",
+        "XTRACK1_6HANDLE_DEAD_NO",
     }
 )
 
@@ -5941,6 +6327,8 @@ HEALTHY_R0_DECOUPLED_SLEEVES: frozenset[str] = frozenset(
         "GAS_CROSS_HORIZON_AND_LADDER_R0",
         "WX_HIGH_LOW_NEGRISK_CORRIDOR_R0",
         "S2_NEGRISK_PRESPLIT_YES",
+        "SP4_SUBPERIOD_CLINCH_AND_PROP_EXPANSION",
+        "XTRACK1_6HANDLE_DEAD_NO",
     }
 )
 
@@ -6328,7 +6716,19 @@ def evaluate_d1_and_r0_box_graduation_gate(
             and bool(rb_gov_m.get("allow_nr0_multileg_dynamic_unpause", False))
             and bool(candidate_box.get("nr0_graduated_unlock_verified")) is True
         )
-        _atom_ok = box_type == "MULTI_LEG_BUNDLE" and verify_multileg_atomicity_or_inventory_cover(harvester, candidate_box)
+        _atom_ok = (
+            (box_type == "MULTI_LEG_BUNDLE" and verify_multileg_atomicity_or_inventory_cover(harvester, candidate_box))
+            or (
+                box_type == "NEGRISK_CONVERT"
+                and str(candidate_box.get("convert_mode") or "").strip().upper() == "NR2_PURE_CASH_CONVERT"
+                and candidate_box.get("neg_risk_augmented") is not True
+                and candidate_box.get("nr2_zero_subset_verified") is not False
+                and (
+                    len(candidate_box.get("no_legs") or ()) == 2
+                    or is_verified_3leg_nr2_pure_cash_convert(harvester, candidate_box, now_ts=now_ts)[0]
+                )
+            )
+        )
         if not (_nr0_ok or _atom_ok):
             return False, False, f"PURE_RISKLESS_SLEEVE_BLOCKED:{sl_up}"
     standing_r0_live = bool(
@@ -6582,14 +6982,24 @@ def evaluate_d1_and_r0_box_graduation_gate(
             or (
                 mandate_r0_ok
                 and box_type == "SINGLE_LEG_LOCK"
-                and sl_u
-                in {
-                    "BOND1_UMA_RESOLUTION_CARRY",
-                    "BOND2_MOOV2_WHITELIST_FINAL_HOUR_CARRY",
-                    "UMA_READY1_LIVENESS_PRIORITY",
-                    "BOND3_MULTISOURCE_DEAD_SPLIT",
-                    "C1_BINARY_COMPLETE_SET",
-                }
+                and (
+                    sl_u == "C1_BINARY_COMPLETE_SET"
+                    or (
+                        sl_u
+                        in {
+                            "BOND1_UMA_RESOLUTION_CARRY",
+                            "BOND2_MOOV2_WHITELIST_FINAL_HOUR_CARRY",
+                            "UMA_READY1_LIVENESS_PRIORITY",
+                            "BOND3_MULTISOURCE_DEAD_SPLIT",
+                        }
+                        and c_net
+                        <= (
+                            0.9975
+                            if (zero_fee_box and 0.0 < cand_rem_zf <= 604800.0)
+                            else (0.9955 if 0.0 < cand_rem_zf <= 604800.0 else 0.992)
+                        )
+                    )
+                )
             )
             or (
                 mandate_r0_ok
@@ -6598,7 +7008,7 @@ def evaluate_d1_and_r0_box_graduation_gate(
                 and sl_u == "SP4_SUBPERIOD_CLINCH_AND_PROP_EXPANSION"
                 and pm_raw_sll >= 0.9999
                 and candidate_box.get("deterministic_clinch_verified") is True
-                and c_net <= 0.995
+                and c_net <= (0.9975 if (zero_fee_box and 0.0 < cand_rem_zf <= 604800.0) else (0.9955 if 0.0 < cand_rem_zf <= 604800.0 else 0.995))
             )
             or (
                 r1_canary_mandate_ok
@@ -6660,13 +7070,50 @@ def evaluate_d1_and_r0_box_graduation_gate(
         else (bool(rcfg_b1.get("enable_ungraduated_v3_math_live", False)) or bool(rb_gov_m.get("enable_ungraduated_v3_math_live", False)))
     )
     v3_en = (v3_cfg_ok or v2_sp_ok) and (not enforce_paused_rb or sl_up not in paused_set)
-    pm_cand = float(candidate_box.get("p_model") or (0.0 if (sl_u in v3_mkr_clinch or (ro_sll and sl_u in prob_sll_sleeves)) else 0.998))
+    _det_post_clinch_sll_sleeves = {
+        "MKR_LOCK1_POST_CLINCH_REBATE_SWEEPER",
+        "BOND1_UMA_RESOLUTION_CARRY",
+        "BOND2_MOOV2_WHITELIST_FINAL_HOUR_CARRY",
+        "SP4_SUBPERIOD_CLINCH_AND_PROP_EXPANSION",
+        "XTRACK1_6HANDLE_DEAD_NO",
+    }
+    _uma_det_sll = str(
+        candidate_box.get("umaResolutionStatus")
+        or candidate_box.get("uma_resolution_status")
+        or candidate_box.get("uma_status")
+        or ""
+    ).strip().lower()
+    _metar_det_sll = str(candidate_box.get("raw_metar") or candidate_box.get("metar_raw") or "").strip()
+    _d006_maint_det_sll = bool(
+        candidate_box.get("has_maintenance_indicator")
+        or candidate_box.get("has_maintenance_flag")
+        or ("$" in _metar_det_sll)
+    )
+    _mid_det_sll = str(candidate_box.get("leg_a_market_id") or candidate_box.get("market_id") or "").strip()
+    _det_post_clinch_verified_ok = bool(
+        box_type == "SINGLE_LEG_LOCK"
+        and sl_u in _det_post_clinch_sll_sleeves
+        and candidate_box.get("deterministic_clinch_verified") is True
+        and _uma_det_sll != "disputed"
+        and _mid_det_sll not in DISPUTED_KMIA_MARKET_IDS
+        and not bool(candidate_box.get("dispute_risk", False))
+        and not _d006_maint_det_sll
+    )
+    _raw_pm_val = candidate_box.get("p_model")
+    if _raw_pm_val is not None and not isinstance(_raw_pm_val, bool):
+        pm_cand = float(_raw_pm_val or 0.0)
+    elif _det_post_clinch_verified_ok:
+        pm_cand = 0.9999
+    else:
+        pm_cand = 0.0 if (sl_u in v3_mkr_clinch or (ro_sll and sl_u in prob_sll_sleeves)) else 0.998
     sll_hi_tte_lim = 54000.0 if sl_u == "W_PRUNE1_DEAD_NO_BOND" else 14400.0
     sll_c_cap = (
         0.9975
         if (zero_fee_box and cand_rem_zf <= 28800.0)
         else ((0.995 if pm_cand >= 0.9999 else 0.994) if (pm_cand >= 0.999 and cand_rem_zf <= sll_hi_tte_lim) else 0.992)
     )
+    if _det_post_clinch_verified_ok and pm_cand >= 0.999 and 0.0 < cand_rem_zf <= 604800.0:
+        sll_c_cap = max(sll_c_cap, 0.9975 if zero_fee_box else 0.9955)
     unleashed = bool(hasattr(harvester, "_is_v5_unleashed_active") and harvester._is_v5_unleashed_active())
     v3_math_ok = (
         v3_en
@@ -6736,6 +7183,7 @@ def evaluate_d1_and_r0_box_graduation_gate(
         }
         and bool(rcfg_b1.get("enable_bond1_live_bridge", True))
         and no_loss
+        and c_net <= sll_c_cap
         and (
             mandate_r0_ok
             or (
@@ -6745,17 +7193,29 @@ def evaluate_d1_and_r0_box_graduation_gate(
         )
         and (d1_g8 or healthy_r0_decoupled_ok)
     )
-    mkr_lock1_snipe_bridge = bool(
-        box_type == "SINGLE_LEG_LOCK"
-        and sl_u == "MKR_LOCK1_POST_CLINCH_REBATE_SWEEPER"
-        and not dry_run
-        and unleashed
+    det_post_clinch_sll_bridge = bool(
+        _det_post_clinch_verified_ok
+        and pm_cand >= 0.999
+        and 0.0 < cand_rem_zf <= 604800.0
+        and c_net <= (0.9975 if zero_fee_box else 0.9955)
         and no_loss
-        and (d1_g8 or healthy_r0_decoupled_ok)
-        and candidate_box.get("deterministic_clinch_verified") is not False
-        and pm_cand >= (0.999 if ro_sll else 0.998)
-        and c_net <= sll_c_cap
+        and (d1_g8 or healthy_r0_decoupled_ok or standing_r0_live)
         and (not enforce_paused_rb or sl_up not in paused_set)
+    )
+    mkr_lock1_snipe_bridge = bool(
+        det_post_clinch_sll_bridge
+        or (
+            box_type == "SINGLE_LEG_LOCK"
+            and sl_u == "MKR_LOCK1_POST_CLINCH_REBATE_SWEEPER"
+            and not dry_run
+            and unleashed
+            and no_loss
+            and (d1_g8 or healthy_r0_decoupled_ok or standing_r0_live)
+            and candidate_box.get("deterministic_clinch_verified") is not False
+            and pm_cand >= (0.999 if ro_sll else 0.998)
+            and c_net <= sll_c_cap
+            and (not enforce_paused_rb or sl_up not in paused_set)
+        )
     )
     s2_live_bridge = (
         not strict_r0_box

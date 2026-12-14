@@ -237,7 +237,11 @@ class TestPCL096HydrationHorizonPriorityAndTokenQuota(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             arena = bsa.BarbellShadowArena(
                 out_dir=Path(td),
-                paused_tracks=bsa.PAUSED_LIVE_SHADOW_TRACKS - {"T7E_CRYPTO_UPDOWN_INTRADAY_DRIFT_AND_PARTITION_RV"},
+                paused_tracks=bsa.PAUSED_LIVE_SHADOW_TRACKS - {
+                    "T7E_CRYPTO_UPDOWN_INTRADAY_DRIFT_AND_PARTITION_RV",
+                    "T9E_KALSHI_MOVIES_TECH_NDX_ORACLE",
+                    "R0_35_PLAYER_PROP_MILESTONE_MONOTONICITY_BOX",
+                },
                 paused_subengines=bsa.PAUSED_LIVE_SHADOW_SUBENGINES,
             )
             # Pre-seed fresh caches so `run_live_cycle` only runs main Gamma event loop (which we mock)
@@ -263,6 +267,7 @@ class TestPCL096HydrationHorizonPriorityAndTokenQuota(unittest.TestCase):
             arena._kalshi_t7c_cache = (t0, {})
             arena._kalshi_wave7_cache = (t0, {})
             arena._kalshi_wave8_cache = (t0, {})
+            arena._kalshi_macro_pol_cache = (t0, {})
             arena._mv_opt_cache = (t0, {})
             arena._yahoo_vol_idx_cache = (t0, {})
             arena._bom_cache = (t0, {})
@@ -295,7 +300,8 @@ class TestPCL096HydrationHorizonPriorityAndTokenQuota(unittest.TestCase):
 
             def _fake_ev_http(url: str, timeout: float = 10.0):
                 if "order=updatedAt" in url:
-                    return [{**_mk_mkt("m_disp_paused", "Disputed Mkt", "", "TOK_PAUSED_DISP_Y", "TOK_PAUSED_DISP_N", gs_h=10.0), "umaResolutionStatus": "disputed"}]
+                    # PCL-174: S4A hydrates binary (negRisk=False) disputed markets only; negRisk=True disputed markets (paused T3B) remain reclaimed.
+                    return [{**_mk_mkt("m_disp_paused", "Disputed Mkt", "", "TOK_PAUSED_DISP_Y", "TOK_PAUSED_DISP_N", gs_h=10.0), "umaResolutionStatus": "disputed", "negRisk": True}]
                 if "tag_slug=weather" in url:
                     # First 20 weather events go into `top_events[:20]`; event #21 (`Miami`, `> 2.5d`) is excluded by
                     # `select_global_weather_candidate_markets` and `select_metar_today_weather_markets`, making it 100%
@@ -407,6 +413,7 @@ class TestPCL096HydrationHorizonPriorityAndTokenQuota(unittest.TestCase):
             arena._kalshi_t7c_cache = (t0, {})
             arena._kalshi_wave7_cache = (t0, {})
             arena._kalshi_wave8_cache = (t0, {})
+            arena._kalshi_macro_pol_cache = (t0, {})
             arena._mv_opt_cache = (t0, {})
             arena._yahoo_vol_idx_cache = (t0, {})
             arena._bom_cache = (t0, {})

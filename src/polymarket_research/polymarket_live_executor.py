@@ -2581,6 +2581,8 @@ class PolymarketLiveExecutor:
         if _explicit_fr:
             eff_fr = max(0.0, float(fee_rate))
             _fee_known = True
+            if _bps_i <= 0 and eff_fr > 0.0 and abs(eff_fr - 0.10) > 1e-6:
+                fee_rate_bps = int(round(eff_fr * 10000.0))
         elif _bps_i > 0 and _bps_i != 1000:
             eff_fr = float(_bps_i) / 10000.0
             _fee_known = True

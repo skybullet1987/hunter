@@ -590,8 +590,8 @@ class TestTurboEarlyProfitTakingAndConfig(unittest.TestCase):
             "S2_EXACT_TWAP_LOCK",
         ):
             self.assertIn(toxic, paused)
-        for d1_unblocked in ("D1_SAME_ORACLE_DOMINANCE_BOX", "D1_QUIET_BOOK_BOX", "D1_4H_DOMINANCE_BOX"):
-            self.assertNotIn(d1_unblocked, paused)
+        for d1_paused in ("D1_SAME_ORACLE_DOMINANCE_BOX", "D1_QUIET_BOOK_BOX", "D1_4H_DOMINANCE_BOX"):
+            self.assertIn(d1_paused, paused)
         self.assertTrue(bool(rb["d1_reject_sequential_fok_live"]))
 
         svc = (REPO_ROOT / "systemd" / "polymarket-barbell-shadow-arena.service").read_text(encoding="utf-8")

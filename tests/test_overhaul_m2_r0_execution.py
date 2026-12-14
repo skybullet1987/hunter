@@ -671,38 +671,42 @@ class TestM2DepthSizingAndD1Boundaries(unittest.IsolatedAsyncioTestCase):
         ex.get_token_tick_size = lambda *a, **kw: 0.01
         ex.execute_snipe_order = mock.MagicMock()
 
-        res_sync = ex.execute_atomic_dominance_box(
-            box_id="D1_SEQ_1",
-            sleeve_source="D1_SAME_ORACLE_DOMINANCE_BOX",
-            leg_a_token_id=TOK_A,
-            leg_a_label="YES",
-            leg_a_limit_price=0.48,
-            leg_b_token_id=TOK_B,
-            leg_b_label="NO",
-            leg_b_limit_price=0.48,
-            shares=10.0,
-            fee_rate=0.0,
-            parallel_dispatch=False,
-        )
-        self.assertFalse(res_sync.get("success"))
-        self.assertEqual(res_sync.get("stage"), "D1_SEQUENTIAL_FOK_BLOCKED_RISK_TIGHTENING")
-        ex.execute_snipe_order.assert_not_called()
+        with mock.patch.dict(
+            GLOBAL_GOVERNANCE_MANAGER.snapshot.setdefault("riskless_boxes", {}),
+            {"paused_riskless_sleeves": []},
+        ):
+            res_sync = ex.execute_atomic_dominance_box(
+                box_id="D1_SEQ_1",
+                sleeve_source="D1_SAME_ORACLE_DOMINANCE_BOX",
+                leg_a_token_id=TOK_A,
+                leg_a_label="YES",
+                leg_a_limit_price=0.48,
+                leg_b_token_id=TOK_B,
+                leg_b_label="NO",
+                leg_b_limit_price=0.48,
+                shares=10.0,
+                fee_rate=0.0,
+                parallel_dispatch=False,
+            )
+            self.assertFalse(res_sync.get("success"))
+            self.assertEqual(res_sync.get("stage"), "D1_SEQUENTIAL_FOK_BLOCKED_RISK_TIGHTENING")
+            ex.execute_snipe_order.assert_not_called()
 
-        res_async = await ex.execute_atomic_dominance_box_async(
-            box_id="D1_SEQ_2",
-            sleeve_source="D1_SAME_ORACLE_DOMINANCE_BOX",
-            leg_a_token_id=TOK_A,
-            leg_a_label="YES",
-            leg_a_limit_price=0.48,
-            leg_b_token_id=TOK_B,
-            leg_b_label="NO",
-            leg_b_limit_price=0.48,
-            shares=10.0,
-            fee_rate=0.0,
-            parallel_dispatch=False,
-        )
-        self.assertFalse(res_async.get("success"))
-        self.assertEqual(res_async.get("stage"), "D1_SEQUENTIAL_FOK_BLOCKED_RISK_TIGHTENING")
+            res_async = await ex.execute_atomic_dominance_box_async(
+                box_id="D1_SEQ_2",
+                sleeve_source="D1_SAME_ORACLE_DOMINANCE_BOX",
+                leg_a_token_id=TOK_A,
+                leg_a_label="YES",
+                leg_a_limit_price=0.48,
+                leg_b_token_id=TOK_B,
+                leg_b_label="NO",
+                leg_b_limit_price=0.48,
+                shares=10.0,
+                fee_rate=0.0,
+                parallel_dispatch=False,
+            )
+            self.assertFalse(res_async.get("success"))
+            self.assertEqual(res_async.get("stage"), "D1_SEQUENTIAL_FOK_BLOCKED_RISK_TIGHTENING")
 
 
 class TestM2C1PartialFillRecovery(unittest.TestCase):

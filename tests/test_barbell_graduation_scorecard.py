@@ -287,10 +287,10 @@ class TestBarbellGraduationScorecard(unittest.TestCase):
         self.assertEqual(rep["tracks"]["T2D_MENTIONS_AND_HAWKES_COUNTS"]["verdict"], "PENDING")
         self.assertEqual(rep["tracks"]["T2D_MENTIONS_AND_HAWKES_COUNTS"]["recommended_action"], "HOLD_SHADOW")
 
-        # S4A is structurally retired (`RETIRED`, never `PENDING`)
+        # PCL-174: S4A unpaused strictly in binary same-condition TAKER_INSTANT_MERGE mode -> PENDING while soaking
         s4a = rep["tracks"]["S4A_DISPUTED_COMPLETE_SET_MERGE"]
-        self.assertEqual(s4a["verdict"], "RETIRED")
-        self.assertEqual(s4a["gates"]["structural_viability"]["status"], "FAIL")
+        self.assertEqual(s4a["verdict"], "PENDING")
+        self.assertEqual(s4a["gates"]["structural_viability"]["status"], "PASS")
         self.assertEqual(s4a["recommended_action"], "HOLD_SHADOW")
 
         # BSS gate enforces >= 0.05 on directional tracks (e.g. BSS=0.037 fails!)

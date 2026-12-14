@@ -1195,6 +1195,18 @@ def coerce_to_pipeline_record(
         is_atomic = bool(proof.is_atomic_or_prelocked and opp_class == "CLASS_A")
         d007_q = bool(proof.d007_sub500_multileg_quarantine)
         mode_cap = str(proof.execution_mode_cap)
+        if d007_q and is_proven and structure is not None:
+            _ex3_pr = evaluate_pcl174_nr2_pure_cash_convert_gate(
+                structure=structure,
+                books=books,
+                reconciled_nav_usd=float(getattr(getattr(verifier, "config", None), "reconciled_nav_usd", 0.0) or 0.0),
+                market_meta_by_id=None,
+                require_3leg_only=True,
+            )
+            if _ex3_pr.get("ok"):
+                d007_q = False
+                if mode_cap == "MODE_2_SHADOW":
+                    mode_cap = "MODE_2_SHADOW_ELIGIBLE_FOR_PROPOSAL"
         opt_q = float(proof.optimal_executable_quantity)
         gross_edge_u = float(proof.gross_top_of_book_edge_per_unit)
         net_edge_u = float(proof.net_executable_edge_per_unit)
@@ -3165,9 +3177,369 @@ INSTANT_MERGEABLE_BRIDGE_SLEEVES: FrozenSet[str] = frozenset(
         "C1_SPLIT_AND_SELL_OVERROUND",
         "V8_FLASH_SPLIT_OVERROUND",
         "NR2_PURE_CASH_CONVERT",
+        "NR2_2LEG_CONVERT_NO_SUBSET_ARB",
+        "NR2_CONVERT_NO_SUBSET_ARB",
         "NR_M1_DEAD_SEED_OVERROUND",
     }
 )
+
+PCL174_NR2_3LEG_MIN_NAV_USD: float = 110.0
+PCL174_NR2_3LEG_MAX_NAV_PCT: float = 0.12
+PCL174_NR2_3LEG_ABS_CAP_USD: float = 15.0
+PCL174_NR2_MAX_C_NET: float = 0.985
+
+
+def _is_market_meta_verified_dead_no(meta: Mapping[str, Any]) -> bool:
+    """Returns True strictly when a sibling NegRisk market is deterministically settled/dead NO and non-disputed."""
+    if not isinstance(meta, Mapping):
+        return False
+    mid_s = str(meta.get("id") or meta.get("market_id") or "").strip()
+    if mid_s in FROZEN_DISPUTED_MARKET_IDS:
+        return False
+    uma_s = str(meta.get("umaResolutionStatus") or meta.get("uma_status") or "").strip().lower()
+    if uma_s == "disputed":
+        return False
+    if meta.get("resolved_no") is True or meta.get("is_dead_verified") is True or meta.get("outcome_yes_resolved") == 0:
+        return True
+    if bool(meta.get("closed")):
+        op = meta.get("outcomePrices")
+        if isinstance(op, str):
+            try:
+                op = json.loads(op)
+            except Exception:
+                op = None
+        outs = meta.get("outcomes")
+        if isinstance(outs, str):
+            try:
+                outs = json.loads(outs)
+            except Exception:
+                outs = None
+        yes_idx, no_idx = 0, 1
+        if outs is not None:
+            if not isinstance(outs, (list, tuple)) or len(outs) < 2:
+                return False
+            o0 = str(outs[0] or "").strip().lower()
+            o1 = str(outs[1] or "").strip().lower()
+            if (o0, o1) == ("no", "yes"):
+                yes_idx, no_idx = 1, 0
+            elif (o0, o1) == ("yes", "no"):
+                yes_idx, no_idx = 0, 1
+            else:
+                return False
+        if isinstance(op, (list, tuple)) and len(op) >= 2:
+            try:
+                if float(op[yes_idx]) <= 0.01 and float(op[no_idx]) >= 0.99:
+                    return True
+            except Exception:
+                pass
+    return False
+
+
+def _resolve_negrisk_question_index(meta_nr: Mapping[str, Any], expected_nrm_hex: str) -> Optional[int]:
+    raw_qi = meta_nr.get("questionIndex")
+    if raw_qi is not None and not isinstance(raw_qi, bool):
+        try:
+            iv = int(raw_qi)
+            return iv if iv >= 0 else None
+        except Exception:
+            pass
+    qid_s = str(meta_nr.get("questionID") or meta_nr.get("questionId") or "").strip().lower()
+    _q0h = qid_s[2:] if qid_s.startswith("0x") else qid_s
+    if len(_q0h) == 64 and len(expected_nrm_hex) == 64 and _q0h[:62] == expected_nrm_hex[:62]:
+        try:
+            return int(_q0h[62:], 16)
+        except Exception:
+            return None
+    return None
+
+
+def evaluate_pcl174_nr2_pure_cash_convert_gate(
+    *,
+    structure: Optional[CandidateStructure],
+    books: Mapping[str, InstrumentOrderBook],
+    reconciled_nav_usd: float,
+    market_meta_by_id: Optional[Mapping[str, Mapping[str, Any]]] = None,
+    all_legs_override: Optional[Sequence[Any]] = None,
+    require_3leg_only: bool = False,
+) -> Dict[str, Any]:
+    """
+    PCL-174 Fail-Closed Gate for `2`-leg and selective `3`-leg (`$110+` NAV) `NR2_PURE_CASH_CONVERT`:
+      - `m in {2, 3}` taker `BUY_CLOB` `NO` legs + `1` `NEGRISK_CONVERT` leg (`0` `SELL_CLOB`, `0` `CTF_SPLIT`, `0` `USE_INVENTORY`, `0` maker).
+      - `4+`-leg and all non-convert / non-pure-cash bundles fail closed (`ok=False`).
+      - Exhaustive closed non-augmented NegRisk partition with zero unhedged subset exposure (`R-24`: `nr2_zero_subset_verified=True`),
+        zero `D-001` `6707502`/`6707503` or `umaResolutionStatus == "disputed"` markets.
+      - Normalized cost per `$1.00` guaranteed `convertPositions` payout `c_net <= 0.985`.
+      - L2 ask depth `>= 2.0x` on both legs (`m=2`) or `>= 3.0x` on all 3 legs (`m=3`, requiring `reconciled_nav_usd >= 110.0`
+        and clip capped at `min(0.12 * nav, 15.0)`).
+    """
+    def _act(lg: Any) -> str:
+        a = getattr(lg, "action_type", "")
+        return a.value if isinstance(a, ActionType) else str(a)
+
+    all_legs = list(all_legs_override) if all_legs_override is not None else (list(structure.legs) if structure is not None else [])
+    if not all_legs:
+        return {"ok": False, "reason": "MISSING_CANDIDATE_LEGS"}
+    if structure is not None:
+        if (
+            not bool(structure.rule_verified)
+            or bool(structure.has_augmented_placeholder_risk)
+            or bool(structure.has_mutable_other_exposure)
+            or (
+                bool(structure.requires_exhaustive_partition)
+                and (not bool(structure.is_exhaustive_partition) or not bool(structure.is_mutually_exclusive))
+            )
+        ):
+            return {"ok": False, "reason": "PARTITION_NOT_CLOSED_EXHAUSTIVE"}
+
+    clob_legs = [lg for lg in all_legs if _act(lg) in ("BUY_CLOB", "SELL_CLOB")]
+    buy_legs = [lg for lg in clob_legs if _act(lg) == "BUY_CLOB"]
+    sell_legs = [lg for lg in clob_legs if _act(lg) == "SELL_CLOB"]
+    conv_legs = [lg for lg in all_legs if _act(lg) == "NEGRISK_CONVERT"]
+    m_cnt = len(buy_legs)
+    if (
+        (m_cnt != 3 if require_3leg_only else m_cnt not in (2, 3))
+        or len(clob_legs) != m_cnt
+        or bool(sell_legs)
+        or len(conv_legs) != 1
+        or len(all_legs) != (m_cnt + 1)
+        or any(bool(getattr(lg, "is_maker", False)) for lg in buy_legs)
+        or any(abs(float(getattr(lg, "weight", 1.0) or 1.0) - 1.0) > 1e-6 for lg in buy_legs)
+    ):
+        return {"ok": False, "reason": "NOT_PURE_CASH_2_OR_3_LEG_NR2_CONVERT"}
+
+    nav_f = max(0.0, float(reconciled_nav_usd or 0.0))
+    if m_cnt == 3 and nav_f < PCL174_NR2_3LEG_MIN_NAV_USD - 1e-6:
+        return {"ok": False, "reason": "NR2_3LEG_BELOW_110_NAV"}
+
+    tids: List[str] = []
+    mids: List[str] = []
+    leg_books: List[InstrumentOrderBook] = []
+    for lg in buy_legs:
+        tid_s = str(getattr(lg, "instrument_id", "") or "").strip()
+        bk_s = books.get(tid_s) if tid_s else None
+        if not tid_s or bk_s is None or not bk_s.enable_order_book or not bk_s.asks:
+            return {"ok": False, "reason": "MISSING_NO_LEG_BOOK"}
+        mid_s = str(getattr(lg, "market_id", "") or bk_s.market_id or "").strip()
+        if not mid_s or mid_s in FROZEN_DISPUTED_MARKET_IDS:
+            return {"ok": False, "reason": "D001_OR_EMPTY_MARKET_ID"}
+        lbl_s = str(getattr(lg, "label", "") or bk_s.outcome_label or "").strip().upper()
+        if lbl_s and not (lbl_s == "NO" or lbl_s.startswith("NO:") or lbl_s.startswith("NO_")):
+            return {"ok": False, "reason": "NON_NO_OUTCOME_LEG"}
+        tids.append(tid_s)
+        mids.append(mid_s)
+        leg_books.append(bk_s)
+
+    if len(set(tids)) != m_cnt or len(set(mids)) != m_cnt:
+        return {"ok": False, "reason": "DUPLICATE_NEGRISK_LEGS"}
+
+    conv_lg = conv_legs[0]
+    burned_ids = tuple(str(x).strip() for x in (getattr(conv_lg, "burned_no_instrument_ids", ()) or ()) if str(x).strip())
+    if burned_ids and set(burned_ids) != set(tids):
+        return {"ok": False, "reason": "BURNED_NO_TOKEN_MISMATCH"}
+    minted_yes = tuple(str(x).strip() for x in (getattr(conv_lg, "minted_yes_instrument_ids", ()) or ()) if str(x).strip())
+
+    mkt_meta = market_meta_by_id or {}
+    nrm_hex = ""
+    q_indices: List[int] = []
+    nr_fee_bips = max(0, int(getattr(conv_lg, "negrisk_fee_bips", 0) or 0))
+    if mkt_meta:
+        hexes: List[str] = []
+        for idx_m, mid_m in enumerate(mids):
+            mm = mkt_meta.get(mid_m) or {}
+            if (
+                mm.get("negRiskAugmented")
+                or mm.get("augmentedNegRisk")
+                or mm.get("enableNegRiskOther")
+                or str(mm.get("umaResolutionStatus") or mm.get("uma_status") or "").strip().lower() == "disputed"
+            ):
+                return {"ok": False, "reason": "AUGMENTED_OR_DISPUTED_NEGRISK_LEG"}
+            raw_nrm = str(mm.get("negRiskMarketID") or mm.get("neg_risk_market_id") or "").strip().lower()
+            hx = raw_nrm[2:] if raw_nrm.startswith("0x") else raw_nrm
+            if len(hx) != 64 or not all(ch in "0123456789abcdef" for ch in hx):
+                return {"ok": False, "reason": "INVALID_NEGRISK_MARKET_ID"}
+            qi = _resolve_negrisk_question_index(mm, hx)
+            if qi is None or qi < 0:
+                return {"ok": False, "reason": "MISSING_QUESTION_INDEX"}
+            hexes.append(hx)
+            q_indices.append(int(qi))
+            nr_fee_bips = max(nr_fee_bips, int(mm.get("negRiskFeeBips") or mm.get("negrisk_fee_bips") or 0))
+        if len(set(hexes)) != 1 or len(set(q_indices)) != m_cnt:
+            return {"ok": False, "reason": "MISMATCHED_NEGRISK_SLATE_OR_QIDX"}
+        nrm_hex = "0x" + hexes[0]
+
+        # R-24 Zero-Unhedged-Subset & Complete-Partition Check across all sibling markets of `hexes[0]`
+        bought_mid_set = set(mids)
+        sib_q_indices: Set[int] = set()
+        sib_mid_by_qi: Dict[int, str] = {}
+        max_meta_total_count = 0
+        for sib_mid, sib_meta in mkt_meta.items():
+            if not isinstance(sib_meta, Mapping):
+                continue
+            sib_nrm = str(sib_meta.get("negRiskMarketID") or sib_meta.get("neg_risk_market_id") or "").strip().lower()
+            sib_hx = sib_nrm[2:] if sib_nrm.startswith("0x") else sib_nrm
+            if sib_hx != hexes[0]:
+                continue
+            sib_id_s = str(sib_mid or sib_meta.get("id") or sib_meta.get("market_id") or "").strip()
+            if (
+                sib_id_s in FROZEN_DISPUTED_MARKET_IDS
+                or str(sib_meta.get("umaResolutionStatus") or sib_meta.get("uma_status") or "").strip().lower() == "disputed"
+            ):
+                return {"ok": False, "reason": "D001_DISPUTED_NEGRISK_SIBLING"}
+            if (
+                sib_meta.get("negRiskAugmented")
+                or sib_meta.get("augmentedNegRisk")
+                or sib_meta.get("enableNegRiskOther")
+            ):
+                return {"ok": False, "reason": "AUGMENTED_OR_DISPUTED_NEGRISK_LEG"}
+            sib_qi = _resolve_negrisk_question_index(sib_meta, hexes[0])
+            if sib_qi is None or sib_qi < 0:
+                return {"ok": False, "reason": "R24_INCOMPLETE_NEGRISK_SIBLING_META"}
+            prev_sib_mid = sib_mid_by_qi.get(int(sib_qi))
+            if prev_sib_mid is not None and prev_sib_mid != sib_id_s:
+                return {"ok": False, "reason": "MISMATCHED_NEGRISK_SLATE_OR_QIDX"}
+            sib_mid_by_qi[int(sib_qi)] = sib_id_s
+            sib_q_indices.add(int(sib_qi))
+            for tc_key in ("total_market_count", "totalMarkets", "event_market_count", "negrisk_market_count"):
+                raw_tc = sib_meta.get(tc_key)
+                if raw_tc is not None and not isinstance(raw_tc, bool):
+                    try:
+                        max_meta_total_count = max(max_meta_total_count, int(raw_tc))
+                    except Exception:
+                        pass
+            if sib_id_s and sib_id_s not in bought_mid_set:
+                if not _is_market_meta_verified_dead_no(sib_meta):
+                    return {"ok": False, "reason": "R24_UNVERIFIED_COMPLEMENT_OUTCOME"}
+        struct_state_cnt = len(structure.states) if (structure is not None and structure.states) else 0
+        expected_total = max(
+            len(sib_q_indices),
+            (max(q_indices) + 1) if q_indices else 0,
+            struct_state_cnt,
+            max_meta_total_count,
+        )
+        if expected_total < m_cnt or sib_q_indices != set(range(expected_total)):
+            return {"ok": False, "reason": "R24_INCOMPLETE_NEGRISK_SIBLING_META"}
+        if minted_yes:
+            for my_tid in minted_yes:
+                my_bk = books.get(my_tid)
+                my_mid = str(my_bk.market_id).strip() if (my_bk is not None and my_bk.market_id) else ""
+                if not my_mid:
+                    for cand_mid, cand_mm in mkt_meta.items():
+                        if isinstance(cand_mm, Mapping) and my_tid in [str(x).strip() for x in _parse_json_list_safe(cand_mm.get("clobTokenIds"))]:
+                            my_mid = str(cand_mid).strip()
+                            break
+                if not my_mid or not _is_market_meta_verified_dead_no(mkt_meta.get(my_mid) or {}):
+                    return {"ok": False, "reason": "R24_UNHEDGED_MINTED_YES_SUBSET"}
+    else:
+        if minted_yes:
+            return {"ok": False, "reason": "R24_UNVERIFIED_MINTED_YES_WITHOUT_META"}
+        if structure is None or not structure.is_exhaustive_partition or not structure.is_mutually_exclusive or len(structure.states) != m_cnt:
+            return {"ok": False, "reason": "R24_NON_EXHAUSTIVE_WITHOUT_META"}
+        q_indices = list(range(m_cnt))
+
+    if nr_fee_bips < 0 or nr_fee_bips >= 500:
+        return {"ok": False, "reason": "INVALID_NEGRISK_FEE_BIPS"}
+    conv_mult = 1.0 - (float(nr_fee_bips) / 10_000.0)
+    payout_ps = float(m_cnt - 1) * conv_mult
+    if payout_ps <= 0.50:
+        return {"ok": False, "reason": "NON_POSITIVE_CONVERT_PAYOUT"}
+
+    req_depth_mult = 3.0 if m_cnt == 3 else 2.0
+    if m_cnt == 3:
+        max_clip_usd = round(min(PCL174_NR2_3LEG_MAX_NAV_PCT * nav_f, PCL174_NR2_3LEG_ABS_CAP_USD), 6)
+    else:
+        eff_nav_2 = max(nav_f, 100.0)
+        max_clip_usd = round(eff_nav_2 * (0.35 if eff_nav_2 >= 150.0 else 0.15), 6)
+
+    min_lot = max(max(float(bk.min_order_size) for bk in leg_books), DEFAULT_MIN_ORDER_SHARES)
+    min_sh_int = int(math.ceil(min_lot - 1e-9))
+
+    # Measure executable net share depth on each NO book within <= L1 + 1.5c (never counting $0.99 tail stubs)
+    avail_net_per_leg: List[float] = []
+    l1_net_costs: List[float] = []
+    for bk_i in leg_books:
+        p0 = float(bk_i.asks[0].price)
+        u0, _, _ = compute_net_buy_cost_per_delivered_share(
+            p0, fee_rate_bps=float(bk_i.fee_rate_bps), fee_exponent=float(bk_i.fee_exponent), is_maker=False
+        )
+        l1_net_costs.append(u0)
+        px_cap_i = min(0.98, p0 + 0.015)
+        net_sh_i = 0.0
+        for lv in bk_i.asks:
+            px_lv = float(lv.price)
+            sz_lv = float(lv.size)
+            if px_lv <= 0.0 or sz_lv <= 0.0 or px_lv > px_cap_i + 1e-9:
+                continue
+            u_lv, _, _ = compute_net_buy_cost_per_delivered_share(
+                px_lv, fee_rate_bps=float(bk_i.fee_rate_bps), fee_exponent=float(bk_i.fee_exponent), is_maker=False
+            )
+            net_sh_i += sz_lv * (px_lv / max(1e-9, u_lv))
+        avail_net_per_leg.append(net_sh_i)
+
+    est_no_cost = max(0.05, sum(l1_net_costs))
+    max_depth_sh = int(math.floor((min(avail_net_per_leg) / req_depth_mult) + 1e-9))
+    max_budget_sh = int(math.floor((max_clip_usd / est_no_cost) + 1e-9))
+    target_shares = min(max_depth_sh, max_budget_sh)
+    if target_shares < min_sh_int:
+        return {"ok": False, "reason": "NR2_INSUFFICIENT_L2_DEPTH_OR_CLIP"}
+
+    # Refine target_shares downward if multi-level walk pushes outlay > max_clip_usd or c_net > 0.985
+    chosen_walks: Optional[List[Tuple[float, float]]] = None
+    while target_shares >= min_sh_int:
+        walks_try: List[Tuple[float, float]] = []
+        ok_w = True
+        for idx_b, bk_i in enumerate(leg_books):
+            w1 = HarvesterCandidateBridge._walk_leg_net_unit(bk_i, "BUY_CLOB", float(target_shares))
+            w_depth = HarvesterCandidateBridge._walk_leg_net_unit(bk_i, "BUY_CLOB", req_depth_mult * float(target_shares))
+            if w1 is None or w_depth is None:
+                ok_w = False
+                break
+            if (float(target_shares) * float(w1[1])) < DEFAULT_MIN_MARKETABLE_BUY_USD - 1e-6:
+                ok_w = False
+                break
+            if avail_net_per_leg[idx_b] + 1e-6 < req_depth_mult * float(target_shares):
+                ok_w = False
+                break
+            walks_try.append(w1)
+        if ok_w:
+            no_cost_ps_try = sum(w[0] for w in walks_try)
+            c_net_try = no_cost_ps_try / max(1e-9, payout_ps)
+            if (float(target_shares) * no_cost_ps_try) <= max_clip_usd + 1e-6 and c_net_try <= PCL174_NR2_MAX_C_NET + 1e-9:
+                chosen_walks = walks_try
+                break
+        target_shares -= 1
+
+    if chosen_walks is None or target_shares < min_sh_int:
+        return {"ok": False, "reason": "NR2_CNET_OR_DEPTH_GATE_REJECTED"}
+
+    no_cost_ps = sum(w[0] for w in chosen_walks)
+    c_net = round(no_cost_ps / max(1e-9, payout_ps), 6)
+    net_edge_ps = round(payout_ps - no_cost_ps, 6)
+    if c_net > PCL174_NR2_MAX_C_NET + 1e-9 or net_edge_ps <= 0.0:
+        return {"ok": False, "reason": "NR2_CNET_ABOVE_0985"}
+
+    depth_mults = [round(avail_net_per_leg[i] / float(target_shares), 4) for i in range(m_cnt)]
+    min_depth_mult = round(min(depth_mults), 4)
+    if min_depth_mult + 1e-6 < req_depth_mult:
+        return {"ok": False, "reason": "NR2_MIN_LEG_DEPTH_MULT_BELOW_FLOOR"}
+
+    return {
+        "ok": True,
+        "m_cnt": m_cnt,
+        "target_shares": int(target_shares),
+        "no_cost_ps": round(no_cost_ps, 6),
+        "payout_ps": round(payout_ps, 6),
+        "c_net": c_net,
+        "net_edge_ps": net_edge_ps,
+        "max_clip_usd": round(max_clip_usd, 4),
+        "nr_fee_bips": int(nr_fee_bips),
+        "neg_risk_market_id": nrm_hex,
+        "question_indices": q_indices,
+        "limit_prices": [round(w[1], 4) for w in chosen_walks],
+        "avail_shares": [round(a, 2) for a in avail_net_per_leg],
+        "depth_mults": depth_mults,
+        "min_leg_depth_mult": min_depth_mult,
+        "nr2_zero_subset_verified": True,
+    }
 
 
 class HarvesterCandidateBridge:
@@ -3451,6 +3823,43 @@ class HarvesterCandidateBridge:
                 and m0 == m1
             ):
                 return ("CTF_OVERROUND", "C1_SPLIT_AND_SELL_OVERROUND")
+            return None
+
+        if (
+            has_nr_conv
+            and len(buy_legs) == 3
+            and not sell_legs
+            and not has_split
+            and not has_inv
+            and all(_act(lg) in {"BUY_CLOB", "NEGRISK_CONVERT"} for lg in all_legs)
+            and all(abs(float(getattr(lg, "weight", 1.0) or 1.0) - 1.0) <= 1e-6 for lg in buy_legs)
+        ):
+            mids_3 = [_mid_of(buy_legs[i], i if len(rec.market_ids) > i else 0) for i in range(3)]
+            tids_3 = [str(getattr(buy_legs[i], "instrument_id", "") or "").strip() for i in range(3)]
+            if all(mids_3) and len(set(mids_3)) == 3 and all(tids_3) and len(set(tids_3)) == 3:
+                metas_3 = [market_meta_by_id.get(m_i) or {} for m_i in mids_3]
+                if not any(
+                    mm.get("negRiskAugmented")
+                    or mm.get("augmentedNegRisk")
+                    or mm.get("enableNegRiskOther")
+                    or str(mm.get("umaResolutionStatus") or mm.get("uma_status") or "").strip().lower() == "disputed"
+                    for mm in metas_3
+                ):
+                    hexes_3 = []
+                    qis_3 = []
+                    legs_no_3 = True
+                    for idx_3 in range(3):
+                        nrm_i = str(metas_3[idx_3].get("negRiskMarketID") or metas_3[idx_3].get("neg_risk_market_id") or "").strip().lower()
+                        hx_i = nrm_i[2:] if nrm_i.startswith("0x") else nrm_i
+                        qi_i = _resolve_negrisk_question_index(metas_3[idx_3], hx_i)
+                        lbl_i = str(getattr(buy_legs[idx_3], "label", "") or (books[tids_3[idx_3]].outcome_label if tids_3[idx_3] in books else "")).strip().upper()
+                        if len(hx_i) == 64 and all(ch in "0123456789abcdef" for ch in hx_i) and qi_i is not None and qi_i >= 0:
+                            hexes_3.append(hx_i)
+                            qis_3.append(int(qi_i))
+                        if lbl_i and not (lbl_i == "NO" or lbl_i.startswith("NO:") or lbl_i.startswith("NO_")):
+                            legs_no_3 = False
+                    if len(hexes_3) == 3 and len(set(hexes_3)) == 1 and len(set(qis_3)) == 3 and legs_no_3:
+                        return ("NEGRISK_CONVERT", "NR2_CONVERT_NO_SUBSET_ARB")
             return None
 
         if (
@@ -4017,7 +4426,19 @@ class HarvesterCandidateBridge:
             if rec.min_state_net_payoff_usd <= 0.0 or (not is_maker_bridge_ok and rec.executable_l2_net_usd <= 0.0) or rec.optimal_executable_quantity <= 0.0:
                 skipped_reasons["NON_POSITIVE_MIN_STATE_PAYOFF"] += 1
                 continue
-            if rec.d007_sub500_multileg_quarantine and eff_nav_usd < DEFAULT_D007_MULTILEG_NAV_FLOOR_USD:
+            _nr2_3leg_pre = (
+                evaluate_pcl174_nr2_pure_cash_convert_gate(
+                    structure=rec.structure,
+                    books=books,
+                    reconciled_nav_usd=eff_nav_usd,
+                    market_meta_by_id=mkt_meta,
+                    all_legs_override=all_legs,
+                    require_3leg_only=True,
+                )
+                if len(clob_legs) == 3 and eff_nav_usd < DEFAULT_D007_MULTILEG_NAV_FLOOR_USD
+                else {"ok": False}
+            )
+            if rec.d007_sub500_multileg_quarantine and eff_nav_usd < DEFAULT_D007_MULTILEG_NAV_FLOOR_USD and not _nr2_3leg_pre.get("ok"):
                 skipped_reasons["D007_MULTILEG_3PLUS_QUARANTINED"] += 1
                 continue
             if not all_legs:
@@ -4027,8 +4448,12 @@ class HarvesterCandidateBridge:
             if any(bool(getattr(lg, "is_maker", False)) for lg in clob_legs) and not is_maker_bridge_ok:
                 skipped_reasons["RESTING_MAKER_LEG_EXCLUDED_FROM_TAKER_BRIDGE"] += 1
                 continue
-            if not (1 <= len(clob_legs) <= 2):
-                skipped_reasons["D007_LEG_COUNT_NOT_1_OR_2"] += 1
+            if not (1 <= len(clob_legs) <= 2 or (len(clob_legs) == 3 and _nr2_3leg_pre.get("ok"))):
+                skipped_reasons[
+                    "D007_MULTILEG_3PLUS_QUARANTINED"
+                    if (len(clob_legs) >= 3 and eff_nav_usd < DEFAULT_D007_MULTILEG_NAV_FLOOR_USD)
+                    else "D007_LEG_COUNT_NOT_1_OR_2"
+                ] += 1
                 continue
 
             mapped = self._classify_harvester_box_and_sleeve(rec, clob_legs, all_legs, books, mkt_meta)
@@ -4036,6 +4461,21 @@ class HarvesterCandidateBridge:
                 skipped_reasons["UNMAPPED_HARVESTER_SCHEMA"] += 1
                 continue
             box_type, sleeve_source = mapped
+
+            if box_type == "NEGRISK_CONVERT" and len(clob_legs) == 3:
+                _nr2_gate_pre = evaluate_pcl174_nr2_pure_cash_convert_gate(
+                    structure=rec.structure,
+                    books=books,
+                    reconciled_nav_usd=eff_nav_usd,
+                    market_meta_by_id=mkt_meta,
+                    all_legs_override=all_legs,
+                    require_3leg_only=True,
+                )
+                if not _nr2_gate_pre.get("ok"):
+                    skipped_reasons[str(_nr2_gate_pre.get("reason") or "NR2_PURE_CASH_GATE_REJECTED")] += 1
+                    continue
+            else:
+                _nr2_gate_pre = None
 
             leg_books_pre = [books.get(str(lg.instrument_id)) for lg in clob_legs]
             if any(bk is None for bk in leg_books_pre):
@@ -4111,12 +4551,21 @@ class HarvesterCandidateBridge:
                 DEFAULT_MIN_ORDER_SHARES,
             )
             eff_cap_usd = (
-                instant_merge_cap_usd
-                if is_instant_merge_bridge
-                else nav_15pct_cap_usd
+                float(_nr2_gate_pre["max_clip_usd"])
+                if (box_type == "NEGRISK_CONVERT" and isinstance(_nr2_gate_pre, Mapping) and _nr2_gate_pre.get("ok"))
+                else (
+                    instant_merge_cap_usd
+                    if is_instant_merge_bridge
+                    else nav_15pct_cap_usd
+                )
             )
             max_nav_shares = math.floor((eff_cap_usd / max(0.01, unit_cap)) + 1e-9)
-            target_shares = int(math.floor(min(opt_q, float(max_nav_shares), float(bf_safe_max_shares) if is_l1a_bf_maker else opt_q) + 1e-9))
+            _nr2_sh_cap = (
+                float(_nr2_gate_pre["target_shares"])
+                if (box_type == "NEGRISK_CONVERT" and isinstance(_nr2_gate_pre, Mapping) and _nr2_gate_pre.get("ok"))
+                else opt_q
+            )
+            target_shares = int(math.floor(min(opt_q, float(max_nav_shares), _nr2_sh_cap, float(bf_safe_max_shares) if is_l1a_bf_maker else opt_q) + 1e-9))
             # Align integer target_shares to Polymarket 2-decimal USDC makerAmount lot step on sub-cent BUY legs
             fok_buy_lot_step = 1
             if rec.proof is not None and rec.proof.leg_executions:
@@ -4137,7 +4586,10 @@ class HarvesterCandidateBridge:
 
             scale_frac = float(target_shares) / max(1e-9, opt_q)
             scaled_min_payoff_usd = round(min_state_payoff_raw * scale_frac, 6)
-            box_cost_net = round(max(0.01, 1.0 - net_edge_ps), 6)
+            if box_type == "NEGRISK_CONVERT" and isinstance(_nr2_gate_pre, Mapping) and _nr2_gate_pre.get("ok"):
+                box_cost_net = round(float(_nr2_gate_pre["c_net"]), 6)
+            else:
+                box_cost_net = round(max(0.01, 1.0 - net_edge_ps), 6)
             if scaled_min_payoff_usd <= 0.0 or box_cost_net >= 1.0:
                 skipped_reasons["NON_POSITIVE_SCALED_NET_EDGE"] += 1
                 continue
@@ -4273,7 +4725,12 @@ class HarvesterCandidateBridge:
                     opt_q = float(jit_proof.optimal_executable_quantity)
                     net_edge_ps = float(jit_proof.net_executable_edge_per_unit)
                     min_state_payoff_raw = float(jit_proof.min_state_net_payoff_usd)
-                    unit_cap = 1.0 if box_type == "CTF_OVERROUND" else max(0.01, 1.0 - net_edge_ps)
+                    if box_type == "CTF_OVERROUND":
+                        unit_cap = 1.0
+                    elif box_type == "NEGRISK_CONVERT":
+                        unit_cap = max(0.01, float(jit_proof.cost_breakdown.capital_required_usd) / max(1e-9, opt_q))
+                    else:
+                        unit_cap = max(0.01, 1.0 - net_edge_ps)
                     leg_exec_by_tid = {str(le.instrument_id): le for le in jit_proof.leg_executions}
                 else:
                     # Direct depth walk re-verification when `rec.structure` is omitted
@@ -4318,6 +4775,10 @@ class HarvesterCandidateBridge:
                             net_edge_ps = 1.0 - (unit_w + inv_cost_ps)
                         else:
                             net_edge_ps = 1.0 - (walk_units[0] + inv_cost_ps)
+                    elif box_type == "NEGRISK_CONVERT":
+                        _nr_fb_jit = int((_nr2_gate_pre or {}).get("nr_fee_bips", 0) or 0)
+                        _nr_pay_jit = float(len(clob_legs) - 1) * (1.0 - float(_nr_fb_jit) / 10_000.0)
+                        net_edge_ps = _nr_pay_jit - sum(walk_units)
                     else:
                         net_edge_ps = 1.0 - sum(walk_units)
                     if net_edge_ps <= 0.0:
@@ -4325,7 +4786,12 @@ class HarvesterCandidateBridge:
                         jit_rejected_this_cycle += 1
                         skipped_reasons["JIT_BOOK_REVERIFY_EDGE_DECAYED"] += 1
                         continue
-                    unit_cap = 1.0 if box_type == "CTF_OVERROUND" else max(0.01, 1.0 - net_edge_ps)
+                    if box_type == "CTF_OVERROUND":
+                        unit_cap = 1.0
+                    elif box_type == "NEGRISK_CONVERT":
+                        unit_cap = max(0.01, sum(walk_units))
+                    else:
+                        unit_cap = max(0.01, 1.0 - net_edge_ps)
                     min_state_payoff_raw = net_edge_ps * opt_q
                     for tid_u, wpx in new_exec_px.items():
                         if tid_u in leg_exec_by_tid:
@@ -4334,14 +4800,38 @@ class HarvesterCandidateBridge:
                                 **{**old_le.__dict__, "worst_limit_price": wpx}
                             )
 
-                # Recompute `D-007` `<=15%` (or `<=35%` instant-merge) NAV share clip against fresh JIT unit cost
+                if box_type == "NEGRISK_CONVERT" and len(clob_legs) == 3:
+                    _nr2_gate_pre = evaluate_pcl174_nr2_pure_cash_convert_gate(
+                        structure=rec.structure,
+                        books=eff_books,
+                        reconciled_nav_usd=eff_nav_usd,
+                        market_meta_by_id=mkt_meta,
+                        all_legs_override=all_legs,
+                        require_3leg_only=True,
+                    )
+                    if not _nr2_gate_pre.get("ok"):
+                        self.total_jit_rejected += 1
+                        jit_rejected_this_cycle += 1
+                        skipped_reasons["JIT_BOOK_REVERIFY_EDGE_DECAYED"] += 1
+                        continue
+
+                # Recompute `D-007` `<=15%` (or `<=35%` instant-merge / `min(12% NAV, $15)` 3-leg NR2) NAV share clip against fresh JIT unit cost
                 eff_cap_usd = (
-                    instant_merge_cap_usd
-                    if is_instant_merge_bridge
-                    else nav_15pct_cap_usd
+                    float(_nr2_gate_pre["max_clip_usd"])
+                    if (box_type == "NEGRISK_CONVERT" and isinstance(_nr2_gate_pre, Mapping) and _nr2_gate_pre.get("ok"))
+                    else (
+                        instant_merge_cap_usd
+                        if is_instant_merge_bridge
+                        else nav_15pct_cap_usd
+                    )
                 )
                 max_nav_shares = math.floor((eff_cap_usd / max(0.01, unit_cap)) + 1e-9)
-                target_shares = int(math.floor(min(opt_q, float(max_nav_shares)) + 1e-9))
+                _nr2_jit_sh_cap = (
+                    float(_nr2_gate_pre["target_shares"])
+                    if (box_type == "NEGRISK_CONVERT" and isinstance(_nr2_gate_pre, Mapping) and _nr2_gate_pre.get("ok"))
+                    else opt_q
+                )
+                target_shares = int(math.floor(min(opt_q, float(max_nav_shares), _nr2_jit_sh_cap) + 1e-9))
                 if target_shares < int(math.ceil(min_lot - 1e-9)):
                     self.total_jit_rejected += 1
                     jit_rejected_this_cycle += 1
@@ -4349,7 +4839,10 @@ class HarvesterCandidateBridge:
                     continue
                 scale_frac = float(target_shares) / max(1e-9, opt_q)
                 scaled_min_payoff_usd = round(min_state_payoff_raw * scale_frac, 6)
-                box_cost_net = round(max(0.01, 1.0 - net_edge_ps), 6)
+                if box_type == "NEGRISK_CONVERT" and isinstance(_nr2_gate_pre, Mapping) and _nr2_gate_pre.get("ok"):
+                    box_cost_net = round(float(_nr2_gate_pre["c_net"]), 6)
+                else:
+                    box_cost_net = round(max(0.01, 1.0 - net_edge_ps), 6)
                 if scaled_min_payoff_usd <= 0.0 or box_cost_net >= 1.0:
                     self.total_jit_rejected += 1
                     jit_rejected_this_cycle += 1
@@ -4704,64 +5197,81 @@ class HarvesterCandidateBridge:
                     ],
                 }
             elif box_type == "NEGRISK_CONVERT":
-                lg0, lg1 = clob_legs[0], clob_legs[1]
-                bk0, bk1 = eff_books[str(lg0.instrument_id)], eff_books[str(lg1.instrument_id)]
-                le0 = leg_exec_by_tid.get(str(lg0.instrument_id))
-                le1 = leg_exec_by_tid.get(str(lg1.instrument_id))
-                m0_meta = mkt_meta.get(str(bk0.market_id)) or {}
-                m1_meta = mkt_meta.get(str(bk1.market_id)) or {}
-                nrm_hex = str(m0_meta.get("negRiskMarketID") or m0_meta.get("neg_risk_market_id") or "").strip()
-                nr_fee_bips_emitted = max(
-                    [
-                        int(getattr(lg, "negrisk_fee_bips", 0) or 0)
-                        for lg in [*all_legs, *(getattr(rec, "legs", None) or ())]
-                    ]
-                    + [
-                        int(m0_meta.get("negRiskFeeBips") or m0_meta.get("negrisk_fee_bips") or 0),
-                        int(m1_meta.get("negRiskFeeBips") or m1_meta.get("negrisk_fee_bips") or 0),
-                        0,
-                    ]
-                )
-                px0 = float(le0.worst_limit_price) if (le0 and le0.worst_limit_price > 0) else float(bk0.asks[0].price)
-                px1 = float(le1.worst_limit_price) if (le1 and le1.worst_limit_price > 0) else float(bk1.asks[0].price)
-                _qi0_em = m0_meta.get("questionIndex")
-                if _qi0_em is None:
-                    _q0h = str(m0_meta.get("questionID") or m0_meta.get("questionId") or "").strip().lower().replace("0x", "")
-                    _qi0_em = int(_q0h[62:], 16) if len(_q0h) == 64 else 0
-                _qi1_em = m1_meta.get("questionIndex")
-                if _qi1_em is None:
-                    _q1h = str(m1_meta.get("questionID") or m1_meta.get("questionId") or "").strip().lower().replace("0x", "")
-                    _qi1_em = int(_q1h[62:], 16) if len(_q1h) == 64 else 1
+                _nr_g = _nr2_gate_pre if isinstance(_nr2_gate_pre, Mapping) else {}
+                nrm_hex = str(_nr_g.get("neg_risk_market_id") or "").strip()
+                if not nrm_hex:
+                    m0_meta_fb = mkt_meta.get(str(eff_books[str(clob_legs[0].instrument_id)].market_id)) or {}
+                    nrm_hex = str(m0_meta_fb.get("negRiskMarketID") or m0_meta_fb.get("neg_risk_market_id") or "").strip()
+                nr_fee_bips_emitted = int(_nr_g.get("nr_fee_bips", 0) or 0)
+                no_legs_emitted: List[Dict[str, Any]] = []
+                _q_idxs_g = list(_nr_g.get("question_indices") or [])
+                _lim_pxs_g = list(_nr_g.get("limit_prices") or [])
+                _avails_g = list(_nr_g.get("avail_shares") or [])
+                for idx_nl, lg_nl in enumerate(clob_legs):
+                    tid_nl = str(lg_nl.instrument_id)
+                    bk_nl = eff_books[tid_nl]
+                    le_nl = leg_exec_by_tid.get(tid_nl)
+                    m_nl_meta = mkt_meta.get(str(bk_nl.market_id)) or {}
+                    px_nl = (
+                        float(_lim_pxs_g[idx_nl])
+                        if idx_nl < len(_lim_pxs_g) and float(_lim_pxs_g[idx_nl]) > 0.0
+                        else (
+                            float(le_nl.worst_limit_price)
+                            if (le_nl and le_nl.worst_limit_price > 0)
+                            else float(bk_nl.asks[0].price)
+                        )
+                    )
+                    if idx_nl < len(_q_idxs_g):
+                        qi_nl = int(_q_idxs_g[idx_nl])
+                    else:
+                        raw_qi_nl = m_nl_meta.get("questionIndex")
+                        if raw_qi_nl is None:
+                            _qh_nl = str(m_nl_meta.get("questionID") or m_nl_meta.get("questionId") or "").strip().lower().replace("0x", "")
+                            qi_nl = int(_qh_nl[62:], 16) if len(_qh_nl) == 64 else idx_nl
+                        else:
+                            qi_nl = int(raw_qi_nl)
+                    av_nl = float(_avails_g[idx_nl]) if idx_nl < len(_avails_g) else sum(float(lv.size) for lv in bk_nl.asks)
+                    dm_nl = round(av_nl / max(1.0, float(target_shares)), 4)
+                    no_legs_emitted.append(
+                        {
+                            "token_id": tid_nl,
+                            "market_id": str(bk_nl.market_id),
+                            "condition_id": str(bk_nl.condition_id or m_nl_meta.get("conditionId") or ""),
+                            "question_index": int(qi_nl),
+                            "label": str(getattr(lg_nl, "label", "") or bk_nl.outcome_label or f"NO_{idx_nl}")[:48],
+                            "limit_price": round(px_nl, 4),
+                            "fee_rate": round(float(bk_nl.fee_rate_bps) / 10_000.0, 6),
+                            "fee_exponent": float(bk_nl.fee_exponent),
+                            "avail_shares": round(av_nl, 2),
+                            "depth_mult": dm_nl,
+                        }
+                    )
+                min_dm_emitted = round(min(float(x["depth_mult"]) for x in no_legs_emitted), 4)
+                req_dm_emitted = 3.0 if len(no_legs_emitted) == 3 else 1.5
+                c_net_emitted = round(float(_nr_g.get("c_net", box_cost_net)), 6)
+                if (
+                    c_net_emitted > PCL174_NR2_MAX_C_NET + 1e-9
+                    or min_dm_emitted + 1e-6 < req_dm_emitted
+                    or (len(no_legs_emitted) == 3 and eff_nav_usd < PCL174_NR2_3LEG_MIN_NAV_USD - 1e-6)
+                ):
+                    skipped_reasons["NR2_CNET_OR_DEPTH_GATE_REJECTED"] += 1
+                    continue
                 cand_dict = {
                     **base_common,
                     "convert_mode": "NR2_PURE_CASH_CONVERT",
                     "neg_risk_market_id": nrm_hex,
+                    "neg_risk_augmented": False,
+                    "nr2_zero_subset_verified": True,
+                    "min_leg_depth_mult": min_dm_emitted,
+                    "box_cost_net": c_net_emitted,
+                    "max_box_cost_net": PCL174_NR2_MAX_C_NET,
+                    "max_clip_usd": round(float(_nr_g.get("max_clip_usd", eff_cap_usd)), 4),
                     "fee_bips": nr_fee_bips_emitted,
-                    "no_legs": [
-                        {
-                            "token_id": str(lg0.instrument_id),
-                            "market_id": str(bk0.market_id),
-                            "condition_id": str(bk0.condition_id or m0_meta.get("conditionId") or ""),
-                            "question_index": int(_qi0_em),
-                            "label": str(getattr(lg0, "label", "") or bk0.outcome_label or "NO_0")[:48],
-                            "limit_price": round(px0, 4),
-                            "fee_rate": round(float(bk0.fee_rate_bps) / 10_000.0, 6),
-                            "fee_exponent": float(bk0.fee_exponent),
-                        },
-                        {
-                            "token_id": str(lg1.instrument_id),
-                            "market_id": str(bk1.market_id),
-                            "condition_id": str(bk1.condition_id or m1_meta.get("conditionId") or ""),
-                            "question_index": int(_qi1_em),
-                            "label": str(getattr(lg1, "label", "") or bk1.outcome_label or "NO_1")[:48],
-                            "limit_price": round(px1, 4),
-                            "fee_rate": round(float(bk1.fee_rate_bps) / 10_000.0, 6),
-                            "fee_exponent": float(bk1.fee_exponent),
-                        },
-                    ],
+                    "no_legs": no_legs_emitted,
                     "yes_sell_legs": [],
                     "liquid_yes_sells": [],
                     "retained_tail_tokens": [],
+                    "surviving_yes_legs": [],
                 }
             else:
                 lg0, lg1 = clob_legs[0], clob_legs[1]

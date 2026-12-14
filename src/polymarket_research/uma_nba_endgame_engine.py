@@ -37,7 +37,8 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Set, Tuple, Union
+from functools import lru_cache
+from typing import Any, Dict, FrozenSet, List, Mapping, Optional, Sequence, Set, Tuple, Union
 from zoneinfo import ZoneInfo
 
 try:
@@ -858,6 +859,68 @@ def verify_uma_against_nba_live(
     return True, "NON_NBA_OR_UNLISTED"
 
 
+SP2_NBA_FOUL_VARIANCE_BOOST: float = 1.45
+
+# PCL-176 (`COLAB_B1_SP2_QUEUE_HOLD_V1` / `NB07`): 7-row foul-boosted (`1.45x`) + discrete 3-point-possession
+# NBA Q4 ceiling table (`0/331` holdout breaches across `22` games; `0` breaches across `56` real ESPN PBP games).
+SP2_NBA_Q4_FOUL_BOOSTED_CEILING_TABLE: Tuple[Dict[str, Any], ...] = (
+    {"max_seconds_left": 15.0, "min_lead_pts": 8, "min_3pt_possessions": 3, "p_win_conservative": 0.99990, "max_initial_bid_px": 0.996, "hysteresis_hold_ceiling_px": 0.998, "hysteresis_hold_ticks_001": 2},
+    {"max_seconds_left": 30.0, "min_lead_pts": 8, "min_3pt_possessions": 3, "p_win_conservative": 0.99990, "max_initial_bid_px": 0.996, "hysteresis_hold_ceiling_px": 0.998, "hysteresis_hold_ticks_001": 2},
+    {"max_seconds_left": 45.0, "min_lead_pts": 9, "min_3pt_possessions": 3, "p_win_conservative": 0.99990, "max_initial_bid_px": 0.996, "hysteresis_hold_ceiling_px": 0.998, "hysteresis_hold_ticks_001": 2},
+    {"max_seconds_left": 60.0, "min_lead_pts": 10, "min_3pt_possessions": 4, "p_win_conservative": 0.99990, "max_initial_bid_px": 0.996, "hysteresis_hold_ceiling_px": 0.998, "hysteresis_hold_ticks_001": 2},
+    {"max_seconds_left": 90.0, "min_lead_pts": 11, "min_3pt_possessions": 4, "p_win_conservative": 0.99979, "max_initial_bid_px": 0.996, "hysteresis_hold_ceiling_px": 0.998, "hysteresis_hold_ticks_001": 2},
+    {"max_seconds_left": 120.0, "min_lead_pts": 12, "min_3pt_possessions": 4, "p_win_conservative": 0.99957, "max_initial_bid_px": 0.996, "hysteresis_hold_ceiling_px": 0.998, "hysteresis_hold_ticks_001": 2},
+    {"max_seconds_left": 180.0, "min_lead_pts": 14, "min_3pt_possessions": 5, "p_win_conservative": 0.99929, "max_initial_bid_px": 0.995, "hysteresis_hold_ceiling_px": 0.997, "hysteresis_hold_ticks_001": 2},
+)
+
+
+def sp2_min_safe_lead_pts(sec_left: float) -> int:
+    """
+    Discrete 3-point-possession NBA Q4 endgame safe-lead floor (`PCL-176` / `COLAB_B1_SP2_QUEUE_HOLD_V1`).
+    Requires `>= 3` three-point possessions (`>= 8` pts @ `<= 30s`, `>= 9` pts @ `<= 45s`),
+    `>= 4` possessions (`>= 10..12` pts @ `<= 60..120s`), and `>= 5` possessions (`>= 14` pts @ `<= 180s`),
+    eliminating late-Q4 intentional-foul + 3-pointer comeback breaches (e.g. `+4 @ 10.7s`, `+6 @ 41.3s`).
+    """
+    t = float(sec_left)
+    if not math.isfinite(t):
+        return 999
+    if t <= 0.0:
+        return 1
+    if t <= 30.0:
+        return 8
+    if t <= 45.0:
+        return 9
+    if t <= 60.0:
+        return 10
+    if t <= 90.0:
+        return 11
+    if t <= 120.0:
+        return 12
+    if t <= 180.0:
+        return 14
+    return 999
+
+
+def resolve_sp2_nba_q4_foul_boosted_ceiling_tier(
+    cushion_pts: float,
+    sec_left: float,
+) -> Optional[Dict[str, Any]]:
+    """
+    Matches an in-play NBA Q4/OT `(cushion_pts, sec_left)` state to the tightest qualifying row of
+    `SP2_NBA_Q4_FOUL_BOOSTED_CEILING_TABLE` (`0/331` holdout breaches). Note `cushion_pts >= min_lead_pts - 0.5`
+    requires integer ML leads `>= min_lead_pts` while allowing half-point spread cushions requiring the exact
+    same integer point comeback (`e.g. +7.5` cushion -> `8` opponent points required).
+    """
+    c_f = float(cushion_pts)
+    t_f = float(sec_left)
+    if not (math.isfinite(c_f) and math.isfinite(t_f)) or t_f <= 0.0 or t_f > 180.0:
+        return None
+    for row in SP2_NBA_Q4_FOUL_BOOSTED_CEILING_TABLE:
+        if t_f <= float(row["max_seconds_left"]) + 1e-9 and c_f >= (float(row["min_lead_pts"]) - 0.5 - 1e-9):
+            return dict(row)
+    return None
+
+
 def evaluate_nba_endgame_locks(
     spec: NbaGameSpec,
     game: LiveNbaGameState,
@@ -925,21 +988,18 @@ def evaluate_nba_endgame_locks(
                     "score_str": f"P{game.period} {game.clock_sec:.0f}s Tot={int(total_pts)}>{lg.threshold:g}",
                 })
 
-    # Case 3: Final-120s (or 180s in guarded R1 fillable band) Q4/OT Margin & Moneyline Lock
+    # Case 3: Final-180s Q4/OT Margin & Moneyline Lock (PCL-176 discrete 3-possession floor + 1.45x foul-boosted tier)
     _req_p_lk = max(0.955, min(0.999, float(min_p_lock or 0.993)))
     _fill_band_nba = _req_p_lk < 0.990
-    _max_clk_nba = 180.0 if _fill_band_nba else 120.0
+    _max_clk_nba = 180.0
     if game.period >= 4 and 0.0 < game.clock_sec <= _max_clk_nba:
         t = max(1.0, float(game.clock_sec))
-        if _fill_band_nba:
-            min_cush = 5.0 if t <= 15.0 else (6.5 if t <= 35.0 else (8.5 if t <= 65.0 else 11.5))
-        else:
-            min_cush = 5.5 if t <= 12.0 else (7.5 if t <= 28.0 else (9.5 if t <= 50.0 else 13.5))
+        min_cush = float(sp2_min_safe_lead_pts(t)) - 0.5
         sigma_rem = max(1.60, 0.3965 * math.sqrt(t))
 
         for lg in spec.margin_legs:
             cush = (margin - lg.threshold) if lg.relation == "GT" else (lg.threshold - margin)
-            if cush < min_cush:
+            if cush < min_cush - 1e-9:
                 continue
             # Overtime Trap Veto: if actual game score is within 8 pts (OT possible!), never lock a +k.5 spread
             # unless our backed side is ALREADY leading the game outright by >= 6 pts!
@@ -948,14 +1008,18 @@ def evaluate_nba_endgame_locks(
                 if not backed_team_leading:
                     continue
             adj_cush = cush - (2.0 if _fill_band_nba else 3.0)
-            if adj_cush <= 0.0 or (adj_cush * adj_cush) < (0.80 if _fill_band_nba else 1.15) * t:
+            _q4_tier = resolve_sp2_nba_q4_foul_boosted_ceiling_tier(cush, t)
+            if adj_cush <= 0.0 or (_q4_tier is None and (adj_cush * adj_cush) < (0.80 if _fill_band_nba else 1.15) * t):
                 continue
             z_eff = adj_cush / sigma_rem
             p_gauss = 0.5 * (1.0 + math.erf(z_eff / math.sqrt(2.0)))
             p_heavy = 0.5 + math.atan(z_eff) / math.pi
-            p_lock = round(min(0.997, 0.98 * p_gauss + 0.02 * p_heavy), 4)
+            p_raw_stern = 0.98 * p_gauss + 0.02 * p_heavy
+            if _q4_tier is not None:
+                p_raw_stern = max(p_raw_stern, float(_q4_tier["p_win_conservative"]))
+            p_lock = round(min(0.997, p_raw_stern), 4)
             if p_lock >= _req_p_lk:
-                out.append({
+                _row_out: Dict[str, Any] = {
                     "leg": lg,
                     "mode": "LIVE_Q4_ENDGAME_LOCK",
                     "p_lock": p_lock,
@@ -964,7 +1028,14 @@ def evaluate_nba_endgame_locks(
                     "clock_sec": round(t, 1),
                     "period": game.period,
                     "score_str": f"P{game.period} {t:.0f}s {spec.team_a} {score_a}-{score_b} {spec.team_b}",
-                })
+                }
+                if _q4_tier is not None:
+                    _row_out["sp2_q4_zero_breach_verified"] = True
+                    _row_out["p_win_foul_boosted"] = float(_q4_tier["p_win_conservative"])
+                    _row_out["sp2_max_initial_bid_px"] = float(_q4_tier["max_initial_bid_px"])
+                    _row_out["sp2_hysteresis_hold_ceiling_px"] = float(_q4_tier["hysteresis_hold_ceiling_px"])
+                    _row_out["sp2_hysteresis_hold_ticks"] = int(_q4_tier["hysteresis_hold_ticks_001"])
+                out.append(_row_out)
 
     return out
 
@@ -1309,26 +1380,42 @@ def _normalize_sport_code(raw: Any) -> Optional[str]:
     return _SPORT_CODE_ALIASES.get(s)
 
 
+_CANON_DOT_INITIALS_RE = re.compile(r"\b(?:[a-z]\.){2,}")
+_CANON_AM_RE = re.compile(r"\ba\s*&\s*m\b")
+_CANON_NON_ALNUM_RE = re.compile(r"[^a-z0-9]+")
+_CANON_MULTI_SPACE_RE = re.compile(r"\s+")
+
+
+@lru_cache(maxsize=8192)
+def _canon_sport_team_str(raw_str: str) -> str:
+    s = unicodedata.normalize("NFKD", raw_str)
+    if not s.isascii():
+        s = "".join(ch for ch in s if unicodedata.category(ch) != "Mn")
+    s = s.lower().strip()
+    if not s:
+        return ""
+    # Collapse dotted initials ("N.C. State" -> "nc state", "U.S.C." -> "usc")
+    if "." in s:
+        s = _CANON_DOT_INITIALS_RE.sub(lambda m: m.group(0).replace(".", ""), s)
+    # Unify A&M / A & M and ampersands
+    if "&" in s:
+        s = _CANON_AM_RE.sub("a and m", s).replace("&", " and ")
+    # Remove apostrophes inside names ("St. John's" -> "st johns", "Hawai'i" -> "hawaii")
+    if "'" in s or "\u2019" in s or "`" in s:
+        s = s.replace("'", "").replace("\u2019", "").replace("`", "")
+    # Convert remaining punctuation (including parentheses/hyphens/periods) to single spaces
+    s = _CANON_NON_ALNUM_RE.sub(" ", s)
+    return _CANON_MULTI_SPACE_RE.sub(" ", s).strip()
+
+
 def _canon_sport_team(raw: Any) -> str:
     """
     Normalizes team strings across ESPN and Polymarket without destroying state/campus
     disambiguators like `(OH)`, `(FL)`, `Tech`, `State`, `A&M`.
     """
-    s = unicodedata.normalize("NFKD", str(raw or ""))
-    s = "".join(ch for ch in s if unicodedata.category(ch) != "Mn")
-    s = s.lower().strip()
-    if not s:
+    if not raw:
         return ""
-    # Collapse dotted initials ("N.C. State" -> "nc state", "U.S.C." -> "usc")
-    s = re.sub(r"\b(?:[a-z]\.){2,}", lambda m: m.group(0).replace(".", ""), s)
-    # Unify A&M / A & M and ampersands
-    s = re.sub(r"\ba\s*&\s*m\b", "a and m", s)
-    s = s.replace("&", " and ")
-    # Remove apostrophes inside names ("St. John's" -> "st johns", "Hawai'i" -> "hawaii")
-    s = s.replace("'", "").replace("\u2019", "").replace("`", "")
-    # Convert remaining punctuation (including parentheses/hyphens/periods) to single spaces
-    s = re.sub(r"[^a-z0-9]+", " ", s)
-    return re.sub(r"\s+", " ", s).strip()
+    return _canon_sport_team_str(str(raw))
 
 
 def _expand_state_and_saint_variants(aliases: Set[str]) -> Set[str]:
@@ -1792,10 +1879,39 @@ def _extract_series_slugs(obj: Optional[Dict[str, Any]]) -> Set[str]:
     return out
 
 
+_EXCLUDED_LEAGUE_TAGS: FrozenSet[str] = frozenset({
+    "cwbb",
+    "wnba",
+    "nbasl",
+    "snhl",
+    "ncaahockey",
+    "womens-basketball",
+    "ncaa-womens-basketball",
+})
+_FALLBACK_LEAGUE_PREFIX_RE = re.compile(r"^\s*(nba|nhl|nfl|cfb|ncaab|ncaaf|cbb)\b", re.IGNORECASE)
+_SUBPERIOD_DESC_3WAY_RE = re.compile(r"\b3[\s\-]?way\b|\bthree[\s\-]?way\b", re.IGNORECASE)
+
+
+def _build_multisport_event_context(
+    ev_obj: Optional[Dict[str, Any]],
+) -> Tuple[str, FrozenSet[str], FrozenSet[str], str, bool, str]:
+    if not isinstance(ev_obj, dict):
+        return "", frozenset(), frozenset(), "", False, ""
+    ev_slug = str(ev_obj.get("slug") or "").strip().lower()
+    ev_series = frozenset(_extract_series_slugs(ev_obj))
+    ev_tags = frozenset(_extract_tag_slugs(ev_obj))
+    ev_title = str(ev_obj.get("title") or "")
+    ev_neg_risk = bool(ev_obj.get("negRisk"))
+    ev_sport = str(ev_obj.get("sport") or "")
+    return ev_slug, ev_series, ev_tags, ev_title, ev_neg_risk, ev_sport
+
+
 def infer_multisport_tag(
     market: Dict[str, Any],
     event: Optional[Dict[str, Any]] = None,
     sport_hint: str = "",
+    *,
+    _ev_ctx: Optional[Tuple[str, FrozenSet[str], FrozenSet[str], str, bool, str]] = None,
 ) -> Optional[str]:
     """
     Deterministically infers and validates the sport tag (`NBA`, `NHL`, `NFL`, `CFB`, `NCAAB`)
@@ -1811,27 +1927,28 @@ def infer_multisport_tag(
         elif isinstance(market.get("_event"), dict):
             ev_obj = market["_event"]
 
-    slugs = [
-        str(market.get("slug") or "").strip().lower(),
-        str(market.get("_ev_slug") or "").strip().lower(),
-        str((ev_obj or {}).get("slug") or "").strip().lower(),
-    ]
-    series_slugs = _extract_series_slugs(market) | _extract_series_slugs(ev_obj)
-    tags = _extract_tag_slugs(market) | _extract_tag_slugs(ev_obj)
-    title_blob = " ".join(
-        str(x or "")
-        for x in (
-            market.get("question"),
-            market.get("groupItemTitle"),
-            (ev_obj or {}).get("title"),
-        )
-    )
+    if _ev_ctx is not None:
+        ev_slug_l, ev_series, ev_tags, ev_title, _, ev_sport = _ev_ctx
+    else:
+        ev_slug_l = str((ev_obj or {}).get("slug") or "").strip().lower()
+        ev_series = _extract_series_slugs(ev_obj)  # type: ignore[assignment]
+        ev_tags = _extract_tag_slugs(ev_obj)  # type: ignore[assignment]
+        ev_title = str((ev_obj or {}).get("title") or "")
+        ev_sport = str((ev_obj or {}).get("sport") or "")
+
+    m_slug_l = str(market.get("slug") or "").strip().lower()
+    m_ev_slug_l = str(market.get("_ev_slug") or "").strip().lower()
+    slugs = (m_slug_l, m_ev_slug_l, ev_slug_l)
+    m_has_series = bool(market.get("series") or market.get("seriesSlug") or market.get("series_slug"))
+    series_slugs = (_extract_series_slugs(market) | ev_series) if m_has_series else ev_series
+    tags = (_extract_tag_slugs(market) | ev_tags) if market.get("tags") else ev_tags
+    title_blob = f"{market.get('question') or ''} {market.get('groupItemTitle') or ''} {ev_title}"
 
     # 1. Hard veto on women's / non-supported leagues
     for sl in slugs:
-        if sl and any(sl.startswith(pfx) for pfx in _EXCLUDED_LEAGUE_SLUG_PREFIXES):
+        if sl and sl.startswith(_EXCLUDED_LEAGUE_SLUG_PREFIXES):
             return None
-    if any(t in tags for t in ("cwbb", "wnba", "nbasl", "snhl", "ncaahockey", "womens-basketball", "ncaa-womens-basketball")):
+    if tags and not _EXCLUDED_LEAGUE_TAGS.isdisjoint(tags):
         return None
     if _EXCLUDED_LEAGUE_TEXT_RE.search(title_blob):
         return None
@@ -1881,14 +1998,14 @@ def infer_multisport_tag(
 
     # 5. Explicit league prefix in title/question as fallback
     if not inferred_set:
-        m_pfx = re.match(r"^\s*(nba|nhl|nfl|cfb|ncaab|ncaaf|cbb)\b", title_blob, re.IGNORECASE)
+        m_pfx = _FALLBACK_LEAGUE_PREFIX_RE.match(title_blob)
         if m_pfx:
             sp_t = _normalize_sport_code(m_pfx.group(1))
             if sp_t:
                 inferred_set.add(sp_t)
 
     # 6. Validate against explicit hint (if provided)
-    hint_raw = sport_hint or str(market.get("sport") or market.get("_sport_hint") or (ev_obj or {}).get("sport") or "")
+    hint_raw = sport_hint or str(market.get("sport") or market.get("_sport_hint") or ev_sport or "")
     hint_sp = _normalize_sport_code(hint_raw) if hint_raw else None
     if hint_sp:
         if inferred_set and inferred_set != {hint_sp}:
@@ -1904,6 +2021,8 @@ def _parse_multisport_moneyline_market(
     market: Dict[str, Any],
     event: Optional[Dict[str, Any]] = None,
     sport_hint: str = "",
+    *,
+    _ev_ctx: Optional[Tuple[str, FrozenSet[str], FrozenSet[str], str, bool, str]] = None,
 ) -> Optional[Dict[str, Any]]:
     """
     Strictly validates and parses a Polymarket full-game 2-way moneyline / head-to-head winner
@@ -1926,13 +2045,13 @@ def _parse_multisport_moneyline_market(
     if isinstance(ev_obj, dict) and (ev_obj.get("closed") or ev_obj.get("archived")):
         return None
 
-    sport = infer_multisport_tag(market, event=ev_obj, sport_hint=sport_hint)
-    if sport not in MULTISPORT_REGULATION_PERIODS:
-        return None
-
-    # Strict `sportsMarketType` check when present (rejects spreads, totals, first_half_moneyline, 3-way, etc.)
+    # Strict `sportsMarketType` check first (cheaply rejects spreads, totals, subperiods, props)
     smt = str(market.get("sportsMarketType") or "").strip().lower()
     if smt and smt != "moneyline":
+        return None
+
+    sport = infer_multisport_tag(market, event=ev_obj, sport_hint=sport_hint, _ev_ctx=_ev_ctx)
+    if sport not in MULTISPORT_REGULATION_PERIODS:
         return None
 
     question = str(market.get("question") or "").strip()
@@ -2118,6 +2237,8 @@ def _parse_multisport_spread_or_total_market(
     market: Dict[str, Any],
     event: Optional[Dict[str, Any]] = None,
     sport_hint: str = "",
+    *,
+    _ev_ctx: Optional[Tuple[str, FrozenSet[str], FrozenSet[str], str, bool, str]] = None,
 ) -> Optional[Dict[str, Any]]:
     """
     Strictly validates and parses full-game half-point (.5) `spreads` and `totals` markets for
@@ -2127,6 +2248,10 @@ def _parse_multisport_spread_or_total_market(
     if not isinstance(market, dict):
         return None
     if market.get("closed") or market.get("archived") or market.get("acceptingOrders") is False:
+        return None
+
+    smt = str(market.get("sportsMarketType") or "").strip().lower()
+    if smt not in ("spreads", "totals"):
         return None
 
     ev_obj = event
@@ -2139,16 +2264,12 @@ def _parse_multisport_spread_or_total_market(
     if isinstance(ev_obj, dict) and (ev_obj.get("closed") or ev_obj.get("archived")):
         return None
 
-    sport = infer_multisport_tag(market, event=ev_obj, sport_hint=sport_hint)
-    if sport not in ("NHL", "NFL", "CFB", "NCAAB"):
-        return None
-
-    smt = str(market.get("sportsMarketType") or "").strip().lower()
-    if smt not in ("spreads", "totals"):
-        return None
-
-    neg_risk = bool(market.get("negRisk") or (ev_obj or {}).get("negRisk"))
+    neg_risk = bool(market.get("negRisk") or (_ev_ctx[4] if _ev_ctx is not None else (ev_obj or {}).get("negRisk")))
     if neg_risk:
+        return None
+
+    sport = infer_multisport_tag(market, event=ev_obj, sport_hint=sport_hint, _ev_ctx=_ev_ctx)
+    if sport not in ("NHL", "NFL", "CFB", "NCAAB"):
         return None
 
     question = str(market.get("question") or "").strip()
@@ -2292,6 +2413,103 @@ def _parse_multisport_spread_or_total_market(
     }
 
 
+@dataclass(frozen=True)
+class _IndexedSportGame:
+    game: LiveSportGameState
+    home_aliases: FrozenSet[str]
+    away_aliases: FrozenSet[str]
+
+
+@dataclass(frozen=True)
+class _SportGameIndex:
+    sport: str
+    has_actionable_state: bool
+    alias_entries: Dict[str, Tuple[_IndexedSportGame, ...]]
+
+
+def _prepare_fresh_sport_game_index(
+    sport: str,
+    games: Sequence[LiveSportGameState],
+    *,
+    now_ts: float,
+    max_stale_sec: float = 90.0,
+) -> _SportGameIndex:
+    stale_cap = max(0.0, float(max_stale_sec))
+    alias_buckets: Dict[str, List[_IndexedSportGame]] = {}
+    has_actionable = False
+    for g in games:
+        if g.sport != sport:
+            continue
+        f_ts = float(g.fetched_at_ts)
+        if not math.isfinite(f_ts) or f_ts <= 0.0:
+            continue
+        age_sec = now_ts - f_ts
+        if not math.isfinite(age_sec) or age_sec > stale_cap or age_sec < -60.0:
+            continue
+        h_set = frozenset(g.home_aliases)
+        a_set = frozenset(g.away_aliases)
+        if not h_set or not a_set:
+            continue
+        if g.completed or g.state in ("in", "post") or g.is_halftime or g.status_name == "STATUS_HALFTIME":
+            has_actionable = True
+        entry = _IndexedSportGame(game=g, home_aliases=h_set, away_aliases=a_set)
+        for al in h_set | a_set:
+            if al:
+                alias_buckets.setdefault(al, []).append(entry)
+    return _SportGameIndex(
+        sport=sport,
+        has_actionable_state=has_actionable,
+        alias_entries={k: tuple(v) for k, v in alias_buckets.items()},
+    )
+
+
+def _match_parsed_market_to_index(
+    parsed: Dict[str, Any],
+    sp_index: _SportGameIndex,
+) -> Optional[Tuple[LiveSportGameState, bool]]:
+    ta_c = parsed["team_a_canon"]
+    tb_c = parsed["team_b_canon"]
+    cands_a = sp_index.alias_entries.get(ta_c)
+    if not cands_a:
+        return None
+    cands_b = sp_index.alias_entries.get(tb_c)
+    if not cands_b:
+        return None
+    cands = cands_a if len(cands_a) <= len(cands_b) else cands_b
+    q_pair = parsed.get("q_teams_canon")
+    mkt_start_ts = float(parsed.get("start_ts") or 0.0)
+
+    matches: List[Tuple[LiveSportGameState, bool]] = []
+    for entry in cands:
+        g = entry.game
+        if g.start_ts > 0.0 and mkt_start_ts > 0.0 and abs(g.start_ts - mkt_start_ts) > 36000.0:
+            continue
+        h_set = entry.home_aliases
+        a_set = entry.away_aliases
+        ta_in_h = ta_c in h_set
+        ta_in_a = ta_c in a_set
+        tb_in_h = tb_c in h_set
+        tb_in_a = tb_c in a_set
+
+        if ta_in_h and tb_in_a and not ta_in_a and not tb_in_h:
+            team_a_is_home = True
+        elif ta_in_a and tb_in_h and not ta_in_h and not tb_in_a:
+            team_a_is_home = False
+        else:
+            continue
+
+        if q_pair is not None:
+            qa_c, qb_c = q_pair
+            if not ((qa_c in h_set and qb_c in a_set) or (qa_c in a_set and qb_c in h_set)):
+                continue
+
+        matches.append((g, team_a_is_home))
+
+    if len(matches) != 1:
+        return None
+    return matches[0]
+
+
 def _match_parsed_market_to_games(
     parsed: Dict[str, Any],
     games: Sequence[LiveSportGameState],
@@ -2305,59 +2523,8 @@ def _match_parsed_market_to_games(
     Returns `(game, team_a_is_home)` or `None` on zero matches, stale feeds, or ambiguity.
     """
     sp = parsed["sport"]
-    ta_c = parsed["team_a_canon"]
-    tb_c = parsed["team_b_canon"]
-    q_pair = parsed.get("q_teams_canon")
-    mkt_start_ts = float(parsed.get("start_ts") or 0.0)
-    stale_cap = max(0.0, float(max_stale_sec))
-
-    matches: List[Tuple[LiveSportGameState, bool]] = []
-    for g in games:
-        if g.sport != sp:
-            continue
-        # Fail-closed freshness gate: reject missing/zero, non-finite, or stale scoreboard timestamps
-        f_ts = float(g.fetched_at_ts)
-        if not math.isfinite(f_ts) or f_ts <= 0.0:
-            continue
-        age_sec = now_ts - f_ts
-        if not math.isfinite(age_sec) or age_sec > stale_cap or age_sec < -60.0:
-            continue
-        if g.start_ts > 0.0 and mkt_start_ts > 0.0 and abs(g.start_ts - mkt_start_ts) > 36000.0:
-            continue
-
-        h_set = set(g.home_aliases)
-        a_set = set(g.away_aliases)
-        if not h_set or not a_set:
-            continue
-
-        ta_in_h = ta_c in h_set
-        ta_in_a = ta_c in a_set
-        tb_in_h = tb_c in h_set
-        tb_in_a = tb_c in a_set
-
-        # Require both teams to match distinctly and without self-ambiguity
-        if ta_in_h and tb_in_a and not ta_in_a and not tb_in_h:
-            team_a_is_home = True
-        elif ta_in_a and tb_in_h and not ta_in_h and not tb_in_a:
-            team_a_is_home = False
-        else:
-            continue
-
-        # Cross-verify explicit question `Q_A vs. Q_B` when distinct from outcomes (e.g. full name vs mascot)
-        if q_pair is not None:
-            qa_c, qb_c = q_pair
-            q_ok = (
-                (qa_c in h_set and qb_c in a_set)
-                or (qa_c in a_set and qb_c in h_set)
-            )
-            if not q_ok:
-                continue
-
-        matches.append((g, team_a_is_home))
-
-    if len(matches) != 1:
-        return None
-    return matches[0]
+    sp_index = _prepare_fresh_sport_game_index(sp, games, now_ts=now_ts, max_stale_sec=max_stale_sec)
+    return _match_parsed_market_to_index(parsed, sp_index)
 
 
 def match_multisport_market_to_game(
@@ -2452,27 +2619,28 @@ def evaluate_single_sport_game_endgame_prob(
 
     if sp == "NBA":
         fill_band = req_p < 0.990
-        max_clk = 180.0 if fill_band else 120.0
+        max_clk = 180.0
         if game.period < 4 or t > max_clk:
             return None
         t_eff = max(1.0, t)
-        if fill_band:
-            min_cush = 5.0 if t_eff <= 15.0 else (6.5 if t_eff <= 35.0 else (8.5 if t_eff <= 65.0 else 11.5))
-        else:
-            min_cush = 5.5 if t_eff <= 12.0 else (7.5 if t_eff <= 28.0 else (9.5 if t_eff <= 50.0 else 13.5))
-        if float(lead) < min_cush:
+        min_cush = float(sp2_min_safe_lead_pts(t_eff)) - 0.5
+        if float(lead) < min_cush - 1e-9:
             return None
         adj_cush = float(lead) - (2.0 if fill_band else 3.0)
-        if adj_cush <= 0.0 or (adj_cush * adj_cush) < (0.80 if fill_band else 1.15) * t_eff:
+        _q4_tier_ms = resolve_sp2_nba_q4_foul_boosted_ceiling_tier(float(lead), t_eff)
+        if adj_cush <= 0.0 or (_q4_tier_ms is None and (adj_cush * adj_cush) < (0.80 if fill_band else 1.15) * t_eff):
             return None
         sigma_rem = max(1.60, 0.3965 * math.sqrt(t_eff))
         z_eff = adj_cush / sigma_rem
         p_gauss = 0.5 * (1.0 + math.erf(z_eff / math.sqrt(2.0)))
         p_heavy = 0.5 + math.atan(z_eff) / math.pi
-        p_model = round(min(0.997, 0.98 * p_gauss + 0.02 * p_heavy), 4)
+        p_raw_ms = 0.98 * p_gauss + 0.02 * p_heavy
+        if _q4_tier_ms is not None:
+            p_raw_ms = max(p_raw_ms, float(_q4_tier_ms["p_win_conservative"]))
+        p_model = round(min(0.997, p_raw_ms), 4)
         if p_model < req_p:
             return None
-        return {
+        _res_nba: Dict[str, Any] = {
             "winner_side": winner_side,
             "p_model": p_model,
             "mode": "LIVE_Q4_ENDGAME_LOCK",
@@ -2482,6 +2650,13 @@ def evaluate_single_sport_game_endgame_prob(
             "period": int(game.period),
             "z_endgame": round(z_eff, 2),
         }
+        if _q4_tier_ms is not None:
+            _res_nba["sp2_q4_zero_breach_verified"] = True
+            _res_nba["p_win_foul_boosted"] = float(_q4_tier_ms["p_win_conservative"])
+            _res_nba["sp2_max_initial_bid_px"] = float(_q4_tier_ms["max_initial_bid_px"])
+            _res_nba["sp2_hysteresis_hold_ceiling_px"] = float(_q4_tier_ms["hysteresis_hold_ceiling_px"])
+            _res_nba["sp2_hysteresis_hold_ticks"] = int(_q4_tier_ms["hysteresis_hold_ticks_001"])
+        return _res_nba
 
     # Non-NBA live sports strictly forbid in-progress overtime
     if game.is_overtime:
@@ -2534,6 +2709,7 @@ def evaluate_multisport_endgame_locks(
     allowed_sports: Optional[Sequence[str]] = None,
     sleeve: str = "SP2_NBA_ENDGAME_LOCK",
     include_spreads_totals: bool = False,
+    preparsed_cache: Optional[Dict[Any, Any]] = None,
 ) -> List[Dict[str, Any]]:
     """
     Evaluates multi-sport full-game moneyline endgame lock candidates across
@@ -2564,37 +2740,94 @@ def evaluate_multisport_endgame_locks(
             if sp_g in games_by_sport and sp_g in allow_set:
                 games_by_sport[sp_g].append(g)
 
+    indices_by_sport: Dict[str, _SportGameIndex] = {
+        sp: _prepare_fresh_sport_game_index(sp, glist, now_ts=now_v, max_stale_sec=max_stale_sec)
+        for sp, glist in games_by_sport.items()
+        if glist
+    }
+    if not any(idx.has_actionable_state for idx in indices_by_sport.values()):
+        return []
+
     out: List[Dict[str, Any]] = []
     seen_keys: Set[str] = set()
     req_p = max(0.955, min(0.999, float(min_p_lock or 0.965)))
+    ev_ctx_by_id: Dict[int, Tuple[str, FrozenSet[str], FrozenSet[str], str, bool, str]] = {}
 
     for mkt, ev_obj in _iter_expanded_markets(markets):
-        parsed = _parse_multisport_moneyline_market(mkt, event=ev_obj)
+        parsed = None
         mkt_kind = "moneyline"
-        if parsed is None and include_spreads_totals:
-            parsed = _parse_multisport_spread_or_total_market(mkt, event=ev_obj)
-            if parsed is not None:
-                mkt_kind = str(parsed.get("market_kind") or "")
+        state_sig = None
+        if preparsed_cache is not None:
+            state_sig = (
+                bool(include_spreads_totals),
+                bool(mkt.get("closed")),
+                bool(mkt.get("archived")),
+                mkt.get("acceptingOrders"),
+                bool(ev_obj.get("closed")) if isinstance(ev_obj, dict) else False,
+                bool(ev_obj.get("archived")) if isinstance(ev_obj, dict) else False,
+            )
+            cached = preparsed_cache.get(id(mkt))
+            if cached is not None and cached[0] is mkt and cached[1] is ev_obj and cached[2] == state_sig:
+                parsed = cached[3]
+                if parsed is not None:
+                    mkt_kind = str(parsed.get("market_kind") or "moneyline")
+            else:
+                ev_ctx = None
+                if isinstance(ev_obj, dict):
+                    ev_id_obj = id(ev_obj)
+                    ev_ctx = ev_ctx_by_id.get(ev_id_obj)
+                    if ev_ctx is None:
+                        ev_ctx = _build_multisport_event_context(ev_obj)
+                        ev_ctx_by_id[ev_id_obj] = ev_ctx
+                parsed = _parse_multisport_moneyline_market(mkt, event=ev_obj, _ev_ctx=ev_ctx)
+                if parsed is None and include_spreads_totals:
+                    parsed = _parse_multisport_spread_or_total_market(mkt, event=ev_obj, _ev_ctx=ev_ctx)
+                    if parsed is not None:
+                        mkt_kind = str(parsed.get("market_kind") or "")
+                preparsed_cache[id(mkt)] = (mkt, ev_obj, state_sig, parsed)
+        else:
+            ev_ctx = None
+            if isinstance(ev_obj, dict):
+                ev_id_obj = id(ev_obj)
+                ev_ctx = ev_ctx_by_id.get(ev_id_obj)
+                if ev_ctx is None:
+                    ev_ctx = _build_multisport_event_context(ev_obj)
+                    ev_ctx_by_id[ev_id_obj] = ev_ctx
+            parsed = _parse_multisport_moneyline_market(mkt, event=ev_obj, _ev_ctx=ev_ctx)
+            if parsed is None and include_spreads_totals:
+                parsed = _parse_multisport_spread_or_total_market(mkt, event=ev_obj, _ev_ctx=ev_ctx)
+                if parsed is not None:
+                    mkt_kind = str(parsed.get("market_kind") or "")
         if parsed is None:
             continue
         sp = parsed["sport"]
         if sp not in allow_set:
             continue
-        sp_games = games_by_sport.get(sp)
-        if not sp_games:
+        sp_idx = indices_by_sport.get(sp)
+        if sp_idx is None or not sp_idx.has_actionable_state:
             continue
 
-        matched = _match_parsed_market_to_games(parsed, sp_games, now_ts=now_v, max_stale_sec=max_stale_sec)
+        matched = _match_parsed_market_to_index(parsed, sp_idx)
         if matched is None:
             continue
         game, team_a_is_home = matched
 
         score_sum_opt: Optional[float] = None
         total_line_opt: Optional[float] = None
+        q4_tier_extra: Dict[str, Any] = {}
         if mkt_kind == "moneyline":
             prob_res = evaluate_single_sport_game_endgame_prob(game, min_p_lock=min_p_lock)
             if prob_res is None:
                 continue
+            for _qk in (
+                "sp2_q4_zero_breach_verified",
+                "p_win_foul_boosted",
+                "sp2_max_initial_bid_px",
+                "sp2_hysteresis_hold_ceiling_px",
+                "sp2_hysteresis_hold_ticks",
+            ):
+                if _qk in prob_res:
+                    q4_tier_extra[_qk] = prob_res[_qk]
 
             winner_is_home = prob_res["winner_side"] == "home"
             team_a_won = (winner_is_home and team_a_is_home) or ((not winner_is_home) and (not team_a_is_home))
@@ -2753,6 +2986,8 @@ def evaluate_multisport_endgame_locks(
             cand["total_volume_usd"] = float(parsed["total_volume_usd"])
         if parsed.get("order_version") in (2, 3):
             cand["order_version"] = int(parsed["order_version"])
+        if q4_tier_extra:
+            cand.update(q4_tier_extra)
         out.append(cand)
 
     return out
@@ -3531,6 +3766,8 @@ def _parse_multisport_subperiod_market(
     market: Dict[str, Any],
     event: Optional[Dict[str, Any]] = None,
     sport_hint: str = "",
+    *,
+    _ev_ctx: Optional[Tuple[str, FrozenSet[str], FrozenSet[str], str, bool, str]] = None,
 ) -> Optional[Dict[str, Any]]:
     """
     Strictly validates and parses completed-eligible sub-period (`Q1`, `1H`, `P1`) Winner,
@@ -3556,26 +3793,22 @@ def _parse_multisport_subperiod_market(
     if isinstance(ev_obj, dict) and (ev_obj.get("closed") or ev_obj.get("archived")):
         return None
 
-    sport = infer_multisport_tag(market, event=ev_obj, sport_hint=sport_hint)
-    if sport not in ("NBA", "NCAAB", "NHL", "NFL"):
-        return None
-
-    neg_risk = bool(market.get("negRisk") or (ev_obj or {}).get("negRisk"))
+    neg_risk = bool(market.get("negRisk") or (_ev_ctx[4] if _ev_ctx is not None else (ev_obj or {}).get("negRisk")))
     if neg_risk:
         return None
 
     question = str(market.get("question") or "").strip()
     grp_title = str(market.get("groupItemTitle") or "").strip()
-    ev_title = str((ev_obj or {}).get("title") or "").strip()
+    ev_title = _ev_ctx[3] if _ev_ctx is not None else str((ev_obj or {}).get("title") or "").strip()
     m_slug = str(market.get("slug") or "").strip()
-    ev_slug = str((ev_obj or {}).get("slug") or market.get("_ev_slug") or "").strip()
+    ev_slug = str((_ev_ctx[0] if _ev_ctx is not None else (ev_obj or {}).get("slug")) or market.get("_ev_slug") or "").strip()
     desc = str(market.get("description") or "").strip()
     smt = str(market.get("sportsMarketType") or "").strip().lower()
 
     text_blob = f"{question} {grp_title} {m_slug}"
     if _SUBPERIOD_OTHER_SCOPE_VETO_RE.search(text_blob):
         return None
-    if desc and re.search(r"\b3[\s\-]?way\b|\bthree[\s\-]?way\b", desc, re.IGNORECASE):
+    if desc and _SUBPERIOD_DESC_3WAY_RE.search(desc):
         return None
 
     scope = ""
@@ -3589,6 +3822,10 @@ def _parse_multisport_subperiod_market(
         if (int(has_q1) + int(has_p1) + int(has_1h)) != 1:
             return None
         scope = "Q1" if has_q1 else ("P1" if has_p1 else "1H")
+
+    sport = infer_multisport_tag(market, event=ev_obj, sport_hint=sport_hint, _ev_ctx=_ev_ctx)
+    if sport not in ("NBA", "NCAAB", "NHL", "NFL"):
+        return None
 
     # Enforce sport <-> subperiod compatibility:
     # - NHL uses 3 periods (P1 only; no Q1 or 1H)
@@ -3868,6 +4105,7 @@ def evaluate_multisport_subperiod_clinch_locks(
     max_stale_sec: float = 90.0,
     allowed_sports: Sequence[str] = ("NBA", "NCAAB", "NHL", "NFL"),
     sleeve: str = "SP4_SUBPERIOD_CLINCH_AND_PROP_EXPANSION",
+    preparsed_cache: Optional[Dict[Any, Any]] = None,
 ) -> List[Dict[str, Any]]:
     """
     Path `R0_41` Completed Sub-Period Clinch Detector across `NBA`, `NCAAB`, `NHL`, and `NFL`:
@@ -3898,20 +4136,60 @@ def evaluate_multisport_subperiod_clinch_locks(
             if cg is not None and cg.sport in games_by_sport and cg.sport in allow_set:
                 games_by_sport[cg.sport].append(cg)
 
+    indices_by_sport: Dict[str, _SportGameIndex] = {
+        sp: _prepare_fresh_sport_game_index(sp, glist, now_ts=now_v, max_stale_sec=max_stale_sec)
+        for sp, glist in games_by_sport.items()
+        if glist
+    }
+    if not any(idx.has_actionable_state for idx in indices_by_sport.values()):
+        return []
+
     out: List[Dict[str, Any]] = []
     seen_keys: Set[str] = set()
+    ev_ctx_by_id: Dict[int, Tuple[str, FrozenSet[str], FrozenSet[str], str, bool, str]] = {}
     for mkt, ev_obj in _iter_expanded_markets(markets):
-        parsed = _parse_multisport_subperiod_market(mkt, event=ev_obj)
+        parsed = None
+        if preparsed_cache is not None:
+            state_sig = (
+                bool(mkt.get("closed")),
+                bool(mkt.get("archived")),
+                mkt.get("acceptingOrders"),
+                str(mkt.get("umaResolutionStatus") or ""),
+                bool(ev_obj.get("closed")) if isinstance(ev_obj, dict) else False,
+                bool(ev_obj.get("archived")) if isinstance(ev_obj, dict) else False,
+            )
+            cached = preparsed_cache.get(id(mkt))
+            if cached is not None and cached[0] is mkt and cached[1] is ev_obj and cached[2] == state_sig:
+                parsed = cached[3]
+            else:
+                ev_ctx = None
+                if isinstance(ev_obj, dict):
+                    ev_id_obj = id(ev_obj)
+                    ev_ctx = ev_ctx_by_id.get(ev_id_obj)
+                    if ev_ctx is None:
+                        ev_ctx = _build_multisport_event_context(ev_obj)
+                        ev_ctx_by_id[ev_id_obj] = ev_ctx
+                parsed = _parse_multisport_subperiod_market(mkt, event=ev_obj, _ev_ctx=ev_ctx)
+                preparsed_cache[id(mkt)] = (mkt, ev_obj, state_sig, parsed)
+        else:
+            ev_ctx = None
+            if isinstance(ev_obj, dict):
+                ev_id_obj = id(ev_obj)
+                ev_ctx = ev_ctx_by_id.get(ev_id_obj)
+                if ev_ctx is None:
+                    ev_ctx = _build_multisport_event_context(ev_obj)
+                    ev_ctx_by_id[ev_id_obj] = ev_ctx
+            parsed = _parse_multisport_subperiod_market(mkt, event=ev_obj, _ev_ctx=ev_ctx)
         if parsed is None:
             continue
         sp = parsed["sport"]
         if sp not in allow_set:
             continue
-        sp_games = games_by_sport.get(sp)
-        if not sp_games:
+        sp_idx = indices_by_sport.get(sp)
+        if sp_idx is None or not sp_idx.has_actionable_state:
             continue
 
-        matched = _match_parsed_market_to_games(parsed, sp_games, now_ts=now_v, max_stale_sec=max_stale_sec)
+        matched = _match_parsed_market_to_index(parsed, sp_idx)
         if matched is None:
             continue
         game, team_a_is_home = matched

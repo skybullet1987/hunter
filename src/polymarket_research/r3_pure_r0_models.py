@@ -12,12 +12,13 @@ from __future__ import annotations
 
 import calendar
 from datetime import datetime
+from functools import lru_cache
 import json
 import math
 import re
 from types import SimpleNamespace
 import unicodedata
-from typing import TYPE_CHECKING, Any, Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Set, Tuple
+from typing import TYPE_CHECKING, Any, Callable, Dict, FrozenSet, Iterable, List, Mapping, Optional, Sequence, Set, Tuple
 
 if TYPE_CHECKING:
     from src.polymarket_research.barrier_onetouch_svi_engine import BarrierRungSpec
@@ -251,6 +252,22 @@ def discover_pyth_hit_events_by_tag(
     return out
 
 
+_ALL_SC_CHARS: Tuple[str, ...] = tuple(
+    chr(cp) for cp in range(0x110000) if unicodedata.category(chr(cp)) == "Sc"
+)
+_NON_USD_SC_CHARS: Tuple[str, ...] = tuple(c for c in _ALL_SC_CHARS if c != "$")
+_ALL_SC_ESC: str = "".join(re.escape(c) for c in _ALL_SC_CHARS)
+_NON_USD_SC_ESC: str = "".join(re.escape(c) for c in _NON_USD_SC_CHARS)
+_DASH_TRANS = str.maketrans({
+    "\u2212": "-", "\u2010": "-", "\u2011": "-", "\u2012": "-",
+    "\u2013": "-", "\u2014": "-", "\u2015": "-", "\u2043": "-",
+    "\u2018": "'", "\u2019": "'", "\u201a": "'", "\u201b": "'",
+    "\u201c": '"', "\u201d": '"', "\u201e": '"', "\u201f": '"',
+    "\u2044": "/", "\u2215": "/", "\u223c": "~",
+})
+_ZERO_WIDTH_RE = re.compile(r"[\u200b\u200c\u200d\ufeff\u00ad\u2060\u200e\u200f\u034f\u061c]+")
+
+
 _B3_M = r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?"
 _B3_END = r"(?:ends|ended|ending|(?<!\bthe\s)end(?!\s+of\b)|at\s+the\s+end\s+of)"
 _B3_CLK_COLON = r"\b\d{1,2}(?::\d{2}(?::\d{2})?\s*(?:a\.?m\.?|p\.?m\.?)?|\s*(?:a\.?m\.?|p\.?m\.?))(?!\w)"
@@ -388,58 +405,63 @@ _B3_BAD_QUAL_RE = (
 )
 
 
-def b3_parse_barrier_direction(question: str, group_label: str = "") -> Optional[str]:
-    q_raw = str(question or "")
-    g_raw = str(group_label or "").strip()
-    if re.search(r"[\u00bc-\u00be\u2150-\u215e¢]", q_raw + " " + g_raw):
+_B3_FRAC_CENT_FAST_RE = re.compile(r"[\u00bc-\u00be\u2150-\u215e¢]")
+_B3_ARROW_DEC_NORM_RE = re.compile(r"^([↑↓])\s*(0\.\d+)$")
+_B3_BARRIER_DIR_VETO_RE = re.compile(
+    r"\b(?:not|never|no|none|unable|unlikely|impossible|neither|nor|if|unless|except|instead|provided|assuming|"
+    r"contingent|subject\s+to|when|whenever|while|whilst|once|fail(?:s|ed|ing)?|without|avoid(?:s|ed|ing)?|"
+    r"stay(?:s|ed|ing)?|remain(?:s|ed|ing)?|hold(?:s|ing)?|held|keep(?:s|ing)?|kept|maintain(?:s|ed|ing)?|consecutive(?:ly)?|"
+    r"close|closing|closed|settlement(?:\s+price)?|settled?|twap|time-weighted\s+average|average|mean|"
+    rf"between|finish(?:es|ed|ing)?|{_B3_END}|final\s+price|ending\s+price|last\s+price|"
+    r"after[-\s]*hours|pre[-\s]*market|extended[-\s]*hours|overnight|post[-\s]*market|"
+    r"ignored|excluded|omitted|disregarded|half|push(?:es)?|tie[sd]?|draw|nothing|forfeit\w*|cents?|50[\s/-]*50|"
+    r"worthless|n/a|unknown|undetermined|invalid|ineligible|disqualif\w*|percent(?:age)?|"
+    r"times|twice|thrice|occurrences|instances|duration|sustained|continuously|multiple|"
+    r"pay(?:s|ing|ed)?|worth|yield(?:s|ed)?|return(?:s|ed)?|redeem(?:s|ed)?|"
+    r"(?:is|are|be|was|were)\s+(?:at\s+or\s+)?(?:above|below|over|under|at))\b"
+    rf"|{_B3_ASCII_FRAC_RE}|{_B3_MULT_RE}|{_B3_BARE_DEC_LT1_RE}|{_B3_BAD_QUAL_RE}|¢|{_B3_VULGAR_FRAC_RE}|%|<=|>=|[{_NON_USD_SC_ESC}\u2264\u2265\u2260\u2248\u226e-\u2271]|(?<!°)(?:^|\W)\d+(?:\.\d+)?(?-i:c(?=\W|$))|{_B3_CLK}|[a-z]+n['’]t\b"
+)
+_B3_FALL_DATE_STRIP_RE = re.compile(
+    r"\b(?:this|next|last|in(?:\s+the)?|during(?:\s+the)?|for(?:\s+the)?|by(?:\s+the)?)\s+fall\b|\bfall\s+(?:of\s+)?20\d{2}\b"
+)
+_B3_Q_COMPOUND_STRIP_RE = re.compile(
+    r"(?<=\d),(?=\d{3}\b)|"
+    rf"\b{_B3_M}\s+\d{{1,2}}\s*,(?=\s*20\d{{2}}\b)|"
+    r"\b[a-z]{2,6}/(?:usd[tc]?|eur|gbp|jpy|cad|chf)\b|"
+    r"\bon\s+or\s+(?:before|after)\b|"
+    r"(?:\d(?:\.\d+)?\s*[kmbt]?\s*)\bor\s+(?:higher|above|more|greater|lower|below|less)\b(?!\s*(?:than\b|\$?-?\d))"
+)
+_B3_COMPOUND_SEP_RE = re.compile(r"\b(?:or|and)\b|[,/;&?]")
+_B3_DIR_TOUCH_RE = re.compile(r"\b(?:reach(?:es|ed|ing)?|hit(?:s|ting)?|touch(?:es|ed|ing)?|dip(?:s|ped|ping)?|drop(?:s|ped|ping)?)\b")
+_B3_DIR_DN_KW_RE = re.compile(r"\b(?:dip(?:s|ped|ping)?|drop(?:s|ped|ping)?|below|under|lower\s+than|less\s+than|fall(?:s)?)\b")
+_B3_DIR_UP_KW_RE = re.compile(r"\b(?:above|over|higher\s+than|greater\s+than|more\s+than)\b")
+_B3_DIR_STRICT_TOUCH_RE = re.compile(r"\b(?:reach(?:es|ed|ing)?|hit(?:s|ting)?|touch(?:es|ed|ing)?)\b")
+
+
+@lru_cache(maxsize=4096)
+def _b3_parse_barrier_direction_cached(q_raw: str, g_raw: str) -> Optional[str]:
+    if _B3_FRAC_CENT_FAST_RE.search(q_raw + " " + g_raw):
         return None
     q = unicodedata.normalize("NFKC", _ZERO_WIDTH_RE.sub("", q_raw)).translate(_DASH_TRANS)
     g = unicodedata.normalize("NFKC", _ZERO_WIDTH_RE.sub("", g_raw)).translate(_DASH_TRANS)
     q_l = q.lower()
     g_l = g.lower()
-    # Polymarket sub-$1 crypto ladders format groupItemTitle as "↑ 0.20" / "↓ 0.08" without '$'.
-    # Normalize ONLY standalone arrow-prefixed group labels so bare decimals in question prose stay fail-closed.
-    g_l_chk = re.sub(r"^([↑↓])\s*(0\.\d+)$", r"\1 $\2", g_l.strip())
+    g_l_chk = _B3_ARROW_DEC_NORM_RE.sub(r"\1 $\2", g_l.strip())
     qg_l = f"{q_l} {g_l_chk}"
-    if re.search(
-        r"\b(?:not|never|no|none|unable|unlikely|impossible|neither|nor|if|unless|except|instead|provided|assuming|"
-        r"contingent|subject\s+to|when|whenever|while|whilst|once|fail(?:s|ed|ing)?|without|avoid(?:s|ed|ing)?|"
-        r"stay(?:s|ed|ing)?|remain(?:s|ed|ing)?|hold(?:s|ing)?|held|keep(?:s|ing)?|kept|maintain(?:s|ed|ing)?|consecutive(?:ly)?|"
-        r"close|closing|closed|settlement(?:\s+price)?|settled?|twap|time-weighted\s+average|average|mean|"
-        rf"between|finish(?:es|ed|ing)?|{_B3_END}|final\s+price|ending\s+price|last\s+price|"
-        r"after[-\s]*hours|pre[-\s]*market|extended[-\s]*hours|overnight|post[-\s]*market|"
-        r"ignored|excluded|omitted|disregarded|half|push(?:es)?|tie[sd]?|draw|nothing|forfeit\w*|cents?|50[\s/-]*50|"
-        r"worthless|n/a|unknown|undetermined|invalid|ineligible|disqualif\w*|percent(?:age)?|"
-        r"times|twice|thrice|occurrences|instances|duration|sustained|continuously|multiple|"
-        r"pay(?:s|ing|ed)?|worth|yield(?:s|ed)?|return(?:s|ed)?|redeem(?:s|ed)?|"
-        r"(?:is|are|be|was|were)\s+(?:at\s+or\s+)?(?:above|below|over|under|at))\b"
-        rf"|{_B3_ASCII_FRAC_RE}|{_B3_MULT_RE}|{_B3_BARE_DEC_LT1_RE}|{_B3_BAD_QUAL_RE}|¢|{_B3_VULGAR_FRAC_RE}|%|<=|>=|[{_NON_USD_SC_ESC}\u2264\u2265\u2260\u2248\u226e-\u2271]|(?<!°)(?:^|\W)\d+(?:\.\d+)?(?-i:c(?=\W|$))|{_B3_CLK}|[a-z]+n['’]t\b",
-        _B3_UTC_OFFSET_RE.sub("utc", qg_l),
-    ):
+    if _B3_BARRIER_DIR_VETO_RE.search(_B3_UTC_OFFSET_RE.sub("utc", qg_l)):
         return None
-    q_clean = re.sub(
-        r"\b(?:this|next|last|in(?:\s+the)?|during(?:\s+the)?|for(?:\s+the)?|by(?:\s+the)?)\s+fall\b|\bfall\s+(?:of\s+)?20\d{2}\b",
-        " ",
-        _b3_canon_official_corp_names(q_l),
-    )
-    qg_chk = re.sub(
-        r"(?<=\d),(?=\d{3}\b)|"
-        rf"\b{_B3_M}\s+\d{{1,2}}\s*,(?=\s*20\d{{2}}\b)|"
-        r"\b[a-z]{2,6}/(?:usd[tc]?|eur|gbp|jpy|cad|chf)\b|"
-        r"\bon\s+or\s+(?:before|after)\b|"
-        r"(?:\d(?:\.\d+)?\s*[kmbt]?\s*)\bor\s+(?:higher|above|more|greater|lower|below|less)\b(?!\s*(?:than\b|\$?-?\d))",
-        " ",
-        f"{q_clean.strip().rstrip('?')} {g_l}".replace("s&p", "spx"),
-    )
-    if re.search(r"\b(?:or|and)\b|[,/;&?]", qg_chk):
+    q_clean = _B3_FALL_DATE_STRIP_RE.sub(" ", _b3_canon_official_corp_names(q_l))
+    qg_chk = _B3_Q_COMPOUND_STRIP_RE.sub(" ", f"{q_clean.strip().rstrip('?')} {g_l}".replace("s&p", "spx"))
+    if _B3_COMPOUND_SEP_RE.search(qg_chk):
         return None
     has_down_marker = "(low)" in qg_l or "↓" in q or "↓" in g or "<" in qg_l or "\u2264" in qg_l
     has_up_marker = "(high)" in qg_l or "↑" in q or "↑" in g or ">" in qg_l or "\u2265" in qg_l
-    has_touch = bool(re.search(r"\b(?:reach(?:es|ed|ing)?|hit(?:s|ting)?|touch(?:es|ed|ing)?|dip(?:s|ped|ping)?|drop(?:s|ped|ping)?)\b", f"{q_clean} {g_l}"))
+    combined_qgl = f"{q_clean} {g_l}"
+    has_touch = bool(_B3_DIR_TOUCH_RE.search(combined_qgl))
     if not (has_touch or has_down_marker or has_up_marker):
         return None
-    has_down_kw = bool(re.search(r"\b(?:dip(?:s|ped|ping)?|drop(?:s|ped|ping)?|below|under|lower\s+than|less\s+than|fall(?:s)?)\b", f"{q_clean} {g_l}"))
-    has_up_kw = bool(re.search(r"\b(?:above|over|higher\s+than|greater\s+than|more\s+than)\b", f"{q_clean} {g_l}"))
+    has_down_kw = bool(_B3_DIR_DN_KW_RE.search(combined_qgl))
+    has_up_kw = bool(_B3_DIR_UP_KW_RE.search(combined_qgl))
     exp_dn = has_down_marker or has_down_kw
     exp_up = has_up_marker or has_up_kw
     if exp_dn and exp_up:
@@ -448,7 +470,7 @@ def b3_parse_barrier_direction(question: str, group_label: str = "") -> Optional
         res_dir = "DOWN"
     elif exp_up:
         res_dir = "UP"
-    elif re.search(r"\b(?:reach(?:es|ed|ing)?|hit(?:s|ting)?|touch(?:es|ed|ing)?)\b", f"{q_clean} {g_l}"):
+    elif _B3_DIR_STRICT_TOUCH_RE.search(combined_qgl):
         res_dir = "UP"
     else:
         return None
@@ -459,6 +481,10 @@ def b3_parse_barrier_direction(question: str, group_label: str = "") -> Optional
     if g_raw and not _b3_field_tpw_ok(g_raw, field_kind="gl", is_close=False, direction=res_dir):
         return None
     return res_dir
+
+
+def b3_parse_barrier_direction(question: str, group_label: str = "") -> Optional[str]:
+    return _b3_parse_barrier_direction_cached(str(question or ""), str(group_label or "").strip())
 
 
 _B3_OFFICIAL_CORP_CANON_SUBS: Tuple[Tuple[re.Pattern[str], str], ...] = (
@@ -520,12 +546,28 @@ def _b3_canon_asset(asset: str) -> str:
     return _B3_ASSET_CANON_MAP.get(a, a)
 
 
+_B3_TA_URL_RE = re.compile(r"https?://\S+")
+_B3_TA_SP500_SPY_RE = re.compile(r"\bs&p\s*500\s*\(\s*spy\s*\)", re.I)
+_B3_TA_CRYPTO_USD_RE = re.compile(r"\b(btc|eth|sol|xrp|doge|bnb|hype)usd[tc]?\b", re.I)
+_B3_TA_COINBASE_FEED_RE = re.compile(r"\b(?:per|via|from|on|according\s+to|using)\s+coinbase\b|\bcoinbase\s+(?:exchange|feed|spot|pro|price)\b", re.I)
+_B3_TF_UNIT_RE = re.compile(r"\b(?:1m|5m|15m|1h|4h)\b", re.I)
+_B3_GL_BAD_MATH_RE = re.compile(r"[\u2260\u2248\u226e-\u2271]")
+_B3_GL_CLOSE_ACT_RE = re.compile(r"↑|↓|\(high\)|\(low\)|\b(?:reach|hit|touch|dip|drop|fall|high|low)\b")
+_B3_GL_UP_RE = re.compile(r"↑|\(high\)|>=|\u2265|>(?!=)|\b(?:above|over|higher|greater|more|reach|hit|high)\b")
+_B3_GL_DN_RE = re.compile(r"↓|\(low\)|<=|\u2264|<(?!=)|\b(?:below|under|lower|less|dip|drop|fall|low)\b")
+
+
+@lru_cache(maxsize=4096)
+def _b3_text_assets_cached(text: str) -> FrozenSet[str]:
+    s = _B3_TA_URL_RE.sub(" ", text)
+    s = _B3_TA_SP500_SPY_RE.sub(" spy ", s)
+    s = _B3_TA_CRYPTO_USD_RE.sub(r"\1", s)
+    s = _B3_TA_COINBASE_FEED_RE.sub(" ", s)
+    return frozenset(_b3_canon_asset(sym) for sym, pat in _B3_ROW_ASSET_RE if pat.search(s))
+
+
 def _b3_text_assets(text: str) -> Set[str]:
-    s = re.sub(r"https?://\S+", " ", str(text or ""))
-    s = re.sub(r"\bs&p\s*500\s*\(\s*spy\s*\)", " spy ", s, flags=re.I)
-    s = re.sub(r"\b(btc|eth|sol|xrp|doge|bnb|hype)usd[tc]?\b", r"\1", s, flags=re.I)
-    s = re.sub(r"\b(?:per|via|from|on|according\s+to|using)\s+coinbase\b|\bcoinbase\s+(?:exchange|feed|spot|pro|price)\b", " ", s, flags=re.I)
-    return {_b3_canon_asset(sym) for sym, pat in _B3_ROW_ASSET_RE if pat.search(s)}
+    return set(_b3_text_assets_cached(str(text or "")))
 
 
 def _b3_4field_asset_ok(expected_asset: str, *fields: str) -> bool:
@@ -534,7 +576,7 @@ def _b3_4field_asset_ok(expected_asset: str, *fields: str) -> bool:
     for fld in fields:
         if not fld:
             continue
-        f_a = _b3_text_assets(fld)
+        f_a = _b3_text_assets_cached(str(fld))
         if exp and any(a != exp for a in f_a):
             return False
         found_all.update(f_a)
@@ -558,7 +600,7 @@ def _b3_extract_all_strikes(text: str, *, include_bare: bool = False) -> List[fl
                 pass
     if include_bare:
         s_b = _B3_CLK_FIND_RE.sub(" ", _B3_D_RE.sub(" ", s))
-        s_b = re.sub(r"\b(?:1m|5m|15m|1h|4h)\b", " ", s_b, flags=re.I)
+        s_b = _B3_TF_UNIT_RE.sub(" ", s_b)
         for m in _B3_SIG_NUM_RE.finditer(s_b):
             try:
                 v = float(m.group(1).replace(",", ""))
@@ -585,12 +627,12 @@ def _b3_q_gl_strike_dir_ok(q_str: str, gl_str: str, r_k: float, r_dir: str, *, i
         if gl_ks and any(abs(kv - r_k) > tol for kv in gl_ks):
             return False
         gl_l = unicodedata.normalize("NFKC", _ZERO_WIDTH_RE.sub("", gl_clean)).translate(_DASH_TRANS).lower()
-        if re.search(r"[\u2260\u2248\u226e-\u2271]", gl_l):
+        if _B3_GL_BAD_MATH_RE.search(gl_l):
             return False
-        if is_close and re.search(r"↑|↓|\(high\)|\(low\)|\b(?:reach|hit|touch|dip|drop|fall|high|low)\b", gl_l):
+        if is_close and _B3_GL_CLOSE_ACT_RE.search(gl_l):
             return False
-        gl_up = bool(re.search(r"↑|\(high\)|>=|\u2265|>(?!=)|\b(?:above|over|higher|greater|more|reach|hit|high)\b", gl_l))
-        gl_dn = bool(re.search(r"↓|\(low\)|<=|\u2264|<(?!=)|\b(?:below|under|lower|less|dip|drop|fall|low)\b", gl_l))
+        gl_up = bool(_B3_GL_UP_RE.search(gl_l))
+        gl_dn = bool(_B3_GL_DN_RE.search(gl_l))
         if gl_up and gl_dn:
             return False
         if gl_up and r_dir != "UP":
@@ -646,71 +688,138 @@ _B3_TITLE_WHITELIST_WORDS = _B3_WHITELIST_BASE_WORDS | _B3_WHITELIST_CLOSE_EXTRA
 })
 
 
-def _b3_field_tpw_ok(
-    raw_text: str,
-    *,
+_B3_TPW_SP500_SPY_RE = re.compile(r"\bs&p\s*500\s*\(\s*spy\s*\)")
+_B3_TPW_SP500_SPX_RE = re.compile(r"\bs&p\s*500\b|\bs&p\b")
+_B3_TPW_NASDAQ_RE = re.compile(r"\bnasdaq\s*[-]?\s*100\b")
+_B3_TPW_UNDERSCORE_RE = re.compile(r"\s*_{2,}\s*")
+_B3_TPW_WEEK_OF_RE = re.compile(rf"\bweek\s+of\s+{_B3_M}\s+\d{{1,2}}(?:,?\s*20\d{{2}})?\b")
+_B3_TPW_BAD_SYM_RE = re.compile(
+    rf"[{_NON_USD_SC_ESC}%\u2260\u2248\u226e-\u2271]|(?<!°)(?:^|\W)\d+(?:\.\d+)?(?-i:c(?=\W|$))|{_B3_ASCII_FRAC_RE}|{_B3_MULT_RE}|[a-z]+n['’]t\b"
+)
+_B3_TPW_Q_FALL1_RE = re.compile(r"(\b(?:this|next|last|in(?:\s+the)?|during(?:\s+the)?|for(?:\s+the)?|by(?:\s+the)?))\s+fall\b")
+_B3_TPW_Q_FALL2_RE = re.compile(r"\bfall\s+(?:of\s+)?(?=20\d{2}\b)")
+_B3_TPW_PAREN_INNER_RE = re.compile(r"\(([^()]*)\)")
+_B3_TPW_HAS_DIGIT_RE = re.compile(r"\d")
+_B3_TPW_WORD_TOK_RE = re.compile(r"[a-z0-9']+")
+_B3_TPW_PAREN_STRIPS_RE = re.compile(r"\([^()]*\)")
+_B3_TPW_ANY_PAREN_RE = re.compile(r"[()]")
+_B3_TPW_CLOSE_ACT_RE = re.compile(r"↑|↓|\(high\)|\(low\)|\b(?:hit(?:s|ting)?|reach(?:es|ed|ing)?|touch(?:es|ed|ing)?|dip(?:s|ped|ping)?|drop(?:s|ped|ping)?|fall(?:s|ing)?|high|low)\b")
+_B3_TPW_LT_BAD_RE = re.compile(r"<=|\u2264|<(?!=)|\b(?:below|under|lower|less)\b")
+_B3_TPW_GT_BAD_RE = re.compile(r">=|\u2265|>(?!=)|\b(?:above|over|higher|greater|more)\b")
+_B3_TPW_CMP_EQ_RE = re.compile(r"<=|>=|\u2264|\u2265")
+_B3_TPW_EV_DESC_CLOSE_WORDS_RE = re.compile(r"\b(?:above|below|over|under|higher|greater|more|lower|less|clos(?:e|es|ed|ing)|settled?|settlement)\b|[><=\u2264\u2265]")
+_B3_TPW_HIT_UP_BAD_RE = re.compile(r"↓|\(low\)|<=|\u2264|<(?!=)|\b(?:dip(?:s|ped|ping)?|drop(?:s|ped|ping)?|fall(?:s|ing)?|low|below|under|lower|less)\b")
+_B3_TPW_HIT_DN_BAD_RE = re.compile(r"↑|\(high\)|>=|\u2265|>(?!=)|\b(?:high|above|over|higher|greater|more)\b")
+_B3_TPW_REACH_RE = re.compile(r"\breach(?:es|ed|ing)?\b")
+_B3_TPW_SESS_OF_RE = re.compile(r"\b(?:during\s+(?:a\s+)?)?trading\s+session\s+of\b")
+_B3_TPW_BEFORE_END_RE = re.compile(rf"\bbefore\s+the\s+end\s+of\s+{_B3_M}(?:,?\s*20\d{{2}})?(?!\w)")
+_B3_TPW_BETWEEN_DATES_RE = re.compile(
+    rf"\bbetween\s+(?:the\s+)?{_B3_M}\s+\d{{1,2}}(?:st|nd|rd|th)?(?:,?\s*20\d{{2}})?(?:\s*,?\s*\d{{1,2}}[:.]\d{{2}}(?:\s*[ap]\.?m\.?)?)?\s+and\s+(?:the\s+)?{_B3_M}\s+\d{{1,2}}(?:st|nd|rd|th)?(?:,?\s*20\d{{2}})?(?:\s*,?\s*\d{{1,2}}[:.]\d{{2}}(?:\s*[ap]\.?m\.?)?)?"
+)
+_B3_TPW_IN_YEAR_RE = re.compile(r"\b(?:in|for|by|of|during|throughout)\s+20\d{2}\b")
+_B3_TPW_NON_MAY_MONTHS_RE = re.compile(r"\b(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?\b")
+_B3_TPW_OF_MAY_RE = re.compile(r"(?<=\bof\s)may\b")
+_B3_TPW_TRAILING_CAP_MAY_RE = re.compile(r"(?<!^)(?-i:\bMay\b)\s*$")
+_B3_TPW_TRAILING_MAY_RE = re.compile(r"\bmay\b\s*$")
+_B3_TPW_ON_OR_RE = re.compile(r"\bon\s+or\s+(?:before|after)\b")
+_B3_TPW_COMMA_FX_STRIP_RE = re.compile(r"(?<=\d),(?=\d{3}\b)|\b[a-z]{2,6}/(?:usd[tc]?|eur|gbp|jpy|cad|chf)\b")
+_B3_TPW_EV_BAD_CHAR_RE = re.compile(r"[↑↓><=!\u2264\u2265]|\.(?!\d)|(?<!\d)\.")
+_B3_TPW_EV_BAD_DEC_RE = re.compile(r"\$|(?<![\$\d.])\b0\.\d+\b")
+_B3_TPW_PAREN_HL_RE = re.compile(r"\((?:high|low)\)")
+_B3_TPW_GL_BODY_RE = re.compile(
+    r"^(?:(↑|↓)|(?:>=|\u2265|<=|\u2264|>|<))?\s*(\$?)\s*([0-9]{1,3}(?:,[0-9]{3})+|[0-9]+(?:\.[0-9]+)?)(?:\s*(million|billion|trillion|[kmbt]n?))?$"
+)
+_B3_TPW_Q_STRIKE_RE = re.compile(
+    r"(\b(?:reach(?:es|ed|ing)?|hit(?:s|ting)?|touch(?:es|ed|ing)?|dip(?:s|ped|ping)?(?:\s+to)?|drop(?:s|ped|ping)?(?:\s+to)?|above|below|over|under|greater\s+than|higher\s+than|more\s+than|less\s+than|lower\s+than)\b\s*|↑|↓|>=|\u2265|<=|\u2264|>|<)?(\$?)\s*([0-9]{1,3}(?:,[0-9]{3})+|[0-9]+(?:\.[0-9]+)?)(?:\s*(million|billion|trillion|[kmbt]n?))?(?![\w.])"
+)
+_B3_TPW_SENT_SPLIT_RE = re.compile(r"\.(?!\d)|[;\n!?]+")
+_B3_TPW_VOID_REFUND_RE = re.compile(
+    rf"^(?:(?:if|when|in\s+the\s+event\s+(?:that|of))\s+)?{_B3_CANON_SUBJ_RE}?{_B3_CANCEL_TRIG_RE}(?:\s+(?:and|or)\s+{_B3_CANCEL_TRIG_RE})?\s*,?\s*"
+    r"(?:(?:this|the)\s+market\s+)?(?:will\s+)?(?:void\s+and\s+refund(?:\s+all\s+shares)?|all\s+shares\s+(?:will\s+)?(?:be\s+refunded|return\s+cost))\b"
+)
+_B3_TPW_SPACE_COMMA_RE = re.compile(r"[\s,]+")
+_B3_TPW_CANCEL_OUT_1_RE = re.compile(
+    rf"^(?:(?:if|when|in\s+the\s+event\s+(?:that|of))\s+)?{_B3_CANON_SUBJ_RE}?{_B3_CANCEL_TRIG_RE}(?:\s+markets?)?(?:\s+(?:and|or)\s+{_B3_CANCEL_TRIG_RE})?\s*,?\s*"
+    rf"(?:(?:this|the)\s+(?:market|event)\s+)?(?:will\s+)?{_B3_RES_VB_RE}{_B3_CANON_CANCEL_OUT_RE}\b"
+)
+_B3_TPW_CANCEL_OUT_2_RE = re.compile(
+    rf"^(?:(?:this|the)\s+(?:market|event)\s+)?(?:will\s+)?{_B3_RES_VB_RE}{_B3_CANON_CANCEL_OUT_RE}\s+(?:if|when)\s+{_B3_CANON_SUBJ_RE}?{_B3_CANCEL_TRIG_RE}(?:\s+or\s+{_B3_CANCEL_TRIG_RE})?\b"
+)
+_B3_TPW_DESC_K_CLOSE_RE = re.compile(
+    r"\b(reaches|hits|touches|dips\s+to|drops\s+to|above|below|over|under|greater\s+than|higher\s+than|more\s+than|less\s+than|lower\s+than)\s+(\$?)\s*([0-9]{1,3}(?:,[0-9]{3})+|[0-9]+(?:\.[0-9]+)?)(?:\s*(million|billion|trillion|[kmbt]n?))?\b"
+)
+_B3_TPW_DESC_K_HIT_RE = re.compile(
+    r"\b(reaches|hits|touches|dips\s+to|drops\s+to)\s+(\$?)\s*([0-9]{1,3}(?:,[0-9]{3})+|[0-9]+(?:\.[0-9]+)?)(?:\s*(million|billion|trillion|[kmbt]n?))?\b"
+)
+_B3_TPW_1MIN_RE = re.compile(r"\b1[\s-]+minute\s+(?=(?:candle|bar|close|high|low)\b)")
+_B3_TPW_PAIR_RE = re.compile(r"\b[a-z]{2,6}/(?:usd[tc]?|eur|gbp|jpy|cad|chf)\b")
+_B3_TPW_DESC_BAD_CHAR_RE = re.compile(r"[%¢$\u00bc-\u00be\u2150-\u215e/<>=!&|~±\u2264\u2265\u2260\u2248]")
+_B3_TPW_WORK_BAD_CHAR_RE = re.compile(r"[%¢$\u00bc-\u00be\u2150-\u215e/<>=!&|~±↑↓\u2264\u2265\u2260\u2248]")
+
+
+@lru_cache(maxsize=4096)
+def _b3_field_tpw_ok_cached(
+    raw_s: str,
     field_kind: str,
-    is_close: bool = False,
-    direction: str = "",
-    expected_strike: Optional[float] = None,
-    y0: int = 0,
-    md0: Tuple[int, int] = (0, 0),
-    y1: int = 0,
-    md1: Tuple[int, int] = (0, 0),
-    has_cr_txt: bool = False,
+    is_close: bool,
+    dir_u: str,
+    expected_strike: Optional[float],
+    y0: int,
+    md0: Tuple[int, int],
+    y1: int,
+    md1: Tuple[int, int],
+    has_cr_txt: bool,
 ) -> bool:
-    raw_s = str(raw_text or "").strip()
     if not raw_s:
         return True
-    if re.search(r"[\u00bc-\u00be\u2150-\u215e¢]", raw_s):
+    if _B3_FRAC_CENT_FAST_RE.search(raw_s):
         return False
     s_norm = unicodedata.normalize("NFKC", _ZERO_WIDTH_RE.sub("", raw_s)).translate(_DASH_TRANS)
     s_l = _b3_canon_official_corp_names(s_norm.lower())
-    s_no_url = re.sub(r"https?://\S+", " url ", s_l)
-    s_no_url = re.sub(r"\bs&p\s*500\s*\(\s*spy\s*\)", " spy ", s_no_url)
-    s_no_url = re.sub(r"\bs&p\s*500\b|\bs&p\b", " spx ", s_no_url)
-    s_no_url = re.sub(r"\bnasdaq\s*[-]?\s*100\b", " ndx ", s_no_url)
+    s_no_url = _B3_TA_URL_RE.sub(" url ", s_l)
+    s_no_url = _B3_TPW_SP500_SPY_RE.sub(" spy ", s_no_url)
+    s_no_url = _B3_TPW_SP500_SPX_RE.sub(" spx ", s_no_url)
+    s_no_url = _B3_TPW_NASDAQ_RE.sub(" ndx ", s_no_url)
     if field_kind == "ev" and is_close:
-        s_no_url = re.sub(r"\s*_{2,}\s*", " ", s_no_url)
+        s_no_url = _B3_TPW_UNDERSCORE_RE.sub(" ", s_no_url)
     if field_kind in ("q", "ev") and not is_close:
-        s_no_url = re.sub(rf"\bweek\s+of\s+{_B3_M}\s+\d{{1,2}}(?:,?\s*20\d{{2}})?\b", " ", s_no_url)
-    if re.search(rf"[{_NON_USD_SC_ESC}%\u2260\u2248\u226e-\u2271]|(?<!°)(?:^|\W)\d+(?:\.\d+)?(?-i:c(?=\W|$))|{_B3_ASCII_FRAC_RE}|{_B3_MULT_RE}|[a-z]+n['’]t\b", s_no_url):
+        s_no_url = _B3_TPW_WEEK_OF_RE.sub(" ", s_no_url)
+    if _B3_TPW_BAD_SYM_RE.search(s_no_url):
         return False
-    dir_u = str(direction or "").upper()
     if field_kind == "q" and not is_close:
-        s_no_url = re.sub(r"(\b(?:this|next|last|in(?:\s+the)?|during(?:\s+the)?|for(?:\s+the)?|by(?:\s+the)?))\s+fall\b", r"\1", s_no_url)
-        s_no_url = re.sub(r"\bfall\s+(?:of\s+)?(?=20\d{2}\b)", " ", s_no_url)
+        s_no_url = _B3_TPW_Q_FALL1_RE.sub(r"\1", s_no_url)
+        s_no_url = _B3_TPW_Q_FALL2_RE.sub(" ", s_no_url)
     if "(" in s_no_url or ")" in s_no_url:
-        for pm in re.finditer(r"\(([^()]*)\)", s_no_url):
+        for pm in _B3_TPW_PAREN_INNER_RE.finditer(s_no_url):
             pin = pm.group(1).strip()
             if pin == "high" and field_kind in ("q", "gl") and not is_close and dir_u != "DOWN":
                 continue
             if pin == "low" and field_kind in ("q", "gl") and not is_close and dir_u != "UP":
                 continue
-            if field_kind in ("q", "ev") and pin and not re.search(r"\d", pin) and (_b3_text_assets(pin) or pin in {"ng", "open", "mu"}):
-                ptoks = re.findall(r"[a-z0-9']+", pin)
+            if field_kind in ("q", "ev") and pin and not _B3_TPW_HAS_DIGIT_RE.search(pin) and (_b3_text_assets_cached(pin) or pin in {"ng", "open", "mu"}):
+                ptoks = _B3_TPW_WORD_TOK_RE.findall(pin)
                 if ptoks and all(t in _B3_ASSET_WHITELIST_WORDS for t in ptoks):
                     continue
             return False
-        if re.search(r"[()]", re.sub(r"\([^()]*\)", " ", s_no_url)):
+        if _B3_TPW_ANY_PAREN_RE.search(_B3_TPW_PAREN_STRIPS_RE.sub(" ", s_no_url)):
             return False
     if is_close:
-        if re.search(r"↑|↓|\(high\)|\(low\)|\b(?:hit(?:s|ting)?|reach(?:es|ed|ing)?|touch(?:es|ed|ing)?|dip(?:s|ped|ping)?|drop(?:s|ped|ping)?|fall(?:s|ing)?|high|low)\b", s_no_url):
+        if _B3_TPW_CLOSE_ACT_RE.search(s_no_url):
             return False
-        if dir_u == "UP" and re.search(r"<=|\u2264|<(?!=)|\b(?:below|under|lower|less)\b", s_no_url):
+        if dir_u == "UP" and _B3_TPW_LT_BAD_RE.search(s_no_url):
             return False
-        if dir_u == "DOWN" and re.search(r">=|\u2265|>(?!=)|\b(?:above|over|higher|greater|more)\b", s_no_url):
+        if dir_u == "DOWN" and _B3_TPW_GT_BAD_RE.search(s_no_url):
             return False
     else:
-        if re.search(r"<=|>=|\u2264|\u2265", s_no_url):
+        if _B3_TPW_CMP_EQ_RE.search(s_no_url):
             return False
-        if field_kind in ("ev", "desc") and re.search(r"\b(?:above|below|over|under|higher|greater|more|lower|less|clos(?:e|es|ed|ing)|settled?|settlement)\b|[><=\u2264\u2265]", s_no_url):
+        if field_kind in ("ev", "desc") and _B3_TPW_EV_DESC_CLOSE_WORDS_RE.search(s_no_url):
             return False
-        if dir_u == "UP" and re.search(r"↓|\(low\)|<=|\u2264|<(?!=)|\b(?:dip(?:s|ped|ping)?|drop(?:s|ped|ping)?|fall(?:s|ing)?|low|below|under|lower|less)\b", s_no_url):
+        if dir_u == "UP" and _B3_TPW_HIT_UP_BAD_RE.search(s_no_url):
             return False
-        if dir_u == "DOWN" and re.search(r"↑|\(high\)|>=|\u2265|>(?!=)|\b(?:high|above|over|higher|greater|more)\b", s_no_url):
+        if dir_u == "DOWN" and _B3_TPW_HIT_DN_BAD_RE.search(s_no_url):
             return False
-        if dir_u == "DOWN" and field_kind == "ev" and re.search(r"\breach(?:es|ed|ing)?\b", s_no_url):
+        if dir_u == "DOWN" and field_kind == "ev" and _B3_TPW_REACH_RE.search(s_no_url):
             return False
     work = _B3_UTC_OFFSET_RE.sub("utc", s_no_url)
     for mc in _B3_CLK_FIND_RE.finditer(work):
@@ -722,28 +831,24 @@ def _b3_field_tpw_ok(
                 return False
         elif not _B3_EOD_ONLY_RE.match(t_s):
             return False
-    work = re.sub(r"\b(?:during\s+(?:a\s+)?)?trading\s+session\s+of\b", "in", work)
+    work = _B3_TPW_SESS_OF_RE.sub("in", work)
     if field_kind == "q" and not is_close:
-        work = re.sub(rf"\bbefore\s+the\s+end\s+of\s+{_B3_M}(?:,?\s*20\d{{2}})?(?!\w)", " ", work)
+        work = _B3_TPW_BEFORE_END_RE.sub(" ", work)
     if field_kind == "desc":
         if y1 and md1[0]:
             work = _b3_mask_desc(work, y0, md0, y1, md1, has_cr_txt=has_cr_txt)
         else:
-            work = re.sub(rf"\bbefore\s+the\s+end\s+of\s+{_B3_M}(?:,?\s*20\d{{2}})?(?!\w)", " ", work)
-            work = re.sub(
-                rf"\bbetween\s+(?:the\s+)?{_B3_M}\s+\d{{1,2}}(?:st|nd|rd|th)?(?:,?\s*20\d{{2}})?(?:\s*,?\s*\d{{1,2}}[:.]\d{{2}}(?:\s*[ap]\.?m\.?)?)?\s+and\s+(?:the\s+)?{_B3_M}\s+\d{{1,2}}(?:st|nd|rd|th)?(?:,?\s*20\d{{2}})?(?:\s*,?\s*\d{{1,2}}[:.]\d{{2}}(?:\s*[ap]\.?m\.?)?)?",
-                " ",
-                work,
-            )
+            work = _B3_TPW_BEFORE_END_RE.sub(" ", work)
+            work = _B3_TPW_BETWEEN_DATES_RE.sub(" ", work)
     work = _B3_EOD_TAIL_RE.sub(" ", work)
     work = _B3_CLK_FIND_RE.sub(" ", work)
     work = _B3_D_RE.sub(lambda dm: " " if (dm.group(1) or dm.group(8) or dm.group(9) or dm.group(12) or dm.group(11) != "may") else dm.group(0), work)
-    work = re.sub(r"\b(?:in|for|by|of|during|throughout)\s+20\d{2}\b", " ", work)
-    work = re.sub(r"\b(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?\b", " ", work)
-    work = re.sub(r"(?<=\bof\s)may\b", " ", work)
-    if field_kind == "ev" and re.search(r"(?<!^)(?-i:\bMay\b)\s*$", s_norm):
-        work = re.sub(r"\bmay\b\s*$", " ", work)
-    work = re.sub(r"\bon\s+or\s+(?:before|after)\b", " ", work)
+    work = _B3_TPW_IN_YEAR_RE.sub(" ", work)
+    work = _B3_TPW_NON_MAY_MONTHS_RE.sub(" ", work)
+    work = _B3_TPW_OF_MAY_RE.sub(" ", work)
+    if field_kind == "ev" and _B3_TPW_TRAILING_CAP_MAY_RE.search(s_norm):
+        work = _B3_TPW_TRAILING_MAY_RE.sub(" ", work)
+    work = _B3_TPW_ON_OR_RE.sub(" ", work)
 
     def _check_strike_val(num_s: str, mult_s: str) -> bool:
         try:
@@ -761,21 +866,18 @@ def _b3_field_tpw_ok(
 
     if field_kind in ("q", "ev"):
         t_raw_chk = work.strip().rstrip("?")
-        t_chk = re.sub(r"(?<=\d),(?=\d{3}\b)|\b[a-z]{2,6}/(?:usd[tc]?|eur|gbp|jpy|cad|chf)\b", " ", t_raw_chk)
-        if re.search(r"\b(?:or|and)\b|[,/;&?]", t_chk):
+        t_chk = _B3_TPW_COMMA_FX_STRIP_RE.sub(" ", t_raw_chk)
+        if _B3_COMPOUND_SEP_RE.search(t_chk):
             return False
     if field_kind == "ev":
-        if re.search(r"[↑↓><=!\u2264\u2265]|\.(?!\d)|(?<!\d)\.", work.strip().rstrip("?")):
+        if _B3_TPW_EV_BAD_CHAR_RE.search(work.strip().rstrip("?")):
             return False
-        if re.search(r"\$|(?<![\$\d.])\b0\.\d+\b", work):
+        if _B3_TPW_EV_BAD_DEC_RE.search(work):
             return False
     elif field_kind == "gl":
-        gl_body = re.sub(r"\((?:high|low)\)", " ", work).strip()
+        gl_body = _B3_TPW_PAREN_HL_RE.sub(" ", work).strip()
         if gl_body:
-            m_gl = re.match(
-                r"^(?:(↑|↓)|(?:>=|\u2265|<=|\u2264|>|<))?\s*(\$?)\s*([0-9]{1,3}(?:,[0-9]{3})+|[0-9]+(?:\.[0-9]+)?)(?:\s*(million|billion|trillion|[kmbt]n?))?$",
-                gl_body,
-            )
+            m_gl = _B3_TPW_GL_BODY_RE.match(gl_body)
             if m_gl:
                 if not _check_strike_val(m_gl.group(3), m_gl.group(4) or ""):
                     return False
@@ -800,8 +902,7 @@ def _b3_field_tpw_ok(
             v_eff = v_raw * (_B3_STRIKE_MULTS.get(mult_s.lower(), 1.0) if mult_s else 1.0)
             q_strikes_seen.append(v_eff)
             return f"{prefix} k "
-        work = re.sub(
-            r"(\b(?:reach(?:es|ed|ing)?|hit(?:s|ting)?|touch(?:es|ed|ing)?|dip(?:s|ped|ping)?(?:\s+to)?|drop(?:s|ped|ping)?(?:\s+to)?|above|below|over|under|greater\s+than|higher\s+than|more\s+than|less\s+than|lower\s+than)\b\s*|↑|↓|>=|\u2265|<=|\u2264|>|<)?(\$?)\s*([0-9]{1,3}(?:,[0-9]{3})+|[0-9]+(?:\.[0-9]+)?)(?:\s*(million|billion|trillion|[kmbt]n?))?(?![\w.])",
+        work = _B3_TPW_Q_STRIKE_RE.sub(
             lambda mm: _rep_q_strike(mm) if (mm.group(1) or mm.group(2)) else mm.group(0),
             work,
         )
@@ -809,33 +910,20 @@ def _b3_field_tpw_ok(
             return False
     elif field_kind == "desc":
         allowed_desc = _B3_WHITELIST_BASE_WORDS | (_B3_WHITELIST_CLOSE_EXTRA if is_close else frozenset())
-        for sent in re.split(r"\.(?!\d)|[;\n!?]+", work):
+        desc_k_pat = _B3_TPW_DESC_K_CLOSE_RE if is_close else _B3_TPW_DESC_K_HIT_RE
+        for sent in _B3_TPW_SENT_SPLIT_RE.split(work):
             s = sent.strip()
             if not s:
                 continue
-            s_vr = re.sub(
-                rf"^(?:(?:if|when|in\s+the\s+event\s+(?:that|of))\s+)?{_B3_CANON_SUBJ_RE}?{_B3_CANCEL_TRIG_RE}(?:\s+(?:and|or)\s+{_B3_CANCEL_TRIG_RE})?\s*,?\s*"
-                r"(?:(?:this|the)\s+market\s+)?(?:will\s+)?(?:void\s+and\s+refund(?:\s+all\s+shares)?|all\s+shares\s+(?:will\s+)?(?:be\s+refunded|return\s+cost))\b",
-                " ",
-                s,
-            )
+            s_vr = _B3_TPW_VOID_REFUND_RE.sub(" ", s)
             if s_vr != s:
-                if not re.sub(r"[\s,]+", "", s_vr):
+                if not _B3_TPW_SPACE_COMMA_RE.sub("", s_vr):
                     continue
                 return False
-            s_cx = re.sub(
-                rf"^(?:(?:if|when|in\s+the\s+event\s+(?:that|of))\s+)?{_B3_CANON_SUBJ_RE}?{_B3_CANCEL_TRIG_RE}(?:\s+markets?)?(?:\s+(?:and|or)\s+{_B3_CANCEL_TRIG_RE})?\s*,?\s*"
-                rf"(?:(?:this|the)\s+(?:market|event)\s+)?(?:will\s+)?{_B3_RES_VB_RE}{_B3_CANON_CANCEL_OUT_RE}\b",
-                " ",
-                s,
-            )
-            s_cx = re.sub(
-                rf"^(?:(?:this|the)\s+(?:market|event)\s+)?(?:will\s+)?{_B3_RES_VB_RE}{_B3_CANON_CANCEL_OUT_RE}\s+(?:if|when)\s+{_B3_CANON_SUBJ_RE}?{_B3_CANCEL_TRIG_RE}(?:\s+or\s+{_B3_CANCEL_TRIG_RE})?\b",
-                " ",
-                s_cx,
-            )
+            s_cx = _B3_TPW_CANCEL_OUT_1_RE.sub(" ", s)
+            s_cx = _B3_TPW_CANCEL_OUT_2_RE.sub(" ", s_cx)
             if s_cx != s:
-                if not re.sub(r"[\s,]+", "", s_cx):
+                if not _B3_TPW_SPACE_COMMA_RE.sub("", s_cx):
                     continue
                 return False
             def _rep_desc_k(mm: re.Match[str]) -> str:
@@ -844,39 +932,120 @@ def _b3_field_tpw_ok(
                 if float(mm.group(3).replace(",", "")) < 1.0 and not mm.group(2):
                     return mm.group(0)
                 return f"{mm.group(1)} k "
-            s_chk = re.sub(
-                r"\b(reaches|hits|touches|dips\s+to|drops\s+to"
-                + (r"|above|below|over|under|greater\s+than|higher\s+than|more\s+than|less\s+than|lower\s+than" if is_close else "")
-                + r")\s+(\$?)\s*([0-9]{1,3}(?:,[0-9]{3})+|[0-9]+(?:\.[0-9]+)?)(?:\s*(million|billion|trillion|[kmbt]n?))?\b",
-                _rep_desc_k,
-                s,
-            )
-            s_chk = re.sub(r"\b1[\s-]+minute\s+(?=(?:candle|bar|close|high|low)\b)", " 1m ", s_chk)
-            s_chk = re.sub(r"\b[a-z]{2,6}/(?:usd[tc]?|eur|gbp|jpy|cad|chf)\b", " ", s_chk)
-            if re.search(r"[%¢$\u00bc-\u00be\u2150-\u215e/<>=!&|~±\u2264\u2265\u2260\u2248]", s_chk):
+            s_chk = desc_k_pat.sub(_rep_desc_k, s)
+            s_chk = _B3_TPW_1MIN_RE.sub(" 1m ", s_chk)
+            s_chk = _B3_TPW_PAIR_RE.sub(" ", s_chk)
+            if _B3_TPW_DESC_BAD_CHAR_RE.search(s_chk):
                 return False
-            for tok in re.findall(r"[a-z0-9']+", s_chk):
+            for tok in _B3_TPW_WORD_TOK_RE.findall(s_chk):
                 if tok not in allowed_desc:
                     return False
         return True
 
-    work = re.sub(r"\b[a-z]{2,6}/(?:usd[tc]?|eur|gbp|jpy|cad|chf)\b", " ", work)
-    work = re.sub(r"\((?:high|low)\)", " ", work)
-    work = re.sub(r"\([^()]*\)", lambda mm: " " + mm.group(0)[1:-1] + " ", work)
-    if re.search(r"[%¢$\u00bc-\u00be\u2150-\u215e/<>=!&|~±↑↓\u2264\u2265\u2260\u2248]", work):
+    work = _B3_TPW_PAIR_RE.sub(" ", work)
+    work = _B3_TPW_PAREN_HL_RE.sub(" ", work)
+    work = _B3_TPW_PAREN_STRIPS_RE.sub(lambda mm: " " + mm.group(0)[1:-1] + " ", work)
+    if _B3_TPW_WORK_BAD_CHAR_RE.search(work):
         return False
     if field_kind == "q":
         allowed_q = _B3_WHITELIST_BASE_WORDS | _B3_Q_TOUCH_WORDS | (_B3_WHITELIST_CLOSE_EXTRA if is_close else (_B3_Q_UP_COMP_WORDS if dir_u == "UP" else (_B3_Q_DN_COMP_WORDS if dir_u == "DOWN" else frozenset())))
     else:
         allowed_q = _B3_TITLE_WHITELIST_WORDS
-    for tok in re.findall(r"[a-z0-9']+", work):
+    for tok in _B3_TPW_WORD_TOK_RE.findall(work):
         if tok not in allowed_q:
             return False
     return True
 
 
+def _b3_field_tpw_ok(
+    raw_text: str,
+    *,
+    field_kind: str,
+    is_close: bool = False,
+    direction: str = "",
+    expected_strike: Optional[float] = None,
+    y0: int = 0,
+    md0: Tuple[int, int] = (0, 0),
+    y1: int = 0,
+    md1: Tuple[int, int] = (0, 0),
+    has_cr_txt: bool = False,
+) -> bool:
+    return _b3_field_tpw_ok_cached(
+        str(raw_text or "").strip(),
+        field_kind,
+        bool(is_close),
+        str(direction or "").upper(),
+        expected_strike,
+        int(y0),
+        (int(md0[0]), int(md0[1])),
+        int(y1),
+        (int(md1[0]), int(md1[1])),
+        bool(has_cr_txt),
+    )
+
+
 _B3_PM_BINANCE_ASSET_TOK = r"(?:bitcoin|btc|ethereum|eth|solana|sol|ripple|xrp|bnb|binance\s+coin|dogecoin|doge|hyperliquid|hype|chainlink|link|ethena|ena)"
 _B3_PM_BINANCE_PAIR_TOK = r"(?:btc|eth|sol|xrp|bnb|doge|hype|link|ena)/?usdt"
+
+
+_B3_SPACE_COLLAPSE_RE = re.compile(r"\s+")
+_B3_1M_CANDLE_TEST_RE = re.compile(r"\b1[\s-]+minute\s+candle\b")
+_B3_BINANCE_ASSET_PAIR_PAT = rf"(?:{_B3_PM_BINANCE_ASSET_TOK}\s*\({_B3_PM_BINANCE_PAIR_TOK}\)|{_B3_PM_BINANCE_PAIR_TOK})"
+_B3_BINANCE_WIN_PAT = (
+    r"(?:"
+    r"(?:between|from)\s+the\s+creation\s+of\s+this\s+market\s+(?:through|and|to)\s+"
+    r"11:59\s*pm\s+et\s+on\s+the\s+last\s+day\s+of\s+the\s+(?:year|month|week)\s+specified\s+in\s+the\s+title"
+    r"|during\s+the\s+month\s+specified\s+in\s+the\s+title\s*\(\s*from\s+(?:00:00|12:00)\s*am\s+et\s+on\s+the\s+first\s+day\s+to\s+11:59\s*pm\s+et\s+on\s+the\s+last(?:\s+day)?\s*\),?"
+    r"|on\s+the\s+date\s+specified\s+in\s+the\s+title,?\s+between\s+(?:00:00|12:00)\s*am\s+et\s+and\s+11:59\s*pm\s+et"
+    r")"
+)
+
+
+def _build_b3_binance_norm_spec(dir_u: str) -> Dict[str, Any]:
+    hl_word = "high" if dir_u == "UP" else "low"
+    cmp_phrase = (
+        r"equal\s+to\s+or\s+(?:greater|higher)\s+than"
+        if dir_u == "UP"
+        else r"equal\s+to\s+or\s+(?:less|lower)\s+than"
+    )
+    s1_single = re.compile(
+        rf'this\s+market\s+will\s+(?:immediately\s+)?resolve\s+to\s+"?yes"?\s+if\s+any\s+binance\s+1[\s-]+minute\s+candle\s+for\s+{_B3_BINANCE_ASSET_PAIR_PAT}\s+'
+        rf'{_B3_BINANCE_WIN_PAT}\s+has\s+a\s+final\s+"?{hl_word}"?\s+price\s+{cmp_phrase}\s+the\s+price\s+specified\s+in\s+the\s+title\.',
+        re.IGNORECASE,
+    )
+    s1_dual = re.compile(
+        rf'this\s+market\s+will\s+(?:immediately\s+)?resolve\s+to\s+"?yes"?\s+if\s+any\s+binance\s+1[\s-]+minute\s+candle\s+for\s+{_B3_BINANCE_ASSET_PAIR_PAT}\s+'
+        rf'{_B3_BINANCE_WIN_PAT}\s+has\s+a\s+final\s+"?high"?\s+or\s+"?low"?\s+price\s+equal\s+to\s+or\s+beyond\s*\(\s*above\s+for\s+↑\s+high\s+prices,\s+below\s+for\s+↓\s+low\s+prices\s*\)\s+the\s+listed\s+price\.',
+        re.IGNORECASE,
+    )
+    def _body_pats(res_hl_pat: str) -> Tuple[re.Pattern[str], ...]:
+        return tuple(
+            re.compile(p, re.IGNORECASE)
+            for p in (
+                r'otherwise,\s+(?:this|the)\s+market\s+will\s+resolve\s+to\s+"?no\.?"?\.?',
+                r"price\s+action\s+before\s+this\s+market's\s+creation\s+will\s+not\s+be\s+considered\.",
+                rf'the\s+resolution\s+source\s+for\s+this\s+market\s+is\s+binance,\s+specifically\s+the\s+{_B3_PM_BINANCE_PAIR_TOK}\s+{res_hl_pat}\s+prices\s+available\s+at:?\s+https?://www\.binance\.com/\S+\s*,?\s+with\s+the\s+chart\s+settings\s+on\s+"?1m"?\s+(?:for\s+one\s*-\s*minute\s+candles|\(\s*one\s*-\s*minute\s+candles\s*\)|candles)\s+selected\s+on\s+the\s+top\s+bar\.',
+                rf"please\s+note\s+that\s+the\s+outcome\s+of\s+this\s+market\s+depends\s+solely\s+on\s+the\s+price\s+data\s+from\s+the\s+binance\s+{_B3_PM_BINANCE_PAIR_TOK}\s+trading\s+pair\.",
+                r"prices\s+from\s+other\s+exchanges,\s+different\s+trading\s+pairs,\s+or\s+spot\s+markets\s+will\s+not\s+be\s+considered\s+for\s+the\s+resolution\s+of\s+this\s+market\.",
+            )
+        )
+    return {
+        "hl_word": hl_word,
+        "s1_single": s1_single,
+        "s1_dual": s1_dual,
+        "pats_single": _body_pats(rf'"?{hl_word}"?'),
+        "pats_dual": _body_pats(r'"?high"?\s+and\s+"?low"?'),
+    }
+
+
+_B3_BINANCE_NORM_SPECS = {
+    "UP": _build_b3_binance_norm_spec("UP"),
+    "DOWN": _build_b3_binance_norm_spec("DOWN"),
+}
+_B3_BINANCE_ECHO_RE = re.compile(
+    rf"what\s+price\s+will\s+{_B3_PM_BINANCE_ASSET_TOK}\s+hit\s+(on|in)\s+({_B3_M})(?:\s+(\d{{1,2}}))?(?:,?\s*(20\d{{2}}))?\??",
+    re.IGNORECASE,
+)
 
 
 def _b3_normalize_polymarket_binance_hit_desc(
@@ -897,55 +1066,25 @@ def _b3_normalize_polymarket_binance_hit_desc(
     if is_close or not desc_raw:
         return desc_raw
     dir_u = str(direction or "").upper()
-    if dir_u not in ("UP", "DOWN"):
+    if dir_u not in _B3_BINANCE_NORM_SPECS:
         return desc_raw
     s = unicodedata.normalize("NFKC", _ZERO_WIDTH_RE.sub("", str(desc_raw))).translate(_DASH_TRANS)
     s = s.replace("\u201c", '"').replace("\u201d", '"').replace("\u2018", "'").replace("\u2019", "'")
-    s_l = re.sub(r"\s+", " ", s.lower()).strip()
-    if "binance" not in s_l or not re.search(r"\b1[\s-]+minute\s+candle\b", s_l):
+    s_l = _B3_SPACE_COLLAPSE_RE.sub(" ", s.lower()).strip()
+    if "binance" not in s_l or not _B3_1M_CANDLE_TEST_RE.search(s_l):
         return desc_raw
-    hl_word = "high" if dir_u == "UP" else "low"
-    cmp_phrase = (
-        r"equal\s+to\s+or\s+(?:greater|higher)\s+than"
-        if dir_u == "UP"
-        else r"equal\s+to\s+or\s+(?:less|lower)\s+than"
-    )
-    asset_pair_pat = rf"(?:{_B3_PM_BINANCE_ASSET_TOK}\s*\({_B3_PM_BINANCE_PAIR_TOK}\)|{_B3_PM_BINANCE_PAIR_TOK})"
-    win_pat = (
-        r"(?:"
-        r"(?:between|from)\s+the\s+creation\s+of\s+this\s+market\s+(?:through|and|to)\s+"
-        r"11:59\s*pm\s+et\s+on\s+the\s+last\s+day\s+of\s+the\s+(?:year|month|week)\s+specified\s+in\s+the\s+title"
-        r"|during\s+the\s+month\s+specified\s+in\s+the\s+title\s*\(\s*from\s+(?:00:00|12:00)\s*am\s+et\s+on\s+the\s+first\s+day\s+to\s+11:59\s*pm\s+et\s+on\s+the\s+last(?:\s+day)?\s*\),?"
-        r"|on\s+the\s+date\s+specified\s+in\s+the\s+title,?\s+between\s+(?:00:00|12:00)\s*am\s+et\s+and\s+11:59\s*pm\s+et"
-        r")"
-    )
-    s1_single = re.compile(
-        rf'this\s+market\s+will\s+(?:immediately\s+)?resolve\s+to\s+"?yes"?\s+if\s+any\s+binance\s+1[\s-]+minute\s+candle\s+for\s+{asset_pair_pat}\s+'
-        rf'{win_pat}\s+has\s+a\s+final\s+"?{hl_word}"?\s+price\s+{cmp_phrase}\s+the\s+price\s+specified\s+in\s+the\s+title\.',
-        re.IGNORECASE,
-    )
-    s1_dual = re.compile(
-        rf'this\s+market\s+will\s+(?:immediately\s+)?resolve\s+to\s+"?yes"?\s+if\s+any\s+binance\s+1[\s-]+minute\s+candle\s+for\s+{asset_pair_pat}\s+'
-        rf'{win_pat}\s+has\s+a\s+final\s+"?high"?\s+or\s+"?low"?\s+price\s+equal\s+to\s+or\s+beyond\s*\(\s*above\s+for\s+↑\s+high\s+prices,\s+below\s+for\s+↓\s+low\s+prices\s*\)\s+the\s+listed\s+price\.',
-        re.IGNORECASE,
-    )
+    spec = _B3_BINANCE_NORM_SPECS[dir_u]
+    hl_word = spec["hl_word"]
     matched_dual = False
-    if s1_single.search(s_l):
-        out = s1_single.sub(f"this market resolves yes if any binance 1m candle {hl_word} reaches target price in et.", s_l, count=1)
-    elif s1_dual.search(s_l):
+    if spec["s1_single"].search(s_l):
+        out = spec["s1_single"].sub(f"this market resolves yes if any binance 1m candle {hl_word} reaches target price in et.", s_l, count=1)
+    elif spec["s1_dual"].search(s_l):
         matched_dual = True
-        out = s1_dual.sub(f"this market resolves yes if any binance 1m candle {hl_word} reaches target price in et.", s_l, count=1)
+        out = spec["s1_dual"].sub(f"this market resolves yes if any binance 1m candle {hl_word} reaches target price in et.", s_l, count=1)
     else:
         return desc_raw
-    res_hl_pat = r'"?high"?\s+and\s+"?low"?' if matched_dual else rf'"?{hl_word}"?'
-    for pat_b in (
-        r'otherwise,\s+(?:this|the)\s+market\s+will\s+resolve\s+to\s+"?no\.?"?\.?',
-        r"price\s+action\s+before\s+this\s+market's\s+creation\s+will\s+not\s+be\s+considered\.",
-        rf'the\s+resolution\s+source\s+for\s+this\s+market\s+is\s+binance,\s+specifically\s+the\s+{_B3_PM_BINANCE_PAIR_TOK}\s+{res_hl_pat}\s+prices\s+available\s+at:?\s+https?://www\.binance\.com/\S+\s*,?\s+with\s+the\s+chart\s+settings\s+on\s+"?1m"?\s+(?:for\s+one\s*-\s*minute\s+candles|\(\s*one\s*-\s*minute\s+candles\s*\)|candles)\s+selected\s+on\s+the\s+top\s+bar\.',
-        rf"please\s+note\s+that\s+the\s+outcome\s+of\s+this\s+market\s+depends\s+solely\s+on\s+the\s+price\s+data\s+from\s+the\s+binance\s+{_B3_PM_BINANCE_PAIR_TOK}\s+trading\s+pair\.",
-        r"prices\s+from\s+other\s+exchanges,\s+different\s+trading\s+pairs,\s+or\s+spot\s+markets\s+will\s+not\s+be\s+considered\s+for\s+the\s+resolution\s+of\s+this\s+market\.",
-    ):
-        out = re.sub(pat_b, " ", out, flags=re.IGNORECASE)
+    for pat_b in (spec["pats_dual"] if matched_dual else spec["pats_single"]):
+        out = pat_b.sub(" ", out)
     if y1 > 0 and md1[0] > 0:
         if md1 == (12, 31):
             out = re.sub(
@@ -972,13 +1111,8 @@ def _b3_normalize_polymarket_binance_hit_desc(
                 return " " if (not dy_s and md1[1] >= m_last) else mm.group(0)
             return mm.group(0)
 
-        out = re.sub(
-            rf"what\s+price\s+will\s+{_B3_PM_BINANCE_ASSET_TOK}\s+hit\s+(on|in)\s+({_B3_M})(?:\s+(\d{{1,2}}))?(?:,?\s*(20\d{{2}}))?\??",
-            _strip_ev_echo,
-            out,
-            flags=re.IGNORECASE,
-        )
-    return re.sub(r"\s+", " ", out).strip()
+        out = _B3_BINANCE_ECHO_RE.sub(_strip_ev_echo, out)
+    return _B3_SPACE_COLLAPSE_RE.sub(" ", out).strip()
 
 
 _B3_PM_PYTH_ASSET_TOK = (
@@ -1025,6 +1159,98 @@ def _b3_pyth_window_matches_end(
     return yr_n == y1 and mo_n == md1[0] and md1[1] >= last_d
 
 
+_B3_PYTH_HIT_LEAD_RE = re.compile(
+    r'this\s+market\s+will\s+resolve\s+to\s+"yes"\s+if,\s+at\s+any\s+point\s+after\s+market\s+creation\s+and\s+during\s+'
+    r'(?:(?:a\s+(?:pyth\s+market|applicable)\s+|a\s+)?trading\s+session\s+of\s+|a\s+pyth\s+market\s+session\s+of\s+)?'
+    rf'(?P<wk>the\s+week\s+of\s+)?(?P<mo>{_B3_M})(?:\s+(?P<dy>\d{{1,2}}))?(?:,?\s*(?P<yr>20\d{{2}}))?,\s+'
+    r'any\s+(?:pyth\s+)?1-minute\s+candle\s+for\s+'
+    rf'(?P<subj>{_B3_PM_PYTH_ASSET_TOK}|the\s+active\s+month\s+of\s+ice\s+futures\s+(?:u\.s\.\s+henry\s+ld1\s+fixed\s+price\s+future\s*\(denoted\s+by\s+pyth\s+as\s+"hn"\)|europe\s+wti\s+crude\s+futures\s*\(denoted\s+by\s+pyth\s+as\s+"cll"\)))\s+'
+    r'has\s+a\s+final\s+"high"\s+or\s+"low"\s+price\s+equal\s+to\s+or\s+beyond\s*\(\s*above\s+for\s+↑\s+high\s+prices,\s+below\s+for\s+↓\s+low\s+prices\s*\)\s+the\s+listed\s+price\.\s*'
+    r'otherwise,\s+this\s+market\s+will\s+resolve\s+to\s+"no"\.',
+    re.IGNORECASE,
+)
+_B3_PYTH_HIT_COMMON_PATS = tuple(
+    re.compile(p, re.IGNORECASE)
+    for p in (
+        r"prices\s+will\s+be\s+used\s+exactly\s+as\s+published\s+by\s+pyth,\s+without\s+rounding\.",
+        r'historical\s+1-minute\s+candles\s+may\s+be\s+accessed\s+by\s+appending\s+a\s+unix\s+timestamp\s+\(seconds\)\s+to\s+the\s+pyth\s+chart\s+url\s+using\s+the\s+"t="\s+parameter\.(?:\s+any\s+timestamp\s+within\s+the\s+listed\s+market\s+time\s+frame\s+may\s+be\s+used\s+to\s+view\s+the\s+relevant\s+candle\s+data\s+\(e\.g\.,\s+https?://\S+\))?',
+    )
+)
+_B3_PYTH_HIT_CAT_PATS = {
+    "eq": tuple(
+        re.compile(p, re.IGNORECASE)
+        for p in (
+            r"only\s+prices\s+achieved\s+during\s+the\s+regular\s+trading\s+hours\s+of\s+the\s+primary\s+exchange\s+on\s+which\s+the\s+listed\s+security\s+trades\s+\(typically\s+9:30\s+am\s*-\s*4:00\s+pm\s+et\)\s+will\s+be\s+considered\.\s+prices\s+occurring\s+during\s+pre-market\s+or\s+after-hours\s+trading\s+will\s+not\s+qualify\.",
+            r"in\s+the\s+event\s+of\s+a\s+stock\s+split,\s+reverse\s+stock\s+split,\s+or\s+similar\s+corporate\s+action\s+affecting\s+the\s+listed\s+(?:company|security)\s+during\s+the\s+listed\s+time\s+frame,\s+this\s+market\s+will\s+resolve\s+based\s+on\s+split-adjusted\s+prices\s+as\s+displayed\s+on\s+pyth\.",
+            r"the\s+target\s+price\s+will\s+be\s+adjusted\s+proportionally\s+to\s+reflect\s+any\s+stock\s+splits\.\s+resolution\s+will\s+be\s+based\s+on\s+the\s+historical\s+price\s+data\s+as\s+shown\s+on\s+pyth\s+after\s+any\s+adjustments\s+have\s+been\s+applied\.",
+            rf'the\s+resolution\s+source\s+for\s+this\s+market\s+is\s+pyth\s*-\s*specifically,\s+the\s+{_B3_PM_PYTH_ASSET_TOK}\s+"high"\s+and\s+"low"\s+prices\s+available\s+at\s+https?://pythdata\.app/explore/equity\.us\.\S+,?\s+with\s+the\s+chart\s+settings\s+configured\s+for\s+1-minute\s+candles\.',
+            r"if\s+the\s+relevant\s+pyth\s+data\s+is\s+unavailable\s+due\s+to\s+a\s+system\s+outage,\s+data\s+failure,\s+or\s+other\s+technical\s+disruption\s+that\s+prevents\s+verification\s+of\s+the\s+required\s+1-minute\s+candle\s+data,\s+the\s+official\s+daily\s+high/low\s+price\s+published\s+by\s+the\s+primary\s+exchange\s+on\s+which\s+the\s+listed\s+security\s+trades\s+will\s+be\s+used\s+to\s+determine\s+whether\s+the\s+listed\s+price\s+was\s+reached\s+during\s+the\s+applicable\s+trading\s+session\.",
+        )
+    ),
+    "met": tuple(
+        re.compile(p, re.IGNORECASE)
+        for p in (
+            r"only\s+prices\s+achieved\s+during\s+an\s+applicable\s+trading\s+session\s+of\s+the\s+specified\s+timeframe's\s+business\s+days\s+will\s+be\s+considered\.\s+the\s+trading\s+session\s+for\s+a\s+given\s+business\s+day\s+typically\s+begins\s+at\s+6:00\s+pm\s+et\s+on\s+the\s+prior\s+calendar\s+date\.\s+under\s+the\s+standard\s+schedule,\s+trading\s+is\s+open\s+from\s+6:00:00\s+pm\s+et\s+sunday\s+through\s+5:00:00\s+pm\s+et\s+friday,\s+with\s+a\s+daily\s+break\s+from\s+5:00:00\s+pm\s+et\s+to\s+6:00:00\s+pm\s+et,\s+except\s+where\s+modified\s+by\s+holiday\s+or\s+special-session\s+hours\.",
+            rf'if\s+{_B3_PM_PYTH_ASSET_TOK}\s+does\s+not\s+trade\s+at\s+all\s+during\s+the\s+listed\s+time\s+frame,\s+this\s+market\s+will\s+resolve\s+to\s+"no"\.',
+            r"in\s+the\s+event\s+of\s+a\s+contract\s+specification\s+change,\s+feed\s+change,\s+or\s+similar\s+structural\s+modification\s+affecting\s+the\s+(?:underlying\s+)?market\s+during\s+the\s+listed\s+time\s+frame,\s+this\s+market\s+will\s+resolve\s+based\s+on\s+adjusted\s+prices\s+as\s+displayed\s+on\s+pyth\.",
+            rf'the\s+resolution\s+source\s+for\s+this\s+market\s+is\s+pyth\s*-\s*specifically,\s+the\s+{_B3_PM_PYTH_ASSET_TOK}\s+"high"\s+and\s+"low"\s+prices\s+available\s+at\s+https?://pythdata\.app/explore/metal\.\S+,?\s+with\s+the\s+chart\s+settings\s+configured\s+for\s+1-minute\s+candles\.',
+            r"if\s+the\s+relevant\s+pyth\s+data\s+is\s+unavailable\s+due\s+to\s+a\s+system\s+outage,\s+data\s+failure,\s+or\s+other\s+technical\s+disruption\s+that\s+prevents\s+verification\s+of\s+the\s+required\s+1-minute\s+candle\s+data,\s+the\s+official\s+daily\s+high/low\s+price\s+published\s+for\s+the\s+relevant\s+cme\s+comex\s+futures\s+contract\s+for\s+the\s+underlying\s+metal-comex\s+(?:gold\s+futures\s+\(gc\)|silver\s+futures\s+\(si\))-may\s+be\s+used\s+to\s+determine\s+whether\s+the\s+listed\s+price\s+was\s+reached\s+during\s+the\s+applicable\s+trading\s+session\.",
+        )
+    ),
+    "wti": tuple(
+        re.compile(p, re.IGNORECASE)
+        for p in (
+            r'only\s+prices\s+achieved\s+during\s+the\s+pyth\s+market\s+session\s+on\s+the\s+specified\s+timeframe\'s\s+business\s+days\s+will\s+be\s+considered\.\s+the\s+pyth\s+market\s+session\s+for\s+a\s+given\s+business\s+day\s+can\s+be\s+seen\s+under\s+"schedule"\s+in\s+the\s+"data\s+coverage"\s+section\s+of\s+the\s+respective\s+cll\s+price\s+feed\s+on\s+pyth\s+\(see:\s+https?://app\.pyth\.com/explore\?search=cll\),\s+and\s+may\s+be\s+modified\s+for\s+holiday\s+or\s+other\s+special\s+hours\.',
+            r"the\s+active\s+month\s+is\s+the\s+nearest\s+listed\s+contract,\s+except\s+during\s+that\s+contract's\s+final\s+three\s+trading\s+sessions\.\s+at\s+the\s+open\s+of\s+the\s+third-to-last\s+trading\s+session,\s+the\s+next\s+listed\s+contract\s+becomes\s+the\s+active\s+month\.",
+            r"each\s+contract's\s+last\s+trading\s+day\s+will\s+be\s+determined\s+by\s+ice\s+futures\s+europe\s+per\s+the\s+wti\s+crude\s+futures\s+contract\s+specification\s+\(generally\s+the\s+4th\s+us\s+business\s+day\s+prior\s+to\s+the\s+25th\s+calendar\s+day\s+of\s+the\s+month\s+preceding\s+the\s+contract\s+month,\s+or\s+five\s+us\s+business\s+days\s+prior\s+if\s+the\s+25th\s+calendar\s+day\s+is\s+not\s+a\s+us\s+business\s+day\)\.\s+the\s+last\s+trading\s+day\s+for\s+each\s+contract\s+is\s+posted\s+at\s+https?://www\.ice\.com/products/213/wti-crude-futures/expiry\.",
+            r"for\s+example,\s+if\s+the\s+last\s+trading\s+session\s+for\s+the\s+nearest\s+listed\s+contract\s+is\s+the\s+session\s+for\s+monday\s+the\s+20th,\s+the\s+next\s+listed\s+contract\s+would\s+become\s+the\s+active\s+month\s+at\s+the\s+start\s+of\s+the\s+trading\s+session\s+for\s+thursday\s+the\s+16th\s+\(8:00\s+pm\s+et\s+on\s+wednesday\),\s+assuming\s+a\s+standard\s+trading\s+calendar\.",
+            r'if\s+pyth\s+data\s+is\s+unavailable\s+during\s+the\s+pyth\s+market\s+session\s+due\s+to\s+a\s+system\s+outage,\s+data\s+failure,\s+or\s+other\s+disruption\s+that\s+prevents\s+verification\s+of\s+the\s+required\s+1-minute\s+candle\s+data,\s+the\s+official\s+daily\s+high/low\s+price\s+published\s+for\s+the\s+active\s+month\s+wti\s+crude\s+oil\s+futures\s+contract\s+by\s+ice\s+futures\s+europe\s+may\s+be\s+used\s+to\s+determine\s+whether\s+the\s+listed\s+price\s+was\s+reached\s+during\s+the\s+pyth\s+market\s+session\s+\(see:\s+https?://www\.ice\.com/report/10\s+with\s+"t-west\s+texas\s+intermediate\s+light\s+sweet\s+crude\s+future"\s+selected\)\.\s+the\s+scheduled\s+close\s+of\s+the\s+pyth\s+market\s+session\s+does\s+not\s+constitute\s+a\s+system\s+outage,\s+data\s+failure,\s+or\s+other\s+disruption,\s+and\s+the\s+ice\s+futures\s+europe\s+daily\s+high/low\s+will\s+not\s+be\s+used\s+to\s+account\s+for\s+prices\s+after\s+this\s+close\.',
+            r"in\s+the\s+event\s+of\s+a\s+contract\s+specification\s+change,\s+feed\s+change,\s+or\s+similar\s+structural\s+modification\s+affecting\s+the\s+underlying\s+market\s+during\s+the\s+listed\s+time\s+frame,\s+this\s+market\s+will\s+resolve\s+based\s+on\s+adjusted\s+prices\s+as\s+displayed\s+on\s+pyth\.",
+            r'if\s+the\s+active\s+month\s+contract\s+does\s+not\s+trade\s+at\s+all\s+during\s+the\s+listed\s+time\s+frame,\s+this\s+market\s+will\s+resolve\s+to\s+"no"\.',
+            r'the\s+resolution\s+source\s+for\s+this\s+market\s+is\s+pyth\s*-\s*specifically,\s+the\s+ice\s+futures\s+europe\s+wti\s+crude\s+futures\s+active\s+month\s+"high"\s+and\s+"low"\s+prices\s+available\s+at\s+https?://app\.pyth\.com/explore\?search=cll,\s+with\s+the\s+chart\s+settings\s+configured\s+for\s+1-minute\s+candles\.',
+        )
+    ),
+    "ng": tuple(
+        re.compile(p, re.IGNORECASE)
+        for p in (
+            r'only\s+prices\s+achieved\s+during\s+an\s+applicable\s+trading\s+session\s+of\s+the\s+specified\s+timeframe\'s\s+business\s+days\s+will\s+be\s+considered\s+\(see:\s+"trading\s+hours"\s+at\s+https?://www\.ice\.com/products/6590258/henry-ld1-fixed-price-future\)\.\s+the\s+trading\s+session\s+for\s+a\s+given\s+business\s+day\s+typically\s+begins\s+at\s+7:50\s+pm\s+et\s+on\s+the\s+prior\s+calendar\s+date,\s+except\s+for\s+the\s+session\s+dated\s+monday,\s+which\s+begins\s+at\s+5:50\s+pm\s+et\s+on\s+the\s+preceding\s+sunday,\s+and\s+where\s+modified\s+by\s+holiday\s+or\s+other\s+special\s+hours\s+\(see:\s+https?://www\.ice\.com/holiday-hours\)\.',
+            r"the\s+active\s+month\s+is\s+the\s+nearest\s+listed\s+contract,\s+except\s+during\s+that\s+contract's\s+final\s+three\s+trading\s+sessions\.\s+at\s+the\s+open\s+of\s+the\s+third-to-last\s+trading\s+session,\s+the\s+next\s+listed\s+contract\s+becomes\s+the\s+active\s+month\.",
+            r"each\s+contract's\s+last\s+trading\s+day\s+will\s+be\s+determined\s+by\s+ice\s+futures\s+u\.s\.\s+per\s+the\s+henry\s+ld1\s+fixed\s+price\s+future\s+contract\s+specification\s+\(generally\s+the\s+third\s+last\s+business\s+day\s+of\s+the\s+month\s+preceding\s+the\s+contract\s+month\)\.\s+the\s+last\s+trading\s+day\s+for\s+each\s+contract\s+is\s+posted\s+at\s+https?://www\.ice\.com/products/6590258/henry-ld1-fixed-price-future/expiry\.",
+            r"for\s+example,\s+if\s+the\s+last\s+trading\s+session\s+for\s+the\s+nearest\s+listed\s+contract\s+is\s+a\s+tuesday,\s+the\s+next\s+listed\s+contract\s+becomes\s+the\s+active\s+month\s+at\s+the\s+start\s+of\s+the\s+trading\s+session\s+for\s+the\s+friday\s+of\s+the\s+previous\s+week\s+\(7:50\s+pm\s+et\s+on\s+thursday\),\s+assuming\s+a\s+standard\s+trading\s+calendar\.",
+            r'if\s+the\s+relevant\s+pyth\s+data\s+is\s+unavailable\s+due\s+to\s+a\s+system\s+outage,\s+data\s+failure,\s+or\s+other\s+disruption\s+that\s+prevents\s+verification\s+of\s+the\s+required\s+1-minute\s+candle\s+data,\s+the\s+official\s+daily\s+high/low\s+price\s+published\s+for\s+the\s+active\s+month\s+henry\s+ld1\s+fixed\s+price\s+future\s+may\s+be\s+used\s+to\s+determine\s+whether\s+the\s+listed\s+price\s+was\s+reached\s+during\s+the\s+applicable\s+trading\s+session\s+\(see:\s+https?://www\.ice\.com/report/142\s+with\s+"h-henry\s+ld1\s+fixed\s+price\s+future"\s+selected\)\.',
+            r"in\s+the\s+event\s+of\s+a\s+contract\s+specification\s+change,\s+feed\s+change,\s+or\s+similar\s+structural\s+modification\s+affecting\s+the\s+underlying\s+market\s+during\s+the\s+listed\s+time\s+frame,\s+this\s+market\s+will\s+resolve\s+based\s+on\s+adjusted\s+prices\s+as\s+displayed\s+on\s+pyth\.",
+            r'if\s+the\s+active\s+month\s+contract\s+does\s+not\s+trade\s+at\s+all\s+during\s+the\s+listed\s+time\s+frame,\s+this\s+market\s+will\s+resolve\s+to\s+"no"\.',
+            r'the\s+resolution\s+source\s+for\s+this\s+market\s+is\s+pyth\s*-\s*specifically,\s+the\s+ice\s+futures\s+u\.s\.\s+henry\s+ld1\s+fixed\s+price\s+future\s+active\s+month\s+"high"\s+and\s+"low"\s+prices\s+available\s+at\s+https?://app\.pyth\.com/explore\?search=commodities\.hn,\s+with\s+the\s+chart\s+settings\s+configured\s+for\s+1-minute\s+candles\.',
+        )
+    ),
+}
+_B3_PYTH_HIT_ECHO_RE = re.compile(
+    rf"what\s+(?:price\s+)?will\s+{_B3_PM_PYTH_ASSET_TOK}\s+hit\s+"
+    rf"(?:in\s+(?P<mo_m>{_B3_M})(?:\s+(?P<yr_m>20\d{{2}}))?|"
+    rf"(?P<wk>week\s+of\s+)(?P<mo_w>{_B3_M})\s+(?P<dy_w>\d{{1,2}})\b(?:,?\s*(?P<yr_w>20\d{{2}}))?)\??",
+    re.IGNORECASE,
+)
+_B3_PYTH_CLOSE_LEAD_RE = re.compile(
+    rf'this\s+market\s+will\s+resolve\s+to\s+"yes"\s+if\s+the\s+close\s+price\s+for\s+{_B3_PM_PYTH_ASSET_TOK}\s+on\s+'
+    rf'(?P<mo>{_B3_M})\s+(?P<dy>\d{{1,2}}),?\s+(?P<yr>20\d{{2}})\s+is\s+higher\s+than\s+the\s+listed\s+price\.\s*'
+    r'otherwise,\s+this\s+market\s+will\s+resolve\s+to\s+"no\.?"\.?',
+    re.IGNORECASE,
+)
+_B3_PYTH_CLOSE_BODY_PATS = tuple(
+    re.compile(p, re.IGNORECASE)
+    for p in (
+        r'if\s+the\s+two\s+specified\s+prices\s+are\s+exactly\s+equal,\s+this\s+market\s+will\s+resolve\s+to\s+"no"\.',
+        r"closing\s+prices\s+will\s+be\s+used\s+exactly\s+as\s+published\s+by\s+pyth,\s+without\s+rounding\.",
+        rf"if\s+{_B3_PM_PYTH_ASSET_TOK}\s+does\s+not\s+trade\s+at\s+all\s+during\s+the\s+regular\s+session,\s+the\s+market\s+will\s+resolve\s+50-50\.",
+        r'for\s+a\s+standard\s+full\s+trading\s+session,\s+the\s+closing\s+price\s+refers\s+to\s+the\s+pyth\s+"close"\s+value\s+of\s+the\s+1-minute\s+candle\s+corresponding\s+to\s+the\s+final\s+minute\s+of\s+regular\s+trading\s+hours\s+on\s+the\s+primary\s+exchange\.',
+        r"if\s+the\s+specified\s+day\s+has\s+no\s+valid\s+pyth\s+close\s+value\s+for\s+the\s+1-minute\s+candle\s+corresponding\s+to\s+the\s+end\s+of\s+regular\s+trading\s+hours\s+on\s+the\s+primary\s+exchange,\s+the\s+market\s+will\s+use\s+the\s+last\s+valid\s+pyth\s+price\s+achieved\s+during\s+the\s+regular\s+trading\s+hours\s+of\s+the\s+primary\s+exchange\s+as\s+the\s+effective\s+closing\s+price\.\s+if\s+no\s+valid\s+pyth\s+price\s+exists\s+for\s+that\s+trading\s+day\s+due\s+to\s+a\s+system\s+outage,\s+data\s+failure,\s+or\s+other\s+technical\s+disruption,\s+the\s+official\s+closing\s+price\s+published\s+by\s+the\s+primary\s+exchange\s+on\s+which\s+the\s+listed\s+security\s+trades\s+will\s+be\s+used\s+to\s+determine\s+the\s+closing\s+price\s+for\s+that\s+day\.",
+        r"if\s+the\s+listed\s+date\s+is\s+not\s+a\s+trading\s+day\s+under\s+the\s+applicable\s+trading-hours\s+schedule\s+as\s+listed\s+on\s+pyth,\s+this\s+market\s+will\s+resolve\s+50-50\.",
+        r"in\s+the\s+event\s+of\s+a\s+stock\s+split,\s+reverse\s+stock\s+split,\s+or\s+similar\s+corporate\s+action\s+affecting\s+the\s+listed\s+security\s+during\s+the\s+listed\s+time\s+frame,\s+this\s+market\s+will\s+resolve\s+based\s+on\s+split-adjusted\s+prices\s+as\s+displayed\s+on\s+pyth\.\s+the\s+target\s+price\s+will\s+be\s+adjusted\s+proportionally\s+to\s+reflect\s+any\s+stock\s+splits\.\s+resolution\s+will\s+be\s+based\s+on\s+the\s+historical\s+price\s+data\s+as\s+shown\s+on\s+pyth\s+after\s+any\s+adjustments\s+have\s+been\s+applied\.",
+        r'the\s+resolution\s+source\s+for\s+this\s+market\s+will\s+be\s+pyth,\s+specifically\s+the\s+"close"\s+values\s+for\s+the\s+relevant\s+1-minute\s+candle\s+available\s+at\s+https?://pythdata\.app/explore/equity\.us\.\S+\.?',
+    )
+)
+
+
 def _b3_normalize_polymarket_pyth_hit_desc(
     desc_raw: str,
     *,
@@ -1046,20 +1272,10 @@ def _b3_normalize_polymarket_pyth_hit_desc(
         return desc_raw
     s = unicodedata.normalize("NFKC", _ZERO_WIDTH_RE.sub("", str(desc_raw))).translate(_DASH_TRANS)
     s = s.replace("\u201c", '"').replace("\u201d", '"').replace("\u2018", "'").replace("\u2019", "'")
-    s_l = re.sub(r"\s+", " ", s.lower()).strip()
-    if "pyth" not in s_l or not re.search(r"\b1[\s-]+minute\s+candle\b", s_l):
+    s_l = _B3_SPACE_COLLAPSE_RE.sub(" ", s.lower()).strip()
+    if "pyth" not in s_l or not _B3_1M_CANDLE_TEST_RE.search(s_l):
         return desc_raw
-    lead_re = re.compile(
-        r'this\s+market\s+will\s+resolve\s+to\s+"yes"\s+if,\s+at\s+any\s+point\s+after\s+market\s+creation\s+and\s+during\s+'
-        r'(?:(?:a\s+(?:pyth\s+market|applicable)\s+|a\s+)?trading\s+session\s+of\s+|a\s+pyth\s+market\s+session\s+of\s+)?'
-        rf'(?P<wk>the\s+week\s+of\s+)?(?P<mo>{_B3_M})(?:\s+(?P<dy>\d{{1,2}}))?(?:,?\s*(?P<yr>20\d{{2}}))?,\s+'
-        r'any\s+(?:pyth\s+)?1-minute\s+candle\s+for\s+'
-        rf'(?P<subj>{_B3_PM_PYTH_ASSET_TOK}|the\s+active\s+month\s+of\s+ice\s+futures\s+(?:u\.s\.\s+henry\s+ld1\s+fixed\s+price\s+future\s*\(denoted\s+by\s+pyth\s+as\s+"hn"\)|europe\s+wti\s+crude\s+futures\s*\(denoted\s+by\s+pyth\s+as\s+"cll"\)))\s+'
-        r'has\s+a\s+final\s+"high"\s+or\s+"low"\s+price\s+equal\s+to\s+or\s+beyond\s*\(\s*above\s+for\s+↑\s+high\s+prices,\s+below\s+for\s+↓\s+low\s+prices\s*\)\s+the\s+listed\s+price\.\s*'
-        r'otherwise,\s+this\s+market\s+will\s+resolve\s+to\s+"no"\.',
-        re.IGNORECASE,
-    )
-    m_lead = lead_re.search(s_l)
+    m_lead = _B3_PYTH_HIT_LEAD_RE.search(s_l)
     if not m_lead:
         return desc_raw
     if y1 > 0 and md1[0] > 0:
@@ -1070,58 +1286,17 @@ def _b3_normalize_polymarket_pyth_hit_desc(
     is_met = "metal." in s_l
     is_wti = "search=cll" in s_l or 'as "cll"' in s_l
     is_ng = "commodities.hn" in s_l or 'as "hn"' in s_l
-    if not (is_eq or is_met or is_wti or is_ng):
+    cat_key = "eq" if is_eq else ("met" if is_met else ("wti" if is_wti else ("ng" if is_ng else "")))
+    if not cat_key:
         return desc_raw
     sess_tok = "regular trading hours" if is_eq else "session"
-    out = lead_re.sub(
+    out = _B3_PYTH_HIT_LEAD_RE.sub(
         f"this market resolves yes if any pyth {sess_tok} 1m candle {hl_word} reaches target price in et.",
         s_l,
         count=1,
     )
-    common_pats = (
-        r"prices\s+will\s+be\s+used\s+exactly\s+as\s+published\s+by\s+pyth,\s+without\s+rounding\.",
-        r'historical\s+1-minute\s+candles\s+may\s+be\s+accessed\s+by\s+appending\s+a\s+unix\s+timestamp\s+\(seconds\)\s+to\s+the\s+pyth\s+chart\s+url\s+using\s+the\s+"t="\s+parameter\.(?:\s+any\s+timestamp\s+within\s+the\s+listed\s+market\s+time\s+frame\s+may\s+be\s+used\s+to\s+view\s+the\s+relevant\s+candle\s+data\s+\(e\.g\.,\s+https?://\S+\))?',
-    )
-    if is_eq:
-        cat_pats = (
-            r"only\s+prices\s+achieved\s+during\s+the\s+regular\s+trading\s+hours\s+of\s+the\s+primary\s+exchange\s+on\s+which\s+the\s+listed\s+security\s+trades\s+\(typically\s+9:30\s+am\s*-\s*4:00\s+pm\s+et\)\s+will\s+be\s+considered\.\s+prices\s+occurring\s+during\s+pre-market\s+or\s+after-hours\s+trading\s+will\s+not\s+qualify\.",
-            r"in\s+the\s+event\s+of\s+a\s+stock\s+split,\s+reverse\s+stock\s+split,\s+or\s+similar\s+corporate\s+action\s+affecting\s+the\s+listed\s+(?:company|security)\s+during\s+the\s+listed\s+time\s+frame,\s+this\s+market\s+will\s+resolve\s+based\s+on\s+split-adjusted\s+prices\s+as\s+displayed\s+on\s+pyth\.",
-            r"the\s+target\s+price\s+will\s+be\s+adjusted\s+proportionally\s+to\s+reflect\s+any\s+stock\s+splits\.\s+resolution\s+will\s+be\s+based\s+on\s+the\s+historical\s+price\s+data\s+as\s+shown\s+on\s+pyth\s+after\s+any\s+adjustments\s+have\s+been\s+applied\.",
-            rf'the\s+resolution\s+source\s+for\s+this\s+market\s+is\s+pyth\s*-\s*specifically,\s+the\s+{_B3_PM_PYTH_ASSET_TOK}\s+"high"\s+and\s+"low"\s+prices\s+available\s+at\s+https?://pythdata\.app/explore/equity\.us\.\S+,?\s+with\s+the\s+chart\s+settings\s+configured\s+for\s+1-minute\s+candles\.',
-            r"if\s+the\s+relevant\s+pyth\s+data\s+is\s+unavailable\s+due\s+to\s+a\s+system\s+outage,\s+data\s+failure,\s+or\s+other\s+technical\s+disruption\s+that\s+prevents\s+verification\s+of\s+the\s+required\s+1-minute\s+candle\s+data,\s+the\s+official\s+daily\s+high/low\s+price\s+published\s+by\s+the\s+primary\s+exchange\s+on\s+which\s+the\s+listed\s+security\s+trades\s+will\s+be\s+used\s+to\s+determine\s+whether\s+the\s+listed\s+price\s+was\s+reached\s+during\s+the\s+applicable\s+trading\s+session\.",
-        )
-    elif is_met:
-        cat_pats = (
-            r"only\s+prices\s+achieved\s+during\s+an\s+applicable\s+trading\s+session\s+of\s+the\s+specified\s+timeframe's\s+business\s+days\s+will\s+be\s+considered\.\s+the\s+trading\s+session\s+for\s+a\s+given\s+business\s+day\s+typically\s+begins\s+at\s+6:00\s+pm\s+et\s+on\s+the\s+prior\s+calendar\s+date\.\s+under\s+the\s+standard\s+schedule,\s+trading\s+is\s+open\s+from\s+6:00:00\s+pm\s+et\s+sunday\s+through\s+5:00:00\s+pm\s+et\s+friday,\s+with\s+a\s+daily\s+break\s+from\s+5:00:00\s+pm\s+et\s+to\s+6:00:00\s+pm\s+et,\s+except\s+where\s+modified\s+by\s+holiday\s+or\s+special-session\s+hours\.",
-            rf'if\s+{_B3_PM_PYTH_ASSET_TOK}\s+does\s+not\s+trade\s+at\s+all\s+during\s+the\s+listed\s+time\s+frame,\s+this\s+market\s+will\s+resolve\s+to\s+"no"\.',
-            r"in\s+the\s+event\s+of\s+a\s+contract\s+specification\s+change,\s+feed\s+change,\s+or\s+similar\s+structural\s+modification\s+affecting\s+the\s+(?:underlying\s+)?market\s+during\s+the\s+listed\s+time\s+frame,\s+this\s+market\s+will\s+resolve\s+based\s+on\s+adjusted\s+prices\s+as\s+displayed\s+on\s+pyth\.",
-            rf'the\s+resolution\s+source\s+for\s+this\s+market\s+is\s+pyth\s*-\s*specifically,\s+the\s+{_B3_PM_PYTH_ASSET_TOK}\s+"high"\s+and\s+"low"\s+prices\s+available\s+at\s+https?://pythdata\.app/explore/metal\.\S+,?\s+with\s+the\s+chart\s+settings\s+configured\s+for\s+1-minute\s+candles\.',
-            r"if\s+the\s+relevant\s+pyth\s+data\s+is\s+unavailable\s+due\s+to\s+a\s+system\s+outage,\s+data\s+failure,\s+or\s+other\s+technical\s+disruption\s+that\s+prevents\s+verification\s+of\s+the\s+required\s+1-minute\s+candle\s+data,\s+the\s+official\s+daily\s+high/low\s+price\s+published\s+for\s+the\s+relevant\s+cme\s+comex\s+futures\s+contract\s+for\s+the\s+underlying\s+metal-comex\s+(?:gold\s+futures\s+\(gc\)|silver\s+futures\s+\(si\))-may\s+be\s+used\s+to\s+determine\s+whether\s+the\s+listed\s+price\s+was\s+reached\s+during\s+the\s+applicable\s+trading\s+session\.",
-        )
-    elif is_wti:
-        cat_pats = (
-            r'only\s+prices\s+achieved\s+during\s+the\s+pyth\s+market\s+session\s+on\s+the\s+specified\s+timeframe\'s\s+business\s+days\s+will\s+be\s+considered\.\s+the\s+pyth\s+market\s+session\s+for\s+a\s+given\s+business\s+day\s+can\s+be\s+seen\s+under\s+"schedule"\s+in\s+the\s+"data\s+coverage"\s+section\s+of\s+the\s+respective\s+cll\s+price\s+feed\s+on\s+pyth\s+\(see:\s+https?://app\.pyth\.com/explore\?search=cll\),\s+and\s+may\s+be\s+modified\s+for\s+holiday\s+or\s+other\s+special\s+hours\.',
-            r"the\s+active\s+month\s+is\s+the\s+nearest\s+listed\s+contract,\s+except\s+during\s+that\s+contract's\s+final\s+three\s+trading\s+sessions\.\s+at\s+the\s+open\s+of\s+the\s+third-to-last\s+trading\s+session,\s+the\s+next\s+listed\s+contract\s+becomes\s+the\s+active\s+month\.",
-            r"each\s+contract's\s+last\s+trading\s+day\s+will\s+be\s+determined\s+by\s+ice\s+futures\s+europe\s+per\s+the\s+wti\s+crude\s+futures\s+contract\s+specification\s+\(generally\s+the\s+4th\s+us\s+business\s+day\s+prior\s+to\s+the\s+25th\s+calendar\s+day\s+of\s+the\s+month\s+preceding\s+the\s+contract\s+month,\s+or\s+five\s+us\s+business\s+days\s+prior\s+if\s+the\s+25th\s+calendar\s+day\s+is\s+not\s+a\s+us\s+business\s+day\)\.\s+the\s+last\s+trading\s+day\s+for\s+each\s+contract\s+is\s+posted\s+at\s+https?://www\.ice\.com/products/213/wti-crude-futures/expiry\.",
-            r"for\s+example,\s+if\s+the\s+last\s+trading\s+session\s+for\s+the\s+nearest\s+listed\s+contract\s+is\s+the\s+session\s+for\s+monday\s+the\s+20th,\s+the\s+next\s+listed\s+contract\s+would\s+become\s+the\s+active\s+month\s+at\s+the\s+start\s+of\s+the\s+trading\s+session\s+for\s+thursday\s+the\s+16th\s+\(8:00\s+pm\s+et\s+on\s+wednesday\),\s+assuming\s+a\s+standard\s+trading\s+calendar\.",
-            r'if\s+pyth\s+data\s+is\s+unavailable\s+during\s+the\s+pyth\s+market\s+session\s+due\s+to\s+a\s+system\s+outage,\s+data\s+failure,\s+or\s+other\s+disruption\s+that\s+prevents\s+verification\s+of\s+the\s+required\s+1-minute\s+candle\s+data,\s+the\s+official\s+daily\s+high/low\s+price\s+published\s+for\s+the\s+active\s+month\s+wti\s+crude\s+oil\s+futures\s+contract\s+by\s+ice\s+futures\s+europe\s+may\s+be\s+used\s+to\s+determine\s+whether\s+the\s+listed\s+price\s+was\s+reached\s+during\s+the\s+pyth\s+market\s+session\s+\(see:\s+https?://www\.ice\.com/report/10\s+with\s+"t-west\s+texas\s+intermediate\s+light\s+sweet\s+crude\s+future"\s+selected\)\.\s+the\s+scheduled\s+close\s+of\s+the\s+pyth\s+market\s+session\s+does\s+not\s+constitute\s+a\s+system\s+outage,\s+data\s+failure,\s+or\s+other\s+disruption,\s+and\s+the\s+ice\s+futures\s+europe\s+daily\s+high/low\s+will\s+not\s+be\s+used\s+to\s+account\s+for\s+prices\s+after\s+this\s+close\.',
-            r"in\s+the\s+event\s+of\s+a\s+contract\s+specification\s+change,\s+feed\s+change,\s+or\s+similar\s+structural\s+modification\s+affecting\s+the\s+underlying\s+market\s+during\s+the\s+listed\s+time\s+frame,\s+this\s+market\s+will\s+resolve\s+based\s+on\s+adjusted\s+prices\s+as\s+displayed\s+on\s+pyth\.",
-            r'if\s+the\s+active\s+month\s+contract\s+does\s+not\s+trade\s+at\s+all\s+during\s+the\s+listed\s+time\s+frame,\s+this\s+market\s+will\s+resolve\s+to\s+"no"\.',
-            r'the\s+resolution\s+source\s+for\s+this\s+market\s+is\s+pyth\s*-\s*specifically,\s+the\s+ice\s+futures\s+europe\s+wti\s+crude\s+futures\s+active\s+month\s+"high"\s+and\s+"low"\s+prices\s+available\s+at\s+https?://app\.pyth\.com/explore\?search=cll,\s+with\s+the\s+chart\s+settings\s+configured\s+for\s+1-minute\s+candles\.',
-        )
-    else:  # is_ng
-        cat_pats = (
-            r'only\s+prices\s+achieved\s+during\s+an\s+applicable\s+trading\s+session\s+of\s+the\s+specified\s+timeframe\'s\s+business\s+days\s+will\s+be\s+considered\s+\(see:\s+"trading\s+hours"\s+at\s+https?://www\.ice\.com/products/6590258/henry-ld1-fixed-price-future\)\.\s+the\s+trading\s+session\s+for\s+a\s+given\s+business\s+day\s+typically\s+begins\s+at\s+7:50\s+pm\s+et\s+on\s+the\s+prior\s+calendar\s+date,\s+except\s+for\s+the\s+session\s+dated\s+monday,\s+which\s+begins\s+at\s+5:50\s+pm\s+et\s+on\s+the\s+preceding\s+sunday,\s+and\s+where\s+modified\s+by\s+holiday\s+or\s+other\s+special\s+hours\s+\(see:\s+https?://www\.ice\.com/holiday-hours\)\.',
-            r"the\s+active\s+month\s+is\s+the\s+nearest\s+listed\s+contract,\s+except\s+during\s+that\s+contract's\s+final\s+three\s+trading\s+sessions\.\s+at\s+the\s+open\s+of\s+the\s+third-to-last\s+trading\s+session,\s+the\s+next\s+listed\s+contract\s+becomes\s+the\s+active\s+month\.",
-            r"each\s+contract's\s+last\s+trading\s+day\s+will\s+be\s+determined\s+by\s+ice\s+futures\s+u\.s\.\s+per\s+the\s+henry\s+ld1\s+fixed\s+price\s+future\s+contract\s+specification\s+\(generally\s+the\s+third\s+last\s+business\s+day\s+of\s+the\s+month\s+preceding\s+the\s+contract\s+month\)\.\s+the\s+last\s+trading\s+day\s+for\s+each\s+contract\s+is\s+posted\s+at\s+https?://www\.ice\.com/products/6590258/henry-ld1-fixed-price-future/expiry\.",
-            r"for\s+example,\s+if\s+the\s+last\s+trading\s+session\s+for\s+the\s+nearest\s+listed\s+contract\s+is\s+a\s+tuesday,\s+the\s+next\s+listed\s+contract\s+becomes\s+the\s+active\s+month\s+at\s+the\s+start\s+of\s+the\s+trading\s+session\s+for\s+the\s+friday\s+of\s+the\s+previous\s+week\s+\(7:50\s+pm\s+et\s+on\s+thursday\),\s+assuming\s+a\s+standard\s+trading\s+calendar\.",
-            r'if\s+the\s+relevant\s+pyth\s+data\s+is\s+unavailable\s+due\s+to\s+a\s+system\s+outage,\s+data\s+failure,\s+or\s+other\s+disruption\s+that\s+prevents\s+verification\s+of\s+the\s+required\s+1-minute\s+candle\s+data,\s+the\s+official\s+daily\s+high/low\s+price\s+published\s+for\s+the\s+active\s+month\s+henry\s+ld1\s+fixed\s+price\s+future\s+may\s+be\s+used\s+to\s+determine\s+whether\s+the\s+listed\s+price\s+was\s+reached\s+during\s+the\s+applicable\s+trading\s+session\s+\(see:\s+https?://www\.ice\.com/report/142\s+with\s+"h-henry\s+ld1\s+fixed\s+price\s+future"\s+selected\)\.',
-            r"in\s+the\s+event\s+of\s+a\s+contract\s+specification\s+change,\s+feed\s+change,\s+or\s+similar\s+structural\s+modification\s+affecting\s+the\s+underlying\s+market\s+during\s+the\s+listed\s+time\s+frame,\s+this\s+market\s+will\s+resolve\s+based\s+on\s+adjusted\s+prices\s+as\s+displayed\s+on\s+pyth\.",
-            r'if\s+the\s+active\s+month\s+contract\s+does\s+not\s+trade\s+at\s+all\s+during\s+the\s+listed\s+time\s+frame,\s+this\s+market\s+will\s+resolve\s+to\s+"no"\.',
-            r'the\s+resolution\s+source\s+for\s+this\s+market\s+is\s+pyth\s*-\s*specifically,\s+the\s+ice\s+futures\s+u\.s\.\s+henry\s+ld1\s+fixed\s+price\s+future\s+active\s+month\s+"high"\s+and\s+"low"\s+prices\s+available\s+at\s+https?://app\.pyth\.com/explore\?search=commodities\.hn,\s+with\s+the\s+chart\s+settings\s+configured\s+for\s+1-minute\s+candles\.',
-        )
-    for pat_p in (*common_pats, *cat_pats):
-        out = re.sub(pat_p, " ", out, flags=re.IGNORECASE)
+    for pat_p in (*_B3_PYTH_HIT_COMMON_PATS, *_B3_PYTH_HIT_CAT_PATS[cat_key]):
+        out = pat_p.sub(" ", out)
     if y1 > 0 and md1[0] > 0:
         def _strip_pyth_echo(mm: re.Match[str]) -> str:
             is_wk_e = bool(mm.group("wk"))
@@ -1130,15 +1305,8 @@ def _b3_normalize_polymarket_pyth_hit_desc(
             yr_e = mm.group("yr_w") if is_wk_e else mm.group("yr_m")
             return " " if _b3_pyth_window_matches_end(is_wk_e, mo_e, dy_e, yr_e, y1, md1) else mm.group(0)
 
-        out = re.sub(
-            rf"what\s+(?:price\s+)?will\s+{_B3_PM_PYTH_ASSET_TOK}\s+hit\s+"
-            rf"(?:in\s+(?P<mo_m>{_B3_M})(?:\s+(?P<yr_m>20\d{{2}}))?|"
-            rf"(?P<wk>week\s+of\s+)(?P<mo_w>{_B3_M})\s+(?P<dy_w>\d{{1,2}})\b(?:,?\s*(?P<yr_w>20\d{{2}}))?)\??",
-            _strip_pyth_echo,
-            out,
-            flags=re.IGNORECASE,
-        )
-    return re.sub(r"\s+", " ", out).strip()
+        out = _B3_PYTH_HIT_ECHO_RE.sub(_strip_pyth_echo, out)
+    return _B3_SPACE_COLLAPSE_RE.sub(" ", out).strip()
 
 
 def _b3_normalize_polymarket_pyth_close_desc(
@@ -1157,40 +1325,26 @@ def _b3_normalize_polymarket_pyth_close_desc(
         return desc_raw
     s = unicodedata.normalize("NFKC", _ZERO_WIDTH_RE.sub("", str(desc_raw))).translate(_DASH_TRANS)
     s = s.replace("\u201c", '"').replace("\u201d", '"').replace("\u2018", "'").replace("\u2019", "'")
-    s_l = re.sub(r"\s+", " ", s.lower()).strip()
+    s_l = _B3_SPACE_COLLAPSE_RE.sub(" ", s.lower()).strip()
     if "pyth" not in s_l or "equity.us." not in s_l or "close price" not in s_l:
         return desc_raw
-    lead_re = re.compile(
-        rf'this\s+market\s+will\s+resolve\s+to\s+"yes"\s+if\s+the\s+close\s+price\s+for\s+{_B3_PM_PYTH_ASSET_TOK}\s+on\s+'
-        rf'(?P<mo>{_B3_M})\s+(?P<dy>\d{{1,2}}),?\s+(?P<yr>20\d{{2}})\s+is\s+higher\s+than\s+the\s+listed\s+price\.\s*'
-        r'otherwise,\s+this\s+market\s+will\s+resolve\s+to\s+"no\.?"\.?',
-        re.IGNORECASE,
-    )
-    m_lead = lead_re.search(s_l)
+    m_lead = _B3_PYTH_CLOSE_LEAD_RE.search(s_l)
     if not m_lead:
         return desc_raw
     if y1 > 0 and md1[0] > 0:
         mo_n = next((v for k, v in _CRYPTO_MONTHS.items() if k.startswith((m_lead.group("mo") or "")[:3].lower())), 0)
         if mo_n != md1[0] or int(m_lead.group("dy")) != md1[1] or int(m_lead.group("yr")) != y1:
             return desc_raw
-    out = lead_re.sub(
+    out = _B3_PYTH_CLOSE_LEAD_RE.sub(
         "this market resolves yes if pyth regular trading hours closing price is above target price at 4:00 pm et.",
         s_l,
     )
-    for pat_c in (
-        r'if\s+the\s+two\s+specified\s+prices\s+are\s+exactly\s+equal,\s+this\s+market\s+will\s+resolve\s+to\s+"no"\.',
-        r"closing\s+prices\s+will\s+be\s+used\s+exactly\s+as\s+published\s+by\s+pyth,\s+without\s+rounding\.",
-        rf"if\s+{_B3_PM_PYTH_ASSET_TOK}\s+does\s+not\s+trade\s+at\s+all\s+during\s+the\s+regular\s+session,\s+the\s+market\s+will\s+resolve\s+50-50\.",
-        r'for\s+a\s+standard\s+full\s+trading\s+session,\s+the\s+closing\s+price\s+refers\s+to\s+the\s+pyth\s+"close"\s+value\s+of\s+the\s+1-minute\s+candle\s+corresponding\s+to\s+the\s+final\s+minute\s+of\s+regular\s+trading\s+hours\s+on\s+the\s+primary\s+exchange\.',
-        r"if\s+the\s+specified\s+day\s+has\s+no\s+valid\s+pyth\s+close\s+value\s+for\s+the\s+1-minute\s+candle\s+corresponding\s+to\s+the\s+end\s+of\s+regular\s+trading\s+hours\s+on\s+the\s+primary\s+exchange,\s+the\s+market\s+will\s+use\s+the\s+last\s+valid\s+pyth\s+price\s+achieved\s+during\s+the\s+regular\s+trading\s+hours\s+of\s+the\s+primary\s+exchange\s+as\s+the\s+effective\s+closing\s+price\.\s+if\s+no\s+valid\s+pyth\s+price\s+exists\s+for\s+that\s+trading\s+day\s+due\s+to\s+a\s+system\s+outage,\s+data\s+failure,\s+or\s+other\s+technical\s+disruption,\s+the\s+official\s+closing\s+price\s+published\s+by\s+the\s+primary\s+exchange\s+on\s+which\s+the\s+listed\s+security\s+trades\s+will\s+be\s+used\s+to\s+determine\s+the\s+closing\s+price\s+for\s+that\s+day\.",
-        r"if\s+the\s+listed\s+date\s+is\s+not\s+a\s+trading\s+day\s+under\s+the\s+applicable\s+trading-hours\s+schedule\s+as\s+listed\s+on\s+pyth,\s+this\s+market\s+will\s+resolve\s+50-50\.",
-        r"in\s+the\s+event\s+of\s+a\s+stock\s+split,\s+reverse\s+stock\s+split,\s+or\s+similar\s+corporate\s+action\s+affecting\s+the\s+listed\s+security\s+during\s+the\s+listed\s+time\s+frame,\s+this\s+market\s+will\s+resolve\s+based\s+on\s+split-adjusted\s+prices\s+as\s+displayed\s+on\s+pyth\.\s+the\s+target\s+price\s+will\s+be\s+adjusted\s+proportionally\s+to\s+reflect\s+any\s+stock\s+splits\.\s+resolution\s+will\s+be\s+based\s+on\s+the\s+historical\s+price\s+data\s+as\s+shown\s+on\s+pyth\s+after\s+any\s+adjustments\s+have\s+been\s+applied\.",
-        r'the\s+resolution\s+source\s+for\s+this\s+market\s+will\s+be\s+pyth,\s+specifically\s+the\s+"close"\s+values\s+for\s+the\s+relevant\s+1-minute\s+candle\s+available\s+at\s+https?://pythdata\.app/explore/equity\.us\.\S+\.?',
-    ):
-        out = re.sub(pat_c, " ", out, flags=re.IGNORECASE)
-    return re.sub(r"\s+", " ", out).strip()
+    for pat_c in _B3_PYTH_CLOSE_BODY_PATS:
+        out = pat_c.sub(" ", out)
+    return _B3_SPACE_COLLAPSE_RE.sub(" ", out).strip()
 
 
+@lru_cache(maxsize=2048)
 def _b3_normalize_official_pm_desc(
     desc_raw: str,
     *,
@@ -1220,66 +1374,66 @@ def _b3_normalize_polymarket_hit_desc(
     )
 
 
-def _b3_has_bad_desc_or_title_clause(
+_B3_BAD_CLAUSE_COMMON_BODY = (
+    r"never|cannot|fail(?:s|ed|ing)?\s+to|"
+    r"stay(?:s|ed|ing)?|remain(?:s|ed|ing)?|hold(?:s|ing)?|held|keep(?:s|ing)?|kept|maintain(?:s|ed|ing)?|consecutive(?:ly)?|"
+    r"only\s+if|provided(?:\s+(?:that|the))?|assuming(?:\s+that)?|contingent(?:\s+(?:on|upon))?|subject\s+to|"
+    r"as\s+long\s+as|so\s+long\s+as|depend(?:s|ing|ent)?\s+(?:on|upon)|on\s+(?:the\s+)?condition(?:\s+that)?|"
+    r"excluding|excludes?|excluded|exclusive|other\s+than|apart\s+from|aside\s+from|save\s+for|barring|"
+    r"after[-\s]*hours|pre[-\s]*market|extended[-\s]*hours|overnight|post[-\s]*market|"
+    r"ignored|omitted|disregarded|not\s+count(?:ed)?|does\s+not\s+count|do\s+not\s+count|not\s+includ\w*|non[-\s]?inclusive|"
+    r"push(?:es)?|half|tie[sd]?|draw|neither|nothing|forfeit\w*|nullif\w*|cents?|"
+    r"worthless|n/a|unknown|undetermined|false|percent(?:age)?|"
+    r"strictly|twice|thrice|times|occurrences|instances|duration|sustained|continuously|multiple|"
+    r"bid|ask|15m|hourly|daily\s+candle|knock[-\s]*(?:in|out)|invalid|ineligible|disqualif\w*|void\s+if|"
+    r"whether|whenever|while|whilst|without|unless|except(?:ing)?)\b"
+)
+_B3_BAD_CLAUSE_TAIL_PAT = (
+    rf"|{_B3_ASCII_FRAC_RE}|{_B3_BAD_QUAL_RE}|[a-z]+n['’]t\b|\b(?:for|over|during|at\s+least)\s+(?:\d+|one|two|three|four|five|ten|several|multiple)\s+(?:consecutive\s+)?(?:seconds?|secs?|minutes?|mins?|hours?|hrs?|days?|weeks?|candles?|bars?|ticks?)\b|¢|{_B3_VULGAR_FRAC_RE}|%|(?<!°)(?:^|\W)\d+(?:\.\d+)?(?-i:c(?=\W|$))"
+)
+_B3_BAD_CLAUSE_CLOSE_RE = re.compile(
+    r"\b(?:twap|time-weighted\s+average|(?:daily|weekly|monthly|hourly|moving|simple)?\s*average\s*(?:price|value|level)?|mean|"
+    + _B3_BAD_CLAUSE_COMMON_BODY
+    + _B3_BAD_CLAUSE_TAIL_PAT
+)
+_B3_BAD_CLAUSE_HIT_RE = re.compile(
+    r"\b(?:twap|time-weighted\s+average|(?:daily|weekly|monthly|hourly|moving|simple)?\s*average\s*(?:price|value|level)?|mean|"
+    r"(?:final|ending|last)\s+(?:price|value|level)|"
+    r"clos(?:es?|ing|ed)|finish(?:es|ed|ing)?|settl(?:e|es|ed|ement)|"
+    rf"{_B3_END}|"
+    + _B3_BAD_CLAUSE_COMMON_BODY
+    + r"|\b(?:is|are|be|was|were)\s+(?:at\s+or\s+)?(?:above|below|over|under|at\s+\$?\d|>=|<=|>|<)"
+    r"|\b(?:is|are|be|was|were)\b[^.!?\n]{0,60}\b(?:above|below|over|under)\b"
+    + _B3_BAD_CLAUSE_TAIL_PAT
+)
+
+
+@lru_cache(maxsize=2048)
+def _b3_has_bad_desc_or_title_clause_cached(
     desc_l_hit: str,
     gl_l: str,
     ev_title_l: str,
-    *,
-    q_l: str = "",
-    is_close: bool = False,
-    direction: str = "",
-    expected_strike: Optional[float] = None,
-    check_desc_strike: bool = True,
-    y0: int = 0,
-    md0: Tuple[int, int] = (0, 0),
-    y1: int = 0,
-    md1: Tuple[int, int] = (0, 0),
-    has_cr_txt: bool = False,
+    q_l: str,
+    is_close: bool,
+    direction: str,
+    expected_strike: Optional[float],
+    check_desc_strike: bool,
+    y0: int,
+    md0: Tuple[int, int],
+    y1: int,
+    md1: Tuple[int, int],
+    has_cr_txt: bool,
 ) -> bool:
     desc_eff = _b3_normalize_polymarket_hit_desc(
         desc_l_hit, direction=direction, is_close=is_close, y1=y1, md1=md1
     )
-    q_s = _ZERO_WIDTH_RE.sub("", str(q_l or "")).translate(_DASH_TRANS).lower()
+    q_s = _ZERO_WIDTH_RE.sub("", q_l).translate(_DASH_TRANS).lower()
     desc_s = _ZERO_WIDTH_RE.sub("", str(desc_eff or "")).translate(_DASH_TRANS).lower()
-    gl_s = _ZERO_WIDTH_RE.sub("", str(gl_l or "")).translate(_DASH_TRANS).lower()
-    ev_s = _ZERO_WIDTH_RE.sub("", str(ev_title_l or "")).translate(_DASH_TRANS).lower()
-    blob = f"{q_s} {desc_s} {gl_s} {ev_s}"
-    _close_only_terms = (
-        ""
-        if is_close
-        else (
-            r"(?:final|ending|last)\s+(?:price|value|level)|"
-            r"clos(?:es?|ing|ed)|finish(?:es|ed|ing)?|settl(?:e|es|ed|ement)|"
-            rf"{_B3_END}|"
-        )
-    )
-    bad_pat = (
-        r"\b(?:twap|time-weighted\s+average|(?:daily|weekly|monthly|hourly|moving|simple)?\s*average\s*(?:price|value|level)?|mean|"
-        + _close_only_terms
-        + r"never|cannot|fail(?:s|ed|ing)?\s+to|"
-        r"stay(?:s|ed|ing)?|remain(?:s|ed|ing)?|hold(?:s|ing)?|held|keep(?:s|ing)?|kept|maintain(?:s|ed|ing)?|consecutive(?:ly)?|"
-        r"only\s+if|provided(?:\s+(?:that|the))?|assuming(?:\s+that)?|contingent(?:\s+(?:on|upon))?|subject\s+to|"
-        r"as\s+long\s+as|so\s+long\s+as|depend(?:s|ing|ent)?\s+(?:on|upon)|on\s+(?:the\s+)?condition(?:\s+that)?|"
-        r"excluding|excludes?|excluded|exclusive|other\s+than|apart\s+from|aside\s+from|save\s+for|barring|"
-        r"after[-\s]*hours|pre[-\s]*market|extended[-\s]*hours|overnight|post[-\s]*market|"
-        r"ignored|omitted|disregarded|not\s+count(?:ed)?|does\s+not\s+count|do\s+not\s+count|not\s+includ\w*|non[-\s]?inclusive|"
-        r"push(?:es)?|half|tie[sd]?|draw|neither|nothing|forfeit\w*|nullif\w*|cents?|"
-        r"worthless|n/a|unknown|undetermined|false|percent(?:age)?|"
-        r"strictly|twice|thrice|times|occurrences|instances|duration|sustained|continuously|multiple|"
-        r"bid|ask|15m|hourly|daily\s+candle|knock[-\s]*(?:in|out)|invalid|ineligible|disqualif\w*|void\s+if|"
-        r"whether|whenever|while|whilst|without|unless|except(?:ing)?)\b"
-        + (
-            ""
-            if is_close
-            else (
-                r"|\b(?:is|are|be|was|were)\s+(?:at\s+or\s+)?(?:above|below|over|under|at\s+\$?\d|>=|<=|>|<)"
-                r"|\b(?:is|are|be|was|were)\b[^.!?\n]{0,60}\b(?:above|below|over|under)\b"
-            )
-        )
-        + rf"|{_B3_ASCII_FRAC_RE}|{_B3_BAD_QUAL_RE}|[a-z]+n['’]t\b|\b(?:for|over|during|at\s+least)\s+(?:\d+|one|two|three|four|five|ten|several|multiple)\s+(?:consecutive\s+)?(?:seconds?|secs?|minutes?|mins?|hours?|hrs?|days?|weeks?|candles?|bars?|ticks?)\b|¢|{_B3_VULGAR_FRAC_RE}|%|(?<!°)(?:^|\W)\d+(?:\.\d+)?(?-i:c(?=\W|$))"
-    )
-    blob_no_url = re.sub(r"https?://\S+", " url ", blob)
-    if re.search(bad_pat, blob_no_url):
+    gl_s = _ZERO_WIDTH_RE.sub("", gl_l).translate(_DASH_TRANS).lower()
+    ev_s = _ZERO_WIDTH_RE.sub("", ev_title_l).translate(_DASH_TRANS).lower()
+    blob_no_url = _B3_TA_URL_RE.sub(" url ", f"{q_s} {desc_s} {gl_s} {ev_s}")
+    bad_re = _B3_BAD_CLAUSE_CLOSE_RE if is_close else _B3_BAD_CLAUSE_HIT_RE
+    if bad_re.search(blob_no_url):
         return True
     for fk, ft in (("q", q_l), ("gl", gl_l), ("ev", ev_title_l), ("desc", desc_eff)):
         if ft and not _b3_field_tpw_ok(
@@ -1296,6 +1450,39 @@ def _b3_has_bad_desc_or_title_clause(
         ):
             return True
     return False
+
+
+def _b3_has_bad_desc_or_title_clause(
+    desc_l_hit: str,
+    gl_l: str,
+    ev_title_l: str,
+    *,
+    q_l: str = "",
+    is_close: bool = False,
+    direction: str = "",
+    expected_strike: Optional[float] = None,
+    check_desc_strike: bool = True,
+    y0: int = 0,
+    md0: Tuple[int, int] = (0, 0),
+    y1: int = 0,
+    md1: Tuple[int, int] = (0, 0),
+    has_cr_txt: bool = False,
+) -> bool:
+    return _b3_has_bad_desc_or_title_clause_cached(
+        str(desc_l_hit or ""),
+        str(gl_l or ""),
+        str(ev_title_l or ""),
+        str(q_l or ""),
+        bool(is_close),
+        str(direction or ""),
+        expected_strike,
+        bool(check_desc_strike),
+        int(y0),
+        (int(md0[0]), int(md0[1])),
+        int(y1),
+        (int(md1[0]), int(md1[1])),
+        bool(has_cr_txt),
+    )
 
 _B3_STRIKE_MULTS = {"k": 1e3, "m": 1e6, "mn": 1e6, "million": 1e6, "b": 1e9, "bn": 1e9, "billion": 1e9, "t": 1e12, "tn": 1e12, "trillion": 1e12}
 _B3_SIG_NUM_RE = re.compile(
@@ -1518,31 +1705,38 @@ def _b3_classify_cancel_tag(dl: str, is_nr: bool) -> str:
     return "50_50"
 
 
-def b3_parse_pyth_close_direction(question: str, group_label: str = "") -> Optional[str]:
-    q_raw = str(question or "")
-    g_raw = str(group_label or "").strip()
-    if re.search(r"[\u00bc-\u00be\u2150-\u215e¢]", q_raw + " " + g_raw):
+_B3_PYTH_CLOSE_DIR_VETO_RE = re.compile(
+    r"\b(?:not|never|no|none|unable|unlikely|impossible|neither|nor|if|unless|except|instead|provided|assuming|"
+    r"contingent|subject\s+to|when|whenever|while|whilst|once|fail(?:s|ed|ing)?|without|avoid(?:s|ed|ing)?|"
+    r"stay(?:s|ed|ing)?|remain(?:s|ed|ing)?|hold(?:s|ing)?|held|keep(?:s|ing)?|kept|maintain(?:s|ed|ing)?|consecutive(?:ly)?|"
+    r"after[-\s]*hours|pre[-\s]*market|extended[-\s]*hours|overnight|post[-\s]*market|ignored|excluded|omitted|disregarded|"
+    r"half|push(?:es)?|tie[sd]?|draw|nothing|forfeit\w*|cents?|50[\s/-]*50|pay(?:s|ing|ed)?|worth|yield(?:s|ed)?|return(?:s|ed)?|"
+    r"worthless|n/a|unknown|undetermined|false|invalid|ineligible|disqualif\w*|percent(?:age)?|"
+    r"times|twice|thrice|occurrences|instances|duration|sustained|continuously|multiple|"
+    rf"twap|time-weighted\s+average|average|mean|between)\b|{_B3_ASCII_FRAC_RE}|{_B3_MULT_RE}|{_B3_BARE_DEC_LT1_RE}|{_B3_BAD_QUAL_RE}|¢|{_B3_VULGAR_FRAC_RE}|%|[{_NON_USD_SC_ESC}\u2260\u2248\u226e-\u2271]|(?<!°)(?:^|\W)\d+(?:\.\d+)?(?-i:c(?=\W|$))|[a-z]+n['’]t\b"
+)
+_B3_CLOSE_COMPOUND_STRIP_RE = re.compile(
+    r"(?<=\d),(?=\d{3}\b)|"
+    rf"\b{_B3_M}\s+\d{{1,2}}\s*,(?=\s*20\d{{2}}\b)|"
+    r"\bon\s+or\s+(?:before|after)\b|"
+    r"(?:\d(?:\.\d+)?\s*[kmbt]?\s*)\bor\s+(?:higher|above|more|greater|lower|below|less)\b(?!\s*(?:than\b|\$?-?\d))"
+)
+_B3_CLOSE_DN_RE = re.compile(r"↓|<=|\u2264|<(?!=)|\(low\)|\b(?:below|under|lower\s+than|less\s+than)\b")
+_B3_CLOSE_UP_RE = re.compile(r"↑|>=|\u2265|>(?!=)|\(high\)|\b(?:above|over|higher\s+than|greater\s+than|more\s+than)\b")
+
+
+@lru_cache(maxsize=2048)
+def _b3_parse_pyth_close_direction_cached(q_raw: str, g_raw: str) -> Optional[str]:
+    if _B3_FRAC_CENT_FAST_RE.search(q_raw + " " + g_raw):
         return None
     q = unicodedata.normalize("NFKC", _ZERO_WIDTH_RE.sub("", q_raw)).translate(_DASH_TRANS)
     g = unicodedata.normalize("NFKC", _ZERO_WIDTH_RE.sub("", g_raw)).translate(_DASH_TRANS)
     q_l = q.lower()
     g_l = g.lower()
-    # Polymarket sub-$1 crypto ladders format groupItemTitle as "↑ 0.20" / "↓ 0.08" without '$'.
-    # Normalize ONLY standalone arrow-prefixed group labels so bare decimals in question prose stay fail-closed.
-    g_l_chk = re.sub(r"^([↑↓])\s*(0\.\d+)$", r"\1 $\2", g_l.strip())
+    g_l_chk = _B3_ARROW_DEC_NORM_RE.sub(r"\1 $\2", g_l.strip())
     qg_l = f"{q_l} {g_l_chk}"
     qg_utc = _B3_UTC_OFFSET_RE.sub("utc", qg_l)
-    if re.search(
-        r"\b(?:not|never|no|none|unable|unlikely|impossible|neither|nor|if|unless|except|instead|provided|assuming|"
-        r"contingent|subject\s+to|when|whenever|while|whilst|once|fail(?:s|ed|ing)?|without|avoid(?:s|ed|ing)?|"
-        r"stay(?:s|ed|ing)?|remain(?:s|ed|ing)?|hold(?:s|ing)?|held|keep(?:s|ing)?|kept|maintain(?:s|ed|ing)?|consecutive(?:ly)?|"
-        r"after[-\s]*hours|pre[-\s]*market|extended[-\s]*hours|overnight|post[-\s]*market|ignored|excluded|omitted|disregarded|"
-        r"half|push(?:es)?|tie[sd]?|draw|nothing|forfeit\w*|cents?|50[\s/-]*50|pay(?:s|ing|ed)?|worth|yield(?:s|ed)?|return(?:s|ed)?|"
-        r"worthless|n/a|unknown|undetermined|false|invalid|ineligible|disqualif\w*|percent(?:age)?|"
-        r"times|twice|thrice|occurrences|instances|duration|sustained|continuously|multiple|"
-        rf"twap|time-weighted\s+average|average|mean|between)\b|{_B3_ASCII_FRAC_RE}|{_B3_MULT_RE}|{_B3_BARE_DEC_LT1_RE}|{_B3_BAD_QUAL_RE}|¢|{_B3_VULGAR_FRAC_RE}|%|[{_NON_USD_SC_ESC}\u2260\u2248\u226e-\u2271]|(?<!°)(?:^|\W)\d+(?:\.\d+)?(?-i:c(?=\W|$))|[a-z]+n['’]t\b",
-        qg_utc,
-    ):
+    if _B3_PYTH_CLOSE_DIR_VETO_RE.search(qg_utc):
         return None
     tz_q = b3_extract_tz_tag(q, g_l)
     if tz_q not in ("ET", "UNSPECIFIED"):
@@ -1551,18 +1745,14 @@ def b3_parse_pyth_close_direction(question: str, group_label: str = "") -> Optio
         t_s = (mc.group("t") or mc.group("t2") or mc.group("t3") or "").strip()
         if t_s and not _B3_CLOSE_CLK_OK_RE.match(t_s):
             return None
-    qg_chk = re.sub(
-        r"(?<=\d),(?=\d{3}\b)|"
-        rf"\b{_B3_M}\s+\d{{1,2}}\s*,(?=\s*20\d{{2}}\b)|"
-        r"\bon\s+or\s+(?:before|after)\b|"
-        r"(?:\d(?:\.\d+)?\s*[kmbt]?\s*)\bor\s+(?:higher|above|more|greater|lower|below|less)\b(?!\s*(?:than\b|\$?-?\d))",
+    qg_chk = _B3_CLOSE_COMPOUND_STRIP_RE.sub(
         " ",
         f"{_b3_canon_official_corp_names(q_l).strip().rstrip('?')} {g_l}".replace("s&p", "spx"),
     )
-    if re.search(r"\b(?:or|and)\b|[,/;&?]", qg_chk):
+    if _B3_COMPOUND_SEP_RE.search(qg_chk):
         return None
-    is_dn = bool(re.search(r"↓|<=|\u2264|<(?!=)|\(low\)|\b(?:below|under|lower\s+than|less\s+than)\b", qg_l))
-    is_up = bool(re.search(r"↑|>=|\u2265|>(?!=)|\(high\)|\b(?:above|over|higher\s+than|greater\s+than|more\s+than)\b", qg_l))
+    is_dn = bool(_B3_CLOSE_DN_RE.search(qg_l))
+    is_up = bool(_B3_CLOSE_UP_RE.search(qg_l))
     if is_dn == is_up:
         return None
     res_dir = "DOWN" if is_dn else "UP"
@@ -1573,6 +1763,90 @@ def b3_parse_pyth_close_direction(question: str, group_label: str = "") -> Optio
     if g_raw and not _b3_field_tpw_ok(g_raw, field_kind="gl", is_close=True, direction=res_dir):
         return None
     return res_dir
+
+
+def b3_parse_pyth_close_direction(question: str, group_label: str = "") -> Optional[str]:
+    q_raw = str(question or "")
+    g_raw = str(group_label or "").strip()
+    return _b3_parse_pyth_close_direction_cached(q_raw, g_raw)
+
+
+_B3_WD_WK_RE = re.compile(rf"\bweek\s+of\s+({_B3_M})\s+(\d{{1,2}})(?:,?\s*(20\d{{2}}))?\b", re.I)
+_B3_WD_DASH_FOLLOW_RE = re.compile(r"\s*[-\u2013]\s*\d")
+
+
+@lru_cache(maxsize=2048)
+def _b3_window_dates_valid_core(
+    q_l: str,
+    gl_l: str,
+    desc_l_hit: str,
+    ev_title_l: str,
+    _y0: int,
+    _md0: Tuple[int, int],
+    _y1: int,
+    _md1: Tuple[int, int],
+    has_cr_txt: bool,
+    is_close: bool,
+    direction: str,
+) -> bool:
+    desc_in = _b3_normalize_official_pm_desc(
+        desc_l_hit,
+        direction=(direction if not is_close else ""),
+        is_close=is_close,
+        y1=_y1,
+        md1=_md1,
+    )
+    d_norm = _B3_TPW_SESS_OF_RE.sub("in", desc_in)
+    if not is_close:
+        d_norm = _b3_mask_desc(d_norm, _y0, _md0, _y1, _md1, has_cr_txt=has_cr_txt)
+    ev_norm = ev_title_l
+    qgl_norm = f"{q_l} {gl_l}"
+    if not is_close:
+        def _mask_week_of(mm: re.Match[str]) -> str:
+            return " " if _b3_pyth_window_matches_end(True, mm.group(1), mm.group(2), mm.group(3), _y1, _md1) else mm.group(0)
+        qgl_norm = _B3_WD_WK_RE.sub(_mask_week_of, qgl_norm)
+        ev_norm = _B3_WD_WK_RE.sub(_mask_week_of, ev_norm)
+    if not is_close and _md1 == (12, 31) and (has_cr_txt or (_y0 == _y1 and _md0 == (1, 1))):
+        ev_norm = re.sub(rf"\bin\s+{_y1}\b", " ", ev_norm)
+    for idx_src, _chk_s in enumerate((qgl_norm, d_norm, ev_norm)):
+        is_ev_title = (idx_src == 2)
+        if _B3_H_RE.search(_chk_s):
+            return False
+        for _q_dt in _B3_D_RE.finditer(_chk_s):
+            _prep = _B3_SPACE_COLLAPSE_RE.sub(" ", _q_dt.group(1) or "")
+            if not _prep and _q_dt.group(11) == "may" and not _q_dt.group(12):
+                continue
+            if _B3_WD_DASH_FOLLOW_RE.match(_chk_s, _q_dt.end()):
+                return False
+            _qm, _qd, _qy = _b3_ymd(_q_dt)
+            if is_close:
+                if _prep in ("on", "at", "for"):
+                    if not _qd or (_qm, _qd) != _md1 or _qy not in (0, _y1):
+                        return False
+                elif is_ev_title and not _prep and not _qd and _qm:
+                    if _qm != _md1[0] or _qy not in (0, _y1):
+                        return False
+                else:
+                    return False
+            else:
+                if _prep in ("in", "during", "throughout", "for") or (is_ev_title and not _prep and not _qd and _qm):
+                    last_d = calendar.monthrange(_y1, _qm)[1] if 1 <= _qm <= 12 else 31
+                    if (
+                        bool(_qd)
+                        or _qm != _md0[0]
+                        or _qm != _md1[0]
+                        or _qy not in (0, _y0)
+                        or _qy not in (0, _y1)
+                        or _md1[1] < last_d
+                        or (_md0[1] != 1 and not has_cr_txt)
+                    ):
+                        return False
+                elif _prep in ("from", "on", "on or before", "by", "until", "till", "til", "through", "thru", "to"):
+                    if not _qd or (_prep in ("from", "on") and ((_qm, _qd) != _md0 or _qy not in (0, _y0))) or (_prep != "from" and ((_qm, _qd) != _md1 or _qy not in (0, _y1))):
+                        return False
+                else:
+                    return False
+    return True
 
 
 def _b3_window_dates_valid(
@@ -1595,7 +1869,6 @@ def _b3_window_dates_valid(
     _y1 = _dt_en.year
     _md1 = (_dt_en.month, _dt_en.day)
     if is_close:
-        _dt_st = _dt_en
         _y0 = _y1
         _md0 = _md1
     else:
@@ -1604,65 +1877,19 @@ def _b3_window_dates_valid(
         _dt_st = datetime.fromtimestamp(m_start_ts + 21600.0, tz=_ny)
         _y0 = _dt_st.year
         _md0 = (_dt_st.month, _dt_st.day)
-    desc_in = _b3_normalize_official_pm_desc(
-        desc_l_hit,
-        direction=(direction if not is_close else ""),
-        is_close=is_close,
-        y1=_y1,
-        md1=_md1,
+    return _b3_window_dates_valid_core(
+        str(q_l or ""),
+        str(gl_l or ""),
+        str(desc_l_hit or ""),
+        str(ev_title_l or ""),
+        _y0,
+        _md0,
+        _y1,
+        _md1,
+        bool(has_cr_txt),
+        bool(is_close),
+        str(direction or ""),
     )
-    d_norm = re.sub(r"\b(?:during\s+(?:a\s+)?)?trading\s+session\s+of\b", "in", desc_in)
-    if not is_close:
-        d_norm = _b3_mask_desc(d_norm, _y0, _md0, _y1, _md1, has_cr_txt=has_cr_txt)
-    ev_norm = ev_title_l
-    qgl_norm = f"{q_l} {gl_l}"
-    if not is_close:
-        def _mask_week_of(mm: re.Match[str]) -> str:
-            return " " if _b3_pyth_window_matches_end(True, mm.group(1), mm.group(2), mm.group(3), _y1, _md1) else mm.group(0)
-        _wk_re = re.compile(rf"\bweek\s+of\s+({_B3_M})\s+(\d{{1,2}})(?:,?\s*(20\d{{2}}))?\b", re.I)
-        qgl_norm = _wk_re.sub(_mask_week_of, qgl_norm)
-        ev_norm = _wk_re.sub(_mask_week_of, ev_norm)
-    if not is_close and _md1 == (12, 31) and (has_cr_txt or (_y0 == _y1 and _md0 == (1, 1))):
-        ev_norm = re.sub(rf"\bin\s+{_y1}\b", " ", ev_norm)
-    for idx_src, _chk_s in enumerate((qgl_norm, d_norm, ev_norm)):
-        is_ev_title = (idx_src == 2)
-        if _B3_H_RE.search(_chk_s):
-            return False
-        for _q_dt in _B3_D_RE.finditer(_chk_s):
-            _prep = re.sub(r"\s+", " ", _q_dt.group(1) or "")
-            if not _prep and _q_dt.group(11) == "may" and not _q_dt.group(12):
-                continue
-            if re.match(r"\s*[-\u2013]\s*\d", _chk_s[_q_dt.end():]):
-                return False
-            _qm, _qd, _qy = _b3_ymd(_q_dt)
-            if is_close:
-                if _prep in ("on", "at", "for"):
-                    if not _qd or (_qm, _qd) != _md1 or _qy not in (0, _y1):
-                        return False
-                elif is_ev_title and not _prep and not _qd and _qm:
-                    if _qm != _dt_en.month or _qy not in (0, _y1):
-                        return False
-                else:
-                    return False
-            else:
-                if _prep in ("in", "during", "throughout", "for") or (is_ev_title and not _prep and not _qd and _qm):
-                    last_d = calendar.monthrange(_y1, _qm)[1] if 1 <= _qm <= 12 else 31
-                    if (
-                        bool(_qd)
-                        or _qm != _dt_st.month
-                        or _qm != _dt_en.month
-                        or _qy not in (0, _y0)
-                        or _qy not in (0, _y1)
-                        or _md1[1] < last_d
-                        or (_md0[1] != 1 and not has_cr_txt)
-                    ):
-                        return False
-                elif _prep in ("from", "on", "on or before", "by", "until", "till", "til", "through", "thru", "to"):
-                    if not _qd or (_prep in ("from", "on") and ((_qm, _qd) != _md0 or _qy not in (0, _y0))) or (_prep != "from" and ((_qm, _qd) != _md1 or _qy not in (0, _y1))):
-                        return False
-                else:
-                    return False
-    return True
 
 
 def b3_enrich_pyth_rungs(ev: Mapping[str, Any], rungs: Sequence[Any], *, is_close: bool = False) -> List[Any]:
@@ -2332,13 +2559,6 @@ def extract_crypto_range_above_zero_gap_pairs(
 # 3. Live 2-Leg Fréchet Conjunction Extractor (`V7_FRECHET_POLYTOPE_ARB`)
 # ---------------------------------------------------------------------------
 
-_ALL_SC_CHARS: Tuple[str, ...] = tuple(
-    chr(cp) for cp in range(0x110000) if unicodedata.category(chr(cp)) == "Sc"
-)
-_NON_USD_SC_CHARS: Tuple[str, ...] = tuple(c for c in _ALL_SC_CHARS if c != "$")
-_ALL_SC_ESC: str = "".join(re.escape(c) for c in _ALL_SC_CHARS)
-_NON_USD_SC_ESC: str = "".join(re.escape(c) for c in _NON_USD_SC_CHARS)
-
 _ISO_CUR_RE_PART = (
     r"(?:usd|eur|gbp|jpy|cad|aud|nzd|chf|cny|rmb|hkd|sgd|inr|krw|rub|try|ils|php|uah|vnd|ngn|thb|"
     r"mxn|brl|zar|sek|nok|dkk|pln|czk|huf|btc|eth|sol|usdt|usdc)"
@@ -2347,14 +2567,6 @@ _GEN_SIGN_CUR_PREFIX_RE = rf"(?:[a-z]{{1,10}}\$?\s*(?:[{_ALL_SC_ESC}]\s*)?|[{_AL
 _CUR_OR_DIGIT_RE = rf"(?:{_GEN_SIGN_CUR_PREFIX_RE})?\d"
 _NUM_CUR_PREFIX_RE = rf"(?:[{_ALL_SC_ESC}]|[a-z]{{1,6}}\$|{_ISO_CUR_RE_PART}(?=\s*\d))"
 
-_DASH_TRANS = str.maketrans({
-    "\u2212": "-", "\u2010": "-", "\u2011": "-", "\u2012": "-",
-    "\u2013": "-", "\u2014": "-", "\u2015": "-", "\u2043": "-",
-    "\u2018": "'", "\u2019": "'", "\u201a": "'", "\u201b": "'",
-    "\u201c": '"', "\u201d": '"', "\u201e": '"', "\u201f": '"',
-    "\u2044": "/", "\u2215": "/", "\u223c": "~",
-})
-_ZERO_WIDTH_RE = re.compile(r"[\u200b\u200c\u200d\ufeff\u00ad\u2060\u200e\u200f\u034f\u061c]+")
 _UNICODE_WS_RE = re.compile(r"[\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+")
 
 _NAMED_CURRENCY_TOKENS: Dict[str, str] = {

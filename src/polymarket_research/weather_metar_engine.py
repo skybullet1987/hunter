@@ -22,28 +22,40 @@ orthogonal systematic weather alpha sleeves:
 
 from __future__ import annotations
 
+from collections import OrderedDict
 import json
 import logging
 import math
 import re
+import threading
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, FrozenSet, List, Mapping, Optional, Sequence, Tuple
 from src.polymarket_research.riskless_protocol_v2_expansion import safe_zoneinfo as ZoneInfo
 
 logger = logging.getLogger("WeatherMetarEngine")
 
 GAMMA_API_URL = "https://gamma-api.polymarket.com"
 CLOB_API_URL = "https://clob.polymarket.com"
+NOAA_TGFTP_METAR_URL_TEMPLATE = "https://tgftp.nws.noaa.gov/data/observations/metar/stations/{icao}.TXT"
 AWC_METAR_URL = "https://aviationweather.gov/api/data/metar"
 AWC_STATION_URL = "https://aviationweather.gov/api/data/stationinfo"
 IEM_ASOS_URL = "https://mesonet.agron.iastate.edu/cgi-bin/request/asos.py"
 OPEN_METEO_ENSEMBLE_URL = "https://ensemble-api.open-meteo.com/v1/ensemble"
 OPEN_METEO_FORECAST_URL = "https://api.open-meteo.com/v1/forecast"
 OPEN_METEO_HIST_FORECAST_URL = "https://historical-forecast-api.open-meteo.com/v1/forecast"
+
+FROZEN_DISPUTED_WEATHER_MARKET_IDS: FrozenSet[str] = frozenset({"6707502", "6707503"})
+UNVERIFIED_T_GROUP_ROUNDING_CUSHION_C: float = 0.55
+MAX_NOAA_TGFTP_CACHE_STATIONS: int = 128
+MAX_NOAA_TGFTP_PAYLOAD_BYTES: int = 4096
+_TGFTP_HEADER_TS_RE = re.compile(r"^(\d{4})/(\d{2})/(\d{2})\s+(\d{2}):(\d{2})(?::(\d{2}))?$")
+_NOAA_TGFTP_CACHE_LOCK = threading.Lock()
+_NOAA_TGFTP_CONDITIONAL_CACHE: "OrderedDict[str, Dict[str, Any]]" = OrderedDict()
 
 # Verified station metadata cache (ICAO -> (lat, lon, iana_tz, city_label))
 STATION_CATALOG: Dict[str, Tuple[float, float, str, str]] = {
@@ -344,6 +356,16 @@ class WeatherBucket:
     rewards_min_size: float = 0.0
     rewards_max_spread: float = 0.0
     question_index: Optional[int] = None
+    uma_resolution_status: str = ""
+    is_disputed: bool = False
+
+    def is_d001_excluded(self) -> bool:
+        return bool(
+            str(self.market_id or "").strip() in FROZEN_DISPUTED_WEATHER_MARKET_IDS
+            or self.is_disputed
+            or str(self.uma_resolution_status or "").strip().lower() == "disputed"
+        )
+
     def contains_rounded(self, rounded_int: int) -> bool:
         return self.low_bound <= rounded_int <= self.high_bound
 
@@ -456,8 +478,11 @@ def parse_metar_line(
     line = raw_line.strip()
     if not line:
         return None
+    line_clean = line.rstrip("=").strip()
+    if not line_clean:
+        return None
     # Strip optional leading timestamp prefix if present
-    upper = line.upper()
+    upper = line_clean.upper()
     tokens = upper.split()
     if not tokens:
         return None
@@ -516,14 +541,20 @@ def parse_metar_line(
     rmk_6h_min_c: Optional[float] = None
     rmk_24h_max_c: Optional[float] = None
     rmk_24h_min_c: Optional[float] = None
-    if has_rmk and _ASOS_AO_RE.search(rmk_part):
+    if has_rmk:
         if utc_dt.hour in (23, 0, 5, 6, 11, 12, 17, 18):
             m_6x = _SYNOPTIC_6H_MAX_RE.search(rmk_part)
             if m_6x:
-                rmk_6h_max_c = (-1.0 if m_6x.group(1) == "1" else 1.0) * (int(m_6x.group(2)) / 10.0)
+                s6x = (-1 if m_6x.group(1) == "1" else 1) * int(m_6x.group(2))
+                rmk_6h_max_c = s6x / 10.0
+                if len(icao_u) == 4 and icao_u.startswith("K") and s6x not in US_ASOS_VALID_TENTHS_INT:
+                    is_anomalous = True
             m_6n = _SYNOPTIC_6H_MIN_RE.search(rmk_part)
             if m_6n:
-                rmk_6h_min_c = (-1.0 if m_6n.group(1) == "1" else 1.0) * (int(m_6n.group(2)) / 10.0)
+                s6n = (-1 if m_6n.group(1) == "1" else 1) * int(m_6n.group(2))
+                rmk_6h_min_c = s6n / 10.0
+                if len(icao_u) == 4 and icao_u.startswith("K") and s6n not in US_ASOS_VALID_TENTHS_INT:
+                    is_anomalous = True
         m_24 = _SYNOPTIC_24H_EXT_RE.search(rmk_part)
         if m_24:
             rmk_24h_max_c = (-1.0 if m_24.group(1) == "1" else 1.0) * (int(m_24.group(2)) / 10.0)
@@ -531,7 +562,11 @@ def parse_metar_line(
 
     local_dt = utc_dt.astimezone(ZoneInfo(tz_name))
     has_precip = bool(_CONVECTIVE_WX_RE.search(upper))
-    has_maint = bool(has_rmk and ("$" in rmk_part.split() or rmk_part.rstrip().endswith("$")))
+    has_maint = bool(
+        "$" in tokens
+        or upper.rstrip().endswith("$")
+        or (has_rmk and ("$" in rmk_part.split() or rmk_part.rstrip().endswith("$")))
+    )
     return MetarObservation(
         icao=icao_u,
         utc_dt=utc_dt,
@@ -797,10 +832,16 @@ def parse_weather_event(
     if obs_date is None:
         return None
 
+    if str(ev.get("umaResolutionStatus") or ev.get("uma_status") or "").strip().lower() == "disputed":
+        return None
     fee_type = str(mkts[0].get("feeType") or "zero_fees")
 
     buckets: List[WeatherBucket] = []
     for m in mkts:
+        mid_s = str(m.get("id") or "").strip()
+        m_uma_st = str(m.get("umaResolutionStatus") or m.get("uma_status") or "").strip()
+        if mid_s in FROZEN_DISPUTED_WEATHER_MARKET_IDS or m_uma_st.lower() == "disputed":
+            continue
         lbl = str(m.get("groupItemTitle") or m.get("question") or "")
         parsed = parse_bucket_bounds(lbl)
         if not parsed:
@@ -865,6 +906,8 @@ def parse_weather_event(
                 rewards_min_size=float(m.get("rewardsMinSize") or 0.0),
                 rewards_max_spread=float(m.get("rewardsMaxSpread") or 0.0),
                 question_index=b_q_idx,
+                uma_resolution_status=m_uma_st,
+                is_disputed=(m_uma_st.lower() == "disputed" or mid_s in FROZEN_DISPUTED_WEATHER_MARKET_IDS),
             )
         )
 
@@ -1099,15 +1142,41 @@ def compute_weather_probabilities(
     has_maintenance_obs = any(bool(getattr(o, "has_maintenance_indicator", False)) for o in valid_obs)
     has_oracle_contradiction = has_metar_oracle_contradiction(valid_obs)
 
+    synoptic_6h_max_c: Optional[float] = None
+    synoptic_6h_min_c: Optional[float] = None
     if has_obs:
-        if spec.metric == "HIGH":
-            running_ext_c = max(o.temp_c for o in valid_obs)
-        else:
-            running_ext_c = min(o.temp_c for o in valid_obs)
+        running_ext_c = (
+            max(float(o.temp_c) for o in valid_obs)
+            if spec.metric == "HIGH"
+            else min(float(o.temp_c) for o in valid_obs)
+        )
+        running_ext_has_t_remark = any(
+            bool(o.has_t_remark)
+            for o in valid_obs
+            if abs(float(o.temp_c) - float(running_ext_c)) <= 1e-9
+        )
+        for o_ext in valid_obs:
+            syn_win_start_local = (o_ext.utc_dt - timedelta(hours=6)).astimezone(tz)
+            if syn_win_start_local.date() == spec.obs_date and o_ext.local_dt.date() == spec.obs_date:
+                if o_ext.rmk_6h_max_c is not None:
+                    synoptic_6h_max_c = (
+                        float(o_ext.rmk_6h_max_c)
+                        if synoptic_6h_max_c is None
+                        else max(synoptic_6h_max_c, float(o_ext.rmk_6h_max_c))
+                    )
+                if o_ext.rmk_6h_min_c is not None:
+                    synoptic_6h_min_c = (
+                        float(o_ext.rmk_6h_min_c)
+                        if synoptic_6h_min_c is None
+                        else min(synoptic_6h_min_c, float(o_ext.rmk_6h_min_c))
+                    )
         running_ext_int = celsius_to_market_int(running_ext_c, spec.unit)
+        rounding_cushion_c = 0.0 if running_ext_has_t_remark else UNVERIFIED_T_GROUP_ROUNDING_CUSHION_C
     else:
         running_ext_c = None
         running_ext_int = None
+        running_ext_has_t_remark = False
+        rounding_cushion_c = UNVERIFIED_T_GROUP_ROUNDING_CUSHION_C
 
     # Compute real-time MOS / station runway persistence bias from recent METARs vs ensemble mean
     # Guard against transient convective rain-shower cold pools (e.g. KMIA midday RA/CB cooling runway by -2.3°C)
@@ -1311,7 +1380,21 @@ def compute_weather_probabilities(
                 or morning_trough_safe
             ):
                 is_solar_lock_window = True
-        if has_corrected_obs or has_oracle_contradiction or (has_maintenance_obs and rem_hours_count > 0):
+        if not running_ext_has_t_remark and locked_bucket_idx is not None:
+            # D-006 Strict: When 8-digit tenth-degree T-group remark is absent, require both ends
+            # of the conservative ±0.55°C rounding interval to resolve inside the locked bucket.
+            b_chk = spec.buckets[locked_bucket_idx]
+            lo_int = celsius_to_market_int(float(running_ext_c) - UNVERIFIED_T_GROUP_ROUNDING_CUSHION_C, spec.unit)
+            hi_int = celsius_to_market_int(float(running_ext_c) + UNVERIFIED_T_GROUP_ROUNDING_CUSHION_C, spec.unit)
+            if not (b_chk.contains_rounded(lo_int) and b_chk.contains_rounded(hi_int)):
+                is_solar_lock_window = False
+        if (
+            locked_bucket_idx is not None
+            and 0 <= locked_bucket_idx < len(spec.buckets)
+            and spec.buckets[locked_bucket_idx].is_d001_excluded()
+        ):
+            is_solar_lock_window = False
+        if has_corrected_obs or has_oracle_contradiction or has_maintenance_obs:
             is_solar_lock_window = False
 
     return {
@@ -1324,6 +1407,10 @@ def compute_weather_probabilities(
         "latest_temp_c": latest_obs.temp_c if latest_obs else None,
         "running_ext_c": running_ext_c,
         "running_ext_int": running_ext_int,
+        "running_ext_has_t_remark": running_ext_has_t_remark,
+        "rounding_cushion_c": rounding_cushion_c,
+        "synoptic_6h_max_c": round(synoptic_6h_max_c, 2) if synoptic_6h_max_c is not None else None,
+        "synoptic_6h_min_c": round(synoptic_6h_min_c, 2) if synoptic_6h_min_c is not None else None,
         "bias_c": round(bias_c, 3),
         "convective_cold_pool": convective_cold_pool,
         "ensemble_member_count": n_raw,
@@ -1492,6 +1579,456 @@ def compute_adaptive_metar_poll_ttl(
         if -1.0 <= delta <= 4.5:
             return 10.0
     return 300.0
+
+
+def is_in_noaa_tgftp_release_or_synoptic_window(
+    icao: str = "",
+    metars_so_far: Optional[Sequence[MetarObservation]] = None,
+    now_utc: Optional[datetime] = None,
+) -> bool:
+    """
+    Returns True during:
+      1. Direct NOAA TGFTP exact-minute routine ASOS/METAR push window (`:50..:57` past the hour),
+      2. `00Z/06Z/12Z/18Z` 6-hour synoptic `T`-group max/min (`1snTTT`/`2snTTT`) release windows
+         (`:50..:59` of `23Z/05Z/11Z/17Z` and `:00..:08` of `00Z/06Z/12Z/18Z`), OR
+      3. Station-specific empirical `[release_min - 1.0, release_min + 4.5]` window.
+    """
+    dt = now_utc or datetime.now(timezone.utc)
+    if 50 <= dt.minute <= 57:
+        return True
+    if (dt.hour in (23, 5, 11, 17) and dt.minute >= 50) or (dt.hour in (0, 6, 12, 18) and dt.minute <= 8):
+        return True
+    cur_min = dt.minute + dt.second / 60.0
+    icao_u = str(icao or "").strip().upper()
+    release_mins: List[int] = list(STATION_ROUTINE_RELEASE_MIN.get(icao_u, ()))
+    if metars_so_far:
+        for rm in sorted({o.utc_dt.minute for o in list(metars_so_far)[-4:]}):
+            if rm not in release_mins:
+                release_mins.append(rm)
+    for r_min in release_mins:
+        delta = (cur_min - float(r_min) + 30.0) % 60.0 - 30.0
+        if -1.0 <= delta <= 4.5:
+            return True
+    return False
+
+
+def compute_adaptive_noaa_tgftp_poll_ttl(
+    icao: str,
+    metars_so_far: Optional[Sequence[MetarObservation]] = None,
+    now_utc: Optional[datetime] = None,
+) -> float:
+    """
+    Adaptive polling cadence for lightweight (`< 1 KB`/station) direct NOAA TGFTP `.TXT` conditional GETs:
+      - `10.0s` inside `:50..:57` past the hour, `00Z/06Z/12Z/18Z` `6h` synoptic `T`-group windows,
+        or station-specific release windows.
+      - `120.0s` TTL off-window (`45.0s` for `HKO`).
+    """
+    if str(icao or "").strip().upper() == "HKO":
+        return 45.0
+    if is_in_noaa_tgftp_release_or_synoptic_window(icao, metars_so_far, now_utc):
+        return 10.0
+    return 120.0
+
+
+def parse_noaa_tgftp_metar_txt(
+    raw_txt: str,
+    icao: str,
+    tz_name: str = "UTC",
+    ref_utc: Optional[datetime] = None,
+) -> Dict[str, Any]:
+    """
+    Parses two-line NOAA TGFTP raw station `.TXT` format (`YYYY/MM/DD HH:MM\\nKORD 141551Z ...`)
+    enforcing 100% `D-006` sensor safety:
+      - Blocks ANY report (including `SPECI`) carrying trailing FMH-1 `$` maintenance indicator.
+      - Excludes `SPECI` reports from setting contract extremes while preserving `$` maintenance vetoes.
+      - Extracts exact tenth-degree `T`-group remarks (`TsnTTTsnTTT`, `1snTTT` 6h max, `2snTTT` 6h min)
+        when present (`rounding_cushion_c = 0.0`), and requires conservative `±0.55°C` rounding cushion
+        (`rounding_cushion_c = 0.55`) whenever `T`-group is absent.
+    """
+    icao_u = str(icao or "").strip().upper()
+    anchor_utc = ref_utc or datetime.now(timezone.utc)
+    lines = [ln.strip() for ln in str(raw_txt or "").splitlines() if ln.strip()]
+    base_res: Dict[str, Any] = {
+        "ok": False,
+        "icao": icao_u,
+        "obs": None,
+        "header_utc_dt": None,
+        "is_speci": False,
+        "has_maintenance_indicator": False,
+        "has_t_remark": False,
+        "temp_c": None,
+        "rmk_6h_max_c": None,
+        "rmk_6h_min_c": None,
+        "rounding_cushion_c": UNVERIFIED_T_GROUP_ROUNDING_CUSHION_C,
+        "d006_safe": False,
+        "block_reason": "EMPTY_TGFTP_PAYLOAD",
+    }
+    if not lines or not icao_u:
+        return base_res
+
+    header_dt: Optional[datetime] = None
+    body_lines = lines
+    m_hdr = _TGFTP_HEADER_TS_RE.match(lines[0])
+    if m_hdr:
+        try:
+            sec_i = int(m_hdr.group(6)) if m_hdr.group(6) is not None else 0
+            header_dt = datetime(
+                int(m_hdr.group(1)),
+                int(m_hdr.group(2)),
+                int(m_hdr.group(3)),
+                int(m_hdr.group(4)),
+                int(m_hdr.group(5)),
+                sec_i,
+                tzinfo=timezone.utc,
+            )
+            body_lines = lines[1:]
+        except ValueError:
+            header_dt = None
+    base_res["header_utc_dt"] = header_dt
+    if not body_lines:
+        base_res["block_reason"] = "MISSING_METAR_LINE"
+        return base_res
+
+    metar_line = " ".join(body_lines).strip()
+    clean_upper = metar_line.rstrip("=").strip().upper()
+    toks = clean_upper.split()
+    has_maint = bool("$" in toks or clean_upper.endswith("$"))
+    is_speci = "SPECI" in toks[:3]
+    base_res["is_speci"] = is_speci
+    base_res["has_maintenance_indicator"] = has_maint
+    if has_maint:
+        # Still parse observation fields when routine METAR so diagnostics record exact line + flag,
+        # while marking `d006_safe = False` and `block_reason = "D006_FMH1_MAINTENANCE_INDICATOR"`.
+        eff_ref = header_dt or anchor_utc
+        obs_m = None if is_speci else parse_metar_line(metar_line, icao_u, eff_ref, tz_name)
+        if obs_m is not None:
+            obs_m.has_maintenance_indicator = True
+            base_res["obs"] = obs_m
+            base_res["has_t_remark"] = bool(obs_m.has_t_remark)
+            base_res["temp_c"] = obs_m.temp_c
+            base_res["rmk_6h_max_c"] = obs_m.rmk_6h_max_c
+            base_res["rmk_6h_min_c"] = obs_m.rmk_6h_min_c
+            base_res["rounding_cushion_c"] = 0.0 if obs_m.has_t_remark else UNVERIFIED_T_GROUP_ROUNDING_CUSHION_C
+        base_res["d006_safe"] = False
+        base_res["block_reason"] = "D006_FMH1_MAINTENANCE_INDICATOR"
+        return base_res
+
+    if is_speci:
+        base_res["d006_safe"] = False
+        base_res["block_reason"] = "SPECI_EXCLUDED_BY_CONTRACT"
+        return base_res
+
+    eff_ref = header_dt or anchor_utc
+    explicit_dt: Optional[datetime] = None
+    if header_dt is not None and not _METAR_TS_RE.search(clean_upper):
+        explicit_dt = header_dt
+    obs = parse_metar_line(metar_line, icao_u, eff_ref, tz_name, explicit_utc_dt=explicit_dt)
+    if obs is None:
+        base_res["block_reason"] = "UNPARSEABLE_METAR_LINE"
+        return base_res
+
+    cushion_c = 0.0 if obs.has_t_remark else UNVERIFIED_T_GROUP_ROUNDING_CUSHION_C
+    d006_ok = not (obs.has_maintenance_indicator or obs.is_anomalous or obs.is_corrected)
+    blk_rsn = (
+        "OK"
+        if d006_ok
+        else (
+            "D006_FMH1_MAINTENANCE_INDICATOR"
+            if obs.has_maintenance_indicator
+            else ("D006_ANOMALOUS_T_GROUP" if obs.is_anomalous else "D006_CORRECTED_METAR_HOLD")
+        )
+    )
+    base_res.update(
+        {
+            "ok": True,
+            "obs": obs,
+            "has_maintenance_indicator": bool(obs.has_maintenance_indicator),
+            "has_t_remark": bool(obs.has_t_remark),
+            "temp_c": obs.temp_c,
+            "rmk_6h_max_c": obs.rmk_6h_max_c,
+            "rmk_6h_min_c": obs.rmk_6h_min_c,
+            "rounding_cushion_c": cushion_c,
+            "d006_safe": d006_ok,
+            "block_reason": blk_rsn,
+        }
+    )
+    return base_res
+
+
+def _trim_tgftp_cache_unlocked(
+    cache: "OrderedDict[str, Dict[str, Any]]",
+    max_entries: int = MAX_NOAA_TGFTP_CACHE_STATIONS,
+) -> None:
+    cap = max(8, min(int(max_entries), 512))
+    while len(cache) > cap:
+        cache.popitem(last=False)
+
+
+def fetch_noaa_tgftp_metar_push_sync(
+    icao: str,
+    tz_name: str = "UTC",
+    *,
+    timeout: float = 1.5,
+    cache: Optional["OrderedDict[str, Dict[str, Any]]"] = None,
+    max_cache_entries: int = MAX_NOAA_TGFTP_CACHE_STATIONS,
+    now_ts: Optional[float] = None,
+    opener: Optional[Callable[..., Any]] = None,
+) -> Dict[str, Any]:
+    """
+    Lightweight (`< 1 KB`/station, `< 2 MiB` bounded cache) direct-origin NOAA TGFTP `.TXT` push fetcher
+    (`https://tgftp.nws.noaa.gov/data/observations/metar/stations/{ICAO}.TXT`) using `If-None-Match` (`ETag`)
+    and `If-Modified-Since` conditional GETs with strict `1.5s` timeout.
+    """
+    icao_u = str(icao or "").strip().upper()
+    eval_ts = float(time.time() if now_ts is None else now_ts)
+    if not icao_u or len(icao_u) != 4 or icao_u == "HKO":
+        return {
+            "ok": False,
+            "icao": icao_u,
+            "http_status": 0,
+            "not_modified": False,
+            "fallback_required": True,
+            "has_maintenance_indicator": False,
+            "d006_safe": False,
+            "block_reason": "UNSUPPORTED_TGFTP_ICAO",
+            "obs": None,
+        }
+
+    target_cache = cache if cache is not None else _NOAA_TGFTP_CONDITIONAL_CACHE
+    use_global_lock = cache is None
+    if use_global_lock:
+        with _NOAA_TGFTP_CACHE_LOCK:
+            prev_ent = dict(target_cache.get(icao_u) or {})
+    else:
+        prev_ent = dict(target_cache.get(icao_u) or {})
+
+    headers: Dict[str, str] = {
+        "User-Agent": "DominusWeatherEngine/1.0",
+        "Accept": "text/plain",
+    }
+    if prev_ent.get("etag"):
+        headers["If-None-Match"] = str(prev_ent["etag"])
+    if prev_ent.get("last_modified"):
+        headers["If-Modified-Since"] = str(prev_ent["last_modified"])
+
+    url = NOAA_TGFTP_METAR_URL_TEMPLATE.format(icao=icao_u)
+    req = urllib.request.Request(url, headers=headers, method="GET")
+    open_fn = opener if opener is not None else urllib.request.urlopen
+    eff_timeout = max(0.3, min(float(timeout), 3.0))
+
+    try:
+        resp = open_fn(req, timeout=eff_timeout)
+        try:
+            raw_bytes = resp.read(MAX_NOAA_TGFTP_PAYLOAD_BYTES)
+            resp_hdrs = getattr(resp, "headers", None) or {}
+            status_code = int(getattr(resp, "status", None) or getattr(resp, "code", None) or 200)
+        finally:
+            close_fn = getattr(resp, "close", None)
+            if callable(close_fn):
+                close_fn()
+    except urllib.error.HTTPError as http_exc:
+        try:
+            code_i = int(getattr(http_exc, "code", 0) or 0)
+        finally:
+            close_err = getattr(http_exc, "close", None)
+            if callable(close_err):
+                try:
+                    close_err()
+                except Exception:
+                    pass
+        if code_i == 304 and prev_ent.get("parsed_result"):
+            cached_parsed = dict(prev_ent["parsed_result"])
+            prev_obs = cached_parsed.get("obs")
+            if prev_obs is not None and str(tz_name or "UTC") != str(prev_ent.get("tz_name") or "UTC"):
+                cached_parsed = parse_noaa_tgftp_metar_txt(
+                    str(prev_ent.get("raw_text") or ""),
+                    icao_u,
+                    tz_name=tz_name,
+                    ref_utc=datetime.fromtimestamp(eval_ts, tz=timezone.utc),
+                )
+            new_ent_304 = {
+                **prev_ent,
+                "fetched_ts": eval_ts,
+                "tz_name": tz_name,
+                "parsed_result": cached_parsed,
+            }
+            if use_global_lock:
+                with _NOAA_TGFTP_CACHE_LOCK:
+                    target_cache.pop(icao_u, None)
+                    target_cache[icao_u] = new_ent_304
+                    _trim_tgftp_cache_unlocked(target_cache, max_cache_entries)
+            else:
+                target_cache.pop(icao_u, None)
+                target_cache[icao_u] = new_ent_304
+                _trim_tgftp_cache_unlocked(target_cache, max_cache_entries)
+            return {
+                **cached_parsed,
+                "http_status": 304,
+                "not_modified": True,
+                "fallback_required": False,
+                "source": "NOAA_TGFTP_304_CACHE",
+            }
+        return {
+            "ok": False,
+            "icao": icao_u,
+            "http_status": code_i,
+            "not_modified": False,
+            "fallback_required": True,
+            "has_maintenance_indicator": False,
+            "d006_safe": False,
+            "block_reason": f"TGFTP_HTTP_{code_i}",
+            "obs": None,
+        }
+    except Exception as exc:
+        logger.debug(f"NOAA TGFTP push fallback for {icao_u}: {exc}")
+        return {
+            "ok": False,
+            "icao": icao_u,
+            "http_status": 0,
+            "not_modified": False,
+            "fallback_required": True,
+            "has_maintenance_indicator": False,
+            "d006_safe": False,
+            "block_reason": f"TGFTP_NET_ERR:{type(exc).__name__}",
+            "obs": None,
+        }
+
+    raw_text = (raw_bytes or b"").decode("utf-8", errors="ignore")[:2048]
+    etag_val = ""
+    lastmod_val = ""
+    if hasattr(resp_hdrs, "get"):
+        etag_val = str(resp_hdrs.get("ETag") or resp_hdrs.get("etag") or "").strip()
+        lastmod_val = str(resp_hdrs.get("Last-Modified") or resp_hdrs.get("last-modified") or "").strip()
+    parsed = parse_noaa_tgftp_metar_txt(
+        raw_text,
+        icao_u,
+        tz_name=tz_name,
+        ref_utc=datetime.fromtimestamp(eval_ts, tz=timezone.utc),
+    )
+    cache_entry = {
+        "etag": etag_val,
+        "last_modified": lastmod_val,
+        "fetched_ts": eval_ts,
+        "tz_name": tz_name,
+        "raw_text": raw_text,
+        "parsed_result": parsed,
+    }
+    if use_global_lock:
+        with _NOAA_TGFTP_CACHE_LOCK:
+            target_cache.pop(icao_u, None)
+            target_cache[icao_u] = cache_entry
+            _trim_tgftp_cache_unlocked(target_cache, max_cache_entries)
+    else:
+        target_cache.pop(icao_u, None)
+        target_cache[icao_u] = cache_entry
+        _trim_tgftp_cache_unlocked(target_cache, max_cache_entries)
+
+    return {
+        **parsed,
+        "http_status": status_code,
+        "not_modified": False,
+        "fallback_required": not bool(parsed.get("ok")) and not bool(parsed.get("has_maintenance_indicator")),
+        "source": "NOAA_TGFTP_DIRECT",
+    }
+
+
+def evaluate_d006_direct_metar_exceeded_lock(
+    bucket: WeatherBucket,
+    parsed_or_obs: Any,
+    *,
+    metric: str = "HIGH",
+    obs_date: Optional[date] = None,
+    tz_name: str = "UTC",
+    uma_resolution_status: str = "",
+) -> Dict[str, Any]:
+    """
+    Pure-Python `D-006` + `D-001` deterministic exceeded-bracket `NO = $1.00` lock verifier for
+    direct NOAA TGFTP / routine METAR observations:
+      1. Permanently excludes `6707502`/`6707503` and `umaResolutionStatus == "disputed"` (`D-001`).
+      2. Blocks any report carrying FMH-1 trailing `$` maintenance indicator, `SPECI`, `COR`, or anomalous T-group (`D-006`).
+      3. Uses exact tenth-degree `T`-group (`TsnTTTsnTTT`, plus local-day `1snTTT` 6h max / `2snTTT` 6h min)
+         when present, and enforces conservative `±0.55°C` rounding cushion whenever `T`-group is absent.
+    """
+    mid_s = str(getattr(bucket, "market_id", "") or "").strip()
+    uma_st = str(uma_resolution_status or getattr(bucket, "uma_resolution_status", "") or "").strip().lower()
+    if bucket.is_d001_excluded() or mid_s in FROZEN_DISPUTED_WEATHER_MARKET_IDS or uma_st == "disputed":
+        return {"locked_no": False, "d006_safe": False, "reason": "D001_DISPUTED_OR_FROZEN_EXCLUDED"}
+
+    if isinstance(parsed_or_obs, Mapping):
+        if bool(parsed_or_obs.get("has_maintenance_indicator")):
+            return {"locked_no": False, "d006_safe": False, "reason": "D006_FMH1_MAINTENANCE_INDICATOR"}
+        if bool(parsed_or_obs.get("is_speci")):
+            return {"locked_no": False, "d006_safe": False, "reason": "SPECI_EXCLUDED_BY_CONTRACT"}
+        obs = parsed_or_obs.get("obs")
+    else:
+        obs = parsed_or_obs
+
+    if not isinstance(obs, MetarObservation):
+        return {"locked_no": False, "d006_safe": False, "reason": "NO_VALID_METAR_OBSERVATION"}
+    if obs.has_maintenance_indicator:
+        return {"locked_no": False, "d006_safe": False, "reason": "D006_FMH1_MAINTENANCE_INDICATOR"}
+    if obs.is_anomalous:
+        return {"locked_no": False, "d006_safe": False, "reason": "D006_ANOMALOUS_T_GROUP"}
+    if obs.is_corrected:
+        return {"locked_no": False, "d006_safe": False, "reason": "D006_CORRECTED_METAR_HOLD"}
+    if obs_date is not None and obs.local_dt.date() != obs_date:
+        return {"locked_no": False, "d006_safe": False, "reason": "OBS_DATE_MISMATCH"}
+
+    tz = ZoneInfo(tz_name)
+    metric_u = str(metric or "HIGH").strip().upper()
+    ext_c = float(obs.temp_c)
+    has_t = bool(obs.has_t_remark)
+    if obs_date is not None:
+        syn_start_loc = (obs.utc_dt - timedelta(hours=6)).astimezone(tz)
+        if syn_start_loc.date() == obs_date and obs.local_dt.date() == obs_date:
+            if metric_u == "HIGH" and obs.rmk_6h_max_c is not None and float(obs.rmk_6h_max_c) >= ext_c - 1e-9:
+                ext_c = max(ext_c, float(obs.rmk_6h_max_c))
+                has_t = True
+            elif metric_u == "LOW" and obs.rmk_6h_min_c is not None and float(obs.rmk_6h_min_c) <= ext_c + 1e-9:
+                ext_c = min(ext_c, float(obs.rmk_6h_min_c))
+                has_t = True
+
+    cushion_c = 0.0 if has_t else UNVERIFIED_T_GROUP_ROUNDING_CUSHION_C
+    if metric_u == "HIGH":
+        if not math.isfinite(float(bucket.high_bound)):
+            return {
+                "locked_no": False,
+                "d006_safe": True,
+                "has_t_remark": has_t,
+                "rounding_cushion_c": cushion_c,
+                "reason": "OPEN_UPPER_TAIL_CANNOT_BE_EXCEEDED",
+            }
+        guaranteed_min_int = celsius_to_market_int(ext_c - cushion_c, bucket.unit)
+        locked_no = float(guaranteed_min_int) > float(bucket.high_bound)
+        return {
+            "locked_no": locked_no,
+            "d006_safe": True,
+            "has_t_remark": has_t,
+            "rounding_cushion_c": cushion_c,
+            "effective_extreme_c": round(ext_c, 2),
+            "guaranteed_bound_int": guaranteed_min_int,
+            "reason": "D006_STRICT_EXCEEDED_UPPER_BOUND" if locked_no else "WITHIN_OR_BELOW_BRACKET_BOUND",
+        }
+
+    if not math.isfinite(float(bucket.low_bound)):
+        return {
+            "locked_no": False,
+            "d006_safe": True,
+            "has_t_remark": has_t,
+            "rounding_cushion_c": cushion_c,
+            "reason": "OPEN_LOWER_TAIL_CANNOT_BE_UNDERCUT",
+        }
+    guaranteed_max_int = celsius_to_market_int(ext_c + cushion_c, bucket.unit)
+    locked_no = float(guaranteed_max_int) < float(bucket.low_bound)
+    return {
+        "locked_no": locked_no,
+        "d006_safe": True,
+        "has_t_remark": has_t,
+        "rounding_cushion_c": cushion_c,
+        "effective_extreme_c": round(ext_c, 2),
+        "guaranteed_bound_int": guaranteed_max_int,
+        "reason": "D006_STRICT_BELOW_LOWER_BOUND" if locked_no else "WITHIN_OR_ABOVE_BRACKET_BOUND",
+    }
 
 
 def parse_taf_temperature_extremes(

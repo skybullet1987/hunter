@@ -342,6 +342,13 @@ HARVESTER_TEST_MODULES: List[Tuple[str, str]] = [
     ("tests/test_wave0_and_b4_shadow_unquarantine.py", "Unit Tests: Wave 0 & B4 Shadow Unquarantine"),
     ("tests/test_tier5_adversarial_hardening.py", "Unit Tests: Tier 5 Adversarial Hardening"),
     ("tests/test_pcl170_maintenance_halt_monitor_and_audit_parity.py", "Unit Tests: PCL-170 Maintenance Halt Monitor & Audit Parity"),
+    ("tests/test_pcl174_harvester_r0_leaks_and_idle_parking.py", "Unit Tests: PCL-174 Harvester R0 Leaks, Intra-Event Preemption & Idle-Cash Parking"),
+    ("tests/test_pcl174_bucket2_complement_merge_exit.py", "Unit Tests: PCL-174 Race-Free Bucket-2 Complement Buy & Relayer Merge Exit"),
+    ("tests/test_pcl174_negrisk_3leg_and_direct_metar_oracles.py", "Unit Tests: PCL-174 2/3-Leg Pure-Cash NR2 & Direct NOAA TGFTP METAR Oracles"),
+    ("tests/test_pcl174_arena_s4a_r0_push_and_rewards.py", "Unit Tests: PCL-174 S4A Disputed C1 Merge, R0_28..30 Direct Push & R0_44 Reward Shield"),
+    ("tests/test_pcl175_bucket2_delta_offset_priority.py", "Unit Tests: PCL-175 Bucket-2 Net-Delta Offset Candidate Priority"),
+    ("tests/test_pcl176_sp2_endgame_ceiling_and_queue_hold.py", "Unit Tests: PCL-176 SP2 Zero-Breach Foul-Boosted NBA Q4 Ceiling & 2-Tick FIFO Queue-Hold"),
+    ("tests/test_pcl177_r0_idle_parking_emitter_and_0999_short_uma.py", "Unit Tests: PCL-177 R0 Idle-Cash Parking Emitter Plumbing & <=60m $0.999 Short-UMA Preemptable Parking"),
 ]
 
 _FUTURE_RE = re.compile(r"^(from\s+__future__\s+import\s+[^\n]+)$", flags=re.MULTILINE)

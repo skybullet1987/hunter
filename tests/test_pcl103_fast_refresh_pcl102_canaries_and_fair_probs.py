@@ -629,7 +629,10 @@ class TestPCL103FastRefreshPCL102CanariesAndFairProbs(unittest.TestCase):
             td_p = Path(td)
             arena = bsa.BarbellShadowArena(
                 out_dir=td_p,
-                paused_tracks=bsa.PAUSED_LIVE_SHADOW_TRACKS - {"T7A_ESPORTS_LIVE_MAP1_AND_SERIES_TRIANGLE_RV"},
+                paused_tracks=bsa.PAUSED_LIVE_SHADOW_TRACKS - {
+                    "T7A_ESPORTS_LIVE_MAP1_AND_SERIES_TRIANGLE_RV",
+                    "T5J_ZERO_FEE_UPSPIKE_FADE_AND_POLARITY",
+                },
                 paused_subengines=bsa.PAUSED_LIVE_SHADOW_SUBENGINES,
             )
             ev_live, books = _make_live_t7a_event("ev_noedge")

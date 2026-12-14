@@ -153,6 +153,8 @@ TRACK_IDS: Tuple[str, ...] = (
     "T13A_DELTA_NEUTRAL_RANGE_VS_STRIKE_GAMMA_PAIR",
     # PCL-161 Wave-13 Colab-Discovered Isolated NHL 0%-Fee Sharp Maker (1 Barbell shadow-only track)
     "T15C_ISOLATED_NHL_SHARP_MAKER",
+    # PCL-171 Wave-14 Uncorrelated Kalshi /events Macro & Politics 0%-Fee Sharp Maker (1 shadow-only track)
+    "T16A_KALSHI_MACRO_POLITICS_SHARP_MAKER",
     # PCL-077 Wave-6 Pure-R0 Riskless Arbitrage Shadow Tournament Expansion (32 tracks)
     "R0_01_CRYPTO_STRICT_STRIKE_LADDER_DOMINANCE",
     "R0_02_EQUITY_COMMODITY_STRIKE_LADDER_DOMINANCE",
@@ -1047,7 +1049,98 @@ def upk_fractional_kelly_notional(
 # Strategy 1 (Tier 1): S4A Disputed-Book Complete-Set Merge (Pure R0)
 # ---------------------------------------------------------------------------
 
-def evaluate_s4a_disputed_merge(
+def _s4a_available_l2_net_shares(
+    book: L2BookSnapshot,
+    *,
+    fee_rate: float,
+    fee_exponent: float = 1.0,
+    max_price: float = 0.985,
+    latency_drift_cents: float = 0.15,
+) -> float:
+    """Computes total net shares available on `book.asks` up to `max_price` net of V2 share-haircut fees."""
+    if book is None or not book.asks or not book.bids or float(book.best_bid) >= float(book.best_ask):
+        return 0.0
+    tot_net = 0.0
+    for px_raw, sz_raw in book.asks:
+        px = float(px_raw)
+        sz = float(sz_raw)
+        if px > max_price + 1e-9 or sz <= 0.0:
+            continue
+        px_d = min(0.999, px + max(0.0, latency_drift_cents) / 100.0)
+        eff_raw, _ = compute_buy_effective_price(px, fee_rate=fee_rate, fee_exponent=fee_exponent)
+        eff_px, _ = compute_buy_effective_price(px_d, fee_rate=fee_rate, fee_exponent=fee_exponent)
+        net_per_gross = min(px / max(1e-6, eff_raw), px_d / max(1e-6, eff_px))
+        tot_net += sz * net_per_gross
+    return round(tot_net, 4)
+
+
+def _s4a_sweep_exact_net_shares(
+    book: L2BookSnapshot,
+    target_net_shares: float,
+    *,
+    fee_rate: float,
+    fee_exponent: float = 1.0,
+    max_price: float = 0.985,
+    min_leg_notional_usd: float = 1.02,
+    latency_drift_cents: float = 0.15,
+) -> Optional[Dict[str, float]]:
+    """Sweeps live L2 asks for exact `target_net_shares` (`>= 5.0` sh, `>= $1.02` notional) with 1.0x & 1.5x stress."""
+    if book is None or not book.asks or not book.bids or float(book.best_bid) >= float(book.best_ask):
+        return None
+    q_want = round(float(target_net_shares), 4)
+    if q_want < MIN_ORDER_SHARES - 1e-9:
+        return None
+    rem_net = q_want
+    gross_sh = 0.0
+    raw_vwap_num = 0.0
+    spent = 0.0
+    spent_15x = 0.0
+    spread = max(0.0, float(book.best_ask) - float(book.best_bid))
+    for px_raw, sz_raw in book.asks:
+        px = float(px_raw)
+        sz = float(sz_raw)
+        if px > max_price + 1e-9:
+            break
+        if sz <= 1e-9:
+            continue
+        px_d = min(0.999, px + max(0.0, latency_drift_cents) / 100.0)
+        eff_raw_lvl, _ = compute_buy_effective_price(px, fee_rate=fee_rate, fee_exponent=fee_exponent)
+        eff_lvl, _ = compute_buy_effective_price(px_d, fee_rate=fee_rate, fee_exponent=fee_exponent)
+        px_15x = min(0.9995, px + 1.5 * (max(0.0, latency_drift_cents) / 100.0) + 0.25 * spread)
+        eff_15x_lvl, _ = compute_buy_effective_price(
+            px_15x, fee_rate=fee_rate, fee_exponent=fee_exponent, cost_stress_mult=1.5
+        )
+        net_per_gross = min(px / max(1e-6, eff_raw_lvl), px_d / max(1e-6, eff_lvl))
+        avail_net = sz * net_per_gross
+        take_net = min(rem_net, avail_net)
+        take_gross = take_net / max(1e-6, net_per_gross)
+        gross_sh += take_gross
+        raw_vwap_num += take_gross * px
+        spent += take_gross * px_d
+        spent_15x += take_net * eff_15x_lvl
+        rem_net -= take_net
+        if rem_net <= 1e-6:
+            break
+    gross_sh_lot = math.ceil((gross_sh - 1e-9) * 100.0) / 100.0
+    if rem_net > 1e-4 or gross_sh_lot < MIN_ORDER_SHARES - 1e-9:
+        return None
+    lot_scale = gross_sh_lot / max(1e-6, gross_sh)
+    spent_adj = spent * lot_scale
+    spent_15x_adj = spent_15x * lot_scale
+    raw_notional_adj = raw_vwap_num * lot_scale
+    req_notional = max(1.02, float(min_leg_notional_usd))
+    if raw_notional_adj < req_notional - 1e-9 or spent_adj < req_notional - 1e-9:
+        return None
+    return {
+        "net_shares": q_want,
+        "gross_shares": round(gross_sh_lot, 4),
+        "spent_usd": round(spent_adj, 5),
+        "eff_px": round(spent_adj / q_want, 5),
+        "eff_px_15x": round(spent_15x_adj / q_want, 5),
+    }
+
+
+def evaluate_s4a_disputed_complete_set_merge(
     *,
     market_id: str,
     question: str,
@@ -1056,76 +1149,159 @@ def evaluate_s4a_disputed_merge(
     no_book: L2BookSnapshot,
     fees_enabled: Optional[bool],
     fee_type: Optional[str],
+    condition_id: str = "",
+    neg_risk: Any = False,
     category: str = "",
     nav_usd: float = DEFAULT_VIRTUAL_NAV_USD,
     max_taker_combined_cost: float = 0.985,
+    min_depth_mult: float = 2.0,
+    min_leg_notional_usd: float = 1.02,
+    execution_mode: str = "TAKER_INSTANT_MERGE",
     max_passive_combined_bid: float = 0.960,
+    yes_condition_id: Optional[str] = None,
+    no_condition_id: Optional[str] = None,
 ) -> Optional[Dict[str, Any]]:
     """
-    Pure-R0 Disputed-Book Complete-Set Merge (`$0` DVM outcome risk):
-    While `umaResolutionStatus == "disputed"`, `CTF.mergePositions` still burns
-    `1 YES + 1 NO -> $1.00 pUSD` instantaneously regardless of eventual UMA vote.
+    PCL-174 Hardened Pure-R0 Disputed-Book Same-Condition Binary CTF Instant-Merge (`$0.00` DVM outcome risk):
+      - Strictly `neg_risk is False` (standard binary CTF `mergePositions` ONLY; NegRisk rejected).
+      - Strictly non-empty `condition_id` with same-condition `YES` & `NO` token pair.
+      - Permanent `D-001` `FROZEN_KMIA_MARKET_IDS` (`6707502`, `6707503` & `KMIA`/Miami weather) exclusion.
+      - `uma_status == "disputed"` and **`TAKER_INSTANT_MERGE` mode ONLY** (`0.0` single-leg maker risk).
+      - Enforces `c_net <= 0.985`, `1.5x` stressed cost `< 0.9985`, `>= 2.0x` L2 ask depth on BOTH
+        `YES` and `NO`, `>= 5.0` equal net shares, and per-leg notional `>= $1.02`.
     """
-    if str(market_id) in FROZEN_KMIA_MARKET_IDS:
+    del max_passive_combined_bid  # Resting maker / passive catch modes permanently disabled on disputed books (D-001)
+    if neg_risk is not False:
+        return None
+    if str(execution_mode or "TAKER_INSTANT_MERGE").strip().upper() != "TAKER_INSTANT_MERGE":
+        return None
+    mid_s = str(market_id or "").strip()
+    if not mid_s or mid_s in FROZEN_KMIA_MARKET_IDS:
+        return None
+    cid = str(condition_id or "").strip()
+    if not cid:
+        return None
+    if yes_condition_id is not None and str(yes_condition_id).strip() != cid:
+        return None
+    if no_condition_id is not None and str(no_condition_id).strip() != cid:
         return None
     if str(uma_status or "").strip().lower() != "disputed":
         return None
-    if not yes_book.asks or not no_book.asks or not yes_book.bids or not no_book.bids:
+    ql = str(question or "").lower()
+    if "kmia" in ql or ("miami" in ql and ("temperature" in ql or "temp" in ql or "weather" in ql)):
+        return None
+    if (
+        yes_book is None
+        or no_book is None
+        or not yes_book.asks
+        or not no_book.asks
+        or not yes_book.bids
+        or not no_book.bids
+    ):
+        return None
+    y_tok = str(yes_book.token_id or "").strip()
+    n_tok = str(no_book.token_id or "").strip()
+    if not y_tok or not n_tok or y_tok == n_tok:
+        return None
+    if float(yes_book.best_bid) >= float(yes_book.best_ask) or float(no_book.best_bid) >= float(no_book.best_ask):
         return None
 
+    ft_raw = str(fee_type or "").strip().lower()
+    eff_fee_type = fee_type if (fees_enabled is False or ft_raw != "none") else ""
     rate, exp, _, ft = resolve_canonical_fee_params(
-        fees_enabled=fees_enabled, fee_type=fee_type, category=category
+        fees_enabled=fees_enabled, fee_type=eff_fee_type, category=category
     )
-    eff_y, _ = compute_buy_effective_price(yes_book.best_ask, fee_rate=rate, fee_exponent=exp)
-    eff_n, _ = compute_buy_effective_price(no_book.best_ask, fee_rate=rate, fee_exponent=exp)
-    eff_y_15x, _ = compute_buy_effective_price(
-        min(0.999, yes_book.best_ask + 0.002), fee_rate=rate, fee_exponent=exp, cost_stress_mult=1.5
-    )
-    eff_n_15x, _ = compute_buy_effective_price(
-        min(0.999, no_book.best_ask + 0.002), fee_rate=rate, fee_exponent=exp, cost_stress_mult=1.5
-    )
-    comb_taker = eff_y + eff_n
-    comb_taker_15x = eff_y_15x + eff_n_15x
-    max_sh = min(yes_book.best_ask_size, no_book.best_ask_size)
+    c_cap = min(0.985, float(max_taker_combined_cost))
+    req_depth_mult = max(2.0, float(min_depth_mult))
+    req_leg_notional = max(1.02, float(min_leg_notional_usd))
 
-    if comb_taker <= max_taker_combined_cost and max_sh >= MIN_ORDER_SHARES:
-        clip_usd = min(nav_usd * 0.15, max_sh * comb_taker)
-        shares = clip_usd / comb_taker
-        if shares >= MIN_ORDER_SHARES:
-            edge_ps = 1.0 - comb_taker
-            edge_ps_15x = 1.0 - comb_taker_15x
-            return {
-                "track": "S4A_DISPUTED_COMPLETE_SET_MERGE",
-                "mode": "TAKER_INSTANT_MERGE",
-                "market_id": str(market_id),
-                "cluster_id": f"S4A:{market_id}",
-                "question": question[:100],
-                "fee_type": ft,
-                "shares": round(shares, 4),
-                "combined_cost": round(comb_taker, 5),
-                "combined_cost_15x": round(comb_taker_15x, 5),
-                "notional_usd": round(clip_usd, 4),
-                "realized_pnl_usd": round(shares * edge_ps, 4),
-                "realized_pnl_15x_usd": round(shares * edge_ps_15x, 4),
-                "edge_bps": round(edge_ps * 10000.0, 1),
-            }
+    ba_y = float(yes_book.best_ask)
+    ba_n = float(no_book.best_ask)
+    if ba_y <= 0.0 or ba_n <= 0.0 or (ba_y + ba_n) > c_cap + 0.002:
+        return None
 
-    # Passive complete-set catch-bid diagnostic (both legs must rest below $0.96 combined)
-    comb_bid = yes_book.best_bid + no_book.best_bid
-    if 0.20 < comb_bid <= max_passive_combined_bid and min(yes_book.best_bid_size, no_book.best_bid_size) >= MIN_ORDER_SHARES:
-        return {
-            "track": "S4A_DISPUTED_COMPLETE_SET_MERGE",
-            "mode": "PASSIVE_CATCH_OBSERVED",
-            "market_id": str(market_id),
-            "cluster_id": f"S4A_PASSIVE:{market_id}",
-            "question": question[:100],
-            "fee_type": ft,
-            "combined_bid": round(comb_bid, 5),
-            "yes_bid": round(yes_book.best_bid, 4),
-            "no_bid": round(no_book.best_bid, 4),
-            "potential_edge_bps": round((1.0 - comb_bid) * 10000.0, 1),
-        }
-    return None
+    y_max_px = min(0.985, ba_y + 0.02)
+    n_max_px = min(0.985, ba_n + 0.02)
+    avail_y = _s4a_available_l2_net_shares(yes_book, fee_rate=rate, fee_exponent=exp, max_price=y_max_px)
+    avail_n = _s4a_available_l2_net_shares(no_book, fee_rate=rate, fee_exponent=exp, max_price=n_max_px)
+
+    q_min = max(
+        MIN_ORDER_SHARES,
+        math.ceil((req_leg_notional / max(0.001, min(ba_y, ba_n))) * 100.0) / 100.0,
+    )
+    q_cap_depth = math.floor((min(avail_y, avail_n) / req_depth_mult) * 100.0) / 100.0
+    budget = max(0.0, float(nav_usd) * 0.15)
+    if budget < 2.0 * req_leg_notional:
+        return None
+    q_cap_budget = math.floor((budget / max(0.10, ba_y + ba_n)) * 100.0) / 100.0
+    q_try = round(min(q_cap_depth, q_cap_budget), 2)
+    if q_try < q_min - 1e-9:
+        return None
+
+    sw_y = _s4a_sweep_exact_net_shares(
+        yes_book, q_try, fee_rate=rate, fee_exponent=exp, max_price=y_max_px, min_leg_notional_usd=req_leg_notional
+    )
+    sw_n = _s4a_sweep_exact_net_shares(
+        no_book, q_try, fee_rate=rate, fee_exponent=exp, max_price=n_max_px, min_leg_notional_usd=req_leg_notional
+    )
+    if sw_y is not None and sw_n is not None and (sw_y["spent_usd"] + sw_n["spent_usd"]) > budget + 1e-6:
+        tot_raw = sw_y["spent_usd"] + sw_n["spent_usd"]
+        q_try = math.floor((q_try * (budget / tot_raw) * 0.998) * 100.0) / 100.0
+        if q_try < q_min - 1e-9:
+            return None
+        sw_y = _s4a_sweep_exact_net_shares(
+            yes_book, q_try, fee_rate=rate, fee_exponent=exp, max_price=y_max_px, min_leg_notional_usd=req_leg_notional
+        )
+        sw_n = _s4a_sweep_exact_net_shares(
+            no_book, q_try, fee_rate=rate, fee_exponent=exp, max_price=n_max_px, min_leg_notional_usd=req_leg_notional
+        )
+    if sw_y is None or sw_n is None:
+        return None
+
+    if avail_y < req_depth_mult * q_try - 1e-6 or avail_n < req_depth_mult * q_try - 1e-6:
+        return None
+    if sw_y["spent_usd"] < req_leg_notional - 1e-9 or sw_n["spent_usd"] < req_leg_notional - 1e-9:
+        return None
+
+    comb_taker = sw_y["eff_px"] + sw_n["eff_px"]
+    comb_taker_15x = sw_y["eff_px_15x"] + sw_n["eff_px_15x"]
+    tot_spent = round(sw_y["spent_usd"] + sw_n["spent_usd"], 4)
+    if comb_taker > c_cap + 1e-9 or comb_taker_15x >= 0.9985 or tot_spent > budget + 1e-6:
+        return None
+
+    edge_ps = 1.0 - comb_taker
+    edge_ps_15x = 1.0 - comb_taker_15x
+    return {
+        "track": "S4A_DISPUTED_COMPLETE_SET_MERGE",
+        "mode": "TAKER_INSTANT_MERGE",
+        "execution_mode": "TAKER_INSTANT_MERGE",
+        "market_id": mid_s,
+        "condition_id": cid,
+        "neg_risk": False,
+        "uma_status": "disputed",
+        "yes_token_id": y_tok,
+        "no_token_id": n_tok,
+        "cluster_id": f"S4A:{mid_s}",
+        "question": str(question or "")[:100],
+        "fee_type": ft,
+        "shares": round(q_try, 4),
+        "yes_gross_shares": sw_y["gross_shares"],
+        "no_gross_shares": sw_n["gross_shares"],
+        "yes_spent_usd": round(sw_y["spent_usd"], 4),
+        "no_spent_usd": round(sw_n["spent_usd"], 4),
+        "yes_depth_mult": round(avail_y / q_try, 3),
+        "no_depth_mult": round(avail_n / q_try, 3),
+        "combined_cost": round(comb_taker, 5),
+        "combined_cost_15x": round(comb_taker_15x, 5),
+        "notional_usd": tot_spent,
+        "realized_pnl_usd": round(q_try * edge_ps, 4),
+        "realized_pnl_15x_usd": round(q_try * edge_ps_15x, 4),
+        "edge_bps": round(edge_ps * 10000.0, 1),
+        "edge_15x_bps": round(edge_ps_15x * 10000.0, 1),
+    }
+
+
+evaluate_s4a_disputed_merge = evaluate_s4a_disputed_complete_set_merge
 
 
 # ---------------------------------------------------------------------------
@@ -1851,19 +2027,30 @@ def negbin_bucket_prob(
 
 
 def parse_count_bucket_bounds(question: str) -> Optional[Tuple[int, Optional[int]]]:
-    """Parses Elon tweet count brackets like '200-219', 'less than 100', '400+', '400 or more'."""
-    q = question.lower().replace(",", "")
-    m_rng = re.search(r"(\d{1,4})\s*(?:-|to)\s*(\d{1,4})", q)
+    """Parses Elon/social post-count brackets like '200-219', 'between 200 and 219', 'less than 100', '99 or fewer', '400+', '>= 400'."""
+    q = str(question or "").lower().replace(",", "")
+    m_bt = re.search(r"\bbetween\s+(\d{1,4})\s+and\s+(\d{1,4})\b", q)
+    if m_bt:
+        a, b = int(m_bt.group(1)), int(m_bt.group(2))
+        if a <= b:
+            return a, b
+    m_rng = re.search(r"(\d{1,4})\s*(?:[-–—]|to)\s*(\d{1,4})", q)
     if m_rng:
         a, b = int(m_rng.group(1)), int(m_rng.group(2))
         if a <= b:
             return a, b
-    m_lt = re.search(r"(?:less than|under|fewer than|<)\s*(\d{1,4})", q)
+    m_le = re.search(r"(?:(?:<=|≤|at\s+most)\s*(\d{1,4})\b|\b(\d{1,4})\s+or\s+(?:fewer|less|below|under)\b)", q)
+    if m_le:
+        return 0, max(0, int(m_le.group(1) or m_le.group(2)))
+    m_lt = re.search(r"(?:less\s+than|under|fewer\s+than|<(?!\s*=))\s*(\d{1,4})\b", q)
     if m_lt:
         return 0, max(0, int(m_lt.group(1)) - 1)
-    m_ge = re.search(r"(\d{1,4})\s*(?:\+|or more|and above)", q)
+    m_gt = re.search(r"(?:more\s+than|over|>(?!\s*=))\s*(\d{1,4})\b", q)
+    if m_gt:
+        return int(m_gt.group(1)) + 1, None
+    m_ge = re.search(r"(?:(?:>=|≥|at\s+least)\s*(\d{1,4})\b|(\d{1,4})\s*(?:\+|or\s+more|or\s+higher|or\s+above|and\s+above))", q)
     if m_ge:
-        return int(m_ge.group(1)), None
+        return int(m_ge.group(1) or m_ge.group(2)), None
     return None
 
 
@@ -6420,6 +6607,158 @@ def evaluate_t5g_barrier_vs_expiry_reflection_rv(
             "tte_expiry_d": round(tte_exp_d, 4),
             "p_exp_pm": round(p_exp_pm, 4),
             "p_refl_pm": round(p_refl_pm, 4),
+            "question": str(barrier_question)[:100],
+            "side": side_u,
+            "p_model": round(p_side, 5),
+            "fee_type": "zero_fee_maker",
+            "limit_px": lim_px,
+            "entry_px": lim_px,
+            "entry_px_15x": eff_15x_m,
+            "shares": sh_m,
+            "notional_usd": round(sh_m * lim_px, 4),
+            "edge_bps": round(net_e * 10000.0, 1),
+            "edge_15x_bps": round((p_side - eff_15x_m) * 10000.0, 1),
+            "quote_ttl_sec": 300.0,
+            "cancel_on_mid_drop": 0.025,
+            "obi": round(bk.top_k_obi(), 3),
+        }
+        if best is None or cand_m["edge_bps"] > best["edge_bps"]:
+            best = cand_m
+    return best
+
+
+def evaluate_t5g_deribit_1m_wick_post_rollover_maker(
+    *,
+    asset: str,
+    date_tag: str,
+    event_id: str,
+    barrier_market_id: str,
+    barrier_question: str,
+    spot: float,
+    strike: float,
+    direction: str,
+    iv_annual: float,
+    tte_days: float,
+    barrier_yes_book: L2BookSnapshot,
+    barrier_no_book: L2BookSnapshot,
+    volume_usd: float,
+    is_weekend_utc: bool = False,
+    nav_usd: float = DEFAULT_VIRTUAL_NAV_USD,
+    factor_headroom_usd: Optional[float] = None,
+    min_edge: float = 0.040,
+    max_edge_sanity: float = 0.22,
+    tte_barrier_sec: Optional[float] = None,
+    min_tte_days: float = 0.20,
+    max_tte_days: float = 0.75,
+) -> Optional[Dict[str, Any]]:
+    """
+    PCL-164 Post-Rollover (`15:05-05:00 UTC`) `T5G` Fallback:
+    When same-day `17:00 UTC` expiry digitals have dropped `< 0.08d` or expired (`exp_rows` empty),
+    evaluates remaining same-day weekly/daily touch barriers (`0.20 <= tte_bar_d <= 0.75`, e.g.
+    `"December 7-13"` ending `05:00 UTC` next day) strictly via `0%`-fee `POST_ONLY_MAKER` using
+    `PCL-155`'s empirically calibrated `1m` Binance wick-touch model + widened conservative Deribit
+    IV uncertainty band (`[iv_eff * 0.90, iv_eff * 1.12]`) and stricter `>= +400 bps` net maker edge.
+    """
+    mid_s = str(barrier_market_id or "")
+    if not mid_s or mid_s in FROZEN_KMIA_MARKET_IDS or float(volume_usd) < 2500.0:
+        return None
+    tte_bar_d = (
+        float(tte_barrier_sec) / 86400.0
+        if (tte_barrier_sec is not None and float(tte_barrier_sec) > 0.0)
+        else float(tte_days)
+    )
+    if spot <= 0.0 or strike <= 0.0 or iv_annual <= 0.05:
+        return None
+    if not (float(min_tte_days) <= tte_bar_d <= float(max_tte_days)):
+        return None
+    if direction == "UP" and spot >= strike * 0.992:
+        return None
+    if direction == "DOWN" and spot <= strike * 1.008:
+        return None
+    if not barrier_yes_book.bids or not barrier_yes_book.asks or not barrier_no_book.bids or not barrier_no_book.asks:
+        return None
+    if barrier_yes_book.spread > 0.05 or barrier_no_book.spread > 0.05:
+        return None
+    if not (0.18 <= barrier_yes_book.midpoint <= 0.82):
+        return None
+
+    iv_eff = float(iv_annual) * (0.88 if is_weekend_utc else 1.0)
+    p_hit_lo = lognormal_barrier_hit_prob(
+        spot=spot, strike=strike, iv_annual=iv_eff * 0.90, tte_days=tte_bar_d,
+        direction=direction, is_expiry_digital=False, vol_safety_mult=1.0,
+    )
+    p_hit_mid = lognormal_barrier_hit_prob(
+        spot=spot, strike=strike, iv_annual=iv_eff, tte_days=tte_bar_d,
+        direction=direction, is_expiry_digital=False, vol_safety_mult=1.0,
+    )
+    p_hit_hi = lognormal_barrier_hit_prob(
+        spot=spot, strike=strike, iv_annual=iv_eff * 1.12, tte_days=tte_bar_d,
+        direction=direction, is_expiry_digital=False, vol_safety_mult=1.0,
+    )
+
+    _sig_rt_mid = max(1e-6, iv_eff * math.sqrt(max(1e-5, tte_bar_d / 365.0)))
+    _z_mid = abs(math.log(float(strike) / float(spot))) / _sig_rt_mid
+    _m_emp_1m = empirical_binance_1m_wick_multiplier(_z_mid, direction)
+    _w_tte_1m = 1.0 if tte_bar_d <= 2.0 else math.sqrt(2.0 / tte_bar_d)
+    _m_eff_1m = 1.0 + _w_tte_1m * (_m_emp_1m - 1.0)
+    if _m_eff_1m >= 1.0:
+        _p_emp_mid = min(0.999, p_hit_mid * _m_eff_1m)
+        p_hit_hi = max(p_hit_hi, _p_emp_mid)
+        p_hit_mid_adj = _p_emp_mid
+    else:
+        _damp_scale = 1.0 - 0.30 * (1.0 - _m_eff_1m)
+        p_hit_lo = p_hit_lo * _damp_scale
+        p_hit_mid_adj = p_hit_mid * _damp_scale
+
+    p_yes_cons = max(0.001, min(0.999, p_hit_lo))
+    p_no_cons = max(0.001, min(0.999, 1.0 - p_hit_hi))
+    maker_min_edge = max(0.040, float(min_edge))
+    best: Optional[Dict[str, Any]] = None
+    for side_u, p_side, bk in (("YES", p_yes_cons, barrier_yes_book), ("NO", p_no_cons, barrier_no_book)):
+        if not bk.bids or not bk.asks or bk.spread > 0.05 or not (0.12 <= bk.best_bid <= 0.88):
+            continue
+        tk = canonical_tick_size(bk.best_bid)
+        cand_px = bk.best_bid + tk if (bk.best_ask - bk.best_bid) >= (2.0 * tk - 1e-9) else bk.best_bid
+        lim_px, _ = snap_price_to_tick(
+            min(0.88, bk.best_ask - tk, p_side - maker_min_edge, cand_px),
+            "BUY",
+            tk,
+        )
+        if lim_px < 0.12 or lim_px < bk.best_bid - 1e-9 or lim_px >= bk.best_ask - 1e-9:
+            continue
+        net_e = p_side - lim_px
+        if net_e < maker_min_edge or net_e > float(max_edge_sanity):
+            continue
+        notional_m = upk_fractional_kelly_notional(
+            p_model=p_side,
+            eff_price=lim_px,
+            nav_usd=nav_usd,
+            kelly_fraction=0.25,
+            prob_uncertainty_se=0.030,
+            max_single_clip_pct=0.035,
+            factor_headroom_usd=factor_headroom_usd,
+        )
+        sh_m = round(notional_m / lim_px, 4)
+        if sh_m < MIN_ORDER_SHARES:
+            continue
+        eff_15x_m = round(min(0.92, lim_px + 0.005), 5)
+        cand_m = {
+            "track": "T5G_BARRIER_VS_EXPIRY_REFLECTION_RV",
+            "sub_engine": "BARRIER_DERIBIT_1M_WICK_POST_ROLLOVER_MAKER",
+            "execution_mode": "POST_ONLY_MAKER",
+            "market_id": mid_s,
+            "event_id": str(event_id),
+            "cluster_id": f"REFL:{asset.upper()}:{date_tag}",
+            "factor_key": f"REFL:{asset.upper()}:{date_tag}",
+            "asset": asset.upper(),
+            "strike": round(float(strike), 4),
+            "direction": str(direction),
+            "wick_1m_mult": round(_m_emp_1m, 4),
+            "refl_ratio": 0.0,
+            "tte_barrier_d": round(tte_bar_d, 4),
+            "tte_expiry_d": 0.0,
+            "p_exp_pm": 0.0,
+            "p_refl_pm": round(p_hit_mid_adj, 5),
             "question": str(barrier_question)[:100],
             "side": side_u,
             "p_model": round(p_side, 5),
@@ -11101,6 +11440,7 @@ TRACK_ORACLE_FAMILY: Mapping[str, str] = {
     "T8C_KALSHI_EU_SOCCER_EXTENDED_AND_3WAY_ORACLE": "KALSHI_BOOK",
     "T9E_KALSHI_MOVIES_TECH_NDX_ORACLE": "KALSHI_BOOK",
     "T10C_KALSHI_LONGTAIL_LOWFEE_ORACLE": "KALSHI_BOOK",
+    "T16A_KALSHI_MACRO_POLITICS_SHARP_MAKER": "KALSHI_BOOK",
     # Institutional crypto options smiles
     "T2C_DERIBIT_IV_AND_MACRO_LADDERS": "DERIBIT_SMILE",
     "T4C_MIDRANGE_DERIBIT_IV_SKEW": "DERIBIT_SMILE",
@@ -13015,3 +13355,220 @@ def evaluate_t13a_delta_neutral_range_vs_strike_gamma_pairs(
         if best_pair is not None:
             out.append(best_pair[1])
     return out
+
+
+# ---------------------------------------------------------------------------
+# PCL-171 Wave-14: Uncorrelated Kalshi `/events` Macro & Politics 0%-Fee Maker
+# ---------------------------------------------------------------------------
+
+def derive_kalshi_cpi_pmf_bounds(
+    *,
+    bucket_kind: str,  # "LOWER_TAIL" (<= k) | "EXACT" (== k) | "UPPER_TAIL" (>= k)
+    strike_pct: float,
+    ladder_quotes: Mapping[float, Tuple[float, float]],
+    grid_step_pct: float = 0.1,
+    max_quote_spread: float = 0.055,
+) -> Optional[Tuple[float, float, str]]:
+    """
+    PCL-171 (`T16A`): Exact probability-theory conversion from Kalshi's `0.1%`-step
+    cumulative survival ladder `S(k) = P(X > k)` (`[yes_bid, yes_ask]`) to Polymarket's
+    discrete `0.1%`-rounded BLS CPI bucket (`<= k`, `== k`, or `>= k`).
+
+    Interval arithmetic propagates Kalshi bid-ask uncertainty conservatively so wide
+    quotes never fabricate edge:
+      - `LOWER_TAIL` (`X <= k`): `[1 - S_hi(k), 1 - S_lo(k)]`
+      - `EXACT` (`X == k`): `[S_lo(k - step) - S_hi(k), S_hi(k - step) - S_lo(k)]`
+      - `UPPER_TAIL` (`X >= k`): `[S_lo(k - step), S_hi(k - step)]`
+      - `UPPER_DOM_BOUND`: When `X == k` or `X >= k` lies strictly above Kalshi's
+        highest listed strike `k_max` (`k >= k_max + 0.9 * step`), mathematically
+        `P(bucket) <= P(X > k_max) <= S_hi(k_max)` -> returns `[0.001, S_hi(k_max)]`
+        so overpriced upper tails can still be faded safely on the `NO` side.
+    """
+    bk_u = str(bucket_kind or "").strip().upper()
+    if bk_u not in ("LOWER_TAIL", "EXACT", "UPPER_TAIL") or not ladder_quotes:
+        return None
+    step = max(0.01, float(grid_step_pct))
+    k = round(float(strike_pct), 4)
+    k_prev = round(k - step, 4)
+
+    def _find_q(target: float) -> Optional[Tuple[float, float]]:
+        best: Optional[Tuple[float, float, float]] = None
+        for ks, (yb, ya) in ladder_quotes.items():
+            diff = abs(float(ks) - float(target))
+            if diff <= 0.006:
+                b, a = sf(yb, -1.0), sf(ya, -1.0)
+                if 0.005 <= b < a <= 0.995 and (a - b) <= float(max_quote_spread) + 1e-9:
+                    if best is None or diff < best[0]:
+                        best = (diff, b, a)
+        return (best[1], best[2]) if best is not None else None
+
+    if bk_u == "LOWER_TAIL":
+        q_k = _find_q(k)
+        if q_k is None:
+            return None
+        lo = max(0.002, min(0.995, 1.0 - q_k[1]))
+        hi = max(lo, min(0.998, 1.0 - q_k[0]))
+        return (round(lo, 5), round(hi, 5), "CPI_CDF_LOWER_TAIL")
+
+    if bk_u == "UPPER_TAIL":
+        q_prev = _find_q(k_prev)
+        if q_prev is not None:
+            lo = max(0.002, min(0.995, q_prev[0]))
+            hi = max(lo, min(0.998, q_prev[1]))
+            return (round(lo, 5), round(hi, 5), "CPI_CDF_UPPER_TAIL")
+
+    if bk_u == "EXACT":
+        q_prev = _find_q(k_prev)
+        q_k = _find_q(k)
+        if q_prev is not None and q_k is not None:
+            # Strict monotonicity sanity check on survival curve (`S(k - step) >= S(k) - 1c`)
+            if q_prev[1] + 0.010 < q_k[0]:
+                return None
+            lo = max(0.002, q_prev[0] - q_k[1])
+            hi = min(0.998, q_prev[1] - q_k[0])
+            if hi <= 0.002 or hi < lo - 1e-9:
+                return None
+            lo = min(lo, hi)
+            return (round(lo, 5), round(hi, 5), "CPI_PMF_DIFF")
+
+    # Conservative upper dominance bound for buckets strictly above Kalshi's highest listed strike
+    valid_strikes = [
+        (float(ks), sf(yb, -1.0), sf(ya, -1.0))
+        for ks, (yb, ya) in ladder_quotes.items()
+        if 0.005 <= sf(yb, -1.0) < sf(ya, -1.0) <= 0.995 and (sf(ya, -1.0) - sf(yb, -1.0)) <= float(max_quote_spread) + 1e-9
+    ]
+    if valid_strikes:
+        k_max, _b_max, a_max = max(valid_strikes, key=lambda x: x[0])
+        if k >= (k_max + 0.9 * step) and a_max <= 0.25:
+            return (0.001, round(min(0.998, max(0.002, a_max)), 5), "CPI_UPPER_DOM_BOUND")
+    return None
+
+
+_T16A_ALLOWED_SUBDOMAINS: frozenset[str] = frozenset({
+    "FED",
+    "CPI_MOM",
+    "CPI_YOY",
+    "CPI_CORE",
+    "GDP",
+    "U3",
+    "PAYROLLS",
+    "JOBLESS",
+    "RECESSION",
+    "FRENCH_PRES",
+})
+
+
+def evaluate_t16a_kalshi_macro_politics_sharp_maker(
+    *,
+    sub_domain: str,
+    series_tag: str,
+    event_code: str,
+    event_id: str,
+    market_id: str,
+    question: str,
+    kalshi_ticker: str,
+    p_yes_lo: float,
+    p_yes_hi: float,
+    yes_book: L2BookSnapshot,
+    no_book: L2BookSnapshot,
+    tte_days: float,
+    fees_enabled: Optional[bool],
+    fee_type: Optional[str],
+    category: str = "economics",
+    uma_status: str = "",
+    nav_usd: float = DEFAULT_VIRTUAL_NAV_USD,
+    factor_headroom_usd: Optional[float] = None,
+    min_maker_edge: float = 0.025,
+    max_edge_sanity: float = 0.22,
+    min_tte_days: float = 0.08,
+    max_tte_days: float = 150.0,
+    pricing_method: str = "DIRECT_QUOTE",
+) -> Optional[Dict[str, Any]]:
+    """
+    `T16A_KALSHI_MACRO_POLITICS_SHARP_MAKER` (PCL-171 Wave-14, Strictly Shadow-Only):
+    0%-crypto-correlated sharp-oracle `0%`-fee `POST_ONLY_MAKER` strategy anchored to
+    Kalshi `/events?with_nested_markets=true` tight institutional quotes across:
+      - FOMC Rate Decisions (`KXFEDDECISION`)
+      - US BLS CPI MoM / YoY / Core MoM (`KXCPI`, `KXCPIYOY`, `KXCPICORE` via exact CDF->PMF diffing)
+      - US Macro Prints (`KXGDP`, `KXU3`, `KXPAYROLLS`, `KXJOBLESSCLAIMS`, `KXRECSSNBER`)
+      - Rule-Matched Politics (`KXFRENCHPRES` <= 150d TTE; excludes 2028 inauguration-vs-AP basis traps)
+
+    Hard `POL-27` / `POL-28` / `D-001` Invariants:
+      - Strictly `allow_taker=False` (`0%`-fee `POST_ONLY_MAKER` ONLY, zero taker fees).
+      - Strictly `min_tte_days <= tte_days <= max_tte_days` (`2h .. 150d`, zero multi-year lockups).
+      - Strictly `uma_status != "disputed"` and excludes frozen `KMIA` markets.
+      - Conservative Kalshi interval bounds `[p_yes_lo, p_yes_hi]` (max interval width `<= 0.08`
+        unless `UPPER_DOM_BOUND` fading overpriced upper tail on `NO` side only).
+    """
+    sd_u = str(sub_domain or "").strip().upper()
+    if sd_u not in _T16A_ALLOWED_SUBDOMAINS:
+        return None
+    if str(market_id) in FROZEN_KMIA_MARKET_IDS or str(uma_status or "").strip().lower() == "disputed":
+        return None
+    tte_f = sf(tte_days, -1.0)
+    if not (float(min_tte_days) <= tte_f <= float(max_tte_days)):
+        return None
+    lo = sf(p_yes_lo, -1.0)
+    hi = sf(p_yes_hi, -1.0)
+    if not (0.001 <= lo <= hi <= 0.999):
+        return None
+    pm_u = str(pricing_method or "DIRECT_QUOTE").strip().upper()
+    is_dom_bound = pm_u == "CPI_UPPER_DOM_BOUND"
+    if (not is_dom_bound) and (hi - lo) > 0.085:
+        return None
+    if is_dom_bound and hi > 0.25:
+        return None
+    p_mid = 0.5 * (lo + hi)
+    if (not is_dom_bound) and not (0.03 <= p_mid <= 0.97):
+        return None
+
+    ev_c = re.sub(r"[^A-Za-z0-9_-]", "", str(event_code or event_id or "UNK")).upper()[:32] or "UNK"
+    ser_u = str(series_tag or sd_u).strip().upper()[:24]
+    cand = _score_taker_or_maker_candidate(
+        track="T16A_KALSHI_MACRO_POLITICS_SHARP_MAKER",
+        sub_engine=f"KMAC_{sd_u}",
+        market_id=str(market_id),
+        event_id=str(event_id),
+        cluster_id=f"KMAC:{sd_u}:{ev_c}",
+        factor_key=f"KMAC:{sd_u}:{ev_c}",
+        question=str(question or ""),
+        p_yes_lo=lo,
+        p_yes_hi=hi,
+        yes_book=yes_book,
+        no_book=no_book,
+        fees_enabled=fees_enabled,
+        fee_type=fee_type,
+        category=str(category or "economics"),
+        nav_usd=nav_usd,
+        factor_headroom_usd=factor_headroom_usd,
+        min_maker_edge=float(min_maker_edge),
+        min_taker_edge=0.99,
+        max_edge_sanity=float(max_edge_sanity),
+        quote_ttl_sec=900.0,
+        max_single_clip_pct=0.030,
+        prob_uncertainty_se=max(0.014, 0.5 * (hi - lo) + 0.008),
+        allow_taker=False,
+        max_spread=0.08,
+        extra_fields={
+            "sub_domain": sd_u,
+            "series_tag": ser_u,
+            "event_code": ev_c,
+            "kalshi_ticker": str(kalshi_ticker or ""),
+            "kalshi_p_yes_lo": round(lo, 5),
+            "kalshi_p_yes_hi": round(hi, 5),
+            "p_yes_fair": round(p_mid, 5),
+            "pricing_method": pm_u,
+            "tte_days": round(tte_f, 3),
+        },
+    )
+    if cand is None:
+        return None
+    if is_dom_bound and str(cand.get("side") or "").upper() != "NO":
+        return None
+    # Convergence recycle target so 30d-125d macro/politics maker quotes can recycle cleanly upon Kalshi convergence
+    _sd_c = str(cand.get("side") or "YES").upper()
+    _ps_mid = p_mid if _sd_c == "YES" else (1.0 - p_mid)
+    _lim_c = sf(cand.get("limit_px"), sf(cand.get("entry_px"), 0.50))
+    if _ps_mid - 0.010 >= _lim_c + 0.025:
+        cand["early_recycle_bid_px"] = round(min(0.990, _ps_mid - 0.010), 4)
+    return cand

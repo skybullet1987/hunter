@@ -436,7 +436,7 @@ class TestPCL062Track2Phase2AndNavScaling(unittest.TestCase):
         self.assertFalse(rb["v8_lp_2a_allow_managed_loss_quoter"])
         self.assertFalse(rb["enable_s2_twap_lock_live"])
         self.assertFalse(rb["enable_domain_b_rebate_maker_live"])
-        self.assertNotIn("D1_SAME_ORACLE_DOMINANCE_BOX", rb["paused_riskless_sleeves"])
+        self.assertIn("D1_SAME_ORACLE_DOMINANCE_BOX", rb["paused_riskless_sleeves"])
         self.assertTrue(bool(rb["d1_reject_sequential_fok_live"]))
         # Zero-Trust PermissionGate passes cleanly
         ok, viols = PermissionGate().inspect_config_envelope(DEFAULT_HOLISTIC_CONFIG, raw)

@@ -50,6 +50,7 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import asdict, dataclass, field
 from datetime import date, datetime, timedelta, timezone, tzinfo
+from functools import lru_cache
 import hashlib
 import http.client
 import json
@@ -919,7 +920,11 @@ _CST_CHINA_CTX_RE = re.compile(
     re.I,
 )
 _IST_BARE_RE = re.compile(r"(?-i:\bIST\b)")
+_IST_IL_CTX_RE = re.compile(r"\b(?:LLBG|Tel\s+Aviv|Israel)\b", re.I)
+_IST_IN_CTX_RE = re.compile(r"\b(?:VILK|Lucknow|India)\b", re.I)
 _AST_BARE_RE = re.compile(r"(?-i:\bAST\b)")
+_AST_SA_CTX_RE = re.compile(r"\b(?:OEJN|Jeddah|Saudi|Riyadh)\b", re.I)
+_AST_CA_CTX_RE = re.compile(r"\bAtlantic\b", re.I)
 _TZ_SIGNED_OFFSET_RE = re.compile(
     r"\b(?:UTC|GMT)\s*(?P<sign>[+\-\u2212])\s*(?P<hr>\d{1,2})(?::(?P<mn>\d{2}))?\b",
     re.I,
@@ -2152,41 +2157,46 @@ _EXCEPTION_CLAUSE_FLAGS: Tuple[Tuple[re.Pattern[str], str], ...] = (
 )
 
 
-def extract_timezone_signature(m: CanonicalBinaryMarket) -> Tuple[str, str]:
-    """
-    Returns `(tz_tag, iana_name)`, `'CONFLICTING_TZ_<TAGS>'` if multiple distinct
-    explicit timezones appear across `(question, event_title, description)`, or
-    `('UNSPECIFIED', 'UTC')` when no explicit timezone is stated.
-    """
+@lru_cache(maxsize=4096)
+def _scan_explicit_tz_text_cached(txt: str) -> Tuple[Tuple[Tuple[str, str], ...], str]:
+    found_items: List[Tuple[str, str]] = []
+    sc = txt
+    for m_off in _TZ_SIGNED_OFFSET_RE.finditer(txt):
+        sign = "-" if m_off.group("sign") in {"-", "\u2212"} else "+"
+        hr = int(m_off.group("hr"))
+        mn = int(m_off.group("mn") or 0)
+        if hr > 14 or mn >= 60:
+            found_items.append(("INVALID_OFFSET", "UTC"))
+        elif hr == 0 and mn == 0:
+            found_items.append(("UTC", "UTC"))
+        else:
+            tag = f"UTC{sign}{hr}" + (f":{mn:02d}" if mn else "")
+            found_items.append((tag, tag))
+    sc = _TZ_SIGNED_OFFSET_RE.sub(" ", sc)
+    for pat, tag, iana in _TZ_EXPLICIT_PATTERNS:
+        if pat.search(txt):
+            found_items.append((tag, iana))
+            sc = pat.sub(" ", sc)
+    return tuple(found_items), sc
+
+
+@lru_cache(maxsize=4096)
+def _extract_timezone_signature_cached(
+    q_s: str,
+    gl_s: str,
+    ev_s: str,
+    desc_s: str,
+) -> Tuple[str, str]:
     found: Dict[str, str] = {}
-    txts = (
-        getattr(m, "question", "") or "",
-        getattr(m, "group_item_title", "") or "",
-        getattr(m, "event_title", "") or "",
-        getattr(m, "description", "") or "",
-    )
+    txts = (q_s, gl_s, ev_s, desc_s)
     all_txt = " ".join(t for t in txts if t)
     scrubbed_parts: List[str] = []
     for txt in txts:
         if not txt:
             continue
-        sc = txt
-        for m_off in _TZ_SIGNED_OFFSET_RE.finditer(txt):
-            sign = "-" if m_off.group("sign") in {"-", "\u2212"} else "+"
-            hr = int(m_off.group("hr"))
-            mn = int(m_off.group("mn") or 0)
-            if hr > 14 or mn >= 60:
-                found.setdefault("INVALID_OFFSET", "UTC")
-            elif hr == 0 and mn == 0:
-                found.setdefault("UTC", "UTC")
-            else:
-                tag = f"UTC{sign}{hr}" + (f":{mn:02d}" if mn else "")
-                found.setdefault(tag, tag)
-        sc = _TZ_SIGNED_OFFSET_RE.sub(" ", sc)
-        for pat, tag, iana in _TZ_EXPLICIT_PATTERNS:
-            if pat.search(txt):
-                found.setdefault(tag, iana)
-                sc = pat.sub(" ", sc)
+        items_t, sc = _scan_explicit_tz_text_cached(txt)
+        for tag, iana in items_t:
+            found.setdefault(tag, iana)
         scrubbed_parts.append(sc)
     scrubbed_all = " ".join(scrubbed_parts)
     if all_txt and _CST_BARE_RE.search(all_txt):
@@ -2199,20 +2209,20 @@ def extract_timezone_signature(m: CanonicalBinaryMarket) -> Tuple[str, str]:
         else:
             found.setdefault("CST_AMBIGUOUS", "UTC")
     if all_txt and _IST_BARE_RE.search(all_txt) and "IST_IL" not in found and "IST_IN" not in found:
-        if re.search(r"\b(?:LLBG|Tel\s+Aviv|Israel)\b", all_txt, re.I):
+        if _IST_IL_CTX_RE.search(all_txt):
             found.setdefault("IST_IL", "Asia/Jerusalem")
-        elif re.search(r"\b(?:VILK|Lucknow|India)\b", all_txt, re.I):
+        elif _IST_IN_CTX_RE.search(all_txt):
             found.setdefault("IST_IN", "Asia/Kolkata")
         else:
             found.setdefault("IST_AMBIGUOUS", "UTC")
     if all_txt and _AST_BARE_RE.search(all_txt) and "AST_SA" not in found and "AST_CA" not in found:
-        if re.search(r"\b(?:OEJN|Jeddah|Saudi|Riyadh)\b", all_txt, re.I):
+        if _AST_SA_CTX_RE.search(all_txt):
             found.setdefault("AST_SA", "Asia/Riyadh")
-        elif re.search(r"\bAtlantic\b", all_txt, re.I):
+        elif _AST_CA_CTX_RE.search(all_txt):
             found.setdefault("AST_CA", "America/Halifax")
         else:
             found.setdefault("AST_AMBIGUOUS", "UTC")
-    if scrubbed_all:
+    if scrubbed_all and ("time" in scrubbed_all.lower()):
         if _TZ_VAGUE_TIME_RE.search(scrubbed_all):
             found.setdefault("NONCANONICAL_TZ", "UTC")
         for m_pt in _TZ_CAP_PLACE_TIME_RE.finditer(scrubbed_all):
@@ -2233,11 +2243,25 @@ def extract_timezone_signature(m: CanonicalBinaryMarket) -> Tuple[str, str]:
     return "UNSPECIFIED", "UTC"
 
 
-def extract_resolution_authority_signature(m: CanonicalBinaryMarket) -> str:
-    """Canonicalizes resolution authority across explicit `resolutionSource` URL and rule text."""
+def extract_timezone_signature(m: CanonicalBinaryMarket) -> Tuple[str, str]:
+    """
+    Returns `(tz_tag, iana_name)`, `'CONFLICTING_TZ_<TAGS>'` if multiple distinct
+    explicit timezones appear across `(question, event_title, description)`, or
+    `('UNSPECIFIED', 'UTC')` when no explicit timezone is stated.
+    """
+    return _extract_timezone_signature_cached(
+        str(getattr(m, "question", "") or ""),
+        str(getattr(m, "group_item_title", "") or ""),
+        str(getattr(m, "event_title", "") or ""),
+        str(getattr(m, "description", "") or ""),
+    )
+
+
+@lru_cache(maxsize=4096)
+def _extract_resolution_authority_signature_cached(res_src: str, desc: str) -> str:
     tokens: List[str] = []
-    src_raw = f"{m.resolution_source} {m.description}"
-    for dom_m in _URL_DOMAIN_RE.finditer(m.resolution_source):
+    src_raw = f"{res_src} {desc}"
+    for dom_m in _URL_DOMAIN_RE.finditer(res_src):
         dom = dom_m.group(1).lower()
         if dom and dom != "polymarket.com":
             tokens.append(f"URL:{dom}")
@@ -2245,12 +2269,20 @@ def extract_resolution_authority_signature(m: CanonicalBinaryMarket) -> str:
         if pat.search(src_raw):
             tokens.append(code)
     if not tokens:
-        for dom_m in _URL_DOMAIN_RE.finditer(m.description):
+        for dom_m in _URL_DOMAIN_RE.finditer(desc):
             dom = dom_m.group(1).lower()
             if dom and dom not in {"polymarket.com", "t.me", "discord.gg", "x.com", "twitter.com"}:
                 tokens.append(f"DESC_URL:{dom}")
     dedup = sorted(set(tokens))
     return "|".join(dedup) if dedup else "UNSPECIFIED_AUTHORITY"
+
+
+def extract_resolution_authority_signature(m: CanonicalBinaryMarket) -> str:
+    """Canonicalizes resolution authority across explicit `resolutionSource` URL and rule text."""
+    return _extract_resolution_authority_signature_cached(
+        str(getattr(m, "resolution_source", "") or ""),
+        str(getattr(m, "description", "") or ""),
+    )
 
 
 def extract_exception_clause_signature(m: CanonicalBinaryMarket) -> Tuple[str, ...]:
