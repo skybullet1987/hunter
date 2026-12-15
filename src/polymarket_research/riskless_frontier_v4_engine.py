@@ -1938,7 +1938,7 @@ def evaluate_nfl_prp1_live_locks(
                         "side_label": "OVER" if over_w else "UNDER",
                         "display_label": f"{rg.player_name} {stat_t} {'O' if over_w else 'U'}{rg.line:g} [Final={raw_v}]",
                         "fee_rate": rg.fee_rate, "fee_exponent": rg.fee_exponent,
-                        "neg_risk": False, "p_lock": 0.998, "close_ts": rg.settle_est_ts,
+                        "neg_risk": False, "p_lock": 0.999, "close_ts": rg.settle_est_ts,
                     })
 
     return locks

@@ -1,7 +1,7 @@
 """
 ========================================================================================
 DOMINUS POLYMARKET ALPHA-124 EXPANSION + PROJECTIONS + TESTS (COMPANION BUNDLE)
-Generated: 2026-12-15 02:37:01 UTC
+Generated: 2026-12-15 09:10:45 UTC
 Pairs with polymarket_all_in_one.txt (no artificial size cap per D-016)
 Repository: C:/Users/Anton/source/repos/Dominus
 ========================================================================================
@@ -22,7 +22,7 @@ TABLE OF CONTENTS (Exact 1-Based Line Ranges & Raw Module Sizes):
   [13] src/polymarket_research/riskless_frontier_v2_engine.py (Lines 18,026 - 19,915 | 90,303 B) :: Riskless Frontier v2 Engine (NR2 Subset Convert + Free Tail, SP4 NBA Props, BOND2 Whitelisted MOOv2, SOC1 3-Way Soccer, LP1 Implication Matrix, API1 BO3 Esports)
   [14] src/polymarket_research/riskless_frontier_v3_engine.py (Lines 19,916 - 22,250 | 113,133 B) :: Riskless Frontier v3 Engine (NFL Exact Margin/Spread, Subperiod Clinch, Deadline Ladder, Tennis Retirement-Safe Corridor, Multi-Sport Post-Review Clinch)
   [15] src/polymarket_research/riskless_frontier_v4_engine.py (Lines 22,251 - 24,782 | 126,900 B) :: Riskless Frontier v4 Evergreen Engine (AFF1 Subperiod Collapse, SOC2 83-State Lattice, NFL_PRP1 Locks, SUM1 Frechet Triangles, CRY_INC1 Binance Inclusion, MKR_LOCK1)
-  [16] src/polymarket_research/alpha_124_shadow_daemon.py (Lines 24,783 - 46,121 | 1,176,103 B) :: Unified Multi-Vertical Shadow Daemon (Crypto, Weather METAR/HKO, Pyth Commodities/Metals/Equities, Sports, UMA Bonds, Frontier v2/v3/v4)
+  [16] src/polymarket_research/alpha_124_shadow_daemon.py (Lines 24,783 - 46,195 | 1,180,819 B) :: Unified Multi-Vertical Shadow Daemon (Crypto, Weather METAR/HKO, Pyth Commodities/Metals/Equities, Sports, UMA Bonds, Frontier v2/v3/v4)
 """
 
 from __future__ import annotations
@@ -24193,7 +24193,7 @@ def evaluate_nfl_prp1_live_locks(
                         "side_label": "OVER" if over_w else "UNDER",
                         "display_label": f"{rg.player_name} {stat_t} {'O' if over_w else 'U'}{rg.line:g} [Final={raw_v}]",
                         "fee_rate": rg.fee_rate, "fee_exponent": rg.fee_exponent,
-                        "neg_risk": False, "p_lock": 0.998, "close_ts": rg.settle_est_ts,
+                        "neg_risk": False, "p_lock": 0.999, "close_ts": rg.settle_est_ts,
                     })
 
     return locks
@@ -38921,7 +38921,14 @@ class Alpha124ShadowDaemon:
                     fr_b1 = float(_ext_b1.get("market_fee_rate", pos.get("fee_rate")) or 0.0)
                     fe_b1 = float(_ext_b1.get("fee_exponent") or 1.0)
                     net_bid_b1 = best_bid_b1 - (fr_b1 * ((best_bid_b1 * (1.0 - best_bid_b1)) ** fe_b1) if fr_b1 > 0.0 else 0.0)
-                    min_l1_b1 = max(25.0, float(BANKROLL_TICKETS.get("T1000", {}).get(sleeve, 25.0)))
+                    _t1000_fill_b1 = ((pos.get("tier_fills") or {}).get("T1000") or {}) if isinstance(pos.get("tier_fills"), dict) else {}
+                    _pos_req_usd_b1 = float(_t1000_fill_b1.get("spent_usd") or 0.0)
+                    if _pos_req_usd_b1 <= 0.0:
+                        _pos_sh_b1 = float(_t1000_fill_b1.get("shares") or 0.0)
+                        if _pos_sh_b1 > 0.0:
+                            _pos_req_usd_b1 = _pos_sh_b1 * best_bid_b1
+                    _ticket_l1_b1 = float(BANKROLL_TICKETS.get("T1000", {}).get(sleeve, 25.0))
+                    min_l1_b1 = max(25.0, min(_ticket_l1_b1, _pos_req_usd_b1) if _pos_req_usd_b1 > 0.0 else _ticket_l1_b1)
                     if best_bid_b1 >= 0.997 and l1_bid_u_b1 >= min_l1_b1 and net_bid_b1 >= entry_eff_b1 + 0.002:
                         m_id_b1 = str(_ext_b1.get("market_id") or "")
                         gm_b1 = await self.fetch_json(f"{GAMMA_URL}/markets/{m_id_b1}", timeout=3.5) if m_id_b1 else None
@@ -41880,6 +41887,9 @@ class Alpha124ShadowDaemon:
                         or any(k in str(clk.get("mode") or "").upper() for k in ("FINAL", "POST", "SETTLED"))
                     )
                 )
+                fr_v4_pre = max(0.0, float(clk.get("fee_rate") or 0.0))
+                fe_v4_pre = max(0.0, float(clk.get("fee_exponent") or 1.0))
+                _fees_en_v4_pre = bool(fr_v4_pre > 1e-9 or clk.get("feesEnabled") is True)
                 bk_w_v4 = {
                     **bk_w_v4,
                     "_s2_meta": {
@@ -41887,6 +41897,15 @@ class Alpha124ShadowDaemon:
                         "dispute_risk": bool(_clk_risk["dispute_risk"]),
                         "deterministic_clinch_verified": _det_clinch_v4,
                         "enable_partial_fak_single_leg_sweep": True,
+                        "fee_rate": round(fr_v4_pre, 6),
+                        "leg_a_fee_rate": round(fr_v4_pre, 6),
+                        "leg_a_market_fee_rate": round(fr_v4_pre, 6),
+                        "fee_exponent": round(fe_v4_pre, 4),
+                        "leg_a_fee_exponent": round(fe_v4_pre, 4),
+                        "fee_rate_bps": int(round(fr_v4_pre * 10000.0)),
+                        "feesEnabled": _fees_en_v4_pre,
+                        "market_fees_enabled": _fees_en_v4_pre,
+                        "is_zero_fee": not _fees_en_v4_pre,
                         "question": str(clk.get("question") or clk.get("display_label") or "")[:120],
                         **(
                             {
@@ -42020,8 +42039,62 @@ class Alpha124ShadowDaemon:
                         bid_w_v4, bid_usd_v4 = extract_best_bid(bk_w_v4.get("bids") or [])
                         ask_w_v4, _ = self._best_ask_sz(bk_w_v4)
                         _mkr_reb_sh = self.resolve_2026_maker_rebate_share(str(clk["asset"]), sl_v4)
-                        _mkr_hi_cap = 0.997 if (_is_live_daemon_mkr and p_lk_v4 >= 0.999 and (close_v4 - now) <= 7200.0) else 0.991
-                        _mkr_min_ed = 0.0025 if _mkr_hi_cap >= 0.997 else 0.006
+                        _mkr_rb_cfg_v4 = (getattr(GLOBAL_GOVERNANCE_MANAGER, "snapshot", None) or {}).get("riskless_boxes") or {}
+                        _mkr_ultra_cfg_v4 = float(_mkr_rb_cfg_v4.get("bond1_ultra_fast_60m_maker_max_bid_px", 0.999) or 0.0)
+                        _mkr_fc_raw_v4 = _mkr_rb_cfg_v4.get("bond1_fast_clinch_zerofee_max_bid_px")
+                        if _mkr_fc_raw_v4 is None:
+                            _mkr_fc_raw_v4 = _mkr_rb_cfg_v4.get("bond1_postonly_maker_fast_clinch_max_bid_px", 0.998)
+                        _mkr_fc_cfg_v4 = min(0.998, max(0.991, float(_mkr_fc_raw_v4 or 0.998)))
+                        _mkr_idle_pct_v4 = float(self.__dict__.get("_live_idle_cash_pct") or 0.0)
+                        _mkr_rem_v4 = float(close_v4) - float(now)
+                        _mkr_raw_tk_v4 = 0.0
+                        try:
+                            _mkr_raw_tk_v4 = float(bk_w_v4.get("minimum_tick_size") or bk_w_v4.get("tick_size") or 0.0)
+                        except (TypeError, ValueError):
+                            _mkr_raw_tk_v4 = 0.0
+                        _mkr_has_subcent_v4 = any(
+                            abs(
+                                round(float(lv.get("price") if isinstance(lv, Mapping) else lv[0]) * 100.0)
+                                - float(lv.get("price") if isinstance(lv, Mapping) else lv[0]) * 100.0
+                            ) > 1e-6
+                            for lv in (bk_w_v4.get("bids") or [])
+                            if float(lv.get("size") if isinstance(lv, Mapping) else lv[1]) > 0.0
+                        )
+                        _mkr_tk_v4 = (
+                            0.001
+                            if (_mkr_has_subcent_v4 or (0.0001 <= _mkr_raw_tk_v4 < 0.01))
+                            else (_mkr_raw_tk_v4 if 0.0001 <= _mkr_raw_tk_v4 <= 0.05 else 0.001)
+                        )
+                        if (
+                            _is_live_daemon_mkr
+                            and not _clk_risk["dispute_risk"]
+                            and _det_clinch_v4
+                            and fr_v4 <= 1e-9
+                            and p_lk_v4 >= 0.999
+                            and _mkr_rem_v4 <= 7200.0
+                        ):
+                            if _mkr_rem_v4 <= 3600.0 and _mkr_idle_pct_v4 >= 0.50 - 1e-9 and _mkr_ultra_cfg_v4 >= 0.999 - 1e-9:
+                                _mkr_hi_cap = 0.999
+                                _mkr_min_ed = 0.001
+                            else:
+                                _mkr_hi_cap = _mkr_fc_cfg_v4
+                                _mkr_min_ed = max(0.002, round(1.0 - _mkr_fc_cfg_v4, 4))
+                            _mkr_p_lock = _live_p_mod_v4
+                            if _mkr_p_lock < 1.0 - 1e-9:
+                                _mkr_hi_cap = min(_mkr_hi_cap, 0.997)
+                        elif (
+                            _is_live_daemon_mkr
+                            and not _clk_risk["dispute_risk"]
+                            and p_lk_v4 >= 0.999
+                            and _mkr_rem_v4 <= 7200.0
+                        ):
+                            _mkr_hi_cap = 0.997
+                            _mkr_min_ed = 0.0025 if fr_v4 > 1e-9 else 0.002
+                            _mkr_p_lock = p_lk_v4
+                        else:
+                            _mkr_hi_cap = 0.991
+                            _mkr_min_ed = 0.006
+                            _mkr_p_lock = p_lk_v4
                         mkr_ev = evaluate_mkr_lock1_post_clinch_rebate_bid(
                             token_id=tok_w,
                             opp_token_id=tok_o,
@@ -42029,7 +42102,7 @@ class Alpha124ShadowDaemon:
                             condition_id=str(clk["condition_id"]),
                             display_label=str(clk["display_label"]),
                             source_sleeve=sl_v4,
-                            p_lock=p_lk_v4,
+                            p_lock=_mkr_p_lock,
                             close_ts=close_v4,
                             now_ts=now,
                             best_bid=bid_w_v4 if bid_w_v4 > 0.0 else None,
@@ -42039,6 +42112,7 @@ class Alpha124ShadowDaemon:
                             fee_exponent=fe_v4,
                             maker_rebate_share=_mkr_reb_sh,
                             neg_risk=bool(clk.get("neg_risk", False)),
+                            tick_size=_mkr_tk_v4,
                             max_maker_bid=_mkr_hi_cap,
                             min_net_edge_ps=_mkr_min_ed,
                         )
@@ -42061,7 +42135,7 @@ class Alpha124ShadowDaemon:
                                     "MKR_LOCK1_POST_CLINCH_REBATE_SWEEPER",
                                     close_v4,
                                     now,
-                                    p_model=p_lk_v4,
+                                    p_model=_mkr_p_lock,
                                     parent=_mkr_parent_emit,
                                     deterministic_clinch_verified=_det_clinch_v4,
                                 )
@@ -42087,7 +42161,7 @@ class Alpha124ShadowDaemon:
                                     min_maker_edge=_mkr_min_ed,
                                     max_opp_bid=0.030,
                                     hold_to_maturity=True,
-                                    p_model=p_lk_v4,
+                                    p_model=_mkr_p_lock,
                                     target_bid_px=float(mkr_ev["post_only_bid"]),
                                     maker_rebate_ps=float(mkr_ev["maker_rebate_per_share"]),
                                     event_id=str(clk.get("event_id") or clk.get("event_slug") or ""),

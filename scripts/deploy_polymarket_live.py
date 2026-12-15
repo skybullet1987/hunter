@@ -607,6 +607,7 @@ DEPLOY_MANIFEST: Tuple[str, ...] = (
     "tests/test_pcl179_v2_complement_merge_settlement_and_p1_velocity.py",
     "tests/test_pcl180_v2_merge_parity_and_cross_date_hedged_exempt.py",
     "tests/test_pcl181_repeg_ws_tick_sync_and_precheck.py",
+    "tests/test_pcl182_nfl_prp1_mkr_cap_precheck_vel_and_audit.py",
 )
 
 # v13.0 Tier-0 local Windows/dev deployed-model comprehensive QA gate (62+ suites).
@@ -782,6 +783,7 @@ LOCAL_DEPLOYED_MODELS_QA_GATE: Tuple[str, ...] = (
     "tests/test_pcl179_v2_complement_merge_settlement_and_p1_velocity.py",
     "tests/test_pcl180_v2_merge_parity_and_cross_date_hedged_exempt.py",
     "tests/test_pcl181_repeg_ws_tick_sync_and_precheck.py",
+    "tests/test_pcl182_nfl_prp1_mkr_cap_precheck_vel_and_audit.py",
 )
 
 REMOTE_PYTEST_GATE: Tuple[str, ...] = tuple(

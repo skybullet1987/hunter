@@ -13111,9 +13111,18 @@ def emit_single_leg_maker_lock_cand_impl(
     _chal_60m_emit_ok = bool(
         _raw_rem_chal_emit is None or (0.0 < _sf(_raw_rem_chal_emit, 0.0) <= 3600.0 + 1e-6)
     )
+    _emit_zf_flag = bool(
+        _meta_in.get("feesEnabled") is not True
+        and _meta_in.get("market_fees_enabled") is not True
+        and _meta_in.get("is_zero_fee") is not False
+        and abs(float(_meta_in.get("fee_rate_bps") or _meta_in.get("feeRateBps") or 0.0)) <= 1e-9
+        and abs(float(_meta_in.get("fee_rate") or _meta_in.get("leg_a_market_fee_rate") or _meta_in.get("leg_a_fee_rate") or 0.0)) <= 1e-9
+    )
+    _mlk1_fee_capped_emit = bool(str(sleeve_source) == "MKR_LOCK1_POST_CLINCH_REBATE_SWEEPER" and not _emit_zf_flag)
     _short_60m_0999_emit_ok = bool(
         _is_emit_park_ok
         and str(sleeve_source) != "MKR_REWARD_COMPLETE_SET_SHIELD"
+        and not _mlk1_fee_capped_emit
         and bool(hold_to_maturity)
         and _ultra_60m_emit_cfg >= 0.999 - 1e-9
         and 0.0 < rem_sec <= 3600.0 + 1e-6
@@ -13170,12 +13179,13 @@ def emit_single_leg_maker_lock_cand_impl(
     elif _fast_clinch_0fee and str(sleeve_source) != "MKR_REWARD_COMPLETE_SET_SHIELD":
         max_resting_bid = max(float(max_resting_bid), 0.998)
         min_maker_edge = min(float(min_maker_edge), 0.002)
-    elif _fast_clinch_postonly and str(sleeve_source) != "MKR_REWARD_COMPLETE_SET_SHIELD":
+    elif _fast_clinch_postonly and str(sleeve_source) != "MKR_REWARD_COMPLETE_SET_SHIELD" and not _mlk1_fee_capped_emit:
         max_resting_bid = max(float(max_resting_bid), _postonly_fc_cap)
         min_maker_edge = min(float(min_maker_edge), round(max(0.002, 1.0 - _postonly_fc_cap), 4))
     elif (
         _is_emit_park_ok
         and str(sleeve_source) != "MKR_REWARD_COMPLETE_SET_SHIELD"
+        and not _mlk1_fee_capped_emit
         and bool(hold_to_maturity)
         and (_fc_clinch_proof or _uma_prop_emit_ok)
     ):
@@ -13186,7 +13196,12 @@ def emit_single_leg_maker_lock_cand_impl(
         float(p_model),
         1.0
         if (
-            (_fast_clinch_0fee or _fast_clinch_postonly or _short_60m_0999_emit_ok or (_is_emit_park_ok and (_fc_clinch_proof or _uma_prop_emit_ok)))
+            (
+                _fast_clinch_0fee
+                or (_fast_clinch_postonly and not _mlk1_fee_capped_emit)
+                or _short_60m_0999_emit_ok
+                or (_is_emit_park_ok and not _mlk1_fee_capped_emit and (_fc_clinch_proof or _uma_prop_emit_ok))
+            )
             and bool(hold_to_maturity)
         )
         else float(p_model),
@@ -41076,9 +41091,22 @@ def compute_ws_precheck_effective_max_bid_px(
     raw_max_ws = float(candidate_box.get("max_box_cost_net", 0.998) or 0.998)
     rb = rb_inf if isinstance(rb_inf, Mapping) else {}
     is_sp2_final = is_verified_sp2_post_buzzer_final(candidate_box, sleeve_source=sl_u)
-    is_zf_pre = bool(candidate_box.get("is_zero_fee")) or float(
-        candidate_box.get("leg_a_fee_rate", candidate_box.get("fee_rate_bps", 0.0)) or 0.0
-    ) <= 0.0
+    _ws_raw_fr = max(
+        0.0,
+        float(
+            candidate_box.get("leg_a_market_fee_rate")
+            or candidate_box.get("fee_rate")
+            or candidate_box.get("leg_a_fee_rate")
+            or (float(candidate_box.get("fee_rate_bps") or candidate_box.get("feeRateBps") or 0.0) / 10000.0)
+            or 0.0
+        ),
+    )
+    is_zf_pre = bool(
+        candidate_box.get("is_zero_fee") is not False
+        and candidate_box.get("feesEnabled") is not True
+        and candidate_box.get("market_fees_enabled") is not True
+        and _ws_raw_fr <= 1e-9
+    )
     postonly_fc_raw = rb.get("bond1_postonly_maker_fast_clinch_max_bid_px")
     postonly_fc_cap = (
         min(0.999, float(postonly_fc_raw))
@@ -41135,8 +41163,20 @@ def compute_ws_precheck_effective_max_bid_px(
     )
     _ws_hard_ceil = 0.999 if (0.0 < rem_pre_ws <= 3600.0 + 1e-9) else 0.998
     _ws_park_lockup = 86400.0 if (harvester is not None or bool(candidate_box.get("_idle_cash_parking"))) else max_lockup_ws
-    if fast_clinch_sleeve and 0.0 < rem_pre_ws <= max(max_lockup_ws, _ws_park_lockup):
-        if is_zf_pre:
+    if (
+        fast_clinch_sleeve
+        and (raw_max_ws >= 0.995 - 1e-9 or is_sp2_final or bool(candidate_box.get("_idle_cash_parking")))
+        and 0.0 < rem_pre_ws <= max(max_lockup_ws, _ws_park_lockup)
+    ):
+        _ws_clinch_verified_pre = bool(
+            is_sp2_final
+            or raw_max_ws >= 0.998 - 1e-9
+            or bool(candidate_box.get("_idle_cash_parking"))
+            or bool(candidate_box.get("deterministic_clinch_verified"))
+            or bool(candidate_box.get("verified_post_proposal_reward_shield"))
+            or str(candidate_box.get("umaResolutionStatus") or candidate_box.get("uma_status") or "").strip().lower() == "proposed"
+        )
+        if is_zf_pre and _ws_clinch_verified_pre and sl_u != "MKR_REWARD_COMPLETE_SET_SHIELD":
             max_rb_ws = min(0.998, max(raw_max_ws, float(rb.get("bond1_max_resting_bid_px", 0.998) or 0.998)))
         else:
             max_rb_ws = min(0.998, raw_max_ws)

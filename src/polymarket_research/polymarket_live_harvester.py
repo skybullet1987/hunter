@@ -11641,6 +11641,11 @@ class PolymarketLiveHarvester:
                 if _fc_maker_0998_ok and (
                     (_fc_maker_cap >= 0.999 - 1e-9 and max_rb >= 0.998 - 1e-9)
                     or (_is_idle_park_pre and max_rb >= 0.994 - 1e-9)
+                    or (
+                        max_rb >= 0.995 - 1e-9
+                        and _fc_zero_fee_verified
+                        and bool(candidate_box.get("deterministic_clinch_verified") or candidate_box.get("verified_post_proposal_reward_shield"))
+                    )
                 ):
                     _park_rb_ceil = (
                         min(_hard_sll_rb_ceil, 0.998)
@@ -11662,7 +11667,16 @@ class PolymarketLiveHarvester:
                     "SP4_SUBPERIOD_CLINCH_AND_PROP_EXPANSION",
                     "SP4_INGAME_MILESTONE_IRREVERSIBLE_LOCK",
                 }
-                and (max_rb >= 0.998 - 1e-9 or (_is_idle_park_pre and max_rb >= 0.994 - 1e-9))
+                and (
+                    max_rb >= 0.998 - 1e-9
+                    or (_is_idle_park_pre and max_rb >= 0.994 - 1e-9)
+                    or (
+                        sleeve_src != "MKR_REWARD_COMPLETE_SET_SHIELD"
+                        and max_rb >= 0.995 - 1e-9
+                        and _fc_zero_fee_verified
+                        and bool(candidate_box.get("deterministic_clinch_verified") or candidate_box.get("verified_post_proposal_reward_shield"))
+                    )
+                )
             ):
                 max_rb = min(_hard_sll_rb_ceil, max(max_rb, _fc_maker_cap))
             if candidate_box.get("p_model") is not None and float(candidate_box["p_model"]) < min_rb:
@@ -11952,6 +11966,175 @@ class PolymarketLiveHarvester:
                     _proj_sh = int(math.floor(_proj_eff / anc_bid_px))
                     if _proj_sh < min_lot_shares or _proj_eff <= (float(budget) + 1e-6) or (sh_int >= min_lot_shares and _proj_sh <= sh_int):
                         _slow_k = ""
+                if _slow_k:
+                    _pe_custom_bk = self._has_custom_get_market_book()
+                    _pe_mkt_ws = getattr(self, "_pos_market_ws", None)
+                    _pe_ws_bks = candidate_box.get("ws_books") if not _pe_custom_bk else None
+                    _pe_ws_bks_ts = float(candidate_box.get("ws_books_ts") or 0.0)
+                    _pe_ws_fresh = isinstance(_pe_ws_bks, dict) and (time.time() - _pe_ws_bks_ts) <= 0.65
+                    _pe_live_w = _pe_mkt_ws.get_book(tok_a, max_age_sec=1.5) if (_pe_mkt_ws is not None and not _pe_custom_bk) else None
+                    _pe_live_o = _pe_mkt_ws.get_book(opp_a, max_age_sec=1.5) if (_pe_mkt_ws is not None and not _pe_custom_bk) else None
+                    if isinstance(_pe_live_w, dict) and _pe_live_w.get("is_partial_delta") and (not _pe_live_w.get("bids") or not _pe_live_w.get("asks")):
+                        _pe_live_w = None
+                    if isinstance(_pe_live_o, dict) and _pe_live_o.get("is_partial_delta") and not _pe_live_o.get("bids"):
+                        _pe_live_o = None
+                    _pe_bk_w = (
+                        _pe_live_w
+                        if isinstance(_pe_live_w, dict) and (not _pe_ws_fresh or float(_pe_live_w.get("ts") or _pe_live_w.get("_ts") or 0.0) >= _pe_ws_bks_ts)
+                        else (_pe_ws_bks.get(tok_a) if _pe_ws_fresh else _pe_live_w)
+                    )
+                    _pe_bk_o = (
+                        _pe_live_o
+                        if isinstance(_pe_live_o, dict) and (not _pe_ws_fresh or float(_pe_live_o.get("ts") or _pe_live_o.get("_ts") or 0.0) >= _pe_ws_bks_ts)
+                        else (_pe_ws_bks.get(opp_a) if _pe_ws_fresh else _pe_live_o)
+                    )
+                    if isinstance(_pe_bk_w, dict) and _pe_bk_w.get("is_partial_delta") and (not _pe_bk_w.get("bids") or not _pe_bk_w.get("asks")):
+                        _pe_bk_w = None
+                    if isinstance(_pe_bk_o, dict) and _pe_bk_o.get("is_partial_delta") and not _pe_bk_o.get("bids"):
+                        _pe_bk_o = None
+                    if isinstance(_pe_bk_w, dict) and isinstance(_pe_bk_o, dict):
+                        _pe_tk = resolve_harvester_sll_tick_size(
+                            self.executor,
+                            tok_a,
+                            candidate_box,
+                            bk_win=_pe_bk_w,
+                            mkt_ws=_pe_mkt_ws,
+                            real_clob=False,
+                            custom_tk_fn=False,
+                            price_hint=anc_bid_px,
+                            allow_sync_sdk=False,
+                        )
+                        _pe_mono_tk = time.monotonic()
+                        _pe_c400_tk = getattr(self.executor, "_clob_400_tick_until", None)
+                        _pe_ov_tk = getattr(self.executor, "_enforced_tick_override_until", None)
+                        _pe_c400_pin = bool(
+                            (isinstance(_pe_c400_tk, dict) and float((_pe_c400_tk.get(tok_a) or (0.0, 0.0))[0] or 0.0) >= 0.01 - 1e-9 and _pe_mono_tk < float((_pe_c400_tk.get(tok_a) or (0.0, 0.0))[1] or 0.0))
+                            or (isinstance(_pe_ov_tk, dict) and float((_pe_ov_tk.get(tok_a) or (0.0, 0.0))[0] or 0.0) >= 0.01 - 1e-9 and _pe_mono_tk < float((_pe_ov_tk.get(tok_a) or (0.0, 0.0))[1] or 0.0))
+                        )
+                        _pe_max_rb = max_rb
+                        if _pe_tk > 0.0:
+                            _pe_fc_tk = resolve_sll_effective_max_bid_px(
+                                candidate_box,
+                                _fc_rb_cfg,
+                                sleeve_source=sleeve_src,
+                                rem_tte_sec=_tte_fc,
+                                collat_usd=collat,
+                                fee_rate=_fc_fee_rate_arg,
+                                for_taker_sweep=False,
+                                executor=self.executor,
+                                harvester=self,
+                                tick_size_hint=_pe_tk,
+                            )
+                            if _pe_fc_tk > _pe_max_rb + 1e-9 and (
+                                is_verified_sp2_post_buzzer_final(candidate_box, sleeve_source=sleeve_src)
+                                or _pe_max_rb >= 0.998 - 1e-9
+                                or (
+                                    sleeve_src != "MKR_REWARD_COMPLETE_SET_SHIELD"
+                                    and _pe_max_rb >= 0.995 - 1e-9
+                                    and _fc_zero_fee_verified
+                                    and bool(candidate_box.get("deterministic_clinch_verified") or candidate_box.get("verified_post_proposal_reward_shield"))
+                                )
+                                or bool(candidate_box.get("_idle_cash_parking"))
+                            ):
+                                _pe_hard_ceil = (
+                                    0.999
+                                    if (not _pe_c400_pin and _pe_fc_tk >= 0.999 - 1e-9 and 0.0 < _tte_fc <= 3600.0 + 1e-9)
+                                    else _hard_sll_rb_ceil
+                                )
+                                _pe_tk_ceil = (
+                                    min(_pe_hard_ceil, 0.998)
+                                    if (
+                                        bool(candidate_box.get("_idle_cash_parking"))
+                                        and candidate_box.get("max_box_cost_net") is not None
+                                        and float(candidate_box.get("max_box_cost_net") or 0.0) < 0.999 - 1e-9
+                                    )
+                                    else _pe_hard_ceil
+                                )
+                                _pe_max_rb = min(_pe_tk_ceil, _pe_fc_tk)
+                        _pe_real_clob = bool(
+                            getattr(self.executor, "client", None) is not None
+                            and getattr(getattr(self.executor, "client", None), "_mock_children", None) is None
+                        )
+                        if _fc_maker_0998_ok and _pe_max_rb > _base_b1_cap:
+                            _pe_pm_sll = float(candidate_box["p_model"]) if candidate_box.get("p_model") is not None else 1.0
+                            _pe_me_sll = float(candidate_box["min_maker_edge"]) if candidate_box.get("min_maker_edge") is not None else max(0.001, round(_pe_pm_sll - _pe_max_rb, 4))
+                            _pe_cand = {**candidate_box, "p_model": _pe_pm_sll, "min_maker_edge": _pe_me_sll}
+                        else:
+                            _pe_cand = dict(candidate_box)
+                        _pe_veto_r, _pe_cd_s, _pe_anc_px, _pe_sh_int, _ = eval_sll_fresh_book_and_peg(
+                            _pe_bk_w,
+                            _pe_bk_o,
+                            _pe_cand,
+                            anc_bid_px,
+                            min_rb,
+                            _pe_max_rb,
+                            max_opp,
+                            float(_proj_eff),
+                            _pe_tk,
+                            _pe_real_clob,
+                            _enforce_b1_v53,
+                            _is_mlk1,
+                            _is_s2_mkr,
+                            _repost_n_in,
+                            _b1_q_cap,
+                            coarse_01_pinned=_pe_c400_pin,
+                            harvester=self,
+                            now_ts=now_ts,
+                        )
+                        if _pe_veto_r is not None:
+                            _pe_best_ask = min(
+                                (float(lv["price"] if isinstance(lv, Mapping) else lv[0]) for lv in (_pe_bk_w.get("asks") or []) if float(lv.get("size", 0.0) if isinstance(lv, Mapping) else lv[1]) > 0.0),
+                                default=1.0,
+                            )
+                            _pe_tkr_cap = resolve_sll_effective_max_bid_px(
+                                candidate_box,
+                                _fc_rb_cfg,
+                                sleeve_source=sleeve_src,
+                                rem_tte_sec=_tte_fc,
+                                collat_usd=collat,
+                                fee_rate=_fc_fee_rate_arg,
+                                for_taker_sweep=True,
+                                executor=self.executor,
+                                harvester=self,
+                            )
+                            _pe_tkr_max_px = min(0.998, _pe_tkr_cap, float(candidate_box.get("max_box_cost_net") or _pe_tkr_cap))
+                            _pe_tkr_rescue = bool(
+                                str(_pe_veto_r).startswith(("BOND1_OUTBID_ABOVE_CAP", "BOND1_QUEUE_TOO_DEEP", "FRESH_BOOK_CROSS_OR_CEILING"))
+                                and not _is_inv_comp_mkr
+                                and not _is_s2_mkr
+                                and _fc_taker_sweep_enabled
+                                and _fc_zero_fee_verified
+                                and _uma_st_fc != "disputed"
+                                and _pe_tkr_cap > _base_b1_cap + 1e-9
+                                and _pe_best_ask <= _pe_tkr_max_px + 1e-9
+                                and (hasattr(self.executor, "execute_snipe_order_async") or hasattr(self.executor, "execute_snipe_order"))
+                            )
+                            if not _pe_tkr_rescue:
+                                logger.info(
+                                    f"[BOND1 VELOCITY UPGRADE SKIP] Preserving {_slow_k}: candidate {dedupe_k} blocked on fresh WS book ({_pe_veto_r})"
+                                )
+                                _pe_cd_eff = float(_pe_cd_s or 0.0)
+                                if str(_pe_veto_r).startswith("DUAL_BOOK_CONSENSUS_VETO"):
+                                    _pe_cd_eff = max(_pe_cd_eff, 180.0 if "bid=0.0000" in str(_pe_veto_r) else 45.0)
+                                elif str(_pe_veto_r).startswith("BOND1_OUTBID_ABOVE_CAP:"):
+                                    _pe_cd_eff = max(_pe_cd_eff, 120.0)
+                                if _pe_cd_eff > 0.0:
+                                    _pe_now_vcd = time.time()
+                                    retry_cd[dedupe_k] = _pe_now_vcd + _pe_cd_eff
+                                    if _mkt_cd_k and str(_pe_veto_r).startswith(("BOND1_OUTBID_ABOVE_CAP:", "BOND1_QUEUE_TOO_DEEP:")):
+                                        record_mkt_sll_cooldown(
+                                            self,
+                                            retry_cd,
+                                            _mkt_cd_k,
+                                            _pe_now_vcd + _pe_cd_eff,
+                                            cap_px=parse_outbid_above_cap_px(_pe_veto_r, fallback_cap=_pe_max_rb),
+                                            now_ts=_pe_now_vcd,
+                                        )
+                                self._record_ft_candidate_funnel(candidate_box, stage="MAKER_REJECTED", reason=str(_pe_veto_r), is_maker=True)
+                                _prepost_evts.pop(intent_id, None)
+                                return {"executed": False, "reason": _pe_veto_r}
+                        elif _pe_sh_int < min_lot_shares:
+                            _slow_k = ""
                 if _slow_k:
                     _claimed_pe.add(_slow_k)
                     try:
@@ -12292,6 +12475,12 @@ class PolymarketLiveHarvester:
                     if _fc_maker_cap_tk > max_rb + 1e-9 and (
                         is_verified_sp2_post_buzzer_final(candidate_box, sleeve_source=sleeve_src)
                         or max_rb >= 0.998 - 1e-9
+                        or (
+                            sleeve_src != "MKR_REWARD_COMPLETE_SET_SHIELD"
+                            and max_rb >= 0.995 - 1e-9
+                            and _fc_zero_fee_verified
+                            and bool(candidate_box.get("deterministic_clinch_verified") or candidate_box.get("verified_post_proposal_reward_shield"))
+                        )
                         or bool(candidate_box.get("_idle_cash_parking"))
                     ):
                         _hard_tk_ceil = (

@@ -1,7 +1,7 @@
 # DOMINUS — Authoritative Performance Baseline & Live-vs-Shadow Ledger (`PERFORMANCE_BASELINE.md`)
 
 **Baseline Established UTC:** `2026-11-16T11:13:13.991170+00:00` (Git `419d152`)  
-**Latest Measurement UTC:** `2026-12-15T02:49:30.533101+00:00` (`remote_kraken_finland`)
+**Latest Measurement UTC:** `2026-12-15T09:27:53.694003+00:00` (`remote_kraken_finland`)
 
 > [!IMPORTANT]
 > Simulated and shadow benchmarks (`is_real_money = False`) are strictly segregated from realized on-chain `pUSD` performance and may NEVER be reported as realized profit.
@@ -12,12 +12,12 @@
 
 | Metric | Baseline Value | Latest Measured Value | Delta |
 | :--- | :---: | :---: | :---: |
-| **Total Reconciled Book Equity (`USD`)** | `$264.023528` | `$133.366848` | `$-130.656680` |
-| **Liquid Free Collateral (`pUSD`)** | `$214.023528` | `$92.121848` | `$-121.901680` |
-| **Deployed R0 Complete-Set / Box Capital (`USD`)** | `$50.00` | `$41.24` | `$-8.76` |
-| **Mark-to-Bid Liquidation NAV (`USD`)** | `$260.5235` | `$126.9738` | `$-133.5497` (`unrl=$-6.39`) |
+| **Total Reconciled Book Equity (`USD`)** | `$264.023528` | `$123.016608` | `$-141.006920` |
+| **Liquid Free Collateral (`pUSD`)** | `$214.023528` | `$105.491608` | `$-108.531920` |
+| **Deployed R0 Complete-Set / Box Capital (`USD`)** | `$50.00` | `$17.52` | `$-32.48` |
+| **Mark-to-Bid Liquidation NAV (`USD`)** | `$260.5235` | `$123.9416` | `$-136.5819` (`unrl=$+0.92`) |
 | **Closed Trade Count & Realized Status** | `78W / 0L (100.0%)` | `500 total closed` | `See authoritative ledger & forensics` |
-| **Cumulative All-Time Realized P&L (`USD`)** | `$-105.4398` | `$-236.0965` | `$-130.6567` |
+| **Cumulative All-Time Realized P&L (`USD`)** | `$-105.4398` | `$-246.4467` | `$-141.0069` |
 | **Hot-Loop Latency (`p50` / `p95`)** | `0.56ms / 1.85ms` | `2.03ms / 14.13ms` | `Sub-ms vs 200ms speedbump` |
 
 ---
@@ -26,5 +26,5 @@
 
 | Shadow Suite | Baseline Simulated Metric | Latest Simulated Metric | Live Promotion Status |
 | :--- | :---: | :---: | :--- |
-| **`alpha124` Zero-Loss `T1000` Shadow** | `$1529.88` (`282W`) | `$461.69` (`199W`) | `Grad-8` (`8/8`, `0L`) feeder only |
+| **`alpha124` Zero-Loss `T1000` Shadow** | `$1529.88` (`282W`) | `$462.64` (`200W`) | `Grad-8` (`8/8`, `0L`) feeder only |
 | **Paper OOS Validation Benchmark** | `$2057.23` | `$2057.23` | Non-cash research benchmark |

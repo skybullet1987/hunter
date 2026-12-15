@@ -242,6 +242,25 @@ def _read_optional_json(path: Path) -> Optional[Dict[str, Any]]:
         return None
 
 
+def _load_effective_strategy_cfg(root_dir: Path) -> Optional[Dict[str, Any]]:
+    base_cfg = _read_optional_json(root_dir / "config" / "polymarket_strategy_and_risk.json")
+    if not isinstance(base_cfg, dict):
+        return base_cfg
+    overlay_cfg = _read_optional_json(root_dir / "data" / "polymarket" / "auto_grad_config_overlay.json")
+    if isinstance(overlay_cfg, dict):
+        try:
+            from src.polymarket_research.holistic_strategy_governance import _apply_auto_grad_overlay_dict
+
+            return _apply_auto_grad_overlay_dict(
+                base_cfg,
+                overlay_cfg,
+                approvals_dir=root_dir / "data" / "polymarket" / "paa" / "approvals",
+            )
+        except Exception:
+            pass
+    return base_cfg
+
+
 def _is_disputed_uma(rec: Any) -> bool:
     return (
         isinstance(rec, dict)
@@ -346,7 +365,7 @@ def classify_losing_trade_forensics(
         or _tr_u_top.startswith("R0_")
     )
     if (not _is_pure_r0_tourn) and (slv_u in MANAGED_R1_AND_FAML_SLEEVES or "LP_2A_MANAGED_SCRATCH" in cr):
-        cfg_eff = strategy_cfg if isinstance(strategy_cfg, dict) else (_read_optional_json(REPO_DIR / "config" / "polymarket_strategy_and_risk.json") or {})
+        cfg_eff = strategy_cfg if isinstance(strategy_cfg, dict) else (_load_effective_strategy_cfg(REPO_DIR) or {})
         rb_cfg = cfg_eff.get("riskless_boxes") or {}
         raw_pnl_f = rec.get("net_pnl_usd") if rec.get("net_pnl_usd") is not None else rec.get("realized_pnl_usd")
         loss_usd = max(0.0, -_safe_float(raw_pnl_f, 0.0))
@@ -600,6 +619,8 @@ def classify_losing_trade_forensics(
                 }
             if mid_s and side_u in {"YES", "NO"}:
                 sigs = list(barbell_signals) if barbell_signals is not None else _load_recent_barbell_signals(data_dir=data_dir)
+                _sig_pause_map = (rb_cfg.get("barbell_track_pause_effective_ts") or {}) if isinstance(rb_cfg, dict) else {}
+                _sig_live_tracks = grad_tracks | wave1_tracks | ({tr_u} if tr_u else set())
                 for sig in sigs:
                     if not isinstance(sig, dict):
                         continue
@@ -610,18 +631,37 @@ def classify_losing_trade_forensics(
                         continue
                     s_tr = str(sig.get("track_id") or sig.get("strategy_id") or "").strip().upper()
                     s_src = str(sig.get("source") or "BARBELL").strip().upper()
-                    if "BARBELL" not in s_src and not s_tr.startswith(("T2", "T3", "T4", "T5", "T6")):
+                    if "BARBELL" not in s_src and not s_tr.startswith(
+                        ("T2", "T3", "T4", "T5", "T6", "T7", "T8", "T9", "T10", "T11", "T12", "T13", "T14", "T15", "T16")
+                    ):
                         continue
                     s_ts = max(
                         _parse_ts(sig.get("emitted_ts")),
                         _parse_ts(sig.get("ts")),
                         _parse_ts(sig.get("timestamp_utc")),
                     )
-                    if entry_ts_f > 0.0 and s_ts > 0.0:
-                        if s_ts < entry_ts_f - 21600.0:
+                    if s_ts <= 0.0:
+                        continue
+                    if s_tr:
+                        _sig_hist_pause = _safe_float(DEFAULT_BARBELL_TRACK_PAUSE_TS.get(s_tr), 0.0)
+                        _sig_cfg_pause = _safe_float(_sig_pause_map.get(s_tr), 0.0)
+                        _sig_reset_ts = max(reset_map.get(s_tr, 0.0), 0.0)
+                        _sig_pause_ts = max(_sig_cfg_pause, _sig_hist_pause)
+                        if (
+                            _sig_pause_ts > 0.0
+                            and s_ts >= _sig_pause_ts
+                            and not (_sig_reset_ts > _sig_pause_ts and s_ts >= _sig_reset_ts)
+                        ):
                             continue
-                        if exit_ts_f > 0.0 and s_ts > exit_ts_f + 60.0:
+                        if grad_tracks or wave1_tracks:
+                            _was_hist_live = bool(_sig_pause_ts > 0.0 and s_ts < _sig_pause_ts)
+                            if s_tr not in _sig_live_tracks and not _was_hist_live:
+                                continue
+                    if entry_ts_f > 0.0:
+                        if s_ts < entry_ts_f - 1800.0 or s_ts > entry_ts_f + 60.0:
                             continue
+                    elif exit_ts_f > 0.0 and s_ts > exit_ts_f + 60.0:
+                        continue
                     return {
                         "suggested_classification": "PLUMBING_0_PARAM",
                         "rationale": (
@@ -665,7 +705,7 @@ def classify_losing_trade_forensics(
             "rationale": "Owner-authorized bounded-risk R1/Fam-L variance within configured scratch/clip caps; record EXPECTED_LOSS and preserve R0 operation.",
         }
     if slv_u in {"WS_FLASH_SPLIT_OVERROUND", "V8_FLASH_SPLIT_OVERROUND"}:
-        cfg_eff = strategy_cfg if isinstance(strategy_cfg, dict) else (_read_optional_json(REPO_DIR / "config" / "polymarket_strategy_and_risk.json") or {})
+        cfg_eff = strategy_cfg if isinstance(strategy_cfg, dict) else (_load_effective_strategy_cfg(REPO_DIR) or {})
         rb_cfg = cfg_eff.get("riskless_boxes") or {}
         paused_set = {str(x).strip().upper() for x in (rb_cfg.get("paused_riskless_sleeves") or []) if str(x).strip()}
         if slv_u in paused_set or (bool(rb_cfg) and not bool(rb_cfg.get("enable_v8_ws_flash_split_overround", False))):
@@ -736,7 +776,7 @@ def fetch_kraken_live_state() -> Dict[str, Any]:
             "ledger": _read_optional_json(local_root / "data" / "polymarket" / "paa" / "authoritative_financial_ledger.json"),
             "safeguard_active": sg_p.exists(),
             "safeguard": _read_optional_json(sg_p),
-            "strategy_cfg": _read_optional_json(local_root / "config" / "polymarket_strategy_and_risk.json"),
+            "strategy_cfg": _load_effective_strategy_cfg(local_root),
             "barbell_signals": _load_recent_barbell_signals(data_dir=local_root / "data" / "polymarket"),
             "bus_and_daemons": {
                 "core_units": u_map,
@@ -778,6 +818,7 @@ def fetch_kraken_live_state() -> Dict[str, Any]:
         "'safeguard_active': sg_p.exists(), "
         "'safeguard': rd(sg_p), "
         "'strategy_cfg': rd(r / 'config/polymarket_strategy_and_risk.json'), "
+        "'auto_grad_overlay': rd(r / 'data/polymarket/auto_grad_config_overlay.json'), "
         "'remote_audit_state': rd(r / 'data/polymarket/forensic_audit_state.json'), "
         "'barbell_signals': sigs, "
         "'bus_and_daemons': {'core_units': u_map, 'shm_bus_ages_sec': shm_ages, 'barbell_state_age_sec': bb_age, 'runtime_bug_alerts': rt_bugs}"
@@ -804,13 +845,26 @@ def fetch_kraken_live_state() -> Dict[str, Any]:
             raise
     assert res is not None
     payload = json.loads(res.stdout.strip())
+    eff_st_cfg = payload.get("strategy_cfg")
+    ov_st_cfg = payload.get("auto_grad_overlay")
+    if isinstance(eff_st_cfg, dict) and isinstance(ov_st_cfg, dict):
+        try:
+            from src.polymarket_research.holistic_strategy_governance import _apply_auto_grad_overlay_dict
+
+            eff_st_cfg = _apply_auto_grad_overlay_dict(
+                eff_st_cfg,
+                ov_st_cfg,
+                approvals_dir=REPO_DIR / "data" / "polymarket" / "paa" / "approvals",
+            )
+        except Exception:
+            pass
     return {
         "service_status": str(payload.get("service_status") or "unknown"),
         "state": payload.get("state") or {},
         "ledger": payload.get("ledger"),
         "safeguard_active": bool(payload.get("safeguard_active", False)),
         "safeguard": payload.get("safeguard"),
-        "strategy_cfg": payload.get("strategy_cfg"),
+        "strategy_cfg": eff_st_cfg,
         "remote_audit_state": payload.get("remote_audit_state"),
         "barbell_signals": payload.get("barbell_signals"),
         "bus_and_daemons": payload.get("bus_and_daemons"),
