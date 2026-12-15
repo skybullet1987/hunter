@@ -349,6 +349,10 @@ HARVESTER_TEST_MODULES: List[Tuple[str, str]] = [
     ("tests/test_pcl175_bucket2_delta_offset_priority.py", "Unit Tests: PCL-175 Bucket-2 Net-Delta Offset Candidate Priority"),
     ("tests/test_pcl176_sp2_endgame_ceiling_and_queue_hold.py", "Unit Tests: PCL-176 SP2 Zero-Breach Foul-Boosted NBA Q4 Ceiling & 2-Tick FIFO Queue-Hold"),
     ("tests/test_pcl177_r0_idle_parking_emitter_and_0999_short_uma.py", "Unit Tests: PCL-177 R0 Idle-Cash Parking Emitter Plumbing & <=60m $0.999 Short-UMA Preemptable Parking"),
+    ("tests/test_pcl178_r0_pruning_and_t15a_unit_safe_shadow.py", "Unit Tests: PCL-178 R0 Shadow Pruning & T15A v2.1 Unit-Safe Options Barrier Maker"),
+    ("tests/test_pcl179_v2_complement_merge_settlement_and_p1_velocity.py", "Unit Tests: PCL-179 Protocol V2 Complement-Merge Guard, Terminal Settlement, Global Halt Fix & P1 Velocity"),
+    ("tests/test_pcl180_v2_merge_parity_and_cross_date_hedged_exempt.py", "Unit Tests: PCL-180 Cross-Date Hedged Strike Exemption & Protocol V2 Instant-Merge Parity (S4A/R0_44/C1)"),
+    ("tests/test_pcl181_repeg_ws_tick_sync_and_precheck.py", "Unit Tests: PCL-181 Sub-Cent Repeg WS Tick Sync & Pre-Spawn Outbid Precheck"),
 ]
 
 _FUTURE_RE = re.compile(r"^(from\s+__future__\s+import\s+[^\n]+)$", flags=re.MULTILINE)

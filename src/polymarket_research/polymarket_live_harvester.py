@@ -3420,6 +3420,8 @@ class PolymarketLiveHarvester:
             str(intent.get("strategy_family") or "").upper() in _orch_fams
             or str(intent.get("box_type") or "").upper() in _orch_fams
             or str(intent.get("quote_mode") or "").upper() == "DUAL_BUY"
+            or bool(intent.get("is_complement_tp_exit", False))
+            or str(intent.get("trade_id") or "").startswith("GTRN_COMP_")
         )
 
     @staticmethod
@@ -3494,6 +3496,8 @@ class PolymarketLiveHarvester:
                 if not self._is_lp2a_dual_buy_intent(v)
                 and not self._is_active_supervised_lp2b_paired_bid(k, v)
                 and not self._is_active_supervised_c1_complement_intent(k, v, now_gh)
+                and not str(k).startswith("GTRN_COMP_")
+                and not (isinstance(v, dict) and bool(v.get("is_complement_tp_exit", False)))
                 and not (
                     isinstance(v, dict)
                     and (now_gh - float(v.get("heartbeat_ts") or v.get("ts") or v.get("submitted_at_ts") or 0.0)) < 45.0
@@ -8019,9 +8023,20 @@ class PolymarketLiveHarvester:
                 or (callable(getattr(self.executor, "has_merge_wallet_capability", None)) and bool(self.executor.has_merge_wallet_capability()))
             )
             _cid_ca = str(candidate_box.get("leg_a_condition_id") or "").strip()
+            from src.polymarket_research.riskless_protocol_v2_expansion import (
+                is_v2_position_manager_merge_blocked,
+            )
             from src.polymarket_research.stage_c_zero_loss_velocity import (
                 is_verified_same_condition_disputed_c1_instant_merge,
             )
+
+            _c1_v2_merge_blocked = is_v2_position_manager_merge_blocked(
+                candidate_box,
+                _cid_ca,
+                ex=self.executor,
+                extra_token_ids=(tok_a, tok_b),
+            )
+            _merge_wallet_ok = bool(_merge_wallet_ok and not _c1_v2_merge_blocked)
 
             _has_disp_uma_s1 = any(
                 str(v or "").strip().lower() == "disputed"
@@ -8049,6 +8064,7 @@ class PolymarketLiveHarvester:
                 return {"executed": False, "reason": "D001_DISPUTED_UMA_NON_INTERFERENCE"}
             _zf_c1_merge_ok = (
                 box_type == "COMPLETE_SET"
+                and not _c1_v2_merge_blocked
                 and (
                     _is_disputed_same_cond_c1
                     or (
@@ -12234,6 +12250,7 @@ class PolymarketLiveHarvester:
                 _mono_pre = time.monotonic()
                 _c400_pin_pre = bool(
                     _c400_pin_pre
+                    or bool(candidate_box.get("_coarse_01_tick_pinned") or candidate_box.get("force_coarse_01_tick"))
                     or (
                         isinstance(_c400_sll_pre, dict)
                         and tok_a in _c400_sll_pre
@@ -12277,14 +12294,23 @@ class PolymarketLiveHarvester:
                         or max_rb >= 0.998 - 1e-9
                         or bool(candidate_box.get("_idle_cash_parking"))
                     ):
+                        _hard_tk_ceil = (
+                            0.999
+                            if (
+                                not _c400_pin_pre
+                                and _fc_maker_cap_tk >= 0.999 - 1e-9
+                                and 0.0 < _tte_fc <= 3600.0 + 1e-9
+                            )
+                            else _hard_sll_rb_ceil
+                        )
                         _tk_rb_ceil = (
-                            min(_hard_sll_rb_ceil, 0.998)
+                            min(_hard_tk_ceil, 0.998)
                             if (
                                 bool(candidate_box.get("_idle_cash_parking"))
                                 and candidate_box.get("max_box_cost_net") is not None
                                 and float(candidate_box.get("max_box_cost_net") or 0.0) < 0.999 - 1e-9
                             )
-                            else _hard_sll_rb_ceil
+                            else _hard_tk_ceil
                         )
                         max_rb = min(_tk_rb_ceil, _fc_maker_cap_tk)
                         _fc_maker_0998_ok = True
@@ -13682,18 +13708,55 @@ class PolymarketLiveHarvester:
                             )
                             from src.polymarket_research.riskless_protocol_v2_expansion import _has_active_coarse_01_tick_override
 
-                            _rp_c400_pin = _has_active_coarse_01_tick_override(self.executor, tok_a)
+                            _rp_c400_pin = bool(
+                                _has_active_coarse_01_tick_override(self.executor, tok_a)
+                                or _rp_base.get("force_coarse_01_tick")
+                            )
                             if _rp_c400_pin:
-                                _rp_base.pop("_subcent_outbid_verified", None)
+                                for _stale_pin_k in ("_subcent_outbid_verified", "tick_size", "minimum_tick_size"):
+                                    _rp_base.pop(_stale_pin_k, None)
                                 _rp_base["leg_a_tick_size"] = 0.01
+                                _rp_base["leg_a_ws_tick_size"] = 0.01
+                                _rp_base["_coarse_01_tick_pinned"] = True
+                            _rp_live_tk = float(_rp_tk_snap or 0.0)
+                            if isinstance(_rp_w, Mapping):
+                                try:
+                                    _rpw_tk = float(_rp_w.get("minimum_tick_size") or _rp_w.get("tick_size") or 0.0)
+                                    if 0.0001 <= _rpw_tk <= 0.1:
+                                        _rp_live_tk = _rpw_tk
+                                except (TypeError, ValueError):
+                                    pass
+                            elif mkt_ws_s is not None and hasattr(mkt_ws_s, "get_tick_size"):
+                                try:
+                                    _ws_rp_tk = float(mkt_ws_s.get_tick_size(tok_a) or 0.0)
+                                    if 0.0001 <= _ws_rp_tk <= 0.1:
+                                        _rp_live_tk = _ws_rp_tk
+                                except (TypeError, ValueError):
+                                    pass
                             _rp_subcent_target = bool(abs(round(_rp_px_target * 100.0) - _rp_px_target * 100.0) > 1e-6)
                             _rp_subcent_posted = bool(abs(round(_rp_posted_px_snap * 100.0) - _rp_posted_px_snap * 100.0) > 1e-6)
-                            # Require genuine sub-cent price evidence (target or previous posted quote) so integer-grid
-                            # 0.94->0.95->0.96 repegs with stale CDN 0.001 metadata never bypass the integer-grid guard.
+                            # Require genuine sub-cent price evidence (target or previous posted quote without live
+                            # 0.01 reversion) so integer-grid repegs and 0.01-reverted books stay strictly capped.
+                            _rp_reverted_01 = bool(not _rp_subcent_target and _rp_live_tk >= 0.01 - 1e-9)
                             _rp_subcent_ok = bool(
                                 (not _rp_c400_pin)
-                                and (_rp_subcent_target or _rp_subcent_posted)
+                                and (_rp_subcent_target or (_rp_subcent_posted and not _rp_reverted_01))
                             )
+                            _rp_eff_subcent_tk = (
+                                round(_rp_live_tk, 4) if 0.0001 <= _rp_live_tk < 0.01 else 0.001
+                            )
+                            if _rp_subcent_ok:
+                                # Sync/clear stale pre-flip 0.01 tick fields (e.g. leg_a_ws_tick_size) so sub-cent
+                                # repegs (PCL-181) are not aborted 3ms later by check_ws_precheck_dust_outbid_impl.
+                                for _stale_tk_k in ("tick_size", "minimum_tick_size", "_coarse_01_tick_pinned"):
+                                    _rp_base.pop(_stale_tk_k, None)
+                                _rp_base["leg_a_tick_size"] = _rp_eff_subcent_tk
+                                _rp_base["leg_a_ws_tick_size"] = _rp_eff_subcent_tk
+                            elif not _rp_c400_pin and _rp_reverted_01 and _rp_base.get("_subcent_outbid_verified"):
+                                for _stale_rev_k in ("_subcent_outbid_verified", "tick_size", "minimum_tick_size", "_coarse_01_tick_pinned"):
+                                    _rp_base.pop(_stale_rev_k, None)
+                                _rp_base["leg_a_tick_size"] = 0.01
+                                _rp_base["leg_a_ws_tick_size"] = 0.01
                             _rp_ceil_cap = (
                                 0.999
                                 if (
@@ -13710,9 +13773,30 @@ class PolymarketLiveHarvester:
                                     "anchor_bid_px": _rp_px_target,
                                     "box_cost_net": _rp_px_target,
                                     **(
-                                        {"leg_a_tick_size": (round(_rp_tk_snap, 4) if 0.0001 <= _rp_tk_snap < 0.01 else 0.001), "_subcent_outbid_verified": True}
+                                        {
+                                            "leg_a_tick_size": _rp_eff_subcent_tk,
+                                            "leg_a_ws_tick_size": _rp_eff_subcent_tk,
+                                            "_subcent_outbid_verified": True,
+                                        }
                                         if _rp_subcent_ok
-                                        else ({"leg_a_tick_size": 0.01, "_subcent_outbid_verified": False} if _rp_c400_pin else {"_subcent_outbid_verified": False})
+                                        else (
+                                            {
+                                                "leg_a_tick_size": 0.01,
+                                                "leg_a_ws_tick_size": 0.01,
+                                                "_subcent_outbid_verified": False,
+                                                "_coarse_01_tick_pinned": True,
+                                            }
+                                            if _rp_c400_pin
+                                            else (
+                                                {
+                                                    "leg_a_tick_size": 0.01,
+                                                    "leg_a_ws_tick_size": 0.01,
+                                                    "_subcent_outbid_verified": False,
+                                                }
+                                                if _rp_reverted_01
+                                                else {"_subcent_outbid_verified": False}
+                                            )
+                                        )
                                     ),
                                     **({"max_box_cost_net": max(float(candidate_box.get("max_box_cost_net") or max_rb), min(_rp_ceil_cap, _rp_px_target))} if not _is_inv_comp_mkr else {}),
                                     **({"leg_a_max_price": max_rb} if (_is_inv_comp_mkr and not candidate_box.get("leg_a_max_price")) else {}),
@@ -13835,6 +13919,12 @@ class PolymarketLiveHarvester:
                                 or is_d1_dedupe_blocked(self, dedupe_k, pair_dedupe_k, [mid_a], _now_pe)
                             ):
                                 return
+                            from src.polymarket_research.riskless_protocol_v2_expansion import _has_active_coarse_01_tick_override
+
+                            _pe_c400_pin = bool(
+                                _has_active_coarse_01_tick_override(self.executor, tok_a)
+                                or candidate_box.get("force_coarse_01_tick")
+                            )
                             _next_cand_pe = {
                                 **candidate_box,
                                 "expiry_ts": _next_exp_pe,
@@ -13842,9 +13932,37 @@ class PolymarketLiveHarvester:
                                 "_bond1_repost_count": _repost_n_in + 1,
                                 "_bond1_first_post_ts": first_post_ts,
                             }
-                            if _clob_early_term:
-                                _next_cand_pe.pop("ws_books", None)
-                                _next_cand_pe.pop("ws_books_ts", None)
+                            for _stale_pe_k in (
+                                "ws_books",
+                                "ws_books_ts",
+                                "_posted_mono",
+                                "_whale_q_since_mono",
+                                "_dry_skip_renew",
+                                "_matched_notional_usd",
+                            ):
+                                _next_cand_pe.pop(_stale_pe_k, None)
+                            _pe_posted_subcent = bool(abs(round(posted_px * 100.0) - posted_px * 100.0) > 1e-6)
+                            if _pe_c400_pin:
+                                for _stale_pin_pe in ("_subcent_outbid_verified", "tick_size", "minimum_tick_size"):
+                                    _next_cand_pe.pop(_stale_pin_pe, None)
+                                _next_cand_pe["leg_a_tick_size"] = 0.01
+                                _next_cand_pe["leg_a_ws_tick_size"] = 0.01
+                                _next_cand_pe["_coarse_01_tick_pinned"] = True
+                            elif 0.0001 <= _tk_wf < 0.01 and (_pe_posted_subcent or candidate_box.get("_subcent_outbid_verified") is True):
+                                _pe_eff_tk = round(_tk_wf, 4)
+                                for _stale_pe_tk in ("tick_size", "minimum_tick_size", "_coarse_01_tick_pinned"):
+                                    _next_cand_pe.pop(_stale_pe_tk, None)
+                                _next_cand_pe["leg_a_tick_size"] = _pe_eff_tk
+                                _next_cand_pe["leg_a_ws_tick_size"] = _pe_eff_tk
+                                _next_cand_pe["_subcent_outbid_verified"] = True
+                            else:
+                                _next_cand_pe.pop("_coarse_01_tick_pinned", None)
+                                if _tk_wf >= 0.01 - 1e-9:
+                                    _next_cand_pe.pop("_subcent_outbid_verified", None)
+                                    for _stale_pe_01 in ("tick_size", "minimum_tick_size"):
+                                        _next_cand_pe.pop(_stale_pe_01, None)
+                                    _next_cand_pe["leg_a_tick_size"] = 0.01
+                                    _next_cand_pe["leg_a_ws_tick_size"] = 0.01
                             self._spawn_live_maker_anchor_box_task(_next_cand_pe)
 
                         _rp_tasks = self.__dict__.setdefault("_bond1_repost_bg_tasks", set())
@@ -15781,7 +15899,8 @@ class PolymarketLiveHarvester:
                     continue
                 if (
                     self._is_lp2a_dual_buy_intent(intent)
-                    or str(trade_id).startswith(("DOMB_Q_", "GTRN_Q_"))
+                    or str(trade_id).startswith(("DOMB_Q_", "GTRN_Q_", "GTRN_COMP_"))
+                    or (isinstance(intent, dict) and bool(intent.get("is_complement_tp_exit", False)))
                     or str(intent.get("sleeve") or intent.get("box_type") or "").upper() in {"DOMAIN_B_REBATE_MAKER", "GRADUATED_TOURNAMENT"}
                 ):
                     logger.info(f"[RECONCILIATION] Preserving managed maker intent {trade_id} for orchestrator reconciliation.")
@@ -18875,7 +18994,8 @@ class PolymarketLiveHarvester:
                                     or _k_pi in _in_p3a
                                     or _v_pi.get("live_maker_anchor_inflight")
                                     or self._is_lp2a_dual_buy_intent(_v_pi)
-                                    or str(_k_pi).startswith(("DOMB_Q_", "GTRN_Q_"))
+                                    or str(_k_pi).startswith(("DOMB_Q_", "GTRN_Q_", "GTRN_COMP_"))
+                                    or bool(_v_pi.get("is_complement_tp_exit", False))
                                     or str(_v_pi.get("sleeve") or _v_pi.get("box_type") or "").upper() in {"DOMAIN_B_REBATE_MAKER", "GRADUATED_TOURNAMENT"}
                                 ):
                                     continue

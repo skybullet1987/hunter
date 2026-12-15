@@ -478,7 +478,11 @@ def is_protocol_v2_market(market_or_event: Mapping[str, Any]) -> bool:
     """Detect whether a Gamma/CLOB market or event runs on Polymarket Protocol V2 (`ExchangeV3` / `PositionManager`)."""
     if not isinstance(market_or_event, Mapping):
         return False
-    if bool(market_or_event.get("isProtocolV2") or market_or_event.get("protocol_v2")):
+    if bool(
+        market_or_event.get("isProtocolV2")
+        or market_or_event.get("protocol_v2")
+        or market_or_event.get("is_protocol_v2")
+    ):
         return True
     pv = str(market_or_event.get("protocolVersion") or market_or_event.get("protocol_version") or "").strip().lower()
     if pv in {"2", "v2", "2.0", "exchange_v3", "exchangev3"}:
@@ -497,6 +501,161 @@ def is_protocol_v2_market(market_or_event: Mapping[str, Any]) -> bool:
         if raw and raw in _V2_ADDR_LOWER_SET:
             return True
     return False
+
+
+def is_protocol_v2_position_manager_market(
+    rec: Optional[Mapping[str, Any]],
+    condition_id: str = "",
+    *,
+    ex: Any = None,
+    extra_token_ids: Sequence[str] = (),
+) -> bool:
+    """
+    PCL-179 / PCL-180: Canonical single source of truth returning True when a market,
+    position, or multi-leg box runs on Polymarket Protocol V2 (`PositionManager 0x006F54...`,
+    `order_version >= 3`, `market_version`/`version`, executor `_order_version_cache >= 3`,
+    or structured V2 `0x01`/`0x02` `condition_id`) whose ERC-1155 balances are NOT held on
+    legacy V1 `CTF` (`0x4D97...`).
+    """
+    cids_to_check: List[str] = []
+    if condition_id:
+        cids_to_check.append(str(condition_id))
+    toks_to_check: List[str] = [str(tk).strip() for tk in (extra_token_ids or ()) if str(tk or "").strip()]
+    def _has_nonempty_position_ids(obj: Mapping[str, Any]) -> bool:
+        raw_pids = obj.get("positionIds") if obj.get("positionIds") is not None else obj.get("position_ids")
+        if isinstance(raw_pids, (list, tuple, set)):
+            return len(raw_pids) > 0
+        if isinstance(raw_pids, str):
+            s_pid = raw_pids.strip().lower()
+            return bool(s_pid and s_pid not in {"[]", "null", "none"})
+        return False
+
+    def _is_explicit_v1(obj: Mapping[str, Any]) -> bool:
+        _mv = str(obj.get("market_version") or "").strip().upper()
+        _vl = str(obj.get("version") or "").strip().lower()
+        if _mv in {"V1", "1", "2", "CTF", "CTF_V1"} or _vl in {"v1", "1", "2", "ctf", "ctf_v1"}:
+            return True
+        _ov = obj.get("order_version")
+        if _ov is not None and not isinstance(_ov, bool):
+            try:
+                if int(_ov) in (1, 2):
+                    return True
+            except (TypeError, ValueError):
+                pass
+        return False
+
+    if isinstance(rec, Mapping):
+        if is_protocol_v2_market(rec):
+            return True
+        for ov_k in ("order_version", "leg_a_order_version", "leg_b_order_version"):
+            ov_raw = rec.get(ov_k)
+            if ov_raw is not None and not isinstance(ov_raw, bool):
+                try:
+                    if int(ov_raw) >= 3:
+                        return True
+                except (TypeError, ValueError):
+                    pass
+        mv_u = str(rec.get("market_version") or "").strip().upper()
+        if mv_u in {"V2_POSITION", "PROTOCOL_V2", "EXCHANGE_V3"}:
+            return True
+        if str(rec.get("version") or "").strip().lower() in {"v2", "protocol_v2"}:
+            return True
+        # Match `infer_market_order_version` precedence (PCL-180 P1-5): live Gamma V1 markets carry
+        # backfilled `positionIds` alongside explicit `"version": "v1"` / `order_version in (1, 2)`.
+        if not _is_explicit_v1(rec) and _has_nonempty_position_ids(rec):
+            return True
+        for cid_k in (
+            "condition_id",
+            "conditionId",
+            "leg_a_condition_id",
+            "leg_b_condition_id",
+            "yes_condition_id",
+            "no_condition_id",
+            "hedge_condition_id",
+        ):
+            cv = str(rec.get(cid_k) or "").strip()
+            if cv:
+                cids_to_check.append(cv)
+        for tk_k in (
+            "token_id",
+            "opp_token_id",
+            "yes_token_id",
+            "no_token_id",
+            "leg_a_token_id",
+            "leg_b_token_id",
+            "tok_a",
+            "tok_b",
+            "hedge_token_id",
+            "partner_held_token_id",
+        ):
+            tv = str(rec.get(tk_k) or "").strip()
+            if tv:
+                toks_to_check.append(tv)
+        sub_legs: List[Mapping[str, Any]] = []
+        legs_raw = rec.get("legs")
+        if isinstance(legs_raw, Sequence) and not isinstance(legs_raw, (str, bytes)):
+            sub_legs.extend(lg for lg in legs_raw if isinstance(lg, Mapping))
+        hedge_leg_raw = rec.get("hedge_leg")
+        if isinstance(hedge_leg_raw, Mapping):
+            sub_legs.append(hedge_leg_raw)
+        for lg in sub_legs:
+            if is_protocol_v2_market(lg):
+                return True
+            lg_ov = lg.get("order_version")
+            if lg_ov is not None and not isinstance(lg_ov, bool):
+                try:
+                    if int(lg_ov) >= 3:
+                        return True
+                except (TypeError, ValueError):
+                    pass
+            lg_mv_u = str(lg.get("market_version") or "").strip().upper()
+            if lg_mv_u in {"V2_POSITION", "PROTOCOL_V2", "EXCHANGE_V3"}:
+                return True
+            if str(lg.get("version") or "").strip().lower() in {"v2", "protocol_v2"}:
+                return True
+            if not _is_explicit_v1(lg) and _has_nonempty_position_ids(lg):
+                return True
+            for lg_ck in ("condition_id", "conditionId"):
+                lg_cid = str(lg.get(lg_ck) or "").strip()
+                if lg_cid:
+                    cids_to_check.append(lg_cid)
+            for lg_tk_k in ("token_id", "opp_token_id", "yes_token_id", "no_token_id"):
+                lg_tk = str(lg.get(lg_tk_k) or "").strip()
+                if lg_tk:
+                    toks_to_check.append(lg_tk)
+    if ex is not None and toks_to_check:
+        _ov_cache = getattr(ex, "_order_version_cache", None)
+        if isinstance(_ov_cache, Mapping):
+            for _tk_v2 in toks_to_check:
+                try:
+                    if int(_ov_cache.get(_tk_v2) or 0) >= 3:
+                        return True
+                except (TypeError, ValueError):
+                    pass
+    for raw_cid in cids_to_check:
+        cid_s = str(raw_cid or "").strip().lower()
+        if cid_s.startswith("0x"):
+            cid_s = cid_s[2:]
+        if len(cid_s) == 64 and cid_s.startswith(("01", "02")) and ("00" * 8) in cid_s[32:]:
+            return True
+    return False
+
+
+def is_v2_position_manager_merge_blocked(
+    rec: Optional[Mapping[str, Any]],
+    condition_id: str = "",
+    *,
+    ex: Any = None,
+    extra_token_ids: Sequence[str] = (),
+) -> bool:
+    """
+    PCL-180: Returns True when legacy V1 CTF `mergePositions` cannot merge this Protocol V2
+    market (`is_protocol_v2_position_manager_market(...)` and executor lacks explicit boolean
+    `supports_v2_position_manager_merge is True` — fail-closed on `MagicMock` executors).
+    """
+    if getattr(ex, "supports_v2_position_manager_merge", False) is True:
+        return False
+    return is_protocol_v2_position_manager_market(rec, condition_id, ex=ex, extra_token_ids=extra_token_ids)
 
 
 _CONDITIONAL_OCCURRENCE_NEGRISK_RE = re.compile(
@@ -4419,8 +4578,14 @@ def check_per_event_concentration_cap(
     _cb_conc = str(cand.get("leg_b_condition_id") or "").strip()
     _ma_conc = str(cand.get("leg_a_market_id") or "").strip()
     _mb_conc = str(cand.get("leg_b_market_id") or "").strip()
+    _c1_v2_unmergeable = is_v2_position_manager_merge_blocked(
+        cand,
+        _ca_conc or _cb_conc or str(cand.get("condition_id") or "").strip(),
+        ex=getattr(harvester, "executor", None),
+    )
     _c1_same_cond_ok = (
-        (_c_fr_conc <= 1e-9 or bool(cand.get("c1_instant_merge_eligible")))
+        not _c1_v2_unmergeable
+        and (_c_fr_conc <= 1e-9 or bool(cand.get("c1_instant_merge_eligible")))
         and (not _ca_conc or not _cb_conc or _ca_conc == _cb_conc)
         and (not _ma_conc or not _mb_conc or _ma_conc == _mb_conc)
         and (
@@ -16584,8 +16749,19 @@ def _is_sll_verified_subcent_001_grid(
                 return True
         except (TypeError, ValueError):
             pass
+    _subcent_ver_flag = cand.get("_subcent_outbid_verified") is True
+    _leg_a_tk_raw = cand.get("leg_a_tick_size")
+    _has_leg_a_tk = _leg_a_tk_raw is not None and not isinstance(_leg_a_tk_raw, bool)
+    _verified_leg_a_bypass = bool(_subcent_ver_flag and _has_leg_a_tk)
     _has_pos_subcent = False
-    for _tk_k in ("leg_a_tick_size", "tick_size", "minimum_tick_size", "leg_a_ws_tick_size"):
+    # Verified live sub-cent repegs with an explicit leg_a_tick_size already observed sub-cent CLOB quotes;
+    # ignore stale leftover leg_a_ws_tick_size/tick_size/minimum_tick_size=0.01 metadata while honoring leg_a_tick_size.
+    _tk_keys = (
+        ("leg_a_tick_size",)
+        if _verified_leg_a_bypass
+        else ("leg_a_tick_size", "tick_size", "minimum_tick_size", "leg_a_ws_tick_size")
+    )
+    for _tk_k in _tk_keys:
         _raw_tk = cand.get(_tk_k)
         if _raw_tk is not None and not isinstance(_raw_tk, bool):
             try:
@@ -16596,7 +16772,7 @@ def _is_sll_verified_subcent_001_grid(
                     _has_pos_subcent = True
             except (TypeError, ValueError):
                 pass
-    if _has_pos_subcent or cand.get("_subcent_outbid_verified") is True:
+    if _verified_leg_a_bypass and _has_pos_subcent:
         return True
     _ws_bks = cand.get("ws_books")
     if isinstance(_ws_bks, Mapping) and _tok_chk and isinstance(_ws_bks.get(_tok_chk), Mapping):
@@ -16611,6 +16787,8 @@ def _is_sll_verified_subcent_001_grid(
                     return True
             except (TypeError, ValueError):
                 pass
+    if _has_pos_subcent or _subcent_ver_flag:
+        return True
     return False
 
 
@@ -17030,7 +17208,7 @@ def eval_sll_fresh_book_and_peg(
 ) -> Tuple[Optional[str], float, float, int, float]:
     _pin_c400 = bool(
         coarse_01_pinned
-        or (isinstance(candidate_box, Mapping) and candidate_box.get("_coarse_01_tick_pinned"))
+        or (isinstance(candidate_box, Mapping) and (candidate_box.get("_coarse_01_tick_pinned") or candidate_box.get("force_coarse_01_tick")))
     )
     if tk_wf <= 0.0:
         try:
@@ -17185,6 +17363,7 @@ def eval_sll_fresh_book_and_peg(
                 _rb_peg_cfg,
                 sleeve_source=_sl_cand_u,
                 tick_size_hint=_tk_hint_peg,
+                executor=(getattr(harvester, "executor", None) if harvester is not None else candidate_box.get("_executor")),
                 harvester=harvester,
                 idle_cash_pct=idle_cash_pct,
                 free_cash_usd=free_cash_usd,
@@ -17200,6 +17379,8 @@ def eval_sll_fresh_book_and_peg(
                 )
             ):
                 _dyn_peg_cap = min(_dyn_peg_cap, 0.998)
+            if _pin_c400 or tk_wf >= 0.01 - 1e-9:
+                max_rb = min(max_rb, 0.998)
             if _dyn_peg_cap > max_rb + 1e-9:
                 max_rb = _dyn_peg_cap
         if max_rb > 0.996 + 1e-9 and (is_mlk1 or bool(candidate_box.get("hold_to_maturity", True)) or bool(candidate_box.get("deterministic_clinch_verified"))):
@@ -21307,6 +21488,13 @@ async def maybe_merge_live_complete_sets_impl(self: Any, now_ts: float, exec_sta
         seen_boxes.add(b_id)
         seen_tids.add(tid)
         seen_tids.add(p_tid)
+        _pair_toks_v2 = (str(pos.get("token_id") or "").strip(), str(partner.get("token_id") or "").strip())
+        if is_v2_position_manager_merge_blocked(
+            pos, cid, ex=self.executor, extra_token_ids=_pair_toks_v2
+        ) or is_v2_position_manager_merge_blocked(
+            partner, cid, ex=self.executor, extra_token_ids=_pair_toks_v2
+        ):
+            continue
         if (now_ts - float(merge_cd.get(b_id, 0.0) or 0.0)) < 2.5:
             continue
         _partner_bt_u = str(partner.get("box_type") or "").upper()
@@ -21749,6 +21937,10 @@ async def execute_guarded_complement_merge_impl(
     cid = str(pos.get("condition_id") or "")
     exit_oid = pos.get("exit_order_id")
     if not cid or not exit_oid:
+        return False
+    if is_v2_position_manager_merge_blocked(
+        pos, cid, ex=self.executor, extra_token_ids=(str(pos.get("token_id") or "").strip(), str(opp_tok))
+    ):
         return False
     buy_fn = getattr(self.executor, "buy_complement_leg_fak", None)
     if not callable(buy_fn):
@@ -28528,13 +28720,19 @@ def eval_ws_c1_complete_set_impl(
         cd_map[mid] = now_f + 5.0
         return None
     collat_nav = float(harvester.get_reconciled_equity_usd()) if hasattr(harvester, "get_reconciled_equity_usd") else float(getattr(harvester, "live_bankroll", 48.0) or 48.0)
+    _c1_ws_v2_unmergeable = is_v2_position_manager_merge_blocked(
+        pair,
+        str(pair.get("condition_id") or "").strip(),
+        ex=getattr(harvester, "executor", None),
+        extra_token_ids=(tok_a, tok_b),
+    )
     vel_ok, _ = passes_capital_velocity_hurdle(
         box_type="C1_BINARY_COMPLETE_SET",
         sleeve_src=sl_ws_c1,
         collat_usd=collat_nav,
         rem_tte_sec=rem_s,
         box_cost_net=cost_sum,
-        merge_wallet_ok=bool(pair_fr <= 1e-9),
+        merge_wallet_ok=bool(pair_fr <= 1e-9 and not _c1_ws_v2_unmergeable),
         cfg=GLOBAL_GOVERNANCE_MANAGER.snapshot,
     )
     if not vel_ok:
@@ -29744,12 +29942,12 @@ def _hv__d1_step2_budget_and_bal_prep(
                     "N1_NEGRISK_CROSS_BOX",
                     "TW1_COUNTING_TRUNCATION_AND_BOX",
                     "FED1_CENTRAL_BANK_LP_BOX",
-                    "C1_BINARY_COMPLETE_SET",
                     "NR0_ZERO_FEE_SLATE_ARB",
                     "FT_DUP1_EXACT_CROSS_EVENT_BOX",
                     "FT_STRIKE1_VERIFIED_DOMINANCE_BOX",
                     "XV_SUBSET_NO_2LEG_BOX",
                 }
+                or (sleeve_src == "C1_BINARY_COMPLETE_SET" and bool(_merge_wallet_ok))
                 or (
                     sleeve_src == "CAL1_DEADLINE_SURVIVAL_AND_SCALAR_LADDER_BOX"
                     and (own_grad or _ft_cert_2l)
@@ -40871,6 +41069,7 @@ def compute_ws_precheck_effective_max_bid_px(
     now_ts: float,
     *,
     harvester: Any = None,
+    tick_size_hint: Optional[float] = None,
 ) -> float:
     """Computes effective PostOnly maker max bid cap for pre-spawn WS outbid checks and `MKT_SLL_CD` scoping."""
     sl_u = str(sleeve_src or candidate_box.get("sleeve_source") or "").strip().upper()
@@ -40956,6 +41155,7 @@ def compute_ws_precheck_effective_max_bid_px(
                 for_taker_sweep=False,
                 executor=getattr(harvester, "executor", None) if harvester is not None else None,
                 harvester=harvester,
+                tick_size_hint=tick_size_hint,
             )
             if dyn_ws_cap > max_rb_ws + 1e-9:
                 max_rb_ws = min(_ws_hard_ceil, dyn_ws_cap)
@@ -40995,14 +41195,13 @@ def check_ws_precheck_dust_outbid_impl(
     now_ts: float,
 ) -> Optional[Dict[str, Any]]:
     """Checks pre-spawn WS top-bid cap, allowing `<= sll_outbid_queue_ahead_usd` dust queue joins."""
-    max_rb_ws = compute_ws_precheck_effective_max_bid_px(
-        candidate_box, sleeve_src, rb_inf, now_ts, harvester=harvester
-    )
     top_b_ws = 0.0
     above_ws_u = 0.0
     wall_0999_ws_sh = 0.0
     best_ask_ws = 1.000
-    mkt_ws_pre = harvester._pos_market_ws
+    subcent_96_ws_u = 0.0
+    bid_levels_ws: List[Tuple[float, float]] = []
+    mkt_ws_pre = getattr(harvester, "_pos_market_ws", None)
     l1_pre = mkt_ws_pre.get_l1_bbo(tok_a, max_age_sec=1.5) if hasattr(mkt_ws_pre, "get_l1_bbo") else None
     bk_pre_ws = mkt_ws_pre.get_book(tok_a, max_age_sec=1.5) if hasattr(mkt_ws_pre, "get_book") else None
     if isinstance(bk_pre_ws, dict) and (bk_pre_ws.get("bids") or []):
@@ -41011,10 +41210,12 @@ def check_ws_precheck_dust_outbid_impl(
             bs_w = float(bw_lv.get("size", 0.0) if isinstance(bw_lv, dict) else bw_lv[1])
             if bp_w > top_b_ws:
                 top_b_ws = bp_w
-            if bp_w > max_rb_ws + 1e-6 and bs_w > 0.0:
-                above_ws_u += bp_w * bs_w
-            if bp_w >= 0.9990 - 1e-6 and bs_w > 0.0:
-                wall_0999_ws_sh += bs_w
+            if bs_w > 0.0:
+                bid_levels_ws.append((bp_w, bs_w))
+                if bp_w >= 0.96 - 1e-9 and abs(round(bp_w * 100.0) - bp_w * 100.0) > 1e-6:
+                    subcent_96_ws_u += bp_w * bs_w
+                if bp_w >= 0.9990 - 1e-6:
+                    wall_0999_ws_sh += bs_w
         _asks_ws_pre = [
             float(aw_lv["price"] if isinstance(aw_lv, dict) else aw_lv[0])
             for aw_lv in (bk_pre_ws.get("asks") or [])
@@ -41024,12 +41225,35 @@ def check_ws_precheck_dust_outbid_impl(
             best_ask_ws = min(_asks_ws_pre)
     elif isinstance(l1_pre, tuple) and len(l1_pre) >= 1 and float(l1_pre[0] or 0.0) > 0.0:
         top_b_ws = float(l1_pre[0])
-        _l1_b_sz = float(l1_pre[1] if len(l1_pre) >= 2 else 0.0)
-        above_ws_u = _l1_b_sz * top_b_ws if top_b_ws > max_rb_ws + 1e-6 else 0.0
+        _l1_b_sz = float((l1_pre[1] if len(l1_pre) >= 2 else 0.0) or 0.0)
+        if _l1_b_sz > 0.0:
+            bid_levels_ws.append((top_b_ws, _l1_b_sz))
+            if top_b_ws >= 0.96 - 1e-9 and abs(round(top_b_ws * 100.0) - top_b_ws * 100.0) > 1e-6:
+                subcent_96_ws_u = _l1_b_sz * top_b_ws
         if top_b_ws >= 0.9990 - 1e-6:
             wall_0999_ws_sh = _l1_b_sz
         if len(l1_pre) >= 3 and float(l1_pre[2] or 0.0) > 0.0:
             best_ask_ws = float(l1_pre[2])
+    _pre_ex = getattr(harvester, "executor", None)
+    _bk_pre_explicit_tk = 0.0
+    if isinstance(bk_pre_ws, dict):
+        try:
+            _bk_pre_explicit_tk = float(bk_pre_ws.get("minimum_tick_size") or bk_pre_ws.get("tick_size") or 0.0)
+        except (TypeError, ValueError):
+            _bk_pre_explicit_tk = 0.0
+    _pre_coarse_pinned = bool(
+        candidate_box.get("force_coarse_01_tick")
+        or candidate_box.get("_coarse_01_tick_pinned")
+        or _bk_pre_explicit_tk >= 0.01 - 1e-9
+        or _has_active_coarse_01_tick_override(_pre_ex, tok_a)
+    )
+    _pre_tick_hint = 0.001 if (not _pre_coarse_pinned and subcent_96_ws_u > 15.0) else None
+    max_rb_ws = compute_ws_precheck_effective_max_bid_px(
+        dict(candidate_box), sleeve_src, rb_inf, now_ts, harvester=harvester, tick_size_hint=_pre_tick_hint
+    )
+    for bp_w, bs_w in bid_levels_ws:
+        if bp_w > max_rb_ws + 1e-6:
+            above_ws_u += bp_w * bs_w
     _min_ws_w999_sh = max(500.0, float(rb_inf.get("congested_0999_wall_min_shares", 5000.0) or 5000.0))
     if wall_0999_ws_sh >= _min_ws_w999_sh and best_ask_ws > 0.9990 + 1e-9:
         if dedupe_k:

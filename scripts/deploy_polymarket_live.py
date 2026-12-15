@@ -603,6 +603,10 @@ DEPLOY_MANIFEST: Tuple[str, ...] = (
     "tests/test_pcl175_bucket2_delta_offset_priority.py",
     "tests/test_pcl176_sp2_endgame_ceiling_and_queue_hold.py",
     "tests/test_pcl177_r0_idle_parking_emitter_and_0999_short_uma.py",
+    "tests/test_pcl178_r0_pruning_and_t15a_unit_safe_shadow.py",
+    "tests/test_pcl179_v2_complement_merge_settlement_and_p1_velocity.py",
+    "tests/test_pcl180_v2_merge_parity_and_cross_date_hedged_exempt.py",
+    "tests/test_pcl181_repeg_ws_tick_sync_and_precheck.py",
 )
 
 # v13.0 Tier-0 local Windows/dev deployed-model comprehensive QA gate (62+ suites).
@@ -774,6 +778,10 @@ LOCAL_DEPLOYED_MODELS_QA_GATE: Tuple[str, ...] = (
     "tests/test_pcl175_bucket2_delta_offset_priority.py",
     "tests/test_pcl176_sp2_endgame_ceiling_and_queue_hold.py",
     "tests/test_pcl177_r0_idle_parking_emitter_and_0999_short_uma.py",
+    "tests/test_pcl178_r0_pruning_and_t15a_unit_safe_shadow.py",
+    "tests/test_pcl179_v2_complement_merge_settlement_and_p1_velocity.py",
+    "tests/test_pcl180_v2_merge_parity_and_cross_date_hedged_exempt.py",
+    "tests/test_pcl181_repeg_ws_tick_sync_and_precheck.py",
 )
 
 REMOTE_PYTEST_GATE: Tuple[str, ...] = tuple(
