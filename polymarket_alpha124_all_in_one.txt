@@ -1,7 +1,7 @@
 """
 ========================================================================================
 DOMINUS POLYMARKET ALPHA-124 EXPANSION + PROJECTIONS + TESTS (COMPANION BUNDLE)
-Generated: 2026-12-15 09:10:45 UTC
+Generated: 2026-12-15 14:28:16 UTC
 Pairs with polymarket_all_in_one.txt (no artificial size cap per D-016)
 Repository: C:/Users/Anton/source/repos/Dominus
 ========================================================================================
@@ -22,7 +22,7 @@ TABLE OF CONTENTS (Exact 1-Based Line Ranges & Raw Module Sizes):
   [13] src/polymarket_research/riskless_frontier_v2_engine.py (Lines 18,026 - 19,915 | 90,303 B) :: Riskless Frontier v2 Engine (NR2 Subset Convert + Free Tail, SP4 NBA Props, BOND2 Whitelisted MOOv2, SOC1 3-Way Soccer, LP1 Implication Matrix, API1 BO3 Esports)
   [14] src/polymarket_research/riskless_frontier_v3_engine.py (Lines 19,916 - 22,250 | 113,133 B) :: Riskless Frontier v3 Engine (NFL Exact Margin/Spread, Subperiod Clinch, Deadline Ladder, Tennis Retirement-Safe Corridor, Multi-Sport Post-Review Clinch)
   [15] src/polymarket_research/riskless_frontier_v4_engine.py (Lines 22,251 - 24,782 | 126,900 B) :: Riskless Frontier v4 Evergreen Engine (AFF1 Subperiod Collapse, SOC2 83-State Lattice, NFL_PRP1 Locks, SUM1 Frechet Triangles, CRY_INC1 Binance Inclusion, MKR_LOCK1)
-  [16] src/polymarket_research/alpha_124_shadow_daemon.py (Lines 24,783 - 46,195 | 1,180,819 B) :: Unified Multi-Vertical Shadow Daemon (Crypto, Weather METAR/HKO, Pyth Commodities/Metals/Equities, Sports, UMA Bonds, Frontier v2/v3/v4)
+  [16] src/polymarket_research/alpha_124_shadow_daemon.py (Lines 24,783 - 46,398 | 1,191,118 B) :: Unified Multi-Vertical Shadow Daemon (Crypto, Weather METAR/HKO, Pyth Commodities/Metals/Equities, Sports, UMA Bonds, Frontier v2/v3/v4)
 """
 
 from __future__ import annotations
@@ -26314,9 +26314,15 @@ class Alpha124ShadowDaemon:
         ):
             ev_obj.pop(_bk, None)
         _mkts = ev_obj.get("markets")
-        if isinstance(_mkts, list):
+        if isinstance(_mkts, list) and _mkts:
+            _preserve_fn = getattr(Alpha124ShadowDaemon, "_preserve_dispute_meta_fn", None)
+            if _preserve_fn is None:
+                from src.polymarket_research.riskless_protocol_v2_expansion import preserve_compact_dispute_metadata as _preserve_fn
+                Alpha124ShadowDaemon._preserve_dispute_meta_fn = _preserve_fn
+
             for _m_obj in _mkts:
                 if isinstance(_m_obj, dict):
+                    _preserve_fn(_m_obj, parent_event=ev_obj)
                     for _mk in (
                         "events",
                         "chats",
@@ -43241,6 +43247,8 @@ class Alpha124ShadowDaemon:
         ]
 
         def _slim_uma_mkt(m_in: Dict[str, Any]) -> Dict[str, Any]:
+            from src.polymarket_research.riskless_protocol_v2_expansion import preserve_compact_dispute_metadata
+
             parent_eid = m_in.get("_parent_event_id")
             if not parent_eid and isinstance(m_in.get("events"), list) and m_in["events"]:
                 _ev0 = m_in["events"][0]
@@ -43254,6 +43262,7 @@ class Alpha124ShadowDaemon:
             out_m = {k: (v[:600] if k == "description" and isinstance(v, str) and len(v) > 600 else v) for k, v in m_in.items() if k not in _drop_u}
             if parent_eid and "_parent_event_id" not in out_m:
                 out_m["_parent_event_id"] = parent_eid
+            preserve_compact_dispute_metadata(out_m, m_in)
             return out_m
 
         reg_task = asyncio.create_task(asyncio.to_thread(self._load_registry_proposed_uma_markets, now_ts))
@@ -43411,6 +43420,139 @@ class Alpha124ShadowDaemon:
                                     _onchain_u.pop(h_mid, None)
         batch_pages = []
         _uma_disc_cap = 250 if (getattr(self, "riskless_bridge_only", False) and not self.single_scan) else 600
+        # PCL-184: Re-hydrate non-disputed prior UMA markets (Polygon OptimisticOracleV2 / Hook A)
+        # across >=300s deep sweeps so active low-volume/tail UMA markets are not wiped to UMA=0.
+        if (
+            _do_deep_uma
+            and isinstance(_prev_uma, dict)
+            and _prev_uma
+            and (not _is_mock_uma or bool(getattr(self, "_hydrate_prev_uma_in_mock", False)))
+        ):
+            missing_prev = sorted(
+                [
+                    m_id
+                    for m_id, m_prev in _prev_uma.items()
+                    if isinstance(m_prev, Mapping)
+                    and m_id not in found
+                    and m_id not in seen_this_pass
+                    and m_id not in ("6707502", "6707503")
+                    and float(_disp_map_u.get(m_id, 0.0) or 0.0) <= float(now_ts)
+                    and not m_prev.get("closed")
+                    and str(m_prev.get("umaResolutionStatus") or "").strip().lower() == "proposed"
+                ],
+                key=lambda k_m: -(
+                    (
+                        1000000.0
+                        if (
+                            0.90 <= float(_prev_uma[k_m].get("bestBid") or 0.0) <= 0.9985
+                            or 0.001 <= float(_prev_uma[k_m].get("bestAsk") or 1.0) <= 0.10
+                        )
+                        else 0.0
+                    )
+                    + float(_prev_uma[k_m].get("volume24hr") or 0.0)
+                ),
+            )
+            _prev_room = max(0, int(_uma_disc_cap) - len(found))
+            _hyd_prev_ids = missing_prev[:_prev_room]
+            if _prev_room < len(missing_prev):
+                _hot_overflow = [
+                    m_id
+                    for m_id in missing_prev[_prev_room:]
+                    if (
+                        0.90 <= float(_prev_uma[m_id].get("bestBid") or 0.0) <= 0.9985
+                        or 0.001 <= float(_prev_uma[m_id].get("bestAsk") or 1.0) <= 0.10
+                    )
+                ][:80]
+                if _hot_overflow:
+                    _hyd_prev_ids.extend(_hot_overflow)
+            if _hyd_prev_ids:
+                _PERM_DISPUTE_CACHE_TOKENS = (
+                    "DISPUTE",
+                    "OO_STATE_4",
+                    "OO_STATE_5",
+                    "OO_STATE_6",
+                    "WS_DISPUTE",
+                    "CTF_CONDITION_ALREADY_RESOLVED",
+                    "TIE_50_50",
+                    "QUESTION_FLAGS",
+                    "PRIOR_DISPUTE",
+                    "NOT_PROPOSED",
+                    "EXCESS_PROPOSAL_CYCLES",
+                )
+
+                def _apply_prev_chunk(ch_p: List[str], h_pg_p: Any) -> None:
+                    if not isinstance(h_pg_p, list):
+                        for m_prev_id in ch_p:
+                            m_prev_obj = _prev_uma.get(m_prev_id)
+                            if not (
+                                isinstance(m_prev_obj, Mapping)
+                                and m_prev_id not in found
+                                and float(_disp_map_u.get(m_prev_id, 0.0) or 0.0) <= float(now_ts)
+                                and not m_prev_obj.get("closed")
+                                and str(m_prev_obj.get("umaResolutionStatus") or "").strip().lower() == "proposed"
+                            ):
+                                continue
+                            if isinstance(_onchain_u, dict):
+                                _c_ent = _onchain_u.get(m_prev_id)
+                                if (
+                                    isinstance(_c_ent, tuple)
+                                    and len(_c_ent) >= 2
+                                    and isinstance(_c_ent[1], Mapping)
+                                    and not _c_ent[1].get("verified")
+                                    and any(tok in str(_c_ent[1].get("reason") or "").upper() for tok in _PERM_DISPUTE_CACHE_TOKENS)
+                                ):
+                                    continue
+                            m_prev_copy = dict(m_prev_obj)
+                            if is_objective_uma_market(m_prev_copy)[0]:
+                                found[m_prev_id] = _slim_uma_mkt(m_prev_copy)
+                        return
+                    for h_cm in h_pg_p:
+                        if not isinstance(h_cm, dict):
+                            continue
+                        self._strip_gamma_bloat_inplace(h_cm)
+                        h_mid = str(h_cm.get("id") or "").strip()
+                        if not h_mid or h_mid in ("6707502", "6707503"):
+                            continue
+                        ok_h, rsn_h = is_objective_uma_market(h_cm)
+                        if ok_h and float(_disp_map_u.get(h_mid, 0.0) or 0.0) <= float(now_ts):
+                            found[h_mid] = _slim_uma_mkt(h_cm)
+                        else:
+                            found.pop(h_mid, None)
+                            rsn_hu = str(rsn_h or "").upper()
+                            if "DISPUTE" in rsn_hu or "EXCESS_PROPOSAL_CYCLES" in rsn_hu:
+                                _disp_map_u[h_mid] = float(now_ts) + 7200.0
+                                if isinstance(_onchain_u, dict):
+                                    _onchain_u.pop(h_mid, None)
+
+                hyd_prev_chunks = [_hyd_prev_ids[i : i + 40] for i in range(0, len(_hyd_prev_ids), 40)]
+                if getattr(self, "riskless_bridge_only", False) and not _is_mock_uma:
+                    for ch_p in hyd_prev_chunks:
+                        h_pg_p: Any = None
+                        try:
+                            h_pg_p = await self.fetch_json(
+                                f"{GAMMA_URL}/markets?limit=50&" + "&".join(f"id={x}" for x in ch_p),
+                                timeout=4.5,
+                            )
+                        except Exception:
+                            h_pg_p = None
+                        _apply_prev_chunk(ch_p, h_pg_p)
+                        del h_pg_p
+                else:
+                    hyd_prev_pages = list(
+                        await asyncio.gather(
+                            *(
+                                self.fetch_json(
+                                    f"{GAMMA_URL}/markets?limit=50&" + "&".join(f"id={x}" for x in ch_p),
+                                    timeout=4.5,
+                                )
+                                for ch_p in hyd_prev_chunks
+                            ),
+                            return_exceptions=True,
+                        )
+                    )
+                    for ch_p, h_pg_p in zip(hyd_prev_chunks, hyd_prev_pages):
+                        _apply_prev_chunk(ch_p, h_pg_p)
+                    del hyd_prev_pages
         cap_and_slim_uma_proposed_markets(found, max_items=_uma_disc_cap)
         self._record_gamma_order_versions(found)
         self.uma_proposed_markets = found
@@ -43452,11 +43594,37 @@ class Alpha124ShadowDaemon:
             cached_v = self.uma_onchain_cache.get(mid)
             bb_p = float(m.get("bestBid") or 0.0)
             ba_p = float(m.get("bestAsk") or 1.0)
-            is_hot_uma = bool(0.88 <= bb_p <= 0.999 or 0.001 <= ba_p <= 0.12 or 0.88 <= ba_p <= 0.999)
+            _tot_v_cand = max(
+                float(m.get("volume24hr") or 0.0),
+                float(m.get("volumeNum") or m.get("volume") or 0.0),
+            )
+            _is_empty_book_cand_uma = bool(bb_p < 0.940 and ba_p >= 0.995 and _tot_v_cand >= 100.0)
+            is_hot_uma = bool(
+                0.88 <= bb_p <= 0.999
+                or 0.001 <= ba_p <= 0.12
+                or 0.88 <= ba_p <= 0.999
+                or _is_empty_book_cand_uma
+            )
             ttl_v = 90.0 if is_hot_uma else (900.0 if _is_bridge_uma else 240.0)
             if cached_v is not None:
                 rsn = str(cached_v[1].get("reason") or "")
-                if any(k in rsn for k in ("DISPUTER", "TIE_50_50", "QUESTION_FLAGS", "PRIOR_DISPUTE", "PREMATURE_PROPOSAL", "MARKET_BEFORE_END_DATE")):
+                if any(
+                    k in rsn
+                    for k in (
+                        "DISPUTER",
+                        "TIE_50_50",
+                        "QUESTION_FLAGS",
+                        "PRIOR_DISPUTE",
+                        "OO_STATE_4",
+                        "OO_STATE_5",
+                        "OO_STATE_6",
+                        "WS_DISPUTE",
+                        "CTF_CONDITION_ALREADY_RESOLVED",
+                        "NON_BINARY_PRICE",
+                    )
+                ):
+                    ttl_v = max(ttl_v, 900.0 if _is_bridge_uma else 300.0)
+                elif any(k in rsn for k in ("PREMATURE_PROPOSAL", "MARKET_BEFORE_END_DATE")):
                     ttl_v = max(ttl_v, 300.0)
             if cached_v is not None and (now - cached_v[0]) < ttl_v:
                 ver = cached_v[1]
@@ -43476,7 +43644,11 @@ class Alpha124ShadowDaemon:
                     if ok_nba:
                         verified_list.append((mid, m, ver))
             else:
-                tradeable_score = (1000000.0 if (0.90 <= bb_p <= _hot_bb_hi_uma or 0.001 <= ba_p <= 0.10 or 0.90 <= ba_p <= _hot_bb_hi_uma) else 0.0) + float(m.get("volume24hr") or 0.0)
+                tradeable_score = (
+                    1000000.0
+                    if (0.90 <= bb_p <= _hot_bb_hi_uma or 0.001 <= ba_p <= 0.10 or 0.90 <= ba_p <= _hot_bb_hi_uma)
+                    else (500000.0 if _is_empty_book_cand_uma else 0.0)
+                ) + float(m.get("volume24hr") or 0.0)
                 uncached_batch.append((tradeable_score, mid, m))
 
         if uncached_batch:
@@ -43609,6 +43781,13 @@ class Alpha124ShadowDaemon:
                 _mkr_vel = (_eff_edge_r / _rem_r) * _liq_boost_r * (1.25 if _ask_u >= 5.0 else (0.60 if _vol24_r >= 500.0 else 0.20))
                 if _rw_shield_prio:
                     _mkr_vel *= 1.5
+            elif (
+                _wb_r < 0.940
+                and _lb_r <= 0.004
+                and (_wa_r <= 0.0 or _wa_r >= 0.996)
+                and (not _has_g_vol_r or _tot_vol_r >= 100.0)
+            ):
+                _mkr_vel = (0.0045 / _rem_r) * 0.25
             else:
                 _mkr_vel = -1.0
             return (_taker_ok, _two_sided_active, _rw_shield_prio, _imminent_2h_r, _mkr_vel)
@@ -43641,6 +43820,7 @@ class Alpha124ShadowDaemon:
                 "_s2_meta": {
                     "proposal_age_sec": round(float(ver.get("proposal_age_sec") if ver.get("proposal_age_sec") is not None else _b1_age), 1),
                     "dispute_risk": bool(_risk_b1["dispute_risk"]),
+                    "hard_dispute_veto": bool(_risk_b1.get("hard_dispute_veto", False)),
                     "deterministic_clinch_verified": bool(not _risk_b1["dispute_risk"] and _db_cons_b1),
                     "uma_proposed_verified": bool("disput" not in _b1_uma_st and not _risk_b1["dispute_risk"]),
                     "is_zero_fee": bool(_b1_fr_meta <= 1e-9),
@@ -43666,8 +43846,23 @@ class Alpha124ShadowDaemon:
                     **({"event_id": _ev_id_b1} if _ev_id_b1 else {}),
                 },
             }
-            # Strict Dual-Book Consensus Gate: losing side bid <= 0.8c, winning side bid >= 94c, and active losing ask <= 2.5c
-            if lose_bid > 0.008 or win_bid < 0.940 or (lose_ask < 0.50 and lose_ask > 0.025):
+            _win_ask_pre_b1, _ = self._best_ask_sz(bk_w)
+            _b1_eff_prop_age = float(ver.get("proposal_age_sec") if ver.get("proposal_age_sec") is not None else _b1_age)
+            _b1_first_mover_empty_ok = bool(
+                win_bid < 0.940
+                and str(ver.get("oo_state") or "") in ("PROPOSED_UNDISPUTED", "2")
+                and "disput" not in _b1_uma_st
+                and not _risk_b1["dispute_risk"]
+                and not bool(_risk_b1.get("hard_dispute_veto"))
+                and float(ver.get("rem_challenge_sec") or 0.0) >= 180.0
+                and (_b1_eff_prop_age >= 900.0 or (0.0 < lose_ask <= 0.015))
+                and lose_bid <= 0.004
+                and (lose_ask >= 0.50 or lose_ask <= 0.015)
+                and (_win_ask_pre_b1 <= 0.0 or _win_ask_pre_b1 >= 0.996)
+                and (not _has_gamma_vol_b1 or _tot_vol_b1 >= 100.0)
+            )
+            # Strict Dual-Book Consensus Gate: losing side bid <= 0.8c, winning side bid >= 94c (unless verified on-chain first-mover empty book), and active losing ask <= 2.5c
+            if lose_bid > 0.008 or (win_bid < 0.940 and not _b1_first_mover_empty_ok) or (lose_ask < 0.50 and lose_ask > 0.025):
                 continue
             _win_ask_u_b1 = sum(
                 float(a.get("price", 0.0) or 0.0) * float(a.get("size", 0.0) or 0.0)
@@ -43895,8 +44090,8 @@ class Alpha124ShadowDaemon:
                 not taker_bond_qual
                 and not opened_bond
                 and not _zero_supply_ghost_b1
-                and 0.940 <= win_bid <= _b1_rw_unburied_max
-                and lose_bid <= 0.008
+                and ((0.940 <= win_bid <= _b1_rw_unburied_max) or _b1_first_mover_empty_ok)
+                and lose_bid <= (0.004 if _b1_first_mover_empty_ok else 0.008)
                 and _b1_rem_s >= 120.0 - 1e-6
             ):
                 bk_w_mkr = dict(bk_w)
@@ -43905,7 +44100,8 @@ class Alpha124ShadowDaemon:
                     or (0.984 <= win_bid < 0.985 and (_win_ask_b1 <= 0.0 or _win_ask_b1 > 0.985))
                 )
                 _use_rw_shield_b1 = bool(
-                    _is_verified_rw_pool_b1
+                    not _b1_first_mover_empty_ok
+                    and _is_verified_rw_pool_b1
                     and _rw_pool_b1 >= 25.0
                     and _rw_quote_band_ok
                     and win_bid <= 0.995
@@ -43914,6 +44110,7 @@ class Alpha124ShadowDaemon:
                     **(bk_w.get("_s2_meta") or {}),
                     "leg_a_fee_rate": _b1_fr,
                     "leg_a_fee_exponent": _b1_fe,
+                    **({"bond1_first_mover_empty_book": True} if _b1_first_mover_empty_ok else {}),
                     **(
                         {
                             "verified_post_proposal_reward_shield": True,
@@ -43966,6 +44163,11 @@ class Alpha124ShadowDaemon:
                             else (min(_b1_min_ed, 0.0015) if _is_verified_rw_pool_b1 else _b1_min_ed)
                         )
                     )
+                    _b1_fm_target_px: Optional[float] = (
+                        (0.9960 if (_b1_fr <= 1e-9 and _b1_chal_rem_s <= 7200.0) else 0.9950)
+                        if _b1_first_mover_empty_ok
+                        else None
+                    )
                     _b1_mkr_emitted = bool(
                         self.emit_live_single_leg_maker_lock_candidate(
                             sleeve_source="MKR_REWARD_COMPLETE_SET_SHIELD" if _use_rw_shield_b1 else "BOND1_UMA_RESOLUTION_CARRY",
@@ -43986,10 +44188,11 @@ class Alpha124ShadowDaemon:
                             min_resting_bid=_b1_emit_min_rb,
                             max_resting_bid=_b1_emit_max_rb,
                             min_maker_edge=_b1_emit_min_ed,
-                            max_opp_bid=0.008,
+                            max_opp_bid=0.004 if _b1_first_mover_empty_ok else 0.008,
                             hold_to_maturity=True,
                             p_model=1.0,
                             maker_rebate_ps=_b1_reb_ps,
+                            target_bid_px=_b1_fm_target_px,
                             event_id=_ev_id_b1,
                         )
                     )

@@ -354,6 +354,8 @@ HARVESTER_TEST_MODULES: List[Tuple[str, str]] = [
     ("tests/test_pcl180_v2_merge_parity_and_cross_date_hedged_exempt.py", "Unit Tests: PCL-180 Cross-Date Hedged Strike Exemption & Protocol V2 Instant-Merge Parity (S4A/R0_44/C1)"),
     ("tests/test_pcl181_repeg_ws_tick_sync_and_precheck.py", "Unit Tests: PCL-181 Sub-Cent Repeg WS Tick Sync & Pre-Spawn Outbid Precheck"),
     ("tests/test_pcl182_nfl_prp1_mkr_cap_precheck_vel_and_audit.py", "Unit Tests: PCL-182 NFL_PRP1 Yardage 0.999, MKR_LOCK1 Cap, WS Vel Precheck & Audit Window"),
+    ("tests/test_pcl183_phase2_r0_dispute_v2_merge_and_wave4_shadow.py", "Unit Tests: PCL-183 NB02 R0 Dispute Shield, First-Mover BOND1, Protocol V2 Router Merge & Wave-4 Shadow Split"),
+    ("tests/test_pcl184_uma_deep_sweep_history_and_dispute_meta.py", "Unit Tests: PCL-184 UMA Deep-Sweep Preservation, Gamma Double-Proposed History & Compact Dispute Metadata"),
 ]
 
 _FUTURE_RE = re.compile(r"^(from\s+__future__\s+import\s+[^\n]+)$", flags=re.MULTILINE)

@@ -649,13 +649,28 @@ def is_v2_position_manager_merge_blocked(
     extra_token_ids: Sequence[str] = (),
 ) -> bool:
     """
-    PCL-180: Returns True when legacy V1 CTF `mergePositions` cannot merge this Protocol V2
-    market (`is_protocol_v2_position_manager_market(...)` and executor lacks explicit boolean
-    `supports_v2_position_manager_merge is True` — fail-closed on `MagicMock` executors).
+    PCL-180 / PCL-183: Returns True when Protocol V2 `PositionManager` complete-set merging
+    cannot safely execute on `rec` (`is_protocol_v2_position_manager_market(...)` and executor
+    lacks explicit boolean `supports_v2_position_manager_merge is True`, condition is in
+    `ex._v2_merge_blocked_conditions`, or `ex.is_protocol_v2_condition_hex(eff_cid)` fails —
+    fail-closed on `MagicMock` executors and non-V2 condition hexes).
     """
-    if getattr(ex, "supports_v2_position_manager_merge", False) is True:
+    if not is_protocol_v2_position_manager_market(rec, condition_id, ex=ex, extra_token_ids=extra_token_ids):
         return False
-    return is_protocol_v2_position_manager_market(rec, condition_id, ex=ex, extra_token_ids=extra_token_ids)
+    if getattr(ex, "supports_v2_position_manager_merge", False) is not True:
+        return True
+    eff_cid = str(
+        condition_id
+        or ((rec.get("condition_id") or rec.get("conditionId") or rec.get("leg_a_condition_id")) if isinstance(rec, Mapping) else "")
+        or ""
+    ).strip()
+    blocked_set = getattr(ex, "_v2_merge_blocked_conditions", None)
+    if eff_cid and isinstance(blocked_set, (set, frozenset, dict)) and eff_cid.lower() in blocked_set:
+        return True
+    cond_chk = getattr(ex, "is_protocol_v2_condition_hex", None)
+    if callable(cond_chk) and getattr(cond_chk, "_mock_name", None) is None and getattr(ex, "_mock_children", None) is None:
+        return not bool(cond_chk(eff_cid))
+    return False
 
 
 _CONDITIONAL_OCCURRENCE_NEGRISK_RE = re.compile(
@@ -7734,6 +7749,238 @@ COLAB_HIGH_DISPUTE_CATEGORIES: frozenset[str] = frozenset({
     "geopolitics",
     "politics",
 })
+# PCL-183 (`COLAB_R0_UMA_DISPUTE_GUARDRAIL_V1`): Deterministic pre-entry hard veto rules from
+# Glass-Box Colab NB02 (127 real disputed vs. 12,000 clean resolved markets + live 7393476 Iran forensics):
+#   1. News/media article domains are NOT deterministic data/sport/exchange oracles (`iranintl.com`, etc.).
+#   2. Geopolitics category/tags (`15.4%` dispute rate) and prior `umaResolutionStatuses` dispute cycles
+#      (e.g., 7393476's 18 prior dispute cycles) are permanently incompatible with `R0` capital locks.
+#   3. Ambiguous subjective settlement phrases (`consensus of credible reporting`, `airspace closure`,
+#      `ceasefire`, `uranium enrichment`, `sole discretion`, `originally scheduled date`) fail closed.
+COLAB_NEWS_NON_ORACLE_DOMAINS: frozenset[str] = frozenset({
+    "iranintl.com",
+    "nytimes.com",
+    "reuters.com",
+    "bbc.com",
+    "bbc.co.uk",
+    "cnn.com",
+    "apnews.com",
+    "washingtonpost.com",
+    "bloomberg.com",
+    "aljazeera.com",
+    "foxnews.com",
+    "theguardian.com",
+    "axios.com",
+    "politico.com",
+    "wsj.com",
+    "ft.com",
+    "cnbc.com",
+    "thehill.com",
+    "haaretz.com",
+    "timesofisrael.com",
+    "jpost.com",
+    "kyivindependent.com",
+})
+COLAB_MARKET_DATA_ORACLE_URL_ALLOWLIST: Tuple[str, ...] = (
+    "wsj.com/market-data",
+    "cnbc.com/quotes",
+    "bloomberg.com/quote",
+    "bloomberg.com/markets",
+    "bloomberg.com/billionaires",
+)
+COLAB_GEOPOLITICS_DISPUTE_TAGS: frozenset[str] = frozenset({
+    "geopolitics",
+    "diplomacy-ceasefire",
+    "israel-x-iran",
+    "trump-iran",
+    "russia-ukraine",
+    "military-conflict",
+    "war",
+    "ceasefire",
+})
+_COLAB_NB02_HARD_DISPUTE_PHRASE_RE = re.compile(
+    r"(?:"
+    r"consensus\s+of\s+credible"
+    r"|credible\s+reporting"
+    r"|sole\s+discretion"
+    r"|(?:full|general|nationwide)\s+(?:closure\s+of\s+(?:its\s+)?airspace|airspace\s+closure)"
+    r"|\bairspace\s+closure\b"
+    r"|\b(?:ceasefire|agree\s+to\s+disarm|military\s+strike|airstrike|invade|invasion"
+    r"|uranium\s+enrichment|enrich(?:ed)?\s+uranium|martial\s+law|coup\s+d['\u2019]?etat)\b"
+    r")",
+    re.IGNORECASE,
+)
+
+
+def _extract_market_dispute_tags_lower(m: Mapping[str, Any]) -> set[str]:
+    out: set[str] = set()
+    for tk in ("tags", "_event_tags", "event_tags"):
+        raw = m.get(tk)
+        if isinstance(raw, str):
+            s = raw.strip()
+            if s.startswith("["):
+                try:
+                    raw = json.loads(s)
+                except Exception:
+                    raw = [x.strip() for x in s.split(",") if x.strip()]
+            elif s:
+                raw = [x.strip() for x in s.split(",") if x.strip()]
+        if isinstance(raw, Sequence) and not isinstance(raw, (str, bytes)):
+            for item in raw:
+                if isinstance(item, Mapping):
+                    for ik in ("slug", "label", "name"):
+                        iv = str(item.get(ik) or "").strip().lower()
+                        if iv:
+                            out.add(iv)
+                elif item:
+                    out.add(str(item).strip().lower())
+    return out
+
+
+def _extract_first_category_lower(raw_cats: Any) -> str:
+    if isinstance(raw_cats, str):
+        return raw_cats.strip().lower()[:64]
+    if isinstance(raw_cats, Sequence) and not isinstance(raw_cats, (str, bytes)):
+        for item in raw_cats:
+            if isinstance(item, Mapping):
+                for ck in ("slug", "label", "name"):
+                    cv = str(item.get(ck) or "").strip().lower()
+                    if cv:
+                        return cv[:64]
+            elif item:
+                cv = str(item).strip().lower()
+                if cv:
+                    return cv[:64]
+    return ""
+
+
+def _extract_all_categories_lower(raw_cats: Any) -> set[str]:
+    out: set[str] = set()
+    if isinstance(raw_cats, str):
+        s = raw_cats.strip().lower()[:48]
+        if s:
+            out.add(s)
+        return out
+    if isinstance(raw_cats, Sequence) and not isinstance(raw_cats, (str, bytes)):
+        for item in raw_cats:
+            if isinstance(item, Mapping):
+                for ck in ("slug", "label", "name"):
+                    cv = str(item.get(ck) or "").strip().lower()[:48]
+                    if cv:
+                        out.add(cv)
+            elif item:
+                cv = str(item).strip().lower()[:48]
+                if cv:
+                    out.add(cv)
+    return out
+
+
+def preserve_compact_dispute_metadata(
+    target: Dict[str, Any],
+    source: Optional[Mapping[str, Any]] = None,
+    *,
+    parent_event: Optional[Mapping[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Copies bounded dispute/oracle metadata BEFORE Gamma UI bloat keys (`tags`/`categories`/`resolutionSource`/`events`) are stripped."""
+    if not isinstance(target, dict):
+        return target
+    src: Mapping[str, Any] = source if isinstance(source, Mapping) else target
+    ev0: Optional[Mapping[str, Any]] = parent_event if isinstance(parent_event, Mapping) else None
+    if ev0 is None:
+        evs_raw = src.get("events")
+        if isinstance(evs_raw, Sequence) and not isinstance(evs_raw, (str, bytes)) and evs_raw and isinstance(evs_raw[0], Mapping):
+            ev0 = evs_raw[0]
+
+    has_rs_key = (
+        ("resolutionSource" in src)
+        or ("resolution_source" in src)
+        or bool(src.get("_has_explicit_resolution_source"))
+    )
+    raw_rs = str(
+        src.get("resolutionSource")
+        or src.get("resolution_source")
+        or src.get("_uma_resolution_source")
+        or ""
+    ).strip()
+    if not raw_rs and isinstance(ev0, Mapping):
+        raw_rs = str(ev0.get("resolutionSource") or ev0.get("resolution_source") or "").strip()
+        if raw_rs:
+            has_rs_key = has_rs_key or ("resolutionSource" in ev0) or ("resolution_source" in ev0)
+    if raw_rs and not target.get("_uma_resolution_source"):
+        target["_uma_resolution_source"] = raw_rs[:300]
+    if has_rs_key and raw_rs and "_has_explicit_resolution_source" not in target:
+        target["_has_explicit_resolution_source"] = True
+
+    if not target.get("_event_category"):
+        cat_v = ""
+        if isinstance(ev0, Mapping):
+            cat_v = str(
+                ev0.get("category")
+                or _extract_first_category_lower(ev0.get("categories"))
+                or ""
+            ).strip().lower()
+        if not cat_v:
+            cat_v = str(
+                src.get("_event_category")
+                or src.get("event_category")
+                or src.get("category")
+                or _extract_first_category_lower(src.get("categories"))
+                or ""
+            ).strip().lower()
+        if cat_v:
+            target["_event_category"] = cat_v[:64]
+
+    merged_tags = _extract_market_dispute_tags_lower(src) | _extract_all_categories_lower(src.get("categories"))
+    if isinstance(ev0, Mapping):
+        merged_tags |= _extract_market_dispute_tags_lower(ev0) | _extract_all_categories_lower(ev0.get("categories"))
+        ev_cat_tag = str(ev0.get("category") or "").strip().lower()[:48]
+        if ev_cat_tag:
+            merged_tags.add(ev_cat_tag)
+    if merged_tags:
+        existing_tags = set() if (target is src) else _extract_market_dispute_tags_lower(target)
+        combined_tags = existing_tags | merged_tags
+        prioritized_tags = sorted(
+            combined_tags,
+            key=lambda t: (
+                0 if (t in COLAB_GEOPOLITICS_DISPUTE_TAGS or t in COLAB_HIGH_DISPUTE_CATEGORIES) else 1,
+                t,
+            ),
+        )
+        target["_event_tags"] = [t[:48] for t in prioritized_tags[:16]]
+
+    if isinstance(ev0, Mapping):
+        if not target.get("_parent_event_id"):
+            peid = str(ev0.get("id") or ev0.get("slug") or "").strip()
+            if peid:
+                target["_parent_event_id"] = peid[:120]
+        if not target.get("_ev_slug"):
+            eslg = str(ev0.get("slug") or "").strip()
+            if eslg:
+                target["_ev_slug"] = eslg[:160]
+    return target
+
+
+def _has_prior_uma_dispute_history(m: Mapping[str, Any]) -> bool:
+    for sk in ("umaResolutionStatuses", "uma_resolution_statuses"):
+        raw = m.get(sk)
+        if raw is None:
+            continue
+        seq: Any = raw
+        if isinstance(raw, str):
+            s = raw.strip()
+            if s.startswith("["):
+                try:
+                    seq = json.loads(s)
+                except Exception:
+                    seq = [s]
+            else:
+                seq = [x.strip() for x in s.split(",") if x.strip()]
+        if isinstance(seq, Sequence) and not isinstance(seq, (str, bytes)):
+            lows = [str(x or "").strip().lower() for x in seq if str(x or "").strip()]
+            if any(("disput" in x) or (x in ("flagged", "reset")) for x in lows):
+                return True
+            if sum(1 for x in lows if x == "proposed") > 2:
+                return True
+    return False
 
 
 def classify_market_rule_dispute_risk(
@@ -7753,11 +8000,26 @@ def classify_market_rule_dispute_risk(
     uma_low = ""
     asset_low = ""
     cat_low = ""
+    ev_cat_low = ""
     res_src_low = ""
     has_explicit_res_src = False
     is_neg_risk_mkt = False
+    tag_set_low: set[str] = set()
+    has_prior_dispute_hist = False
     if isinstance(market_or_text, Mapping):
-        for k in ("question", "title", "display_label", "description", "rules", "rules_text", "slug", "eventSlug", "resolutionSource", "resolution_source"):
+        for k in (
+            "question",
+            "title",
+            "display_label",
+            "description",
+            "rules",
+            "rules_text",
+            "slug",
+            "eventSlug",
+            "resolutionSource",
+            "resolution_source",
+            "_uma_resolution_source",
+        ):
             v = market_or_text.get(k)
             if v:
                 parts.append(str(v))
@@ -7765,9 +8027,32 @@ def classify_market_rule_dispute_risk(
         uma_low = str(market_or_text.get("umaResolutionStatus") or market_or_text.get("uma_status") or "").strip().lower()
         asset_low = str(market_or_text.get("asset") or "").strip().lower()
         cat_low = str(market_or_text.get("category") or "").strip().lower()
-        has_explicit_res_src = ("resolutionSource" in market_or_text) or ("resolution_source" in market_or_text)
-        res_src_low = str(market_or_text.get("resolutionSource") or market_or_text.get("resolution_source") or "").strip().lower()
+        evs_raw_m = market_or_text.get("events")
+        ev0_m = evs_raw_m[0] if (isinstance(evs_raw_m, Sequence) and not isinstance(evs_raw_m, (str, bytes)) and evs_raw_m and isinstance(evs_raw_m[0], Mapping)) else None
+        ev_cat_low = str(
+            market_or_text.get("_event_category")
+            or market_or_text.get("event_category")
+            or _extract_first_category_lower(market_or_text.get("categories"))
+            or (ev0_m.get("category") if isinstance(ev0_m, Mapping) else "")
+            or (_extract_first_category_lower(ev0_m.get("categories")) if isinstance(ev0_m, Mapping) else "")
+            or ""
+        ).strip().lower()
+        has_explicit_res_src = (
+            ("resolutionSource" in market_or_text)
+            or ("resolution_source" in market_or_text)
+            or bool(market_or_text.get("_has_explicit_resolution_source"))
+        )
+        res_src_low = str(
+            market_or_text.get("resolutionSource")
+            or market_or_text.get("resolution_source")
+            or market_or_text.get("_uma_resolution_source")
+            or ""
+        ).strip().lower()
         is_neg_risk_mkt = bool(market_or_text.get("negRisk") or market_or_text.get("neg_risk"))
+        tag_set_low = _extract_market_dispute_tags_lower(market_or_text)
+        if isinstance(ev0_m, Mapping):
+            tag_set_low |= _extract_market_dispute_tags_lower(ev0_m)
+        has_prior_dispute_hist = _has_prior_uma_dispute_history(market_or_text)
         anc = str(market_or_text.get("ancillaryData") or "").strip()
         if anc:
             if anc.startswith("0x") and len(anc) > 4:
@@ -7808,21 +8093,85 @@ def classify_market_rule_dispute_risk(
         reasons.append("HIGH_DISPUTE_NICHE_ORACLE_DOMAIN")
 
     res_src_has_url = ("http://" in res_src_low) or ("https://" in res_src_low)
+    blob_has_url = ("http://" in blob_low) or ("https://" in blob_low)
+    is_geopolitics_mkt = (
+        uma_low != "resolved"
+        and (
+            cat_low == "geopolitics"
+            or ev_cat_low == "geopolitics"
+            or bool(tag_set_low & COLAB_GEOPOLITICS_DISPUTE_TAGS)
+        )
+    )
+    is_explicit_prose_src = bool(
+        uma_low != "resolved"
+        and has_explicit_res_src
+        and bool(res_src_low)
+        and (not res_src_has_url)
+        and (not blob_has_url)
+    )
     is_high_dispute_cat_or_prose = (
         uma_low != "resolved"
         and (
             cat_low in COLAB_HIGH_DISPUTE_CATEGORIES
-            or (has_explicit_res_src and (not res_src_has_url) and is_neg_risk_mkt)
+            or ev_cat_low in COLAB_HIGH_DISPUTE_CATEGORIES
+            or is_geopolitics_mkt
+            or is_explicit_prose_src
         )
     )
     if is_high_dispute_cat_or_prose:
         reasons.append("HIGH_DISPUTE_CATEGORY_OR_PROSE_NEGRISK")
 
+    is_market_data_oracle_url = any(
+        ok_p in res_src_low or ok_p in blob_low for ok_p in COLAB_MARKET_DATA_ORACLE_URL_ALLOWLIST
+    )
+    is_news_non_oracle_src = bool(
+        uma_low != "resolved"
+        and res_src_low
+        and (not is_market_data_oracle_url)
+        and any(dom in res_src_low for dom in COLAB_NEWS_NON_ORACLE_DOMAINS)
+    )
+    if is_news_non_oracle_src:
+        reasons.append("NEWS_ARTICLE_NON_ORACLE_SOURCE")
+
+    if uma_low != "resolved" and has_prior_dispute_hist:
+        reasons.append("PRIOR_UMA_DISPUTE_HISTORY")
+
+    if is_geopolitics_mkt:
+        reasons.append("GEOPOLITICS_HARD_DISPUTE_VETO")
+
+    is_missing_negrisk_url = bool(
+        uma_low != "resolved"
+        and is_neg_risk_mkt
+        and bool(res_src_low)
+        and (not res_src_has_url)
+        and (not blob_has_url)
+    )
+    if is_missing_negrisk_url:
+        reasons.append("NEGRISK_MISSING_OFFICIAL_URL_VETO")
+
+    has_nb02_ambig_phrase = bool(uma_low != "resolved" and _COLAB_NB02_HARD_DISPUTE_PHRASE_RE.search(blob))
+    if has_nb02_ambig_phrase:
+        reasons.append("NB02_AMBIGUOUS_DISPUTE_PHRASE")
+
+    hard_dispute_veto = bool(
+        uma_low != "resolved"
+        and (
+            has_prior_dispute_hist
+            or is_geopolitics_mkt
+            or is_news_non_oracle_src
+            or has_nb02_ambig_phrase
+            or is_missing_negrisk_url
+        )
+    )
+
     has_risk = bool(reasons)
-    needs_3600 = bool(is_stat_corr_prop or is_niche_dispute_domain or is_high_dispute_cat_or_prose)
+    needs_3600 = bool(
+        is_stat_corr_prop or is_niche_dispute_domain or is_high_dispute_cat_or_prose or hard_dispute_veto
+    )
     min_age = 3600.0 if needs_3600 else (1800.0 if has_risk else 0.0)
     return {
         "dispute_risk": has_risk,
+        "hard_dispute_veto": hard_dispute_veto,
         "min_proposal_age_sec": min_age,
         "veto_pre_final_clinch": has_risk,
         "reasons": reasons,
@@ -7873,10 +8222,12 @@ def passes_uma_bond_dispute_guard(
     *,
     allow_pre_book_fast_season: bool = False,
 ) -> bool:
-    """Enforce `proposal_age_sec >= 1800` on `BOND1` (or `>= 600s` + verified dual-book consensus on non-ML/non-walkover boilerplate)."""
+    """Enforce `proposal_age_sec >= 1800` on `BOND1` (or `>= 600s` + verified dual-book consensus on non-ML/non-walkover boilerplate) and hard-veto `COLAB_R0_UMA_DISPUTE_GUARDRAIL_V1` hazards."""
     risk = classify_market_rule_dispute_risk(market)
     if not risk["dispute_risk"]:
         return True
+    if bool(risk.get("hard_dispute_veto")):
+        return False
     raw_age = ver.get("proposal_age_sec") if isinstance(ver, Mapping) else None
     if raw_age is not None:
         age_sec = _sf(raw_age, 0.0)
@@ -7914,6 +8265,8 @@ def check_sll_cand_dispute_guard(cand: Mapping[str, Any]) -> Optional[str]:
     has_risk = bool(risk["dispute_risk"] or cand.get("dispute_risk"))
     if not has_risk:
         return None
+    if bool(risk.get("hard_dispute_veto") or cand.get("hard_dispute_veto")):
+        return f"DISPUTE_HARD_HAZARD_VETO:{','.join(risk.get('reasons') or ['HARD_VETO'])}"
     slv = str(cand.get("sleeve_source") or cand.get("sleeve") or "").upper()
     if slv == "BOND1_UMA_RESOLUTION_CARRY":
         raw_age = cand.get("proposal_age_sec")
@@ -12895,18 +13248,43 @@ def emit_single_leg_maker_lock_cand_impl(
     if opp_bid > float(max_opp_bid) + 1e-6:
         return False
     best_bid, l1_bid_usd = extract_best_bid_fn(bk_win.get("bids") or [])
-    if best_bid < min(float(min_resting_bid), 0.500 if is_s2_mkr else 0.940) - 1e-9:
+    _meta_pre = bk_win.get("_s2_meta") if isinstance(bk_win.get("_s2_meta"), Mapping) else {}
+    _is_b1_first_mover_empty = bool(
+        str(sleeve_source) == "BOND1_UMA_RESOLUTION_CARRY"
+        and target_bid_px is not None
+        and _meta_pre.get("bond1_first_mover_empty_book") is True
+        and _meta_pre.get("uma_proposed_verified") is True
+        and not bool(_meta_pre.get("dispute_risk"))
+    )
+    if not _is_b1_first_mover_empty and best_bid < min(float(min_resting_bid), 0.500 if is_s2_mkr else 0.940) - 1e-9:
         return False
     if sleeve_source == "MKR_REWARD_LOCKED_CARRY" and best_bid > float(max_resting_bid) + 1e-6:
         return False
     if target_bid_px is None and best_bid < float(min_resting_bid) - 1e-9:
         return False
+    _is_b1_air_gap_dust = bool(
+        str(sleeve_source) == "BOND1_UMA_RESOLUTION_CARRY"
+        and best_bid >= 0.985 - 1e-9
+        and l1_bid_usd < 4.0
+    )
+    _near_bid_floor_px = 0.50 if (is_s2_mkr or _is_b1_air_gap_dust) else 0.90
     near_bid_usd = (
-        sum(float(b.get("price", 0)) * float(b.get("size", 0)) for b in (bk_win.get("bids") or []) if float(b.get("price", 0)) >= (0.50 if is_s2_mkr else 0.90))
-        if (sleeve_source == "MKR_REWARD_LOCKED_CARRY" or is_s2_mkr)
+        sum(float(b.get("price", 0)) * float(b.get("size", 0)) for b in (bk_win.get("bids") or []) if float(b.get("price", 0)) >= _near_bid_floor_px)
+        if (
+            sleeve_source in {
+                "MKR_REWARD_LOCKED_CARRY",
+                "BOND1_UMA_RESOLUTION_CARRY",
+                "BOND2_MOOV2_WHITELIST_FINAL_HOUR_CARRY",
+            }
+            or is_s2_mkr
+        )
         else l1_bid_usd
     )
-    if not (daemon.single_scan or ("fetch_json" in daemon.__dict__)) and near_bid_usd < (3.0 if is_s2_mkr else 5.0) - 1e-6:
+    if (
+        not _is_b1_first_mover_empty
+        and not (daemon.single_scan or ("fetch_json" in daemon.__dict__))
+        and near_bid_usd < (3.0 if is_s2_mkr else 5.0) - 1e-6
+    ):
         return False
     _valid_ask_rows = [
         a
@@ -17301,9 +17679,22 @@ def eval_sll_fresh_book_and_peg(
         _sl_cand_u in {"C1_BINARY_COMPLETE_SET", "D1_SAME_ORACLE_DOMINANCE_BOX", "CAL1_DEADLINE_SURVIVAL_AND_SCALAR_LADDER_BOX"}
         and (bool(candidate_box.get("_inventory_backed_maker")) or candidate_box.get("rule_verified") is True)
     )
+    _is_b1_first_mover_f = bool(
+        _sl_cand_u == "BOND1_UMA_RESOLUTION_CARRY"
+        and candidate_box.get("bond1_first_mover_empty_book") is True
+        and candidate_box.get("uma_proposed_verified") is True
+        and not bool(candidate_box.get("dispute_risk"))
+    )
     near_bid_usd_f = sum(px * sz for px, sz in bids_wf if px >= (0.02 if _is_inv_mkr else (0.50 if is_s2_mkr else 0.90)))
     if _is_inv_mkr:
         if best_bid_f < min_rb - 1e-9 or (best_ask_f < 1.0 and (best_ask_f + opp_bid_f) > 1.025):
+            return f"DUAL_BOOK_CONSENSUS_VETO:bid={best_bid_f:.4f},opp_bid={opp_bid_f:.4f}", 0.0, anc_bid_px, 0, tk_wf
+    elif _is_b1_first_mover_f and best_bid_f < 0.940 - 1e-9:
+        if (
+            opp_bid_f > min(max_opp, 0.004) + 1e-6
+            or (best_ask_f < 1.0 and best_ask_f < 0.996 - 1e-9)
+            or (best_ask_f < 1.0 and (best_ask_f + opp_bid_f) > 1.015)
+        ):
             return f"DUAL_BOOK_CONSENSUS_VETO:bid={best_bid_f:.4f},opp_bid={opp_bid_f:.4f}", 0.0, anc_bid_px, 0, tk_wf
     elif (
         opp_bid_f > max_opp + 1e-6
@@ -17353,6 +17744,9 @@ def eval_sll_fresh_book_and_peg(
             )
             if _air_gap_dust_saved and isinstance(candidate_box, dict):
                 candidate_box["_bond1_empty_book_air_gap_saved"] = True
+        if _is_b1_first_mover_f and best_bid_f < 0.940 - 1e-9:
+            _fm_tgt_px = 0.990 if (_pin_c400 or tk_wf >= 0.01 - 1e-9) else min(0.996, max(0.995, anc_bid_px))
+            step_f = max(step_f, _fm_tgt_px)
         if is_mlk1 or is_s2_mkr or repost_n_in > 0:
             step_f = max(anc_bid_px, step_f)
         _raw_pm_f = float(candidate_box.get("p_model") or 0.9985)
@@ -19773,7 +20167,7 @@ async def augment_uma_proposed_from_universe_and_polygon(
         if isinstance(evs, list) and evs and isinstance(evs[0], Mapping):
             eid = str(evs[0].get("id") or "").strip()
         if not eid:
-            eid = str(pm.get("event_id") or pm.get("parent_event_id") or "").strip()
+            eid = str(pm.get("_parent_event_id") or pm.get("event_id") or pm.get("parent_event_id") or "").strip()
         if eid and float(sib_ev_ts.get(eid, 0.0) or 0.0) <= float(now_ts) and eid not in cand_eids:
             cand_eids.append(eid)
             if len(cand_eids) >= 6:
@@ -19792,9 +20186,11 @@ async def augment_uma_proposed_from_universe_and_polygon(
             or str(u_mkt.get("umaResolutionStatus") or "").strip().lower() != "proposed"
         ):
             continue
-        ok_u, _ = is_objective_uma_market(u_mkt)
+        u_copy = dict(u_mkt)
+        preserve_compact_dispute_metadata(u_copy)
+        ok_u, _ = is_objective_uma_market(u_copy)
         if ok_u:
-            proposed_map[mid_u] = u_mkt
+            proposed_map[mid_u] = u_copy
             added += 1
     if cand_eids and hasattr(daemon, "fetch_json"):
         for eid in cand_eids:
@@ -19823,6 +20219,7 @@ async def augment_uma_proposed_from_universe_and_polygon(
                         or str(sib.get("umaResolutionStatus") or "").strip().lower() != "proposed"
                     ):
                         continue
+                    preserve_compact_dispute_metadata(sib, parent_event=ev_obj)
                     ok_s, rsn_s = is_objective_uma_market(sib)
                     if ok_s:
                         proposed_map[mid_s] = sib
@@ -21504,10 +21901,11 @@ async def maybe_merge_live_complete_sets_impl(self: Any, now_ts: float, exec_sta
         seen_tids.add(tid)
         seen_tids.add(p_tid)
         _pair_toks_v2 = (str(pos.get("token_id") or "").strip(), str(partner.get("token_id") or "").strip())
-        if is_v2_position_manager_merge_blocked(
-            pos, cid, ex=self.executor, extra_token_ids=_pair_toks_v2
-        ) or is_v2_position_manager_merge_blocked(
-            partner, cid, ex=self.executor, extra_token_ids=_pair_toks_v2
+        if (
+            pos.get("_v2_merge_hold_to_settlement")
+            or partner.get("_v2_merge_hold_to_settlement")
+            or is_v2_position_manager_merge_blocked(pos, cid, ex=self.executor, extra_token_ids=_pair_toks_v2)
+            or is_v2_position_manager_merge_blocked(partner, cid, ex=self.executor, extra_token_ids=_pair_toks_v2)
         ):
             continue
         if (now_ts - float(merge_cd.get(b_id, 0.0) or 0.0)) < 2.5:
@@ -21605,7 +22003,11 @@ async def maybe_merge_live_complete_sets_impl(self: Any, now_ts: float, exec_sta
         b_id = ent["key"]
         tid, pos, p_tid, partner, cid = ent["tid"], ent["pos"], ent["p_tid"], ent["partner"], ent["cid"]
         m_res = batch_merged_map.get(b_id)
-        if m_res is None and not batch_merged_map:
+        _ent_toks_v2 = (str(pos.get("token_id") or "").strip(), str(partner.get("token_id") or "").strip())
+        _ent_is_v2 = is_protocol_v2_position_manager_market(
+            pos, cid, ex=self.executor, extra_token_ids=_ent_toks_v2
+        )
+        if m_res is None and (not batch_merged_map or _ent_is_v2):
             m_res = await _aio.to_thread(
                 self.executor.attempt_onchain_complete_set_merge,
                 cid,
@@ -21778,10 +22180,16 @@ async def maybe_merge_live_complete_sets_impl(self: Any, now_ts: float, exec_sta
         else:
             f_n = int(merge_fail_cnt.get(b_id, 0) or 0) + 1
             merge_fail_cnt[b_id] = f_n
-            backoff_s = 20.0 if f_n <= 1 else (45.0 if f_n == 2 else 90.0)
-            merge_cd[b_id] = now_ts + (backoff_s - 2.5)
-            if ent["any_exit_canceled"]:
+            if f_n >= 2 and _ent_is_v2:
+                pos["_v2_merge_hold_to_settlement"] = True
+                partner["_v2_merge_hold_to_settlement"] = True
+                merge_cd[b_id] = now_ts + 3600.0
                 await _aio.to_thread(self.save_state)
+            else:
+                backoff_s = 20.0 if f_n <= 1 else (45.0 if f_n == 2 else 90.0)
+                merge_cd[b_id] = now_ts + (backoff_s - 2.5)
+                if ent["any_exit_canceled"]:
+                    await _aio.to_thread(self.save_state)
 
     # Step B: Retry deferred unmerged dead-leg pairs on CLINCH_SPLIT_* positions (OPT-001 batched when >=2!)
     sp_ready: List[Tuple[str, Dict[str, Any], float, float]] = []
@@ -38527,6 +38935,7 @@ def cap_and_slim_uma_proposed_markets(
     for m_obj in uma_map.values():
         if not isinstance(m_obj, dict):
             continue
+        preserve_compact_dispute_metadata(m_obj)
         for bk in _UMA_BLOAT_KEYS:
             m_obj.pop(bk, None)
         desc = m_obj.get("description")

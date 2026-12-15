@@ -458,13 +458,57 @@ def extract_verified_yes_no_tokens(m: Mapping[str, Any], extract_tokens_fn: Any 
     return "", ""
 
 
+_CLASSIFY_DISPUTE_FN: Any = None
+_DETERMINISTIC_DEADLINE_HOST_SUFFIXES: Tuple[str, ...] = (
+    ".gov",
+    "cmegroup.com",
+    "theice.com",
+    "ice.com",
+    "nba.com",
+    "nfl.com",
+    "mlb.com",
+    "nhl.com",
+    "uefa.com",
+    "fifa.com",
+    "premierleague.com",
+    "espn.com",
+    "atptour.com",
+    "wtatennis.com",
+    "ufc.com",
+    "coingecko.com",
+    "coinmarketcap.com",
+    "tradingview.com",
+)
+
+
+def _is_deterministic_r0_deadline_oracle(oracle: str) -> bool:
+    """
+    PCL-183 (`COLAB_R0_UMA_DISPUTE_GUARDRAIL_V1`): Prevents `R0_40` Branch 3 cumulative deadline
+    boxes from accepting arbitrary news-media `HOST:*` domains (such as `HOST:www.iranintl.com`).
+    Accepts canonical named exchange/data feeds and official `.gov` / exchange / league hosts only.
+    """
+    tag = str(oracle or "").strip()
+    if not tag or tag == "GENERIC" or tag.startswith("EVENT:"):
+        return False
+    if not tag.startswith("HOST:"):
+        return True
+    host_low = tag[5:].strip().lower().split(":")[0]
+    if not host_low:
+        return False
+    return any(
+        host_low == sfx.lstrip(".") or host_low.endswith(sfx if sfx.startswith(".") else f".{sfx}")
+        for sfx in _DETERMINISTIC_DEADLINE_HOST_SUFFIXES
+    )
+
+
 def is_clean_r0_market(
     m: Mapping[str, Any],
     *,
     block_weather_kmia: bool = True,
     reject_placeholders: bool = True,
 ) -> bool:
-    """Universal D-001 KMIA, HKO, dispute, orderbook-enabled, and placeholder fail-closed filter (`P1-06`)."""
+    """Universal D-001 KMIA, HKO, dispute, NB02 hard-hazard, orderbook-enabled, and placeholder fail-closed filter (`P1-06` / `PCL-183`)."""
+    global _CLASSIFY_DISPUTE_FN
     mid = str(m.get("id") or m.get("market_id") or "").strip()
     if not mid or mid in FROZEN_KMIA_MARKET_IDS:
         return False
@@ -473,11 +517,16 @@ def is_clean_r0_market(
     uma = str(m.get("umaResolutionStatus") or m.get("uma_status") or "").strip().lower()
     if "disput" in uma:
         return False
+    if _CLASSIFY_DISPUTE_FN is None:
+        from src.polymarket_research.riskless_protocol_v2_expansion import classify_market_rule_dispute_risk as _cdf
+        _CLASSIFY_DISPUTE_FN = _cdf
+    if bool(_CLASSIFY_DISPUTE_FN(m).get("hard_dispute_veto")):
+        return False
     q = str(m.get("question") or "").lower()
     gt = str(m.get("groupItemTitle") or "").lower()
     et = str(m.get("_event_title") or "").lower()
     slug = str(m.get("slug") or "").lower()
-    src = str(m.get("resolutionSource") or "").lower()
+    src = str(m.get("resolutionSource") or m.get("resolution_source") or m.get("_uma_resolution_source") or "").lower()
     meta_blob = f"{q} {gt} {et} {slug} {src}"
     # Global HKO non-METAR oracle block & D-001 KMIA block
     if "hko.gov.hk" in meta_blob or "hong kong observatory" in meta_blob:
@@ -506,7 +555,7 @@ def extract_r0_oracle_tag(m: Mapping[str, Any], event_id: str = "") -> str:
     Canonical oracle authority tag ensuring two legs NEVER cross incompatible feeds
     (e.g., Binance Spot vs Perp, Yahoo GC=F vs XAUUSD=X, or Binance vs Pyth).
     """
-    src = str(m.get("resolutionSource") or "").strip().lower()
+    src = str(m.get("resolutionSource") or m.get("resolution_source") or m.get("_uma_resolution_source") or "").strip().lower()
     q = str(m.get("question") or "").strip().lower()
     desc = f"{m.get('description') or ''} {m.get('_desc_oracle') or ''}".strip().lower()
     blob = f"{src} {q} {desc}"
@@ -6587,8 +6636,8 @@ def evaluate_r0_40_cross_market_implication_maker_boxes(
                 })
             continue
 
-        # 3. Cross-Event Cumulative Deadline Inclusion
-        if oracle and oracle != "GENERIC" and not oracle.startswith("EVENT:") and tte_d <= 120.0:
+        # 3. Cross-Event Cumulative Deadline Inclusion (strictly deterministic non-news oracle only)
+        if _is_deterministic_r0_deadline_oracle(oracle) and tte_d <= 120.0:
             st_res = extract_deadline_stem_and_ts(q, end_ts)
             if st_res is not None:
                 stem, parsed_ymd, _ = st_res
