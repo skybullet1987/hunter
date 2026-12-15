@@ -6408,13 +6408,13 @@ def fetch_kalshi_wave17_cdf_snapshot(
         except Exception:
             continue
         for ev_tk_p, ev_ttl_p, m in raw_mkts:
-            yb = sf(m.get("yes_bid_dollars"), -1.0)
-            ya = sf(m.get("yes_ask_dollars"), -1.0)
-            # Retain tight zero-bid (`0.00/<=0.03`) and 1.00-ask (`>=0.97/1.00`) CDF boundary tails cleanly
-            if 0.0 <= yb < 0.005 and 0.005 <= ya <= 0.030:
-                yb = 0.001
-            elif 0.970 <= yb <= 0.995 and 0.995 < ya <= 1.0:
-                ya = 0.999
+            yb_raw = sf(m.get("yes_bid_dollars"), -1.0)
+            ya_raw = sf(m.get("yes_ask_dollars"), -1.0)
+            yb_zero = bool(0.0 <= yb_raw < 0.005)
+            ya_one = bool(0.995 < ya_raw <= 1.0)
+            # Retain zero-bid (`0.00/<=0.085`) & 1.00-ask tails cleanly and tag wide zero-bid interior books (`wide_spread=True`)
+            yb = 0.001 if (yb_zero and ya_raw >= 0.005) else yb_raw
+            ya = 0.999 if (ya_one and 0.0 <= yb_raw <= 0.995) else ya_raw
             if not (0.0005 <= yb < ya <= 0.9995):
                 continue
             sp_k = ya - yb
@@ -6447,6 +6447,8 @@ def fetch_kalshi_wave17_cdf_snapshot(
                 "date_ymd": str(m.get("close_time") or "")[:10],
                 "yes_bid": round(yb, 4),
                 "yes_ask": round(ya, 4),
+                "yes_bid_zero": yb_zero,
+                "yes_ask_one": ya_one,
                 "wide_spread": bool(sp_k > 0.085),
             })
     _max_stale_k = 900.0
@@ -6468,9 +6470,11 @@ def _build_kalshi_event_survival_cdf(
     event_rows: Sequence[Mapping[str, Any]],
 ) -> List[Tuple[float, float, float, float]]:
     """
-    PCL-185 (`T17C` / `T17E`): Constructs a monotone survival CDF `[(K, s_lo, s_mid, s_hi)]`
-    for one Kalshi event from either cumulative `greater`/`less` markets OR a complete contiguous
-    `between` range partition (`sum_mid in [0.94, 1.06]`, zero dropped material rows).
+    PCL-185 / PCL-188 (`T17C` / `T17E`): Constructs a monotone survival CDF
+    `[(K, s_lo, s_mid, s_hi)]` for one Kalshi event from either cumulative
+    `greater`/`less` markets OR a complete contiguous `between` range partition
+    using exact no-arbitrage Frechet partition bounds (no `mid_sum <= 1.06`
+    rejection of wide-quoted partitions and no sentinel `0.001` mass hallucination).
     """
     cum_quotes: List[Tuple[float, float, float]] = []
     between_rows: List[Tuple[float, float, float, float]] = []
@@ -6481,18 +6485,20 @@ def _build_kalshi_event_survival_cdf(
         if not isinstance(r, Mapping):
             continue
         st = str(r.get("strike_type") or "").strip().lower()
-        yb = sf(r.get("yes_bid"), -1.0)
-        ya = sf(r.get("yes_ask"), -1.0)
-        if 0.0 <= yb < 0.005 and 0.005 <= ya <= 0.030:
-            yb = 0.001
-        elif 0.970 <= yb <= 0.995 and 0.995 < ya <= 1.0:
-            ya = 0.999
+        yb_raw = sf(r.get("yes_bid"), -1.0)
+        ya_raw = sf(r.get("yes_ask"), -1.0)
+        yb_zero = bool(r.get("yes_bid_zero")) or (0.0 <= yb_raw < 0.005)
+        ya_one = bool(r.get("yes_ask_one")) or (0.995 < ya_raw <= 1.0)
+        yb = 0.001 if (yb_zero and ya_raw >= 0.005) else yb_raw
+        ya = 0.999 if (ya_one and 0.0 <= yb_raw <= 0.995) else ya_raw
+        yb_real = 0.0 if (yb_zero or yb <= 0.0011) else yb
+        ya_real = 1.0 if (ya_one or ya >= 0.9989) else ya
         if (
             bool(r.get("wide_spread"))
             or not (0.0005 <= yb < ya <= 0.9995)
             or (ya - yb) > 0.085
         ):
-            if ya >= 0.03 or yb >= 0.02:
+            if ya_real >= 0.03 or yb_real >= 0.02:
                 dropped_material_row = True
             continue
         fl = r.get("floor_strike")
@@ -6502,18 +6508,18 @@ def _build_kalshi_event_survival_cdf(
             if k_fl > -1e17:
                 cum_quotes.append((k_fl, yb, ya))
                 if upper_tail is None or k_fl > upper_tail[0]:
-                    upper_tail = (k_fl, yb, ya)
+                    upper_tail = (k_fl, yb_real, ya_real)
         elif st in ("less", "less_or_equal") and cp is not None:
             k_cp = sf(cp, -1e18)
             if k_cp > -1e17:
                 cum_quotes.append((k_cp, round(1.0 - ya, 5), round(1.0 - yb, 5)))
                 if lower_tail is None or k_cp < lower_tail[0]:
-                    lower_tail = (k_cp, yb, ya)
+                    lower_tail = (k_cp, yb_real, ya_real)
         elif st == "between" and fl is not None and cp is not None:
             k_fl = sf(fl, -1e18)
             k_cp = sf(cp, -1e18)
             if k_fl > -1e17 and k_cp > k_fl:
-                between_rows.append((k_fl, k_cp, yb, ya))
+                between_rows.append((k_fl, k_cp, yb_real, ya_real))
 
     if len(cum_quotes) >= 2:
         distinct_k = {round(x[0], 4) for x in cum_quotes}
@@ -6522,48 +6528,64 @@ def _build_kalshi_event_survival_cdf(
             if len(cdf) >= 2:
                 return cdf
 
-    # Fallback: accumulate ONLY a complete, contiguous `between` partition with zero dropped material brackets/tails
+    # Fallback: complete contiguous full-support partition `(lo_tail, between_rows, up_tail)` via exact Frechet bounds
     if len(between_rows) >= 2 and not dropped_material_row:
         between_rows.sort(key=lambda x: x[0])
-        contiguous = True
         for idx_b in range(len(between_rows) - 1):
-            w_b = max(1e-6, between_rows[idx_b][1] - between_rows[idx_b][0])
+            w_b = min(
+                max(1e-6, between_rows[idx_b][1] - between_rows[idx_b][0]),
+                max(1e-6, between_rows[idx_b + 1][1] - between_rows[idx_b + 1][0]),
+            )
+            tol_b = min(2.0, max(0.05, 0.005 * w_b))
             gap_b = abs(between_rows[idx_b + 1][0] - between_rows[idx_b][1])
-            if gap_b > max(0.05, 0.05 * w_b):
-                contiguous = False
-                break
-        if not contiguous:
+            if gap_b > tol_b:
+                return []
+        tol_lo = min(2.0, max(0.05, 0.005 * max(1e-6, between_rows[0][1] - between_rows[0][0])))
+        tol_hi = min(2.0, max(0.05, 0.005 * max(1e-6, between_rows[-1][1] - between_rows[-1][0])))
+        has_up_tail = bool(
+            upper_tail is not None
+            and upper_tail[0] >= between_rows[-1][1] - tol_hi
+            and upper_tail[0] > between_rows[-1][0]
+        )
+        has_lo_tail = bool(
+            lower_tail is not None
+            and lower_tail[0] <= between_rows[0][0] + tol_lo
+            and lower_tail[0] < between_rows[0][1]
+        )
+        if not (has_up_tail and has_lo_tail) or upper_tail is None or lower_tail is None:
             return []
-        mid_sum = sum(0.5 * (b[2] + b[3]) for b in between_rows)
-        has_up_tail = bool(upper_tail is not None and upper_tail[0] >= between_rows[-1][1] - max(0.05, 0.05 * (between_rows[-1][1] - between_rows[-1][0])))
-        has_lo_tail = bool(lower_tail is not None and lower_tail[0] <= between_rows[0][0] + max(0.05, 0.05 * (between_rows[0][1] - between_rows[0][0])))
-        if has_up_tail and upper_tail is not None:
-            mid_sum += 0.5 * (upper_tail[1] + upper_tail[2])
-        if has_lo_tail and lower_tail is not None:
-            mid_sum += 0.5 * (lower_tail[1] + lower_tail[2])
-        if 0.94 <= mid_sum <= 1.06:
-            acc_mid = 0.0
-            acc_hw = 0.0
-            part_quotes: List[Tuple[float, float, float]] = []
-            if has_up_tail and upper_tail is not None:
-                um = 0.5 * (upper_tail[1] + upper_tail[2])
-                uhw = 0.5 * (upper_tail[2] - upper_tail[1])
-                acc_mid += um
-                acc_hw = math.hypot(acc_hw, uhw)
-                s_norm_u = max(0.001, min(0.999, acc_mid / mid_sum))
-                hw_u = max(0.010, min(0.040, acc_hw))
-                part_quotes.append((upper_tail[0], max(0.001, s_norm_u - hw_u), min(0.999, s_norm_u + hw_u)))
-            for k_fl, _k_cp, yb, ya in reversed(between_rows):
-                bm = 0.5 * (yb + ya)
-                bhw = 0.5 * (ya - yb)
-                acc_mid += bm
-                acc_hw = math.hypot(acc_hw, bhw)
-                s_norm = max(0.001, min(0.999, acc_mid / mid_sum))
-                hw_n = max(0.010, min(0.040, acc_hw))
-                part_quotes.append((k_fl, max(0.001, s_norm - hw_n), min(0.999, s_norm + hw_n)))
-            cdf_p = fit_monotone_kalshi_survival_cdf(part_quotes, max_spread=0.085)
-            if len(cdf_p) >= 2:
-                return cdf_p
+        cells: List[Tuple[Optional[float], Optional[float], float, float]] = [
+            (None, lower_tail[0], lower_tail[1], lower_tail[2]),
+            *between_rows,
+            (upper_tail[0], None, upper_tail[1], upper_tail[2]),
+        ]
+        tot_bid = sum(c[2] for c in cells)
+        tot_ask = sum(c[3] for c in cells)
+        if tot_bid > 1.02 or tot_ask < 0.96:
+            return []
+        part_quotes: List[Tuple[float, float, float]] = []
+        pref_bid = 0.0
+        pref_ask = 0.0
+        for idx in range(len(cells) - 1):
+            pref_bid += cells[idx][2]
+            pref_ask += cells[idx][3]
+            rem_bid = tot_bid - pref_bid
+            rem_ask = tot_ask - pref_ask
+            k_bnd = cells[idx + 1][0]
+            if k_bnd is None:
+                continue
+            s_lo = max(0.0005, rem_bid, 1.0 - pref_ask)
+            s_hi = min(0.9995, rem_ask, 1.0 - pref_bid)
+            if s_lo > s_hi:
+                if (s_lo - s_hi) > 0.02:
+                    return []
+                s_mid = min(0.9995, max(0.0005, 0.5 * (s_lo + s_hi)))
+                s_lo = s_mid
+                s_hi = s_mid
+            part_quotes.append((float(k_bnd), round(s_lo, 5), round(s_hi, 5)))
+        cdf_p = fit_monotone_kalshi_survival_cdf(part_quotes, max_spread=0.30)
+        if len(cdf_p) >= 2:
+            return cdf_p
     return []
 
 

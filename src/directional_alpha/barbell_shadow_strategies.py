@@ -14452,6 +14452,14 @@ _T17A_RANGE_STRIKE_RE = re.compile(
 )
 
 _T17A_TRAILING_SCALE_WORD_RE = re.compile(r"^\s*(?:million|billion|trillion)\b", re.IGNORECASE)
+_T17A_DOLLAR_HYPHEN_RANGE_RE = re.compile(
+    r"(?:\$([0-9][0-9,]*(?:\.[0-9]+)?)\s*(?:-|–|—)\s*\$([0-9][0-9,]*(?:\.[0-9]+)?)\b|(?:close|closes|finish|finishes|settle|settles|end|ends)\s+(?:at\s+)?\$([0-9][0-9,]*(?:\.[0-9]+)?)\s*(?:-|–|—)\s*\$?([0-9][0-9,]*(?:\.[0-9]+)?)\b)",
+    re.IGNORECASE,
+)
+_T17A_INEQ_STRIKE_RE = re.compile(
+    r"(?:close|closes|finish|finishes|settle|settles|end|ends)\s+(?:at\s+)?([<>])\s*\$?([0-9][0-9,]*(?:\.[0-9]+)?)([tbm])?\b|([<>])\s*\$([0-9][0-9,]*(?:\.[0-9]+)?)([tbm])?\b",
+    re.IGNORECASE,
+)
 
 
 def parse_t17a_strike_chain_question(
@@ -14507,7 +14515,7 @@ def parse_t17a_strike_chain_question(
             "mcap_billions": round(mcap_b, 3),
         }
 
-    # 2. Finite Range bracket (`between $120 and $130`)
+    # 2. Finite Range bracket (`between $120 and $130` or `$6,500-$7,000`)
     if "between " in ql:
         m_rg = _T17A_RANGE_STRIKE_RE.search(q_raw)
         if not m_rg:
@@ -14524,15 +14532,48 @@ def parse_t17a_strike_chain_question(
             "contract_kind": "EXPIRY_RANGE",
         }
 
+    m_drg = _T17A_DOLLAR_HYPHEN_RANGE_RE.search(q_raw)
+    if (
+        m_drg is not None
+        and re.search(r"\b(close|closes|finish|finishes|settle|settles|end|ends)\b", blob)
+        and not re.search(r"\b(hit|hits|touch|touches|reach|reaches|dip|dips|drop|drops)\b", ql)
+    ):
+        q_rest = q_raw[:m_drg.start()] + q_raw[m_drg.end():]
+        if (
+            not _T17A_TRAILING_SCALE_WORD_RE.match(q_raw[m_drg.end():])
+            and not _T15A_RANGE_VETO_RE.search(q_rest)
+        ):
+            s_lo_raw = m_drg.group(1) or m_drg.group(3) or ""
+            s_hi_raw = m_drg.group(2) or m_drg.group(4) or ""
+            k_lo = sf(s_lo_raw.replace(",", ""), 0.0)
+            k_hi = sf(s_hi_raw.replace(",", ""), 0.0)
+            if 1.0 <= k_lo < k_hi <= 100000.0:
+                return {
+                    **spec,
+                    "strike": k_lo,
+                    "strike_hi": k_hi,
+                    "direction": "RANGE",
+                    "contract_kind": "EXPIRY_RANGE",
+                }
+        return None
+
     if _T15A_RANGE_VETO_RE.search(q_raw):
         return None
 
     m_st = _T15A_STRIKE_RE.search(q_raw)
-    if not m_st or m_st.group(2):
-        return None
-    if _T17A_TRAILING_SCALE_WORD_RE.match(q_raw[m_st.end():]):
-        return None
-    strike_val = sf(m_st.group(1).replace(",", ""), 0.0)
+    if m_st is not None:
+        if m_st.group(2) or _T17A_TRAILING_SCALE_WORD_RE.match(q_raw[m_st.end():]):
+            return None
+        strike_val = sf(m_st.group(1).replace(",", ""), 0.0)
+    else:
+        m_iq = _T17A_INEQ_STRIKE_RE.search(q_raw)
+        if m_iq is None:
+            return None
+        scale_sfx = m_iq.group(3) or m_iq.group(6)
+        if scale_sfx or _T17A_TRAILING_SCALE_WORD_RE.match(q_raw[m_iq.end():]):
+            return None
+        strike_raw = m_iq.group(2) or m_iq.group(5) or ""
+        strike_val = sf(strike_raw.replace(",", ""), 0.0)
     if not (1.0 <= strike_val <= 100000.0):
         return None
 
@@ -14552,7 +14593,7 @@ def parse_t17a_strike_chain_question(
         or "(low)" in ql
     ):
         contract_kind = "BARRIER_ONETOUCH"
-    elif re.search(r"\b(close|closes|finish|finishes|above|below|over|under)\b", ql):
+    elif re.search(r"\b(close|closes|finish|finishes|settle|settles|above|below|over|under)\b", ql):
         contract_kind = "EXPIRY_DIGITAL"
     else:
         return None

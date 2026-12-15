@@ -358,6 +358,8 @@ HARVESTER_TEST_MODULES: List[Tuple[str, str]] = [
     ("tests/test_pcl184_uma_deep_sweep_history_and_dispute_meta.py", "Unit Tests: PCL-184 UMA Deep-Sweep Preservation, Gamma Double-Proposed History & Compact Dispute Metadata"),
     ("tests/test_pcl185_wave17_deribit_equiv_shadow_tracks.py", "Unit Tests: PCL-185 Wave-17 Deribit-Equivalent Shadow Tracks (T17A OPRA BL, T17C Kalshi CDF/KXFED, T17E Binance EAPI Metals/Alts, T17F Sub-12h 4V & Fwd Alt)"),
     ("tests/test_pcl186_tournament_master_parity_and_nasdaq_guard.py", "Unit Tests: PCL-186 T5G Open Fair-Prob Isolation, Live/Promoted 960s Fair-Prob Retention & Nasdaq OPRA 8.5s/25s Guard"),
+    ("tests/test_pcl187_adjacent_range_boundary_and_t4c_rearm.py", "Unit Tests: PCL-187 Signed-Boundary Adjacent Crypto Range Guard & T4C Fast-Fail Re-Arm Preserving UTC Daily Breaker"),
+    ("tests/test_pcl188_kalshi_cdf_frechet_and_spx_range.py", "Unit Tests: PCL-188 Kalshi Partition Frechet Survival CDF Bounds, Zero-Bid Tail Retention & SPX Range/Inequality Parser"),
 ]
 
 _FUTURE_RE = re.compile(r"^(from\s+__future__\s+import\s+[^\n]+)$", flags=re.MULTILINE)
