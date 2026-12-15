@@ -37,6 +37,7 @@ logger = logging.getLogger("CTFRedemption")
 
 CTF_CONTRACT = "0x4D97DCd97eC945f40cF65F87097ACe5EA0476045"
 POSITION_MANAGER_V2 = "0x006F54F7f9A22e0000CC2AB60031000000ae9fEF"
+PROTOCOL_V2_COLLATERAL_ROUTER = "0x12121212006e4CD160D18e3F00711dA5C3372600"
 CTF_ADAPTER_V2 = "0xAdA100Db00Ca00073811820692005400218FcE1f"
 NEG_RISK_ADAPTER = "0xd91E80cF2E7be2e162c6513ceD06f1dD0dA35296"
 NEG_RISK_ADAPTER_V2 = "0xadA2005600Dec949baf300f4C6120000bDB6eAab"
@@ -118,7 +119,17 @@ def encode_ctf_merge_or_split_calldata(
     raw_amt = int(math.floor(max(0.0, float(amount_shares)) * 1_000_000 + 1e-6))
     if raw_amt <= 0:
         raise ValueError("amount_shares must be > 0")
-    cond_hex = condition_id.lower().replace("0x", "").rjust(64, "0")
+    cond_raw = str(condition_id or "").strip().lower().replace("0x", "")
+    if (
+        len(cond_raw) == 64
+        and all(c in "0123456789abcdef" for c in cond_raw)
+        and cond_raw.startswith(("01", "02"))
+        and ("00" * 8) in cond_raw[32:]
+    ):
+        cond_base_int = int(cond_raw, 16) & ~1
+        sel_v2 = "0x82d3b9f1" if eff_split else "0x5b63685e"
+        return PROTOCOL_V2_COLLATERAL_ROUTER, f"{sel_v2}{cond_base_int:064x}{raw_amt:064x}"
+    cond_hex = cond_raw.rjust(64, "0")
     amt_hex = hex(raw_amt)[2:].rjust(64, "0")
     is_pusd = str(collateral or "").strip().lower() == PUSD_ADDRESS.lower()
     if neg_risk and not is_pusd:

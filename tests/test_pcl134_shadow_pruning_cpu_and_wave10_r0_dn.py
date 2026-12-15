@@ -89,26 +89,26 @@ def _bk(tid: str, bid: float, ask: float, sz: float = 300.0, ts: float = 1_800_0
 
 class TestPCL134ShadowPruningCpuAndWave10R0Dn(unittest.TestCase):
     def test_01_lockstep_registries_pruning_dsr_honesty_and_shadow_isolation(self) -> None:
-        self.assertEqual(len(TRACK_IDS), 104)
-        self.assertEqual(len(set(TRACK_IDS)), 104)
+        self.assertEqual(len(TRACK_IDS), 111)
+        self.assertEqual(len(set(TRACK_IDS)), 111)
         self.assertEqual(len(R0_TOURNAMENT_TRACK_IDS), 44)
         self.assertEqual(len(R0_TRACK_TO_LIVE_SLEEVE), 44)
         self.assertEqual(len(R0_TOURNAMENT_LIVE_SLEEVES), 44)
         self.assertEqual(len(BARBELL_TRACK_TO_LIVE_SLEEVE), 98)
         self.assertEqual(len(BARBELL_LIVE_ELIGIBLE_SPECS), 98)
-        self.assertEqual(len(ebg.TRACK_SPECS), 104)
+        self.assertEqual(len(ebg.TRACK_SPECS), 111)
 
         for idx, r_tid in enumerate(R0_TOURNAMENT_TRACK_IDS, start=1):
             self.assertTrue(r_tid.startswith(f"R0_{idx:02d}_"), f"Non-contiguous R0 track at {idx}: {r_tid}")
 
         self.assertEqual(bsa.PAUSED_PCL134_SHADOW_TRACKS, EXPECTED_PRUNED_6)
-        self.assertEqual(len(bsa.PAUSED_LIVE_SHADOW_TRACKS), 68)
-        self.assertEqual(len(TRACK_IDS) - len(bsa.PAUSED_LIVE_SHADOW_TRACKS), 36)
+        self.assertEqual(len(bsa.PAUSED_LIVE_SHADOW_TRACKS), 81)
+        self.assertEqual(len(TRACK_IDS) - len(bsa.PAUSED_LIVE_SHADOW_TRACKS), 30)
 
         ebg_src = (REPO_ROOT / "scripts" / "evaluate_barbell_graduation.py").read_text(encoding="utf-8")
         for p_tid in EXPECTED_PRUNED_6:
             self.assertIn(p_tid, TRACK_IDS, "Pruned tracks MUST stay in TRACK_IDS for honest DSR n_trials!")
-            if p_tid in (bsa.REPAIRED_PCL158_UNPAUSED_SHADOW_TRACKS | bsa.REPAIRED_PCL174_UNPAUSED_SHADOW_TRACKS):
+            if p_tid in ((bsa.REPAIRED_PCL158_UNPAUSED_SHADOW_TRACKS | bsa.REPAIRED_PCL174_UNPAUSED_SHADOW_TRACKS) - bsa.PAUSED_PCL178_SHADOW_TRACKS):
                 self.assertNotIn(p_tid, bsa.PAUSED_LIVE_SHADOW_TRACKS)
                 self.assertNotIn(p_tid, ebg.PAUSED_LIVE_SHADOW_TRACKS)
             else:
@@ -130,7 +130,10 @@ class TestPCL134ShadowPruningCpuAndWave10R0Dn(unittest.TestCase):
             self.assertIn(tid, BARBELL_LIVE_ELIGIBLE_SPECS)
             self.assertIn(tid, ebg.TRACK_SPECS)
             self.assertIn(tid, ebg.TRACK_INTRODUCED_UTC)
-            self.assertNotIn(tid, bsa.PAUSED_LIVE_SHADOW_TRACKS)
+            if tid in bsa.PAUSED_PCL178_SHADOW_TRACKS:
+                self.assertIn(tid, bsa.PAUSED_LIVE_SHADOW_TRACKS)
+            else:
+                self.assertNotIn(tid, bsa.PAUSED_LIVE_SHADOW_TRACKS)
             _rb_134 = cfg.get("riskless_boxes") or {}
             if (
                 tid == T13A_TID
@@ -153,6 +156,8 @@ class TestPCL134ShadowPruningCpuAndWave10R0Dn(unittest.TestCase):
                 paused_tracks=bsa.PAUSED_LIVE_SHADOW_TRACKS | {
                     "T9K_MULTI_VENUE_CRYPTO_SMILE_CONSENSUS",
                     "T16A_KALSHI_MACRO_POLITICS_SHARP_MAKER",
+                    "T17C_KALSHI_CDF_AND_FED_RATES_MAKER",
+                    "T17F_SUB12H_4VENUE_CRYPTO_AND_FWD_ALT_MAKER",
                 },
             )
             self.assertFalse(arena._needs_mv_crypto_options_feed())
@@ -197,13 +202,13 @@ class TestPCL134ShadowPruningCpuAndWave10R0Dn(unittest.TestCase):
     def test_03_r0_37_zero_fee_deadline_calendar_box_payoff_and_fee_guard(self) -> None:
         now_ts = 1_797_530_000.0  # 2026-12-17T17:53:20Z
         ev_zf = {
-            "id": "ev_ceasefire_cal",
-            "title": "Ceasefire agreement timeline",
+            "id": "ev_starship_cal",
+            "title": "Starship Flight 9 launch timeline",
             "markets": [
                 {
                     "id": "M_EARLY",
                     "conditionId": "0x" + "a" * 64,
-                    "question": "Will a ceasefire be signed by December 20, 2026?",
+                    "question": "Will SpaceX launch Starship Flight 9 by December 20, 2026?",
                     "outcomes": '["Yes", "No"]',
                     "clobTokenIds": '["EY", "EN"]',
                     "endDate": "2026-12-20T23:59:59Z",
@@ -213,7 +218,7 @@ class TestPCL134ShadowPruningCpuAndWave10R0Dn(unittest.TestCase):
                 {
                     "id": "M_LATE",
                     "conditionId": "0x" + "b" * 64,
-                    "question": "Will a ceasefire be signed by December 31, 2026?",
+                    "question": "Will SpaceX launch Starship Flight 9 by December 31, 2026?",
                     "outcomes": '["Yes", "No"]',
                     "clobTokenIds": '["LY", "LN"]',
                     "endDate": "2026-12-31T23:59:59Z",

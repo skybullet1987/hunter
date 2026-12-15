@@ -4849,6 +4849,7 @@ class PolymarketLiveExecutor:
     # ------------------------------------
     CTF_ADDRESS = "0x4D97DCd97eC945f40cF65F87097ACe5EA0476045"
     POSITION_MANAGER_V2_ADDRESS = "0x006F54F7f9A22e0000CC2AB60031000000ae9fEF"
+    PROTOCOL_V2_COLLATERAL_ROUTER_ADDRESS = "0x12121212006e4CD160D18e3F00711dA5C3372600"
     PUSD_ADDRESS = "0xC011a7E12a19f7B1f670d46F03B03f3342E82DFB"
     USDC_E_ADDRESS = "0x2791Bca1f2de4661ED88A30C99A7a9449Aa84174"
     CTF_ADAPTER_V2_ADDRESS = "0xAdA100Db00Ca00073811820692005400218FcE1f"
@@ -4961,6 +4962,46 @@ class PolymarketLiveExecutor:
         if self.resolve_personal_relayer_api_key_creds() is not None:
             return True
         return bool((os.getenv("POLY_BUILDER_API_KEY") or os.getenv("BUILDER_API_KEY") or "").strip())
+
+    @classmethod
+    def is_protocol_v2_condition_hex(cls, condition_id: str) -> bool:
+        """Returns True when `condition_id` matches Protocol V2 `PositionManager` (`0x01...` binary / `0x02...` NegRisk V2)."""
+        cid_s = str(condition_id or "").strip().lower()
+        if cid_s.startswith("0x"):
+            cid_s = cid_s[2:]
+        return (
+            len(cid_s) == 64
+            and all(c in "0123456789abcdef" for c in cid_s)
+            and cid_s.startswith(("01", "02"))
+            and ("00" * 8) in cid_s[32:]
+        )
+
+    @property
+    def supports_v2_position_manager_merge(self) -> bool:
+        """
+        PCL-183: Native Protocol V2 `PositionManager` (`0x006F54...`) complete-set merge capability
+        via Unified Collateral Router (`0x12121212...`, selector `0x5b63685e`) with mandatory
+        static `eth_call` preflight verification and automatic fail-closed fallback.
+        """
+        if "_supports_v2_position_manager_merge" in self.__dict__:
+            return bool(self.__dict__["_supports_v2_position_manager_merge"])
+        if bool(getattr(self, "_disable_v2_position_manager_merge", False)):
+            return False
+        if bool(getattr(self, "dry_run", False)):
+            return True
+        if not str(getattr(self, "funder_address", "") or "").strip():
+            return False
+        raw_sig_type = getattr(self, "signature_type", None)
+        sig_type = 1 if raw_sig_type is None else int(raw_sig_type)
+        if sig_type in (0, 1, 2):
+            return True
+        if sig_type == 3:
+            return bool(self.has_relayer_v2_auth())
+        return False
+
+    @supports_v2_position_manager_merge.setter
+    def supports_v2_position_manager_merge(self, val: bool) -> None:
+        self.__dict__["_supports_v2_position_manager_merge"] = bool(val)
 
     def build_relayer_v2_headers(
         self,
@@ -5993,6 +6034,32 @@ class PolymarketLiveExecutor:
             return raw_h if str(raw_h).startswith("0x") else f"0x{raw_h}"
         return _exec_seq(lambda t, h: (w3.eth.call({"from": funder_cs, "to": t, "data": h}), {"from": funder_cs, "to": t, "value": 0, "data": h, "nonce": w3.eth.get_transaction_count(funder_cs, "pending"), "gas": 250000, "gasPrice": w3.eth.gas_price, "chainId": 137})[1])
 
+    def _record_v2_merge_blocked_condition(self, condition_id: str) -> None:
+        cid_l = str(condition_id or "").strip().lower()
+        if not cid_l:
+            return
+        bset = getattr(self, "_v2_merge_blocked_conditions", None)
+        if not isinstance(bset, set):
+            bset = set()
+            self._v2_merge_blocked_conditions = bset
+        if len(bset) >= 512:
+            bset.clear()
+        bset.add(cid_l)
+
+    @staticmethod
+    def _is_erc1155_missing_approval_revert(err: BaseException) -> bool:
+        msg = str(err or "").lower()
+        return any(
+            tok in msg
+            for tok in (
+                "0xe237d922",
+                "missingapprovalforall",
+                "not token owner or approved",
+                "caller is not approved",
+                "not approved",
+            )
+        )
+
     def attempt_onchain_complete_set_merge(
         self, condition_id: str, *, min_pairs: float = 5.0, max_pairs: Optional[float] = None, neg_risk: Optional[bool] = None
     ) -> Optional[Tuple[str, float]]:
@@ -6041,8 +6108,72 @@ class PolymarketLiveExecutor:
             merge_targets: List[Tuple[str, str]] = []
             merged_raw = 0
             used_v1_usdce = False
+            v2_handled_or_vetoed = False
             pusd_cs = Web3.to_checksum_address(self.PUSD_ADDRESS)
-            if neg_risk is not False:
+            if self.is_protocol_v2_condition_hex(condition_id):
+                v2_handled_or_vetoed = True
+                if not self.supports_v2_position_manager_merge:
+                    return None
+                if condition_id.strip().lower() in getattr(self, "_v2_merge_blocked_conditions", ()):
+                    return None
+                try:
+                    pm_v2_cs = Web3.to_checksum_address(self.POSITION_MANAGER_V2_ADDRESS)
+                    v2_router_cs = Web3.to_checksum_address(self.PROTOCOL_V2_COLLATERAL_ROUTER_ADDRESS)
+                    pm_v2 = w3.eth.contract(
+                        address=pm_v2_cs,
+                        abi=[
+                            {"inputs": [{"name": "owner", "type": "address"}, {"name": "id", "type": "uint256"}], "name": "balanceOf", "outputs": [{"name": "", "type": "uint256"}], "stateMutability": "view", "type": "function"},
+                            {"inputs": [{"name": "account", "type": "address"}, {"name": "operator", "type": "address"}], "name": "isApprovedForAll", "outputs": [{"name": "", "type": "bool"}], "stateMutability": "view", "type": "function"},
+                        ],
+                    )
+                    cond_base_int = int(condition_id.lower().replace("0x", "").rjust(64, "0"), 16) & ~1
+                    b_v2_0 = int(pm_v2.functions.balanceOf(funder_cs, cond_base_int).call())
+                    b_v2_1 = int(pm_v2.functions.balanceOf(funder_cs, cond_base_int | 1).call())
+                    m_v2 = min(b_v2_0, b_v2_1) if max_raw is None else min(b_v2_0, b_v2_1, max_raw)
+                    if m_v2 >= min_raw:
+                        eth_call_fn = getattr(w3.eth, "call", None)
+                        if not callable(eth_call_fn):
+                            logger.warning(f"[V2-MERGE-PREFLIGHT] Missing w3.eth.call for {condition_id}; failing closed.")
+                            return None
+                        orig_appr_v2 = bool(pm_v2.functions.isApprovedForAll(funder_cs, v2_router_cs).call())
+                        v2_merge_hex = f"0x5b63685e{cond_base_int:064x}{m_v2:064x}"
+                        if orig_appr_v2:
+                            try:
+                                eth_call_fn({"from": funder_cs, "to": v2_router_cs, "data": v2_merge_hex})
+                            except Exception as pf_err:
+                                self._record_v2_merge_blocked_condition(condition_id)
+                                logger.warning(
+                                    f"[V2-MERGE-PREFLIGHT] eth_call reverted for {condition_id} ({pf_err}); failing closed without Relayer submit."
+                                )
+                                return None
+                        elif sig_type == 3:
+                            v2_appr_hex = f"0xa22cb465{v2_router_cs[2:].lower().rjust(64, '0')}{'1'.rjust(64, '0')}"
+                            try:
+                                eth_call_fn({"from": funder_cs, "to": pm_v2_cs, "data": v2_appr_hex})
+                            except Exception as pf_appr_err:
+                                self._record_v2_merge_blocked_condition(condition_id)
+                                logger.warning(
+                                    f"[V2-MERGE-PREFLIGHT] setApprovalForAll eth_call reverted for {condition_id} ({pf_appr_err}); failing closed."
+                                )
+                                return None
+                            try:
+                                eth_call_fn({"from": funder_cs, "to": v2_router_cs, "data": v2_merge_hex})
+                            except Exception as pf_unappr_err:
+                                if not self._is_erc1155_missing_approval_revert(pf_unappr_err):
+                                    self._record_v2_merge_blocked_condition(condition_id)
+                                    logger.warning(
+                                        f"[V2-MERGE-PREFLIGHT] Router merge eth_call reverted pre-approval for {condition_id} ({pf_unappr_err}); failing closed."
+                                    )
+                                    return None
+                            merge_targets.append((pm_v2_cs, v2_appr_hex))
+                        else:
+                            return None
+                        merge_targets.append((v2_router_cs, v2_merge_hex))
+                        merged_raw += m_v2
+                except Exception as v2_err:
+                    logger.warning(f"[V2-MERGE-PREFLIGHT] PositionManager V2 check failed for {condition_id} ({v2_err}); failing closed.")
+                    return None
+            if not v2_handled_or_vetoed and neg_risk is not False:
                 try:
                     wcol_cs = Web3.to_checksum_address(self.NEG_RISK_WRAPPED_COLLATERAL)
                     b_yes = int(ctf.functions.balanceOf(funder_cs, ctf.functions.getPositionId(wcol_cs, ctf.functions.getCollectionId(b"\x00" * 32, cond_bytes, 1).call()).call()).call())
@@ -6063,7 +6194,7 @@ class PolymarketLiveExecutor:
                         merged_raw += m_nr
                 except Exception:
                     pass
-            if neg_risk is not True and not merge_targets:
+            if not v2_handled_or_vetoed and neg_risk is not True and not merge_targets:
                 v2_ctf_cs = Web3.to_checksum_address(self.CTF_ADAPTER_V2_ADDRESS)
                 for col_hex in (self.PUSD_ADDRESS, self.USDC_E_ADDRESS):
                     try:
@@ -6095,6 +6226,8 @@ class PolymarketLiveExecutor:
                 try:
                     rc = w3.eth.wait_for_transaction_receipt(tx_h, timeout=60, poll_latency=0.25)
                     if int(rc.get("status", 0)) != 1:
+                        if v2_handled_or_vetoed:
+                            self._record_v2_merge_blocked_condition(condition_id)
                         logger.warning(f"[MERGE] mergePositions tx {tx_h} reverted for {condition_id}; legs remain open.")
                         return None
                 except Exception as rc_err:
@@ -6158,11 +6291,21 @@ class PolymarketLiveExecutor:
             pusd_cs = Web3.to_checksum_address(self.PUSD_ADDRESS)
             v2_ctf_cs = Web3.to_checksum_address(self.CTF_ADAPTER_V2_ADDRESS)
             wcol_cs = Web3.to_checksum_address(self.NEG_RISK_WRAPPED_COLLATERAL)
+            pm_v2_cs = Web3.to_checksum_address(self.POSITION_MANAGER_V2_ADDRESS)
+            v2_router_cs = Web3.to_checksum_address(self.PROTOCOL_V2_COLLATERAL_ROUTER_ADDRESS)
+            pm_v2 = w3.eth.contract(
+                address=pm_v2_cs,
+                abi=[
+                    {"inputs": [{"name": "owner", "type": "address"}, {"name": "id", "type": "uint256"}], "name": "balanceOf", "outputs": [{"name": "", "type": "uint256"}], "stateMutability": "view", "type": "function"},
+                    {"inputs": [{"name": "account", "type": "address"}, {"name": "operator", "type": "address"}], "name": "isApprovedForAll", "outputs": [{"name": "", "type": "bool"}], "stateMutability": "view", "type": "function"},
+                ],
+            )
 
             batch_calls: List[Tuple[str, str]] = []
             merged_by_key: Dict[str, float] = {}
             added_v2_approval = False
             added_nr_v2_approval = False
+            added_pm_v2_approval = False
             used_v1_usdce = False
             consumed_by_cond: Dict[str, int] = {}
 
@@ -6178,8 +6321,46 @@ class PolymarketLiveExecutor:
                 nr_flag = spec.get("neg_risk")
                 already_used = consumed_by_cond.get(cid.lower(), 0)
                 matched_spec = False
+                v2_spec_handled = False
 
-                if nr_flag is not False:
+                if self.is_protocol_v2_condition_hex(cid):
+                    v2_spec_handled = True
+                    if not self.supports_v2_position_manager_merge:
+                        continue
+                    if cid.lower() in getattr(self, "_v2_merge_blocked_conditions", ()):
+                        continue
+                    try:
+                        cond_base_int = int(cid.lower().replace("0x", "").rjust(64, "0"), 16) & ~1
+                        b_v2_0_raw = int(pm_v2.functions.balanceOf(funder_cs, cond_base_int).call())
+                        b_v2_1_raw = int(pm_v2.functions.balanceOf(funder_cs, cond_base_int | 1).call())
+                        b_v2_0 = max(0, b_v2_0_raw - already_used)
+                        b_v2_1 = max(0, b_v2_1_raw - already_used)
+                        m_v2 = min(b_v2_0, b_v2_1) if max_raw is None else min(b_v2_0, b_v2_1, max_raw)
+                        if m_v2 >= min_raw:
+                            eth_call_fn = getattr(w3.eth, "call", None)
+                            if not callable(eth_call_fn):
+                                continue
+                            orig_appr_pm = bool(pm_v2.functions.isApprovedForAll(funder_cs, v2_router_cs).call())
+                            if not orig_appr_pm:
+                                # Never bundle an unapproved V2 merge into an atomic multi-condition batch
+                                # where a V2 revert could roll back valid V1 merges; let standalone merge handle approval.
+                                continue
+                            v2_merge_hex = f"0x5b63685e{cond_base_int:064x}{m_v2:064x}"
+                            try:
+                                eth_call_fn({"from": funder_cs, "to": v2_router_cs, "data": v2_merge_hex})
+                            except Exception as v2_pf_b_err:
+                                self._record_v2_merge_blocked_condition(cid)
+                                logger.warning(f"[V2-BATCH-MERGE-PREFLIGHT] Reverted {cid} ({v2_pf_b_err}).")
+                                continue
+                            batch_calls.append((v2_router_cs, v2_merge_hex))
+                            merged_by_key[s_key] = round(m_v2 / 1e6, 6)
+                            consumed_by_cond[cid.lower()] = already_used + m_v2
+                            matched_spec = True
+                    except Exception as v2_b_err:
+                        logger.warning(f"[V2-BATCH-MERGE-PREFLIGHT] Skipped {cid} ({v2_b_err}).")
+                        continue
+
+                if not v2_spec_handled and nr_flag is not False:
                     try:
                         b_yes = max(0, int(ctf.functions.balanceOf(funder_cs, ctf.functions.getPositionId(wcol_cs, ctf.functions.getCollectionId(b"\x00" * 32, cond_bytes, 1).call()).call()).call()) - already_used)
                         b_no = max(0, int(ctf.functions.balanceOf(funder_cs, ctf.functions.getPositionId(wcol_cs, ctf.functions.getCollectionId(b"\x00" * 32, cond_bytes, 2).call()).call()).call()) - already_used)
@@ -6203,7 +6384,7 @@ class PolymarketLiveExecutor:
                     except Exception:
                         pass
 
-                if nr_flag is not True and not matched_spec:
+                if not v2_spec_handled and nr_flag is not True and not matched_spec:
                     for col_hex in (self.PUSD_ADDRESS, self.USDC_E_ADDRESS):
                         try:
                             col_cs = Web3.to_checksum_address(col_hex)

@@ -87,11 +87,11 @@ def _pair_books(yt: str, nt: str, y_bid: float, y_ask: float, sz: float = 400.0,
 
 class TestPCL116PinnacleSoccerMatchersCLVAndPruning(unittest.TestCase):
     def test_01_six_file_registry_lockstep_and_shadow_only_isolation(self) -> None:
-        self.assertEqual(len(TRACK_IDS), 104)
-        self.assertEqual(len(set(TRACK_IDS)), 104)
+        self.assertEqual(len(TRACK_IDS), 111)
+        self.assertEqual(len(set(TRACK_IDS)), 111)
         self.assertEqual(len(BARBELL_TRACK_TO_LIVE_SLEEVE), 98)
         self.assertEqual(len(BARBELL_LIVE_ELIGIBLE_SPECS), 98)
-        self.assertEqual(len(ebg.TRACK_SPECS), 104)
+        self.assertEqual(len(ebg.TRACK_SPECS), 111)
         self.assertIn(T10B_TID, TRACK_IDS)
         self.assertEqual(BARBELL_TRACK_TO_LIVE_SLEEVE[T10B_TID], "BARBELL_T10B_PINNACLE_SOCCER")
         self.assertIn("BARBELL_T10B_PINNACLE_SOCCER", GRADUATED_BARBELL_SLEEVES)
@@ -127,14 +127,20 @@ class TestPCL116PinnacleSoccerMatchersCLVAndPruning(unittest.TestCase):
     def test_02_18_track_pruning_honest_dsr_and_t4g_subengine_parity(self) -> None:
         self.assertEqual(len(bsa.PAUSED_ZERO_SIGNAL_R0_TRACKS), 16)
         self.assertEqual(len(bsa.PAUSED_PCL116_SHADOW_TRACKS), 17)
-        self.assertEqual(len(bsa.PAUSED_LIVE_SHADOW_TRACKS), 68)
+        self.assertEqual(len(bsa.PAUSED_LIVE_SHADOW_TRACKS), 81)
         active_n = len(TRACK_IDS) - len(bsa.PAUSED_LIVE_SHADOW_TRACKS)
-        self.assertEqual(active_n, 36)
+        self.assertEqual(active_n, 30)
 
         ebg_src = (REPO_ROOT / "scripts" / "evaluate_barbell_graduation.py").read_text(encoding="utf-8")
         for tid in bsa.PAUSED_PCL116_SHADOW_TRACKS:
             self.assertIn(tid, TRACK_IDS, "Pruned tracks MUST remain in TRACK_IDS for honest DSR n_trials!")
-            if tid in (bsa.REPAIRED_PCL158_UNPAUSED_SHADOW_TRACKS - bsa.PAUSED_PCL173_SHADOW_TRACKS):
+            if tid in (
+                bsa.REPAIRED_PCL158_UNPAUSED_SHADOW_TRACKS
+                - bsa.PAUSED_PCL173_SHADOW_TRACKS
+                - bsa.PAUSED_PCL178_SHADOW_TRACKS
+                - bsa.PAUSED_PCL183_SHADOW_TRACKS
+                - bsa.PAUSED_PCL185_SHADOW_TRACKS
+            ):
                 self.assertNotIn(tid, bsa.PAUSED_LIVE_SHADOW_TRACKS)
             else:
                 self.assertIn(tid, bsa.PAUSED_LIVE_SHADOW_TRACKS)
@@ -154,7 +160,7 @@ class TestPCL116PinnacleSoccerMatchersCLVAndPruning(unittest.TestCase):
             now_ts=1_800_100_000.0,
             n_boot=50,
         )
-        self.assertEqual(rep["silence_ttl_summary"]["dsr_n_trials"], 104)
+        self.assertEqual(rep["silence_ttl_summary"]["dsr_n_trials"], 111)
 
     def test_03_nfkd_deaccenting_t10a_vig_se_and_spread_matcher(self) -> None:
         self.assertEqual(deaccent_ascii_text("Atlético Madrid"), "Atletico Madrid")

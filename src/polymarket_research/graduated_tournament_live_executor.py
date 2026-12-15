@@ -779,6 +779,7 @@ def _sync_graduated_state_mirrors(
                         "condition_id": str(pr_c.get("condition_id") or ""),
                         "token_id": str(pr_c.get("opp_token_id") or ""),
                         "partner_held_token_id": str(pr_c.get("token_id") or ""),
+                        "strategy_family": "GRADUATED_TOURNAMENT",
                         "box_type": "COMPLETE_SET",
                         "sleeve": "C1_BINARY_COMPLETE_SET",
                         "sleeve_source": "C1_BINARY_COMPLETE_SET",
@@ -1202,9 +1203,13 @@ def _find_cross_date_same_strike_conflicts(
     seen_mids: set[str] = set()
 
     def _check_rec(mid_hint: str, rec: Mapping[str, Any], *, is_held_position: bool = False) -> None:
+        from src.polymarket_research.stage_c_zero_loss_velocity import _is_hedged_pending_comp_merge_rec
+
         if not isinstance(rec, Mapping):
             return
         if bool(rec.get("is_negrisk_free_tail", False)):
+            return
+        if _is_hedged_pending_comp_merge_rec(rec):
             return
         st_u = str(rec.get("status") or "").strip().upper()
         if st_u in {"SETTLED", "CLOSED", "AWAITING_REDEMPTION", "CANCELED", "CANCELLED"}:
@@ -1263,6 +1268,8 @@ def _find_cross_date_same_strike_conflicts(
     pend = getattr(harvester, "pending_entry_intents", None)
     if isinstance(pend, Mapping):
         for pk, pv in pend.items():
+            if str(pk).startswith("GTRN_COMP_"):
+                continue
             if isinstance(pv, Mapping) and (
                 str(pk).startswith("GTRN_Q_") or str(pv.get("box_type") or "").upper() == "GRADUATED_TOURNAMENT"
             ):
@@ -2241,6 +2248,7 @@ def _record_early_exit_lockout(
     *,
     lockout_sec: float = POST_EARLY_EXIT_LOCKOUT_SEC,
     is_profitable_early_tp: bool = False,
+    exit_px: Optional[float] = None,
 ) -> None:
     mid_s = str(market_id or "").strip()
     side_s = str(side or "YES").strip().upper()
@@ -2257,6 +2265,10 @@ def _record_early_exit_lockout(
     if not isinstance(kind_map, dict):
         kind_map = {}
         hd["_grad_tourn_tp_lockout_kinds"] = kind_map
+    px_map = hd.setdefault("_grad_tourn_tp_exit_px", {})
+    if not isinstance(px_map, dict):
+        px_map = {}
+        hd["_grad_tourn_tp_exit_px"] = px_map
     k_pair = (mid_s, side_s)
     prev_ts = _sf(lock_map.get(k_pair), 0.0)
     prev_kind = str(kind_map.get(k_pair) or "").upper()
@@ -2271,12 +2283,20 @@ def _record_early_exit_lockout(
     ):
         pass
     else:
+        _is_newer_or_kind_change = (prev_kind != new_kind) or (new_ts >= prev_ts - 1e-9)
         lock_map[k_pair] = max(prev_ts, new_ts) if prev_kind == new_kind else new_ts
         kind_map[k_pair] = new_kind
+        if new_kind == "EARLY_TP" and exit_px is not None:
+            epx_v = _sf(exit_px, 0.0)
+            if 0.0 < epx_v < 1.0 and (_is_newer_or_kind_change or k_pair not in px_map):
+                px_map[k_pair] = epx_v
+        elif new_kind != "EARLY_TP":
+            px_map.pop(k_pair, None)
     cutoff = max(float(now_f), new_ts) - float(lockout_sec)
     for k in [k for k, ts_v in list(lock_map.items()) if _sf(ts_v, 0.0) < cutoff]:
         lock_map.pop(k, None)
         kind_map.pop(k, None)
+        px_map.pop(k, None)
 
 
 def _is_locked_out_after_early_exit(
@@ -2287,12 +2307,16 @@ def _is_locked_out_after_early_exit(
     *,
     lockout_sec: float = POST_EARLY_EXIT_LOCKOUT_SEC,
     early_tp_lockout_sec: Optional[float] = None,
+    candidate_px: Optional[float] = None,
+    pullback_min_px: float = 0.0,
+    pullback_min_wait_sec: float = 900.0,
 ) -> bool:
     """
-    PCL-069 / PCL-128: Persistent same-market, same-side lockout surviving harvester restarts via
-    `closed_positions[-120:]`. Profitable `EARLY_TP_*` exits may use the shorter
-    `early_tp_lockout_sec` window (when provided), while `NEG_EV_SALVAGE` / non-profitable /
-    other early exits strictly enforce the full `lockout_sec` (default 24h).
+    PCL-069 / PCL-128 / PCL-179: Persistent same-market, same-side lockout surviving harvester
+    restarts via `closed_positions[-120:]`. Profitable `EARLY_TP_*` exits may use the shorter
+    `early_tp_lockout_sec` window (and may unlock earlier after `pullback_min_wait_sec` when
+    `candidate_px <= last_tp_exit_px - pullback_min_px`), while `NEG_EV_SALVAGE` / non-profitable /
+    other early exits strictly enforce the full `lockout_sec` (default 24h) with zero bypass.
     """
     mid_s = str(market_id or "").strip()
     side_s = str(side or "YES").strip().upper()
@@ -2300,21 +2324,41 @@ def _is_locked_out_after_early_exit(
         return False
     salv_win = float(lockout_sec)
     tp_win = salv_win if early_tp_lockout_sec is None else min(salv_win, max(0.0, float(early_tp_lockout_sec)))
+    pb_px = max(0.0, float(pullback_min_px or 0.0))
+    pb_wait = max(0.0, float(pullback_min_wait_sec or 0.0))
+    cand_px_f = _sf(candidate_px, 0.0) if candidate_px is not None else 0.0
+
+    def _pullback_unlocks_tp(age_s: float, tp_exit_px: float) -> bool:
+        return bool(
+            early_tp_lockout_sec is not None
+            and pb_px > 1e-9
+            and 0.0 < cand_px_f < 1.0
+            and 0.0 < tp_exit_px < 1.0
+            and age_s >= pb_wait - 1e-9
+            and cand_px_f <= (tp_exit_px - pb_px + 1e-9)
+        )
+
     hd = getattr(harvester, "__dict__", None)
     lock_map = hd.get("_grad_tourn_tp_closed_mids") if isinstance(hd, dict) else None
     kind_map = hd.get("_grad_tourn_tp_lockout_kinds") if isinstance(hd, dict) else None
+    px_map = hd.get("_grad_tourn_tp_exit_px") if isinstance(hd, dict) else None
     if isinstance(lock_map, dict):
         k_pair = (mid_s, side_s)
         ts_mem = _sf(lock_map.get(k_pair), 0.0)
         kind_mem = str(kind_map.get(k_pair) or "").upper() if isinstance(kind_map, dict) else ""
+        px_mem = _sf(px_map.get(k_pair), 0.0) if isinstance(px_map, dict) else 0.0
         if ts_mem <= 0.0:
             ts_mem = _sf(lock_map.get(f"{mid_s}:{side_s}"), 0.0)
             kind_mem = str(kind_map.get(f"{mid_s}:{side_s}") or "").upper() if isinstance(kind_map, dict) else ""
+            px_mem = _sf(px_map.get(f"{mid_s}:{side_s}"), 0.0) if isinstance(px_map, dict) else 0.0
         mem_win = tp_win if kind_mem == "EARLY_TP" else salv_win
-        if ts_mem > 0.0 and (float(now_f) - ts_mem) < mem_win:
-            return True
+        age_mem = float(now_f) - ts_mem
+        if ts_mem > 0.0 and age_mem < mem_win:
+            if not (kind_mem == "EARLY_TP" and _pullback_unlocks_tp(age_mem, px_mem)):
+                return True
     closed_list = getattr(harvester, "closed_positions", None)
     if isinstance(closed_list, Sequence) and not isinstance(closed_list, (str, bytes)):
+        _tp_newest_unlocked = False
         for rec in reversed(closed_list[-120:]):
             if not isinstance(rec, Mapping):
                 continue
@@ -2337,8 +2381,17 @@ def _is_locked_out_after_early_exit(
                 _parse_iso_utc_ts(rec.get("settled_at_utc")),
             )
             is_prof_tp = _is_profitable_early_tp_record(rec)
+            # PCL-179: Once the newest profitable EARLY_TP (e.g. runner TP2) has unlocked via
+            # pullback, do not let an earlier partial TP1 record overwrite px_map or re-lock —
+            # continue scanning ONLY to catch any prior SALVAGE/non-profitable exit within 24h.
+            if is_prof_tp and _tp_newest_unlocked:
+                continue
             rec_win = tp_win if is_prof_tp else salv_win
-            if r_ts > 0.0 and (float(now_f) - r_ts) < rec_win:
+            _eff_ep_rec = _sf(rec.get("effective_exit_price"), 0.0)
+            _raw_ep_rec = _sf(rec.get("exit_price"), 0.0)
+            rec_exit_px = _eff_ep_rec if (0.0 < _eff_ep_rec < 1.0) else _raw_ep_rec
+            age_rec = float(now_f) - r_ts
+            if r_ts > 0.0 and age_rec < rec_win:
                 _record_early_exit_lockout(
                     harvester,
                     mid_s,
@@ -2346,7 +2399,12 @@ def _is_locked_out_after_early_exit(
                     r_ts,
                     lockout_sec=salv_win,
                     is_profitable_early_tp=is_prof_tp,
+                    exit_px=(rec_exit_px if 0.0 < rec_exit_px < 1.0 else None),
                 )
+                if is_prof_tp and _pullback_unlocks_tp(age_rec, rec_exit_px):
+                    _tp_newest_unlocked = True
+                    # Continue scanning older records so any prior SALVAGE within 24h still locks fail-closed.
+                    continue
                 return True
     return False
 
@@ -2461,6 +2519,7 @@ def _record_graduated_close(
             rec["side"],
             now_f,
             is_profitable_early_tp=_is_profitable_early_tp_record(rec),
+            exit_px=rec["exit_price"],
         )
     logger.info(
         f"[V14 GRADUATED CLOSED] sleeve={live_slv} mkt={rec['market_id']} reason={exit_reason} "
@@ -2860,6 +2919,40 @@ def _invoke_binary_ctf_merge_positions(
     return False, 0.0, ""
 
 
+def _is_protocol_v2_position_manager_market(
+    pos: Mapping[str, Any],
+    condition_id: str = "",
+    *,
+    ex: Any = None,
+    extra_token_ids: Sequence[str] = (),
+) -> bool:
+    """
+    PCL-179 / PCL-180: Delegates to canonical `riskless_protocol_v2_expansion.is_protocol_v2_position_manager_market`
+    for single-source-of-truth Protocol V2 (`PositionManager 0x006F54...`) detection across all engines.
+    """
+    from src.polymarket_research.riskless_protocol_v2_expansion import (
+        is_protocol_v2_position_manager_market,
+    )
+    return is_protocol_v2_position_manager_market(pos, condition_id, ex=ex, extra_token_ids=extra_token_ids)
+
+
+def _is_v2_position_manager_merge_blocked(
+    pos: Mapping[str, Any],
+    condition_id: str = "",
+    *,
+    ex: Any = None,
+    extra_token_ids: Sequence[str] = (),
+) -> bool:
+    """
+    PCL-180: Delegates to canonical `riskless_protocol_v2_expansion.is_v2_position_manager_merge_blocked`
+    (strict `supports_v2_position_manager_merge is True` — fail-closed on `MagicMock` executors).
+    """
+    from src.polymarket_research.riskless_protocol_v2_expansion import (
+        is_v2_position_manager_merge_blocked,
+    )
+    return is_v2_position_manager_merge_blocked(pos, condition_id, ex=ex, extra_token_ids=extra_token_ids)
+
+
 def _is_strict_non_negrisk_binary_pos(ex: Any, pos: Mapping[str, Any], *token_ids: str) -> bool:
     """PCL-174: Returns True strictly when `pos` and its tokens are standard binary CTF (`neg_risk is False`)."""
     if pos.get("neg_risk", False) is not False or bool(pos.get("neg_risk_augmented", False)):
@@ -3099,10 +3192,11 @@ def _execute_or_defer_complement_merge(
 
     cid_p = str(pos.get("condition_id") or "").strip()
     is_non_nr = _is_strict_non_negrisk_binary_pos(ex, pos, str(pos.get("token_id") or ""), str(pos.get("opp_token_id") or ""))
+    is_v2_unmerged = _is_v2_position_manager_merge_blocked(pos, cid_p, ex=ex)
     merge_ok = False
     actual_merged = 0.0
     tx_hash = ""
-    if cid_p and is_non_nr:
+    if cid_p and is_non_nr and not is_v2_unmerged:
         merge_ok, actual_merged, tx_hash = _invoke_binary_ctf_merge_positions(ex, cid_p, req_sh)
 
     if not merge_ok or actual_merged < 0.01 - 1e-9:
@@ -3117,6 +3211,46 @@ def _execute_or_defer_complement_merge(
             pos["_comp_raw_cash_usd"] = round(_sf(pos.get("_comp_raw_cash_usd"), 0.0) + raw_c, 6)
             pos["_comp_fee_usd"] = round(_sf(pos.get("_comp_fee_usd"), 0.0) + fee_c, 6)
         pos["exit_order_status"] = "PENDING_COMPLEMENT_MERGE"
+        if is_v2_unmerged:
+            pos["_comp_merge_v2_hold_to_settlement"] = True
+            pos["_comp_merge_next_retry_ts"] = float(now_f) + 3600.0
+            actions.append({
+                "market_id": mid,
+                "sleeve": pos.get("live_sleeve"),
+                "action": "EARLY_TP_COMPLEMENT_V2_HOLD_TO_SETTLEMENT",
+                "pending_shares": pos["_pending_comp_merge_shares"],
+                "comp_cost_usd": round(pos["_comp_cost_usd"], 4),
+            })
+            if not bool(pos.get("_comp_merge_v2_hold_logged", False)):
+                pos["_comp_merge_v2_hold_logged"] = True
+                logger.info(
+                    f"[V14 COMPLEMENT MERGE V2 HOLD] sleeve={pos.get('live_sleeve')} mkt={mid} "
+                    f"pending_sh={pos['_pending_comp_merge_shares']:.2f} comp_cost=${pos['_comp_cost_usd']:.4f} "
+                    f"(Protocol V2 PositionManager complete set locked; holding for terminal $1.00/sh settlement)"
+                )
+            return False
+        is_live_retry = not bool(getattr(harvester, "dry_run", False)) and not bool(getattr(ex, "dry_run", False))
+        if is_live_retry:
+            rc_n = int(_sf(pos.get("_comp_merge_retry_count"), 0.0)) + 1
+            pos["_comp_merge_retry_count"] = rc_n
+            if rc_n >= 2 and _is_protocol_v2_position_manager_market(pos, cid_p, ex=ex):
+                pos["_comp_merge_v2_hold_to_settlement"] = True
+                pos["_comp_merge_next_retry_ts"] = float(now_f) + 3600.0
+                actions.append({
+                    "market_id": mid,
+                    "sleeve": pos.get("live_sleeve"),
+                    "action": "EARLY_TP_COMPLEMENT_V2_HOLD_TO_SETTLEMENT",
+                    "pending_shares": pos["_pending_comp_merge_shares"],
+                    "comp_cost_usd": round(pos["_comp_cost_usd"], 4),
+                })
+                logger.info(
+                    f"[V14 COMPLEMENT MERGE V2 FALLBACK HOLD] sleeve={pos.get('live_sleeve')} mkt={mid} "
+                    f"retries={rc_n} pending_sh={pos['_pending_comp_merge_shares']:.2f} "
+                    f"(Protocol V2 merge preflight/submit deferred; holding riskless complete set for $1.00/sh settlement)"
+                )
+                return False
+            backoff_s = min(300.0, 60.0 * (2 ** min(3, rc_n - 1)))
+            pos["_comp_merge_next_retry_ts"] = float(now_f) + backoff_s
         actions.append({
             "market_id": mid,
             "sleeve": pos.get("live_sleeve"),
@@ -3129,6 +3263,11 @@ def _execute_or_defer_complement_merge(
             f"pending_sh={pos['_pending_comp_merge_shares']:.2f} comp_cost=${pos['_comp_cost_usd']:.4f}"
         )
         return False
+
+    pos.pop("_comp_merge_next_retry_ts", None)
+    pos.pop("_comp_merge_retry_count", None)
+    pos.pop("_comp_merge_v2_hold_to_settlement", None)
+    pos.pop("_comp_merge_v2_hold_logged", None)
 
     sh_held = max(actual_merged, _sf(pos.get("shares"), actual_merged))
     actual_merged = round(min(sh_held, actual_merged), 4)
@@ -3222,7 +3361,17 @@ def _execute_or_defer_complement_merge(
     closed_rec["orig_entry_fee_usd"] = pr_orig_cash_fee
     closed_rec["complement_cost_usd"] = used_comp_raw
     closed_rec["complement_fee_usd"] = used_comp_fee
-    closed_rec["effective_exit_price"] = round(1.0 - (used_comp_tot / max(1e-6, actual_merged)), 4)
+    _eff_exit_px_cm = round(1.0 - (used_comp_tot / max(1e-6, actual_merged)), 4)
+    closed_rec["effective_exit_price"] = _eff_exit_px_cm
+    if 0.0 < _eff_exit_px_cm < 1.0 and net_pnl > 1e-9:
+        _record_early_exit_lockout(
+            harvester,
+            mid,
+            str(pos.get("side") or "YES"),
+            now_f,
+            is_profitable_early_tp=True,
+            exit_px=_eff_exit_px_cm,
+        )
     if tx_hash:
         closed_rec["merge_tx_hash"] = tx_hash
 
@@ -3697,6 +3846,10 @@ def _try_bucket2_complement_merge_router(
     cid_p = str(pos.get("condition_id") or "").strip()
     own_tok = str(pos.get("token_id") or "").strip()
     if not cid_p or not own_tok or own_tok in pledged_partner_toks:
+        return False, False
+    # PCL-179 / PCL-180: Fail-closed on Protocol V2 (`PositionManager 0x006F54...`, `order_version >= 3`) until
+    # V2 `Router.merge(bytes31, uint256)` is verified on Relayer V2; fall back to `0%`-fee SELL EARLY_TP!
+    if _is_v2_position_manager_merge_blocked(pos, cid_p, ex=ex):
         return False, False
     opp_tok, nr_veto = _resolve_pos_opp_token_id(
         harvester,
@@ -6395,6 +6548,10 @@ def _maybe_instant_merge_r0_c1_complete_set_box(
         return None
     if not callable(getattr(ex, "merge_complete_set_positions", None)):
         return None
+    if _is_v2_position_manager_merge_blocked(meta, cid1, ex=ex, extra_token_ids=(tok1, tok2)) or _is_v2_position_manager_merge_blocked(
+        l1, cid1, ex=ex, extra_token_ids=(tok1, tok2)
+    ):
+        return None
     if abs(float(sh1) - float(sh2)) >= 0.05:
         return None
     merge_sh = round(math.floor(min(float(sh1), float(sh2)) * 1e4 + 1e-9) / 1e4, 4)
@@ -6768,6 +6925,13 @@ def _execute_graduated_r0_box(
         uma_statuses=(str(la.get("uma_status") or sig.get("uma_status") or ""), str(lb.get("uma_status") or "")),
     )
     if not ok_ab:
+        return False, 0.0, 0, None
+    from src.polymarket_research.riskless_protocol_v2_expansion import classify_market_rule_dispute_risk as _cls_r0_disp
+    if (
+        bool(_cls_r0_disp(sig).get("hard_dispute_veto"))
+        or bool(_cls_r0_disp(la).get("hard_dispute_veto"))
+        or bool(_cls_r0_disp(lb).get("hard_dispute_veto"))
+    ):
         return False, 0.0, 0, None
     if r0_mode == "R0_MAKER_ANCHOR_BOX":
         _bbo_early = getattr(harvester, "__dict__", {}).get("_grad_tourn_buried_backoff")
@@ -8352,6 +8516,18 @@ def step_v14_graduated_tournament_orchestrator(
         _s4_cid_r = str(_s4_py.get("condition_id") or "").strip()
         if not _s4_cid_r or _s4_cid_r != str(_s4_pn.get("condition_id") or "").strip():
             continue
+        _s4_v2_toks = (str(_s4_py.get("token_id") or "").strip(), str(_s4_pn.get("token_id") or "").strip())
+        if _is_v2_position_manager_merge_blocked(_s4_py, _s4_cid_r, ex=ex, extra_token_ids=_s4_v2_toks) or _is_v2_position_manager_merge_blocked(
+            _s4_pn, _s4_cid_r, ex=ex, extra_token_ids=_s4_v2_toks
+        ):
+            _s4_py["merge_pending"] = False
+            _s4_pn["merge_pending"] = False
+            state_dirty = True
+            logger.info(
+                f"[V14 S4A MERGE V2 HOLD] mkt={_s4_base_mid} cid={_s4_cid_r[:16]} "
+                f"(Protocol V2 PositionManager pair; holding for terminal settlement without V1 CTF merge loop)"
+            )
+            continue
         _s4_sh_y = _sf(_s4_py.get("shares"), 0.0)
         _s4_sh_n = _sf(_s4_pn.get("shares"), 0.0)
         _s4_paired_r = math.floor(min(_s4_sh_y, _s4_sh_n) * 100.0) / 100.0
@@ -8423,6 +8599,18 @@ def step_v14_graduated_tournament_orchestrator(
                     "action": "S4A_MERGED",
                     "net_pnl_usd": round(_s4_pnl, 4),
                 })
+            elif _is_protocol_v2_position_manager_market(
+                _s4_py, _s4_cid_r, ex=ex, extra_token_ids=_s4_v2_toks
+            ) or _is_protocol_v2_position_manager_market(
+                _s4_pn, _s4_cid_r, ex=ex, extra_token_ids=_s4_v2_toks
+            ):
+                _s4_py["merge_pending"] = False
+                _s4_pn["merge_pending"] = False
+                state_dirty = True
+                logger.info(
+                    f"[V14 S4A MERGE V2 PREFLIGHT HOLD] mkt={_s4_base_mid} cid={_s4_cid_r[:16]} "
+                    f"(Protocol V2 merge preflight rejected; latching hold-to-settlement without retry loop)"
+                )
 
     # PCL-140 (`R0_42`): Reconcile `$0.00`-cost NegRisk free-tail `YES` passive maker SELL asks every tick
     # so filled freeroll asks immediately book 100% pure `pUSD` profit (while never being swept as orphans).
@@ -8584,11 +8772,76 @@ def step_v14_graduated_tournament_orchestrator(
             _tp_oid_s = str(pos.get("exit_order_id") or "").strip()
             _comp_oid_s = str(pos.get("_tp_comp_buy_order_id") or "").strip()
             _ex_st_s = str(pos.get("exit_order_status") or "").upper()
-            if (
-                _ex_st_s in {"FAK_DELAYED_PENDING", "NEAR_PAR_DELAYED_PENDING", "SALVAGE_DELAYED_PENDING", "PENDING_COMPLEMENT_MERGE"}
-                or _sf(pos.get("_pending_comp_merge_shares"), 0.0) >= 0.01
-            ):
+            if _ex_st_s in {"FAK_DELAYED_PENDING", "NEAR_PAR_DELAYED_PENDING", "SALVAGE_DELAYED_PENDING"}:
                 continue
+            # PCL-179: Deterministic terminal settlement consolidation for `PENDING_COMPLEMENT_MERGE`
+            # complete sets (e.g., Protocol V2 positions held to settlement): merge both legs onto the
+            # single winning redeemable ERC-1155 token so `AWAITING_REDEMPTION` / `confirm_onchain_redemption`
+            # pays `$1.00/sh` (`+$0.00` discrepancy) instead of deadlocking past market resolution!
+            _pend_settle_sh = _sf(pos.get("_pending_comp_merge_shares"), 0.0)
+            if _ex_st_s == "PENDING_COMPLEMENT_MERGE" or _pend_settle_sh >= 0.01:
+                _paired_sh = round(min(sh, max(0.0, _pend_settle_sh)), 4)
+                _unpaired_sh = round(max(0.0, sh - _paired_sh), 4)
+                _comp_tot_s = round(max(0.0, _sf(pos.get("_comp_cost_usd"), 0.0)), 6)
+                _comp_fee_s = round(max(0.0, _sf(pos.get("_comp_fee_usd"), 0.0)), 6)
+                _comp_raw_s = round(max(0.0, _sf(pos.get("_comp_raw_cash_usd"), max(0.0, _comp_tot_s - _comp_fee_s))), 6)
+                _comb_cost_s = round(cost + _comp_tot_s, 6)
+                _comb_payout_usd = round(_paired_sh * 1.0 + _unpaired_sh * payout, 6)
+                _orig_tok_s = str(pos.get("token_id") or "").strip()
+                _opp_tok_s = str(pos.get("opp_token_id") or "").strip()
+                if is_50_50_void:
+                    _win_tok_s = _orig_tok_s
+                    _win_side_s = side
+                    _win_sh_s = round(sh, 4)
+                elif payout >= 0.95:
+                    _win_tok_s = _orig_tok_s
+                    _win_side_s = side
+                    _win_sh_s = round(sh, 4)
+                else:
+                    _win_tok_s = _opp_tok_s or _orig_tok_s
+                    _win_side_s = "NO" if side == "YES" else "YES"
+                    _win_sh_s = round(_paired_sh, 4)
+                _orig_ef_s = max(0.0, _sf(pos.get("entry_fee_cash_usd"), 0.0))
+                _orig_raw_cap_s = max(0.0, cost - _orig_ef_s)
+                _orig_raw_s = min(_sf(pos.get("raw_notional_usd"), _orig_raw_cap_s), _orig_raw_cap_s)
+                _comb_raw_s = round(_orig_raw_s + _comp_raw_s, 6)
+                pos["token_id"] = _win_tok_s
+                pos["side"] = _win_side_s
+                pos["target_token"] = _win_side_s
+                pos["shares"] = _win_sh_s
+                pos["entry_shares"] = _win_sh_s
+                pos["remaining_shares"] = _win_sh_s
+                pos["gross_entry_shares"] = _win_sh_s
+                pos["cost_usd"] = round(_comb_cost_s, 4)
+                pos["entry_cost_usd"] = round(_comb_cost_s, 4)
+                pos["cost_basis_usd"] = round(_comb_cost_s, 4)
+                pos["remaining_cost_basis"] = round(_comb_cost_s, 4)
+                pos["collateral_usd"] = round(_comb_cost_s, 4)
+                pos["notional_usd"] = round(_comb_raw_s, 4)
+                pos["raw_notional_usd"] = _comb_raw_s
+                pos["fee_usd"] = round(_sf(pos.get("fee_usd"), 0.0) + _comp_fee_s, 6)
+                pos["entry_fee_cash_usd"] = round(_orig_ef_s + _comp_fee_s, 6)
+                pos["entry_px"] = round(_comb_cost_s / max(1e-6, _win_sh_s), 4) if _win_sh_s > 0.0 else _sf(pos.get("entry_px"), 0.0)
+                pos["complement_settled_complete_set"] = True
+                for _ck_s in (
+                    "_pending_comp_merge_shares",
+                    "_comp_cost_usd",
+                    "_comp_raw_cash_usd",
+                    "_comp_fee_usd",
+                    "_comp_merge_next_retry_ts",
+                    "_comp_merge_retry_count",
+                    "_comp_merge_v2_hold_to_settlement",
+                    "_comp_merge_v2_hold_logged",
+                    "exit_order_status",
+                ):
+                    pos.pop(_ck_s, None)
+                sh = _win_sh_s
+                cost = _comb_cost_s
+                side = _win_side_s
+                payout = round(_comb_payout_usd / max(1e-6, _win_sh_s), 6) if _win_sh_s > 0.0 else 0.0
+                reason = "EARLY_TP_COMPLEMENT_SETTLED"
+                _ex_st_s = ""
+                state_dirty = True
             if _comp_oid_s:
                 _comp_px_s = _sf(pos.get("_tp_comp_buy_px"), 0.50)
                 _comp_tok_s = str(pos.get("opp_token_id") or "")
@@ -8831,6 +9084,12 @@ def step_v14_graduated_tournament_orchestrator(
     _tp_post_lockout_sec = max(
         300.0, min(172800.0, _sf(v8_cfg.get("graduated_post_early_tp_lockout_sec"), POST_EARLY_EXIT_LOCKOUT_SEC))
     )
+    _tp_reentry_min_wait_sec = max(
+        300.0, min(86400.0, _sf(v8_cfg.get("graduated_early_tp_reentry_min_wait_sec"), 900.0))
+    )
+    _tp_reentry_pullback_px = max(
+        0.0, min(0.25, _sf(v8_cfg.get("graduated_early_tp_reentry_min_pullback_px"), 0.0))
+    )
     _tp_runner_tracks = {
         str(x).strip().upper()
         for x in (v8_cfg.get("graduated_partial_tp_runner_tracks") or ())
@@ -9057,11 +9316,40 @@ def step_v14_graduated_tournament_orchestrator(
             # If binary CTF complete set was already acquired before dispute, finish riskless on-chain mergePositions!
             _pend_disp_sh = _sf(pos.get("_pending_comp_merge_shares"), 0.0)
             if _pend_disp_sh >= 0.01 and mid in positions:
-                _req_pd = round(min(_sf(pos.get("shares"), 0.0), _pend_disp_sh), 4)
-                if _req_pd >= 0.01:
-                    _ptot_d = _sf(pos.get("_comp_cost_usd"), 0.0)
-                    _pfee_d = _sf(pos.get("_comp_fee_usd"), 0.0)
-                    _praw_d = _sf(pos.get("_comp_raw_cash_usd"), max(0.0, _ptot_d - _pfee_d))
+                if now_f >= _sf(pos.get("_comp_merge_next_retry_ts"), 0.0):
+                    _req_pd = round(min(_sf(pos.get("shares"), 0.0), _pend_disp_sh), 4)
+                    if _req_pd >= 0.01:
+                        _ptot_d = _sf(pos.get("_comp_cost_usd"), 0.0)
+                        _pfee_d = _sf(pos.get("_comp_fee_usd"), 0.0)
+                        _praw_d = _sf(pos.get("_comp_raw_cash_usd"), max(0.0, _ptot_d - _pfee_d))
+                        _execute_or_defer_complement_merge(
+                            harvester,
+                            ex,
+                            mid=mid,
+                            pos=pos,
+                            positions=positions,
+                            tp_cancel_cd=tp_cancel_cd,
+                            merged_qty_req=_req_pd,
+                            comp_raw_cash=_praw_d,
+                            comp_fee_usd=_pfee_d,
+                            comp_total_cost=_ptot_d,
+                            already_debited=True,
+                            now_f=now_f,
+                            actions=actions,
+                        )
+                        state_dirty = True
+            continue
+
+        # PCL-174 / PCL-179 (Stage 1.5-A): Retry deferred CTF `mergePositions` subject to backoff / V2 hold,
+        # without double-buying complement or triggering stop-loss / salvage!
+        _pend_comp_sh = _sf(pos.get("_pending_comp_merge_shares"), 0.0)
+        if _pend_comp_sh >= 0.01:
+            if now_f >= _sf(pos.get("_comp_merge_next_retry_ts"), 0.0):
+                _req_pend = round(min(_sh_p, _pend_comp_sh), 4)
+                if _req_pend >= 0.01:
+                    _pend_tot_c = _sf(pos.get("_comp_cost_usd"), 0.0)
+                    _pend_fee_c = _sf(pos.get("_comp_fee_usd"), 0.0)
+                    _pend_raw_c = _sf(pos.get("_comp_raw_cash_usd"), max(0.0, _pend_tot_c - _pend_fee_c))
                     _execute_or_defer_complement_merge(
                         harvester,
                         ex,
@@ -9069,42 +9357,15 @@ def step_v14_graduated_tournament_orchestrator(
                         pos=pos,
                         positions=positions,
                         tp_cancel_cd=tp_cancel_cd,
-                        merged_qty_req=_req_pd,
-                        comp_raw_cash=_praw_d,
-                        comp_fee_usd=_pfee_d,
-                        comp_total_cost=_ptot_d,
+                        merged_qty_req=_req_pend,
+                        comp_raw_cash=_pend_raw_c,
+                        comp_fee_usd=_pend_fee_c,
+                        comp_total_cost=_pend_tot_c,
                         already_debited=True,
                         now_f=now_f,
                         actions=actions,
                     )
                     state_dirty = True
-            continue
-
-        # PCL-174 (Stage 1.5-A): Retry deferred CTF `mergePositions` immediately on next tick without
-        # double-buying complement or triggering stop-loss / salvage!
-        _pend_comp_sh = _sf(pos.get("_pending_comp_merge_shares"), 0.0)
-        if _pend_comp_sh >= 0.01:
-            _req_pend = round(min(_sh_p, _pend_comp_sh), 4)
-            if _req_pend >= 0.01:
-                _pend_tot_c = _sf(pos.get("_comp_cost_usd"), 0.0)
-                _pend_fee_c = _sf(pos.get("_comp_fee_usd"), 0.0)
-                _pend_raw_c = _sf(pos.get("_comp_raw_cash_usd"), max(0.0, _pend_tot_c - _pend_fee_c))
-                _execute_or_defer_complement_merge(
-                    harvester,
-                    ex,
-                    mid=mid,
-                    pos=pos,
-                    positions=positions,
-                    tp_cancel_cd=tp_cancel_cd,
-                    merged_qty_req=_req_pend,
-                    comp_raw_cash=_pend_raw_c,
-                    comp_fee_usd=_pend_fee_c,
-                    comp_total_cost=_pend_tot_c,
-                    already_debited=True,
-                    now_f=now_f,
-                    actions=actions,
-                )
-                state_dirty = True
             continue
 
         # PCL-174 (Stage 1.5-B): Supervise active resting complement maker BUY (`_tp_comp_buy_order_id`)
@@ -11655,16 +11916,22 @@ def step_v14_graduated_tournament_orchestrator(
                         str(sig.get("r0_structure") or "").strip().upper() == "DETERMINISTIC_SINGLE_LEG_CLINCH"
                         or str(sig.get("sub_engine") or "").strip().upper() == "POST_CLINCH_REWARD_SHIELD"
                     )
+                    _is_c1_merge_v2_blk = _is_v2_position_manager_merge_blocked(sig, cid, ex=ex)
                     _is_inst_r0_tr = (not _is_single_leg_r0_clinch) and bool(
                         sig.get("negrisk_instant_convert_eligible")
-                        or sig.get("c1_instant_merge_eligible")
                         or tid in {
                             "R0_39_NEGRISK_FAVORITE_PAIR_MAKER_CONVERT",
                             "R0_42_NEGRISK_FAVORITE_TRIPLE_AND_TAIL_CONVERT",
                         }
                         or (
-                            tid == "R0_44_HEDGED_LP_REWARD_COMPLETE_SET_SHIELD"
-                            and sig.get("c1_instant_merge_eligible") is not False
+                            not _is_c1_merge_v2_blk
+                            and (
+                                sig.get("c1_instant_merge_eligible")
+                                or (
+                                    tid == "R0_44_HEDGED_LP_REWARD_COMPLETE_SET_SHIELD"
+                                    and sig.get("c1_instant_merge_eligible") is not False
+                                )
+                            )
                         )
                     )
                     _is_wx_r0_tr = "WEATHER" in tid or "METAR" in tid or bool(sig.get("station"))
@@ -11770,8 +12037,19 @@ def step_v14_graduated_tournament_orchestrator(
             # Dedup open/quoted market, 24h post-early-exit lockout & cross-engine lock
             if mid in positions or mid in quotes:
                 continue
+            # PCL-179: Pre-book fast-path rejects non-pullback-eligible lockouts (SALVAGE, <min_wait,
+            # or pullback disabled) without wasting book fetches; when pullback bypass is enabled,
+            # actual posted `lim_px` / `eff_ask` is strictly verified post-book below!
+            _pre_lo_cand_px = 0.0001 if _tp_reentry_pullback_px > 1e-9 else None
             if tid not in {"S4A_DISPUTED_COMPLETE_SET_MERGE", "S2_NEGRISK_PRESPLIT_YES"} and _is_locked_out_after_early_exit(
-                harvester, mid, side, now_f, early_tp_lockout_sec=_tp_post_lockout_sec
+                harvester,
+                mid,
+                side,
+                now_f,
+                early_tp_lockout_sec=_tp_post_lockout_sec,
+                candidate_px=_pre_lo_cand_px,
+                pullback_min_px=_tp_reentry_pullback_px,
+                pullback_min_wait_sec=_tp_reentry_min_wait_sec,
             ):
                 if _should_log_throttled_skip(
                     harvester,
@@ -12210,6 +12488,7 @@ def step_v14_graduated_tournament_orchestrator(
                 elif (
                     str(sig.get("r0_structure") or "").strip().upper() != "DETERMINISTIC_SINGLE_LEG_CLINCH"
                     and str(sig.get("sub_engine") or "").strip().upper() != "POST_CLINCH_REWARD_SHIELD"
+                    and not _is_v2_position_manager_merge_blocked(sig, cid, ex=ex)
                     and (
                         bool(sig.get("c1_instant_merge_eligible"))
                         or (
@@ -12488,14 +12767,20 @@ def step_v14_graduated_tournament_orchestrator(
                     str(sig.get("r0_structure") or "").strip().upper() != "DETERMINISTIC_SINGLE_LEG_CLINCH"
                     and str(sig.get("sub_engine") or "").strip().upper() != "POST_CLINCH_REWARD_SHIELD"
                     and (
-                        bool(sig.get("negrisk_instant_convert_eligible") or sig.get("c1_instant_merge_eligible"))
+                        bool(sig.get("negrisk_instant_convert_eligible"))
                         or tid in {
                             "R0_39_NEGRISK_FAVORITE_PAIR_MAKER_CONVERT",
                             "R0_42_NEGRISK_FAVORITE_TRIPLE_AND_TAIL_CONVERT",
                         }
                         or (
-                            tid == "R0_44_HEDGED_LP_REWARD_COMPLETE_SET_SHIELD"
-                            and sig.get("c1_instant_merge_eligible") is not False
+                            not _is_v2_position_manager_merge_blocked(sig, cid, ex=ex)
+                            and (
+                                bool(sig.get("c1_instant_merge_eligible"))
+                                or (
+                                    tid == "R0_44_HEDGED_LP_REWARD_COMPLETE_SET_SHIELD"
+                                    and sig.get("c1_instant_merge_eligible") is not False
+                                )
+                            )
                         )
                     )
                 ):
@@ -12577,6 +12862,11 @@ def step_v14_graduated_tournament_orchestrator(
                 if not cid or not y_tok or not n_tok or y_tok == n_tok:
                     continue
                 if not _is_strict_non_negrisk_binary_pos(ex, sig, y_tok, n_tok):
+                    continue
+                if _is_v2_position_manager_merge_blocked(sig, cid, ex=ex, extra_token_ids=(y_tok, n_tok)) or (
+                    _is_protocol_v2_position_manager_market(sig, cid, ex=ex, extra_token_ids=(y_tok, n_tok))
+                    and not bool(v8_cfg.get("allow_s4a_protocol_v2_disputed_entry", False))
+                ):
                     continue
                 _s4a_cross_cid = False
                 for _cid_k in ("yes_condition_id", "no_condition_id", "leg_a_condition_id", "leg_b_condition_id"):
@@ -13296,6 +13586,34 @@ def step_v14_graduated_tournament_orchestrator(
                     continue
                 if p_side_model > 0.0 and (p_side_model - lim_px) < _min_live_edge_req - 1e-9:
                     continue
+                # PCL-179: Re-verify post-EARLY_TP pullback lockout against finalized live `lim_px`
+                # so live L1 upgrades / +1 tick step-ins can NEVER bypass lockout above `exit_px - pullback`!
+                if (
+                    _tp_reentry_pullback_px > 1e-9
+                    and tid not in {"S4A_DISPUTED_COMPLETE_SET_MERGE", "S2_NEGRISK_PRESPLIT_YES"}
+                    and _is_locked_out_after_early_exit(
+                        harvester,
+                        mid,
+                        side,
+                        now_f,
+                        early_tp_lockout_sec=_tp_post_lockout_sec,
+                        candidate_px=lim_px,
+                        pullback_min_px=_tp_reentry_pullback_px,
+                        pullback_min_wait_sec=_tp_reentry_min_wait_sec,
+                    )
+                ):
+                    if _should_log_throttled_skip(
+                        harvester,
+                        bucket="_grad_tourn_early_exit_lo_log_ts",
+                        key=(tid, mid, side),
+                        now_ts=now_f,
+                        interval_sec=300.0,
+                    ):
+                        logger.info(
+                            f"[V14 POST_EARLY_EXIT_LOCKOUT] sleeve={live_slv} track={tid} mkt={mid} side={side} "
+                            f"lim_px={lim_px:.4f} tp_lockout_s={_tp_post_lockout_sec:.0f} pullback_min={_tp_reentry_pullback_px:.3f}"
+                        )
+                    continue
                 # PCL-086: Prevent 16x/hr `BURIED_STALE_180S` cancel-repost churn at the exact buried queue price
                 # (allows immediate entry ONLY if stepping strictly above buried_px + tick with valid edge, or >= 2 ticks lower).
                 _buried_bo_map = harvester.__dict__.get("_grad_tourn_buried_backoff")
@@ -13386,6 +13704,32 @@ def step_v14_graduated_tournament_orchestrator(
                 # PCL-069 (P1-2): Exact Protocol V2 BUY effective price `p / (1 - h)`!
                 eff_ask = compute_v2_buy_effective_price(live_ask, eff_fr, eff_fe)
                 if p_side_model > 0.0 and (p_side_model - eff_ask) < _min_live_edge_req - 1e-9:
+                    continue
+                if (
+                    _tp_reentry_pullback_px > 1e-9
+                    and tid not in {"S4A_DISPUTED_COMPLETE_SET_MERGE", "S2_NEGRISK_PRESPLIT_YES"}
+                    and _is_locked_out_after_early_exit(
+                        harvester,
+                        mid,
+                        side,
+                        now_f,
+                        early_tp_lockout_sec=_tp_post_lockout_sec,
+                        candidate_px=eff_ask,
+                        pullback_min_px=_tp_reentry_pullback_px,
+                        pullback_min_wait_sec=_tp_reentry_min_wait_sec,
+                    )
+                ):
+                    if _should_log_throttled_skip(
+                        harvester,
+                        bucket="_grad_tourn_early_exit_lo_log_ts",
+                        key=(tid, mid, side),
+                        now_ts=now_f,
+                        interval_sec=300.0,
+                    ):
+                        logger.info(
+                            f"[V14 POST_EARLY_EXIT_LOCKOUT] sleeve={live_slv} track={tid} mkt={mid} side={side} "
+                            f"eff_ask={eff_ask:.4f} tp_lockout_s={_tp_post_lockout_sec:.0f} pullback_min={_tp_reentry_pullback_px:.3f}"
+                        )
                     continue
                 # PCL-079: Non-deterministic TAKER vacuum-spread & adverse price-drift protection
                 # (blocks stale-signal ask chases above emitted `limit_px` and >15c illiquid spread vacuums).
@@ -13510,16 +13854,37 @@ def step_v14_graduated_tournament_orchestrator(
             _k_rho_cfg = max(0.0, min(2.00, _sf(v8_cfg.get("graduated_kelly_corr_rho"), 0.60)))
             _ignore_sig_notional = bool(v8_cfg.get("graduated_ignore_shadow_suggested_notional_cap", False))
             _ref_cost_kelly = lim_px if "MAKER" in exec_mode else eff_ask
-            _n_same_fac = sum(
-                1
-                for _op in positions.values()
-                if isinstance(_op, Mapping)
-                and not bool(_op.get("is_negrisk_free_tail", False))
-                and (
-                    str(_op.get("macro_factor") or "").strip() == _mf_sig
-                    or resolve_non_r0_macro_factor_direction(_op)[0] == _mf_sig
-                )
-            )
+            # PCL-179: Direction-aware correlated Kelly counting — opposite-direction hedges
+            # (`UP` vs `DOWN` on the same factor) have negative covariance (`-rho`) and reduce variance,
+            # and 100%-hedged `PENDING_COMPLEMENT_MERGE` / `delta_neutral_pair` legs carry zero beta!
+            _n_same_fac = 0
+            for _op in positions.values():
+                if not isinstance(_op, Mapping):
+                    continue
+                if bool(_op.get("is_negrisk_free_tail", False)) or bool(_op.get("delta_neutral_pair", False)):
+                    continue
+                if str(_op.get("status") or "").strip().upper() == "AWAITING_REDEMPTION":
+                    continue
+                _op_sh_k = _sf(_op.get("shares"), 0.0)
+                if (
+                    str(_op.get("exit_order_status") or "").strip().upper() == "PENDING_COMPLEMENT_MERGE"
+                    and _op_sh_k > 0.0
+                    and _sf(_op.get("_pending_comp_merge_shares"), 0.0) >= (_op_sh_k - 0.05)
+                ):
+                    continue
+                _op_mf_k, _op_md_k = resolve_non_r0_macro_factor_direction(_op, spot_by_asset=_step_spots_sw)
+                _op_mf_eff = str(_op.get("macro_factor") or "").strip() or _op_mf_k
+                if _op_mf_eff != _mf_sig and _op_mf_k != _mf_sig:
+                    continue
+                _stored_md_k = str(_op.get("macro_direction") or "").strip().upper()
+                _op_md_eff = _stored_md_k if _stored_md_k in {"UP", "DOWN"} else str(_op_md_k or "").strip().upper()
+                if (
+                    _md_sig in {"UP", "DOWN"}
+                    and _op_md_eff in {"UP", "DOWN"}
+                    and _op_md_eff != _md_sig
+                ):
+                    continue
+                _n_same_fac += 1
             if p_side_model > _ref_cost_kelly:
                 _kelly_clip_usd = compute_correlated_kelly_clip_usd(
                     nav_usd=nav_f,

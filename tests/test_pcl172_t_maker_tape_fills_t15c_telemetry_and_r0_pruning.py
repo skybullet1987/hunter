@@ -70,15 +70,15 @@ def _bk(tid: str, bid: float, ask: float, bid_sz: float = 50.0, ask_sz: float = 
 
 class TestPCL172TMakerTapeFillsT15CTelemetryAndR0Pruning(unittest.TestCase):
     def test_01_registry_slot_budget_and_shadow_only(self) -> None:
-        self.assertEqual(len(TRACK_IDS), 104)
+        self.assertEqual(len(TRACK_IDS), 111)
         self.assertEqual(len(bsa.PAUSED_PCL172_SHADOW_TRACKS), 13)
-        self.assertEqual(len(bsa.PAUSED_LIVE_SHADOW_TRACKS), 68)
-        self.assertEqual(len(TRACK_IDS) - len(bsa.PAUSED_LIVE_SHADOW_TRACKS), 36)
+        self.assertEqual(len(bsa.PAUSED_LIVE_SHADOW_TRACKS), 81)
+        self.assertEqual(len(TRACK_IDS) - len(bsa.PAUSED_LIVE_SHADOW_TRACKS), 30)
         self.assertEqual(bsa.PAUSED_LIVE_SHADOW_TRACKS, ebg.PAUSED_LIVE_SHADOW_TRACKS)
 
         for pruned in bsa.PAUSED_PCL172_SHADOW_TRACKS:
             self.assertIn(pruned, bsa.PAUSED_LIVE_SHADOW_TRACKS)
-        # Keep filled R0 tracks, PCL-158/171 repaired R0 tracks, and Wave-10/11/12 R0 tracks active!
+        # Keep filled R0 tracks, PCL-158/171 repaired R0 tracks, and Wave-10/11/12 R0 tracks active (unless pruned in PCL-178)!
         for kept in (
             "R0_16_WEATHER_DISJOINT_BRACKET_NO_PAIR_BOX",
             "R0_23_SOCCER_BTTS_IMPLIES_OVER_15_GOALS_BOX",
@@ -96,7 +96,10 @@ class TestPCL172TMakerTapeFillsT15CTelemetryAndR0Pruning(unittest.TestCase):
             "T15C_ISOLATED_NHL_SHARP_MAKER",
             "T16A_KALSHI_MACRO_POLITICS_SHARP_MAKER",
         ):
-            self.assertNotIn(kept, bsa.PAUSED_LIVE_SHADOW_TRACKS)
+            if kept in bsa.PAUSED_PCL178_SHADOW_TRACKS:
+                self.assertIn(kept, bsa.PAUSED_LIVE_SHADOW_TRACKS)
+            else:
+                self.assertNotIn(kept, bsa.PAUSED_LIVE_SHADOW_TRACKS)
 
         self.assertIn(TEST_REL, DEPLOY_MANIFEST)
         self.assertIn(TEST_REL, LOCAL_DEPLOYED_MODELS_QA_GATE)
@@ -378,8 +381,8 @@ class TestPCL172TMakerTapeFillsT15CTelemetryAndR0Pruning(unittest.TestCase):
                 CID_C: [{"timestamp": t_fill, "price": 0.065, "size": 25.0, "token_id": "cpi_y", "condition_id": CID_C, "side": "SELL", "tx_hash": "0xf2"}],
             }
             res_fast = arena.run_live_fast_refresh(books_override=fast_books, r0_trades_override=fast_trades)
-            # PCL-173: `T2B` quotes also route through `_post_maker_shadow_quote` (CID_A + FIFO tape fill), alongside `T15C` + `T16A` (`3` fills total).
-            self.assertEqual(res_fast["t_maker_fills"], 3)
+            # PCL-183: `T2B` is paused (`PAUSED_PCL183_SHADOW_TRACKS`); isolated `T15C` (`CID_A`) + `T16A` (`CID_C`) fill (`2` fills total).
+            self.assertEqual(res_fast["t_maker_fills"], 2)
             self.assertIn("15C_MK_m_nhl_ok_YES", tr15["open_positions"])
             self.assertEqual(tr15["open_positions"]["15C_MK_m_nhl_ok_YES"]["fill_source"], "TAPE_FIFO_QUEUE")
             self.assertIn("16A_MK_m_cpi_YES", tr16["open_positions"])

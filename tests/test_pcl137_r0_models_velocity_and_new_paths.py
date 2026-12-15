@@ -72,16 +72,16 @@ def _bk(tid: str, bid: float, ask: float, sz: float = 400.0, ts: float = 1_800_0
 
 class TestPCL137R0ModelsVelocityAndNewPaths(unittest.TestCase):
     def test_01_lockstep_registries_contiguous_r0_40_dsr_honesty_and_shadow_isolation(self) -> None:
-        self.assertEqual(len(TRACK_IDS), 104)
-        self.assertEqual(len(set(TRACK_IDS)), 104)
+        self.assertEqual(len(TRACK_IDS), 111)
+        self.assertEqual(len(set(TRACK_IDS)), 111)
         self.assertEqual(len(R0_TOURNAMENT_TRACK_IDS), 44)
         self.assertEqual(len(R0_TRACK_TO_LIVE_SLEEVE), 44)
         self.assertEqual(len(R0_TOURNAMENT_LIVE_SLEEVES), 44)
         self.assertEqual(len(BARBELL_TRACK_TO_LIVE_SLEEVE), 98)
         self.assertEqual(len(BARBELL_LIVE_ELIGIBLE_SPECS), 98)
-        self.assertEqual(len(ebg.TRACK_SPECS), 104)
-        self.assertEqual(len(bsa.PAUSED_LIVE_SHADOW_TRACKS), 68)
-        self.assertEqual(len(TRACK_IDS) - len(bsa.PAUSED_LIVE_SHADOW_TRACKS), 36)
+        self.assertEqual(len(ebg.TRACK_SPECS), 111)
+        self.assertEqual(len(bsa.PAUSED_LIVE_SHADOW_TRACKS), 81)
+        self.assertEqual(len(TRACK_IDS) - len(bsa.PAUSED_LIVE_SHADOW_TRACKS), 30)
 
         for idx, r_tid in enumerate(R0_TOURNAMENT_TRACK_IDS, start=1):
             self.assertTrue(r_tid.startswith(f"R0_{idx:02d}_"), f"Non-contiguous R0 track at {idx}: {r_tid}")
@@ -131,7 +131,7 @@ class TestPCL137R0ModelsVelocityAndNewPaths(unittest.TestCase):
             now_ts=1_800_010_000.0,
             n_boot=50,
         )
-        self.assertEqual(rep["silence_ttl_summary"]["dsr_n_trials"], 104)
+        self.assertEqual(rep["silence_ttl_summary"]["dsr_n_trials"], 111)
 
     def test_02_b1_1_multi_rung_velocity_ranking_dead_wing_skip_and_top3_distinct_anchors(self) -> None:
         now_ts = 1_797_530_000.0

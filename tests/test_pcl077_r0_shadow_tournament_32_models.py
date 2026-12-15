@@ -380,10 +380,10 @@ class TestPCL077R0ShadowTournament32Models(unittest.TestCase):
         self.assertEqual(len(R0_TOURNAMENT_TRACK_IDS), 44)
         self.assertEqual(len(R0_TRACK_TO_LIVE_SLEEVE), 44)
         self.assertEqual(len(R0_TOURNAMENT_LIVE_SLEEVES), 44)
-        self.assertEqual(len(TRACK_IDS), 104)
+        self.assertEqual(len(TRACK_IDS), 111)
         self.assertEqual(len(BARBELL_TRACK_TO_LIVE_SLEEVE), 98)
         self.assertEqual(len(BARBELL_LIVE_ELIGIBLE_SPECS), 98)
-        self.assertEqual(len(SCORECARD_TRACK_SPECS), 104)
+        self.assertEqual(len(SCORECARD_TRACK_SPECS), 111)
 
         # Critical contract: BARBELL_R0_* sleeves MUST be disjoint from PURE_R0_CORE_SLEEVES
         self.assertEqual(R0_TOURNAMENT_LIVE_SLEEVES & set(PURE_R0_CORE_SLEEVES), set())
@@ -408,21 +408,25 @@ class TestPCL077R0ShadowTournament32Models(unittest.TestCase):
                 PAUSED_PCL144_SHADOW_TRACKS,
                 PAUSED_PCL161_SHADOW_TRACKS,
                 PAUSED_PCL172_SHADOW_TRACKS,
+                PAUSED_PCL178_SHADOW_TRACKS,
                 PAUSED_ZERO_SIGNAL_R0_TRACKS,
                 REPAIRED_PCL158_UNPAUSED_SHADOW_TRACKS,
                 REPAIRED_PCL174_UNPAUSED_SHADOW_TRACKS,
             )
             if tid in (
                 (
-                    PAUSED_ZERO_SIGNAL_R0_TRACKS
-                    | PAUSED_PCL116_SHADOW_TRACKS
-                    | PAUSED_PCL134_SHADOW_TRACKS
-                    | PAUSED_PCL144_SHADOW_TRACKS
-                    | PAUSED_PCL161_SHADOW_TRACKS
-                    | PAUSED_PCL172_SHADOW_TRACKS
+                    (
+                        PAUSED_ZERO_SIGNAL_R0_TRACKS
+                        | PAUSED_PCL116_SHADOW_TRACKS
+                        | PAUSED_PCL134_SHADOW_TRACKS
+                        | PAUSED_PCL144_SHADOW_TRACKS
+                        | PAUSED_PCL161_SHADOW_TRACKS
+                        | PAUSED_PCL172_SHADOW_TRACKS
+                    )
+                    - REPAIRED_PCL158_UNPAUSED_SHADOW_TRACKS
+                    - REPAIRED_PCL174_UNPAUSED_SHADOW_TRACKS
                 )
-                - REPAIRED_PCL158_UNPAUSED_SHADOW_TRACKS
-                - REPAIRED_PCL174_UNPAUSED_SHADOW_TRACKS
+                | PAUSED_PCL178_SHADOW_TRACKS
             ):
                 self.assertIn(tid, PAUSED_LIVE_SHADOW_TRACKS)
             else:

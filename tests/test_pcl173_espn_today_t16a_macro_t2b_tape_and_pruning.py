@@ -60,7 +60,7 @@ def _bk(tid: str, bid: float, ask: float, sz: float = 250.0, ts: float = 1_800_0
 
 class TestPCL173EspnTodayT16AMacroT2BTapeAndPruning(unittest.TestCase):
     def test_01_registry_slot_budget_and_pruning_parity(self) -> None:
-        self.assertEqual(len(TRACK_IDS), 104)
+        self.assertEqual(len(TRACK_IDS), 111)
         self.assertEqual(
             bsa.PAUSED_PCL173_SHADOW_TRACKS,
             frozenset({
@@ -68,8 +68,8 @@ class TestPCL173EspnTodayT16AMacroT2BTapeAndPruning(unittest.TestCase):
                 "T6B_TOUCH_BARRIER_SURFACE_AND_TERM_RV",
             }),
         )
-        self.assertEqual(len(bsa.PAUSED_LIVE_SHADOW_TRACKS), 68)
-        self.assertEqual(len(TRACK_IDS) - len(bsa.PAUSED_LIVE_SHADOW_TRACKS), 36)
+        self.assertEqual(len(bsa.PAUSED_LIVE_SHADOW_TRACKS), 81)
+        self.assertEqual(len(TRACK_IDS) - len(bsa.PAUSED_LIVE_SHADOW_TRACKS), 30)
         self.assertEqual(bsa.PAUSED_LIVE_SHADOW_TRACKS, ebg.PAUSED_LIVE_SHADOW_TRACKS)
         for tid in bsa.PAUSED_PCL173_SHADOW_TRACKS:
             self.assertIn(tid, TRACK_IDS, "Pruned tracks MUST stay in TRACK_IDS for honest DSR n_trials!")
@@ -234,7 +234,11 @@ class TestPCL173EspnTodayT16AMacroT2BTapeAndPruning(unittest.TestCase):
     def test_04_t4i_paused_guard_and_t2b_post_maker_shadow_quote_tape_fill(self) -> None:
         now_ts = 1_800_000_000.0
         with tempfile.TemporaryDirectory() as td:
-            arena = bsa.BarbellShadowArena(out_dir=Path(td), nav_usd=1000.0, paused_tracks=bsa.PAUSED_LIVE_SHADOW_TRACKS)
+            arena = bsa.BarbellShadowArena(
+                out_dir=Path(td),
+                nav_usd=1000.0,
+                paused_tracks=bsa.PAUSED_LIVE_SHADOW_TRACKS - {"T2B_SPORTS_SHARP_ANCHOR"},
+            )
             arena._cycle_track_diag = {}
             # Paused T4I short-circuits without scanning/bumping `negrisk_excluded`
             m_nr = {

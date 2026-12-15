@@ -638,6 +638,8 @@ DEFAULT_HOLISTIC_CONFIG: Dict[str, Any] = {
         "graduated_partial_tp_runner_max_entry_px": 1.0,
         "graduated_partial_tp_runner_tracks": [],
         "graduated_post_early_tp_lockout_sec": 86400.0,
+        "graduated_early_tp_reentry_min_wait_sec": 900.0,
+        "graduated_early_tp_reentry_min_pullback_px": 0.0,
     },
     "shadow_governance": {
         "enable_btc_5m_sniper_shadow": False,
@@ -1218,6 +1220,10 @@ def _deep_merge_validated(defaults: Dict[str, Any], raw: Dict[str, Any]) -> Dict
         raise ValueError("riskless_boxes.graduated_partial_tp_runner_max_entry_px must be in [0.10, 1.00]")
     if not (300.0 <= float(b_cfg.get("graduated_post_early_tp_lockout_sec", 86400.0)) <= 172800.0):
         raise ValueError("riskless_boxes.graduated_post_early_tp_lockout_sec must be in [300.0, 172800.0]")
+    if not (300.0 <= float(b_cfg.get("graduated_early_tp_reentry_min_wait_sec", 900.0)) <= 86400.0):
+        raise ValueError("riskless_boxes.graduated_early_tp_reentry_min_wait_sec must be in [300.0, 86400.0]")
+    if not (0.0 <= float(b_cfg.get("graduated_early_tp_reentry_min_pullback_px", 0.0)) <= 0.25):
+        raise ValueError("riskless_boxes.graduated_early_tp_reentry_min_pullback_px must be in [0.0, 0.25]")
     if not (0.01 <= float(b_cfg.get("barbell_t5b_weather_max_nav_pct", 0.035)) <= 0.10):
         raise ValueError("riskless_boxes.barbell_t5b_weather_max_nav_pct must be in [0.01, 0.10]")
     for _t5b_se_k in (

@@ -168,12 +168,12 @@ class TestPCL128ExitAndVelocityFixes(unittest.TestCase):
         cfg_path = REPO_ROOT / "config" / "polymarket_strategy_and_risk.json"
         disk_cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
         self.assertAlmostEqual(float(disk_cfg["riskless_boxes"]["graduated_partial_tp_runner_max_entry_px"]), 0.50, places=4)
-        self.assertAlmostEqual(float(disk_cfg["riskless_boxes"]["graduated_post_early_tp_lockout_sec"]), 7200.0, places=2)
+        self.assertAlmostEqual(float(disk_cfg["riskless_boxes"]["graduated_post_early_tp_lockout_sec"]), 1800.0, places=2)
 
         mgr = HotReloadConfigManager(config_path=cfg_path)
         snap_rb = mgr.snapshot["riskless_boxes"]
         self.assertAlmostEqual(float(snap_rb["graduated_partial_tp_runner_max_entry_px"]), 0.50, places=4)
-        self.assertAlmostEqual(float(snap_rb["graduated_post_early_tp_lockout_sec"]), 7200.0, places=2)
+        self.assertAlmostEqual(float(snap_rb["graduated_post_early_tp_lockout_sec"]), 1800.0, places=2)
 
         ok_env, errs_env = PermissionGate().inspect_config_envelope(DEFAULT_HOLISTIC_CONFIG, disk_cfg)
         self.assertTrue(ok_env, f"PermissionGate rejected disk config: {errs_env}")

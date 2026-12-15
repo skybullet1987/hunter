@@ -318,7 +318,7 @@ class TestOverhaulM1RiskAndR0Unblock(unittest.TestCase):
         self.assertAlmostEqual(rb["non_r0_max_per_macro_factor_nav_pct"], 0.45, places=4)
         self.assertAlmostEqual(rb["barbell_net_delta_crypto_cap_usd"], 200.0, places=2)
         self.assertAlmostEqual(rb["barbell_net_delta_crypto_cap_nav_pct"], 0.16, places=4)
-        self.assertAlmostEqual(rb["barbell_crypto_convex_max_tte_days"], 1.5, places=2)
+        self.assertAlmostEqual(rb["barbell_crypto_convex_max_tte_days"], 2.0, places=2)
         self.assertAlmostEqual(rb["barbell_t2c_max_tte_days"], 3.5, places=2)
         self.assertAlmostEqual(rb["graduated_tournament_daily_net_loss_usd"], 6.0, places=2)
         self.assertAlmostEqual(rb["graduated_tournament_daily_gross_loss_usd"], 9.6, places=2)

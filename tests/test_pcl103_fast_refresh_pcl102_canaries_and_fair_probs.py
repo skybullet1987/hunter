@@ -217,6 +217,7 @@ class TestPCL103FastRefreshPCL102CanariesAndFairProbs(unittest.TestCase):
                 paused_tracks=bsa.PAUSED_LIVE_SHADOW_TRACKS - {
                     "T7A_ESPORTS_LIVE_MAP1_AND_SERIES_TRIANGLE_RV",
                     "T8D_TENNIS_HANDICAP_BO5_AND_POSTSET1_TREE_RV",
+                    "T9J_EQUITY_COMMODITY_MIDRANGE_SKEW_RV",
                     "T9K_MULTI_VENUE_CRYPTO_SMILE_CONSENSUS",
                 },
                 paused_subengines=bsa.PAUSED_LIVE_SHADOW_SUBENGINES,

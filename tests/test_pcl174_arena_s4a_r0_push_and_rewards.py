@@ -63,8 +63,8 @@ def _mk_book(token_id: str, bid: float, ask: float, *, bid_sz: float = 100.0, as
 
 class TestPCL174ArenaS4AR0PushAndRewards(unittest.TestCase):
     def test_01_fleet_accounting_pcl173_preserved_and_dsr_104_parity(self) -> None:
-        self.assertEqual(len(TRACK_IDS), 104)
-        self.assertEqual(len(ebg.TRACK_IDS), 104)
+        self.assertEqual(len(TRACK_IDS), 111)
+        self.assertEqual(len(ebg.TRACK_IDS), 111)
         self.assertFalse(bsa.S4A_RETIRED_STRUCTURAL)
         self.assertFalse(ebg.S4A_RETIRED_STRUCTURAL)
 
@@ -87,8 +87,8 @@ class TestPCL174ArenaS4AR0PushAndRewards(unittest.TestCase):
             self.assertNotIn(u174, bsa.PAUSED_LIVE_SHADOW_TRACKS)
             self.assertNotIn(u174, ebg.PAUSED_LIVE_SHADOW_TRACKS)
 
-        self.assertEqual(len(bsa.PAUSED_LIVE_SHADOW_TRACKS), 68)
-        self.assertEqual(len(TRACK_IDS) - len(bsa.PAUSED_LIVE_SHADOW_TRACKS), 36)
+        self.assertEqual(len(bsa.PAUSED_LIVE_SHADOW_TRACKS), 81)
+        self.assertEqual(len(TRACK_IDS) - len(bsa.PAUSED_LIVE_SHADOW_TRACKS), 30)
         self.assertEqual(bsa.PAUSED_LIVE_SHADOW_TRACKS, ebg.PAUSED_LIVE_SHADOW_TRACKS)
         self.assertIn("tgftp.nws.noaa.gov", bsa.ALLOWED_PUBLIC_HOSTS)
         self.assertIn("earthquake.usgs.gov", bsa.ALLOWED_PUBLIC_HOSTS)
@@ -108,7 +108,7 @@ class TestPCL174ArenaS4AR0PushAndRewards(unittest.TestCase):
             "tracks": {},
         }
         rep = ebg.evaluate_barbell_graduation(state, now_ts=now_ts, n_boot=50)
-        self.assertEqual(rep["silence_ttl_summary"]["dsr_n_trials"], 104)
+        self.assertEqual(rep["silence_ttl_summary"]["dsr_n_trials"], 111)
         self.assertEqual(rep["tracks"]["S4A_DISPUTED_COMPLETE_SET_MERGE"]["gates"]["structural_viability"]["status"], "PASS")
         self.assertNotEqual(rep["tracks"]["S4A_DISPUTED_COMPLETE_SET_MERGE"]["verdict"], "RETIRED")
 

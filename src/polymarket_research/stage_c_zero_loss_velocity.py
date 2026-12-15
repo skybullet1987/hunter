@@ -394,6 +394,33 @@ def is_verified_same_condition_disputed_c1_instant_merge(
     ).strip()
     if not tok_a or not tok_b or tok_a == tok_b:
         return False
+    from src.polymarket_research.riskless_protocol_v2_expansion import (
+        is_protocol_v2_position_manager_market,
+        is_v2_position_manager_merge_blocked,
+    )
+    _ex_v2 = getattr(harvester, "executor", None) if harvester is not None else None
+    if is_v2_position_manager_merge_blocked(
+        candidate_box,
+        cid_a,
+        ex=_ex_v2,
+        extra_token_ids=(tok_a, tok_b),
+    ):
+        return False
+    _rb_cfg_v2 = (
+        ((getattr(harvester, "holistic_config", None) or {}).get("riskless_boxes") if isinstance(getattr(harvester, "holistic_config", None), Mapping) else None)
+        or getattr(harvester, "_riskless_boxes_cfg", None)
+        or {}
+    ) if harvester is not None else {}
+    if is_protocol_v2_position_manager_market(
+        candidate_box,
+        cid_a,
+        ex=_ex_v2,
+        extra_token_ids=(tok_a, tok_b),
+    ) and not bool(
+        candidate_box.get("allow_s4a_protocol_v2_disputed_entry")
+        or (isinstance(_rb_cfg_v2, Mapping) and _rb_cfg_v2.get("allow_s4a_protocol_v2_disputed_entry"))
+    ):
+        return False
     side_a = str(candidate_box.get("leg_a_side") or (legs_list[0].get("side") if len(legs_list) == 2 else "") or "").strip().upper()
     side_b = str(candidate_box.get("leg_b_side") or (legs_list[1].get("side") if len(legs_list) == 2 else "") or "").strip().upper()
     if side_a and side_b and side_a == side_b:
@@ -3915,13 +3942,40 @@ def _is_verified_live_total_over_locked_r0(
     return True
 
 
+def _is_hedged_pending_comp_merge_rec(rec: Optional[Mapping[str, Any]]) -> bool:
+    """
+    PCL-179: Returns True when a position record is a 100%-locked riskless complete set
+    awaiting CTF merge / terminal settlement (`YES + NO -> $1.00` guaranteed par, zero market delta).
+    Partially paired positions (`_pending_comp_merge_shares < shares - 0.05`) remain subject to caps.
+    """
+    if not isinstance(rec, Mapping):
+        return False
+    if bool(rec.get("is_pending_comp_merge_leg", False)):
+        return True
+    tid_s = str(rec.get("trade_id") or rec.get("slot_id") or "").strip()
+    if tid_s.endswith("_COMP_PEND"):
+        return True
+    if bool(rec.get("is_complement_tp_exit", False)) or tid_s.startswith("GTRN_COMP_"):
+        return True
+    pend_sh = _sf(rec.get("_pending_comp_merge_shares"), 0.0)
+    held_sh = _sf(rec.get("shares", rec.get("remaining_shares", rec.get("entry_shares"))), 0.0)
+    if (
+        str(rec.get("exit_order_status") or "").strip().upper() == "PENDING_COMPLEMENT_MERGE"
+        and pend_sh >= 0.01
+        and held_sh > 0.0
+        and pend_sh >= (held_sh - 0.05)
+    ):
+        return True
+    return False
+
+
 def _is_non_r0_scenario_wall_sleeve(
     sleeve: Any,
     rec: Optional[Mapping[str, Any]] = None,
     *,
     rb_cfg: Optional[Mapping[str, Any]] = None,
 ) -> bool:
-    if _is_verified_post_final_clinch_r0(rec):
+    if _is_verified_post_final_clinch_r0(rec) or _is_hedged_pending_comp_merge_rec(rec):
         return False
     if isinstance(rb_cfg, Mapping):
         _ov_min_m = rb_cfg.get("exempt_sp2_live_total_over_locked_margin_pts")

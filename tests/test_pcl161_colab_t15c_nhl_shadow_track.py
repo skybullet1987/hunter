@@ -64,7 +64,7 @@ def _bk(tid: str, bid: float, ask: float, sz: float = 400.0, ts: float = 1_800_0
 
 class TestPCL161ColabT15CNhlShadowTrack(unittest.TestCase):
     def test_01_registry_slot_budget_and_strict_shadow_only(self) -> None:
-        self.assertEqual(len(TRACK_IDS), 104)
+        self.assertEqual(len(TRACK_IDS), 111)
         self.assertIn("T15C_ISOLATED_NHL_SHARP_MAKER", TRACK_IDS)
         self.assertEqual(TRACK_ORACLE_FAMILY.get("T15C_ISOLATED_NHL_SHARP_MAKER"), "ESPN_BOOK")
         self.assertIn("T15C_ISOLATED_NHL_SHARP_MAKER", ebg.TRACK_SPECS)
@@ -73,8 +73,8 @@ class TestPCL161ColabT15CNhlShadowTrack(unittest.TestCase):
         self.assertIn("R0_31_OFFICIAL_FINAL_SCOREBOARD_SETTLEMENT_BOND", bsa.PAUSED_PCL161_SHADOW_TRACKS)
         self.assertIn("R0_31_OFFICIAL_FINAL_SCOREBOARD_SETTLEMENT_BOND", bsa.PAUSED_LIVE_SHADOW_TRACKS)
         self.assertNotIn("T15C_ISOLATED_NHL_SHARP_MAKER", bsa.PAUSED_LIVE_SHADOW_TRACKS)
-        self.assertEqual(len(bsa.PAUSED_LIVE_SHADOW_TRACKS), 68)
-        self.assertEqual(len(TRACK_IDS) - len(bsa.PAUSED_LIVE_SHADOW_TRACKS), 36)
+        self.assertEqual(len(bsa.PAUSED_LIVE_SHADOW_TRACKS), 81)
+        self.assertEqual(len(TRACK_IDS) - len(bsa.PAUSED_LIVE_SHADOW_TRACKS), 30)
         self.assertEqual(bsa.PAUSED_LIVE_SHADOW_TRACKS, ebg.PAUSED_LIVE_SHADOW_TRACKS)
 
         cfg = json.loads((REPO_ROOT / "config" / "polymarket_strategy_and_risk.json").read_text(encoding="utf-8"))

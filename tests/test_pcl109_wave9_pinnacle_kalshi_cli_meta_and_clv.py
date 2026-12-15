@@ -79,11 +79,11 @@ def _pair(yt: str, nt: str, y_bid: float, y_ask: float, sz: float = 250.0, ts: f
 
 class TestPCL109Wave9TournamentExpansion(unittest.TestCase):
     def test_01_lockstep_registries_shadow_isolation_and_r0_pruning(self) -> None:
-        self.assertEqual(len(TRACK_IDS), 104)
-        self.assertEqual(len(set(TRACK_IDS)), 104)
+        self.assertEqual(len(TRACK_IDS), 111)
+        self.assertEqual(len(set(TRACK_IDS)), 111)
         self.assertEqual(len(BARBELL_TRACK_TO_LIVE_SLEEVE), 98)
         self.assertEqual(len(BARBELL_LIVE_ELIGIBLE_SPECS), 98)
-        self.assertEqual(len(ebg.TRACK_SPECS), 104)
+        self.assertEqual(len(ebg.TRACK_SPECS), 111)
         self.assertIn("guest.api.arcadia.pinnacle.com", bsa.ALLOWED_PUBLIC_HOSTS)
         self.assertIn("mesonet.agron.iastate.edu", bsa.ALLOWED_PUBLIC_HOSTS)
 
@@ -117,11 +117,11 @@ class TestPCL109Wave9TournamentExpansion(unittest.TestCase):
         )
         for keep_r0 in (
             "R0_16_WEATHER_DISJOINT_BRACKET_NO_PAIR_BOX",
-            "R0_24_ESPORTS_BO3_BO5_MATCH_VS_HANDICAP_DOMINANCE",
             "R0_40_CROSS_MARKET_IMPLICATION_MAKER_BOX",
             "R0_44_HEDGED_LP_REWARD_COMPLETE_SET_SHIELD",
         ):
             self.assertNotIn(keep_r0, bsa.PAUSED_LIVE_SHADOW_TRACKS)
+        self.assertIn("R0_24_ESPORTS_BO3_BO5_MATCH_VS_HANDICAP_DOMINANCE", bsa.PAUSED_LIVE_SHADOW_TRACKS)
         for pruned_172 in (
             "R0_01_CRYPTO_STRICT_STRIKE_LADDER_DOMINANCE",
             "R0_19_US_SPORTS_ML_VS_FAVORITE_SPREAD_CORRIDOR",

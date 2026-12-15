@@ -63,9 +63,9 @@ def _bk(tid: str, bid: float, ask: float, sz: float = 400.0, ts: float = 1_800_0
 
 class TestPCL171TournamentMasterT16AR024ClvAndPruning(unittest.TestCase):
     def test_01_registry_slot_budget_and_shadow_only(self) -> None:
-        self.assertEqual(len(TRACK_IDS), 104)
-        self.assertEqual(len(set(TRACK_IDS)), 104)
-        self.assertEqual(len(ebg.TRACK_SPECS), 104)
+        self.assertEqual(len(TRACK_IDS), 111)
+        self.assertEqual(len(set(TRACK_IDS)), 111)
+        self.assertEqual(len(ebg.TRACK_SPECS), 111)
         self.assertIn(T16A_TID, TRACK_IDS)
         self.assertEqual(TRACK_ORACLE_FAMILY.get(T16A_TID), "KALSHI_BOOK")
         self.assertIn(T16A_TID, ebg.TRACK_SPECS)
@@ -84,8 +84,8 @@ class TestPCL171TournamentMasterT16AR024ClvAndPruning(unittest.TestCase):
             self.assertIn(tid, bsa.PAUSED_LIVE_SHADOW_TRACKS)
             self.assertIn(tid, ebg.PAUSED_LIVE_SHADOW_TRACKS)
 
-        self.assertEqual(len(bsa.PAUSED_LIVE_SHADOW_TRACKS), 68)
-        self.assertEqual(len(TRACK_IDS) - len(bsa.PAUSED_LIVE_SHADOW_TRACKS), 36)
+        self.assertEqual(len(bsa.PAUSED_LIVE_SHADOW_TRACKS), 81)
+        self.assertEqual(len(TRACK_IDS) - len(bsa.PAUSED_LIVE_SHADOW_TRACKS), 30)
         self.assertEqual(bsa.PAUSED_LIVE_SHADOW_TRACKS, ebg.PAUSED_LIVE_SHADOW_TRACKS)
 
         cfg = json.loads((REPO_ROOT / "config" / "polymarket_strategy_and_risk.json").read_text(encoding="utf-8"))

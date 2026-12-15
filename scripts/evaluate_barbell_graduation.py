@@ -76,6 +76,9 @@ try:
     from scripts.barbell_shadow_arena import (
         PAUSED_LIVE_SHADOW_TRACKS,
         PAUSED_PCL173_SHADOW_TRACKS,
+        PAUSED_PCL178_SHADOW_TRACKS,
+        PAUSED_PCL183_SHADOW_TRACKS,
+        PAUSED_PCL185_SHADOW_TRACKS,
         REPAIRED_PCL157_UNPAUSED_SHADOW_TRACKS,
         REPAIRED_PCL174_UNPAUSED_SHADOW_TRACKS,
         S4A_RETIRED_STRUCTURAL,
@@ -103,6 +106,25 @@ except Exception:  # pragma: no cover - defensive fallback
         "R0_28_USGS_REVIEWED_QUAKE_EXCEEDED_COUNT_LOCK",
         "R0_29_XTRACKER_EXCEEDED_POST_COUNT_FLOOR_LOCK",
         "R0_30_METAR_STRICT_ROUNDING_PROOF_EXCEEDED_LOCK",
+    })
+    PAUSED_PCL178_SHADOW_TRACKS = frozenset({
+        "R0_24_ESPORTS_BO3_BO5_MATCH_VS_HANDICAP_DOMINANCE",
+        "R0_25_ESPORTS_INPLAY_POSTMAP1_EXACT_EQUIVALENCE_BOX",
+        "R0_34_SOCCER_DOUBLE_CHANCE_AND_CLEAN_SHEET_BOX",
+        "R0_37_ZERO_FEE_DEADLINE_CALENDAR_MAKER_BOX",
+        "R0_41_SUBPERIOD_AND_TEAM_TOTAL_CORRIDOR_BOX",
+        "R0_42_NEGRISK_FAVORITE_TRIPLE_AND_TAIL_CONVERT",
+        "R0_43_CROSS_STRUCTURE_STANDALONE_NEGRISK_PARITY_BOX",
+    })
+    PAUSED_PCL183_SHADOW_TRACKS = frozenset({
+        "T2B_SPORTS_SHARP_ANCHOR",
+        "T4A_CRYPTO_RANGE_VS_ABOVE_PARITY",
+    })
+    PAUSED_PCL185_SHADOW_TRACKS = frozenset({
+        "T4B_STRIKE_LADDER_CONVEXITY_RV",
+        "T5H_ESPORTS_POSTMAP1_AND_COMBAT_TREES",
+        "T4H_KALSHI_ORACLE_LAG",
+        "T9J_EQUITY_COMMODITY_MIDRANGE_SKEW_RV",
     })
     PAUSED_LIVE_SHADOW_TRACKS = (
         (frozenset({
@@ -187,7 +209,7 @@ except Exception:  # pragma: no cover - defensive fallback
         "R0_33_TENNIS_BO3_MATCH_VS_HANDICAP_DOMINANCE",
         "R0_35_PLAYER_PROP_MILESTONE_MONOTONICITY_BOX",
     }) - REPAIRED_PCL157_UNPAUSED_SHADOW_TRACKS) | PAUSED_PCL173_SHADOW_TRACKS
-    ) - REPAIRED_PCL174_UNPAUSED_SHADOW_TRACKS
+    ) - REPAIRED_PCL174_UNPAUSED_SHADOW_TRACKS | PAUSED_PCL178_SHADOW_TRACKS | PAUSED_PCL183_SHADOW_TRACKS | PAUSED_PCL185_SHADOW_TRACKS
 
 try:
     from src.polymarket_research.r0_shadow_tournament_models import (
@@ -299,6 +321,13 @@ TRACK_INTRODUCED_UTC: Dict[str, str] = {
     "R0_44_HEDGED_LP_REWARD_COMPLETE_SET_SHIELD": _WAVE13_UTC,
     "T15C_ISOLATED_NHL_SHARP_MAKER": "2026-12-13 15:40:00 UTC",
     "T16A_KALSHI_MACRO_POLITICS_SHARP_MAKER": "2026-12-14 13:00:00 UTC",
+    "T15A_V21_UNIT_SAFE_OPTIONS_BARRIER_MAKER": "2026-12-14 21:15:00 UTC",
+    "T15E_ISOLATED_SOCCER_ML_SHARP_MAKER": "2026-12-15 12:30:00 UTC",
+    "T15F_ISOLATED_EQUITY_THRESHOLD_IV_MAKER": "2026-12-15 12:30:00 UTC",
+    "T17A_STRIKE_CHAIN_BL_EQUITY_SMILE_MAKER": "2026-12-15 15:30:00 UTC",
+    "T17C_KALSHI_CDF_AND_FED_RATES_MAKER": "2026-12-15 15:30:00 UTC",
+    "T17E_BINANCE_EAPI_METALS_ALT_SMILE_MAKER": "2026-12-15 15:30:00 UTC",
+    "T17F_SUB12H_4VENUE_CRYPTO_AND_FWD_ALT_MAKER": "2026-12-15 15:30:00 UTC",
 }
 DEFAULT_MIN_BSS_R2: float = float(GRAD_MIN_BSS)  # >= 0.05 for directional R2/T3 tracks
 DEFAULT_MAX_DRAWDOWN_PCT_NAV: float = 15.0
@@ -983,6 +1012,83 @@ TRACK_SPECS: Dict[str, Dict[str, Any]] = {
         "require_zero_losses": False,
         "retired_structural": False,
         "required_feeds": ("core",),
+    },
+    "T15A_V21_UNIT_SAFE_OPTIONS_BARRIER_MAKER": {
+        "tier": "Tier-15 Colab-Options-RV",
+        "min_clusters": 20,
+        "sample_unit": "clusters",
+        "min_pf": DEFAULT_MIN_PROFIT_FACTOR,
+        "require_bss": True,
+        "min_bss": DEFAULT_MIN_BSS_R2,
+        "require_zero_losses": False,
+        "retired_structural": False,
+        "required_feeds": ("core",),
+    },
+    "T15E_ISOLATED_SOCCER_ML_SHARP_MAKER": {
+        "tier": "Tier-15 Colab-Soccer-RV",
+        "min_clusters": 20,
+        "sample_unit": "clusters",
+        "min_pf": DEFAULT_MIN_PROFIT_FACTOR,
+        "require_bss": True,
+        "min_bss": DEFAULT_MIN_BSS_R2,
+        "require_zero_losses": False,
+        "retired_structural": False,
+        "required_feeds": ("core", "espn"),
+    },
+    "T15F_ISOLATED_EQUITY_THRESHOLD_IV_MAKER": {
+        "tier": "Tier-15 Colab-Equity-RV",
+        "min_clusters": 20,
+        "sample_unit": "clusters",
+        "min_pf": DEFAULT_MIN_PROFIT_FACTOR,
+        "require_bss": True,
+        "min_bss": DEFAULT_MIN_BSS_R2,
+        "require_zero_losses": False,
+        "retired_structural": False,
+        "required_feeds": ("core",),
+    },
+    "T17A_STRIKE_CHAIN_BL_EQUITY_SMILE_MAKER": {
+        "tier": "Tier-17 Deribit-Equiv-RV",
+        "min_clusters": 20,
+        "sample_unit": "clusters",
+        "min_pf": DEFAULT_MIN_PROFIT_FACTOR,
+        "require_bss": True,
+        "min_bss": DEFAULT_MIN_BSS_R2,
+        "require_zero_losses": False,
+        "retired_structural": False,
+        "required_feeds": ("core",),
+    },
+    "T17C_KALSHI_CDF_AND_FED_RATES_MAKER": {
+        "tier": "Tier-17 Deribit-Equiv-RV",
+        "min_clusters": 20,
+        "sample_unit": "clusters",
+        "min_pf": DEFAULT_MIN_PROFIT_FACTOR,
+        "require_bss": True,
+        "min_bss": DEFAULT_MIN_BSS_R2,
+        "require_zero_losses": False,
+        "retired_structural": False,
+        "required_feeds": ("core",),
+    },
+    "T17E_BINANCE_EAPI_METALS_ALT_SMILE_MAKER": {
+        "tier": "Tier-17 Deribit-Equiv-RV",
+        "min_clusters": 20,
+        "sample_unit": "clusters",
+        "min_pf": DEFAULT_MIN_PROFIT_FACTOR,
+        "require_bss": True,
+        "min_bss": DEFAULT_MIN_BSS_R2,
+        "require_zero_losses": False,
+        "retired_structural": False,
+        "required_feeds": ("core",),
+    },
+    "T17F_SUB12H_4VENUE_CRYPTO_AND_FWD_ALT_MAKER": {
+        "tier": "Tier-17 Deribit-Equiv-RV",
+        "min_clusters": 20,
+        "sample_unit": "clusters",
+        "min_pf": DEFAULT_MIN_PROFIT_FACTOR,
+        "require_bss": True,
+        "min_bss": DEFAULT_MIN_BSS_R2,
+        "require_zero_losses": False,
+        "retired_structural": False,
+        "required_feeds": ("core", "deribit"),
     },
     # PCL-077 Wave-6 + PCL-091/092/095/134/137 Pure-R0 Riskless Arbitrage Shadow Expansion (40 tracks: R0_01..R0_40)
     **{

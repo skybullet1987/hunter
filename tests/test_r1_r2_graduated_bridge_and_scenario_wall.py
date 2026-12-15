@@ -611,7 +611,7 @@ class TestR1R2GraduatedBridgeAndScenarioWall(unittest.TestCase):
         self.assertEqual(rb["barbell_max_resting_quotes"], 10)  # PCL-153
         self.assertAlmostEqual(rb["non_r0_max_per_factor_direction_usd"], 200.0, places=2)  # PCL-157
         self.assertAlmostEqual(rb["non_r0_max_per_macro_factor_usd"], 500.0, places=2)  # PCL-157
-        self.assertAlmostEqual(rb["barbell_crypto_convex_max_tte_days"], 1.5, places=2)
+        self.assertAlmostEqual(rb["barbell_crypto_convex_max_tte_days"], 2.0, places=2)  # PCL-179 (aligned with POL-28 48h)
         self.assertAlmostEqual(rb["barbell_t5_max_tte_days"], 2.0, places=2)  # PCL-127 (was 7.5)
         self.assertAlmostEqual(rb["barbell_t2c_max_tte_days"], 3.5, places=2)  # PCL-161 (was 2.0 in PCL-127)
         self.assertFalse(rb["enable_directional_graduated_live"])

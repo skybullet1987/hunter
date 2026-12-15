@@ -190,8 +190,8 @@ class TestPCL138R0LiveConvertAndT4BMakerCanary(unittest.TestCase):
         # PCL-153: T4B (-2,292 bps CLV) & T8D (-632 bps CLV) permanently quarantined alongside the 6 bleeders
         self.assertIs(rb["barbell_t4b_maker_only_live"], True)
         self.assertNotIn("T4B_STRIKE_LADDER_CONVEXITY_RV", rb["barbell_track_nav_pct_overrides"])
-        self.assertNotIn("T4B_STRIKE_LADDER_CONVEXITY_RV", bsa.PAUSED_LIVE_SHADOW_TRACKS)
-        self.assertNotIn("T4B_STRIKE_LADDER_CONVEXITY_RV", ebg.PAUSED_LIVE_SHADOW_TRACKS)
+        self.assertIn("T4B_STRIKE_LADDER_CONVEXITY_RV", bsa.PAUSED_LIVE_SHADOW_TRACKS)
+        self.assertIn("T4B_STRIKE_LADDER_CONVEXITY_RV", ebg.PAUSED_LIVE_SHADOW_TRACKS)
         self.assertIn("T4B_STRIKE_LADDER_CONVEXITY_RV", agsw.QUARANTINED_DEFERRED_BARBELL_TRACKS)
         self.assertIn("T4B_STRIKE_LADDER_CONVEXITY_RV", rb["wave2_deferred_barbell_tracks"])
         self.assertAlmostEqual(rb["live_sleeve_reset_entry_ts"]["T4B_STRIKE_LADDER_CONVEXITY_RV"], 1796958000.0, places=1)

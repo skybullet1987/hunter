@@ -349,7 +349,7 @@ class TestR1T4CSkewAndShadowPruning(unittest.TestCase):
 
     def test_04_10_track_shadow_pruning_keeps_p3_active_and_contracts_intact(self) -> None:
         # Registry invariants preserved (`88 + 4` PCL-109 Wave-9 + `1` PCL-116 T10B shadow tracks)
-        self.assertEqual(len(TRACK_IDS), 104)
+        self.assertEqual(len(TRACK_IDS), 111)
         self.assertEqual(len(BARBELL_TRACK_TO_LIVE_SLEEVE), 98)
         self.assertEqual(len(LOCKED_SLEEVE_IDS), 7)
 
@@ -364,8 +364,8 @@ class TestR1T4CSkewAndShadowPruning(unittest.TestCase):
             "T3A_GLOBAL_ENSEMBLE_WEATHER_NO",
         ):
             self.assertIn(pruned, PAUSED_LIVE_SHADOW_TRACKS)
-        # PCL-158 repaired T4H (weather basis subengine paused + 0%-fee maker) and re-entered it in shadow mode
-        self.assertNotIn("T4H_KALSHI_ORACLE_LAG", PAUSED_LIVE_SHADOW_TRACKS)
+        # PCL-185 pruned T4H (exact-strike bottleneck 1W/2L -$25.81, superseded by T17C/T17E monotone CDF splines)
+        self.assertIn("T4H_KALSHI_ORACLE_LAG", PAUSED_LIVE_SHADOW_TRACKS)
         # PCL-171 pruned T5J (zero-oracle behavioral fade, 0W/2L -$35.93)
         self.assertIn("T5J_ZERO_FEE_UPSPIKE_FADE_AND_POLARITY", PAUSED_LIVE_SHADOW_TRACKS)
         for wave1 in (

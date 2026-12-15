@@ -155,6 +155,16 @@ TRACK_IDS: Tuple[str, ...] = (
     "T15C_ISOLATED_NHL_SHARP_MAKER",
     # PCL-171 Wave-14 Uncorrelated Kalshi /events Macro & Politics 0%-Fee Sharp Maker (1 shadow-only track)
     "T16A_KALSHI_MACRO_POLITICS_SHARP_MAKER",
+    # PCL-178 Wave-15 Colab-Verified Unit-Safe Single-Stock & Futures-Basis Option/Barrier 0%-Fee Maker (1 shadow-only track)
+    "T15A_V21_UNIT_SAFE_OPTIONS_BARRIER_MAKER",
+    # PCL-183 Wave-16 Colab NB06 v2.3 / NB09 Isolated 3-Way Soccer ML & Pure Single-Stock Equity Threshold 0%-Fee Makers (2 shadow-only tracks)
+    "T15E_ISOLATED_SOCCER_ML_SHARP_MAKER",
+    "T15F_ISOLATED_EQUITY_THRESHOLD_IV_MAKER",
+    # PCL-185 Wave-17 Deribit-Equivalent Institutional Options/CDF Smile Makers (4 shadow-only tracks)
+    "T17A_STRIKE_CHAIN_BL_EQUITY_SMILE_MAKER",
+    "T17C_KALSHI_CDF_AND_FED_RATES_MAKER",
+    "T17E_BINANCE_EAPI_METALS_ALT_SMILE_MAKER",
+    "T17F_SUB12H_4VENUE_CRYPTO_AND_FWD_ALT_MAKER",
     # PCL-077 Wave-6 Pure-R0 Riskless Arbitrage Shadow Tournament Expansion (32 tracks)
     "R0_01_CRYPTO_STRICT_STRIKE_LADDER_DOMINANCE",
     "R0_02_EQUITY_COMMODITY_STRIKE_LADDER_DOMINANCE",
@@ -11441,6 +11451,7 @@ TRACK_ORACLE_FAMILY: Mapping[str, str] = {
     "T9E_KALSHI_MOVIES_TECH_NDX_ORACLE": "KALSHI_BOOK",
     "T10C_KALSHI_LONGTAIL_LOWFEE_ORACLE": "KALSHI_BOOK",
     "T16A_KALSHI_MACRO_POLITICS_SHARP_MAKER": "KALSHI_BOOK",
+    "T17C_KALSHI_CDF_AND_FED_RATES_MAKER": "KALSHI_BOOK",
     # Institutional crypto options smiles
     "T2C_DERIBIT_IV_AND_MACRO_LADDERS": "DERIBIT_SMILE",
     "T4C_MIDRANGE_DERIBIT_IV_SKEW": "DERIBIT_SMILE",
@@ -11448,13 +11459,21 @@ TRACK_ORACLE_FAMILY: Mapping[str, str] = {
     "T7F_CROSS_ASSET_BTC_CALIBRATED_CRYPTO_SURFACE_RV": "DERIBIT_SMILE",
     "T9K_MULTI_VENUE_CRYPTO_SMILE_CONSENSUS": "DERIBIT_SMILE",
     "T13A_DELTA_NEUTRAL_RANGE_VS_STRIKE_GAMMA_PAIR": "DERIBIT_SMILE",
+    "T17F_SUB12H_4VENUE_CRYPTO_AND_FWD_ALT_MAKER": "DERIBIT_SMILE",
+    # Native Binance EAPI USD/oz metals & altcoin options smile + Kalshi commodity CDF
+    "T17E_BINANCE_EAPI_METALS_ALT_SMILE_MAKER": "BINANCE_EAPI_SMILE",
+    # OPRA strike-chain Breeden-Litzenberger US equity/ETF smile
+    "T17A_STRIKE_CHAIN_BL_EQUITY_SMILE_MAKER": "NASDAQ_OPRA_CHAIN",
     # Equity / commodity vol indices & spot OHLC
     "T2E_EQUITY_COMMODITY_IV_NO": "YAHOO_VOL",
     "T9J_EQUITY_COMMODITY_MIDRANGE_SKEW_RV": "YAHOO_VOL",
+    "T15A_V21_UNIT_SAFE_OPTIONS_BARRIER_MAKER": "YAHOO_VOL",
+    "T15F_ISOLATED_EQUITY_THRESHOLD_IV_MAKER": "YAHOO_VOL",
     "T5E_FED_SOFR_AND_SUM_CONVOLUTION": "CME_FED_FUTURES",
     # ESPN / US sportsbooks
     "T2B_SPORTS_SHARP_ANCHOR": "ESPN_BOOK",
     "T15C_ISOLATED_NHL_SHARP_MAKER": "ESPN_BOOK",
+    "T15E_ISOLATED_SOCCER_ML_SHARP_MAKER": "ESPN_BOOK",
     "T4E_SPORTS_HEAVY_FAV_MAKER": "ESPN_BOOK",
     "T4F_LIVE_SCOREBOARD_WINPROB": "ESPN_BOOK",
     # Deterministic / physical observation feeds
@@ -13572,3 +13591,2156 @@ def evaluate_t16a_kalshi_macro_politics_sharp_maker(
     if _ps_mid - 0.010 >= _lim_c + 0.025:
         cand["early_recycle_bid_px"] = round(min(0.990, _ps_mid - 0.010), 4)
     return cand
+
+
+# ---------------------------------------------------------------------------
+# PCL-178 Wave-15: `T15A_V21_UNIT_SAFE_OPTIONS_BARRIER_MAKER` (Strictly Shadow-Only)
+# Unit-safe single-stock & futures/index log-moneyness digital + first-passage barrier maker
+# ---------------------------------------------------------------------------
+
+T15A_UNIT_SAFE_UNDERLYING_SPECS: Tuple[Tuple[Tuple[str, ...], Dict[str, str]], ...] = (
+    # 1. Explicit ETF share-price mentions FIRST (`1:1` USD/share basis; prevents `S&P 500 (SPY)` mapping to `^GSPC`)
+    (("(spy)", " spy "), {"spot_symbol": "SPY", "option_symbol": "SPY", "asset_class": "ETF", "iv_index": "VIX"}),
+    (("(qqq)", " qqq "), {"spot_symbol": "QQQ", "option_symbol": "QQQ", "asset_class": "ETF", "iv_index": "VXN"}),
+    (("(uso)", " uso "), {"spot_symbol": "USO", "option_symbol": "USO", "asset_class": "ETF", "iv_index": "OVX"}),
+    (("(gld)", " gld "), {"spot_symbol": "GLD", "option_symbol": "GLD", "asset_class": "ETF", "iv_index": "GVZ"}),
+    (("(slv)", " slv "), {"spot_symbol": "SLV", "option_symbol": "SLV", "asset_class": "ETF", "iv_index": "GVZ_SILVER"}),
+    # 2. Single-stock equities (`1:1` USD/share basis)
+    (("nvidia", "(nvda)", " nvda "), {"spot_symbol": "NVDA", "option_symbol": "NVDA", "asset_class": "EQUITY", "iv_index": "VXN"}),
+    (("tesla", "(tsla)", " tsla "), {"spot_symbol": "TSLA", "option_symbol": "TSLA", "asset_class": "EQUITY", "iv_index": "VXN"}),
+    (("apple", "(aapl)", " aapl "), {"spot_symbol": "AAPL", "option_symbol": "AAPL", "asset_class": "EQUITY", "iv_index": "VXN"}),
+    (("microsoft", "(msft)", " msft "), {"spot_symbol": "MSFT", "option_symbol": "MSFT", "asset_class": "EQUITY", "iv_index": "VXN"}),
+    (("amazon", "(amzn)", " amzn "), {"spot_symbol": "AMZN", "option_symbol": "AMZN", "asset_class": "EQUITY", "iv_index": "VXN"}),
+    (("alphabet", "google", "(googl)", "(goog)", " googl "), {"spot_symbol": "GOOGL", "option_symbol": "GOOGL", "asset_class": "EQUITY", "iv_index": "VXN"}),
+    (("meta platforms", "(meta)", " meta "), {"spot_symbol": "META", "option_symbol": "META", "asset_class": "EQUITY", "iv_index": "VXN"}),
+    (("palantir", "(pltr)", " pltr "), {"spot_symbol": "PLTR", "option_symbol": "PLTR", "asset_class": "EQUITY", "iv_index": "VXN"}),
+    (("coinbase", "(coin)", " coin "), {"spot_symbol": "COIN", "option_symbol": "COIN", "asset_class": "EQUITY", "iv_index": "BTC_BETA_COIN"}),
+    (("microstrategy", "(mstr)", " mstr "), {"spot_symbol": "MSTR", "option_symbol": "MSTR", "asset_class": "EQUITY", "iv_index": "BTC_BETA_MSTR"}),
+    (("netflix", "(nflx)", " nflx "), {"spot_symbol": "NFLX", "option_symbol": "NFLX", "asset_class": "EQUITY", "iv_index": "VXN"}),
+    (("advanced micro devices", "(amd)", " amd "), {"spot_symbol": "AMD", "option_symbol": "AMD", "asset_class": "EQUITY", "iv_index": "VXN"}),
+    # 3. Commodity futures & broad equity indices (log-moneyness projected onto liquid ETF option proxy)
+    (("wti", "crude oil", "(cl)"), {"spot_symbol": "CL=F", "option_symbol": "USO", "asset_class": "COMMODITY_FUTURES", "iv_index": "OVX"}),
+    (("gold", "xauusd", "xau", "(gc)"), {"spot_symbol": "GC=F", "option_symbol": "GLD", "asset_class": "COMMODITY_FUTURES", "iv_index": "GVZ"}),
+    (("silver", "xagusd", "xag", "(si)"), {"spot_symbol": "SI=F", "option_symbol": "SLV", "asset_class": "COMMODITY_FUTURES", "iv_index": "GVZ_SILVER"}),
+    (("s&p 500", "(spx)", " spx "), {"spot_symbol": "^GSPC", "option_symbol": "SPY", "asset_class": "INDEX", "iv_index": "VIX"}),
+    (("nasdaq 100", "nasdaq-100", "(ndx)", " ndx "), {"spot_symbol": "^NDX", "option_symbol": "QQQ", "asset_class": "INDEX", "iv_index": "VXN"}),
+)
+
+_T15A_CRYPTO_EXCLUDE_TOKENS = (
+    "bitcoin", " btc ", "(btc)", "ethereum", " eth ", "(eth)",
+    "solana", " sol ", "(sol)", "xrp", "dogecoin", "doge", "hyperliquid",
+)
+
+_T15A_STRIKE_RE = re.compile(
+    r"(?:above|below|over|under|reach|hit|touch|dip(?:\s+to)?|finish(?:es)?(?:\s+above|\s+below)?|close(?:s)?(?:\s+above|\s+below)?)\s*"
+    r"(?:\((?:high|low)\)\s*)?\$?([0-9][0-9,]*(?:\.[0-9]+)?)([tbm])?\b",
+    re.IGNORECASE,
+)
+
+_T15A_RANGE_VETO_RE = re.compile(
+    r"\$?[0-9][0-9,]*(?:\.[0-9]+)?\s*(?:-|–|—|to|and)\s*\$?[0-9][0-9,]*(?:\.[0-9]+)?\b",
+    re.IGNORECASE,
+)
+
+
+def parse_t15a_unit_safe_options_question(
+    question: str,
+    *,
+    event_title: str = "",
+) -> Optional[Dict[str, Any]]:
+    """
+    Parses a single-strike or single-barrier Polymarket TradFi equity/commodity/index threshold
+    question into a unit-safe `(spot_symbol, option_symbol, asset_class, strike, direction, contract_kind)`
+    descriptor. Rejects crypto, market-cap/fundamental questions, and range brackets.
+    """
+    q_raw = str(question or "").strip()
+    if not q_raw:
+        return None
+    ql = q_raw.lower()
+    blob = f" {ql} {str(event_title or '').lower()} "
+    if any(bad in blob for bad in _EQUITY_REJECT_KEYWORDS):
+        return None
+    if any(ct in blob for ct in _T15A_CRYPTO_EXCLUDE_TOKENS):
+        return None
+    if "between " in ql or _T15A_RANGE_VETO_RE.search(q_raw):
+        return None
+
+    spec: Optional[Dict[str, str]] = None
+    for aliases, cand_spec in T15A_UNIT_SAFE_UNDERLYING_SPECS:
+        if any(al in blob for al in aliases):
+            spec = dict(cand_spec)
+            break
+    if spec is None:
+        return None
+
+    m_st = _T15A_STRIKE_RE.search(q_raw)
+    if not m_st or m_st.group(2):
+        return None
+    if _T17A_TRAILING_SCALE_WORD_RE.match(q_raw[m_st.end():]):
+        return None
+    strike_val = sf(m_st.group(1).replace(",", ""), 0.0)
+    if not (1.0 <= strike_val <= 100000.0):
+        return None
+
+    is_below = bool(
+        "(low)" in ql
+        or re.search(r"<\s*\$?", ql)
+        or re.search(r"\b(dip|dips|drop|drops|fall|falls|below|under|less than|lower)\b", ql)
+    )
+    direction = "BELOW" if is_below else "ABOVE"
+
+    if (
+        re.search(
+            r"\b(hit|hits|reach|reaches|touch|touches|dip|dips|drop|drops|fall|falls|plunge|plunges|spike|spikes|climb|climbs)\b"
+            r"|at\s+any\s+(?:point|time)",
+            ql,
+        )
+        or "(high)" in ql
+        or "(low)" in ql
+    ):
+        contract_kind = "BARRIER_ONETOUCH"
+    elif re.search(r"\b(close|closes|finish|finishes|above|below|over|under)\b", ql):
+        contract_kind = "EXPIRY_DIGITAL"
+    else:
+        return None
+
+    return {
+        **spec,
+        "strike": strike_val,
+        "direction": direction,
+        "contract_kind": contract_kind,
+    }
+
+
+def project_t15a_unit_safe_strike_basis(
+    contract_strike: float,
+    *,
+    underlying_spot: float,
+    option_proxy_spot: Optional[float] = None,
+    asset_class: str = "EQUITY",
+    min_equity_moneyness: float = 0.45,
+    max_equity_moneyness: float = 2.20,
+) -> Dict[str, Any]:
+    """
+    Fail-closed unit-basis validator & exact log-moneyness projector (`K_opt = S_opt * (K_contract / S_underlying)`).
+    Blocks ETF-vs-futures unit basis bugs (`WTI $83/bbl` vs `USO $130.39/sh`, `SPX 7030` vs `SPY $702`).
+    """
+    k_c = sf(contract_strike, 0.0)
+    s_u = sf(underlying_spot, 0.0)
+    ac_u = str(asset_class or "EQUITY").strip().upper()
+    if k_c <= 0.0 or s_u <= 0.0:
+        return {"valid": False, "reason": "NONPOSITIVE_STRIKE_OR_SPOT"}
+
+    moneyness = k_c / s_u
+    lo_r = 0.60 if ac_u in ("COMMODITY_FUTURES", "INDEX") else float(min_equity_moneyness)
+    hi_r = 1.65 if ac_u in ("COMMODITY_FUTURES", "INDEX") else float(max_equity_moneyness)
+    if not (lo_r <= moneyness <= hi_r):
+        return {
+            "valid": False,
+            "reason": f"UNIT_BASIS_MONEYNESS_OUT_OF_RANGE:{moneyness:.4f}not_in[{lo_r:.2f},{hi_r:.2f}]",
+            "moneyness": round(moneyness, 6),
+        }
+
+    if ac_u in ("COMMODITY_FUTURES", "INDEX"):
+        s_opt = sf(option_proxy_spot, 0.0)
+        if s_opt <= 0.0:
+            return {"valid": False, "reason": "MISSING_PROXY_OPTION_CHAIN_SPOT"}
+        k_opt = round(s_opt * moneyness, 4)
+    else:
+        s_opt = sf(option_proxy_spot, 0.0) if (option_proxy_spot is not None and sf(option_proxy_spot, 0.0) > 0.0) else s_u
+        if abs(s_opt - s_u) / max(1e-9, s_u) > 0.08:
+            return {"valid": False, "reason": f"EQUITY_SPOT_DIVERGENCE:{s_opt:.2f}vs{s_u:.2f}"}
+        k_opt = round(k_c, 4)
+
+    return {
+        "valid": True,
+        "reason": "OK",
+        "asset_class": ac_u,
+        "moneyness": round(moneyness, 6),
+        "effective_option_spot": round(s_opt, 4),
+        "effective_option_strike": k_opt,
+    }
+
+
+def t15a_variance_clock_days(
+    t0_sec: float,
+    t1_sec: float,
+    *,
+    asset_class: str = "EQUITY",
+) -> float:
+    """
+    TradFi variance-clock time in 252-day trading days:
+      - Mon-Fri regular trading hours (`13:30-21:00 UTC`, `6.5h`) carry `72%` of daily variance.
+      - Mon-Fri non-RTH hours (`17.5h`) carry `28%` of daily variance.
+      - Weekends carry `0.0` for `EQUITY`/`ETF`/`INDEX` and `0.12` day/24h for `COMMODITY_FUTURES`
+        (Sunday Globex reopen + weekend geopolitical gap risk).
+    """
+    t0 = sf(t0_sec, 0.0)
+    t1 = sf(t1_sec, 0.0)
+    if t1 <= t0:
+        return 0.0
+    is_fut = str(asset_class or "").strip().upper() == "COMMODITY_FUTURES"
+    var_days = 0.0
+    cur = t0
+    while cur < t1:
+        step = min(1800.0, t1 - cur)
+        dt = datetime.fromtimestamp(cur + 0.5 * step, tz=timezone.utc)
+        if dt.weekday() < 5:
+            h_utc = dt.hour + dt.minute / 60.0
+            if 13.5 <= h_utc <= 21.0:
+                var_days += (step / 3600.0) * (0.72 / 6.5)
+            else:
+                var_days += (step / 3600.0) * (0.28 / 17.5)
+        elif is_fut:
+            var_days += (step / 3600.0) * (0.12 / 24.0)
+        cur += step
+    return var_days
+
+
+def compute_t15a_unit_safe_fair_prob(
+    *,
+    contract_strike: float,
+    underlying_spot: float,
+    option_proxy_spot: Optional[float],
+    asset_class: str,
+    contract_kind: str,
+    direction: str,
+    tte_var_days: float,
+    base_iv_annual: float,
+    skew_slope: float = -0.18,
+    r_annual: float = 0.043,
+) -> Optional[Dict[str, Any]]:
+    """
+    Unit-safe TradFi digital & discrete-monitored first-passage one-touch barrier pricer:
+      1. Validates unit basis & log-moneyness projection fail-closed.
+      2. Evaluates strike-skewed implied vol `iv_k` at exact log-moneyness `ln(K_opt / S_opt) == ln(K / S)`.
+      3. Separates `EXPIRY_DIGITAL` (Breeden-Litzenberger skew-adjusted `N(d2)`) from `BARRIER_ONETOUCH`
+         (first-passage reflection with Broadie-Glasserman-Kou discrete-monitoring continuity correction,
+         rejecting already-breached barriers fail-closed).
+    """
+    basis = project_t15a_unit_safe_strike_basis(
+        contract_strike,
+        underlying_spot=underlying_spot,
+        option_proxy_spot=option_proxy_spot,
+        asset_class=asset_class,
+    )
+    if not basis.get("valid"):
+        return None
+
+    iv_base = sf(base_iv_annual, 0.0)
+    if not (0.06 <= iv_base <= 2.50):
+        return None
+    vdays = max(1.0 / (6.5 * 4.0), sf(tte_var_days, 0.0))
+    t_yr = max(1e-5, vdays / 252.0)
+
+    s_u = float(underlying_spot)
+    k_c = float(contract_strike)
+    log_m = math.log(max(1e-9, k_c / s_u))
+    clamped_lm = max(-0.40, min(0.40, log_m))
+    # Empirical downside put-skew (`skew_slope < 0` lifts IV for `K < S` and trims IV for `K > S`)
+    iv_k = max(0.08, min(2.20, iv_base * (1.0 + float(skew_slope) * clamped_lm)))
+
+    dir_u = str(direction or "ABOVE").strip().upper()
+    kind_u = str(contract_kind or "EXPIRY_DIGITAL").strip().upper()
+
+    if kind_u == "BARRIER_ONETOUCH":
+        # Post-clinch barriers belong to Bucket 1, never Bucket 2 directional
+        if (dir_u != "BELOW" and s_u >= k_c) or (dir_u == "BELOW" and s_u <= k_c):
+            return None
+        # Broadie-Glasserman-Kou discrete monitoring shift (15m sampling `dt = 1/(252*26)`)
+        bgk_shift = 0.5826 * iv_k * math.sqrt(1.0 / (252.0 * 26.0))
+        st = iv_k * math.sqrt(t_yr)
+        if dir_u != "BELOW":
+            k_eff = k_c * math.exp(bgk_shift)
+            x = math.log(max(1.0001, k_eff / s_u))
+            mu = float(r_annual) - 0.5 * iv_k * iv_k
+        else:
+            k_eff = k_c * math.exp(-bgk_shift)
+            x = math.log(max(1.0001, s_u / k_eff))
+            mu = -(float(r_annual) - 0.5 * iv_k * iv_k)
+        p1 = norm_cdf((-x + mu * t_yr) / max(1e-6, st))
+        expo = max(-25.0, min(25.0, (2.0 * mu * x) / max(1e-8, iv_k * iv_k)))
+        p2 = math.exp(expo) * norm_cdf((-x - mu * t_yr) / max(1e-6, st))
+        p_yes = max(0.005, min(0.995, p1 + p2))
+    else:
+        st = iv_k * math.sqrt(t_yr)
+        d2 = (-log_m + (float(r_annual) - 0.5 * iv_k * iv_k) * t_yr) / max(1e-6, st)
+        phi_d2 = math.exp(-0.5 * d2 * d2) / math.sqrt(2.0 * math.pi)
+        # Breeden-Litzenberger skew digital adjustment `-K * phi(d2) * sqrt(T) * (d sigma / d K)`
+        skew_adj = -float(skew_slope) * iv_base * math.sqrt(t_yr) * phi_d2 * 0.35
+        p_above = max(0.005, min(0.995, norm_cdf(d2) + skew_adj))
+        p_yes = (1.0 - p_above) if dir_u == "BELOW" else p_above
+
+    return {
+        "p_yes_fair": round(p_yes, 5),
+        "iv_at_strike": round(iv_k, 4),
+        "effective_option_spot": basis["effective_option_spot"],
+        "effective_option_strike": basis["effective_option_strike"],
+        "moneyness": basis["moneyness"],
+        "contract_kind": kind_u,
+    }
+
+
+def evaluate_t15a_v21_unit_safe_options_barrier_maker(
+    *,
+    market_id: str,
+    event_id: str,
+    question: str,
+    spot_symbol: str,
+    option_symbol: str,
+    asset_class: str,
+    contract_kind: str,
+    direction: str,
+    contract_strike: float,
+    underlying_spot: float,
+    option_proxy_spot: Optional[float],
+    base_iv_annual: float,
+    tte_days: float,
+    tte_var_days: float,
+    expiry_date_tag: str,
+    yes_book: L2BookSnapshot,
+    no_book: L2BookSnapshot,
+    volume_usd: float,
+    fees_enabled: Optional[bool],
+    fee_type: Optional[str],
+    uma_status: str = "",
+    nav_usd: float = DEFAULT_VIRTUAL_NAV_USD,
+    factor_headroom_usd: Optional[float] = None,
+    min_maker_edge: float = 0.035,
+    max_edge_sanity: float = 0.28,
+    min_volume_usd: float = 250.0,
+    max_book_spread: float = 0.08,
+) -> Optional[Dict[str, Any]]:
+    """
+    `T15A_V21_UNIT_SAFE_OPTIONS_BARRIER_MAKER` (`PCL-178` Wave-15, Strictly Shadow-Only):
+    Unit-safe TradFi single-stock (`NVDA`/`AAPL`/`MSFT`/`COIN`/`MSTR`/...) & log-moneyness-projected
+    futures/index (`CL=F -> USO`, `GC=F -> GLD`, `SI=F -> SLV`, `^GSPC -> SPY`, `^NDX -> QQQ`)
+    `0%`-fee `POST_ONLY_MAKER` shadow strategy.
+
+    Hard `POL-27` / `POL-28` / `D-001` & Anti-Ghost-Book Firewalls:
+      1. Requires non-empty two-sided L2 books on BOTH `YES` and `NO` with `spread <= 0.08` and
+         `volume_usd >= $250` (eliminates `0.01/0.99` `0.500`-midpoint ghost ladders!).
+      2. Enforces fail-closed log-moneyness unit-basis projection (`[0.60, 1.65]` futures/index,
+         `[0.45, 2.20]` single-stock) and rejects already-breached barriers.
+      3. Strictly `0%`-fee `POST_ONLY_MAKER` (`allow_taker=False`), `0.08d <= TTE <= 21.0d`,
+         and independent `(spot_symbol, expiry_date_tag)` cluster canonicalization.
+    """
+    if str(market_id) in FROZEN_KMIA_MARKET_IDS or str(uma_status or "").strip().lower() == "disputed":
+        return None
+    tte_f = sf(tte_days, -1.0)
+    if not (0.08 <= tte_f <= 21.0):
+        return None
+    if sf(volume_usd, 0.0) < float(min_volume_usd):
+        return None
+
+    # Mandatory non-empty two-sided L2 book guard (blocks 0.500 empty-book ghost midpoints!)
+    if not (yes_book.bids and yes_book.asks and no_book.bids and no_book.asks):
+        return None
+    if yes_book.spread > float(max_book_spread) or no_book.spread > float(max_book_spread):
+        return None
+    if not (0.03 <= yes_book.best_bid < yes_book.best_ask <= 0.97):
+        return None
+    if not (0.03 <= no_book.best_bid < no_book.best_ask <= 0.97):
+        return None
+    yes_ask_notional = sum(float(px) * float(sz) for px, sz in yes_book.asks[:3])
+    no_ask_notional = sum(float(px) * float(sz) for px, sz in no_book.asks[:3])
+    if yes_ask_notional < 12.0 and no_ask_notional < 12.0:
+        return None
+
+    ac_u = str(asset_class or "EQUITY").strip().upper()
+    skew_s = -0.06 if str(spot_symbol or "").upper() in ("GC=F", "SI=F", "GLD", "SLV") else -0.18
+    fair_info = compute_t15a_unit_safe_fair_prob(
+        contract_strike=contract_strike,
+        underlying_spot=underlying_spot,
+        option_proxy_spot=option_proxy_spot,
+        asset_class=ac_u,
+        contract_kind=contract_kind,
+        direction=direction,
+        tte_var_days=tte_var_days,
+        base_iv_annual=base_iv_annual,
+        skew_slope=skew_s,
+    )
+    if fair_info is None:
+        return None
+
+    p_yes = float(fair_info["p_yes_fair"])
+    if not (0.03 <= p_yes <= 0.97):
+        return None
+
+    sym_clean = re.sub(r"[^A-Za-z0-9]", "", str(spot_symbol or "UNK")).upper() or "UNK"
+    exp_clean = re.sub(r"[^A-Za-z0-9_-]", "", str(expiry_date_tag or event_id or "UNK"))[:24] or "UNK"
+    unc_band = 0.020 if str(contract_kind).upper() == "BARRIER_ONETOUCH" else 0.015
+    lo = max(0.005, p_yes - unc_band)
+    hi = min(0.995, p_yes + unc_band)
+
+    cand = _score_taker_or_maker_candidate(
+        track="T15A_V21_UNIT_SAFE_OPTIONS_BARRIER_MAKER",
+        sub_engine=f"T15A_{fair_info['contract_kind']}",
+        market_id=str(market_id),
+        event_id=str(event_id),
+        cluster_id=f"T15A:{sym_clean}:{exp_clean}",
+        factor_key=f"T15A:{sym_clean}:{exp_clean}",
+        question=str(question or ""),
+        p_yes_lo=lo,
+        p_yes_hi=hi,
+        yes_book=yes_book,
+        no_book=no_book,
+        fees_enabled=fees_enabled,
+        fee_type=fee_type,
+        category="finance",
+        nav_usd=nav_usd,
+        factor_headroom_usd=factor_headroom_usd,
+        min_maker_edge=float(min_maker_edge),
+        min_taker_edge=0.99,
+        max_edge_sanity=float(max_edge_sanity),
+        quote_ttl_sec=900.0,
+        max_single_clip_pct=0.030,
+        prob_uncertainty_se=unc_band,
+        allow_taker=False,
+        max_spread=float(max_book_spread),
+        extra_fields={
+            "spot_symbol": str(spot_symbol),
+            "option_symbol": str(option_symbol),
+            "asset_class": ac_u,
+            "contract_kind": fair_info["contract_kind"],
+            "direction": str(direction).upper(),
+            "contract_strike": round(float(contract_strike), 4),
+            "underlying_spot": round(float(underlying_spot), 4),
+            "effective_option_spot": fair_info["effective_option_spot"],
+            "effective_option_strike": fair_info["effective_option_strike"],
+            "moneyness": fair_info["moneyness"],
+            "iv_at_strike": fair_info["iv_at_strike"],
+            "p_yes_fair": p_yes,
+            "tte_days": round(tte_f, 3),
+            "tte_var_days": round(float(tte_var_days), 3),
+        },
+    )
+    if cand is None:
+        return None
+    _sd_15 = str(cand.get("side") or "YES").upper()
+    _ps_15 = p_yes if _sd_15 == "YES" else (1.0 - p_yes)
+    _lim_15 = sf(cand.get("limit_px"), sf(cand.get("entry_px"), 0.50))
+    if _ps_15 - 0.010 >= _lim_15 + 0.030:
+        cand["early_recycle_bid_px"] = round(min(0.990, _ps_15 - 0.010), 4)
+    return cand
+
+
+# ---------------------------------------------------------------------------
+# PCL-183 Wave-16 (`COLAB_WAVE4_SUBNICHE_SPLIT`):
+#   1. `T15E_ISOLATED_SOCCER_ML_SHARP_MAKER` (Isolated 90m Regulation 1X2 Team-Win 0%-Fee Maker)
+#   2. `T15F_ISOLATED_EQUITY_THRESHOLD_IV_MAKER` (Isolated Pure Single-Stock Equity Expiry Digital Maker)
+# ---------------------------------------------------------------------------
+
+T15E_SOCCER_ESPN_LEAGUES: frozenset[str] = frozenset({
+    "EPL",
+    "EFL",
+    "LALIGA",
+    "SERIEA",
+    "BUNDESLIGA",
+    "LIGUE1",
+    "PRIMEIRA",
+    "UCL",
+    "UEL",
+    "MLS",
+})
+
+_T15E_TEAM_WIN_QUESTION_RE = re.compile(r"\bwill\s+.+\s+win\b", re.IGNORECASE)
+_T15E_SOCCER_REJECT_RE = re.compile(
+    r"(?:"
+    r"\b(?:draw|tie|end\s+in\s+a\s+draw|end\s+in\s+a\s+tie)\b"
+    r"|\b(?:advance|qualify|next\s+round|lift\s+the\s+trophy|extra\s+time|penalt(?:y|ies)|shootout"
+    r"|draw\s+no\s+bet|dnb|double\s+chance|or\s+draw)\b"
+    r"|\bwin\s+the\s+(?:[\w.'\u2019-]+\s+){0,4}(?:cup|final|title|trophy|league|tournament|championship|group|shield|division|playoffs?)\b"
+    r"|\b(?:spread|handicap|o/u|over\s+\d|under\s+\d|total\s+goals|both\s+teams\s+to\s+score|btts"
+    r"|clean\s+sheet|exact\s+score|1st\s+half|first\s+half|2nd\s+half|second\s+half|halftime|corners|cards)\b"
+    r")",
+    re.IGNORECASE,
+)
+
+
+def evaluate_t15e_isolated_soccer_ml_sharp_maker(
+    *,
+    league: str,
+    market_id: str,
+    event_id: str,
+    question: str,
+    team_name: str,
+    p_sharp: float,
+    game_state: str,
+    yes_book: L2BookSnapshot,
+    no_book: L2BookSnapshot,
+    volume_usd: float,
+    fees_enabled: Optional[bool],
+    fee_type: Optional[str],
+    three_way: bool = True,
+    p_home: Optional[float] = None,
+    p_away: Optional[float] = None,
+    p_draw: Optional[float] = None,
+    outcomes: Optional[Sequence[Any]] = None,
+    is_5050_outcome: bool = False,
+    uma_status: str = "",
+    tte_hours: Optional[float] = None,
+    nav_usd: float = DEFAULT_VIRTUAL_NAV_USD,
+    factor_headroom_usd: Optional[float] = None,
+    min_maker_edge: float = 0.020,
+    max_edge_sanity: float = 0.10,
+) -> Optional[Dict[str, Any]]:
+    """
+    `T15E_ISOLATED_SOCCER_ML_SHARP_MAKER` (`PCL-183` Wave-16, Strictly Shadow-Only):
+    Isolated 3-way 90-minute regulation soccer team-win (`"Will <Club> win..."`, binary `Yes`/`No`)
+    `0%`-fee pre-game passive maker spun out of `T2B` (Colab NB06 v2.3 / NB09: `+2,950 bps` CLV,
+    `PF=3.61` vs losing US spreads/totals/2-way markets in `T2B`).
+
+    Hard Glass-Box & `POL-27`/`POL-28` Invariants:
+      1. `league` strictly in `T15E_SOCCER_ESPN_LEAGUES`, `three_way is True`, `game_state == "PREGAME"`.
+      2. Verified 3-way de-vig proof (`0.03 <= p_draw <= 0.65` or `0 < p_home + p_away < 0.97`),
+         hard-rejecting 2-way DNB / cup-advancement lines that omit the draw outcome!
+      3. Binary `["yes", "no"]` team-win question (`"Will <Team> win..."`) ONLY; rejects draw/tie,
+         advance/qualify/extra-time/penalties, spreads/handicaps, totals, BTTS, halftime, and `is5050Outcome`.
+      4. Short-TTE (`0 < tte_hours <= 48.0`) and strictly `allow_taker=False` (`PREGAME_PASSIVE_MAKER`).
+    """
+    lg_u = str(league or "").strip().upper()
+    if lg_u not in T15E_SOCCER_ESPN_LEAGUES:
+        return None
+    if three_way is not True or str(game_state or "").strip().upper() != "PREGAME":
+        return None
+    if bool(is_5050_outcome) or str(market_id) in FROZEN_KMIA_MARKET_IDS:
+        return None
+    if "disput" in str(uma_status or "").strip().lower():
+        return None
+    if tte_hours is None or not (0.0 < float(tte_hours) <= 48.0):
+        return None
+
+    has_3way_devig = False
+    if p_draw is not None and 0.03 <= sf(p_draw, -1.0) <= 0.65:
+        has_3way_devig = True
+    elif p_home is not None and p_away is not None:
+        sum_2w = sf(p_home, 0.0) + sf(p_away, 0.0)
+        if 0.10 <= sum_2w < 0.97:
+            has_3way_devig = True
+    if not has_3way_devig:
+        return None
+
+    if outcomes is not None:
+        outs_norm = [str(x or "").strip().lower() for x in outcomes]
+        if outs_norm != ["yes", "no"]:
+            return None
+
+    q_s = str(question or "").strip()
+    if not q_s or not _T15E_TEAM_WIN_QUESTION_RE.search(q_s) or _T15E_SOCCER_REJECT_RE.search(q_s):
+        return None
+
+    cand = evaluate_t2b_sports_sharp_anchor(
+        market_id=market_id,
+        event_id=event_id,
+        question=q_s,
+        team_name=team_name,
+        p_sharp=p_sharp,
+        game_state=game_state,
+        yes_book=yes_book,
+        no_book=no_book,
+        volume_usd=volume_usd,
+        fees_enabled=fees_enabled,
+        fee_type=fee_type,
+        nav_usd=nav_usd,
+        factor_headroom_usd=factor_headroom_usd,
+        min_maker_edge=min_maker_edge,
+        max_edge_sanity=max_edge_sanity,
+        allow_taker=False,
+    )
+    if cand is None or str(cand.get("execution_mode") or "") != "PREGAME_PASSIVE_MAKER":
+        return None
+    out = dict(cand)
+    out["track"] = "T15E_ISOLATED_SOCCER_ML_SHARP_MAKER"
+    out["cluster_id"] = f"SOCCER_ML:{event_id}"
+    out["factor_key"] = f"SOCCER_ML:{event_id}"
+    out["fee_type"] = "zero_fee_maker"
+    out["league"] = lg_u
+    return out
+
+
+T15F_ALLOWED_EQUITY_TICKERS: frozenset[str] = frozenset({
+    "NVDA",
+    "TSLA",
+    "AAPL",
+    "MSFT",
+    "AMZN",
+    "META",
+    "GOOGL",
+    "AMD",
+    "PLTR",
+    "NFLX",
+    "COIN",
+    "MSTR",
+})
+
+
+_T15F_BARRIER_PHRASE_VETO_RE = re.compile(
+    r"\b(?:hit|hits|reach|reaches|touch|touches|dip|dips|drop|drops|fall|falls|plunge|plunges|spike|spikes|climb|climbs)\b"
+    r"|at\s+any\s+(?:point|time)|\(high\)|\(low\)",
+    re.IGNORECASE,
+)
+
+
+def compute_t15f_equity_digital_fair_prob(
+    *,
+    contract_strike: float,
+    underlying_spot: float,
+    base_iv_annual: float,
+    tte_var_days: float,
+    direction: str = "ABOVE",
+) -> Optional[Tuple[float, float, float]]:
+    """
+    Cornish-Fisher terminal digital probability `(p_yes, iv_at_strike, moneyness)` for pure `1:1`
+    single-stock US equity `EXPIRY_DIGITAL` thresholds (`T15F`).
+    """
+    s_u = sf(underlying_spot, 0.0)
+    k_c = sf(contract_strike, 0.0)
+    iv_b = sf(base_iv_annual, 0.0)
+    vdays = sf(tte_var_days, 0.0)
+    if s_u <= 0.0 or k_c <= 0.0 or vdays <= 0.0 or not (0.08 <= iv_b <= 2.50):
+        return None
+    moneyness = k_c / s_u
+    if not (0.45 <= moneyness <= 2.20):
+        return None
+    log_m = max(-0.35, min(0.35, math.log(max(1e-9, moneyness))))
+    iv_k = max(0.08, min(2.20, iv_b * (1.0 - 0.16 * log_m)))
+    eff_tte_cf = max(0.04, vdays) * (365.0 / 252.0)
+    p_above = cornish_fisher_digital_above_prob(
+        spot=s_u,
+        strike=k_c,
+        iv_annual=iv_k,
+        tte_days=eff_tte_cf,
+        skew_gamma1=-0.22,
+        excess_kurt_gamma2=0.45,
+        drift_annual=0.043,
+    )
+    if p_above is None:
+        return None
+    dir_u = str(direction or "ABOVE").strip().upper()
+    p_yes = (1.0 - float(p_above)) if dir_u == "BELOW" else float(p_above)
+    if not (0.005 < p_yes < 0.995):
+        return None
+    return float(p_yes), float(iv_k), float(moneyness)
+
+
+def evaluate_t15f_isolated_equity_threshold_iv_maker(
+    *,
+    market_id: str,
+    event_id: str,
+    question: str,
+    spot_symbol: str,
+    asset_class: str,
+    contract_kind: str,
+    direction: str,
+    contract_strike: float,
+    underlying_spot: float,
+    base_iv_annual: float,
+    tte_days: float,
+    tte_var_days: float,
+    expiry_date_tag: str,
+    yes_book: L2BookSnapshot,
+    no_book: L2BookSnapshot,
+    volume_usd: float,
+    fees_enabled: Optional[bool],
+    fee_type: Optional[str],
+    strike_hi: Optional[float] = None,
+    now_ts: Optional[float] = None,
+    uma_status: str = "",
+    nav_usd: float = DEFAULT_VIRTUAL_NAV_USD,
+    factor_headroom_usd: Optional[float] = None,
+    min_maker_edge: float = 0.035,
+    max_edge_sanity: float = 0.25,
+    min_volume_usd: float = 250.0,
+    max_book_spread: float = 0.08,
+) -> Optional[Dict[str, Any]]:
+    """
+    `T15F_ISOLATED_EQUITY_THRESHOLD_IV_MAKER` (`PCL-183` Wave-16, Strictly Shadow-Only):
+    Isolated pure `1:1` US single-stock equity (`NVDA`/`TSLA`/`AAPL`/`MSFT`/`AMZN`/`META`/`GOOGL`/
+    `AMD`/`PLTR`/`NFLX`/`COIN`/`MSTR`) single-strike terminal `EXPIRY_DIGITAL` (`THRESHOLD`)
+    Cornish-Fisher IV skew `0%`-fee `POST_ONLY_MAKER` strategy (Colab NB06 v2.3: `+1,460.8 bps`
+    `THRESHOLD` CLV / `+678 bps` equity CLV, `PF=7.27`, eliminating `100%` of commodity futures/ETF
+    unit-basis and touch-barrier bleeders).
+    """
+    if str(market_id) in FROZEN_KMIA_MARKET_IDS or "disput" in str(uma_status or "").strip().lower():
+        return None
+    sym_u = str(spot_symbol or "").strip().upper()
+    ac_u = str(asset_class or "").strip().upper()
+    if sym_u not in T15F_ALLOWED_EQUITY_TICKERS or ac_u != "EQUITY":
+        return None
+    if str(contract_kind or "").strip().upper() != "EXPIRY_DIGITAL" or strike_hi is not None:
+        return None
+    q_s = str(question or "").strip()
+    ql = f" {q_s.lower()} "
+    if not q_s or any(bad in ql for bad in _EQUITY_REJECT_KEYWORDS):
+        return None
+    if "between " in ql or _T15A_RANGE_VETO_RE.search(q_s) or _T15F_BARRIER_PHRASE_VETO_RE.search(q_s):
+        return None
+    if now_ts is not None and _is_equity_commodity_weekend_closed(float(now_ts)):
+        return None
+
+    tte_f = sf(tte_days, -1.0)
+    vdays = sf(tte_var_days, 0.0)
+    if not (0.08 <= tte_f <= 7.0) or vdays <= 0.0:
+        return None
+    if sf(volume_usd, 0.0) < float(min_volume_usd):
+        return None
+
+    s_u = sf(underlying_spot, 0.0)
+    k_c = sf(contract_strike, 0.0)
+    iv_b = sf(base_iv_annual, 0.0)
+    cf_res = compute_t15f_equity_digital_fair_prob(
+        contract_strike=k_c,
+        underlying_spot=s_u,
+        base_iv_annual=iv_b,
+        tte_var_days=vdays,
+        direction=direction,
+    )
+    if cf_res is None:
+        return None
+    p_yes, iv_k, moneyness = cf_res
+    if not (0.05 <= p_yes <= 0.95):
+        return None
+
+    if not (yes_book.bids and yes_book.asks and no_book.bids and no_book.asks):
+        return None
+    if yes_book.spread > float(max_book_spread) or no_book.spread > float(max_book_spread):
+        return None
+    if not (0.03 <= yes_book.best_bid < yes_book.best_ask <= 0.97):
+        return None
+    if not (0.03 <= no_book.best_bid < no_book.best_ask <= 0.97):
+        return None
+    if not (0.18 <= yes_book.midpoint <= 0.85):
+        return None
+    yes_ask_notional = sum(float(px) * float(sz) for px, sz in yes_book.asks[:3])
+    no_ask_notional = sum(float(px) * float(sz) for px, sz in no_book.asks[:3])
+    if yes_ask_notional < 12.0 and no_ask_notional < 12.0:
+        return None
+    dir_u = str(direction or "ABOVE").strip().upper()
+
+    exp_clean = re.sub(r"[^A-Za-z0-9_-]", "", str(expiry_date_tag or event_id or "UNK"))[:24] or "UNK"
+    unc_band = 0.015
+    lo = max(0.005, p_yes - unc_band)
+    hi = min(0.995, p_yes + unc_band)
+    cand = _score_taker_or_maker_candidate(
+        track="T15F_ISOLATED_EQUITY_THRESHOLD_IV_MAKER",
+        sub_engine="T15F_EQUITY_THRESHOLD_CF",
+        market_id=str(market_id),
+        event_id=str(event_id),
+        cluster_id=f"EQTHR:{sym_u}:{exp_clean}",
+        factor_key=f"EQTHR:{sym_u}:{exp_clean}",
+        question=q_s,
+        p_yes_lo=lo,
+        p_yes_hi=hi,
+        yes_book=yes_book,
+        no_book=no_book,
+        fees_enabled=fees_enabled,
+        fee_type=fee_type,
+        category="finance",
+        nav_usd=nav_usd,
+        factor_headroom_usd=factor_headroom_usd,
+        min_maker_edge=float(min_maker_edge),
+        min_taker_edge=0.99,
+        max_edge_sanity=float(max_edge_sanity),
+        quote_ttl_sec=900.0,
+        max_single_clip_pct=0.030,
+        prob_uncertainty_se=unc_band,
+        allow_taker=False,
+        max_spread=float(max_book_spread),
+        extra_fields={
+            "spot_symbol": sym_u,
+            "asset_class": "EQUITY",
+            "contract_kind": "EXPIRY_DIGITAL",
+            "direction": dir_u,
+            "contract_strike": round(k_c, 4),
+            "underlying_spot": round(s_u, 4),
+            "moneyness": round(moneyness, 6),
+            "iv_at_strike": round(iv_k, 4),
+            "p_yes_fair": round(p_yes, 5),
+            "tte_days": round(tte_f, 3),
+            "tte_var_days": round(vdays, 3),
+        },
+    )
+    if cand is None:
+        return None
+    _sd_f = str(cand.get("side") or "YES").upper()
+    _ps_f = p_yes if _sd_f == "YES" else (1.0 - p_yes)
+    _lim_f = sf(cand.get("limit_px"), sf(cand.get("entry_px"), 0.50))
+    if _ps_f - 0.010 >= _lim_f + 0.030:
+        cand["early_recycle_bid_px"] = round(min(0.990, _ps_f - 0.010), 4)
+    return cand
+
+
+# ---------------------------------------------------------------------------
+# PCL-185 Wave-17: 4 Deribit-Equivalent Institutional Pricing Tracks (Shadow-Only)
+#   1. `T17A_STRIKE_CHAIN_BL_EQUITY_SMILE_MAKER`       (OPRA Strike-Chain Breeden-Litzenberger Equity/ETF/MCap)
+#   2. `T17C_KALSHI_CDF_AND_FED_RATES_MAKER`           (Kalshi Monotone CDF Spline + KXFED Rate-Step Curve)
+#   3. `T17E_BINANCE_EAPI_METALS_ALT_SMILE_MAKER`      (Binance EAPI Native XAU/XAG/BNB/DOGE + Kalshi Commodity CDF)
+#   4. `T17F_SUB12H_4VENUE_CRYPTO_AND_FWD_ALT_MAKER`   (Sub-12h 0DTE 4-Venue Diurnal + Per-Expiry F_T Alt Smile)
+# ---------------------------------------------------------------------------
+
+T17A_EQUITY_CHAIN_SPECS: Tuple[Tuple[Tuple[str, ...], Dict[str, str]], ...] = (
+    # Explicit 1:1 ETFs first
+    (("(spy)", " spy "), {"spot_symbol": "SPY", "option_symbol": "SPY", "asset_class": "ETF", "nasdaq_cls": "etf"}),
+    (("(qqq)", " qqq "), {"spot_symbol": "QQQ", "option_symbol": "QQQ", "asset_class": "ETF", "nasdaq_cls": "etf"}),
+    (("(ewy)", "south korea etf", " ewy "), {"spot_symbol": "EWY", "option_symbol": "EWY", "asset_class": "ETF", "nasdaq_cls": "etf"}),
+    (("(gld)", " gld "), {"spot_symbol": "GLD", "option_symbol": "GLD", "asset_class": "ETF", "nasdaq_cls": "etf"}),
+    (("(slv)", " slv "), {"spot_symbol": "SLV", "option_symbol": "SLV", "asset_class": "ETF", "nasdaq_cls": "etf"}),
+    (("(uso)", " uso "), {"spot_symbol": "USO", "option_symbol": "USO", "asset_class": "ETF", "nasdaq_cls": "etf"}),
+    # Single-stock equities with deep OPRA chains (1:1 USD/share)
+    (("nvidia", "(nvda)", " nvda "), {"spot_symbol": "NVDA", "option_symbol": "NVDA", "asset_class": "EQUITY", "nasdaq_cls": "stocks"}),
+    (("tesla", "(tsla)", " tsla "), {"spot_symbol": "TSLA", "option_symbol": "TSLA", "asset_class": "EQUITY", "nasdaq_cls": "stocks"}),
+    (("apple", "(aapl)", " aapl "), {"spot_symbol": "AAPL", "option_symbol": "AAPL", "asset_class": "EQUITY", "nasdaq_cls": "stocks"}),
+    (("microsoft", "(msft)", " msft "), {"spot_symbol": "MSFT", "option_symbol": "MSFT", "asset_class": "EQUITY", "nasdaq_cls": "stocks"}),
+    (("amazon", "(amzn)", " amzn "), {"spot_symbol": "AMZN", "option_symbol": "AMZN", "asset_class": "EQUITY", "nasdaq_cls": "stocks"}),
+    (("alphabet", "google", "(googl)", "(goog)", " googl "), {"spot_symbol": "GOOGL", "option_symbol": "GOOGL", "asset_class": "EQUITY", "nasdaq_cls": "stocks"}),
+    (("meta platforms", "(meta)", " meta "), {"spot_symbol": "META", "option_symbol": "META", "asset_class": "EQUITY", "nasdaq_cls": "stocks"}),
+    (("palantir", "(pltr)", " pltr "), {"spot_symbol": "PLTR", "option_symbol": "PLTR", "asset_class": "EQUITY", "nasdaq_cls": "stocks"}),
+    (("coinbase", "(coin)", " coin "), {"spot_symbol": "COIN", "option_symbol": "COIN", "asset_class": "EQUITY", "nasdaq_cls": "stocks"}),
+    (("microstrategy", "strategy inc", "(mstr)", " mstr "), {"spot_symbol": "MSTR", "option_symbol": "MSTR", "asset_class": "EQUITY", "nasdaq_cls": "stocks"}),
+    (("micron", "(mu)", " mu "), {"spot_symbol": "MU", "option_symbol": "MU", "asset_class": "EQUITY", "nasdaq_cls": "stocks"}),
+    (("advanced micro devices", "(amd)", " amd "), {"spot_symbol": "AMD", "option_symbol": "AMD", "asset_class": "EQUITY", "nasdaq_cls": "stocks"}),
+    (("netflix", "(nflx)", " nflx "), {"spot_symbol": "NFLX", "option_symbol": "NFLX", "asset_class": "EQUITY", "nasdaq_cls": "stocks"}),
+    # Index log-moneyness projected onto SPY/QQQ OPRA chains
+    (("s&p 500", "(spx)", " spx "), {"spot_symbol": "^GSPC", "option_symbol": "SPY", "asset_class": "INDEX", "nasdaq_cls": "etf"}),
+    (("nasdaq 100", "nasdaq-100", "(ndx)", " ndx "), {"spot_symbol": "^NDX", "option_symbol": "QQQ", "asset_class": "INDEX", "nasdaq_cls": "etf"}),
+)
+
+# Approximate diluted shares outstanding (billions) strictly for unit-safe market-cap projection when
+# validated against live option spot (fail-closed if implied share price outside [0.50, 2.00] * spot).
+T17A_MARKET_CAP_DILUTED_SHARES_B: Dict[str, float] = {
+    "NVDA": 24.40,
+    "AAPL": 15.00,
+    "MSFT": 7.43,
+    "GOOGL": 12.15,
+    "AMZN": 10.60,
+    "META": 2.52,
+    "TSLA": 3.22,
+}
+
+_T17A_REJECT_KEYWORDS: Tuple[str, ...] = (
+    "earnings",
+    "eps",
+    "revenue",
+    "beat quarterly",
+    "deliveries",
+    "subscribers",
+    "ceo",
+    "acquire",
+    "acquisition",
+    "bankrupt",
+    "default",
+    "split",
+    "dividend",
+    "ipo",
+    "largest company",
+    "most valuable",
+    "outperform",
+    "flip ",
+)
+
+_T17A_MCAP_STRIKE_RE = re.compile(
+    r"(?:above|below|over|under|reach|hit|exceed|finish(?:es)?(?:\s+above|\s+below)?|"
+    r"close(?:s)?(?:\s+above|\s+below)?|be\s+(?:above|below|over|under|at\s+least|less\s+than|more\s+than)?)\s*"
+    r"\$?([0-9][0-9,]*(?:\.[0-9]+)?)\s*(trillion|billion|[tb])\b",
+    re.IGNORECASE,
+)
+
+_T17A_RANGE_STRIKE_RE = re.compile(
+    r"\bbetween\s+\$?([0-9][0-9,]*(?:\.[0-9]+)?)\s*(?:-|–|—|to|and)\s*\$?([0-9][0-9,]*(?:\.[0-9]+)?)\b",
+    re.IGNORECASE,
+)
+
+_T17A_TRAILING_SCALE_WORD_RE = re.compile(r"^\s*(?:million|billion|trillion)\b", re.IGNORECASE)
+
+
+def parse_t17a_strike_chain_question(
+    question: str,
+    *,
+    event_title: str = "",
+) -> Optional[Dict[str, Any]]:
+    """
+    PCL-185 (`T17A`): Parses Polymarket single-stock / ETF / index strike, range, barrier, or
+    single-company market-cap contracts into a unit-safe OPRA option-chain descriptor.
+    """
+    q_raw = str(question or "").strip()
+    if not q_raw:
+        return None
+    ql = q_raw.lower()
+    etl = str(event_title or "").lower()
+    blob = f" {ql} {etl} "
+    if any(bad in blob for bad in _T17A_REJECT_KEYWORDS):
+        return None
+    if any(ct in blob for ct in _T15A_CRYPTO_EXCLUDE_TOKENS):
+        return None
+
+    spec: Optional[Dict[str, str]] = None
+    for aliases, cand_spec in T17A_EQUITY_CHAIN_SPECS:
+        if any(al in blob for al in aliases):
+            spec = dict(cand_spec)
+            break
+    if spec is None:
+        return None
+
+    # 1. Single-company Market Cap ladder (`Nvidia's Market Cap above $3.5T` -> `K_share = MCap / diluted_shares`)
+    if "market cap" in blob:
+        sym_mc = spec["spot_symbol"]
+        sh_b = T17A_MARKET_CAP_DILUTED_SHARES_B.get(sym_mc)
+        if sh_b is None or sh_b <= 0.0:
+            return None
+        m_mc = _T17A_MCAP_STRIKE_RE.search(q_raw)
+        if not m_mc:
+            return None
+        raw_v = sf(m_mc.group(1).replace(",", ""), 0.0)
+        unit_mc = str(m_mc.group(2) or "").lower()
+        mcap_b = raw_v * (1000.0 if unit_mc in ("t", "trillion") else 1.0)
+        if not (50.0 <= mcap_b <= 20000.0):
+            return None
+        k_share = round(mcap_b / sh_b, 4)
+        is_below_mc = bool(re.search(r"\b(below|under|less than|lower)\b|<\s*\$?", ql))
+        return {
+            **spec,
+            "strike": k_share,
+            "strike_hi": None,
+            "direction": "BELOW" if is_below_mc else "ABOVE",
+            "contract_kind": "MARKET_CAP_DIGITAL",
+            "mcap_billions": round(mcap_b, 3),
+        }
+
+    # 2. Finite Range bracket (`between $120 and $130`)
+    if "between " in ql:
+        m_rg = _T17A_RANGE_STRIKE_RE.search(q_raw)
+        if not m_rg:
+            return None
+        k_lo = sf(m_rg.group(1).replace(",", ""), 0.0)
+        k_hi = sf(m_rg.group(2).replace(",", ""), 0.0)
+        if not (1.0 <= k_lo < k_hi <= 100000.0):
+            return None
+        return {
+            **spec,
+            "strike": k_lo,
+            "strike_hi": k_hi,
+            "direction": "RANGE",
+            "contract_kind": "EXPIRY_RANGE",
+        }
+
+    if _T15A_RANGE_VETO_RE.search(q_raw):
+        return None
+
+    m_st = _T15A_STRIKE_RE.search(q_raw)
+    if not m_st or m_st.group(2):
+        return None
+    if _T17A_TRAILING_SCALE_WORD_RE.match(q_raw[m_st.end():]):
+        return None
+    strike_val = sf(m_st.group(1).replace(",", ""), 0.0)
+    if not (1.0 <= strike_val <= 100000.0):
+        return None
+
+    is_below = bool(
+        "(low)" in ql
+        or re.search(r"<\s*\$?", ql)
+        or re.search(r"\b(dip|dips|drop|drops|fall|falls|below|under|less than|lower)\b", ql)
+    )
+    direction = "BELOW" if is_below else "ABOVE"
+    if (
+        re.search(
+            r"\b(hit|hits|reach|reaches|touch|touches|dip|dips|drop|drops|fall|falls|plunge|plunges|spike|spikes|climb|climbs)\b"
+            r"|at\s+any\s+(?:point|time)",
+            ql,
+        )
+        or "(high)" in ql
+        or "(low)" in ql
+    ):
+        contract_kind = "BARRIER_ONETOUCH"
+    elif re.search(r"\b(close|closes|finish|finishes|above|below|over|under)\b", ql):
+        contract_kind = "EXPIRY_DIGITAL"
+    else:
+        return None
+
+    return {
+        **spec,
+        "strike": strike_val,
+        "strike_hi": None,
+        "direction": direction,
+        "contract_kind": contract_kind,
+    }
+
+
+def _invert_bs_vanilla_iv(
+    *,
+    spot: float,
+    strike: float,
+    t_yr: float,
+    r_annual: float,
+    option_mid: float,
+    is_call: bool,
+) -> Optional[float]:
+    """
+    Exact monotonic Black-Scholes vanilla option IV bisection (`0.05..2.50`, 36 iterations).
+    Strictly unique root everywhere (immune to the OTM two-positive-root digital `d2` trap).
+    """
+    if spot <= 0.0 or strike <= 0.0 or t_yr <= 1e-6 or option_mid <= 0.0:
+        return None
+    disc = math.exp(-float(r_annual) * t_yr)
+    intrinsic = max(0.0, spot - strike * disc) if is_call else max(0.0, strike * disc - spot)
+    if option_mid <= intrinsic + 1e-6:
+        return None
+
+    def _px(sig: float) -> float:
+        st = sig * math.sqrt(t_yr)
+        d1 = (math.log(spot / strike) + (float(r_annual) + 0.5 * sig * sig) * t_yr) / st
+        d2 = d1 - st
+        if is_call:
+            return spot * norm_cdf(d1) - strike * disc * norm_cdf(d2)
+        return strike * disc * norm_cdf(-d2) - spot * norm_cdf(-d1)
+
+    lo_s, hi_s = 0.05, 2.50
+    if _px(lo_s) > option_mid or _px(hi_s) < option_mid:
+        return None
+    for _ in range(36):
+        mid_s = 0.5 * (lo_s + hi_s)
+        if _px(mid_s) < option_mid:
+            lo_s = mid_s
+        else:
+            hi_s = mid_s
+    return 0.5 * (lo_s + hi_s)
+
+
+def compute_opra_call_put_spread_bl_bounds(
+    chain_strikes: Sequence[Mapping[str, Any]],
+    *,
+    spot: float,
+    target_strike: float,
+    opt_tte_days: float,
+    target_tte_days: Optional[float] = None,
+    r_annual: float = 0.043,
+    max_rel_spread: float = 0.45,
+    max_bracket_width_pct: float = 0.14,
+) -> Optional[Dict[str, Any]]:
+    """
+    PCL-185 (`T17A`): Non-parametric Breeden-Litzenberger digital probability `P(S_T > K)`
+    computed from adjacent listed OPRA strike pairs `m_j = 0.5*(K_j + K_{j+1})`:
+      - Call spreads `e^{rT}(C(K_j) - C(K_{j+1})) / (K_{j+1} - K_j)` for `K >= 0.99 * S`
+      - Put spreads `1 - e^{rT}(P(K_{j+1}) - P(K_j)) / (K_{j+1} - K_j)` for `K < 0.99 * S`
+    Fits a monotone survival curve over midpoint coordinates `{m_j}` and probit-interpolates
+    `S(target_strike)` strictly inside `[m_first, m_last]` (zero midpoint/endpoint bias!).
+    Inverts strike-local BS implied volatility via strictly monotonic vanilla option price bisection.
+    """
+    s_val = sf(spot, 0.0)
+    k_tgt = sf(target_strike, 0.0)
+    t_opt_d = sf(opt_tte_days, 0.0)
+    if s_val <= 0.0 or k_tgt <= 0.0 or t_opt_d <= 0.02:
+        return None
+    t_tgt_d = sf(target_tte_days, t_opt_d) if target_tte_days is not None else t_opt_d
+    if t_tgt_d <= 0.02:
+        return None
+    if abs(t_opt_d - t_tgt_d) > max(4.5, 0.55 * max(t_opt_d, t_tgt_d)):
+        return None
+
+    t_opt_yr = max(1e-5, t_opt_d / 365.0)
+    t_tgt_yr = max(1e-5, t_tgt_d / 365.0)
+    disc_inv = math.exp(float(r_annual) * t_opt_yr)
+
+    calls: List[Tuple[float, float, float, float]] = []
+    puts: List[Tuple[float, float, float, float]] = []
+    for row in chain_strikes or ():
+        if not isinstance(row, Mapping):
+            continue
+        k = sf(row.get("strike"), 0.0)
+        if k <= 0.0:
+            continue
+        cb = sf(row.get("c_bid"), -1.0)
+        ca = sf(row.get("c_ask"), -1.0)
+        if 0.0 < cb < ca:
+            cm = 0.5 * (cb + ca)
+            if (ca - cb) / max(1e-6, cm) <= float(max_rel_spread):
+                calls.append((k, cb, ca, cm))
+        pb = sf(row.get("p_bid"), -1.0)
+        pa = sf(row.get("p_ask"), -1.0)
+        if 0.0 < pb < pa:
+            pm = 0.5 * (pb + pa)
+            if (pa - pb) / max(1e-6, pm) <= float(max_rel_spread):
+                puts.append((k, pb, pa, pm))
+
+    def _eval_wing(rows: List[Tuple[float, float, float, float]], is_call: bool) -> Optional[Dict[str, Any]]:
+        if len(rows) < 2:
+            return None
+        by_k: Dict[float, Tuple[float, float, float, float]] = {}
+        for item in rows:
+            k_r = round(item[0], 4)
+            prev = by_k.get(k_r)
+            if prev is None or (item[2] - item[1]) < (prev[2] - prev[1]):
+                by_k[k_r] = item
+        ordered = [by_k[k] for k in sorted(by_k.keys())]
+        if len(ordered) < 2:
+            return None
+
+        # Compute exact MVT midpoint survival estimates `S(0.5*(K_j + K_{j+1}))` across consecutive pairs
+        mid_pts: List[Tuple[float, float, float, float, float, float]] = []  # (k_mid, p_lo, p_mid, p_hi, k1, k2)
+        for idx in range(len(ordered) - 1):
+            k1, b1, a1, m1 = ordered[idx]
+            k2, b2, a2, m2 = ordered[idx + 1]
+            dk = k2 - k1
+            if dk <= 1e-6 or (dk / s_val) > float(max_bracket_width_pct):
+                continue
+            if is_call:
+                raw_diff = m1 - m2
+                if raw_diff <= 0.0:
+                    continue
+                p_m = disc_inv * (raw_diff / dk)
+            else:
+                raw_diff = m2 - m1
+                if raw_diff <= 0.0:
+                    continue
+                p_m = 1.0 - disc_inv * (raw_diff / dk)
+            if not (0.004 <= p_m <= 0.996):
+                continue
+            sp_hw = max(0.008, min(0.060, disc_inv * (0.35 * ((a1 - b1) + (a2 - b2))) / dk))
+            k_mid = 0.5 * (k1 + k2)
+            mid_pts.append((k_mid, max(0.002, p_m - sp_hw), p_m, min(0.998, p_m + sp_hw), k1, k2))
+        if not mid_pts:
+            return None
+
+        # Require `k_tgt` inside `[m_first, m_last]` (or exact match to a single midpoint within 1e-4)
+        p_opt_mid: Optional[float] = None
+        hw_opt = 0.015
+        k1_rep, k2_rep = mid_pts[0][4], mid_pts[0][5]
+        if len(mid_pts) == 1:
+            if abs(k_tgt - mid_pts[0][0]) > 1e-4 * s_val:
+                return None
+            p_opt_mid = mid_pts[0][2]
+            hw_opt = max(0.010, 0.5 * (mid_pts[0][3] - mid_pts[0][1]))
+        else:
+            cdf_wing = fit_monotone_kalshi_survival_cdf(
+                [(pt[0], pt[1], pt[3]) for pt in mid_pts], max_spread=0.14
+            )
+            if len(cdf_wing) < 2:
+                return None
+            if k_tgt < cdf_wing[0][0] - 1e-6 or k_tgt > cdf_wing[-1][0] + 1e-6:
+                return None
+            pb_w = interpolate_kalshi_cdf_prob_bounds(cdf_wing, k_tgt, direction="ABOVE")
+            if pb_w is None:
+                return None
+            p_opt_mid = float(pb_w[1])
+            hw_opt = max(0.010, min(0.065, 0.5 * (float(pb_w[2]) - float(pb_w[0]))))
+            # Pick nearest pair for reporting `(k1, k2)`
+            nearest_pt = min(mid_pts, key=lambda pt: abs(pt[0] - k_tgt))
+            k1_rep, k2_rep = nearest_pt[4], nearest_pt[5]
+
+        # Monotonic vanilla BS IV bisection from the 1-2 listed strikes closest to `k_tgt`
+        near_rows = sorted(ordered, key=lambda rec: abs(rec[0] - k_tgt))[:2]
+        iv_vals: List[float] = []
+        for nr in near_rows:
+            iv_r = _invert_bs_vanilla_iv(
+                spot=s_val, strike=nr[0], t_yr=t_opt_yr, r_annual=float(r_annual),
+                option_mid=nr[3], is_call=is_call,
+            )
+            if iv_r is not None:
+                iv_vals.append(iv_r)
+        iv_loc = (sum(iv_vals) / len(iv_vals)) if iv_vals else None
+
+        return {
+            "p_above_opt_mid": max(0.005, min(0.995, p_opt_mid)),
+            "half_width": hw_opt,
+            "iv_local": iv_loc,
+            "wing": "CALL_SPREAD" if is_call else "PUT_SPREAD",
+            "k1": round(k1_rep, 4),
+            "k2": round(k2_rep, 4),
+        }
+
+    primary_call = k_tgt >= (s_val * 0.99)
+    res = _eval_wing(calls if primary_call else puts, is_call=primary_call)
+    if res is None:
+        res = _eval_wing(puts if primary_call else calls, is_call=(not primary_call))
+    if res is None:
+        return None
+
+    p_opt = float(res["p_above_opt_mid"])
+    hw = float(res["half_width"])
+    iv_local: Optional[float] = res.get("iv_local")
+
+    p_final = p_opt
+    if abs(t_opt_d - t_tgt_d) > 0.25 and iv_local is not None:
+        # Preserve exact non-parametric smile delta while time-scaling calendar variance from `t_opt_yr` -> `t_tgt_yr`
+        st_opt = max(1e-6, iv_local * math.sqrt(t_opt_yr))
+        d2_opt = (math.log(s_val / k_tgt) + (float(r_annual) - 0.5 * iv_local * iv_local) * t_opt_yr) / st_opt
+        smile_z_shift = norm_ppf(max(0.005, min(0.995, p_opt))) - d2_opt
+        st_tgt = max(1e-6, iv_local * math.sqrt(t_tgt_yr))
+        d2_tgt = (math.log(s_val / k_tgt) + (float(r_annual) - 0.5 * iv_local * iv_local) * t_tgt_yr) / st_tgt
+        p_final = max(0.005, min(0.995, norm_cdf(d2_tgt + max(-0.45, min(0.45, smile_z_shift)))))
+        time_gap_pen = min(0.025, 0.015 * abs(t_opt_d - t_tgt_d) / max(1.0, t_tgt_d))
+        hw = min(0.075, hw + time_gap_pen)
+    elif abs(t_opt_d - t_tgt_d) > 1.0:
+        return None
+
+    return {
+        "p_above_mid": round(p_final, 5),
+        "p_above_lo": round(max(0.005, p_final - hw), 5),
+        "p_above_hi": round(min(0.995, p_final + hw), 5),
+        "half_width": round(hw, 5),
+        "iv_local": round(iv_local, 4) if iv_local is not None else None,
+        "wing": res["wing"],
+        "k1": res["k1"],
+        "k2": res["k2"],
+    }
+
+
+def evaluate_t17a_strike_chain_bl_equity_smile_maker(
+    *,
+    market_id: str,
+    event_id: str,
+    question: str,
+    spot_symbol: str,
+    option_symbol: str,
+    asset_class: str,
+    contract_kind: str,
+    direction: str,
+    contract_strike: float,
+    underlying_spot: float,
+    option_proxy_spot: Optional[float],
+    chain_strikes: Sequence[Mapping[str, Any]],
+    opt_tte_days: float,
+    tte_days: float,
+    tte_var_days: float,
+    expiry_date_tag: str,
+    yes_book: L2BookSnapshot,
+    no_book: L2BookSnapshot,
+    volume_usd: float,
+    fees_enabled: Optional[bool],
+    fee_type: Optional[str],
+    strike_hi: Optional[float] = None,
+    now_ts: Optional[float] = None,
+    uma_status: str = "",
+    nav_usd: float = DEFAULT_VIRTUAL_NAV_USD,
+    factor_headroom_usd: Optional[float] = None,
+    min_maker_edge: float = 0.035,
+    max_edge_sanity: float = 0.25,
+    min_volume_usd: float = 250.0,
+    max_book_spread: float = 0.08,
+) -> Optional[Dict[str, Any]]:
+    """
+    `T17A_STRIKE_CHAIN_BL_EQUITY_SMILE_MAKER` (`PCL-185` Wave-17, Strictly Shadow-Only):
+    Non-parametric OPRA strike-chain Breeden-Litzenberger (`(C(K1)-C(K2))/(K2-K1)` / Put-spread)
+    `0%`-fee `POST_ONLY_MAKER` pricer for US single stocks, ETFs (`SPY`/`QQQ`/`EWY`/`GLD`/`SLV`/`USO`),
+    indices (`^GSPC -> SPY`, `^NDX -> QQQ`), and diluted-share-projected single-stock Market Cap ladders.
+    """
+    if str(market_id) in FROZEN_KMIA_MARKET_IDS or "disput" in str(uma_status or "").strip().lower():
+        return None
+    if now_ts is not None and _is_equity_commodity_weekend_closed(float(now_ts)):
+        return None
+    tte_f = sf(tte_days, -1.0)
+    if not (0.08 <= tte_f <= 21.0) or sf(volume_usd, 0.0) < float(min_volume_usd):
+        return None
+    if not (yes_book.bids and yes_book.asks and no_book.bids and no_book.asks):
+        return None
+    if yes_book.spread > float(max_book_spread) or no_book.spread > float(max_book_spread):
+        return None
+    if not (0.03 <= yes_book.best_bid < yes_book.best_ask <= 0.97):
+        return None
+    if not (0.03 <= no_book.best_bid < no_book.best_ask <= 0.97):
+        return None
+    yes_ask_notional = sum(float(px) * float(sz) for px, sz in yes_book.asks[:3])
+    no_ask_notional = sum(float(px) * float(sz) for px, sz in no_book.asks[:3])
+    if yes_ask_notional < 12.0 and no_ask_notional < 12.0:
+        return None
+
+    ac_u = str(asset_class or "EQUITY").strip().upper()
+    kind_u = str(contract_kind or "EXPIRY_DIGITAL").strip().upper()
+    dir_u = str(direction or "ABOVE").strip().upper()
+
+    basis = project_t15a_unit_safe_strike_basis(
+        contract_strike,
+        underlying_spot=underlying_spot,
+        option_proxy_spot=option_proxy_spot,
+        asset_class=ac_u,
+    )
+    if not basis.get("valid"):
+        return None
+    s_opt = float(basis["effective_option_spot"])
+    k_opt = float(basis["effective_option_strike"])
+
+    bl_lo = compute_opra_call_put_spread_bl_bounds(
+        chain_strikes,
+        spot=s_opt,
+        target_strike=k_opt,
+        opt_tte_days=opt_tte_days,
+        target_tte_days=tte_f,
+    )
+    if bl_lo is None:
+        return None
+
+    if kind_u == "EXPIRY_RANGE" and strike_hi is not None and float(strike_hi) > float(contract_strike):
+        basis_hi = project_t15a_unit_safe_strike_basis(
+            float(strike_hi),
+            underlying_spot=underlying_spot,
+            option_proxy_spot=option_proxy_spot,
+            asset_class=ac_u,
+        )
+        if not basis_hi.get("valid"):
+            return None
+        bl_hi = compute_opra_call_put_spread_bl_bounds(
+            chain_strikes,
+            spot=s_opt,
+            target_strike=float(basis_hi["effective_option_strike"]),
+            opt_tte_days=opt_tte_days,
+            target_tte_days=tte_f,
+        )
+        if bl_hi is None:
+            return None
+        p_yes_mid = max(0.005, min(0.995, float(bl_lo["p_above_mid"]) - float(bl_hi["p_above_mid"])))
+        p_yes_lo = max(0.005, float(bl_lo["p_above_lo"]) - float(bl_hi["p_above_hi"]))
+        p_yes_hi = min(0.995, float(bl_lo["p_above_hi"]) - float(bl_hi["p_above_lo"]))
+        if p_yes_lo > p_yes_hi or (p_yes_hi - p_yes_lo) > 0.14:
+            return None
+    elif kind_u == "BARRIER_ONETOUCH":
+        # Reject already-breached barriers fail-closed (Bucket 1 post-clinch territory)
+        if (dir_u != "BELOW" and float(underlying_spot) >= float(contract_strike)) or (
+            dir_u == "BELOW" and float(underlying_spot) <= float(contract_strike)
+        ):
+            return None
+        iv_loc = bl_lo.get("iv_local")
+        if iv_loc is None or not (0.08 <= float(iv_loc) <= 2.20):
+            return None
+        # Match `iv_local`'s exact calendar `/365.0` clock basis (prevents 365/252 double-counting!)
+        t_yr_b = max(1e-5, tte_f / 365.0)
+        iv_k = float(iv_loc)
+        bgk_shift = 0.5826 * iv_k * math.sqrt(1.0 / (365.0 * 26.0))
+        st = iv_k * math.sqrt(t_yr_b)
+        if dir_u != "BELOW":
+            k_eff = k_opt * math.exp(bgk_shift)
+            x = math.log(max(1.0001, k_eff / s_opt))
+            mu = 0.043 - 0.5 * iv_k * iv_k
+        else:
+            k_eff = k_opt * math.exp(-bgk_shift)
+            x = math.log(max(1.0001, s_opt / k_eff))
+            mu = -(0.043 - 0.5 * iv_k * iv_k)
+        p1 = norm_cdf((-x + mu * t_yr_b) / max(1e-6, st))
+        expo = max(-25.0, min(25.0, (2.0 * mu * x) / max(1e-8, iv_k * iv_k)))
+        p2 = math.exp(expo) * norm_cdf((-x - mu * t_yr_b) / max(1e-6, st))
+        p_yes_mid = max(0.005, min(0.995, p1 + p2))
+        hw_b = min(0.065, float(bl_lo["half_width"]) + 0.015)
+        p_yes_lo = max(0.005, p_yes_mid - hw_b)
+        p_yes_hi = min(0.995, p_yes_mid + hw_b)
+    else:
+        if dir_u == "BELOW":
+            p_yes_mid = 1.0 - float(bl_lo["p_above_mid"])
+            p_yes_lo = 1.0 - float(bl_lo["p_above_hi"])
+            p_yes_hi = 1.0 - float(bl_lo["p_above_lo"])
+        else:
+            p_yes_mid = float(bl_lo["p_above_mid"])
+            p_yes_lo = float(bl_lo["p_above_lo"])
+            p_yes_hi = float(bl_lo["p_above_hi"])
+
+    if not (0.04 <= p_yes_mid <= 0.96) or (p_yes_hi - p_yes_lo) > 0.14:
+        return None
+
+    sym_clean = re.sub(r"[^A-Za-z0-9]", "", str(spot_symbol or "UNK")).upper() or "UNK"
+    exp_clean = re.sub(r"[^A-Za-z0-9_-]", "", str(expiry_date_tag or event_id or "UNK"))[:24] or "UNK"
+    cand = _score_taker_or_maker_candidate(
+        track="T17A_STRIKE_CHAIN_BL_EQUITY_SMILE_MAKER",
+        sub_engine=f"T17A_{kind_u}_{bl_lo['wing']}",
+        market_id=str(market_id),
+        event_id=str(event_id),
+        cluster_id=f"T17A:{sym_clean}:{exp_clean}",
+        factor_key=f"T17A:{sym_clean}:{exp_clean}",
+        question=str(question or ""),
+        p_yes_lo=p_yes_lo,
+        p_yes_hi=p_yes_hi,
+        yes_book=yes_book,
+        no_book=no_book,
+        fees_enabled=fees_enabled,
+        fee_type=fee_type,
+        category="finance",
+        nav_usd=nav_usd,
+        factor_headroom_usd=factor_headroom_usd,
+        min_maker_edge=float(min_maker_edge),
+        min_taker_edge=0.99,
+        max_edge_sanity=float(max_edge_sanity),
+        quote_ttl_sec=900.0,
+        max_single_clip_pct=0.030,
+        prob_uncertainty_se=max(0.015, 0.5 * (p_yes_hi - p_yes_lo)),
+        allow_taker=False,
+        max_spread=float(max_book_spread),
+        extra_fields={
+            "spot_symbol": str(spot_symbol),
+            "option_symbol": str(option_symbol),
+            "asset_class": ac_u,
+            "contract_kind": kind_u,
+            "direction": dir_u,
+            "contract_strike": round(float(contract_strike), 4),
+            "effective_option_spot": round(s_opt, 4),
+            "effective_option_strike": round(k_opt, 4),
+            "opra_k1": bl_lo["k1"],
+            "opra_k2": bl_lo["k2"],
+            "opra_wing": bl_lo["wing"],
+            "iv_local": bl_lo.get("iv_local"),
+            "p_yes_fair": round(p_yes_mid, 5),
+            "tte_days": round(tte_f, 3),
+        },
+    )
+    if cand is None:
+        return None
+    _sd_17a = str(cand.get("side") or "YES").upper()
+    _ps_17a = p_yes_mid if _sd_17a == "YES" else (1.0 - p_yes_mid)
+    _lim_17a = sf(cand.get("limit_px"), sf(cand.get("entry_px"), 0.50))
+    if _ps_17a - 0.010 >= _lim_17a + 0.030:
+        cand["early_recycle_bid_px"] = round(min(0.990, _ps_17a - 0.010), 4)
+    return cand
+
+
+def fit_monotone_kalshi_survival_cdf(
+    strike_quotes: Sequence[Tuple[float, float, float]],
+    *,
+    max_spread: float = 0.08,
+) -> List[Tuple[float, float, float, float]]:
+    """
+    PCL-185 (`T17C` / `T17E`): Fits an arbitrage-free non-increasing survival curve
+    `S(K) = P(X > K)` across all liquid two-sided Kalshi strikes `[(strike, yes_bid, yes_ask)]`.
+    Applies isotonic Pool-Adjacent-Violators (PAV) on midpoints and monotone lower/upper bid-ask
+    envelopes so `S(K_1) >= S(K_2)` holds strictly for all `K_1 < K_2`.
+    Returns sorted `[(strike, s_lo, s_mid, s_hi), ...]`.
+    """
+    by_k: Dict[float, Tuple[float, float]] = {}
+    for item in strike_quotes or ():
+        if not isinstance(item, (tuple, list)) or len(item) < 3:
+            continue
+        k = sf(item[0], -1e18)
+        yb = sf(item[1], -1.0)
+        ya = sf(item[2], -1.0)
+        if k <= -1e17 or not (0.0005 <= yb < ya <= 0.9995) or (ya - yb) > float(max_spread) + 1e-9:
+            continue
+        kr = round(k, 4)
+        prev = by_k.get(kr)
+        if prev is None or (ya - yb) < (prev[1] - prev[0]):
+            by_k[kr] = (yb, ya)
+    if len(by_k) < 2:
+        return []
+
+    ks = sorted(by_k.keys())
+    mids = [0.5 * (by_k[k][0] + by_k[k][1]) for k in ks]
+    # Non-increasing PAV on `mids`
+    blocks: List[List[float]] = []  # [sum_val, count]
+    for mv in mids:
+        blocks.append([mv, 1.0])
+        while len(blocks) >= 2 and (blocks[-2][0] / blocks[-2][1]) < (blocks[-1][0] / blocks[-1][1]):
+            b_last = blocks.pop()
+            blocks[-1][0] += b_last[0]
+            blocks[-1][1] += b_last[1]
+    iso_mids: List[float] = []
+    for s_sum, cnt in blocks:
+        avg = max(0.0005, min(0.9995, s_sum / cnt))
+        iso_mids.extend([avg] * int(round(cnt)))
+
+    # Monotone lower envelope (non-increasing left->right via reverse running max)
+    raw_los = [by_k[k][0] for k in ks]
+    raw_his = [by_k[k][1] for k in ks]
+    mono_hi: List[float] = []
+    run_min = 0.9995
+    for hi_v in raw_his:
+        run_min = min(run_min, hi_v)
+        mono_hi.append(run_min)
+    mono_lo_rev: List[float] = []
+    run_max = 0.0005
+    for lo_v in reversed(raw_los):
+        run_max = max(run_max, lo_v)
+        mono_lo_rev.append(run_max)
+    mono_lo = list(reversed(mono_lo_rev))
+
+    out: List[Tuple[float, float, float, float]] = []
+    for k, lo_v, mid_v, hi_v in zip(ks, mono_lo, iso_mids, mono_hi):
+        lo_c = max(0.0005, min(mid_v, lo_v))
+        hi_c = min(0.9995, max(mid_v, hi_v))
+        out.append((k, round(lo_c, 5), round(mid_v, 5), round(hi_c, 5)))
+    return out
+
+
+def interpolate_kalshi_cdf_prob_bounds(
+    cdf_curve: Sequence[Tuple[float, float, float, float]],
+    target_strike: float,
+    *,
+    direction: str = "ABOVE",
+    strike_hi: Optional[float] = None,
+) -> Optional[Tuple[float, float, float]]:
+    """
+    PCL-185 (`T17C` / `T17E`): Probit-space monotone interpolation on a fitted Kalshi survival
+    curve `[(k, s_lo, s_mid, s_hi)]` returning `(p_yes_lo, p_yes_mid, p_yes_hi)` for ANY
+    intermediate threshold (`ABOVE`/`BELOW`) or finite range (`[target_strike, strike_hi]`).
+    Never extrapolates blindly outside `[k_min, k_max]` (except tight dominance tails `<= 0.04` / `>= 0.96`).
+    """
+    if not cdf_curve or len(cdf_curve) < 2:
+        return None
+
+    def _eval_survival(k_q: float) -> Optional[Tuple[float, float, float]]:
+        k0, lo0, m0, hi0 = cdf_curve[0]
+        kn, lon, mn, hin = cdf_curve[-1]
+        if k_q < k0 - 1e-6:
+            if m0 >= 0.96:
+                return (lo0, m0, 0.998)
+            return None
+        if k_q > kn + 1e-6:
+            if mn <= 0.04:
+                return (0.002, mn, hi0 if kn == k0 else hin)
+            return None
+        for idx, (ki, loi, mi, hii) in enumerate(cdf_curve):
+            if abs(ki - k_q) <= 1e-5:
+                return (loi, mi, hii)
+            if idx + 1 < len(cdf_curve):
+                kj, loj, mj, hij = cdf_curve[idx + 1]
+                if ki < k_q < kj:
+                    alpha = (k_q - ki) / max(1e-9, kj - ki)
+                    z_lo = (1.0 - alpha) * norm_ppf(max(0.002, min(0.998, loi))) + alpha * norm_ppf(max(0.002, min(0.998, loj)))
+                    z_m = (1.0 - alpha) * norm_ppf(max(0.002, min(0.998, mi))) + alpha * norm_ppf(max(0.002, min(0.998, mj)))
+                    z_hi = (1.0 - alpha) * norm_ppf(max(0.002, min(0.998, hii))) + alpha * norm_ppf(max(0.002, min(0.998, hij)))
+                    # Interior interpolation conservatism cushion (max +0.008 at midpoint between strikes)
+                    interp_pen = 0.008 * 4.0 * alpha * (1.0 - alpha)
+                    s_m = max(0.002, min(0.998, norm_cdf(z_m)))
+                    s_lo = max(0.002, min(s_m, norm_cdf(z_lo) - interp_pen))
+                    s_hi = min(0.998, max(s_m, norm_cdf(z_hi) + interp_pen))
+                    return (s_lo, s_m, s_hi)
+        return None
+
+    k_lo_q = sf(target_strike, -1e18)
+    s1 = _eval_survival(k_lo_q)
+    if s1 is None:
+        return None
+    dir_u = str(direction or "ABOVE").strip().upper()
+    if strike_hi is not None and float(strike_hi) > k_lo_q:
+        s2 = _eval_survival(float(strike_hi))
+        if s2 is None:
+            return None
+        p_m = max(0.002, min(0.998, s1[1] - s2[1]))
+        p_lo = max(0.002, min(p_m, s1[0] - s2[2]))
+        p_hi = min(0.998, max(p_m, s1[2] - s2[0]))
+        return (round(p_lo, 5), round(p_m, 5), round(p_hi, 5))
+    if dir_u == "BELOW":
+        return (round(1.0 - s1[2], 5), round(1.0 - s1[1], 5), round(1.0 - s1[0], 5))
+    return (round(s1[0], 5), round(s1[1], 5), round(s1[2], 5))
+
+
+def derive_kxfed_cut_count_bounds(
+    kxfed_curve: Sequence[Tuple[float, float, float, float]],
+    *,
+    current_upper_rate_pct: float,
+    n_cuts: int,
+    op: str = "EXACT",  # "EXACT" | "AT_LEAST" | "AT_MOST"
+) -> Optional[Tuple[float, float, float]]:
+    """
+    PCL-185 (`T17C`): Maps a monotone Kalshi `KXFED` upper-bound target-rate survival curve
+    `S(r) = P(Rate_upper > r)` into cumulative 25 bps Fed cut-count probabilities (`0, 1, 2, ...` cuts).
+    """
+    if not kxfed_curve or len(kxfed_curve) < 2 or n_cuts < 0 or current_upper_rate_pct <= 0.25:
+        return None
+    op_u = str(op or "EXACT").strip().upper()
+    r_target = round(float(current_upper_rate_pct) - 0.25 * int(n_cuts), 4)
+    # `KXFED` strikes are upper-bound thresholds (`Above 4.25%` means `Rate > 4.25%`, i.e., `>= 4.50%`).
+    # Exact rate == r_target corresponds to `P(r_target - 0.25 < Rate <= r_target)` = `S(r_target - 0.25) - S(r_target)`.
+    if op_u == "AT_LEAST":
+        # `>= n_cuts` cuts <=> `Rate <= r_target` <=> `1 - S(r_target)`
+        return interpolate_kalshi_cdf_prob_bounds(kxfed_curve, r_target, direction="BELOW")
+    if op_u == "AT_MOST":
+        # `<= n_cuts` cuts <=> `Rate >= r_target` <=> `Rate > r_target - 0.25` <=> `S(r_target - 0.25)`
+        return interpolate_kalshi_cdf_prob_bounds(kxfed_curve, round(r_target - 0.25, 4), direction="ABOVE")
+    # EXACT `n_cuts` cuts
+    r_below = round(r_target - 0.25, 4)
+    return interpolate_kalshi_cdf_prob_bounds(kxfed_curve, r_below, direction="RANGE", strike_hi=r_target)
+
+
+_T17C_ALLOWED_SUBDOMAINS = frozenset({
+    "SPX_CDF",
+    "NDX_CDF",
+    "CPI_CDF",
+    "FED_RATE_CDF",
+    "FED_CUT_COUNT",
+})
+
+
+def evaluate_t17c_kalshi_cdf_and_fed_rates_maker(
+    *,
+    sub_domain: str,
+    event_code: str,
+    event_id: str,
+    market_id: str,
+    question: str,
+    p_yes_lo: float,
+    p_yes_hi: float,
+    yes_book: L2BookSnapshot,
+    no_book: L2BookSnapshot,
+    tte_days: float,
+    fees_enabled: Optional[bool],
+    fee_type: Optional[str],
+    category: str = "economics",
+    n_kalshi_strikes: int = 2,
+    zq_implied_rate_pct: Optional[float] = None,
+    uma_status: str = "",
+    nav_usd: float = DEFAULT_VIRTUAL_NAV_USD,
+    factor_headroom_usd: Optional[float] = None,
+    min_maker_edge: float = 0.025,
+    max_edge_sanity: float = 0.22,
+    min_tte_days: float = 0.08,
+    max_tte_days: float = 150.0,
+) -> Optional[Dict[str, Any]]:
+    """
+    `T17C_KALSHI_CDF_AND_FED_RATES_MAKER` (`PCL-185` Wave-17, Strictly Shadow-Only):
+    Full-strike monotone Kalshi CDF spline maker (`KXINX`/`KXINXY`/`KXNASDAQ100`/`KXCPI`) +
+    `KXFED`/`ZQ=F`/`SR3=F` Fed Funds rate-step & cumulative-cut distribution `0%`-fee maker.
+    """
+    sd_u = str(sub_domain or "").strip().upper()
+    if sd_u not in _T17C_ALLOWED_SUBDOMAINS:
+        return None
+    if str(market_id) in FROZEN_KMIA_MARKET_IDS or "disput" in str(uma_status or "").strip().lower():
+        return None
+    tte_f = sf(tte_days, -1.0)
+    if not (float(min_tte_days) <= tte_f <= float(max_tte_days)):
+        return None
+    lo = sf(p_yes_lo, -1.0)
+    hi = sf(p_yes_hi, -1.0)
+    if not (0.002 <= lo <= hi <= 0.998) or (hi - lo) > 0.095:
+        return None
+    p_mid = 0.5 * (lo + hi)
+    if not (0.03 <= p_mid <= 0.97):
+        return None
+    if not (yes_book.bids and yes_book.asks and no_book.bids and no_book.asks):
+        return None
+
+    ev_c = re.sub(r"[^A-Za-z0-9_-]", "", str(event_code or event_id or "UNK")).upper()[:32] or "UNK"
+    cand = _score_taker_or_maker_candidate(
+        track="T17C_KALSHI_CDF_AND_FED_RATES_MAKER",
+        sub_engine=f"T17C_{sd_u}",
+        market_id=str(market_id),
+        event_id=str(event_id),
+        cluster_id=f"T17C:{sd_u}:{ev_c}",
+        factor_key=f"T17C:{sd_u}:{ev_c}",
+        question=str(question or ""),
+        p_yes_lo=lo,
+        p_yes_hi=hi,
+        yes_book=yes_book,
+        no_book=no_book,
+        fees_enabled=fees_enabled,
+        fee_type=fee_type,
+        category=str(category or "economics"),
+        nav_usd=nav_usd,
+        factor_headroom_usd=factor_headroom_usd,
+        min_maker_edge=float(min_maker_edge),
+        min_taker_edge=0.99,
+        max_edge_sanity=float(max_edge_sanity),
+        quote_ttl_sec=900.0,
+        max_single_clip_pct=0.030,
+        prob_uncertainty_se=max(0.015, 0.5 * (hi - lo) + 0.006),
+        allow_taker=False,
+        max_spread=0.08,
+        extra_fields={
+            "sub_domain": sd_u,
+            "event_code": ev_c,
+            "n_kalshi_strikes": int(n_kalshi_strikes),
+            "zq_implied_rate_pct": round(float(zq_implied_rate_pct), 4) if zq_implied_rate_pct is not None else None,
+            "p_yes_fair": round(p_mid, 5),
+            "p_yes_lo": round(lo, 5),
+            "p_yes_hi": round(hi, 5),
+            "tte_days": round(tte_f, 3),
+        },
+    )
+    if cand is None:
+        return None
+    _sd_c = str(cand.get("side") or "YES").upper()
+    _ps_c = p_mid if _sd_c == "YES" else (1.0 - p_mid)
+    _lim_c = sf(cand.get("limit_px"), sf(cand.get("entry_px"), 0.50))
+    if _ps_c - 0.010 >= _lim_c + 0.025:
+        cand["early_recycle_bid_px"] = round(min(0.990, _ps_c - 0.010), 4)
+    return cand
+
+
+def invert_kalshi_local_vol_from_cdf(
+    cdf_curve: Sequence[Tuple[float, float, float, float]],
+    *,
+    spot: float,
+    tte_days: float,
+    target_strike: Optional[float] = None,
+    r_annual: float = 0.043,
+) -> Optional[float]:
+    """
+    PCL-185 (`T17E`): Inverts CFTC-regulated Kalshi-implied risk-neutral local volatility
+    from a monotone commodity survival CDF (`KXGOLDD`, `KXSILVERD`, `KXWTI`, `KXWTIW`) via
+    bounded 1D weighted least-squares minimization of `sum_i w_i (S(K_i) - Phi(d2(K_i; sigma)))^2`
+    over `[0.06, 2.00]` across all interior strikes `0.08 <= S(K_i) <= 0.92` (strictly immune to
+    the single-strike OTM two-positive-root trap).
+    """
+    s_val = sf(spot, 0.0)
+    t_d = sf(tte_days, 0.0)
+    if not cdf_curve or s_val <= 0.0 or t_d <= 0.02:
+        return None
+    t_yr = max(1e-5, t_d / 365.0)
+    rt_t = math.sqrt(t_yr)
+    k_ref = sf(target_strike, s_val) if target_strike is not None else s_val
+    pts: List[Tuple[float, float, float]] = []  # (log_sk, s_mid, weight)
+    for k, _, sm, _ in cdf_curve:
+        if k <= 0.0 or not (0.08 <= sm <= 0.92):
+            continue
+        w = 1.0 / (1.0 + 4.0 * abs(math.log(k / max(1e-9, k_ref))))
+        pts.append((math.log(s_val / k), float(sm), w))
+    if not pts:
+        return None
+
+    def _sse(sig: float) -> float:
+        st = max(1e-6, sig * rt_t)
+        drift = (float(r_annual) - 0.5 * sig * sig) * t_yr
+        tot = 0.0
+        for lsk, sm_v, w_v in pts:
+            err = norm_cdf((lsk + drift) / st) - sm_v
+            tot += w_v * err * err
+        return tot
+
+    # Coarse grid search over [0.06, 2.00] followed by golden-section refinement -> global optimum!
+    best_sig = 0.30
+    best_err = 1e18
+    step_g = 0.02
+    g_val = 0.06
+    while g_val <= 2.001:
+        ev = _sse(g_val)
+        if ev < best_err:
+            best_err = ev
+            best_sig = g_val
+        g_val += step_g
+
+    lo_s = max(0.06, best_sig - step_g)
+    hi_s = min(2.00, best_sig + step_g)
+    phi = 0.6180339887498949
+    for _ in range(28):
+        c1 = hi_s - phi * (hi_s - lo_s)
+        c2 = lo_s + phi * (hi_s - lo_s)
+        if _sse(c1) < _sse(c2):
+            hi_s = c2
+        else:
+            lo_s = c1
+    opt_sig = 0.5 * (lo_s + hi_s)
+    if not (0.07 <= opt_sig <= 1.95):
+        return None
+    w_sum = sum(w for _, _, w in pts)
+    rmse = math.sqrt(_sse(opt_sig) / max(1e-9, w_sum))
+    if rmse > 0.12:
+        return None
+    return round(opt_sig, 4)
+
+
+_T17E_ALLOWED_ASSETS = frozenset({"XAU", "XAG", "WTI", "BNB", "DOGE"})
+
+
+def evaluate_t17e_binance_eapi_metals_alt_smile_maker(
+    *,
+    asset: str,
+    market_id: str,
+    event_id: str,
+    question: str,
+    contract_kind: str,  # "EXPIRY_DIGITAL" | "EXPIRY_RANGE" | "BARRIER_ONETOUCH"
+    direction: str,      # "ABOVE" | "BELOW" | "RANGE"
+    spot: float,
+    strike: float,
+    tte_days: float,
+    expiry_date_tag: str,
+    yes_book: L2BookSnapshot,
+    no_book: L2BookSnapshot,
+    volume_usd: float,
+    fees_enabled: Optional[bool],
+    fee_type: Optional[str],
+    iv_annual: Optional[float] = None,
+    iv_slope_d_sigma_dK: Optional[float] = None,
+    iv_smile_lo: Optional[float] = None,
+    iv_smile_hi: Optional[float] = None,
+    smile_dk_usd: Optional[float] = None,
+    iv_annual_hi: Optional[float] = None,
+    iv_slope_d_sigma_dK_hi: Optional[float] = None,
+    iv_smile_lo_hi: Optional[float] = None,
+    iv_smile_hi_hi: Optional[float] = None,
+    smile_dk_usd_hi: Optional[float] = None,
+    iv_spread_half: float = 0.025,
+    kalshi_p_yes_bounds: Optional[Tuple[float, float, float]] = None,
+    strike_hi: Optional[float] = None,
+    oracle_source: str = "BINANCE_EAPI",
+    uma_status: str = "",
+    nav_usd: float = DEFAULT_VIRTUAL_NAV_USD,
+    factor_headroom_usd: Optional[float] = None,
+    min_maker_edge: float = 0.035,
+    max_edge_sanity: float = 0.26,
+    min_volume_usd: float = 250.0,
+    max_book_spread: float = 0.08,
+) -> Optional[Dict[str, Any]]:
+    """
+    `T17E_BINANCE_EAPI_METALS_ALT_SMILE_MAKER` (`PCL-185` Wave-17, Strictly Shadow-Only):
+    Native USD/oz Gold (`XAU`) & Silver (`XAG`) + `BNB`/`DOGE` Binance EAPI European options smile
+    maker paired with Kalshi CFTC commodity CDF-reflection (`KXGOLDD`, `KXSILVERD`, `KXWTI`/`KXWTIW`).
+    Zero ETF-vs-futures unit basis mismatch on metals/WTI, 24/7 quotes, strictly `0%`-fee maker.
+    """
+    au = str(asset or "").strip().upper()
+    if au not in _T17E_ALLOWED_ASSETS:
+        return None
+    if str(market_id) in FROZEN_KMIA_MARKET_IDS or "disput" in str(uma_status or "").strip().lower():
+        return None
+    tte_f = sf(tte_days, -1.0)
+    if not (0.08 <= tte_f <= 21.0) or sf(volume_usd, 0.0) < float(min_volume_usd):
+        return None
+    s_val = sf(spot, 0.0)
+    k_val = sf(strike, 0.0)
+    if s_val <= 0.0 or k_val <= 0.0:
+        return None
+    if not (yes_book.bids and yes_book.asks and no_book.bids and no_book.asks):
+        return None
+    if yes_book.spread > float(max_book_spread) or no_book.spread > float(max_book_spread):
+        return None
+    if not (0.03 <= yes_book.best_bid < yes_book.best_ask <= 0.97):
+        return None
+    if not (0.03 <= no_book.best_bid < no_book.best_ask <= 0.97):
+        return None
+    yes_ask_notional = sum(float(px) * float(sz) for px, sz in yes_book.asks[:3])
+    no_ask_notional = sum(float(px) * float(sz) for px, sz in no_book.asks[:3])
+    if yes_ask_notional < 12.0 and no_ask_notional < 12.0:
+        return None
+
+    kind_u = str(contract_kind or "EXPIRY_DIGITAL").strip().upper()
+    dir_u = str(direction or "ABOVE").strip().upper()
+    is_crypto = au in ("BNB", "DOGE")
+    r_ann = 0.0 if is_crypto else 0.043
+
+    p_opt_lo: Optional[float] = None
+    p_opt_mid: Optional[float] = None
+    p_opt_hi: Optional[float] = None
+
+    if iv_annual is not None and 0.08 <= float(iv_annual) <= 3.0:
+        iv_b = float(iv_annual)
+        vol_unc = max(0.06, min(0.18, float(iv_spread_half) / max(0.08, iv_b)))
+        t_yr = max(1e-5, tte_f / 365.0)
+        if kind_u == "BARRIER_ONETOUCH":
+            # Reject already-breached barriers fail-closed
+            if (dir_u != "BELOW" and s_val >= k_val * 0.996) or (dir_u == "BELOW" and s_val <= k_val * 1.004):
+                return None
+            p_vals_b: List[float] = []
+            for mult in (1.0 - vol_unc, 1.0, 1.0 + vol_unc):
+                sig_m = max(0.08, iv_b * mult)
+                st = sig_m * math.sqrt(t_yr)
+                if is_crypto:
+                    # Empirical 1m Binance crash-wick calibration for crypto touch barriers
+                    z_m = abs(math.log(k_val / s_val)) / max(1e-6, st)
+                    w_m = empirical_binance_1m_wick_multiplier(z_m, "DOWN" if dir_u == "BELOW" else "UP")
+                    w_tte = 1.0 if tte_f <= 2.0 else math.sqrt(2.0 / tte_f)
+                    m_eff = 1.0 + w_tte * (w_m - 1.0)
+                    p_raw = lognormal_barrier_hit_prob(
+                        spot=s_val, strike=k_val, iv_annual=sig_m, tte_days=tte_f,
+                        direction="DOWN" if dir_u == "BELOW" else "UP",
+                        is_expiry_digital=False, vol_safety_mult=1.0,
+                    )
+                    p_adj = min(0.995, p_raw * m_eff) if m_eff >= 1.0 else p_raw * (1.0 - 0.30 * (1.0 - m_eff))
+                else:
+                    # BGK discrete-monitored reflection for metals/oil (15m bars)
+                    bgk = 0.5826 * sig_m * math.sqrt(1.0 / (365.0 * 96.0))
+                    if dir_u != "BELOW":
+                        k_eff = k_val * math.exp(bgk)
+                        x = math.log(max(1.0001, k_eff / s_val))
+                        mu = r_ann - 0.5 * sig_m * sig_m
+                    else:
+                        k_eff = k_val * math.exp(-bgk)
+                        x = math.log(max(1.0001, s_val / k_eff))
+                        mu = -(r_ann - 0.5 * sig_m * sig_m)
+                    p1 = norm_cdf((-x + mu * t_yr) / max(1e-6, st))
+                    expo = max(-25.0, min(25.0, (2.0 * mu * x) / max(1e-8, sig_m * sig_m)))
+                    p_adj = max(0.005, min(0.995, p1 + math.exp(expo) * norm_cdf((-x - mu * t_yr) / max(1e-6, st))))
+                p_vals_b.append(max(0.005, min(0.995, p_adj)))
+            p_opt_lo = max(0.005, min(p_vals_b) - 0.012)
+            p_opt_mid = p_vals_b[1]
+            p_opt_hi = min(0.995, max(p_vals_b) + 0.012)
+        else:
+            # Expiry digital / range with damped Breeden-Litzenberger skew (`w=0.50, cap=0.025`)
+            def _abv(
+                kk: float,
+                mult_v: float,
+                *,
+                iv_use: float,
+                sl_use: Optional[float],
+                slo_use: Optional[float],
+                shi_use: Optional[float],
+                sdk_use: Optional[float],
+            ) -> float:
+                sig_c = max(0.08, iv_use * mult_v)
+                rt_t = math.sqrt(t_yr)
+                s_rt = max(1e-9, sig_c * rt_t)
+                d2 = (math.log(s_val / kk) + (r_ann - 0.5 * sig_c * sig_c) * t_yr) / s_rt
+                p_fl = norm_cdf(d2)
+                if (
+                    slo_use is not None
+                    and shi_use is not None
+                    and sdk_use is not None
+                    and float(sdk_use) > 0.0
+                    and (kk - float(sdk_use)) > 0.0
+                ):
+                    dk_f = float(sdk_use)
+                    c1 = _bs_call_r0(s_val * math.exp(r_ann * t_yr), kk - dk_f, t_yr, max(0.08, float(slo_use) * mult_v))
+                    c2 = _bs_call_r0(s_val * math.exp(r_ann * t_yr), kk + dk_f, t_yr, max(0.08, float(shi_use) * mult_v))
+                    p_raw = max(0.0, min(1.0, (c1 - c2) / (2.0 * dk_f)))
+                else:
+                    d1 = d2 + s_rt
+                    sl = float(sl_use) if sl_use is not None else 0.0
+                    p_raw = max(0.0, min(1.0, p_fl - (s_val * norm_pdf(d1) * rt_t) * sl))
+                adj = max(-0.025, min(0.025, 0.50 * (p_raw - p_fl)))
+                return max(0.005, min(0.995, p_fl + adj))
+
+            iv_b_hi = float(iv_annual_hi) if (iv_annual_hi is not None and 0.08 <= float(iv_annual_hi) <= 3.0) else iv_b
+            sl_hi_u = iv_slope_d_sigma_dK_hi if iv_annual_hi is not None else iv_slope_d_sigma_dK
+            slo_hi_u = iv_smile_lo_hi if iv_annual_hi is not None else iv_smile_lo
+            shi_hi_u = iv_smile_hi_hi if iv_annual_hi is not None else iv_smile_hi
+            sdk_hi_u = smile_dk_usd_hi if iv_annual_hi is not None else smile_dk_usd
+
+            p_vals_d: List[float] = []
+            for mult in (1.0 - vol_unc, 1.0, 1.0 + vol_unc):
+                if kind_u == "EXPIRY_RANGE" and strike_hi is not None and float(strike_hi) > k_val:
+                    p1_r = _abv(
+                        k_val, mult, iv_use=iv_b, sl_use=iv_slope_d_sigma_dK,
+                        slo_use=iv_smile_lo, shi_use=iv_smile_hi, sdk_use=smile_dk_usd,
+                    )
+                    p2_r = _abv(
+                        float(strike_hi), mult, iv_use=iv_b_hi, sl_use=sl_hi_u,
+                        slo_use=slo_hi_u, shi_use=shi_hi_u, sdk_use=sdk_hi_u,
+                    )
+                    pv = max(0.005, min(0.995, p1_r - p2_r))
+                elif dir_u == "BELOW":
+                    pv = 1.0 - _abv(
+                        k_val, mult, iv_use=iv_b, sl_use=iv_slope_d_sigma_dK,
+                        slo_use=iv_smile_lo, shi_use=iv_smile_hi, sdk_use=smile_dk_usd,
+                    )
+                else:
+                    pv = _abv(
+                        k_val, mult, iv_use=iv_b, sl_use=iv_slope_d_sigma_dK,
+                        slo_use=iv_smile_lo, shi_use=iv_smile_hi, sdk_use=smile_dk_usd,
+                    )
+                p_vals_d.append(pv)
+            p_opt_lo = max(0.005, min(p_vals_d) - 0.008)
+            p_opt_mid = p_vals_d[1]
+            p_opt_hi = min(0.995, max(p_vals_d) + 0.008)
+
+    # Combine with Kalshi CFTC commodity CDF bounds when present (strict disagreement veto > 0.08!)
+    if kalshi_p_yes_bounds is not None:
+        k_lo, k_mid, k_hi = kalshi_p_yes_bounds
+        if p_opt_mid is not None and p_opt_lo is not None and p_opt_hi is not None:
+            if abs(p_opt_mid - k_mid) > 0.08:
+                return None
+            p_yes_mid = 0.5 * (p_opt_mid + k_mid)
+            p_yes_lo = min(p_opt_lo, k_lo)
+            p_yes_hi = max(p_opt_hi, k_hi)
+        else:
+            p_yes_lo, p_yes_mid, p_yes_hi = float(k_lo), float(k_mid), float(k_hi)
+    elif p_opt_mid is not None and p_opt_lo is not None and p_opt_hi is not None:
+        p_yes_lo, p_yes_mid, p_yes_hi = p_opt_lo, p_opt_mid, p_opt_hi
+    else:
+        return None
+
+    if not (0.04 <= p_yes_mid <= 0.96) or (p_yes_hi - p_yes_lo) > 0.14:
+        return None
+
+    exp_clean = re.sub(r"[^A-Za-z0-9_-]", "", str(expiry_date_tag or event_id or "UNK"))[:24] or "UNK"
+    cand = _score_taker_or_maker_candidate(
+        track="T17E_BINANCE_EAPI_METALS_ALT_SMILE_MAKER",
+        sub_engine=f"T17E_{au}_{kind_u}",
+        market_id=str(market_id),
+        event_id=str(event_id),
+        cluster_id=f"T17E:{au}:{exp_clean}",
+        factor_key=f"T17E:{au}:{exp_clean}",
+        question=str(question or ""),
+        p_yes_lo=p_yes_lo,
+        p_yes_hi=p_yes_hi,
+        yes_book=yes_book,
+        no_book=no_book,
+        fees_enabled=fees_enabled,
+        fee_type=fee_type,
+        category=("crypto" if is_crypto else "finance"),
+        nav_usd=nav_usd,
+        factor_headroom_usd=factor_headroom_usd,
+        min_maker_edge=float(min_maker_edge),
+        min_taker_edge=0.99,
+        max_edge_sanity=float(max_edge_sanity),
+        quote_ttl_sec=600.0,
+        max_single_clip_pct=0.030,
+        prob_uncertainty_se=max(0.015, 0.5 * (p_yes_hi - p_yes_lo)),
+        allow_taker=False,
+        max_spread=float(max_book_spread),
+        extra_fields={
+            "asset": au,
+            "oracle_source": str(oracle_source or "BINANCE_EAPI"),
+            "contract_kind": kind_u,
+            "direction": dir_u,
+            "spot": round(s_val, 4),
+            "strike": round(k_val, 4),
+            "strike_hi": round(float(strike_hi), 4) if strike_hi is not None else None,
+            "iv_annual": round(float(iv_annual), 4) if iv_annual is not None else None,
+            "p_yes_fair": round(p_yes_mid, 5),
+            "tte_days": round(tte_f, 3),
+        },
+    )
+    if cand is None:
+        return None
+    _sd_e = str(cand.get("side") or "YES").upper()
+    _ps_e = p_yes_mid if _sd_e == "YES" else (1.0 - p_yes_mid)
+    _lim_e = sf(cand.get("limit_px"), sf(cand.get("entry_px"), 0.50))
+    if _ps_e - 0.010 >= _lim_e + 0.030:
+        cand["early_recycle_bid_px"] = round(min(0.990, _ps_e - 0.010), 4)
+    return cand
+
+
+# Normalized UTC diurnal crypto variance weights (exact 24h mean == 1.0000):
+# Asia 00:00-07:00 = 0.75, EU 07:00-13:30 = 1.00, US RTH 13:30-20:30 = 1.35, Late US 20:30-24:00 = 0.85
+# Raw integral = 7*0.75 + 6.5*1.00 + 7*1.35 + 3.5*0.85 = 24.175 -> scale by 24.0 / 24.175
+_CRYPTO_DIURNAL_NORM = 24.0 / 24.175
+
+
+def compute_crypto_diurnal_variance_tte_days(now_ts: float, end_ts: float) -> float:
+    """
+    PCL-185 (`T17F`): Integrates UTC session-weighted crypto variance time in days (`24h` integral == `1.0d`)
+    so sub-12h `0DTE` contracts accurately reflect higher US RTH (`13:30-20:30 UTC`) vs quieter Asia variance.
+    """
+    t0 = sf(now_ts, 0.0)
+    t1 = sf(end_ts, 0.0)
+    if t1 <= t0:
+        return 0.0
+    var_sec = 0.0
+    cur = t0
+    while cur < t1:
+        step = min(900.0, t1 - cur)
+        dt = datetime.fromtimestamp(cur + 0.5 * step, tz=timezone.utc)
+        h = dt.hour + dt.minute / 60.0
+        if h < 7.0:
+            w = 0.75
+        elif h < 13.5:
+            w = 1.00
+        elif h < 20.5:
+            w = 1.35
+        else:
+            w = 0.85
+        var_sec += step * (w * _CRYPTO_DIURNAL_NORM)
+        cur += step
+    return var_sec / 86400.0
+
+
+def evaluate_t17f_sub12h_4venue_and_fwd_alt_maker(
+    *,
+    mode: str,  # "SUB12H_4V_DIURNAL" | "FWD_FT_ALT_SMILE"
+    asset: str,
+    event_id: str,
+    market_id: str,
+    question: str,
+    expiry_date_tag: str,
+    tte_days: float,
+    diurnal_tte_days: float,
+    probs_by_venue: Mapping[str, float],
+    yes_book: L2BookSnapshot,
+    no_book: L2BookSnapshot,
+    volume_usd: float,
+    fees_enabled: Optional[bool],
+    fee_type: Optional[str],
+    forward_px: Optional[float] = None,
+    spot_px: Optional[float] = None,
+    min_venues: int = 2,
+    max_dispersion: float = 0.055,
+    uma_status: str = "",
+    nav_usd: float = DEFAULT_VIRTUAL_NAV_USD,
+    factor_headroom_usd: Optional[float] = None,
+    min_maker_edge: float = 0.030,
+    max_edge_sanity: float = 0.22,
+) -> Optional[Dict[str, Any]]:
+    """
+    `T17F_SUB12H_4VENUE_CRYPTO_AND_FWD_ALT_MAKER` (`PCL-185` Wave-17, Strictly Shadow-Only):
+      - `SUB12H_4V_DIURNAL`: Closes the `$1.45M/24h` `< 12h` (`0.06d..0.50d`) daily crypto strike &
+        range blind spot missed by `T4C`/`T2C` using 4-venue (`Deribit`, `Deribit_USDC`, `Binance_EAPI`,
+        `Bybit`/`OKX`) forward-anchored (`F_T`) BL consensus + UTC diurnal variance clock.
+      - `FWD_FT_ALT_SMILE` (`T17D`): Prices `0.25d..2.50d` `SOL`, `XRP`, and `HYPE` midrange strikes
+        off exact per-expiry option-implied forward `F_T` (`underlying_price`) + damped BL skew.
+    Strictly `0%`-fee `POST_ONLY_MAKER` with short TTL (`180s` sub-12h / `300s` alt) + steam-cancel parity.
+    """
+    if str(market_id) in FROZEN_KMIA_MARKET_IDS or "disput" in str(uma_status or "").strip().lower():
+        return None
+    mode_u = str(mode or "").strip().upper()
+    au = str(asset or "").strip().upper()
+    tte_f = sf(tte_days, -1.0)
+    if mode_u == "SUB12H_4V_DIURNAL":
+        if au not in ("BTC", "ETH", "SOL", "XRP") or not (0.06 <= tte_f < 0.50):
+            return None
+        if sf(volume_usd, 0.0) < 1000.0:
+            return None
+        mid_lo, mid_hi = 0.15, 0.85
+        ttl_s = 180.0
+        drop_lim = 0.015
+        max_sp = 0.06
+    elif mode_u == "FWD_FT_ALT_SMILE":
+        if au not in ("SOL", "XRP", "HYPE") or not (0.25 <= tte_f <= 2.50):
+            return None
+        if sf(volume_usd, 0.0) < 500.0:
+            return None
+        mid_lo, mid_hi = 0.18, 0.85
+        ttl_s = 300.0
+        drop_lim = 0.020
+        max_sp = 0.07
+    else:
+        return None
+
+    if not (yes_book.bids and yes_book.asks and no_book.bids and no_book.asks):
+        return None
+    if yes_book.spread > max_sp or no_book.spread > max_sp:
+        return None
+    if not (mid_lo <= yes_book.midpoint <= mid_hi):
+        return None
+
+    cons = compute_multi_venue_bl_consensus(
+        probs_by_venue,
+        min_venues=max(1, int(min_venues)),
+        max_dispersion=float(max_dispersion),
+    )
+    if cons is None:
+        return None
+    p_med = float(cons["p_median"])
+    hw = max(0.018, float(cons["half_width"]))
+    exp_clean = re.sub(r"[^A-Za-z0-9_-]", "", str(expiry_date_tag or event_id or "UNK"))[:24] or "UNK"
+    mode_tag = "0DTE" if mode_u == "SUB12H_4V_DIURNAL" else "FWDA"
+
+    cand = _score_taker_or_maker_candidate(
+        track="T17F_SUB12H_4VENUE_CRYPTO_AND_FWD_ALT_MAKER",
+        sub_engine=f"T17F_{mode_u}_{au}_{cons['n_venues']}V",
+        market_id=str(market_id),
+        event_id=str(event_id),
+        cluster_id=f"T17F:{mode_tag}:{au}:{exp_clean}",
+        factor_key=f"T17F:{au}",
+        question=str(question or ""),
+        p_yes_lo=max(0.01, p_med - hw),
+        p_yes_hi=min(0.99, p_med + hw),
+        yes_book=yes_book,
+        no_book=no_book,
+        fees_enabled=fees_enabled,
+        fee_type=fee_type,
+        category="crypto",
+        nav_usd=nav_usd,
+        factor_headroom_usd=factor_headroom_usd,
+        min_maker_edge=float(min_maker_edge),
+        min_taker_edge=0.99,
+        max_edge_sanity=float(max_edge_sanity),
+        quote_ttl_sec=ttl_s,
+        max_single_clip_pct=0.030,
+        prob_uncertainty_se=max(0.020, hw),
+        allow_taker=False,
+        max_spread=max_sp,
+        extra_fields={
+            "asset": au,
+            "mode": mode_u,
+            "venues": cons["venues"],
+            "n_venues": cons["n_venues"],
+            "dispersion": cons["dispersion"],
+            "forward_px": round(float(forward_px), 4) if forward_px is not None else None,
+            "spot_px": round(float(spot_px), 4) if spot_px is not None else None,
+            "p_yes_fair": round(p_med, 5),
+            "tte_days": round(tte_f, 4),
+            "diurnal_tte_days": round(sf(diurnal_tte_days, tte_f), 4),
+            "volume_usd": round(float(volume_usd), 2),
+        },
+    )
+    if cand is None:
+        return None
+    cand["cancel_on_mid_drop"] = drop_lim
+    _sd_f = str(cand.get("side") or "YES").upper()
+    _ps_f = p_med if _sd_f == "YES" else (1.0 - p_med)
+    _lim_f = sf(cand.get("limit_px"), sf(cand.get("entry_px"), 0.50))
+    if _ps_f - 0.010 >= _lim_f + 0.030:
+        cand["early_recycle_bid_px"] = round(min(0.990, _ps_f - 0.010), 4)
+    return cand
+

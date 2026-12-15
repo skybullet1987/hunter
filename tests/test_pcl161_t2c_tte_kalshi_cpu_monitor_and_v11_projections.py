@@ -68,7 +68,7 @@ class TestPcl161BottlenecksAndDiscrepancies(unittest.TestCase):
         _deep_merge_validated(DEFAULT_HOLISTIC_CONFIG, cfg)
         rb = cfg["riskless_boxes"]
         self.assertAlmostEqual(float(rb["barbell_t2c_max_tte_days"]), 3.5, places=2)
-        self.assertAlmostEqual(float(rb["barbell_crypto_convex_max_tte_days"]), 1.5, places=2)
+        self.assertAlmostEqual(float(rb["barbell_crypto_convex_max_tte_days"]), 2.0, places=2)
         self.assertAlmostEqual(float(rb["barbell_t5_max_tte_days"]), 2.0, places=2)
         self.assertAlmostEqual(
             float(rb["live_sleeve_reset_entry_ts"]["D1_SAME_ORACLE_DOMINANCE_BOX"]),
