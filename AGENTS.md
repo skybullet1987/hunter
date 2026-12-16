@@ -1,12 +1,12 @@
 # DOMINUS v11.0 — Autonomous & Multi-Agent Continuity Manual (`AGENTS.md`)
 
 **Campaign Standard:** DOMINUS v11.0 Dual-Bucket Positive-CLV Geometric Compounding (`PCL-153` Owner-Authorized Overhaul)  
-**Last Reconciled:** `2026-12-13 00:00 UTC`  
+**Last Reconciled:** `2026-12-15 20:48 UTC`  
 **Governance Standard:** [LIVE_TRADING_MANDATE.md](file:///C:/Users/Anton/source/repos/Dominus/LIVE_TRADING_MANDATE.md) (Tier 0 Supreme Charter `v11.0.0-PROD`)  
 **Operating Mode:** `RISKLESS_PAA / DUAL_BUCKET_POSITIVE_CLV_HYBRID` (`directional.riskless_only_mode = true`, `single_leg_post_clinch_only_mode = false`, `standing_r0_live_promotion_authorized = true`, Equity Tier = `HYPER_GROWTH` dynamic `%`-of-NAV, Jurisdiction Gate = `CA-ON`)  
 **Local Workspace:** `C:\Users\Anton\source\repos\Dominus` (Local Python: `"C:\Program Files\LibreOffice\program\python.exe"`)  
 **Production Host:** `ssh kraken-finland` (`/home/skybullet1987/quant_pipeline`, GCP `europe-north1-b` Finland, `2` vCPU / `3,907 MiB` physical RAM, **`MemorySwapMax=0B`**)  
-**Reconciled Financial Anchor (`2026-12-13 00:00:18 UTC`, on-chain verified):** **`$114.84` (`$114.835244`) Liquid `pUSD`** + `2` paired `R0_40` legs (`$4.93` cost / `$6.01` MtB) | `0` Active Disputes | Book Equity = **`$119.76`**, Mark-to-Bid NAV = **`$120.85`**.
+**Reconciled Financial Anchor (`2026-12-15 20:00 UTC`, on-chain verified):** **`$121.01` (`$121.014487`) Liquid `pUSD`** + `2` paired `R0_40` legs (`$4.93` cost / `$5.97` MtB; `7393476` pre-expiry UMA dispute protected under `D-001`) | Book Equity = **`$125.94`**, Mark-to-Bid NAV = **`$126.98`**.
 
 ---
 
@@ -19,7 +19,7 @@ Any future human-paired coding agent, swarm worker, forensic auditor, or PAA OS 
    - [PROJECT_STATE.md](file:///C:/Users/Anton/source/repos/Dominus/PROJECT_STATE.md) & [PERFORMANCE_BASELINE.md](file:///C:/Users/Anton/source/repos/Dominus/ops/autonomy/PERFORMANCE_BASELINE.md) — Real-money on-chain wallet cash, open positions, and closed ledger records.
    - [DECISIONS.md](file:///C:/Users/Anton/source/repos/Dominus/DECISIONS.md) — Active binding architectural & governance decisions (`D-001`..`D-020`).
    - [POLICY_AND_PERFORMANCE_AUDIT.md](file:///C:/Users/Anton/source/repos/Dominus/POLICY_AND_PERFORMANCE_AUDIT.md) — Audit of all 30 policies (`POL-01`..`POL-30`) and 44 operating restrictions.
-   - [POLICY_CHANGE_LEDGER.md](file:///C:/Users/Anton/source/repos/Dominus/POLICY_CHANGE_LEDGER.md) — Permanent append-only change ledger (`PCL-001`..`PCL-153`, byte-identical mirror in `ops/autonomy/POLICY_CHANGE_LEDGER.md`).
+   - [POLICY_CHANGE_LEDGER.md](file:///C:/Users/Anton/source/repos/Dominus/POLICY_CHANGE_LEDGER.md) — Permanent append-only change ledger (`PCL-001`..`PCL-189`, byte-identical mirror in `ops/autonomy/POLICY_CHANGE_LEDGER.md`).
 2. **Verify Zero-Trust Diff & Config Gate Before Any Commit or Promotion:**
    - Every candidate change MUST pass [`PermissionGate.inspect_candidate_diff`](file:///C:/Users/Anton/source/repos/Dominus/src/paa_os/permissions.py#L386-L435) == `(True, [])` unless accompanied by explicit Owner authorization.
 
@@ -34,7 +34,7 @@ Any future human-paired coding agent, swarm worker, forensic auditor, or PAA OS 
   - Non-atomic 2-leg maker-anchor / sequential cross-market paths (`D1` cross-market, `R0_39` unbacked maker-anchor, `MODE_4B`, split-sell) are classified **`R1_EXECUTION_RISK`** (`POL-29`): `enable_c1_passive_maker_first = false`, `enable_xm_passive_maker_canary = false`, `enable_two_leg_maker_anchor_boxes = false`, `enable_live_synth_split_router = false`, `enable_zerofee1_mergeable_sweeper = false`, `enable_nr_m1_dead_seed_fanout = false`, `enable_clinched_dead_leg_split_sell = false`, and `D1` probation tightened to `1` loss / `$2.00/day`.
 - **Bucket 2 — Positive-CLV Geometric Growth Engine (`<= 45%` Isolated Pool, `0.50x` Fractional Kelly):**
   - **4-Part Positive-CLV Policy Gate (`POL-27` / `D-018`):** Mandatory `avg_clv_bps >= +100.0 bps`, strict `0%`-fee `POST_ONLY_MAKER` execution (`barbell_enforce_maker_only_bucket2 = true`), shadow-vs-live exit parity (`POL-28`), and `1.5x` `PF >= 1.35`, `CI95_lo > 0`, `LBO > 0`, `BSS >= 0.03`.
-  - **Active Owner-Authorized Roster (`4` Tracks ONLY):** `T4C_MIDRANGE_DERIBIT_IV_SKEW` (`3.5%–9.0%` NAV, `TTE <= 1.5d`), `T2C_DERIBIT_IV_AND_MACRO_LADDERS` (`3.0%–7.5%` NAV, `TTE <= 2.0d`), `T5G_BARRIER_VS_EXPIRY_REFLECTION_RV` (`2.5%–6.0%` NAV, `TTE <= 2.0d`), `T4I_CLOSING_HOUR_DRIFT` (`2.5%–5.0%` NAV, `TTE <= 4.0h`).
+  - **Active Owner-Authorized Roster (`3` Active Live + `1` Deferred):** `T4C_MIDRANGE_DERIBIT_IV_SKEW` (`3.5%–9.0%` NAV, `TTE <= 2.0d`), `T2C_DERIBIT_IV_AND_MACRO_LADDERS` (`3.0%–7.5%` NAV, `TTE <= 3.5d`), `T5G_BARRIER_VS_EXPIRY_REFLECTION_RV` (`2.5%–6.0%` NAV, `TTE <= 2.0d`); `T4I_CLOSING_HOUR_DRIFT` (`2.5%–5.0%` NAV, `TTE <= 4.0h`, currently deferred in `wave2_deferred_barbell_tracks` pending 20-cluster positive-CLV OOS validation).
   - **Exit Parity (`POL-28` / `D-019`):** `barbell_disable_mtm_stop_loss_short_tte_hours = 48.0` disables destructive `-25%` MTM bid-dip stop-outs on `<= 48h` binary options; positions are sized ex-ante via `0.50x` Fractional Kelly and managed via sharp-oracle `NEG_EV_SALVAGE` + higher-ROI `EARLY_TP` (`min_roi = 0.35`, `min_gain_px = 0.06`, `fair_edge_margin = 0.02`).
   - **Dynamic Risk & HWM Drawdown Governor (`POL-30` / `D-020`):** Bucket-2 daily breaker scales automatically at **`5.0%` NAV net / `8.0%` NAV gross** (`$6.00 / $9.60` at `$120` NAV, `3` losses/sleeve/day -> halts ONLY Bucket 2 until `00:00 UTC`). Rolling HWM drawdown `>= 10%` halves Kelly (`0.50x -> 0.25x`); `>= 20%` pauses Bucket 2 entries while Bucket 1 (`R0`) continues uninterrupted.
   - **Permanently Quarantined Bleeders:** `T4B`, `T8D`, `T2E`, `T9J`, `T4G`, `T5B`, `T5H`, `T2B`, `B2`, `S2`, `LP_2A` (`Fam L`), `Domain B` (`18_B1`/`19_B2`/`24_B3`), `SP3_NFL_EXACT_MARGIN_AND_KEY_NUMBER_MIDDLE`, `SOC1`, `SOC2`, `SLEEVE_1_*`.

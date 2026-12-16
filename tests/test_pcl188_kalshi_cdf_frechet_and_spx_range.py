@@ -2,8 +2,15 @@
 
 from __future__ import annotations
 
+from pathlib import Path as _Path
+import sys as _sys
 import unittest
 from unittest.mock import patch
+
+_REPO_ROOT_ISO = str(_Path(__file__).resolve().parents[1])
+if _REPO_ROOT_ISO not in _sys.path:
+    _sys.path.insert(0, _REPO_ROOT_ISO)
+import tests  # noqa: F401, E402
 
 from scripts import barbell_shadow_arena as arena
 from scripts import deploy_polymarket_live as dep

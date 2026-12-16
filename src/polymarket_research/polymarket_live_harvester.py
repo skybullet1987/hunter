@@ -2470,12 +2470,17 @@ class PolymarketLiveHarvester:
                 return None
             if str(mkt_payload.get("market_id") or "") != target_mid:
                 return None
+            if raw.get("clob_ws_connected") is False or mkt_payload.get("clob_ws_connected") is False:
+                return None
             ts = float(mkt_payload.get("timestamp_unix") or mkt_payload.get("ts") or 0.0)
             age_s = time.time() - ts
             if ts <= 0.0 or age_s > 1.5 or age_s < -2.0:
                 return None
             side_book = mkt_payload.get(target_side) or {}
             if str(side_book.get("token_id") or "") != target_tid:
+                return None
+            _age_bk_ms = side_book.get("age_book_ms")
+            if _age_bk_ms is not None and float(_age_bk_ms) > 2500.0:
                 return None
             raw_bids = side_book.get("raw_top_bids") or []
             raw_asks = side_book.get("raw_top_asks") or []
@@ -12650,6 +12655,40 @@ class PolymarketLiveHarvester:
                     sh_int = min(sh_int, int(math.floor(_held_partner_mkr_sh + 1e-9)))
                     if sh_int < min_lot_shares:
                         return {"executed": False, "reason": "PURE_RISKLESS_UNVERIFIED_OPP_INVENTORY"}
+                if (
+                    (not self.dry_run)
+                    and (not _is_s2_mkr)
+                    and (not _is_inv_comp_mkr)
+                    and isinstance(candidate_box, Mapping)
+                    and bool(candidate_box.get("_idle_cash_parking"))
+                ):
+                    from src.polymarket_research.riskless_protocol_v2_expansion import (
+                        apply_idle_cash_parking_bucket2_reserve_budget,
+                        pending_intents_cash_reserved_usd,
+                    )
+                    _collat_net_b2 = max(
+                        0.0,
+                        float(collat or 0.0)
+                        - pending_intents_cash_reserved_usd(getattr(self, "pending_entry_intents", None))
+                        - sum(float(v or 0.0) for v in _prepost_res.values()),
+                    )
+                    _b2_safe_u = apply_idle_cash_parking_bucket2_reserve_budget(
+                        self,
+                        round(sh_int * anc_bid_px, 4),
+                        collat_f=_collat_net_b2,
+                        cur_open_u=0.0,
+                        b1_gov=_b1_gov,
+                        rcfg_sll=_rcfg_sll,
+                        now_ts=time.time(),
+                        candidate_box=candidate_box,
+                        post_vel_preempt=False,
+                        dry_run=self.dry_run,
+                    )
+                    _b2_max_sh = int(math.floor(_b2_safe_u / max(0.001, anc_bid_px) + 1e-9))
+                    if _b2_max_sh < sh_int:
+                        sh_int = _b2_max_sh
+                        if sh_int < min_lot_shares:
+                            return {"executed": False, "reason": "B2_DEMAND_RESERVE_EXHAUSTED"}
                 _prepost_res[intent_id] = round(sh_int * anc_bid_px, 4)
             else:
                 bk_win_f = None
@@ -14863,10 +14902,10 @@ class PolymarketLiveHarvester:
         r2b = manage_v8_lp_2b_post_clinch_tail_lock(self, now_ts=now_f)
         r2a = step_v8_lp_2a_cover_floor_orchestrator(self, now_ts=now_f)
         r4b = step_v11_mode_4b_maker_fok_canary(self, now_ts=now_f)
-        from src.polymarket_research.riskless_protocol_v2_expansion import preempt_idle_cash_parking_for_bucket2_sync
-
         rdb = step_v13_domain_b_rebate_maker_orchestrator(self, now_ts=now_f)
-        preempt_idle_cash_parking_for_bucket2_sync(self, now_ts=now_f)
+        # PCL-190: `step_v14_graduated_tournament_orchestrator` evaluates Bucket-2 gates,
+        # Scenario Wall, and eligible complement merges FIRST and invokes
+        # `preempt_idle_cash_parking_for_bucket2_sync` on-demand ONLY for verified cash deficits.
         rgt = step_v14_graduated_tournament_orchestrator(self, now_ts=now_f)
         return {"lp_2b": r2b, "lp_2a": r2a, "mode_4b": r4b, "domain_b": rdb, "graduated_tournament": rgt}
 

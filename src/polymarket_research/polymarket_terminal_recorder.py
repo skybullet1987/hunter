@@ -1439,9 +1439,10 @@ class PolymarketDualFeed1HRecorder:
         now_ts = now if now is not None else time.time()
         cb = self.get_coinbase_spot(now_ts)
         med_div = self._get_cached_venue_div_median(now_ts)
+        bn_spot_age = now_ts - float(getattr(self, "spot_price_ts", 0.0) or 0.0)
         bn_usd = (
             self.spot_price / (1.0 + max(-250.0, min(250.0, med_div)) / 10000.0)
-            if (self.spot_price > 0 and med_div is not None)
+            if (self.spot_price > 0 and med_div is not None and 0.0 <= bn_spot_age <= 30.0)
             else 0.0
         )
         raw_usd_px = 0.5 * (cb + bn_usd) if (cb > 0 and bn_usd > 0) else (cb if cb > 0 else bn_usd)
@@ -2635,6 +2636,7 @@ class PolymarketDualFeed1HRecorder:
                                     await asyncio.wait_for(pong_waiter, timeout=10.0)
                                 idle_timeouts = 0
                                 reconnect_backoff = 2.0
+                                self.last_spot_ws_rx_ts = time.time()
                                 self._maybe_write_fast_tick()
                             except Exception:
                                 raise
@@ -2659,6 +2661,7 @@ class PolymarketDualFeed1HRecorder:
 
                             self.spot_price = px
                             self.spot_price_ts = now_s
+                            self.last_spot_ws_rx_ts = now_s
                             self.update_basis()
                             if not self.riskless_bus_only:
                                 self._update_rolling_sigma(px)
@@ -2713,6 +2716,8 @@ class PolymarketDualFeed1HRecorder:
                                     await asyncio.wait_for(pong_waiter, timeout=10.0)
                                 idle_timeouts = 0
                                 reconnect_backoff = 2.0
+                                if self.futures_only_ref:
+                                    self.last_spot_ws_rx_ts = time.time()
                                 self._maybe_write_fast_tick()
                             except Exception:
                                 raise
@@ -2740,6 +2745,7 @@ class PolymarketDualFeed1HRecorder:
                             if self.futures_only_ref:
                                 self.spot_price = px
                                 self.spot_price_ts = now_f
+                                self.last_spot_ws_rx_ts = now_f
                                 if not self.riskless_bus_only:
                                     self._update_rolling_sigma(px)
                                 if self.coinbase_product == "USDT-USD" and 0.95 <= self.coinbase_spot <= 1.05:
@@ -3561,7 +3567,7 @@ class PolymarketDualFeed1HRecorder:
                 except Exception as seed_err:
                     logger.debug(f"Initial REST book seed notice: {seed_err}")
 
-                async with websockets.connect(CLOB_WS_URL, ping_interval=20, ping_timeout=20, max_queue=512, compression=None) as ws:
+                async with websockets.connect(CLOB_WS_URL, open_timeout=10.0, ping_interval=20, ping_timeout=20, max_queue=512, compression=None) as ws:
                     _enable_ws_nodelay(ws)
                     sub_msg = (
                         {"assets_ids": sub_assets, "type": "market"}
@@ -3770,10 +3776,28 @@ class PolymarketDualFeed1HRecorder:
                                             self._refresh_quiet_books_batch(quiet_toks, dict(all_horizon_tokens))
                                         )
 
-                            if now_loop - last_ws_msg_ts > 25.0:
-                                logger.warning(f"[*] CLOB WS silent for >25s on market {subscribed_market_id}. Reconnecting...")
+                            _ws_silence_lim = 45.0 if self.riskless_bus_only else 25.0
+                            if now_loop - last_ws_msg_ts > _ws_silence_lim:
+                                logger.warning(
+                                    f"[*] CLOB WS silent for >{int(_ws_silence_lim)}s on market {subscribed_market_id}. Reconnecting..."
+                                )
                                 self.clob_ws_connected = False
                                 break
+                            if subscribed_tokens:
+                                _newest_bk_ts = max(
+                                    (
+                                        float(getattr(self.books[r_sub], "last_book_update_ts", 0.0) or 0.0)
+                                        for r_sub in subscribed_tokens.values()
+                                        if r_sub in self.books
+                                    ),
+                                    default=now_loop,
+                                )
+                                if _newest_bk_ts > 0.0 and (now_loop - _newest_bk_ts) > 45.0:
+                                    logger.warning(
+                                        f"[*] CLOB WS & REST books stale >45s on market {subscribed_market_id}. Reconnecting..."
+                                    )
+                                    self.clob_ws_connected = False
+                                    break
 
                         try:
                             msg_str = await asyncio.wait_for(ws.recv(), timeout=1.0)
@@ -3785,6 +3809,7 @@ class PolymarketDualFeed1HRecorder:
                         rx_now_ts = time.time()
                         saw_book_frame = False
                         saw_valid_json_frame = False
+                        saw_pong_or_ctrl_frame = False
                         prev_tob_sum = sum(b.tob_version for b in self.books.values()) if self.riskless_bus_only else 0
                         batch_pcs: Dict[str, List[Dict[str, Any]]] = {}
 
@@ -3800,7 +3825,11 @@ class PolymarketDualFeed1HRecorder:
                             batch_pcs.clear()
 
                         for frame_c in frames_c:
-                            if not frame_c or frame_c in ("PONG", "pong", "PING", "ping", b"PONG", b"pong", b"PING", b"ping"):
+                            if not frame_c:
+                                continue
+                            if frame_c in ("PONG", "pong", "PING", "ping", b"PONG", b"pong", b"PING", b"ping"):
+                                saw_pong_or_ctrl_frame = True
+                                self.last_clob_ws_pong_ts = rx_now_ts
                                 continue
                             _f0 = frame_c.lstrip() if isinstance(frame_c, (str, bytes, bytearray)) else ""
                             if not _f0 or (
@@ -3862,7 +3891,10 @@ class PolymarketDualFeed1HRecorder:
                                             except (TypeError, ValueError):
                                                 pass
                         _flush_batch_pcs()
-                        if saw_book_frame or (saw_valid_json_frame and not self.books):
+                        # Preserve Dec 6 zombie-gateway defense: bare text PONGs must NOT reset `last_ws_msg_ts`
+                        # when zero JSON frames arrive, whereas any valid JSON frame (incl. non-book market events
+                        # fast-skipped in `riskless_bus_only`) proves the market channel subscription is alive.
+                        if saw_book_frame or saw_valid_json_frame:
                             last_ws_msg_ts = rx_now_ts
                             self.last_clob_ws_msg_ts = rx_now_ts
 
@@ -4388,18 +4420,65 @@ class PolymarketDualFeed1HRecorder:
                 if now_mem_chk - self.last_clock_sync_ts > clock_sync_iv:
                     asyncio.create_task(self.calibrate_binance_clock_offset())
 
-                # Heartbeat fast-tick refresh during quiet / off-window periods so SHM does not drift stale.
-                if (now_mem_chk - float(getattr(self, "_last_fast_tick_write", 0.0) or 0.0)) >= 9.0 and (
-                    float(getattr(self, "spot_price", 0.0) or 0.0) > 0.0
-                    or float(getattr(self, "futures_price", 0.0) or 0.0) > 0.0
-                    or bool(getattr(self, "books", None))
-                ):
+                # Heartbeat fast-tick refresh during quiet / off-window periods ONLY when upstream feeds are genuinely alive.
+                if (now_mem_chk - float(getattr(self, "_last_fast_tick_write", 0.0) or 0.0)) >= 9.0 and self._is_fast_tick_upstream_alive(now_mem_chk):
                     self._maybe_write_fast_tick()
 
                 await asyncio.sleep(10.0)
             except Exception as e:
                 logger.error(f"Error in telemetry loop: {e}", exc_info=True)
                 await asyncio.sleep(10.0)
+
+    def _is_fast_tick_upstream_alive(self, now_ts: float) -> bool:
+        """
+        PCL-189 (`P0-1`): Verifies actual upstream WS liveness (`<= 25s`) before refreshing
+        `/dev/shm/pm_fast_tick_{asset}.json` via heartbeat so frozen/dead Binance or CLOB sockets
+        can NEVER stamp fresh `timestamp_unix` / `st_mtime` and mask a hung feed from Harvester or PAAMonitor.
+        """
+        spot_rx_ts = float(getattr(self, "last_spot_ws_rx_ts", 0.0) or getattr(self, "spot_price_ts", 0.0) or 0.0)
+        ref_fresh = bool(
+            (float(getattr(self, "spot_price", 0.0) or 0.0) > 0.0 and spot_rx_ts > 0.0 and (now_ts - spot_rx_ts) <= 25.0)
+            or (self._get_live_cl_spot(now_ts) is not None)
+        )
+        if not ref_fresh:
+            return False
+        has_books = bool(getattr(self, "books", None))
+        if has_books:
+            clob_rx_ts = float(getattr(self, "last_clob_ws_msg_ts", 0.0) or 0.0)
+            newest_bk_ts = max(
+                (float(getattr(b_v, "last_book_update_ts", 0.0) or 0.0) for b_v in self.books.values()),
+                default=0.0,
+            )
+            clob_fresh = bool(
+                getattr(self, "clob_ws_connected", False)
+                and clob_rx_ts > 0.0
+                and (now_ts - clob_rx_ts) <= 25.0
+                and (newest_bk_ts <= 0.0 or (now_ts - newest_bk_ts) <= 45.0)
+            )
+            if not clob_fresh:
+                return False
+        return True
+
+    async def _fast_tick_heartbeat_loop(self) -> None:
+        """
+        PCL-189: Independent 2.0s SHM fast-tick heartbeat across BTC + all co-assets so
+        `/dev/shm/pm_fast_tick_{asset}.json` never exceeds Harvester's 15s `STALE_RECORDER_FEED`
+        cliff or PAAMonitor's 30s restart cliff while `telemetry_logger_loop` awaits sequential
+        Gamma/Chainlink HTTP candle rollovers. Strictly fail-closed on dead/stale upstream WS feeds.
+        """
+        if not getattr(self, "_fast_tick_enabled", False):
+            return
+        while getattr(self, "running", True):
+            try:
+                _now_ft = time.time()
+                if (
+                    (_now_ft - float(getattr(self, "_last_fast_tick_write", 0.0) or 0.0)) >= 4.0
+                    and self._is_fast_tick_upstream_alive(_now_ft)
+                ):
+                    self._maybe_write_fast_tick(force=True)
+            except Exception as exc_ft:
+                logger.debug(f"Fast-tick SHM heartbeat note ({self.asset}): {exc_ft}")
+            await asyncio.sleep(2.0)
 
     async def _btc_lead_heartbeat_loop(self):
         """BTC recorder only: keeps /dev/shm/pm_lead_state_BTC.json fresh across quiet orderflow windows."""
@@ -4452,6 +4531,7 @@ class PolymarketDualFeed1HRecorder:
             self.stream_polymarket_clob(),
             self.telemetry_logger_loop(),
             self._coinbase_stream_worker(),
+            self._fast_tick_heartbeat_loop(),
             self._btc_lead_heartbeat_loop(),
         ]
         if not self.riskless_bus_only or self.futures_only_ref:

@@ -185,7 +185,7 @@ class TestPCL136T4CUnpauseT8DMatchTTEAndDNWall(unittest.TestCase):
         rst_disk = disk_cfg["riskless_boxes"]["live_sleeve_reset_entry_ts"]
         rst_def = DEFAULT_HOLISTIC_CONFIG["riskless_boxes"]["live_sleeve_reset_entry_ts"]
         for mp in (rst_disk, rst_def):
-            self.assertAlmostEqual(float(mp["T4C_MIDRANGE_DERIBIT_IV_SKEW"]), 1797120000.0, places=1)
+            self.assertAlmostEqual(float(mp["T4C_MIDRANGE_DERIBIT_IV_SKEW"]), 1797358800.0, places=1)
             self.assertAlmostEqual(float(mp["BARBELL_T4C_DERIBIT_SKEW"]), 1797120000.0, places=1)
 
         with tempfile.TemporaryDirectory() as td:

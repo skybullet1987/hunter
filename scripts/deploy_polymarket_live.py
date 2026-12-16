@@ -614,6 +614,9 @@ DEPLOY_MANIFEST: Tuple[str, ...] = (
     "tests/test_pcl186_tournament_master_parity_and_nasdaq_guard.py",
     "tests/test_pcl187_adjacent_range_boundary_and_t4c_rearm.py",
     "tests/test_pcl188_kalshi_cdf_frechet_and_spx_range.py",
+    "tests/test_pcl189_recorder_liveness_lp2b_and_t17c_fixes.py",
+    "tests/test_pcl190_idle_parking_bucket2_anti_churn.py",
+    "tests/test_pcl191_deribit_altcoin_selector_and_t2c_parity.py",
 )
 
 # v13.0 Tier-0 local Windows/dev deployed-model comprehensive QA gate (62+ suites).
@@ -796,6 +799,10 @@ LOCAL_DEPLOYED_MODELS_QA_GATE: Tuple[str, ...] = (
     "tests/test_pcl186_tournament_master_parity_and_nasdaq_guard.py",
     "tests/test_pcl187_adjacent_range_boundary_and_t4c_rearm.py",
     "tests/test_pcl188_kalshi_cdf_frechet_and_spx_range.py",
+    "tests/test_zero_trust_forensic_audit.py",
+    "tests/test_pcl189_recorder_liveness_lp2b_and_t17c_fixes.py",
+    "tests/test_pcl190_idle_parking_bucket2_anti_churn.py",
+    "tests/test_pcl191_deribit_altcoin_selector_and_t2c_parity.py",
 )
 
 REMOTE_PYTEST_GATE: Tuple[str, ...] = tuple(
@@ -838,6 +845,7 @@ RETIRED_AUTO_ENABLE_SYSTEMD_UNITS: Tuple[str, ...] = (
     "polymarket-cross-venue-shadow-watchdog.service",
     "polymarket-cross-venue-shadow-watchdog.timer",
     "polymarket-directional-alpha-shadow.service",
+    "polymarket-shadow-rewards-arena.service",
 )
 
 PAA_TIMER_SERVICE_UNITS: Tuple[str, ...] = (

@@ -1815,9 +1815,13 @@ def evaluate_t2c_deribit_iv_crypto_no(
                     "side": "NO",
                     "p_model": round(p_no, 5),
                     "iv_annual": round(iv_annual, 4),
-                    "spot": round(spot, 2),
-                    "strike": round(strike, 2),
-                    "strike_hi": round(float(strike_hi), 2) if strike_hi is not None else None,
+                    "spot": round(spot, 4 if spot < 10.0 else 2),
+                    "strike": round(strike, 4 if strike < 10.0 else 2),
+                    "strike_hi": (
+                        round(float(strike_hi), 4 if float(strike_hi) < 10.0 else 2)
+                        if strike_hi is not None
+                        else None
+                    ),
                     "tte_days": round(tte_days, 2),
                     "fee_type": ft,
                     "entry_px": fill.eff_px,
@@ -1871,9 +1875,13 @@ def evaluate_t2c_deribit_iv_crypto_no(
         "side": "NO",
         "p_model": round(p_no, 5),
         "iv_annual": round(iv_annual, 4),
-        "spot": round(spot, 2),
-        "strike": round(strike, 2),
-        "strike_hi": round(float(strike_hi), 2) if strike_hi is not None else None,
+        "spot": round(spot, 4 if spot < 10.0 else 2),
+        "strike": round(strike, 4 if strike < 10.0 else 2),
+        "strike_hi": (
+            round(float(strike_hi), 4 if float(strike_hi) < 10.0 else 2)
+            if strike_hi is not None
+            else None
+        ),
         "tte_days": round(tte_days, 2),
         "fee_type": "zero_fee_maker",
         "limit_px": lim_px,
@@ -2741,6 +2749,10 @@ _ALTCOIN_REJECT_KEYWORDS = (
     "all time high", "all-time high", "launch", "valuation", "staking",
 )
 
+_ALT_TOUCH_BARRIER_RE = re.compile(
+    r"\b(hit|hits|reach|reaches|touch|touches|dip|dips|drop|drops|fall|falls)\b"
+)
+
 
 def parse_altcoin_question(
     question: str,
@@ -2761,12 +2773,14 @@ def parse_altcoin_question(
     if asset is None:
         return None
 
-    # 1. Range expiry e.g. "between $70 and $80" or "between $0.90 and $1.00"
+    has_touch_verb = bool(_ALT_TOUCH_BARRIER_RE.search(ql))
+
+    # 1. Range expiry e.g. "between $70 and $80" or "between $0.90 and $1.00" (never touch-barrier verbs)
     m_rng = re.search(
         r"\$([\d,]+(?:\.\d+)?)\s*(?:-|–|—|to|and)\s*\$([\d,]+(?:\.\d+)?)\b",
         ql,
     )
-    if m_rng:
+    if m_rng and not has_touch_verb:
         lo = sf(m_rng.group(1).replace(",", ""))
         hi = sf(m_rng.group(2).replace(",", ""))
         if 0.0001 <= lo < hi <= 50000.0 and (hi / lo) <= 2.5:
@@ -2785,7 +2799,7 @@ def parse_altcoin_question(
     else:
         direction = "UP"
 
-    if re.search(r"\b(hit|reach|touch|dip|dips)\b", ql):
+    if has_touch_verb:
         is_expiry = False
     elif re.search(r"\b(above|below|between|close|end of|greater than|less than)\b", ql):
         is_expiry = True
@@ -13468,6 +13482,7 @@ _T16A_ALLOWED_SUBDOMAINS: frozenset[str] = frozenset({
     "CPI_MOM",
     "CPI_YOY",
     "CPI_CORE",
+    "CPI_CORE_YOY",
     "GDP",
     "U3",
     "PAYROLLS",
@@ -15171,7 +15186,15 @@ def derive_kxfed_cut_count_bounds(
     """
     if not kxfed_curve or len(kxfed_curve) < 2 or n_cuts < 0 or current_upper_rate_pct <= 0.25:
         return None
+    # PCL-189 (`P1-2`): Fail closed when `KXFED` prices material (>8%) probability of net rate hikes
+    # above `current_upper_rate_pct` (avoiding hike-path ambiguity), and treat `0` cuts (`EXACT 0`) as
+    # `Rate >= current_upper_rate_pct` (`AT_MOST 0` cuts) so any sub-8% hike tail is included in `0 cuts`.
+    s_cur = interpolate_kalshi_cdf_prob_bounds(kxfed_curve, round(float(current_upper_rate_pct), 4), direction="ABOVE")
+    if s_cur is not None and float(s_cur[2]) > 0.08:
+        return None
     op_u = str(op or "EXACT").strip().upper()
+    if int(n_cuts) == 0 and op_u == "EXACT":
+        op_u = "AT_MOST"
     r_target = round(float(current_upper_rate_pct) - 0.25 * int(n_cuts), 4)
     # `KXFED` strikes are upper-bound thresholds (`Above 4.25%` means `Rate > 4.25%`, i.e., `>= 4.50%`).
     # Exact rate == r_target corresponds to `P(r_target - 0.25 < Rate <= r_target)` = `S(r_target - 0.25) - S(r_target)`.

@@ -1165,6 +1165,41 @@ def _extract_crypto_strike_key(rec: Mapping[str, Any]) -> Optional[Tuple[str, fl
     return (c[0], c[1], c[4])
 
 
+def _range_contracts_share_directional_boundary(
+    c_lo: float,
+    c_hi: float,
+    c_side: str,
+    r_lo: float,
+    r_hi: float,
+    r_side: str,
+) -> bool:
+    """
+    PCL-187: Returns True iff two bounded crypto range contracts `[c_lo, c_hi]` and `[r_lo, r_hi]`
+    on the same asset share at least one boundary strike `K` with the SAME directional payoff jump
+    sign across `K`:
+      - `YES [a, b]` has signed boundary jumps `{(a, +1), (b, -1)}`
+      - `NO  [a, b]` has signed boundary jumps `{(a, -1), (b, +1)}`
+    Blocks exact same-range same-side duplicates, adjacent opposite-side buckets doubling exposure
+    across shared boundary `K` (e.g. `ETH $1,300-$1,400 NO` + `ETH $1,400-$1,500 YES`), and nested
+    same-side ranges sharing a boundary, while preserving mutually exclusive `NO+NO` adjacent wings,
+    wider-band `YES+YES` adjacent ranges, opposite-side exact-range hedges, and disjoint non-adjacent ranges.
+    """
+    if c_lo <= 0.0 or c_hi <= c_lo or r_lo <= 0.0 or r_hi <= r_lo:
+        return False
+    c_s = str(c_side or "").strip().upper()
+    r_s = str(r_side or "").strip().upper()
+    if c_s not in {"YES", "NO"} or r_s not in {"YES", "NO"}:
+        return False
+    c_jumps = ((c_lo, 1), (c_hi, -1)) if c_s == "YES" else ((c_lo, -1), (c_hi, 1))
+    r_jumps = ((r_lo, 1), (r_hi, -1)) if r_s == "YES" else ((r_lo, -1), (r_hi, 1))
+    for ck, cs in c_jumps:
+        tol = max(1e-4, abs(ck) * 1e-6)
+        for rk, rs in r_jumps:
+            if cs == rs and abs(ck - rk) <= tol:
+                return True
+    return False
+
+
 def _find_cross_date_same_strike_conflicts(
     harvester: Any,
     positions: Mapping[str, Mapping[str, Any]],
@@ -1175,11 +1210,12 @@ def _find_cross_date_same_strike_conflicts(
     cand_rec: Optional[Mapping[str, Any]] = None,
 ) -> List[str]:
     """
-    PCL-069 / PCL-081: Finds any open position or resting quote (including persisted
+    PCL-069 / PCL-081 / PCL-187: Finds any open position or resting quote (including persisted
     `GRADUATED_TOURNAMENT` mirrors on `harvester`) already exposed to the exact same crypto
-    contract `(asset, strike, side)` (or `(asset, strike_lo, strike_hi, True, side)` for range
-    markets) across consecutive expiry dates, while never colliding range contracts against
-    single-strike threshold contracts.
+    contract `(asset, strike, side)` or, for bounded range markets `(asset, strike_lo, strike_hi, True, side)`,
+    any range sharing a boundary strike with the same directional payoff jump sign (same range + same side,
+    adjacent opposite-side boundary double-dip such as `NO [1300, 1400]` + `YES [1400, 1500]`, or nested
+    same-side boundary overlap), while never colliding range contracts against single-strike threshold contracts.
     """
     c_contract: Optional[Tuple[str, float, float, bool, str]] = (
         _extract_crypto_strike_contract(cand_rec) if cand_rec is not None else None
@@ -1243,15 +1279,21 @@ def _find_cross_date_same_strike_conflicts(
         if rk is None:
             return
         r_asset, r_lo, r_hi, r_is_rng, r_side = rk
-        if r_asset != c_asset or r_side != c_side or bool(r_is_rng) != bool(c_is_rng):
+        if r_asset != c_asset or bool(r_is_rng) != bool(c_is_rng):
             return
-        if abs(r_lo - c_lo) > max(1e-4, abs(c_lo) * 1e-6):
-            return
-        if c_is_rng and (c_hi > 0.0 or r_hi > 0.0):
-            if c_hi <= 0.0 or r_hi <= 0.0:
+        if c_is_rng and c_hi > 0.0 and r_hi > 0.0:
+            if not _range_contracts_share_directional_boundary(c_lo, c_hi, c_side, r_lo, r_hi, r_side):
                 return
-            if abs(r_hi - c_hi) > max(1e-4, abs(c_hi) * 1e-6):
+        else:
+            if r_side != c_side:
                 return
+            if abs(r_lo - c_lo) > max(1e-4, abs(c_lo) * 1e-6):
+                return
+            if c_is_rng and (c_hi > 0.0 or r_hi > 0.0):
+                if c_hi <= 0.0 or r_hi <= 0.0:
+                    return
+                if abs(r_hi - c_hi) > max(1e-4, abs(c_hi) * 1e-6):
+                    return
         seen_mids.add(m_id)
         matched_mids.append(m_id)
 
@@ -3817,6 +3859,17 @@ def _try_bucket2_complement_merge_router(
     """
     from src.polymarket_research.riskless_protocol_v2_expansion import _v8_sync_harvester_collateral
 
+    _comp_nc_map_early = harvester.__dict__.setdefault("_grad_tourn_comp_noncash_until", {})
+
+    def _ret_comp_noncash() -> Tuple[bool, bool]:
+        _sh_nc = math.floor(_sf(pos.get("shares"), 0.0) * 100.0 + 1e-9) / 100.0
+        _comp_nc_map_early[mid] = {
+            "until_ts": now_f + 20.0,
+            "exit_oid": str(pos.get("exit_order_id") or ""),
+            "shares": round(_sh_nc, 4),
+        }
+        return False, False
+
     if not bool(v8_cfg.get("enable_bucket2_complement_merge_exit", True)):
         return False, False
     rsn_u = str(tp_reason or "").strip().upper()
@@ -3830,7 +3883,7 @@ def _try_bucket2_complement_merge_router(
         else _BUCKET2_COMPLEMENT_MERGE_DEFAULT_TRACKS
     )
     if pos_tid not in allowed_tracks:
-        return False, False
+        return _ret_comp_noncash()
     if mid in FROZEN_KMIA_MARKET_IDS:
         return False, False
     uma_l = str(pos.get("umaResolutionStatus") or pos.get("uma_resolution_status") or pos.get("uma_status") or "").strip().lower()
@@ -3841,12 +3894,12 @@ def _try_bucket2_complement_merge_router(
     if pos.get("_tp_comp_buy_order_id") or _sf(pos.get("_pending_comp_merge_shares"), 0.0) >= 0.01:
         return False, False
     if not _can_invoke_binary_ctf_merge(ex):
-        return False, False
+        return _ret_comp_noncash()
 
     cid_p = str(pos.get("condition_id") or "").strip()
     own_tok = str(pos.get("token_id") or "").strip()
     if not cid_p or not own_tok or own_tok in pledged_partner_toks:
-        return False, False
+        return _ret_comp_noncash()
     # PCL-179 / PCL-180: Fail-closed on Protocol V2 (`PositionManager 0x006F54...`, `order_version >= 3`) until
     # V2 `Router.merge(bytes31, uint256)` is verified on Relayer V2; fall back to `0%`-fee SELL EARLY_TP!
     if _is_v2_position_manager_merge_blocked(pos, cid_p, ex=ex):
@@ -3861,36 +3914,36 @@ def _try_bucket2_complement_merge_router(
         custom_meta_fetcher=custom_meta_fetcher,
     )
     if nr_veto or not opp_tok or opp_tok == own_tok or opp_tok in pledged_partner_toks:
-        return False, False
+        return _ret_comp_noncash()
 
     sh_p = _sf(pos.get("shares"), 0.0)
     rem_shares = math.floor(sh_p * 100.0 + 1e-9) / 100.0
     if rem_shares < MIN_ORDER_SHARES - 1e-9:
-        return False, False
+        return _ret_comp_noncash()
     if own_book is None or getattr(own_book, "best_bid", None) is None:
-        return False, False
+        return _ret_comp_noncash()
     own_best_bid = float(own_book.best_bid)
     if own_best_bid >= float(tp_sell_px) - 1e-9:
         # Direct sell on own_book is already marketable at >= tp_sell_px
-        return False, False
+        return _ret_comp_noncash()
 
     relayer_hr = _resolve_relayer_v2_daily_headroom(harvester, ex, now_ts=now_f, daily_limit=100)
     if relayer_hr < _BUCKET2_COMPLEMENT_MIN_RELAYER_HEADROOM:
-        return False, False
+        return _ret_comp_noncash()
 
     opp_bk, opp_stale = get_norm_book_fn(opp_tok, pos.get("_override_opp_book"))
     if opp_stale or opp_bk is None:
-        return False, False
+        return _ret_comp_noncash()
     raw_opp_meta = pos.get("_override_opp_book") if isinstance(pos.get("_override_opp_book"), Mapping) else step_raw_books.get(opp_tok)
     if isinstance(raw_opp_meta, Mapping) and (raw_opp_meta.get("neg_risk") is True or raw_opp_meta.get("negRisk") is True):
-        return False, False
+        return _ret_comp_noncash()
 
     opp_tick = max(0.0001, _sf(getattr(opp_bk, "tick_size", None), 0.01))
     comp_cap_px = snap_down_to_tick(1.0 - float(tp_sell_px), opp_tick)
     if not (0.02 - 1e-9 <= comp_cap_px <= 0.95 + 1e-9):
-        return False, False
+        return _ret_comp_noncash()
     if (1.0 - comp_cap_px) < (float(tp_sell_px) - 1e-9):
-        return False, False
+        return _ret_comp_noncash()
 
     free_pusd = _resolve_free_liquid_pusd_for_complement(harvester, ex, quotes, positions, v8_cfg, exclude_mid=mid)
 
@@ -3964,62 +4017,113 @@ def _try_bucket2_complement_merge_router(
         )
         return ok_plan, qual_sh, raw_not, eff_not, w_px
 
+    _plan_ok_a, _, _raw_not_a, _eff_not_a, _w_px_a = _compute_subpath_a_sweep_plan(rem_shares)
+
+    # Evaluate Sub-Path B eligibility; preempt resting `_idle_cash_parking` ONLY on cash deficit
+    def _eval_subpath_b_router(cur_free_pusd: float) -> Tuple[bool, bool, float]:
+        if not (
+            allow_subpath_b
+            and opp_bk.best_bid is not None
+            and opp_bk.best_ask is not None
+            and callable(getattr(ex, "post_maker_entry_order", None))
+        ):
+            return False, False, 0.0
+        opp_best_bid_b = float(opp_bk.best_bid)
+        opp_best_ask_b = float(opp_bk.best_ask)
+        if not (
+            comp_cap_px >= opp_best_bid_b - 1e-9
+            and comp_cap_px < opp_best_ask_b - 1e-9
+            and (opp_best_ask_b - comp_cap_px) < (float(tp_sell_px) - own_best_bid - 0.005 - 1e-9)
+        ):
+            return False, False, 0.0
+        opp_q_ahead = (
+            0.0
+            if comp_cap_px > opp_best_bid_b + 1e-9
+            else sum(
+                _lvl_px_sz(lv)[1]
+                for lv in (getattr(opp_bk, "bids", None) or ())
+                if _lvl_px_sz(lv)[0] >= comp_cap_px - 1e-6
+            )
+        )
+        own_sell_q = sum(
+            _lvl_px_sz(lv)[1]
+            for lv in (getattr(own_book, "asks", None) or ())
+            if 0.0 < _lvl_px_sz(lv)[0] <= float(tp_sell_px) + 1e-6
+        )
+        if pos.get("exit_order_id") and str(pos.get("exit_order_status") or "").upper() == "RESTING_TP_MAKER":
+            rest_own_sh = _sf(pos.get("tp_order_shares"), sh_p) - _sf(pos.get("tp_booked_partial_shares"), 0.0)
+            if own_sell_q >= max(0.0, rest_own_sh):
+                own_sell_q = max(0.0, own_sell_q - max(0.0, rest_own_sh))
+        queue_ok = (opp_q_ahead <= 150.0 + 1e-6) or (opp_q_ahead < 0.50 * own_sell_q - 1e-6)
+        req_cash_b = rem_shares * comp_cap_px + _BUCKET2_COMPLEMENT_R0_CASH_FLOOR_USD
+        b_book_q_ok = bool(queue_ok and round(rem_shares * comp_cap_px, 4) >= CLOB_MIN_MARKETABLE_NOTIONAL_USD - 1e-9)
+        b_cash_ok = bool(b_book_q_ok and cur_free_pusd >= req_cash_b - 1e-6)
+        return b_book_q_ok, b_cash_ok, req_cash_b
+
+    _b_book_ok, _b_cash_ok, _req_cash_b = _eval_subpath_b_router(free_pusd)
+    _a_cash_short = bool(_plan_ok_a and free_pusd < (_eff_not_a + _BUCKET2_COMPLEMENT_R0_CASH_FLOOR_USD - 1e-6))
+    _b_cash_short = bool((not _plan_ok_a) and _b_book_ok and (not _b_cash_ok))
+    if _a_cash_short or _b_cash_short:
+        _has_park_cm = any(
+            isinstance(_iv_cm, Mapping) and bool(_iv_cm.get("_idle_cash_parking"))
+            for _iv_cm in (getattr(harvester, "pending_entry_intents", None) or {}).values()
+        )
+        if _has_park_cm:
+            _tgt_pusd_cm = (_eff_not_a + _BUCKET2_COMPLEMENT_R0_CASH_FLOOR_USD) if _a_cash_short else _req_cash_b
+            _r0_flr_cm = max(0.0, _sf(v8_cfg.get("r0_cash_floor_reserve_usd"), 10.0))
+            _cur_b2_cm = 0.0
+            _raw_res_cm = 0.0
+            _cp_cm = getattr(harvester, "control_plane", None)
+            if _cp_cm is not None and callable(getattr(_cp_cm, "available_free_collateral_usd", None)):
+                try:
+                    try:
+                        _cur_b2_cm = float(_cp_cm.available_free_collateral_usd(for_engine="GRADUATED_TOURNAMENT", rb_cfg=v8_cfg))
+                    except TypeError:
+                        _cur_b2_cm = float(_cp_cm.available_free_collateral_usd(for_engine="GRADUATED_TOURNAMENT"))
+                    if callable(getattr(_cp_cm, "total_reserved_buy_cash_usd", None)):
+                        _raw_res_cm = sum(float(v or 0.0) for v in (_cp_cm.total_reserved_buy_cash_usd() or {}).values())
+                except Exception:
+                    _cur_b2_cm = 0.0
+            _kc_cm = getattr(harvester, "_last_known_collateral", None)
+            _lb_cm = getattr(harvester, "live_bankroll", None)
+            _base_cash_cm = min(_sf(_kc_cm, _sf(_lb_cm, 0.0)), _sf(_lb_cm, _sf(_kc_cm, 0.0)))
+            _uncapped_r0_free_cm = _base_cash_cm - _raw_res_cm - _r0_flr_cm
+            _short_cm = max(0.0, _tgt_pusd_cm - _uncapped_r0_free_cm, _tgt_pusd_cm - free_pusd)
+            _need_b2_cm = round(
+                max(_cur_b2_cm + _short_cm + 0.05, (_eff_not_a if _a_cash_short else (rem_shares * comp_cap_px)) + 0.05),
+                2,
+            )
+            from src.polymarket_research.riskless_protocol_v2_expansion import preempt_idle_cash_parking_for_bucket2_sync
+            _ev_cm = preempt_idle_cash_parking_for_bucket2_sync(
+                harvester, min_bucket2_free_cash_usd=_need_b2_cm, now_ts=now_f
+            )
+            if (_ev_cm or {}).get("evicted"):
+                free_pusd = _resolve_free_liquid_pusd_for_complement(harvester, ex, quotes, positions, v8_cfg, exclude_mid=mid)
+                _b_book_ok, _b_cash_ok, _req_cash_b = _eval_subpath_b_router(free_pusd)
+
     subpath_a_ok = False
     worst_sweep_px_a = 0.0
     exact_sweep_notional_a = 0.0
     exact_eff_outlay_a = 0.0
-    _plan_ok_a, _, _raw_not_a, _eff_not_a, _w_px_a = _compute_subpath_a_sweep_plan(rem_shares)
     if _plan_ok_a and free_pusd >= (_eff_not_a + _BUCKET2_COMPLEMENT_R0_CASH_FLOOR_USD - 1e-6):
         subpath_a_ok = True
         exact_sweep_notional_a = _raw_not_a
         exact_eff_outlay_a = _eff_not_a
         worst_sweep_px_a = _w_px_a
 
-    # Evaluate Sub-Path B eligibility when Sub-Path A is not immediately marketable
-    subpath_b_ok = False
-    if (
-        not subpath_a_ok
-        and allow_subpath_b
-        and opp_bk.best_bid is not None
-        and opp_bk.best_ask is not None
-        and callable(getattr(ex, "post_maker_entry_order", None))
-    ):
-        opp_best_bid_b = float(opp_bk.best_bid)
-        opp_best_ask_b = float(opp_bk.best_ask)
-        if (
-            comp_cap_px >= opp_best_bid_b - 1e-9
-            and comp_cap_px < opp_best_ask_b - 1e-9
-            and (opp_best_ask_b - comp_cap_px) < (float(tp_sell_px) - own_best_bid - 0.005 - 1e-9)
-        ):
-            opp_q_ahead = (
-                0.0
-                if comp_cap_px > opp_best_bid_b + 1e-9
-                else sum(
-                    _lvl_px_sz(lv)[1]
-                    for lv in (getattr(opp_bk, "bids", None) or ())
-                    if _lvl_px_sz(lv)[0] >= comp_cap_px - 1e-6
-                )
-            )
-            own_sell_q = sum(
-                _lvl_px_sz(lv)[1]
-                for lv in (getattr(own_book, "asks", None) or ())
-                if 0.0 < _lvl_px_sz(lv)[0] <= float(tp_sell_px) + 1e-6
-            )
-            if pos.get("exit_order_id") and str(pos.get("exit_order_status") or "").upper() == "RESTING_TP_MAKER":
-                rest_own_sh = _sf(pos.get("tp_order_shares"), sh_p) - _sf(pos.get("tp_booked_partial_shares"), 0.0)
-                if own_sell_q >= max(0.0, rest_own_sh):
-                    own_sell_q = max(0.0, own_sell_q - max(0.0, rest_own_sh))
-            queue_ok = (opp_q_ahead <= 150.0 + 1e-6) or (opp_q_ahead < 0.50 * own_sell_q - 1e-6)
-            req_cash_b = rem_shares * comp_cap_px + _BUCKET2_COMPLEMENT_R0_CASH_FLOOR_USD
-            if (
-                queue_ok
-                and round(rem_shares * comp_cap_px, 4) >= CLOB_MIN_MARKETABLE_NOTIONAL_USD - 1e-9
-                and free_pusd >= req_cash_b - 1e-6
-            ):
-                subpath_b_ok = True
-
+    subpath_b_ok = bool((not subpath_a_ok) and _b_cash_ok)
+    _comp_nc_map = harvester.__dict__.setdefault("_grad_tourn_comp_noncash_until", {})
     if not subpath_a_ok and not subpath_b_ok:
+        if (not _plan_ok_a) and (not _b_book_ok):
+            _comp_nc_map[mid] = {
+                "until_ts": now_f + 20.0,
+                "exit_oid": str(pos.get("exit_order_id") or ""),
+                "shares": round(rem_shares, 4),
+            }
+        else:
+            _comp_nc_map.pop(mid, None)
         return False, False
+    _comp_nc_map.pop(mid, None)
 
     state_mut = False
     # Step 1: Cancel any active resting EARLY_TP sell order on own_token FIRST (fail-closed!)
@@ -7599,8 +7703,9 @@ def _reconcile_r0_unhedged_residuals(
     mutated = False
     box_opened_delta = 0
     _is_live_exec = _is_unmocked_live_r0_exec(harvester, ex)
+    _skip_r0_res_p2 = bool(harvester.__dict__.get("_in_v14_b2_preempt_retry", False))
 
-    for mid in list(positions.keys()):
+    for mid in ([] if _skip_r0_res_p2 else list(positions.keys())):
         pos = positions.get(mid)
         if not isinstance(pos, dict) or not _is_r0_unhedged_residual(pos):
             continue
@@ -8486,8 +8591,9 @@ def step_v14_graduated_tournament_orchestrator(
     _bal_sig_chk = _ledger_balance_sig()
 
     # First: clear any AWAITING_REDEMPTION position already confirmed & closed by `poll_onchain_redemptions`
+    _in_b2_retry_skip_p12 = bool(harvester.__dict__.get("_in_v14_b2_preempt_retry", False))
     _act_map_p1 = getattr(harvester, "active_positions", None)
-    if isinstance(_act_map_p1, Mapping):
+    if (not _in_b2_retry_skip_p12) and isinstance(_act_map_p1, Mapping):
         for mid in list(positions.keys()):
             _pos_r = positions.get(mid)
             if not isinstance(_pos_r, dict):
@@ -8500,7 +8606,7 @@ def step_v14_graduated_tournament_orchestrator(
                 state_dirty = True
 
     # PCL-174: Retry any deferred binary `S4A_MERGE_DEFERRED_HELD` complete-set pair (`neg_risk is False`).
-    for _s4_key in list(positions.keys()):
+    for _s4_key in ([] if _in_b2_retry_skip_p12 else list(positions.keys())):
         if not str(_s4_key).endswith("_S4A_YES"):
             continue
         _s4_base_mid = str(_s4_key)[: -len("_S4A_YES")]
@@ -8614,7 +8720,7 @@ def step_v14_graduated_tournament_orchestrator(
 
     # PCL-140 (`R0_42`): Reconcile `$0.00`-cost NegRisk free-tail `YES` passive maker SELL asks every tick
     # so filled freeroll asks immediately book 100% pure `pUSD` profit (while never being swept as orphans).
-    for mid in list(positions.keys()):
+    for mid in ([] if _in_b2_retry_skip_p12 else list(positions.keys())):
         _ft_pos = positions.get(mid)
         if not isinstance(_ft_pos, dict) or not bool(_ft_pos.get("is_negrisk_free_tail", False)):
             continue
@@ -8705,7 +8811,7 @@ def step_v14_graduated_tournament_orchestrator(
             state_dirty = True
 
     last_settle_poll = _sf(harvester.__dict__.get("_grad_tourn_last_settle_poll_ts"), 0.0)
-    if positions and (meta_fetcher is not None or (now_f - last_settle_poll) >= 60.0):
+    if (not _in_b2_retry_skip_p12) and positions and (meta_fetcher is not None or (now_f - last_settle_poll) >= 60.0):
         harvester.__dict__["_grad_tourn_last_settle_poll_ts"] = now_f
         for mid in list(positions.keys()):
             pos = positions.get(mid)
@@ -9144,7 +9250,7 @@ def step_v14_graduated_tournament_orchestrator(
         if isinstance(_pp_v, tuple) and len(_pp_v) >= 1 and str(_pp_v[0] or "").strip():
             _pledged_partner_toks.add(str(_pp_v[0]).strip())
 
-    for mid in list(positions.keys()):
+    for mid in ([] if _in_b2_retry_skip_p12 else list(positions.keys())):
         pos = positions.get(mid)
         if not isinstance(pos, dict):
             continue
@@ -10434,7 +10540,20 @@ def step_v14_graduated_tournament_orchestrator(
                     runner_stage=_pos_runner_stage,
                     runner_salvage_edge=_tp_runner_salv_edge,
                 )
+        _comp_nc_p1 = harvester.__dict__.setdefault("_grad_tourn_comp_noncash_until", {})
+        if _tp_trig is not None:
+            _comp_nc_p1.pop(mid, None)
         if _tp_trig is None:
+            if (
+                not bool(pos.get("_tp_comp_buy_order_id"))
+                and _sf(pos.get("_pending_comp_merge_shares"), 0.0) < 0.01
+                and _sh_p >= MIN_ORDER_SHARES - 1e-6
+            ):
+                _comp_nc_p1[mid] = {
+                    "until_ts": now_f + 20.0,
+                    "exit_oid": str(pos.get("exit_order_id") or ""),
+                    "shares": round(_sh_p, 4),
+                }
             # Overhaul M3: Thin-bid-guarded HARD_MTM_STOP_LOSS on unhedged single-leg Barbell holdings.
             # Charges 100% of realized loss to `$8.00` daily & track fast-fail breakers (NOT exempt like salvage).
             _is_barbell_unhedged = bool(
@@ -11104,7 +11223,7 @@ def step_v14_graduated_tournament_orchestrator(
     # ------------------------------------------------------------------
     _sw_mut_gen = 0
     _step_ff_q_cache: Dict[Tuple[str, str, int], Optional[Dict[str, Any]]] = {}
-    for mid in list(quotes.keys()):
+    for mid in ([] if _in_b2_retry_skip_p12 else list(quotes.keys())):
         qr = quotes[mid]
         oid = str(qr.get("order_id") or "")
         _q_tok_p2 = str(qr.get("token_id") or "")
@@ -11771,6 +11890,64 @@ def step_v14_graduated_tournament_orchestrator(
     # PCL-140: Immediately persist any Phase-2 maker fill / R0 box completion before Phase 3 CLOB HTTP calls!
     _bal_sig_chk = _flush_if_balance_mutated(_bal_sig_chk)
 
+    from src.polymarket_research.riskless_protocol_v2_expansion import (
+        compute_bucket2_portfolio_state_signature as _compute_b2_state_sig,
+        preempt_idle_cash_parking_for_bucket2_sync as _preempt_b2_park_sync,
+    )
+    _in_b2_preempt_retry = bool(harvester.__dict__.get("_in_v14_b2_preempt_retry", False))
+    if not _in_b2_preempt_retry:
+        harvester.__dict__["_grad_tourn_demand_cash_usd"] = 0.0
+        harvester.__dict__["_grad_tourn_demand_cash_expires_ts"] = 0.0
+    _b2_state_sig = _compute_b2_state_sig(harvester)
+    harvester.__dict__["_grad_tourn_portfolio_state_sig"] = _b2_state_sig
+    _b2_sig_vcache = harvester.__dict__.setdefault("_grad_tourn_signal_veto_cache", {})
+    _b2_written_v_recs: List[Dict[str, Any]] = []
+    _b2_need_preempt_usd = 0.0
+    _b2_pending_preempt_res = 0.0
+    _b2_cur_ctx: Optional[Tuple[str, str, str, str, float]] = None
+    _b2_cur_outcome = "NONE"
+
+    def _flush_b2_sig_outcome() -> None:
+        nonlocal _b2_cur_ctx, _b2_cur_outcome
+        if _b2_cur_ctx is None:
+            return
+        _c_sid, _c_tid, _c_mid, _c_side, _c_emit = _b2_cur_ctx
+        _c_pkey = f"__PORTFOLIO__:{_c_tid}:{_c_mid}:{_c_side}"
+        if _b2_cur_outcome in {"EXECUTED", "NEED_CASH", "SKIP"} or _c_sid in seen_sigs:
+            if _b2_cur_outcome in {"EXECUTED", "NEED_CASH"} or _c_sid in seen_sigs:
+                _b2_sig_vcache.pop(_c_sid, None)
+                _b2_sig_vcache.pop(_c_pkey, None)
+        elif _b2_cur_outcome == "PORTFOLIO":
+            _v_rec = {
+                "kind": "PORTFOLIO",
+                "state_sig": _b2_state_sig,
+                "until_ts": now_f + 300.0,
+                "emitted_ts": _c_emit,
+            }
+            _b2_sig_vcache[_c_sid] = _v_rec
+            _b2_sig_vcache[_c_pkey] = _v_rec
+            _b2_written_v_recs.append(_v_rec)
+        elif _b2_cur_outcome == "BOOK":
+            _v_bk = {
+                "kind": "BOOK",
+                "state_sig": _b2_state_sig,
+                "until_ts": now_f + 20.0,
+                "emitted_ts": _c_emit,
+            }
+            _b2_sig_vcache[_c_sid] = _v_bk
+            _b2_written_v_recs.append(_v_bk)
+        if len(_b2_sig_vcache) > 1024:
+            for _vk in [
+                k for k, v in list(_b2_sig_vcache.items())
+                if not isinstance(v, Mapping) or now_f >= _sf(v.get("until_ts"), 0.0)
+            ]:
+                _b2_sig_vcache.pop(_vk, None)
+            if len(_b2_sig_vcache) > 1024:
+                for _vk in list(_b2_sig_vcache.keys())[: len(_b2_sig_vcache) - 768]:
+                    _b2_sig_vcache.pop(_vk, None)
+        _b2_cur_ctx = None
+        _b2_cur_outcome = "NONE"
+
     # ------------------------------------------------------------------
     # Phase 3: Consume Fresh Validated Signals ONLY for Graduated Tracks/Sleeves
     # ------------------------------------------------------------------
@@ -11787,6 +11964,7 @@ def step_v14_graduated_tournament_orchestrator(
         _hwm_kelly_scale, _hwm_paused_b2, _hwm_dd_pct, _hwm_peak_usd = evaluate_barbell_hwm_drawdown_governor(
             harvester, _hwm_nav_f, v8_cfg, now_ts=now_f
         )
+        harvester.__dict__["_grad_tourn_hwm_paused_bucket2"] = bool(_hwm_paused_b2)
 
         bb_open_cap_usd = nav_f * _sf(v8_cfg.get("barbell_max_open_nav_pct"), 0.150)
         r0_open_cap_usd = nav_f * min(0.92, max(0.35, _sf(v8_cfg.get("r0_graduated_max_open_nav_pct"), 0.880)))
@@ -11877,6 +12055,7 @@ def step_v14_graduated_tournament_orchestrator(
                 )
             return _step_sw_sig_cache[ck]
         for sig in ordered_signals:
+            _flush_b2_sig_outcome()
             src = str(sig.get("source") or "").strip().upper()
             tid = str(sig.get("track_id") or sig.get("strategy_id") or "").strip()
             _s2_legs_raw = sig.get("legs") or sig.get("yes_sell_legs") or []
@@ -11888,6 +12067,15 @@ def step_v14_graduated_tournament_orchestrator(
             sig_id = str(sig.get("signal_id") or f"{src}:{tid}:{mid}:{side}")
             if not mid or not tok or side not in {"YES", "NO"} or sig_id in seen_sigs:
                 continue
+            if src in {"BARBELL", "DIRECTIONAL"}:
+                _b2_cur_ctx = (
+                    sig_id,
+                    tid,
+                    mid,
+                    side,
+                    _sf(sig.get("emitted_ts", sig.get("ts_unix", sig.get("timestamp"))), 0.0),
+                )
+                _b2_cur_outcome = "PORTFOLIO"
 
             _tid_u = tid.upper()
             _has_track_ov = False
@@ -12036,6 +12224,7 @@ def step_v14_graduated_tournament_orchestrator(
 
             # Dedup open/quoted market, 24h post-early-exit lockout & cross-engine lock
             if mid in positions or mid in quotes:
+                _b2_cur_outcome = "SKIP"
                 continue
             # PCL-179: Pre-book fast-path rejects non-pullback-eligible lockouts (SALVAGE, <min_wait,
             # or pullback disabled) without wasting book fetches; when pullback bypass is enabled,
@@ -13204,6 +13393,7 @@ def step_v14_graduated_tournament_orchestrator(
                     meta_fetcher=fetch_meta_fn,
                 )
                 if _dn_ok_p3:
+                    _b2_cur_outcome = "EXECUTED"
                     seen_sigs[sig_id] = now_f
                     _sw_mut_gen += 1
                     eng_used += _dn_used_delta
@@ -13480,6 +13670,7 @@ def step_v14_graduated_tournament_orchestrator(
                         continue
 
             # Fresh Live CLOB L2 Book & Net Edge Verification BEFORE any smart quote preemption!
+            _b2_cur_outcome = "BOOK"
             bk, stale_b = _get_norm_book(tok, sig.get("_override_book"))
             if stale_b or bk is None or bk.best_ask is None or bk.best_bid is None:
                 continue
@@ -13527,6 +13718,7 @@ def step_v14_graduated_tournament_orchestrator(
                 and not _is_t3e_phys_lock
             )
             if _is_bucket2_prob and _hwm_paused_b2:
+                _b2_cur_outcome = "PORTFOLIO"
                 _hwm_log_ts = harvester.__dict__.setdefault("_grad_tourn_sw_log_ts", {})
                 if (now_f - _sf(_hwm_log_ts.get(("HWM_PAUSE", tid)), 0.0)) >= 300.0:
                     _hwm_log_ts[("HWM_PAUSE", tid)] = now_f
@@ -13926,7 +14118,19 @@ def step_v14_graduated_tournament_orchestrator(
                 and tid == "T5B_KALSHI_MACRO_AND_MAKER_ORACLE"
                 and _t5b_active_q_cnt >= _t5b_max_resting
             )
-            _avail_cap_pre = min(eng_cap_usd - eng_used, _sw_tot_hr_pre, free_collat)
+            _has_park_pre_q = (
+                (not _in_b2_preempt_retry)
+                and _is_bucket2_prob
+                and any(
+                    isinstance(_pv_pk, Mapping) and bool(_pv_pk.get("_idle_cash_parking"))
+                    for _pv_pk in (getattr(harvester, "pending_entry_intents", None) or {}).values()
+                )
+            )
+            _avail_cap_pre = min(
+                eng_cap_usd - eng_used,
+                _sw_tot_hr_pre,
+                float("inf") if _has_park_pre_q else free_collat,
+            )
             _need_preempt = (
                 _avail_cap_pre < max(MIN_ORDER_NOTIONAL_USD, _want_clip_usd * 0.65)
                 or (_is_mkr_cand_slot and (eng_quote_slots >= eng_max_q_slots or _t5b_slot_full))
@@ -14108,6 +14312,58 @@ def step_v14_graduated_tournament_orchestrator(
                 MIN_ORDER_NOTIONAL_USD,
                 round(math.ceil(MIN_ORDER_SHARES * _ref_px_sw * 100.0 - 1e-9) / 100.0, 2),
             )
+            _sw_veto_pre_b2 = bool(
+                (eng_cap_usd - eng_used) < (_min_fillable_sw - 1e-6)
+                or max(0.0, _sf(_ev_headroom, nav_f * 0.15)) < (_min_fillable_sw - 1e-6)
+                or (_sw_hr is not None and _sw_hr < (_min_fillable_sw - 1e-6))
+                or (_evaluate_scenario_wall_from_state(_sw_st_post, candidate_notional_usd=max(clip_usd, _min_fillable_sw)) is not None)
+            )
+            _kelly_no_collat_b2 = min(
+                _kelly_clip_usd,
+                max(0.0, eng_cap_usd - eng_used),
+                max(0.0, _sf(_ev_headroom, _kelly_clip_usd)),
+                _sig_notional_cap,
+            )
+            if _sw_fd_u > 0.0 and _sw_fd_p > 0.0:
+                _kelly_no_collat_b2 = min(_kelly_no_collat_b2, _sw_fd_cap)
+            elif _sw_fd_u > 0.0:
+                _kelly_no_collat_b2 = min(_kelly_no_collat_b2, _sw_fd_u)
+            elif _sw_fd_p > 0.0 and nav_f > 0.0:
+                _kelly_no_collat_b2 = min(_kelly_no_collat_b2, round(nav_f * _sw_fd_p, 2))
+            _non_collat_cap_b2 = min(
+                _kelly_no_collat_b2,
+                float(_sw_hr) if _sw_hr is not None else float("inf"),
+            )
+            if _sw_veto_pre_b2:
+                _b2_cur_outcome = "PORTFOLIO"
+            elif _is_bucket2_prob:
+                _has_park_pre_b2 = any(
+                    isinstance(_pv_pk, Mapping) and bool(_pv_pk.get("_idle_cash_parking"))
+                    for _pv_pk in (getattr(harvester, "pending_entry_intents", None) or {}).values()
+                )
+                _eff_fc_b2 = max(0.0, free_collat - _b2_pending_preempt_res)
+                _fc_constraining_b2 = bool(
+                    _non_collat_cap_b2 >= (_min_fillable_sw - 1e-6)
+                    and (
+                        _eff_fc_b2 < (_min_fillable_sw - 1e-6)
+                        or clip_usd < (_min_fillable_sw - 1e-6)
+                        or (abs(clip_usd - free_collat) <= 0.05 and _non_collat_cap_b2 >= free_collat + 0.50)
+                    )
+                )
+                if _fc_constraining_b2 and (not _in_b2_preempt_retry) and _has_park_pre_b2:
+                    _max_multi_b2_tgt = round(max(12.0, min(35.0, nav_f * 0.25)), 2)
+                    _sig_tgt_b2 = round(min(round(max(12.0, min(25.0, nav_f * 0.12)), 2), max(_min_fillable_sw, _non_collat_cap_b2)), 2)
+                    _b2_pending_preempt_res = round(_b2_pending_preempt_res + _sig_tgt_b2, 2)
+                    _b2_need_preempt_usd = round(min(_max_multi_b2_tgt, max(_b2_need_preempt_usd, _b2_pending_preempt_res)), 2)
+                    _b2_cur_outcome = "NEED_CASH"
+                    continue
+                if _eff_fc_b2 < (_min_fillable_sw - 1e-6) and _b2_pending_preempt_res > 0.0 and (not _in_b2_preempt_retry):
+                    _b2_cur_outcome = "NEED_CASH"
+                    continue
+                if _in_b2_preempt_retry and clip_usd < (_min_fillable_sw - 1e-6) and _non_collat_cap_b2 >= (_min_fillable_sw - 1e-6):
+                    _def_b2_tgt = round(max(12.0, min(25.0, nav_f * 0.12)), 2)
+                    _b2_need_preempt_usd = max(_b2_need_preempt_usd, round(min(_def_b2_tgt, _non_collat_cap_b2), 2))
+                    _b2_cur_outcome = "NEED_CASH"
             # Respect 5-share floor when Kelly clip is narrowly below 5 * ref_px yet strictly inside ALL hard risk caps!
             # PCL-140 / PCL-144: For `0%`-fee `POST_ONLY_MAKER`-only `T4B`, `T4I` (`$0.84-$0.95` `<4h`), and `T9L` snapbacks,
             # allow 5-share floor bump up to `min(5.00, nav_f * 0.045)` strictly inside `eng_cap_usd - eng_used`, `free_collat`, and `_sw_hr`.
@@ -14149,6 +14405,7 @@ def step_v14_graduated_tournament_orchestrator(
                 candidate_notional_usd=clip_usd,
             )
             if _sw_veto_gt is not None:
+                _b2_cur_outcome = "PORTFOLIO"
                 if _should_log_scenario_wall_rejection(
                     harvester,
                     live_sleeve=live_slv,
@@ -14227,6 +14484,7 @@ def step_v14_graduated_tournament_orchestrator(
                     m_res = ex.post_maker_entry_order(token_id=tok, price=lim_px, size=float(q_sh), neg_risk=nr)
                 oid = str((m_res or {}).get("orderID") or (m_res or {}).get("order_id") or "") if isinstance(m_res, Mapping) else ""
                 if oid:
+                    _b2_cur_outcome = "EXECUTED"
                     _eff_m_px = _sf((m_res or {}).get("price"), lim_px) if isinstance(m_res, Mapping) else lim_px
                     _eff_m_sh = _sf((m_res or {}).get("shares"), float(q_sh)) if isinstance(m_res, Mapping) else float(q_sh)
                     _def_drop_sub = 0.015 if tid == "T2B_SPORTS_SHARP_ANCHOR" else 0.020
@@ -14394,6 +14652,7 @@ def step_v14_graduated_tournament_orchestrator(
                             if (_is_live_tkr_fill and not _tkr_bal_settled)
                             else "POSITION_CONFIRMED"
                         )
+                        _b2_cur_outcome = "EXECUTED"
                         _sw_mut_gen += 1
                         positions[mid] = {
                             "slot_id": f"GTRN_{mid}_{int(now_f)}",
@@ -14439,13 +14698,64 @@ def step_v14_graduated_tournament_orchestrator(
                             f"sh={eff_shares:.2f}@{fill_px:.4f} cost=${cost_usd:.2f} v={ord_ver} fee_asset={entry_fee_asset}"
                         )
 
+    _flush_b2_sig_outcome()
     if _sync_graduated_state_mirrors(harvester, quotes, positions, now_f):
         state_dirty = True
+    if locals().get("_sw_mut_gen", 0):
+        harvester.__dict__["_grad_tourn_sw_mut_gen"] = (
+            int(harvester.__dict__.get("_grad_tourn_sw_mut_gen", 0) or 0) + int(locals().get("_sw_mut_gen", 0) or 0)
+        )
+    _final_b2_state_sig = _compute_b2_state_sig(harvester)
+    harvester.__dict__["_grad_tourn_portfolio_state_sig"] = _final_b2_state_sig
+    for _vw_rec in _b2_written_v_recs:
+        _vw_rec["state_sig"] = _final_b2_state_sig
     _mtm_save_iv = max(0.0, _sf(v8_cfg.get("graduated_mtm_save_min_interval_sec"), 15.0))
     _last_mtm_sv = _sf(harvester.__dict__.get("_grad_tourn_last_mtm_save_ts"), 0.0)
     if state_dirty or (mtm_dirty and (now_f - _last_mtm_sv) >= _mtm_save_iv):
         _v8_save_harvester_state_safe(harvester)
         harvester.__dict__["_grad_tourn_last_mtm_save_ts"] = now_f
+
+    if _b2_need_preempt_usd > 0.0 and not _in_b2_preempt_retry:
+        harvester.__dict__["_grad_tourn_demand_cash_usd"] = round(_b2_need_preempt_usd, 2)
+        harvester.__dict__["_grad_tourn_demand_cash_expires_ts"] = now_f + 5.0
+        _ev_b2_s3 = _preempt_b2_park_sync(
+            harvester,
+            min_bucket2_free_cash_usd=round(_b2_need_preempt_usd, 2),
+            now_ts=now_f,
+        )
+        if (_ev_b2_s3 or {}).get("evicted"):
+            harvester.__dict__["_in_v14_b2_preempt_retry"] = True
+            try:
+                _retry_res = step_v14_graduated_tournament_orchestrator(
+                    harvester,
+                    now_ts=now_f,
+                    barbell_signals_path=barbell_signals_path,
+                    directional_signals_path=directional_signals_path,
+                    signals_override=raw_signals,
+                    meta_fetcher=meta_fetcher,
+                    fair_probs_path=fair_probs_path,
+                )
+            finally:
+                harvester.__dict__["_in_v14_b2_preempt_retry"] = False
+            _rem_need_p2 = round(float((_retry_res or {}).get("_idle_parking_preempt_needed_usd") or 0.0), 2)
+            harvester.__dict__["_grad_tourn_demand_cash_usd"] = _rem_need_p2
+            harvester.__dict__["_grad_tourn_demand_cash_expires_ts"] = (now_f + 5.0) if _rem_need_p2 > 0.0 else 0.0
+            return {
+                "enabled": bool((_retry_res or {}).get("enabled", bb_enabled or dir_enabled)),
+                "barbell_enabled": bool((_retry_res or {}).get("barbell_enabled", bb_enabled)),
+                "directional_enabled": bool((_retry_res or {}).get("directional_enabled", dir_enabled)),
+                "s2_presplit_enabled": bool((_retry_res or {}).get("s2_presplit_enabled", s2_presplit_enabled)),
+                "active_quotes": int((_retry_res or {}).get("active_quotes", len(quotes))),
+                "open_positions": int((_retry_res or {}).get("open_positions", len(positions))),
+                "actions": list(actions) + list((_retry_res or {}).get("actions") or []),
+                "_idle_parking_preempt_needed_usd": _rem_need_p2,
+            }
+        # Do NOT leave stale >5s demand latched when eviction failed or returned empty
+        harvester.__dict__["_grad_tourn_demand_cash_usd"] = 0.0
+        harvester.__dict__["_grad_tourn_demand_cash_expires_ts"] = 0.0
+    elif not _in_b2_preempt_retry:
+        harvester.__dict__["_grad_tourn_demand_cash_usd"] = 0.0
+        harvester.__dict__["_grad_tourn_demand_cash_expires_ts"] = 0.0
 
     return {
         "enabled": bool(bb_enabled or dir_enabled),
@@ -14455,4 +14765,5 @@ def step_v14_graduated_tournament_orchestrator(
         "active_quotes": len(quotes),
         "open_positions": len(positions),
         "actions": actions,
+        "_idle_parking_preempt_needed_usd": round(_b2_need_preempt_usd, 2),
     }

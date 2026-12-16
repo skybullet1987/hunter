@@ -1428,7 +1428,13 @@ def lookup_deribit_forward_and_iv_skew(
     return round(fwd_px, 6), iv_m, d_sig, iv_lo, iv_hi, dk_u
 
 
-def lookup_deribit_iv(snap: Mapping[str, Any], strike: float, tte_days: float) -> Optional[float]:
+def lookup_deribit_iv(
+    snap: Mapping[str, Any],
+    strike: float,
+    tte_days: float,
+    *,
+    max_t_dist: float = 1.5,
+) -> Optional[float]:
     """
     Interpolates Deribit implied volatility across strike (`log(K)`) and expiry (`T`) using
     total variance `w(K, T) = iv^2 * T`. Supports 3-tuple `(tte, k, iv)` and 4/5-tuple
@@ -1468,9 +1474,10 @@ def lookup_deribit_iv(snap: Mapping[str, Any], strike: float, tte_days: float) -
 
     t_req = float(tte_days)
     k_req = float(strike)
+    eff_t_dist = max(0.5, float(max_t_dist))
     nearest_t_dist = min(abs(o_tte - t_req) / max(1.0, t_req) for o_tte, _, _ in valid_opts)
     nearest_log_m = min(abs(math.log(o_k / k_req)) for _, o_k, _ in valid_opts)
-    if nearest_t_dist > 1.5 or nearest_log_m > 0.65:
+    if nearest_t_dist > eff_t_dist or nearest_log_m > 0.65:
         return None
 
     # Group valid options by expiry `tte` (tolerance <= 0.05d)
@@ -1489,7 +1496,7 @@ def lookup_deribit_iv(snap: Mapping[str, Any], strike: float, tte_days: float) -
         if min(abs(math.log(ok / k_req)) for _, ok, _ in grp) > 0.65:
             continue
         t_grp = sum(x[0] for x in grp) / len(grp)
-        if abs(t_grp - t_req) / max(1.0, t_req) > 1.5:
+        if abs(t_grp - t_req) / max(1.0, t_req) > eff_t_dist:
             continue
         # Deduplicate strikes (e.g., Call & Put at same strike) by averaging IV
         by_strike: Dict[float, List[float]] = {}
@@ -1537,11 +1544,27 @@ def lookup_deribit_iv(snap: Mapping[str, Any], strike: float, tte_days: float) -
     return None
 
 
+def _call_lookup_deribit_iv(
+    snap: Mapping[str, Any],
+    strike: float,
+    tte_days: float,
+    max_t_dist: float = 1.5,
+) -> Optional[float]:
+    if abs(float(max_t_dist) - 1.5) <= 1e-9:
+        return lookup_deribit_iv(snap, strike, tte_days)
+    try:
+        return lookup_deribit_iv(snap, strike, tte_days, max_t_dist=max_t_dist)
+    except TypeError:
+        return lookup_deribit_iv(snap, strike, tte_days)
+
+
 def lookup_deribit_iv_and_skew(
     snap: Mapping[str, Any],
     strike: float,
     tte_days: float,
     rel_dk: float = 0.02,
+    *,
+    max_t_dist: float = 1.5,
 ) -> Tuple[Optional[float], float, Optional[float], Optional[float], float]:
     """
     Returns `(iv_mid, d_sigma_dK, iv_lo, iv_hi, dk_usd)` where `dk_usd = max(1.0, strike * rel_dk)`
@@ -1551,16 +1574,30 @@ def lookup_deribit_iv_and_skew(
     dk_usd = max(1e-4, k_f * float(rel_dk))
     if k_f > 0.0 and dk_usd >= 0.5 * k_f:
         dk_usd = max(1e-4, 0.25 * k_f)
-    iv_mid = lookup_deribit_iv(snap, k_f, tte_days)
+    iv_mid = _call_lookup_deribit_iv(snap, k_f, tte_days, max_t_dist)
     if iv_mid is None:
         return None, 0.0, None, None, dk_usd
-    iv_lo = lookup_deribit_iv(snap, k_f - dk_usd, tte_days)
-    iv_hi = lookup_deribit_iv(snap, k_f + dk_usd, tte_days)
+    iv_lo = _call_lookup_deribit_iv(snap, k_f - dk_usd, tte_days, max_t_dist)
+    iv_hi = _call_lookup_deribit_iv(snap, k_f + dk_usd, tte_days, max_t_dist)
     if iv_lo is not None and iv_hi is not None and dk_usd > 0.0:
         d_sigma_dk = (iv_hi - iv_lo) / (2.0 * dk_usd)
     else:
         d_sigma_dk = 0.0
     return iv_mid, d_sigma_dk, iv_lo, iv_hi, dk_usd
+
+
+def _call_lookup_deribit_iv_and_skew(
+    snap: Mapping[str, Any],
+    strike: float,
+    tte_days: float,
+    max_t_dist: float = 1.5,
+) -> Tuple[Optional[float], float, Optional[float], Optional[float], float]:
+    if abs(float(max_t_dist) - 1.5) <= 1e-9:
+        return lookup_deribit_iv_and_skew(snap, strike, tte_days)
+    try:
+        return lookup_deribit_iv_and_skew(snap, strike, tte_days, max_t_dist=max_t_dist)
+    except TypeError:
+        return lookup_deribit_iv_and_skew(snap, strike, tte_days)
 
 
 def lookup_deribit_atm_iv(snap: Optional[Mapping[str, Any]], tte_days: float) -> Optional[float]:
@@ -5948,6 +5985,7 @@ _KALSHI_T16A_MACRO_POL_SPECS: Tuple[Tuple[str, str, int], ...] = (
     ("KXCPI", "CPI_MOM", 4),
     ("KXCPIYOY", "CPI_YOY", 4),
     ("KXCPICORE", "CPI_CORE", 3),
+    ("KXCPICOREYOY", "CPI_CORE_YOY", 3),
     ("KXGDP", "GDP", 3),
     ("KXU3", "U3", 2),
     ("KXPAYROLLS", "PAYROLLS", 2),
@@ -6481,6 +6519,11 @@ def _build_kalshi_event_survival_cdf(
     upper_tail: Optional[Tuple[float, float, float]] = None
     lower_tail: Optional[Tuple[float, float, float]] = None
     dropped_material_row = False
+    dropped_extreme_cum_strikes: List[float] = []
+    has_between_input = any(
+        isinstance(rr, Mapping) and str(rr.get("strike_type") or "").strip().lower() == "between"
+        for rr in (event_rows or ())
+    )
     for r in event_rows or ():
         if not isinstance(r, Mapping):
             continue
@@ -6493,6 +6536,24 @@ def _build_kalshi_event_survival_cdf(
         ya = 0.999 if (ya_one and 0.0 <= yb_raw <= 0.995) else ya_raw
         yb_real = 0.0 if (yb_zero or yb <= 0.0011) else yb
         ya_real = 1.0 if (ya_one or ya >= 0.9989) else ya
+        fl = r.get("floor_strike")
+        cp = r.get("cap_strike")
+        # PCL-189 (`P1-3`): For pure cumulative `greater`/`less` ladders (`KXFED` / `KXCPI*`, no `between`
+        # partition brackets), retain two-sided quotes up to `spread <= 0.45` so wide interior strikes
+        # preserve their true `[s_lo, s_hi]` uncertainty instead of being deleted and probit-bridged!
+        if (
+            not has_between_input
+            and st in ("greater", "greater_or_equal", "less", "less_or_equal")
+            and (0.0005 <= yb < ya <= 0.9995)
+        ):
+            k_cum_chk = sf(fl if st.startswith("greater") else cp, -1e18)
+            if (ya - yb) <= 0.45 and k_cum_chk > -1e17:
+                if st.startswith("greater"):
+                    cum_quotes.append((k_cum_chk, yb, ya))
+                else:
+                    cum_quotes.append((k_cum_chk, round(1.0 - ya, 5), round(1.0 - yb, 5)))
+            elif (ya_real >= 0.03 or yb_real >= 0.02) and k_cum_chk > -1e17:
+                dropped_extreme_cum_strikes.append(k_cum_chk)
         if (
             bool(r.get("wide_spread"))
             or not (0.0005 <= yb < ya <= 0.9995)
@@ -6501,20 +6562,14 @@ def _build_kalshi_event_survival_cdf(
             if ya_real >= 0.03 or yb_real >= 0.02:
                 dropped_material_row = True
             continue
-        fl = r.get("floor_strike")
-        cp = r.get("cap_strike")
         if st in ("greater", "greater_or_equal") and fl is not None:
             k_fl = sf(fl, -1e18)
-            if k_fl > -1e17:
-                cum_quotes.append((k_fl, yb, ya))
-                if upper_tail is None or k_fl > upper_tail[0]:
-                    upper_tail = (k_fl, yb_real, ya_real)
+            if k_fl > -1e17 and (upper_tail is None or k_fl > upper_tail[0]):
+                upper_tail = (k_fl, yb_real, ya_real)
         elif st in ("less", "less_or_equal") and cp is not None:
             k_cp = sf(cp, -1e18)
-            if k_cp > -1e17:
-                cum_quotes.append((k_cp, round(1.0 - ya, 5), round(1.0 - yb, 5)))
-                if lower_tail is None or k_cp < lower_tail[0]:
-                    lower_tail = (k_cp, yb_real, ya_real)
+            if k_cp > -1e17 and (lower_tail is None or k_cp < lower_tail[0]):
+                lower_tail = (k_cp, yb_real, ya_real)
         elif st == "between" and fl is not None and cp is not None:
             k_fl = sf(fl, -1e18)
             k_cp = sf(cp, -1e18)
@@ -6524,7 +6579,11 @@ def _build_kalshi_event_survival_cdf(
     if len(cum_quotes) >= 2:
         distinct_k = {round(x[0], 4) for x in cum_quotes}
         if len(distinct_k) >= 3 or not between_rows:
-            cdf = fit_monotone_kalshi_survival_cdf(cum_quotes, max_spread=0.085)
+            k_min_c = min(distinct_k)
+            k_max_c = max(distinct_k)
+            if any(k_min_c < kd < k_max_c for kd in dropped_extreme_cum_strikes):
+                return []
+            cdf = fit_monotone_kalshi_survival_cdf(cum_quotes, max_spread=0.45)
             if len(cdf) >= 2:
                 return cdf
 
@@ -7695,13 +7754,17 @@ def select_crypto_iv_candidate_markets(
     yes_px_band: Tuple[float, float] = (0.015, 0.16),
 ) -> List[Dict[str, Any]]:
     """
-    From RAW crypto events (before the 24-market slim cap truncates far-OTM strikes), keep only
-    BTC/ETH strike/bucket markets in the T2C IV window (`0.5d <= TTE <= 14d`) whose Gamma YES price
-    implies a NO ask plausibly inside the `>= 0.88` band. Books are still re-checked live.
+    From RAW crypto events (before the 24-market slim cap truncates far-OTM strikes), keep
+    BTC/ETH strike/bucket markets AND Deribit USDC linear altcoin (`SOL`/`XRP`/`HYPE`/`AVAX`)
+    terminal expiry digitals & ranges (`is_expiry_digital == True`; altcoin one-touch barriers
+    excluded to prevent uncalibrated jump-wick exposure) in the T2C IV window (`0.5d <= TTE <= 14d`)
+    whose Gamma YES price implies a NO ask plausibly inside the `>= 0.88` band.
     """
     cands: List[Tuple[float, Dict[str, Any]]] = []
     seen: Set[str] = set()
     for ev in events:
+        if not isinstance(ev, Mapping):
+            continue
         eid = str(ev.get("id") or "")
         for m in (ev.get("markets") or []):
             if not isinstance(m, Mapping) or m.get("closed"):
@@ -7711,8 +7774,15 @@ def select_crypto_iv_candidate_markets(
                 continue
             q = str(m.get("question") or "")
             if parse_crypto_range_question(q) is None and parse_crypto_strike_question(q) is None:
-                continue
-            tte_d = (parse_iso_ts(m.get("endDate")) - now_ts) / 86400.0
+                pa = parse_altcoin_question(q)
+                if (
+                    pa is None
+                    or pa[0] not in DERIBIT_USDC_LINEAR_ASSETS
+                    or pa[0] == "TRX"
+                    or not pa[4]
+                ):
+                    continue
+            tte_d = (parse_iso_ts(m.get("endDate") or ev.get("endDate")) - now_ts) / 86400.0
             if not (0.5 <= tte_d <= 14.0):
                 continue
             p_yes = _outcome0_price(m)
@@ -8038,7 +8108,7 @@ def select_altcoin_iv_candidate_markets(
             q = str(m.get("question") or "")
             if parse_altcoin_question(q) is None:
                 continue
-            tte_d = (parse_iso_ts(m.get("endDate")) - now_ts) / 86400.0
+            tte_d = (parse_iso_ts(m.get("endDate") or ev.get("endDate")) - now_ts) / 86400.0
             if not (0.5 <= tte_d <= 14.0):
                 continue
             p_yes = _outcome0_price(m)
@@ -8088,7 +8158,7 @@ def select_crypto_belly_and_ladder_markets(
                         continue
                 else:
                     continue
-            tte_d = (parse_iso_ts(m.get("endDate")) - now_ts) / 86400.0
+            tte_d = (parse_iso_ts(m.get("endDate") or ev.get("endDate")) - now_ts) / 86400.0
             if not (0.5 <= tte_d <= 14.0):
                 continue
             p_yes = _outcome0_price(m)
@@ -8211,27 +8281,245 @@ def select_crypto_midrange_barrier_markets(
     return [c for _, _, c in cands[: max(0, int(max_markets))]]
 
 
+_DERIBIT_LIVE_ALT_ORDER: Tuple[str, ...] = ("SOL", "XRP", "HYPE", "AVAX")
+
+
+def _rebalance_deribit_crypto_pool_with_alt_quota(
+    markets: List[Dict[str, Any]],
+    now_ts: float,
+    *,
+    cap: int,
+    fast_slice_markets: int,
+    alt_fast_quota: int,
+    alt_total_quota: int,
+    full_hydrated_markets: int,
+    min_short_tte_days: float,
+    short_tte_days: float,
+) -> List[Dict[str, Any]]:
+    """
+    PCL-191: Deterministic `0`-parameter post-merge rebalancer for Deribit-priced crypto pools.
+      1. Ranks live-eligible short-TTE (`min_short_tte_days <= tte_d <= short_tte_days`) contracts
+         ahead of longer-dated (`> short_tte_days`) contracts so 7d-14d BTC/ETH ladders never
+         displace `<= 3.5d` live-eligible `T4C` / `T2C` / `T5G` / `T17F` markets.
+      2. Guarantees a round-robin positive-volume Deribit USDC linear altcoin (`SOL`, `XRP`, `HYPE`,
+         `AVAX`) quota inside BOTH the `45s` `run_live_fast_refresh()` slice (`fast_slice_markets`)
+         and the full-cycle CLOB `/books` hydration slice (`full_hydrated_markets`), while keeping
+         the highest-volume short-TTE majors at index `0..` and never exceeding `cap`.
+    """
+    eff_cap = max(0, int(cap))
+    if eff_cap == 0 or not markets:
+        del markets[:]
+        return markets
+
+    now_f = float(now_ts)
+    maj_short: List[Tuple[Tuple[float, str], Dict[str, Any]]] = []
+    maj_long: List[Tuple[Tuple[float, str], Dict[str, Any]]] = []
+    alt_by_coin: Dict[str, List[Tuple[Tuple[int, int, float, str], Dict[str, Any]]]] = {
+        c: [] for c in _DERIBIT_LIVE_ALT_ORDER
+    }
+    non_deribit_pos: List[Tuple[Tuple[int, float, str], Dict[str, Any]]] = []
+    zero_vol_tail: List[Tuple[Tuple[int, int, str], Dict[str, Any]]] = []
+    seen_ids: Set[str] = set()
+
+    for idx, m in enumerate(markets):
+        if not isinstance(m, Mapping):
+            continue
+        mid = str(m.get("id") or f"_idx_{idx}")
+        if mid in seen_ids:
+            continue
+        seen_ids.add(mid)
+        md = m if isinstance(m, dict) else dict(m)
+        tte_d = (parse_iso_ts(md.get("endDate")) - now_f) / 86400.0
+        is_short = min_short_tte_days <= tte_d <= short_tte_days
+        vol = sf(md.get("volumeNum", md.get("volume")), 0.0)
+        q = str(md.get("question") or "").strip()
+        pdc = _parse_deribit_crypto_market(q) if q else None
+        asset = pdc[0] if pdc is not None else ""
+        is_der_major = (not q) or (asset in ("BTC", "ETH"))
+        is_der_alt = asset in alt_by_coin
+        if vol <= 0.0:
+            zero_vol_tail.append(((0 if is_short else 1, 0 if (is_der_major or is_der_alt) else 1, mid), md))
+            continue
+        if is_der_alt:
+            alt_key = (0 if is_short else 1, 0 if vol >= 250.0 else 1, -vol, mid)
+            alt_by_coin[asset].append((alt_key, md))
+        elif is_der_major:
+            if is_short:
+                maj_short.append(((-vol, mid), md))
+            else:
+                maj_long.append(((-vol, mid), md))
+        else:
+            non_deribit_pos.append(((0 if is_short else 1, -vol, mid), md))
+
+    maj_short.sort(key=lambda kv: kv[0])
+    maj_long.sort(key=lambda kv: kv[0])
+    for c in _DERIBIT_LIVE_ALT_ORDER:
+        alt_by_coin[c].sort(key=lambda kv: kv[0])
+    non_deribit_pos.sort(key=lambda kv: kv[0])
+    zero_vol_tail.sort(key=lambda kv: kv[0])
+
+    # Round-robin interleave positive-volume short-TTE altcoins first, then positive-volume longer-TTE altcoins
+    alt_rr_short: List[Dict[str, Any]] = []
+    alt_rr_long: List[Dict[str, Any]] = []
+    for tier_flag, bucket in ((0, alt_rr_short), (1, alt_rr_long)):
+        per_c: List[List[Dict[str, Any]]] = []
+        for c in _DERIBIT_LIVE_ALT_ORDER:
+            per_c.append([md for k, md in alt_by_coin[c] if k[0] == tier_flag])
+        max_len = max((len(lst) for lst in per_c), default=0)
+        for r_i in range(max_len):
+            for lst in per_c:
+                if r_i < len(lst):
+                    bucket.append(lst[r_i])
+
+    maj_short_list = [md for _, md in maj_short]
+    maj_long_list = [md for _, md in maj_long]
+    non_der_list = [md for _, md in non_deribit_pos]
+    zero_list = [md for _, md in zero_vol_tail]
+
+    if not alt_rr_short and not alt_rr_long:
+        ordered_no_alt = maj_short_list + maj_long_list + non_der_list + zero_list
+        markets[:] = ordered_no_alt[:eff_cap]
+        return markets
+
+    eff_fast = min(eff_cap, max(0, int(fast_slice_markets)))
+    eff_hyd = min(eff_cap, max(eff_fast, int(full_hydrated_markets)))
+    fast_q = max(0, int(alt_fast_quota))
+    tot_q = max(fast_q, int(alt_total_quota))
+
+    # 1) 45s live fast-refresh slice (`fast_block`): allocate strictly across live-eligible short-TTE pools FIRST
+    #    so 8d-14d (`0%` live-eligible) contracts NEVER displace live-eligible `<= 3.6d` / `<= 2.5d` contracts!
+    n_alt_fast_s = min(len(alt_rr_short), fast_q, eff_fast)
+    n_maj_fast_s = min(len(maj_short_pos_len := maj_short_list), max(0, eff_fast - n_alt_fast_s))
+    if n_maj_fast_s + n_alt_fast_s < eff_fast:
+        n_alt_fast_s = min(len(alt_rr_short), tot_q, eff_fast - n_maj_fast_s)
+
+    rem_fast = max(0, eff_fast - (n_maj_fast_s + n_alt_fast_s))
+    n_alt_fast_l = 0
+    n_maj_fast_l = 0
+    if rem_fast > 0:
+        n_alt_fast_l = min(len(alt_rr_long), max(0, fast_q - n_alt_fast_s), rem_fast)
+        n_maj_fast_l = min(len(maj_long_list), max(0, rem_fast - n_alt_fast_l))
+        if n_maj_fast_l + n_alt_fast_l < rem_fast:
+            n_alt_fast_l = min(len(alt_rr_long), max(0, tot_q - n_alt_fast_s), rem_fast - n_maj_fast_l)
+
+    fast_block = (
+        maj_short_pos_len[:n_maj_fast_s]
+        + alt_rr_short[:n_alt_fast_s]
+        + maj_long_list[:n_maj_fast_l]
+        + alt_rr_long[:n_alt_fast_l]
+    )
+
+    # 2) Full-cycle CLOB `/books` hydration slice (`hyd_block`)
+    rem_alts = alt_rr_short[n_alt_fast_s:] + alt_rr_long[n_alt_fast_l:]
+    rem_majs = maj_short_list[n_maj_fast_s:] + maj_long_list[n_maj_fast_l:]
+    used_alt_fast = n_alt_fast_s + n_alt_fast_l
+    rem_hyd_slots = max(0, eff_hyd - len(fast_block))
+    n_alt_hyd = min(len(rem_alts), max(0, tot_q - used_alt_fast), rem_hyd_slots)
+    n_maj_hyd = min(len(rem_majs), max(0, rem_hyd_slots - n_alt_hyd))
+    if n_maj_hyd + n_alt_hyd < rem_hyd_slots:
+        n_alt_hyd = min(len(rem_alts), rem_hyd_slots - n_maj_hyd)
+
+    hyd_block = rem_majs[:n_maj_hyd] + rem_alts[:n_alt_hyd]
+
+    # 3) Tail slice (`eff_hyd..eff_cap`): remaining positive-vol Deribit -> non-Deribit positive-vol -> zero-vol shells
+    der_tail: List[Tuple[Tuple[int, float, str], Dict[str, Any]]] = []
+    for md in rem_majs[n_maj_hyd:] + rem_alts[n_alt_hyd:]:
+        tte_t = (parse_iso_ts(md.get("endDate")) - now_f) / 86400.0
+        vol_t = sf(md.get("volumeNum", md.get("volume")), 0.0)
+        der_tail.append(((0 if min_short_tte_days <= tte_t <= short_tte_days else 1, -vol_t, str(md.get("id") or "")), md))
+    der_tail.sort(key=lambda kv: kv[0])
+    ordered = (fast_block + hyd_block + [md for _, md in der_tail] + non_der_list + zero_list)[:eff_cap]
+    markets[:] = ordered
+    return markets
+
+
+def prioritize_and_cap_crypto_iv_markets(
+    markets: List[Dict[str, Any]],
+    now_ts: float,
+    *,
+    cap: int = 70,
+    fast_slice_markets: int = 30,
+    alt_fast_quota: int = 8,
+    alt_total_quota: int = 16,
+    full_hydrated_markets: int = 60,
+    short_tte_days: float = 3.60,
+) -> List[Dict[str, Any]]:
+    """
+    PCL-191 (`T2C`): Post-merge short-TTE (`0.50d..3.60d`) & Deribit-USDC altcoin (`SOL`/`XRP`/
+    `HYPE`/`AVAX`) quota rebalancer for `crypto_markets` (`cap=70`, `_t9_crypto_slot` `~30` fast
+    pairs, `crypto_toks[:120]` `60` full-cycle pairs).
+    """
+    return _rebalance_deribit_crypto_pool_with_alt_quota(
+        markets,
+        now_ts,
+        cap=cap,
+        fast_slice_markets=fast_slice_markets,
+        alt_fast_quota=alt_fast_quota,
+        alt_total_quota=alt_total_quota,
+        full_hydrated_markets=full_hydrated_markets,
+        min_short_tte_days=0.50,
+        short_tte_days=short_tte_days,
+    )
+
+
+def prioritize_and_cap_crypto_belly_and_ladder_markets(
+    markets: List[Dict[str, Any]],
+    now_ts: float,
+    *,
+    cap: int = 90,
+    fast_slice_markets: int = 44,
+    alt_fast_quota: int = 14,
+    alt_total_quota: int = 26,
+    full_hydrated_markets: int = 75,
+    short_tte_days: float = 3.60,
+) -> List[Dict[str, Any]]:
+    """
+    PCL-191 (`T4C` / `T17F` / `T9K`): Post-merge short-TTE (`0.50d..3.60d`) & Deribit-USDC altcoin
+    (`SOL`/`XRP`/`HYPE`/`AVAX`) quota rebalancer for `crypto_ladder_markets` (`cap=90`,
+    `crypto_lad_toks[:88]` = `44` fast-refresh pairs, `crypto_lad_toks[:150]` = `75` full-cycle pairs).
+    """
+    return _rebalance_deribit_crypto_pool_with_alt_quota(
+        markets,
+        now_ts,
+        cap=cap,
+        fast_slice_markets=fast_slice_markets,
+        alt_fast_quota=alt_fast_quota,
+        alt_total_quota=alt_total_quota,
+        full_hydrated_markets=full_hydrated_markets,
+        min_short_tte_days=0.50,
+        short_tte_days=short_tte_days,
+    )
+
+
 def prioritize_and_cap_crypto_barrier_markets(
     markets: List[Dict[str, Any]],
     now_ts: float,
     *,
     cap: int = 60,
+    fast_slice_markets: int = 20,
+    alt_fast_quota: int = 6,
+    alt_total_quota: int = 12,
+    full_hydrated_markets: int = 40,
+    short_tte_days: float = 2.50,
 ) -> List[Dict[str, Any]]:
     """
-    PCL-159: Preserves short-TTE (`0 < tte_d <= 2.5d`) barrier priority across multi-query
-    `_merge_slim_mkts` accumulation (`crypto`, `crypto_p2`, `hit_barrier_events`) so 45s
-    `run_live_fast_refresh()` (`crypto_bar_toks[:40]` / `crypto_barrier_markets[:40]`) never
-    evicts live-eligible `<= 2.0d` daily/weekly `T5G` barriers behind high-volume 14d monthlies.
+    PCL-159 / PCL-191: Preserves short-TTE (`0 < tte_d <= 2.5d`) barrier priority across multi-query
+    `_merge_slim_mkts` accumulation (`crypto`, `crypto_p2`, `hit_barrier_events`) AND reserves a
+    round-robin positive-volume `SOL`/`XRP`/`HYPE`/`AVAX` slice inside `crypto_bar_toks[:40]` (`20`
+    fast-refresh pairs) and `crypto_bar_toks[:80]` (`40` full-cycle pairs) so `T5G` never drops
+    short-TTE altcoin barriers behind 26+ `BTC`/`ETH` barriers.
     """
-    markets.sort(
-        key=lambda x: (
-            0 if 0.0 < ((parse_iso_ts(x.get("endDate")) - float(now_ts)) / 86400.0) <= 2.5 else 1,
-            -sf(x.get("volumeNum", x.get("volume"))),
-        )
+    return _rebalance_deribit_crypto_pool_with_alt_quota(
+        markets,
+        now_ts,
+        cap=cap,
+        fast_slice_markets=fast_slice_markets,
+        alt_fast_quota=alt_fast_quota,
+        alt_total_quota=alt_total_quota,
+        full_hydrated_markets=full_hydrated_markets,
+        min_short_tte_days=1e-6,
+        short_tte_days=short_tte_days,
     )
-    if len(markets) > cap:
-        del markets[cap:]
-    return markets
 
 
 def select_equity_ladder_markets(
@@ -12335,18 +12623,36 @@ class BarbellShadowArena:
         vol = sf(m.get("volumeNum", m.get("volume")))
         _open_fp_only_2c_hit = False
 
-        # Deribit IV crypto barrier/strike/bucket check
+        # Deribit IV crypto barrier/strike/bucket check (BTC/ETH + Deribit USDC linear SOL/XRP/HYPE/AVAX expiry digitals & ranges)
         parsed_rng = parse_crypto_range_question(q)
         parsed_c = parse_crypto_strike_question(q) if parsed_rng is None else None
-        if parsed_rng is not None or parsed_c is not None:
+        parsed_alt = (
+            parse_altcoin_question(q)
+            if (parsed_rng is None and parsed_c is None)
+            else None
+        )
+        if parsed_alt is not None and (
+            parsed_alt[0] not in DERIBIT_USDC_LINEAR_ASSETS
+            or parsed_alt[0] == "TRX"
+            or not parsed_alt[4]
+        ):
+            parsed_alt = None
+        if parsed_rng is not None or parsed_c is not None or parsed_alt is not None:
             if parsed_rng is not None:
                 asset, strike, strike_hi = parsed_rng
                 direction, is_exp = "UP", True
                 iv_strike = math.sqrt(strike * strike_hi)
-            else:
+            elif parsed_c is not None:
                 asset, strike, direction, is_exp = parsed_c  # type: ignore[misc]
                 strike_hi = None
                 iv_strike = strike
+            else:
+                asset, strike, strike_hi, direction, is_exp = parsed_alt  # type: ignore[misc]
+                iv_strike = (
+                    math.sqrt(strike * strike_hi)
+                    if (strike_hi is not None and strike_hi > strike)
+                    else strike
+                )
             ds = deribit_snap.get(asset)
             tte_d = (parse_iso_ts(m.get("endDate")) - now_ts) / 86400.0
             _live_open_mids_2c, _ = self._load_live_open_market_and_token_ids()
@@ -12356,7 +12662,11 @@ class BarbellShadowArena:
             _open_fp_only_2c = bool(_is_live_open_2c and (0.005 <= tte_d <= 14.0) and (tte_d < 0.5 or not _has_no_book))
             _open_fp_only_2c_hit = _open_fp_only_2c
             if ds and ((_has_no_book and 0.5 <= tte_d <= 14.0) or _open_fp_only_2c):
-                iv = lookup_deribit_iv(ds, iv_strike, tte_d)
+                iv = _call_lookup_deribit_iv(ds, iv_strike, tte_d, (5.25 if _open_fp_only_2c else 1.5))
+                if iv is None and (not _open_fp_only_2c) and _is_live_open_2c and (0.005 <= tte_d <= 14.0):
+                    _open_fp_only_2c = True
+                    _open_fp_only_2c_hit = True
+                    iv = _call_lookup_deribit_iv(ds, iv_strike, tte_d, 5.25)
                 if iv is not None:
                     _spot_2c = sf(ds.get("spot"))
                     _p_yes_2c = _compute_lognormal_fair_p_yes(
@@ -12446,6 +12756,8 @@ class BarbellShadowArena:
                                 "factor_key": fkey,
                                 "question": q[:140],
                                 "asset": asset,
+                                "spot": round(sf(c_iv_live.get("spot"), _spot_2c), 4),
+                                "direction": str(direction).upper(),
                                 "strike": round(float(strike), 4),
                                 "sub_engine": str(c_iv_live.get("sub_engine") or "DERIBIT_IV_CRYPTO_NO_GE88C"),
                                 "side": "NO",
@@ -13128,6 +13440,9 @@ class BarbellShadowArena:
             payload["p_yes_fair"] = round(_p_yf_sig, 5)
         if cand.get("asset"):
             payload["asset"] = str(cand["asset"]).strip().upper()
+        _spot_sig = sf(cand.get("spot"), 0.0)
+        if _spot_sig > 0.0:
+            payload["spot"] = round(_spot_sig, 4)
         for _opt_k in ("sub_engine", "direction", "gpu_code", "league", "station", "partition_domain"):
             if cand.get(_opt_k):
                 payload[_opt_k] = str(cand[_opt_k]).strip().upper()
@@ -14760,13 +15075,21 @@ class BarbellShadowArena:
                 return
             if not (0.5 <= tte_d <= 14.0):
                 return
+        _max_td_4c = 5.25 if _open_fp_only_4c else 1.5
         if strike_hi is not None:
-            iv, d_sigma_dk, iv_lo, iv_hi, dk_usd = lookup_deribit_iv_and_skew(ds, strike, tte_d)
-            iv_u, d_sigma_dk_u, iv_u_lo, iv_u_hi, dk_usd_u = lookup_deribit_iv_and_skew(ds, strike_hi, tte_d)
+            iv, d_sigma_dk, iv_lo, iv_hi, dk_usd = _call_lookup_deribit_iv_and_skew(ds, strike, tte_d, _max_td_4c)
+            iv_u, d_sigma_dk_u, iv_u_lo, iv_u_hi, dk_usd_u = _call_lookup_deribit_iv_and_skew(ds, strike_hi, tte_d, _max_td_4c)
+            if (iv is None or iv_u is None) and (not _open_fp_only_4c) and _is_live_open_4c and (0.005 <= tte_d <= 14.0):
+                _open_fp_only_4c = True
+                iv, d_sigma_dk, iv_lo, iv_hi, dk_usd = _call_lookup_deribit_iv_and_skew(ds, strike, tte_d, 5.25)
+                iv_u, d_sigma_dk_u, iv_u_lo, iv_u_hi, dk_usd_u = _call_lookup_deribit_iv_and_skew(ds, strike_hi, tte_d, 5.25)
             if iv is None or iv_u is None:
                 return
         else:
-            iv, d_sigma_dk, iv_lo, iv_hi, dk_usd = lookup_deribit_iv_and_skew(ds, iv_strike, tte_d)
+            iv, d_sigma_dk, iv_lo, iv_hi, dk_usd = _call_lookup_deribit_iv_and_skew(ds, iv_strike, tte_d, _max_td_4c)
+            if iv is None and (not _open_fp_only_4c) and _is_live_open_4c and (0.005 <= tte_d <= 14.0):
+                _open_fp_only_4c = True
+                iv, d_sigma_dk, iv_lo, iv_hi, dk_usd = _call_lookup_deribit_iv_and_skew(ds, iv_strike, tte_d, 5.25)
             if iv is None:
                 return
             iv_u, d_sigma_dk_u, iv_u_lo, iv_u_hi, dk_usd_u = None, None, None, None, None
@@ -17265,7 +17588,7 @@ class BarbellShadowArena:
             if not isinstance(_ds_op, Mapping):
                 return
             _spot_op = sf(_ds_op.get("spot"))
-            _iv_op = lookup_deribit_iv(_ds_op, _strike, _tte_d)
+            _iv_op = _call_lookup_deribit_iv(_ds_op, _strike, _tte_d, 5.25)
             if _iv_op is None or _spot_op <= 0.0:
                 return
             _iv_eff_op = float(_iv_op) * (0.88 if is_wknd else 1.0)
@@ -22372,7 +22695,7 @@ class BarbellShadowArena:
         # Build cumulative survival ladders `S(k) = P(X > k)` keyed by `(dom, ev_code)` for CPI_MOM / CPI_YOY / CPI_CORE
         cpi_ladders: Dict[Tuple[str, str], Dict[float, Tuple[float, float]]] = {}
         cpi_tickers: Dict[Tuple[str, str], str] = {}
-        for cdom in ("CPI_MOM", "CPI_YOY", "CPI_CORE"):
+        for cdom in ("CPI_MOM", "CPI_YOY", "CPI_CORE", "CPI_CORE_YOY"):
             for r in (kalshi_macro_pol_snap.get(cdom) or ()):
                 if str(r.get("strike_type") or "").lower() != "greater":
                     continue
@@ -22566,11 +22889,13 @@ class BarbellShadowArena:
                 and not any(fc in f" {etl} " for fc in _foreign_country_veto)
             ):
                 cdom = ""
+                _is_yoy_t16 = any(w in etl for w in ("annual", "year-over-year", "year over year", "yoy", "y/y"))
+                _is_mom_t16 = any(w in etl for w in ("monthly", "month-over-month", "month over month", "mom", "m/m"))
                 if "core cpi" in etl or "core inflation" in etl:
-                    cdom = "CPI_CORE"
-                elif any(w in etl for w in ("annual", "year-over-year", "year over year", "yoy", "y/y")):
+                    cdom = "CPI_CORE_YOY" if _is_yoy_t16 else ("CPI_CORE" if not _is_yoy_t16 else "")
+                elif _is_yoy_t16:
                     cdom = "CPI_YOY"
-                elif any(w in etl for w in ("monthly", "month-over-month", "month over month", "mom", "m/m")):
+                elif _is_mom_t16:
                     cdom = "CPI_MOM"
                 if cdom:
                     for m in (ev.get("markets") or ()):
@@ -22585,6 +22910,8 @@ class BarbellShadowArena:
                         q_m = str(m.get("question") or "")
                         ql_m = q_m.lower()
                         if any(fc in f" {ql_m} " for fc in _foreign_country_veto):
+                            continue
+                        if cdom == "CPI_CORE" and any(w in ql_m for w in ("annual", "year-over-year", "year over year", "yoy", "y/y")):
                             continue
                         ev_code = _extract_event_ym(f"{etl} {ql_m}", str(m.get("endDate") or ev_end_s))
                         ladder = cpi_ladders.get((cdom, ev_code)) if ev_code else None
@@ -22603,7 +22930,11 @@ class BarbellShadowArena:
                         seen_mids.add(mid)
                         _dispatch_t16a(
                             sub_domain=cdom,
-                            series_tag=("KXCPICORE" if cdom == "CPI_CORE" else ("KXCPIYOY" if cdom == "CPI_YOY" else "KXCPI")),
+                            series_tag=(
+                                "KXCPICOREYOY"
+                                if cdom == "CPI_CORE_YOY"
+                                else ("KXCPICORE" if cdom == "CPI_CORE" else ("KXCPIYOY" if cdom == "CPI_YOY" else "KXCPI"))
+                            ),
                             event_code=ev_code,
                             k_ticker=cpi_tickers.get((cdom, ev_code), f"{cdom}-{ev_code}"),
                             p_lo=bounds[0], p_hi=bounds[1], pricing_method=bounds[2],
@@ -23344,7 +23675,7 @@ class BarbellShadowArena:
             curves_by_dom[dom_k].sort(key=lambda x: sf(x.get("close_ts"), 1e18))
 
         cpi_curves: Dict[Tuple[str, str], List[Tuple[float, float, float, float]]] = {}
-        for cdom in ("CPI_MOM", "CPI_YOY", "CPI_CORE"):
+        for cdom in ("CPI_MOM", "CPI_YOY", "CPI_CORE", "CPI_CORE_YOY"):
             by_ev_c: Dict[str, List[Mapping[str, Any]]] = {}
             for r in ((kalshi_macro_pol_snap or {}).get(cdom) or ()):
                 if isinstance(r, Mapping) and r.get("event_ticker"):
@@ -23455,6 +23786,7 @@ class BarbellShadowArena:
                 uma_status=str(m.get("umaResolutionStatus") or ""),
                 nav_usd=self.nav_usd,
                 factor_headroom_usd=hr,
+                max_tte_days=(400.0 if sub_domain == "FED_CUT_COUNT" else 150.0),
             )
             if cand is not None:
                 tok_17c = yt if cand["side"] == "YES" else nt
@@ -23592,16 +23924,39 @@ class BarbellShadowArena:
                     grp_m = str(m.get("groupItemTitle") or "").strip().lower()
                     end_ts = parse_iso_ts(m.get("endDate") or ev_end_s)
                     tte_d = ((end_ts - float(now_ts)) / 86400.0) if end_ts > 0.0 else -1.0
-                    if not (0.08 <= tte_d <= 150.0):
+                    _max_fed_tte_d = 400.0 if is_cut_count_ev else 150.0
+                    if not (0.08 <= tte_d <= _max_fed_tte_d):
                         continue
 
                     best_fed: Optional[Dict[str, Any]] = None
                     if is_cut_count_ev:
                         m_yr = re.search(r"\b(20\d{2})\b", f"{etl} {ql_m}")
-                        yr2 = m_yr.group(1)[2:4] if m_yr else datetime.fromtimestamp(end_ts, tz=timezone.utc).strftime("%y")
-                        yr_cands = [c for c in kxfed_curves if str(c.get("ev_code") or "").startswith(yr2)]
+                        target_yr = int(m_yr.group(1)) if m_yr else datetime.fromtimestamp(end_ts, tz=timezone.utc).year
+                        now_dt_u = datetime.fromtimestamp(float(now_ts), tz=timezone.utc)
+                        # PCL-189 (`P1-2`): Full-year cut counts compare year-end `KXFED` against
+                        # today's `cur_upper_rate`, which is valid ONLY when (a) no FOMC meeting in
+                        # `target_yr` has already settled, (b) no prior-year FOMC (`< target_yr`) is
+                        # still open ahead of Jan 1, and (c) December FOMC (`{yr2}DEC`) is liquid.
+                        if target_yr < now_dt_u.year or (
+                            target_yr == now_dt_u.year and (now_dt_u.month, now_dt_u.day) > (1, 20)
+                        ):
+                            continue
+                        if target_yr > now_dt_u.year and any(
+                            sf(c.get("close_ts"), 0.0) > float(now_ts)
+                            and datetime.fromtimestamp(sf(c.get("close_ts"), 0.0), tz=timezone.utc).year < target_yr
+                            for c in kxfed_curves
+                        ):
+                            continue
+                        yr2 = str(target_yr)[2:4]
+                        yr_cands = [
+                            c
+                            for c in kxfed_curves
+                            if str(c.get("ev_code") or "").startswith(yr2)
+                            and end_ts > 0.0
+                            and abs(sf(c.get("close_ts"), 0.0) - end_ts) <= 25.0 * 86400.0
+                        ]
                         if yr_cands:
-                            best_fed = max(yr_cands, key=lambda c: sf(c.get("close_ts"), 0.0))
+                            best_fed = min(yr_cands, key=lambda c: abs(sf(c.get("close_ts"), 0.0) - end_ts))
                     else:
                         best_fed = min(kxfed_curves, key=lambda c: abs(sf(c.get("close_ts"), 0.0) - end_ts))
                         if abs(sf(best_fed.get("close_ts"), 0.0) - end_ts) > 20.0 * 86400.0:
@@ -23684,7 +24039,20 @@ class BarbellShadowArena:
                     else:
                         if "upper bound" not in ql_m and "target rate" not in ql_m and "fed funds" not in ql_m and "interest rate" not in ql_m:
                             continue
-                        m_rr = _pct_rng_re.search(q_m) if ("between " in ql_m or "-" in grp_m or "%" in q_m) else None
+                        if any(bw in ql_m for bw in ("reach ", "hit ", "touch ")):
+                            continue
+                        m_rr = (
+                            _pct_rng_re.search(q_m)
+                            if (
+                                "between " in ql_m
+                                or "-" in ql_m
+                                or "–" in ql_m
+                                or "—" in ql_m
+                                or "-" in grp_m
+                                or "–" in grp_m
+                            )
+                            else None
+                        )
                         pb_r: Optional[Tuple[float, float, float]] = None
                         if m_rr:
                             g1 = m_rr.group(1) if m_rr.group(1) is not None else m_rr.group(3)
@@ -23701,14 +24069,23 @@ class BarbellShadowArena:
                                     is_le = bool(re.search(r"(?:at\s+most|<=|≤|or\s+(?:lower|less))", ql_m))
                                     is_lt = bool((not is_le) and re.search(r"(?:\b(?:below|under|less\s+than|lower\s+than)\b|<)", ql_m))
                                     is_ge = bool(re.search(r"(?:at\s+least|>=|≥|or\s+(?:higher|more))", ql_m))
+                                    is_gt = bool((not is_ge) and re.search(r"(?:\b(?:above|over|more\s+than|higher\s+than|greater\s+than)\b|>)", ql_m))
+                                    is_exact_r = bool(
+                                        not (is_le or is_lt or is_ge or is_gt)
+                                        and re.search(r"\bbe\s+[+-]?\d+(?:\.\d+)?\s*%\s*\??$", ql_m)
+                                    )
                                     if is_le:
                                         pb_r = interpolate_kalshi_cdf_prob_bounds(best_fed["cdf"], rv, direction="BELOW")
                                     elif is_lt:
                                         pb_r = interpolate_kalshi_cdf_prob_bounds(best_fed["cdf"], round(rv - 0.25, 4), direction="BELOW")
                                     elif is_ge:
                                         pb_r = interpolate_kalshi_cdf_prob_bounds(best_fed["cdf"], round(rv - 0.25, 4), direction="ABOVE")
-                                    else:
+                                    elif is_gt:
                                         pb_r = interpolate_kalshi_cdf_prob_bounds(best_fed["cdf"], rv, direction="ABOVE")
+                                    elif is_exact_r and rv >= 0.25:
+                                        pb_r = interpolate_kalshi_cdf_prob_bounds(
+                                            best_fed["cdf"], round(rv - 0.25, 4), direction="RANGE", strike_hi=rv
+                                        )
                         if pb_r is None:
                             continue
                         seen_mids.add(mid)
@@ -23727,26 +24104,55 @@ class BarbellShadowArena:
                         )
                 continue
 
-            # 4b. Non-exact-grid / range US CPI spline interpolation (`CPI_CDF`)
+            # 4b. Non-exact-grid / range / threshold US CPI spline interpolation (`CPI_CDF`)
+            _foreign_cpi_veto = (
+                "canada", "uk ", "united kingdom", "britain", "brazil", "china", "south africa",
+                "euro", "eurozone", "japan", "india", "australia", "mexico", "turkey", "argentina",
+                "germany", "france", "spain", "italy", "sweden", "switzerland", "korea",
+            )
             if cpi_curves and ("inflation" in etl or re.search(r"\bcpi\b", etl)) and not any(
-                fc in f" {etl} " for fc in ("canada", "uk ", "britain", "euro", "japan", "china", "brazil", "india")
+                fc in f" {etl} " for fc in _foreign_cpi_veto
             ):
                 cdom = ""
+                _is_yoy_17c = any(w in etl for w in ("annual", "year-over-year", "year over year", "yoy", "y/y"))
+                _is_mom_17c = any(w in etl for w in ("monthly", "month-over-month", "month over month", "mom", "m/m"))
                 if "core cpi" in etl or "core inflation" in etl:
-                    cdom = "CPI_CORE"
-                elif any(w in etl for w in ("annual", "year-over-year", "year over year", "yoy", "y/y")):
+                    cdom = "CPI_CORE_YOY" if _is_yoy_17c else ("CPI_CORE" if not _is_yoy_17c else "")
+                elif _is_yoy_17c:
                     cdom = "CPI_YOY"
-                elif any(w in etl for w in ("monthly", "month-over-month", "month over month", "mom", "m/m")):
+                elif _is_mom_17c:
                     cdom = "CPI_MOM"
                 if not cdom:
                     continue
-                mon_c = next((mc for mn, mc in _mon_map if re.search(rf"\b{mn}\b", etl)), "")
-                m_yr_c = re.search(r"\b(20\d{2})\b", etl)
-                yr2_c = m_yr_c.group(1)[2:4] if m_yr_c else datetime.fromtimestamp(float(now_ts), tz=timezone.utc).strftime("%y")
-                ev_c = f"{yr2_c}{mon_c}" if mon_c else ""
-                cdf_cpi = cpi_curves.get((cdom, ev_c))
-                if not cdf_cpi:
-                    continue
+                def _extract_cpi_ym_17c(txt_l: str, fb_end: str) -> str:
+                    mc_found = next((mc for mn, mc in _mon_map if re.search(rf"\b{mn}\b", txt_l)), "")
+                    if not mc_found:
+                        return ""
+                    ym_m = re.search(r"\b(20\d{2})\b", txt_l)
+                    yr2_m = ym_m.group(1)[2:4] if ym_m else ""
+                    if not yr2_m and len(str(fb_end or "")) >= 7 and str(fb_end)[:4].isdigit() and str(fb_end)[5:7].isdigit():
+                        ey = int(str(fb_end)[:4])
+                        em = int(str(fb_end)[5:7])
+                        yr2_m = str(ey - 1)[2:4] if (mc_found == "DEC" and em == 1 and ey > 2000) else str(ey)[2:4]
+                    if not yr2_m:
+                        yr2_m = datetime.fromtimestamp(float(now_ts), tz=timezone.utc).strftime("%y")
+                    return f"{yr2_m}{mc_found}"
+
+                # Pre-collect sibling range endpoints to verify non-overlapping inclusive `[c1, c2]` 0.1% buckets
+                _sib_rng_endpoints: Dict[float, int] = {}
+                for _sm in (ev.get("markets") or ()):
+                    if isinstance(_sm, Mapping) and not _sm.get("closed"):
+                        _sq = str(_sm.get("question") or "")
+                        if "between " in _sq.lower():
+                            _smr = _pct_rng_re.search(_sq)
+                            if _smr:
+                                _sg1 = _smr.group(1) if _smr.group(1) is not None else _smr.group(3)
+                                _sg2 = _smr.group(2) if _smr.group(2) is not None else _smr.group(4)
+                                _k1 = round(sf(_sg1, -99.0), 4)
+                                _k2 = round(sf(_sg2, -99.0), 4)
+                                _sib_rng_endpoints[_k1] = _sib_rng_endpoints.get(_k1, 0) + 1
+                                _sib_rng_endpoints[_k2] = _sib_rng_endpoints.get(_k2, 0) + 1
+
                 for m in (ev.get("markets") or ()):
                     if not isinstance(m, Mapping) or m.get("closed"):
                         continue
@@ -23757,7 +24163,24 @@ class BarbellShadowArena:
                         continue
                     q_m = str(m.get("question") or "")
                     ql_m = q_m.lower()
-                    if "between " not in ql_m and "above " not in ql_m and "below " not in ql_m:
+                    if any(fc in f" {ql_m} " for fc in _foreign_cpi_veto):
+                        continue
+                    if cdom == "CPI_CORE" and any(w in ql_m for w in ("annual", "year-over-year", "year over year", "yoy", "y/y")):
+                        continue
+                    ev_c = _extract_cpi_ym_17c(f"{etl} {ql_m}", str(m.get("endDate") or ev_end_s))
+                    cdf_cpi = cpi_curves.get((cdom, ev_c)) if ev_c else None
+                    if not cdf_cpi:
+                        continue
+                    _cpi_is_rng = "between " in ql_m
+                    _cpi_is_le = bool(re.search(r"(?:at\s+most|<=|≤|or\s+(?:lower|less))", ql_m))
+                    _cpi_is_lt = bool((not _cpi_is_le) and re.search(r"(?:\b(?:below|under|less\s+than|lower\s+than)\b|<)", ql_m))
+                    _cpi_is_ge = bool(re.search(r"(?:at\s+least|>=|≥|or\s+(?:higher|more))", ql_m))
+                    _cpi_is_gt = bool((not _cpi_is_ge) and re.search(r"(?:\b(?:above|over|more\s+than|higher\s+than|greater\s+than)\b|>)", ql_m))
+                    _cpi_is_ex = bool(
+                        not (_cpi_is_rng or _cpi_is_le or _cpi_is_lt or _cpi_is_ge or _cpi_is_gt)
+                        and re.search(r"\bbe\s+[+-]?\d+(?:\.\d+)?\s*%(?:\s*\(negative\))?\s*\??$", ql_m)
+                    )
+                    if not (_cpi_is_rng or _cpi_is_le or _cpi_is_lt or _cpi_is_ge or _cpi_is_gt or _cpi_is_ex):
                         continue
                     yt, nt = extract_yes_no_tokens(m)
                     if resting_mids_only is None and (not yt or not nt or yt not in books or nt not in books):
@@ -23765,21 +24188,35 @@ class BarbellShadowArena:
                     end_ts = parse_iso_ts(m.get("endDate") or ev_end_s)
                     tte_d = ((end_ts - float(now_ts)) / 86400.0) if end_ts > 0.0 else 30.0
                     pb_c: Optional[Tuple[float, float, float]] = None
-                    if "between " in ql_m:
+                    if _cpi_is_rng:
                         m_rc = _pct_rng_re.search(q_m)
                         if m_rc:
                             g1c = m_rc.group(1) if m_rc.group(1) is not None else m_rc.group(3)
                             g2c = m_rc.group(2) if m_rc.group(2) is not None else m_rc.group(4)
-                            c1, c2 = sf(g1c, -99.0), sf(g2c, -99.0)
-                            if -5.0 <= c1 < c2 <= 15.0:
-                                pb_c = interpolate_kalshi_cdf_prob_bounds(cdf_cpi, c1, direction="RANGE", strike_hi=c2)
+                            c1, c2 = round(sf(g1c, -99.0), 4), round(sf(g2c, -99.0), 4)
+                            if -5.0 <= c1 < c2 <= 15.0 and _sib_rng_endpoints[c1] <= 1 and _sib_rng_endpoints[c2] <= 1:
+                                k_lo_c = round(math.ceil(c1 * 10.0 - 1e-7) / 10.0 - 0.1, 4)
+                                k_hi_c = round(math.floor(c2 * 10.0 + 1e-7) / 10.0, 4)
+                                if k_lo_c < k_hi_c:
+                                    pb_c = interpolate_kalshi_cdf_prob_bounds(cdf_cpi, k_lo_c, direction="RANGE", strike_hi=k_hi_c)
                     else:
                         m_pc = _pct_re.search(q_m)
                         if m_pc:
-                            cv = sf(m_pc.group(1), -99.0)
+                            cv = round(sf(m_pc.group(1), -99.0), 4)
                             if -5.0 <= cv <= 15.0:
-                                is_b = bool(re.search(r"\b(below|under|less than)\b|<", ql_m))
-                                pb_c = interpolate_kalshi_cdf_prob_bounds(cdf_cpi, cv, direction=("BELOW" if is_b else "ABOVE"))
+                                # PCL-189 (`P0-4`): Exact 0.1% discrete BLS CPI step conversion on Kalshi `S(k) = P(CPI > k)`
+                                if _cpi_is_le:
+                                    pb_c = interpolate_kalshi_cdf_prob_bounds(cdf_cpi, cv, direction="BELOW")
+                                elif _cpi_is_lt:
+                                    pb_c = interpolate_kalshi_cdf_prob_bounds(cdf_cpi, round(cv - 0.1, 4), direction="BELOW")
+                                elif _cpi_is_ge:
+                                    pb_c = interpolate_kalshi_cdf_prob_bounds(cdf_cpi, round(cv - 0.1, 4), direction="ABOVE")
+                                elif _cpi_is_gt:
+                                    pb_c = interpolate_kalshi_cdf_prob_bounds(cdf_cpi, cv, direction="ABOVE")
+                                elif _cpi_is_ex:
+                                    pb_c = interpolate_kalshi_cdf_prob_bounds(
+                                        cdf_cpi, round(cv - 0.1, 4), direction="RANGE", strike_hi=cv
+                                    )
                     if pb_c is None:
                         continue
                     seen_mids.add(mid)
@@ -27250,12 +27687,42 @@ class BarbellShadowArena:
             _t9k_extra = list(ctx.get("t9k_extra_mkts") or ())
             _t9j_extra = list(ctx.get("t9j_extra_mkts") or ())
 
+            # PCL-191 [P1-4]: Promote any live-pinned non-TRX Deribit crypto market sitting in `_t9k_extra`
+            # (or `crypto_t5g_sub12h_exp_mkts`) into `_crp_fast`, and exclude `_t9k_extra`/`_t9j_extra`
+            # from `_fast_present_mids` so sub-12h held `T4C`/`T2C` positions never miss `45s` fair-prob renewal.
+            if _pinned_fast_mids:
+                _crp_p_ids = {str(m.get("id") or "") for m in _crp_fast if isinstance(m, Mapping) and m.get("id")}
+                _eq_p_ids = {str(m.get("id") or "") for m in _eq_fast if isinstance(m, Mapping) and m.get("id")}
+                _crp_prom_pin: List[Mapping[str, Any]] = []
+                for _pm_c in list(_t9k_extra) + list(ctx.get("crypto_t5g_sub12h_exp_mkts") or ()):
+                    if not isinstance(_pm_c, Mapping):
+                        continue
+                    _pmid = str(_pm_c.get("id") or "")
+                    if not _pmid or _pmid not in _pinned_fast_mids or _pmid in _crp_p_ids:
+                        continue
+                    _ppdc = _parse_deribit_crypto_market(str(_pm_c.get("question") or ""))
+                    if _ppdc is not None and _ppdc[0] != "TRX":
+                        _crp_prom_pin.append(_pm_c)
+                        _crp_p_ids.add(_pmid)
+                if _crp_prom_pin:
+                    _crp_fast = _crp_prom_pin + list(_crp_fast)
+                _eq_prom_pin: List[Mapping[str, Any]] = []
+                for _pm_e in _t9j_extra:
+                    if not isinstance(_pm_e, Mapping):
+                        continue
+                    _emid = str(_pm_e.get("id") or "")
+                    if _emid and _emid in _pinned_fast_mids and _emid not in _eq_p_ids:
+                        _eq_prom_pin.append(_pm_e)
+                        _eq_p_ids.add(_emid)
+                if _eq_prom_pin:
+                    _eq_fast = _eq_prom_pin + list(_eq_fast)
+
             # PCL-115: Hydrate newly posted mid-cycle live-pinned markets missing from cached fast pools
             # so `PCL-114` own-track `barbell_live_fair_probs.json` TTL renewal never starves between full cycles.
             if _pinned_fast_mids:
                 _fast_present_mids: Set[str] = {
                     str(m.get("id") or "")
-                    for m in (_crp_fast + _cbar_fast + _eq_fast + _met_fast + _prp_fast + _t9k_extra + _t9j_extra)
+                    for m in (_crp_fast + _cbar_fast + _eq_fast + _met_fast + _prp_fast)
                     if isinstance(m, Mapping) and m.get("id")
                 }
                 for _fev_chk in (_esp_fast + _spt_fast + _mac_fast + _ufc_fast + _ten_fast + _t5j_fast):
@@ -27375,6 +27842,9 @@ class BarbellShadowArena:
                     if _added_c >= 60:
                         break
                     if not isinstance(_cm, Mapping):
+                        continue
+                    _pdc_c = _parse_deribit_crypto_market(str(_cm.get("question") or ""))
+                    if _pdc_c is None or _pdc_c[0] == "TRX" or (_pdc_c[0] not in ("BTC", "ETH") and not _pdc_c[4]):
                         continue
                     _cend = parse_iso_ts(_cm.get("endDate") or _cm.get("endDateIso"))
                     _tte_s_c = _cend - now_ts
@@ -27552,14 +28022,18 @@ class BarbellShadowArena:
                     if mid_m:
                         self._eval_t3e_metar_market(m, eid=str(m.get("_event_id") or mid_m), books=fast_books, metar_obs=met_obs, now_ts=eval_ts)
             if "T4C_MIDRANGE_DERIBIT_IV_SKEW" in prom_tracks and der_snap:
+                _t4c_fast_done: Set[str] = set()
                 for m in _crp_fast:
                     mid_c = str(m.get("id") or "")
-                    if mid_c:
+                    if mid_c and mid_c not in _t4c_fast_done:
+                        _t4c_fast_done.add(mid_c)
                         self._eval_t4c_midrange_deribit_market(m, eid=str(m.get("_event_id") or mid_c), books=fast_books, deribit_snap=der_snap, now_ts=eval_ts)
             if "T2C_DERIBIT_IV_AND_MACRO_LADDERS" in prom_tracks and der_snap:
+                _t2c_fast_done: Set[str] = set()
                 for m in _crp_fast:
                     mid_c = str(m.get("id") or "")
-                    if mid_c:
+                    if mid_c and mid_c not in _t2c_fast_done:
+                        _t2c_fast_done.add(mid_c)
                         self._eval_t2c_iv_and_t3a_market(m, eid=str(m.get("_event_id") or mid_c), books=fast_books, deribit_snap=der_snap, hrrr_max_c={}, now_ts=eval_ts, metar_obs=met_obs)
             if "T2E_EQUITY_COMMODITY_IV_NO" in prom_tracks and eq_snap:
                 for m in _eq_fast:
@@ -28818,8 +29292,8 @@ class BarbellShadowArena:
         ev_queries: Tuple[Tuple[str, int, str], ...] = (
             ("https://gamma-api.polymarket.com/events?active=true&closed=false&limit=50&order=volume24hr&ascending=false", 32, "general"),
             ("https://gamma-api.polymarket.com/events?active=true&closed=false&tag_slug=weather&limit=50&order=volume24hr&ascending=false", 20, "weather"),
-            ("https://gamma-api.polymarket.com/events?active=true&closed=false&tag_slug=crypto&limit=50&order=volume24hr&ascending=false", 12, "crypto"),
-            ("https://gamma-api.polymarket.com/events?active=true&closed=false&tag_slug=crypto&limit=50&offset=50&order=volume24hr&ascending=false", 0, "crypto_p2"),
+            ("https://gamma-api.polymarket.com/events?active=true&closed=false&tag_slug=crypto&limit=100&order=volume24hr&ascending=false", 12, "crypto"),
+            ("https://gamma-api.polymarket.com/events?active=true&closed=false&tag_slug=crypto&limit=100&offset=100&order=volume24hr&ascending=false", 0, "crypto_p2"),
             ("https://gamma-api.polymarket.com/events?active=true&closed=false&tag_slug=stocks&limit=30&order=volume24hr&ascending=false", 0, "stocks"),
             ("https://gamma-api.polymarket.com/events?active=true&closed=false&tag_slug=commodities&limit=25&order=volume24hr&ascending=false", 0, "commodities"),
             ("https://gamma-api.polymarket.com/events?active=true&closed=false&tag_slug=politics&limit=40&order=volume24hr&ascending=false", 12, "flb_pol"),
@@ -28872,16 +29346,17 @@ class BarbellShadowArena:
                         if role == "general" and not self._is_track_paused("T17E_BINANCE_EAPI_METALS_ALT_SMILE_MAKER"):
                             _merge_slim_mkts(t17e_markets, select_t17e_metals_and_alt_markets(raw_evs, now_ts), 32)
                     elif role == "crypto":
-                        crypto_markets = select_crypto_iv_candidate_markets(raw_evs, now_ts)
+                        _merge_slim_mkts(crypto_markets, select_crypto_iv_candidate_markets(raw_evs, now_ts, max_markets=120), 160)
                         _merge_slim_mkts(altcoin_markets, select_altcoin_iv_candidate_markets(raw_evs, now_ts), 60)
-                        _merge_slim_mkts(crypto_ladder_markets, select_crypto_belly_and_ladder_markets(raw_evs, now_ts), 90)
+                        _merge_slim_mkts(crypto_ladder_markets, select_crypto_belly_and_ladder_markets(raw_evs, now_ts, max_markets=140), 220)
                         _merge_slim_mkts(crypto_sub12h_expiry_markets, select_crypto_sub12h_same_day_expiry_markets(raw_evs, now_ts), 36)
                         _merge_slim_mkts(crypto_barrier_markets, select_crypto_midrange_barrier_markets(raw_evs, now_ts), 120)
                         if not self._is_track_paused("T17E_BINANCE_EAPI_METALS_ALT_SMILE_MAKER"):
                             _merge_slim_mkts(t17e_markets, select_t17e_metals_and_alt_markets(raw_evs, now_ts), 32)
                     elif role == "crypto_p2":
+                        _merge_slim_mkts(crypto_markets, select_crypto_iv_candidate_markets(raw_evs, now_ts, max_markets=120), 160)
                         _merge_slim_mkts(altcoin_markets, select_altcoin_iv_candidate_markets(raw_evs, now_ts), 60)
-                        _merge_slim_mkts(crypto_ladder_markets, select_crypto_belly_and_ladder_markets(raw_evs, now_ts), 90)
+                        _merge_slim_mkts(crypto_ladder_markets, select_crypto_belly_and_ladder_markets(raw_evs, now_ts, max_markets=140), 220)
                         _merge_slim_mkts(crypto_sub12h_expiry_markets, select_crypto_sub12h_same_day_expiry_markets(raw_evs, now_ts), 36)
                         _merge_slim_mkts(crypto_barrier_markets, select_crypto_midrange_barrier_markets(raw_evs, now_ts), 120)
                         if not self._is_track_paused("T17E_BINANCE_EAPI_METALS_ALT_SMILE_MAKER"):
@@ -28920,6 +29395,8 @@ class BarbellShadowArena:
                 select_crypto_midrange_barrier_markets(self._hit_barrier_ev_cache[1], now_ts),
                 120,
             )
+        prioritize_and_cap_crypto_iv_markets(crypto_markets, now_ts, cap=70)
+        prioritize_and_cap_crypto_belly_and_ladder_markets(crypto_ladder_markets, now_ts, cap=90)
         prioritize_and_cap_crypto_barrier_markets(crypto_barrier_markets, now_ts, cap=60)
         # PCL-069 / PCL-144 / PCL-171 (`T4I`): Only poll standalone binary closing markets when T4I is active!
         if not self._is_track_paused("T4I_CLOSING_HOUR_DRIFT"):
@@ -29846,21 +30323,52 @@ class BarbellShadowArena:
         # pinning any active live-harvester open position ahead of pool slices & token caps so `fair_probs` stays <= 50s!
         _fast_alt_pool = [
             m for m in altcoin_markets[:30]
-            if (lambda _p: _p is not None and _p[0] in DERIBIT_USDC_LINEAR_ASSETS and _p[0] != "TRX")(
+            if (lambda _p: _p is not None and _p[0] in DERIBIT_USDC_LINEAR_ASSETS and _p[0] != "TRX" and _p[4])(
                 parse_altcoin_question(str(m.get("question") or ""))
             )
         ]
+        _pinned_sub12_deribit: List[Mapping[str, Any]] = []
+        if _live_pinned_mids_cyc:
+            for _pm_sub in list(crypto_sub12h_expiry_markets):
+                if isinstance(_pm_sub, Mapping) and str(_pm_sub.get("id") or "") in _live_pinned_mids_cyc:
+                    _pdc_s = _parse_deribit_crypto_market(str(_pm_sub.get("question") or ""))
+                    if _pdc_s is not None and _pdc_s[0] != "TRX":
+                        _pinned_sub12_deribit.append(_pm_sub)
+            for _tev_p in top_events:
+                if not isinstance(_tev_p, Mapping):
+                    continue
+                _teid_p = str(_tev_p.get("id") or "")
+                for _tm_p in (_tev_p.get("markets") or ()):
+                    if isinstance(_tm_p, Mapping) and str(_tm_p.get("id") or "") in _live_pinned_mids_cyc:
+                        _pdc_tp = _parse_deribit_crypto_market(str(_tm_p.get("question") or ""))
+                        if _pdc_tp is not None and _pdc_tp[0] != "TRX":
+                            _mc_tp = dict(_tm_p) if ("_event_id" not in _tm_p and _teid_p) else _tm_p
+                            if _mc_tp is not _tm_p:
+                                _mc_tp["_event_id"] = _teid_p
+                            _pinned_sub12_deribit.append(_mc_tp)
         self._last_live_signals_eval_ts = float(eval_ts)
-        _fast_crypto = (
-            _pin_markets_by_ids(crypto_ladder_markets, 50, _live_pinned_mids_cyc)
+        _fast_crypto_raw = (
+            _pinned_sub12_deribit
+            + _pin_markets_by_ids(crypto_ladder_markets, 50, _live_pinned_mids_cyc)
             + _pin_markets_by_ids(crypto_markets, 50, _live_pinned_mids_cyc)
             + _fast_alt_pool
         )
-        _fast_crypto_ids = {str(m.get("id") or "") for m in _fast_crypto}
-        _extra_crypto_mkts = [
-            m for m in (list(crypto_ladder_markets) + list(crypto_markets))
-            if str(m.get("id") or "") and str(m.get("id") or "") not in _fast_crypto_ids
-        ][:80]
+        _fast_crypto: List[Mapping[str, Any]] = []
+        _fast_crypto_ids: Set[str] = set()
+        for _fcm in _fast_crypto_raw:
+            _fcm_id = str(_fcm.get("id") or "")
+            if _fcm_id and _fcm_id not in _fast_crypto_ids:
+                _fast_crypto_ids.add(_fcm_id)
+                _fast_crypto.append(_fcm)
+        _extra_crypto_mkts: List[Dict[str, Any]] = []
+        _extra_crypto_seen: Set[str] = set(_fast_crypto_ids)
+        for _ecm in (list(crypto_ladder_markets) + list(crypto_markets)):
+            _ecm_id = str(_ecm.get("id") or "")
+            if _ecm_id and _ecm_id not in _extra_crypto_seen:
+                _extra_crypto_seen.add(_ecm_id)
+                _extra_crypto_mkts.append(_ecm)
+                if len(_extra_crypto_mkts) >= 80:
+                    break
         _fast_cbar = _pin_markets_by_ids(crypto_barrier_markets, 40, _live_pinned_mids_cyc)
         _fast_cbar_ids = {str(m.get("id") or "") for m in _fast_cbar}
         _extra_cbar_mkts = [

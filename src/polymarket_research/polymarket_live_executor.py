@@ -293,6 +293,26 @@ class _ThreadLocalClobHttpClient:
                 self._return_to(target_pool, cli)
 
 
+class _ClobHeartbeatResyncLogFilter(logging.Filter):
+    """
+    PCL-189 (`P0-2`): Downgrades expected startup CLOB `/v1/heartbeats` HTTP 400
+    `Invalid Heartbeat ID` logs inside `py_clob_client_v2.http_helpers.helpers` from
+    `ERROR` to `INFO` (immediately self-healed by `PolymarketLiveExecutor.post_heartbeat`),
+    while leaving all real `/order`, `/orders`, and other HTTP errors at `ERROR`.
+    """
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        try:
+            if record.levelno >= logging.ERROR:
+                msg = record.getMessage()
+                if "/v1/heartbeats" in msg and "invalid heartbeat id" in msg.lower():
+                    record.levelno = logging.INFO
+                    record.levelname = "INFO"
+        except Exception:
+            pass
+        return True
+
+
 def install_thread_safe_clob_http_client(target_module: Any = None) -> bool:
     """Installs _ThreadLocalClobHttpClient on py_clob_client_v2.http_helpers.helpers._http_client."""
     try:
@@ -304,6 +324,9 @@ def install_thread_safe_clob_http_client(target_module: Any = None) -> bool:
         if target_module is None:
             import py_clob_client_v2.http_helpers.helpers as hh
             target_module = hh
+        hh_logger = getattr(target_module, "logger", None) or logging.getLogger("py_clob_client_v2.http_helpers.helpers")
+        if hh_logger is not None and not any(isinstance(f, _ClobHeartbeatResyncLogFilter) for f in getattr(hh_logger, "filters", ())):
+            hh_logger.addFilter(_ClobHeartbeatResyncLogFilter())
         cur = getattr(target_module, "_http_client", None)
         if isinstance(cur, _ThreadLocalClobHttpClient):
             return True
@@ -3426,7 +3449,19 @@ class PolymarketLiveExecutor:
         if stage is not None:
             stage["cf_ray"] = cf_ray
         if resp.status_code != 200:
-            logger.error("[py_clob_client_v2] request error status=%s url=%s body=%s", resp.status_code, endpoint_url, resp.text)
+            if (
+                resp.status_code == 400
+                and "/v1/heartbeats" in str(endpoint_url)
+                and "invalid heartbeat id" in str(resp.text or "").lower()
+            ):
+                logger.info(
+                    "[py_clob_client_v2] heartbeat resync required status=%s url=%s body=%s",
+                    resp.status_code,
+                    endpoint_url,
+                    resp.text,
+                )
+            else:
+                logger.error("[py_clob_client_v2] request error status=%s url=%s body=%s", resp.status_code, endpoint_url, resp.text)
             if PolyApiException is not None:
                 raise PolyApiException(resp)
             raise RuntimeError(f"CLOB HTTP {resp.status_code}: {resp.text}")

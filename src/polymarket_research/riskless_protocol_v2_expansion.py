@@ -6174,6 +6174,9 @@ async def maybe_early_profit_recycle_htm_lock(
     tte_rem = float(pos.get("candle_expiry_ts", 0.0) or 0.0) - float(now_ts)
     if tte_rem < 300.0 and not is_uma_post_expiry_recycle_safe(pos, tte_rem, book):
         return False
+    _ent_ts_tk = float(pos.get("entry_ts") or 0.0)
+    if _ent_ts_tk > 0.0 and -2.0 <= (float(now_ts) - _ent_ts_tk) < 5.0:
+        return False
     if (float(now_ts) - float(pos.get("_last_early_recycle_ts", 0.0) or 0.0)) < 15.0:
         return False
     token_id = str(pos.get("token_id") or "")
@@ -6564,6 +6567,12 @@ async def maybe_manage_passive_htm_early_maker_recycle(
         return False
     sl_u = str(pos.get("sleeve") or "").strip().upper()
     if sl_u not in _HTM_PASSIVE_MAKER_RECYCLE_SLEEVES:
+        return False
+    # PCL-189: Wait >= 5.0s after live fill `entry_ts` so Polymarket CLOB's off-chain balance cache
+    # indexes the newly settled ERC-1155 shares (eliminating 0.5s post-fill `HTTP 400 balance: 0`
+    # rejections and the 20s `_last_htm_mkr_post_ts` retry penalty without affecting mock fixtures).
+    _ent_ts_htm = float(pos.get("entry_ts") or 0.0)
+    if _ent_ts_htm > 0.0 and -2.0 <= (float(now_ts) - _ent_ts_htm) < 5.0:
         return False
     if (float(now_ts) - float(pos.get("_last_htm_mkr_post_ts", 0.0) or 0.0)) < 20.0:
         return False
@@ -14966,6 +14975,135 @@ def lookup_market_clob_rewards_daily_rate(
     return 0.0
 
 
+def _read_harvester_b2_demand_cash_usd(harvester: Any, now_f: float) -> float:
+    """PCL-190: Reads Bucket-2 cash-need hint while auto-expiring stale >5s entries."""
+    if harvester is None:
+        return 0.0
+    hd = getattr(harvester, "__dict__", None)
+    exp_ts = _sf(hd.get("_grad_tourn_demand_cash_expires_ts"), 0.0) if isinstance(hd, Mapping) else 0.0
+    if exp_ts > 0.0 and now_f > exp_ts:
+        return 0.0
+    return max(0.0, _sf(getattr(harvester, "_grad_tourn_demand_cash_usd", 0.0), 0.0))
+
+
+def apply_idle_cash_parking_bucket2_reserve_budget(
+    harvester: Any,
+    budget_usd: float,
+    *,
+    collat_f: float,
+    cur_open_u: float = 0.0,
+    b1_gov: Optional[Mapping[str, Any]] = None,
+    rcfg_sll: Optional[Mapping[str, Any]] = None,
+    now_ts: Optional[float] = None,
+    candidate_box: Optional[Mapping[str, Any]] = None,
+    post_vel_preempt: bool = False,
+    dry_run: Optional[bool] = None,
+) -> float:
+    """
+    PCL-190: Canonical Bucket-2 cash reserve cap for `_idle_cash_parking` SLL orders.
+    Applied both in `compute_sll_entry_budget` AND post-book/post-reward-bump before SLL order submission
+    so `_idle_cash_parking` never spends down into active Bucket-2 reserve and self-cancels `0.3s` later.
+    """
+    eff_dry = bool(getattr(harvester, "dry_run", True)) if dry_run is None else bool(dry_run)
+    if (
+        eff_dry
+        or post_vel_preempt
+        or not isinstance(candidate_box, Mapping)
+        or not bool(candidate_box.get("_idle_cash_parking"))
+    ):
+        return float(budget_usd)
+    eff_now = float(time.time() if now_ts is None else now_ts)
+    _meas_b2_sll = _read_harvester_b2_demand_cash_usd(harvester, eff_now)
+    if _meas_b2_sll <= 0.0 and not _has_actionable_bucket2_demand_sync(harvester, eff_now):
+        return float(budget_usd)
+    b1_m = b1_gov if isinstance(b1_gov, Mapping) else {}
+    rcfg_m = rcfg_sll if isinstance(rcfg_sll, Mapping) else {}
+    try:
+        _nav_sll_b2 = float(compute_reconciled_concentration_nav_usd(harvester, eff_now))
+    except Exception:
+        _nav_sll_b2 = 0.0
+    if _nav_sll_b2 <= 0.0:
+        _nav_sll_b2 = max(
+            _sf(getattr(harvester, "reconciled_nav_usd", None), 0.0),
+            _sf(getattr(harvester, "total_account_equity", None), 0.0),
+            float(collat_f) + float(cur_open_u),
+        )
+    _def_b2_req = round(max(12.0, min(25.0, _nav_sll_b2 * 0.12)), 2)
+    _req_b2_free = round(min(_def_b2_req, max(1.0, _meas_b2_sll)), 2) if _meas_b2_sll > 0.0 else _def_b2_req
+    _r0_flr_cfg = float(rcfg_m.get("r0_cash_floor_reserve_usd", b1_m.get("r0_cash_floor_reserve_usd", 10.0)) or 10.0)
+    _fast_res_b2 = max(
+        _r0_flr_cfg,
+        float(rcfg_m.get("gatling_fast_gun_reserve_usd", b1_m.get("gatling_fast_gun_reserve_usd", 22.5)) or 22.5),
+    )
+    _b2_avail_now = max(0.0, float(collat_f) - _fast_res_b2)
+    _cp_sll_b2 = getattr(harvester, "control_plane", None)
+    if _cp_sll_b2 is not None and callable(getattr(_cp_sll_b2, "available_free_collateral_usd", None)):
+        try:
+            _cp_cfg = rcfg_m or b1_m
+            try:
+                _cp_b2_fc = _cp_sll_b2.available_free_collateral_usd(for_engine="GRADUATED_TOURNAMENT", rb_cfg=_cp_cfg)
+            except TypeError:
+                _cp_b2_fc = _cp_sll_b2.available_free_collateral_usd(for_engine="GRADUATED_TOURNAMENT")
+            if _cp_b2_fc is not None:
+                # `control_plane.available_free_collateral_usd` already deducts `pending_entry_intents` +
+                # `_prepost_sll_reserved_usd` — never double-subtract `_prepost_sll_reserved_usd` here!
+                _b2_avail_now = min(_b2_avail_now, max(0.0, float(_cp_b2_fc)))
+        except Exception:
+            pass
+    return min(float(budget_usd), max(0.0, round(_b2_avail_now - _req_b2_free, 4)))
+
+
+def compute_bucket2_portfolio_state_signature(harvester: Any) -> Tuple[Any, ...]:
+    """
+    PCL-190: Deterministic portfolio-state fingerprint for Bucket-2 non-cash veto caching.
+    Excludes `_idle_cash_parking` R0 intents and `GTRN_*` mirror copies so posting/canceling
+    `$0.999` parking orders or initial mirror syncing never invalidates Bucket-2 vetoes.
+    """
+    if harvester is None:
+        return (0,)
+    hd = getattr(harvester, "__dict__", None)
+    mut_gen = int(hd.get("_grad_tourn_sw_mut_gen", 0) or 0) if isinstance(hd, Mapping) else 0
+    g_pos = (
+        (hd.get("_grad_tourn_open_positions") if isinstance(hd, Mapping) else None)
+        or getattr(harvester, "_grad_tourn_open_positions", None)
+        or getattr(harvester, "graduated_positions", None)
+        or {}
+    )
+    g_qts = (
+        (hd.get("_grad_tourn_active_quotes") if isinstance(hd, Mapping) else None)
+        or getattr(harvester, "_grad_tourn_active_quotes", None)
+        or getattr(harvester, "graduated_quotes", None)
+        or {}
+    )
+    act_pos = getattr(harvester, "active_positions", None) or {}
+    pend = getattr(harvester, "pending_entry_intents", None) or {}
+    closed = getattr(harvester, "closed_positions", None) or ()
+    non_park_pend = tuple(
+        sorted(
+            str(k)
+            for k, v in pend.items()
+            if isinstance(v, Mapping)
+            and not bool(v.get("_idle_cash_parking"))
+            and not str(k).startswith("GTRN_Q_")
+        )
+    ) if isinstance(pend, Mapping) else ()
+    tail_tid = ""
+    if closed and isinstance(closed[-1], Mapping):
+        tail_tid = str(closed[-1].get("trade_id") or "")
+    pos_keys = tuple(sorted(str(k) for k in g_pos.keys())) if isinstance(g_pos, Mapping) else ()
+    qt_keys = tuple(sorted(str(k) for k in g_qts.keys())) if isinstance(g_qts, Mapping) else ()
+    act_keys = tuple(
+        sorted(
+            str(k)
+            for k, v in act_pos.items()
+            if isinstance(v, Mapping)
+            and not bool(v.get("_idle_cash_parking"))
+            and not str(k).startswith("GTRN_")
+        )
+    ) if isinstance(act_pos, Mapping) else ()
+    return (mut_gen, pos_keys, qt_keys, act_keys, non_park_pend, len(closed), tail_tid)
+
+
 def evaluate_sll_idle_cash_parking_envelope(
     candidate_box: Optional[Mapping[str, Any]],
     *,
@@ -15241,6 +15379,64 @@ def _has_actionable_bucket2_demand_sync(harvester: Any, now_f: float) -> bool:
             rem_sh_p = _sf(p.get("remaining_shares", p.get("shares", p.get("entry_shares"))), 0.0)
             if rem_sh_p < 5.0 - 1e-6:
                 continue
+            if not bool(rb_cfg.get("enable_bucket2_complement_merge_exit", True)):
+                continue
+            _p_st_u = str(p.get("status") or "").strip().upper()
+            if _p_st_u in {
+                "AWAITING_REDEMPTION",
+                "AWAITING_ONCHAIN_SETTLEMENT",
+                "SETTLED",
+                "CLOSED",
+                "MATCHED_PENDING_SETTLEMENT",
+            }:
+                continue
+            if bool(p.get("is_negrisk_free_tail")) or bool(p.get("delta_neutral_pair")) or bool(p.get("is_r0_box_leg")):
+                continue
+            _p_ex_st_u = str(p.get("exit_order_status") or "").strip().upper()
+            if _p_ex_st_u in {
+                "NEAR_PAR_DELAYED_PENDING",
+                "SALVAGE_DELAYED_PENDING",
+                "FAK_DELAYED_PENDING",
+                "R0_RESIDUAL_MAKER_EXIT",
+                "PENDING_COMPLEMENT_MERGE",
+                "RESTING_TP_COMPLEMENT_MAKER",
+            }:
+                continue
+            if p.get("_tp_comp_buy_order_id") or _sf(p.get("_pending_comp_merge_shares"), 0.0) >= 0.01:
+                continue
+            _tp_rsn_u = str(p.get("tp_reason") or "").strip().upper()
+            if _tp_rsn_u.startswith("NEG_EV_SALVAGE") or _tp_rsn_u == "NEAR_PAR_TAKER_LOCK":
+                continue
+            _cm_tracks_raw = rb_cfg.get("barbell_complement_merge_exit_tracks")
+            _allowed_cm_t = (
+                {str(x).strip() for x in _cm_tracks_raw if str(x).strip()}
+                if isinstance(_cm_tracks_raw, (list, tuple, set, frozenset)) and _cm_tracks_raw
+                else {
+                    "T4C_MIDRANGE_DERIBIT_IV_SKEW",
+                    "T2C_DERIBIT_IV_AND_MACRO_LADDERS",
+                    "T5G_BARRIER_VS_EXPIRY_REFLECTION_RV",
+                }
+            )
+            _p_tid_cm = str(p.get("track_id") or "").strip()
+            if _p_tid_cm and _p_tid_cm not in _allowed_cm_t:
+                continue
+            if is_v2_position_manager_merge_blocked(
+                p,
+                str(p.get("condition_id") or ""),
+                ex=getattr(harvester, "executor", None),
+            ):
+                continue
+            _p_mid_nc = str(p.get("market_id") or "").strip()
+            _comp_nc_map = getattr(harvester, "_grad_tourn_comp_noncash_until", None)
+            if _p_mid_nc and isinstance(_comp_nc_map, Mapping):
+                _ce_nc = _comp_nc_map.get(_p_mid_nc)
+                if (
+                    isinstance(_ce_nc, Mapping)
+                    and now_f < _sf(_ce_nc.get("until_ts"), 0.0)
+                    and str(_ce_nc.get("exit_oid") or "") == str(p.get("exit_order_id") or "")
+                    and abs(_sf(_ce_nc.get("shares"), 0.0) - rem_sh_p) < 0.05
+                ):
+                    continue
             ep_p = _sf(p.get("entry_price", p.get("entry_px", p.get("avg_entry_px"))), 0.0)
             tp_px = _sf(p.get("target_exit_price", p.get("early_tp_ask_px")), 0.0)
             cur_b = _sf(p.get("current_bid", p.get("best_bid", p.get("last_bid_px"))), 0.0)
@@ -15254,14 +15450,37 @@ def _has_actionable_bucket2_demand_sync(harvester: Any, now_f: float) -> bool:
                 return True
 
     # 2. Check enabled Bucket-2 / Directional signal demand.
+    if bool(rb_cfg.get("single_leg_post_clinch_only_mode", False)):
+        return False
     bb_enabled = bool(rb_cfg.get("enable_barbell_graduated_live", False))
-    bb_tracks = {str(x).strip() for x in (rb_cfg.get("barbell_graduated_tracks") or ()) if str(x).strip()} if bb_enabled else set()
+    _w2_def_r = {str(x).strip().upper() for x in (rb_cfg.get("wave2_deferred_barbell_tracks") or ()) if str(x).strip()}
+    _w1_allow_r = {str(x).strip().upper() for x in (rb_cfg.get("graduated_wave1_allowed_barbell_tracks") or ()) if str(x).strip()}
+    bb_tracks = (
+        {
+            str(x).strip()
+            for x in (rb_cfg.get("barbell_graduated_tracks") or ())
+            if str(x).strip()
+            and str(x).strip().upper() not in _w2_def_r
+            and (not _w1_allow_r or str(x).strip().upper() in _w1_allow_r)
+        }
+        if bb_enabled
+        else set()
+    )
     dir_enabled = bool(rb_cfg.get("enable_directional_graduated_live", False))
-    dir_sleeves = {str(x).strip() for x in (rb_cfg.get("directional_graduated_sleeves") or ()) if str(x).strip()} if dir_enabled else set()
+    _unprom_dir_r = {str(x).strip().upper() for x in (rb_cfg.get("graduated_unpromoted_directional_sleeves") or ()) if str(x).strip()}
+    dir_sleeves = (
+        {
+            str(x).strip()
+            for x in (rb_cfg.get("directional_graduated_sleeves") or ())
+            if str(x).strip() and str(x).strip().upper() not in _unprom_dir_r
+        }
+        if dir_enabled
+        else set()
+    )
     if not bb_tracks and not dir_sleeves:
         return False
 
-    max_sig_age = min(180.0, max(5.0, _sf(rb_cfg.get("graduated_tournament_signal_max_age_sec"), 180.0)))
+    max_sig_age = min(180.0, max(5.0, _sf(rb_cfg.get("graduated_tournament_signal_max_age_sec"), 90.0)))
     seen_raw = getattr(harvester, "_grad_tourn_seen_signal_ids", None)
     seen_sids: set[str] = set(seen_raw.keys() if isinstance(seen_raw, Mapping) else (seen_raw or ()))
     occupied_mids: set[str] = {"6707502", "6707503"}
@@ -15270,16 +15489,26 @@ def _has_actionable_bucket2_demand_sync(harvester: Any, now_f: float) -> bool:
         getattr(harvester, "_grad_tourn_positions", None),
         getattr(harvester, "_grad_tourn_active_quotes", None),
         getattr(harvester, "active_positions", None),
+        getattr(harvester, "pending_entry_intents", None),
     ):
         if isinstance(occ_map, Mapping):
             for ok_k, ov_v in list(occ_map.items()):
                 if isinstance(ov_v, Mapping):
+                    if bool(ov_v.get("_idle_cash_parking")):
+                        continue
                     st_o = str(ov_v.get("status") or "").strip().upper()
                     if st_o in {"CLOSED", "SETTLED", "NOT_EXECUTED", "AWAITING_ONCHAIN_SETTLEMENT"}:
                         continue
                     m_o = str(ov_v.get("market_id") or ok_k or "").strip()
                     if m_o:
                         occupied_mids.add(m_o)
+
+    _ap_map_r = getattr(harvester, "_grad_tourn_auto_paused_tracks", None)
+    _rst_map_r = rb_cfg.get("live_sleeve_reset_entry_ts") if isinstance(rb_cfg.get("live_sleeve_reset_entry_ts"), Mapping) else {}
+    _hwm_paused_r = bool(getattr(harvester, "_grad_tourn_hwm_paused_bucket2", False))
+    _vcache_r = getattr(harvester, "_grad_tourn_signal_veto_cache", None)
+    _cur_sig_r = compute_bucket2_portfolio_state_signature(harvester)
+    _cp_chk_r = getattr(harvester, "control_plane", None)
 
     def _is_rec_actionable(rec: Mapping[str, Any], allowed_ids: set[str]) -> bool:
         if not allowed_ids:
@@ -15290,15 +15519,38 @@ def _has_actionable_bucket2_demand_sync(harvester: Any, now_f: float) -> bool:
         mid_r = str(rec.get("market_id") or "").strip()
         if not mid_r or mid_r in occupied_mids:
             return False
+        if (
+            _cp_chk_r is not None
+            and callable(getattr(_cp_chk_r, "is_market_locked_by_other_engine", None))
+            and _cp_chk_r.is_market_locked_by_other_engine(mid_r, "GRADUATED_TOURNAMENT")
+        ):
+            return False
         sid_r = str(rec.get("signal_id") or "").strip()
         if sid_r and sid_r in seen_sids:
             return False
         if "disput" in str(rec.get("umaResolutionStatus") or rec.get("uma_status") or "").lower():
             if tid_r != "S4A_DISPUTED_COMPLETE_SET_MERGE":
                 return False
+        if _hwm_paused_r and tid_r not in {"S4A_DISPUTED_COMPLETE_SET_MERGE", "T3E_LIVE_METAR_WEATHER_LOCK"}:
+            return False
+        if isinstance(_ap_map_r, Mapping):
+            _ap_ent_r = _ap_map_r.get(tid_r)
+            if isinstance(_ap_ent_r, Mapping) and _sf(_rst_map_r.get(tid_r), 0.0) <= _sf(_ap_ent_r.get("ts"), 0.0) + 1e-6:
+                return False
         ts_r = _sf(rec.get("emitted_ts", rec.get("ts_unix", rec.get("timestamp"))), 0.0)
         if ts_r <= 0.0:
             return False
+        if isinstance(_vcache_r, Mapping):
+            _src_r = str(rec.get("source") or "").strip().upper()
+            _side_r = str(rec.get("side") or "YES").strip().upper()
+            _sid_eff_r = sid_r or f"{_src_r}:{tid_r}:{mid_r}:{_side_r}"
+            _pkey_r = f"__PORTFOLIO__:{tid_r}:{mid_r}:{_side_r}"
+            for _ve_r in (_vcache_r.get(_sid_eff_r), _vcache_r.get(_pkey_r)):
+                if isinstance(_ve_r, Mapping) and now_f < _sf(_ve_r.get("until_ts"), 0.0):
+                    if _ve_r.get("kind") == "PORTFOLIO" and _ve_r.get("state_sig") == _cur_sig_r:
+                        return False
+                    if _ve_r.get("kind") == "BOOK" and abs(ts_r - _sf(_ve_r.get("emitted_ts"), 0.0)) <= 1e-6:
+                        return False
         ttl_r = min(max_sig_age, max(5.0, _sf(rec.get("ttl_sec"), max_sig_age)))
         age_r = now_f - ts_r
         return (-120.0 <= age_r <= ttl_r)
@@ -15423,25 +15675,47 @@ def preempt_idle_cash_parking_for_bucket2_sync(
 
     # Anti-churn guard: on automatic supervision ticks (`min_bucket2_free_cash_usd is None`),
     # only evict resting `_idle_cash_parking` orders when Bucket-2 has actual fresh actionable demand!
-    if min_bucket2_free_cash_usd is None and not _has_actionable_bucket2_demand_sync(harvester, now_f):
+    _measured_b2_need = _read_harvester_b2_demand_cash_usd(harvester, now_f)
+    if min_bucket2_free_cash_usd is None and _measured_b2_need <= 0.0 and not _has_actionable_bucket2_demand_sync(harvester, now_f):
         return {"evicted": [], "freed_usd": 0.0}
 
     try:
         nav_f = float(compute_reconciled_concentration_nav_usd(harvester, now_f))
     except Exception:
         nav_f = max(100.0, _sf(getattr(harvester, "live_bankroll", None), 100.0))
+    _default_b2_free = round(max(12.0, min(25.0, nav_f * 0.12)), 2)
     target_b2_free = (
         float(min_bucket2_free_cash_usd)
         if min_bucket2_free_cash_usd is not None
-        else round(max(12.0, min(25.0, nav_f * 0.12)), 2)
+        else (
+            round(min(_default_b2_free, max(1.0, _measured_b2_need)), 2)
+            if _measured_b2_need > 0.0
+            else _default_b2_free
+        )
     )
     try:
         from src.polymarket_research.execution_control_plane import get_or_attach_control_plane
         from src.polymarket_research.holistic_strategy_governance import GLOBAL_GOVERNANCE_MANAGER
 
-        rb_cfg = (GLOBAL_GOVERNANCE_MANAGER.snapshot or {}).get("riskless_boxes") or {}
+        _rb_ov_p = getattr(harvester, "_riskless_boxes_cfg", None)
+        _hc_p = getattr(harvester, "holistic_config", None)
+        rb_cfg = (
+            dict(_rb_ov_p)
+            if isinstance(_rb_ov_p, Mapping)
+            else (
+                dict(_hc_p.get("riskless_boxes") or {})
+                if isinstance(_hc_p, Mapping) and isinstance(_hc_p.get("riskless_boxes"), Mapping)
+                else ((GLOBAL_GOVERNANCE_MANAGER.snapshot or {}).get("riskless_boxes") or {})
+            )
+        )
         cp = get_or_attach_control_plane(harvester)
         cur_b2_free = float(cp.available_free_collateral_usd(for_engine="GRADUATED_TOURNAMENT", rb_cfg=rb_cfg))
+        _kc_raw_p = getattr(harvester, "_last_known_collateral", None)
+        _lb_raw_p = getattr(harvester, "live_bankroll", None)
+        if _kc_raw_p is not None and _lb_raw_p is not None:
+            _lb_gap_p = max(0.0, _sf(_kc_raw_p, 0.0) - _sf(_lb_raw_p, 0.0))
+            if _lb_gap_p > 1e-6:
+                cur_b2_free = max(0.0, cur_b2_free - _lb_gap_p)
     except Exception:
         raw_c = _sf(getattr(harvester, "_last_known_collateral", getattr(harvester, "live_bankroll", 0.0)), 0.0)
         cur_b2_free = max(0.0, raw_c - pending_intents_cash_reserved_usd(pend_map) - 20.0)
@@ -16845,6 +17119,18 @@ def compute_sll_entry_budget(
     if is_rw_carry and not dry_run:
         dyn_rw = compute_dynamic_riskless_tier_caps(collat_f + cur_open_u, b1_gov)
         budget = min(budget, float(dyn_rw["reward_harvester_cap_usd"]))
+    budget = apply_idle_cash_parking_bucket2_reserve_budget(
+        harvester,
+        budget,
+        collat_f=collat_f,
+        cur_open_u=cur_open_u,
+        b1_gov=b1_gov,
+        rcfg_sll=rcfg_sll,
+        now_ts=now_ts,
+        candidate_box=candidate_box,
+        post_vel_preempt=post_vel_preempt,
+        dry_run=dry_run,
+    )
     return float(budget), float(open_mid_u), float(sll_pct)
 
 
@@ -20773,10 +21059,13 @@ def spawn_fast_htm_maker_fill_reconcile(harvester: Any, trade_id: str) -> None:
                         if hasattr(harvester, "save_state"):
                             harvester.save_state()
                 if pos.get("inventory_reconciled"):
+                    now_r = time.time()
+                    _ent_r = float(pos.get("entry_ts") or 0.0)
+                    if _ent_r > 0.0 and -2.0 <= (now_r - _ent_r) < 5.0:
+                        continue
                     ex = getattr(harvester, "executor", None)
                     bk = await asyncio.to_thread(ex.get_market_book, tok) if (ex is not None and hasattr(ex, "get_market_book")) else {}
                     bk_m = bk if isinstance(bk, Mapping) else {}
-                    now_r = time.time()
                     raw_bids_r = bk_m.get("bids") or []
                     best_b_r = max(
                         (
